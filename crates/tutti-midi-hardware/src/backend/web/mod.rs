@@ -14,31 +14,39 @@
 //!   and the watch is seeded when it is.
 //! - **The watch** looks at the maps again on each `statechange` of the `MIDIAccess` and
 //!   reports the difference.
-//! - **Opening a port** is [`MidiHardwareError::Unsupported`]: the backend does not translate
-//!   between MIDI 1.0 bytes and UMP words.
+//! - **An input** opens the `MIDIInput` the id names, sets its `onmidimessage` and
+//!   delivers each message as MIDI 1.0 UMP through the same byte path a Windows
+//!   Multimedia input uses, on the instant the event's `timeStamp` (`performance.now()`)
+//!   gives. A port that goes `disconnected` or will not open faults the input.
+//! - **An output** opens the `MIDIOutput` and sends each UMP as MIDI 1.0 bytes with
+//!   `send(data, timestamp)`, the timestamp being the instant the event is due on the
+//!   page's clock: the browser holds it. A `send` that throws, or a call off the page's
+//!   thread, is counted in the output's losses.
 //! - **Threads.** The `MIDIAccess` and the callbacks the browser calls back live in the
 //!   thread-local table of the thread that asked for access ([`page`]); a call on another
 //!   thread finds none, and [`MidiHardwareError::WebMidiOffPage`] says so.
 
 mod page;
+mod ports;
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use tutti_midi_device::{EndpointId, OsDevice};
 use tutti_rt::Mutex;
 
+use self::ports::{WebInput, WebOutput};
 use super::hub::{Registry, StartGate};
 use super::side::Side;
 use super::web_port::ports::{devices, endpoints};
+use crate::InputFault;
 use crate::InputProducerHandle;
 use crate::capability::OsEndpoint;
 use crate::devices::ChangeSink;
 use crate::endpoints::{DeviceOut, InputConnection, MidiEndpoints, Watch};
 use crate::error::{MidiHardwareError, Result};
 use crate::start::{Start, Started};
-
-/// Why a port cannot be opened.
-const OPEN_REASON: &str = "opening a Web MIDI port is not supported: the backend does not translate between MIDI 1.0 bytes and UMP";
+use tutti_rt::FaultLatch;
 
 /// What the page shares: where the request stands, and the watches registered with it.
 /// One per page, as the `MIDIAccess` is.
@@ -157,13 +165,20 @@ impl MidiEndpoints for WebEndpoints {
     fn open_input(
         &self,
         _started: Started,
-        _id: EndpointId,
-        _producer: InputProducerHandle,
+        id: EndpointId,
+        producer: InputProducerHandle,
     ) -> Result<Box<dyn InputConnection>> {
-        Err(MidiHardwareError::Unsupported(OPEN_REASON))
+        let died = Arc::new(FaultLatch::<InputFault>::new());
+        let entry = page::open_input(id, producer, &died)?;
+        Ok(Box::new(WebInput::new(entry, died)))
     }
 
-    fn open_output(&self, _started: Started, _id: EndpointId) -> Result<Box<dyn DeviceOut>> {
-        Err(MidiHardwareError::Unsupported(OPEN_REASON))
+    fn open_output(&self, _started: Started, id: EndpointId) -> Result<Box<dyn DeviceOut>> {
+        let gone = Arc::new(AtomicBool::new(false));
+        let entry = page::open_output(id, {
+            let gone = Arc::clone(&gone);
+            move || gone.store(true, Ordering::Release)
+        })?;
+        Ok(Box::new(WebOutput::new(entry, gone)))
     }
 }

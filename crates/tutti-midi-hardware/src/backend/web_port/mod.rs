@@ -7,8 +7,11 @@
 //!
 //! - [`ports`]: a port as the page reads it, and the endpoint, id and device list built
 //!   from the ports a `MIDIAccess` lists.
-//! - [`failure`]: the error a rejected `requestMIDIAccess` promise (a DOMException
-//!   name) becomes.
+//! - [`failure`]: the error a rejected `requestMIDIAccess` promise, and the failure a
+//!   thrown `send`, is (a DOMException name).
+//! - [`input`]: an input's bytes as UMP, each on the instant the browser stamped it.
+//! - [`output`]: an output's UMP as the MIDI 1.0 messages `send` takes, with the time
+//!   each is due, and the failures `send` throws.
 //! - [`table`]: the page thread's table of browser objects keyed by an id, and the queue
 //!   of ids another thread released for the page thread to sweep.
 //!
@@ -16,6 +19,8 @@
 //! Blocks, as a legacy ALSA or Windows Multimedia port is.
 
 pub(super) mod failure;
+pub(super) mod input;
+pub(super) mod output;
 pub(super) mod ports;
 pub(super) mod table;
 

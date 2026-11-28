@@ -1,13 +1,32 @@
 //! The Web MIDI backend over a `navigator.requestMIDIAccess` that a test installs: the
-//! three answers a page can get (no Web MIDI, a denial, a grant) and a `statechange` that
-//! takes a listed port away. The mock is a plain JavaScript object with the shape the W3C
-//! Web MIDI API gives `MIDIAccess` (`inputs`, `outputs`, `onstatechange`) and its ports
-//! (`id`, `name`, `state`).
+//! three answers a page can get (no Web MIDI, a denial, a grant), a connected input and
+//! output through the grant, and a `statechange` that takes a listed port away. The mock is
+//! a plain JavaScript object with the shape the W3C Web MIDI API gives `MIDIAccess`
+//! (`inputs`, `outputs`, `onstatechange`) and its ports (`id`, `name`, `state`, `open`,
+//! `close`, `onmidimessage`, `send`).
+//!
+//! The backend is one per page, so the whole session runs in one test: a second grant would
+//! find the first's.
+
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use js_sys::wasm_bindgen::{JsCast, JsValue};
-use js_sys::{Array, Function, Reflect};
+use js_sys::{Array, Function, Object, Reflect};
+use tutti_buffers::MaxBlock;
+use tutti_graph::{
+    Cx, Editor, EventCapacity, EventEdge, EventInputPort, EventKind, EventOutputPort, ForkByClone,
+    InEvents, Io, Node, NodeKey, Offset, Prepare, Shape, Status, TransportPosition,
+};
 use tutti_midi_device::DeviceEvent;
-use tutti_midi_hardware::{Devices, MidiHardwareError};
+use tutti_midi_hardware::{
+    Connected, Devices, HardwareMidiInputs, InputFault, MidiHardwareConfig, MidiHardwareError,
+    MidiSession,
+};
+use tutti_midi_runtime::{InputInlets, Outgoing, SendAt};
+use tutti_platform::Instant;
+use tutti_ump::Ump;
+use tutti_units::{Frame, Losses, Moment, SampleRate, Samples};
 use wasm_bindgen_test::wasm_bindgen_test;
 
 /// Replaces the global `navigator` with the object `source` returns.
@@ -38,15 +57,75 @@ async fn start_error(devices: &Devices) -> MidiHardwareError {
     }
 }
 
-/// **A page's three answers reach `Start`, and a `statechange` that disconnects a port is a
-/// departure.** A navigator with no `requestMIDIAccess` is `WebMidiUnavailable`; one that
-/// rejects with a NotAllowedError is `WebMidiDenied`; one that grants lists its connected
-/// input, was asked for SysEx, and a `statechange` after the port's state becomes
-/// `"disconnected"` removes it from the list and reports `Removed`.
+fn call(object: &JsValue, method: &str, args: &[JsValue]) -> JsValue {
+    let function: Function = get(object, method).unchecked_into();
+    function
+        .apply(object, &Array::from_iter(args))
+        .expect("the mock method runs")
+}
+
+/// What a connected input's inlet emits, on the frame of each.
+#[derive(Clone, Default)]
+struct Heard(Arc<Mutex<Vec<(u64, Ump)>>>);
+
+#[derive(Clone)]
+struct Hear(Heard, Vec<InEvents>);
+
+impl Node for Hear {
+    fn shape(&self) -> Shape {
+        Shape::EMPTY.events(1, 0)
+    }
+
+    fn prepare(&mut self, _: &Prepare) {}
+
+    fn process(&mut self, cx: &Cx<'_>, io: Io<'_>) -> Status {
+        for &input in &self.1 {
+            for event in io.events(input) {
+                if let EventKind::Midi(ump) = event.kind {
+                    (self.0)
+                        .0
+                        .lock()
+                        .unwrap()
+                        .push((cx.env.frame.get() + u64::from(event.offset.get()), ump));
+                }
+            }
+        }
+        Status::Silent
+    }
+
+    fn reset(&mut self) {}
+}
+
+/// **A page's three answers reach `Start`; a granted page's input delivers MIDI 1.0 UMP and
+/// its output sends bytes with their time; a `statechange` that disconnects a port faults its
+/// input and is a departure.** A navigator with no `requestMIDIAccess` is
+/// `WebMidiUnavailable`; one that rejects with a NotAllowedError is `WebMidiDenied`; one that
+/// grants was asked for SysEx and lists its connected ports.
+///
+/// The input fires `90 3C 64` (Note On, channel 1, note 60, velocity 100), which the graph's
+/// inlet emits as the type 2 UMP `0x2090_3C64` (M2-104 section 7.3). The output is queued
+/// that Note On at once (`send(data)` with no timestamp) and again due 20 ms from now, which
+/// `send` gets as the page clock's reading of that instant. A `send` that throws
+/// InvalidStateError is counted lost and ends the output. A port that becomes
+/// `"disconnected"` faults its input and, at the `MIDIAccess`'s `statechange`, leaves the
+/// list as `Removed`; dropping the connections clears the input's callback and closes the
+/// ports.
 #[wasm_bindgen_test]
-async fn start_resolves_to_the_pages_answer_and_a_statechange_removes_a_port() {
+async fn a_page_grants_delivers_sends_and_disconnects() {
+    const RATE: f64 = 48_000.0;
     let executor = tutti_platform::Executor::new();
-    let devices = Devices::open(&executor).expect("the watch registers");
+    let inlets = InputInlets::new(EventCapacity::of(64), Duration::ZERO);
+    let origin = Instant::now();
+    inlets.set_clock(Some(Arc::new(move || {
+        Some((origin, Moment::new(Frame::new(0), SampleRate::of(RATE))))
+    })));
+    let mut session = MidiSession::open(
+        &executor,
+        HardwareMidiInputs::new(Arc::clone(&inlets)),
+        MidiHardwareConfig::new(),
+    )
+    .expect("the session opens");
+    let devices = session.devices().clone();
     let events = devices.subscribe();
     assert!(devices.list().is_empty(), "nothing is listed before access");
 
@@ -65,16 +144,29 @@ async fn start_resolves_to_the_pages_answer_and_a_statechange_removes_a_port() {
     ));
 
     let navigator = install_navigator(
-        "const port = { id: 'in-1', name: 'Mock Keys', manufacturer: '', state: 'connected', \
-                        connection: 'closed', type: 'input' };\n\
-         const access = { inputs: new Map([['in-1', port]]), outputs: new Map(), \
+        "const input = { id: 'in-1', name: 'Mock Keys', manufacturer: '', state: 'connected', \
+                         connection: 'closed', type: 'input', onmidimessage: null, \
+                         onstatechange: null, closed: 0, \
+                         open() { return Promise.resolve(this); }, \
+                         close() { this.closed++; return Promise.resolve(this); }, \
+                         fire(data, timeStamp) { \
+                             this.onmidimessage({ type: 'midimessage', data: new Uint8Array(data), timeStamp }); } };\n\
+         const output = { id: 'out-1', name: 'Mock Pads', manufacturer: '', state: 'connected', \
+                          connection: 'closed', type: 'output', onstatechange: null, sent: [], \
+                          sendThrows: null, closed: 0, \
+                          open() { return Promise.resolve(this); }, \
+                          close() { this.closed++; return Promise.resolve(this); }, \
+                          send(data, timestamp) { \
+                              if (this.sendThrows) { throw { name: this.sendThrows }; } \
+                              this.sent.push({ data: Array.from(data), timestamp }); } };\n\
+         const access = { inputs: new Map([['in-1', input]]), outputs: new Map([['out-1', output]]), \
                           sysexEnabled: true, onstatechange: null, \
-                          fire() { this.onstatechange({ type: 'statechange', port }); } };\n\
-         return { requests: [], access, port, \
+                          fire() { this.onstatechange({ type: 'statechange', port: input }); } };\n\
+         return { requests: [], access, input, output, \
                   requestMIDIAccess(options) { this.requests.push(options); \
                                                return Promise.resolve(this.access); } };",
     );
-    devices.start().await.expect("the grant resolves the start");
+    let started = session.start().await.expect("the grant resolves the start");
     let asked = Array::from(&get(&navigator, "requests"));
     assert_eq!(asked.length(), 1);
     assert_eq!(
@@ -83,22 +175,118 @@ async fn start_resolves_to_the_pages_answer_and_a_statechange_removes_a_port() {
         "SysEx is requested"
     );
     let names: Vec<_> = devices.list().into_iter().map(|d| d.name).collect();
-    assert_eq!(names, ["Mock Keys"]);
+    assert_eq!(names, ["Mock Keys", "Mock Pads"]);
 
-    let port = get(&navigator, "port");
-    Reflect::set(
-        &port,
-        &JsValue::from_str("state"),
-        &JsValue::from_str("disconnected"),
-    )
-    .unwrap();
-    let fire: Function = get(&get(&navigator, "access"), "fire").unchecked_into();
-    fire.call0(&get(&navigator, "access"))
-        .expect("the page fires statechange");
-    assert!(devices.list().is_empty());
+    let input = get(&navigator, "input");
+    let output = get(&navigator, "output");
+    let keys = session.inputs()[0].id.clone();
+    let Connected::Opened(inlet) = session.connect_input(started, &keys).expect("connects") else {
+        panic!("a new input opens");
+    };
+    let (mut editor, mut graph) = Editor::new(Prepare::new(
+        SampleRate::of(RATE),
+        MaxBlock::of(Samples::new(48_000)),
+    ));
+    let heard = Heard::default();
+    let listener = NodeKey(1);
+    editor.insert(
+        listener,
+        "hear",
+        ForkByClone(Hear(
+            heard.clone(),
+            Shape::EMPTY.events(1, 0).event_inputs().collect(),
+        )),
+    );
+    editor.insert(NodeKey(2), "inlet", inlet);
+    editor
+        .connect_events(
+            EventInputPort::new(listener, 0),
+            EventEdge::Direct(EventOutputPort::new(NodeKey(2), 0)),
+        )
+        .unwrap();
+    editor.commit().expect("commits");
+
+    call(
+        &input,
+        "fire",
+        &[
+            Array::of3(&0x90.into(), &60.into(), &100.into()).into(),
+            (now_ms() - 5.0).into(),
+        ],
+    );
+    graph.process(48_000, &TransportPosition::default(), &[], &mut []);
+    let notes: Vec<_> = heard
+        .0
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|&(_, ump)| ump)
+        .collect();
+    assert_eq!(notes, [Ump([0x2090_3C64, 0, 0, 0])]);
+
+    let pads = session.outputs()[0].id.clone();
+    let mut sink = session
+        .connect_output(started, &pads)
+        .expect("the output opens");
+    let note_on = Ump([0x2090_3C64, 0, 0, 0]);
+    let due = Instant::now() + Duration::from_millis(20);
+    let page_due = now_ms() + 20.0;
+    let batch = [
+        Outgoing::new(Offset::ZERO, SendAt::Now, note_on),
+        Outgoing::new(Offset::ZERO, SendAt::At(due), note_on),
+    ];
+    assert_eq!(sink.queue_timed(&batch).packets(), 2);
+    let sent = Array::from(&get(&output, "sent"));
+    assert_eq!(sent.length(), 2);
+    let bytes = |call: u32| -> Vec<f64> {
+        Array::from(&get(&sent.get(call), "data"))
+            .iter()
+            .filter_map(|byte| byte.as_f64())
+            .collect()
+    };
+    assert_eq!(bytes(0), [144.0, 60.0, 100.0]);
+    assert_eq!(bytes(1), bytes(0));
+    assert!(
+        get(&sent.get(0), "timestamp").is_undefined(),
+        "at once: no timestamp"
+    );
+    let timestamp = get(&sent.get(1), "timestamp")
+        .as_f64()
+        .expect("a timestamp");
+    assert!(
+        (timestamp - page_due).abs() < 1.0,
+        "{timestamp} is the page clock at the instant due ({page_due})"
+    );
+
+    Reflect::set(&output, &"sendThrows".into(), &"InvalidStateError".into()).unwrap();
+    assert!(sink.is_alive());
+    assert_eq!(sink.queue_timed(&batch[..1]).packets(), 1);
+    assert_eq!(sink.losses(), Losses::lost(1));
+    assert!(!sink.is_alive(), "a disconnected port ends the output");
+
+    assert_eq!(session.input_fault(&keys), None);
+    Reflect::set(&input, &"state".into(), &"disconnected".into()).unwrap();
+    call(&input, "onstatechange", &[Object::new().into()]);
+    assert_eq!(session.input_fault(&keys), Some(InputFault::DriverClosed));
+    let _ = events.pending().count();
+    call(&get(&navigator, "access"), "fire", &[]);
     let seen: Vec<_> = events.pending().collect();
     assert!(
         matches!(&seen[..], [DeviceEvent::Removed(info)] if info.name == "Mock Keys"),
         "{seen:?}"
     );
+
+    drop(sink);
+    session.disconnect_all_inputs();
+    assert!(
+        get(&input, "onmidimessage").is_falsy(),
+        "the callback is cleared"
+    );
+    assert_eq!(get(&input, "closed").as_f64(), Some(1.0));
+    assert_eq!(get(&output, "closed").as_f64(), Some(1.0));
+}
+
+fn now_ms() -> f64 {
+    let performance = get(&js_sys::global(), "performance");
+    call(&performance, "now", &[]).as_f64().unwrap()
 }

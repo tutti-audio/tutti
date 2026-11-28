@@ -37,7 +37,8 @@ pub enum InputFault {
     /// A descriptor of the port the input reads reported an error or hang-up
     /// (ALSA's `Wait::Broken`).
     PortBroken,
-    /// The driver closed the device (winmm's `MIM_CLOSE`).
+    /// The driver closed the device (winmm's `MIM_CLOSE`), or the browser reports the Web
+    /// MIDI port `disconnected` or would not open it.
     DriverClosed,
     /// The input's worker could not give a buffer back to the driver (winmm),
     /// so the port goes quiet as its buffers fill.
