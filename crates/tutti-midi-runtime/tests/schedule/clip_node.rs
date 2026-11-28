@@ -1019,34 +1019,103 @@ fn a_chased_program_carries_the_bank_in_force() {
     assert_eq!(programs, vec![(7, Some(1))]);
 }
 
-/// **The Channel Mode messages are not chased** (CC 120 to 127, M1 p.20):
-/// they are commands, and Reset All Controllers re-sent after the chased
-/// controllers would undo them. Volume, Reset All Controllers, then Volume
-/// again: a render past all three chases the last Volume and nothing else.
+/// **The Channel Mode messages and the note-ending commands are not chased**
+/// (CC 120 and 122 to 127, M1 p.20): they are commands, and one re-sent after the
+/// chased controllers would act again. Volume, each command, then Volume again: a
+/// render past all of them chases the last Volume and nothing else.
 #[test]
 fn channel_mode_messages_are_not_chased() {
     let (g, c) = (MidiGroup::FIRST, MidiChannel::FIRST);
-    let clip = MidiClipNode::from(MidiClipConfig::default().events(ClipEvents::from_iter([
-        at(
-            10,
-            midi::cc(Address::new(g, c), CCNumber::VOLUME, 0x1000_0000),
-        ),
-        at(20, midi::cc(Address::new(g, c), CCNumber::of(121), 0)),
-        at(
-            30,
-            midi::cc(Address::new(g, c), CCNumber::VOLUME, 0x2000_0000),
-        ),
-        at(40, midi::cc(Address::new(g, c), CCNumber::ALL_SOUND_OFF, 0)),
-    ])));
+    let cc = |n: u8, v| midi::cc(Address::new(g, c), CCNumber::of(n), v);
+    let mut events = vec![at(10, cc(7, 0x1000_0000))];
+    events.extend((120..=127).filter(|&n| n != 121).map(|n| at(20, cc(n, 0))));
+    events.push(at(30, cc(7, 0x2000_0000)));
+    let clip = MidiClipNode::from(
+        MidiClipConfig::default().events(events.into_iter().collect::<ClipEvents>()),
+    );
     let (_ed, mut exec, _c, seen) = rig(clip, 512);
     exec.process(512, &rolling(96_000), &[], &mut []);
+    assert_eq!(heard(&seen), vec![(0, cc(7, 0x2000_0000))]);
+}
+
+/// **Reset All Controllers (RP-015, M2-104 Appendix B.2) resets what the chase
+/// restores**: after it, a render that starts later chases Modulation (with its
+/// LSB), Expression 127, the pedals, the pressure and the bend at their reset
+/// values, not the values set before it; the program, Volume, Pan and a
+/// parameter set before it are still chased, another channel is untouched, the
+/// reset itself is never sent, and a start before it chases the old values. A
+/// setter on the reset's beat after it, and one after it, win over it.
+#[test]
+fn a_chase_past_reset_all_controllers_restores_its_values() {
+    let (g, c0, c1) = (MidiGroup::FIRST, MidiChannel::FIRST, MidiChannel::of(1));
+    let a0 = Address::new(g, c0);
+    let cc = |ch, n: u8, v| midi::cc(Address::new(g, ch), CCNumber::of(n), v);
+    let program = midi::program_change(a0, 5, None);
+    let range = midi::registered(a0, Rpn::PITCH_BEND_SENSITIVITY, 0x1800_0000);
+    let beat = |b: u64| b * 24_000;
+    let events = vec![
+        at(beat(1), program),
+        at(beat(1), range),
+        at(beat(1), bend(0, 0x7000_0000)),
+        at(beat(1), cc(c0, 1, 0x4000_0000)),
+        at(beat(1), cc(c0, 7, 0x5000_0000)),
+        at(beat(1), cc(c0, 10, 0x2000_0000)),
+        at(beat(1), cc(c0, 11, 0x1000_0000)),
+        at(beat(1), cc(c0, 64, 0xFFFF_FFFF)),
+        at(beat(1), midi::channel_pressure(a0, 0x3000_0000)),
+        at(beat(1), cc(c1, 1, 0x4000_0000)),
+        at(beat(2), cc(c0, 121, 0)),
+    ];
+    let heard_from = |frame: u64, after: &[TimedMidiEvent]| {
+        let clip = MidiClipNode::from(
+            MidiClipConfig::default()
+                .events(events.iter().chain(after).copied().collect::<ClipEvents>()),
+        );
+        let (_ed, mut exec, _c, seen) = rig(clip, 512);
+        exec.process(512, &rolling(frame), &[], &mut []);
+        heard(&seen).iter().map(|&(_, u)| u).collect::<Vec<Ump>>()
+    };
+    let reset = vec![
+        program,
+        range,
+        cc(c0, 1, 0),
+        cc(c0, 7, 0x5000_0000),
+        cc(c0, 10, 0x2000_0000),
+        cc(c0, 11, 0xFFFF_FFFF),
+        cc(c0, 33, 0),
+        cc(c0, 43, 0),
+        cc(c0, 64, 0),
+        cc(c0, 65, 0),
+        cc(c0, 66, 0),
+        cc(c0, 67, 0),
+        midi::channel_pressure(a0, 0),
+        bend(0, 0x8000_0000),
+        cc(c1, 1, 0x4000_0000),
+    ];
+    assert_eq!(heard_from(beat(3), &[]), reset);
     assert_eq!(
-        heard(&seen),
-        vec![(
-            0,
-            midi::cc(Address::new(g, c), CCNumber::VOLUME, 0x2000_0000)
-        )]
+        heard_from(beat(1) + beat(1) / 2, &[]),
+        vec![
+            program,
+            range,
+            cc(c0, 1, 0x4000_0000),
+            cc(c0, 7, 0x5000_0000),
+            cc(c0, 10, 0x2000_0000),
+            cc(c0, 11, 0x1000_0000),
+            cc(c0, 64, 0xFFFF_FFFF),
+            midi::channel_pressure(a0, 0x3000_0000),
+            bend(0, 0x7000_0000),
+            cc(c1, 1, 0x4000_0000),
+        ]
     );
+    let after = [
+        at(beat(2), cc(c0, 1, 0x2000_0000)),
+        at(beat(2) + beat(1) / 2, bend(0, 0x6000_0000)),
+    ];
+    let mut wins = reset.clone();
+    wins[2] = cc(c0, 1, 0x2000_0000);
+    wins[13] = bend(0, 0x6000_0000);
+    assert_eq!(heard_from(beat(3), &after), wins);
 }
 
 /// **A chase larger than the port is cut short, and what is cut is counted.**

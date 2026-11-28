@@ -55,6 +55,7 @@ const cc_number::CCNumber::SOSTENUTO
 const cc_number::CCNumber::SUSTAIN
 const cc_number::CCNumber::VELOCITY_PREFIX
 const cc_number::CCNumber::VOLUME
+const channel_state::ChannelState::RESET_ALL_CONTROLLERS
 const control_value::ControlValue::CENTER
 const control_value::ControlValue::MAX
 const control_value::ControlValue::MIN
@@ -202,6 +203,7 @@ fn cc_number::CCNumber::lsb
 fn channel_state::ChannelEffect::ends_notes
 fn channel_state::ChannelEffect::of_midi1
 fn channel_state::ChannelEffect::of_midi2
+fn channel_state::ChannelState::reset_value
 fn control_value::ControlValue::from_normalized
 fn control_value::ControlValue::from_registered
 fn control_value::ControlValue::get
