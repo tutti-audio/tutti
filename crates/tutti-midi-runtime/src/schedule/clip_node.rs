@@ -316,8 +316,9 @@ struct Setter {
 /// Notes are not chased (a note the playhead lands inside is not started),
 /// nor are per-note controllers, which live with their notes, nor relative
 /// controllers, which add to what is there, nor the commands
-/// ([`ChannelEffect`]): All Sound Off, All Notes Off, Reset All Controllers and
-/// the modes would undo what the chase just restored.
+/// ([`ChannelEffect`]): All Sound Off, All Notes Off and the modes are
+/// commands, not values, and Reset All Controllers is not sent but
+/// [`chase_table`] folds it into the states it resets.
 fn held_by(voice: Voice2) -> Option<ChannelState> {
     match ChannelEffect::of_midi2(voice) {
         Some(ChannelEffect::Sets(state)) => Some(state),
@@ -330,7 +331,11 @@ fn held_by(voice: Voice2) -> Option<ChannelState> {
 /// A Program Change with no bank (none was selected since the last, so the
 /// channel keeps its bank) is held with the bank in force at its beat, so a
 /// chase to it selects the timeline's bank, not whatever the receiver was
-/// last on. Control thread.
+/// last on. A Reset All Controllers (RP-015) at a beat is a setter, of the
+/// value it gives, in the row of each state [`ChannelState::RESET_BY_RESET_ALL`]
+/// names on its channel: the receiver's earlier state is unknown, so the chase
+/// restores the reset value instead of dropping the earlier setters. Control
+/// thread.
 fn chase_table(events: &[ClipEvent]) -> Box<[Box<[Setter]>]> {
     let mut table: BTreeMap<(usize, usize, ChannelState), Vec<Setter>> = BTreeMap::new();
     let mut banks: HashMap<(usize, usize), Bank> = HashMap::new();
@@ -338,10 +343,24 @@ fn chase_table(events: &[ClipEvent]) -> Box<[Box<[Setter]>]> {
         let Ok(Message::Midi2(address, voice)) = e.timed.event().decode() else {
             continue;
         };
+        let channel = (address.group.index(), address.channel.index());
+        if ChannelEffect::of_midi2(voice) == Some(ChannelEffect::ResetsControllers) {
+            for state in ChannelState::RESET_BY_RESET_ALL {
+                if let Some(value) = state.reset_value() {
+                    table
+                        .entry((channel.0, channel.1, state))
+                        .or_default()
+                        .push(Setter {
+                            beat: e.timed.beat(),
+                            ump: Ump::from(Message::Midi2(address, value)),
+                        });
+                }
+            }
+            continue;
+        }
         let Some(held) = held_by(voice) else {
             continue;
         };
-        let channel = (address.group.index(), address.channel.index());
         let mut ump = e.timed.event();
         if let Voice2::ProgramChange { program, bank } = voice {
             match bank {

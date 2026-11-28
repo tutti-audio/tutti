@@ -508,27 +508,22 @@ impl Record {
     }
 
     /// Reset All Controllers (RP-015, Response to Reset All Controllers) resets
-    /// Modulation (CC 1), Expression (CC 11), the pedals (CC 64 to 67), the
-    /// RPN/NRPN select, pitch bend, channel pressure and poly pressure, and not
-    /// the program, the bank select, volume, pan, the effects and sound
-    /// controllers or the parameters' values. The record forgets those it holds
-    /// of that list (poly pressure is not kept) and puts the lane's select on
+    /// the states [`ChannelState::RESET_BY_RESET_ALL`] lists, and the RPN/NRPN
+    /// select, and not the program, the bank select, volume, pan, the effects and
+    /// sound controllers or the parameters' values. The record forgets those it
+    /// holds of the list (poly pressure is not kept) and puts the lane's select on
     /// the Null pair, so a data entry after it is stored under no parameter.
     /// MIDI 1.0 and MIDI 2.0 take this branch alike.
     fn reset_controllers(&mut self, lane: GroupChannelIndex) {
-        let pedals = CCNumber::SUSTAIN.get()..=CCNumber::SOFT_PEDAL.get();
         self.state.retain(|slot, _| {
             slot.lane != lane
                 || match slot.what {
-                    What::State(ChannelState::Controller(c)) => {
-                        c != CCNumber::MOD_WHEEL
-                            && c != CCNumber::EXPRESSION
-                            && !pedals.contains(&c.get())
-                    }
-                    What::State(ChannelState::Bend | ChannelState::Pressure) => false,
+                    What::State(state) => !ChannelState::RESET_BY_RESET_ALL.contains(&state),
                     _ => true,
                 }
         });
+        // The parameter select is not a `ChannelState`: RP-015 nulls it, so it goes
+        // to the Null pair (RPN 127/127).
         if self.state.contains_key(&selection(lane)) {
             let null = |controller| {
                 let voice = Voice1::control_change(controller, U7::MAX);
@@ -958,8 +953,8 @@ mod tests {
         assert_eq!(record.catch_up(), [cc1(124, 0), cc1(127, 0)]);
     }
 
-    /// RP-015: Reset All Controllers resets modulation, expression, the pedals,
-    /// bend, pressure and the parameter select, and leaves the program, volume,
+    /// RP-015: Reset All Controllers resets modulation, expression (with their
+    /// LSBs, M1 p.12), the pedals, bend, pressure and the parameter select, and leaves the program, volume,
     /// pan and the other controllers as they were.
     #[test]
     fn reset_all_controllers_forgets_exactly_what_rp015_resets() {
@@ -968,7 +963,9 @@ mod tests {
             cc1(7, 90),
             cc1(10, 30),
             cc1(1, 64),
+            cc1(33, 5),
             cc1(11, 40),
+            cc1(43, 6),
             cc1(64, 127),
             bend1(0x3000),
             pressure1(9),

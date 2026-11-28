@@ -130,19 +130,22 @@ impl ChannelState {
         }
     }
 
-    /// Reset All Controllers (RP-015) for the controllers this value holds:
-    /// Expression (#11) to 127, Modulation (#1) to 0, the pedals (#64, #65,
-    /// #66, #67) to 0 and channel pressure to 0, and nothing else: not Volume
-    /// (#7), Pan (#10), the sound controllers, nor the registered or
-    /// non-registered parameters (the sensitivity, the tuning and the
-    /// Modulation Depth Range stay), nor the Legato Footswitch (#68), which the
-    /// list does not name. The pitch wheel centres ([`VoiceAllocator`](crate::VoiceAllocator)
-    /// does it, for it tells the instrument), and the pedals #64 and #66 are
-    /// the note logic's.
+    /// Reset All Controllers (RP-015): each state of
+    /// [`tutti_ump::ChannelState::RESET_BY_RESET_ALL`] this value holds takes its
+    /// [`reset_value`](tutti_ump::ChannelState::reset_value), and Portamento goes
+    /// off. The parameters, Volume, Pan and the Legato Footswitch stay. The pedals
+    /// are the note logic's and the pitch wheel centres in
+    /// [`VoiceAllocator`](crate::VoiceAllocator), which tells the instrument.
     pub(crate) fn reset_controllers(&mut self) {
-        self.modulation = U14::of(0);
-        self.expression = with_msb(U7::of(127));
-        self.pressure = Normalized::of(0.0);
+        for state in tutti_ump::ChannelState::RESET_BY_RESET_ALL {
+            match state.reset_value() {
+                Some(Voice2::ControlChange { controller, value }) => {
+                    self.control(controller, value.to_u7());
+                }
+                Some(Voice2::ChannelPressure(value)) => self.set_pressure(value.normalized()),
+                _ => {}
+            }
+        }
         self.portamento = false;
     }
 
@@ -442,6 +445,42 @@ mod tests {
         let mut c = ChannelState::new(Semitones::new(2.0));
         c.control(CCNumber::PAN, U7::of(controller));
         c.pan()
+    }
+
+    /// RP-015: Reset All Controllers returns exactly the states of
+    /// `RESET_BY_RESET_ALL` this value holds (Modulation and Expression with their
+    /// LSBs, pressure, Portamento off) to a fresh channel's, and leaves Volume,
+    /// Pan, the Modulation Depth Range and the other controllers as they were.
+    #[test]
+    fn reset_all_controllers_returns_the_listed_states_and_keeps_the_rest() {
+        let fresh = ChannelState::new(Semitones::new(2.0));
+        let mut c = fresh;
+        for (controller, value) in [
+            (CCNumber::MOD_WHEEL, 64),
+            (CCNumber::MOD_WHEEL.lsb().unwrap(), 5),
+            (CCNumber::EXPRESSION, 40),
+            (CCNumber::EXPRESSION.lsb().unwrap(), 3),
+            (CCNumber::VOLUME, 90),
+            (CCNumber::PAN, 30),
+            (CCNumber::PORTAMENTO_TIME, 20),
+        ] {
+            c.control(controller, U7::of(value));
+        }
+        c.set_pressure(Normalized::of(0.5));
+        c.portamento = true;
+        c.set_modulation_range(RegisteredData::new(U7::of(3), U7::of(0)));
+        let (volume, pan, range, glide) =
+            (c.volume(), c.pan(), c.modulation_range(), c.portamento_time);
+        c.reset_controllers();
+        assert_eq!(c.modulation, fresh.modulation);
+        assert_eq!(c.expression, fresh.expression);
+        assert_eq!(c.pressure(), fresh.pressure());
+        assert!(!c.portamento());
+        assert_eq!(c.volume(), volume);
+        assert_eq!(c.pan(), pan);
+        assert_eq!(c.modulation_range(), range);
+        assert_eq!(c.portamento_time, glide);
+        assert_ne!(volume, fresh.volume());
     }
 
     /// RP-036: 64 (40H) is centre, values 0 and 1 both pan hard left, and
