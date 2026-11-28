@@ -526,16 +526,11 @@ impl Control for ClapLoaded {
     }
 
     /// Switches between real-time and offline rendering per `CLAP_EXT_RENDER`.
-    /// [`Unsupported`](ModeTold::Unsupported) when the plugin has no
-    /// `clap.render`, [`Refused`](ModeTold::Refused) when it refused.
+    /// [`Unsupported`](tutti_plugin_types::ModeAnswer::Unsupported) when the
+    /// plugin has no `clap.render`,
+    /// [`Refused`](tutti_plugin_types::ModeAnswer::Refused) when it refused.
     fn set_render_mode(&mut self, main: MainThreadMarker, mode: RenderMode) -> ModeTold {
-        if !self.plugin.supports_render() {
-            ModeTold::Unsupported
-        } else if self.plugin.set_render_offline(main, mode.is_offline()) {
-            ModeTold::Took
-        } else {
-            ModeTold::Refused
-        }
+        ModeTold::Answered(self.tell_mode(main, mode))
     }
 
     /// Nothing: CLAP reports the edits a plugin's own editor makes in the

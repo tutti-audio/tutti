@@ -889,11 +889,11 @@ macro_rules! fake_control {
                 mode: RenderMode,
             ) -> $crate::ModeTold {
                 if self.render_mode_support(main) != RenderModeSupport::Live {
-                    return $crate::ModeTold::Unsupported;
+                    return $crate::ModeTold::Answered($crate::ModeAnswer::Unsupported);
                 }
                 let code = if mode.is_offline() { 2 } else { 1 };
                 self.shared.told_mode.store(code, Ordering::Relaxed);
-                $crate::ModeTold::Took
+                $crate::ModeTold::Answered($crate::ModeAnswer::Took)
             }
 
             /// The fake reports no edits outside a block.
@@ -1011,7 +1011,7 @@ fake_control!(
 impl Loaded for FakeLoaded {
     type Processor = FakeProcessor;
     type Controller = FakeController;
-    type Answer = ModeAnswer;
+    type Later = std::convert::Infallible;
 
     const RESTARTS: RestartRules = RestartRules::CLAP;
 
@@ -1072,7 +1072,7 @@ impl Loaded for FakeLoaded {
                 sink,
                 values: self.values,
             },
-            mode: ModeAnswer::Took,
+            mode: Ok(ModeAnswer::Took),
         })
     }
 

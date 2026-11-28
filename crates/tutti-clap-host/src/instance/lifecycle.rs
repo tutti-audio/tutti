@@ -25,7 +25,7 @@ use tutti_clap_ffi::ActivateError;
 #[cfg(test)]
 use tutti_plugin_types::fake::{at_frame, unit_value};
 use tutti_plugin_types::{
-    Activation, Control, MIDI_STACK_BOUND, ModeAnswer, PluginError, Prepare, Refused, Request,
+    Activation, MIDI_STACK_BOUND, ModeAnswer, PluginError, Prepare, Refused, RenderMode, Request,
     taken,
 };
 use tutti_plugin_types::{MainThreadMarker, SampleRate};
@@ -61,6 +61,18 @@ pub(crate) fn plugin_error(error: ClapError) -> PluginError {
 }
 
 impl ClapLoaded {
+    /// Tells the plugin `mode` through `clap.render`: what it answered, which
+    /// [`Control::set_render_mode`](tutti_plugin_types::Control::set_render_mode) and an activation both report.
+    pub(super) fn tell_mode(&mut self, main: MainThreadMarker, mode: RenderMode) -> ModeAnswer {
+        if !self.plugin.supports_render() {
+            ModeAnswer::Unsupported
+        } else if self.plugin.set_render_offline(main, mode.is_offline()) {
+            ModeAnswer::Took
+        } else {
+            ModeAnswer::Refused
+        }
+    }
+
     /// Whether every one of the plugin's audio ports, inputs and outputs,
     /// advertised 64-bit support at the last port read (and it has at least
     /// one). Activating as `f64` requires this, because the host hands one
@@ -111,9 +123,10 @@ impl ClapLoaded {
 
         let max_block = prepare.max_block();
         // CLAP's render mode is `[main-thread]` and carries no activation
-        // constraint; a plugin without the extension has declined, which is
-        // not a failure.
-        let _ = Control::set_render_mode(&mut self, main, prepare.mode());
+        // constraint; a plugin without the extension has no mode, and one that
+        // refuses runs in the mode it had. Neither fails the activation: the
+        // answer is the activation's.
+        let mode = self.tell_mode(main, prepare.mode());
 
         // The plugin may have changed its ports since it was loaded or last
         // deactivated, and the 64-bit flag is part of them.
@@ -220,7 +233,7 @@ impl ClapLoaded {
         Ok(Activation {
             processor,
             controller,
-            mode: ModeAnswer::Took,
+            mode: Ok(mode),
         })
     }
 

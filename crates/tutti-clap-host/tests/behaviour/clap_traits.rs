@@ -20,9 +20,9 @@ use tutti_clap_test_plugin::{
 };
 use tutti_plugin_types::fake::{at_frame, unit_value};
 use tutti_plugin_types::{
-    Activation, Control, Controller, Flushed, Loaded, MaxBlock, PluginError, PluginIo, PluginTail,
-    Prepare, PresetId, ProcessContext, ProcessOutput, Processor, SampleRate, Samples, Widths,
-    Wraps,
+    Activation, Control, Controller, Flushed, Loaded, MaxBlock, ModeAnswer, PluginError, PluginIo,
+    PluginTail, Prepare, PresetId, ProcessContext, ProcessOutput, Processor, RenderMode,
+    SampleRate, Samples, Widths, Wraps,
 };
 use tutti_units::Normalized;
 use tutti_units::ParamId;
@@ -125,6 +125,17 @@ fn set_activate_refusal(rate: f64) {
             .get(b"tutti_test_plugin_set_activate_refusal\0")
             .expect("symbol");
         f(rate.to_bits(), 0);
+    }
+}
+
+fn set_refuse_offline(refuse: bool) {
+    unsafe {
+        let lib = libloading::Library::new(tutti_fixtures::clap_probe())
+            .expect("re-open reference plugin");
+        let f: libloading::Symbol<unsafe extern "C" fn(u32)> = lib
+            .get(b"tutti_test_plugin_set_refuse_offline\0")
+            .expect("symbol");
+        f(u32::from(refuse));
     }
 }
 
@@ -355,6 +366,34 @@ fn a_refused_activation_hands_the_plugin_back() {
     let Activation { .. } = loaded
         .activate(main_thread(), prepare())
         .expect("activates at a rate it takes");
+}
+
+/// **An activation answers the render mode `clap.render` gave it**: the mode
+/// it asked is taken, or refused with the plugin activated and running in the
+/// mode it had (`ext/render.h`: `set` returns whether the mode was set).
+#[test]
+fn an_activation_answers_what_clap_render_said_to_its_mode() {
+    let probe = Probe::acquire();
+    let offline = prepare().with_mode(RenderMode::Offline);
+
+    let taken = probe
+        .load()
+        .activate(main_thread(), offline)
+        .expect("activates in offline mode");
+    assert_eq!(taken.mode, Ok(ModeAnswer::Took));
+    drop(taken);
+
+    set_refuse_offline(true);
+    let refused = probe.load().activate(main_thread(), offline);
+    set_refuse_offline(false);
+    let refused = refused.expect("a refused mode does not refuse the activation");
+    assert_eq!(refused.mode, Ok(ModeAnswer::Refused));
+
+    let realtime = probe
+        .load()
+        .activate(main_thread(), prepare())
+        .expect("activates in real time");
+    assert_eq!(realtime.mode, Ok(ModeAnswer::Took));
 }
 
 /// **The halves of two activations are refused, and both come back.**

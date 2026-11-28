@@ -114,7 +114,7 @@ impl Controller for Vst2Controller {
 impl Loaded for Vst2Loaded {
     type Processor = Vst2Processor;
     type Controller = Vst2Controller;
-    type Answer = ModeAnswer;
+    type Later = std::convert::Infallible;
 
     /// `audioMasterIOChanged` restarts the plugin (deactivate, activate), which re-reads the
     /// pins the render buffers are sized from and re-declares the node's shape, as CLAP's and
@@ -135,7 +135,8 @@ impl Loaded for Vst2Loaded {
     /// `effFlagsCanDoubleReplacing`: the opcode states the width the host WILL
     /// call the plugin at, and a plugin told 64 that is then called at 32 may
     /// route `processReplacing` to a stub. The render mode needs no call: it
-    /// answers `audioMasterGetCurrentProcessLevel`.
+    /// answers `audioMasterGetCurrentProcessLevel`, and the spec has no refusal,
+    /// so the activation answers it taken.
     ///
     /// Whatever the plugin asked of the host from inside the activation about
     /// its pins, latency or tail is answered by the reads after it, and is
@@ -230,7 +231,7 @@ impl Loaded for Vst2Loaded {
         Ok(Activation {
             processor,
             controller: Vst2Controller::new(self),
-            mode: ModeAnswer::Took,
+            mode: Ok(ModeAnswer::Took),
         })
     }
 

@@ -284,7 +284,7 @@ rec_control!(RecController);
 impl Loaded for Rec {
     type Processor = RecProcessor;
     type Controller = RecController;
-    type Answer = ModeAnswer;
+    type Later = std::convert::Infallible;
     const RESTARTS: RestartRules = RestartRules::CLAP;
 
     fn widths(&mut self, _: MainThreadMarker) -> Widths {
@@ -303,7 +303,7 @@ impl Loaded for Rec {
                 origin: self.origin,
                 work: self.work,
             },
-            mode: ModeAnswer::Took,
+            mode: Ok(ModeAnswer::Took),
         })
     }
 
@@ -909,17 +909,11 @@ fn a_node_built_over_an_activated_plugin_has_no_origin_to_fork_from() {
     let wiring = loaded.wiring(main);
     let descriptor = loaded.info().clone();
     let prepare = Prepare::new(SR, MaxBlock::new(Samples::new(64)).expect("a block"));
-    let Ok(Activation {
-        processor,
-        controller,
-        ..
-    }) = loaded.activate(main, prepare)
-    else {
+    let Ok(activation) = loaded.activate(main, prepare) else {
         panic!("the recording plugin activates");
     };
     let client = tutti_plugin_host::client_over::<Rec, f32>(
-        processor,
-        controller,
+        activation,
         prepare,
         descriptor,
         &wiring,
@@ -1085,19 +1079,13 @@ fn a_rebuilt_nodes_overflow_is_counted_once_in_the_shared_controls() {
     let wiring = loaded.wiring(main);
     let descriptor = loaded.info().clone();
     let prepare = Prepare::new(SR, MaxBlock::new(Samples::new(128)).expect("a block"));
-    let Ok(Activation {
-        processor,
-        controller,
-        ..
-    }) = loaded.activate(main, prepare)
-    else {
+    let Ok(activation) = loaded.activate(main, prepare) else {
         panic!("the recording plugin activates");
     };
     let (controls, _reports) =
         tutti_plugin_host::PluginControls::new(Samples::new(0), PluginTail::None, SR);
     let client = tutti_plugin_host::client_over::<Rec, f32>(
-        processor,
-        controller,
+        activation,
         prepare,
         descriptor,
         &wiring,

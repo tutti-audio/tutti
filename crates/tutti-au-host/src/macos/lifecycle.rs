@@ -30,7 +30,7 @@ pub(super) const WIDTHS: Widths = Widths::F32;
 impl Loaded for AuLoaded {
     type Processor = AuProcessor;
     type Controller = AuController;
-    type Answer = ModeAnswer;
+    type Later = std::convert::Infallible;
 
     /// AU re-reads: latency and tail are plain property reads with no documented
     /// requirement that the unit be uninitialized, and the property listener
@@ -47,7 +47,9 @@ impl Loaded for AuLoaded {
     ///
     /// The stream is configured at `prepare`'s rate and block ceiling first
     /// (rolled back if the unit refuses), the render mode is written (the
-    /// property is only honoured at `AudioUnitInitialize`), and the input render
+    /// property is only honoured at `AudioUnitInitialize`; the activation
+    /// answers whether the unit took it, refused it, or has no such property),
+    /// and the input render
     /// callback is installed ONCE, off the renderer's heap-pinned scratch, never
     /// per block on the render thread. The callback is gated on `has_input`, the
     /// AU's own answer to "is there an input bus": setting a render callback on
@@ -132,9 +134,17 @@ impl AuLoaded {
         // Written only when it changes, and before `initialize`: a unit that
         // sizes an oversampling or look-ahead buffer from the flag does so there.
         let offline = prepare.mode().is_offline();
-        if offline != self.wrote_offline() {
-            self.write_render_mode(offline);
-        }
+        // A unit that never took the property has no render mode (it renders
+        // the same either way); one that did and refuses this write runs in the
+        // mode it had.
+        let had_mode = self.render_mode_accepted();
+        let mode = if offline == self.wrote_offline() || self.write_render_mode(offline) {
+            ModeAnswer::Took
+        } else if had_mode {
+            ModeAnswer::Refused
+        } else {
+            ModeAnswer::Unsupported
+        };
 
         // The unit's own protocol, read before `AudioUnitInitialize` (the
         // header: it should not change after). It is what `send_midi` delivers
@@ -228,7 +238,7 @@ impl AuLoaded {
         Ok(Activation {
             processor,
             controller: AuController::new(self, ranges),
-            mode: ModeAnswer::Took,
+            mode: Ok(mode),
         })
     }
 }

@@ -910,22 +910,12 @@ fn an_adopted_plugin_is_in_the_state_a_driven_activation_leaves() {
     let (plugin, loaded) = FakePlugin::new();
     plugin.set_latency(Samples::new(32));
     let wiring = Control::wiring(&loaded, main());
-    let Activation {
-        processor,
-        controller,
-        ..
-    } = match loaded.activate(main(), prepare(48_000.0)) {
-        Ok(halves) => halves,
-        Err(_) => panic!("the fake activates"),
+    let Ok(activation) = loaded.activate(main(), prepare(48_000.0)) else {
+        panic!("the fake activates");
     };
     let (mut hand, mut rt) = Hand::threaded();
-    let (lifecycle, state) = Lifecycle::<FakeLoaded>::adopt(
-        processor,
-        controller,
-        prepare(48_000.0),
-        &wiring,
-        &mut hand,
-    );
+    let (lifecycle, state) =
+        Lifecycle::<FakeLoaded>::adopt(activation, prepare(48_000.0), &wiring, &mut hand);
 
     assert_eq!(state.stage(), driven.state.stage());
     assert_eq!(state.applied(), driven.state.applied());

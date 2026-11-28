@@ -91,9 +91,10 @@ pub(crate) struct ControlBackend<L: InProcess> {
 pub(crate) struct Reporting {
     pub(crate) invalidate: crate::InvalidateSink,
     pub(crate) transport: crate::TransportSink,
-    /// Deliver only what the instance reports of a rate (a refusal, its
-    /// restoring): an out-of-process plugin's own listener reports the rest.
-    pub(crate) rates_only: bool,
+    /// Deliver only what the instance reports of a setting (a refused rate,
+    /// its restoring, a mode not applied): an out-of-process plugin's own
+    /// listener reports the rest.
+    pub(crate) settings_only: bool,
 }
 
 impl Reporting {
@@ -111,17 +112,18 @@ impl Reporting {
             reports,
         } = changes;
         for report in reports {
-            if !self.rates_only
+            if !self.settings_only
                 || matches!(
                     report,
-                    tutti_plugin_types::PluginInvalidation::RateRefused(_)
-                        | tutti_plugin_types::PluginInvalidation::RateRestored
+                    PluginInvalidation::RateRefused(_)
+                        | PluginInvalidation::RateRestored
+                        | PluginInvalidation::RenderModeNotApplied { .. }
                 )
             {
                 self.invalidate.fire(report);
             }
         }
-        if self.rates_only {
+        if self.settings_only {
             return;
         }
         if let Some(samples) = latency {

@@ -568,7 +568,7 @@ pub(super) fn latest_per_parameter(
 impl Loaded for Vst3Loaded {
     type Processor = ProcessorAny;
     type Controller = Vst3Controller;
-    type Answer = ModeAnswer;
+    type Later = std::convert::Infallible;
 
     /// VST3 restarts for latency and for the buses (`kIoChanged`).
     const RESTARTS: RestartRules = RestartRules::VST3;
@@ -587,10 +587,10 @@ impl Loaded for Vst3Loaded {
         main: MainThreadMarker,
         prepare: Prepare,
     ) -> Result<tutti_plugin_types::Activation<Self>, Refused<Self>> {
-        // `ProcessSetup::processMode` rides `IAudioProcessor::setupProcessing`,
-        // whose failure refuses the activation: an activation that took ran in
-        // the mode it asked.
-        let mode = ModeAnswer::Took;
+        // `ProcessSetup::processMode` rides `IAudioProcessor::setupProcessing`
+        // (`pluginterfaces/vst/ivstaudioprocessor.h`), whose failure refuses
+        // the activation: an activation that took ran in the mode it asked.
+        let mode = Ok(ModeAnswer::Took);
         match prepare.format() {
             FloatWidth::F64 => self
                 .activate_typed::<f64>(main, prepare)

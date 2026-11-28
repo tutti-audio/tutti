@@ -26,7 +26,9 @@ pub enum RenderModeSupport {
     Live,
     /// The plugin reads the mode only when it is activated: VST3's
     /// `setupProcessing`, AU's `AudioUnitInitialize`. A change is a
-    /// deactivation and an activation in the new mode.
+    /// deactivation and an activation in the new mode, whose answer
+    /// ([`Activation::mode`](crate::Activation::mode)) says which mode the
+    /// plugin runs in.
     OnActivation,
     /// The plugin has no render mode (a CLAP plugin without `clap.render`, an
     /// Audio Unit that refuses `kAudioUnitProperty_OfflineRender`) and renders
@@ -35,9 +37,7 @@ pub enum RenderModeSupport {
     Unsupported,
 }
 
-/// What a plugin in this process did with the render mode it was told: its
-/// answer, at once. A served plugin's answer comes later, and
-/// [`ModeTold`] has the variant that waits for it.
+/// What a plugin answered to the render mode it was told.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ModeAnswer {
     /// The plugin runs in the mode.
@@ -45,33 +45,22 @@ pub enum ModeAnswer {
     /// The plugin has a render mode and did not take this one: it runs in the
     /// mode it had.
     Refused,
-    /// The plugin has no render mode to tell.
+    /// The plugin has no render mode to tell. Asked one anyway, the lifecycle
+    /// reads a live tell as a refusal: the plugin did not take it. An
+    /// activation that answers it leaves the mode with the host, and reports
+    /// nothing.
     Unsupported,
-}
-
-impl From<ModeAnswer> for ModeTold {
-    fn from(answer: ModeAnswer) -> Self {
-        match answer {
-            ModeAnswer::Took => Self::Took,
-            ModeAnswer::Refused => Self::Refused,
-            ModeAnswer::Unsupported => Self::Unsupported,
-        }
-    }
 }
 
 /// What a plugin did with the render mode it was told
-/// ([`Control::set_render_mode`](crate::Control::set_render_mode)).
+/// ([`Control::set_render_mode`](crate::Control::set_render_mode), or an
+/// activation).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ModeTold {
-    /// The plugin runs in the mode.
-    Took,
-    /// The plugin has a render mode and did not take this one: it runs in the
-    /// mode it had.
-    Refused,
-    /// The plugin has no render mode to tell. Asked one anyway, the lifecycle
-    /// reads it as a refusal: the plugin did not take it.
-    Unsupported,
+    /// The plugin answered at once.
+    Answered(ModeAnswer),
     /// The plugin was told and answers later, through
-    /// [`Control::take_answers`](crate::Control::take_answers).
+    /// [`Control::take_answers`](crate::Control::take_answers). An activation
+    /// that answers it runs in the mode it had until the answer comes.
     Asked,
 }

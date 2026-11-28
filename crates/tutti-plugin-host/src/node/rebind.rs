@@ -352,9 +352,7 @@ mod tests {
         Env, Node, Offset, ParamEvent, ParamRamp, PlayClock, TransportChanges, TransportPosition,
     };
     use tutti_plugin_types::fake::{Call, FakeLoaded, FakePlugin};
-    use tutti_plugin_types::{
-        Activation, Control, Layout, Loaded, PluginInvalidation, Prepare, Request,
-    };
+    use tutti_plugin_types::{Control, Layout, Loaded, PluginInvalidation, Prepare, Request};
     use tutti_tempo::TempoMap;
     use tutti_units::{Bpm, Frame, ParamId, SampleRate, Samples};
 
@@ -426,16 +424,11 @@ mod tests {
         }
         let descriptor = loaded.info().clone();
         let prepare = Prepare::new(SR, MaxBlock::new(Samples::new(4096)).expect("a block"));
-        let Ok(Activation {
-            processor,
-            controller,
-            ..
-        }) = loaded.activate(main, prepare)
-        else {
+        let Ok(activation) = loaded.activate(main, prepare) else {
             panic!("the fake activates");
         };
         let client = client_over::<FakeLoaded, f32>(
-            processor, controller, prepare, descriptor, &wiring, parameters, 0, None,
+            activation, prepare, descriptor, &wiring, parameters, 0, None,
         )
         .expect("the fake is narrow");
         let inner = Arc::clone(&client.inner);
@@ -458,17 +451,11 @@ mod tests {
         let wiring = loaded.wiring(main);
         let descriptor = loaded.info().clone();
         let prepare = Prepare::new(SR, MaxBlock::new(Samples::new(BLOCK)).expect("a block"));
-        let Ok(Activation {
-            processor,
-            controller,
-            ..
-        }) = loaded.activate(main, prepare)
-        else {
+        let Ok(activation) = loaded.activate(main, prepare) else {
             panic!("the fake activates");
         };
         let mut client = client_over::<FakeLoaded, f32>(
-            processor,
-            controller,
+            activation,
             prepare,
             descriptor,
             &wiring,
@@ -943,7 +930,7 @@ mod tests {
         let reporting = Reporting {
             invalidate: crate::InvalidateSink::new(),
             transport: crate::TransportSink::new(),
-            rates_only: false,
+            settings_only: false,
         };
         let sink = Arc::clone(&heard);
         let _hearing = reporting.invalidate.subscribe(move |e| sink.lock().push(e));

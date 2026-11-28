@@ -53,10 +53,10 @@ use tutti_rt::Mutex;
 use tutti_buffers::FloatWidth;
 use tutti_platform::{Executor, WeakExecutor};
 use tutti_plugin_types::{
-    Activation, ChunkCounters, Controller, IpcError, IpcResult, Loaded, MainThreadMarker, ModeTold,
-    ParamAccess, ParamWriteError, ParameterChanges, ParameterQueue, PluginDescriptor, PluginError,
-    PluginFormat, PluginRef, PluginResult, PluginTail, PluginWiring, Prepare, PresetId,
-    ProcessWake, Refused, Reopen, Request, RestartRules, ResyncKind, SampleRate, Samples,
+    Activation, ChunkCounters, Controller, Features, IpcError, IpcResult, Loaded, MainThreadMarker,
+    ModeAnswer, ParamAccess, ParamWriteError, ParameterChanges, ParameterQueue, PluginDescriptor,
+    PluginError, PluginFormat, PluginRef, PluginResult, PluginTail, PluginWiring, Prepare,
+    PresetId, ProcessWake, Refused, Reopen, Request, RestartRules, ResyncKind, SampleRate, Samples,
     StateError, StateUse, Stuck, Told, WaitSwitch, Widths,
 };
 use tutti_rt::AtomicCell;
@@ -988,6 +988,16 @@ impl Ipc {
             link.bridge.audio().set_reply_wait(None);
         }
         link.reserve(batcher.chunk());
+        // The server renders in the mode the activation asks: told on the
+        // command bus, which the blocks of this activation wait behind, and
+        // answered later as any live tell is.
+        let mode = if !link.loaded.features.contains(Features::RENDER_MODE) {
+            Ok(ModeAnswer::Unsupported)
+        } else if link.bridge.audio().set_render_mode(prepare.mode()) {
+            Err(())
+        } else {
+            Ok(ModeAnswer::Refused)
+        };
         let processor = IpcProcessor::new(Arc::clone(&link), batcher);
         Ok(Activation {
             processor,
@@ -995,7 +1005,7 @@ impl Ipc {
                 link,
                 activated: Some(Arc::new(snapshot)),
             },
-            mode: ModeTold::Took,
+            mode,
         })
     }
 }
@@ -1003,7 +1013,7 @@ impl Ipc {
 impl Loaded for Ipc {
     type Processor = IpcProcessor;
     type Controller = IpcController;
-    type Answer = ModeTold;
+    type Later = ();
 
     /// A change of the plugin's buses restarts it: the activation lays out a
     /// slab, a pipeline and a node for the new ones. A rate, a block and a

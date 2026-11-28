@@ -385,6 +385,16 @@ fn mock_featuring(
                         },
                     )
                 }
+                // The server answers each mode in order, as `Handle<SetRenderMode>`
+                // does; the plugin here takes every mode.
+                ControlRequest::SetRenderMode { mode } => reply_control(
+                    &served,
+                    id,
+                    &ControlReply::RenderModeSet {
+                        mode: *mode,
+                        outcome: crate::ModeOutcome::Took,
+                    },
+                ),
                 ControlRequest::SetEditorSize { size } => reply_control(
                     &served,
                     id,
@@ -1393,6 +1403,50 @@ fn a_plugin_without_a_render_mode_is_not_asked_for_one() {
     ));
     // A round trip after it: the control lane has sent all it was given.
     assert!(AnyThread::save_state(&controller, tutti_plugin_types::StateUse::Project).is_ok());
+    assert!(
+        !server.received.holds(|log: &[Sent]| log
+            .iter()
+            .any(|m| matches!(m, Sent::Control(ControlRequest::SetRenderMode { .. })))),
+        "nothing was queued"
+    );
+}
+
+/// **An activation tells the server the mode it asks, and answers `Asked`**: the
+/// server's answer comes later, as any live tell's. A plugin with no render mode
+/// is not told one, and its activation answers `Unsupported`.
+#[test]
+fn a_served_activation_tells_its_mode_and_answers_asked_or_unsupported() {
+    let _machine = machine_lock();
+    let (ipc, server) = mock();
+    let offline = prepare(32).with_mode(RenderMode::Offline);
+    let Ok(taken) = ipc.activate(main_thread(), offline) else {
+        panic!("the mock activates");
+    };
+    assert_eq!(taken.mode, Err(()), "answered later");
+    assert!(
+        server.wait_for(|log| log.iter().any(|m| matches!(
+            m,
+            Sent::Control(ControlRequest::SetRenderMode {
+                mode: RenderMode::Offline
+            })
+        ))),
+        "the server heard the activation's mode"
+    );
+
+    let (ipc, server) = mock_featuring(
+        tutti_plugin_types::PluginRef::file("test.vst3"),
+        tutti_plugin_types::PluginFormat::Vst3,
+        Some(crate::EditorLoader::new(
+            no_editor,
+            tutti_fixtures::detached_work(),
+        )),
+        tutti_plugin_types::Features::empty(),
+    );
+    let Ok(none) = ipc.activate(main_thread(), offline) else {
+        panic!("the mock activates");
+    };
+    assert_eq!(none.mode, Ok(tutti_plugin_types::ModeAnswer::Unsupported));
+    assert!(AnyThread::save_state(&none.controller, tutti_plugin_types::StateUse::Project).is_ok());
     assert!(
         !server.received.holds(|log: &[Sent]| log
             .iter()
