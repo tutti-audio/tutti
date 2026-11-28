@@ -2,7 +2,7 @@ use super::parse::{load, pinned_clap_sys};
 use super::{DIR, Row, TAG, VST3_PREFIX};
 use crate::gates::clap_sys::{self, Item};
 use crate::gates::lex::{self, blank_keeping_docs, skipped};
-use crate::gates::{Report, Tree, carry, midi_spec, sf2_spec, vst3_sdk};
+use crate::gates::{Report, Tree, carry, midi_spec, sf2_spec, vst3_sdk, webmidi_spec};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// One `/// Spec:` tag: its line, the ids it claims, and the name of the `fn`
@@ -77,11 +77,12 @@ pub(in crate::gates) struct Require {
     pub(in crate::gates) vst3: bool,
     pub(in crate::gates) midi: bool,
     pub(in crate::gates) sf2: bool,
+    pub(in crate::gates) webmidi: bool,
 }
 
 impl Require {
     /// `require` demands the `clap-sys` source and the VST3 SDK; `require-all`
-    /// also the MIDI and SoundFont spec texts.
+    /// also the MIDI, SoundFont and Web MIDI spec texts.
     pub(in crate::gates) fn parse(value: Option<&str>) -> Require {
         match value {
             Some("require") => Require {
@@ -89,12 +90,14 @@ impl Require {
                 vst3: true,
                 midi: false,
                 sf2: false,
+                webmidi: false,
             },
             Some("require-all") => Require {
                 clap: true,
                 vst3: true,
                 midi: true,
                 sf2: true,
+                webmidi: true,
             },
             _ => Require::default(),
         }
@@ -124,7 +127,7 @@ fn generated(rows: &[(String, Row)], prefix: &str) -> BTreeSet<[String; 4]> {
         .collect()
 }
 
-fn midi_quads(items: &[midi_spec::Item]) -> BTreeSet<[String; 4]> {
+fn quads(items: &[midi_spec::Item]) -> BTreeSet<[String; 4]> {
     items
         .iter()
         .map(|i| {
@@ -136,6 +139,43 @@ fn midi_quads(items: &[midi_spec::Item]) -> BTreeSet<[String; 4]> {
             ]
         })
         .collect()
+}
+
+/// What names a document whose text the rows are held to.
+struct Text<'a> {
+    /// The document as a finding names it.
+    label: &'a str,
+    /// The `conformance-inventory` argument that regenerates its rows.
+    recipe: &'a str,
+    /// The id prefix of its rows.
+    prefix: &'a str,
+}
+
+/// The rows of `text.prefix` equal the `items` the document's text gives
+/// (`(id, kind, section, facts)`), and each stores its sentence's digest.
+fn check_text(r: &mut Report, rows: &[(String, Row)], text: &Text, items: &[midi_spec::Item]) {
+    let (label, recipe) = (text.label, text.recipe);
+    let want = quads(items);
+    let have = generated(rows, text.prefix);
+    for q in want.difference(&have) {
+        r.fail(format!(
+            "{DIR}: the {label} text gives `{}` ({}, {}, {}) that no row matches; run `cargo xtask conformance-inventory {recipe}`",
+            q[0], q[1], q[2], q[3]
+        ));
+    }
+    for q in have.difference(&want) {
+        r.fail(format!(
+            "{DIR}: the {label} row `{}` ({}, {}, {}) is not what the text gives; run `cargo xtask conformance-inventory {recipe}`",
+            q[0], q[1], q[2], q[3]
+        ));
+    }
+    check_digests(
+        r,
+        rows,
+        label,
+        recipe,
+        items.iter().map(|i| (i.id.as_str(), i.text.as_str())),
+    );
 }
 
 /// Each extracted sentence's row stores the digest of that sentence: a row
@@ -168,6 +208,7 @@ pub(in crate::gates) fn check(
     clap: Result<&dyn Tree, String>,
     midi: &dyn Fn(&midi_spec::Doc) -> Result<String, String>,
     sf2: &dyn Fn() -> Result<String, String>,
+    webmidi: &dyn Fn() -> Result<String, String>,
     require: Require,
 ) -> Report {
     let mut r = Report::default();
@@ -260,32 +301,33 @@ pub(in crate::gates) fn check(
     for doc in midi_spec::DOCS {
         let label = doc.label;
         match midi(doc).and_then(|text| midi_spec::extract(doc, &text)) {
-            Ok(items) => {
-                let want = midi_quads(&items);
-                let have = generated(&rows, &format!("{}/", doc.prefix));
-                for q in want.difference(&have) {
-                    r.fail(format!(
-                        "{DIR}: the {label} text gives `{}` ({}, {}, {}) that no row matches; run `cargo xtask conformance-inventory midi`",
-                        q[0], q[1], q[2], q[3]
-                    ));
-                }
-                for q in have.difference(&want) {
-                    r.fail(format!(
-                        "{DIR}: the {label} row `{}` ({}, {}, {}) is not what the text gives; run `cargo xtask conformance-inventory midi`",
-                        q[0], q[1], q[2], q[3]
-                    ));
-                }
-                check_digests(
-                    &mut r,
-                    &rows,
+            Ok(items) => check_text(
+                &mut r,
+                &rows,
+                &Text {
                     label,
-                    "midi",
-                    items.iter().map(|i| (i.id.as_str(), i.text.as_str())),
-                );
-            }
+                    recipe: "midi",
+                    prefix: &format!("{}/", doc.prefix),
+                },
+                &items,
+            ),
             Err(why) if require.midi => r.fail(format!("{label} inventory not checked: {why}")),
             Err(why) => r.say(format!("{label} inventory not checked: {why}")),
         }
+    }
+    match webmidi().and_then(|text| webmidi_spec::extract(&text)) {
+        Ok(items) => check_text(
+            &mut r,
+            &rows,
+            &Text {
+                label: "Web MIDI",
+                recipe: "webmidi",
+                prefix: webmidi_spec::PREFIX,
+            },
+            &items,
+        ),
+        Err(why) if require.webmidi => r.fail(format!("Web MIDI inventory not checked: {why}")),
+        Err(why) => r.say(format!("Web MIDI inventory not checked: {why}")),
     }
     // A hand-written SF2 row names its section as `SF2 §<n>[.<n>]*`, checked with or
     // without the text; that the section exists is checked below, against the text.

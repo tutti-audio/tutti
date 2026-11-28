@@ -3811,9 +3811,14 @@ dependencies = [
  "gloo-timers",
  "js-sys",
  "tutti",
+ "tutti-buffers",
+ "tutti-graph",
  "tutti-midi-device",
  "tutti-midi-hardware",
+ "tutti-midi-runtime",
  "tutti-platform",
+ "tutti-ump",
+ "tutti-units",
  "wasm-bindgen-test",
 ]
 

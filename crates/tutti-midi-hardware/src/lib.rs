@@ -232,7 +232,7 @@
 //! | Linux | ALSA UMP sequencer | Needs alsa-lib ≥ 1.2.10. Kernel ≥ 6.5 converts UMP↔legacy at the port boundary, so it works against MIDI 1.0 hardware. |
 //! | Windows | Windows MIDI Services | UMP words end to end, each endpoint one duplex device. The service's endpoint watcher feeds the list, an output hands each packet to the service at its send time, and a PC without the service fails to open with a named error. No virtual endpoints. |
 //! | Windows (`winmm` feature) | Windows Multimedia (winmm) | MIDI 1.0 bytes, carried as MIDI 1.0 UMP and translated as a legacy ALSA port is. Polled device watch, no virtual ports. An output holds each event until its send time on a thread of its own. Replaces Windows MIDI Services, for a PC that has none. |
-//! | Web (`wasm32-unknown-unknown`) | Web MIDI API | MIDI 1.0 ports. [`Start`] is the browser's permission request, made with SysEx, and fails with a named error when the user or the page's policy refuses it or the browser has no Web MIDI. Lists the connected ports and watches the browser's `statechange`. Opening a port is [`MidiHardwareError::Unsupported`]. No virtual ports. |
+//! | Web (`wasm32-unknown-unknown`) | Web MIDI API | MIDI 1.0 ports. [`Start`] is the browser's permission request, made with SysEx, and fails with a named error when the user or the page's policy refuses it or the browser has no Web MIDI. Lists the connected ports and watches the browser's `statechange`. An input delivers each `MIDIMessageEvent` as MIDI 1.0 UMP on the instant its `timeStamp` gives, and a port that disconnects faults it; an output sends each message with `send(data, timestamp)`, the browser holding it until then. No virtual ports. |
 //! | Elsewhere | stub | Enumerates nothing, [`MidiHardwareError::Unsupported`] on open. |
 //!
 //! [`MidiSession::open`] picks one, once, at construction; nothing downstream learns
@@ -316,13 +316,13 @@ mod devices;
 mod endpoints;
 mod error;
 mod fault;
-// Only the ALSA, Windows Multimedia and Windows MIDI Services callbacks run through it: the
-// stub has none, and CoreMIDI's port catches a panic in its own.
+// Only the ALSA, Windows Multimedia, Windows MIDI Services and Web MIDI callbacks run through
+// it: the stub has none, and CoreMIDI's port catches a panic in its own.
 #[cfg_attr(
-    any(midi_backend = "none", midi_backend = "coremidi", midi_backend = "web"),
+    any(midi_backend = "none", midi_backend = "coremidi"),
     allow(
         dead_code,
-        reason = "only the ALSA, Windows Multimedia and Windows MIDI Services backends use it"
+        reason = "only the ALSA, Windows Multimedia, Windows MIDI Services and web backends use it"
     )
 )]
 mod guard;
@@ -344,7 +344,7 @@ mod start;
     ),
     allow(
         dead_code,
-        reason = "only the ALSA and CoreMIDI backends convert a clock"
+        reason = "only the ALSA and CoreMIDI backends use all of it: the web backend converts the page's clock without reading a pairing's own clock back"
     )
 )]
 mod stamp;
