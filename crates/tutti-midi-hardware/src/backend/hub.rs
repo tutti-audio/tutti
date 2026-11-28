@@ -94,6 +94,13 @@ impl HubState {
     }
 
     /// Whether the client is made.
+    #[cfg_attr(
+        midi_backend = "coremidi",
+        expect(
+            dead_code,
+            reason = "only the web backend asks the state; CoreMIDI asks its client, which exists before the state reads ready"
+        )
+    )]
     pub(crate) fn is_ready(&self) -> bool {
         matches!(self, Self::Ready)
     }
@@ -220,6 +227,13 @@ impl StartGate {
     }
 
     /// Whether the client is made.
+    #[cfg_attr(
+        midi_backend = "coremidi",
+        expect(
+            dead_code,
+            reason = "only the web backend asks the state; CoreMIDI asks its client, which exists before the state reads ready"
+        )
+    )]
     pub(crate) fn is_ready(&self) -> bool {
         self.cell.lock().0.is_ready()
     }
