@@ -4,7 +4,7 @@ use std::marker::PhantomData;
 use std::sync::Arc;
 
 use tutti_buffers::ChannelLayout;
-use tutti_graph::{HostValues, Initials, NodeConfig, Shared};
+use tutti_graph::{HasParam, HostValues, Initials, NodeConfig, Shared};
 use tutti_rt::{AtomicCell, Mutex};
 use tutti_units::{Amplitude, Cents, PlaybackRate, StretchFactor, UnitAddr, UnitParam};
 
@@ -354,6 +354,15 @@ impl<F: SamplerFloat, D: Drive> NodeConfig<F> for VoiceNodeConfig<F, D> {
             None => initials.published::<SteeringKind>(self.steering),
         }
     }
+}
+
+/// A voice's config has the params of the node it describes, in their units: the node's
+/// declaration, which names no float.
+impl<F: SamplerFloat, D: Drive, const P: u16> HasParam<P> for VoiceNodeConfig<F, D>
+where
+    VoiceNode<F>: HasParam<P>,
+{
+    type Unit = <VoiceNode<F> as HasParam<P>>::Unit;
 }
 
 /// The node a config describes. The values start at the config's: a resident

@@ -1580,7 +1580,7 @@ impl<F: Float> Node<F> for MemorySource<F> {
 // Its gain, as `UnitParam::Volume`.
 tutti_graph::declare_params!([F: Float] MemorySource<F>, n {
     Volume => Amplitude = &n.gain,
-});
+} config [F: Float] MemorySourceConfig<F>);
 
 impl<F: Float> ParamNode<F> for MemorySource<F> {
     /// Its gain, as [`UnitParam::Volume`].
