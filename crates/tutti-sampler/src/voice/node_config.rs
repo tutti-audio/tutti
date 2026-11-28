@@ -4,7 +4,7 @@ use std::marker::PhantomData;
 use std::sync::Arc;
 
 use tutti_buffers::ChannelLayout;
-use tutti_graph::{HasParam, HostValues, Initials, NodeConfig, Shared};
+use tutti_graph::{HasParam, HasParams, HostValues, Initials, NodeConfig, Shared};
 use tutti_rt::{AtomicCell, Mutex};
 use tutti_units::{Amplitude, Cents, PlaybackRate, StretchFactor, UnitAddr, UnitParam};
 
@@ -363,6 +363,11 @@ where
     VoiceNode<F>: HasParam<P>,
 {
     type Unit = <VoiceNode<F> as HasParam<P>>::Unit;
+}
+
+impl<F: SamplerFloat, D: Drive, const P: u16> HasParams<P> for VoiceNodeConfig<F, D> where
+    VoiceNode<F>: HasParams<P>
+{
 }
 
 /// The node a config describes. The values start at the config's: a resident
