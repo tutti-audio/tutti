@@ -122,6 +122,7 @@ fn a_dom_exception_name_maps_to_its_web_midi_error() {
 /// **A port is listed only while its state is `connected`** (W3C Web MIDI API,
 /// `MIDIPortDeviceState`: a disconnected device should not appear in the maps), as a
 /// MIDI 1.0 port named by `MIDIPort.id`, shown by its name or else its id.
+/// Spec: webmidi/5.4/id#9
 #[test]
 fn only_connected_ports_are_listed_as_midi_1_ports_named_by_their_id() {
     let listed = endpoints(
@@ -305,14 +306,15 @@ fn a_disconnected_port_faults_its_input() {
     assert_eq!(departed(&port("a", Some("Keys"), true)), None);
 }
 
-/// **`send` throws TypeError for data that is not a message and InvalidAccessError for SysEx
+/// **`send` throws TypeError for data that is not a message and NotAllowedError for SysEx
 /// without permission** (both: the port cannot carry it, so refused), InvalidStateError for a
 /// disconnected port (lost, and the output ends), and anything else is lost.
 #[test]
 fn a_thrown_send_is_counted_by_its_exception_name() {
     let of = SendFailure::from_dom_exception;
     assert_eq!(of("TypeError"), SendFailure::Invalid);
-    assert_eq!(of("InvalidAccessError"), SendFailure::Invalid);
+    assert_eq!(of("NotAllowedError"), SendFailure::Invalid);
+    assert_eq!(of("InvalidAccessError"), SendFailure::Other);
     assert_eq!(of("InvalidStateError"), SendFailure::Disconnected);
     assert_eq!(of("QuotaExceededError"), SendFailure::Other);
     assert_eq!(SendFailure::Invalid.losses(), Losses::refused(1));
@@ -354,6 +356,7 @@ fn sent(
 /// read once for a batch and not at all when nothing is timed. The clock read 5 s when
 /// `Instant` read `os`, so 20 ms after `os` is 5020 ms, and an instant before the clock's
 /// zero is not a time before it.
+/// Spec: webmidi/5.4.2/send#11
 #[test]
 fn a_timed_packet_is_sent_at_the_clock_reading_of_its_instant() {
     let os = Instant::now();
@@ -384,6 +387,7 @@ fn a_timed_packet_is_sent_at_the_clock_reading_of_its_instant() {
 /// **A MIDI 2.0 Note On is sent as the MIDI 1.0 bytes it translates to** (M2-104 Appendix D.3:
 /// velocity 0xC000 is 0x60), a SysEx7 message as one framed message at its last packet, and
 /// a message with no MIDI 1.0 form is counted and not sent.
+/// Spec: webmidi/5.4.2/send#4
 #[test]
 fn midi2_is_narrowed_and_sysex_is_joined_before_it_is_sent() {
     let os = Instant::now();

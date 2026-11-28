@@ -25,7 +25,7 @@ pub(in crate::backend) fn from_dom_exception(name: &str) -> MidiHardwareError {
 /// Why the browser did not send a message: the DOMException `send` threw, by name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::backend) enum SendFailure {
-    /// TypeError (the data is not a complete MIDI message) or InvalidAccessError (SysEx
+    /// TypeError (the data is not a complete MIDI message) or NotAllowedError (SysEx
     /// without the permission): the message cannot go on this port.
     Invalid,
     /// InvalidStateError: the port is disconnected, and stays so.
@@ -38,7 +38,7 @@ impl SendFailure {
     /// The failure the DOMException named `name` is, per the W3C Web MIDI API's `send()`.
     pub(in crate::backend) fn from_dom_exception(name: &str) -> Self {
         match name {
-            "TypeError" | "InvalidAccessError" => Self::Invalid,
+            "TypeError" | "NotAllowedError" => Self::Invalid,
             "InvalidStateError" => Self::Disconnected,
             _ => Self::Other,
         }

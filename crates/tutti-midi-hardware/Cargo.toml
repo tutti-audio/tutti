@@ -13,7 +13,7 @@ categories = ["multimedia::audio", "hardware-support"]
 [features]
 # One backend per OS, each a no-op off its OS: it enables that OS's ffi crate, and
 # `build.rs` names the backend from the target and these features. With none of them,
-# the backend is the stub, which lists no device.
+# the backend is the stub, which lists no device (off wasm32: Web MIDI needs no feature).
 default = ["alsa", "coremidi", "midi-services"]
 # The ALSA UMP sequencer on Linux (needs alsa-lib >= 1.2.10, else the stub).
 alsa = ["dep:tutti-alsa-ffi"]

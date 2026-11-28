@@ -440,4 +440,5 @@ adapter is [tutti-audio/bevy-tutti](https://github.com/tutti-audio/bevy-tutti).
   `midi-services`, `winmm`), each a no-op off its OS and forwarded by `tutti-session` and
   `tutti`; the defaults keep every platform's native backend (`winmm` is not one: with it on
   the Windows backend is winmm and not `midi-services`, so only the app turns it on), and
-  `default-features = false` is the stub.
+  `default-features = false` is the stub. Web MIDI is no feature: `wasm32-unknown-unknown`
+  selects it.
