@@ -608,7 +608,7 @@ impl SynthVoices {
     }
 
     /// Reset All Controllers (RP-015): the pedals come up, and the rest returns
-    /// to its normal position as [`tutti_ump::ChannelState::RESET_BY_RESET_ALL`]
+    /// to its normal position as [`tutti_ump::ChannelState::RESET_ALL_CONTROLLERS`]
     /// lists.
     pub(crate) fn reset_controllers(&mut self, channel: MidiChannel) {
         self.control(channel, tutti_ump::CCNumber::RESET_ALL, false);

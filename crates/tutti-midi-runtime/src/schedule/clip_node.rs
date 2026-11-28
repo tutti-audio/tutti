@@ -332,7 +332,7 @@ fn held_by(voice: Voice2) -> Option<ChannelState> {
 /// channel keeps its bank) is held with the bank in force at its beat, so a
 /// chase to it selects the timeline's bank, not whatever the receiver was
 /// last on. A Reset All Controllers (RP-015) at a beat is a setter, of the
-/// value it gives, in the row of each state [`ChannelState::RESET_BY_RESET_ALL`]
+/// value it gives, in the row of each state [`ChannelState::RESET_ALL_CONTROLLERS`]
 /// names on its channel: the receiver's earlier state is unknown, so the chase
 /// restores the reset value instead of dropping the earlier setters. Control
 /// thread.
@@ -345,7 +345,7 @@ fn chase_table(events: &[ClipEvent]) -> Box<[Box<[Setter]>]> {
         };
         let channel = (address.group.index(), address.channel.index());
         if ChannelEffect::of_midi2(voice) == Some(ChannelEffect::ResetsControllers) {
-            for state in ChannelState::RESET_BY_RESET_ALL {
+            for state in ChannelState::RESET_ALL_CONTROLLERS {
                 if let Some(value) = state.reset_value() {
                     table
                         .entry((channel.0, channel.1, state))

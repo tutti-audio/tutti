@@ -508,7 +508,7 @@ impl Record {
     }
 
     /// Reset All Controllers (RP-015, Response to Reset All Controllers) resets
-    /// the states [`ChannelState::RESET_BY_RESET_ALL`] lists, and the RPN/NRPN
+    /// the states [`ChannelState::RESET_ALL_CONTROLLERS`] lists, and the RPN/NRPN
     /// select, and not the program, the bank select, volume, pan, the effects and
     /// sound controllers or the parameters' values. The record forgets those it
     /// holds of the list (poly pressure is not kept) and puts the lane's select on
@@ -518,7 +518,7 @@ impl Record {
         self.state.retain(|slot, _| {
             slot.lane != lane
                 || match slot.what {
-                    What::State(state) => !ChannelState::RESET_BY_RESET_ALL.contains(&state),
+                    What::State(state) => !ChannelState::RESET_ALL_CONTROLLERS.contains(&state),
                     _ => true,
                 }
         });

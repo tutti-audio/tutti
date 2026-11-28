@@ -165,7 +165,7 @@ fn reset_all_controllers_resets_exactly_the_rp015_states_to_their_values() {
         let want = reset.then(|| Voice2::control_change(CCNumber::new(n).unwrap(), value));
         assert_eq!(state.reset_value(), want, "CC {n}");
         assert_eq!(
-            ChannelState::RESET_BY_RESET_ALL.contains(&state),
+            ChannelState::RESET_ALL_CONTROLLERS.contains(&state),
             reset,
             "CC {n}"
         );
@@ -183,5 +183,5 @@ fn reset_all_controllers_resets_exactly_the_rp015_states_to_their_values() {
         let parameter = ChannelState::Parameter(kind, U7::of(0), U7::of(0));
         assert_eq!(parameter.reset_value(), None);
     }
-    assert_eq!(ChannelState::RESET_BY_RESET_ALL.len(), 10);
+    assert_eq!(ChannelState::RESET_ALL_CONTROLLERS.len(), 10);
 }

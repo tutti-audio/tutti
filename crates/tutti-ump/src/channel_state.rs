@@ -55,7 +55,7 @@ impl ChannelState {
     /// (CC 33, CC 43) go with their MSBs: a receiver that gets an MSB sets its
     /// concept of the LSB to zero (M1 p.12). Not the program, the bank, Volume,
     /// Pan, the effects and sound controllers, nor the parameters.
-    pub const RESET_BY_RESET_ALL: [Self; 10] = [
+    pub const RESET_ALL_CONTROLLERS: [Self; 10] = [
         Self::Controller(CCNumber::MOD_WHEEL),
         Self::Controller(CCNumber::MOD_WHEEL.lsb().unwrap()),
         Self::Controller(CCNumber::EXPRESSION),
@@ -70,11 +70,11 @@ impl ChannelState {
 
     /// The MIDI 2.0 message that sets this state to the value Reset All
     /// Controllers gives it, or `None` for a state it keeps (exactly those not in
-    /// [`RESET_BY_RESET_ALL`](Self::RESET_BY_RESET_ALL)): Expression 127 (full
+    /// [`RESET_ALL_CONTROLLERS`](Self::RESET_ALL_CONTROLLERS)): Expression 127 (full
     /// scale), the other controllers and the pressure 0, the bend centred.
     #[must_use]
     pub fn reset_value(self) -> Option<Voice2> {
-        if !Self::RESET_BY_RESET_ALL.contains(&self) {
+        if !Self::RESET_ALL_CONTROLLERS.contains(&self) {
             return None;
         }
         match self {

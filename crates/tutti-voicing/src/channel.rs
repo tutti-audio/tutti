@@ -131,13 +131,13 @@ impl ChannelState {
     }
 
     /// Reset All Controllers (RP-015): each state of
-    /// [`tutti_ump::ChannelState::RESET_BY_RESET_ALL`] this value holds takes its
+    /// [`tutti_ump::ChannelState::RESET_ALL_CONTROLLERS`] this value holds takes its
     /// [`reset_value`](tutti_ump::ChannelState::reset_value), and Portamento goes
     /// off. The parameters, Volume, Pan and the Legato Footswitch stay. The pedals
     /// are the note logic's and the pitch wheel centres in
     /// [`VoiceAllocator`](crate::VoiceAllocator), which tells the instrument.
     pub(crate) fn reset_controllers(&mut self) {
-        for state in tutti_ump::ChannelState::RESET_BY_RESET_ALL {
+        for state in tutti_ump::ChannelState::RESET_ALL_CONTROLLERS {
             match state.reset_value() {
                 Some(Voice2::ControlChange { controller, value }) => {
                     self.control(controller, value.to_u7());
@@ -448,7 +448,7 @@ mod tests {
     }
 
     /// RP-015: Reset All Controllers returns exactly the states of
-    /// `RESET_BY_RESET_ALL` this value holds (Modulation and Expression with their
+    /// `RESET_ALL_CONTROLLERS` this value holds (Modulation and Expression with their
     /// LSBs, pressure, Portamento off) to a fresh channel's, and leaves Volume,
     /// Pan, the Modulation Depth Range and the other controllers as they were.
     #[test]
