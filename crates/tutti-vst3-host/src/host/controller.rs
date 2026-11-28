@@ -247,7 +247,9 @@ impl Wraps for Vst3Controller {
             return;
         }
         // A write the controller refuses (undeclared, read-only) has nothing to
-        // follow, as the Processor's own refusal.
+        // follow: the call that made the write answered the app that
+        // `ParamWriteError`, and the Processor counts its own refusal
+        // (`refused_edits`), so this one is not counted again.
         let _ = self.loaded_mut().set_parameter(main, id, value);
     }
 

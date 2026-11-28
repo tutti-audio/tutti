@@ -295,6 +295,24 @@ pub(super) struct Instance<L: Loaded> {
     /// The plugin re-read its declared table (or was rebuilt) since the map
     /// last took it.
     midi_map_stale: bool,
+    /// Counts the rates the plugin refused, as the lifecycle reports them: one
+    /// count per reported refusal, in either hosting. The node's controls own
+    /// the cell it adds to ([`count_refused_into`](Self::count_refused_into)).
+    rates_refused: Option<tutti_rt::TallyWriter<u64>>,
+    /// Counts the render modes an in-process plugin refused, as the lifecycle
+    /// reports them, into the same cell. A served plugin has none: its bridge
+    /// reports, and counts, each mode the server refused.
+    modes_refused: Option<tutti_rt::TallyWriter<u64>>,
+}
+
+/// Which of a plugin's refusals its node's lifecycle is the one to report,
+/// and so to count.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Refusals {
+    /// A rate and a render mode: an in-process plugin.
+    RatesAndModes,
+    /// A rate alone: a served plugin, whose bridge reports a refused mode.
+    Rates,
 }
 
 impl<L: InProcess> Instance<L> {
@@ -378,6 +396,8 @@ impl<L: Loaded> Instance<L> {
             figures: Arc::default(),
             midi_map: MidiMapSlot::new(&wiring),
             midi_map_stale: false,
+            rates_refused: None,
+            modes_refused: None,
         };
         this.bind_process_request();
         let refused = this.drive(main, Event::Op(HostOp::Activate(prepare)));
@@ -425,10 +445,26 @@ impl<L: Loaded> Instance<L> {
             figures: Arc::default(),
             midi_map: MidiMapSlot::new(wiring),
             midi_map_stale: false,
+            rates_refused: None,
+            modes_refused: None,
         };
         this.bind_process_request();
         this.publish_figures();
         (this, rt)
+    }
+
+    /// Counts the rates the plugin refuses into `counters`' cell from now on,
+    /// and the render modes too when `modes` (an in-process plugin, whose
+    /// lifecycle is the one place a mode refusal is reported), in place of the
+    /// cells held.
+    pub(super) fn count_refused_into(
+        &mut self,
+        counters: &crate::DeliveryCounters,
+        modes: Refusals,
+    ) {
+        let cell = &counters.losses.settings_refused;
+        self.rates_refused = Some(cell.writer());
+        self.modes_refused = matches!(modes, Refusals::RatesAndModes).then(|| cell.writer());
     }
 
     /// Binds the plugin's request to be processed to this instance's flag, once
@@ -471,6 +507,13 @@ impl<L: Loaded> Instance<L> {
         let changes = &mut self.changes;
         let reports = &mut self.reports;
         let midi_map_stale = &mut self.midi_map_stale;
+        let rates_refused = &self.rates_refused;
+        let modes_refused = &self.modes_refused;
+        let count = |cell: &Option<tutti_rt::TallyWriter<u64>>| {
+            if let Some(cell) = cell {
+                cell.add(1);
+            }
+        };
         // The lifecycle takes the state by value and hands the next back; a
         // fresh state is no allocation, so the one held is moved, not cloned.
         let state = std::mem::replace(&mut self.state, Lifecycle::<L>::initial_state());
@@ -486,6 +529,7 @@ impl<L: Loaded> Instance<L> {
                         reason,
                         recovery,
                     } => {
+                        count(rates_refused);
                         trouble = Some(Trouble::Refused {
                             rate,
                             reason,
@@ -503,6 +547,7 @@ impl<L: Loaded> Instance<L> {
                         });
                     }
                     Notice::ModeRefused { mode } => {
+                        count(modes_refused);
                         reports.push(PluginInvalidation::RenderModeNotApplied { mode });
                     }
                     Notice::Lost { reason } => {
@@ -647,7 +692,18 @@ impl<L: Loaded> Instance<L> {
         main: MainThreadMarker,
         successor: Successor<L::Processor>,
         wake: Arc<WakeSlot>,
+        counters: &crate::DeliveryCounters,
     ) {
+        // The node that takes the Processor is the one whose controls count the
+        // changes an in-process plugin refuses from here on.
+        if self.rates_refused.is_some() {
+            let modes = if self.modes_refused.is_some() {
+                Refusals::RatesAndModes
+            } else {
+                Refusals::Rates
+            };
+            self.count_refused_into(counters, modes);
+        }
         self.hand.install(successor);
         self.incoming_wake = Some(wake);
         if let Some(trouble) = self.drive(main, Event::Op(HostOp::Relend)) {

@@ -34,6 +34,11 @@ impl Count {
     pub(crate) fn get(&self) -> u64 {
         self.tally.get()
     }
+
+    /// A writer onto the count, for a counter that lives elsewhere.
+    pub(crate) fn writer(&self) -> TallyWriter<u64> {
+        self.writer.clone()
+    }
 }
 
 /// The counts behind [`BlockLosses`] and the node's lost MIDI out and
@@ -47,6 +52,9 @@ pub(crate) struct LossCounts {
     pub(crate) inputs_refused: Count,
     pub(crate) midi_out: Count,
     pub(crate) harmony: Count,
+    /// Rate and render-mode changes the plugin refused, in either hosting
+    /// (`Instance` counts them as the lifecycle reports them).
+    pub(crate) settings_refused: Count,
 }
 
 impl LossCounts {

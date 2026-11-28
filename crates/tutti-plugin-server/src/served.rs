@@ -31,8 +31,8 @@ use tutti_plugin_types::{
     StateUse, TrackInfo, Widths,
 };
 use tutti_rt::TallyWriter;
-use tutti_units::Normalized;
 use tutti_units::ParamId;
+use tutti_units::{Blocks, Calls, Normalized};
 
 mod any;
 #[cfg(served_au)]
@@ -709,6 +709,8 @@ impl<L: ServerSide> ServerPlugin for Server<L> {
             edits_refused: self.ties.edits_refused.get(),
             detached_tasks: self.ties.detached.get(),
             lanes_lost: self.ties.lanes_lost.get(),
+            nonfinite_blocks: Blocks::new(self.ties.nonfinite_blocks.get()),
+            flushes_failed: Calls::new(self.ties.flushes_failed.get()),
             refused_off_thread_calls: self
                 .lifecycle
                 .control()
@@ -724,6 +726,8 @@ impl<L: ServerSide> ServerPlugin for Server<L> {
                 refused_off_thread_calls: losses.refused_off_thread_calls,
                 detached_tasks: losses.detached_tasks,
                 lanes_lost: losses.lanes_lost,
+                nonfinite_blocks: losses.nonfinite_blocks,
+                flushes_failed: losses.flushes_failed,
             });
         }
         std::mem::take(&mut self.events)

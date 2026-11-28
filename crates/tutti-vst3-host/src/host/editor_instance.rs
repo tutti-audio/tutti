@@ -104,7 +104,10 @@ impl Editor for Vst3Editor {
     fn set_parameter(&mut self, main: MainThreadMarker, id: ParamId, value: Normalized) {
         // VST3's `setParamNormalized` takes the host domain unchanged. The
         // mirror follows the host's write policy: a write the plugin refuses
-        // (undeclared or read-only) is not mirrored either.
+        // (undeclared or read-only) is not mirrored either. The bridge's
+        // `set_parameter_value` answers the app that refusal at the call
+        // (`ParamWriteError`), so an `Err` here is that one write and is not
+        // counted again.
         let _ = Control::set_parameter(&mut self.inner, main, id, value);
     }
 

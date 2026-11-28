@@ -237,7 +237,9 @@ impl ClapLoaded {
         // writes land now and the next activation starts from them.
         for (id, value) in pending {
             // A write the plugin refuses (a parameter it no longer declares)
-            // was refused at the call that queued it too, so none is owed.
+            // was checked at the call that queued it (`Wraps::set_parameter`
+            // answers the app a `ParamWriteError` before it queues), so the
+            // refusal was reported there and none is counted again.
             let _ = Control::set_parameter(&mut loaded, main, id, value);
         }
         Ok(loaded)

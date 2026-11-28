@@ -272,6 +272,11 @@ impl Control for Vst3Loaded {
         if self.host_edits.holds(id) {
             return;
         }
+        // The write was checked against the plugin's parameters at the call that
+        // made it (`Control::set_parameter` answered the app a `ParamWriteError`
+        // for an undeclared or read-only id, so only a write that passed it
+        // reaches here), and the Processor counts what it refuses of the rest
+        // (`refused_edits`): this refusal is the same one, counted there.
         let _ = Control::set_parameter(self, main, id, value);
     }
 
@@ -297,8 +302,13 @@ impl Control for Vst3Loaded {
             ParamEdit::End(id) if self.host_editable(main, id) => {
                 let _ = self.plugin.end_edit_from_host(main, id);
             }
+            // A host gesture's value is not checked when it is posted (the
+            // gesture list queues it whatever its id), so this is the first
+            // place a write the controller refuses is known: counted.
             ParamEdit::Change { id, value, .. } => {
-                let _ = self.write_normalized(main, id, value);
+                if !self.write_normalized(main, id, value) {
+                    self.refused.writer().add(1);
+                }
             }
             ParamEdit::Begin(_) | ParamEdit::End(_) => {}
         }
@@ -374,6 +384,9 @@ impl Control for Vst3Loaded {
     /// inactive plugin waits in `carried`, which the next activation delivers in
     /// its first block and `save_state` stores beside the component's stream.
     /// While active, the Controller queues the write to the Processor instead.
+    /// A write the controller refuses (`setParamNormalized` answering other
+    /// than `kResultOk`) is not carried; while inactive, when nothing else holds
+    /// it, it counts on `refused_edits`.
     fn set_parameter(
         &mut self,
         main: MainThreadMarker,
@@ -382,11 +395,22 @@ impl Control for Vst3Loaded {
     ) -> Result<(), ParamWriteError> {
         self.parameter_writable(main, id)?;
         let written = self.write_normalized(main, id, value);
-        // A write the last activation left undelivered is older than this one.
-        if let Some(slot) = self.carried.iter_mut().find(|(waiting, _)| *waiting == id) {
-            slot.1 = value;
-        } else if written && !self.active.is_active() && self.parameter_info(main, id).is_some() {
-            self.carried.push((id, value));
+        let active = self.active.is_active();
+        // The declaration allows the write, so the app is answered `Ok`. While
+        // active the Processor holds the value too and counts its own refusal.
+        // While inactive the controller is the write's only holder: one it
+        // refuses is carried nowhere, and is counted here.
+        if !written && !active {
+            self.refused.writer().add(1);
+        }
+        // A write the last activation left undelivered is older than this one;
+        // a refused one replaces nothing.
+        if written {
+            if let Some(slot) = self.carried.iter_mut().find(|(waiting, _)| *waiting == id) {
+                slot.1 = value;
+            } else if !active && self.parameter_info(main, id).is_some() {
+                self.carried.push((id, value));
+            }
         }
         Ok(())
     }

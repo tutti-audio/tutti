@@ -4,7 +4,7 @@
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 use tutti_rt::{Counter, Tally, TallyWriter, tally};
-use tutti_units::{Calls, Chunks};
+use tutti_units::{Blocks, Calls, Chunks};
 
 /// The largest chunk that crosses the process edge: the largest device
 /// callback a live plugin keeps in step with, and so the ceiling on the
@@ -50,6 +50,13 @@ pub struct ServerLosses {
     /// Render lanes of the server's that ended without handing their state
     /// back: they panicked, or were dropped under the executor's shutdown.
     pub lanes_lost: u64,
+    /// Blocks the plugin wrote a NaN or an infinity in, each passed on with
+    /// those samples zeroed.
+    pub nonfinite_blocks: Blocks,
+    /// Parameter flushes the plugin failed between blocks: the writes of each
+    /// were refused (the host counts them as unapplied edits), and the cause
+    /// is in the server's log.
+    pub flushes_failed: Calls,
 }
 
 /// What became of the chunks a served plugin's pipeline did not have answered
@@ -127,6 +134,13 @@ pub struct BridgeLosses {
     /// exit watch) that did not stop in time and were left running.
     /// Raw: a task is not a block, chunk or call, and no unit counts tasks.
     pub detached_tasks: u64,
+    /// Changes of rate or render mode the plugin did not apply, over the
+    /// bridge's life: a mode the server refused, or a change it did not answer
+    /// within the fence deadline (the change may still land). A refused rate,
+    /// and an in-process plugin's refused mode, are
+    /// `NodeControls::refused_settings`: each refusal is counted once, where
+    /// it is reported.
+    pub unapplied_settings: u64,
 }
 
 /// What the pipeline reports to its controls
@@ -189,6 +203,9 @@ pub struct ChunkCounters {
     /// stop in time and were left running (set by
     /// [`attach_detached`](Self::attach_detached)).
     detached: OnceLock<Tally<u64>>,
+    /// Changes of rate or render mode the bridge gave up on, counted by the
+    /// bridge (set by [`attach_unapplied_settings`](Self::attach_unapplied_settings)).
+    unapplied_settings: OnceLock<Tally<u64>>,
     /// The server's own cumulative loss counts, as it last told them, over
     /// the one server life these counters belong to (a respawned server gets
     /// a new connection and new counters). The only writer is
@@ -199,6 +216,8 @@ pub struct ChunkCounters {
     server_refused_off_thread_calls: TallyWriter<u64>,
     server_detached_tasks: TallyWriter<u64>,
     server_lanes_lost: TallyWriter<u64>,
+    server_nonfinite_blocks: TallyWriter<u64>,
+    server_flushes_failed: TallyWriter<u64>,
     /// Whether the chunk of a sequence has been answered, set when the node is
     /// bound (the shared-memory slab's reply flag, which this file does not
     /// name).
@@ -232,11 +251,14 @@ impl Default for ChunkCounters {
             mirror_transfers_refused: OnceLock::new(),
             editor_requests_dropped: OnceLock::new(),
             detached: OnceLock::new(),
+            unapplied_settings: OnceLock::new(),
             server_refused_commands: tally().writer(),
             server_refused_edits: tally().writer(),
             server_refused_off_thread_calls: tally().writer(),
             server_detached_tasks: tally().writer(),
             server_lanes_lost: tally().writer(),
+            server_nonfinite_blocks: tally().writer(),
+            server_flushes_failed: tally().writer(),
             answered: OnceLock::new(),
         }
     }
@@ -304,6 +326,11 @@ impl ChunkCounters {
         let _ = self.detached.set(detached);
     }
 
+    /// Reads the bridge's count of changes it gave up on (the node's bind).
+    pub fn attach_unapplied_settings(&self, unapplied: Tally<u64>) {
+        let _ = self.unapplied_settings.set(unapplied);
+    }
+
     /// Takes the server's cumulative counts, as it last told them: each count
     /// rises to the figure told and never falls below what it has counted. One
     /// thread tells them (the one that hears the server).
@@ -319,6 +346,8 @@ impl ChunkCounters {
         rise_to(&self.server_refused_edits, losses.edits_refused);
         rise_to(&self.server_detached_tasks, losses.detached_tasks);
         rise_to(&self.server_lanes_lost, losses.lanes_lost);
+        rise_to(&self.server_nonfinite_blocks, losses.nonfinite_blocks.get());
+        rise_to(&self.server_flushes_failed, losses.flushes_failed.get());
     }
 
     /// What became of the missed chunks, as the counts stand now. Each count
@@ -345,6 +374,7 @@ impl ChunkCounters {
             mirror_transfers_refused: tally(&self.mirror_transfers_refused),
             editor_requests_dropped: tally(&self.editor_requests_dropped),
             detached_tasks: tally(&self.detached),
+            unapplied_settings: tally(&self.unapplied_settings),
         }
     }
 
@@ -358,6 +388,8 @@ impl ChunkCounters {
             refused_off_thread_calls: Calls::new(self.server_refused_off_thread_calls.get()),
             detached_tasks: self.server_detached_tasks.get(),
             lanes_lost: self.server_lanes_lost.get(),
+            nonfinite_blocks: Blocks::new(self.server_nonfinite_blocks.get()),
+            flushes_failed: Calls::new(self.server_flushes_failed.get()),
         }
     }
 

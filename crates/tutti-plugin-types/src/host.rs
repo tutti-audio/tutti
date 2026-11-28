@@ -183,9 +183,10 @@ pub trait Control: EditorWindow {
     /// parameter the activation did not declare, or declared read-only), as a
     /// cumulative count over the plugin's life, across activations. The control
     /// side reads it ([`Health::refused_edits`](crate::Health::refused_edits));
-    /// the Processor adds to it. A write refused at the call is not counted. A
-    /// format whose Processor refuses no write by itself answers a count that
-    /// never moves, and says why.
+    /// the Processor adds to it. A write refused at the call is not counted
+    /// (its caller was told); a host gesture's value refused when the gesture
+    /// is applied is, because nothing told its caller. A format that refuses
+    /// neither answers a count that never moves, and says why.
     fn refused_edits(&self) -> tutti_rt::Tally<u64>;
 
     /// The writes made through this `Control` that the saved state does not hold

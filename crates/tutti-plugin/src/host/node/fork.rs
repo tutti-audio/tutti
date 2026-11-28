@@ -386,7 +386,9 @@ impl Capture {
         // The writes the live plugin had not applied are the fork's wanted
         // values too: its first block applies them over the state it was
         // loaded with, and an undriven live graph forks the same. An id the
-        // fork's plugin does not declare was refused at its load too.
+        // fork's plugin does not declare was refused at its load too. The fork is
+        // its own plugin with its own counts, and a refusal here is the
+        // `ParamWriteError` the live plugin's write already answered its app.
         for &(id, value) in &self.pending {
             let _ = tutti_plugin_types::AnyThread::set_parameter_value(&fork.served, id, value);
         }

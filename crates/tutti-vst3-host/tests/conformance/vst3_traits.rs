@@ -15,9 +15,9 @@ use assert_no_alloc::assert_no_alloc;
 use tutti_buffers::FloatWidth;
 use tutti_plugin_types::fake::{at_frame, unit_value};
 use tutti_plugin_types::{
-    Control, Controller, Loaded, MaxBlock, ParameterChanges, PluginError, PluginIo, PluginTail,
-    Prepare, PresetId, ProcessContext, ProcessOutput, Processor, RenderMode, Request, RescanScope,
-    SampleRate, Samples, Wraps,
+    Control, Controller, Loaded, MaxBlock, ParamEdit, ParameterChanges, PluginError, PluginIo,
+    PluginTail, Prepare, PresetId, ProcessContext, ProcessOutput, Processor, RenderMode, Request,
+    RescanScope, SampleRate, Samples, Wraps,
 };
 use tutti_units::Normalized;
 use tutti_units::ParamId;
@@ -1114,4 +1114,35 @@ fn a_retirement_past_the_queue_is_leaked_and_counted() {
         .expect("the drops do not panic");
     assert_eq!(Vst3Loaded::leaked_retirements(), leaked + 1, "one leaked");
     assert_eq!(Vst3Loaded::reap_retired(), PAIRS - 1, "the queue's 64");
+}
+
+/// **A host gesture value the controller refuses is counted on the plugin's
+/// refused edits**: the gesture list queues a value whatever its id, so the
+/// write at the flush is the first place its refusal is known
+/// (`setParamNormalized` answers `kResultFalse` for a parameter the controller
+/// does not list). A value it takes counts nothing.
+#[test]
+fn a_host_gesture_value_the_controller_refuses_is_counted() {
+    let probe = Probe::behaving();
+    let mut plugin = probe.load();
+    let refused = Control::refused_edits(&plugin);
+    let change = |raw: u32| ParamEdit::Change {
+        id: id(raw),
+        value: Normalized::of(0.5),
+        record: true,
+    };
+
+    Control::apply_host_edit(&mut plugin, main_thread(), change(PARAM_RAMP));
+    assert_eq!(
+        refused.get(),
+        0,
+        "a value the controller takes is not counted"
+    );
+
+    Control::apply_host_edit(&mut plugin, main_thread(), change(9_999));
+    assert_eq!(
+        refused.get(),
+        1,
+        "a value for an id the controller does not list is counted once"
+    );
 }

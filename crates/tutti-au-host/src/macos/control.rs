@@ -298,9 +298,11 @@ impl AuLoaded {
 }
 
 impl Control for AuLoaded {
-    /// A count that never moves: AU writes the unit at the call: its Processor refuses no write by itself.
+    /// The host gesture values the unit refused (an undeclared or read-only
+    /// parameter): AU writes the unit at the call, so its Processor refuses no
+    /// write by itself, and a call's own refusal is answered to its caller.
     fn refused_edits(&self) -> tutti_rt::Tally<u64> {
-        tutti_rt::tally()
+        self.refused.clone()
     }
 
     /// None: an AU unit is written at the call; the writes its Processor marks
@@ -349,8 +351,13 @@ impl Control for AuLoaded {
                     }
                 }
             }
+            // A host gesture's value is not checked when it is posted
+            // (`AnyThread::edit` queues it whatever its id), so this is the
+            // first place a write the unit refuses is known: counted.
             ParamEdit::Change { id, value, .. } => {
-                let _ = Control::set_parameter(self, main, id, value);
+                if Control::set_parameter(self, main, id, value).is_err() {
+                    self.refused.writer().add(1);
+                }
             }
         }
     }

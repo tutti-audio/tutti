@@ -281,17 +281,22 @@ pub(crate) struct AudioPipeline {
     /// Blocks the plugin failed. A failed block publishes nothing (the host
     /// reads silence) and the session goes on.
     failed_blocks: TallyWriter<u64>,
+    /// Blocks the plugin wrote a NaN or an infinity in: each such sample is
+    /// zeroed, and the block counts once however many channels held one.
+    nonfinite_blocks: TallyWriter<u64>,
 }
 
 impl AudioPipeline {
     /// A pipeline with no scratch and an empty output, counting the blocks the
-    /// plugin fails into `failed_blocks`. Control side.
-    pub(crate) fn new(failed_blocks: TallyWriter<u64>) -> Self {
+    /// plugin fails into `failed_blocks` and the ones it writes a non-finite
+    /// sample in into `nonfinite_blocks`. Control side.
+    pub(crate) fn new(failed_blocks: TallyWriter<u64>, nonfinite_blocks: TallyWriter<u64>) -> Self {
         Self {
             scratch: Box::new(AudioScratch::empty(FloatWidth::F32)),
             plugin_output: Box::default(),
             status: BlockStatus::Continue,
             failed_blocks,
+            nonfinite_blocks,
         }
     }
 
@@ -478,6 +483,7 @@ impl AudioPipeline {
                 scratch,
                 plugin_output,
                 failed_blocks,
+                nonfinite_blocks,
                 ..
             } = self;
             plugin_output.clear();
@@ -515,13 +521,15 @@ impl AudioPipeline {
                         // entire downstream graph. Unconditional — this is a
                         // production hazard, and a finite-check per sample is cheap
                         // on an already memory-bound path.
+                        let mut nonfinite = false;
                         for (ch, chan) in output.iter_mut().enumerate().take(out_n) {
-                            sanitize(&mut chan[..num_samples]);
+                            nonfinite |= sanitize(&mut chan[..num_samples]);
                             silent &= chan[..num_samples].iter().all(|s| *s == 0.0);
                             if shm.write::<f32>(seq, ch, &chan[..num_samples]).is_err() {
                                 all_channels_written = false;
                             }
                         }
+                        nonfinite_blocks.add(u64::from(nonfinite));
                     }
                 }
                 AudioScratch::F64 { input, output } => {
@@ -549,13 +557,15 @@ impl AudioPipeline {
                         all_channels_written = false;
                     } else {
                         // Sanitize NaN/Inf — see the F32 arm above.
+                        let mut nonfinite = false;
                         for (ch, chan) in output.iter_mut().enumerate().take(out_n) {
-                            sanitize(&mut chan[..num_samples]);
+                            nonfinite |= sanitize(&mut chan[..num_samples]);
                             silent &= chan[..num_samples].iter().all(|s| *s == 0.0);
                             if shm.write::<f64>(seq, ch, &chan[..num_samples]).is_err() {
                                 all_channels_written = false;
                             }
                         }
+                        nonfinite_blocks.add(u64::from(nonfinite));
                     }
                 }
             }
@@ -680,7 +690,8 @@ mod tests {
     /// A pipeline whose scratch is sized for `shm`'s layout in `format`, as the
     /// control side sizes the render thread's.
     fn pipeline_for(shm: &SlabWriter, format: FloatWidth) -> AudioPipeline {
-        let mut pipeline = AudioPipeline::new(tutti_rt::tally().writer());
+        let mut pipeline =
+            AudioPipeline::new(tutti_rt::tally().writer(), tutti_rt::tally().writer());
         let _ =
             pipeline.install_scratch(Box::new(AudioScratch::for_layout(format, shm.layout_ref())));
         pipeline
@@ -722,7 +733,8 @@ mod tests {
         );
         let (_guard, handle) = AudioSlab::create(layout.clone()).unwrap();
         let mut shm = AudioSlab::open(&handle, layout).unwrap();
-        let mut pipeline = AudioPipeline::new(tutti_rt::tally().writer());
+        let mut pipeline =
+            AudioPipeline::new(tutti_rt::tally().writer(), tutti_rt::tally().writer());
         let mut plugin = NanPlugin {
             meta: meta(&[2], &[2]),
             fill: 0.25,
@@ -1102,7 +1114,12 @@ mod tests {
         let (_guard, handle) = AudioSlab::create(layout.clone()).unwrap();
         let mut shm = AudioSlab::open(&handle, layout).unwrap();
 
-        let mut pipeline = pipeline_for(&shm, FloatWidth::F32);
+        let nonfinite = tutti_rt::tally::<u64>();
+        let mut pipeline = AudioPipeline::new(tutti_rt::tally().writer(), nonfinite.writer());
+        let _ = pipeline.install_scratch(Box::new(AudioScratch::for_layout(
+            FloatWidth::F32,
+            shm.layout_ref(),
+        )));
         let mut plugin = NanPlugin {
             meta: meta(&[CH], &[CH]),
             fill,
@@ -1114,6 +1131,8 @@ mod tests {
             extras: ProcessExtras::of(&QUIET),
         };
         pipeline.process(&mut plugin, &mut shm, block);
+        // One block, two channels written non-finite: one block counted.
+        assert_eq!(nonfinite.get(), u64::from(!fill.is_finite()), "blocks");
 
         for ch in 0..CH {
             let mut out = vec![1.0f32; N];
@@ -1134,6 +1153,12 @@ mod tests {
     fn process_sanitizes_inf_output() {
         assert_sanitized(f32::INFINITY);
         assert_sanitized(f32::NEG_INFINITY);
+    }
+
+    /// A finite block counts no non-finite block.
+    #[test]
+    fn process_counts_no_nonfinite_block_for_finite_output() {
+        assert_sanitized(0.25);
     }
 
     /// **A shorter block after a longer one does not allocate.** The scratch

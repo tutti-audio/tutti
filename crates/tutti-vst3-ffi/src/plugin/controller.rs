@@ -62,7 +62,8 @@ impl Parts {
         Some(unsafe { controller.getParamNormalized(id.get()) })
     }
 
-    /// Sets the parameter's normalized value; `false` without a controller.
+    /// Sets the parameter's normalized value: whether the controller took it,
+    /// `false` without a controller or when it answers other than `kResultOk`.
     pub fn set_parameter_normalized(
         &self,
         main: MainThreadMarker,
@@ -74,8 +75,7 @@ impl Parts {
             return false;
         };
         // SAFETY: a plain setter on a live controller.
-        unsafe { controller.setParamNormalized(id.get(), value) };
-        true
+        is_ok(unsafe { controller.setParamNormalized(id.get(), value) })
     }
 
     /// Whether the controller implements `IEditControllerHostEditing`.

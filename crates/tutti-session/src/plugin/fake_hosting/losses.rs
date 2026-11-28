@@ -152,6 +152,41 @@ fn each_kind_of_loss_lands_in_the_plugins_losses() {
     );
 }
 
+/// **Every count a served plugin's bridge and server report lands in
+/// `losses()`, and the blocks the server sanitized in `block_losses()`.** The
+/// bridge's refused commands (2), settings it did not apply (3) and editor
+/// transfers it refused (4), and the server's refused commands (6) and failed
+/// flushes (7) read as `refused` 22; the editor requests the bridge dropped (5)
+/// as `lost`; the server's 8 non-finite blocks add to the node's own.
+#[test]
+fn the_bridges_and_servers_counts_land_in_the_plugins_losses() {
+    use tutti_plugin_types::ServerLosses;
+    use tutti_units::{Blocks, Calls};
+    let (mut s, node, counters, _fake) = hosted();
+    s.graph.plugins.get_mut(&node).expect("hosted").controls = Some(counters.controls.clone());
+    let chunks = counters.controls.chunk_counters();
+    let cell = |n: u64| {
+        let cell = tutti_rt::tally::<u64>();
+        cell.writer().add(n);
+        cell
+    };
+    chunks.attach_commands_refused(cell(2));
+    chunks.attach_unapplied_settings(cell(3));
+    chunks.attach_mirror_transfers_refused(cell(4));
+    chunks.attach_editor_requests_dropped(cell(5));
+    chunks.note_server_losses(ServerLosses {
+        commands_refused: 6,
+        flushes_failed: Calls::new(7),
+        nonfinite_blocks: Blocks::new(8),
+        ..ServerLosses::default()
+    });
+    assert_eq!(
+        losses(&s, node),
+        Losses::refused(2 + 3 + 4 + 6 + 7) + Losses::lost(5)
+    );
+    assert_eq!(block_losses(&s, node).nonfinite, Blocks::new(8));
+}
+
 /// **The chords a plugin node had no room for are the plugin's refused events,
 /// counted by the node itself.** A real node over the fake plugin, sharing the
 /// hosted node's controls, is given `HARMONY_CAPACITY` + 3 chords in one block:

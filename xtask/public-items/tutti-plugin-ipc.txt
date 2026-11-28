@@ -37,7 +37,6 @@ fn client::audio::AudioBridge::save_state
 fn client::audio::AudioBridge::save_state_answer
 fn client::audio::AudioBridge::set_listener
 fn client::audio::AudioBridge::set_render_mode
-fn client::audio::AudioBridge::unapplied_settings
 fn client::audio::payload_pool::PayloadPool::new
 fn client::audio::payload_pool::PayloadPool::reserve_params
 fn client::audio::payload_pool::PayloadPool::return_params
