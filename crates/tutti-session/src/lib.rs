@@ -300,8 +300,8 @@ pub use midi_network::*;
 #[cfg(feature = "midi")]
 pub use midi_sink::{MidiSink, OpenMidiSink};
 pub use modulation::{
-    AutomationTake, MixRef, ModRouteId, ModSourceId, ModState, ModTarget, Mods, ModsView,
-    NoAutomation, NoSuchModRoute, NoSuchModSource, ParamRef, Problem, Ranged, RouteError,
+    AutomationTake, MixRef, ModRouteId, ModSource, ModSourceId, ModState, ModTarget, Mods,
+    ModsView, NoAutomation, NoSuchModRoute, NoSuchModSource, ParamRef, Problem, Ranged, RouteError,
     RouteInfo, RouteSpec, Scale, ScaleError, SourceError, SourceInfo, SourceName, TargetName,
 };
 pub use peer::{Peer, PeerError, PeerEvent, PeerResourceId, Presence, Resource, ResourceFact};
@@ -325,6 +325,10 @@ use hang::HangDetector;
 pub use hang::HangPolicy;
 #[cfg(feature = "midi-hardware")]
 pub use midi_hardware::{MidiPolicy, MidiPolicyError};
+#[cfg(feature = "midi")]
+pub use patch::InstrumentDecl;
+#[cfg(feature = "plugin")]
+pub use patch::PluginDecl;
 pub use patch::{Declarations, IntoPatch, KeyError, NodeDecl, PatchTarget, Section, WireEnds};
 #[cfg(feature = "plugin")]
 pub use plugin_diagnostics::{Diagnostics, PluginBuses};
@@ -343,12 +347,14 @@ pub use recovery::{
 };
 #[cfg(feature = "sampler")]
 pub use sampler::{OpenStream, OpenStreamError, OpenedStream, OpeningStream, SamplerError};
-#[cfg(feature = "midi")]
-pub use session::MidiNodes;
+#[cfg(feature = "plugin")]
+pub use session::PluginPatchError;
 pub use session::{
     AppKey, MainOutputTopologyStatus, PHASES, PatchError, Patched, Phase, PhaseCx, Session,
     SessionEvent,
 };
+#[cfg(feature = "midi")]
+pub use session::{LeaseError, MidiNodes};
 #[cfg(all(feature = "analyze", feature = "sampler"))]
 pub use signal_windows::windows_from_signal;
 #[cfg(feature = "device")]

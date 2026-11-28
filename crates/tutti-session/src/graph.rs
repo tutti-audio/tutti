@@ -133,6 +133,10 @@ pub enum ReplaceRefused {
     /// The node is not in the graph.
     #[error("{0:?} is not in the graph")]
     NoSuchNode(NodeKey),
+    /// The graph is between the two commits of a re-prepare: the swap waits for
+    /// the next patch, which tries again.
+    #[error("the graph is re-preparing; swap again after an update")]
+    Busy,
     /// The editor refused the swap.
     #[error("the graph refused the swap: {0}")]
     Editor(tutti_graph::CommitError),
@@ -1100,6 +1104,28 @@ impl<F: Float> Graph<F> {
     ) -> (Key<EventInletNode>, EventInletWriter) {
         let (node, writer) = EventInletNode::pair(capacity);
         (self.add(node), writer)
+    }
+
+    /// Replaces the event inlet at `inlet` with a new one of `capacity`, wired
+    /// as the old one was, and returns the new inlet's writer. The old inlet's
+    /// writer is disconnected: a push through it reports
+    /// [`PushError::Disconnected`](tutti_rt::PushError::Disconnected) once the
+    /// old node has left the graph. The swap may land at a later update; until
+    /// it does, the new writer's pushes wait in its ring, and a push past its
+    /// capacity is counted.
+    ///
+    /// # Errors
+    ///
+    /// [`ReplaceRefused`] as [`replace`](Self::replace): the graph is poisoned
+    /// or the inlet is not in it; nothing changes.
+    pub fn reopen_event_inlet(
+        &mut self,
+        inlet: Key<EventInletNode>,
+        capacity: EventCapacity,
+    ) -> Result<EventInletWriter, ReplaceRefused> {
+        let (node, writer) = EventInletNode::pair(capacity);
+        self.replace(inlet, Replacement::new(node))?;
+        Ok(writer)
     }
 
     /// The table the node's params are addressed in: the session's value

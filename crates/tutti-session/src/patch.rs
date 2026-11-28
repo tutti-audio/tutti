@@ -1,6 +1,9 @@
 //! The declarations of a patch: the nodes an app declares by its own keys.
 //!
 //! - [`NodeDecl`] names one node: an app key and the config it is built from.
+//! - [`InstrumentDecl`] names one played instrument: a node with its event queue
+//!   and bus strip, whose keys [`Session::take_keys`](crate::Session::take_keys)
+//!   lends.
 //! - The wires between declared nodes are parts too, made by `connect` on a
 //!   [`WireStart`](crate::WireStart); [`WireEnds`] names one.
 //! - [`Section`] names a subtree of the patch by an app key and the value it is
@@ -20,7 +23,9 @@ use std::fmt;
 
 use thiserror::Error;
 use tutti_graph::{Fade, HostValues, Initials, NodeKey, Shape};
-use tutti_units::Samples;
+use tutti_units::{Amplitude, Samples};
+#[cfg(feature = "plugin")]
+use tutti_units::{Normalized, ParamId};
 
 mod wire;
 
@@ -93,6 +98,99 @@ impl<K: fmt::Debug, C> fmt::Debug for NodeDecl<K, C> {
         f.debug_struct("NodeDecl")
             .field("key", &self.key)
             .field("fading", &self.fading)
+            .finish_non_exhaustive()
+    }
+}
+
+/// One played instrument of a patch: the app's key for it, the config its node
+/// is built from, and the event queue and bus strip the session makes beside
+/// it.
+///
+/// The node is declared as a [`NodeDecl`] declares one, and has two parts of its
+/// own that carry no app key: the queue its [keys](crate::Session::take_keys)
+/// fill, wired to its event input, and a strip after its main output pair. A key
+/// that changes between a `NodeDecl` and an `InstrumentDecl` removes the old node
+/// and its parts and adds the new ones; another structure swaps the node and
+/// keeps the parts, and other values are written. A patch without the key
+/// removes all three.
+///
+/// A wire that names the key leaves from the strip: a [`Mention`](crate::Mention)
+/// or `&InstrumentDecl` is the strip's main bus, and
+/// [`event_input`](Self::event_input) is the instrument's own event input,
+/// beside the queue. The instrument's audio is not an end: a wire into it is
+/// refused ([`PatchError::Wire`](crate::PatchError::Wire)).
+#[cfg(feature = "midi")]
+#[must_use = "a declaration is part of a patch only once `Session::patch` takes it"]
+pub struct InstrumentDecl<K, C> {
+    key: K,
+    config: C,
+    fading: Fading,
+    gain: Amplitude,
+}
+
+#[cfg(feature = "midi")]
+impl<K, C> InstrumentDecl<K, C> {
+    /// The instrument of `config` under `key`, its strip at unity, swapped and
+    /// removed over the graph's declick.
+    pub fn new(key: K, config: C) -> Self {
+        Self {
+            key,
+            config,
+            fading: Fading::default(),
+            gain: Amplitude::UNITY,
+        }
+    }
+
+    /// The key the instrument is declared under.
+    #[must_use]
+    pub fn key(&self) -> &K {
+        &self.key
+    }
+
+    /// The declaration this makes: the node's config held with the strip's
+    /// volume and `build`, the target's way to build the node with its main
+    /// pair.
+    pub(crate) fn declaration<G>(self, build: fn(&C, &HostValues) -> Built) -> (K, Declaration<G>)
+    where
+        G: Place<C>,
+        C: Send + 'static,
+    {
+        let held = Held {
+            config: self.config,
+            played: Some(Played {
+                gain: self.gain,
+                build,
+            }),
+        };
+        let declaration = Declaration {
+            body: Body::Node(Box::new(held)),
+            fading: self.fading,
+        };
+        (self.key, declaration)
+    }
+
+    /// Swaps and removes the instrument at the next block boundary with no
+    /// fade, as [`NodeDecl::unfaded`] does.
+    pub fn unfaded(mut self) -> Self {
+        self.fading = Fading::Cut;
+        self
+    }
+
+    /// The strip's volume when the instrument is declared: a value, so a patch
+    /// that declares another writes it to the running strip.
+    pub fn initial_gain(mut self, gain: Amplitude) -> Self {
+        self.gain = gain;
+        self
+    }
+}
+
+#[cfg(feature = "midi")]
+impl<K: fmt::Debug, C> fmt::Debug for InstrumentDecl<K, C> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("InstrumentDecl")
+            .field("key", &self.key)
+            .field("fading", &self.fading)
+            .field("gain", &self.gain)
             .finish_non_exhaustive()
     }
 }
@@ -184,6 +282,55 @@ pub(crate) struct PendingSection<K, G: PatchTarget> {
 pub trait PatchTarget {
     /// Why a swap was refused.
     type Refused;
+
+    /// What a plugin node is declared as on this target: the held plugin where
+    /// the graph hosts plugins, and an empty type where it cannot.
+    #[doc(hidden)]
+    #[cfg(feature = "plugin")]
+    type Plugin: HoldsPlugin + Send;
+}
+
+/// The float a declared graph runs at, and what a plugin node is declared as
+/// at it: the held plugin for `f32`, whose formats are `f32` at their FFI, and
+/// an empty type for `f64`, so an `f64` patch cannot hold a plugin.
+#[doc(hidden)]
+pub trait PatchFloat: tutti_buffers::Float {
+    /// What a plugin node is declared as at this float.
+    #[cfg(feature = "plugin")]
+    type Plugin: HoldsPlugin + Send;
+}
+
+impl PatchFloat for f32 {
+    #[cfg(feature = "plugin")]
+    type Plugin = PluginHeld;
+}
+
+impl PatchFloat for f64 {
+    #[cfg(feature = "plugin")]
+    type Plugin = std::convert::Infallible;
+}
+
+/// A plugin as a declaration holds it. An empty type implements it for a graph
+/// that hosts no plugin, so a plugin arm over that graph is never entered.
+#[doc(hidden)]
+#[cfg(feature = "plugin")]
+pub trait HoldsPlugin {
+    /// The held plugin.
+    fn held(&self) -> &PluginHeld;
+}
+
+#[cfg(feature = "plugin")]
+impl HoldsPlugin for PluginHeld {
+    fn held(&self) -> &PluginHeld {
+        self
+    }
+}
+
+#[cfg(feature = "plugin")]
+impl HoldsPlugin for std::convert::Infallible {
+    fn held(&self) -> &PluginHeld {
+        match *self {}
+    }
 }
 
 /// A node built from a declaration and not yet placed: the target's own node
@@ -191,6 +338,8 @@ pub trait PatchTarget {
 pub(crate) struct Built {
     pub(crate) node: Box<dyn Any + Send>,
     pub(crate) shape: Shape,
+    /// The pair of outputs an instrument plays by; `None` for a plain node.
+    pub(crate) main: Option<[u16; 2]>,
 }
 
 /// That a [`PatchTarget`] places nodes built from the config `C`, at the float the
@@ -224,6 +373,8 @@ pub(crate) trait Declared<G: PatchTarget>: Send {
     /// for its values. `false` for a config of another type.
     fn same_structure(&self, other: &dyn Declared<G>) -> bool;
     fn initials(&self) -> Initials;
+    /// The strip volume of an instrument declaration; `None` for a plain node.
+    fn played(&self) -> Option<Amplitude>;
     /// The node this config makes, built once.
     fn build(&self, host: &HostValues) -> Built;
     /// `built`, this config's node, placed in `target` under `id`.
@@ -238,7 +389,26 @@ pub(crate) trait Declared<G: PatchTarget>: Send {
     ) -> Result<(), G::Refused>;
 }
 
-struct Held<C>(C);
+/// A config held as declared: a plain node's, or an instrument's with what
+/// makes it one.
+struct Held<C> {
+    config: C,
+    played: Option<Played<C>>,
+}
+
+/// An instrument declaration's part of a held config: its strip's volume, and
+/// the target's way to build the node with its main pair.
+#[cfg_attr(
+    not(feature = "midi"),
+    allow(
+        dead_code,
+        reason = "only an instrument declaration, behind `midi`, makes one"
+    )
+)]
+struct Played<C> {
+    gain: Amplitude,
+    build: fn(&C, &HostValues) -> Built,
+}
 
 impl<G, C> Declared<G> for Held<C>
 where
@@ -261,15 +431,22 @@ where
         other
             .as_any()
             .downcast_ref::<Self>()
-            .is_some_and(|other| G::same_structure(&self.0, &other.0))
+            .is_some_and(|other| G::same_structure(&self.config, &other.config))
     }
 
     fn initials(&self) -> Initials {
-        G::initials(&self.0)
+        G::initials(&self.config)
+    }
+
+    fn played(&self) -> Option<Amplitude> {
+        self.played.as_ref().map(|played| played.gain)
     }
 
     fn build(&self, host: &HostValues) -> Built {
-        G::build(&self.0, host)
+        match &self.played {
+            Some(played) => (played.build)(&self.config, host),
+            None => G::build(&self.config, host),
+        }
     }
 
     fn add(&self, target: &mut G, id: NodeKey, built: Built) {
@@ -294,8 +471,135 @@ where
 
 /// A declaration in a patch or kept from one.
 pub(crate) struct Declaration<G: PatchTarget> {
-    pub(crate) config: Box<dyn Declared<G>>,
+    pub(crate) body: Body<G>,
     pub(crate) fading: Fading,
+}
+
+/// What a declaration is a node of. A `match` over it sits in the plan and the
+/// commit of `Session::patch` alone.
+pub(crate) enum Body<G: PatchTarget> {
+    /// A node built from a value: built at the plan, placed at the commit, and
+    /// built again by any number of plans.
+    Node(Box<dyn Declared<G>>),
+    /// A node bound over a loaded plugin: checked at the plan, installed at the
+    /// commit, once.
+    #[cfg(feature = "plugin")]
+    Plugin(G::Plugin),
+}
+
+impl<G: PatchTarget> Body<G> {
+    /// The config of a value-built node, `None` for any other body.
+    pub(crate) fn node(&self) -> Option<&dyn Declared<G>> {
+        match self {
+            Self::Node(config) => Some(&**config),
+            #[cfg(feature = "plugin")]
+            Self::Plugin(_) => None,
+        }
+    }
+
+    /// The loaded plugin of a plugin node, `None` for any other body.
+    #[cfg(feature = "plugin")]
+    pub(crate) fn plugin(&self) -> Option<&PluginHeld> {
+        match self {
+            Self::Node(_) => None,
+            Self::Plugin(held) => Some(held.held()),
+        }
+    }
+}
+
+/// A loaded plugin as declared: the plugin, which is identified by its
+/// instance, and the values its parameters are declared at.
+#[cfg(feature = "plugin")]
+#[doc(hidden)]
+#[derive(Debug)]
+pub struct PluginHeld {
+    pub(crate) loaded: crate::LoadedPlugin,
+    pub(crate) initials: Vec<(ParamId, Normalized)>,
+}
+
+/// One plugin node of a patch: the app's key for it and the loaded plugin it is
+/// over.
+///
+/// The plugin is the node's identity. A patch that declares the key again with
+/// the same [`LoadedPlugin`](crate::LoadedPlugin) (or a clone of it) keeps the node, its editor and
+/// its record, and writes the [`initial`](Self::initial) values that changed;
+/// with another plugin it swaps the node over, the old plugin closing, over the
+/// graph's declick; with a config of another type it removes the node and adds
+/// the new one. A patch without the key removes the node, and the plugin with
+/// it: a plugin whose node was removed is spent, and is loaded again to be
+/// declared again.
+///
+/// A plugin is declared under one key, and is taken by the first patch that adds
+/// it. The ports of the node are the plugin's own: a change of them is the
+/// plugin's, and the node at the key follows it.
+///
+/// A swap the graph refuses leaves the key in
+/// [`Patched::unconverged`](crate::Patched::unconverged). A swap refused as
+/// busy takes nothing, so the next patch tries it again with the same plugin.
+/// A swap refused for any other reason closes the incoming plugin, as
+/// [`swap_plugin`](crate::Session::swap_plugin) does. That plugin is spent: the
+/// next patch that declares it is refused with
+/// [`PluginPatchError::Spent`](crate::PluginPatchError::Spent), and it is
+/// loaded again to be declared again.
+#[cfg(feature = "plugin")]
+#[must_use = "a declaration is part of a patch only once `Session::patch` takes it"]
+pub struct PluginDecl<K> {
+    key: K,
+    loaded: crate::LoadedPlugin,
+    initials: Vec<(ParamId, Normalized)>,
+}
+
+#[cfg(feature = "plugin")]
+impl<K> PluginDecl<K> {
+    /// The plugin `loaded` as the node under `key`, with no parameter declared.
+    pub fn new(key: K, loaded: crate::LoadedPlugin) -> Self {
+        Self {
+            key,
+            loaded,
+            initials: Vec::new(),
+        }
+    }
+
+    /// Declares the parameter `id` at `value`: written to the plugin when the
+    /// node is added or swapped in, and again each time a patch declares another
+    /// value for it. A patch that declares the same value writes nothing, so an
+    /// edit made in the plugin's editor stands until the app declares a new
+    /// value. Declaring `id` twice keeps the last value.
+    ///
+    /// An id the plugin does not list, or lists read-only, refuses the patch
+    /// ([`PluginPatchError::NoSuchParam`](crate::PluginPatchError::NoSuchParam),
+    /// [`ParamReadOnly`](crate::PluginPatchError::ParamReadOnly)). A plugin that
+    /// stops listing a declared parameter after it loaded is not written to for
+    /// it: that is counted
+    /// ([`Diagnostics::unlisted_initials`](crate::Diagnostics::unlisted_initials)).
+    pub fn initial(mut self, id: ParamId, value: Normalized) -> Self {
+        self.initials.retain(|&(known, _)| known != id);
+        self.initials.push((id, value));
+        self
+    }
+
+    /// The declaration this makes.
+    pub(crate) fn declaration<G: PatchTarget<Plugin = PluginHeld>>(self) -> (K, Declaration<G>) {
+        let held = PluginHeld {
+            loaded: self.loaded,
+            initials: self.initials,
+        };
+        let declaration = Declaration {
+            body: Body::Plugin(held),
+            fading: Fading::Declick,
+        };
+        (self.key, declaration)
+    }
+}
+
+#[cfg(feature = "plugin")]
+impl<K: fmt::Debug> fmt::Debug for PluginDecl<K> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PluginDecl")
+            .field("key", &self.key)
+            .field("initials", &self.initials)
+            .finish_non_exhaustive()
+    }
 }
 
 /// The nodes one `session.patch` call declares, in the order declared.
@@ -383,7 +687,10 @@ where
         patch.nodes.push((
             self.key,
             Declaration {
-                config: Box::new(Held(self.config)),
+                body: Body::Node(Box::new(Held {
+                    config: self.config,
+                    played: None,
+                })),
                 fading: self.fading,
             },
         ));

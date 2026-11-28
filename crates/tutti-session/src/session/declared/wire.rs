@@ -2,7 +2,6 @@
 //! patch's ends become nodes, and the ports they name become the ports
 //! [`Graph::connect`] takes.
 
-use tutti_buffers::Float;
 use tutti_graph::{
     BusOutputPort, CycleEdge, EdgeId, EventInputPort, EventOutputPort, GraphSpec, NodeBus, NodeKey,
     PortSink,
@@ -11,6 +10,7 @@ use tutti_units::{Gain, Samples};
 
 use crate::graph::Pending;
 use crate::key::{BusEnd, Inlet, MainSink, Outlet};
+use crate::patch::PatchFloat;
 use crate::patch::{WireDecl, WireEnds, WireId};
 use crate::{
     BusInputPort, ChannelEdge, ChannelWire, ConnectError, Connection, EventEdge, Graph, InputPort,
@@ -43,7 +43,7 @@ pub(crate) enum Ports {
 
 impl Ports {
     /// The pairs of ports `wire`'s edges join: none for a bus wire.
-    pub(crate) fn of<F: Float>(
+    pub(crate) fn of<F: PatchFloat>(
         wire: Resolved,
         graph: &Graph<F>,
         pending: Pending<'_>,
@@ -61,12 +61,20 @@ impl Ports {
 
     /// The delay of the edge the graph holds on these ports: `None` for no
     /// edge, `Some(None)` for a direct one.
-    pub(crate) fn held_delay<F: Float>(self, graph: &Graph<F>) -> Option<Option<Samples>> {
+    pub(crate) fn held_delay<F: PatchFloat>(self, graph: &Graph<F>) -> Option<Option<Samples>> {
         match self {
             Self::Audio(edge) => graph.held_delay(edge),
             Self::Event(edge) => graph.held_event_delay(edge.source(), edge.sink()),
         }
     }
+}
+
+/// Which node a key names at one end of a wire: the node itself, or, for an
+/// instrument's audio leaving it, the strip after its main pair.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Role {
+    Node,
+    Strip,
 }
 
 /// A wire as the graph names it, with its feedback delay (`None` for a direct
@@ -80,38 +88,41 @@ pub(crate) enum Resolved {
 }
 
 impl Resolved {
-    /// The graph's wire for `id`, its keys named by `node`.
-    pub(crate) fn of<K>(id: &WireId<K>, node: impl Fn(&K) -> NodeKey) -> Self {
+    /// The graph's wire for `id`, its keys named by `node`: audio leaves an
+    /// instrument from its strip, and everything else is the node.
+    pub(crate) fn of<K>(id: &WireId<K>, node: impl Fn(&K, Role) -> NodeKey) -> Self {
         let delay = id.delay;
+        let out = |key: &K| node(key, Role::Strip);
+        let at = |key: &K| node(key, Role::Node);
         match &id.ends {
             WireEnds::Main(from, to) => Self::Main(
-                node(from),
+                out(from),
                 to.as_ref()
-                    .map_or(MainSink::MainOutput, |to| MainSink::Node(node(to))),
+                    .map_or(MainSink::MainOutput, |to| MainSink::Node(at(to))),
                 delay,
             ),
-            WireEnds::Channel(from, out, to, input) => Self::Channel(
-                OutputPort::new(node(from), *out),
-                InputPort::new(node(to), *input),
+            WireEnds::Channel(from, port, to, input) => Self::Channel(
+                OutputPort::new(out(from), *port),
+                InputPort::new(at(to), *input),
                 delay,
             ),
-            WireEnds::Event(from, out, to, input) => Self::Event(
-                EventOutputPort::new(node(from), *out),
-                EventInputPort::new(node(to), *input),
+            WireEnds::Event(from, port, to, input) => Self::Event(
+                EventOutputPort::new(at(from), *port),
+                EventInputPort::new(at(to), *input),
                 delay,
             ),
-            WireEnds::Bus(from, out, to) => Self::Bus(
-                BusOutputPort::Node(NodeBus::new(node(from), *out)),
+            WireEnds::Bus(from, port, to) => Self::Bus(
+                BusOutputPort::Node(NodeBus::new(out(from), *port)),
                 to.as_ref()
                     .map_or(BusInputPort(BusEnd::MainOutput), |(to, bus)| {
-                        BusInputPort::new(node(to), *bus)
+                        BusInputPort::new(at(to), *bus)
                     }),
             ),
         }
     }
 
     /// Whether the graph would take the wire, with nothing changed.
-    pub(crate) fn check<F: Float>(
+    pub(crate) fn check<F: PatchFloat>(
         self,
         graph: &Graph<F>,
         pending: Pending<'_>,
@@ -126,7 +137,7 @@ impl Resolved {
 
     /// The audio edges the wire is: one channel, one per channel of a main
     /// bus, none for a bus or an event wire.
-    pub(crate) fn edges<F: Float>(
+    pub(crate) fn edges<F: PatchFloat>(
         self,
         graph: &Graph<F>,
         pending: Pending<'_>,
@@ -156,7 +167,7 @@ impl Resolved {
 
     /// Writes the wire into `spec` (or takes it out), and names the edges it
     /// is there: what `GraphSpec::cycle` reports a cycle by.
-    pub(crate) fn in_spec<F: Float>(
+    pub(crate) fn in_spec<F: PatchFloat>(
         self,
         spec: &mut GraphSpec,
         graph: &Graph<F>,
@@ -219,7 +230,7 @@ impl Resolved {
 
     /// Whether the graph holds the wire: every edge of it, of its delay, or
     /// for a bus wire the edge itself.
-    pub(crate) fn held<F: Float>(self, graph: &Graph<F>) -> bool {
+    pub(crate) fn held<F: PatchFloat>(self, graph: &Graph<F>) -> bool {
         match self {
             Self::Channel(..) | Self::Main(..) | Self::Event(..) => {
                 let ports = Ports::of(self, graph, None);
@@ -234,7 +245,7 @@ impl Resolved {
 
     /// Connects the wire, with no fade when `unfaded`, and a gain lane at
     /// `initial` on each of its edges.
-    pub(crate) fn connect<F: Float>(
+    pub(crate) fn connect<F: PatchFloat>(
         self,
         graph: &mut Graph<F>,
         unfaded: bool,
@@ -272,7 +283,7 @@ impl Resolved {
     }
 
     /// Takes the wire out, with no fade when `unfaded`.
-    pub(crate) fn disconnect<F: Float>(
+    pub(crate) fn disconnect<F: PatchFloat>(
         self,
         graph: &mut Graph<F>,
         unfaded: bool,
@@ -288,7 +299,7 @@ impl Resolved {
 }
 
 /// The edges of `connection`, hardened when `unfaded`.
-fn finished<F: Float, W: Wire>(
+fn finished<F: PatchFloat, W: Wire>(
     connection: Connection<'_, W, F>,
     unfaded: bool,
 ) -> Vec<ChannelEdge> {
@@ -300,7 +311,7 @@ fn finished<F: Float, W: Wire>(
     connection.edges()
 }
 
-fn cut<F: Float, O: Outlet, T: Inlet<O::Wire>>(
+fn cut<F: PatchFloat, O: Outlet, T: Inlet<O::Wire>>(
     graph: &mut Graph<F>,
     from: O,
     to: T,

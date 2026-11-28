@@ -67,6 +67,7 @@ enum midi_network_none::NetworkEvent
 enum midi_port::MidiOpenError
 enum midi_port::MidiPortError
 enum midi_port::PortCause
+enum modulation::ModSource
 enum modulation::ModTarget
 enum modulation::RouteError
 enum modulation::ScaleError
@@ -105,6 +106,8 @@ enum recovery::ReloadCause
 enum sampler::OpenStreamError
 enum sampler::SamplerError
 enum session::declared::PatchError
+enum session::declared::instrument::LeaseError
+enum session::declared::plugin::PluginPatchError
 enum session::event::SessionEvent
 enum session::main_output::MainOutputTopologyStatus
 enum session::phases::Phase
@@ -275,6 +278,7 @@ fn graph::Graph::node_outputs
 fn graph::Graph::node_tail
 fn graph::Graph::open_event_inlet
 fn graph::Graph::outputs
+fn graph::Graph::reopen_event_inlet
 fn graph::Graph::replace
 fn graph::Graph::replace_plugin
 fn graph::Graph::set_feed
@@ -525,10 +529,16 @@ fn modulation::state::ModState::problems
 fn modulation::state::ModState::resyncs_dropped
 fn modulation::state::ModState::source_node
 fn modulation::state::Problem::route
+fn patch::InstrumentDecl::initial_gain
+fn patch::InstrumentDecl::key
+fn patch::InstrumentDecl::new
+fn patch::InstrumentDecl::unfaded
 fn patch::NodeDecl::fade
 fn patch::NodeDecl::key
 fn patch::NodeDecl::new
 fn patch::NodeDecl::unfaded
+fn patch::PluginDecl::initial
+fn patch::PluginDecl::new
 fn patch::Section::new
 fn peer::Presence::cause
 fn peer::Presence::is_live
@@ -617,6 +627,7 @@ fn plugin_diagnostics::Diagnostics::server_losses
 fn plugin_diagnostics::Diagnostics::server_pid
 fn plugin_diagnostics::Diagnostics::tail
 fn plugin_diagnostics::Diagnostics::terminate
+fn plugin_diagnostics::Diagnostics::unlisted_initials
 fn plugin_diagnostics::PluginBuses::input
 fn plugin_diagnostics::PluginBuses::input_count
 fn plugin_diagnostics::PluginBuses::main_input
@@ -665,6 +676,7 @@ fn recovery::Recovery::step
 fn sampler::Session::open_stream
 fn session::Session::builder
 fn session::Session::close
+fn session::Session::deferred_plugin_drops
 fn session::Session::faults
 fn session::Session::graph
 fn session::Session::graph_ref
@@ -676,6 +688,7 @@ fn session::Session::render
 fn session::Session::stream_spec
 fn session::declared::Session::key
 fn session::declared::Session::patch
+fn session::declared::instrument::Session::take_keys
 fn session::main_output::Session::declare_main_output_topology
 fn session::main_output::Session::main_output_topology
 fn session::main_output::Session::main_output_topology_status
@@ -839,6 +852,9 @@ fn watch::Follow::step
 fn watch::Follow::want
 fn wire_ends::Chain::initial_gain
 fn wire_ends::Connected::initial_gain
+fn wire_ends::InstrumentDecl::bus_output
+fn wire_ends::InstrumentDecl::event_input
+fn wire_ends::InstrumentDecl::output
 fn wire_ends::Mention::bus_input
 fn wire_ends::Mention::bus_output
 fn wire_ends::Mention::event_input
@@ -969,7 +985,10 @@ struct modulation::Scale
 struct modulation::SourceInfo
 struct modulation::state::ModState
 struct patch::Declarations
+struct patch::InstrumentDecl
 struct patch::NodeDecl
+struct patch::PluginDecl
+struct patch::PluginHeld
 struct patch::Sealed
 struct patch::Section
 struct peer::PeerResourceId
@@ -1101,7 +1120,9 @@ trait key::Wire
 trait key::sealed::Sealed
 trait modulation::Ranged
 trait modulation::ranged::Sealed
+trait patch::HoldsPlugin
 trait patch::IntoPatch
+trait patch::PatchFloat
 trait patch::PatchTarget
 trait peer::Peer
 trait peer::Resource
