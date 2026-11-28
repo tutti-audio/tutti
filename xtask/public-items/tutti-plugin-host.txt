@@ -78,7 +78,9 @@ fn controls::NodeControls::has_meter
 fn controls::NodeControls::meter
 fn controls::NodeControls::midi_out_dropped
 fn controls::NodeControls::param_delivery
+fn controls::NodeControls::refused_settings
 fn controls::NodeControls::set_meter
+fn controls::PluginControls::block_losses
 fn controls::PluginControls::bridge_losses
 fn controls::PluginControls::chunk_counters
 fn controls::PluginControls::chunk_in_flight_answered

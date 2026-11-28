@@ -272,6 +272,11 @@ impl Control for Vst3Loaded {
         if self.host_edits.holds(id) {
             return;
         }
+        // The write was checked against the plugin's parameters at the call that
+        // made it (`Control::set_parameter` answered the app a `ParamWriteError`
+        // for an undeclared or read-only id, so only a write that passed it
+        // reaches here), and the Processor counts what it refuses of the rest
+        // (`refused_edits`): this refusal is the same one, counted there.
         let _ = Control::set_parameter(self, main, id, value);
     }
 

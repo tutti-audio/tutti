@@ -2754,11 +2754,13 @@ fn the_refused_off_thread_calls_are_told_to_the_host_when_they_change() {
     assert!(told(&instance.poll(main_thread())).is_empty(), "told once");
 }
 
-/// **The tasks the session left running and the render lanes it lost are told
-/// to the host with their cumulative totals**, once per change, beside the
-/// other loss counts.
+/// **The tasks the session left running, the render lanes it lost, the blocks
+/// the plugin wrote a non-finite sample in and the parameter flushes it failed
+/// are told to the host with their cumulative totals**, once per change,
+/// beside the other loss counts.
 #[test]
-fn the_detached_tasks_and_lost_lanes_are_told_to_the_host_when_they_change() {
+fn the_detached_tasks_lost_lanes_nonfinite_blocks_and_failed_flushes_are_told_to_the_host_when_they_change()
+ {
     let _lock = crate::test_utils::PLUGIN_LOAD_LOCK.lock();
     let path = Path::new(clap_plugin());
     let mut instance =
@@ -2769,8 +2771,15 @@ fn the_detached_tasks_and_lost_lanes_are_told_to_the_host_when_they_change() {
                 News::ServerLosses {
                     detached_tasks,
                     lanes_lost,
+                    nonfinite_blocks,
+                    flushes_failed,
                     ..
-                } => Some((*detached_tasks, *lanes_lost)),
+                } => Some((
+                    *detached_tasks,
+                    *lanes_lost,
+                    nonfinite_blocks.get(),
+                    flushes_failed.get(),
+                )),
                 _ => None,
             })
             .collect::<Vec<_>>()
@@ -2778,6 +2787,8 @@ fn the_detached_tasks_and_lost_lanes_are_told_to_the_host_when_they_change() {
     assert!(told(&instance.poll(main_thread())).is_empty(), "none yet");
     instance.ties.detached.writer().add(2);
     instance.ties.lanes_lost.writer().add(1);
-    assert_eq!(told(&instance.poll(main_thread())), [(2, 1)]);
+    instance.ties.nonfinite_blocks.writer().add(4);
+    instance.ties.flushes_failed.writer().add(5);
+    assert_eq!(told(&instance.poll(main_thread())), [(2, 1, 4, 5)]);
     assert!(told(&instance.poll(main_thread())).is_empty(), "told once");
 }

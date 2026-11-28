@@ -869,8 +869,7 @@ impl Channels {
         slots.fence.take().map(|applied| (Setting::Fence, applied))
     }
 
-    /// Record a render-mode or rate change the audio lane gave up on. Audio
-    /// lane's thread only.
+    /// Record a render-mode or rate change the audio lane gave up on.
     pub(super) fn note_unapplied(&self) {
         self.unapplied.add(1);
     }
@@ -884,6 +883,12 @@ impl Channels {
     /// The cell [`note_unapplied_edits`](Self::note_unapplied_edits) counts into.
     pub(super) fn unapplied_edits_cell(&self) -> Tally<u64> {
         self.unapplied_edits.tally()
+    }
+
+    /// A writer onto the cell [`note_unapplied`](Self::note_unapplied) counts
+    /// into, for the control lane's inbox, which counts the refusals it files.
+    pub(super) fn unapplied_writer(&self) -> TallyWriter<u64> {
+        self.unapplied.clone()
     }
 
     /// The cell [`note_unapplied`](Self::note_unapplied) counts into.

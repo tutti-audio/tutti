@@ -694,11 +694,11 @@ impl AudioBridge {
         true
     }
 
-    /// How many render-mode and rate changes the bridge gave up on, ever: the
-    /// plugin did not apply the change within the fence deadline. The change may
-    /// still land; the blocks after it were not held for it.
-    pub fn unapplied_settings(&self) -> u64 {
-        self.channels.unapplied_cell().get()
+    /// The cell counting the render-mode and rate changes the bridge gave up
+    /// on: the plugin did not apply the change within the fence deadline. The
+    /// change may still land; the blocks after it were not held for it.
+    pub(crate) fn unapplied_settings_cell(&self) -> tutti_rt::Tally<u64> {
+        self.channels.unapplied_cell()
     }
 
     /// Makes the bridge thread wait `wait` for each block's reply, in place of

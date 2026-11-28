@@ -70,6 +70,7 @@ enum Stage {
     Local {
         renderer: Renderer,
         probe: ClapProbe,
+        controls: tutti_plugin_host::NodeControls,
     },
     /// The served node in a rig; the environment ends with it.
     Served { rig: Rig, _env: ProbeEnv },
@@ -160,12 +161,21 @@ impl HostedProbe {
                 let pump = Pump::of(client.rebinder(tempo()));
                 let mut graph =
                     GraphBuilder::new(ChannelLayout::EMPTY, ChannelLayout::from_count(2));
-                let key = graph.add_with_controls(client.bind(tempo())).0;
+                let (key, controls) = graph.add_with_controls(client.bind(tempo()));
                 graph.pipe_output(key);
                 let renderer = graph
                     .renderer(prepare(rate))
                     .expect("a one-plugin graph compiles");
-                (Stage::Local { renderer, probe }, pump, handle, subscription)
+                (
+                    Stage::Local {
+                        renderer,
+                        probe,
+                        controls,
+                    },
+                    pump,
+                    handle,
+                    subscription,
+                )
             }
             Hosting::OutOfProcess => {
                 let mut env = ProbeEnv::new()
@@ -330,6 +340,16 @@ impl HostedProbe {
         }
     }
 
+    /// The changes of rate and render mode the plugin has refused, where the
+    /// hosting counts them (the node's controls in process, the bridge's
+    /// `unapplied_settings` served): the same figure in either.
+    fn refused_settings(&self) -> u64 {
+        match &self.stage {
+            Stage::Local { controls, .. } => controls.refused_settings(),
+            Stage::Served { rig, .. } => rig.controls.bridge_losses().unapplied_settings,
+        }
+    }
+
     /// The handle's status of a refusal: served only (an in-process handle
     /// reports a refusal through its invalidations alone).
     fn status(&self) -> Option<PluginStatus> {
@@ -469,6 +489,8 @@ in_both_hostings! {
         }
         let reports = probe.invalidations();
         assert_eq!(reports.iter().filter(|e| is_restored(e)).count(), 1, "{reports:?}");
+        // Each of the three refusals the handle reported is one refused setting.
+        assert_eq!(probe.refused_settings(), 3, "rate refusals counted");
     }
 }
 
@@ -510,6 +532,8 @@ in_both_hostings! {
         let reports = probe.invalidations();
         assert_eq!(reports.iter().filter(|e| is_mode_refused(e)).count(), 1, "{reports:?}");
         assert_eq!(reports.iter().filter(|e| is_restored(e)).count(), 1, "{reports:?}");
+        // The refused rate and the refused mode: one setting each.
+        assert_eq!(probe.refused_settings(), 2, "rate and mode refusals counted");
     }
 }
 

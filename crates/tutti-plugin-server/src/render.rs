@@ -135,7 +135,11 @@ pub(crate) trait RenderEnd: Render + Send {
     /// ([`Unseated`](ApplyOutcome::Unseated)), and one that keeps writes for
     /// the next block ([`Flushed::Held`]) has not delivered them
     /// ([`Held`](ApplyOutcome::Held)).
-    fn flush_parameters(&mut self, changes: &ParameterChanges) -> ApplyOutcome;
+    ///
+    /// # Errors
+    ///
+    /// Why the plugin failed the flush: the writes were refused.
+    fn flush_parameters(&mut self, changes: &ParameterChanges) -> Result<ApplyOutcome, BlockFault>;
 }
 
 /// [`RenderEnd`] over the format's Processor, in a handoff.
@@ -195,14 +199,14 @@ impl<P: Processor + 'static> RenderEnd for End<P> {
         self.features = features;
     }
 
-    fn flush_parameters(&mut self, changes: &ParameterChanges) -> ApplyOutcome {
+    fn flush_parameters(&mut self, changes: &ParameterChanges) -> Result<ApplyOutcome, BlockFault> {
         match self.rt.held() {
             Some(processor) => match processor.flush_parameters(changes) {
-                Ok(Flushed::Held) => ApplyOutcome::Held,
-                Ok(Flushed::Applied) => ApplyOutcome::Applied,
-                Err(_) => ApplyOutcome::Refused,
+                Ok(Flushed::Held) => Ok(ApplyOutcome::Held),
+                Ok(Flushed::Applied) => Ok(ApplyOutcome::Applied),
+                Err(error) => Err(BlockFault::of(error)),
             },
-            None => ApplyOutcome::Unseated,
+            None => Ok(ApplyOutcome::Unseated),
         }
     }
 }
@@ -260,6 +264,9 @@ pub(crate) enum Back {
     Informs(EditWriter),
     /// Why the plugin failed a block, for the main thread to log.
     Failure(BlockFault),
+    /// Why the plugin failed a parameter flush, on the same schedule as a
+    /// block's failure.
+    FlushFailure(BlockFault),
 }
 
 /// What the render thread lost, counted since the session began.
@@ -504,8 +511,14 @@ impl RenderLink {
     /// Drops what the render thread handed back, logging a block's failure.
     pub(crate) fn reap(&mut self) {
         while let Some(back) = self.back.pop() {
-            if let Back::Failure(BlockFault(reason)) = back {
-                tracing::warn!("the plugin failed a block: {reason}");
+            match back {
+                Back::Failure(BlockFault(reason)) => {
+                    tracing::warn!("the plugin failed a block: {reason}");
+                }
+                Back::FlushFailure(BlockFault(reason)) => {
+                    tracing::warn!("the plugin failed a parameter flush: {reason}");
+                }
+                _ => {}
             }
         }
     }
@@ -584,6 +597,8 @@ pub(crate) struct RenderSide {
     /// Blocks the plugin has failed: the cause of the first, and of each
     /// that makes a power of two, goes home ([`Back::Failure`]).
     failures: u64,
+    /// Adds to [`Ties::flushes_failed`].
+    flushes_failed: TallyWriter<u64>,
 }
 
 /// A session's two halves: the control side the main thread drives, and the
@@ -605,7 +620,7 @@ pub(crate) fn link() -> std::io::Result<(RenderLink, RenderSide)> {
         midi_dropped: midi_dropped.writer(),
         back_refused: back_refused.writer(),
     };
-    let pipeline = AudioPipeline::new(failed_blocks.writer());
+    let pipeline = AudioPipeline::new(failed_blocks.writer(), render_ties.nonfinite_blocks);
     let loads = tally();
     Ok((
         RenderLink {
@@ -638,6 +653,7 @@ pub(crate) fn link() -> std::io::Result<(RenderLink, RenderSide)> {
             detached: render_ties.detached,
             losses: writers,
             failures: 0,
+            flushes_failed: render_ties.flushes_failed,
         },
     ))
 }
@@ -781,13 +797,26 @@ impl RenderSide {
             // route for parameters outside a block, before the answer.
             AudioRequest::ApplyParameters { id, param_changes } => {
                 let began = self.informs.begin();
-                let outcome = match self.seat.as_mut() {
-                    Some(seat) => seat.flush_parameters(&param_changes),
+                let outcome = match self
+                    .seat
+                    .as_mut()
+                    .map(|seat| seat.flush_parameters(&param_changes))
+                {
+                    Some(Ok(outcome)) => outcome,
+                    Some(Err(fault)) => {
+                        self.flushes_failed.add(1);
+                        // The cause goes home on a doubling schedule of its own:
+                        // a flush failure is not a block failure.
+                        let failed = self.flushes_failed.get();
+                        if failed.is_power_of_two()
+                            && self.back.push(Back::FlushFailure(fault)).is_err()
+                        {
+                            self.losses.back_refused.add(1);
+                        }
+                        ApplyOutcome::Refused
+                    }
                     None => ApplyOutcome::Unseated,
                 };
-                if outcome == ApplyOutcome::Refused {
-                    self.failures += 1;
-                }
                 self.informs.note(&param_changes, began);
                 Ok(Some(AudioReply::ParametersApplied { id, outcome }))
             }
@@ -1735,10 +1764,10 @@ mod tests {
         }
         fn reset(&mut self) {}
         fn set_features(&mut self, _: Features) {}
-        fn flush_parameters(&mut self, _: &ParameterChanges) -> ApplyOutcome {
+        fn flush_parameters(&mut self, _: &ParameterChanges) -> Result<ApplyOutcome, BlockFault> {
             match self.mode {
-                Mode::Fail => ApplyOutcome::Refused,
-                _ => ApplyOutcome::Applied,
+                Mode::Fail => Err(BlockFault("the stand-in fails")),
+                _ => Ok(ApplyOutcome::Applied),
             }
         }
     }
@@ -1798,6 +1827,28 @@ mod tests {
         assert_eq!(applied_as(&mut side), ApplyOutcome::Refused);
         let (_link, mut side, _host) = seated(Faulty::new(Mode::Owned(Vec::new())));
         assert_eq!(applied_as(&mut side), ApplyOutcome::Applied);
+    }
+
+    /// **A failed flush is counted on its own and its cause goes home**: the
+    /// flush count rises, the failed-block count does not, and the cause of the
+    /// first failure and of each that makes a power of two comes back as a
+    /// flush failure, not a block's.
+    #[test]
+    fn a_failed_flush_counts_apart_from_a_failed_block_and_its_cause_goes_home() {
+        let (mut link, mut side, _host) = seated(Faulty::new(Mode::Fail));
+        while link.back.pop().is_some() {}
+        for _ in 0..9 {
+            assert_eq!(applied_as(&mut side), ApplyOutcome::Refused);
+        }
+        assert_eq!(link.ties.flushes_failed.get(), 9, "flushes");
+        assert_eq!(link.losses().failed_blocks, 0, "blocks");
+        let mut causes = 0;
+        while let Some(back) = link.back.pop() {
+            assert!(matches!(back, Back::FlushFailure(BlockFault(_))));
+            causes += 1;
+        }
+        // Failures 1, 2, 4 and 8.
+        assert_eq!(causes, 4);
     }
 
     /// **A block's reply says whether its parameter changes reached the plugin,

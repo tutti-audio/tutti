@@ -1373,27 +1373,44 @@ impl HostedPlugin {
     /// ones counted is banked first.
     pub(crate) fn set_node(&mut self, node: NodeControls) {
         self.banked += self.node_losses();
-        self.banked_blocks += self.node.block_losses();
+        self.banked_blocks += self.node_block_losses();
         self.node = node;
     }
 
-    /// What the node lost: MIDI past a block's capacity, in a block the plugin
-    /// did not run, or from a SysEx message that lost a packet, and the MIDI
-    /// the plugin sent that the node had no room to put out (all
-    /// [`lost`](tutti_units::Losses::lost)), the parameter points it did not
-    /// deliver as they were, the chords and scales past the capacity of a
-    /// block's sequencer context ([refused](tutti_units::Losses::refused)), and,
-    /// for an out-of-process plugin, the commands its bridge's queue
-    /// [refused](tutti_units::Losses::refused) and the responses it
-    /// [lost](tutti_units::Losses::lost).
+    /// What the node lost, as the one reading of the plugin's losses that
+    /// [`Plugin::losses`] and [`Diagnostics`](crate::Diagnostics) both draw on:
+    ///
+    /// - [`lost`](tutti_units::Losses::lost): MIDI past a block's capacity, in a
+    ///   block the plugin did not run, or from a SysEx message that lost a
+    ///   packet; the MIDI the plugin sent that the node had no room to put out;
+    ///   the parameter points the node did not deliver; and, out of process,
+    ///   the responses its bridge lost and the editor requests it dropped;
+    /// - [`evicted`](tutti_units::Losses::evicted): parameter points merged;
+    /// - [`refused`](tutti_units::Losses::refused): the chords and scales past
+    ///   a block's sequencer context, the parameter points with no slot, the
+    ///   changes of rate and render mode the plugin refused (either hosting),
+    ///   and, out of process, the commands its bridge's queue refused, the
+    ///   changes the bridge gave up on, the editor transfers it refused, and the
+    ///   commands and parameter flushes the server did not take.
+    ///
+    /// Not here: the buffers a bridge leaked and the tasks it left running
+    /// (neither is an event), and the blocks the node did not render, which
+    /// are [`block_losses`](Self::block_losses) in blocks.
     fn node_losses(&self) -> tutti_units::Losses {
         use tutti_units::Losses;
         let points = self.node.param_delivery();
-        let bridge = self.controls.as_ref().map_or(Losses::NONE, |c| {
-            let bridge = c.bridge_losses();
-            Losses::refused(bridge.commands_refused) + Losses::lost(bridge.responses_lost)
+        let served = self.controls.as_ref().map_or(Losses::NONE, |c| {
+            let (bridge, server) = (c.bridge_losses(), c.server_losses());
+            Losses::refused(bridge.commands_refused)
+                + Losses::lost(bridge.responses_lost)
+                + Losses::refused(bridge.unapplied_settings)
+                + Losses::refused(bridge.mirror_transfers_refused)
+                + Losses::lost(bridge.editor_requests_dropped)
+                + Losses::refused(server.commands_refused)
+                + Losses::refused(server.flushes_failed.get())
         });
-        bridge
+        served
+            + Losses::refused(self.node.refused_settings())
             + Losses::lost(self.node.dropped_midi_in())
             + Losses::lost(self.node.midi_out_dropped())
             + Losses::refused(self.node.harmony_dropped())
@@ -1402,10 +1419,18 @@ impl HostedPlugin {
             + Losses::refused(points.points_dropped)
     }
 
+    /// What the node's current controls count of blocks: the node's own, and
+    /// for a served plugin the blocks its server sanitized.
+    fn node_block_losses(&self) -> tutti_plugin_host::BlockLosses {
+        self.controls
+            .as_ref()
+            .map_or_else(|| self.node.block_losses(), PluginControls::block_losses)
+    }
+
     /// What the node did not render, or the plugin did not take, over the
     /// record's life: the held node's, and the nodes before it.
     pub(crate) fn block_losses(&self) -> tutti_plugin_host::BlockLosses {
-        self.banked_blocks + self.node.block_losses()
+        self.banked_blocks + self.node_block_losses()
     }
 
     /// The callbacks the plugin made from a thread its format forbids, which
@@ -1421,6 +1446,7 @@ impl HostedPlugin {
         self.banked
             + self.node_losses()
             + tutti_units::Losses::lost(self.handle.dropped_parameter_events())
+            + tutti_units::Losses::refused(self.handle.refused_edits())
             + tutti_units::Losses::refused(self.writes.lost())
     }
 
@@ -1446,7 +1472,8 @@ impl HostedPlugin {
     /// [`replace`](Self::replace)'s handle half: everything but the
     /// controls.
     fn adopt(&mut self, handle: PluginHandle, placement: Placement) -> Outgoing {
-        self.banked += tutti_units::Losses::lost(self.handle.dropped_parameter_events());
+        self.banked += tutti_units::Losses::lost(self.handle.dropped_parameter_events())
+            + tutti_units::Losses::refused(self.handle.refused_edits());
         self.banked_off_thread += self.handle.refused_off_thread_calls();
         let (mirror, read) = tutti_plugin_host::PluginParamValues::start(&handle);
         self.mirror = mirror;
@@ -1700,10 +1727,15 @@ impl<'a> Plugin<'a> {
     /// - [`refused`](tutti_units::Losses::refused): parameter points for a
     ///   parameter the node has no slot for, writes of a parameter the plugin
     ///   dropped after the session read its declaration (a rescan), and chords
-    ///   and scales past the capacity of a block's sequencer context.
+    ///   and scales past the capacity of a block's sequencer context; host
+    ///   parameter writes the plugin refused; changes of rate and render mode
+    ///   the plugin refused or the bridge gave up on; and, out of process, the
+    ///   commands and parameter flushes the server or its bridge refused.
     ///
     /// The MIDI the plugin sent that the node had no room to put out is in
-    /// [`lost`](tutti_units::Losses::lost) too.
+    /// [`lost`](tutti_units::Losses::lost) too. This is the one reading of
+    /// every per-plugin loss that is an event; the typed breakdowns are
+    /// [`Diagnostics`](crate::Diagnostics)'s.
     ///
     /// [`late`](tutti_units::Losses::late) stays zero. Audio the plugin's pipeline did
     /// not answer in time is not an event loss: it is counted in chunks, by

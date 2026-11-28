@@ -474,7 +474,7 @@ async fn control_loop(
 ) {
     // Unsolicited events read while a request waited for its reply. One
     // buffer for the connection, handed to the listener after each turn.
-    let mut inbox = Unsolicited::with_lifecycle(lifecycle.clone());
+    let mut inbox = Unsolicited::with_lifecycle(lifecycle.clone(), channels.unapplied_writer());
     // A bridge that cannot watch its connection does not run: it is declared
     // failed here, before any request is sent.
     match ipc::Watch::of(&lane.stream) {

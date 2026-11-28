@@ -173,6 +173,16 @@ impl NodeControls {
         self.delivery.losses.blocks()
     }
 
+    /// Changes of sample rate and render mode an in-process plugin refused,
+    /// since the node was bound: a rate it would not run at, and a mode it did
+    /// not take. Zero for a served plugin, whose bridge counts its refusals with
+    /// the changes the server did not answer in time
+    /// ([`BridgeLosses::unapplied_settings`](tutti_plugin_types::BridgeLosses::unapplied_settings)).
+    /// The refusal that stands is `PluginStatus::RateRefused`. Relaxed load.
+    pub fn refused_settings(&self) -> u64 {
+        self.delivery.losses.settings_refused.get()
+    }
+
     /// MIDI events the plugin sent that the node had no room to put on its
     /// event output, since it was bound. Only a chunked Processor's pieces
     /// are gathered before they leave, and so can overflow here; the
@@ -319,6 +329,20 @@ impl PluginControls {
     /// [`bridge_losses`](Self::bridge_losses), which are the host side's.
     pub fn server_losses(&self) -> ServerLosses {
         self.chunks.server_losses()
+    }
+
+    /// What the node did not render, or the plugin did not take, since it was
+    /// bound ([`NodeControls::block_losses`]), with the blocks the server
+    /// wrote a NaN or an infinity in added to
+    /// [`nonfinite`](crate::BlockLosses::nonfinite): the node counts the ones
+    /// it sanitizes in process, and the server the ones it sanitized before
+    /// the audio left it.
+    pub fn block_losses(&self) -> crate::BlockLosses {
+        let node = self.node.block_losses();
+        crate::BlockLosses {
+            nonfinite: node.nonfinite + self.chunks.server_losses().nonfinite_blocks,
+            ..node
+        }
     }
 
     /// Whether the chunk the node submitted last, and has not played yet,

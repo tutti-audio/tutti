@@ -86,6 +86,8 @@ pub struct AuLoaded {
     /// Marks of earlier tables that the render may still be setting bits in,
     /// drained each tick until it has let go of them.
     pub(crate) retired_marks: Vec<Arc<Marks>>,
+    /// The host gesture values the unit refused ([`Control::refused_edits`](tutti_plugin_types::Control::refused_edits)).
+    pub(crate) refused: tutti_rt::Tally<u64>,
     /// The host's gestures toward the unit, drained on
     /// [`flush_edits`](tutti_plugin_types::Control::flush_edits).
     pub(crate) host_edits: Arc<tutti_plugin_types::HostEdits>,
@@ -227,6 +229,7 @@ impl AuLoaded {
             edits: Arc::new(ReportedEdits::default()),
             ranges,
             retired_marks: Vec::new(),
+            refused: tutti_rt::tally(),
             host_edits: std::sync::Arc::new(tutti_plugin_types::HostEdits::new()),
             descriptor,
             offline: false,

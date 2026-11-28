@@ -310,6 +310,7 @@ where
         None,
     );
     client.edits = Some(port);
+    client.count_refused_settings();
     Ok(Wired {
         client,
         inner,
