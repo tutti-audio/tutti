@@ -561,6 +561,13 @@ pub fn input<'a, F: Float>(
 /// [`Node::param_base`](crate::Node::param_base)), and the type's
 /// [`HasParam`] impls.
 ///
+/// A hand-written [`NodeConfig`](crate::NodeConfig) states the same params: `declare_params!([generics]
+/// Type, n { rows } config [config generics] Config, [..] Other)` also writes the
+/// [`HasParam`] impls on each config named, from the same rows. A config is
+/// float-free in what it declares, so a key's param method needs no float to name
+/// it. The cells form writes them on its config itself. A config states the params
+/// only: the published and derived values stay the node's.
+///
 /// # Settings
 ///
 /// A value that is one word by its encoding (a mode: a fieldless enum written
@@ -1148,7 +1155,7 @@ macro_rules! declare_params {
             )*
         }
 
-        $crate::declare_params!(@munch [$($g)*] $ty, n, [];
+        $crate::declare_params!(@munch [$($g)*] $ty, n, [[$($cd)*] $cfg<$($cu)*>], [];
             $($mode $kind => $field $([$count])? : $row [$($flag)?],)*);
 
         $crate::declare_params!(@config [$($g)*] [$($cd)*] {
@@ -1298,29 +1305,29 @@ macro_rules! declare_params {
 
     // The cells form's rows, written as the rows form: a kind with a count is
     // a group, and a set-only entry follows a `;`.
-    (@munch [$($g:tt)*] $ty:ty, $n:ident, [$($acc:tt)*];) => {
-        $crate::declare_params!([$($g)*] $ty, $n { $($acc)* });
+    (@munch [$($g:tt)*] $ty:ty, $n:ident, [[$($cg:tt)*] $($cty:tt)+], [$($acc:tt)*];) => {
+        $crate::declare_params!([$($g)*] $ty, $n { $($acc)* } config [$($cg)*] $($cty)+);
     };
-    (@munch [$($g:tt)*] $ty:ty, $n:ident, [$($acc:tt)*];
+    (@munch [$($g:tt)*] $ty:ty, $n:ident, $cfg:tt, [$($acc:tt)*];
         port $kind:ident => $field:ident : $unit:ty [$($flag:ident)?], $($rest:tt)*) => {
-        $crate::declare_params!(@munch [$($g)*] $ty, $n,
+        $crate::declare_params!(@munch [$($g)*] $ty, $n, $cfg,
             [$($acc)* $kind => $unit $({ $flag })? = &$n.cells.$field,];
             $($rest)*);
     };
-    (@munch [$($g:tt)*] $ty:ty, $n:ident, [$($acc:tt)*];
+    (@munch [$($g:tt)*] $ty:ty, $n:ident, $cfg:tt, [$($acc:tt)*];
         port $kind:ident => $field:ident [$count:expr] : $unit:ty [$($flag:ident)?], $($rest:tt)*) => {
-        $crate::declare_params!(@munch [$($g)*] $ty, $n,
+        $crate::declare_params!(@munch [$($g)*] $ty, $n, $cfg,
             [$($acc)* [i in 0..$count] { $kind => $unit $({ $flag })? = &$n.cells.$field[i], },]; $($rest)*);
     };
-    (@munch [$($g:tt)*] $ty:ty, $n:ident, [$($acc:tt)*];
+    (@munch [$($g:tt)*] $ty:ty, $n:ident, $cfg:tt, [$($acc:tt)*];
         set $kind:ident => $field:ident : $unit:ty [$($flag:ident)?], $($rest:tt)*) => {
-        $crate::declare_params!(@munch [$($g)*] $ty, $n,
+        $crate::declare_params!(@munch [$($g)*] $ty, $n, $cfg,
             [$($acc)* ; $kind => $unit $({ $flag })? = &$n.cells.$field,];
             $($rest)*);
     };
-    (@munch [$($g:tt)*] $ty:ty, $n:ident, [$($acc:tt)*];
+    (@munch [$($g:tt)*] $ty:ty, $n:ident, $cfg:tt, [$($acc:tt)*];
         set $kind:ident => $field:ident [$count:expr] : $unit:ty [$($flag:ident)?], $($rest:tt)*) => {
-        $crate::declare_params!(@munch [$($g)*] $ty, $n,
+        $crate::declare_params!(@munch [$($g)*] $ty, $n, $cfg,
             [$($acc)* [i in 0..$count] { ; $kind => $unit $({ $flag })? = &$n.cells.$field[i], },]; $($rest)*);
     };
 
@@ -1387,6 +1394,23 @@ macro_rules! declare_params {
     };
 
     ([$($g:tt)*] $ty:ty, $n:ident { $($rows:tt)* }) => {
+        $crate::declare_params!(@rows [$($g)*] $ty, $n { $($rows)* });
+    };
+
+    // The rows, and the same params stated by each config that builds the node.
+    ([$($g:tt)*] $ty:ty, $n:ident { $($rows:tt)* }
+        config $($configs:tt)+) => {
+        $crate::declare_params!(@rows [$($g)*] $ty, $n { $($rows)* });
+        $crate::declare_params!(@configs { $($rows)* } $($configs)+);
+    };
+
+    (@configs { $($rows:tt)* }) => {};
+    (@configs { $($rows:tt)* } [$($cg:tt)*] $cty:ty $(, $($rest:tt)*)?) => {
+        $crate::declare_params!(@has [$($cg)*] $cty; [] $($rows)*);
+        $crate::declare_params!(@configs { $($rows)* } $($($rest)*)?);
+    };
+
+    (@rows [$($g:tt)*] $ty:ty, $n:ident { $($rows:tt)* }) => {
         impl<$($g)*> $ty {
             #[allow(dead_code)]
             fn declared_visit(&self, visit: $crate::__private::Visit<'_>) -> bool {

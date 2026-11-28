@@ -878,7 +878,7 @@ impl<F: FftFloat + Lerp> ConvolverNode<F> {
 // The params a [`ConvolverNode`] lets the graph modulate: the wet gain.
 tutti_graph::declare_params!([F: FftFloat + Lerp] ConvolverNode<F>, n {
     Volume => Amplitude { whole } = &n.gain,
-});
+} config [S: Sample] ConvolverConfig<S>, [] FirConvolverConfig);
 
 impl<F: FftFloat + Lerp> ConvolverNode<F> {
     /// Renders frames `span` of the block, in pieces of the scratch's length (one piece in a

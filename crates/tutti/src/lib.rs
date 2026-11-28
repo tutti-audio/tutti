@@ -107,7 +107,7 @@
 //!   (implies `device` and `record`).
 //! - `export` — `Bounce` and its results (implies `encode-wav`).
 //! - `midi` — `tutti::midi`. `crates/tutti/examples/midi_all.rs` uses every piece together, offline.
-//! - `midi-hardware` — OS MIDI I/O in `tutti::midi` (implies `midi`).
+//! - `midi-hardware` — OS MIDI I/O in `tutti::midi`, Web MIDI in the browser (implies `midi`).
 //! - `midi-network` — Network MIDI 2.0 in `tutti::midi::network` (implies `midi`; not on the web).
 //! - `synth`, `soundfont`, `sampler` — the matching module.
 //!   `synth` and `soundfont` imply `midi`; `sampler` implies no decoder.
@@ -226,11 +226,12 @@ pub use tutti_session::{
 };
 #[cfg(feature = "session")]
 pub use tutti_session::{
-    AppKey, BlockDates, Chain, ChannelEdge, Clock, ConnectError, Connected, Declarations, InputEnd,
-    InputPort, IntoPatch, Key, KeyError, MainOutput, Mention, NoSuchNode, NodeDecl, Offline,
-    OfflineSession, OutputEnd, OutputPort, PatchError, PatchTarget, Patched, Playhead, RealTime,
-    Section, Session, SessionBuilder, SessionEvent, SessionFloat, SystemClock, SystemSession,
-    ToNode, ToOutput, TransportHandle, WireEnd, WireEnds, WireStart, Workers,
+    AppKey, AudioFeed, AutomateDecl, BlockDates, Chain, ChannelEdge, Clock, ConnectError,
+    Connected, Declarations, End, Ends, InputEnd, InputPort, IntoPatch, Key, KeyError, MainOutput,
+    Mention, MixEnd, ModEnd, ModProblem, Modulation, ModulatorDecl, NoSuchNode, NodeDecl, Offline,
+    OfflineSession, OutputEnd, OutputPort, ParamEnd, PatchError, PatchTarget, Patched, Playhead,
+    RangeDecl, RealTime, Section, Session, SessionBuilder, SessionEvent, SessionFloat, SystemClock,
+    SystemSession, ToNode, ToOutput, TransportHandle, WireEnd, WireEnds, WireStart, Workers,
 };
 #[cfg(all(feature = "session", feature = "export"))]
 pub use tutti_session::{

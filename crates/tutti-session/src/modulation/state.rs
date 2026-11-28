@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use tutti_buffers::Float;
 use tutti_graph::{EdgeId, Editor, EventOutputPort, NodeKey, PassError};
-use tutti_modulation::{ProgramCompileError, RouteKey, SourceKey, TargetKey};
+use tutti_modulation::{Declarations, ProgramCompileError, RouteKey, SourceKey, TargetKey};
 use tutti_nodes::automation::LaneControls;
 use tutti_platform::Instant;
 
@@ -24,12 +24,15 @@ use crate::graph::Graph;
 pub enum TargetName {
     /// A target the session's declarations named.
     Own(ModTarget),
+    /// A target a patch declared, by the key its modulation is lowered under.
+    Declared(TargetKey),
 }
 
 impl std::fmt::Display for TargetName {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Own(target) => target.fmt(f),
+            Self::Declared(key) => write!(f, "the declared end {key:?}"),
         }
     }
 }
@@ -45,6 +48,8 @@ pub enum SourceName {
         /// The node it follows (a follower's input, a note envelope's MIDI).
         fed_by: Option<NodeKey>,
     },
+    /// A source a patch declared, by the key its modulation is lowered under.
+    Declared(SourceKey),
 }
 
 impl std::fmt::Display for SourceName {
@@ -54,6 +59,7 @@ impl std::fmt::Display for SourceName {
                 fed_by: Some(node), ..
             } => write!(f, "the source fed by node {}", node.0),
             Self::Own { id, fed_by: None } => write!(f, "source {id}"),
+            Self::Declared(key) => write!(f, "the declared source {key:?}"),
         }
     }
 }
@@ -119,6 +125,10 @@ pub enum Problem {
         /// The source.
         source: SourceName,
     },
+    /// The session's own declarations ([`Session::mods_mut`](crate::Session::mods_mut))
+    /// and a patch's both hold modulation: none applies until one of them is
+    /// empty.
+    TwoDeclarers,
 }
 
 impl Problem {
@@ -197,32 +207,33 @@ impl std::fmt::Display for Problem {
                  plugin's values were never read"
             ),
             Self::Unfed { source } => write!(f, "{source} cannot be fed: its node is not there"),
+            Self::TwoDeclarers => write!(
+                f,
+                "modulation refused: `mods_mut` and a patch both declare modulation"
+            ),
         }
     }
 }
 
 impl std::error::Error for Problem {}
 
-impl OwnMods {
+/// How a set of declarations names what the session applies: the target and
+/// source a compile key stands for, the edge and feed it resolves to.
+pub(crate) trait Names {
     /// The target a compile key names, as a [`Problem`] reports it.
-    fn target_name(&self, key: TargetKey) -> Option<TargetName> {
-        self.target_of(key).map(TargetName::Own)
-    }
+    fn target_name(&self, key: TargetKey) -> Option<TargetName>;
 
-    fn source_name(&self, key: SourceKey) -> SourceName {
-        SourceName::Own {
-            id: source_id(key),
-            fed_by: self.sources.get(&key).and_then(|s| match s.feed {
-                Some(OwnFeed::Audio(node) | OwnFeed::Events(node, _)) => Some(node),
-                None => None,
-            }),
-        }
-    }
+    fn source_name(&self, key: SourceKey) -> SourceName;
 
     /// The target of `route`, as a [`Problem`] reports it.
-    fn route_target_name(&self, route: RouteKey) -> Option<TargetName> {
-        self.target_name(self.routes.get(&route)?.to)
-    }
+    fn route_target_name(&self, route: RouteKey) -> Option<TargetName>;
+
+    /// The edge a target key of an edge names: the edge `editor` holds on its
+    /// ports, by the rule the graph's own edge readers use.
+    fn edge_of<F: Float>(&self, key: u64, editor: &Editor<F>) -> Option<EdgeId>;
+
+    /// What feeds source `source`.
+    fn feed_of(&self, source: SourceKey) -> Option<Feed>;
 
     /// `refusal` as the [`Problem`] that names it in the session's terms.
     fn problem(&self, refusal: Refusal) -> Problem {
@@ -252,15 +263,32 @@ impl OwnMods {
             },
         }
     }
+}
 
-    /// The edge a target key of an edge names: the edge `editor` holds on its
-    /// ports, by the rule the graph's own edge readers use.
-    pub(super) fn edge_of<F: Float>(&self, key: u64, editor: &Editor<F>) -> Option<EdgeId> {
+impl Names for OwnMods {
+    fn target_name(&self, key: TargetKey) -> Option<TargetName> {
+        self.target_of(key).map(TargetName::Own)
+    }
+
+    fn source_name(&self, key: SourceKey) -> SourceName {
+        SourceName::Own {
+            id: source_id(key),
+            fed_by: self.sources.get(&key).and_then(|s| match s.feed {
+                Some(OwnFeed::Audio(node) | OwnFeed::Events(node, _)) => Some(node),
+                None => None,
+            }),
+        }
+    }
+
+    fn route_target_name(&self, route: RouteKey) -> Option<TargetName> {
+        self.target_name(self.routes.get(&route)?.to)
+    }
+
+    fn edge_of<F: Float>(&self, key: u64, editor: &Editor<F>) -> Option<EdgeId> {
         Graph::<F>::held_edge_id_in(editor, self.edge_refs.get(&key).copied()?)
     }
 
-    /// What feeds source `source`.
-    pub(super) fn feed_of(&self, source: SourceKey) -> Option<Feed> {
+    fn feed_of(&self, source: SourceKey) -> Option<Feed> {
         Some(match self.sources.get(&source)?.feed? {
             OwnFeed::Audio(node) => Feed::Audio(node),
             OwnFeed::Events(node, port) => Feed::Events(EventOutputPort::new(node, port)),
@@ -319,7 +347,8 @@ impl ModState {
     pub(super) fn run<F: Float>(
         &mut self,
         graph: &mut Graph<F>,
-        own: &OwnMods,
+        names: &impl Names,
+        decl: &Declarations<'_>,
         declared: bool,
         now: Instant,
         out: &mut Vec<crate::SessionEvent>,
@@ -328,10 +357,9 @@ impl ModState {
         if !self.derived.stale(declared, self.awaiting_values, clock) {
             return false;
         }
-        let built = own.built.as_ref().expect("built");
-        let applied = graph.modulate(&mut self.derived, &built.borrow(), own, clock.1);
+        let applied = graph.modulate(&mut self.derived, decl, names, clock.1);
         let committed = applied.as_ref().is_ok_and(|a| a.commit);
-        self.applied(applied, own, now, out);
+        self.applied(applied, names, now, out);
         // The apply recorded what it left: the next update finds nothing to
         // apply unless something else moves the editor. The commit that
         // follows adds its own (`before_commit`, `after_commit`).
@@ -364,6 +392,11 @@ impl ModState {
         if self.derived.resyncs_owed() > 0 && !graph.has_uncommitted_edits() {
             graph.send_mod_resyncs(&mut self.derived);
         }
+    }
+
+    /// The nodes the modulation built: its lanes and signal sources.
+    pub(crate) fn derived_nodes(&self) -> std::collections::BTreeSet<NodeKey> {
+        self.derived.nodes()
     }
 
     /// The lanes' retired programs, freed (`Phase::Reclaim`).
@@ -413,7 +446,7 @@ impl ModState {
     fn applied(
         &mut self,
         applied: Result<Applied, Refusal>,
-        names: &OwnMods,
+        names: &impl Names,
         now: Instant,
         out: &mut Vec<crate::SessionEvent>,
     ) {
@@ -458,7 +491,7 @@ impl ModState {
     /// passes while nothing else changes.
     pub(super) fn warn(
         &mut self,
-        names: &OwnMods,
+        names: &impl Names,
         now: Instant,
         out: &mut Vec<crate::SessionEvent>,
     ) {
@@ -491,7 +524,7 @@ impl ModState {
 
     /// Holds `refusal`, reporting it when it starts
     /// or changes.
-    fn refuse(&mut self, refusal: Problem, out: &mut Vec<crate::SessionEvent>) {
+    pub(super) fn refuse(&mut self, refusal: Problem, out: &mut Vec<crate::SessionEvent>) {
         if self.refusal.as_ref() != Some(&refusal) {
             tracing::error!("{refusal}");
             self.refusal = Some(refusal.clone());

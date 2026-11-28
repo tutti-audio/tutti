@@ -17,8 +17,8 @@ use crate::graph::Split;
 #[cfg(feature = "plugin")]
 use crate::patch::HoldsPlugin;
 use crate::patch::{
-    Body, Built, Declaration, Declarations, Fading, IntoPatch, KeyError, PatchFloat, PatchTarget,
-    Place, WireDecl, WireEnds, WireId,
+    Body, Built, Declaration, Declarations, End, Fading, IntoPatch, KeyError, PatchFloat,
+    PatchTarget, Place, WireDecl, WireEnds, WireId,
 };
 use crate::value::{declared_param, declared_published, declared_setting};
 use crate::{AnyAssign, AppKey, Clock, ConnectError, Graph, Key, ReplaceRefused, Session};
@@ -29,6 +29,7 @@ mod instrument;
 #[cfg(not(feature = "midi"))]
 #[path = "declared/instrument_none.rs"]
 mod instrument;
+mod modulation;
 #[cfg(feature = "plugin")]
 mod plugin;
 mod section;
@@ -37,6 +38,8 @@ use check::check;
 #[cfg(feature = "midi")]
 pub use instrument::LeaseError;
 use instrument::{NewParts, Parts};
+pub use modulation::ModProblem;
+use modulation::{KeptMods, check_mods};
 #[cfg(feature = "plugin")]
 pub use plugin::PluginPatchError;
 use section::{Decided, KeptSection, Kind, decide};
@@ -191,6 +194,43 @@ pub enum PatchError<K> {
     #[cfg(feature = "plugin")]
     #[error(transparent)]
     Plugin(PluginPatchError<K>),
+    /// A route is declared twice from one source into one end: a route is
+    /// named by the two.
+    #[error("{source:?} has two routes into {end:?}")]
+    DuplicateRoute {
+        /// The route's source.
+        source: K,
+        /// The route's end.
+        end: End<K>,
+    },
+    /// An end has two ranges.
+    #[error("{0:?} has two ranges")]
+    DuplicateRange(End<K>),
+    /// An end has two automations.
+    #[error("{0:?} has two automations")]
+    DuplicateAutomation(End<K>),
+    /// A param end is not a param of the node declared under its key: the node
+    /// is not of the type the end was named through.
+    #[error("{0:?} is not a param of the node declared under its key")]
+    NoSuchParam(End<K>),
+    /// A route into a param, or its automation, has no range to take its depth
+    /// of: a param's range is declared with a [`RangeDecl`](crate::RangeDecl).
+    #[error("{0:?} has no declared range")]
+    NoRange(End<K>),
+    /// A route from a signal source whose input is downstream of the route's
+    /// own end closes a cycle the graph would not compile.
+    #[error("the route from {source:?} into {end:?} closes a cycle")]
+    ModulationCycle {
+        /// The route's source.
+        source: K,
+        /// The route's end.
+        end: End<K>,
+    },
+    /// The patch declares modulation while the session's own declarations
+    /// ([`Session::mods_mut`](crate::Session::mods_mut)) hold some: a session
+    /// has one declarer.
+    #[error("the patch and `mods_mut` both declare modulation")]
+    TwoModulationDeclarers,
 }
 
 /// What [`Session::patch`](crate::Session::patch) did to nodes it had already
@@ -222,7 +262,7 @@ pub struct Patched<K> {
 
 /// One declaration with what the plan decided: its fate, and the key its node
 /// has (a new key for a new node).
-struct PlannedNode<K, F: PatchFloat, P = Plan> {
+struct PlannedNode<K, F: PatchFloat, P = Fate> {
     key: K,
     declaration: Declaration<Graph<F>>,
     plan: P,
@@ -267,6 +307,8 @@ pub(crate) struct Kept<K, F: PatchFloat> {
     /// The queue and strip of each key declared as an instrument; its node is
     /// in `nodes`.
     instruments: BTreeMap<K, Parts>,
+    /// The modulation the last patch declared.
+    mods: KeptMods<K>,
 }
 
 impl<K: Ord, F: PatchFloat> Kept<K, F> {
@@ -286,14 +328,14 @@ impl<K, F: PatchFloat> Default for Kept<K, F> {
             nodes: BTreeMap::new(),
             wires: BTreeMap::new(),
             sections: BTreeMap::new(),
+            mods: KeptMods::default(),
         }
     }
 }
 
 /// What a declaration does to the node under its key, with what the plan made
-/// for it: the node a value builds (built once, in the plan), or the shape of the
-/// node over a plugin.
-enum Fate<B> {
+/// for it.
+enum Fate<B = Made> {
     /// The key is new.
     Add(B),
     /// The node is gone or the config is of another type: a new node.
@@ -302,6 +344,17 @@ enum Fate<B> {
     Values,
     /// Another structure: the node is swapped.
     Swap(B),
+}
+
+/// What the plan made for a node that is added, readded or swapped, by what
+/// its body is a node of.
+enum Made {
+    /// The node a value builds (built once, in the plan).
+    Node(Built),
+    /// The shape of the node over a loaded plugin, whose install is taken at
+    /// the commit.
+    #[cfg(feature = "plugin")]
+    Plugin(Shape),
 }
 
 impl<B> Fate<B> {
@@ -325,6 +378,11 @@ impl<B> Fate<B> {
         matches!(self, Self::Values | Self::Swap(_))
     }
 
+    /// Whether the key's old node goes and a new one comes.
+    fn is_readd(&self) -> bool {
+        matches!(self, Self::Readd(_))
+    }
+
     /// What the plan made for a node that is added, readded or swapped.
     fn made(&self) -> Option<&B> {
         match self {
@@ -332,62 +390,54 @@ impl<B> Fate<B> {
             Self::Values => None,
         }
     }
+
+    /// The same fate over what `f` makes of what was made.
+    fn map<T>(self, f: impl FnOnce(B) -> T) -> Fate<T> {
+        match self {
+            Self::Add(made) => Fate::Add(f(made)),
+            Self::Readd(made) => Fate::Readd(f(made)),
+            Self::Values => Fate::Values,
+            Self::Swap(made) => Fate::Swap(f(made)),
+        }
+    }
 }
 
-/// A declaration's fate, by what its body is a node of.
-enum Plan {
-    /// A node built from a value.
-    Node(Fate<Built>),
-    /// A node over a loaded plugin, with the shape its ports give it.
-    #[cfg(feature = "plugin")]
-    Plugin(Fate<Shape>),
-}
-
-impl Plan {
-    /// Whether the key gets a new node.
-    fn is_new(&self) -> bool {
-        match self {
-            Self::Node(fate) => fate.is_new(),
-            #[cfg(feature = "plugin")]
-            Self::Plugin(fate) => fate.is_new(),
-        }
-    }
-
-    /// Whether the key keeps its node.
-    fn keeps_node(&self) -> bool {
-        match self {
-            Self::Node(fate) => fate.keeps_node(),
-            #[cfg(feature = "plugin")]
-            Self::Plugin(fate) => fate.keeps_node(),
-        }
-    }
-
-    /// Whether the key's old node goes and a new one comes.
-    fn is_readd(&self) -> bool {
-        match self {
-            Self::Node(fate) => matches!(fate, Fate::Readd(_)),
-            #[cfg(feature = "plugin")]
-            Self::Plugin(fate) => matches!(fate, Fate::Readd(_)),
-        }
-    }
-
+impl Fate<Made> {
     /// The shape of the node a patch adds or swaps in, as its wires are
     /// checked against it.
     fn shape(&self) -> Option<Shape> {
-        match self {
-            Self::Node(fate) => fate.made().map(|built| built.shape),
+        self.made().map(|made| match made {
+            Made::Node(built) => built.shape,
             #[cfg(feature = "plugin")]
-            Self::Plugin(fate) => fate.made().copied(),
-        }
+            Made::Plugin(shape) => *shape,
+        })
     }
 
     /// The node built from a value, when the plan built one.
     fn built(&self) -> Option<&Built> {
-        match self {
-            Self::Node(fate) => fate.made(),
+        match self.made()? {
+            Made::Node(built) => Some(built),
             #[cfg(feature = "plugin")]
-            Self::Plugin(_) => None,
+            Made::Plugin(_) => None,
         }
+    }
+
+    /// The fate of a node built from a value.
+    fn into_node(self) -> Fate<Built> {
+        self.map(|made| match made {
+            Made::Node(built) => built,
+            #[cfg(feature = "plugin")]
+            Made::Plugin(_) => unreachable!("a value-built declaration is planned with its node"),
+        })
+    }
+
+    /// The fate of a node over a plugin.
+    #[cfg(feature = "plugin")]
+    fn into_plugin(self) -> Fate<Shape> {
+        self.map(|made| match made {
+            Made::Plugin(shape) => shape,
+            Made::Node(_) => unreachable!("a plugin declaration is planned with its shape"),
+        })
     }
 }
 
@@ -473,7 +523,14 @@ impl<K: AppKey, C: Clock> Session<K, C> {
     /// [`PatchError::NotFinite`] when a config or a wire gives an initial that
     /// is NaN or infinite, [`PatchError::Undeclared`] for a wire that names a
     /// key `patch` does not declare, and [`PatchError::Wire`] for a wire the
-    /// declared nodes cannot make; nothing changes.
+    /// declared nodes cannot make; nothing changes. The modulation it declares
+    /// ([`ModulatorDecl`](crate::ModulatorDecl), [`Modulation`](crate::Modulation),
+    /// [`RangeDecl`](crate::RangeDecl), [`AutomateDecl`](crate::AutomateDecl)) is
+    /// refused the same way: a key no part declares, a second route, range or
+    /// automation on one end, a param the node is not the type of, a route with
+    /// no range, a route that closes a cycle, and
+    /// [`PatchError::TwoModulationDeclarers`] while
+    /// [`mods_mut`](Self::mods_mut) holds a declaration.
     ///
     /// # Panics
     ///
@@ -490,6 +547,7 @@ impl<K: AppKey, C: Clock> Session<K, C> {
             carried_nodes,
             carried_wires,
             evaluated,
+            mods,
             ..
         } = decide(&self.graph, &self.declared, Declarations::of(patch))?;
         let mut seen = BTreeSet::new();
@@ -500,6 +558,14 @@ impl<K: AppKey, C: Clock> Session<K, C> {
             .find(|key| !seen.insert((*key).clone()));
         if let Some(key) = again {
             return Err(PatchError::DuplicateKey(key.clone()));
+        }
+        // A modulator is keyed in the one index the nodes are, and a session has
+        // one modulation declarer.
+        if let Some(m) = mods.modulators.iter().find(|m| seen.contains(&m.key)) {
+            return Err(PatchError::DuplicateKey(m.key.clone()));
+        }
+        if !mods.is_empty() && !self.mods.own.is_empty() {
+            return Err(PatchError::TwoModulationDeclarers);
         }
         // A plugin's initials are `Normalized`: finite by their type.
         let finite = |declaration: &Declaration<Graph<C::Float>>| {
@@ -526,9 +592,13 @@ impl<K: AppKey, C: Clock> Session<K, C> {
         let host = self.host_values();
         let mut kept = std::mem::take(&mut self.declared);
         let planned = self.plan(&kept, nodes, &carried_nodes, &host);
-        let checked = check(&self.graph, &planned, &wires, &kept);
-        let cuts = match checked {
-            Ok(cuts) => cuts,
+        let derived = self.mods.state.derived_nodes();
+        let checked = check_mods(&planned, &kept, &mods).and_then(|resolved| {
+            check(&self.graph, &planned, &wires, &kept, &mods, &derived)
+                .map(|cuts| (resolved, cuts))
+        });
+        let (resolved, cuts) = match checked {
+            Ok(checked) => checked,
             Err(refused) => {
                 self.declared = kept;
                 return Err(refused);
@@ -577,6 +647,9 @@ impl<K: AppKey, C: Clock> Session<K, C> {
         let old = std::mem::take(&mut kept.wires);
         kept.wires = self.wire(&kept, old, wires, &fresh, &mut patched, &mut writes);
         kept.keep_sections(&carried, evaluated, &patched);
+        if let Some(modulation) = kept.keep_mods(mods, &resolved) {
+            self.mods.patched = modulation;
+        }
         self.declared = kept;
         // One call, one gesture: every changed initial lands in one batch.
         self.values
@@ -669,11 +742,11 @@ impl<K: AppKey, C: Clock> Session<K, C> {
 
     /// What `declaration` does to its key's node: a value's node is built
     /// here, and a plugin's is not (its install is taken at the commit).
-    fn plan_of(kind: Kind, declaration: &Declaration<Graph<C::Float>>, host: &HostValues) -> Plan {
+    fn plan_of(kind: Kind, declaration: &Declaration<Graph<C::Float>>, host: &HostValues) -> Fate {
         match &declaration.body {
-            Body::Node(new) => Plan::Node(Fate::of(kind, || new.build(host))),
+            Body::Node(new) => Fate::of(kind, || Made::Node(new.build(host))),
             #[cfg(feature = "plugin")]
-            Body::Plugin(held) => Plan::Plugin(Fate::of(kind, || held.held().shape())),
+            Body::Plugin(held) => Fate::of(kind, || Made::Plugin(held.held().shape())),
         }
     }
 
@@ -785,23 +858,23 @@ impl<K: AppKey, C: Clock> Session<K, C> {
             id,
             parts,
         } = planned;
-        match plan {
-            Plan::Node(plan) => {
+        match &declaration.body {
+            Body::Node(_) => {
                 let planned = PlannedNode {
                     key,
                     declaration,
-                    plan,
+                    plan: plan.into_node(),
                     id,
                     parts,
                 };
                 self.declare_node(kept, planned, patched, writes);
             }
             #[cfg(feature = "plugin")]
-            Plan::Plugin(plan) => {
+            Body::Plugin(_) => {
                 let planned = PlannedNode {
                     key,
                     declaration,
-                    plan,
+                    plan: plan.into_plugin(),
                     id,
                     parts,
                 };

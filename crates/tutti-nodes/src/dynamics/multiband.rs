@@ -556,7 +556,7 @@ tutti_graph::declare_params!([F: Float + SimdLanes + Lerp] MultibandCompressorNo
     [i in 0..n.rig.bands.len() - 1] {
         Cutoff => Hz = n.rig.splits.param(i),
     },
-});
+} config [] MultibandCompressorConfig);
 
 impl<F: Float + SimdLanes + Lerp> Node<F> for MultibandCompressorNode<F> {
     /// `channels` in, `channels` out; zero latency; a param port for each

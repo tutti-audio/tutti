@@ -11,7 +11,7 @@
 //! | structure equal, program differs | [`LaneControls::publish`], no commit |
 //! | plugin lane, range differs | [`ForeignLaneControls::publish_range`], no commit |
 //! | a lane's structure differs | removed, then inserted at a fresh key |
-//! | a source's declaration or width differs | removed, then inserted at its key |
+//! | a source's declaration, feed or width differs | removed, then inserted at its key |
 //! | gone | removed |
 //!
 //! A refusal ([`Refusal`]) changes nothing: it is found before the first write.
@@ -52,8 +52,8 @@ use tutti_nodes::{
 use tutti_rt::ParamCell;
 use tutti_units::{At, Normalized, ParamAddr, ParamId, PlayReading};
 
-use super::OwnMods;
 use super::lower::{Drive, Feed, LanePlan, Lowered, Refusal, Resolved, SourcePlan, lower};
+use super::state::Names;
 
 /// What one apply did.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -170,6 +170,14 @@ impl Derived {
             })
     }
 
+    /// The nodes the derived declarations hold: every lane and every signal
+    /// source.
+    pub(crate) fn nodes(&self) -> BTreeSet<NodeKey> {
+        let lanes = self.lanes.values().map(|lane| lane.key);
+        let sources = self.sources.values().map(|source| source.key);
+        lanes.chain(sources).collect()
+    }
+
     /// Signal source `source`'s node, `None` while it has none.
     pub(crate) fn source(&self, source: SourceKey) -> Option<NodeKey> {
         self.sources.get(&source).map(|s| s.key)
@@ -244,7 +252,7 @@ impl Derived {
     pub(crate) fn apply<F: Float>(
         &mut self,
         decl: &Declarations<'_>,
-        own: &OwnMods,
+        own: &impl Names,
         editor: &mut Editor<F>,
         cell: &dyn Fn(ParamIn) -> Option<ParamCell>,
         mirror: &dyn Fn(NodeKey, ParamId) -> Option<Option<Normalized>>,
@@ -261,7 +269,7 @@ impl Derived {
     fn resolve_and_diff<F: Float>(
         &mut self,
         decl: &Declarations<'_>,
-        own: &OwnMods,
+        own: &impl Names,
         editor: &mut Editor<F>,
         cell: &dyn Fn(ParamIn) -> Option<ParamCell>,
         mirror: &dyn Fn(NodeKey, ParamId) -> Option<Option<Normalized>>,
@@ -365,17 +373,12 @@ impl Derived {
             editor.remove(lane.key);
             *commit = true;
         }
-        // Signal nodes that went, or whose declaration or width changed.
+        // Signal nodes that went, or whose declaration, feed or width changed.
         let mut rebuilt = BTreeSet::new();
         let gone: Vec<SourceKey> = self
             .sources
             .iter()
-            .filter(|(s, node)| {
-                lowered
-                    .sources
-                    .get(s)
-                    .is_none_or(|p| p.decl != node.plan.decl || p.width != node.plan.width)
-            })
+            .filter(|(s, node)| lowered.sources.get(s).is_none_or(|p| p != &node.plan))
             .map(|(&s, _)| s)
             .collect();
         for s in gone {
@@ -408,13 +411,7 @@ impl Derived {
             .retain(|(s, t)| self.sources.contains_key(s) && self.lanes.contains_key(t));
 
         for (&source, plan) in &lowered.sources {
-            if let Some(node) = self.sources.get_mut(&source) {
-                if node.plan.feed != plan.feed {
-                    unwire_feed(editor, node.key, node.plan.feed, node.plan.width);
-                    wire_feed(editor, node.key, plan.feed, plan.width);
-                    node.plan.feed = plan.feed;
-                    *commit = true;
-                }
+            if self.sources.contains_key(&source) {
                 continue;
             }
             let key = keys.sources[&source];
@@ -523,7 +520,7 @@ struct Keys {
 /// nothing.
 fn ask<F: Float>(
     target: TargetKey,
-    own: &OwnMods,
+    own: &impl Names,
     cell: &dyn Fn(ParamIn) -> Option<ParamCell>,
     mirror: &dyn Fn(NodeKey, ParamId) -> Option<Option<Normalized>>,
     editor: &Editor<F>,
@@ -924,29 +921,6 @@ fn wire_feed<F: Float>(
             editor
                 .connect_events(EventInputPort::new(key, 0), EventEdge::Direct(from))
                 .expect("checked: the feed's event output, and the envelope's input");
-        }
-        None => {}
-    }
-}
-
-/// Undoes [`wire_feed`].
-fn unwire_feed<F: Float>(
-    editor: &mut Editor<F>,
-    key: NodeKey,
-    feed: Option<Feed>,
-    width: ChannelLayout,
-) {
-    match feed {
-        Some(Feed::Audio(from)) => {
-            for port in 0..width.count() {
-                editor.disconnect_edge(EdgeId::into_port(
-                    InputPort::new(key, port),
-                    Edge::Direct(PortSource::Node(OutputPort::new(from, port))),
-                ));
-            }
-        }
-        Some(Feed::Events(from)) => {
-            editor.disconnect_events(EventInputPort::new(key, 0), EventEdge::Direct(from));
         }
         None => {}
     }
