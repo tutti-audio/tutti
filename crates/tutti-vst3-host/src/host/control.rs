@@ -385,7 +385,8 @@ impl Control for Vst3Loaded {
     /// its first block and `save_state` stores beside the component's stream.
     /// While active, the Controller queues the write to the Processor instead.
     /// A write the controller refuses (`setParamNormalized` answering other
-    /// than `kResultOk`) is not carried, and counts on `refused_edits`.
+    /// than `kResultOk`) is not carried; while inactive, when nothing else holds
+    /// it, it counts on `refused_edits`.
     fn set_parameter(
         &mut self,
         main: MainThreadMarker,
@@ -394,17 +395,22 @@ impl Control for Vst3Loaded {
     ) -> Result<(), ParamWriteError> {
         self.parameter_writable(main, id)?;
         let written = self.write_normalized(main, id, value);
-        // The declaration allows the write, so the app is answered `Ok`; a
-        // controller that refuses it anyway holds nothing, and nothing carries
-        // it to the Processor: counted, as the one place that knows.
-        if !written {
+        let active = self.active.is_active();
+        // The declaration allows the write, so the app is answered `Ok`. While
+        // active the Processor holds the value too and counts its own refusal.
+        // While inactive the controller is the write's only holder: one it
+        // refuses is carried nowhere, and is counted here.
+        if !written && !active {
             self.refused.writer().add(1);
         }
-        // A write the last activation left undelivered is older than this one.
-        if let Some(slot) = self.carried.iter_mut().find(|(waiting, _)| *waiting == id) {
-            slot.1 = value;
-        } else if written && !self.active.is_active() && self.parameter_info(main, id).is_some() {
-            self.carried.push((id, value));
+        // A write the last activation left undelivered is older than this one;
+        // a refused one replaces nothing.
+        if written {
+            if let Some(slot) = self.carried.iter_mut().find(|(waiting, _)| *waiting == id) {
+                slot.1 = value;
+            } else if !active && self.parameter_info(main, id).is_some() {
+                self.carried.push((id, value));
+            }
         }
         Ok(())
     }
