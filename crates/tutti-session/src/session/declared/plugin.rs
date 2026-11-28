@@ -18,7 +18,8 @@ use super::{Fate, Kept, PatchError, Patched, PlannedNode, Stored};
 use crate::apply::Cut;
 use crate::format::Sealed;
 use crate::patch::{
-    Body, Declaration, Declarations, HoldsPlugin, IntoPatch, PluginHeld, Sealed as PatchSealed,
+    Body, Declaration, Declarations, HoldsPlugin, IntoPatch, ModDecls, PluginHeld,
+    Sealed as PatchSealed,
 };
 use crate::{AnyAssign, AppKey, Clock, Graph, Session};
 
@@ -103,13 +104,14 @@ impl PluginHeld {
     }
 }
 
-/// Refuses a declared parameter the plugin does not list or lists read-only.
-fn check_initials<K: Clone>(
+/// Refuses a declared parameter (an initial, or an end of a route, a range or an
+/// automation) the plugin does not list or lists read-only.
+fn check_params<K: Clone>(
     key: &K,
-    held: &PluginHeld,
+    ids: impl Iterator<Item = ParamId>,
     listed: &[ParameterInfo],
 ) -> Result<(), PluginPatchError<K>> {
-    for &(id, _) in &held.initials {
+    for id in ids {
         match listed
             .iter()
             .find(|info| info.id() == id)
@@ -142,6 +144,7 @@ impl<K: AppKey, C: Clock> Session<K, C> {
     pub(super) fn check_plugins(
         &self,
         nodes: &[(K, Declaration<Graph<C::Float>>, Kind)],
+        mods: &ModDecls<K>,
     ) -> Result<(), PatchError<K>> {
         let mut seen: Vec<(&PluginHeld, &K)> = Vec::new();
         for (key, declaration, kind) in nodes {
@@ -184,7 +187,12 @@ impl<K: AppKey, C: Clock> Session<K, C> {
                 }
             };
             if let Some(listed) = listed {
-                check_initials(key, held, &listed).map_err(PatchError::Plugin)?;
+                let ids = held
+                    .initials
+                    .iter()
+                    .map(|&(id, _)| id)
+                    .chain(mods.plugin_ids(key));
+                check_params(key, ids, &listed).map_err(PatchError::Plugin)?;
             }
         }
         Ok(())

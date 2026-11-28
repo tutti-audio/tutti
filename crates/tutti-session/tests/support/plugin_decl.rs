@@ -11,13 +11,16 @@ use crate::loading::{OpenFrom as _, catalog_of};
 use crate::param_reads::ParamReads as _;
 use tutti_buffers::{ChannelLayout, InterleavedMut, MaxBlock};
 use tutti_graph::NodeKey;
+use tutti_modulation::{Macro, Polarity};
+use tutti_nodes::DcBlockerConfig;
 use tutti_plugin_db::{Catalog, Hosting};
 use tutti_plugin_types::{PluginId, PluginRef};
 use tutti_session::{
-    LoadedPlugin, MainOutput, Mention, PatchError, Peer as _, PluginDecl, PluginPatchError,
-    Presence, Resource as _, Section, Session, WireStart as _,
+    Declarations, End, Graph, LoadedPlugin, MainOutput, Mention, ModulatorDecl, NodeDecl,
+    PatchError, Peer as _, PluginDecl, PluginPatchError, Presence, Resource as _, Section, Session,
+    WireStart as _,
 };
-use tutti_units::{Normalized, ParamId, Samples};
+use tutti_units::{Bipolar, Normalized, ParamId, Samples};
 
 /// The shared plugin's `level` parameter, which a host may write.
 const LEVEL: ParamId = ParamId::new(0);
@@ -44,6 +47,8 @@ macro_rules! cases {
             a_plugin_is_wired_in_the_patch_that_adds_it,
             a_section_that_declares_its_plugin_again_keeps_it,
             an_initial_is_written_once_per_declared_change,
+            a_route_into_a_plugin_parameter_drives_it,
+            a_route_into_a_parameter_that_is_not_a_plugins_is_refused,
         }
     };
 }
@@ -413,4 +418,94 @@ pub(crate) fn an_initial_is_written_once_per_declared_change(hosting: Hosting) {
     // A changed declared value is written over the editor's.
     rig.session.patch(decl(0.5, 0.625)).unwrap();
     rig.until_held(node, LEVEL, 0.5, "the changed level reaches the plugin");
+}
+
+/// **A route into a plugin's parameter drives it**: a macro at 0.5 through depth
+/// 0.5 on the whole `0..=1` of a normalized parameter held at 0.25 moves it to
+/// `0.25 + 1 * 0.5 * 0.5`.
+pub(crate) fn a_route_into_a_plugin_parameter_drives_it(hosting: Hosting) {
+    let mut rig = Rig::new(hosting);
+    let loaded = rig.load();
+    let fx = PluginDecl::new("fx", loaded).initial(LEVEL, Normalized::of(0.25));
+    let source = ModulatorDecl::macro_("source", Macro(0.5));
+    let route = source
+        .modulate(fx.param(LEVEL), Bipolar::of(0.5))
+        .polarity(Polarity::Bipolar);
+    let mut parts = Declarations::<&str, Graph>::default();
+    parts.extend([fx]);
+    parts.extend([source]);
+    parts.extend([route]);
+
+    rig.session.patch(parts).unwrap();
+
+    let node = rig.node();
+    rig.until_held(node, LEVEL, 0.5, "the route drives the parameter");
+    assert_eq!(rig.session.modulation_problems(), vec![]);
+}
+
+/// **A route into a plugin parameter is refused with nothing taken** when the
+/// key declares no plugin (no node, or a node that is not one), or the plugin
+/// does not list the id or lists it read-only: each by its named error.
+pub(crate) fn a_route_into_a_parameter_that_is_not_a_plugins_is_refused(hosting: Hosting) {
+    let mut rig = Rig::new(hosting);
+    let loaded = rig.load();
+    let fx = |id: ParamId| {
+        ModulatorDecl::macro_("source", Macro(0.5)).modulate(
+            PluginDecl::new("fx", loaded.clone()).param(id),
+            Bipolar::of(0.5),
+        )
+    };
+    let declare = |plugin: PluginDecl<&'static str>, route| {
+        let mut parts = Declarations::<&str, Graph>::default();
+        parts.extend([plugin]);
+        parts.extend([ModulatorDecl::macro_("source", Macro(0.5))]);
+        parts.extend([route]);
+        parts
+    };
+    let plugin = || PluginDecl::new("fx", loaded.clone());
+
+    // No node under the key.
+    let mut parts = Declarations::<&str, Graph>::default();
+    parts.extend([ModulatorDecl::macro_("source", Macro(0.5))]);
+    parts.extend([fx(LEVEL)]);
+    assert_eq!(
+        rig.session.patch(parts).unwrap_err(),
+        PatchError::Undeclared("fx")
+    );
+
+    // A node under the key that is not a plugin.
+    let mut parts = Declarations::<&str, Graph>::default();
+    parts.extend([NodeDecl::new(
+        "fx",
+        DcBlockerConfig::new(ChannelLayout::MONO),
+    )]);
+    parts.extend([ModulatorDecl::macro_("source", Macro(0.5))]);
+    parts.extend([fx(LEVEL)]);
+    assert_eq!(
+        rig.session.patch(parts).unwrap_err(),
+        PatchError::NoSuchParam(End::Plugin("fx", LEVEL))
+    );
+
+    // An id the plugin does not list, and one it lists read-only.
+    assert_eq!(
+        rig.session
+            .patch(declare(plugin(), fx(NOWHERE)))
+            .unwrap_err(),
+        PatchError::Plugin(PluginPatchError::NoSuchParam {
+            key: "fx",
+            id: NOWHERE
+        })
+    );
+    assert_eq!(
+        rig.session.patch(declare(plugin(), fx(METER))).unwrap_err(),
+        PatchError::Plugin(PluginPatchError::ParamReadOnly {
+            key: "fx",
+            id: METER
+        })
+    );
+
+    assert_eq!(rig.hosted(), 0);
+    assert!(matches!(loaded.instance().presence(), Presence::Live));
+    rig.session.patch(declare(plugin(), fx(LEVEL))).unwrap();
+    assert_eq!(rig.hosted(), 1);
 }

@@ -421,17 +421,24 @@ fn modulation_edges<K: AppKey, F: PatchFloat>(
         let lane = NodeKey::fresh();
         spec.topology.nodes.insert(lane, node());
         let target = planned.of(route.at.key(), Role::Node);
-        let at = match &route.at {
-            Placed::Param { addr, .. } => ParamIn {
-                node: target,
-                param: *addr,
-            },
-            Placed::Mix(_) => ParamIn {
-                node: target,
-                param: NodeMix::ADDR,
-            },
+        let driven = |param| ParamIn {
+            node: target,
+            param,
         };
-        spec.connect_param(at, EventOutputPort::new(lane, 0));
+        match &route.at {
+            Placed::Param { addr, .. } => {
+                spec.connect_param(driven(*addr), EventOutputPort::new(lane, 0));
+            }
+            Placed::Mix(_) => {
+                spec.connect_param(driven(NodeMix::ADDR), EventOutputPort::new(lane, 0));
+            }
+            // A plugin's parameter is driven through its event input.
+            #[cfg(feature = "plugin")]
+            Placed::Plugin { .. } => spec.connect_events(
+                EventInputPort::new(target, 0),
+                EventEdge::Direct(EventOutputPort::new(lane, 0)),
+            ),
+        }
         let input = EventInputPort::new(lane, 0);
         let from = EventOutputPort::new(source, 0);
         spec.connect_events(input, EventEdge::Direct(from));

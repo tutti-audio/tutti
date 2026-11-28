@@ -32,6 +32,8 @@ use tutti_units::{Normalized, ParamId};
 mod modulation;
 mod wire;
 
+#[cfg(feature = "plugin")]
+pub use modulation::PluginParamEnd;
 pub use modulation::{
     AudioFeed, AutomateDecl, End, Ends, MixEnd, ModEnd, Modulation, ModulatorDecl, ParamEnd,
     RangeDecl,
@@ -584,6 +586,16 @@ impl<K> PluginDecl<K> {
         self.initials.retain(|&(known, _)| known != id);
         self.initials.push((id, value));
         self
+    }
+
+    /// The parameter `id` of the plugin, as an end a route, a range or an
+    /// automation names. An id the plugin does not list, or lists read-only,
+    /// refuses the patch as an [`initial`](Self::initial) does.
+    pub fn param(&self, id: ParamId) -> PluginParamEnd<K>
+    where
+        K: Clone,
+    {
+        PluginParamEnd::new(self.key.clone(), id)
     }
 
     /// The declaration this makes.
