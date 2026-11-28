@@ -581,7 +581,7 @@ impl<K: AppKey, C: Clock> Session<K, C> {
             return Err(PatchError::NotFinite(key.clone()));
         }
         #[cfg(feature = "plugin")]
-        self.check_plugins(&nodes)?;
+        self.check_plugins(&nodes, &mods)?;
         let mut wires = Self::declared_wires(&declared, &seen)?;
         // A carried wire is kept as it was made: a carried section converged,
         // so none of its wires was left dormant out of the kept ones.
