@@ -165,7 +165,6 @@ const INTERNAL: &[(&str, &str, &str)] = &[
         "Declarations",
         "the compiler's declarations",
     ),
-    ("tutti_modulation", "Source", "the compiler's signal source"),
     ("tutti_alsa_ffi", "*", "not a dependency of the umbrella"),
     ("tutti_measure", "*", "not a dependency of the umbrella"),
 ];

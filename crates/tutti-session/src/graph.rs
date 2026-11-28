@@ -2529,7 +2529,7 @@ impl<F: Float> Graph<F> {
         &mut self,
         m: &mut crate::modulation::derived::Derived,
         decl: &tutti_modulation::Declarations<'_>,
-        own: &crate::modulation::OwnMods,
+        own: &impl crate::modulation::Names,
         now: PlayReading,
     ) -> Result<crate::modulation::derived::Applied, crate::modulation::lower::Refusal> {
         let values = &self.values;

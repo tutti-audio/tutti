@@ -1,7 +1,10 @@
 //! Modulation in the session: the declarations ([`Mods`]) lowered to lanes,
 //! signal-source nodes and event edges, and kept in the graph, by
 //! [`Phase::Modulation`] over
-//! [`Session::mods_mut`](crate::Session::mods_mut)'s declarations.
+//! [`Session::mods_mut`](crate::Session::mods_mut)'s declarations, or over the
+//! ones a [patch](crate::Session::patch) declares
+//! ([`ModulatorDecl`](crate::ModulatorDecl), [`Modulation`](crate::Modulation)):
+//! a session has one declarer.
 //!
 //! Per update:
 //!
@@ -57,7 +60,9 @@ use crate::value::{
 
 pub(crate) mod derived;
 pub(crate) mod lower;
+pub(crate) mod patched;
 mod state;
+pub(crate) use state::Names;
 pub use state::{ModState, Problem, SourceName, TargetName};
 
 /// How long a modulation target may stay unresolved before it is logged:
@@ -722,14 +727,14 @@ pub(crate) struct OwnMods {
 /// from [`OwnMods`] and kept until they may change.
 #[derive(Debug)]
 pub(crate) struct OwnDeclarations {
-    time: Vec<(SourceKey, TimeSource)>,
-    signals: Vec<(SourceKey, SignalKind)>,
-    routes: Vec<(RouteKey, RouteDecl)>,
-    targets: Vec<(TargetKey, TargetDecl)>,
+    pub(crate) time: Vec<(SourceKey, TimeSource)>,
+    pub(crate) signals: Vec<(SourceKey, SignalKind)>,
+    pub(crate) routes: Vec<(RouteKey, RouteDecl)>,
+    pub(crate) targets: Vec<(TargetKey, TargetDecl)>,
 }
 
 impl OwnDeclarations {
-    fn borrow(&self) -> Declarations<'_> {
+    pub(crate) fn borrow(&self) -> Declarations<'_> {
         Declarations {
             time: &self.time,
             signals: &self.signals,
@@ -1040,6 +1045,8 @@ impl OwnMods {
 pub(crate) struct ModSession {
     pub(crate) state: ModState,
     pub(crate) own: OwnMods,
+    /// What a patch declared.
+    pub(crate) patched: patched::PatchedMods,
 }
 
 impl ModSession {
@@ -1047,12 +1054,14 @@ impl ModSession {
         Self {
             state: ModState::new(warn_after),
             own: OwnMods::new(table),
+            patched: patched::PatchedMods::default(),
         }
     }
 
     /// `Phase::Modulation`: closes the session's own takes that are finished,
-    /// then applies, when something is declared or was ever applied (taking
-    /// every declaration away tears down what they built).
+    /// then applies what a patch declared, or else the session's own, when
+    /// something is declared or was ever applied (taking every declaration
+    /// away tears down what they built). Both held at once applies neither.
     pub(crate) fn modulation_phase<F: Float>(
         &mut self,
         graph: &mut Graph<F>,
@@ -1060,11 +1069,28 @@ impl ModSession {
         out: &mut Vec<crate::SessionEvent>,
     ) {
         self.own.close_takes();
+        let patched = self.patched.take_dirty();
+        if !self.patched.is_empty() {
+            if !self.own.is_empty() {
+                self.state.refuse(Problem::TwoDeclarers, out);
+                return;
+            }
+            let decl = self.patched.declarations();
+            if !self
+                .state
+                .run(graph, &self.patched, &decl, patched, now, out)
+            {
+                self.state.warn(&self.patched, now, out);
+            }
+            return;
+        }
         if self.own.is_empty() && !self.state.applied {
             return;
         }
-        let declared = self.own.build();
-        if !self.state.run(graph, &self.own, declared, now, out) {
+        let declared = self.own.build() | patched;
+        let built = self.own.built.as_ref().expect("built");
+        let decl = built.borrow();
+        if !self.state.run(graph, &self.own, &decl, declared, now, out) {
             self.state.warn(&self.own, now, out);
         }
     }
