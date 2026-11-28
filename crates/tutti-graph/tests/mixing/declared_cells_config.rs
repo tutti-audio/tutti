@@ -5,7 +5,8 @@
 use std::sync::Arc;
 
 use tutti_buffers::{ChannelLayout, Float};
-use tutti_graph::{Cx, Io, Node, ParamNode, Prepare, Shape, Status, declare_params};
+use tutti_graph::{Cx, HasParam, Io, Node, ParamNode, Prepare, Shape, Status, declare_params};
+use tutti_rt::Param;
 use tutti_units::{Hz, Mix, UnitParam};
 
 /// A node holding a table of the graph float, so its config and its cells
@@ -145,4 +146,45 @@ fn a_derive_passed_to_the_config_makes_it_copy_and_comparable() {
     assert!(PlainConfig::new() == PlainConfig::new());
     assert!(PlainConfig::new().seed(1) != PlainConfig::new());
     assert!(PlainConfig::new().wet(Some(Mix::WET)) != PlainConfig::new());
+}
+
+/// The unit a config states for the param kind `P`, which only compiles when the config
+/// has that param.
+fn unit_of<C: HasParam<P>, const P: u16>() -> std::any::TypeId
+where
+    C::Unit: 'static,
+{
+    std::any::TypeId::of::<C::Unit>()
+}
+
+/// A cells-form config states its node's params in the node's units, with no float to name:
+/// `TableConfig` is generic over one, and `Cutoff` is `Hz` for every `F`.
+#[test]
+fn a_cells_config_states_its_params_unit_at_every_float() {
+    const CUTOFF: u16 = UnitParam::Cutoff as u16;
+    let hz = std::any::TypeId::of::<Hz>();
+    assert_eq!(unit_of::<TableConfig<f32>, CUTOFF>(), hz);
+    assert_eq!(unit_of::<TableConfig<f64>, CUTOFF>(), hz);
+    assert_eq!(unit_of::<Table<f32>, CUTOFF>(), hz);
+}
+
+/// A node with rows and a hand-written config.
+struct Tuned {
+    cutoff: Param<Hz>,
+}
+
+#[derive(Clone)]
+struct TunedConfig;
+
+declare_params!([] Tuned, n {
+    Cutoff => Hz = &n.cutoff,
+} config [] TunedConfig);
+
+/// A hand-written config named after the rows states the same param as the node.
+#[test]
+fn a_hand_written_config_states_the_params_its_nodes_rows_declare() {
+    const CUTOFF: u16 = UnitParam::Cutoff as u16;
+    let hz = std::any::TypeId::of::<Hz>();
+    assert_eq!(unit_of::<TunedConfig, CUTOFF>(), hz);
+    assert_eq!(unit_of::<Tuned, CUTOFF>(), hz);
 }

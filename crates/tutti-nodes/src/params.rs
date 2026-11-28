@@ -86,6 +86,19 @@ pub(crate) fn values_over<S: ControlSet>(
 /// and a trailing `fixed: expr` says the config holds no values, so the controls it
 /// starts at are `expr` (also its `kernel_controls`) and `same_structure` is equality.
 macro_rules! kernel_config {
+    (@has $config:ty, $set:ty) => {
+        impl<const P: u16> tutti_graph::HasParam<P> for $config
+        where
+            $set: $crate::params::HasControl<P>,
+        {
+            type Unit = <$set as $crate::params::HasControl<P>>::Unit;
+        }
+
+        impl<const P: u16> tutti_graph::HasParams<P> for $config where
+            $set: $crate::params::HasControls<P>
+        {
+        }
+    };
     ($config:ty => $node:ty $(where [$($bounds:tt)+])?, set($c:pat): $set:ty = $make:expr $(,)?) => {
         kernel_config!($config => $node $(where [$($bounds)+])?, controls = controls, set($c): $set = $make);
     };
@@ -97,6 +110,8 @@ macro_rules! kernel_config {
                 $make
             }
         }
+
+        kernel_config!(@has $config, $set);
 
         impl<F> tutti_graph::NodeConfig<F> for $config
         $(where $($bounds)+)?
@@ -138,6 +153,8 @@ macro_rules! kernel_config {
                 $controls
             }
         }
+
+        kernel_config!(@has $config, $set);
 
         impl<F> tutti_graph::NodeConfig<F> for $config
         $(where $($bounds)+)?
