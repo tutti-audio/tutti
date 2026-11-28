@@ -206,6 +206,8 @@ pub(super) fn check_mods<K: AppKey, F: PatchFloat>(
             Placed::Param { key, owner, .. } if config_type(key) != Some(*owner) => {
                 Err(PatchError::NoSuchParam(at.end()))
             }
+            // A patch keeps one edge, direct or feedback, on a pair of ports
+            // (`Graph::held_edge_id_in`), so the ends name the wire.
             Placed::Gain(ends) if !wires.keys().any(|id| id.ends == *ends) => {
                 Err(PatchError::NoSuchWire(at.end()))
             }
@@ -597,9 +599,9 @@ pub enum ModTargetError<K> {
 /// A declared route as its values are named: its source, itself, and the
 /// target it drives.
 struct RouteIds {
-    pub(crate) source: ModSourceId,
-    pub(crate) route: ModRouteId,
-    pub(crate) target: ModTarget,
+    source: ModSourceId,
+    route: ModRouteId,
+    target: ModTarget,
 }
 
 impl<K: AppKey, C: crate::Clock> Session<K, C> {
@@ -711,7 +713,8 @@ impl<K: AppKey, C: crate::Clock> Session<K, C> {
     /// # Errors
     ///
     /// [`ModTargetError::NoAutomation`] when the last patch declared none on
-    /// `end`; the take is dropped.
+    /// `end`, or declared it in another unit (an end kept from a node its key
+    /// no longer names); the take is dropped.
     pub fn record_automation<E: ModEnd<K>>(
         &mut self,
         end: &E,
