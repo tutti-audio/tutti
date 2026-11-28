@@ -384,6 +384,8 @@ impl Control for Vst3Loaded {
     /// inactive plugin waits in `carried`, which the next activation delivers in
     /// its first block and `save_state` stores beside the component's stream.
     /// While active, the Controller queues the write to the Processor instead.
+    /// A write the controller refuses (`setParamNormalized` answering other
+    /// than `kResultOk`) is not carried, and counts on `refused_edits`.
     fn set_parameter(
         &mut self,
         main: MainThreadMarker,
@@ -392,6 +394,12 @@ impl Control for Vst3Loaded {
     ) -> Result<(), ParamWriteError> {
         self.parameter_writable(main, id)?;
         let written = self.write_normalized(main, id, value);
+        // The declaration allows the write, so the app is answered `Ok`; a
+        // controller that refuses it anyway holds nothing, and nothing carries
+        // it to the Processor: counted, as the one place that knows.
+        if !written {
+            self.refused.writer().add(1);
+        }
         // A write the last activation left undelivered is older than this one.
         if let Some(slot) = self.carried.iter_mut().find(|(waiting, _)| *waiting == id) {
             slot.1 = value;
