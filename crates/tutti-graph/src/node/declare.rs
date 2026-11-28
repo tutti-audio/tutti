@@ -565,7 +565,8 @@ pub fn input<'a, F: Float>(
 /// Type, n { rows } config [config generics] Config, [..] Other)` also writes the
 /// [`HasParam`] impls on each config named, from the same rows. A config is
 /// float-free in what it declares, so a key's param method needs no float to name
-/// it. The cells form writes them on its config itself.
+/// it. The cells form writes them on its config itself. A config states the params
+/// only: the published and derived values stay the node's.
 ///
 /// # Settings
 ///

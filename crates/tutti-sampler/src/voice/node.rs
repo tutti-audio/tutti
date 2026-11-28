@@ -184,14 +184,14 @@ impl<F: SamplerFloat> VoiceNode<F> {
     ///
     /// Skipping that step is how a standalone stretched voice reads DRY forever
     /// — no stretch, no pitch shift, and no error — because
-    /// `PlaybackSlot::with_channels` always leaves the field `None` and nothing
+    /// `PlaybackSlot::new` always leaves the field `None` and nothing
     /// else on this path fills it in.
     pub(crate) fn of_voice(voice: Voice<F>, channels: ChannelLayout, steering: Steering) -> Self {
         let stretch = stretch_wanted(&voice.play).then(|| stretched::vocoder::<F>(channels, true));
         let gain = Param::new(voice.play.gain);
         let window = voice.source.window();
         let play = voice.play;
-        let mut slot = PlaybackSlot::with_channels(SlotId(0), Box::new(voice), channels);
+        let mut slot = PlaybackSlot::new(SlotId(0), Box::new(voice));
         slot.stretch = stretch;
         Self {
             slot,
@@ -410,8 +410,7 @@ impl<F: SamplerFloat> VoiceNode<F> {
 
     /// What the node declares to the cost model: `Moderate` for a plain
     /// read, `Heavy` with a vocoder. A node's vocoder is built with it or
-    /// never (`UpdateStretch` reaches only a pool's slots), so every read of
-    /// the shape gives the same class.
+    /// never, so every read of the shape gives the same class.
     fn cost(&self) -> tutti_graph::Cost {
         if self.slot.stretch.is_some() {
             tutti_graph::Cost::Heavy
@@ -548,7 +547,11 @@ pub(crate) fn apply_loop<F: SamplerFloat>(voice: &mut Voice<F>, setting: Option<
 /// at a time and only the ones that changed (a loop set again would restart
 /// the free-running cursor's lap). A disk voice's loop is its stream's, so
 /// only a memory voice takes one here.
-fn apply_steering<F: SamplerFloat>(voice: &mut Voice<F>, was: &Steering, now: &Steering) {
+pub(crate) fn apply_steering<F: SamplerFloat>(
+    voice: &mut Voice<F>,
+    was: &Steering,
+    now: &Steering,
+) {
     if now.plays != was.plays
         && let VoiceSource::Memory(source) = &voice.source
     {
