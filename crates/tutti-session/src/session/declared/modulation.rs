@@ -490,6 +490,9 @@ impl<K: AppKey, C: crate::Clock> Session<K, C> {
         let Some(source) = self.declared.mods.sources.get(key) else {
             return Err(KeyError::Undeclared(key.clone()));
         };
-        Ok(self.mods.state.source_node(crate::modulation::source_id(source.key)))
+        Ok(self
+            .mods
+            .state
+            .source_node(crate::modulation::source_id(source.key)))
     }
 }
