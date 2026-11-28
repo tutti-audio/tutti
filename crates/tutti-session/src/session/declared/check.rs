@@ -267,7 +267,7 @@ fn acyclic<K: AppKey, F: PatchFloat>(
             }
         }
     }
-    let modulation = modulation_edges(planned, mods, &mut spec);
+    let modulation = modulation_edges(planned, wires, mods, &mut spec);
     let (mut leaving, mut leaving_buses) = graph.fading_edges();
     for id in kept.wires.keys().filter(|id| !wires.contains_key(*id)) {
         let held = [Some(id.source()), id.sink()]
@@ -380,6 +380,7 @@ fn acyclic<K: AppKey, F: PatchFloat>(
 /// reports, with the route it is.
 fn modulation_edges<K: AppKey, F: PatchFloat>(
     planned: &Planned<K, F>,
+    wires: &BTreeMap<WireId<K>, KeptWire>,
     mods: &ModDecls<K>,
     spec: &mut GraphSpec,
 ) -> Vec<(CycleEdge, K, End<K>)> {
@@ -421,17 +422,40 @@ fn modulation_edges<K: AppKey, F: PatchFloat>(
         let lane = NodeKey::fresh();
         spec.topology.nodes.insert(lane, node());
         let target = planned.of(route.at.key(), Role::Node);
-        let at = match &route.at {
-            Placed::Param { addr, .. } => ParamIn {
-                node: target,
-                param: *addr,
-            },
-            Placed::Mix(_) => ParamIn {
-                node: target,
-                param: NodeMix::ADDR,
-            },
-        };
-        spec.connect_param(at, EventOutputPort::new(lane, 0));
+        let out = EventOutputPort::new(lane, 0);
+        match &route.at {
+            Placed::Param { addr, .. } => {
+                spec.connect_param(
+                    ParamIn {
+                        node: target,
+                        param: *addr,
+                    },
+                    out,
+                );
+            }
+            Placed::Mix(_) => {
+                spec.connect_param(
+                    ParamIn {
+                        node: target,
+                        param: NodeMix::ADDR,
+                    },
+                    out,
+                );
+            }
+            Placed::Gain(ends) => {
+                // The wire's edge, with the wire's own delay.
+                let edge = wires.keys().find(|id| id.ends == *ends).and_then(|id| {
+                    let wire = Resolved::of(id, |key, role| planned.of(key, role));
+                    let Resolved::Channel(from, to, delay) = wire else {
+                        return None;
+                    };
+                    Graph::<F>::edge_id(crate::ChannelEdge::new(from, to), delay)
+                });
+                if let Some(edge) = edge {
+                    spec.connect_edge_gain(edge, out);
+                }
+            }
+        }
         let input = EventInputPort::new(lane, 0);
         let from = EventOutputPort::new(source, 0);
         spec.connect_events(input, EventEdge::Direct(from));

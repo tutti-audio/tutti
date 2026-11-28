@@ -9,8 +9,9 @@
 //!   cannot scale a depth.
 //! - [`Modulation`] is a route from a source into an end, made by
 //!   [`modulate`](ModulatorDecl::modulate).
-//! - An end is what a route drives: a [`ParamEnd`] (`node.ends().cutoff()`)
-//!   or a [`MixEnd`] (`node.mix()`). [`ModEnd`] is what they share, sealed.
+//! - An end is what a route drives: a [`ParamEnd`] (`node.ends().cutoff()`),
+//!   a [`MixEnd`] (`node.mix()`) or a [`GainEnd`] (`wire.gain()`).
+//!   [`ModEnd`] is what they share, sealed.
 //! - [`RangeDecl`] is the range an end's depth is a fraction of, and
 //!   [`AutomateDecl`] the curve a lane follows in place of the end's knob.
 
@@ -21,11 +22,15 @@ use std::ops::RangeInclusive;
 use std::sync::Arc;
 
 use tutti_graph::ParamRange;
-use tutti_modulation::{Curve, Law, Lfo, Macro, NoteEnvelope, Polarity, SignalKind, TimeSource};
+use tutti_modulation::{Law, Lfo, Macro, NoteEnvelope, Polarity, SignalKind, TimeSource};
 use tutti_nodes::automation::Trajectory;
 use tutti_units::{Ballistics, Bipolar, UnitAddr};
 
-use super::{IntoPatch, NodeDecl, PatchTarget};
+use super::{IntoPatch, NodeDecl, PatchTarget, WireEnds};
+use crate::value::{
+    Automation, AutomationCell, AutomationField, Bounds, Edited, PublishedSlot, RangeSlot, SlotId,
+    ValueTable,
+};
 use crate::wire_ends::Out;
 use crate::{DeclarationError, EventWire, Mention, OutputEnd, ParamValue, Scalar};
 
@@ -38,6 +43,8 @@ pub enum End<K> {
     Param(K, UnitAddr),
     /// The mix of the node declared under the key.
     Mix(K),
+    /// The gain of the channel wire declared with these ends.
+    Gain(WireEnds<K>),
 }
 
 pub(crate) mod sealed {
@@ -47,7 +54,7 @@ pub(crate) mod sealed {
 
     use tutti_units::UnitAddr;
 
-    use super::End;
+    use super::{End, WireEnds};
 
     /// An end as the patch places it: the node it is on, and what it is of
     /// that node. A param carries the config type it was named through; a
@@ -63,6 +70,8 @@ pub(crate) mod sealed {
         },
         /// The mix of the node declared under the key.
         Mix(K),
+        /// The gain of the channel wire declared with these ends.
+        Gain(WireEnds<K>),
     }
 
     impl<K: Clone> Placed<K> {
@@ -71,23 +80,26 @@ pub(crate) mod sealed {
             match self {
                 Self::Param { key, addr, .. } => End::Param(key.clone(), *addr),
                 Self::Mix(key) => End::Mix(key.clone()),
+                Self::Gain(ends) => End::Gain(ends.clone()),
             }
         }
     }
 
     impl<K> Placed<K> {
-        /// The key of the node the end is on.
+        /// The key of the node the end is on: for a wire's gain, the node
+        /// the wire leaves.
         pub fn key(&self) -> &K {
             match self {
                 Self::Param { key, .. } | Self::Mix(key) => key,
+                Self::Gain(ends) => ends.source(),
             }
         }
 
         /// The range the end has when none is declared: a mix's `0..=1`; a
-        /// param has no range the session knows.
+        /// param's and a gain's has none the session knows.
         pub fn whole(&self) -> Option<ParamRange> {
             match self {
-                Self::Param { .. } => None,
+                Self::Param { .. } | Self::Gain(_) => None,
                 Self::Mix(_) => Some(ParamRange::of(0.0, 1.0)),
             }
         }
@@ -101,8 +113,13 @@ pub(crate) mod sealed {
 
 pub(crate) use sealed::Placed;
 
+/// The end `end` names, as a problem or a refusal reports it.
+pub(crate) fn end_of<K: Clone, E: ModEnd<K>>(end: &E) -> End<K> {
+    sealed::Sealed::placed(end).end()
+}
+
 /// An end a route can drive, in the unit of its value ([`Unit`](Self::Unit)):
-/// [`ParamEnd`] and [`MixEnd`]. Sealed.
+/// [`ParamEnd`], [`MixEnd`] and [`GainEnd`]. Sealed.
 pub trait ModEnd<K>: sealed::Sealed<K> {
     /// The unit of the end's value: what its range is a range of.
     type Unit: Scalar;
@@ -171,6 +188,30 @@ impl<K: Clone> sealed::Sealed<K> for MixEnd<K> {
 
 impl<K: Clone> ModEnd<K> for MixEnd<K> {
     type Unit = tutti_units::Mix;
+}
+
+/// The gain of a declared channel wire, in [`Gain`](tutti_units::Gain): the
+/// weight its edge sums at. Made by [`Connected::gain`](crate::Connected::gain). The wire is named by
+/// its ends, so a route into it follows the wire for as long as the patch
+/// declares it. A gain has no range of its own: a route into it needs a
+/// [`RangeDecl`].
+#[derive(Clone, Debug)]
+pub struct GainEnd<K>(WireEnds<K>);
+
+impl<K: Clone> sealed::Sealed<K> for GainEnd<K> {
+    fn placed(&self) -> Placed<K> {
+        Placed::Gain(self.0.clone())
+    }
+}
+
+impl<K: Clone> ModEnd<K> for GainEnd<K> {
+    type Unit = tutti_units::Gain;
+}
+
+impl<K> GainEnd<K> {
+    pub(crate) fn of(ends: WireEnds<K>) -> Self {
+        Self(ends)
+    }
 }
 
 /// The ends of a declared node whose config is of the type `C`: its params, by the methods
@@ -436,11 +477,15 @@ impl<K: fmt::Debug + Clone, S> fmt::Debug for Modulation<K, S> {
     }
 }
 
+/// Registers the target of a range in the end's unit.
+pub(crate) type ProvideRange = fn(&ValueTable, SlotId, Arc<Bounds>);
+
 /// A range as the patch holds it.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub(crate) struct Ranged<K> {
     pub(crate) at: Placed<K>,
     pub(crate) bounds: ParamRange,
+    pub(crate) provide: ProvideRange,
 }
 
 /// The range of an end, in its own unit: what a route's depth is a fraction of
@@ -472,6 +517,9 @@ impl<K, E: ModEnd<K>> RangeDecl<K, E> {
             inner: Ranged {
                 at: end.placed(),
                 bounds,
+                provide: |table, id, bounds| {
+                    table.provide(id, RangeSlot::<E::Unit>::cell(bounds));
+                },
             },
             end: PhantomData,
         })
@@ -487,11 +535,16 @@ impl<K: fmt::Debug + Clone, E> fmt::Debug for RangeDecl<K, E> {
     }
 }
 
+/// Makes the cell of an automation in the unit of its end, at the declared
+/// curve, and registers it as the target `id` names.
+pub(crate) type MakeCell =
+    Arc<dyn Fn(&Edited, &ValueTable, SlotId) -> Arc<dyn AutomationCell> + Send + Sync>;
+
 /// An automation as the patch holds it.
 #[derive(Clone)]
 pub(crate) struct Automated<K> {
     pub(crate) at: Placed<K>,
-    pub(crate) curve: Arc<dyn Curve>,
+    pub(crate) make: MakeCell,
 }
 
 /// The curve a lane follows where it has a value, in place of the end's knob:
@@ -507,10 +560,15 @@ pub struct AutomateDecl<K, E> {
 impl<K, E: ModEnd<K>> AutomateDecl<K, E> {
     /// `end` automated by `curve`.
     pub fn new(end: E, curve: Arc<Trajectory<E::Unit>>) -> Self {
+        let make: MakeCell = Arc::new(move |edited, table, id| {
+            let cell = Automation::<E::Unit>::new(Arc::clone(&curve), edited);
+            table.provide_staged(id, PublishedSlot::new(AutomationField(Arc::clone(&cell))));
+            cell
+        });
         Self {
             inner: Automated {
                 at: end.placed(),
-                curve,
+                make,
             },
             end: PhantomData,
         }

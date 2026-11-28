@@ -295,7 +295,7 @@ pub(crate) fn source_id(key: SourceKey) -> ModSourceId {
 }
 
 /// The route `key` names; see [`source_id`].
-fn route_id(key: RouteKey) -> ModRouteId {
+pub(crate) fn route_id(key: RouteKey) -> ModRouteId {
     ModRouteId::new(key.0).expect("a key the session minted is not 0")
 }
 
@@ -596,7 +596,7 @@ impl<U: crate::Scalar> AutomationTake<U> {
 /// An open take with its unit erased: what a lane holds, since a lane's target
 /// is named by [`ModTarget`] and not by a unit. [`Mods::take_mut`] names the unit
 /// again.
-trait OpenTake: std::fmt::Debug + Send {
+pub(crate) trait OpenTake: std::fmt::Debug + Send {
     fn is_finished(&mut self) -> bool;
     /// Makes the trajectory the curve of `cell`, which automates the take's
     /// unit (`Mods::record` took no other).
@@ -745,6 +745,11 @@ impl OwnDeclarations {
 }
 
 impl OwnMods {
+    /// Where the targets of declarations are registered.
+    pub(crate) fn table(&self) -> &ValueTable {
+        &self.table
+    }
+
     pub(crate) fn new(table: Arc<ValueTable>) -> Self {
         Self {
             table,

@@ -110,6 +110,7 @@ enum sampler::SamplerError
 enum session::declared::PatchError
 enum session::declared::instrument::LeaseError
 enum session::declared::modulation::ModProblem
+enum session::declared::modulation::ModTargetError
 enum session::declared::plugin::PluginPatchError
 enum session::event::SessionEvent
 enum session::main_output::MainOutputTopologyStatus
@@ -713,8 +714,15 @@ fn session::Session::stream_spec
 fn session::declared::Session::key
 fn session::declared::Session::patch
 fn session::declared::instrument::Session::take_keys
+fn session::declared::modulation::Session::automation_of
+fn session::declared::modulation::Session::automation_take_mut
+fn session::declared::modulation::Session::curve_of
+fn session::declared::modulation::Session::depth_of
 fn session::declared::modulation::Session::modulation_problems
 fn session::declared::modulation::Session::modulator_node
+fn session::declared::modulation::Session::polarity_of
+fn session::declared::modulation::Session::range_of
+fn session::declared::modulation::Session::record_automation
 fn session::main_output::Session::declare_main_output_topology
 fn session::main_output::Session::main_output_topology
 fn session::main_output::Session::main_output_topology_status
@@ -877,6 +885,7 @@ fn watch::Follow::running
 fn watch::Follow::step
 fn watch::Follow::want
 fn wire_ends::Chain::initial_gain
+fn wire_ends::Connected::gain
 fn wire_ends::Connected::initial_gain
 fn wire_ends::InstrumentDecl::bus_output
 fn wire_ends::InstrumentDecl::event_input
@@ -1020,6 +1029,7 @@ struct patch::Section
 struct patch::modulation::AudioFeed
 struct patch::modulation::AutomateDecl
 struct patch::modulation::Ends
+struct patch::modulation::GainEnd
 struct patch::modulation::MixEnd
 struct patch::modulation::Modulation
 struct patch::modulation::ModulatorDecl

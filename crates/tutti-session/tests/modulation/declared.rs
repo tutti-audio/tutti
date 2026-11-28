@@ -15,13 +15,15 @@ use std::sync::Arc;
 
 use tutti_buffers::ChannelLayout;
 use tutti_graph::NodeKey;
-use tutti_modulation::{Lfo, Macro, Polarity};
-use tutti_nodes::automation::{Breakpoint, Trajectory};
+use tutti_modulation::{Law, Lfo, Macro, Polarity};
+use tutti_nodes::automation::{Breakpoint, RecordMode, Trajectory};
 use tutti_session::{
-    AutomateDecl, Declarations, End, Graph, KeyError, MainOutput, Mention, ModulatorDecl, NodeDecl,
-    PatchError, RangeDecl, Session, WireStart,
+    AutomateDecl, AutomationTake, Declarations, End, Graph, KeyError, MainOutput, Mention,
+    ModTargetError, ModulatorDecl, NodeDecl, ParamEnd, PatchError, RangeDecl, Session, WireStart,
 };
-use tutti_units::{Ballistics, Beat, BeatsPerCycle, Bipolar, Hz, Seconds, UnitAddr, UnitParam};
+use tutti_units::{
+    Ballistics, Beat, BeatsPerCycle, Bipolar, Gain, Hz, Seconds, UnitAddr, UnitParam,
+};
 
 const RATE: f64 = 48_000.0;
 /// A lane's control step (`tutti_modulation::CONTROL_GRID`).
@@ -620,6 +622,378 @@ fn mods_mut_declaring_after_a_patch_is_a_named_problem() {
         s.modulation_problems(),
         vec![tutti_session::ModProblem::TwoDeclarers]
     );
+}
+
+// ---------------------------------------------------------- gain ends --
+
+/// A level of 0.5 into a halving node over a weighted wire at gain 1 (ranged
+/// `0..=2`, span 2), an LFO of four cycles a second routed into the wire's
+/// gain at `depth`, and the node on the main output.
+fn gain_patch(depth: f64) -> Parts {
+    let level = NodeDecl::new("level", LevelConfig::new());
+    let halve = NodeDecl::new("halve", HalveConfig::new(ChannelLayout::MONO));
+    let wire = Mention::new("level")
+        .output(0)
+        .connect(Mention::new("halve").input(0))
+        .unfaded()
+        .initial_gain(Gain::UNITY);
+    let gain = wire.gain();
+    let lfo = ModulatorDecl::lfo("lfo", Lfo::sine().rate(BeatsPerCycle::of(0.5)));
+    let range = RangeDecl::new(gain.clone(), Gain::new(0.0)..=Gain::new(2.0)).unwrap();
+    let route = lfo.modulate(gain, Bipolar::of(depth));
+    let mut d = Parts::default();
+    d.extend([level]);
+    d.extend([halve]);
+    d.extend([wire]);
+    d.extend([lfo]);
+    d.extend([range]);
+    d.extend([route]);
+    d.extend([Mention::new("halve").connect(MainOutput).unfaded()]);
+    d
+}
+
+/// The halved level (0.5) at the wire's gain `1 + swing * sin(2 pi * 4 Hz * t)`:
+/// a route of depth `d` over the span 2 swings the gain by `2d`.
+fn gain_figure(swing: f64, f: usize) -> f64 {
+    0.25 * (1.0 + swing * (std::f64::consts::TAU * 4.0 * f as f64 / RATE).sin())
+}
+
+/// Renders `blocks` blocks after the `done` frames already rendered, and checks
+/// them against `gain_figure(swing, ..)` from frame `from`.
+fn render_gain(s: &mut Session, done: usize, blocks: usize, swing: f64, from: usize) {
+    let out = common::render(s, blocks, BLOCK);
+    for (i, &v) in out.iter().enumerate() {
+        let f = done + i;
+        if f >= from {
+            let want = gain_figure(swing, f);
+            assert!(
+                (f64::from(v) - want).abs() < lfo_tolerance(swing),
+                "frame {f}: {v} vs {want}"
+            );
+        }
+    }
+}
+
+/// **An LFO routed into a declared wire's gain renders `g (1 + d sin)`**, and a
+/// patch that declares the route at half the depth halves the swing with no
+/// plan sent: the depth is a value, on a gain as on a param.
+#[test]
+fn a_declared_lfo_on_a_wires_gain_renders_its_swing_and_a_depth_edit_commits_nothing() {
+    let mut s = offline_48k();
+    s.patch(gain_patch(0.4)).unwrap();
+    settle(&mut s);
+    s.play().expect("room");
+    render_gain(&mut s, 0, 40, 0.8, 4 * BLOCK);
+
+    let patched = s.patch(gain_patch(0.2)).unwrap();
+    assert!(patched.rebuilt.is_empty() && patched.readded.is_empty());
+    assert_eq!(committed(&s.update()), 0, "a depth is a value: no plan");
+    let _ = common::render(&mut s, 2, BLOCK);
+    render_gain(&mut s, 42 * BLOCK, 38, 0.4, 42 * BLOCK);
+}
+
+/// **A gain end names a wire the patch declares**: a wire the patch leaves out
+/// is refused, with nothing applied; a route into a gain needs a range.
+#[test]
+fn a_gain_end_on_a_wire_not_in_the_patch_or_without_a_range_is_refused() {
+    let mut s = offline_48k();
+    let wire = Mention::new("level")
+        .output(0)
+        .connect(Mention::new("halve").input(0));
+    let gain = wire.gain();
+    let parts = |wired: bool, ranged: bool| {
+        let mut d = Parts::default();
+        d.extend([NodeDecl::new("level", LevelConfig::new())]);
+        d.extend([NodeDecl::new(
+            "halve",
+            HalveConfig::new(ChannelLayout::MONO),
+        )]);
+        let lfo = ModulatorDecl::lfo("lfo", Lfo::sine());
+        d.extend([lfo.modulate(gain.clone(), Bipolar::of(0.1))]);
+        d.extend([lfo]);
+        d.extend(
+            ranged.then(|| RangeDecl::new(gain.clone(), Gain::new(0.0)..=Gain::new(2.0)).unwrap()),
+        );
+        d.extend(wired.then(|| wire.clone()));
+        d
+    };
+    let ends = tutti_session::WireEnds::Channel("level", 0, "halve", 0);
+    assert_eq!(
+        s.patch(parts(false, true)).unwrap_err(),
+        PatchError::NoSuchWire(End::Gain(ends.clone()))
+    );
+    assert_eq!(
+        s.patch(parts(true, false)).unwrap_err(),
+        PatchError::NoRange(End::Gain(ends))
+    );
+    assert!(matches!(
+        s.key::<LevelConfig>(&"level"),
+        Err(KeyError::Undeclared("level"))
+    ));
+}
+
+// ------------------------------------------------------- value writes --
+
+/// The cutoff end `lfo_patch` routes into.
+fn cutoff() -> ParamEnd<&'static str, Hz> {
+    Mention::new("level").ends::<LevelConfig>().cutoff()
+}
+
+/// Checks `blocks` blocks after the `done` frames rendered against `want(f)`.
+fn render_figure(
+    s: &mut Session,
+    done: usize,
+    blocks: usize,
+    from: usize,
+    depth: f64,
+    want: impl Fn(usize) -> f64,
+) {
+    let out = common::render(s, blocks, BLOCK);
+    for (i, &v) in out.iter().enumerate() {
+        let f = done + i;
+        if f >= from {
+            assert!(
+                (f64::from(v) - want(f)).abs() < lfo_tolerance(depth),
+                "frame {f}: {v} vs {}",
+                want(f)
+            );
+        }
+    }
+}
+
+/// **A depth written through its declared form `(source, end)` lands at once**:
+/// the swing halves with no plan sent.
+#[test]
+fn a_depth_written_by_source_and_end_halves_the_swing() {
+    let mut s = offline_48k();
+    s.patch(lfo_patch(0.3)).unwrap();
+    settle(&mut s);
+    s.play().expect("room");
+    render_lfo(&mut s, 0, 40, 0.3, DECLICK);
+
+    let depth = s.depth_of(&"lfo", &cutoff()).unwrap();
+    s.set(depth.to(Bipolar::of(0.15))).unwrap();
+    assert_eq!(committed(&s.update()), 0, "a depth is a value: no plan");
+    let _ = common::render(&mut s, 2, BLOCK);
+    render_lfo(&mut s, 42 * BLOCK, 38, 0.15, 42 * BLOCK);
+}
+
+/// **A polarity, a law and a range written through the declared forms
+/// republish the lane with no plan sent.** A unipolar route moves the value
+/// from the knob (0.5) by `d (1 + sin) / 2`; a `Hold` law then holds the
+/// magnitude below its end, so the value is the knob; a range of `0..=0.6`
+/// holds the swing of span 0.6 (bipolar again, linear) to its top.
+#[test]
+fn a_polarity_a_law_and_a_range_written_by_source_and_end_reshape_the_lane() {
+    let mut s = offline_48k();
+    s.patch(lfo_patch(0.3)).unwrap();
+    settle(&mut s);
+    s.play().expect("room");
+    let mut done = 0;
+    let mut check = |s: &mut Session, want: &dyn Fn(usize) -> f64| {
+        assert_eq!(committed(&s.update()), 0, "values: no plan");
+        let _ = common::render(s, 2, BLOCK);
+        done += 2 * BLOCK;
+        render_figure(s, done, 20, done, 0.3, want);
+        done += 20 * BLOCK;
+    };
+    let sin = |f: usize| (std::f64::consts::TAU * 4.0 * f as f64 / RATE).sin();
+
+    let polarity = s.polarity_of(&"lfo", &cutoff()).unwrap();
+    s.set(polarity.to(Polarity::Unipolar)).unwrap();
+    check(&mut s, &|f| 0.5 + 0.3 * (1.0 + sin(f)) / 2.0);
+
+    let curve = s.curve_of(&"lfo", &cutoff()).unwrap();
+    s.set(curve.to(Law::Hold)).unwrap();
+    check(&mut s, &|_| 0.5);
+
+    s.set(polarity.to(Polarity::Bipolar)).unwrap();
+    s.set(curve.to(Law::Linear)).unwrap();
+    let range = s.range_of(&cutoff()).unwrap();
+    s.set(range.to(Hz::new(0.0)..Hz::new(0.6))).unwrap();
+    check(&mut s, &|f| (0.5 + 0.3 * 0.6 * sin(f)).min(0.6));
+}
+
+/// **An undeclared route, range or automation is a named error at the call**,
+/// and a target made before the declaration went is refused at its write:
+/// nothing is written to nothing.
+#[test]
+fn a_write_to_an_undeclared_route_or_range_is_a_named_error_at_the_call() {
+    let mut s = offline_48k();
+    s.patch(lfo_patch(0.3)).unwrap();
+    settle(&mut s);
+    let mix = Mention::new("level").mix();
+    assert_eq!(
+        s.depth_of(&"lfo", &mix).unwrap_err(),
+        ModTargetError::NoRoute {
+            modulator: "lfo",
+            end: End::Mix("level")
+        }
+    );
+    assert_eq!(
+        s.polarity_of(&"ghost", &cutoff()).unwrap_err(),
+        ModTargetError::NoRoute {
+            modulator: "ghost",
+            end: End::Param("level", UnitAddr::first(UnitParam::Cutoff))
+        }
+    );
+    assert_eq!(
+        s.range_of(&mix).unwrap_err(),
+        ModTargetError::NoRange(End::Mix("level"))
+    );
+    assert_eq!(
+        s.automation_of(&cutoff()).unwrap_err(),
+        ModTargetError::NoAutomation(End::Param("level", UnitAddr::first(UnitParam::Cutoff)))
+    );
+
+    let depth = s.depth_of(&"lfo", &cutoff()).unwrap();
+    let range = s.range_of(&cutoff()).unwrap();
+    let mut d = Parts::default();
+    d.extend([NodeDecl::new("level", LevelConfig::new())]);
+    d.extend([Mention::new("level").connect(MainOutput).unfaded()]);
+    s.patch(d).unwrap();
+    settle(&mut s);
+    assert!(s.depth_of(&"lfo", &cutoff()).is_err());
+    assert!(s.range_of(&cutoff()).is_err());
+    assert!(
+        s.set(depth.to(Bipolar::of(0.1))).is_err(),
+        "no route to write"
+    );
+    assert!(s.set(range.to(Hz::new(0.0)..Hz::new(1.0))).is_err());
+}
+
+// --------------------------------------------------------------- takes --
+
+/// **A take on a declared automation suspends it, and its finish is the
+/// declaration's value.** A cutoff (knob 0.5) automated to 0.8 plays 0.8; a
+/// touch take opened on it plays the knob; released at 0.65, the trajectory is
+/// the automation's value and plays 0.65, and a patch that declares the
+/// automation with that value (the app's re-patch) keeps playing 0.65.
+#[test]
+fn a_take_on_a_declared_automation_writes_its_finish_as_the_value() {
+    let parts = |curve: Arc<Trajectory<Hz>>| {
+        let level = NodeDecl::new("level", LevelConfig::new());
+        let range = RangeDecl::new(cutoff(), Hz::new(0.0)..=Hz::new(1.0)).unwrap();
+        let mut d = Parts::default();
+        d.extend([level]);
+        d.extend([range]);
+        d.extend([AutomateDecl::new(cutoff(), curve)]);
+        d.extend([Mention::new("level").connect(MainOutput).unfaded()]);
+        d
+    };
+    let last = |s: &mut Session| *common::render(s, 4, BLOCK).last().unwrap();
+    let mut curve = Trajectory::new();
+    curve.add_breakpoint(Breakpoint::new(Beat::new(0.0), Hz::new(0.8)));
+    let mut s = offline_48k();
+    s.patch(parts(Arc::new(curve))).unwrap();
+    settle(&mut s);
+    assert_eq!(last(&mut s), 0.8, "the automation plays");
+
+    s.record_automation(
+        &cutoff(),
+        AutomationTake::record(RecordMode::Touch, Hz::new(0.0), Hz::new(1.0)),
+    )
+    .unwrap();
+    s.automation_take_mut(&cutoff())
+        .expect("the take is open")
+        .recorder_mut()
+        .touch(Beat::new(0.0), Hz::new(0.65));
+    let _ = s.update();
+    assert_eq!(last(&mut s), 0.5, "the knob plays under the take");
+
+    s.automation_take_mut(&cutoff())
+        .expect("still open")
+        .recorder_mut()
+        .release(Beat::new(1.0), Hz::new(0.65));
+    let _ = s.update();
+    assert!(
+        s.automation_take_mut(&cutoff()).is_none(),
+        "the take closed"
+    );
+    assert_eq!(last(&mut s), 0.65, "the take's trajectory plays");
+
+    let finished = s.automation_of(&cutoff()).unwrap();
+    let value = s.get(finished).unwrap();
+    s.patch(parts(value)).unwrap();
+    settle(&mut s);
+    assert_eq!(last(&mut s), 0.65, "declared again with the finish");
+}
+
+/// **A take needs a declared automation**: a named error, the take dropped.
+#[test]
+fn a_take_on_an_end_with_no_declared_automation_is_refused() {
+    let mut s = offline_48k();
+    s.patch(lfo_patch(0.3)).unwrap();
+    settle(&mut s);
+    let refused = s.record_automation(
+        &cutoff(),
+        AutomationTake::record(RecordMode::Touch, Hz::new(0.0), Hz::new(1.0)),
+    );
+    assert_eq!(
+        refused,
+        Err(ModTargetError::NoAutomation(End::Param(
+            "level",
+            UnitAddr::first(UnitParam::Cutoff)
+        )))
+    );
+    assert!(s.automation_take_mut(&cutoff()).is_none());
+}
+
+// -------------------------------------------------------------- export --
+
+/// **Export equals live for a declared LFO route**: the live render and the
+/// export of the same patch, from beat 0, are each the analytic figure
+/// `0.5 + d sin(2 pi 4 Hz t)` at every frame past the connect's declick.
+#[cfg(feature = "export")]
+#[test]
+fn a_declared_lfo_route_exports_and_plays_the_same_analytic_figure() {
+    use crate::bounced::bounced;
+    use tutti_fixtures::WavePlanes;
+    use tutti_session::{Bounce, BounceLatency, BounceTail, ExportClock, Range, ToMemory};
+    use tutti_timeline::{OfflineTimeline, OfflineTimelineConfig};
+    use tutti_units::{Bpm, SampleRate};
+
+    const TOTAL: usize = 24_000;
+    let mut s = offline_48k();
+    s.patch(lfo_patch(0.3)).unwrap();
+    settle(&mut s);
+    let timeline = Arc::new(OfflineTimeline::new(&OfflineTimelineConfig {
+        start_beat: Beat::new(0.0),
+        tempo_map: Arc::new(tutti_tempo::TempoMap::constant(Bpm::of(120.0)).expect("a tempo")),
+        sample_rate: SampleRate::of(RATE),
+        loop_range: None,
+    }));
+    let request = Bounce::new()
+        .main_output(
+            ToMemory::new().channels(tutti_buffers::ChannelSet::default_for(
+                ChannelLayout::STEREO,
+            )),
+        )
+        .range(Range::Frames(
+            tutti_units::Frame::new(0),
+            tutti_units::Frame::new(TOTAL as u64),
+        ))
+        .sample_rate(SampleRate::of(RATE))
+        .clock(ExportClock::timeline(timeline))
+        .latency(BounceLatency::Keep)
+        .tail(BounceTail::None);
+    let export = bounced(&mut s, request)
+        .expect("the export runs")
+        .into_main_output()
+        .to_planes();
+
+    s.play().expect("room");
+    let live = common::render(&mut s, TOTAL.div_ceil(BLOCK), BLOCK);
+    for (name, got) in [("live", live.as_slice()), ("export", &export[0])] {
+        assert!(got.len() >= TOTAL, "{name}: {} frames", got.len());
+        for (f, &v) in got.iter().enumerate().take(TOTAL).skip(DECLICK) {
+            let want = lfo_value(0.3, f);
+            assert!(
+                (f64::from(v) - want).abs() < lfo_tolerance(0.3),
+                "{name}, frame {f}: {v} vs {want}"
+            );
+        }
+    }
 }
 
 /// A node key that does not exist, so `NodeKey` stays imported for the test

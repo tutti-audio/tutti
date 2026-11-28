@@ -19,7 +19,7 @@ use tutti_units::{Gain, Samples};
 
 #[cfg(feature = "midi")]
 use crate::patch::InstrumentDecl;
-use crate::patch::{Declarations, IntoPatch, NodeDecl, PatchTarget, WireDecl, WireEnds};
+use crate::patch::{Declarations, GainEnd, IntoPatch, NodeDecl, PatchTarget, WireDecl, WireEnds};
 use crate::{BusWire, ChannelWire, EventWire, MainBusWire, MainOutput, Weighted, Wire};
 
 pub(crate) mod sealed {
@@ -462,6 +462,20 @@ impl<K> Chain<K> {
     pub fn initial_gain(mut self, gain: Gain) -> Self {
         self.last().initial = Some(gain);
         self
+    }
+}
+
+impl<K: Clone, E> Connected<K, ChannelWire, E> {
+    /// The gain of the last wire, as an end a route can drive:
+    /// `a.output(0).connect(b.input(0)).gain()`. A route into it needs a
+    /// [`RangeDecl`](crate::RangeDecl).
+    #[must_use]
+    pub fn gain(&self) -> GainEnd<K> {
+        GainEnd::of(self.last_ends().clone())
+    }
+
+    fn last_ends(&self) -> &WireEnds<K> {
+        &self.wires.last().expect("a wire has its first wire").ends
     }
 }
 
