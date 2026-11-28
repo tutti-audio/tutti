@@ -149,6 +149,7 @@ struct client::plugin_bridge::EditorLoader
 struct client::plugin_bridge::PluginBridge
 struct config::audio::AudioConfig
 struct config::bridge::IpcConfig
+struct ipc::AnswerLater
 struct ipc::Ipc
 struct ipc::IpcController
 struct ipc::IpcParts

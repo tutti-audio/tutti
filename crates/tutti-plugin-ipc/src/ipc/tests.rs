@@ -1422,7 +1422,7 @@ fn a_served_activation_tells_its_mode_and_answers_asked_or_unsupported() {
     let Ok(taken) = ipc.activate(main_thread(), offline) else {
         panic!("the mock activates");
     };
-    assert_eq!(taken.mode, Err(()), "answered later");
+    assert_eq!(taken.mode, Err(crate::AnswerLater), "answered later");
     assert!(
         server.wait_for(|log| log.iter().any(|m| matches!(
             m,

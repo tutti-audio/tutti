@@ -991,12 +991,14 @@ impl Ipc {
         // The server renders in the mode the activation asks: told on the
         // command bus, which the blocks of this activation wait behind, and
         // answered later as any live tell is.
-        let mode = if !link.loaded.features.contains(Features::RENDER_MODE) {
-            Ok(ModeAnswer::Unsupported)
-        } else if link.bridge.audio().set_render_mode(prepare.mode()) {
-            Err(())
+        let mode = if link.loaded.features.contains(Features::RENDER_MODE) {
+            // `false` only for a crashed bridge, reached here when neither the
+            // slab nor the rate needed the server. Nothing was refused: the
+            // death is the answer, and recovery replaces this plugin.
+            let _ = link.bridge.audio().set_render_mode(prepare.mode());
+            Err(AnswerLater)
         } else {
-            Ok(ModeAnswer::Refused)
+            Ok(ModeAnswer::Unsupported)
         };
         let processor = IpcProcessor::new(Arc::clone(&link), batcher);
         Ok(Activation {
@@ -1010,10 +1012,16 @@ impl Ipc {
     }
 }
 
+/// A served activation's render mode: told to the server, whose answer comes
+/// later as a [`Told`] through
+/// [`Control::take_answers`](tutti_plugin_types::Control::take_answers).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AnswerLater;
+
 impl Loaded for Ipc {
     type Processor = IpcProcessor;
     type Controller = IpcController;
-    type Later = ();
+    type Later = AnswerLater;
 
     /// A change of the plugin's buses restarts it: the activation lays out a
     /// slab, a pipeline and a node for the new ones. A rate, a block and a
