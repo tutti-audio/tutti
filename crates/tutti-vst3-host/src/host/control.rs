@@ -302,8 +302,13 @@ impl Control for Vst3Loaded {
             ParamEdit::End(id) if self.host_editable(main, id) => {
                 let _ = self.plugin.end_edit_from_host(main, id);
             }
+            // A host gesture's value is not checked when it is posted (the
+            // gesture list queues it whatever its id), so this is the first
+            // place a write the controller refuses is known: counted.
             ParamEdit::Change { id, value, .. } => {
-                let _ = self.write_normalized(main, id, value);
+                if !self.write_normalized(main, id, value) {
+                    self.refused.writer().add(1);
+                }
             }
             ParamEdit::Begin(_) | ParamEdit::End(_) => {}
         }

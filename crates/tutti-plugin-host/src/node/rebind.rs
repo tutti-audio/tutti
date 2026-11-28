@@ -277,9 +277,10 @@ impl<L: Loaded> Pending<L> {
     /// A second node's commit before the first one's Processor has moved
     /// replaces the first: its node never receives a Processor.
     pub fn commit(self, main: MainThreadMarker) {
-        let mut instance = self.inner.lock();
-        instance.commit(main, self.successor, self.wake, &self.counters);
-        *self.delivery.lock() = self.counters;
+        *self.delivery.lock() = Arc::clone(&self.counters);
+        self.inner
+            .lock()
+            .commit(main, self.successor, self.wake, &self.counters);
     }
 }
 
