@@ -13,7 +13,7 @@ use tutti_modulation::{
     Law, Polarity, ProgramCompileError, RouteDecl, RouteKey, Scale, SignalKind, SourceKey,
     TargetDecl, TargetKey, TimeSource,
 };
-use tutti_rt::{Mint, Param};
+use tutti_rt::Param;
 use tutti_units::{Bipolar, ParamAddr};
 
 use super::wire::{KeptWire, Resolved as Wire, Role};
@@ -83,7 +83,6 @@ impl<K> Default for Named<K> {
 /// The modulation of the last patch, by app key.
 pub(super) struct KeptMods<K> {
     /// Names sources and routes.
-    minted: Mint,
     sources: BTreeMap<K, KeptSource<K>>,
     routes: BTreeMap<(K, End<K>), KeptRoute>,
     /// The target each declared range's value is named by.
@@ -105,7 +104,6 @@ pub(super) struct KeptMods<K> {
 impl<K> Default for KeptMods<K> {
     fn default() -> Self {
         Self {
-            minted: Mint::new(),
             sources: BTreeMap::new(),
             routes: BTreeMap::new(),
             ranges: BTreeMap::new(),
@@ -294,6 +292,7 @@ impl<K: AppKey, F: PatchFloat> Kept<K, F> {
         &self,
         at: &Placed<K>,
         old: &BTreeMap<WireEnds<K>, u64>,
+        mint: &dyn Fn() -> u64,
         next: &mut KeptMods<K>,
     ) -> (TargetKey, ModTarget) {
         match at {
@@ -317,7 +316,7 @@ impl<K: AppKey, F: PatchFloat> Kept<K, F> {
                 let edge = ChannelEdge::new(from, to);
                 let key = match next.edges.get(ends).or_else(|| old.get(ends)) {
                     Some(&key) => key,
-                    None => next.minted.mint().get(),
+                    None => mint(),
                 };
                 next.edges.insert(ends.clone(), key);
                 next.edge_refs.insert(key, edge);
@@ -338,6 +337,7 @@ impl<K: AppKey, F: PatchFloat> Kept<K, F> {
         mods: ModDecls<K>,
         resolved: &Resolved<K>,
         table: &ValueTable,
+        mint: &dyn Fn() -> u64,
     ) -> Option<PatchedMods> {
         if mods.is_empty() && self.mods.is_empty() {
             return None;
@@ -346,7 +346,6 @@ impl<K: AppKey, F: PatchFloat> Kept<K, F> {
         table.unprovide(&old.slots);
         let old_edges = std::mem::take(&mut old.edges);
         let mut next = KeptMods {
-            minted: std::mem::take(&mut old.minted),
             edited: Arc::clone(&old.edited),
             ..KeptMods::default()
         };
@@ -357,7 +356,7 @@ impl<K: AppKey, F: PatchFloat> Kept<K, F> {
         for m in mods.modulators {
             let key = match old.sources.get(&m.key) {
                 Some(kept) if kept.kind.class() == m.kind.class() => kept.key,
-                _ => SourceKey(next.minted.mint().get()),
+                _ => SourceKey(mint()),
             };
             match &m.kind {
                 ModKind::Time(source) => time.push((key, source.clone())),
@@ -377,7 +376,7 @@ impl<K: AppKey, F: PatchFloat> Kept<K, F> {
                        targets: &mut BTreeMap<TargetKey, TargetDecl>|
          -> (TargetKey, ModTarget) {
             let end = at.end();
-            let (target, named) = self.target(at, &old_edges, next);
+            let (target, named) = self.target(at, &old_edges, mint, next);
             let range = resolved.ends[&end];
             next.named.targets.insert(target, end);
             targets.entry(target).or_insert(TargetDecl {
@@ -429,11 +428,7 @@ impl<K: AppKey, F: PatchFloat> Kept<K, F> {
             let kept = old.routes.remove(&id);
             let (key, depth, scale_depth) = match kept {
                 Some(kept) => (kept.key, kept.depth, kept.scale),
-                None => (
-                    RouteKey(next.minted.mint().get()),
-                    Param::new(r.depth),
-                    None,
-                ),
+                None => (RouteKey(mint()), Param::new(r.depth), None),
             };
             depth.store(r.depth);
             let scale_depth = r.scale.as_ref().map(|scale| {

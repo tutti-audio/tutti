@@ -876,7 +876,9 @@ impl OwnMods {
             && self.automation.is_empty()
     }
 
-    fn mint(&self) -> u64 {
+    /// The next key of the session's modulation, a patch's included: a slot
+    /// id is made of those keys, so two declarers never make one id.
+    pub(crate) fn mint(&self) -> u64 {
         self.minted.mint().get()
     }
 

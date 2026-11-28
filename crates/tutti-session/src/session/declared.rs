@@ -657,7 +657,9 @@ impl<K: AppKey, C: Clock> Session<K, C> {
         let old = std::mem::take(&mut kept.wires);
         kept.wires = self.wire(&kept, old, wires, &fresh, &mut patched, &mut writes);
         kept.keep_sections(&carried, evaluated, &patched);
-        if let Some(modulation) = kept.keep_mods(mods, &resolved, self.mods.own.table()) {
+        if let Some(modulation) = kept.keep_mods(mods, &resolved, self.mods.own.table(), &|| {
+            self.mods.own.mint()
+        }) {
             self.mods.patched = modulation;
         }
         self.declared = kept;

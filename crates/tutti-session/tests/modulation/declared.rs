@@ -814,6 +814,46 @@ fn a_polarity_a_law_and_a_range_written_by_source_and_end_reshape_the_lane() {
     check(&mut s, &|f| (0.5 + 0.3 * 0.6 * sin(f)).min(0.6));
 }
 
+/// **A declarer's teardown never removes the other's targets**: the session's
+/// own route onto the cutoff a patch routes into is declared and cleared while
+/// the patch's route stands, and the patch's depth write still lands. The keys
+/// both declarers mint come from one counter, so their slot ids differ.
+#[test]
+fn clearing_the_sessions_own_modulation_leaves_the_patchs_depth_writable() {
+    use tutti_session::{ParamRef, RouteSpec};
+    let mut s = offline_48k();
+    s.patch(lfo_patch(0.3)).unwrap();
+    settle(&mut s);
+    s.play().expect("room");
+    render_lfo(&mut s, 0, 40, 0.3, DECLICK);
+
+    let cutoff_ref = ParamRef::unit(
+        s.key::<LevelConfig>(&"level").unwrap().erase(),
+        UnitParam::Cutoff,
+    );
+    let mut m = s.mods_mut();
+    m.range_raw(cutoff_ref, 0.0, 1.0).unwrap();
+    let own = m.lfo(Lfo::sine());
+    m.route(RouteSpec::new(own, cutoff_ref, Bipolar::of(0.1)))
+        .unwrap();
+    let _ = s.update();
+    assert_eq!(
+        s.modulation_problems(),
+        vec![tutti_session::ModProblem::TwoDeclarers]
+    );
+    let mut m = s.mods_mut();
+    m.remove_source(own).unwrap();
+    assert!(m.clear_range(cutoff_ref));
+    let _ = s.update();
+    assert_eq!(s.modulation_problems(), vec![]);
+
+    let depth = s.depth_of(&"lfo", &cutoff()).unwrap();
+    s.set(depth.to(Bipolar::of(0.15))).unwrap();
+    let _ = s.update();
+    let _ = common::render(&mut s, 4, BLOCK);
+    render_lfo(&mut s, 44 * BLOCK, 30, 0.15, 44 * BLOCK);
+}
+
 /// **An undeclared route, range or automation is a named error at the call**,
 /// and a target made before the declaration went is refused at its write:
 /// nothing is written to nothing.
