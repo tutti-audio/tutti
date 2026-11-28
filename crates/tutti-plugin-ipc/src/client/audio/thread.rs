@@ -788,6 +788,9 @@ mod tests {
     #[test]
     fn a_crash_drains_the_queued_blocks() {
         let mut rig = rig(tutti_fixtures::executor());
+        // The lane waits on the first block until the server's end, never
+        // giving it up first: the next two stay queued behind it.
+        rig.channels.set_reply_wait(Some(HANG_GUARD));
         assert!(rig.channels.push_block(payload_with_midi(0)));
         // The lane has sent the first block, so it is waiting on it: the next two
         // queue behind it.
