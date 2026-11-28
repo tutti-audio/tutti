@@ -33,7 +33,7 @@ tutti_graph::declare_params!([F: SynthFloat] PolySynth<F>, n {
     Volume => Amplitude { whole } = &n.master_volume,
     Detune => CentsSpan = n.unison.as_ref().map(|u| u.detune()),
     StereoSpread => Spread = n.unison.as_ref().map(|u| u.spread()),
-});
+} config [] SynthConfig);
 
 /// A synth's config is its structure and the starting values of its params: the master
 /// volume and, with a unison engine, its detune and stereo spread. A change of those is a

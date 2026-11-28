@@ -864,6 +864,17 @@ where
 
 impl<K: Kernel, const P: u16> HasParams<P> for KernelNode<K> where K::Set: HasControls<P> {}
 
+/// A kernel's config has the params its [`ControlSet`] declares, in the units its controls
+/// hold them in: the node's, stated without a float.
+impl<K: Kernel, const P: u16> HasParam<P> for KernelConfig<K>
+where
+    K::Set: HasControl<P>,
+{
+    type Unit = <K::Set as HasControl<P>>::Unit;
+}
+
+impl<K: Kernel, const P: u16> HasParams<P> for KernelConfig<K> where K::Set: HasControls<P> {}
+
 /// A kernel node has the settings its [`ControlSet`] declares.
 impl<K: Kernel, S: Setting> HasSetting<S> for KernelNode<K>
 where

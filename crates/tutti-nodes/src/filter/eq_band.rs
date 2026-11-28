@@ -130,12 +130,20 @@ impl<F: Float + SimdLanes> ParamNode<F> for EqBandNode<F> {
     }
 }
 
-/// A band has the params of the filter inside it, in its units.
+/// A band has the params its config does, which are the filter's, in its units.
 impl<F: Float + SimdLanes, const P: u16> HasParam<P> for EqBandNode<F>
 where
-    SvfFilterNode<F>: HasParam<P>,
+    EqBandConfig: HasParam<P>,
 {
-    type Unit = <SvfFilterNode<F> as HasParam<P>>::Unit;
+    type Unit = <EqBandConfig as HasParam<P>>::Unit;
+}
+
+/// A band's config has the params of the filter's config inside it, in its units.
+impl<const P: u16> HasParam<P> for EqBandConfig
+where
+    SvfFilterConfig: HasParam<P>,
+{
+    type Unit = <SvfFilterConfig as HasParam<P>>::Unit;
 }
 
 /// Inserted as the inner filter is: its [`ParamSet`] as its controls, and a
@@ -242,5 +250,24 @@ mod tests {
             (settled - DC).abs() <= F64_TOLERANCE,
             "{settled} against {DC}"
         );
+    }
+
+    /// The unit a type states for the param kind `P`, which only compiles when it has the param.
+    fn unit_of<T: HasParam<P>, const P: u16>() -> std::any::TypeId
+    where
+        T::Unit: 'static,
+    {
+        std::any::TypeId::of::<T::Unit>()
+    }
+
+    /// A kernel's config, and a band's, state the cutoff of the node they build in its unit,
+    /// with no float to name.
+    #[test]
+    fn a_config_states_the_cutoff_its_node_declares_in_hz() {
+        const CUTOFF: u16 = tutti_units::UnitParam::Cutoff as u16;
+        let hz = std::any::TypeId::of::<Hz>();
+        assert_eq!(unit_of::<SvfFilterConfig, CUTOFF>(), hz);
+        assert_eq!(unit_of::<EqBandConfig, CUTOFF>(), hz);
+        assert_eq!(unit_of::<EqBandNode<f64>, CUTOFF>(), hz);
     }
 }
