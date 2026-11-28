@@ -495,8 +495,8 @@ pub(super) struct Unsolicited {
     /// Events dropped (a parameter edit past the queue, a layout no plugin
     /// has) since the last [`take_dropped`](Self::take_dropped).
     dropped: u64,
-    /// Where each refusal of a rate or a render mode is counted as it is
-    /// filed: the bridge's count of settings the plugin did not apply.
+    /// Where each refusal of a render mode is counted as it is filed: the
+    /// bridge's count of settings the plugin did not apply.
     refusals: Option<tutti_rt::TallyWriter<u64>>,
 }
 
@@ -599,9 +599,10 @@ impl Unsolicited {
     /// mode's answers all queue, in order: the state counts them against its
     /// tells.
     pub(super) fn told(&mut self, told: Told) {
-        if let (Told::RateRefused(_) | Told::ModeRefused(_), Some(refusals)) =
-            (&told, &self.refusals)
-        {
+        // A served mode refusal reaches the app from here (the handle's route
+        // fires it), so it is counted here; a rate refusal is reported, and
+        // counted, by the node's lifecycle.
+        if let (Told::ModeRefused(_), Some(refusals)) = (&told, &self.refusals) {
             refusals.add(1);
         }
         match told {

@@ -340,13 +340,15 @@ impl HostedProbe {
         }
     }
 
-    /// The changes of rate and render mode the plugin has refused, where the
-    /// hosting counts them (the node's controls in process, the bridge's
-    /// `unapplied_settings` served): the same figure in either.
+    /// The changes of rate and render mode the plugin has refused, where each
+    /// is reported (the node's controls; served, the bridge for a mode): the
+    /// same figure in either hosting.
     fn refused_settings(&self) -> u64 {
         match &self.stage {
             Stage::Local { controls, .. } => controls.refused_settings(),
-            Stage::Served { rig, .. } => rig.controls.bridge_losses().unapplied_settings,
+            Stage::Served { rig, .. } => {
+                rig.controls.refused_settings() + rig.controls.bridge_losses().unapplied_settings
+            }
         }
     }
 

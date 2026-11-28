@@ -9,7 +9,7 @@ use tutti_rt::Mutex;
 
 use super::client::{Declared, InProcessClient, Reload};
 use super::control_backend::{ControlBackend, Reporting};
-use super::instance::Instance;
+use super::instance::{Instance, Refusals};
 use super::width_error::WidthError;
 use crate::PluginHandle;
 use crate::{ParameterChangeSink, PluginControls};
@@ -310,7 +310,7 @@ where
         None,
     );
     client.edits = Some(port);
-    client.count_refused_settings();
+    client.count_refused(Refusals::RatesAndModes);
     Ok(Wired {
         client,
         inner,
@@ -383,7 +383,7 @@ where
     }
     let declared = Declared::of(wiring)?;
     let (inner, rt) = Instance::<L>::adopt(processor, controller, prepare, wiring);
-    Ok(InProcessClient::new(
+    let client = InProcessClient::new(
         Arc::new(Mutex::new(inner)),
         rt,
         descriptor,
@@ -397,7 +397,9 @@ where
         controls,
         None,
         None,
-    ))
+    );
+    client.count_refused(Refusals::Rates);
+    Ok(client)
 }
 
 impl ClientOverError {

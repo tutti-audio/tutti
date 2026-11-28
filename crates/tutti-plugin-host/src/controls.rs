@@ -173,12 +173,13 @@ impl NodeControls {
         self.delivery.losses.blocks()
     }
 
-    /// Changes of sample rate and render mode an in-process plugin refused,
-    /// from the bind on: a rate it would not run at, and a mode it did not
-    /// take. A rate refused at the first activation, before the bind, is not
+    /// Changes of sample rate and render mode the plugin refused, from the bind
+    /// on, each counted once as the node reports it: a rate it would not run
+    /// at, in either hosting, and an in-process plugin's mode it did not take.
+    /// A rate refused at the first activation, before the bind, is not
     /// counted here; it stands as `PluginStatus::RateRefused`, as every
-    /// standing refusal does. Zero for a served plugin, whose bridge counts its
-    /// refusals with the changes the server did not answer in time
+    /// standing refusal does. A served plugin's refused mode, and a served
+    /// change the server did not answer in time, are the bridge's
     /// ([`BridgeLosses::unapplied_settings`](tutti_plugin_types::BridgeLosses::unapplied_settings)).
     /// Relaxed load.
     pub fn refused_settings(&self) -> u64 {

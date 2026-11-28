@@ -886,7 +886,8 @@ impl Channels {
     }
 
     /// A writer onto the cell [`note_unapplied`](Self::note_unapplied) counts
-    /// into, for the control lane's inbox, which counts the refusals it files.
+    /// into, for the control lane's inbox, which counts the mode refusals it
+    /// files.
     pub(super) fn unapplied_writer(&self) -> TallyWriter<u64> {
         self.unapplied.clone()
     }
