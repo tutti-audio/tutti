@@ -501,7 +501,7 @@ fn a_stop_inside_a_block_silences_the_read_on_its_frame() {
 /// A loop moved under a cursor that has been round the old one reads
 /// the file where the cursor is: wrapped once on
 /// `[1000, 3000)` to frame 1500, then the loop moved to `[2000, 4000)` —
-/// what `VoiceCommand::UpdateLoop` does while a loop point is dragged — the
+/// what `MemorySource::set_loop` does while a loop point is dragged — the
 /// next frames are the file's 1500, 1501, …, not 3500, …. The same after
 /// the loop is switched off and on again. The ramp's value is its frame + 1.
 #[test]
