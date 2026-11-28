@@ -67,7 +67,10 @@ impl Editor for AuEditorInstance {
     /// the audio path reads too, so the editor's knob and what is heard agree.
     fn set_parameter(&mut self, main: MainThreadMarker, id: ParamId, value: Normalized) {
         // The mirror follows the host's write policy: a write the unit refuses
-        // (undeclared or read-only) is not mirrored either.
+        // (undeclared or read-only) is not mirrored either. The bridge's
+        // `set_parameter_value` answers the app that refusal at the call
+        // (`ParamWriteError`), so an `Err` here is that one write and is not
+        // counted again.
         let _ = Control::set_parameter(&mut self.inner, main, id, value);
     }
 

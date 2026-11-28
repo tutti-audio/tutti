@@ -122,6 +122,12 @@ pub(crate) struct Ties {
     /// panicked, or were dropped under the executor's shutdown. A lane is
     /// counted when it is torn down, so this reads 0 while every lane runs.
     pub(crate) lanes_lost: Tally<u64>,
+    /// Blocks the plugin wrote a NaN or an infinity in, each zeroed
+    /// (`AudioPipeline`'s count).
+    pub(crate) nonfinite_blocks: Tally<u64>,
+    /// Parameter flushes the plugin failed between blocks: counted apart from
+    /// the blocks it failed.
+    pub(crate) flushes_failed: Tally<u64>,
 }
 
 /// The render thread's half of [`Ties`].
@@ -132,6 +138,10 @@ pub(crate) struct RenderTies {
     pub(crate) notify: Notify,
     /// Adds to [`Ties::detached`], for the thread that stops the lane.
     pub(crate) detached: TallyWriter<u64>,
+    /// Adds to [`Ties::nonfinite_blocks`].
+    pub(crate) nonfinite_blocks: TallyWriter<u64>,
+    /// Adds to [`Ties::flushes_failed`].
+    pub(crate) flushes_failed: TallyWriter<u64>,
 }
 
 /// A main thread's ties and the render thread's.
@@ -144,6 +154,7 @@ pub(crate) fn ties() -> std::io::Result<(Ties, RenderTies)> {
     let progress = Arc::new(AtomicU64::new(0));
     let (unparker, parker) = parker();
     let detached = tally();
+    let (nonfinite_blocks, flushes_failed) = (tally(), tally());
     Ok((
         Ties {
             bell,
@@ -157,11 +168,15 @@ pub(crate) fn ties() -> std::io::Result<(Ties, RenderTies)> {
             edits_refused: tally(),
             lanes_lost: tally(),
             detached: detached.clone(),
+            nonfinite_blocks: nonfinite_blocks.clone(),
+            flushes_failed: flushes_failed.clone(),
         },
         RenderTies {
             wake,
             notify: Notify { progress, unparker },
             detached: detached.writer(),
+            nonfinite_blocks: nonfinite_blocks.writer(),
+            flushes_failed: flushes_failed.writer(),
         },
     ))
 }

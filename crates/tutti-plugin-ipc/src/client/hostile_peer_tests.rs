@@ -1020,13 +1020,16 @@ fn the_servers_loss_counts_are_heard() {
                 refused_off_thread_calls: tutti_units::Calls::new(5),
                 detached_tasks: 4,
                 lanes_lost: 1,
+                nonfinite_blocks: tutti_units::Blocks::new(6),
+                flushes_failed: tutti_units::Calls::new(7),
             }],
             Box::new(mode_took()),
         ),
         ControlRequest::GetCurrentPreset => Action::Reply(Box::new(applied_fence())),
         _ => Action::Silent,
     });
-    let heard: Arc<Mutex<Vec<(u64, u64, u64, u64, u64)>>> = Arc::new(Mutex::new(Vec::new()));
+    let heard: Arc<Mutex<Vec<(u64, u64, u64, u64, u64, u64, u64)>>> =
+        Arc::new(Mutex::new(Vec::new()));
     let sink = Arc::clone(&heard);
     mock.bridge.audio().set_listener(Some(Arc::new(move |ev| {
         if let IpcEvent::ServerLosses(losses) = ev {
@@ -1036,6 +1039,8 @@ fn the_servers_loss_counts_are_heard() {
                 losses.refused_off_thread_calls.get(),
                 losses.detached_tasks,
                 losses.lanes_lost,
+                losses.nonfinite_blocks.get(),
+                losses.flushes_failed.get(),
             ));
         }
     })));
@@ -1047,7 +1052,7 @@ fn the_servers_loss_counts_are_heard() {
     tutti_fixtures::wait_until("the counts to be heard", NOTICE_TIMEOUT, || {
         !heard.lock().is_empty()
     });
-    assert_eq!(*heard.lock(), [(3, 2, 5, 4, 1)]);
+    assert_eq!(*heard.lock(), [(3, 2, 5, 4, 1, 6, 7)]);
 }
 
 /// A handle to a real slab of `layout`: what the host sends, to a mock server
@@ -2788,14 +2793,14 @@ fn a_setting_the_control_lane_cannot_take_in_time_is_counted() {
         .recv_timeout(NOTICE_TIMEOUT)
         .expect("the control lane is held in the editor open");
 
-    assert_eq!(mock.bridge.audio().unapplied_settings(), 0);
+    assert_eq!(mock.bridge.audio().unapplied_settings_cell().get(), 0);
     assert!(
         mock.bridge
             .audio()
             .set_render_mode(tutti_plugin_types::RenderMode::Offline)
     );
     tutti_fixtures::wait_until("the render mode to be given up on", NOTICE_TIMEOUT, || {
-        mock.bridge.audio().unapplied_settings() == 1
+        mock.bridge.audio().unapplied_settings_cell().get() == 1
     });
 }
 
