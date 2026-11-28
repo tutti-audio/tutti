@@ -708,7 +708,8 @@ impl<K: AppKey, C: crate::Clock> Session<K, C> {
     /// ([`automation_of`](Self::automation_of)),
     /// for the app to declare again in its next patch. A patch that declares
     /// the automation again before then writes its own curve and keeps the
-    /// take.
+    /// take. A take recorded while one is open replaces it, and the open
+    /// one's recording is dropped, as [`Mods::record`](crate::Mods::record)'s.
     ///
     /// # Errors
     ///
