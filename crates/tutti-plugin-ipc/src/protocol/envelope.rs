@@ -793,6 +793,11 @@ pub enum News {
         detached_tasks: u64,
         /// Render lanes that ended without handing their state back.
         lanes_lost: u64,
+        /// Blocks the plugin wrote a NaN or an infinity in, each passed on
+        /// with those samples zeroed.
+        nonfinite_blocks: tutti_units::Blocks,
+        /// Parameter flushes the plugin failed between blocks.
+        flushes_failed: tutti_units::Calls,
     },
     /// Plugin re-declared its controller table (VST3 `kMidiCCAssignmentChanged`).
     /// The host asks for the wiring again ([`ControlRequest::GetWiring`]).

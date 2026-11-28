@@ -634,7 +634,7 @@ impl AudioBridge {
     /// `true` means it is requested, not that the plugin has taken it: the audio
     /// lane holds the blocks submitted after it until the plugin has answered or
     /// its deadline passes. A change the bridge then gave up on is counted
-    /// ([`unapplied_settings`](Self::unapplied_settings)) and logged.
+    /// ([`BridgeLosses::unapplied_settings`](tutti_plugin_types::BridgeLosses::unapplied_settings)) and logged.
     pub(crate) fn set_sample_rate(&self, rate: SampleRate) -> bool {
         // Publish before requesting, so both the staleness bound and
         // the bridge thread's reply timeout track the new period from here on.
@@ -680,7 +680,7 @@ impl AudioBridge {
     /// audio lane holds the blocks submitted after it until the server has
     /// answered a request sent after it, or its deadline passes. A change the
     /// bridge then gave up on is counted
-    /// ([`unapplied_settings`](Self::unapplied_settings)) and logged.
+    /// ([`BridgeLosses::unapplied_settings`](tutti_plugin_types::BridgeLosses::unapplied_settings)) and logged.
     ///
     /// Not for the audio thread (a lock): a bounce sets this once from the
     /// control thread before it starts pulling. The blocks submitted before it
@@ -694,11 +694,11 @@ impl AudioBridge {
         true
     }
 
-    /// How many render-mode and rate changes the bridge gave up on, ever: the
-    /// plugin did not apply the change within the fence deadline. The change may
-    /// still land; the blocks after it were not held for it.
-    pub fn unapplied_settings(&self) -> u64 {
-        self.channels.unapplied_cell().get()
+    /// The cell counting the render-mode and rate changes the bridge gave up
+    /// on: the plugin did not apply the change within the fence deadline. The
+    /// change may still land; the blocks after it were not held for it.
+    pub(crate) fn unapplied_settings_cell(&self) -> tutti_rt::Tally<u64> {
+        self.channels.unapplied_cell()
     }
 
     /// Makes the bridge thread wait `wait` for each block's reply, in place of

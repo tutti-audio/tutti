@@ -478,6 +478,7 @@ fn pipeline::ChunkCounters::attach_leaked_buffers
 fn pipeline::ChunkCounters::attach_mirror_transfers_refused
 fn pipeline::ChunkCounters::attach_responses_lost
 fn pipeline::ChunkCounters::attach_skipped
+fn pipeline::ChunkCounters::attach_unapplied_settings
 fn pipeline::ChunkCounters::bridge_losses
 fn pipeline::ChunkCounters::in_flight_answered
 fn pipeline::ChunkCounters::note_late

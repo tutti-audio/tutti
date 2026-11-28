@@ -609,6 +609,16 @@ impl<L: Loaded, F: Float> InProcessClient<L, F> {
         }
     }
 
+    /// Makes this node's controls the ones that count the plugin's refused
+    /// changes (`refusals`, the kinds its lifecycle reports): the node the
+    /// plugin starts with, as [`Pending::commit`](crate::Pending::commit) does
+    /// for a successor.
+    pub(super) fn count_refused(&self, refusals: super::instance::Refusals) {
+        self.inner
+            .lock()
+            .count_refused_into(&self.params.counters(), refusals);
+    }
+
     /// Binds the client to the reader of the project's tempo map it tells the
     /// plugin the tempo from, lent once per
     /// block: the step from a loaded client to a graph node, as
