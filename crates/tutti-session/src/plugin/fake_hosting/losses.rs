@@ -10,6 +10,7 @@ use tutti_buffers::ChannelLayout;
 use tutti_graph::{ForkByClone, NodeKey, Offset};
 use tutti_nodes::testing::Const;
 use tutti_plugin_host::{ParamDelivery, PluginControls, PluginHandle};
+use tutti_plugin_types::Activation;
 use tutti_plugin_types::PluginTail;
 use tutti_plugin_types::fake::FakePlugin;
 use tutti_units::Losses;
@@ -209,7 +210,12 @@ fn chords_the_node_had_no_room_for_land_in_the_plugins_losses() {
         SampleRate::SR_48K,
         MaxBlock::new(Samples::new(64)).expect("a block"),
     );
-    let Ok((processor, controller)) = loaded.activate(main, prepare) else {
+    let Ok(Activation {
+        processor,
+        controller,
+        ..
+    }) = loaded.activate(main, prepare)
+    else {
         panic!("the fake activates");
     };
     let client = tutti_plugin_host::client_over::<FakeLoaded, f32>(
@@ -259,7 +265,12 @@ fn leave_unlent(controls: &PluginControls, blocks: usize) {
         SampleRate::SR_48K,
         MaxBlock::new(Samples::new(64)).expect("a block"),
     );
-    let Ok((processor, controller)) = loaded.activate(main, prepare) else {
+    let Ok(Activation {
+        processor,
+        controller,
+        ..
+    }) = loaded.activate(main, prepare)
+    else {
         panic!("the fake activates");
     };
     let client = tutti_plugin_host::client_over::<FakeLoaded, f32>(

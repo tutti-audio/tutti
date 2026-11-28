@@ -53,11 +53,11 @@ use tutti_rt::Mutex;
 use tutti_buffers::FloatWidth;
 use tutti_platform::{Executor, WeakExecutor};
 use tutti_plugin_types::{
-    ChunkCounters, Controller, IpcError, IpcResult, Loaded, MainThreadMarker, ParamAccess,
-    ParamWriteError, ParameterChanges, ParameterQueue, PluginDescriptor, PluginError, PluginFormat,
-    PluginRef, PluginResult, PluginTail, PluginWiring, Prepare, PresetId, ProcessWake, Refused,
-    Reopen, Request, RestartRules, ResyncKind, SampleRate, Samples, StateError, StateUse, Stuck,
-    Told, WaitSwitch, Widths,
+    Activation, ChunkCounters, Controller, IpcError, IpcResult, Loaded, MainThreadMarker, ModeTold,
+    ParamAccess, ParamWriteError, ParameterChanges, ParameterQueue, PluginDescriptor, PluginError,
+    PluginFormat, PluginRef, PluginResult, PluginTail, PluginWiring, Prepare, PresetId,
+    ProcessWake, Refused, Reopen, Request, RestartRules, ResyncKind, SampleRate, Samples,
+    StateError, StateUse, Stuck, Told, WaitSwitch, Widths,
 };
 use tutti_rt::AtomicCell;
 use tutti_units::ParamId;
@@ -896,10 +896,7 @@ impl Ipc {
     ///
     /// The server refused the rate: the plugin comes back loaded, still at the
     /// rate it ran at.
-    pub fn activate_anywhere(
-        self,
-        prepare: Prepare,
-    ) -> Result<(IpcProcessor, IpcController), Refused<Self>> {
+    pub fn activate_anywhere(self, prepare: Prepare) -> Result<Activation<Self>, Refused<Self>> {
         let Self {
             link,
             slab,
@@ -992,19 +989,21 @@ impl Ipc {
         }
         link.reserve(batcher.chunk());
         let processor = IpcProcessor::new(Arc::clone(&link), batcher);
-        Ok((
+        Ok(Activation {
             processor,
-            IpcController {
+            controller: IpcController {
                 link,
                 activated: Some(Arc::new(snapshot)),
             },
-        ))
+            mode: ModeTold::Took,
+        })
     }
 }
 
 impl Loaded for Ipc {
     type Processor = IpcProcessor;
     type Controller = IpcController;
+    type Answer = ModeTold;
 
     /// A change of the plugin's buses restarts it: the activation lays out a
     /// slab, a pipeline and a node for the new ones. A rate, a block and a
@@ -1032,7 +1031,7 @@ impl Loaded for Ipc {
         self,
         _main: MainThreadMarker,
         prepare: Prepare,
-    ) -> Result<(IpcProcessor, IpcController), Refused<Self>> {
+    ) -> Result<Activation<Self>, Refused<Self>> {
         self.activate_anywhere(prepare)
     }
 

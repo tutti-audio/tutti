@@ -1187,6 +1187,7 @@ impl<L: Loaded> Instance<L> {
 #[cfg(test)]
 mod tests {
     use tutti_fixtures::main_thread;
+    use tutti_plugin_types::Activation;
     use tutti_vst2_host::Vst2Loaded;
 
     use super::*;
@@ -1440,7 +1441,12 @@ mod tests {
             SampleRate::SR_48K,
             tutti_buffers::MaxBlock::new(Samples::new(64)).expect("a block"),
         );
-        let Ok((processor, controller)) = loaded.activate(main, prepare) else {
+        let Ok(Activation {
+            processor,
+            controller,
+            ..
+        }) = loaded.activate(main, prepare)
+        else {
             panic!("the fake activates");
         };
         let (instance, rt) = Instance::adopt(processor, controller, prepare, &wiring);

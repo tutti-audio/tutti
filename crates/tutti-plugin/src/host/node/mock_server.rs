@@ -17,8 +17,8 @@ use tutti_plugin_ipc::{
     SlabWriter,
 };
 use tutti_plugin_types::{
-    ChannelLayout, EditorPresence, Features, MaxBlock, ParameterChanges, ParameterInfo, PluginBus,
-    PluginClass, PluginDescriptor, PluginTail, PluginWiring, Prepare, PresetId,
+    Activation, ChannelLayout, EditorPresence, Features, MaxBlock, ParameterChanges, ParameterInfo,
+    PluginBus, PluginClass, PluginDescriptor, PluginTail, PluginWiring, Prepare, PresetId,
 };
 use tutti_tempo::{TempoMap, TempoPoint, Transition};
 use tutti_timeline::TempoReader;
@@ -363,7 +363,11 @@ pub(super) fn fork_node(rig: Rig, tempo: TempoReader, mode: tutti_graph::RenderM
     let descriptor = ipc.descriptor().clone();
     let wiring = ipc.loaded().clone();
     let any_thread: Arc<dyn tutti_plugin_types::AnyThread> = Arc::new(ipc.controller());
-    let (processor, controller) = ipc
+    let Activation {
+        processor,
+        controller,
+        ..
+    } = ipc
         .activate_anywhere(prepare)
         .unwrap_or_else(|_| panic!("the served plugin activates"));
     let mut client = client_over::<Ipc, f32>(

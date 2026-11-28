@@ -16,9 +16,9 @@ use std::marker::PhantomData;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use crate::{
-    Control, Controller, Effect, Event, HostOp, Layout, Loaded, MainThreadMarker, ModeTold, Notice,
-    PluginError, PluginWiring, Prepare, Processor, Rebuilt, Refused, Reply, SampleRate, State,
-    Stuck, Told, step,
+    Activation, Control, Controller, Effect, Event, HostOp, Layout, Loaded, MainThreadMarker,
+    ModeTold, Notice, PluginError, PluginWiring, Prepare, Processor, Rebuilt, Refused, Reply,
+    SampleRate, State, Stuck, Told, step,
 };
 
 /// The main thread's end of the Processor's trip to the realtime thread.
@@ -540,7 +540,11 @@ impl<L: Loaded> Lifecycle<L> {
             }
         };
         match catch_unwind(AssertUnwindSafe(|| plugin.activate(main, prepare))) {
-            Ok(Ok((processor, controller))) => {
+            Ok(Ok(Activation {
+                processor,
+                controller,
+                ..
+            })) => {
                 *self = Self::Active {
                     seat: Seat::Held(processor),
                     controller,

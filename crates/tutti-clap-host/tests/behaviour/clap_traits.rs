@@ -20,8 +20,9 @@ use tutti_clap_test_plugin::{
 };
 use tutti_plugin_types::fake::{at_frame, unit_value};
 use tutti_plugin_types::{
-    Control, Controller, Flushed, Loaded, MaxBlock, PluginError, PluginIo, PluginTail, Prepare,
-    PresetId, ProcessContext, ProcessOutput, Processor, SampleRate, Samples, Widths, Wraps,
+    Activation, Control, Controller, Flushed, Loaded, MaxBlock, PluginError, PluginIo, PluginTail,
+    Prepare, PresetId, ProcessContext, ProcessOutput, Processor, SampleRate, Samples, Widths,
+    Wraps,
 };
 use tutti_units::Normalized;
 use tutti_units::ParamId;
@@ -178,7 +179,11 @@ fn render(processor: &mut ClapProcessor, format: FloatWidth) -> Result<(), Plugi
 #[test]
 fn activation_splits_the_plugin_and_renders_at_the_prepared_width() {
     let probe = Probe::acquire();
-    let (mut processor, controller) = probe
+    let Activation {
+        mut processor,
+        controller,
+        ..
+    } = probe
         .load()
         .activate(main_thread(), prepare())
         .expect("activates");
@@ -212,7 +217,11 @@ fn activation_splits_the_plugin_and_renders_at_the_prepared_width() {
     // when the `Prepare` says so.
     set_ports_64bit(PORTS_64BIT_INPUTS | PORTS_64BIT_OUTPUTS);
     let wide = prepare().with_format(FloatWidth::F64);
-    let (mut processor, controller) = loaded
+    let Activation {
+        mut processor,
+        controller,
+        ..
+    } = loaded
         .activate(main_thread(), wide)
         .expect("activates at 64-bit");
     assert!(processor.is_f64());
@@ -247,7 +256,11 @@ fn a_64bit_request_negotiates_to_32bit_without_64bit_ports() {
     let loaded = refused.plugin.expect("the plugin comes back");
 
     let settled = prepare().with_format(negotiated);
-    let (mut processor, controller) = loaded
+    let Activation {
+        mut processor,
+        controller,
+        ..
+    } = loaded
         .activate(main_thread(), settled)
         .expect("the fallback activates");
     assert_eq!(processor.format(), FloatWidth::F32);
@@ -339,7 +352,7 @@ fn a_refused_activation_hands_the_plugin_back() {
     assert!(matches!(refused.reason, PluginError::Load { .. }));
 
     set_activate_refusal(0.0);
-    let (_, _) = loaded
+    let Activation { .. } = loaded
         .activate(main_thread(), prepare())
         .expect("activates at a rate it takes");
 }
@@ -348,11 +361,19 @@ fn a_refused_activation_hands_the_plugin_back() {
 #[test]
 fn halves_of_two_activations_are_stuck_and_returned() {
     let probe = Probe::acquire();
-    let (p1, c1) = probe
+    let Activation {
+        processor: p1,
+        controller: c1,
+        ..
+    } = probe
         .load()
         .activate(main_thread(), prepare())
         .expect("first");
-    let (p2, c2) = probe
+    let Activation {
+        processor: p2,
+        controller: c2,
+        ..
+    } = probe
         .load()
         .activate(main_thread(), prepare())
         .expect("second");
@@ -373,7 +394,11 @@ fn halves_of_two_activations_are_stuck_and_returned() {
 #[test]
 fn a_controller_write_is_a_param_value_event_at_the_head_of_the_next_block() {
     let probe = Probe::acquire();
-    let (mut processor, mut controller) = probe
+    let Activation {
+        mut processor,
+        mut controller,
+        ..
+    } = probe
         .load()
         .activate(main_thread(), prepare())
         .expect("activates");
@@ -408,7 +433,11 @@ fn a_controller_write_is_a_param_value_event_at_the_head_of_the_next_block() {
 #[test]
 fn a_controller_write_is_pending_until_a_block_took_it() {
     let probe = Probe::acquire();
-    let (mut processor, mut controller) = probe
+    let Activation {
+        mut processor,
+        mut controller,
+        ..
+    } = probe
         .load()
         .activate(main_thread(), prepare())
         .expect("activates");
@@ -444,7 +473,11 @@ fn a_controller_write_is_pending_until_a_block_took_it() {
 fn a_flushed_requires_process_write_waits_for_the_next_block() {
     use tutti_clap_test_plugin::params_state::MANUAL_PARAM_ID;
     let probe = Probe::acquire();
-    let (mut processor, mut controller) = probe
+    let Activation {
+        mut processor,
+        mut controller,
+        ..
+    } = probe
         .load()
         .activate(main_thread(), prepare())
         .expect("activates");
@@ -488,7 +521,11 @@ fn a_flushed_requires_process_write_waits_for_the_next_block() {
 fn a_flushed_host_change_of_a_requires_process_parameter_waits_and_is_replaced() {
     use tutti_clap_test_plugin::params_state::MANUAL_PARAM_ID;
     let probe = Probe::acquire();
-    let (mut processor, mut controller) = probe
+    let Activation {
+        mut processor,
+        mut controller,
+        ..
+    } = probe
         .load()
         .activate(main_thread(), prepare())
         .expect("activates");
@@ -520,7 +557,11 @@ fn a_flushed_host_change_of_a_requires_process_parameter_waits_and_is_replaced()
 fn a_kept_write_from_before_a_reset_is_never_sent() {
     use tutti_clap_test_plugin::params_state::MANUAL_PARAM_ID;
     let probe = Probe::acquire();
-    let (mut processor, mut controller) = probe
+    let Activation {
+        mut processor,
+        mut controller,
+        ..
+    } = probe
         .load()
         .activate(main_thread(), prepare())
         .expect("activates");
@@ -547,7 +588,11 @@ fn a_kept_write_from_before_a_reset_is_never_sent() {
 fn a_kept_write_survives_a_rejoin() {
     use tutti_clap_test_plugin::params_state::MANUAL_PARAM_ID;
     let probe = Probe::acquire();
-    let (mut processor, mut controller) = probe
+    let Activation {
+        mut processor,
+        mut controller,
+        ..
+    } = probe
         .load()
         .activate(main_thread(), prepare())
         .expect("activates");
@@ -579,7 +624,11 @@ fn a_kept_write_survives_a_rejoin() {
 #[test]
 fn a_state_load_makes_queued_writes_stale() {
     let probe = Probe::acquire();
-    let (mut processor, mut controller) = probe
+    let Activation {
+        mut processor,
+        mut controller,
+        ..
+    } = probe
         .load()
         .activate(main_thread(), prepare())
         .expect("activates");
@@ -617,7 +666,11 @@ fn a_state_load_makes_queued_writes_stale() {
 #[test]
 fn a_refused_preset_keeps_the_queued_writes() {
     let probe = Probe::acquire();
-    let (mut processor, mut controller) = probe
+    let Activation {
+        mut processor,
+        mut controller,
+        ..
+    } = probe
         .load()
         .activate(main_thread(), prepare())
         .expect("activates");
@@ -648,7 +701,11 @@ fn a_refused_preset_keeps_the_queued_writes() {
 #[test]
 fn the_reset_is_in_before_restore_not_after() {
     let probe = Probe::acquire();
-    let (mut processor, mut controller) = probe
+    let Activation {
+        mut processor,
+        mut controller,
+        ..
+    } = probe
         .load()
         .activate(main_thread(), prepare())
         .expect("activates");
@@ -684,7 +741,11 @@ fn the_reset_is_in_before_restore_not_after() {
 #[test]
 fn a_write_after_a_flush_is_the_blocks_last_word() {
     let probe = Probe::acquire();
-    let (mut processor, mut controller) = probe
+    let Activation {
+        mut processor,
+        mut controller,
+        ..
+    } = probe
         .load()
         .activate(main_thread(), prepare())
         .expect("activates");
@@ -732,7 +793,11 @@ fn a_write_after_a_flush_is_the_blocks_last_word() {
 #[test]
 fn a_flood_of_writes_is_the_latest_value_in_the_next_block() {
     let probe = Probe::acquire();
-    let (mut processor, mut controller) = probe
+    let Activation {
+        mut processor,
+        mut controller,
+        ..
+    } = probe
         .load()
         .activate(main_thread(), prepare())
         .expect("activates");
@@ -778,7 +843,11 @@ fn a_flood_of_writes_is_the_latest_value_in_the_next_block() {
 #[test]
 fn draining_edits_does_not_allocate() {
     let probe = Probe::acquire();
-    let (mut processor, mut controller) = probe
+    let Activation {
+        mut processor,
+        mut controller,
+        ..
+    } = probe
         .load()
         .activate(main_thread(), prepare())
         .expect("activates");
@@ -803,7 +872,11 @@ fn draining_edits_does_not_allocate() {
 #[test]
 fn a_processor_that_outlives_its_controller_renders_nothing() {
     let probe = Probe::acquire();
-    let (mut processor, controller) = probe
+    let Activation {
+        mut processor,
+        controller,
+        ..
+    } = probe
         .load()
         .activate(main_thread(), prepare())
         .expect("activates");
@@ -832,7 +905,11 @@ fn a_processor_that_outlives_its_controller_renders_nothing() {
 #[test]
 fn the_controller_serves_reads_while_the_processor_renders() {
     let probe = Probe::acquire();
-    let (mut processor, mut controller) = probe
+    let Activation {
+        mut processor,
+        mut controller,
+        ..
+    } = probe
         .load()
         .activate(main_thread(), prepare())
         .expect("activates");
@@ -892,7 +969,11 @@ fn queued_edits_survive_a_rejoin() {
     let cutoff = &probe_params()[0];
     let id = ParamId::new(cutoff.id);
 
-    let (processor, mut controller) = probe
+    let Activation {
+        processor,
+        mut controller,
+        ..
+    } = probe
         .load()
         .activate(main_thread(), prepare())
         .expect("activates");
@@ -904,7 +985,11 @@ fn queued_edits_survive_a_rejoin() {
     assert_eq!(peek_param(cutoff.id), Some(350.0), "100 + 0.25 * 1000");
 
     // Many writes to one slot: the rejoin applies the last.
-    let (processor, mut controller) = loaded
+    let Activation {
+        processor,
+        mut controller,
+        ..
+    } = loaded
         .activate(main_thread(), prepare())
         .expect("activates");
     for step in 0..1000 {
@@ -927,7 +1012,11 @@ fn queued_edits_survive_a_rejoin() {
 #[test]
 fn an_errored_block_does_not_allocate() {
     let probe = Probe::acquire();
-    let (mut processor, controller) = probe
+    let Activation {
+        mut processor,
+        controller,
+        ..
+    } = probe
         .load()
         .activate(main_thread(), prepare())
         .expect("activates");

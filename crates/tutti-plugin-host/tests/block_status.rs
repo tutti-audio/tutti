@@ -25,7 +25,8 @@ use tutti_graph::{
 use tutti_plugin_host::{ClientOverError, PluginNode, client_over};
 use tutti_plugin_types::fake::{Call, FakeLoaded, FakePlugin};
 use tutti_plugin_types::{
-    ChannelLayout, Control, Loaded, MAX_BLOCK_CHANNELS, PluginBus, PluginTooWide, Prepare,
+    Activation, ChannelLayout, Control, Loaded, MAX_BLOCK_CHANNELS, PluginBus, PluginTooWide,
+    Prepare,
 };
 use tutti_tempo::TempoMap;
 use tutti_timeline::TempoReader;
@@ -54,7 +55,12 @@ fn node_at<F: Float>(
     let descriptor = loaded.info().clone();
     let prepare =
         Prepare::new(SR, MaxBlock::new(Samples::new(BLOCK)).expect("a block")).with_format(width);
-    let Ok((processor, controller)) = loaded.activate(main, prepare) else {
+    let Ok(Activation {
+        processor,
+        controller,
+        ..
+    }) = loaded.activate(main, prepare)
+    else {
         panic!("the fake activates");
     };
     let client = client_over::<FakeLoaded, F>(
@@ -245,7 +251,12 @@ fn a_plugin_wider_than_a_block_is_refused_by_name() {
     let mut wiring = loaded.wiring(main);
     let descriptor = loaded.info().clone();
     let prepare = Prepare::new(SR, MaxBlock::new(Samples::new(BLOCK)).expect("a block"));
-    let Ok((processor, controller)) = loaded.activate(main, prepare) else {
+    let Ok(Activation {
+        processor,
+        controller,
+        ..
+    }) = loaded.activate(main, prepare)
+    else {
         panic!("the fake activates");
     };
     wiring.outputs = vec![PluginBus::main(ChannelLayout::clamped(
@@ -316,7 +327,12 @@ fn a_client_over_a_plugin_of_another_width_is_refused_by_name() {
     let wiring = loaded.wiring(main);
     let descriptor = loaded.info().clone();
     let prepare = Prepare::new(SR, MaxBlock::new(Samples::new(BLOCK)).expect("a block"));
-    let Ok((processor, controller)) = loaded.activate(main, prepare) else {
+    let Ok(Activation {
+        processor,
+        controller,
+        ..
+    }) = loaded.activate(main, prepare)
+    else {
         panic!("the fake activates");
     };
     let refused = client_over::<FakeLoaded, f64>(

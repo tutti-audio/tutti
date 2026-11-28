@@ -301,8 +301,8 @@ pub use failure::{PluginFailure, TerminationReason};
 pub use format::{FourCc, PluginFormat, PluginId, PluginIdError, Uid, UnknownExtension};
 pub use guard::{contained_panics, ffi_guard};
 pub use host::{
-    Control, Controller, Flushed, Loaded, PluginIo, Processor, Rebuilt, Refused, Stuck, Wraps,
-    process_block,
+    Activation, Control, Controller, Flushed, Loaded, PluginIo, Processor, Rebuilt, Refused, Stuck,
+    Wraps, process_block,
 };
 pub use hosting::{Describe, Editor, EditorWindow, InProcess, OutOfProcess, Reopen};
 pub use invalidation::{PluginInvalidation, PluginRefresh, ResyncClass, ResyncKind};
@@ -389,7 +389,7 @@ pub use probe_failure::{MeasureFailure, ProbeError, ProbeRefusal, Unmeasured};
 #[cfg(feature = "probe-wire")]
 pub use probe_wire::{ProbeOutcome, read_result, write_result};
 pub use process::{BlockStatus, ExpressiveContext, ProcessContext, ProcessOutput};
-pub use render_mode::{ModeTold, RenderModeSupport};
+pub use render_mode::{ModeAnswer, ModeTold, RenderModeSupport};
 pub use sysex::{SYSEX_MESSAGE_CAPACITY, push_sysex, sysex_assembler, sysex_packets};
 pub use transport::{
     BarInfo, LoopRegion, MusicalTiming, PlayheadWatch, TransportChange, TransportChanges,

@@ -565,7 +565,7 @@ mod inform_tests {
     use super::*;
     use tutti_fixtures::main_thread;
     use tutti_plugin_types::fake::{Call, FakePlugin};
-    use tutti_plugin_types::{Loaded, MainWork, MaxBlock, Prepare};
+    use tutti_plugin_types::{Activation, Loaded, MainWork, MaxBlock, Prepare};
 
     /// A fake whose controller is told through `queue_inform`, and the post
     /// that feeds it.
@@ -580,7 +580,12 @@ mod inform_tests {
             tutti_units::SampleRate::SR_48K,
             MaxBlock::new(tutti_plugin_types::Samples::new(64)).expect("a block"),
         );
-        let Ok((_processor, controller)) = loaded.activate(main_thread(), prepare) else {
+        let Ok(Activation {
+            processor: _processor,
+            controller,
+            ..
+        }) = loaded.activate(main_thread(), prepare)
+        else {
             panic!("the fake activates");
         };
         let (post, _port) =

@@ -11,8 +11,8 @@ use std::sync::Arc;
 
 use tutti_au_ffi::{RenderNotify, Renderer};
 use tutti_plugin_types::{
-    Loaded, MainThreadMarker, PluginError, Prepare, Refused, RestartRules, Stuck, Widths,
-    sysex_assembler,
+    Activation, Loaded, MainThreadMarker, ModeAnswer, PluginError, Prepare, Refused, RestartRules,
+    Stuck, Widths, sysex_assembler,
 };
 use tutti_rt::Publisher;
 
@@ -30,6 +30,7 @@ pub(super) const WIDTHS: Widths = Widths::F32;
 impl Loaded for AuLoaded {
     type Processor = AuProcessor;
     type Controller = AuController;
+    type Answer = ModeAnswer;
 
     /// AU re-reads: latency and tail are plain property reads with no documented
     /// requirement that the unit be uninitialized, and the property listener
@@ -61,7 +62,7 @@ impl Loaded for AuLoaded {
         self,
         _main: MainThreadMarker,
         prepare: Prepare,
-    ) -> Result<(AuProcessor, AuController), Refused<Self>> {
+    ) -> Result<Activation<Self>, Refused<Self>> {
         self.initialize(prepare).map_err(|(plugin, error)| Refused {
             plugin,
             reason: plugin_error(error),
@@ -120,7 +121,7 @@ impl AuLoaded {
     pub fn initialize(
         mut self,
         prepare: Prepare,
-    ) -> Result<(AuProcessor, AuController), (Option<Self>, AuError)> {
+    ) -> Result<Activation<Self>, (Option<Self>, AuError)> {
         // The unit's frame count is a `u32`, the bound `MaxBlock` holds, and a
         // `MaxBlock` is never zero.
         let block_size = prepare.max_block().get_u32();
@@ -224,6 +225,10 @@ impl AuLoaded {
             block_size: self.config().block_size,
             stage,
         });
-        Ok((processor, AuController::new(self, ranges)))
+        Ok(Activation {
+            processor,
+            controller: AuController::new(self, ranges),
+            mode: ModeAnswer::Took,
+        })
     }
 }

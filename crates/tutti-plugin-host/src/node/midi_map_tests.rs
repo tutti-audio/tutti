@@ -9,7 +9,8 @@ use tutti_graph::contract::Direct;
 use tutti_graph::{Event, Node, Offset};
 use tutti_plugin_types::fake::{Call, FakeLoaded, FakePlugin};
 use tutti_plugin_types::{
-    Control, Loaded, MaxBlock, MidiAssignment, MidiMapApplied, MidiSource, Prepare, Request,
+    Activation, Control, Loaded, MaxBlock, MidiAssignment, MidiMapApplied, MidiSource, Prepare,
+    Request,
 };
 use tutti_tempo::TempoMap;
 use tutti_timeline::TempoReader;
@@ -72,7 +73,12 @@ fn rig_answering(
     let wiring = loaded.wiring(main);
     let descriptor = loaded.info().clone();
     let prepare = Prepare::new(SR, MaxBlock::new(Samples::new(BLOCK)).expect("a block"));
-    let Ok((processor, controller)) = loaded.activate(main, prepare) else {
+    let Ok(Activation {
+        processor,
+        controller,
+        ..
+    }) = loaded.activate(main, prepare)
+    else {
         panic!("the fake activates");
     };
     let client = client_over::<FakeLoaded, f32>(

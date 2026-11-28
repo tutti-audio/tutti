@@ -11,9 +11,9 @@ use tutti_rt::Mutex;
 use tutti_buffers::FloatWidth;
 use tutti_fixtures::{machine_lock, main_thread};
 use tutti_plugin_types::{
-    AnyThread, ChannelLayout, Control, Controller, EditorError, Loaded, MaxBlock, ParamAccess,
-    ParameterInfo, PluginBus, PluginClass, PluginDescriptor, PluginWiring, Prepare, Processor,
-    RenderMode, Reopen, Request, SampleRate, Samples,
+    Activation, AnyThread, ChannelLayout, Control, Controller, EditorError, Loaded, MaxBlock,
+    ParamAccess, ParameterInfo, PluginBus, PluginClass, PluginDescriptor, PluginWiring, Prepare,
+    Processor, RenderMode, Reopen, Request, SampleRate, Samples,
 };
 use tutti_units::{Chunks, ParamId};
 
@@ -496,7 +496,11 @@ fn prepare(block: usize) -> Prepare {
 
 fn activate(ipc: Ipc, block: usize) -> (IpcProcessor, IpcController) {
     match ipc.activate(main_thread(), prepare(block)) {
-        Ok(halves) => halves,
+        Ok(Activation {
+            processor,
+            controller,
+            ..
+        }) => (processor, controller),
         Err(refused) => panic!("{}", refused.reason),
     }
 }
@@ -537,8 +541,11 @@ fn the_processor_chunk_is_its_configured_chunk() {
     // A fresh activation takes the device's callback size, as a retune does.
     let (ipc, _server) = mock();
     let quantum = MaxBlock::of(Samples::new(40));
-    let (fresh, _controller) = match ipc.activate(main_thread(), prepare(48).with_quantum(quantum))
-    {
+    let Activation {
+        processor: fresh,
+        controller: _controller,
+        ..
+    } = match ipc.activate(main_thread(), prepare(48).with_quantum(quantum)) {
         Ok(halves) => halves,
         Err(refused) => panic!("{}", refused.reason),
     };

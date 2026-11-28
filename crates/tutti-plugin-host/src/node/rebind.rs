@@ -352,7 +352,9 @@ mod tests {
         Env, Node, Offset, ParamEvent, ParamRamp, PlayClock, TransportChanges, TransportPosition,
     };
     use tutti_plugin_types::fake::{Call, FakeLoaded, FakePlugin};
-    use tutti_plugin_types::{Control, Layout, Loaded, PluginInvalidation, Prepare, Request};
+    use tutti_plugin_types::{
+        Activation, Control, Layout, Loaded, PluginInvalidation, Prepare, Request,
+    };
     use tutti_tempo::TempoMap;
     use tutti_units::{Bpm, Frame, ParamId, SampleRate, Samples};
 
@@ -424,7 +426,12 @@ mod tests {
         }
         let descriptor = loaded.info().clone();
         let prepare = Prepare::new(SR, MaxBlock::new(Samples::new(4096)).expect("a block"));
-        let Ok((processor, controller)) = loaded.activate(main, prepare) else {
+        let Ok(Activation {
+            processor,
+            controller,
+            ..
+        }) = loaded.activate(main, prepare)
+        else {
             panic!("the fake activates");
         };
         let client = client_over::<FakeLoaded, f32>(
@@ -451,7 +458,12 @@ mod tests {
         let wiring = loaded.wiring(main);
         let descriptor = loaded.info().clone();
         let prepare = Prepare::new(SR, MaxBlock::new(Samples::new(BLOCK)).expect("a block"));
-        let Ok((processor, controller)) = loaded.activate(main, prepare) else {
+        let Ok(Activation {
+            processor,
+            controller,
+            ..
+        }) = loaded.activate(main, prepare)
+        else {
             panic!("the fake activates");
         };
         let mut client = client_over::<FakeLoaded, f32>(

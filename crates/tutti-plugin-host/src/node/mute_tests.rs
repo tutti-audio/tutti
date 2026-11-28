@@ -11,7 +11,7 @@ use tutti_graph::{
     Renderer, Unforkable,
 };
 use tutti_plugin_types::fake::{Call, FakeLoaded, FakePlugin};
-use tutti_plugin_types::{Control, Loaded, MaxBlock, PluginInvalidation, Prepare};
+use tutti_plugin_types::{Activation, Control, Loaded, MaxBlock, PluginInvalidation, Prepare};
 use tutti_rt::Mutex;
 use tutti_tempo::TempoMap;
 use tutti_timeline::TempoReader;
@@ -59,7 +59,12 @@ impl Rig {
         let wiring = loaded.wiring(main);
         let descriptor = loaded.info().clone();
         let prepare = Prepare::new(A, MaxBlock::new(Samples::new(BLOCK)).expect("a block"));
-        let Ok((processor, controller)) = loaded.activate(main, prepare) else {
+        let Ok(Activation {
+            processor,
+            controller,
+            ..
+        }) = loaded.activate(main, prepare)
+        else {
             panic!("the fake activates");
         };
         let mut client = client_over::<FakeLoaded, f32>(

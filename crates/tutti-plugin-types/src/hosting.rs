@@ -19,8 +19,8 @@ use tutti_plugin_ipc_ffi::Ready;
 
 use crate::{
     AutomationMode, ContentScale, EditorCapabilities, EditorError, EditorOpened, KeyEvent, KeyUse,
-    Loaded, MainThreadMarker, MainWorkHandle, ParamEdit, PluginDescriptor, PluginError, PluginId,
-    PluginRef, PluginResult, Request, Wakeups, WindowHandle,
+    Loaded, MainThreadMarker, MainWorkHandle, ModeAnswer, ParamEdit, PluginDescriptor, PluginError,
+    PluginId, PluginRef, PluginResult, Request, Wakeups, WindowHandle,
 };
 use tutti_units::Normalized;
 use tutti_units::ParamId;
@@ -30,7 +30,7 @@ use tutti_units::ParamId;
     message = "`{Self}` cannot be hosted in this process",
     note = "implement `InProcess` only if the plugin can be loaded and run here"
 )]
-pub trait InProcess: Loaded {
+pub trait InProcess: Loaded<Answer = ModeAnswer> {
     /// Loads the plugin into this process, not activated, honouring the
     /// format's own thread rules.
     ///

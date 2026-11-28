@@ -8,10 +8,10 @@ use tutti_buffers::InputOutput;
 use tutti_graph::Offset;
 use tutti_graph::UmpAt;
 use tutti_plugin_types::{
-    BusRole, BypassWrite, Control, Controller, Loaded, MidiAssignment, OwnBypass, ParamFlags,
-    ParamWriteError, ParameterChanges, PluginBus, PluginIo, PluginLearnError, PluginPreset,
-    PluginTail, PluginWiring, PresetId, ProcessContext, ProcessOutput, Processor, Reopen, Samples,
-    TransportChange, TransportInfo,
+    Activation, BusRole, BypassWrite, Control, Controller, Loaded, MidiAssignment, OwnBypass,
+    ParamFlags, ParamWriteError, ParameterChanges, PluginBus, PluginIo, PluginLearnError,
+    PluginPreset, PluginTail, PluginWiring, PresetId, ProcessContext, ProcessOutput, Processor,
+    Reopen, Samples, TransportChange, TransportInfo,
 };
 use tutti_plugin_types::{ParamEdit, ParamMapping, PlainMap, Request};
 use tutti_ump::{CCNumber, MidiChannel, MidiGroup, NoteVelocity};
@@ -1702,11 +1702,19 @@ pub fn corrupt_state_leaves_plugin_usable<F: Format>() {
 /// Panics when an assertion of the case fails.
 pub fn halves_of_two_activations_are_stuck<F: Format>() {
     let p = prepare(RATE, BLOCK, FloatWidth::F32);
-    let (pa, ca) = F::load()
+    let Activation {
+        processor: pa,
+        controller: ca,
+        ..
+    } = F::load()
         .activate(main_thread(), p)
         .map_err(|r| r.reason)
         .expect("first");
-    let (pb, cb) = F::load()
+    let Activation {
+        processor: pb,
+        controller: cb,
+        ..
+    } = F::load()
         .activate(main_thread(), p)
         .map_err(|r| r.reason)
         .expect("second");

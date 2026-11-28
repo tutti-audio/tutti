@@ -24,7 +24,7 @@ use tutti_au_host::component::{AuComponentRef, ComponentKey, find_component};
 use tutti_buffers::InputOutput;
 use tutti_fixtures::main_thread;
 use tutti_plugin_types::fake::{at_frame, unit_value};
-use tutti_plugin_types::{MainWork, MaxBlock, PluginRef, Prepare, SampleRate};
+use tutti_plugin_types::{Activation, MainWork, MaxBlock, PluginRef, Prepare, SampleRate};
 use tutti_units::Samples;
 
 fn find_apple_delay() -> Result<AuComponentRef, tutti_au_host::AuError> {
@@ -413,6 +413,7 @@ mod halves {
             AuLoaded::new(comp, rate, block as u32, &tutti_fixtures::detached_work()).unwrap();
         loaded
             .activate(main_thread(), prepare(rate, block))
+            .map(|activation| (activation.processor, activation.controller))
             .unwrap_or_else(|e| panic!("AUDelay activates: {}", e.reason))
     }
 
@@ -429,7 +430,11 @@ mod halves {
             loaded.unit().same_unit(&unit),
             "the rejoined unit is the one split"
         );
-        let (p, c) = loaded
+        let Activation {
+            processor: p,
+            controller: c,
+            ..
+        } = loaded
             .activate(main_thread(), prepare(tutti_units::SampleRate::SR_48K, 256))
             .unwrap_or_else(|e| panic!("reactivates at another rate: {}", e.reason));
         assert_eq!(c.sample_rate(), tutti_units::SampleRate::SR_48K);
@@ -570,7 +575,11 @@ mod halves {
             .with_mode(tutti_plugin_types::RenderMode::Offline);
 
         let sampler = support::corpus::SAMPLER.require();
-        let (p, c) = AuLoaded::new(
+        let Activation {
+            processor: p,
+            controller: c,
+            ..
+        } = AuLoaded::new(
             sampler.component,
             tutti_units::SampleRate::SR_44K1,
             512,
@@ -587,7 +596,11 @@ mod halves {
         drop((p, c));
 
         let comp = find_apple_delay().expect("AUDelay should be present");
-        let (p, c) = AuLoaded::new(
+        let Activation {
+            processor: p,
+            controller: c,
+            ..
+        } = AuLoaded::new(
             comp,
             tutti_units::SampleRate::SR_44K1,
             512,
@@ -695,7 +708,11 @@ fn an_in_process_au_dropped_while_rendered_is_disposed_by_the_control_tick() {
     )
     .expect("the shared AU loads");
     let prepare = Prepare::new(SampleRate::of(48_000.0), MaxBlock::of(Samples::new(FRAMES)));
-    let (mut processor, controller) = loaded
+    let Activation {
+        mut processor,
+        controller,
+        ..
+    } = loaded
         .initialize(prepare)
         .unwrap_or_else(|(_, error)| panic!("the shared AU activates: {error}"));
 

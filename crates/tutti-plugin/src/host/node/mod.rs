@@ -107,8 +107,8 @@ use tutti_plugin_ipc::{
     Restore,
 };
 use tutti_plugin_types::{
-    Features, IpcError, IpcResult, MainWorkHandle, MaxBlock, ParameterChanges, PluginDescriptor,
-    PluginInvalidation, PluginRef, PluginWiring, Prepare, ResyncClass, Told,
+    Activation, Features, IpcError, IpcResult, MainWorkHandle, MaxBlock, ParameterChanges,
+    PluginDescriptor, PluginInvalidation, PluginRef, PluginWiring, Prepare, ResyncClass, Told,
 };
 use tutti_units::ParamId;
 use tutti_units::{SampleRate, Samples};
@@ -477,7 +477,11 @@ impl PluginClient<Unbound> {
         // Report the FULL input width (main + sidechain/aux input buses) so a
         // graph edge into port 1 lands on a real sidechain port.
         let (inputs, outputs) = (loaded.total_inputs(), loaded.total_outputs());
-        let (processor, controller) = ipc
+        let Activation {
+            processor,
+            controller,
+            ..
+        } = ipc
             .activate_anywhere(prepare)
             .map_err(|refused| IpcError::from(refused.reason))?;
         let mut client = client_over::<Ipc, f32>(

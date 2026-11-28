@@ -16,9 +16,9 @@ use tutti_fixtures::midi;
 use tutti_graph::Offset;
 use tutti_plugin_types::fake::{at_frame, unit_value};
 use tutti_plugin_types::{
-    AutomationMode, Control, Controller, Describe, EditorWindow, Event, Hand, HostOp, Lifecycle,
-    Loaded, MaxBlock, Notice, ParameterChanges, PluginError, PluginIo, Prepare, ProcessContext,
-    ProcessOutput, Processor, RenderMode, SampleRate, Samples, Stage,
+    Activation, AutomationMode, Control, Controller, Describe, EditorWindow, Event, Hand, HostOp,
+    Lifecycle, Loaded, MaxBlock, Notice, ParameterChanges, PluginError, PluginIo, Prepare,
+    ProcessContext, ProcessOutput, Processor, RenderMode, SampleRate, Samples, Stage,
 };
 use tutti_ump::{Address, MidiChannel, MidiGroup};
 use tutti_units::Normalized;
@@ -80,7 +80,11 @@ impl Probe {
 
     fn activate(&self) -> (Vst2Processor, Vst2Controller) {
         match self.load().activate(main_thread(), prepare()) {
-            Ok(pair) => pair,
+            Ok(Activation {
+                processor,
+                controller,
+                ..
+            }) => (processor, controller),
             Err(refused) => panic!("the plugin refused: {}", refused.reason),
         }
     }
@@ -303,7 +307,11 @@ fn a_64_bit_activation_is_entered_at_64_and_refuses_a_32_bit_block() {
     let probe = Probe::acquire();
     probe.declaring_f64();
     let wanted = prepare().with_format(FloatWidth::F64);
-    let (mut processor, controller) = probe
+    let Activation {
+        mut processor,
+        controller,
+        ..
+    } = probe
         .load()
         .activate(main_thread(), wanted)
         .expect("activates");
@@ -393,7 +401,11 @@ fn no_prepare_holds_a_block_that_is_none() {
     let probe = Probe::acquire();
     let loaded = probe.load();
     assert!(MaxBlock::new(Samples::new(0)).is_none());
-    let (processor, controller) = loaded
+    let Activation {
+        processor,
+        controller,
+        ..
+    } = loaded
         .activate(main_thread(), prepare())
         .expect("a valid rate");
     assert_eq!(capture().resume_count, 1, "the first resume");
@@ -735,7 +747,11 @@ fn a_loss_between_activations_is_reported_once() {
 
     processor.reset();
     let loaded = rejoin(processor, controller);
-    let (mut processor, controller) = loaded
+    let Activation {
+        mut processor,
+        controller,
+        ..
+    } = loaded
         .activate(main_thread(), prepare())
         .expect("activates again");
     let out = render_out(&mut processor, &ProcessContext::new());
@@ -845,7 +861,11 @@ fn stopping_twice_and_rejoining_sends_one_stop_and_one_suspend() {
 fn the_render_mode_changes_live_without_a_restart() {
     let probe = Probe::acquire();
     let wanted = prepare().with_mode(RenderMode::Offline);
-    let (mut processor, mut controller) = probe
+    let Activation {
+        mut processor,
+        mut controller,
+        ..
+    } = probe
         .load()
         .activate(main_thread(), wanted)
         .expect("activates");
@@ -960,7 +980,11 @@ fn a_rejoin_keeps_the_transport_the_plugin_reads() {
     );
 
     let loaded = rejoin(processor, controller);
-    let (mut processor, controller) = loaded
+    let Activation {
+        mut processor,
+        controller,
+        ..
+    } = loaded
         .activate(main_thread(), prepare())
         .expect("activates again");
     render_f32(&mut processor, &ctx(&playing));

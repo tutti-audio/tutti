@@ -529,6 +529,12 @@ pub trait Loaded: Control + Sized + Send {
     /// The main-thread half.
     type Controller: Controller<Loaded = Self, Processor = Self::Processor>;
 
+    /// What an activation answers to [`Prepare::mode`]. A plugin in this
+    /// process answers at once ([`ModeAnswer`](crate::ModeAnswer), which every
+    /// [`InProcess`](crate::InProcess) format is held to); a served plugin may
+    /// answer later ([`ModeTold::Asked`]).
+    type Answer: Into<ModeTold>;
+
     /// What this format needs a restart for. A reload restarts on every format.
     const RESTARTS: RestartRules;
 
@@ -556,7 +562,7 @@ pub trait Loaded: Control + Sized + Send {
         self,
         main: MainThreadMarker,
         prepare: Prepare,
-    ) -> Result<(Self::Processor, Self::Controller), Refused<Self>>;
+    ) -> Result<Activation<Self>, Refused<Self>>;
 
     /// Rejoins the halves of one activation.
     ///
@@ -1187,6 +1193,24 @@ impl<L> Rebuilt<L> {
             plugin,
             restored: Ok(()),
         }
+    }
+}
+
+/// An activation that took: the plugin split in two, and what it answered to
+/// the render mode the activation asked.
+pub struct Activation<L: Loaded> {
+    /// The realtime half.
+    pub processor: L::Processor,
+    /// The main-thread half.
+    pub controller: L::Controller,
+    /// What the plugin answered to [`Prepare::mode`]. The mode the plugin runs
+    /// in is this answer's, never the mode that was asked.
+    pub mode: L::Answer,
+}
+
+impl<L: Loaded> std::fmt::Debug for Activation<L> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Activation").finish_non_exhaustive()
     }
 }
 

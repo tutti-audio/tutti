@@ -25,7 +25,8 @@ use tutti_clap_ffi::ActivateError;
 #[cfg(test)]
 use tutti_plugin_types::fake::{at_frame, unit_value};
 use tutti_plugin_types::{
-    Control, MIDI_STACK_BOUND, PluginError, Prepare, Refused, Request, taken,
+    Activation, Control, MIDI_STACK_BOUND, ModeAnswer, PluginError, Prepare, Refused, Request,
+    taken,
 };
 use tutti_plugin_types::{MainThreadMarker, SampleRate};
 use tutti_rt::Publisher;
@@ -101,7 +102,7 @@ impl ClapLoaded {
         mut self,
         main: MainThreadMarker,
         prepare: Prepare,
-    ) -> std::result::Result<(ClapProcessor, ClapController), Refused<Self>> {
+    ) -> std::result::Result<Activation<Self>, Refused<Self>> {
         let wide = prepare.format() == FloatWidth::F64;
         let refuse = |plugin: Self, error: ClapError| Refused {
             plugin: Some(plugin),
@@ -216,7 +217,11 @@ impl ClapLoaded {
         });
         let controller =
             ClapController::new(self, sink, ranges, pools, (reported, reports_dropped));
-        Ok((processor, controller))
+        Ok(Activation {
+            processor,
+            controller,
+            mode: ModeAnswer::Took,
+        })
     }
 
     /// Calls the plugin's `activate` FFI. Shared by `activate_now` and the

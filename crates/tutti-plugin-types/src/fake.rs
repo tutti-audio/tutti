@@ -22,12 +22,12 @@ use tutti_rt::AtomicRequestFlags;
 
 use crate::PluginClass;
 use crate::{
-    ChannelLayout, ContentScale, Control, Controller, EditReader, EditWriter, EditorError,
-    EditorWindow, Layout, Loaded, MainThreadMarker, MidiAssignment, MidiMapApplied, ParamEdit,
-    ParamFlags, ParameterInfo, PluginBus, PluginDescriptor, PluginError, PluginIo, PluginResult,
-    PluginTail, PluginWiring, Prepare, Processor, Rebuilt, Refused, RenderMode, RenderModeSupport,
-    Request, RescanScope, RestartRules, SampleRate, Samples, Stuck, TimerId, Widths, WindowHandle,
-    edit_slots,
+    Activation, ChannelLayout, ContentScale, Control, Controller, EditReader, EditWriter,
+    EditorError, EditorWindow, Layout, Loaded, MainThreadMarker, MidiAssignment, MidiMapApplied,
+    ModeAnswer, ParamEdit, ParamFlags, ParameterInfo, PluginBus, PluginDescriptor, PluginError,
+    PluginIo, PluginResult, PluginTail, PluginWiring, Prepare, Processor, Rebuilt, Refused,
+    RenderMode, RenderModeSupport, Request, RescanScope, RestartRules, SampleRate, Samples, Stuck,
+    TimerId, Widths, WindowHandle, edit_slots,
 };
 use tutti_buffers::{Float, FloatWidth};
 use tutti_graph::Offset;
@@ -1011,6 +1011,7 @@ fake_control!(
 impl Loaded for FakeLoaded {
     type Processor = FakeProcessor;
     type Controller = FakeController;
+    type Answer = ModeAnswer;
 
     const RESTARTS: RestartRules = RestartRules::CLAP;
 
@@ -1022,7 +1023,7 @@ impl Loaded for FakeLoaded {
         self,
         _main: MainThreadMarker,
         prepare: Prepare,
-    ) -> Result<(FakeProcessor, FakeController), Refused<Self>> {
+    ) -> Result<Activation<Self>, Refused<Self>> {
         let shared = self.shared.clone();
         shared.activated.store(
             match prepare.format() {
@@ -1057,21 +1058,22 @@ impl Loaded for FakeLoaded {
         }
         let shell = Arc::new(ActivationShell);
         let (sink, drain) = edit_slots(shared.declared().into_iter().map(|(id, _)| id));
-        Ok((
-            FakeProcessor {
+        Ok(Activation {
+            processor: FakeProcessor {
                 shell: shell.clone(),
                 shared: shared.clone(),
                 drain,
                 sounding: 0,
             },
-            FakeController {
+            controller: FakeController {
                 shell,
                 shared,
                 descriptor: self.descriptor,
                 sink,
                 values: self.values,
             },
-        ))
+            mode: ModeAnswer::Took,
+        })
     }
 
     fn deactivate(
