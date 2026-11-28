@@ -19,7 +19,9 @@
 //! Services) and `winmm` (Windows Multimedia). All but `winmm` are on by default, so
 //! every platform keeps its native backend; `winmm` replaces `midi-services` on Windows
 //! (with both on the backend is winmm), so only the app turns it on, for a PC with no MIDI
-//! Services. With `default-features = false` the backend is a stub that lists no device
+//! Services. Web MIDI has no feature: `wasm32-unknown-unknown` selects it, and it is the one
+//! backend `default-features = false` keeps. With `default-features = false` on any other
+//! target the backend is a stub that lists no device
 //! and fails to open one with [`MidiHardwareError::Unsupported`]. `build.rs` picks the
 //! backend from the target OS and these features: there is no runtime fallback, and a
 //! PC without the service fails to open with
