@@ -6,7 +6,7 @@
 //! the ids the table minted, and the rest of the crate holds ids. A call that finds no
 //! entry (another thread's table has none) gets `None`, never a panic. An id released
 //! from any thread goes to [`ORPHANS`], and the page thread drops its entry at the next
-//! request, open, send or release. A port the page opened sits in the table with the callbacks it
+//! request, open, send, release or access callback. A port the page opened sits in the table with the callbacks it
 //! set; releasing its id clears them, closes the port and drops them.
 //!
 //! The `requestMIDIAccess` promise is bridged by `then` callbacks, not a spawned

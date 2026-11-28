@@ -15,8 +15,8 @@ use crate::backend::web_port::output::{Counts, Outbound};
 use crate::endpoints::{DeviceOut, InputConnection};
 
 /// An open input. Dropping it clears the port's callbacks, closes it and releases its entry;
-/// a drop on another thread takes effect at the page thread's next request, open, send or
-/// release.
+/// a drop on another thread takes effect at the page thread's next request, open, send,
+/// release or access callback.
 pub(super) struct WebInput {
     entry: u32,
     /// Raised when the port disconnects or will not open.
@@ -43,7 +43,7 @@ impl Drop for WebInput {
 
 /// An open output, as a [`MidiOut`]: each packet goes to the browser as it is queued,
 /// which holds it until its time. Dropping it closes the port and releases its entry, on the
-/// page thread's next request, open, send or release when the drop is on another thread.
+/// page thread's next request, open, send, release or access callback when the drop is on another thread.
 pub(super) struct WebOutput {
     entry: u32,
     outbound: Mutex<Outbound>,
