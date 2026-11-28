@@ -3,14 +3,14 @@
 //! A `MIDIMessageEvent` carries one complete MIDI 1.0 message (SysEx whole) and a
 //! DOMHighResTimeStamp: milliseconds on the page's `performance.now()` clock. The bytes
 //! become MIDI 1.0 UMP as a winmm input's do ([`ByteIn`]), and the stamp becomes an
-//! `Instant` through the [`Anchor`] a winmm input places its stamps with.
+//! `Instant` through a [`Paired`] reading of the page's clock taken as the message is
+//! handled, so the handler's own delay is not added to the stamp.
 
 use std::time::Duration;
 
 use tutti_platform::Instant;
 use tutti_ump::Ump;
 
-use super::super::legacy_port::anchor::Anchor;
 use super::super::legacy_port::bytes::ByteIn;
 use super::ports::PortSnapshot;
 use crate::InputFault;
@@ -26,32 +26,32 @@ pub(in crate::backend) fn dom_time(ms: f64) -> Option<Duration> {
 #[derive(Debug)]
 pub(in crate::backend) struct Arrivals {
     bytes: ByteIn,
-    anchor: Anchor,
 }
 
 impl Arrivals {
-    /// An input opened when `paired`, `Instant::now()` read together with the page's
-    /// clock, was taken: the browser's stamps count from that clock's zero. Without a
-    /// reading of the clock, the stamps are placed against the instant of the first
-    /// message.
-    pub(in crate::backend) fn new(paired: Option<Paired>) -> Self {
+    /// An input at the start of its stream.
+    pub(in crate::backend) fn new() -> Self {
         Self {
             bytes: ByteIn::new(),
-            anchor: Anchor::new(paired.map_or_else(Instant::now, |at| at.arrival(Duration::ZERO))),
         }
     }
 
     /// Hands `push` the UMP of the message `data`, stamped `stamp_ms`, seen at `seen`,
-    /// each with the instant it arrived. A stamp that is not a time (see [`dom_time`])
-    /// arrives when it was seen.
+    /// each with the instant it arrived: the stamp placed by `paired`, the page's clock
+    /// read with `Instant` while the message was handled, and never after `seen`. A stamp
+    /// that is not a time (see [`dom_time`]), or no reading of the clock, arrives when
+    /// seen.
     pub(in crate::backend) fn deliver(
         &mut self,
         data: &[u8],
         stamp_ms: f64,
         seen: Instant,
+        paired: Option<Paired>,
         mut push: impl FnMut(Ump, Instant),
     ) {
-        let at = dom_time(stamp_ms).map_or(seen, |stamped| self.anchor.arrival(stamped, seen));
+        let at = paired
+            .zip(dom_time(stamp_ms))
+            .map_or(seen, |(paired, stamped)| paired.arrival(stamped).min(seen));
         for ump in self.bytes.long(data) {
             push(ump, at);
         }

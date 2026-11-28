@@ -6,7 +6,7 @@
 //! the ids the table minted, and the rest of the crate holds ids. A call that finds no
 //! entry (another thread's table has none) gets `None`, never a panic. An id released
 //! from any thread goes to [`ORPHANS`], and the page thread drops its entry at the next
-//! callback or request. A port the page opened sits in the table with the callbacks it
+//! request, open, send or release. A port the page opened sits in the table with the callbacks it
 //! set; releasing its id clears them, closes the port and drops them.
 //!
 //! The `requestMIDIAccess` promise is bridged by `then` callbacks, not a spawned
@@ -15,8 +15,10 @@
 //! failure. Each reports through plain functions of the owner, so what the owner holds
 //! stays `Send`.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use js_sys::{Reflect, Uint8Array};
@@ -74,10 +76,12 @@ impl Drop for OpenInput {
 /// An output the page opened.
 struct OpenOutput {
     port: MidiOutput,
+    _state: Closure<dyn FnMut(JsValue)>,
 }
 
 impl Drop for OpenOutput {
     fn drop(&mut self) {
+        self.port.set_onstatechange(None);
         let _ = self.port.close();
     }
 }
@@ -280,12 +284,30 @@ pub(super) fn pairing() -> Option<Paired> {
 }
 
 /// Opens `port` and runs `failed` if the browser rejects it.
+///
+/// The promise's two handlers sit in the table, and each releases both once it has run, so
+/// neither is dropped while the promise is pending (whether or not the port is released
+/// meanwhile) and neither outlives it.
 fn open(port: &MidiPort, failed: impl FnOnce() + 'static) {
-    let refused = Closure::once(move |_: JsValue| failed());
-    let _ = port.open().catch(&refused);
-    // The promise settles once, whenever the browser decides: the closure must outlive
-    // the entry of a port released before that, and frees itself when it has run.
-    refused.forget();
+    let ids = Rc::new(Cell::new([0; 2]));
+    let release = |ids: &Rc<Cell<[u32; 2]>>| {
+        let ids = Rc::clone(ids);
+        move || ids.get().into_iter().for_each(|id| ORPHANS.push(id))
+    };
+    let (opened_release, refused_release) = (release(&ids), release(&ids));
+    let opened = Closure::once(move |_: JsValue| opened_release());
+    let refused = Closure::once(move |_: JsValue| {
+        failed();
+        refused_release();
+    });
+    let _ = port.open().then2(&opened, &refused);
+    ids.set(PAGE.with(|page| {
+        let mut page = page.borrow_mut();
+        [
+            page.table.insert(Entry::Callback { _closure: opened }),
+            page.table.insert(Entry::Callback { _closure: refused }),
+        ]
+    }));
 }
 
 /// The `side` port that `id` names on this thread's `MIDIAccess`, connected.
@@ -320,12 +342,12 @@ pub(super) fn open_input(
     sweep();
     let port: MidiInput = find(Side::Input, id)?.unchecked_into();
     let guard = Guard::new(Arc::clone(died));
-    let mut arrivals = Arrivals::new(pairing());
+    let mut arrivals = Arrivals::new();
     let message = Closure::<dyn FnMut(MidiMessageEvent)>::new(move |event: MidiMessageEvent| {
         guard.run(|| {
             let seen = Instant::now();
             if let Ok(data) = event.data() {
-                arrivals.deliver(&data, event.time_stamp(), seen, |ump, at| {
+                arrivals.deliver(&data, event.time_stamp(), seen, pairing(), |ump, at| {
                     // A full inlet counts the loss itself.
                     let _ = producer.push(ump, at);
                 });
@@ -356,22 +378,33 @@ pub(super) fn open_input(
     }))
 }
 
-/// Opens the output `id` names; `failed` runs if the browser rejects it. Returns the
-/// table id of the open port.
+/// Opens the output `id` names; `gone` is set if the browser rejects it or reports the port
+/// disconnected. Returns the table id of the open port.
 ///
 /// # Errors
 ///
 /// As [`open_input`].
 pub(super) fn open_output(
     id: EndpointId,
-    failed: impl FnOnce() + 'static,
+    gone: &Arc<AtomicBool>,
 ) -> Result<u32, MidiHardwareError> {
     sweep();
     let port = find(Side::Output, id)?;
-    open(&port, failed);
+    let state = {
+        let (gone, watched) = (Arc::clone(gone), port.clone());
+        Closure::<dyn FnMut(JsValue)>::new(move |_| {
+            if departed(&snapshot(&watched)).is_some() {
+                gone.store(true, Ordering::Release);
+            }
+        })
+    };
+    port.set_onstatechange(Some(state.as_ref().unchecked_ref()));
+    let unopened = Arc::clone(gone);
+    open(&port, move || unopened.store(true, Ordering::Release));
     Ok(PAGE.with(|page| {
         page.borrow_mut().table.insert(Entry::Output(OpenOutput {
             port: port.unchecked_into(),
+            _state: state,
         }))
     }))
 }

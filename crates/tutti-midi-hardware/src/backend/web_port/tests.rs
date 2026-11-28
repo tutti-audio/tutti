@@ -213,9 +213,10 @@ fn arrived(
     data: &[u8],
     stamp_ms: f64,
     seen: Instant,
+    paired: Option<Paired>,
 ) -> Vec<(Ump, Instant)> {
     let mut got = Vec::new();
-    arrivals.deliver(data, stamp_ms, seen, |ump, at| got.push((ump, at)));
+    arrivals.deliver(data, stamp_ms, seen, paired, |ump, at| got.push((ump, at)));
     got
 }
 
@@ -232,13 +233,14 @@ fn a_dom_time_stamp_is_milliseconds_and_a_non_time_is_none() {
 
 /// **A message arrives as many milliseconds after the page clock's zero as its stamp
 /// says, and as MIDI 1.0 UMP** (M2-104 section 7.3: type 2, group 0, status and channel, then
-/// the two data bytes). The page clock read 1 s when `Instant` read `origin`, so the stamp
-/// 1250 ms is 250 ms after `origin`.
+/// the two data bytes). The page clock read 1300 ms when `Instant` read `origin` + 300 ms (as the
+/// message was handled), so the stamp 1250 ms is 250 ms after `origin`.
 #[test]
 fn a_note_on_arrives_as_midi1_ump_on_the_instant_its_stamp_gives() {
     let origin = Instant::now();
-    let mut arrivals = Arrivals::new(Some(Paired::new(origin, ms(1000))));
-    let got = arrived(&mut arrivals, &[0x90, 60, 100], 1250.0, origin + ms(300));
+    let seen = origin + ms(300);
+    let paired = Some(Paired::new(seen, ms(1300)));
+    let got = arrived(&mut Arrivals::new(), &[0x90, 60, 100], 1250.0, seen, paired);
     assert_eq!(got, [(Ump([0x2090_3C64, 0, 0, 0]), origin + ms(250))]);
 }
 
@@ -247,12 +249,12 @@ fn a_note_on_arrives_as_midi1_ump_on_the_instant_its_stamp_gives() {
 #[test]
 fn a_sysex_message_arrives_as_sysex7_on_one_instant() {
     let origin = Instant::now();
-    let mut arrivals = Arrivals::new(Some(Paired::new(origin, ms(0))));
     let got = arrived(
-        &mut arrivals,
+        &mut Arrivals::new(),
         &[0xF0, 0x7E, 0x7F, 0x06, 0x01, 0xF7],
         40.0,
         origin + ms(50),
+        Some(Paired::new(origin + ms(50), ms(50))),
     );
     assert_eq!(
         got,
@@ -260,18 +262,36 @@ fn a_sysex_message_arrives_as_sysex7_on_one_instant() {
     );
 }
 
-/// **A stamp that is not a time, or that is after the moment it was seen, arrives when it
-/// was seen**: an event is never in the future.
+/// **A stamp that is not a time, or a clock that could not be read, arrives when the
+/// message was seen**: an event is never in the future.
 #[test]
-fn a_stamp_that_is_not_a_time_or_is_in_the_future_arrives_when_seen() {
+fn a_stamp_that_is_not_a_time_or_an_unread_clock_arrives_when_seen() {
     let origin = Instant::now();
     let seen = origin + ms(100);
-    let mut arrivals = Arrivals::new(Some(Paired::new(origin, ms(0))));
-    for stamp in [f64::NAN, -5.0, 900.0] {
-        let got = arrived(&mut arrivals, &[0xF8], stamp, seen);
+    let paired = Some(Paired::new(seen, ms(100)));
+    for stamp in [f64::NAN, -5.0] {
+        let got = arrived(&mut Arrivals::new(), &[0xF8], stamp, seen, paired);
         assert_eq!(got.len(), 1, "{stamp}");
         assert_eq!(got[0].1, seen, "{stamp}");
     }
+    let got = arrived(&mut Arrivals::new(), &[0xF8], 90.0, seen, None);
+    assert_eq!(got[0].1, seen);
+}
+
+/// **A stamp is placed by the pairing alone, so the handler's delay is not added to it**:
+/// with the page clock and `Instant` equal at `os`, a stamp 5 ms before the reading lands 5
+/// ms before `os`, one 5 ms after it (the pairing places nothing in the future) lands at
+/// `os`, and neither lands at `seen`, 8 ms after the reading.
+#[test]
+fn a_stamp_lands_at_the_paired_instant_and_never_at_the_time_it_was_seen() {
+    let os = Instant::now();
+    let paired = Some(Paired::new(os, ms(1000)));
+    let seen = os + ms(8);
+    let mut arrivals = Arrivals::new();
+    let before = arrived(&mut arrivals, &[0xF8], 995.0, seen, paired);
+    let after = arrived(&mut arrivals, &[0xF8], 1005.0, seen, paired);
+    assert_eq!(before[0].1, os - ms(5));
+    assert_eq!(after[0].1, os);
 }
 
 /// **A port whose state is `disconnected` has stopped** (W3C Web MIDI API, `MIDIPortDeviceState`),

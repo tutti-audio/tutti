@@ -27,7 +27,7 @@
 //! - **The web** — Web MIDI on `wasm32-unknown-unknown` (`web`): MIDI 1.0 bytes through the
 //!   page's `MIDIAccess`, which a permission prompt grants, so its [`Start`](crate::Start) is
 //!   the request. A port is listed as MIDI 1.0 and its bytes are carried as MIDI 1.0 UMP, as a
-//!   winmm port's are (`legacy_port`'s byte translation and arrival stamps): `web_port` holds
+//!   winmm port's are (`legacy_port`'s byte translation): `web_port` holds
 //!   the logic and `web` the calls. The browser holds a timestamped `send`, so an output has no
 //!   sender thread.
 //! - **Everything else** — [`stub`]: it enumerates nothing and returns
@@ -66,7 +66,7 @@ mod hub;
 
 // What a backend over a MIDI 1.0 byte API decides, with no OS call in it:
 // always compiled so its tests run everywhere; only `winmm` and `web` use it as a
-// backend (`web` uses its byte translation and arrival stamps).
+// backend (`web` uses its byte translation).
 #[cfg_attr(
     not(midi_backend = "winmm"),
     allow(

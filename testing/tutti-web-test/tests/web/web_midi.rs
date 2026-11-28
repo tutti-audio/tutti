@@ -108,8 +108,10 @@ impl Node for Hear {
 /// `send` gets as the page clock's reading of that instant. A `send` that throws
 /// InvalidStateError is counted lost and ends the output. A port that becomes
 /// `"disconnected"` faults its input and, at the `MIDIAccess`'s `statechange`, leaves the
-/// list as `Removed`; dropping the connections clears the input's callback and closes the
-/// ports.
+/// list as `Removed`. A port whose `open()` rejects faults its input with `DriverClosed` and
+/// leaves its output dead, and an output whose own `statechange` reports it disconnected is
+/// dead before any send; a dead output counts each packet lost and calls `send` for none.
+/// Dropping the connections clears the input's callback and closes the ports.
 #[wasm_bindgen_test]
 async fn a_page_grants_delivers_sends_and_disconnects() {
     const RATE: f64 = 48_000.0;
@@ -144,25 +146,27 @@ async fn a_page_grants_delivers_sends_and_disconnects() {
     ));
 
     let navigator = install_navigator(
-        "const input = { id: 'in-1', name: 'Mock Keys', manufacturer: '', state: 'connected', \
-                         connection: 'closed', type: 'input', onmidimessage: null, \
-                         onstatechange: null, closed: 0, \
-                         open() { return Promise.resolve(this); }, \
+        "const port = (type, id, name, rejects) => ({ id, name, manufacturer: '', state: 'connected', \
+                         connection: 'closed', type, onstatechange: null, closed: 0, sent: [], \
+                         sendThrows: null, onmidimessage: null, \
+                         open() { return rejects ? Promise.reject({ name: 'InvalidStateError' }) \
+                                                 : Promise.resolve(this); }, \
                          close() { this.closed++; return Promise.resolve(this); }, \
                          fire(data, timeStamp) { \
-                             this.onmidimessage({ type: 'midimessage', data: new Uint8Array(data), timeStamp }); } };\n\
-         const output = { id: 'out-1', name: 'Mock Pads', manufacturer: '', state: 'connected', \
-                          connection: 'closed', type: 'output', onstatechange: null, sent: [], \
-                          sendThrows: null, closed: 0, \
-                          open() { return Promise.resolve(this); }, \
-                          close() { this.closed++; return Promise.resolve(this); }, \
-                          send(data, timestamp) { \
-                              if (this.sendThrows) { throw { name: this.sendThrows }; } \
-                              this.sent.push({ data: Array.from(data), timestamp }); } };\n\
-         const access = { inputs: new Map([['in-1', input]]), outputs: new Map([['out-1', output]]), \
+                             this.onmidimessage({ type: 'midimessage', data: new Uint8Array(data), timeStamp }); }, \
+                         send(data, timestamp) { \
+                             if (this.sendThrows) { throw { name: this.sendThrows }; } \
+                             this.sent.push({ data: Array.from(data), timestamp }); } });\n\
+         const input = port('input', 'in-1', 'Mock Keys', false);\n\
+         const output = port('output', 'out-1', 'Mock Pads', false);\n\
+         const inputs = [input, port('input', 'in-2', 'Mock Broken In', true)];\n\
+         const outputs = [output, port('output', 'out-2', 'Mock Broken Out', true), \
+                          port('output', 'out-3', 'Mock Unplugged', false)];\n\
+         const access = { inputs: new Map(inputs.map(p => [p.id, p])), \
+                          outputs: new Map(outputs.map(p => [p.id, p])), \
                           sysexEnabled: true, onstatechange: null, \
                           fire() { this.onstatechange({ type: 'statechange', port: input }); } };\n\
-         return { requests: [], access, input, output, \
+         return { requests: [], access, input, output, inputs, outputs, \
                   requestMIDIAccess(options) { this.requests.push(options); \
                                                return Promise.resolve(this.access); } };",
     );
@@ -174,12 +178,30 @@ async fn a_page_grants_delivers_sends_and_disconnects() {
         JsValue::TRUE,
         "SysEx is requested"
     );
-    let names: Vec<_> = devices.list().into_iter().map(|d| d.name).collect();
-    assert_eq!(names, ["Mock Keys", "Mock Pads"]);
+    let mut names: Vec<_> = devices.list().into_iter().map(|d| d.name).collect();
+    names.sort();
+    assert_eq!(
+        names,
+        [
+            "Mock Broken In",
+            "Mock Broken Out",
+            "Mock Keys",
+            "Mock Pads",
+            "Mock Unplugged"
+        ]
+    );
+    let id_of = |name: &str| {
+        devices
+            .list()
+            .into_iter()
+            .find(|device| device.name == name)
+            .expect("the device is listed")
+            .id
+    };
 
     let input = get(&navigator, "input");
     let output = get(&navigator, "output");
-    let keys = session.inputs()[0].id.clone();
+    let keys = id_of("Mock Keys");
     let Connected::Opened(inlet) = session.connect_input(started, &keys).expect("connects") else {
         panic!("a new input opens");
     };
@@ -224,7 +246,7 @@ async fn a_page_grants_delivers_sends_and_disconnects() {
         .collect();
     assert_eq!(notes, [Ump([0x2090_3C64, 0, 0, 0])]);
 
-    let pads = session.outputs()[0].id.clone();
+    let pads = id_of("Mock Pads");
     let mut sink = session
         .connect_output(started, &pads)
         .expect("the output opens");
@@ -275,6 +297,42 @@ async fn a_page_grants_delivers_sends_and_disconnects() {
         matches!(&seen[..], [DeviceEvent::Removed(info)] if info.name == "Mock Keys"),
         "{seen:?}"
     );
+
+    // A port the browser rejects when opened is a fault on an input, and a dead output that
+    // counts what it is given and sends nothing.
+    let broken_in = id_of("Mock Broken In");
+    let _ = session
+        .connect_input(started, &broken_in)
+        .expect("connects");
+    let broken_out = session
+        .connect_output(started, &id_of("Mock Broken Out"))
+        .expect("the output opens");
+    // The promise's reaction runs as a microtask: one timer turn is after it.
+    gloo_timers::future::TimeoutFuture::new(0).await;
+    assert_eq!(
+        session.input_fault(&broken_in),
+        Some(InputFault::DriverClosed)
+    );
+    let unplugged = session
+        .connect_output(started, &id_of("Mock Unplugged"))
+        .expect("the output opens");
+    let outputs = Array::from(&get(&navigator, "outputs"));
+    for (index, mut sink) in [(1, broken_out), (2, unplugged)] {
+        let port = outputs.get(index);
+        if index == 2 {
+            assert!(sink.is_alive());
+            Reflect::set(&port, &"state".into(), &"disconnected".into()).unwrap();
+            call(&port, "onstatechange", &[Object::new().into()]);
+        }
+        assert!(!sink.is_alive(), "output {index} is gone before any send");
+        assert_eq!(sink.queue_timed(&batch[..1]).packets(), 1);
+        assert_eq!(sink.losses(), Losses::lost(1));
+        assert_eq!(
+            Array::from(&get(&port, "sent")).length(),
+            0,
+            "nothing is sent"
+        );
+    }
 
     drop(sink);
     session.disconnect_all_inputs();

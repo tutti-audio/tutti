@@ -29,7 +29,7 @@
 mod page;
 mod ports;
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, OnceLock};
 
 use tutti_midi_device::{EndpointId, OsDevice};
@@ -175,10 +175,7 @@ impl MidiEndpoints for WebEndpoints {
 
     fn open_output(&self, _started: Started, id: EndpointId) -> Result<Box<dyn DeviceOut>> {
         let gone = Arc::new(AtomicBool::new(false));
-        let entry = page::open_output(id, {
-            let gone = Arc::clone(&gone);
-            move || gone.store(true, Ordering::Release)
-        })?;
+        let entry = page::open_output(id, &gone)?;
         Ok(Box::new(WebOutput::new(entry, gone)))
     }
 }
