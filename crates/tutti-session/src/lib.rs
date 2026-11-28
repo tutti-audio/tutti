@@ -329,7 +329,10 @@ pub use midi_hardware::{MidiPolicy, MidiPolicyError};
 pub use patch::InstrumentDecl;
 #[cfg(feature = "plugin")]
 pub use patch::PluginDecl;
-pub use patch::{Declarations, IntoPatch, KeyError, NodeDecl, PatchTarget, Section, WireEnds};
+pub use patch::{
+    AudioFeed, AutomateDecl, Declarations, End, Ends, IntoPatch, KeyError, MixEnd, ModEnd,
+    Modulation, ModulatorDecl, NodeDecl, ParamEnd, PatchTarget, RangeDecl, Section, WireEnds,
+};
 #[cfg(feature = "plugin")]
 pub use plugin_diagnostics::{Diagnostics, PluginBuses};
 #[cfg(feature = "plugin")]
@@ -350,8 +353,8 @@ pub use sampler::{OpenStream, OpenStreamError, OpenedStream, OpeningStream, Samp
 #[cfg(feature = "plugin")]
 pub use session::PluginPatchError;
 pub use session::{
-    AppKey, MainOutputTopologyStatus, PHASES, PatchError, Patched, Phase, PhaseCx, Session,
-    SessionEvent,
+    AppKey, MainOutputTopologyStatus, ModProblem, PHASES, PatchError, Patched, Phase, PhaseCx,
+    Session, SessionEvent,
 };
 #[cfg(feature = "midi")]
 pub use session::{LeaseError, MidiNodes};

@@ -17,7 +17,7 @@ mod transport;
 pub use declared::LeaseError;
 #[cfg(feature = "plugin")]
 pub use declared::PluginPatchError;
-pub use declared::{PatchError, Patched};
+pub use declared::{ModProblem, PatchError, Patched};
 pub use event::SessionEvent;
 pub use main_output::MainOutputTopologyStatus;
 #[cfg(feature = "midi")]

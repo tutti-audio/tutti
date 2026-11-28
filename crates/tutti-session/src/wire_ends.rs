@@ -51,7 +51,7 @@ pub(crate) mod sealed {
 
 /// Which output of a node a wire leaves from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Out {
+pub(crate) enum Out {
     Main,
     Channel(usize),
     Event(u16),
@@ -71,8 +71,8 @@ enum In {
 /// outputs.
 #[derive(Clone, Debug)]
 pub struct OutputEnd<K, W: Wire> {
-    key: K,
-    port: Out,
+    pub(crate) key: K,
+    pub(crate) port: Out,
     kind: PhantomData<fn() -> W>,
 }
 
@@ -108,7 +108,7 @@ impl<K, W: Wire> InputEnd<K, W> {
 
 /// A node declared elsewhere in the patch, named by its key.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Mention<K>(K);
+pub struct Mention<K>(pub(crate) K);
 
 impl<K> Mention<K> {
     /// The node declared under `key`: its main bus, or a port through the

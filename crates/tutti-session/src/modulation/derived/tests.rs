@@ -5,7 +5,8 @@ use tutti_graph::{Editor, Prepare};
 use tutti_modulation::{Declarations, SourceKey, TimeSource};
 use tutti_units::{Frame, PlayReading, SampleRate, Samples};
 
-use super::{Derived, OwnMods};
+use super::Derived;
+use crate::modulation::OwnMods;
 use crate::value::ValueTable;
 
 const fn reading(epoch: u32) -> PlayReading {

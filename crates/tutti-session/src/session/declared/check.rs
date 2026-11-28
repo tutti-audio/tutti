@@ -4,18 +4,20 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use tutti_buffers::ChannelLayout;
 use tutti_graph::{
-    BusOutputPort, CycleEdge, Edge, EdgeId, GraphSpec, NodeKey, NodeSpec, PortSink, PortSource,
+    BusOutputPort, CycleEdge, Edge, EdgeId, EventEdge, EventInputPort, EventOutputPort, GraphSpec,
+    NodeKey, NodeMix, NodeSpec, ParamIn, PortSink, PortSource,
 };
 use tutti_units::Samples;
 
 use super::instrument::Parts;
-use super::wire::{KeptWire, Ports, Resolved};
+use super::wire::{KeptWire, Ports, Resolved, Role};
 use super::{Kept, PatchError, Planned};
 use crate::key::BusEnd;
 use crate::patch::PatchFloat;
-use crate::patch::{WireEnds, WireId};
-use crate::{AppKey, BusInputPort, ConnectError, EventInputPort, Graph, OutputPort};
+use crate::patch::{End, Feed, ModDecls, ModKind, Placed, WireEnds, WireId};
+use crate::{AppKey, BusInputPort, ConnectError, Graph, OutputPort};
 
 /// Refuses what the declared nodes and wires cannot make, with nothing changed,
 /// and names the edges leaving the graph that would close a cycle with them.
@@ -24,11 +26,13 @@ pub(super) fn check<K: AppKey, F: PatchFloat>(
     planned: &Planned<K, F>,
     wires: &BTreeMap<WireId<K>, KeptWire>,
     kept: &Kept<K, F>,
+    mods: &ModDecls<K>,
+    derived: &BTreeSet<NodeKey>,
 ) -> Result<Cuts, PatchError<K>> {
     ports(planned)
         .and_then(|()| self::wires(graph, planned, wires))
         .and_then(|()| feedback(graph, planned, wires, kept))
-        .and_then(|()| acyclic(graph, planned, wires, kept))
+        .and_then(|()| acyclic(graph, planned, wires, kept, mods, derived))
 }
 
 /// The edges leaving the graph that would close a cycle with the patch's
@@ -217,6 +221,8 @@ fn acyclic<K: AppKey, F: PatchFloat>(
     planned: &Planned<K, F>,
     wires: &BTreeMap<WireId<K>, KeptWire>,
     kept: &Kept<K, F>,
+    mods: &ModDecls<K>,
+    derived: &BTreeSet<NodeKey>,
 ) -> Result<Cuts, PatchError<K>> {
     let pending = Some(&planned.shapes);
     let mut spec = graph.whole_spec();
@@ -233,13 +239,16 @@ fn acyclic<K: AppKey, F: PatchFloat>(
                 .filter(|p| p.plan.is_readd())
                 .map(|p| &p.key),
         );
-    let gone: BTreeSet<NodeKey> = leaving
+    // The modulation's own nodes are the patch's to declare again: the ones
+    // the last apply built are not in the graph this patch makes.
+    let mut gone: BTreeSet<NodeKey> = leaving
         .filter_map(|key| kept.nodes.get(key).map(|stored| (key, stored.node)))
         .flat_map(|(key, node)| {
             let parts = kept.instruments.get(key).into_iter().flat_map(Parts::nodes);
             std::iter::once(node).chain(parts)
         })
         .collect();
+    gone.extend(derived);
     forget_nodes(&mut spec, &gone);
     for (&node, shape) in &planned.shapes {
         let declared = NodeSpec::new("declared", shape.audio_in(), shape.audio_out());
@@ -258,6 +267,7 @@ fn acyclic<K: AppKey, F: PatchFloat>(
             }
         }
     }
+    let modulation = modulation_edges(planned, mods, &mut spec);
     let (mut leaving, mut leaving_buses) = graph.fading_edges();
     for id in kept.wires.keys().filter(|id| !wires.contains_key(*id)) {
         let held = [Some(id.source()), id.sink()]
@@ -345,6 +355,12 @@ fn acyclic<K: AppKey, F: PatchFloat>(
     let Some(cycle) = cycle else {
         return Ok(cuts);
     };
+    if let Some((_, source, end)) = modulation
+        .into_iter()
+        .find(|(edge, ..)| cycle.contains(edge))
+    {
+        return Err(PatchError::ModulationCycle { source, end });
+    }
     // Only a cycle through a declared wire is the patch's; any other the
     // commit reports.
     match named
@@ -356,4 +372,74 @@ fn acyclic<K: AppKey, F: PatchFloat>(
         }),
         None => Ok(cuts),
     }
+}
+
+/// Writes the edges a signal source's routes make into `spec`, as the modulation
+/// phase wires them: the source's node reads its feed, and each route's lane reads
+/// the source and drives its end. Each is named by the edge a cycle through it
+/// reports, with the route it is.
+fn modulation_edges<K: AppKey, F: PatchFloat>(
+    planned: &Planned<K, F>,
+    mods: &ModDecls<K>,
+    spec: &mut GraphSpec,
+) -> Vec<(CycleEdge, K, End<K>)> {
+    let node = || NodeSpec::new("derived", ChannelLayout::EMPTY, ChannelLayout::EMPTY);
+    let mut sources = BTreeMap::new();
+    for m in &mods.modulators {
+        let ModKind::Signal(_, feed) = &m.kind else {
+            continue;
+        };
+        let key = NodeKey::fresh();
+        spec.topology.nodes.insert(key, node());
+        match feed {
+            Feed::Audio(from) => {
+                let from = planned.of(from, Role::Strip);
+                let width = spec
+                    .topology
+                    .nodes
+                    .get(&from)
+                    .map_or(0, |node| node.outputs.count());
+                for port in 0..width {
+                    spec.connect(
+                        tutti_graph::InputPort::new(key, port),
+                        Edge::Direct(PortSource::Node(tutti_graph::OutputPort::new(from, port))),
+                    );
+                }
+            }
+            Feed::Events(from, port) => {
+                let from = EventOutputPort::new(planned.of(from, Role::Node), *port);
+                spec.connect_events(EventInputPort::new(key, 0), EventEdge::Direct(from));
+            }
+        }
+        sources.insert(&m.key, key);
+    }
+    let mut named = Vec::new();
+    for route in &mods.routes {
+        let Some(&source) = sources.get(&route.source) else {
+            continue;
+        };
+        let lane = NodeKey::fresh();
+        spec.topology.nodes.insert(lane, node());
+        let target = planned.of(route.at.key(), Role::Node);
+        let at = match &route.at {
+            Placed::Param { addr, .. } => ParamIn {
+                node: target,
+                param: *addr,
+            },
+            Placed::Mix(_) => ParamIn {
+                node: target,
+                param: NodeMix::ADDR,
+            },
+        };
+        spec.connect_param(at, EventOutputPort::new(lane, 0));
+        let input = EventInputPort::new(lane, 0);
+        let from = EventOutputPort::new(source, 0);
+        spec.connect_events(input, EventEdge::Direct(from));
+        named.push((
+            CycleEdge::Event { at: input, from },
+            route.source.clone(),
+            route.at.end(),
+        ));
+    }
+    named
 }

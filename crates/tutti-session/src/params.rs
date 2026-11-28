@@ -21,7 +21,7 @@ use std::any::TypeId;
 use tutti_graph::{HasParam, HasParams};
 use tutti_units::{UnitAddr, UnitParam};
 
-use crate::{Key, ParamTarget};
+use crate::{Ends, Key, ParamEnd, ParamTarget};
 
 /// Generates a [`Key`]'s param methods, one pair per kind, from the kind's
 /// name.
@@ -51,6 +51,32 @@ macro_rules! param_methods {
                 N: HasParams<{ UnitParam::$kind as u16 }> + 'static,
             {
                 ParamTarget::new(self.erase(), UnitAddr::new(UnitParam::$kind, index), TypeId::of::<N>())
+            }
+        )+}
+
+        impl<K: Clone, C: ?Sized> Ends<K, C> {$(
+            #[doc = concat!(
+                "The node's `", stringify!($kind), "` param as an end, in the unit the node ",
+                "declares it in (only a config whose node declares it has this method)."
+            )]
+            #[must_use]
+            pub fn $name(&self) -> ParamEnd<K, <C as HasParam<{ UnitParam::$kind as u16 }>>::Unit>
+            where
+                C: HasParam<{ UnitParam::$kind as u16 }> + 'static,
+            {
+                ParamEnd::new(self.key.clone(), UnitAddr::first(UnitParam::$kind), TypeId::of::<C>())
+            }
+
+            #[doc = concat!(
+                "The node's `", stringify!($kind), "` param at `index` among its params of ",
+                "that kind (`", stringify!($name), "()` is index 0), as an end."
+            )]
+            #[must_use]
+            pub fn $at(&self, index: u8) -> ParamEnd<K, <C as HasParam<{ UnitParam::$kind as u16 }>>::Unit>
+            where
+                C: HasParams<{ UnitParam::$kind as u16 }> + 'static,
+            {
+                ParamEnd::new(self.key.clone(), UnitAddr::new(UnitParam::$kind, index), TypeId::of::<C>())
             }
         )+}
     };

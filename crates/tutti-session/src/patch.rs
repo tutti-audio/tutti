@@ -6,6 +6,8 @@
 //!   lends.
 //! - The wires between declared nodes are parts too, made by `connect` on a
 //!   [`WireStart`](crate::WireStart); [`WireEnds`] names one.
+//! - [`ModulatorDecl`], [`Modulation`], [`RangeDecl`] and [`AutomateDecl`]
+//!   declare modulation beside the nodes, by the same keys.
 //! - [`Section`] names a subtree of the patch by an app key and the value it is
 //!   computed from; a patch whose value is equal to the last one's carries what
 //!   the session made of it without evaluating it.
@@ -27,8 +29,14 @@ use tutti_units::{Amplitude, Samples};
 #[cfg(feature = "plugin")]
 use tutti_units::{Normalized, ParamId};
 
+mod modulation;
 mod wire;
 
+pub use modulation::{
+    AudioFeed, AutomateDecl, End, Ends, MixEnd, ModEnd, Modulation, ModulatorDecl, ParamEnd,
+    RangeDecl,
+};
+pub(crate) use modulation::{Feed, Kind as ModKind, ModDecls, Placed};
 pub use wire::WireEnds;
 pub(crate) use wire::{WireDecl, WireId};
 
@@ -612,6 +620,7 @@ pub struct Declarations<K, G: PatchTarget> {
     pub(crate) nodes: Vec<(K, Declaration<G>)>,
     pub(crate) wires: Vec<WireDecl<K>>,
     pub(crate) sections: Vec<PendingSection<K, G>>,
+    pub(crate) mods: ModDecls<K>,
 }
 
 impl<K, G: PatchTarget> Default for Declarations<K, G> {
@@ -620,6 +629,7 @@ impl<K, G: PatchTarget> Default for Declarations<K, G> {
             nodes: Vec::new(),
             wires: Vec::new(),
             sections: Vec::new(),
+            mods: ModDecls::default(),
         }
     }
 }
@@ -702,6 +712,7 @@ impl<K, G: PatchTarget> IntoPatch<K, G> for Declarations<K, G> {
         patch.nodes.extend(self.nodes);
         patch.wires.extend(self.wires);
         patch.sections.extend(self.sections);
+        patch.mods.extend(self.mods);
     }
 }
 
