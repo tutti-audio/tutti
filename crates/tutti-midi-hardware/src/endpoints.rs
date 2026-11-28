@@ -192,8 +192,9 @@ pub trait DeviceOut: MidiOut {
     /// An output with a sender thread of its own answers under that thread's
     /// lock, held briefly, and returns `false` from then on once the thread has
     /// ended other than by a stop; it takes no more events. An output that
-    /// sends inside [`queue`](MidiOut::queue) cannot end on its own, so it is
-    /// alive for as long as it is open, which is the default.
+    /// sends inside [`queue`](MidiOut::queue) is alive for as long as it is open,
+    /// which is the default, unless its platform reports the port gone (Web MIDI's
+    /// `disconnected`), when it returns `false` and counts what it is given as lost.
     fn is_alive(&self) -> bool {
         true
     }
