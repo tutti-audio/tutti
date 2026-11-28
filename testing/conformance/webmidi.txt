@@ -156,7 +156,7 @@ webmidi/5.4.1/onmidimessage#7 | agent |  | required | WebMIDI §5.4.1 | step: a 
 webmidi/5.4.1/onmidimessage#8 | agent |  |  | WebMIDI §5.4.1 | real-time messages are delivered as they arrive, even inside another message, while other messages are held until complete |  |  |  | aaade9ea1f3976a5
 webmidi/5.4.2/send#1 | agent |  |  | WebMIDI §5.4.2 | send puts the message in the port's queue |  |  |  | a25f2e130dff6a63
 webmidi/5.4.2/send#2 | agent |  |  | WebMIDI §5.4.2 | each member of the sequence is coerced to an unsigned byte |  |  |  | 45b293ba12525c2c
-webmidi/5.4.2/send#3 | page |  |  | WebMIDI §5.4.2 | the argument is a plain sequence, so a page can pass an array literal without making a Uint8Array |  | other-side | WebMIDI §5.4.2: gives the reason for the sequence type with an example; the requirement is the coercion row | 11a2941a694bbe8f
+webmidi/5.4.2/send#3 | page |  |  | WebMIDI §5.4.2 | the argument is a plain sequence, so a page can pass an array literal and the agent accepts it without a Uint8Array |  |  |  | 11a2941a694bbe8f
 webmidi/5.4.2/send#4 | page |  |  | WebMIDI §5.4.2 | the data holds one or more complete, valid MIDI messages |  |  |  | 7198fa67965cbe1b
 webmidi/5.4.2/send#5 | page |  |  | WebMIDI §5.4.2 | running status is not allowed in the data |  |  |  | e25d2ad2b166d012
 webmidi/5.4.2/send#6 | agent |  |  | WebMIDI §5.4.2 | data that is not a valid sequence or has no valid MIDI message throws TypeError |  |  |  | c3a9ac22dde736c7

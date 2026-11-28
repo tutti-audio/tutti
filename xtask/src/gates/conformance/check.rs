@@ -127,7 +127,7 @@ fn generated(rows: &[(String, Row)], prefix: &str) -> BTreeSet<[String; 4]> {
         .collect()
 }
 
-fn midi_quads(items: &[midi_spec::Item]) -> BTreeSet<[String; 4]> {
+fn quads(items: &[midi_spec::Item]) -> BTreeSet<[String; 4]> {
     items
         .iter()
         .map(|i| {
@@ -139,6 +139,43 @@ fn midi_quads(items: &[midi_spec::Item]) -> BTreeSet<[String; 4]> {
             ]
         })
         .collect()
+}
+
+/// What names a document whose text the rows are held to.
+struct Text<'a> {
+    /// The document as a finding names it.
+    label: &'a str,
+    /// The `conformance-inventory` argument that regenerates its rows.
+    recipe: &'a str,
+    /// The id prefix of its rows.
+    prefix: &'a str,
+}
+
+/// The rows of `text.prefix` equal the `items` the document's text gives
+/// (`(id, kind, section, facts)`), and each stores its sentence's digest.
+fn check_text(r: &mut Report, rows: &[(String, Row)], text: &Text, items: &[midi_spec::Item]) {
+    let (label, recipe) = (text.label, text.recipe);
+    let want = quads(items);
+    let have = generated(rows, text.prefix);
+    for q in want.difference(&have) {
+        r.fail(format!(
+            "{DIR}: the {label} text gives `{}` ({}, {}, {}) that no row matches; run `cargo xtask conformance-inventory {recipe}`",
+            q[0], q[1], q[2], q[3]
+        ));
+    }
+    for q in have.difference(&want) {
+        r.fail(format!(
+            "{DIR}: the {label} row `{}` ({}, {}, {}) is not what the text gives; run `cargo xtask conformance-inventory {recipe}`",
+            q[0], q[1], q[2], q[3]
+        ));
+    }
+    check_digests(
+        r,
+        rows,
+        label,
+        recipe,
+        items.iter().map(|i| (i.id.as_str(), i.text.as_str())),
+    );
 }
 
 /// Each extracted sentence's row stores the digest of that sentence: a row
@@ -264,57 +301,31 @@ pub(in crate::gates) fn check(
     for doc in midi_spec::DOCS {
         let label = doc.label;
         match midi(doc).and_then(|text| midi_spec::extract(doc, &text)) {
-            Ok(items) => {
-                let want = midi_quads(&items);
-                let have = generated(&rows, &format!("{}/", doc.prefix));
-                for q in want.difference(&have) {
-                    r.fail(format!(
-                        "{DIR}: the {label} text gives `{}` ({}, {}, {}) that no row matches; run `cargo xtask conformance-inventory midi`",
-                        q[0], q[1], q[2], q[3]
-                    ));
-                }
-                for q in have.difference(&want) {
-                    r.fail(format!(
-                        "{DIR}: the {label} row `{}` ({}, {}, {}) is not what the text gives; run `cargo xtask conformance-inventory midi`",
-                        q[0], q[1], q[2], q[3]
-                    ));
-                }
-                check_digests(
-                    &mut r,
-                    &rows,
+            Ok(items) => check_text(
+                &mut r,
+                &rows,
+                &Text {
                     label,
-                    "midi",
-                    items.iter().map(|i| (i.id.as_str(), i.text.as_str())),
-                );
-            }
+                    recipe: "midi",
+                    prefix: &format!("{}/", doc.prefix),
+                },
+                &items,
+            ),
             Err(why) if require.midi => r.fail(format!("{label} inventory not checked: {why}")),
             Err(why) => r.say(format!("{label} inventory not checked: {why}")),
         }
     }
     match webmidi().and_then(|text| webmidi_spec::extract(&text)) {
-        Ok(items) => {
-            let want = midi_quads(&items);
-            let have = generated(&rows, webmidi_spec::PREFIX);
-            for q in want.difference(&have) {
-                r.fail(format!(
-                    "{DIR}: the Web MIDI text gives `{}` ({}, {}, {}) that no row matches; run `cargo xtask conformance-inventory webmidi`",
-                    q[0], q[1], q[2], q[3]
-                ));
-            }
-            for q in have.difference(&want) {
-                r.fail(format!(
-                    "{DIR}: the Web MIDI row `{}` ({}, {}, {}) is not what the text gives; run `cargo xtask conformance-inventory webmidi`",
-                    q[0], q[1], q[2], q[3]
-                ));
-            }
-            check_digests(
-                &mut r,
-                &rows,
-                "Web MIDI",
-                "webmidi",
-                items.iter().map(|i| (i.id.as_str(), i.text.as_str())),
-            );
-        }
+        Ok(items) => check_text(
+            &mut r,
+            &rows,
+            &Text {
+                label: "Web MIDI",
+                recipe: "webmidi",
+                prefix: webmidi_spec::PREFIX,
+            },
+            &items,
+        ),
         Err(why) if require.webmidi => r.fail(format!("Web MIDI inventory not checked: {why}")),
         Err(why) => r.say(format!("Web MIDI inventory not checked: {why}")),
     }

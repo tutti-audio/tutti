@@ -1017,8 +1017,8 @@ fn the_web_midi_rows_are_held_to_the_pinned_draft() {
             c.join(" | ") + "\n"
         })
         .collect();
-    let text: &'static str = Box::leak(html.into_boxed_str());
-    let go = |file: &str, html: Result<&'static str, String>| {
+    let text = html;
+    let go = |file: &str, html: Result<&str, String>| {
         check(
             &Mem::with(&[("testing/conformance/webmidi.txt", file)]),
             Err("absent".to_owned()),
@@ -1032,17 +1032,16 @@ fn the_web_midi_rows_are_held_to_the_pinned_draft() {
         )
     };
     assert!(
-        go(&rows, Ok(text)).passed(),
+        go(&rows, Ok(&text)).passed(),
         "{:?}",
-        go(&rows, Ok(text)).findings
+        go(&rows, Ok(&text)).findings
     );
     let reworded = text.replace("MUST wait", "MUST not wait");
-    let reworded: &'static str = Box::leak(reworded.into_boxed_str());
-    let r = go(&rows, Ok(reworded));
+    let r = go(&rows, Ok(&reworded));
     assert!(has(&r, "the Web MIDI row `webmidi/5.5#1`"));
     let stale = rows.replace(&carry::digest("A page MUST wait."), "0000000000000000");
     assert!(has(
-        &go(&stale, Ok(text)),
+        &go(&stale, Ok(&text)),
         "stores digest `0000000000000000`"
     ));
     assert!(has(
