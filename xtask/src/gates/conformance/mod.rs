@@ -56,10 +56,18 @@
 //! kind, section, facts)` quadruples equal the extracted ones. The MIDI specs
 //! are not in the repo and not in CI, so with the text absent the comparison
 //! is skipped and said so, and only `TUTTI_CONFORMANCE=require-all` (which
-//! also requires the `clap-sys` source and the SoundFont text) makes the
+//! also requires the `clap-sys` source, the SoundFont text and the Web MIDI text) makes the
 //! absence a finding. CI sets
 //! `require`, which never demands the MIDI text; `require-all` is for a local
 //! run on a machine that holds the specs.
+//!
+//! The rows whose id starts `webmidi/` are held to the HTML of the W3C Web MIDI API
+//! Working Draft in the directory `TUTTI_WEBMIDI_SPEC` points at
+//! ([`super::webmidi_spec`]), which names the one draft it reads: the committed
+//! `(id, kind, section, facts)` quadruples equal the extracted ones, and each
+//! row's digest is its sentence's. The text is not in the repo and not in CI, so
+//! with it absent the comparison is skipped and said so, and only
+//! `TUTTI_CONFORMANCE=require-all` makes the absence a finding.
 //!
 //! `sf2.txt` (SoundFont 2.04) mixes the two kinds. The rows in the families
 //! [`super::sf2_spec`] extracts (`sf2.gen.`, `sf2.mod.default.`, the modulator

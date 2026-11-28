@@ -2,7 +2,7 @@ use super::parse::{load, pinned_clap_sys};
 use super::{DIR, Row, TAG, VST3_PREFIX};
 use crate::gates::clap_sys::{self, Item};
 use crate::gates::lex::{self, blank_keeping_docs, skipped};
-use crate::gates::{Report, Tree, carry, midi_spec, sf2_spec, vst3_sdk};
+use crate::gates::{Report, Tree, carry, midi_spec, sf2_spec, vst3_sdk, webmidi_spec};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// One `/// Spec:` tag: its line, the ids it claims, and the name of the `fn`
@@ -77,11 +77,12 @@ pub(in crate::gates) struct Require {
     pub(in crate::gates) vst3: bool,
     pub(in crate::gates) midi: bool,
     pub(in crate::gates) sf2: bool,
+    pub(in crate::gates) webmidi: bool,
 }
 
 impl Require {
     /// `require` demands the `clap-sys` source and the VST3 SDK; `require-all`
-    /// also the MIDI and SoundFont spec texts.
+    /// also the MIDI, SoundFont and Web MIDI spec texts.
     pub(in crate::gates) fn parse(value: Option<&str>) -> Require {
         match value {
             Some("require") => Require {
@@ -89,12 +90,14 @@ impl Require {
                 vst3: true,
                 midi: false,
                 sf2: false,
+                webmidi: false,
             },
             Some("require-all") => Require {
                 clap: true,
                 vst3: true,
                 midi: true,
                 sf2: true,
+                webmidi: true,
             },
             _ => Require::default(),
         }
@@ -168,6 +171,7 @@ pub(in crate::gates) fn check(
     clap: Result<&dyn Tree, String>,
     midi: &dyn Fn(&midi_spec::Doc) -> Result<String, String>,
     sf2: &dyn Fn() -> Result<String, String>,
+    webmidi: &dyn Fn() -> Result<String, String>,
     require: Require,
 ) -> Report {
     let mut r = Report::default();
@@ -286,6 +290,33 @@ pub(in crate::gates) fn check(
             Err(why) if require.midi => r.fail(format!("{label} inventory not checked: {why}")),
             Err(why) => r.say(format!("{label} inventory not checked: {why}")),
         }
+    }
+    match webmidi().and_then(|text| webmidi_spec::extract(&text)) {
+        Ok(items) => {
+            let want = midi_quads(&items);
+            let have = generated(&rows, webmidi_spec::PREFIX);
+            for q in want.difference(&have) {
+                r.fail(format!(
+                    "{DIR}: the Web MIDI text gives `{}` ({}, {}, {}) that no row matches; run `cargo xtask conformance-inventory webmidi`",
+                    q[0], q[1], q[2], q[3]
+                ));
+            }
+            for q in have.difference(&want) {
+                r.fail(format!(
+                    "{DIR}: the Web MIDI row `{}` ({}, {}, {}) is not what the text gives; run `cargo xtask conformance-inventory webmidi`",
+                    q[0], q[1], q[2], q[3]
+                ));
+            }
+            check_digests(
+                &mut r,
+                &rows,
+                "Web MIDI",
+                "webmidi",
+                items.iter().map(|i| (i.id.as_str(), i.text.as_str())),
+            );
+        }
+        Err(why) if require.webmidi => r.fail(format!("Web MIDI inventory not checked: {why}")),
+        Err(why) => r.say(format!("Web MIDI inventory not checked: {why}")),
     }
     // A hand-written SF2 row names its section as `SF2 §<n>[.<n>]*`, checked with or
     // without the text; that the section exists is checked below, against the text.

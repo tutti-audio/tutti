@@ -5,7 +5,7 @@ use super::{Row, Side};
 use crate::gates::Report;
 use crate::gates::clap_sys::Item;
 use crate::gates::fake::Mem;
-use crate::gates::{carry, midi_spec, sf2_spec, vst3_sdk};
+use crate::gates::{carry, midi_spec, sf2_spec, vst3_sdk, webmidi_spec};
 
 const ROW: &str = "clap.ext.params.flush | plugin | stable | | | flush parameter changes without processing | | |";
 const LOCK: &str = "[[package]]\nname = \"clap-sys\"\nversion = \"0.5.0\"\n";
@@ -27,6 +27,7 @@ fn run(files: &[(&str, &str)]) -> Report {
         Err("absent".to_owned()),
         &|_| Err("no specs".to_owned()),
         &|| Err("no sf2".to_owned()),
+        &|| Err("no webmidi".to_owned()),
         Require::default(),
     )
 }
@@ -225,6 +226,7 @@ fn the_clap_inventory_must_equal_what_clap_sys_declares() {
             Ok(&sys),
             &|_| Err("no specs".to_owned()),
             &|| Err("no sf2".to_owned()),
+            &|| Err("no webmidi".to_owned()),
             Require::default(),
         )
     };
@@ -253,6 +255,7 @@ fn without_the_clap_sys_source_the_check_is_skipped_unless_required() {
         Err("clap-sys 0.5.0 not found".to_owned()),
         &|_| Err("no specs".to_owned()),
         &|| Err("no sf2".to_owned()),
+        &|| Err("no webmidi".to_owned()),
         Require::default(),
     );
     assert!(skipped.passed());
@@ -267,6 +270,7 @@ fn without_the_clap_sys_source_the_check_is_skipped_unless_required() {
         Err("clap-sys 0.5.0 not found".to_owned()),
         &|_| Err("no specs".to_owned()),
         &|| Err("no sf2".to_owned()),
+        &|| Err("no webmidi".to_owned()),
         Require::parse(Some("require")),
     );
     assert!(has(&required, "clap-sys 0.5.0 not found"));
@@ -342,6 +346,7 @@ fn the_midi_rows_must_equal_what_the_text_gives() {
             Err("absent".to_owned()),
             &only_104,
             &|| Err("no sf2".to_owned()),
+            &|| Err("no webmidi".to_owned()),
             Require::default(),
         )
     };
@@ -378,6 +383,7 @@ fn without_the_midi_text_the_check_is_skipped_unless_require_all() {
             Ok(&sys),
             &|_| Err("TUTTI_MIDI_SPECS is not set".to_owned()),
             &|| Err("TUTTI_SF2_SPEC is not set".to_owned()),
+            &|| Err("TUTTI_WEBMIDI_SPEC is not set".to_owned()),
             Require::parse(v),
         )
     };
@@ -407,6 +413,7 @@ fn the_vst3_rows_are_held_to_the_sdk_headers() {
             Err("absent".to_owned()),
             &|_| Err("no specs".to_owned()),
             &|| Err("no sf2".to_owned()),
+            &|| Err("no webmidi".to_owned()),
             Require::default(),
         )
     };
@@ -494,6 +501,7 @@ fn sf2_run(inv: &str, text: Result<&str, String>, require: Require) -> Report {
         Err("absent".to_owned()),
         &|_| Err("no specs".to_owned()),
         &|| text.clone().map(str::to_owned),
+        &|| Err("no webmidi".to_owned()),
         require,
     )
 }
@@ -641,6 +649,7 @@ fn each_document_is_held_to_its_own_text() {
                 }
             },
             &|| Err("no sf2".to_owned()),
+            &|| Err("no webmidi".to_owned()),
             Require::default(),
         )
     };
@@ -813,6 +822,7 @@ fn a_digest_that_disagrees_with_the_text_fails_the_gate() {
                 }
             },
             &|| Err("no sf2".to_owned()),
+            &|| Err("no webmidi".to_owned()),
             Require::default(),
         )
     };
@@ -978,4 +988,75 @@ fn a_reworded_sf2_sentence_under_hand_columns_becomes_changed_and_fails() {
         &report,
         "requirement text changed under hand columns: row `sf2.gen.alpha`"
     ));
+}
+
+#[test]
+fn the_web_midi_rows_are_held_to_the_pinned_draft() {
+    let html = format!(
+        "<dt>This version:</dt><dd><a href=\"{}\">x</a></dd>{}<p>A page MUST wait.</p>",
+        webmidi_spec::VERSION,
+        webmidi_spec::HEADINGS
+            .iter()
+            .map(|h| format!(
+                "<h{0}><bdi>{1} </bdi> T</h{0}>",
+                h.split('.').count() + 1,
+                h
+            ))
+            .collect::<String>()
+    );
+    let items = webmidi_spec::extract(&html).unwrap();
+    assert_eq!(items.len(), 1);
+    let blank = Regen::webmidi(None, &items).unwrap().text;
+    let rows: String = blank
+        .lines()
+        .filter(|l| !l.starts_with('#'))
+        .map(|l| {
+            let mut c: Vec<&str> = l.split(" | ").collect();
+            c[1] = "page";
+            c[5] = "wait for it";
+            c.join(" | ") + "\n"
+        })
+        .collect();
+    let text: &'static str = Box::leak(html.into_boxed_str());
+    let go = |file: &str, html: Result<&'static str, String>| {
+        check(
+            &Mem::with(&[("testing/conformance/webmidi.txt", file)]),
+            Err("absent".to_owned()),
+            &|_| Err("no specs".to_owned()),
+            &|| Err("no sf2".to_owned()),
+            &move || html.clone().map(str::to_owned),
+            Require {
+                webmidi: true,
+                ..Require::default()
+            },
+        )
+    };
+    assert!(
+        go(&rows, Ok(text)).passed(),
+        "{:?}",
+        go(&rows, Ok(text)).findings
+    );
+    let reworded = text.replace("MUST wait", "MUST not wait");
+    let reworded: &'static str = Box::leak(reworded.into_boxed_str());
+    let r = go(&rows, Ok(reworded));
+    assert!(has(&r, "the Web MIDI row `webmidi/5.5#1`"));
+    let stale = rows.replace(&carry::digest("A page MUST wait."), "0000000000000000");
+    assert!(has(
+        &go(&stale, Ok(text)),
+        "stores digest `0000000000000000`"
+    ));
+    assert!(has(
+        &go(&rows, Err("TUTTI_WEBMIDI_SPEC is not set".to_owned())),
+        "Web MIDI inventory not checked: TUTTI_WEBMIDI_SPEC"
+    ));
+    let absent = check(
+        &Mem::with(&[("testing/conformance/webmidi.txt", &rows)]),
+        Err("absent".to_owned()),
+        &|_| Err("no specs".to_owned()),
+        &|| Err("no sf2".to_owned()),
+        &|| Err("TUTTI_WEBMIDI_SPEC is not set".to_owned()),
+        Require::default(),
+    );
+    assert!(absent.passed());
+    assert!(has_out(&absent, "Web MIDI inventory not checked"));
 }
