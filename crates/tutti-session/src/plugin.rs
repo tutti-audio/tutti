@@ -1378,7 +1378,7 @@ impl HostedPlugin {
     }
 
     /// What the node lost, as the one reading of the plugin's losses that
-    /// [`Plugin::losses`] and [`Diagnostics`](crate::Diagnostics) both draw on:
+    /// [`Plugin::losses`] and [`Diagnostics`] both draw on:
     ///
     /// - [`lost`](tutti_units::Losses::lost): MIDI past a block's capacity, in a
     ///   block the plugin did not run, or from a SysEx message that lost a
@@ -1735,7 +1735,7 @@ impl<'a> Plugin<'a> {
     /// The MIDI the plugin sent that the node had no room to put out is in
     /// [`lost`](tutti_units::Losses::lost) too. This is the one reading of
     /// every per-plugin loss that is an event; the typed breakdowns are
-    /// [`Diagnostics`](crate::Diagnostics)'s.
+    /// [`Diagnostics`]'s.
     ///
     /// [`late`](tutti_units::Losses::late) stays zero. Audio the plugin's pipeline did
     /// not answer in time is not an event loss: it is counted in chunks, by
