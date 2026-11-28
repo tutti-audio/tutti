@@ -184,7 +184,8 @@ midi-hardware = ["midi", "dep:tutti-midi-hardware", "dep:tutti-midi-device", "de
 # The OS MIDI backend of `midi-hardware`, one per OS and a no-op off it (and without
 # `midi-hardware`); all on by default but `winmm`, which replaces `midi-services` on
 # Windows (with both on the backend is winmm), so only the app turns it on.
-# `default-features = false` leaves the stub, which lists no device.
+# `default-features = false` leaves the stub, which lists no device (on wasm32 the backend is
+# Web MIDI, which has no feature).
 alsa = ["tutti-midi-hardware?/alsa", "tutti-session?/alsa"]
 coremidi = ["tutti-midi-hardware?/coremidi", "tutti-session?/coremidi"]
 midi-services = ["tutti-midi-hardware?/midi-services", "tutti-session?/midi-services"]
