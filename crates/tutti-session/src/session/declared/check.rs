@@ -16,7 +16,7 @@ use super::wire::{KeptWire, Ports, Resolved, Role};
 use super::{Kept, PatchError, Planned};
 use crate::key::BusEnd;
 use crate::patch::PatchFloat;
-use crate::patch::{End, Feed, ModDecls, ModKind, WireEnds, WireId};
+use crate::patch::{End, Feed, ModDecls, ModKind, Placed, WireEnds, WireId};
 use crate::{AppKey, BusInputPort, ConnectError, Graph, OutputPort};
 
 /// Refuses what the declared nodes and wires cannot make, with nothing changed,
@@ -420,13 +420,13 @@ fn modulation_edges<K: AppKey, F: PatchFloat>(
         };
         let lane = NodeKey::fresh();
         spec.topology.nodes.insert(lane, node());
-        let target = planned.of(route.at.end.key(), Role::Node);
-        let at = match &route.at.end {
-            End::Param(_, addr) => ParamIn {
+        let target = planned.of(route.at.key(), Role::Node);
+        let at = match &route.at {
+            Placed::Param { addr, .. } => ParamIn {
                 node: target,
                 param: *addr,
             },
-            End::Mix(_) => ParamIn {
+            Placed::Mix(_) => ParamIn {
                 node: target,
                 param: NodeMix::ADDR,
             },
@@ -438,7 +438,7 @@ fn modulation_edges<K: AppKey, F: PatchFloat>(
         named.push((
             CycleEdge::Event { at: input, from },
             route.source.clone(),
-            route.at.end.clone(),
+            route.at.end(),
         ));
     }
     named

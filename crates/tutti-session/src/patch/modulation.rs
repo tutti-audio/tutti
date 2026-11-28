@@ -17,7 +17,7 @@
 use std::any::TypeId;
 use std::fmt;
 use std::marker::PhantomData;
-use std::ops::Range;
+use std::ops::RangeInclusive;
 use std::sync::Arc;
 
 use tutti_graph::ParamRange;
@@ -40,32 +40,57 @@ pub enum End<K> {
     Mix(K),
 }
 
-impl<K> End<K> {
-    /// The key of the node the end is on.
-    pub(crate) fn key(&self) -> &K {
-        match self {
-            Self::Param(key, _) | Self::Mix(key) => key,
-        }
-    }
-}
-
 pub(crate) mod sealed {
     use std::any::TypeId;
 
     use tutti_graph::ParamRange;
 
+    use tutti_units::UnitAddr;
+
     use super::End;
 
-    /// An end as the patch places it: what it names, the config type a param
-    /// is declared by, and the range it has when none is declared.
+    /// An end as the patch places it: the node it is on, and what it is of
+    /// that node. A param carries the config type it was named through; a
+    /// mix carries nothing, and its range is the mix's own.
     #[derive(Clone, Debug)]
-    pub struct Placed<K> {
-        pub end: End<K>,
-        /// The config type the end was named through: a param end is the
-        /// param of a node declared with that config only.
-        pub owner: Option<TypeId>,
-        /// The range of an end whose unit has one the session knows.
-        pub whole: Option<ParamRange>,
+    pub enum Placed<K> {
+        /// A param of the node declared under `key`, named through a node
+        /// declared with the config type `owner`.
+        Param {
+            key: K,
+            addr: UnitAddr,
+            owner: TypeId,
+        },
+        /// The mix of the node declared under the key.
+        Mix(K),
+    }
+
+    impl<K: Clone> Placed<K> {
+        /// The end as a problem or a refusal reports it.
+        pub fn end(&self) -> End<K> {
+            match self {
+                Self::Param { key, addr, .. } => End::Param(key.clone(), *addr),
+                Self::Mix(key) => End::Mix(key.clone()),
+            }
+        }
+    }
+
+    impl<K> Placed<K> {
+        /// The key of the node the end is on.
+        pub fn key(&self) -> &K {
+            match self {
+                Self::Param { key, .. } | Self::Mix(key) => key,
+            }
+        }
+
+        /// The range the end has when none is declared: a mix's `0..=1`; a
+        /// param has no range the session knows.
+        pub fn whole(&self) -> Option<ParamRange> {
+            match self {
+                Self::Param { .. } => None,
+                Self::Mix(_) => Some(ParamRange::of(0.0, 1.0)),
+            }
+        }
     }
 
     /// What a [`ModEnd`](super::ModEnd) is placed as.
@@ -120,10 +145,10 @@ impl<K: fmt::Debug, U> fmt::Debug for ParamEnd<K, U> {
 
 impl<K: Clone, U: Scalar> sealed::Sealed<K> for ParamEnd<K, U> {
     fn placed(&self) -> Placed<K> {
-        Placed {
-            end: End::Param(self.key.clone(), self.addr),
-            owner: Some(self.owner),
-            whole: None,
+        Placed::Param {
+            key: self.key.clone(),
+            addr: self.addr,
+            owner: self.owner,
         }
     }
 }
@@ -140,11 +165,7 @@ pub struct MixEnd<K>(K);
 
 impl<K: Clone> sealed::Sealed<K> for MixEnd<K> {
     fn placed(&self) -> Placed<K> {
-        Placed {
-            end: End::Mix(self.0.clone()),
-            owner: None,
-            whole: Some(ParamRange::of(0.0, 1.0)),
-        }
+        Placed::Mix(self.0.clone())
     }
 }
 
@@ -406,11 +427,11 @@ impl<K: Clone> Modulation<K, TimeSource> {
     }
 }
 
-impl<K: fmt::Debug, S> fmt::Debug for Modulation<K, S> {
+impl<K: fmt::Debug + Clone, S> fmt::Debug for Modulation<K, S> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Modulation")
             .field("source", &self.inner.source)
-            .field("end", &self.inner.at.end)
+            .field("end", &self.inner.at.end())
             .finish_non_exhaustive()
     }
 }
@@ -432,14 +453,14 @@ pub struct RangeDecl<K, E> {
 }
 
 impl<K, E: ModEnd<K>> RangeDecl<K, E> {
-    /// The range `range.start..=range.end` of `end`, in the end's unit.
+    /// The range `lo..=hi` of `end`, in the end's unit.
     ///
     /// # Errors
     ///
     /// [`DeclarationError::NotFinite`] for a bound that is NaN or infinite and
     /// [`DeclarationError::Backwards`] when the start is above the end.
-    pub fn new(end: E, range: Range<E::Unit>) -> Result<Self, DeclarationError> {
-        let (min, max) = (range.start.to_cell(), range.end.to_cell());
+    pub fn new(end: E, range: RangeInclusive<E::Unit>) -> Result<Self, DeclarationError> {
+        let (min, max) = (range.start().to_cell(), range.end().to_cell());
         if !min.is_finite() || !max.is_finite() {
             return Err(DeclarationError::NotFinite);
         }
@@ -457,10 +478,10 @@ impl<K, E: ModEnd<K>> RangeDecl<K, E> {
     }
 }
 
-impl<K: fmt::Debug, E> fmt::Debug for RangeDecl<K, E> {
+impl<K: fmt::Debug + Clone, E> fmt::Debug for RangeDecl<K, E> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("RangeDecl")
-            .field("end", &self.inner.at.end)
+            .field("end", &self.inner.at.end())
             .field("bounds", &self.inner.bounds)
             .finish()
     }
@@ -496,10 +517,10 @@ impl<K, E: ModEnd<K>> AutomateDecl<K, E> {
     }
 }
 
-impl<K: fmt::Debug, E> fmt::Debug for AutomateDecl<K, E> {
+impl<K: fmt::Debug + Clone, E> fmt::Debug for AutomateDecl<K, E> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("AutomateDecl")
-            .field("end", &self.inner.at.end)
+            .field("end", &self.inner.at.end())
             .finish_non_exhaustive()
     }
 }

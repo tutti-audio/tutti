@@ -21,6 +21,7 @@ use super::{Kept, PatchError, Planned};
 use crate::modulation::lower::Feed as Lowered;
 use crate::modulation::patched::PatchedMods;
 use crate::modulation::{OwnDeclarations, Problem, SourceName, TargetName};
+use crate::patch::KeyError;
 use crate::patch::{End, Feed, ModDecls, ModKind, PatchFloat, Placed};
 use crate::{AppKey, Session};
 
@@ -117,15 +118,22 @@ fn declared_node<K: AppKey, F: PatchFloat>(
     }
 }
 
+/// What the patch's modulation resolves to once it is checked: the compile's
+/// key and the range of each end a route, a range or an automation names.
+pub(super) struct Resolved<K> {
+    ends: BTreeMap<End<K>, (TargetKey, ParamRange)>,
+}
+
 /// Refuses the modulation `mods` declares when the patch's nodes cannot take
 /// it, with nothing changed: a key no part declares, a param the declared node
-/// is not the type of, a second route, range or automation on one, and an end
-/// with no range to take its depth of.
+/// is not the config type of, a second route, range or automation on one, and
+/// an end with no range to take its depth of. What it accepts is resolved
+/// here, once: each end's target and range.
 pub(super) fn check_mods<K: AppKey, F: PatchFloat>(
     planned: &Planned<K, F>,
     kept: &Kept<K, F>,
     mods: &ModDecls<K>,
-) -> Result<(), PatchError<K>> {
+) -> Result<Resolved<K>, PatchError<K>> {
     let config_type = |key: &K| -> Option<TypeId> {
         let declaration = planned
             .nodes
@@ -136,10 +144,10 @@ pub(super) fn check_mods<K: AppKey, F: PatchFloat>(
         declaration.body.node().map(|config| config.config_type())
     };
     let placed = |at: &Placed<K>| -> Result<(), PatchError<K>> {
-        declared_node(planned, at.end.key())?;
-        match (&at.end, at.owner) {
-            (End::Param(..), Some(owner)) if config_type(at.end.key()) != Some(owner) => {
-                Err(PatchError::NoSuchParam(at.end.clone()))
+        declared_node(planned, at.key())?;
+        match at {
+            Placed::Param { key, owner, .. } if config_type(key) != Some(*owner) => {
+                Err(PatchError::NoSuchParam(at.end()))
             }
             _ => Ok(()),
         }
@@ -159,20 +167,32 @@ pub(super) fn check_mods<K: AppKey, F: PatchFloat>(
     let mut ranges = BTreeMap::new();
     for r in &mods.ranges {
         placed(&r.at)?;
-        if ranges.insert(&r.at.end, ()).is_some() {
-            return Err(PatchError::DuplicateRange(r.at.end.clone()));
+        if ranges.insert(r.at.end(), r.bounds).is_some() {
+            return Err(PatchError::DuplicateRange(r.at.end()));
         }
     }
-    let ranged = |at: &Placed<K>| at.whole.is_some() || ranges.contains_key(&at.end);
+    let mut ends = BTreeMap::new();
+    // The end's target and range, refused when it has no range.
+    let mut resolve = |at: &Placed<K>| -> Result<(), PatchError<K>> {
+        let end = at.end();
+        let Some(range) = ranges.get(&end).copied().or(at.whole()) else {
+            return Err(PatchError::NoRange(end));
+        };
+        let node = planned.at[at.key()];
+        let target = match at {
+            Placed::Param { addr, .. } => TargetKey::param(node.0, ParamAddr::from(*addr)),
+            Placed::Mix(_) => TargetKey::mix(node.0),
+        };
+        ends.insert(end, (target, range));
+        Ok(())
+    };
     let mut automated = BTreeSet::new();
     for a in &mods.automation {
         placed(&a.at)?;
-        if !automated.insert(&a.at.end) {
-            return Err(PatchError::DuplicateAutomation(a.at.end.clone()));
+        if !automated.insert(a.at.end()) {
+            return Err(PatchError::DuplicateAutomation(a.at.end()));
         }
-        if !ranged(&a.at) {
-            return Err(PatchError::NoRange(a.at.end.clone()));
-        }
+        resolve(&a.at)?;
     }
     let mut routed = BTreeSet::new();
     for r in &mods.routes {
@@ -185,37 +205,29 @@ pub(super) fn check_mods<K: AppKey, F: PatchFloat>(
             return Err(PatchError::Undeclared(scale.source.clone()));
         }
         placed(&r.at)?;
-        if !routed.insert((&r.source, &r.at.end)) {
+        if !routed.insert((&r.source, r.at.end())) {
             return Err(PatchError::DuplicateRoute {
                 source: r.source.clone(),
-                end: r.at.end.clone(),
+                end: r.at.end(),
             });
         }
-        if !ranged(&r.at) {
-            return Err(PatchError::NoRange(r.at.end.clone()));
-        }
+        resolve(&r.at)?;
     }
-    Ok(())
+    for r in &mods.ranges {
+        resolve(&r.at)?;
+    }
+    Ok(Resolved { ends })
 }
 
 impl<K: AppKey, F: PatchFloat> Kept<K, F> {
-    /// The compile's key for `end`, once the node it is on is in the graph.
-    fn target(&self, end: &End<K>) -> Option<TargetKey> {
-        let node = self.nodes.get(end.key())?.node;
-        Some(match end {
-            End::Param(_, addr) => TargetKey::param(node.0, ParamAddr::from(*addr)),
-            End::Mix(_) => TargetKey::mix(node.0),
-        })
-    }
-
     /// What feeds a source, in the graph's nodes.
-    fn lowered_feed(&self, feed: &Feed<K>) -> Option<Lowered> {
-        Some(match feed {
+    fn lowered_feed(&self, feed: &Feed<K>) -> Lowered {
+        match feed {
             Feed::Audio(key) => Lowered::Audio(self.at(key, Role::Strip)),
             Feed::Events(key, port) => {
-                Lowered::Events(EventOutputPort::new(self.nodes.get(key)?.node, *port))
+                Lowered::Events(EventOutputPort::new(self.nodes[key].node, *port))
             }
-        })
+        }
     }
 
     /// Keeps the modulation `mods` declares, after the patch's nodes are in
@@ -224,7 +236,11 @@ impl<K: AppKey, F: PatchFloat> Kept<K, F> {
     /// route keeps its key and its depth cells for as long as its source and
     /// end are declared. `None` when neither this patch nor the last declared
     /// any.
-    pub(super) fn keep_mods(&mut self, mods: ModDecls<K>) -> Option<PatchedMods> {
+    pub(super) fn keep_mods(
+        &mut self,
+        mods: ModDecls<K>,
+        resolved: &Resolved<K>,
+    ) -> Option<PatchedMods> {
         if mods.is_empty() && self.mods.is_empty() {
             return None;
         }
@@ -245,52 +261,41 @@ impl<K: AppKey, F: PatchFloat> Kept<K, F> {
                 ModKind::Time(source) => time.push((key, source.clone())),
                 ModKind::Signal(kind, feed) => {
                     signals.push((key, *kind));
-                    if let Some(lowered) = self.lowered_feed(feed) {
-                        feeds.insert(key, lowered);
-                    }
+                    feeds.insert(key, self.lowered_feed(feed));
                 }
             }
             next.named.sources.insert(key, m.key.clone());
             next.sources.insert(m.key, KeptSource { key, kind: m.kind });
         }
         let source_key = |next: &KeptMods<K>, key: &K| next.sources[key].key;
-        let mut ranges: BTreeMap<End<K>, ParamRange> = BTreeMap::new();
         let mut targets: BTreeMap<TargetKey, TargetDecl> = BTreeMap::new();
-        for r in &mods.ranges {
-            ranges.insert(r.at.end.clone(), r.bounds);
-        }
-        // The target `end` is declared as, with the range it has declared or
-        // else its unit's.
-        let declare = |end: &End<K>, whole: Option<ParamRange>, named: &mut Named<K>| {
-            let target = self.target(end)?;
-            let range = ranges.get(end).copied().or(whole)?;
-            named.targets.insert(target, end.clone());
-            Some((
-                target,
-                TargetDecl {
+        // The target of an end `check_mods` resolved.
+        let declare =
+            |end: &End<K>, named: &mut Named<K>, targets: &mut BTreeMap<TargetKey, TargetDecl>| {
+                let (target, range) = resolved.ends[end];
+                named.targets.insert(target, end.clone());
+                targets.entry(target).or_insert(TargetDecl {
                     min: range.min(),
                     max: range.max(),
                     automation: None,
-                },
-            ))
-        };
+                });
+                target
+            };
         for r in &mods.ranges {
-            if let Some((target, decl)) = declare(&r.at.end, r.at.whole, &mut next.named) {
-                targets.entry(target).or_insert(decl);
-            }
+            declare(&r.at.end(), &mut next.named, &mut targets);
         }
         for a in &mods.automation {
-            if let Some((target, decl)) = declare(&a.at.end, a.at.whole, &mut next.named) {
-                targets.entry(target).or_insert(decl).automation = Some(Arc::clone(&a.curve));
-            }
+            let target = declare(&a.at.end(), &mut next.named, &mut targets);
+            targets
+                .get_mut(&target)
+                .expect("declared just above")
+                .automation = Some(Arc::clone(&a.curve));
         }
         let mut routes = Vec::new();
         for r in mods.routes {
-            let id = (r.source.clone(), r.at.end.clone());
-            let Some((target, decl)) = declare(&r.at.end, r.at.whole, &mut next.named) else {
-                continue;
-            };
-            targets.entry(target).or_insert(decl);
+            let end = r.at.end();
+            let id = (r.source.clone(), end.clone());
+            let target = declare(&end, &mut next.named, &mut targets);
             let kept = old.routes.remove(&id);
             let (key, depth, scale_depth) = match kept {
                 Some(kept) => (kept.key, kept.depth, kept.scale),
@@ -363,7 +368,10 @@ pub enum ModProblem<K> {
         at: Option<End<K>>,
     },
     /// A route from a source whose input is downstream of the route's own end:
-    /// its edge would close a cycle.
+    /// its edge would close a cycle. The patch refuses the cycles its own
+    /// declarations make ([`PatchError::ModulationCycle`](crate::PatchError)); this
+    /// one closes later, through an edge made by hand (`Graph::connect`) after
+    /// the patch.
     #[error("the route from {source:?} into {end:?} closes a cycle")]
     Cycle {
         /// The route's source.
@@ -371,7 +379,11 @@ pub enum ModProblem<K> {
         /// The route's end.
         end: End<K>,
     },
-    /// A param end whose node does not declare the param.
+    /// A param end whose node does not have the param now. The patch refuses a
+    /// node of another config type
+    /// ([`PatchError::NoSuchParam`](crate::PatchError)); this arises later, for a
+    /// param the config declares only when it gives a value (an `Option` param
+    /// left out), or a node swapped by hand.
     #[error("{end:?} is not a param its node declares")]
     NoSuchParam {
         /// The end.
@@ -467,12 +479,17 @@ impl<K: AppKey, C: crate::Clock> Session<K, C> {
     }
 
     /// The node of the signal source declared under `key` (a follower's, a
-    /// note envelope's); `None` while it has none, and for a time source.
-    #[must_use]
-    pub fn modulator_node(&self, key: &K) -> Option<NodeKey> {
-        let source = self.declared.mods.sources.get(key)?.key;
-        self.mods
-            .state
-            .source_node(crate::ModSourceId::new(source.0)?)
+    /// note envelope's): `None` for a time source, and while a signal source
+    /// has no node yet.
+    ///
+    /// # Errors
+    ///
+    /// [`KeyError::Undeclared`] when the last patch declared no source under
+    /// `key`.
+    pub fn modulator_node(&self, key: &K) -> Result<Option<NodeKey>, KeyError<K>> {
+        let Some(source) = self.declared.mods.sources.get(key) else {
+            return Err(KeyError::Undeclared(key.clone()));
+        };
+        Ok(crate::ModSourceId::new(source.key.0).and_then(|id| self.mods.state.source_node(id)))
     }
 }

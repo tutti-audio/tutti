@@ -45,7 +45,7 @@ fn settle(s: &mut Session) {
 fn lfo_patch(depth: f64) -> Parts {
     let level = NodeDecl::new("level", LevelConfig::new());
     let lfo = ModulatorDecl::lfo("lfo", Lfo::sine().rate(BeatsPerCycle::of(0.5)));
-    let range = RangeDecl::new(level.ends().cutoff(), Hz::new(0.0)..Hz::new(1.0)).unwrap();
+    let range = RangeDecl::new(level.ends().cutoff(), Hz::new(0.0)..=Hz::new(1.0)).unwrap();
     let route = lfo.modulate(level.ends().cutoff(), Bipolar::of(depth));
     let wire = Mention::new("level").connect(MainOutput).unfaded();
     let mut d = Parts::default();
@@ -115,7 +115,7 @@ fn a_declared_range_confines_the_lane() {
     let level = NodeDecl::new("level", LevelConfig::new());
     let lfo = ModulatorDecl::lfo("lfo", Lfo::sine().rate(BeatsPerCycle::of(0.5)));
     let end = level.ends().cutoff();
-    let range = RangeDecl::new(end.clone(), Hz::new(0.0)..Hz::new(0.6)).unwrap();
+    let range = RangeDecl::new(end.clone(), Hz::new(0.0)..=Hz::new(0.6)).unwrap();
     let route = lfo.modulate(end, Bipolar::of(1.0));
     let mut d = Parts::default();
     d.extend([level]);
@@ -172,7 +172,7 @@ fn duck_patch(ballistics: Ballistics, kick: &'static str, from: u64) -> Parts {
     let other = NodeDecl::new("kick2", BurstConfig::new().from(from).to(from + 2_400));
     let feed = if kick == "kick" { &main } else { &other };
     let follower = ModulatorDecl::follower("follower", ballistics, feed);
-    let range = RangeDecl::new(pad.ends().cutoff(), Hz::new(0.0)..Hz::new(1.0)).unwrap();
+    let range = RangeDecl::new(pad.ends().cutoff(), Hz::new(0.0)..=Hz::new(1.0)).unwrap();
     let route = follower.modulate(pad.ends().cutoff(), Bipolar::of(-0.6));
     let wire = Mention::new("pad").connect(MainOutput).unfaded();
     let mut d = Parts::default();
@@ -206,7 +206,7 @@ fn a_declared_follower_ducks_its_target_analytically() {
         .unwrap();
     settle(&mut s);
     assert!(
-        s.modulator_node(&"follower").is_some(),
+        s.modulator_node(&"follower").unwrap().is_some(),
         "the follower has a node"
     );
     s.play().expect("room");
@@ -228,7 +228,7 @@ fn a_follower_fed_from_another_node_keeps_its_node_and_restarts_its_level() {
     let before = common::render(&mut s, 50, BLOCK);
     let ducking = before[6_399];
     assert!(ducking < 0.4, "ducked by the kick: {ducking}");
-    let node = s.modulator_node(&"follower").expect("a node");
+    let node = s.modulator_node(&"follower").unwrap().expect("a node");
 
     let patched = s
         .patch(duck_patch(common::meter(), "kick2", 40_000))
@@ -238,7 +238,7 @@ fn a_follower_fed_from_another_node_keeps_its_node_and_restarts_its_level() {
         let _ = s.update();
     }
     assert_eq!(
-        s.modulator_node(&"follower"),
+        s.modulator_node(&"follower").unwrap(),
         Some(node),
         "the source keeps its node"
     );
@@ -261,11 +261,11 @@ fn a_follower_with_another_attack_follows_the_new_time_constant() {
     s.patch(duck_patch(common::meter(), "kick", 40_000))
         .unwrap();
     settle(&mut s);
-    let node = s.modulator_node(&"follower").expect("a node");
+    let node = s.modulator_node(&"follower").unwrap().expect("a node");
     s.patch(duck_patch(times(0.02, 0.1), "kick", 40_000))
         .unwrap();
     settle(&mut s);
-    assert_eq!(s.modulator_node(&"follower"), Some(node));
+    assert_eq!(s.modulator_node(&"follower").unwrap(), Some(node));
     s.play().expect("room");
     render_ducked(&mut s, 0, 100, 0.02, 0.1);
 }
@@ -278,11 +278,11 @@ fn a_source_of_another_kind_is_a_new_source_and_its_route_reads_the_declared_dep
     s.patch(duck_patch(common::meter(), "kick", 40_000))
         .unwrap();
     settle(&mut s);
-    assert!(s.modulator_node(&"follower").is_some());
+    assert!(s.modulator_node(&"follower").unwrap().is_some());
 
     let pad = NodeDecl::new("pad", LevelConfig::new().cutoff(Hz::new(0.5)));
     let lfo = ModulatorDecl::lfo("follower", Lfo::sine().rate(BeatsPerCycle::of(0.5)));
-    let range = RangeDecl::new(pad.ends().cutoff(), Hz::new(0.0)..Hz::new(1.0)).unwrap();
+    let range = RangeDecl::new(pad.ends().cutoff(), Hz::new(0.0)..=Hz::new(1.0)).unwrap();
     let route = lfo.modulate(pad.ends().cutoff(), Bipolar::of(0.25));
     let wire = Mention::new("pad").connect(MainOutput).unfaded();
     let mut d = Parts::default();
@@ -294,7 +294,7 @@ fn a_source_of_another_kind_is_a_new_source_and_its_route_reads_the_declared_dep
     s.patch(d).unwrap();
     settle(&mut s);
     assert_eq!(
-        s.modulator_node(&"follower"),
+        s.modulator_node(&"follower").unwrap(),
         None,
         "a time source has no node"
     );
@@ -311,7 +311,7 @@ fn a_route_scaled_by_a_macro_swings_by_the_product() {
         let level = NodeDecl::new("level", LevelConfig::new());
         let lfo = ModulatorDecl::lfo("lfo", Lfo::sine().rate(BeatsPerCycle::of(0.5)));
         let scale = ModulatorDecl::macro_("scale", Macro(value));
-        let range = RangeDecl::new(level.ends().cutoff(), Hz::new(0.0)..Hz::new(1.0)).unwrap();
+        let range = RangeDecl::new(level.ends().cutoff(), Hz::new(0.0)..=Hz::new(1.0)).unwrap();
         let route = lfo
             .modulate(level.ends().cutoff(), Bipolar::of(0.4))
             .scaled_by(&scale, Bipolar::of(1.0));
@@ -343,7 +343,7 @@ fn a_declared_automation_replaces_the_knob_until_it_is_left_out() {
     let parts = |automated: bool| {
         let level = NodeDecl::new("level", LevelConfig::new());
         let end = level.ends().cutoff();
-        let range = RangeDecl::new(end.clone(), Hz::new(0.0)..Hz::new(1.0)).unwrap();
+        let range = RangeDecl::new(end.clone(), Hz::new(0.0)..=Hz::new(1.0)).unwrap();
         let mut curve = Trajectory::new();
         curve.add_breakpoint(Breakpoint::new(Beat::new(0.0), Hz::new(0.8)));
         let automation = AutomateDecl::new(end, Arc::new(curve));
@@ -408,7 +408,7 @@ fn a_patch_without_modulation_returns_the_param_to_its_knob() {
     let mut s = offline_48k();
     s.patch(duck_patch(common::meter(), "kick", 4_800)).unwrap();
     settle(&mut s);
-    assert!(s.modulator_node(&"follower").is_some());
+    assert!(s.modulator_node(&"follower").unwrap().is_some());
 
     let mut d = Parts::default();
     d.extend([NodeDecl::new(
@@ -420,12 +420,28 @@ fn a_patch_without_modulation_returns_the_param_to_its_knob() {
     d.extend([Mention::new("pad").connect(MainOutput).unfaded()]);
     s.patch(d).unwrap();
     settle(&mut s);
-    assert_eq!(s.modulator_node(&"follower"), None);
+    assert_eq!(
+        s.modulator_node(&"follower"),
+        Err(KeyError::Undeclared("follower"))
+    );
     s.play().expect("room");
     let out = common::render(&mut s, 100, BLOCK);
     assert!(
         out.iter().all(|&v| (f64::from(v) - 0.8).abs() < 1e-6),
         "the knob, never ducked by the kick"
+    );
+}
+
+/// **A key no patch declared as a source is an error, not a source with no
+/// node**: a time source answers `None`, an undeclared key `Undeclared`.
+#[test]
+fn modulator_node_names_a_key_that_declares_no_source() {
+    let mut s = offline_48k();
+    s.patch(lfo_patch(0.3)).unwrap();
+    assert_eq!(s.modulator_node(&"lfo"), Ok(None));
+    assert_eq!(
+        s.modulator_node(&"ghost"),
+        Err(KeyError::Undeclared("ghost"))
     );
 }
 
@@ -447,7 +463,7 @@ fn a_second_route_between_a_source_and_an_end_is_refused() {
     let level = NodeDecl::new("level", LevelConfig::new());
     let lfo = ModulatorDecl::lfo("lfo", Lfo::sine());
     let end = level.ends().cutoff();
-    let range = RangeDecl::new(end.clone(), Hz::new(0.0)..Hz::new(1.0)).unwrap();
+    let range = RangeDecl::new(end.clone(), Hz::new(0.0)..=Hz::new(1.0)).unwrap();
     let a = lfo.modulate(end.clone(), Bipolar::of(0.1));
     let b = lfo
         .modulate(end, Bipolar::of(0.2))
@@ -473,7 +489,7 @@ fn a_route_from_an_undeclared_source_is_refused() {
     let level = NodeDecl::new("level", LevelConfig::new());
     let lfo = ModulatorDecl::lfo("lfo", Lfo::sine());
     let end = level.ends().cutoff();
-    let range = RangeDecl::new(end.clone(), Hz::new(0.0)..Hz::new(1.0)).unwrap();
+    let range = RangeDecl::new(end.clone(), Hz::new(0.0)..=Hz::new(1.0)).unwrap();
     let route = lfo.modulate(end, Bipolar::of(0.1));
     let mut d = Parts::default();
     d.extend([level]);
@@ -489,7 +505,7 @@ fn an_end_on_an_undeclared_node_is_refused() {
     let mut s = offline_48k();
     let lfo = ModulatorDecl::lfo("lfo", Lfo::sine());
     let end = Mention::new("ghost").ends::<LevelConfig>().cutoff();
-    let range = RangeDecl::new(end.clone(), Hz::new(0.0)..Hz::new(1.0)).unwrap();
+    let range = RangeDecl::new(end.clone(), Hz::new(0.0)..=Hz::new(1.0)).unwrap();
     let route = lfo.modulate(end, Bipolar::of(0.1));
     let mut d = Parts::default();
     d.extend([lfo]);
@@ -505,7 +521,7 @@ fn a_param_of_another_node_type_is_refused() {
     let level = NodeDecl::new("level", LevelConfig::new());
     let lfo = ModulatorDecl::lfo("lfo", Lfo::sine());
     let end = Mention::new("level").ends::<HumConfig>().cutoff();
-    let range = RangeDecl::new(end.clone(), Hz::new(0.0)..Hz::new(1.0)).unwrap();
+    let range = RangeDecl::new(end.clone(), Hz::new(0.0)..=Hz::new(1.0)).unwrap();
     let route = lfo.modulate(end, Bipolar::of(0.1));
     let mut d = Parts::default();
     d.extend([level]);
@@ -546,7 +562,7 @@ fn a_route_that_closes_a_cycle_is_refused_with_nothing_applied() {
     let level = NodeDecl::new("level", LevelConfig::new());
     let follower = ModulatorDecl::follower("follower", common::meter(), &level);
     let end = level.ends().cutoff();
-    let range = RangeDecl::new(end.clone(), Hz::new(0.0)..Hz::new(1.0)).unwrap();
+    let range = RangeDecl::new(end.clone(), Hz::new(0.0)..=Hz::new(1.0)).unwrap();
     let route = follower.modulate(end, Bipolar::of(0.5));
     let mut d = Parts::default();
     d.extend([level]);

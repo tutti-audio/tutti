@@ -77,6 +77,7 @@ enum modulation::state::SourceName
 enum modulation::state::TargetName
 enum patch::KeyError
 enum patch::modulation::End
+enum patch::modulation::sealed::Placed
 enum patch::wire::WireEnds
 enum peer::PeerError
 enum peer::PeerEvent
@@ -557,6 +558,9 @@ fn patch::modulation::ModulatorDecl::note_envelope
 fn patch::modulation::NodeDecl::ends
 fn patch::modulation::NodeDecl::mix
 fn patch::modulation::RangeDecl::new
+fn patch::modulation::sealed::Placed::end
+fn patch::modulation::sealed::Placed::key
+fn patch::modulation::sealed::Placed::whole
 fn peer::Presence::cause
 fn peer::Presence::is_live
 fn peer_state::OtherPeer::expected
@@ -1018,7 +1022,6 @@ struct patch::modulation::Modulation
 struct patch::modulation::ModulatorDecl
 struct patch::modulation::ParamEnd
 struct patch::modulation::RangeDecl
-struct patch::modulation::sealed::Placed
 struct peer::PeerResourceId
 struct peer_state::OtherPeer
 struct peer_state::PeerState

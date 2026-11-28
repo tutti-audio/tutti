@@ -593,10 +593,12 @@ impl<K: AppKey, C: Clock> Session<K, C> {
         let mut kept = std::mem::take(&mut self.declared);
         let planned = self.plan(&kept, nodes, &carried_nodes, &host);
         let derived = self.mods.state.derived_nodes();
-        let checked = check_mods(&planned, &kept, &mods)
-            .and_then(|()| check(&self.graph, &planned, &wires, &kept, &mods, &derived));
-        let cuts = match checked {
-            Ok(cuts) => cuts,
+        let checked = check_mods(&planned, &kept, &mods).and_then(|resolved| {
+            check(&self.graph, &planned, &wires, &kept, &mods, &derived)
+                .map(|cuts| (resolved, cuts))
+        });
+        let (resolved, cuts) = match checked {
+            Ok(checked) => checked,
             Err(refused) => {
                 self.declared = kept;
                 return Err(refused);
@@ -645,7 +647,7 @@ impl<K: AppKey, C: Clock> Session<K, C> {
         let old = std::mem::take(&mut kept.wires);
         kept.wires = self.wire(&kept, old, wires, &fresh, &mut patched, &mut writes);
         kept.keep_sections(&carried, evaluated, &patched);
-        if let Some(modulation) = kept.keep_mods(mods) {
+        if let Some(modulation) = kept.keep_mods(mods, &resolved) {
             self.mods.patched = modulation;
         }
         self.declared = kept;

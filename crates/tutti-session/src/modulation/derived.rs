@@ -373,7 +373,7 @@ impl Derived {
             editor.remove(lane.key);
             *commit = true;
         }
-        // Signal nodes that went, or whose declaration or width changed.
+        // Signal nodes that went, or whose declaration, feed or width changed.
         let mut rebuilt = BTreeSet::new();
         let gone: Vec<SourceKey> = self
             .sources
