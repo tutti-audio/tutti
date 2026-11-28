@@ -21,7 +21,7 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use tutti_buffers::Float;
-use tutti_graph::NodeConfig;
+use tutti_graph::{NodeConfig, ParamRange};
 use tutti_modulation::{Curve, Law, Lfo, Macro, NoteEnvelope, Polarity, SignalKind, TimeSource};
 use tutti_nodes::automation::Trajectory;
 use tutti_units::{Ballistics, Bipolar, UnitAddr};
@@ -53,6 +53,8 @@ impl<K> End<K> {
 pub(crate) mod sealed {
     use std::any::TypeId;
 
+    use tutti_graph::ParamRange;
+
     use super::End;
 
     /// An end as the patch places it: what it names, the node type a param is
@@ -64,7 +66,7 @@ pub(crate) mod sealed {
         /// of that type of node only.
         pub owner: Option<TypeId>,
         /// The range of an end whose unit has one the session knows.
-        pub whole: Option<(f64, f64)>,
+        pub whole: Option<ParamRange>,
     }
 
     /// What a [`ModEnd`](super::ModEnd) is placed as.
@@ -142,7 +144,7 @@ impl<K: Clone> sealed::Sealed<K> for MixEnd<K> {
         Placed {
             end: End::Mix(self.0.clone()),
             owner: None,
-            whole: Some((0.0, 1.0)),
+            whole: Some(ParamRange::of(0.0, 1.0)),
         }
     }
 }
@@ -422,7 +424,7 @@ impl<K: fmt::Debug, S> fmt::Debug for Modulation<K, S> {
 #[derive(Clone, Debug)]
 pub(crate) struct Ranged<K> {
     pub(crate) at: Placed<K>,
-    pub(crate) bounds: (f64, f64),
+    pub(crate) bounds: ParamRange,
 }
 
 /// The range of an end, in its own unit: what a route's depth is a fraction of
@@ -449,10 +451,11 @@ impl<K, E: ModEnd<K>> RangeDecl<K, E> {
         if min > max {
             return Err(DeclarationError::Backwards { min, max });
         }
+        let bounds = ParamRange::new(min, max).ok_or(DeclarationError::NotFinite)?;
         Ok(Self {
             inner: Ranged {
                 at: end.placed(),
-                bounds: (min, max),
+                bounds,
             },
             end: PhantomData,
         })

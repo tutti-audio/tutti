@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use thiserror::Error;
-use tutti_graph::{EventOutputPort, NodeKey, PassError};
+use tutti_graph::{EventOutputPort, NodeKey, ParamRange, PassError};
 use tutti_modulation::{
     Law, Polarity, ProgramCompileError, RouteDecl, RouteKey, Scale, SignalKind, SourceKey,
     TargetDecl, TargetKey, TimeSource,
@@ -254,22 +254,22 @@ impl<K: AppKey, F: PatchFloat> Kept<K, F> {
             next.sources.insert(m.key, KeptSource { key, kind: m.kind });
         }
         let source_key = |next: &KeptMods<K>, key: &K| next.sources[key].key;
-        let mut ranges: BTreeMap<End<K>, (f64, f64)> = BTreeMap::new();
+        let mut ranges: BTreeMap<End<K>, ParamRange> = BTreeMap::new();
         let mut targets: BTreeMap<TargetKey, TargetDecl> = BTreeMap::new();
         for r in &mods.ranges {
             ranges.insert(r.at.end.clone(), r.bounds);
         }
         // The target `end` is declared as, with the range it has declared or
         // else its unit's.
-        let declare = |end: &End<K>, whole: Option<(f64, f64)>, named: &mut Named<K>| {
+        let declare = |end: &End<K>, whole: Option<ParamRange>, named: &mut Named<K>| {
             let target = self.target(end)?;
-            let (min, max) = ranges.get(end).copied().or(whole)?;
+            let range = ranges.get(end).copied().or(whole)?;
             named.targets.insert(target, end.clone());
             Some((
                 target,
                 TargetDecl {
-                    min,
-                    max,
+                    min: range.min(),
+                    max: range.max(),
                     automation: None,
                 },
             ))
