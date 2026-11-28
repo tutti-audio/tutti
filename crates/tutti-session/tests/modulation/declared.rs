@@ -8,7 +8,7 @@
 
 use crate::committed::committed;
 use crate::common;
-use crate::common::declared::{BurstConfig, HalveConfig, Hum, LevelConfig};
+use crate::common::declared::{BurstConfig, HalveConfig, HumConfig, LevelConfig};
 use crate::offline::offline_48k;
 
 use std::sync::Arc;
@@ -45,8 +45,8 @@ fn settle(s: &mut Session) {
 fn lfo_patch(depth: f64) -> Parts {
     let level = NodeDecl::new("level", LevelConfig::new());
     let lfo = ModulatorDecl::lfo("lfo", Lfo::sine().rate(BeatsPerCycle::of(0.5)));
-    let range = RangeDecl::new(level.ends::<f32>().cutoff(), Hz::new(0.0)..Hz::new(1.0)).unwrap();
-    let route = lfo.modulate(level.ends::<f32>().cutoff(), Bipolar::of(depth));
+    let range = RangeDecl::new(level.ends().cutoff(), Hz::new(0.0)..Hz::new(1.0)).unwrap();
+    let route = lfo.modulate(level.ends().cutoff(), Bipolar::of(depth));
     let wire = Mention::new("level").connect(MainOutput).unfaded();
     let mut d = Parts::default();
     d.extend([level]);
@@ -114,7 +114,7 @@ fn a_declared_range_confines_the_lane() {
     let mut s = offline_48k();
     let level = NodeDecl::new("level", LevelConfig::new());
     let lfo = ModulatorDecl::lfo("lfo", Lfo::sine().rate(BeatsPerCycle::of(0.5)));
-    let end = level.ends::<f32>().cutoff();
+    let end = level.ends().cutoff();
     let range = RangeDecl::new(end.clone(), Hz::new(0.0)..Hz::new(0.6)).unwrap();
     let route = lfo.modulate(end, Bipolar::of(1.0));
     let mut d = Parts::default();
@@ -172,8 +172,8 @@ fn duck_patch(ballistics: Ballistics, kick: &'static str, from: u64) -> Parts {
     let other = NodeDecl::new("kick2", BurstConfig::new().from(from).to(from + 2_400));
     let feed = if kick == "kick" { &main } else { &other };
     let follower = ModulatorDecl::follower("follower", ballistics, feed);
-    let range = RangeDecl::new(pad.ends::<f32>().cutoff(), Hz::new(0.0)..Hz::new(1.0)).unwrap();
-    let route = follower.modulate(pad.ends::<f32>().cutoff(), Bipolar::of(-0.6));
+    let range = RangeDecl::new(pad.ends().cutoff(), Hz::new(0.0)..Hz::new(1.0)).unwrap();
+    let route = follower.modulate(pad.ends().cutoff(), Bipolar::of(-0.6));
     let wire = Mention::new("pad").connect(MainOutput).unfaded();
     let mut d = Parts::default();
     d.extend([pad]);
@@ -282,8 +282,8 @@ fn a_source_of_another_kind_is_a_new_source_and_its_route_reads_the_declared_dep
 
     let pad = NodeDecl::new("pad", LevelConfig::new().cutoff(Hz::new(0.5)));
     let lfo = ModulatorDecl::lfo("follower", Lfo::sine().rate(BeatsPerCycle::of(0.5)));
-    let range = RangeDecl::new(pad.ends::<f32>().cutoff(), Hz::new(0.0)..Hz::new(1.0)).unwrap();
-    let route = lfo.modulate(pad.ends::<f32>().cutoff(), Bipolar::of(0.25));
+    let range = RangeDecl::new(pad.ends().cutoff(), Hz::new(0.0)..Hz::new(1.0)).unwrap();
+    let route = lfo.modulate(pad.ends().cutoff(), Bipolar::of(0.25));
     let wire = Mention::new("pad").connect(MainOutput).unfaded();
     let mut d = Parts::default();
     d.extend([pad]);
@@ -311,10 +311,9 @@ fn a_route_scaled_by_a_macro_swings_by_the_product() {
         let level = NodeDecl::new("level", LevelConfig::new());
         let lfo = ModulatorDecl::lfo("lfo", Lfo::sine().rate(BeatsPerCycle::of(0.5)));
         let scale = ModulatorDecl::macro_("scale", Macro(value));
-        let range =
-            RangeDecl::new(level.ends::<f32>().cutoff(), Hz::new(0.0)..Hz::new(1.0)).unwrap();
+        let range = RangeDecl::new(level.ends().cutoff(), Hz::new(0.0)..Hz::new(1.0)).unwrap();
         let route = lfo
-            .modulate(level.ends::<f32>().cutoff(), Bipolar::of(0.4))
+            .modulate(level.ends().cutoff(), Bipolar::of(0.4))
             .scaled_by(&scale, Bipolar::of(1.0));
         let mut d = Parts::default();
         d.extend([level]);
@@ -343,7 +342,7 @@ fn a_route_scaled_by_a_macro_swings_by_the_product() {
 fn a_declared_automation_replaces_the_knob_until_it_is_left_out() {
     let parts = |automated: bool| {
         let level = NodeDecl::new("level", LevelConfig::new());
-        let end = level.ends::<f32>().cutoff();
+        let end = level.ends().cutoff();
         let range = RangeDecl::new(end.clone(), Hz::new(0.0)..Hz::new(1.0)).unwrap();
         let mut curve = Trajectory::new();
         curve.add_breakpoint(Breakpoint::new(Beat::new(0.0), Hz::new(0.8)));
@@ -447,7 +446,7 @@ fn a_second_route_between_a_source_and_an_end_is_refused() {
     let mut s = offline_48k();
     let level = NodeDecl::new("level", LevelConfig::new());
     let lfo = ModulatorDecl::lfo("lfo", Lfo::sine());
-    let end = level.ends::<f32>().cutoff();
+    let end = level.ends().cutoff();
     let range = RangeDecl::new(end.clone(), Hz::new(0.0)..Hz::new(1.0)).unwrap();
     let a = lfo.modulate(end.clone(), Bipolar::of(0.1));
     let b = lfo
@@ -473,7 +472,7 @@ fn a_route_from_an_undeclared_source_is_refused() {
     let mut s = offline_48k();
     let level = NodeDecl::new("level", LevelConfig::new());
     let lfo = ModulatorDecl::lfo("lfo", Lfo::sine());
-    let end = level.ends::<f32>().cutoff();
+    let end = level.ends().cutoff();
     let range = RangeDecl::new(end.clone(), Hz::new(0.0)..Hz::new(1.0)).unwrap();
     let route = lfo.modulate(end, Bipolar::of(0.1));
     let mut d = Parts::default();
@@ -489,9 +488,7 @@ fn a_route_from_an_undeclared_source_is_refused() {
 fn an_end_on_an_undeclared_node_is_refused() {
     let mut s = offline_48k();
     let lfo = ModulatorDecl::lfo("lfo", Lfo::sine());
-    let end = Mention::new("ghost")
-        .ends::<common::declared::Level>()
-        .cutoff();
+    let end = Mention::new("ghost").ends::<LevelConfig>().cutoff();
     let range = RangeDecl::new(end.clone(), Hz::new(0.0)..Hz::new(1.0)).unwrap();
     let route = lfo.modulate(end, Bipolar::of(0.1));
     let mut d = Parts::default();
@@ -507,7 +504,7 @@ fn a_param_of_another_node_type_is_refused() {
     let mut s = offline_48k();
     let level = NodeDecl::new("level", LevelConfig::new());
     let lfo = ModulatorDecl::lfo("lfo", Lfo::sine());
-    let end = Mention::new("level").ends::<Hum>().cutoff();
+    let end = Mention::new("level").ends::<HumConfig>().cutoff();
     let range = RangeDecl::new(end.clone(), Hz::new(0.0)..Hz::new(1.0)).unwrap();
     let route = lfo.modulate(end, Bipolar::of(0.1));
     let mut d = Parts::default();
@@ -529,7 +526,7 @@ fn a_route_into_a_param_without_a_range_is_refused() {
     let mut s = offline_48k();
     let level = NodeDecl::new("level", LevelConfig::new());
     let lfo = ModulatorDecl::lfo("lfo", Lfo::sine());
-    let route = lfo.modulate(level.ends::<f32>().cutoff(), Bipolar::of(0.1));
+    let route = lfo.modulate(level.ends().cutoff(), Bipolar::of(0.1));
     let mut d = Parts::default();
     d.extend([level]);
     d.extend([lfo]);
@@ -548,7 +545,7 @@ fn a_route_that_closes_a_cycle_is_refused_with_nothing_applied() {
     let mut s = offline_48k();
     let level = NodeDecl::new("level", LevelConfig::new());
     let follower = ModulatorDecl::follower("follower", common::meter(), &level);
-    let end = level.ends::<f32>().cutoff();
+    let end = level.ends().cutoff();
     let range = RangeDecl::new(end.clone(), Hz::new(0.0)..Hz::new(1.0)).unwrap();
     let route = follower.modulate(end, Bipolar::of(0.5));
     let mut d = Parts::default();

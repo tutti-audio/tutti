@@ -54,17 +54,17 @@ macro_rules! param_methods {
             }
         )+}
 
-        impl<K: Clone, N: ?Sized> Ends<K, N> {$(
+        impl<K: Clone, C: ?Sized> Ends<K, C> {$(
             #[doc = concat!(
                 "The node's `", stringify!($kind), "` param as an end, in the unit the node ",
-                "declares it in (only a node that declares it has this method)."
+                "declares it in (only a config whose node declares it has this method)."
             )]
             #[must_use]
-            pub fn $name(&self) -> ParamEnd<K, <N as HasParam<{ UnitParam::$kind as u16 }>>::Unit>
+            pub fn $name(&self) -> ParamEnd<K, <C as HasParam<{ UnitParam::$kind as u16 }>>::Unit>
             where
-                N: HasParam<{ UnitParam::$kind as u16 }> + 'static,
+                C: HasParam<{ UnitParam::$kind as u16 }> + 'static,
             {
-                ParamEnd::new(self.key.clone(), UnitAddr::first(UnitParam::$kind), TypeId::of::<N>())
+                ParamEnd::new(self.key.clone(), UnitAddr::first(UnitParam::$kind), TypeId::of::<C>())
             }
 
             #[doc = concat!(
@@ -72,11 +72,11 @@ macro_rules! param_methods {
                 "that kind (`", stringify!($name), "()` is index 0), as an end."
             )]
             #[must_use]
-            pub fn $at(&self, index: u8) -> ParamEnd<K, <N as HasParam<{ UnitParam::$kind as u16 }>>::Unit>
+            pub fn $at(&self, index: u8) -> ParamEnd<K, <C as HasParam<{ UnitParam::$kind as u16 }>>::Unit>
             where
-                N: HasParams<{ UnitParam::$kind as u16 }> + 'static,
+                C: HasParams<{ UnitParam::$kind as u16 }> + 'static,
             {
-                ParamEnd::new(self.key.clone(), UnitAddr::new(UnitParam::$kind, index), TypeId::of::<N>())
+                ParamEnd::new(self.key.clone(), UnitAddr::new(UnitParam::$kind, index), TypeId::of::<C>())
             }
         )+}
     };

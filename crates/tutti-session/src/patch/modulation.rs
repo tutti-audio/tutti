@@ -9,7 +9,7 @@
 //!   cannot scale a depth.
 //! - [`Modulation`] is a route from a source into an end, made by
 //!   [`modulate`](ModulatorDecl::modulate).
-//! - An end is what a route drives: a [`ParamEnd`] (`node.ends::<f32>().cutoff()`)
+//! - An end is what a route drives: a [`ParamEnd`] (`node.ends().cutoff()`)
 //!   or a [`MixEnd`] (`node.mix()`). [`ModEnd`] is what they share, sealed.
 //! - [`RangeDecl`] is the range an end's depth is a fraction of, and
 //!   [`AutomateDecl`] the curve a lane follows in place of the end's knob.
@@ -20,8 +20,7 @@ use std::marker::PhantomData;
 use std::ops::Range;
 use std::sync::Arc;
 
-use tutti_buffers::Float;
-use tutti_graph::{NodeConfig, ParamRange};
+use tutti_graph::ParamRange;
 use tutti_modulation::{Curve, Law, Lfo, Macro, NoteEnvelope, Polarity, SignalKind, TimeSource};
 use tutti_nodes::automation::Trajectory;
 use tutti_units::{Ballistics, Bipolar, UnitAddr};
@@ -57,13 +56,13 @@ pub(crate) mod sealed {
 
     use super::End;
 
-    /// An end as the patch places it: what it names, the node type a param is
-    /// declared by, and the range it has when none is declared.
+    /// An end as the patch places it: what it names, the config type a param
+    /// is declared by, and the range it has when none is declared.
     #[derive(Clone, Debug)]
     pub struct Placed<K> {
         pub end: End<K>,
-        /// The node type the end was named through: a param end is the param
-        /// of that type of node only.
+        /// The config type the end was named through: a param end is the
+        /// param of a node declared with that config only.
         pub owner: Option<TypeId>,
         /// The range of an end whose unit has one the session knows.
         pub whole: Option<ParamRange>,
@@ -85,7 +84,7 @@ pub trait ModEnd<K>: sealed::Sealed<K> {
 }
 
 /// The param of a declared node, in the unit `U` the node declares it in.
-/// Made by [`Ends`]' methods (`node.ends::<f32>().cutoff()`).
+/// Made by [`Ends`]' methods (`node.ends().cutoff()`).
 pub struct ParamEnd<K, U> {
     key: K,
     addr: UnitAddr,
@@ -153,20 +152,20 @@ impl<K: Clone> ModEnd<K> for MixEnd<K> {
     type Unit = tutti_units::Mix;
 }
 
-/// The ends of a declared node of the type `N`: its params, by the methods
+/// The ends of a declared node whose config is of the type `C`: its params, by the methods
 /// the node's declaration gives (`cutoff()`, `threshold_at(2)`, ...). Made by
 /// [`NodeDecl::ends`] and [`Mention::ends`].
 #[derive(Clone, Debug)]
-pub struct Ends<K, N: ?Sized> {
+pub struct Ends<K, C: ?Sized> {
     pub(crate) key: K,
-    node: PhantomData<fn() -> N>,
+    config: PhantomData<fn() -> C>,
 }
 
-impl<K, N: ?Sized> Ends<K, N> {
+impl<K, C: ?Sized> Ends<K, C> {
     fn new(key: K) -> Self {
         Self {
             key,
-            node: PhantomData,
+            config: PhantomData,
         }
     }
 }
@@ -178,13 +177,9 @@ impl<K: Clone, C> NodeDecl<K, C> {
         MixEnd(self.key.clone())
     }
 
-    /// The ends of the node `C` builds at the float `F` the session runs at:
-    /// `lp.ends::<f32>().cutoff()`.
+    /// The ends of the node: `lp.ends().cutoff()`.
     #[must_use]
-    pub fn ends<F: Float>(&self) -> Ends<K, C::Node>
-    where
-        C: NodeConfig<F>,
-    {
+    pub fn ends(&self) -> Ends<K, C> {
         Ends::new(self.key.clone())
     }
 }
@@ -196,12 +191,12 @@ impl<K: Clone> Mention<K> {
         MixEnd(self.0.clone())
     }
 
-    /// The ends of the node declared under the key, which is a node of the
-    /// type `N`: `Mention::new("lp").ends::<LowpassNode<f32>>().cutoff()`. A
-    /// patch whose node under the key is of another type is refused
+    /// The ends of the node declared under the key with a config of the type
+    /// `C`: `Mention::new("lp").ends::<LowpassConfig>().cutoff()`. A patch
+    /// whose declaration under the key has another config type is refused
     /// ([`PatchError::NoSuchParam`](crate::PatchError::NoSuchParam)).
     #[must_use]
-    pub fn ends<N: ?Sized>(&self) -> Ends<K, N> {
+    pub fn ends<C: ?Sized>(&self) -> Ends<K, C> {
         Ends::new(self.0.clone())
     }
 }

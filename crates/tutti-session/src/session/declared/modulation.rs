@@ -126,19 +126,19 @@ pub(super) fn check_mods<K: AppKey, F: PatchFloat>(
     kept: &Kept<K, F>,
     mods: &ModDecls<K>,
 ) -> Result<(), PatchError<K>> {
-    let node_type = |key: &K| -> Option<TypeId> {
+    let config_type = |key: &K| -> Option<TypeId> {
         let declaration = planned
             .nodes
             .iter()
             .find(|p| &p.key == key)
             .map(|p| &p.declaration)
             .or_else(|| kept.nodes.get(key).map(|stored| &stored.declaration))?;
-        declaration.body.node().map(|config| config.node_type())
+        declaration.body.node().map(|config| config.config_type())
     };
     let placed = |at: &Placed<K>| -> Result<(), PatchError<K>> {
         declared_node(planned, at.end.key())?;
         match (&at.end, at.owner) {
-            (End::Param(..), Some(owner)) if node_type(at.end.key()) != Some(owner) => {
+            (End::Param(..), Some(owner)) if config_type(at.end.key()) != Some(owner) => {
                 Err(PatchError::NoSuchParam(at.end.clone()))
             }
             _ => Ok(()),
