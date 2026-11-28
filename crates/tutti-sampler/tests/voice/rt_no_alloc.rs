@@ -697,8 +697,8 @@ fn voice_pool_update_stretch_drain_is_allocation_free() {
     );
 }
 
-/// The body that runs inside the re-exec'd child: enqueue an `UpdateStretch`
-/// and drain it under an `RtScope`. Exits cleanly today (drain is
+/// The body that runs inside the re-exec'd child: publish a table whose row
+/// stretches and drain its install under an `RtScope`. Exits cleanly today (drain is
 /// alloc-free); a regression that allocates on the drain aborts it.
 fn run_stretch_drain_under_guard() {
     let wave = sine_wave(2.0, 48_000.0);
@@ -1018,8 +1018,7 @@ fn update_loop_drain_is_allocation_free_at_six_channels() {
 ///
 /// `VoiceNode::drain_commands` runs at the top of every `process`, which
 /// is the audio callback. The pool's drain is careful for a reason its own
-/// `AddVoice` doc spells out — a command that carries a `Voice` or a stretch
-/// filter has to be *built* on the control thread, or the callback pays for it.
+/// `Install` message shows — a message that carries a `Voice` or a vocoder has to be *built* on the control thread, or the callback pays for it.
 ///
 /// A node's placement is a `Copy` window in a `Publisher` cell, read once
 /// per block and applied as a field write when it changed, so this should be

@@ -469,6 +469,7 @@ shallow-module tutti_rt
 shallow-module tutti_rt::gauge
 shallow-module tutti_rt::pos_ring
 shallow-module tutti_rt::ring
+shallow-module tutti_sampler::voice::node_config
 shallow-module tutti_session::session::parts
 shallow-module tutti_session::value::batch
 shallow-module tutti_shared_plugin::core

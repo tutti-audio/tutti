@@ -184,7 +184,7 @@ impl<F: SamplerFloat> VoiceNode<F> {
     ///
     /// Skipping that step is how a standalone stretched voice reads DRY forever
     /// — no stretch, no pitch shift, and no error — because
-    /// `PlaybackSlot::with_channels` always leaves the field `None` and nothing
+    /// `PlaybackSlot::new` always leaves the field `None` and nothing
     /// else on this path fills it in.
     pub(crate) fn of_voice(voice: Voice<F>, channels: ChannelLayout, steering: Steering) -> Self {
         let stretch = stretch_wanted(&voice.play).then(|| stretched::vocoder::<F>(channels, true));
@@ -410,8 +410,7 @@ impl<F: SamplerFloat> VoiceNode<F> {
 
     /// What the node declares to the cost model: `Moderate` for a plain
     /// read, `Heavy` with a vocoder. A node's vocoder is built with it or
-    /// never (`UpdateStretch` reaches only a pool's slots), so every read of
-    /// the shape gives the same class.
+    /// never, so every read of the shape gives the same class.
     fn cost(&self) -> tutti_graph::Cost {
         if self.slot.stretch.is_some() {
             tutti_graph::Cost::Heavy
