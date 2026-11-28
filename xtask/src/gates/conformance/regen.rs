@@ -223,6 +223,42 @@ fn midi_header(doc: &midi_spec::Doc) -> String {
     out
 }
 
+/// The comment lines that open `webmidi.txt`: its source, columns and id grammar.
+const WEBMIDI_HEADER: &str = "\
+# Web MIDI API inventory (W3C Working Draft 25 November 2026,
+# https://www.w3.org/TR/2026/WD-webmidi-20261125/). The spec text is not in the
+# repo: `TUTTI_WEBMIDI_SPEC=<dir> cargo xtask conformance-inventory webmidi`
+# regenerates the id, kind, section and facts columns and the digest from the
+# HTML of that draft, a `webmidi*.html` in that directory, and refuses any other
+# version; the other columns are written by hand, in our own words. `cargo xtask
+# check-conformance` holds the generated columns to the text when
+# `TUTTI_WEBMIDI_SPEC` is set. Nothing of the spec is quoted here: ids, section
+# numbers, keyword kinds and functional facts only.
+#
+# Columns: id | side | maturity | kind | section | paraphrase | facts | na-kind | cite | digest
+# digest is the FNV-1a 64 of the row's sentence, whitespace normalised: the hand
+# columns follow it when a revision shifts the numbers. side `changed` is a row
+# whose sentence changed under hand columns: reread it and rewrite them.
+#
+# Ids:
+#   webmidi/<section>[/<name>]#<n>  the nth unit under the numbered section
+#                                 (2 Conformance, 4 Obtaining Access, 5 The MIDI
+#                                 API; the others hold no requirement) and the
+#                                 attribute, method, member or enum value <name>
+#                                 whose definition holds it. A unit is a
+#                                 sentence, or a whole list item (an algorithm
+#                                 step: fact step=1). kind: MUST is required,
+#                                 SHOULD recommended (the spec reads only the
+#                                 all-capital words); MUST NOT and SHOULD NOT
+#                                 keep the kind and carry the fact neg=1; a step
+#                                 takes the kind of the paragraph that opens its
+#                                 list; a unit with none has no kind.
+# side: agent (what the user agent does, which a page may rely on), page (what
+# a page does or may do) (todo marks a row not yet read). A row that states
+# nothing a page can observe or do, such as a variable an algorithm names, is not
+# applicable: na-kind other-side with its cite.
+";
+
 /// What a regeneration of an inventory with sentence rows did.
 #[derive(Debug)]
 pub(in crate::gates) struct Regen {
@@ -273,13 +309,31 @@ impl Regen {
         existing: Option<&str>,
         items: &[midi_spec::Item],
     ) -> Result<Self, String> {
-        let old = parsed(doc.file, existing)?;
+        Self::sentences(midi_header(doc), doc.file, existing, items)
+    }
+
+    /// The text of the Web MIDI inventory for the extracted `items`, as
+    /// [`Regen::midi`] makes a MIDI file's.
+    pub(in crate::gates) fn webmidi(
+        existing: Option<&str>,
+        items: &[midi_spec::Item],
+    ) -> Result<Self, String> {
+        Self::sentences(WEBMIDI_HEADER.to_owned(), "webmidi.txt", existing, items)
+    }
+
+    fn sentences(
+        header: String,
+        file: &str,
+        existing: Option<&str>,
+        items: &[midi_spec::Item],
+    ) -> Result<Self, String> {
+        let old = parsed(file, existing)?;
         let keys: Vec<(&str, &str)> = items
             .iter()
             .map(|i| (i.id.as_str(), i.text.as_str()))
             .collect();
         let carried = carry::carry(old, &keys);
-        let mut out = Self::new(midi_header(doc), &carried);
+        let mut out = Self::new(header, &carried);
         for (n, (it, fate)) in items.iter().zip(carried.fates).enumerate() {
             if fate == Fate::New {
                 out.added.push(it.id.clone());

@@ -61,6 +61,7 @@ mod use_tree;
 mod value_traits;
 mod values;
 mod vst3_sdk;
+mod webmidi_spec;
 mod width;
 
 pub(crate) use public_api_counts::{
@@ -240,6 +241,7 @@ pub(crate) const GATES: &[GateDef] = &[
             sys.as_ref().map(|t| t as &dyn Tree).map_err(Clone::clone),
             &midi_spec_text,
             &sf2_spec_text,
+            &webmidi_spec_text,
             require,
         )
     }),
@@ -327,13 +329,35 @@ fn sf2_spec_text() -> Result<String, String> {
     spec_text(sf2_spec::ENV, sf2_spec::SOURCE)
 }
 
-/// The `.txt` whose name starts with `source` under the directory the
-/// variable `var` names, or else what `pdftotext -layout` makes of the `.pdf`.
-fn spec_text(var: &str, source: &str) -> Result<String, String> {
+/// The text of the Web MIDI API spec: the `.html` of it in the
+/// `TUTTI_WEBMIDI_SPEC` directory.
+fn webmidi_spec_text() -> Result<String, String> {
+    let (dir, all) = spec_dir(webmidi_spec::ENV)?;
+    let html = spec_text::pick(&all, webmidi_spec::SOURCE, ".html")?.ok_or_else(|| {
+        format!(
+            "no {}* .html under {} ({})",
+            webmidi_spec::SOURCE,
+            dir.display(),
+            webmidi_spec::ENV
+        )
+    })?;
+    let bytes = fs::read(dir.join(&html)).map_err(|e| format!("cannot read {html}: {e}"))?;
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+/// The directory the variable `var` names and the files under it.
+fn spec_dir(var: &str) -> Result<(PathBuf, Vec<String>), String> {
     let dir = std::env::var_os(var)
         .map(PathBuf::from)
         .ok_or_else(|| format!("{var} is not set"))?;
     let all = RealTree { root: dir.clone() }.files(".", &|_| false);
+    Ok((dir, all))
+}
+
+/// The `.txt` whose name starts with `source` under the directory the
+/// variable `var` names, or else what `pdftotext -layout` makes of the `.pdf`.
+fn spec_text(var: &str, source: &str) -> Result<String, String> {
+    let (dir, all) = spec_dir(var)?;
     let find = |ext: &str| spec_text::pick(&all, source, ext);
     if let Some(txt) = find(".txt")? {
         let bytes = fs::read(dir.join(&txt)).map_err(|e| format!("cannot read {txt}: {e}"))?;
@@ -423,8 +447,9 @@ pub(crate) fn conformance_inventory(root: &Path, format: &str) -> Result<(), Str
         "midi" => midi_inventory(root),
         "sf2" => sf2_inventory(root),
         "vst3" => vst3_inventory(root),
+        "webmidi" => webmidi_inventory(root),
         _ => Err(format!(
-            "no inventory extractor for `{format}` (`clap`, `vst3`, `midi` or `sf2`)"
+            "no inventory extractor for `{format}` (`clap`, `vst3`, `midi`, `sf2` or `webmidi`)"
         )),
     }
 }
@@ -448,6 +473,17 @@ fn vst3_inventory(root: &Path) -> Result<(), String> {
         println!("removed {id}: its row is gone from the file; check its tests' tags");
     }
     Ok(())
+}
+
+fn webmidi_inventory(root: &Path) -> Result<(), String> {
+    let repo = RealTree {
+        root: root.to_path_buf(),
+    };
+    let items = webmidi_spec::extract(&webmidi_spec_text()?)?;
+    let path = "testing/conformance/webmidi.txt";
+    let regen = conformance::Regen::webmidi(repo.read(path).as_deref(), &items)?;
+    let texts = items.iter().map(|i| (i.id.as_str(), i.text.as_str()));
+    regen.write(root, path, texts, items.len())
 }
 
 fn sf2_inventory(root: &Path) -> Result<(), String> {
