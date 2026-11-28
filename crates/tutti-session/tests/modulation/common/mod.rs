@@ -8,6 +8,7 @@ use tutti_session::Session;
 use tutti_units::{Ballistics, Samples, Seconds};
 
 pub(crate) mod bands;
+pub(crate) mod declared;
 pub(crate) mod probe;
 
 /// A stereo offline session with 256-frame blocks.

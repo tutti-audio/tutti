@@ -9,7 +9,7 @@ use super::{Kept, PatchError, Patched};
 use crate::patch::HoldsPlugin;
 use crate::patch::PatchFloat;
 use crate::patch::{
-    Body, Declaration, Declarations, Deps, PendingSection, WireDecl, WireEnds, WireId,
+    Body, Declaration, Declarations, Deps, ModDecls, PendingSection, WireDecl, WireEnds, WireId,
 };
 use crate::{AppKey, Graph};
 
@@ -23,6 +23,9 @@ pub(super) struct KeptSection<K> {
     pub(super) nodes: Vec<K>,
     pub(super) wires: Vec<WireId<K>>,
     pub(super) sections: Vec<K>,
+    /// Whether the body declared modulation: such a section runs again, as
+    /// what it declares of modulation is not held per section.
+    pub(super) mods: bool,
 }
 
 /// The record of `key` and of the sections inside it, outermost first.
@@ -88,6 +91,8 @@ pub(super) struct Decided<K, F: PatchFloat> {
     /// The declarations, each with what it does to its key's node.
     pub(super) nodes: Vec<(K, Declaration<Graph<F>>, Kind)>,
     pub(super) wires: Vec<WireDecl<K>>,
+    /// The modulation the patch and the sections that ran declare.
+    pub(super) mods: ModDecls<K>,
     /// The carried sections, the outermost of each carried subtree.
     pub(super) carried: Vec<K>,
     /// The keys and wires the carried subtrees declare.
@@ -125,6 +130,7 @@ impl<K: AppKey, F: PatchFloat> Decided<K, F> {
         Self {
             nodes,
             wires: patch.wires,
+            mods: patch.mods,
             carried: Vec::new(),
             carried_nodes: Vec::new(),
             carried_wires: Vec::new(),
@@ -147,6 +153,7 @@ impl<K: AppKey, F: PatchFloat> Decided<K, F> {
             nodes: inner.nodes.iter().map(|(key, _)| key.clone()).collect(),
             wires: inner.wires.iter().map(WireDecl::id).collect(),
             sections: inner.sections.iter().map(|s| s.key.clone()).collect(),
+            mods: !inner.mods.is_empty(),
         };
         for (key, declaration) in inner.nodes {
             self.declared_at.insert(key.clone(), self.nodes.len());
@@ -154,6 +161,7 @@ impl<K: AppKey, F: PatchFloat> Decided<K, F> {
             self.nodes.push((key, declaration, kind));
         }
         self.wires.extend(inner.wires);
+        self.mods.extend(inner.mods);
         self.queue.extend(inner.sections);
         self.evaluated.push((key, record));
     }
@@ -304,11 +312,12 @@ impl<K: AppKey, F: PatchFloat> Judge<'_, K, F> {
             && subtree(&kept.sections, &section.key)
                 .into_iter()
                 .all(|(_, record)| {
-                    let nodes = record.nodes.iter().all(|key| {
-                        kept.nodes
-                            .get(key)
-                            .is_some_and(|s| self.graph.contains(s.node))
-                    });
+                    let nodes = !record.mods
+                        && record.nodes.iter().all(|key| {
+                            kept.nodes
+                                .get(key)
+                                .is_some_and(|s| self.graph.contains(s.node))
+                        });
                     nodes
                         && record.wires.iter().all(|id| {
                             let known = [Some(id.source()), id.sink()]

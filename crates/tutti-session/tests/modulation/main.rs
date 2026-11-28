@@ -49,6 +49,8 @@ mod problems;
 mod automation_replace;
 // A source's feed follows its kind.
 mod source_kinds;
+// Modulation declared in a patch: sources, routes and ends by app keys.
+mod declared;
 // A route's polarity and curve, an LFO's rate and a macro's value are values:
 // staged at `set`, republished at the update.
 mod program_targets;
