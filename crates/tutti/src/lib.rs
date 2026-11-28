@@ -205,11 +205,11 @@ pub use tutti_session::{
     AddPluginError, AnyPlugin, AwaitingOp, Diagnostics, InProcessOp, ListedPreset, LoadInProcess,
     LoadOutOfProcess, LoadPlugin, LoadPreset, LoadPresetInProcess, LoadPresetOp,
     LoadPresetOutOfProcess, LoadedPlugin, LoadedPreset, LoadingPlugin, Op, Opened, OutOfProcessOp,
-    Plugin, PluginApplyError, PluginBuses, PluginChange, PluginEvent, PluginHealth, PluginInfo,
-    PluginInstance, PluginOp, PluginPresets, PortCounts, PresetStartError, RestoreState,
-    RestoreStateInProcess, RestoreStateOp, RestoreStateOutOfProcess, RestoredState, SaveState,
-    SaveStateInProcess, SaveStateOp, SaveStateOutOfProcess, Saved, StateStartError,
-    SwapPluginError,
+    Plugin, PluginApplyError, PluginBuses, PluginChange, PluginDecl, PluginEvent, PluginHealth,
+    PluginInfo, PluginInstance, PluginOp, PluginPatchError, PluginPresets, PortCounts,
+    PresetStartError, RestoreState, RestoreStateInProcess, RestoreStateOp,
+    RestoreStateOutOfProcess, RestoredState, SaveState, SaveStateInProcess, SaveStateOp,
+    SaveStateOutOfProcess, Saved, StateStartError, SwapPluginError,
 };
 #[cfg(all(feature = "session", feature = "analyze"))]
 pub use tutti_session::{
@@ -624,9 +624,9 @@ pub mod session {
     ))]
     pub use tutti_session::{AudioData, LoadAudio, LoadedAudio, LoadingAudio, Tier};
     pub use tutti_session::{
-        AutomationTake, MixRef, ModRouteId, ModSourceId, ModState, ModTarget, Mods, ModsView,
-        NoAutomation, NoSuchModRoute, NoSuchModSource, Problem, Ranged, RouteError, RouteInfo,
-        Scale, ScaleError, SourceError, SourceInfo, SourceName, TargetName,
+        AutomationTake, MixRef, ModRouteId, ModSource, ModSourceId, ModState, ModTarget, Mods,
+        ModsView, NoAutomation, NoSuchModRoute, NoSuchModSource, Problem, Ranged, RouteError,
+        RouteInfo, Scale, ScaleError, SourceError, SourceInfo, SourceName, TargetName,
     };
     #[cfg(feature = "device")]
     pub use tutti_session::{
@@ -779,12 +779,12 @@ pub mod measure {
 }
 
 /// Modulation (`tutti-modulation`): the sources and curves an application
-/// declares, and the `Lfo` and `Follower` that read them.
+/// declares, and the `Lfo` and `LevelFollower` that read them.
 pub mod modulation {
     pub use tutti_modulation::{
-        Amount, ControlSource, Corners, Curve, CurveSegment, DepthBy, Follower, LevelFollower, Lfo,
-        LfoRate, Macro, NoteAdsr, NoteEnvelope, Polarity, ProgramCompileError, ProgramError,
-        SignalKind, TargetDecl,
+        Amount, ControlSource, Corners, Curve, CurveSegment, DepthBy, LevelFollower, Lfo, LfoRate,
+        Macro, NoteAdsr, NoteEnvelope, Polarity, ProgramCompileError, ProgramError, SignalKind,
+        TargetDecl, TimeSource,
     };
     pub use tutti_modulation::{
         ControlProgram, InputLayer, Layer, LfoShape, PeriodPoint, SignalSource, SourceId, Waveform,
