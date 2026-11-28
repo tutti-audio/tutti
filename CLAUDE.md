@@ -237,8 +237,7 @@ stated where the value is declared:
 - A library with no `unsafe` carries `#![forbid(unsafe_code)]` (`cargo xtask check-ffi`).
 - Plugin FFI `unsafe` lives only in `tutti-clap-ffi`, `tutti-vst3-ffi`, `tutti-au-ffi` and
   `tutti-vst2-ffi`; the process edge's in `tutti-plugin-ipc-ffi`; MIDI's OS calls in
-  `tutti-alsa-ffi`, `tutti-coremidi-ffi`, `tutti-winmm-ffi` and `tutti-winmidi2-ffi` (Web MIDI
-  is `web-sys`, safe, in `tutti-midi-hardware`'s `backend/web`); the OS
+  `tutti-alsa-ffi`, `tutti-coremidi-ffi`, `tutti-winmm-ffi` and `tutti-winmidi2-ffi`; the OS
   calls (clock, thread priority, main-thread detection, denormal control) in
   `tutti-platform`. Everything above them forbids `unsafe`. Test-only `unsafe` is `tutti-fixtures`'.
 - Time, threads, thread priority, the main thread and denormal control come from

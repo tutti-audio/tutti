@@ -306,14 +306,15 @@ fn a_disconnected_port_faults_its_input() {
     assert_eq!(departed(&port("a", Some("Keys"), true)), None);
 }
 
-/// **`send` throws TypeError for data that is not a message and InvalidAccessError for SysEx
+/// **`send` throws TypeError for data that is not a message and NotAllowedError for SysEx
 /// without permission** (both: the port cannot carry it, so refused), InvalidStateError for a
 /// disconnected port (lost, and the output ends), and anything else is lost.
 #[test]
 fn a_thrown_send_is_counted_by_its_exception_name() {
     let of = SendFailure::from_dom_exception;
     assert_eq!(of("TypeError"), SendFailure::Invalid);
-    assert_eq!(of("InvalidAccessError"), SendFailure::Invalid);
+    assert_eq!(of("NotAllowedError"), SendFailure::Invalid);
+    assert_eq!(of("InvalidAccessError"), SendFailure::Other);
     assert_eq!(of("InvalidStateError"), SendFailure::Disconnected);
     assert_eq!(of("QuotaExceededError"), SendFailure::Other);
     assert_eq!(SendFailure::Invalid.losses(), Losses::refused(1));
