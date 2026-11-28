@@ -290,7 +290,7 @@ tutti_rt::id! {
 
 /// The source `key` names: a key of the session's own declarations is minted
 /// from a [`Mint`](tutti_rt::Mint), so it is never 0.
-fn source_id(key: SourceKey) -> ModSourceId {
+pub(crate) fn source_id(key: SourceKey) -> ModSourceId {
     ModSourceId::new(key.0).expect("a key the session minted is not 0")
 }
 
