@@ -83,7 +83,7 @@ impl Rig {
             .graph()
             .connect(handle.output(), MainOutput)
             .unwrap();
-        Ok(Self::played(session, node, Played::Handle(handle.erase())))
+        Ok(Self::played(session, node, Played::Handle(handle)))
     }
 
     fn played(mut session: Session, node: NodeKey, played: Played) -> Self {

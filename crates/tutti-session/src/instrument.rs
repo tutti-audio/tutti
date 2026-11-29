@@ -92,21 +92,18 @@ pub(crate) fn open_keys<F: tutti_buffers::Float>(
 /// A played instrument: its node, the strip after its main pair, and the
 /// [`MidiKeys`] that play it.
 ///
-/// `N` is the instrument's node type, and [`AnyNode`] for a node the session
-/// was given by its [`NodeKey`].
-///
 /// The keys are an event inlet's one producer, so the handle is not `Clone`:
 /// move it to the thread that plays, or share it behind a lock of your own on
 /// the control side.
-pub struct InstrumentHandle<N: ?Sized = AnyNode> {
-    node: Key<N>,
+pub struct InstrumentHandle {
+    node: Key<AnyNode>,
     main: [u16; 2],
     strip: Key<BusStripNode>,
     queue: Key<EventInletNode>,
     keys: MidiKeys,
 }
 
-impl<N: ?Sized> std::fmt::Debug for InstrumentHandle<N> {
+impl std::fmt::Debug for InstrumentHandle {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("InstrumentHandle")
             .field("node", &self.node)
@@ -117,26 +114,13 @@ impl<N: ?Sized> std::fmt::Debug for InstrumentHandle<N> {
     }
 }
 
-impl<N: ?Sized> InstrumentHandle<N> {
+impl InstrumentHandle {
     /// The instrument's own node, with all of its outputs and its event
     /// ports: wire a source of your own into
     /// [`event_input`](Key::event_input).
     #[must_use]
-    pub fn node(&self) -> Key<N> {
+    pub fn node(&self) -> Key<AnyNode> {
         self.node
-    }
-
-    /// The handle with its node's type forgotten, to keep handles of different
-    /// instruments in one collection.
-    #[must_use]
-    pub fn erase(self) -> InstrumentHandle {
-        InstrumentHandle {
-            node: Key::new(self.node.erase()),
-            main: self.main,
-            strip: self.strip,
-            queue: self.queue,
-            keys: self.keys,
-        }
     }
 
     /// The instrument's main pair, the output ports a host plays (the
@@ -204,16 +188,8 @@ impl<K: crate::AppKey, C: crate::Clock> Session<K, C> {
         &mut self,
         node: impl Into<NodeKey>,
     ) -> Result<InstrumentHandle, crate::Error> {
-        self.instrument_at(Key::new(node.into()), [0, 1])
-    }
-
-    fn instrument_at<N: ?Sized>(
-        &mut self,
-        node: Key<N>,
-        main: [u16; 2],
-    ) -> Result<InstrumentHandle<N>, crate::Error> {
-        let key = node;
-        let node = node.erase();
+        let node = node.into();
+        let main = [0, 1];
         let why = |why| crate::Error::NotInstrument { node, why };
         if !self.graph_ref().contains(node) {
             return Err(why(NotInstrument::Missing));
@@ -262,7 +238,7 @@ impl<K: crate::AppKey, C: crate::Clock> Session<K, C> {
         graph.connect(OutputPort::new(node, usize::from(main[0])), strip.input(0))?;
         graph.connect(OutputPort::new(node, usize::from(main[1])), strip.input(1))?;
         Ok(InstrumentHandle {
-            node: key,
+            node: Key::new(node),
             main,
             strip,
             queue,

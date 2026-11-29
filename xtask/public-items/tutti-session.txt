@@ -296,7 +296,6 @@ fn input::InputConfig::sample_format
 fn input::InputDecl::new
 fn input::Session::input
 fn input::Session::open_input
-fn instrument::InstrumentHandle::erase
 fn instrument::InstrumentHandle::gain
 fn instrument::InstrumentHandle::keys
 fn instrument::InstrumentHandle::keys_mut
