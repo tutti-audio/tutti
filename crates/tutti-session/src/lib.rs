@@ -352,8 +352,8 @@ pub use sampler::{OpenStream, OpenStreamError, OpenedStream, OpeningStream, Samp
 #[cfg(feature = "plugin")]
 pub use session::PluginPatchError;
 pub use session::{
-    AppKey, InletLeaseError, MainOutputTopologyStatus, ModProblem, ModTargetError, PHASES,
-    PatchError, Patched, Phase, PhaseCx, Session, SessionEvent,
+    AppKey, EventTapEnd, InletLeaseError, MainOutputTopologyStatus, ModProblem, ModTargetError,
+    PHASES, PatchError, Patched, Phase, PhaseCx, Session, SessionEvent, TapEndError,
 };
 #[cfg(feature = "midi")]
 pub use session::{LeaseError, MidiNodes};

@@ -22,6 +22,7 @@ use crate::patch::InstrumentDecl;
 use crate::patch::{
     ChannelEnds, Declarations, GainEnd, IntoPatch, NodeDecl, PatchTarget, WireDecl, WireEnds,
 };
+use crate::session::Role;
 use crate::{BusWire, ChannelWire, EventWire, MainBusWire, MainOutput, Weighted, Wire};
 
 pub(crate) mod sealed {
@@ -107,6 +108,39 @@ impl<K, W: Wire> InputEnd<K, W> {
             key,
             port,
             kind: PhantomData,
+        }
+    }
+}
+
+impl<K> OutputEnd<K, ChannelWire> {
+    /// The key, the role the key's node plays at this end, and the output
+    /// channel.
+    pub(crate) fn channel(&self) -> (&K, Role, usize) {
+        match self.port {
+            Out::Channel(i) => (&self.key, Role::Strip, i),
+            #[cfg(feature = "midi")]
+            Out::NodeChannel(i) => (&self.key, Role::Node, i),
+            _ => unreachable!("a channel end's port is a channel"),
+        }
+    }
+}
+
+impl<K> OutputEnd<K, EventWire> {
+    /// The key and the event output.
+    pub(crate) fn event(&self) -> (&K, u16) {
+        match self.port {
+            Out::Event(i) => (&self.key, i),
+            _ => unreachable!("an event end's port is an event port"),
+        }
+    }
+}
+
+impl<K> InputEnd<K, EventWire> {
+    /// The key and the event input.
+    pub(crate) fn event(&self) -> (&K, u16) {
+        match (&self.key, self.port) {
+            (Some(key), In::Event(i)) => (key, i),
+            _ => unreachable!("an event end names a node's event port"),
         }
     }
 }

@@ -2,11 +2,50 @@
 //! and (feature `midi`) the engine's MIDI nodes and the `Session::midi` handle.
 
 use tutti_engine::{BlockCounts, Load};
-use tutti_graph::{MeterReader, TapReader};
+use tutti_graph::{
+    CloseError, EventTapId, EventTapOptions, EventTapReader, MeterId, MeterReader, MissingSource,
+    TapAlign, TapId, TapOptions, TapReader,
+};
 use tutti_rt::{Counter, Gauge};
 use tutti_units::Samples;
 
-use crate::{AppKey, Clock, Session};
+use crate::patch::KeyError;
+use crate::{AppKey, ChannelWire, Clock, EventTapPort, EventWire, InputEnd, OutputEnd, Session};
+
+/// Why a tap, a meter or an analyzer was not opened on an end. Nothing is
+/// opened on either.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum TapEndError<K> {
+    /// The end's key names no node in the graph: no patch declares it, or its
+    /// node was removed by hand.
+    #[error(transparent)]
+    Key(#[from] KeyError<K>),
+    /// The node has no such port.
+    #[error(transparent)]
+    Missing(#[from] MissingSource),
+}
+
+/// The event port an event tap copies: an output or an input end.
+#[derive(Clone, Debug)]
+pub enum EventTapEnd<K> {
+    /// An event output: what the port wrote.
+    Output(OutputEnd<K, EventWire>),
+    /// An event input: what the node is handed there this block.
+    Input(InputEnd<K, EventWire>),
+}
+
+impl<K> From<OutputEnd<K, EventWire>> for EventTapEnd<K> {
+    fn from(end: OutputEnd<K, EventWire>) -> Self {
+        Self::Output(end)
+    }
+}
+
+impl<K> From<InputEnd<K, EventWire>> for EventTapEnd<K> {
+    fn from(end: InputEnd<K, EventWire>) -> Self {
+        Self::Input(end)
+    }
+}
 
 impl<K: AppKey, C: Clock> Session<K, C> {
     /// Opens the tap on **what the engine renders**: every output channel at
@@ -16,7 +55,7 @@ impl<K: AppKey, C: Clock> Session<K, C> {
     /// after the engine has written the tap. It is read through the same
     /// [`TapReader`] as a plan tap, and is the default way to record what the
     /// output sounds like. A transport stop fades in it as it does in the
-    /// engine's output, so a take has no click there; [`Taps::open_main_output`](crate::Taps::open_main_output) is the
+    /// engine's output, so a take has no click there; [`open_main_output_tap`](Self::open_main_output_tap) is the
     /// pre-fader signal of the graph, aligned by the compiler, and steps at a
     /// stop for a transport-gated source.
     ///
@@ -64,6 +103,141 @@ impl<K: AppKey, C: Clock> Session<K, C> {
         id: crate::MainOutputReader,
     ) -> Result<crate::Reopened<C::Float>, crate::NotReopened> {
         self.graph.take_reopened(id)
+    }
+
+    /// Opens a plan tap on `sources`, one lane each: what
+    /// [`Taps::open_ports`](crate::Taps::open_ports) opens, with the ends of
+    /// the patch in place of ports. An instrument's audio end is its strip.
+    ///
+    /// # Errors
+    ///
+    /// [`TapEndError::Key`] for an end whose key no patch declares or whose
+    /// node was removed by hand, [`TapEndError::Missing`] for a port its node
+    /// does not have. The first end that fails is named and nothing is opened.
+    pub fn open_tap(
+        &mut self,
+        sources: &[OutputEnd<K, ChannelWire>],
+        options: TapOptions,
+    ) -> Result<TapReader<C::Float>, TapEndError<K>> {
+        let ports = self.output_ports(sources)?;
+        Ok(self.graph.taps().open_ports(&ports, options)?)
+    }
+
+    /// Closes the tap `id` ([`TapReader::id`]) now, as
+    /// [`Taps::close`](crate::Taps::close) does.
+    ///
+    /// # Errors
+    ///
+    /// [`CloseError::Tap`] when no tap `id` is open.
+    pub fn close_tap(&mut self, id: TapId) -> Result<(), CloseError> {
+        self.graph.taps().close(id)
+    }
+
+    /// Opens a tap on the graph's main outputs, `capacity` frames a lane:
+    /// [`Taps::open_main_output`](crate::Taps::open_main_output), the signal
+    /// of the graph before the device fold and the declick, which is not what
+    /// [`open_heard_tap`](Self::open_heard_tap) reads. Closed by
+    /// [`close_tap`](Self::close_tap).
+    ///
+    /// # Errors
+    ///
+    /// [`MissingSource`] for an output wired to a port its node does not
+    /// have.
+    pub fn open_main_output_tap(
+        &mut self,
+        capacity: Samples,
+    ) -> Result<TapReader<C::Float>, MissingSource> {
+        self.graph.taps().open_main_output(capacity)
+    }
+
+    /// Opens a tap on one event port, an output end or an input end:
+    /// [`Taps::open_event`](crate::Taps::open_event) with the end of the
+    /// patch in place of the port.
+    ///
+    /// # Errors
+    ///
+    /// [`TapEndError::Key`] for a key no patch declares or whose node was
+    /// removed by hand, [`TapEndError::Missing`] for a port its node does not
+    /// have.
+    pub fn open_event_tap(
+        &mut self,
+        source: impl Into<EventTapEnd<K>>,
+        options: EventTapOptions,
+    ) -> Result<EventTapReader, TapEndError<K>> {
+        let port: EventTapPort = match source.into() {
+            EventTapEnd::Output(end) => self.event_output_port(&end)?.into(),
+            EventTapEnd::Input(end) => self.event_input_port(&end)?.into(),
+        };
+        Ok(self.graph.taps().open_event(port, options)?)
+    }
+
+    /// Closes the event tap `id` ([`EventTapReader::id`]) now, as
+    /// [`Taps::close_event`](crate::Taps::close_event) does.
+    ///
+    /// # Errors
+    ///
+    /// [`CloseError::EventTap`] when no event tap `id` is open.
+    pub fn close_event_tap(&mut self, id: EventTapId) -> Result<(), CloseError> {
+        self.graph.taps().close_event(id)
+    }
+
+    /// Declares a level meter on `sources`, one channel each, and returns its
+    /// reader, off until [`enable`](MeterReader::enable):
+    /// [`Meters::open`](crate::Meters::open) with ends in place of ports.
+    ///
+    /// # Errors
+    ///
+    /// As [`open_tap`](Self::open_tap).
+    pub fn open_meter(
+        &mut self,
+        sources: &[OutputEnd<K, ChannelWire>],
+        align: TapAlign,
+    ) -> Result<MeterReader, TapEndError<K>> {
+        let ports = self.output_ports(sources)?;
+        Ok(self.graph.meters().open(&ports, align)?)
+    }
+
+    /// Closes the meter `id` ([`MeterReader::id`]) now, as
+    /// [`Meters::close`](crate::Meters::close) does.
+    ///
+    /// # Errors
+    ///
+    /// [`CloseError::Meter`] when no meter `id` is open.
+    pub fn close_meter(&mut self, id: MeterId) -> Result<(), CloseError> {
+        self.graph.meters().close(id)
+    }
+
+    /// Opens a tap on `sources` and an [`Analyzer`](crate::Analyzer) over it:
+    /// [`Taps::open_analyzer`](crate::Taps::open_analyzer) with ends in place
+    /// of ports.
+    ///
+    /// # Errors
+    ///
+    /// [`AnalyzerError::End`](crate::AnalyzerError::End) as
+    /// [`open_tap`](Self::open_tap), [`Measure`](crate::AnalyzerError::Measure)
+    /// and [`Bind`](crate::AnalyzerError::Bind) as the graph's.
+    #[cfg(feature = "analyze")]
+    pub fn open_analyzer<A>(
+        &mut self,
+        sources: &[OutputEnd<K, ChannelWire>],
+        analysis: A,
+        options: TapOptions,
+    ) -> Result<crate::Analyzer<A, C::Float>, crate::AnalyzerError<K>>
+    where
+        A: tutti_measure::Measure<C::Float>,
+        A::Context: crate::AudioContext,
+        for<'a> <A::Meter as tutti_measure::StreamMeter>::Input<'a>:
+            crate::AudioInput<'a, C::Float>,
+    {
+        let ports = self.output_ports(sources).map_err(TapEndError::from)?;
+        self.graph.taps().analyzer_over(&ports, analysis, options)
+    }
+
+    fn output_ports(
+        &self,
+        ends: &[OutputEnd<K, ChannelWire>],
+    ) -> Result<Vec<crate::OutputPort>, KeyError<K>> {
+        ends.iter().map(|end| self.output_port(end)).collect()
     }
 
     /// The main output meter: the level of each graph output channel, one

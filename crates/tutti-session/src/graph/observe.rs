@@ -68,6 +68,10 @@ pub(super) struct Held<F: Float> {
 /// fader) is not here: it is a writer in the engine's output buffer, which
 /// the graph does not own, so it is
 /// [`Session::open_heard_tap`](crate::Session::open_heard_tap).
+///
+/// A node declared under an app key is tapped on its ends with
+/// [`Session::open_tap`](crate::Session::open_tap); this door is for a node
+/// the graph added with no key.
 #[derive(Debug)]
 pub struct Taps<'g, F: Float = f32> {
     pub(super) graph: &'g mut Graph<F>,
@@ -75,6 +79,10 @@ pub struct Taps<'g, F: Float = f32> {
 
 /// The level meters of a [`Graph`]: per-channel peak and energy readers on its
 /// outputs or on any node's ports. Made by [`Graph::meters`].
+///
+/// A node declared under an app key is metered on its ends with
+/// [`Session::open_meter`](crate::Session::open_meter); this door is for a
+/// node the graph added with no key.
 #[derive(Debug)]
 pub struct Meters<'g, F: Float = f32> {
     pub(super) graph: &'g mut Graph<F>,
@@ -157,7 +165,7 @@ impl<F: Float> Taps<'_, F> {
     /// [`AnalyzerError::Measure`] when the analysis cannot be bound to the
     /// graph's rate and the tap's width, [`AnalyzerError::Bind`] when the
     /// tap's width has no view of the kind the meter takes, and
-    /// [`AnalyzerError::MissingSource`] for a source that is not in the graph
+    /// [`AnalyzerError::End`] for a source that is not in the graph
     /// now. Nothing is opened on an error.
     #[cfg(feature = "analyze")]
     pub fn open_analyzer<A>(
@@ -165,7 +173,25 @@ impl<F: Float> Taps<'_, F> {
         sources: &[OutputPort],
         analysis: A,
         options: TapOptions,
-    ) -> Result<Analyzer<A, F>, AnalyzerError>
+    ) -> Result<Analyzer<A, F>, AnalyzerError<std::convert::Infallible>>
+    where
+        A: tutti_measure::Measure<F>,
+        A::Context: AudioContext,
+        for<'a> <A::Meter as tutti_measure::StreamMeter>::Input<'a>: AudioInput<'a, F>,
+    {
+        self.analyzer_over::<A, std::convert::Infallible>(sources, analysis, options)
+    }
+
+    /// The analyzer over a tap on `sources`, whose open errors name keys of
+    /// type `K`: the graph's own door has none, the session's door has its
+    /// own.
+    #[cfg(feature = "analyze")]
+    pub(crate) fn analyzer_over<A, K>(
+        &mut self,
+        sources: &[OutputPort],
+        analysis: A,
+        options: TapOptions,
+    ) -> Result<Analyzer<A, F>, AnalyzerError<K>>
     where
         A: tutti_measure::Measure<F>,
         A::Context: AudioContext,
@@ -173,7 +199,9 @@ impl<F: Float> Taps<'_, F> {
     {
         let rate = self.graph.editor.prepare().sample_rate();
         let width = u16::try_from(sources.len()).unwrap_or(u16::MAX);
-        Analyzer::open(rate, width, &analysis, || self.open_ports(sources, options))
+        Analyzer::open(rate, width, &analysis, || {
+            Ok(self.open_ports(sources, options)?)
+        })
     }
 
     /// A tap on the graph's main outputs, aligned: lane `c` is output
