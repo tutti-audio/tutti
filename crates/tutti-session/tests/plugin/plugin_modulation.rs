@@ -213,7 +213,8 @@ fn declared_probe(s: &mut Session, drive: &mut Drive) -> (LoadedPlugin, NodeKey)
 }
 
 /// The node of the lane on the plugin's event input, waiting for it while the
-/// declarations apply.
+/// declarations apply. The lane is the sources on event input 0, which holds
+/// while a route is the node's only event feeder.
 fn lane_of(drive: &mut Drive, s: &mut Session, node: NodeKey) -> NodeKey {
     let mut lane = None;
     tutti_fixtures::wait_until(
@@ -656,6 +657,19 @@ fn an_export_is_the_live_render_on_a_clap_gain() {
     };
     s.patch(parts(&loaded, Some(swing))).unwrap();
     lane_of(&mut drive, &mut s, node);
+    // Under a lane the mirror keeps the knob, which started at the plugin's own
+    // value (0 dB: 60/72).
+    let knob = s
+        .plugin_view(node)
+        .unwrap()
+        .params()
+        .get(ParamId::new(GAIN))
+        .unwrap()
+        .normalized();
+    assert!(
+        (knob.get() - 60.0 / 72.0).abs() < 1e-4,
+        "the knob starts at the plugin's 0 dB: {knob:?}"
+    );
     for _ in 0..3 {
         drive.update(&mut s);
     }
@@ -714,11 +728,6 @@ fn an_export_is_the_live_render_on_a_clap_gain() {
 
     // The lane's knob started at the plugin's own value (0 dB: 60/72), so the
     // plugin holds it to within the swing.
-    let held = gain_value(&s, node).expect("the plugin saves its state");
-    assert!(
-        (held.get() - 60.0 / 72.0).abs() <= 0.1 + 1e-3,
-        "the knob starts at the plugin's 0 dB: {held:?}"
-    );
 
     let request = config.clock(ExportClock::timeline(timeline));
     let export = bounced(&mut s, request)

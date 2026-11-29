@@ -83,7 +83,8 @@ fn update(s: &mut Session, now: Instant) -> Vec<SessionEvent> {
 }
 
 /// Updates until `lanes` lanes feed the plugin's event input, and returns their
-/// nodes.
+/// nodes. The lanes are the sources on event input 0, which holds while routes
+/// are the node's only event feeders.
 fn lanes_of(s: &mut Session, node: NodeKey, lanes: usize) -> Vec<NodeKey> {
     let now = Instant::now();
     let mut found = Vec::new();
