@@ -216,7 +216,7 @@ impl<F: Float + Lerp> Kernel for PlateKernel<F> {
     }
 
     /// The bank's ceiling, or [`Tail::Unbounded`] when that is past what a graph takes as a
-    /// finite figure (`MAX_NODE_TAIL` at the prepared rate).
+    /// finite figure ([`MAX_NODE_TAIL`](tutti_graph::MAX_NODE_TAIL) at the prepared rate).
     fn tail(&self) -> Tail {
         self.running
             .as_ref()

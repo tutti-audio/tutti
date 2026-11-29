@@ -175,7 +175,7 @@ impl<F: Float + Lerp> Kernel for FreeverbKernel<F> {
     }
 
     /// The bank's ceiling (the room at its largest), or [`Tail::Unbounded`] when that is past what a graph takes as a finite figure
-    /// (`MAX_NODE_TAIL` at the prepared rate).
+    /// ([`MAX_NODE_TAIL`](tutti_graph::MAX_NODE_TAIL) at the prepared rate).
     fn tail(&self) -> Tail {
         self.running
             .as_ref()
