@@ -194,10 +194,6 @@ jobs:
           tool: wasm-bindgen@0.2.130
       - name: Virtual MIDI port
         run: |
-          uname -r; ls /dev/snd 2>&1 | head
-          find "/lib/modules/$(uname -r)" -name 'snd-seq*' -o -name 'snd-virmidi*' -o -name 'snd-rawmidi*' | head
-          grep -E 'SND_SEQUENCER|SND_VIRMIDI|SND_RAWMIDI' "/boot/config-$(uname -r)" 2>&1 | head
-          apt-cache search --names-only 'linux-modules' | grep -E 'aws|azure' | head
           sudo modprobe snd-seq-dummy || {
             sudo apt-get -o Acquire::Retries=5 update
             sudo apt-get -o Acquire::Retries=5 install -y --no-install-recommends "linux-modules-extra-$(uname -r)"
