@@ -487,7 +487,6 @@ fn modulation::AutomationTake::stop
 fn modulation::state::ModState::pending_resyncs
 fn modulation::state::ModState::problems
 fn modulation::state::ModState::resyncs_dropped
-fn modulation::state::Problem::route
 fn patch::InstrumentDecl::initial_gain
 fn patch::InstrumentDecl::key
 fn patch::InstrumentDecl::new
