@@ -7,8 +7,8 @@ use crate::{Answer, CiChange, PeerId, Polled, ReportEnd};
 use tutti_midi_ci::Initiator;
 use tutti_midi_ci::Muid;
 use tutti_midi_ci::{
-    CI_VERSION, CiCategories, CiDeviceId, CiHeader, CiMessage, Decoded, Destination, DeviceBody,
-    DiscoveryData, MaxSysexSize, ReplyData, ReplyVersion2,
+    CI_VERSION, CiCategories, CiDeviceId, CiHeader, CiMessage, Decoded, DeviceBody, DiscoveryData,
+    MaxSysexSize, ReplyData, ReplyVersion2,
 };
 use tutti_midi_device::INQUIRY_TIMEOUT;
 use tutti_ump::{

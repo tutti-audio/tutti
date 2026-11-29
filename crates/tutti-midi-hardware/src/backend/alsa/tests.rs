@@ -233,18 +233,6 @@ fn a_client_that_appears_is_added_and_listed() {
     assert_eq!(device.id.ordinal(), 0);
 }
 
-#[test]
-fn a_client_that_exits_is_removed_and_unlisted() {
-    let devices = Watched::open();
-    let name = unique("vanish");
-    let device = plug(&name);
-    let id = info(until(&devices, added(&name))).id;
-
-    drop(device);
-    until(&devices, removed(id.clone()));
-    assert!(devices.list().iter().all(|d| d.id != id));
-}
-
 /// On ALSA the identity is the name, so a saved device comes back as a
 /// same-name match and never as exact, whether it is the same client or
 /// another of that name.
@@ -296,6 +284,8 @@ fn a_port_gaining_its_capabilities_is_added_as_a_duplex() {
     assert_eq!(added.direction, tutti_midi_device::PortDirection::Duplex);
 }
 
+/// A client that exits is removed and unlisted, and a held input's id then
+/// refuses an open.
 #[test]
 fn an_input_held_when_its_device_vanishes_is_reported_removed() {
     let devices = Watched::open();
@@ -309,6 +299,7 @@ fn an_input_held_when_its_device_vanishes_is_reported_removed() {
     let connection = open_input_when_listed(&devices, &id, &ports);
     drop(device);
     until(&devices, removed(id.clone()));
+    assert!(devices.list().iter().all(|d| d.id != id), "unlisted");
     assert!(
         devices
             .open_input(

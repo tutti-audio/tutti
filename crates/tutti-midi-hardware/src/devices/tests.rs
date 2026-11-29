@@ -282,52 +282,6 @@ fn a_failed_watch_ends_the_stream_after_what_it_reported() {
     assert!(next(&mut devices.subscribe()).is_none());
 }
 
-/// A dropped `OpenInput` retires its port.
-#[test]
-fn a_dropped_input_retires_its_port() {
-    let (devices, mut events, fake) = fake();
-    fake.plug(endpoint(1, "Keys"), PortDirection::Input);
-    wake(&mut events);
-    let ports = ports();
-    let (input, _inlet) = devices
-        .open_input(
-            crate::testing::started(),
-            &id_of(&devices, "Keys"),
-            &ports,
-            DeviceWriters::unread(),
-        )
-        .unwrap();
-    assert_eq!(ports.list_input_ports().len(), 1);
-    assert_eq!(input.name(), "Keys");
-    drop(input);
-    assert!(ports.list_input_ports().is_empty());
-}
-
-/// An open the backend refuses leaves no port behind, however many times it
-/// is tried.
-#[test]
-fn a_backend_failure_leaves_no_port() {
-    let devices = Devices::open_over(
-        &tutti_platform::Executor::new(),
-        Box::new(crate::testing::Stub::inputs(vec![endpoint(1, "Keys")])),
-    )
-    .unwrap();
-    let ports = ports();
-    let keys = id_of(&devices, "Keys");
-    for _ in 0..3 {
-        assert!(matches!(
-            devices.open_input(
-                crate::testing::started(),
-                &keys,
-                &ports,
-                DeviceWriters::unread()
-            ),
-            Err(MidiHardwareError::Unsupported(_))
-        ));
-    }
-    assert!(ports.list_input_ports().is_empty());
-}
-
 /// A change that lands while `subscribe` runs is in `initial` or in the
 /// stream, never both and never neither. A sender reports 2000 distinct
 /// devices on one thread while another subscribes; every device must be

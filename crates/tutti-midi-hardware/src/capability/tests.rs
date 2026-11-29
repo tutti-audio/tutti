@@ -56,6 +56,7 @@ fn an_os_endpoint_is_the_active_protocol_and_the_blocks_it_declares() {
 
 /// An OS block the spec cannot hold is left out and the others stay, never
 /// clamped into a block it is not; a reserved protocol is spoken as MIDI 1.0.
+/// Spec: m2-104/6.1.1#1, m2-104/6.1.1#2
 #[test]
 fn an_os_block_the_spec_cannot_hold_is_left_out() {
     let endpoint = midi2(&[info(1), info(32), info(2)]);

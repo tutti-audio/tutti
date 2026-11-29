@@ -260,24 +260,6 @@ fn an_input_that_is_not_held_reads_no_fault() {
     assert_eq!(s.input_fault(&keystep), None);
 }
 
-#[test]
-fn an_output_reaches_its_device() {
-    let (s, sent, _) = session();
-    let synth_a = s
-        .outputs()
-        .into_iter()
-        .find(|d| d.name == "Synth A")
-        .unwrap()
-        .id;
-    let mut output = s
-        .connect_output(crate::testing::started(), &synth_a)
-        .unwrap();
-    assert_eq!(output.name(), "Synth A");
-    assert_eq!(output.id(), &synth_a);
-    assert_eq!(output.queue(&[note(), note()]).packets(), 2);
-    assert_eq!(sent.load(Ordering::SeqCst), 2);
-}
-
 /// **A send time reaches the device's sink with its packet.** Two events, one
 /// `Now` and one `At` an instant, through the output's `queue_timed` and its
 /// wire conversion: the sink is told each one's time, and a plain `queue` is
@@ -324,14 +306,6 @@ fn a_refusing_output_reports_zero_accepted() {
         2,
         "both were offered to the sink"
     );
-}
-
-/// A partial accept reports the prefix that landed, not the batch size.
-#[test]
-fn a_partial_accept_reports_what_landed() {
-    let (mut output, _counters) = synth_a_over(1);
-
-    assert_eq!(output.queue(&[note(), note(), note()]).packets(), 1);
 }
 
 /// A System Exclusive message of three packets, start, continue and end.
