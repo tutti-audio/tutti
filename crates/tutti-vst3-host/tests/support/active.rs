@@ -24,6 +24,11 @@ use tutti_vst3_host::{
     Vst3Sample, class_id,
 };
 
+/// A fresh panic guard for a module a test opens; nothing reads its count.
+pub(crate) fn panics() -> tutti_rt::PanicTally {
+    tutti_rt::PanicTally::new(tutti_rt::tally().writer())
+}
+
 /// VST3's activation at the width `T`: `activate_typed`, whose Processor is
 /// typed by it.
 #[derive(Debug)]
@@ -210,7 +215,7 @@ impl<T: Vst3Sample> ActiveExt<T> for Active<T> {
     }
 
     fn load_class(path: &Path, name: &str, rate: f64, frames: usize) -> Result<Self, LoadError> {
-        let library = Library::load(path).expect("the bundle opens");
+        let library = Library::load(path, panics()).expect("the bundle opens");
         let id = (0..library.count_classes())
             .filter_map(|i| library.class_info(i).ok())
             .find(|info| info.name == name)

@@ -851,6 +851,9 @@ pub enum News {
         nonfinite_blocks: tutti_units::Blocks,
         /// Parameter flushes the plugin failed between blocks.
         flushes_failed: tutti_units::Calls,
+        /// Calls of the plugin into a host callback that panicked, each
+        /// answered with the callback's fallback.
+        panicked_callbacks: tutti_units::Calls,
         /// The plugin's log lines the server lost before a reply carried them,
         /// a bare count: `Losses` is not a wire type (types stop at the IPC
         /// boundary).

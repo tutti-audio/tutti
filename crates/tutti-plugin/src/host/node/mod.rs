@@ -853,6 +853,7 @@ mod event_route_tests {
             lanes_lost: 1,
             nonfinite_blocks: tutti_units::Blocks::new(6),
             flushes_failed: tutti_units::Calls::new(7),
+            panicked_callbacks: tutti_units::Calls::new(2),
             log_lines_lost: tutti_units::Losses::lost(9),
         }));
         assert_eq!(
@@ -865,6 +866,7 @@ mod event_route_tests {
                 lanes_lost: 1,
                 nonfinite_blocks: tutti_units::Blocks::new(6),
                 flushes_failed: tutti_units::Calls::new(7),
+                panicked_callbacks: tutti_units::Calls::new(2),
                 log_lines_lost: tutti_units::Losses::lost(9),
             }
         );
@@ -876,6 +878,7 @@ mod event_route_tests {
             lanes_lost: 1,
             nonfinite_blocks: tutti_units::Blocks::new(6),
             flushes_failed: tutti_units::Calls::new(7),
+            panicked_callbacks: tutti_units::Calls::new(2),
             log_lines_lost: tutti_units::Losses::lost(9),
         }));
         assert_eq!(controls.server_losses().commands_refused, 5);

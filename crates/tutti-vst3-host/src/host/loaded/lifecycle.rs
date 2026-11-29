@@ -28,7 +28,8 @@ impl Vst3Loaded {
     pub fn probe(path: impl AsRef<Path>) -> Result<PluginInfo> {
         let path = path.as_ref();
         check_exists(path)?;
-        let library = Library::load(path)?;
+        // A probe answers metadata, so its panic count has no reader.
+        let library = Library::load(path, tutti_rt::PanicTally::new(tutti_rt::tally().writer()))?;
         ensure_has_classes(&library, path)?;
 
         let class = find_audio_class(&library, path)?;
@@ -53,7 +54,8 @@ impl Vst3Loaded {
     pub fn probe_all(path: impl AsRef<Path>) -> Result<Vec<PluginInfo>> {
         let path = path.as_ref();
         check_exists(path)?;
-        let library = Library::load(path)?;
+        // A probe answers metadata, so its panic count has no reader.
+        let library = Library::load(path, tutti_rt::PanicTally::new(tutti_rt::tally().writer()))?;
         ensure_has_classes(&library, path)?;
 
         let classes = audio_classes(&library);
@@ -105,7 +107,8 @@ impl Vst3Loaded {
         let path = path.as_ref();
         let class_id = options.class_id;
         check_exists(path)?;
-        let library = Library::load(path)?;
+        let panicked_callbacks = tutti_rt::tally();
+        let library = Library::load(path, tutti_rt::PanicTally::new(panicked_callbacks.writer()))?;
         ensure_has_classes(&library, path)?;
 
         let class = match class_id {
@@ -114,7 +117,12 @@ impl Vst3Loaded {
         };
         let plugin = library
             .module()
-            .create_plugin(main, work, &class.cid)
+            .create_plugin(
+                main,
+                work,
+                &class.cid,
+                tutti_rt::PanicTally::new(panicked_callbacks.writer()),
+            )
             .map_err(|e| match e {
                 CreateError::NoAudioProcessor => Vst3Error::LoadFailed {
                     path: path.to_path_buf(),
@@ -137,7 +145,14 @@ impl Vst3Loaded {
         // The plugin chosen by id even when the load named none, so a reopen
         // takes the same class.
         let origin = PluginRef::new(path, PluginId::Vst3(id_of(&class.cid)));
-        let mut loaded = Self::assemble(library, plugin, info, origin, work.clone());
+        let mut loaded = Self::assemble(
+            library,
+            plugin,
+            info,
+            origin,
+            work.clone(),
+            panicked_callbacks,
+        );
         loaded.initialize(main)?;
         // Whether there is an editor is asked of the plugin here, on the main
         // thread; `Control::info` has no token and reads the answer.
@@ -154,6 +169,7 @@ impl Vst3Loaded {
         info: PluginInfo,
         origin: PluginRef,
         work: MainWorkHandle,
+        panicked_callbacks: tutti_rt::Tally<tutti_units::Calls>,
     ) -> Self {
         Self {
             _library: library,
@@ -167,6 +183,7 @@ impl Vst3Loaded {
             carried: Vec::new(),
             host_edits: Arc::new(tutti_plugin_types::HostEdits::new()),
             refused: tutti_rt::tally(),
+            panicked_callbacks,
             declared: None,
             assignments: Vec::new(),
             dropped_seen: 0,

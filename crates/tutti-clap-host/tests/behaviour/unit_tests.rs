@@ -354,7 +354,7 @@ fn each_core_event_a_plugin_pushes_is_held_as_its_own_variant() {
 
 #[test]
 fn test_output_stream_write_and_read_back() {
-    let mut stream = OutputStream::new();
+    let mut stream = OutputStream::new(tutti_fixtures::panic_tally());
     let raw = stream.as_raw();
 
     let data = b"CLAP state data here";
@@ -370,7 +370,7 @@ fn test_output_stream_write_and_read_back() {
 #[test]
 fn test_input_stream_partial_reads() {
     let data = b"ABCDEFGHIJ";
-    let mut stream = InputStream::new(data);
+    let mut stream = InputStream::new(data, tutti_fixtures::panic_tally());
     let raw = stream.as_raw();
 
     let mut buf = [0u8; 4];
@@ -647,7 +647,7 @@ fn a_flush_list_is_sent_in_time_order() {
     list.sort_by_time();
     let source: *const dyn tutti_clap_ffi::EventSource = &list;
     // SAFETY: `list` outlives the raw list, which is read here only.
-    let raw = unsafe { tutti_clap_ffi::input_raw_for_test(source) };
+    let raw = unsafe { tutti_clap_ffi::input_raw_for_test(source, &tutti_fixtures::panic_tally()) };
     unsafe {
         let size_fn = (*raw).size.unwrap();
         assert_eq!(size_fn(raw), 2);

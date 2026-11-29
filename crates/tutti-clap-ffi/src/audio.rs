@@ -560,8 +560,8 @@ impl AudioSide {
         let process_fn = unsafe { (*plugin).process };
         let status = match process_fn {
             None => CLAP_PROCESS_CONTINUE,
-            Some(process_fn) => with_input(in_events, |in_raw| {
-                with_output(out_events, |out_raw| {
+            Some(process_fn) => with_input(in_events, &self.core.panics, |in_raw| {
+                with_output(out_events, &self.core.panics, |out_raw| {
                     let data = clap_process {
                         steady_time,
                         frames_count: frames,

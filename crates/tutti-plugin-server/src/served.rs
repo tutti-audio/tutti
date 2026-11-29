@@ -721,6 +721,12 @@ impl<L: ServerSide> ServerPlugin for Server<L> {
                 .map_or(self.told_losses.refused_off_thread_calls, |c| {
                     c.refused_off_thread_calls()
                 }),
+            panicked_callbacks: self
+                .lifecycle
+                .control()
+                .map_or(self.told_losses.panicked_callbacks, |c| {
+                    c.panicked_callbacks()
+                }),
         };
         if losses != self.told_losses {
             self.told_losses = losses;
@@ -732,6 +738,7 @@ impl<L: ServerSide> ServerPlugin for Server<L> {
                 lanes_lost: losses.lanes_lost,
                 nonfinite_blocks: losses.nonfinite_blocks,
                 flushes_failed: losses.flushes_failed,
+                panicked_callbacks: losses.panicked_callbacks,
                 log_lines_lost: losses.log_lines_lost.lost,
             });
         }

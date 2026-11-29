@@ -54,10 +54,9 @@ use tutti_graph::{
     PortSource,
 };
 use tutti_graph::{ErasedPublished, ErasedSetting};
-use tutti_graph::{
-    EventCapacity, EventInletNode, EventInletWriter, EventTapId, MeterId, MeterSpec, MissingSource,
-    TapId,
-};
+#[cfg(feature = "midi")]
+use tutti_graph::{EventCapacity, EventInletNode, EventInletWriter};
+use tutti_graph::{EventTapId, MeterId, MeterSpec, MissingSource, TapId};
 #[cfg(feature = "capture")]
 use tutti_graph::{InletNode, InletRing};
 use tutti_graph::{NodeParts, ParamSet};
@@ -1117,6 +1116,7 @@ impl<F: Float> Graph<F> {
     /// Several producers are several inlets, merged by the graph's event
     /// fan-in. A handle that must be `Clone` shares the writer behind a lock of
     /// its own, taken on control threads only.
+    #[cfg(feature = "midi")]
     pub(crate) fn open_event_inlet(
         &mut self,
         capacity: EventCapacity,
@@ -1137,6 +1137,7 @@ impl<F: Float> Graph<F> {
     ///
     /// [`ReplaceRefused`] as [`replace`](Self::replace): the graph is poisoned
     /// or the inlet is not in it; nothing changes.
+    #[cfg(feature = "midi")]
     pub(crate) fn reopen_event_inlet(
         &mut self,
         inlet: Key<EventInletNode>,

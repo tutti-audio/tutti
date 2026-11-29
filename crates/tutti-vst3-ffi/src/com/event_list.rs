@@ -14,7 +14,7 @@
 //! and a message may span blocks; one past [`SYSEX_MESSAGE_CAPACITY`] is
 //! dropped whole and counted ([`EventList::sysex_dropped`]).
 
-use tutti_plugin_types::ffi_guard;
+use tutti_rt::PanicTally;
 use vst3::Steinberg::{
     Vst::{IEventList, IEventListTrait},
     kInvalidArgument, kResultFalse, kResultOk, tresult,
@@ -221,6 +221,8 @@ pub struct EventList {
     /// ([`busy`](Self::busy)).
     busy: Lost,
     counts: Counts,
+    /// Contains a panic in a method the plugin calls.
+    panics: PanicTally,
 }
 
 impl Class for EventList {
@@ -229,24 +231,35 @@ impl Class for EventList {
 
 impl EventList {
     /// A plugin's input list: reserves the SysEx reassembly buffer
-    /// ([`sysex_assembler`], about 132 KiB) with the event storage.
+    /// ([`sysex_assembler`], about 132 KiB) with the event storage. A panic in
+    /// a method the plugin calls is contained by `panics`.
     /// Off the audio thread.
-    pub fn input() -> ComWrapper<Self> {
-        Self::with_sysex(sysex_assembler(), 0)
+    pub fn input(panics: PanicTally) -> ComWrapper<Self> {
+        Self::with_sysex(sysex_assembler(), 0, panics)
     }
 
     /// A plugin's output list, which the plugin fills through `addEvent`: no
-    /// reassembly buffer. Off the audio thread.
-    pub fn output() -> ComWrapper<Self> {
-        Self::with_sysex(SysexAssembler::new(Box::default(), 0, 0), SYSEX_OUT_ROOM)
+    /// reassembly buffer. A panic in a method the plugin calls is contained by
+    /// `panics`. Off the audio thread.
+    pub fn output(panics: PanicTally) -> ComWrapper<Self> {
+        Self::with_sysex(
+            SysexAssembler::new(Box::default(), 0, 0),
+            SYSEX_OUT_ROOM,
+            panics,
+        )
     }
 
-    fn with_sysex(sysex: SysexAssembler<Box<[u8]>>, sysex_out_room: usize) -> ComWrapper<Self> {
+    fn with_sysex(
+        sysex: SysexAssembler<Box<[u8]>>,
+        sysex_out_room: usize,
+        panics: PanicTally,
+    ) -> ComWrapper<Self> {
         let counts = Counts::new();
         ComWrapper::new(Self {
             inner: AudioThreadCell::new(Inner::new(sysex, sysex_out_room, counts.clone())),
             busy: Lost::new(),
             counts,
+            panics,
         })
     }
 
@@ -482,7 +495,7 @@ opaque_debug!(Staging<'_>, "Staging");
 impl IEventListTrait for EventList {
     /// Zero while another thread is adding to the list.
     unsafe fn getEventCount(&self) -> i32 {
-        ffi_guard(0, || {
+        self.panics.run(0, || {
             self.inner
                 .try_borrow()
                 .map_or(0, |i| i32::try_from(i.events.len()).unwrap_or(i32::MAX))
@@ -495,7 +508,7 @@ impl IEventListTrait for EventList {
             // SAFETY: a COM out-parameter valid for this call; all-zero is a valid `Event`.
             unsafe { std::ptr::write_bytes(e, 0, 1) };
         }
-        ffi_guard(vst3::Steinberg::kInternalError, || {
+        self.panics.run(vst3::Steinberg::kInternalError, || {
             if e.is_null() {
                 return kInvalidArgument;
             }
@@ -517,7 +530,7 @@ impl IEventListTrait for EventList {
     }
 
     unsafe fn addEvent(&self, e: *mut vst3::Steinberg::Vst::Event) -> tresult {
-        ffi_guard(vst3::Steinberg::kInternalError, || {
+        self.panics.run(vst3::Steinberg::kInternalError, || {
             if e.is_null() {
                 return kInvalidArgument;
             }

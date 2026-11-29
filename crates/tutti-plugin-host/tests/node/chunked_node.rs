@@ -237,6 +237,9 @@ macro_rules! rec_control {
             fn refused_off_thread_calls(&self) -> tutti_units::Calls {
                 tutti_units::Calls::ZERO
             }
+            fn panicked_callbacks(&self) -> tutti_units::Calls {
+                tutti_units::Calls::ZERO
+            }
             fn log_lines_lost(&self) -> tutti_units::Losses {
                 tutti_units::Losses::NONE
             }

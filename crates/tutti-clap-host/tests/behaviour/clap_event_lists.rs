@@ -45,14 +45,14 @@ fn raw_out(output: &mut OutputEventList) -> *const clap_output_events {
     let sink: *mut dyn EventSink = output;
     // SAFETY: each test keeps `output` alive and in place while it uses the
     // list, and touches `output` only between pushes.
-    unsafe { output_raw_for_test(sink) }
+    unsafe { output_raw_for_test(sink, &tutti_fixtures::panic_tally()) }
 }
 
 /// The raw input list of `list`, valid while `list` is alive and unmoved.
 fn raw_in<S: EventSource + 'static>(list: &S) -> *const clap_input_events {
     let list: *const dyn EventSource = list;
     // SAFETY: as `raw_out`.
-    unsafe { input_raw_for_test(list) }
+    unsafe { input_raw_for_test(list, &tutti_fixtures::panic_tally()) }
 }
 
 /// The size of the core event struct of `type_`, as the table the FFI crate

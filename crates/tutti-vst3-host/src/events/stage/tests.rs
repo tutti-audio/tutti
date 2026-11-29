@@ -41,7 +41,7 @@ fn a_per_note_bend_range_outlives_its_block() {
     use tutti_ump::BendValue;
     use tutti_units::Bipolar;
 
-    let list = EventList::input();
+    let list = EventList::input(tutti_fixtures::panic_tally());
     let mut stager = Stager::default();
     // A note sounds on the channel: a bend with no note is held, not sent.
     let sensitivity = [
@@ -128,7 +128,7 @@ fn vst3_and_clap_bend_one_stream_by_the_same_semitones() {
     ];
     let second = [bend(0)];
 
-    let vst3 = EventList::input();
+    let vst3 = EventList::input(tutti_fixtures::panic_tally());
     let mut stager = Stager::default();
     let mut clap = InputEventList::new(tutti_clap_host::InputRooms::new(1024));
     // A note sounds on each channel: a bend with no note is held, not sent.
@@ -176,7 +176,7 @@ fn vst3_and_clap_bend_one_stream_by_the_same_semitones() {
 
 #[test]
 fn one_midi_event_stages_one_event() {
-    let list = EventList::input();
+    let list = EventList::input(tutti_fixtures::panic_tally());
     let mut stager = Stager::default();
     let midi_events = [(at(0), midi::note_on(MidiChannel::FIRST, 60, 0x8000))];
     assert!(stager.stage(&list, &midi_only(&midi_events)));
@@ -185,7 +185,7 @@ fn one_midi_event_stages_one_event() {
 
 #[test]
 fn clear_empties_a_staged_block() {
-    let list = EventList::input();
+    let list = EventList::input(tutti_fixtures::panic_tally());
     let mut stager = Stager::default();
     let midi_events = [
         (at(0), midi::note_on(MidiChannel::FIRST, 60, 0x8000)),
@@ -200,7 +200,7 @@ fn clear_empties_a_staged_block() {
 /// they must reuse the pre-reserved Vec capacity without heap grow.
 #[test]
 fn midi_staging_is_allocation_free_after_warmup() {
-    let list = EventList::input();
+    let list = EventList::input(tutti_fixtures::panic_tally());
     let mut stager = Stager::default();
     let events = [
         (at(0), midi::note_on(MidiChannel::FIRST, 60, 0x8000)),
@@ -227,7 +227,7 @@ fn midi_staging_is_allocation_free_after_warmup() {
 /// allocation-free once the events Vec and the text arena have warmed up.
 #[test]
 fn staging_every_source_is_allocation_free_after_warmup() {
-    let list = EventList::input();
+    let list = EventList::input(tutti_fixtures::panic_tally());
     let mut stager = Stager::default();
     let midi = [
         (at(0), midi::note_on(MidiChannel::FIRST, 60, 0x8000)),
@@ -388,7 +388,7 @@ fn a_full_block_from_every_source_stages_without_allocating() {
         expr_ints: &expr_ints,
     };
 
-    let list = EventList::input();
+    let list = EventList::input(tutti_fixtures::panic_tally());
     let mut stager = Stager::default();
     assert_no_alloc::assert_no_alloc(|| {
         for _ in 0..4 {
@@ -443,7 +443,7 @@ fn events_on_one_frame_keep_their_source_order() {
         .collect();
     let chords: Vec<Utf16Chord> = (0..4).map(|j| chord(5, j)).collect();
 
-    let list = EventList::input();
+    let list = EventList::input(tutti_fixtures::panic_tally());
     let mut stager = Stager::default();
     assert!(stager.stage(
         &list,
@@ -500,7 +500,7 @@ fn past_the_room_note_offs_are_kept_and_the_rest_counted() {
         ..Default::default()
     };
 
-    let list = EventList::input();
+    let list = EventList::input(tutti_fixtures::panic_tally());
     let mut stager = Stager::default();
     let (storage, capacity) = list.with_events(|staged| (staged.events.as_ptr(), staged.capacity));
     assert_no_alloc::assert_no_alloc(|| stager.stage(&list, &src));
@@ -563,7 +563,7 @@ fn note_expressions_past_their_budget_leave_the_harmony_room() {
         })
         .collect();
 
-    let list = EventList::input();
+    let list = EventList::input(tutti_fixtures::panic_tally());
     let mut stager = Stager::default();
     assert_no_alloc::assert_no_alloc(|| {
         stager.stage(
@@ -599,7 +599,7 @@ fn note_expressions_past_their_budget_leave_the_harmony_room() {
 fn a_negative_offset_sorts_before_zero() {
     let midi = [(at(0), midi::note_on(MidiChannel::FIRST, 60, 0x8000))];
     let note_expressions = [expr(3, 1), expr(-1, 2)];
-    let list = EventList::input();
+    let list = EventList::input(tutti_fixtures::panic_tally());
     let mut stager = Stager::default();
     assert!(stager.stage(
         &list,
@@ -626,7 +626,7 @@ fn draining_a_plugins_sysex_allocates_nothing() {
     use tutti_vst3_ffi::{Data, Payload};
 
     // Single packet: `F0 .. F7` in a Data event of subtype 0.
-    let list = EventList::input();
+    let list = EventList::input(tutti_fixtures::panic_tally());
     let mut staging = list.begin();
     for bytes in [&[0xF0, 1, 2, 3, 0xF7][..], &[0xF0, 0xF7]] {
         let data = Data::new(0, bytes.iter().copied()).unwrap();
@@ -649,7 +649,7 @@ fn draining_a_plugins_sysex_allocates_nothing() {
     assert_eq!(list.dropped(), 0);
 
     // A byte with its top bit set: the message is dropped whole.
-    let list = EventList::input();
+    let list = EventList::input(tutti_fixtures::panic_tally());
     let mut staging = list.begin();
     let data = Data::new(0, [0xF0, 0x81, 0xFF, 2, 0xF7]).unwrap();
     assert!(staging.push(Event::at(7, Payload::Data(data))));
@@ -670,7 +670,7 @@ fn draining_a_plugins_sysex_allocates_nothing() {
         .into_iter()
         .map(|ump| (Offset::ZERO, ump))
         .collect();
-    let list = EventList::input();
+    let list = EventList::input(tutti_fixtures::panic_tally());
     assert!(Stager::default().stage(&list, &midi_only(&packets)));
     let mut out = RtMidiEvents::new();
     assert_no_alloc::assert_no_alloc(|| drain_midi(&list, &mut OutputStream::new(), &mut out));
@@ -686,7 +686,7 @@ fn the_declared_midi_bound_is_held_beside_a_full_expression_room() {
     use tutti_plugin_types::MIDI_STACK_CAPACITY;
     use tutti_vst3_ffi::NOTE_EXPRESSION_ROOM;
 
-    let list = EventList::input();
+    let list = EventList::input(tutti_fixtures::panic_tally());
     let mut stager = Stager::default();
     let notes: Vec<UmpAt> = (0..MIDI_STACK_CAPACITY)
         .map(|_| (at(0), midi::note_on(MidiChannel::FIRST, 60, 0x8000)))
@@ -712,7 +712,7 @@ fn the_declared_midi_bound_is_held_beside_a_full_expression_room() {
 /// same note.
 #[test]
 fn a_plugin_with_no_event_bus_takes_no_events_and_counts_them() {
-    let list = EventList::input();
+    let list = EventList::input(tutti_fixtures::panic_tally());
     let note = [(Offset::ZERO, midi::note_on(MidiChannel::FIRST, 60, 0x8000))];
 
     let mut bare = Stager::without_buses();

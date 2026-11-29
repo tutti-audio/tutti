@@ -73,11 +73,12 @@ impl PropertyWatch {
     /// queue received them.
     pub(crate) fn install(
         unit: &Unit,
+        panics: tutti_rt::PanicTally,
         requests: Arc<AtomicRequestFlags>,
         edits: Arc<ReportedEdits>,
         parameters: impl IntoIterator<Item = u32>,
     ) -> Option<Self> {
-        let listener = AuParameterListener::new(unit, move |event| match event {
+        let listener = AuParameterListener::new(unit, panics, move |event| match event {
             AuEvent::PropertyChanged { id, .. } => {
                 let request = match id {
                     Latency::ID => Request::LatencyChanged,
