@@ -16,9 +16,10 @@ use tutti_graph::{Offset, UmpAt};
 
 use tutti_plugin_contract::spec::{Mode, Param};
 use tutti_plugin_contract::{
-    Active, BLOCK, Format, Kind, RATE, Render, Vst3, Vst3Cpp, prepare, select, set_mode, transcript,
+    Active, BLOCK, Format, Kind, RATE, Render, ThroughController, Vst3, Vst3Cpp, prepare, select,
+    set_mode, transcript,
 };
-use tutti_plugin_types::{Control, EditPasses, ProcessContext, Processor, Samples, Writes};
+use tutti_plugin_types::{Control, EditPasses, ProcessContext, Processor, Samples, Wraps, Writes};
 use tutti_ump::{CCNumber, ControlValue, MidiChannel, NoteVelocity, U7};
 use tutti_units::Normalized;
 use tutti_vst3_host::Vst3Loaded;
@@ -61,7 +62,7 @@ fn unmapped_channel_messages_are_not_sent_as_sysex_data<F: Format<L = Vst3Loaded
         at(5, midi::channel_pressure(MidiChannel::of(0), 0x4000_0000)),
     ];
     silent_block(&mut a, &events);
-    let t = transcript::<F, _>(a.controller_mut());
+    let t = transcript::<F, _>(a.controller_mut().plugin_mut());
     let heard: Vec<_> = t.events.iter().collect();
     assert!(heard.is_empty(), "the plugin heard {heard:?}");
 }
@@ -73,7 +74,7 @@ fn the_input_parameter_list_is_never_null<F: Format<L = Vst3Loaded>>() {
     let mut a = active::<F>();
     silent_block(&mut a, &[]);
     silent_block(&mut a, &[]);
-    let t = transcript::<F, _>(a.controller_mut());
+    let t = transcript::<F, _>(a.controller_mut().plugin_mut());
     assert_eq!(t.calls, 2);
     assert_eq!(t.of(Kind::NullParams).count(), 0, "a block got a null list");
 }
@@ -95,11 +96,13 @@ fn output_parameter_changes_reach_the_controller<F: Format<L = Vst3Loaded>>() {
     let main = main_thread();
     let before = a
         .controller()
+        .plugin()
         .parameter(main, Param::Aux.id())
         .map(Normalized::get);
     a.controller_mut().flush_edits(main);
     let after = a
         .controller()
+        .plugin()
         .parameter(main, Param::Aux.id())
         .map(Normalized::get);
     assert_eq!(before, Some(0.25), "nothing is delivered before the tick");
@@ -117,7 +120,7 @@ fn output_parameter_changes_reach_the_controller<F: Format<L = Vst3Loaded>>() {
 /// load once told to.
 fn an_editors_edit_reaches_the_processor<F: Format<L = Vst3Loaded>>() {
     let mut a = active::<F>();
-    select::<F, _>(a.controller_mut(), 0, 1);
+    select::<F, _>(&mut ThroughController(a.controller_mut()), 0, 1);
     let main = main_thread();
     let mut edits = Vec::new();
     a.controller_mut().take_reported_edits(main, &mut edits);
@@ -131,7 +134,7 @@ fn an_editors_edit_reaches_the_processor<F: Format<L = Vst3Loaded>>() {
         "reported to the host"
     );
     silent_block(&mut a, &[]);
-    let t = transcript::<F, _>(a.controller_mut());
+    let t = transcript::<F, _>(a.controller_mut().plugin_mut());
     let aux: Vec<_> = t
         .of(Kind::Param)
         .filter(|e| e.id == Param::Aux.id().get())
@@ -158,7 +161,7 @@ fn a_parameter_written_while_not_processing_is_flushed<F: Format<L = Vst3Loaded>
     );
     a.processor().stop();
     assert!(a.processor().flush_parameters().unwrap(), "it is stopped");
-    let t = transcript::<F, _>(a.controller_mut());
+    let t = transcript::<F, _>(a.controller_mut().plugin_mut());
     assert_eq!(t.of(Kind::Flush).count(), 1);
     assert_eq!(
         (t.calls, t.aux),

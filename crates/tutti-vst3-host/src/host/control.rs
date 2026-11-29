@@ -1,6 +1,6 @@
 //! The control surface of a VST3 plugin in the shared vocabulary, implemented
-//! by [`Vst3Loaded`] and, with parameter writes redirected, by
-//! [`Vst3Controller`](super::Vst3Controller).
+//! by [`Vst3Loaded`]. [`Vst3Controller`](super::Vst3Controller) redirects the
+//! parameter writes and hands the plugin out for the rest.
 
 use std::sync::Arc;
 use tutti_plugin_types::features::probed;
@@ -355,7 +355,7 @@ impl Driven for Vst3Loaded {
     }
 
     fn tail(&self, main: MainThreadMarker) -> PluginTail {
-        PluginTail::from_vst3_samples(self.tail_samples(main))
+        self.tail_figure(main)
     }
 }
 
@@ -422,7 +422,8 @@ impl EditPasses for Vst3Loaded {
 
 impl Writes for Vst3Loaded {
     fn set_bypassed(&mut self, main: MainThreadMarker, bypassed: bool) -> BypassWrite {
-        write_bypass_parameter(self, main, bypassed).unwrap_or(BypassWrite::NoOwnBypass)
+        write_bypass_parameter(&self.parameters(main), self, main, bypassed)
+            .unwrap_or(BypassWrite::NoOwnBypass)
     }
 
     /// The controller alone is what a loaded plugin has: a write is the inform.

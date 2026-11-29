@@ -10,7 +10,7 @@ use std::cell::Cell;
 use std::marker::PhantomData;
 use std::ops::{Deref, DerefMut};
 
-use tutti_plugin_types::Controller;
+use tutti_plugin_types::{Controller, Driven, Wraps};
 use tutti_rt::Publisher;
 
 use crate::error::Result;
@@ -121,4 +121,8 @@ impl AuController {
 impl Controller for AuController {
     type Loaded = AuLoaded;
     type Processor = AuProcessor;
+
+    fn driven(&mut self) -> &mut dyn Driven {
+        self.plugin_mut()
+    }
 }

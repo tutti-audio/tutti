@@ -207,17 +207,15 @@ fn a_redeclared_table_is_the_nodes_after_the_tick() {
 /// node leaves them out of its table.
 #[test]
 fn the_entries_are_handed_to_the_plugin_and_its_answer_is_published() {
-    let (fake, mut unit, inner, slot) = rig_answering(&[], MidiMapApplied::Plugin);
+    let (fake, mut unit, _inner, slot) = rig_answering(&[], MidiMapApplied::Plugin);
     let main = main_thread();
     let app = [cc74(OTHER)];
-    let answer = {
-        let mut instance = inner.lock();
-        let control = instance.control().expect("alive");
-        slot.hand_app(&app, |app| control.set_app_midi_map(main, app))
-    };
+    let (handed, mut plugin) = FakePlugin::new();
+    handed.apply_midi_map(MidiMapApplied::Plugin);
+    let answer = slot.hand_app(&app, |app| plugin.set_app_midi_map(main, app));
     assert_eq!(answer, MidiMapApplied::Plugin);
     assert_eq!(
-        fake.app_midi_maps(),
+        handed.app_midi_maps(),
         [app.to_vec()],
         "the plugin was handed them"
     );

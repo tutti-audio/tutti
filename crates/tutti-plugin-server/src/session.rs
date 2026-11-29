@@ -289,15 +289,15 @@ impl Session {
     /// the component has them through the block, and the controller hears them
     /// on the main thread, as a VST3 host informs both halves.
     fn inform_controller(&mut self, main: MainThreadMarker) {
-        let (Some(reader), Some(control)) = (
+        let (Some(reader), Some(writes)) = (
             self.informs.as_mut(),
             self.plugin
                 .as_mut()
-                .and_then(|p| p.plugin_mut().control_mut()),
+                .and_then(|p| p.plugin_mut().writes_mut()),
         ) else {
             return;
         };
-        reader.drain(|id, value| control.inform_controller(main, id, value));
+        reader.drain(|id, value| writes.inform_controller(main, id, value));
     }
 
     /// Forgets the values no tick has told the controller of: a state or a

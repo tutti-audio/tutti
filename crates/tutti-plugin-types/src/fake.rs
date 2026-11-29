@@ -52,9 +52,9 @@ pub enum Call {
     Reset,
     /// An edit the Processor applied at the head of a block.
     Edit(ParamId, Normalized),
-    /// `Controller::latency`.
+    /// `Driven::latency`.
     Latency,
-    /// `Controller::tail`.
+    /// `Driven::tail`.
     Tail,
     /// `Driven::wiring`.
     Wiring,
@@ -498,7 +498,7 @@ impl FakePlugin {
         self.0.process_fails.store(fail, Ordering::Relaxed);
     }
 
-    /// Makes `Controller::latency` panic.
+    /// Makes `Driven::latency` panic.
     pub fn panic_in_latency(&self, panic: bool) {
         self.0.panic_in_latency.store(panic, Ordering::Relaxed);
     }
@@ -829,7 +829,8 @@ macro_rules! fake_control {
 
         impl Writes for $ty {
             fn set_bypassed(&mut self, main: MainThreadMarker, bypassed: bool) -> BypassWrite {
-                write_bypass_parameter(self, main, bypassed).unwrap_or(BypassWrite::NoOwnBypass)
+                write_bypass_parameter(&self.parameters(main), self, main, bypassed)
+                    .unwrap_or(BypassWrite::NoOwnBypass)
             }
 
             fn pending(&mut self) -> Vec<(ParamId, Normalized)> {
@@ -1178,6 +1179,10 @@ impl Loaded for FakeLoaded {
 impl Controller for FakeController {
     type Loaded = FakeLoaded;
     type Processor = FakeProcessor;
+
+    fn driven(&mut self) -> &mut dyn Driven {
+        self
+    }
 }
 
 impl Processor for FakeProcessor {

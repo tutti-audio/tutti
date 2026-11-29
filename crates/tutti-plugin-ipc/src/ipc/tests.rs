@@ -1033,13 +1033,15 @@ fn host_window(raw: u64) -> tutti_plugin_types::WindowHandle {
 #[test]
 #[cfg(all(unix, not(target_os = "macos")))]
 fn a_remote_editor_opens_resizes_and_closes_over_the_wire() {
-    use tutti_plugin_types::{ContentScale, EditorWindow};
+    use tutti_plugin_types::ContentScale;
     let _machine = machine_lock();
-    let (mut ipc, server) = mock_remote();
+    let (ipc, server) = mock_remote();
     let main = main_thread();
     let scale = ContentScale::new(2.0).expect("a scale");
 
     let size = ipc
+        .bridge()
+        .editor()
         .open_editor(main, host_window(0x40_0001), scale)
         .expect("the server opens it");
     assert_eq!(size.window, MOCK_EDITOR);
@@ -1049,8 +1051,14 @@ fn a_remote_editor_opens_resizes_and_closes_over_the_wire() {
         size.mirrored
     );
     let wanted = dpi::Size::Physical(dpi::PhysicalSize::new(801, 601));
-    assert_eq!(ipc.set_editor_size(main, wanted).expect("resized"), wanted);
-    ipc.close_editor(main);
+    assert_eq!(
+        ipc.bridge()
+            .editor()
+            .set_editor_size(main, wanted)
+            .expect("resized"),
+        wanted
+    );
+    ipc.bridge().editor().close_editor(main);
 
     assert!(server.wait_for(|got| matches!(
         got,
@@ -1066,10 +1074,13 @@ fn a_remote_editor_opens_resizes_and_closes_over_the_wire() {
 /// wire, and no size comes back.
 #[test]
 fn a_remote_floating_editor_sends_no_parent() {
-    use tutti_plugin_types::EditorWindow;
     let _machine = machine_lock();
-    let (mut ipc, server) = mock_remote();
-    let _opened = ipc.open_floating_editor(main_thread()).expect("opens");
+    let (ipc, server) = mock_remote();
+    let _opened = ipc
+        .bridge()
+        .editor()
+        .open_floating_editor(main_thread())
+        .expect("opens");
     assert!(server.wait_for(|got| matches!(
         got,
         [Sent::Control(ControlRequest::OpenEditor {
@@ -1083,17 +1094,16 @@ fn a_remote_floating_editor_sends_no_parent() {
 #[test]
 #[cfg(all(unix, not(target_os = "macos")))]
 fn a_refused_remote_open_carries_the_servers_reason() {
-    use tutti_plugin_types::{ContentScale, EditorWindow};
+    use tutti_plugin_types::ContentScale;
     let _machine = machine_lock();
-    let (mut ipc, _server) = mock_remote();
+    let (ipc, _server) = mock_remote();
     let refused = ipc
+        .bridge()
+        .editor()
         .open_editor(main_thread(), host_window(0), ContentScale::IDENTITY)
         .expect_err("the mock refuses a window 0");
     assert!(
-        matches!(
-            refused,
-            tutti_plugin_types::PluginError::Editor(EditorError::ForeignWindow(0))
-        ),
+        matches!(refused, EditorError::ForeignWindow(0)),
         "{refused:?}"
     );
 }
@@ -1105,11 +1115,13 @@ fn a_refused_remote_open_carries_the_servers_reason() {
 #[test]
 #[cfg(all(unix, not(target_os = "macos")))]
 fn what_the_servers_editor_says_unprompted_is_heard() {
-    use tutti_plugin_types::{ContentScale, EditorWindow};
+    use tutti_plugin_types::ContentScale;
     let _machine = machine_lock();
-    let (mut ipc, server) = mock_remote();
+    let (ipc, server) = mock_remote();
     let main = main_thread();
     let _opened = ipc
+        .bridge()
+        .editor()
         .open_editor(main, host_window(0x40_0001), ContentScale::IDENTITY)
         .expect("opens");
     let asked = dpi::Size::Physical(dpi::PhysicalSize::new(1024, 768));
@@ -1121,15 +1133,24 @@ fn what_the_servers_editor_says_unprompted_is_heard() {
         1
     );
 
-    assert_eq!(ipc.poll_editor_resize_request(main), Some(asked));
-    assert_eq!(ipc.poll_editor_resize_request(main), None, "once");
+    assert_eq!(
+        ipc.bridge().editor().poll_editor_resize_request(main),
+        Some(asked)
+    );
+    assert_eq!(
+        ipc.bridge().editor().poll_editor_resize_request(main),
+        None,
+        "once"
+    );
     let refused = ipc
+        .bridge()
+        .editor()
         .set_editor_size(main, asked)
         .expect_err("the server closed it");
     assert!(refused.to_string().contains("not open"), "{refused}");
     // A close of an editor the server already closed sends nothing: asked
     // after it, in order, a reply the mock answers proves what it was sent.
-    ipc.close_editor(main);
+    ipc.bridge().editor().close_editor(main);
     assert_eq!(
         ipc.bridge().audio().parameters().expect("answered").len(),
         1
@@ -1148,11 +1169,13 @@ fn what_the_servers_editor_says_unprompted_is_heard() {
 /// editor crosses the wire.
 #[test]
 fn a_client_with_a_loader_sends_no_editor_message() {
-    use tutti_plugin_types::EditorWindow;
     let _machine = machine_lock();
-    let (mut ipc, server) = mock();
+    let (ipc, server) = mock();
     assert!(
-        ipc.open_floating_editor(main_thread()).is_err(),
+        ipc.bridge()
+            .editor()
+            .open_floating_editor(main_thread())
+            .is_err(),
         "no editor in these tests"
     );
     assert_eq!(
@@ -1661,10 +1684,7 @@ fn a_write_waits_for_the_news_the_bridge_has_not_delivered() {
     assert_eq!(ipc.set_parameter(main, ParamId::new(3), half), Ok(()));
     // A read of the plugin as an answer sends what no block has carried, ahead
     // of itself.
-    drop(tutti_plugin_types::AnyThread::parameter_value(
-        &ipc,
-        ParamId::new(3),
-    ));
+    drop(ipc.bridge().audio().parameter_answer(ParamId::new(3)));
     assert!(
         server.wait_for(|got| sets(got) == 1),
         "the first write reaches the server"
@@ -1711,7 +1731,7 @@ fn a_write_waits_for_the_news_the_bridge_has_not_delivered() {
     });
     // The control stream is ordered: once a round trip has come back, a write
     // the refused one had put on it would be on the record.
-    let _ = ipc.parameter(main, ParamId::new(3));
+    let _ = ipc.bridge().audio().parameter(ParamId::new(3));
     assert_eq!(
         sets(&server.received.lock()),
         1,
@@ -1768,7 +1788,7 @@ fn a_lost_plugin_refuses_the_write() {
         Err(ParamWriteError::Lost(ParamId::new(3)))
     );
     assert_eq!(
-        ipc.parameter_writable(main, ParamId::new(3)),
+        ipc.link.writable(ParamId::new(3)),
         Err(ParamWriteError::Lost(ParamId::new(3)))
     );
 }
@@ -1777,7 +1797,6 @@ fn a_lost_plugin_refuses_the_write() {
 /// call**, and stores nothing: `Ok` would be a write that goes nowhere.
 #[test]
 fn a_served_write_with_no_parameter_list_fails_at_the_call() {
-    use tutti_plugin_types::AnyThread;
     use tutti_units::Normalized;
     let _machine = machine_lock();
     let half = Normalized::of(0.5);
@@ -1786,7 +1805,7 @@ fn a_served_write_with_no_parameter_list_fails_at_the_call() {
         .lists
         .store(false, std::sync::atomic::Ordering::Relaxed);
     assert_eq!(
-        AnyThread::set_parameter_value(&ipc, ParamId::new(3), half),
+        ipc.bridge().set_parameter_value(ParamId::new(3), half),
         Err(tutti_plugin_types::ParamWriteError::Unanswered(
             ParamId::new(3)
         )),
@@ -1797,7 +1816,7 @@ fn a_served_write_with_no_parameter_list_fails_at_the_call() {
 /// **A served write to a crashed plugin fails at the call.**
 #[test]
 fn a_served_write_to_a_crashed_plugin_fails_at_the_call() {
-    use tutti_plugin_types::{AnyThread, PluginFailure};
+    use tutti_plugin_types::PluginFailure;
     use tutti_units::Normalized;
     let _machine = machine_lock();
     let (ipc, _server) = mock();
@@ -1806,7 +1825,8 @@ fn a_served_write_to_a_crashed_plugin_fails_at_the_call() {
         .audio()
         .mark_crashed(PluginFailure::StreamClosed);
     assert_eq!(
-        AnyThread::set_parameter_value(&ipc, ParamId::new(3), Normalized::of(0.5)),
+        ipc.bridge()
+            .set_parameter_value(ParamId::new(3), Normalized::of(0.5)),
         Err(tutti_plugin_types::ParamWriteError::Lost(ParamId::new(3))),
         "a crashed plugin takes no write"
     );
@@ -1888,7 +1908,6 @@ fn last_change(changes: &tutti_plugin_types::ParameterChanges, id: ParamId) -> O
 /// is sent; the block carries each parameter's last value, on its first frame.
 #[test]
 fn many_served_writes_before_a_block_leave_each_parameter_at_its_latest() {
-    use tutti_plugin_types::AnyThread;
     use tutti_units::Normalized;
     let _machine = machine_lock();
     let (ipc, server) = mock();
@@ -1898,7 +1917,7 @@ fn many_served_writes_before_a_block_leave_each_parameter_at_its_latest() {
     for n in 0..writes {
         let id = ids[n % 3];
         let value = Normalized::of(n as f64 / writes as f64);
-        assert_eq!(AnyThread::set_parameter_value(&ipc, id, value), Ok(()));
+        assert_eq!(ipc.bridge().set_parameter_value(id, value), Ok(()));
     }
     let changes = changes_sent_with_block(&ipc, &server, 1);
     for (k, id) in ids.iter().enumerate() {
@@ -1923,20 +1942,20 @@ fn many_served_writes_before_a_block_leave_each_parameter_at_its_latest() {
 /// once, not once per write.
 #[test]
 fn a_served_write_to_an_unknown_parameter_is_unknown_at_the_call_without_asking_again() {
-    use tutti_plugin_types::{AnyThread, ParamWriteError};
+    use tutti_plugin_types::ParamWriteError;
     use tutti_units::Normalized;
     let _machine = machine_lock();
     let (ipc, server) = mock();
     *server.parameters.lock() = vec![param(3, false)];
     let half = Normalized::of(0.5);
     assert_eq!(
-        AnyThread::set_parameter_value(&ipc, ParamId::new(3), half),
+        ipc.bridge().set_parameter_value(ParamId::new(3), half),
         Ok(())
     );
     let asks = list_asks(&server);
     for _ in 0..5 {
         assert_eq!(
-            AnyThread::set_parameter_value(&ipc, ParamId::new(9), half),
+            ipc.bridge().set_parameter_value(ParamId::new(9), half),
             Err(ParamWriteError::Undeclared(ParamId::new(9)))
         );
     }
@@ -1952,18 +1971,20 @@ fn a_served_write_to_an_unknown_parameter_is_unknown_at_the_call_without_asking_
 /// nothing for it, and a write made after the load does.
 #[test]
 fn a_served_write_queued_before_a_state_load_does_not_land_after_it() {
-    use tutti_plugin_types::{AnyThread, StateUse};
+    use tutti_plugin_types::StateUse;
     use tutti_units::Normalized;
     let _machine = machine_lock();
     let (ipc, server) = mock();
     *server.parameters.lock() = vec![param(1, false), param(2, false)];
     assert_eq!(
-        AnyThread::set_parameter_value(&ipc, ParamId::new(1), Normalized::of(0.25)),
+        ipc.bridge()
+            .set_parameter_value(ParamId::new(1), Normalized::of(0.25)),
         Ok(())
     );
     assert!(ipc.load_state(&[1, 2, 3], StateUse::Project).is_ok());
     assert_eq!(
-        AnyThread::set_parameter_value(&ipc, ParamId::new(2), Normalized::of(0.75)),
+        ipc.bridge()
+            .set_parameter_value(ParamId::new(2), Normalized::of(0.75)),
         Ok(())
     );
     let changes = changes_sent_with_block(&ipc, &server, 1);
@@ -1982,13 +2003,14 @@ fn a_served_write_queued_before_a_state_load_does_not_land_after_it() {
 /// overwritten by it.
 #[test]
 fn a_write_in_a_block_pushed_before_a_load_reaches_the_server_before_the_load() {
-    use tutti_plugin_types::{AnyThread, StateUse};
+    use tutti_plugin_types::StateUse;
     use tutti_units::Normalized;
     let _machine = machine_lock();
     let (ipc, server) = mock();
     *server.parameters.lock() = vec![param(1, false)];
     assert_eq!(
-        AnyThread::set_parameter_value(&ipc, ParamId::new(1), Normalized::of(0.25)),
+        ipc.bridge()
+            .set_parameter_value(ParamId::new(1), Normalized::of(0.25)),
         Ok(())
     );
     // The block carries the write (it is drained when the lane sends it), and
@@ -2045,17 +2067,17 @@ fn a_loaded_state_reaches_the_server_as_one_object() {
 /// never waits for them.
 #[test]
 fn a_flush_rides_the_audio_lane_behind_the_blocks_pushed_before_it() {
-    use tutti_plugin_types::AnyThread;
     use tutti_units::Normalized;
     let _machine = machine_lock();
     let (ipc, server) = mock();
     *server.parameters.lock() = vec![param(1, false)];
     let _ = changes_sent_with_block(&ipc, &server, 1);
     assert_eq!(
-        AnyThread::set_parameter_value(&ipc, ParamId::new(1), Normalized::of(0.5)),
+        ipc.bridge()
+            .set_parameter_value(ParamId::new(1), Normalized::of(0.5)),
         Ok(())
     );
-    let read = AnyThread::parameter_value(&ipc, ParamId::new(1));
+    let read = ipc.bridge().audio().parameter_answer(ParamId::new(1));
     tutti_fixtures::wait_until(
         "the flush to reach the server",
         Duration::from_secs(30),

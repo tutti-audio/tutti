@@ -15,7 +15,7 @@ use tutti_fixtures::{Activation, main_thread};
 use tutti_buffers::FloatWidth;
 use tutti_plugin_types::{
     Control, MainThreadMarker, MaxBlock, PluginError, Prepare, RenderMode, SampleRate, Samples,
-    Writes,
+    Wraps, Writes,
 };
 use tutti_units::Normalized;
 use tutti_units::ParamId;
@@ -347,7 +347,8 @@ impl ParamExt for Vst3Loaded {
 
 impl ParamExt for Vst3Controller {
     fn get_parameter(&self, id: u32) -> f64 {
-        Control::parameter(self, main_thread(), ParamId::new(id)).map_or(0.0, Normalized::get)
+        Control::parameter(self.plugin(), main_thread(), ParamId::new(id))
+            .map_or(0.0, Normalized::get)
     }
 
     fn set_parameter(&mut self, id: u32, value: f64) {
@@ -397,7 +398,11 @@ impl StateExt for Vst3Loaded {
 
 impl StateExt for Vst3Controller {
     fn get_state(&mut self) -> Result<Vec<u8>, PluginError> {
-        Control::save_state(self, main_thread(), tutti_plugin_types::StateUse::Project)
+        Control::save_state(
+            self.plugin_mut(),
+            main_thread(),
+            tutti_plugin_types::StateUse::Project,
+        )
     }
 
     fn set_state(&mut self, bytes: &[u8]) -> Result<(), PluginError> {

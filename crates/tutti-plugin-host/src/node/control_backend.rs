@@ -45,8 +45,8 @@ use super::off_main_wait::{OffMainWait, await_answer};
 use crate::MainThreadControl;
 use crate::ParameterChangeSink;
 use tutti_plugin_types::{
-    Answer, AnyThread, AutomationMode, AutomationModeError, BypassWrite, Control, Health,
-    InProcess, OwnBypass, ParamWriteError, StateError, bypass_value, is_bypassed,
+    Answer, AnyThread, AutomationMode, AutomationModeError, BypassWrite, Control, EditPasses,
+    Health, InProcess, OwnBypass, ParamWriteError, StateError, Writes, bypass_value, is_bypassed,
 };
 use tutti_plugin_types::{ParameterInfo, PluginFailure, RenderMode, TerminationReason};
 use tutti_units::Normalized;
@@ -226,9 +226,9 @@ where
                 let Some(mut instance) = inner.try_lock() else {
                     return false;
                 };
-                if let Some(control) = instance.control() {
+                if let Some(writes) = instance.writes() {
                     for &(id, value) in told {
-                        control.inform_controller(main, id, value);
+                        writes.inform_controller(main, id, value);
                     }
                 }
                 true
@@ -250,9 +250,9 @@ where
 /// both hold.
 pub(super) fn pending_writes(
     post: &super::host_edits::EditPost,
-    control: &mut dyn Control,
+    writes: &mut dyn Writes,
 ) -> Vec<(ParamId, Normalized)> {
-    tutti_plugin_types::overlay_writes(control.pending(), post.pending())
+    tutti_plugin_types::overlay_writes(writes.pending(), post.pending())
 }
 
 /// Tells the plugin's edit controller of the host's writes on the main thread's
@@ -293,9 +293,8 @@ where
     fn parameter_value(&self, id: ParamId) -> Answer<Option<PluginValue>> {
         let post = self.edits.clone();
         self.on_main_answer(move |main, instance| {
-            let control = instance.control()?;
-            let pending = pending_writes(&post, control);
-            let plugin = control.parameter(main, id)?;
+            let pending = pending_writes(&post, instance.writes()?);
+            let plugin = instance.control()?.parameter(main, id)?;
             Some(PluginValue {
                 plugin,
                 pending: pending
@@ -367,7 +366,7 @@ where
                 }
             }
             OwnBypass::Property => self
-                .try_main(|main, instance| Some(instance.control()?.set_bypassed(main, bypassed)))
+                .try_main(|main, instance| Some(instance.writes()?.set_bypassed(main, bypassed)))
                 .flatten()
                 .unwrap_or(BypassWrite::Lost),
         }
@@ -424,10 +423,10 @@ where
     fn save_state(&self, state_use: StateUse) -> Result<PluginState, StateError> {
         let post = self.edits.clone();
         match self.on_main(move |main, instance| {
-            let control = instance.control()?;
-            let pending = pending_writes(&post, control);
+            let pending = pending_writes(&post, instance.writes()?);
             Some(
-                control
+                instance
+                    .control()?
                     .save_state(main, state_use)
                     .map(|bytes| PluginState { bytes, pending })
                     .map_err(StateError::from),
@@ -519,15 +518,29 @@ where
         }
     }
 
+    /// Under the instance's lock; not called for a lost plugin.
+    fn lend_writes(&self, f: &mut dyn FnMut(&mut dyn Writes)) {
+        if let Some(writes) = self.inner.lock().writes() {
+            f(writes);
+        }
+    }
+
+    /// Under the instance's lock; not called for a lost plugin.
+    fn lend_edit_passes(&self, f: &mut dyn FnMut(&mut dyn EditPasses)) {
+        if let Some(passes) = self.inner.lock().edit_passes() {
+            f(passes);
+        }
+    }
+
     fn pending(&self) -> Vec<(ParamId, Normalized)> {
         self.edits.pending()
     }
 
-    fn restoring(&self, f: &mut dyn FnMut(&mut dyn Control)) -> Poll<()> {
+    fn restoring(&self, f: &mut dyn FnMut(&mut dyn Writes)) -> Poll<()> {
         let Poll::Ready(_held) = self.edits.restoring() else {
             return Poll::Pending;
         };
-        self.lend(f);
+        self.lend_writes(f);
         Poll::Ready(())
     }
 
@@ -545,8 +558,10 @@ where
                     control.editor_idle(main);
                     // The values the graph drove, which no host write told the
                     // controller of: the plugin's editor shows what it runs.
-                    for (id, value) in self.edits.take_driven() {
-                        control.inform_controller(main, id, value);
+                    if let Some(writes) = instance.writes() {
+                        for (id, value) in self.edits.take_driven() {
+                            writes.inform_controller(main, id, value);
+                        }
                     }
                     instance.drain_param_changes(main)
                 }

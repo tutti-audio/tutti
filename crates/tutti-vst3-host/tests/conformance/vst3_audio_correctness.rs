@@ -1562,16 +1562,14 @@ mod loaded_writes {
 
     /// A save as the host states it: the bytes, and the writes no block has
     /// applied beside them.
-    fn saved(plugin: &mut impl Control) -> (Vec<u8>, Vec<(ParamId, Normalized)>) {
+    fn saved(plugin: &mut (impl StateExt + Writes)) -> (Vec<u8>, Vec<(ParamId, Normalized)>) {
         let pending = Writes::pending(plugin);
-        let blob =
-            Control::save_state(plugin, main_thread(), tutti_plugin_types::StateUse::Project)
-                .expect("the probe saves");
+        let blob = plugin.get_state().expect("the probe saves");
         (blob, pending)
     }
 
     /// A save put back: the bytes, then the pending writes replayed.
-    fn restore(plugin: &mut impl Control, (blob, pending): &(Vec<u8>, Vec<(ParamId, Normalized)>)) {
+    fn restore(plugin: &mut impl Writes, (blob, pending): &(Vec<u8>, Vec<(ParamId, Normalized)>)) {
         Writes::load_state(
             plugin,
             main_thread(),

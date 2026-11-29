@@ -7,7 +7,7 @@ use tutti_plugin_types::MainThreadMarker;
 
 use tutti_buffers::FloatWidth;
 use tutti_plugin_types::{
-    Activation, Controller, Loaded, ModeAnswer, PluginError, Prepare, Processor, Refused,
+    Activation, Controller, Driven, Loaded, ModeAnswer, PluginError, Prepare, Processor, Refused,
     RestartRules, Stuck, Widths, Wraps,
 };
 
@@ -101,6 +101,10 @@ impl Wraps for Vst2Controller {
 impl Controller for Vst2Controller {
     type Loaded = Vst2Loaded;
     type Processor = Vst2Processor;
+
+    fn driven(&mut self) -> &mut dyn Driven {
+        self.plugin_mut()
+    }
 }
 
 impl Loaded for Vst2Loaded {

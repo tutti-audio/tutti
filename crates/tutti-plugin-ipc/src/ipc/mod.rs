@@ -53,11 +53,11 @@ use tutti_rt::Mutex;
 use tutti_buffers::FloatWidth;
 use tutti_platform::{Executor, WeakExecutor};
 use tutti_plugin_types::{
-    Activation, ChunkCounters, Controller, Features, IpcError, IpcResult, Loaded, MainThreadMarker,
-    ModeAnswer, ParamAccess, ParamWriteError, ParameterChanges, ParameterQueue, PluginDescriptor,
-    PluginError, PluginFormat, PluginRef, PluginResult, PluginTail, PluginWiring, Prepare,
-    PresetId, ProcessWake, Refused, Reopen, Request, RestartRules, ResyncKind, SampleRate, Samples,
-    StateError, StateUse, Stuck, Told, WaitSwitch, Widths,
+    Activation, ChunkCounters, Controller, Driven, Features, IpcError, IpcResult, Loaded,
+    MainThreadMarker, ModeAnswer, ParamAccess, ParamWriteError, ParameterChanges, ParameterQueue,
+    PluginDescriptor, PluginError, PluginFormat, PluginRef, PluginResult, PluginTail, PluginWiring,
+    Prepare, PresetId, ProcessWake, Refused, RenderMode, Reopen, Request, RestartRules, ResyncKind,
+    SampleRate, Samples, StateError, StateUse, Stuck, Told, WaitSwitch, Widths,
 };
 use tutti_rt::AtomicCell;
 use tutti_units::ParamId;
@@ -172,11 +172,11 @@ struct Events {
     requests: Mutex<Vec<Request>>,
     /// What the server answered to the rate and render mode the host told it,
     /// oldest first, until the control side takes them
-    /// ([`Driven::take_answers`](tutti_plugin_types::Driven::take_answers)).
+    /// ([`Driven::take_answers`]).
     told: Mutex<Vec<Told>>,
     forward: Mutex<Option<IpcListener>>,
     /// What the plugin's request to be processed again raises, from the
-    /// bridge's thread ([`Driven::bind_wake`](tutti_plugin_types::Driven::bind_wake)).
+    /// bridge's thread ([`Driven::bind_wake`]).
     wake: OnceLock<ProcessWake>,
     /// The parameters the plugin declares: see [`DeclaredCache`].
     declared: DeclaredCache,
@@ -394,6 +394,27 @@ impl Link {
             .audio()
             .declare_host_edits(list.iter().map(|&(id, _)| id));
         Ok(list)
+    }
+
+    /// Whether the host may write the parameter `id`, from the declared
+    /// parameters ([`declared`](Self::declared)).
+    ///
+    /// # Errors
+    ///
+    /// As [`declared`](Self::declared), then [`ParamWriteError::check_sorted`].
+    pub(crate) fn writable(&self, id: ParamId) -> Result<(), ParamWriteError> {
+        ParamWriteError::check_sorted(id, &self.declared(id)?)
+    }
+
+    /// Queued on the command bus as the blocks around it are, so the change
+    /// lands between two blocks, and never needs a restart. `true` when
+    /// queued: the plugin's answer reaches the host as [`Told`]. A plugin
+    /// without `Features::RENDER_MODE` is not asked, as one in process is not:
+    /// it has no mode to take.
+    pub(crate) fn set_render_mode(&self, mode: RenderMode) -> bool {
+        self.loaded.features.contains(Features::RENDER_MODE)
+            && !self.bridge.audio().is_crashed()
+            && self.bridge.audio().set_render_mode(mode)
     }
 
     pub(crate) fn tail(&self) -> PluginTail {
@@ -869,6 +890,10 @@ impl IpcController {
 impl Controller for IpcController {
     type Loaded = Ipc;
     type Processor = IpcProcessor;
+
+    fn driven(&mut self) -> &mut dyn Driven {
+        self
+    }
 }
 
 impl Ipc {
@@ -998,7 +1023,7 @@ impl Ipc {
 
 /// A served activation's render mode: told to the server, whose answer comes
 /// later as a [`Told`] through
-/// [`Driven::take_answers`](tutti_plugin_types::Driven::take_answers).
+/// [`Driven::take_answers`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AnswerLater;
 

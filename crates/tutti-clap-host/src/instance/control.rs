@@ -1,6 +1,7 @@
 //! The control surface of a CLAP plugin in the shared vocabulary, implemented
-//! by [`ClapLoaded`] and, through [`Wraps`] with the writes and edits an
-//! activation redirects, by [`ClapController`].
+//! by [`ClapLoaded`]. [`ClapController`] adds the writes and edits an
+//! activation redirects through [`Wraps`] and hands the plugin out for the
+//! rest.
 
 use std::path::Path;
 use tutti_platform::Instant;
@@ -360,8 +361,7 @@ impl Driven for ClapLoaded {
     }
 
     fn tail(&self, main: MainThreadMarker) -> PluginTail {
-        self.tail_samples(main)
-            .map_or(PluginTail::Unknown, PluginTail::from_clap_samples)
+        self.tail_figure(main)
     }
 }
 
@@ -388,7 +388,8 @@ impl EditPasses for ClapLoaded {
 
 impl Writes for ClapLoaded {
     fn set_bypassed(&mut self, main: MainThreadMarker, bypassed: bool) -> BypassWrite {
-        write_bypass_parameter(self, main, bypassed).unwrap_or(BypassWrite::NoOwnBypass)
+        write_bypass_parameter(&self.parameters(main), self, main, bypassed)
+            .unwrap_or(BypassWrite::NoOwnBypass)
     }
 
     /// None: a loaded CLAP plugin is written at the call (`params.flush`); the

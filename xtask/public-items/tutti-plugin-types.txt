@@ -234,10 +234,13 @@ fn driver::Lifecycle::apply
 fn driver::Lifecycle::control
 fn driver::Lifecycle::control_ref
 fn driver::Lifecycle::drive
+fn driver::Lifecycle::driven
+fn driver::Lifecycle::edit_passes
 fn driver::Lifecycle::initial_state
 fn driver::Lifecycle::is_poisoned
 fn driver::Lifecycle::new
 fn driver::Lifecycle::processor
+fn driver::Lifecycle::writes
 fn driver::Successor::new
 fn edit_slots::EditReader::drain
 fn edit_slots::EditReader::drain_in_epoch

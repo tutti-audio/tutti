@@ -10,9 +10,9 @@ use tutti_rt::{Generation, Tally};
 
 use tutti_buffers::FloatWidth;
 use tutti_plugin_types::{
-    Control, Controller, EditWriter, Loaded, ModeAnswer, ParamAccess, ParamEdit, ParamWriteError,
-    PluginError, Prepare, PresetError, PresetId, Processor, Rebuilt, Refused, ReportDrain, Request,
-    RestartRules, Stuck, Widths, Wraps, Writes,
+    Control, Controller, Driven, EditWriter, Loaded, ModeAnswer, ParamAccess, ParamEdit,
+    ParamWriteError, PluginError, Prepare, PresetError, PresetId, Processor, Rebuilt, Refused,
+    ReportDrain, Request, RestartRules, Stuck, Widths, Wraps, Writes,
 };
 use tutti_units::Normalized;
 use tutti_units::ParamId;
@@ -332,6 +332,10 @@ impl Wraps for Vst3Controller {
 impl Controller for Vst3Controller {
     type Loaded = Vst3Loaded;
     type Processor = ProcessorAny;
+
+    fn driven(&mut self) -> &mut dyn Driven {
+        self.plugin_mut()
+    }
 }
 
 impl Vst3Loaded {

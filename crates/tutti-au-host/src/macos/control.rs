@@ -1,5 +1,6 @@
 //! The control surface of an Audio Unit: [`Control`] and [`EditorWindow`], on
-//! [`AuLoaded`] and, through [`Wraps`], on [`AuController`].
+//! [`AuLoaded`]. [`AuController`] adds to its edit passes and writes through
+//! [`Wraps`] and hands the plugin out for the rest.
 //!
 //! Parameters cross here as normalized `0..=1`, the host's authoring
 //! convention, and are denormalized against the range the AU itself declared:
