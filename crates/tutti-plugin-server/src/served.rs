@@ -22,8 +22,8 @@ use tutti_platform::Instant;
 use tutti_buffers::FloatWidth;
 use tutti_plugin_ipc::{ModeOutcome, News};
 use tutti_plugin_types::{
-    AutomationMode, Control, Delivered, Event, Features, Hand, HostOp, Layout, Lifecycle,
-    LoadStage, MainThreadMarker, MainWorkHandle, MaxBlock, MidiAssignment, MidiMapApplied, Notice,
+    AutomationMode, Control, Event, Features, Hand, HostOp, Layout, Lifecycle, LoadStage,
+    MainThreadMarker, MainWorkHandle, MaxBlock, MidiAssignment, MidiMapApplied, Notice,
     OutOfProcess, ParamEdit, ParameterInfo, PluginClass, PluginDescriptor, PluginError, PluginIo,
     PluginLearnError, PluginPreset, PluginRef, PluginResult, PluginState, PluginWiring, Prepare,
     PresetError, PresetId, ProcessWake, RateRefusal, RateRefusalCause, Recovery, RenderMode,
@@ -877,8 +877,7 @@ impl<L: ServerSide> ServerPlugin for Server<L> {
     fn set_track_info(&mut self, main: MainThreadMarker, info: &TrackInfo) {
         if let Some(control) = self.lifecycle.control() {
             let delivered = control.set_track_info(main, info);
-            self.edits_refused
-                .add(u64::from(delivered != Delivered::Yes));
+            self.edits_refused.add(u64::from(delivered.is_err()));
         }
     }
 

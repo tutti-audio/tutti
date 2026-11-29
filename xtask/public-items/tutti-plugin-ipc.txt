@@ -78,7 +78,6 @@ fn ipc::Ipc::controller
 fn ipc::Ipc::descriptor
 fn ipc::Ipc::format
 fn ipc::Ipc::forward_events
-fn ipc::Ipc::guard
 fn ipc::Ipc::launch
 fn ipc::Ipc::load_preset
 fn ipc::Ipc::load_state

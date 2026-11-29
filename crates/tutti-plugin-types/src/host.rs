@@ -28,6 +28,7 @@ use tutti_platform::Instant;
 
 use dpi::Size;
 use tutti_buffers::{Float, InputOutput};
+use tutti_rt::PushError;
 
 use crate::{
     AutomationMode, BypassWrite, ChannelTable, ContentScale, EditorCapabilities, EditorOpened,
@@ -36,8 +37,8 @@ use crate::{
     ProcessOutput, ProcessWake, SampleRate, Samples, WindowHandle,
 };
 use crate::{
-    Delivered, HostEdits, MidiAssignment, MidiMapApplied, ParamEdit, ParameterChanges,
-    PluginLearnError, bypass_parameter, bypass_value, is_bypassed,
+    HostEdits, MidiAssignment, MidiMapApplied, ParamEdit, ParameterChanges, PluginLearnError,
+    bypass_parameter, bypass_value, is_bypassed,
 };
 use crate::{
     MainThreadMarker, ModeAnswer, ModeTold, Prepare, RenderMode, RenderModeSupport, Request,
@@ -336,14 +337,20 @@ pub trait Control: EditorWindow {
     /// on. A format that can answer the plugin's reads (CLAP `track-info`)
     /// keeps it and tells the plugin when it differs from the last; a format
     /// without one keeps this default, which takes it and drops it, and
-    /// answers [`Yes`](Delivered::Yes): there is nowhere it should have gone.
+    /// answers `Ok`: there is nowhere it should have gone.
     ///
-    /// [`PluginDead`](Delivered::PluginDead) when the plugin is gone,
-    /// [`Dropped`](Delivered::Dropped) when a served plugin's queue was full
-    /// and a later call may succeed.
-    fn set_track_info(&mut self, main: MainThreadMarker, info: &TrackInfo) -> Delivered {
+    /// # Errors
+    ///
+    /// [`PushError::Disconnected`] when the plugin is gone,
+    /// [`PushError::Full`] when a served plugin's queue was full and a later
+    /// call may succeed.
+    fn set_track_info(
+        &mut self,
+        main: MainThreadMarker,
+        info: &TrackInfo,
+    ) -> Result<(), PushError> {
         let _ = (main, info);
-        Delivered::Yes
+        Ok(())
     }
 
     /// Hands the plugin the app's controller entries, replacing the set given
@@ -1045,7 +1052,11 @@ impl<W: Wraps> Control for W {
         }
     }
 
-    fn set_track_info(&mut self, main: MainThreadMarker, info: &TrackInfo) -> Delivered {
+    fn set_track_info(
+        &mut self,
+        main: MainThreadMarker,
+        info: &TrackInfo,
+    ) -> Result<(), PushError> {
         self.plugin_mut().set_track_info(main, info)
     }
 

@@ -22,9 +22,7 @@ use tutti_clap_test_plugin::{
     HOSTEXT_CMD_STOP, HOSTEXT_CMD_TOGGLE_LOOP, HOSTEXT_CMD_TOGGLE_PLAY, HOSTEXT_CMD_TOGGLE_RECORD,
     HOSTEXT_CMD_TRACK_GET, HostExtCapture,
 };
-use tutti_plugin_types::{
-    ChannelLayout, Control, Delivered, Request, TrackInfo, TrackKind, TransportRequest,
-};
+use tutti_plugin_types::{ChannelLayout, Control, Request, TrackInfo, TrackKind, TransportRequest};
 use tutti_units::{Beat, BeatDuration};
 
 /// `clap_beattime` is 2^31 units to the beat (`fixedpoint.h`); pinned here so a
@@ -120,7 +118,7 @@ fn call<F: Copy>(name: &[u8], f: impl FnOnce(F)) {
 fn set_track(inst: &mut ClapLoaded, info: &TrackInfo) {
     assert_eq!(
         inst.set_track_info(main_thread(), info),
-        Delivered::Yes,
+        Ok(()),
         "an in-process plugin takes the track"
     );
 }

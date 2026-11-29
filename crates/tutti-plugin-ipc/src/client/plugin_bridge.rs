@@ -6,8 +6,9 @@ use crate::ControlStream;
 use crate::ServerWatch;
 use std::sync::Arc;
 use tutti_platform::Executor;
-use tutti_plugin_types::{Delivered, Editor, IpcResult, PluginFormat, PluginRef, Timeouts};
+use tutti_plugin_types::{Editor, IpcResult, PluginFormat, PluginRef, Timeouts};
 use tutti_plugin_types::{MainThreadMarker, MainWorkHandle, StateError};
+use tutti_rt::PushError;
 use tutti_units::{Normalized, ParamId, SampleRate};
 
 /// A served plugin's audio bridge and its editor: the two parts a host drives,
@@ -98,6 +99,7 @@ impl PluginBridge {
         control: ControlStream,
         origin: PluginRef,
         format: PluginFormat,
+        has_editor: bool,
         load_editor: Option<EditorLoader>,
         sample_rate: SampleRate,
         watch: Arc<ServerWatch>,
@@ -106,7 +108,7 @@ impl PluginBridge {
         timeouts.validate()?;
         let (audio, bridge_thread, replies) =
             AudioBridge::new(executor, audio, control, sample_rate, watch, timeouts)?;
-        let editor = EditorSite::new(&audio, origin, format, load_editor);
+        let editor = EditorSite::new(&audio, origin, format, has_editor, load_editor);
         Ok((Arc::new(Self { audio, editor }), bridge_thread, replies))
     }
 
@@ -144,8 +146,16 @@ impl PluginBridge {
     }
 
     /// Sends the host's automation mode to the plugin, mirrored into an open
-    /// editor. Realtime-safe; says whether it was delivered.
-    pub fn set_automation_state_rt(&self, mode: tutti_plugin_types::AutomationMode) -> Delivered {
+    /// editor. Realtime-safe.
+    ///
+    /// # Errors
+    ///
+    /// [`PushError::Full`] when the command queue refused it,
+    /// [`PushError::Disconnected`] when the plugin is gone.
+    pub fn set_automation_state_rt(
+        &self,
+        mode: tutti_plugin_types::AutomationMode,
+    ) -> Result<(), PushError> {
         // Deliver to BOTH the audio subprocess AND the in-process GUI instance
         // (mirrors `set_parameter_value`). The automation-state advisory drives
         // editor UI feedback (a glowing knob ring), which lives in the GUI

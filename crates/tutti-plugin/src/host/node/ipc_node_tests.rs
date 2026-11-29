@@ -460,7 +460,7 @@ fn a_served_plugin_reopens_and_restores_off_the_main_thread() {
         .audio()
         .save_state(tutti_plugin_types::StateUse::Project)
         .expect("the state saves");
-    let first_pid = first.guard().pid();
+    let first_pid = first.controller().server_pid();
     let reopened = std::thread::spawn(move || {
         assert!(
             tutti_plugin_types::MainThreadMarker::new().is_none(),
@@ -476,8 +476,8 @@ fn a_served_plugin_reopens_and_restores_off_the_main_thread() {
     let (first, second) = reopened;
     assert_eq!(second.restored, Some(Ok(())), "the state was taken");
     assert_ne!(
-        second.ipc.guard().pid(),
-        first.guard().pid(),
+        second.ipc.controller().server_pid(),
+        first.controller().server_pid(),
         "a server of its own"
     );
     assert_ne!(first_pid, None);

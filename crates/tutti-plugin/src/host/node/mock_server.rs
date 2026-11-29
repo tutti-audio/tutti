@@ -240,6 +240,7 @@ fn build(gate: Option<ReplyGate>, lists: bool) -> Rig {
         control_stream,
         tutti_plugin_types::PluginRef::file("test.vst3"),
         tutti_plugin_types::PluginFormat::Vst3,
+        false,
         Some(tutti_plugin_ipc::EditorLoader::new(
             no_editor,
             tutti_fixtures::detached_work(),
