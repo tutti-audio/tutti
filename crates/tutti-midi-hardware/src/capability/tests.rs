@@ -3,14 +3,18 @@ use tutti_ump::BlockName;
 use tutti_ump::{OsFunctionBlock, Sysex8StreamCount, UiHint, read_function_block, read_protocol};
 
 fn info(id: u8) -> FunctionBlockInfo {
+    spanning(id, 4, 2)
+}
+
+fn spanning(id: u8, first_group: u8, groups_spanned: u8) -> FunctionBlockInfo {
     read_function_block(OsFunctionBlock {
         active: true,
         id,
         direction: 2,
         ui_hint: UiHint::Unknown,
         midi1: 0,
-        first_group: 4,
-        groups_spanned: 2,
+        first_group,
+        groups_spanned,
         midi_ci_version: 0,
         max_sysex8_streams: Sysex8StreamCount::new(0),
     })
@@ -55,13 +59,23 @@ fn an_os_endpoint_is_the_active_protocol_and_the_blocks_it_declares() {
 }
 
 /// An OS block the spec cannot hold is left out and the others stay, never
-/// clamped into a block it is not; a reserved protocol is spoken as MIDI 1.0.
+/// clamped into a block it is not: an id past 31, or Groups past Group 16 (first
+/// Group 16 spanning 2). A block may start on any Group and span one to sixteen,
+/// so Group 1 spanning 16 and Group 16 spanning 1 are kept. A reserved protocol
+/// is spoken as MIDI 1.0.
 /// Spec: m2-104/6.1.1#1, m2-104/6.1.1#2
 #[test]
 fn an_os_block_the_spec_cannot_hold_is_left_out() {
-    let endpoint = midi2(&[info(1), info(32), info(2)]);
+    let endpoint = midi2(&[
+        info(1),
+        info(32),
+        spanning(3, 15, 2),
+        spanning(4, 0, 16),
+        spanning(5, 15, 1),
+        info(2),
+    ]);
     let ids: Vec<u8> = endpoint.function_blocks().map(|b| b.id().get()).collect();
-    assert_eq!(ids, [1, 2]);
+    assert_eq!(ids, [1, 2, 4, 5], "by id, without 3 and 32");
     let reserved = from_os(read_protocol(0), None, []).endpoint;
     assert_eq!(reserved.active().protocol, Protocol::Midi1);
 }

@@ -95,10 +95,10 @@ impl ChannelState {
         Self::Bend,
     ];
 
-    /// The value that sets this state as Reset All
-    /// Controllers does, or `None` for a state it keeps (exactly those not in
-    /// [`RESET_ALL_CONTROLLERS`](Self::RESET_ALL_CONTROLLERS)): Expression 127 (full
-    /// scale), the other controllers and the pressure 0, the bend centred.
+    /// The value that sets this state as Reset All Controllers does, or `None` for
+    /// a state it keeps (exactly those not in
+    /// [`RESET_ALL_CONTROLLERS`](Self::RESET_ALL_CONTROLLERS)): Expression 127
+    /// (full scale), the other controllers and the pressure 0, the bend centred.
     #[must_use]
     pub fn reset_value(self) -> Option<StateValue> {
         if !Self::RESET_ALL_CONTROLLERS.contains(&self) {
