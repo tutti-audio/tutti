@@ -33,8 +33,8 @@ use tutti_ump::{Protocol, Ump};
 ///
 /// # A panic in the callback
 ///
-/// A panic out of the callback unwinds through CoreMIDI's frames, so the callback
-/// contains its own panics.
+/// A panic out of the callback aborts the process, so the callback contains its
+/// own panics.
 ///
 /// # Drop
 ///

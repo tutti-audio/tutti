@@ -33,8 +33,8 @@ use tutti_ump::{Protocol, Ump};
 /// ([`truncated`](Self::truncated)). Owns its port, which is disposed on drop, and
 /// that disconnects it.
 ///
-/// A panic out of the callback unwinds through CoreMIDI's frames, so the callback
-/// contains its own panics. Dropping the port
+/// A panic out of the callback aborts the process, so the callback contains its
+/// own panics. Dropping the port
 /// waits for a call in progress, so it must not run inside the callback. The
 /// port's block is never freed, so a call CoreMIDI still has in flight after the
 /// drop finds no callback: each port keeps a few dozen bytes for the life of the

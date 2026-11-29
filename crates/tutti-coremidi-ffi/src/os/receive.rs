@@ -24,6 +24,17 @@ use tutti_ump::{Ump, split_stream};
 /// a pointer is a pointer at the ABI, and the block casts it back.
 type ReceiveBlock = RcBlock<dyn Fn(*const c_void, *mut c_void)>;
 
+/// Aborts the process if a panic unwinds past it: the receive block's invoke is
+/// `extern "C-unwind"`, so this ends the unwind before CoreMIDI's frames, as an
+/// `extern "C"` boundary would.
+struct AbortOnUnwind;
+
+impl Drop for AbortOnUnwind {
+    fn drop(&mut self) {
+        std::process::abort()
+    }
+}
+
 /// What a receiver's callback is told: a list has arrived, then each UMP message of
 /// it with its packet's time.
 pub(crate) enum Event {
@@ -54,9 +65,8 @@ struct Callback {
 /// (a host time of 0: delivery now). A packet that ends inside a message drops that
 /// tail and counts it.
 ///
-/// The block's invoke function is `extern "C-unwind"`, so a panic out of the
-/// callback unwinds through CoreMIDI's frames: the callback contains its own
-/// panics.
+/// A panic out of the callback aborts the process, so the callback contains its
+/// own panics.
 ///
 /// Dropping it takes the callback out of the state it shares with the block under
 /// the callback's lock: it waits for a call in progress, and afterwards the callback
@@ -122,10 +132,12 @@ impl Receiver {
         });
         let shared = Arc::clone(&callback);
         let block: ReceiveBlock = RcBlock::new(move |list: *const c_void, _: *mut c_void| {
+            let bomb = AbortOnUnwind;
             // SAFETY: CoreMIDI passes a valid event list for the length of the
             // call (MIDIServices.h, `MIDIReceiveBlock`), or null, which
             // `packets` reads as empty.
             unsafe { receive(&shared, list.cast::<MIDIEventList>()) };
+            std::mem::forget(bomb);
         });
         // One retained reference to the block is leaked, and with it the block's
         // clone of the callback: `MIDIServices.h` does not say CoreMIDI holds the
