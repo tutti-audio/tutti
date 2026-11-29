@@ -202,7 +202,6 @@ pub mod fake;
 mod fault;
 pub mod features;
 mod format;
-mod guard;
 mod harmony;
 mod host;
 mod host_edits;
@@ -300,7 +299,6 @@ pub use editor::{
 };
 pub use failure::{PluginFailure, TerminationReason};
 pub use format::{FourCc, PluginFormat, PluginId, PluginIdError, Uid, UnknownExtension};
-pub use guard::{contained_panics, ffi_guard};
 pub use host::{
     Activation, Control, Controller, Flushed, Loaded, PluginIo, Processor, Rebuilt, Refused, Stuck,
     Wraps, process_block,

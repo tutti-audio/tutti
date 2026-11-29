@@ -325,9 +325,7 @@ impl<K: AppKey, C: Clock> Session<K, C> {
     ///
     /// End a session that hosted an in-process plugin with `close` on the main
     /// thread; dropped elsewhere, it leaks those plugins and counts them in
-    /// [`stranded()`](tutti_plugin_types::MainWork::stranded), a process-wide count, as is
-    /// [`contained_panics()`](tutti_plugin_types::contained_panics), the panics plugin
-    /// callbacks caused and the host contained. Plugins dropped off their own thread are
+    /// [`stranded()`](tutti_plugin_types::MainWork::stranded), a process-wide count. Plugins dropped off their own thread are
     /// counted per session, in [`deferred_plugin_drops`](Self::deferred_plugin_drops), which
     /// is read before the close. The
     /// main-thread callbacks a plugin made from another thread are per plugin:

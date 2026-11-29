@@ -464,6 +464,12 @@ macro_rules! served_control {
                 self.link.counters.server_losses().refused_off_thread_calls
             }
 
+            /// The callbacks the plugin server contained a panic in, as its
+            /// latest `News::ServerLosses` told.
+            fn panicked_callbacks(&self) -> tutti_units::Calls {
+                self.link.counters.server_losses().panicked_callbacks
+            }
+
             /// The plugin's log lines lost before the node could log them: what
             /// the server lost before a reply carried them, as its latest
             /// `News::ServerLosses` told, and what this side lost between a

@@ -598,6 +598,7 @@ fn plugin_diagnostics::Diagnostics::chunks
 fn plugin_diagnostics::Diagnostics::failed_snapshots
 fn plugin_diagnostics::Diagnostics::follows_project_meter
 fn plugin_diagnostics::Diagnostics::latency
+fn plugin_diagnostics::Diagnostics::panicked_callbacks
 fn plugin_diagnostics::Diagnostics::panicked_round_trips
 fn plugin_diagnostics::Diagnostics::refused_off_thread_calls
 fn plugin_diagnostics::Diagnostics::reported_latency

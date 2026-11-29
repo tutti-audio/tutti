@@ -676,6 +676,16 @@ impl PluginHandle {
             .unwrap_or(tutti_units::Calls::ZERO)
     }
 
+    /// How many calls of the plugin into a host callback panicked, over the
+    /// plugin's life; the plugin's [`Control::panicked_callbacks`]. A served
+    /// plugin's is the server's, as it last told. Not for the audio thread.
+    pub fn panicked_callbacks(&self) -> tutti_units::Calls {
+        self.control
+            .as_deref()
+            .and_then(|control| lent(control, |c| c.panicked_callbacks()))
+            .unwrap_or(tutti_units::Calls::ZERO)
+    }
+
     /// How many of the plugin's own log lines were lost before the node could
     /// log them, over the plugin's life: the plugin's
     /// [`Control::log_lines_lost`]. There are two counted losses of a line.
@@ -1272,6 +1282,9 @@ mod tests {
             0
         }
         fn refused_off_thread_calls(&self) -> tutti_units::Calls {
+            tutti_units::Calls::ZERO
+        }
+        fn panicked_callbacks(&self) -> tutti_units::Calls {
             tutti_units::Calls::ZERO
         }
         fn log_lines_lost(&self) -> tutti_units::Losses {

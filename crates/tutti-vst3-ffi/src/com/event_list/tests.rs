@@ -41,7 +41,7 @@ fn zeroed() -> CEvent {
 #[test]
 fn concurrent_reads_of_the_list_both_succeed() {
     use std::sync::Barrier;
-    let list = EventList::input();
+    let list = EventList::input(tutti_fixtures::panic_tally());
     stage(&list, [note_on(60, 0)]);
     let (taken, done) = (Barrier::new(2), Barrier::new(2));
     std::thread::scope(|scope| {
@@ -70,7 +70,7 @@ fn concurrent_reads_of_the_list_both_succeed() {
 /// plugin's frame and abort the process); once the write ends it reads.
 #[test]
 fn a_read_during_a_write_fails_at_the_com_level() {
-    let list = EventList::input();
+    let list = EventList::input(tutti_fixtures::panic_tally());
     stage(&list, [note_on(60, 0)]);
     let ptr = list.to_com_ptr::<IEventList>().unwrap();
     let mut out = zeroed();
@@ -127,7 +127,7 @@ fn a_sysex_from_the_plugin_reaches_the_host_whole() {
         let mut message = vec![0xF0];
         message.extend((0..len).map(|i| (i % 0x7F) as u8));
         message.push(0xF7);
-        let list = EventList::output();
+        let list = EventList::output(tutti_fixtures::panic_tally());
         let ptr = list.to_com_ptr::<IEventList>().unwrap();
         let mut e = data_sysex(11, &message);
         // SAFETY: the test calls a COM method on a live object it owns, with arguments valid
@@ -143,7 +143,7 @@ fn a_sysex_from_the_plugin_reaches_the_host_whole() {
 /// list keeps working for the next message.
 #[test]
 fn a_sysex_past_the_output_room_is_dropped_whole_and_counted() {
-    let list = EventList::output();
+    let list = EventList::output(tutti_fixtures::panic_tally());
     let ptr = list.to_com_ptr::<IEventList>().unwrap();
     let mut long = vec![0xF0];
     long.extend(std::iter::repeat_n(1u8, SYSEX_OUT_ROOM));
@@ -170,7 +170,7 @@ fn a_sysex_past_the_output_room_is_dropped_whole_and_counted() {
 fn a_sysex_is_detected_by_its_data_type() {
     for len in [7usize, 10, 16] {
         let payload: Vec<u8> = (1..=u8::try_from(len).unwrap()).collect();
-        let list = EventList::output();
+        let list = EventList::output(tutti_fixtures::panic_tally());
         let ptr = list.to_com_ptr::<IEventList>().unwrap();
         let mut e = data_sysex(5, &payload);
         // SAFETY: the test calls a COM method on a live object it owns, with arguments valid
@@ -184,7 +184,7 @@ fn a_sysex_is_detected_by_its_data_type() {
     let mut other = vec![0xF0];
     other.extend(std::iter::repeat_n(1u8, 38));
     other.push(0xF7);
-    let list = EventList::output();
+    let list = EventList::output(tutti_fixtures::panic_tally());
     let ptr = list.to_com_ptr::<IEventList>().unwrap();
     let mut e = data_event(K_DATA_TYPE_MIDI_SYSEX + 1, 0, &other);
     // SAFETY: as above.
@@ -194,7 +194,7 @@ fn a_sysex_is_detected_by_its_data_type() {
     assert!(list.staged_sysex().is_empty());
 
     // A raw note-on carried as data (status byte first) is still a MIDI-1 message.
-    let list = EventList::output();
+    let list = EventList::output(tutti_fixtures::panic_tally());
     let ptr = list.to_com_ptr::<IEventList>().unwrap();
     let raw = [0x90u8, 60, 100];
     let mut e = data_sysex(0, &raw);
@@ -217,7 +217,7 @@ fn a_sysex_is_detected_by_its_data_type() {
 /// output list has none of).
 #[test]
 fn get_event_reads_an_output_lists_sysex_back() {
-    let list = EventList::output();
+    let list = EventList::output(tutti_fixtures::panic_tally());
     let ptr = list.to_com_ptr::<IEventList>().unwrap();
     let message: Vec<u8> = framed(&sysex_payload(40));
     let mut e = data_sysex(9, &message);
@@ -240,7 +240,7 @@ fn get_event_reads_an_output_lists_sysex_back() {
 /// through `addEvent`, then more until the list refuses one.
 #[test]
 fn the_plugin_sysex_path_is_allocation_free() {
-    let list = EventList::output();
+    let list = EventList::output(tutti_fixtures::panic_tally());
     let ptr = list.to_com_ptr::<IEventList>().unwrap();
     let message = framed(&sysex_payload(200));
     let mut e = data_sysex(1, &message);
@@ -261,7 +261,7 @@ fn the_plugin_sysex_path_is_allocation_free() {
 /// Spec: vst3.IEventList.getEvent
 #[test]
 fn test_get_event_valid() {
-    let list = EventList::input();
+    let list = EventList::input(tutti_fixtures::panic_tally());
     stage(&list, [note_on(60, 0)]);
     let ptr = list.to_com_ptr::<IEventList>().unwrap();
     let mut out = zeroed();
@@ -301,7 +301,7 @@ fn fetch_all(list: &ComWrapper<EventList>) -> Vec<CEvent> {
 #[test]
 fn data_event_bytes_stay_valid_after_fetching_every_event() {
     const N: u8 = 32;
-    let list = EventList::input();
+    let list = EventList::input(tutti_fixtures::panic_tally());
     stage(&list, (0..N).map(|i| cc(i, i32::from(i))));
 
     let fetched = fetch_all(&list);
@@ -350,7 +350,7 @@ fn chord_event(staging: &mut Staging<'_>, root: i16, name: &[u16]) -> Event {
 #[test]
 fn text_pointers_stay_valid_after_fetching_every_event() {
     let names: Vec<Vec<u16>> = (0..16).map(|i| utf16(&format!("Chord{i}"))).collect();
-    let list = EventList::input();
+    let list = EventList::input(tutti_fixtures::panic_tally());
     let mut staging = list.begin();
     for (i, name) in names.iter().enumerate() {
         let event = chord_event(&mut staging, 60 + i as i16, name);
@@ -393,7 +393,7 @@ fn a_full_text_arena_refuses_rather_than_moving_its_pointers() {
         staging.finish();
     };
 
-    let list = EventList::input();
+    let list = EventList::input(tutti_fixtures::panic_tally());
     assert_no_alloc::assert_no_alloc(|| stage_names(&list));
     assert_eq!(list.text_dropped(), over);
 
@@ -420,7 +420,7 @@ fn a_full_text_arena_refuses_rather_than_moving_its_pointers() {
 /// Spec: vst3.IEventList.getEvent
 #[test]
 fn get_event_rejects_bad_indices() {
-    let list = EventList::input();
+    let list = EventList::input(tutti_fixtures::panic_tally());
     stage(&list, [note_on(60, 0)]);
     let ptr = list.to_com_ptr::<IEventList>().unwrap();
     let mut out = zeroed();
@@ -436,7 +436,7 @@ fn get_event_rejects_bad_indices() {
 /// Staging and `clear` run every block; they reuse the reserved capacity.
 #[test]
 fn staging_is_allocation_free_after_warmup() {
-    let list = EventList::input();
+    let list = EventList::input(tutti_fixtures::panic_tally());
     let events = [
         note_on(60, 0),
         note_off(60, 32),
@@ -456,7 +456,7 @@ fn staging_is_allocation_free_after_warmup() {
 
 #[test]
 fn clear_empties_a_staged_block() {
-    let list = EventList::input();
+    let list = EventList::input(tutti_fixtures::panic_tally());
     stage(&list, [note_on(60, 0), note_off(60, 10)]);
     assert_eq!(list.len(), 2);
     assert!(list.clear());
@@ -468,7 +468,7 @@ fn clear_empties_a_staged_block() {
 /// reaches the sort.
 #[test]
 fn a_negative_offset_sorts_before_zero() {
-    let list = EventList::input();
+    let list = EventList::input(tutti_fixtures::panic_tally());
     stage(&list, [note_on(60, 3), note_on(61, -1), note_on(62, 0)]);
     let offsets: Vec<i32> =
         list.with_events(|staged| staged.events.iter().map(Event::sample_offset).collect());
@@ -479,7 +479,7 @@ fn a_negative_offset_sorts_before_zero() {
 /// loss is counted once; the list never grows.
 #[test]
 fn past_the_room_a_note_off_evicts_and_the_rest_are_counted() {
-    let list = EventList::input();
+    let list = EventList::input(tutti_fixtures::panic_tally());
     let mut staging = list.begin();
     for i in 0..EVENT_CAPACITY {
         assert!(staging.push(note_on(i16::try_from(i % 100).unwrap(), 0)));
@@ -520,7 +520,7 @@ fn past_the_room_a_note_off_evicts_and_the_rest_are_counted() {
 /// Spec: vst3.IEventList.addEvent
 #[test]
 fn add_event_refuses_past_the_room() {
-    let list = EventList::input();
+    let list = EventList::input(tutti_fixtures::panic_tally());
     let ptr = list.to_com_ptr::<IEventList>().unwrap();
     let mut on = note_on(60, 0).to_c(&[], &[]);
     let mut chord_arena = TextArena::new();
@@ -566,7 +566,7 @@ fn add_event_refuses_past_the_room() {
 /// pointer's lifetime.
 #[test]
 fn a_plugin_text_is_copied_into_the_arena() {
-    let list = EventList::output();
+    let list = EventList::output(tutti_fixtures::panic_tally());
     let ptr = list.to_com_ptr::<IEventList>().unwrap();
     let name = utf16("lyric");
     let mut e = zeroed();
@@ -598,7 +598,7 @@ fn a_plugin_text_is_copied_into_the_arena() {
 /// `getEventCount` or `getEvent`.
 #[test]
 fn a_list_in_use_by_the_plugin_is_skipped_and_counted() {
-    let list = EventList::input();
+    let list = EventList::input(tutti_fixtures::panic_tally());
     {
         let _plugin_reading = list.inner.borrow();
         assert!(list.try_begin().is_none());
@@ -617,7 +617,7 @@ fn a_list_in_use_by_the_plugin_is_skipped_and_counted() {
 /// lost, and the arena's and the assembler's counts read as they stood.
 #[test]
 fn the_stat_readers_answer_while_the_plugin_holds_the_list() {
-    let list = EventList::input();
+    let list = EventList::input(tutti_fixtures::panic_tally());
     let mut staging = list.begin();
     for _ in 0..=TextArena::CAPACITY {
         staging.intern(&[0x61; 256]);

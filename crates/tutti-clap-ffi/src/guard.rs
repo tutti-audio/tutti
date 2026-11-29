@@ -1,29 +1,9 @@
-//! What the `extern "C"` host callbacks share: the abort guard of the thread
-//! pool's `request_exec`, the plugin's C strings, and the `ctx` pointers. The
-//! panic guard every other callback runs in is
-//! [`ffi_guard`](tutti_plugin_types::ffi_guard).
+//! What the `extern "C"` host callbacks share: the plugin's C strings and the
+//! `ctx` pointers. The panic guard every callback runs in is the host's
+//! [`PanicTally`](tutti_rt::PanicTally).
 
 use std::ffi::{CStr, c_char, c_void};
-use std::panic::{AssertUnwindSafe, catch_unwind};
 use tutti_graph::TEXT_CAPACITY;
-
-/// Run `f`; if it panics, abort the process.
-///
-/// For `clap.thread-pool`'s `request_exec`: a `false` answer tells the plugin
-/// to run all its tasks itself, but a panic can come after some already ran
-/// (or while a pool participant is still inside the job), which would run a
-/// task twice or leave one racing. Nothing before the pool runs can panic;
-/// a panic after it is not recoverable, so it aborts. It prints nothing: the
-/// panic hook has already written the panic's message to stderr.
-pub(crate) fn or_abort<R>(f: impl FnOnce() -> R) -> R {
-    match catch_unwind(AssertUnwindSafe(f)) {
-        Ok(r) => r,
-        Err(payload) => {
-            std::mem::forget(payload);
-            std::process::abort()
-        }
-    }
-}
 
 /// A nul-terminated string a plugin passed, copied lossily; empty for null.
 ///

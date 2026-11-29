@@ -18,10 +18,10 @@ use tutti_midi_protocol::Midi2Translator;
 #[cfg(feature = "testing")]
 use tutti_midi_protocol::midi1;
 use tutti_plugin_types::{MidiEventVec, WireMidi, group_of_port};
-use tutti_rt::{Tally, TallyWriter};
+use tutti_rt::{PanicTally, Tally, TallyWriter};
 use tutti_ump::{Message, Midi1Parser, MidiGroup, Ump};
 
-use crate::callback::with_state_mut;
+use crate::callback::{Guarded, with_state_mut};
 use crate::error::{Error, Result};
 use crate::property::{Element, MidiOutputCallbackInfo, MidiOutputCallbackProperty, Scope};
 use crate::status::{CANNOT_DO_IN_CURRENT_CONTEXT, NO_ERR};
@@ -86,6 +86,14 @@ struct MidiOutState {
     /// Set by [`AuMidiOutput::reset`]: the next list finds every reader forgotten
     /// before it is read.
     reset: Arc<AtomicBool>,
+    /// Contains a panic in the callback, the host's sink included.
+    panics: PanicTally,
+}
+
+impl Guarded for MidiOutState {
+    fn panics(&self) -> &PanicTally {
+        &self.panics
+    }
 }
 
 /// A plugin's MIDI 1.0 byte stream as engine events.
@@ -298,6 +306,8 @@ pub fn midi_output_info(unit: &Unit) -> Option<MidiOutputInfo> {
 /// it is withdrawn or dropped. A second install on a unit that holds one is
 /// refused, which keeps a dropped handle from nulling another's callback.
 ///
+/// A panic in `sink` or the callback is contained by `panics`.
+///
 /// Not gated on [`midi_output_info`]: whether the unit publishes streams is the
 /// caller's question, and 45 units accept the property while publishing none.
 ///
@@ -308,7 +318,7 @@ pub fn midi_output_info(unit: &Unit) -> Option<MidiOutputInfo> {
 /// status when it refuses the property (the claim is then released).
 ///
 /// The registration holds a share of the unit, so the unit outlives it.
-pub fn install(unit: &Unit, sink: MidiOutSink) -> Result<AuMidiOutput> {
+pub fn install(unit: &Unit, sink: MidiOutSink, panics: PanicTally) -> Result<AuMidiOutput> {
     if !unit.claim_midi_output() {
         return Err(Error::Invalid(
             "the unit already has a MIDI-output registration, or the AU refused \
@@ -335,6 +345,7 @@ pub fn install(unit: &Unit, sink: MidiOutSink) -> Result<AuMidiOutput> {
         decoders,
         unrouted: unrouted.writer(),
         reset: Arc::clone(&reset),
+        panics,
     }));
     let user_data: *mut c_void = state.cast();
 
@@ -587,6 +598,7 @@ unsafe fn dispatch(
         decoders,
         unrouted,
         reset,
+        panics: _,
     } = &mut *state;
     if reset.swap(false, Ordering::Relaxed) {
         decoders.iter_mut().for_each(Decoder::reset);
@@ -1065,6 +1077,7 @@ mod tests {
             decoders: Box::new([Decoder::new(MidiGroup::FIRST)]),
             unrouted: unrouted.writer(),
             reset: Arc::new(AtomicBool::new(false)),
+            panics: tutti_fixtures::panic_tally(),
         };
         // SAFETY: `state` is the only reference, and `packets` is the list built
         // above.
@@ -1092,14 +1105,15 @@ mod tests {
         let unit = Unit::new(comp, &handle).expect("instantiate");
         assert!(unit.no_render_in_flight());
 
-        let registration = install(&unit, Box::new(|_, _| {})).expect("install");
+        let registration =
+            install(&unit, Box::new(|_, _| {}), tutti_fixtures::panic_tally()).expect("install");
         let in_flight = unit.rendering();
         assert!(!unit.no_render_in_flight());
         let Err((registration, Error::Invalid(_))) = registration.withdraw() else {
             panic!("a withdrawal with a render in flight is refused");
         };
         assert!(
-            install(&unit, Box::new(|_, _| {})).is_err(),
+            install(&unit, Box::new(|_, _| {}), tutti_fixtures::panic_tally()).is_err(),
             "the refused registration keeps the claim"
         );
         drop(in_flight);
@@ -1109,7 +1123,8 @@ mod tests {
         );
 
         registration.withdraw().expect("no render in flight: freed");
-        let again = install(&unit, Box::new(|_, _| {})).expect("the claim was released");
+        let again = install(&unit, Box::new(|_, _| {}), tutti_fixtures::panic_tally())
+            .expect("the claim was released");
         again.withdraw().expect("freed");
     }
 
@@ -1130,18 +1145,19 @@ mod tests {
         let comp = crate::ComponentRef::find(key).expect("AUDelay ships with macOS");
         let (_work, handle) = tutti_plugin_types::MainWork::new();
         let unit = Unit::new(comp, &handle).expect("instantiate");
-        let registration = install(&unit, Box::new(|_, _| {})).expect("install");
+        let registration =
+            install(&unit, Box::new(|_, _| {}), tutti_fixtures::panic_tally()).expect("install");
         unit.initialize().expect("initialize");
         let Err((registration, Error::Invalid(_))) = registration.withdraw() else {
             panic!("a withdrawal on an initialized unit is refused");
         };
         assert!(
-            install(&unit, Box::new(|_, _| {})).is_err(),
+            install(&unit, Box::new(|_, _| {}), tutti_fixtures::panic_tally()).is_err(),
             "the refused registration keeps the claim"
         );
         unit.uninitialize().expect("uninitialize");
         registration.withdraw().expect("uninitialized: freed");
-        install(&unit, Box::new(|_, _| {}))
+        install(&unit, Box::new(|_, _| {}), tutti_fixtures::panic_tally())
             .expect("the claim was released")
             .withdraw()
             .expect("freed");

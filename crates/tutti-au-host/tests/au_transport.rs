@@ -390,7 +390,7 @@ fn transport_survives_initialize_and_uninitialize() {
 /// while reaching the AU as the wrong quantity.
 #[test]
 fn every_transport_field_reaches_the_callbacks() {
-    let state = TransportState::new();
+    let state = TransportState::new(tutti_fixtures::panic_tally());
     let info = transport()
         .tempo(Bpm::of(137.5))
         .playing(true)
@@ -438,7 +438,7 @@ fn every_transport_field_reaches_the_callbacks() {
 /// its v2 would hand two plugins two different views of the same transport.
 #[test]
 fn the_two_transport_procs_agree() {
-    let state = TransportState::new();
+    let state = TransportState::new(tutti_fixtures::panic_tally());
     let info = transport()
         .tempo(Bpm::of(100.0))
         .playing(true)
@@ -470,7 +470,7 @@ fn the_two_transport_procs_agree() {
 /// jumps the playhead, which is the bug the flag exists to prevent.
 #[test]
 fn the_locate_flag_is_consumed_exactly_once() {
-    let state = TransportState::new();
+    let state = TransportState::new(tutti_fixtures::panic_tally());
     let procs = TestProcs::install(&state);
 
     // A transport is published, but no locate.
@@ -513,7 +513,7 @@ fn the_locate_flag_is_consumed_exactly_once() {
 /// dereference on the render thread.
 #[test]
 fn callbacks_tolerate_null_out_params() {
-    let state = TransportState::new();
+    let state = TransportState::new(tutti_fixtures::panic_tally());
     state.set_transport(&transport().tempo(Bpm::of(120.0)), true);
     let procs = TestProcs::install(&state);
 
@@ -577,7 +577,7 @@ fn callbacks_tolerate_null_out_params() {
 /// a proc with a null `hostUserData`.
 #[test]
 fn callbacks_refuse_a_null_user_data() {
-    let state = TransportState::new();
+    let state = TransportState::new(tutti_fixtures::panic_tally());
     let procs = TestProcs::install(&state);
     let mut beat = 0.0f64;
     let mut tempo = 0.0f64;
@@ -608,7 +608,7 @@ const CANNOT_DO: i32 = -10863;
 /// answer. `set_samples_to_next_beat` alone is not a publish.
 #[test]
 fn every_proc_answers_cannot_do_until_the_host_publishes() {
-    let state = TransportState::new();
+    let state = TransportState::new(tutti_fixtures::panic_tally());
     let procs = TestProcs::install(&state);
     assert!(!state.is_published());
 

@@ -36,7 +36,7 @@
 use super::Lost;
 use crate::guard::Out;
 use std::sync::atomic::{AtomicI32, AtomicU64, Ordering};
-use tutti_plugin_types::ffi_guard;
+use tutti_rt::PanicTally;
 
 use tutti_plugin_types::{Request, RescanScope};
 use tutti_rt::AtomicRequestFlags;
@@ -383,6 +383,8 @@ pub struct ComponentHandler {
     /// `Lifecycle`.
     requests: AtomicRequestFlags,
     next_progress_id: AtomicU64,
+    /// Contains a panic in a callback the plugin makes.
+    panics: PanicTally,
 }
 
 impl Class for ComponentHandler {
@@ -398,14 +400,16 @@ impl Class for ComponentHandler {
 }
 
 impl ComponentHandler {
-    /// A handler with an empty, preallocated notification queue.
-    pub fn new() -> ComWrapper<Self> {
+    /// A handler with an empty, preallocated notification queue, its callbacks
+    /// contained by `panics`.
+    pub fn new(panics: PanicTally) -> ComWrapper<Self> {
         ComWrapper::new(Self {
             notifications: ArrayQueue::new(NOTIFICATION_CAPACITY),
             dropped: Lost::new(),
             restart: AtomicI32::new(0),
             requests: AtomicRequestFlags::new(),
             next_progress_id: AtomicU64::new(1),
+            panics,
         })
     }
 
@@ -459,14 +463,14 @@ impl ComponentHandler {
 
 impl IComponentHandlerTrait for ComponentHandler {
     unsafe fn beginEdit(&self, id: ParamID) -> tresult {
-        ffi_guard(vst3::Steinberg::kInternalError, || {
+        self.panics.run(vst3::Steinberg::kInternalError, || {
             self.edit(ParameterEditEvent::BeginEdit(id));
             kResultOk
         })
     }
 
     unsafe fn performEdit(&self, id: ParamID, value_normalized: ParamValue) -> tresult {
-        ffi_guard(vst3::Steinberg::kInternalError, || {
+        self.panics.run(vst3::Steinberg::kInternalError, || {
             self.edit(ParameterEditEvent::PerformEdit {
                 param_id: id,
                 // The plugin's `f64` is untrusted, as `addPoint`'s is.
@@ -477,14 +481,14 @@ impl IComponentHandlerTrait for ComponentHandler {
     }
 
     unsafe fn endEdit(&self, id: ParamID) -> tresult {
-        ffi_guard(vst3::Steinberg::kInternalError, || {
+        self.panics.run(vst3::Steinberg::kInternalError, || {
             self.edit(ParameterEditEvent::EndEdit(id));
             kResultOk
         })
     }
 
     unsafe fn restartComponent(&self, flags: i32) -> tresult {
-        ffi_guard(vst3::Steinberg::kInternalError, || {
+        self.panics.run(vst3::Steinberg::kInternalError, || {
             // Release pairs with `take_restart`' Acquire; see there.
             let flags = RestartFlags::from_bits_truncate(flags);
             self.restart.fetch_or(flags.bits(), Ordering::Release);
@@ -496,28 +500,28 @@ impl IComponentHandlerTrait for ComponentHandler {
 
 impl IComponentHandler2Trait for ComponentHandler {
     unsafe fn setDirty(&self, state: TBool) -> tresult {
-        ffi_guard(vst3::Steinberg::kInternalError, || {
+        self.panics.run(vst3::Steinberg::kInternalError, || {
             self.edit(ParameterEditEvent::SetDirty(state != 0));
             kResultOk
         })
     }
 
     unsafe fn requestOpenEditor(&self, _name: FIDString) -> tresult {
-        ffi_guard(vst3::Steinberg::kInternalError, || {
+        self.panics.run(vst3::Steinberg::kInternalError, || {
             self.edit(ParameterEditEvent::RequestOpenEditor);
             kResultOk
         })
     }
 
     unsafe fn startGroupEdit(&self) -> tresult {
-        ffi_guard(vst3::Steinberg::kInternalError, || {
+        self.panics.run(vst3::Steinberg::kInternalError, || {
             self.edit(ParameterEditEvent::StartGroupEdit);
             kResultOk
         })
     }
 
     unsafe fn finishGroupEdit(&self) -> tresult {
-        ffi_guard(vst3::Steinberg::kInternalError, || {
+        self.panics.run(vst3::Steinberg::kInternalError, || {
             self.edit(ParameterEditEvent::FinishGroupEdit);
             kResultOk
         })
@@ -545,7 +549,7 @@ impl IComponentHandlerBusActivationTrait for ComponentHandler {
         index: i32,
         state: TBool,
     ) -> tresult {
-        ffi_guard(vst3::Steinberg::kInternalError, || {
+        self.panics.run(vst3::Steinberg::kInternalError, || {
             // A media type or direction the SDK does not define names no bus.
             let (Some(media_type), Some(direction)) = (
                 crate::MediaType::from_raw(media_type),
@@ -574,7 +578,7 @@ impl IProgressTrait for ComponentHandler {
         // SAFETY: a COM out-parameter: null or valid for this call.
         let out_id = unsafe { Out::new(out_id) };
         out_id.set(0);
-        ffi_guard(vst3::Steinberg::kInternalError, || {
+        self.panics.run(vst3::Steinberg::kInternalError, || {
             let id = self.next_progress_id.fetch_add(1, Ordering::SeqCst);
             // SAFETY: the interface passes null or a NUL-terminated string.
             let desc = unsafe { ProgressDescription::from_utf16_nul(optional_description) };
@@ -589,7 +593,7 @@ impl IProgressTrait for ComponentHandler {
     }
 
     unsafe fn update(&self, id: ID, norm_value: ParamValue) -> tresult {
-        ffi_guard(vst3::Steinberg::kInternalError, || {
+        self.panics.run(vst3::Steinberg::kInternalError, || {
             self.push(PluginNotification::Progress(ProgressEvent::Updated {
                 id,
                 progress: Normalized::clamped(norm_value).get(),
@@ -599,7 +603,7 @@ impl IProgressTrait for ComponentHandler {
     }
 
     unsafe fn finish(&self, id: ID) -> tresult {
-        ffi_guard(vst3::Steinberg::kInternalError, || {
+        self.panics.run(vst3::Steinberg::kInternalError, || {
             self.push(PluginNotification::Progress(ProgressEvent::Finished { id }));
             kResultOk
         })
@@ -608,7 +612,7 @@ impl IProgressTrait for ComponentHandler {
 
 impl IUnitHandlerTrait for ComponentHandler {
     unsafe fn notifyUnitSelection(&self, unit_id: UnitID) -> tresult {
-        ffi_guard(vst3::Steinberg::kInternalError, || {
+        self.panics.run(vst3::Steinberg::kInternalError, || {
             self.push(PluginNotification::Unit(UnitEvent::UnitSelected(unit_id)));
             kResultOk
         })
@@ -619,7 +623,7 @@ impl IUnitHandlerTrait for ComponentHandler {
         list_id: ProgramListID,
         program_index: i32,
     ) -> tresult {
-        ffi_guard(vst3::Steinberg::kInternalError, || {
+        self.panics.run(vst3::Steinberg::kInternalError, || {
             self.push(PluginNotification::Unit(UnitEvent::ProgramListChanged {
                 list_id,
                 program_index,
@@ -631,7 +635,7 @@ impl IUnitHandlerTrait for ComponentHandler {
 
 impl IUnitHandler2Trait for ComponentHandler {
     unsafe fn notifyUnitByBusChange(&self) -> tresult {
-        ffi_guard(vst3::Steinberg::kInternalError, || {
+        self.panics.run(vst3::Steinberg::kInternalError, || {
             self.push(PluginNotification::Unit(UnitEvent::UnitByBusChanged));
             kResultOk
         })

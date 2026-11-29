@@ -1393,6 +1393,7 @@ fn file_news(inbox: &mut Unsolicited, news: News) {
             lanes_lost,
             nonfinite_blocks,
             flushes_failed,
+            panicked_callbacks,
             log_lines_lost,
         } => inbox.server_losses(ServerLosses {
             commands_refused,
@@ -1402,6 +1403,7 @@ fn file_news(inbox: &mut Unsolicited, news: News) {
             lanes_lost,
             nonfinite_blocks,
             flushes_failed,
+            panicked_callbacks,
             log_lines_lost: tutti_units::Losses::lost(log_lines_lost),
         }),
         News::ProcessRequested => inbox.process_requested(),
