@@ -490,7 +490,9 @@ fn pipeline::ChunkCounters::attach_skipped
 fn pipeline::ChunkCounters::attach_unapplied_settings
 fn pipeline::ChunkCounters::bridge_losses
 fn pipeline::ChunkCounters::in_flight_answered
+fn pipeline::ChunkCounters::lines_lost
 fn pipeline::ChunkCounters::note_late
+fn pipeline::ChunkCounters::note_lines_lost
 fn pipeline::ChunkCounters::note_missed
 fn pipeline::ChunkCounters::note_refused
 fn pipeline::ChunkCounters::note_server_losses

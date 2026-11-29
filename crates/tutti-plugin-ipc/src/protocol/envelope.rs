@@ -160,6 +160,11 @@ pub enum AudioReply {
         writes: BlockWrites,
         /// What the plugin's host refused while it ran the block.
         refusals: Refusals,
+        /// The plugin's own log lines from the block, at most
+        /// [`MAX_LINES`](tutti_plugin_types::MAX_LINES); the host refuses a
+        /// longer list at decode.
+        #[serde(with = "super::wire::lines")]
+        lines: tutti_plugin_types::LineVec,
     },
     /// The answer to an [`ApplyParameters`](AudioRequest::ApplyParameters),
     /// sent once the render thread has tried the changes: the outcome says
@@ -184,10 +189,6 @@ pub struct Refusals {
     pub params: u16,
     /// [`ProcessOutput::faults`](tutti_plugin_types::ProcessOutput::faults).
     pub faults: tutti_plugin_types::Faults,
-    /// [`ProcessOutput::lines`](tutti_plugin_types::ProcessOutput::lines): the
-    /// plugin's own log lines, at most [`MAX_LINES`](tutti_plugin_types::MAX_LINES).
-    #[serde(with = "super::wire::lines")]
-    pub lines: tutti_plugin_types::LineVec,
 }
 
 impl Refusals {
@@ -199,7 +200,6 @@ impl Refusals {
             inputs: narrow(out.input_refused()),
             params: narrow(out.params_refused()),
             faults: out.faults().clone(),
-            lines: out.lines.clone(),
         }
     }
 
@@ -208,13 +208,6 @@ impl Refusals {
         out.count_input_refused(usize::from(self.inputs));
         out.count_params_refused(usize::from(self.params));
         out.merge_faults(&self.faults);
-        let mut dropped = 0;
-        for line in self.lines {
-            if out.lines.try_push(line).is_err() {
-                dropped += 1;
-            }
-        }
-        out.fault(tutti_plugin_types::PluginFault::LinesDropped, dropped);
     }
 
     /// Notes one occurrence of `fault`.
@@ -227,14 +220,6 @@ impl Refusals {
         self.inputs = self.inputs.saturating_add(rhs.inputs);
         self.params = self.params.saturating_add(rhs.params);
         self.faults.merge(&rhs.faults);
-        let mut dropped = 0;
-        for line in &rhs.lines {
-            if self.lines.try_push(*line).is_err() {
-                dropped += 1;
-            }
-        }
-        self.faults
-            .push(tutti_plugin_types::PluginFault::LinesDropped, dropped);
     }
 }
 

@@ -883,6 +883,7 @@ impl RenderSide {
             refused: true,
             writes: BlockWrites::Dropped,
             refusals: Refusals::default(),
+            lines: Default::default(),
         };
 
         // NOTE: every early return below replies WITHOUT publishing to the slab,
@@ -955,6 +956,8 @@ impl RenderSide {
             refused: output.refused,
             writes: output.writes,
             refusals: pipeline.refusals(),
+            // An allocation-free copy of the inline list, as the MIDI's.
+            lines: pipeline.lines().clone(),
         })
     }
 
@@ -1897,7 +1900,6 @@ mod tests {
             inputs: 2,
             params: 3,
             faults: tutti_plugin_types::Faults::default(),
-            lines: Default::default(),
         };
         assert_eq!(refusals(&mut side, 1), one_block);
         assert_eq!(refusals(&mut side, 2), one_block, "cleared between blocks");

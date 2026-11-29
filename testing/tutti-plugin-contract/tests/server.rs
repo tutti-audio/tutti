@@ -1194,36 +1194,47 @@ mod lines {
             && record.target() == RtTarget::Plugin
     }
 
-    /// What the node logged of the plugin's lines. A plugin in this process
-    /// delivers every block's lines at its block: whole blocks', all of them. A
-    /// served plugin's replies are read a block or two late, and a take that reads
-    /// two replies holds four lines of them (the block's room), the rest logged as
-    /// a dropped-lines cause: some arrive, and never more than were written.
-    fn logged_lines(hosted: &Hosted, per_block: u64, blocks: u64, name: &str) {
-        let logged = hosted
+    /// The lines of the plugin's the node logged.
+    fn delivered(hosted: &Hosted) -> u64 {
+        hosted
             .unit
             .logged()
             .iter()
             .filter(|r| is_the_line(r))
-            .count() as u64;
-        assert!(logged > 0, "{name}: the lines arrived");
-        if !hosted.served {
-            assert_eq!(
-                logged,
-                per_block * blocks,
-                "{name}: every line of every block"
-            );
-            assert_eq!(
-                hosted.unit.logged().len() as u64,
-                logged,
-                "{name}: nothing else"
-            );
-        } else {
-            assert!(
-                logged <= per_block * blocks,
-                "{name}: {logged} lines of {blocks} blocks"
-            );
+            .count() as u64
+    }
+
+    /// **Every line the plugin wrote was logged or counted lost**, whichever
+    /// side of the wire lost it. The plugin has written `per_block` lines in each
+    /// of `blocks` blocks; it is told to write none, and more blocks run until the
+    /// pipeline and the ring have been drained into the node. Then the lines the
+    /// node logged, the plugin's loss figure and the node's own log loss add up to
+    /// what was written, exactly. A served plugin's count reaches the host with
+    /// its server's next tick, so the figure is waited on, not slept for.
+    fn every_line_is_logged_or_counted<F: Format>(
+        hosted: &mut Hosted,
+        per_block: u64,
+        blocks: u64,
+        guard: &HangGuard,
+    ) {
+        with_lines::<F>(&hosted.handle, 0);
+        // A ring of 64 empties at four a block, and a served reply is read a
+        // block late.
+        hosted.run(24, guard);
+        let written = per_block * blocks;
+        let logged = delivered(hosted);
+        let lost = |hosted: &Hosted| hosted.handle.log_lines_lost().lost + hosted.unit.log_lost();
+        while logged + lost(hosted) < written {
+            guard.check("the line loss was not told");
+            std::thread::yield_now();
         }
+        assert_eq!(
+            logged + lost(hosted),
+            written,
+            "{}: {logged} logged, {} lost, {written} written",
+            F::NAME,
+            lost(hosted)
+        );
     }
 
     fn a_line_reaches_the_log_with_its_text_and_level<F: Format>(mut hosted: Hosted) {
@@ -1232,8 +1243,19 @@ mod lines {
         hosted.run(20, &guard);
         let blocks = hosted.processed::<F>();
         assert!(blocks > 0, "{}: the plugin processed", F::NAME);
-        logged_lines(&hosted, LINES, blocks, F::NAME);
-        assert_eq!(hosted.handle.log_lines_lost().lost, 0, "{}", F::NAME);
+        if !hosted.served {
+            // In this process every block's lines are logged at its block, and
+            // nothing else is.
+            assert_eq!(delivered(&hosted), LINES * blocks, "{}", F::NAME);
+            assert_eq!(hosted.unit.logged().len() as u64, LINES * blocks);
+            assert_eq!(hosted.handle.log_lines_lost().lost, 0, "{}", F::NAME);
+        }
+        every_line_is_logged_or_counted::<F>(&mut hosted, LINES, blocks, &guard);
+        assert!(
+            delivered(&hosted) > 0,
+            "{}: the lines reached the log",
+            F::NAME
+        );
     }
 
     fn lines_past_the_ring_are_counted<F: Format>(mut hosted: Hosted) {
@@ -1241,16 +1263,26 @@ mod lines {
         hosted.run(20, &guard);
         let blocks = hosted.processed::<F>();
         let written = blocks * u64::from(spec::MAX_LOG_LINES);
-        logged_lines(&hosted, CARRIED, blocks, F::NAME);
         // Each block's call took four out of the ring; what was not taken is in
         // the ring, whose room the block that wrote last left four short, or was
         // counted lost. A served plugin's count reaches the host with the
         // server's next tick.
         let lost = written - blocks * CARRIED - (RING - CARRIED);
-        while hosted.handle.log_lines_lost().lost != lost {
+        while hosted.handle.log_lines_lost().lost < lost {
             guard.check("the line loss was not told");
             std::thread::yield_now();
         }
+        // The ring's loss is the plugin's alone: the node's side adds to it
+        // only when its replies are merged, which a served node can do.
+        if !hosted.served {
+            assert_eq!(hosted.handle.log_lines_lost().lost, lost, "{}", F::NAME);
+        }
+        every_line_is_logged_or_counted::<F>(
+            &mut hosted,
+            u64::from(spec::MAX_LOG_LINES),
+            blocks,
+            &guard,
+        );
     }
 
     macro_rules! hostings {

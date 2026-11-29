@@ -822,6 +822,7 @@ mod tests {
             refused: false,
             writes: crate::BlockWrites::Handed,
             refusals: Default::default(),
+            lines: Default::default(),
         };
         let mut round = || {
             send(&mut p.host, &block).expect("send");

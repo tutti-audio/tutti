@@ -316,35 +316,6 @@ mod tests {
         }
     }
 
-    /// **Lines ride the refusals into a `ProcessOutput`, in order, and a line the
-    /// block has no room for is a counted fault; none of it allocates.** Three
-    /// replies' four lines each are merged (`add`), then handed on (`count_in`):
-    /// four are kept in order, the other eight are the `LinesDropped` fault.
-    #[test]
-    fn lines_merge_and_count_in_without_allocating() {
-        use tutti_plugin_types::{PluginFault, RtLevel, RtRecord, RtTarget};
-        let reply = |tag: &str| crate::Refusals {
-            lines: (0..4)
-                .map(|_| RtRecord::line(RtLevel::Info, RtTarget::Plugin, tag))
-                .collect(),
-            ..Default::default()
-        };
-        let (a, b, c) = (reply("a"), reply("b"), reply("c"));
-        let mut out = tutti_plugin_types::ProcessOutput::default();
-        assert_no_alloc::assert_no_alloc(|| {
-            let mut merged = a;
-            merged.add(&b);
-            merged.add(&c);
-            merged.count_in(&mut out);
-        });
-        let texts: Vec<_> = out.lines.iter().filter_map(RtRecord::text).collect();
-        assert_eq!(texts, ["a"; 4], "the first four, in order");
-        assert_eq!(
-            out.faults().iter().collect::<Vec<_>>(),
-            [(PluginFault::LinesDropped, 8)]
-        );
-    }
-
     /// **A block's refusals narrow to the wire without wrapping**: a count past
     /// `u16::MAX` is `u16::MAX`, and adding them to a `ProcessOutput` yields the
     /// counts the output had.
@@ -361,7 +332,6 @@ mod tests {
                 inputs: u16::MAX,
                 params: 3,
                 faults: out.faults().clone(),
-                lines: Default::default(),
             }
         );
         let mut host = tutti_plugin_types::ProcessOutput::default();
@@ -405,6 +375,7 @@ mod tests {
                 refused: false,
                 writes: crate::BlockWrites::Handed,
                 refusals: Default::default(),
+                lines: Default::default(),
             })
             .unwrap()),
             0
@@ -880,6 +851,7 @@ mod tests {
             refused: true,
             writes: crate::BlockWrites::Handed,
             refusals: Default::default(),
+            lines: Default::default(),
         };
         let bytes = postcard::to_allocvec(&msg).unwrap();
         let back: AudioReply = postcard::from_bytes(&bytes).unwrap();
@@ -948,8 +920,8 @@ mod tests {
     /// `offset` and four data words, each integer a postcard varint (seven
     /// bits a byte, low group first), then the block's `status` (the
     /// `BlockStatus` variant index: 2 is *sleep*), `refused`, `writes` and the
-    /// two `refusals` counts, its fault list (a length, then a cause index and a count each) and
-    /// its log lines (a length, then a level byte, a length and the text's bytes each). The bytes are
+    /// two `refusals` counts, its fault list (a length, then a cause index and a count each), then
+    /// the block's log lines (a length, then a level byte, a length and the text's bytes each). The bytes are
     /// written out, so a layout change fails here instead of as a desync
     /// between two binaries built apart.
     #[test]
@@ -997,21 +969,21 @@ mod tests {
                     faults.push(tutti_plugin_types::PluginFault::OfflineGaveUp, 130);
                     faults
                 },
-                lines: [
-                    tutti_plugin_types::RtRecord::line(
-                        tutti_plugin_types::RtLevel::Warn,
-                        tutti_plugin_types::RtTarget::Plugin,
-                        "hi",
-                    ),
-                    tutti_plugin_types::RtRecord::line(
-                        tutti_plugin_types::RtLevel::Trace,
-                        tutti_plugin_types::RtTarget::Plugin,
-                        "",
-                    ),
-                ]
-                .into_iter()
-                .collect(),
             },
+            lines: [
+                tutti_plugin_types::RtRecord::line(
+                    tutti_plugin_types::RtLevel::Warn,
+                    tutti_plugin_types::RtTarget::Plugin,
+                    "hi",
+                ),
+                tutti_plugin_types::RtRecord::line(
+                    tutti_plugin_types::RtLevel::Trace,
+                    tutti_plugin_types::RtTarget::Plugin,
+                    "",
+                ),
+            ]
+            .into_iter()
+            .collect(),
         };
         assert_eq!(postcard::to_allocvec(&msg).unwrap(), BYTES);
         let back: AudioReply = postcard::from_bytes(&BYTES).unwrap();
