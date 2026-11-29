@@ -42,7 +42,7 @@ fn a_plain_restart_refuses_a_new_rate_and_stays_stopped() {
             .switch(
                 spec_at(48_000.0),
                 d,
-                refuse_rate_change(driver.graph_rate()),
+                refuse_rate_change(driver.stream().spec().sample_rate),
             )
             .expect_err("a new rate is refused");
         assert!(
@@ -58,7 +58,11 @@ fn a_plain_restart_refuses_a_new_rate_and_stays_stopped() {
             "nothing plays at the wrong rate"
         );
         assert!(!stream.is_open());
-        assert_eq!(driver.graph_rate(), graph, "the graph did not move");
+        assert_eq!(
+            driver.stream().spec().sample_rate,
+            graph,
+            "the graph did not move"
+        );
         assert_eq!(
             driver.stream().spec().sample_rate,
             graph,
