@@ -16,9 +16,9 @@ use tutti_graph::{ForkByClone, NodeKey};
 use tutti_nodes::testing::Const;
 use tutti_plugin_host::{PluginControls, PluginHandle, RefreshSink};
 use tutti_plugin_types::{
-    Answer, AnyThread, AutomationMode, AutomationModeError, Health, InProcessCalls, LinearRange,
-    ParamAskError, ParamFlags, ParamUnit, ParameterCalls, ParameterInfo, PlainMap, PluginFailure,
-    PluginRefresh, PluginTail, RenderMode, StateError,
+    Answer, AutomationMode, AutomationModeError, Health, InProcessCalls, LinearRange,
+    MainThreadCalls, ParamAskError, ParamFlags, ParamUnit, ParameterCalls, ParameterInfo, PlainMap,
+    PluginFailure, PluginRefresh, PluginTail, StateError,
 };
 use tutti_rt::Mutex;
 use tutti_units::Normalized;
@@ -93,11 +93,26 @@ pub(super) struct Fake {
     /// While set, a state load is held: its sender waits in `load_sender`.
     held_load: std::sync::atomic::AtomicBool,
     load_sender: Mutex<Option<tutti_plugin_types::AnswerSender<Result<(), StateError>>>>,
+    /// The main-thread calls: [`NoRoute`](tutti_plugin_types::fake::NoRoute)'s unless a test
+    /// routes them ([`Fake::routed`]).
+    route: tutti_plugin_types::fake::Routed,
 }
 
 impl Fake {
     pub(super) fn new() -> Arc<Self> {
-        let fake = Arc::new(Self::default());
+        Self::declaring(Self::default())
+    }
+
+    /// The fake whose main-thread calls answer through `route`.
+    pub(super) fn routed(route: impl MainThreadCalls + 'static) -> Arc<Self> {
+        Self::declaring(Self {
+            route: tutti_plugin_types::fake::Routed::to(route),
+            ..Self::default()
+        })
+    }
+
+    fn declaring(fake: Self) -> Arc<Self> {
+        let fake = Arc::new(fake);
         *fake.infos.lock() = declared();
         for (id, value) in [
             (CUTOFF, 0.5),
@@ -147,19 +162,22 @@ impl Fake {
 }
 
 impl ParameterCalls for Fake {
-    fn parameter_descriptors(&self) -> tutti_plugin_types::Answer<Option<Vec<ParameterInfo>>> {
-        tutti_plugin_types::Answer::ready(Some(self.infos.lock().clone()))
+    fn parameter_descriptors(
+        &self,
+    ) -> tutti_plugin_types::Answer<Result<Vec<ParameterInfo>, ParamAskError>> {
+        tutti_plugin_types::Answer::ready(Ok(self.infos.lock().clone()))
     }
     fn parameter_value(
         &self,
         id: ParamId,
-    ) -> tutti_plugin_types::Answer<Option<tutti_plugin_types::PluginValue>> {
+    ) -> tutti_plugin_types::Answer<Result<tutti_plugin_types::PluginValue, ParamAskError>> {
         tutti_plugin_types::Answer::ready(
             self.values
                 .lock()
                 .get(&id)
                 .copied()
-                .map(tutti_plugin_types::PluginValue::new),
+                .map(tutti_plugin_types::PluginValue::new)
+                .ok_or(ParamAskError::Unsupported),
         )
     }
 
@@ -246,7 +264,7 @@ impl ParameterCalls for Fake {
 }
 
 impl InProcessCalls for Fake {
-    tutti_plugin_types::no_parameter_rows!(bypassed, property_bypass);
+    tutti_plugin_types::no_parameter_rows!(bypassed, property_bypass, render_mode);
 }
 
 impl tutti_plugin_types::StateCalls for Fake {
@@ -266,15 +284,21 @@ impl tutti_plugin_types::StateCalls for Fake {
     }
 }
 
-impl AnyThread for Fake {
-    fn set_render_mode(&self, _mode: RenderMode) -> bool {
-        false
-    }
+impl MainThreadCalls for Fake {
     fn set_automation_mode(&self, _mode: AutomationMode) -> Result<(), AutomationModeError> {
         Err(AutomationModeError::Unsupported {
             format: "fake".into(),
         })
     }
+
+    tutti_plugin_types::main_calls_via!(
+        self.route;
+        set_track_info, wiring, set_app_midi_map, arm_plugin_midi_learn, presets, current_preset,
+        open_editor, open_floating_editor, set_editor_scale, editor_key, close_editor, editor_idle,
+        editor_wakeups, editor_wake, set_editor_size, editor_capabilities,
+        poll_editor_resize_request, dropped_parameter_events, refused_off_thread_calls,
+        panicked_callbacks, log_lines_lost
+    );
 }
 
 impl Health for Fake {
@@ -309,8 +333,7 @@ fn session_keyed() -> (Session, Key<AnyPlugin>, Arc<Fake>, RefreshSink) {
     let fake = Fake::new();
     let refresh = RefreshSink::default();
     let handle = PluginHandle::in_process(
-        Arc::clone(&fake),
-        None,
+        fake.clone(),
         tutti_plugin_types::PluginDescriptor::new("", tutti_plugin_types::PluginClass::Unknown),
         Default::default(),
         Default::default(),
@@ -893,8 +916,7 @@ fn a_plugin_without_automation_state_has_no_automation_mode_target() {
 /// retired and the value table is told.
 fn replace_with(s: &mut Session, node: NodeKey, fake: &Arc<Fake>, plugin: &str) {
     let handle = PluginHandle::in_process(
-        Arc::clone(fake),
-        None,
+        fake.clone(),
         tutti_plugin_types::PluginDescriptor::new("", tutti_plugin_types::PluginClass::Unknown),
         Default::default(),
         Default::default(),

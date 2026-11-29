@@ -33,10 +33,7 @@ thread_local! {
 ///
 /// The handle's `editor_idle` calls it each frame. Cheap when the plugin has
 /// nothing registered: one empty description and no clock read.
-pub fn service_now(
-    describe: impl FnOnce(&mut Wakeups),
-    wake: impl FnOnce(&[Ready], Instant),
-) {
+pub fn service_now(describe: impl FnOnce(&mut Wakeups), wake: impl FnOnce(&[Ready], Instant)) {
     // Taken out for the pass, so a handler that re-enters finds it empty and
     // works on a fresh pair.
     let mut scratch = SCRATCH.take().unwrap_or_default();

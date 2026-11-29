@@ -20,7 +20,7 @@ use tutti_graph::{ForkByClone, NodeKey};
 use tutti_nodes::testing::Const;
 use tutti_plugin_host::PluginHandle;
 use tutti_plugin_types::fake::{Call, FakePlugin};
-use tutti_plugin_types::{ContentScale, EditorError};
+use tutti_plugin_types::{ContentScale, EditorError, EditorSize};
 use tutti_units::SampleRate;
 
 /// An offline session with a fake plugin (with an editor) at a node.
@@ -34,14 +34,13 @@ fn hosting(backend: Inert) -> (Session, NodeKey, FakePlugin) {
 }
 
 /// [`hosting`], the plugin served from a plugin server or in process.
-fn hosting_as(backend: Inert, served: bool) -> (Session, NodeKey, FakePlugin) {
+fn hosting_as(mut backend: Inert, served: bool) -> (Session, NodeKey, FakePlugin) {
     let (fake, loaded) = FakePlugin::new();
     fake.with_editor(true);
     let wiring = tutti_plugin_types::Driven::wiring(&loaded, tutti_fixtures::main_thread());
-    let control: Arc<dyn tutti_plugin_host::MainThreadControl> = Arc::new(loaded);
+    backend.route = tutti_plugin_types::fake::Routed::to(loaded);
     let handle = PluginHandle::in_process(
         Arc::new(backend),
-        Some(control),
         tutti_plugin_types::PluginDescriptor::new("", tutti_plugin_types::PluginClass::Unknown),
         wiring,
         Default::default(),
@@ -313,7 +312,7 @@ fn a_removal_ends_the_editor() {
         Err(EditorCallError::Ended)
     ));
     assert!(matches!(
-        editor.resize(PhysicalSize::new(2, 2).into()),
+        editor.resize(EditorSize::of(PhysicalSize::new(2, 2).into())),
         Err(EditorCallError::Ended)
     ));
     assert_eq!(editor.requested_size(), None);

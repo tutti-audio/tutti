@@ -15,8 +15,8 @@ use tutti_plugin_types::{
     Answer, AutomationMode, AutomationModeError, EditOutcome, EditorCapabilities, EditorError,
     EditorSize, Features, Health, InProcessCalls, Loaded, MainThreadCalls, OutOfProcessCalls,
     OwnBypass, ParamAskError, ParamEdit, ParamRole, ParamWriteError, ParameterCalls, ParameterInfo,
-    PluginFailure, PluginState, PluginValue, RenderMode, StateCalls, StateError,
-    TerminationReason, WindowHandle, bypass_value,
+    PluginFailure, PluginState, PluginValue, RenderMode, StateCalls, StateError, TerminationReason,
+    WindowHandle, bypass_value,
 };
 use tutti_plugin_types::{BypassWrite, PipelineCounts};
 use tutti_plugin_types::{ContentScale, KeyEvent, KeyUse};
@@ -290,12 +290,7 @@ impl PluginHandle {
         loaded: PluginWiring,
         param_sink: ParameterChangeSink,
     ) -> Self {
-        Self::over(
-            Hosting::InProcess(plugin),
-            descriptor,
-            loaded,
-            param_sink,
-        )
+        Self::over(Hosting::InProcess(plugin), descriptor, loaded, param_sink)
     }
 
     /// A handle over the client of a plugin in a plugin-server process, which
@@ -1123,16 +1118,11 @@ mod tests {
         listed: Vec<PluginPreset>,
         /// What `set_track_info` answers.
         track: Result<(), PushError>,
-        rest: Arc<dyn MainThreadCalls>,
     }
 
     impl Route {
         fn new(listed: Vec<PluginPreset>, track: Result<(), PushError>) -> Self {
-            Self {
-                listed,
-                track,
-                rest: Arc::new(NoRoute),
-            }
+            Self { listed, track }
         }
     }
 
@@ -1150,7 +1140,7 @@ mod tests {
         }
 
         tutti_plugin_types::main_calls_via!(
-            self.rest;
+            none;
             set_automation_mode, wiring, set_app_midi_map, arm_plugin_midi_learn, current_preset,
             open_editor, open_floating_editor, set_editor_scale, editor_key, close_editor,
             editor_idle, editor_wakeups, editor_wake, set_editor_size, editor_capabilities,
@@ -1306,9 +1296,7 @@ mod tests {
     fn set_track_info_says_yes_dropped_or_plugin_dead_each_by_itself() {
         let main = tutti_fixtures::main_thread();
         let info = TrackInfo::default();
-        let with = |track| {
-            handle_routed(Route::new(Vec::new(), track), PluginWiring::default())
-        };
+        let with = |track| handle_routed(Route::new(Vec::new(), track), PluginWiring::default());
         assert_eq!(with(Ok(())).set_track_info(main, &info), Ok(()));
         assert_eq!(
             with(Err(PushError::Full)).set_track_info(main, &info),
@@ -1424,7 +1412,9 @@ mod tests {
         // A plugin that gave no parameter list did not take the write: `Lost`, as
         // `BypassWrite::of_write` says for a plugin that does not answer, so the
         // session writes it again rather than treating it as refused for good.
-        served.refuse.store(true, std::sync::atomic::Ordering::SeqCst);
+        served
+            .refuse
+            .store(true, std::sync::atomic::Ordering::SeqCst);
         assert_eq!(handle.set_bypassed(true), BypassWrite::Lost);
         handle.loaded.own_bypass = Some(OwnBypass::Property);
         assert_eq!(handle.set_bypassed(true), BypassWrite::Lost);

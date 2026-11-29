@@ -3358,7 +3358,6 @@ mod tests {
                 panics: true,
                 main: None,
             }),
-            None,
             tutti_plugin_types::PluginDescriptor::new("", tutti_plugin_types::PluginClass::Unknown),
             Default::default(),
             Default::default(),
@@ -3500,16 +3499,15 @@ mod tests {
 
     impl Fake {
         /// What the plugin lists, with no round trip to wait for.
-        fn listing(&self) -> Option<Vec<ParameterInfo>> {
+        fn listing(&self) -> Result<Vec<ParameterInfo>, tutti_plugin_types::ParamAskError> {
             if self.unlisted.load(Ordering::SeqCst) {
-                return None;
+                return Err(tutti_plugin_types::ParamAskError::Lost);
             }
-            Some(
-                self.params
-                    .iter()
-                    .map(|&(id, _)| ParameterInfo::new(id, "p"))
-                    .collect(),
-            )
+            Ok(self
+                .params
+                .iter()
+                .map(|&(id, _)| ParameterInfo::new(id, "p"))
+                .collect())
         }
 
         /// What waits for the test to release a round trip, when it holds
@@ -3543,15 +3541,26 @@ mod tests {
         fn parameter_value(
             &self,
             id: ParamId,
-        ) -> tutti_plugin_types::Answer<Option<tutti_plugin_types::PluginValue>> {
-            tutti_plugin_types::Answer::ready(self.params.iter().find(|(a, _)| *a == id).map(
-                |&(_, v)| tutti_plugin_types::PluginValue::new(Normalized::clamped(f64::from(v))),
-            ))
+        ) -> tutti_plugin_types::Answer<
+            Result<tutti_plugin_types::PluginValue, tutti_plugin_types::ParamAskError>,
+        > {
+            tutti_plugin_types::Answer::ready(
+                self.params
+                    .iter()
+                    .find(|(a, _)| *a == id)
+                    .map(|&(_, v)| {
+                        tutti_plugin_types::PluginValue::new(Normalized::clamped(f64::from(v)))
+                    })
+                    .ok_or(tutti_plugin_types::ParamAskError::Unsupported),
+            )
         }
         /// A held list is a round trip in flight: a thread of its own waits for the test's
         /// token and then answers, so no executor thread waits on it. A dropped sender
         /// (the thread panicked when the test's end of the hold went) cancels the answer.
-        fn parameter_descriptors(&self) -> tutti_plugin_types::Answer<Option<Vec<ParameterInfo>>> {
+        fn parameter_descriptors(
+            &self,
+        ) -> tutti_plugin_types::Answer<Result<Vec<ParameterInfo>, tutti_plugin_types::ParamAskError>>
+        {
             assert!(!self.panics, "the backend failed while asked for its list");
             let listed = self.listing();
             if self.hold.is_none() && self.main.is_none() {
@@ -3575,7 +3584,7 @@ mod tests {
     }
 
     impl tutti_plugin_types::InProcessCalls for Fake {
-        tutti_plugin_types::no_parameter_rows!(bypassed, property_bypass);
+        tutti_plugin_types::no_parameter_rows!(bypassed, property_bypass, render_mode);
     }
 
     /// A save is a round trip: a thread of its own waits for the test, so no
@@ -3605,16 +3614,8 @@ mod tests {
         tutti_plugin_types::no_state_rows!(load, preset);
     }
 
-    impl tutti_plugin_types::AnyThread for Fake {
-        fn set_render_mode(&self, _mode: tutti_plugin_types::RenderMode) -> bool {
-            false
-        }
-        fn set_automation_mode(
-            &self,
-            _mode: tutti_plugin_types::AutomationMode,
-        ) -> Result<(), tutti_plugin_types::AutomationModeError> {
-            Err(tutti_plugin_types::AutomationModeError::PluginDead)
-        }
+    impl tutti_plugin_types::MainThreadCalls for Fake {
+        tutti_plugin_types::main_calls_via!(none);
     }
 
     impl tutti_plugin_types::Health for Fake {
@@ -3704,7 +3705,6 @@ mod tests {
                 hold,
                 main,
             }),
-            None,
             tutti_plugin_types::PluginDescriptor::new("", tutti_plugin_types::PluginClass::Unknown),
             Default::default(),
             Default::default(),
@@ -3754,7 +3754,6 @@ mod tests {
                 hold: None,
                 main: None,
             }),
-            None,
             tutti_plugin_types::PluginDescriptor::new("", tutti_plugin_types::PluginClass::Unknown),
             Default::default(),
             sink.clone(),
@@ -3777,7 +3776,6 @@ mod tests {
                 hold: Some(Arc::new(Mutex::new(hold))),
                 main: None,
             }),
-            None,
             tutti_plugin_types::PluginDescriptor::new("", tutti_plugin_types::PluginClass::Unknown),
             Default::default(),
             Default::default(),
@@ -4089,19 +4087,8 @@ mod tests {
         for open in [true, false] {
             let (fake, control) = FakePlugin::new();
             fake.with_editor(true);
-            let control: Arc<dyn tutti_plugin_host::MainThreadControl> = Arc::new(control);
             let outgoing = PluginHandle::in_process(
-                Arc::new(Fake {
-                    panics: false,
-                    state: None,
-                    saves: Arc::default(),
-                    dead: Arc::default(),
-                    params: Vec::new(),
-                    unlisted: Arc::default(),
-                    hold: None,
-                    main: None,
-                }),
-                Some(control),
+                Arc::new(super::fake_hosting::Inert::routed(control)),
                 tutti_plugin_types::PluginDescriptor::new(
                     "",
                     tutti_plugin_types::PluginClass::Unknown,
@@ -4133,7 +4120,9 @@ mod tests {
             );
             assert!(!editor.is_open(), "the editor reads closed after the swap");
             assert!(matches!(
-                editor.resize(dpi::PhysicalSize::new(1, 1).into()),
+                editor.resize(tutti_plugin_types::EditorSize::of(
+                    dpi::PhysicalSize::new(1, 1).into()
+                )),
                 Err(crate::EditorCallError::Ended)
             ));
             assert!(
@@ -4357,7 +4346,6 @@ mod tests {
                 hold: None,
                 main: None,
             }),
-            None,
             tutti_plugin_types::PluginDescriptor::new("", tutti_plugin_types::PluginClass::Unknown),
             Default::default(),
             Default::default(),

@@ -42,12 +42,12 @@ use super::instance::{Changes, Instance, Lost};
 use super::off_main_wait::{OffMainWait, await_answer};
 use crate::ParameterChangeSink;
 use tutti_plugin_types::{
-    Answer, AnswerSender, AutomationMode, AutomationModeError, BypassWrite, Control,
-    ContentScale, EditorCapabilities, EditorError, EditorOpened, EditorSize, Health, InProcess,
-    InProcessCalls, KeyEvent, KeyUse, MainThreadCalls, MidiAssignment, MidiMapApplied, OwnBypass,
-    ParamAskError, ParamWriteError, ParameterCalls, PluginError, PluginLearnError, PluginPreset,
-    PluginWiring, PresetError, PresetId, StateCalls, StateError, TrackInfo, Wakeups, WindowHandle,
-    Writes, is_bypassed,
+    Answer, AnswerSender, AutomationMode, AutomationModeError, BypassWrite, ContentScale, Control,
+    EditorCapabilities, EditorError, EditorOpened, EditorSize, Health, InProcess, InProcessCalls,
+    KeyEvent, KeyUse, MainThreadCalls, MidiAssignment, MidiMapApplied, OwnBypass, ParamAskError,
+    ParamWriteError, ParameterCalls, PluginError, PluginLearnError, PluginPreset, PluginWiring,
+    PresetError, PresetId, StateCalls, StateError, TrackInfo, Wakeups, WindowHandle, Writes,
+    is_bypassed,
 };
 use tutti_plugin_types::{ParameterInfo, PluginFailure, RenderMode, TerminationReason};
 use tutti_units::Normalized;
@@ -647,11 +647,7 @@ where
         }
     }
 
-    fn set_track_info(
-        &self,
-        main: MainThreadMarker,
-        info: &TrackInfo,
-    ) -> Result<(), PushError> {
+    fn set_track_info(&self, main: MainThreadMarker, info: &TrackInfo) -> Result<(), PushError> {
         self.with_control(|c| c.set_track_info(main, info))
             .unwrap_or(Err(PushError::Disconnected))
     }

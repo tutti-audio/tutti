@@ -11,10 +11,9 @@ use tutti_rt::Mutex;
 use tutti_buffers::FloatWidth;
 use tutti_fixtures::{machine_lock, main_thread};
 use tutti_plugin_types::{
-    Activation, ChannelLayout, Driven, EditorError, Loaded, MaxBlock,
-    OutOfProcessCalls, ParameterCalls, ParameterInfo, PluginBus, PluginClass, PluginDescriptor,
-    PluginWiring, Prepare, Processor, RenderMode, Reopen, Request, SampleRate, Samples,
-    StateCalls,
+    Activation, ChannelLayout, Driven, EditorError, Loaded, MaxBlock, OutOfProcessCalls,
+    ParameterCalls, ParameterInfo, PluginBus, PluginClass, PluginDescriptor, PluginWiring, Prepare,
+    Processor, RenderMode, Reopen, Request, SampleRate, Samples, StateCalls,
 };
 use tutti_units::{Chunks, ParamId};
 
@@ -1404,7 +1403,10 @@ fn telling_a_fork_offline_does_not_make_its_realtime_graph_wait() {
     let (mut ipc, server) = mock();
     let (wait, _switch) = ipc.watch();
     let (mut processor, mut controller) = activate(ipc, 32);
-    assert!(OutOfProcessCalls::tell_render_mode(&controller, RenderMode::Offline));
+    assert!(OutOfProcessCalls::tell_render_mode(
+        &controller,
+        RenderMode::Offline
+    ));
     assert_eq!(
         Driven::set_render_mode(&mut controller, main_thread(), RenderMode::Offline),
         tutti_plugin_types::ModeTold::Asked

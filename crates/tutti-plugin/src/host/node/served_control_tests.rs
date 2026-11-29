@@ -64,21 +64,26 @@ fn the_served_calls_are_answered_by_the_real_plugin() {
     ))
     .expect("answered")
     .expect("the probe parses its own text");
-    assert!((parsed.get() - value.get()).abs() < 1e-3, "the text round-trips");
+    assert!(
+        (parsed.get() - value.get()).abs() < 1e-3,
+        "the text round-trips"
+    );
 
     let state = futures_lite::future::block_on(StateCalls::save_state(&any, StateUse::Project))
         .expect("answered")
         .expect("the probe saves");
     assert!(!state.bytes.is_empty());
 
-    assert!(OutOfProcessCalls::tell_render_mode(&any, RenderMode::Offline));
+    assert!(OutOfProcessCalls::tell_render_mode(
+        &any,
+        RenderMode::Offline
+    ));
     assert_eq!(
         Driven::set_render_mode(&mut control, main, RenderMode::Realtime),
         tutti_plugin_types::ModeTold::Asked
     );
     assert!(
-        MainThreadCalls::set_automation_mode(&any, tutti_plugin_types::AutomationMode::Off)
-            .is_ok(),
+        MainThreadCalls::set_automation_mode(&any, tutti_plugin_types::AutomationMode::Off).is_ok(),
         "the advisory is delivered"
     );
     assert!(!Health::is_crashed(&any));
@@ -114,9 +119,9 @@ fn a_live_served_load_reaches_the_plugin_in_the_context_it_names() {
         &ipc.controller(),
         StateUse::Duplicate,
     ))
-        .expect("answered")
-        .expect("the probe saves for a duplicate")
-        .bytes;
+    .expect("answered")
+    .expect("the probe saves for a duplicate")
+    .bytes;
     futures_lite::future::block_on(audio.load_state(&copy, StateUse::Duplicate))
         .expect("answered")
         .expect("a duplicate's state loads in the duplicate context");

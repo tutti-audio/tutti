@@ -48,23 +48,15 @@ impl tutti_plugin_types::ParameterCalls for FakeBackend {
 }
 
 impl tutti_plugin_types::InProcessCalls for FakeBackend {
-    tutti_plugin_types::no_parameter_rows!(bypassed, property_bypass);
+    tutti_plugin_types::no_parameter_rows!(bypassed, property_bypass, render_mode);
 }
 
 impl tutti_plugin_types::StateCalls for FakeBackend {
     tutti_plugin_types::no_state_rows!(save, load, preset);
 }
 
-impl tutti_plugin_types::AnyThread for FakeBackend {
-    fn set_render_mode(&self, _mode: tutti_plugin_types::RenderMode) -> bool {
-        false
-    }
-    fn set_automation_mode(
-        &self,
-        _mode: tutti_plugin_types::AutomationMode,
-    ) -> Result<(), tutti_plugin_types::AutomationModeError> {
-        Err(tutti_plugin_types::AutomationModeError::PluginDead)
-    }
+impl tutti_plugin_types::MainThreadCalls for FakeBackend {
+    tutti_plugin_types::main_calls_via!(none);
 }
 
 impl tutti_plugin_types::Health for FakeBackend {
@@ -90,7 +82,6 @@ impl tutti_plugin_types::Health for FakeBackend {
 fn handle_with(cause: Option<PluginFailure>) -> PluginHandle {
     PluginHandle::in_process(
         Arc::new(FakeBackend { cause }),
-        None,
         tutti_plugin_types::PluginDescriptor::new("", tutti_plugin_types::PluginClass::Unknown),
         Default::default(),
         Default::default(),
@@ -310,7 +301,6 @@ fn session_reporting() -> (
     );
     let handle = PluginHandle::in_process(
         Arc::new(FakeBackend { cause: None }),
-        None,
         tutti_plugin_types::PluginDescriptor::new("", tutti_plugin_types::PluginClass::Unknown),
         Default::default(),
         params.clone(),

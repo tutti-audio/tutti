@@ -178,7 +178,6 @@
 )]
 
 mod answer;
-mod health;
 mod automation;
 mod automation_mode;
 mod bridge_error;
@@ -203,6 +202,7 @@ mod fault;
 pub mod features;
 mod format;
 mod harmony;
+mod health;
 mod host;
 mod host_edits;
 mod hosting;
@@ -281,7 +281,6 @@ pub use tutti_music::{BeatsPerBar, NoteValue, TimeSignature};
 pub use tutti_units::{BarNumber, Seconds};
 
 pub use answer::{Answer, AnswerSender};
-pub use health::Health;
 pub use automation::{ParameterChanges, ParameterPoint, ParameterQueue};
 pub use automation_mode::{AutomationMode, AutomationModeError};
 pub use bridge_error::{IpcError, IpcResult, NoEditorHost, PluginForkError};
@@ -298,11 +297,12 @@ pub use edit_slots::{
 };
 pub use editor::{
     AspectRatio, ContentScale, EditorCapabilities, EditorError, EditorMirrorError, EditorOpened,
-    EditorSize, EditorUnit, InvalidContentScale, KeyEvent, KeyUse, ModifierConvention, NotAnEditorSize,
-    ResizeHints, WindowHandle,
+    EditorSize, EditorUnit, InvalidContentScale, KeyEvent, KeyUse, ModifierConvention,
+    NotAnEditorSize, ResizeHints, WindowHandle,
 };
 pub use failure::{PluginFailure, TerminationReason};
 pub use format::{FourCc, PluginFormat, PluginId, PluginIdError, Uid, UnknownExtension};
+pub use health::Health;
 pub use host::{
     Activation, Control, Controller, Driven, EditPasses, Flushed, Loaded, PluginIo, Processor,
     Rebuilt, Refused, Stuck, Wraps, Writes, process_block, write_bypass_parameter,

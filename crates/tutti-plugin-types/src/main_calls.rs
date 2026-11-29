@@ -9,8 +9,8 @@ use tutti_units::{Calls, Losses};
 use crate::{
     AutomationMode, AutomationModeError, ContentScale, EditorCapabilities, EditorError,
     EditorOpened, EditorSize, KeyEvent, KeyUse, MainThreadMarker, MidiAssignment, MidiMapApplied,
-    PluginLearnError, PluginPreset, PluginWiring, PresetError, PresetId, TrackInfo,
-    WindowHandle, Wakeups,
+    PluginLearnError, PluginPreset, PluginWiring, PresetError, PresetId, TrackInfo, Wakeups,
+    WindowHandle,
 };
 
 /// The calls a plugin's handle makes on its main thread that both hostings
@@ -92,10 +92,8 @@ pub trait MainThreadCalls: Send + Sync {
     /// # Errors
     ///
     /// As [`open_editor`](Self::open_editor).
-    fn open_floating_editor(
-        &self,
-        main: MainThreadMarker,
-    ) -> Result<EditorOpened<()>, EditorError>;
+    fn open_floating_editor(&self, main: MainThreadMarker)
+    -> Result<EditorOpened<()>, EditorError>;
 
     /// Tells the open editor its window's backing-store scale changed.
     ///

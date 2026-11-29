@@ -1219,7 +1219,9 @@ impl AudioBridge {
         param_id: ParamId,
         value: Normalized,
     ) -> Answer<std::result::Result<f64, ParamAskError>> {
-        self.ask_parameter(GetParameterPlain { param_id, value }, None, |read| read.plain)
+        self.ask_parameter(GetParameterPlain { param_id, value }, None, |read| {
+            read.plain
+        })
     }
 
     /// The inverse of [`parameter_plain_answer`](Self::parameter_plain_answer).
@@ -1343,7 +1345,6 @@ impl AudioBridge {
             .map_err(|_| tutti_plugin_types::PluginLearnError::Lost)?
             .result
     }
-
 }
 
 #[cfg(test)]
@@ -1604,10 +1605,11 @@ mod tests {
         );
     }
 
-    /// **A query the full queue refused is cancelled, not answered `None`**: an
-    /// app must not read a request that was never asked as the plugin's "none".
+    /// **A query the full queue refused is an error, not the plugin's empty
+    /// answer**: an app must not read a request that was never asked as the
+    /// plugin's "none".
     #[test]
-    fn a_refused_ask_cancels_its_answer_and_is_not_read_as_none() {
+    fn a_refused_ask_is_an_error_and_is_not_read_as_an_empty_answer() {
         let bridge = bridge_without_a_lane();
         while bridge
             .channels
@@ -1615,8 +1617,11 @@ mod tests {
             .is_ok()
         {}
         assert!(
-            futures_lite::future::block_on(bridge.parameters_answer()).is_none(),
-            "cancelled"
+            matches!(
+                futures_lite::future::block_on(bridge.parameters_answer()),
+                Some(Err(ParamAskError::Stalled))
+            ),
+            "an error, not an empty list"
         );
         assert_eq!(
             futures_lite::future::block_on(bridge.load_preset(PresetId::Location("/x".into()))),

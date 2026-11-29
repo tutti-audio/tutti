@@ -267,11 +267,7 @@ impl MainThreadCalls for IpcController {
 
     /// Sent to the server's plugin, which answers who applies the
     /// entries.
-    fn set_app_midi_map(
-        &self,
-        _main: MainThreadMarker,
-        app: &[MidiAssignment],
-    ) -> MidiMapApplied {
+    fn set_app_midi_map(&self, _main: MainThreadMarker, app: &[MidiAssignment]) -> MidiMapApplied {
         self.link.bridge.audio().set_app_midi_map(app)
     }
 
@@ -284,11 +280,7 @@ impl MainThreadCalls for IpcController {
     }
 
     fn presets(&self, _main: MainThreadMarker) -> Result<Vec<PluginPreset>, PresetError> {
-        self.link
-            .bridge
-            .audio()
-            .presets()
-            .ok_or(PresetError::Lost)
+        self.link.bridge.audio().presets().ok_or(PresetError::Lost)
     }
 
     fn current_preset(&self, _main: MainThreadMarker) -> Option<PresetId> {
@@ -320,11 +312,7 @@ impl MainThreadCalls for IpcController {
     }
 
     /// A served editor takes no keys: the server's window is the plugin's own.
-    fn editor_key(
-        &self,
-        _main: MainThreadMarker,
-        _event: KeyEvent,
-    ) -> Result<KeyUse, EditorError> {
+    fn editor_key(&self, _main: MainThreadMarker, _event: KeyEvent) -> Result<KeyUse, EditorError> {
         Err(EditorError::KeysUnsupported)
     }
 
@@ -388,8 +376,7 @@ impl MainThreadCalls for IpcController {
     /// reply and the node's call. Both are cumulative, so the sum is.
     fn log_lines_lost(&self) -> tutti_units::Losses {
         let counters = &self.link.counters;
-        counters.server_losses().log_lines_lost
-            + tutti_units::Losses::lost(counters.lines_lost())
+        counters.server_losses().log_lines_lost + tutti_units::Losses::lost(counters.lines_lost())
     }
 }
 

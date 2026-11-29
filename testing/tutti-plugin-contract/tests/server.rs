@@ -15,8 +15,8 @@ use tutti_buffers::FloatWidth;
 use tutti_plugin::PluginClient;
 use tutti_plugin_contract::spec::{self, Mode, Param};
 use tutti_plugin_contract::{
-    Active, BLOCK, Clap, Format, RATE, Render, Shell, Transcript, Vst3, Vst3Cpp,
-    bundle_of, clap_path, gesture_edits, patch_mode, prepare, select, vst3_cpp_module, vst3_module,
+    Active, BLOCK, Clap, Format, RATE, Render, Shell, Transcript, Vst3, Vst3Cpp, bundle_of,
+    clap_path, gesture_edits, patch_mode, prepare, select, vst3_cpp_module, vst3_module,
 };
 use tutti_plugin_ipc::{Ipc, IpcConfig, IpcEvent, Launched};
 use tutti_plugin_types::{
@@ -45,10 +45,13 @@ impl Shell for Served<'_> {
     }
 
     fn save_project(&mut self) -> tutti_plugin_types::PluginResult<Vec<u8>> {
-        block_on(tutti_plugin_types::StateCalls::save_state(&*self.0, tutti_plugin_types::StateUse::Project))
-            .unwrap_or(Err(tutti_plugin_types::StateError::PluginCrashed))
-            .map(|state| state.bytes)
-            .map_err(tutti_plugin_types::PluginError::StateFailed)
+        block_on(tutti_plugin_types::StateCalls::save_state(
+            &*self.0,
+            tutti_plugin_types::StateUse::Project,
+        ))
+        .unwrap_or(Err(tutti_plugin_types::StateError::PluginCrashed))
+        .map(|state| state.bytes)
+        .map_err(tutti_plugin_types::PluginError::StateFailed)
     }
 
     fn load_project(&mut self, bytes: &[u8]) -> tutti_plugin_types::PluginResult<()> {
@@ -423,7 +426,10 @@ fn clap_gesture_from_a_flush_crosses_the_process_boundary_in_order() {
     use tutti_plugin_types::ParameterCalls;
     let (mut a, heard) = served::<Clap>(clap_path());
     select::<Clap, _>(
-        &mut Served(a.controller_mut()), 0, spec::NOTICE_GESTURE_ON_LOAD);
+        &mut Served(a.controller_mut()),
+        0,
+        spec::NOTICE_GESTURE_ON_LOAD,
+    );
     ParameterCalls::set_parameter_value(a.controller(), Param::Level.id(), Normalized::of(0.5))
         .expect("a declared parameter");
     // The read, asked as an answer, sends the write ahead of itself, as a flush.

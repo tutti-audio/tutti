@@ -16,7 +16,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use tutti_rt::Mutex;
 
-use dpi::{PhysicalSize, Size};
+use dpi::PhysicalSize;
+pub use dpi::Size;
 use tutti_plugin_ipc_ffi::FdId;
 use tutti_rt::AtomicRequestFlags;
 
@@ -34,6 +35,13 @@ use tutti_buffers::{Float, FloatWidth};
 use tutti_graph::Offset;
 use tutti_units::Normalized;
 use tutti_units::ParamId;
+
+/// What the rows of [`main_calls_via!`] name, so a crate that expands them needs no
+/// dependency of its own on the crates they come from.
+pub use tutti_platform::Instant;
+pub use tutti_plugin_ipc_ffi::Ready;
+pub use tutti_rt::PushError;
+pub use tutti_units::{Calls, Losses};
 
 /// One call the fake received.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -1465,130 +1473,175 @@ macro_rules! healthy_rows {
     };
 }
 
-/// The rows of [`MainThreadCalls`](crate::MainThreadCalls) an `impl` hands to the
-/// `Arc<dyn MainThreadCalls>` in one of its fields: `main_calls_via!(self.route)`
-/// expands, inside the `impl`, to every row, each calling the same row of that
+/// The rows of [`MainThreadCalls`](crate::MainThreadCalls) an `impl` hands to
+/// another route: `main_calls_via!(self.route)` expands, inside the `impl`, to
+/// every row, each calling the same row of the `Arc<dyn MainThreadCalls>` in that
 /// field, and `main_calls_via!(self.route; wiring, presets)` to the named rows
-/// alone, for an `impl` that writes the others itself. A fake takes the route it
-/// wants (a [`FakeLoaded`], or [`NoRoute`]).
+/// alone, for an `impl` that writes the others itself. `main_calls_via!(none)`
+/// answers every row as [`NoRoute`] does. A fake takes the route it wants (a
+/// [`FakeLoaded`], or [`NoRoute`]).
 #[macro_export]
 macro_rules! main_calls_via {
+    (none) => {
+        $crate::main_calls_via!(@all self (&$crate::fake::NoRoute));
+    };
+    (none; $($row:ident),* $(,)?) => {
+        $( $crate::main_calls_via!(@row self (&$crate::fake::NoRoute) $row); )*
+    };
     ($self:ident . $field:ident) => {
-        $crate::main_calls_via!($self . $field; set_automation_mode, set_track_info, wiring, set_app_midi_map, arm_plugin_midi_learn, presets, current_preset, open_editor, open_floating_editor, set_editor_scale, editor_key, close_editor, editor_idle, editor_wakeups, editor_wake, set_editor_size, editor_capabilities, poll_editor_resize_request, dropped_parameter_events, refused_off_thread_calls, panicked_callbacks, log_lines_lost);
+        $crate::main_calls_via!(@all $self (&*$self.$field));
     };
     ($self:ident . $field:ident; $($row:ident),* $(,)?) => {
-        $( $crate::main_calls_via!(@row $self $field $row); )*
+        $( $crate::main_calls_via!(@row $self (&*$self.$field) $row); )*
     };
-    (@row $self:ident $field:ident set_automation_mode) => {
+    (@all $self:ident ($route:expr)) => {
+        $crate::main_calls_via!(@rows $self ($route); set_automation_mode, set_track_info, wiring, set_app_midi_map, arm_plugin_midi_learn, presets, current_preset, open_editor, open_floating_editor, set_editor_scale, editor_key, close_editor, editor_idle, editor_wakeups, editor_wake, set_editor_size, editor_capabilities, poll_editor_resize_request, dropped_parameter_events, refused_off_thread_calls, panicked_callbacks, log_lines_lost);
+    };
+    (@rows $self:ident ($route:expr); $($row:ident),*) => {
+        $( $crate::main_calls_via!(@row $self ($route) $row); )*
+    };
+    (@row $self:ident ($route:expr) set_automation_mode) => {
         fn set_automation_mode(&$self, mode: $crate::AutomationMode) -> Result<(), $crate::AutomationModeError> {
-            $crate::MainThreadCalls::set_automation_mode(&*$self.$field, mode)
+            $crate::MainThreadCalls::set_automation_mode($route, mode)
         }
     };
-    (@row $self:ident $field:ident set_track_info) => {
-        fn set_track_info(&$self, main: $crate::MainThreadMarker, info: &$crate::TrackInfo) -> Result<(), ::tutti_rt::PushError> {
-            $crate::MainThreadCalls::set_track_info(&*$self.$field, main, info)
+    (@row $self:ident ($route:expr) set_track_info) => {
+        fn set_track_info(&$self, main: $crate::MainThreadMarker, info: &$crate::TrackInfo) -> Result<(), $crate::fake::PushError> {
+            $crate::MainThreadCalls::set_track_info($route, main, info)
         }
     };
-    (@row $self:ident $field:ident wiring) => {
+    (@row $self:ident ($route:expr) wiring) => {
         fn wiring(&$self, main: $crate::MainThreadMarker) -> Option<$crate::PluginWiring> {
-            $crate::MainThreadCalls::wiring(&*$self.$field, main)
+            $crate::MainThreadCalls::wiring($route, main)
         }
     };
-    (@row $self:ident $field:ident set_app_midi_map) => {
+    (@row $self:ident ($route:expr) set_app_midi_map) => {
         fn set_app_midi_map(&$self, main: $crate::MainThreadMarker, app: &[$crate::MidiAssignment]) -> $crate::MidiMapApplied {
-            $crate::MainThreadCalls::set_app_midi_map(&*$self.$field, main, app)
+            $crate::MainThreadCalls::set_app_midi_map($route, main, app)
         }
     };
-    (@row $self:ident $field:ident arm_plugin_midi_learn) => {
+    (@row $self:ident ($route:expr) arm_plugin_midi_learn) => {
         fn arm_plugin_midi_learn(&$self, main: $crate::MainThreadMarker, armed: bool) -> Result<(), $crate::PluginLearnError> {
-            $crate::MainThreadCalls::arm_plugin_midi_learn(&*$self.$field, main, armed)
+            $crate::MainThreadCalls::arm_plugin_midi_learn($route, main, armed)
         }
     };
-    (@row $self:ident $field:ident presets) => {
+    (@row $self:ident ($route:expr) presets) => {
         fn presets(&$self, main: $crate::MainThreadMarker) -> Result<Vec<$crate::PluginPreset>, $crate::PresetError> {
-            $crate::MainThreadCalls::presets(&*$self.$field, main)
+            $crate::MainThreadCalls::presets($route, main)
         }
     };
-    (@row $self:ident $field:ident current_preset) => {
+    (@row $self:ident ($route:expr) current_preset) => {
         fn current_preset(&$self, main: $crate::MainThreadMarker) -> Option<$crate::PresetId> {
-            $crate::MainThreadCalls::current_preset(&*$self.$field, main)
+            $crate::MainThreadCalls::current_preset($route, main)
         }
     };
-    (@row $self:ident $field:ident open_editor) => {
-        fn open_editor(&$self, main: $crate::MainThreadMarker, parent: $crate::WindowHandle, scale: $crate::ContentScale) -> Result<$crate::EditorOpened<::dpi::Size>, $crate::EditorError> {
-            $crate::MainThreadCalls::open_editor(&*$self.$field, main, parent, scale)
+    (@row $self:ident ($route:expr) open_editor) => {
+        fn open_editor(&$self, main: $crate::MainThreadMarker, parent: $crate::WindowHandle, scale: $crate::ContentScale) -> Result<$crate::EditorOpened<$crate::fake::Size>, $crate::EditorError> {
+            $crate::MainThreadCalls::open_editor($route, main, parent, scale)
         }
     };
-    (@row $self:ident $field:ident open_floating_editor) => {
+    (@row $self:ident ($route:expr) open_floating_editor) => {
         fn open_floating_editor(&$self, main: $crate::MainThreadMarker) -> Result<$crate::EditorOpened<()>, $crate::EditorError> {
-            $crate::MainThreadCalls::open_floating_editor(&*$self.$field, main)
+            $crate::MainThreadCalls::open_floating_editor($route, main)
         }
     };
-    (@row $self:ident $field:ident set_editor_scale) => {
+    (@row $self:ident ($route:expr) set_editor_scale) => {
         fn set_editor_scale(&$self, main: $crate::MainThreadMarker, scale: $crate::ContentScale) -> Result<(), $crate::EditorError> {
-            $crate::MainThreadCalls::set_editor_scale(&*$self.$field, main, scale)
+            $crate::MainThreadCalls::set_editor_scale($route, main, scale)
         }
     };
-    (@row $self:ident $field:ident editor_key) => {
+    (@row $self:ident ($route:expr) editor_key) => {
         fn editor_key(&$self, main: $crate::MainThreadMarker, event: $crate::KeyEvent) -> Result<$crate::KeyUse, $crate::EditorError> {
-            $crate::MainThreadCalls::editor_key(&*$self.$field, main, event)
+            $crate::MainThreadCalls::editor_key($route, main, event)
         }
     };
-    (@row $self:ident $field:ident close_editor) => {
+    (@row $self:ident ($route:expr) close_editor) => {
         fn close_editor(&$self, main: $crate::MainThreadMarker) -> () {
-            $crate::MainThreadCalls::close_editor(&*$self.$field, main)
+            $crate::MainThreadCalls::close_editor($route, main)
         }
     };
-    (@row $self:ident $field:ident editor_idle) => {
+    (@row $self:ident ($route:expr) editor_idle) => {
         fn editor_idle(&$self, main: $crate::MainThreadMarker) -> () {
-            $crate::MainThreadCalls::editor_idle(&*$self.$field, main)
+            $crate::MainThreadCalls::editor_idle($route, main)
         }
     };
-    (@row $self:ident $field:ident editor_wakeups) => {
+    (@row $self:ident ($route:expr) editor_wakeups) => {
         fn editor_wakeups(&$self, main: $crate::MainThreadMarker, out: &mut $crate::Wakeups) -> () {
-            $crate::MainThreadCalls::editor_wakeups(&*$self.$field, main, out)
+            $crate::MainThreadCalls::editor_wakeups($route, main, out)
         }
     };
-    (@row $self:ident $field:ident editor_wake) => {
-        fn editor_wake(&$self, main: $crate::MainThreadMarker, ready: &[::tutti_plugin_ipc_ffi::Ready], now: ::tutti_platform::Instant) -> () {
-            $crate::MainThreadCalls::editor_wake(&*$self.$field, main, ready, now)
+    (@row $self:ident ($route:expr) editor_wake) => {
+        fn editor_wake(&$self, main: $crate::MainThreadMarker, ready: &[$crate::fake::Ready], now: $crate::fake::Instant) -> () {
+            $crate::MainThreadCalls::editor_wake($route, main, ready, now)
         }
     };
-    (@row $self:ident $field:ident set_editor_size) => {
-        fn set_editor_size(&$self, main: $crate::MainThreadMarker, requested: $crate::EditorSize) -> Result<::dpi::Size, $crate::EditorError> {
-            $crate::MainThreadCalls::set_editor_size(&*$self.$field, main, requested)
+    (@row $self:ident ($route:expr) set_editor_size) => {
+        fn set_editor_size(&$self, main: $crate::MainThreadMarker, requested: $crate::EditorSize) -> Result<$crate::fake::Size, $crate::EditorError> {
+            $crate::MainThreadCalls::set_editor_size($route, main, requested)
         }
     };
-    (@row $self:ident $field:ident editor_capabilities) => {
+    (@row $self:ident ($route:expr) editor_capabilities) => {
         fn editor_capabilities(&$self, main: $crate::MainThreadMarker) -> $crate::EditorCapabilities {
-            $crate::MainThreadCalls::editor_capabilities(&*$self.$field, main)
+            $crate::MainThreadCalls::editor_capabilities($route, main)
         }
     };
-    (@row $self:ident $field:ident poll_editor_resize_request) => {
-        fn poll_editor_resize_request(&$self, main: $crate::MainThreadMarker) -> Option<::dpi::Size> {
-            $crate::MainThreadCalls::poll_editor_resize_request(&*$self.$field, main)
+    (@row $self:ident ($route:expr) poll_editor_resize_request) => {
+        fn poll_editor_resize_request(&$self, main: $crate::MainThreadMarker) -> Option<$crate::fake::Size> {
+            $crate::MainThreadCalls::poll_editor_resize_request($route, main)
         }
     };
-    (@row $self:ident $field:ident dropped_parameter_events) => {
+    (@row $self:ident ($route:expr) dropped_parameter_events) => {
         fn dropped_parameter_events(&$self) -> u64 {
-            $crate::MainThreadCalls::dropped_parameter_events(&*$self.$field)
+            $crate::MainThreadCalls::dropped_parameter_events($route)
         }
     };
-    (@row $self:ident $field:ident refused_off_thread_calls) => {
-        fn refused_off_thread_calls(&$self) -> ::tutti_units::Calls {
-            $crate::MainThreadCalls::refused_off_thread_calls(&*$self.$field)
+    (@row $self:ident ($route:expr) refused_off_thread_calls) => {
+        fn refused_off_thread_calls(&$self) -> $crate::fake::Calls {
+            $crate::MainThreadCalls::refused_off_thread_calls($route)
         }
     };
-    (@row $self:ident $field:ident panicked_callbacks) => {
-        fn panicked_callbacks(&$self) -> ::tutti_units::Calls {
-            $crate::MainThreadCalls::panicked_callbacks(&*$self.$field)
+    (@row $self:ident ($route:expr) panicked_callbacks) => {
+        fn panicked_callbacks(&$self) -> $crate::fake::Calls {
+            $crate::MainThreadCalls::panicked_callbacks($route)
         }
     };
-    (@row $self:ident $field:ident log_lines_lost) => {
-        fn log_lines_lost(&$self) -> ::tutti_units::Losses {
-            $crate::MainThreadCalls::log_lines_lost(&*$self.$field)
+    (@row $self:ident ($route:expr) log_lines_lost) => {
+        fn log_lines_lost(&$self) -> $crate::fake::Losses {
+            $crate::MainThreadCalls::log_lines_lost($route)
         }
     };
+}
+
+/// The route a fake hands its main-thread calls to: [`NoRoute`] unless a test
+/// gives it another ([`Routed::to`]), so a fake that derives `Default` has one.
+#[derive(Clone)]
+pub struct Routed(std::sync::Arc<dyn crate::MainThreadCalls>);
+
+impl Routed {
+    /// The route `calls`.
+    pub fn to(calls: impl crate::MainThreadCalls + 'static) -> Self {
+        Self(std::sync::Arc::new(calls))
+    }
+}
+
+impl Default for Routed {
+    fn default() -> Self {
+        Self::to(NoRoute)
+    }
+}
+
+impl std::ops::Deref for Routed {
+    type Target = dyn crate::MainThreadCalls;
+
+    fn deref(&self) -> &Self::Target {
+        &*self.0
+    }
+}
+
+impl std::fmt::Debug for Routed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Routed").finish_non_exhaustive()
+    }
 }
 
 /// The main-thread calls of a plugin the host has no route to: the editor is
@@ -1752,7 +1805,12 @@ impl crate::MainThreadCalls for FakeLoaded {
         parent: WindowHandle,
         scale: ContentScale,
     ) -> Result<crate::EditorOpened<Size>, EditorError> {
-        editor_result(EditorWindow::open_editor(&mut self.clone(), main, parent, scale))
+        editor_result(EditorWindow::open_editor(
+            &mut self.clone(),
+            main,
+            parent,
+            scale,
+        ))
     }
     fn open_floating_editor(
         &self,
@@ -1765,7 +1823,11 @@ impl crate::MainThreadCalls for FakeLoaded {
         main: MainThreadMarker,
         scale: ContentScale,
     ) -> Result<(), EditorError> {
-        editor_result(EditorWindow::set_editor_scale(&mut self.clone(), main, scale))
+        editor_result(EditorWindow::set_editor_scale(
+            &mut self.clone(),
+            main,
+            scale,
+        ))
     }
     fn editor_key(
         &self,

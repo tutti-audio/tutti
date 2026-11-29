@@ -97,8 +97,8 @@ pub(super) fn await_tasks<K: crate::AppKey, C: Clock<Float = f32>>(session: &Ses
     }
 }
 
-/// A backend that answers nothing: the editor route is the fake control's.
-#[derive(Default)]
+/// A backend that answers nothing but what its `route` does: the main-thread
+/// calls are the fake plugin's own when it is given one.
 pub(super) struct Inert {
     /// The thread the backend dropped on: the last owner of the handle lets go there.
     pub(super) dropped_on: Arc<tutti_rt::Mutex<Option<std::thread::ThreadId>>>,
@@ -109,9 +109,31 @@ pub(super) struct Inert {
     pub(super) sent: Arc<tutti_rt::Mutex<Vec<(ParamId, Normalized)>>>,
     /// The fake plugin the state calls answer through.
     pub(super) plugin: Option<FakeLoaded>,
+    /// What the main-thread calls answer through: [`NoRoute`](tutti_plugin_types::fake::NoRoute)
+    /// unless a test routes them to its fake plugin.
+    pub(super) route: tutti_plugin_types::fake::Routed,
+}
+
+impl Default for Inert {
+    fn default() -> Self {
+        Self {
+            dropped_on: Arc::default(),
+            refuse: Arc::default(),
+            sent: Arc::default(),
+            plugin: None,
+            route: Default::default(),
+        }
+    }
 }
 
 impl Inert {
+    /// A backend whose main-thread calls answer through `plugin`.
+    pub(super) fn routed(plugin: FakeLoaded) -> Self {
+        let mut inert = Self::default();
+        inert.route = tutti_plugin_types::fake::Routed::to(plugin);
+        inert
+    }
+
     /// A backend whose state calls answer through `plugin`.
     pub(super) fn answering(plugin: FakeLoaded) -> Self {
         Self {
@@ -119,6 +141,7 @@ impl Inert {
             refuse: Arc::default(),
             sent: Arc::default(),
             plugin: Some(plugin),
+            route: Default::default(),
         }
     }
 
@@ -161,7 +184,7 @@ impl tutti_plugin_types::ParameterCalls for Inert {
 }
 
 impl tutti_plugin_types::InProcessCalls for Inert {
-    tutti_plugin_types::no_parameter_rows!(bypassed, property_bypass);
+    tutti_plugin_types::no_parameter_rows!(bypassed, property_bypass, render_mode);
 }
 
 /// The state calls answer through the fake plugin's own control, on the test's
@@ -210,16 +233,8 @@ impl tutti_plugin_types::StateCalls for Inert {
     }
 }
 
-impl tutti_plugin_types::AnyThread for Inert {
-    fn set_render_mode(&self, _mode: tutti_plugin_types::RenderMode) -> bool {
-        false
-    }
-    fn set_automation_mode(
-        &self,
-        _mode: tutti_plugin_types::AutomationMode,
-    ) -> Result<(), tutti_plugin_types::AutomationModeError> {
-        Err(tutti_plugin_types::AutomationModeError::PluginDead)
-    }
+impl tutti_plugin_types::MainThreadCalls for Inert {
+    tutti_plugin_types::main_calls_via!(self.route);
 }
 
 impl tutti_plugin_types::Health for Inert {

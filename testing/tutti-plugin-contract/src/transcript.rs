@@ -7,8 +7,8 @@
 
 use crate::active::main_thread;
 use tutti_plugin_types::{
-    Control, Controller, Driven, EditPasses, EditorWindow, MainThreadMarker, PluginResult, StateUse,
-    Wraps, Writes,
+    Control, Controller, Driven, EditPasses, EditorWindow, MainThreadMarker, PluginResult,
+    StateUse, Wraps, Writes,
 };
 
 use crate::Format;
