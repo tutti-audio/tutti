@@ -5,8 +5,8 @@
 use super::ci::{GROUP_0, ci_sent, peer, peer_declaring, polled};
 use super::*;
 use crate::{CiChange, Polled, ProfilesChange};
-use tutti_midi_ci::CiCategories;
 use tutti_midi_ci::CiMessage;
+use tutti_midi_ci::{CI_VERSION, CiCategories};
 use tutti_midi_device::MidiIdentity;
 use tutti_ump::ProductInstanceId;
 use tutti_ump::{
@@ -242,8 +242,11 @@ fn the_session_reports_the_product_instance_id_in_force() {
 
 /// M2-104 §7.1.8: a Function Block Discovery for block 0 is answered with its
 /// Function Block Info: the one block, bidirectional, active, over the Groups
-/// the session was given from the first, MIDI-CI not declared.
-/// Spec: m2-104/7.1.8#1
+/// the session was given from the first, declaring the MIDI-CI Message
+/// Version/Format the session runs on it: UMP 1.1 requires version 1 or higher
+/// when MIDI-CI is supported, and the declared one is the one `tutti-midi-ci`
+/// sends.
+/// Spec: m2-104/7.1.8#1, m2-104/7.1.8#9
 #[test]
 fn a_function_block_discovery_is_answered_with_the_one_block_over_the_sessions_groups() {
     let mut wire = presenting(Some(presented_over(4)));
@@ -263,7 +266,7 @@ fn a_function_block_discovery_is_answered_with_the_one_block_over_the_sessions_g
     assert_eq!(block.direction, BlockDirection::Bidirectional);
     assert_eq!(block.first_group.value(), FirstGroup::new(0));
     assert_eq!(block.groups_spanned.value(), GroupSpan::new(4));
-    assert_eq!(block.midi_ci_version, None);
+    assert_eq!(block.midi_ci_version, Some(CI_VERSION.into()));
 }
 
 /// A session that presents nothing is not an Endpoint to its peers: a

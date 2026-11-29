@@ -427,3 +427,22 @@ fn a_refused_send_is_counted_and_the_batch_is_taken() {
     sent(&mut out, &events[..1], paired, Some(SendFailure::Invalid));
     assert_eq!(counts.total(), Losses::lost(2) + Losses::refused(1));
 }
+
+/// **Every message is sent with its own status byte** (WebMIDI §5.4.2: running status is not
+/// allowed in the data): two Note Ons on one channel in one batch are two sends of
+/// `0x90 note velocity`, never `0x90 note velocity note velocity` or a bare data pair.
+/// Spec: webmidi/5.4.2/send#5
+#[test]
+fn two_same_status_messages_are_sent_each_with_its_status_byte() {
+    let paired = Paired::new(Instant::now(), Duration::ZERO);
+    let (mut out, _) = Outbound::new();
+    let events = [
+        outgoing(SendAt::Now, Ump([0x2090_3C64, 0, 0, 0])),
+        outgoing(SendAt::Now, Ump([0x2090_4064, 0, 0, 0])),
+    ];
+    let (got, _) = sent(&mut out, &events, paired, None);
+    assert_eq!(
+        got,
+        [(vec![0x90, 60, 100], None), (vec![0x90, 64, 100], None)]
+    );
+}
