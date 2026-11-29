@@ -464,10 +464,12 @@ macro_rules! served_control {
                 self.link.counters.server_losses().refused_off_thread_calls
             }
 
-            /// A served plugin's lines do not cross the wire, so the host
-            /// counts none.
+            /// The log lines the plugin server lost before a reply carried
+            /// them, as its latest `News::ServerLosses` told. The count is the
+            /// server's: a line lost on this side of the wire is not counted
+            /// here but logged as `PluginFault::LinesDropped`.
             fn log_lines_lost(&self) -> tutti_units::Losses {
-                tutti_units::Losses::NONE
+                self.link.counters.server_losses().log_lines_lost
             }
         }
     };

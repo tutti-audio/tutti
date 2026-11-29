@@ -35,6 +35,7 @@ const midi::MIDI_STACK_BOUND
 const midi::MIDI_STACK_CAPACITY
 const midi::RT_MIDI_CAPACITY
 const pipeline::MAX_CHUNK
+const process::MAX_LINES
 const state_frame::MAX_STATE_BYTES
 const sysex::SYSEX_MESSAGE_CAPACITY
 const widths::Widths::BOTH
@@ -780,4 +781,5 @@ type metadata::BusChannels
 type metadata::PluginBuses
 type midi::MidiEventVec
 type midi::RtMidiEvents
+type process::LineVec
 type transport::TransportChanges

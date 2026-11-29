@@ -1070,14 +1070,14 @@ mod faults {
 }
 
 /// A line the plugin writes in `process` reaches the node's log with its text
-/// and its mapped level, and a line the host had no room for is counted. The
-/// plugin hosted in this process; the shared plugin writes `LOG_LINE` at the
-/// format's warning severity, as many times in every `process` call as its
-/// state says.
+/// and its mapped level, and a line the host had no room for is counted; the
+/// plugin hosted in this process and hosted in a server alike. The shared plugin
+/// writes `LOG_LINE` at the format's warning severity, as many times in every
+/// `process` call as its state says.
 mod lines {
     use super::*;
     use tutti_graph::contract::Direct;
-    use tutti_graph::{LogFilter, Node, RtLevel, RtRecord, RtTarget};
+    use tutti_graph::{IntoNode, LogFilter, Node, RtLevel, RtRecord, RtTarget};
     use tutti_plugin_contract::patch_lines;
     use tutti_plugin_host::PluginHandle;
     use tutti_plugin_types::StateUse;
@@ -1087,19 +1087,21 @@ mod lines {
     /// a few blocks.
     const RING: u64 = 64;
     const CARRIED: u64 = 4;
+    /// Blocks a served node's log can trail the plugin's: the chunk in flight, and
+    /// the one whose reply is read with the next.
+    const SERVED_LAG: u64 = 2;
 
-    fn hosted<F: Format>(path: PathBuf, lines: u32) -> (Direct<dyn Node>, PluginHandle)
-    where
-        F::L: tutti_plugin_types::InProcess + 'static,
-        <F::L as tutti_plugin_types::Loaded>::Processor: 'static,
-    {
-        let (client, handle) = tutti_plugin_host::load_client::<F::L, f32>(
-            main_thread(),
-            &tutti_fixtures::pumped_work(),
-            &tutti_plugin_types::PluginRef::file(path),
-            SampleRate::SR_48K,
-        )
-        .unwrap_or_else(|_| panic!("{}: loads", F::NAME));
+    /// The node, its plugin's handle, whether the chunk it has in flight is
+    /// answered (always, for a plugin hosted in this process), and how many
+    /// blocks its log can trail the plugin's.
+    struct Hosted {
+        unit: Direct<dyn Node>,
+        handle: PluginHandle,
+        answered: Box<dyn Fn() -> bool>,
+        lag: u64,
+    }
+
+    fn with_lines<F: Format>(handle: &PluginHandle, lines: u32) {
         let state = handle
             .save_state_on(main_thread(), StateUse::Project)
             .expect("saves")
@@ -1111,22 +1113,82 @@ mod lines {
                 .map(|loaded| loaded.expect("takes the lines"))
                 .is_ready()
         );
+    }
+
+    fn in_process<F: Format>(path: PathBuf, lines: u32) -> Hosted
+    where
+        F::L: tutti_plugin_types::InProcess + 'static,
+        <F::L as tutti_plugin_types::Loaded>::Processor: 'static,
+    {
+        let (client, handle) = tutti_plugin_host::load_client::<F::L, f32>(
+            main_thread(),
+            &tutti_fixtures::pumped_work(),
+            &tutti_plugin_types::PluginRef::file(path),
+            SampleRate::SR_48K,
+        )
+        .unwrap_or_else(|_| panic!("{}: loads", F::NAME));
+        with_lines::<F>(&handle, lines);
         let unit = Direct::boxed(
             Box::new(client.bind(tutti_fixtures::tempo())) as Box<dyn Node>,
             SampleRate::SR_48K,
             BLOCK,
         )
         .log(LogFilter::new(None, Some(RtLevel::Debug)));
-        (unit, handle)
+        Hosted {
+            unit,
+            handle,
+            answered: Box::new(|| true),
+            lag: 0,
+        }
     }
 
-    /// Blocks the plugin has processed, as it counted them in its state.
-    fn processed<F: Format>(handle: &PluginHandle) -> u64 {
-        let state = handle
-            .save_state_on(main_thread(), StateUse::Project)
-            .expect("saves")
-            .bytes;
-        Transcript::parse(&F::extract_blob(&state)).calls
+    fn served<F: Format>(path: PathBuf, lines: u32) -> Hosted {
+        // SAFETY: set before any thread of this test reads it.
+        unsafe { std::env::set_var("TUTTI_PLUGIN_SERVER", tutti_fixtures::plugin_server()) };
+        let client = PluginClient::new(
+            IpcConfig::new(),
+            tutti_fixtures::executor(),
+            &tutti_fixtures::detached_work(),
+            &tutti_plugin_db::Loadable::uncatalogued(tutti_plugin_types::PluginRef::file(path)),
+            SampleRate::SR_48K,
+        )
+        .unwrap_or_else(|e| panic!("{}: the server loads the plugin: {e:?}", F::NAME));
+        let handle = client.handle();
+        with_lines::<F>(&handle, lines);
+        let bound = client.bind(tutti_fixtures::tempo());
+        let controls = bound.controls();
+        let unit = Direct::boxed(bound.into_node().0, SampleRate::SR_48K, BLOCK)
+            .log(LogFilter::new(None, Some(RtLevel::Debug)));
+        Hosted {
+            unit,
+            handle,
+            answered: Box::new(move || controls.chunk_in_flight_answered()),
+            lag: SERVED_LAG,
+        }
+    }
+
+    impl Hosted {
+        /// `n` blocks, each answered before the next: a served reply that came after
+        /// the next block's collect would be read with that one's.
+        fn run(&mut self, n: usize, guard: &HangGuard) {
+            for _ in 0..n {
+                self.unit.block();
+                while !(self.answered)() {
+                    guard.check("the server never answered the block");
+                    std::thread::yield_now();
+                }
+            }
+        }
+
+        /// Blocks the plugin has processed, as it counted them in its state.
+        fn processed<F: Format>(&self) -> u64 {
+            let state = self
+                .handle
+                .save_state_on(main_thread(), StateUse::Project)
+                .expect("saves")
+                .bytes;
+            Transcript::parse(&F::extract_blob(&state)).calls
+        }
     }
 
     fn is_the_line(record: &RtRecord) -> bool {
@@ -1135,60 +1197,88 @@ mod lines {
             && record.target() == RtTarget::Plugin
     }
 
-    fn a_line_reaches_the_log_with_its_text_and_level<F: Format>(path: PathBuf)
-    where
-        F::L: tutti_plugin_types::InProcess + 'static,
-        <F::L as tutti_plugin_types::Loaded>::Processor: 'static,
-    {
-        const LINES: u32 = 3;
-        let (mut unit, handle) = hosted::<F>(path, LINES);
-        for _ in 0..5 {
-            unit.block();
-        }
-        let blocks = processed::<F>(&handle);
+    /// Blocks' worth of lines the node logged, which trail the plugin's by at
+    /// most `lag` blocks and are whole blocks'.
+    fn logged_blocks(hosted: &Hosted, per_block: u64, blocks: u64, name: &str) {
+        let logged = hosted.unit.logged().len() as u64;
+        assert_eq!(logged % per_block, 0, "{name}: whole blocks' lines");
+        let delivered = logged / per_block;
+        assert!(
+            (blocks.saturating_sub(hosted.lag)..=blocks).contains(&delivered),
+            "{name}: {delivered} blocks' lines of {blocks} blocks"
+        );
+        assert!(delivered > 0, "{name}: the lines arrived");
+    }
+
+    fn a_line_reaches_the_log_with_its_text_and_level<F: Format>(mut hosted: Hosted) {
+        const LINES: u64 = 3;
+        let guard = HangGuard::new();
+        hosted.run(20, &guard);
+        let blocks = hosted.processed::<F>();
         assert!(blocks > 0, "{}: the plugin processed", F::NAME);
-        assert_eq!(
-            unit.logged().len() as u64,
-            blocks * u64::from(LINES),
-            "{}: every line of every block",
-            F::NAME
-        );
-        assert!(unit.logged().iter().all(is_the_line), "{}", F::NAME);
-        assert_eq!(unit.log_lost(), 0, "{}", F::NAME);
-        assert_eq!(handle.log_lines_lost().lost, 0, "{}", F::NAME);
+        logged_blocks(&hosted, LINES, blocks, F::NAME);
+        assert!(hosted.unit.logged().iter().all(is_the_line), "{}", F::NAME);
+        assert_eq!(hosted.unit.log_lost(), 0, "{}", F::NAME);
+        assert_eq!(hosted.handle.log_lines_lost().lost, 0, "{}", F::NAME);
     }
 
-    fn lines_past_the_ring_are_counted<F: Format>(path: PathBuf)
-    where
-        F::L: tutti_plugin_types::InProcess + 'static,
-        <F::L as tutti_plugin_types::Loaded>::Processor: 'static,
-    {
-        let (mut unit, handle) = hosted::<F>(path, spec::MAX_LOG_LINES);
-        for _ in 0..20 {
-            unit.block();
-        }
-        let blocks = processed::<F>(&handle);
+    fn lines_past_the_ring_are_counted<F: Format>(mut hosted: Hosted) {
+        let guard = HangGuard::new();
+        hosted.run(20, &guard);
+        let blocks = hosted.processed::<F>();
         let written = blocks * u64::from(spec::MAX_LOG_LINES);
-        let carried = unit.logged().len() as u64;
-        assert_eq!(carried, blocks * CARRIED, "{}: four a block", F::NAME);
-        assert_eq!(unit.log_lost(), 0, "{}: four fit the call", F::NAME);
-        // What was not carried is in the ring, whose room the block that wrote
-        // last left four short, or was counted lost.
-        assert_eq!(
-            handle.log_lines_lost().lost,
-            written - carried - (RING - CARRIED),
-            "{}: the ring's loss, as the plugin's reader tells it",
-            F::NAME
-        );
+        logged_blocks(&hosted, CARRIED, blocks, F::NAME);
+        assert_eq!(hosted.unit.log_lost(), 0, "{}: four fit the call", F::NAME);
+        // Each block's call took four out of the ring; what was not taken is in
+        // the ring, whose room the block that wrote last left four short, or was
+        // counted lost. A served plugin's count reaches the host with the
+        // server's next tick.
+        let lost = written - blocks * CARRIED - (RING - CARRIED);
+        while hosted.handle.log_lines_lost().lost != lost {
+            guard.check("the line loss was not told");
+            std::thread::yield_now();
+        }
     }
 
-    #[test]
-    fn clap_a_line_reaches_the_log_with_its_text_and_level_hosted_in_process() {
-        a_line_reaches_the_log_with_its_text_and_level::<Clap>(clap_path());
+    macro_rules! hostings {
+        ($($name:ident: $format:ty, $path:expr;)*) => {$(
+            mod $name {
+                use super::*;
+
+                #[test]
+                fn a_line_reaches_the_log_hosted_in_process() {
+                    a_line_reaches_the_log_with_its_text_and_level::<$format>(
+                        in_process::<$format>($path, 3),
+                    );
+                }
+
+                #[test]
+                fn a_line_reaches_the_log_hosted_served() {
+                    a_line_reaches_the_log_with_its_text_and_level::<$format>(
+                        served::<$format>($path, 3),
+                    );
+                }
+
+                #[test]
+                fn lines_past_the_ring_are_counted_hosted_in_process() {
+                    lines_past_the_ring_are_counted::<$format>(in_process::<$format>(
+                        $path,
+                        spec::MAX_LOG_LINES,
+                    ));
+                }
+
+                #[test]
+                fn lines_past_the_ring_are_counted_hosted_served() {
+                    lines_past_the_ring_are_counted::<$format>(served::<$format>(
+                        $path,
+                        spec::MAX_LOG_LINES,
+                    ));
+                }
+            }
+        )*};
     }
 
-    #[test]
-    fn clap_lines_past_the_ring_are_counted_hosted_in_process() {
-        lines_past_the_ring_are_counted::<Clap>(clap_path());
+    hostings! {
+        clap: Clap, clap_path();
     }
 }

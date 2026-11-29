@@ -57,6 +57,9 @@ pub struct ServerLosses {
     /// were refused (the host counts them as unapplied edits), and the cause
     /// is in the server's log.
     pub flushes_failed: Calls,
+    /// The plugin's own log lines the server lost before its reply carried
+    /// them ([`Control::log_lines_lost`](crate::Control::log_lines_lost)).
+    pub log_lines_lost: tutti_units::Losses,
 }
 
 /// What became of the chunks a served plugin's pipeline did not have answered
@@ -216,6 +219,8 @@ pub struct ChunkCounters {
     server_lanes_lost: TallyWriter<u64>,
     server_nonfinite_blocks: TallyWriter<u64>,
     server_flushes_failed: TallyWriter<u64>,
+    /// The server's told count of plugin log lines it lost.
+    server_log_lines_lost: TallyWriter<u64>,
     /// Whether the chunk of a sequence has been answered, set when the node is
     /// bound (the shared-memory slab's reply flag, which this file does not
     /// name).
@@ -257,6 +262,7 @@ impl Default for ChunkCounters {
             server_lanes_lost: tally().writer(),
             server_nonfinite_blocks: tally().writer(),
             server_flushes_failed: tally().writer(),
+            server_log_lines_lost: tally().writer(),
             answered: OnceLock::new(),
         }
     }
@@ -346,6 +352,7 @@ impl ChunkCounters {
         rise_to(&self.server_lanes_lost, losses.lanes_lost);
         rise_to(&self.server_nonfinite_blocks, losses.nonfinite_blocks.get());
         rise_to(&self.server_flushes_failed, losses.flushes_failed.get());
+        rise_to(&self.server_log_lines_lost, losses.log_lines_lost.lost);
     }
 
     /// What became of the missed chunks, as the counts stand now. Each count
@@ -388,6 +395,7 @@ impl ChunkCounters {
             lanes_lost: self.server_lanes_lost.get(),
             nonfinite_blocks: Blocks::new(self.server_nonfinite_blocks.get()),
             flushes_failed: Calls::new(self.server_flushes_failed.get()),
+            log_lines_lost: tutti_units::Losses::lost(self.server_log_lines_lost.get()),
         }
     }
 
