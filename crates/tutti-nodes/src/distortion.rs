@@ -222,9 +222,7 @@ impl<F: Float + Lerp> Kernel for DistortionKernel<F> {
     /// Back to silence.
     fn reset(&mut self) {
         self.bank.reset();
-        for state in self.oversampled.iter_mut().flat_map(|o| &mut o.channels) {
-            state.reset();
-        }
+        Oversampled::reset(&mut self.oversampled);
     }
 
     fn retarget(&mut self, controls: &WaveshaperControls) {
@@ -252,10 +250,7 @@ impl<F: Float + Lerp> Kernel for DistortionKernel<F> {
     /// The cascade's round trip, in base frames, and the antialiasing's delay rounded to a
     /// whole frame: zero with neither.
     fn latency(&self) -> Samples {
-        let cascade = self
-            .oversampled
-            .as_ref()
-            .map_or(Samples::ZERO, |o| o.plan.latency());
+        let cascade = Oversampled::latency(&self.oversampled);
         cascade + self.bank.shape().antialiasing_order().delay(self.factor())
     }
 
@@ -284,7 +279,8 @@ impl<F: Float + Lerp> Kernel for DistortionKernel<F> {
 mod tests {
     use super::*;
     use crate::test_support::{
-        RATE, assert_block_free, drive_block, prepared, render_change, render_chunked, sine,
+        RATE, assert_block_free, drive_block, impulse_peak, prepared, render_change,
+        render_chunked, sine,
     };
     use tutti_buffers::Planes;
     use tutti_dsp::SecondOrderShape;
@@ -531,12 +527,7 @@ mod tests {
                 panic!("{factor:?}: no finite tail");
             };
             assert!(latency > 0, "{factor:?}");
-            let mut x = vec![0.0f32; 1000];
-            x[0] = 0.5;
-            let y = render_chunked(&mut n, &[x], 100).remove(0);
-            let peak = (0..y.len())
-                .max_by(|&a, &b| y[a].abs().total_cmp(&y[b].abs()))
-                .unwrap();
+            let (peak, y) = impulse_peak(&mut n, 1000);
             assert_eq!(peak, latency, "{factor:?}");
             assert!(
                 y[latency + tail.get() + 1..].iter().all(|&s| s == 0.0),

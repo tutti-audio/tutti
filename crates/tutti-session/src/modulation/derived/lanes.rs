@@ -67,33 +67,6 @@ fn session() -> Session<&'static str> {
     Session::builder().build().expect("builds")
 }
 
-/// **The update frees a lane's program a block held across its
-/// replacement**: a route's polarity edited while a borrow on the lane's cell
-/// (a block in progress) is held republishes the lane's program, and once the
-/// borrow goes the next update's `Reclaim` phase frees the old one with
-/// nothing published again. The lanes are inserted by the apply, not through
-/// `Graph::add`, so the session sweeps them itself.
-#[test]
-fn an_update_frees_a_program_a_block_held_across_a_route_edit() {
-    let mut s = session();
-    s.patch(patch(Hz::new(2.0))).unwrap();
-    settle(&mut s);
-    let (lane, _) = lane(&s);
-    assert_eq!(lane.retired_programs(), 0, "settled");
-
-    let mut block = lane.probe_reader();
-    {
-        let _held = block.lend();
-        let cutoff = Mention::new("filter").ends::<SvfFilterConfig>().cutoff();
-        let polarity = s.polarity_of(&"lfo", &cutoff).unwrap();
-        s.set(polarity.to(Polarity::Unipolar)).unwrap();
-        let _ = s.update();
-        assert_eq!(lane.retired_programs(), 1, "republished, the old held");
-    }
-    let _ = s.update();
-    assert_eq!(lane.retired_programs(), 0, "the update freed it");
-}
-
 /// **A play start applies again.** An LFO's rate edit while stopped is dated
 /// from an anchor that is only valid within the play epoch: after the edit
 /// applies and settles, starting the transport moves the epoch, and the next

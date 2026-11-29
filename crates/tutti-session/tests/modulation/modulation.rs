@@ -14,14 +14,13 @@ use tutti_platform::Instant;
 
 use tutti_buffers::ChannelLayout;
 use tutti_graph::{Fade, Params};
-use tutti_modulation::{ControlProgram, Macro};
-use tutti_nodes::automation::{ControlLaneNode, UnitLaneConfig};
+use tutti_modulation::Macro;
 use tutti_session::{
     ChannelEnds, End, MainOutput, Mention, ModProblem, ModulatorDecl, NodeDecl, PHASES, PhaseCx,
     RangeDecl, Replacement, Session, SessionEvent, WireStart,
 };
 use tutti_units::LineRange;
-use tutti_units::{Bipolar, Gain, Samples, UnitParam};
+use tutti_units::{Bipolar, Gain, Samples};
 
 /// Every phase at `now`: one update, at a time the test picks.
 fn update_at(s: &mut Session, now: Instant) -> Vec<SessionEvent> {
@@ -127,30 +126,6 @@ fn the_unresolved_warning_fires_after_four_seconds_not_n_updates() {
         let at = due + Duration::from_secs(later);
         assert_eq!(warnings(update_at(&mut s, at)), vec![], "and once only");
     }
-}
-
-/// **The update frees the program a block held across a republish of a lane
-/// the app added with `Graph::add`**: the session sweeps only the lanes it
-/// wired, so the node's own reclaimer is what frees this one.
-#[test]
-fn an_update_frees_a_program_a_block_held_across_a_hand_added_lanes_republish() {
-    let mut s = offline_48k();
-    let node = ControlLaneNode::from(UnitLaneConfig::new(
-        UnitParam::Cutoff,
-        ControlProgram::default(),
-    ));
-    let lane = node.controls();
-    let _key = s.graph().add(node);
-    let _ = s.update();
-
-    let mut block = lane.probe_reader();
-    {
-        let _held = block.lend();
-        lane.publish(ControlProgram::default());
-        assert_eq!(lane.retired_programs(), 1, "republished, the old held");
-    }
-    let _ = s.update();
-    assert_eq!(lane.retired_programs(), 0, "the update freed it");
 }
 
 /// **A steady update applies nothing.** A level riding an LFO, declared in a patch

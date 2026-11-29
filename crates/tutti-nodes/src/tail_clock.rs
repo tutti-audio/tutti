@@ -23,6 +23,15 @@ pub(crate) fn tail_frames(tail: Tail) -> u64 {
     }
 }
 
+/// `tail`, or [`Tail::Unbounded`] for a finite figure past [`MAX_NODE_TAIL`] at `rate`, which
+/// the graph refuses as a finite tail. Every other tail passes unchanged.
+pub(crate) fn bounded(tail: Tail, rate: SampleRate) -> Tail {
+    match tail {
+        Tail::Finite(n) if n > MAX_NODE_TAIL.to_samples_ceil(rate) => Tail::Unbounded,
+        tail => tail,
+    }
+}
+
 /// A tail from whole frames at `rate`: unbounded for [`UNBOUNDED`] and for a figure past
 /// [`MAX_NODE_TAIL`] at that rate, which the graph refuses as a finite tail and counts as
 /// never decaying where it is not refused. Nothing the clock reports past the bound is
