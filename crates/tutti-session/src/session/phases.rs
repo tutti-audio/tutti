@@ -204,6 +204,7 @@ impl<K: AppKey, C: Clock> Session<K, C> {
                 // after it read the rest.
                 self.values.publish_pending();
                 self.graph.apply_controls();
+                self.declared.close_takes();
                 self.mods.modulation_phase(&mut self.graph, cx.now, out);
             }
             Phase::MidiOut => {

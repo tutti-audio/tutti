@@ -10,7 +10,6 @@ use tutti::{
     At, BarNumber, Beat, Bpm, Cents, ChannelLayout, Db, Frame, Meter, MeterMap, MotionCommand,
     SampleRate, Seconds, TransportCommand,
 };
-use tutti_fixtures::WavePlanes;
 use tutti_nodes::LfoConfig;
 use tutti_nodes::testing::Const;
 use tutti_timeline::Transport;
@@ -83,6 +82,7 @@ fn the_dsp_library_and_the_node_contract_are_reachable() {
 fn a_session_bounces_to_buffers_through_the_umbrella() {
     use tutti::graph::ForkByClone;
     use tutti::{Bounce, MainOutput, Range, Session, ToMemory};
+    use tutti_fixtures::WavePlanes;
 
     let mut session = Session::builder()
         .sample_rate(SampleRate::SR_48K)

@@ -38,8 +38,8 @@ use check::check;
 #[cfg(feature = "midi")]
 pub use instrument::LeaseError;
 use instrument::{NewParts, Parts};
-pub use modulation::ModProblem;
 use modulation::{KeptMods, check_mods};
+pub use modulation::{ModProblem, ModTargetError};
 #[cfg(feature = "plugin")]
 pub use plugin::PluginPatchError;
 use section::{Decided, KeptSection, Kind, decide};
@@ -209,6 +209,9 @@ pub enum PatchError<K> {
     /// An end has two automations.
     #[error("{0:?} has two automations")]
     DuplicateAutomation(End<K>),
+    /// A gain end names a wire the patch does not declare.
+    #[error("{0:?} is not a wire this patch declares")]
+    NoSuchWire(End<K>),
     /// A param end is not a param of the node declared under its key: the node
     /// is not of the type the end was named through.
     #[error("{0:?} is not a param of the node declared under its key")]
@@ -309,6 +312,13 @@ pub(crate) struct Kept<K, F: PatchFloat> {
     instruments: BTreeMap<K, Parts>,
     /// The modulation the last patch declared.
     mods: KeptMods<K>,
+}
+
+impl<K, F: PatchFloat> Kept<K, F> {
+    /// Finishes the recording takes that are finished.
+    pub(crate) fn close_takes(&mut self) {
+        self.mods.close_takes();
+    }
 }
 
 impl<K: Ord, F: PatchFloat> Kept<K, F> {
@@ -593,7 +603,7 @@ impl<K: AppKey, C: Clock> Session<K, C> {
         let mut kept = std::mem::take(&mut self.declared);
         let planned = self.plan(&kept, nodes, &carried_nodes, &host);
         let derived = self.mods.state.derived_nodes();
-        let checked = check_mods(&planned, &kept, &mods).and_then(|resolved| {
+        let checked = check_mods(&planned, &kept, &wires, &mods).and_then(|resolved| {
             check(&self.graph, &planned, &wires, &kept, &mods, &derived)
                 .map(|cuts| (resolved, cuts))
         });
@@ -647,7 +657,9 @@ impl<K: AppKey, C: Clock> Session<K, C> {
         let old = std::mem::take(&mut kept.wires);
         kept.wires = self.wire(&kept, old, wires, &fresh, &mut patched, &mut writes);
         kept.keep_sections(&carried, evaluated, &patched);
-        if let Some(modulation) = kept.keep_mods(mods, &resolved) {
+        if let Some(modulation) = kept.keep_mods(mods, &resolved, self.mods.own.table(), &|| {
+            self.mods.own.mint()
+        }) {
             self.mods.patched = modulation;
         }
         self.declared = kept;

@@ -13,17 +13,29 @@ use tutti_modulation::{
     Law, Polarity, ProgramCompileError, RouteDecl, RouteKey, Scale, SignalKind, SourceKey,
     TargetDecl, TargetKey, TimeSource,
 };
-use tutti_rt::{Mint, Param};
+use tutti_rt::Param;
 use tutti_units::{Bipolar, ParamAddr};
 
-use super::wire::Role;
+use super::wire::{KeptWire, Resolved as Wire, Role};
 use super::{Kept, PatchError, Planned};
 use crate::modulation::lower::Feed as Lowered;
-use crate::modulation::patched::PatchedMods;
-use crate::modulation::{OwnDeclarations, Problem, SourceName, TargetName};
+use crate::modulation::patched::{Live, PatchedMods};
+use crate::modulation::{
+    AutomationTake, MixRef, ModRouteId, ModSourceId, ModTarget, OpenTake, OwnDeclarations,
+    ParamRef, Problem, SourceName, TargetName, route_id, source_id,
+};
 use crate::patch::KeyError;
-use crate::patch::{End, Feed, ModDecls, ModKind, PatchFloat, Placed};
-use crate::{AppKey, Session};
+use crate::patch::{
+    End, Feed, ModDecls, ModEnd, ModKind, PatchFloat, Placed, WireEnds, WireId, end_of,
+};
+use crate::value::{
+    Automation, AutomationCell, Declared, DepthKey, DepthSlot, Edited, Field, PublishedSlot,
+    ShapeKey, SlotId, ValueTable,
+};
+use crate::{
+    AppKey, AutomationTarget, ChannelEdge, CurveTarget, DepthTarget, PolarityTarget, RangeTarget,
+    Session,
+};
 
 /// What the last patch declared of one source: the key its derived node and
 /// routes are known by, and what it was.
@@ -32,12 +44,23 @@ struct KeptSource<K> {
     kind: ModKind<K>,
 }
 
-/// What the last patch declared of one route: the key it is known by, and the
-/// cells its depth and its scale's depth are read from.
+/// What the last patch declared of one route: the key it is known by, the
+/// cells its depth and its scale's depth are read from, and the target its
+/// values are named by.
 struct KeptRoute {
     key: RouteKey,
     depth: Param<Bipolar>,
     scale: Option<Param<Bipolar>>,
+    target: ModTarget,
+}
+
+/// What the last patch declared of one automation: its cell, whether a take
+/// is open on it, and the take.
+struct KeptAutomation {
+    target: TargetKey,
+    cell: Arc<dyn AutomationCell>,
+    open: Arc<Declared<bool>>,
+    take: Option<Box<dyn OpenTake>>,
 }
 
 /// The keys the compile reports, as the patch's keys: what a problem names.
@@ -60,24 +83,57 @@ impl<K> Default for Named<K> {
 /// The modulation of the last patch, by app key.
 pub(super) struct KeptMods<K> {
     /// Names sources and routes.
-    minted: Mint,
     sources: BTreeMap<K, KeptSource<K>>,
     routes: BTreeMap<(K, End<K>), KeptRoute>,
+    /// The target each declared range's value is named by.
+    ranges: BTreeMap<End<K>, ModTarget>,
+    automation: BTreeMap<End<K>, KeptAutomation>,
+    /// The key the compile is given for each wire whose gain is an end: minted
+    /// once, kept for as long as the wire is declared.
+    edges: BTreeMap<WireEnds<K>, u64>,
+    /// The inverse of `edges`, with the edge each wire is now.
+    edge_refs: BTreeMap<u64, ChannelEdge>,
+    /// Set by a write to a declared value: the patch's declarations are read
+    /// again at the next apply.
+    edited: Edited,
+    /// What this keeping registered in the value table.
+    slots: Vec<SlotId>,
     named: Named<K>,
 }
 
 impl<K> Default for KeptMods<K> {
     fn default() -> Self {
         Self {
-            minted: Mint::new(),
             sources: BTreeMap::new(),
             routes: BTreeMap::new(),
+            ranges: BTreeMap::new(),
+            automation: BTreeMap::new(),
+            edges: BTreeMap::new(),
+            edge_refs: BTreeMap::new(),
+            edited: Edited::default(),
+            slots: Vec::new(),
             named: Named::default(),
         }
     }
 }
 
 impl<K> KeptMods<K> {
+    /// Finishes the takes that are finished: each finish is its automation's
+    /// value from then on.
+    pub(super) fn close_takes(&mut self) {
+        for automation in self.automation.values_mut() {
+            if automation
+                .take
+                .as_mut()
+                .is_some_and(|take| take.is_finished())
+                && let Some(take) = automation.take.take()
+            {
+                take.finish_into(&*automation.cell);
+                automation.open.set(false);
+            }
+        }
+    }
+
     /// Whether the last patch declared any modulation.
     pub(super) fn is_empty(&self) -> bool {
         self.sources.is_empty() && self.routes.is_empty() && self.named.targets.is_empty()
@@ -132,6 +188,7 @@ pub(super) struct Resolved<K> {
 pub(super) fn check_mods<K: AppKey, F: PatchFloat>(
     planned: &Planned<K, F>,
     kept: &Kept<K, F>,
+    wires: &BTreeMap<WireId<K>, KeptWire>,
     mods: &ModDecls<K>,
 ) -> Result<Resolved<K>, PatchError<K>> {
     let declaration = |key: &K| {
@@ -153,6 +210,11 @@ pub(super) fn check_mods<K: AppKey, F: PatchFloat>(
         match at {
             Placed::Param { key, owner, .. } if config_type(key) != Some(*owner) => {
                 Err(PatchError::NoSuchParam(at.end()))
+            }
+            // A patch keeps one edge, direct or feedback, on a pair of ports
+            // (`Graph::held_edge_id_in`), so the ends name the wire.
+            Placed::Gain(ends) if !wires.keys().any(|id| id.ends == *ends) => {
+                Err(PatchError::NoSuchWire(at.end()))
             }
             #[cfg(feature = "plugin")]
             Placed::Plugin { key, .. }
@@ -226,19 +288,6 @@ pub(super) fn check_mods<K: AppKey, F: PatchFloat>(
 }
 
 impl<K: AppKey, F: PatchFloat> Kept<K, F> {
-    /// The compile's key of `end`, on the node the patch committed for its key:
-    /// a plugin's node is the one its install made.
-    fn target(&self, end: &End<K>) -> TargetKey {
-        match end {
-            End::Param(key, addr) => {
-                TargetKey::param(self.nodes[key].node.0, ParamAddr::from(*addr))
-            }
-            End::Mix(key) => TargetKey::mix(self.nodes[key].node.0),
-            #[cfg(feature = "plugin")]
-            End::Plugin(key, id) => TargetKey::param(self.nodes[key].node.0, ParamAddr::Id(*id)),
-        }
-    }
-
     /// What feeds a source, in the graph's nodes.
     fn lowered_feed(&self, feed: &Feed<K>) -> Lowered {
         match feed {
@@ -249,32 +298,86 @@ impl<K: AppKey, F: PatchFloat> Kept<K, F> {
         }
     }
 
+    /// The compile's key for the end `at` and the target its values are
+    /// named by, on the nodes the patch committed (a plugin's node is the one
+    /// its install made). A wire's gain is
+    /// keyed by a number minted for the wire and kept while it is declared.
+    fn target(
+        &self,
+        at: &Placed<K>,
+        old: &BTreeMap<WireEnds<K>, u64>,
+        mint: &dyn Fn() -> u64,
+        next: &mut KeptMods<K>,
+    ) -> (TargetKey, ModTarget) {
+        match at {
+            Placed::Param { key, addr, .. } => {
+                let param = ParamRef::new(self.at(key, Role::Node), ParamAddr::from(*addr));
+                (param.key(), ModTarget::Param(param))
+            }
+            Placed::Mix(key) => {
+                let mix = MixRef::of(self.at(key, Role::Node));
+                (mix.key(), ModTarget::Mix(mix))
+            }
+            Placed::Gain(ends) => {
+                let id = WireId {
+                    ends: ends.clone(),
+                    delay: None,
+                };
+                let Wire::Channel(from, to, _) = Wire::of(&id, |key, role| self.at(key, role))
+                else {
+                    unreachable!("a gain end names a channel wire")
+                };
+                let edge = ChannelEdge::new(from, to);
+                let key = match next.edges.get(ends).or_else(|| old.get(ends)) {
+                    Some(&key) => key,
+                    None => mint(),
+                };
+                next.edges.insert(ends.clone(), key);
+                next.edge_refs.insert(key, edge);
+                (TargetKey::edge(key), ModTarget::Edge(edge))
+            }
+            // A plugin's node is the one its install made, once the patch's
+            // nodes are in the graph.
+            #[cfg(feature = "plugin")]
+            Placed::Plugin { key, id } => {
+                let param = ParamRef::new(self.at(key, Role::Node), ParamAddr::Id(*id));
+                (param.key(), ModTarget::Param(param))
+            }
+        }
+    }
+
     /// Keeps the modulation `mods` declares, after the patch's nodes are in
     /// the graph, and lowers it: a source keeps its key through a change of
     /// its values or its feed, and a source of another kind is a new one; a
     /// route keeps its key and its depth cells for as long as its source and
-    /// end are declared. `None` when neither this patch nor the last declared
-    /// any.
+    /// end are declared. Each declared value is registered in `table` as the
+    /// target that writes it. `None` when neither this patch nor the last
+    /// declared any.
     pub(super) fn keep_mods(
         &mut self,
         mods: ModDecls<K>,
         resolved: &Resolved<K>,
+        table: &ValueTable,
+        mint: &dyn Fn() -> u64,
     ) -> Option<PatchedMods> {
         if mods.is_empty() && self.mods.is_empty() {
             return None;
         }
         let mut old = std::mem::take(&mut self.mods);
+        table.unprovide(&old.slots);
+        let old_edges = std::mem::take(&mut old.edges);
         let mut next = KeptMods {
-            minted: std::mem::take(&mut old.minted),
+            edited: Arc::clone(&old.edited),
             ..KeptMods::default()
         };
+        let mut live = Live::default();
         let mut time = Vec::new();
         let mut signals = Vec::new();
         let mut feeds = BTreeMap::new();
         for m in mods.modulators {
             let key = match old.sources.get(&m.key) {
                 Some(kept) if kept.kind.class() == m.kind.class() => kept.key,
-                _ => SourceKey(next.minted.mint().get()),
+                _ => SourceKey(mint()),
             };
             match &m.kind {
                 ModKind::Time(source) => time.push((key, source.clone())),
@@ -289,41 +392,64 @@ impl<K: AppKey, F: PatchFloat> Kept<K, F> {
         let source_key = |next: &KeptMods<K>, key: &K| next.sources[key].key;
         let mut targets: BTreeMap<TargetKey, TargetDecl> = BTreeMap::new();
         // The target of an end `check_mods` resolved.
-        let declare =
-            |end: &End<K>, named: &mut Named<K>, targets: &mut BTreeMap<TargetKey, TargetDecl>| {
-                let range = resolved.ends[end];
-                let target = self.target(end);
-                named.targets.insert(target, end.clone());
-                targets.entry(target).or_insert(TargetDecl {
-                    min: range.min(),
-                    max: range.max(),
-                    automation: None,
-                });
-                target
-            };
+        let declare = |at: &Placed<K>,
+                       next: &mut KeptMods<K>,
+                       targets: &mut BTreeMap<TargetKey, TargetDecl>|
+         -> (TargetKey, ModTarget) {
+            let end = at.end();
+            let (target, named) = self.target(at, &old_edges, mint, next);
+            let range = resolved.ends[&end];
+            next.named.targets.insert(target, end);
+            targets.entry(target).or_insert(TargetDecl {
+                min: range.min(),
+                max: range.max(),
+                automation: None,
+            });
+            (target, named)
+        };
+        let mut slots = Vec::new();
         for r in &mods.ranges {
-            declare(&r.at.end(), &mut next.named, &mut targets);
+            let (target, named) = declare(&r.at, &mut next, &mut targets);
+            let bounds = Declared::new((r.bounds.min(), r.bounds.max()), &next.edited);
+            let id = SlotId::Range(named);
+            (r.provide)(table, id, Arc::clone(&bounds));
+            slots.push(id);
+            live.bounds.insert(target, bounds);
+            next.ranges.insert(r.at.end(), named);
         }
         for a in &mods.automation {
-            let target = declare(&a.at.end(), &mut next.named, &mut targets);
+            let (target, _) = declare(&a.at, &mut next, &mut targets);
+            let end = a.at.end();
+            let id = SlotId::Automation(target);
+            let cell = (a.make)(&next.edited, table, id);
+            slots.push(id);
+            let take = old.automation.remove(&end).and_then(|kept| kept.take);
+            let open = Declared::new(take.is_some(), &next.edited);
             targets
                 .get_mut(&target)
                 .expect("declared just above")
-                .automation = Some(Arc::clone(&a.curve));
+                .automation = take.is_none().then(|| cell.curve());
+            live.automation
+                .insert(target, (Arc::clone(&cell), Arc::clone(&open)));
+            next.automation.insert(
+                end,
+                KeptAutomation {
+                    target,
+                    cell,
+                    open,
+                    take,
+                },
+            );
         }
         let mut routes = Vec::new();
         for r in mods.routes {
             let end = r.at.end();
             let id = (r.source.clone(), end.clone());
-            let target = declare(&end, &mut next.named, &mut targets);
+            let (target, named) = declare(&r.at, &mut next, &mut targets);
             let kept = old.routes.remove(&id);
             let (key, depth, scale_depth) = match kept {
                 Some(kept) => (kept.key, kept.depth, kept.scale),
-                None => (
-                    RouteKey(next.minted.mint().get()),
-                    Param::new(r.depth),
-                    None,
-                ),
+                None => (RouteKey(mint()), Param::new(r.depth), None),
             };
             depth.store(r.depth);
             let scale_depth = r.scale.as_ref().map(|scale| {
@@ -331,8 +457,28 @@ impl<K: AppKey, F: PatchFloat> Kept<K, F> {
                 cell.store(scale.depth);
                 cell
             });
+            let source = source_key(&next, &r.source);
+            let polarity = Declared::new(r.polarity, &next.edited);
+            let curve = Declared::new(r.curve, &next.edited);
+            let shape = ShapeKey::Route(route_id(key));
+            let [depth_slot, polarity_slot, curve_slot] = [
+                SlotId::RouteDepth(DepthKey::Into(source_id(source), named)),
+                SlotId::RoutePolarity(shape),
+                SlotId::RouteCurve(shape),
+            ];
+            table.provide(
+                depth_slot,
+                Arc::new(DepthSlot(depth.handle())) as crate::value::SlotCell<Bipolar>,
+            );
+            table.provide_staged(
+                polarity_slot,
+                PublishedSlot::new(Field(Arc::clone(&polarity))),
+            );
+            table.provide_staged(curve_slot, PublishedSlot::new(Field(Arc::clone(&curve))));
+            slots.extend([depth_slot, polarity_slot, curve_slot]);
+            live.shapes.insert(key, (polarity, curve));
             let decl = RouteDecl {
-                source: source_key(&next, &r.source),
+                source,
                 to: target,
                 depth: depth.handle(),
                 polarity: r.polarity,
@@ -356,10 +502,14 @@ impl<K: AppKey, F: PatchFloat> Kept<K, F> {
                     key,
                     depth,
                     scale: scale_depth,
+                    target: named,
                 },
             );
         }
+        let edges = next.edge_refs.clone();
+        next.slots = slots;
         let declared = !next.is_empty() || !time.is_empty() || !signals.is_empty();
+        let edited = Arc::clone(&next.edited);
         self.mods = next;
         let decls = declared.then(|| OwnDeclarations {
             time,
@@ -368,7 +518,7 @@ impl<K: AppKey, F: PatchFloat> Kept<K, F> {
             targets: targets.into_iter().collect(),
         });
         let mut patched = PatchedMods::default();
-        patched.set(decls, feeds);
+        patched.set(decls, feeds, edges, live, edited);
         Some(patched)
     }
 }
@@ -444,7 +594,179 @@ pub enum ModProblem<K> {
     TwoDeclarers,
 }
 
+/// Why a write or a take by `(K, end)` found nothing declared to write to: the
+/// last patch declared no such route, range or automation.
+#[derive(Clone, Debug, PartialEq, Eq, Error)]
+#[non_exhaustive]
+pub enum ModTargetError<K> {
+    /// No route from the modulator into the end.
+    #[error("no route from {modulator:?} into {end:?} is declared")]
+    NoRoute {
+        /// The route's source.
+        modulator: K,
+        /// The route's end.
+        end: End<K>,
+    },
+    /// The end has no declared range.
+    #[error("{0:?} has no declared range")]
+    NoRange(End<K>),
+    /// The end has no declared automation.
+    #[error("{0:?} has no declared automation")]
+    NoAutomation(End<K>),
+}
+
+/// A declared route as its values are named: its source, itself, and the
+/// target it drives.
+struct RouteIds {
+    source: ModSourceId,
+    route: ModRouteId,
+    target: ModTarget,
+}
+
 impl<K: AppKey, C: crate::Clock> Session<K, C> {
+    /// The route the last patch declared from `source` into `end`, as its
+    /// values are named.
+    fn route_ids<E: ModEnd<K>>(&self, source: &K, end: &E) -> Result<RouteIds, ModTargetError<K>> {
+        let end = end_of(end);
+        let mods = &self.declared.mods;
+        let route = mods.routes.get(&(source.clone(), end.clone()));
+        match (route, mods.sources.get(source)) {
+            (Some(route), Some(declared)) => Ok(RouteIds {
+                source: source_id(declared.key),
+                route: route_id(route.key),
+                target: route.target,
+            }),
+            _ => Err(ModTargetError::NoRoute {
+                modulator: source.clone(),
+                end,
+            }),
+        }
+    }
+
+    /// The depth of the route the last patch declared from `source` into
+    /// `end`, a fraction of the end's range. A write lands at once and plans
+    /// nothing.
+    ///
+    /// # Errors
+    ///
+    /// [`ModTargetError::NoRoute`] when the last patch declared no such route.
+    pub fn depth_of<E: ModEnd<K>>(
+        &self,
+        source: &K,
+        end: &E,
+    ) -> Result<DepthTarget, ModTargetError<K>> {
+        let ids = self.route_ids(source, end)?;
+        Ok(DepthTarget::of(ids.source, ids.target))
+    }
+
+    /// The polarity of the route the last patch declared from `source` into
+    /// `end`.
+    ///
+    /// # Errors
+    ///
+    /// [`ModTargetError::NoRoute`] when the last patch declared no such route.
+    pub fn polarity_of<E: ModEnd<K>>(
+        &self,
+        source: &K,
+        end: &E,
+    ) -> Result<PolarityTarget, ModTargetError<K>> {
+        Ok(self.route_ids(source, end)?.route.polarity())
+    }
+
+    /// The law of the route the last patch declared from `source` into `end`.
+    ///
+    /// # Errors
+    ///
+    /// [`ModTargetError::NoRoute`] when the last patch declared no such route.
+    pub fn curve_of<E: ModEnd<K>>(
+        &self,
+        source: &K,
+        end: &E,
+    ) -> Result<CurveTarget, ModTargetError<K>> {
+        Ok(self.route_ids(source, end)?.route.curve())
+    }
+
+    /// The range the last patch declared on `end`, in the end's unit.
+    ///
+    /// # Errors
+    ///
+    /// [`ModTargetError::NoRange`] when the last patch declared none on `end`.
+    pub fn range_of<E: ModEnd<K>>(
+        &self,
+        end: &E,
+    ) -> Result<RangeTarget<E::Unit>, ModTargetError<K>> {
+        let end = end_of(end);
+        let target = self.declared.mods.ranges.get(&end).copied();
+        target
+            .map(RangeTarget::new)
+            .ok_or(ModTargetError::NoRange(end))
+    }
+
+    /// The automation the last patch declared on `end`, whose value a finished
+    /// take ([`record_automation`](Self::record_automation)) writes.
+    ///
+    /// # Errors
+    ///
+    /// [`ModTargetError::NoAutomation`] when the last patch declared none on
+    /// `end`.
+    pub fn automation_of<E: ModEnd<K>>(
+        &self,
+        end: &E,
+    ) -> Result<AutomationTarget<E::Unit>, ModTargetError<K>> {
+        let end = end_of(end);
+        self.declared
+            .mods
+            .automation
+            .get(&end)
+            .map(|kept| AutomationTarget::new(kept.target))
+            .ok_or(ModTargetError::NoAutomation(end))
+    }
+
+    /// Opens a recording take on `end`'s declared automation: until it is
+    /// finished the knob plays, then its trajectory is the automation's value
+    /// ([`automation_of`](Self::automation_of)),
+    /// for the app to declare again in its next patch. A patch that declares
+    /// the automation again before then writes its own curve and keeps the
+    /// take. A take recorded while one is open replaces it, and the open
+    /// one's recording is dropped, as [`Mods::record`](crate::Mods::record)'s.
+    ///
+    /// # Errors
+    ///
+    /// [`ModTargetError::NoAutomation`] when the last patch declared none on
+    /// `end`, or declared it in another unit (an end kept from a node its key
+    /// no longer names); the take is dropped.
+    pub fn record_automation<E: ModEnd<K>>(
+        &mut self,
+        end: &E,
+        take: AutomationTake<E::Unit>,
+    ) -> Result<(), ModTargetError<K>> {
+        let end = end_of(end);
+        match self.declared.mods.automation.get_mut(&end) {
+            Some(kept) if kept.cell.as_any().is::<Automation<E::Unit>>() => {
+                kept.take = Some(Box::new(take));
+                kept.open.set(true);
+                Ok(())
+            }
+            _ => Err(ModTargetError::NoAutomation(end)),
+        }
+    }
+
+    /// The open take on `end`, to feed its recorder; `None` when no take is
+    /// open on it.
+    pub fn automation_take_mut<E: ModEnd<K>>(
+        &mut self,
+        end: &E,
+    ) -> Option<&mut AutomationTake<E::Unit>> {
+        self.declared
+            .mods
+            .automation
+            .get_mut(&end_of(end))?
+            .take
+            .as_mut()?
+            .as_any_mut()
+            .downcast_mut()
+    }
+
     /// Why the modulation a patch declared is not doing what it says, by the
     /// keys it was declared under: a refusal, an end or a source still
     /// waiting for its node. Empty while it applies and every lane is built.
