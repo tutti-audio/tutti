@@ -261,7 +261,6 @@ pub const SEGMENT_STEP: f64 = 0.125;
 /// What the node's log says of input messages the plugin's host refused.
 pub const INPUT_REFUSED_RECORD: &str = "the host refused an input message";
 
-<<<<<<< HEAD
 /// The text of every log line the plugin writes when its state asks for lines.
 pub const LOG_LINE: &str = "shared plugin log line";
 
@@ -269,8 +268,6 @@ pub const LOG_LINE: &str = "shared plugin log line";
 /// of the state's mode word that selects them holds 15).
 pub const MAX_LOG_LINES: u32 = 15;
 
-=======
->>>>>>> origin/main
 /// An id the plugin does not list.
 pub const UNLISTED: ParamId = ParamId::new(77);
 
