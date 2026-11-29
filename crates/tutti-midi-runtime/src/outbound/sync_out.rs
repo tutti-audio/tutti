@@ -34,6 +34,18 @@
 //! the Song Position Pointer cannot name (before the start, or past its 14-bit
 //! field, 4096 beats) is counted refused and sends no pointer.
 //!
+//! **The master sends the map the transport plays.** What it reads is the
+//! block's segments, so while a follower steps the tempo map (a Flex tempo or a
+//! Beat Clock), the map is the app's base up to the first step and the steps
+//! after it, and a step is on the output on the frame the transport takes it:
+//! the tick spacing is `60 / (24 * bpm)` seconds at the tempo played, changing
+//! at the step's beat, and a step sends no Start, Continue or Song Position. A
+//! device downstream lags the followed source by what the transport does. A
+//! locate a follower makes is a locate of the transport, so it goes on as a Song
+//! Position, an MTC Full Message and an MMC LOCATE. The node sends one clock,
+//! the transport's: a host that also wires the followed input's clock bytes to
+//! the output puts two on the cable.
+//!
 //! **A follower and a sender on one machine forward**: a transport that a
 //! follower moved is sent on like any other move. That is a relay, not guarded
 //! against; a device that echoes MMC back to the follower of the same machine

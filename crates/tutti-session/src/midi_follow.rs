@@ -34,6 +34,13 @@
 //! then behind the playhead in the map, and a bounce made from it renders the
 //! tempo from the step's beat as the map says.
 //!
+//! **A session that leads while it follows sends the tempo it plays.** The sync
+//! node (`SyncOut`) reads the same published map the transport renders, the base
+//! then the steps, so a followed step reaches every output on the frame the
+//! transport takes it, and the beat clock or Flex tempo a downstream device hears
+//! is the transport's. A locate a follower makes is a locate of the transport
+//! and is sent on.
+//!
 //! **The meter** lands at the next bar line at or after that beat (a meter
 //! change always begins a bar; M2-104 §7.5.4), over the same base.
 //!
