@@ -57,6 +57,7 @@ pub(crate) enum Out {
     Main,
     Channel(usize),
     /// A channel of an instrument's own node, not its strip.
+    #[cfg(feature = "midi")]
     NodeChannel(usize),
     Event(u16),
     Bus(u8),
@@ -247,6 +248,7 @@ fn join<K, W: Wire>(from: OutputEnd<K, W>, to: InputEnd<K, W>) -> WireEnds<K> {
             sink,
             input,
         }),
+        #[cfg(feature = "midi")]
         (Out::NodeChannel(output), Some(sink), In::Channel(input)) => {
             WireEnds::InstrumentNode(ChannelEnds {
                 source: from.key,
