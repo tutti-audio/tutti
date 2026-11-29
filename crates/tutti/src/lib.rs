@@ -206,8 +206,8 @@ pub use tutti_session::{
     LoadOutOfProcess, LoadPlugin, LoadPreset, LoadPresetInProcess, LoadPresetOp,
     LoadPresetOutOfProcess, LoadedPlugin, LoadedPreset, LoadingPlugin, Op, Opened, OutOfProcessOp,
     Plugin, PluginApplyError, PluginBuses, PluginChange, PluginDecl, PluginEvent, PluginHealth,
-    PluginInfo, PluginInstance, PluginOp, PluginPatchError, PluginPresets, PortCounts,
-    PresetStartError, RestoreState, RestoreStateInProcess, RestoreStateOp,
+    PluginInfo, PluginInstance, PluginOp, PluginParamEnd, PluginPatchError, PluginPresets,
+    PortCounts, PresetStartError, RestoreState, RestoreStateInProcess, RestoreStateOp,
     RestoreStateOutOfProcess, RestoredState, SaveState, SaveStateInProcess, SaveStateOp,
     SaveStateOutOfProcess, Saved, StateStartError, SwapPluginError,
 };

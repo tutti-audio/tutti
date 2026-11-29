@@ -545,6 +545,7 @@ fn patch::NodeDecl::new
 fn patch::NodeDecl::unfaded
 fn patch::PluginDecl::initial
 fn patch::PluginDecl::new
+fn patch::PluginDecl::param
 fn patch::Section::new
 fn patch::modulation::AutomateDecl::new
 fn patch::modulation::Mention::ends
@@ -1024,6 +1025,7 @@ struct patch::modulation::MixEnd
 struct patch::modulation::Modulation
 struct patch::modulation::ModulatorDecl
 struct patch::modulation::ParamEnd
+struct patch::modulation::PluginParamEnd
 struct patch::modulation::RangeDecl
 struct peer::PeerResourceId
 struct peer_state::OtherPeer

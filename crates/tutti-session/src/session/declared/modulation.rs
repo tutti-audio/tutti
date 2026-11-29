@@ -118,35 +118,46 @@ fn declared_node<K: AppKey, F: PatchFloat>(
     }
 }
 
-/// What the patch's modulation resolves to once it is checked: the compile's
-/// key and the range of each end a route, a range or an automation names.
+/// What the patch's modulation resolves to once it is checked: the range of
+/// each end a route, a range or an automation names.
 pub(super) struct Resolved<K> {
-    ends: BTreeMap<End<K>, (TargetKey, ParamRange)>,
+    ends: BTreeMap<End<K>, ParamRange>,
 }
 
 /// Refuses the modulation `mods` declares when the patch's nodes cannot take
 /// it, with nothing changed: a key no part declares, a param the declared node
 /// is not the config type of, a second route, range or automation on one, and
 /// an end with no range to take its depth of. What it accepts is resolved
-/// here, once: each end's target and range.
+/// here, once: each end's range.
 pub(super) fn check_mods<K: AppKey, F: PatchFloat>(
     planned: &Planned<K, F>,
     kept: &Kept<K, F>,
     mods: &ModDecls<K>,
 ) -> Result<Resolved<K>, PatchError<K>> {
-    let config_type = |key: &K| -> Option<TypeId> {
-        let declaration = planned
+    let declaration = |key: &K| {
+        planned
             .nodes
             .iter()
             .find(|p| &p.key == key)
             .map(|p| &p.declaration)
-            .or_else(|| kept.nodes.get(key).map(|stored| &stored.declaration))?;
-        declaration.body.node().map(|config| config.config_type())
+            .or_else(|| kept.nodes.get(key).map(|stored| &stored.declaration))
+    };
+    let config_type = |key: &K| -> Option<TypeId> {
+        declaration(key)?
+            .body
+            .node()
+            .map(|config| config.config_type())
     };
     let placed = |at: &Placed<K>| -> Result<(), PatchError<K>> {
         declared_node(planned, at.key())?;
         match at {
             Placed::Param { key, owner, .. } if config_type(key) != Some(*owner) => {
+                Err(PatchError::NoSuchParam(at.end()))
+            }
+            #[cfg(feature = "plugin")]
+            Placed::Plugin { key, .. }
+                if declaration(key).is_none_or(|d| d.body.plugin().is_none()) =>
+            {
                 Err(PatchError::NoSuchParam(at.end()))
             }
             _ => Ok(()),
@@ -172,18 +183,13 @@ pub(super) fn check_mods<K: AppKey, F: PatchFloat>(
         }
     }
     let mut ends = BTreeMap::new();
-    // The end's target and range, refused when it has no range.
+    // The end's range, refused when it has none.
     let mut resolve = |at: &Placed<K>| -> Result<(), PatchError<K>> {
         let end = at.end();
         let Some(range) = ranges.get(&end).copied().or(at.whole()) else {
             return Err(PatchError::NoRange(end));
         };
-        let node = planned.at[at.key()];
-        let target = match at {
-            Placed::Param { addr, .. } => TargetKey::param(node.0, ParamAddr::from(*addr)),
-            Placed::Mix(_) => TargetKey::mix(node.0),
-        };
-        ends.insert(end, (target, range));
+        ends.insert(end, range);
         Ok(())
     };
     let mut automated = BTreeSet::new();
@@ -220,6 +226,19 @@ pub(super) fn check_mods<K: AppKey, F: PatchFloat>(
 }
 
 impl<K: AppKey, F: PatchFloat> Kept<K, F> {
+    /// The compile's key of `end`, on the node the patch committed for its key:
+    /// a plugin's node is the one its install made.
+    fn target(&self, end: &End<K>) -> TargetKey {
+        match end {
+            End::Param(key, addr) => {
+                TargetKey::param(self.nodes[key].node.0, ParamAddr::from(*addr))
+            }
+            End::Mix(key) => TargetKey::mix(self.nodes[key].node.0),
+            #[cfg(feature = "plugin")]
+            End::Plugin(key, id) => TargetKey::param(self.nodes[key].node.0, ParamAddr::Id(*id)),
+        }
+    }
+
     /// What feeds a source, in the graph's nodes.
     fn lowered_feed(&self, feed: &Feed<K>) -> Lowered {
         match feed {
@@ -272,7 +291,8 @@ impl<K: AppKey, F: PatchFloat> Kept<K, F> {
         // The target of an end `check_mods` resolved.
         let declare =
             |end: &End<K>, named: &mut Named<K>, targets: &mut BTreeMap<TargetKey, TargetDecl>| {
-                let (target, range) = resolved.ends[end];
+                let range = resolved.ends[end];
+                let target = self.target(end);
                 named.targets.insert(target, end.clone());
                 targets.entry(target).or_insert(TargetDecl {
                     min: range.min(),
