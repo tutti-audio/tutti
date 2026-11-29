@@ -353,9 +353,7 @@ fn the_output_tap_hears_the_sum() {
         .unwrap()
         .unfaded();
     let mut tap =
-        r.s.graph()
-            .taps()
-            .open_main_output(Samples::new(1_024))
+        r.s.open_main_output_tap(Samples::new(1_024))
             .expect("the sources exist");
     assert!(left(&mut r.s).iter().all(|&x| x == A + B));
     r.s.graph()

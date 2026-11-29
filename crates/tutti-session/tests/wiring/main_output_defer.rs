@@ -107,11 +107,7 @@ fn mono_fade_right(k: usize) -> f32 {
 /// Declares mono, takes the reopened tap, and renders one block: the fade is
 /// running, 64 frames of it done.
 fn start_fade(s: &mut Session) -> tutti_graph::TapReader {
-    let mut tap = s
-        .graph()
-        .taps()
-        .open_main_output(Samples::new(8192))
-        .expect("opens");
+    let mut tap = s.open_main_output_tap(Samples::new(8192)).expect("opens");
     assert_eq!(tap.width(), 2);
     s.declare_main_output_topology(mono()).expect("mono");
     let (events, frames) = block(s);

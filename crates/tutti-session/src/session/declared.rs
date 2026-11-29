@@ -11,8 +11,8 @@ use thiserror::Error;
 #[cfg(feature = "midi")]
 use tutti_graph::InstrumentNode;
 use tutti_graph::{
-    EventInletNode, EventInletWriter, HostValues, Initials, InletNode, InletRing, IntoNode,
-    NodeConfig, NodeKey, Shape, Shapes, TapWriter,
+    EventInletNode, EventInletWriter, EventInputPort, EventOutputPort, HostValues, Initials,
+    InletNode, InletRing, IntoNode, NodeConfig, NodeKey, Shape, Shapes, TapWriter,
 };
 use tutti_units::{Amplitude, Gain, SampleRate, Samples};
 
@@ -27,7 +27,10 @@ use crate::patch::{
     WireEnds, WireId,
 };
 use crate::value::{declared_param, declared_published, declared_setting};
-use crate::{AnyAssign, AppKey, Clock, ConnectError, Graph, Key, ReplaceRefused, Session};
+use crate::{
+    AnyAssign, AppKey, ChannelWire, Clock, ConnectError, EventWire, Graph, InputEnd, Key,
+    OutputEnd, OutputPort, ReplaceRefused, Session,
+};
 
 mod check;
 #[cfg(feature = "midi")]
@@ -49,7 +52,8 @@ pub use modulation::{ModProblem, ModTargetError};
 #[cfg(feature = "plugin")]
 pub use plugin::PluginPatchError;
 use section::{Decided, KeptSection, Kind, decide};
-use wire::{KeptWire, Resolved, Role};
+pub(crate) use wire::Role;
+use wire::{KeptWire, Resolved};
 
 /// The session's graph is where declarations go: a config is built at the
 /// graph's float.
@@ -1273,6 +1277,44 @@ impl<K: AppKey, C: Clock> Session<K, C> {
             return Err(KeyError::Gone(key.clone()));
         }
         Ok(stored.node)
+    }
+
+    /// The node an end names under `key`, the way a wire's end names it: an
+    /// instrument's audio leaves its strip, everything else is the node.
+    ///
+    /// # Errors
+    ///
+    /// [`KeyError`] as [`declared_any`](Self::declared_any).
+    fn node_at(&self, key: &K, role: Role) -> Result<NodeKey, KeyError<K>> {
+        self.declared_any(key)?;
+        Ok(self.declared.at(key, role))
+    }
+
+    /// The graph's output port a channel end names.
+    pub(crate) fn output_port(
+        &self,
+        end: &OutputEnd<K, ChannelWire>,
+    ) -> Result<OutputPort, KeyError<K>> {
+        let (key, role, channel) = end.channel();
+        Ok(OutputPort::new(self.node_at(key, role)?, channel))
+    }
+
+    /// The graph's event output port an event end names.
+    pub(crate) fn event_output_port(
+        &self,
+        end: &OutputEnd<K, EventWire>,
+    ) -> Result<EventOutputPort, KeyError<K>> {
+        let (key, port) = end.event();
+        Ok(EventOutputPort::new(self.node_at(key, Role::Node)?, port))
+    }
+
+    /// The graph's event input port an event end names.
+    pub(crate) fn event_input_port(
+        &self,
+        end: &InputEnd<K, EventWire>,
+    ) -> Result<EventInputPort, KeyError<K>> {
+        let (key, port) = end.event();
+        Ok(EventInputPort::new(self.node_at(key, Role::Node)?, port))
     }
 
     /// The node declared under `key` by a config of type `D`.
