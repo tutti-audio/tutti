@@ -630,7 +630,12 @@ fn a_gain_end_on_a_wire_not_in_the_patch_or_without_a_range_is_refused() {
         d.extend(wired.then(|| wire.clone()));
         d
     };
-    let ends = tutti_session::WireEnds::Channel("level", 0, "halve", 0);
+    let ends = tutti_session::ChannelEnds {
+        source: "level",
+        output: 0,
+        sink: "halve",
+        input: 0,
+    };
     assert_eq!(
         s.patch(parts(false, true)).unwrap_err(),
         PatchError::NoSuchWire(End::Gain(ends.clone()))

@@ -19,7 +19,9 @@ use tutti_units::{Gain, Samples};
 
 #[cfg(feature = "midi")]
 use crate::patch::InstrumentDecl;
-use crate::patch::{Declarations, GainEnd, IntoPatch, NodeDecl, PatchTarget, WireDecl, WireEnds};
+use crate::patch::{
+    ChannelEnds, Declarations, GainEnd, IntoPatch, NodeDecl, PatchTarget, WireDecl, WireEnds,
+};
 use crate::{BusWire, ChannelWire, EventWire, MainBusWire, MainOutput, Weighted, Wire};
 
 pub(crate) mod sealed {
@@ -229,7 +231,12 @@ impl<K: Clone, C> InstrumentDecl<K, C> {
 fn join<K, W: Wire>(from: OutputEnd<K, W>, to: InputEnd<K, W>) -> WireEnds<K> {
     match (from.port, to.key, to.port) {
         (Out::Main, to, In::Main) => WireEnds::Main(from.key, to),
-        (Out::Channel(i), Some(to), In::Channel(j)) => WireEnds::Channel(from.key, i, to, j),
+        (Out::Channel(output), Some(sink), In::Channel(input)) => WireEnds::Channel(ChannelEnds {
+            source: from.key,
+            output,
+            sink,
+            input,
+        }),
         (Out::Event(i), Some(to), In::Event(j)) => WireEnds::Event(from.key, i, to, j),
         (Out::Bus(b), Some(to), In::Bus(c)) => WireEnds::Bus(from.key, b, Some((to, c))),
         (Out::Bus(b), None, In::Main) => WireEnds::Bus(from.key, b, None),
@@ -471,11 +478,9 @@ impl<K: Clone, E> Connected<K, ChannelWire, E> {
     /// [`RangeDecl`](crate::RangeDecl).
     #[must_use]
     pub fn gain(&self) -> GainEnd<K> {
-        GainEnd::of(self.last_ends().clone())
-    }
-
-    fn last_ends(&self) -> &WireEnds<K> {
-        &self.wires.last().expect("a wire has its first wire").ends
+        let last = self.wires.last().expect("a wire has its first wire");
+        let ends = last.ends.channel();
+        GainEnd::of(ends.expect("a channel wire joins channels").clone())
     }
 }
 

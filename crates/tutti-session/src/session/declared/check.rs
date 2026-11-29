@@ -16,7 +16,7 @@ use super::wire::{KeptWire, Ports, Resolved, Role};
 use super::{Kept, PatchError, Planned};
 use crate::key::BusEnd;
 use crate::patch::PatchFloat;
-use crate::patch::{End, Feed, ModDecls, ModKind, Placed, WireEnds, WireId};
+use crate::patch::{ChannelEnds, End, Feed, ModDecls, ModKind, Placed, WireEnds, WireId};
 use crate::{AppKey, BusInputPort, ConnectError, Graph, OutputPort};
 
 /// Refuses what the declared nodes and wires cannot make, with nothing changed,
@@ -104,7 +104,12 @@ fn ports<K: AppKey, F: PatchFloat>(planned: &Planned<K, F>) -> Result<(), PatchE
             .find(|&port| port >= outputs)
         {
             return Err(PatchError::Wire {
-                ends: WireEnds::Channel(p.key.clone(), port, p.key.clone(), 0),
+                ends: WireEnds::Channel(ChannelEnds {
+                    source: p.key.clone(),
+                    output: port,
+                    sink: p.key.clone(),
+                    input: 0,
+                }),
                 cause: ConnectError::NoSuchOutPort(OutputPort::new(p.id, port)),
             });
         }
@@ -446,12 +451,9 @@ fn modulation_edges<K: AppKey, F: PatchFloat>(
                 // The wire's edge, with the wire's own delay: a patch keeps
                 // one edge, direct or feedback, on a pair of ports
                 // (`Graph::held_edge_id_in`), so the ends name the wire.
-                let edge = wires.keys().find(|id| id.ends == *ends).and_then(|id| {
-                    let wire = Resolved::of(id, |key, role| planned.of(key, role));
-                    let Resolved::Channel(from, to, delay) = wire else {
-                        return None;
-                    };
-                    Graph::<F>::edge_id(crate::ChannelEdge::new(from, to), delay)
+                let (from, to) = ends.resolve(|key, role| planned.of(key, role));
+                let edge = wires.keys().find(|id| id.is_channel(ends)).and_then(|id| {
+                    Graph::<F>::edge_id(crate::ChannelEdge::new(from, to), id.delay)
                 });
                 if let Some(edge) = edge {
                     spec.connect_edge_gain(edge, out);
