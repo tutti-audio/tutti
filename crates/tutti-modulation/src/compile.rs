@@ -146,9 +146,10 @@ pub enum TimeSource {
 /// What scales a route's depth: a time function whose value, through its own
 /// amount, multiplies the route's offset ([`DepthBy`]).
 ///
-/// A route has at most one, so a scale of a scale cannot be written. The
-/// scale's source must be a [`TimeSource`] declared in [`Declarations::time`]:
-/// any other [`SourceKey`] is [`ProgramCompileError::UnknownSource`].
+/// A route has at most one, so a scale of a scale cannot be written. Both
+/// sources must be [`TimeSource`]s declared in [`Declarations::time`]; a
+/// [`SourceKey`] that names a signal source is refused
+/// ([`ProgramCompileError::DepthBySignal`]).
 #[derive(Clone, Debug)]
 pub struct Scale {
     /// What scales.
@@ -460,6 +461,13 @@ pub enum ProgramCompileError {
         /// How many.
         count: usize,
     },
+    /// A scale from a signal-driven source, or of a route from one: a depth
+    /// is scaled by a time function only.
+    #[error("route {}: depth_by takes a time function on both sides", .route.0)]
+    DepthBySignal {
+        /// The scaled route.
+        route: RouteKey,
+    },
     /// Two layers of one target derived the same [`LayerId`] (a 64-bit hash
     /// collision of their route keys).
     #[error("target {0:?}: two layers share an id")]
@@ -532,11 +540,15 @@ pub fn compile(
         }
     }
 
-    // Scales: a time function scales a route.
+    // Scales: a time function scales a route of a time function.
     for (&key, route) in &routes {
-        if let Some(scale) = &route.scale
-            && !time.contains_key(&scale.source)
-        {
+        let Some(scale) = &route.scale else {
+            continue;
+        };
+        if signals.contains_key(&scale.source) || signals.contains_key(&route.source) {
+            return Err(ProgramCompileError::DepthBySignal { route: key });
+        }
+        if !time.contains_key(&scale.source) {
             return Err(ProgramCompileError::UnknownSource { route: key });
         }
     }

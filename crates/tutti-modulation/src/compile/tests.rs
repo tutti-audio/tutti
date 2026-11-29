@@ -646,13 +646,18 @@ fn each_refusal_fires_by_name() {
         run(&one_lfo, &r1, &live),
         Err(ProgramCompileError::LiveCurve(target(1)))
     );
-    // A scale's source is a declared time source: a signal source is not one.
+    // A scale from a signal source, and of a route from one.
     let time = [(SourceKey(1), lfo(LfoShape::Sine, beats(1.0)))];
     let signals = [(SourceKey(2), follower())];
     let from_signal = [(RouteKey(1), scaled(route(1, to(1), 0.5), 2, 1.0))];
     assert_eq!(
         run_signals(&time, &signals, &from_signal, &t1),
-        Err(ProgramCompileError::UnknownSource { route: RouteKey(1) })
+        Err(ProgramCompileError::DepthBySignal { route: RouteKey(1) })
+    );
+    let of_signal = [(RouteKey(1), scaled(route(2, to(1), 0.5), 1, 1.0))];
+    assert_eq!(
+        run_signals(&time, &signals, &of_signal, &t1),
+        Err(ProgramCompileError::DepthBySignal { route: RouteKey(1) })
     );
     // Unknown references.
     assert_eq!(
