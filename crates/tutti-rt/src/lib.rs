@@ -62,6 +62,9 @@
 //! - [`FaultLatch`] — a flag a producer raises when it stops for good, with
 //!   its first [`Cause`], read before the ring so a failure never hides the
 //!   frames pushed ahead of it.
+//! - [`PanicTally`] and [`Fuse`] — the guards a foreign callback's body runs
+//!   in, so a panic never unwinds into C: a tally answers a fallback and
+//!   counts, a fuse stops for good after one panic ([`Fused`]).
 //! - [`handoff()`] — one value that moves between a control thread and the
 //!   audio thread at a block boundary ([`Handoff`] lends and recalls, [`Rt`]
 //!   trades).
@@ -186,6 +189,7 @@ mod id;
 mod job_gate;
 mod level_cell;
 mod mint;
+mod panic_guard;
 mod param;
 mod pos_ring;
 mod reclaim;
@@ -222,6 +226,7 @@ pub use handoff::{Handback, Handoff, Rt, handoff};
 pub use job_gate::JobGate;
 pub use level_cell::{LevelReader, LevelSpan, LevelWriter, level_cell};
 pub use mint::Mint;
+pub use panic_guard::{Fuse, Fused, PanicTally};
 pub use param::{Param, Param64, ParamCell};
 pub use parker::{Parker, Unparker, parker};
 pub use pos_ring::{

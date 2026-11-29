@@ -20,3 +20,17 @@ fn a_panicking_callback_stops_at_the_guard_and_ends_the_input() {
     assert_eq!(guard.run(|| ran = true), None);
     assert!(!ran, "a dead input's callback does nothing");
 }
+
+/// **A dead input's callback does nothing, whatever killed it**: a latch
+/// raised for another cause stops the body without a panic.
+#[test]
+fn a_latch_raised_for_another_cause_stops_the_callback() {
+    let died = Arc::new(FaultLatch::<InputFault>::new());
+    let guard = Guard::new(Arc::clone(&died));
+    died.raise(InputFault::PortBroken);
+
+    let mut ran = false;
+    assert_eq!(guard.run(|| ran = true), None);
+    assert!(!ran, "a dead input's callback does nothing");
+    assert_eq!(died.cause(), Some(InputFault::PortBroken));
+}
