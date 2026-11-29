@@ -15,6 +15,7 @@
 //! - [`RangeDecl`] is the range an end's depth is a fraction of, and
 //!   [`AutomateDecl`] the curve a lane follows in place of the end's knob.
 
+use std::any::Any;
 use std::any::TypeId;
 use std::fmt;
 use std::marker::PhantomData;
@@ -584,10 +585,23 @@ impl<K: fmt::Debug + Clone, E> fmt::Debug for RangeDecl<K, E> {
     }
 }
 
-/// Makes the cell of an automation in the unit of its end, at the declared
-/// curve, and registers it as the target `id` names.
+/// An automation's cell and the curve its patch declared, which the cell
+/// holds until a write or a patch that declares another.
+pub(crate) struct Curve {
+    pub(crate) cell: Arc<dyn AutomationCell>,
+    /// The declared `Arc<Trajectory<U>>`, in the unit of the end.
+    declared: Arc<dyn Any + Send + Sync>,
+    /// The cell's `PublishedSlot`, registered again by every patch so a write
+    /// not yet published stands.
+    slot: Arc<dyn Any + Send + Sync>,
+}
+
+/// Registers the automation of an end in its unit as the target `id` names:
+/// the cell of `last`, the last patch's, written with the declared curve only
+/// when that differs from the one `last` declared; else a new cell at the
+/// declared curve.
 pub(crate) type MakeCell =
-    Arc<dyn Fn(&Edited, &ValueTable, SlotId) -> Arc<dyn AutomationCell> + Send + Sync>;
+    Arc<dyn Fn(&Edited, &ValueTable, SlotId, Option<&Curve>) -> Curve + Send + Sync>;
 
 /// An automation as the patch holds it.
 #[derive(Clone)]
@@ -609,10 +623,40 @@ pub struct AutomateDecl<K, E> {
 impl<K, E: ModEnd<K>> AutomateDecl<K, E> {
     /// `end` automated by `curve`.
     pub fn new(end: E, curve: Arc<Trajectory<E::Unit>>) -> Self {
-        let make: MakeCell = Arc::new(move |edited, table, id| {
-            let cell = Automation::<E::Unit>::new(Arc::clone(&curve), edited);
-            table.provide_staged(id, PublishedSlot::new(AutomationField(Arc::clone(&cell))));
-            cell
+        let make: MakeCell = Arc::new(move |edited, table, id, last| {
+            let kept = last.and_then(|last| {
+                let cell = Arc::clone(&last.cell)
+                    .into_any()
+                    .downcast::<Automation<E::Unit>>()
+                    .ok()?;
+                let declared = Arc::clone(&last.declared)
+                    .downcast::<Trajectory<E::Unit>>()
+                    .ok()?;
+                let slot = Arc::clone(&last.slot)
+                    .downcast::<PublishedSlot<AutomationField<E::Unit>>>()
+                    .ok()?;
+                Some((cell, declared, slot))
+            });
+            let (cell, slot) = match kept {
+                Some((cell, declared, slot)) => {
+                    if *declared != *curve {
+                        slot.discard_pending();
+                        cell.set(Arc::clone(&curve));
+                    }
+                    (cell, slot)
+                }
+                None => {
+                    let cell = Automation::<E::Unit>::new(Arc::clone(&curve), edited);
+                    let slot = PublishedSlot::new(AutomationField(Arc::clone(&cell)));
+                    (cell, slot)
+                }
+            };
+            table.provide_staged(id, Arc::clone(&slot));
+            Curve {
+                cell,
+                declared: Arc::clone(&curve) as Arc<dyn Any + Send + Sync>,
+                slot,
+            }
         });
         Self {
             inner: Automated {

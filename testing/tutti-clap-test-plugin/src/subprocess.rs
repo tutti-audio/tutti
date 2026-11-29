@@ -541,9 +541,13 @@ fn watch_request_file(path: std::path::PathBuf) {
 
 /// Starts the thread behind `TUTTI_CLAP_PROBE_PORT_CHANGE_FILE`: when `path`
 /// exists and holds a `PortLayoutMode` number, the plugin takes that layout and
-/// asks its host to rescan its audio ports (`LIST | CHANNEL_COUNT`), then the
-/// file is deleted and the thread waits for the next one. A served plugin changing its ports
-/// while it runs, which no symbol can ask of another process.
+/// asks its host to rescan its audio ports (`LIST | CHANNEL_COUNT`), and the
+/// thread waits for the next one. A served plugin changing its ports while it
+/// runs, which no symbol can ask of another process.
+///
+/// The file is deleted before the layout is taken: a test writes the next
+/// layout only after it sees this one's node, so a deletion after the rescan
+/// could remove that next file unread.
 fn watch_port_change_file(path: std::path::PathBuf) {
     /// `CLAP_AUDIO_PORTS_RESCAN_LIST | CLAP_AUDIO_PORTS_RESCAN_CHANNEL_COUNT`.
     const LIST_AND_CHANNEL_COUNT: u32 = 0x24;
@@ -553,12 +557,12 @@ fn watch_port_change_file(path: std::path::PathBuf) {
                 .ok()
                 .and_then(|text| text.trim().parse::<u32>().ok())
             {
+                let _ = std::fs::remove_file(&path);
                 // SAFETY: plain atomic stores; `unsafe` is on the signatures only.
                 unsafe {
                     crate::tutti_test_plugin_set_port_layout(mode);
                     crate::tutti_test_plugin_request_ports_rescan(LIST_AND_CHANNEL_COUNT);
                 }
-                let _ = std::fs::remove_file(&path);
             }
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
