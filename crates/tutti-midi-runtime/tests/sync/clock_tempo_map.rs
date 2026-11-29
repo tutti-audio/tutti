@@ -444,8 +444,9 @@ const TICK_FROM_WRAP: f64 = 1.25;
 /// Position of `start` in sixteenths; the play edge sends the first on frame 0.
 /// What is bounded, per pass and not cumulatively:
 /// - a wrap is on its previous wrap's frame plus `P`, within 1 frame (the
-///   frame the walker's whole-frame pass cannot hold), so a pass of the wrong
-///   length shows at once and eight passes would show it eight times over;
+///   frame the walker's whole-frame pass cannot hold): only a per-pass length
+///   error above 1 frame fails, and the walker's drift of about half a frame
+///   a pass, summed over the passes, is left to the transport's own fix;
 /// - a tick is on its pass's wrap frame plus the analytic offset, within
 ///   `TICK_FROM_WRAP`: the ramp's cell chord (0.04), the first frame at or after
 ///   a beat (1), and the frame a wrap lands after its pass's origin (a pass
