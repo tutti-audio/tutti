@@ -56,6 +56,8 @@ pub(crate) mod sealed {
 pub(crate) enum Out {
     Main,
     Channel(usize),
+    /// A channel of an instrument's own node, not its strip.
+    NodeChannel(usize),
     Event(u16),
     Bus(u8),
 }
@@ -220,6 +222,14 @@ impl<K: Clone, C> InstrumentDecl<K, C> {
         self.mention().bus_output(bus)
     }
 
+    /// Output channel `i` of the instrument's own node, as a start: its
+    /// outputs beyond the strip's pair (a SoundFont unit's effect sends). A
+    /// wire from it has no gain end.
+    #[must_use]
+    pub fn node_output(&self, i: usize) -> OutputEnd<K, ChannelWire> {
+        OutputEnd::of(self.key().clone(), Out::NodeChannel(i))
+    }
+
     /// Event input `i` of the instrument's node, as an end.
     #[must_use]
     pub fn event_input(&self, i: u16) -> InputEnd<K, EventWire> {
@@ -237,6 +247,14 @@ fn join<K, W: Wire>(from: OutputEnd<K, W>, to: InputEnd<K, W>) -> WireEnds<K> {
             sink,
             input,
         }),
+        (Out::NodeChannel(output), Some(sink), In::Channel(input)) => {
+            WireEnds::InstrumentNode(ChannelEnds {
+                source: from.key,
+                output,
+                sink,
+                input,
+            })
+        }
         (Out::Event(i), Some(to), In::Event(j)) => WireEnds::Event(from.key, i, to, j),
         (Out::Bus(b), Some(to), In::Bus(c)) => WireEnds::Bus(from.key, b, Some((to, c))),
         (Out::Bus(b), None, In::Main) => WireEnds::Bus(from.key, b, None),

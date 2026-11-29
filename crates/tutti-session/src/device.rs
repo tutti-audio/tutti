@@ -26,8 +26,8 @@
 //! - the compensation figures in samples ([`Session::compensation`],
 //!   [`Session::latency`]), published before the first block.
 //!
-//! After the stream plays again, every input the session added
-//! (`Session::add_input`, feature `capture`) is reopened at the new rate
+//! After the stream plays again, every input a patch declared
+//! ([`InputDecl`](crate::InputDecl), feature `capture`) is reopened at the new rate
 //! and swapped into its inlet node: the node's key stays and nothing is
 //! rewired.
 //!
@@ -595,7 +595,7 @@ impl<F: SessionFloat> Device<F> {
     /// as the open streams' callbacks last reported it: **output**, the
     /// callback's timestamp against the playback it predicts for the block
     /// just rendered; **input**, the capture instant of a frame against the
-    /// callback that delivered it (what `Session::add_input`'s inputs
+    /// callback that delivered it (what `Session::open_input`'s inputs
     /// report, feature `capture`).
     ///
     /// A direction is `None` until its stream's first callback has reported,
@@ -876,8 +876,8 @@ pub enum DeviceEvent {
     /// ([`Restarted`](Self::Restarted) or [`RestartFailed`](Self::RestartFailed)),
     /// and tells the policy, which waits out its backoff before it asks again.
     RestartWanted(DeviceRestart),
-    /// A restart moved the stream. An input the session added is reopened by
-    /// the restart itself (`Session::add_input`); a capture stream a host
+    /// A restart moved the stream. An input a patch declared is reopened by
+    /// the restart itself ([`InputDecl`](crate::InputDecl)); a capture stream a host
     /// holds itself at the graph's rate is its own to reopen when
     /// [`rate_changed`](DeviceRestarted::rate_changed).
     Restarted(DeviceRestarted),

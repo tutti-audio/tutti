@@ -103,7 +103,7 @@
 //!   a `Format` names (each implies `codec`; none implies `export`).
 //! - `codec` — `tutti::codec`, `Wave`. Implied by every decode and encode feature.
 //! - `record` — the session's pump loop, device-free. Implied by `capture`.
-//! - `capture` — live audio input from the sound card: `Session::add_input`, takes, mic capture
+//! - `capture` — live audio input from the sound card: `Session::open_input`, `InputDecl`, takes, mic capture
 //!   (implies `device` and `record`).
 //! - `export` — `Bounce` and its results (implies `encode-wav`).
 //! - `midi` — `tutti::midi`. `crates/tutti/examples/midi_all.rs` uses every piece together, offline.
@@ -239,6 +239,10 @@ pub use tutti_session::{
     Bounce, BounceError, BounceLatency, BounceTail, Bounced, Range, Stem, StemGain, ToMemory,
     ToSink, Written,
 };
+#[cfg(all(feature = "session", feature = "capture"))]
+pub use tutti_session::{
+    Capture, Finishing, Input, InputConfig, InputDecl, Punch, Record, Recorded, Take, TakeError,
+};
 #[cfg(feature = "session")]
 pub use tutti_session::{
     Change, ChangedBy, EditLog, EditMark, Gesture, GestureId, GestureState, IntoTargets,
@@ -250,8 +254,6 @@ pub use tutti_session::{ClipEventsTarget, HarmonyTarget, MpeModeTarget, OutputLa
 pub use tutti_session::{Device, DeviceClock, DeviceEvent, LiveSession};
 #[cfg(all(feature = "session", feature = "sampler"))]
 pub use tutti_session::{DirectionTarget, LoopingTarget, SpeedTarget, WindowTarget};
-#[cfg(all(feature = "session", feature = "capture"))]
-pub use tutti_session::{Finishing, Input, InputConfig, Punch, Record, Recorded, Take, TakeError};
 #[cfg(all(feature = "session", feature = "midi", feature = "analyze"))]
 pub use tutti_session::{
     LevelVelocity, NoteCents, NoteMapping, clip_from_notes, harmony_from_chords,

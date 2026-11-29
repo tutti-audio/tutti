@@ -139,7 +139,7 @@ pub struct Session<K: AppKey = &'static str, C: Clock = Offline> {
     pub(crate) sampler: SamplerPart<C::Float>,
     /// The output-device listing.
     pub(crate) devices: DevicePart,
-    /// The capture inputs added ([`Session::add_input`]) and the host they open on.
+    /// The capture inputs declared ([`InputDecl`](crate::InputDecl)) and the host they open on.
     pub(crate) inputs: Inputs<C::Float>,
     /// The bounce token and the leftovers' channel.
     pub(crate) bounce: BouncePart,

@@ -79,10 +79,14 @@ pub(crate) enum Role {
 
 impl<K> ChannelEnds<K> {
     /// The ports the channel wire joins, its keys named by `node`: the
-    /// output leaves an instrument from its strip.
-    pub(crate) fn resolve(&self, node: impl Fn(&K, Role) -> NodeKey) -> (OutputPort, InputPort) {
+    /// output leaves from `source`, the strip of an instrument or its node.
+    pub(crate) fn resolve(
+        &self,
+        source: Role,
+        node: impl Fn(&K, Role) -> NodeKey,
+    ) -> (OutputPort, InputPort) {
         (
-            OutputPort::new(node(&self.source, Role::Strip), self.output),
+            OutputPort::new(node(&self.source, source), self.output),
             InputPort::new(node(&self.sink, Role::Node), self.input),
         )
     }
@@ -112,8 +116,12 @@ impl Resolved {
                     .map_or(MainSink::MainOutput, |to| MainSink::Node(at(to))),
                 delay,
             ),
-            WireEnds::Channel(ends) => {
-                let (from, to) = ends.resolve(&node);
+            WireEnds::Channel(ends) | WireEnds::InstrumentNode(ends) => {
+                let source = match id.ends {
+                    WireEnds::InstrumentNode(_) => Role::Node,
+                    _ => Role::Strip,
+                };
+                let (from, to) = ends.resolve(source, &node);
                 Self::Channel(from, to, delay)
             }
             WireEnds::Event(from, port, to, input) => Self::Event(

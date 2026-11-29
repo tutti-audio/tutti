@@ -16,6 +16,8 @@ use tutti_graph::{
 };
 use tutti_units::{Amplitude, Gain, SampleRate, Samples};
 
+#[cfg(feature = "capture")]
+use crate::Capture;
 use crate::graph::Split;
 #[cfg(feature = "plugin")]
 use crate::patch::HoldsPlugin;
@@ -275,6 +277,12 @@ pub enum PatchError<K> {
     /// `ForkByClone` node's `PartialEq`): every patch would rebuild it.
     #[error("{0:?} declares a config that is not equal to itself")]
     UnequalToItself(K),
+    /// The key declares a [`Capture`](crate::Capture) that is spent: another
+    /// node took its ring, or the patch declares it under two keys. It is
+    /// opened again ([`Session::open_input`](crate::Session::open_input)).
+    #[cfg(feature = "capture")]
+    #[error("{0:?} declares a capture that is spent")]
+    SpentCapture(K),
     /// A wire names a key that no part of the patch declares.
     #[error("{0:?} is mentioned by a wire but not declared in the patch")]
     Undeclared(K),
@@ -758,6 +766,8 @@ impl<K: AppKey, C: Clock> Session<K, C> {
         if let Some((key, ..)) = nodes.iter().find(|(_, d, _)| !reflexive(d)) {
             return Err(PatchError::UnequalToItself(key.clone()));
         }
+        #[cfg(feature = "capture")]
+        Self::check_captures(&nodes)?;
         #[cfg(feature = "plugin")]
         self.check_plugins(&nodes, &mods)?;
         let mut wires = Self::declared_wires(&declared, &seen)?;
@@ -837,6 +847,29 @@ impl<K: AppKey, C: Clock> Session<K, C> {
             .set(writes)
             .expect("an initial of a config's own node is addressed, finite and not refused");
         Ok(patched)
+    }
+
+    /// Refuses a capture a node would take that is spent, or that the patch
+    /// declares under two keys. A capture a key keeps is not taken again.
+    #[cfg(feature = "capture")]
+    fn check_captures(
+        nodes: &[(K, Declaration<Graph<C::Float>>, Kind)],
+    ) -> Result<(), PatchError<K>> {
+        let mut taking: Vec<&Capture<C::Float>> = Vec::new();
+        for (key, declaration, kind) in nodes {
+            let capture = declaration
+                .body
+                .node()
+                .and_then(|config| config.as_any().downcast_ref::<Capture<C::Float>>());
+            let Some(capture) = capture.filter(|_| *kind != Kind::Values) else {
+                continue;
+            };
+            if capture.is_spent() || taking.iter().any(|&other| capture.is(other)) {
+                return Err(PatchError::SpentCapture(key.clone()));
+            }
+            taking.push(capture);
+        }
+        Ok(())
     }
 
     /// The wires `patch` declares by their ends, each once.
@@ -1098,6 +1131,7 @@ impl<K: AppKey, C: Clock> Session<K, C> {
                     kept.lends.insert(key.clone(), Lend::of(writer));
                 }
                 new.add(&mut self.graph, id, built);
+                self.hold(new, id);
                 if let (Some(parts), Some(main)) = (parts, main) {
                     self.add_parts(kept, key.clone(), id, main, parts);
                 }
@@ -1123,6 +1157,7 @@ impl<K: AppKey, C: Clock> Session<K, C> {
                 }
                 let main = built.main;
                 new.add(&mut self.graph, id, built);
+                self.hold(new, id);
                 if let (Some(parts), Some(main)) = (parts, main) {
                     self.add_parts(kept, key.clone(), id, main, parts);
                 }
@@ -1144,6 +1179,7 @@ impl<K: AppKey, C: Clock> Session<K, C> {
                 // initial this patch changed is already the incoming node's.
                 match new.replace(&mut self.graph, built, old.node, declaration.fading) {
                     Ok(()) => {
+                        self.hold(new, old.node);
                         if let (Some(parts), Some(main)) = (kept.instruments.get_mut(&key), main) {
                             self.rejoin(parts, old.node, main);
                         }
@@ -1181,6 +1217,17 @@ impl<K: AppKey, C: Clock> Session<K, C> {
         }
     }
 
+    /// Hands a capture's stream to the session's inputs once its node is placed
+    /// as `node`.
+    fn hold(&mut self, declared: &dyn Declared<Graph<C::Float>>, node: NodeKey) {
+        #[cfg(feature = "capture")]
+        if let Some(capture) = declared.as_any().downcast_ref::<Capture<C::Float>>() {
+            self.inputs.hold(node, capture);
+        }
+        #[cfg(not(feature = "capture"))]
+        let _ = (declared, node);
+    }
+
     /// Takes the node of `stored` out of the session over the fade its
     /// declaration chose, and whether it was there.
     fn take_out(&mut self, stored: &Stored<C::Float>) -> bool {
@@ -1203,6 +1250,11 @@ impl<K: AppKey, C: Clock> Session<K, C> {
     /// [`plugin_key`](Self::plugin_key)'s) or `Gone` (its node was removed by
     /// hand).
     pub fn key<Cfg: NodeConfig<C::Float>>(&self, key: &K) -> Result<Key<Cfg::Node>, KeyError<K>> {
+        self.declared_node::<Cfg>(key).map(Key::new)
+    }
+
+    /// The node declared under `key` by a config of type `D`.
+    pub(crate) fn declared_node<D: 'static>(&self, key: &K) -> Result<NodeKey, KeyError<K>> {
         let Some(stored) = self.declared.nodes.get(key) else {
             return Err(KeyError::Undeclared(key.clone()));
         };
@@ -1210,14 +1262,14 @@ impl<K: AppKey, C: Clock> Session<K, C> {
             .declaration
             .body
             .node()
-            .is_some_and(|config| config.config_type() == TypeId::of::<Cfg>());
+            .is_some_and(|config| config.config_type() == TypeId::of::<D>());
         if !of_type {
             return Err(KeyError::OtherKind(key.clone()));
         }
         if !self.graph.contains(stored.node) {
             return Err(KeyError::Gone(key.clone()));
         }
-        Ok(Key::new(stored.node))
+        Ok(stored.node)
     }
 
     /// Lends the writer of the audio inlet declared as [`InletDecl`]
