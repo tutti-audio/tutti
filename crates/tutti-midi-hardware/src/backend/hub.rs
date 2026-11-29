@@ -308,6 +308,16 @@ struct Watcher {
     live: bool,
 }
 
+impl Watcher {
+    /// Ends the watch with `reason`, once: a watch that is no longer live says nothing.
+    fn end(&mut self, reason: impl Into<crate::WatchFailure>) {
+        if self.live {
+            self.live = false;
+            self.sink.fail(reason);
+        }
+    }
+}
+
 type Shared = Arc<Mutex<Watcher>>;
 
 /// Looks again and reports what changed, seeding the watch first if it has not
@@ -339,14 +349,8 @@ fn look(watcher: &Shared) {
     }));
     match run {
         Ok(Ok(())) => {}
-        Ok(Err(seed)) => {
-            watcher.live = false;
-            watcher.sink.fail(MidiHardwareError::from(seed));
-        }
-        Err(_) => {
-            watcher.live = false;
-            watcher.sink.fail(crate::WatchFailure::Panicked);
-        }
+        Ok(Err(seed)) => watcher.end(MidiHardwareError::from(seed)),
+        Err(_) => watcher.end(crate::WatchFailure::Panicked),
     }
 }
 
@@ -386,6 +390,15 @@ impl Registry {
     pub(crate) fn notified(&self, changes_devices: bool) {
         if changes_devices {
             self.look_all();
+        }
+    }
+
+    /// Ends every registered watch with [`WatchFailure::Panicked`](crate::WatchFailure::Panicked):
+    /// what a panic out of the OS's notification callback leaves, since the
+    /// notification it dropped may have changed any watch's list.
+    pub(crate) fn fail_all(&self) {
+        for watcher in &self.all() {
+            watcher.lock().end(crate::WatchFailure::Panicked);
         }
     }
 

@@ -7,7 +7,7 @@ use tutti_platform::Instant;
 use tutti_ump::Ump;
 use windows_core::{HSTRING, Ref};
 
-use super::call::{abi, call, contained};
+use super::call::{abi, call};
 use super::{Clock, Error};
 use crate::bindings::Windows::Devices::Midi2::IMidiEndpointConnectionSource;
 use crate::bindings::Windows::Devices::Midi2::{
@@ -66,14 +66,12 @@ impl Connection {
             MidiMessageReceivedEventArgs,
         >::new(move |_, args: Ref<MidiMessageReceivedEventArgs>| {
             if let Some(args) = args.as_ref() {
-                contained(|| deliver(&handler, clock, args));
+                deliver(&handler, clock, args);
             } else {
-                contained(|| {
-                    let mut handler = handler.lock().unwrap_or_else(PoisonError::into_inner);
-                    (*handler)(Err(Error::Refused {
-                        call: "message arguments",
-                    }));
-                });
+                let mut handler = handler.lock().unwrap_or_else(PoisonError::into_inner);
+                (*handler)(Err(Error::Refused {
+                    call: "message arguments",
+                }));
             }
             Ok(())
         });

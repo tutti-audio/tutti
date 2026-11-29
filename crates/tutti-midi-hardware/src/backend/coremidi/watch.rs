@@ -39,7 +39,7 @@
 use std::sync::{Arc, OnceLock};
 use std::task::Poll;
 use std::time::Duration;
-use tutti_rt::{Mutex, Parker, Unparker, parker};
+use tutti_rt::{Fuse, Fused, Mutex, Parker, Unparker, parker};
 
 use crate::backend::hub::{Registry, StartGate, failed_start};
 use crate::devices::ChangeSink;
@@ -134,10 +134,18 @@ impl Hub {
             };
             done = Some(generation);
             let hub = self;
+            // CoreMIDI calls this on the client's thread, and a panic out of it
+            // aborts the process at the callback: the fuse catches it, and the
+            // watches, which may have missed a change, end.
+            let fuse = Fuse::new();
             let started = StartClient::new(
                 "tutti-midi-watch",
                 move |notification| {
-                    hub.registry.notified(notification.changes_devices());
+                    let notified =
+                        fuse.run(|| hub.registry.notified(notification.changes_devices()));
+                    if matches!(notified, Fused::Blew) {
+                        hub.registry.fail_all();
+                    }
                 },
                 Instant::now(),
                 carried,

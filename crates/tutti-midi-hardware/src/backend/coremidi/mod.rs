@@ -30,6 +30,7 @@
 //! capability is the property's alone, with no blocks.
 
 use crate::InputFault;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::InputProducerHandle;
@@ -39,6 +40,7 @@ use crate::devices::ChangeSink;
 use crate::devices::reporter::os_devices;
 use crate::endpoints::{DeviceOut, InputConnection, MidiEndpoints, Watch};
 use crate::error::{MidiHardwareError, NotFound, Result};
+use crate::guard::Guard;
 use crate::start::{Start, Started};
 use crate::virtual_endpoint::VirtualSpec;
 use tutti_coremidi_ffi::{
@@ -47,6 +49,7 @@ use tutti_coremidi_ffi::{
 };
 use tutti_midi_device::{EndpointId, OsDevice, OsEndpointIdentity};
 use tutti_midi_runtime::{MidiOut, Outgoing, Taken};
+use tutti_rt::FaultLatch;
 use tutti_ump::{FunctionBlockInfo, Protocol};
 
 mod host_time;
@@ -340,8 +343,11 @@ impl MidiEndpoints for CoreMidiEndpoints {
         // that delivers raw `F0 … F7` bytes.
         let endpoints = os_umps();
         let protocol = input_protocol(&endpoint, ump_of(&endpoints, endpoint.id(), true));
-        // CoreMIDI calls this closure from its own thread through a block; the
-        // port catches a panic in it and ends the input (`fault`).
+        // CoreMIDI calls this closure from its own thread through a block, and a
+        // panic out of it aborts the process there: the guard catches it and ends
+        // the input (`fault`).
+        let died = Arc::new(FaultLatch::<InputFault>::new());
+        let guard = Guard::new(Arc::clone(&died));
         let port = InputPort::connect(
             client,
             "tutti-in",
@@ -354,10 +360,12 @@ impl MidiEndpoints for CoreMidiEndpoints {
                 // The packet's own host time, as an `Instant`: when the event
                 // reached CoreMIDI, not when this callback ran. A full inlet counts
                 // the drop itself; a log line would run on CoreMIDI's thread.
-                let _ = producer.push(event, pairing.instant_of_stamp(time));
+                guard.run(|| {
+                    let _ = producer.push(event, pairing.instant_of_stamp(time));
+                });
             },
         )?;
-        Ok(Box::new(CoreMidiInput { port }))
+        Ok(Box::new(CoreMidiInput { died, port }))
     }
 
     fn open_output(&self, started: Started, id: EndpointId) -> Result<Box<dyn DeviceOut>> {
@@ -375,14 +383,15 @@ impl MidiEndpoints for CoreMidiEndpoints {
 
 /// An open CoreMIDI input. Dropping it closes the port.
 struct CoreMidiInput {
-    /// Held for its `Drop`, which disconnects it; it counts a panic in the
-    /// callback.
+    /// Raised when the callback panics.
+    died: Arc<FaultLatch<InputFault>>,
+    /// Held for its `Drop`, which disconnects it.
     port: InputPort,
 }
 
 impl InputConnection for CoreMidiInput {
     fn fault(&self) -> Option<InputFault> {
-        (self.port.faults() > 0).then_some(InputFault::Panicked)
+        self.died.cause()
     }
 }
 

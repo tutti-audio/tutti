@@ -10,7 +10,6 @@ use coremidi_sys::{
     MIDIEventList, MIDIEventPacket, MIDIEventPacketNext, MIDIReceiveBlock, MIDITimeStamp,
 };
 use std::ffi::c_void;
-use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -39,11 +38,10 @@ type OnEvent = Box<dyn FnMut(Event) + Send>;
 type OnUmp = Box<dyn FnMut(Option<Duration>, Ump) + Send>;
 
 /// What the receive block and its [`Receiver`] share: the callback, which the
-/// receiver takes on drop or the block takes after a panic, and the count of
-/// panics caught and of packets that ended in a truncated message.
+/// receiver takes on drop, and the count of packets that ended in a truncated
+/// message.
 struct Callback {
     on_event: Mutex<Option<OnEvent>>,
-    faults: AtomicU64,
     truncated: AtomicU64,
 }
 
@@ -56,12 +54,9 @@ struct Callback {
 /// (a host time of 0: delivery now). A packet that ends inside a message drops that
 /// tail and counts it.
 ///
-/// A panic in the callback is caught: it drops the callback, so every later packet
-/// delivers nothing, and counts a fault. The block's invoke function is
-/// `extern "C-unwind"`, so a panic leaving it would unwind through CoreMIDI's frames.
-/// The crate logs nothing, but a caught panic still runs the process's panic hook on
-/// CoreMIDI's thread (the default one prints to stderr, which allocates and locks):
-/// an app that cares installs a quiet hook, which a library never does.
+/// The block's invoke function is `extern "C-unwind"`, so a panic out of the
+/// callback unwinds through CoreMIDI's frames: the callback contains its own
+/// panics.
 ///
 /// Dropping it takes the callback out of the state it shares with the block under
 /// the callback's lock: it waits for a call in progress, and afterwards the callback
@@ -90,11 +85,6 @@ unsafe impl Send for Receiver {}
 pub(crate) struct Counts(Arc<Callback>);
 
 impl Counts {
-    /// As [`Receiver::faults`].
-    pub(crate) fn faults(&self) -> u64 {
-        self.0.faults.load(Ordering::Relaxed)
-    }
-
     /// As [`Receiver::truncated`].
     pub(crate) fn truncated(&self) -> u64 {
         self.0.truncated.load(Ordering::Relaxed)
@@ -104,7 +94,6 @@ impl Counts {
 impl core::fmt::Debug for Counts {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.debug_struct("Counts")
-            .field("faults", &self.faults())
             .field("truncated", &self.truncated())
             .finish()
     }
@@ -129,7 +118,6 @@ impl Receiver {
     {
         let callback = Arc::new(Callback {
             on_event: Mutex::new(Some(Box::new(on_event))),
-            faults: AtomicU64::new(0),
             truncated: AtomicU64::new(0),
         });
         let shared = Arc::clone(&callback);
@@ -143,7 +131,7 @@ impl Receiver {
         // clone of the callback: `MIDIServices.h` does not say CoreMIDI holds the
         // block through a call that is running when its endpoint or port is
         // disposed, so nothing can free the block under an in-flight invoke. What
-        // stays is the callback's shell (a mutex and two counters), the closure
+        // stays is the callback's shell (a mutex and a counter), the closure
         // having been taken out on drop.
         std::mem::forget(block.clone());
         Self { callback, block }
@@ -160,12 +148,6 @@ impl Receiver {
         Counts(Arc::clone(&self.callback))
     }
 
-    /// How many panics in the callback have been caught: 0, or 1 once the
-    /// callback panicked and was dropped.
-    pub(crate) fn faults(&self) -> u64 {
-        self.callback.faults.load(Ordering::Relaxed)
-    }
-
     /// How many packets ended inside a message, whose tail was dropped.
     pub(crate) fn truncated(&self) -> u64 {
         self.callback.truncated.load(Ordering::Relaxed)
@@ -174,7 +156,6 @@ impl Receiver {
 
 impl Drop for Receiver {
     fn drop(&mut self) {
-        // The lock is never poisoned: `receive` catches every panic under it.
         let taken = self
             .callback
             .on_event
@@ -185,8 +166,7 @@ impl Drop for Receiver {
     }
 }
 
-/// Hands one delivered event list to the callback, if it is still there: a panic
-/// in the callback is caught, drops it, and counts a fault.
+/// Hands one delivered event list to the callback, if it is still there.
 ///
 /// # Safety
 ///
@@ -199,32 +179,15 @@ unsafe fn receive(callback: &Callback, list: *const MIDIEventList) {
         return;
     };
     let base = Timebase::get();
-    let ran = catch_unwind(AssertUnwindSafe(|| {
-        on_event(Event::List);
-        let mut on_ump = |time, ump| on_event(Event::Ump(time, ump));
-        // SAFETY: the caller's contract.
-        unsafe {
-            packets(list, &mut |stamp, words| {
-                if !split_packet(base, stamp, words, &mut on_ump) {
-                    callback.truncated.fetch_add(1, Ordering::Relaxed);
-                }
-            })
-        }
-    }));
-    if let Err(payload) = ran {
-        callback.faults.fetch_add(1, Ordering::Relaxed);
-        let dead = slot.take();
-        // Neither the payload's drop nor the callback's may panic out.
-        drop_guarded(payload);
-        drop_guarded(dead);
-    }
-}
-
-/// Drops `value`; a panic in its `Drop` is caught, and its payload is leaked
-/// rather than dropped, since that drop could panic again.
-pub(super) fn drop_guarded<T>(value: T) {
-    if let Err(payload) = catch_unwind(AssertUnwindSafe(|| drop(value))) {
-        std::mem::forget(payload);
+    on_event(Event::List);
+    let mut on_ump = |time, ump| on_event(Event::Ump(time, ump));
+    // SAFETY: the caller's contract.
+    unsafe {
+        packets(list, &mut |stamp, words| {
+            if !split_packet(base, stamp, words, &mut on_ump) {
+                callback.truncated.fetch_add(1, Ordering::Relaxed);
+            }
+        })
     }
 }
 
@@ -288,15 +251,6 @@ mod tests {
     use std::sync::atomic::AtomicUsize;
     use tutti_ump::Protocol;
 
-    /// A panic payload whose `Drop` panics.
-    struct PanicsOnDrop;
-
-    impl Drop for PanicsOnDrop {
-        fn drop(&mut self) {
-            panic!("the payload's drop panics");
-        }
-    }
-
     /// Apple Silicon's host clock base: 3 ticks are 125 ns.
     fn apple_base() -> Timebase {
         Timebase::new(125, 3).unwrap()
@@ -321,44 +275,8 @@ mod tests {
                     on_ump(time, ump);
                 }
             }))),
-            faults: AtomicU64::new(0),
             truncated: AtomicU64::new(0),
         }
-    }
-
-    /// Delivers one packet to `callback` three times.
-    fn deliver_thrice(callback: &Callback) {
-        with_list(&[0x2090_3C64], |list| {
-            for _ in 0..3 {
-                // SAFETY: `list` is a valid event list.
-                unsafe { receive(callback, list) };
-            }
-        });
-    }
-
-    /// A callback that panics on its first packet, with `payload`, is never
-    /// called again, the panic is counted once, and nothing leaves `receive`.
-    fn check_panicking_callback(payload: fn() -> ()) {
-        let calls = Arc::new(AtomicUsize::new(0));
-        let seen = Arc::clone(&calls);
-        let callback = callback_of(Box::new(move |_, _| {
-            seen.fetch_add(1, Ordering::Relaxed);
-            payload();
-        }));
-        deliver_thrice(&callback);
-        assert_eq!(calls.load(Ordering::Relaxed), 1);
-        assert_eq!(callback.faults.load(Ordering::Relaxed), 1);
-        assert!(callback.on_event.lock().unwrap().is_none());
-    }
-
-    #[test]
-    fn a_panicking_callback_is_dropped_after_one_counted_fault() {
-        check_panicking_callback(|| panic!("the callback panics"));
-    }
-
-    #[test]
-    fn a_payload_whose_drop_panics_does_not_leave_receive() {
-        check_panicking_callback(|| std::panic::panic_any(PanicsOnDrop));
     }
 
     /// A 64-bit MIDI 2.0 Note On followed by a 32-bit MIDI 1.0 Channel Voice
@@ -473,7 +391,6 @@ mod tests {
             on_event: Mutex::new(Some(Box::new(move |event| {
                 seen.lock().unwrap().push(matches!(event, Event::List));
             }))),
-            faults: AtomicU64::new(0),
             truncated: AtomicU64::new(0),
         };
         with_list(&[0x2090_3C64, 0x2080_3C00], |list| {

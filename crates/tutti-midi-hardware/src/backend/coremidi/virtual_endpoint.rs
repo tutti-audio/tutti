@@ -32,14 +32,16 @@ use std::task::Poll;
 use tracing::debug;
 use tutti_coremidi_ffi::{CreateUmpEndpoint, UmpDestination, UmpEndpoint, UmpSender, UmpSource};
 use tutti_platform::{Instant, MainThreadMarker};
+use tutti_rt::FaultLatch;
 use tutti_ump::{FunctionBlockId, Protocol, Ump};
 
-use crate::InputProducerHandle;
 use crate::error::{MidiHardwareError, Result};
+use crate::guard::Guard;
 use crate::start::Started;
 use crate::virtual_endpoint::{
     Delivery, EndpointBackend, Live, OpeningBackend, SenderBackend, VirtualProtocol, VirtualSpec,
 };
+use crate::{InputFault, InputProducerHandle};
 
 /// CoreMIDI's protocol for the spec's.
 fn protocol_of(protocol: VirtualProtocol) -> Protocol {
@@ -60,6 +62,9 @@ fn protocol_of(protocol: VirtualProtocol) -> Protocol {
 #[must_use = "dropping it removes the virtual endpoint"]
 pub(crate) struct UmpVirtualEndpoint {
     endpoint: Endpoint,
+    /// Raised when the receive callback panics; after it the callback delivers
+    /// nothing, so the endpoint reads as gone.
+    died: Arc<FaultLatch<InputFault>>,
     name: String,
 }
 
@@ -97,6 +102,7 @@ impl Drop for UmpVirtualEndpoint {
 /// is created; one with Function Blocks is a [`CreateUmpEndpoint`] the polls drive.
 pub(crate) struct Opening {
     made: Making,
+    died: Arc<FaultLatch<InputFault>>,
     name: String,
     protocol: VirtualProtocol,
     created_at: Instant,
@@ -160,11 +166,17 @@ impl UmpVirtualEndpoint {
         // the process's first client, and an endpoint's creation is what would
         // otherwise make that client.
         let client = super::hub_client(started);
+        // CoreMIDI calls this on its own thread, and a panic out of it aborts the
+        // process at the block: the guard catches it and raises `died`.
+        let died = Arc::new(FaultLatch::<InputFault>::new());
+        let guard = Guard::new(Arc::clone(&died));
         let on_ump = move |time, event| {
-            on_event(
-                event,
-                super::host_time::Pairing::now().instant_of_stamp(time),
-            );
+            guard.run(|| {
+                on_event(
+                    event,
+                    super::host_time::Pairing::now().instant_of_stamp(time),
+                );
+            });
         };
         let now = Instant::now();
         let made = if spec.function_blocks().is_empty() {
@@ -174,6 +186,7 @@ impl UmpVirtualEndpoint {
                     destination: UmpDestination::new(client, name, protocol, on_ump)?,
                     live: Live::new(),
                 },
+                died: Arc::clone(&died),
                 name: name.to_string(),
             }))
         } else {
@@ -194,6 +207,7 @@ impl UmpVirtualEndpoint {
         };
         Ok(Opening {
             made,
+            died,
             name: name.to_string(),
             protocol: spec.protocol,
             created_at: now,
@@ -218,6 +232,7 @@ impl Opening {
                 }
                 Poll::Ready(Ok(endpoint)) => Some(UmpVirtualEndpoint {
                     endpoint: Endpoint::WithBlocks(endpoint),
+                    died: Arc::clone(&self.died),
                     name: self.name.clone(),
                 }),
             },
@@ -292,9 +307,8 @@ impl SenderBackend for EndpointSender {
     }
 }
 
-/// The destination catches a panic in its receive callback and counts it
-/// ([`UmpDestination::faults`]); after one the callback delivers nothing, so the
-/// endpoint reads as gone.
+/// A panic in the receive callback raises the endpoint's latch; after one the
+/// callback delivers nothing, so the endpoint reads as gone.
 impl EndpointBackend for UmpVirtualEndpoint {
     fn sender(&self) -> Arc<dyn SenderBackend> {
         match &self.endpoint {
@@ -307,11 +321,7 @@ impl EndpointBackend for UmpVirtualEndpoint {
     }
 
     fn is_alive(&self) -> bool {
-        let faults = match &self.endpoint {
-            Endpoint::Pair { destination, .. } => destination.faults(),
-            Endpoint::WithBlocks(endpoint) => endpoint.faults(),
-        };
-        faults == 0
+        !self.died.is_raised()
     }
 
     fn block_numbers(&self) -> Option<&[FunctionBlockId]> {
