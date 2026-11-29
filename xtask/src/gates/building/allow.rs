@@ -140,12 +140,6 @@ pub(in crate::gates) const ALLOW: &[Allow] = &[
         "the coefficients kept are valid only against the points: at most the transform's input size, validity of two arguments together",
     ),
     ty(
-        "crates/tutti-session/src/patch/modulation.rs",
-        "RangeDecl::new",
-        CTOR,
-        "a range is valid only against itself: finite and ordered, validity of two bounds together, which neither unit can carry",
-    ),
-    ty(
         "crates/tutti-dsp/src/mfcc.rs",
         "Mfcc::new",
         CTOR,

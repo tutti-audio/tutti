@@ -26,7 +26,7 @@ use std::sync::Arc;
 
 use tutti_fixtures::midi;
 use tutti_graph::{Offset, TransportChanges, TransportPosition};
-use tutti_units::ParamRange;
+use tutti_units::LineRange;
 
 use tutti_modulation::{
     Amount, ControlProgram, ControlProgramBuilder, Layer, LayerClock, LayerId, LfoShape, Polarity,
@@ -106,10 +106,18 @@ fn a_bound_plugin_does_not_allocate_on_the_audio_thread() {
         .layers(vec![lfo])
         .build()
         .expect("a valid program");
-    let lfo = ForeignLaneConfig::new(ParamId::new(77), program, ParamRange::of(0.0, 1.0))
-        .knob(tutti_units::Normalized::of(0.5))
-        .build()
-        .0;
+    let lfo = ForeignLaneConfig::new(
+        ParamId::new(77),
+        program,
+        LineRange::new(
+            tutti_units::Normalized::of(0.0),
+            tutti_units::Normalized::of(1.0),
+        )
+        .expect("0 is below 1"),
+    )
+    .knob(tutti_units::Normalized::of(0.5))
+    .build()
+    .0;
     let prepare = tutti_graph::Prepare::new(
         tutti_units::SampleRate::of(SAMPLE_RATE),
         MaxBlock::of(Samples::new(BLOCK)),
@@ -128,7 +136,11 @@ fn a_bound_plugin_does_not_allocate_on_the_audio_thread() {
     let lane = ForeignLaneConfig::new(
         ParamId::new(78),
         ControlProgram::from_curve(Arc::new(env)),
-        ParamRange::of(0.0, 1.0),
+        LineRange::new(
+            tutti_units::Normalized::of(0.0),
+            tutti_units::Normalized::of(1.0),
+        )
+        .expect("0 is below 1"),
     )
     .build()
     .0;

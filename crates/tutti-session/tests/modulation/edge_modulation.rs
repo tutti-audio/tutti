@@ -20,6 +20,7 @@ use tutti_session::{
     ChannelEdge, GainEnd, GainTarget, InputPort, MainOutput, Mention, ModulatorDecl, NodeDecl,
     OutputPort, RangeDecl, Session, WireStart,
 };
+use tutti_units::LineRange;
 use tutti_units::{Bipolar, Gain, Hz, Samples};
 
 /// The sources' levels; the node they sum into halves the sum.
@@ -52,7 +53,10 @@ fn mixer(route: Option<(f64, f64, (f64, f64))>) -> Parts {
         .unfaded()]);
     if let Some((value, depth, (lo, hi))) = route {
         let source = ModulatorDecl::macro_("macro", Macro(value));
-        d.extend([RangeDecl::new(wire.gain(), Gain::new(lo)..=Gain::new(hi)).unwrap()]);
+        d.extend([RangeDecl::new(
+            wire.gain(),
+            LineRange::new(Gain::new(lo), Gain::new(hi)).unwrap(),
+        )]);
         d.extend([source.modulate(wire.gain(), Bipolar::of(depth))]);
         d.extend([source]);
     }
@@ -118,11 +122,13 @@ fn a_route_onto_a_wires_gain_modulates_the_sum_by_the_analytic_amount() {
 
     let range = s.range_of(&gain_end()).unwrap();
     // The range is the route's span too: `-0.25 + 0.25 * -0.5 * 2`.
-    s.set(range.to(Gain::new(-2.0)..Gain::new(0.0))).unwrap();
+    s.set(range.to(LineRange::new(Gain::new(-2.0), Gain::new(0.0)).unwrap()))
+        .unwrap();
     settle(&mut s);
     figure(&mut s, -0.5, "within the range");
     // Span 2.25: `-0.25 - 0.28125` is below the range's floor.
-    s.set(range.to(Gain::new(-0.25)..Gain::new(2.0))).unwrap();
+    s.set(range.to(LineRange::new(Gain::new(-0.25), Gain::new(2.0)).unwrap()))
+        .unwrap();
     settle(&mut s);
     figure(&mut s, -0.25, "clamped to the range");
 
@@ -229,7 +235,10 @@ fn a_route_onto_a_feedback_wire_modulates_the_echo() {
         .initial_gain(Gain::new(0.25));
     let source = ModulatorDecl::macro_("macro", Macro(0.5));
     let mut d = Parts::default();
-    d.extend([RangeDecl::new(back.gain(), Gain::new(-2.0)..=Gain::new(2.0)).unwrap()]);
+    d.extend([RangeDecl::new(
+        back.gain(),
+        LineRange::new(Gain::new(-2.0), Gain::new(2.0)).unwrap(),
+    )]);
     d.extend([source.modulate(back.gain(), Bipolar::of(0.25))]);
     d.extend([source]);
     d.extend([NodeDecl::new("echo", EchoConfig::new(ChannelLayout::MONO))]);

@@ -63,7 +63,7 @@ pub(crate) struct Desc {
     /// The base of each gain lane: the editor's, not the spec's.
     pub bases: BTreeMap<EdgeId, Gain>,
     /// The range of each gain lane.
-    pub gain_ranges: BTreeMap<EdgeId, tutti_units::ParamRange>,
+    pub gain_ranges: BTreeMap<EdgeId, tutti_units::LineRange<tutti_units::Gain>>,
     /// The range of each node's mix port.
     pub port_ranges: BTreeMap<tutti_graph::ParamIn, tutti_units::ParamRange>,
 }

@@ -1,7 +1,6 @@
 //! [`RangeTarget`]: the range a modulation target is declared over.
 
 use std::marker::PhantomData;
-use std::ops::Range;
 use std::sync::Arc;
 
 use tutti_graph::Scalar;
@@ -15,13 +14,14 @@ use tutti_modulation::TargetKey;
 use tutti_units::ParamRange;
 
 /// A range declared on a target: the cell the declaration and the
-/// [`RangeTarget`] share, as bounds in the cell's raw `f64`.
+/// [`RangeTarget`] share, with the unit erased.
 pub(crate) type Bounds = Declared<ParamRange>;
 
-/// The range of a modulation end, in the unit `U` of the end's value: what a
-/// route's depth is a fraction of, and what the lane clamps its effective
-/// value to (both ends inclusive). As [`Session::range_of`](crate::Session::range_of)
-/// names it.
+/// The range of a modulation end, in the unit `U` of the end's value
+/// (`U::Range`: a [`LineRange`](tutti_units::LineRange) of `U`, or for an
+/// azimuth an [`ArcRange`](tutti_units::ArcRange)): what a route's depth is a
+/// fraction of, and what the lane clamps its effective value to (both ends
+/// inclusive). As [`Session::range_of`](crate::Session::range_of) names it.
 ///
 /// It bounds the **effective** value only: the target's base (a param's
 /// own value, a mix, an edge's gain) is never rewritten, so
@@ -34,9 +34,7 @@ pub(crate) type Bounds = Declared<ParamRange>;
 /// with `NoSuchTarget`, as one that names it in another unit does. A write lands in the declaration at
 /// once (a read answers it) and reaches the lane with the next
 /// [`Session::update`](crate::Session::update), as a store into the lane's
-/// range with no recompile. A NaN or infinite bound is refused with
-/// [`SetRefusal::NotFinite`], a start above the end with
-/// [`SetRefusal::Backwards`].
+/// range with no recompile.
 pub struct RangeTarget<U> {
     target: TargetKey,
     unit: PhantomData<fn() -> U>,
@@ -87,7 +85,7 @@ pub(crate) struct RangeSlot<U> {
 }
 
 impl<U: Scalar> RangeSlot<U> {
-    pub(crate) fn cell(bounds: Arc<Bounds>) -> SlotCell<Range<U>> {
+    pub(crate) fn cell(bounds: Arc<Bounds>) -> SlotCell<U::Range> {
         Arc::new(Self {
             bounds,
             unit: PhantomData,
@@ -95,28 +93,17 @@ impl<U: Scalar> RangeSlot<U> {
     }
 }
 
-impl<U: Scalar> Slot<Range<U>> for RangeSlot<U> {
-    fn load(&self) -> Range<U> {
-        let range = self.bounds.get();
-        U::from_cell(range.min())..U::from_cell(range.max())
+impl<U: Scalar> Slot<U::Range> for RangeSlot<U> {
+    fn load(&self) -> U::Range {
+        U::range_from(self.bounds.get()).expect("the cell holds a range of the unit's own kind")
     }
 
-    fn check(&self, value: &Range<U>) -> Result<(), SetRefusal> {
-        let (min, max) = (value.start.to_cell(), value.end.to_cell());
-        if !min.is_finite() || !max.is_finite() {
-            return Err(SetRefusal::NotFinite);
-        }
-        if min > max {
-            return Err(SetRefusal::Backwards);
-        }
+    fn check(&self, _: &U::Range) -> Result<(), SetRefusal> {
         Ok(())
     }
 
-    fn store(&self, value: &Range<U>) {
-        // `check` refused a bound that is not finite, so `new` has one.
-        if let Some(range) = ParamRange::new(value.start.to_cell(), value.end.to_cell()) {
-            self.bounds.set(range);
-        }
+    fn store(&self, value: &U::Range) {
+        self.bounds.set((*value).into());
     }
 }
 
@@ -126,24 +113,24 @@ impl<U: Scalar> sealed::Sealed for RangeTarget<U> {
     }
 }
 impl<U: Scalar> Target for RangeTarget<U> {
-    type Value = Range<U>;
+    type Value = U::Range;
 }
 impl<U: Scalar> sealed::Store for RangeTarget<U> {
-    type Cell = SlotCell<Range<U>>;
+    type Cell = SlotCell<U::Range>;
 
     crate::value::no_host_gesture!();
 
-    fn resolve(self, params: &Params) -> Option<(Self::Cell, Range<U>)> {
-        let cell = params.slot::<Range<U>>(SlotId::Range(self.target))?;
+    fn resolve(self, params: &Params) -> Option<(Self::Cell, U::Range)> {
+        let cell = params.slot::<U::Range>(SlotId::Range(self.target))?;
         let base = cell.load();
         Some((cell, base))
     }
 
-    fn check(cell: &Self::Cell, value: &Range<U>) -> Result<(), SetRefusal> {
+    fn check(cell: &Self::Cell, value: &U::Range) -> Result<(), SetRefusal> {
         cell.check(value)
     }
 
-    fn store(cell: &Self::Cell, value: &Range<U>) {
+    fn store(cell: &Self::Cell, value: &U::Range) {
         cell.store(value);
     }
 }

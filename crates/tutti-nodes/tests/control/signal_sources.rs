@@ -34,7 +34,6 @@ use tutti_nodes::{
     EnvelopeFollowerConfig, EnvelopeFollowerNode, NoteEnvelopeConfig, NoteEnvelopeNode,
 };
 use tutti_ump::NoteVelocity;
-use tutti_units::ParamRange;
 use tutti_units::{
     Amplitude, Ballistics, Beat, Bipolar, Bpm, Frame, Hz, ParamId, ParamKey, SampleRate, Samples,
     Seconds, UnitParam,
@@ -388,7 +387,7 @@ fn lane_to_probe(
         ed.connect_edge(EdgeId::into_output(channel, out(probe, 0)))
             .unwrap()
     };
-    ed.set_param_range(cutoff(probe), ParamRange::of(0.0, 1.0))
+    ed.set_param_range(cutoff(probe), tutti_graph::testing::line(0.0, 1.0))
         .expect("a probe");
     ed.commit().expect("commits");
     let input = InputLayer {

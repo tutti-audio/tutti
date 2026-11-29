@@ -401,7 +401,6 @@ fn lanes_200(
     use tutti_graph::NodeKey;
     use tutti_graph::{EventOutputPort, ParamIn, Prepare, Unforkable};
     use tutti_graph::{OutputPort, PortSource};
-    use tutti_units::ParamRange;
     use tutti_units::Samples;
     let (mut ed, exec) = tutti_graph::Editor::new(Prepare::new(
         SampleRate::SR_48K,
@@ -426,7 +425,7 @@ fn lanes_200(
         }
     }
     for k in 0..200 {
-        ed.set_param_range(at(k), ParamRange::of(0.0, 1000.0))
+        ed.set_param_range(at(k), tutti_graph::testing::line(0.0, 1000.0))
             .expect("a probe");
     }
     ed.commit().expect("commits");
@@ -453,7 +452,6 @@ fn lane_moves(
 ) {
     use tutti_graph::NodeKey;
     use tutti_graph::ParamIn;
-    use tutti_units::ParamRange;
     if block % 10 == 9 {
         for (k, (c, _)) in controls.iter().enumerate() {
             c.publish(lane_program(k, block as u32));
@@ -472,7 +470,7 @@ fn lane_moves(
                 param: PROBE8[k % 8].into(),
             };
             let hi = 800.0 + ((k + block) % 5) as f32 * 100.0;
-            ed.set_param_range(at, ParamRange::of(0.0, f64::from(hi)))
+            ed.set_param_range(at, tutti_graph::testing::line(0.0, f64::from(hi)))
                 .expect("a probe");
         }
     }
@@ -696,7 +694,6 @@ fn signal_graph(max: usize) -> (tutti_graph::Editor, tutti_graph::Executor) {
     use tutti_nodes::{
         EnvelopeFollowerConfig, EnvelopeFollowerNode, NoteEnvelopeConfig, NoteEnvelopeNode,
     };
-    use tutti_units::ParamRange;
     use tutti_units::{Amplitude, Bipolar, Hz, ParamKey, Samples, Seconds, UnitParam};
     let (mut ed, exec) = tutti_graph::Editor::new(Prepare::new(
         SampleRate::SR_48K,
@@ -718,7 +715,7 @@ fn signal_graph(max: usize) -> (tutti_graph::Editor, tutti_graph::Executor) {
             ))
             .unwrap()
         };
-        ed.set_param_range(cutoff(k), ParamRange::of(0.0, 1.0))
+        ed.set_param_range(cutoff(k), tutti_graph::testing::line(0.0, 1.0))
             .expect("a probe");
     }
     ed.commit().expect("commits");
@@ -979,7 +976,6 @@ fn a_republished_program_is_allocation_free_on_the_audio_thread() {
     use tutti_nodes::automation::{ControlLaneNode, UnitLaneConfig};
     use tutti_nodes::testing::Osc;
     use tutti_nodes::{SvfFilterConfig, SvfFilterNode, SvfType};
-    use tutti_units::ParamRange;
     use tutti_units::{Beat, Bipolar, Bpm, Hz, ParamAddr, PhaseIncrement, Q, Samples, UnitParam};
 
     let cutoff = TargetKey::param(1, ParamAddr::Unit(UnitParam::Cutoff));
@@ -999,7 +995,7 @@ fn a_republished_program_is_allocation_free_on_the_audio_thread() {
     let targets = [(
         cutoff,
         TargetDecl {
-            range: tutti_units::ParamRange::of(100.0, 4_000.0),
+            range: tutti_graph::testing::line(100.0, 4_000.0),
             automation: None,
         },
     )];
@@ -1061,7 +1057,7 @@ fn a_republished_program_is_allocation_free_on_the_audio_thread() {
         node: filter,
         param: UnitParam::Cutoff.into(),
     };
-    ed.set_param_range(at, ParamRange::new(100.0, 4_000.0).expect("a range"))
+    ed.set_param_range(at, tutti_graph::testing::line(100.0, 4_000.0))
         .expect("the filter's cutoff");
     let range = ed.param_range_cell(at).expect("its range cell");
     let controls = ed

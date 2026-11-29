@@ -44,7 +44,6 @@ use tutti_nodes::{
     SvfFilterConfig, SvfFilterNode, SvfType, Waveshape,
 };
 use tutti_rt::ParamCell;
-use tutti_units::ParamRange;
 use tutti_units::{
     Amplitude, BeatsPerCycle, Bipolar, CompressionRatio, Db, Drive, Feedback, Hz, Mix,
     PhaseIncrement, Q, Resonance, SampleRate, Samples, Seconds, UnitAddr, UnitParam,
@@ -1073,13 +1072,15 @@ fn an_authored_write_moves_the_base_under_modulation() {
         node: n,
         param: UnitParam::Drive.into(),
     };
-    g.param_range(at, ParamRange::of(0.0, 10.0));
     let mut r = g
         .renderer(Prepare::new(
             SampleRate::SR_48K,
             MaxBlock::of(Samples::new(100)),
         ))
         .expect("builds");
+    r.editor_mut()
+        .set_param_range(at, tutti_graph::testing::line(0.0, 10.0))
+        .expect("a range");
     drive(r.editor_mut(), at, Arc::clone(&cell), vec![konst(0.05)]);
     let x = noise(7);
     let before = r
@@ -1105,35 +1106,6 @@ fn an_authored_write_moves_the_base_under_modulation() {
             "frame {}: the written 3.0 + 0.5 is drive 3.5",
             1_000 + i
         );
-    }
-}
-
-/// A crossed range (its min above its max) is ordered, never a panic: a
-/// value past it clamps to the higher bound.
-#[test]
-fn a_crossed_range_is_survivable() {
-    let node = DistortionNode::<f32>::from(
-        DistortionConfig::new(1u16, Waveshape::new(ShapeKind::Tanh)).drive(Drive::new(1.0)),
-    );
-    let mut g = GraphBuilder::new(ChannelLayout::MONO, ChannelLayout::MONO);
-    let (n, _) = g.add_with_controls(node);
-    g.connect_input(0, n, 0).connect_output(n, 0, 0);
-    let at = ParamIn {
-        node: n,
-        param: UnitParam::Drive.into(),
-    };
-    g.param_range(at, ParamRange::of(4.0, 2.0));
-    let mut r = g
-        .renderer(Prepare::new(
-            SampleRate::SR_48K,
-            MaxBlock::of(Samples::new(100)),
-        ))
-        .expect("builds");
-    drive(r.editor_mut(), at, Arc::new(AtomicF64::new(100.0)), vec![]);
-    let out = r.render_input(Planes::new(&[&noise(7)]).unwrap()).remove(0);
-    let at_4 = plain_distortion(4.0);
-    for i in declick_frames(SampleRate::SR_48K).get()..FRAMES {
-        assert!((out[i] - at_4[i]).abs() < 1e-6, "frame {i}: clamped at 4");
     }
 }
 

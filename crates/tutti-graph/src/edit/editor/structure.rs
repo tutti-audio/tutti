@@ -80,7 +80,7 @@ fn a_value_control_leaves_the_structure_and_the_commit_sends_nothing() {
         .expect("the node exists");
     ed.set_edge_gain(feed, tutti_units::Gain::new(0.5))
         .expect("the edge exists");
-    ed.set_edge_gain_range(feed, crate::EdgeGain::DEFAULT_RANGE)
+    ed.set_edge_gain_range(feed, crate::EdgeGain::default_range())
         .expect("the edge exists");
     ed.set_edge_fade(feed, crate::EdgeFade::None)
         .expect("the edge exists");

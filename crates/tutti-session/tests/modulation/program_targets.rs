@@ -19,6 +19,7 @@ use tutti_nodes::automation::{Breakpoint, Trajectory};
 use tutti_session::{
     AutomateDecl, MainOutput, Mention, ModulatorDecl, NodeDecl, RangeDecl, Session, WireStart,
 };
+use tutti_units::LineRange;
 use tutti_units::{Beat, BeatsPerCycle, Bipolar, Hz, PhaseIncrement};
 
 // ---------------------------------------------------------- declared --
@@ -68,7 +69,10 @@ fn beats_patch(per_cycle: f64, phase: f64) -> Parts {
             .rate(BeatsPerCycle::of(per_cycle)),
     );
     let mut d = Parts::default();
-    d.extend([RangeDecl::new(level.ends().cutoff(), Hz::new(0.0)..=Hz::new(1.0)).unwrap()]);
+    d.extend([RangeDecl::new(
+        level.ends().cutoff(),
+        LineRange::new(Hz::new(0.0), Hz::new(1.0)).unwrap(),
+    )]);
     d.extend([lfo.modulate(level.ends().cutoff(), Bipolar::of(0.3))]);
     d.extend([lfo]);
     d.extend([Mention::new("level").connect(MainOutput).unfaded()]);
@@ -167,7 +171,10 @@ fn blocks_adopting_a_republished_program_and_curve_do_not_allocate() {
         let level = NodeDecl::new("level", LevelConfig::new().cutoff(Hz::new(500.0)));
         let lfo = ModulatorDecl::lfo("lfo", Lfo::sine().rate(Hz::new(rate)));
         let mut d = Parts::default();
-        d.extend([RangeDecl::new(level.ends().cutoff(), Hz::new(0.0)..=Hz::new(1_000.0)).unwrap()]);
+        d.extend([RangeDecl::new(
+            level.ends().cutoff(),
+            LineRange::new(Hz::new(0.0), Hz::new(1_000.0)).unwrap(),
+        )]);
         d.extend([AutomateDecl::new(level.ends().cutoff(), curve)]);
         d.extend([lfo.modulate(level.ends().cutoff(), Bipolar::of(0.5))]);
         d.extend([lfo]);
@@ -224,7 +231,10 @@ fn an_automation_curve_set_lands_at_the_update_and_the_param_follows_it() {
     let patch = |automated: bool, first: &Arc<Trajectory<Hz>>| {
         let level = NodeDecl::new("level", LevelConfig::new().cutoff(Hz::new(300.0)));
         let mut d = Parts::default();
-        d.extend([RangeDecl::new(level.ends().cutoff(), Hz::new(0.0)..=Hz::new(1_000.0)).unwrap()]);
+        d.extend([RangeDecl::new(
+            level.ends().cutoff(),
+            LineRange::new(Hz::new(0.0), Hz::new(1_000.0)).unwrap(),
+        )]);
         d.extend(automated.then(|| AutomateDecl::new(level.ends().cutoff(), Arc::clone(first))));
         d.extend([Mention::new("level").connect(MainOutput).unfaded()]);
         d.extend([level]);
@@ -309,7 +319,10 @@ fn sine_patch(hz: f64) -> Parts {
     let level = NodeDecl::new("level", LevelConfig::new().cutoff(Hz::new(500.0)));
     let lfo = ModulatorDecl::lfo("lfo", Lfo::sine().rate(Hz::new(hz)));
     let mut d = Parts::default();
-    d.extend([RangeDecl::new(level.ends().cutoff(), Hz::new(0.0)..=Hz::new(1_000.0)).unwrap()]);
+    d.extend([RangeDecl::new(
+        level.ends().cutoff(),
+        LineRange::new(Hz::new(0.0), Hz::new(1_000.0)).unwrap(),
+    )]);
     d.extend([lfo.modulate(level.ends().cutoff(), Bipolar::of(0.5))]);
     d.extend([lfo]);
     d.extend([Mention::new("level").connect(MainOutput).unfaded()]);

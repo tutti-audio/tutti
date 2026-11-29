@@ -16,6 +16,7 @@ use tutti_buffers::ChannelLayout;
 use tutti_modulation::Macro;
 use tutti_nodes::{DistortionConfig, ShapeKind, Waveshape};
 use tutti_session::{MainOutput, Mention, ModulatorDecl, NodeDecl, RangeDecl, Session, WireStart};
+use tutti_units::LineRange;
 use tutti_units::{Bipolar, Drive, Hz};
 
 const BASE: f64 = 5.0;
@@ -26,7 +27,10 @@ fn level(knob: f64, tag: u64) -> Parts {
     let node = NodeDecl::new("node", LevelConfig::new().cutoff(Hz::new(knob)).tag(tag));
     let offset = ModulatorDecl::macro_("offset", Macro(1.0));
     let mut d = Parts::default();
-    d.extend([RangeDecl::new(node.ends().cutoff(), Hz::new(0.0)..=Hz::new(10.0)).unwrap()]);
+    d.extend([RangeDecl::new(
+        node.ends().cutoff(),
+        LineRange::new(Hz::new(0.0), Hz::new(10.0)).unwrap(),
+    )]);
     d.extend([offset.modulate(node.ends().cutoff(), Bipolar::of(0.1))]);
     d.extend([offset]);
     d.extend([Mention::new("node").connect(MainOutput).unfaded()]);
@@ -73,7 +77,10 @@ fn a_declared_engine_node_is_addressed() {
     );
     let offset = ModulatorDecl::macro_("offset", Macro(1.0));
     let mut d = Parts::default();
-    d.extend([RangeDecl::new(node.ends().drive(), Drive::new(0.0)..=Drive::new(10.0)).unwrap()]);
+    d.extend([RangeDecl::new(
+        node.ends().drive(),
+        LineRange::new(Drive::new(0.0), Drive::new(10.0)).unwrap(),
+    )]);
     d.extend([offset.modulate(node.ends().drive(), Bipolar::of(0.1))]);
     d.extend([offset]);
     d.extend([Mention::new("node").connect(MainOutput).unfaded()]);
