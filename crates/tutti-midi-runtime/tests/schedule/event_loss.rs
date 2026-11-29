@@ -6,7 +6,7 @@
 
 use tutti_buffers::MaxBlock;
 
-use crate::common::{at, beat_of, connect};
+use crate::common::{self, at, beat_of, connect};
 
 use tutti_fixtures::midi;
 use tutti_graph::NodeKey;
@@ -293,7 +293,7 @@ fn port_capacity(mut node: impl tutti_graph::Node<f32>, block: usize) -> Option<
 ///   2,048 holds them), capped at 8,192.
 #[test]
 fn the_port_follows_the_block() {
-    use tutti_midi_runtime::{HarmonyConfig, HarmonyNode, MidiInputNode};
+    use tutti_midi_runtime::{HarmonyConfig, HarmonyNode, MidiInputConfig};
     for (block, want) in [
         (1usize, 256u32),
         (64, 256),
@@ -307,7 +307,7 @@ fn the_port_follows_the_block() {
         assert_eq!(got, Some(want), "clip node, block {block}");
     }
     for (block, want) in [(64usize, 512u32), (4096, 512), (8192, 1024), (16_384, 2048)] {
-        let got = port_capacity(MidiInputNode::new(), block);
+        let got = port_capacity(common::input_node(MidiInputConfig::new(), None), block);
         assert_eq!(got, Some(want), "input node, block {block}");
     }
     for (block, want) in [(64usize, 256u32), (1024, 2048), (16_384, 8_192)] {

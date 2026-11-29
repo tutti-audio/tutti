@@ -36,7 +36,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::task::{Context, Poll};
 
-use tutti_graph::{EventTapReader, NodeKey};
+use tutti_graph::{EventTapReader, NodeConfig, NodeKey};
 use tutti_midi_ci::{Nak, PeData, PeStatus, ProfileState, ReportScope};
 use tutti_midi_device::{DeviceInfo, Learned, Match, MidiDeviceId, Resolved, SavedDevice};
 use tutti_midi_hardware::{
@@ -2033,11 +2033,12 @@ impl<F: tutti_buffers::Float> crate::Midi<'_, F> {
         let layout = self
             .nodes
             .map_or(MidiInputPorts::FIRST_GROUP, |n| n.input_ports);
-        let node = tutti_midi_runtime::MidiInputNode::new()
+        let config = tutti_midi_runtime::MidiInputConfig::new()
             .hearing(layout)
-            .mpe(self.state.mpe())
             .following(&generation);
-        let key = self.graph.add(node);
+        let key = self
+            .graph
+            .add(NodeConfig::<F>::build(&config, self.state.host_values()));
         let controls = self
             .graph
             .controls(&key)

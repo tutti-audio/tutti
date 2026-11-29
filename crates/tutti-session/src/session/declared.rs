@@ -1025,9 +1025,10 @@ impl<K: AppKey, C: Clock> Session<K, C> {
     /// The values the session holds once for many nodes: what a node reads
     /// through a reader registered as it is built.
     fn host_values(&self) -> HostValues {
-        let host = HostValues::new();
         #[cfg(feature = "midi")]
-        let host = host.provide(self.midi.state.mpe());
+        let host = self.midi.state.host_values().clone();
+        #[cfg(not(feature = "midi"))]
+        let host = HostValues::new();
         host
     }
 }
