@@ -227,9 +227,9 @@ pub use schedule::{
     HarmonyNode, MidiClipConfig, MidiClipControls, MidiClipNode, TimedHarmony, TimedMidiEvent,
 };
 pub use sync::{
-    BeatClockEvent, BeatClockFollower, ClockEvent, ClockTransportState, MachineControlEvent,
-    MachineControlFollower, MidiClockDecoder, MtcCycle, MtcDecoder, MtcDirection, MtcEvent,
-    MtcFollower, SegmentFault,
+    BeatClockEvent, BeatClockFollower, ClockEvent, ClockTransportState, EchoWatch,
+    MachineControlEvent, MachineControlFollower, MidiClockDecoder, MtcCycle, MtcDecoder,
+    MtcDirection, MtcEvent, MtcFollower, SegmentFault,
 };
 pub use taken::Taken;
 pub use tempo_follower::{Followed, TempoFollower};

@@ -554,3 +554,131 @@ fn a_followed_tempo_is_the_one_the_master_sends() {
         }
     }
 }
+
+/// Everything the sync node sends, drained from `tap` with the frame it was
+/// sent on.
+fn drain_all(tap: &mut tutti_graph::EventTapReader) -> Vec<(Ump, u64)> {
+    let mut chunk = [tutti_graph::TapEvent {
+        frame: tutti_units::Frame::ZERO,
+        ump: Ump([0; 4]),
+    }; 256];
+    let mut all = Vec::new();
+    loop {
+        let n = tap.pop_into(&mut chunk);
+        all.extend(chunk[..n].iter().map(|e| (e.ump, e.frame.get())));
+        if n < chunk.len() {
+            return all;
+        }
+    }
+}
+
+/// A session whose clock output (`messages`) is wired back to the input it
+/// follows as a `kind` of clock: the follower ends with `UnfollowCause::Loop`,
+/// the tempo in force is the base's, and the echo does not locate the
+/// transport (an unguarded echo makes a locate each, forever, and trims the
+/// tempo down by the wire's lag each beat). The wire sends what a block sent
+/// as the next block starts, with a latency of 5 ms.
+fn a_wired_back_clock_ends_the_follower(
+    kind: ClockKind,
+    messages: tutti_midi_runtime::SyncMessages,
+) {
+    let (mut s, fake) = rig();
+    follow(&mut s, kind);
+    let nodes = s.midi_nodes().expect("the engine's MIDI nodes");
+    nodes.sync_controls.messages().store(messages);
+    let sync = nodes.sync;
+    let mut wire = s
+        .graph()
+        .taps()
+        .open_event(
+            tutti_session::EventOutputPort::new(sync, 0),
+            tutti_graph::EventTapOptions::new(tutti_graph::EventCapacity::of(8_192))
+                .align(tutti_graph::TapAlign::Raw),
+        )
+        .expect("the sync node is in the graph");
+    let _ = s.update();
+    s.play().expect("room");
+    let mut events = Vec::new();
+    // An event sent on frame `f` arrives on frame `f` plus 5 ms, as an instant
+    // that places it there from where the playhead is now.
+    let latency = 0.005 * RATE;
+    let mut locates = 0;
+    for _ in 0..400 {
+        events.extend(pump(&mut s));
+        let (now, here) = (Instant::now(), s.playhead().frame().get() as f64);
+        for (ump, frame) in drain_all(&mut wire) {
+            if matches!(
+                ump.decode(),
+                Ok(Message::System(
+                    _,
+                    System::Start | System::Continue | System::SongPosition(_)
+                ))
+            ) {
+                locates += 1;
+            }
+            let ahead = (frame as f64 + latency - here) / RATE;
+            let at = if ahead >= 0.0 {
+                now + Duration::from_secs_f64(ahead)
+            } else {
+                now.checked_sub(Duration::from_secs_f64(-ahead))
+                    .expect("an instant a block back")
+            };
+            send(&fake, ump, at);
+        }
+        if events
+            .iter()
+            .any(|e| matches!(e, MidiEvent::Unfollowed { .. }))
+        {
+            break;
+        }
+    }
+    assert!(
+        events.iter().any(|e| matches!(
+            e,
+            MidiEvent::Unfollowed {
+                follower: FollowKind::Clock(k),
+                cause: UnfollowCause::Loop
+            } if *k == kind
+        )),
+        "the loop was not found after {locates} Starts, Continues and Song Positions \
+         sent (a master that is not echoed sends one Start): {events:?}"
+    );
+    assert!(
+        locates <= 2,
+        "the echo located the transport {locates} times"
+    );
+    assert_eq!(s.playhead().tempo(), Bpm::of(120.0), "the base tempo");
+    assert!(
+        !events.iter().any(|e| matches!(
+            e,
+            MidiEvent::TempoFollowed { .. } | MidiEvent::ClockSlipped { .. }
+        )),
+        "the echo moved the tempo or the position: {events:?}"
+    );
+}
+
+/// **Beat Clock output wired back to the followed Beat Clock input ends the
+/// follower.** The Start the session sends comes back.
+#[test]
+fn a_beat_clock_output_wired_back_to_the_followed_input_ends_the_follower() {
+    a_wired_back_clock_ends_the_follower(
+        ClockKind::BeatClock,
+        tutti_midi_runtime::SyncMessages {
+            clock: true,
+            ..tutti_midi_runtime::SyncMessages::OFF
+        },
+    );
+}
+
+/// **MTC output wired back to the followed MTC input ends the follower.** The
+/// Full Message the session sends when it starts comes back.
+#[test]
+fn an_mtc_output_wired_back_to_the_followed_input_ends_the_follower() {
+    a_wired_back_clock_ends_the_follower(
+        ClockKind::Mtc,
+        tutti_midi_runtime::SyncMessages {
+            mtc: true,
+            ..tutti_midi_runtime::SyncMessages::OFF
+        },
+    );
+}

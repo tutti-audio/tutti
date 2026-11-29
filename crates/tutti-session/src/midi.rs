@@ -1004,6 +1004,15 @@ impl MidiState {
         Arc::clone(&self.output_latency.0)
     }
 
+    /// How long after its frame the outputs send an event: the audio output's
+    /// latency, zero while it is not reported.
+    fn output_delay(&self) -> tutti_units::Seconds {
+        self.output_clock
+            .as_ref()
+            .and_then(OutputClockSource::audio_output)
+            .unwrap_or(tutti_units::Seconds::ZERO)
+    }
+
     /// `Phase::Poll`, for the MIDI clock the session follows: reads its tap,
     /// publishes the tempo it fit and reports its lock into `out`. What it asks
     /// of the transport, in order, for the caller to send; and whether the graph
@@ -1014,10 +1023,17 @@ impl MidiState {
         graph: &mut Graph<F>,
         out: &mut Vec<crate::SessionEvent<tutti_graph::NodeKey>>,
     ) -> (Vec<Placed>, bool) {
+        let output_delay = self.output_delay();
         let Some(clock) = self.clock.as_mut() else {
             return (Vec::new(), false);
         };
-        let actions = clock.heard(cx, out);
+        let actions = clock.heard(cx, output_delay, out);
+        if clock.looped() {
+            if let Some(ended) = self.clock.take() {
+                cx.end(FollowKind::Clock(ended.kind()), UnfollowCause::Loop, out);
+            }
+            return (actions, false);
+        }
         if clock.tap.source_gone() {
             if let Some(ended) = self.clock.take() {
                 cx.end(
@@ -1028,7 +1044,7 @@ impl MidiState {
             }
             return (actions, false);
         }
-        (actions, clock.tap.reopen(graph))
+        (actions, clock.reopen(graph))
     }
 
     /// `Phase::Poll`, for the Machine Control the session follows: reads its
@@ -1069,19 +1085,25 @@ impl MidiState {
         out: &mut Vec<crate::SessionEvent<tutti_graph::NodeKey>>,
     ) -> bool {
         out.extend(self.follow_events.drain(..).map(Into::into));
+        let output_delay = self.output_delay();
         let Some(follow) = self.follow.as_mut() else {
             return false;
         };
         // What the tap holds is read at the scale it was opened at, then the
         // tap is reopened if the graph has been re-prepared at another rate.
-        let heard = follow.heard();
+        let heard = follow.heard(output_delay);
         cx.apply(&heard, out);
+        if follow.looped() {
+            self.follow = None;
+            cx.end(FollowKind::Tempo, UnfollowCause::Loop, out);
+            return false;
+        }
         if follow.tap.source_gone() {
             self.follow = None;
             cx.end(FollowKind::Tempo, UnfollowCause::InputGone, out);
             return false;
         }
-        follow.tap.reopen(graph)
+        follow.reopen(graph)
     }
 
     /// The outputs' taps are on one scale of frames, the rate they were opened
@@ -1882,6 +1904,22 @@ impl<F: Float> Midi<'_, F> {
             .map_err(MidiError::Tap)
     }
 
+    /// A tap on what the session's sync node sends, for a clock follower to tell
+    /// its source from the session's own clock.
+    fn sent_tap(&mut self) -> Result<Option<EventTapReader>> {
+        let Some(nodes) = self.nodes else {
+            return Ok(None);
+        };
+        self.graph
+            .taps()
+            .open_event(
+                EventOutputPort::new(nodes.sync, 0),
+                EventTapOptions::new(CLOCK_TAP_CAPACITY).align(tutti_graph::TapAlign::Raw),
+            )
+            .map(Some)
+            .map_err(MidiError::Tap)
+    }
+
     /// Follows the tempo (and, if `follow.meter`, the time signature) the session's MIDI
     /// input's `follow.group` sends as Flex Data Set Tempo and Set Time Signature
     /// (M2-104 §7.5.3, §7.5.4): the session reads them from an event tap on
@@ -1912,6 +1950,13 @@ impl<F: Float> Midi<'_, F> {
     /// tempo**: the sync node sends the map the transport plays, the base then
     /// the steps, on the frame the transport takes each step.
     ///
+    /// **A source that is the session's own output ends the follower.** A Flex
+    /// Set Tempo that the session's sync node sent (`flex`) and the followed
+    /// input repeats within 50 ms is an echo (a device's thru, a loopback port):
+    /// the follower ends, [`MidiEvent::Unfollowed`] says [`UnfollowCause::Loop`],
+    /// and the base is published again. Without it the echo of a stale tempo
+    /// would step the tempo back and forth.
+    ///
     /// **One follower at a time**: following again replaces the first. The
     /// steps laid so far stay over the base, and the tempo in force stays until
     /// the new source sends one.
@@ -1939,8 +1984,9 @@ impl<F: Float> Midi<'_, F> {
             return Err(MidiError::TempoSourceTaken);
         }
         let tap = self.follow_tap(follow.input(), follow.group(), FOLLOW_TAP_CAPACITY)?;
+        let sent = self.sent_tap()?;
         let core = tutti_midi_runtime::TempoFollower::new(follow.group(), follow.follows_meter());
-        self.state.follow = Some(Follow::new(core, tap));
+        self.state.follow = Some(Follow::new(core, tap, sent));
         Ok(())
     }
 
@@ -2013,6 +2059,20 @@ impl<F: Float> Midi<'_, F> {
     /// and a locate the follower makes is sent on as a Song Position or a Full
     /// Message.
     ///
+    /// **A source that is the session's own output ends the follower.** A
+    /// Start, Continue, Stop, Song Position or MTC Full Message that the
+    /// session's sync node sent and the followed input repeats within 50 ms is
+    /// an echo: the follower ends with [`UnfollowCause::Loop`] (what the echo
+    /// said is not applied) and the base is published again. Without it each
+    /// echoed locate is a locate the session sends and hears again, at the
+    /// message rate, and the trim of a Beat Clock follower closes the echo's
+    /// lag a step at a time, down. **The limit**: a loop that returns only
+    /// Timing Clocks and Quarter Frames, with the messages above filtered out
+    /// on the way, is not found, because once locked a source's ticks and the
+    /// session's carry the same tempo. A Beat Clock one trims the tempo down by
+    /// the wire's lag a beat, at most 2% a step; an MTC one locates only past
+    /// two frames of lag. [`clock_error`](Self::clock_error) shows it.
+    ///
     /// **One clock at a time**: following again replaces the first.
     ///
     /// **A follower whose input node is removed ends** as
@@ -2031,6 +2091,7 @@ impl<F: Float> Midi<'_, F> {
             return Err(MidiError::TempoSourceTaken);
         }
         let tap = self.follow_tap(follow.input(), follow.group(), CLOCK_TAP_CAPACITY)?;
+        let sent = self.sent_tap()?;
         // A second follow replaces the first; the base is published again
         // before the second steps it.
         if let Some(first) = self.state.clock.take()
@@ -2038,7 +2099,7 @@ impl<F: Float> Midi<'_, F> {
         {
             self.release_maps();
         }
-        self.state.clock = Some(ClockFollow::new(follow.kind(), tap));
+        self.state.clock = Some(ClockFollow::new(follow.kind(), tap, sent));
         Ok(())
     }
 

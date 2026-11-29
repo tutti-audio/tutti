@@ -41,6 +41,15 @@
 //! is the transport's. A locate a follower makes is a locate of the transport
 //! and is sent on.
 //!
+//! **A source that is the session's own output ends the follower.** The
+//! tempo and clock followers read a tap on what the sync node sends beside the
+//! one on their source (`EchoGuard`): a Start, Continue, Stop, Song Position,
+//! MTC Full Message or Flex Set Tempo the source repeats within
+//! `EchoWatch::WINDOW` of the session's own is an echo, nothing in that poll is
+//! applied, and the follower ends with [`UnfollowCause::Loop`], the base maps
+//! published again. A loop that returns only Timing Clocks and Quarter Frames
+//! is not found (see `EchoWatch`).
+//!
 //! **The meter** lands at the next bar line at or after that beat (a meter
 //! change always begins a bar; M2-104 §7.5.4), over the same base.
 //!
@@ -96,7 +105,7 @@ use tutti_engine::Playhead;
 use tutti_graph::{EventTapReader, TapEvent};
 use tutti_midi_protocol::SysexDeviceId;
 use tutti_midi_runtime::{
-    BeatClockEvent, BeatClockFollower, ClockEvent, Followed, MachineControlEvent,
+    BeatClockEvent, BeatClockFollower, ClockEvent, EchoWatch, Followed, MachineControlEvent,
     MachineControlFollower, MtcEvent, MtcFollower, TempoFollower,
 };
 use tutti_tempo::TempoMap;
@@ -138,6 +147,11 @@ pub enum UnfollowCause {
     Requested,
     /// The input node it read was removed from the graph.
     InputGone,
+    /// The source was the session's own output, heard again: a Start, Continue,
+    /// Stop, Song Position, MTC Full Message or Flex Set Tempo the session had
+    /// just sent came back on the followed input (`EchoWatch`). Followed from
+    /// there, the session would chase itself.
+    Loop,
 }
 
 /// How many events the follower's tap holds between two polls. Set Tempo and
@@ -380,10 +394,55 @@ impl FollowTap {
     }
 }
 
+/// What a clock or tempo follower reads to tell its source from the session's own
+/// output: a tap on what the sync node sends and the [`EchoWatch`] over it.
+pub(crate) struct EchoGuard {
+    /// What the session's sync node sends; none when the session has no sync
+    /// node, which sends nothing to hear again.
+    sent: Option<FollowTap>,
+    watch: EchoWatch,
+    /// Whether the source has repeated what the session sent.
+    pub(crate) looped: bool,
+}
+
+impl EchoGuard {
+    /// A guard over `sent`.
+    pub(crate) fn new(sent: Option<EventTapReader>) -> Self {
+        Self {
+            sent: sent.map(|tap| FollowTap::new(tap, "sent")),
+            watch: EchoWatch::new(),
+            looped: false,
+        }
+    }
+
+    /// Reads what the sync node sent and whether `arrived` repeats it. A source
+    /// that does is the session's own clock: `looped` is set, and stays.
+    /// `output_delay` is how long after its frame the output sends an event.
+    pub(crate) fn hears(&mut self, arrived: &[(Ump, Seconds)], output_delay: Seconds) -> bool {
+        if let Some(sent) = &mut self.sent {
+            let rate = sent.rate();
+            for event in sent.heard() {
+                self.watch
+                    .sent(event.ump, event.frame.to_seconds(rate) + output_delay);
+            }
+        }
+        for &(ump, at) in arrived {
+            self.looped |= self.watch.heard(ump, at);
+        }
+        self.looped
+    }
+
+    /// Re-opens the sent tap at another rate; whether it did.
+    pub(crate) fn reopen<F: Float>(&mut self, graph: &mut Graph<F>) -> bool {
+        self.sent.as_mut().is_some_and(|sent| sent.reopen(graph))
+    }
+}
+
 /// The one tempo follower a session has: its core and its tap.
 pub(crate) struct Follow {
     core: TempoFollower,
     pub(crate) tap: FollowTap,
+    guard: EchoGuard,
 }
 
 /// The end of `follower`, for the explicit `unfollow_*` and the follower whose
@@ -412,22 +471,46 @@ pub(crate) struct FollowCx<'a> {
 }
 
 impl Follow {
-    /// A follower reading `tap`.
-    pub(crate) fn new(core: TempoFollower, tap: EventTapReader) -> Self {
+    /// A follower reading `tap`, which tells its source from the session's own
+    /// output by what `sent` reads off the sync node.
+    pub(crate) fn new(
+        core: TempoFollower,
+        tap: EventTapReader,
+        sent: Option<EventTapReader>,
+    ) -> Self {
         Self {
             core,
             tap: FollowTap::new(tap, "tempo"),
+            guard: EchoGuard::new(sent),
         }
     }
 
-    /// What the tap held, decoded, in order; counts what it lost.
-    pub(crate) fn heard(&mut self) -> Vec<Followed> {
+    /// Whether the source was the session's own output ([`EchoGuard`]).
+    pub(crate) fn looped(&self) -> bool {
+        self.guard.looped
+    }
+
+    /// Re-opens the taps at another rate; whether any reopened.
+    pub(crate) fn reopen<F: Float>(&mut self, graph: &mut Graph<F>) -> bool {
+        let tap = self.tap.reopen(graph);
+        self.guard.reopen(graph) || tap
+    }
+
+    /// What the tap held, decoded, in order; counts what it lost. A source that
+    /// repeats what the session sent ([`EchoGuard`]) is the session's own
+    /// output: nothing it said is applied, and `looped` is set.
+    pub(crate) fn heard(&mut self, output_delay: Seconds) -> Vec<Followed> {
+        let rate = self.tap.rate();
+        let events = self.tap.heard();
+        let arrived: Vec<(Ump, Seconds)> = events
+            .iter()
+            .map(|event| (event.ump, event.frame.to_seconds(rate)))
+            .collect();
+        if self.guard.hears(&arrived, output_delay) {
+            return Vec::new();
+        }
         let core = self.core;
-        self.tap
-            .heard()
-            .into_iter()
-            .filter_map(|e| core.step(e.ump))
-            .collect()
+        events.iter().filter_map(|e| core.step(e.ump)).collect()
     }
 }
 
@@ -822,21 +905,35 @@ enum Clock {
 pub(crate) struct ClockFollow {
     core: Clock,
     pub(crate) tap: FollowTap,
+    pub(crate) guard: EchoGuard,
     /// Whether the source has said Play and not Stop since.
     rolling: bool,
 }
 
 impl ClockFollow {
-    /// A follower of `kind` reading `tap`.
-    pub(crate) fn new(kind: ClockKind, tap: EventTapReader) -> Self {
+    /// A follower of `kind` reading `tap`, which tells its source from the
+    /// session's own clock by what `sent` reads off the sync node.
+    pub(crate) fn new(kind: ClockKind, tap: EventTapReader, sent: Option<EventTapReader>) -> Self {
         Self {
             core: match kind {
                 ClockKind::BeatClock => Clock::BeatClock(BeatClockFollower::new()),
                 ClockKind::Mtc => Clock::Mtc(MtcFollower::new()),
             },
             tap: FollowTap::new(tap, "clock"),
+            guard: EchoGuard::new(sent),
             rolling: false,
         }
+    }
+
+    /// Whether the source was the session's own output ([`EchoGuard`]).
+    pub(crate) fn looped(&self) -> bool {
+        self.guard.looped
+    }
+
+    /// Re-opens the taps at another rate; whether any reopened.
+    pub(crate) fn reopen<F: Float>(&mut self, graph: &mut Graph<F>) -> bool {
+        let tap = self.tap.reopen(graph);
+        self.guard.reopen(graph) || tap
     }
 
     /// The clock followed.
@@ -863,9 +960,14 @@ impl ClockFollow {
 
     /// Reads the tap, publishes the tempo it heard and reports lock changes
     /// into `out`; what the transport is asked to do, placed on beats, in order.
+    ///
+    /// A source that repeats what the session sent ([`EchoWatch`]) is the
+    /// session's own clock: nothing it said is applied and `looped` is set.
+    /// `output_delay` is how long after its frame the output sends an event.
     pub(crate) fn heard(
         &mut self,
         cx: &FollowCx<'_>,
+        output_delay: Seconds,
         out: &mut Vec<crate::SessionEvent<tutti_graph::NodeKey>>,
     ) -> Vec<Placed> {
         let rate = self.tap.rate();
@@ -876,6 +978,9 @@ impl ClockFollow {
             .into_iter()
             .map(|event| (event.ump, instant(event.frame)))
             .collect();
+        if self.guard.hears(&arrived, output_delay) {
+            return Vec::new();
+        }
         let stand = Stand::of(&cx.playhead);
         let map = cx.settings.tempo_map();
         let poll = Poll {
