@@ -50,9 +50,9 @@ pub(crate) enum Step {
     RequireCargoDeny,
     /// `deslop`'s probe: fails with the install hint when deslop-please is missing.
     RequireDeslop,
-    /// `dupes`' probe: fails with the install hint when Code Buster is not
-    /// installed at the version whose rules wrote `.code-buster-baseline`.
-    RequireCodeBuster,
+    /// `dupes`' probe: fails with the install hint when jscpd is not installed
+    /// at the version whose fingerprints wrote `.jscpd-baseline.json`.
+    RequireJscpd,
     /// `test-wasm`'s probe: fails when `wasm-bindgen-test-runner` is not at the
     /// version `Cargo.lock` pins for `wasm-bindgen`.
     RequireWasmRunner,
@@ -123,9 +123,8 @@ impl Step {
                 "deslop-please --help || fail (cargo install deslop-please --version 0.1.4 --locked)"
                     .to_owned()
             }
-            Step::RequireCodeBuster => {
-                "cb --version == cb 0.15.0 || fail (cargo install code-buster --version 0.15.0 --locked)"
-                    .to_owned()
+            Step::RequireJscpd => {
+                "jscpd --version == jscpd 5.4.3 || fail (npm install --global jscpd@5.4.3)".to_owned()
             }
             Step::LibtestJunit { cmd, path, .. } => {
                 format!("{} (its output as JUnit to {})", cmd.display(), path.display())
@@ -178,17 +177,17 @@ impl Step {
     }
 }
 
-/// `dupes`: Code Buster's duplicate-block findings, the ones `.code-buster-baseline`
-/// lists passing. `code-buster.toml` reports the maintainability group, which holds
-/// the rule, and excludes generated sources. `--no-cache` keeps the run off the
-/// user's cache directory.
+/// `dupes`: jscpd's clones over `.jscpd.json`'s paths (the Rust sources under
+/// `crates/` and `testing/`, 100 tokens or more, comments skipped, generated
+/// sources excluded), failing on one whose fingerprint `.jscpd-baseline.json`
+/// does not list.
 pub(crate) const DUPES: &str =
-    "cb --only duplicate-block --no-cache --baseline .code-buster-baseline --fail-on-issues";
+    "jscpd --baseline .jscpd-baseline.json --fail-on-new-clones --reporters console";
 
-/// `write-dupes-baseline`: rewrites `.code-buster-baseline`, the one path Code
-/// Buster writes a baseline to, with the tree's duplicate-block findings.
+/// `write-dupes-baseline`: rewrites `.jscpd-baseline.json` from the tree's
+/// clones and prints how many fingerprints it added and removed.
 pub(crate) const WRITE_DUPES_BASELINE: &str =
-    "cb baseline create --only duplicate-block --no-cache";
+    "jscpd --baseline .jscpd-baseline.json --update-baseline --reporters silent";
 
 /// `(name, arguments, what it does)`, in the justfile's order.
 pub(crate) const RECIPES: &[(&str, &str, &str)] = &[
@@ -211,6 +210,11 @@ pub(crate) const RECIPES: &[(&str, &str, &str)] = &[
         "test-wasm",
         "[--junit <path>]",
         "run the web suite under node (needs node, `wasm-bindgen-cli` at Cargo.lock's version); --junit also writes its results as JUnit",
+    ),
+    (
+        "test-web-browser",
+        "",
+        "run the Web MIDI suite in headless Chrome (needs Chrome, a chromedriver of its version on PATH or as CHROMEDRIVER, `wasm-bindgen-cli` at Cargo.lock's version, and the virtual port `cargo run -p tutti-web-test --example virtual_loopback` publishes on macOS)",
     ),
     (
         "test-all",
@@ -493,13 +497,13 @@ pub(crate) const RECIPES: &[(&str, &str, &str)] = &[
     (
         "dupes",
         "",
-        "Code Buster's duplicate-block rule, failing on a repeated block .code-buster-baseline \
-         does not list (needs code-buster 0.15.0; no build)",
+        "jscpd's clones, failing on one .jscpd-baseline.json does not list (needs jscpd 5.4.3; \
+         no build)",
     ),
     (
         "write-dupes-baseline",
         "",
-        "rewrite .code-buster-baseline from the tree's duplicate blocks",
+        "rewrite .jscpd-baseline.json from the tree's clones",
     ),
     (
         "write-deslop-allow",
@@ -786,6 +790,20 @@ impl Planner<'_> {
                     }),
                 }
             }
+            "test-web-browser" => {
+                if !args.is_empty() {
+                    return Err("`test-web-browser` takes no arguments".into());
+                }
+                self.out.push(Step::RequireWasmRunner);
+                // The profile that grants `midi` and `midi_sysex`, which a headless Chrome cannot prompt for.
+                let profile = self.ctx.root.join("testing/tutti-web-test/webdriver.json");
+                self.run(
+                    Cmd::sh(
+                        "cargo test --locked --target wasm32-unknown-unknown -p tutti-web-test --features browser --test browser",
+                    )
+                    .env("WASM_BINDGEN_TEST_WEBDRIVER_JSON", profile.display().to_string()),
+                );
+            }
             "check-features" => self.lines(CHECK_FEATURES),
             "test-features" => self.lines(TEST_FEATURES),
             "miri" => self.lines(MIRI),
@@ -1012,11 +1030,11 @@ impl Planner<'_> {
                 self.lines(&["deslop-please --allow xtask/deslop.allow"]);
             }
             "dupes" => {
-                self.out.push(Step::RequireCodeBuster);
+                self.out.push(Step::RequireJscpd);
                 self.lines(&[DUPES]);
             }
             "write-dupes-baseline" => {
-                self.out.push(Step::RequireCodeBuster);
+                self.out.push(Step::RequireJscpd);
                 self.lines(&[WRITE_DUPES_BASELINE]);
             }
             "write-deslop-allow" => {

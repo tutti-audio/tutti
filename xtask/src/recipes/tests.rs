@@ -250,18 +250,18 @@ fn deny_probes_cargo_deny_first() {
 }
 
 #[test]
-fn dupes_probes_code_buster_first_and_reads_the_baseline() {
+fn dupes_probes_jscpd_first_and_reads_the_baseline() {
     let steps = plan("dupes", &[], &ctx()).unwrap();
-    assert_eq!(steps[0], Step::RequireCodeBuster);
+    assert_eq!(steps[0], Step::RequireJscpd);
     assert_eq!(
         steps[1].display(),
-        "cb --only duplicate-block --no-cache --baseline .code-buster-baseline --fail-on-issues"
+        "jscpd --baseline .jscpd-baseline.json --fail-on-new-clones --reporters console"
     );
     let steps = plan("write-dupes-baseline", &[], &ctx()).unwrap();
-    assert_eq!(steps[0], Step::RequireCodeBuster);
+    assert_eq!(steps[0], Step::RequireJscpd);
     assert_eq!(
         steps[1].display(),
-        "cb baseline create --only duplicate-block --no-cache"
+        "jscpd --baseline .jscpd-baseline.json --update-baseline --reporters silent"
     );
 }
 
@@ -532,4 +532,25 @@ fn test_wasm_junit_wraps_the_run_in_a_junit_step() {
         )
     );
     assert!(plan("test-wasm", &["--xml".into(), "x".into()], &ctx()).is_err());
+}
+
+/// `test-web-browser` builds only the browser binary with its feature and hands the runner
+/// the profile that grants MIDI.
+#[test]
+fn test_web_browser_runs_the_browser_binary_with_the_midi_profile() {
+    let steps = dry("test-web-browser", &[]);
+    assert_eq!(steps.len(), 2);
+    assert!(
+        steps[1].contains("--features browser --test browser"),
+        "{}",
+        steps[1]
+    );
+    assert!(
+        steps[1].contains(
+            "WASM_BINDGEN_TEST_WEBDRIVER_JSON=/repo/testing/tutti-web-test/webdriver.json"
+        ),
+        "{}",
+        steps[1]
+    );
+    assert!(plan("test-web-browser", &["--ports".into()], &ctx()).is_err());
 }

@@ -1,0 +1,15 @@
+{
+  "path": [
+    "crates",
+    "testing"
+  ],
+  "format": [
+    "rust"
+  ],
+  "ignore": [
+    "crates/tutti-winmidi2-ffi/src/bindings.rs"
+  ],
+  "minLines": 1,
+  "minTokens": 100,
+  "mode": "weak"
+}
