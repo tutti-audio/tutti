@@ -2,10 +2,10 @@
 
 use tutti_buffers::ChannelTopology;
 use tutti_engine::StreamFault;
-use tutti_graph::{BusOutputPort, CommitError, NodeKey, Wired};
+use tutti_graph::{CommitError, NodeKey, Wired};
 use tutti_units::SampleRate;
 
-use crate::{BusInputPort, ChannelEdge, EventEdge, MainOutputReader, ReplaceRefused};
+use crate::{MainOutputReader, ReplaceRefused, WireEnds};
 
 /// Something an [`update`](crate::Session::update) found for the host.
 ///
@@ -57,32 +57,24 @@ pub enum SessionEvent<K = &'static str> {
         key: K,
     },
     /// A node re-inserted with a narrower shape (a plugin whose ports changed,
-    /// a node re-declared at a new width) lost wiring to the ports it no
-    /// longer has. Reported once, by the update that commits the re-insert,
-    /// per node: the audio edges, the event edges and the bus edges (main output feeds
-    /// included) that were dropped, by the ports the app named them with.
-    /// Edges to the ports the node still has are kept, gains included. A
-    /// refused commit reports nothing: the record waits for the update whose
-    /// commit lands.
+    /// a parked swap that landed narrower) lost the edges of wires the app
+    /// declared: `wires` are those declared wires, by their ends. Reported once,
+    /// by the update that commits the re-insert, per node. Edges to the ports
+    /// the node still has are kept, gains included. A refused commit reports
+    /// nothing: the record waits for the update whose commit lands.
     ///
-    /// A feedback edge is listed as the pair of ports it joined (its delay
-    /// is not part of a [`ChannelEdge`]). A modulation route onto a
-    /// dropped edge, or a param or edge-gain lane the node's lost event
-    /// outputs drove, is not listed: the route stays declared and reads
-    /// unresolved (`Problem::Unresolved`) until its target
-    /// is wired again.
+    /// Only a wire a patch declared is listed, never a per-channel edge: the
+    /// edges of the session's own parts and of nodes added to the graph by hand
+    /// are not. A wire a patch loses to a narrower node in the patch itself is
+    /// in [`Patched::dormant`](crate::Patched::dormant), not here. A modulation
+    /// route onto a dropped edge, or a param or edge-gain lane the node's lost
+    /// event outputs drove, is not listed: the route stays declared and reads
+    /// unresolved (`Problem::Unresolved`) until its target is wired again.
     Unwired {
-        /// The node whose re-insert dropped the wiring.
-        node: NodeKey,
-        /// The audio edges dropped, into or out of the node (a feedback edge
-        /// as the pair of ports it joined).
-        edges: Vec<ChannelEdge>,
-        /// The event edges dropped, into or out of the node.
-        event_edges: Vec<EventEdge>,
-        /// The bus edges dropped, into or out of the node, as the app wired
-        /// them: the source bus and the sink, a node's input bus or the
-        /// main output.
-        bus_edges: Vec<(BusOutputPort, BusInputPort)>,
+        /// The key of the node whose re-insert dropped the wiring.
+        key: K,
+        /// The declared wires that lost an edge, in key order.
+        wires: Vec<WireEnds<K>>,
     },
     /// A node with a bus besides its main one (an aux or sidechain bus, a
     /// plugin's) had its audio wiring changed: a port gained its first source or
@@ -270,17 +262,8 @@ impl SessionEvent<NodeKey> {
             Self::Device(event) => SessionEvent::Device(event.named(name)?),
             Self::CommitRefused(refused) => SessionEvent::CommitRefused(refused),
             Self::Committed => SessionEvent::Committed,
-            Self::Unwired {
-                node,
-                edges,
-                event_edges,
-                bus_edges,
-            } => SessionEvent::Unwired {
-                node,
-                edges,
-                event_edges,
-                bus_edges,
-            },
+            // Named from the declared wires at the drain, which holds them.
+            Self::Unwired { .. } => return None,
             Self::Rewired { key, was, now } => SessionEvent::Rewired {
                 key: name(key)?,
                 was,

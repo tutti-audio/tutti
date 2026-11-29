@@ -59,7 +59,7 @@ use tutti_midi_protocol::{
 };
 use tutti_ump::{
     Address, Attribute, CCNumber, Message, MidiChannel, MidiGroup, NoteId, NoteNumber,
-    NoteVelocity, RegisteredData, Rpn, U7, Ump, Voice2,
+    NoteVelocity, RegisteredData, Rpn, StateValue, U7, Ump, Voice2,
 };
 use tutti_units::{Amplitude, Losses, Seconds, Semitones};
 
@@ -788,9 +788,13 @@ impl VoiceAllocator {
             Voice2::NoteOff { note, velocity, .. } => {
                 self.note_off(channel, note, velocity, patch, levels);
             }
-            Voice2::ControlChange { .. } | Voice2::ChannelPressure(_) | Voice2::PitchBend(_) => {
-                self.set_state(channel, message);
+            Voice2::ControlChange { controller, value } => {
+                self.set_state(channel, StateValue::Controller { controller, value });
             }
+            Voice2::ChannelPressure(pressure) => {
+                self.set_state(channel, StateValue::Pressure(pressure));
+            }
+            Voice2::PitchBend(bend) => self.set_state(channel, StateValue::Bend(bend)),
             // The channel's registered parameters: the pitch bend sensitivity
             // (RPN 0), the Channel Fine and Coarse Tuning (RP-022: RPN 1 and 2) and
             // the Modulation Depth Range (CA-026: RPN 5). The data is the MIDI
@@ -1643,8 +1647,8 @@ impl VoiceAllocator {
             // the translator, which keeps the selection.
             Effect::ResetControllers => {
                 for state in tutti_ump::ChannelState::RESET_ALL_CONTROLLERS {
-                    if let Some(message) = state.reset_value() {
-                        self.set_state(channel, message);
+                    if let Some(value) = state.reset_value() {
+                        self.set_state(channel, value);
                     }
                 }
                 self.each_channel(covers, |s, ch| {
@@ -1660,23 +1664,22 @@ impl VoiceAllocator {
 
     /// What a Control Change, Channel Pressure or Pitch Bend does to
     /// `channel`: [`step`](Self::step)'s and a Reset All Controllers's one path.
-    fn set_state(&mut self, channel: MidiChannel, message: Voice2) {
-        match message {
-            Voice2::ControlChange { controller, value } => {
+    fn set_state(&mut self, channel: MidiChannel, value: StateValue) {
+        match value {
+            StateValue::Controller { controller, value } => {
                 let value = value.to_u7();
                 match Controller::effect(controller, value) {
                     Some(effect) => self.effect(channel, effect),
                     None => self.controller(channel, controller, value),
                 }
             }
-            Voice2::ChannelPressure(pressure) => {
+            StateValue::Pressure(pressure) => {
                 self.channels[channel.index()].set_pressure(pressure.normalized());
             }
-            Voice2::PitchBend(bend) => {
+            StateValue::Bend(bend) => {
                 let position = bend.bipolar();
                 self.bend(channel, |b| b.position = position);
             }
-            _ => {}
         }
     }
 

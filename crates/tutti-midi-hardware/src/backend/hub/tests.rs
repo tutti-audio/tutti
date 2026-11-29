@@ -124,19 +124,12 @@ fn every_waiter_of_a_failed_start_shares_its_cause() {
 }
 
 #[test]
-fn a_thread_that_ends_after_the_client_is_made_changes_nothing() {
-    let mut state = HubState::new();
-    assert!(state.ready());
-    assert!(!state.ended(false));
-    assert!(matches!(state, HubState::Ready));
-}
-
-#[test]
 fn ready_is_terminal() {
     let mut state = HubState::new();
     assert!(state.ready());
     assert!(!state.failed(error(), None));
     assert!(!state.ready());
+    assert!(!state.ended(false));
     assert_eq!(
         state.begin(false).0,
         Round {

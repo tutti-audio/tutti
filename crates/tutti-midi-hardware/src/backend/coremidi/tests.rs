@@ -69,34 +69,6 @@ fn capability_is_read_from_the_endpoint_not_assumed() {
     assert!(!carries_midi2_only(&cap));
 }
 
-/// The `Midi2` direction is covered by the real-device enumeration above
-/// (every endpoint on this machine reports MIDI 2.0), so a hardcoded
-/// `midi1()` would fail *there*. Pinning it here too would need a
-/// MIDI-2.0-protocol endpoint to hand `endpoint_capability` as an
-/// `Endpoint` — `UmpVirtualEndpoint` keeps its `MIDIEndpointRef`
-/// private, and widening that API purely for a test is the wrong trade.
-/// Between the two, neither constant survives.
-#[test]
-fn a_midi2_endpoint_is_covered_by_enumeration() {
-    let backend = CoreMidiEndpoints::new();
-    let any_midi2 = backend
-        .inputs()
-        .unwrap()
-        .into_iter()
-        .chain(backend.outputs().unwrap())
-        .any(|e| e.capability.active().protocol == Protocol::Midi2);
-
-    // Not an assertion: a machine with no MIDI-2.0 endpoint is legitimate,
-    // and asserting here would fail spuriously on CI. Reported so a reader
-    // knows whether this ran.
-    if !any_midi2 {
-        eprintln!(
-            "note: no MIDI-2.0 endpoint on this machine; the Midi2 direction \
-             of capability reading is uncovered here"
-        );
-    }
-}
-
 /// **A packet sent `At` a future instant is held by CoreMIDI until then, and
 /// one sent `Now` goes at once**: the stamp each gets is pinned in `host_time`'s
 /// tests; here CoreMIDI schedules them. A virtual UMP endpoint receives the

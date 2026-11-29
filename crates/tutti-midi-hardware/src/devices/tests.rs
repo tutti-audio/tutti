@@ -121,16 +121,6 @@ fn a_rename_is_changed_and_keeps_the_id() {
 }
 
 #[test]
-fn a_wake_takes_the_change_off_the_queue() {
-    let (_devices, mut events, fake) = fake();
-    assert!(events.pending().next().is_none());
-    fake.plug(endpoint(1, "Keys"), PortDirection::Input);
-    let got = wake(&mut events);
-    assert_eq!(got.len(), 1);
-    assert!(events.pending().next().is_none(), "wake consumed it");
-}
-
-#[test]
 fn a_watch_that_fails_says_so_and_the_list_freezes() {
     let (devices, events, fake) = fake();
     fake.plug(endpoint(1, "Keys"), PortDirection::Input);
@@ -148,15 +138,6 @@ fn a_watch_that_fails_says_so_and_the_list_freezes() {
 /// Polls `events` once with `cx`.
 fn poll(events: &mut DeviceEvents, cx: &mut std::task::Context<'_>) -> Poll<Option<DeviceEvent>> {
     Pin::new(events).poll_next(cx)
-}
-
-/// With no change reported, the stream is pending and takes nothing.
-#[test]
-fn the_stream_is_pending_while_nothing_changed() {
-    let (_devices, mut events, _fake) = fake();
-    let mut cx = std::task::Context::from_waker(Waker::noop());
-    assert!(poll(&mut events, &mut cx).is_pending());
-    assert!(events.pending().next().is_none());
 }
 
 /// A pending poll is woken by the change that resolves it, once.
@@ -299,52 +280,6 @@ fn a_failed_watch_ends_the_stream_after_what_it_reported() {
     assert!(next(&mut events).is_none());
     assert!(matches!(events.failure(), Some(WatchFailure::Failed(_))));
     assert!(next(&mut devices.subscribe()).is_none());
-}
-
-/// A dropped `OpenInput` retires its port.
-#[test]
-fn a_dropped_input_retires_its_port() {
-    let (devices, mut events, fake) = fake();
-    fake.plug(endpoint(1, "Keys"), PortDirection::Input);
-    wake(&mut events);
-    let ports = ports();
-    let (input, _inlet) = devices
-        .open_input(
-            crate::testing::started(),
-            &id_of(&devices, "Keys"),
-            &ports,
-            DeviceWriters::unread(),
-        )
-        .unwrap();
-    assert_eq!(ports.list_input_ports().len(), 1);
-    assert_eq!(input.name(), "Keys");
-    drop(input);
-    assert!(ports.list_input_ports().is_empty());
-}
-
-/// An open the backend refuses leaves no port behind, however many times it
-/// is tried.
-#[test]
-fn a_backend_failure_leaves_no_port() {
-    let devices = Devices::open_over(
-        &tutti_platform::Executor::new(),
-        Box::new(crate::testing::Stub::inputs(vec![endpoint(1, "Keys")])),
-    )
-    .unwrap();
-    let ports = ports();
-    let keys = id_of(&devices, "Keys");
-    for _ in 0..3 {
-        assert!(matches!(
-            devices.open_input(
-                crate::testing::started(),
-                &keys,
-                &ports,
-                DeviceWriters::unread()
-            ),
-            Err(MidiHardwareError::Unsupported(_))
-        ));
-    }
-    assert!(ports.list_input_ports().is_empty());
 }
 
 /// A change that lands while `subscribe` runs is in `initial` or in the

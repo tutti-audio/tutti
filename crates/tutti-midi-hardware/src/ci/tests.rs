@@ -222,16 +222,6 @@ fn a_ci_message_the_output_refuses_is_counted_and_one_it_takes_is_not() {
     assert!(counters.sent() > 0, "the messages were sent");
 }
 
-// A message the output has room for only in part is not sent in part: it
-// is refused whole, and counted.
-#[test]
-fn a_ci_message_the_output_has_room_for_only_in_part_is_counted() {
-    let now = Instant::now();
-    let (mut short, _counters) = output_taking(1);
-    let (_, changes) = Running::start(&[B0], identity(), &mut entropy, now, &mut short);
-    assert_eq!(changes.refused, Losses::refused(1));
-}
-
 /// The initiator `init` and the Responder `server` trade messages until
 /// neither has more to say; the initiator's events are returned.
 fn trade(

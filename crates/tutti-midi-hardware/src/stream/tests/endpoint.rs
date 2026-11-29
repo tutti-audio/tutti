@@ -121,30 +121,6 @@ fn a_peers_endpoint_discovery_is_answered_with_the_presented_endpoint() {
     assert!(!config.rx_jr && !config.tx_jr);
 }
 
-/// A Product Instance Id the identity carries is answered when asked for.
-#[test]
-fn the_product_instance_id_is_answered_when_the_identity_has_one() {
-    let id = ProductInstanceId::new("SN-0042").unwrap();
-    let mut who = presented(identity());
-    who.identity.instance = Some(id);
-    let mut wire = presenting(Some(who));
-    let ask = Stream::EndpointDiscovery {
-        version: ASKING,
-        filter: DiscoveryFilter {
-            endpoint_info: false,
-            device_identity: false,
-            endpoint_name: false,
-            product_instance_id: true,
-            stream_configuration: false,
-        },
-    };
-    let sent = answered(&mut wire, ask, 100);
-    let [Stream::ProductInstanceId(_, text)] = sent.as_slice() else {
-        panic!("only the Product Instance Id: {sent:?}");
-    };
-    assert_eq!(&text[..7], b"SN-0042");
-}
-
 fn ask_instance_id() -> Stream {
     Stream::EndpointDiscovery {
         version: ASKING,

@@ -21,7 +21,7 @@ use tutti_buffers::MaxBlock;
 use tutti_plugin_db::PluginDb;
 use tutti_plugin_db::{Catalog, CatalogConfig, Hosting};
 use tutti_plugin_types::{Locator, PluginId};
-use tutti_session::{Committed, PluginChange, Session, SessionEvent};
+use tutti_session::{Committed, PluginChange, Session, SessionEvent, WireEnds, WireStart};
 use tutti_units::{SampleRate, Samples};
 
 use crate::support::clap_probe;
@@ -419,33 +419,58 @@ fn a_restore_applies_the_saved_state_to_a_served_plugin() {
 struct Rebound {
     s: Session,
     node: tutti_session::Key<tutti_session::AnyPlugin>,
-    a: tutti_session::Key<tutti_graph::ForkByClone<tutti_nodes::testing::Const>>,
-    b: tutti_session::Key<tutti_graph::ForkByClone<tutti_nodes::testing::Const>>,
 }
 
 fn rebound(layout: u32) -> Rebound {
+    rebound_with(layout, |_| {})
+}
+
+/// [`rebound`] with the declarations `extra` adds to its patch.
+fn rebound_with(
+    layout: u32,
+    extra: impl FnOnce(&mut tutti_session::Declarations<&'static str, tutti_session::Graph>),
+) -> Rebound {
     use tutti_graph::ForkByClone;
     use tutti_nodes::testing::Const;
-    use tutti_session::MainOutput;
+    use tutti_session::{Declarations, MainOutput, Mention, NodeDecl, PluginDecl};
     probe().set(ClapSwitch::PortLayout, layout);
     probe().set(ClapSwitch::RenderMode, 2);
     let (catalog, _dir) = catalog();
     let mut s = session();
-    let node = declare(&mut s, &catalog, &id(), Hosting::InProcess);
-    let g = s.graph();
-    let a = g.add(ForkByClone(Const::mono(0.25)));
-    let b = g.add(ForkByClone(Const::mono(0.5)));
-    for (from, to) in [
-        (tutti_session::OutputPort::new(a, 0), node.input(0)),
-        (tutti_session::OutputPort::new(b, 0), node.input(1)),
-        (node.output(0), MainOutput::channel(0)),
-        (node.output(1), MainOutput::channel(1)),
-    ] {
-        g.connect(from, to).unwrap().unfaded();
-    }
+    let loaded = s
+        .open_from(
+            tutti_fixtures::main_thread(),
+            &catalog,
+            &id(),
+            Hosting::InProcess,
+            None,
+        )
+        .unwrap();
+    let mut d = Declarations::<&'static str, tutti_session::Graph>::default();
+    d.extend([
+        NodeDecl::new("a", ForkByClone(Const::mono(0.25))),
+        NodeDecl::new("b", ForkByClone(Const::mono(0.5))),
+        NodeDecl::new("pair", ForkByClone(Const::new(0.0, ChannelLayout::STEREO))),
+    ]);
+    d.extend([
+        Mention::new("a")
+            .output(0)
+            .connect(Mention::new(PLUGIN).input(0))
+            .unfaded(),
+        Mention::new("b")
+            .output(0)
+            .connect(Mention::new(PLUGIN).input(1))
+            .unfaded(),
+    ]);
+    d.extend([Mention::new("pair").connect(Mention::new(PLUGIN)).unfaded()]);
+    d.extend([Mention::new(PLUGIN).connect(MainOutput).unfaded()]);
+    d.extend([PluginDecl::new(PLUGIN, loaded)]);
+    extra(&mut d);
+    s.patch(d).expect("declares");
+    let node = s.plugin_key(&PLUGIN).expect("declared");
     // Commits the wiring.
     let _ = s.update();
-    Rebound { s, node, a, b }
+    Rebound { s, node }
 }
 
 impl Rebound {
@@ -536,13 +561,11 @@ impl Rebound {
     }
 }
 
-fn unwired_of(
-    events: &[SessionEvent],
-) -> Vec<(tutti_graph::NodeKey, Vec<tutti_session::ChannelEdge>)> {
+fn unwired_of(events: &[SessionEvent]) -> Vec<(&'static str, Vec<WireEnds<&'static str>>)> {
     events
         .iter()
         .filter_map(|event| match event {
-            SessionEvent::Unwired { node, edges, .. } => Some((*node, edges.clone())),
+            SessionEvent::Unwired { key, wires } => Some((*key, wires.clone())),
             _ => None,
         })
         .collect()
@@ -741,26 +764,35 @@ fn the_successor_is_silent_and_unreported_between_the_cut_and_the_hand_over() {
 /// layout (no inputs): the two edges into its inputs are `Unwired`, once, and
 /// its outputs, still wired to the main output, carry the plugin's tags.
 fn a_plugin_that_narrows_its_ports_reports_the_wiring_it_lost() {
-    use tutti_session::{ChannelEdge, OutputPort};
+    use tutti_session::ChannelEnds;
     let mut r = rebound(0);
     let node = r.node;
-    let (a, b) = (r.a, r.b);
     assert!(r.renders());
 
     r.change_ports(2);
     let events = r.until("the narrower node", |s| {
         s.graph_ref().node_inputs(node).is_ok_and(|n| n == 0)
     });
-    let [(unwired_node, mut edges)] = <[_; 1]>::try_from(unwired_of(&events))
+    let [(key, wires)] = <[_; 1]>::try_from(unwired_of(&events))
         .unwrap_or_else(|v| panic!("one Unwired for the re-inserted key, got {v:?}"));
-    assert_eq!(unwired_node, node.erase());
-    edges.sort();
-    let mut want = vec![
-        ChannelEdge::new(OutputPort::new(a, 0), node.input(0)),
-        ChannelEdge::new(OutputPort::new(b, 0), node.input(1)),
-    ];
-    want.sort();
-    assert_eq!(edges, want, "exactly the edges into the inputs it lost");
+    assert_eq!(key, PLUGIN);
+    let into = |source, input| {
+        WireEnds::Channel(ChannelEnds {
+            source,
+            output: 0,
+            sink: PLUGIN,
+            input,
+        })
+    };
+    assert_eq!(
+        wires,
+        [
+            WireEnds::Main("pair", Some(PLUGIN)),
+            into("a", 0),
+            into("b", 1)
+        ],
+        "exactly the declared wires into the inputs it lost, in key order"
+    );
     assert_eq!(r.s.graph_ref().node_outputs(node).unwrap(), 2);
     let deadline = Instant::now() + Duration::from_secs(30);
     while !r.renders() {
@@ -770,6 +802,49 @@ fn a_plugin_that_narrows_its_ports_reports_the_wiring_it_lost() {
     }
     let events = r.s.update();
     assert!(unwired_of(&events).is_empty(), "reported once");
+    r.s.close(tutti_fixtures::main_thread());
+}
+
+/// **A main bus wire that kept its pairings is not listed beside a channel wire
+/// between the same two nodes that lost its edge.** The plugin has an aux output
+/// (output 2); `thru` takes its main bus (a `Main` wire) and its aux output on
+/// input 0 (a `Channel` wire). Narrowed to the stereo layout, only the aux
+/// wire lost its edge, and it alone is listed.
+fn a_main_wire_that_kept_its_pairings_is_not_listed_beside_a_channel_wire_that_lost_its_edge() {
+    use tutti_graph::ForkByClone;
+    use tutti_nodes::testing::Through;
+    use tutti_session::{ChannelEnds, Mention, NodeDecl};
+    let mut r = rebound_with(1, |d| {
+        d.extend([NodeDecl::new(
+            "thru",
+            ForkByClone(Through::new(ChannelLayout::STEREO)),
+        )]);
+        d.extend([Mention::new(PLUGIN).connect(Mention::new("thru")).unfaded()]);
+        d.extend([Mention::new(PLUGIN)
+            .output(2)
+            .connect(Mention::new("thru").input(0))
+            .unfaded()]);
+    });
+    let node = r.node;
+    r.until("a block", |s| s.graph_ref().node_outputs(node).is_ok());
+
+    r.change_ports(0);
+    let events = r.until("the narrower node", |s| {
+        s.graph_ref().node_outputs(node).is_ok_and(|n| n == 2)
+    });
+    let [(key, wires)] = <[_; 1]>::try_from(unwired_of(&events))
+        .unwrap_or_else(|v| panic!("one Unwired for the re-inserted key, got {v:?}"));
+    assert_eq!(key, PLUGIN);
+    assert_eq!(
+        wires,
+        [WireEnds::Channel(ChannelEnds {
+            source: PLUGIN,
+            output: 2,
+            sink: "thru",
+            input: 0,
+        })],
+        "the aux wire alone: the main wire kept every pairing"
+    );
     r.s.close(tutti_fixtures::main_thread());
 }
 
@@ -1057,6 +1132,7 @@ a_save_after_a_write_states_it_pending_and_a_restore_replays_it,
 a_restore_applies_the_saved_state_to_a_served_plugin,
 a_plugin_that_widens_its_ports_is_re_inserted_wider,
 a_plugin_that_narrows_its_ports_reports_the_wiring_it_lost,
+a_main_wire_that_kept_its_pairings_is_not_listed_beside_a_channel_wire_that_lost_its_edge,
 the_predecessor_still_renders_the_plugin_while_the_commit_that_carries_its_successor_is_refused,
 the_plugin_moves_to_its_successor_when_a_commit_succeeds,
 the_successor_is_silent_and_unreported_between_the_cut_and_the_hand_over,

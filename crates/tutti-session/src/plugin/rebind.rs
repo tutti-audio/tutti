@@ -16,7 +16,7 @@
 //! the new node, and the record follows the new node's controls.
 //!
 //! The wiring to the ports the new shape keeps stays, and the wiring to the
-//! ports it lacks is reported as [`SessionEvent::Unwired`] by the update that
+//! ports it lacks is reported, by the declared wires it cost, as [`SessionEvent::Unwired`] by the update that
 //! commits the swap. The plugin keeps running. Its Processor is recalled at the
 //! move, returned by the node it replaces at that node's next block (or when
 //! the node is dropped, which hands it back unstopped for the pump to stop), and lent to the new node at
