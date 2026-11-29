@@ -21,7 +21,7 @@ mod inform;
 
 use tutti_plugin_db::Hosting;
 
-macro_rules! both_hostings {
+macro_rules! by_hosting {
     (both: [$($case:ident,)*], in_process: [$($only:ident,)*],) => {
         const CASES: &[(&str, fn())] = &[
             $(
@@ -44,7 +44,7 @@ macro_rules! both_hostings {
     };
 }
 
-inform::cases!(both_hostings);
+inform::cases!(by_hosting);
 
 fn main() {
     tutti_fixtures::main_thread_cases(CASES);
