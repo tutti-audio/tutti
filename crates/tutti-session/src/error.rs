@@ -74,7 +74,7 @@ impl From<NoSuchNode> for ConnectError {
     }
 }
 
-/// Why [`Session::add_input`] could not take its ring.
+/// Why a capture input's ring was refused.
 #[derive(Clone, Copy, Debug, PartialEq, Error)]
 #[non_exhaustive]
 pub enum InletError {
@@ -434,7 +434,7 @@ pub enum Error {
         undo: Box<Error>,
     },
 
-    /// An input's ring was refused ([`Session::add_input`]).
+    /// A capture input's ring was refused.
     #[error(transparent)]
     Inlet(#[from] InletError),
 

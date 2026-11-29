@@ -47,7 +47,7 @@ use tutti_graph::CompileError;
 use tutti_graph::{BusOutputPort, Buses, EdgeFade, EdgeGain, FeedbackFrom, NodeBus};
 use tutti_graph::{
     CommitError, EdgeGainError, Editor, EventEdge, EventInputPort, EventOutputPort, Executor, Fade,
-    InletNode, InletRing, IntoNode, MeterReader, Prepare, RenderMode,
+    IntoNode, MeterReader, Prepare, RenderMode,
 };
 use tutti_graph::{
     Edge as RawEdge, EdgeId, InputPort as RawIn, NodeKey, OutputPort as RawOut, PortSink,
@@ -58,6 +58,8 @@ use tutti_graph::{
     EventCapacity, EventInletNode, EventInletWriter, EventTapId, MeterId, MeterSpec, MissingSource,
     TapId,
 };
+#[cfg(feature = "capture")]
+use tutti_graph::{InletNode, InletRing};
 use tutti_graph::{NodeParts, ParamSet};
 use tutti_rt::Mint;
 #[cfg(feature = "plugin")]
@@ -72,14 +74,16 @@ mod wiring;
 pub use observe::{MainOutputReader, Meters, NotReopened, Reopened, Taps};
 pub(crate) use wiring::Pending;
 
+#[cfg(feature = "capture")]
+use crate::InletError;
 use crate::key::{
     BusEnd, BusInputPort, BusWire, Disconnection, Fanin, InEnd, Inlet, MainSink, Outlet, Removal,
     SetSources, Wire,
 };
 use crate::value::{GainTarget, GainTargetError, Outgoing, ValueTable, Write};
 use crate::{
-    ChannelEdge, ConnectError, Connection, DeclarationError, InletError, InputPort, Key,
-    NoSuchNode, OutputPort, RemoveError, SetRateError,
+    ChannelEdge, ConnectError, Connection, DeclarationError, InputPort, Key, NoSuchNode,
+    OutputPort, RemoveError, SetRateError,
 };
 
 /// The largest block a device's graph is prepared for.
@@ -1096,6 +1100,7 @@ impl<F: Float> Graph<F> {
     ///
     /// [`InletError::RateMismatch`] when the ring's rate is not the graph's;
     /// nothing is opened.
+    #[cfg(feature = "capture")]
     pub(crate) fn add_inlet(
         &mut self,
         ring: InletRing<F>,
@@ -1106,6 +1111,7 @@ impl<F: Float> Graph<F> {
 
     /// The node for `ring`, once its rate is the graph's: what
     /// [`add_inlet`](Self::add_inlet) adds and an input's reopening swaps in.
+    #[cfg(feature = "capture")]
     pub(crate) fn inlet_node(&self, ring: InletRing<F>) -> Result<InletNode<F>, InletError> {
         let graph = self.editor.prepare().sample_rate();
         if ring.rate() != graph {

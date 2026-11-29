@@ -1196,7 +1196,7 @@ impl<K: AppKey, C: Clock> Session<K, C> {
         Ok(Key::new(stored.node))
     }
 
-    /// Lends the writer of the audio inlet declared as [`InletDecl`](crate::InletDecl)
+    /// Lends the writer of the audio inlet declared as [`InletDecl`]
     /// under `key`: the producer's end of its ring, which a thread of the
     /// app's own fills with
     /// [`push_interleaved`](TapWriter::push_interleaved). The first call takes
@@ -1214,7 +1214,7 @@ impl<K: AppKey, C: Clock> Session<K, C> {
     }
 
     /// Lends the writer of the event inlet declared as
-    /// [`EventInletDecl`](crate::EventInletDecl) under `key`, as
+    /// [`EventInletDecl`] under `key`, as
     /// [`inlet_writer`](Self::inlet_writer) lends an audio inlet's: a later call
     /// opens a new ring, and a push through the writer before it answers
     /// [`PushError::Disconnected`](tutti_rt::PushError::Disconnected) once the

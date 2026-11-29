@@ -80,7 +80,7 @@ use crate::node::{Cx, IntoNode, Node, NodeParts, Prepare, Status};
 /// use tutti_buffers::ChannelLayout;
 ///
 /// let (ring, mut producer) =
-///     InletRing::pair(ChannelLayout::STEREO, Samples::new(64), SampleRate::SR_48K);
+///     InletRing::<f32>::pair(ChannelLayout::STEREO, Samples::new(64), SampleRate::SR_48K);
 /// producer.push_interleaved(Interleaved::new(&[0.5, -0.5], ChannelLayout::STEREO)?).expect("the ring is read");
 /// assert_eq!(ring.rate(), SampleRate::SR_48K);
 /// assert_eq!(ring.layout(), ChannelLayout::STEREO);
@@ -144,7 +144,7 @@ impl<F: Float> InletRing<F> {
 /// use tutti_buffers::ChannelLayout;
 ///
 /// let (ring, mut producer) =
-///     InletRing::pair(ChannelLayout::STEREO, Samples::new(64), SampleRate::SR_48K);
+///     InletRing::<f32>::pair(ChannelLayout::STEREO, Samples::new(64), SampleRate::SR_48K);
 /// let node = InletNode::new(ring);
 /// let frame = Interleaved::new(&[0.5, -0.5], ChannelLayout::STEREO)?;
 /// producer.push_interleaved(frame).expect("the ring is read"); // one stereo frame, from any thread
