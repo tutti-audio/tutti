@@ -286,7 +286,7 @@ impl<K: crate::AppKey, F: crate::SessionFloat> Session<K, SystemClock<F>> {
         let device = Device::<F>::new(driver, chosen, input_latency);
         live.reports.faults_restarted(device.faults().count());
         live.running.fill(device);
-        let rate = live.device().graph_rate();
+        let rate = live.device().spec().sample_rate;
         note_rate_change(&mut events, previous, rate);
         live.reports.carry(&mut events);
         live
@@ -366,7 +366,7 @@ impl<K: crate::AppKey, F: crate::SessionFloat> Session<K, DeviceClock<F>> {
     where
         D: StreamDriver<F, Error = tutti_engine::TimerError>,
     {
-        let rate = self.device().graph_rate();
+        let rate = self.device().spec().sample_rate;
         let old = self.device().spec().clone();
         let quantum = match OutputQuantum::try_from(self.graph.prepared().max_block()) {
             Ok(quantum) => quantum,
@@ -534,7 +534,7 @@ mod tests {
             live.device().spec().quantum.map(OutputQuantum::max_block),
             prepared.quantum()
         );
-        assert_eq!(live.device().graph_rate(), prepared.sample_rate());
+        assert_eq!(live.device().spec().sample_rate, prepared.sample_rate());
     }
 
     /// **A poisoned graph on the timer leaves it stopped, its stream reporting

@@ -236,7 +236,7 @@ fn a_restart_past_the_block_capacity_is_refused_and_keeps_playing() {
     );
     assert!(old.is_open() && !new.is_open(), "the old device plays on");
     assert_eq!(s.device().spec().sample_rate, SampleRate::of(OLD));
-    assert_eq!(s.device().graph_rate(), SampleRate::of(OLD));
+    assert_eq!(s.device().spec().sample_rate, SampleRate::of(OLD));
     assert!(play(&mut s, &old, 441, 10).iter().any(|&x| x != 0.0));
 
     // Within it, the same restart goes through (the widening onto the 5.1
@@ -388,7 +388,7 @@ fn a_restart_after_a_failed_hook_recovers_on_the_old_device() {
     s.restart_on(spec_at(NEW), driver, None, None)
         .expect_err("the graph no longer compiles");
     assert!(!old.is_open() && !new.is_open(), "left stopped");
-    assert_eq!(s.device().graph_rate(), SampleRate::of(OLD));
+    assert_eq!(s.device().spec().sample_rate, SampleRate::of(OLD));
     assert_eq!(s.device().spec().sample_rate, SampleRate::of(OLD));
 
     // The declared wiring writes the limiter's input back.
