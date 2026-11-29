@@ -64,10 +64,6 @@ fn output::Output::feed
 fn output::Output::main_output
 fn output::Output::tap
 fn output::Output::target
-fn output::Placement::layout
-fn output::Placement::new
-fn output::Placement::of_width
-fn output::Placement::topology
 fn outputs::Done::buffers
 fn outputs::Done::dropped_events
 fn outputs::Done::file
@@ -91,7 +87,6 @@ struct output::BufferTarget
 struct output::FileKey
 struct output::FileTarget
 struct output::Output
-struct output::Placement
 struct outputs::Done
 struct outputs::Outputs
 struct sink_target::SinkTarget

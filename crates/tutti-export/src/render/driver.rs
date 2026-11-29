@@ -208,9 +208,9 @@ impl<F: Float> GraphSource<'_, F> {
         feed: &Feed<G>,
         stated: Option<ChannelSet>,
     ) -> ChannelSet {
-        stated.unwrap_or_else(|| match feed {
+        stated.unwrap_or(match feed {
             Feed::MainOutput => self.main_output,
-            Feed::Tap { lanes, .. } => lanes.channel_set(),
+            Feed::Tap { lanes, .. } => *lanes,
         })
     }
 

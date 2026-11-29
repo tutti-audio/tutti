@@ -39,6 +39,15 @@ pub enum SampleFormat {
     I24,
     /// Signed 32-bit integer.
     I32,
+    /// Unsigned 8-bit offset binary: the [`I8`](Self::I8) value with the sign
+    /// bit flipped, silence at `0x80`.
+    U8,
+    /// Unsigned 16-bit offset binary: the [`I16`](Self::I16) value with the
+    /// sign bit flipped, silence at `0x8000`.
+    U16,
+    /// Unsigned 32-bit offset binary: the [`I32`](Self::I32) value with the
+    /// sign bit flipped, silence at `0x8000_0000`.
+    U32,
     /// 32-bit float.
     F32,
     /// 64-bit float.
@@ -110,10 +119,14 @@ impl TryFrom<SampleFormat> for FloatWidth {
 /// A storage format: what a file, a device, a plugin port or a wire holds one
 /// value of.
 ///
-/// The implementors are `i8`, `i16`, [`I24`], `i32`, `f32` and `f64`; the trait
-/// is sealed. A float format holds the signal as it is, nominally within
-/// `-1.0..=1.0`. An `n`-bit integer format holds it scaled by `2^(n-1)`, so
-/// full scale is `-2^(n-1)` (that is `-1.0`) to `2^(n-1) - 1`.
+/// The implementors are `i8`, `i16`, [`I24`], `i32`, `u8`, `u16`, `u32`, `f32`
+/// and `f64`; the trait is sealed. A float format holds the signal as it is,
+/// nominally within `-1.0..=1.0`. An `n`-bit integer format holds it scaled by
+/// `2^(n-1)`, so full scale is `-2^(n-1)` (that is `-1.0`) to `2^(n-1) - 1`.
+/// An unsigned format is offset binary: its value is the signed integer of the
+/// same width with the sign bit flipped, so `-1.0` is `0`, silence is
+/// `2^(n-1)` and the top of the range is `MAX`; every rule below applies to
+/// the signed value.
 ///
 /// # Conversion
 ///
@@ -144,11 +157,13 @@ impl TryFrom<SampleFormat> for FloatWidth {
 /// assert_eq!(2.0f32.convert_to::<i16>(), i16::MAX); // clips
 /// assert_eq!(f32::NAN.convert_to::<i16>(), 0);
 /// assert_eq!(0x1234i16.convert_to::<i32>(), 0x1234_0000);
+/// assert_eq!(0.0f32.convert_to::<u16>(), 0x8000); // offset-binary silence
+/// assert_eq!(0x8000u16.convert_to::<i16>(), 0);
 /// ```
 pub trait Sample:
-    sealed::Sealed + Copy + Default + Debug + PartialEq + PartialOrd + Send + Sync + 'static
+    sealed::Sealed + Copy + Debug + PartialEq + PartialOrd + Send + Sync + 'static
 {
-    /// The value of silence: zero.
+    /// The value of silence: zero, or mid-scale for an offset-binary format.
     const SILENCE: Self;
 
     /// The bits one value occupies: 8, 16, 24, 32 or 64.
@@ -305,6 +320,48 @@ macro_rules! int_sample {
 int_sample!(i8, 8, I8);
 int_sample!(i16, 16, I16);
 int_sample!(i32, 32, I32);
+
+/// An offset-binary format: `$t` holds the `$signed` value of the same width
+/// with the sign bit flipped, and every rule runs on the signed value.
+macro_rules! offset_sample {
+    ($t:ty, $signed:ty, $bits:literal, $format:ident) => {
+        impl sealed::Sealed for $t {
+            const INT_BITS: Option<u32> = Some($bits);
+            #[inline]
+            fn to_int(self) -> Option<i32> {
+                Some(i32::from((self ^ Self::SILENCE) as $signed))
+            }
+            #[inline]
+            fn from_int(x: i32) -> Self {
+                (x as $signed as $t) ^ Self::SILENCE
+            }
+            #[inline]
+            fn from_f64_clipped(x: f64) -> (Self, bool) {
+                let (v, clipped) = float_to_int_clipped(x, $bits);
+                (Self::from_int(v), clipped)
+            }
+        }
+        impl Sample for $t {
+            const SILENCE: Self = 1 << ($bits - 1);
+            const BITS: u32 = $bits;
+            const IS_FLOAT: bool = false;
+            const FORMAT: SampleFormat = SampleFormat::$format;
+            const STEP: Option<f64> = Some(step($bits));
+            #[inline]
+            fn to_f64(self) -> f64 {
+                f64::from((self ^ Self::SILENCE) as $signed) / scale($bits)
+            }
+            #[inline]
+            fn from_f64(x: f64) -> Self {
+                <Self as sealed::Sealed>::from_f64_clipped(x).0
+            }
+        }
+    };
+}
+
+offset_sample!(u8, i8, 8, U8);
+offset_sample!(u16, i16, 16, U16);
+offset_sample!(u32, i32, 32, U32);
 
 impl sealed::Sealed for I24 {
     const INT_BITS: Option<u32> = Some(24);
@@ -474,7 +531,7 @@ where
 /// assert_eq!(<f32 as Real>::sqrt(4.0), 2.0);
 /// assert_eq!(<f32 as Float>::from_f32(0.5), 0.5);
 /// ```
-pub trait Float: Real + Sample + bytemuck::Pod {
+pub trait Float: Real + Sample + Default + bytemuck::Pod {
     /// The −3 dB amplitude, `1/√2 ≈ 0.7071`: the attenuation of the ITU-R
     /// BS.775 / Dolby consumer downmix for a channel folded into the front
     /// pair.
