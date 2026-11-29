@@ -32,6 +32,7 @@ fn a_returning_body_answers_ran_and_leaves_the_fuse_whole() {
     let fuse = Fuse::new();
     assert_eq!(fuse.run(|| 7), Fused::Ran(7));
     assert_eq!(fuse.run(|| 8), Fused::Ran(8));
+    assert!(!fuse.is_blown());
 }
 
 /// **The first panic answers `Blew`, and no later call runs its body**:
@@ -43,6 +44,7 @@ fn the_first_panic_blows_the_fuse_and_later_bodies_do_not_run() {
         fuse.run(|| -> u32 { panic!("a bug in the callback") }),
         Fused::Blew
     );
+    assert!(fuse.is_blown(), "the call that answered Blew has blown it");
 
     let mut ran = false;
     assert_eq!(fuse.run(|| ran = true), Fused::Blown);

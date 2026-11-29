@@ -5,7 +5,7 @@
 //! backend uses it as a backend.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::task::{Poll, Waker};
 use tutti_platform::Instant;
 use tutti_rt::{Fuse, Fused, Mutex};
@@ -361,10 +361,9 @@ pub(crate) struct Registry {
     watches: Mutex<Vec<(u64, Shared)>>,
     next: AtomicU64,
     /// Runs the OS's notification callbacks (see [`contained`](Self::contained)).
+    /// Blown before the watches are failed: a watch that joins after it ends at
+    /// once.
     fuse: Fuse,
-    /// Set before the watches are failed once the fuse blows: a watch that joins
-    /// after it ends at once.
-    blown: AtomicBool,
 }
 
 impl Registry {
@@ -373,7 +372,6 @@ impl Registry {
             watches: Mutex::new(Vec::new()),
             next: AtomicU64::new(0),
             fuse: Fuse::new(),
-            blown: AtomicBool::new(false),
         }
     }
 
@@ -405,10 +403,9 @@ impl Registry {
     /// [`WatchFailure::Panicked`](crate::WatchFailure::Panicked), and no later
     /// body runs.
     pub(crate) fn contained(&self, body: impl FnOnce()) {
+        // The fuse is blown before the watches are listed, so a registration
+        // that misses the list sees it (the watch list's lock orders the two).
         if matches!(self.fuse.run(body), Fused::Blew) {
-            // Before the watches are listed, so a registration that misses the
-            // list sees it (the watch list's lock orders the two).
-            self.blown.store(true, Ordering::Relaxed);
             self.fail_all();
         }
     }
@@ -449,7 +446,7 @@ impl Registry {
         }));
         let key = self.next.fetch_add(1, Ordering::Relaxed);
         self.watches.lock().push((key, Arc::clone(&watcher)));
-        if self.blown.load(Ordering::Relaxed) {
+        if self.fuse.is_blown() {
             watcher.lock().end(crate::WatchFailure::Panicked);
         }
         if client_made() {

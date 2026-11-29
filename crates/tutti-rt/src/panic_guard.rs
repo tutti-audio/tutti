@@ -121,6 +121,16 @@ impl Fuse {
             }
         }
     }
+
+    /// Whether a body has panicked in this fuse, so no later body runs. A
+    /// call that answered [`Fused::Blew`] has blown it before it returned.
+    ///
+    /// `Relaxed`, as [`run`](Self::run)'s flag: an owner that needs the read
+    /// ordered against its own state orders it with its own lock.
+    #[must_use]
+    pub fn is_blown(&self) -> bool {
+        self.blown.load(Ordering::Relaxed)
+    }
 }
 
 /// Drops a caught panic's payload. A drop that panics hands over that panic's
