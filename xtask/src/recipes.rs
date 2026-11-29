@@ -196,7 +196,7 @@ pub(crate) const RECIPES: &[(&str, &str, &str)] = &[
     (
         "test-web-browser",
         "",
-        "run the Web MIDI suite in headless Chrome (needs Chrome, a chromedriver of its version on PATH or as CHROMEDRIVER, `wasm-bindgen-cli` at Cargo.lock's version, and the ALSA sequencer's Midi Through port: `modprobe snd-seq-dummy`)",
+        "run the Web MIDI suite in headless Chrome (needs Chrome, a chromedriver of its version on PATH or as CHROMEDRIVER, `wasm-bindgen-cli` at Cargo.lock's version, and Windows' GS Wavetable Synth listed as an output: the CI job runs on windows-latest with a virtual audio driver)",
     ),
     (
         "test-all",

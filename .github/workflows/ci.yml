@@ -170,16 +170,17 @@ jobs:
         run: cargo xtask test-wasm
 
   # The Web MIDI code in the runner's own headless Chrome, with no mock (`testing/tutti-web-test/tests/browser`):
-  # what `requestMIDIAccess` answers, the ports it lists and the backend over the same `navigator`. The runner
-  # ships Chrome and a chromedriver of one version (`CHROMEWEBDRIVER`). Chrome on Linux needs the ALSA
-  # sequencer (`/dev/snd/seq`) to grant access at all, and `snd-seq-dummy`'s Midi Through port is the real port
-  # the suite lists and loops a note through, so the job fails when the module cannot be loaded. It runs when
-  # the Web MIDI code, its harness, the lock or this file changes.
+  # what `requestMIDIAccess` answers, the output port it lists (opened, closed, sent to) and the backend over the
+  # same `navigator`. On Windows because Chrome on Linux needs the ALSA sequencer, which the hosted Linux runners'
+  # kernel lacks. The port is the GS Wavetable Synth, which opens only with an audio endpoint, so the virtual audio
+  # driver goes in first, as in `clippy (windows)`. The synth is an output with no input beside it, so the suite has
+  # no input or loopback case. The runner ships Chrome and a chromedriver of one version (`CHROMEWEBDRIVER`). It runs
+  # when the Web MIDI code, its harness, the lock or this file changes.
   web-browser:
     name: test (wasm32, chrome)
     needs: changes
     if: needs.changes.outputs.code == 'true' && needs.changes.outputs.full == 'true' && needs.changes.outputs.web_midi == 'true'
-    runs-on: ubuntu-24.04
+    runs-on: windows-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
@@ -192,21 +193,29 @@ jobs:
         with:
           # `cargo xtask test-web-browser` refuses a runner that does not match Cargo.lock's wasm-bindgen.
           tool: wasm-bindgen@0.2.130
-      - name: Virtual MIDI port
+      # Keyed by the pin in the script, so a vendor swap breaks only a cold cache.
+      - uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/vbcable-cache
+          key: vbcable-pack46-bc44e8974191a5a2427d6c979e2dab08dbb09925f3f435dfa2f0ba3e45b6eb90
+      - name: Virtual audio endpoint
+        timeout-minutes: 5
+        shell: pwsh
+        run: ./.github/scripts/install-virtual-audio.ps1
+      # Chrome and its chromedriver must both be there and share a major version.
+      - name: Chrome and chromedriver
+        shell: pwsh
         run: |
-          sudo modprobe snd-seq-dummy || {
-            sudo apt-get -o Acquire::Retries=5 update
-            sudo apt-get -o Acquire::Retries=5 install -y --no-install-recommends "linux-modules-extra-$(uname -r)"
-            sudo modprobe snd-seq-dummy
-          }
-          test -c /dev/snd/seq
-          sudo chmod a+rw /dev/snd/seq
+          $chrome = 'C:\Program Files\Google\Chrome\Application\chrome.exe'
+          $driver = Join-Path $env:CHROMEWEBDRIVER 'chromedriver.exe'
+          foreach ($p in $chrome, $driver) { if (-not (Test-Path $p)) { throw "missing: $p" } }
+          $chromeVersion = (Get-Item $chrome).VersionInfo.ProductVersion
+          $driverVersion = ((& $driver --version) -split ' ')[1]
+          Write-Host "chrome $chromeVersion, chromedriver $driverVersion"
+          if ($chromeVersion.Split('.')[0] -ne $driverVersion.Split('.')[0]) { throw 'chrome and chromedriver differ in major version' }
+          "CHROMEDRIVER=$driver" >> $env:GITHUB_ENV
       - name: test (wasm32, chrome)
-        run: |
-          google-chrome --version
-          export CHROMEDRIVER="$CHROMEWEBDRIVER/chromedriver"
-          "$CHROMEDRIVER" --version
-          cargo xtask test-web-browser
+        run: cargo xtask test-web-browser
 
   # Lints what the Linux job cannot see: `#[cfg(windows)]` blocks, and casts that differ by platform (the vst3
   # bindings type SDK enum constants `c_uint` on unix and `c_int` on Windows). A native runner, because

@@ -17,8 +17,6 @@ use tutti::{
 };
 use wasm_bindgen_test::wasm_bindgen_test;
 
-#[path = "../common/hear.rs"]
-mod hear;
 mod web_midi;
 
 const RATE: SampleRate = SampleRate::SR_48K;

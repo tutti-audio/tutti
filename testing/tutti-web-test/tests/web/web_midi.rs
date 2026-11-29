@@ -8,16 +8,15 @@
 //! The backend is one per page, so the whole session runs in one test: a second grant would
 //! find the first's.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use crate::hear::{Hear, Heard};
 use js_sys::wasm_bindgen::{JsCast, JsValue};
 use js_sys::{Array, Function, Object, Reflect};
 use tutti_buffers::MaxBlock;
 use tutti_graph::{
-    Editor, EventCapacity, EventEdge, EventInputPort, EventOutputPort, ForkByClone, NodeKey,
-    Offset, Prepare, Shape, TransportPosition,
+    Cx, Editor, EventCapacity, EventEdge, EventInputPort, EventKind, EventOutputPort, ForkByClone,
+    InEvents, Io, Node, NodeKey, Offset, Prepare, Shape, Status, TransportPosition,
 };
 use tutti_midi_device::DeviceEvent;
 use tutti_midi_hardware::{
@@ -63,6 +62,38 @@ fn call(object: &JsValue, method: &str, args: &[JsValue]) -> JsValue {
     function
         .apply(object, &Array::from_iter(args))
         .expect("the mock method runs")
+}
+
+/// What a connected input's inlet emits, on the frame of each.
+#[derive(Clone, Default)]
+struct Heard(Arc<Mutex<Vec<(u64, Ump)>>>);
+
+#[derive(Clone)]
+struct Hear(Heard, Vec<InEvents>);
+
+impl Node for Hear {
+    fn shape(&self) -> Shape {
+        Shape::EMPTY.events(1, 0)
+    }
+
+    fn prepare(&mut self, _: &Prepare) {}
+
+    fn process(&mut self, cx: &Cx<'_>, io: Io<'_>) -> Status {
+        for &input in &self.1 {
+            for event in io.events(input) {
+                if let EventKind::Midi(ump) = event.kind {
+                    (self.0)
+                        .0
+                        .lock()
+                        .unwrap()
+                        .push((cx.env.frame.get() + u64::from(event.offset.get()), ump));
+                }
+            }
+        }
+        Status::Silent
+    }
+
+    fn reset(&mut self) {}
 }
 
 /// **A page's three answers reach `Start`; a granted page's input delivers MIDI 1.0 UMP and
