@@ -558,3 +558,28 @@ fn a_capture_whose_key_was_removed_cannot_be_declared_again() {
         .patch(InputDecl::new("in", fresh))
         .expect("a capture opened again declares");
 }
+
+/// **A capture opened before a restart onto another rate, and declared after
+/// it, is refused, naming its key**: a restart reopens only the
+/// declared inputs, so its ring is still filled at the old rate, and an inlet
+/// never resamples. Nothing changes, and the capture opened again declares.
+#[test]
+fn a_capture_opened_before_a_restart_to_another_rate_is_refused() {
+    let record = Arc::new(Mutex::new(Record::default()));
+    let (mut session, _stream) = live(&record);
+    let capture = session.open_input(InputConfig::default()).expect("opens");
+    let (driver, _new) = ManualStreamDriver::new();
+    session
+        .restart_on(spec_at(44_100.0), driver, None, None)
+        .expect("restarts");
+    let refused = session.patch(InputDecl::new("in", capture));
+    assert_eq!(refused.map(drop), Err(PatchError::CaptureRate("in")));
+    assert!(matches!(
+        session.input(&"in"),
+        Err(KeyError::Undeclared("in"))
+    ));
+    let fresh = session.open_input(InputConfig::default()).expect("opens");
+    session
+        .patch(InputDecl::new("in", fresh))
+        .expect("a capture opened at the new rate declares");
+}

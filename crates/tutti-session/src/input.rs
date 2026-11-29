@@ -378,6 +378,7 @@ impl<K: crate::AppKey, F: crate::SessionFloat> Session<K, crate::DeviceClock<F>>
         Ok(Capture {
             shared: Arc::new(Shared {
                 config,
+                rate,
                 shape,
                 slot: Mutex::new(Slot {
                     split: Some(split),
@@ -438,7 +439,11 @@ impl<K: crate::AppKey, F: crate::SessionFloat> Session<K, crate::DeviceClock<F>>
 /// capture, and a patch that declares the key again with it keeps the node. The
 /// first patch that adds it takes the ring into a node; a patch that would
 /// take it a second time is refused
-/// ([`PatchError::SpentCapture`](crate::PatchError::SpentCapture)).
+/// ([`PatchError::SpentCapture`](crate::PatchError::SpentCapture)). A capture
+/// is opened at the graph's rate, and a restart reopens only the declared
+/// ones: one no patch declared before a restart onto another rate is refused
+/// ([`PatchError::CaptureRate`](crate::PatchError::CaptureRate)) and opened
+/// again.
 pub struct Capture<F: PatchFloat = f32> {
     shared: Arc<Shared<F>>,
 }
@@ -466,6 +471,12 @@ impl<F: PatchFloat> Capture<F> {
         self.shared.slot.lock().split.is_none()
     }
 
+    /// The rate its ring is filled at, which a restart onto another rate
+    /// leaves behind until the capture is declared and reopened.
+    pub(crate) fn rate(&self) -> SampleRate {
+        self.shared.rate
+    }
+
     /// Whether `other` is this capture.
     pub(crate) fn is(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.shared, &other.shared)
@@ -474,6 +485,8 @@ impl<F: PatchFloat> Capture<F> {
 
 struct Shared<F: PatchFloat> {
     config: InputConfig,
+    /// The rate the ring is filled at: the graph's when it was opened.
+    rate: SampleRate,
     /// The shape of the node over the ring, known before it is placed.
     shape: Shape,
     slot: Mutex<Slot<F>>,

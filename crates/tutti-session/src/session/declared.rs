@@ -283,6 +283,12 @@ pub enum PatchError<K> {
     #[cfg(feature = "capture")]
     #[error("{0:?} declares a capture that is spent")]
     SpentCapture(K),
+    /// The key declares a [`Capture`] opened at another rate than the graph's:
+    /// a restart changed the rate before any patch declared it. It is opened
+    /// again ([`Session::open_input`](crate::Session::open_input)).
+    #[cfg(feature = "capture")]
+    #[error("{0:?} declares a capture filled at another rate than the graph's")]
+    CaptureRate(K),
     /// A wire names a key that no part of the patch declares.
     #[error("{0:?} is mentioned by a wire but not declared in the patch")]
     Undeclared(K),
@@ -767,7 +773,7 @@ impl<K: AppKey, C: Clock> Session<K, C> {
             return Err(PatchError::UnequalToItself(key.clone()));
         }
         #[cfg(feature = "capture")]
-        Self::check_captures(&nodes)?;
+        Self::check_captures(&nodes, self.graph.prepared().sample_rate())?;
         #[cfg(feature = "plugin")]
         self.check_plugins(&nodes, &mods)?;
         let mut wires = Self::declared_wires(&declared, &seen)?;
@@ -849,11 +855,13 @@ impl<K: AppKey, C: Clock> Session<K, C> {
         Ok(patched)
     }
 
-    /// Refuses a capture a node would take that is spent, or that the patch
-    /// declares under two keys. A capture a key keeps is not taken again.
+    /// Refuses a capture a node would take that is spent, that the patch
+    /// declares under two keys, or whose ring is not filled at `graph`, the
+    /// graph's rate. A capture a key keeps is not taken again.
     #[cfg(feature = "capture")]
     fn check_captures(
         nodes: &[(K, Declaration<Graph<C::Float>>, Kind)],
+        graph: SampleRate,
     ) -> Result<(), PatchError<K>> {
         let mut taking: Vec<&Capture<C::Float>> = Vec::new();
         for (key, declaration, kind) in nodes {
@@ -866,6 +874,9 @@ impl<K: AppKey, C: Clock> Session<K, C> {
             };
             if capture.is_spent() || taking.iter().any(|&other| capture.is(other)) {
                 return Err(PatchError::SpentCapture(key.clone()));
+            }
+            if capture.rate() != graph {
+                return Err(PatchError::CaptureRate(key.clone()));
             }
             taking.push(capture);
         }
