@@ -5,10 +5,10 @@
 //! backend uses it as a backend.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::task::{Poll, Waker};
 use tutti_platform::Instant;
-use tutti_rt::Mutex;
+use tutti_rt::{Fuse, Fused, Mutex};
 
 use crate::devices::ChangeSink;
 use crate::devices::reporter::Reporter;
@@ -360,6 +360,11 @@ fn look(watcher: &Shared) {
 pub(crate) struct Registry {
     watches: Mutex<Vec<(u64, Shared)>>,
     next: AtomicU64,
+    /// Runs the OS's notification callbacks (see [`contained`](Self::contained)).
+    fuse: Fuse,
+    /// Set before the watches are failed once the fuse blows: a watch that joins
+    /// after it ends at once.
+    blown: AtomicBool,
 }
 
 impl Registry {
@@ -367,6 +372,8 @@ impl Registry {
         Self {
             watches: Mutex::new(Vec::new()),
             next: AtomicU64::new(0),
+            fuse: Fuse::new(),
+            blown: AtomicBool::new(false),
         }
     }
 
@@ -390,6 +397,19 @@ impl Registry {
     pub(crate) fn notified(&self, changes_devices: bool) {
         if changes_devices {
             self.look_all();
+        }
+    }
+
+    /// Runs `body`, an OS callback's, in the registry's fuse: the first panic ends
+    /// every watch registered, and every watch registered after, with
+    /// [`WatchFailure::Panicked`](crate::WatchFailure::Panicked), and no later
+    /// body runs.
+    pub(crate) fn contained(&self, body: impl FnOnce()) {
+        if matches!(self.fuse.run(body), Fused::Blew) {
+            // Before the watches are listed, so a registration that misses the
+            // list sees it (the watch list's lock orders the two).
+            self.blown.store(true, Ordering::Relaxed);
+            self.fail_all();
         }
     }
 
@@ -429,6 +449,9 @@ impl Registry {
         }));
         let key = self.next.fetch_add(1, Ordering::Relaxed);
         self.watches.lock().push((key, Arc::clone(&watcher)));
+        if self.blown.load(Ordering::Relaxed) {
+            watcher.lock().end(crate::WatchFailure::Panicked);
+        }
         if client_made() {
             look(&watcher);
         }

@@ -50,8 +50,8 @@ enum Token {
 
 impl Watcher {
     /// Starts watching the standard endpoints and the diagnostic loopback pair. `on_change`
-    /// receives each change on a thread of the service, one at a time; a panic out of it aborts the process at the
-    /// handler's `extern` boundary, so it contains its own panics.
+    /// receives each change on a thread of the service, one at a time; a panic out of it
+    /// aborts the process at the handler's `extern` boundary, so it contains its own panics.
     /// A change that cannot be read, and the watcher stopping on its own
     /// (`Error::WatcherStopped`), is the `Err` it receives in its place: the list it is
     /// keeping is then out of date.

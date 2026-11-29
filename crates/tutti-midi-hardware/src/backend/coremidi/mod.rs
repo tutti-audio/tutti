@@ -347,21 +347,25 @@ impl MidiEndpoints for CoreMidiEndpoints {
         // panic out of it aborts the process there: the guard catches it and ends
         // the input (`fault`).
         let died = Arc::new(FaultLatch::<InputFault>::new());
-        let guard = Guard::new(Arc::clone(&died));
+        let guard = Arc::new(Guard::new(Arc::clone(&died)));
+        let list_guard = Arc::clone(&guard);
         let port = InputPort::connect(
             client,
             "tutti-in",
             protocol,
             &endpoint,
             // The clocks are read once per delivered list, so messages with equal
-            // stamps get equal instants.
-            host_time::Pairing::now,
+            // stamps get equal instants. A dead input reads none: its messages
+            // are dropped.
+            move || list_guard.run(host_time::Pairing::now),
             move |pairing, time, event| {
                 // The packet's own host time, as an `Instant`: when the event
                 // reached CoreMIDI, not when this callback ran. A full inlet counts
                 // the drop itself; a log line would run on CoreMIDI's thread.
                 guard.run(|| {
-                    let _ = producer.push(event, pairing.instant_of_stamp(time));
+                    if let Some(pairing) = pairing {
+                        let _ = producer.push(event, pairing.instant_of_stamp(time));
+                    }
                 });
             },
         )?;
