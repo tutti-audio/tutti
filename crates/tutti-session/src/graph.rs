@@ -457,6 +457,9 @@ pub struct Graph<F: Float = f32> {
     /// carries the re-insert is sent and the session reports it
     /// ([`SessionEvent::Unwired`](crate::SessionEvent::Unwired)).
     unwired: Vec<Unwiring>,
+    /// The re-inserts a sent commit carried, until the session names their
+    /// wires at the drain.
+    unwired_due: Vec<Unwiring>,
     /// The nodes whose wiring the commits since the last call changed: the
     /// first commit's `was` and the last's `now`, until the session reports
     /// them ([`SessionEvent::Rewired`](crate::SessionEvent::Rewired)).
@@ -660,6 +663,7 @@ impl<F: Float> Graph<F> {
             gained: Vec::new(),
             unapplied: Vec::new(),
             unwired: Vec::new(),
+            unwired_due: Vec::new(),
             rewired: Vec::new(),
             removed: Vec::new(),
             output: None,
@@ -1938,6 +1942,11 @@ impl<F: Float> Graph<F> {
     /// The nodes whose wiring the commits since the last call changed.
     pub(crate) fn take_rewired(&mut self) -> Vec<tutti_graph::Rewired> {
         std::mem::take(&mut self.rewired)
+    }
+
+    /// The re-inserts a sent commit carried since the last call.
+    pub(crate) fn take_due_unwired(&mut self) -> Vec<Unwiring> {
+        std::mem::take(&mut self.unwired_due)
     }
 
     /// What the re-inserts since the last call unwired, once the commit that
