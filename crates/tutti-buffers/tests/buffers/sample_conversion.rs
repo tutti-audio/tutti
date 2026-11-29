@@ -192,8 +192,11 @@ per_format!(
     u32_fmt: u32
 );
 
-/// An offset-binary value is the signed value with the sign bit flipped: `-1.0`
-/// is `0`, silence is mid-scale and the top is `MAX`.
+/// An offset-binary value is the signed value with the sign bit flipped (the
+/// convention of 8-bit WAV and of cpal's unsigned formats), so every figure
+/// here is the signed rule's: `-1.0` is `0`, silence is mid-scale and the top
+/// is `MAX`. A u32's last bit is `2^-31`, which an `f64` keeps and an `f32`
+/// rounds away.
 #[test]
 fn an_unsigned_format_is_offset_binary() {
     assert_eq!((-1.0f64).convert_to::<u8>(), 0);
@@ -209,6 +212,8 @@ fn an_unsigned_format_is_offset_binary() {
     assert_eq!(0u16.convert_to::<f64>(), -1.0);
     assert_eq!(0x8000u16.convert_to::<f64>(), 0.0);
     assert_eq!(u16::MAX.convert_to::<f64>(), 32767.0 / 32768.0);
+    assert_eq!(0xC000_0001u32.convert_to::<f64>(), 0.5 + 2f64.powi(-31));
+    assert_eq!(0xC000_0001u32.convert_to::<f32>(), 0.5);
 }
 
 /// Between an unsigned format and the signed one of its width the conversion is

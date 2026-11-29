@@ -23,12 +23,12 @@ pub enum TargetError {
     #[error("the channels cannot be placed into the target's: {0}")]
     Placement(FoldError),
     /// The tap has a lane count other than the width of its `ChannelSet`.
-    #[error("the tap carries {lanes:?} but its placement names {placement:?}")]
+    #[error("the tap carries {lanes:?} but its channel set names {declared:?}")]
     Lanes {
         /// The tap's width.
         lanes: ChannelLayout,
-        /// The placement's width.
-        placement: ChannelLayout,
+        /// The width of the channel set the tap was declared with.
+        declared: ChannelLayout,
     },
     /// A [`Gain::Of`] that names an output that does not measure itself.
     #[error(

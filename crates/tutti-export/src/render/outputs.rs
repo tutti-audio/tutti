@@ -342,7 +342,7 @@ fn check_feed<T, F: Float>(
     {
         return Err(target_error(TargetError::Lanes {
             lanes: reader.layout(),
-            placement: lanes.width(),
+            declared: lanes.width(),
         }));
     }
     Ok(())

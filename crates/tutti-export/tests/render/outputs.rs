@@ -496,8 +496,8 @@ fn a_tap_that_cannot_be_placed_is_a_named_error() {
             err,
             RenderError::Target {
                 output: 0,
-                why: TargetError::Lanes { lanes, placement }
-            } if lanes == ChannelLayout::STEREO && placement == ChannelLayout::MONO
+                why: TargetError::Lanes { lanes, declared }
+            } if lanes == ChannelLayout::STEREO && declared == ChannelLayout::MONO
         ),
         "{err:?}"
     );
