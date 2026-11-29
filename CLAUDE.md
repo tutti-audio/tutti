@@ -27,6 +27,8 @@ tokens exactly, so a copy with renamed locals passes it: it is no proof a copy i
 absent. A PR adds no clone: share the logic through its owner, never a macro or helper
 that only hides the copy. A PR that removes one rewrites the baseline with `cargo xtask
 write-dupes-baseline` and says in its body which clones it removed or added.
+A fingerprint is the clone's tokens, so a PR that edits lines inside a listed clone
+rewrites the baseline too, keeping the count, and names the clone it re-keyed.
 
 ```bash
 cargo build
