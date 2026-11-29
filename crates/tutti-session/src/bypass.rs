@@ -226,9 +226,10 @@ pub(crate) mod tests {
 
     use tutti_plugin_host::{ParameterChangeSink, PluginHandle, PluginParamValues};
     use tutti_plugin_types::{
-        AnyThread, AutomationMode, AutomationModeError, BypassWrite, Health, OwnBypass, ParamFlags,
-        ParameterInfo, PipelineCounts, PluginFailure, PluginWiring, RenderMode, StateError,
-        StateUse, TerminationReason, bypass_value, is_bypassed,
+        AnyThread, AutomationMode, AutomationModeError, Health, InProcessParams, OwnBypass,
+        ParamFlags, ParamWriteError, ParameterCalls, ParameterInfo, PipelineCounts, PluginFailure,
+        PluginWiring, RenderMode, StateError, StateUse, TerminationReason, bypass_value,
+        is_bypassed,
     };
     use tutti_units::Normalized;
     use tutti_units::ParamId;
@@ -263,14 +264,9 @@ pub(crate) mod tests {
         }
     }
 
-    impl AnyThread for Plugin {
-        fn edit(
-            &self,
-            _: tutti_plugin_types::ParamEdit,
-            _: tutti_plugin_types::ParamRole,
-        ) -> tutti_plugin_types::EditOutcome {
-            tutti_plugin_types::EditOutcome::NotDefined
-        }
+    impl ParameterCalls for Plugin {
+        tutti_plugin_types::no_parameter_rows!(edit, plain, normalized, text, from_text);
+
         fn parameter_descriptors(&self) -> tutti_plugin_types::Answer<Option<Vec<ParameterInfo>>> {
             tutti_plugin_types::Answer::ready(Some(vec![
                 ParameterInfo::new(ID, "bypass").with_flags(ParamFlags::BYPASS, ParamFlags::BYPASS),
@@ -282,53 +278,40 @@ pub(crate) mod tests {
         ) -> tutti_plugin_types::Answer<Option<tutti_plugin_types::PluginValue>> {
             tutti_plugin_types::Answer::ready(self.read().map(tutti_plugin_types::PluginValue::new))
         }
-        /// The way an in-process backend reads it: the plugin's own value, at
-        /// once.
-        fn bypassed(&self, _site: OwnBypass) -> Option<bool> {
-            self.read().map(is_bypassed)
-        }
 
+        /// Every write of the bypass is an attempt, and is refused by the write
+        /// policy, lost on the link, or taken.
         fn set_parameter_value(
             &self,
-            _id: ParamId,
+            id: ParamId,
             value: Normalized,
-        ) -> Result<(), tutti_plugin_types::ParamWriteError> {
+        ) -> Result<(), ParamWriteError> {
+            self.attempts.fetch_add(1, SeqCst);
+            if self.refuses.load(SeqCst) {
+                return Err(ParamWriteError::ReadOnly(id));
+            }
+            if !self.delivers.load(SeqCst) {
+                return Err(ParamWriteError::Lost(id));
+            }
             self.writes.fetch_add(1, SeqCst);
             if self.accepts.load(SeqCst) {
                 self.held.store(is_bypassed(value), SeqCst);
             }
             Ok(())
         }
-        fn set_bypassed(&self, site: OwnBypass, bypassed: bool) -> BypassWrite {
-            self.attempts.fetch_add(1, SeqCst);
-            if self.refuses.load(SeqCst) {
-                return BypassWrite::Refused;
-            }
-            if !self.delivers.load(SeqCst) {
-                return BypassWrite::Lost;
-            }
-            let OwnBypass::Parameter(id) = site else {
-                return BypassWrite::Lost;
-            };
-            let _ = self.set_parameter_value(id, bypass_value(bypassed));
-            BypassWrite::Sent
+    }
+
+    impl InProcessParams for Plugin {
+        tutti_plugin_types::no_parameter_rows!(property_bypass);
+
+        /// The way an in-process backend reads it: the plugin's own value, at
+        /// once.
+        fn bypassed(&self, _site: OwnBypass) -> Option<bool> {
+            self.read().map(is_bypassed)
         }
-        fn parameter_plain(&self, _id: ParamId, _value: Normalized) -> Option<f64> {
-            None
-        }
-        fn parameter_normalized(
-            &self,
-            _id: ParamId,
-            _plain: f64,
-        ) -> tutti_plugin_types::Answer<Option<Normalized>> {
-            tutti_plugin_types::Answer::ready(None)
-        }
-        fn parameter_text(&self, _id: ParamId, _value: Normalized) -> Option<String> {
-            None
-        }
-        fn parameter_value_from_text(&self, _id: ParamId, _text: &str) -> Option<Normalized> {
-            None
-        }
+    }
+
+    impl AnyThread for Plugin {
         fn save_state(&self, _: StateUse) -> Result<tutti_plugin_types::PluginState, StateError> {
             Err(StateError::NoStateRoute)
         }
@@ -376,7 +359,7 @@ pub(crate) mod tests {
             own_bypass: Some(OwnBypass::Parameter(ID)),
             ..PluginWiring::default()
         };
-        let handle = PluginHandle::from_backend(
+        let handle = PluginHandle::in_process(
             Arc::clone(&plugin),
             None,
             tutti_plugin_types::PluginDescriptor::new("", tutti_plugin_types::PluginClass::Unknown),

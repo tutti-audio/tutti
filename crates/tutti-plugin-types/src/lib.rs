@@ -46,7 +46,7 @@
 //! [`step_count`], [`flag`]) — the variants exist for the host that
 //! must produce them, not as the reading path. A range is data for display: the
 //! plain value of a normalized one is the format's answer
-//! ([`AnyThread::parameter_plain`]: each format's own [`ParamMapping`], held to its
+//! ([`ParameterCalls::parameter_plain`]: each format's own [`ParamMapping`], held to its
 //! laws by `contract::mapping_contract!` under the `contract` feature), never a
 //! formula over `bounds`.
 //!
@@ -83,7 +83,7 @@
 //! assert_eq!(mix.id().get(), 3);
 //!
 //! // The seam speaks normalized `0..=1`; what a value is in the plugin's own unit
-//! // is asked of the format (`AnyThread::parameter_plain`), not computed here.
+//! // is asked of the format (`ParameterCalls::parameter_plain`), not computed here.
 //! assert_eq!(cutoff.default_value(), 440.0);
 //! ```
 //!
@@ -162,7 +162,7 @@
 //! [`default_value`]: crate::ParameterInfo::default_value
 //! [`step_count`]: crate::ParameterInfo::step_count
 //! [`flag`]: crate::ParameterInfo::flag
-//! [`AnyThread::parameter_plain`]: crate::AnyThread::parameter_plain
+//! [`ParameterCalls::parameter_plain`]: crate::ParameterCalls::parameter_plain
 //! [`ParamMapping`]: crate::ParamMapping
 #![cfg_attr(docsrs, feature(doc_cfg))]
 // One `unsafe` item: `WindowHandle::from_u64`, the constructor whose caller
@@ -219,6 +219,7 @@ mod note_expression;
 mod note_id;
 mod note_name;
 mod order;
+mod param_calls;
 mod param_edit;
 mod param_mapping;
 mod param_unit;
@@ -306,6 +307,7 @@ pub use host::{
 pub use hosting::{Describe, Editor, EditorWindow, InProcess, OutOfProcess, Reopen};
 pub use invalidation::{PluginInvalidation, PluginRefresh, ResyncClass, ResyncKind};
 pub use order::{StableOrder, insertion_sort_by_key};
+pub use param_calls::{InProcessParams, OutOfProcessParams, ParamAskError, ParameterCalls};
 pub use plugin_ref::{PluginRef, canonical_path};
 pub use points::{PointBuf, PointPool};
 pub use process_wake::ProcessWake;

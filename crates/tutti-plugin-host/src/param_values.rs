@@ -112,7 +112,7 @@ impl IntoFuture for ParamRead {
 /// that lists none gives `Ok` of an empty snapshot.
 ///
 /// **What feeds it.** The plugin's hosting answers each question into a oneshot
-/// ([`AnyThread::parameter_descriptors`](tutti_plugin_types::AnyThread::parameter_descriptors) and its siblings): a served plugin's
+/// ([`ParameterCalls::parameter_descriptors`](tutti_plugin_types::ParameterCalls::parameter_descriptors) and its siblings): a served plugin's
 /// bridge control lane thread fills it with the server's reply, or with `None`
 /// at the query deadline; an in-process plugin's main thread fills it when it
 /// runs the work the question queued (at once, when the future is polled on the
@@ -170,7 +170,7 @@ enum Question {
     /// The plugin's current value, with the host's write it has not applied.
     Value(Answer<Option<tutti_plugin_types::PluginValue>>),
     /// The declared default of a plain-range parameter, converted by the plugin.
-    Default(Answer<Option<Normalized>>),
+    Default(Answer<Result<Normalized, tutti_plugin_types::ParamAskError>>),
 }
 
 impl Future for ReadingParams {
@@ -178,7 +178,7 @@ impl Future for ReadingParams {
 
     fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
         let this = &mut *self;
-        let params = this.handle.any_thread();
+        let params = &this.handle;
         if matches!(this.stage, Stage::Unstarted) {
             this.stage = Stage::Listing(params.parameter_descriptors());
         }
@@ -222,7 +222,9 @@ impl Future for ReadingParams {
                 Question::Value(answer) => std::task::ready!(Pin::new(answer).poll(cx))
                     .flatten()
                     .map(tutti_plugin_types::PluginValue::wanted),
-                Question::Default(answer) => std::task::ready!(Pin::new(answer).poll(cx)).flatten(),
+                Question::Default(answer) => {
+                    std::task::ready!(Pin::new(answer).poll(cx)).and_then(Result::ok)
+                }
             };
             let value = match (&*question, answered) {
                 (_, Some(value)) => value,
@@ -439,8 +441,8 @@ mod tests {
     use crate::ParameterChangeSink;
     use tutti_plugin_types::StateError;
     use tutti_plugin_types::{
-        AnyThread, AutomationMode, AutomationModeError, Health, PluginFailure, RenderMode,
-        TerminationReason,
+        AnyThread, AutomationMode, AutomationModeError, Health, InProcessParams, ParameterCalls,
+        PluginFailure, RenderMode, TerminationReason,
     };
     use tutti_plugin_types::{ParameterInfo, PluginClass, PluginDescriptor};
     use tutti_units::Normalized;
@@ -522,7 +524,9 @@ mod tests {
         }
     }
 
-    impl AnyThread for FakeParams {
+    impl ParameterCalls for FakeParams {
+        tutti_plugin_types::no_parameter_rows!(edit, plain, text, from_text);
+
         fn parameter_descriptors(&self) -> Answer<Option<Vec<ParameterInfo>>> {
             self.deliver(self.listed(), matches!(self.mode, Mode::ListCanceled))
         }
@@ -535,8 +539,12 @@ mod tests {
                 .map(|v| tutti_plugin_types::PluginValue::new(Normalized::clamped(f64::from(v))));
             self.deliver(value, matches!(self.mode, Mode::ValuesCanceled))
         }
-        fn parameter_normalized(&self, _id: ParamId, _plain: f64) -> Answer<Option<Normalized>> {
-            self.deliver(None, matches!(self.mode, Mode::ValuesCanceled))
+        fn parameter_normalized(
+            &self,
+            _id: ParamId,
+            _plain: f64,
+        ) -> Answer<Result<Normalized, tutti_plugin_types::ParamAskError>> {
+            Answer::ready(Err(tutti_plugin_types::ParamAskError::Unsupported))
         }
         fn set_parameter_value(
             &self,
@@ -545,25 +553,13 @@ mod tests {
         ) -> Result<(), tutti_plugin_types::ParamWriteError> {
             Ok(())
         }
-        fn edit(
-            &self,
-            _edit: tutti_plugin_types::ParamEdit,
-            _role: tutti_plugin_types::ParamRole,
-        ) -> tutti_plugin_types::EditOutcome {
-            tutti_plugin_types::EditOutcome::NotDefined
-        }
-        fn bypassed(&self, _site: tutti_plugin_types::OwnBypass) -> Option<bool> {
-            None
-        }
-        fn parameter_plain(&self, _id: ParamId, _value: Normalized) -> Option<f64> {
-            None
-        }
-        fn parameter_text(&self, _id: ParamId, _value: Normalized) -> Option<String> {
-            None
-        }
-        fn parameter_value_from_text(&self, _id: ParamId, _text: &str) -> Option<Normalized> {
-            None
-        }
+    }
+
+    impl InProcessParams for FakeParams {
+        tutti_plugin_types::no_parameter_rows!(bypassed, property_bypass);
+    }
+
+    impl AnyThread for FakeParams {
         fn save_state(
             &self,
             _: tutti_plugin_types::StateUse,
@@ -618,12 +614,13 @@ mod tests {
         default: f64,
     ) -> (PluginHandle, ParameterChangeSink) {
         let sink = ParameterChangeSink::default();
-        let handle = PluginHandle::from_backend(
-            Arc::new(FakeParams {
-                params,
-                mode,
-                default,
-            }),
+        let fake = Arc::new(FakeParams {
+            params,
+            mode,
+            default,
+        });
+        let handle = PluginHandle::in_process(
+            fake,
             None,
             PluginDescriptor::new("", PluginClass::Unknown),
             Default::default(),

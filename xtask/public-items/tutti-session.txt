@@ -993,6 +993,7 @@ struct plugin::state::SaveStateOp
 struct plugin::state::Saved
 struct plugin_diagnostics::Diagnostics
 struct plugin_diagnostics::PluginBuses
+struct plugin_params::ParamAnswer
 struct plugin_params::PluginParam
 struct plugin_params::PluginParams
 struct plugin_presets::ListedPreset

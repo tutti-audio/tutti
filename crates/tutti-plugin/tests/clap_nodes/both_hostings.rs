@@ -643,3 +643,69 @@ in_both_hostings! {
         assert!(!probe.handle.has_editor(), "`get_extension(\"clap.gui\")` is null");
     }
 }
+
+/// The probe's gain parameter (`GAIN_PARAM_ID` in the plugin), in decibels over
+/// `-60..=12`.
+const GAIN: tutti_units::ParamId = tutti_units::ParamId::new(77);
+
+in_both_hostings! {
+    a_read_after_a_write_sees_the_write_before_any_block_applies_it,
+    rate = LOAD_RATE,
+    refusing = REFUSED_RATE,
+    render = Render::Takes,
+    |probe| {
+        use crate::param_reads::ParamReads as _;
+        use tutti_units::Normalized;
+        // No block has run since the write: the plugin holds its own value
+        // still, and the read states what the host wrote.
+        probe.handle.send_parameter(GAIN, Normalized::of(0.25)).expect("a declared parameter");
+        assert_eq!(probe.handle.parameter_value(GAIN), Some(Normalized::of(0.25)));
+        probe.handle.send_parameter(GAIN, Normalized::of(0.75)).expect("a declared parameter");
+        assert_eq!(
+            probe.handle.parameter_value(GAIN),
+            Some(Normalized::of(0.75)),
+            "the newest write"
+        );
+    }
+}
+
+in_both_hostings! {
+    the_plugins_own_text_and_plain_value_answer_alike_in_both_hostings,
+    rate = LOAD_RATE,
+    refusing = REFUSED_RATE,
+    render = Render::Takes,
+    |probe| {
+        use tutti_fixtures::block_on;
+        use tutti_plugin_types::ParamAskError;
+        use tutti_units::{Normalized, ParamId};
+        let middle = Normalized::of(0.5);
+        // The declared range is -60..=12 dB, so the middle is -24 dB, in the
+        // plugin's own units, and its text names the parameter and the value.
+        assert_eq!(
+            block_on(probe.handle.parameter_plain(GAIN, middle)),
+            Some(Ok(-24.0))
+        );
+        assert_eq!(
+            block_on(probe.handle.parameter_normalized(GAIN, -24.0)),
+            Some(Ok(middle))
+        );
+        assert_eq!(
+            block_on(probe.handle.parameter_text(GAIN, middle)),
+            Some(Ok("77:-24.000".to_owned()))
+        );
+        assert_eq!(
+            block_on(probe.handle.parameter_value_from_text(GAIN, "77:-24.000")),
+            Some(Ok(middle))
+        );
+        // A parameter the plugin does not declare has no answer to give.
+        let unlisted = ParamId::new(9_999);
+        assert_eq!(
+            block_on(probe.handle.parameter_plain(unlisted, middle)),
+            Some(Err(ParamAskError::Unsupported))
+        );
+        assert_eq!(
+            block_on(probe.handle.parameter_text(unlisted, middle)),
+            Some(Err(ParamAskError::Unsupported))
+        );
+    }
+}

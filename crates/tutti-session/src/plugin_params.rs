@@ -46,7 +46,7 @@
 //! its handle's token-free calls (a parameter set goes to the plugin's edit ring
 //! from any thread), so the views belong on the read-only `Plugin<'_>`, which
 //! `Session::plugin_view` lends. A call that asks the plugin something
-//! (`text`, `plain`) may be a round trip to the
+//! (`text`, `plain`) is a [`ParamAnswer`]: a round trip to the
 //! plugin, and for an in-process plugin an answer from its main thread, so a
 //! host does not make one per frame per parameter.
 //!
@@ -59,15 +59,20 @@
 //! `IEditControllerHostEditing`, AU's gesture notifications), and the values
 //! follow through the one write path.
 
+use std::convert::Infallible;
+use std::future::Future;
+use std::pin::Pin;
+use std::task::{Context, Poll};
+
 use tutti_graph::NodeKey;
 
-use tutti_plugin_types::ParameterInfo;
+use tutti_plugin_types::{Answer, ParamAskError, ParameterInfo};
 use tutti_rt::Mutex;
 use tutti_units::Normalized;
 use tutti_units::ParamId;
 
-use crate::plugin::HostedPlugin;
-use crate::{PluginParamRefusal, PluginParamTarget, PluginUnit, UnitError};
+use crate::plugin::{Gate, HostedPlugin};
+use crate::{PeerError, PluginParamRefusal, PluginParamTarget, PluginUnit, UnitError};
 
 /// The lane knobs of a plugin's driven parameters: where a set of one goes,
 /// whether the host made it or the plugin reported it. The modulation apply
@@ -248,26 +253,126 @@ impl<'a> PluginParam<'a> {
         PluginParamTarget::declared(self.params.node, self.info())
     }
 
-    /// The plugin's own text for the value now ("-6.0 dB"); `None` when the
+    /// The plugin's own text for the value now ("-6.0 dB"): a question to the
+    /// plugin, answered when it replies. [`PeerError::Unsupported`] when the
     /// plugin (or its format) has none.
-    #[must_use]
-    pub fn text(&self) -> Option<String> {
-        self.params
-            .hosted
-            .handle
-            .parameter_text(self.id(), self.normalized())
+    pub fn text(&self) -> ParamAnswer<String> {
+        let hosted = self.params.hosted;
+        ParamAnswer::new(
+            hosted.handle.parameter_text(self.id(), self.normalized()),
+            hosted.gate.clone(),
+        )
     }
 
-    /// The value now in the plugin's own units, through the format's own map;
-    /// `None` where the format has none.
+    /// The value now in the plugin's own units, through the format's own map:
+    /// a question to the plugin, answered as [`text`](Self::text) is.
+    /// [`PeerError::Unsupported`] where the format has none.
     ///
     /// A bare `f64`, on purpose: a plugin's plain value has no tutti unit unless
     /// the plugin declares one, and [`PluginParam::unit`] is the typed door for that.
-    #[must_use]
-    pub fn plain(&self) -> Option<f64> {
-        self.params
-            .hosted
-            .handle
-            .parameter_plain(self.id(), self.normalized())
+    pub fn plain(&self) -> ParamAnswer<f64> {
+        let hosted = self.params.hosted;
+        ParamAnswer::new(
+            hosted.handle.parameter_plain(self.id(), self.normalized()),
+            hosted.gate.clone(),
+        )
+    }
+}
+
+/// A plugin's answer to a question about one parameter ([`PluginParam::text`],
+/// [`PluginParam::plain`]): a future that resolves when the plugin replies, with
+/// no [`Session::update`](crate::Session::update). A plugin in this process
+/// answers on its main thread, at once when the question is asked there; one in a
+/// plugin server answers at its reply or at the query deadline. The answer is the
+/// same in both: only when it comes differs.
+///
+/// Dropping it drops the answer.
+///
+/// # Errors
+///
+/// [`PeerError::Unsupported`] when the plugin has no answer to give;
+/// [`PeerError::Disconnected`] when it is lost or its hosting ended;
+/// [`PeerError::TimedOut`] when it did not answer in time;
+/// [`PeerError::Released`] when its node was removed or its plugin replaced
+/// before the answer, whichever of the node's and the plugin's teardown came
+/// first.
+#[must_use = "a question is answered only when the future is awaited"]
+#[derive(Debug)]
+pub struct ParamAnswer<T> {
+    answer: Answer<Result<T, ParamAskError>>,
+    /// Ended when the node is removed or its plugin replaced.
+    gate: Gate,
+}
+
+impl<T> ParamAnswer<T> {
+    fn new(answer: Answer<Result<T, ParamAskError>>, gate: Gate) -> Self {
+        Self { answer, gate }
+    }
+}
+
+impl<T> Future for ParamAnswer<T> {
+    type Output = Result<T, PeerError<Infallible>>;
+
+    fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        let answered = std::task::ready!(Pin::new(&mut self.answer).poll(cx));
+        Poll::Ready(match answered {
+            Some(Ok(figure)) => Ok(figure),
+            // The gate ends before a removed node's plugin is dropped, so an end
+            // seen here is the removal's, whatever it cut the question short with.
+            _ if self.gate.is_ended() => Err(PeerError::Released),
+            Some(Err(ParamAskError::Unsupported)) => Err(PeerError::Unsupported),
+            Some(Err(ParamAskError::Stalled)) => Err(PeerError::TimedOut),
+            Some(Err(ParamAskError::Lost)) | None => Err(PeerError::Disconnected),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tutti_fixtures::block_on;
+
+    /// The answer of a plugin whose question ended as `ended`, for a node that
+    /// is still there (`removed` false) or was removed.
+    fn resolved(
+        ended: Option<Result<f64, ParamAskError>>,
+        removed: bool,
+    ) -> Result<f64, PeerError<Infallible>> {
+        let gate = Gate::default();
+        if removed {
+            gate.end();
+        }
+        let answer = match ended {
+            Some(ended) => Answer::ready(ended),
+            None => {
+                let (sender, answer) = Answer::channel();
+                drop(sender);
+                answer
+            }
+        };
+        block_on(ParamAnswer::new(answer, gate))
+    }
+
+    /// **Each way a question ends is one `PeerError`**: lost or hosting ended
+    /// is `Disconnected`, stalled is `TimedOut`, no answer to give is
+    /// `Unsupported`; an answer given stands even for a removed node, and every
+    /// failure of a removed node is `Released`.
+    #[test]
+    fn each_end_of_a_question_is_its_peer_error() {
+        assert_eq!(resolved(Some(Ok(2.5)), false), Ok(2.5));
+        assert_eq!(resolved(Some(Ok(2.5)), true), Ok(2.5));
+        let ends = [
+            (Some(Err(ParamAskError::Lost)), PeerError::Disconnected),
+            (None, PeerError::Disconnected),
+            (Some(Err(ParamAskError::Stalled)), PeerError::TimedOut),
+            (
+                Some(Err(ParamAskError::Unsupported)),
+                PeerError::Unsupported,
+            ),
+        ];
+        for (ended, error) in ends {
+            assert_eq!(resolved(ended, false), Err(error), "{ended:?}");
+            assert_eq!(resolved(ended, true), Err(PeerError::Released), "{ended:?}");
+        }
     }
 }

@@ -50,7 +50,7 @@ fn hosting_reporting() -> (
     let invalidate = tutti_plugin_host::InvalidateSink::new();
     let (fake, loaded) = FakePlugin::new();
     let control: Arc<dyn tutti_plugin_host::MainThreadControl> = Arc::new(loaded);
-    let handle = PluginHandle::from_backend(
+    let handle = PluginHandle::in_process(
         Fake::new(),
         Some(control),
         tutti_plugin_types::PluginDescriptor::new("", tutti_plugin_types::PluginClass::Unknown),

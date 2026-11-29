@@ -3301,7 +3301,7 @@ mod tests {
     #[test]
     fn a_parameter_read_whose_poll_panicked_is_given_up_and_reported() {
         let mut rig = rig(None);
-        let incoming = PluginHandle::from_backend(
+        let incoming = PluginHandle::in_process(
             Arc::new(Fake {
                 state: None,
                 saves: Arc::default(),
@@ -3487,14 +3487,9 @@ mod tests {
         }
     }
 
-    impl tutti_plugin_types::AnyThread for Fake {
-        fn edit(
-            &self,
-            _: tutti_plugin_types::ParamEdit,
-            _: tutti_plugin_types::ParamRole,
-        ) -> tutti_plugin_types::EditOutcome {
-            tutti_plugin_types::EditOutcome::NotDefined
-        }
+    impl tutti_plugin_types::ParameterCalls for Fake {
+        tutti_plugin_types::no_parameter_rows!(edit, plain, normalized, text, from_text);
+
         fn parameter_value(
             &self,
             id: ParamId,
@@ -3529,25 +3524,13 @@ mod tests {
         ) -> Result<(), tutti_plugin_types::ParamWriteError> {
             Ok(())
         }
-        fn bypassed(&self, _site: tutti_plugin_types::OwnBypass) -> Option<bool> {
-            None
-        }
-        fn parameter_plain(&self, _id: ParamId, _value: Normalized) -> Option<f64> {
-            None
-        }
-        fn parameter_normalized(
-            &self,
-            _id: ParamId,
-            _plain: f64,
-        ) -> tutti_plugin_types::Answer<Option<Normalized>> {
-            tutti_plugin_types::Answer::ready(None)
-        }
-        fn parameter_text(&self, _id: ParamId, _value: Normalized) -> Option<String> {
-            None
-        }
-        fn parameter_value_from_text(&self, _id: ParamId, _text: &str) -> Option<Normalized> {
-            None
-        }
+    }
+
+    impl tutti_plugin_types::InProcessParams for Fake {
+        tutti_plugin_types::no_parameter_rows!(bypassed, property_bypass);
+    }
+
+    impl tutti_plugin_types::AnyThread for Fake {
         fn save_state(
             &self,
             _: tutti_plugin_types::StateUse,
@@ -3646,7 +3629,7 @@ mod tests {
         let closed = Arc::new(AtomicBool::new(false));
         let main =
             (mode == Mode::InProcess).then(|| (session.plugins.work.clone(), Arc::clone(&closed)));
-        let handle = PluginHandle::from_backend(
+        let handle = PluginHandle::in_process(
             Arc::new(Fake {
                 panics: false,
                 state,
@@ -3696,7 +3679,7 @@ mod tests {
         params: Vec<(ParamId, f32)>,
     ) -> (PluginHandle, tutti_plugin_host::ParameterChangeSink) {
         let sink = tutti_plugin_host::ParameterChangeSink::default();
-        let handle = PluginHandle::from_backend(
+        let handle = PluginHandle::in_process(
             Arc::new(Fake {
                 panics: false,
                 state,
@@ -3719,7 +3702,7 @@ mod tests {
     /// returned sender (dropping the sender makes the waiting round trip panic).
     fn held_handle(params: Vec<(ParamId, f32)>) -> (PluginHandle, std::sync::mpsc::Sender<()>) {
         let (release, hold) = std::sync::mpsc::channel();
-        let handle = PluginHandle::from_backend(
+        let handle = PluginHandle::in_process(
             Arc::new(Fake {
                 panics: false,
                 state: None,
@@ -4042,7 +4025,7 @@ mod tests {
             let (fake, control) = FakePlugin::new();
             fake.with_editor(true);
             let control: Arc<dyn tutti_plugin_host::MainThreadControl> = Arc::new(control);
-            let outgoing = PluginHandle::from_backend(
+            let outgoing = PluginHandle::in_process(
                 Arc::new(Fake {
                     panics: false,
                     state: None,
@@ -4298,7 +4281,7 @@ mod tests {
         hosted.mirror = mirror;
 
         let unlisted = Arc::new(AtomicBool::new(true));
-        let incoming = PluginHandle::from_backend(
+        let incoming = PluginHandle::in_process(
             Arc::new(Fake {
                 panics: false,
                 state: None,
