@@ -23,8 +23,8 @@
 //! which answer the question a caller actually has without making them learn
 //! which format declined what. A range is **data for display**; converting a
 //! value between the plugin's plain domain and [`Normalized`](tutti_units::Normalized) is the format's,
-//! asked through [`AnyThread::parameter_plain`](crate::AnyThread::parameter_plain)
-//! and [`parameter_normalized`](crate::AnyThread::parameter_normalized). The
+//! asked through [`ParameterCalls::parameter_plain`](crate::ParameterCalls::parameter_plain)
+//! and [`parameter_normalized`](crate::ParameterCalls::parameter_normalized). The
 //! variants stay for the host that must produce them and for the caller
 //! building a coverage report; they are not the reading path.
 
@@ -55,7 +55,7 @@ pub enum PluginParamRange {
     /// The plugin's declared range, in the unit [`ParameterInfo::unit`] names,
     /// as data: it says what the extremes are and where the default is, and
     /// maps nothing. A value is converted by the format
-    /// ([`AnyThread::parameter_plain`](crate::AnyThread::parameter_plain)),
+    /// ([`ParameterCalls::parameter_plain`](crate::ParameterCalls::parameter_plain)),
     /// since the map between `min` and `max` is the plugin's (VST3's
     /// `normalizedParamToPlain` fixes no shape) and may run backwards.
     ///
@@ -396,7 +396,7 @@ impl ParameterInfo {
     /// declares it: a map to compute from here, or `None` when the plugin
     /// defines the map (VST3, a VST2 parameter with no integer range), which is
     /// asked through
-    /// [`AnyThread::parameter_plain`](crate::AnyThread::parameter_plain). A
+    /// [`ParameterCalls::parameter_plain`](crate::ParameterCalls::parameter_plain). A
     /// parameter built without one reads `None`.
     #[must_use]
     pub const fn plain_map(&self) -> Option<PlainMap> {
@@ -525,7 +525,7 @@ impl ParameterInfo {
     /// [`Seconds`](tutti_units::Seconds). `None` for a normalized-only
     /// parameter, one with no declared [`measures`](Self::measures), a unit
     /// `U` does not read, or a `plain` that is not finite. Get `plain` from
-    /// [`AnyThread::parameter_plain`](crate::AnyThread::parameter_plain) for a
+    /// [`ParameterCalls::parameter_plain`](crate::ParameterCalls::parameter_plain) for a
     /// normalized value.
     ///
     /// ```
@@ -679,7 +679,7 @@ impl ParameterInfo {
 ///
 /// The one write policy, whatever the format: a write names a parameter the
 /// plugin declares and that is not read-only, or it fails at the call
-/// ([`Control::set_parameter`](crate::Control::set_parameter)).
+/// ([`Writes::set_parameter`](crate::Writes::set_parameter)).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum ParamWriteError {
     /// The plugin declares no parameter with this id.

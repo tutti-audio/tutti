@@ -16,7 +16,7 @@ use crate::Session;
 ///
 /// The nodes' cells are the graph's table, pinned by
 /// `the_update_sweeps_each_nodes_reclaimer_while_it_is_in_the_graph`; the
-/// modulation lanes by `tests/modulation/modulation.rs`, the hardware ports by
+/// modulation lanes by `declared::modulation::tests`, the hardware ports by
 /// `tests/midi/midi.rs` (`midi-hardware`), a plugin's meter by `plugin.rs`.
 #[test]
 fn an_update_frees_what_a_block_held_across_a_replacement() {

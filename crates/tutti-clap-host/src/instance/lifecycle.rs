@@ -62,7 +62,7 @@ pub(crate) fn plugin_error(error: ClapError) -> PluginError {
 
 impl ClapLoaded {
     /// Tells the plugin `mode` through `clap.render`: what it answered, which
-    /// [`Control::set_render_mode`](tutti_plugin_types::Control::set_render_mode) and an activation both report.
+    /// [`Driven::set_render_mode`](tutti_plugin_types::Driven::set_render_mode) and an activation both report.
     pub(super) fn tell_mode(&mut self, main: MainThreadMarker, mode: RenderMode) -> ModeAnswer {
         if !self.plugin.supports_render() {
             ModeAnswer::Unsupported
@@ -215,6 +215,11 @@ impl ClapLoaded {
         // reactivation, so the table cannot go stale while this activation lasts.
         let (sink, drain) = tutti_plugin_types::edit_slots(declared);
         let (reports, reported) = tutti_plugin_types::reports(REPORT_CAPACITY);
+        // Past every refusal: a refused activation keeps the reader.
+        let lines = self
+            .lines
+            .take()
+            .expect("a plugin that is not active holds its log reader");
         let reports_dropped = Arc::new(AtomicU64::new(0));
         let processor = ClapProcessor::new(ProcessorParts {
             audio_side,
@@ -227,6 +232,7 @@ impl ClapLoaded {
             drain,
             reports,
             reports_dropped: Arc::clone(&reports_dropped),
+            lines,
         });
         let controller =
             ClapController::new(self, sink, ranges, pools, (reported, reports_dropped));
@@ -270,6 +276,20 @@ impl ClapLoaded {
             }
         }
         Ok(())
+    }
+
+    /// Emits the log lines the plugin queued that no block carried, as `tracing`
+    /// events (as a main-thread line is), so a line from `stop_processing` or a
+    /// block that never ran does not wait for an activation that may not come.
+    /// Main thread, with the plugin deactivated and the reader back.
+    pub(crate) fn drain_lines(&mut self) {
+        let Some(reader) = self.lines.as_mut() else {
+            return;
+        };
+        while let Some(line) = reader.pop() {
+            self.host_state
+                .emit(line.level(), None, line.text().unwrap_or(""));
+        }
     }
 
     /// Whether the plugin is active.

@@ -103,7 +103,7 @@
 //!   a `Format` names (each implies `codec`; none implies `export`).
 //! - `codec` — `tutti::codec`, `Wave`. Implied by every decode and encode feature.
 //! - `record` — the session's pump loop, device-free. Implied by `capture`.
-//! - `capture` — live audio input from the sound card: `Session::add_input`, takes, mic capture
+//! - `capture` — live audio input from the sound card: `Session::open_input`, `InputDecl`, takes, mic capture
 //!   (implies `device` and `record`).
 //! - `export` — `Bounce` and its results (implies `encode-wav`).
 //! - `midi` — `tutti::midi`. `crates/tutti/examples/midi_all.rs` uses every piece together, offline.
@@ -144,8 +144,8 @@ pub use tutti_session::Error;
 pub use tutti_curve::DECLICK;
 pub use tutti_graph::{
     EventCapacity, EventInletNode, EventInletWriter, EventTapId, EventTapOptions, EventTapReader,
-    Fade, FadeLaw, InletNode, InletRing, Level, MeterReader, NodeMode, Stamp, TapAlign, TapEvent,
-    TapId, TapOptions, TapReader, TapWriter,
+    Fade, FadeLaw, InletNode, InletRing, Level, MeterReader, NodeMode, ReaderGone, Stamp, TapAlign,
+    TapEvent, TapId, TapOptions, TapReader, TapWriter,
 };
 pub use tutti_rt::PushError;
 // The engine's health: a `Gauge<Load>` and a `Counter<BlockCounts>`.
@@ -219,25 +219,29 @@ pub use tutti_session::{
 #[cfg(feature = "session")]
 pub use tutti_session::{
     AnyAssign, AnyTarget, Assign, AutomationTarget, ClickTargets, ClickVolumeTarget, CurveTarget,
-    DepthKey, DepthTarget, Effective, GainTarget, GainTargetError, Info, IntoAssign, IntoRead,
-    LoopTarget, MacroTarget, MeterTarget, MixTarget, ModeTarget, Modify, Modulatable,
-    OutputPolicyTarget, ParamTarget, PolarityTarget, RangeTarget, RateTarget, ScalarTarget,
-    SetRefusal, SettingTarget, Target, TargetInfo, TempoTarget, ValueError, ValueErrorKind, Values,
+    DepthTarget, Effective, GainTarget, GainTargetError, Info, IntoAssign, IntoRead, LoopTarget,
+    MeterTarget, MixTarget, ModeTarget, Modify, Modulatable, OutputPolicyTarget, ParamTarget,
+    PolarityTarget, RangeTarget, ScalarTarget, SetRefusal, SettingTarget, Target, TargetInfo,
+    TempoTarget, ValueError, ValueErrorKind, Values,
 };
 #[cfg(feature = "session")]
 pub use tutti_session::{
-    AppKey, AudioFeed, AutomateDecl, BlockDates, Chain, ChannelEdge, Clock, ConnectError,
-    Connected, Declarations, End, Ends, GainEnd, InputEnd, InputPort, IntoPatch, Key, KeyError,
-    MainOutput, Mention, MixEnd, ModEnd, ModProblem, ModTargetError, Modulation, ModulatorDecl,
-    NoSuchNode, NodeDecl, Offline, OfflineSession, OutputEnd, OutputPort, ParamEnd, PatchError,
-    PatchTarget, Patched, Playhead, RangeDecl, RealTime, Section, Session, SessionBuilder,
-    SessionEvent, SessionFloat, SystemClock, SystemSession, ToNode, ToOutput, TransportHandle,
-    WireEnd, WireEnds, WireStart, Workers,
+    AppKey, AudioFeed, AutomateDecl, BlockDates, Chain, ChannelEdge, ChannelEnds, Clock,
+    ConnectError, Connected, Declarations, End, Ends, EventInletDecl, GainEnd, InletDecl,
+    InletLeaseError, InputEnd, InputPort, IntoPatch, Key, KeyError, MainOutput, Mention, MixEnd,
+    ModEnd, ModProblem, ModTargetError, Modulation, ModulatorDecl, NoSuchNode, NodeDecl, Offline,
+    OfflineSession, OutputEnd, OutputPort, ParamEnd, PatchError, PatchTarget, Patched, Playhead,
+    RangeDecl, RealTime, Section, Session, SessionBuilder, SessionEvent, SessionFloat, SystemClock,
+    SystemSession, ToNode, ToOutput, TransportHandle, WireEnd, WireEnds, WireStart, Workers,
 };
 #[cfg(all(feature = "session", feature = "export"))]
 pub use tutti_session::{
     Bounce, BounceError, BounceLatency, BounceTail, Bounced, Range, Stem, StemGain, ToMemory,
     ToSink, Written,
+};
+#[cfg(all(feature = "session", feature = "capture"))]
+pub use tutti_session::{
+    Capture, Finishing, Input, InputConfig, InputDecl, Punch, Record, Recorded, Take, TakeError,
 };
 #[cfg(feature = "session")]
 pub use tutti_session::{
@@ -250,8 +254,6 @@ pub use tutti_session::{ClipEventsTarget, HarmonyTarget, MpeModeTarget, OutputLa
 pub use tutti_session::{Device, DeviceClock, DeviceEvent, LiveSession};
 #[cfg(all(feature = "session", feature = "sampler"))]
 pub use tutti_session::{DirectionTarget, LoopingTarget, SpeedTarget, WindowTarget};
-#[cfg(all(feature = "session", feature = "capture"))]
-pub use tutti_session::{Finishing, Input, InputConfig, Punch, Record, Recorded, Take, TakeError};
 #[cfg(all(feature = "session", feature = "midi", feature = "analyze"))]
 pub use tutti_session::{
     LevelVelocity, NoteCents, NoteMapping, clip_from_notes, harmony_from_chords,
@@ -267,8 +269,6 @@ pub use tutti_session::{MidiPolicyTarget, Mpe11Target};
 pub use tutti_session::{OpenStream, OpenStreamError, OpenedStream, OpeningStream};
 #[cfg(all(feature = "session", feature = "plugin"))]
 pub use tutti_session::{OtherPeer, PeerState, SavedPeer};
-#[cfg(feature = "session")]
-pub use tutti_session::{ParamRef, RouteSpec};
 
 // --- the modules ------------------------------------------------------------
 
@@ -472,12 +472,12 @@ pub mod types {
         Elevation, Feedback, FramesPerBeat, FramesPerBeatOutOfRange, FrequencyRatio,
         FrequencyRatioOutOfRange, Gain, HoldFactor, KeyFilterSetting, Latency, Metres,
         MetresOutOfRange, Mix, ModulationIndex, ModulationIndexOutOfRange, Moment,
-        NormalizedOutOfRange, Pan, ParamAddr, ParamKey, PhaseIncrement, PhaseStep, PlayReading,
-        PlaybackRate, PlaybackRateOutOfRange, Radians, ReadPosition, ReadRate, Resonance,
-        RunningPhase, SamplePosition, SampleRateOutOfRange, SampleSpan, SampleSpanOutOfRange,
-        Setting, SettingKind, Speed, SpeedOutOfRange, Spread, SrcRatio, StereoBalance, StereoWidth,
-        StretchFactor, SyncSetting, Tail, TimecodeFrames, Unit, UnitAddr, UnitParam,
-        UnitParamOutOfRange, Velocity,
+        NormalizedOutOfRange, Pan, ParamAddr, ParamKey, ParamRange, PhaseIncrement, PhaseStep,
+        PlayReading, PlaybackRate, PlaybackRateOutOfRange, Radians, ReadPosition, ReadRate,
+        Resonance, RunningPhase, SamplePosition, SampleRateOutOfRange, SampleSpan,
+        SampleSpanOutOfRange, Setting, SettingKind, Speed, SpeedOutOfRange, Spread, SrcRatio,
+        StereoBalance, StereoWidth, StretchFactor, SyncSetting, Tail, TimecodeFrames, Unit,
+        UnitAddr, UnitParam, UnitParamOutOfRange, Velocity,
     };
     pub use tutti_units::{Blocks, Calls, Chunks, Phase, Quantity, Real, Resyncs, UndoSteps};
 }
@@ -512,8 +512,8 @@ pub mod graph {
         Due, Edge, EffectiveCell, Event, EventKind, EventOrderError, EventRejected, EventWriter,
         ForkBuild, ForkCause, ForkFaultKind, ForkHealth, ForkSource, Forked, GraphInvalid, Harmony,
         HarmonyKind, InPlaceMask, NodeParts, Offset, ParamEvent, ParamInput, ParamKind, ParamPorts,
-        ParamPortsError, ParamRamp, ParamRange, ParamRangeCell, ParamRangeReader, ParamSegment,
-        Pass, PlayClock, PortSink, PortSource, RenderMode, Resolution, SilenceMask, SortedEvents,
+        ParamPortsError, ParamRamp, ParamRangeCell, ParamRangeReader, ParamSegment, Pass,
+        PlayClock, PortSink, PortSource, RenderMode, Resolution, SilenceMask, SortedEvents,
         SubBlocks, TransportChange, TransportChangeRejected, TransportChanges, TransportHistory,
         TransportPosition, UmpAt, VerifyError, Wake, WiredMask,
     };
@@ -625,11 +625,7 @@ pub mod session {
         )
     ))]
     pub use tutti_session::{AudioData, LoadAudio, LoadedAudio, LoadingAudio, Tier};
-    pub use tutti_session::{
-        AutomationTake, MixRef, ModRouteId, ModSource, ModSourceId, ModState, ModTarget, Mods,
-        ModsView, NoAutomation, NoSuchModRoute, NoSuchModSource, Problem, Ranged, RouteError,
-        RouteInfo, Scale, ScaleError, SourceError, SourceInfo, SourceName, TargetName,
-    };
+    pub use tutti_session::{AutomationTake, ModState, Problem};
     #[cfg(feature = "device")]
     pub use tutti_session::{
         Backoff, DeviceLatency, DevicePolicy, DeviceRestart, DeviceRestarted, DeviceWatch, Follow,
@@ -637,9 +633,9 @@ pub mod session {
     };
     #[cfg(feature = "plugin")]
     pub use tutti_session::{
-        Editor, EditorCallError, GiveUp, HangPolicy, PluginCause, PluginParam, PluginPorts,
-        PortsRefusal, Recovery, RecoveryAction, RecoveryEvent, RecoveryFailure, RecoveryPolicy,
-        ReloadCause, StateRestore, StateView,
+        Editor, EditorCallError, GiveUp, HangPolicy, ParamAnswer, PluginCause, PluginParam,
+        PluginPorts, PortsRefusal, Recovery, RecoveryAction, RecoveryEvent, RecoveryFailure,
+        RecoveryPolicy, ReloadCause, StateRestore, StateView,
     };
     #[cfg(feature = "record")]
     pub use tutti_session::{FinalizeError, PumpLoop, PumpLoopError, PumpPass};
@@ -793,7 +789,7 @@ pub mod modulation {
     };
     pub use tutti_modulation::{
         DepthSnapshot, LayerClock, LayerId, Leg, PlayGrid, ProgramTime, RateAnchor, RouteKey,
-        SourceKey, TargetKey,
+        SignalKey, TargetKey, TimeKey,
     };
 }
 

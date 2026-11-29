@@ -16,7 +16,9 @@ use tutti_codec::{Encoding, Format, Pcm, ToFile};
 use tutti_cpal::MicConfig;
 use tutti_engine::{ManualStream, ManualStreamDriver, OutputSpec};
 use tutti_graph::{InletRing, TapWriter};
-use tutti_session::{InputConfig, InputOpener, MainOutput, OpenedInput, Punch, Record, Session};
+use tutti_session::{
+    InputConfig, InputDecl, InputOpener, MainOutput, OpenedInput, Punch, Record, Session,
+};
 use tutti_units::{Frame, SampleRate, Samples};
 
 use super::f64_device::f64_nodes::FINE;
@@ -68,7 +70,11 @@ fn an_f64_take_reads_back_as_a_clip_holding_a_figure_f32_rounds_away() {
         .device(tutti_cpal::DeviceSelector::Default)
         .build_device_on(spec, driver)
         .expect("an f64 device session builds with no device");
-    let input = session.add_input(InputConfig::default()).expect("opens");
+    let opened = session.open_input(InputConfig::default()).expect("opens");
+    session
+        .patch(InputDecl::new("in", opened))
+        .expect("declares");
+    let input = session.input(&"in").expect("declared");
 
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("take.wav");
@@ -102,7 +108,8 @@ fn an_f64_take_reads_back_as_a_clip_holding_a_figure_f32_rounds_away() {
         guard
             .as_mut()
             .expect("opened")
-            .push_interleaved(Interleaved::new(&frame, ChannelLayout::STEREO).unwrap());
+            .push_interleaved(Interleaved::new(&frame, ChannelLayout::STEREO).unwrap())
+            .expect("the reader is held");
         drop(guard);
         let _ = session.update();
         stream.render_block(Samples::new(BLOCK)).expect("open");

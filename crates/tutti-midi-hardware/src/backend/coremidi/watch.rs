@@ -134,10 +134,14 @@ impl Hub {
             };
             done = Some(generation);
             let hub = self;
+            // CoreMIDI calls this on the client's thread, and a panic out of it
+            // aborts the process at the callback: the registry's fuse catches it,
+            // and the watches, which may have missed a change, end.
             let started = StartClient::new(
                 "tutti-midi-watch",
                 move |notification| {
-                    hub.registry.notified(notification.changes_devices());
+                    hub.registry
+                        .contained(|| hub.registry.notified(notification.changes_devices()));
                 },
                 Instant::now(),
                 carried,
@@ -164,7 +168,9 @@ impl Hub {
                     // The client lives as long as the process. The loop runs for the
                     // thread's life; where it has no notification source, its timer
                     // has the watches look.
-                    run_notifications(client, IDLE_LOOK, move || hub.registry.look_all());
+                    run_notifications(client, IDLE_LOOK, move || {
+                        hub.registry.contained(|| hub.registry.look_all());
+                    });
                     return;
                 }
                 Err(error) => self.fail_round(error, start.gave_up_at().or(carried)),

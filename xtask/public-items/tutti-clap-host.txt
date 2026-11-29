@@ -109,7 +109,6 @@ fn instance::params::Flushed::lost
 fn instance::polling::ClapLoaded::editor_capabilities
 fn instance::polling::ClapLoaded::has_floating_editor
 fn instance::polling::ClapLoaded::host_state
-fn instance::polling::ClapLoaded::log_lines_dropped
 fn instance::polling::ClapLoaded::on_main_thread
 fn instance::polling::ClapLoaded::open_floating_editor_with
 fn instance::polling::ClapLoaded::poll_timers

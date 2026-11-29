@@ -2,7 +2,7 @@
 
 use num_traits::Float;
 use tracing::{error, warn};
-use tutti_rt::{Mutex, Tally, TallyWriter, tally};
+use tutti_rt::{Mutex, PanicTally, Tally, TallyWriter, tally};
 
 use libloading::Library;
 use std::cell::{Cell, UnsafeCell};
@@ -19,8 +19,7 @@ use std::thread::ThreadId;
 use std::{fmt, ptr, slice};
 
 use tutti_plugin_types::{
-    MAX_STATE_BYTES, MainThreadMarker, MainWorkHandle, WindowHandle, c_str_prefix, ffi_guard,
-    read_c_str,
+    MAX_STATE_BYTES, MainThreadMarker, MainWorkHandle, WindowHandle, c_str_prefix, read_c_str,
 };
 
 use crate::{
@@ -359,7 +358,23 @@ pub enum PluginLoadError {
 pub struct PluginLoader<T: Host> {
     main: PluginMain,
     lib: Arc<Library>,
+    link: Link<T>,
+}
+
+/// What a plugin's host callbacks reach: the host, and the guard they run in.
+#[derive(Debug)]
+struct Link<T> {
     host: Arc<T>,
+    panics: PanicTally,
+}
+
+impl<T> Clone for Link<T> {
+    fn clone(&self) -> Self {
+        Self {
+            host: Arc::clone(&self.host),
+            panics: self.panics.clone(),
+        }
+    }
 }
 
 /// What a plugin answered for its MIDI channel counts.
@@ -488,7 +503,7 @@ pub struct PluginInstance {
     _not_sync: PhantomData<Cell<()>>,
 }
 
-/// An owned `Box<Arc<T>>` with `T` erased, freed on drop.
+/// An owned `Box<Link<T>>` with `T` erased, freed on drop.
 ///
 /// `AEffect::reserved1` points into this box, so a plugin must not call the host after
 /// `effClose`: the box is freed once the instance drops, and a later callback would read freed
@@ -513,14 +528,14 @@ unsafe impl Send for HostRef {}
 unsafe impl Sync for HostRef {}
 
 impl HostRef {
-    /// Boxes `host`; the box's address is what `AEffect::reserved1` carries.
-    fn new<T: Send + Sync + 'static>(host: Arc<T>) -> HostRef {
+    /// Boxes `link`; the box's address is what `AEffect::reserved1` carries.
+    fn new<T: Send + Sync + 'static>(link: Link<T>) -> HostRef {
         unsafe fn free<T>(ptr: *mut c_void) {
-            // SAFETY: `ptr` came from `Box::into_raw` of a `Box<Arc<T>>` in `HostRef::new`.
-            drop(unsafe { Box::from_raw(ptr as *mut Arc<T>) });
+            // SAFETY: `ptr` came from `Box::into_raw` of a `Box<Link<T>>` in `HostRef::new`.
+            drop(unsafe { Box::from_raw(ptr as *mut Link<T>) });
         }
         HostRef {
-            ptr: Box::into_raw(Box::new(host)) as *mut c_void,
+            ptr: Box::into_raw(Box::new(link)) as *mut c_void,
             free: free::<T>,
         }
     }
@@ -543,7 +558,7 @@ impl Drop for HostRef {
 /// takes the gate first and finds it closed.
 struct Core {
     effect: UnsafeCell<*mut AEffect>,
-    /// The `Box<Arc<T>>` that `AEffect::reserved1` points at. A field, so it drops after
+    /// The `Box<Link<T>>` that `AEffect::reserved1` points at. A field, so it drops after
     /// the close, the last call that can reach the host.
     _host_ref: Option<HostRef>,
     /// Blocks a render entry refused because the plugin's pin counts grew past the
@@ -718,7 +733,8 @@ impl Drop for PluginInstance {
 }
 
 impl<T: Host + Send + Sync + 'static> PluginLoader<T> {
-    /// Load a plugin at the given path with the given host.
+    /// Load a plugin at the given path with the given host. A panic in one of
+    /// the host's callbacks is contained by `panics`.
     ///
     /// The host is passed as a plain `Arc<T>`, **not** `Arc<Mutex<T>>`.
     /// `callback_wrapper` — the C function pointer the plugin calls — is
@@ -758,7 +774,8 @@ impl<T: Host + Send + Sync + 'static> PluginLoader<T> {
     /// // ...
     /// let host = Arc::new(MyHost::new());
     ///
-    /// let mut plugin = PluginLoader::load(path, host.clone()).unwrap();
+    /// let panics = tutti_rt::PanicTally::new(tutti_rt::tally().writer());
+    /// let mut plugin = PluginLoader::load(path, host.clone(), panics).unwrap();
     ///
     /// let main = tutti_plugin_types::MainThreadMarker::new().unwrap();
     /// let (_collector, work) = tutti_plugin_types::MainWork::new();
@@ -776,7 +793,11 @@ impl<T: Host + Send + Sync + 'static> PluginLoader<T> {
     ///   * Plugin: `/Library/Audio/Plug-Ins/VST/iZotope Ozone 5.vst`
     ///   * Possible full path:
     ///     `/Library/Audio/Plug-Ins/VST/iZotope Ozone 5.vst/Contents/MacOS/PluginHooksVST`
-    pub fn load(path: &Path, host: Arc<T>) -> Result<PluginLoader<T>, PluginLoadError> {
+    pub fn load(
+        path: &Path,
+        host: Arc<T>,
+        panics: PanicTally,
+    ) -> Result<PluginLoader<T>, PluginLoadError> {
         // Try loading the library at the given path
         //
         // SAFETY: loading a library runs its initialisers, which is inherent to hosting a
@@ -800,14 +821,14 @@ impl<T: Host + Send + Sync + 'static> PluginLoader<T> {
             Ok(PluginLoader {
                 main,
                 lib: Arc::new(lib),
-                host,
+                link: Link { host, panics },
             })
         }
     }
 
     /// Call the VST entry point and retrieve a (possibly null) pointer.
     ///
-    /// While `main` runs, this thread's [`LOAD_HOST`] points at `self.host`, so the plugin's
+    /// While `main` runs, this thread's [`LOAD_HOST`] points at `self.link`, so the plugin's
     /// callbacks made during initialization (on this thread) reach this loader's host.
     fn call_main(&mut self) -> *mut AEffect {
         // Restores the previous value on exit, so a plugin whose `main` loads another plugin on
@@ -819,8 +840,8 @@ impl<T: Host + Send + Sync + 'static> PluginLoader<T> {
             }
         }
 
-        // `&self.host` outlives the call below: `self` is borrowed for all of `call_main`.
-        let _restore = Restore(LOAD_HOST.replace(&self.host as *const Arc<T> as *mut c_void));
+        // `&self.link` outlives the call below: `self` is borrowed for all of `call_main`.
+        let _restore = Restore(LOAD_HOST.replace(&self.link as *const Link<T> as *mut c_void));
         (self.main)(callback_wrapper::<T>)
     }
 
@@ -864,7 +885,7 @@ impl<T: Host + Send + Sync + 'static> PluginLoader<T> {
         }
 
         // The core owns the box, so it is freed after `effClose`; its heap address is stable.
-        let host_ref = HostRef::new(Arc::clone(&self.host));
+        let host_ref = HostRef::new(self.link.clone());
         // Adopted before `reserved1` is written, and un-adopted by the core's drop after
         // `effClose`: while the address is in the registry, `reserved1` is ours.
         adopt(effect);
@@ -2719,7 +2740,7 @@ fn unadopt(effect: *mut AEffect) {
 }
 
 thread_local! {
-    /// The `*const Arc<T>` of the loader running `VSTPluginMain` on this thread, null otherwise.
+    /// The `*const Link<T>` of the loader running `VSTPluginMain` on this thread, null otherwise.
     ///
     /// A plugin calls the host callback during `main` on the loading thread, before the host
     /// can store its pointer in `AEffect::reserved1`. Thread-local, so concurrent loads on
@@ -2741,8 +2762,8 @@ thread_local! {
 ///   block on the GUI thread.
 /// * **No unwinding.** Unwinding out of an `extern "C"` frame into the
 ///   plugin's C++ stack is undefined behaviour, so the whole dispatch is
-///   run under `ffi_guard` and a panic degrades to `0` — the VST2 "not
-///   handled / not supported" answer for every host opcode.
+///   run under the loader's [`PanicTally`] and a panic degrades to `0` — the
+///   VST2 "not handled / not supported" answer for every host opcode.
 extern "C" fn callback_wrapper<T: Host>(
     effect: *mut AEffect,
     opcode: i32,
@@ -2751,21 +2772,22 @@ extern "C" fn callback_wrapper<T: Host>(
     ptr: *mut c_void,
     opt: f32,
 ) -> isize {
-    // Unwind safety is asserted by `ffi_guard`: on a panic we return 0 and touch none of the
-    // captured state again — the host is behind a shared reference and the raw pointers
-    // are not re-read.
+    // Unwind safety is asserted by the `PanicTally`: on a panic we return 0 and touch none of
+    // the captured state again — the host is behind a shared reference and the raw pointers
+    // are not re-read. Which host a call reaches is decided before the guard: pointer reads
+    // and a registry lookup that do not panic, which is what gives the guard its tally.
     //
     // SAFETY: which host a call reaches is decided without trusting `effect` until it is
     // known to be ours.
     //
     // 1. `LOAD_HOST` first. While this thread is inside `main` it points at the loader's
-    //    `Arc<T>`, which outlives `main` (see `call_main`), and is the host for every call
+    //    `Link<T>`, which outlives `main` (see `call_main`), and is the host for every call
     //    made on this thread: the `effect` a plugin passes then is not yet the host's
     //    (`reserved1` is "reserved for host", and a plugin that does not zero its `AEffect`
     //    leaves garbage there), so it is not read.
     // 2. No load in progress anywhere (`LOADS_IN_PROGRESS == 0`): every live effect has been
     //    adopted, so a non-null `effect` is readable (VST2 ABI) and its `reserved1`, when
-    //    non-zero, is the `Box<Arc<T>>` set by `PluginLoader::instance`, kept alive by the
+    //    non-zero, is the `Box<Link<T>>` set by `PluginLoader::instance`, kept alive by the
     //    core until after `effClose`; this callback is monomorphised for the same `T`. This
     //    is the steady-state path and takes no lock.
     // 3. A load is in progress and this thread has no `LOAD_HOST`:
@@ -2785,9 +2807,9 @@ extern "C" fn callback_wrapper<T: Host>(
     //
     // A plugin that overwrites `reserved1` or calls the host after `effClose` breaks (2)
     // too, which is unchecked.
-    ffi_guard(0, || unsafe {
-        let load_ptr = LOAD_HOST.get() as *const Arc<T>;
-        let host: &T = if !load_ptr.is_null() {
+    let link: &Link<T> = unsafe {
+        let load_ptr = LOAD_HOST.get() as *const Link<T>;
+        if !load_ptr.is_null() {
             // Used only during the plugin initialization.
             &*load_ptr
         } else if effect.is_null()
@@ -2798,13 +2820,15 @@ extern "C" fn callback_wrapper<T: Host>(
             return 0;
         } else if (*effect).reserved1 != 0 {
             // The plugin has already been initialized.
-            &*((*effect).reserved1 as *const Arc<T>)
+            &*((*effect).reserved1 as *const Link<T>)
         } else {
             return 0;
-        };
+        }
+    };
+    link.panics.run(0, || {
         // SAFETY: `ptr` is what the plugin passed `audioMasterCallback` for `opcode`, which is
         // `host_dispatch`'s contract.
-        interfaces::host_dispatch(host, effect, opcode, index, value, ptr, opt)
+        unsafe { interfaces::host_dispatch(&*link.host, effect, opcode, index, value, ptr, opt) }
     })
 }
 

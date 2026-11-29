@@ -190,6 +190,9 @@ pub struct Vst2Loaded {
     /// The host's end of the plugin's callbacks, shared with the plugin through
     /// the `Host` it was loaded with.
     pub(crate) host: Arc<HostState>,
+    /// The plugin's calls into a host callback that panicked, each contained:
+    /// the guard the loader built the plugin's `Host` calls with counts into it.
+    pub(crate) panicked_callbacks: tutti_rt::Tally<tutti_units::Calls>,
     /// Inbox for `audioMasterAutomate` parameter changes (editor knob moves).
     ///
     /// The same queue [`HostState`] pushes into — an `ArrayQueue` is MPMC, so
@@ -384,17 +387,20 @@ impl Vst2Loaded {
         ));
 
         let midi_out_dropped = host.dropped_midi_out().clone();
-        let mut loader = PluginLoader::load(&resolved, Arc::clone(&host)).map_err(|source| {
-            let stage = match source {
-                PluginLoadError::OpenLibrary { .. } => LoadStage::Opening,
-                _ => LoadStage::Factory,
-            };
-            Vst2Error::Loader {
-                path: path.to_path_buf(),
-                stage,
-                source,
-            }
-        })?;
+        let panicked_callbacks = tutti_rt::tally();
+        let panics = tutti_rt::PanicTally::new(panicked_callbacks.writer());
+        let mut loader =
+            PluginLoader::load(&resolved, Arc::clone(&host), panics).map_err(|source| {
+                let stage = match source {
+                    PluginLoadError::OpenLibrary { .. } => LoadStage::Opening,
+                    _ => LoadStage::Factory,
+                };
+                Vst2Error::Loader {
+                    path: path.to_path_buf(),
+                    stage,
+                    source,
+                }
+            })?;
 
         let mut instance = loader
             .instance(main, work)
@@ -504,6 +510,7 @@ impl Vst2Loaded {
             instance,
             initial_values,
             host,
+            panicked_callbacks,
             param_rx: param_q,
             audio: Some(AudioSide {
                 time_info,
@@ -552,7 +559,7 @@ impl Vst2Loaded {
     }
 
     /// Sets whether the host reports itself as rendering offline: the body of
-    /// [`Control::set_render_mode`](tutti_plugin_types::Control::set_render_mode),
+    /// [`Driven::set_render_mode`](tutti_plugin_types::Driven::set_render_mode),
     /// kept inherent for the one caller that has no
     /// [`MainThreadMarker`] (a render-mode change from
     /// the thread that drives the plugin's node) and holds only a `&self`.

@@ -102,7 +102,6 @@ fn output::OutputControl::support
 fn output::OutputPlacement::default_for
 fn output::OutputPlacement::stated
 fn restart::Stopped::apply_pending
-fn restart::StreamHost::graph_rate
 fn restart::StreamHost::new
 fn restart::StreamHost::restart_with
 fn restart::StreamHost::start_with

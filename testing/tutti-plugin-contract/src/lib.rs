@@ -33,9 +33,9 @@ pub use formats::{Clap, Vst2, Vst3, Vst3Cpp};
 pub use plugin::au_bundle;
 pub use plugin::{bundle_of, clap as clap_path, library, vst3_cpp_module, vst3_module};
 pub use transcript::{
-    CLOSED_ON_CREATOR, Kind, Logged, Told, Transcript, close_record_path, find_blob, patch_level,
-    patch_mode, replace_blob, select, set_level, set_mode, state_with_fault, state_with_rings,
-    transcript,
+    CLOSED_ON_CREATOR, Kind, Logged, Shell, ThroughController, Told, Transcript, close_record_path,
+    find_blob, patch_level, patch_lines, patch_mode, replace_blob, select, set_level, set_mode,
+    state_with_fault, state_with_rings, transcript,
 };
 pub use tutti_fixtures::RtAllocCheck;
 pub use tutti_plugin_types::{InProcess, OutOfProcess};

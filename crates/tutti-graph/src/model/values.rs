@@ -10,8 +10,9 @@
 use std::collections::BTreeMap;
 
 use crate::model::mode::{NodeMix, NodeMode};
-use crate::node::param::{ParamIn, ParamRange};
+use crate::node::param::ParamIn;
 use crate::{EdgeFade, EdgeGain, EdgeId, NodeKey};
+use tutti_units::ParamRange;
 use tutti_units::{Gain, Mix};
 
 /// The table. A value at its default has no entry, so two tables with the same

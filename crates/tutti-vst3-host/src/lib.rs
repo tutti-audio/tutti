@@ -125,7 +125,7 @@
 //!
 //! ```rust,no_run
 //! # use std::path::Path;
-//! # use tutti_plugin_types::{Control, StateUse};
+//! # use tutti_plugin_types::{Control, StateUse, Writes};
 //! # use tutti_units::Normalized;
 //! # use tutti_units::ParamId;
 //! # use tutti_vst3_host::{LoadOptions, Vst3Loaded};
@@ -136,7 +136,7 @@
 //!
 //! // Parameters are addressed by an opaque, plugin-chosen `ParamID`, never by
 //! // position: `parameter_ids` lists them, `parameter_info` reads one by id, and
-//! // the id is what `Control::set_parameter` takes. The titles are UTF-16 in the
+//! // the id is what `Writes::set_parameter` takes. The titles are UTF-16 in the
 //! // ABI, so they are read through the `_string` accessors rather than as fields.
 //! for id in plugin.parameter_ids(main) {
 //!     let Some(info) = plugin.parameter_info(main, id) else {
@@ -285,7 +285,7 @@
 //! [`Library`]: crate::Library
 //! [`Vst3Loaded`]: crate::Vst3Loaded
 //! [`Vst3Loaded::poll_plugin_notifications`]: crate::Vst3Loaded::poll_plugin_notifications
-//! [`Vst3Loaded::take_requests`]: tutti_plugin_types::Control::take_requests
+//! [`Vst3Loaded::take_requests`]: tutti_plugin_types::Driven::take_requests
 //! [`Vst3Processor`]: crate::Vst3Processor
 //! [`Vst3Processor::process`]: crate::Vst3Processor::process
 //! [`Vst3Processor::set_prefetch`]: crate::Vst3Processor::set_prefetch

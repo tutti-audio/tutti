@@ -29,7 +29,7 @@ use tutti_curve::Law;
 use tutti_graph::NodeKey;
 use tutti_graph::{
     Editor, EventOutputPort, GraphBuilder, IntoNode, NodeMix, NodeParts, ParamIn, ParamNode,
-    ParamRange, Prepare, Renderer, declick_frames,
+    Prepare, Renderer, declick_frames,
 };
 use tutti_modulation::{
     Amount, ControlProgram, ControlProgramBuilder, Layer, LayerClock, LayerId, Polarity, Waveform,
@@ -44,6 +44,7 @@ use tutti_nodes::{
     SvfFilterConfig, SvfFilterNode, SvfType, Waveshape,
 };
 use tutti_rt::ParamCell;
+use tutti_units::ParamRange;
 use tutti_units::{
     Amplitude, BeatsPerCycle, Bipolar, CompressionRatio, Db, Drive, Feedback, Hz, Mix,
     PhaseIncrement, Q, Resonance, SampleRate, Samples, Seconds, UnitAddr, UnitParam,
@@ -1000,7 +1001,7 @@ fn mix_cases() -> Vec<MixCase> {
 }
 
 /// **A node's mix is the graph's, and a route onto it is the one a node's own
-/// mix param was**: driving the mix port (`ModTarget::Mix`'s lane) to `v`
+/// mix param was**: driving the mix port (a mix end's lane) to `v`
 /// sounds like the graph's mix set to `v` (within the few ulps a per-frame
 /// path and a held one differ by), for two values that sound different from
 /// each other. These nodes had a `Wet` param of their own, whose port this

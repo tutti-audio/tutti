@@ -1,7 +1,7 @@
 //! The host's parameter writes to an in-process plugin: [`host_edits`].
 //!
 //! The session and automation write through the plugin's handle
-//! ([`AnyThread::set_parameter_value`](tutti_plugin_types::AnyThread::set_parameter_value)),
+//! ([`ParameterCalls::set_parameter_value`](tutti_plugin_types::ParameterCalls::set_parameter_value)),
 //! from any thread, with no instance lock: the backend's [`EditPost`] stores a
 //! write in the slot of its parameter. A format's own slots
 //! ([`edit_slots`](tutti_plugin_types::edit_slots())) carry the writes made
@@ -35,7 +35,7 @@
 //!
 //! The writes the plugin's edit controller has not heard of wait in a list,
 //! which a main-thread job tells the controller
-//! ([`Control::inform_controller`](tutti_plugin_types::Control::inform_controller)): one value per parameter, the newest.
+//! ([`Writes::inform_controller`](tutti_plugin_types::Writes::inform_controller)): one value per parameter, the newest.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};

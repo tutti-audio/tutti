@@ -5,7 +5,7 @@
 //! out to a thread of your own, and an inlet drains a ring a thread of your own
 //! fills (a keyboard, a host's note calls) into one event output port.
 //! [`EventInletNode`] is the node and [`EventInletWriter`] the producer's end;
-//! `tutti-session`'s `Graph::open_event_inlet` makes the pair and inserts the
+//! `tutti-session`'s `EventInletDecl` makes the pair and inserts the
 //! node.
 //!
 //! The node does scheduling and no MIDI. Each event is pushed for a time, a

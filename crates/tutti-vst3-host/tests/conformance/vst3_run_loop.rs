@@ -34,7 +34,7 @@ const LATE: u32 = 4;
 
 fn module() -> Arc<Module> {
     let library = tutti_fixtures::cdylib("tutti_shared_plugin", "tutti-shared-plugin");
-    Module::open(&library).expect("the shared plugin loads")
+    Module::open(&library, crate::active::panics()).expect("the shared plugin loads")
 }
 
 fn create(module: &Arc<Module>) -> Plugin {
@@ -48,7 +48,12 @@ fn create_for(module: &Arc<Module>, work: &tutti_plugin_types::MainWorkHandle) -
         .find(|c| c.category.contains("Audio"))
         .expect("an audio class");
     module
-        .create_plugin(tutti_fixtures::main_thread(), work, &class.cid)
+        .create_plugin(
+            tutti_fixtures::main_thread(),
+            work,
+            &class.cid,
+            tutti_fixtures::panic_tally(),
+        )
         .expect("a plugin")
 }
 
@@ -248,6 +253,7 @@ fn a_plugin_whose_initialize_failed_is_not_terminated() {
             tutti_fixtures::main_thread(),
             &tutti_fixtures::detached_work(),
             &class.cid,
+            tutti_fixtures::panic_tally(),
         )
         .expect("a plugin");
     assert!(plugin.initialize_component(main_thread()).is_err());

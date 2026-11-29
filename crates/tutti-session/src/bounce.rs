@@ -2200,7 +2200,7 @@ where
     /// [`apply`](Self::apply) the [`BounceRendered`] it resolves to.
     ///
     /// **What a fork keeps of the live inputs.** A live audio input (an inlet,
-    /// `add_input`) cannot be copied: its frames come
+    /// an [`InputDecl`](crate::InputDecl)) cannot be copied: its frames come
     /// from a thread of its own, so a bounce whose outputs hear one is refused,
     /// naming its node ([`BounceError::NotForkable`]). Live keys, hardware MIDI
     /// and the clock out fork silent: the render is driven from its clock, which

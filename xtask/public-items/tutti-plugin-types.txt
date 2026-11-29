@@ -13,6 +13,7 @@ const editor::ContentScale::IDENTITY
 const editor::EditorUnit::DEFAULT_EXTENT
 const editor::EditorUnit::WINDOWING
 const editor::ModifierConvention::HOST
+const fault::MAX_FAULTS
 const features::Features::CONSUMES
 const features::probed::AU
 const features::probed::CLAP
@@ -34,6 +35,7 @@ const midi::MIDI_STACK_BOUND
 const midi::MIDI_STACK_CAPACITY
 const midi::RT_MIDI_CAPACITY
 const pipeline::MAX_CHUNK
+const process::MAX_LINES
 const state_frame::MAX_STATE_BYTES
 const sysex::SYSEX_MESSAGE_CAPACITY
 const widths::Widths::BOTH
@@ -64,7 +66,6 @@ enum editor::EditorMirrorError
 enum editor::EditorUnit
 enum editor::KeyUse
 enum editor::ModifierConvention
-enum error::Delivered
 enum error::PluginError
 enum error::PluginLearnError
 enum error::PresetError
@@ -72,6 +73,7 @@ enum error::StateError
 enum failure::PluginFailure
 enum failure::TerminationReason
 enum fake::Call
+enum fault::PluginFault
 enum format::PluginFormat
 enum format::PluginId
 enum format::PluginIdError
@@ -101,6 +103,7 @@ enum measured::LatencyVerdict
 enum measured::NotChecked
 enum measured::TailVerdict
 enum note_expression::NoteExpressionType
+enum param_calls::ParamAskError
 enum param_edit::ParamEdit
 enum param_mapping::PlainMap
 enum param_unit::ParamUnit
@@ -232,10 +235,13 @@ fn driver::Lifecycle::apply
 fn driver::Lifecycle::control
 fn driver::Lifecycle::control_ref
 fn driver::Lifecycle::drive
+fn driver::Lifecycle::driven
+fn driver::Lifecycle::edit_passes
 fn driver::Lifecycle::initial_state
 fn driver::Lifecycle::is_poisoned
 fn driver::Lifecycle::new
 fn driver::Lifecycle::processor
+fn driver::Lifecycle::writes
 fn driver::Successor::new
 fn edit_slots::EditReader::drain
 fn edit_slots::EditReader::drain_in_epoch
@@ -282,6 +288,7 @@ fn fake::FakePlugin::hold_events
 fn fake::FakePlugin::lose_plugin_on_refusal
 fn fake::FakePlugin::new
 fn fake::FakePlugin::only_32_bit
+fn fake::FakePlugin::panic_callbacks
 fn fake::FakePlugin::panic_in_activate
 fn fake::FakePlugin::panic_in_deactivate
 fn fake::FakePlugin::panic_in_latency
@@ -306,6 +313,11 @@ fn fake::FakePlugin::with_editor_mirror_failure
 fn fake::FakePlugin::with_editor_scale
 fn fake::at_frame
 fn fake::unit_value
+fn fault::Faults::iter
+fn fault::Faults::merge
+fn fault::Faults::push
+fn fault::PluginFault::level
+fn fault::PluginFault::text
 fn features::FeatureReport::enabled
 fn features::FeatureReport::get
 fn features::FeatureReport::new
@@ -319,10 +331,9 @@ fn format::PluginFormat::module_kind
 fn format::PluginId::format
 fn format::Uid::get
 fn format::Uid::new
-fn guard::contained_panics
-fn guard::ffi_guard
 fn host::Rebuilt::whole
 fn host::process_block
+fn host::write_bypass_parameter
 fn host_edits::HostEdits::drain
 fn host_edits::HostEdits::drain_while
 fn host_edits::HostEdits::holds
@@ -482,7 +493,9 @@ fn pipeline::ChunkCounters::attach_skipped
 fn pipeline::ChunkCounters::attach_unapplied_settings
 fn pipeline::ChunkCounters::bridge_losses
 fn pipeline::ChunkCounters::in_flight_answered
+fn pipeline::ChunkCounters::lines_lost
 fn pipeline::ChunkCounters::note_late
+fn pipeline::ChunkCounters::note_lines_lost
 fn pipeline::ChunkCounters::note_missed
 fn pipeline::ChunkCounters::note_refused
 fn pipeline::ChunkCounters::note_server_losses
@@ -537,6 +550,7 @@ fn process::ProcessContext::transport
 fn process::ProcessContext::transport_changes
 fn process::ProcessOutput::clear
 fn process::ProcessOutput::count_entries_refused
+fn process::ProcessOutput::count_harmony_lost
 fn process::ProcessOutput::count_input_refused
 fn process::ProcessOutput::count_midi_dropped
 fn process::ProcessOutput::count_midi_lost
@@ -544,7 +558,12 @@ fn process::ProcessOutput::count_params_refused
 fn process::ProcessOutput::emit_midi
 fn process::ProcessOutput::emit_param_point
 fn process::ProcessOutput::entries_refused
+fn process::ProcessOutput::fault
+fn process::ProcessOutput::faults
+fn process::ProcessOutput::harmony_lost
 fn process::ProcessOutput::input_refused
+fn process::ProcessOutput::mark_unanswered
+fn process::ProcessOutput::merge_faults
 fn process::ProcessOutput::midi_dropped
 fn process::ProcessOutput::midi_lost
 fn process::ProcessOutput::params_refused
@@ -553,6 +572,7 @@ fn process::ProcessOutput::reserve_params
 fn process::ProcessOutput::set_params_unsent
 fn process::ProcessOutput::set_status
 fn process::ProcessOutput::status
+fn process::ProcessOutput::unanswered
 fn process_wake::ProcessWake::new
 fn process_wake::ProcessWake::raise
 fn rate_refusal::RateRefusal::new
@@ -629,6 +649,7 @@ fn written_values::WrittenValues::new
 fn written_values::WrittenValues::record
 fn written_values::WrittenValues::recorded
 macro contract::mapping_contract
+macro fake::no_parameter_rows
 mod bundle
 mod contract
 mod contract::cases
@@ -666,6 +687,7 @@ struct fake::FakeController
 struct fake::FakeLoaded
 struct fake::FakePlugin
 struct fake::FakeProcessor
+struct fault::Faults
 struct features::FeatureReport
 struct features::Features
 struct format::FourCc
@@ -748,15 +770,21 @@ trait any_thread::AnyThread
 trait any_thread::Health
 trait host::Control
 trait host::Controller
+trait host::Driven
+trait host::EditPasses
 trait host::Loaded
 trait host::Processor
 trait host::Wraps
+trait host::Writes
 trait hosting::Describe
 trait hosting::Editor
 trait hosting::EditorWindow
 trait hosting::InProcess
 trait hosting::OutOfProcess
 trait hosting::Reopen
+trait param_calls::InProcessParams
+trait param_calls::OutOfProcessParams
+trait param_calls::ParameterCalls
 trait param_mapping::ParamMapping
 trait param_unit::PlainUnit
 type bridge_error::IpcResult
@@ -765,4 +793,5 @@ type metadata::BusChannels
 type metadata::PluginBuses
 type midi::MidiEventVec
 type midi::RtMidiEvents
+type process::LineVec
 type transport::TransportChanges

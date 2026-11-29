@@ -27,8 +27,8 @@ use tutti_plugin_types::EditReader;
 use tutti_plugin_types::PipelineCounts;
 use tutti_rt::AudioThreadCell;
 use tutti_rt::{
-    AtomicCell, Counter, Generation, Mutex, Overflow, Parker, RingReader, RingWriter, Tally,
-    TallyWriter, Unparker, parker, ring, tally,
+    AtomicCell, Counter, Generation, Mutex, Overflow, Parker, PushError, RingReader, RingWriter,
+    Tally, TallyWriter, Unparker, parker, ring, tally,
 };
 use tutti_units::{Chunks, Normalized, ParamId, SampleRate};
 
@@ -781,8 +781,14 @@ impl Channels {
     /// with that block. A command pushed before a block may still reach the
     /// server after it: holding the block for the command would let a stuck
     /// control request stall audio.
-    pub(super) fn push_control(&self, cmd: ControlCommand) -> bool {
-        self.push_control_back(cmd).is_ok()
+    ///
+    /// # Errors
+    ///
+    /// [`PushError::Full`] when the queue refused it. The queue's reading end is
+    /// held by this struct, so it is never gone: a gone plugin is the bridge's
+    /// crashed flag, which a caller checks.
+    pub(super) fn push_control(&self, cmd: ControlCommand) -> Result<(), PushError> {
+        self.push_control_back(cmd).map_err(|_| PushError::Full)
     }
 
     /// [`push_control`](Self::push_control), giving the command back when the
@@ -1018,10 +1024,16 @@ mod tests {
     fn a_control_command_is_stamped_with_the_newest_block_pushed() {
         let (c, _parker) = channels();
         c.note_submitted(5);
-        assert!(c.push_control(ControlCommand::tell(crate::CloseEditor)));
+        assert!(
+            c.push_control(ControlCommand::tell(crate::CloseEditor))
+                .is_ok()
+        );
         assert_eq!(c.pop_control().map(|s| s.after), Some(0), "5 is not queued");
         c.note_pushed(5);
-        assert!(c.push_control(ControlCommand::tell(crate::CloseEditor)));
+        assert!(
+            c.push_control(ControlCommand::tell(crate::CloseEditor))
+                .is_ok()
+        );
         assert_eq!(c.pop_control().map(|s| s.after), Some(5));
     }
 

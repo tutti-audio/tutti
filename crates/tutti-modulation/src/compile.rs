@@ -28,8 +28,8 @@ use core::fmt;
 use tutti_curve::Law;
 use tutti_music::Adsr;
 use tutti_units::{
-    Ballistics, Beat, BeatsPerCycle, Bipolar, ParamAddr, ParamId, PhaseIncrement, PlayReading,
-    SamplePosition, SampleRate, Samples, Seconds,
+    Ballistics, Beat, BeatsPerCycle, Bipolar, ParamAddr, ParamId, ParamRange, PhaseIncrement,
+    PlayReading, SamplePosition, SampleRate, Samples, Seconds,
 };
 
 use tutti_rt::{Param, SplitMix64};
@@ -60,12 +60,16 @@ pub const RATE_ANCHOR_MARGIN: Samples = Samples::new(3 * LARGEST_BLOCK_FRAMES);
 /// re-anchors at [`RATE_ANCHOR_MARGIN`] instead (see `anchored`).
 const ANCHOR_REUSE_MIN: Samples = Samples::new(2 * LARGEST_BLOCK_FRAMES);
 
-/// A source's key: the declarer's identity for it. Only compared. The session
-/// names a source with a minted `ModSourceId` and keys it by that number.
+/// A time source's key: the declarer's identity for it. Only compared.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
-pub struct SourceKey(pub u64);
+pub struct TimeKey(pub u64);
 
-/// A route's key; see [`SourceKey`]. A layer's [`LayerId`] derives from it.
+/// A signal source's key: the declarer's identity for it. Only compared, and
+/// a different key space from [`TimeKey`]'s.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub struct SignalKey(pub u64);
+
+/// A route's key; see [`TimeKey`]. A layer's [`LayerId`] derives from it.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub struct RouteKey(pub u64);
 
@@ -147,14 +151,14 @@ pub enum TimeSource {
 /// What scales a route's depth: a time function whose value, through its own
 /// amount, multiplies the route's offset ([`DepthBy`]).
 ///
-/// A route has at most one, so a scale of a scale cannot be written. Both
-/// sources must be [`TimeSource`]s declared in [`Declarations::time`]; a
-/// [`SourceKey`] that names a signal source is refused
-/// ([`ProgramCompileError::DepthBySignal`]).
+/// A route has at most one, so a scale of a scale cannot be written. Its source
+/// is a [`TimeSource`] declared in [`Declarations::time`], and a scaled route's
+/// own source is one ([`RouteSource::Time`]), so a signal source never scales
+/// and is never scaled.
 #[derive(Clone, Debug)]
 pub struct Scale {
     /// What scales.
-    pub source: SourceKey,
+    pub source: TimeKey,
     /// A fraction of the route's scale, read when compiled.
     pub depth: Param<Bipolar>,
     /// Both ways or one.
@@ -172,6 +176,21 @@ impl PartialEq for Scale {
     }
 }
 
+/// What a route is modulated by: a function of time, whose depth a [`Scale`]
+/// may scale, or a signal source's node, whose depth nothing scales.
+#[derive(Clone, Debug, PartialEq)]
+pub enum RouteSource {
+    /// A [`TimeSource`] declared in [`Declarations::time`].
+    Time {
+        /// The source.
+        key: TimeKey,
+        /// What scales the depth, if anything.
+        scale: Option<Scale>,
+    },
+    /// A signal source declared in [`Declarations::signals`].
+    Signal(SignalKey),
+}
+
 /// A route: a source into a target, shaped by an amount.
 ///
 /// Plain data, built with a struct literal: every field is independent, and
@@ -181,7 +200,7 @@ impl PartialEq for Scale {
 #[derive(Clone, Debug)]
 pub struct RouteDecl {
     /// What modulates.
-    pub source: SourceKey,
+    pub source: RouteSource,
     /// What it modulates.
     pub to: TargetKey,
     /// A fraction of the target's range. The cell is bound to the route's
@@ -194,8 +213,6 @@ pub struct RouteDecl {
     pub polarity: Polarity,
     /// The response curve on the magnitude.
     pub curve: Law,
-    /// What scales the depth, if anything.
-    pub scale: Option<Scale>,
 }
 
 impl PartialEq for RouteDecl {
@@ -205,7 +222,6 @@ impl PartialEq for RouteDecl {
             && self.depth.ptr_eq(&other.depth)
             && self.polarity == other.polarity
             && self.curve == other.curve
-            && self.scale == other.scale
     }
 }
 
@@ -239,10 +255,8 @@ impl Scale {
 /// Plain data, built with a struct literal; [`compile`] checks it.
 #[derive(Clone)]
 pub struct TargetDecl {
-    /// The range's bottom.
-    pub min: f64,
-    /// The range's top.
-    pub max: f64,
+    /// The range the target is held to.
+    pub range: ParamRange,
     /// Replaces the knob where it has a value. A curve that is not frozen
     /// (one whose [`Curve::frozen`] returns a copy) is refused: a program
     /// holds the curve itself, compared by identity.
@@ -252,8 +266,7 @@ pub struct TargetDecl {
 impl fmt::Debug for TargetDecl {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("TargetDecl")
-            .field("min", &self.min)
-            .field("max", &self.max)
+            .field("range", &self.range)
             .field("automation", &self.automation.as_ref().map(|_| "<curve>"))
             .finish()
     }
@@ -262,17 +275,17 @@ impl fmt::Debug for TargetDecl {
 /// Everything a host declares, as slices of `(key, value)` in any order.
 ///
 /// Plain data, built with a struct literal: four borrowed slices with no
-/// invariant of their own beyond one [`SourceKey`] naming one source across `time` and
-/// `signals`. The limits ([`MAX_LANE_LAYERS`](crate::MAX_LANE_LAYERS),
+/// invariant of their own: a [`TimeKey`] and a [`SignalKey`] are different keys, so a
+/// source is of one kind by its key's type. The limits ([`MAX_LANE_LAYERS`](crate::MAX_LANE_LAYERS),
 /// [`MAX_LANE_INPUTS`](crate::MAX_LANE_INPUTS)) are on what they compile to,
 /// and [`compile`] refuses a declaration past them.
 #[derive(Clone, Copy, Debug)]
 pub struct Declarations<'a> {
     /// The sources that are functions of time.
-    pub time: &'a [(SourceKey, TimeSource)],
+    pub time: &'a [(TimeKey, TimeSource)],
     /// The sources that are nodes in the graph: each kind holds params already
     /// in their domain.
-    pub signals: &'a [(SourceKey, SignalKind)],
+    pub signals: &'a [(SignalKey, SignalKind)],
     /// The routes.
     pub routes: &'a [(RouteKey, RouteDecl)],
     /// Per target: range and automation.
@@ -356,14 +369,14 @@ pub struct Compiled {
     pub programs: BTreeMap<TargetKey, ControlProgram>,
     /// A node per signal-driven source declared, with its [`SourceId`];
     /// built by the host.
-    pub nodes: BTreeMap<SourceKey, SignalSource>,
+    pub nodes: BTreeMap<SignalKey, SignalSource>,
     /// Event edges, a source's node → a target's lane.
-    pub edges: BTreeSet<(SourceKey, TargetKey)>,
+    pub edges: BTreeSet<(SignalKey, TargetKey)>,
     /// Each LFO's dated clock (its rate anchor), routed or
     /// not: every layer and depth scaler it drives uses this one clock, so
     /// one LFO stays phase-coherent across its targets, and the next
     /// compile dates its rate edits from it.
-    pub clocks: BTreeMap<SourceKey, LayerClock>,
+    pub clocks: BTreeMap<TimeKey, LayerClock>,
     /// The id the next new signal source takes: one past every id this
     /// lineage of compiles has given, so no id is ever given twice. It wraps after `2^32`
     /// sources, skipping the ids still held.
@@ -389,16 +402,19 @@ pub const MAX_CLOCK_PHASE: f64 = 1_099_511_627_776.0;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum ProgramCompileError {
-    /// Two sources with one key.
-    #[error("two sources share key {}", .0.0)]
-    DuplicateSource(SourceKey),
+    /// Two time sources with one key.
+    #[error("two time sources share key {}", .0.0)]
+    DuplicateTimeSource(TimeKey),
+    /// Two signal sources with one key.
+    #[error("two signal sources share key {}", .0.0)]
+    DuplicateSignalSource(SignalKey),
     /// Two routes with one key.
     #[error("two routes share key {}", .0.0)]
     DuplicateRoute(RouteKey),
     /// Two targets with one key.
     #[error("two targets share key {0:?}")]
     DuplicateTarget(TargetKey),
-    /// A route from a source not declared.
+    /// A route from, or scaled by, a source not declared.
     #[error("route {}: its source is not declared", .route.0)]
     UnknownSource {
         /// The route.
@@ -415,21 +431,18 @@ pub enum ProgramCompileError {
     /// infinite time, a sustain outside `[0, 1]`, a drawn wave
     /// whose points do not ascend in `[0, 1)` with finite values.
     #[error("source {}: a param out of its domain", .0.0)]
-    BadSource(SourceKey),
+    BadSource(TimeKey),
     /// A source whose clock phase is finite but past
     /// [`MAX_CLOCK_PHASE`] cycles in magnitude: a phase jump between two such
     /// edits could overflow.
     #[error("source {}: a clock phase past MAX_CLOCK_PHASE cycles", .0.0)]
-    PhaseOutOfRange(SourceKey),
+    PhaseOutOfRange(TimeKey),
     /// An LFO declared with a rate anchor: anchors are the compiler's.
     #[error("source {}: a rate anchor is the compiler's to set", .0.0)]
-    AnchorDeclared(SourceKey),
-    /// A target range with a NaN bound.
-    #[error("target {0:?}: a NaN range bound")]
-    NanRange(TargetKey),
+    AnchorDeclared(TimeKey),
     /// A circular target ([`tutti_units::UnitParam::is_circular`], `Azimuth`) whose
     /// `min` is above its `max`: an arc is the bounds in order, across ±180°
-    /// as `170..190` (`tutti_graph::ParamRange::arc` writes one), since
+    /// as `170..190` (`tutti_units::ParamRange::arc` writes one), since
     /// ordering `170..-170` would read the opposite arc.
     #[error("target {0:?}: a circular target's range is an arc, min at most max")]
     CrossedArc(TargetKey),
@@ -462,13 +475,6 @@ pub enum ProgramCompileError {
         /// How many.
         count: usize,
     },
-    /// A scale from a signal-driven source, or of a route from one: a depth
-    /// is scaled by a time function only.
-    #[error("route {}: depth_by takes a time function on both sides", .route.0)]
-    DepthBySignal {
-        /// The scaled route.
-        route: RouteKey,
-    },
     /// Two layers of one target derived the same [`LayerId`] (a 64-bit hash
     /// collision of their route keys).
     #[error("target {0:?}: two layers share an id")]
@@ -484,7 +490,7 @@ const MACRO_CLOCK: LayerClock = LayerClock::Beats {
 
 /// The [`LayerId`] of `route`'s layer, scaled by the source `depth_by` (if any).
 /// Stable: keys only, so an edit that keeps both keys keeps the id.
-pub fn layer_id(route: RouteKey, depth_by: Option<SourceKey>) -> LayerId {
+pub fn layer_id(route: RouteKey, depth_by: Option<TimeKey>) -> LayerId {
     let h = SplitMix64::mix(route.0);
     LayerId(match depth_by {
         None => h,
@@ -510,11 +516,8 @@ pub fn compile(
     now: PlayReading,
     rate: SampleRate,
 ) -> Result<Compiled, ProgramCompileError> {
-    let time = index(decl.time, ProgramCompileError::DuplicateSource)?;
-    let signals = index(decl.signals, ProgramCompileError::DuplicateSource)?;
-    if let Some(&key) = signals.keys().find(|k| time.contains_key(k)) {
-        return Err(ProgramCompileError::DuplicateSource(key));
-    }
+    let time = index(decl.time, ProgramCompileError::DuplicateTimeSource)?;
+    let signals = index(decl.signals, ProgramCompileError::DuplicateSignalSource)?;
     let routes = index(decl.routes, ProgramCompileError::DuplicateRoute)?;
     let targets = index(decl.targets, ProgramCompileError::DuplicateTarget)?;
 
@@ -522,15 +525,19 @@ pub fn compile(
         check_time_source(key, source)?;
     }
     for (&key, route) in &routes {
-        if !time.contains_key(&route.source) && !signals.contains_key(&route.source) {
+        let declared = match &route.source {
+            RouteSource::Time { key, scale } => {
+                time.contains_key(key)
+                    && scale.as_ref().is_none_or(|s| time.contains_key(&s.source))
+            }
+            RouteSource::Signal(key) => signals.contains_key(key),
+        };
+        if !declared {
             return Err(ProgramCompileError::UnknownSource { route: key });
         }
     }
     for (&key, t) in &targets {
-        if t.min.is_nan() || t.max.is_nan() {
-            return Err(ProgramCompileError::NanRange(key));
-        }
-        if t.min > t.max
+        if t.range.min() > t.range.max()
             && matches!(key, TargetKey::Param { param, .. }
                 if param.as_unit().is_some_and(|a| a.param.is_circular()))
         {
@@ -541,19 +548,6 @@ pub fn compile(
         }
     }
 
-    // Scales: a time function scales a route of a time function.
-    for (&key, route) in &routes {
-        let Some(scale) = &route.scale else {
-            continue;
-        };
-        if signals.contains_key(&scale.source) || signals.contains_key(&route.source) {
-            return Err(ProgramCompileError::DepthBySignal { route: key });
-        }
-        if !time.contains_key(&scale.source) {
-            return Err(ProgramCompileError::UnknownSource { route: key });
-        }
-    }
-
     // Signal sources' nodes: `prev`'s ids kept, a new one the next never
     // given (`prev.next_source` on). An id is never given twice, so a lane
     // can never read a removed source's last segment as a new source's,
@@ -561,7 +555,7 @@ pub fn compile(
     // program also forgets the inputs it does not read, so a removed
     // source's slot is free at once.
     let mut nodes = BTreeMap::new();
-    let kept = |k: &SourceKey| prev.and_then(|p| p.nodes.get(k)).map(|n| n.id);
+    let kept = |k: &SignalKey| prev.and_then(|p| p.nodes.get(k)).map(|n| n.id);
     for (&key, &&kind) in &signals {
         if let Some(id) = kept(&key) {
             nodes.insert(key, SignalSource { id, kind });
@@ -592,9 +586,8 @@ pub fn compile(
     let mut layers: BTreeMap<TargetKey, (Vec<Layer>, Vec<InputLayer>)> = BTreeMap::new();
     // Each such layer's depth cell: the route's own.
     let mut depths: BTreeMap<TargetKey, Vec<(LayerId, Param<Bipolar>)>> = BTreeMap::new();
-    // Each layer's source (and its depth source), to name one a program
-    // refuses.
-    let mut origin: BTreeMap<LayerId, SourceKey> = BTreeMap::new();
+    // Each time layer's source, to name one a program refuses.
+    let mut origin: BTreeMap<LayerId, TimeKey> = BTreeMap::new();
     let mut edges = BTreeSet::new();
     // One dated clock per LFO, from its own clock in `prev`: every layer it
     // drives reads the same anchor, whichever target, route or depth slot.
@@ -605,7 +598,7 @@ pub fn compile(
             clocks.insert(key, anchored(*clock, old, now, rate));
         }
     }
-    let dated = |key: SourceKey| {
+    let dated = |key: TimeKey| {
         let (clock, wave) = match time[&key] {
             TimeSource::Lfo { wave, clock } => (*clock, wave.clone()),
             TimeSource::Macro { value } => (MACRO_CLOCK, Waveform::Const(*value)),
@@ -617,38 +610,45 @@ pub fn compile(
         if !targets.contains_key(&target) {
             return Err(ProgramCompileError::UndeclaredTarget { route: key });
         }
-        let id = layer_id(key, route.scale.as_ref().map(|s| s.source));
         let entry = layers.entry(target).or_default();
-        origin.insert(id, route.source);
+        let id = match &route.source {
+            RouteSource::Time { key: source, scale } => {
+                let id = layer_id(key, scale.as_ref().map(|s| s.source));
+                origin.insert(id, *source);
+                let (clock, wave) = dated(*source);
+                let depth_by = scale.as_ref().map(|by| {
+                    let (clock, wave) = dated(by.source);
+                    DepthBy {
+                        clock,
+                        wave,
+                        amount: by.amount(),
+                    }
+                });
+                entry.0.push(Layer {
+                    id,
+                    clock,
+                    wave,
+                    amount: route.amount(),
+                    depth_by,
+                });
+                id
+            }
+            RouteSource::Signal(source) => {
+                let id = layer_id(key, None);
+                // Declared: checked above.
+                entry.1.push(InputLayer {
+                    id,
+                    source: nodes[source].id,
+                    amount: route.amount(),
+                });
+                edges.insert((*source, target));
+                id
+            }
+        };
         depths
             .entry(target)
             .or_default()
             .push((id, route.depth.handle()));
-        if let Some(node) = nodes.get(&route.source) {
-            entry.1.push(InputLayer {
-                id,
-                source: node.id,
-                amount: route.amount(),
-            });
-            edges.insert((route.source, target));
-        } else {
-            let (clock, wave) = dated(route.source);
-            let depth_by = route.scale.as_ref().map(|by| {
-                let (clock, wave) = dated(by.source);
-                DepthBy {
-                    clock,
-                    wave,
-                    amount: by.amount(),
-                }
-            });
-            entry.0.push(Layer {
-                id,
-                clock,
-                wave,
-                amount: route.amount(),
-                depth_by,
-            });
-        }
     }
 
     let mut programs = BTreeMap::new();
@@ -714,7 +714,7 @@ fn index<K: Ord + Copy, V>(
 }
 
 /// A time source's params in their domain, or the refusal.
-fn check_time_source(key: SourceKey, source: &TimeSource) -> Result<(), ProgramCompileError> {
+fn check_time_source(key: TimeKey, source: &TimeSource) -> Result<(), ProgramCompileError> {
     let bad = Err(ProgramCompileError::BadSource(key));
     match source {
         TimeSource::Lfo { wave, clock } => {

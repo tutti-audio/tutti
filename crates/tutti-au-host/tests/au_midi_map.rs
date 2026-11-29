@@ -581,7 +581,7 @@ fn set_replaces_the_whole_table() {
 /// there, and an empty set brings the plugin's back.
 #[test]
 fn the_apps_entries_are_written_into_the_units_table_beside_the_plugins() {
-    use tutti_plugin_types::{Control, MidiAssignment, MidiMapApplied, MidiSource};
+    use tutti_plugin_types::{Control, Driven, MidiAssignment, MidiMapApplied, MidiSource};
     let _g = AU_LOCK.lock();
     let (unit, param) = IMPLEMENTERS[0];
     let mut au = unit.open(RATE, BLOCK);
@@ -615,7 +615,7 @@ fn the_apps_entries_are_written_into_the_units_table_beside_the_plugins() {
         );
         assert!(same(table(&au), &in_unit), "{app:?}: the unit's table");
         assert_eq!(
-            Control::wiring(&*au, main_thread()).assignments,
+            Driven::wiring(&*au, main_thread()).assignments,
             declared,
             "{app:?}: the plugin's own table"
         );

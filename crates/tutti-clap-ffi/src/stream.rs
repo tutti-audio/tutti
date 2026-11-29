@@ -9,19 +9,24 @@ use crate::guard::ctx_mut;
 use clap_sys::stream::{clap_istream, clap_ostream};
 use std::ffi::c_void;
 use std::ptr;
-use tutti_plugin_types::{MAX_STATE_BYTES, ffi_guard};
+use tutti_plugin_types::MAX_STATE_BYTES;
+use tutti_rt::PanicTally;
 
 /// A writable stream the plugin appends bytes to during state save.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct OutputStream {
     buffer: Vec<u8>,
+    panics: PanicTally,
 }
 
 impl OutputStream {
-    /// An empty stream.
+    /// An empty stream whose callback is contained by `panics`.
     #[must_use]
-    pub fn new() -> Self {
-        Self::default()
+    pub fn new(panics: PanicTally) -> Self {
+        Self {
+            buffer: Vec::new(),
+            panics,
+        }
     }
 
     /// The bytes written so far.
@@ -61,19 +66,23 @@ impl OutputStream {
 }
 
 extern "C" fn ostream_write(stream: *const clap_ostream, buffer: *const c_void, size: u64) -> i64 {
-    ffi_guard(-1, || {
-        if stream.is_null() || (buffer.is_null() && size != 0) {
-            return -1;
-        }
-        // An empty write has nothing to read, and a null pointer with a zero
-        // length is not a valid slice.
-        if size == 0 {
-            return 0;
-        }
-        // SAFETY: `ctx` is the `&mut OutputStream` the stream was built from
-        // (`with_raw`/`raw`), which outlives the call it is handed to; the plugin
-        // calls `write` only inside that call.
-        let out = unsafe { ctx_mut::<OutputStream>((*stream).ctx) };
+    if stream.is_null() || (buffer.is_null() && size != 0) {
+        return -1;
+    }
+    // An empty write has nothing to read, and a null pointer with a zero
+    // length is not a valid slice.
+    if size == 0 {
+        return 0;
+    }
+    // SAFETY: `ctx` is the `&mut OutputStream` the stream was built from
+    // (`with_raw`/`raw`), which outlives the call it is handed to; the plugin
+    // calls `write` only inside that call.
+    let out = unsafe { ctx_mut::<OutputStream>((*stream).ctx) };
+    let OutputStream {
+        buffer: sink,
+        panics,
+    } = out;
+    panics.run(-1, || {
         // A size no slice can have is refused before it is made one, and a
         // state that would pass the cap is refused whole: a plugin that writes
         // without end gets `-1`, not the host's memory.
@@ -81,8 +90,8 @@ extern "C" fn ostream_write(stream: *const clap_ostream, buffer: *const c_void, 
             return -1;
         };
         if len > isize::MAX as usize
-            || len > MAX_STATE_BYTES - out.buffer.len().min(MAX_STATE_BYTES)
-            || out.buffer.try_reserve(len).is_err()
+            || len > MAX_STATE_BYTES - sink.len().min(MAX_STATE_BYTES)
+            || sink.try_reserve(len).is_err()
         {
             return -1;
         }
@@ -90,7 +99,7 @@ extern "C" fn ostream_write(stream: *const clap_ostream, buffer: *const c_void, 
         // for the duration of the call (`stream.h`); `len` is that size, and
         // is at most `isize::MAX` (checked above).
         let data = unsafe { std::slice::from_raw_parts(buffer.cast::<u8>(), len) };
-        out.buffer.extend_from_slice(data);
+        sink.extend_from_slice(data);
         size as i64
     })
 }
@@ -100,13 +109,18 @@ extern "C" fn ostream_write(stream: *const clap_ostream, buffer: *const c_void, 
 pub struct InputStream<'a> {
     data: &'a [u8],
     position: usize,
+    panics: PanicTally,
 }
 
 impl<'a> InputStream<'a> {
-    /// Wraps a byte slice.
+    /// Wraps a byte slice, its callback contained by `panics`.
     #[must_use]
-    pub fn new(data: &'a [u8]) -> Self {
-        Self { data, position: 0 }
+    pub fn new(data: &'a [u8], panics: PanicTally) -> Self {
+        Self {
+            data,
+            position: 0,
+            panics,
+        }
     }
 
     /// Number of bytes consumed so far.
@@ -151,24 +165,29 @@ impl<'a> InputStream<'a> {
 }
 
 extern "C" fn istream_read(stream: *const clap_istream, buffer: *mut c_void, size: u64) -> i64 {
-    ffi_guard(-1, || {
-        if stream.is_null() || (buffer.is_null() && size != 0) {
-            return -1;
-        }
-        // SAFETY: `ctx` is the `&mut InputStream` the stream was built from
-        // (`with_raw`/`raw`), which outlives the call it is handed to.
-        let input = unsafe { ctx_mut::<InputStream<'_>>((*stream).ctx) };
-        let remaining = input.data.len() - input.position;
+    if stream.is_null() || (buffer.is_null() && size != 0) {
+        return -1;
+    }
+    // SAFETY: `ctx` is the `&mut InputStream` the stream was built from
+    // (`with_raw`/`raw`), which outlives the call it is handed to.
+    let input = unsafe { ctx_mut::<InputStream<'_>>((*stream).ctx) };
+    let InputStream {
+        data,
+        position,
+        panics,
+    } = input;
+    panics.run(-1, || {
+        let remaining = data.len() - *position;
         let to_read = (size as usize).min(remaining);
         if to_read == 0 {
             return 0;
         }
-        let source = &input.data[input.position..input.position + to_read];
+        let source = &data[*position..*position + to_read];
         // SAFETY: the plugin guarantees `buffer` addresses `size >= to_read`
         // writable bytes for the duration of the call (`stream.h`).
         let dest = unsafe { std::slice::from_raw_parts_mut(buffer.cast::<u8>(), to_read) };
         dest.copy_from_slice(source);
-        input.position += to_read;
+        *position += to_read;
         to_read as i64
     })
 }
@@ -178,12 +197,14 @@ mod tests {
     use super::*;
 
     /// A panic inside a real stream callback answers CLAP's `-1` (error)
-    /// instead of aborting. A position past the end makes the slice bounds
-    /// check panic (unwinding), in release builds too.
+    /// instead of aborting, and the stream's guard counts it once. A position
+    /// past the end makes the slice bounds check panic (unwinding), in release
+    /// builds too.
     #[test]
-    fn a_panic_inside_a_stream_callback_answers_an_error() {
+    fn a_panic_inside_a_stream_callback_answers_an_error_and_counts_one() {
         let bytes = [1u8, 2, 3];
-        let mut stream = InputStream::new(&bytes);
+        let panicked = tutti_rt::tally::<tutti_units::Calls>();
+        let mut stream = InputStream::new(&bytes, PanicTally::new(panicked.writer()));
         stream.position = bytes.len() + 1;
         let mut slot = None;
         let raw = stream.raw(&mut slot);
@@ -191,13 +212,14 @@ mod tests {
         // SAFETY: `raw` addresses the live stream above; `out` is 4 writable bytes.
         let got = unsafe { ((*raw).read.unwrap())(raw, out.as_mut_ptr().cast(), 4) };
         assert_eq!(got, -1);
+        assert_eq!(panicked.get().get(), 1);
     }
 
     /// A zero-length write with a null buffer is a no-op answering 0, not a
     /// slice built from null.
     #[test]
     fn an_empty_write_with_a_null_buffer_is_a_no_op() {
-        let mut stream = OutputStream::new();
+        let mut stream = OutputStream::new(tutti_fixtures::panic_tally());
         stream.with_raw(|raw| {
             // SAFETY: `raw` is the live stream `with_raw` built.
             let n = unsafe { ((*raw).write.unwrap())(raw, std::ptr::null(), 0) };
@@ -209,7 +231,7 @@ mod tests {
     /// The bytes a plugin writes arrive in order.
     #[test]
     fn writes_accumulate() {
-        let mut stream = OutputStream::new();
+        let mut stream = OutputStream::new(tutti_fixtures::panic_tally());
         stream.with_raw(|raw| {
             for chunk in [&[1u8, 2][..], &[3u8][..]] {
                 // SAFETY: `raw` is the live stream `with_raw` built; `chunk` is readable.
@@ -227,7 +249,7 @@ mod tests {
     /// dangling pointer, so a read would crash. What was written stays.
     #[test]
     fn a_write_past_the_cap_is_refused_before_it_is_read() {
-        let mut stream = OutputStream::new();
+        let mut stream = OutputStream::new(tutti_fixtures::panic_tally());
         let dangling = std::ptr::NonNull::<u8>::dangling()
             .as_ptr()
             .cast::<c_void>();

@@ -23,8 +23,8 @@ fn control_handle::PluginHandle::edit
 fn control_handle::PluginHandle::editor_capabilities
 fn control_handle::PluginHandle::editor_idle
 fn control_handle::PluginHandle::editor_key
-fn control_handle::PluginHandle::from_backend
 fn control_handle::PluginHandle::has_editor
+fn control_handle::PluginHandle::in_process
 fn control_handle::PluginHandle::input_buses
 fn control_handle::PluginHandle::instance
 fn control_handle::PluginHandle::invalidate_sink
@@ -34,11 +34,14 @@ fn control_handle::PluginHandle::layout_support
 fn control_handle::PluginHandle::load_preset
 fn control_handle::PluginHandle::load_state
 fn control_handle::PluginHandle::loaded
+fn control_handle::PluginHandle::log_lines_lost
 fn control_handle::PluginHandle::midi_map
 fn control_handle::PluginHandle::name
 fn control_handle::PluginHandle::open_editor
 fn control_handle::PluginHandle::open_floating_editor
+fn control_handle::PluginHandle::out_of_process
 fn control_handle::PluginHandle::output_buses
+fn control_handle::PluginHandle::panicked_callbacks
 fn control_handle::PluginHandle::parameter_normalized
 fn control_handle::PluginHandle::parameter_plain
 fn control_handle::PluginHandle::parameter_text

@@ -917,7 +917,8 @@ fn a_reloaded_plugins_node_is_cut_to_the_same_input_bound() {
     let (catalog, _dir) = catalog();
     let (mut s, node) = with_node(&catalog);
     s.graph().connect(node, MainOutput).unwrap();
-    let (inlet, mut writer) = s.graph().open_event_inlet(EventCapacity::of(512));
+    let (inlet_node, mut writer) = tutti_graph::EventInletNode::pair(EventCapacity::of(512));
+    let inlet = s.graph().add(inlet_node);
     s.graph()
         .connect(inlet.event_output(0), node.event_input(0))
         .unwrap();

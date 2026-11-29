@@ -1,18 +1,24 @@
 //! A plugin's edit controller is told every value the plugin runs with, once:
 //! a host write by the write's own path, a value the graph drives (a modulation
 //! lane) by the block that carried it. The same cases in both hostings with the
-//! same figures. The shared test plugin's VST3, whose
-//! controller records each `setParamNormalized` of its `helper` parameter in the
-//! transcript its state carries, is the witness: it records no other parameter's.
+//! same figures, except one a served controller cannot fail (its doc says why).
+//! The shared test plugin's VST3, whose controller records each
+//! `setParamNormalized` of its `helper` parameter in the transcript its state
+//! carries, is the witness: it records no other parameter's.
 //!
 //! **Build `plugin-server` and `plugin-probe` first**
 //! (`cargo build -p tutti-plugin-server -p tutti-plugin-probe`).
 
-use crate::loading::{LoadFrom as _, Perform as _, catalog_of};
+use crate::loading::{LoadFrom as _, OpenFrom as _, Perform as _, catalog_of};
 use tutti_buffers::{ChannelLayout, InterleavedMut, MaxBlock};
-use tutti_plugin_db::Hosting;
-use tutti_plugin_types::PluginRef;
-use tutti_session::{AnyPlugin, Key, MainOutput, ParamRef, RouteSpec, Session};
+use tutti_graph::NodeKey;
+use tutti_modulation::Macro;
+use tutti_plugin_db::{Catalog, Hosting};
+use tutti_plugin_types::{PluginId, PluginRef};
+use tutti_session::{
+    AnyPlugin, Declarations, Graph, Key, MainOutput, Mention, ModulatorDecl, PluginDecl, RangeDecl,
+    Session, WireStart,
+};
 use tutti_shared_plugin::transcript::{Kind, Transcript, find_blob};
 use tutti_units::{Bipolar, Normalized, ParamId, Samples};
 
@@ -22,14 +28,19 @@ const HELPER: ParamId = ParamId::new(7);
 
 const BLOCK: usize = 512;
 
-/// Every case, by name: the runner of each binary names them once.
+/// Every case, by name: the runner of each binary names them once. A case under
+/// `in_process` runs in that hosting alone.
 macro_rules! cases {
     ($run:ident) => {
         $run! {
-            a_graph_driven_value_reaches_the_controller,
-            a_host_write_is_told_once_with_the_device_rendering,
-            a_host_write_reaches_the_controller_with_no_block_running,
-            a_preset_load_between_automated_blocks_leaves_the_automations_value,
+            both: [
+                a_graph_driven_value_reaches_the_controller,
+                a_host_write_is_told_once_with_the_device_rendering,
+                a_host_write_reaches_the_controller_with_no_block_running,
+            ],
+            in_process: [
+                a_preset_load_between_automated_blocks_leaves_the_automations_value,
+            ],
         }
     };
 }
@@ -38,32 +49,70 @@ pub(crate) use cases;
 /// A session hosting the shared plugin's VST3 at one node.
 struct Rig {
     session: Session,
+    node: NodeKey,
+    /// The plugin's typed key.
     key: Key<AnyPlugin>,
     _dir: tempfile::TempDir,
 }
 
+/// A session, and the catalog the shared plugin's VST3 loads from.
+fn session_and_catalog(hosting: Hosting) -> (Session, Catalog, PluginId, tempfile::TempDir) {
+    if hosting == Hosting::OutOfProcess {
+        tutti_fixtures::set_env("TUTTI_PLUGIN_SERVER", tutti_fixtures::plugin_server());
+    }
+    let module = tutti_fixtures::vst3_module();
+    let bundle = tutti_plugin_types::bundle::bundle_dir_of(
+        &module,
+        tutti_plugin_types::bundle::ModuleKind::Vst3,
+    )
+    .expect("a .vst3 bundle around the module");
+    let (catalog, id, dir) = catalog_of(&PluginRef::file(bundle.to_path_buf()));
+    let session = Session::builder()
+        .max_block(MaxBlock::of(Samples::new(BLOCK)))
+        .build()
+        .expect("an offline session builds");
+    (session, catalog, id, dir)
+}
+
 impl Rig {
+    /// The plugin added by hand to a node on the outputs.
     fn new(hosting: Hosting) -> Self {
-        if hosting == Hosting::OutOfProcess {
-            tutti_fixtures::set_env("TUTTI_PLUGIN_SERVER", tutti_fixtures::plugin_server());
-        }
-        let module = tutti_fixtures::vst3_module();
-        let bundle = tutti_plugin_types::bundle::bundle_dir_of(
-            &module,
-            tutti_plugin_types::bundle::ModuleKind::Vst3,
-        )
-        .expect("a .vst3 bundle around the module");
-        let (catalog, id, dir) = catalog_of(&PluginRef::file(bundle.to_path_buf()));
-        let mut session = Session::builder()
-            .max_block(MaxBlock::of(Samples::new(BLOCK)))
-            .build()
-            .expect("an offline session builds");
+        let (mut session, catalog, id, dir) = session_and_catalog(hosting);
         let (_, key) = session
             .load_from(tutti_fixtures::main_thread(), &catalog, &id, hosting, None)
             .expect("the shared plugin loads");
         session.graph().connect(key, MainOutput).unwrap();
         Self {
             session,
+            node: key.erase(),
+            key,
+            _dir: dir,
+        }
+    }
+
+    /// The plugin declared as the node `fx` on the outputs, with a lane that
+    /// holds the helper `depth` above where the plugin has it.
+    fn declared_driven_by(hosting: Hosting, depth: f64) -> Self {
+        let (mut session, catalog, id, dir) = session_and_catalog(hosting);
+        let loaded = session
+            .open_from(tutti_fixtures::main_thread(), &catalog, &id, hosting, None)
+            .expect("the shared plugin loads");
+        let fx = PluginDecl::new("fx", loaded);
+        let helper = fx.param(HELPER);
+        let source = ModulatorDecl::macro_("source", Macro(1.0));
+        let mut d = Declarations::<&'static str, Graph>::default();
+        d.extend([
+            RangeDecl::new(helper.clone(), Normalized::of(0.0)..=Normalized::of(1.0)).unwrap(),
+        ]);
+        d.extend([source.modulate(helper, Bipolar::of(depth))]);
+        d.extend([source]);
+        d.extend([Mention::new("fx").connect(MainOutput).unfaded()]);
+        d.extend([fx]);
+        session.patch(d).unwrap();
+        let key = session.plugin_key(&"fx").expect("the plugin is declared");
+        Self {
+            session,
+            node: key.erase(),
             key,
             _dir: dir,
         }
@@ -82,22 +131,11 @@ impl Rig {
     /// The host writes `value` to the helper, as the session's own writes do.
     fn write(&self, value: f64) {
         self.session
-            .plugin_view(self.key)
+            .plugin_view(self.node)
             .expect("hosted")
             .handle()
             .send_parameter(HELPER, Normalized::of(value))
             .expect("the helper is declared");
-    }
-
-    /// A modulation lane that holds the helper `depth` above where the plugin
-    /// has it.
-    fn drive_by(&mut self, depth: f64) {
-        let helper = ParamRef::from(self.key.param(HELPER));
-        let mut mods = self.session.mods_mut();
-        mods.range_raw(helper, 0.0, 1.0).unwrap();
-        let source = mods.macro_(1.0);
-        mods.route(RouteSpec::new(source, helper, Bipolar::of(depth)))
-            .unwrap();
     }
 
     /// Every value the plugin's controller was given for the helper, in order,
@@ -131,9 +169,8 @@ impl Rig {
 /// 0.25 above where the plugin has it, and blocks run: the plugin's controller
 /// is told 0.25, with no host write made.
 pub(crate) fn a_graph_driven_value_reaches_the_controller(hosting: Hosting) {
-    let mut rig = Rig::new(hosting);
+    let mut rig = Rig::declared_driven_by(hosting, 0.25);
     assert!(rig.heard().is_empty(), "nothing is told before the lane");
-    rig.drive_by(0.25);
     rig.until_heard(true, "the lane's value to reach the controller", |heard| {
         heard.last() == Some(&0.25)
     });
@@ -176,11 +213,15 @@ pub(crate) fn a_host_write_reaches_the_controller_with_no_block_running(hosting:
 /// it; a host write made just before the load is stale once the preset replaced
 /// the values it was written against, so it reaches the controller never, and
 /// the controller ends where the lane holds the plugin.
+///
+/// In process only: a served controller is told on the server's tick, which
+/// the case's blocks finish before, so a stale write could not fail it there.
+/// The served guard is pinned in `tutti-plugin-ipc`'s
+/// `a_write_made_before_a_load_is_not_carried_after_it`.
 pub(crate) fn a_preset_load_between_automated_blocks_leaves_the_automations_value(
     hosting: Hosting,
 ) {
-    let mut rig = Rig::new(hosting);
-    rig.drive_by(0.25);
+    let mut rig = Rig::declared_driven_by(hosting, 0.25);
     rig.until_heard(true, "the lane's value to reach the controller", |heard| {
         heard.last() == Some(&0.25)
     });
@@ -188,7 +229,7 @@ pub(crate) fn a_preset_load_between_automated_blocks_leaves_the_automations_valu
     let main = tutti_fixtures::main_thread();
     let preset = rig
         .session
-        .plugin_view(rig.key)
+        .plugin_view(rig.node)
         .expect("hosted")
         .presets(main)
         .iter()

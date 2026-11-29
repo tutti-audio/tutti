@@ -1,8 +1,8 @@
 //! The instrument contract.
 //!
 //! The same cases against every instrument, through a session: the node is
-//! added, made an instrument (`Session::add_instrument`, `Session::instrument`),
-//! played by its handle and rendered by an
+//! declared as an instrument (`InstrumentDecl`) or made one (`Session::instrument`,
+//! for a hosted plugin), played by its keys and rendered by an
 //! offline session. A case a subject cannot pass is a [`Gap`]: it runs, and
 //! must fail with the text the gap names, so a stale gap fails (the plugin
 //! contract's rule). `gaps = N` in the test file is the ratchet.
@@ -28,7 +28,7 @@ macro_rules! contract {
             only_an_instrument_is_one,
             note_on_sounds_at_its_stamp,
             a_frame_already_past_plays_at_the_next_block,
-            an_instrument_is_one_handle_at_a_time,
+            an_instrument_has_one_queue,
             note_off_releases,
             velocity_zero_is_a_note_off,
             tail_covers_the_ring_out,

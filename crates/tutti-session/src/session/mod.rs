@@ -17,7 +17,7 @@ mod transport;
 pub use declared::LeaseError;
 #[cfg(feature = "plugin")]
 pub use declared::PluginPatchError;
-pub use declared::{ModProblem, ModTargetError, PatchError, Patched};
+pub use declared::{InletLeaseError, ModProblem, ModTargetError, PatchError, Patched};
 pub use event::SessionEvent;
 pub use main_output::MainOutputTopologyStatus;
 #[cfg(feature = "midi")]
@@ -29,6 +29,7 @@ use std::sync::Arc;
 
 use tutti_engine::{OutputSpec, StreamFaults};
 use tutti_graph::NodeKey;
+use tutti_modulation::TargetKey;
 use tutti_units::Amplitude;
 
 use crate::background::Background;
@@ -138,7 +139,7 @@ pub struct Session<K: AppKey = &'static str, C: Clock = Offline> {
     pub(crate) sampler: SamplerPart<C::Float>,
     /// The output-device listing.
     pub(crate) devices: DevicePart,
-    /// The capture inputs added ([`Session::add_input`]) and the host they open on.
+    /// The capture inputs declared ([`InputDecl`](crate::InputDecl)) and the host they open on.
     pub(crate) inputs: Inputs<C::Float>,
     /// The bounce token and the leftovers' channel.
     pub(crate) bounce: BouncePart,
@@ -324,9 +325,7 @@ impl<K: AppKey, C: Clock> Session<K, C> {
     ///
     /// End a session that hosted an in-process plugin with `close` on the main
     /// thread; dropped elsewhere, it leaks those plugins and counts them in
-    /// [`stranded()`](tutti_plugin_types::MainWork::stranded), a process-wide count, as is
-    /// [`contained_panics()`](tutti_plugin_types::contained_panics), the panics plugin
-    /// callbacks caused and the host contained. Plugins dropped off their own thread are
+    /// [`stranded()`](tutti_plugin_types::MainWork::stranded), a process-wide count. Plugins dropped off their own thread are
     /// counted per session, in [`deferred_plugin_drops`](Self::deferred_plugin_drops), which
     /// is read before the close. The
     /// main-thread callbacks a plugin made from another thread are per plugin:
@@ -437,34 +436,28 @@ impl<K: AppKey, C: Clock> Session<K, C> {
 
     /// What the session holds of `node`, which left the graph, goes.
     fn forget_node(&mut self, node: NodeKey) {
-        self.mods.own.forget_node(node);
+        let edges: std::collections::BTreeSet<u64> = self
+            .mods
+            .patched
+            .edges
+            .iter()
+            .filter(|(_, edge)| edge.touches(node))
+            .map(|(&key, _)| key)
+            .collect();
+        let patched = &self.mods.patched;
+        self.mods.table.retire_declared(
+            |target| match target {
+                TargetKey::Param { node: n, .. } | TargetKey::Mix(n) => *n == node.0,
+                TargetKey::Edge(k) => edges.contains(k),
+            },
+            |route| patched.route_target(route),
+        );
         if let Some(pair) = self.midi.forget_node(node) {
             // A clip and its transform are one wiring: the other goes too
             // (it is in the graph unless the caller removed it first).
             let _ = self.graph.remove(pair);
         }
         self.inputs.forget(node);
-    }
-
-    /// The session's own modulation declarations, read: its routes and
-    /// sources ([`ModsView::routes`](crate::ModsView::routes),
-    /// [`routes_to`](crate::ModsView::routes_to),
-    /// [`sources`](crate::ModsView::sources)). Reading marks nothing
-    /// edited; [`mods_mut`](Self::mods_mut) edits.
-    #[must_use]
-    pub fn mods(&self) -> crate::ModsView<'_> {
-        crate::ModsView::new(&self.mods.own)
-    }
-
-    /// The session's own modulation declarations, to edit: the next update
-    /// applies them.
-    pub fn mods_mut(&mut self) -> crate::Mods<'_> {
-        // Whatever the handle edits is built into the next apply's
-        // declarations.
-        self.mods.own.edited();
-        crate::Mods {
-            own: &mut self.mods.own,
-        }
     }
 
     /// The modulation as applied: the lanes, what is unresolved, the

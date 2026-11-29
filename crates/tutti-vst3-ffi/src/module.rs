@@ -5,7 +5,7 @@ use std::ffi::c_void;
 use std::mem::ManuallyDrop;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use tutti_rt::Mutex;
+use tutti_rt::{Mutex, PanicTally};
 
 use libloading::Library;
 use vst3::Steinberg::{
@@ -203,12 +203,14 @@ impl Module {
     }
 
     /// The host application a plugin created from this module is handed, with
-    /// the module's run loop. One per instance.
+    /// the module's run loop. One per instance; a panic in it counts in
+    /// `panics`.
     pub(crate) fn new_host_application(
         &self,
         owner: crate::com::Owner,
+        panics: PanicTally,
     ) -> ComWrapper<HostApplication> {
-        HostApplication::new(HOST_NAME, self.parts.run_loop.clone(), Some(owner))
+        HostApplication::new(HOST_NAME, self.parts.run_loop.clone(), Some(owner), panics)
     }
 
     /// Opens a VST3 module from a pre-resolved path to the actual binary (the
@@ -220,8 +222,11 @@ impl Module {
     /// point refuses initialization, if the `GetPluginFactory` symbol is
     /// missing, or if the factory function returns null.
     ///
+    /// A panic in the module's own host context (`setHostContext`) counts in
+    /// `panics`.
+    ///
     /// Opens and teardowns are serialised process-wide; see `MODULE_LOCK`.
-    pub fn open(lib_path: &Path) -> Result<Arc<Self>, LoadError> {
+    pub fn open(lib_path: &Path, panics: PanicTally) -> Result<Arc<Self>, LoadError> {
         let _one_at_a_time = MODULE_LOCK.lock();
         // SAFETY: loading a plugin runs its static initializers, which is what
         // the caller asked for by naming a plugin module; `Library::new`'s
@@ -271,8 +276,10 @@ impl Module {
         let host_context = HostApplication::new(
             HOST_NAME,
             run_loop.clone(),
-            // The module's own context serves every plugin: it has no owner.
+            // The module's own context serves every plugin: it has no owner,
+            // and its panics count in the caller's guard.
             None,
+            panics,
         );
         if let Some(f3) = factory3.as_ref()
             && let Some(app) = host_context.as_com_ref::<IHostApplication>()
@@ -438,8 +445,9 @@ impl Module {
 
     /// Creates a plugin from an audio class: the component, its audio
     /// processor and its edit controller, not yet initialized. `main` is the
-    /// thread the plugin lives on, and `work` is where a drop with an editor
-    /// open off that thread hands its teardown.
+    /// thread the plugin lives on, `work` is where a drop with an editor
+    /// open off that thread hands its teardown, and `panics` contains a panic
+    /// in any callback the plugin makes into the host.
     ///
     /// # Errors
     ///
@@ -450,9 +458,10 @@ impl Module {
         main: MainThreadMarker,
         work: &MainWorkHandle,
         cid: &[i8; 16],
+        panics: PanicTally,
     ) -> Result<Plugin, CreateError> {
         let component = self.create_component(cid).map_err(CreateError::Create)?;
-        Plugin::assemble(self, component, main, work.clone())
+        Plugin::assemble(self, component, main, work.clone(), panics)
     }
 
     /// Creates the edit controller of a component whose controller is a
@@ -465,9 +474,10 @@ impl Module {
     }
 
     /// The compatibility JSON of the module's `Plugin Compatibility Class`, if
-    /// it exports one and the class answers.
+    /// it exports one and the class answers. A panic in its stream counts in
+    /// `panics`.
     #[must_use]
-    pub fn compatibility_json(&self) -> Option<String> {
+    pub fn compatibility_json(&self, panics: PanicTally) -> Option<String> {
         const COMPATIBILITY_CATEGORY: &str = "Plugin Compatibility Class";
 
         let cid = self
@@ -475,7 +485,7 @@ impl Module {
             .find_map(|info| (info.category == COMPATIBILITY_CATEGORY).then_some(info.cid))?;
         let compat = self.create_instance::<IPluginCompatibility>(&cid).ok()?;
 
-        let stream = BStream::new();
+        let stream = BStream::new(panics);
         let stream_ptr = stream.as_com_ref::<IBStream>()?;
         // SAFETY: the stream is a live host object that `stream` keeps alive
         // across the call.

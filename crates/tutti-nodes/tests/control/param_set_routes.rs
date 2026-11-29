@@ -20,8 +20,8 @@ use tutti_fixtures::signal::peak;
 use tutti_curve::Law;
 use tutti_graph::NodeKey;
 use tutti_graph::{
-    Cx, Editor, EventOutputPort, GraphBuilder, Io, Node, ParamIn, ParamNode, ParamRange, ParamSet,
-    Prepare, Renderer, Shape, Status, Unforkable,
+    Cx, Editor, EventOutputPort, GraphBuilder, Io, Node, ParamIn, ParamNode, ParamSet, Prepare,
+    Renderer, Shape, Status, Unforkable,
 };
 use tutti_graph::{OutputPort, PortSource};
 use tutti_modulation::{
@@ -34,6 +34,7 @@ use tutti_nodes::{
     ModDelayConfig, ModDelayNode, PhaserConfig, PhaserNode, Stages, Stagger, SvfFilterConfig,
     SvfFilterNode, SvfType,
 };
+use tutti_units::ParamRange;
 use tutti_units::UnitParam;
 use tutti_units::{
     BeatsPerCycle, Bipolar, Db, Hz, PhaseIncrement, Q, Resonance, SampleRate, Samples,

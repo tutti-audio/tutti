@@ -45,6 +45,7 @@ mod output_policy;
 mod patch_instruments;
 mod patch_kernel_config;
 mod patch_nodes;
+mod patch_plain_node;
 #[cfg(feature = "midi")]
 mod patch_published;
 mod patch_sections;

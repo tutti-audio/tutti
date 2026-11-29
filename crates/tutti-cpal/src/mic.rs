@@ -4,7 +4,7 @@
 //! This is the device crate, so opening the `cpal` stream belongs here and
 //! nowhere lower. Everything the mic feeds is device-free and lives lower: the
 //! inlet node that copies the monitor ring into the graph (`tutti-graph`'s
-//! `InletNode`, opened by `tutti-session`'s `Graph::add_inlet`), the
+//! `InletNode`, declared by `tutti-session`'s `InputDecl`), the
 //! `tutti_codec::EncoderSink` a take records into, and the pump that moves
 //! frames between them (`tutti-session`'s take). What this crate contributes is the one live
 //! [`Source`] that touches hardware.
@@ -23,13 +23,13 @@
 //!
 //! [`open_with_monitor`](MicIn::open_with_monitor) captures into a shallow
 //! ring instead of a recording ring and hands back its reader. Give it to
-//! `tutti-session`'s `Graph::add_inlet`, which reads the rate off the ring and
-//! refuses one that is not the graph's; the inlet node it makes copies the
-//! ring into the graph. (`tutti-session`'s `Session::add_input` does both
-//! halves, and reopens them after a restart.) Wire that node through effects if you like to hear the
-//! mic live. The recording ring is deep (dropout-resistant, latency irrelevant
-//! to a file); the monitor ring is shallow (low-latency, so you don't hear
-//! yourself slapped-back). A capture fills one of them, the one its caller reads.
+//! `tutti-session`, whose inlet node refuses a ring whose rate is not the
+//! graph's and copies it into the graph: `Session::open_input` opens both
+//! halves, `InputDecl` declares the node, and a restart reopens it. Wire that
+//! node through effects to hear the mic live. The recording ring is deep
+//! (dropout-resistant, latency irrelevant to a file); the monitor ring is
+//! shallow (low-latency, so you don't hear yourself slapped-back). A capture
+//! fills one of them, the one its caller reads.
 //!
 //! # Which inputs
 //!
@@ -50,7 +50,7 @@ use tutti_buffers::{ChannelLayout, ChannelSet, SampleFormat};
 use tutti_buffers::{Float, Fold, Interleaved, InterleavedMut, Pull, Source};
 use tutti_codec::{Format, Spec};
 use tutti_graph::{InletRing, TapReader, TapWriter};
-use tutti_rt::Drained;
+use tutti_rt::{Drained, Fuse, Fused};
 use tutti_units::Samples;
 use tutti_units::{SampleRate, Seconds};
 
@@ -293,9 +293,9 @@ impl<F: Float> MicIn<F> {
     /// running, and the [`InletRing`] is the reader of a shallow (about 10 ms)
     /// ring the capture callback fills, one lane a selected input.
     ///
-    /// Give the ring to `Graph::add_inlet` (`tutti-session`), with the
-    /// stream's [`sample_rate`](CaptureStream::sample_rate), to hear the mic
-    /// live, through effects if wanted. When the ring is full the callback
+    /// Give the ring to an inlet node (`tutti-session`'s `Session::open_input`),
+    /// with the stream's [`sample_rate`](CaptureStream::sample_rate), to hear
+    /// the mic live, through effects if wanted. When the ring is full the callback
     /// drops frames without stalling the capture thread. Nothing records, so
     /// there is no recording ring to fill and lose frames.
     ///
@@ -625,7 +625,11 @@ impl<F: Float> Capture<F> {
             let Ok(pushed) = Interleaved::new(pushed, selected) else {
                 continue;
             };
-            self.writer.push_interleaved(pushed);
+            // The reader is gone (the input was removed): the rest of the
+            // block has nowhere to go.
+            if self.writer.push_interleaved(pushed).is_err() {
+                break;
+            }
         }
     }
 }
@@ -658,27 +662,21 @@ fn build_input<T: cpal::SizedSample + 'static, F: Float>(
     convert: fn(T) -> F,
 ) -> Result<cpal::Stream> {
     let delivering = Arc::clone(&faults);
-    // Set by a panic in `capture.block`, whose state may be torn: the capture
+    // Blown by a panic in `capture.block`, whose state may be torn: the capture
     // then does nothing, and its source answers `Failed` (the faults' latch).
-    let mut failed = false;
+    let fuse = Fuse::new();
     let stream = device
         .build_input_stream(
             *config,
             move |data: &[T], info: &cpal::InputCallbackInfo| {
-                if failed {
-                    return;
-                }
-                delivering.delivered();
-                latency.record(edge::input_delay(&info.timestamp()));
                 // A panic must not unwind out of the device's C frame.
-                let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let ran = fuse.run(|| {
+                    delivering.delivered();
+                    latency.record(edge::input_delay(&info.timestamp()));
                     capture.block(data, convert);
-                }));
-                if let Err(payload) = ran {
-                    failed = true;
+                });
+                if let Fused::Blew = ran {
                     delivering.record_panic("the capture callback panicked");
-                    // Dropping the payload would free on the audio thread.
-                    std::mem::forget(payload);
                 }
             },
             // Not exercised without a device: what it calls, `StreamFaults::record`

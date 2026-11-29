@@ -73,6 +73,7 @@ mod macos;
 mod main_thread;
 pub mod midi;
 mod names;
+mod panics;
 #[cfg(feature = "plugin")]
 mod plugin;
 mod range_contract;
@@ -112,6 +113,7 @@ pub use executor::executor;
 pub use machine_lock::{MachineLock, machine_lock};
 pub use macos::macos_major;
 pub use main_thread::{main_thread, main_thread_cases};
+pub use panics::panic_tally;
 #[cfg(feature = "plugin")]
 pub use plugin::{
     Activation, Active, Pump, StandInWindow, Whole, detached_work, pump, pumped_work, tempo,

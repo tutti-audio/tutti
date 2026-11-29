@@ -11,7 +11,7 @@ use tutti_graph::{
     Renderer, Unforkable,
 };
 use tutti_plugin_types::fake::{Call, FakeLoaded, FakePlugin};
-use tutti_plugin_types::{Control, Loaded, MaxBlock, PluginInvalidation, Prepare};
+use tutti_plugin_types::{Control, Driven, Loaded, MaxBlock, PluginInvalidation, Prepare};
 use tutti_rt::Mutex;
 use tutti_tempo::TempoMap;
 use tutti_timeline::TempoReader;

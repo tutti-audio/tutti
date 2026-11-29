@@ -16,7 +16,7 @@
 //! from there would be a property call on a unit the owning thread may be
 //! rendering through, so the callback records only *that* something changed, as
 //! a flag of an [`AtomicRequestFlags`], and the main thread does the read when it takes
-//! the flags, between blocks (`Control::take_requests`). One flag each: a latency
+//! the flags, between blocks (`Driven::take_requests`). One flag each: a latency
 //! change and a parameter-list change have different consequences downstream,
 //! and collapsing them would make every mode switch re-pull the whole parameter
 //! list.
@@ -73,11 +73,12 @@ impl PropertyWatch {
     /// queue received them.
     pub(crate) fn install(
         unit: &Unit,
+        panics: tutti_rt::PanicTally,
         requests: Arc<AtomicRequestFlags>,
         edits: Arc<ReportedEdits>,
         parameters: impl IntoIterator<Item = u32>,
     ) -> Option<Self> {
-        let listener = AuParameterListener::new(unit, move |event| match event {
+        let listener = AuParameterListener::new(unit, panics, move |event| match event {
             AuEvent::PropertyChanged { id, .. } => {
                 let request = match id {
                     Latency::ID => Request::LatencyChanged,

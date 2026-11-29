@@ -234,7 +234,7 @@ pub use graph::{
     ReplaceRefused, Replacement, Taps,
 };
 #[cfg(feature = "capture")]
-pub use input::{Input, InputConfig, InputOpener, OpenedInput};
+pub use input::{Capture, Input, InputConfig, InputDecl, InputOpener, OpenedInput};
 #[cfg(feature = "midi")]
 pub use instrument::{AnyNode, InstrumentHandle, NotInstrument};
 pub use key::{
@@ -299,11 +299,7 @@ pub use midi_event::MidiEvent;
 pub use midi_network::*;
 #[cfg(feature = "midi")]
 pub use midi_sink::{MidiSink, OpenMidiSink};
-pub use modulation::{
-    AutomationTake, MixRef, ModRouteId, ModSource, ModSourceId, ModState, ModTarget, Mods,
-    ModsView, NoAutomation, NoSuchModRoute, NoSuchModSource, ParamRef, Problem, Ranged, RouteError,
-    RouteInfo, RouteSpec, Scale, ScaleError, SourceError, SourceInfo, SourceName, TargetName,
-};
+pub use modulation::{AutomationTake, ModState, Problem};
 pub use peer::{Peer, PeerError, PeerEvent, PeerResourceId, Presence, Resource, ResourceFact};
 #[cfg(any(feature = "plugin", feature = "midi-hardware"))]
 pub use peer_state::{OtherPeer, PeerState, SavedPeer};
@@ -328,15 +324,16 @@ pub use midi_hardware::{MidiPolicy, MidiPolicyError};
 #[cfg(feature = "midi")]
 pub use patch::InstrumentDecl;
 pub use patch::{
-    AudioFeed, AutomateDecl, Declarations, End, Ends, GainEnd, IntoPatch, KeyError, MixEnd, ModEnd,
-    Modulation, ModulatorDecl, NodeDecl, ParamEnd, PatchTarget, RangeDecl, Section, WireEnds,
+    AudioFeed, AutomateDecl, ChannelEnds, Declarations, End, Ends, EventInletDecl, GainEnd,
+    InletDecl, IntoPatch, KeyError, MixEnd, ModEnd, Modulation, ModulatorDecl, NodeDecl, ParamEnd,
+    PatchTarget, RangeDecl, Section, WireEnds,
 };
 #[cfg(feature = "plugin")]
 pub use patch::{PluginDecl, PluginParamEnd};
 #[cfg(feature = "plugin")]
 pub use plugin_diagnostics::{Diagnostics, PluginBuses};
 #[cfg(feature = "plugin")]
-pub use plugin_params::{PluginParam, PluginParams};
+pub use plugin_params::{ParamAnswer, PluginParam, PluginParams};
 #[cfg(feature = "plugin")]
 pub use plugin_presets::{ListedPreset, PluginPresets};
 pub use policy::{OutputPolicy, OutputPolicyError, Policy};
@@ -353,8 +350,8 @@ pub use sampler::{OpenStream, OpenStreamError, OpenedStream, OpeningStream, Samp
 #[cfg(feature = "plugin")]
 pub use session::PluginPatchError;
 pub use session::{
-    AppKey, MainOutputTopologyStatus, ModProblem, ModTargetError, PHASES, PatchError, Patched,
-    Phase, PhaseCx, Session, SessionEvent,
+    AppKey, InletLeaseError, MainOutputTopologyStatus, ModProblem, ModTargetError, PHASES,
+    PatchError, Patched, Phase, PhaseCx, Session, SessionEvent,
 };
 #[cfg(feature = "midi")]
 pub use session::{LeaseError, MidiNodes};
@@ -395,10 +392,10 @@ pub use value::Mpe11Target;
 pub use value::OutputPolicyTarget;
 pub use value::{
     AnyAssign, AnyTarget, Assign, AutomationTarget, ClickTargets, ClickVolumeTarget, CurveTarget,
-    DepthKey, DepthTarget, Effective, GainTarget, GainTargetError, Info, IntoAssign, IntoRead,
-    LoopTarget, MacroTarget, MeterTarget, MixTarget, ModeTarget, Modify, Modulatable, ParamTarget,
-    PolarityTarget, RangeTarget, RateTarget, ScalarTarget, SetRefusal, SettingTarget, ShapeKey,
-    Target, TargetInfo, TempoTarget, ValueError, ValueErrorKind, Values,
+    DepthTarget, Effective, GainTarget, GainTargetError, Info, IntoAssign, IntoRead, LoopTarget,
+    MeterTarget, MixTarget, ModeTarget, Modify, Modulatable, ParamTarget, PolarityTarget,
+    RangeTarget, ScalarTarget, SetRefusal, SettingTarget, Target, TargetInfo, TempoTarget,
+    ValueError, ValueErrorKind, Values,
 };
 pub use value::{
     Change, ChangedBy, EditLog, EditMark, Gesture, GestureId, GestureState, IntoTargets,

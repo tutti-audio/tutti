@@ -26,8 +26,9 @@ use tutti_buffers::ChannelLayout;
 use tutti_graph::{
     CompileError, CycleEdge, Edge, Editor, EventOutputPort, ForkTarget, GraphInvalid, GraphSpec,
     InputPort, NodeKey, NodeMix, NodeMode, OutputPort, ParamIn, ParamPorts, ParamPortsError,
-    ParamRange, PortSource, RenderMode, Topology, TransportPosition, ValidGraph, compile,
+    PortSource, RenderMode, Topology, TransportPosition, ValidGraph, compile,
 };
+use tutti_units::ParamRange;
 use tutti_units::{Mix, Tail, UnitAddr, UnitParam};
 
 const BLOCK: usize = 32;

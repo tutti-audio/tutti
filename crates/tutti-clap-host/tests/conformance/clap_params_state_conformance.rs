@@ -38,7 +38,7 @@ use tutti_clap_test_plugin::{
     ProcessCapture, STATE_MAGIC,
 };
 use tutti_plugin_types::fake::{at_frame, unit_value};
-use tutti_plugin_types::{AutomationMode, Control, StateUse};
+use tutti_plugin_types::{AutomationMode, Control, Driven, EditPasses, StateUse, Writes};
 use tutti_plugin_types::{ParamFlags, ParamSteps, Request, RescanScope};
 use tutti_units::Normalized;
 use tutti_units::ParamId;
@@ -661,7 +661,7 @@ fn a_stepped_parameter_set_from_the_control_thread_reaches_that_position() {
     for k in 0..=22u32 {
         param_reset();
         let n = Normalized::new(f64::from(k) / 22.0).expect("on 0..=1");
-        Control::set_parameter(&mut loaded, main_thread(), ParamId::new(mode.id), n)
+        Writes::set_parameter(&mut loaded, main_thread(), ParamId::new(mode.id), n)
             .expect("a declared, writable parameter");
         let cap = probe.capture();
         assert_eq!(cap.flush_event_count, 1, "position {k}");
@@ -698,7 +698,7 @@ fn automation_is_not_written_to_a_read_only_parameter() {
     set_readonly_param(param(0).id);
     // A plugin that changes a parameter's flags asks for an info rescan, which
     // the lifecycle serves.
-    Control::rescan_parameters(&mut loaded, main_thread(), RescanScope::Info);
+    EditPasses::rescan_parameters(&mut loaded, main_thread(), RescanScope::Info);
     let mut inst = loaded
         .activate_at::<f32>(48_000.0, 512)
         .map_err(|(_, e)| e)
@@ -728,17 +728,17 @@ fn set_parameter_does_not_write_a_read_only_parameter() {
     let probe = Probe::acquire();
     let mut loaded = probe.load();
     set_readonly_param(param(0).id);
-    Control::rescan_parameters(&mut loaded, main_thread(), RescanScope::Info);
+    EditPasses::rescan_parameters(&mut loaded, main_thread(), RescanScope::Info);
     let n = Normalized::new(0.5).expect("on 0..=1");
 
     let read_only = ParamId::new(param(0).id);
     assert_eq!(
-        Control::set_parameter(&mut loaded, main_thread(), read_only, n),
+        Writes::set_parameter(&mut loaded, main_thread(), read_only, n),
         Err(tutti_plugin_types::ParamWriteError::ReadOnly(read_only))
     );
     assert_eq!(probe.capture().flush_event_count, 0, "a read-only value");
 
-    Control::set_parameter(&mut loaded, main_thread(), ParamId::new(param(1).id), n)
+    Writes::set_parameter(&mut loaded, main_thread(), ParamId::new(param(1).id), n)
         .expect("a declared, writable parameter");
     assert_eq!(probe.capture().flush_event_count, 1, "a writable one");
     set_readonly_param(u32::MAX);
@@ -948,7 +948,7 @@ fn an_active_plugins_request_flush_wakes_the_block_once() {
     let mut inst = probe.activate();
     let woken = Arc::new(AtomicUsize::new(0));
     let counter = Arc::clone(&woken);
-    Control::bind_wake(
+    Driven::bind_wake(
         inst.loaded_mut(),
         tutti_plugin_types::ProcessWake::new(move || {
             counter.fetch_add(1, Ordering::Relaxed);
@@ -960,8 +960,8 @@ fn an_active_plugins_request_flush_wakes_the_block_once() {
 
     let before = probe.capture().flush_calls;
     let mut out = Vec::new();
-    Control::take_requests(inst.loaded_mut(), main_thread(), &mut out);
-    Control::take_requests(inst.loaded_mut(), main_thread(), &mut out);
+    Driven::take_requests(inst.loaded_mut(), main_thread(), &mut out);
+    Driven::take_requests(inst.loaded_mut(), main_thread(), &mut out);
     assert_eq!(woken.load(Ordering::Relaxed), 1, "one wake for one request");
     assert_eq!(
         probe.capture().flush_calls,
@@ -1333,7 +1333,7 @@ fn the_shared_layer_saves_a_project_and_duplicates_in_their_own_contexts() {
     );
     assert_eq!(copy[STATE_MAGIC.len()], 2);
 
-    Control::load_state(
+    Writes::load_state(
         &mut loaded,
         main_thread(),
         &project,
@@ -1345,7 +1345,7 @@ fn the_shared_layer_saves_a_project_and_duplicates_in_their_own_contexts() {
         3,
         "load_state is FOR_PROJECT"
     );
-    Control::load_state(&mut loaded, main_thread(), &copy, StateUse::Duplicate)
+    Writes::load_state(&mut loaded, main_thread(), &copy, StateUse::Duplicate)
         .expect("duplicate load");
     assert_eq!(
         probe.capture().last_load_context,

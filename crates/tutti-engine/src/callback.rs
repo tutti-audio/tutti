@@ -22,12 +22,12 @@
 //! what lets a debug-build test observe the count instead of panicking before
 //! it.
 
-use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::time::Duration;
 use tutti_buffers::ChannelLayout;
 use tutti_buffers::{Float, Interleaved, InterleavedMut, Sample, convert};
 use tutti_platform::with_no_denormals;
+use tutti_rt::{Fuse, Fused};
 use tutti_units::Samples;
 
 use crate::callback_frames::CallbackFrames;
@@ -130,9 +130,9 @@ pub struct OutputBlock<F: Float = f32> {
     latency: Arc<StreamLatency>,
     /// Where a panic of the render is recorded.
     faults: Arc<StreamFaults>,
-    /// Set by a panic in the render and never cleared: the engine's state may
+    /// Blown by a panic in the render and never mended: the engine's state may
     /// be torn mid-block, so this block writes silence from then on.
-    failed: bool,
+    fuse: Fuse,
 }
 
 impl<F: Float> std::fmt::Debug for OutputBlock<F> {
@@ -176,7 +176,7 @@ impl<F: Float> OutputBlock<F> {
             frames: Arc::new(CallbackFrames::new()),
             latency: Arc::new(StreamLatency::new()),
             faults: Arc::new(StreamFaults::new()),
-            failed: false,
+            fuse: Fuse::new(),
         }
     }
 
@@ -323,20 +323,18 @@ impl<F: Float> OutputBlock<F> {
         silence: T,
         write: impl FnOnce(Interleaved<'_, F>, &mut [T]),
     ) {
-        if self.failed {
-            data.fill(silence);
-            return;
-        }
-        let rendered = catch_unwind(AssertUnwindSafe(|| {
-            self.render_unguarded(data, stamp, write);
-        }));
-        if let Err(payload) = rendered {
-            self.failed = true;
-            data.fill(silence);
-            self.faults.record_panic("the output callback panicked");
-            // Dropping the payload would free on the audio thread, and a
-            // payload's own drop may panic: leak it, once per stream.
-            std::mem::forget(payload);
+        // The fuse leaves the block for the call, so the body can borrow the
+        // block whole: a move of one flag, back before anything reads it.
+        let fuse = core::mem::take(&mut self.fuse);
+        let rendered = fuse.run(|| self.render_unguarded(data, stamp, write));
+        self.fuse = fuse;
+        match rendered {
+            Fused::Ran(()) => {}
+            Fused::Blew => {
+                data.fill(silence);
+                self.faults.record_panic("the output callback panicked");
+            }
+            Fused::Blown => data.fill(silence),
         }
     }
 

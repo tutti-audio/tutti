@@ -20,11 +20,13 @@ use tutti_graph::UmpAt;
 use tutti_platform::Instant;
 
 use std::sync::{Arc, Weak};
-use tutti_graph::{EventTapOptions, EventTapReader, NodeKey, Offset, TapEvent};
+use tutti_graph::{
+    EventTapOptions, EventTapReader, HostValues, NodeConfig, NodeKey, Offset, TapEvent,
+};
 use tutti_midi_protocol::MpeMode;
 use tutti_midi_runtime::{
     ClipEvents, ClockMap, DeviceGeneration, GenerationWriter, MidiClipConfig, MidiClipNode,
-    MidiInputPorts, MidiKeys, MpeTransformNode, Outgoing, OutputLatency, OutputPlan, OutputTerms,
+    MidiInputPorts, MidiKeys, MpeTransformConfig, Outgoing, OutputLatency, OutputPlan, OutputTerms,
     Placement, RouteRule, SendAt, TimedMidiEvent, compile_routes,
 };
 use tutti_rt::Mint;
@@ -754,6 +756,27 @@ impl Default for LatencyCell {
 }
 
 /// The session's MIDI state.
+/// The session's MPE mode cell and the host values that lend it, made together
+/// so the two always name one cell.
+struct MpeCells {
+    cell: tutti_rt::Publisher<MpeMode>,
+    host: HostValues,
+}
+
+impl MpeCells {
+    fn new(mode: MpeMode) -> Self {
+        let cell = tutti_rt::Publisher::new(mode);
+        let host = HostValues::new().provide(&cell);
+        Self { cell, host }
+    }
+}
+
+impl Default for MpeCells {
+    fn default() -> Self {
+        Self::new(MpeMode::default())
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct MidiState {
     clips: BTreeMap<NodeKey, Clip>,
@@ -774,7 +797,7 @@ pub(crate) struct MidiState {
     pub(crate) networks: crate::midi_network::Networks,
     /// The session's one MPE mode ([`MpeModeTarget`](crate::MpeModeTarget)),
     /// the cell every input and clip transform reads.
-    mpe: tutti_rt::Publisher<MpeMode>,
+    mpe: MpeCells,
     /// The tempo the session follows, if it does ([`Midi::follow_tempo`]).
     follow: Option<Follow>,
     /// The MIDI clock the session follows, if it does ([`Midi::follow_clock`]).
@@ -835,13 +858,18 @@ impl MidiState {
 
     /// The state with the session's MPE mode as the builder declared it.
     pub(crate) fn with_mpe(mut self, mpe: MpeMode) -> Self {
-        self.mpe = tutti_rt::Publisher::new(mpe);
+        self.mpe = MpeCells::new(mpe);
         self
     }
 
     /// The cell holding the session's MPE mode.
     pub(crate) fn mpe(&self) -> &tutti_rt::Publisher<MpeMode> {
-        &self.mpe
+        &self.mpe.cell
+    }
+
+    /// The values the session holds once for many MIDI nodes: the MPE mode.
+    pub(crate) fn host_values(&self) -> &HostValues {
+        &self.mpe.host
     }
 
     /// `node` left the graph: a clip or live input of the session's own is
@@ -951,7 +979,7 @@ impl MidiState {
         out: &mut Vec<crate::SessionEvent>,
     ) -> bool {
         let layout = nodes.map_or(MidiInputPorts::FIRST_GROUP, |n| n.input_ports);
-        let edited = self.networks.poll(graph, &self.mpe, layout, out);
+        let edited = self.networks.poll(graph, &self.mpe.host, layout, out);
         // A peer that joined hears what the output has said, and it alone: the
         // peers already listening heard it as it was sent.
         for joined in self.networks.take_joined() {
@@ -1249,8 +1277,8 @@ impl<F: Float> Midi<'_, F> {
     /// ([`Stamp::NextBlock`](tutti_graph::Stamp::NextBlock)) or on a frame of
     /// the engine's clock.
     ///
-    /// **An instrument has its keys already**: one made by
-    /// [`Session::add_instrument`](crate::Session::add_instrument) or
+    /// **An instrument has its keys already**: one declared as an
+    /// [`InstrumentDecl`](crate::InstrumentDecl) or made by
     /// [`Session::instrument`](crate::Session::instrument) is played through
     /// [`InstrumentHandle::keys_mut`](crate::InstrumentHandle::keys_mut), and
     /// asking for its input here is refused, so an instrument never has two
@@ -1403,7 +1431,10 @@ impl<F: Float> Midi<'_, F> {
                 let clip = clip.erase();
                 // The clip's MIDI is classic MPE until the transform says
                 // otherwise: it is the one holder of the zones.
-                let transform = self.graph.add(MpeTransformNode::new(self.state.mpe()));
+                let transform = self.graph.add(NodeConfig::<F>::build(
+                    &MpeTransformConfig::new(),
+                    self.state.host_values(),
+                ));
                 let transform = transform.erase();
                 // The transform was just added, so it is in the graph.
                 let fed = self.graph.set_feed(
@@ -1733,7 +1764,7 @@ impl<F: Float> Midi<'_, F> {
     /// Taps what is played into `target`: an event tap on the event output
     /// of the inlet that feeds it, which every note sent through its keys
     /// passes. For an instrument with a handle
-    /// ([`Session::add_instrument`](crate::Session::add_instrument),
+    /// ([`InstrumentDecl`](crate::InstrumentDecl),
     /// [`Session::instrument`](crate::Session::instrument)) that inlet is the
     /// handle's own queue, so **what the handle's
     /// [`keys`](crate::InstrumentHandle::keys_mut) play is recorded**; any

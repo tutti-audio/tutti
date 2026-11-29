@@ -12,13 +12,15 @@ use dpi::Size;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tutti_plugin_types::{
-    AnyThread, AutomationMode, AutomationModeError, Control, EditOutcome, EditorCapabilities,
-    EditorError, Health, ParamEdit, ParamRole, ParamWriteError, PluginError, PluginFailure,
-    PluginState, RenderMode, StateError, TerminationReason, WindowHandle,
+    Answer, AnyThread, AutomationMode, AutomationModeError, Control, EditOutcome, EditPasses,
+    EditorCapabilities, EditorError, Features, Health, InProcessParams, OutOfProcessParams,
+    OwnBypass, ParamAskError, ParamEdit, ParamRole, ParamWriteError, ParameterCalls, ParameterInfo,
+    PluginError, PluginFailure, PluginState, PluginValue, RenderMode, StateError,
+    TerminationReason, WindowHandle, Writes, bypass_value,
 };
 use tutti_plugin_types::{BypassWrite, PipelineCounts};
 use tutti_plugin_types::{ContentScale, KeyEvent, KeyUse};
-use tutti_plugin_types::{Delivered, EditorOpened, TrackInfo};
+use tutti_plugin_types::{EditorOpened, TrackInfo};
 use tutti_plugin_types::{
     LayoutSupport, PluginBus, PluginDescriptor, PluginPreset, PluginWiring, PresetError, PresetId,
     PresetSupport,
@@ -28,6 +30,7 @@ use tutti_plugin_types::{
 };
 #[cfg(doc)]
 use tutti_plugin_types::{PluginInvalidation, PluginRefresh, TransportRequest};
+use tutti_rt::PushError;
 use tutti_units::Normalized;
 use tutti_units::ParamId;
 
@@ -39,13 +42,28 @@ use tutti_units::ParamId;
 /// holds no lock, which is the blanket impl; an in-process plugin's is
 /// `ControlBackend`, which locks the instance and pumps on
 /// [`editor_idle`](Self::editor_idle).
+///
+/// The plain [`Control`] is the plugin's own. What an activation adds to a
+/// write or to the edit passes is the controller's, which the plugin's `Control`
+/// does not answer, so [`lend_writes`](Self::lend_writes) and
+/// [`lend_edit_passes`](Self::lend_edit_passes) lend those.
 pub trait MainThreadControl: Send + Sync {
     /// Runs `f` on the plugin's `Control`, or does not run it when the plugin
     /// is lost.
     fn lend(&self, f: &mut dyn FnMut(&mut dyn Control));
 
+    /// Runs `f` on the plugin's [`Writes`]: the controller's while the plugin
+    /// is active, so a write reaches the Processor too. Not run when the plugin
+    /// is lost.
+    fn lend_writes(&self, f: &mut dyn FnMut(&mut dyn Writes));
+
+    /// Runs `f` on the plugin's [`EditPasses`]: the controller's while the
+    /// plugin is active, which adds what the Processor reported. Not run when
+    /// the plugin is lost.
+    fn lend_edit_passes(&self, f: &mut dyn FnMut(&mut dyn EditPasses));
+
     /// The host's parameter writes no block has applied, from the record kept
-    /// apart from the plugin: the writes [`AnyThread::set_parameter_value`]
+    /// apart from the plugin: the writes [`ParameterCalls::set_parameter_value`]
     /// stored. The default is for a control whose writes are not held apart from
     /// the plugin (an out-of-process plugin's flushes its own before it
     /// answers). Never waits.
@@ -53,18 +71,18 @@ pub trait MainThreadControl: Send + Sync {
         Vec::new()
     }
 
-    /// Runs `f`, a state or preset load, on the plugin's `Control`, or does not
+    /// Runs `f`, a state or preset load, on the plugin's [`Writes`], or does not
     /// run it when the plugin is lost. The values the host's parameter writes
     /// so far were made against are replaced by it: those writes are made
     /// stale, so none lands after the load, and a write made while `f` runs is
     /// held and applies after it. The default is for a control whose writes are
-    /// not held apart from the plugin (an out-of-process plugin's `Control`
+    /// not held apart from the plugin (an out-of-process plugin's `Writes`
     /// resets its own).
     ///
     /// `Pending`, and `f` not run, while a node is draining the host's writes:
     /// the load begins once no drain can straddle it, so ask again.
-    fn restoring(&self, f: &mut dyn FnMut(&mut dyn Control)) -> std::task::Poll<()> {
-        self.lend(f);
+    fn restoring(&self, f: &mut dyn FnMut(&mut dyn Writes)) -> std::task::Poll<()> {
+        self.lend_writes(f);
         std::task::Poll::Ready(())
     }
 
@@ -83,8 +101,16 @@ pub trait MainThreadControl: Send + Sync {
     }
 }
 
-impl<C: Control + Clone + Send + Sync> MainThreadControl for C {
+impl<C: Control + Writes + EditPasses + Clone + Send + Sync> MainThreadControl for C {
     fn lend(&self, f: &mut dyn FnMut(&mut dyn Control)) {
+        f(&mut self.clone());
+    }
+
+    fn lend_writes(&self, f: &mut dyn FnMut(&mut dyn Writes)) {
+        f(&mut self.clone());
+    }
+
+    fn lend_edit_passes(&self, f: &mut dyn FnMut(&mut dyn EditPasses)) {
         f(&mut self.clone());
     }
 
@@ -101,10 +127,33 @@ fn lent<R>(control: &dyn MainThreadControl, f: impl FnOnce(&mut dyn Control) -> 
     answer
 }
 
-/// [`lent`] for a state or preset load ([`MainThreadControl::restoring`]).
+/// [`lent`] for the plugin's [`Writes`] ([`MainThreadControl::lend_writes`]).
+fn lent_writes<R>(
+    control: &dyn MainThreadControl,
+    f: impl FnOnce(&mut dyn Writes) -> R,
+) -> Option<R> {
+    let mut f = Some(f);
+    let mut answer = None;
+    control.lend_writes(&mut |c| answer = f.take().map(|f| f(c)));
+    answer
+}
+
+/// [`lent`] for the plugin's [`EditPasses`]
+/// ([`MainThreadControl::lend_edit_passes`]).
+fn lent_edit_passes<R>(
+    control: &dyn MainThreadControl,
+    f: impl FnOnce(&mut dyn EditPasses) -> R,
+) -> Option<R> {
+    let mut f = Some(f);
+    let mut answer = None;
+    control.lend_edit_passes(&mut |c| answer = f.take().map(|f| f(c)));
+    answer
+}
+
+/// [`lent_writes`] for a state or preset load ([`MainThreadControl::restoring`]).
 fn lent_restoring<R>(
     control: &dyn MainThreadControl,
-    f: impl FnOnce(&mut dyn Control) -> R,
+    f: impl FnOnce(&mut dyn Writes) -> R,
 ) -> std::task::Poll<Option<R>> {
     let mut f = Some(f);
     let mut answer = None;
@@ -191,10 +240,42 @@ impl PluginStatus {
     }
 }
 
+/// Where a plugin runs, as its [`PluginHandle`] reaches its parameters: each
+/// arm holds what that hosting answers with, so a call one hosting cannot
+/// honour is a method of the other arm alone.
+#[derive(Clone)]
+pub(crate) enum Hosting {
+    /// The plugin runs in this process: its calls run on the main thread, and
+    /// it can keep a bypass of its own that is a property.
+    InProcess(Arc<dyn InProcessParams>),
+    /// The plugin runs in a plugin-server process: its calls are requests on
+    /// the bridge, and its bypass is a parameter.
+    OutOfProcess(Arc<dyn OutOfProcessParams>),
+}
+
+impl std::fmt::Debug for Hosting {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::InProcess(_) => "Hosting::InProcess",
+            Self::OutOfProcess(_) => "Hosting::OutOfProcess",
+        })
+    }
+}
+
+impl Hosting {
+    /// The calls both hostings answer.
+    fn calls(&self) -> &dyn ParameterCalls {
+        match self {
+            Self::InProcess(plugin) => &**plugin,
+            Self::OutOfProcess(plugin) => &**plugin,
+        }
+    }
+}
+
 /// Main-thread control handle for a loaded plugin.
 ///
-/// Hosting-agnostic: it holds the plugin's [`AnyThread`] and [`Health`], and
-/// its [`MainThreadControl`] when it has one, so out-of-process VST3/CLAP/AU
+/// Hosting-agnostic: it holds the plugin's [`AnyThread`] and [`Health`], the
+/// parameter calls of its hosting and its [`MainThreadControl`] when it has one, so out-of-process VST3/CLAP/AU
 /// and in-process VST2 hosting share this surface.
 ///
 /// Clone is cheap (`Arc`-based). Action methods return `&Self` for chaining.
@@ -202,7 +283,7 @@ impl PluginStatus {
 /// # What each call costs
 ///
 /// Nothing in a method's signature says whether it touches the plugin, so the
-/// surface divides into three tiers that a caller has to know about. Getting
+/// surface divides into four tiers that a caller has to know about. Getting
 /// this wrong is not a slow frame — it is a **ten-second** one.
 ///
 /// **Free.** [`descriptor`](Self::descriptor), [`loaded`](Self::loaded),
@@ -213,7 +294,7 @@ impl PluginStatus {
 /// [`status`](Self::status) and [`is_crashed`](Self::is_crashed) read an atomic.
 /// Call these per frame.
 ///
-/// **Fire-and-forget.** [`AnyThread::set_parameter_value`] stores the write in
+/// **Fire-and-forget.** [`ParameterCalls::set_parameter_value`] stores the write in
 /// the parameter's slot and returns without waiting; the plugin's next block
 /// applies it, and a newer write to the same parameter replaces one no block
 /// has taken. A knob turn must never stall a UI, so it has no reply to wait
@@ -221,15 +302,27 @@ impl PluginStatus {
 /// [`set_automation_mode`](Self::set_automation_mode) does not wait either; it
 /// answers at once whether the push was accepted.
 ///
+/// **Questions.** [`parameter_text`](Self::parameter_text),
+/// [`parameter_value_from_text`](Self::parameter_value_from_text),
+/// [`parameter_plain`](Self::parameter_plain) and
+/// [`parameter_normalized`](Self::parameter_normalized) queue the question and
+/// return an [`Answer`], a future that resolves when the plugin replies: a
+/// plugin in a plugin server at its reply or at the five-second query deadline,
+/// one in this process at the main thread's next tick (at once when the call is
+/// made on it), the first tick included, so a question asked before any tick
+/// waits for it. Nothing here bounds that wait in process; the session does, by
+/// the same deadline (`tutti-session`'s `ParamAnswer`).
+///
 /// **Blocking round-trips.** [`AnyThread::save_state`],
-/// [`load_state`](Self::load_state), [`AnyThread::parameter_descriptors`],
-/// [`presets`](Self::presets),
+/// [`load_state`](Self::load_state), [`presets`](Self::presets),
 /// [`load_preset`](Self::load_preset), [`current_preset`](Self::current_preset)
-/// and [`AnyThread::set_render_mode`] wait for the reply. An out-of-process plugin's answer is bounded by five seconds
-/// for the parameter and preset calls and ten for state, a wedged plugin
-/// spending the whole timeout before returning `None`. An in-process plugin
-/// answers at once on the main thread; off it the call waits up to two
-/// seconds for the main thread's next tick.
+/// and [`AnyThread::set_render_mode`] wait for the reply, and so does the
+/// parameter catalog until its calls are retyped. An out-of-process plugin's
+/// answer is bounded by five seconds for the parameter and preset calls and ten
+/// for state, a wedged plugin spending the whole timeout before returning
+/// `None`. An in-process plugin answers at once on the main thread; off it the
+/// call waits up to two seconds for the main thread's next tick, and answers
+/// "unavailable" at once when no tick has ever run.
 ///
 /// The last group is why this type is `Send + Sync + Clone`: clone the handle
 /// into whatever the host already uses for off-thread work and call it there.
@@ -237,14 +330,15 @@ impl PluginStatus {
 /// `pool.spawn(async move { handle.save_state(StateUse::Project) })` — polled next
 /// frame.
 ///
-/// These are deliberately **not** `async` and do not return futures. That would
-/// put an executor choice inside a library that needs none, and would not save
-/// a host any work: the reply arrives on a channel, so a future
+/// The blocking group is deliberately **not** `async` and returns no futures.
+/// That would put an executor choice inside a library that needs none, and would
+/// not save a host any work: the reply arrives on a channel, so a future
 /// would have to be driven by *something* — which is the same something that
 /// can run the blocking call directly.
 #[derive(Clone)]
 pub struct PluginHandle {
     any_thread: Arc<dyn AnyThread>,
+    hosting: Hosting,
     health: Arc<dyn Health>,
     control: Option<Arc<dyn MainThreadControl>>,
     descriptor: PluginDescriptor,
@@ -280,15 +374,43 @@ impl std::fmt::Debug for PluginHandle {
 }
 
 impl PluginHandle {
-    /// Creates a handle over a backend: an in-process one, or the client of a
-    /// out-of-process plugin, which adds its refresh sink and server pid below.
-    ///
-    /// `backend` is the plugin's [`AnyThread`] and [`Health`] (one object
-    /// serves both). `control` is how the main-thread calls reach the plugin;
-    /// `None` is a handle with no such route (no editor, no presets, no state
-    /// restore), as a test double has.
-    pub fn from_backend<B: AnyThread + Health + 'static>(
+    /// A handle over a plugin in this process. `backend` is the plugin's
+    /// [`AnyThread`], [`Health`] and parameter calls ([`InProcessParams`]; one
+    /// object serves all three). `control` is how the main-thread calls reach the
+    /// plugin; `None` is a handle with no such route (no editor, no presets, no
+    /// state restore), as a test double has.
+    pub fn in_process<B: AnyThread + Health + InProcessParams + 'static>(
         backend: Arc<B>,
+        control: Option<Arc<dyn MainThreadControl>>,
+        descriptor: PluginDescriptor,
+        loaded: PluginWiring,
+        param_sink: ParameterChangeSink,
+    ) -> Self {
+        let hosting = Hosting::InProcess(backend.clone());
+        Self::over(backend, hosting, control, descriptor, loaded, param_sink)
+    }
+
+    /// A handle over the client of a plugin in a plugin-server process, which
+    /// adds its refresh sink and server pid below. `backend` is the client's
+    /// [`AnyThread`] and [`Health`], `params` its parameter calls, and `control`
+    /// the main-thread route. `backend` and `params` are two objects because the
+    /// served backend announces a render mode through the plugin's lifecycle,
+    /// which the bridge's own parameter calls do not.
+    pub fn out_of_process<B: AnyThread + Health + 'static>(
+        backend: Arc<B>,
+        params: Arc<dyn OutOfProcessParams>,
+        control: Option<Arc<dyn MainThreadControl>>,
+        descriptor: PluginDescriptor,
+        loaded: PluginWiring,
+        param_sink: ParameterChangeSink,
+    ) -> Self {
+        let hosting = Hosting::OutOfProcess(params);
+        Self::over(backend, hosting, control, descriptor, loaded, param_sink)
+    }
+
+    fn over<B: AnyThread + Health + 'static>(
+        backend: Arc<B>,
+        hosting: Hosting,
         control: Option<Arc<dyn MainThreadControl>>,
         descriptor: PluginDescriptor,
         loaded: PluginWiring,
@@ -296,6 +418,7 @@ impl PluginHandle {
     ) -> Self {
         Self {
             any_thread: backend.clone(),
+            hosting,
             health: backend,
             control,
             descriptor,
@@ -365,12 +488,6 @@ impl PluginHandle {
 
     // ---- Accessors ---------------------------------------------------------
 
-    /// What the plugin answers from any thread: the parameter catalog, reads and
-    /// writes, `save_state`. A host reaches it through the named methods below.
-    pub(crate) fn any_thread(&self) -> &dyn AnyThread {
-        self.any_thread.as_ref()
-    }
-
     /// Serializes the plugin's state for `state_use` ([`AnyThread::save_state`]),
     /// with the host's writes no block has applied beside the bytes.
     ///
@@ -401,8 +518,11 @@ impl PluginHandle {
             return Err(StateError::NoStateRoute);
         };
         let host = control.pending();
+        let Some(held) = lent_writes(control, |c| c.pending()) else {
+            return Err(StateError::PluginCrashed);
+        };
+        let pending = tutti_plugin_types::overlay_writes(held, host);
         match lent(control, |c| {
-            let pending = tutti_plugin_types::overlay_writes(c.pending(), host);
             c.save_state(main, state_use)
                 .map(|bytes| PluginState { bytes, pending })
         }) {
@@ -418,52 +538,77 @@ impl PluginHandle {
         self.any_thread.set_render_mode(mode)
     }
 
-    /// Sends one parameter value to the plugin ([`AnyThread::set_parameter_value`]);
+    /// The static parameter catalog (id, name, range, flags)
+    /// ([`ParameterCalls::parameter_descriptors`]): the raw door, which a host
+    /// reads through [`PluginParamValues`](crate::PluginParamValues).
+    pub(crate) fn parameter_descriptors(&self) -> Answer<Option<Vec<ParameterInfo>>> {
+        self.hosting.calls().parameter_descriptors()
+    }
+
+    /// The plugin's value for one parameter, with the host's newest write to it
+    /// that no block has applied beside it ([`ParameterCalls::parameter_value`]).
+    pub(crate) fn parameter_value(&self, id: ParamId) -> Answer<Option<PluginValue>> {
+        self.hosting.calls().parameter_value(id)
+    }
+
+    /// Sends one parameter value to the plugin ([`ParameterCalls::set_parameter_value`]);
     /// updates no mirror and raises no notice.
     ///
     /// # Errors
     ///
     /// [`ParamWriteError`] when the plugin did not declare `id`, is lost, or
     /// gave no parameter list to check it against
-    /// ([`AnyThread::set_parameter_value`]).
+    /// ([`ParameterCalls::set_parameter_value`]).
     pub fn send_parameter(&self, id: ParamId, value: Normalized) -> Result<(), ParamWriteError> {
-        self.any_thread.set_parameter_value(id, value)
+        self.hosting.calls().set_parameter_value(id, value)
     }
 
-    /// One step of a host gesture toward the plugin ([`AnyThread::edit`]), on a
+    /// One step of a host gesture toward the plugin ([`ParameterCalls::edit`]), on a
     /// parameter of `role`: the plugin hears it, in order, on its main thread.
     /// Any thread, never waits; [`EditOutcome::NotDefined`] where the format
     /// defines no host gesture for such a parameter.
     pub fn edit(&self, edit: ParamEdit, role: ParamRole) -> EditOutcome {
-        self.any_thread.edit(edit, role)
+        self.hosting.calls().edit(edit, role)
     }
 
-    /// The plugin's display string for `value` ([`AnyThread::parameter_text`]).
-    #[must_use]
-    pub fn parameter_text(&self, id: ParamId, value: Normalized) -> Option<String> {
-        self.any_thread.parameter_text(id, value)
-    }
-
-    /// The value the plugin reads in `text` ([`AnyThread::parameter_value_from_text`]).
-    #[must_use]
-    pub fn parameter_value_from_text(&self, id: ParamId, text: &str) -> Option<Normalized> {
-        self.any_thread.parameter_value_from_text(id, text)
-    }
-
-    /// The plain value `value` stands for ([`AnyThread::parameter_plain`]).
-    #[must_use]
-    pub fn parameter_plain(&self, id: ParamId, value: Normalized) -> Option<f64> {
-        self.any_thread.parameter_plain(id, value)
-    }
-
-    /// The normalized value `plain` stands for ([`AnyThread::parameter_normalized`]),
+    /// The plugin's display string for `value` ([`ParameterCalls::parameter_text`]),
     /// answered when the plugin replies: the call queues the question and returns.
+    pub fn parameter_text(
+        &self,
+        id: ParamId,
+        value: Normalized,
+    ) -> Answer<Result<String, ParamAskError>> {
+        self.hosting.calls().parameter_text(id, value)
+    }
+
+    /// The value the plugin reads in `text` ([`ParameterCalls::parameter_value_from_text`]),
+    /// answered as [`parameter_text`](Self::parameter_text) is.
+    pub fn parameter_value_from_text(
+        &self,
+        id: ParamId,
+        text: &str,
+    ) -> Answer<Result<Normalized, ParamAskError>> {
+        self.hosting.calls().parameter_value_from_text(id, text)
+    }
+
+    /// The plain value `value` stands for ([`ParameterCalls::parameter_plain`]),
+    /// answered as [`parameter_text`](Self::parameter_text) is.
+    pub fn parameter_plain(
+        &self,
+        id: ParamId,
+        value: Normalized,
+    ) -> Answer<Result<f64, ParamAskError>> {
+        self.hosting.calls().parameter_plain(id, value)
+    }
+
+    /// The normalized value `plain` stands for ([`ParameterCalls::parameter_normalized`]),
+    /// answered as [`parameter_text`](Self::parameter_text) is.
     pub fn parameter_normalized(
         &self,
         id: ParamId,
         plain: f64,
-    ) -> tutti_plugin_types::Answer<Option<Normalized>> {
-        self.any_thread.parameter_normalized(id, plain)
+    ) -> Answer<Result<Normalized, ParamAskError>> {
+        self.hosting.calls().parameter_normalized(id, plain)
     }
 
     /// Returns what this plugin's preset surface can do, combining the preset
@@ -541,13 +686,14 @@ impl PluginHandle {
         }
     }
 
-    /// Returns `true` if this plugin has an editor this handle can open.
+    /// Returns `true` if the plugin has an editor, as the plugin answered when
+    /// it loaded ([`Features::EDITOR`], read once on the main thread).
     ///
     /// Cheap enough to call per frame when deciding whether to offer a
     /// window.
     #[must_use]
     pub fn has_editor(&self) -> bool {
-        self.control.is_some()
+        self.loaded.features.contains(Features::EDITOR)
     }
 
     /// Returns the plugin's catalog identity (id, name, vendor, version, class,
@@ -654,14 +800,14 @@ impl PluginHandle {
 
     /// How many parameter-change events the plugin sent that the host lost,
     /// over the plugin's life. Monotonic; the plugin's
-    /// [`Control::dropped_reported_edits`]. A dropped event costs a
+    /// [`tutti_plugin_types::EditPasses::dropped_reported_edits`]. A dropped event costs a
     /// stale readout, not audio, and the subprocess backend follows each drop
     /// with an [`subscribe`](Self::subscribe) of
     /// [`PluginRefresh::ParamValues`] so a host that re-reads loses nothing.
     pub fn dropped_parameter_events(&self) -> u64 {
         self.control
             .as_deref()
-            .and_then(|control| lent(control, |c| c.dropped_reported_edits()))
+            .and_then(|control| lent_edit_passes(control, |c| c.dropped_reported_edits()))
             .unwrap_or(0)
     }
 
@@ -674,6 +820,33 @@ impl PluginHandle {
             .as_deref()
             .and_then(|control| lent(control, |c| c.refused_off_thread_calls()))
             .unwrap_or(tutti_units::Calls::ZERO)
+    }
+
+    /// How many calls of the plugin into a host callback panicked, over the
+    /// plugin's life; the plugin's [`Control::panicked_callbacks`]. A served
+    /// plugin's is the server's, as it last told. Not for the audio thread.
+    pub fn panicked_callbacks(&self) -> tutti_units::Calls {
+        self.control
+            .as_deref()
+            .and_then(|control| lent(control, |c| c.panicked_callbacks()))
+            .unwrap_or(tutti_units::Calls::ZERO)
+    }
+
+    /// How many of the plugin's own log lines were lost before the node could
+    /// log them, over the plugin's life: the plugin's
+    /// [`Control::log_lines_lost`]. There are two counted losses of a line.
+    /// This one is the plugin's side: a full queue between the plugin and its
+    /// block, a line the host could not take, a line logged where the host
+    /// only counts. The other is the graph's: a node call has four record
+    /// slots, shared with the node's causes, and a line past them is counted
+    /// in the executor's log loss (`Io::log_line`), which routinely happens
+    /// in a block cut into pieces that each carry lines. Not for the audio
+    /// thread.
+    pub fn log_lines_lost(&self) -> tutti_units::Losses {
+        self.control
+            .as_deref()
+            .and_then(|control| lent(control, |c| c.log_lines_lost()))
+            .unwrap_or(tutti_units::Losses::NONE)
     }
 
     // ---- State and presets (main thread) ----------------------------------
@@ -732,7 +905,7 @@ impl PluginHandle {
     ///
     /// # Errors
     ///
-    /// What the plugin's [`Control::load_preset`] answered, or
+    /// What the plugin's [`tutti_plugin_types::Writes::load_preset`] answered, or
     /// [`PresetError::Unsupported`] when this handle carries no route to
     /// presets and [`PresetError::Lost`] when the plugin is gone. On any error
     /// leave the UI selection where it was.
@@ -984,9 +1157,16 @@ impl PluginHandle {
     /// kept only by a session ticked on it; off the main thread the write is
     /// `Lost` and the read `None`, without waiting.
     pub fn set_bypassed(&self, bypassed: bool) -> BypassWrite {
-        match self.loaded.own_bypass {
-            Some(site) => self.any_thread.set_bypassed(site, bypassed),
-            None => BypassWrite::NoOwnBypass,
+        match (self.loaded.own_bypass, &self.hosting) {
+            (None, _) => BypassWrite::NoOwnBypass,
+            (Some(OwnBypass::Parameter(id)), _) => {
+                BypassWrite::of_write(self.send_parameter(id, bypass_value(bypassed)))
+            }
+            (Some(OwnBypass::Property), Hosting::InProcess(plugin)) => {
+                plugin.set_property_bypass(bypassed)
+            }
+            // A served plugin does not claim a property bypass.
+            (Some(OwnBypass::Property), Hosting::OutOfProcess(_)) => BypassWrite::Lost,
         }
     }
 
@@ -997,7 +1177,10 @@ impl PluginHandle {
     /// session's [`PluginParamValues`](crate::PluginParamValues) instead.
     #[must_use]
     pub fn bypassed(&self) -> Option<bool> {
-        self.any_thread.bypassed(self.loaded.own_bypass?)
+        match &self.hosting {
+            Hosting::InProcess(plugin) => plugin.bypassed(self.loaded.own_bypass?),
+            Hosting::OutOfProcess(_) => None,
+        }
     }
 
     /// Announces the host's [`AutomationMode`] to the plugin so its editor can
@@ -1014,19 +1197,27 @@ impl PluginHandle {
 
     /// Tells the plugin what the host says of the track it sits on (its name,
     /// colour and width). The plugin is told when it differs from the last
-    /// call. [`PluginDead`](Delivered::PluginDead) when the handle has no
-    /// route to the plugin or the plugin is lost, [`Dropped`](Delivered::Dropped)
-    /// when an out-of-process plugin's queue was full; a format with no place for it
-    /// takes it and drops it, which is [`Yes`](Delivered::Yes).
-    pub fn set_track_info(&self, main: MainThreadMarker, info: &TrackInfo) -> Delivered {
+    /// call.
+    ///
+    /// # Errors
+    ///
+    /// [`PushError::Disconnected`] when the handle has no route to the plugin or
+    /// the plugin is lost, [`PushError::Full`] when an out-of-process plugin's
+    /// queue was full. A format with no place for it takes it and drops it, which
+    /// is `Ok`.
+    pub fn set_track_info(
+        &self,
+        main: MainThreadMarker,
+        info: &TrackInfo,
+    ) -> Result<(), PushError> {
         let Some(control) = self.control.as_deref() else {
-            return Delivered::PluginDead;
+            return Err(PushError::Disconnected);
         };
-        lent(control, |c| c.set_track_info(main, info)).unwrap_or(Delivered::PluginDead)
+        lent(control, |c| c.set_track_info(main, info)).unwrap_or(Err(PushError::Disconnected))
     }
 
-    /// The plugin's wiring read now ([`Control::wiring`]), so a table it
-    /// re-declared ([`Control::rebuild_midi_mapping`]) shows;
+    /// The plugin's wiring read now ([`tutti_plugin_types::Driven::wiring`]), so a table it
+    /// re-declared ([`tutti_plugin_types::Driven::rebuild_midi_mapping`]) shows;
     /// [`loaded`](Self::loaded) stays the copy read at load. The load copy when the
     /// handle has no route to the plugin.
     pub fn wiring(&self, main: MainThreadMarker) -> PluginWiring {
@@ -1110,7 +1301,8 @@ impl PluginHandle {
 mod tests {
     use super::*;
     use tutti_plugin_types::{
-        EditorWindow, ParameterInfo, PluginClass, PluginPreset, PresetId, RenderMode,
+        BypassWrite, Driven, EditPasses, EditorWindow, ParameterInfo, PluginClass, PluginPreset,
+        PresetId, RenderMode, Writes, write_bypass_parameter,
     };
     use tutti_units::Normalized;
     use tutti_units::ParamId;
@@ -1123,7 +1315,7 @@ mod tests {
         listed: Vec<PluginPreset>,
         load: Result<(), PresetError>,
         /// What `set_track_info` answers.
-        track: Delivered,
+        track: Result<(), PushError>,
     }
 
     impl EditorWindow for FakePresets {
@@ -1171,36 +1363,40 @@ mod tests {
         }
     }
 
-    impl Control for FakePresets {
-        /// A count that never moves: The fake refuses no write at the drain.
-        fn refused_edits(&self) -> tutti_rt::Tally<u64> {
-            tutti_rt::tally()
-        }
-
-        fn pending(&mut self) -> Vec<(ParamId, Normalized)> {
-            Vec::new()
-        }
-
-        fn info(&self) -> &PluginDescriptor {
-            unreachable!("the preset tests never ask")
-        }
+    impl Driven for FakePresets {
         fn render_mode_support(
             &self,
             _main: MainThreadMarker,
         ) -> tutti_plugin_types::RenderModeSupport {
             unreachable!("the preset tests never ask")
         }
-        fn set_track_info(&mut self, _main: MainThreadMarker, _info: &TrackInfo) -> Delivered {
-            self.track
-        }
         fn wiring(&self, _main: MainThreadMarker) -> PluginWiring {
             PluginWiring::default()
         }
-        fn parameters(&self, _main: MainThreadMarker) -> Vec<ParameterInfo> {
-            Vec::new()
+
+        fn latency(&self, _main: MainThreadMarker) -> tutti_plugin_types::Samples {
+            unreachable!("the preset tests never ask")
         }
-        fn parameter(&self, _main: MainThreadMarker, _id: ParamId) -> Option<Normalized> {
-            None
+
+        fn tail(&self, _main: MainThreadMarker) -> tutti_plugin_types::PluginTail {
+            unreachable!("the preset tests never ask")
+        }
+    }
+
+    impl EditPasses for FakePresets {
+        fn dropped_reported_edits(&self) -> u64 {
+            0
+        }
+    }
+
+    impl Writes for FakePresets {
+        fn set_bypassed(&mut self, main: MainThreadMarker, bypassed: bool) -> BypassWrite {
+            write_bypass_parameter(&self.parameters(main), self, main, bypassed)
+                .unwrap_or(BypassWrite::NoOwnBypass)
+        }
+
+        fn pending(&mut self) -> Vec<(ParamId, Normalized)> {
+            Vec::new()
         }
         fn set_parameter(
             &mut self,
@@ -1209,6 +1405,45 @@ mod tests {
             _value: Normalized,
         ) -> Result<(), tutti_plugin_types::ParamWriteError> {
             Ok(())
+        }
+        fn load_state(
+            &mut self,
+            _main: MainThreadMarker,
+            _bytes: &[u8],
+            _: tutti_plugin_types::StateUse,
+        ) -> tutti_plugin_types::PluginResult<()> {
+            Ok(())
+        }
+        fn load_preset(
+            &mut self,
+            _main: MainThreadMarker,
+            _id: &PresetId,
+        ) -> Result<(), PresetError> {
+            self.load.clone()
+        }
+    }
+
+    impl Control for FakePresets {
+        /// A count that never moves: The fake refuses no write at the drain.
+        fn refused_edits(&self) -> tutti_rt::Tally<u64> {
+            tutti_rt::tally()
+        }
+
+        fn info(&self) -> &PluginDescriptor {
+            unreachable!("the preset tests never ask")
+        }
+        fn set_track_info(
+            &mut self,
+            _main: MainThreadMarker,
+            _info: &TrackInfo,
+        ) -> Result<(), PushError> {
+            self.track
+        }
+        fn parameters(&self, _main: MainThreadMarker) -> Vec<ParameterInfo> {
+            Vec::new()
+        }
+        fn parameter(&self, _main: MainThreadMarker, _id: ParamId) -> Option<Normalized> {
+            None
         }
         fn parameter_plain(
             &self,
@@ -1233,29 +1468,17 @@ mod tests {
         ) -> tutti_plugin_types::PluginResult<Vec<u8>> {
             Ok(Vec::new())
         }
-        fn load_state(
-            &mut self,
-            _main: MainThreadMarker,
-            _bytes: &[u8],
-            _: tutti_plugin_types::StateUse,
-        ) -> tutti_plugin_types::PluginResult<()> {
-            Ok(())
-        }
         fn presets(&mut self, _main: MainThreadMarker) -> Vec<PluginPreset> {
             self.listed.clone()
         }
-        fn load_preset(
-            &mut self,
-            _main: MainThreadMarker,
-            _id: &PresetId,
-        ) -> Result<(), PresetError> {
-            self.load.clone()
-        }
-        fn dropped_reported_edits(&self) -> u64 {
-            0
-        }
         fn refused_off_thread_calls(&self) -> tutti_units::Calls {
             tutti_units::Calls::ZERO
+        }
+        fn panicked_callbacks(&self) -> tutti_units::Calls {
+            tutti_units::Calls::ZERO
+        }
+        fn log_lines_lost(&self) -> tutti_units::Losses {
+            tutti_units::Losses::NONE
         }
     }
 
@@ -1278,53 +1501,24 @@ mod tests {
         // Only the preset route is under test; the rest of the handle is built
         // from the same fake so no subprocess is needed.
         struct Inert;
+        impl tutti_plugin_types::ParameterCalls for Inert {
+            tutti_plugin_types::no_parameter_rows!(
+                descriptors,
+                value,
+                set_value,
+                edit,
+                plain,
+                normalized,
+                text,
+                from_text
+            );
+        }
+
+        impl tutti_plugin_types::InProcessParams for Inert {
+            tutti_plugin_types::no_parameter_rows!(bypassed, property_bypass);
+        }
+
         impl AnyThread for Inert {
-            fn parameter_descriptors(
-                &self,
-            ) -> tutti_plugin_types::Answer<Option<Vec<ParameterInfo>>> {
-                tutti_plugin_types::Answer::ready(None)
-            }
-
-            fn parameter_value(
-                &self,
-                _id: ParamId,
-            ) -> tutti_plugin_types::Answer<Option<tutti_plugin_types::PluginValue>> {
-                tutti_plugin_types::Answer::ready(None)
-            }
-
-            fn set_parameter_value(
-                &self,
-                _id: ParamId,
-                _value: Normalized,
-            ) -> Result<(), tutti_plugin_types::ParamWriteError> {
-                Ok(())
-            }
-            fn edit(
-                &self,
-                _edit: tutti_plugin_types::ParamEdit,
-                _role: tutti_plugin_types::ParamRole,
-            ) -> tutti_plugin_types::EditOutcome {
-                tutti_plugin_types::EditOutcome::NotDefined
-            }
-            fn bypassed(&self, _site: tutti_plugin_types::OwnBypass) -> Option<bool> {
-                None
-            }
-            fn parameter_plain(&self, _id: ParamId, _value: Normalized) -> Option<f64> {
-                None
-            }
-            fn parameter_normalized(
-                &self,
-                _id: ParamId,
-                _plain: f64,
-            ) -> tutti_plugin_types::Answer<Option<Normalized>> {
-                tutti_plugin_types::Answer::ready(None)
-            }
-            fn parameter_text(&self, _id: ParamId, _value: Normalized) -> Option<String> {
-                None
-            }
-            fn parameter_value_from_text(&self, _id: ParamId, _text: &str) -> Option<Normalized> {
-                None
-            }
             /// `NoStateRoute`: this backend hosts no plugin, so it has no
             /// state to give and must not answer with an empty one, which a
             /// caller would save as the real thing.
@@ -1361,7 +1555,7 @@ mod tests {
             fn terminate(&self, _reason: TerminationReason) {}
         }
 
-        PluginHandle::from_backend(
+        PluginHandle::in_process(
             Arc::new(Inert),
             control,
             PluginDescriptor::new("", PluginClass::Unknown),
@@ -1400,7 +1594,7 @@ mod tests {
             Some(FakePresets {
                 listed: Vec::new(),
                 load: Ok(()),
-                track: Delivered::Yes,
+                track: Ok(()),
             }),
             loaded,
         );
@@ -1425,7 +1619,7 @@ mod tests {
         let empty = handle_with(Some(FakePresets {
             listed: Vec::new(),
             load: Err(PresetError::Refused),
-            track: Delivered::Yes,
+            track: Ok(()),
         }));
         assert_eq!(
             empty.presets(tutti_fixtures::main_thread()),
@@ -1459,7 +1653,7 @@ mod tests {
             let handle = handle_with(Some(FakePresets {
                 listed: Vec::new(),
                 load: answer.clone(),
-                track: Delivered::Yes,
+                track: Ok(()),
             }));
             assert_eq!(
                 handle.load_preset(tutti_fixtures::main_thread(), &id),
@@ -1484,7 +1678,7 @@ mod tests {
         let handle = handle_with(Some(FakePresets {
             listed: listed.clone(),
             load: Ok(()),
-            track: Delivered::Yes,
+            track: Ok(()),
         }));
         assert_eq!(
             handle.presets(tutti_fixtures::main_thread()),
@@ -1498,6 +1692,8 @@ mod tests {
 
     impl MainThreadControl for Lost {
         fn lend(&self, _f: &mut dyn FnMut(&mut dyn Control)) {}
+        fn lend_writes(&self, _f: &mut dyn FnMut(&mut dyn Writes)) {}
+        fn lend_edit_passes(&self, _f: &mut dyn FnMut(&mut dyn EditPasses)) {}
         fn editor_idle(&self, _main: MainThreadMarker) {}
     }
 
@@ -1516,17 +1712,14 @@ mod tests {
                 track,
             }))
         };
+        assert_eq!(with(Ok(())).set_track_info(main, &info), Ok(()));
         assert_eq!(
-            with(Delivered::Yes).set_track_info(main, &info),
-            Delivered::Yes
-        );
-        assert_eq!(
-            with(Delivered::Dropped).set_track_info(main, &info),
-            Delivered::Dropped
+            with(Err(PushError::Full)).set_track_info(main, &info),
+            Err(PushError::Full)
         );
         assert_eq!(
             handle_with(None).set_track_info(main, &info),
-            Delivered::PluginDead,
+            Err(PushError::Disconnected),
             "no route"
         );
         let lost = handle_over(
@@ -1535,8 +1728,97 @@ mod tests {
         );
         assert_eq!(
             lost.set_track_info(main, &info),
-            Delivered::PluginDead,
+            Err(PushError::Disconnected),
             "a route to a plugin that is lost"
+        );
+    }
+
+    /// **Off the main thread an in-process property bypass is lost and unread,
+    /// and a parameter bypass is stored but unread**: a tick on a pool thread
+    /// neither writes nor reads the plugin's property (the main thread's pump is
+    /// not asked), while a parameter bypass is a parameter write, which needs no
+    /// main thread. A write that took the main thread's hop would be answered by
+    /// the pump, not lost.
+    #[test]
+    fn off_the_main_thread_an_in_process_bypass_is_stored_or_lost_and_unread() {
+        use tutti_plugin_types::{BypassWrite, MainWork, OwnBypass};
+        let (collector, work) = MainWork::new();
+        let _pump = tutti_fixtures::pump(collector);
+        let (_client, mut handle) = crate::load_client::<tutti_vst2_host::Vst2Loaded, f32>(
+            tutti_fixtures::main_thread(),
+            &work,
+            &tutti_plugin_types::PluginRef::file(tutti_fixtures::vst2_probe()),
+            tutti_units::SampleRate::SR_48K,
+        )
+        .unwrap_or_else(|e| panic!("in-process load of the probe: {e:?}"));
+        for (site, written) in [
+            (OwnBypass::Parameter(ParamId::new(1)), BypassWrite::Sent),
+            (OwnBypass::Property, BypassWrite::Lost),
+        ] {
+            handle.loaded.own_bypass = Some(site);
+            assert_eq!(handle.set_bypassed(true), written, "{site:?}");
+            assert_eq!(handle.bypassed(), None, "{site:?}");
+        }
+    }
+
+    /// **A served plugin claims no property bypass: the write is lost and the
+    /// read is `None`**, a parameter bypass is the parameter write.
+    #[test]
+    fn an_out_of_process_bypass_is_the_parameter_write_and_never_a_property() {
+        use tutti_plugin_types::{BypassWrite, OwnBypass};
+        struct Writes(
+            tutti_rt::Mutex<Vec<(ParamId, f64)>>,
+            std::sync::atomic::AtomicBool,
+        );
+        impl tutti_plugin_types::ParameterCalls for Writes {
+            tutti_plugin_types::no_parameter_rows!(
+                descriptors,
+                value,
+                edit,
+                plain,
+                normalized,
+                text,
+                from_text
+            );
+
+            fn set_parameter_value(
+                &self,
+                id: ParamId,
+                value: Normalized,
+            ) -> Result<(), tutti_plugin_types::ParamWriteError> {
+                if self.1.load(std::sync::atomic::Ordering::SeqCst) {
+                    return Err(tutti_plugin_types::ParamWriteError::Unanswered(id));
+                }
+                self.0.lock().push((id, value.get()));
+                Ok(())
+            }
+        }
+        impl tutti_plugin_types::OutOfProcessParams for Writes {}
+        let served = Arc::new(Writes(
+            tutti_rt::Mutex::new(Vec::new()),
+            std::sync::atomic::AtomicBool::new(false),
+        ));
+        let mut handle = handle_over(None, PluginWiring::default());
+        handle.hosting = Hosting::OutOfProcess(Arc::clone(&served) as Arc<dyn OutOfProcessParams>);
+        handle.loaded.own_bypass = Some(OwnBypass::Parameter(ParamId::new(9)));
+        assert_eq!(handle.set_bypassed(true), BypassWrite::Sent);
+        assert_eq!(handle.set_bypassed(false), BypassWrite::Sent);
+        assert_eq!(
+            *served.0.lock(),
+            [(ParamId::new(9), 1.0), (ParamId::new(9), 0.0)]
+        );
+        // A plugin that gave no parameter list did not take the write: `Lost`, as
+        // `BypassWrite::of_write` says for a plugin that does not answer, so the
+        // session writes it again rather than treating it as refused for good.
+        served.1.store(true, std::sync::atomic::Ordering::SeqCst);
+        assert_eq!(handle.set_bypassed(true), BypassWrite::Lost);
+        handle.loaded.own_bypass = Some(OwnBypass::Property);
+        assert_eq!(handle.set_bypassed(true), BypassWrite::Lost);
+        assert_eq!(handle.bypassed(), None);
+        assert_eq!(
+            served.0.lock().len(),
+            2,
+            "a property write is nothing written"
         );
     }
 }

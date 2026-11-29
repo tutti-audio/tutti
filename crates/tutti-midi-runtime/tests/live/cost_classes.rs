@@ -17,7 +17,7 @@ use tutti_graph::{
 };
 use tutti_graph::{OutputPort, PortSource};
 use tutti_midi_runtime::{
-    ClipEvents, HarmonyConfig, HarmonyNode, MidiClipConfig, MidiClipNode, MidiInputNode, SyncOut,
+    ClipEvents, HarmonyConfig, HarmonyNode, MidiClipConfig, MidiClipNode, MidiInputConfig, SyncOut,
     SyncOutConfig, TimedMidiEvent,
 };
 use tutti_ump::{Message, MidiChannel, NoteNumber, NoteVelocity, Ump, Voice2};
@@ -194,7 +194,7 @@ fn every_midi_node_is_light() {
         Cost::Light
     );
     assert_eq!(
-        tutti_graph::Node::<f32>::shape(&MidiInputNode::new()).cost,
+        tutti_graph::Node::<f32>::shape(&common::input_node(MidiInputConfig::new(), None)).cost,
         Cost::Light
     );
 }

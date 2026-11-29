@@ -978,6 +978,10 @@ pub(crate) struct HostedPlugin {
     /// banked when a plugin is replaced, so
     /// [`Diagnostics::refused_off_thread_calls`] only grows.
     banked_off_thread: tutti_units::Calls,
+    /// What the plugins before the held one had panicked in a host callback:
+    /// banked with `banked_off_thread`, so
+    /// [`Diagnostics::panicked_callbacks`] only grows.
+    banked_panicked: tutti_units::Calls,
     liveness: Liveness,
     hang: HangDetector,
     status: PluginLiveness,
@@ -1253,6 +1257,7 @@ impl HostedPlugin {
             failed_snapshots: tutti_rt::tally().writer(),
             unlisted_initials: tutti_rt::tally().writer(),
             banked_off_thread: tutti_units::Calls::ZERO,
+            banked_panicked: tutti_units::Calls::ZERO,
             liveness: Liveness::new(),
             hang: HangDetector::default(),
             status: PluginLiveness::Healthy,
@@ -1479,6 +1484,12 @@ impl HostedPlugin {
         self.banked_off_thread + self.handle.refused_off_thread_calls()
     }
 
+    /// The calls into a host callback that panicked, over the record's life:
+    /// the held plugin's and the ones before it.
+    pub(crate) fn panicked_callbacks(&self) -> tutti_units::Calls {
+        self.banked_panicked + self.handle.panicked_callbacks()
+    }
+
     /// What the plugin lost, over the record's life: what the held handle and
     /// node counted, and what the ones before them did.
     pub(crate) fn losses(&self) -> tutti_units::Losses {
@@ -1514,6 +1525,7 @@ impl HostedPlugin {
         self.banked += tutti_units::Losses::lost(self.handle.dropped_parameter_events())
             + tutti_units::Losses::refused(self.handle.refused_edits());
         self.banked_off_thread += self.handle.refused_off_thread_calls();
+        self.banked_panicked += self.handle.panicked_callbacks();
         let (mirror, read) = tutti_plugin_host::PluginParamValues::start(&handle);
         self.mirror = mirror;
         self.param_read = Some(read);
@@ -1656,10 +1668,15 @@ impl HostedPlugin {
 
     /// The IPC timeouts the plugin was loaded with, which bound its loops' round trips; the
     /// defaults for a plugin with no origin (one the host inserted in process).
-    fn timeouts(&self) -> tutti_plugin_types::Timeouts {
+    pub(crate) fn timeouts(&self) -> tutti_plugin_types::Timeouts {
         self.reloadable
             .as_ref()
             .map_or_else(Default::default, |r| r.origin.config.timeouts)
+    }
+
+    /// Whether the plugin runs in this process.
+    pub(crate) fn runs_in_process(&self) -> bool {
+        self.placement == Placement::InProcess
     }
 
     /// Asks for the parameters to be read again (the plugin announced a
@@ -1680,22 +1697,17 @@ impl HostedPlugin {
 /// plugin format, in or out of process, as [`Key::erase`] names none; the
 /// node below the session is `tutti_plugin_host::PluginNode`, and the view of
 /// the plugin is [`Plugin`].
-/// `key.param(id)` is a plugin parameter's
-/// `ParamRef` (see `Key::param`).
+/// `key.param(id)` is a plugin parameter's target (see `Key::param`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AnyPlugin {}
 
 impl Key<AnyPlugin> {
-    /// Parameter `id` of the plugin, as the target `session.set` writes and a
-    /// modulation route or an automation lane targets: the same one
-    /// [`PluginParam::target`](crate::PluginParam::target) gives, and it converts into the
-    /// [`ParamRef`](crate::ParamRef) a native node's param does, so a route
-    /// names a plugin's parameter and a native one alike.
+    /// Parameter `id` of the plugin, as the target `session.set` writes: the
+    /// same one [`PluginParam::target`](crate::PluginParam::target) gives.
     ///
     /// A plain value, like a native param's: it borrows no session and checks
     /// nothing. An id the plugin does not declare is refused where the target
-    /// is written ([`SetRefusal::Plugin`](crate::SetRefusal::Plugin)) or a route
-    /// is resolved (`Mods`'s [`Problem`](crate::Problem));
+    /// is written ([`SetRefusal::Plugin`](crate::SetRefusal::Plugin));
     /// [`Plugin::params`] resolves one now.
     #[must_use]
     pub fn param(self, id: ParamId) -> crate::PluginParamTarget {
@@ -1714,14 +1726,22 @@ pub struct Plugin<'a> {
     node: NodeKey,
     hosted: &'a HostedPlugin,
     figures: Figures,
+    /// The session's deadlines, for a question asked of a plugin in this process.
+    timer: &'a tutti_platform::Timer,
 }
 
 impl<'a> Plugin<'a> {
-    pub(crate) fn new(node: NodeKey, hosted: &'a HostedPlugin, figures: Figures) -> Self {
+    pub(crate) fn new(
+        node: NodeKey,
+        hosted: &'a HostedPlugin,
+        figures: Figures,
+        timer: &'a tutti_platform::Timer,
+    ) -> Self {
         Self {
             node,
             hosted,
             figures,
+            timer,
         }
     }
 
@@ -1862,7 +1882,7 @@ impl<'a> Plugin<'a> {
     /// it announces a rescan, and the value of each, kept current from what the
     /// plugin reports and the host sets.
     pub fn params(&self) -> PluginParams<'a> {
-        PluginParams::new(self.node, self.hosted)
+        PluginParams::new(self.node, self.hosted, self.timer)
     }
 
     /// The target of what the host tells the plugin about the track it sits on.
@@ -2050,7 +2070,14 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
         self.graph
             .plugins
             .get(&node)
-            .map(|hosted| Plugin::new(node, hosted, self.graph.plugin_figures(node)))
+            .map(|hosted| {
+                Plugin::new(
+                    node,
+                    hosted,
+                    self.graph.plugin_figures(node),
+                    &self.plugins.timer,
+                )
+            })
             .ok_or_else(|| crate::NoSuchNode::new(node))
     }
 
@@ -2078,10 +2105,14 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
 
     /// Every hosted plugin, in node order.
     pub fn plugins(&self) -> impl Iterator<Item = Plugin<'_>> {
-        self.graph
-            .plugins
-            .iter()
-            .map(|(&node, hosted)| Plugin::new(node, hosted, self.graph.plugin_figures(node)))
+        self.graph.plugins.iter().map(|(&node, hosted)| {
+            Plugin::new(
+                node,
+                hosted,
+                self.graph.plugin_figures(node),
+                &self.plugins.timer,
+            )
+        })
     }
 
     /// Lands a finished snapshot: the plugin's last snapshot becomes it. A
@@ -3294,7 +3325,7 @@ mod tests {
     #[test]
     fn a_parameter_read_whose_poll_panicked_is_given_up_and_reported() {
         let mut rig = rig(None);
-        let incoming = PluginHandle::from_backend(
+        let incoming = PluginHandle::in_process(
             Arc::new(Fake {
                 state: None,
                 saves: Arc::default(),
@@ -3480,14 +3511,9 @@ mod tests {
         }
     }
 
-    impl tutti_plugin_types::AnyThread for Fake {
-        fn edit(
-            &self,
-            _: tutti_plugin_types::ParamEdit,
-            _: tutti_plugin_types::ParamRole,
-        ) -> tutti_plugin_types::EditOutcome {
-            tutti_plugin_types::EditOutcome::NotDefined
-        }
+    impl tutti_plugin_types::ParameterCalls for Fake {
+        tutti_plugin_types::no_parameter_rows!(edit, plain, normalized, text, from_text);
+
         fn parameter_value(
             &self,
             id: ParamId,
@@ -3522,25 +3548,13 @@ mod tests {
         ) -> Result<(), tutti_plugin_types::ParamWriteError> {
             Ok(())
         }
-        fn bypassed(&self, _site: tutti_plugin_types::OwnBypass) -> Option<bool> {
-            None
-        }
-        fn parameter_plain(&self, _id: ParamId, _value: Normalized) -> Option<f64> {
-            None
-        }
-        fn parameter_normalized(
-            &self,
-            _id: ParamId,
-            _plain: f64,
-        ) -> tutti_plugin_types::Answer<Option<Normalized>> {
-            tutti_plugin_types::Answer::ready(None)
-        }
-        fn parameter_text(&self, _id: ParamId, _value: Normalized) -> Option<String> {
-            None
-        }
-        fn parameter_value_from_text(&self, _id: ParamId, _text: &str) -> Option<Normalized> {
-            None
-        }
+    }
+
+    impl tutti_plugin_types::InProcessParams for Fake {
+        tutti_plugin_types::no_parameter_rows!(bypassed, property_bypass);
+    }
+
+    impl tutti_plugin_types::AnyThread for Fake {
         fn save_state(
             &self,
             _: tutti_plugin_types::StateUse,
@@ -3639,7 +3653,7 @@ mod tests {
         let closed = Arc::new(AtomicBool::new(false));
         let main =
             (mode == Mode::InProcess).then(|| (session.plugins.work.clone(), Arc::clone(&closed)));
-        let handle = PluginHandle::from_backend(
+        let handle = PluginHandle::in_process(
             Arc::new(Fake {
                 panics: false,
                 state,
@@ -3689,7 +3703,7 @@ mod tests {
         params: Vec<(ParamId, f32)>,
     ) -> (PluginHandle, tutti_plugin_host::ParameterChangeSink) {
         let sink = tutti_plugin_host::ParameterChangeSink::default();
-        let handle = PluginHandle::from_backend(
+        let handle = PluginHandle::in_process(
             Arc::new(Fake {
                 panics: false,
                 state,
@@ -3712,7 +3726,7 @@ mod tests {
     /// returned sender (dropping the sender makes the waiting round trip panic).
     fn held_handle(params: Vec<(ParamId, f32)>) -> (PluginHandle, std::sync::mpsc::Sender<()>) {
         let (release, hold) = std::sync::mpsc::channel();
-        let handle = PluginHandle::from_backend(
+        let handle = PluginHandle::in_process(
             Arc::new(Fake {
                 panics: false,
                 state: None,
@@ -4035,7 +4049,7 @@ mod tests {
             let (fake, control) = FakePlugin::new();
             fake.with_editor(true);
             let control: Arc<dyn tutti_plugin_host::MainThreadControl> = Arc::new(control);
-            let outgoing = PluginHandle::from_backend(
+            let outgoing = PluginHandle::in_process(
                 Arc::new(Fake {
                     panics: false,
                     state: None,
@@ -4291,7 +4305,7 @@ mod tests {
         hosted.mirror = mirror;
 
         let unlisted = Arc::new(AtomicBool::new(true));
-        let incoming = PluginHandle::from_backend(
+        let incoming = PluginHandle::in_process(
             Arc::new(Fake {
                 panics: false,
                 state: None,

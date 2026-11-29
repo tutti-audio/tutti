@@ -5,7 +5,7 @@
 //! notifications when an Audio Unit's parameters or other state changes").
 //! The host's listener ([`crate::watch`]) lands each change here, on a dispatch
 //! queue of AudioToolbox's, and the control side drains them in
-//! [`Control::take_reported_edits`](tutti_plugin_types::Control::take_reported_edits).
+//! [`EditPasses::take_reported_edits`](tutti_plugin_types::EditPasses::take_reported_edits).
 //! Not a realtime path: neither end is the audio thread, so a mutex is fine.
 
 use std::collections::VecDeque;

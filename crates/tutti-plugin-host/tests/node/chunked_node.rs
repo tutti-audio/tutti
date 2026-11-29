@@ -21,17 +21,17 @@ use tutti_fixtures::main_thread;
 use tutti_graph::contract::Direct;
 use tutti_graph::{
     Env, Event, Harmony, LogFilter, Node, Offset, ParamEvent, ParamRamp, PlayClock, RtLevel,
-    RtTarget, TransportChanges, TransportPosition,
+    RtTarget, RtValue, TransportChanges, TransportPosition,
 };
 
 use tutti_plugin_host::{InProcessClient, NodeControls, PluginNode, load_client};
 use tutti_plugin_types::{
-    Activation, BusRole, ChannelLayout, ChannelTopology, ContentScale, Control, Controller,
-    EditorError, EditorWindow, Features, InProcess, Loaded, MainThreadMarker, MainWorkHandle,
-    ModeAnswer, ParameterInfo, PluginBus, PluginClass, PluginDescriptor, PluginError, PluginIo,
-    PluginRef, PluginResult, PluginTail, PluginWiring, Prepare, ProcessContext, ProcessOutput,
-    Processor, Refused, RenderModeSupport, RestartRules, Samples, Speaker, Stuck, Widths,
-    WindowHandle,
+    Activation, BusRole, BypassWrite, ChannelLayout, ChannelTopology, ContentScale, Control,
+    Controller, Driven, EditPasses, EditorError, EditorWindow, Features, InProcess, Loaded,
+    MainThreadMarker, MainWorkHandle, ModeAnswer, ParameterInfo, PluginBus, PluginClass,
+    PluginDescriptor, PluginError, PluginIo, PluginRef, PluginResult, PluginTail, PluginWiring,
+    Prepare, ProcessContext, ProcessOutput, Processor, Refused, RenderModeSupport, RestartRules,
+    Samples, Speaker, Stuck, Widths, WindowHandle, Wraps, Writes, write_bypass_parameter,
 };
 use tutti_tempo::{TempoMap, TempoPoint, Transition};
 use tutti_timeline::TempoReader;
@@ -44,6 +44,10 @@ const SR: SampleRate = SampleRate::SR_48K;
 /// Quarter notes per frame at 120 BPM and 48 kHz.
 const BEATS_PER_FRAME: f64 = 2.0 / 48_000.0;
 const PARAM: ParamId = ParamId::new(7);
+/// What the log says of two refused parameter writes, and of chords the chunk
+/// had no room for.
+const PARAMS_REFUSED: &str = "the plugin refused a parameter write";
+const HARMONY_LOST: &str = "chord or scale past the chunk's room";
 /// The reason the rig's plugin gives for a block it fails.
 const FAILURE: &str = "scripted failure";
 
@@ -83,6 +87,12 @@ struct Rig {
     key_bus: AtomicBool,
     /// Fail every `process` call.
     fail: AtomicBool,
+    /// Refuse two parameter writes in every `process` call.
+    refuse: AtomicBool,
+    /// Chords the chunk had no room for, said in every `process` call.
+    harmony_lost: AtomicUsize,
+    /// Log lines each `process` call carries.
+    lines: AtomicUsize,
     /// MIDI events each `process` call sends out.
     emit: AtomicUsize,
     /// Write a NaN in the first output channel of every `process` call.
@@ -103,6 +113,9 @@ impl Rig {
             unsent: AtomicBool::new(false),
             key_bus: AtomicBool::new(false),
             fail: AtomicBool::new(false),
+            refuse: AtomicBool::new(false),
+            harmony_lost: AtomicUsize::new(0),
+            lines: AtomicUsize::new(0),
             emit: AtomicUsize::new(0),
             poison: AtomicBool::new(false),
             panic_in_flush: AtomicBool::new(false),
@@ -132,154 +145,159 @@ struct RecProcessor {
 }
 
 struct RecController {
-    rig: Arc<Rig>,
-    descriptor: PluginDescriptor,
-    origin: PluginRef,
-    work: MainWorkHandle,
+    plugin: Rec,
 }
 
-macro_rules! rec_control {
-    ($ty:ty) => {
-        impl Control for $ty {
-            /// A count that never moves: The fake refuses no write at the drain.
-            fn refused_edits(&self) -> tutti_rt::Tally<u64> {
-                tutti_rt::tally()
-            }
-
-            fn pending(&mut self) -> Vec<(ParamId, Normalized)> {
-                Vec::new()
-            }
-
-            fn info(&self) -> &PluginDescriptor {
-                &self.descriptor
-            }
-            fn render_mode_support(&self, _: MainThreadMarker) -> RenderModeSupport {
-                RenderModeSupport::OnActivation
-            }
-            fn wiring(&self, _: MainThreadMarker) -> PluginWiring {
-                let stereo =
-                    ChannelTopology::new([Speaker::FrontLeft, Speaker::FrontRight]).unwrap();
-                let mut wiring = PluginWiring {
-                    inputs: vec![PluginBus::main(ChannelLayout::STEREO).placed(stereo.clone())],
-                    outputs: vec![PluginBus::main(ChannelLayout::STEREO).placed(stereo)],
-                    features: self.rig.features,
-                    ..PluginWiring::default()
-                };
-                if self.rig.key_bus.load(Ordering::Relaxed) {
-                    wiring.inputs.push(
-                        PluginBus::new(ChannelLayout::MONO, BusRole::Aux)
-                            .placed(ChannelTopology::new([Speaker::FrontCenter]).unwrap()),
-                    );
-                }
-                wiring
-            }
-            fn parameters(&self, _: MainThreadMarker) -> Vec<ParameterInfo> {
-                vec![ParameterInfo::new(PARAM, "p")]
-            }
-            fn parameter(&self, _: MainThreadMarker, _: ParamId) -> Option<Normalized> {
-                None
-            }
-            fn set_parameter(
-                &mut self,
-                _: MainThreadMarker,
-                _: ParamId,
-                _: Normalized,
-            ) -> Result<(), tutti_plugin_types::ParamWriteError> {
-                Ok(())
-            }
-            fn parameter_plain(
-                &self,
-                _: MainThreadMarker,
-                _: ParamId,
-                _: Normalized,
-            ) -> Option<f64> {
-                None
-            }
-            fn parameter_normalized(
-                &self,
-                _: MainThreadMarker,
-                _: ParamId,
-                _: f64,
-            ) -> Option<Normalized> {
-                None
-            }
-            fn save_state(
-                &mut self,
-                _: MainThreadMarker,
-                _: tutti_plugin_types::StateUse,
-            ) -> PluginResult<Vec<u8>> {
-                Ok(Vec::new())
-            }
-            fn load_state(
-                &mut self,
-                _: MainThreadMarker,
-                _: &[u8],
-                _: tutti_plugin_types::StateUse,
-            ) -> PluginResult<()> {
-                Ok(())
-            }
-            fn dropped_reported_edits(&self) -> u64 {
-                0
-            }
-            fn refused_off_thread_calls(&self) -> tutti_units::Calls {
-                tutti_units::Calls::ZERO
-            }
-            /// The control side's idle flush, which a test makes panic.
-            fn flush_edits(&mut self, _: MainThreadMarker) {
-                assert!(
-                    !self.rig.panic_in_flush.load(Ordering::Relaxed),
-                    "scripted panic in the idle flush"
-                );
-            }
+impl Driven for Rec {
+    fn render_mode_support(&self, _: MainThreadMarker) -> RenderModeSupport {
+        RenderModeSupport::OnActivation
+    }
+    fn wiring(&self, _: MainThreadMarker) -> PluginWiring {
+        let stereo = ChannelTopology::new([Speaker::FrontLeft, Speaker::FrontRight]).unwrap();
+        let mut wiring = PluginWiring {
+            inputs: vec![PluginBus::main(ChannelLayout::STEREO).placed(stereo)],
+            outputs: vec![PluginBus::main(ChannelLayout::STEREO).placed(stereo)],
+            features: self.rig.features,
+            ..PluginWiring::default()
+        };
+        if self.rig.key_bus.load(Ordering::Relaxed) {
+            wiring.inputs.push(
+                PluginBus::new(ChannelLayout::MONO, BusRole::Aux)
+                    .placed(ChannelTopology::new([Speaker::FrontCenter]).unwrap()),
+            );
         }
-        impl EditorWindow for $ty {
-            fn has_editor(&self, _: MainThreadMarker) -> bool {
-                false
-            }
-            fn open_editor(
-                &mut self,
-                _: MainThreadMarker,
-                _: WindowHandle,
-                _: ContentScale,
-            ) -> PluginResult<tutti_plugin_types::EditorOpened<dpi::Size>> {
-                Err(PluginError::Editor(EditorError::PluginError("none".into())))
-            }
-            fn close_editor(&mut self, _: MainThreadMarker) {}
-            fn editor_idle(&mut self, _: MainThreadMarker) {}
+        wiring
+    }
 
-            /// The default capabilities: this surface reports no resize support.
-            fn editor_capabilities(
-                &mut self,
-                _main: tutti_plugin_types::MainThreadMarker,
-            ) -> tutti_plugin_types::EditorCapabilities {
-                tutti_plugin_types::EditorCapabilities::default()
-            }
+    fn latency(&self, _: MainThreadMarker) -> Samples {
+        Samples::new(0)
+    }
 
-            /// Not supported here.
-            fn set_editor_size(
-                &mut self,
-                _main: tutti_plugin_types::MainThreadMarker,
-                _requested: dpi::Size,
-            ) -> tutti_plugin_types::PluginResult<dpi::Size> {
-                Err(tutti_plugin_types::PluginError::Editor(
-                    tutti_plugin_types::EditorError::PluginError(
-                        "set_editor_size not supported".into(),
-                    ),
-                ))
-            }
-
-            /// Nothing asked: this surface never queues a resize request.
-            fn poll_editor_resize_request(
-                &mut self,
-                _main: tutti_plugin_types::MainThreadMarker,
-            ) -> Option<dpi::Size> {
-                None
-            }
-        }
-    };
+    fn tail(&self, _: MainThreadMarker) -> PluginTail {
+        PluginTail::None
+    }
 }
-rec_control!(Rec);
-rec_control!(RecController);
+
+impl EditPasses for Rec {
+    fn dropped_reported_edits(&self) -> u64 {
+        0
+    }
+    /// The control side's idle flush, which a test makes panic.
+    fn flush_edits(&mut self, _: MainThreadMarker) {
+        assert!(
+            !self.rig.panic_in_flush.load(Ordering::Relaxed),
+            "scripted panic in the idle flush"
+        );
+    }
+}
+
+impl Writes for Rec {
+    fn set_bypassed(&mut self, main: MainThreadMarker, bypassed: bool) -> BypassWrite {
+        write_bypass_parameter(&self.parameters(main), self, main, bypassed)
+            .unwrap_or(BypassWrite::NoOwnBypass)
+    }
+
+    fn pending(&mut self) -> Vec<(ParamId, Normalized)> {
+        Vec::new()
+    }
+    fn set_parameter(
+        &mut self,
+        _: MainThreadMarker,
+        _: ParamId,
+        _: Normalized,
+    ) -> Result<(), tutti_plugin_types::ParamWriteError> {
+        Ok(())
+    }
+    fn load_state(
+        &mut self,
+        _: MainThreadMarker,
+        _: &[u8],
+        _: tutti_plugin_types::StateUse,
+    ) -> PluginResult<()> {
+        Ok(())
+    }
+}
+
+impl Control for Rec {
+    /// A count that never moves: The fake refuses no write at the drain.
+    fn refused_edits(&self) -> tutti_rt::Tally<u64> {
+        tutti_rt::tally()
+    }
+
+    fn info(&self) -> &PluginDescriptor {
+        &self.descriptor
+    }
+    fn parameters(&self, _: MainThreadMarker) -> Vec<ParameterInfo> {
+        vec![ParameterInfo::new(PARAM, "p")]
+    }
+    fn parameter(&self, _: MainThreadMarker, _: ParamId) -> Option<Normalized> {
+        None
+    }
+    fn parameter_plain(&self, _: MainThreadMarker, _: ParamId, _: Normalized) -> Option<f64> {
+        None
+    }
+    fn parameter_normalized(&self, _: MainThreadMarker, _: ParamId, _: f64) -> Option<Normalized> {
+        None
+    }
+    fn save_state(
+        &mut self,
+        _: MainThreadMarker,
+        _: tutti_plugin_types::StateUse,
+    ) -> PluginResult<Vec<u8>> {
+        Ok(Vec::new())
+    }
+    fn refused_off_thread_calls(&self) -> tutti_units::Calls {
+        tutti_units::Calls::ZERO
+    }
+    fn panicked_callbacks(&self) -> tutti_units::Calls {
+        tutti_units::Calls::ZERO
+    }
+    fn log_lines_lost(&self) -> tutti_units::Losses {
+        tutti_units::Losses::NONE
+    }
+}
+impl EditorWindow for Rec {
+    fn has_editor(&self, _: MainThreadMarker) -> bool {
+        false
+    }
+    fn open_editor(
+        &mut self,
+        _: MainThreadMarker,
+        _: WindowHandle,
+        _: ContentScale,
+    ) -> PluginResult<tutti_plugin_types::EditorOpened<dpi::Size>> {
+        Err(PluginError::Editor(EditorError::PluginError("none".into())))
+    }
+    fn close_editor(&mut self, _: MainThreadMarker) {}
+    fn editor_idle(&mut self, _: MainThreadMarker) {}
+
+    /// The default capabilities: this surface reports no resize support.
+    fn editor_capabilities(
+        &mut self,
+        _main: tutti_plugin_types::MainThreadMarker,
+    ) -> tutti_plugin_types::EditorCapabilities {
+        tutti_plugin_types::EditorCapabilities::default()
+    }
+
+    /// Not supported here.
+    fn set_editor_size(
+        &mut self,
+        _main: tutti_plugin_types::MainThreadMarker,
+        _requested: dpi::Size,
+    ) -> tutti_plugin_types::PluginResult<dpi::Size> {
+        Err(tutti_plugin_types::PluginError::Editor(
+            tutti_plugin_types::EditorError::PluginError("set_editor_size not supported".into()),
+        ))
+    }
+
+    /// Nothing asked: this surface never queues a resize request.
+    fn poll_editor_resize_request(
+        &mut self,
+        _main: tutti_plugin_types::MainThreadMarker,
+    ) -> Option<dpi::Size> {
+        None
+    }
+}
 
 impl Loaded for Rec {
     type Processor = RecProcessor;
@@ -297,12 +315,7 @@ impl Loaded for Rec {
                 rig: self.rig.clone(),
                 pos: 0,
             },
-            controller: RecController {
-                rig: self.rig,
-                descriptor: self.descriptor,
-                origin: self.origin,
-                work: self.work,
-            },
+            controller: RecController { plugin: self },
             mode: Ok(ModeAnswer::Took),
         })
     }
@@ -313,23 +326,32 @@ impl Loaded for Rec {
         controller: RecController,
     ) -> Result<Self, Stuck<RecProcessor, RecController>> {
         let _ = processor;
-        Ok(Rec {
-            rig: controller.rig,
-            descriptor: controller.descriptor,
-            origin: controller.origin,
-            work: controller.work,
-        })
+        Ok(controller.plugin)
+    }
+}
+
+impl Wraps for RecController {
+    type Plugin = Rec;
+
+    fn plugin(&self) -> &Rec {
+        &self.plugin
+    }
+
+    fn plugin_mut(&mut self) -> &mut Rec {
+        &mut self.plugin
+    }
+
+    fn pending(&mut self) -> Vec<(ParamId, Normalized)> {
+        Vec::new()
     }
 }
 
 impl Controller for RecController {
     type Loaded = Rec;
     type Processor = RecProcessor;
-    fn latency(&self, _: MainThreadMarker) -> Samples {
-        Samples::new(0)
-    }
-    fn tail(&self, _: MainThreadMarker) -> PluginTail {
-        PluginTail::None
+
+    fn driven(&mut self) -> &mut dyn Driven {
+        self.plugin_mut()
     }
 }
 
@@ -390,6 +412,17 @@ impl RecProcessor {
     ) -> PluginResult<()> {
         if self.rig.fail.load(Ordering::Relaxed) {
             return Err(PluginError::Block(FAILURE));
+        }
+        if self.rig.refuse.load(Ordering::Relaxed) {
+            out.count_params_refused(2);
+        }
+        out.count_harmony_lost(self.rig.harmony_lost.load(Ordering::Relaxed));
+        for _ in 0..self.rig.lines.load(Ordering::Relaxed) {
+            let line = tutti_graph::RtRecord::line(RtLevel::Info, RtTarget::Plugin, LINE);
+            assert!(
+                out.lines.try_push(line).is_ok(),
+                "the rig carries within the room"
+            );
         }
         let emitted = self.rig.emit.load(Ordering::Relaxed);
         out.emit_midi((0..emitted).map(|_| tutti_plugin_types::WireMidi {
@@ -1405,4 +1438,134 @@ fn the_shape_declares_the_plugins_buses_with_their_placement() {
             .unwrap(),
         &[Speaker::FrontCenter]
     );
+}
+
+/// **A fault is logged in the first block it appears in, once while it stays,
+/// and again after a block without it**, whole block and chunked alike. The
+/// plugin refuses two parameter writes in each call: the count is every
+/// block's (two a call, so four over a chunked block's two pieces), the record
+/// is one per run, naming the cause and the block's count.
+#[test]
+fn a_refusal_is_logged_when_it_starts_and_again_after_a_gap() {
+    for (chunk, per_block) in [(None, 2), (Some(64), 4)] {
+        let rig = Rig::new(chunk, Features::TRANSPORT);
+        let (unit, controls) = node(&rig, 128, tempo(None));
+        let mut unit = unit.log(LogFilter::new(None, Some(RtLevel::Warn)));
+        rig.refuse.store(true, Ordering::Relaxed);
+        for block in 0..3 {
+            run_block(&mut unit, 128 * block, 128);
+        }
+        let [record] = unit.logged() else {
+            panic!("chunk {chunk:?}: one record, got {:?}", unit.logged());
+        };
+        assert_eq!(record.message(), PARAMS_REFUSED, "chunk {chunk:?}");
+        assert_eq!(record.level(), RtLevel::Warn, "chunk {chunk:?}");
+        assert_eq!(record.target(), RtTarget::Plugin, "chunk {chunk:?}");
+        assert_eq!(
+            record.fields(),
+            [("count", RtValue::U64(per_block))],
+            "chunk {chunk:?}: the first block's count"
+        );
+        assert_eq!(
+            controls.param_delivery().points_dropped,
+            3 * per_block,
+            "chunk {chunk:?}: every block is counted"
+        );
+        rig.refuse.store(false, Ordering::Relaxed);
+        run_block(&mut unit, 128 * 3, 128);
+        assert_eq!(unit.logged().len(), 1, "chunk {chunk:?}: a clean block");
+        rig.refuse.store(true, Ordering::Relaxed);
+        run_block(&mut unit, 128 * 4, 128);
+        assert_eq!(unit.logged().len(), 2, "chunk {chunk:?}: logged again");
+        // The drain allocates nothing, in a block that logs and in one that
+        // does not.
+        rig.refuse.store(false, Ordering::Relaxed);
+        assert_no_alloc::assert_no_alloc(|| run_block(&mut unit, 128 * 5, 128));
+        rig.refuse.store(true, Ordering::Relaxed);
+        assert_no_alloc::assert_no_alloc(|| run_block(&mut unit, 128 * 6, 128));
+        assert_no_alloc::assert_no_alloc(|| run_block(&mut unit, 128 * 7, 128));
+        assert_eq!(unit.logged().len(), 3, "chunk {chunk:?}");
+        assert_eq!(unit.log_lost(), 0, "chunk {chunk:?}");
+    }
+}
+
+/// **The chords a chunked Processor's chunk had no room for join the node's
+/// dropped harmony events and are logged as their cause**: each piece says
+/// three, the block of two pieces counts six and logs one record.
+#[test]
+fn harmony_a_chunk_had_no_room_for_is_counted_and_logged() {
+    let rig = Rig::new(Some(64), Features::TRANSPORT);
+    rig.harmony_lost.store(3, Ordering::Relaxed);
+    let (unit, controls) = node(&rig, 128, tempo(None));
+    let mut unit = unit.log(LogFilter::new(None, Some(RtLevel::Warn)));
+    run_block(&mut unit, 0, 128);
+    assert_eq!(controls.harmony_dropped(), 6);
+    let [record] = unit.logged() else {
+        panic!("one record, got {:?}", unit.logged());
+    };
+    assert_eq!(record.message(), HARMONY_LOST);
+    assert_eq!(record.fields(), [("count", RtValue::U64(6))]);
+}
+
+/// The text of the rig's log lines.
+const LINE: &str = "the rig's line";
+
+/// **A plugin's lines are logged at the start of the piece that carried them**,
+/// each with its text and level: one line in each of a chunked block's two
+/// pieces is at the block's first frame and 64 frames in, and in a whole block
+/// at its first. The drain allocates nothing.
+#[test]
+fn a_line_is_logged_at_the_start_of_its_piece() {
+    for (chunk, offsets) in [(None, vec![0u64]), (Some(64), vec![0, 64])] {
+        let rig = Rig::new(chunk, Features::TRANSPORT);
+        rig.lines.store(1, Ordering::Relaxed);
+        let (unit, _controls) = node(&rig, 128, tempo(None));
+        let mut unit = unit.log(LogFilter::new(None, Some(RtLevel::Debug)));
+        run_block(&mut unit, 0, 128);
+        assert_no_alloc::assert_no_alloc(|| run_block(&mut unit, 128, 128));
+        let got: Vec<_> = unit
+            .logged()
+            .iter()
+            .map(|r| (r.text().map(str::to_owned), r.level(), r.frame().get()))
+            .collect();
+        let want: Vec<_> = [0u64, 128]
+            .iter()
+            .flat_map(|block| offsets.iter().map(move |o| block + o))
+            .map(|frame| (Some(LINE.to_owned()), RtLevel::Info, frame))
+            .collect();
+        assert_eq!(got, want, "chunk {chunk:?}");
+        assert_eq!(unit.log_lost(), 0, "chunk {chunk:?}");
+    }
+}
+
+/// **Lines past the call's four record slots are counted by the graph, not
+/// dropped quietly**: three lines in each of two pieces are six lines for four
+/// slots, so four are logged and two are counted lost.
+#[test]
+fn lines_past_the_slots_are_counted_lost() {
+    let rig = Rig::new(Some(64), Features::TRANSPORT);
+    rig.lines.store(3, Ordering::Relaxed);
+    let (unit, _controls) = node(&rig, 128, tempo(None));
+    let mut unit = unit.log(LogFilter::new(None, Some(RtLevel::Debug)));
+    run_block(&mut unit, 0, 128);
+    assert_eq!(unit.logged().len(), 4, "the call's four slots");
+    assert_eq!(unit.log_lost(), 2, "the other two");
+}
+
+/// **A line the node had no room to keep is counted lost by the graph, and one
+/// the block's filter would not take is not**: eight pieces of three lines is
+/// 24 lines for the node's eight and the call's four slots. With the filter
+/// open four are logged and the other twenty are lost; with it above the
+/// lines' level none is logged and none is counted.
+#[test]
+fn lines_the_node_had_no_room_for_are_counted_unless_the_filter_drops_them() {
+    for (filter, logged, lost) in [(RtLevel::Debug, 4, 20), (RtLevel::Warn, 0, 0)] {
+        let rig = Rig::new(Some(16), Features::TRANSPORT);
+        rig.lines.store(3, Ordering::Relaxed);
+        let (unit, _controls) = node(&rig, 128, tempo(None));
+        let mut unit = unit.log(LogFilter::new(None, Some(filter)));
+        run_block(&mut unit, 0, 128);
+        assert_eq!(unit.logged().len(), logged, "filter {filter:?}");
+        assert_eq!(unit.log_lost(), lost, "filter {filter:?}");
+    }
 }

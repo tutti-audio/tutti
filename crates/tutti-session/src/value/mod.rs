@@ -79,10 +79,8 @@ pub use plugin::{
     MidiMap, PluginAutomationModeTarget, PluginMidiMapTarget, PluginParamTarget,
     PluginTrackInfoTarget, PluginUnit,
 };
-pub(crate) use program::{
-    Automation, AutomationCell, AutomationField, Declared, Edited, Field, MacroField, RateField,
-};
-pub use program::{AutomationTarget, CurveTarget, MacroTarget, PolarityTarget, RateTarget};
+pub(crate) use program::{Automation, AutomationCell, AutomationField, Declared, Edited, Field};
+pub use program::{AutomationTarget, CurveTarget, PolarityTarget};
 pub use range::RangeTarget;
 pub(crate) use range::{Bounds, RangeSlot};
 pub use saved::SavedValues;
@@ -92,12 +90,12 @@ pub use slot::MidiPolicyTarget;
 #[cfg(feature = "midi-hardware")]
 pub use slot::Mpe11Target;
 pub(crate) use slot::{
-    Cell, ClickVolumeSlot, LoopCell, PublishedSlot, SettingSlot, SettingWord, SlotCell, SlotId,
-    TempoCell, WordSlot,
+    Cell, ClickVolumeSlot, DepthKey, LoopCell, PublishedSlot, SettingSlot, SettingWord, ShapeKey,
+    SlotCell, SlotId, SourceRef, TempoCell, WordSlot,
 };
 pub use slot::{
-    ClickTargets, ClickVolumeTarget, DepthKey, LoopTarget, MeterTarget, OutputPolicyTarget,
-    SettingTarget, ShapeKey, TempoTarget,
+    ClickTargets, ClickVolumeTarget, LoopTarget, MeterTarget, OutputPolicyTarget, SettingTarget,
+    TempoTarget,
 };
 #[cfg(feature = "midi")]
 pub use slot::{ClipEventsTarget, HarmonyTarget, MpeModeTarget, OutputLatencyTarget};

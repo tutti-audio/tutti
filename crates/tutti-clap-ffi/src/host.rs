@@ -53,11 +53,11 @@ use clap_sys::version::CLAP_VERSION;
 use tutti_plugin_types::{TrackInfo, TrackKind, TransportRequest};
 use tutti_units::{Beat, BeatDuration};
 
-use crate::guard::{lossy, or_abort};
+use crate::guard::{bounded, lossy};
 use crate::plugin::Plain;
 
 use crate::types::{AudioPortsRescanFlags, LogSeverity, ParamsRescanFlags};
-use tutti_plugin_types::ffi_guard;
+use tutti_rt::PanicTally;
 
 /// The host version this crate reports: its own.
 const HOST_VERSION: &CStr =
@@ -99,9 +99,20 @@ pub trait HostCallbacks: Send + Sync + 'static {
     /// wait-free: count it, nothing more. Required, because a host that drops
     /// the count hides a plugin that breaks CLAP's thread rules.
     fn refused_off_thread_call(&self);
-    /// `clap.log` on the audio thread (or in a served pool task): the line is
-    /// counted, not recorded, because recording allocates.
-    fn log_dropped_on_audio_thread(&self) {}
+    /// `clap.log` from a thread that holds the instance's audio claim (the
+    /// one `clap.thread-check` answers `[audio-thread]` for): `process`,
+    /// `reset`, `stop`, `params.flush`, or the main thread's own flush.
+    /// `message` is the line's valid UTF-8, uncut up to
+    /// [`TEXT_CAPACITY`](tutti_graph::TEXT_CAPACITY) bytes and a character's
+    /// room beyond it; the callee cuts it. Wait-free: nothing here allocates,
+    /// locks or waits.
+    fn log_on_audio_thread(&self, severity: LogSeverity, message: &str) {
+        let _ = (severity, message);
+    }
+    /// `clap.log` from a served pool task, which the audio thread waits for and
+    /// which many threads run at once: the line is counted, not recorded.
+    /// Wait-free.
+    fn log_counted_in_task(&self) {}
     /// `clap_host.request_restart`.
     fn request_restart(&self) {}
     /// `clap_host.request_process`.
@@ -188,6 +199,8 @@ pub trait HostCallbacks: Send + Sync + 'static {
 struct HostInner {
     vtable: clap_host,
     callbacks: Arc<dyn HostCallbacks>,
+    /// Contains a panic in any callback the plugin makes through this vtable.
+    panics: PanicTally,
 }
 
 // SAFETY: `vtable` is plain data whose pointers name `'static` C strings and
@@ -232,9 +245,10 @@ impl Drop for Host {
 }
 
 impl Host {
-    /// A host whose plugin calls reach `callbacks`.
+    /// A host whose plugin calls reach `callbacks`, each contained by `panics`
+    /// when it panics.
     #[must_use]
-    pub fn new(callbacks: Arc<dyn HostCallbacks>) -> Self {
+    pub fn new(callbacks: Arc<dyn HostCallbacks>, panics: PanicTally) -> Self {
         let inner = NonNull::from(Box::leak(Box::new(HostInner {
             vtable: clap_host {
                 clap_version: CLAP_VERSION,
@@ -249,6 +263,7 @@ impl Host {
                 request_callback: Some(host_request_callback),
             },
             callbacks,
+            panics,
         })));
         // SAFETY: just allocated, uniquely owned here; `host_data` is derived
         // from the same raw pointer every later access goes through.
@@ -260,6 +275,12 @@ impl Host {
     pub(crate) fn as_raw(&self) -> *const clap_host {
         // SAFETY: `inner` is live (`self` owns it); only an address is taken.
         unsafe { std::ptr::addr_of!((*self.inner.as_ptr()).vtable) }
+    }
+
+    /// The guard every callback of this host runs in.
+    pub(crate) fn panics(&self) -> &PanicTally {
+        // SAFETY: `inner` is live (`self` owns it); only a shared read.
+        unsafe { &(*self.inner.as_ptr()).panics }
     }
 
     /// An identity for this host: the address `request_exec` matches.
@@ -276,14 +297,14 @@ impl Host {
     }
 }
 
-/// The callbacks `host` names, or `None` for a null or unwired vtable.
+/// The [`HostInner`] `host` names, or `None` for a null or unwired vtable.
 ///
 /// # Safety
 /// `host` must be null or a `clap_host` this module built (`Host::new`): its
 /// `host_data` is then the address of a live `HostInner`. The lifetime is the
 /// caller's to bound: callbacks use the result within one call, during which
 /// the plugin (and so the `Host` that owns the vtable) is alive.
-unsafe fn callbacks<'a>(host: *const clap_host) -> Option<&'a dyn HostCallbacks> {
+unsafe fn inner<'a>(host: *const clap_host) -> Option<&'a HostInner> {
     if host.is_null() {
         return None;
     }
@@ -293,24 +314,22 @@ unsafe fn callbacks<'a>(host: *const clap_host) -> Option<&'a dyn HostCallbacks>
         return None;
     }
     // SAFETY: `host_data` is the `HostInner` address `Host::new` stored.
-    Some(unsafe { &*(*data.cast::<HostInner>()).callbacks })
+    Some(unsafe { &*data.cast::<HostInner>() })
 }
 
-/// Run `f` on the callbacks `host` names, under the panic guard, answering
-/// `fallback` for an unwired vtable or a panic.
+/// Run `f` on the callbacks `host` names, under the host's panic guard,
+/// answering `fallback` for an unwired vtable or a panic.
 fn guarded<R: Copy>(
     host: *const clap_host,
     fallback: R,
     f: impl FnOnce(&dyn HostCallbacks) -> R,
 ) -> R {
-    ffi_guard(fallback, || {
-        // SAFETY: a CLAP host callback: the plugin passes back the vtable it
-        // was handed, which `Host::new` built and the plugin outlives.
-        match unsafe { callbacks(host) } {
-            Some(cb) => f(cb),
-            None => fallback,
-        }
-    })
+    // SAFETY: a CLAP host callback: the plugin passes back the vtable it was
+    // handed, which `Host::new` built and the plugin outlives.
+    match unsafe { inner(host) } {
+        Some(inner) => inner.panics.run(fallback, || f(&*inner.callbacks)),
+        None => fallback,
+    }
 }
 
 /// [`guarded`] for a callback CLAP marks `[main-thread]`: off the instance's
@@ -365,10 +384,10 @@ macro_rules! dispatch_extension {
 }
 
 extern "C" fn host_get_extension(
-    _host: *const clap_host,
+    host: *const clap_host,
     extension_id: *const c_char,
 ) -> *const c_void {
-    ffi_guard(std::ptr::null(), || {
+    guarded(host, std::ptr::null(), |_| {
         if extension_id.is_null() {
             return std::ptr::null();
         }
@@ -434,11 +453,11 @@ static HOST_LOG: clap_host_log = clap_host_log {
     log: Some(host_log),
 };
 
-// `clap.log` is `[thread-safe]`, audio thread included, but every step of
-// recording a line allocates or locks, so a line from the audio thread (or a
-// served pool task, which the audio thread waits for) is only counted, and
-// the message is not even decoded: building the `String` is itself one of the
-// allocations the guard exists to prevent.
+// `clap.log` is `[thread-safe]`, audio thread included, but building a
+// `String` and emitting an event allocate and lock. A line from a served pool
+// task (many threads, and the audio thread waits for them) is only counted. A
+// line from a thread holding the audio claim is decoded into a stack buffer and
+// handed over as a `&str`.
 trampoline!(
     host_log(severity: clap_log_severity, msg: *const c_char),
     guarded,
@@ -447,8 +466,15 @@ trampoline!(
         if msg.is_null() {
             return;
         }
-        if cb.is_audio_thread() || crate::pool::in_served_task() {
-            cb.log_dropped_on_audio_thread();
+        if crate::pool::in_served_task() {
+            cb.log_counted_in_task();
+            return;
+        }
+        if cb.is_audio_thread() {
+            // SAFETY: `msg` is a nul-terminated string valid for the call
+            // (`log.h`); checked non-null.
+            let bytes = unsafe { bounded(msg) };
+            cb.log_on_audio_thread(LogSeverity::from_raw(severity), bytes.as_str());
             return;
         }
         // SAFETY: `msg` is a nul-terminated string valid for the call
@@ -536,11 +562,8 @@ static HOST_AUDIO_PORTS: clap_host_audio_ports = clap_host_audio_ports {
 /// fallback. The answer is the set the host really honours: the six flags
 /// defined in `ext/audio-ports.h`. An unknown bit gets `false`, so a flag
 /// added by a later CLAP revision is declined until it is decoded.
-extern "C" fn host_audio_ports_is_rescan_flag_supported(
-    _host: *const clap_host,
-    flag: u32,
-) -> bool {
-    ffi_guard(false, || {
+extern "C" fn host_audio_ports_is_rescan_flag_supported(host: *const clap_host, flag: u32) -> bool {
+    guarded(host, false, |_| {
         const KNOWN: u32 = AudioPortsRescanFlags::all().bits();
         // A plugin asks about one flag at a time, but a caller passing several
         // must not get a `true` that only covers some of them.
@@ -780,11 +803,11 @@ static HOST_EVENT_REGISTRY: clap_host_event_registry = clap_host_event_registry 
 };
 
 extern "C" fn host_event_registry_query(
-    _host: *const clap_host,
+    host: *const clap_host,
     _space_name: *const c_char,
     space_id: *mut u16,
 ) -> bool {
-    ffi_guard(false, || {
+    guarded(host, false, |_| {
         if !space_id.is_null() {
             // SAFETY: a writable `u16` valid for the call (`event-registry.h`);
             // checked non-null.
@@ -812,16 +835,21 @@ static HOST_THREAD_POOL: clap_host_thread_pool = clap_host_thread_pool {
     request_exec: Some(host_thread_pool_request_exec),
 };
 
+/// Not under the panic guard, on purpose: a panic unwinding out of this
+/// `extern "C"` function aborts the process (Rust 1.81 and later). Aborting is
+/// the answer wanted here: a `false` tells the plugin to run all its tasks
+/// itself, but a panic can come after the pool already started some (or while
+/// a pool participant is still inside the job), so the plugin would run a task
+/// twice or leave one racing. Nothing before the pool runs can panic, and a
+/// panic after it cannot be recovered.
 extern "C" fn host_thread_pool_request_exec(host: *const clap_host, num_tasks: u32) -> bool {
-    or_abort(|| {
-        if host.is_null() {
-            return false;
-        }
-        // SAFETY: a CLAP host callback: `host` is the vtable we built, whose
-        // `host_data` names a live `HostInner`. Only its address is used.
-        let data = unsafe { (*host).host_data };
-        crate::pool::request_exec(data as usize, num_tasks)
-    })
+    if host.is_null() {
+        return false;
+    }
+    // SAFETY: a CLAP host callback: `host` is the vtable we built, whose
+    // `host_data` names a live `HostInner`. Only its address is used.
+    let data = unsafe { (*host).host_data };
+    crate::pool::request_exec(data as usize, num_tasks)
 }
 
 /// `clap.posix-fd-support`, POSIX's: a host on Windows does not offer it, and
@@ -914,7 +942,7 @@ mod tests {
     #[test]
     fn a_hosts_vtable_reaches_its_callbacks_after_the_host_moves() {
         let counter = Arc::new(Count::default());
-        let host = Host::new(counter.clone());
+        let host = Host::new(counter.clone(), tutti_fixtures::panic_tally());
         let raw = host.as_raw();
         let moved = Box::new(host);
         assert_eq!(
@@ -942,10 +970,10 @@ mod tests {
     /// rescan kind, so the plugin would take its aggressive path instead of a
     /// conservative fallback, while the host acts on only the decoded flags.
     ///
-    /// A null host pointer is fine here: this callback answers from a constant
-    /// and never dereferences it.
+    /// The answer comes from a constant: the host only names the guard.
     #[test]
     fn is_rescan_flag_supported_answers_for_the_flags_this_host_decodes() {
+        let host = Host::new(Arc::new(Count::default()), tutti_fixtures::panic_tally());
         let known = [
             (CLAP_AUDIO_PORTS_RESCAN_NAMES, "NAMES"),
             (CLAP_AUDIO_PORTS_RESCAN_FLAGS, "FLAGS"),
@@ -956,7 +984,7 @@ mod tests {
         ];
         for (flag, label) in known {
             assert!(
-                host_audio_ports_is_rescan_flag_supported(std::ptr::null(), flag),
+                host_audio_ports_is_rescan_flag_supported(host.as_raw(), flag),
                 "{label} is decoded by the host and must be claimed"
             );
         }
@@ -970,22 +998,23 @@ mod tests {
     /// its `[!active]` annotation and taught the host about it.
     #[test]
     fn an_undecoded_rescan_flag_is_declined() {
+        let host = Host::new(Arc::new(Count::default()), tutti_fixtures::panic_tally());
         // Bit 6 and above are unassigned in ext/audio-ports.h as of clap-sys
         // 0.5.0, where the six defined flags occupy bits 0..=5.
         assert!(
-            !host_audio_ports_is_rescan_flag_supported(std::ptr::null(), 1 << 6),
+            !host_audio_ports_is_rescan_flag_supported(host.as_raw(), 1 << 6),
             "an unassigned flag must not be claimed as supported"
         );
         assert!(
             !host_audio_ports_is_rescan_flag_supported(
-                std::ptr::null(),
+                host.as_raw(),
                 CLAP_AUDIO_PORTS_RESCAN_NAMES | (1 << 6),
             ),
             "a known flag paired with an unknown one must not be claimed: the \
              host cannot honour the half it does not decode"
         );
         assert!(
-            !host_audio_ports_is_rescan_flag_supported(std::ptr::null(), 0),
+            !host_audio_ports_is_rescan_flag_supported(host.as_raw(), 0),
             "an empty flag set names no rescan kind to support"
         );
     }
@@ -1031,6 +1060,111 @@ mod tests {
         }
     }
 
+    /// What a host got of `clap.log`: the lines of a claim holder, and the
+    /// others.
+    #[derive(Default)]
+    struct Lines {
+        audio: std::sync::atomic::AtomicBool,
+        carried: tutti_rt::Mutex<Vec<(LogSeverity, String)>>,
+        emitted: tutti_rt::Mutex<Vec<(LogSeverity, String)>>,
+    }
+
+    impl HostCallbacks for Lines {
+        fn is_main_thread(&self) -> bool {
+            !self.audio.load(Ordering::SeqCst)
+        }
+
+        fn is_audio_thread(&self) -> bool {
+            self.audio.load(Ordering::SeqCst)
+        }
+
+        fn refused_off_thread_call(&self) {}
+
+        fn log(&self, severity: LogSeverity, message: &str) {
+            self.emitted.lock().push((severity, message.to_owned()));
+        }
+
+        fn log_on_audio_thread(&self, severity: LogSeverity, message: &str) {
+            self.carried.lock().push((severity, message.to_owned()));
+        }
+    }
+
+    /// Callbacks whose `request_restart` panics.
+    struct Panicking;
+
+    impl HostCallbacks for Panicking {
+        fn refused_off_thread_call(&self) {}
+
+        fn is_main_thread(&self) -> bool {
+            true
+        }
+
+        fn is_audio_thread(&self) -> bool {
+            false
+        }
+
+        fn request_restart(&self) {
+            panic!("a host callback body");
+        }
+    }
+
+    /// **A panic in a callback the plugin makes is contained and counted once
+    /// by its own host's guard**: the call returns, and another host's count
+    /// does not move.
+    #[test]
+    fn a_panicking_callback_returns_and_counts_one_on_its_own_host() {
+        let panicked = tutti_rt::tally::<tutti_units::Calls>();
+        let host = Host::new(Arc::new(Panicking), PanicTally::new(panicked.writer()));
+        let bystander = tutti_rt::tally::<tutti_units::Calls>();
+        let _other = Host::new(Arc::new(Panicking), PanicTally::new(bystander.writer()));
+        let raw = host.as_raw();
+        // SAFETY: `raw` is the live vtable `host` built; `request_restart` is
+        // its entry for the call.
+        unsafe { ((*raw).request_restart.unwrap())(raw) };
+        assert_eq!(panicked.get().get(), 1);
+        assert_eq!(bystander.get().get(), 0);
+    }
+
+    /// **A line goes where the claim says**: from a thread holding the audio
+    /// claim it is handed over as text, cut at no more than the capacity and a
+    /// character's room past it, and from any other thread it is emitted whole.
+    #[test]
+    fn a_line_is_carried_from_the_claim_holder_and_emitted_from_any_other_thread() {
+        use clap_sys::ext::log::{CLAP_EXT_LOG, CLAP_LOG_ERROR, CLAP_LOG_WARNING, clap_host_log};
+        let lines = Arc::new(Lines::default());
+        let host = Host::new(lines.clone(), tutti_fixtures::panic_tally());
+        let raw = host.as_raw();
+        let long = std::ffi::CString::new("é".repeat(80)).unwrap();
+        let short = std::ffi::CString::new("a line").unwrap();
+        // SAFETY: `raw` is the live vtable `host` built, and `log` the static
+        // table `get_extension` answers for its id; the strings are
+        // nul-terminated and outlive the calls.
+        unsafe {
+            let get_ext = (*raw).get_extension.unwrap();
+            let log = (*get_ext(raw, CLAP_EXT_LOG.as_ptr()).cast::<clap_host_log>())
+                .log
+                .unwrap();
+            lines.audio.store(true, Ordering::SeqCst);
+            log(raw, CLAP_LOG_WARNING, short.as_ptr());
+            log(raw, CLAP_LOG_ERROR, long.as_ptr());
+            lines.audio.store(false, Ordering::SeqCst);
+            log(raw, CLAP_LOG_WARNING, long.as_ptr());
+        }
+        let carried = lines.carried.lock();
+        assert_eq!(carried[0], (LogSeverity::Warning, "a line".to_owned()));
+        let (severity, text) = &carried[1];
+        assert_eq!(*severity, LogSeverity::Error);
+        assert!(
+            text.len() >= tutti_graph::TEXT_CAPACITY
+                && text.len() <= tutti_graph::TEXT_CAPACITY + 3
+        );
+        assert!(text.chars().all(|c| c == 'é'), "no character is split");
+        let emitted = lines.emitted.lock();
+        assert_eq!(emitted.len(), 1, "the other thread's line");
+        assert_eq!(emitted[0].1, "é".repeat(80), "whole");
+        assert_eq!(carried.len(), 2);
+    }
+
     /// A plugin's call to a host entry CLAP marks `[main-thread]` reaches the
     /// embedder only on the thread `thread-check` calls main; elsewhere it is
     /// refused (`false`, or nothing for a void entry), so a plugin that
@@ -1045,7 +1179,7 @@ mod tests {
         use clap_sys::ext::timer_support::{CLAP_EXT_TIMER_SUPPORT, clap_host_timer_support};
 
         let spy = Arc::new(Spy::default());
-        let host = Host::new(spy.clone());
+        let host = Host::new(spy.clone(), tutti_fixtures::panic_tally());
         let raw = host.as_raw();
         // SAFETY: `raw` is the live vtable `host` built; each extension
         // pointer is the static table `get_extension` answers for its id.
@@ -1060,7 +1194,7 @@ mod tests {
 
             spy.main.store(false, Ordering::SeqCst);
             let bystander = Arc::new(Spy::default());
-            let _bystander_host = Host::new(bystander.clone());
+            let _bystander_host = Host::new(bystander.clone(), tutti_fixtures::panic_tally());
             assert!(!(timers.register_timer.unwrap())(raw, 10, &mut id));
             (state.mark_dirty.unwrap())(raw);
             assert!(!(fds.register_fd.unwrap())(raw, 3, 1));

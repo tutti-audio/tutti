@@ -61,14 +61,24 @@ fn a_prepended_point_without_room_is_counted_not_grown_into() {
 /// A list of `queues` queues of `points` each, with no pool: the
 /// output list's layout.
 fn unpooled(queues: usize, points: usize) -> ComWrapper<ParameterChangesImpl> {
-    ParameterChangesImpl::with_queues(queues, points, PointPool::default())
+    ParameterChangesImpl::with_queues(
+        queues,
+        points,
+        PointPool::default(),
+        tutti_fixtures::panic_tally(),
+    )
 }
 
 /// The host's input list for `queues` queues at a chunk room of `room`,
 /// as activation builds it (`instance.rs`).
 fn input_list(queues: usize, room: usize) -> ComWrapper<ParameterChangesImpl> {
     let (floor, blocks) = ParameterChanges::point_layout(queues, room);
-    ParameterChangesImpl::with_queues(queues, floor, PointPool::new(blocks, room + 1, queues))
+    ParameterChangesImpl::with_queues(
+        queues,
+        floor,
+        PointPool::new(blocks, room + 1, queues),
+        tutti_fixtures::panic_tally(),
+    )
 }
 
 /// **A refill that refuses a parameter leaves its queue out and counts its

@@ -26,8 +26,8 @@
 //! - the compensation figures in samples ([`Session::compensation`],
 //!   [`Session::latency`]), published before the first block.
 //!
-//! After the stream plays again, every input the session added
-//! (`Session::add_input`, feature `capture`) is reopened at the new rate
+//! After the stream plays again, every input a patch declared
+//! ([`InputDecl`](crate::InputDecl), feature `capture`) is reopened at the new rate
 //! and swapped into its inlet node: the node's key stays and nothing is
 //! rewired.
 //!
@@ -35,7 +35,7 @@
 //! state resets (`Editor::reprepare`'s rule).
 //!
 //! **Recovery after a failed hook:** the stream is left stopped, and the
-//! driver keeps the old spec and graph rate ([`Device::graph_rate`]). A
+//! driver keeps the old spec and rate ([`Device::spec`]). A
 //! restart onto the old device at the old rate moves nothing and plays
 //! again.
 
@@ -327,7 +327,7 @@ impl<K: crate::AppKey, F: SessionFloat> Session<K, DeviceClock<F>> {
         let topology = request.topology;
         let quantum = request.quantum;
         let outcome = self.check_restart(max_block).and_then(|()| {
-            let previous = self.device().graph_rate();
+            let previous = self.device().spec().sample_rate;
             self.with_device(|session, device| {
                 let hook = |spec: &OutputSpec, stopped: &Stopped<'_, F>| {
                     session.rerate(spec, stopped, max_block, topology)
@@ -378,7 +378,7 @@ impl<K: crate::AppKey, F: SessionFloat> Session<K, DeviceClock<F>> {
         D::Error: Into<tutti_cpal::DeviceError>,
     {
         let outcome = self.check_restart(max_block).and_then(|()| {
-            let previous = self.device().graph_rate();
+            let previous = self.device().spec().sample_rate;
             self.with_device(|session, device| {
                 device.driver.switch(spec, driver, |spec, stopped| {
                     session.rerate(spec, stopped, max_block, topology)
@@ -409,7 +409,7 @@ impl<K: crate::AppKey, F: SessionFloat> Session<K, DeviceClock<F>> {
                     .faults_restarted(self.device().faults().count());
                 let restarted = DeviceRestarted {
                     previous_rate,
-                    rate: self.device().graph_rate(),
+                    rate: self.device().spec().sample_rate,
                 };
                 self.running
                     .events
@@ -595,7 +595,7 @@ impl<F: SessionFloat> Device<F> {
     /// as the open streams' callbacks last reported it: **output**, the
     /// callback's timestamp against the playback it predicts for the block
     /// just rendered; **input**, the capture instant of a frame against the
-    /// callback that delivered it (what `Session::add_input`'s inputs
+    /// callback that delivered it (what `Session::open_input`'s inputs
     /// report, feature `capture`).
     ///
     /// A direction is `None` until its stream's first callback has reported,
@@ -606,7 +606,7 @@ impl<F: SessionFloat> Device<F> {
     /// (the plan's compensation) is [`Session::latency`].
     #[must_use]
     pub fn latency(&self) -> DeviceLatency {
-        let rate = self.graph_rate();
+        let rate = self.spec().sample_rate;
         let frames = |delay: Duration| Seconds::new(delay.as_secs_f64()).to_samples(rate);
         DeviceLatency {
             input: self.input_latency.get().map(frames),
@@ -617,12 +617,6 @@ impl<F: SessionFloat> Device<F> {
     /// The configuration of the stream that is playing, or that would be.
     pub fn spec(&self) -> &OutputSpec {
         self.driver.stream().spec()
-    }
-
-    /// The rate the graph runs at, as far as the device knows: the build's,
-    /// then that of the last restart whose hook succeeded.
-    pub fn graph_rate(&self) -> SampleRate {
-        self.driver.graph_rate()
     }
 
     /// Stops the stream. Idempotent.
@@ -876,8 +870,8 @@ pub enum DeviceEvent {
     /// ([`Restarted`](Self::Restarted) or [`RestartFailed`](Self::RestartFailed)),
     /// and tells the policy, which waits out its backoff before it asks again.
     RestartWanted(DeviceRestart),
-    /// A restart moved the stream. An input the session added is reopened by
-    /// the restart itself (`Session::add_input`); a capture stream a host
+    /// A restart moved the stream. An input a patch declared is reopened by
+    /// the restart itself ([`InputDecl`](crate::InputDecl)); a capture stream a host
     /// holds itself at the graph's rate is its own to reopen when
     /// [`rate_changed`](DeviceRestarted::rate_changed).
     Restarted(DeviceRestarted),
@@ -1085,6 +1079,6 @@ mod tests {
             session.with_device(|_, _| panic!("a hook that fails"))
         }));
         assert!(outcome.is_err(), "the panic unwinds on");
-        assert_eq!(session.device().graph_rate(), SampleRate::SR_48K);
+        assert_eq!(session.device().spec().sample_rate, SampleRate::SR_48K);
     }
 }

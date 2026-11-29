@@ -1,12 +1,12 @@
 //! An instrument in the session, played live.
 //!
 //! An instrument is a [`tutti_graph::InstrumentNode`]: a node that turns MIDI on its
-//! event input into audio and names its main output pair. The session adds one
-//! ([`Session::add_instrument`]), makes one of a node already in the graph
-//! ([`Session::instrument`]), or of a hosted plugin whose format says it is one
-//! (a loaded plugin's node, through [`Session::instrument`]), and hands back an [`InstrumentHandle`]: an
-//! event inlet before the event input, and a strip after the main pair (the
-//! gain no two instruments agree on).
+//! event input into audio and names its main output pair. A patch declares one
+//! ([`InstrumentDecl`](crate::InstrumentDecl), whose keys are
+//! [`Session::take_keys`]'s). [`Session::instrument`] makes an
+//! [`InstrumentHandle`] of a node already in the graph, or of a hosted plugin
+//! whose format says it is one: an event inlet before the event input, and a
+//! strip after the main pair (the gain no two instruments agree on).
 //!
 //! # What a frame is
 //!
@@ -35,14 +35,14 @@
 //! volume cell. Neither takes `&mut` of anything in the graph.
 
 use tutti_buffers::ChannelTopology;
-use tutti_graph::{EventInletNode, InstrumentNode};
-use tutti_graph::{IntoNode, NodeKey};
+use tutti_graph::EventInletNode;
+use tutti_graph::NodeKey;
 use tutti_midi_runtime::{LIVE_INLET_CAPACITY, MidiKeys};
 use tutti_nodes::{BusStripConfig, BusStripNode};
 use tutti_ump::MidiGroup;
 use tutti_units::Amplitude;
 
-use crate::{Feeder, Graph, Key, MainOutput, OutputPort, ParamTarget, RemoveError, Session};
+use crate::{Feeder, Graph, Key, OutputPort, ParamTarget, Session};
 
 /// The type of an instrument's key when the session was given a node by its
 /// [`NodeKey`] ([`Session::instrument`]), so its type is not known. A [`Key`]
@@ -59,7 +59,7 @@ pub enum NotInstrument {
     #[error("not in the graph")]
     Missing,
     /// It already has a handle: a node is played through one queue and one
-    /// strip. [`Session::remove_instrument`] takes them away.
+    /// strip.
     #[error("already an instrument, with a handle")]
     AlreadyInstrument,
     /// A live input already plays it ([`Midi::input`](crate::Midi::input)
@@ -92,21 +92,18 @@ pub(crate) fn open_keys<F: tutti_buffers::Float>(
 /// A played instrument: its node, the strip after its main pair, and the
 /// [`MidiKeys`] that play it.
 ///
-/// `N` is the instrument's node type when [`Session::add_instrument`] built it,
-/// and [`AnyNode`] for a node the session was given by its [`NodeKey`].
-///
 /// The keys are an event inlet's one producer, so the handle is not `Clone`:
 /// move it to the thread that plays, or share it behind a lock of your own on
 /// the control side.
-pub struct InstrumentHandle<N: ?Sized = AnyNode> {
-    node: Key<N>,
+pub struct InstrumentHandle {
+    node: Key<AnyNode>,
     main: [u16; 2],
     strip: Key<BusStripNode>,
     queue: Key<EventInletNode>,
     keys: MidiKeys,
 }
 
-impl<N: ?Sized> std::fmt::Debug for InstrumentHandle<N> {
+impl std::fmt::Debug for InstrumentHandle {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("InstrumentHandle")
             .field("node", &self.node)
@@ -117,26 +114,13 @@ impl<N: ?Sized> std::fmt::Debug for InstrumentHandle<N> {
     }
 }
 
-impl<N: ?Sized> InstrumentHandle<N> {
+impl InstrumentHandle {
     /// The instrument's own node, with all of its outputs and its event
     /// ports: wire a source of your own into
     /// [`event_input`](Key::event_input).
     #[must_use]
-    pub fn node(&self) -> Key<N> {
+    pub fn node(&self) -> Key<AnyNode> {
         self.node
-    }
-
-    /// The handle with its node's type forgotten, to keep handles of different
-    /// instruments in one collection.
-    #[must_use]
-    pub fn erase(self) -> InstrumentHandle {
-        InstrumentHandle {
-            node: Key::new(self.node.erase()),
-            main: self.main,
-            strip: self.strip,
-            queue: self.queue,
-            keys: self.keys,
-        }
     }
 
     /// The instrument's main pair, the output ports a host plays (the
@@ -191,70 +175,6 @@ impl<N: ?Sized> InstrumentHandle<N> {
 }
 
 impl<K: crate::AppKey, C: crate::Clock> Session<K, C> {
-    /// Adds `instrument` to the graph, makes it playable and wires its strip
-    /// to the main output, so a note sent through its keys is heard. It holds no MPE
-    /// zones: classic MPE reaches it already rewritten as per-note messages, by the
-    /// session's transforms (`session.mpe()`).
-    ///
-    /// A strip is a stereo pair, so a main output of another width refuses the wire
-    /// ([`ConnectError::Width`](crate::ConnectError::Width)): add the instrument
-    /// with [`add_instrument_unwired`](Self::add_instrument_unwired) and wire
-    /// [`InstrumentHandle::output`] as the mix wants.
-    ///
-    /// # Errors
-    ///
-    /// [`Error::NotInstrument`](crate::Error::NotInstrument) when its shape has
-    /// no event input or lacks the output its main pair names, or the wire's
-    /// [`ConnectError`](crate::ConnectError) (the instrument is removed again in
-    /// both cases).
-    pub fn add_instrument<
-        I: InstrumentNode<C::Float> + IntoNode<C::Float, Controls: Send + 'static> + Send + 'static,
-    >(
-        &mut self,
-        instrument: I,
-    ) -> Result<InstrumentHandle<I>, crate::Error> {
-        let added = self.add_instrument_unwired(instrument)?;
-        if let Err(e) = self.graph().connect(added.output(), MainOutput) {
-            let node = added.node().erase();
-            let handle = self.remove_instrument(added);
-            let removed = self.remove(node);
-            // Both were made a moment ago, so they are there.
-            debug_assert!(handle.is_ok() && removed.is_ok());
-            return Err(e.into());
-        }
-        Ok(added)
-    }
-
-    /// [`add_instrument`](Self::add_instrument) with nothing wired after the
-    /// strip: for a mix that routes [`InstrumentHandle::output`] itself (a bus, a
-    /// send, a wide main output), as [`instrument`](Self::instrument) leaves a node
-    /// it is given. Its keys are live only, as `add_instrument`'s are: a bounce
-    /// does not contain what they play.
-    ///
-    /// # Errors
-    ///
-    /// [`Error::NotInstrument`](crate::Error::NotInstrument) when its shape has
-    /// no event input or lacks the output its main pair names (the node is
-    /// removed again).
-    pub fn add_instrument_unwired<
-        I: InstrumentNode<C::Float> + IntoNode<C::Float, Controls: Send + 'static> + Send + 'static,
-    >(
-        &mut self,
-        instrument: I,
-    ) -> Result<InstrumentHandle<I>, crate::Error> {
-        let main = instrument.main_outputs();
-        let node = self.graph().add(instrument);
-        match self.instrument_at(node, main) {
-            Ok(handle) => Ok(handle),
-            Err(e) => {
-                let removed = self.remove(node);
-                // Added a moment ago, so it is there.
-                debug_assert!(removed.is_ok());
-                Err(e)
-            }
-        }
-    }
-
     /// Makes a node already in the graph playable, its main pair the first two
     /// outputs. A hosted plugin is one only if its format declares an
     /// instrument.
@@ -268,38 +188,8 @@ impl<K: crate::AppKey, C: crate::Clock> Session<K, C> {
         &mut self,
         node: impl Into<NodeKey>,
     ) -> Result<InstrumentHandle, crate::Error> {
-        self.instrument_at(Key::new(node.into()), [0, 1])
-    }
-
-    /// Takes away what the handle added: its queue and its strip, consuming the
-    /// handle (a second removal through it is unwritable). The
-    /// instrument's own node stays, whether [`add_instrument`](Self::add_instrument)
-    /// added it or the caller had it, and can be made an instrument again
-    /// ([`instrument`](Self::instrument)); remove it with
-    /// [`Session::remove`](crate::Session::remove).
-    ///
-    /// # Errors
-    ///
-    /// [`RemoveError::NoSuchNode`] naming the first of the queue and the strip
-    /// that is not in the graph (removed by its key). The other is removed all
-    /// the same.
-    pub fn remove_instrument<N: ?Sized>(
-        &mut self,
-        handle: InstrumentHandle<N>,
-    ) -> Result<(), RemoveError> {
-        // The feed into the instrument goes with the queue (`Graph::remove`).
-        let queue = self.remove(handle.queue.erase()).map(|_| ());
-        let strip = self.remove(handle.strip.erase()).map(|_| ());
-        queue.and(strip)
-    }
-
-    fn instrument_at<N: ?Sized>(
-        &mut self,
-        node: Key<N>,
-        main: [u16; 2],
-    ) -> Result<InstrumentHandle<N>, crate::Error> {
-        let key = node;
-        let node = node.erase();
+        let node = node.into();
+        let main = [0, 1];
         let why = |why| crate::Error::NotInstrument { node, why };
         if !self.graph_ref().contains(node) {
             return Err(why(NotInstrument::Missing));
@@ -348,7 +238,7 @@ impl<K: crate::AppKey, C: crate::Clock> Session<K, C> {
         graph.connect(OutputPort::new(node, usize::from(main[0])), strip.input(0))?;
         graph.connect(OutputPort::new(node, usize::from(main[1])), strip.input(1))?;
         Ok(InstrumentHandle {
-            node: key,
+            node: Key::new(node),
             main,
             strip,
             queue,

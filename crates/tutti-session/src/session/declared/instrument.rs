@@ -9,14 +9,14 @@ use tutti_graph::{HostValues, InletCounts, NodeKey, Shape};
 use tutti_midi_runtime::{LIVE_INLET_CAPACITY, MidiKeys};
 use tutti_nodes::{BusStripConfig, BusStripNode};
 use tutti_ump::MidiGroup;
-use tutti_units::Amplitude;
+use tutti_units::{Amplitude, SampleRate};
 
 use super::Kept;
 use super::wire::Resolved;
 use crate::Graph;
 use crate::patch::PatchFloat;
 use crate::patch::{Built, Fading, Place};
-use crate::{AnyAssign, AppKey, Clock, EventInputPort, Key, OutputPort, ReplaceRefused, Session};
+use crate::{AnyAssign, AppKey, Clock, Feeder, Key, OutputPort, ReplaceRefused, Session};
 
 /// Who plays an instrument: its keys wait in the session until taken, and a
 /// writer that was dropped is replaced by a new queue on the next take.
@@ -64,11 +64,11 @@ pub(super) struct NewParts {
 
 impl NewParts {
     /// A stereo strip at `gain`, under a key no node holds.
-    pub(super) fn new<F: PatchFloat>(gain: Amplitude) -> Self {
+    pub(super) fn new<F: PatchFloat>(gain: Amplitude, rate: SampleRate) -> Self {
         let config = BusStripConfig::new(ChannelTopology::STEREO).volume(gain);
         Self {
             strip: NodeKey::fresh(),
-            built: <Graph<F> as Place<BusStripConfig>>::build(&config, &HostValues::new()),
+            built: <Graph<F> as Place<BusStripConfig>>::build(&config, &HostValues::new(), rate),
         }
     }
 
@@ -178,9 +178,10 @@ impl<K: AppKey, C: Clock> Session<K, C> {
         let (queue, writer) = self.graph.open_event_inlet(LIVE_INLET_CAPACITY);
         let writer_view = writer.counts();
         <Graph<C::Float> as Place<BusStripConfig>>::add(&mut self.graph, strip, built);
-        let queue_out = queue.event_output(0);
+        // The queue is the node's instrument feed, as `Session::instrument`'s is:
+        // a live input is refused for the node, and a tap reads the queue.
         self.graph
-            .add_event_edge(queue_out, EventInputPort::new(node, 0), None)
+            .set_feed(node, Feeder::Instrument, vec![queue.event_output(0)])
             .expect("an instrument's event input was checked in the plan");
         let parts = Parts {
             queue: queue.erase(),

@@ -76,7 +76,7 @@ fn a_value_control_leaves_the_structure_and_the_commit_sends_nothing() {
     };
     let structure = ed.structure.moves;
     assert!(!ed.edited(), "a sent commit clears the flag");
-    ed.set_param_range(at, crate::ParamRange::UNBOUNDED)
+    ed.set_param_range(at, tutti_units::ParamRange::UNBOUNDED)
         .expect("the node exists");
     ed.set_edge_gain(feed, tutti_units::Gain::new(0.5))
         .expect("the edge exists");

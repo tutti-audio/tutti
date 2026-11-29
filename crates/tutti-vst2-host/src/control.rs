@@ -1,15 +1,17 @@
 //! The control surface of a VST2 plugin in the shared vocabulary, implemented by
-//! [`Vst2Loaded`] and, through it, by [`Vst2Controller`](crate::Vst2Controller).
+//! [`Vst2Loaded`]. [`Vst2Controller`](crate::Vst2Controller) answers its edit
+//! passes and writes through it and hands it out for the rest.
 
 use tutti_buffers::{ChannelLayout, ChannelTopology};
 use tutti_plugin_types::MainThreadMarker;
 use tutti_plugin_types::features::probed;
 use tutti_plugin_types::{
-    AutomationMode, ContentScale, Control, EditorPresence, EditorWindow, Features, KeyEvent,
-    KeyUse, ModeAnswer, ModeTold, ModifierConvention, NoteName, ParamAccess, ParamEdit,
-    ParamWriteError, ParameterInfo, PluginBus, PluginBuses, PluginClass, PluginDescriptor,
-    PluginError, PluginPreset, PluginResult, PluginWiring, PresetError, PresetId, RenderMode,
-    RenderModeSupport, Request, StateUse, Widths, WindowHandle,
+    AutomationMode, BypassWrite, ContentScale, Control, Driven, EditPasses, EditorPresence,
+    EditorWindow, Features, KeyEvent, KeyUse, ModeAnswer, ModeTold, ModifierConvention, NoteName,
+    ParamAccess, ParamEdit, ParamWriteError, ParameterInfo, PluginBus, PluginBuses, PluginClass,
+    PluginDescriptor, PluginError, PluginPreset, PluginResult, PluginTail, PluginWiring,
+    PresetError, PresetId, RenderMode, RenderModeSupport, Request, Samples, StateUse, Widths,
+    WindowHandle, Writes, write_bypass_parameter,
 };
 use tutti_ump::NoteNumber;
 use tutti_units::Normalized;
@@ -110,22 +112,7 @@ impl Vst2Loaded {
     }
 }
 
-impl Control for Vst2Loaded {
-    /// A count that never moves: VST2 writes the plugin at the call, and its Processor counts the writes it refuses in its blocks.
-    fn refused_edits(&self) -> tutti_rt::Tally<u64> {
-        tutti_rt::tally()
-    }
-
-    /// None: VST2 has no slots, and a write is applied to the plugin at the
-    /// call (the node's own record states what a block has not applied).
-    fn pending(&mut self) -> Vec<(ParamId, Normalized)> {
-        Vec::new()
-    }
-
-    fn info(&self) -> &PluginDescriptor {
-        self.descriptor()
-    }
-
+impl Driven for Vst2Loaded {
     /// The wiring read from the plugin now: its pin counts, latency and tail are
     /// asked of the `AEffect` and the dispatcher, not remembered from load.
     fn wiring(&self, main: MainThreadMarker) -> PluginWiring {
@@ -171,16 +158,89 @@ impl Control for Vst2Loaded {
         }
     }
 
-    fn parameters(&self, _main: MainThreadMarker) -> Vec<ParameterInfo> {
-        self.parameter_list()
+    /// Takes the requests the plugin raised since the last call, in the order
+    /// [`taken`](tutti_plugin_types::taken) yields them, into `out`.
+    ///
+    /// VST 2.4 has one notice, `audioMasterIOChanged`, for the pins, the latency
+    /// and the tail alike, so it raises [`Request::IoChanged`],
+    /// [`Request::LatencyChanged`] and [`Request::TailChanged`] together;
+    /// `audioMasterUpdateDisplay` raises a rescan of the parameters' values and
+    /// of their names. Feed them to [`Lifecycle::drive`](tutti_plugin_types::Lifecycle::drive);
+    /// the core restarts the plugin for the I/O change
+    /// ([`RestartRules::VST2`](tutti_plugin_types::RestartRules::VST2)) and reads the latency
+    /// and the tail again.
+    fn take_requests(&mut self, _main: MainThreadMarker, out: &mut Vec<Request>) {
+        // Control side, so the one warning about a plugin that grew its pins past the
+        // activation (it renders silence until the restart its `audioMasterIOChanged` asks for)
+        // is logged here.
+        self.instance.report_pin_refusals();
+        out.extend(tutti_plugin_types::taken(self.host.requests()));
     }
 
-    /// Normalized `0..=1`, VST2's own domain. `None` when `id` addresses no
-    /// declared parameter, or the plugin exposes no `getParameter`, which VST 2.4
-    /// permits for a plugin declaring no parameters: that is not a parameter at
-    /// zero.
-    fn parameter(&self, _main: MainThreadMarker, id: ParamId) -> Option<Normalized> {
-        self.parameter_value(id)
+    /// `Live`: the plugin reads the mode by asking the host
+    /// (`audioMasterGetCurrentProcessLevel`), whose answer changes at once.
+    fn render_mode_support(&self, _main: MainThreadMarker) -> RenderModeSupport {
+        RenderModeSupport::Live
+    }
+
+    /// Sets whether the host reports itself as rendering offline.
+    ///
+    /// Unlike the other three formats there is nothing to push: VST2 carries
+    /// this through `audioMasterGetCurrentProcessLevel`, a callback the plugin
+    /// makes whenever it likes. So this stores the answer the host will give,
+    /// and no plugin can decline it: there is no query to refuse. That is also
+    /// why a render-mode change needs no restart here, and the answer is always
+    /// `true`. The store is atomic: the plugin may ask from its audio thread
+    /// while the control thread sets it.
+    fn set_render_mode(&mut self, _main: MainThreadMarker, mode: RenderMode) -> ModeTold {
+        self.set_offline_render(mode.is_offline());
+        ModeTold::Answered(ModeAnswer::Took)
+    }
+
+    fn latency(&self, _main: MainThreadMarker) -> Samples {
+        self.latency_samples()
+    }
+
+    fn tail(&self, main: MainThreadMarker) -> PluginTail {
+        Vst2Loaded::tail(self, main)
+    }
+}
+
+impl EditPasses for Vst2Loaded {
+    /// The reports of `audioMasterBeginEdit`, `audioMasterAutomate` and
+    /// `audioMasterEndEdit` (the plugin's own editor moving a knob), oldest
+    /// first, as [`ParamEdit`]s. A report naming a negative index names no
+    /// parameter and is dropped. The queue the reports arrive in drops rather
+    /// than growing when nobody drains it:
+    /// [`dropped_param_changes`](Vst2Loaded::dropped_param_changes) counts them.
+    fn take_reported_edits(&mut self, _main: MainThreadMarker, out: &mut Vec<ParamEdit>) {
+        while let Some(report) = self.param_rx.pop() {
+            let id = |index: i32| u32::try_from(index).ok().map(ParamId::new);
+            let edit = match report {
+                ParameterChange::Begin(i) => id(i).map(ParamEdit::Begin),
+                ParameterChange::End(i) => id(i).map(ParamEdit::End),
+                ParameterChange::Automate(i, value) => id(i).map(|id| ParamEdit::change(id, value)),
+            };
+            out.extend(edit);
+        }
+    }
+
+    /// The reports the bounded queue refused ([`take_reported_edits`](EditPasses::take_reported_edits)).
+    fn dropped_reported_edits(&self) -> u64 {
+        self.dropped_param_changes().get()
+    }
+}
+
+impl Writes for Vst2Loaded {
+    fn set_bypassed(&mut self, main: MainThreadMarker, bypassed: bool) -> BypassWrite {
+        write_bypass_parameter(&self.parameters(main), self, main, bypassed)
+            .unwrap_or(BypassWrite::NoOwnBypass)
+    }
+
+    /// None: VST2 has no slots, and a write is applied to the plugin at the
+    /// call (the node's own record states what a block has not applied).
+    fn pending(&mut self) -> Vec<(ParamId, Normalized)> {
+        Vec::new()
     }
 
     /// Applied now, with `setParameter`, which the SDK allows from either thread.
@@ -196,6 +256,47 @@ impl Control for Vst2Loaded {
         self.write_parameter(id, value)
             .then_some(())
             .ok_or(ParamWriteError::ReadOnly(id))
+    }
+
+    fn load_state(
+        &mut self,
+        main: MainThreadMarker,
+        bytes: &[u8],
+        _: StateUse,
+    ) -> PluginResult<()> {
+        self.write_state(main, bytes).map_err(plugin_error)
+    }
+
+    /// Switch program, bracketed by `effBeginSetProgram`/`effEndSetProgram`.
+    /// [`PresetError::Unsupported`] for an id that is no `Number`,
+    /// [`PresetError::Unlisted`] for an index outside `[0, numPrograms)`:
+    /// `effProgramChange` answers nothing, so a dispatched change is `Ok`.
+    fn load_preset(&mut self, main: MainThreadMarker, id: &PresetId) -> Result<(), PresetError> {
+        let index = id.number().ok_or(PresetError::Unsupported)?;
+        self.set_program(main, index)
+    }
+}
+
+impl Control for Vst2Loaded {
+    /// A count that never moves: VST2 writes the plugin at the call, and its Processor counts the writes it refuses in its blocks.
+    fn refused_edits(&self) -> tutti_rt::Tally<u64> {
+        tutti_rt::tally()
+    }
+
+    fn info(&self) -> &PluginDescriptor {
+        self.descriptor()
+    }
+
+    fn parameters(&self, _main: MainThreadMarker) -> Vec<ParameterInfo> {
+        self.parameter_list()
+    }
+
+    /// Normalized `0..=1`, VST2's own domain. `None` when `id` addresses no
+    /// declared parameter, or the plugin exposes no `getParameter`, which VST 2.4
+    /// permits for a plugin declaring no parameters: that is not a parameter at
+    /// zero.
+    fn parameter(&self, _main: MainThreadMarker, id: ParamId) -> Option<Normalized> {
+        self.parameter_value(id)
     }
 
     /// Declared when `id` addresses a parameter, and the plugin exposes a
@@ -282,15 +383,6 @@ impl Control for Vst2Loaded {
         self.read_state(main).map_err(plugin_error)
     }
 
-    fn load_state(
-        &mut self,
-        main: MainThreadMarker,
-        bytes: &[u8],
-        _: StateUse,
-    ) -> PluginResult<()> {
-        self.write_state(main, bytes).map_err(plugin_error)
-    }
-
     /// VST2 programs. The index **is** the identifier — `effProgramChange` takes
     /// a position in `[0, numPrograms)` — so unlike AU's sparse selectors these
     /// are genuinely dense. Unnamed slots are kept: dropping one would renumber
@@ -302,56 +394,8 @@ impl Control for Vst2Loaded {
             .collect()
     }
 
-    /// Switch program, bracketed by `effBeginSetProgram`/`effEndSetProgram`.
-    /// [`PresetError::Unsupported`] for an id that is no `Number`,
-    /// [`PresetError::Unlisted`] for an index outside `[0, numPrograms)`:
-    /// `effProgramChange` answers nothing, so a dispatched change is `Ok`.
-    fn load_preset(&mut self, main: MainThreadMarker, id: &PresetId) -> Result<(), PresetError> {
-        let index = id.number().ok_or(PresetError::Unsupported)?;
-        self.set_program(main, index)
-    }
-
     fn current_preset(&mut self, main: MainThreadMarker) -> Option<PresetId> {
         Some(PresetId::Number(self.current_program(main)))
-    }
-
-    /// Takes the requests the plugin raised since the last call, in the order
-    /// [`taken`](tutti_plugin_types::taken) yields them, into `out`.
-    ///
-    /// VST 2.4 has one notice, `audioMasterIOChanged`, for the pins, the latency
-    /// and the tail alike, so it raises [`Request::IoChanged`],
-    /// [`Request::LatencyChanged`] and [`Request::TailChanged`] together;
-    /// `audioMasterUpdateDisplay` raises a rescan of the parameters' values and
-    /// of their names. Feed them to [`Lifecycle::drive`](tutti_plugin_types::Lifecycle::drive);
-    /// the core restarts the plugin for the I/O change
-    /// ([`RestartRules::VST2`](tutti_plugin_types::RestartRules::VST2)) and reads the latency
-    /// and the tail again.
-    fn take_requests(&mut self, _main: MainThreadMarker, out: &mut Vec<Request>) {
-        // Control side, so the one warning about a plugin that grew its pins past the
-        // activation (it renders silence until the restart its `audioMasterIOChanged` asks for)
-        // is logged here.
-        self.instance.report_pin_refusals();
-        out.extend(tutti_plugin_types::taken(self.host.requests()));
-    }
-
-    /// `Live`: the plugin reads the mode by asking the host
-    /// (`audioMasterGetCurrentProcessLevel`), whose answer changes at once.
-    fn render_mode_support(&self, _main: MainThreadMarker) -> RenderModeSupport {
-        RenderModeSupport::Live
-    }
-
-    /// Sets whether the host reports itself as rendering offline.
-    ///
-    /// Unlike the other three formats there is nothing to push: VST2 carries
-    /// this through `audioMasterGetCurrentProcessLevel`, a callback the plugin
-    /// makes whenever it likes. So this stores the answer the host will give,
-    /// and no plugin can decline it: there is no query to refuse. That is also
-    /// why a render-mode change needs no restart here, and the answer is always
-    /// `true`. The store is atomic: the plugin may ask from its audio thread
-    /// while the control thread sets it.
-    fn set_render_mode(&mut self, _main: MainThreadMarker, mode: RenderMode) -> ModeTold {
-        self.set_offline_render(mode.is_offline());
-        ModeTold::Answered(ModeAnswer::Took)
     }
 
     /// Stores the mode the plugin is told: `audioMasterGetAutomationState` answers it from
@@ -363,32 +407,19 @@ impl Control for Vst2Loaded {
         true
     }
 
-    /// The reports of `audioMasterBeginEdit`, `audioMasterAutomate` and
-    /// `audioMasterEndEdit` (the plugin's own editor moving a knob), oldest
-    /// first, as [`ParamEdit`]s. A report naming a negative index names no
-    /// parameter and is dropped. The queue the reports arrive in drops rather
-    /// than growing when nobody drains it:
-    /// [`dropped_param_changes`](Vst2Loaded::dropped_param_changes) counts them.
-    fn take_reported_edits(&mut self, _main: MainThreadMarker, out: &mut Vec<ParamEdit>) {
-        while let Some(report) = self.param_rx.pop() {
-            let id = |index: i32| u32::try_from(index).ok().map(ParamId::new);
-            let edit = match report {
-                ParameterChange::Begin(i) => id(i).map(ParamEdit::Begin),
-                ParameterChange::End(i) => id(i).map(ParamEdit::End),
-                ParameterChange::Automate(i, value) => id(i).map(|id| ParamEdit::change(id, value)),
-            };
-            out.extend(edit);
-        }
-    }
-
-    /// The reports the bounded queue refused ([`take_reported_edits`](Control::take_reported_edits)).
-    fn dropped_reported_edits(&self) -> u64 {
-        self.dropped_param_changes().get()
-    }
-
     /// VST2 has no host-side main-thread refusal: none is counted.
     fn refused_off_thread_calls(&self) -> tutti_units::Calls {
         tutti_units::Calls::ZERO
+    }
+
+    /// The plugin's calls into the host callback that panicked, each contained.
+    fn panicked_callbacks(&self) -> tutti_units::Calls {
+        self.panicked_callbacks.get()
+    }
+
+    /// VST2 has no host log a plugin writes to: none is lost.
+    fn log_lines_lost(&self) -> tutti_units::Losses {
+        tutti_units::Losses::NONE
     }
 }
 

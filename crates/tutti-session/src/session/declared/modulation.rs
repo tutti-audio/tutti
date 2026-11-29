@@ -8,29 +8,27 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use thiserror::Error;
-use tutti_graph::{EventOutputPort, NodeKey, ParamRange, PassError};
+use tutti_graph::{EventOutputPort, NodeKey, PassError};
 use tutti_modulation::{
-    Law, Polarity, ProgramCompileError, RouteDecl, RouteKey, Scale, SignalKind, SourceKey,
-    TargetDecl, TargetKey, TimeSource,
+    Law, Polarity, ProgramCompileError, RouteDecl, RouteKey, RouteSource, Scale, SignalKey,
+    SignalKind, TargetDecl, TargetKey, TimeKey, TimeSource,
 };
 use tutti_rt::Param;
+use tutti_units::ParamRange;
 use tutti_units::{Bipolar, ParamAddr};
 
-use super::wire::{KeptWire, Resolved as Wire, Role};
+use super::wire::{KeptWire, Role};
 use super::{Kept, PatchError, Planned};
 use crate::modulation::lower::Feed as Lowered;
 use crate::modulation::patched::{Live, PatchedMods};
-use crate::modulation::{
-    AutomationTake, MixRef, ModRouteId, ModSourceId, ModTarget, OpenTake, OwnDeclarations,
-    ParamRef, Problem, SourceName, TargetName, route_id, source_id,
-};
+use crate::modulation::{AutomationTake, OpenTake, Problem};
 use crate::patch::KeyError;
 use crate::patch::{
-    Curve, End, Feed, ModDecls, ModEnd, ModKind, PatchFloat, Placed, WireEnds, WireId, end_of,
+    ChannelEnds, Curve, End, Feed, ModDecls, ModEnd, ModKind, PatchFloat, Placed, WireId, end_of,
 };
 use crate::value::{
     Automation, Bounds, Declared, DepthKey, DepthSlot, Edited, Field, PublishedSlot, ShapeKey,
-    SlotId, ValueTable,
+    SlotId, SourceRef, ValueTable,
 };
 use crate::{
     AppKey, AutomationTarget, ChannelEdge, CurveTarget, DepthTarget, PolarityTarget, RangeTarget,
@@ -40,7 +38,7 @@ use crate::{
 /// What the last patch declared of one source: the key its derived node and
 /// routes are known by, and what it was.
 struct KeptSource<K> {
-    key: SourceKey,
+    key: SourceRef,
     kind: ModKind<K>,
 }
 
@@ -52,7 +50,11 @@ struct RouteValues {
     scale_depth: Option<Bipolar>,
     polarity: Polarity,
     curve: Law,
+    scale_polarity: Option<Polarity>,
 }
+
+/// A scale's polarity cell and the slot its writes are staged in.
+type ScalePolarity = (Arc<Declared<Polarity>>, Arc<PublishedSlot<Field<Polarity>>>);
 
 /// What the last patch declared of one route: the key it is known by, the
 /// cells its values are read from and written to, the values it declared
@@ -67,16 +69,19 @@ struct KeptRoute {
     /// patch so a write not yet published stands.
     polarity_slot: Arc<PublishedSlot<Field<Polarity>>>,
     curve_slot: Arc<PublishedSlot<Field<Law>>>,
+    /// The scale's polarity cell and its staging slot, while the route is
+    /// scaled.
+    scale_polarity: Option<ScalePolarity>,
     declared: RouteValues,
-    target: ModTarget,
+    target: TargetKey,
 }
 
 /// What the last patch declared of one range: its cell, the bounds it declared
 /// the cell at, and the target they are named by.
 struct KeptRange {
     cell: Arc<Bounds>,
-    declared: (f64, f64),
-    target: ModTarget,
+    declared: ParamRange,
+    target: TargetKey,
 }
 
 /// What the last patch declared of one automation: its cell and curve, whether
@@ -91,7 +96,8 @@ struct KeptAutomation {
 /// The keys the compile reports, as the patch's keys: what a problem names.
 struct Named<K> {
     targets: BTreeMap<TargetKey, End<K>>,
-    sources: BTreeMap<SourceKey, K>,
+    /// The signal sources: the only ones a problem names.
+    sources: BTreeMap<SignalKey, K>,
     routes: BTreeMap<RouteKey, (K, End<K>)>,
 }
 
@@ -115,7 +121,7 @@ pub(super) struct KeptMods<K> {
     automation: BTreeMap<End<K>, KeptAutomation>,
     /// The key the compile is given for each wire whose gain is an end: minted
     /// once, kept for as long as the wire is declared.
-    edges: BTreeMap<WireEnds<K>, u64>,
+    edges: BTreeMap<ChannelEnds<K>, u64>,
     /// The inverse of `edges`, with the edge each wire is now.
     edge_refs: BTreeMap<u64, ChannelEdge>,
     /// Set by a write to a declared value: the patch's declarations are read
@@ -238,7 +244,7 @@ pub(super) fn check_mods<K: AppKey, F: PatchFloat>(
             }
             // A patch keeps one edge, direct or feedback, on a pair of ports
             // (`Graph::held_edge_id_in`), so the ends name the wire.
-            Placed::Gain(ends) if !wires.keys().any(|id| id.ends == *ends) => {
+            Placed::Gain(ends) if !wires.keys().any(|id| id.is_channel(ends)) => {
                 Err(PatchError::NoSuchWire(at.end()))
             }
             #[cfg(feature = "plugin")]
@@ -292,10 +298,15 @@ pub(super) fn check_mods<K: AppKey, F: PatchFloat>(
         if !sources.contains_key(&r.source) {
             return Err(PatchError::Undeclared(r.source.clone()));
         }
-        if let Some(scale) = &r.scale
-            && !sources.get(&scale.source).copied().unwrap_or(false)
-        {
-            return Err(PatchError::Undeclared(scale.source.clone()));
+        // A scale takes a time source on both sides.
+        if let Some(scale) = &r.scale {
+            for time in [&scale.source, &r.source] {
+                match sources.get(time) {
+                    None => return Err(PatchError::Undeclared(time.clone())),
+                    Some(false) => return Err(PatchError::NotATimeSource(time.clone())),
+                    Some(true) => {}
+                }
+            }
         }
         placed(&r.at)?;
         if !routed.insert((&r.source, r.at.end())) {
@@ -323,35 +334,24 @@ impl<K: AppKey, F: PatchFloat> Kept<K, F> {
         }
     }
 
-    /// The compile's key for the end `at` and the target its values are
-    /// named by, on the nodes the patch committed (a plugin's node is the one
+    /// The compile's key for the end `at`, which names its values too, on the
+    /// nodes the patch committed (a plugin's node is the one
     /// its install made). A wire's gain is
     /// keyed by a number minted for the wire and kept while it is declared.
     fn target(
         &self,
         at: &Placed<K>,
-        old: &BTreeMap<WireEnds<K>, u64>,
+        old: &BTreeMap<ChannelEnds<K>, u64>,
         mint: &dyn Fn() -> u64,
         next: &mut KeptMods<K>,
-    ) -> (TargetKey, ModTarget) {
+    ) -> TargetKey {
         match at {
             Placed::Param { key, addr, .. } => {
-                let param = ParamRef::new(self.at(key, Role::Node), ParamAddr::from(*addr));
-                (param.key(), ModTarget::Param(param))
+                TargetKey::param(self.at(key, Role::Node).0, ParamAddr::from(*addr))
             }
-            Placed::Mix(key) => {
-                let mix = MixRef::of(self.at(key, Role::Node));
-                (mix.key(), ModTarget::Mix(mix))
-            }
+            Placed::Mix(key) => TargetKey::mix(self.at(key, Role::Node).0),
             Placed::Gain(ends) => {
-                let id = WireId {
-                    ends: ends.clone(),
-                    delay: None,
-                };
-                let Wire::Channel(from, to, _) = Wire::of(&id, |key, role| self.at(key, role))
-                else {
-                    unreachable!("a gain end names a channel wire")
-                };
+                let (from, to) = ends.resolve(Role::Strip, |key, role| self.at(key, role));
                 let edge = ChannelEdge::new(from, to);
                 let key = match next.edges.get(ends).or_else(|| old.get(ends)) {
                     Some(&key) => key,
@@ -359,14 +359,13 @@ impl<K: AppKey, F: PatchFloat> Kept<K, F> {
                 };
                 next.edges.insert(ends.clone(), key);
                 next.edge_refs.insert(key, edge);
-                (TargetKey::edge(key), ModTarget::Edge(edge))
+                TargetKey::edge(key)
             }
             // A plugin's node is the one its install made, once the patch's
             // nodes are in the graph.
             #[cfg(feature = "plugin")]
             Placed::Plugin { key, id } => {
-                let param = ParamRef::new(self.at(key, Role::Node), ParamAddr::Id(*id));
-                (param.key(), ModTarget::Param(param))
+                TargetKey::param(self.at(key, Role::Node).0, ParamAddr::Id(*id))
             }
         }
     }
@@ -410,45 +409,55 @@ impl<K: AppKey, F: PatchFloat> Kept<K, F> {
         // The sources that are new: a route from one declares its values anew.
         let mut fresh = BTreeSet::new();
         for m in mods.modulators {
-            let key = match old.sources.get(&m.key) {
-                Some(kept) if kept.kind.class() == m.kind.class() => kept.key,
-                _ => {
-                    fresh.insert(m.key.clone());
-                    SourceKey(mint())
-                }
+            let kept = old
+                .sources
+                .get(&m.key)
+                .filter(|kept| kept.kind.class() == m.kind.class())
+                .map(|kept| kept.key);
+            let mut new = || {
+                fresh.insert(m.key.clone());
+                mint()
             };
-            match &m.kind {
-                ModKind::Time(source) => time.push((key, source.clone())),
+            let key = match &m.kind {
+                ModKind::Time(source) => {
+                    let key = kept
+                        .and_then(SourceRef::time)
+                        .unwrap_or_else(|| TimeKey(new()));
+                    time.push((key, source.clone()));
+                    SourceRef::Time(key)
+                }
                 ModKind::Signal(kind, feed) => {
+                    let key = kept
+                        .and_then(SourceRef::signal)
+                        .unwrap_or_else(|| SignalKey(new()));
                     signals.push((key, *kind));
                     feeds.insert(key, self.lowered_feed(feed));
+                    next.named.sources.insert(key, m.key.clone());
+                    SourceRef::Signal(key)
                 }
-            }
-            next.named.sources.insert(key, m.key.clone());
+            };
             next.sources.insert(m.key, KeptSource { key, kind: m.kind });
         }
-        let source_key = |next: &KeptMods<K>, key: &K| next.sources[key].key;
         let mut targets: BTreeMap<TargetKey, TargetDecl> = BTreeMap::new();
         // The target of an end `check_mods` resolved.
         let declare = |at: &Placed<K>,
                        next: &mut KeptMods<K>,
                        targets: &mut BTreeMap<TargetKey, TargetDecl>|
-         -> (TargetKey, ModTarget) {
+         -> TargetKey {
             let end = at.end();
-            let (target, named) = self.target(at, &old_edges, mint, next);
+            let target = self.target(at, &old_edges, mint, next);
             let range = resolved.ends[&end];
             next.named.targets.insert(target, end);
             targets.entry(target).or_insert(TargetDecl {
-                min: range.min(),
-                max: range.max(),
+                range,
                 automation: None,
             });
-            (target, named)
+            target
         };
         let mut slots = Vec::new();
         for r in &mods.ranges {
-            let (target, named) = declare(&r.at, &mut next, &mut targets);
-            let declared = (r.bounds.min(), r.bounds.max());
+            let target = declare(&r.at, &mut next, &mut targets);
+            let declared = r.bounds;
             let end = r.at.end();
             let bounds = match old.ranges.remove(&end) {
                 Some(kept) => {
@@ -459,10 +468,9 @@ impl<K: AppKey, F: PatchFloat> Kept<K, F> {
                 }
                 None => Declared::new(declared, &next.edited),
             };
-            let (min, max) = bounds.get();
             let decl = targets.get_mut(&target).expect("declared just above");
-            (decl.min, decl.max) = (min, max);
-            let id = SlotId::Range(named);
+            decl.range = bounds.get();
+            let id = SlotId::Range(target);
             (r.provide)(table, id, Arc::clone(&bounds));
             slots.push(id);
             live.bounds.insert(target, Arc::clone(&bounds));
@@ -471,12 +479,12 @@ impl<K: AppKey, F: PatchFloat> Kept<K, F> {
                 KeptRange {
                     cell: bounds,
                     declared,
-                    target: named,
+                    target,
                 },
             );
         }
         for a in &mods.automation {
-            let (target, _) = declare(&a.at, &mut next, &mut targets);
+            let target = declare(&a.at, &mut next, &mut targets);
             let end = a.at.end();
             let id = SlotId::Automation(target);
             let kept = old.automation.remove(&end);
@@ -510,25 +518,27 @@ impl<K: AppKey, F: PatchFloat> Kept<K, F> {
         for r in mods.routes {
             let end = r.at.end();
             let id = (r.source.clone(), end.clone());
-            let (target, named) = declare(&r.at, &mut next, &mut targets);
+            let target = declare(&r.at, &mut next, &mut targets);
             let kept = old.routes.remove(&id);
             let declared = RouteValues {
                 depth: r.depth,
                 scale_depth: r.scale.as_ref().map(|scale| scale.depth),
                 polarity: r.polarity,
                 curve: r.curve,
+                scale_polarity: r.scale.as_ref().map(|scale| scale.polarity),
             };
             // The values the patch writes: all of a new route's, and of one
             // whose source (or scale's) is new, else those that changed.
             let renewed = fresh.contains(&r.source)
                 || r.scale.as_ref().is_some_and(|s| fresh.contains(&s.source));
-            let (key, depth, scale_depth, polarity, curve, last) = match kept {
+            let (key, depth, scale_depth, polarity, curve, kept_scale_polarity, last) = match kept {
                 Some(kept) => (
                     kept.key,
                     kept.depth,
                     kept.scale,
                     (kept.polarity, kept.polarity_slot),
                     (kept.curve, kept.curve_slot),
+                    kept.scale_polarity,
                     (!renewed).then_some(kept.declared),
                 ),
                 None => {
@@ -540,6 +550,7 @@ impl<K: AppKey, F: PatchFloat> Kept<K, F> {
                         None,
                         (Arc::clone(&polarity), PublishedSlot::new(Field(polarity))),
                         (Arc::clone(&curve), PublishedSlot::new(Field(curve))),
+                        None,
                         None,
                     )
                 }
@@ -566,10 +577,24 @@ impl<K: AppKey, F: PatchFloat> Kept<K, F> {
                 }
                 cell
             });
-            let source = source_key(&next, &r.source);
-            let shape = ShapeKey::Route(route_id(key));
+            let source = next.sources[&r.source].key;
+            let scale_polarity = declared.scale_polarity.map(|value| {
+                let (made, (cell, slot)) = match kept_scale_polarity {
+                    Some(kept) => (false, kept),
+                    None => {
+                        let cell = Declared::new(value, &next.edited);
+                        (true, (Arc::clone(&cell), PublishedSlot::new(Field(cell))))
+                    }
+                };
+                if made || last.is_none_or(|last| last.scale_polarity != declared.scale_polarity) {
+                    slot.discard_pending();
+                    cell.set(value);
+                }
+                (cell, slot)
+            });
+            let shape = ShapeKey::Route(key);
             let [depth_slot, polarity_id, curve_id] = [
-                SlotId::RouteDepth(DepthKey::Into(source_id(source), named)),
+                SlotId::RouteDepth(DepthKey(source, target)),
                 SlotId::RoutePolarity(shape),
                 SlotId::RouteCurve(shape),
             ];
@@ -580,25 +605,44 @@ impl<K: AppKey, F: PatchFloat> Kept<K, F> {
             table.provide_staged(polarity_id, Arc::clone(&polarity_slot));
             table.provide_staged(curve_id, Arc::clone(&curve_slot));
             slots.extend([depth_slot, polarity_id, curve_id]);
+            if let Some((_, slot)) = scale_polarity.as_ref() {
+                let id = SlotId::RoutePolarity(ShapeKey::Scale(key));
+                table.provide_staged(id, Arc::clone(slot));
+                slots.push(id);
+            }
             live.shapes
                 .insert(key, (Arc::clone(&polarity), Arc::clone(&curve)));
-            let decl = RouteDecl {
-                source,
-                to: target,
-                depth: depth.handle(),
-                polarity: polarity.get(),
-                curve: curve.get(),
-                scale: r
-                    .scale
-                    .as_ref()
-                    .zip(scale_depth.as_ref())
-                    .map(|(scale, cell)| Scale {
-                        source: source_key(&next, &scale.source),
-                        depth: cell.handle(),
-                        polarity: Polarity::Bipolar,
-                        curve: Law::Linear,
-                    }),
-            };
+            let decl =
+                RouteDecl {
+                    source: match source {
+                        // `check_mods` resolved a scale's source, and a scaled
+                        // route's own, as time sources.
+                        SourceRef::Time(key) => RouteSource::Time {
+                            key,
+                            scale: r.scale.as_ref().zip(scale_depth.as_ref()).map(
+                                |(scale, cell)| Scale {
+                                    source: next.sources[&scale.source]
+                                        .key
+                                        .time()
+                                        .expect("checked: a scale's source is a time source"),
+                                    depth: cell.handle(),
+                                    polarity: scale_polarity
+                                        .as_ref()
+                                        .map_or(Polarity::Bipolar, |(cell, _)| cell.get()),
+                                    curve: Law::Linear,
+                                },
+                            ),
+                        },
+                        SourceRef::Signal(key) => RouteSource::Signal(key),
+                    },
+                    to: target,
+                    depth: depth.handle(),
+                    polarity: polarity.get(),
+                    curve: curve.get(),
+                };
+            if let Some((cell, _)) = &scale_polarity {
+                live.scale_polarities.insert(key, Arc::clone(cell));
+            }
             routes.push((key, decl));
             next.named.routes.insert(key, id.clone());
             next.routes.insert(
@@ -611,25 +655,27 @@ impl<K: AppKey, F: PatchFloat> Kept<K, F> {
                     curve,
                     polarity_slot,
                     curve_slot,
+                    scale_polarity,
                     declared,
-                    target: named,
+                    target,
                 },
             );
         }
         let edges = next.edge_refs.clone();
         next.slots = slots;
-        let declared = !next.is_empty() || !time.is_empty() || !signals.is_empty();
         let edited = Arc::clone(&next.edited);
         self.mods = next;
-        let decls = declared.then(|| OwnDeclarations {
+        Some(PatchedMods {
             time,
             signals,
             routes,
             targets: targets.into_iter().collect(),
-        });
-        let mut patched = PatchedMods::default();
-        patched.set(decls, feeds, edges, live, edited);
-        Some(patched)
+            feeds,
+            edges,
+            live,
+            edited,
+            dirty: true,
+        })
     }
 }
 
@@ -699,9 +745,6 @@ pub enum ModProblem<K> {
         /// The source.
         source: K,
     },
-    /// The session's own declarations and the patch's both hold modulation.
-    #[error("`mods_mut` and a patch both declare modulation")]
-    TwoDeclarers,
 }
 
 /// Why a write or a take by `(K, end)` found nothing declared to write to: the
@@ -712,6 +755,14 @@ pub enum ModTargetError<K> {
     /// No route from the modulator into the end.
     #[error("no route from {modulator:?} into {end:?} is declared")]
     NoRoute {
+        /// The route's source.
+        modulator: K,
+        /// The route's end.
+        end: End<K>,
+    },
+    /// The route from the modulator into the end has no scale.
+    #[error("the route from {modulator:?} into {end:?} has no scale")]
+    NoScale {
         /// The route's source.
         modulator: K,
         /// The route's end.
@@ -728,9 +779,9 @@ pub enum ModTargetError<K> {
 /// A declared route as its values are named: its source, itself, and the
 /// target it drives.
 struct RouteIds {
-    source: ModSourceId,
-    route: ModRouteId,
-    target: ModTarget,
+    source: SourceRef,
+    route: RouteKey,
+    target: TargetKey,
 }
 
 impl<K: AppKey, C: crate::Clock> Session<K, C> {
@@ -742,8 +793,8 @@ impl<K: AppKey, C: crate::Clock> Session<K, C> {
         let route = mods.routes.get(&(source.clone(), end.clone()));
         match (route, mods.sources.get(source)) {
             (Some(route), Some(declared)) => Ok(RouteIds {
-                source: source_id(declared.key),
-                route: route_id(route.key),
+                source: declared.key,
+                route: route.key,
                 target: route.target,
             }),
             _ => Err(ModTargetError::NoRoute {
@@ -767,7 +818,7 @@ impl<K: AppKey, C: crate::Clock> Session<K, C> {
         end: &E,
     ) -> Result<DepthTarget, ModTargetError<K>> {
         let ids = self.route_ids(source, end)?;
-        Ok(DepthTarget::of(ids.source, ids.target))
+        Ok(DepthTarget::new(DepthKey(ids.source, ids.target)))
     }
 
     /// The polarity of the route the last patch declared from `source` into
@@ -782,7 +833,38 @@ impl<K: AppKey, C: crate::Clock> Session<K, C> {
         source: &K,
         end: &E,
     ) -> Result<PolarityTarget, ModTargetError<K>> {
-        Ok(self.route_ids(source, end)?.route.polarity())
+        Ok(PolarityTarget::new(ShapeKey::Route(
+            self.route_ids(source, end)?.route,
+        )))
+    }
+
+    /// The polarity of the scale of the route the last patch declared from
+    /// `source` into `end`: how the scale's source maps onto the scale.
+    ///
+    /// # Errors
+    ///
+    /// [`ModTargetError::NoRoute`] when the last patch declared no such route,
+    /// [`ModTargetError::NoScale`] when the route is not scaled.
+    pub fn scale_polarity_of<E: ModEnd<K>>(
+        &self,
+        source: &K,
+        end: &E,
+    ) -> Result<PolarityTarget, ModTargetError<K>> {
+        let ids = self.route_ids(source, end)?;
+        let scaled = self
+            .declared
+            .mods
+            .routes
+            .get(&(source.clone(), end_of(end)))
+            .is_some_and(|route| route.scale.is_some());
+        if scaled {
+            Ok(PolarityTarget::new(ShapeKey::Scale(ids.route)))
+        } else {
+            Err(ModTargetError::NoScale {
+                modulator: source.clone(),
+                end: end_of(end),
+            })
+        }
     }
 
     /// The law of the route the last patch declared from `source` into `end`.
@@ -797,7 +879,9 @@ impl<K: AppKey, C: crate::Clock> Session<K, C> {
         source: &K,
         end: &E,
     ) -> Result<CurveTarget, ModTargetError<K>> {
-        Ok(self.route_ids(source, end)?.route.curve())
+        Ok(CurveTarget::new(ShapeKey::Route(
+            self.route_ids(source, end)?.route,
+        )))
     }
 
     /// The range the last patch declared on `end`, in the end's unit. A write
@@ -850,7 +934,7 @@ impl<K: AppKey, C: crate::Clock> Session<K, C> {
     /// for the app to declare again in its next patch. A patch that declares
     /// the automation again before then writes its own curve and keeps the
     /// take. A take recorded while one is open replaces it, and the open
-    /// one's recording is dropped, as [`Mods::record`](crate::Mods::record)'s.
+    /// one's recording is dropped.
     ///
     /// # Errors
     ///
@@ -895,14 +979,8 @@ impl<K: AppKey, C: crate::Clock> Session<K, C> {
     #[must_use]
     pub fn modulation_problems(&self) -> Vec<ModProblem<K>> {
         let named = &self.declared.mods.named;
-        let end = |name: &TargetName| match name {
-            TargetName::Declared(target) => named.targets.get(target).cloned(),
-            _ => None,
-        };
-        let source = |name: &SourceName| match name {
-            SourceName::Declared(key) => named.sources.get(key).cloned(),
-            _ => None,
-        };
+        let end = |target: &TargetKey| named.targets.get(target).cloned();
+        let source = |key: &SignalKey| named.sources.get(key).cloned();
         self.mods
             .state
             .problems()
@@ -913,7 +991,7 @@ impl<K: AppKey, C: crate::Clock> Session<K, C> {
                         at: at.as_ref().and_then(end),
                     },
                     Problem::Cycle { route, .. } => {
-                        let (source, end) = named.routes.get(&RouteKey(route.get()))?.clone();
+                        let (source, end) = named.routes.get(route)?.clone();
                         ModProblem::Cycle { source, end }
                     }
                     Problem::NoSuchParam { target } => {
@@ -936,7 +1014,6 @@ impl<K: AppKey, C: crate::Clock> Session<K, C> {
                     Problem::Unfed { source: name } => ModProblem::Unfed {
                         source: source(name)?,
                     },
-                    Problem::TwoDeclarers => ModProblem::TwoDeclarers,
                 })
             })
             .collect()
@@ -954,9 +1031,9 @@ impl<K: AppKey, C: crate::Clock> Session<K, C> {
         let Some(source) = self.declared.mods.sources.get(key) else {
             return Err(KeyError::Undeclared(key.clone()));
         };
-        Ok(self
-            .mods
-            .state
-            .source_node(crate::modulation::source_id(source.key)))
+        Ok(source
+            .key
+            .signal()
+            .and_then(|key| self.mods.state.source_node(key)))
     }
 }

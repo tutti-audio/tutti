@@ -112,7 +112,7 @@
 //! does the type.
 //!
 //! ```rust,no_run
-//! # use tutti_plugin_types::Control;
+//! # use tutti_plugin_types::{Control, Writes};
 //! # use tutti_units::Normalized;
 //! # use tutti_vst2_host::Vst2Loaded;
 //! # fn ex() -> tutti_vst2_host::Result<()> {
@@ -133,7 +133,7 @@
 //! ### State and editor
 //!
 //! ```rust,no_run
-//! # use tutti_plugin_types::{Control, EditorWindow, StateUse};
+//! # use tutti_plugin_types::{Control, EditorWindow, StateUse, Writes};
 //! # use tutti_plugin_types::ContentScale;
 //! # use tutti_vst2_host::{Vst2Loaded, WindowHandle};
 //! # fn ex(window: &impl raw_window_handle::HasWindowHandle) -> Result<(), Box<dyn std::error::Error>> {
@@ -197,7 +197,7 @@
 //! next control-side call (`activate`, a `flush_edits` tick) to destroy.
 //!
 //! [`Vst2Loaded`]: crate::Vst2Loaded
-//! [`Vst2Loaded::take_requests`]: tutti_plugin_types::Control::take_requests
+//! [`Vst2Loaded::take_requests`]: tutti_plugin_types::Driven::take_requests
 //! [`Vst2Processor`]: crate::Vst2Processor
 //! [`Vst2Processor::process_planes`]: crate::Vst2Processor::process_planes
 //! [`Vst2Controller`]: crate::Vst2Controller

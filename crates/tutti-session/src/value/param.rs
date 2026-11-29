@@ -15,10 +15,7 @@ use super::state::Params;
 use super::target::{Info, Modulatable, ScalarTarget, Target, TargetId, sealed, target_builders};
 
 /// One native param of a node in the session's graph, with the unit its value
-/// is in: what `key.cutoff()` returns. The typed sibling of
-/// [`ParamRef`](crate::ParamRef), which it converts into, so
-/// `mods.route(src, lp.cutoff(), depth)` takes it as it takes the untyped
-/// one; a plugin's param stays a `ParamRef`.
+/// is in: what `key.cutoff()` returns.
 ///
 /// It is written and read with the session's verbs:
 /// `session.set(lp.cutoff().to(Hz::new(800.0)))`. The write goes to the
@@ -97,12 +94,6 @@ impl<U> fmt::Debug for ParamTarget<U> {
 impl<U> From<ParamTarget<U>> for ParamAddr {
     fn from(param: ParamTarget<U>) -> Self {
         ParamAddr::unit(param.addr)
-    }
-}
-
-impl<U> From<ParamTarget<U>> for crate::ParamRef {
-    fn from(param: ParamTarget<U>) -> Self {
-        Self::new(param.node, ParamAddr::unit(param.addr))
     }
 }
 

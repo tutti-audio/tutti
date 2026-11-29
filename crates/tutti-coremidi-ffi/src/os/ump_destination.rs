@@ -33,13 +33,8 @@ use tutti_ump::{Protocol, Ump};
 ///
 /// # A panic in the callback
 ///
-/// The receive block's invoke function is `extern "C-unwind"`, so a panic
-/// leaving it would unwind through CoreMIDI's frames. The callback runs under
-/// `catch_unwind` instead: a panic drops the callback, so every later packet
-/// delivers nothing, and [`faults`](Self::faults) counts it. The crate logs
-/// nothing, but a caught panic still runs the process's panic hook on CoreMIDI's
-/// thread (the default one prints to stderr, which allocates and locks): an app
-/// that cares installs a quiet hook, which a library never does.
+/// A panic out of the callback aborts the process, so the callback contains its
+/// own panics.
 ///
 /// # Drop
 ///
@@ -64,7 +59,6 @@ impl fmt::Debug for UmpDestination {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("UmpDestination")
             .field("endpoint", &self.endpoint)
-            .field("faults", &self.faults())
             .finish_non_exhaustive()
     }
 }
@@ -107,13 +101,6 @@ impl UmpDestination {
         OsStatus::check(status)
             .map_err(|status| Error::call(Operation::CreateDestination, status))?;
         Ok(Self { endpoint, receiver })
-    }
-
-    /// How many panics in the callback have been caught: 0, or 1 once the
-    /// callback panicked and was dropped.
-    #[must_use]
-    pub fn faults(&self) -> u64 {
-        self.receiver.faults()
     }
 
     /// How many packets ended inside a message, whose tail was dropped.

@@ -8,11 +8,12 @@ use std::sync::atomic::Ordering;
 
 use tutti_buffers::Float;
 use tutti_graph::{EdgeId, Editor};
-use tutti_modulation::{Declarations, Law, Polarity, RouteKey, SourceKey, TargetKey};
+use tutti_modulation::{
+    Declarations, Law, Polarity, RouteDecl, RouteKey, RouteSource, SignalKey, SignalKind,
+    TargetDecl, TargetKey, TimeKey, TimeSource,
+};
 
-use super::OwnDeclarations;
 use super::lower::Feed;
-use super::state::{Names, SourceName, TargetName};
 use crate::ChannelEdge;
 use crate::graph::Graph;
 use crate::value::{AutomationCell, Bounds, Declared, Edited};
@@ -23,6 +24,8 @@ use crate::value::{AutomationCell, Bounds, Declared, Edited};
 pub(crate) struct Live {
     /// Each route's polarity and law.
     pub(crate) shapes: BTreeMap<RouteKey, (Arc<Declared<Polarity>>, Arc<Declared<Law>>)>,
+    /// Each scaled route's scale polarity.
+    pub(crate) scale_polarities: BTreeMap<RouteKey, Arc<Declared<Polarity>>>,
     /// Each declared range.
     pub(crate) bounds: BTreeMap<TargetKey, Arc<Bounds>>,
     /// Each declared automation's curve, and whether a take is open on it
@@ -39,38 +42,28 @@ impl std::fmt::Debug for Live {
 /// A patch's modulation, in the compile's terms.
 #[derive(Debug, Default)]
 pub(crate) struct PatchedMods {
-    decls: Option<OwnDeclarations>,
-    feeds: BTreeMap<SourceKey, Feed>,
+    pub(crate) time: Vec<(TimeKey, TimeSource)>,
+    pub(crate) signals: Vec<(SignalKey, SignalKind)>,
+    pub(crate) routes: Vec<(RouteKey, RouteDecl)>,
+    pub(crate) targets: Vec<(TargetKey, TargetDecl)>,
+    /// What feeds each signal source.
+    pub(crate) feeds: BTreeMap<SignalKey, Feed>,
     /// The edge each wire-gain target key names.
-    edges: BTreeMap<u64, ChannelEdge>,
-    live: Live,
+    pub(crate) edges: BTreeMap<u64, ChannelEdge>,
+    pub(crate) live: Live,
     /// Set by a write to a declared value: the declarations are read again.
-    edited: Edited,
+    pub(crate) edited: Edited,
     /// Set by a patch: the declarations are applied at the next update.
-    dirty: bool,
+    pub(crate) dirty: bool,
 }
 
 impl PatchedMods {
-    /// Holds what a patch declared, to be applied.
-    pub(crate) fn set(
-        &mut self,
-        decls: Option<OwnDeclarations>,
-        feeds: BTreeMap<SourceKey, Feed>,
-        edges: BTreeMap<u64, ChannelEdge>,
-        live: Live,
-        edited: Edited,
-    ) {
-        self.decls = decls;
-        self.feeds = feeds;
-        self.edges = edges;
-        self.live = live;
-        self.edited = edited;
-        self.dirty = true;
-    }
-
     /// Whether the patch declares no modulation.
     pub(crate) fn is_empty(&self) -> bool {
-        self.decls.is_none()
+        self.time.is_empty()
+            && self.signals.is_empty()
+            && self.routes.is_empty()
+            && self.targets.is_empty()
     }
 
     /// Whether a patch declared, or a value was written, since the last call.
@@ -84,16 +77,24 @@ impl PatchedMods {
 
     /// Reads the written fields into the declarations.
     fn read_live(&mut self) {
-        let Some(decls) = &mut self.decls else { return };
-        for (key, route) in &mut decls.routes {
+        for (key, route) in &mut self.routes {
             if let Some((polarity, curve)) = self.live.shapes.get(key) {
                 route.polarity = polarity.get();
                 route.curve = curve.get();
             }
+            if let (
+                RouteSource::Time {
+                    scale: Some(scale), ..
+                },
+                Some(polarity),
+            ) = (&mut route.source, self.live.scale_polarities.get(key))
+            {
+                scale.polarity = polarity.get();
+            }
         }
-        for (key, target) in &mut decls.targets {
+        for (key, target) in &mut self.targets {
             if let Some(bounds) = self.live.bounds.get(key) {
-                (target.min, target.max) = bounds.get();
+                target.range = bounds.get();
             }
             if let Some((cell, open)) = self.live.automation.get(key) {
                 target.automation = (!open.get()).then(|| cell.curve());
@@ -103,42 +104,30 @@ impl PatchedMods {
 
     /// The declarations the compile takes.
     pub(crate) fn declarations(&self) -> Declarations<'_> {
-        self.decls.as_ref().map_or(
-            Declarations {
-                time: &[],
-                signals: &[],
-                routes: &[],
-                targets: &[],
-            },
-            OwnDeclarations::borrow,
-        )
+        Declarations {
+            time: &self.time,
+            signals: &self.signals,
+            routes: &self.routes,
+            targets: &self.targets,
+        }
     }
 }
 
-impl Names for PatchedMods {
-    fn target_name(&self, key: TargetKey) -> Option<TargetName> {
-        Some(TargetName::Declared(key))
+impl PatchedMods {
+    /// The target `route` drives.
+    pub(crate) fn route_target(&self, route: RouteKey) -> Option<TargetKey> {
+        let (_, decl) = self.routes.iter().find(|(k, _)| *k == route)?;
+        Some(decl.to)
     }
 
-    fn source_name(&self, key: SourceKey) -> SourceName {
-        SourceName::Declared(key)
-    }
-
-    fn route_target_name(&self, route: RouteKey) -> Option<TargetName> {
-        let (_, decl) = self
-            .decls
-            .as_ref()?
-            .routes
-            .iter()
-            .find(|(k, _)| *k == route)?;
-        Some(TargetName::Declared(decl.to))
-    }
-
-    fn edge_of<F: Float>(&self, key: u64, editor: &Editor<F>) -> Option<EdgeId> {
+    /// The edge a target key of an edge names: the edge `editor` holds on its
+    /// ports, by the rule the graph's own edge readers use.
+    pub(super) fn edge_of<F: Float>(&self, key: u64, editor: &Editor<F>) -> Option<EdgeId> {
         Graph::<F>::held_edge_id_in(editor, self.edges.get(&key).copied()?)
     }
 
-    fn feed_of(&self, source: SourceKey) -> Option<Feed> {
+    /// What feeds source `source`.
+    pub(super) fn feed_of(&self, source: SignalKey) -> Option<Feed> {
         self.feeds.get(&source).copied()
     }
 }

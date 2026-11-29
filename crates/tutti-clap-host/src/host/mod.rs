@@ -28,7 +28,7 @@ impl ClapHost {
     pub fn new(state: Arc<HostState>) -> Self {
         let callbacks: Arc<dyn HostCallbacks> = state.clone();
         Self {
-            inner: Host::new(callbacks),
+            inner: Host::new(callbacks, state.panics()),
             state,
         }
     }

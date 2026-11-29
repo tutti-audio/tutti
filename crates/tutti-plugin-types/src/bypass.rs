@@ -19,7 +19,7 @@ pub enum OwnBypass {
     Parameter(ParamId),
     /// A property of the plugin that is not a parameter: AU's
     /// `kAudioUnitProperty_BypassEffect`. The format's host writes and reads it
-    /// ([`Control::set_bypassed`](crate::Control::set_bypassed),
+    /// ([`Writes::set_bypassed`](crate::Writes::set_bypassed),
     /// [`Control::bypassed`](crate::Control::bypassed)), so it is claimed only
     /// where the host reaches the plugin on the main thread (not served).
     Property,

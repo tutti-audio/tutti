@@ -12,14 +12,15 @@ use tutti_graph::{ForkByClone, NodeKey};
 use tutti_nodes::testing::Const;
 use tutti_plugin_host::PluginHandle;
 use tutti_plugin_types::fake::FakePlugin;
-use tutti_plugin_types::{Delivered, TrackInfo, TrackKind};
+use tutti_plugin_types::{TrackInfo, TrackKind};
+use tutti_rt::PushError;
 use tutti_units::SampleRate;
 
 /// An offline session with a fake plugin at a node.
 fn hosting() -> (Session, NodeKey, FakePlugin) {
     let (fake, loaded) = FakePlugin::new();
     let control: Arc<dyn tutti_plugin_host::MainThreadControl> = Arc::new(loaded);
-    let handle = PluginHandle::from_backend(
+    let handle = PluginHandle::in_process(
         Arc::new(Inert::default()),
         Some(control),
         tutti_plugin_types::PluginDescriptor::new("", tutti_plugin_types::PluginClass::Unknown),
@@ -79,11 +80,11 @@ fn a_set_track_info_reaches_the_plugins_control_once_and_reads_back() {
 fn a_dropped_track_info_is_delivered_again_and_a_dead_plugin_is_told_once() {
     let (mut s, node, fake) = hosting();
     let target = s.plugin_view(node).unwrap().track_info();
-    fake.answer_track_info(Delivered::Dropped);
+    fake.answer_track_info(Err(PushError::Full));
     s.set(target.to(drums())).unwrap();
     update(&mut s);
     assert_eq!(fake.track_infos().len(), 1);
-    fake.answer_track_info(Delivered::Yes);
+    fake.answer_track_info(Ok(()));
     update(&mut s);
     update(&mut s);
     assert_eq!(
@@ -92,7 +93,7 @@ fn a_dropped_track_info_is_delivered_again_and_a_dead_plugin_is_told_once() {
         "once more, then settled"
     );
 
-    fake.answer_track_info(Delivered::PluginDead);
+    fake.answer_track_info(Err(PushError::Disconnected));
     s.set(target.to(TrackInfo::default())).unwrap();
     update(&mut s);
     update(&mut s);

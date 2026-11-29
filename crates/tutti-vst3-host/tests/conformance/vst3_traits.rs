@@ -15,9 +15,9 @@ use assert_no_alloc::assert_no_alloc;
 use tutti_buffers::FloatWidth;
 use tutti_plugin_types::fake::{at_frame, unit_value};
 use tutti_plugin_types::{
-    Activation, Control, Controller, Loaded, MaxBlock, ParamEdit, ParameterChanges, PluginError,
-    PluginIo, PluginTail, Prepare, PresetId, ProcessContext, ProcessOutput, Processor, RenderMode,
-    Request, RescanScope, SampleRate, Samples, Wraps,
+    Activation, Control, Controller, Driven, Loaded, MaxBlock, ParamEdit, ParameterChanges,
+    PluginError, PluginIo, PluginTail, Prepare, PresetId, ProcessContext, ProcessOutput, Processor,
+    RenderMode, Request, RescanScope, SampleRate, Samples, Wraps, Writes,
 };
 use tutti_units::Normalized;
 use tutti_units::ParamId;
@@ -182,6 +182,10 @@ fn render_last_f32(processor: &mut ProcessorAny, ctx: &ProcessContext<'_>) -> f6
     f64::from(o[0][FRAMES - 1])
 }
 
+fn render_f32_result(processor: &mut ProcessorAny) -> Result<f64, PluginError> {
+    render(processor, FloatWidth::F32, &ProcessContext::new())
+}
+
 fn render_f32(processor: &mut ProcessorAny) -> f64 {
     render(processor, FloatWidth::F32, &ProcessContext::new()).expect("a block renders")
 }
@@ -199,19 +203,19 @@ fn activation_splits_the_plugin_and_renders_at_the_prepared_width() {
     );
     let Activation {
         mut processor,
-        controller,
+        mut controller,
         ..
     } = loaded
         .activate(main_thread(), prepare())
         .expect("activates");
     assert!(!processor.is_f64());
     assert_eq!(
-        controller.latency(main_thread()),
+        controller.driven().latency(main_thread()),
         Samples::new(controller.loaded().latency_samples(main_thread()) as usize),
         "the trait's figure is the plugin's"
     );
     assert_eq!(
-        controller.tail(main_thread()),
+        controller.driven().tail(main_thread()),
         PluginTail::from_vst3_samples(controller.loaded().tail_samples(main_thread()))
     );
     render_f32(&mut processor);
@@ -314,6 +318,7 @@ fn a_controller_write_reaches_the_plugin_in_the_next_block() {
         .expect("a declared, writable parameter");
     assert_eq!(
         controller
+            .plugin()
             .parameter(main_thread(), id(PARAM_RAMP))
             .map(Normalized::get),
         Some(0.25),
@@ -494,6 +499,37 @@ fn an_erroring_block_does_not_allocate() {
     Vst3Loaded::deactivate(main_thread(), processor, controller).expect("a pair");
 }
 
+/// **A block that finds the input list held by a plugin thread fails with the
+/// cause "event list busy"**, which the node counts in `BlockLosses.failed` and
+/// logs; the next block, with the list free, renders.
+#[cfg(feature = "conformance")]
+#[test]
+fn a_held_event_list_fails_the_block_with_its_cause() {
+    let probe = Probe::behaving();
+    let Activation {
+        mut processor,
+        controller,
+        ..
+    } = probe
+        .load()
+        .activate(main_thread(), prepare())
+        .expect("activates");
+    let ProcessorAny::F32(inner) = &processor else {
+        panic!("activated at 32-bit");
+    };
+    let list = inner.input_event_list();
+    let held = {
+        let _plugin_inside_get_event = list.hold_as_plugin();
+        render_f32_result(&mut processor)
+    };
+    assert!(
+        matches!(held, Err(PluginError::Block("event list busy"))),
+        "{held:?}"
+    );
+    render_f32(&mut processor);
+    Vst3Loaded::deactivate(main_thread(), processor, controller).expect("a pair");
+}
+
 /// **A block that drains the ring does not allocate**, with the Controller's
 /// writes waiting for it: the drain merges them into scratch reserved at
 /// activation.
@@ -616,7 +652,7 @@ fn halves_of_two_activations_are_stuck() {
 fn a_rebuild_keeps_the_state() {
     let probe = Probe::behaving();
     let mut loaded = probe.load();
-    Control::set_parameter(
+    Writes::set_parameter(
         &mut loaded,
         main_thread(),
         id(PARAM_UI_STATE),
@@ -644,7 +680,7 @@ fn a_rebuild_keeps_the_state() {
 fn a_rebuild_reports_a_plugin_that_refuses_its_saved_state() {
     let probe = Probe::behaving();
     let mut loaded = probe.load();
-    Control::set_parameter(
+    Writes::set_parameter(
         &mut loaded,
         main_thread(),
         id(PARAM_UI_STATE),
@@ -680,6 +716,7 @@ fn a_write_is_in_the_state_saved_before_any_block() {
         .set_parameter(main_thread(), id(PARAM_UI_STATE), Normalized::of(0.375))
         .expect("a declared, writable parameter");
     let saved = controller
+        .plugin_mut()
         .save_state(main_thread(), tutti_plugin_types::StateUse::Project)
         .expect("the probe saves");
     let Activation {
@@ -695,6 +732,7 @@ fn a_write_is_in_the_state_saved_before_any_block() {
         .expect("restores");
     assert_eq!(
         fresh
+            .plugin()
             .parameter(main_thread(), id(PARAM_UI_STATE))
             .map(Normalized::get),
         Some(0.375)
@@ -804,11 +842,13 @@ fn the_control_surface_is_the_same_loaded_and_active() {
         .activate(main_thread(), prepare())
         .expect("activates");
     assert_eq!(
-        Control::parameters(&controller, main_thread()).len(),
+        Control::parameters(controller.plugin(), main_thread()).len(),
         listed.len()
     );
     assert_eq!(
-        Control::wiring(&controller, main_thread()).inputs.len(),
+        Driven::wiring(controller.plugin(), main_thread())
+            .inputs
+            .len(),
         2,
         "the probe's [2, 1] input buses"
     );
@@ -855,7 +895,7 @@ fn a_write_on_a_loaded_plugin_overrides_a_carried_one() {
         .set_parameter(main_thread(), id(PARAM_RAMP), Normalized::of(0.3))
         .expect("a declared, writable parameter");
     let mut loaded = Vst3Loaded::deactivate(main_thread(), processor, controller).expect("a pair");
-    Control::set_parameter(
+    Writes::set_parameter(
         &mut loaded,
         main_thread(),
         id(PARAM_RAMP),
@@ -899,7 +939,7 @@ fn a_state_load_on_a_loaded_plugin_drops_the_carried_writes() {
         .set_parameter(main_thread(), id(PARAM_RAMP), Normalized::of(0.3))
         .expect("a declared, writable parameter");
     let mut loaded = Vst3Loaded::deactivate(main_thread(), processor, controller).expect("a pair");
-    Control::load_state(
+    Writes::load_state(
         &mut loaded,
         main_thread(),
         &state,
@@ -990,7 +1030,7 @@ fn a_refused_preset_keeps_the_queued_writes() {
         .set_parameter(main_thread(), id(PARAM_RAMP), Normalized::of(0.3))
         .expect("a declared, writable parameter");
     assert_eq!(
-        Control::load_preset(&mut controller, main_thread(), &PresetId::Number(3)),
+        Writes::load_preset(&mut controller, main_thread(), &PresetId::Number(3)),
         Err(tutti_plugin_types::PresetError::Unsupported)
     );
     let rendered = render_f32(&mut processor);
@@ -1064,7 +1104,7 @@ fn informing_the_controller_sets_it_and_queues_nothing_to_the_processor() {
         Normalized::of(0.4),
     );
     assert_eq!(
-        controller.parameter(main_thread(), id(PARAM_RAMP)),
+        controller.plugin().parameter(main_thread(), id(PARAM_RAMP)),
         Some(Normalized::of(0.4)),
         "the controller follows the host's write"
     );
@@ -1260,14 +1300,14 @@ fn a_host_gesture_value_the_controller_refuses_is_counted() {
         record: true,
     };
 
-    Control::apply_host_edit(&mut plugin, main_thread(), change(PARAM_RAMP));
+    Driven::apply_host_edit(&mut plugin, main_thread(), change(PARAM_RAMP));
     assert_eq!(
         refused.get(),
         0,
         "a value the controller takes is not counted"
     );
 
-    Control::apply_host_edit(&mut plugin, main_thread(), change(9_999));
+    Driven::apply_host_edit(&mut plugin, main_thread(), change(9_999));
     assert_eq!(
         refused.get(),
         1,

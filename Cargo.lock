@@ -3703,6 +3703,7 @@ dependencies = [
  "tutti-plugin-types",
  "tutti-rt",
  "tutti-ump",
+ "tutti-units",
 ]
 
 [[package]]

@@ -1,5 +1,6 @@
 //! The control surface of an Audio Unit: [`Control`] and [`EditorWindow`], on
-//! [`AuLoaded`] and, through [`Wraps`], on [`AuController`].
+//! [`AuLoaded`]. [`AuController`] adds to its edit passes and writes through
+//! [`Wraps`] and hands the plugin out for the rest.
 //!
 //! Parameters cross here as normalized `0..=1`, the host's authoring
 //! convention, and are denormalized against the range the AU itself declared:
@@ -15,13 +16,13 @@ use dpi::{LogicalSize, Size};
 use tutti_au_ffi::{AuEditor, Scope};
 use tutti_plugin_types::features::probed;
 use tutti_plugin_types::{
-    AuComponentType, BypassWrite, ContentScale, Control, EditorCapabilities, EditorError,
-    EditorPresence, EditorWindow, Features, FourCc, MainThreadMarker, MidiAssignment,
+    AuComponentType, BypassWrite, ContentScale, Control, Driven, EditPasses, EditorCapabilities,
+    EditorError, EditorPresence, EditorWindow, Features, FourCc, MainThreadMarker, MidiAssignment,
     MidiMapApplied, OwnBypass, ParamEdit, ParamFlags, ParamGroup, ParamMapping, ParamSteps,
     ParamWriteError, ParameterInfo, PluginBus, PluginBuses, PluginClass, PluginDescriptor,
     PluginError, PluginId, PluginParamRange, PluginPreset, PluginResult, PluginTail, PluginVersion,
     PluginWiring, PresetError, PresetId, RenderModeSupport, Request, RescanScope, StateUse,
-    WindowHandle, Wraps, taken,
+    WindowHandle, Wraps, Writes, taken,
 };
 use tutti_units::Normalized;
 use tutti_units::ParamId;
@@ -297,25 +298,7 @@ impl AuLoaded {
     }
 }
 
-impl Control for AuLoaded {
-    /// The host gesture values the unit refused (an undeclared or read-only
-    /// parameter): AU writes the unit at the call, and a call's own refusal is
-    /// answered to its caller; the writes its Processor refuses are counted in
-    /// its blocks.
-    fn refused_edits(&self) -> tutti_rt::Tally<u64> {
-        self.refused.clone()
-    }
-
-    /// None: an AU unit is written at the call; the writes its Processor marks
-    /// for a tick are its Controller's ([`Wraps::pending`]).
-    fn pending(&mut self) -> Vec<(ParamId, Normalized)> {
-        Vec::new()
-    }
-
-    fn info(&self) -> &PluginDescriptor {
-        self.descriptor()
-    }
-
+impl Driven for AuLoaded {
     fn host_edits(&self) -> Option<&Arc<tutti_plugin_types::HostEdits>> {
         Some(&self.host_edits)
     }
@@ -353,10 +336,10 @@ impl Control for AuLoaded {
                 }
             }
             // A host gesture's value is not checked when it is posted
-            // (`AnyThread::edit` queues it whatever its id), so this is the
+            // (`ParameterCalls::edit` queues it whatever its id), so this is the
             // first place a write the unit refuses is known: counted.
             ParamEdit::Change { id, value, .. } => {
-                if Control::set_parameter(self, main, id, value).is_err() {
+                if Writes::set_parameter(self, main, id, value).is_err() {
                     self.refused.writer().add(1);
                 }
             }
@@ -387,6 +370,132 @@ impl Control for AuLoaded {
             note_names: Vec::new(),
             param_groups: clump_groups(&<Self as Control>::parameters(self, main)),
         }
+    }
+
+    fn take_requests(&mut self, _main: MainThreadMarker, out: &mut Vec<Request>) {
+        out.extend(taken(&self.requests));
+    }
+
+    /// `OnActivation` where the unit takes `kAudioUnitProperty_OfflineRender`,
+    /// `Unsupported` where it refuses it (the property is optional). A unit
+    /// that sizes an oversampling or look-ahead buffer from the flag does so at
+    /// `AudioUnitInitialize`, so the mode is written before each activation.
+    fn render_mode_support(&self, _main: MainThreadMarker) -> RenderModeSupport {
+        if self.render_mode_accepted() {
+            RenderModeSupport::OnActivation
+        } else {
+            RenderModeSupport::Unsupported
+        }
+    }
+
+    /// The latency the unit reports now. A refusal answers the last figure that
+    /// was read.
+    fn latency(&self, _main: MainThreadMarker) -> Samples {
+        self.latency_figure()
+    }
+
+    /// The tail the unit reports now: a refusal is `Unknown`, a real answer (the
+    /// unit has no tail concept), never the previous figure.
+    fn tail(&self, _main: MainThreadMarker) -> PluginTail {
+        self.tail_figure()
+    }
+}
+
+impl EditPasses for AuLoaded {
+    fn rescan_parameters(&mut self, _main: MainThreadMarker, scope: RescanScope) {
+        if matches!(scope, RescanScope::Info | RescanScope::All) {
+            self.reread_ranges();
+        }
+    }
+
+    /// The plugin's own edits (its editor moving a knob, with the gesture around
+    /// it), heard through the parameter listener `watch_properties` installs.
+    /// The host's own writes are not among them: they name the listener as their
+    /// sender.
+    fn take_reported_edits(&mut self, _main: MainThreadMarker, out: &mut Vec<ParamEdit>) {
+        self.drain_edits(out);
+    }
+
+    fn dropped_reported_edits(&self) -> u64 {
+        self.edits.dropped()
+    }
+}
+
+impl Writes for AuLoaded {
+    /// None: an AU unit is written at the call; the writes its Processor marks
+    /// for a tick are its Controller's ([`Wraps::pending`]).
+    fn pending(&mut self) -> Vec<(ParamId, Normalized)> {
+        Vec::new()
+    }
+
+    /// Writes `kAudioUnitProperty_BypassEffect`: an AU's bypass is a unit
+    /// property, never a parameter. A unit that refuses the write loses it.
+    fn set_bypassed(&mut self, _main: MainThreadMarker, bypassed: bool) -> BypassWrite {
+        match self.set_bypass(bypassed) {
+            Ok(()) => BypassWrite::Sent,
+            Err(_) => BypassWrite::Lost,
+        }
+    }
+
+    /// Applied now (`AudioUnitSetParameter` is callable from any thread, so an
+    /// active unit takes it directly rather than through a queue to the
+    /// Processor). Normalized in, denormalized against the same table the
+    /// automation path uses, so the two cannot disagree about a range.
+    fn set_parameter(
+        &mut self,
+        main: MainThreadMarker,
+        id: ParamId,
+        value: Normalized,
+    ) -> Result<(), ParamWriteError> {
+        self.parameter_writable(main, id)?;
+        // Declared, so the table has its range.
+        if let Some(plain) = self.denormalize(id, value) {
+            // Recorded once the unit took the write: a refused one repeats nothing.
+            if parameters::set(self.unit(), id.get(), plain).is_ok()
+                && let Some(slot) = self.ranges.slot(id.get())
+            {
+                self.ranges.marks().record(slot, value);
+            }
+        }
+        Ok(())
+    }
+
+    fn load_state(
+        &mut self,
+        _main: MainThreadMarker,
+        bytes: &[u8],
+        _: StateUse,
+    ) -> PluginResult<()> {
+        self.set_class_info(bytes)
+            .map_err(|e| PluginError::State(e.to_string()))
+    }
+
+    /// [`PresetError::Unsupported`] for an id this format cannot address,
+    /// [`PresetError::Unlisted`] for a number the unit does not advertise in
+    /// `kAudioUnitProperty_FactoryPresets`, [`PresetError::Refused`] when the
+    /// unit rejects an advertised one (the AU is still renderable afterwards,
+    /// parameters untouched).
+    fn load_preset(&mut self, _main: MainThreadMarker, id: &PresetId) -> Result<(), PresetError> {
+        let number = au_selector(id).ok_or(PresetError::Unsupported)?;
+        if !self.factory_presets().iter().any(|p| p.number == number) {
+            return Err(PresetError::Unlisted);
+        }
+        self.load_factory_preset(number)
+            .map_err(|_| PresetError::Refused)
+    }
+}
+
+impl Control for AuLoaded {
+    /// The host gesture values the unit refused (an undeclared or read-only
+    /// parameter): AU writes the unit at the call, and a call's own refusal is
+    /// answered to its caller; the writes its Processor refuses are counted in
+    /// its blocks.
+    fn refused_edits(&self) -> tutti_rt::Tally<u64> {
+        self.refused.clone()
+    }
+
+    fn info(&self) -> &PluginDescriptor {
+        self.descriptor()
     }
 
     /// Writes the app's entries into the unit's own mapping table, which routes
@@ -485,15 +594,6 @@ impl Control for AuLoaded {
         self.is_bypassed().ok()
     }
 
-    /// Writes `kAudioUnitProperty_BypassEffect`: an AU's bypass is a unit
-    /// property, never a parameter. A unit that refuses the write loses it.
-    fn set_bypassed(&mut self, _main: MainThreadMarker, bypassed: bool) -> BypassWrite {
-        match self.set_bypass(bypassed) {
-            Ok(()) => BypassWrite::Sent,
-            Err(_) => BypassWrite::Lost,
-        }
-    }
-
     /// Plain, in the AU's own units: `ParamBounds`'s [`ParamMapping`] over the
     /// declared range (see it for why the display curves do not apply). `None`
     /// for an id the AU never declared.
@@ -523,29 +623,6 @@ impl Control for AuLoaded {
         Some(self.normalize(id.get(), plain))
     }
 
-    /// Applied now (`AudioUnitSetParameter` is callable from any thread, so an
-    /// active unit takes it directly rather than through a queue to the
-    /// Processor). Normalized in, denormalized against the same table the
-    /// automation path uses, so the two cannot disagree about a range.
-    fn set_parameter(
-        &mut self,
-        main: MainThreadMarker,
-        id: ParamId,
-        value: Normalized,
-    ) -> Result<(), ParamWriteError> {
-        self.parameter_writable(main, id)?;
-        // Declared, so the table has its range.
-        if let Some(plain) = self.denormalize(id, value) {
-            // Recorded once the unit took the write: a refused one repeats nothing.
-            if parameters::set(self.unit(), id.get(), plain).is_ok()
-                && let Some(slot) = self.ranges.slot(id.get())
-            {
-                self.ranges.marks().record(slot, value);
-            }
-        }
-        Ok(())
-    }
-
     /// From the range table, which holds every declared parameter and the ids
     /// the AU declared read-only.
     fn parameter_writable(
@@ -573,7 +650,7 @@ impl Control for AuLoaded {
     }
 
     /// The inverse, re-normalized so the result can be handed straight to
-    /// [`set_parameter`](Control::set_parameter).
+    /// [`set_parameter`](Writes::set_parameter).
     fn parameter_value_from_text(
         &self,
         _main: MainThreadMarker,
@@ -589,16 +666,6 @@ impl Control for AuLoaded {
             .map_err(|e| PluginError::State(e.to_string()))
     }
 
-    fn load_state(
-        &mut self,
-        _main: MainThreadMarker,
-        bytes: &[u8],
-        _: StateUse,
-    ) -> PluginResult<()> {
-        self.set_class_info(bytes)
-            .map_err(|e| PluginError::State(e.to_string()))
-    }
-
     /// The AU's factory presets. `AuPreset::number` is a **unit-assigned
     /// selector**, not a position, so the id is built from it and never from the
     /// enumeration index. `bank` is `None`: AU exposes one flat factory set.
@@ -609,63 +676,25 @@ impl Control for AuLoaded {
             .collect()
     }
 
-    /// [`PresetError::Unsupported`] for an id this format cannot address,
-    /// [`PresetError::Unlisted`] for a number the unit does not advertise in
-    /// `kAudioUnitProperty_FactoryPresets`, [`PresetError::Refused`] when the
-    /// unit rejects an advertised one (the AU is still renderable afterwards,
-    /// parameters untouched).
-    fn load_preset(&mut self, _main: MainThreadMarker, id: &PresetId) -> Result<(), PresetError> {
-        let number = au_selector(id).ok_or(PresetError::Unsupported)?;
-        if !self.factory_presets().iter().any(|p| p.number == number) {
-            return Err(PresetError::Unlisted);
-        }
-        self.load_factory_preset(number)
-            .map_err(|_| PresetError::Refused)
-    }
-
     /// `None` when the unit does not implement `kAudioUnitProperty_PresentPreset`:
     /// there is no honest value to fabricate.
     fn current_preset(&mut self, _main: MainThreadMarker) -> Option<PresetId> {
         self.current_preset_figure()
     }
 
-    fn rescan_parameters(&mut self, _main: MainThreadMarker, scope: RescanScope) {
-        if matches!(scope, RescanScope::Info | RescanScope::All) {
-            self.reread_ranges();
-        }
-    }
-
-    fn take_requests(&mut self, _main: MainThreadMarker, out: &mut Vec<Request>) {
-        out.extend(taken(&self.requests));
-    }
-
-    /// `OnActivation` where the unit takes `kAudioUnitProperty_OfflineRender`,
-    /// `Unsupported` where it refuses it (the property is optional). A unit
-    /// that sizes an oversampling or look-ahead buffer from the flag does so at
-    /// `AudioUnitInitialize`, so the mode is written before each activation.
-    fn render_mode_support(&self, _main: MainThreadMarker) -> RenderModeSupport {
-        if self.render_mode_accepted() {
-            RenderModeSupport::OnActivation
-        } else {
-            RenderModeSupport::Unsupported
-        }
-    }
-
-    /// The plugin's own edits (its editor moving a knob, with the gesture around
-    /// it), heard through the parameter listener `watch_properties` installs.
-    /// The host's own writes are not among them: they name the listener as their
-    /// sender.
-    fn take_reported_edits(&mut self, _main: MainThreadMarker, out: &mut Vec<ParamEdit>) {
-        self.drain_edits(out);
-    }
-
-    fn dropped_reported_edits(&self) -> u64 {
-        self.edits.dropped()
-    }
-
     /// Audio Unit has no host-side main-thread refusal: none is counted.
     fn refused_off_thread_calls(&self) -> tutti_units::Calls {
         tutti_units::Calls::ZERO
+    }
+
+    /// The plugin's calls into a host callback that panicked, each contained.
+    fn panicked_callbacks(&self) -> tutti_units::Calls {
+        self.panicked_callbacks.get()
+    }
+
+    /// Audio Unit has no host log a plugin writes to: none is lost.
+    fn log_lines_lost(&self) -> tutti_units::Losses {
+        tutti_units::Losses::NONE
     }
 }
 

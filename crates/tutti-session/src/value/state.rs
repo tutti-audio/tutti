@@ -13,6 +13,7 @@ use std::sync::{Arc, MutexGuard, Weak};
 use tutti_graph::{
     DeclaredUnit, EffectiveCell, ErasedPublished, ErasedSetting, NodeKey, ParamSet, PassError,
 };
+use tutti_modulation::{RouteKey, TargetKey};
 use tutti_rt::Mutex;
 use tutti_rt::ParamCell;
 use tutti_units::UnitAddr;
@@ -422,23 +423,31 @@ impl ValueTable {
         );
     }
 
-    /// Forgets the targets of what is declared on `node`'s params and mix and
-    /// on the edges that touch it (a range, a route's depth), the moment the
-    /// node leaves the graph: a call that names them fails at the call, not
-    /// at the next update. Control thread.
-    pub(crate) fn retire_declared_on(&self, node: NodeKey) {
-        let touches = |target: &crate::ModTarget| match target {
-            crate::ModTarget::Param(p) => p.node == node,
-            crate::ModTarget::Mix(m) => m.node == node,
-            crate::ModTarget::Edge(e) => e.touches(node),
-        };
+    /// Forgets every slot declared on the targets `touches` names, the moment
+    /// what carries them leaves the graph: a range, an automation, a route's
+    /// depth, polarity and curve (a route-keyed slot is on the target
+    /// `route_target` gives its route). A call that names them fails at the
+    /// call, not at the next update. Control thread.
+    pub(crate) fn retire_declared(
+        &self,
+        touches: impl Fn(&TargetKey) -> bool,
+        route_target: impl Fn(RouteKey) -> Option<TargetKey>,
+    ) {
+        let on_route = |route: RouteKey| route_target(route).is_some_and(|t| touches(&t));
         let gone: Vec<_> = self
             .params
             .lock()
             .slots
             .extract_if(.., |id, _| match id {
                 SlotId::Range(target)
-                | SlotId::RouteDepth(super::slot::DepthKey::Into(_, target)) => touches(target),
+                | SlotId::Automation(target)
+                | SlotId::RouteDepth(super::slot::DepthKey(_, target)) => touches(target),
+                SlotId::RoutePolarity(
+                    super::slot::ShapeKey::Route(route) | super::slot::ShapeKey::Scale(route),
+                )
+                | SlotId::RouteCurve(
+                    super::slot::ShapeKey::Route(route) | super::slot::ShapeKey::Scale(route),
+                ) => on_route(*route),
                 _ => false,
             })
             .collect();

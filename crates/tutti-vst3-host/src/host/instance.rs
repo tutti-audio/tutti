@@ -239,25 +239,33 @@ impl<T: Vst3Sample> Staged<T> {
             },
             input: InputStaging {
                 buses: in_scratch,
-                events: EventList::input(),
+                events: EventList::input(loaded.panics()),
                 // A UMP Group is an event input bus: its number.
                 stager: event_groups.map_or_else(Stager::without_buses, Stager::new),
-                param_changes: ParameterChangesImpl::with_queues(chunk_queues, floor, input_pool),
+                param_changes: ParameterChangesImpl::with_queues(
+                    chunk_queues,
+                    floor,
+                    input_pool,
+                    loaded.panics(),
+                ),
             },
             output: OutputStaging {
                 buses: out_scratch,
-                events: EventList::output(),
+                events: EventList::output(loaded.panics()),
                 // The plugin fills this one through `addPoint`, which cannot
                 // borrow a block: every queue has `MIN_POINT_ROOM`, no pool.
                 param_changes: ParameterChangesImpl::with_queues(
                     param_queues,
                     MIN_POINT_ROOM,
                     PointPool::default(),
+                    loaded.panics(),
                 ),
                 emitted_midi: RtMidiEvents::new(),
                 emitted_stream: Box::new(OutputStream::new()),
                 lost_told: 0,
                 emitted_lost: 0,
+                emitted_busy: 0,
+                busy_told: 0,
                 emitted_param_changes,
             },
             midi_learn: loaded.midi_learn.producer(),

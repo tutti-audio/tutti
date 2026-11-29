@@ -21,9 +21,9 @@ use tutti_curve::{Breakpoint, Trajectory};
 use tutti_graph::NodeKey;
 use tutti_graph::{
     Cx, Editor, EventEdge, EventInputPort, EventOutputPort, Executor, ForkByClone, ForkTarget,
-    InEvents, Io, Law, Node, Offset, OutEvents, ParamEvent, ParamIn, ParamKind, ParamRange,
-    ParamSegment, Prepare, RenderMode, Shape, Status, TransportChanges, TransportPosition,
-    control_in, declick_frames,
+    InEvents, Io, Law, Node, Offset, OutEvents, ParamEvent, ParamIn, ParamKind, ParamSegment,
+    Prepare, RenderMode, Shape, Status, TransportChanges, TransportPosition, control_in,
+    declick_frames,
 };
 use tutti_graph::{OutputPort, PortSource};
 use tutti_modulation::{
@@ -35,6 +35,7 @@ use tutti_nodes::automation::{
     ControlLaneNode, ForeignLaneConfig, LaneControls, LaneKind, PortLane, UnitLaneConfig,
 };
 use tutti_rt::ParamCell;
+use tutti_units::ParamRange;
 use tutti_units::{
     Beat, BeatsPerCycle, Bipolar, Bpm, Frame, Hz, Normalized, ParamId, ParamKey, Phase,
     PhaseIncrement, SampleRate, Samples, UnitParam,

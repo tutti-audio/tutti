@@ -25,8 +25,8 @@ use super::PluginBridge;
 use crate::client::audio::IpcThread;
 use crate::transport::shm::RING_SLOTS;
 use crate::{
-    AudioReply, AudioRequest, AudioSlab, ControlFrame, ControlReply, ControlRequest, Framed, News,
-    ReqId, Request, SlabHandle, SlabLayout,
+    AttachedRequest, AudioReply, AudioRequest, AudioSlab, ControlFrame, ControlReply,
+    ControlRequest, Framed, News, ReqId, Request, SlabHandle, SlabLayout,
 };
 use std::io::{Read, Write};
 use std::sync::Arc;
@@ -168,11 +168,12 @@ impl Wire for Request {
 
     fn follow(body: &ControlRequest, stream: &Stream) {
         match body {
-            ControlRequest::SetupSharedMemory { slab, .. } => {
+            ControlRequest::Attached(AttachedRequest::SetupSharedMemory { slab, .. }) => {
                 SlabHandle::receive(crate::transport::connection(stream), slab.clone())
                     .expect("the slab follows its setup");
             }
-            ControlRequest::LoadState { blob, .. } | ControlRequest::StageState { blob, .. } => {
+            ControlRequest::Attached(AttachedRequest::LoadState { blob, .. })
+            | ControlRequest::Attached(AttachedRequest::StageState { blob, .. }) => {
                 Blob::receive(crate::transport::connection(stream), blob.clone())
                     .expect("the object follows its state");
             }
@@ -471,6 +472,7 @@ impl MockServer {
             control_stream,
             tutti_plugin_types::PluginRef::file("test.vst3"),
             tutti_plugin_types::PluginFormat::Vst3,
+            false,
             Some(crate::EditorLoader::new(
                 no_editor,
                 tutti_fixtures::detached_work(),
@@ -1022,13 +1024,15 @@ fn the_servers_loss_counts_are_heard() {
                 lanes_lost: 1,
                 nonfinite_blocks: tutti_units::Blocks::new(6),
                 flushes_failed: tutti_units::Calls::new(7),
+                panicked_callbacks: tutti_units::Calls::new(2),
+                log_lines_lost: 8,
             }],
             Box::new(mode_took()),
         ),
         ControlRequest::GetCurrentPreset => Action::Reply(Box::new(applied_fence())),
         _ => Action::Silent,
     });
-    let heard: Arc<Mutex<Vec<(u64, u64, u64, u64, u64, u64, u64)>>> =
+    let heard: Arc<Mutex<Vec<(u64, u64, u64, u64, u64, u64, u64, u64, u64)>>> =
         Arc::new(Mutex::new(Vec::new()));
     let sink = Arc::clone(&heard);
     mock.bridge.audio().set_listener(Some(Arc::new(move |ev| {
@@ -1041,6 +1045,8 @@ fn the_servers_loss_counts_are_heard() {
                 losses.lanes_lost,
                 losses.nonfinite_blocks.get(),
                 losses.flushes_failed.get(),
+                losses.panicked_callbacks.get(),
+                losses.log_lines_lost.lost,
             ));
         }
     })));
@@ -1052,7 +1058,7 @@ fn the_servers_loss_counts_are_heard() {
     tutti_fixtures::wait_until("the counts to be heard", NOTICE_TIMEOUT, || {
         !heard.lock().is_empty()
     });
-    assert_eq!(*heard.lock(), [(3, 2, 5, 4, 1, 6, 7)]);
+    assert_eq!(*heard.lock(), [(3, 2, 5, 4, 1, 6, 7, 2, 8)]);
 }
 
 /// A handle to a real slab of `layout`: what the host sends, to a mock server
@@ -1068,7 +1074,7 @@ fn a_handle(layout: &SlabLayout) -> SlabHandle {
 fn a_slab_setup_is_answered_refused_or_given_up_on_within_the_deadline() {
     let layout = stereo_layout();
     let ready = MockServer::start("slab-ready", |msg| match msg {
-        ControlRequest::SetupSharedMemory { .. } => {
+        ControlRequest::Attached(AttachedRequest::SetupSharedMemory { .. }) => {
             Action::Reply(Box::new(ControlReply::SharedMemoryReady))
         }
         _ => Action::Silent,
@@ -1082,11 +1088,13 @@ fn a_slab_setup_is_answered_refused_or_given_up_on_within_the_deadline() {
     );
 
     let refusing = MockServer::start("slab-refused", |msg| match msg {
-        ControlRequest::SetupSharedMemory { .. } => Action::Reply(Box::new(ControlReply::Error {
-            error: tutti_plugin_types::ServerError::SlabNotOpened {
-                reason: "the slab does not open".into(),
-            },
-        })),
+        ControlRequest::Attached(AttachedRequest::SetupSharedMemory { .. }) => {
+            Action::Reply(Box::new(ControlReply::Error {
+                error: tutti_plugin_types::ServerError::SlabNotOpened {
+                    reason: "the slab does not open".into(),
+                },
+            }))
+        }
         _ => Action::Silent,
     });
     assert!(
@@ -1111,7 +1119,7 @@ fn a_slab_setup_is_answered_refused_or_given_up_on_within_the_deadline() {
     assert!(!answered, "no answer is a refusal");
 
     let dying = MockServer::start("slab-dies", |msg| match msg {
-        ControlRequest::SetupSharedMemory { .. } => Action::Die,
+        ControlRequest::Attached(AttachedRequest::SetupSharedMemory { .. }) => Action::Die,
         _ => Action::Silent,
     });
     let dying_bridge = Arc::clone(&dying.bridge);
@@ -1507,6 +1515,7 @@ fn a_reply_to_a_block_never_sent_is_a_protocol_error() {
                 refused: false,
                 writes: crate::BlockWrites::Handed,
                 refusals: Default::default(),
+                lines: Default::default(),
             })),
             _ => Action::Silent,
         },
@@ -2109,7 +2118,7 @@ fn a_stalled_load_state_fails_typed_and_leaves_the_bridge_healthy() {
     let mock = MockServer::start_with_state_timeout("stalled-load", STATE_TIMEOUT, move |msg| {
         match msg {
             // The object is accepted and never acknowledged.
-            ControlRequest::LoadState { .. } => Action::Silent,
+            ControlRequest::Attached(AttachedRequest::LoadState { .. }) => Action::Silent,
             ControlRequest::GetParameterList => {
                 Action::Reply(Box::new(ControlReply::ParameterList {
                     parameters: Vec::new(),
@@ -2149,9 +2158,11 @@ fn a_load_state_refusal_the_server_typed_reaches_the_caller_typed() {
     };
     let sent = refusal.clone();
     let mock = MockServer::start("typed-state-refusal", move |msg| match msg {
-        ControlRequest::LoadState { .. } => Action::Reply(Box::new(ControlReply::StateLoaded {
-            error: Some(sent.clone()),
-        })),
+        ControlRequest::Attached(AttachedRequest::LoadState { .. }) => {
+            Action::Reply(Box::new(ControlReply::StateLoaded {
+                error: Some(sent.clone()),
+            }))
+        }
         _ => Action::Silent,
     });
     let bridge = Arc::clone(&mock.bridge);
@@ -2171,9 +2182,11 @@ fn a_load_state_refusal_the_server_typed_reaches_the_caller_typed() {
 #[test]
 fn a_state_load_answered_with_another_reply_is_unexpected() {
     let mock = MockServer::start("wrong-state-reply", |msg| match msg {
-        ControlRequest::LoadState { .. } => Action::Reply(Box::new(ControlReply::ParameterList {
-            parameters: Vec::new(),
-        })),
+        ControlRequest::Attached(AttachedRequest::LoadState { .. }) => {
+            Action::Reply(Box::new(ControlReply::ParameterList {
+                parameters: Vec::new(),
+            }))
+        }
         _ => Action::Silent,
     });
     let bridge = Arc::clone(&mock.bridge);
@@ -2570,9 +2583,65 @@ fn answer_blocks(msg: AudioRequest) -> Action {
             refused: false,
             writes: crate::BlockWrites::Handed,
             refusals: Default::default(),
+            lines: Default::default(),
         })),
         _ => Action::Silent,
     }
+}
+
+/// **The lines of two replies drained together are kept to a block's room and
+/// the rest are counted, not dropped quietly**: each reply carries four lines
+/// (the most a block carries), both are queued when the audio side drains them,
+/// and the drain keeps the first four in order and reports the other four.
+#[test]
+fn lines_past_a_blocks_room_are_counted_when_replies_are_drained_together() {
+    let mut mock = MockServer::start_lanes(
+        "lines-merge",
+        |msg| match msg {
+            AudioRequest::ProcessAudio(data) => {
+                let tag = if data.seq == 1 { "first" } else { "second" };
+                Action::Audio(Box::new(AudioReply::AudioProcessed {
+                    latency_us: 0,
+                    seq: data.seq,
+                    midi_out: Default::default(),
+                    status: Default::default(),
+                    refused: false,
+                    writes: crate::BlockWrites::Handed,
+                    refusals: Default::default(),
+                    lines: (0..tutti_plugin_types::MAX_LINES)
+                        .map(|_| {
+                            tutti_plugin_types::RtRecord::line(
+                                tutti_plugin_types::RtLevel::Info,
+                                tutti_plugin_types::RtTarget::Plugin,
+                                tag,
+                            )
+                        })
+                        .collect(),
+                }))
+            }
+            _ => Action::Silent,
+        },
+        |_| Action::Silent,
+    );
+    hold_replies(&mock);
+    submit_block(&mock.bridge, 1);
+    submit_block(&mock.bridge, 2);
+    tutti_fixtures::wait_until("both replies to be queued", NOTICE_TIMEOUT, || {
+        mock.bridge.audio().block_counts().replies >= Chunks::new(2)
+    });
+    let (mut midi, mut status, mut refusals) = Default::default();
+    let (mut lines, mut dropped) = (tutti_plugin_types::LineVec::new(), 0);
+    assert!(mock.replies.take(
+        2,
+        &mut midi,
+        &mut status,
+        &mut refusals,
+        &mut lines,
+        &mut dropped
+    ));
+    let texts: Vec<_> = lines.iter().filter_map(|l| l.text()).collect();
+    assert_eq!(texts, ["first"; 4], "the first reply's, in order");
+    assert_eq!(dropped, 4, "the second reply's, counted");
 }
 
 /// Gives each block's reply up to `NOTICE_TIMEOUT`, so no block is abandoned at
@@ -2585,8 +2654,15 @@ fn hold_replies(mock: &MockServer) {
 /// Whether block `seq` has been answered on the ring.
 fn answered(mock: &mut MockServer, seq: u64) -> bool {
     let (mut midi, mut status, mut refusals) = Default::default();
-    mock.replies
-        .take(seq, &mut midi, &mut status, &mut refusals)
+    let (mut lines, mut dropped) = Default::default();
+    mock.replies.take(
+        seq,
+        &mut midi,
+        &mut status,
+        &mut refusals,
+        &mut lines,
+        &mut dropped,
+    )
 }
 
 /// A control lane that holds the first `GetParameter` until `release` says go,
@@ -2721,7 +2797,7 @@ fn a_control_call_on_a_full_queue_is_busy() {
         .bridge
         .audio()
         .set_automation_state_rt(tutti_plugin_types::AutomationMode::Off)
-        == tutti_plugin_types::Delivered::Yes
+        .is_ok()
     {}
 
     let refused = mock.bridge.audio().commands_refused_cell();
@@ -2906,6 +2982,7 @@ fn scripted_server(
                     refused,
                     writes,
                     refusals: Default::default(),
+                    lines: Default::default(),
                 }))
             }
             AudioRequest::ApplyParameters { id, param_changes } => {
@@ -3128,6 +3205,37 @@ fn a_write_from_before_a_reset_is_not_sent_after_it() {
     assert_eq!(*seen.lock(), [0.5], "only the first block carried it");
 }
 
+/// **A write made before a load is not carried after it, and one made after is**:
+/// the load replaced the value the earlier write was written against, so no block
+/// takes it from its slot; a write made after the load rides the next block.
+#[test]
+fn a_write_made_before_a_load_is_not_carried_after_it() {
+    let (mut mock, _release, seen) =
+        scripted_server(crate::ApplyOutcome::Applied, Held::None, handed);
+    let audio = mock.bridge.audio().clone();
+    audio
+        .write_parameter(ParamId::new(1), tutti_units::Normalized::of(0.875))
+        .expect("declared");
+    audio.reset_host_edits();
+    submit_block(&mock.bridge, 1);
+    tutti_fixtures::wait_until("the first block's answer", NOTICE_TIMEOUT, || {
+        answered(&mut mock, 1)
+    });
+    assert_eq!(
+        *seen.lock(),
+        [] as [f64; 0],
+        "the stale write is not carried"
+    );
+    audio
+        .write_parameter(ParamId::new(1), tutti_units::Normalized::of(0.25))
+        .expect("declared");
+    submit_block(&mock.bridge, 2);
+    tutti_fixtures::wait_until("the second block's answer", NOTICE_TIMEOUT, || {
+        answered(&mut mock, 2)
+    });
+    assert_eq!(*seen.lock(), [0.25], "a write after the load is carried");
+}
+
 /// **A crashed plugin reads its pending writes as lost, not as delivered**: the
 /// write is still listed, so a save or a recovery replays it.
 #[test]
@@ -3337,7 +3445,7 @@ fn a_control_command_pushed_after_a_block_reaches_the_server_after_it() {
         mock.bridge
             .audio()
             .set_automation_state_rt(tutti_plugin_types::AutomationMode::Reading),
-        tutti_plugin_types::Delivered::Yes
+        Ok(())
     );
     release_tx.send(()).expect("the control lane is waiting");
     tutti_fixtures::wait_until("the block to be answered", NOTICE_TIMEOUT, || {

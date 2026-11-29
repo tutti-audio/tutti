@@ -23,7 +23,7 @@ fn handle() -> (PluginHandle, FakePlugin) {
 }
 
 fn handle_over(control: Arc<dyn tutti_plugin_host::MainThreadControl>) -> PluginHandle {
-    PluginHandle::from_backend(
+    PluginHandle::in_process(
         Arc::new(Inert::default()),
         Some(control),
         tutti_plugin_types::PluginDescriptor::new("", tutti_plugin_types::PluginClass::Unknown),
@@ -237,14 +237,22 @@ impl tutti_plugin_host::MainThreadControl for Draining {
         f(&mut self.plugin.clone());
     }
 
+    fn lend_writes(&self, f: &mut dyn FnMut(&mut dyn tutti_plugin_types::Writes)) {
+        f(&mut self.plugin.clone());
+    }
+
+    fn lend_edit_passes(&self, f: &mut dyn FnMut(&mut dyn tutti_plugin_types::EditPasses)) {
+        f(&mut self.plugin.clone());
+    }
+
     fn restoring(
         &self,
-        f: &mut dyn FnMut(&mut dyn tutti_plugin_types::Control),
+        f: &mut dyn FnMut(&mut dyn tutti_plugin_types::Writes),
     ) -> std::task::Poll<()> {
         if self.draining.load(std::sync::atomic::Ordering::Acquire) {
             return std::task::Poll::Pending;
         }
-        self.lend(f);
+        self.lend_writes(f);
         std::task::Poll::Ready(())
     }
 
@@ -338,7 +346,7 @@ fn hosted_answering() -> (Session, Key<AnyPlugin>, Inert) {
         refuse: Arc::clone(&backend.refuse),
         sent: Arc::clone(&backend.sent),
     };
-    let handle = PluginHandle::from_backend(
+    let handle = PluginHandle::in_process(
         Arc::new(backend),
         Some(control),
         tutti_plugin_types::PluginDescriptor::new("", tutti_plugin_types::PluginClass::Unknown),

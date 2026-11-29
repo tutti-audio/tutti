@@ -88,7 +88,7 @@ tutti_graph::declare_params!([V: InstrumentVoice] NoteInstrument<V>,
 /// one MIDI event input, each event applied on its frame. MIDI 1.0 and 2.0 channel voice
 /// messages and the Universal System Exclusive of its Group are read; the master volume is its
 /// `Volume` param. A stolen voice is cut at once. It is an instrument for
-/// `Session::add_instrument`.
+/// an `InstrumentDecl` of `tutti-session`.
 ///
 /// ```
 /// use std::num::NonZeroUsize;

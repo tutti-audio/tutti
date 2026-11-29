@@ -162,12 +162,12 @@ impl MidiOut {
     /// # Errors
     /// The unit refused the callback: it then renders without MIDI output, and
     /// the activation records the refusal ([`AuProcessor::midi_out_refusal`]).
-    pub(crate) fn install(unit: &Unit) -> Result<Option<Self>> {
+    pub(crate) fn install(unit: &Unit, panics: tutti_rt::PanicTally) -> Result<Option<Self>> {
         if midi_out::midi_output_info(unit).is_none_or(|info| info.stream_count() == 0) {
             return Ok(None);
         }
         let queue = MidiQueue::new();
-        let registration = midi_out::install(unit, queue.sink())?;
+        let registration = midi_out::install(unit, queue.sink(), panics)?;
         Ok(Some(Self {
             registration: Some(registration),
             queue,
@@ -739,7 +739,10 @@ impl AuProcessor {
                     // point at its head, as a host that cannot place points.
                     // `AudioUnitSetParameter` applies it without notifying
                     // anyone; the control tick tells the listeners.
-                    let _ = crate::parameters::set(&self.unit, id, plain);
+                    // A status the unit answers is a refused write, counted.
+                    if crate::parameters::set(&self.unit, id, plain).is_err() {
+                        out.count_params_refused(1);
+                    }
                     table.marks().tell(slot);
                 }
             }
@@ -863,7 +866,9 @@ impl Processor for AuProcessor {
             if table.is_non_realtime(id) {
                 table.marks().defer(slot, plain);
             } else {
-                let _ = crate::parameters::set(&self.unit, id, plain);
+                // A status the unit answers is a refused write, as a
+                // parameter it does not declare is: the flush answers an error.
+                refused |= crate::parameters::set(&self.unit, id, plain).is_err();
                 table.marks().tell(slot);
             }
         }

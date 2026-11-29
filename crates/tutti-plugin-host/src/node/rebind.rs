@@ -351,6 +351,7 @@ mod tests {
     use tutti_graph::{
         Env, Node, Offset, ParamEvent, ParamRamp, PlayClock, TransportChanges, TransportPosition,
     };
+    use tutti_plugin_types::Driven as _;
     use tutti_plugin_types::fake::{Call, FakeLoaded, FakePlugin};
     use tutti_plugin_types::{Control, Layout, Loaded, PluginInvalidation, Prepare, Request};
     use tutti_tempo::TempoMap;

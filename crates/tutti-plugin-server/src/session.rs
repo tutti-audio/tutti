@@ -5,6 +5,7 @@
 //! describing what the transport loop should do next. Because it has no `async` and no `Transport`
 //! dependency, it's unit-testable without tokio or sockets.
 
+use std::convert::Infallible;
 use tutti_platform::Instant;
 
 mod handlers;
@@ -15,15 +16,14 @@ use crate::served::AnyServer;
 use crate::ties::Ties;
 use dpi::Size;
 use tutti_plugin_ipc::{
-    AudioSlab, ControlReply, ControlRequest, Handling, News, Reaction, SlabHandle, SlabLayout,
-    Working, serve,
+    ControlRequest, Handling, LaneOpened, News, Reaction, StateLoaded, StateStaged, Working, serve,
 };
 use tutti_plugin_ipc_ffi::Ready;
 #[cfg(all(test, feature = "clap"))]
 use tutti_plugin_types::fake::{at_frame, unit_value};
 use tutti_plugin_types::{
-    EditorError, MainThreadMarker, MainWork, MainWorkHandle, PluginError, PluginResult,
-    RateRefusalCause, ServerError, StateError, StateUse, Wakeups, WindowHandle,
+    Control, EditorError, MainThreadMarker, MainWork, MainWorkHandle, PluginError, PluginResult,
+    RateRefusalCause, ServerError, StateError, Wakeups, WindowHandle, Writes,
 };
 
 /// What the main thread holds of one hosted plugin, and the dispatch over the
@@ -129,7 +129,11 @@ impl Session {
     /// [`Reaction::None`] where it expects one hangs it until its timeout.
     /// Plugin-level failures — a load that fails, a request with no plugin
     /// loaded — come back as an error-carrying `Reply`.
-    pub(crate) fn handle(&mut self, main: MainThreadMarker, msg: ControlRequest) -> Reaction {
+    pub(crate) fn handle(
+        &mut self,
+        main: MainThreadMarker,
+        msg: ControlRequest<Infallible>,
+    ) -> Reaction {
         self.handle_with(main, msg, &mut |_| {})
     }
 
@@ -141,7 +145,7 @@ impl Session {
     pub(crate) fn handle_with(
         &mut self,
         main: MainThreadMarker,
-        msg: ControlRequest,
+        msg: ControlRequest<Infallible>,
         interim: &mut dyn FnMut(Working),
     ) -> Reaction {
         let reaction = serve(self, &mut Handling::new(main, interim), msg);
@@ -150,42 +154,6 @@ impl Session {
         // runs with it.
         self.publish();
         reaction
-    }
-
-    /// Maps the slab the host sent, and hands it to the render thread.
-    ///
-    /// **Always answered**: a slab this side cannot open, or a render thread that
-    /// does not take it, is the host's to hear of as a reply, not the end of the
-    /// session, and the answer is `SharedMemoryReady` only once the render thread
-    /// holds the slab.
-    pub(crate) fn setup_slab(&mut self, slab: &SlabHandle, layout: SlabLayout) -> Reaction {
-        let reply = match AudioSlab::open(slab, layout) {
-            // The scratch is sized by the attach, to the most a block may carry;
-            // the render thread refuses any block longer.
-            Ok(opened) => match self.render.attach_slab(opened) {
-                Ok(()) => ControlReply::SharedMemoryReady,
-                Err(e) => ControlReply::Error {
-                    error: ServerError::SlabNotTaken {
-                        reason: e.to_string(),
-                    },
-                },
-            },
-            Err(e) => ControlReply::Error {
-                error: ServerError::SlabNotOpened {
-                    reason: e.to_string(),
-                },
-            },
-        };
-        reply.into()
-    }
-
-    /// The answer to an `OpenLane` once the audio lane is open: refused in a
-    /// reply, the open lane untouched.
-    pub(crate) fn refuse_second_lane(&self) -> Reaction {
-        ControlReply::Error {
-            error: ServerError::LaneAlreadyOpen,
-        }
-        .into()
     }
 
     /// Leaves the loaded plugin as a panic in a call into it does.
@@ -197,6 +165,18 @@ impl Session {
     /// Whether the loaded plugin is lost (a call into it panicked).
     pub(crate) fn plugin_lost(&self) -> bool {
         self.plugin.as_ref().is_some_and(|p| p.plugin().is_lost())
+    }
+
+    /// The loaded plugin's control surface: `None` when no plugin is loaded or
+    /// it is lost.
+    fn control(&mut self) -> Option<&mut dyn Control> {
+        self.plugin.as_mut()?.plugin_mut().control_mut()
+    }
+
+    /// The loaded plugin's writes ([`ServerPlugin::writes_mut`](crate::served::ServerPlugin::writes_mut)): `None` when no
+    /// plugin is loaded or it is lost.
+    fn writes(&mut self) -> Option<&mut dyn Writes> {
+        self.plugin.as_mut()?.plugin_mut().writes_mut()
     }
 
     /// Whether a plugin is loaded.
@@ -232,7 +212,9 @@ impl Session {
             .iter()
             .any(|e| matches!(e, News::PluginParamTitlesChanged | News::PluginReloaded))
         {
-            let params = plugin.plugin().parameter_count(main);
+            let params = self
+                .control()
+                .map_or(0, |control| control.parameter_count(main));
             self.render.fit_params(params);
         }
         self.publish();
@@ -317,19 +299,19 @@ impl Session {
 
     /// Tells the plugin's edit controller of the values the blocks since the
     /// last tick carried, each parameter's newest
-    /// ([`Control::inform_controller`](tutti_plugin_types::Control::inform_controller)):
+    /// ([`Writes::inform_controller`]):
     /// the component has them through the block, and the controller hears them
     /// on the main thread, as a VST3 host informs both halves.
     fn inform_controller(&mut self, main: MainThreadMarker) {
-        let (Some(reader), Some(control)) = (
+        let (Some(reader), Some(writes)) = (
             self.informs.as_mut(),
             self.plugin
                 .as_mut()
-                .and_then(|p| p.plugin_mut().control_mut()),
+                .and_then(|p| p.plugin_mut().writes_mut()),
         ) else {
             return;
         };
-        reader.drain(|id, value| control.inform_controller(main, id, value));
+        reader.drain(|id, value| writes.inform_controller(main, id, value));
     }
 
     /// Forgets the values no tick has told the controller of: a state or a
@@ -434,56 +416,23 @@ impl Session {
         }
     }
 
-    /// Forgets a state staged for a load that has not come: the stage belongs to
-    /// the one load that declares it.
-    fn discard_staged(&mut self) {
-        self.staged = None;
-    }
-
-    /// Keeps `state`, which arrived as an object, for the next load. Answers as
-    /// a load does, `error: None` meaning staged: nothing is applied until
-    /// `LoadPlugin`.
-    pub(crate) fn stage_state(&mut self, state: Vec<u8>) -> Reaction {
-        self.staged = Some(state);
-        ControlReply::StateStaged { error: None }.into()
-    }
-
     /// Answers a state whose object the transport refused (`error` says why),
     /// the stream still in step. A refused stage leaves nothing staged: the next
     /// load must not restore a stage left by an earlier request.
     pub(crate) fn refuse_state(&mut self, staging: bool, error: StateError) -> Reaction {
         let error = Some(error);
         if staging {
-            self.discard_staged();
-            ControlReply::StateStaged { error }.into()
+            self.staged = None;
+            StateStaged { error }.into()
         } else {
-            ControlReply::StateLoaded { error }.into()
+            StateLoaded { error }.into()
         }
     }
 
-    /// Applies `state`, which arrived as an object, to the plugin that is open.
-    ///
-    /// Always answers, so the host's waiting caller is never left guessing:
-    /// every path produces a `StateLoaded`, "no plugin loaded" included, which
-    /// is a refusal rather than a silence.
-    pub(crate) fn load_state(
-        &mut self,
-        main: MainThreadMarker,
-        state: &[u8],
-        state_use: StateUse,
-    ) -> Reaction {
-        self.forget_informs();
-        let error = match self.plugin.as_mut() {
-            None => Some(StateError::NoPlugin),
-            Some(plugin) => plugin
-                .plugin_mut()
-                .load_state(main, state, state_use)
-                .err()
-                .map(StateError::from),
-        };
-        self.forget_informs();
-        self.publish();
-        ControlReply::StateLoaded { error }.into()
+    /// The answer to an `OpenLane` once the audio lane is open: refused, the
+    /// open lane untouched.
+    pub(crate) fn refuse_second_lane(&self) -> Reaction {
+        Err::<LaneOpened, _>(ServerError::LaneAlreadyOpen).into()
     }
 }
 
@@ -514,8 +463,12 @@ mod tests {
     use super::*;
 
     use tutti_buffers::FloatWidth;
-    use tutti_plugin_ipc::StagedState;
-    use tutti_plugin_types::IpcResult;
+    use tutti_plugin_ipc::{
+        AudioSlab, ControlReply, HandleAttached, LoadState, SetupSharedMemory, SharedMemoryReady,
+        SlabHandle, SlabLayout, StageState, StagedState,
+    };
+    use tutti_plugin_ipc_ffi::Blob;
+    use tutti_plugin_types::{IpcResult, StateError, StateUse};
 
     /// What a test reads of a [`Reaction`].
     trait ReactionExt {
@@ -601,8 +554,50 @@ mod tests {
         }
 
         /// One message of the control connection, on the session.
-        fn handle(&mut self, main: MainThreadMarker, msg: ControlRequest) -> Reaction {
+        fn handle(&mut self, main: MainThreadMarker, msg: ControlRequest<Infallible>) -> Reaction {
             self.session.handle(main, msg)
+        }
+
+        /// A `LoadState` of `state`, as the transport delivers it with its object.
+        fn load_state(
+            &mut self,
+            main: MainThreadMarker,
+            state: &[u8],
+            state_use: StateUse,
+        ) -> Reaction {
+            let blob = Blob::create(state).expect("a blob");
+            let msg = LoadState {
+                state_use,
+                len: state.len() as u64,
+                blob: blob.wire(),
+            };
+            let handled = self.session.handle_attached(main, msg, state.to_vec());
+            handled.into()
+        }
+
+        /// A `SetupSharedMemory` of `layout` and the slab `slab`, as the transport
+        /// delivers it with its object.
+        fn setup_slab(
+            &mut self,
+            slab: SlabHandle,
+            layout: SlabLayout,
+        ) -> Result<SharedMemoryReady, ServerError> {
+            let msg = SetupSharedMemory {
+                slab: slab.wire(),
+                layout,
+            };
+            self.session.handle_attached(main_thread(), msg, slab)
+        }
+
+        /// A `StageState` of `state`, as the transport delivers it with its object.
+        fn stage_state(&mut self, state: Vec<u8>) -> Reaction {
+            let blob = Blob::create(&state).expect("a blob");
+            let msg = StageState {
+                len: state.len() as u64,
+                blob: blob.wire(),
+            };
+            let handled = self.session.handle_attached(main_thread(), msg, state);
+            handled.into()
         }
 
         /// One message of the audio connection, on the render side.
@@ -889,7 +884,7 @@ mod tests {
     /// variant so a failure says which one.
     #[test]
     fn every_request_is_answered_with_no_plugin_loaded() {
-        let cases: Vec<(&str, ControlRequest)> = vec![
+        let cases: Vec<(&str, ControlRequest<Infallible>)> = vec![
             (
                 "GetParameter",
                 ControlRequest::GetParameter {
@@ -1103,9 +1098,11 @@ mod tests {
             vec![tutti_plugin_types::ChannelLayout::STEREO],
             vec![tutti_plugin_types::ChannelLayout::STEREO],
         );
-        let reply = s.session.setup_slab(&shorter, longer);
         assert!(
-            matches!(reply, Reaction::Reply(ControlReply::Error { .. })),
+            matches!(
+                s.setup_slab(shorter, longer),
+                Err(ServerError::SlabNotOpened { .. })
+            ),
             "the host hears the refusal"
         );
         assert!(!s.side().has_slab(), "nothing was attached");
@@ -1115,21 +1112,10 @@ mod tests {
         ));
     }
 
-    /// **A lane open that reaches the session without its end, and one for a lane
-    /// already open, are each refused in a reply by name.**
+    /// **A lane open for a lane already open is refused in a reply by name.**
     #[test]
-    fn a_lane_open_is_refused_without_its_end_and_when_already_open() {
-        let mut s = Rig::new();
-        let bare = ControlRequest::OpenLane {
-            lane: tutti_plugin_ipc::Lane::Audio,
-            wire: tutti_plugin_ipc::LaneWire::fresh().unwrap(),
-        };
-        assert!(matches!(
-            s.handle(main_thread(), bare),
-            Reaction::Reply(ControlReply::Error {
-                error: ServerError::LaneWithoutEnd
-            })
-        ));
+    fn a_lane_open_is_refused_when_already_open() {
+        let s = Rig::new();
         assert!(matches!(
             s.session.refuse_second_lane(),
             Reaction::Reply(ControlReply::Error {
@@ -1138,11 +1124,9 @@ mod tests {
         ));
     }
 
-    /// **A setup is answered ready only once the render thread holds the slab**,
-    /// and a `SetupSharedMemory` frame that reaches the session without its slab
-    /// is refused in a reply.
+    /// **A setup is answered ready only once the render thread holds the slab.**
     #[test]
-    fn a_setup_is_ready_with_its_slab_and_refused_without() {
+    fn a_setup_is_ready_once_the_render_thread_holds_the_slab() {
         let mut s = Rig::new();
         let layout = SlabLayout::new(
             256,
@@ -1152,19 +1136,10 @@ mod tests {
         );
         let (_owner, handle) = AudioSlab::create(layout.clone()).unwrap();
         assert!(matches!(
-            s.session.setup_slab(&handle, layout.clone()),
-            Reaction::Reply(ControlReply::SharedMemoryReady)
+            s.setup_slab(handle, layout),
+            Ok(SharedMemoryReady)
         ));
         assert!(s.side().has_slab(), "the render thread holds the slab");
-
-        let bare = ControlRequest::SetupSharedMemory {
-            slab: handle.wire(),
-            layout,
-        };
-        assert!(matches!(
-            s.handle(main_thread(), bare),
-            Reaction::Reply(ControlReply::Error { .. })
-        ));
     }
 
     /// **A session whose plugin was lost reports it, and one whose plugin runs
@@ -2514,12 +2489,7 @@ mod tests {
                 state: None,
             },
         );
-        let params = s
-            .plugin
-            .as_ref()
-            .unwrap()
-            .plugin()
-            .parameter_count(main_thread());
+        let params = s.control().unwrap().parameter_count(main_thread());
         assert!(params > 1, "the probe has parameters to refit to");
         assert_eq!(
             s.side().pipeline().param_queues(),
@@ -2557,15 +2527,15 @@ mod tests {
     #[cfg(all(feature = "clap", feature = "vst3"))]
     fn the_parameter_count_agrees_with_the_list() {
         let _lock = crate::test_utils::PLUGIN_LOAD_LOCK.lock();
-        let (s, _shm) = load_clap(FloatWidth::F32);
-        let clap = s.plugin.as_ref().unwrap().plugin();
+        let (mut s, _shm) = load_clap(FloatWidth::F32);
+        let clap = s.control().unwrap();
         assert!(clap.parameter_count(main_thread()) > 0);
         assert_eq!(
             clap.parameter_count(main_thread()),
             clap.parameters(main_thread()).len()
         );
 
-        let (vst3, _) = crate::served::Server::<tutti_vst3_host::Vst3Loaded>::load(
+        let (mut vst3, _) = crate::served::Server::<tutti_vst3_host::Vst3Loaded>::load(
             main_thread(),
             &tutti_fixtures::detached_work(),
             &tutti_plugin_types::PluginRef::file(crate::test_utils::vst3_probe_path()),
@@ -2578,7 +2548,7 @@ mod tests {
             crate::ties::ties().expect("bells").0,
         )
         .expect("the vendored VST3 probe loads");
-        let vst3: &dyn crate::served::ServerPlugin = &vst3;
+        let vst3 = crate::served::ServerPlugin::control_mut(&mut vst3).unwrap();
         assert!(vst3.parameter_count(main_thread()) > 0);
         assert_eq!(
             vst3.parameter_count(main_thread()),

@@ -7,7 +7,7 @@ use crate::devices::ChangeSink;
 use crate::endpoints::Watch;
 use crate::error::Result;
 use tutti_midi_device::{OsChange, OsDevice, PortDirection};
-use tutti_rt::Mutex;
+use tutti_rt::{Fuse, Fused, Mutex};
 use tutti_winmidi2_ffi::{Change, Error, Watcher, ensure_service_available};
 
 /// A running watch. Dropping it stops the watcher.
@@ -77,17 +77,23 @@ pub(super) fn start(sink: ChangeSink) -> Result<Box<dyn Watch>> {
     let phase = Arc::new(Mutex::new(Phase::Buffering(Vec::new())));
     let live = Arc::clone(&phase);
     let live_sink = sink.clone();
-    let watcher =
-        Watcher::start(move |change: core::result::Result<Change, Error>| {
-            match &mut *live.lock() {
-                Phase::Buffering(buffered) => buffered.push(change),
-                Phase::Live => match change {
-                    Ok(change) => live_sink.send(change_of(change)),
-                    Err(error) => live_sink.fail(os(error)),
-                },
-            }
-        })
-        .map_err(os)?;
+    // The service calls this on a thread of its own, and a panic out of it aborts
+    // the process at the handler: the fuse catches it, and the watch, which may have
+    // missed a change, ends.
+    let fuse = Fuse::new();
+    let watcher = Watcher::start(move |change: core::result::Result<Change, Error>| {
+        let ran = fuse.run(|| match &mut *live.lock() {
+            Phase::Buffering(buffered) => buffered.push(change),
+            Phase::Live => match change {
+                Ok(change) => live_sink.send(change_of(change)),
+                Err(error) => live_sink.fail(os(error)),
+            },
+        });
+        if matches!(ran, Fused::Blew) {
+            live_sink.fail(crate::WatchFailure::Panicked);
+        }
+    })
+    .map_err(os)?;
     // The list is read outside the lock, so the service's thread never waits on a call into
     // the service. A change from now until the switch to live is buffered either way.
     let listed = devices()?;

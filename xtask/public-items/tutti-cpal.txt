@@ -11,7 +11,6 @@ enum host::DeviceSelector
 enum roster::DeviceChange
 enum roster::DeviceDirection
 fn driver::AudioEngine::start_resolved
-fn driver::TuttiDriver::graph_rate
 fn driver::TuttiDriver::into_host
 fn driver::TuttiDriver::move_to
 fn driver::TuttiDriver::new

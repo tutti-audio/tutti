@@ -81,12 +81,16 @@ impl Processor for IpcProcessor {
             params: &mut self.params,
             over: 0,
             said: BlockStatus::Continue,
+            answered: false,
         };
         self.batcher
             .process(self.link.bridge.audio(), &mut io.buffer, &mut piece);
         let carries = carries_input(piece.ctx, io.buffer.split().0);
         let over = piece.over;
         let said = piece.said;
+        if !piece.answered {
+            io.out.mark_unanswered();
+        }
         // **A sleep is applied only to a piece that gave the plugin nothing.**
         // The status is the plugin's word on the chunk collected at this
         // piece's start, whose input is a chunk behind; this piece's input and
@@ -191,6 +195,8 @@ struct Piece<'a> {
     over: u64,
     /// What the plugin said at the end of the chunk collected in this call.
     said: BlockStatus,
+    /// Whether this call collected a chunk the server answered.
+    answered: bool,
 }
 
 /// Whether a piece hands the plugin anything a sleeping plugin would wake
@@ -231,29 +237,33 @@ impl Chunks for Piece<'_> {
             self.over += self.intake.push_displacing(&mut self.pending.midi, event);
         }
         // The chunk's harmony carries the degrees a plugin acts on, shifted to
-        // the chunk's frames. Chord and scale text is not carried yet: cloning
-        // a `String` here would allocate, and a refused event would free it.
+        // the chunk's frames. A piece's list fits the cap, the chunk's several
+        // pieces may not: what the chunk's list refuses is counted lost.
+        // Chord and scale text is not carried yet: cloning a `String` here
+        // would allocate, and a refused event would free it.
         let shift = i32::try_from(at).unwrap_or(i32::MAX);
         if let Some(expressive) = &self.ctx.expressive {
             if let Some(chords) = expressive.chords {
                 for chord in &chords.changes {
-                    let _ = self.pending.harmony.chords.add_change(ChordValue {
+                    let kept = self.pending.harmony.chords.add_change(ChordValue {
                         sample_offset: chord.sample_offset.saturating_add(shift),
                         root: chord.root,
                         bass_note: chord.bass_note,
                         mask: chord.mask,
                         text: String::new(),
                     });
+                    self.out.count_harmony_lost(usize::from(!kept));
                 }
             }
             if let Some(scales) = expressive.scales {
                 for scale in &scales.changes {
-                    let _ = self.pending.harmony.scales.add_change(ScaleValue {
+                    let kept = self.pending.harmony.scales.add_change(ScaleValue {
                         sample_offset: scale.sample_offset.saturating_add(shift),
                         root: scale.root,
                         mask: scale.mask,
                         text: String::new(),
                     });
+                    self.out.count_harmony_lost(usize::from(!kept));
                 }
             }
         }
@@ -321,7 +331,12 @@ impl Chunks for Piece<'_> {
         self.said = status;
     }
 
+    fn line(&mut self, line: tutti_plugin_types::RtRecord) -> bool {
+        self.out.lines.try_push(line).is_ok()
+    }
+
     fn refusals(&mut self, refusals: Refusals) {
+        self.answered = true;
         refusals.count_in(self.out);
     }
 
@@ -410,6 +425,7 @@ mod tests {
                 params: &mut params,
                 over: 0,
                 said: BlockStatus::Continue,
+                answered: false,
             };
             piece.take(0, 64, 0);
             over += piece.over;
@@ -467,6 +483,7 @@ mod tests {
             params: &mut params,
             over: 0,
             said: BlockStatus::Continue,
+            answered: false,
         };
         assert_no_alloc::assert_no_alloc(|| piece.take(0, 64, 64));
         let at: Vec<i32> = pending
@@ -481,5 +498,21 @@ mod tests {
         assert_eq!(pending.harmony.chords.changes[0].bass_note, 48);
         assert_eq!(pending.harmony.scales.changes[3].sample_offset, 8 + 3 + 64);
         assert_eq!(pending.harmony.scales.changes[0].mask, 0x0AB5);
+        assert_eq!(out.harmony_lost(), 0, "four of each fit the chunk");
+        // A second piece into the full chunk: its four chords and four scales
+        // are refused and counted, once each.
+        let mut piece = Piece {
+            ctx: &ctx,
+            out: &mut out,
+            pending: &mut pending,
+            intake: &mut MidiIntake::default(),
+            rate: SampleRate::SR_48K,
+            params: &mut params,
+            over: 0,
+            said: BlockStatus::Continue,
+            answered: false,
+        };
+        assert_no_alloc::assert_no_alloc(|| piece.take(0, 64, 128));
+        assert_eq!(out.harmony_lost(), 2 * tutti_plugin_types::HARMONY_CAPACITY);
     }
 }

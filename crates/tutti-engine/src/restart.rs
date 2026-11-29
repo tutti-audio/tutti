@@ -8,7 +8,6 @@
 use std::sync::Arc;
 
 use tutti_buffers::Float;
-use tutti_units::SampleRate;
 
 use crate::callback::AudioCallbackState;
 use crate::stream::{
@@ -86,18 +85,8 @@ impl<F: Float> StreamHost<F> {
         }
     }
 
-    /// Returns the rate the graph runs at, as far as this host knows.
-    ///
-    /// This is the stream's rate at [`new`](Self::new), then the rate of the
-    /// last restart whose hook returned `Ok`: a failed restart restores the
-    /// spec it started from.
-    pub fn graph_rate(&self) -> SampleRate {
-        self.stream.spec().sample_rate
-    }
-
     /// Says the graph is prepared as `prepared` says: the stream's rate and
-    /// callback size ([`quantum`](tutti_graph::Prepare::quantum)) and
-    /// [`graph_rate`](Self::graph_rate) take it. For a caller whose restart
+    /// callback size ([`quantum`](tutti_graph::Prepare::quantum)) take it. For a caller whose restart
     /// hook failed part way and left the graph where it is, so that what the
     /// host reports is what the graph is prepared at. It takes the graph's own
     /// values whole, so it cannot be told anything else.
@@ -157,9 +146,9 @@ impl<F: Float> StreamHost<F> {
     /// returned `Ok`, so the first block at the new rate renders the re-rated
     /// graph. A hook that fails leaves the stream **stopped** and its error
     /// returned: nothing plays at a rate the graph was not moved to. Its `Ok`
-    /// is the claim that the graph now runs at the spec's rate
-    /// ([`graph_rate`](Self::graph_rate)); after a failure the host keeps the
-    /// previous rate and spec. The hook is handed a [`Stopped`]: the engine,
+    /// is the claim that the graph now runs at the spec's rate, which the
+    /// stream's [`spec`](OutputStream::spec) then holds; after a failure the
+    /// host keeps the previous spec, rate included. The hook is handed a [`Stopped`]: the engine,
     /// reachable from the control side for as long as the hook runs and no
     /// callback can, so the host can finish a graph re-prepare before the first
     /// block ([`Stopped::apply_pending`]).

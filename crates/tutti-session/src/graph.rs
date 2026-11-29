@@ -47,17 +47,18 @@ use tutti_graph::CompileError;
 use tutti_graph::{BusOutputPort, Buses, EdgeFade, EdgeGain, FeedbackFrom, NodeBus};
 use tutti_graph::{
     CommitError, EdgeGainError, Editor, EventEdge, EventInputPort, EventOutputPort, Executor, Fade,
-    InletNode, InletRing, IntoNode, MeterReader, Prepare, RenderMode,
+    IntoNode, MeterReader, Prepare, RenderMode,
 };
 use tutti_graph::{
     Edge as RawEdge, EdgeId, InputPort as RawIn, NodeKey, OutputPort as RawOut, PortSink,
     PortSource,
 };
 use tutti_graph::{ErasedPublished, ErasedSetting};
-use tutti_graph::{
-    EventCapacity, EventInletNode, EventInletWriter, EventTapId, MeterId, MeterSpec, MissingSource,
-    TapId,
-};
+#[cfg(feature = "midi")]
+use tutti_graph::{EventCapacity, EventInletNode, EventInletWriter};
+use tutti_graph::{EventTapId, MeterId, MeterSpec, MissingSource, TapId};
+#[cfg(feature = "capture")]
+use tutti_graph::{InletNode, InletRing};
 use tutti_graph::{NodeParts, ParamSet};
 use tutti_rt::Mint;
 #[cfg(feature = "plugin")]
@@ -72,14 +73,16 @@ mod wiring;
 pub use observe::{MainOutputReader, Meters, NotReopened, Reopened, Taps};
 pub(crate) use wiring::Pending;
 
+#[cfg(feature = "capture")]
+use crate::InletError;
 use crate::key::{
     BusEnd, BusInputPort, BusWire, Disconnection, Fanin, InEnd, Inlet, MainSink, Outlet, Removal,
     SetSources, Wire,
 };
 use crate::value::{GainTarget, GainTargetError, Outgoing, ValueTable, Write};
 use crate::{
-    ChannelEdge, ConnectError, Connection, DeclarationError, InletError, InputPort, Key,
-    NoSuchNode, OutputPort, RemoveError, SetRateError,
+    ChannelEdge, ConnectError, Connection, DeclarationError, InputPort, Key, NoSuchNode,
+    OutputPort, RemoveError, SetRateError,
 };
 
 /// The largest block a device's graph is prepared for.
@@ -201,7 +204,7 @@ pub enum Feeder {
     /// The session's MIDI route rules.
     Routes,
     /// The timed queue of an instrument's handle
-    /// (`Session::add_instrument`, feature `midi`).
+    /// (an `InstrumentDecl`, feature `midi`).
     Instrument,
     /// A host's declarations.
     Declared,
@@ -1069,40 +1072,14 @@ impl<N: IntoNode<F>, F: Float> Split<N, F> {
 }
 
 impl<F: Float> Graph<F> {
-    /// Adds an inlet: audio a thread of your own pushes into the graph. The
-    /// ring comes from the producer's layer ([`InletRing::pair`], which
-    /// states the width, the capacity and the rate its producer fills it at);
-    /// an [`InletNode`] (unwired; declare what it feeds like any node) reads
-    /// it, and the writer [`InletRing::pair`] returned is the producer's end:
-    /// push whole frames with
-    /// [`push_interleaved`](tutti_graph::TapWriter::push_interleaved) from any one thread.
-    /// The mirror of [`Taps::open_ports`], which copies the other way.
-    ///
-    /// An inlet **does not resample**, and its clock is not the graph's: the
-    /// producer must run at the graph's rate, checked here, once. After that
-    /// two clocks drift however slowly, and
-    /// nothing corrects it: a producer ahead of the graph finds the ring full
-    /// and its writer refuses whole frames, counting them; one behind leaves
-    /// the ring empty and the node writes silence for the frames it lacks.
-    /// Neither side blocks. A ring of a few blocks keeps both rare, at that
-    /// much latency. A later
-    /// [`Session::set_sample_rate`](crate::Session::set_sample_rate) to another
-    /// rate is refused, naming the inlet, as for any node whose rates leave it out.
-    ///
-    /// The node is unforkable: an export of a graph that holds it is refused,
-    /// naming its key.
+    /// The node for `ring`, once its rate is the graph's: an input's node and
+    /// what its reopening swaps in. An inlet **does not resample**, and its clock is not
+    /// the graph's: the producer must run at the graph's rate, checked here, once.
     ///
     /// # Errors
     ///
-    /// [`InletError::RateMismatch`] when the ring's rate is not the graph's;
-    /// nothing is opened.
-    pub fn add_inlet(&mut self, ring: InletRing<F>) -> Result<Key<InletNode<F>>, InletError> {
-        let node = self.inlet_node(ring)?;
-        Ok(self.add(node))
-    }
-
-    /// The node for `ring`, once its rate is the graph's: what
-    /// [`add_inlet`](Self::add_inlet) adds and an input's reopening swaps in.
+    /// [`InletError::RateMismatch`] when the ring's rate is not the graph's.
+    #[cfg(feature = "capture")]
     pub(crate) fn inlet_node(&self, ring: InletRing<F>) -> Result<InletNode<F>, InletError> {
         let graph = self.editor.prepare().sample_rate();
         if ring.rate() != graph {
@@ -1139,7 +1116,8 @@ impl<F: Float> Graph<F> {
     /// Several producers are several inlets, merged by the graph's event
     /// fan-in. A handle that must be `Clone` shares the writer behind a lock of
     /// its own, taken on control threads only.
-    pub fn open_event_inlet(
+    #[cfg(feature = "midi")]
+    pub(crate) fn open_event_inlet(
         &mut self,
         capacity: EventCapacity,
     ) -> (Key<EventInletNode>, EventInletWriter) {
@@ -1159,7 +1137,8 @@ impl<F: Float> Graph<F> {
     ///
     /// [`ReplaceRefused`] as [`replace`](Self::replace): the graph is poisoned
     /// or the inlet is not in it; nothing changes.
-    pub fn reopen_event_inlet(
+    #[cfg(feature = "midi")]
+    pub(crate) fn reopen_event_inlet(
         &mut self,
         inlet: Key<EventInletNode>,
         capacity: EventCapacity,
@@ -2443,7 +2422,6 @@ impl<F: Float> Graph<F> {
         let node = node.into();
         self.values.retire(node);
         self.values.retire_node_controls(node);
-        self.values.retire_declared_on(node);
         let Some(entry) = self.nodes.remove(&node) else {
             return Err(RemoveError::NoSuchNode(node));
         };
@@ -2570,7 +2548,7 @@ impl<F: Float> Graph<F> {
         &mut self,
         m: &mut crate::modulation::derived::Derived,
         decl: &tutti_modulation::Declarations<'_>,
-        own: &impl crate::modulation::Names,
+        own: &crate::modulation::patched::PatchedMods,
         now: PlayReading,
     ) -> Result<crate::modulation::derived::Applied, crate::modulation::lower::Refusal> {
         let values = &self.values;

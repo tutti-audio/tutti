@@ -399,8 +399,9 @@ fn lanes_200(
     Vec<(tutti_nodes::automation::LaneControls, tutti_rt::ParamCell)>,
 ) {
     use tutti_graph::NodeKey;
-    use tutti_graph::{EventOutputPort, ParamIn, ParamRange, Prepare, Unforkable};
+    use tutti_graph::{EventOutputPort, ParamIn, Prepare, Unforkable};
     use tutti_graph::{OutputPort, PortSource};
+    use tutti_units::ParamRange;
     use tutti_units::Samples;
     let (mut ed, exec) = tutti_graph::Editor::new(Prepare::new(
         SampleRate::SR_48K,
@@ -451,7 +452,8 @@ fn lane_moves(
     block: usize,
 ) {
     use tutti_graph::NodeKey;
-    use tutti_graph::{ParamIn, ParamRange};
+    use tutti_graph::ParamIn;
+    use tutti_units::ParamRange;
     if block % 10 == 9 {
         for (k, (c, _)) in controls.iter().enumerate() {
             c.publish(lane_program(k, block as u32));
@@ -685,9 +687,7 @@ fn signal_graph(max: usize) -> (tutti_graph::Editor, tutti_graph::Executor) {
     use std::sync::Arc;
     use tutti_graph::NodeKey;
     use tutti_graph::{Edge, InputPort, OutputPort, PortSource};
-    use tutti_graph::{
-        EventEdge, EventInputPort, EventOutputPort, ForkByClone, ParamIn, ParamRange, Prepare,
-    };
+    use tutti_graph::{EventEdge, EventInputPort, EventOutputPort, ForkByClone, ParamIn, Prepare};
     use tutti_modulation::{
         Adsr, Amount, ControlProgramBuilder, InputLayer, Law, LayerId, Polarity, SourceId,
     };
@@ -696,6 +696,7 @@ fn signal_graph(max: usize) -> (tutti_graph::Editor, tutti_graph::Executor) {
     use tutti_nodes::{
         EnvelopeFollowerConfig, EnvelopeFollowerNode, NoteEnvelopeConfig, NoteEnvelopeNode,
     };
+    use tutti_units::ParamRange;
     use tutti_units::{Amplitude, Bipolar, Hz, ParamKey, Samples, Seconds, UnitParam};
     let (mut ed, exec) = tutti_graph::Editor::new(Prepare::new(
         SampleRate::SR_48K,
@@ -970,39 +971,41 @@ fn a_republished_program_is_allocation_free_on_the_audio_thread() {
     use tutti_graph::NodeKey;
     use tutti_graph::TransportPosition;
     use tutti_graph::{Edge, InputPort, OutputPort, PortSource};
-    use tutti_graph::{Editor, EventOutputPort, ForkByClone, ParamIn, ParamRange, Prepare};
+    use tutti_graph::{Editor, EventOutputPort, ForkByClone, ParamIn, Prepare};
     use tutti_modulation::{
-        Declarations, Law, LayerClock, Polarity, RouteDecl, RouteKey, SourceKey, TargetDecl,
-        TargetKey, TimeSource, Waveform, compile,
+        Declarations, Law, LayerClock, Polarity, RouteDecl, RouteKey, RouteSource, TargetDecl,
+        TargetKey, TimeKey, TimeSource, Waveform, compile,
     };
     use tutti_nodes::automation::{ControlLaneNode, UnitLaneConfig};
     use tutti_nodes::testing::Osc;
     use tutti_nodes::{SvfFilterConfig, SvfFilterNode, SvfType};
+    use tutti_units::ParamRange;
     use tutti_units::{Beat, Bipolar, Bpm, Hz, ParamAddr, PhaseIncrement, Q, Samples, UnitParam};
 
     let cutoff = TargetKey::param(1, ParamAddr::Unit(UnitParam::Cutoff));
     let routes = [(
         RouteKey(1),
         RouteDecl {
-            source: SourceKey(1),
+            source: RouteSource::Time {
+                key: TimeKey(1),
+                scale: None,
+            },
             to: cutoff,
             depth: tutti_rt::Param::new(Bipolar::of(0.2)),
             polarity: Polarity::Bipolar,
             curve: Law::Linear,
-            scale: None,
         },
     )];
     let targets = [(
         cutoff,
         TargetDecl {
-            min: 100.0,
-            max: 4_000.0,
+            range: tutti_units::ParamRange::of(100.0, 4_000.0),
             automation: None,
         },
     )];
     let lfo = |rate: f64| {
         [(
-            SourceKey(1),
+            TimeKey(1),
             TimeSource::Lfo {
                 wave: Waveform::Shape {
                     shape: tutti_modulation::LfoShape::Sine,

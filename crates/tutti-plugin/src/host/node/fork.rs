@@ -390,7 +390,8 @@ impl Capture {
         // its own plugin with its own counts, and a refusal here is the
         // `ParamWriteError` the live plugin's write already answered its app.
         for &(id, value) in &self.pending {
-            let _ = tutti_plugin_types::AnyThread::set_parameter_value(&fork.served, id, value);
+            let _ =
+                tutti_plugin_types::ParameterCalls::set_parameter_value(&fork.served, id, value);
         }
         // Handed to the fork's own plugin, which answers for itself.
         if let Some(app) = &self.midi_map {

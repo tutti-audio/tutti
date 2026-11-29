@@ -806,7 +806,7 @@ fn a_live_audio_inlet_refuses_the_bounce_by_key() {
         Samples::new(256),
         SampleRate::of(RATE),
     );
-    let inlet = session.graph().add_inlet(ring).expect("the graph's rate");
+    let inlet = session.graph().add(tutti_graph::InletNode::new(ring));
     session
         .graph()
         .connect(inlet, MainOutput)

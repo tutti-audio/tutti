@@ -232,6 +232,11 @@ pub(crate) fn configure() {
         // would let a release that arrives first be lost.
         BLOCKED.store(n > 0, Ordering::SeqCst);
     }
+    // `TUTTI_CLAP_PROBE_GUI_MODE` selects the `clap.gui` shape (`GuiMode` as a number).
+    if let Some(n) = u32_var("TUTTI_CLAP_PROBE_GUI_MODE") {
+        // SAFETY: a plain atomic store; `unsafe` is on the signature only.
+        unsafe { crate::gui::tutti_test_plugin_set_gui_mode(n) };
+    }
     if let Some(n) = u32_var("TUTTI_CLAP_PROBE_NOTE_OUT_PORTS") {
         // SAFETY: a plain atomic store; `unsafe` is on the signature only.
         unsafe { crate::tutti_test_plugin_set_note_out_ports(n) };

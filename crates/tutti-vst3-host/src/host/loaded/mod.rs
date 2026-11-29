@@ -76,7 +76,7 @@ pub struct Vst3Loaded {
     /// the next activation's first block.
     pub(super) carried: Vec<(ParamId, Normalized)>,
     /// The host's gestures toward the plugin's controller, drained on
-    /// [`flush_edits`](tutti_plugin_types::Control::flush_edits); the same list
+    /// [`flush_edits`](tutti_plugin_types::EditPasses::flush_edits); the same list
     /// for the plugin's life.
     pub(in crate::host) host_edits: Arc<tutti_plugin_types::HostEdits>,
     /// The writes refused off the audio path, over the plugin's life: a carried
@@ -84,6 +84,10 @@ pub struct Vst3Loaded {
     /// plugin was inactive, and a host gesture's value it refused. The Control
     /// reads it; the Processor counts its own refusals in its blocks.
     pub(super) refused: tutti_rt::Tally<u64>,
+    /// The plugin's calls into a host callback that panicked, each contained:
+    /// the guard of every host object the plugin holds counts into it
+    /// ([`panics`](Self::panics)). The Control reads it.
+    pub(super) panicked_callbacks: tutti_rt::Tally<tutti_units::Calls>,
     /// What the plugin declared when it was activated, and what each parameter
     /// declares of its writability, sorted by id: the table the Processor drops
     /// writes against. `None` while inactive. A write is answered from it while

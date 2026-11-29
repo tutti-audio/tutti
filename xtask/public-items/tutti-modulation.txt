@@ -11,6 +11,7 @@ const program::MAX_LANE_INPUTS
 const program::MAX_LANE_LAYERS
 const source::CONTROL_GRID
 enum compile::ProgramCompileError
+enum compile::RouteSource
 enum compile::SignalKind
 enum compile::TargetKey
 enum compile::TimeSource
@@ -80,9 +81,10 @@ struct compile::NoteEnvelope
 struct compile::RouteDecl
 struct compile::RouteKey
 struct compile::Scale
+struct compile::SignalKey
 struct compile::SignalSource
-struct compile::SourceKey
 struct compile::TargetDecl
+struct compile::TimeKey
 struct program::Amount
 struct program::ControlProgram
 struct program::ControlProgramBuilder

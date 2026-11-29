@@ -28,8 +28,8 @@ use keyboard_types::{Code, Key, KeyState, Modifiers, NamedKey};
 use tutti_buffers::{Bed, ChannelTopology, Speaker};
 use tutti_graph::Offset;
 use tutti_plugin_types::{
-    ContentScale, Control, Controller, EditorWindow, KeyEvent, KeyUse, ModifierConvention,
-    ParamEdit, Request,
+    ContentScale, Controller, Driven, EditPasses, EditorWindow, KeyEvent, KeyUse,
+    ModifierConvention, ParamEdit, Request, Wraps,
 };
 use tutti_ump::MidiChannel;
 use tutti_units::Normalized;
@@ -288,7 +288,10 @@ fn drop_stops_then_suspends_only_a_resumed_plugin() {
 /// The requests the plugin has raised since the last call.
 fn requests(instance: &mut Active) -> Vec<Request> {
     let mut asked = Vec::new();
-    instance.take_requests(main_thread(), &mut asked);
+    instance
+        .controller_mut()
+        .driven()
+        .take_requests(main_thread(), &mut asked);
     asked
 }
 
@@ -319,7 +322,7 @@ fn an_io_change_is_answered_and_re_read() {
         "the plugin reported an I/O change"
     );
     assert_eq!(
-        instance.wiring(main_thread()).latency_samples,
+        instance.plugin().wiring(main_thread()).latency_samples,
         Samples::new(2048)
     );
     assert_eq!(
@@ -343,18 +346,18 @@ fn a_rate_change_that_moves_latency_is_read() {
     set_late_latency(0);
     let mut instance = load(512);
     assert_eq!(
-        Controller::latency(instance.controller(), main_thread()),
+        instance.controller_mut().driven().latency(main_thread()),
         Samples::new(0)
     );
     set_late_latency(1537);
     instance.set_sample_rate(96_000.0);
 
     assert_eq!(
-        Controller::latency(instance.controller(), main_thread()),
+        instance.controller_mut().driven().latency(main_thread()),
         Samples::new(1537)
     );
     assert_eq!(
-        instance.wiring(main_thread()).latency_samples,
+        instance.plugin().wiring(main_thread()).latency_samples,
         Samples::new(1537)
     );
     assert_eq!(
@@ -366,7 +369,7 @@ fn a_rate_change_that_moves_latency_is_read() {
     set_late_latency(0);
     instance.set_sample_rate(44_100.0);
     assert_eq!(
-        Controller::latency(instance.controller(), main_thread()),
+        instance.controller_mut().driven().latency(main_thread()),
         Samples::new(0)
     );
     set_late_latency(0);

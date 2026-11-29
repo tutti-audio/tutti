@@ -218,6 +218,9 @@ pub(crate) struct PluginPart {
     /// The session's executor, reached by the loads and loops this session queues
     /// without keeping it alive: a task upgrades it only to spawn.
     pub(crate) executor: WeakExecutor,
+    /// The session executor's deadlines, which bound a question asked of a plugin in
+    /// this process (`ParamAnswer`); it keeps nothing of the executor alive.
+    pub(crate) timer: tutti_platform::Timer,
     /// What the plugin loops sent back, drained by `Phase::Plugins`.
     pub(crate) inbox: Inbox,
     /// The loops' tasks in flight, which a close waits for.
@@ -249,6 +252,7 @@ impl PluginPart {
                 render_mode: RenderModeState::default(),
                 work,
                 executor: executor.downgrade(),
+                timer: executor.timer(),
                 inbox: Inbox::new(),
                 tasks,
                 main_work,
@@ -407,8 +411,7 @@ impl PluginPart {
 ///
 /// End a session that hosted an in-process plugin with `close` on the main
 /// thread; dropped elsewhere, it leaks those plugins and counts them in
-/// `tutti_plugin_types::MainWork::stranded()`, and `contained_panics()` in
-/// `tutti_plugin_types` is the other process-wide reading. It is a field,
+/// `tutti_plugin_types::MainWork::stranded()`. It is a field,
 /// not a `Drop` of the session, so a session moves to another clock field by field.
 #[derive(Debug)]
 pub(crate) struct EarlyWork(SharedWork, Tasks);

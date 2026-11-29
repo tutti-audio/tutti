@@ -42,8 +42,8 @@ pub trait ParamValue: Copy + PartialEq + Send + Sync + 'static + sealed::Sealed 
     fn from_cell(cell: f64) -> Self;
 }
 
-/// A [`ParamValue`] that is a number in a unit (not a switch): what a range
-/// (`Mods::range`) is a range of. Sealed.
+/// A [`ParamValue`] that is a number in a unit (not a switch): what a declared
+/// range is a range of. Sealed.
 pub trait Scalar: ParamValue + Unit<Raw = f64> {}
 
 macro_rules! scalar_units {

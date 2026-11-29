@@ -476,7 +476,7 @@ fn a_refused_restart_keeps_the_old_spec_and_is_retried_later() {
         SampleRate::SR_48K,
         "old spec kept"
     );
-    assert_eq!(session.device().graph_rate(), SampleRate::SR_48K);
+    assert_eq!(session.device().spec().sample_rate, SampleRate::SR_48K);
     let events = poll(&mut session, base, 150);
     assert!(
         events
@@ -529,7 +529,7 @@ fn a_restart_that_stopped_the_stream_is_retried() {
         SampleRate::SR_48K,
         "old spec kept"
     );
-    assert_eq!(live.device().graph_rate(), SampleRate::SR_48K);
+    assert_eq!(live.device().spec().sample_rate, SampleRate::SR_48K);
     let events = poll(&mut live, base, 150);
     assert!(
         events

@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::task::{Poll, Waker};
 use tutti_platform::Instant;
-use tutti_rt::Mutex;
+use tutti_rt::{Fuse, Fused, Mutex};
 
 use crate::devices::ChangeSink;
 use crate::devices::reporter::Reporter;
@@ -308,6 +308,16 @@ struct Watcher {
     live: bool,
 }
 
+impl Watcher {
+    /// Ends the watch with `reason`, once: a watch that is no longer live says nothing.
+    fn end(&mut self, reason: impl Into<crate::WatchFailure>) {
+        if self.live {
+            self.live = false;
+            self.sink.fail(reason);
+        }
+    }
+}
+
 type Shared = Arc<Mutex<Watcher>>;
 
 /// Looks again and reports what changed, seeding the watch first if it has not
@@ -339,14 +349,8 @@ fn look(watcher: &Shared) {
     }));
     match run {
         Ok(Ok(())) => {}
-        Ok(Err(seed)) => {
-            watcher.live = false;
-            watcher.sink.fail(MidiHardwareError::from(seed));
-        }
-        Err(_) => {
-            watcher.live = false;
-            watcher.sink.fail(crate::WatchFailure::Panicked);
-        }
+        Ok(Err(seed)) => watcher.end(MidiHardwareError::from(seed)),
+        Err(_) => watcher.end(crate::WatchFailure::Panicked),
     }
 }
 
@@ -356,6 +360,9 @@ fn look(watcher: &Shared) {
 pub(crate) struct Registry {
     watches: Mutex<Vec<(u64, Shared)>>,
     next: AtomicU64,
+    /// Runs the OS's notification callbacks (see [`contained`](Self::contained));
+    /// a watch that joins after it blew ends at once.
+    fuse: Fuse,
 }
 
 impl Registry {
@@ -363,6 +370,7 @@ impl Registry {
         Self {
             watches: Mutex::new(Vec::new()),
             next: AtomicU64::new(0),
+            fuse: Fuse::new(),
         }
     }
 
@@ -386,6 +394,27 @@ impl Registry {
     pub(crate) fn notified(&self, changes_devices: bool) {
         if changes_devices {
             self.look_all();
+        }
+    }
+
+    /// Runs `body`, an OS callback's, in the registry's fuse: the first panic ends
+    /// every watch registered, and every watch registered after, with
+    /// [`WatchFailure::Panicked`](crate::WatchFailure::Panicked), and no later
+    /// body runs.
+    pub(crate) fn contained(&self, body: impl FnOnce()) {
+        // The fuse is blown before the watches are listed, so a registration
+        // that misses the list sees it (the watch list's lock orders the two).
+        if matches!(self.fuse.run(body), Fused::Blew) {
+            self.fail_all();
+        }
+    }
+
+    /// Ends every registered watch with [`WatchFailure::Panicked`](crate::WatchFailure::Panicked):
+    /// what a panic out of the OS's notification callback leaves, since the
+    /// notification it dropped may have changed any watch's list.
+    pub(crate) fn fail_all(&self) {
+        for watcher in &self.all() {
+            watcher.lock().end(crate::WatchFailure::Panicked);
         }
     }
 
@@ -416,6 +445,9 @@ impl Registry {
         }));
         let key = self.next.fetch_add(1, Ordering::Relaxed);
         self.watches.lock().push((key, Arc::clone(&watcher)));
+        if self.fuse.is_blown() {
+            watcher.lock().end(crate::WatchFailure::Panicked);
+        }
         if client_made() {
             look(&watcher);
         }

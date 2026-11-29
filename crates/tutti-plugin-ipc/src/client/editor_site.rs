@@ -85,11 +85,13 @@ impl std::fmt::Debug for ServerEditor {
 
 impl EditorSite {
     /// The site for `audio`'s plugin: the in-process editor `loader` loads for
-    /// `origin` as `format`, or with no loader the editor in the server.
+    /// `origin` as `format`, or with no loader the editor in the server, which
+    /// answers `has_editor` as the plugin did at load.
     pub(crate) fn new(
         audio: &AudioBridge,
         origin: PluginRef,
         format: PluginFormat,
+        has_editor: bool,
         loader: Option<EditorLoader>,
     ) -> Self {
         let site = match loader {
@@ -105,7 +107,7 @@ impl EditorSite {
             })),
             None => Site::Server(Box::new(ServerEditor {
                 audio: audio.clone(),
-                remote: Mutex::new(IpcEditor::new(audio.clone())),
+                remote: Mutex::new(IpcEditor::new(audio.clone(), has_editor)),
             })),
         };
         Self { site }

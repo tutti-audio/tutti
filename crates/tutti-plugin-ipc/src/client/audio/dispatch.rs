@@ -7,8 +7,8 @@ use super::channels::response_ring;
 use super::channels::{BatchOutcome, Channels, Drain, ResponseWriter};
 use super::lifecycle::Lifecycle;
 use super::messages::{
-    AudioCommand, AudioResponse, Call, ControlCommand, Lost, Object, Outcome, Received, Setting,
-    Unsolicited,
+    Asked, AudioCommand, AudioResponse, Call, Carriage, ControlCommand, Lost, Outcome, Received,
+    Setting, Unsolicited,
 };
 use super::payload_pool::PayloadPool;
 use crate::conversation::{Conversation, Fault, Heard};
@@ -506,6 +506,7 @@ impl AudioState {
                     refused,
                     writes,
                     refusals,
+                    lines,
                     ..
                 } = reply
                 {
@@ -525,6 +526,7 @@ impl AudioState {
                             midi_out,
                             status,
                             refusals,
+                            lines,
                         },
                     );
                     channels.note_late();
@@ -954,6 +956,7 @@ pub(super) fn handle_audio(
                             refused,
                             writes,
                             refusals,
+                            lines,
                             ..
                         } => {
                             state.answered(channels, ord, writes == BlockWrites::Handed);
@@ -972,6 +975,7 @@ pub(super) fn handle_audio(
                                     midi_out,
                                     status,
                                     refusals,
+                                    lines,
                                 },
                             );
                         }
@@ -1099,23 +1103,25 @@ fn fence(
 /// A tell is written and done. An answered request waits for its one reply
 /// within its [`Deadline`](super::messages::Deadline) and hands what came to its call: the lane names no
 /// message, and a request's object (a state, a slab) goes and comes through
-/// [`Object`].
+/// its [`Carriage`].
 pub(super) fn handle_control(
     cmd: ControlCommand,
     lane: &mut Lane<ControlState>,
     inbox: &mut Unsolicited,
     lifecycle: &Lifecycle,
 ) -> IpcResult<()> {
-    let (request, call) = cmd.into_parts();
-    let Some(call) = call else {
-        return tell(&mut lane.stream, &mut lane.state, request);
+    let asked = match cmd {
+        ControlCommand::Tell(request) => return tell(&mut lane.stream, &mut lane.state, request),
+        ControlCommand::Ask(asked) => *asked,
     };
-    let Call {
-        flush,
-        deadline,
-        object,
-        done,
-    } = *call;
+    let Asked {
+        carriage,
+        call: Call {
+            flush,
+            deadline,
+            done,
+        },
+    } = asked;
     // The host's writes no block carried are applied first, so what is asked
     // holds them: this lane waits for the audio lane, not the asker.
     if let Some(applied) = flush {
@@ -1126,18 +1132,21 @@ pub(super) fn handle_control(
     let (window, ceiling) = deadline.window(lifecycle.timeouts());
     let Lane { stream, state } = lane;
     let id = state.open(Abandoned::Discard, window, ceiling);
-    let receives = matches!(object, Object::State);
     // Held until the answer: where the object is read by name, it stays until
     // then.
-    let _held = ipc::send_detached(
-        stream,
-        id,
-        request,
-        match object {
-            Object::Detached(detached) => Some(detached),
-            Object::None | Object::State => None,
-        },
-    )?;
+    let (receives, _held) = match carriage {
+        Carriage::Alone(request) => {
+            ipc::send(stream, &Request { id, body: request })?;
+            (false, None)
+        }
+        Carriage::Announcing(request, object) => {
+            (false, ipc::send_detached(stream, id, request, object)?)
+        }
+        Carriage::ReturningState(request) => {
+            ipc::send(stream, &Request { id, body: request })?;
+            (true, None)
+        }
+    };
     // A timeout here is **not** connection-level: the socket is synchronised and
     // the session is healthy, the plugin simply has not answered yet. Propagating
     // would `crash()` it, and the caller would be told the session is fine
@@ -1389,6 +1398,8 @@ fn file_news(inbox: &mut Unsolicited, news: News) {
             lanes_lost,
             nonfinite_blocks,
             flushes_failed,
+            panicked_callbacks,
+            log_lines_lost,
         } => inbox.server_losses(ServerLosses {
             commands_refused,
             edits_refused,
@@ -1397,6 +1408,8 @@ fn file_news(inbox: &mut Unsolicited, news: News) {
             lanes_lost,
             nonfinite_blocks,
             flushes_failed,
+            panicked_callbacks,
+            log_lines_lost: tutti_units::Losses::lost(log_lines_lost),
         }),
         News::ProcessRequested => inbox.process_requested(),
         News::TransportRequested { request } => inbox.transport(request),

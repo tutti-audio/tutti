@@ -21,6 +21,7 @@ use tutti_plugin_contract::{
 use tutti_plugin_ipc::{Ipc, IpcConfig, IpcEvent, Launched};
 use tutti_plugin_types::{
     Control, Editor, IpcError, IpcResult, LoadStage, MainThreadMarker, ParamEdit, SampleRate,
+    Writes,
 };
 use tutti_units::Normalized;
 use tutti_units::ParamId;
@@ -117,7 +118,11 @@ fn through_server<F: Format>(path: PathBuf) {
     let tone = F::SURFACE.tone;
     for (i, &n) in spec::TONE_AT.iter().enumerate() {
         let any = &handle;
-        let plain = any.parameter_plain(Param::Tone.id(), Normalized::of(n));
+        let plain = futures_lite::future::block_on(
+            any.parameter_plain(Param::Tone.id(), Normalized::of(n)),
+        )
+        .expect("the server answers")
+        .ok();
         let want = tone.plain.map(|p| p[i]);
         match (plain, want) {
             (Some(got), Some(want)) => {
@@ -268,13 +273,13 @@ fn a_served_gesture_arrives_in_order<F: Format>(path: PathBuf) {
 /// reaches one in process**: begin, the latest value, end on a helper parameter,
 /// nothing for an automatable one, and `NotDefined` at the call for it.
 fn a_served_host_gesture_reaches_the_plugin_in_order<F: Format>(path: PathBuf) {
-    use tutti_plugin_types::{AnyThread, EditOutcome, ParamRole};
+    use tutti_plugin_types::{EditOutcome, ParamRole, ParameterCalls};
     let (mut a, _heard) = served::<F>(path);
     let helper = spec::HELPER_ID;
     let level = Param::Level.id();
     let c = a.controller();
     assert_eq!(
-        AnyThread::edit(c, ParamEdit::Begin(level), ParamRole::Other),
+        ParameterCalls::edit(c, ParamEdit::Begin(level), ParamRole::Other),
         EditOutcome::NotDefined,
         "{}: an automatable parameter has no host gesture, said at the call",
         F::NAME
@@ -286,7 +291,7 @@ fn a_served_host_gesture_reaches_the_plugin_in_order<F: Format>(path: PathBuf) {
         ParamEdit::End(helper),
     ] {
         assert_eq!(
-            AnyThread::edit(c, edit, ParamRole::Helper),
+            ParameterCalls::edit(c, edit, ParamRole::Helper),
             EditOutcome::Queued
         );
     }
@@ -352,10 +357,10 @@ fn vst3_cpp_host_gesture_reaches_the_served_plugin_in_order() {
 
 #[test]
 fn clap_host_gesture_is_not_defined_for_a_served_plugin() {
-    use tutti_plugin_types::{AnyThread, EditOutcome, ParamRole};
+    use tutti_plugin_types::{EditOutcome, ParamRole, ParameterCalls};
     let (a, _heard) = served::<Clap>(clap_path());
     assert_eq!(
-        AnyThread::edit(
+        ParameterCalls::edit(
             a.controller(),
             ParamEdit::Begin(Param::Level.id()),
             ParamRole::Other
@@ -371,13 +376,13 @@ fn clap_host_gesture_is_not_defined_for_a_served_plugin() {
 /// send the write as a flush; the gesture it raises arrives in order.
 #[test]
 fn clap_gesture_from_a_flush_crosses_the_process_boundary_in_order() {
-    use tutti_plugin_types::AnyThread;
+    use tutti_plugin_types::ParameterCalls;
     let (mut a, heard) = served::<Clap>(clap_path());
     select::<Clap, _>(a.controller_mut(), 0, spec::NOTICE_GESTURE_ON_LOAD);
-    AnyThread::set_parameter_value(a.controller(), Param::Level.id(), Normalized::of(0.5))
+    ParameterCalls::set_parameter_value(a.controller(), Param::Level.id(), Normalized::of(0.5))
         .expect("a declared parameter");
     // The read, asked as an answer, sends the write ahead of itself, as a flush.
-    drop(AnyThread::parameter_value(
+    drop(ParameterCalls::parameter_value(
         a.controller(),
         Param::Level.id(),
     ));
@@ -433,23 +438,23 @@ fn a_served_value_keeps_its_f64_width<F: Format>(path: PathBuf) {
 }
 
 /// **A write to the read-only parameter on the realtime route is not applied by
-/// the server**: `AnyThread::set_parameter_value` sends it with the next block
+/// the server**: `ParameterCalls::set_parameter_value` sends it with the next block
 /// (the client checks only that the plugin declares it), and the server's own
-/// `Control::set_parameter` refuses it. The plugin's record of what the host sent has an event for `level`, the
+/// `Writes::set_parameter` refuses it. The plugin's record of what the host sent has an event for `level`, the
 /// writable write sent the same way, and none for the meter.
 fn a_read_only_write_on_the_realtime_route_is_not_applied<F: Format>(path: PathBuf) {
     use tutti_plugin_contract::Kind;
-    use tutti_plugin_types::AnyThread;
+    use tutti_plugin_types::ParameterCalls;
 
     let (mut a, _) = served::<F>(path);
     let main = tutti_fixtures::main_thread();
-    AnyThread::set_parameter_value(
+    ParameterCalls::set_parameter_value(
         a.controller(),
         Param::Meter.id(),
         Normalized::of(spec::WRITE),
     )
     .expect("a declared parameter");
-    AnyThread::set_parameter_value(
+    ParameterCalls::set_parameter_value(
         a.controller(),
         Param::Level.id(),
         Normalized::of(spec::WRITE),
@@ -814,7 +819,7 @@ mod node_midi_map {
 
 /// What the host refuses of a block, as the Processor's `ProcessOutput` counts it, in
 /// both hostings: the in-process Processor answers in the block's own output, and the
-/// served one in the reply (`Refusals`), which reaches the client's output a block or two
+/// served one in the reply (`Refusals`), which reaches the client's output some blocks
 /// later, so the blocks run until the count has arrived.
 mod refusals {
     use super::*;
@@ -824,22 +829,41 @@ mod refusals {
         vec![vec![0.0; BLOCK]; 2]
     }
 
-    /// Renders blocks that each carry `ctx` until one reports refusals, and
-    /// returns what `count` reads of it: a served reply arrives a block or two
-    /// after its block, and an earlier block may find the pipeline still filling.
-    /// Every block carries the same, so every report is the same figure.
+    /// Renders one block carrying `ctx`, then blocks carrying nothing, until
+    /// `count` reads a nonzero figure of a block's output, and returns it: the
+    /// refusals of that one block. The client's output merges every reply it
+    /// drains, so a context carried by several blocks would be counted once per
+    /// block whose reply was drained together with another's.
+    ///
+    /// A block that never reached the plugin is carried again, and the loss is
+    /// always counted: a block the bridge refuses reports its MIDI lost or its
+    /// parameters unsent in its own output, and a served block skipped as stale
+    /// (while the bridge waits on an earlier one) counts its MIDI in
+    /// `dropped_midi`, which `lost` reads (0 in process). A skipped block's
+    /// parameter writes are carried into the next block by the bridge.
     fn reported<R: Render>(
         a: &mut R,
+        lost: &dyn Fn() -> u64,
         ctx: &ProcessContext<'_>,
         count: fn(&ProcessOutput) -> usize,
     ) -> usize {
         let guard = HangGuard::new();
+        let plain = ProcessContext::new();
+        let mut seen = lost();
+        let mut carrying = true;
         loop {
             guard.check("no block reported a refusal");
-            let counted = count(&a.render_out(&silent(), BLOCK, ctx).1);
+            let out = a
+                .render_out(&silent(), BLOCK, if carrying { ctx } else { &plain })
+                .1;
+            let counted = count(&out);
             if counted > 0 {
                 return counted;
             }
+            let now = lost();
+            let refused = carrying && (out.midi_lost() > 0 || out.params_unsent());
+            carrying = refused || now > seen;
+            seen = now;
         }
     }
 
@@ -848,17 +872,23 @@ mod refusals {
             .unwrap_or_else(|(_, why)| panic!("{}: activates: {why:?}", F::NAME))
     }
 
-    fn a_write_to_an_undeclared_parameter_is_one_refused_write<F: Format, R: Render>(a: &mut R) {
+    fn a_write_to_an_undeclared_parameter_is_one_refused_write<F: Format, R: Render>(
+        a: &mut R,
+        lost: &dyn Fn() -> u64,
+    ) {
         let points = tutti_plugin_contract::undeclared_and_level_points();
-        let counted = reported(a, &ProcessContext::new().params(&points), |o| {
+        let counted = reported(a, lost, &ProcessContext::new().params(&points), |o| {
             o.params_refused()
         });
         assert_eq!(counted, 1, "{}: the queue of the undeclared id", F::NAME);
     }
 
-    fn the_notes_of_other_groups_are_refused_inputs<F: Format, R: Render>(a: &mut R) {
+    fn the_notes_of_other_groups_are_refused_inputs<F: Format, R: Render>(
+        a: &mut R,
+        lost: &dyn Fn() -> u64,
+    ) {
         let notes = tutti_plugin_contract::notes_of_three_groups();
-        let counted = reported(a, &ProcessContext::new().midi(&notes), |o| {
+        let counted = reported(a, lost, &ProcessContext::new().midi(&notes), |o| {
             o.input_refused()
         });
         assert_eq!(counted, 2, "{}: the notes of Groups 1 and 2", F::NAME);
@@ -871,12 +901,14 @@ mod refusals {
 
                 #[test]
                 fn hosted_in_process() {
-                    $case::<$format, _>(&mut super::activated::<$format>());
+                    $case::<$format, _>(&mut super::activated::<$format>(), &|| 0);
                 }
 
                 #[test]
                 fn hosted_served() {
-                    $case::<$format, _>(&mut served::<$format>($path).0);
+                    let mut a = served::<$format>($path).0;
+                    let dropped = a.controller().bridge().audio().dropped_midi_cell();
+                    $case::<$format, _>(&mut a, &|| dropped.get());
                 }
             }
         )*};
@@ -889,5 +921,414 @@ mod refusals {
         clap_other_groups: the_notes_of_other_groups_are_refused_inputs, Clap, clap_path();
         vst3_other_groups: the_notes_of_other_groups_are_refused_inputs, Vst3, bundle_of(&vst3_module());
         vst3_cpp_other_groups: the_notes_of_other_groups_are_refused_inputs, Vst3Cpp, bundle_of(&vst3_cpp_module());
+    }
+}
+
+/// A fault the plugin's host raises is logged by the node in the first block it
+/// appears in, once while it stays, and again after a block without it; the
+/// plugin hosted in this process and hosted in a server alike. The shared
+/// plugin refuses nothing by itself: the block carries the notes of Groups 1
+/// and 2, which no format's host takes (`spec`'s two refused inputs).
+mod faults {
+    use super::*;
+    use tutti_graph::contract::Direct;
+    use tutti_graph::{Event, IntoNode, LogFilter, Node, RtLevel, RtTarget, RtValue};
+
+    /// Blocks with nothing to refuse, enough for a served reply to the last
+    /// refused block to have come back before the refusals return.
+    const GAP: usize = 8;
+    /// Refused blocks after the first record, over which it stays one.
+    const STUCK: usize = 6;
+
+    /// The node, and whether the chunk it has in flight is answered (always,
+    /// for a plugin hosted in this process).
+    type Hosted = (Direct<dyn Node>, Box<dyn Fn() -> bool>);
+
+    fn the_notes_of_other_groups_are_logged_when_they_start(
+        (mut unit, answered): Hosted,
+        name: &str,
+    ) {
+        let port = unit.node.shape().event_input(0).expect("an event input");
+        let notes: Vec<Event> = tutti_plugin_contract::notes_of_three_groups()
+            .into_iter()
+            .map(|(at, ump)| Event::midi(at, ump))
+            .collect();
+        let guard = HangGuard::new();
+        // One block, then until the server has answered it: a reply that came
+        // after the next block's collect would be read with that one's, and a
+        // clean block among refused ones would not be seen.
+        let block = |unit: &mut Direct<dyn Node>, refused: bool| {
+            if refused {
+                unit.events(port, &notes);
+            }
+            unit.block();
+            while !answered() {
+                guard.check("the server never answered the block");
+                std::thread::yield_now();
+            }
+        };
+        while unit.logged().is_empty() {
+            guard.check("no block logged the refusal");
+            block(&mut unit, true);
+        }
+        let record = &unit.logged()[0];
+        assert_eq!(record.message(), spec::INPUT_REFUSED_RECORD, "{name}");
+        assert_eq!(record.level(), RtLevel::Warn, "{name}");
+        assert_eq!(record.target(), RtTarget::Plugin, "{name}");
+        let [("count", RtValue::U64(n))] = record.fields() else {
+            panic!("{name}: the count, got {:?}", record.fields());
+        };
+        assert!(*n >= 2 && n % 2 == 0, "{name}: Groups 1 and 2, got {n}");
+
+        for _ in 0..STUCK {
+            block(&mut unit, true);
+        }
+        assert_eq!(unit.logged().len(), 1, "{name}: stuck is one record");
+
+        // A served reply can still reach the node a block late, so a clean
+        // block may be read with a refused one: the gap is tried again until
+        // one is seen.
+        while unit.logged().len() < 2 {
+            guard.check("the refusal returned and was not logged again");
+            for _ in 0..GAP {
+                block(&mut unit, false);
+            }
+            for _ in 0..STUCK {
+                block(&mut unit, true);
+            }
+        }
+        for _ in 0..STUCK {
+            block(&mut unit, true);
+        }
+        assert_eq!(unit.logged().len(), 2, "{name}: logged again after a gap");
+        assert_eq!(unit.log_lost(), 0, "{name}");
+    }
+
+    fn in_process<F: Format>(path: PathBuf) -> Hosted
+    where
+        F::L: tutti_plugin_types::InProcess + 'static,
+        <F::L as tutti_plugin_types::Loaded>::Processor: 'static,
+    {
+        let (client, _handle) = tutti_plugin_host::load_client::<F::L, f32>(
+            main_thread(),
+            &tutti_fixtures::pumped_work(),
+            &tutti_plugin_types::PluginRef::file(path),
+            SampleRate::SR_48K,
+        )
+        .unwrap_or_else(|_| panic!("{}: loads", F::NAME));
+        let unit = Direct::boxed(
+            Box::new(client.bind(tutti_fixtures::tempo())) as Box<dyn Node>,
+            SampleRate::SR_48K,
+            BLOCK,
+        )
+        .log(LogFilter::new(None, Some(RtLevel::Warn)));
+        (unit, Box::new(|| true))
+    }
+
+    fn through_a_server<F: Format>(path: PathBuf) -> Hosted {
+        // SAFETY: set before any thread of this test reads it.
+        unsafe { std::env::set_var("TUTTI_PLUGIN_SERVER", tutti_fixtures::plugin_server()) };
+        let client = PluginClient::new(
+            IpcConfig::new(),
+            tutti_fixtures::executor(),
+            &tutti_fixtures::detached_work(),
+            &tutti_plugin_db::Loadable::uncatalogued(tutti_plugin_types::PluginRef::file(path)),
+            SampleRate::SR_48K,
+        )
+        .unwrap_or_else(|e| panic!("{}: the server loads the plugin: {e:?}", F::NAME));
+        let bound = client.bind(tutti_fixtures::tempo());
+        let controls = bound.controls();
+        let unit = Direct::boxed(bound.into_node().0, SampleRate::SR_48K, BLOCK)
+            .log(LogFilter::new(None, Some(RtLevel::Warn)));
+        (unit, Box::new(move || controls.chunk_in_flight_answered()))
+    }
+
+    macro_rules! hostings {
+        ($($name:ident: $format:ty, $path:expr;)*) => {$(
+            mod $name {
+                use super::*;
+
+                #[test]
+                fn hosted_in_process() {
+                    the_notes_of_other_groups_are_logged_when_they_start(
+                        in_process::<$format>($path),
+                        <$format as Format>::NAME,
+                    );
+                }
+
+                #[test]
+                fn hosted_served() {
+                    the_notes_of_other_groups_are_logged_when_they_start(
+                        through_a_server::<$format>($path),
+                        <$format as Format>::NAME,
+                    );
+                }
+            }
+        )*};
+    }
+
+    hostings! {
+        clap: Clap, clap_path();
+        vst3: Vst3, bundle_of(&vst3_module());
+        vst3_cpp: Vst3Cpp, bundle_of(&vst3_cpp_module());
+    }
+}
+
+/// A line the plugin writes in `process` reaches the node's log with its text
+/// and its mapped level, and a line the host had no room for is counted; the
+/// plugin hosted in this process and hosted in a server alike. The shared plugin
+/// writes `LOG_LINE` at the format's warning severity, as many times in every
+/// `process` call as its state says.
+mod lines {
+    use super::*;
+    use tutti_graph::contract::Direct;
+    use tutti_graph::{IntoNode, LogFilter, Node, RtLevel, RtRecord, RtTarget};
+    use tutti_plugin_contract::patch_lines;
+    use tutti_plugin_host::PluginHandle;
+    use tutti_plugin_types::StateUse;
+
+    /// The ring between the plugin and its Processor holds 64 lines and a block
+    /// carries 4 of them out; the 15 lines a block writes at most fill it within
+    /// a few blocks.
+    const RING: u64 = 64;
+    const CARRIED: u64 = 4;
+
+    /// The node, its plugin's handle, whether the chunk it has in flight is
+    /// answered (always, for a plugin hosted in this process), and whether it is
+    /// served.
+    struct Hosted {
+        unit: Direct<dyn Node>,
+        handle: PluginHandle,
+        answered: Box<dyn Fn() -> bool>,
+        served: bool,
+    }
+
+    fn with_lines<F: Format>(handle: &PluginHandle, lines: u32) {
+        let state = handle
+            .save_state_on(main_thread(), StateUse::Project)
+            .expect("saves")
+            .bytes;
+        let blob = patch_lines(F::extract_blob(&state), lines);
+        assert!(
+            handle
+                .load_state(main_thread(), &F::embed_blob(&state, &blob))
+                .map(|loaded| loaded.expect("takes the lines"))
+                .is_ready()
+        );
+    }
+
+    fn in_process<F: Format>(path: PathBuf, lines: u32) -> Hosted
+    where
+        F::L: tutti_plugin_types::InProcess + 'static,
+        <F::L as tutti_plugin_types::Loaded>::Processor: 'static,
+    {
+        let (client, handle) = tutti_plugin_host::load_client::<F::L, f32>(
+            main_thread(),
+            &tutti_fixtures::pumped_work(),
+            &tutti_plugin_types::PluginRef::file(path),
+            SampleRate::SR_48K,
+        )
+        .unwrap_or_else(|_| panic!("{}: loads", F::NAME));
+        with_lines::<F>(&handle, lines);
+        let unit = Direct::boxed(
+            Box::new(client.bind(tutti_fixtures::tempo())) as Box<dyn Node>,
+            SampleRate::SR_48K,
+            BLOCK,
+        )
+        .log(LogFilter::new(None, Some(RtLevel::Debug)));
+        Hosted {
+            unit,
+            handle,
+            answered: Box::new(|| true),
+            served: false,
+        }
+    }
+
+    fn served<F: Format>(path: PathBuf, lines: u32) -> Hosted {
+        // SAFETY: set before any thread of this test reads it.
+        unsafe { std::env::set_var("TUTTI_PLUGIN_SERVER", tutti_fixtures::plugin_server()) };
+        let client = PluginClient::new(
+            IpcConfig::new(),
+            tutti_fixtures::executor(),
+            &tutti_fixtures::detached_work(),
+            &tutti_plugin_db::Loadable::uncatalogued(tutti_plugin_types::PluginRef::file(path)),
+            SampleRate::SR_48K,
+        )
+        .unwrap_or_else(|e| panic!("{}: the server loads the plugin: {e:?}", F::NAME));
+        let handle = client.handle();
+        with_lines::<F>(&handle, lines);
+        let bound = client.bind(tutti_fixtures::tempo());
+        let controls = bound.controls();
+        let unit = Direct::boxed(bound.into_node().0, SampleRate::SR_48K, BLOCK)
+            .log(LogFilter::new(None, Some(RtLevel::Debug)));
+        Hosted {
+            unit,
+            handle,
+            answered: Box::new(move || controls.chunk_in_flight_answered()),
+            served: true,
+        }
+    }
+
+    impl Hosted {
+        /// `n` blocks, each answered before the next: a served reply that came after
+        /// the next block's collect would be read with that one's.
+        fn run(&mut self, n: usize, guard: &HangGuard) {
+            for _ in 0..n {
+                self.unit.block();
+                while !(self.answered)() {
+                    guard.check("the server never answered the block");
+                    std::thread::yield_now();
+                }
+            }
+        }
+
+        /// Blocks the plugin has processed, as it counted them in its state.
+        fn processed<F: Format>(&self) -> u64 {
+            let state = self
+                .handle
+                .save_state_on(main_thread(), StateUse::Project)
+                .expect("saves")
+                .bytes;
+            Transcript::parse(&F::extract_blob(&state)).calls
+        }
+    }
+
+    fn is_the_line(record: &RtRecord) -> bool {
+        record.text() == Some(spec::LOG_LINE)
+            && record.level() == RtLevel::Warn
+            && record.target() == RtTarget::Plugin
+    }
+
+    /// The lines of the plugin's the node logged.
+    fn delivered(hosted: &Hosted) -> u64 {
+        hosted
+            .unit
+            .logged()
+            .iter()
+            .filter(|r| is_the_line(r))
+            .count() as u64
+    }
+
+    /// **Every line the plugin wrote was logged or counted lost**, whichever
+    /// side of the wire lost it. The plugin has written `per_block` lines in each
+    /// of `blocks` blocks; it is told to write none, and more blocks run until the
+    /// pipeline and the ring have been drained into the node. Then the lines the
+    /// node logged, the plugin's loss figure and the node's own log loss add up to
+    /// what was written, exactly. A served plugin's count reaches the host with
+    /// its server's next tick, so the figure is waited on, not slept for.
+    fn every_line_is_logged_or_counted<F: Format>(
+        hosted: &mut Hosted,
+        per_block: u64,
+        blocks: u64,
+        guard: &HangGuard,
+    ) {
+        with_lines::<F>(&hosted.handle, 0);
+        // A ring of 64 empties at four a block, and a served reply is read a
+        // block late.
+        hosted.run(24, guard);
+        let written = per_block * blocks;
+        let logged = delivered(hosted);
+        let lost = |hosted: &Hosted| hosted.handle.log_lines_lost().lost + hosted.unit.log_lost();
+        while logged + lost(hosted) < written {
+            guard.check("the line loss was not told");
+            std::thread::yield_now();
+        }
+        assert_eq!(
+            logged + lost(hosted),
+            written,
+            "{}: {logged} logged, {} lost, {written} written",
+            F::NAME,
+            lost(hosted)
+        );
+    }
+
+    fn a_line_reaches_the_log_with_its_text_and_level<F: Format>(mut hosted: Hosted) {
+        const LINES: u64 = 3;
+        let guard = HangGuard::new();
+        hosted.run(20, &guard);
+        let blocks = hosted.processed::<F>();
+        assert!(blocks > 0, "{}: the plugin processed", F::NAME);
+        if !hosted.served {
+            // In this process every block's lines are logged at its block, and
+            // nothing else is.
+            assert_eq!(delivered(&hosted), LINES * blocks, "{}", F::NAME);
+            assert_eq!(hosted.unit.logged().len() as u64, LINES * blocks);
+            assert_eq!(hosted.handle.log_lines_lost().lost, 0, "{}", F::NAME);
+        }
+        every_line_is_logged_or_counted::<F>(&mut hosted, LINES, blocks, &guard);
+        assert!(
+            delivered(&hosted) > 0,
+            "{}: the lines reached the log",
+            F::NAME
+        );
+    }
+
+    fn lines_past_the_ring_are_counted<F: Format>(mut hosted: Hosted) {
+        let guard = HangGuard::new();
+        hosted.run(20, &guard);
+        let blocks = hosted.processed::<F>();
+        let written = blocks * u64::from(spec::MAX_LOG_LINES);
+        // Each block's call took four out of the ring; what was not taken is in
+        // the ring, whose room the block that wrote last left four short, or was
+        // counted lost. A served plugin's count reaches the host with the
+        // server's next tick.
+        let lost = written - blocks * CARRIED - (RING - CARRIED);
+        while hosted.handle.log_lines_lost().lost < lost {
+            guard.check("the line loss was not told");
+            std::thread::yield_now();
+        }
+        // The ring's loss is the plugin's alone: the node's side adds to it
+        // only when its replies are merged, which a served node can do.
+        if !hosted.served {
+            assert_eq!(hosted.handle.log_lines_lost().lost, lost, "{}", F::NAME);
+        }
+        every_line_is_logged_or_counted::<F>(
+            &mut hosted,
+            u64::from(spec::MAX_LOG_LINES),
+            blocks,
+            &guard,
+        );
+    }
+
+    macro_rules! hostings {
+        ($($name:ident: $format:ty, $path:expr;)*) => {$(
+            mod $name {
+                use super::*;
+
+                #[test]
+                fn a_line_reaches_the_log_hosted_in_process() {
+                    a_line_reaches_the_log_with_its_text_and_level::<$format>(
+                        in_process::<$format>($path, 3),
+                    );
+                }
+
+                #[test]
+                fn a_line_reaches_the_log_hosted_served() {
+                    a_line_reaches_the_log_with_its_text_and_level::<$format>(
+                        served::<$format>($path, 3),
+                    );
+                }
+
+                #[test]
+                fn lines_past_the_ring_are_counted_hosted_in_process() {
+                    lines_past_the_ring_are_counted::<$format>(in_process::<$format>(
+                        $path,
+                        spec::MAX_LOG_LINES,
+                    ));
+                }
+
+                #[test]
+                fn lines_past_the_ring_are_counted_hosted_served() {
+                    lines_past_the_ring_are_counted::<$format>(served::<$format>(
+                        $path,
+                        spec::MAX_LOG_LINES,
+                    ));
+                }
+            }
+        )*};
+    }
+
+    hostings! {
+        clap: Clap, clap_path();
     }
 }

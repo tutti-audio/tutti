@@ -17,9 +17,10 @@
 
 use proptest::prelude::*;
 use tutti_buffers::Float;
+use tutti_graph::EdgeId;
 use tutti_graph::testing::{self as common, Harness, Word, input_signal};
-use tutti_graph::{EdgeId, ParamRange};
 use tutti_units::Gain;
+use tutti_units::ParamRange;
 
 use crate::families::*;
 use crate::generator::{Desc, MAX_BLOCK, Rng, mutate, random_graph, schedule};

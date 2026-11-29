@@ -7,9 +7,10 @@
 
 use dpi::Size;
 use tutti_plugin_types::{
-    AutomationMode, ContentScale, Control, Editor, EditorCapabilities, EditorError, EditorOpened,
-    EditorWindow, InProcess, MainThreadMarker, MainWorkHandle, ParamEdit, ParamMapping,
-    PluginError, PluginRef, PluginResult, Request, RescanScope, WindowHandle,
+    AutomationMode, ContentScale, Control, Driven, EditPasses, Editor, EditorCapabilities,
+    EditorError, EditorOpened, EditorWindow, InProcess, MainThreadMarker, MainWorkHandle,
+    ParamEdit, ParamMapping, PluginError, PluginRef, PluginResult, Request, RescanScope,
+    WindowHandle, Writes,
 };
 use tutti_units::Normalized;
 use tutti_units::ParamId;
@@ -190,7 +191,7 @@ impl EditorWindow for ClapEditor {
         // this is the only main-thread tick the instance has. What the host's
         // loop found ready (`wake`) is latched, and is taken here.
         let mut requests = Vec::new();
-        Control::take_requests(&mut self.inner, main, &mut requests);
+        Driven::take_requests(&mut self.inner, main, &mut requests);
         for request in requests {
             match request {
                 Request::Callback => self.inner.run_main_thread(main),
@@ -198,7 +199,7 @@ impl EditorWindow for ClapEditor {
                 Request::Fd(id) => self.inner.service_fd(main, id),
                 // A rescan that re-described the parameters re-reads their bounds.
                 Request::RescanParams(scope @ (RescanScope::Info | RescanScope::All)) => {
-                    Control::rescan_parameters(&mut self.inner, main, scope);
+                    EditPasses::rescan_parameters(&mut self.inner, main, scope);
                 }
                 // The plugin's own buttons ask the host of the instance that
                 // shows them; the host of the session answers.

@@ -3,6 +3,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
+use tutti_rt::PanicTally;
 use tutti_vst3_ffi::Module;
 use tutti_vst3_ffi::{ClassInfo, FactoryInfo};
 
@@ -34,8 +35,10 @@ impl Library {
     /// the module's entry point refuses initialization, if the
     /// `GetPluginFactory` symbol is missing, or if the factory function returns
     /// null.
-    pub fn load(lib_path: &Path) -> Result<Arc<Self>> {
-        let module = Module::open(lib_path).map_err(|e| Vst3Error::LoadFailed {
+    ///
+    /// A panic in the module's own host objects counts in `panics`.
+    pub fn load(lib_path: &Path, panics: PanicTally) -> Result<Arc<Self>> {
+        let module = Module::open(lib_path, panics).map_err(|e| Vst3Error::LoadFailed {
             path: lib_path.to_path_buf(),
             stage: e.stage(),
             cause: LoadCause::Module(e),

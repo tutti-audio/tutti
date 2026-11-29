@@ -4,7 +4,8 @@ use crate::guard::Out;
 use std::collections::HashMap;
 use std::ffi::{CStr, c_void};
 use std::sync::Arc;
-use tutti_plugin_types::{ffi_guard, write_utf16_units};
+use tutti_plugin_types::write_utf16_units;
+use tutti_rt::PanicTally;
 
 use tutti_rt::Mutex;
 use vst3::Steinberg::{
@@ -32,6 +33,8 @@ pub(crate) struct AttributeList {
     /// until the next `getBinary` of the same key (or the list's drop), which
     /// bounds the hold at one value per key however often a message is reused.
     lent: Mutex<HashMap<String, Arc<[u8]>>>,
+    /// Contains a panic in a method the plugin calls.
+    panics: PanicTally,
 }
 
 impl Class for AttributeList {
@@ -39,10 +42,11 @@ impl Class for AttributeList {
 }
 
 impl AttributeList {
-    pub(crate) fn new() -> ComWrapper<Self> {
+    pub(crate) fn new(panics: PanicTally) -> ComWrapper<Self> {
         ComWrapper::new(Self {
             attributes: Mutex::new(HashMap::new()),
             lent: Mutex::new(HashMap::new()),
+            panics,
         })
     }
 }
@@ -50,8 +54,12 @@ impl AttributeList {
 impl AttributeList {
     /// The list `IInfoListener::setChannelContextInfos` reads: the channel's
     /// name (with its length) and its colour, each where given.
-    pub(crate) fn channel_context(name: Option<&str>, argb: Option<u32>) -> ComWrapper<Self> {
-        let list = Self::new();
+    pub(crate) fn channel_context(
+        name: Option<&str>,
+        argb: Option<u32>,
+        panics: PanicTally,
+    ) -> ComWrapper<Self> {
+        let list = Self::new(panics);
         {
             let mut attributes = list.attributes.lock();
             if let Some(name) = name {
@@ -85,7 +93,7 @@ fn key_from_ptr(key: AttrID) -> Option<String> {
 
 impl IAttributeListTrait for AttributeList {
     unsafe fn setInt(&self, id: AttrID, value: i64) -> tresult {
-        ffi_guard(kInternalError, || {
+        self.panics.run(kInternalError, || {
             let Some(k) = key_from_ptr(id) else {
                 return kInvalidArgument;
             };
@@ -97,7 +105,7 @@ impl IAttributeListTrait for AttributeList {
     unsafe fn getInt(&self, id: AttrID, value: *mut i64) -> tresult {
         // SAFETY: a COM out-parameter: null or valid for this call.
         let value = unsafe { Out::new(value) };
-        ffi_guard(kInternalError, || {
+        self.panics.run(kInternalError, || {
             let Some(k) = key_from_ptr(id) else {
                 return kInvalidArgument;
             };
@@ -115,7 +123,7 @@ impl IAttributeListTrait for AttributeList {
     }
 
     unsafe fn setFloat(&self, id: AttrID, value: f64) -> tresult {
-        ffi_guard(kInternalError, || {
+        self.panics.run(kInternalError, || {
             let Some(k) = key_from_ptr(id) else {
                 return kInvalidArgument;
             };
@@ -129,7 +137,7 @@ impl IAttributeListTrait for AttributeList {
     unsafe fn getFloat(&self, id: AttrID, value: *mut f64) -> tresult {
         // SAFETY: a COM out-parameter: null or valid for this call.
         let value = unsafe { Out::new(value) };
-        ffi_guard(kInternalError, || {
+        self.panics.run(kInternalError, || {
             let Some(k) = key_from_ptr(id) else {
                 return kInvalidArgument;
             };
@@ -147,7 +155,7 @@ impl IAttributeListTrait for AttributeList {
     }
 
     unsafe fn setString(&self, id: AttrID, string: *const TChar) -> tresult {
-        ffi_guard(kInternalError, || {
+        self.panics.run(kInternalError, || {
             let Some(k) = key_from_ptr(id) else {
                 return kInvalidArgument;
             };
@@ -179,7 +187,7 @@ impl IAttributeListTrait for AttributeList {
     }
 
     unsafe fn getString(&self, id: AttrID, string: *mut TChar, size_in_bytes: u32) -> tresult {
-        ffi_guard(kInternalError, || {
+        self.panics.run(kInternalError, || {
             if string.is_null() || size_in_bytes == 0 {
                 return kInvalidArgument;
             }
@@ -208,7 +216,7 @@ impl IAttributeListTrait for AttributeList {
     }
 
     unsafe fn setBinary(&self, id: AttrID, data: *const c_void, size_in_bytes: u32) -> tresult {
-        ffi_guard(kInternalError, || {
+        self.panics.run(kInternalError, || {
             let Some(k) = key_from_ptr(id) else {
                 return kInvalidArgument;
             };
@@ -243,7 +251,7 @@ impl IAttributeListTrait for AttributeList {
     ) -> tresult {
         // SAFETY: COM out-parameters: each null or valid for this call.
         let (data, size) = unsafe { (Out::new(data), Out::new(size_in_bytes)) };
-        ffi_guard(kInternalError, || {
+        self.panics.run(kInternalError, || {
             let Some(k) = key_from_ptr(id) else {
                 return kInvalidArgument;
             };
@@ -278,7 +286,7 @@ mod tests {
 
     #[test]
     fn test_attr_set_string_null_value() {
-        let attrs = AttributeList::new();
+        let attrs = AttributeList::new(tutti_fixtures::panic_tally());
         let ptr = attrs.to_com_ptr::<IAttributeList>().unwrap();
         let key = make_key("test");
         // SAFETY: the test calls a COM method on a live object it owns, with arguments valid
@@ -292,7 +300,7 @@ mod tests {
     /// Spec: vst3.IAttributeList.setString, vst3.IAttributeList.getString
     #[test]
     fn test_attr_set_get_string_roundtrip() {
-        let attrs = AttributeList::new();
+        let attrs = AttributeList::new(tutti_fixtures::panic_tally());
         let ptr = attrs.to_com_ptr::<IAttributeList>().unwrap();
         let key = make_key("name");
         let utf16: Vec<u16> = "hello".encode_utf16().chain(std::iter::once(0)).collect();
@@ -319,7 +327,7 @@ mod tests {
 
     #[test]
     fn test_attr_get_string_truncation_is_nul_terminated() {
-        let attrs = AttributeList::new();
+        let attrs = AttributeList::new(tutti_fixtures::panic_tally());
         let ptr = attrs.to_com_ptr::<IAttributeList>().unwrap();
         let key = make_key("name");
         // Store "hello" (5 chars + terminator).
@@ -351,7 +359,7 @@ mod tests {
 
     #[test]
     fn test_attr_get_string_null_value() {
-        let attrs = AttributeList::new();
+        let attrs = AttributeList::new(tutti_fixtures::panic_tally());
         let ptr = attrs.to_com_ptr::<IAttributeList>().unwrap();
         let key = make_key("test");
         // SAFETY: the test calls a COM method on a live object it owns, with arguments valid
@@ -364,7 +372,7 @@ mod tests {
 
     #[test]
     fn test_attr_get_string_zero_size() {
-        let attrs = AttributeList::new();
+        let attrs = AttributeList::new(tutti_fixtures::panic_tally());
         let ptr = attrs.to_com_ptr::<IAttributeList>().unwrap();
         let key = make_key("test");
         let mut out = [0u16; 1];
@@ -388,7 +396,7 @@ mod tests {
     /// is never reached and the test passes without exercising anything.
     #[test]
     fn an_undersized_buffer_is_refused_rather_than_written_through() {
-        let attrs = AttributeList::new();
+        let attrs = AttributeList::new(tutti_fixtures::panic_tally());
         let ptr = attrs.to_com_ptr::<IAttributeList>().unwrap();
         let key = make_key("name");
         let utf16: Vec<u16> = "hello".encode_utf16().chain(std::iter::once(0)).collect();
@@ -431,7 +439,7 @@ mod tests {
     /// terminated, and a short one is stored whole.
     #[test]
     fn test_attr_set_string_max_length_cap() {
-        let attrs = AttributeList::new();
+        let attrs = AttributeList::new(tutti_fixtures::panic_tally());
         let ptr = attrs.to_com_ptr::<IAttributeList>().unwrap();
         let key = make_key("long");
         let mut utf16: Vec<u16> = vec![0x41; 70_000];
@@ -462,7 +470,7 @@ mod tests {
     /// replaced.
     #[test]
     fn a_binary_pointer_outlives_its_replacement() {
-        let attrs = AttributeList::new();
+        let attrs = AttributeList::new(tutti_fixtures::panic_tally());
         let ptr = attrs.to_com_ptr::<IAttributeList>().unwrap();
         let key = make_key("blob");
         let first = [1u8, 2, 3, 4];
@@ -527,7 +535,11 @@ mod tests {
         use vst3::Steinberg::Vst::ChannelContext::{
             kChannelColorKey, kChannelNameKey, kChannelNameLengthKey,
         };
-        let list = AttributeList::channel_context(Some("Lead"), Some(0xFF11_2233));
+        let list = AttributeList::channel_context(
+            Some("Lead"),
+            Some(0xFF11_2233),
+            tutti_fixtures::panic_tally(),
+        );
         let ptr = list.to_com_ptr::<IAttributeList>().unwrap();
         let mut name = [0u16; 16];
         let (mut length, mut color) = (0i64, 0i64);

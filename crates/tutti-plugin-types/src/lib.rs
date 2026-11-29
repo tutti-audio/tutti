@@ -46,7 +46,7 @@
 //! [`step_count`], [`flag`]) — the variants exist for the host that
 //! must produce them, not as the reading path. A range is data for display: the
 //! plain value of a normalized one is the format's answer
-//! ([`AnyThread::parameter_plain`]: each format's own [`ParamMapping`], held to its
+//! ([`ParameterCalls::parameter_plain`]: each format's own [`ParamMapping`], held to its
 //! laws by `contract::mapping_contract!` under the `contract` feature), never a
 //! formula over `bounds`.
 //!
@@ -83,7 +83,7 @@
 //! assert_eq!(mix.id().get(), 3);
 //!
 //! // The seam speaks normalized `0..=1`; what a value is in the plugin's own unit
-//! // is asked of the format (`AnyThread::parameter_plain`), not computed here.
+//! // is asked of the format (`ParameterCalls::parameter_plain`), not computed here.
 //! assert_eq!(cutoff.default_value(), 440.0);
 //! ```
 //!
@@ -162,7 +162,7 @@
 //! [`default_value`]: crate::ParameterInfo::default_value
 //! [`step_count`]: crate::ParameterInfo::step_count
 //! [`flag`]: crate::ParameterInfo::flag
-//! [`AnyThread::parameter_plain`]: crate::AnyThread::parameter_plain
+//! [`ParameterCalls::parameter_plain`]: crate::ParameterCalls::parameter_plain
 //! [`ParamMapping`]: crate::ParamMapping
 #![cfg_attr(docsrs, feature(doc_cfg))]
 // One `unsafe` item: `WindowHandle::from_u64`, the constructor whose caller
@@ -199,9 +199,9 @@ mod error;
 mod failure;
 #[cfg(any(test, feature = "testing"))]
 pub mod fake;
+mod fault;
 pub mod features;
 mod format;
-mod guard;
 mod harmony;
 mod host;
 mod host_edits;
@@ -219,6 +219,7 @@ mod note_expression;
 mod note_id;
 mod note_name;
 mod order;
+mod param_calls;
 mod param_edit;
 mod param_mapping;
 mod param_unit;
@@ -299,14 +300,14 @@ pub use editor::{
 };
 pub use failure::{PluginFailure, TerminationReason};
 pub use format::{FourCc, PluginFormat, PluginId, PluginIdError, Uid, UnknownExtension};
-pub use guard::{contained_panics, ffi_guard};
 pub use host::{
-    Activation, Control, Controller, Flushed, Loaded, PluginIo, Processor, Rebuilt, Refused, Stuck,
-    Wraps, process_block,
+    Activation, Control, Controller, Driven, EditPasses, Flushed, Loaded, PluginIo, Processor,
+    Rebuilt, Refused, Stuck, Wraps, Writes, process_block, write_bypass_parameter,
 };
 pub use hosting::{Describe, Editor, EditorWindow, InProcess, OutOfProcess, Reopen};
 pub use invalidation::{PluginInvalidation, PluginRefresh, ResyncClass, ResyncKind};
 pub use order::{StableOrder, insertion_sort_by_key};
+pub use param_calls::{InProcessParams, OutOfProcessParams, ParamAskError, ParameterCalls};
 pub use plugin_ref::{PluginRef, canonical_path};
 pub use points::{PointBuf, PointPool};
 pub use process_wake::ProcessWake;
@@ -324,9 +325,7 @@ pub use version::{EmptyVersionText, PluginVersion, VersionText};
 // Exported as `PluginResult` only: the bare name `Result` shadows std's under a
 // glob import.
 pub use deadline::Deadline;
-pub use error::{
-    Delivered, PluginError, PluginLearnError, PresetError, Result as PluginResult, StateError,
-};
+pub use error::{PluginError, PluginLearnError, PresetError, Result as PluginResult, StateError};
 pub use features::{FeatureReport, Features};
 pub use harmony::{
     ChordChanges, ChordValue, HARMONY_CAPACITY, NoteExpressionIntChanges, NoteExpressionIntValue,
@@ -352,7 +351,7 @@ pub use midi::{
 };
 pub use midi_intake::MidiIntake;
 pub use timeouts::{Timeouts, ZeroTimeout};
-pub use tutti_graph::{BusRole, Offset};
+pub use tutti_graph::{BusRole, Offset, RtLevel, RtRecord, RtTarget, TEXT_CAPACITY};
 // In the public `IpcError::Slab`, so a host matches it without depending on ipc-ffi.
 pub use tutti_plugin_ipc_ffi::SlabError;
 pub use wakeups::Wakeups;
@@ -363,6 +362,7 @@ pub use bypass::{BypassWrite, OwnBypass, bypass_parameter, bypass_value, is_bypa
 pub use control_role::{
     Axis, ControlRole, MidiAssignment, MidiMapApplied, MidiSource, effective_midi_map,
 };
+pub use fault::{Faults, MAX_FAULTS, PluginFault};
 pub use host_edits::{EditOutcome, HostEdits};
 pub use locate::{Helper, Locator};
 pub use note_expression::{
@@ -388,7 +388,9 @@ pub use probe_exit::{ProbeDeath, ProbeExit};
 pub use probe_failure::{MeasureFailure, ProbeError, ProbeRefusal, Unmeasured};
 #[cfg(feature = "probe-wire")]
 pub use probe_wire::{ProbeOutcome, read_result, write_result};
-pub use process::{BlockStatus, ExpressiveContext, ProcessContext, ProcessOutput};
+pub use process::{
+    BlockStatus, ExpressiveContext, LineVec, MAX_LINES, ProcessContext, ProcessOutput,
+};
 pub use render_mode::{ModeAnswer, ModeTold, RenderModeSupport};
 pub use sysex::{SYSEX_MESSAGE_CAPACITY, push_sysex, sysex_assembler, sysex_packets};
 pub use transport::{
@@ -398,5 +400,5 @@ pub use transport::{
 pub use wait_switch::{WaitArmed, WaitSwitch};
 pub use widths::Widths;
 pub use written_values::WrittenValues;
-// The session's render mode, which a plugin's `Prepare` carries and `Control::set_render_mode` takes.
+// The session's render mode, which a plugin's `Prepare` carries and `Driven::set_render_mode` takes.
 pub use tutti_graph::RenderMode;

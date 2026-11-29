@@ -22,9 +22,9 @@ use tutti_fixtures::WavePlanes;
 use tutti_graph::{InletRing, TapWriter};
 use tutti_nodes::MetronomeMode;
 use tutti_session::{
-    Armed, Destination, Input, InputConfig, InputOpener, LiveSession, MainOutput, OpenedInput,
-    OutputPort, Punch, Record, Recorded, Rolling, Session, Start, Take, TakeEnd, TakeError,
-    ToMemory, ToSink, Trim,
+    Armed, Destination, Input, InputConfig, InputDecl, InputOpener, LiveSession, MainOutput,
+    OpenedInput, OutputPort, Punch, Record, Recorded, Rolling, Session, Start, Take, TakeEnd,
+    TakeError, ToMemory, ToSink, Trim,
 };
 use tutti_units::{Amplitude, At, Beat, Frame, SampleRate, Samples};
 
@@ -106,7 +106,11 @@ fn rig(config: InputConfig, lead: Samples) -> Rig {
         .build_device_on(spec, driver)
         .expect("builds with no device");
     let mut session = live;
-    let input = session.add_input(config).expect("opens");
+    let opened = session.open_input(config).expect("opens");
+    session
+        .patch(InputDecl::new("in", opened))
+        .expect("declares");
+    let input = session.input(&"in").expect("declared");
     Rig {
         session,
         stream,
@@ -129,7 +133,9 @@ impl Rig {
                 None => [i as f32, -(i as f32)],
             })
             .collect();
-        self.capture
+        // A removed input's ring has no reader, as for a real capture callback.
+        let _ = self
+            .capture
             .lock()
             .writer
             .as_mut()
@@ -561,7 +567,9 @@ fn a_take_ends_when_its_input_is_removed() {
         .expect("armed");
     let rolling = rig.rolling(take);
     rig.step(BLOCK);
-    rig.session.remove(rig.input.node()).unwrap();
+    rig.session
+        .patch(Vec::<InputDecl<&'static str>>::new())
+        .expect("a patch without the input removes it");
     let done = rig.resolve(rolling).expect("recorded");
     assert_eq!(done.end(), TakeEnd::InputRemoved);
     let frames = read(&path);

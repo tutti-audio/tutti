@@ -258,6 +258,16 @@ pub const SEGMENT: [(i32, f64); 2] = [(8, 0.25), (40, 0.75)];
 /// The value the step at the end of [`SEGMENT`] lands on.
 pub const SEGMENT_STEP: f64 = 0.125;
 
+/// What the node's log says of input messages the plugin's host refused.
+pub const INPUT_REFUSED_RECORD: &str = "the host refused an input message";
+
+/// The text of every log line the plugin writes when its state asks for lines.
+pub const LOG_LINE: &str = "shared plugin log line";
+
+/// Lines the plugin writes in every `process` call at its most (the nibble
+/// of the state's mode word that selects them holds 15).
+pub const MAX_LOG_LINES: u32 = 15;
+
 /// An id the plugin does not list.
 pub const UNLISTED: ParamId = ParamId::new(77);
 

@@ -9,8 +9,8 @@ use tutti_buffers::Float;
 use tutti_curve::Piece;
 use tutti_graph::{
     Cost, Cx, ForkCause, ForkSource, Forked, InEvents, IntoNode, Io, Law, Node, NodeParts, Offset,
-    OutEvents, ParamEvent, ParamKind, ParamRange, ParamRangeCell, ParamRangeReader, ParamSegment,
-    PlayReading, Prepare, RenderMode, Shape, Status, TransportPosition,
+    OutEvents, ParamEvent, ParamKind, ParamRangeCell, ParamRangeReader, ParamSegment, PlayReading,
+    Prepare, RangeView, RenderMode, Shape, Status, TransportPosition,
 };
 use tutti_modulation::{
     CONTROL_GRID, ControlProgram, CurveSegment, DepthSnapshot, LayerClock, MAX_LANE_INPUTS,
@@ -18,6 +18,7 @@ use tutti_modulation::{
 };
 use tutti_rt::ParamCell;
 use tutti_rt::{Publisher, Reader};
+use tutti_units::ParamRange;
 use tutti_units::{
     Frame, Normalized, ParamAddr, ParamId, SamplePosition, SampleSpan, Samples, Tail, UnitAddr,
     UnitParam,
@@ -211,7 +212,6 @@ struct Shared {
     knob: Option<ParamCell>,
     thinned: AtomicU64,
     truncated: AtomicU64,
-    unranged: AtomicU64,
 }
 
 impl std::fmt::Debug for Shared {
@@ -318,12 +318,6 @@ impl LaneControls {
     /// with no grid left to thin (more than that many corners in one block).
     pub fn blocks_truncated(&self) -> u64 {
         self.0.truncated.load(Ordering::Relaxed)
-    }
-
-    /// Blocks whose program had offsets while the range was not finite: the
-    /// lane sent the base alone.
-    pub fn blocks_unranged(&self) -> u64 {
-        self.0.unranged.load(Ordering::Relaxed)
     }
 }
 
@@ -647,7 +641,6 @@ impl<K: LaneKind> ControlLaneNode<K> {
             knob,
             thinned: AtomicU64::new(0),
             truncated: AtomicU64::new(0),
-            unranged: AtomicU64::new(0),
         };
         Self {
             program: shared.program.reader(),
@@ -1241,16 +1234,12 @@ impl<F: Float, K: LaneKind> Node<F> for ControlLaneNode<K> {
             .filter(|k| k.is_finite());
         let range = K::load(&mut self.range);
         let unit = K::unit(self.addr);
-        let span = range.view(unit).span();
+        let span = RangeView::new(range, unit).span();
         let span = if span.is_finite() && span >= 0.0 {
             span
         } else {
             f64::INFINITY
         };
-        let offsets = !program.layers().is_empty() || !program.inputs().is_empty();
-        if offsets && !span.is_finite() {
-            s.unranged.fetch_add(1, Ordering::Relaxed);
-        }
         let range_bits = (range.min().to_bits(), range.max().to_bits());
         let depths = program.depth_snapshot();
         if seq != self.seen.seq {

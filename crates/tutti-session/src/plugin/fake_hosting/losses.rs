@@ -24,7 +24,7 @@ use crate::Session;
 fn handle() -> (PluginHandle, FakePlugin) {
     let (fake, control) = FakePlugin::new();
     let control: Arc<dyn tutti_plugin_host::MainThreadControl> = Arc::new(control);
-    let handle = PluginHandle::from_backend(
+    let handle = PluginHandle::in_process(
         Arc::new(Inert::default()),
         Some(control),
         tutti_plugin_types::PluginDescriptor::new("", tutti_plugin_types::PluginClass::Unknown),
@@ -197,7 +197,9 @@ fn chords_the_node_had_no_room_for_land_in_the_plugins_losses() {
     use tutti_graph::contract::Direct;
     use tutti_graph::{Event, Harmony, Offset};
     use tutti_plugin_types::fake::FakeLoaded;
-    use tutti_plugin_types::{Control, Features, HARMONY_CAPACITY, Loaded, MaxBlock, Prepare};
+    use tutti_plugin_types::{
+        Control, Driven, Features, HARMONY_CAPACITY, Loaded, MaxBlock, Prepare,
+    };
 
     let (s, node, counters, _fake) = hosted();
     let (_plugin, loaded) = FakePlugin::new();
@@ -248,7 +250,7 @@ fn chords_the_node_had_no_room_for_land_in_the_plugins_losses() {
 fn leave_unlent(controls: &PluginControls, blocks: usize) {
     use tutti_graph::contract::Direct;
     use tutti_plugin_types::fake::FakeLoaded;
-    use tutti_plugin_types::{Control, Loaded, MaxBlock, Prepare};
+    use tutti_plugin_types::{Control, Driven, Loaded, MaxBlock, Prepare};
 
     let (_plugin, loaded) = FakePlugin::new();
     let main = tutti_fixtures::main_thread();
@@ -421,6 +423,58 @@ fn refused_off_thread_calls_are_counted_per_plugin() {
         "the outgoing plugin's count stays"
     );
     incoming_fake.refuse_off_thread_calls(3);
+    assert_eq!(
+        read(&s, node),
+        tutti_units::Calls::new(5),
+        "the incoming plugin's adds"
+    );
+}
+
+/// **A plugin's panicked host callbacks are read per plugin, apart from the
+/// session's own panicked round trips, and a swap keeps the outgoing plugin's
+/// count.**
+#[test]
+fn panicked_callbacks_are_counted_per_plugin() {
+    let (mut s, node, _counters, fake) = hosted();
+    let (_other, _, _, other_fake) = hosted();
+    let read = |s: &Session, node: NodeKey| {
+        s.plugin_view(node)
+            .expect("hosted")
+            .diagnostics()
+            .panicked_callbacks()
+    };
+    assert_eq!(read(&s, node), tutti_units::Calls::ZERO);
+    fake.panic_callbacks(2);
+    other_fake.panic_callbacks(7);
+    assert_eq!(
+        read(&s, node),
+        tutti_units::Calls::new(2),
+        "another plugin's count is not this one's"
+    );
+    assert_eq!(
+        s.plugin_view(node)
+            .expect("hosted")
+            .diagnostics()
+            .panicked_round_trips(),
+        tutti_units::Calls::ZERO,
+        "the session's own round trips are another count"
+    );
+
+    let (incoming, incoming_fake) = handle();
+    let swapped = Counters::new();
+    let outgoing = s.graph.plugins.get_mut(&node).unwrap().replace(
+        incoming,
+        swapped.controls.clone(),
+        plugin(),
+        None,
+    );
+    drop(outgoing);
+    assert_eq!(
+        read(&s, node),
+        tutti_units::Calls::new(2),
+        "the outgoing plugin's count stays"
+    );
+    incoming_fake.panic_callbacks(3);
     assert_eq!(
         read(&s, node),
         tutti_units::Calls::new(5),

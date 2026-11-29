@@ -4,7 +4,7 @@ use thiserror::Error;
 
 /// Why a declaration was refused: a value declared with a wire or a target
 /// ([`Connection::gain`](crate::Connection::gain),
-/// [`Mods::range`](crate::Mods::range)). Nothing is declared. The value
+/// [`RangeDecl::new`](crate::RangeDecl::new)). Nothing is declared. The value
 /// declared is the declaration's initial one, and later changes to it are
 /// writes to its target.
 #[derive(Clone, Copy, Debug, PartialEq, Error)]
@@ -74,7 +74,7 @@ impl From<NoSuchNode> for ConnectError {
     }
 }
 
-/// Why [`Graph::add_inlet`](crate::Graph::add_inlet) refused.
+/// Why a capture input's ring was refused.
 #[derive(Clone, Copy, Debug, PartialEq, Error)]
 #[non_exhaustive]
 pub enum InletError {
@@ -240,8 +240,8 @@ pub enum MidiError {
     InputTaken(tutti_graph::NodeKey),
 
     /// `Midi::input` was asked for the live input of an instrument made by
-    /// `Session::add_instrument` (or `Session::instrument`): it is played
-    /// through its [`InstrumentHandle`](crate::InstrumentHandle)'s keys.
+    /// `Session::instrument`: it is played through its
+    /// [`InstrumentHandle`](crate::InstrumentHandle)'s keys.
     #[error("{0:?} is an instrument: play it through its handle's keys")]
     InstrumentKeys(tutti_graph::NodeKey),
 
@@ -434,7 +434,7 @@ pub enum Error {
         undo: Box<Error>,
     },
 
-    /// An inlet refused its producer's ring ([`Graph::add_inlet`](crate::Graph::add_inlet)).
+    /// A capture input's ring was refused.
     #[error(transparent)]
     Inlet(#[from] InletError),
 
@@ -449,11 +449,6 @@ pub enum Error {
     /// Wraps `tutti_graph::CommitError`.
     #[error("graph re-prepare: {0}")]
     Reprepare(#[from] tutti_graph::CommitError),
-
-    /// A modulation declaration refused when it was made: wraps
-    /// [`RouteError`](crate::RouteError).
-    #[error(transparent)]
-    Modulation(#[from] crate::RouteError),
 
     /// The block the system clock's stream renders is longer than a device
     /// callback can be ([`MAX_FRAMES`](tutti_engine::MAX_FRAMES)): the timer
@@ -486,9 +481,8 @@ pub enum Error {
     #[error("MIDI hardware: {0}")]
     MidiHardware(tutti_midi_hardware::MidiHardwareError),
 
-    /// [`Session::instrument`](crate::Session::instrument) (or
-    /// `add_instrument`) was given a node that cannot be played as an
-    /// instrument.
+    /// [`Session::instrument`](crate::Session::instrument) was given a node that
+    /// cannot be played as an instrument.
     #[cfg(feature = "midi")]
     #[error("{node:?} is not an instrument: {why}")]
     NotInstrument {
@@ -513,7 +507,7 @@ pub enum Error {
     #[error(transparent)]
     Connect(#[from] ConnectError),
 
-    /// A declaration was refused ([`Mods::range`](crate::Mods::range),
+    /// A declaration was refused ([`RangeDecl::new`](crate::RangeDecl::new),
     /// [`Connection::gain`](crate::Connection::gain)).
     #[error(transparent)]
     Declaration(#[from] DeclarationError),

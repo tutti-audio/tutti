@@ -1,13 +1,11 @@
-//! `Graph::open_event_inlet` and `Graph::add` of a prebuilt inlet node: MIDI a thread of your own
-//! pushes into the session's graph, each event on its frame.
+//! `EventInletDecl` and `Graph::add` of a prebuilt inlet node: MIDI a thread of
+//! your own pushes into the session's graph, each event on its frame.
 //!
 //! The graph's suite (`tutti-graph/tests/event_inlet.rs`) holds the node:
 //! offsets across block sizes, late, the counts, the rate, the silent fork.
-//! This is the session's half: the open inserts an unwired node and marks the
-//! graph edited, what is pushed is heard where the node is wired (here by an
-//! event tap on its port), several inlets are independent, a prebuilt node is
-//! added the same way, and, unlike the audio inlet, there is no rate to refuse
-//! and an export fork is accepted.
+//! This is the session's half: what is pushed is heard where the node is wired,
+//! several inlets are independent, a second lease re-opens the ring, and, unlike
+//! the audio inlet, there is no rate to refuse and an export fork is accepted.
 
 #[cfg(feature = "export")]
 use crate::bounced::{bounced, first_frames};
@@ -20,7 +18,11 @@ use tutti_fixtures::midi;
 use tutti_fixtures::midi::key_of;
 use tutti_graph::{Cx, EventTapOptions, ForkByClone, Io, Node, Prepare, Shape, Status};
 use tutti_graph::{EventCapacity, EventInletNode, EventTapReader, TapAlign, TapEvent};
-use tutti_session::{MainOutput, OutputPort, Session, Stamp};
+use tutti_rt::PushError;
+use tutti_session::{
+    EventInletDecl, InletLeaseError, KeyError, MainOutput, Mention, NodeDecl, Session, Stamp,
+    WireStart,
+};
 use tutti_ump::{MidiChannel, U7, Ump};
 use tutti_units::Losses;
 use tutti_units::{Frame, SampleRate};
@@ -59,22 +61,18 @@ fn drain(tap: &mut EventTapReader) -> Vec<(u64, u8)> {
         .collect()
 }
 
-/// Events pushed to an inlet come out of its port on their frames, through
-/// both ways of adding one, and two inlets are independent; opening marks the
-/// graph edited, and a producer needs no rate.
+/// Events pushed to a prebuilt inlet come out of its port on their frames, and
+/// two inlets are independent; a producer needs no rate.
 #[test]
 fn pushed_events_come_out_at_their_frames() {
     let mut s = session();
     let _ = s.update();
-    assert!(!s.graph().has_uncommitted_edits());
-    let (key, mut writer) = s.graph().open_event_inlet(EventCapacity::of(64));
-    assert!(
-        s.graph().has_uncommitted_edits(),
-        "the open inserted a node"
-    );
+    let (node, mut writer) = EventInletNode::pair(EventCapacity::of(64));
+    let key = s.graph().add(node);
     let (node, mut prebuilt) = EventInletNode::pair(EventCapacity::of(64));
     let key2 = s.graph().add(node);
     assert_ne!(key, key2);
+    assert!(s.graph().has_uncommitted_edits(), "the add inserted nodes");
     let mut tap = s
         .graph()
         .taps()
@@ -105,9 +103,74 @@ fn pushed_events_come_out_at_their_frames() {
     assert_eq!(writer.counts().losses(), Losses::NONE);
 }
 
+/// What an event inlet under `"in"` feeds: `Hear`, declared as a plain node and
+/// wired to the main output.
+fn declare(s: &mut Session, capacity: u32) {
+    s.patch((
+        EventInletDecl::new("in", EventCapacity::of(capacity)),
+        NodeDecl::new("hear", ForkByClone(Hear)),
+        Mention::new("in")
+            .event_output(0)
+            .connect(Mention::new("hear").event_input(0)),
+        Mention::new("hear").connect(MainOutput).unfaded(),
+    ))
+    .expect("patches");
+}
+
+/// **A second lease opens a new ring and disconnects the first writer**: a
+/// push through it answers `Disconnected` once the old node has left the graph,
+/// and the new writer's events are the ones heard.
+#[test]
+fn a_second_lease_disconnects_the_first_writer() {
+    let mut s = session();
+    declare(&mut s, 8);
+    let mut first = s.event_inlet_writer(&"in").expect("declared as an inlet");
+    let _ = s.update();
+    first.push(Stamp::NextBlock, note(1)).unwrap();
+
+    let mut second = s
+        .event_inlet_writer(&"in")
+        .expect("a second lease re-opens");
+    let mut out = [0.0f32];
+    let mut gone = false;
+    // The swap is a crossfade over the declick, and the old node is freed after
+    // the update that follows it: a bounded number of blocks past the fade.
+    for _ in 0..4 {
+        let _ = s.update();
+        frames(
+            2 * tutti_graph::declick_frames(SampleRate::SR_48K).get() as usize,
+            &mut s,
+        );
+        gone = first.push(Stamp::NextBlock, note(1)) == Err(PushError::Disconnected);
+        if gone {
+            break;
+        }
+    }
+    assert!(gone, "the first writer still reaches a node of the graph");
+    second.push(Stamp::NextBlock, note(2)).unwrap();
+    s.render(&mut InterleavedMut::one_frame(&mut out).unwrap());
+    assert_eq!(out[0], 1.0, "the new ring's event is heard");
+}
+
+/// A key that is no event inlet is refused by name.
+#[test]
+fn a_lease_of_another_kind_of_key_is_refused() {
+    let mut s = session();
+    declare(&mut s, 8);
+    assert_eq!(
+        s.event_inlet_writer(&"hear").map(drop),
+        Err(InletLeaseError::Key(KeyError::OtherKind("hear")))
+    );
+    assert_eq!(
+        s.inlet_writer(&"in").map(drop),
+        Err(InletLeaseError::Key(KeyError::OtherKind("in"))),
+        "an event inlet has no audio writer"
+    );
+}
+
 /// A node that hears one event port and makes a sound of it, so an inlet wired
 /// into it sits on the path to the output and a fork must carry it.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 struct Hear;
 
 impl Hear {
@@ -137,15 +200,8 @@ impl Node for Hear {
 #[test]
 fn an_export_fork_is_accepted_and_silent() {
     let mut s = session();
-    let (key, mut writer) = s.graph().open_event_inlet(EventCapacity::of(8));
-    let hear = s.graph().add(ForkByClone(Hear));
-    s.graph()
-        .connect(key.event_output(0), hear.event_input(0))
-        .unwrap();
-    s.graph()
-        .set_sources(MainOutput::channel(0), [OutputPort::new(hear, 0)])
-        .unwrap()
-        .unfaded();
+    declare(&mut s, 8);
+    let mut writer = s.event_inlet_writer(&"in").expect("declared as an inlet");
     let _ = s.update();
     writer.push(Stamp::NextBlock, note(1)).unwrap();
     let forked = bounced(&mut s, first_frames(64))
@@ -171,15 +227,8 @@ fn an_export_fork_is_accepted_and_silent() {
 #[test]
 fn an_event_edge_is_cut_with_one_commit_and_not_faded() {
     let mut s = session();
-    let (key, mut writer) = s.graph().open_event_inlet(EventCapacity::of(8));
-    let hear = s.graph().add(ForkByClone(Hear));
-    s.graph()
-        .connect(key.event_output(0), hear.event_input(0))
-        .unwrap();
-    s.graph()
-        .set_sources(MainOutput::channel(0), [OutputPort::new(hear, 0)])
-        .unwrap()
-        .unfaded();
+    declare(&mut s, 8);
+    let mut writer = s.event_inlet_writer(&"in").expect("declared as an inlet");
     let _ = s.update();
 
     writer.push(Stamp::NextBlock, note(1)).unwrap();
@@ -187,19 +236,14 @@ fn an_event_edge_is_cut_with_one_commit_and_not_faded() {
     s.render(&mut InterleavedMut::one_frame(&mut out).unwrap());
     assert_eq!(out[0], 1.0, "wired: the push is heard");
 
-    assert!(
-        s.graph()
-            .disconnect(key.event_output(0), hear.event_input(0))
-            .unwrap()
-            .was_connected()
-    );
-    assert!(
-        s.graph_ref()
-            .sources(hear.event_input(0))
-            .unwrap()
-            .is_empty(),
-        "cut at once"
-    );
+    let patched = s
+        .patch((
+            EventInletDecl::new("in", EventCapacity::of(8)),
+            NodeDecl::new("hear", ForkByClone(Hear)),
+            Mention::new("hear").connect(MainOutput).unfaded(),
+        ))
+        .expect("patches without the event wire");
+    assert!(patched.rebuilt.is_empty(), "the nodes are kept");
     let _ = s.update();
     // Past the span an audio edge would fade over.
     for _ in 0..(2 * tutti_graph::declick_frames(SampleRate::SR_48K).get()) {

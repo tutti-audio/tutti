@@ -69,8 +69,9 @@ fn handle_over(
         origin: None,
     });
     let served = Arc::new(ipc.controller());
-    PluginHandle::from_backend(
+    PluginHandle::out_of_process(
         Arc::clone(&served),
+        Arc::clone(&served) as _,
         Some(served),
         descriptor,
         loaded,
@@ -175,6 +176,7 @@ fn handle_with_mock_server(
         control_stream,
         tutti_plugin_types::PluginRef::file("test.vst3"),
         tutti_plugin_types::PluginFormat::Vst3,
+        false,
         Some(crate::EditorLoader::new(
             no_editor,
             tutti_fixtures::detached_work(),
@@ -257,6 +259,7 @@ fn handle_with_multi_reply_server(
         control_stream,
         tutti_plugin_types::PluginRef::file("test.vst3"),
         tutti_plugin_types::PluginFormat::Vst3,
+        false,
         Some(crate::EditorLoader::new(
             no_editor,
             tutti_fixtures::detached_work(),
@@ -573,6 +576,59 @@ fn a_served_read_resolves_through_the_control_lane_and_defaults_an_unanswered_va
         mirror.get(ParamId::new(2)),
         Some(Some(Normalized::of(0.25))),
         "an unanswered value reads as the declared default (0.25), not 0"
+    );
+}
+
+/// **A served plugin's question is answered with the server's figure, with
+/// `Unsupported` when the server has none, and with `Lost` when its reply is not
+/// the question's kind**: the text, the plain value and the parse, each over the
+/// control lane, none waiting on the caller's thread.
+#[test]
+fn a_served_question_answers_the_servers_figure_or_why_there_is_none() {
+    use tutti_plugin_types::ParamAskError;
+    let gain = ParamId::new(42);
+    let (handle, _bridge_handle, _server_thread) = handle_with_mock_server(move |msg| match msg {
+        ControlRequest::GetParameterText { param_id, .. } if param_id == gain => {
+            Some(ControlReply::ParameterText {
+                text: Some("-6 dB".to_owned()),
+            })
+        }
+        ControlRequest::GetParameterText { .. } => Some(ControlReply::ParameterText { text: None }),
+        ControlRequest::GetParameterPlain { param_id, value } if param_id == gain => {
+            Some(ControlReply::ParameterPlain {
+                plain: Some(-60.0 + 72.0 * value.get()),
+            })
+        }
+        // A reply of another kind than the question's.
+        ControlRequest::GetParameterPlain { .. } => {
+            Some(ControlReply::ParameterValue { value: None })
+        }
+        ControlRequest::GetParameterValueFromText { .. } => {
+            Some(ControlReply::ParameterValueFromText { value: None })
+        }
+        _ => None,
+    });
+    let half = Normalized::of(0.5);
+    assert_eq!(
+        futures_lite::future::block_on(handle.parameter_text(gain, half)),
+        Some(Ok("-6 dB".to_owned()))
+    );
+    assert_eq!(
+        futures_lite::future::block_on(handle.parameter_text(ParamId::new(7), half)),
+        Some(Err(ParamAskError::Unsupported))
+    );
+    assert_eq!(
+        futures_lite::future::block_on(handle.parameter_plain(gain, half)),
+        Some(Ok(-24.0))
+    );
+    assert_eq!(
+        futures_lite::future::block_on(handle.parameter_plain(ParamId::new(7), half)),
+        Some(Err(ParamAskError::Lost)),
+        "a reply that is not a plain value is a server at fault"
+    );
+    assert_eq!(
+        futures_lite::future::block_on(handle.parameter_value_from_text(gain, "?")),
+        Some(Err(ParamAskError::Unsupported))
     );
 }
 

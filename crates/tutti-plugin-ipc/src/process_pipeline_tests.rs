@@ -270,6 +270,7 @@ fn bridge_with_server_mode(
         control,
         tutti_plugin_types::PluginRef::file("test.vst3"),
         tutti_plugin_types::PluginFormat::Vst3,
+        false,
         Some(crate::EditorLoader::new(
             no_editor,
             tutti_fixtures::detached_work(),
@@ -336,6 +337,7 @@ fn bridge_with_server_mode(
                             refused,
                             writes: crate::BlockWrites::Handed,
                             refusals: Default::default(),
+                            lines: Default::default(),
                         }
                     }
                     _ => continue,
@@ -802,6 +804,7 @@ fn bridge_with_no_server() -> (
         control,
         tutti_plugin_types::PluginRef::file("test.vst3"),
         tutti_plugin_types::PluginFormat::Vst3,
+        false,
         Some(crate::EditorLoader::new(
             no_editor,
             tutti_fixtures::detached_work(),
@@ -1568,6 +1571,7 @@ fn stamped_server(stall: Stall, first_only: bool, rate: SampleRate) -> Rig {
         control,
         tutti_plugin_types::PluginRef::file("test.vst3"),
         tutti_plugin_types::PluginFormat::Vst3,
+        false,
         Some(crate::EditorLoader::new(
             no_editor,
             tutti_fixtures::detached_work(),
@@ -1630,6 +1634,7 @@ fn stamped_server(stall: Stall, first_only: bool, rate: SampleRate) -> Rig {
                             refused: false,
                             writes: crate::BlockWrites::Handed,
                             refusals: refusals_for(seq),
+                            lines: lines_for(seq),
                         }
                     }
                     _ => continue,
@@ -1665,15 +1670,35 @@ fn refusals_for(seq: u64) -> crate::Refusals {
     crate::Refusals {
         inputs: 10 * seq,
         params: 100 * seq,
+        faults: tutti_plugin_types::Faults::default(),
     }
 }
 
-/// A host that records the status and the refusals each collected chunk was
-/// handed.
+/// The three log lines the stamped server says its plugin wrote in block `seq`,
+/// each naming the block.
+fn lines_for(seq: u64) -> tutti_plugin_types::LineVec {
+    (0..3)
+        .map(|_| {
+            tutti_plugin_types::RtRecord::line(
+                tutti_plugin_types::RtLevel::Info,
+                tutti_plugin_types::RtTarget::Plugin,
+                &format!("block {seq}"),
+            )
+        })
+        .collect()
+}
+
+/// Lines a [`StatusProbe`] has room for in each chunk.
+const PROBE_LINE_ROOM: usize = 2;
+
+/// A host that records the status, the refusals and the lines each collected
+/// chunk was handed, with room for [`PROBE_LINE_ROOM`] lines in each.
 #[derive(Default)]
 struct StatusProbe {
     said: Vec<BlockStatus>,
     refused: Vec<crate::Refusals>,
+    lines: Vec<String>,
+    room: usize,
 }
 
 impl crate::Chunks for StatusProbe {
@@ -1690,6 +1715,16 @@ impl crate::Chunks for StatusProbe {
 
     fn refusals(&mut self, refusals: crate::Refusals) {
         self.refused.push(refusals);
+        self.room = PROBE_LINE_ROOM;
+    }
+
+    fn line(&mut self, line: tutti_plugin_types::RtRecord) -> bool {
+        let taken = self.room > 0;
+        if taken {
+            self.room -= 1;
+            self.lines.push(line.text().unwrap_or_default().to_owned());
+        }
+        taken
     }
 
     fn emit(&mut self, _frame: usize, _event: tutti_plugin_types::WireMidi) {}
@@ -1710,7 +1745,7 @@ fn a_blocks_status_reaches_the_host_with_its_chunk() {
     // does not abandon a block, which is not what this test is about.
     let (bridge, _thread, _server, slab, replies) =
         stamped_server(None, true, SampleRate::new(4_000.0).unwrap());
-    let mut batcher = Batcher::new(
+    let batcher = Batcher::new(
         CHANNELS,
         CHANNELS,
         FloatWidth::F32,
@@ -1721,6 +1756,8 @@ fn a_blocks_status_reaches_the_host_with_its_chunk() {
     let silence = vec![0.0f32; BATCH_SIZE];
     let mut out = Planar::new();
     let mut host = StatusProbe::default();
+    let counters = Arc::new(ChunkCounters::default());
+    let mut batcher = batcher.with_counters(Arc::clone(&counters));
     for block in 1..=4u64 {
         out.clear();
         drive(
@@ -1759,14 +1796,17 @@ fn a_blocks_status_reaches_the_host_with_its_chunk() {
     );
     assert_eq!(
         host.refused,
-        [
-            crate::Refusals::default(),
-            refusals_for(1),
-            refusals_for(2),
-            refusals_for(3)
-        ],
-        "each chunk's own refusals, never a neighbour's"
+        [refusals_for(1), refusals_for(2), refusals_for(3)],
+        "each answered chunk's own refusals, never a neighbour's; the chunk with no reply says nothing"
     );
+    // The plugin wrote three lines in each block and the host has room for two
+    // in each chunk: the first two, in order, are handed over and the third is
+    // counted lost. Nothing is lost uncounted.
+    let want: Vec<String> = (1..=3u64)
+        .flat_map(|n| (0..PROBE_LINE_ROOM).map(move |_| format!("block {n}")))
+        .collect();
+    assert_eq!(host.lines, want, "each chunk's own lines, in order");
+    assert_eq!(counters.lines_lost(), 3, "one a chunk, counted");
 }
 
 /// A host whose every chunk carries `midi` MIDI events, recording what the
@@ -1850,6 +1890,7 @@ fn a_refused_chunk_reports_its_midi_lost() {
         control,
         tutti_plugin_types::PluginRef::file("test.vst3"),
         tutti_plugin_types::PluginFormat::Vst3,
+        false,
         Some(crate::EditorLoader::new(
             no_editor,
             tutti_fixtures::detached_work(),
@@ -1986,6 +2027,7 @@ fn two_stale_blocks(
         control,
         tutti_plugin_types::PluginRef::file("test.vst3"),
         tutti_plugin_types::PluginFormat::Vst3,
+        false,
         Some(crate::EditorLoader::new(
             no_editor,
             tutti_fixtures::detached_work(),
@@ -2019,6 +2061,7 @@ fn two_stale_blocks(
                     refused: false,
                     writes: crate::BlockWrites::Handed,
                     refusals: Default::default(),
+                    lines: Default::default(),
                 };
                 if try_send_bridge_msg(&server_stream, &reply).is_err() {
                     break;

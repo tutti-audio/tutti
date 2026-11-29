@@ -5,8 +5,7 @@
 //! and asserts on what the graph renders: the nodes are `common::declared`'s
 //! (`Level` writes the value its cutoff port reads to its output, so a render
 //! is the delivered value frame by frame). The session is rendered between
-//! updates, as a device would. The tests that stay on `Session::mods_mut` until
-//! it is deleted are at the end.
+//! updates, as a device would.
 
 use crate::committed::committed;
 use crate::common;
@@ -393,15 +392,44 @@ fn a_rebuilt_source_resyncs_so_its_lane_does_not_hold_the_old_value() {
     assert_sum(&mut s, 4, 0.2 + 0.1);
 }
 
-/// **A follower is owed no resync**: it sends on every grid point while it is not
-/// silent, so a route from one leaves nothing pending.
+/// The most resyncs a patch's updates leave owed to a commit: read as the
+/// modulation phase of each update ends, since the commit that follows it sends
+/// them.
+fn most_owed(s: &mut Session, patch: Parts) -> usize {
+    s.patch(patch).unwrap();
+    let mut most = 0;
+    for _ in 0..6 {
+        let cx = tutti_session::PhaseCx::at(tutti_platform::Instant::now());
+        let mut out = Vec::new();
+        for &phase in tutti_session::PHASES {
+            s.run_phase(phase, cx, &mut out);
+            if phase == tutti_session::Phase::Modulation {
+                most = most.max(s.mod_state().pending_resyncs());
+            }
+        }
+        let _ = common::render(s, 1, BLOCK);
+    }
+    assert_eq!(s.modulation_problems(), vec![], "the routes apply");
+    most
+}
+
+/// **A follower is owed no resync, where a note envelope is**: a follower sends
+/// on every grid point while it is not silent, so a route from one leaves
+/// nothing owed to the commit, while the lane of a route from a held note
+/// envelope newly reads a source that sends only on change, and is owed one.
 #[test]
-fn a_follower_route_owes_no_resync() {
+fn a_follower_route_owes_no_resync_where_an_envelope_route_does() {
     let mut s = offline_48k();
-    s.patch(scene(true)).unwrap();
-    let _ = s.update();
+    s.patch(scene(false)).unwrap();
+    settle(&mut s);
+    assert_eq!(most_owed(&mut s, scene(true)), 0, "a follower");
     assert!(s.modulator_node(&"follower").unwrap().is_some(), "built");
-    assert_eq!(s.mod_state().pending_resyncs(), 0);
+
+    let mut s = held_envelope_scene();
+    assert!(
+        most_owed(&mut s, held_envelope(sustain(), true)) >= 1,
+        "an envelope"
+    );
 }
 
 /// **A note envelope whose event feed node is removed keeps its node and reports
@@ -929,6 +957,11 @@ fn a_follower_route_sends_exactly_one_plan() {
 /// cutoff at depth `half` when that is given: `1000 * 0.2 * (1 * 0.5)` = 100 over
 /// the knob, so 600 at scale 1.
 fn scaled(scale: Option<f64>, half: Option<f64>) -> Parts {
+    scaled_by_polarity(scale, half, Polarity::Bipolar)
+}
+
+/// [`scaled`] with the scale mapping its source by `polarity`.
+fn scaled_by_polarity(scale: Option<f64>, half: Option<f64>, polarity: Polarity) -> Parts {
     let level = NodeDecl::new("level", LevelConfig::new().cutoff(Hz::new(500.0)));
     let full = ModulatorDecl::macro_("full", Macro(1.0));
     let knob = ModulatorDecl::macro_("half", Macro(0.5));
@@ -936,7 +969,7 @@ fn scaled(scale: Option<f64>, half: Option<f64>) -> Parts {
     d.extend([RangeDecl::new(level.ends().cutoff(), Hz::new(0.0)..=Hz::new(1_000.0)).unwrap()]);
     let route = full.modulate(level.ends().cutoff(), Bipolar::of(0.2));
     d.extend([match scale {
-        Some(depth) => route.scaled_by(&knob, Bipolar::of(depth)),
+        Some(depth) => route.scaled_by_polarity(&knob, Bipolar::of(depth), polarity),
         None => route,
     }]);
     if let Some(depth) = half {
@@ -1037,6 +1070,123 @@ fn leaving_a_scale_out_restores_the_unscaled_figure() {
         tutti_session::PatchError::Undeclared("ghost")
     );
     assert_holds(&mut s, 16, 600.0, "nothing changed");
+}
+
+/// **A scaled route's source is a time source.** A route made from a macro and
+/// scaled, whose key the patch declares as a follower, is refused with nothing
+/// changed: a signal source's depth is never scaled.
+#[test]
+fn a_scaled_route_from_a_key_declared_a_signal_source_is_refused() {
+    let mut s = offline_48k();
+    s.patch(scaled(Some(1.0), None)).unwrap();
+    settle(&mut s);
+    let level = NodeDecl::new("level", LevelConfig::new());
+    let kick = NodeDecl::new("kick", BurstConfig::new().from(0).to(2_400));
+    let full = ModulatorDecl::macro_("full", Macro(1.0));
+    let knob = ModulatorDecl::macro_("half", Macro(0.5));
+    let follower = ModulatorDecl::follower("full", common::meter(), &kick);
+    let mut d = Parts::default();
+    d.extend([RangeDecl::new(level.ends().cutoff(), Hz::new(0.0)..=Hz::new(1_000.0)).unwrap()]);
+    d.extend([full
+        .modulate(level.ends().cutoff(), Bipolar::of(0.2))
+        .scaled_by(&knob, Bipolar::of(1.0))]);
+    d.extend([follower]);
+    d.extend([knob]);
+    d.extend([Mention::new("level").connect(MainOutput).unfaded()]);
+    d.extend([level]);
+    d.extend([kick]);
+    assert_eq!(
+        s.patch(d).unwrap_err(),
+        tutti_session::PatchError::NotATimeSource("full")
+    );
+    assert_holds(&mut s, 16, 600.0, "nothing changed");
+}
+
+/// **A scale's polarity is its own target.** From the scene's 600 (scale `0.5`
+/// at depth 1, bipolar), a unipolar scale maps the macro's 0.5 to `(0.5 + 1) / 2`
+/// = 0.75: `1000 * 0.2 * 0.75` = 150 over the knob, so 650. The route's own
+/// polarity is not the scale's: the route's macro at 1 stays 1 under unipolar, so
+/// writing it moves nothing. A scale declared unipolar reads 650 from the patch,
+/// and a route with no scale has no scale polarity to name.
+#[test]
+fn a_scales_polarity_shapes_the_scale_not_the_route() {
+    let cutoff = crate::common::declared::cutoff();
+    let mut s = offline_48k();
+    s.patch(scaled(Some(1.0), None)).unwrap();
+    settle(&mut s);
+    assert_holds(&mut s, 16, 600.0, "the scene");
+    let scale = s.scale_polarity_of(&"full", &cutoff).unwrap();
+    assert_eq!(s.get(scale).unwrap(), Polarity::Bipolar);
+    s.set(scale.to(Polarity::Unipolar)).unwrap();
+    assert_eq!(committed(&s.update()), 0, "a polarity is a value: no plan");
+    assert_holds(&mut s, 16, 650.0, "a unipolar scale");
+
+    let route = s.polarity_of(&"full", &cutoff).unwrap();
+    s.set(route.to(Polarity::Unipolar)).unwrap();
+    let _ = s.update();
+    assert_holds(&mut s, 16, 650.0, "the route's polarity moves nothing");
+    assert_eq!(s.get(scale).unwrap(), Polarity::Unipolar);
+
+    let mut declared = offline_48k();
+    declared
+        .patch(scaled_by_polarity(Some(1.0), None, Polarity::Unipolar))
+        .unwrap();
+    settle(&mut declared);
+    assert_holds(&mut declared, 16, 650.0, "declared unipolar");
+
+    s.patch(scaled(None, None)).unwrap();
+    assert_eq!(
+        s.scale_polarity_of(&"full", &cutoff).unwrap_err(),
+        tutti_session::ModTargetError::NoScale {
+            modulator: "full",
+            end: tutti_session::End::Param(
+                "level",
+                tutti_units::UnitAddr::first(tutti_units::UnitParam::Cutoff)
+            )
+        }
+    );
+}
+
+/// **A scale's polarity written by the app stands across a patch that declares
+/// it unchanged, and a changed declaration takes its own.** The scene's scale is
+/// written unipolar (650); the same patch again leaves it (650); a patch
+/// declaring the scale unipolar differs from the bipolar the last one declared,
+/// so it is written (650 from the declaration), and one declaring it bipolar
+/// again writes that back (600).
+#[test]
+fn a_scale_polarity_write_stands_across_an_unchanged_patch() {
+    let cutoff = crate::common::declared::cutoff();
+    let mut s = offline_48k();
+    s.patch(scaled(Some(1.0), None)).unwrap();
+    settle(&mut s);
+    let scale = s.scale_polarity_of(&"full", &cutoff).unwrap();
+    s.set(scale.to(Polarity::Unipolar)).unwrap();
+    let _ = s.update();
+    assert_holds(&mut s, 16, 650.0, "written");
+
+    s.patch(scaled(Some(1.0), None)).unwrap();
+    settle(&mut s);
+    assert_holds(
+        &mut s,
+        16,
+        650.0,
+        "the write stands over an unchanged patch",
+    );
+    assert_eq!(s.get(scale).unwrap(), Polarity::Unipolar);
+
+    s.patch(scaled_by_polarity(Some(1.0), None, Polarity::Unipolar))
+        .unwrap();
+    settle(&mut s);
+    assert_holds(&mut s, 16, 650.0, "declared unipolar");
+
+    s.patch(scaled(Some(1.0), None)).unwrap();
+    settle(&mut s);
+    assert_eq!(
+        s.get(scale).unwrap(),
+        Polarity::Bipolar,
+        "the declaration is its own"
+    );
+    assert_holds(&mut s, 16, 600.0, "declared bipolar again");
 }
 
 // ------------------------------------------------------------- fork --

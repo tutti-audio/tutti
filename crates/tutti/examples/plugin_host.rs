@@ -159,8 +159,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     //    `params()` is the session's own view of what the plugin declares (read
     //    at load, read again when the plugin announces a rescan), so listing
     //    asks the plugin nothing; `get` resolves an id once and refuses one the
-    //    plugin does not declare. A value set reads back at once, and `text` is
-    //    the plugin's own wording of it. A drag is a `Gesture` over the
+    //    plugin does not declare. A value set reads back at once, and `text` asks
+    //    the plugin for its own wording of it. A drag is a `Gesture` over the
     //    parameter's target: it tells the plugin the host holds the parameter
     //    where the format has a call for that, each `set` is a value, and
     //    dropping it lets go.
@@ -170,13 +170,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if let Some(id) = first {
         let param = params.get(id)?;
         session.set(param.target().to(Normalized::clamped(0.5)))?;
-        eprintln!(
-            "{} = {}",
-            param.info().name(),
-            param
-                .text()
-                .unwrap_or_else(|| param.normalized().get().to_string())
-        );
+        let text = block_on(param.text()).unwrap_or_else(|_| param.normalized().get().to_string());
+        eprintln!("{} = {text}", param.info().name());
         let mut drag = session.gesture(param.target())?;
         for step in 0..=4 {
             drag.set(Normalized::clamped(f64::from(step) / 8.0))?;

@@ -29,7 +29,7 @@ use clap_sys::events::{
 };
 
 use crate::guard::ctx_ref;
-use tutti_plugin_types::ffi_guard;
+use tutti_rt::PanicTally;
 
 /// A header no plugin acts on (a space of no plugin's), handed in place of a
 /// host event that failed validation, so `get` never answers null.
@@ -205,14 +205,23 @@ pub trait EventSink {
     fn refuse_malformed(&mut self) {}
 }
 
-/// Run `f` with a `clap_input_events` over `source`, valid for the call.
+/// What an input list's `ctx` addresses: the source, and the guard its
+/// callbacks run in.
+struct InputCtx<'a> {
+    source: &'a dyn EventSource,
+    panics: &'a PanicTally,
+}
+
+/// Run `f` with a `clap_input_events` over `source`, valid for the call; a
+/// panic in one of its callbacks is contained by `panics`.
 pub(crate) fn with_input<R>(
     source: &dyn EventSource,
+    panics: &PanicTally,
     f: impl FnOnce(*const clap_input_events) -> R,
 ) -> R {
-    let holder: &dyn EventSource = source;
+    let ctx = InputCtx { source, panics };
     let raw = clap_input_events {
-        ctx: ptr::from_ref(&holder).cast_mut().cast::<c_void>(),
+        ctx: ptr::from_ref(&ctx).cast_mut().cast::<c_void>(),
         size: Some(input_events_size),
         get: Some(input_events_get),
     };
@@ -226,23 +235,27 @@ pub(crate) fn with_input<R>(
 struct OutputCtx<'a> {
     sink: std::cell::UnsafeCell<&'a mut dyn EventSink>,
     busy: std::sync::atomic::AtomicBool,
+    panics: &'a PanicTally,
 }
 
 impl<'a> OutputCtx<'a> {
-    fn new(sink: &'a mut dyn EventSink) -> Self {
+    fn new(sink: &'a mut dyn EventSink, panics: &'a PanicTally) -> Self {
         Self {
             sink: std::cell::UnsafeCell::new(sink),
             busy: std::sync::atomic::AtomicBool::new(false),
+            panics,
         }
     }
 }
 
-/// Run `f` with a `clap_output_events` into `sink`, valid for the call.
+/// Run `f` with a `clap_output_events` into `sink`, valid for the call; a
+/// panic in its callback is contained by `panics`.
 pub(crate) fn with_output<R>(
     sink: &mut dyn EventSink,
+    panics: &PanicTally,
     f: impl FnOnce(*const clap_output_events) -> R,
 ) -> R {
-    let mut ctx = OutputCtx::new(sink);
+    let mut ctx = OutputCtx::new(sink, panics);
     let raw = clap_output_events {
         ctx: ptr::from_mut(&mut ctx).cast::<c_void>(),
         try_push: Some(output_events_try_push),
@@ -251,8 +264,9 @@ pub(crate) fn with_output<R>(
 }
 
 /// A `clap_input_events` over `source` for a caller that drives the callbacks
-/// itself (a test). One small allocation is leaked per call, so the pointer
-/// outlives the borrow of `source` the way a raw list always did.
+/// itself (a test), its callbacks contained by `panics`. Small allocations
+/// are leaked per call, so the pointer outlives the borrow of `source` the way
+/// a raw list always did.
 ///
 /// # Safety
 /// `source` must stay alive and unmoved for as long as the returned list is
@@ -260,11 +274,16 @@ pub(crate) fn with_output<R>(
 #[cfg(feature = "testing")]
 #[doc(hidden)]
 #[must_use]
-pub unsafe fn input_raw_for_test(source: *const dyn EventSource) -> *const clap_input_events {
+pub unsafe fn input_raw_for_test(
+    source: *const dyn EventSource,
+    panics: &PanicTally,
+) -> *const clap_input_events {
     // SAFETY: the caller's contract: `source` is alive for the list's use.
-    let holder: &'static &dyn EventSource = Box::leak(Box::new(unsafe { &*source }));
+    let source: &'static dyn EventSource = unsafe { &*source };
+    let panics: &'static PanicTally = Box::leak(Box::new(panics.clone()));
+    let ctx: &'static InputCtx<'static> = Box::leak(Box::new(InputCtx { source, panics }));
     Box::leak(Box::new(clap_input_events {
-        ctx: ptr::from_ref(holder).cast_mut().cast::<c_void>(),
+        ctx: ptr::from_ref(ctx).cast_mut().cast::<c_void>(),
         size: Some(input_events_size),
         get: Some(input_events_get),
     }))
@@ -279,10 +298,14 @@ pub unsafe fn input_raw_for_test(source: *const dyn EventSource) -> *const clap_
 #[cfg(feature = "testing")]
 #[doc(hidden)]
 #[must_use]
-pub unsafe fn output_raw_for_test(sink: *mut dyn EventSink) -> *const clap_output_events {
+pub unsafe fn output_raw_for_test(
+    sink: *mut dyn EventSink,
+    panics: &PanicTally,
+) -> *const clap_output_events {
+    let panics: &'static PanicTally = Box::leak(Box::new(panics.clone()));
     // SAFETY: the caller's contract.
-    let ctx: &'static mut OutputCtx<'static> =
-        Box::leak(Box::new(OutputCtx::new(unsafe { &mut *sink })));
+    let sink: &'static mut dyn EventSink = unsafe { &mut *sink };
+    let ctx: &'static mut OutputCtx<'static> = Box::leak(Box::new(OutputCtx::new(sink, panics)));
     Box::leak(Box::new(clap_output_events {
         ctx: ptr::from_mut(ctx).cast::<c_void>(),
         try_push: Some(output_events_try_push),
@@ -290,33 +313,31 @@ pub unsafe fn output_raw_for_test(sink: *mut dyn EventSink) -> *const clap_outpu
 }
 
 extern "C" fn input_events_size(list: *const clap_input_events) -> u32 {
-    ffi_guard(0, || {
-        if list.is_null() {
-            return 0;
-        }
-        // SAFETY: `ctx` is the `&&dyn EventSource` of the call that built the
-        // list (`with_input`), alive while the plugin runs inside it. Shared
-        // access only.
-        let source = unsafe { ctx_ref::<&dyn EventSource>((*list).ctx) };
-        u32::try_from(source.len()).unwrap_or(u32::MAX)
-    })
+    if list.is_null() {
+        return 0;
+    }
+    // SAFETY: `ctx` is the `InputCtx` of the call that built the list
+    // (`with_input`), alive while the plugin runs inside it. Shared access
+    // only.
+    let ctx = unsafe { ctx_ref::<InputCtx<'_>>((*list).ctx) };
+    ctx.panics
+        .run(0, || u32::try_from(ctx.source.len()).unwrap_or(u32::MAX))
 }
 
 extern "C" fn input_events_get(
     list: *const clap_input_events,
     index: u32,
 ) -> *const clap_event_header {
-    ffi_guard(ptr::null(), || {
-        if list.is_null() {
-            return ptr::null();
-        }
-        // SAFETY: as `input_events_size`.
-        let source = unsafe { ctx_ref::<&dyn EventSource>((*list).ctx) };
-        match source.get(index as usize) {
+    if list.is_null() {
+        return ptr::null();
+    }
+    // SAFETY: as `input_events_size`.
+    let ctx = unsafe { ctx_ref::<InputCtx<'_>>((*list).ctx) };
+    ctx.panics
+        .run(ptr::null(), || match ctx.source.get(index as usize) {
             None => ptr::null(),
             Some(event) => event.header_ptr().unwrap_or(ptr::from_ref(&INERT)),
-        }
-    })
+        })
 }
 
 /// The smallest size a core event of `type_` can claim: its struct.
@@ -355,14 +376,14 @@ extern "C" fn output_events_try_push(
     list: *const clap_output_events,
     event: *const clap_event_header,
 ) -> bool {
-    ffi_guard(false, || {
-        if event.is_null() || list.is_null() {
-            return false;
-        }
-        // SAFETY: `ctx` is the `OutputCtx` of the call that built the list
-        // (`with_output`), alive while the plugin runs inside it. Shared access
-        // only: the sink is reached through the cell below.
-        let ctx = unsafe { ctx_ref::<OutputCtx<'static>>((*list).ctx) };
+    if event.is_null() || list.is_null() {
+        return false;
+    }
+    // SAFETY: `ctx` is the `OutputCtx` of the call that built the list
+    // (`with_output`), alive while the plugin runs inside it. Shared access
+    // only: the sink is reached through the cell below.
+    let ctx = unsafe { ctx_ref::<OutputCtx<'static>>((*list).ctx) };
+    ctx.panics.run(false, || {
         // One push at a time: the flag is the exclusion that makes the `&mut`
         // below the only one, and a concurrent push (a plugin breaking
         // `events.h`) is refused rather than racing.
@@ -478,7 +499,7 @@ mod tests {
             }
         }
         let one = One(event);
-        with_input(&one, |raw| {
+        with_input(&one, &tutti_fixtures::panic_tally(), |raw| {
             // SAFETY: `raw` is the live list `with_input` built; its entries
             // are our own callbacks, and the header they return points into
             // `one`'s event or the `INERT` static, both alive here.
@@ -634,7 +655,7 @@ mod tests {
         let mut log = Log::default();
         let mut claimed = *body;
         claimed.header = header;
-        with_output(&mut log, |raw| {
+        with_output(&mut log, &tutti_fixtures::panic_tally(), |raw| {
             // Provenance over the whole struct, not just its header field.
             let whole = ptr::from_ref(&claimed).cast::<clap_event_header>();
             // SAFETY: `raw` is the live list `with_output` built; `whole` points
@@ -754,7 +775,7 @@ mod tests {
             header_size::<clap_event_note>(),
             CLAP_CORE_EVENT_SPACE_ID,
         );
-        with_output(&mut sink, |raw| {
+        with_output(&mut sink, &tutti_fixtures::panic_tally(), |raw| {
             let (list, event) = (raw as usize, ptr::from_ref(&body) as usize);
             let push = move || {
                 // SAFETY: `list` is the live list `with_output` built and

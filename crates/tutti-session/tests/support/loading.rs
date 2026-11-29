@@ -172,6 +172,34 @@ impl<K: tutti_session::AppKey, C: tutti_session::Clock<Float = f32>> LoadPlugin 
         main: MainThreadMarker,
         spec: Spec,
     ) -> Result<(PluginInstance, Key<AnyPlugin>), LoadError> {
+        let opened = self.open_plugin(main, spec)?;
+        let handle = opened.instance();
+        let node = self.apply(opened).expect("a plugin just loaded enters");
+        Ok((handle, node))
+    }
+}
+
+/// A plugin loaded as a test does where an app declares it: in no node, for
+/// a `PluginDecl` to take.
+pub(crate) trait OpenPlugin {
+    /// Loads `spec` and leaves it for the caller to declare.
+    ///
+    /// # Errors
+    ///
+    /// Why the load failed.
+    fn open_plugin(
+        &self,
+        main: MainThreadMarker,
+        spec: Spec,
+    ) -> Result<tutti_session::LoadedPlugin, LoadError>;
+}
+
+impl<K: tutti_session::AppKey, C: tutti_session::Clock<Float = f32>> OpenPlugin for Session<K, C> {
+    fn open_plugin(
+        &self,
+        main: MainThreadMarker,
+        spec: Spec,
+    ) -> Result<tutti_session::LoadedPlugin, LoadError> {
         prime(&spec.plugin);
         let primed = PRIMED.lock();
         let file = tutti_plugin_db::canonical_path(spec.plugin.path());
@@ -180,7 +208,7 @@ impl<K: tutti_session::AppKey, C: tutti_session::Clock<Float = f32>> LoadPlugin 
             .iter()
             .find(|p| p.file == file && p.id == id)
             .expect("primed above");
-        self.load_from(
+        self.open_from(
             main,
             &found.catalog,
             &found.plugin_id,
