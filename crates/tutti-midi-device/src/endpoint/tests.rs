@@ -615,6 +615,7 @@ fn a_local_endpoint_declares_one_static_block_over_its_groups() {
             ..Capabilities::default()
         }),
         GroupSpan::new(4).unwrap(),
+        None,
     );
     assert_eq!(e.version(), UMP_VERSION);
     assert_eq!(
@@ -702,6 +703,7 @@ fn answering_discoveries_changes_no_block_of_a_static_endpoint() {
             ..Capabilities::default()
         }),
         GroupSpan::new(4).unwrap(),
+        None,
     );
     let before = e;
     ask(&mut e, discovery(ALL));

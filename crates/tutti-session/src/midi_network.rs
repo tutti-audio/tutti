@@ -479,7 +479,7 @@ const SUPPORTS: Supports = Supports::of(Capabilities {
 /// session's inputs hear. It has no Device Identity, so it sends no Device
 /// Identity Notification.
 fn endpoint(identity: &EndpointIdentity, groups: tutti_ump::GroupSpan) -> Endpoint {
-    Endpoint::local(SUPPORTS, groups)
+    Endpoint::local(SUPPORTS, groups, None)
         .named(*identity.name())
         .instanced(*identity.instance_id())
 }
