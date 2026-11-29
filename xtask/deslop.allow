@@ -390,7 +390,6 @@ field-leak tutti_session::modulation::OwnMods::ranges
 field-leak tutti_session::modulation::OwnMods::routes
 field-leak tutti_session::modulation::OwnMods::sources
 field-leak tutti_session::modulation::OwnMods::table
-field-leak tutti_session::modulation::patched::PatchedMods::dirty
 field-leak tutti_session::policy::OutputPolicy::levels
 field-leak tutti_session::policy::OutputPolicy::outputs
 field-leak tutti_session::session::parts::midi::MidiPart::nodes
@@ -471,6 +470,7 @@ shallow-module tutti_rt::gauge
 shallow-module tutti_rt::pos_ring
 shallow-module tutti_rt::ring
 shallow-module tutti_sampler::voice::node_config
+shallow-module tutti_session::patch::modulation
 shallow-module tutti_session::session::parts
 shallow-module tutti_session::value::batch
 shallow-module tutti_shared_plugin::core
