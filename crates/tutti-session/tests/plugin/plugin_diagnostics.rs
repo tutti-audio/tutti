@@ -7,7 +7,11 @@
 //! the reference plugin in process (a count that is the same figure in both
 //! hostings: lost MIDI).
 
-use crate::loading::{LoadPlugin, OpenPlugin as _, Spec};
+#[cfg(feature = "clap")]
+use crate::loading::LoadPlugin;
+#[cfg(feature = "vst2")]
+use crate::loading::OpenPlugin as _;
+use crate::loading::Spec;
 use tutti_buffers::InterleavedMut;
 use tutti_buffers::{ChannelLayout, MaxBlock};
 use tutti_plugin_types::PluginRef;
