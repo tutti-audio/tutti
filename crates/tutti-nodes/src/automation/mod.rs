@@ -22,8 +22,6 @@ mod recording;
 // The `Curve` trait (beat → value) lives in tutti-modulation — modulation depends on it
 // and tutti-nodes already depends on tutti-modulation, so the trait is homed there and
 // re-exported here for the automation consumers.
-#[doc(hidden)]
-pub use control_lane::LaneProbe;
 pub use control_lane::{
     ControlLaneNode, ForeignLane, ForeignLaneConfig, ForeignLaneControls, LaneControls, LaneKind,
     PortLane, UnitLaneConfig,

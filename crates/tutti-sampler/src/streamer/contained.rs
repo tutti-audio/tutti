@@ -22,6 +22,21 @@ use super::*;
 use crate::testing::{MockTransport, play, prepared, wait_for_open, wait_for_open_threaded};
 use crate::{DiskStreamerConfig, DiskVoice, OpenError};
 
+/// Seams whose read hook panics where stream 1 reads its file once the returned flag is set.
+fn panicking_seams() -> (Arc<AtomicBool>, Seams) {
+    let armed = Arc::new(AtomicBool::new(false));
+    let hook_armed = Arc::clone(&armed);
+    let seams = Seams {
+        read_hook: Some(Arc::new(move |id, _at| {
+            if id == StreamId::of(1) && hook_armed.load(Ordering::SeqCst) {
+                panic!("test hook: the decoder panicked");
+            }
+        })),
+        ..Seams::default()
+    };
+    (armed, seams)
+}
+
 /// The frames `a..e`, as a block's claimed range.
 fn span(a: u64, e: u64) -> std::ops::Range<Samples> {
     Samples::new(a as usize)..Samples::new(e as usize)
@@ -315,16 +330,7 @@ fn a_panicking_decode_faults_only_its_stream(threaded: bool) {
     let near_end = u64::from(RATE) * 38;
 
     for streams in [2usize, 3] {
-        let armed = Arc::new(AtomicBool::new(false));
-        let hook_armed = Arc::clone(&armed);
-        let seams = Seams {
-            read_hook: Some(Arc::new(move |id, _at| {
-                if id == StreamId::of(1) && hook_armed.load(Ordering::SeqCst) {
-                    panic!("test hook: the decoder panicked");
-                }
-            })),
-            ..Seams::default()
-        };
+        let (armed, seams) = panicking_seams();
         let mut driver = Driver::start(f64::from(RATE), threaded, seams);
         let mut open: Vec<_> = (0..streams).map(|_| driver.open(&path)).collect();
         assert_eq!(
@@ -385,16 +391,7 @@ fn a_panicking_decode_faults_only_its_stream_threaded() {
 fn a_panic_while_a_loop_is_captured_faults_that_stream() {
     let dir = tempfile::tempdir().expect("a temp dir");
     let path = constant_file(dir.path(), "a.wav", 8_000, 2, 0.25);
-    let armed = Arc::new(AtomicBool::new(false));
-    let hook_armed = Arc::clone(&armed);
-    let seams = Seams {
-        read_hook: Some(Arc::new(move |id, _at| {
-            if id == StreamId::of(1) && hook_armed.load(Ordering::SeqCst) {
-                panic!("test hook: the decoder panicked");
-            }
-        })),
-        ..Seams::default()
-    };
+    let (armed, seams) = panicking_seams();
     let mut driver = Driver::start(8_000.0, false, seams);
     let (first, _r1) = driver.open(&path);
     let (second, _r2) = driver.open(&path);

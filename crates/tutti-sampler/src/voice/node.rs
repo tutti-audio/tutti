@@ -11,9 +11,8 @@
 
 use std::sync::Arc;
 
-use crate::lanes::{BlockScratch, UNPREPARED_FRAMES};
+use crate::lanes::{BlockScratch, UNPREPARED_FRAMES, silenced_slices};
 use crate::streamer::{ControlCell, StreamHandle};
-use tutti_buffers::MAX_CHANNELS;
 
 use super::clock::{BlockClock, Clock};
 use super::command::GainError;
@@ -489,19 +488,7 @@ impl<F: SamplerFloat> Node<F> for VoiceNode<F> {
         let clock = self.clock.observe_with(cx.env, cx.tempo);
         let frames = io.frames();
         let (_, mut outs) = io.split();
-        // Every output this node declares, not only the `n` the read writes:
-        // a node wider than `MAX_CHANNELS` leaves the rest silent
-        // rather than holding whatever the buffer held.
-        for ch in outs.iter_mut() {
-            ch.fill(F::ZERO);
-        }
-        let n = (self.channels.count() as usize)
-            .min(outs.len())
-            .min(MAX_CHANNELS);
-        let mut refs: [&mut [F]; MAX_CHANNELS] = std::array::from_fn(|_| Default::default());
-        for (slot, ch) in refs.iter_mut().zip(outs.iter_mut()) {
-            *slot = ch;
-        }
+        let (mut refs, n) = silenced_slices(&mut outs, self.channels.count() as usize);
         if self.driven.stopped() {
             // Silent, and nothing read. A disk voice's ring read by position
             // is dropped, so the block it resumes in reads from the playhead
