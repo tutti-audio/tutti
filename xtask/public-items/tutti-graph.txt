@@ -724,6 +724,7 @@ fn node::io::Io::bus_output
 fn node::io::Io::channel
 fn node::io::Io::constant
 fn node::io::Io::count_lost
+fn node::io::Io::count_lost_lines
 fn node::io::Io::event_input_count
 fn node::io::Io::event_out
 fn node::io::Io::event_output_count
