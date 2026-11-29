@@ -1,7 +1,9 @@
 use super::*;
 use tutti_fixtures::main_thread;
 use tutti_plugin_ipc::News;
-use tutti_plugin_types::{Control, Driven, Notice, PluginError, ProcessOutput, Request};
+use tutti_plugin_types::{
+    Control, Driven, Notice, PluginError, PluginPreset, ProcessOutput, Request,
+};
 use tutti_vst3_host::Vst3Loaded;
 
 type Vst3Instance = Server<Vst3Loaded>;

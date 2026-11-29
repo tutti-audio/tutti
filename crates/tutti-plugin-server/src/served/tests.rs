@@ -4,8 +4,7 @@ use super::*;
 use std::path::Path;
 use tutti_buffers::{Float, FloatWidth};
 use tutti_plugin_types::{
-    PluginFormat, PluginIo, PluginPreset, PluginRef, PresetError, PresetId, ProcessContext,
-    Processor,
+    PluginFormat, PluginIo, PluginRef, PresetError, PresetId, ProcessContext, Processor,
 };
 use tutti_units::{Normalized, ParamId};
 
