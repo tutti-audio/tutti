@@ -8,6 +8,7 @@ const request_flags::RequestFlags::NONE
 const spin::BlockWaits::DEFAULT
 enum fault_latch::Drained
 enum handoff::Handback
+enum panic_guard::Fused
 enum render_gate::GateState
 enum ring::Overflow
 enum ring::PushError
@@ -131,6 +132,10 @@ fn level_cell::LevelWriter::fold
 fn level_cell::level_cell
 fn mint::Mint::mint
 fn mint::Mint::new
+fn panic_guard::Fuse::new
+fn panic_guard::Fuse::run
+fn panic_guard::PanicTally::new
+fn panic_guard::PanicTally::run
 fn param::Param64::load
 fn param::Param64::new
 fn param::Param64::store
@@ -317,6 +322,8 @@ struct level_cell::LevelReader
 struct level_cell::LevelSpan
 struct level_cell::LevelWriter
 struct mint::Mint
+struct panic_guard::Fuse
+struct panic_guard::PanicTally
 struct param::Param
 struct param::Param64
 struct param::ParamCell

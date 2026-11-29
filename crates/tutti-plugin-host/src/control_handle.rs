@@ -676,6 +676,23 @@ impl PluginHandle {
             .unwrap_or(tutti_units::Calls::ZERO)
     }
 
+    /// How many of the plugin's own log lines were lost before the node could
+    /// log them, over the plugin's life: the plugin's
+    /// [`Control::log_lines_lost`]. There are two counted losses of a line.
+    /// This one is the plugin's side: a full queue between the plugin and its
+    /// block, a line the host could not take, a line logged where the host
+    /// only counts. The other is the graph's: a node call has four record
+    /// slots, shared with the node's causes, and a line past them is counted
+    /// in the executor's log loss (`Io::log_line`), which routinely happens
+    /// in a block cut into pieces that each carry lines. Not for the audio
+    /// thread.
+    pub fn log_lines_lost(&self) -> tutti_units::Losses {
+        self.control
+            .as_deref()
+            .and_then(|control| lent(control, |c| c.log_lines_lost()))
+            .unwrap_or(tutti_units::Losses::NONE)
+    }
+
     // ---- State and presets (main thread) ----------------------------------
 
     /// Restores a blob produced by [`AnyThread::save_state`].
@@ -1256,6 +1273,9 @@ mod tests {
         }
         fn refused_off_thread_calls(&self) -> tutti_units::Calls {
             tutti_units::Calls::ZERO
+        }
+        fn log_lines_lost(&self) -> tutti_units::Losses {
+            tutti_units::Losses::NONE
         }
     }
 

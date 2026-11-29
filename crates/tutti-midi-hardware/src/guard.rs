@@ -11,38 +11,48 @@
 //! it, so the session retires the device as it does one whose reader failed),
 //! and every call after it does nothing: what the body held when it panicked
 //! (the producer's inlet) may be half-written.
+//!
+//! The catch is a [`Fuse`]'s. What the guard adds is the input's rule: a dead
+//! input delivers nothing, so a body does not run once the latch is raised for
+//! any cause (an ALSA pump's `PortBroken` as much as a panic).
 
-use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 
 use crate::InputFault;
-use tutti_rt::FaultLatch;
+use tutti_rt::{FaultLatch, Fuse, Fused};
 
-/// Runs a driver callback's body so that a panic stops at the callback.
-#[derive(Clone, Debug)]
+/// Runs a driver callback's body so that a panic stops at the callback, and
+/// a dead input's callback does nothing, whatever killed it.
+#[derive(Debug)]
 pub(crate) struct Guard {
     died: Arc<FaultLatch<InputFault>>,
+    fuse: Fuse,
 }
 
 impl Guard {
     /// A guard that raises `died` when a body panics.
     pub(crate) fn new(died: Arc<FaultLatch<InputFault>>) -> Self {
-        Self { died }
+        Self {
+            died,
+            fuse: Fuse::new(),
+        }
     }
 
-    /// Runs `body`, unless an earlier one panicked. A panic is caught and
-    /// raises the latch; the result is `None` for it and for a call made after
-    /// it. Nothing is logged: the callback's thread is a driver's.
+    /// Runs `body`, unless the input is dead: an earlier body panicked, or
+    /// the input failed for another cause. A panic raises the latch; the
+    /// result is `None` for it and for a call made after it. Nothing is
+    /// logged: the callback's thread is a driver's.
     pub(crate) fn run<R>(&self, body: impl FnOnce() -> R) -> Option<R> {
         if self.died.is_raised() {
             return None;
         }
-        match catch_unwind(AssertUnwindSafe(body)) {
-            Ok(result) => Some(result),
-            Err(_) => {
+        match self.fuse.run(body) {
+            Fused::Ran(result) => Some(result),
+            Fused::Blew => {
                 self.died.raise(InputFault::Panicked);
                 None
             }
+            Fused::Blown => None,
         }
     }
 }

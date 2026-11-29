@@ -7,7 +7,8 @@
 //! [`Processor`](crate::Processor) trait and the four format host
 //! crates speak the same vocabulary.
 
-use tutti_graph::{Offset, UmpAt};
+use arrayvec::ArrayVec;
+use tutti_graph::{Offset, RtRecord, UmpAt};
 
 use crate::{
     ChordChanges, Faults, MidiEventVec, NoteExpressionChanges, NoteExpressionTextChanges,
@@ -171,6 +172,12 @@ pub struct ProcessOutput {
     pub param_changes: ParameterChanges,
     /// Note expression the plugin emitted this block.
     pub note_expression: NoteExpressionChanges,
+    /// The plugin's own log lines (built with [`RtRecord::line`]) the Processor
+    /// carried this block, for the node to log at its piece. A Processor
+    /// pushes with `try_push` and keeps the line for the next block when the
+    /// four are taken, so nothing is lost between blocks. Reset by
+    /// [`clear`](Self::clear), which keeps the storage.
+    pub lines: ArrayVec<RtRecord, MAX_LINES>,
     // MIDI events `emit_midi` dropped this block for want of room.
     midi_dropped: usize,
     // Parameter writes the plugin refused this block.
@@ -193,6 +200,11 @@ pub struct ProcessOutput {
     harmony_lost: usize,
 }
 
+/// The plugin's log lines one block carries: the room a node call has for
+/// records (`tutti_graph`'s four slots), so a block cannot carry a line the
+/// call would count lost.
+const MAX_LINES: usize = 4;
+
 impl ProcessOutput {
     /// Empties every list, keeping the storage behind it.
     ///
@@ -212,6 +224,7 @@ impl ProcessOutput {
         self.faults.clear();
         self.unanswered = false;
         self.harmony_lost = 0;
+        self.lines.clear();
         self.param_changes.clear();
         self.note_expression.changes.clear();
     }
@@ -466,6 +479,28 @@ mod tests {
         assert_eq!(out.entries_refused(), 0);
         assert_eq!(out.input_refused(), 0);
         assert!(!out.params_unsent());
+    }
+
+    /// **A block carries four lines and hands the fifth back; `clear` empties
+    /// the list**: the Processor keeps the line that does not fit for the next
+    /// block, so nothing is lost between them.
+    #[test]
+    fn a_block_carries_four_lines_and_clear_empties_them() {
+        use tutti_graph::{RtLevel, RtTarget};
+        let line = |n: usize| RtRecord::line(RtLevel::Info, RtTarget::Plugin, &n.to_string());
+        let mut out = ProcessOutput::default();
+        for n in 0..MAX_LINES {
+            assert!(out.lines.try_push(line(n)).is_ok());
+        }
+        assert!(
+            out.lines.try_push(line(9)).is_err(),
+            "the fifth does not fit"
+        );
+        let texts: Vec<_> = out.lines.iter().filter_map(RtRecord::text).collect();
+        assert_eq!(texts, ["0", "1", "2", "3"], "in the order pushed");
+        out.clear();
+        assert!(out.lines.is_empty());
+        assert!(out.lines.try_push(line(5)).is_ok(), "the room is back");
     }
 
     /// **`clear` resets `mark_unanswered`**:

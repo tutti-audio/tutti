@@ -221,6 +221,9 @@ where
             let mut at = 0;
             while at < size {
                 let n = (chunk - phase).min(size - at);
+                // `at < size` here: the piece has frames.
+                let start =
+                    Offset::new(Samples::new(at), Samples::new(size)).expect("inside the block");
                 if phase == 0 {
                     this.params.begin();
                     this.intake.new_chunk();
@@ -288,10 +291,7 @@ where
                 if features.contains(Features::TRANSPORT) {
                     let (meter, steady, project, block_ns) = block.parts();
                     if phase == 0 {
-                        // `at < size` here: the piece has frames.
-                        let offset = Offset::new(Samples::new(at), Samples::new(size))
-                            .expect("inside the block");
-                        let mut s = Snapshot::at(cx, offset, steady.at(at), project, block_ns);
+                        let mut s = Snapshot::at(cx, start, steady.at(at), project, block_ns);
                         let settled = s.settle(&mut view);
                         this.walk.begin(&s, settled);
                         this.chunk_info = transport_info(&s, meter);
@@ -358,7 +358,7 @@ where
                         Rendered::Failed(why) => Some(why),
                         _ => None,
                     };
-                    this.causes.take(&this.out, why);
+                    this.causes.take(&this.out, why, start);
                 }
                 slept &= rendered == Rendered::Ran && asleep(&this.out, &outs);
                 if rendered == Rendered::Ran {
@@ -549,7 +549,7 @@ where
                 Rendered::Failed(why) => Some(why),
                 _ => None,
             };
-            this.causes.take(&this.out, why);
+            this.causes.take(&this.out, why, Offset::ZERO);
         }
         this.causes.finish(&io);
         if processed {

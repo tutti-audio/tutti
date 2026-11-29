@@ -694,6 +694,11 @@ impl Control for Vst3Loaded {
     fn refused_off_thread_calls(&self) -> tutti_units::Calls {
         tutti_units::Calls::ZERO
     }
+
+    /// VST3's host carries no plugin log line: none is lost.
+    fn log_lines_lost(&self) -> tutti_units::Losses {
+        tutti_units::Losses::NONE
+    }
 }
 
 impl EditorWindow for Vst3Loaded {

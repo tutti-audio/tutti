@@ -6,11 +6,12 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use tutti_buffers::FloatWidth;
 use tutti_buffers::{Float, InputOutput};
+use tutti_graph::RtRecord;
 use tutti_plugin_types::{
     EditReader, Flushed, NoteExpressionChanges, PluginError, PluginIo, PluginResult, Processor,
     ReportSink,
 };
-use tutti_rt::Reader;
+use tutti_rt::{Reader, RingReader};
 use tutti_units::Normalized;
 use tutti_units::ParamId;
 
@@ -35,6 +36,7 @@ pub(crate) struct ProcessorParts {
     pub drain: EditReader,
     pub reports: ReportSink,
     pub reports_dropped: Arc<AtomicU64>,
+    pub lines: RingReader<RtRecord>,
 }
 
 /// The realtime half of an activation: it renders blocks and nothing else. Its
@@ -64,6 +66,9 @@ pub struct ClapProcessor {
     pub(crate) reports: ReportSink,
     /// What `reports` refused for want of room, which the Controller counts.
     pub(crate) reports_dropped: Arc<AtomicU64>,
+    /// The plugin's own log lines, queued by `clap.log` from the threads that
+    /// hold the audio claim, on their way to the block's `ProcessOutput`.
+    pub(crate) lines: RingReader<RtRecord>,
     pub(crate) audio_side: AudioSide,
     pub(crate) pool: Reader<PoolCell>,
     pub(crate) input_ports: Vec<u32>,
@@ -105,6 +110,7 @@ impl ClapProcessor {
             drain,
             reports,
             reports_dropped,
+            lines,
         } = parts;
         let held = HeldWrites::with_room(ranges.lend().ranges.len());
         Self {
@@ -114,6 +120,7 @@ impl ClapProcessor {
             held,
             reports,
             reports_dropped,
+            lines,
             audio_side,
             pool,
             input_ports,
@@ -265,6 +272,9 @@ impl ClapProcessor {
             .map(|output| copy_process_output(output, out))
             .map_err(|e| PluginError::Block(block_reason(&e)));
         self.scratch.in_note_expressions = expressions;
+        // Whether the block ran or failed: a failing plugin's lines are the
+        // ones its reader wants.
+        self.carry_lines(out);
         if result.is_ok() {
             self.count_refusals(out);
             self.report_edits();
@@ -280,6 +290,19 @@ impl ClapProcessor {
             });
         }
         result
+    }
+
+    /// Moves the plugin's queued log lines into `out`, oldest first, until its
+    /// room is taken; a line that does not fit waits in the ring for the next
+    /// block, so the ring's own loss count is the only one. Nothing here
+    /// allocates.
+    fn carry_lines(&mut self, out: &mut tutti_plugin_types::ProcessOutput) {
+        while let Some(&line) = self.lines.peek() {
+            if out.lines.try_push(line).is_err() {
+                break;
+            }
+            let _ = self.lines.pop();
+        }
     }
 
     /// Puts what the host refused since the last block in `out`: the writes to a
