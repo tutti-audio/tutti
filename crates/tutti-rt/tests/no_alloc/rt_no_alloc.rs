@@ -440,3 +440,23 @@ fn gate_and_claim_audio_paths_neither_allocate_nor_free() {
     gate.close().expect("open").finish();
     assert_no_alloc::assert_no_alloc(|| assert!(gate.enter().is_none()));
 }
+
+/// The panic guards add no allocation to a body that returns, and a blown
+/// fuse answers without one. (A panic allocates its own payload, so the
+/// panicking call is outside the gate.)
+#[test]
+fn panic_guards_add_no_allocation() {
+    let panics = tutti_rt::tally::<tutti_units::Calls>();
+    let tally = tutti_rt::PanicTally::new(panics.writer());
+    let fuse = tutti_rt::Fuse::new();
+    assert_no_alloc::assert_no_alloc(|| {
+        for i in 0..1_000_u32 {
+            core::hint::black_box(tally.run(0, || i));
+            assert_eq!(fuse.run(|| i), tutti_rt::Fused::Ran(i));
+        }
+    });
+    let _ = fuse.run(|| panic!("blows the fuse"));
+    assert_no_alloc::assert_no_alloc(|| {
+        assert_eq!(fuse.run(|| 1), tutti_rt::Fused::Blown);
+    });
+}
