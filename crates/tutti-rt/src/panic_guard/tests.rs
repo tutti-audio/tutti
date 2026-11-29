@@ -55,7 +55,7 @@ fn the_first_panic_blows_the_fuse_and_later_bodies_do_not_run() {
 #[test]
 fn bodies_that_panic_side_by_side_blow_the_fuse_once() {
     use std::sync::{Arc, Barrier};
-    for _ in 0..50 {
+    for _ in 0..if cfg!(miri) { 4 } else { 50 } {
         let fuse = Arc::new(Fuse::new());
         let start = Arc::new(Barrier::new(4));
         let threads: Vec<_> = (0..4)
@@ -73,4 +73,27 @@ fn bodies_that_panic_side_by_side_blow_the_fuse_once() {
         let blew = answers.iter().filter(|a| **a == Fused::Blew).count();
         assert_eq!(blew, 1, "{answers:?}");
     }
+}
+
+/// **A payload whose drop panics does not unwind out of the guard**: the
+/// guard answers the fallback and counts the one panic of the body.
+#[test]
+fn a_payload_whose_drop_panics_stays_inside_the_guard() {
+    struct Bomb;
+    impl Drop for Bomb {
+        fn drop(&mut self) {
+            panic!("the payload's drop");
+        }
+    }
+    let panics = tally::<Calls>();
+    let guard = PanicTally::new(panics.writer());
+    let answered: i32 = guard.run(-1, || std::panic::panic_any(Bomb));
+    assert_eq!(answered, -1);
+    assert_eq!(panics.get(), Calls::new(1));
+
+    let fuse = Fuse::new();
+    assert_eq!(
+        fuse.run(|| -> u32 { std::panic::panic_any(Bomb) }),
+        Fused::Blew
+    );
 }

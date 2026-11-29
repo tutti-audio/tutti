@@ -14,12 +14,12 @@
 //!   the call that blew it answers [`Fused::Blew`], and the owner records the
 //!   panic in its own order (its cause before its latch).
 //!
-//! Both take `&self` and never unwind. What they add to the body never waits,
-//! allocates or frees; a panic itself allocates its payload before either sees
-//! it. A panic's payload is forgotten, never dropped: dropping it frees a box
-//! on the calling thread, and the payload's own drop may panic again. The leak is one box per
-//! panic: at most one per [`Fuse`], and one per counted panic of a
-//! [`PanicTally`].
+//! Both take `&self` and never unwind. What they add to a body that returns
+//! never waits, allocates or frees. A panic is the fault path: it allocates
+//! its payload before either guard sees it, and the guard drops the payload,
+//! freeing it on the calling thread, so a callback that panics again and again
+//! leaks nothing. A payload whose own drop panics is caught too, and that
+//! panic's payload dropped in turn; nothing unwinds out.
 //!
 //! The panic hook runs on the panicking thread before either sees the panic:
 //! the default hook formats the message and writes it to stderr, which locks
@@ -37,8 +37,8 @@ use crate::sync::{AtomicBool, Ordering};
 /// panic answers the fallback and counts one call. A callback whose owner
 /// stops after one panic runs in a [`Fuse`] instead.
 ///
-/// The payload is forgotten, never dropped, so the guard frees nothing on the
-/// calling thread. The panic hook runs before the guard sees the panic, and the
+/// A panic's payload is dropped on the calling thread, a drop that panics
+/// included. The panic hook runs before the guard sees the panic, and the
 /// default one writes to stderr; an app picks its own.
 #[derive(Clone, Debug)]
 pub struct PanicTally {
@@ -53,12 +53,12 @@ impl PanicTally {
     }
 
     /// Runs `body` and answers its value. If it panics, the payload is
-    /// forgotten, one call is counted and `fallback` is answered.
+    /// dropped, one call is counted and `fallback` is answered.
     pub fn run<R>(&self, fallback: R, body: impl FnOnce() -> R) -> R {
         match catch_unwind(AssertUnwindSafe(body)) {
             Ok(value) => value,
             Err(payload) => {
-                core::mem::forget(payload);
+                drop_payload(payload);
                 self.panics.add(Calls::new(1));
                 fallback
             }
@@ -71,8 +71,8 @@ impl PanicTally {
 /// that may run again after a panic runs in a [`PanicTally`] instead.
 ///
 /// The fuse records nothing: the call that blew it answers [`Fused::Blew`],
-/// and the owner records the panic in its own order. The payload is
-/// forgotten, never dropped.
+/// and the owner records the panic in its own order. The payload is dropped
+/// as [`PanicTally`]'s is.
 #[derive(Debug, Default)]
 pub struct Fuse {
     blown: AtomicBool,
@@ -97,7 +97,7 @@ impl Fuse {
         Self::default()
     }
 
-    /// Runs `body` unless the fuse is blown. A panic in it forgets the
+    /// Runs `body` unless the fuse is blown. A panic in it drops the
     /// payload, blows the fuse and answers [`Fused::Blew`], exactly once per
     /// fuse; every later call answers [`Fused::Blown`] without running its
     /// body.
@@ -110,7 +110,7 @@ impl Fuse {
         match catch_unwind(AssertUnwindSafe(body)) {
             Ok(value) => Fused::Ran(value),
             Err(payload) => {
-                core::mem::forget(payload);
+                drop_payload(payload);
                 // One `Blew` per fuse: of two bodies that panicked side by
                 // side, the one whose swap finds the fuse whole answers it.
                 if self.blown.swap(true, Ordering::Relaxed) {
@@ -120,6 +120,15 @@ impl Fuse {
                 }
             }
         }
+    }
+}
+
+/// Drops a caught panic's payload. A drop that panics hands over that panic's
+/// payload, which is dropped the same way, so nothing unwinds out of a guard
+/// and nothing leaks.
+fn drop_payload(mut payload: Box<dyn core::any::Any + Send>) {
+    while let Err(again) = catch_unwind(AssertUnwindSafe(|| drop(payload))) {
+        payload = again;
     }
 }
 
