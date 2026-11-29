@@ -16,12 +16,14 @@
 //! the matching inbound packets from your MIDI input into the decoder.
 
 mod clock;
+mod echo;
 mod follow;
 mod machine_control;
 mod mtc;
 mod period;
 
 pub use clock::{ClockTransportState, MidiClockDecoder};
+pub use echo::EchoWatch;
 pub use follow::{BeatClockEvent, BeatClockFollower, ClockEvent, MtcEvent, MtcFollower};
 pub use machine_control::{MachineControlEvent, MachineControlFollower, SegmentFault};
 pub use mtc::{MtcCycle, MtcDecoder, MtcDirection};

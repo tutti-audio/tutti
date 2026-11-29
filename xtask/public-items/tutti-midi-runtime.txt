@@ -22,6 +22,7 @@ const sync::clock::MidiClockDecoder::DROPOUT
 const sync::clock::MidiClockDecoder::GAP_TOLERANCE
 const sync::clock::MidiClockDecoder::LOCK_TICKS
 const sync::clock::MidiClockDecoder::WINDOW_TICKS
+const sync::echo::EchoWatch::WINDOW
 const sync::follow::BeatClockFollower::CATCH_UP
 const sync::follow::BeatClockFollower::SETTLE
 const sync::follow::BeatClockFollower::SLIP
@@ -142,6 +143,7 @@ fn output_plan::OutputPlan::new
 fn output_plan::OutputPlan::place
 fn output_plan::OutputPlan::terms
 fn output_plan::OutputTerms::is_complete
+fn output_plan::OutputTerms::net_delay
 fn schedule::clip_node::ClipEvents::header
 fn schedule::clip_node::ClipEvents::is_empty
 fn schedule::clip_node::ClipEvents::len
@@ -180,6 +182,9 @@ fn sync::clock::MidiClockDecoder::stop_msg
 fn sync::clock::MidiClockDecoder::tempo_bpm
 fn sync::clock::MidiClockDecoder::tick
 fn sync::clock::MidiClockDecoder::transport_state
+fn sync::echo::EchoWatch::heard
+fn sync::echo::EchoWatch::new
+fn sync::echo::EchoWatch::sent
 fn sync::follow::BeatClockFollower::error
 fn sync::follow::BeatClockFollower::locked
 fn sync::follow::BeatClockFollower::new
@@ -262,6 +267,7 @@ struct schedule::harmony_node::HarmonyNode
 struct schedule::harmony_node::TimedHarmony
 struct schedule::timed::TimedMidiEvent
 struct sync::clock::MidiClockDecoder
+struct sync::echo::EchoWatch
 struct sync::follow::BeatClockFollower
 struct sync::follow::MtcFollower
 struct sync::machine_control::MachineControlFollower
