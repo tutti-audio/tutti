@@ -44,7 +44,7 @@
 //! **A source that is the session's own output ends the follower.** The
 //! tempo and clock followers read a tap on what the sync node sends beside the
 //! one on their source (`EchoGuard`): a Start, Continue, Stop, Song Position,
-//! MTC Full Message or Flex Set Tempo the source repeats within
+//! MTC Full Message, Machine Control command or Flex Set Tempo the source repeats within
 //! `EchoWatch::WINDOW` of the session's own is an echo, nothing in that poll is
 //! applied, and the follower ends with [`UnfollowCause::Loop`], the base maps
 //! published again. A loop that returns only Timing Clocks and Quarter Frames
@@ -148,7 +148,7 @@ pub enum UnfollowCause {
     /// The input node it read was removed from the graph.
     InputGone,
     /// The source was the session's own output, heard again: a Start, Continue,
-    /// Stop, Song Position, MTC Full Message or Flex Set Tempo the session had
+    /// Stop, Song Position, MTC Full Message, Machine Control command or Flex Set Tempo the session had
     /// just sent came back on the followed input (`EchoWatch`). Followed from
     /// there, the session would chase itself.
     Loop,
@@ -419,12 +419,27 @@ impl EchoGuard {
     /// that does is the session's own clock: `looped` is set, and stays.
     /// `output_delay` is how long after its frame the output sends an event.
     pub(crate) fn hears(&mut self, arrived: &[(Ump, Seconds)], output_delay: Seconds) -> bool {
-        if let Some(sent) = &mut self.sent {
-            let rate = sent.rate();
-            for event in sent.heard() {
-                self.watch
-                    .sent(event.ump, event.frame.to_seconds(rate) + output_delay);
-            }
+        let sent: Vec<(Ump, Seconds)> = self.sent.as_mut().map_or_else(Vec::new, |tap| {
+            let rate = tap.rate();
+            tap.heard()
+                .into_iter()
+                .map(|event| (event.ump, event.frame.to_seconds(rate)))
+                .collect()
+        });
+        self.compare(&sent, arrived, output_delay)
+    }
+
+    /// [`hears`](Self::hears) over what was sent (each with the time its frame
+    /// renders) and what arrived: the watch is told when each message leaves,
+    /// `output_delay` after its frame.
+    fn compare(
+        &mut self,
+        sent: &[(Ump, Seconds)],
+        arrived: &[(Ump, Seconds)],
+        output_delay: Seconds,
+    ) -> bool {
+        for &(ump, rendered) in sent {
+            self.watch.sent(ump, rendered + output_delay);
         }
         for &(ump, at) in arrived {
             self.looped |= self.watch.heard(ump, at);
@@ -1075,28 +1090,59 @@ fn drive<S: Source>(
 pub(crate) struct MachineFollow {
     core: MachineControlFollower,
     pub(crate) tap: FollowTap,
+    guard: EchoGuard,
 }
 
 impl MachineFollow {
-    /// A follower of `core` reading `tap`.
-    pub(crate) fn new(core: MachineControlFollower, tap: EventTapReader) -> Self {
+    /// A follower of `core` reading `tap`, which tells its source from the
+    /// session's own output by what `sent` reads off the sync node.
+    pub(crate) fn new(
+        core: MachineControlFollower,
+        tap: EventTapReader,
+        sent: Option<EventTapReader>,
+    ) -> Self {
         Self {
             core,
             tap: FollowTap::new(tap, "Machine Control"),
+            guard: EchoGuard::new(sent),
         }
+    }
+
+    /// Whether the source was the session's own output ([`EchoGuard`]).
+    pub(crate) fn looped(&self) -> bool {
+        self.guard.looped
+    }
+
+    /// Re-opens the taps at another rate; whether any reopened.
+    pub(crate) fn reopen<F: Float>(&mut self, graph: &mut Graph<F>) -> bool {
+        let tap = self.tap.reopen(graph);
+        self.guard.reopen(graph) || tap
     }
 
     /// Reads the tap and reports the commands it did not act on into `out`;
     /// what the transport is asked to do, placed on beats through the tempo
     /// map, in order. A locate followed by a play in one message is one
     /// [`ClockAction::PlayFrom`].
+    ///
+    /// A source that repeats what the session sent ([`EchoGuard`]) is the
+    /// session's own output: nothing it said is acted on and `looped` is set.
     pub(crate) fn heard(
         &mut self,
         cx: &FollowCx<'_>,
+        output_delay: Seconds,
         out: &mut Vec<crate::SessionEvent<tutti_graph::NodeKey>>,
     ) -> Vec<ClockAction> {
+        let rate = self.tap.rate();
+        let heard = self.tap.heard();
+        let arrived: Vec<(Ump, Seconds)> = heard
+            .iter()
+            .map(|event| (event.ump, event.frame.to_seconds(rate)))
+            .collect();
+        if self.guard.hears(&arrived, output_delay) {
+            return Vec::new();
+        }
         let mut events = Vec::new();
-        for event in self.tap.heard() {
+        for event in heard {
             self.core.step(event.ump, &mut |e| events.push(e));
         }
         let map = cx.settings.tempo_map();

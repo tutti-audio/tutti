@@ -48,14 +48,14 @@
 //!
 //! **The output wired back to the input a follower reads is a loop.** The
 //! session ends such a follower (`UnfollowCause::Loop` in `tutti-session`):
-//! a Start, Continue, Stop, Song Position, MTC Full Message or Flex Set Tempo
-//! this node sent and the followed input repeats within
+//! a Start, Continue, Stop, Song Position, MTC Full Message, Machine Control
+//! command or Flex Set Tempo this node sent and the followed input repeats within
 //! [`EchoWatch::WINDOW`](crate::EchoWatch::WINDOW) is its own.
 //!
 //! **A follower and a sender on one machine forward**: a transport that a
-//! follower moved is sent on like any other move. That is a relay, not guarded
-//! against; a device that echoes MMC back to the follower of the same machine
-//! loops.
+//! follower moved is sent on like any other move. That is a relay; a device
+//! that echoes the command back to the follower of the same machine ends it
+//! as above.
 //!
 //! A fork (a bounce) runs: its events are data, and the output node it feeds
 //! forks as a node that sends nothing.

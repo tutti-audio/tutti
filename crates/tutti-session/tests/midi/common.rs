@@ -329,3 +329,68 @@ pub(crate) fn tick(s: &mut Session) {
     let mut out = [0.0f32; 2];
     s.render(&mut InterleavedMut::new(&mut out, ChannelLayout::STEREO).unwrap());
 }
+
+/// The session's sync node wired back to the input a fake device feeds: what
+/// the node sent on frame `f` arrives on frame `f` plus the wire's latency, as
+/// an instant that places it there from where the playhead is now.
+#[cfg(feature = "midi-hardware")]
+pub(crate) struct SyncLoop {
+    tap: tutti_graph::EventTapReader,
+    latency: f64,
+}
+
+#[cfg(feature = "midi-hardware")]
+impl SyncLoop {
+    /// A wire of `latency` seconds on the session's sync node. The tap is
+    /// committed by the next update.
+    pub(crate) fn new(s: &mut Session, latency: f64) -> Self {
+        let sync = s.midi_nodes().expect("the engine's MIDI nodes").sync;
+        let tap = s
+            .graph()
+            .taps()
+            .open_event(
+                tutti_session::EventOutputPort::new(sync, 0),
+                tutti_graph::EventTapOptions::new(tutti_graph::EventCapacity::of(8_192))
+                    .align(tutti_graph::TapAlign::Raw),
+            )
+            .expect("the sync node is in the graph");
+        Self { tap, latency }
+    }
+
+    /// Carries what the node sent since the last call into the device `keys`;
+    /// what it carried.
+    pub(crate) fn carry(
+        &mut self,
+        s: &Session,
+        fake: &tutti_midi_hardware::test_support::FakeCounters,
+        keys: u64,
+    ) -> Vec<Ump> {
+        let rate = s.playhead().rate().get();
+        let (now, here) = (
+            tutti_platform::Instant::now(),
+            s.playhead().frame().get() as f64,
+        );
+        let mut chunk = [tutti_graph::TapEvent {
+            frame: tutti_units::Frame::ZERO,
+            ump: Ump([0; 4]),
+        }; 256];
+        let mut carried = Vec::new();
+        loop {
+            let n = self.tap.pop_into(&mut chunk);
+            for e in &chunk[..n] {
+                let ahead = (e.frame.get() as f64 + self.latency * rate - here) / rate;
+                let at = if ahead >= 0.0 {
+                    now + std::time::Duration::from_secs_f64(ahead)
+                } else {
+                    now.checked_sub(std::time::Duration::from_secs_f64(-ahead))
+                        .expect("an instant a block back")
+                };
+                assert!(fake.send_input(tutti_midi_device::EndpointId::from_raw(keys), e.ump, at));
+                carried.push(e.ump);
+            }
+            if n < chunk.len() {
+                return carried;
+            }
+        }
+    }
+}

@@ -311,3 +311,18 @@ fn reopen_answers_whether_it_opened_a_reader() {
         "a gone tap edits nothing on the second ask"
     );
 }
+
+/// **The watch is told when a message leaves, not when it renders.** A Start
+/// rendered at 1.000 s on an output that sends 80 ms after its frame leaves at
+/// 1.080; heard again at 1.085 it is an echo. With the output's delay left out
+/// (the Start taken to leave at 1.000) the same arrival is 85 ms on, outside the
+/// window.
+#[test]
+fn an_echo_through_an_output_with_latency_is_inside_the_window() {
+    let start: Ump =
+        tutti_ump::Message::System(tutti_ump::MidiGroup::FIRST, tutti_ump::System::Start).into();
+    let sent = [(start, Seconds::new(1.0))];
+    let heard = [(start, Seconds::new(1.085))];
+    assert!(EchoGuard::new(None).compare(&sent, &heard, Seconds::new(0.08)));
+    assert!(!EchoGuard::new(None).compare(&sent, &heard, Seconds::ZERO));
+}

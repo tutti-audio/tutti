@@ -143,6 +143,7 @@ fn output_plan::OutputPlan::new
 fn output_plan::OutputPlan::place
 fn output_plan::OutputPlan::terms
 fn output_plan::OutputTerms::is_complete
+fn output_plan::OutputTerms::net_delay
 fn schedule::clip_node::ClipEvents::header
 fn schedule::clip_node::ClipEvents::is_empty
 fn schedule::clip_node::ClipEvents::len

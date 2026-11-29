@@ -215,3 +215,19 @@ fn a_device_latency_beyond_a_second_is_refused() {
         assert!(OutputLatency::new(Seconds::new(bad), OutputOffset::ZERO).is_none());
     }
 }
+
+/// **The net delay is one signed sum**: later by the audio output (zero while
+/// unreported) and the trim, earlier by the device. 10 ms of audio output and a
+/// 20 ms trim less a 7 ms device is 23 ms; with no audio output reported and a
+/// 7 ms device it is minus 7 ms.
+#[test]
+fn the_net_delay_is_later_by_audio_and_trim_and_earlier_by_the_device() {
+    let late = terms(
+        Some(Duration::from_millis(10)),
+        Duration::from_millis(7),
+        0.020,
+    );
+    assert!((late.net_delay().get() - 0.023).abs() < 1e-12);
+    let early = terms(None, Duration::from_millis(7), 0.0);
+    assert!((early.net_delay().get() + 0.007).abs() < 1e-12);
+}

@@ -2,7 +2,7 @@
 
 use std::collections::VecDeque;
 
-use tutti_midi_protocol::{Addressed, MtcFullMessage, Universal, UniversalRead, read};
+use tutti_midi_protocol::{Addressed, MmcCommands, MtcFullMessage, Universal, UniversalRead, read};
 use tutti_ump::{Flex, FlexTempo, Message, SysexAssembler, SysexStep, System, U14, Ump};
 use tutti_units::Seconds;
 
@@ -20,6 +20,7 @@ enum Decision {
     SongPosition(U14),
     FullMessage(MtcFullMessage),
     SetTempo(FlexTempo),
+    MachineControl(MmcCommands),
 }
 
 /// One Group's stream, assembled to its [`Decision`]s.
@@ -44,6 +45,10 @@ impl Reader {
                     message: Universal::MtcFullMessage(full),
                     ..
                 }) => Some(Decision::FullMessage(full)),
+                UniversalRead::Universal(Addressed {
+                    message: Universal::MachineControl(commands),
+                    ..
+                }) => Some(Decision::MachineControl(commands)),
                 _ => None,
             },
             SysexStep::Held => None,
@@ -71,7 +76,9 @@ impl Reader {
 /// clock, and says when a heard message repeats a sent one.
 ///
 /// It reads the **decisions** of a clock: Start, Continue, Stop, a Song
-/// Position, an MTC Full Message and a Flex Set Tempo. A heard message is an echo when a sent
+/// Position, an MTC Full Message, a Flex Set Tempo and a Machine Control
+/// command (a LOCATE with its target time, Play, Stop and Deferred Play: the
+/// commands of one message, compared whole, whoever it is addressed to). A heard message is an echo when a sent
 /// one of the same content (the kind, the Song Position's value, the Full
 /// Message's time, the Set Tempo's field) left at most [`WINDOW`](Self::WINDOW) before it and not
 /// after it. A source never repeats one of these unprompted, and a source

@@ -7,7 +7,7 @@
 //! beat through the tempo map (2 s at 120 bpm is beat 4).
 
 use crate::common::OpenPorts as _;
-use crate::common::{Keyed, blocks};
+use crate::common::{Keyed, SyncLoop, blocks};
 use std::time::Duration;
 use tutti_platform::Instant;
 
@@ -555,23 +555,6 @@ fn a_followed_tempo_is_the_one_the_master_sends() {
     }
 }
 
-/// Everything the sync node sends, drained from `tap` with the frame it was
-/// sent on.
-fn drain_all(tap: &mut tutti_graph::EventTapReader) -> Vec<(Ump, u64)> {
-    let mut chunk = [tutti_graph::TapEvent {
-        frame: tutti_units::Frame::ZERO,
-        ump: Ump([0; 4]),
-    }; 256];
-    let mut all = Vec::new();
-    loop {
-        let n = tap.pop_into(&mut chunk);
-        all.extend(chunk[..n].iter().map(|e| (e.ump, e.frame.get())));
-        if n < chunk.len() {
-            return all;
-        }
-    }
-}
-
 /// A session whose clock output (`messages`) is wired back to the input it
 /// follows as a `kind` of clock: the follower ends with `UnfollowCause::Loop`,
 /// the tempo in force is the base's, and the echo does not locate the
@@ -584,47 +567,31 @@ fn a_wired_back_clock_ends_the_follower(
 ) {
     let (mut s, fake) = rig();
     follow(&mut s, kind);
-    let nodes = s.midi_nodes().expect("the engine's MIDI nodes");
-    nodes.sync_controls.messages().store(messages);
-    let sync = nodes.sync;
-    let mut wire = s
-        .graph()
-        .taps()
-        .open_event(
-            tutti_session::EventOutputPort::new(sync, 0),
-            tutti_graph::EventTapOptions::new(tutti_graph::EventCapacity::of(8_192))
-                .align(tutti_graph::TapAlign::Raw),
-        )
-        .expect("the sync node is in the graph");
+    s.midi_nodes()
+        .expect("the engine's MIDI nodes")
+        .sync_controls
+        .messages()
+        .store(messages);
+    let mut wire = SyncLoop::new(&mut s, 0.005);
     let _ = s.update();
     s.play().expect("room");
     let mut events = Vec::new();
-    // An event sent on frame `f` arrives on frame `f` plus 5 ms, as an instant
-    // that places it there from where the playhead is now.
-    let latency = 0.005 * RATE;
     let mut locates = 0;
     for _ in 0..400 {
         events.extend(pump(&mut s));
-        let (now, here) = (Instant::now(), s.playhead().frame().get() as f64);
-        for (ump, frame) in drain_all(&mut wire) {
-            if matches!(
-                ump.decode(),
-                Ok(Message::System(
-                    _,
-                    System::Start | System::Continue | System::SongPosition(_)
-                ))
-            ) {
-                locates += 1;
-            }
-            let ahead = (frame as f64 + latency - here) / RATE;
-            let at = if ahead >= 0.0 {
-                now + Duration::from_secs_f64(ahead)
-            } else {
-                now.checked_sub(Duration::from_secs_f64(-ahead))
-                    .expect("an instant a block back")
-            };
-            send(&fake, ump, at);
-        }
+        locates += wire
+            .carry(&s, &fake, KEYS)
+            .iter()
+            .filter(|ump| {
+                matches!(
+                    ump.decode(),
+                    Ok(Message::System(
+                        _,
+                        System::Start | System::Continue | System::SongPosition(_)
+                    ))
+                )
+            })
+            .count();
         if events
             .iter()
             .any(|e| matches!(e, MidiEvent::Unfollowed { .. }))

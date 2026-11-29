@@ -1004,13 +1004,20 @@ impl MidiState {
         Arc::clone(&self.output_latency.0)
     }
 
-    /// How long after its frame the outputs send an event: the audio output's
-    /// latency, zero while it is not reported.
+    /// The terms every output's events are timed by; `None` offline.
+    fn output_terms(&self) -> Option<OutputTerms> {
+        let source = self.output_clock.as_ref()?;
+        Some(OutputTerms {
+            audio_output: source.audio_output(),
+            latency: self.output_latency.0.current(),
+        })
+    }
+
+    /// How long after its frame the outputs send an event ([`OutputTerms::net_delay`]);
+    /// zero offline, where every event is sent at once.
     fn output_delay(&self) -> tutti_units::Seconds {
-        self.output_clock
-            .as_ref()
-            .and_then(OutputClockSource::audio_output)
-            .unwrap_or(tutti_units::Seconds::ZERO)
+        self.output_terms()
+            .map_or(tutti_units::Seconds::ZERO, |terms| terms.net_delay())
     }
 
     /// `Phase::Poll`, for the MIDI clock the session follows: reads its tap,
@@ -1057,20 +1064,26 @@ impl MidiState {
         graph: &mut Graph<F>,
         out: &mut Vec<crate::SessionEvent<tutti_graph::NodeKey>>,
     ) -> (Vec<Placed>, bool) {
+        let output_delay = self.output_delay();
         let Some(machine) = self.machine.as_mut() else {
             return (Vec::new(), false);
         };
         let actions = machine
-            .heard(cx, out)
+            .heard(cx, output_delay, out)
             .into_iter()
             .map(ClockAction::at_next_block)
             .collect();
+        if machine.looped() {
+            self.machine = None;
+            cx.end(FollowKind::MachineControl, UnfollowCause::Loop, out);
+            return (actions, false);
+        }
         if machine.tap.source_gone() {
             self.machine = None;
             cx.end(FollowKind::MachineControl, UnfollowCause::InputGone, out);
             return (actions, false);
         }
-        (actions, machine.tap.reopen(graph))
+        (actions, machine.reopen(graph))
     }
 
     /// `Phase::Poll`, for the tempo the session follows: reports what
@@ -2190,9 +2203,11 @@ impl<F: Float> Midi<'_, F> {
     /// Nothing changes.
     pub fn follow_machine_control(&mut self, follow: FollowMachineControl) -> Result<()> {
         let tap = self.follow_tap(follow.input(), follow.group(), MACHINE_TAP_CAPACITY)?;
+        let sent = self.sent_tap()?;
         self.state.machine = Some(MachineFollow::new(
             tutti_midi_runtime::MachineControlFollower::new(follow.device()),
             tap,
+            sent,
         ));
         Ok(())
     }
@@ -2271,11 +2286,7 @@ impl<F: Float> Midi<'_, F> {
     /// known, so they leave early by that latency.
     #[must_use]
     pub fn output_terms(&self) -> Option<OutputTerms> {
-        let source = self.state.output_clock.as_ref()?;
-        Some(OutputTerms {
-            audio_output: source.audio_output(),
-            latency: self.state.output_latency.0.current(),
-        })
+        self.state.output_terms()
     }
 }
 

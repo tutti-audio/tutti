@@ -4,7 +4,7 @@
 //! them.
 
 use crate::common::OpenPorts as _;
-use crate::common::{Keyed, blocks, play, tap};
+use crate::common::{Keyed, SyncLoop, blocks, play, tap};
 use std::sync::Arc;
 use tutti_fixtures::WavePlanes;
 use tutti_platform::Instant;
@@ -661,46 +661,16 @@ fn a_flex_tempo_wired_back_to_the_followed_input_ends_the_follower() {
             flex: true,
             ..tutti_midi_runtime::SyncMessages::OFF
         });
-    let sync = nodes.sync;
-    let mut wire = s
-        .graph()
-        .taps()
-        .open_event(
-            tutti_session::EventOutputPort::new(sync, 0),
-            tutti_graph::EventTapOptions::new(tutti_graph::EventCapacity::of(8_192))
-                .align(tutti_graph::TapAlign::Raw),
-        )
-        .expect("the sync node is in the graph");
+    let mut wire = SyncLoop::new(&mut s, 0.005);
     let _ = s.update();
     s.play().expect("room");
     send(&fake, flex_tempo(MidiGroup::FIRST, 133.0));
-    let latency = 0.005 * RATE;
     let mut steps = Vec::new();
     let mut ended = None;
     let mut maps = Vec::new();
-    let mut chunk = [tutti_graph::TapEvent {
-        frame: tutti_units::Frame::ZERO,
-        ump: Ump([0; 4]),
-    }; 256];
     for block in 0..300 {
         blocks(&mut s, 1);
-        let (now, here) = (Instant::now(), s.playhead().frame().get() as f64);
-        loop {
-            let n = wire.pop_into(&mut chunk);
-            for e in &chunk[..n] {
-                let ahead = (e.frame.get() as f64 + latency - here) / RATE;
-                let at = if ahead >= 0.0 {
-                    now + std::time::Duration::from_secs_f64(ahead)
-                } else {
-                    now.checked_sub(std::time::Duration::from_secs_f64(-ahead))
-                        .expect("an instant a block back")
-                };
-                assert!(fake.send_input(EndpointId::from_raw(KEYS), e.ump, at));
-            }
-            if n < chunk.len() {
-                break;
-            }
-        }
+        wire.carry(&s, &fake, KEYS);
         for event in s.update() {
             match event {
                 SessionEvent::Midi(MidiEvent::TempoFollowed { tempo, .. }) => {

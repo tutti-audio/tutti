@@ -8,7 +8,7 @@
 
 use crate::common::OpenPorts as _;
 use crate::common::Wire;
-use crate::common::{Keyed, blocks, next_block};
+use crate::common::{Keyed, SyncLoop, blocks, next_block};
 use std::sync::Arc;
 
 use tutti_midi_device::EndpointId;
@@ -456,4 +456,71 @@ fn nothing_is_sent_unless_asked_and_it_can_be_stopped() {
     blocks(&mut s, 2);
     let _ = s.update();
     assert!(messages(&wire).is_empty());
+}
+
+/// **A Machine Control output wired back to the followed input ends the
+/// follower and moves nothing.** The session sends PLAY, and LOCATE with DEFERRED
+/// PLAY for a locate while it rolls, and hears each of them again 5 ms on: the
+/// follower is ended with `UnfollowCause::Loop`, and the commands it would
+/// have made are not made (an echoed LOCATE locates the transport, which the
+/// sender states as a LOCATE again, at the message rate).
+#[test]
+fn a_machine_control_output_wired_back_to_the_followed_input_ends_the_follower() {
+    let (mut s, fake) = rig();
+    follow(&mut s);
+    s.midi_nodes()
+        .expect("the engine's MIDI nodes")
+        .sync_controls
+        .messages()
+        .store(SyncMessages {
+            mmc: Some(Recipient::AllCall),
+            rate: MtcRate::Fps30,
+            ..SyncMessages::OFF
+        });
+    let mut wire = SyncLoop::new(&mut s, 0.005);
+    // The first block after the setting only looks.
+    blocks(&mut s, 1);
+    let _ = s.update();
+    s.play().expect("room");
+    let mut events = Vec::new();
+    let mut sent = 0;
+    for block in 0..400 {
+        events.extend(pump(&mut s));
+        if block == 20 {
+            s.locate(Beat::new(8.0)).expect("room");
+        }
+        sent += wire
+            .carry(&s, &fake, KEYS)
+            .iter()
+            .filter(|ump| {
+                matches!(
+                    ump.decode(),
+                    Ok(Message::Sysex7(_, packet))
+                        if matches!(
+                            packet.status(),
+                            tutti_ump::SysexStatus::Complete | tutti_ump::SysexStatus::Start
+                        )
+                )
+            })
+            .count();
+        if block > 40
+            && events
+                .iter()
+                .any(|e| matches!(e, MidiEvent::Unfollowed { .. }))
+        {
+            break;
+        }
+    }
+    assert!(
+        events.iter().any(|e| matches!(
+            e,
+            MidiEvent::Unfollowed {
+                follower: FollowKind::MachineControl,
+                cause: UnfollowCause::Loop
+            }
+        )),
+        "the loop was not found after {sent} commands sent (a master that is not \
+         echoed sends PLAY, then LOCATE and DEFERRED PLAY for the one locate): {events:?}"
+    );
+    assert!(sent <= 3, "the echo made the sender state {sent} commands");
 }

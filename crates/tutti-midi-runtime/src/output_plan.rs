@@ -195,6 +195,15 @@ impl OutputTerms {
     pub const fn is_complete(&self) -> bool {
         self.audio_output.is_some()
     }
+
+    /// How long after the frame's time an event is sent, signed: later by the
+    /// audio output (zero while unreported) and the user's trim, earlier by the
+    /// device's latency.
+    #[must_use]
+    pub fn net_delay(&self) -> Seconds {
+        self.audio_output.unwrap_or(Seconds::new(0.0)) + self.latency.offset.get()
+            - self.latency.device
+    }
 }
 
 /// What the plan decided for one frame.
@@ -234,11 +243,8 @@ impl OutputPlan {
         let Some(heard) = map.and_then(|map| map.os_at(frame)) else {
             return Placement::Send(SendAt::Now);
         };
-        // One signed sum in seconds, then one step on the clock: later by the
-        // audio output and the trim, earlier by the device.
-        let net = self.terms.audio_output.unwrap_or(Seconds::new(0.0))
-            + self.terms.latency.offset.get()
-            - self.terms.latency.device;
+        // One signed sum in seconds, then one step on the clock.
+        let net = self.terms.net_delay();
         let step = Duration::try_from_secs_f64(net.get().abs()).ok();
         let Some(at) = step.and_then(|step| {
             if net.get() >= 0.0 {
