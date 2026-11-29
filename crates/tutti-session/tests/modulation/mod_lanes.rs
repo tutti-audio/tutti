@@ -1072,6 +1072,36 @@ fn leaving_a_scale_out_restores_the_unscaled_figure() {
     assert_holds(&mut s, 16, 600.0, "nothing changed");
 }
 
+/// **A scaled route's source is a time source.** A route made from a macro and
+/// scaled, whose key the patch declares as a follower, is refused with nothing
+/// changed: a signal source's depth is never scaled.
+#[test]
+fn a_scaled_route_from_a_key_declared_a_signal_source_is_refused() {
+    let mut s = offline_48k();
+    s.patch(scaled(Some(1.0), None)).unwrap();
+    settle(&mut s);
+    let level = NodeDecl::new("level", LevelConfig::new());
+    let kick = NodeDecl::new("kick", BurstConfig::new().from(0).to(2_400));
+    let full = ModulatorDecl::macro_("full", Macro(1.0));
+    let knob = ModulatorDecl::macro_("half", Macro(0.5));
+    let follower = ModulatorDecl::follower("full", common::meter(), &kick);
+    let mut d = Parts::default();
+    d.extend([RangeDecl::new(level.ends().cutoff(), Hz::new(0.0)..=Hz::new(1_000.0)).unwrap()]);
+    d.extend([full
+        .modulate(level.ends().cutoff(), Bipolar::of(0.2))
+        .scaled_by(&knob, Bipolar::of(1.0))]);
+    d.extend([follower]);
+    d.extend([knob]);
+    d.extend([Mention::new("level").connect(MainOutput).unfaded()]);
+    d.extend([level]);
+    d.extend([kick]);
+    assert_eq!(
+        s.patch(d).unwrap_err(),
+        tutti_session::PatchError::Undeclared("full")
+    );
+    assert_holds(&mut s, 16, 600.0, "nothing changed");
+}
+
 /// **A scale's polarity is its own target.** From the scene's 600 (scale `0.5`
 /// at depth 1, bipolar), a unipolar scale maps the macro's 0.5 to `(0.5 + 1) / 2`
 /// = 0.75: `1000 * 0.2 * 0.75` = 150 over the knob, so 650. The route's own

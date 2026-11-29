@@ -10,8 +10,8 @@ use std::time::Duration;
 use thiserror::Error;
 use tutti_graph::{EventOutputPort, NodeKey, PassError};
 use tutti_modulation::{
-    Law, Polarity, ProgramCompileError, RouteDecl, RouteKey, Scale, SignalKind, SourceKey,
-    TargetDecl, TargetKey, TimeSource,
+    Law, Polarity, ProgramCompileError, RouteDecl, RouteKey, RouteSource, Scale, SignalKey,
+    SignalKind, TargetDecl, TargetKey, TimeKey, TimeSource,
 };
 use tutti_rt::Param;
 use tutti_units::ParamRange;
@@ -28,7 +28,7 @@ use crate::patch::{
 };
 use crate::value::{
     Automation, Bounds, Declared, DepthKey, DepthSlot, Edited, Field, PublishedSlot, ShapeKey,
-    SlotId, ValueTable,
+    SlotId, SourceRef, ValueTable,
 };
 use crate::{
     AppKey, AutomationTarget, ChannelEdge, CurveTarget, DepthTarget, PolarityTarget, RangeTarget,
@@ -38,7 +38,7 @@ use crate::{
 /// What the last patch declared of one source: the key its derived node and
 /// routes are known by, and what it was.
 struct KeptSource<K> {
-    key: SourceKey,
+    key: SourceRef,
     kind: ModKind<K>,
 }
 
@@ -96,7 +96,8 @@ struct KeptAutomation {
 /// The keys the compile reports, as the patch's keys: what a problem names.
 struct Named<K> {
     targets: BTreeMap<TargetKey, End<K>>,
-    sources: BTreeMap<SourceKey, K>,
+    /// The signal sources: the only ones a problem names.
+    sources: BTreeMap<SignalKey, K>,
     routes: BTreeMap<RouteKey, (K, End<K>)>,
 }
 
@@ -297,10 +298,13 @@ pub(super) fn check_mods<K: AppKey, F: PatchFloat>(
         if !sources.contains_key(&r.source) {
             return Err(PatchError::Undeclared(r.source.clone()));
         }
-        if let Some(scale) = &r.scale
-            && !sources.get(&scale.source).copied().unwrap_or(false)
-        {
-            return Err(PatchError::Undeclared(scale.source.clone()));
+        // A scale takes a time source on both sides.
+        if let Some(scale) = &r.scale {
+            for time in [&scale.source, &r.source] {
+                if !sources.get(time).copied().unwrap_or(false) {
+                    return Err(PatchError::Undeclared(time.clone()));
+                }
+            }
         }
         placed(&r.at)?;
         if !routed.insert((&r.source, r.at.end())) {
@@ -403,24 +407,35 @@ impl<K: AppKey, F: PatchFloat> Kept<K, F> {
         // The sources that are new: a route from one declares its values anew.
         let mut fresh = BTreeSet::new();
         for m in mods.modulators {
-            let key = match old.sources.get(&m.key) {
-                Some(kept) if kept.kind.class() == m.kind.class() => kept.key,
-                _ => {
-                    fresh.insert(m.key.clone());
-                    SourceKey(mint())
-                }
+            let kept = old
+                .sources
+                .get(&m.key)
+                .filter(|kept| kept.kind.class() == m.kind.class())
+                .map(|kept| kept.key);
+            let mut new = || {
+                fresh.insert(m.key.clone());
+                mint()
             };
-            match &m.kind {
-                ModKind::Time(source) => time.push((key, source.clone())),
+            let key = match &m.kind {
+                ModKind::Time(source) => {
+                    let key = kept
+                        .and_then(SourceRef::time)
+                        .unwrap_or_else(|| TimeKey(new()));
+                    time.push((key, source.clone()));
+                    SourceRef::Time(key)
+                }
                 ModKind::Signal(kind, feed) => {
+                    let key = kept
+                        .and_then(SourceRef::signal)
+                        .unwrap_or_else(|| SignalKey(new()));
                     signals.push((key, *kind));
                     feeds.insert(key, self.lowered_feed(feed));
+                    next.named.sources.insert(key, m.key.clone());
+                    SourceRef::Signal(key)
                 }
-            }
-            next.named.sources.insert(key, m.key.clone());
+            };
             next.sources.insert(m.key, KeptSource { key, kind: m.kind });
         }
-        let source_key = |next: &KeptMods<K>, key: &K| next.sources[key].key;
         let mut targets: BTreeMap<TargetKey, TargetDecl> = BTreeMap::new();
         // The target of an end `check_mods` resolved.
         let declare = |at: &Placed<K>,
@@ -560,7 +575,7 @@ impl<K: AppKey, F: PatchFloat> Kept<K, F> {
                 }
                 cell
             });
-            let source = source_key(&next, &r.source);
+            let source = next.sources[&r.source].key;
             let scale_polarity = declared.scale_polarity.map(|value| {
                 let (made, (cell, slot)) = match kept_scale_polarity {
                     Some(kept) => (false, kept),
@@ -595,24 +610,32 @@ impl<K: AppKey, F: PatchFloat> Kept<K, F> {
             }
             live.shapes
                 .insert(key, (Arc::clone(&polarity), Arc::clone(&curve)));
+            // Both kinds `check_mods` resolved: a scale's source and a scaled
+            // route's own are time sources.
+            let scale = r
+                .scale
+                .as_ref()
+                .zip(scale_depth.as_ref())
+                .map(|(scale, cell)| Scale {
+                    source: next.sources[&scale.source]
+                        .key
+                        .time()
+                        .expect("checked: a scale's source is a time source"),
+                    depth: cell.handle(),
+                    polarity: scale_polarity
+                        .as_ref()
+                        .map_or(Polarity::Bipolar, |(cell, _)| cell.get()),
+                    curve: Law::Linear,
+                });
             let decl = RouteDecl {
-                source,
+                source: match source {
+                    SourceRef::Time(key) => RouteSource::Time { key, scale },
+                    SourceRef::Signal(key) => RouteSource::Signal(key),
+                },
                 to: target,
                 depth: depth.handle(),
                 polarity: polarity.get(),
                 curve: curve.get(),
-                scale: r
-                    .scale
-                    .as_ref()
-                    .zip(scale_depth.as_ref())
-                    .map(|(scale, cell)| Scale {
-                        source: source_key(&next, &scale.source),
-                        depth: cell.handle(),
-                        polarity: scale_polarity
-                            .as_ref()
-                            .map_or(Polarity::Bipolar, |(cell, _)| cell.get()),
-                        curve: Law::Linear,
-                    }),
             };
             if let Some((cell, _)) = &scale_polarity {
                 live.scale_polarities.insert(key, Arc::clone(cell));
@@ -753,7 +776,7 @@ pub enum ModTargetError<K> {
 /// A declared route as its values are named: its source, itself, and the
 /// target it drives.
 struct RouteIds {
-    source: SourceKey,
+    source: SourceRef,
     route: RouteKey,
     target: TargetKey,
 }
@@ -954,7 +977,7 @@ impl<K: AppKey, C: crate::Clock> Session<K, C> {
     pub fn modulation_problems(&self) -> Vec<ModProblem<K>> {
         let named = &self.declared.mods.named;
         let end = |target: &TargetKey| named.targets.get(target).cloned();
-        let source = |key: &SourceKey| named.sources.get(key).cloned();
+        let source = |key: &SignalKey| named.sources.get(key).cloned();
         self.mods
             .state
             .problems()
@@ -1005,6 +1028,9 @@ impl<K: AppKey, C: crate::Clock> Session<K, C> {
         let Some(source) = self.declared.mods.sources.get(key) else {
             return Err(KeyError::Undeclared(key.clone()));
         };
-        Ok(self.mods.state.source_node(source.key))
+        Ok(source
+            .key
+            .signal()
+            .and_then(|key| self.mods.state.source_node(key)))
     }
 }
