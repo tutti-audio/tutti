@@ -125,7 +125,7 @@
 //!
 //! ```rust,no_run
 //! # use std::path::Path;
-//! # use tutti_plugin_types::{Control, StateUse};
+//! # use tutti_plugin_types::{Control, StateUse, Writes};
 //! # use tutti_units::Normalized;
 //! # use tutti_units::ParamId;
 //! # use tutti_vst3_host::{LoadOptions, Vst3Loaded};

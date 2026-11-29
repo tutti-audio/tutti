@@ -112,7 +112,7 @@
 //! does the type.
 //!
 //! ```rust,no_run
-//! # use tutti_plugin_types::Control;
+//! # use tutti_plugin_types::{Control, Writes};
 //! # use tutti_units::Normalized;
 //! # use tutti_vst2_host::Vst2Loaded;
 //! # fn ex() -> tutti_vst2_host::Result<()> {
@@ -133,7 +133,7 @@
 //! ### State and editor
 //!
 //! ```rust,no_run
-//! # use tutti_plugin_types::{Control, EditorWindow, StateUse};
+//! # use tutti_plugin_types::{Control, EditorWindow, StateUse, Writes};
 //! # use tutti_plugin_types::ContentScale;
 //! # use tutti_vst2_host::{Vst2Loaded, WindowHandle};
 //! # fn ex(window: &impl raw_window_handle::HasWindowHandle) -> Result<(), Box<dyn std::error::Error>> {

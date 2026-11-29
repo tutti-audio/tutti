@@ -107,7 +107,7 @@
 //!
 //! ```rust,no_run
 //! # use tutti_clap_host::{ClapLoaded, LoadOptions, StateContext};
-//! use tutti_plugin_types::{Control, StateUse};
+//! use tutti_plugin_types::{Control, StateUse, Writes};
 //! use tutti_units::Normalized;
 //! use tutti_units::ParamId;
 //! # fn ex() -> Result<(), Box<dyn std::error::Error>> {
