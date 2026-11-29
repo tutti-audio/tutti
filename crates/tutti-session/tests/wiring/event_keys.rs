@@ -92,11 +92,11 @@ fn a_parked_swap_is_reported_under_the_declared_key() {
     );
 }
 
-/// **A parked swap over another shape fails under its key when it lands**: the
-/// shapes are checked when the swap lands, and `ReplaceFailed` names the declared
-/// key with `ShapeChanged`.
-#[test]
-fn a_parked_swap_that_fails_is_reported_under_the_declared_key() {
+/// "w" declared as a `Wide` of no event ports, then put through a rate change
+/// and redeclared with one: the swap parks, and the shapes it is checked
+/// against when it lands differ. The session, and what the updates after the
+/// swap reported.
+fn swap_refused_on_landing() -> (Session, Vec<SessionEvent>) {
     let mut s = session();
     s.patch(NodeDecl::new("w", ForkByClone(Wide { events: 0 })))
         .expect("patches");
@@ -104,8 +104,16 @@ fn a_parked_swap_that_fails_is_reported_under_the_declared_key() {
     s.set_sample_rate(SampleRate::SR_44K1).unwrap();
     s.patch(NodeDecl::new("w", ForkByClone(Wide { events: 1 })))
         .expect("accepted: the shapes are checked when it lands");
-
     let events = run(&mut s, 8);
+    (s, events)
+}
+
+/// **A parked swap over another shape fails under its key when it lands**: the
+/// shapes are checked when the swap lands, and `ReplaceFailed` names the declared
+/// key with `ShapeChanged`.
+#[test]
+fn a_parked_swap_that_fails_is_reported_under_the_declared_key() {
+    let (_, events) = swap_refused_on_landing();
     let failed: Vec<_> = events
         .iter()
         .filter_map(|e| match e {
@@ -130,14 +138,7 @@ fn a_parked_swap_that_fails_is_reported_under_the_declared_key() {
 /// shape and the app told nothing.
 #[test]
 fn a_swap_refused_on_landing_is_tried_again_by_the_same_patch() {
-    let mut s = session();
-    s.patch(NodeDecl::new("w", ForkByClone(Wide { events: 0 })))
-        .expect("patches");
-    let _ = run(&mut s, 2);
-    s.set_sample_rate(SampleRate::SR_44K1).unwrap();
-    s.patch(NodeDecl::new("w", ForkByClone(Wide { events: 1 })))
-        .expect("accepted: the shapes are checked when it lands");
-    let events = run(&mut s, 8);
+    let (mut s, events) = swap_refused_on_landing();
     assert!(
         events
             .iter()
