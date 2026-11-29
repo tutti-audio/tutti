@@ -409,7 +409,7 @@ impl Capture {
             // would live, which is not an error (`Features::RENDER_MODE`).
             let served = fork.served.clone();
             let _ = fork.live.announce_render_mode(RenderMode::Offline, |mode| {
-                tutti_plugin_types::AnyThread::set_render_mode(&served, mode)
+                tutti_plugin_types::OutOfProcessCalls::tell_render_mode(&served, mode)
             });
             // Not pinned end to end here: the out-of-process reference
             // plugin is CLAP, which has no system-time field. The in-process

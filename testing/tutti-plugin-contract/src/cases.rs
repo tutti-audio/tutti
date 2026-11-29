@@ -1496,7 +1496,7 @@ fn surfaced<F: Format>(c: &mut dyn Shell) -> Surfaced {
     c.driven().take_requests(main, &mut requests);
     c.edit_passes().take_reported_edits(main, &mut edits);
     Surfaced {
-        has_editor: c.control().has_editor(main),
+        has_editor: c.has_editor(main),
         render_mode: c.driven().render_mode_support(main),
         reports_render_mode: c
             .driven()

@@ -1487,7 +1487,12 @@ fn a_served_restore_loads_the_preset_and_the_state_into_a_fresh_served_instance(
         |(), bytes| ipc.load_state(bytes, StateUse::Duplicate),
     )
     .expect("the preset and the state load");
-    assert_eq!(ipc.bridge().audio().parameter(GAIN), Some(gain_at(-6.0)));
+    assert_eq!(
+        futures_lite::future::block_on(ipc.bridge().audio().parameter_answer(GAIN))
+            .and_then(Result::ok)
+            .map(|value| value.plugin),
+        Some(gain_at(-6.0))
+    );
 }
 
 /// **An export renders a graph of plugins the same on a worker pool as

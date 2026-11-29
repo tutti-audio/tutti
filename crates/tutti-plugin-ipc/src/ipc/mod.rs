@@ -54,13 +54,12 @@ use tutti_buffers::FloatWidth;
 use tutti_platform::{Executor, WeakExecutor};
 use tutti_plugin_types::{
     Activation, ChunkCounters, Controller, Driven, Features, IpcError, IpcResult, Loaded,
-    MainThreadMarker, ModeAnswer, ParamAccess, ParamWriteError, ParameterChanges, ParameterQueue,
+    MainThreadMarker, ModeAnswer, ParameterChanges, ParameterQueue,
     PluginDescriptor, PluginError, PluginFormat, PluginRef, PluginResult, PluginTail, PluginWiring,
     Prepare, PresetId, ProcessWake, Refused, RenderMode, Reopen, Request, RestartRules, ResyncKind,
     SampleRate, Samples, StateError, StateUse, Stuck, Told, WaitSwitch, Widths,
 };
 use tutti_rt::AtomicCell;
-use tutti_units::ParamId;
 
 use crate::client::audio::{waited_preset, waited_state};
 use crate::subprocess::swap_slab;
@@ -179,60 +178,12 @@ struct Events {
     /// What the plugin's request to be processed again raises, from the
     /// bridge's thread ([`Driven::bind_wake`]).
     wake: OnceLock<ProcessWake>,
-    /// The parameters the plugin declares: see [`DeclaredCache`].
-    declared: DeclaredCache,
     /// The bridge whose table of the host's parameter slots follows the same
     /// word: the plugin saying its declarations changed.
     audio: crate::AudioBridge,
     /// The buses the plugin last announced (`PluginIoChanged`); `None` until it
     /// announces any, when the buses it had at load stand.
     layout: Mutex<Option<tutti_plugin_types::Layout>>,
-}
-
-/// The parameters the plugin declares and whether each is read-only, sorted by
-/// id: asked of the server once, then kept, and forgotten when the plugin says
-/// its declarations may have changed (a `Resync` of its parameter titles, a
-/// reload or its buses) or dies. The write policy reads it, so a write does not
-/// cost a round trip.
-///
-/// `generation` counts the times it was forgotten, changed under the same lock
-/// as the list: a refill that began before a forgetting does not store its
-/// (older) answer. A change the plugin makes before its notice reaches the
-/// client is not seen until the notice arrives; that window is inherent to
-/// asking once.
-#[derive(Default)]
-struct DeclaredCache {
-    state: Mutex<DeclaredState>,
-}
-
-#[derive(Default)]
-struct DeclaredState {
-    list: Option<Arc<[(ParamId, ParamAccess)]>>,
-    generation: u64,
-}
-
-impl DeclaredCache {
-    /// The kept list, or the generation a refill must pass to [`store`](Self::store).
-    fn get(&self) -> Result<Arc<[(ParamId, ParamAccess)]>, u64> {
-        let state = self.state.lock();
-        state.list.clone().ok_or(state.generation)
-    }
-
-    /// Keeps `list`, read when the generation was `started`, unless a forgetting
-    /// has made it older than the plugin's word.
-    fn store(&self, started: u64, list: &Arc<[(ParamId, ParamAccess)]>) {
-        let mut state = self.state.lock();
-        if state.generation == started {
-            state.list = Some(Arc::clone(list));
-        }
-    }
-
-    /// Forgets the list, and makes a refill that is under way not store.
-    fn forget(&self) {
-        let mut state = self.state.lock();
-        state.list = None;
-        state.generation += 1;
-    }
 }
 
 impl Events {
@@ -256,7 +207,6 @@ impl Events {
             // A bus change also changes what the plugin declares (its
             // parameters may follow its buses).
             IpcEvent::Resync(ResyncKind::Io) => {
-                self.declared.forget();
                 self.audio.invalidate_host_edits();
                 self.ask(Request::IoChanged);
             }
@@ -275,7 +225,6 @@ impl Events {
             // of the list: a forget on it would make the next write a round trip.
             IpcEvent::Resync(ResyncKind::ParamTitles | ResyncKind::Reloaded)
             | IpcEvent::Crashed { .. } => {
-                self.declared.forget();
                 self.audio.invalidate_host_edits();
             }
             // A transport request reaches the application through the
@@ -339,74 +288,6 @@ impl Link {
         Samples::new(self.events.latency.load(Ordering::Acquire))
     }
 
-    /// The plugin's declared parameters, sorted by id, from the cache the server's
-    /// last answer filled; asks the server only when there is none (the first
-    /// write, or the first after a resync). News the plugin sent that the bridge
-    /// has not yet processed is settled first, so a resync the bridge is about to
-    /// deliver is not missed (`AudioBridge::news_settled`; news not yet read off the
-    /// connection is the one window left, as for any asked-once list). Checked in
-    /// this order: a crashed plugin is [`Lost`](ParamWriteError::Lost) (and its
-    /// cache is forgotten); one that does not settle or answer in time is
-    /// [`Unanswered`](ParamWriteError::Unanswered).
-    ///
-    /// **It waits**: the settle sleep-polls for as long as the bridge has news
-    /// pending, up to the link's timeout, and a bridge wedged inside its listener
-    /// makes the write fail `Unanswered` after that. Control thread only; the
-    /// realtime path reads no cache.
-    ///
-    /// # Errors
-    ///
-    /// As above, naming `id`, the parameter the caller was writing.
-    pub(crate) fn declared(
-        &self,
-        id: ParamId,
-    ) -> Result<Arc<[(ParamId, ParamAccess)]>, ParamWriteError> {
-        if self.bridge.audio().is_crashed() {
-            self.events.declared.forget();
-            return Err(ParamWriteError::Lost(id));
-        }
-        if !self.bridge.audio().news_settled(self.timeout) {
-            return Err(if self.bridge.audio().is_crashed() {
-                ParamWriteError::Lost(id)
-            } else {
-                ParamWriteError::Unanswered(id)
-            });
-        }
-        let started = match self.events.declared.get() {
-            Ok(kept) => return Ok(kept),
-            Err(generation) => generation,
-        };
-        let Some(infos) = self.bridge.audio().parameters() else {
-            return Err(if self.bridge.audio().is_crashed() {
-                ParamWriteError::Lost(id)
-            } else {
-                ParamWriteError::Unanswered(id)
-            });
-        };
-        let mut sorted: Vec<(ParamId, ParamAccess)> = infos
-            .iter()
-            .map(|info| (info.id(), ParamAccess::of(info)))
-            .collect();
-        sorted.sort_unstable_by_key(|&(id, _)| id);
-        let list: Arc<[(ParamId, ParamAccess)]> = sorted.into();
-        self.events.declared.store(started, &list);
-        // The host's parameter slots are built from the list the policy asked for.
-        self.bridge
-            .audio()
-            .declare_host_edits(list.iter().map(|&(id, _)| id));
-        Ok(list)
-    }
-
-    /// Whether the host may write the parameter `id`, from the declared
-    /// parameters ([`declared`](Self::declared)).
-    ///
-    /// # Errors
-    ///
-    /// As [`declared`](Self::declared), then [`ParamWriteError::check_sorted`].
-    pub(crate) fn writable(&self, id: ParamId) -> Result<(), ParamWriteError> {
-        ParamWriteError::check_sorted(id, &self.declared(id)?)
-    }
-
     /// Queued on the command bus as the blocks around it are, so the change
     /// lands between two blocks, and never needs a restart. `true` when
     /// queued: the plugin's answer reaches the host as [`Told`]. A plugin
@@ -467,9 +348,8 @@ pub struct Ipc {
     slab: SlabWriter,
     /// The consuming end of the bridge's response ring, handed to each
     /// activation's pipeline and back.
-    /// An [`Exclusive`] for `Ipc: Sync`, which `impl AnyThread for Ipc` (`Send + Sync`)
-    /// and the contract tests that call `Control` on an `Ipc` require, and a
-    /// ring reader is not `Sync`: an activation takes it by value (`into_inner`).
+    /// An [`Exclusive`] for `Ipc: Sync`, which the contract tests that call
+    /// `Control` on an `Ipc` require, and a ring reader is not `Sync`: an activation takes it by value (`into_inner`).
     /// Boxed, the one box of the reader: its cached indices are large, and an
     /// `Ipc` is the `Ok` and `Err` payload of an activation
     /// (`result_large_err`).
@@ -561,7 +441,6 @@ impl Ipc {
             told: Mutex::new(Vec::new()),
             forward: Mutex::new(None),
             wake: OnceLock::new(),
-            declared: DeclaredCache::default(),
             audio: bridge.audio().clone(),
             layout: Mutex::new(None),
         });

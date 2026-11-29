@@ -131,6 +131,19 @@ impl EditorUnit {
     }
 }
 
+tutti_units::ranged! {
+    /// A size to ask an editor to take, in either unit: a positive width and
+    /// height, finite where the unit is logical. A zero, negative or non-finite
+    /// size is no window, so it is not writable.
+    EditorSize(Size), NotAnEditorSize, "a positive, finite width and height",
+    |raw| match raw {
+        Size::Physical(size) => size.width > 0 && size.height > 0,
+        Size::Logical(size) => {
+            size.width.is_finite() && size.width > 0.0 && size.height.is_finite() && size.height > 0.0
+        }
+    }
+}
+
 /// The static resize capabilities of a plugin editor view.
 ///
 /// Covers what VST3 (`canResize`), CLAP (`gui_resize_hints`) and VST2 (which

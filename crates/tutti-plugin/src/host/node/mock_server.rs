@@ -356,7 +356,7 @@ pub(super) struct ForkNode {
     /// What the pipeline waits on: armed while the node's graph is offline.
     pub(super) wait: Arc<tutti_plugin_ipc::OfflineWait>,
     /// The surface the app tells the plugin its render mode through.
-    pub(super) any_thread: Arc<dyn tutti_plugin_types::AnyThread>,
+    pub(super) calls: Arc<dyn tutti_plugin_types::OutOfProcessCalls>,
 }
 
 pub(super) fn fork_node(rig: Rig, tempo: TempoReader, mode: tutti_graph::RenderMode) -> ForkNode {
@@ -365,7 +365,7 @@ pub(super) fn fork_node(rig: Rig, tempo: TempoReader, mode: tutti_graph::RenderM
     let prepare = Prepare::new(SR, MaxBlock::new(Samples::new(CHUNK)).expect("a block"));
     let descriptor = ipc.descriptor().clone();
     let wiring = ipc.loaded().clone();
-    let any_thread: Arc<dyn tutti_plugin_types::AnyThread> = Arc::new(ipc.controller());
+    let calls: Arc<dyn tutti_plugin_types::OutOfProcessCalls> = Arc::new(ipc.controller());
     let activation = ipc
         .activate_anywhere(prepare)
         .unwrap_or_else(|_| panic!("the served plugin activates"));
@@ -389,7 +389,7 @@ pub(super) fn fork_node(rig: Rig, tempo: TempoReader, mode: tutti_graph::RenderM
         record,
         threads,
         wait,
-        any_thread,
+        calls,
     }
 }
 

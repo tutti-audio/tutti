@@ -342,27 +342,6 @@ impl AudioBridge {
         self.lifecycle.is_crashed()
     }
 
-    /// Waits, for at most `within`, until the bridge has handed the listener
-    /// everything the server has sent so far (news the control lane's thread saw is read and
-    /// delivered, and no byte is left unread on the connection). It sleeps on
-    /// the bridge's progress, which each turn of the bridge thread and the
-    /// server's end notify: call it from the control thread only. `false` when
-    /// it did not settle in time (a bridge held inside its listener never does)
-    /// or the bridge is dead. When nothing is pending this is an atomic load
-    /// and a `poll` without a wait.
-    pub(crate) fn news_settled(&self, within: std::time::Duration) -> bool {
-        let deadline = crate::Wake::deadline_in(within);
-        self.channels.progress().wait_until(deadline, || {
-            // The bytes first, then the flag: the bridge thread sets the flag
-            // before it takes bytes off the connection, so bytes gone from the
-            // connection mean the flag is already set. The other order can read
-            // the flag unset, then see the bytes gone.
-            self.lifecycle.is_crashed()
-                || !(self.channels.bytes_waiting() || self.channels.news_pending())
-        });
-        !self.lifecycle.is_crashed()
-    }
-
     /// The gate a thread waiting on this bridge sleeps on: it is notified when
     /// a response is queued, when the bridge thread has finished a turn, and
     /// when the server is declared gone.
@@ -639,7 +618,7 @@ impl AudioBridge {
     /// Queue an automation-state push, saying **why** if it did not go.
     ///
     /// The one member of this family whose answer a caller reads and turns into
-    /// a user-visible message (`AnyThread::set_automation_mode`). The two causes
+    /// a user-visible message (`MainThreadCalls::set_automation_mode`). The two causes
     /// want opposite responses: a gone plugin will answer the same forever, a
     /// full queue may take the very next call.
     pub(crate) fn set_automation_state_rt(
@@ -1079,10 +1058,20 @@ impl AudioBridge {
 
     /// The plugin's parameters, or `None` when it cannot be asked. Waits up to a
     /// query's wait for a request already owed, then up to it again for its own
-    /// answer.
+    /// answer. The declared-parameter table's own fill: the first write, the
+    /// writable policy and the launch's count are synchronous reads of the list.
     pub fn parameters(&self) -> Option<Vec<ParameterInfo>> {
         let list = self.call(GetParameterList, Deadline::Query);
         list.ok().map(|list| list.parameters)
+    }
+
+    /// A parameter's value over the blocking path, or `None` when it cannot be
+    /// asked: the probe the hostile-peer suite drives [`call`](Self::call)'s
+    /// waiting, slot and deadline rules with.
+    #[cfg(test)]
+    pub(crate) fn parameter(&self, param_id: ParamId) -> Option<Normalized> {
+        let read = self.call(GetParameter { param_id }, Deadline::Query);
+        read.ok().and_then(|read| read.value)
     }
 
     /// The plugin's preset list, or `None` when the subprocess is gone.
@@ -1161,40 +1150,34 @@ impl AudioBridge {
         })
     }
 
-    /// [`parameters`](Self::parameters) as an answer: queued, and **the control
-    /// lane's thread fills it** with the server's reply, or with `None` at the
-    /// query deadline ([`Timeouts::param`]). A lane that ends drops the request
-    /// unanswered, which cancels the answer, as does a full queue. The request
-    /// takes no slot and queues behind one in flight.
-    pub fn parameters_answer(&self) -> Answer<Option<Vec<ParameterInfo>>> {
-        self.call_answer(GetParameterList, Deadline::Query, None, |list| {
-            unless_refused(list).map(|list| list.ok().map(|list| list.parameters))
-        })
+    /// The plugin's parameter list: queued, and **the control lane's thread
+    /// fills the answer** with the server's reply, or with the
+    /// [`ParamAskError`] that says why there is none, at the query deadline
+    /// ([`Timeouts::param`]). A lane that ends drops the request unanswered,
+    /// which cancels the answer. The request takes no slot and queues behind
+    /// one in flight.
+    pub fn parameters_answer(
+        &self,
+    ) -> Answer<std::result::Result<Vec<ParameterInfo>, ParamAskError>> {
+        self.ask_parameter(GetParameterList, None, |list| Some(list.parameters))
     }
 
-    /// [`parameter`](Self::parameter) as an answer, filled and bounded as
+    /// One parameter's value with the host's newest write the server has not
+    /// answered for beside it, filled and bounded as
     /// [`parameters_answer`](Self::parameters_answer) is. The lane applies the
     /// host's writes no block has carried before it asks.
     pub fn parameter_answer(
         &self,
         param_id: ParamId,
-    ) -> Answer<Option<tutti_plugin_types::PluginValue>> {
+    ) -> Answer<std::result::Result<tutti_plugin_types::PluginValue, ParamAskError>> {
         let (pending, flush) = self.settled();
         let pending = pending
             .into_iter()
             .find_map(|(id, value)| (id == param_id).then_some(value));
-        self.call_answer(
-            GetParameter { param_id },
-            Deadline::Query,
-            flush,
-            move |read| {
-                unless_refused(read).map(|read| {
-                    read.ok()
-                        .and_then(|read| read.value)
-                        .map(|plugin| tutti_plugin_types::PluginValue { plugin, pending })
-                })
-            },
-        )
+        self.ask_parameter(GetParameter { param_id }, flush, move |read| {
+            read.value
+                .map(|plugin| tutti_plugin_types::PluginValue { plugin, pending })
+        })
     }
 
     /// The writes no block has applied, stated beside an answer, and the flush
@@ -1214,12 +1197,13 @@ impl AudioBridge {
     fn ask_parameter<M: Alone + 'static, T: Send + 'static>(
         &self,
         msg: M,
+        flush: Option<Ask<bool>>,
         read: impl FnOnce(M::Reply) -> Option<T> + Send + 'static,
     ) -> Answer<std::result::Result<T, ParamAskError>>
     where
         M::Reply: Send + 'static,
     {
-        self.call_answer(msg, Deadline::Query, None, move |reply| {
+        self.call_answer(msg, Deadline::Query, flush, move |reply| {
             Some(match reply {
                 Ok(reply) => read(reply).ok_or(ParamAskError::Unsupported),
                 Err(Lost::Crashed | Lost::Wrong) => Err(ParamAskError::Lost),
@@ -1235,7 +1219,7 @@ impl AudioBridge {
         param_id: ParamId,
         value: Normalized,
     ) -> Answer<std::result::Result<f64, ParamAskError>> {
-        self.ask_parameter(GetParameterPlain { param_id, value }, |read| read.plain)
+        self.ask_parameter(GetParameterPlain { param_id, value }, None, |read| read.plain)
     }
 
     /// The inverse of [`parameter_plain_answer`](Self::parameter_plain_answer).
@@ -1244,7 +1228,7 @@ impl AudioBridge {
         param_id: ParamId,
         plain: f64,
     ) -> Answer<std::result::Result<Normalized, ParamAskError>> {
-        self.ask_parameter(GetParameterNormalized { param_id, plain }, |read| {
+        self.ask_parameter(GetParameterNormalized { param_id, plain }, None, |read| {
             read.value
         })
     }
@@ -1255,7 +1239,7 @@ impl AudioBridge {
         param_id: ParamId,
         value: Normalized,
     ) -> Answer<std::result::Result<String, ParamAskError>> {
-        self.ask_parameter(GetParameterText { param_id, value }, |read| read.text)
+        self.ask_parameter(GetParameterText { param_id, value }, None, |read| read.text)
     }
 
     /// The value the plugin parses `text` into, asked of the audio instance
@@ -1266,7 +1250,7 @@ impl AudioBridge {
         text: &str,
     ) -> Answer<std::result::Result<Normalized, ParamAskError>> {
         let text = text.to_string();
-        self.ask_parameter(GetParameterValueFromText { param_id, text }, |read| {
+        self.ask_parameter(GetParameterValueFromText { param_id, text }, None, |read| {
             read.value
         })
     }
@@ -1360,15 +1344,6 @@ impl AudioBridge {
             .result
     }
 
-    /// A parameter's value, or `None` when it cannot be asked. Waits up to a
-    /// query's wait for a request already owed, then up to it again for its own
-    /// answer.
-    pub fn parameter(&self, param_id: ParamId) -> Option<Normalized> {
-        // A read answers the plugin's own value: the writes no block has
-        // applied are stated beside it ([`pending_edits`](Self::pending_edits)).
-        let read = self.call(GetParameter { param_id }, Deadline::Query);
-        read.ok().and_then(|read| read.value)
-    }
 }
 
 #[cfg(test)]
@@ -1714,15 +1689,6 @@ mod tests {
 /// place a caller reads a reply's variant is `M::Reply`'s [`TryFrom`].
 fn typed<M: Answered>(outcome: Outcome) -> std::result::Result<M::Reply, Lost> {
     M::Reply::try_from(outcome?.reply).map_err(Lost::of)
-}
-
-/// An answer to a query, or `None` when the queue refused it: a query that was
-/// never asked has no answer, and must not read as the plugin's own "none".
-fn unless_refused<R>(answer: std::result::Result<R, Lost>) -> Option<std::result::Result<R, Lost>> {
-    match answer {
-        Err(Lost::Busy) => None,
-        other => Some(other),
-    }
 }
 
 /// The state a save answered with: its bytes, and the writes pending on both

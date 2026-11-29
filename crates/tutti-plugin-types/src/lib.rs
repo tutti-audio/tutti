@@ -178,7 +178,7 @@
 )]
 
 mod answer;
-mod any_thread;
+mod health;
 mod automation;
 mod automation_mode;
 mod bridge_error;
@@ -271,7 +271,9 @@ pub use tutti_rt::{AtomicRequestFlags, RequestFlag, RequestFlags};
 pub use tutti_units::{SampleRate, Samples};
 
 mod layout_support;
+mod main_calls;
 pub use layout_support::LayoutSupport;
+pub use main_calls::MainThreadCalls;
 // Musical vocabulary carried on `TransportInfo`. Re-exported for the same reason
 // as `ChannelLayout`: format hosts speak these at their ABI boundary and should
 // not need a `tutti-music` dependency of their own to name them.
@@ -279,7 +281,7 @@ pub use tutti_music::{BeatsPerBar, NoteValue, TimeSignature};
 pub use tutti_units::{BarNumber, Seconds};
 
 pub use answer::{Answer, AnswerSender};
-pub use any_thread::{AnyThread, Health, PluginState, PluginValue};
+pub use health::Health;
 pub use automation::{ParameterChanges, ParameterPoint, ParameterQueue};
 pub use automation_mode::{AutomationMode, AutomationModeError};
 pub use bridge_error::{IpcError, IpcResult, NoEditorHost, PluginForkError};
@@ -296,8 +298,8 @@ pub use edit_slots::{
 };
 pub use editor::{
     AspectRatio, ContentScale, EditorCapabilities, EditorError, EditorMirrorError, EditorOpened,
-    EditorUnit, InvalidContentScale, KeyEvent, KeyUse, ModifierConvention, ResizeHints,
-    WindowHandle,
+    EditorSize, EditorUnit, InvalidContentScale, KeyEvent, KeyUse, ModifierConvention, NotAnEditorSize,
+    ResizeHints, WindowHandle,
 };
 pub use failure::{PluginFailure, TerminationReason};
 pub use format::{FourCc, PluginFormat, PluginId, PluginIdError, Uid, UnknownExtension};
@@ -308,7 +310,9 @@ pub use host::{
 pub use hosting::{Describe, Editor, EditorWindow, InProcess, OutOfProcess, Reopen};
 pub use invalidation::{PluginInvalidation, PluginRefresh, ResyncClass, ResyncKind};
 pub use order::{StableOrder, insertion_sort_by_key};
-pub use param_calls::{InProcessCalls, OutOfProcessCalls, ParamAskError, ParameterCalls};
+pub use param_calls::{
+    InProcessCalls, OutOfProcessCalls, ParamAskError, ParameterCalls, PluginValue,
+};
 pub use plugin_ref::{PluginRef, canonical_path};
 pub use points::{PointBuf, PointPool};
 pub use process_wake::ProcessWake;
@@ -316,7 +320,7 @@ pub use rate_refusal::{RateRefusal, RateRefusalCause};
 pub use reports::{ReportDrain, ReportSink, reports};
 pub use requests::taken;
 pub use server_error::ServerError;
-pub use state_calls::StateCalls;
+pub use state_calls::{PluginState, StateCalls};
 pub use state_frame::{
     BareFrame, FrameReader, MAX_STATE_BYTES, Opened, StateFrame, StateFrameError,
 };

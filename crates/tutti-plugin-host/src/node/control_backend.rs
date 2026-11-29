@@ -1,8 +1,8 @@
 //! An in-process plugin of any [`InProcess`] format, behind a handle: its
-//! [`AnyThread`] (the hop to the main thread), its [`Health`] and the
-//! [`MainThreadControl`] a handle's token-taking calls reach it by.
+//! [`InProcessCalls`] (parameter, state and main-thread calls, and the render
+//! mode) and its [`Health`].
 //!
-//! All three are over the plugin's [`Control`]
+//! Both are over the plugin's [`Control`]
 //! surface ([`Lifecycle::control`](tutti_plugin_types::Lifecycle::control),
 //! which reaches it whether the plugin is loaded or active). Holds the plugin's
 //! control side, the `Arc<Mutex<Instance<L>>>` the node's `shape` and
@@ -13,12 +13,10 @@
 //!
 //! # Threads
 //!
-//! Every [`Control`] entry is a main-thread call
-//! that takes a [`MainThreadMarker`]. [`MainThreadControl`] is lent to a caller that
-//! holds one; [`AnyThread`] takes none, because an out-of-process plugin answers those
-//! calls from any thread and the session calls them from its executor tasks. Here they
-//! work from any thread too, through `on_main`: on the main thread the call runs
-//! at once; off it the
+//! Every [`Control`] entry is a main-thread call that takes a
+//! [`MainThreadMarker`]. The calls that take none (a parameter question, a
+//! state call, the render mode) work from any thread through `on_main`: on the
+//! main thread the call runs at once; off it the
 //! work is posted to the owner's [`MainWork`](tutti_plugin_types::MainWork) and the
 //! caller waits for the answer, which costs one main-thread tick (`Session::update`
 //! runs the session's `MainWork` every tick). The wait has
@@ -38,16 +36,18 @@ use tutti_plugin_types::{
     PluginValue, StateUse,
 };
 
-use tutti_rt::Mutex;
+use tutti_rt::{Mutex, PushError};
 
 use super::instance::{Changes, Instance, Lost};
 use super::off_main_wait::{OffMainWait, await_answer};
-use crate::MainThreadControl;
 use crate::ParameterChangeSink;
 use tutti_plugin_types::{
-    Answer, AnswerSender, AnyThread, AutomationMode, AutomationModeError, BypassWrite, Control,
-    EditPasses, Health, InProcess, InProcessCalls, OwnBypass, ParamAskError, ParamWriteError,
-    ParameterCalls, PresetError, PresetId, StateCalls, StateError, Writes, is_bypassed,
+    Answer, AnswerSender, AutomationMode, AutomationModeError, BypassWrite, Control,
+    ContentScale, EditorCapabilities, EditorError, EditorOpened, EditorSize, Health, InProcess,
+    InProcessCalls, KeyEvent, KeyUse, MainThreadCalls, MidiAssignment, MidiMapApplied, OwnBypass,
+    ParamAskError, ParamWriteError, ParameterCalls, PluginError, PluginLearnError, PluginPreset,
+    PluginWiring, PresetError, PresetId, StateCalls, StateError, TrackInfo, Wakeups, WindowHandle,
+    Writes, is_bypassed,
 };
 use tutti_plugin_types::{ParameterInfo, PluginFailure, RenderMode, TerminationReason};
 use tutti_units::Normalized;
@@ -366,16 +366,21 @@ where
     L: InProcess + 'static,
     L::Processor: 'static,
 {
-    /// `None` for a lost plugin, for a plugin that exposes no value to read,
-    /// for an id it does not have, and when the main thread does not answer.
-    /// The host's write to `id` that no block has applied is stated beside the
-    /// plugin's value, read first so a block between the two is not missed.
-    fn parameter_value(&self, id: ParamId) -> Answer<Option<PluginValue>> {
+    /// [`Lost`](ParamAskError::Lost) for a lost plugin,
+    /// [`Unsupported`](ParamAskError::Unsupported) for a plugin that exposes no
+    /// value to read or an id it does not have. The host's write to `id` that no
+    /// block has applied is stated beside the plugin's value, read first so a
+    /// block between the two is not missed.
+    fn parameter_value(&self, id: ParamId) -> Answer<Result<PluginValue, ParamAskError>> {
         let post = self.edits.clone();
         self.on_main_answer(move |main, instance| {
-            let pending = pending_writes(&post, instance.writes()?);
-            let plugin = instance.control()?.parameter(main, id)?;
-            Some(PluginValue {
+            let pending = pending_writes(&post, instance.writes().ok_or(ParamAskError::Lost)?);
+            let plugin = instance
+                .control()
+                .ok_or(ParamAskError::Lost)?
+                .parameter(main, id)
+                .ok_or(ParamAskError::Unsupported)?;
+            Ok(PluginValue {
                 plugin,
                 pending: pending
                     .into_iter()
@@ -384,8 +389,13 @@ where
         })
     }
 
-    fn parameter_descriptors(&self) -> Answer<Option<Vec<ParameterInfo>>> {
-        self.on_main_answer(|main, instance| Some(instance.control()?.parameters(main)))
+    fn parameter_descriptors(&self) -> Answer<Result<Vec<ParameterInfo>, ParamAskError>> {
+        self.on_main_answer(|main, instance| {
+            Ok(instance
+                .control()
+                .ok_or(ParamAskError::Lost)?
+                .parameters(main))
+        })
     }
 
     fn parameter_normalized(
@@ -533,13 +543,7 @@ where
             .flatten()
             .unwrap_or(BypassWrite::Lost)
     }
-}
 
-impl<L> AnyThread for ControlBackend<L>
-where
-    L: InProcess + 'static,
-    L::Processor: 'static,
-{
     /// Whether the plugin runs in `mode` now: told live where its format takes
     /// it (VST2 always does: the host answers
     /// `audioMasterGetCurrentProcessLevel` whenever the plugin asks), else
@@ -552,27 +556,6 @@ where
     fn set_render_mode(&self, mode: RenderMode) -> bool {
         self.on_main(move |main, instance| instance.set_render_mode(main, mode, None))
             .unwrap_or(false)
-    }
-
-    /// The format's automation-state call, on the main thread
-    /// ([`Control::set_automation_state`]): [`Unsupported`](AutomationModeError::Unsupported)
-    /// for a plugin without the channel, [`PluginDead`](AutomationModeError::PluginDead)
-    /// once it is lost, and [`Dropped`](AutomationModeError::Dropped) when the
-    /// main thread does not run the call (nothing pumps it, or it did not
-    /// within the deadline); a later call may land.
-    fn set_automation_mode(&self, mode: AutomationMode) -> Result<(), AutomationModeError> {
-        match self.on_main(move |main, instance| {
-            instance
-                .control()
-                .map(|control| control.set_automation_state(main, mode))
-        }) {
-            Some(Some(true)) => Ok(()),
-            Some(Some(false)) => Err(AutomationModeError::Unsupported {
-                format: self.format.to_string(),
-            }),
-            Some(None) => Err(AutomationModeError::PluginDead),
-            None => Err(AutomationModeError::Dropped),
-        }
     }
 }
 
@@ -608,23 +591,181 @@ impl<L: InProcess> Health for ControlBackend<L> {
     fn terminate(&self, _reason: TerminationReason) {}
 }
 
-impl<L> MainThreadControl for ControlBackend<L>
+/// A plugin's error as the editor's.
+fn editor_error(error: PluginError) -> EditorError {
+    match error {
+        PluginError::Editor(editor) => editor,
+        other => EditorError::PluginError(other.to_string()),
+    }
+}
+
+impl<L> ControlBackend<L>
 where
     L: InProcess + 'static,
     L::Processor: 'static,
 {
-    /// Under the instance's lock; not called for a lost plugin.
-    fn lend(&self, f: &mut dyn FnMut(&mut dyn Control)) {
-        if let Some(control) = self.inner.lock().control() {
-            f(control);
+    /// `f` on the plugin's `Control` under the instance's lock; `None` when the
+    /// plugin is lost.
+    fn with_control<R>(&self, f: impl FnOnce(&mut dyn Control) -> R) -> Option<R> {
+        self.inner.lock().control().map(f)
+    }
+
+    /// An editor call on the plugin's `Control`, its failure as the editor's.
+    fn editor<R>(
+        &self,
+        f: impl FnOnce(&mut dyn Control) -> tutti_plugin_types::PluginResult<R>,
+    ) -> Result<R, EditorError> {
+        self.with_control(f)
+            .unwrap_or(Err(PluginError::Editor(EditorError::PluginCrashed)))
+            .map_err(editor_error)
+    }
+}
+
+impl<L> MainThreadCalls for ControlBackend<L>
+where
+    L: InProcess + 'static,
+    L::Processor: 'static,
+{
+    /// The format's automation-state call, on the main thread
+    /// ([`Control::set_automation_state`]): [`Unsupported`](AutomationModeError::Unsupported)
+    /// for a plugin without the channel, [`PluginDead`](AutomationModeError::PluginDead)
+    /// once it is lost, and [`Dropped`](AutomationModeError::Dropped) when the
+    /// main thread does not run the call (nothing pumps it, or it did not
+    /// within the deadline); a later call may land.
+    fn set_automation_mode(&self, mode: AutomationMode) -> Result<(), AutomationModeError> {
+        match self.on_main(move |main, instance| {
+            instance
+                .control()
+                .map(|control| control.set_automation_state(main, mode))
+        }) {
+            Some(Some(true)) => Ok(()),
+            Some(Some(false)) => Err(AutomationModeError::Unsupported {
+                format: self.format.to_string(),
+            }),
+            Some(None) => Err(AutomationModeError::PluginDead),
+            None => Err(AutomationModeError::Dropped),
         }
     }
 
-    /// Under the instance's lock; not called for a lost plugin.
-    fn lend_edit_passes(&self, f: &mut dyn FnMut(&mut dyn EditPasses)) {
-        if let Some(passes) = self.inner.lock().edit_passes() {
-            f(passes);
-        }
+    fn set_track_info(
+        &self,
+        main: MainThreadMarker,
+        info: &TrackInfo,
+    ) -> Result<(), PushError> {
+        self.with_control(|c| c.set_track_info(main, info))
+            .unwrap_or(Err(PushError::Disconnected))
+    }
+
+    fn wiring(&self, main: MainThreadMarker) -> Option<PluginWiring> {
+        self.with_control(|c| c.wiring(main))
+    }
+
+    fn set_app_midi_map(&self, main: MainThreadMarker, app: &[MidiAssignment]) -> MidiMapApplied {
+        self.with_control(|c| c.set_app_midi_map(main, app))
+            .unwrap_or(MidiMapApplied::Host)
+    }
+
+    fn arm_plugin_midi_learn(
+        &self,
+        main: MainThreadMarker,
+        armed: bool,
+    ) -> Result<(), PluginLearnError> {
+        self.with_control(|c| c.arm_plugin_midi_learn(main, armed))
+            .unwrap_or(Err(PluginLearnError::Lost))
+    }
+
+    fn presets(&self, main: MainThreadMarker) -> Result<Vec<PluginPreset>, PresetError> {
+        self.with_control(|c| c.presets(main))
+            .ok_or(PresetError::Lost)
+    }
+
+    fn current_preset(&self, main: MainThreadMarker) -> Option<PresetId> {
+        self.with_control(|c| c.current_preset(main)).flatten()
+    }
+
+    fn open_editor(
+        &self,
+        main: MainThreadMarker,
+        parent: WindowHandle,
+        scale: ContentScale,
+    ) -> Result<EditorOpened<dpi::Size>, EditorError> {
+        self.editor(|c| c.open_editor(main, parent, scale))
+    }
+
+    fn open_floating_editor(
+        &self,
+        main: MainThreadMarker,
+    ) -> Result<EditorOpened<()>, EditorError> {
+        self.editor(|c| c.open_floating_editor(main))
+    }
+
+    fn set_editor_scale(
+        &self,
+        main: MainThreadMarker,
+        scale: ContentScale,
+    ) -> Result<(), EditorError> {
+        self.editor(|c| c.set_editor_scale(main, scale))
+    }
+
+    fn editor_key(&self, main: MainThreadMarker, event: KeyEvent) -> Result<KeyUse, EditorError> {
+        self.editor(|c| c.editor_key(main, event))
+    }
+
+    fn close_editor(&self, main: MainThreadMarker) {
+        let _ = self.with_control(|c| c.close_editor(main));
+    }
+
+    fn editor_wakeups(&self, main: MainThreadMarker, out: &mut Wakeups) {
+        let _ = self.with_control(|c| c.wakeups(main, out));
+    }
+
+    fn editor_wake(
+        &self,
+        main: MainThreadMarker,
+        ready: &[tutti_plugin_ipc_ffi::Ready],
+        now: Instant,
+    ) {
+        let _ = self.with_control(|c| c.wake(main, ready, now));
+    }
+
+    fn set_editor_size(
+        &self,
+        main: MainThreadMarker,
+        requested: EditorSize,
+    ) -> Result<dpi::Size, EditorError> {
+        self.editor(|c| c.set_editor_size(main, requested.get()))
+    }
+
+    fn editor_capabilities(&self, main: MainThreadMarker) -> EditorCapabilities {
+        self.with_control(|c| c.editor_capabilities(main))
+            .unwrap_or_default()
+    }
+
+    fn poll_editor_resize_request(&self, main: MainThreadMarker) -> Option<dpi::Size> {
+        self.with_control(|c| c.poll_editor_resize_request(main))
+            .flatten()
+    }
+
+    fn dropped_parameter_events(&self) -> u64 {
+        self.inner
+            .lock()
+            .edit_passes()
+            .map_or(0, |passes| passes.dropped_reported_edits())
+    }
+
+    fn refused_off_thread_calls(&self) -> tutti_units::Calls {
+        self.with_control(|c| c.refused_off_thread_calls())
+            .unwrap_or(tutti_units::Calls::ZERO)
+    }
+
+    fn panicked_callbacks(&self) -> tutti_units::Calls {
+        self.with_control(|c| c.panicked_callbacks())
+            .unwrap_or(tutti_units::Calls::ZERO)
+    }
+
+    fn log_lines_lost(&self) -> tutti_units::Losses {
+        self.with_control(|c| c.log_lines_lost())
+            .unwrap_or(tutti_units::Losses::NONE)
     }
 
     fn editor_idle(&self, main: MainThreadMarker) {
@@ -839,7 +980,7 @@ mod off_main_tests {
             std::thread::spawn(move || {
                 (
                     saved(&handle),
-                    futures_lite::future::block_on(handle.parameter_value(id)).flatten(),
+                    futures_lite::future::block_on(handle.parameter_value(id)).and_then(Result::ok),
                 )
             })
         };
@@ -871,7 +1012,7 @@ mod off_main_tests {
         assert!(!state.bytes.is_empty());
         assert_eq!(
             futures_lite::future::block_on(value)
-                .flatten()
+                .and_then(Result::ok)
                 .map(|v| v.plugin.get()),
             Some(0.75)
         );
@@ -959,7 +1100,7 @@ mod off_main_tests {
         assert!(catalog.iter().any(|p| p.id() == ParamId::new(1)));
         assert_eq!(
             futures_lite::future::block_on(handle.parameter_value(ParamId::new(1)))
-                .flatten()
+                .and_then(Result::ok)
                 .map(|v| v.plugin.get()),
             Some(0.75)
         );
@@ -989,7 +1130,7 @@ mod off_main_tests {
         unit.block();
         assert_eq!(
             futures_lite::future::block_on(handle.parameter_value(ParamId::new(1)))
-                .flatten()
+                .and_then(Result::ok)
                 .map(|v| v.plugin.get()),
             Some(0.25)
         );
@@ -1030,7 +1171,7 @@ mod off_main_tests {
         );
         unit.block();
         let read = futures_lite::future::block_on(handle.parameter_value(ParamId::new(1)))
-            .flatten()
+            .and_then(Result::ok)
             .map(|v| v.plugin.get())
             .expect("a declared parameter");
         let expected = f64::from(word) / f64::from(u32::MAX);
@@ -1059,7 +1200,7 @@ mod off_main_tests {
         let _pump = tutti_fixtures::pump(collector);
         assert_eq!(
             futures_lite::future::block_on(handle.parameter_value(ParamId::new(1)))
-                .flatten()
+                .and_then(Result::ok)
                 .map(|v| v.plugin.get()),
             Some(0.25)
         );
@@ -1075,7 +1216,7 @@ mod off_main_tests {
         let id = ParamId::new(1);
         let read = || {
             futures_lite::future::block_on(handle.parameter_value(id))
-                .flatten()
+                .and_then(Result::ok)
                 .expect("a declared parameter")
         };
         assert_eq!(read(), PluginValue::new(Normalized::of(0.75)));
@@ -1227,7 +1368,7 @@ mod off_main_tests {
         collector.run(main_thread());
         assert!(
             futures_lite::future::block_on(catalog)
-                .flatten()
+                .and_then(Result::ok)
                 .is_some_and(|list| list.iter().any(|p| p.id() == ParamId::new(1)))
         );
         assert!(matches!(
