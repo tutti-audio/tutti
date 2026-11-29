@@ -3128,6 +3128,37 @@ fn a_write_from_before_a_reset_is_not_sent_after_it() {
     assert_eq!(*seen.lock(), [0.5], "only the first block carried it");
 }
 
+/// **A write made before a load is not carried after it, and one made after is**:
+/// the load replaced the value the earlier write was written against, so no block
+/// takes it from its slot; a write made after the load rides the next block.
+#[test]
+fn a_write_made_before_a_load_is_not_carried_after_it() {
+    let (mut mock, _release, seen) =
+        scripted_server(crate::ApplyOutcome::Applied, Held::None, handed);
+    let audio = mock.bridge.audio().clone();
+    audio
+        .write_parameter(ParamId::new(1), tutti_units::Normalized::of(0.875))
+        .expect("declared");
+    audio.reset_host_edits();
+    submit_block(&mock.bridge, 1);
+    tutti_fixtures::wait_until("the first block's answer", NOTICE_TIMEOUT, || {
+        answered(&mut mock, 1)
+    });
+    assert_eq!(
+        *seen.lock(),
+        [] as [f64; 0],
+        "the stale write is not carried"
+    );
+    audio
+        .write_parameter(ParamId::new(1), tutti_units::Normalized::of(0.25))
+        .expect("declared");
+    submit_block(&mock.bridge, 2);
+    tutti_fixtures::wait_until("the second block's answer", NOTICE_TIMEOUT, || {
+        answered(&mut mock, 2)
+    });
+    assert_eq!(*seen.lock(), [0.25], "a write after the load is carried");
+}
+
 /// **A crashed plugin reads its pending writes as lost, not as delivered**: the
 /// write is still listed, so a save or a recovery replays it.
 #[test]
