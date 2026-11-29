@@ -814,7 +814,7 @@ mod node_midi_map {
 
 /// What the host refuses of a block, as the Processor's `ProcessOutput` counts it, in
 /// both hostings: the in-process Processor answers in the block's own output, and the
-/// served one in the reply (`Refusals`), which reaches the client's output a block or two
+/// served one in the reply (`Refusals`), which reaches the client's output some blocks
 /// later, so the blocks run until the count has arrived.
 mod refusals {
     use super::*;
@@ -824,22 +824,41 @@ mod refusals {
         vec![vec![0.0; BLOCK]; 2]
     }
 
-    /// Renders blocks that each carry `ctx` until one reports refusals, and
-    /// returns what `count` reads of it: a served reply arrives a block or two
-    /// after its block, and an earlier block may find the pipeline still filling.
-    /// Every block carries the same, so every report is the same figure.
+    /// Renders one block carrying `ctx`, then blocks carrying nothing, until
+    /// `count` reads a nonzero figure of a block's output, and returns it: the
+    /// refusals of that one block. The client's output merges every reply it
+    /// drains, so a context carried by several blocks would be counted once per
+    /// block whose reply was drained together with another's.
+    ///
+    /// A block that never reached the plugin is carried again, and the loss is
+    /// always counted: a block the bridge refuses reports its MIDI lost or its
+    /// parameters unsent in its own output, and a served block skipped as stale
+    /// (while the bridge waits on an earlier one) counts its MIDI in
+    /// `dropped_midi`, which `lost` reads (0 in process). A skipped block's
+    /// parameter writes are carried into the next block by the bridge.
     fn reported<R: Render>(
         a: &mut R,
+        lost: &dyn Fn() -> u64,
         ctx: &ProcessContext<'_>,
         count: fn(&ProcessOutput) -> usize,
     ) -> usize {
         let guard = HangGuard::new();
+        let plain = ProcessContext::new();
+        let mut seen = lost();
+        let mut carrying = true;
         loop {
             guard.check("no block reported a refusal");
-            let counted = count(&a.render_out(&silent(), BLOCK, ctx).1);
+            let out = a
+                .render_out(&silent(), BLOCK, if carrying { ctx } else { &plain })
+                .1;
+            let counted = count(&out);
             if counted > 0 {
                 return counted;
             }
+            let now = lost();
+            let refused = carrying && (out.midi_lost() > 0 || out.params_unsent());
+            carrying = refused || now > seen;
+            seen = now;
         }
     }
 
@@ -848,17 +867,23 @@ mod refusals {
             .unwrap_or_else(|(_, why)| panic!("{}: activates: {why:?}", F::NAME))
     }
 
-    fn a_write_to_an_undeclared_parameter_is_one_refused_write<F: Format, R: Render>(a: &mut R) {
+    fn a_write_to_an_undeclared_parameter_is_one_refused_write<F: Format, R: Render>(
+        a: &mut R,
+        lost: &dyn Fn() -> u64,
+    ) {
         let points = tutti_plugin_contract::undeclared_and_level_points();
-        let counted = reported(a, &ProcessContext::new().params(&points), |o| {
+        let counted = reported(a, lost, &ProcessContext::new().params(&points), |o| {
             o.params_refused()
         });
         assert_eq!(counted, 1, "{}: the queue of the undeclared id", F::NAME);
     }
 
-    fn the_notes_of_other_groups_are_refused_inputs<F: Format, R: Render>(a: &mut R) {
+    fn the_notes_of_other_groups_are_refused_inputs<F: Format, R: Render>(
+        a: &mut R,
+        lost: &dyn Fn() -> u64,
+    ) {
         let notes = tutti_plugin_contract::notes_of_three_groups();
-        let counted = reported(a, &ProcessContext::new().midi(&notes), |o| {
+        let counted = reported(a, lost, &ProcessContext::new().midi(&notes), |o| {
             o.input_refused()
         });
         assert_eq!(counted, 2, "{}: the notes of Groups 1 and 2", F::NAME);
@@ -871,12 +896,14 @@ mod refusals {
 
                 #[test]
                 fn hosted_in_process() {
-                    $case::<$format, _>(&mut super::activated::<$format>());
+                    $case::<$format, _>(&mut super::activated::<$format>(), &|| 0);
                 }
 
                 #[test]
                 fn hosted_served() {
-                    $case::<$format, _>(&mut served::<$format>($path).0);
+                    let mut a = served::<$format>($path).0;
+                    let dropped = a.controller().bridge().audio().dropped_midi_cell();
+                    $case::<$format, _>(&mut a, &|| dropped.get());
                 }
             }
         )*};
