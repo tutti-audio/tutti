@@ -11,16 +11,17 @@ use crate::common::{Keyed, blocks};
 use std::time::Duration;
 use tutti_platform::Instant;
 
+use tutti_graph::TapEvent;
 use tutti_midi_device::EndpointId;
 use tutti_midi_hardware::test_support::{FakeBackend, FakeCounters, endpoint};
-use tutti_midi_runtime::{BeatClockFollower, MidiClockDecoder};
+use tutti_midi_runtime::{BeatClockFollower, MidiClockDecoder, SyncMessages};
 use tutti_session::{
     ClockKind, ClockOffset, FollowClock, FollowKind, FollowTempo, MidiError, MidiEvent, Session,
     SessionEvent, UnfollowCause,
 };
 use tutti_timeline::MotionCommand;
 use tutti_ump::{Message, MidiGroup, Sysex7Packets, System, U7, U14, Ump};
-use tutti_units::{At, Bpm, Losses, SampleRate};
+use tutti_units::{At, Bpm, Frame, Losses, SampleRate};
 
 const RATE: f64 = 48_000.0;
 const BLOCK: f64 = 512.0;
@@ -459,8 +460,8 @@ fn drain_sync(
     ticks: &mut Vec<u64>,
     others: &mut Vec<System>,
 ) {
-    let mut chunk = [tutti_graph::TapEvent {
-        frame: tutti_units::Frame::ZERO,
+    let mut chunk = [TapEvent {
+        frame: Frame::ZERO,
         ump: Ump([0; 4]),
     }; 256];
     loop {
@@ -494,9 +495,9 @@ fn a_followed_tempo_is_the_one_the_master_sends() {
         .expect("the engine's MIDI nodes")
         .sync_controls
         .messages()
-        .store(tutti_midi_runtime::SyncMessages {
+        .store(SyncMessages {
             clock: true,
-            ..tutti_midi_runtime::SyncMessages::OFF
+            ..SyncMessages::OFF
         });
     let mut tap = s
         .graph()
@@ -523,7 +524,8 @@ fn a_followed_tempo_is_the_one_the_master_sends() {
     for _ in 0..600 {
         for e in pump(&mut s) {
             if let MidiEvent::TempoFollowed { tempo, beat } = e {
-                followed.get_or_insert((tempo, beat));
+                let (first, _) = *followed.get_or_insert((tempo, beat));
+                assert_eq!(tempo, first, "one step, not a second tempo");
             }
         }
         drain_sync(&mut tap, &mut ticks, &mut others);
@@ -532,6 +534,10 @@ fn a_followed_tempo_is_the_one_the_master_sends() {
         }
     }
     let (tempo, beat) = followed.expect("the clock was followed");
+    assert!(
+        !tempo.differs_from(Bpm::of(150.0), Bpm::of(0.5)),
+        "{tempo:?} for ticks at 150 bpm"
+    );
     assert_eq!(tap.take_lost(), 0, "the tap held every event");
     assert_eq!(others, [System::Start], "a step is no locate");
 
