@@ -58,7 +58,7 @@ pub enum End<K> {
 }
 
 /// One reason a patch's modulation is not doing what was declared, as
-/// [`Session::modulation_problems`] lists it: the keys the patch declared it
+/// [`Session::modulation_problems`](crate::Session::modulation_problems) lists it: the keys the patch declared it
 /// under.
 #[derive(Clone, Debug, PartialEq, Error)]
 #[non_exhaustive]
