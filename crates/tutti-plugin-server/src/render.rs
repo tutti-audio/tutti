@@ -48,7 +48,7 @@ use tutti_rt::Mutex;
 use tutti_buffers::Float;
 use tutti_buffers::FloatWidth;
 use tutti_plugin_ipc::{
-    ApplyOutcome, AudioReply, AudioRequest, BlockWrites, SlabLayout, SlabWriter,
+    ApplyOutcome, AudioReply, AudioRequest, BlockWrites, Refusals, SlabLayout, SlabWriter,
 };
 use tutti_plugin_types::{
     BlockStatus, Features, IpcError, IpcResult, MidiEventVec, PluginIo, PluginResult,
@@ -882,6 +882,7 @@ impl RenderSide {
             // reach no plugin.
             refused: true,
             writes: BlockWrites::Dropped,
+            refusals: Refusals::default(),
         };
 
         // NOTE: every early return below replies WITHOUT publishing to the slab,
@@ -953,6 +954,7 @@ impl RenderSide {
             status: pipeline.status(),
             refused: output.refused,
             writes: output.writes,
+            refusals: pipeline.refusals(),
         })
     }
 
@@ -1706,6 +1708,9 @@ mod tests {
         /// Fails every block with the next of these, built beforehand: errors
         /// that own memory, as a Processor breaking its contract returns.
         Owned(Vec<PluginError>),
+        /// Runs every block, refusing one audio entry, two inputs and three
+        /// parameter writes.
+        Refuse,
     }
 
     /// A stand-in plugin.
@@ -1741,6 +1746,12 @@ mod tests {
             let fails = match &mut self.mode {
                 Mode::Fail => true,
                 Mode::Flood => false,
+                Mode::Refuse => {
+                    out.count_entries_refused(1);
+                    out.count_input_refused(2);
+                    out.count_params_refused(3);
+                    return Ok(());
+                }
                 Mode::Alternate => self.blocks % 2 == 1,
                 Mode::Owned(errors) => {
                     return Err(errors.pop().expect("an error for every block"));
@@ -1871,6 +1882,27 @@ mod tests {
             (true, BlockWrites::Handed),
             "process failed after the hand-over"
         );
+    }
+
+    /// **A block's reply carries what the plugin's host refused in that block**,
+    /// as the in-process node reads it from its `ProcessOutput`: the counts of
+    /// one block, not a running total, and none for a block that was never run.
+    #[test]
+    fn a_block_reply_carries_the_blocks_refusals() {
+        let refusals = |side: &mut RenderSide, seq| match side.handle(block(seq)).unwrap() {
+            Some(AudioReply::AudioProcessed { refusals, .. }) => refusals,
+            other => panic!("not a block's answer: {other:?}"),
+        };
+        let (_link, mut side, _host) = seated(Faulty::new(Mode::Refuse));
+        let one_block = Refusals {
+            entries: 1,
+            inputs: 2,
+            params: 3,
+        };
+        assert_eq!(refusals(&mut side, 1), one_block);
+        assert_eq!(refusals(&mut side, 2), one_block, "cleared between blocks");
+        let (_link, mut side) = link().expect("bells");
+        assert_eq!(refusals(&mut side, 1), Refusals::default(), "no seat");
     }
 
     fn block(seq: u64) -> AudioRequest {

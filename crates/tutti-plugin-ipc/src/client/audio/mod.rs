@@ -27,6 +27,7 @@ mod payload_pool;
 mod thread;
 
 use crate::ControlStream;
+use crate::Refusals;
 use crate::ServerWatch;
 use crate::SlabHandle;
 use crate::SlabLayout;
@@ -195,6 +196,7 @@ impl Replies {
         seq: u64,
         midi_out: &mut MidiEventVec,
         status: &mut BlockStatus,
+        refusals: &mut Refusals,
     ) -> bool {
         let mut answered = false;
         while let Some(resp) = self.pop() {
@@ -203,8 +205,12 @@ impl Replies {
                     seq: s,
                     midi_out: events,
                     status: said,
+                    refusals: refused,
                 } => {
                     answered |= s == seq;
+                    // Every drained reply's refusals happened, whichever
+                    // chunk it answers.
+                    *refusals = refusals.saturating_add(refused);
                     if s == seq {
                         *status = said;
                     }

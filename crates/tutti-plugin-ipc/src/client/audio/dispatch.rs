@@ -504,6 +504,7 @@ impl AudioState {
                     status,
                     refused,
                     writes,
+                    refusals,
                     ..
                 } = reply
                 {
@@ -522,6 +523,7 @@ impl AudioState {
                             seq,
                             midi_out,
                             status,
+                            refusals,
                         },
                     );
                     channels.note_late();
@@ -950,6 +952,7 @@ pub(super) fn handle_audio(
                             status,
                             refused,
                             writes,
+                            refusals,
                             ..
                         } => {
                             state.answered(channels, ord, writes == BlockWrites::Handed);
@@ -967,6 +970,7 @@ pub(super) fn handle_audio(
                                     seq,
                                     midi_out,
                                     status,
+                                    refusals,
                                 },
                             );
                         }

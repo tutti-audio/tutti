@@ -3,7 +3,7 @@
 
 use super::ask::{Ask, Reply};
 use crate::transport::control::{Announced, Announces, Detached};
-use crate::{Answered, ControlReply, ControlRequest, Unanswered};
+use crate::{Answered, ControlReply, ControlRequest, Refusals, Unanswered};
 use dpi::Size;
 use std::time::Duration;
 use tutti_plugin_types::{
@@ -301,6 +301,8 @@ pub(super) enum AudioResponse {
         midi_out: MidiEventVec,
         /// What the plugin said of itself at the end of the block.
         status: BlockStatus,
+        /// What the plugin's host refused while it ran the block.
+        refusals: Refusals,
     },
     /// A block failed. `seq` is `Some` when the failure is attributable to one
     /// request (the server replied `Error` to it) and `None` for a

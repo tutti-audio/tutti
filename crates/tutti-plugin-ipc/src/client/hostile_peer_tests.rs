@@ -1506,6 +1506,7 @@ fn a_reply_to_a_block_never_sent_is_a_protocol_error() {
                 status: Default::default(),
                 refused: false,
                 writes: crate::BlockWrites::Handed,
+                refusals: Default::default(),
             })),
             _ => Action::Silent,
         },
@@ -2568,6 +2569,7 @@ fn answer_blocks(msg: AudioRequest) -> Action {
             status: Default::default(),
             refused: false,
             writes: crate::BlockWrites::Handed,
+            refusals: Default::default(),
         })),
         _ => Action::Silent,
     }
@@ -2582,8 +2584,9 @@ fn hold_replies(mock: &MockServer) {
 
 /// Whether block `seq` has been answered on the ring.
 fn answered(mock: &mut MockServer, seq: u64) -> bool {
-    let (mut midi, mut status) = (Default::default(), Default::default());
-    mock.replies.take(seq, &mut midi, &mut status)
+    let (mut midi, mut status, mut refusals) = Default::default();
+    mock.replies
+        .take(seq, &mut midi, &mut status, &mut refusals)
 }
 
 /// A control lane that holds the first `GetParameter` until `release` says go,
@@ -2902,6 +2905,7 @@ fn scripted_server(
                     status: Default::default(),
                     refused,
                     writes,
+                    refusals: Default::default(),
                 }))
             }
             AudioRequest::ApplyParameters { id, param_changes } => {
