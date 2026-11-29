@@ -34,9 +34,7 @@ use tutti_modulation::{Lfo, Macro, TimeSource};
 use tutti_plugin::PluginClient;
 use tutti_plugin_db::Loadable;
 use tutti_plugin_types::PluginRef;
-use tutti_session::{
-    EventInputPort, EventOutputPort, PHASES, PhaseCx, Session, SessionEvent,
-};
+use tutti_session::{EventInputPort, EventOutputPort, PHASES, PhaseCx, Session, SessionEvent};
 use tutti_units::Normalized;
 use tutti_units::ParamId;
 use tutti_units::{Bipolar, Hz, SampleRate, Seconds};

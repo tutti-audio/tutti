@@ -537,34 +537,6 @@ fn a_source_key_is_not_a_node_key() {
     nothing_applied(&s);
 }
 
-/// **A session has one modulation declarer**: a patch that declares modulation
-/// while `mods_mut` holds a declaration is refused, with nothing applied.
-#[test]
-fn a_patch_with_modulation_is_refused_while_mods_mut_holds_some() {
-    let mut s = offline_48k();
-    let _ = s.mods_mut().lfo(Lfo::sine());
-    assert_eq!(
-        s.patch(lfo_patch(0.3)).unwrap_err(),
-        PatchError::TwoModulationDeclarers
-    );
-    nothing_applied(&s);
-}
-
-/// **The converse: `mods_mut` declaring after a patch did is refused at the
-/// update**, holding both back and naming the two declarers.
-#[test]
-fn mods_mut_declaring_after_a_patch_is_a_named_problem() {
-    let mut s = offline_48k();
-    s.patch(lfo_patch(0.3)).unwrap();
-    settle(&mut s);
-    let _ = s.mods_mut().lfo(Lfo::sine());
-    let _ = s.update();
-    assert_eq!(
-        s.modulation_problems(),
-        vec![tutti_session::ModProblem::TwoDeclarers]
-    );
-}
-
 // ---------------------------------------------------------- gain ends --
 
 /// A level of 0.5 into a halving node over a weighted wire at gain 1 (ranged
@@ -848,46 +820,6 @@ fn a_patch_changing_the_curve_replaces_a_staged_write() {
     let _ = repatch_and_check(&mut s, lfo_patch_in(0.3, 1.0, power), 0, 0.3, |f| {
         0.5 + 0.3 * sin(f)
     });
-}
-
-/// **A declarer's teardown never removes the other's targets**: the session's
-/// own route onto the cutoff a patch routes into is declared and cleared while
-/// the patch's route stands, and the patch's depth write still lands. The keys
-/// both declarers mint come from one counter, so their slot ids differ.
-#[test]
-fn clearing_the_sessions_own_modulation_leaves_the_patchs_depth_writable() {
-    use tutti_session::{ParamRef, RouteSpec};
-    let mut s = offline_48k();
-    s.patch(lfo_patch(0.3)).unwrap();
-    settle(&mut s);
-    s.play().expect("room");
-    render_lfo(&mut s, 0, 40, 0.3, DECLICK);
-
-    let cutoff_ref = ParamRef::unit(
-        s.key::<LevelConfig>(&"level").unwrap().erase(),
-        UnitParam::Cutoff,
-    );
-    let mut m = s.mods_mut();
-    m.range_raw(cutoff_ref, 0.0, 1.0).unwrap();
-    let own = m.lfo(Lfo::sine());
-    m.route(RouteSpec::new(own, cutoff_ref, Bipolar::of(0.1)))
-        .unwrap();
-    let _ = s.update();
-    assert_eq!(
-        s.modulation_problems(),
-        vec![tutti_session::ModProblem::TwoDeclarers]
-    );
-    let mut m = s.mods_mut();
-    m.remove_source(own).unwrap();
-    assert!(m.clear_range(cutoff_ref));
-    let _ = s.update();
-    assert_eq!(s.modulation_problems(), vec![]);
-
-    let depth = s.depth_of(&"lfo", &cutoff()).unwrap();
-    s.set(depth.to(Bipolar::of(0.15))).unwrap();
-    let _ = s.update();
-    let _ = common::render(&mut s, 4, BLOCK);
-    render_lfo(&mut s, 44 * BLOCK, 30, 0.15, 44 * BLOCK);
 }
 
 /// **An undeclared route, range or automation is a named error at the call**,

@@ -4,7 +4,7 @@
 
 use std::any::TypeId;
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::marker::PhantomData;
 use std::sync::atomic::Ordering;
@@ -13,6 +13,7 @@ use std::sync::{Arc, MutexGuard, Weak};
 use tutti_graph::{
     DeclaredUnit, EffectiveCell, ErasedPublished, ErasedSetting, NodeKey, ParamSet, PassError,
 };
+use tutti_modulation::TargetKey;
 use tutti_rt::Mutex;
 use tutti_rt::ParamCell;
 use tutti_units::UnitAddr;
@@ -422,26 +423,36 @@ impl ValueTable {
         );
     }
 
-    /// Forgets the targets of what is declared on `node`'s params and mix and
-    /// on the edges that touch it (a range, a route's depth), the moment the
-    /// node leaves the graph: a call that names them fails at the call, not
-    /// at the next update. Control thread.
+    /// Forgets the targets of what is declared on `node`'s params and mix (a
+    /// range, a route's depth), the moment the node leaves the graph: a call
+    /// that names them fails at the call, not at the next update. Control
+    /// thread.
     pub(crate) fn retire_declared_on(&self, node: NodeKey) {
-        let touches = |target: &crate::ModTarget| match target {
-            crate::ModTarget::Param(p) => p.node == node,
-            crate::ModTarget::Mix(m) => m.node == node,
-            crate::ModTarget::Edge(e) => e.touches(node),
+        let touches = |target: &TargetKey| match target {
+            TargetKey::Param { node: n, .. } | TargetKey::Mix(n) => *n == node.0,
+            TargetKey::Edge(_) => false,
         };
-        let gone: Vec<_> = self
-            .params
-            .lock()
-            .slots
-            .extract_if(.., |id, _| match id {
-                SlotId::Range(target)
-                | SlotId::RouteDepth(super::slot::DepthKey::Into(_, target)) => touches(target),
-                _ => false,
-            })
-            .collect();
+        self.retire_declared(touches);
+    }
+
+    /// Forgets the targets of what is declared on the gains of the edges `keys`
+    /// name, as [`retire_declared_on`](Self::retire_declared_on) does for a
+    /// node. Control thread.
+    pub(crate) fn retire_declared_edges(&self, keys: &BTreeSet<u64>) {
+        self.retire_declared(|target| matches!(target, TargetKey::Edge(k) if keys.contains(k)));
+    }
+
+    fn retire_declared(&self, touches: impl Fn(&TargetKey) -> bool) {
+        let gone: Vec<_> =
+            self.params
+                .lock()
+                .slots
+                .extract_if(.., |id, _| match id {
+                    SlotId::Range(target)
+                    | SlotId::RouteDepth(super::slot::DepthKey(_, target)) => touches(target),
+                    _ => false,
+                })
+                .collect();
         drop(gone);
     }
 

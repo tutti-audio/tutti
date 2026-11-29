@@ -43,7 +43,6 @@ fn automation::control_lane::ForeignLaneControls::store
 fn automation::control_lane::ForeignLaneControls::value
 fn automation::control_lane::LaneControls::blocks_thinned
 fn automation::control_lane::LaneControls::blocks_truncated
-fn automation::control_lane::LaneControls::blocks_unranged
 fn automation::control_lane::LaneControls::probe_reader
 fn automation::control_lane::LaneControls::program
 fn automation::control_lane::LaneControls::publish

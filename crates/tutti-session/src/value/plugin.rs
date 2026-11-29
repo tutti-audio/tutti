@@ -122,18 +122,6 @@ impl<U> PluginParamTarget<U> {
     }
 }
 
-impl From<PluginParamTarget> for crate::ParamRef {
-    fn from(param: PluginParamTarget) -> Self {
-        Self::plugin(param.node, param.id)
-    }
-}
-
-impl From<PluginParamTarget> for crate::ModTarget {
-    fn from(param: PluginParamTarget) -> Self {
-        Self::Param(param.into())
-    }
-}
-
 impl<U> sealed::Sealed for PluginParamTarget<U> {
     fn id(self) -> TargetId {
         TargetId::PluginParam(self.node, self.id)

@@ -437,34 +437,21 @@ impl<K: AppKey, C: Clock> Session<K, C> {
 
     /// What the session holds of `node`, which left the graph, goes.
     fn forget_node(&mut self, node: NodeKey) {
-        self.mods.own.forget_node(node);
+        let edges: std::collections::BTreeSet<u64> = self
+            .mods
+            .patched
+            .edges
+            .iter()
+            .filter(|(_, edge)| edge.touches(node))
+            .map(|(&key, _)| key)
+            .collect();
+        self.mods.table.retire_declared_edges(&edges);
         if let Some(pair) = self.midi.forget_node(node) {
             // A clip and its transform are one wiring: the other goes too
             // (it is in the graph unless the caller removed it first).
             let _ = self.graph.remove(pair);
         }
         self.inputs.forget(node);
-    }
-
-    /// The session's own modulation declarations, read: its routes and
-    /// sources ([`ModsView::routes`](crate::ModsView::routes),
-    /// [`routes_to`](crate::ModsView::routes_to),
-    /// [`sources`](crate::ModsView::sources)). Reading marks nothing
-    /// edited; [`mods_mut`](Self::mods_mut) edits.
-    #[must_use]
-    pub fn mods(&self) -> crate::ModsView<'_> {
-        crate::ModsView::new(&self.mods.own)
-    }
-
-    /// The session's own modulation declarations, to edit: the next update
-    /// applies them.
-    pub fn mods_mut(&mut self) -> crate::Mods<'_> {
-        // Whatever the handle edits is built into the next apply's
-        // declarations.
-        self.mods.own.edited();
-        crate::Mods {
-            own: &mut self.mods.own,
-        }
     }
 
     /// The modulation as applied: the lanes, what is unresolved, the

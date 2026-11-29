@@ -20,9 +20,9 @@ use super::error::SetRefusal;
 use super::saved::capture;
 use super::state::Params;
 use super::target::{AnyAssign, Modulatable, Target, TargetId, sealed, target_builders};
-use tutti_modulation::TargetKey;
+use tutti_modulation::{RouteKey, SourceKey, TargetKey};
 
-use crate::{ChannelEdge, ModRouteId, ModSourceId, ModTarget};
+use crate::ChannelEdge;
 
 /// Which of the session's own values a slot target names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -76,10 +76,6 @@ pub enum SlotId {
     RoutePolarity(ShapeKey),
     /// The law that shapes a modulation route's value.
     RouteCurve(ShapeKey),
-    /// An LFO source's rate.
-    SourceRate(ModSourceId),
-    /// A macro source's value.
-    SourceValue(ModSourceId),
     /// A param's automation curve, by the key the compile holds it under.
     Automation(TargetKey),
     /// A node's setting of a kind, the word it reads once per block.
@@ -90,8 +86,9 @@ pub enum SlotId {
     Mix(NodeKey),
     /// The gain of an edge.
     Gain(ChannelEdge),
-    /// The range declared on a modulation target.
-    Range(ModTarget),
+    /// The range declared on a modulation target, by the key the compile holds
+    /// it under.
+    Range(TargetKey),
     /// The automation mode the host tells a plugin.
     #[cfg(feature = "plugin")]
     PluginAutomationMode(NodeKey),
@@ -131,8 +128,6 @@ impl SlotId {
             | Self::ClickMode
             | Self::RoutePolarity(_)
             | Self::RouteCurve(_)
-            | Self::SourceRate(_)
-            | Self::SourceValue(_)
             | Self::Automation(_)
             | Self::Setting(..)
             | Self::Mode(_)
@@ -184,8 +179,6 @@ impl SlotId {
             | Self::OutputPolicy
             | Self::RoutePolarity(_)
             | Self::RouteCurve(_)
-            | Self::SourceRate(_)
-            | Self::SourceValue(_)
             | Self::Gain(_)
             | Self::Range(_)
             | Self::RouteDepth(_) => None,
@@ -1394,21 +1387,16 @@ mod tests {
     }
 }
 
-/// What names a route's depth: the route from a source into a target, or the
-/// depth of the scale of a route.
+/// What names a route's depth: the route from a source into a target, by the
+/// keys the compile holds them under.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum DepthKey {
-    /// The route from a source into a target.
-    Into(ModSourceId, ModTarget),
-    /// The scale of a route: a route has at most one.
-    Scale(ModRouteId),
-}
+pub struct DepthKey(pub(crate) SourceKey, pub(crate) TargetKey);
 
 /// What names a polarity or a curve: a route's, or its scale's.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum ShapeKey {
     /// The route's own.
-    Route(ModRouteId),
+    Route(RouteKey),
     /// The scale of the route: a route has at most one.
-    Scale(ModRouteId),
+    Scale(RouteKey),
 }
