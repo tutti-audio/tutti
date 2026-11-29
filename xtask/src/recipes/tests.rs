@@ -250,18 +250,18 @@ fn deny_probes_cargo_deny_first() {
 }
 
 #[test]
-fn dupes_probes_code_buster_first_and_reads_the_baseline() {
+fn dupes_probes_jscpd_first_and_reads_the_baseline() {
     let steps = plan("dupes", &[], &ctx()).unwrap();
-    assert_eq!(steps[0], Step::RequireCodeBuster);
+    assert_eq!(steps[0], Step::RequireJscpd);
     assert_eq!(
         steps[1].display(),
-        "cb --only duplicate-block --no-cache --baseline .code-buster-baseline --fail-on-issues"
+        "jscpd --baseline .jscpd-baseline.json --fail-on-new-clones --reporters console"
     );
     let steps = plan("write-dupes-baseline", &[], &ctx()).unwrap();
-    assert_eq!(steps[0], Step::RequireCodeBuster);
+    assert_eq!(steps[0], Step::RequireJscpd);
     assert_eq!(
         steps[1].display(),
-        "cb baseline create --only duplicate-block --no-cache"
+        "jscpd --baseline .jscpd-baseline.json --update-baseline --reporters silent"
     );
 }
 
