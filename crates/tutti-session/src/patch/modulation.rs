@@ -591,6 +591,9 @@ pub(crate) struct Curve {
     pub(crate) cell: Arc<dyn AutomationCell>,
     /// The declared `Arc<Trajectory<U>>`, in the unit of the end.
     declared: Arc<dyn Any + Send + Sync>,
+    /// The cell's `PublishedSlot`, registered again by every patch so a write
+    /// not yet published stands.
+    slot: Arc<dyn Any + Send + Sync>,
 }
 
 /// Registers the automation of an end in its unit as the target `id` names:
@@ -629,21 +632,30 @@ impl<K, E: ModEnd<K>> AutomateDecl<K, E> {
                 let declared = Arc::clone(&last.declared)
                     .downcast::<Trajectory<E::Unit>>()
                     .ok()?;
-                Some((cell, declared))
+                let slot = Arc::clone(&last.slot)
+                    .downcast::<PublishedSlot<AutomationField<E::Unit>>>()
+                    .ok()?;
+                Some((cell, declared, slot))
             });
-            let cell = match kept {
-                Some((cell, declared)) => {
+            let (cell, slot) = match kept {
+                Some((cell, declared, slot)) => {
                     if *declared != *curve {
+                        slot.discard_pending();
                         cell.set(Arc::clone(&curve));
                     }
-                    cell
+                    (cell, slot)
                 }
-                None => Automation::<E::Unit>::new(Arc::clone(&curve), edited),
+                None => {
+                    let cell = Automation::<E::Unit>::new(Arc::clone(&curve), edited);
+                    let slot = PublishedSlot::new(AutomationField(Arc::clone(&cell)));
+                    (cell, slot)
+                }
             };
-            table.provide_staged(id, PublishedSlot::new(AutomationField(Arc::clone(&cell))));
+            table.provide_staged(id, Arc::clone(&slot));
             Curve {
                 cell,
                 declared: Arc::clone(&curve) as Arc<dyn Any + Send + Sync>,
+                slot,
             }
         });
         Self {

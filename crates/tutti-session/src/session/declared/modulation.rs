@@ -63,6 +63,10 @@ struct KeptRoute {
     scale: Option<Param<Bipolar>>,
     polarity: Arc<Declared<Polarity>>,
     curve: Arc<Declared<Law>>,
+    /// The staging slots of `polarity` and `curve`, registered again by every
+    /// patch so a write not yet published stands.
+    polarity_slot: Arc<PublishedSlot<Field<Polarity>>>,
+    curve_slot: Arc<PublishedSlot<Field<Law>>>,
     declared: RouteValues,
     target: ModTarget,
 }
@@ -378,8 +382,9 @@ impl<K: AppKey, F: PatchFloat> Kept<K, F> {
     /// a scale's depth, a range, an automation's curve) only when its route,
     /// range or automation is new, or its source is, or the value differs from
     /// the one the last patch declared; otherwise the cell keeps what it holds,
-    /// an app's write included. A staged write not yet published against a
-    /// value the patch changes is overwritten by the patch. `None` when
+    /// an app's write included, and so does a write staged and not yet
+    /// published (the staging slot is kept). A value the patch changes
+    /// replaces both the cell's and a staged write against it. `None` when
     /// neither this patch nor the last declared any.
     pub(super) fn keep_mods(
         &mut self,
@@ -522,26 +527,33 @@ impl<K: AppKey, F: PatchFloat> Kept<K, F> {
                     kept.key,
                     kept.depth,
                     kept.scale,
-                    kept.polarity,
-                    kept.curve,
+                    (kept.polarity, kept.polarity_slot),
+                    (kept.curve, kept.curve_slot),
                     (!renewed).then_some(kept.declared),
                 ),
-                None => (
-                    RouteKey(mint()),
-                    Param::new(r.depth),
-                    None,
-                    Declared::new(r.polarity, &next.edited),
-                    Declared::new(r.curve, &next.edited),
-                    None,
-                ),
+                None => {
+                    let polarity = Declared::new(r.polarity, &next.edited);
+                    let curve = Declared::new(r.curve, &next.edited);
+                    (
+                        RouteKey(mint()),
+                        Param::new(r.depth),
+                        None,
+                        (Arc::clone(&polarity), PublishedSlot::new(Field(polarity))),
+                        (Arc::clone(&curve), PublishedSlot::new(Field(curve))),
+                        None,
+                    )
+                }
             };
+            let ((polarity, polarity_slot), (curve, curve_slot)) = (polarity, curve);
             if last.is_none_or(|last| last.depth != declared.depth) {
                 depth.store(declared.depth);
             }
             if last.is_none_or(|last| last.polarity != declared.polarity) {
+                polarity_slot.discard_pending();
                 polarity.set(declared.polarity);
             }
             if last.is_none_or(|last| last.curve != declared.curve) {
+                curve_slot.discard_pending();
                 curve.set(declared.curve);
             }
             let scale_depth = r.scale.as_ref().map(|scale| {
@@ -556,7 +568,7 @@ impl<K: AppKey, F: PatchFloat> Kept<K, F> {
             });
             let source = source_key(&next, &r.source);
             let shape = ShapeKey::Route(route_id(key));
-            let [depth_slot, polarity_slot, curve_slot] = [
+            let [depth_slot, polarity_id, curve_id] = [
                 SlotId::RouteDepth(DepthKey::Into(source_id(source), named)),
                 SlotId::RoutePolarity(shape),
                 SlotId::RouteCurve(shape),
@@ -565,12 +577,9 @@ impl<K: AppKey, F: PatchFloat> Kept<K, F> {
                 depth_slot,
                 Arc::new(DepthSlot(depth.handle())) as crate::value::SlotCell<Bipolar>,
             );
-            table.provide_staged(
-                polarity_slot,
-                PublishedSlot::new(Field(Arc::clone(&polarity))),
-            );
-            table.provide_staged(curve_slot, PublishedSlot::new(Field(Arc::clone(&curve))));
-            slots.extend([depth_slot, polarity_slot, curve_slot]);
+            table.provide_staged(polarity_id, Arc::clone(&polarity_slot));
+            table.provide_staged(curve_id, Arc::clone(&curve_slot));
+            slots.extend([depth_slot, polarity_id, curve_id]);
             live.shapes
                 .insert(key, (Arc::clone(&polarity), Arc::clone(&curve)));
             let decl = RouteDecl {
@@ -600,6 +609,8 @@ impl<K: AppKey, F: PatchFloat> Kept<K, F> {
                     scale: scale_depth,
                     polarity,
                     curve,
+                    polarity_slot,
+                    curve_slot,
                     declared,
                     target: named,
                 },

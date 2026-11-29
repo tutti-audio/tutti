@@ -15,7 +15,7 @@ use std::sync::Arc;
 
 use tutti_buffers::ChannelLayout;
 use tutti_graph::NodeKey;
-use tutti_modulation::{Law, Lfo, Macro, Polarity};
+use tutti_modulation::{Exponent, Law, Lfo, Macro, Polarity};
 use tutti_nodes::automation::{Breakpoint, RecordMode, Trajectory};
 use tutti_session::{
     AutomateDecl, AutomationTake, Declarations, End, Graph, KeyError, MainOutput, Mention,
@@ -893,8 +893,7 @@ fn a_written_curve_stands_across_a_patch_declaring_the_same_curve() {
     s.play().expect("room");
     let curve = s.curve_of(&"lfo", &cutoff()).unwrap();
     s.set(curve.to(Law::Hold)).unwrap();
-    // A write is staged until the update publishes it.
-    let _ = s.update();
+    // The write stays staged: no update publishes it before the patches.
     let sin = |f: usize| (std::f64::consts::TAU * 4.0 * f as f64 / RATE).sin();
     let mut done = 0;
     done = repatch_and_check(&mut s, lfo_patch(0.3), done, 0.3, |_| 0.5);
@@ -902,6 +901,24 @@ fn a_written_curve_stands_across_a_patch_declaring_the_same_curve() {
         0.5
     });
     let _ = repatch_and_check(&mut s, lfo_patch(0.3), done, 0.3, |f| 0.5 + 0.3 * sin(f));
+}
+
+/// **A law staged and not yet published is replaced by a patch that changes
+/// the declared law**: the update publishes the patch's (`PowerIn(1)` is
+/// linear), not the staged `Hold`.
+#[test]
+fn a_patch_changing_the_curve_replaces_a_staged_write() {
+    let mut s = offline_48k();
+    s.patch(lfo_patch(0.3)).unwrap();
+    settle(&mut s);
+    s.play().expect("room");
+    let curve = s.curve_of(&"lfo", &cutoff()).unwrap();
+    s.set(curve.to(Law::Hold)).unwrap();
+    let sin = |f: usize| (std::f64::consts::TAU * 4.0 * f as f64 / RATE).sin();
+    let power = Law::PowerIn(Exponent::of(1.0));
+    let _ = repatch_and_check(&mut s, lfo_patch_in(0.3, 1.0, power), 0, 0.3, |f| {
+        0.5 + 0.3 * sin(f)
+    });
 }
 
 /// **A declarer's teardown never removes the other's targets**: the session's
