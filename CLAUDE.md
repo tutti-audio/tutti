@@ -20,6 +20,14 @@ them that, never with a getter or a mechanical move. A PR that removes a finding
 a cycle's members, rewrites the list with `cargo xtask write-deslop-allow`, and its diff of
 the list adds no line it does not explain. It builds the workspace, so it is not in `gates`.
 
+`cargo xtask dupes` runs Code Buster's duplicate-block rule against
+`.code-buster-baseline`, the repeated blocks on main. The rule finds one normalized
+block of 15 or more lines repeated; a copied run of short items passes it, so it is no
+proof a copy is absent. A PR adds no repeated block: share the logic through its owner,
+never a macro or helper that only hides the copy. A PR that removes one rewrites the
+baseline with `cargo xtask write-dupes-baseline` and lists in its body each baseline
+entry it adds or drops. `code-buster.toml` excludes generated sources.
+
 ```bash
 cargo build
 cargo clippy --workspace --all-targets -- -D warnings
@@ -36,6 +44,7 @@ cargo xtask test-wasm                      # the web suite under node (needs `wa
 cargo xtask check-wasm                     # clippy for wasm32-unknown-unknown
 cargo xtask deny                           # needs cargo-deny 0.20.2 (`cargo install --locked`)
 cargo xtask deslop                         # needs deslop-please 0.1.4; a finding not in xtask/deslop.allow fails
+cargo xtask dupes                          # needs code-buster 0.15.0 (`cb`); a repeated block not in .code-buster-baseline fails
 ```
 
 The static gates (`cargo xtask check-*`) are Rust in `xtask/src/gates/`: a pure function
