@@ -8,7 +8,7 @@ use tutti_graph::{
 };
 use tutti_units::{Gain, Samples};
 
-use crate::graph::Pending;
+use crate::graph::{Pending, Unwiring};
 use crate::key::{BusEnd, Inlet, MainSink, Outlet};
 use crate::patch::PatchFloat;
 use crate::patch::{ChannelEnds, WireDecl, WireEnds, WireId};
@@ -338,4 +338,37 @@ fn cut<F: PatchFloat, O: Outlet, T: Inlet<O::Wire>>(
         let _ = cut.unfaded();
     }
     Ok(())
+}
+
+impl Resolved {
+    /// Whether `dropped`'s re-insert took an edge from the wire: for a main
+    /// bus wire, one of its main-bus pairings.
+    fn lost(self, dropped: &Unwiring) -> bool {
+        match self {
+            Self::Channel(o, i, _) => dropped.edges.contains(&ChannelEdge::new(o, i)),
+            Self::Main(from, to, _) => {
+                let to = match to {
+                    MainSink::Node(node) => Some(node),
+                    MainSink::MainOutput => None,
+                };
+                dropped
+                    .main
+                    .iter()
+                    .any(|e| e.source().node() == from && e.sink().node() == to)
+            }
+            Self::Bus(o, i) => dropped.bus_edges.contains(&(o, i)),
+            Self::Event(o, i, _) => dropped.event_edges.contains(&EventEdge::new(o, i)),
+        }
+    }
+}
+
+impl<K: Ord + Clone, F: PatchFloat> super::Kept<K, F> {
+    /// The declared wires `dropped`'s re-insert took an edge from, in key order.
+    pub(crate) fn unwired(&self, dropped: &Unwiring) -> Vec<WireEnds<K>> {
+        self.wires
+            .keys()
+            .filter(|id| Resolved::of(id, |key, role| self.at(key, role)).lost(dropped))
+            .map(|id| id.ends.clone())
+            .collect()
+    }
 }
