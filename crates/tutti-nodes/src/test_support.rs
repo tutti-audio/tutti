@@ -2,10 +2,11 @@
 
 use tutti_buffers::{InputOutput, Planes, Sample};
 use tutti_graph::contract::{BlockRig, drive};
-use tutti_graph::{IntoNode, Node};
-use tutti_units::{Db, Real, SampleRate, Samples};
+use tutti_graph::{IntoNode, Node, ParamNode, Shape};
+use tutti_units::{Db, Hz, Latency, Real, SampleRate, Samples, Tail, UnitParam};
 
 pub(crate) use tutti_fixtures::noise;
+use tutti_fixtures::signal::amplitude_at;
 
 use crate::kernel::{ControlSignals, Kernel};
 use crate::params::{ControlSet, Ring};
@@ -355,4 +356,72 @@ pub(crate) fn assert_tail_longest_at_stated<K: Kernel>(
         }
     }
     assert!(stated > 0, "the set states a longest value");
+}
+
+/// `x` through `node` prepared at [`RATE`], in blocks of `block` frames, with `signal` (one
+/// value per frame of `x`) driving the node's second param when `driven`: the whole output.
+pub(crate) fn render_driven_in_blocks<N: Node>(
+    node: N,
+    x: &[f32],
+    signal: &[f32],
+    block: usize,
+    driven: bool,
+) -> Vec<f32> {
+    let mut node = prepared(node);
+    let mut out = Vec::new();
+    for (n, chunk) in x.chunks(block).enumerate() {
+        let at = n * block;
+        let l = &signal[at..at + chunk.len()];
+        let params = [None, driven.then_some(l), None];
+        out.extend(drive(&mut node, RATE, Planes::new(&[chunk]).unwrap(), &params).remove(0));
+    }
+    out
+}
+
+/// A three-channel modulated effect's shape: rate, depth and feedback as its params in that
+/// order, three channels in and out, no latency and an unknown tail.
+#[track_caller]
+pub(crate) fn assert_modulated_shape(shape: &Shape) {
+    assert_eq!(
+        shape.params.as_slice(),
+        &[UnitParam::Rate, UnitParam::Depth, UnitParam::Feedback][..]
+    );
+    assert_eq!(
+        (shape.audio_in().count(), shape.audio_out().count()),
+        (3, 3)
+    );
+    assert_eq!(shape.latency, Latency::new(Samples::new(0)));
+    assert_eq!(shape.tail, Tail::Unknown);
+}
+
+/// The 1 kHz amplitude of a half-scale sine through `node`, before and after the node's
+/// `GainDb` param is set to `to_db`: `(before, after, the render after)`. A settled
+/// stretch of 2400 frames is measured.
+#[track_caller]
+pub(crate) fn drive_step_amplitudes<N: Node + ParamNode>(
+    node: &mut N,
+    to_db: f64,
+) -> (f64, f64, Vec<f32>) {
+    let x: Vec<f32> = sine::<f32>(1_000.0, 48_000.0, 4_800)
+        .iter()
+        .map(|v| v * 0.5)
+        .collect();
+    let before = render_chunked(node, std::slice::from_ref(&x), 256).remove(0);
+    assert!(node.param_set().set(UnitParam::GainDb, to_db));
+    let _ = drive_block(node, &[&x[..64]]);
+    let after = render_chunked(node, &[x], 256).remove(0);
+    let at = |y: &[f32]| amplitude_at(&y[2_400..], Hz::new(1_000.0), RATE);
+    (at(&before), at(&after), after)
+}
+
+/// A 0.5 impulse through `node` over `frames` frames in blocks of 100: the frame of the
+/// largest magnitude, and the render.
+pub(crate) fn impulse_peak(node: &mut dyn Node, frames: usize) -> (usize, Vec<f32>) {
+    let mut x = vec![0.0f32; frames];
+    x[0] = 0.5;
+    let y = render_chunked(node, &[x], 100).remove(0);
+    let peak = (0..y.len())
+        .max_by(|&a, &b| y[a].abs().total_cmp(&y[b].abs()))
+        .unwrap();
+    (peak, y)
 }

@@ -9,10 +9,11 @@ use tutti_dsp::{
     BlockMismatch, FdnBank, FdnControls, FdnKind, FdnLayout, FdnRamps, FftFloat, FreezeControls,
     Lerp, MaxDecay,
 };
-use tutti_graph::{Buses, Cost, MAX_NODE_TAIL, Shape};
+use tutti_graph::{Buses, Cost, Shape};
 use tutti_units::{Bipolar, Db, Hz, Mix, SampleRate, Seconds, StereoWidth, Tail};
 
 use crate::kernel::{ControlSignals, Kernel, KernelNode};
+use crate::tail_clock::bounded;
 
 /// The feedback delay network as a graph node: mono in, stereo out, wet only.
 ///
@@ -253,17 +254,13 @@ impl<F: FftFloat + Lerp, L: sealed::Sealed> Kernel for FdnKernel<F, L> {
     }
 
     /// The bank's ceiling, or [`Tail::Unbounded`] when that is past what a graph takes
-    /// as a finite figure ([`MAX_NODE_TAIL`] at the prepared rate): a longer ring-out
+    /// as a finite figure (`MAX_NODE_TAIL` at the prepared rate): a longer ring-out
     /// is declared unbounded, not as a figure the graph would refuse or count as never
     /// decaying. The node still narrows it each block to what rings.
     fn tail(&self) -> Tail {
-        match self.running.as_ref().map(|r| (r.rate, r.bank.tail())) {
-            None => Tail::Unknown,
-            Some((rate, Tail::Finite(n))) if n > MAX_NODE_TAIL.to_samples_ceil(rate) => {
-                Tail::Unbounded
-            }
-            Some((_, tail)) => tail,
-        }
+        self.running
+            .as_ref()
+            .map_or(Tail::Unknown, |r| bounded(r.bank.tail(), r.rate))
     }
 
     fn tail_of(&mut self, controls: &FdnNodeControls<L>) -> Tail {
