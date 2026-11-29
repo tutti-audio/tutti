@@ -91,7 +91,7 @@ pub use slot::MidiPolicyTarget;
 pub use slot::Mpe11Target;
 pub(crate) use slot::{
     Cell, ClickVolumeSlot, DepthKey, LoopCell, PublishedSlot, SettingSlot, SettingWord, ShapeKey,
-    SlotCell, SlotId, TempoCell, WordSlot,
+    SlotCell, SlotId, SourceRef, TempoCell, WordSlot,
 };
 pub use slot::{
     ClickTargets, ClickVolumeTarget, LoopTarget, MeterTarget, OutputPolicyTarget, SettingTarget,

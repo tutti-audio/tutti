@@ -303,6 +303,8 @@ pub(super) enum AudioResponse {
         status: BlockStatus,
         /// What the plugin's host refused while it ran the block.
         refusals: Refusals,
+        /// The plugin's own log lines from the block.
+        lines: tutti_plugin_types::LineVec,
     },
     /// A block failed. `seq` is `Some` when the failure is attributable to one
     /// request (the server replied `Error` to it) and `None` for a

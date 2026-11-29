@@ -973,8 +973,8 @@ fn a_republished_program_is_allocation_free_on_the_audio_thread() {
     use tutti_graph::{Edge, InputPort, OutputPort, PortSource};
     use tutti_graph::{Editor, EventOutputPort, ForkByClone, ParamIn, Prepare};
     use tutti_modulation::{
-        Declarations, Law, LayerClock, Polarity, RouteDecl, RouteKey, SourceKey, TargetDecl,
-        TargetKey, TimeSource, Waveform, compile,
+        Declarations, Law, LayerClock, Polarity, RouteDecl, RouteKey, RouteSource, TargetDecl,
+        TargetKey, TimeKey, TimeSource, Waveform, compile,
     };
     use tutti_nodes::automation::{ControlLaneNode, UnitLaneConfig};
     use tutti_nodes::testing::Osc;
@@ -986,12 +986,14 @@ fn a_republished_program_is_allocation_free_on_the_audio_thread() {
     let routes = [(
         RouteKey(1),
         RouteDecl {
-            source: SourceKey(1),
+            source: RouteSource::Time {
+                key: TimeKey(1),
+                scale: None,
+            },
             to: cutoff,
             depth: tutti_rt::Param::new(Bipolar::of(0.2)),
             polarity: Polarity::Bipolar,
             curve: Law::Linear,
-            scale: None,
         },
     )];
     let targets = [(
@@ -1003,7 +1005,7 @@ fn a_republished_program_is_allocation_free_on_the_audio_thread() {
     )];
     let lfo = |rate: f64| {
         [(
-            SourceKey(1),
+            TimeKey(1),
             TimeSource::Lfo {
                 wave: Waveform::Shape {
                     shape: tutti_modulation::LfoShape::Sine,

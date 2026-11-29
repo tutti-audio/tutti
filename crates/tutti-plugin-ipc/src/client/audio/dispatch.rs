@@ -506,6 +506,7 @@ impl AudioState {
                     refused,
                     writes,
                     refusals,
+                    lines,
                     ..
                 } = reply
                 {
@@ -525,6 +526,7 @@ impl AudioState {
                             midi_out,
                             status,
                             refusals,
+                            lines,
                         },
                     );
                     channels.note_late();
@@ -954,6 +956,7 @@ pub(super) fn handle_audio(
                             refused,
                             writes,
                             refusals,
+                            lines,
                             ..
                         } => {
                             state.answered(channels, ord, writes == BlockWrites::Handed);
@@ -972,6 +975,7 @@ pub(super) fn handle_audio(
                                     midi_out,
                                     status,
                                     refusals,
+                                    lines,
                                 },
                             );
                         }
@@ -1389,6 +1393,7 @@ fn file_news(inbox: &mut Unsolicited, news: News) {
             lanes_lost,
             nonfinite_blocks,
             flushes_failed,
+            log_lines_lost,
         } => inbox.server_losses(ServerLosses {
             commands_refused,
             edits_refused,
@@ -1397,6 +1402,7 @@ fn file_news(inbox: &mut Unsolicited, news: News) {
             lanes_lost,
             nonfinite_blocks,
             flushes_failed,
+            log_lines_lost: tutti_units::Losses::lost(log_lines_lost),
         }),
         News::ProcessRequested => inbox.process_requested(),
         News::TransportRequested { request } => inbox.transport(request),

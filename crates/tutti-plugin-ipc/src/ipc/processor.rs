@@ -331,6 +331,10 @@ impl Chunks for Piece<'_> {
         self.said = status;
     }
 
+    fn line(&mut self, line: tutti_plugin_types::RtRecord) -> bool {
+        self.out.lines.try_push(line).is_ok()
+    }
+
     fn refusals(&mut self, refusals: Refusals) {
         self.answered = true;
         refusals.count_in(self.out);

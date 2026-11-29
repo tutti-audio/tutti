@@ -1054,6 +1054,7 @@ mod tests {
             refused: false,
             writes: crate::BlockWrites::Handed,
             refusals: Default::default(),
+            lines: Default::default(),
         };
         let block = |seq| {
             let AudioCommand::Process(mut payload) = payload_with_midi(0) else {
@@ -1204,6 +1205,7 @@ mod tests {
                     refused: false,
                     writes: crate::BlockWrites::Handed,
                     refusals: Default::default(),
+                    lines: Default::default(),
                 };
                 if crate::write_frame(&mut &*peer, &reply).is_err() {
                     break;

@@ -191,6 +191,9 @@ impl Replies {
     /// forever. Lock-free; `midi_out` is inline and capped (a full one drops
     /// the rest).
     ///
+    /// The plugin's log lines of every drained reply are appended to `lines`,
+    /// and those it has no room for are added to `lines_dropped`.
+    ///
     /// `status` is set to what the plugin said of itself at the end of block
     /// `seq` when its reply was among them, and left as it was otherwise: an
     /// earlier block's status is about an earlier block, and is dropped.
@@ -200,6 +203,8 @@ impl Replies {
         midi_out: &mut MidiEventVec,
         status: &mut BlockStatus,
         refusals: &mut Option<Refusals>,
+        lines: &mut tutti_plugin_types::LineVec,
+        lines_dropped: &mut u64,
     ) -> bool {
         let mut answered = false;
         while let Some(resp) = self.pop() {
@@ -209,11 +214,19 @@ impl Replies {
                     midi_out: events,
                     status: said,
                     refusals: refused,
+                    lines: said_lines,
                 } => {
                     answered |= s == seq;
                     // Every drained reply's refusals happened, whichever
                     // chunk it answers.
                     refusals.get_or_insert_default().add(&refused);
+                    // Every drained reply's lines happened too: the ones past
+                    // the block's room are counted, not dropped quietly.
+                    for line in said_lines {
+                        if lines.try_push(line).is_err() {
+                            *lines_dropped += 1;
+                        }
+                    }
                     if s == seq {
                         *status = said;
                     }

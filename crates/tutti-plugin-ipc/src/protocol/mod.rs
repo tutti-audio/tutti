@@ -20,7 +20,7 @@ pub(crate) mod wire;
 /// self-describing, a struct is positional and an enum is a varint over declaration
 /// order. Any change to a serialized type's shape, an appended field and an
 /// appended variant included, moves this.
-pub const PROTOCOL_VERSION: u32 = 78;
+pub const PROTOCOL_VERSION: u32 = 79;
 
 /// Largest frame body the control connection carries, either way, in bytes.
 ///
@@ -54,9 +54,13 @@ pub const AUDIO_REQUEST_FRAME_BYTES: usize = 64 * 1024 * 1024;
 
 /// Largest frame body the audio connection takes from the server, in bytes: a
 /// block's reply with its MIDI at the cap, each event at the most its varints
-/// take. The host reads no more than this from the audio connection, so a
+/// take, and its log lines at the cap (a count byte, then for each line a level
+/// byte, a length byte and the text at its capacity). The host reads no more than this from the audio connection, so a
 /// server cannot make it allocate for a reply bigger than a block's.
-pub const AUDIO_REPLY_FRAME_BYTES: usize = tutti_plugin_types::MIDI_STACK_CAPACITY * 32 + 256;
+pub const AUDIO_REPLY_FRAME_BYTES: usize = tutti_plugin_types::MIDI_STACK_CAPACITY * 32
+    + 256
+    + 1
+    + tutti_plugin_types::MAX_LINES * (2 + tutti_plugin_types::TEXT_CAPACITY);
 
 /// Validate a subprocess-reported protocol version against [`PROTOCOL_VERSION`].
 /// Called at each handshake consumer so a version skew fails loudly instead of
@@ -371,6 +375,7 @@ mod tests {
                 refused: false,
                 writes: crate::BlockWrites::Handed,
                 refusals: Default::default(),
+                lines: Default::default(),
             })
             .unwrap()),
             0
@@ -408,7 +413,8 @@ mod tests {
                 detached_tasks: 0,
                 lanes_lost: 0,
                 nonfinite_blocks: tutti_units::Blocks::ZERO,
-                flushes_failed: tutti_units::Calls::ZERO
+                flushes_failed: tutti_units::Calls::ZERO,
+                log_lines_lost: 0
             }),
             13
         );
@@ -845,6 +851,7 @@ mod tests {
             refused: true,
             writes: crate::BlockWrites::Handed,
             refusals: Default::default(),
+            lines: Default::default(),
         };
         let bytes = postcard::to_allocvec(&msg).unwrap();
         let back: AudioReply = postcard::from_bytes(&bytes).unwrap();
@@ -913,13 +920,14 @@ mod tests {
     /// `offset` and four data words, each integer a postcard varint (seven
     /// bits a byte, low group first), then the block's `status` (the
     /// `BlockStatus` variant index: 2 is *sleep*), `refused`, `writes` and the
-    /// two `refusals` counts and its fault list (a length, then a cause index and a count each). The bytes are
+    /// two `refusals` counts, its fault list (a length, then a cause index and a count each), then
+    /// the block's log lines (a length, then a level byte, a length and the text's bytes each). The bytes are
     /// written out, so a layout change fails here instead of as a desync
     /// between two binaries built apart.
     #[test]
     fn audio_processed_midi_out_has_pinned_bytes() {
         #[rustfmt::skip]
-        const BYTES: [u8; 37] = [
+        const BYTES: [u8; 44] = [
             0, // variant
             42, // latency_us
             7, // seq
@@ -931,6 +939,7 @@ mod tests {
             1, // writes: handed
             2, 0xAC, 0x02, // refusals: inputs 2, params 300
             2, 0, 5, 1, 0x82, 0x01, // faults: two, (output list busy, 5), (offline gave up, 130)
+            2, 2, 2, b'h', b'i', 5, 0, // lines: two, (warn, "hi"), (trace, "")
         ];
         let midi_out: MidiEventVec = [
             WireMidi {
@@ -961,6 +970,20 @@ mod tests {
                     faults
                 },
             },
+            lines: [
+                tutti_plugin_types::RtRecord::line(
+                    tutti_plugin_types::RtLevel::Warn,
+                    tutti_plugin_types::RtTarget::Plugin,
+                    "hi",
+                ),
+                tutti_plugin_types::RtRecord::line(
+                    tutti_plugin_types::RtLevel::Trace,
+                    tutti_plugin_types::RtTarget::Plugin,
+                    "",
+                ),
+            ]
+            .into_iter()
+            .collect(),
         };
         assert_eq!(postcard::to_allocvec(&msg).unwrap(), BYTES);
         let back: AudioReply = postcard::from_bytes(&BYTES).unwrap();
