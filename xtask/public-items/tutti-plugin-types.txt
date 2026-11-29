@@ -13,6 +13,7 @@ const editor::ContentScale::IDENTITY
 const editor::EditorUnit::DEFAULT_EXTENT
 const editor::EditorUnit::WINDOWING
 const editor::ModifierConvention::HOST
+const fault::MAX_FAULTS
 const features::Features::CONSUMES
 const features::probed::AU
 const features::probed::CLAP
@@ -72,6 +73,7 @@ enum error::StateError
 enum failure::PluginFailure
 enum failure::TerminationReason
 enum fake::Call
+enum fault::PluginFault
 enum format::PluginFormat
 enum format::PluginId
 enum format::PluginIdError
@@ -306,6 +308,11 @@ fn fake::FakePlugin::with_editor_mirror_failure
 fn fake::FakePlugin::with_editor_scale
 fn fake::at_frame
 fn fake::unit_value
+fn fault::Faults::iter
+fn fault::Faults::merge
+fn fault::Faults::push
+fn fault::PluginFault::level
+fn fault::PluginFault::text
 fn features::FeatureReport::enabled
 fn features::FeatureReport::get
 fn features::FeatureReport::new
@@ -537,6 +544,7 @@ fn process::ProcessContext::transport
 fn process::ProcessContext::transport_changes
 fn process::ProcessOutput::clear
 fn process::ProcessOutput::count_entries_refused
+fn process::ProcessOutput::count_harmony_lost
 fn process::ProcessOutput::count_input_refused
 fn process::ProcessOutput::count_midi_dropped
 fn process::ProcessOutput::count_midi_lost
@@ -544,7 +552,12 @@ fn process::ProcessOutput::count_params_refused
 fn process::ProcessOutput::emit_midi
 fn process::ProcessOutput::emit_param_point
 fn process::ProcessOutput::entries_refused
+fn process::ProcessOutput::fault
+fn process::ProcessOutput::faults
+fn process::ProcessOutput::harmony_lost
 fn process::ProcessOutput::input_refused
+fn process::ProcessOutput::mark_unanswered
+fn process::ProcessOutput::merge_faults
 fn process::ProcessOutput::midi_dropped
 fn process::ProcessOutput::midi_lost
 fn process::ProcessOutput::params_refused
@@ -553,6 +566,7 @@ fn process::ProcessOutput::reserve_params
 fn process::ProcessOutput::set_params_unsent
 fn process::ProcessOutput::set_status
 fn process::ProcessOutput::status
+fn process::ProcessOutput::unanswered
 fn process_wake::ProcessWake::new
 fn process_wake::ProcessWake::raise
 fn rate_refusal::RateRefusal::new
@@ -666,6 +680,7 @@ struct fake::FakeController
 struct fake::FakeLoaded
 struct fake::FakePlugin
 struct fake::FakeProcessor
+struct fault::Faults
 struct features::FeatureReport
 struct features::Features
 struct format::FourCc
