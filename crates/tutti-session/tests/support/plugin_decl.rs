@@ -544,11 +544,11 @@ pub(crate) fn a_declared_plugin_has_a_key_the_plugin_calls_take(hosting: Hosting
     );
     assert_eq!(
         rig.session.plugin_key(&"dc").unwrap_err(),
-        KeyError::OtherConfig("dc")
+        KeyError::OtherKind("dc")
     );
     assert_eq!(
         rig.session.key::<DcBlockerConfig>(&"fx").unwrap_err(),
-        KeyError::OtherConfig("fx")
+        KeyError::OtherKind("fx")
     );
 
     let _ = rig.session.remove(key).unwrap();

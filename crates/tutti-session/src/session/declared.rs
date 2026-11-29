@@ -1010,7 +1010,7 @@ impl<K: AppKey, C: Clock> Session<K, C> {
     ///
     /// # Errors
     ///
-    /// [`KeyError`]: `Undeclared`, `OtherConfig` (declared with a config of
+    /// [`KeyError`]: `Undeclared`, `OtherKind` (declared with a config of
     /// another type, or as a plugin, whose key is
     /// [`plugin_key`](Self::plugin_key)'s) or `Gone` (its node was removed by
     /// hand).
@@ -1024,7 +1024,7 @@ impl<K: AppKey, C: Clock> Session<K, C> {
             .node()
             .is_some_and(|config| config.config_type() == TypeId::of::<Cfg>());
         if !of_type {
-            return Err(KeyError::OtherConfig(key.clone()));
+            return Err(KeyError::OtherKind(key.clone()));
         }
         if !self.graph.contains(stored.node) {
             return Err(KeyError::Gone(key.clone()));

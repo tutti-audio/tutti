@@ -815,7 +815,7 @@ pub enum KeyError<K> {
     /// config of another type, or a plugin where a config was asked, or the
     /// reverse.
     #[error("{0:?} is declared as another kind of node")]
-    OtherConfig(K),
+    OtherKind(K),
     /// The key is declared, but its node was removed by hand.
     #[error("{0:?} is declared, but its node was removed")]
     Gone(K),
