@@ -5,7 +5,7 @@
 use std::convert::Infallible;
 
 use tutti_graph::{NodeKey, Shape};
-use tutti_units::Amplitude;
+use tutti_units::{Amplitude, SampleRate};
 
 use super::Kept;
 use super::wire::Resolved;
@@ -38,7 +38,7 @@ impl NewParts {
         clippy::extra_unused_type_parameters,
         reason = "the call names the graph's float, as the `midi` twin's does"
     )]
-    pub(super) fn new<F: PatchFloat>(_: Amplitude) -> Self {
+    pub(super) fn new<F: PatchFloat>(_: Amplitude, _: SampleRate) -> Self {
         unreachable!("a declaration is an instrument only with the `midi` feature")
     }
 

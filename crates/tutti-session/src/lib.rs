@@ -324,9 +324,9 @@ pub use midi_hardware::{MidiPolicy, MidiPolicyError};
 #[cfg(feature = "midi")]
 pub use patch::InstrumentDecl;
 pub use patch::{
-    AudioFeed, AutomateDecl, ChannelEnds, Declarations, End, Ends, GainEnd, IntoPatch, KeyError,
-    MixEnd, ModEnd, Modulation, ModulatorDecl, NodeDecl, ParamEnd, PatchTarget, RangeDecl, Section,
-    WireEnds,
+    AudioFeed, AutomateDecl, ChannelEnds, Declarations, End, Ends, EventInletDecl, GainEnd,
+    InletDecl, IntoPatch, KeyError, MixEnd, ModEnd, Modulation, ModulatorDecl, NodeDecl, ParamEnd,
+    PatchTarget, RangeDecl, Section, WireEnds,
 };
 #[cfg(feature = "plugin")]
 pub use patch::{PluginDecl, PluginParamEnd};

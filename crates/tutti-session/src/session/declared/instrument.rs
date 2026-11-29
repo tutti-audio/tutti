@@ -9,7 +9,7 @@ use tutti_graph::{HostValues, InletCounts, NodeKey, Shape};
 use tutti_midi_runtime::{LIVE_INLET_CAPACITY, MidiKeys};
 use tutti_nodes::{BusStripConfig, BusStripNode};
 use tutti_ump::MidiGroup;
-use tutti_units::Amplitude;
+use tutti_units::{Amplitude, SampleRate};
 
 use super::Kept;
 use super::wire::Resolved;
@@ -64,11 +64,11 @@ pub(super) struct NewParts {
 
 impl NewParts {
     /// A stereo strip at `gain`, under a key no node holds.
-    pub(super) fn new<F: PatchFloat>(gain: Amplitude) -> Self {
+    pub(super) fn new<F: PatchFloat>(gain: Amplitude, rate: SampleRate) -> Self {
         let config = BusStripConfig::new(ChannelTopology::STEREO).volume(gain);
         Self {
             strip: NodeKey::fresh(),
-            built: <Graph<F> as Place<BusStripConfig>>::build(&config, &HostValues::new()),
+            built: <Graph<F> as Place<BusStripConfig>>::build(&config, &HostValues::new(), rate),
         }
     }
 

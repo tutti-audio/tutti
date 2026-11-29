@@ -1096,7 +1096,10 @@ impl<F: Float> Graph<F> {
     ///
     /// [`InletError::RateMismatch`] when the ring's rate is not the graph's;
     /// nothing is opened.
-    pub fn add_inlet(&mut self, ring: InletRing<F>) -> Result<Key<InletNode<F>>, InletError> {
+    pub(crate) fn add_inlet(
+        &mut self,
+        ring: InletRing<F>,
+    ) -> Result<Key<InletNode<F>>, InletError> {
         let node = self.inlet_node(ring)?;
         Ok(self.add(node))
     }
@@ -1139,7 +1142,7 @@ impl<F: Float> Graph<F> {
     /// Several producers are several inlets, merged by the graph's event
     /// fan-in. A handle that must be `Clone` shares the writer behind a lock of
     /// its own, taken on control threads only.
-    pub fn open_event_inlet(
+    pub(crate) fn open_event_inlet(
         &mut self,
         capacity: EventCapacity,
     ) -> (Key<EventInletNode>, EventInletWriter) {
@@ -1159,7 +1162,7 @@ impl<F: Float> Graph<F> {
     ///
     /// [`ReplaceRefused`] as [`replace`](Self::replace): the graph is poisoned
     /// or the inlet is not in it; nothing changes.
-    pub fn reopen_event_inlet(
+    pub(crate) fn reopen_event_inlet(
         &mut self,
         inlet: Key<EventInletNode>,
         capacity: EventCapacity,

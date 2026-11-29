@@ -187,7 +187,8 @@ fn an_instruments_typed_key_takes_a_wire_of_the_callers_own() {
     let synth = s
         .add_instrument(Probe(ForkByClone(Five)))
         .expect("an instrument");
-    let (inlet, _writer) = s.graph().open_event_inlet(EventCapacity::of(8));
+    let (node, _writer) = tutti_graph::EventInletNode::pair(EventCapacity::of(8));
+    let inlet = s.graph().add(node);
     s.graph()
         .connect(inlet.event_output(0), synth.node().event_input(0))
         .expect("the instrument's main event input takes a second source");
