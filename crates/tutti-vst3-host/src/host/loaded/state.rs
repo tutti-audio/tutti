@@ -6,6 +6,12 @@ use tutti_plugin_types::{BareFrame, MainThreadMarker, Opened, StateFrameError};
 use super::*;
 
 impl Vst3Loaded {
+    /// The guard of the host objects the plugin's processing calls into: a
+    /// panic in one counts in [`panicked_callbacks`](Self::panicked_callbacks).
+    pub(crate) fn panics(&self) -> tutti_rt::PanicTally {
+        tutti_rt::PanicTally::new(self.panicked_callbacks.writer())
+    }
+
     /// The plugin's program lists — the named preset sets its units select
     /// from. Empty if the plugin doesn't implement `IUnitInfo`.
     ///
@@ -100,7 +106,7 @@ impl Vst3Loaded {
     /// it, and reads its JSON. Returns `None` if the bundle ships no such class.
     /// Main/UI thread.
     pub fn compatibility_json(&self, _main: MainThreadMarker) -> Option<String> {
-        self._library.module().compatibility_json()
+        self._library.module().compatibility_json(self.panics())
     }
 
     /// Captures the plugin's state as an opaque byte blob suitable for

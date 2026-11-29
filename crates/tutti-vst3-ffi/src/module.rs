@@ -5,7 +5,7 @@ use std::ffi::c_void;
 use std::mem::ManuallyDrop;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use tutti_rt::{Mutex, PanicTally, Tally};
+use tutti_rt::{Mutex, PanicTally};
 
 use libloading::Library;
 use vst3::Steinberg::{
@@ -18,8 +18,6 @@ use vst3::{ComPtr, ComWrapper, Interface};
 use tutti_plugin_types::{
     LoadStage, MainThreadMarker, MainWorkHandle, read_c_chars, read_utf16_str,
 };
-
-use tutti_units::Calls;
 
 use crate::com::{BStream, HostApplication};
 use crate::error::{Vst3Error, check};
@@ -140,9 +138,6 @@ struct Parts {
     /// editor exists and it must outlive every `HostPlugFrame`. Off Linux it
     /// holds nothing: the OS has the loop.
     run_loop: Arc<crate::com::RunLoop>,
-    /// The panics contained in what the module's own host context and
-    /// compatibility query call: [`Module::panicked_callbacks`].
-    panicked_callbacks: Tally<Calls>,
     /// Runs the paired module exit point (`bundleExit` / `ModuleExit` /
     /// `ExitDll`) on drop. Held only for that side effect.
     _entry: ModuleEntry,
@@ -218,16 +213,6 @@ impl Module {
         HostApplication::new(HOST_NAME, self.parts.run_loop.clone(), Some(owner), panics)
     }
 
-    /// How many calls into the module's own host objects panicked, each
-    /// contained: the host context the factory holds (`setHostContext`, which
-    /// serves every plugin of the module and exists before any instance) and
-    /// the stream of [`compatibility_json`](Self::compatibility_json). A
-    /// plugin's own host objects count in the plugin's guard.
-    #[must_use]
-    pub fn panicked_callbacks(&self) -> Calls {
-        self.parts.panicked_callbacks.get()
-    }
-
     /// Opens a VST3 module from a pre-resolved path to the actual binary (the
     /// inner Mach-O / ELF / PE, not the bundle directory).
     ///
@@ -237,8 +222,11 @@ impl Module {
     /// point refuses initialization, if the `GetPluginFactory` symbol is
     /// missing, or if the factory function returns null.
     ///
+    /// A panic in the module's own host context (`setHostContext`) counts in
+    /// `panics`.
+    ///
     /// Opens and teardowns are serialised process-wide; see `MODULE_LOCK`.
-    pub fn open(lib_path: &Path) -> Result<Arc<Self>, LoadError> {
+    pub fn open(lib_path: &Path, panics: PanicTally) -> Result<Arc<Self>, LoadError> {
         let _one_at_a_time = MODULE_LOCK.lock();
         // SAFETY: loading a plugin runs its static initializers, which is what
         // the caller asked for by naming a plugin module; `Library::new`'s
@@ -285,14 +273,13 @@ impl Module {
         // IPluginFactory2 has nothing to set, which is not an error.
         let factory3 = factory.cast::<IPluginFactory3>();
         let run_loop = crate::com::RunLoop::new();
-        let panicked_callbacks = tutti_rt::tally();
         let host_context = HostApplication::new(
             HOST_NAME,
             run_loop.clone(),
             // The module's own context serves every plugin: it has no owner,
-            // and its panics count with the module's.
+            // and its panics count in the caller's guard.
             None,
-            PanicTally::new(panicked_callbacks.writer()),
+            panics,
         );
         if let Some(f3) = factory3.as_ref()
             && let Some(app) = host_context.as_com_ref::<IHostApplication>()
@@ -314,7 +301,6 @@ impl Module {
                 factory3,
                 _host_context: host_context,
                 run_loop,
-                panicked_callbacks,
                 _entry: entry,
                 _library: library,
             }),
@@ -488,9 +474,10 @@ impl Module {
     }
 
     /// The compatibility JSON of the module's `Plugin Compatibility Class`, if
-    /// it exports one and the class answers.
+    /// it exports one and the class answers. A panic in its stream counts in
+    /// `panics`.
     #[must_use]
-    pub fn compatibility_json(&self) -> Option<String> {
+    pub fn compatibility_json(&self, panics: PanicTally) -> Option<String> {
         const COMPATIBILITY_CATEGORY: &str = "Plugin Compatibility Class";
 
         let cid = self
@@ -498,7 +485,7 @@ impl Module {
             .find_map(|info| (info.category == COMPATIBILITY_CATEGORY).then_some(info.cid))?;
         let compat = self.create_instance::<IPluginCompatibility>(&cid).ok()?;
 
-        let stream = BStream::new(PanicTally::new(self.parts.panicked_callbacks.writer()));
+        let stream = BStream::new(panics);
         let stream_ptr = stream.as_com_ref::<IBStream>()?;
         // SAFETY: the stream is a live host object that `stream` keeps alive
         // across the call.

@@ -34,7 +34,7 @@ const LATE: u32 = 4;
 
 fn module() -> Arc<Module> {
     let library = tutti_fixtures::cdylib("tutti_shared_plugin", "tutti-shared-plugin");
-    Module::open(&library).expect("the shared plugin loads")
+    Module::open(&library, crate::active::panics()).expect("the shared plugin loads")
 }
 
 fn create(module: &Arc<Module>) -> Plugin {

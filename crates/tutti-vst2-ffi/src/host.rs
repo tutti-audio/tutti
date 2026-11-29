@@ -2781,13 +2781,13 @@ extern "C" fn callback_wrapper<T: Host>(
     // known to be ours.
     //
     // 1. `LOAD_HOST` first. While this thread is inside `main` it points at the loader's
-    //    `Arc<T>`, which outlives `main` (see `call_main`), and is the host for every call
+    //    `Link<T>`, which outlives `main` (see `call_main`), and is the host for every call
     //    made on this thread: the `effect` a plugin passes then is not yet the host's
     //    (`reserved1` is "reserved for host", and a plugin that does not zero its `AEffect`
     //    leaves garbage there), so it is not read.
     // 2. No load in progress anywhere (`LOADS_IN_PROGRESS == 0`): every live effect has been
     //    adopted, so a non-null `effect` is readable (VST2 ABI) and its `reserved1`, when
-    //    non-zero, is the `Box<Arc<T>>` set by `PluginLoader::instance`, kept alive by the
+    //    non-zero, is the `Box<Link<T>>` set by `PluginLoader::instance`, kept alive by the
     //    core until after `effClose`; this callback is monomorphised for the same `T`. This
     //    is the steady-state path and takes no lock.
     // 3. A load is in progress and this thread has no `LOAD_HOST`:

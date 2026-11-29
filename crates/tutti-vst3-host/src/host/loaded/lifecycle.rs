@@ -28,7 +28,8 @@ impl Vst3Loaded {
     pub fn probe(path: impl AsRef<Path>) -> Result<PluginInfo> {
         let path = path.as_ref();
         check_exists(path)?;
-        let library = Library::load(path)?;
+        // A probe answers metadata, so its panic count has no reader.
+        let library = Library::load(path, tutti_rt::PanicTally::new(tutti_rt::tally().writer()))?;
         ensure_has_classes(&library, path)?;
 
         let class = find_audio_class(&library, path)?;
@@ -53,7 +54,8 @@ impl Vst3Loaded {
     pub fn probe_all(path: impl AsRef<Path>) -> Result<Vec<PluginInfo>> {
         let path = path.as_ref();
         check_exists(path)?;
-        let library = Library::load(path)?;
+        // A probe answers metadata, so its panic count has no reader.
+        let library = Library::load(path, tutti_rt::PanicTally::new(tutti_rt::tally().writer()))?;
         ensure_has_classes(&library, path)?;
 
         let classes = audio_classes(&library);
@@ -105,14 +107,14 @@ impl Vst3Loaded {
         let path = path.as_ref();
         let class_id = options.class_id;
         check_exists(path)?;
-        let library = Library::load(path)?;
+        let panicked_callbacks = tutti_rt::tally();
+        let library = Library::load(path, tutti_rt::PanicTally::new(panicked_callbacks.writer()))?;
         ensure_has_classes(&library, path)?;
 
         let class = match class_id {
             Some(wanted) => find_audio_class_by_id(&library, path, wanted)?,
             None => find_audio_class(&library, path)?,
         };
-        let panicked_callbacks = tutti_rt::tally();
         let plugin = library
             .module()
             .create_plugin(
@@ -186,12 +188,6 @@ impl Vst3Loaded {
             assignments: Vec::new(),
             dropped_seen: 0,
         }
-    }
-
-    /// The guard of the host objects the plugin's processing calls into: a
-    /// panic in one counts in [`panicked_callbacks`](Self::panicked_callbacks).
-    pub(crate) fn panics(&self) -> tutti_rt::PanicTally {
-        tutti_rt::PanicTally::new(self.panicked_callbacks.writer())
     }
 
     /// Metadata snapshot (id, name, vendor, bus counts, MIDI and f64 support).
