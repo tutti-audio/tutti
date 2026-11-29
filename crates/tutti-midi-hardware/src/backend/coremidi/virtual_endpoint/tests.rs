@@ -3,11 +3,62 @@ use super::super::tests::plain;
 use super::*;
 use crate::MidiHardwareError;
 use crate::endpoints::MidiEndpoints;
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, mpsc};
 use std::time::Duration;
 use tutti_fixtures::{midi, unique_name};
 use tutti_graph::Offset;
 use tutti_ump::{DiscoveryFilter, Message, MidiChannel, Stream, Ump, UmpVersion};
+
+/// **A callback that panics ends the endpoint and is never called again**: the panic
+/// stays in the guard (CoreMIDI's thread is C), the endpoint reads as gone, and
+/// neither the rest of its list nor a later list reaches the callback.
+#[test]
+fn a_panicking_callback_ends_the_endpoint_and_is_not_called_again() {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let seen = Arc::clone(&calls);
+    let name = unique_name("tutti-vend-panic");
+    let endpoint = plain(&name, VirtualProtocol::Midi2, move |_| {
+        seen.fetch_add(1, Ordering::SeqCst);
+        panic!("a bug in the callback");
+    });
+    assert!(endpoint.is_alive());
+    let backend = CoreMidiEndpoints::new();
+    let started = tutti_fixtures::block_on(backend.start()).expect("the hub makes its client");
+    let id = backend
+        .outputs()
+        .expect("the OS lists its endpoints")
+        .into_iter()
+        .find(|e| e.name.contains(&name))
+        .expect("the virtual endpoint's destination is listed")
+        .id;
+    let out = backend.open_output(started, id).expect("opens");
+    out.follow(Protocol::Midi2);
+    let note = |key| midi::note_on(MidiChannel::of(3), key, 0x8000);
+
+    let first = [(Offset::ZERO, note(60)), (Offset::ZERO, note(61))];
+    assert!(
+        out.queue(&first).is_all(&first),
+        "the output takes the list"
+    );
+    // The latch is the event; the bound only guards a hang.
+    let hang = tutti_platform::Instant::now() + Duration::from_secs(10);
+    while endpoint.is_alive() {
+        assert!(
+            tutti_platform::Instant::now() < hang,
+            "the panic never ended the endpoint"
+        );
+        std::thread::yield_now();
+    }
+    let later = [(Offset::ZERO, note(62))];
+    assert!(
+        out.queue(&later).is_all(&later),
+        "the output takes the later list"
+    );
+    // The drop waits for a call in progress, so no call is still to be counted.
+    drop(endpoint);
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+}
 
 /// **A packet sent to the endpoint reaches its callback, every message of it, in
 /// order** (M2-104 §7.1: a UMP Stream message has no MIDI 1.0 form, so this
