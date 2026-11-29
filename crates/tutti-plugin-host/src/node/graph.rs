@@ -560,6 +560,12 @@ where
         }
         // Set on the plugin with the block, or owed to the next one.
         let handed = processed && !this.out.params_unsent();
+        // What the graph drove into the block the plugin ran: its edit
+        // controller is told by the main thread (a host write's own path
+        // tells that one). A block that did not go owes its values to the next.
+        if handed && let Some(edits) = &this.edits {
+            edits.note_driven(this.params.driven());
+        }
         this.params.handed_off(handed);
         // The plugin's call that took the block's writes has returned.
         if handed && let Some(edits) = &this.edits {
