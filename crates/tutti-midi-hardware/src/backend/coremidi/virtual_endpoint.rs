@@ -74,7 +74,8 @@ enum Endpoint {
     Pair {
         /// Held by senders only weakly, and only while they hold `live`.
         source: Arc<UmpSource>,
-        destination: UmpDestination,
+        /// Held for its `Drop`, which disposes of it.
+        _destination: UmpDestination,
         live: Live,
     },
     /// A UMP Endpoint that declares blocks.
@@ -183,7 +184,7 @@ impl UmpVirtualEndpoint {
             Making::Pair(Some(Self {
                 endpoint: Endpoint::Pair {
                     source: Arc::new(UmpSource::new(client, name, protocol)?),
-                    destination: UmpDestination::new(client, name, protocol, on_ump)?,
+                    _destination: UmpDestination::new(client, name, protocol, on_ump)?,
                     live: Live::new(),
                 },
                 died: Arc::clone(&died),

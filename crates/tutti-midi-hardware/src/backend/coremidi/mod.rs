@@ -369,7 +369,7 @@ impl MidiEndpoints for CoreMidiEndpoints {
                 });
             },
         )?;
-        Ok(Box::new(CoreMidiInput { died, port }))
+        Ok(Box::new(CoreMidiInput { died, _port: port }))
     }
 
     fn open_output(&self, started: Started, id: EndpointId) -> Result<Box<dyn DeviceOut>> {
@@ -390,7 +390,7 @@ struct CoreMidiInput {
     /// Raised when the callback panics.
     died: Arc<FaultLatch<InputFault>>,
     /// Held for its `Drop`, which disconnects it.
-    port: InputPort,
+    _port: InputPort,
 }
 
 impl InputConnection for CoreMidiInput {
