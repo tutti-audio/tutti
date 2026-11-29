@@ -3,7 +3,8 @@
 //! and `skipped` children and its `system-out` text (nextest keeps a passing
 //! test's output with `store-success-output`). Everything else (attributes the
 //! join does not use, `system-err`, `flakyFailure`, `rerunFailure`, comments) is
-//! read past.
+//! read past. [`from_libtest`] writes the same shape from the plain output of a
+//! libtest-style runner, for a runner (`wasm-bindgen-test-runner`) that writes no JUnit.
 
 /// How one test ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -101,6 +102,40 @@ pub(super) fn parse(xml: &str) -> Result<Vec<Case>, String> {
     Ok(cases)
 }
 
+/// The JUnit document for the `test <name> ... <result>` lines of a libtest-style
+/// run, every test a `testcase` of `classname`: `ok` passes, `FAILED` carries a
+/// `failure`, `ignored` is `skipped`. Any other line is read past.
+pub(crate) fn from_libtest(output: &str, classname: &str) -> String {
+    let mut xml = String::from("<testsuites>\n");
+    for line in output.lines() {
+        let Some((name, result)) = line
+            .strip_prefix("test ")
+            .and_then(|l| l.rsplit_once(" ... "))
+        else {
+            continue;
+        };
+        let kid = match result.split(',').next().unwrap_or("") {
+            "ok" => "",
+            "FAILED" => "<failure/>",
+            "ignored" => "<skipped/>",
+            _ => continue,
+        };
+        xml.push_str(&format!(
+            "<testcase name=\"{}\" classname=\"{}\">{kid}</testcase>\n",
+            escape(name),
+            escape(classname)
+        ));
+    }
+    xml + "</testsuites>\n"
+}
+
+fn escape(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
 /// The offset just past `end` in `s`.
 fn skip_to(s: &str, end: &str) -> Result<usize, String> {
     s.find(end)
@@ -188,6 +223,28 @@ mod tests {
             outcome,
             output: String::new(),
         }
+    }
+
+    #[test]
+    fn libtest_output_is_written_as_junit_the_reader_reads_back() {
+        let out = "running 4 tests\n\
+                   test top_level ... ok\n\
+                   test web_midi::a_page ... FAILED\n\
+                   test later ... ignored, why\n\
+                   test result: FAILED. 1 passed; 1 failed; 1 ignored\n";
+        let cases = parse(&from_libtest(out, "pkg::bin")).unwrap();
+        let got: Vec<_> = cases
+            .iter()
+            .map(|c| (c.binary.as_str(), c.name.as_str(), c.outcome))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("pkg::bin", "top_level", Outcome::Passed),
+                ("pkg::bin", "web_midi::a_page", Outcome::Failed),
+                ("pkg::bin", "later", Outcome::Skipped),
+            ]
+        );
     }
 
     const DOC: &str = r#"<?xml version="1.0" encoding="UTF-8"?>

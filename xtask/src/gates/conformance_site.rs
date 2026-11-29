@@ -739,6 +739,35 @@ pub fn gapped_one<F>() {}
         assert!(dashboard(&r).contains("<h2 id=\"zed\">"));
     }
 
+    /// A wasm suite's results are the libtest output as `from_libtest` writes it, read from
+    /// `linux-wasm.xml` beside `linux.xml`: the tag in `testing/tutti-web-test` joins on the
+    /// package, the file's test name's last segment.
+    #[test]
+    fn a_web_test_tag_is_covered_by_the_wasm_runners_output() {
+        let mut mem = tree();
+        mem.files.insert(
+            "testing/conformance/webmidi.txt".into(),
+            "webmidi/4.3.1/sysex#1 | page | | | | asks for sysex | | |\n".into(),
+        );
+        mem.files.insert(
+            "testing/tutti-web-test/tests/web/web_midi.rs".into(),
+            "/// Spec: webmidi/4.3.1/sysex#1\n#[wasm_bindgen_test]\nasync fn a_page_grants() {}\n"
+                .into(),
+        );
+        let wasm = |result| {
+            junit::from_libtest(
+                &format!("running 1 test\ntest web_midi::a_page_grants ... {result}\n"),
+                "tutti-web-test::web",
+            )
+        };
+        let covered = &report(&mem, &[(LINUX, wasm("ok"))]).unwrap();
+        let web = covered.iter().find(|a| a.name == "webmidi").unwrap();
+        assert_eq!(status(web, "webmidi/4.3.1/sysex#1", LINUX), Status::Covered);
+        let failed = &report(&mem, &[(LINUX, wasm("FAILED"))]).unwrap();
+        let web = failed.iter().find(|a| a.name == "webmidi").unwrap();
+        assert_eq!(status(web, "webmidi/4.3.1/sysex#1", LINUX), Status::Failing);
+    }
+
     #[test]
     fn page_text_is_escaped() {
         let mem = Mem::with(&[(

@@ -377,9 +377,14 @@ fn spec_text(var: &str, source: &str) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
+/// The JUnit document for a libtest-style run's output (`test-wasm --junit`).
+pub(crate) fn libtest_junit(output: &str, classname: &str) -> String {
+    junit::from_libtest(output, classname)
+}
+
 /// `conformance --results <dir> --out <dir>`: the dashboard at `<out>/index.html`,
 /// the landing page beside it at `<out>/../index.html` and the badges at `<out>/../badges/<area>-<os>.json`, from the JUnit files
-/// `<dir>/<os>.xml` (an OS with no file has run nothing).
+/// `<dir>/<os>.xml` and `<dir>/<os>-<suite>.xml` (an OS with no file has run nothing).
 pub(crate) fn conformance_site(root: &Path, results: &Path, out: &Path) -> Result<(), String> {
     let mut texts = Vec::new();
     let entries = fs::read_dir(results).map_err(|e| {
@@ -394,7 +399,7 @@ pub(crate) fn conformance_site(root: &Path, results: &Path, out: &Path) -> Resul
         if path.extension().is_some_and(|x| x == "xml")
             && let Some(stem) = path.file_stem().and_then(|s| s.to_str())
         {
-            let os = conformance_site::Os::from_name(stem)
+            let os = conformance_site::Os::from_name(stem.split('-').next().unwrap_or(stem))
                 .map_err(|e| format!("{}: {e}", path.display()))?;
             let xml =
                 fs::read(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
