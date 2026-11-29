@@ -136,6 +136,26 @@ fn check_params<K: Clone>(
 }
 
 impl<K: AppKey, C: Clock> Session<K, C> {
+    /// The key of the plugin declared under `key`, for the calls that take a
+    /// plugin's key: its presets, state, info and editor.
+    ///
+    /// # Errors
+    ///
+    /// [`KeyError`](crate::KeyError): `Undeclared`, `OtherConfig` (declared as
+    /// a node built from a config) or `Gone` (its node was removed by hand).
+    pub fn plugin_key(&self, key: &K) -> Result<crate::Key<crate::AnyPlugin>, crate::KeyError<K>> {
+        let Some(stored) = self.declared.nodes.get(key) else {
+            return Err(crate::KeyError::Undeclared(key.clone()));
+        };
+        if stored.declaration.body.plugin().is_none() {
+            return Err(crate::KeyError::OtherConfig(key.clone()));
+        }
+        if !self.graph.contains(stored.node) {
+            return Err(crate::KeyError::Gone(key.clone()));
+        }
+        Ok(crate::Key::new(stored.node))
+    }
+
     /// Refuses what the declared plugins cannot be made of, with nothing taken:
     /// one plugin under two keys, a plugin a node took or whose node is gone, a
     /// plugin that is lost or another session's, and a declared parameter the

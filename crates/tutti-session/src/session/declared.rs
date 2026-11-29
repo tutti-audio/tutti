@@ -1011,7 +1011,9 @@ impl<K: AppKey, C: Clock> Session<K, C> {
     /// # Errors
     ///
     /// [`KeyError`]: `Undeclared`, `OtherConfig` (declared with a config of
-    /// another type) or `Gone` (its node was removed by hand).
+    /// another type, or as a plugin, whose key is
+    /// [`plugin_key`](Self::plugin_key)'s) or `Gone` (its node was removed by
+    /// hand).
     pub fn key<Cfg: NodeConfig<C::Float>>(&self, key: &K) -> Result<Key<Cfg::Node>, KeyError<K>> {
         let Some(stored) = self.declared.nodes.get(key) else {
             return Err(KeyError::Undeclared(key.clone()));
