@@ -8,22 +8,23 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use thiserror::Error;
-use tutti_graph::{EventOutputPort, NodeKey, ParamRange, PassError};
+use tutti_graph::{EventOutputPort, NodeKey, PassError};
 use tutti_modulation::{
     Law, Polarity, ProgramCompileError, RouteDecl, RouteKey, Scale, SignalKind, SourceKey,
     TargetDecl, TargetKey, TimeSource,
 };
 use tutti_rt::Param;
+use tutti_units::ParamRange;
 use tutti_units::{Bipolar, ParamAddr};
 
-use super::wire::{KeptWire, Resolved as Wire, Role};
+use super::wire::{KeptWire, Role};
 use super::{Kept, PatchError, Planned};
 use crate::modulation::lower::Feed as Lowered;
 use crate::modulation::patched::{Live, PatchedMods};
 use crate::modulation::{AutomationTake, OpenTake, Problem};
 use crate::patch::KeyError;
 use crate::patch::{
-    Curve, End, Feed, ModDecls, ModEnd, ModKind, PatchFloat, Placed, WireEnds, WireId, end_of,
+    ChannelEnds, Curve, End, Feed, ModDecls, ModEnd, ModKind, PatchFloat, Placed, WireId, end_of,
 };
 use crate::value::{
     Automation, Bounds, Declared, DepthKey, DepthSlot, Edited, Field, PublishedSlot, ShapeKey,
@@ -79,7 +80,7 @@ struct KeptRoute {
 /// the cell at, and the target they are named by.
 struct KeptRange {
     cell: Arc<Bounds>,
-    declared: (f64, f64),
+    declared: ParamRange,
     target: TargetKey,
 }
 
@@ -119,7 +120,7 @@ pub(super) struct KeptMods<K> {
     automation: BTreeMap<End<K>, KeptAutomation>,
     /// The key the compile is given for each wire whose gain is an end: minted
     /// once, kept for as long as the wire is declared.
-    edges: BTreeMap<WireEnds<K>, u64>,
+    edges: BTreeMap<ChannelEnds<K>, u64>,
     /// The inverse of `edges`, with the edge each wire is now.
     edge_refs: BTreeMap<u64, ChannelEdge>,
     /// Set by a write to a declared value: the patch's declarations are read
@@ -242,7 +243,7 @@ pub(super) fn check_mods<K: AppKey, F: PatchFloat>(
             }
             // A patch keeps one edge, direct or feedback, on a pair of ports
             // (`Graph::held_edge_id_in`), so the ends name the wire.
-            Placed::Gain(ends) if !wires.keys().any(|id| id.ends == *ends) => {
+            Placed::Gain(ends) if !wires.keys().any(|id| id.is_channel(ends)) => {
                 Err(PatchError::NoSuchWire(at.end()))
             }
             #[cfg(feature = "plugin")]
@@ -334,7 +335,7 @@ impl<K: AppKey, F: PatchFloat> Kept<K, F> {
     fn target(
         &self,
         at: &Placed<K>,
-        old: &BTreeMap<WireEnds<K>, u64>,
+        old: &BTreeMap<ChannelEnds<K>, u64>,
         mint: &dyn Fn() -> u64,
         next: &mut KeptMods<K>,
     ) -> TargetKey {
@@ -344,14 +345,7 @@ impl<K: AppKey, F: PatchFloat> Kept<K, F> {
             }
             Placed::Mix(key) => TargetKey::mix(self.at(key, Role::Node).0),
             Placed::Gain(ends) => {
-                let id = WireId {
-                    ends: ends.clone(),
-                    delay: None,
-                };
-                let Wire::Channel(from, to, _) = Wire::of(&id, |key, role| self.at(key, role))
-                else {
-                    unreachable!("a gain end names a channel wire")
-                };
+                let (from, to) = ends.resolve(|key, role| self.at(key, role));
                 let edge = ChannelEdge::new(from, to);
                 let key = match next.edges.get(ends).or_else(|| old.get(ends)) {
                     Some(&key) => key,
@@ -438,8 +432,7 @@ impl<K: AppKey, F: PatchFloat> Kept<K, F> {
             let range = resolved.ends[&end];
             next.named.targets.insert(target, end);
             targets.entry(target).or_insert(TargetDecl {
-                min: range.min(),
-                max: range.max(),
+                range,
                 automation: None,
             });
             target
@@ -447,7 +440,7 @@ impl<K: AppKey, F: PatchFloat> Kept<K, F> {
         let mut slots = Vec::new();
         for r in &mods.ranges {
             let target = declare(&r.at, &mut next, &mut targets);
-            let declared = (r.bounds.min(), r.bounds.max());
+            let declared = r.bounds;
             let end = r.at.end();
             let bounds = match old.ranges.remove(&end) {
                 Some(kept) => {
@@ -458,9 +451,8 @@ impl<K: AppKey, F: PatchFloat> Kept<K, F> {
                 }
                 None => Declared::new(declared, &next.edited),
             };
-            let (min, max) = bounds.get();
             let decl = targets.get_mut(&target).expect("declared just above");
-            (decl.min, decl.max) = (min, max);
+            decl.range = bounds.get();
             let id = SlotId::Range(target);
             (r.provide)(table, id, Arc::clone(&bounds));
             slots.push(id);
@@ -1016,6 +1008,3 @@ impl<K: AppKey, C: crate::Clock> Session<K, C> {
         Ok(self.mods.state.source_node(source.key))
     }
 }
-
-#[cfg(test)]
-mod tests;

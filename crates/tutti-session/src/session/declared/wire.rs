@@ -11,7 +11,7 @@ use tutti_units::{Gain, Samples};
 use crate::graph::Pending;
 use crate::key::{BusEnd, Inlet, MainSink, Outlet};
 use crate::patch::PatchFloat;
-use crate::patch::{WireDecl, WireEnds, WireId};
+use crate::patch::{ChannelEnds, WireDecl, WireEnds, WireId};
 use crate::{
     BusInputPort, ChannelEdge, ChannelWire, ConnectError, Connection, EventEdge, Graph, InputPort,
     MainBusWire, MainOutput, OutputPort, Wire,
@@ -77,6 +77,17 @@ pub(crate) enum Role {
     Strip,
 }
 
+impl<K> ChannelEnds<K> {
+    /// The ports the channel wire joins, its keys named by `node`: the
+    /// output leaves an instrument from its strip.
+    pub(crate) fn resolve(&self, node: impl Fn(&K, Role) -> NodeKey) -> (OutputPort, InputPort) {
+        (
+            OutputPort::new(node(&self.source, Role::Strip), self.output),
+            InputPort::new(node(&self.sink, Role::Node), self.input),
+        )
+    }
+}
+
 /// A wire as the graph names it, with its feedback delay (`None` for a direct
 /// wire). A bus wire has no delayed edge.
 #[derive(Clone, Copy, Debug)]
@@ -101,11 +112,10 @@ impl Resolved {
                     .map_or(MainSink::MainOutput, |to| MainSink::Node(at(to))),
                 delay,
             ),
-            WireEnds::Channel(from, port, to, input) => Self::Channel(
-                OutputPort::new(out(from), *port),
-                InputPort::new(at(to), *input),
-                delay,
-            ),
+            WireEnds::Channel(ends) => {
+                let (from, to) = ends.resolve(&node);
+                Self::Channel(from, to, delay)
+            }
             WireEnds::Event(from, port, to, input) => Self::Event(
                 EventOutputPort::new(at(from), *port),
                 EventInputPort::new(at(to), *input),

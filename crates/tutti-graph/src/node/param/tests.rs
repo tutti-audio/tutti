@@ -1,28 +1,7 @@
 use super::*;
 use crate::node::param_event::{ParamEvent, ParamRamp};
 use crate::node::time::Offset;
-use tutti_units::{Hz, ParamKey, Samples};
-
-/// A NaN at either end is no range; an infinite end is a range; `of` is
-/// `new` for bounds that are not NaN.
-#[test]
-fn a_range_holds_no_nan_bound() {
-    assert_eq!(ParamRange::new(f64::NAN, 1.0), None);
-    assert_eq!(ParamRange::new(0.0, f64::NAN), None);
-    assert_eq!(ParamRange::new(f64::NAN, f64::NAN), None);
-    let open = ParamRange::new(f64::NEG_INFINITY, f64::INFINITY).expect("infinite bounds");
-    assert_eq!(open, ParamRange::UNBOUNDED);
-    let r = ParamRange::new(-1.0, 2.0).expect("finite bounds");
-    assert_eq!(r, ParamRange::of(-1.0, 2.0));
-    assert_eq!((r.min(), r.max()), (-1.0, 2.0));
-}
-
-/// `of` refuses a NaN bound by panicking, as a literal's error.
-#[test]
-#[should_panic(expected = "not NaN")]
-fn of_panics_on_a_nan_bound() {
-    let _ = ParamRange::of(f64::NAN, 0.0);
-}
+use tutti_units::{Hz, ParamKey, ParamRange, Samples};
 
 const AZ: Option<UnitParam> = Some(UnitParam::Azimuth);
 const EL: Option<UnitParam> = Some(UnitParam::Elevation);
@@ -31,7 +10,10 @@ const EL: Option<UnitParam> = Some(UnitParam::Elevation);
 /// not 0, where `new(170, -170)` ordered would read the opposite arc.
 #[test]
 fn an_arc_across_180_contains_180_and_not_0() {
-    let behind = ParamRange::arc(Azimuth::new(180.0), ArcDegrees::new(20.0)).view(AZ);
+    let behind = RangeView::new(
+        ParamRange::arc(Azimuth::new(180.0), ArcDegrees::new(20.0)).expect("a finite arc"),
+        AZ,
+    );
     for v in [180.0, -180.0, 165.0, -165.0, 160.0, -160.0] {
         assert!(behind.contains(v), "{v}");
     }
@@ -39,7 +21,7 @@ fn an_arc_across_180_contains_180_and_not_0() {
         assert!(!behind.contains(v), "{v}");
     }
     // The same bounds as a line are the opposite, wide range: the trap.
-    let line = ParamRange::of(160.0, 200.0).view(EL);
+    let line = RangeView::new(ParamRange::of(160.0, 200.0), EL);
     assert!(line.contains(180.0) && !line.contains(-180.0));
     assert_eq!(behind.span(), 40.0);
 }
@@ -48,14 +30,33 @@ fn an_arc_across_180_contains_180_and_not_0() {
 /// unbounded or wide one; a line's is `max - min`.
 #[test]
 fn a_circular_ranges_span_is_its_arcs_length() {
-    assert_eq!(ParamRange::UNBOUNDED.view(AZ).span(), 360.0);
-    assert_eq!(ParamRange::of(-180.0, 180.0).view(AZ).span(), 360.0);
-    let arc = |half| ParamRange::arc(Azimuth::new(0.0), ArcDegrees::new(half)).view(AZ);
+    assert_eq!(RangeView::new(ParamRange::UNBOUNDED, AZ).span(), 360.0);
+    assert_eq!(
+        RangeView::new(ParamRange::of(-180.0, 180.0), AZ).span(),
+        360.0
+    );
+    let arc = |half| {
+        RangeView::new(
+            ParamRange::arc(Azimuth::new(0.0), ArcDegrees::new(half)).expect("a finite arc"),
+            AZ,
+        )
+    };
     assert_eq!(arc(90.0).span(), 180.0);
     assert_eq!(arc(400.0).span(), 360.0);
-    assert_eq!(ParamRange::of(-90.0, 90.0).view(EL).span(), 180.0);
-    assert!(ParamRange::UNBOUNDED.view(EL).span().is_infinite());
-    assert!(ParamRange::UNBOUNDED.view(None).span().is_infinite());
+    assert_eq!(
+        RangeView::new(ParamRange::of(-90.0, 90.0), EL).span(),
+        180.0
+    );
+    assert!(
+        RangeView::new(ParamRange::UNBOUNDED, EL)
+            .span()
+            .is_infinite()
+    );
+    assert!(
+        RangeView::new(ParamRange::UNBOUNDED, None)
+            .span()
+            .is_infinite()
+    );
 }
 
 /// `constrain` wraps for a circle (190 is -170, not 180) and clamps for a
@@ -63,9 +64,12 @@ fn a_circular_ranges_span_is_its_arcs_length() {
 #[test]
 fn constrain_wraps_a_circle_and_clamps_a_line() {
     let r = ParamRange::of(-180.0, 180.0);
-    assert_eq!(r.view(AZ).constrain(190.0), -170.0);
-    assert_eq!(r.view(EL).constrain(190.0), 180.0);
-    let arc = ParamRange::arc(Azimuth::new(90.0), ArcDegrees::new(30.0)).view(AZ);
+    assert_eq!(RangeView::new(r, AZ).constrain(190.0), -170.0);
+    assert_eq!(RangeView::new(r, EL).constrain(190.0), 180.0);
+    let arc = RangeView::new(
+        ParamRange::arc(Azimuth::new(90.0), ArcDegrees::new(30.0)).expect("a finite arc"),
+        AZ,
+    );
     assert_eq!(arc.constrain(100.0), 100.0);
     assert_eq!(arc.constrain(170.0), 120.0);
     assert_eq!(arc.constrain(10.0), 60.0);

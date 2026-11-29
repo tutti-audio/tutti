@@ -10,7 +10,7 @@ use tutti_buffers::MaxBlock;
 
 use tutti_graph::NodeKey;
 use tutti_graph::{
-    Editor, EventEdge, EventInputPort, EventOutputPort, ParamIn, ParamRange, Prepare, Renderer,
+    Editor, EventEdge, EventInputPort, EventOutputPort, ParamIn, Prepare, Renderer,
     TransportPosition,
 };
 use tutti_graph::{OutputPort, PortSource};
@@ -22,6 +22,7 @@ use tutti_modulation::{
 use tutti_nodes::automation::{ControlLaneNode, UnitLaneConfig};
 use tutti_polysynth::{Adsr, OscillatorType, PolySynth, SynthConfig, UnisonConfig, UnisonVoices};
 use tutti_ump::{Message, MidiChannel, NoteNumber, NoteVelocity, Voice2};
+use tutti_units::ParamRange;
 use tutti_units::{
     Beat, BeatsPerCycle, Bipolar, Bpm, CentsSpan, PhaseIncrement, SampleRate, Samples, Seconds,
     Spread, UnitParam,

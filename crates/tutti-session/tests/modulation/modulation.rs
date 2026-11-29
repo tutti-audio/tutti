@@ -17,8 +17,8 @@ use tutti_graph::{Fade, Params};
 use tutti_modulation::{ControlProgram, Macro};
 use tutti_nodes::automation::{ControlLaneNode, UnitLaneConfig};
 use tutti_session::{
-    End, MainOutput, Mention, ModProblem, ModulatorDecl, NodeDecl, PHASES, PhaseCx, Problem,
-    RangeDecl, Replacement, Session, SessionEvent, WireEnds, WireStart,
+    ChannelEnds, End, MainOutput, Mention, ModProblem, ModulatorDecl, NodeDecl, PHASES, PhaseCx,
+    Problem, RangeDecl, Replacement, Session, SessionEvent, WireStart,
 };
 use tutti_units::{Bipolar, Gain, Samples, UnitParam};
 
@@ -74,7 +74,12 @@ fn the_unresolved_warning_fires_after_four_seconds_not_n_updates() {
                 .fade(Fade::new(Samples::new(0))),
         )
         .expect("the node is there");
-    let end = End::Gain(WireEnds::Channel("a", 0, "sum", 1));
+    let end = End::Gain(ChannelEnds {
+        source: "a",
+        output: 0,
+        sink: "sum",
+        input: 1,
+    });
     let warnings = |events: Vec<SessionEvent>| -> Vec<Duration> {
         assert!(
             !events

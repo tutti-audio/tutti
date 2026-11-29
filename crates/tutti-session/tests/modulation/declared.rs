@@ -24,7 +24,7 @@ use tutti_modulation::{Exponent, Law, Lfo, Macro, Polarity};
 use tutti_nodes::automation::{Breakpoint, RecordMode, Trajectory};
 use tutti_session::{
     AutomateDecl, AutomationTake, End, KeyError, MainOutput, Mention, ModTargetError,
-    ModulatorDecl, NodeDecl, PatchError, RangeDecl, Session, WireStart,
+    ModulatorDecl, NodeDecl, PatchError, RangeDecl, Session, ValueErrorKind, WireStart,
 };
 use tutti_units::{
     Ballistics, Beat, BeatsPerCycle, Bipolar, Gain, Hz, Seconds, UnitAddr, UnitParam,
@@ -630,7 +630,12 @@ fn a_gain_end_on_a_wire_not_in_the_patch_or_without_a_range_is_refused() {
         d.extend(wired.then(|| wire.clone()));
         d
     };
-    let ends = tutti_session::WireEnds::Channel("level", 0, "halve", 0);
+    let ends = tutti_session::ChannelEnds {
+        source: "level",
+        output: 0,
+        sink: "halve",
+        input: 0,
+    };
     assert_eq!(
         s.patch(parts(false, true)).unwrap_err(),
         PatchError::NoSuchWire(End::Gain(ends.clone()))
@@ -878,39 +883,86 @@ fn wire_gain() -> tutti_session::GainEnd<&'static str> {
         .gain()
 }
 
-/// The depth and range targets of the route onto the wire's gain, each written
-/// once to show it is live.
-fn live_gain_targets(
-    s: &mut Session,
-) -> (tutti_session::DepthTarget, tutti_session::RangeTarget<Gain>) {
-    s.patch(gain_patch(0.4)).unwrap();
+/// The slots a wire's declarations make live: depth, polarity, curve, range,
+/// automation, and the polarity of a scaled route's scale.
+struct GainTargets {
+    depth: tutti_session::DepthTarget,
+    polarity: tutti_session::PolarityTarget,
+    scale_polarity: tutti_session::PolarityTarget,
+    curve: tutti_session::CurveTarget,
+    range: tutti_session::RangeTarget<Gain>,
+    automation: tutti_session::AutomationTarget<Gain>,
+}
+
+impl GainTargets {
+    /// Writes each slot once and says the write is refused as no such target,
+    /// at the call, with no update between.
+    fn assert_retired(&self, s: &mut Session) {
+        let no_such = |r: Result<_, tutti_session::ValueError<&'static str>>| {
+            assert_eq!(r.unwrap_err().kind, ValueErrorKind::NoSuchTarget);
+        };
+        no_such(s.set(self.depth.to(Bipolar::of(0.2))));
+        no_such(s.set(self.polarity.to(Polarity::Unipolar)));
+        no_such(s.set(self.scale_polarity.to(Polarity::Unipolar)));
+        no_such(s.set(self.curve.to(Law::Hold)));
+        no_such(s.set(self.range.to(Gain::new(0.0)..Gain::new(2.0))));
+        no_such(s.set(self.automation.to(Arc::new(Trajectory::new()))));
+    }
+}
+
+/// The targets of the routes onto the wire's gain (the second scaled by a
+/// macro) and of the range and automation declared on it, each written once to
+/// show it is live.
+fn live_gain_targets(s: &mut Session) -> GainTargets {
+    let mut parts = gain_patch(0.4);
+    parts.extend([AutomateDecl::new(
+        wire_gain(),
+        Arc::new(Trajectory::<Gain>::new()),
+    )]);
+    let second = ModulatorDecl::lfo("second", Lfo::sine().rate(BeatsPerCycle::of(1.0)));
+    let scale = ModulatorDecl::macro_("scale", Macro(0.5));
+    let scaled = second
+        .modulate(wire_gain(), Bipolar::of(0.1))
+        .scaled_by(&scale, Bipolar::of(1.0));
+    parts.extend([second]);
+    parts.extend([scale]);
+    parts.extend([scaled]);
+    s.patch(parts).unwrap();
     settle(s);
-    let depth = s.depth_of(&"lfo", &wire_gain()).unwrap();
-    let range = s.range_of(&wire_gain()).unwrap();
-    s.set(depth.to(Bipolar::of(0.1)))
+    let targets = GainTargets {
+        depth: s.depth_of(&"lfo", &wire_gain()).unwrap(),
+        polarity: s.polarity_of(&"lfo", &wire_gain()).unwrap(),
+        scale_polarity: s.scale_polarity_of(&"second", &wire_gain()).unwrap(),
+        curve: s.curve_of(&"lfo", &wire_gain()).unwrap(),
+        range: s.range_of(&wire_gain()).unwrap(),
+        automation: s.automation_of(&wire_gain()).unwrap(),
+    };
+    s.set(targets.depth.to(Bipolar::of(0.1)))
         .expect("the route is live");
-    s.set(range.to(Gain::new(0.0)..Gain::new(1.0)))
+    s.set(targets.polarity.to(Polarity::Bipolar))
+        .expect("the polarity is live");
+    s.set(targets.scale_polarity.to(Polarity::Bipolar))
+        .expect("the scale's polarity is live");
+    s.set(targets.curve.to(Law::Hold))
+        .expect("the curve is live");
+    s.set(targets.range.to(Gain::new(0.0)..Gain::new(1.0)))
         .expect("the range is live");
-    (depth, range)
+    s.set(targets.automation.to(Arc::new(Trajectory::new())))
+        .expect("the automation is live");
+    targets
 }
 
 /// **A wire's declared slots go the moment a node of the wire is removed by
-/// hand**: the depth and range written a moment before are refused at the
-/// call, with no update between.
+/// hand**: the depth, polarity, scale polarity, curve, range and automation
+/// written a moment
+/// before are refused at the call as no such target, with no update between.
 #[test]
 fn removing_a_wires_node_by_hand_retires_the_wires_declared_slots() {
     let mut s = offline_48k();
-    let (depth, range) = live_gain_targets(&mut s);
+    let targets = live_gain_targets(&mut s);
     let halve = s.key::<HalveConfig>(&"halve").unwrap();
     let _ = s.remove(halve).unwrap();
-    assert!(
-        s.set(depth.to(Bipolar::of(0.2))).is_err(),
-        "the route's depth is retired"
-    );
-    assert!(
-        s.set(range.to(Gain::new(0.0)..Gain::new(2.0))).is_err(),
-        "the wire's range is retired"
-    );
+    targets.assert_retired(&mut s);
 }
 
 /// **A patch that stops declaring the wire's node retires the wire's slots
@@ -918,13 +970,12 @@ fn removing_a_wires_node_by_hand_retires_the_wires_declared_slots() {
 #[test]
 fn a_patch_dropping_a_wires_node_retires_the_wires_declared_slots() {
     let mut s = offline_48k();
-    let (depth, range) = live_gain_targets(&mut s);
+    let targets = live_gain_targets(&mut s);
     let mut d = Parts::default();
     d.extend([NodeDecl::new("level", LevelConfig::new())]);
     d.extend([Mention::new("level").connect(MainOutput).unfaded()]);
     s.patch(d).unwrap();
-    assert!(s.set(depth.to(Bipolar::of(0.2))).is_err());
-    assert!(s.set(range.to(Gain::new(0.0)..Gain::new(2.0))).is_err());
+    targets.assert_retired(&mut s);
 }
 
 // --------------------------------------------------------------- takes --

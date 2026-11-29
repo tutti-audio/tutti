@@ -53,7 +53,7 @@
 //!     RouteKey, SourceKey, TargetDecl, TargetKey, TimeSource, Waveform,
 //! };
 //! use tutti_rt::Param;
-//! use tutti_units::{Beat, BeatsPerCycle, Bipolar, Frame, ParamAddr, PhaseIncrement, PlayReading, SamplePosition, SampleRate, UnitParam};
+//! use tutti_units::{Beat, BeatsPerCycle, Bipolar, Frame, ParamAddr, ParamRange, PhaseIncrement, PlayReading, SamplePosition, SampleRate, UnitParam};
 //!
 //! let cutoff = TargetKey::param(7, ParamAddr::Unit(UnitParam::Cutoff));
 //! let time = [(
@@ -74,7 +74,7 @@
 //!         scale: None,
 //!     },
 //! )];
-//! let targets = [(cutoff, TargetDecl { min: 200.0, max: 1_000.0, automation: None })];
+//! let targets = [(cutoff, TargetDecl { range: ParamRange::of(200.0, 1_000.0), automation: None })];
 //! let decl = Declarations { time: &time, signals: &[], routes: &routes, targets: &targets };
 //! let rate = SampleRate::SR_48K;
 //! let compiled = compile(&decl, None, PlayReading { epoch: 1, play: Frame::new(0) }, rate).unwrap();

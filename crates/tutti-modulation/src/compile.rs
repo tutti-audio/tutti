@@ -28,8 +28,8 @@ use core::fmt;
 use tutti_curve::Law;
 use tutti_music::Adsr;
 use tutti_units::{
-    Ballistics, Beat, BeatsPerCycle, Bipolar, ParamAddr, ParamId, PhaseIncrement, PlayReading,
-    SamplePosition, SampleRate, Samples, Seconds,
+    Ballistics, Beat, BeatsPerCycle, Bipolar, ParamAddr, ParamId, ParamRange, PhaseIncrement,
+    PlayReading, SamplePosition, SampleRate, Samples, Seconds,
 };
 
 use tutti_rt::{Param, SplitMix64};
@@ -238,10 +238,8 @@ impl Scale {
 /// Plain data, built with a struct literal; [`compile`] checks it.
 #[derive(Clone)]
 pub struct TargetDecl {
-    /// The range's bottom.
-    pub min: f64,
-    /// The range's top.
-    pub max: f64,
+    /// The range the target is held to.
+    pub range: ParamRange,
     /// Replaces the knob where it has a value. A curve that is not frozen
     /// (one whose [`Curve::frozen`] returns a copy) is refused: a program
     /// holds the curve itself, compared by identity.
@@ -251,8 +249,7 @@ pub struct TargetDecl {
 impl fmt::Debug for TargetDecl {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("TargetDecl")
-            .field("min", &self.min)
-            .field("max", &self.max)
+            .field("range", &self.range)
             .field("automation", &self.automation.as_ref().map(|_| "<curve>"))
             .finish()
     }
@@ -423,12 +420,9 @@ pub enum ProgramCompileError {
     /// An LFO declared with a rate anchor: anchors are the compiler's.
     #[error("source {}: a rate anchor is the compiler's to set", .0.0)]
     AnchorDeclared(SourceKey),
-    /// A target range with a NaN bound.
-    #[error("target {0:?}: a NaN range bound")]
-    NanRange(TargetKey),
     /// A circular target ([`tutti_units::UnitParam::is_circular`], `Azimuth`) whose
     /// `min` is above its `max`: an arc is the bounds in order, across ±180°
-    /// as `170..190` (`tutti_graph::ParamRange::arc` writes one), since
+    /// as `170..190` (`tutti_units::ParamRange::arc` writes one), since
     /// ordering `170..-170` would read the opposite arc.
     #[error("target {0:?}: a circular target's range is an arc, min at most max")]
     CrossedArc(TargetKey),
@@ -526,10 +520,7 @@ pub fn compile(
         }
     }
     for (&key, t) in &targets {
-        if t.min.is_nan() || t.max.is_nan() {
-            return Err(ProgramCompileError::NanRange(key));
-        }
-        if t.min > t.max
+        if t.range.min() > t.range.max()
             && matches!(key, TargetKey::Param { param, .. }
                 if param.as_unit().is_some_and(|a| a.param.is_circular()))
         {

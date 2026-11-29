@@ -6,6 +6,7 @@ const bars::BarNumber::FIRST
 const frame::Frame::ZERO
 const latency::Latency::ZERO
 const losses::Losses::NONE
+const param_range::ParamRange::UNBOUNDED
 const play::PlayReading::EPOCHS
 const samples::Samples::ZERO
 const units::amounts::Balance::CENTER
@@ -128,6 +129,12 @@ fn losses::Losses::refused
 fn losses::Losses::total
 fn normalized::Normalized::clamped
 fn normalized::Normalized::progress
+fn param_range::ParamRange::arc
+fn param_range::ParamRange::max
+fn param_range::ParamRange::min
+fn param_range::ParamRange::new
+fn param_range::ParamRange::of
+fn param_range::ParamRange::ordered
 fn play::PlayReading::after
 fn play::PlayReading::pack
 fn play::PlayReading::unpack
@@ -323,6 +330,7 @@ struct frame::Frame
 struct frame::Moment
 struct latency::Latency
 struct losses::Losses
+struct param_range::ParamRange
 struct play::PlayReading
 struct samples::Samples
 struct text::Text

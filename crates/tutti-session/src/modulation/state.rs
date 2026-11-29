@@ -94,7 +94,6 @@ fn compile_target(cause: &ProgramCompileError) -> Option<TargetKey> {
     use ProgramCompileError as C;
     match cause {
         C::DuplicateTarget(t)
-        | C::NanRange(t)
         | C::CrossedArc(t)
         | C::LiveCurve(t)
         | C::LayerIdCollision(t)
@@ -178,7 +177,7 @@ impl std::error::Error for Problem {}
 /// is where to ask why nothing modulates.
 #[derive(Debug)]
 pub struct ModState {
-    derived: Derived,
+    pub(super) derived: Derived,
     /// Why the declarations are refused now: the refusal's [`Problem`].
     refusal: Option<Problem>,
     /// What the last apply left unresolved: [`Problem::Unresolved`] and
@@ -285,16 +284,6 @@ impl ModState {
     /// fed. Empty while the declarations apply and every lane is built.
     pub fn problems(&self) -> impl Iterator<Item = &Problem> {
         self.refusal.iter().chain(&self.unresolved)
-    }
-
-    /// `target`'s lane: its node and its controls (the knob, the range, the
-    /// counters). `None` while it has none.
-    #[cfg(test)]
-    pub(crate) fn lane(
-        &self,
-        target: TargetKey,
-    ) -> Option<(NodeKey, &tutti_nodes::automation::LaneControls)> {
-        self.derived.lane(target)
     }
 
     /// The lanes with a knob that drive `node`'s plugin parameters, by id.

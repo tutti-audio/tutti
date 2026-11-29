@@ -611,7 +611,7 @@ fn set_edge_gain_leaves_the_plan_untouched_and_lands_next_block() {
         .set_edge_gain(output_edge(1), amp(0.25))
         .expect("an edge with an entry");
     rig.ed
-        .set_edge_gain_range(output_edge(1), tutti_graph::ParamRange::of(-2.0, 2.0))
+        .set_edge_gain_range(output_edge(1), tutti_units::ParamRange::of(-2.0, 2.0))
         .expect("an edge with an entry");
     rig.ed.commit().expect("commits");
     assert!(Arc::ptr_eq(&plan, &rig.plan()), "base and range: no plan");
@@ -733,7 +733,7 @@ fn validate_refuses_a_malformed_entry() {
         .set_edge_gain(output_edge(1), amp(-2.0))
         .expect("a negative weight");
     rig.ed
-        .set_edge_gain_range(output_edge(1), tutti_graph::ParamRange::UNBOUNDED)
+        .set_edge_gain_range(output_edge(1), tutti_units::ParamRange::UNBOUNDED)
         .expect("an open range");
     rig.ed.commit().expect("commits");
 }
@@ -776,7 +776,7 @@ fn removing_an_edge_removes_its_entry() {
 fn a_redeclared_entry_is_read_by_the_audio_at_its_new_base() {
     let mut rig = Rig::new(0.5);
     let id = output_edge(1);
-    let held = tutti_graph::ParamRange::of(-2.0, 2.0);
+    let held = tutti_units::ParamRange::of(-2.0, 2.0);
     rig.ed.set_edge_gain_range(id, held).expect("an edge");
     rig.ed.commit().expect("commits");
     rig.exec.apply_pending();

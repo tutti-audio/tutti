@@ -28,8 +28,7 @@ fn plugin(node: u64, id: u32) -> TargetKey {
 
 fn ranged(min: f64, max: f64) -> TargetDecl {
     TargetDecl {
-        min,
-        max,
+        range: ParamRange::of(min, max),
         automation: None,
     }
 }
@@ -609,11 +608,6 @@ fn each_refusal_fires_by_name() {
         })
     );
     let r1 = [(RouteKey(1), route(1, to(1), 0.5))];
-    // A NaN range bound.
-    assert_eq!(
-        run(&one_lfo, &r1, &[(target(1), ranged(f64::NAN, 1.0))]),
-        Err(ProgramCompileError::NanRange(target(1)))
-    );
     // A circular target's range is an arc, min at most max: 170..-170 would
     // read the opposite arc once ordered. A line takes crossed bounds as ever,
     // and an arc across ±180 is 170..190.

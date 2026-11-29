@@ -761,7 +761,7 @@ pub use node::bus::{Bus, BusRole, Buses, InBus, InEvents, MAX_BUSES, OutBus, Out
 pub use node::instrument::InstrumentNode;
 pub use node::io::{BusInput, BusOutput, Channel, Inputs, Io, Outputs, PortKind};
 pub use node::param::{
-    EffectiveCell, MAX_PARAM_PORTS, ParamIn, ParamInput, ParamPorts, ParamPortsError, ParamRange,
+    EffectiveCell, MAX_PARAM_PORTS, ParamIn, ParamInput, ParamPorts, ParamPortsError,
     ParamRangeCell, ParamRangeError, ParamRangeReader, RangeView,
 };
 pub use node::param_event::{ParamEvent, ParamKind, ParamRamp, ParamSegment};

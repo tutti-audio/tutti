@@ -963,6 +963,7 @@ struct patch::modulation::ModulatorDecl
 struct patch::modulation::ParamEnd
 struct patch::modulation::PluginParamEnd
 struct patch::modulation::RangeDecl
+struct patch::wire::ChannelEnds
 struct peer::PeerResourceId
 struct peer_state::OtherPeer
 struct peer_state::PeerState

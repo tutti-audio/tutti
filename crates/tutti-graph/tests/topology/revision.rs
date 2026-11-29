@@ -12,9 +12,10 @@ use tutti_buffers::ChannelLayout;
 use tutti_buffers::MaxBlock;
 use tutti_graph::NodeKey;
 use tutti_graph::{
-    Cx, Editor, Fade, FadeLaw, Io, Node, ParamIn, ParamRange, Prepare, Shape, Status, Unforkable,
+    Cx, Editor, Fade, FadeLaw, Io, Node, ParamIn, Prepare, Shape, Status, Unforkable,
 };
 use tutti_graph::{Edge, EdgeId, OutputPort, PortSink, PortSource};
+use tutti_units::ParamRange;
 use tutti_units::{Latency, SampleRate, Samples, UnitParam};
 
 struct Out;

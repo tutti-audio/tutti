@@ -13,7 +13,7 @@
 #![allow(dead_code)]
 
 use std::time::Duration;
-use tutti_graph::ParamRange;
+use tutti_units::ParamRange;
 
 use tutti_platform::Instant;
 
