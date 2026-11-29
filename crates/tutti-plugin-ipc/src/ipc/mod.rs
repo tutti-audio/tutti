@@ -62,6 +62,7 @@ use tutti_plugin_types::{
 use tutti_rt::AtomicCell;
 use tutti_units::ParamId;
 
+use crate::client::audio::{waited_preset, waited_state};
 use crate::subprocess::swap_slab;
 use crate::{
     AudioSlab, Batcher, EditorLoader, IpcConfig, IpcEvent, IpcListener, LoadRequest, OfflineWait,
@@ -706,7 +707,7 @@ impl Ipc {
     /// The plugin's own [`PresetError`](tutti_plugin_types::PresetError), or
     /// `Lost`, `Busy` or `Stalled` when the bridge has no answer.
     pub fn load_preset(&self, id: &PresetId) -> Result<(), tutti_plugin_types::PresetError> {
-        self.link.bridge.audio().load_preset(id.clone())
+        waited_preset(self.link.bridge.audio().load_preset(id.clone()))
     }
 
     /// Loads `state` into this plugin, into its audio instance alone (an
@@ -717,7 +718,7 @@ impl Ipc {
     ///
     /// The plugin is dead, refused the state, or the transfer stalled.
     pub fn load_state(&self, state: &[u8], state_use: StateUse) -> Result<(), StateError> {
-        self.link.bridge.audio().load_state(state, state_use)
+        waited_state(self.link.bridge.audio().load_state(state, state_use))
     }
 
     /// Watches this plugin as a fork: the returned [`OfflineWait`] holds what

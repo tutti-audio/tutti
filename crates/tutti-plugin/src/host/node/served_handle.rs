@@ -4,7 +4,7 @@ use tutti_plugin_host::LiveView;
 use tutti_plugin_ipc::{Ipc, IpcController};
 use tutti_plugin_types::{
     AnyThread, AutomationMode, AutomationModeError, Health, PipelineCounts, PluginFailure,
-    RateRefusal, RenderMode, StateError, StateUse, TerminationReason,
+    RateRefusal, RenderMode, TerminationReason,
 };
 
 /// What a handle over a served plugin reaches it through, beside its parameters
@@ -24,13 +24,6 @@ impl ServedHandle {
 }
 
 impl AnyThread for ServedHandle {
-    fn save_state(
-        &self,
-        state_use: StateUse,
-    ) -> Result<tutti_plugin_types::PluginState, StateError> {
-        self.served.save_state(state_use)
-    }
-
     fn set_render_mode(&self, mode: RenderMode) -> bool {
         self.live
             .announce_render_mode(mode, |mode| AnyThread::set_render_mode(&self.served, mode))

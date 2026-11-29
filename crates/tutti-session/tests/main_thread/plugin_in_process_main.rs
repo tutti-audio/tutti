@@ -16,7 +16,7 @@ use tutti_platform::Instant;
 use tutti_clap_test_plugin::{ClapProbe, ClapSwitch, Site, ThreadAnswer};
 
 use crate::loading::Perform as _;
-use crate::loading::{Hosted as _, LoadFrom as _};
+use crate::loading::{Hosted as _, LoadFrom as _, LoadFromKeyed as _};
 use tutti_buffers::MaxBlock;
 use tutti_plugin_db::PluginDb;
 use tutti_plugin_db::{Catalog, CatalogConfig, Hosting};
@@ -217,12 +217,12 @@ fn restore_round_trip(hosting: Hosting) {
     let (catalog, _dir) = catalog();
     let mut s = session();
     let (_, node) = s
-        .load_from(
+        .load_from_keyed(
             tutti_fixtures::main_thread(),
             &catalog,
             &id(),
             hosting,
-            None,
+            "fx",
         )
         .unwrap();
     // Wired to the output, so blocks run the plugin: an in-process plugin takes
@@ -265,31 +265,18 @@ fn restore_round_trip(hosting: Hosting) {
 
     set(&s, 0.9);
     blocks(&mut s);
-    let main = tutti_fixtures::main_thread();
-    // The arm of each value is the node's hosting.
-    let in_process = matches!(hosting, Hosting::InProcess);
-    let save = s
-        .save_state(&node, tutti_plugin_types::StateUse::Project)
-        .expect("a node holds the plugin");
-    assert_eq!(
-        matches!(save, tutti_session::SaveState::InProcess(_)),
-        in_process,
-        "{save:?}"
-    );
-    let state = save.perform(main).expect("a state");
+    let state = s
+        .save_state(&"fx", tutti_plugin_types::StateUse::Project)
+        .expect("a node holds the plugin")
+        .perform()
+        .expect("a state");
 
     set(&s, 0.1);
     blocks(&mut s);
-    let restore = s
-        .restore_state(&node, tutti_session::Saved::new(state))
-        .expect("its own plugin's");
-    assert_eq!(
-        matches!(restore, tutti_session::RestoreState::InProcess(_)),
-        in_process,
-        "{restore:?}"
-    );
-    let restored = restore.perform(main).expect("the plugin takes it");
-    s.apply(restored).expect("the node still hosts the plugin");
+    s.restore_state(&"fx", tutti_session::Saved::new(state))
+        .expect("its own plugin's")
+        .perform()
+        .expect("the plugin takes it");
     // The mirror is read again by the next updates.
     let deadline = Instant::now() + Duration::from_secs(30);
     while (knob(&s) - 0.9).abs() > 1e-6 {
@@ -332,7 +319,7 @@ fn a_save_after_a_write_states_it_pending_and_a_restore_replays_it() {
     let mut s = session();
     let main = tutti_fixtures::main_thread();
     let (_, node) = s
-        .load_from(main, &catalog, &id(), Hosting::InProcess, None)
+        .load_from_keyed(main, &catalog, &id(), Hosting::InProcess, "fx")
         .unwrap();
     s.graph().connect(node, tutti_session::MainOutput).unwrap();
     blocks(&mut s);
@@ -346,17 +333,14 @@ fn a_save_after_a_write_states_it_pending_and_a_restore_replays_it() {
             .target();
         s.set(target.to(tutti_units::Normalized::of(v))).unwrap();
     };
+    // A save on the main thread answers at once, and never waits for a block.
     let save = |s: &Session| {
-        let tutti_session::SaveState::InProcess(mut save) = s
-            .save_state(&node, tutti_plugin_types::StateUse::Project)
-            .expect("a node holds the plugin")
-        else {
-            panic!("an in-process plugin is saved on the main thread");
-        };
-        match save.poll(main, Instant::now()) {
-            std::task::Poll::Ready(saved) => saved.expect("a state"),
-            std::task::Poll::Pending => panic!("a save never waits"),
-        }
+        crate::loading::now_or_never(
+            s.save_state(&"fx", tutti_plugin_types::StateUse::Project)
+                .expect("a node holds the plugin"),
+        )
+        .expect("a save on the main thread answers at once")
+        .expect("a state")
     };
 
     let applied = save(&s);
@@ -386,16 +370,9 @@ fn a_save_after_a_write_states_it_pending_and_a_restore_replays_it() {
     set(&s, 0.6);
     blocks(&mut s);
     assert!((own(&save(&s)) - 0.6).abs() < 1e-4);
-    let tutti_session::RestoreState::InProcess(mut restore) =
-        s.restore_state(&node, stated).expect("its own plugin's")
-    else {
-        panic!("an in-process plugin restores on the main thread");
-    };
-    let std::task::Poll::Ready(restored) = restore.poll(main, Instant::now()) else {
-        panic!("no node holds the claim between blocks");
-    };
-    s.apply(restored.expect("the plugin takes it"))
-        .expect("the node still hosts the plugin");
+    crate::loading::now_or_never(s.restore_state(&"fx", stated).expect("its own plugin's"))
+        .expect("no node holds the claim between blocks")
+        .expect("the plugin takes it");
     blocks(&mut s);
     assert!(
         (own(&save(&s)) - 0.1).abs() < 1e-4,

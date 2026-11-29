@@ -6,7 +6,10 @@ use std::sync::Arc;
 
 use tutti_graph::NodeKey;
 use tutti_plugin_host::{PluginControls, PluginHandle};
-use tutti_plugin_types::{PluginFailure, PluginTail};
+use tutti_plugin_types::fake::FakeLoaded;
+use tutti_plugin_types::{
+    Answer, Control, PluginFailure, PluginTail, PresetError, StateError, Writes,
+};
 use tutti_units::Normalized;
 use tutti_units::ParamId;
 use tutti_units::{SampleRate, Samples};
@@ -89,9 +92,21 @@ pub(super) struct Inert {
     pub(super) refuse: Arc<std::sync::atomic::AtomicU8>,
     /// The writes the backend took, in order.
     pub(super) sent: Arc<tutti_rt::Mutex<Vec<(ParamId, Normalized)>>>,
+    /// The fake plugin the state calls answer through.
+    pub(super) plugin: Option<FakeLoaded>,
 }
 
 impl Inert {
+    /// A backend whose state calls answer through `plugin`.
+    pub(super) fn answering(plugin: FakeLoaded) -> Self {
+        Self {
+            dropped_on: Arc::default(),
+            refuse: Arc::default(),
+            sent: Arc::default(),
+            plugin: Some(plugin),
+        }
+    }
+
     pub(super) const TAKES: u8 = 0;
     pub(super) const UNDECLARED: u8 = 1;
     pub(super) const UNANSWERED: u8 = 2;
@@ -130,17 +145,57 @@ impl tutti_plugin_types::ParameterCalls for Inert {
     }
 }
 
-impl tutti_plugin_types::InProcessParams for Inert {
+impl tutti_plugin_types::InProcessCalls for Inert {
     tutti_plugin_types::no_parameter_rows!(bypassed, property_bypass);
 }
 
-impl tutti_plugin_types::AnyThread for Inert {
+/// The state calls answer through the fake plugin's own control, on the test's
+/// thread standing in for the main thread, when the backend has one; none, a
+/// plugin with no state route.
+impl tutti_plugin_types::StateCalls for Inert {
     fn save_state(
         &self,
-        _: tutti_plugin_types::StateUse,
-    ) -> Result<tutti_plugin_types::PluginState, tutti_plugin_types::StateError> {
-        Err(tutti_plugin_types::StateError::NoStateRoute)
+        state_use: tutti_plugin_types::StateUse,
+    ) -> Answer<Result<tutti_plugin_types::PluginState, StateError>> {
+        let Some(mut plugin) = self.plugin.clone() else {
+            return Answer::ready(Err(StateError::NoStateRoute));
+        };
+        let pending = Writes::pending(&mut plugin);
+        Answer::ready(
+            Control::save_state(&mut plugin, tutti_fixtures::main_thread(), state_use)
+                .map(|bytes| tutti_plugin_types::PluginState { bytes, pending })
+                .map_err(StateError::from),
+        )
     }
+
+    fn load_state(&self, state: &[u8]) -> Answer<Result<(), StateError>> {
+        let Some(mut plugin) = self.plugin.clone() else {
+            return Answer::ready(Err(StateError::NoStateRoute));
+        };
+        Answer::ready(
+            Writes::load_state(
+                &mut plugin,
+                tutti_fixtures::main_thread(),
+                state,
+                tutti_plugin_types::StateUse::Project,
+            )
+            .map_err(StateError::from),
+        )
+    }
+
+    fn load_preset(&self, id: &tutti_plugin_types::PresetId) -> Answer<Result<(), PresetError>> {
+        let Some(mut plugin) = self.plugin.clone() else {
+            return Answer::ready(Err(PresetError::Unsupported));
+        };
+        Answer::ready(Writes::load_preset(
+            &mut plugin,
+            tutti_fixtures::main_thread(),
+            id,
+        ))
+    }
+}
+
+impl tutti_plugin_types::AnyThread for Inert {
     fn set_render_mode(&self, _mode: tutti_plugin_types::RenderMode) -> bool {
         false
     }
@@ -170,51 +225,4 @@ impl tutti_plugin_types::Health for Inert {
     }
 
     fn terminate(&self, _reason: tutti_plugin_types::TerminationReason) {}
-}
-
-/// The in-process work `op`, polled once: no node drains the host's writes in a
-/// test that renders no block, so it is never `Pending`.
-fn ready<O: crate::PluginOp>(
-    mut op: crate::InProcessOp<O>,
-    main: tutti_plugin_types::MainThreadMarker,
-) -> Result<O::Output, O::Error> {
-    match op.poll(main, tutti_platform::Instant::now()) {
-        std::task::Poll::Ready(result) => result,
-        std::task::Poll::Pending => panic!("no node drains the host's writes in this test"),
-    }
-}
-
-/// The work values of a plugin hosted in process, run on the main thread: the
-/// fakes are in-process plugins, so the other arm is a test's mistake.
-pub(super) trait Run {
-    type Output;
-
-    /// Runs the in-process work.
-    ///
-    /// # Panics
-    ///
-    /// When the work is for a plugin in a plugin server.
-    fn run(self, main: tutti_plugin_types::MainThreadMarker) -> Self::Output;
-}
-
-impl Run for crate::SaveState {
-    type Output = Result<crate::PeerState, tutti_plugin_types::StateError>;
-
-    fn run(self, main: tutti_plugin_types::MainThreadMarker) -> Self::Output {
-        match self {
-            Self::InProcess(save) => ready(save, main).map(crate::Saved::into_state),
-            Self::OutOfProcess(_) => panic!("a fake plugin runs in process"),
-        }
-    }
-}
-
-impl Run for crate::RestoreState {
-    type Output = Result<crate::RestoredState, tutti_plugin_types::StateError>;
-
-    fn run(self, main: tutti_plugin_types::MainThreadMarker) -> Self::Output {
-        match self {
-            Self::InProcess(restore) => ready(restore, main),
-            Self::OutOfProcess(_) => panic!("a fake plugin runs in process"),
-        }
-    }
 }

@@ -218,6 +218,45 @@ impl<K: tutti_session::AppKey, C: tutti_session::Clock<Float = f32>> OpenPlugin 
     }
 }
 
+/// A plugin of a test's own catalog, loaded, declared under an app key and in a
+/// node.
+pub(crate) trait LoadFromKeyed<K> {
+    /// Loads `id` (hosted as `hosting`), declares it under `key` and returns the
+    /// key of its node.
+    ///
+    /// # Errors
+    ///
+    /// Why the load failed.
+    fn load_from_keyed(
+        &mut self,
+        main: MainThreadMarker,
+        catalog: &Catalog,
+        id: &PluginId,
+        hosting: Hosting,
+        key: K,
+    ) -> Result<(PluginInstance, Key<AnyPlugin>), LoadError>;
+}
+
+impl<K: tutti_session::AppKey, C: tutti_session::Clock<Float = f32>> LoadFromKeyed<K>
+    for Session<K, C>
+{
+    fn load_from_keyed(
+        &mut self,
+        main: MainThreadMarker,
+        catalog: &Catalog,
+        id: &PluginId,
+        hosting: Hosting,
+        key: K,
+    ) -> Result<(PluginInstance, Key<AnyPlugin>), LoadError> {
+        let opened = self.open_from(main, catalog, id, hosting, None)?;
+        let instance = opened.instance();
+        self.patch(tutti_session::PluginDecl::new(key.clone(), opened))
+            .expect("a plugin just loaded is declared");
+        let node = self.plugin_key(&key).expect("the plugin was declared");
+        Ok((instance, node))
+    }
+}
+
 /// What a test does with a plugin of its own catalog: `id` in `catalog`, loaded
 /// and in a node.
 pub(crate) trait LoadFrom {
@@ -357,59 +396,85 @@ impl Block for LoadOutOfProcess {
     }
 }
 
-/// A plugin's state or preset work as an app runs it for the plugin's hosting:
-/// on the calling main thread for a plugin in process, awaited for one in a
-/// plugin server.
+/// A plugin's state or preset call awaited as a test does, on the calling
+/// thread. A plugin in this process answers at the main thread's tick: a test on
+/// the process's main thread (`tests/main_thread`) is answered at once, and one
+/// on a thread the harness spawned ticks the session first
+/// ([`Session::update_on`]).
 pub(crate) trait Perform {
-    /// What the work yields.
+    /// What the call yields.
     type Output;
 
-    /// Runs the work.
-    fn perform(self, main: MainThreadMarker) -> Self::Output;
-}
-
-/// The in-process work `op`, polled once: a test that renders no block has no
-/// node draining the host's writes, so it is never `Pending`.
-fn ready<O: tutti_session::PluginOp>(
-    mut op: tutti_session::InProcessOp<O>,
-    main: MainThreadMarker,
-) -> Result<O::Output, O::Error> {
-    match op.poll(main, tutti_platform::Instant::now()) {
-        std::task::Poll::Ready(result) => result,
-        std::task::Poll::Pending => panic!("no node drains the host's writes in this test"),
-    }
+    /// Awaits the call.
+    fn perform(self) -> Self::Output;
 }
 
 impl Perform for tutti_session::SaveState {
-    type Output = Result<PeerState, tutti_plugin_types::StateError>;
+    type Output = Result<PeerState, tutti_session::PeerError<tutti_plugin_types::StateError>>;
 
-    fn perform(self, main: MainThreadMarker) -> Self::Output {
-        match self {
-            Self::InProcess(save) => ready(save, main),
-            Self::OutOfProcess(save) => tutti_fixtures::block_on(save),
-        }
-        .map(Saved::into_state)
+    fn perform(self) -> Self::Output {
+        tutti_fixtures::block_on(self).map(Saved::into_state)
     }
 }
 
 impl Perform for tutti_session::RestoreState {
-    type Output = Result<tutti_session::RestoredState, tutti_plugin_types::StateError>;
+    type Output = Result<(), tutti_session::PeerError<tutti_plugin_types::StateError>>;
 
-    fn perform(self, main: MainThreadMarker) -> Self::Output {
-        match self {
-            Self::InProcess(restore) => ready(restore, main),
-            Self::OutOfProcess(restore) => tutti_fixtures::block_on(restore),
-        }
+    fn perform(self) -> Self::Output {
+        tutti_fixtures::block_on(self)
     }
 }
 
 impl Perform for tutti_session::LoadPreset {
-    type Output = Result<tutti_session::LoadedPreset, tutti_plugin_types::PresetError>;
+    type Output = Result<(), tutti_session::PeerError<tutti_plugin_types::PresetError>>;
 
-    fn perform(self, main: MainThreadMarker) -> Self::Output {
-        match self {
-            Self::InProcess(load) => ready(load, main),
-            Self::OutOfProcess(load) => tutti_fixtures::block_on(load),
-        }
+    fn perform(self) -> Self::Output {
+        tutti_fixtures::block_on(self)
+    }
+}
+
+/// Polls `call` once: its output when it answered, `None` when it is still
+/// waiting. A plugin in this process asked on the process's main thread has
+/// answered at once.
+pub(crate) fn now_or_never<F: std::future::IntoFuture>(call: F) -> Option<F::Output> {
+    let mut call = std::pin::pin!(call.into_future());
+    let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+    match call.as_mut().poll(&mut cx) {
+        std::task::Poll::Ready(output) => Some(output),
+        std::task::Poll::Pending => None,
+    }
+}
+
+/// A plugin loaded, declared under an app key, and in a node: what a test does
+/// to name a plugin to the calls that take a key.
+pub(crate) trait LoadKeyed<K> {
+    /// Loads `spec`, declares it under `key` and returns the key of its node.
+    ///
+    /// # Errors
+    ///
+    /// Why the load failed.
+    fn load_plugin_keyed(
+        &mut self,
+        main: MainThreadMarker,
+        spec: Spec,
+        key: K,
+    ) -> Result<(PluginInstance, Key<AnyPlugin>), LoadError>;
+}
+
+impl<K: tutti_session::AppKey, C: tutti_session::Clock<Float = f32>> LoadKeyed<K>
+    for Session<K, C>
+{
+    fn load_plugin_keyed(
+        &mut self,
+        main: MainThreadMarker,
+        spec: Spec,
+        key: K,
+    ) -> Result<(PluginInstance, Key<AnyPlugin>), LoadError> {
+        let opened = self.open_plugin(main, spec)?;
+        let instance = opened.instance();
+        self.patch(tutti_session::PluginDecl::new(key.clone(), opened))
+            .expect("a plugin just loaded is declared");
+        let node = self.plugin_key(&key).expect("the plugin was declared");
+        Ok((instance, node))
     }
 }

@@ -455,11 +455,14 @@ fn a_served_plugin_reopens_and_restores_off_the_main_thread() {
     )
     .expect("the reference plugin loads in a real server")
     .ipc;
-    let state = first
-        .bridge()
-        .audio()
-        .save_state(tutti_plugin_types::StateUse::Project)
-        .expect("the state saves");
+    let state = tutti_fixtures::block_on(
+        first
+            .bridge()
+            .audio()
+            .save_state(tutti_plugin_types::StateUse::Project),
+    )
+    .expect("answered")
+    .expect("the state saves");
     let first_pid = first.controller().server_pid();
     let reopened = std::thread::spawn(move || {
         assert!(

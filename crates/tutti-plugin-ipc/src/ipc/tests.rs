@@ -13,7 +13,7 @@ use tutti_fixtures::{machine_lock, main_thread};
 use tutti_plugin_types::{
     Activation, AnyThread, ChannelLayout, Control, Driven, EditorError, Loaded, MaxBlock,
     ParamAccess, ParameterInfo, PluginBus, PluginClass, PluginDescriptor, PluginWiring, Prepare,
-    Processor, RenderMode, Reopen, Request, SampleRate, Samples, Writes,
+    Processor, RenderMode, Reopen, Request, SampleRate, Samples, StateCalls, Writes,
 };
 use tutti_units::{Chunks, ParamId};
 
@@ -1429,7 +1429,13 @@ fn a_plugin_without_a_render_mode_is_not_asked_for_one() {
         RenderMode::Offline
     ));
     // A round trip after it: the control lane has sent all it was given.
-    assert!(AnyThread::save_state(&controller, tutti_plugin_types::StateUse::Project).is_ok());
+    assert!(
+        crate::client::audio::waited_state(StateCalls::save_state(
+            &controller,
+            tutti_plugin_types::StateUse::Project
+        ))
+        .is_ok()
+    );
     assert!(
         !server.received.holds(|log: &[Sent]| log
             .iter()
@@ -1473,7 +1479,13 @@ fn a_served_activation_tells_its_mode_and_answers_asked_or_unsupported() {
         panic!("the mock activates");
     };
     assert_eq!(none.mode, Ok(tutti_plugin_types::ModeAnswer::Unsupported));
-    assert!(AnyThread::save_state(&none.controller, tutti_plugin_types::StateUse::Project).is_ok());
+    assert!(
+        crate::client::audio::waited_state(StateCalls::save_state(
+            &none.controller,
+            tutti_plugin_types::StateUse::Project
+        ))
+        .is_ok()
+    );
     assert!(
         !server.received.holds(|log: &[Sent]| log
             .iter()

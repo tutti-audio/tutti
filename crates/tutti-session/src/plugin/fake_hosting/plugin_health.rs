@@ -47,17 +47,15 @@ impl tutti_plugin_types::ParameterCalls for FakeBackend {
     );
 }
 
-impl tutti_plugin_types::InProcessParams for FakeBackend {
+impl tutti_plugin_types::InProcessCalls for FakeBackend {
     tutti_plugin_types::no_parameter_rows!(bypassed, property_bypass);
 }
 
+impl tutti_plugin_types::StateCalls for FakeBackend {
+    tutti_plugin_types::no_state_rows!(save, load, preset);
+}
+
 impl tutti_plugin_types::AnyThread for FakeBackend {
-    fn save_state(
-        &self,
-        _: tutti_plugin_types::StateUse,
-    ) -> Result<tutti_plugin_types::PluginState, tutti_plugin_types::StateError> {
-        Err(tutti_plugin_types::StateError::NoStateRoute)
-    }
     fn set_render_mode(&self, _mode: tutti_plugin_types::RenderMode) -> bool {
         false
     }
@@ -547,7 +545,7 @@ fn a_failed_periodic_snapshot_is_counted() {
         node,
         &token,
         Instant::now(),
-        Err(tutti_plugin_types::StateError::Lost),
+        Err(tutti_plugin_types::StateError::PluginCrashed),
     ));
     assert_eq!(diagnostics(&s), Calls::new(1));
 }

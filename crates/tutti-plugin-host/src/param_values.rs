@@ -439,9 +439,8 @@ mod tests {
     }
 
     use crate::ParameterChangeSink;
-    use tutti_plugin_types::StateError;
     use tutti_plugin_types::{
-        AnyThread, AutomationMode, AutomationModeError, Health, InProcessParams, ParameterCalls,
+        AnyThread, AutomationMode, AutomationModeError, Health, InProcessCalls, ParameterCalls,
         PluginFailure, RenderMode, TerminationReason,
     };
     use tutti_plugin_types::{ParameterInfo, PluginClass, PluginDescriptor};
@@ -555,17 +554,15 @@ mod tests {
         }
     }
 
-    impl InProcessParams for FakeParams {
+    impl InProcessCalls for FakeParams {
         tutti_plugin_types::no_parameter_rows!(bypassed, property_bypass);
     }
 
+    impl tutti_plugin_types::StateCalls for FakeParams {
+        tutti_plugin_types::no_state_rows!(save, load, preset);
+    }
+
     impl AnyThread for FakeParams {
-        fn save_state(
-            &self,
-            _: tutti_plugin_types::StateUse,
-        ) -> Result<tutti_plugin_types::PluginState, StateError> {
-            Err(StateError::NoStateRoute)
-        }
         fn set_render_mode(&self, _mode: RenderMode) -> bool {
             false
         }

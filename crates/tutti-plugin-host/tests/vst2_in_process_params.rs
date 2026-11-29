@@ -315,8 +315,8 @@ fn a_save_after_a_write_states_it_pending() {
     let (client, handle) = load();
     let mut unit = Direct::new(client, SampleRate::of(SAMPLE_RATE), BLOCK);
     let save = || {
-        handle
-            .save_state_on(main_thread(), tutti_plugin_types::StateUse::Project)
+        tutti_fixtures::block_on(handle.save_state(tutti_plugin_types::StateUse::Project))
+            .expect("answered")
             .expect("saved")
     };
     let before = save();

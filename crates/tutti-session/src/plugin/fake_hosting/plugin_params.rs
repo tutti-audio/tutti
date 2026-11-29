@@ -16,9 +16,9 @@ use tutti_graph::{ForkByClone, NodeKey};
 use tutti_nodes::testing::Const;
 use tutti_plugin_host::{PluginControls, PluginHandle, RefreshSink};
 use tutti_plugin_types::{
-    Answer, AnyThread, AutomationMode, AutomationModeError, Health, InProcessParams, LinearRange,
+    Answer, AnyThread, AutomationMode, AutomationModeError, Health, InProcessCalls, LinearRange,
     ParamAskError, ParamFlags, ParamUnit, ParameterCalls, ParameterInfo, PlainMap, PluginFailure,
-    PluginRefresh, PluginTail, RenderMode,
+    PluginRefresh, PluginTail, RenderMode, StateError,
 };
 use tutti_rt::Mutex;
 use tutti_units::Normalized;
@@ -90,6 +90,9 @@ pub(super) struct Fake {
     /// While set, a text question is held: its sender waits in `text_sender`.
     held_text: std::sync::atomic::AtomicBool,
     text_sender: Mutex<Option<tutti_plugin_types::AnswerSender<Result<String, ParamAskError>>>>,
+    /// While set, a state load is held: its sender waits in `load_sender`.
+    held_load: std::sync::atomic::AtomicBool,
+    load_sender: Mutex<Option<tutti_plugin_types::AnswerSender<Result<(), StateError>>>>,
 }
 
 impl Fake {
@@ -242,17 +245,28 @@ impl ParameterCalls for Fake {
     }
 }
 
-impl InProcessParams for Fake {
+impl InProcessCalls for Fake {
     tutti_plugin_types::no_parameter_rows!(bypassed, property_bypass);
 }
 
-impl AnyThread for Fake {
-    fn save_state(
-        &self,
-        _: tutti_plugin_types::StateUse,
-    ) -> Result<tutti_plugin_types::PluginState, tutti_plugin_types::StateError> {
-        Err(tutti_plugin_types::StateError::NoStateRoute)
+impl tutti_plugin_types::StateCalls for Fake {
+    tutti_plugin_types::no_state_rows!(save, preset);
+
+    /// A state of one byte `n` sets the cutoff to `n / 100`; a held load is in
+    /// flight until the test answers or drops it (`held_load`).
+    fn load_state(&self, state: &[u8]) -> Answer<Result<(), StateError>> {
+        if self.held_load.load(std::sync::atomic::Ordering::SeqCst) {
+            let (tx, answer) = Answer::channel();
+            *self.load_sender.lock() = Some(tx);
+            return answer;
+        }
+        let cutoff = Normalized::of(f64::from(state[0]) / 100.0);
+        self.values.lock().insert(CUTOFF, cutoff);
+        Answer::ready(Ok(()))
     }
+}
+
+impl AnyThread for Fake {
     fn set_render_mode(&self, _mode: RenderMode) -> bool {
         false
     }
@@ -1190,4 +1204,67 @@ fn a_gesture_on_an_undeclared_parameter_is_refused_at_open() {
     let refused = s.gesture(key.param(ParamId::new(999)));
     assert!(matches!(refused, Err(ref e) if e.kind == ValueErrorKind::NoSuchTarget));
     assert!(fake.edits().is_empty());
+}
+
+/// The restore of the one-byte state `byte` into the plugin at `key`.
+fn restoring(s: &Session, key: Key<AnyPlugin>, byte: u8) -> crate::RestoreState {
+    let hosted = s.graph.plugins.get(&key.erase()).unwrap();
+    let saved = crate::Saved::new(crate::PeerState::of_plugin(
+        tutti_plugin_types::PluginRef::file("fake.clap"),
+        vec![byte],
+    ));
+    s.restoring(key.erase(), hosted, saved)
+        .expect("its own state")
+}
+
+/// **A restored state moves the session's mirror at the update after the
+/// future resolves, not before**: the read that comes first is the old value,
+/// the landing note brings the plugin's parameters in at the next update.
+#[test]
+fn a_restored_state_moves_the_mirror_at_the_next_update() {
+    use tutti_fixtures::block_on;
+    let (mut s, key, _, _) = session_keyed();
+    let _ = update(&mut s);
+    assert_eq!(cutoff(&s, key.erase()).normalized(), Normalized::of(0.5));
+
+    assert_eq!(block_on(restoring(&s, key, 75)), Ok(()));
+    assert_eq!(
+        cutoff(&s, key.erase()).normalized(),
+        Normalized::of(0.5),
+        "read before the update, the mirror is the old one"
+    );
+    let _ = update(&mut s);
+    assert_eq!(
+        cutoff(&s, key.erase()).normalized(),
+        Normalized::of(0.75),
+        "the update after the future resolved read the plugin again"
+    );
+}
+
+/// **A restore in flight when its node is removed answers `Released`, never
+/// `Disconnected`, whichever of the two teardowns comes first**, as a question
+/// does.
+#[test]
+fn a_restore_in_flight_when_the_node_is_removed_is_released_in_either_order() {
+    use std::sync::atomic::Ordering::SeqCst;
+    use tutti_fixtures::block_on;
+    for plugin_drops_first in [false, true] {
+        let (mut s, key, fake, _) = session_keyed();
+        let _ = update(&mut s);
+        fake.held_load.store(true, SeqCst);
+        let asked = restoring(&s, key, 75);
+        let held = fake.load_sender.lock().take().expect("the load is held");
+        if plugin_drops_first {
+            drop(held);
+            s.remove(key.erase()).unwrap();
+        } else {
+            s.remove(key.erase()).unwrap();
+            drop(held);
+        }
+        assert_eq!(
+            block_on(asked),
+            Err(crate::PeerError::Released),
+            "the plugin dropped first: {plugin_drops_first}"
+        );
+    }
 }

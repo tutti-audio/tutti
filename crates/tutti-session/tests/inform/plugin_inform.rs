@@ -9,15 +9,15 @@
 //! **Build `plugin-server` and `plugin-probe` first**
 //! (`cargo build -p tutti-plugin-server -p tutti-plugin-probe`).
 
-use crate::loading::{LoadFrom as _, OpenFrom as _, Perform as _, catalog_of};
+use crate::loading::{OpenFrom as _, Perform as _, catalog_of};
 use tutti_buffers::{ChannelLayout, InterleavedMut, MaxBlock};
 use tutti_graph::NodeKey;
 use tutti_modulation::Macro;
 use tutti_plugin_db::{Catalog, Hosting};
 use tutti_plugin_types::{PluginId, PluginRef};
 use tutti_session::{
-    AnyPlugin, Declarations, Graph, Key, MainOutput, Mention, ModulatorDecl, PluginDecl, RangeDecl,
-    Session, WireStart,
+    Declarations, Graph, MainOutput, Mention, ModulatorDecl, PluginDecl, RangeDecl, Session,
+    WireStart,
 };
 use tutti_shared_plugin::transcript::{Kind, Transcript, find_blob};
 use tutti_units::{Bipolar, Normalized, ParamId, Samples};
@@ -50,8 +50,6 @@ pub(crate) use cases;
 struct Rig {
     session: Session,
     node: NodeKey,
-    /// The plugin's typed key.
-    key: Key<AnyPlugin>,
     _dir: tempfile::TempDir,
 }
 
@@ -75,17 +73,18 @@ fn session_and_catalog(hosting: Hosting) -> (Session, Catalog, PluginId, tempfil
 }
 
 impl Rig {
-    /// The plugin added by hand to a node on the outputs.
+    /// The plugin declared as the node `fx`, wired to the outputs by hand.
     fn new(hosting: Hosting) -> Self {
         let (mut session, catalog, id, dir) = session_and_catalog(hosting);
-        let (_, key) = session
-            .load_from(tutti_fixtures::main_thread(), &catalog, &id, hosting, None)
+        let loaded = session
+            .open_from(tutti_fixtures::main_thread(), &catalog, &id, hosting, None)
             .expect("the shared plugin loads");
+        session.patch(PluginDecl::new("fx", loaded)).unwrap();
+        let key = session.plugin_key(&"fx").expect("the plugin is declared");
         session.graph().connect(key, MainOutput).unwrap();
         Self {
             session,
             node: key.erase(),
-            key,
             _dir: dir,
         }
     }
@@ -113,7 +112,6 @@ impl Rig {
         Self {
             session,
             node: key.erase(),
-            key,
             _dir: dir,
         }
     }
@@ -143,9 +141,9 @@ impl Rig {
     fn heard(&self) -> Vec<f64> {
         let state = self
             .session
-            .save_state(&self.key, tutti_plugin_types::StateUse::Project)
+            .save_state(&"fx", tutti_plugin_types::StateUse::Project)
             .expect("hosted")
-            .perform(tutti_fixtures::main_thread())
+            .perform()
             .expect("the plugin saves");
         Transcript::parse(&find_blob(state.bytes()))
             .events
@@ -235,15 +233,11 @@ pub(crate) fn a_preset_load_between_automated_blocks_leaves_the_automations_valu
         .iter()
         .nth(1)
         .expect("the plugin lists programs");
-    let loaded = rig
-        .session
-        .load_preset(&rig.key, &preset)
-        .expect("a preset of the node's own plugin")
-        .perform(main)
-        .expect("the plugin takes it");
     rig.session
-        .apply(loaded)
-        .expect("the node hosts the plugin");
+        .load_preset(&"fx", &preset)
+        .expect("a preset of the node's own plugin")
+        .perform()
+        .expect("the plugin takes it");
     for _ in 0..16 {
         rig.step(true);
     }

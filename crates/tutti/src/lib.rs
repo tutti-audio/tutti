@@ -202,14 +202,11 @@ pub use tutti_session::PluginParams;
 pub use tutti_session::windows_from_signal;
 #[cfg(all(feature = "session", feature = "plugin"))]
 pub use tutti_session::{
-    AddPluginError, AnyPlugin, AwaitingOp, Diagnostics, InProcessOp, ListedPreset, LoadInProcess,
-    LoadOutOfProcess, LoadPlugin, LoadPreset, LoadPresetInProcess, LoadPresetOp,
-    LoadPresetOutOfProcess, LoadedPlugin, LoadedPreset, LoadingPlugin, Op, Opened, OutOfProcessOp,
-    Plugin, PluginApplyError, PluginBuses, PluginChange, PluginDecl, PluginEvent, PluginHealth,
-    PluginInfo, PluginInstance, PluginOp, PluginParamEnd, PluginPatchError, PluginPresets,
-    PortCounts, PresetStartError, RestoreState, RestoreStateInProcess, RestoreStateOp,
-    RestoreStateOutOfProcess, RestoredState, SaveState, SaveStateInProcess, SaveStateOp,
-    SaveStateOutOfProcess, Saved, StateStartError, SwapPluginError,
+    AddPluginError, AnyPlugin, Diagnostics, ListedPreset, LoadInProcess, LoadOutOfProcess,
+    LoadPlugin, LoadPreset, LoadedPlugin, LoadingPlugin, Opened, Plugin, PluginBuses, PluginChange,
+    PluginDecl, PluginEvent, PluginHealth, PluginInfo, PluginInstance, PluginParamEnd,
+    PluginPatchError, PluginPresets, PortCounts, PresetStartError, RestoreState, SaveState, Saved,
+    StateStartError, SwapPluginError,
 };
 #[cfg(all(feature = "session", feature = "analyze"))]
 pub use tutti_session::{

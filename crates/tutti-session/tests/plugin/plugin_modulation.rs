@@ -231,12 +231,9 @@ fn lane_of(drive: &mut Drive, s: &mut Session, node: NodeKey) -> NodeKey {
 /// plugin saves, not from the host's mirror.
 fn gain_value(s: &Session) -> Option<Normalized> {
     let state = s
-        .save_state(
-            &s.plugin_key(&"fx").ok()?,
-            tutti_plugin_types::StateUse::Project,
-        )
+        .save_state(&"fx", tutti_plugin_types::StateUse::Project)
         .ok()?
-        .perform(tutti_fixtures::main_thread())
+        .perform()
         .ok()?;
     tutti_clap_test_plugin::saved_normalized(state.bytes(), GAIN).and_then(Normalized::new)
 }
@@ -582,13 +579,10 @@ fn a_read_landing_under_a_lane_keeps_the_knob_in_the_mirror() {
         params.get(first).unwrap().normalized()
     };
     let before = cutoff(&s);
-    let key = s.plugin_key(&"fx").expect("fx is declared");
-    let loaded = s
-        .load_preset_file(&key, "/nowhere/bright.tutti-preset")
+    s.load_preset_file(&"fx", "/nowhere/bright.tutti-preset")
         .expect("the node hosts a plugin")
-        .perform(tutti_fixtures::main_thread())
+        .perform()
         .expect("the plugin takes the preset");
-    s.apply(loaded).expect("the node hosts the plugin");
     tutti_fixtures::wait_until("the read to land", tutti_fixtures::HANG_GUARD, || {
         drive.update(&mut s);
         cutoff(&s) != before

@@ -1,40 +1,38 @@
-//! A plugin's state as work the app runs: [`Session::save_state`] and
+//! A plugin's state as calls the app awaits: [`Session::save_state`] and
 //! [`Session::restore_state`] hand back a [`SaveState`] and a [`RestoreState`],
-//! each a value by where the plugin runs, as [`Session::load_plugin`] does.
+//! futures that resolve when the plugin has answered, in both hostings alike.
 //!
-//! A plugin in this process has its state calls on the main thread: its value
-//! (`SaveStateInProcess`, `RestoreStateInProcess`) is `!Send` and its `poll` takes
-//! the [`MainThreadMarker`]. A plugin in a `plugin-server` process answers over
-//! IPC from any thread: its value (`SaveStateOutOfProcess`,
-//! `RestoreStateOutOfProcess`) is `Send` and a [`Future`] through [`IntoFuture`],
-//! filled by the bridge's IPC reader thread when the server's reply lands, with
-//! the bridge's control lane thread firing the deadline. It has no blocking form.
-//! Nothing is posted to the session and no `update` has to run for either. Both are an
-//! [`Op`] over a [`PluginOp`].
+//! A plugin in this process answers on its main thread: at once when the call
+//! is made there, else at the session's next main-thread tick, the first one
+//! included, and a call that finds no answer by the state timeout resolves to
+//! [`PeerError::TimedOut`]. A plugin in a `plugin-server` process answers at
+//! the server's reply or at the bridge's deadline. Neither needs
+//! [`Session::update`] to run: the futures are `Send`, and any thread awaits
+//! them. There is no blocking form.
 //!
 //! A save is pure data ([`Saved`]: the plugin's [`PeerState`] and the parameter
-//! writes the state does not hold yet). A restore ends as a [`RestoredState`],
-//! which [`Session::apply`] takes back: it queues the read of the plugin's
-//! parameters, and refuses by name when the node it was cut from is gone or
-//! now hosts another plugin instance. For an out-of-process plugin it also has
-//! the plugin's editor-only in-process instance (an Audio Unit's) load the state,
-//! on the main thread at the session's next update.
+//! writes the state does not hold yet). A restore that landed leaves a note
+//! in the plugin part's inbox, and the next [`update`](Session::update) reads
+//! the plugin's parameters again and, for a plugin in a server, loads the
+//! state into its editor-only in-process instance (an Audio Unit's): **the
+//! session's mirror of the parameters follows at the next update after the
+//! future resolves**, so a read made between the two is the old one.
 
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::Arc;
-use std::task::Poll;
-use std::time::Duration;
+use std::task::{Context, Poll};
 
 use tutti_graph::NodeKey;
-use tutti_plugin::{Answer, PluginAnswers};
 use tutti_plugin_host::PluginHandle;
-use tutti_plugin_types::{MainThreadMarker, PluginRef, PluginState, StateError, StateUse};
+use tutti_plugin_types::{PluginRef, PluginState, StateError, StateUse};
 use tutti_units::{Normalized, ParamId};
 
-use super::op::{InProcessOp, Op, OutOfProcessOp, PluginOp, Sealed as OpSealed};
-use super::{AnyPlugin, Gate};
-use crate::SessionFloat;
-use crate::apply::{Cut, Sealed};
-use crate::{AppKey, Clock, Key, NoSuchNode, OtherPeer, PeerState, SavedPeer, Session};
+use super::inbox::Post;
+use super::{AnyPlugin, Awaiting, Gate, HostedPlugin, Race};
+use crate::{
+    AppKey, Clock, Key, KeyError, NoSuchNode, OtherPeer, PeerError, PeerState, SavedPeer, Session,
+};
 
 /// A plugin's saved state: the [`PeerState`] its own bytes make, and the
 /// parameter writes the host made that those bytes do not hold yet.
@@ -92,185 +90,96 @@ impl Saved {
 /// Why [`Session::restore_state`] made no value.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
-pub enum StateStartError {
-    /// No plugin is hosted at the node.
+pub enum StateStartError<K> {
+    /// The key names no hosted plugin.
     #[error(transparent)]
-    NoNode(#[from] NoSuchNode),
+    Key(#[from] KeyError<K>),
     /// The state was saved from another peer: nothing is sent to the plugin.
     #[error(transparent)]
     OtherPeer(OtherPeer),
 }
 
-/// Why [`Session::apply`] refused the output of a restore or a preset load:
-/// nothing changed.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, thiserror::Error)]
-#[non_exhaustive]
-pub enum PluginApplyError {
-    /// The output was cut from another session, or from a plugin instance the
-    /// node no longer hosts (a reload or a swap replaced it): run the work
-    /// again.
-    #[error("the output was cut from another session or another plugin instance: run it again")]
-    Stale,
-    /// The node the output was cut from is gone.
-    #[error("the node the output was cut from is gone")]
-    Gone,
-}
-
-/// A plugin's state to save ([`Session::save_state`]), by where the plugin
-/// runs: a [`SaveStateInProcess`] the app runs on the main thread, or a
-/// [`SaveStateOutOfProcess`] it awaits on any thread. This enum has no `poll`.
+/// A plugin's state being saved ([`Session::save_state`]): resolves to the
+/// [`Saved`] state, or to why the plugin gave none.
 ///
-/// ```compile_fail
-/// fn send<T: Send>() {}
-/// send::<tutti_session::SaveStateInProcess>();
-/// ```
+/// `Send`, and the same in both hostings: a plugin in this process answers at
+/// the main thread's next tick (at once when the call was made on it), one in a
+/// plugin server at the server's reply. A save never waits for a block: it
+/// states the parameter writes no block has applied beside the bytes.
+///
+/// Dropping it drops the answer; a save changes nothing in the plugin.
 ///
 /// ```
 /// fn send<T: Send>() {}
-/// send::<tutti_session::SaveStateOutOfProcess>();
-/// send::<tutti_session::AwaitingOp<tutti_session::SaveStateOp>>();
+/// send::<tutti_session::SaveState>();
+/// send::<tutti_session::RestoreState>();
+/// send::<tutti_session::LoadPreset>();
 /// ```
-pub type SaveState = Op<SaveStateOp>;
-
-/// The value [`Session::save_state`] returns for a plugin in this process:
-/// `!Send`, run on the
-/// main thread. Its [`poll`](InProcessOp::poll) asks the plugin for its state and
-/// yields the [`Saved`]; it ends in [`StateError::Lost`] when the node was
-/// removed or the plugin replaced since the value was made (nothing is asked),
-/// otherwise the plugin's own error: it is gone, busy, refused, or has no state
-/// route.
-pub type SaveStateInProcess = InProcessOp<SaveStateOp>;
-
-/// The value [`Session::save_state`] returns for a plugin in a `plugin-server`
-/// process: `Send`, and a `Future` through `IntoFuture` that yields the
-/// [`PeerState`]. Dropping it unawaited asks nothing; dropped after its first poll
-/// the future drops the reply, and a save changes nothing in the plugin.
-///
-/// The first poll queues the request with the plugin's bridge: its IPC reader
-/// thread fills the reply, and its control lane thread fires the deadline, so a
-/// poll never blocks and `Session::update` is not needed.
 ///
 /// # Errors
 ///
-/// The output is [`StateError::Lost`] when the node was removed or the plugin
-/// replaced since the value was made (nothing is asked);
-/// [`StateError::PluginCrashed`] when the plugin's bridge ended or its server
-/// died before it answered; [`StateError::Stalled`] when the server did not
-/// answer in time; otherwise the plugin's own: busy, refused, or too large.
-///
+/// The [`PeerError`] of the plugin's [`StateError`]:
+/// [`Disconnected`](PeerError::Disconnected) when it is gone or its hosting
+/// ended, [`TimedOut`](PeerError::TimedOut) when it did not answer in time,
+/// [`Unsupported`](PeerError::Unsupported) when it has no state route,
+/// [`Refused`](PeerError::Refused) with its own error otherwise (busy, refused
+/// the state, too large); [`Released`](PeerError::Released) when its node was
+/// removed or its plugin replaced before it answered.
+#[must_use = "a save is answered only when it is awaited"]
+#[derive(Debug)]
+pub struct SaveState {
+    pub(super) call: Awaiting<PluginState, StateError>,
+    plugin: Option<PluginRef>,
+}
+
 /// # Panics
 ///
-/// When polled after it resolved.
-pub type SaveStateOutOfProcess = OutOfProcessOp<SaveStateOp>;
+/// When polled again after it returned `Ready`.
+impl Future for SaveState {
+    type Output = Result<Saved, PeerError<StateError>>;
 
-/// The save of a plugin's state ([`Session::save_state`]).
-#[derive(Debug)]
-pub struct SaveStateOp {
-    gate: Gate,
-    plugin: PluginRef,
-    state_use: StateUse,
-}
-
-impl OpSealed for SaveStateOp {}
-
-impl PluginOp for SaveStateOp {
-    type Reply = PluginState;
-    type Output = Saved;
-    type Error = StateError;
-
-    fn ended(&self) -> bool {
-        self.gate.is_ended()
-    }
-
-    fn lost() -> StateError {
-        StateError::Lost
-    }
-
-    fn crashed() -> StateError {
-        StateError::PluginCrashed
-    }
-
-    fn stalled(after: Duration) -> StateError {
-        StateError::Stalled { after }
-    }
-
-    fn run(
-        &self,
-        handle: &PluginHandle,
-        main: MainThreadMarker,
-    ) -> Poll<Result<PluginState, StateError>> {
-        Poll::Ready(handle.save_state_on(main, self.state_use))
-    }
-
-    fn send(&self, answers: &PluginAnswers) -> Answer<Result<PluginState, StateError>> {
-        answers.save_state(self.state_use)
-    }
-
-    fn finish(self, saved: PluginState, _answers: Option<&PluginAnswers>) -> Saved {
-        Saved::with_pending(
-            PeerState::of_plugin(self.plugin, saved.bytes),
-            saved.pending,
-        )
+    fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        let this = &mut *self;
+        Pin::new(&mut this.call).poll(cx).map_ok(|state| {
+            let plugin = this
+                .plugin
+                .take()
+                .expect("a future is not polled once ready");
+            Saved::with_pending(PeerState::of_plugin(plugin, state.bytes), state.pending)
+        })
     }
 }
 
-/// A saved state to put back into a plugin ([`Session::restore_state`]), by
-/// where the plugin runs: a [`RestoreStateInProcess`] the app runs on the main
-/// thread, or a [`RestoreStateOutOfProcess`] it awaits on any thread. This enum
-/// has no `poll`.
+/// A saved state being put back into a plugin ([`Session::restore_state`]):
+/// resolves once the plugin has taken it and the writes the state did not hold
+/// were sent, or to why it did not.
 ///
-/// ```compile_fail
-/// fn send<T: Send>() {}
-/// send::<tutti_session::RestoreStateInProcess>();
-/// ```
+/// `Send`, and the same in both hostings, as [`SaveState`] is. The restore
+/// makes the host's parameter writes made before it stale; the pending writes
+/// of the state are sent after it, each as any write is: one the plugin does
+/// not answer for is owed, one it refuses is told. **The session's mirror of
+/// the plugin's parameters follows at the next
+/// [`update`](Session::update) after the future resolves.**
 ///
-/// ```
-/// fn send<T: Send>() {}
-/// send::<tutti_session::RestoreStateOutOfProcess>();
-/// send::<tutti_session::AwaitingOp<tutti_session::RestoreStateOp>>();
-/// send::<tutti_session::RestoredState>();
-/// ```
-pub type RestoreState = Op<RestoreStateOp>;
-
-/// The value [`Session::restore_state`] returns for a plugin in this process:
-/// `!Send`, run on the main thread. Its [`poll`](InProcessOp::poll) loads the state and yields the
-/// [`RestoredState`], which [`Session::apply`] takes back and which has the
-/// session read the plugin's parameters again. It ends in [`StateError::Lost`]
-/// when the node was removed or the plugin replaced since the value was made
-/// (the plugin is not asked, so no instance the node left receives the state),
-/// otherwise the plugin's own error: it is gone, busy, refused the state
-/// ([`StateError::Rejected`]) or has no state route.
-pub type RestoreStateInProcess = InProcessOp<RestoreStateOp>;
-
-/// The value [`Session::restore_state`] returns for a plugin in a
-/// `plugin-server` process: `Send`, and a `Future` through `IntoFuture` that
-/// yields the [`RestoredState`], which [`Session::apply`] takes back on the main
-/// thread. Dropping it unawaited sends nothing.
-///
-/// Dropped after the first poll and before it resolves, the future drops the
-/// receiver, but the request is already queued: **the server may still apply
-/// the state**. No [`RestoredState`] exists for it, so [`Session::apply`] is
-/// never run for that restore and the session's view of the plugin's parameters
-/// is stale until they are read again.
+/// Dropped after the call was sent, it is not recalled: **the plugin may still
+/// apply the state**, and the session's mirror is stale until the parameters
+/// are read again.
 ///
 /// # Errors
 ///
-/// The output is [`StateError::Lost`] when the node was removed or the plugin
-/// replaced since the value was made (the plugin is not asked);
-/// [`StateError::PluginCrashed`] when the plugin's bridge ended or its server
-/// died before it answered; [`StateError::Stalled`] when the server did not
-/// answer in time; otherwise the plugin's own: busy, refused
-/// ([`StateError::Rejected`]) or too large.
-///
-/// # Panics
-///
-/// When polled after it resolved.
-pub type RestoreStateOutOfProcess = OutOfProcessOp<RestoreStateOp>;
-
-/// The restore of a saved state into a plugin ([`Session::restore_state`]).
+/// As [`SaveState`]: [`Refused`](PeerError::Refused) carries
+/// [`StateError::Rejected`] when the plugin declined the state.
+#[must_use = "a restore is answered only when it is awaited"]
 #[derive(Debug)]
-pub struct RestoreStateOp {
-    landed: Landed,
+pub struct RestoreState {
+    pub(super) call: Awaiting<(), StateError>,
+    landing: Option<Restoring>,
+}
+
+/// What a restore does once the plugin took the state.
+#[derive(Debug)]
+struct Restoring {
+    landing: Landing,
     saved: Saved,
     /// The plugin's handle and its write ledger, which the pending writes are
     /// replayed through once the state has loaded: the one write path.
@@ -278,213 +187,149 @@ pub struct RestoreStateOp {
     writes: Arc<crate::value::WriteLedger>,
 }
 
-impl OpSealed for RestoreStateOp {}
+/// # Panics
+///
+/// When polled again after it returned `Ready`.
+impl Future for RestoreState {
+    type Output = Result<(), PeerError<StateError>>;
 
-impl PluginOp for RestoreStateOp {
-    type Reply = ();
-    type Output = RestoredState;
-    type Error = StateError;
-
-    fn ended(&self) -> bool {
-        self.landed.gate.is_ended()
-    }
-
-    fn lost() -> StateError {
-        StateError::Lost
-    }
-
-    fn crashed() -> StateError {
-        StateError::PluginCrashed
-    }
-
-    fn stalled(after: Duration) -> StateError {
-        StateError::Stalled { after }
-    }
-
-    fn run(&self, handle: &PluginHandle, main: MainThreadMarker) -> Poll<Result<(), StateError>> {
-        handle.load_state(main, self.saved.state().bytes())
-    }
-
-    fn send(&self, answers: &PluginAnswers) -> Answer<Result<(), StateError>> {
-        answers.load_state(self.saved.state().bytes())
-    }
-
-    fn finish(self, (): (), answers: Option<&PluginAnswers>) -> RestoredState {
-        let Self {
-            mut landed,
-            saved,
-            handle,
-            writes,
-        } = self;
-        // The writes the state does not hold, after it: the load made every
-        // write before it stale, so these are the plugin's wanted values. Each
-        // is sent as any write is: one the plugin does not answer for is owed,
-        // one it refuses is told.
-        writes.send_each(&handle, saved.pending());
-        let state = saved.into_state();
-        // What `Session::apply` has the editor-only instance load, once the
-        // server took the state.
-        landed.mirror = answers.map(|answers| Mirror {
-            answers: answers.clone(),
-            state,
-        });
-        RestoredState(landed)
+    fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        let this = &mut *self;
+        Pin::new(&mut this.call).poll(cx).map_ok(|()| {
+            let Restoring {
+                landing,
+                saved,
+                handle,
+                writes,
+            } = this
+                .landing
+                .take()
+                .expect("a future is not polled once ready");
+            // The writes the state does not hold, after it: the load made every
+            // write before it stale, so these are the plugin's wanted values.
+            writes.send_each(&handle, saved.pending());
+            landing.land(Some(saved.into_state()));
+        })
     }
 }
 
-/// Where a plugin took a state or a preset: the session, the node and the
-/// plugin instance the work was cut from. What [`Session::apply`] checks.
+/// Where a plugin took a state or a preset: the note it leaves in the plugin
+/// part's inbox, which `Phase::Plugins` lands at the next update.
 #[derive(Debug)]
-pub(super) struct Landed {
-    pub(super) cut: Cut,
-    node: Key<AnyPlugin>,
-    pub(super) gate: Gate,
-    /// The state an awaited restore sent, for the plugin's in-process editor
-    /// instance ([`Mirror`]).
-    mirror: Option<Mirror>,
+pub(super) struct Landing {
+    post: Post,
+    node: NodeKey,
+    /// The plugin instance the call was made on: a note of a plugin the node
+    /// no longer hosts lands nowhere.
+    gate: Gate,
+    /// Whether the plugin runs in a plugin server, whose editor-only instance
+    /// loads the state.
+    served: bool,
 }
 
-/// A restored state the plugin's editor-only in-process instance (an Audio
-/// Unit's) has yet to load: it shows what the server took.
-#[derive(Debug)]
-struct Mirror {
-    answers: PluginAnswers,
-    state: PeerState,
-}
-
-impl Landed {
+impl Landing {
     pub(super) fn of<K: AppKey, C: Clock>(
         session: &Session<K, C>,
-        node: Key<AnyPlugin>,
-        gate: Gate,
+        node: NodeKey,
+        hosted: &HostedPlugin,
     ) -> Self {
         Self {
-            cut: Cut::of(session),
+            post: session.plugins.inbox.post(),
+            node,
+            gate: hosted.gate.clone(),
+            served: !hosted.runs_in_process(),
+        }
+    }
+
+    /// Leaves the note: the plugin's parameters are to be read again, and
+    /// `state`, when the plugin runs in a server, is for its editor-only
+    /// instance.
+    pub(super) fn land(self, state: Option<PeerState>) {
+        let Self {
+            post,
             node,
             gate,
-            mirror: None,
-        }
-    }
-
-    /// Has the session read the parameters of the plugin at the node again,
-    /// when the node still hosts the instance: all or nothing.
-    pub(super) fn apply<K: AppKey, C: Clock>(
-        self,
-        session: &mut Session<K, C>,
-    ) -> Result<(), PluginApplyError> {
-        let hosted = session
-            .graph
-            .plugins
-            .get(&self.node.erase())
-            .ok_or(PluginApplyError::Gone)?;
-        if !hosted.gate.is(&self.gate) {
-            return Err(PluginApplyError::Stale);
-        }
-        hosted.refresh_values();
-        // Loaded on the main thread, where the instance is called from: the
-        // session's own collector runs it at its next update.
-        if let Some(Mirror { answers, state }) = self.mirror {
-            session.plugins.work.defer(move |main| {
-                answers.mirror_state(main, state.bytes());
-            });
-        }
-        Ok(())
-    }
-}
-
-/// A state the plugin took ([`RestoreStateInProcess::poll`] or
-/// [`RestoreStateOutOfProcess`]), which [`Session::apply`]
-/// takes back.
-///
-/// It names the node and the plugin instance it was cut from.
-#[derive(Debug)]
-#[must_use = "a restored state does nothing until it is applied"]
-pub struct RestoredState(Landed);
-
-impl<F: SessionFloat> Sealed<F> for RestoredState {
-    type Applied = ();
-    type Error = PluginApplyError;
-
-    fn cut(&self) -> &Cut {
-        &self.0.cut
-    }
-
-    fn stale() -> PluginApplyError {
-        PluginApplyError::Stale
-    }
-
-    fn apply_to<K: AppKey, C: Clock<Float = F>>(
-        self,
-        session: &mut Session<K, C>,
-    ) -> Result<(), PluginApplyError> {
-        self.0.apply(session)
+            served,
+        } = self;
+        post.landed(node, gate, state.filter(|_| served));
     }
 }
 
 /// `f32` because a plugin format is `f32` at its FFI.
 impl<K: AppKey, C: Clock<Float = f32>> Session<K, C> {
-    /// The state of the plugin hosted at `node`, to save for `state_use`
-    /// ([`StateUse::Project`] is the state a project keeps): run it on the main
-    /// thread with [`SaveStateInProcess::poll`] or, for a plugin in a plugin
-    /// server, await it ([`SaveStateOutOfProcess`]).
+    /// The state of the plugin declared under `key`, to save for `state_use`
+    /// ([`StateUse::Project`] is the state a project keeps): a [`SaveState`]
+    /// to await.
     ///
     /// # Errors
     ///
-    /// [`NoSuchNode`] when no plugin is hosted at `node`.
-    pub fn save_state(
-        &self,
-        node: &Key<AnyPlugin>,
-        state_use: StateUse,
-    ) -> Result<SaveState, NoSuchNode> {
-        let hosted = self.hosted_at(node)?;
-        Ok(Op::at(
-            hosted,
-            SaveStateOp {
-                gate: hosted.gate.clone(),
-                plugin: hosted.plugin.clone(),
-                state_use,
-            },
-        ))
+    /// [`KeyError`] when `key` names no hosted plugin
+    /// ([`plugin_key`](Self::plugin_key)).
+    pub fn save_state(&self, key: &K, state_use: StateUse) -> Result<SaveState, KeyError<K>> {
+        let node = self.plugin_key(key)?;
+        let hosted = self
+            .hosted_at(&node)
+            .map_err(|_| KeyError::Gone(key.clone()))?;
+        Ok(self.saving(hosted, state_use))
     }
 
-    /// Puts `saved` back into the plugin hosted at `node`: its state, then its
-    /// pending writes, in the one call: run it on the main
-    /// thread with [`RestoreStateInProcess::poll`] or await it
-    /// ([`RestoreStateOutOfProcess`]), then hand its output to
-    /// [`apply`](Self::apply).
+    /// Puts `saved` back into the plugin declared under `key`: its state, then
+    /// its pending writes, in the one call: a [`RestoreState`] to await.
     ///
     /// # Errors
     ///
-    /// [`StateStartError::NoNode`] when no plugin is hosted at `node`;
+    /// [`StateStartError::Key`] when `key` names no hosted plugin;
     /// [`StateStartError::OtherPeer`] when `saved` was saved from another peer
     /// than this plugin (nothing is sent).
-    pub fn restore_state(
+    pub fn restore_state(&self, key: &K, saved: Saved) -> Result<RestoreState, StateStartError<K>> {
+        let node = self.plugin_key(key)?;
+        let hosted = self
+            .hosted_at(&node)
+            .map_err(|_| KeyError::Gone(key.clone()))?;
+        self.restoring(node.erase(), hosted, saved)
+            .map_err(StateStartError::OtherPeer)
+    }
+
+    /// The save of the plugin `hosted`, asked now.
+    pub(super) fn saving(&self, hosted: &HostedPlugin, state_use: StateUse) -> SaveState {
+        let asked = tutti_platform::Instant::now();
+        let race = Race::of(hosted, &self.plugins.timer, asked, hosted.timeouts().state);
+        SaveState {
+            call: Awaiting::new(hosted.handle.save_state(state_use), race),
+            plugin: Some(hosted.plugin.clone()),
+        }
+    }
+
+    /// The restore of `saved` into the plugin `hosted` at `node`, asked now.
+    ///
+    /// # Errors
+    ///
+    /// [`OtherPeer`] when `saved` was saved from another peer than the plugin.
+    pub(super) fn restoring(
         &self,
-        node: &Key<AnyPlugin>,
+        node: NodeKey,
+        hosted: &HostedPlugin,
         saved: Saved,
-    ) -> Result<RestoreState, StateStartError> {
-        let hosted = self.hosted_at(node)?;
+    ) -> Result<RestoreState, OtherPeer> {
         saved
             .state()
-            .check_for(&SavedPeer::Plugin(hosted.plugin.clone()))
-            .map_err(StateStartError::OtherPeer)?;
-        let landed = Landed::of(self, *node, hosted.gate.clone());
-        Ok(Op::at(
-            hosted,
-            RestoreStateOp {
-                landed,
+            .check_for(&SavedPeer::Plugin(hosted.plugin.clone()))?;
+        let asked = tutti_platform::Instant::now();
+        let race = Race::of(hosted, &self.plugins.timer, asked, hosted.timeouts().state);
+        let call = Awaiting::new(hosted.handle.load_state(saved.state().bytes()), race);
+        Ok(RestoreState {
+            call,
+            landing: Some(Restoring {
+                landing: Landing::of(self, node, hosted),
                 saved,
                 handle: hosted.handle.clone(),
                 writes: Arc::clone(&hosted.writes),
-            },
-        ))
+            }),
+        })
     }
 
     /// The record of the plugin hosted at `node`.
-    pub(super) fn hosted_at(
-        &self,
-        node: &Key<AnyPlugin>,
-    ) -> Result<&super::HostedPlugin, NoSuchNode> {
+    pub(super) fn hosted_at(&self, node: &Key<AnyPlugin>) -> Result<&HostedPlugin, NoSuchNode> {
         let node: NodeKey = node.erase();
         self.graph
             .plugins

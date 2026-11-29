@@ -25,8 +25,8 @@ use tutti_graph::NodeKey;
 use tutti_platform::Instant;
 use tutti_plugin_types::StateError;
 
-use super::{ParamValues, PluginLoaded};
-use crate::RecoveryFailure;
+use super::{Gate, ParamValues, PluginLoaded};
+use crate::{PeerState, RecoveryFailure};
 
 /// What a loop's task ended with.
 pub(crate) enum Arrival {
@@ -51,6 +51,15 @@ pub(crate) enum Arrival {
     },
     /// A parameter read ended without a result: its task panicked. The record reads again.
     ParamsLost { node: NodeKey, token: Arc<()> },
+    /// A state restore or a preset load the plugin took: the session reads the
+    /// plugin's parameters again, and loads `mirror` (the restored state of a
+    /// plugin in a server) into its editor-only instance.
+    Landed {
+        node: NodeKey,
+        /// The plugin instance the call was made on.
+        gate: Gate,
+        mirror: Option<PeerState>,
+    },
     /// A state snapshot ended with its state.
     Snapshot {
         node: NodeKey,
@@ -91,7 +100,7 @@ impl Inbox {
 
 /// A task's way back to the session: sends never block, and once the session is gone
 /// they drop what they carry.
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub(crate) struct Post(Sender<Arrival>);
 
 impl Post {
@@ -123,6 +132,11 @@ impl Post {
             asked,
             state,
         });
+    }
+
+    /// A state restore or a preset load the plugin took.
+    pub(crate) fn landed(&self, node: NodeKey, gate: Gate, mirror: Option<PeerState>) {
+        let _ = self.0.send(Arrival::Landed { node, gate, mirror });
     }
 
     /// A reload's way back: sends its end exactly once.

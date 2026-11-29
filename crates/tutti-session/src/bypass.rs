@@ -226,10 +226,9 @@ pub(crate) mod tests {
 
     use tutti_plugin_host::{ParameterChangeSink, PluginHandle, PluginParamValues};
     use tutti_plugin_types::{
-        AnyThread, AutomationMode, AutomationModeError, Health, InProcessParams, OwnBypass,
+        AnyThread, AutomationMode, AutomationModeError, Health, InProcessCalls, OwnBypass,
         ParamFlags, ParamWriteError, ParameterCalls, ParameterInfo, PipelineCounts, PluginFailure,
-        PluginWiring, RenderMode, StateError, StateUse, TerminationReason, bypass_value,
-        is_bypassed,
+        PluginWiring, RenderMode, TerminationReason, bypass_value, is_bypassed,
     };
     use tutti_units::Normalized;
     use tutti_units::ParamId;
@@ -301,7 +300,7 @@ pub(crate) mod tests {
         }
     }
 
-    impl InProcessParams for Plugin {
+    impl InProcessCalls for Plugin {
         tutti_plugin_types::no_parameter_rows!(property_bypass);
 
         /// The way an in-process backend reads it: the plugin's own value, at
@@ -311,10 +310,11 @@ pub(crate) mod tests {
         }
     }
 
+    impl tutti_plugin_types::StateCalls for Plugin {
+        tutti_plugin_types::no_state_rows!(save, load, preset);
+    }
+
     impl AnyThread for Plugin {
-        fn save_state(&self, _: StateUse) -> Result<tutti_plugin_types::PluginState, StateError> {
-            Err(StateError::NoStateRoute)
-        }
         fn set_render_mode(&self, _mode: RenderMode) -> bool {
             false
         }

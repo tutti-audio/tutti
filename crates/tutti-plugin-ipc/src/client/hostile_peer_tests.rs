@@ -22,7 +22,7 @@
 //! unbounded allocation, no panic escaping into the audio thread.
 
 use super::PluginBridge;
-use crate::client::audio::IpcThread;
+use crate::client::audio::{IpcThread, waited_state};
 use crate::transport::shm::RING_SLOTS;
 use crate::{
     AttachedRequest, AudioReply, AudioRequest, AudioSlab, ControlFrame, ControlReply,
@@ -1200,9 +1200,11 @@ fn a_crash_during_save_state_does_not_block_the_caller_forever() {
 
     let bridge = Arc::clone(&mock.bridge);
     let saved = call_within(move || {
-        bridge
-            .audio()
-            .save_state(tutti_plugin_types::StateUse::Project)
+        waited_state(
+            bridge
+                .audio()
+                .save_state(tutti_plugin_types::StateUse::Project),
+        )
     })
     .unwrap_or_else(|waited| {
         panic!(
@@ -1887,9 +1889,11 @@ fn a_state_larger_than_one_frame_arrives_whole() {
 
     let bridge = Arc::clone(&mock.bridge);
     let got = call_within(move || {
-        bridge
-            .audio()
-            .save_state(tutti_plugin_types::StateUse::Project)
+        waited_state(
+            bridge
+                .audio()
+                .save_state(tutti_plugin_types::StateUse::Project),
+        )
     })
     .unwrap_or_else(|w| panic!("save_state on a large state blocked for {w:?}"));
     let got = got.unwrap_or_else(|e| {
@@ -1929,11 +1933,12 @@ fn a_state_object_of_another_length_than_declared_is_rejected() {
             }
             _ => Action::Silent,
         });
-        let err = mock
-            .bridge
-            .audio()
-            .save_state(tutti_plugin_types::StateUse::Project)
-            .expect_err("a state of the wrong length was accepted");
+        let err = waited_state(
+            mock.bridge
+                .audio()
+                .save_state(tutti_plugin_types::StateUse::Project),
+        )
+        .expect_err("a state of the wrong length was accepted");
         assert!(
             matches!(&err, StateError::Rejected(why) if why.contains("declared")),
             "declared {declared}, held {held}: {err:?}"
@@ -1957,11 +1962,12 @@ fn a_declared_state_past_the_limit_is_too_large() {
         })),
         _ => Action::Silent,
     });
-    let err = mock
-        .bridge
-        .audio()
-        .save_state(tutti_plugin_types::StateUse::Project)
-        .expect_err("a state past the limit was accepted");
+    let err = waited_state(
+        mock.bridge
+            .audio()
+            .save_state(tutti_plugin_types::StateUse::Project),
+    )
+    .expect_err("a state past the limit was accepted");
     assert!(
         matches!(err, StateError::TooLarge { bytes, limit }
             if bytes == MAX_STATE_BYTES + 1 && limit == MAX_STATE_BYTES),
@@ -1981,9 +1987,11 @@ fn a_state_frame_without_its_object_ends_the_connection() {
     });
     let bridge = Arc::clone(&mock.bridge);
     let got = call_within(move || {
-        bridge
-            .audio()
-            .save_state(tutti_plugin_types::StateUse::Project)
+        waited_state(
+            bridge
+                .audio()
+                .save_state(tutti_plugin_types::StateUse::Project),
+        )
     })
     .unwrap_or_else(|w| panic!("a missing object left save_state blocked for {w:?}"));
     assert!(got.is_err(), "a state with no object was accepted");
@@ -2090,9 +2098,11 @@ fn a_stalled_save_state_fails_typed_and_leaves_the_bridge_healthy() {
 
     let bridge = Arc::clone(&mock.bridge);
     let got = call_within(move || {
-        bridge
-            .audio()
-            .save_state(tutti_plugin_types::StateUse::Project)
+        waited_state(
+            bridge
+                .audio()
+                .save_state(tutti_plugin_types::StateUse::Project),
+        )
     })
     .unwrap_or_else(|w| panic!("a stalled save_state never returned; blocked for {w:?}"));
     let err = got.expect_err("an unanswered save reported success");
@@ -2175,6 +2185,28 @@ fn a_load_state_refusal_the_server_typed_reaches_the_caller_typed() {
     })
     .unwrap_or_else(|w| panic!("the load never returned; blocked for {w:?}"));
     assert_eq!(got, Err(refusal));
+}
+
+/// **A save the server's plugin failed reaches the caller as the state error
+/// the server typed**, not as a rejection that wraps its text.
+#[test]
+fn a_save_state_failure_the_server_typed_reaches_the_caller_typed() {
+    let refusal = StateError::TooLarge { bytes: 9, limit: 4 };
+    let sent = refusal.clone();
+    let mock = MockServer::start("typed-save-refusal", move |msg| match msg {
+        ControlRequest::SaveState { .. } => Action::Reply(Box::new(ControlReply::Error {
+            error: tutti_plugin_types::ServerError::State(sent.clone()),
+        })),
+        _ => Action::Silent,
+    });
+    assert_eq!(
+        waited_state(
+            mock.bridge
+                .audio()
+                .save_state(tutti_plugin_types::StateUse::Project)
+        ),
+        Err(refusal)
+    );
 }
 
 /// **Another request's reply to a state load is no answer**: the caller is told
@@ -2272,7 +2304,7 @@ fn an_awaited_save_state_is_filled_with_the_servers_state() {
     let answer = mock
         .bridge
         .audio()
-        .save_state_answer(tutti_plugin_types::StateUse::Project);
+        .save_state(tutti_plugin_types::StateUse::Project);
     assert_eq!(
         await_answer(answer),
         Some(Ok(tutti_plugin_types::PluginState::new(bytes)))
@@ -2280,9 +2312,8 @@ fn an_awaited_save_state_is_filled_with_the_servers_state() {
 }
 
 /// **A save states the server's pending writes and the host's together, the
-/// host's the newer**, in both forms: a parameter both hold reads the host's
-/// value, and one only the server holds is kept. Nothing waits for either to
-/// apply.
+/// host's the newer**: a parameter both hold reads the host's value, and one
+/// only the server holds is kept. Nothing waits for either to apply.
 #[test]
 fn a_save_merges_the_servers_pending_writes_under_the_hosts() {
     use tutti_units::Normalized;
@@ -2323,15 +2354,10 @@ fn a_save_merges_the_servers_pending_writes_under_the_hosts() {
         (ParamId::new(1), Normalized::of(0.5)),
         (ParamId::new(2), Normalized::of(0.1)),
     ];
-    let plain = audio
-        .save_state(tutti_plugin_types::StateUse::Project)
-        .expect("saves");
-    assert_eq!(plain.bytes, [1, 2, 3]);
-    assert_eq!(plain.pending, merged, "the plain form");
-    let answered = await_answer(audio.save_state_answer(tutti_plugin_types::StateUse::Project))
-        .expect("answered")
-        .expect("saves");
-    assert_eq!(answered.pending, merged, "the answer form");
+    let saved =
+        waited_state(audio.save_state(tutti_plugin_types::StateUse::Project)).expect("saves");
+    assert_eq!(saved.bytes, [1, 2, 3]);
+    assert_eq!(saved.pending, merged);
 }
 
 /// **A server that never answers a save is cut off by the control lane's
@@ -2355,7 +2381,7 @@ fn an_awaited_save_state_the_server_never_answers_stalls_at_the_lanes_deadline()
     let answer = mock
         .bridge
         .audio()
-        .save_state_answer(tutti_plugin_types::StateUse::Project);
+        .save_state(tutti_plugin_types::StateUse::Project);
     let stalled = await_answer(answer).expect("the lane answered");
     assert!(
         matches!(stalled, Err(StateError::Stalled { after }) if after == STATE_TIMEOUT),
@@ -2384,7 +2410,7 @@ fn an_awaited_load_state_the_server_never_acknowledges_stalls_at_the_lanes_deadl
     let answer = mock
         .bridge
         .audio()
-        .load_state_answer(&[3u8; 128], tutti_plugin_types::StateUse::Project);
+        .load_state(&[3u8; 128], tutti_plugin_types::StateUse::Project);
     let stalled = await_answer(answer).expect("the lane answered");
     assert!(
         matches!(stalled, Err(StateError::Stalled { after }) if after == STATE_TIMEOUT),
@@ -2405,7 +2431,7 @@ fn an_awaited_preset_load_the_server_never_answers_stalls_at_the_lanes_deadline(
     let answer = mock
         .bridge
         .audio()
-        .load_preset_answer(tutti_plugin_types::PresetId::Location("/x.preset".into()));
+        .load_preset(tutti_plugin_types::PresetId::Location("/x.preset".into()));
     let stalled = await_answer(answer).expect("the lane answered");
     assert_eq!(
         stalled,
@@ -2414,7 +2440,7 @@ fn an_awaited_preset_load_the_server_never_answers_stalls_at_the_lanes_deadline(
 }
 
 /// **A preset load answers what the server's plugin answered**, each typed
-/// outcome unchanged, through the awaited and the synchronous path alike.
+/// outcome unchanged.
 #[test]
 fn a_preset_load_reaches_the_client_as_the_servers_plugin_answered() {
     use tutti_plugin_types::{PresetError, PresetId};
@@ -2437,14 +2463,9 @@ fn a_preset_load_reaches_the_client_as_the_servers_plugin_answered() {
         });
         let id = PresetId::Number(3);
         assert_eq!(
-            await_answer(mock.bridge.audio().load_preset_answer(id.clone())),
+            await_answer(mock.bridge.audio().load_preset(id)),
             Some(answer.clone()),
-            "the awaited load answers {answer:?}"
-        );
-        assert_eq!(
-            mock.bridge.audio().load_preset(id),
-            answer,
-            "the synchronous load answers {answer:?}"
+            "the load answers {answer:?}"
         );
     }
 }
@@ -2460,7 +2481,7 @@ fn an_awaited_save_state_the_server_dies_in_is_canceled() {
     let answer = mock
         .bridge
         .audio()
-        .save_state_answer(tutti_plugin_types::StateUse::Project);
+        .save_state(tutti_plugin_types::StateUse::Project);
     assert!(await_answer(answer).is_none(), "no reply was sent");
 }
 
@@ -2803,9 +2824,11 @@ fn a_control_call_on_a_full_queue_is_busy() {
     let refused = mock.bridge.audio().commands_refused_cell();
     let before = refused.get();
     assert_eq!(
-        mock.bridge
-            .audio()
-            .save_state(tutti_plugin_types::StateUse::Project),
+        waited_state(
+            mock.bridge
+                .audio()
+                .save_state(tutti_plugin_types::StateUse::Project)
+        ),
         Err(StateError::Busy)
     );
     assert!(refused.get() > before, "the refusal is counted");

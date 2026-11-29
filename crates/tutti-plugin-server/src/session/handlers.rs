@@ -153,17 +153,15 @@ impl Handle<SaveState> for Session {
             Ok((control.save_state(cx.main, state_use)?, pending))
         });
         // A plugin that fails to serialise is not a transport problem: one
-        // `Error` frame, and the host reports it as a rejection.
-        let (bytes, pending) = saved.map_err(|e| ServerError::SaveFailed {
-            reason: e.to_string(),
-        })?;
+        // `Error` frame carrying the typed state failure.
+        let (bytes, pending) = saved.map_err(|e| ServerError::State(StateError::from(e)))?;
         // Refuse an over-limit state here rather than sending a gigabyte the
         // host is only going to reject.
         if bytes.len() > MAX_STATE_BYTES {
-            return Err(ServerError::StateTooLarge {
-                bytes: bytes.len() as u64,
-                limit: MAX_STATE_BYTES as u64,
-            });
+            return Err(ServerError::State(StateError::TooLarge {
+                bytes: bytes.len(),
+                limit: MAX_STATE_BYTES,
+            }));
         }
         Ok(SavedState { bytes, pending })
     }

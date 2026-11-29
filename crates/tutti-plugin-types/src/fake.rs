@@ -1320,7 +1320,7 @@ pub fn unit_value(value: f64) -> Normalized {
 
 /// The rows of a fake plugin that declares no parameters, for the rows a fake
 /// does not answer itself: `no_parameter_rows!(plain, text)` expands, inside an
-/// `impl ParameterCalls` or `impl InProcessParams`, to those rows, each
+/// `impl ParameterCalls` or `impl InProcessCalls`, to those rows, each
 /// answering "nothing" (an empty list, no value, nothing writable, no
 /// conversion, no gesture, no bypass). Names: `descriptors`, `value`,
 /// `set_value`, `edit`, `plain`, `normalized`, `text`, `from_text`, `bypassed`,
@@ -1399,6 +1399,36 @@ macro_rules! no_parameter_rows {
     (@row property_bypass) => {
         fn set_property_bypass(&self, _bypassed: bool) -> $crate::BypassWrite {
             $crate::BypassWrite::Lost
+        }
+    };
+}
+
+/// The rows of a fake plugin that has no state route, for the rows a fake does
+/// not answer itself: `no_state_rows!(save, load, preset)` expands, inside an
+/// `impl StateCalls`, to those rows, each answering that the plugin has none
+/// ([`StateError::NoStateRoute`], [`PresetError::Unsupported`]).
+#[macro_export]
+macro_rules! no_state_rows {
+    ($($row:ident),* $(,)?) => { $( $crate::no_state_rows!(@row $row); )* };
+    (@row save) => {
+        fn save_state(
+            &self,
+            _state_use: $crate::StateUse,
+        ) -> $crate::Answer<Result<$crate::PluginState, $crate::StateError>> {
+            $crate::Answer::ready(Err($crate::StateError::NoStateRoute))
+        }
+    };
+    (@row load) => {
+        fn load_state(&self, _state: &[u8]) -> $crate::Answer<Result<(), $crate::StateError>> {
+            $crate::Answer::ready(Err($crate::StateError::NoStateRoute))
+        }
+    };
+    (@row preset) => {
+        fn load_preset(
+            &self,
+            _id: &$crate::PresetId,
+        ) -> $crate::Answer<Result<(), $crate::PresetError>> {
+            $crate::Answer::ready(Err($crate::PresetError::Unsupported))
         }
     };
 }

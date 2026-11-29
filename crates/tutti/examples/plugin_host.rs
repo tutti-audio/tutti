@@ -15,12 +15,12 @@
 //! note; the plugin's first parameter is set and dragged (`params()`); its state is saved with
 //! `session.save_state(..)`, written beside the WAV and restored.
 //!
-//! Work is a value the app runs. A load, a state or a preset is `InProcess` (a
-//! plugin that lives in this process: `run(main)` on the main thread) or
-//! `OutOfProcess` (a plugin in a `plugin-server` process: a `Send` future the
-//! server's reply fills). This app awaits the second kind with
-//! `futures_lite::future::block_on`; a host with a frame loop hands it to its own
-//! executor.
+//! A load is `InProcess` (a plugin that lives in this process: `run(main)` on
+//! the main thread) or `OutOfProcess` (a plugin in a `plugin-server` process: a
+//! `Send` future the server's reply fills). A state save or restore and a preset
+//! load are `Send` futures either way, resolved when the plugin answers: this
+//! app awaits them with `futures_lite::future::block_on`; a host with a frame
+//! loop hands them to its own executor.
 //!
 //! The plugin is a [`Plugin`](tutti::Plugin) view (`session.plugin_view(node)`), and what happens to
 //! it is a [`PluginEvent`] in `update()`'s events. The host makes the token on its
@@ -44,28 +44,14 @@ use tutti::plugin::PresetSupport;
 use tutti::plugin::catalog::{CatalogConfig, PluginDb};
 use tutti::session::Peer as _;
 use tutti::{
-    Beat, Bounce, Catalog, Format, LoadPlugin, LoadPreset, MainOutput, MaxBlock, ParamId, Pcm,
-    PluginEvent, Range, RestoreState, SampleRate, Samples, SaveState, Session, SessionEvent,
-    StateUse,
+    Beat, Bounce, Catalog, Format, LoadPlugin, MainOutput, MaxBlock, ParamId, Pcm, PluginDecl,
+    PluginEvent, Range, SampleRate, Samples, Session, SessionEvent, StateUse,
 };
 use tutti_codec::IntDepth;
 use tutti_codec::IntPcm;
 use tutti_units::Normalized;
 
 const RATE: SampleRate = SampleRate::SR_48K;
-
-/// An in-process call, asked again until the plugin's node has let go of the
-/// writes made before it (a drain lasts microseconds).
-fn ready<O: tutti::PluginOp>(
-    mut op: tutti::InProcessOp<O>,
-    main: tutti::plugin::MainThreadMarker,
-) -> Result<O::Output, O::Error> {
-    loop {
-        if let std::task::Poll::Ready(result) = op.poll(main, tutti_platform::Instant::now()) {
-            return result;
-        }
-    }
-}
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args_os().skip(1);
@@ -129,7 +115,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         LoadPlugin::OutOfProcess(load) => block_on(load.into_future())?,
     };
     let loaded = opened.instance();
-    let node = session.apply(opened)?;
+    //    The plugin is declared under an app key, which is what the calls that
+    //    ask the plugin something take (`save_state`, `restore_state`,
+    //    `load_preset`); its node's key comes from it.
+    session
+        .patch(PluginDecl::new("plugin", opened))
+        .map_err(|e| e.to_string())?;
+    let node = session.plugin_key(&"plugin").map_err(|e| e.to_string())?;
 
     // 4. Wire it: the plugin's outputs feed the main output's channels. `node` is a
     //    `Key<AnyPlugin>`: ports come from it as from any node's key
@@ -180,14 +172,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     // 7. Save its state: now, from the plugin (`last_good` is the session's
-    //    crash-recovery copy, up to a snapshot interval old). `save_state`
-    //    makes the work, by where the plugin runs. The state names the plugin it
-    //    came from, so a project that keeps it restores it into that plugin and
-    //    no other (`restore_state`, run, then `apply`).
-    let state = match session.save_state(&node, StateUse::Project)? {
-        SaveState::InProcess(save) => ready(save, main)?,
-        SaveState::OutOfProcess(save) => block_on(save.into_future())?,
-    };
+    //    crash-recovery copy, up to a snapshot interval old). `save_state` is a
+    //    future that resolves when the plugin answers, wherever it runs. The
+    //    state names the plugin it came from, so a project that keeps it
+    //    restores it into that plugin and no other (`restore_state`).
+    let state = block_on(
+        session
+            .save_state(&"plugin", StateUse::Project)
+            .map_err(|e| e.to_string())?,
+    )?;
     let state_path = out.with_extension("state");
     std::fs::write(&state_path, state.state().bytes())?;
     eprintln!(
@@ -196,19 +189,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         state.state().peer(),
         state_path.display()
     );
-    let restored = match session.restore_state(&node, state)? {
-        RestoreState::InProcess(restore) => ready(restore, main)?,
-        RestoreState::OutOfProcess(restore) => block_on(restore.into_future())?,
-    };
-    session.apply(restored)?;
+    block_on(
+        session
+            .restore_state(&"plugin", state)
+            .map_err(|e| e.to_string())?,
+    )?;
 
     // 8. Health and presets. `health()` is one reading of the plugin's life
     //    (running, stalled, dead and about to be written off, or being
     //    reloaded). Presets are part of the plugin's info, read when it loaded:
     //    `support()` says whether the plugin lists them (load a handle with
     //    `load_preset`), loads them from files (`LoadByPath`, CLAP:
-    //    `load_preset_file`) or has none. A load is work the app runs (on the
-    //    main thread, or awaited for a plugin in a server), then applies.
+    //    `load_preset_file`) or has none. A load is a future that resolves when
+    //    the plugin has answered; the session reads the plugin's parameters
+    //    again at the next `update`.
     {
         let info = loaded.info();
         let presets = info.presets();
@@ -217,11 +211,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             support if support.can_list() => {
                 eprintln!("{} preset(s)", presets.len());
                 if let Some(first) = presets.iter().next() {
-                    let loaded = match session.load_preset(&node, &first)? {
-                        LoadPreset::InProcess(load) => ready(load, main)?,
-                        LoadPreset::OutOfProcess(load) => block_on(load.into_future())?,
-                    };
-                    session.apply(loaded)?;
+                    block_on(
+                        session
+                            .load_preset(&"plugin", &first)
+                            .map_err(|e| e.to_string())?,
+                    )?;
                     eprintln!(
                         "loaded {:?}, current {:?}",
                         first.name(),

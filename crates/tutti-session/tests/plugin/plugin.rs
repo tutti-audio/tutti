@@ -14,7 +14,7 @@
 //! skip.
 
 use crate::bounced::bounced;
-use crate::loading::{Block as _, LoadFrom as _, LoadPlugin, Perform as _, Spec};
+use crate::loading::{Block as _, LoadFrom as _, LoadPlugin, Spec};
 use crate::support;
 use tutti_fixtures::block_on;
 use tutti_plugin_db::Hosting;
@@ -104,9 +104,10 @@ fn latency(s: &Session, node: impl Into<NodeKey>) -> Samples {
 /// it, and here this one does.
 fn round_trip(s: &Session, node: Key<AnyPlugin>) {
     let _ = s
-        .save_state(&node, tutti_plugin_types::StateUse::Project)
+        .plugin_view(node)
         .expect("hosted")
-        .perform(tutti_fixtures::main_thread());
+        .handle()
+        .presets(tutti_fixtures::main_thread());
 }
 
 /// Waits (up to 10 s) for the probe's latency to read `want`: the
@@ -440,12 +441,14 @@ fn gain_param(_s: &Session, _node: impl Into<NodeKey>) -> tutti_units::ParamId {
 /// The plugin's own value of `id`, normalized over its declared range: read from the
 /// state the plugin saves, not from the host's mirror.
 fn param(s: &Session, node: &Key<AnyPlugin>, id: tutti_units::ParamId) -> Option<f64> {
-    let state = s
-        .save_state(node, tutti_plugin_types::StateUse::Project)
-        .ok()?
-        .perform(tutti_fixtures::main_thread())
-        .ok()?;
-    tutti_clap_test_plugin::saved_normalized(state.bytes(), id.get())
+    let state = tutti_fixtures::block_on(
+        s.plugin_view(*node)
+            .ok()?
+            .handle()
+            .save_state(tutti_plugin_types::StateUse::Project),
+    )?
+    .ok()?;
+    tutti_clap_test_plugin::saved_normalized(&state.bytes, id.get())
 }
 
 /// Whether a read-back value is the 0.25 that was set (it passes through the

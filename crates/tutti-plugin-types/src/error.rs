@@ -154,18 +154,13 @@ pub enum PluginLearnError {
 /// came from another plugin), while [`PluginCrashed`](Self::PluginCrashed) means
 /// stop using this plugin and [`NoStateRoute`](Self::NoStateRoute) means never
 /// offer the operation again for this backend.
-#[derive(thiserror::Error, Debug, Clone, PartialEq, Eq)]
+#[derive(thiserror::Error, Debug, Clone, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub enum StateError {
     /// The plugin process is gone. Permanent — every later call answers the same.
     #[error("plugin subprocess has crashed")]
     PluginCrashed,
-
-    /// The plugin was not asked: the node it was cut from was removed, or
-    /// another plugin instance replaced it, since the work was made.
-    #[error("the plugin is no longer at its node; the plugin was not asked")]
-    Lost,
 
     /// The request could not be queued: the bridge's command queue is full,
     /// behind blocks it has not sent yet. The session is healthy and nothing

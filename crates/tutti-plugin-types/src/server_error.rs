@@ -3,7 +3,7 @@
 
 use thiserror::Error;
 
-use crate::LoadStage;
+use crate::{LoadStage, StateError};
 
 /// Why the plugin-server failed a request.
 ///
@@ -54,20 +54,10 @@ pub enum ServerError {
         /// Why.
         reason: String,
     },
-    /// The plugin failed to save its state.
-    #[error("failed to save state: {reason}")]
-    SaveFailed {
-        /// The plugin's own message.
-        reason: String,
-    },
-    /// The plugin's state is over the transport's limit.
-    #[error("plugin state is {bytes} bytes, over the {limit}-byte limit")]
-    StateTooLarge {
-        /// The state's length.
-        bytes: u64,
-        /// The limit.
-        limit: u64,
-    },
+    /// The plugin's state could not be saved: the plugin's own failure, or a
+    /// state over the transport's limit, as the host reads it.
+    #[error("{0}")]
+    State(StateError),
     /// The state could not be made into a shared object to send.
     #[error("the state could not be made into an object: {reason}")]
     StateNotShared {

@@ -24,8 +24,8 @@ fn client::audio::AudioBridge::current_preset
 fn client::audio::AudioBridge::dropped_midi_cell
 fn client::audio::AudioBridge::dropped_parameter_events
 fn client::audio::AudioBridge::is_crashed
-fn client::audio::AudioBridge::load_preset_answer
-fn client::audio::AudioBridge::load_state_answer
+fn client::audio::AudioBridge::load_preset
+fn client::audio::AudioBridge::load_state
 fn client::audio::AudioBridge::parameter
 fn client::audio::AudioBridge::parameter_answer
 fn client::audio::AudioBridge::parameters
@@ -34,7 +34,6 @@ fn client::audio::AudioBridge::pending_edits
 fn client::audio::AudioBridge::presets
 fn client::audio::AudioBridge::rate_refusal
 fn client::audio::AudioBridge::save_state
-fn client::audio::AudioBridge::save_state_answer
 fn client::audio::AudioBridge::set_listener
 fn client::audio::AudioBridge::set_render_mode
 fn client::audio::payload_pool::PayloadPool::new

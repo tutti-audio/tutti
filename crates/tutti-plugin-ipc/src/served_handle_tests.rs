@@ -493,7 +493,9 @@ fn handle_save_state_roundtrip() {
             _ => Vec::new(),
         });
 
-    let state = handle.save_state(tutti_plugin_types::StateUse::Project);
+    let state = crate::client::audio::waited_state(
+        handle.save_state(tutti_plugin_types::StateUse::Project),
+    );
     assert_eq!(
         state.expect("mock answered").bytes,
         vec![0xDE, 0xAD, 0xBE, 0xEF]

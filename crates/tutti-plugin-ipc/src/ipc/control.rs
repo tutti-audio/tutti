@@ -11,17 +11,18 @@ use tutti_plugin_types::{
     Answer, AnyThread, AutomationMode, AutomationModeError, BypassWrite, ContentScale, Control,
     Driven, EditOutcome, EditPasses, EditorCapabilities, EditorOpened, EditorWindow, Features,
     Health, MainThreadMarker, MidiAssignment, MidiMapApplied, ModeAnswer, ModeTold,
-    OutOfProcessParams, ParamAskError, ParamEdit, ParamRole, ParamWriteError, ParameterCalls,
+    OutOfProcessCalls, ParamAskError, ParamEdit, ParamRole, ParamWriteError, ParameterCalls,
     ParameterInfo, PipelineCounts, PluginDescriptor, PluginError, PluginFailure, PluginLearnError,
-    PluginPreset, PluginResult, PluginTail, PluginWiring, PresetId, ProcessWake, RateRefusal,
-    RenderMode, RenderModeSupport, Request, Samples, StateError, StateUse, TerminationReason, Told,
-    TrackInfo, WindowHandle, Writes, write_bypass_parameter,
+    PluginPreset, PluginResult, PluginTail, PluginWiring, PresetError, PresetId, ProcessWake,
+    RateRefusal, RenderMode, RenderModeSupport, Request, Samples, StateCalls, StateError, StateUse,
+    TerminationReason, Told, TrackInfo, WindowHandle, Writes, write_bypass_parameter,
 };
 use tutti_rt::PushError;
 use tutti_units::Normalized;
 use tutti_units::ParamId;
 
 use super::{Ipc, IpcController};
+use crate::client::audio::{waited_preset, waited_state};
 
 /// A parameter question's figure, waited for on the caller's thread: what the
 /// served `Control` answers until P5-7 deletes it. `None` when there is none.
@@ -220,19 +221,37 @@ macro_rules! served_app {
             }
         }
 
-        impl OutOfProcessParams for $ty {}
+        impl OutOfProcessCalls for $ty {
+            fn mirror_state(&self, main: MainThreadMarker, state: &[u8]) {
+                self.link.bridge.mirror_state(main, state);
+            }
+        }
 
-        impl AnyThread for $ty {
-            /// The host's writes the server has not answered for, and the
-            /// server's own control's, are stated beside the bytes; the save
-            /// never waits for them.
+        /// Each call is a request on the bridge's control lane, answered at
+        /// the server's reply or at its deadline. The host's writes the server
+        /// has not answered for, and the server's own control's, are stated
+        /// beside a save's bytes; a save never waits for a block.
+        impl StateCalls for $ty {
             fn save_state(
                 &self,
                 state_use: StateUse,
-            ) -> Result<tutti_plugin_types::PluginState, StateError> {
+            ) -> Answer<Result<tutti_plugin_types::PluginState, StateError>> {
                 self.link.bridge.audio().save_state(state_use)
             }
 
+            fn load_state(&self, state: &[u8]) -> Answer<Result<(), StateError>> {
+                self.link
+                    .bridge
+                    .audio()
+                    .load_state(state, StateUse::Project)
+            }
+
+            fn load_preset(&self, id: &PresetId) -> Answer<Result<(), PresetError>> {
+                self.link.bridge.audio().load_preset(id.clone())
+            }
+        }
+
+        impl AnyThread for $ty {
             fn set_render_mode(&self, mode: RenderMode) -> bool {
                 self.link.set_render_mode(mode)
             }
@@ -366,8 +385,8 @@ macro_rules! served_app {
                 &mut self,
                 _main: MainThreadMarker,
                 id: &PresetId,
-            ) -> Result<(), tutti_plugin_types::PresetError> {
-                self.link.bridge.audio().load_preset(id.clone())
+            ) -> Result<(), PresetError> {
+                waited_preset(StateCalls::load_preset(self, id))
             }
         }
 
@@ -442,10 +461,7 @@ macro_rules! served_app {
                 _main: MainThreadMarker,
                 state_use: StateUse,
             ) -> PluginResult<Vec<u8>> {
-                self.link
-                    .bridge
-                    .audio()
-                    .save_state(state_use)
+                waited_state(StateCalls::save_state(self, state_use))
                     .map(|state| state.bytes)
                     .map_err(PluginError::StateFailed)
             }
