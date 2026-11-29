@@ -224,7 +224,9 @@ impl<F: Float> Hearing<F> {
     #[inline]
     pub(crate) fn write(&mut self, block: Interleaved<'_, F>) {
         if let Some(writer) = self.writer.as_mut() {
-            writer.push_interleaved(block);
+            // A tap whose reader is gone is retired by the graph, which
+            // stops writing it; until then the chunk has nowhere to go.
+            let _ = writer.push_interleaved(block);
         }
     }
 }
