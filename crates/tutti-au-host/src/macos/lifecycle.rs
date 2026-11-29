@@ -162,7 +162,7 @@ impl AuLoaded {
         // callback is installed on the main thread, before `AudioUnitInitialize`
         // as the host's own tests do, and held for the activation. A failed
         // initialize drops it, which withdraws it.
-        let (midi_out, midi_out_refusal) = match MidiOut::install(self.unit()) {
+        let (midi_out, midi_out_refusal) = match MidiOut::install(self.unit(), self.panics()) {
             Ok(installed) => (installed, None),
             Err(refused) => (None, Some(refused.to_string())),
         };
@@ -174,7 +174,12 @@ impl AuLoaded {
         let unit = self.unit().clone();
         // The renderer owns the heap-pinned scratch the input callback reads,
         // and withdraws that callback before freeing it.
-        let renderer = Renderer::new(&unit, self.config().channels, self.config().block_size);
+        let renderer = Renderer::new(
+            &unit,
+            self.config().channels,
+            self.config().block_size,
+            self.panics(),
+        );
         // The pre-render notify that schedules a block's automation at its
         // frames. A unit that refuses it still renders; its points are then
         // written at the block head.
@@ -182,7 +187,7 @@ impl AuLoaded {
         let notify = {
             let stage = Arc::clone(&stage);
             let render_unit = unit.render_unit();
-            RenderNotify::new(&unit, move |notification| {
+            RenderNotify::new(&unit, self.panics(), move |notification| {
                 schedule_pending(&stage, &render_unit, &notification);
             })
             .ok()

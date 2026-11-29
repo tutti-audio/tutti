@@ -792,7 +792,7 @@ fn harmony_values_round_trip_through_a_list() {
         text: event_text("staccato"),
     };
 
-    let list = EventList::input();
+    let list = EventList::input(tutti_fixtures::panic_tally());
     let mut stage = list.begin();
     for event in [
         chord.to_event(&mut stage),
@@ -1544,7 +1544,7 @@ mod message {
                 .expect("7-bit bytes")
                 .map(|ump| (at(7), ump))
                 .collect();
-            let list = EventList::input();
+            let list = EventList::input(tutti_fixtures::panic_tally());
             assert!(Stager::default().stage(
                 &list,
                 &InputEvents {
@@ -1568,7 +1568,7 @@ mod message {
     /// event for it (the least it holds), which is what `midi_dropped` reports.
     #[test]
     fn an_output_list_the_plugin_holds_is_counted_lost() {
-        let list = EventList::input();
+        let list = EventList::input(tutti_fixtures::panic_tally());
         let mut stream = OutputStream::new();
         let mut out = tutti_plugin_types::RtMidiEvents::new();
         {
@@ -1597,7 +1597,7 @@ mod message {
                 ))
             })
             .collect();
-        let list = EventList::input();
+        let list = EventList::input(tutti_fixtures::panic_tally());
         let mut stager = Stager::default();
         assert!(stager.stage(
             &list,
@@ -1768,7 +1768,7 @@ fn events_with_no_ump_form_are_counted_lost() {
 #[test]
 fn a_plugins_parameter_run_assembles_across_blocks() {
     let drain = |translator: &mut OutputStream, controls: &[(u8, i8)]| {
-        let list = EventList::input();
+        let list = EventList::input(tutti_fixtures::panic_tally());
         let mut staging = list.begin();
         for &(control, value) in controls {
             let event = Event::at(0, Payload::LegacyCcOut(legacy_cc(control, 0, value, 0)));
@@ -1903,7 +1903,7 @@ fn a_run_and_a_note_through_a_full_list_are_still_read() {
     use vst3::Steinberg::Vst::NoteExpressionTypeIDs_ as Ids;
 
     let drain = |stream: &mut OutputStream, events: Vec<Event>| {
-        let list = EventList::input();
+        let list = EventList::input(tutti_fixtures::panic_tally());
         let mut staging = list.begin();
         for event in events {
             assert!(staging.push(event));

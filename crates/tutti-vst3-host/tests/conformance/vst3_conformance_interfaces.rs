@@ -568,7 +568,7 @@ fn the_factory_flag_word_is_read_not_discarded() {
     let mut read = 0usize;
     let mut unicode = 0usize;
     for (name, path) in sample_plugins() {
-        let Ok(library) = Library::load(&path) else {
+        let Ok(library) = Library::load(&path, crate::active::panics()) else {
             continue;
         };
         let Some(info) = library.factory_info() else {

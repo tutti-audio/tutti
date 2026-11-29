@@ -15,7 +15,7 @@ use coreaudio_sys::{
 use crate::error::{Error, Result, check};
 use crate::property::{Element, Scope};
 use crate::unit::{Inner, Unit};
-use tutti_plugin_types::ffi_guard;
+use tutti_rt::PanicTally;
 
 // ---------------------------------------------------------------- raw FFI
 //
@@ -344,7 +344,8 @@ impl AuParameterListener {
     const NOTIFICATION_INTERVAL: f32 = 0.200;
     const VALUE_CHANGE_GRANULARITY: f32 = 0.010;
 
-    /// Registers a listener on `unit`, delivering events to `callback`.
+    /// Registers a listener on `unit`, delivering events to `callback`; a
+    /// panic in `callback` is contained by `panics`.
     ///
     /// The listener starts out watching **nothing**. AudioToolbox requires each
     /// parameter and each event type to be subscribed explicitly, so call
@@ -359,12 +360,12 @@ impl AuParameterListener {
     ///
     /// # Errors
     /// Returns the `OSStatus` if AudioToolbox refuses to create the listener.
-    pub fn new<F>(unit: &Unit, callback: F) -> Result<Self>
+    pub fn new<F>(unit: &Unit, panics: PanicTally, callback: F) -> Result<Self>
     where
         F: Fn(AuEvent) + Send + Sync + 'static,
     {
         let callback = Arc::new(callback);
-        // The block AudioToolbox calls. Everything runs under `ffi_guard`:
+        // The block AudioToolbox calls. Everything runs under `panics`:
         // this is invoked through a C function pointer from libdispatch, and a
         // Rust panic crossing that frame is undefined behaviour.
         //
@@ -380,7 +381,7 @@ impl AuParameterListener {
                 // Everything runs under the guard: this is invoked through a C
                 // function pointer from libdispatch, and a Rust panic crossing
                 // that frame is undefined behaviour. A panic drops one event.
-                ffi_guard((), || {
+                panics.run((), || {
                     let event = event.cast::<AudioUnitEvent>();
                     // SAFETY: AudioToolbox passes a valid `const AudioUnitEvent *`
                     // for the duration of the call; the block signature spells it

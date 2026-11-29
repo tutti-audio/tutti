@@ -1,13 +1,13 @@
 //! [`Out`], the out-parameter a COM method writes through. The panic guard the
-//! methods run their bodies in is
-//! [`ffi_guard`](tutti_plugin_types::ffi_guard).
+//! methods run their bodies in is their object's
+//! [`PanicTally`](tutti_rt::PanicTally).
 
 /// An out-parameter a plugin passed to a COM method: null (the plugin wants no
 /// answer) or valid for one write for the length of the call.
 ///
 /// It is the one place the host writes through a plugin's out-pointer, so the
 /// null check and the SAFETY argument are made once. Build it before the
-/// [`ffi_guard`](tutti_plugin_types::ffi_guard) and set it to the "nothing" answer
+/// object's [`PanicTally`](tutti_rt::PanicTally) and set it to the "nothing" answer
 /// first, so a panic in the body leaves the plugin a defined value.
 pub(crate) struct Out<T>(*mut T);
 

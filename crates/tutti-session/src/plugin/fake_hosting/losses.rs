@@ -427,3 +427,55 @@ fn refused_off_thread_calls_are_counted_per_plugin() {
         "the incoming plugin's adds"
     );
 }
+
+/// **A plugin's panicked host callbacks are read per plugin, apart from the
+/// session's own panicked round trips, and a swap keeps the outgoing plugin's
+/// count.**
+#[test]
+fn panicked_callbacks_are_counted_per_plugin() {
+    let (mut s, node, _counters, fake) = hosted();
+    let (_other, _, _, other_fake) = hosted();
+    let read = |s: &Session, node: NodeKey| {
+        s.plugin_view(node)
+            .expect("hosted")
+            .diagnostics()
+            .panicked_callbacks()
+    };
+    assert_eq!(read(&s, node), tutti_units::Calls::ZERO);
+    fake.panic_callbacks(2);
+    other_fake.panic_callbacks(7);
+    assert_eq!(
+        read(&s, node),
+        tutti_units::Calls::new(2),
+        "another plugin's count is not this one's"
+    );
+    assert_eq!(
+        s.plugin_view(node)
+            .expect("hosted")
+            .diagnostics()
+            .panicked_round_trips(),
+        tutti_units::Calls::ZERO,
+        "the session's own round trips are another count"
+    );
+
+    let (incoming, incoming_fake) = handle();
+    let swapped = Counters::new();
+    let outgoing = s.graph.plugins.get_mut(&node).unwrap().replace(
+        incoming,
+        swapped.controls.clone(),
+        plugin(),
+        None,
+    );
+    drop(outgoing);
+    assert_eq!(
+        read(&s, node),
+        tutti_units::Calls::new(2),
+        "the outgoing plugin's count stays"
+    );
+    incoming_fake.panic_callbacks(3);
+    assert_eq!(
+        read(&s, node),
+        tutti_units::Calls::new(5),
+        "the incoming plugin's adds"
+    );
+}

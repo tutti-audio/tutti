@@ -668,6 +668,11 @@ impl Control for AuLoaded {
         tutti_units::Calls::ZERO
     }
 
+    /// The plugin's calls into a host callback that panicked, each contained.
+    fn panicked_callbacks(&self) -> tutti_units::Calls {
+        self.panicked_callbacks.get()
+    }
+
     /// Audio Unit has no host log a plugin writes to: none is lost.
     fn log_lines_lost(&self) -> tutti_units::Losses {
         tutti_units::Losses::NONE

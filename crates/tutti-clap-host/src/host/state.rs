@@ -328,6 +328,9 @@ pub struct HostState {
     /// The `[main-thread]` callbacks the plugin made from another thread,
     /// refused. Added to from any thread.
     pub refused_off_thread: tutti_rt::TallyWriter<u64>,
+    /// The plugin's calls into a host callback that panicked, each contained.
+    /// Added to from any thread.
+    pub panicked_callbacks: tutti_rt::Tally<tutti_units::Calls>,
     /// The id `clap.log` lines are tagged with. Set once, at load, from the
     /// descriptor; a line before then carries an empty id.
     pub plugin_id: OnceLock<String>,
@@ -364,12 +367,20 @@ impl HostState {
             gui: GuiState::new(),
             lines: LineSink::new(writer),
             refused_off_thread: tutti_rt::tally().writer(),
+            panicked_callbacks: tutti_rt::tally(),
             plugin_id: OnceLock::new(),
             timer: TimerState::new(),
             posix_fds: PosixFdState::new(),
             transport: TransportState::new(),
             track: TrackState::new(),
         }
+    }
+
+    /// The guard a callback of this instance runs in: a panic in it counts in
+    /// `panicked_callbacks`.
+    #[must_use]
+    pub(crate) fn panics(&self) -> tutti_rt::PanicTally {
+        tutti_rt::PanicTally::new(self.panicked_callbacks.writer())
     }
 
     /// Reads a latch and clears it in one atomic step, returning whether it was

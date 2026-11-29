@@ -6,10 +6,11 @@ use std::os::raw::c_void;
 
 use tutti_buffers::{Planes, PlanesMut, Sample};
 use tutti_plugin_types::ChannelLayout;
+use tutti_rt::PanicTally;
 
 use coreaudio_sys::{AudioBuffer, AudioBufferList, AudioTimeStamp, AudioUnitRenderActionFlags};
 
-use crate::callback::with_state_mut;
+use crate::callback::{Guarded, with_state_mut};
 use crate::error::{Error, Result, check};
 use crate::property::{Element, Scope, SetRenderCallback};
 use crate::status::CANNOT_DO_IN_CURRENT_CONTEXT;
@@ -133,10 +134,18 @@ pub(crate) struct RenderScratch {
     /// [`reset_position`](Self::reset_position); see that method for why a
     /// discontinuity restarts it rather than seeking it.
     sample_position: f64,
+    /// Contains a panic in the unit's input callback.
+    panics: PanicTally,
+}
+
+impl Guarded for RenderScratch {
+    fn panics(&self) -> &PanicTally {
+        &self.panics
+    }
 }
 
 impl RenderScratch {
-    pub(crate) fn new(layout: BusLayout, block_size: u32) -> Self {
+    pub(crate) fn new(layout: BusLayout, block_size: u32, panics: PanicTally) -> Self {
         let out_ch = layout.outputs.count() as usize;
         let in_ch = if layout.has_input {
             layout.inputs.count() as usize
@@ -155,6 +164,7 @@ impl RenderScratch {
             outputs,
             inputs,
             sample_position: 0.0,
+            panics,
         }
     }
 
@@ -267,10 +277,10 @@ impl std::fmt::Debug for Renderer {
 unsafe impl Send for Renderer {}
 
 impl Renderer {
-    /// Allocates the scratch for `layout` and `block_size` frames. Nothing is
-    /// installed on the unit yet.
-    pub fn new(unit: &Unit, layout: BusLayout, block_size: u32) -> Self {
-        let scratch = Box::new(RenderScratch::new(layout, block_size));
+    /// Allocates the scratch for `layout` and `block_size` frames, its input
+    /// callback contained by `panics`. Nothing is installed on the unit yet.
+    pub fn new(unit: &Unit, layout: BusLayout, block_size: u32, panics: PanicTally) -> Self {
+        let scratch = Box::new(RenderScratch::new(layout, block_size, panics));
         Self {
             unit: unit.clone(),
             // `Box::into_raw` never returns null.
@@ -1060,6 +1070,7 @@ mod tests {
                 has_input: true,
             },
             64,
+            tutti_fixtures::panic_tally(),
         );
 
         assert_eq!(scratch.position(), 0.0, "a fresh cursor starts at zero");
@@ -1088,6 +1099,7 @@ mod tests {
                 has_input: true,
             },
             block,
+            tutti_fixtures::panic_tally(),
         )
     }
 
@@ -1233,6 +1245,7 @@ mod tests {
                 has_input: true,
             },
             4,
+            tutti_fixtures::panic_tally(),
         );
 
         let (a, b) = ([1.0f64; 4], [2.0f64; 4]);
@@ -1334,6 +1347,7 @@ mod tests {
                 has_input: true,
             },
             512,
+            tutti_fixtures::panic_tally(),
         );
 
         // The AU offers room for 8 frames but asks for 64. Sentinels past the
@@ -1391,6 +1405,7 @@ mod tests {
                 has_input: true,
             },
             512,
+            tutti_fixtures::panic_tally(),
         );
         let mut descs = [(std::ptr::null_mut::<f32>(), 256u32)];
         let (_storage, abl) = make_abl(&mut descs);
@@ -1426,6 +1441,7 @@ mod tests {
                 has_input: true,
             },
             512,
+            tutti_fixtures::panic_tally(),
         );
         let mut chan = vec![f32::from_bits(0xDEAD_BEEF); 8];
         let mut descs = [(chan.as_mut_ptr(), 0u32)];
@@ -1450,6 +1466,7 @@ mod tests {
                 has_input: true,
             },
             512,
+            tutti_fixtures::panic_tally(),
         );
         let mut descs = [(std::ptr::null_mut::<f32>(), 0u32)];
         let (_storage, abl) = make_abl(&mut descs);
@@ -1490,6 +1507,7 @@ mod tests {
                 has_input: true,
             },
             512,
+            tutti_fixtures::panic_tally(),
         );
         let ref_con = &scratch as *const RenderScratch as *mut c_void;
         let mut flags: AudioUnitRenderActionFlags = 0;
@@ -1561,6 +1579,7 @@ mod tests {
                 has_input: true,
             },
             64,
+            tutti_fixtures::panic_tally(),
         );
         assert!(matches!(
             renderer.render(65),

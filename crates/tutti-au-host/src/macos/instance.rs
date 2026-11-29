@@ -88,6 +88,9 @@ pub struct AuLoaded {
     pub(crate) retired_marks: Vec<Arc<Marks>>,
     /// The host gesture values the unit refused ([`Control::refused_edits`](tutti_plugin_types::Control::refused_edits)).
     pub(crate) refused: tutti_rt::Tally<u64>,
+    /// The plugin's calls into a host callback that panicked, each contained
+    /// ([`panics`](Self::panics)). Added to from the unit's render thread.
+    pub(crate) panicked_callbacks: tutti_rt::Tally<tutti_units::Calls>,
     /// The host's gestures toward the unit, drained on
     /// [`flush_edits`](tutti_plugin_types::Control::flush_edits).
     pub(crate) host_edits: Arc<tutti_plugin_types::HostEdits>,
@@ -126,6 +129,12 @@ impl std::fmt::Debug for AuLoaded {
 }
 
 impl AuLoaded {
+    /// The guard a callback of this unit runs in: a panic in it counts in
+    /// [`panicked_callbacks`](Self::panicked_callbacks).
+    pub(crate) fn panics(&self) -> tutti_rt::PanicTally {
+        tutti_rt::PanicTally::new(self.panicked_callbacks.writer())
+    }
+
     /// Instantiates and applies the initial stream configuration. `work` is where
     /// the unit's drop off the main thread hands its close.
     ///
@@ -230,6 +239,7 @@ impl AuLoaded {
             ranges,
             retired_marks: Vec::new(),
             refused: tutti_rt::tally(),
+            panicked_callbacks: tutti_rt::tally(),
             host_edits: std::sync::Arc::new(tutti_plugin_types::HostEdits::new()),
             descriptor,
             offline: false,
@@ -269,6 +279,7 @@ impl AuLoaded {
         if self.watch.is_none() {
             self.watch = PropertyWatch::install(
                 self.handle.unit(),
+                self.panics(),
                 Arc::clone(&self.requests),
                 Arc::clone(&self.edits),
                 self.ranges.ids(),
@@ -385,7 +396,7 @@ impl AuLoaded {
         let callbacks = self
             .transport
             .take()
-            .unwrap_or_else(|| HostCallbacks::new(self.handle.unit()));
+            .unwrap_or_else(|| HostCallbacks::new(self.handle.unit(), self.panics()));
         // A refusal drops what was made, so nothing is kept for a unit that did
         // not take the callbacks, and a re-install after one starts afresh.
         callbacks.install()?;
@@ -578,6 +589,7 @@ impl AuLoaded {
     {
         Ok(crate::render_notify::RenderNotify::new(
             self.unit(),
+            self.panics(),
             callback,
         )?)
     }
@@ -782,7 +794,7 @@ impl AuLoaded {
     /// either: a panic escaping `sink` is caught and reported as a render error
     /// rather than unwinding into AudioToolbox.
     pub fn install_midi_output(&mut self, sink: MidiOutSink) -> Result<AuMidiOutput> {
-        Ok(midi_out::install(self.unit(), sink)?)
+        Ok(midi_out::install(self.unit(), sink, self.panics())?)
     }
 
     /// Tells the AU where it sits in the host's project — `"track 3"`.

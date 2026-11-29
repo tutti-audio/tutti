@@ -255,8 +255,8 @@ fn a_host_property_write_reaches_a_property_listener() {
     let mut au = DELAY.open(RATE, BLOCK);
 
     let log = EventLog::default();
-    let listener =
-        AuParameterListener::new(au.unit(), log.sink()).expect("create a listener on AUDelay");
+    let listener = AuParameterListener::new(au.unit(), tutti_fixtures::panic_tally(), log.sink())
+        .expect("create a listener on AUDelay");
     listener
         .watch_property(BypassEffect::ID, EventAddress::GLOBAL)
         .expect("watch_property on kAudioUnitProperty_BypassEffect");
@@ -297,7 +297,8 @@ fn a_property_listener_does_not_receive_properties_it_did_not_watch() {
     let mut au = DISTORTION.open(RATE, BLOCK);
 
     let log = EventLog::default();
-    let listener = AuParameterListener::new(au.unit(), log.sink()).expect("create a listener");
+    let listener = AuParameterListener::new(au.unit(), tutti_fixtures::panic_tally(), log.sink())
+        .expect("create a listener");
     listener
         .watch_property(Latency::ID, EventAddress::GLOBAL)
         .expect("watch_property on kAudioUnitProperty_Latency");
@@ -361,8 +362,8 @@ fn two_watched_properties_arrive_under_their_own_ids() {
     let mut au = DISTORTION.open(RATE, BLOCK);
 
     let log = EventLog::default();
-    let listener =
-        AuParameterListener::new(au.unit(), log.sink()).expect("create a listener on AUDistortion");
+    let listener = AuParameterListener::new(au.unit(), tutti_fixtures::panic_tally(), log.sink())
+        .expect("create a listener on AUDistortion");
     listener
         .watch_property(PresentPreset::ID, EventAddress::GLOBAL)
         .expect("watch PresentPreset");
@@ -421,7 +422,8 @@ fn registration_never_refuses_a_property_id() {
     let mut au = DELAY.open(RATE, BLOCK);
 
     let log = EventLog::default();
-    let listener = AuParameterListener::new(au.unit(), log.sink()).expect("create a listener");
+    let listener = AuParameterListener::new(au.unit(), tutti_fixtures::panic_tally(), log.sink())
+        .expect("create a listener");
 
     for id in [0u32, 999_999, u32::MAX] {
         assert!(
@@ -482,7 +484,8 @@ fn a_dropped_property_listener_stops_delivering() {
     let mut au = DELAY.open(RATE, BLOCK);
 
     let log = EventLog::default();
-    let listener = AuParameterListener::new(au.unit(), log.sink()).expect("create a listener");
+    let listener = AuParameterListener::new(au.unit(), tutti_fixtures::panic_tally(), log.sink())
+        .expect("create a listener");
     listener
         .watch_property(BypassEffect::ID, EventAddress::GLOBAL)
         .expect("watch BypassEffect");
@@ -505,7 +508,8 @@ fn a_dropped_property_listener_stops_delivering() {
     // listener's delivery; the window is.
     let control = EventLog::default();
     let control_listener =
-        AuParameterListener::new(au.unit(), control.sink()).expect("create a control listener");
+        AuParameterListener::new(au.unit(), tutti_fixtures::panic_tally(), control.sink())
+            .expect("create a control listener");
     control_listener
         .watch_property(BypassEffect::ID, EventAddress::GLOBAL)
         .expect("watch BypassEffect on the control");
@@ -812,7 +816,7 @@ fn the_mixer_strip_arity_differs_between_input_and_output_scope() {
 #[test]
 fn is_recording_and_is_cycling_read_their_own_flags() {
     for (recording, cycling) in [(false, false), (true, false), (false, true), (true, true)] {
-        let state = TransportState::new();
+        let state = TransportState::new(tutti_fixtures::panic_tally());
         let mut info = TransportInfo::new(tutti_units::SampleRate::SR_48K)
             .playing(true)
             .recording(recording);
@@ -855,7 +859,7 @@ fn is_recording_and_is_cycling_read_their_own_flags() {
 /// would make a plugin arm itself on load.
 #[test]
 fn a_fresh_transport_state_is_stopped() {
-    let state = TransportState::new();
+    let state = TransportState::new(tutti_fixtures::panic_tally());
     assert!(!state.is_playing(), "a fresh transport is stopped");
     assert!(!state.is_recording(), "a fresh transport is not recording");
     assert!(!state.is_cycling(), "a fresh transport is not cycling");

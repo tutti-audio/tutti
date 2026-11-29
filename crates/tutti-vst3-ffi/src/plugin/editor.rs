@@ -39,7 +39,11 @@ impl Parts {
             return Err(EditorError::NoController);
         }
         let view = self.create_view().ok_or(EditorError::NoView)?;
-        let frame = HostPlugFrame::new(self.module.run_loop(), Some(self.owner));
+        let frame = HostPlugFrame::new(
+            self.module.run_loop(),
+            Some(self.owner),
+            self.panics.clone(),
+        );
         // A plugin registers with the module's own run loop (the factory's host
         // context) while `attached` runs; the scope says whose that is.
         let _scope = self.scoped(main);

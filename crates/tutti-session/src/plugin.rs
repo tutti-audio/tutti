@@ -978,6 +978,10 @@ pub(crate) struct HostedPlugin {
     /// banked when a plugin is replaced, so
     /// [`Diagnostics::refused_off_thread_calls`] only grows.
     banked_off_thread: tutti_units::Calls,
+    /// What the plugins before the held one had panicked in a host callback:
+    /// banked with `banked_off_thread`, so
+    /// [`Diagnostics::panicked_callbacks`] only grows.
+    banked_panicked: tutti_units::Calls,
     liveness: Liveness,
     hang: HangDetector,
     status: PluginLiveness,
@@ -1253,6 +1257,7 @@ impl HostedPlugin {
             failed_snapshots: tutti_rt::tally().writer(),
             unlisted_initials: tutti_rt::tally().writer(),
             banked_off_thread: tutti_units::Calls::ZERO,
+            banked_panicked: tutti_units::Calls::ZERO,
             liveness: Liveness::new(),
             hang: HangDetector::default(),
             status: PluginLiveness::Healthy,
@@ -1479,6 +1484,12 @@ impl HostedPlugin {
         self.banked_off_thread + self.handle.refused_off_thread_calls()
     }
 
+    /// The calls into a host callback that panicked, over the record's life:
+    /// the held plugin's and the ones before it.
+    pub(crate) fn panicked_callbacks(&self) -> tutti_units::Calls {
+        self.banked_panicked + self.handle.panicked_callbacks()
+    }
+
     /// What the plugin lost, over the record's life: what the held handle and
     /// node counted, and what the ones before them did.
     pub(crate) fn losses(&self) -> tutti_units::Losses {
@@ -1514,6 +1525,7 @@ impl HostedPlugin {
         self.banked += tutti_units::Losses::lost(self.handle.dropped_parameter_events())
             + tutti_units::Losses::refused(self.handle.refused_edits());
         self.banked_off_thread += self.handle.refused_off_thread_calls();
+        self.banked_panicked += self.handle.panicked_callbacks();
         let (mirror, read) = tutti_plugin_host::PluginParamValues::start(&handle);
         self.mirror = mirror;
         self.param_read = Some(read);

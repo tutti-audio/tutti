@@ -68,7 +68,7 @@ fn ch(n: u8) -> MidiChannel {
 /// `IEventList::getEvent`, as a plugin does.
 fn block(stager: &mut Stager, packets: &[Ump]) -> Vec<Seen> {
     let events: Vec<UmpAt> = packets.iter().map(|&ump| (at(0), ump)).collect();
-    let list = EventList::input();
+    let list = EventList::input(tutti_fixtures::panic_tally());
     assert!(stager.stage(
         &list,
         &InputEvents {

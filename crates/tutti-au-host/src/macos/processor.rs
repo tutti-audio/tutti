@@ -162,12 +162,12 @@ impl MidiOut {
     /// # Errors
     /// The unit refused the callback: it then renders without MIDI output, and
     /// the activation records the refusal ([`AuProcessor::midi_out_refusal`]).
-    pub(crate) fn install(unit: &Unit) -> Result<Option<Self>> {
+    pub(crate) fn install(unit: &Unit, panics: tutti_rt::PanicTally) -> Result<Option<Self>> {
         if midi_out::midi_output_info(unit).is_none_or(|info| info.stream_count() == 0) {
             return Ok(None);
         }
         let queue = MidiQueue::new();
-        let registration = midi_out::install(unit, queue.sink())?;
+        let registration = midi_out::install(unit, queue.sink(), panics)?;
         Ok(Some(Self {
             registration: Some(registration),
             queue,

@@ -407,8 +407,7 @@ impl PluginPart {
 ///
 /// End a session that hosted an in-process plugin with `close` on the main
 /// thread; dropped elsewhere, it leaks those plugins and counts them in
-/// `tutti_plugin_types::MainWork::stranded()`, and `contained_panics()` in
-/// `tutti_plugin_types` is the other process-wide reading. It is a field,
+/// `tutti_plugin_types::MainWork::stranded()`. It is a field,
 /// not a `Drop` of the session, so a session moves to another clock field by field.
 #[derive(Debug)]
 pub(crate) struct EarlyWork(SharedWork, Tasks);
