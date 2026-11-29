@@ -1545,3 +1545,21 @@ fn lines_past_the_slots_are_counted_lost() {
     assert_eq!(unit.logged().len(), 4, "the call's four slots");
     assert_eq!(unit.log_lost(), 2, "the other two");
 }
+
+/// **A line the node had no room to keep is counted lost by the graph, and one
+/// the block's filter would not take is not**: eight pieces of three lines is
+/// 24 lines for the node's eight and the call's four slots. With the filter
+/// open four are logged and the other twenty are lost; with it above the
+/// lines' level none is logged and none is counted.
+#[test]
+fn lines_the_node_had_no_room_for_are_counted_unless_the_filter_drops_them() {
+    for (filter, logged, lost) in [(RtLevel::Debug, 4, 20), (RtLevel::Warn, 0, 0)] {
+        let rig = Rig::new(Some(16), Features::TRANSPORT);
+        rig.lines.store(3, Ordering::Relaxed);
+        let (unit, _controls) = node(&rig, 128, tempo(None));
+        let mut unit = unit.log(LogFilter::new(None, Some(filter)));
+        run_block(&mut unit, 0, 128);
+        assert_eq!(unit.logged().len(), logged, "filter {filter:?}");
+        assert_eq!(unit.log_lost(), lost, "filter {filter:?}");
+    }
+}

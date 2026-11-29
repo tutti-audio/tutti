@@ -9,7 +9,7 @@
 
 use arrayvec::ArrayVec;
 use tutti_buffers::Float;
-use tutti_graph::{Io, Offset, RtLevel, RtRecord, RtValue};
+use tutti_graph::{Io, Offset, RtLevel, RtRecord, RtTarget, RtValue};
 use tutti_plugin_types::{MAX_FAULTS, ProcessOutput};
 use tutti_units::Samples;
 
@@ -24,6 +24,23 @@ const NAMED: usize = ROOM + 1;
 /// record slots, so a block that overflows the slots has a line to hand the
 /// graph for each one it cannot place, and the graph counts them.
 const LINES: usize = 8;
+
+/// The targets and levels a dropped line is counted under.
+const TARGETS: [RtTarget; 2] = [RtTarget::Rt, RtTarget::Plugin];
+const LEVELS: [RtLevel; 5] = [
+    RtLevel::Error,
+    RtLevel::Warn,
+    RtLevel::Info,
+    RtLevel::Debug,
+    RtLevel::Trace,
+];
+
+/// The row and column of a line's target and level in the counts.
+fn slot(line: &RtRecord) -> (usize, usize) {
+    let target = TARGETS.iter().position(|t| *t == line.target());
+    let level = LEVELS.iter().position(|l| *l == line.level());
+    (target.unwrap_or(0), level.unwrap_or(0))
+}
 
 /// What the record says of each count a Processor leaves in its
 /// `ProcessOutput`.
@@ -49,8 +66,8 @@ pub(super) struct Causes {
     answered: bool,
     // The plugin's lines this block, each with the start of its piece.
     lines: ArrayVec<(RtRecord, Offset), LINES>,
-    // Lines that found no room in `lines`.
-    lines_over: usize,
+    // Lines that found no room in `lines`, by target and level.
+    lines_over: [[u64; LEVELS.len()]; TARGETS.len()],
 }
 
 impl Causes {
@@ -61,7 +78,7 @@ impl Causes {
             more: false,
             answered: false,
             lines: ArrayVec::new(),
-            lines_over: 0,
+            lines_over: Default::default(),
         }
     }
 
@@ -71,7 +88,7 @@ impl Causes {
         self.more = false;
         self.answered = false;
         self.lines.clear();
-        self.lines_over = 0;
+        self.lines_over = Default::default();
     }
 
     /// Takes in a piece the Processor ran or failed: the counts in `out` if it
@@ -88,7 +105,8 @@ impl Causes {
         let start = Offset::new(Samples::new(at), Samples::new(size)).unwrap_or(Offset::ZERO);
         for &line in &out.lines {
             if self.lines.try_push((line, start)).is_err() {
-                self.lines_over += 1;
+                let (target, level) = slot(&line);
+                self.lines_over[target][level] += 1;
             }
         }
         self.answered |= !out.unanswered() || failure.is_some();
@@ -124,9 +142,9 @@ impl Causes {
     /// Ends the block: logs each cause the last block did not have, keeps this
     /// block's as the last's, then logs each line at its piece. The call has
     /// four record slots for all of them: a record past them is counted lost by
-    /// the graph. A line this block had no room to keep is handed over too,
-    /// as a record past the slots (they are all taken once the block holds
-    /// more lines than they do), so the graph counts it.
+    /// the graph. A line this block had no room to keep is counted by the graph
+    /// as lost too, by its target and level (`Io::count_lost_lines`), which
+    /// leaves out what the block's filter would not take.
     pub(super) fn finish<F: Float>(&mut self, io: &Io<'_, F>) {
         self.edge(|level, text, n| {
             io.log_plugin(level, text, Offset::ZERO, &[("count", RtValue::U64(n))]);
@@ -134,9 +152,11 @@ impl Causes {
         for (line, at) in &self.lines {
             io.log_line(line, *at);
         }
-        if let Some((line, at)) = self.lines.last() {
-            for _ in 0..self.lines_over {
-                io.log_line(line, *at);
+        for (target, row) in TARGETS.iter().zip(&self.lines_over) {
+            for (level, n) in LEVELS.iter().zip(row) {
+                if *n > 0 {
+                    io.count_lost_lines(*target, *level, *n);
+                }
             }
         }
     }
