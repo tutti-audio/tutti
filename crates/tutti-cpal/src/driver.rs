@@ -68,15 +68,6 @@ where
         }
     }
 
-    /// Returns the rate the graph runs at, as far as this driver knows.
-    ///
-    /// This is the device's rate at [`new`](Self::new), then the
-    /// rate of the last restart whose hook returned `Ok`. A plain
-    /// [`restart`](Self::restart) compares the new device against it.
-    pub fn graph_rate(&self) -> tutti_units::SampleRate {
-        self.host.graph_rate()
-    }
-
     /// Restarts the stream on a (possibly different) output device, which
     /// must run at the rate the graph was built at.
     ///
@@ -98,7 +89,10 @@ where
     /// [`restart_with`](Self::restart_with) to re-rate the graph between
     /// the stop and the start. Otherwise what [`AudioEngine::start`] reports.
     pub fn restart(&mut self, device: impl Into<DeviceSelector>) -> Result<()> {
-        self.restart_with(device, refuse_rate_change(self.host.graph_rate()))
+        self.restart_with(
+            device,
+            refuse_rate_change(self.host.stream().spec().sample_rate),
+        )
     }
 
     /// Restarts like [`restart`](Self::restart), running `rerate` between the
@@ -110,9 +104,9 @@ where
     /// returned `Ok`, so the first block at the new rate renders the
     /// re-rated graph. A hook that fails leaves the stream **stopped** and
     /// its error returned: nothing plays at a rate the graph was not moved
-    /// to. Its `Ok` is the claim that the graph now runs at the spec's rate
-    /// ([`graph_rate`](Self::graph_rate)); after a failure the driver keeps
-    /// the previous rate and [`spec`](OutputStream::spec), so a plain `restart`
+    /// to. Its `Ok` is the claim that the graph now runs at the spec's rate;
+    /// after a failure the driver keeps the previous
+    /// [`spec`](OutputStream::spec), rate included, so a plain `restart`
     /// onto the previous device recovers.
     ///
     /// The hook is also handed a [`Stopped`]: the engine, reachable from the

@@ -358,7 +358,7 @@ fn a_switch_to_a_device_at_another_rate_reports_the_change() {
         "{events:?}"
     );
     assert_eq!(live.sample_rate(), SampleRate::SR_44K1);
-    assert_eq!(live.device().graph_rate(), SampleRate::SR_44K1);
+    assert_eq!(live.device().spec().sample_rate, SampleRate::SR_44K1);
 }
 
 /// **The output policy carries over a clock switch, and a device the map does
@@ -522,7 +522,7 @@ fn a_timer_that_fails_to_start_returns_the_session_running_on_the_card() {
     );
     let mut live = err.into_session();
     assert!(live.device().is_running(), "the card runs again");
-    assert_eq!(live.device().graph_rate(), SampleRate::SR_48K);
+    assert_eq!(live.device().spec().sample_rate, SampleRate::SR_48K);
     assert_eq!(
         *live.device().spec(),
         before,
