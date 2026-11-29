@@ -80,3 +80,20 @@ fn a_declared_nodes_facts_are_read_by_its_key() {
     let _ = s.remove(key).unwrap();
     assert_eq!(s.node(&"delay"), Err(KeyError::Gone("delay")));
 }
+
+/// **A typed reading names its node by key and config**: an undeclared key
+/// answers `Undeclared`, and a key declared with another config `OtherKind`.
+#[test]
+fn a_reading_on_an_undeclared_or_other_kind_key_is_a_named_error() {
+    use tutti_nodes::MultibandCompressorConfig as Multiband;
+    let mut s = session();
+    declare(&mut s, delay(0.25, DelaySync::Free));
+    assert_eq!(
+        s.gain_reduction::<Multiband>(&"ghost", 0),
+        Err(KeyError::Undeclared("ghost"))
+    );
+    assert_eq!(
+        s.gain_reduction::<Multiband>(&"delay", 0),
+        Err(KeyError::OtherKind("delay"))
+    );
+}

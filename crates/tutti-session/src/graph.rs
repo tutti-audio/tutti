@@ -3471,7 +3471,7 @@ impl<F: Float> Graph<F> {
     }
 
     /// The shape of `node`, or the refusal for a key no node has.
-    fn shape_of(&self, node: NodeKey) -> Result<tutti_graph::Shape, NoSuchNode> {
+    pub(crate) fn shape_of(&self, node: NodeKey) -> Result<tutti_graph::Shape, NoSuchNode> {
         if !self.contains(node) {
             return Err(NoSuchNode::new(node));
         }
