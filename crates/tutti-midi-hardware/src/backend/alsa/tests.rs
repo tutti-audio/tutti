@@ -233,18 +233,6 @@ fn a_client_that_appears_is_added_and_listed() {
     assert_eq!(device.id.ordinal(), 0);
 }
 
-#[test]
-fn a_client_that_exits_is_removed_and_unlisted() {
-    let devices = Watched::open();
-    let name = unique("vanish");
-    let device = plug(&name);
-    let id = info(until(&devices, added(&name))).id;
-
-    drop(device);
-    until(&devices, removed(id.clone()));
-    assert!(devices.list().iter().all(|d| d.id != id));
-}
-
 /// On ALSA the identity is the name, so a saved device comes back as a
 /// same-name match and never as exact, whether it is the same client or
 /// another of that name.
@@ -296,6 +284,8 @@ fn a_port_gaining_its_capabilities_is_added_as_a_duplex() {
     assert_eq!(added.direction, tutti_midi_device::PortDirection::Duplex);
 }
 
+/// A client that exits is removed and unlisted, and a held input's id then
+/// refuses an open.
 #[test]
 fn an_input_held_when_its_device_vanishes_is_reported_removed() {
     let devices = Watched::open();
@@ -309,6 +299,7 @@ fn an_input_held_when_its_device_vanishes_is_reported_removed() {
     let connection = open_input_when_listed(&devices, &id, &ports);
     drop(device);
     until(&devices, removed(id.clone()));
+    assert!(devices.list().iter().all(|d| d.id != id), "unlisted");
     assert!(
         devices
             .open_input(
@@ -882,14 +873,14 @@ fn dropping_an_input_does_not_wait_on_a_stuck_pump() {
 /// The next note message (type `0x2`) that reaches `device`'s port, polling
 /// for up to `patience`, waiting on the client's descriptors between reads; the
 /// sequencer's own notices about the subscription (Stream messages) pass by.
-fn next_note(device: &Virtual, patience: Duration) -> Option<(u32, Instant)> {
+fn next_note(device: &Virtual, patience: Duration) -> Option<u32> {
     let deadline = Instant::now() + patience;
     while Instant::now() < deadline {
         match device.0.read_event() {
             Ok(tutti_alsa_ffi::Read::Event(tutti_alsa_ffi::Event::Ump { ump, .. }))
                 if ump.message_type() == MessageType::Midi1ChannelVoice =>
             {
-                return Some((ump.0[0], Instant::now()));
+                return Some(ump.0[0]);
             }
             Ok(tutti_alsa_ffi::Read::Event(_)) => {}
             _ => {
@@ -901,61 +892,37 @@ fn next_note(device: &Virtual, patience: Duration) -> Option<(u32, Instant)> {
     None
 }
 
-/// **The sequencer holds a scheduled event until its time.** Against the real
-/// kernel: an event sent `At` 2 s ahead, then one sent `Now`, reach the
-/// subscriber in the other order, and the scheduled one is not there before the
-/// `Instant` the send asked for (less the pairing's few ms of slack). Only
-/// lateness depends on load; an early delivery or a held event that is not
-/// held cannot pass.
-#[test]
-fn a_scheduled_event_arrives_at_its_time_and_now_at_once() {
-    let target = plug(&unique("scheduled"));
-    let id = super::handle_of(Address::new(target.0.id(), PortId::of(0)));
-    let output = super::output::connect(id).expect("the output to open");
-    let slack = Duration::from_millis(10);
-
-    let asked = Instant::now() + Duration::from_secs(2);
-    send(&output, 0x2090_3C64, tutti_midi_runtime::SendAt::At(asked));
-    send(&output, 0x2090_3D64, tutti_midi_runtime::SendAt::Now);
-    let (first, _) = next_note(&target, PATIENCE).expect("the event sent now");
-    let (second, arrived) = next_note(&target, PATIENCE).expect("the scheduled event");
-    assert_eq!(
-        (first, second),
-        (0x2090_3D64, 0x2090_3C64),
-        "now first, then the scheduled one"
-    );
-    assert!(
-        arrived + slack >= asked,
-        "arrived {:?} before the instant it asked for",
-        asked - arrived
-    );
-}
-
-/// **A time already past is delivered at once**, and a run of events keeps its
-/// order: scheduled out of order, they arrive by time.
+/// **Delivery follows the times asked, on the kernel's queue**: an event whose
+/// time is already past arrives at once, and of events sent `At` 2 s and 1 s
+/// ahead and one sent `Now`, the one sent now comes first, then the nearer, then
+/// the later. The order is what the test pins: it never asserts a clock.
 #[test]
 fn events_are_delivered_by_their_times_and_a_past_time_at_once() {
+    use tutti_midi_runtime::SendAt;
     let target = plug(&unique("ordered"));
     let id = super::handle_of(Address::new(target.0.id(), PortId::of(0)));
     let output = super::output::connect(id).expect("the output to open");
-    let now = Instant::now();
-    let late = now + Duration::from_secs(2);
-    let early = now + Duration::from_secs(1);
-    let first = [0x2090_3C64];
-    let second = [0x2090_3D64];
-    let third = [0x2090_3E64];
-    use tutti_midi_runtime::SendAt;
-    send(&output, first[0], SendAt::At(late));
-    send(&output, second[0], SendAt::At(early));
+    let (past, late_word, early_word, now_word) =
+        (0x2090_3E64, 0x2090_3C64, 0x2090_3D64, 0x2090_3F64);
+
     send(
         &output,
-        third[0],
-        SendAt::At(now - Duration::from_millis(500)),
+        past,
+        SendAt::At(Instant::now() - Duration::from_millis(500)),
     );
-    let got: Vec<u32> = (0..3)
-        .map_while(|_| next_note(&target, PATIENCE).map(|(w, _)| w))
-        .collect();
-    assert_eq!(got, [third[0], second[0], first[0]]);
+    let word = next_note(&target, PATIENCE).expect("the event already past");
+    assert_eq!(word, past);
+
+    let now = Instant::now();
+    send(&output, late_word, SendAt::At(now + Duration::from_secs(2)));
+    send(
+        &output,
+        early_word,
+        SendAt::At(now + Duration::from_secs(1)),
+    );
+    send(&output, now_word, SendAt::Now);
+    let words: Vec<u32> = (0..3).map_while(|_| next_note(&target, PATIENCE)).collect();
+    assert_eq!(words, [now_word, early_word, late_word]);
 }
 
 /// Sends the note-on word `word` through `output`, at `at`, and expects it

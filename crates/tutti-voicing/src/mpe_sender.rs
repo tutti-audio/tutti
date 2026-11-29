@@ -11,7 +11,7 @@ use tutti_midi_protocol::{
 use tutti_ump::{
     Address, Attribute, BendValue, CCNumber, ChannelState, ControlValue, GroupSpan, Message,
     MidiChannel, MidiGroup, NoteId, NoteNumber, NoteVelocity, RegisteredData,
-    RegisteredPerNoteController, Rpn, U7, Ump, Voice2,
+    RegisteredPerNoteController, Rpn, StateValue, U7, Ump, Voice2,
 };
 use tutti_units::{Bipolar, Semitones};
 
@@ -902,9 +902,9 @@ impl Zoned {
                 let member = &mut self.members[member.index()];
                 for state in ChannelState::RESET_ALL_CONTROLLERS {
                     match state.reset_value() {
-                        Some(Voice2::PitchBend(bend)) => member.bend = Some(bend),
-                        Some(Voice2::ChannelPressure(pressure)) => member.pressure = Some(pressure),
-                        _ => {}
+                        Some(StateValue::Bend(bend)) => member.bend = Some(bend),
+                        Some(StateValue::Pressure(pressure)) => member.pressure = Some(pressure),
+                        Some(StateValue::Controller { .. }) | None => {}
                     }
                 }
             }
