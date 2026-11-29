@@ -4,9 +4,11 @@
 use std::num::NonZeroU32;
 
 use tutti_buffers::{ChannelLayout, InterleavedMut};
-use tutti_graph::{Cx, Event, ForkByClone, Io, Node, Offset, OutEvents, Prepare, Shape, Status};
+use tutti_graph::{
+    Cx, Event, ForkByClone, Io, MAX_PORTS, Node, Offset, OutEvents, Prepare, Shape, Status,
+};
 use tutti_nodes::testing::Const;
-use tutti_session::{NodeDecl, ReplaceRefused, Session, SessionEvent};
+use tutti_session::{NodeDecl, PatchError, ReplaceRefused, Session, SessionEvent};
 use tutti_ump::Ump;
 use tutti_units::SampleRate;
 
@@ -257,4 +259,34 @@ fn a_loss_at_a_declared_port_names_the_key_and_one_at_a_keyless_node_is_counted_
         })
         .collect();
     assert_eq!(elsewhere, [2], "{events:?}");
+}
+
+/// **A node with more ports than the graph compiles is refused at the call,
+/// by its key**, not accepted and then refused by every commit: the widest
+/// side is one past `MAX_PORTS` and the session is left as it was.
+#[test]
+fn a_node_with_too_many_ports_is_refused_by_its_key() {
+    let mut s = session();
+    let wide = MAX_PORTS as u16 + 1;
+    assert_eq!(
+        s.patch(NodeDecl::new("w", ForkByClone(Wide { events: wide })))
+            .unwrap_err(),
+        PatchError::TooManyPorts {
+            key: "w",
+            count: usize::from(wide),
+        }
+    );
+    assert!(
+        s.key::<ForkByClone<Wide>>(&"w").is_err(),
+        "nothing was declared"
+    );
+    let events = run(&mut s, 4);
+    assert!(
+        !events
+            .iter()
+            .any(|e| matches!(e, SessionEvent::CommitRefused(_))),
+        "{events:?}"
+    );
+    s.patch(NodeDecl::new("w", ForkByClone(Wide { events: wide - 1 })))
+        .expect("the limit itself is taken");
 }

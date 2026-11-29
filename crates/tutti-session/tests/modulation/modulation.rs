@@ -18,7 +18,7 @@ use tutti_modulation::{ControlProgram, Macro};
 use tutti_nodes::automation::{ControlLaneNode, UnitLaneConfig};
 use tutti_session::{
     ChannelEnds, End, MainOutput, Mention, ModProblem, ModulatorDecl, NodeDecl, PHASES, PhaseCx,
-    Problem, RangeDecl, Replacement, Session, SessionEvent, WireStart,
+    RangeDecl, Replacement, Session, SessionEvent, WireStart,
 };
 use tutti_units::LineRange;
 use tutti_units::{Bipolar, Gain, Samples, UnitParam};
@@ -94,7 +94,10 @@ fn the_unresolved_warning_fires_after_four_seconds_not_n_updates() {
         events
             .into_iter()
             .filter_map(|e| match e {
-                SessionEvent::Modulation(Problem::Unresolved { waited, .. }) => Some(waited),
+                SessionEvent::Modulation(ModProblem::Unresolved { end: named, waited }) => {
+                    assert_eq!(named, end, "the event names the declared wire's end");
+                    Some(waited)
+                }
                 _ => None,
             })
             .collect()
@@ -107,7 +110,7 @@ fn the_unresolved_warning_fires_after_four_seconds_not_n_updates() {
     assert_eq!(
         s.modulation_problems(),
         vec![ModProblem::Unresolved {
-            end,
+            end: end.clone(),
             waited: Duration::ZERO
         }],
         "one problem, the dropped wire's end"
