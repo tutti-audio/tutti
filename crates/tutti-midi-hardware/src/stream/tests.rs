@@ -506,14 +506,18 @@ fn a_midi1_device_that_answers_an_identity_request_has_its_identity() {
 
 /// A device that never answers (one that does not implement Device Inquiry) is
 /// sent the request twice, one timeout apart, and then left alone: it is the
-/// `Described` device it was, with no identity, and nothing waits.
+/// `Described` device it was, with no identity, and nothing waits. Its copy of
+/// the device's SysEx7 packets is then off (a packet that arrives is not kept in
+/// the stream ring, though it still reaches the graph, the next test) and
+/// nothing more is sent.
 #[test]
-fn a_silent_midi1_device_is_asked_twice_and_stays_described() {
+fn a_silent_midi1_device_is_asked_twice_then_left_described_with_the_sysex_copy_off() {
     use tutti_midi_device::{INQUIRY_ATTEMPTS, INQUIRY_TIMEOUT};
     let mut wire = midi1_wire();
     let ms = INQUIRY_TIMEOUT.as_millis() as u64;
+    // The request, its one retry, then the poll that gives up.
     let mut sends = 0;
-    for step in 0..6 {
+    for step in 0..=u64::from(INQUIRY_ATTEMPTS) {
         assert!(wire.session.poll(wire.at(step * ms)).next().is_none());
         sends += identity_requests(&received(&wire));
     }
@@ -521,22 +525,7 @@ fn a_silent_midi1_device_is_asked_twice_and_stays_described() {
     let stream = wire.session.stream(&wire.id).unwrap();
     assert_eq!(stream.basis(), Basis::Described);
     assert_eq!(stream.endpoint().identity(), None);
-}
-
-/// Once the inquiry has given up on a silent device, its copy of the device's
-/// SysEx7 packets is off (a packet that arrives is not kept in the stream ring,
-/// though it still reaches the graph, the next test) and nothing more is sent.
-#[test]
-fn after_giving_up_the_sysex_copy_is_off_and_nothing_is_sent() {
-    use tutti_midi_device::{INQUIRY_ATTEMPTS, INQUIRY_TIMEOUT};
-    let mut wire = midi1_wire();
-    let ms = INQUIRY_TIMEOUT.as_millis() as u64;
-    // The request, its one retry, then the poll that gives up.
-    for step in 0..=u64::from(INQUIRY_ATTEMPTS) {
-        assert!(wire.session.poll(wire.at(step * ms)).next().is_none());
-    }
     let slot = wire.session.ports().list_input_ports()[0].id;
-    let _ = received(&wire);
     // Whatever the ring holds from the inquiry is read off.
     let _ = wire.session.ports().drain_stream(slot).count();
 
