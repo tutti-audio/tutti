@@ -414,6 +414,15 @@ impl LogSlots {
         self.len.set(len as u8 + 1);
     }
 
+    /// Counts `record` lost, as a push past the last slot is: a record its
+    /// node could not hand over. Below the filter, nothing.
+    #[inline]
+    pub(crate) fn lose(&self, record: &RtRecord) {
+        if self.allows(record.target, record.level) {
+            self.lost.set(self.lost.get().saturating_add(1));
+        }
+    }
+
     /// Whether a flush has anything to move.
     #[inline]
     fn is_idle(&self) -> bool {
@@ -910,6 +919,15 @@ mod tests {
         s.push(rec("x", 0), 0);
         s.push(RtRecord::line(RtLevel::Error, RtTarget::Plugin, "p"), 0);
         assert!(s.is_idle());
+    }
+
+    #[test]
+    fn a_lost_line_is_counted_only_where_the_filter_takes_it() {
+        let s = slots(LogFilter::new(None, Some(RtLevel::Warn)));
+        s.lose(&RtRecord::line(RtLevel::Warn, RtTarget::Plugin, "kept"));
+        s.lose(&RtRecord::line(RtLevel::Info, RtTarget::Plugin, "filtered"));
+        s.lose(&RtRecord::line(RtLevel::Error, RtTarget::Rt, "off"));
+        assert_eq!((s.len.get(), s.lost.get()), (0, 1));
     }
 
     #[test]
