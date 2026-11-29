@@ -225,6 +225,14 @@ name = "main_thread"
 harness = false
 required-features = ["plugin"]
 
+# The shared plugin's VST3, hosted in this process and in a plugin server, whose
+# controller is told what the plugin runs with: the in-process half is on the
+# process's main thread, so the target owns `main()` (`harness = false`).
+[[test]]
+name = "inform"
+harness = false
+required-features = ["vst3"]
+
 # The shared plugin hosted in this process and bounced: a fork of an in-process plugin is
 # made on the process's main thread, so the target owns `main()` (`harness = false`).
 [[test]]

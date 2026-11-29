@@ -232,9 +232,11 @@ macro_rules! served_control {
         }
 
         impl Control for $ty {
-            /// Retries the gesture steps a full control queue kept back.
+            /// Retries the gesture steps a full control queue kept back, and
+            /// flushes the host's writes no block is carrying.
             fn flush_edits(&mut self, _main: MainThreadMarker) {
                 self.link.bridge.flush_host_edits();
+                self.link.bridge.audio().flush_idle_writes();
             }
 
             /// A count that never moves: A served plugin's refusals are the server's (`ServerLosses::edits_refused`), read through `Health`.

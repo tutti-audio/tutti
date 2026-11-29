@@ -21,7 +21,7 @@ use super::messages::{AudioCommand, AudioResponse, ControlCommand, Setting};
 use crate::transport::control::{ControlUnparker, ControlWait, control_unparker};
 use crossbeam_queue::ArrayQueue;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 use tutti_plugin_types::EditReader;
 use tutti_plugin_types::PipelineCounts;
@@ -110,6 +110,10 @@ pub(super) struct Channels {
     /// claim drains at the next), and a control thread that installs a reader or
     /// flushes claims it waiting.
     host_edits: Arc<AudioThreadCell<Option<HostSlots>>>,
+    /// A flush for the host's writes with no block to carry them is queued and
+    /// the lane has not yet dequeued it: a write made meanwhile rides it
+    /// ([`AudioBridge::flush_idle_writes`](super::AudioBridge::flush_idle_writes)).
+    idle_flush_queued: Arc<AtomicBool>,
     /// How many chunks the bridge thread abandoned on a missed budget, ever:
     /// a loss, and with [`replies`](Self::replies) the hang verdict's input.
     abandoned: TallyWriter<Chunks>,
@@ -359,6 +363,7 @@ impl Channels {
             sample_rate: Arc::new(AtomicCell::new(sample_rate)),
             reply_wait_ns: Arc::new(AtomicU64::new(0)),
             host_edits: Arc::new(AudioThreadCell::new(None)),
+            idle_flush_queued: Arc::new(AtomicBool::new(false)),
             abandoned: abandoned.writer(),
             late: late.writer(),
             commands_refused: commands_refused.writer(),
@@ -392,6 +397,18 @@ impl Channels {
         let mut cell = self.claim_host_edits();
         let table = cell.as_ref().map_or(0, |slots| slots.table + 1);
         *cell = Some(HostSlots { table, reader });
+    }
+
+    /// Claims the right to queue the idle flush: `false` when one is queued
+    /// and not yet dequeued.
+    pub(super) fn claim_idle_flush(&self) -> bool {
+        !self.idle_flush_queued.swap(true, Ordering::AcqRel)
+    }
+
+    /// The idle flush was dequeued, or never queued: the next write asks again.
+    /// Before the lane drains the slots, so a write after this is not missed.
+    pub(super) fn release_idle_flush(&self) {
+        self.idle_flush_queued.store(false, Ordering::Release);
     }
 
     /// Takes the cell, waiting while the audio lane drains. Control side.

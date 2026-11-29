@@ -605,7 +605,7 @@ fn a_discovery_is_answered_even_for_a_block_that_is_absent() {
 /// The application's Endpoint (M2-104 §7.1.2, §7.1.8): UMP 1.1, both
 /// Protocols, no JR Timestamps, one static, active, bidirectional block over
 /// the Groups, which a discovery reports in the words of the spec.
-/// Spec: m2-104/7.1.8#5, m2-104/7.1.8#9
+/// Spec: m2-104/7.1.8#5
 #[test]
 fn a_local_endpoint_declares_one_static_block_over_its_groups() {
     let mut e = Endpoint::local(
@@ -615,6 +615,7 @@ fn a_local_endpoint_declares_one_static_block_over_its_groups() {
             ..Capabilities::default()
         }),
         GroupSpan::new(4).unwrap(),
+        None,
     );
     assert_eq!(e.version(), UMP_VERSION);
     assert_eq!(
@@ -641,6 +642,7 @@ fn a_local_endpoint_declares_one_static_block_over_its_groups() {
     };
     assert!(b.active);
     assert_eq!(b.direction, BlockDirection::Bidirectional);
+    assert_eq!(b.midi_ci_version, None);
     assert_eq!(
         (
             b.first_group.value().map(FirstGroup::get),
@@ -702,6 +704,7 @@ fn answering_discoveries_changes_no_block_of_a_static_endpoint() {
             ..Capabilities::default()
         }),
         GroupSpan::new(4).unwrap(),
+        None,
     );
     let before = e;
     ask(&mut e, discovery(ALL));

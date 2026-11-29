@@ -1003,6 +1003,17 @@ impl ParamDelivery {
         &mut self.changes
     }
 
+    /// What this node's own sources set in the chunk being filled, the newest
+    /// value of each parameter: not a host write, which its own path tells the
+    /// plugin's edit controller ([`ParamDelivery::write`]). Read before
+    /// [`handed_off`](Self::handed_off) settles the chunk. Allocation-free.
+    pub(crate) fn driven(&self) -> impl Iterator<Item = (ParamId, f64)> + '_ {
+        self.staged.iter().filter_map(|&i| {
+            let slot = &self.slots[i as usize];
+            (!slot.host_write).then_some((slot.address, slot.staged))
+        })
+    }
+
     /// The chunk was submitted: its changes went with it (`delivered`), and
     /// each parameter's value is now the plugin's; or they did not, and
     /// each one's latest value is owed to the next chunk (counted as a
@@ -1242,6 +1253,28 @@ mod tests {
         d.begin();
         d.point(op(2), at_frame(0), 0.375);
         assert!(chunk(&d).is_empty(), "delivered once, not again");
+    }
+
+    /// **The driven values are what the node's own sources set, never a host
+    /// write**: the newest of each parameter a source moved, a parameter whose
+    /// last word is a host write (the plugin ends on it) is left to the write's
+    /// own path, and a value the plugin already has is not in the chunk.
+    #[test]
+    fn the_driven_values_are_the_sources_and_not_a_host_write() {
+        let (mut d, _) = delivery(4);
+        d.begin();
+        d.point(op(0), at_frame(0), 0.25);
+        d.point(op(0), at_frame(8), 0.5);
+        d.point(op(1), at_frame(2), 0.75);
+        d.write(op(1), at_frame(4), 0.125, 0);
+        d.write(op(2), at_frame(1), 0.875, 0);
+        let driven: Vec<_> = d.driven().collect();
+        assert_eq!(driven, [(op(0), 0.5)], "the source's newest, no host write");
+        hand_off(&mut d, true);
+
+        d.begin();
+        d.point(op(0), at_frame(0), 0.5);
+        assert_eq!(d.driven().count(), 0, "the plugin has 0.5 already");
     }
 
     /// **A host write after a source's point in a chunk does not undo the
