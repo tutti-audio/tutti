@@ -77,26 +77,14 @@ pub enum Problem {
     },
 }
 
-impl Problem {
-    /// The route a refusal names: a route whose follower is downstream of its
-    /// own target, or one the compile refused.
-    #[must_use]
-    pub fn route(&self) -> Option<RouteKey> {
-        match self {
-            Self::Cycle { route, .. } => Some(*route),
-            Self::Uncompilable { cause, .. } => compile_route(cause),
-            _ => None,
-        }
-    }
-}
-
 /// The route a compile refusal names.
 fn compile_route(cause: &ProgramCompileError) -> Option<RouteKey> {
     use ProgramCompileError as C;
     match cause {
-        C::DuplicateRoute(route) | C::UnknownSource { route } | C::UndeclaredTarget { route } => {
-            Some(*route)
-        }
+        C::DuplicateRoute(route)
+        | C::UnknownSource { route }
+        | C::UndeclaredTarget { route }
+        | C::DepthBySignal { route } => Some(*route),
         _ => None,
     }
 }

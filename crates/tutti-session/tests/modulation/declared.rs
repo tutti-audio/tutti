@@ -870,6 +870,63 @@ fn a_write_to_an_undeclared_route_or_range_is_a_named_error_at_the_call() {
     assert!(s.set(range.to(Hz::new(0.0)..Hz::new(1.0))).is_err());
 }
 
+/// The gain end of the wire `gain_patch` declares.
+fn wire_gain() -> tutti_session::GainEnd<&'static str> {
+    Mention::new("level")
+        .output(0)
+        .connect(Mention::new("halve").input(0))
+        .gain()
+}
+
+/// The depth and range targets of the route onto the wire's gain, each written
+/// once to show it is live.
+fn live_gain_targets(
+    s: &mut Session,
+) -> (tutti_session::DepthTarget, tutti_session::RangeTarget<Gain>) {
+    s.patch(gain_patch(0.4)).unwrap();
+    settle(s);
+    let depth = s.depth_of(&"lfo", &wire_gain()).unwrap();
+    let range = s.range_of(&wire_gain()).unwrap();
+    s.set(depth.to(Bipolar::of(0.1)))
+        .expect("the route is live");
+    s.set(range.to(Gain::new(0.0)..Gain::new(1.0)))
+        .expect("the range is live");
+    (depth, range)
+}
+
+/// **A wire's declared slots go the moment a node of the wire is removed by
+/// hand**: the depth and range written a moment before are refused at the
+/// call, with no update between.
+#[test]
+fn removing_a_wires_node_by_hand_retires_the_wires_declared_slots() {
+    let mut s = offline_48k();
+    let (depth, range) = live_gain_targets(&mut s);
+    let halve = s.key::<HalveConfig>(&"halve").unwrap();
+    let _ = s.remove(halve).unwrap();
+    assert!(
+        s.set(depth.to(Bipolar::of(0.2))).is_err(),
+        "the route's depth is retired"
+    );
+    assert!(
+        s.set(range.to(Gain::new(0.0)..Gain::new(2.0))).is_err(),
+        "the wire's range is retired"
+    );
+}
+
+/// **A patch that stops declaring the wire's node retires the wire's slots
+/// too.**
+#[test]
+fn a_patch_dropping_a_wires_node_retires_the_wires_declared_slots() {
+    let mut s = offline_48k();
+    let (depth, range) = live_gain_targets(&mut s);
+    let mut d = Parts::default();
+    d.extend([NodeDecl::new("level", LevelConfig::new())]);
+    d.extend([Mention::new("level").connect(MainOutput).unfaded()]);
+    s.patch(d).unwrap();
+    assert!(s.set(depth.to(Bipolar::of(0.2))).is_err());
+    assert!(s.set(range.to(Gain::new(0.0)..Gain::new(2.0))).is_err());
+}
+
 // --------------------------------------------------------------- takes --
 
 /// **A take on a declared automation suspends it, and its finish is the

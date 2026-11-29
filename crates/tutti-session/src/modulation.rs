@@ -53,7 +53,7 @@ pub use state::{ModState, Problem};
 /// never to resolve (a key no node is ever bound to).
 pub(crate) const UNRESOLVED_WARNING: Duration = Duration::from_secs(4);
 
-/// A recording take on an automated target (doc 014 §8.2, "Recording").
+/// A recording take on an automated target.
 /// While it is open the target declares no automation, so its knob (the
 /// gesture) drives it; when it is finished, its trajectory becomes the target's
 /// automation.
