@@ -457,6 +457,9 @@ pub struct Graph<F: Float = f32> {
     /// carries the re-insert is sent and the session reports it
     /// ([`SessionEvent::Unwired`](crate::SessionEvent::Unwired)).
     unwired: Vec<Unwiring>,
+    /// The re-inserts a sent commit carried, until the session names their
+    /// wires at the drain.
+    unwired_due: Vec<Unwiring>,
     /// The nodes whose wiring the commits since the last call changed: the
     /// first commit's `was` and the last's `now`, until the session reports
     /// them ([`SessionEvent::Rewired`](crate::SessionEvent::Rewired)).
@@ -523,6 +526,9 @@ pub(crate) struct Unwiring {
     pub(crate) edges: Vec<ChannelEdge>,
     pub(crate) event_edges: Vec<crate::EventEdge>,
     pub(crate) bus_edges: Vec<(BusOutputPort, BusInputPort)>,
+    /// The audio edges of `edges` that were main-bus pairings, by the buses the
+    /// nodes had before the re-insert.
+    pub(crate) main: Vec<ChannelEdge>,
 }
 
 /// A hook each live render helper runs once on its own thread, with its
@@ -660,6 +666,7 @@ impl<F: Float> Graph<F> {
             gained: Vec::new(),
             unapplied: Vec::new(),
             unwired: Vec::new(),
+            unwired_due: Vec::new(),
             rewired: Vec::new(),
             removed: Vec::new(),
             output: None,
@@ -1756,6 +1763,7 @@ impl<F: Float> Graph<F> {
         }
         let rate = self.editor.prepare().sample_rate();
         let fade = fade.unwrap_or_else(|| Fade::seconds(tutti_graph::DECLICK, rate));
+        let before = self.shape(node);
         let (controls, unwired) = match on_shape {
             OnShape::Refuse => {
                 let placed = self
@@ -1783,7 +1791,7 @@ impl<F: Float> Graph<F> {
                 (placed.controls, inserted.unwired)
             }
         };
-        self.note_unwired(node, &unwired);
+        self.note_unwired(node, before, &unwired);
         // The unit at `node` is new: whatever feeds it feeds a receiver that
         // has not heard it before.
         let feeding: Vec<NodeKey> = self
@@ -1840,7 +1848,12 @@ impl<F: Float> Graph<F> {
     /// Records what a re-insert at `node` unwired, in the session's port
     /// types, for the update that commits it to report. A dropped edge no
     /// feed put there stops being one a feed owns.
-    fn note_unwired(&mut self, node: NodeKey, unwired: &tutti_graph::Unwired) {
+    fn note_unwired(
+        &mut self,
+        node: NodeKey,
+        before: Option<tutti_graph::Shape>,
+        unwired: &tutti_graph::Unwired,
+    ) {
         if unwired.is_empty() {
             return;
         }
@@ -1892,8 +1905,14 @@ impl<F: Float> Graph<F> {
         if edges.is_empty() && event_edges.is_empty() && bus_edges.is_empty() {
             return;
         }
+        let main: Vec<ChannelEdge> = edges
+            .iter()
+            .copied()
+            .filter(|edge| self.was_main_pair(node, before, *edge))
+            .collect();
         match self.unwired.iter_mut().find(|u| u.node == node) {
             Some(held) => {
+                held.main.extend(main);
                 held.edges.extend(edges);
                 held.event_edges.extend(event_edges);
                 held.bus_edges.extend(bus_edges);
@@ -1903,7 +1922,38 @@ impl<F: Float> Graph<F> {
                 edges,
                 event_edges,
                 bus_edges,
+                main,
             }),
+        }
+    }
+
+    /// Whether `edge` was a pairing of main buses: the channels at the same
+    /// offset of the two main buses, or a main output channel fed from a main
+    /// bus. `node`'s buses are `before` its re-insert, the other end's are its
+    /// own.
+    fn was_main_pair(
+        &self,
+        node: NodeKey,
+        before: Option<tutti_graph::Shape>,
+        edge: ChannelEdge,
+    ) -> bool {
+        let shape = |n: NodeKey| if n == node { before } else { self.shape(n) };
+        let range = |buses: &tutti_graph::Buses| {
+            let (index, bus) = buses.main_bus()?;
+            Some((buses.first_port(index)?, bus.width()))
+        };
+        let (from, to) = (edge.source(), edge.sink());
+        let Some((out_first, width)) = shape(from.node()).and_then(|s| range(s.buses_out())) else {
+            return false;
+        };
+        let Some(out) = from.index().checked_sub(out_first).filter(|c| *c < width) else {
+            return false;
+        };
+        match to.node() {
+            None => true,
+            Some(sink) => shape(sink)
+                .and_then(|s| range(s.buses_in()))
+                .is_some_and(|(first, w)| w == width && to.index() == first + out),
         }
     }
 
@@ -1935,6 +1985,18 @@ impl<F: Float> Graph<F> {
     /// The nodes whose wiring the commits since the last call changed.
     pub(crate) fn take_rewired(&mut self) -> Vec<tutti_graph::Rewired> {
         std::mem::take(&mut self.rewired)
+    }
+
+    /// What `name` makes of each re-insert a sent commit carried since the
+    /// last call.
+    pub(crate) fn name_due_unwired<T>(
+        &mut self,
+        name: impl FnMut(Unwiring) -> Option<T>,
+    ) -> Vec<T> {
+        std::mem::take(&mut self.unwired_due)
+            .into_iter()
+            .filter_map(name)
+            .collect()
     }
 
     /// What the re-inserts since the last call unwired, once the commit that

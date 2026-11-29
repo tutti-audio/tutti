@@ -250,8 +250,7 @@ impl MainOutput {
 
 /// One event edge, named: what feeds which event input. What
 /// [`Graph::connect`] adds between an [`EventOutputPort`] and an
-/// [`EventInputPort`], and what [`SessionEvent::Unwired`](crate::SessionEvent::Unwired)
-/// lists for a node that lost an event port.
+/// [`EventInputPort`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct EventEdge {
     from: EventOutputPort,

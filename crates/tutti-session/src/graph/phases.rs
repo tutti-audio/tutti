@@ -69,22 +69,16 @@ impl<F: Float> Graph<F> {
         }
     }
 
-    /// What a commit left to report: the main output readers reopened and the wiring
-    /// a re-insert dropped.
+    /// What a commit left to report: the main output readers reopened and the re-inserts
+    /// that dropped wiring, held for the drain to name.
     pub(crate) fn report_commit(&mut self, out: &mut Vec<SessionEvent<NodeKey>>) {
         out.extend(
             self.announce_reopened()
                 .into_iter()
                 .map(|(id, topology)| SessionEvent::MainOutputReaderReopened { id, topology }),
         );
-        for u in self.take_unwired() {
-            out.push(SessionEvent::Unwired {
-                node: u.node,
-                edges: u.edges,
-                event_edges: u.event_edges,
-                bus_edges: u.bus_edges,
-            });
-        }
+        let due = self.take_unwired();
+        self.unwired_due.extend(due);
     }
 
     /// Pushes the nodes the commits since the last report rewired.
