@@ -323,8 +323,9 @@ impl FunctionBlock {
     }
 
     /// Block 0 from Group 1 over `groups`: active, bidirectional, no hint, no
-    /// MIDI 1.0 port, declaring the MIDI-CI version `ci`. Group 1 and at most 16 Groups never run past Group 16,
-    /// so the builder's checks have nothing to refuse.
+    /// MIDI 1.0 port, declaring the MIDI-CI version `ci`. Group 1 and at most 16
+    /// Groups never run past Group 16, so the builder's checks have nothing to
+    /// refuse.
     pub(crate) const fn first(groups: GroupSpan, ci: Option<CiVersion>) -> Self {
         Self {
             id: FunctionBlockId::of(0),

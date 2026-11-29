@@ -605,7 +605,7 @@ fn a_discovery_is_answered_even_for_a_block_that_is_absent() {
 /// The application's Endpoint (M2-104 §7.1.2, §7.1.8): UMP 1.1, both
 /// Protocols, no JR Timestamps, one static, active, bidirectional block over
 /// the Groups, which a discovery reports in the words of the spec.
-/// Spec: m2-104/7.1.8#5, m2-104/7.1.8#9
+/// Spec: m2-104/7.1.8#5
 #[test]
 fn a_local_endpoint_declares_one_static_block_over_its_groups() {
     let mut e = Endpoint::local(
@@ -642,6 +642,7 @@ fn a_local_endpoint_declares_one_static_block_over_its_groups() {
     };
     assert!(b.active);
     assert_eq!(b.direction, BlockDirection::Bidirectional);
+    assert_eq!(b.midi_ci_version, None);
     assert_eq!(
         (
             b.first_group.value().map(FirstGroup::get),

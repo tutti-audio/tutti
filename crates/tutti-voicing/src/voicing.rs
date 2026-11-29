@@ -2258,7 +2258,7 @@ mod tests {
         }
     }
 
-    /// RP-015 (Est): Reset All Controllers puts the pedal up, so a note it held goes.
+    /// RP-015 (Est): Reset All Controllers puts the pedals up, so a note either held goes.
     #[test]
     fn reset_all_controllers_lifts_the_pedal() {
         let mut s = Sim::new(POLY);
@@ -2277,6 +2277,12 @@ mod tests {
         );
         s.on(0, 62);
         assert_eq!(s.off(0, 62), [release(2)], "the pedal is up now");
+        // The sostenuto pedal goes up too: a note it holds is released.
+        s.on(0, 64);
+        s.cc(0, 66, 127);
+        assert_eq!(s.off(0, 64), []);
+        let reset = s.cc(0, 121, 0);
+        assert!(reset.contains(&release(3)), "{reset:?}");
     }
 
     #[test]
