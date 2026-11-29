@@ -65,10 +65,8 @@ fn declare(s: &mut Live, config: &Config) {
 }
 
 fn hold(s: &Live) -> Option<StreamHold> {
-    let key = s.key::<Config>(&"voice").expect("declared");
-    s.graph_ref()
-        .handle(&key)
-        .expect("in the graph")
+    s.handle::<Config>(&"voice")
+        .expect("declared and in the graph")
         .stream_hold()
 }
 

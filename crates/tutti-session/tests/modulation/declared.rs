@@ -436,7 +436,7 @@ fn a_second_route_between_a_source_and_an_end_is_refused() {
     d.extend([range]);
     d.extend([a]);
     d.extend([b]);
-    let Err(PatchError::DuplicateRoute { source, end }) = s.patch(d) else {
+    let Err(PatchError::DuplicateRoute { from: source, end }) = s.patch(d) else {
         panic!("a second route is refused");
     };
     assert_eq!(source, "lfo");
@@ -548,7 +548,7 @@ fn a_route_that_closes_a_cycle_is_refused_with_nothing_applied() {
         matches!(
             err,
             PatchError::ModulationCycle {
-                source: "follower",
+                from: "follower",
                 ..
             }
         ),
@@ -1170,3 +1170,11 @@ fn a_declared_lfo_route_exports_and_plays_the_same_analytic_figure() {
 /// that names the derived node of a source.
 #[allow(dead_code)]
 fn _node(_: NodeKey) {}
+
+/// **A patch error is a `std::error::Error` for a plain key type**: a field
+/// named `source` would be taken as the error's source and `&str` is none.
+#[test]
+fn a_patch_error_is_a_std_error() {
+    fn assert_error<E: std::error::Error>() {}
+    assert_error::<PatchError<&'static str>>();
+}

@@ -311,7 +311,7 @@ pub(super) fn check_mods<K: AppKey, F: PatchFloat>(
         placed(&r.at)?;
         if !routed.insert((&r.source, r.at.end())) {
             return Err(PatchError::DuplicateRoute {
-                source: r.source.clone(),
+                from: r.source.clone(),
                 end: r.at.end(),
             });
         }

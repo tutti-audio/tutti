@@ -3,7 +3,7 @@
 
 use tutti_buffers::{ChannelLayout, ChannelTopology};
 use tutti_nodes::{DelayConfig, DelayControls, DelayLayout, DelaySync, MaxDelay};
-use tutti_session::{NodeDecl, Patched, Session};
+use tutti_session::{KeyError, NodeDecl, Patched, Session};
 use tutti_units::{Feedback, SampleRate, Seconds};
 
 const MAX: MaxDelay = MaxDelay::of(Seconds::new(1.0));
@@ -61,4 +61,39 @@ fn a_delays_changed_layout_rebuilds_it() {
     let patched = declare(&mut s, wider);
 
     assert_eq!(patched.rebuilt, ["delay"]);
+}
+
+/// **`Session::node` reads a declared node's shape by its key**: the delay's
+/// one input and one output, no event input and no latency; an undeclared key
+/// is `Undeclared` and a node removed by hand `Gone`.
+#[test]
+fn a_declared_nodes_facts_are_read_by_its_key() {
+    let mut s = session();
+    declare(&mut s, delay(0.25, DelaySync::Free));
+    let _ = s.update();
+    let facts = s.node(&"delay").expect("declared");
+    assert_eq!((facts.inputs(), facts.outputs()), (1, 1));
+    assert_eq!(facts.event_inputs(), 0);
+    assert_eq!(facts.latency(), tutti_units::Samples::new(0));
+    assert_eq!(s.node(&"ghost"), Err(KeyError::Undeclared("ghost")));
+    let key = s.key::<DelayConfig>(&"delay").expect("declared");
+    let _ = s.remove(key).unwrap();
+    assert_eq!(s.node(&"delay"), Err(KeyError::Gone("delay")));
+}
+
+/// **A typed reading names its node by key and config**: an undeclared key
+/// answers `Undeclared`, and a key declared with another config `OtherKind`.
+#[test]
+fn a_reading_on_an_undeclared_or_other_kind_key_is_a_named_error() {
+    use tutti_nodes::MultibandCompressorConfig as Multiband;
+    let mut s = session();
+    declare(&mut s, delay(0.25, DelaySync::Free));
+    assert_eq!(
+        s.gain_reduction::<Multiband>(&"ghost", 0),
+        Err(KeyError::Undeclared("ghost"))
+    );
+    assert_eq!(
+        s.gain_reduction::<Multiband>(&"delay", 0),
+        Err(KeyError::OtherKind("delay"))
+    );
 }

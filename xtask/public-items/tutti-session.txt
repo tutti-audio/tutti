@@ -475,6 +475,19 @@ fn modulation::AutomationTake::stop
 fn modulation::state::ModState::pending_resyncs
 fn modulation::state::ModState::problems
 fn modulation::state::ModState::resyncs_dropped
+fn node_facts::NodeFacts::event_inputs
+fn node_facts::NodeFacts::input_buses
+fn node_facts::NodeFacts::inputs
+fn node_facts::NodeFacts::latency
+fn node_facts::NodeFacts::output_buses
+fn node_facts::NodeFacts::outputs
+fn node_facts::NodeFacts::tail
+fn node_facts::Session::gain_reduction
+fn node_facts::Session::handle
+fn node_facts::Session::node
+fn node_facts::Session::pool_drops
+fn node_facts::Session::pool_spares
+fn node_facts::Session::stream_hold
 fn patch::EventInletDecl::new
 fn patch::InletDecl::new
 fn patch::InstrumentDecl::initial_gain
@@ -942,6 +955,7 @@ struct midi_sink::MidiSink
 struct midi_sink::OpenMidiSink
 struct modulation::AutomationTake
 struct modulation::state::ModState
+struct node_facts::NodeFacts
 struct patch::Declarations
 struct patch::EventInletDecl
 struct patch::InletDecl

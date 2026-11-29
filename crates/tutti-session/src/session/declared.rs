@@ -339,10 +339,10 @@ pub enum PatchError<K> {
     Plugin(PluginPatchError<K>),
     /// A route is declared twice from one source into one end: a route is
     /// named by the two.
-    #[error("{source:?} has two routes into {end:?}")]
+    #[error("{from:?} has two routes into {end:?}")]
     DuplicateRoute {
         /// The route's source.
-        source: K,
+        from: K,
         /// The route's end.
         end: End<K>,
     },
@@ -365,10 +365,10 @@ pub enum PatchError<K> {
     NoRange(End<K>),
     /// A route from a signal source whose input is downstream of the route's
     /// own end closes a cycle the graph would not compile.
-    #[error("the route from {source:?} into {end:?} closes a cycle")]
+    #[error("the route from {from:?} into {end:?} closes a cycle")]
     ModulationCycle {
         /// The route's source.
-        source: K,
+        from: K,
         /// The route's end.
         end: End<K>,
     },
@@ -1264,6 +1264,17 @@ impl<K: AppKey, C: Clock> Session<K, C> {
         self.declared_node::<Cfg>(key).map(Key::new)
     }
 
+    /// The node declared under `key`, of whatever kind, and still in the graph.
+    pub(crate) fn declared_any(&self, key: &K) -> Result<NodeKey, KeyError<K>> {
+        let Some(stored) = self.declared.nodes.get(key) else {
+            return Err(KeyError::Undeclared(key.clone()));
+        };
+        if !self.graph.contains(stored.node) {
+            return Err(KeyError::Gone(key.clone()));
+        }
+        Ok(stored.node)
+    }
+
     /// The node declared under `key` by a config of type `D`.
     pub(crate) fn declared_node<D: 'static>(&self, key: &K) -> Result<NodeKey, KeyError<K>> {
         let Some(stored) = self.declared.nodes.get(key) else {
@@ -1277,10 +1288,7 @@ impl<K: AppKey, C: Clock> Session<K, C> {
         if !of_type {
             return Err(KeyError::OtherKind(key.clone()));
         }
-        if !self.graph.contains(stored.node) {
-            return Err(KeyError::Gone(key.clone()));
-        }
-        Ok(stored.node)
+        self.declared_any(key)
     }
 
     /// Lends the writer of the audio inlet declared as [`InletDecl`]
