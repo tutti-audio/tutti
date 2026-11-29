@@ -36,6 +36,7 @@ fn control_handle::PluginHandle::load_state
 fn control_handle::PluginHandle::loaded
 fn control_handle::PluginHandle::log_lines_lost
 fn control_handle::PluginHandle::midi_map
+fn control_handle::PluginHandle::mirror_state
 fn control_handle::PluginHandle::name
 fn control_handle::PluginHandle::open_editor
 fn control_handle::PluginHandle::open_floating_editor
@@ -53,7 +54,6 @@ fn control_handle::PluginHandle::refresh_sink
 fn control_handle::PluginHandle::refused_edits
 fn control_handle::PluginHandle::refused_off_thread_calls
 fn control_handle::PluginHandle::save_state
-fn control_handle::PluginHandle::save_state_on
 fn control_handle::PluginHandle::send_parameter
 fn control_handle::PluginHandle::server_pid
 fn control_handle::PluginHandle::set_app_midi_map

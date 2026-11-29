@@ -533,7 +533,7 @@ pub(crate) fn a_declared_plugin_has_a_key_the_plugin_calls_take(hosting: Hosting
     );
     assert!(
         rig.session
-            .load_preset_file(&key, "missing.clap-preset")
+            .save_state(&"fx", tutti_plugin_types::StateUse::Project)
             .is_ok(),
         "a call that takes the key finds the plugin hosted at it"
     );
@@ -555,5 +555,12 @@ pub(crate) fn a_declared_plugin_has_a_key_the_plugin_calls_take(hosting: Hosting
     assert_eq!(
         rig.session.plugin_key(&"fx").unwrap_err(),
         KeyError::Gone("fx")
+    );
+    assert_eq!(
+        rig.session
+            .save_state(&"fx", tutti_plugin_types::StateUse::Project)
+            .unwrap_err(),
+        KeyError::Gone("fx"),
+        "so does a call that takes the key"
     );
 }

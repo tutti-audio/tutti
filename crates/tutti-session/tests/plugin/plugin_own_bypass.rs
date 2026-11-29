@@ -10,7 +10,7 @@
 use crate::param_reads::ParamReads as _;
 
 use crate::loading::Perform as _;
-use crate::loading::{LoadPlugin, Spec};
+use crate::loading::{LoadKeyed, Spec};
 use tutti_buffers::InterleavedMut;
 use tutti_buffers::{ChannelLayout, MaxBlock};
 use tutti_plugin::PluginClient;
@@ -36,10 +36,11 @@ fn session_with_plugin() -> (Session, tutti_session::Key<tutti_session::AnyPlugi
         .build()
         .expect("an offline session builds");
     let file = plugin_file();
-    let plugin = s
-        .load_plugin_blocking(
+    let (_, plugin) = s
+        .load_plugin_keyed(
             tutti_fixtures::main_thread(),
             Spec::new(PluginRef::file(file)),
+            "fx",
         )
         .expect("the shared plugin loads");
     let _ = s.update();
@@ -146,18 +147,15 @@ fn a_restore_that_leaves_the_bypass_on_under_an_active_node_is_reconciled() {
         .send_parameter(BYPASS, Normalized::of(1.0))
         .expect("a declared parameter");
     until_told(&mut s, node, 1.0, "the plugin's own bypass went on");
-    let main = tutti_fixtures::main_thread();
     let state = s
-        .save_state(&key, tutti_plugin_types::StateUse::Project)
+        .save_state(&"fx", tutti_plugin_types::StateUse::Project)
         .expect("hosted")
-        .perform(main)
+        .perform()
         .expect("saves");
-    let restored = s
-        .restore_state(&key, tutti_session::Saved::new(state))
+    s.restore_state(&"fx", tutti_session::Saved::new(state))
         .expect("its own plugin's")
-        .perform(main)
+        .perform()
         .expect("restores");
-    s.apply(restored).expect("the node hosts the plugin");
     until_told(
         &mut s,
         node,

@@ -30,22 +30,25 @@
 //! # The main thread
 //!
 //! An in-process plugin's handle (`PluginHandle`, VST2 today) works from any
-//! thread, which is what the snapshot and parameter-read tasks below need: a
-//! call off the main thread is posted to the session's
-//! [`MainWork`](tutti_plugin_types::MainWork) and the caller waits, for at most two
-//! seconds, for the main thread's next tick to run it
-//! ([`Session::update`], called on the process's main thread, drains it). A host that does not
-//! call it there
-//! has those calls answer "unavailable" at the deadline (`StateError::Unavailable`, `None`,
-//! `false`).
+//! thread, which is what the snapshot and parameter-read tasks below and the
+//! session's state and preset calls need: a question asked off the main thread
+//! is posted to the session's [`MainWork`](tutti_plugin_types::MainWork) and
+//! answered by the main thread's next tick, the first one included
+//! ([`Session::update`], called on the process's main thread, drains it). A
+//! future of such a question ([`SaveState`], [`RestoreState`], [`LoadPreset`],
+//! [`ParamAnswer`](crate::ParamAnswer)) resolves to
+//! [`PeerError::TimedOut`](crate::PeerError::TimedOut) when its deadline passes
+//! first, and no thread waits for it. A host that does not call `update` on
+//! the main thread has the calls that wait on it answer "unavailable" at the
+//! deadline (`None`, `false`).
 //!
 //! # Plugin tasks
 //!
 //! The loops below (a reload, a parameter read, a snapshot) each run as a task on the
-//! session's executor. A reload and a snapshot run a blocking round trip on its blocking pool
+//! session's executor. A reload runs a blocking round trip on its blocking pool
 //! (32 threads, shared with other blocking work: a task may wait in the pool's queue); a
-//! parameter read is a future the plugin's replies wake, and holds no thread while it
-//! waits. [`Session::plugin_tasks`] counts the
+//! parameter read and a snapshot are futures the plugin's replies wake, and hold no thread
+//! while they wait. [`Session::plugin_tasks`] counts the
 //! ones queued or running. A task holds clones of its plugin's handle, so
 //! dropping or [closing](Session::close) a session waits for them first: each is bounded by
 //! its round trip's IPC deadline (the `Timeouts` load for a reload, param for a read, state
@@ -92,7 +95,7 @@
 //!   mirror is not ready, and a lane on the plugin waits for it.
 //! - **Snapshots.** A healthy plugin's state is captured every
 //!   `snapshot_interval` (8 s by default, set on the `SessionBuilder`) of
-//!   `now`, by a task on the same executor (a blocking round trip), landed through
+//!   `now`, by a task on the same executor (a future the plugin's reply wakes), landed through
 //!   the plugin inbox in a later update. One is in flight per plugin at most: the
 //!   task holds the plugin's snapshot token until its end lands, whether it ran,
 //!   panicked or was dropped.
@@ -171,7 +174,6 @@ mod fake_hosting;
 mod inbox;
 mod load;
 mod lost;
-mod op;
 mod opened;
 mod rebind;
 mod scan;
@@ -180,22 +182,15 @@ mod preset;
 mod state;
 pub(crate) use lost::Lost;
 
+pub(crate) use awaiting::{Awaiting, Race};
 use load::NodeLink;
 pub use load::{
     AddPluginError, LoadInProcess, LoadOutOfProcess, LoadPlugin, LoadedPlugin, LoadingPlugin,
     PluginInstance, SwapPluginError,
 };
-pub use op::{AwaitingOp, InProcessOp, Op, OutOfProcessOp, PluginOp};
 pub use opened::{PluginCause, PluginInfo, PluginPorts};
-pub use preset::{
-    LoadPreset, LoadPresetInProcess, LoadPresetOp, LoadPresetOutOfProcess, LoadedPreset,
-    PresetStartError,
-};
-pub use state::{
-    PluginApplyError, RestoreState, RestoreStateInProcess, RestoreStateOp,
-    RestoreStateOutOfProcess, RestoredState, SaveState, SaveStateInProcess, SaveStateOp,
-    SaveStateOutOfProcess, Saved, StateStartError,
-};
+pub use preset::{LoadPreset, PresetStartError};
+pub use state::{RestoreState, SaveState, Saved, StateStartError};
 
 use crate::plugin_diagnostics::Figures;
 use crate::session::parts::Loop;
@@ -945,9 +940,6 @@ pub(crate) struct HostedPlugin {
     plugin: PluginRef,
     pub(crate) handle: PluginHandle,
     pub(crate) controls: Option<PluginControls>,
-    /// The state and preset requests of an out-of-process plugin:
-    /// what makes its work values awaited.
-    answers: Option<tutti_plugin::PluginAnswers>,
     /// What the node counts and holds (its meter cell and delivery counters).
     /// The project meter is installed only for a plugin the session added.
     pub(crate) node: NodeControls,
@@ -1226,11 +1218,9 @@ impl HostedPlugin {
         handle: PluginHandle,
         plugin: PluginRef,
         controls: PluginControls,
-        answers: tutti_plugin::PluginAnswers,
     ) -> Self {
         let mut record = Self::placed(Placement::Served, handle, plugin, (*controls).clone());
         record.controls = Some(controls);
-        record.answers = Some(answers);
         record
     }
 
@@ -1248,7 +1238,6 @@ impl HostedPlugin {
             plugin,
             handle,
             controls: None,
-            answers: None,
             node,
             track: crate::value::TrackInfoSlot::new(),
             midi_map: crate::value::MidiMapSlot::new(),
@@ -1353,11 +1342,9 @@ impl HostedPlugin {
         handle: PluginHandle,
         controls: PluginControls,
         plugin: PluginRef,
-        answers: Option<tutti_plugin::PluginAnswers>,
     ) -> Outgoing {
         self.carry_declaration(&plugin);
         self.plugin = plugin;
-        self.answers = answers;
         let outgoing = self.adopt(handle, Placement::Served);
         self.set_node((*controls).clone());
         self.controls = Some(controls);
@@ -1375,7 +1362,6 @@ impl HostedPlugin {
     ) -> Outgoing {
         self.carry_declaration(&plugin);
         self.plugin = plugin;
-        self.answers = None;
         let outgoing = self.adopt(handle, Placement::InProcess);
         // A plugin in process is not reloaded: nothing of an out-of-process
         // outgoing plugin's way back carries over.
@@ -2004,7 +1990,43 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
                 } => {
                     self.land_snapshot(node, &token, asked, state);
                 }
+                Arrival::Landed {
+                    node,
+                    gate,
+                    pending,
+                    mirror,
+                } => self.land_loaded(node, &gate, &pending, mirror),
             }
+        }
+    }
+
+    /// A state restore or a preset load the plugin took: sends the `pending`
+    /// writes of the restored state, reads the parameters again, and loads
+    /// `mirror` into its editor-only in-process instance on the
+    /// main thread at the next update. A note of a plugin the node no longer
+    /// hosts is dropped.
+    fn land_loaded(
+        &mut self,
+        node: NodeKey,
+        gate: &Gate,
+        pending: &[(ParamId, Normalized)],
+        mirror: Option<Box<crate::PeerState>>,
+    ) {
+        let Some(hosted) = self.graph.plugins.get(&node) else {
+            return;
+        };
+        if !hosted.gate.is(gate) {
+            return;
+        }
+        // The writes the state does not hold, after it: the load made every write
+        // before it stale, so these are the plugin's wanted values.
+        hosted.writes.send_each(&hosted.handle, pending);
+        hosted.refresh_values();
+        if let Some(state) = mirror {
+            let handle = hosted.handle.clone();
+            self.plugins
+                .work
+                .defer(move |main| handle.mirror_state(main, state.bytes()));
         }
     }
 
@@ -2902,6 +2924,7 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
                     Arc::clone(&hosted.snapshot_token),
                     hosted.timeouts(),
                     hosted.panicked_round_trips.writer(),
+                    Race::of(hosted, &self.plugins.timer, now, hosted.timeouts().state),
                 )
             });
 
@@ -2958,18 +2981,37 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
                     },
                 ));
             }
-            if let Some((handle, token, timeouts, panics)) = snapshot {
+            if let Some((handle, token, timeouts, panics, race)) = snapshot {
                 let asked = now;
                 let post = self.plugins.inbox.post();
-                // blocks: the state save is an IPC round trip, bounded by `state_wait`.
-                // A refused task drops its token, which frees the plugin for the next ask.
-                let _ = self.plugins.spawn(Loop::Snapshot, &timeouts, move || {
-                    if let Some(state) = contained("state snapshot", node, &panics, move || {
-                        handle.save_state(StateUse::Project)
-                    }) {
+                // The save is awaited on the executor: the plugin's answer wakes it, and no
+                // thread waits for it. A refused task drops its token, which frees the
+                // plugin for the next ask.
+                let _ = self
+                    .plugins
+                    .spawn_future(Loop::Snapshot, &timeouts, async move {
+                        let Some(asking) = contained("state snapshot", node, &panics, move || {
+                            handle.save_state(StateUse::Project)
+                        }) else {
+                            return;
+                        };
+                        // Bounded as every call is: a plugin that never answers ends the
+                        // snapshot at its deadline, freeing the token.
+                        let state =
+                            Awaiting::new(asking, race)
+                                .await
+                                .map_err(|error| match error {
+                                    crate::PeerError::Refused(error) => error,
+                                    crate::PeerError::TimedOut => StateError::Stalled {
+                                        after: timeouts.state,
+                                    },
+                                    crate::PeerError::Unsupported => StateError::NoStateRoute,
+                                    // The plugin's hosting ended or its node went: the snapshot
+                                    // lands nowhere.
+                                    _ => StateError::PluginCrashed,
+                                });
                         post.snapshot(node, token, asked, state);
-                    }
-                });
+                    });
             }
         }
         for node in unsilenced {
@@ -3117,51 +3159,21 @@ mod tests {
         assert_eq!(hosted.timeouts(), timeouts);
     }
 
-    /// **A task still queued when a close begins never runs.** The pool is full, so the
-    /// snapshot waits in its queue; a piece of main-thread work frees a pool thread during
-    /// the close, after it was marked begun, and the freed thread takes the snapshot: it
-    /// ends at its first step, unrun (no save was asked), and the plugin's close reaches
-    /// the main thread with nothing stranded.
+    /// **A snapshot started once a close has begun never runs**: its first poll
+    /// finds the close begun, so it ends unrun (no save was asked) and leaves no
+    /// task in flight, and the plugin's close reaches the main thread with
+    /// nothing stranded.
     #[test]
-    fn a_task_queued_when_a_close_begins_never_runs() {
+    fn a_snapshot_started_after_a_close_began_never_runs() {
         let mut rig = in_process_rig(Some(vec![1]));
-        let executor = rig.executor.upgrade().expect("the session's executor");
-        let held: Vec<_> = (0..32)
-            .map(|_| {
-                let (release, hold) = std::sync::mpsc::channel::<()>();
-                let task = executor
-                    .unblock(move || {
-                        let _ = hold.recv_timeout(HANG_GUARD);
-                    })
-                    .expect("a pool thread starts");
-                (release, task)
-            })
-            .collect();
-        drop(executor);
+        rig.session.plugins.tasks.close();
         let _ = rig.events_at(0);
         let _ = rig.events_at(1_000);
-        assert_eq!(rig.session.plugin_tasks(), 1, "the snapshot is queued");
-
-        // The close runs this on the main thread, once it has begun: it frees a thread and
-        // waits for the queued snapshot to end, which only its first step can do quickly.
-        let tasks = rig.session.plugins.tasks.clone();
-        let (first, _) = &held[0];
-        let first = first.clone();
-        rig.session.plugins.work.defer(move |_| {
-            let _ = first.send(());
-            let guard = tutti_platform::Instant::now() + HANG_GUARD;
-            while tasks.in_flight() > 0 && tutti_platform::Instant::now() < guard {
-                std::thread::yield_now();
-            }
-        });
+        fake_hosting::await_tasks(&rig.session);
         let closed = Arc::clone(&rig.closed);
         let saves = Arc::clone(&rig.saves);
         let stranded = tutti_plugin_types::MainWork::stranded();
         rig.session.close(tutti_fixtures::main_thread());
-        for (release, task) in held {
-            let _ = release.send(());
-            task.detach();
-        }
         assert_eq!(saves.load(Ordering::SeqCst), 0, "the snapshot never ran");
         assert!(closed.load(Ordering::SeqCst), "the plugin's close ran");
         assert_eq!(tutti_plugin_types::MainWork::stranded(), stranded);
@@ -3500,23 +3512,27 @@ mod tests {
             )
         }
 
-        /// Waits for the test to release the round trip, when it holds them.
-        fn held(&self) {
-            if let Some((work, _)) = &self.main {
-                let (done, ran) = std::sync::mpsc::channel();
-                let again = work.clone();
-                work.defer(move |_| {
-                    again.defer(move |_| {
-                        let _ = done.send(());
-                    })
-                });
-                ran.recv_timeout(HANG_GUARD)
-                    .expect("the main thread ran the call");
-            }
-            if let Some(hold) = &self.hold {
-                hold.lock()
-                    .recv_timeout(HANG_GUARD)
-                    .expect("the test released the round trip");
+        /// What waits for the test to release a round trip, when it holds
+        /// them: run on a thread of its own, so no executor thread waits.
+        fn held(&self) -> impl FnOnce() + Send + 'static {
+            let (main, hold) = (self.main.clone(), self.hold.clone());
+            move || {
+                if let Some((work, _)) = &main {
+                    let (done, ran) = std::sync::mpsc::channel();
+                    let again = work.clone();
+                    work.defer(move |_| {
+                        again.defer(move |_| {
+                            let _ = done.send(());
+                        })
+                    });
+                    ran.recv_timeout(HANG_GUARD)
+                        .expect("the main thread ran the call");
+                }
+                if let Some(hold) = &hold {
+                    hold.lock()
+                        .recv_timeout(HANG_GUARD)
+                        .expect("the test released the round trip");
+                }
             }
         }
     }
@@ -3537,16 +3553,14 @@ mod tests {
         /// (the thread panicked when the test's end of the hold went) cancels the answer.
         fn parameter_descriptors(&self) -> tutti_plugin_types::Answer<Option<Vec<ParameterInfo>>> {
             assert!(!self.panics, "the backend failed while asked for its list");
-            let Some(hold) = self.hold.clone() else {
-                self.held();
-                return tutti_plugin_types::Answer::ready(self.listing());
-            };
             let listed = self.listing();
+            if self.hold.is_none() && self.main.is_none() {
+                return tutti_plugin_types::Answer::ready(listed);
+            }
+            let held = self.held();
             let (tx, answer) = tutti_plugin_types::Answer::channel();
             std::thread::spawn(move || {
-                hold.lock()
-                    .recv_timeout(HANG_GUARD)
-                    .expect("the test released the round trip");
+                held();
                 drop(tx.send(listed));
             });
             answer
@@ -3560,22 +3574,38 @@ mod tests {
         }
     }
 
-    impl tutti_plugin_types::InProcessParams for Fake {
+    impl tutti_plugin_types::InProcessCalls for Fake {
         tutti_plugin_types::no_parameter_rows!(bypassed, property_bypass);
     }
 
-    impl tutti_plugin_types::AnyThread for Fake {
+    /// A save is a round trip: a thread of its own waits for the test, so no
+    /// executor thread does.
+    impl tutti_plugin_types::StateCalls for Fake {
         fn save_state(
             &self,
             _: tutti_plugin_types::StateUse,
-        ) -> Result<tutti_plugin_types::PluginState, tutti_plugin_types::StateError> {
+        ) -> tutti_plugin_types::Answer<
+            Result<tutti_plugin_types::PluginState, tutti_plugin_types::StateError>,
+        > {
             self.saves.fetch_add(1, Ordering::SeqCst);
-            self.held();
-            self.state
+            let saved = self
+                .state
                 .clone()
                 .map(tutti_plugin_types::PluginState::new)
-                .ok_or(tutti_plugin_types::StateError::NoStateRoute)
+                .ok_or(tutti_plugin_types::StateError::NoStateRoute);
+            let held = self.held();
+            let (tx, answer) = tutti_plugin_types::Answer::channel();
+            std::thread::spawn(move || {
+                held();
+                drop(tx.send(saved));
+            });
+            answer
         }
+
+        tutti_plugin_types::no_state_rows!(load, preset);
+    }
+
+    impl tutti_plugin_types::AnyThread for Fake {
         fn set_render_mode(&self, _mode: tutti_plugin_types::RenderMode) -> bool {
             false
         }

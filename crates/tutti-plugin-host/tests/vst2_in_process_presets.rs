@@ -18,7 +18,7 @@
 //! listing produced.
 
 use std::path::PathBuf;
-use tutti_fixtures::main_thread;
+use tutti_fixtures::{block_on, main_thread};
 use tutti_rt::Mutex;
 use tutti_vst2_host::Vst2Loaded;
 
@@ -87,8 +87,8 @@ fn a_listed_preset_loads_the_program_it_names() {
     // from the listing is what a caller does.
     let wanted = presets[2].id.clone();
     assert_eq!(
-        handle.load_preset(main_thread(), &wanted),
-        std::task::Poll::Ready(Ok(())),
+        block_on(handle.load_preset(&wanted)),
+        Some(Ok(())),
         "loading a preset the plugin listed must be accepted"
     );
     assert_eq!(
@@ -116,28 +116,22 @@ fn an_id_from_another_format_is_unsupported_and_an_index_past_the_list_is_unlist
     let before = handle.current_preset(main_thread());
 
     assert_eq!(
-        handle.load_preset(
-            main_thread(),
-            &PresetId::Program {
-                list_id: 0,
-                index: 1
-            }
-        ),
-        std::task::Poll::Ready(Err(PresetError::Unsupported)),
+        block_on(handle.load_preset(&PresetId::Program {
+            list_id: 0,
+            index: 1
+        })),
+        Some(Err(PresetError::Unsupported)),
         "a VST3 program id addresses no VST2 program"
     );
     assert_eq!(
-        handle.load_preset(
-            main_thread(),
-            &PresetId::Location(PathBuf::from("/x.clap-preset"))
-        ),
-        std::task::Poll::Ready(Err(PresetError::Unsupported)),
+        block_on(handle.load_preset(&PresetId::Location(PathBuf::from("/x.clap-preset")))),
+        Some(Err(PresetError::Unsupported)),
         "a CLAP preset path addresses no VST2 program"
     );
 
     assert_eq!(
-        handle.load_preset(main_thread(), &PresetId::Number(3)),
-        std::task::Poll::Ready(Err(PresetError::Unlisted)),
+        block_on(handle.load_preset(&PresetId::Number(3))),
+        Some(Err(PresetError::Unlisted)),
         "the probe has programs 0 to 2"
     );
 

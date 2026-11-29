@@ -12,7 +12,8 @@
 use tutti_fixtures::{machine_lock, main_thread};
 use tutti_plugin_ipc::{Ipc, IpcConfig, Launched};
 use tutti_plugin_types::{
-    AnyThread, Control, Driven, Health, ParameterCalls, RenderMode, SampleRate, StateUse, Writes,
+    AnyThread, Control, Driven, Health, ParameterCalls, RenderMode, SampleRate, StateCalls,
+    StateUse, Writes,
 };
 use tutti_units::ParamId;
 
@@ -95,8 +96,12 @@ fn the_served_control_and_any_thread_answer_alike() {
         "the parse"
     );
 
-    let state = AnyThread::save_state(&any, tutti_plugin_types::StateUse::Project)
-        .expect("the probe saves");
+    let state = futures_lite::future::block_on(StateCalls::save_state(
+        &any,
+        tutti_plugin_types::StateUse::Project,
+    ))
+    .expect("answered")
+    .expect("the probe saves");
     assert_eq!(
         Control::save_state(&mut control, main, tutti_plugin_types::StateUse::Project)
             .expect("the probe saves"),
@@ -343,6 +348,8 @@ fn a_served_read_and_save_after_a_write_state_it_pending() {
         ParameterCalls::set_parameter_value(&any, GAIN, later),
         Ok(())
     );
-    let state = AnyThread::save_state(&any, StateUse::Project).expect("the probe saves");
+    let state = futures_lite::future::block_on(StateCalls::save_state(&any, StateUse::Project))
+        .expect("answered")
+        .expect("the probe saves");
     assert_eq!(state.pending, [(GAIN, later)], "the save states it too");
 }

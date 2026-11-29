@@ -859,51 +859,6 @@ impl AudioBridge {
 
     // --- Main-thread sync request+response ---
 
-    /// The plugin's state for `state_use`, read through the server, with the
-    /// writes stated beside it. Blocks while
-    /// the server saves it and sends it: up to [`Timeouts::state_wait`] for a
-    /// request already owed, and again for the answer.
-    ///
-    /// Ordered one way against blocks: the request is sent after the blocks
-    /// submitted before it have been answered, so it sees what they did; blocks
-    /// submitted after it may be sent first.
-    ///
-    /// # Errors
-    ///
-    /// The plugin is dead, refused, or the transfer stalled.
-    pub fn save_state(
-        &self,
-        state_use: StateUse,
-    ) -> std::result::Result<tutti_plugin_types::PluginState, StateError> {
-        // The writes no block has applied are not in the bytes: they are
-        // stated beside them, read before the request.
-        let pending = self.pending_edits();
-        // A refusal to answer is not an empty state: collapsing it to `vec![]`
-        // is what let an unsaved preset look like a plugin that had nothing to
-        // save.
-        self.call_with(
-            |call| ControlCommand::ask_state(SaveState { state_use }, call),
-            Deadline::State,
-            move |outcome| outcome.and_then(|received| saved(received, pending)),
-        )
-        .map_err(state_lost)
-    }
-
-    /// Restores a state saved for `state_use` in the plugin. Blocks while it
-    /// travels.
-    ///
-    /// # Errors
-    ///
-    /// The plugin is dead, refused it, or the transfer stalled.
-    pub(crate) fn load_state(
-        &self,
-        data: &[u8],
-        state_use: StateUse,
-    ) -> std::result::Result<(), StateError> {
-        // A refusal to answer is not an acceptance.
-        state_loaded(self.call_announcing(self.state_message(data, state_use)?, Deadline::State))
-    }
-
     /// The object a state travels as: the one copy of it the host makes, on the
     /// calling thread, which the bridge sends as it is. Voids the writes made so
     /// far (they were made against the values the load replaces).
@@ -1139,25 +1094,23 @@ impl AudioBridge {
         list.ok().map(|list| list.presets)
     }
 
-    /// Ask the plugin to load a preset: what its control answered, or why the
-    /// bridge has no answer ([`PresetError::Lost`], `Busy`, `Stalled`). On an
-    /// error a caller must leave its selection where it was.
-    pub(crate) fn load_preset(&self, id: PresetId) -> std::result::Result<(), PresetError> {
-        self.reset_host_edits();
-        preset_loaded(self.call(LoadPreset { id }, Deadline::Query))
-    }
-
     // --- Requests answered into a future ---
 
-    /// [`save_state`](Self::save_state) as an [`Answer`]: queues the request and
-    /// returns, and **the control lane's thread fills the answer** when the
-    /// server's reply lands. That lane owns the deadline: with no reply within
-    /// [`Timeouts::state`] (renewed by the server's `Working`, up to the
-    /// ceiling) it sends [`StateError::Stalled`] into the answer, so no caller
-    /// waits and none polls. A lane that ends drops the request unanswered, which
-    /// cancels the answer. The request takes no slot (`ControlSlot`) and
-    /// queues behind one in flight.
-    pub fn save_state_answer(
+    /// The plugin's state for `state_use`, read through the server, with the
+    /// writes stated beside it. Queues the request and returns, and **the
+    /// control lane's thread fills the answer** when the server's reply lands.
+    /// That lane owns the deadline: with no reply within [`Timeouts::state`]
+    /// (renewed by the server's `Working`, up to the ceiling) it sends
+    /// [`StateError::Stalled`] into the answer, so no caller waits and none
+    /// polls. A lane that ends drops the request unanswered, which cancels the
+    /// answer. The request takes no slot (`ControlSlot`) and queues behind one
+    /// in flight, after the writes no block has carried are flushed to the
+    /// server.
+    ///
+    /// The writes no block has applied are not in the bytes: they are stated
+    /// beside them, read before the request. A refusal to answer is not an
+    /// empty state.
+    pub fn save_state(
         &self,
         state_use: StateUse,
     ) -> Answer<std::result::Result<tutti_plugin_types::PluginState, StateError>> {
@@ -1176,11 +1129,11 @@ impl AudioBridge {
         )
     }
 
-    /// `load_state` as an [`Answer`], filled and bounded as
-    /// [`save_state_answer`](Self::save_state_answer) is: [`StateError::Stalled`]
-    /// at [`Timeouts::state`]. The server may apply a state whose answer is no
-    /// longer awaited.
-    pub fn load_state_answer(
+    /// Restores a state saved for `state_use` in the plugin, filled and bounded
+    /// as [`save_state`](Self::save_state) is: [`StateError::Stalled`] at
+    /// [`Timeouts::state`]. The server may apply a state whose answer is no
+    /// longer awaited. A refusal to answer is not an acceptance.
+    pub fn load_state(
         &self,
         data: &[u8],
         state_use: StateUse,
@@ -1196,10 +1149,12 @@ impl AudioBridge {
         }
     }
 
-    /// `load_preset` as an [`Answer`], filled and bounded as
-    /// [`save_state_answer`](Self::save_state_answer) is:
-    /// [`PresetError::Stalled`] at [`Timeouts::param`].
-    pub fn load_preset_answer(&self, id: PresetId) -> Answer<std::result::Result<(), PresetError>> {
+    /// Asks the plugin to load a preset: what its control answered, or why the
+    /// bridge has no answer ([`PresetError::Lost`], `Busy`, `Stalled`), filled
+    /// and bounded as [`save_state`](Self::save_state) is:
+    /// [`PresetError::Stalled`] at [`Timeouts::param`]. On an error a caller
+    /// must leave its selection where it was.
+    pub fn load_preset(&self, id: PresetId) -> Answer<std::result::Result<(), PresetError>> {
         self.reset_host_edits();
         self.call_answer(LoadPreset { id }, Deadline::Query, None, |a| {
             Some(preset_loaded(a))
@@ -1660,16 +1615,16 @@ mod tests {
         {}
 
         assert_eq!(
-            bridge.save_state(tutti_plugin_types::StateUse::Project),
+            waited_state(bridge.save_state(tutti_plugin_types::StateUse::Project)),
             Err(StateError::Busy)
         );
         assert_eq!(
-            bridge.load_state(&[1, 2, 3], tutti_plugin_types::StateUse::Project),
+            waited_state(bridge.load_state(&[1, 2, 3], tutti_plugin_types::StateUse::Project)),
             Err(StateError::Busy)
         );
         bridge.lifecycle.mark_crashed(PluginFailure::StreamClosed);
         assert_eq!(
-            bridge.load_state(&[1, 2, 3], tutti_plugin_types::StateUse::Project),
+            waited_state(bridge.load_state(&[1, 2, 3], tutti_plugin_types::StateUse::Project)),
             Err(StateError::PluginCrashed)
         );
     }
@@ -1689,9 +1644,7 @@ mod tests {
             "cancelled"
         );
         assert_eq!(
-            futures_lite::future::block_on(
-                bridge.load_preset_answer(PresetId::Location("/x".into()))
-            ),
+            futures_lite::future::block_on(bridge.load_preset(PresetId::Location("/x".into()))),
             Some(Err(PresetError::Busy)),
             "a preset load says Busy"
         );
@@ -1784,6 +1737,22 @@ fn saved(
         bytes: received.object,
         pending: tutti_plugin_types::overlay_writes(ready.pending, host),
     })
+}
+
+/// A state request's answer waited for on the caller's thread: one cancelled
+/// before the plugin answered (its lane ended) is a crashed plugin.
+pub(crate) fn waited_state<T>(
+    answer: Answer<std::result::Result<T, StateError>>,
+) -> std::result::Result<T, StateError> {
+    futures_lite::future::block_on(answer).unwrap_or(Err(StateError::PluginCrashed))
+}
+
+/// A preset load's answer waited for on the caller's thread: one cancelled
+/// before the plugin answered is a lost plugin.
+pub(crate) fn waited_preset(
+    answer: Answer<std::result::Result<(), PresetError>>,
+) -> std::result::Result<(), PresetError> {
+    futures_lite::future::block_on(answer).unwrap_or(Err(PresetError::Lost))
 }
 
 /// A state request's failure as the error its caller reads.

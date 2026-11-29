@@ -1,6 +1,6 @@
 //! Plugin bridge — a served plugin's audio and its editor.
 
-use super::audio::{AudioBridge, IpcThread, Replies};
+use super::audio::{AudioBridge, IpcThread, Replies, waited_state};
 use super::editor_site::EditorSite;
 use crate::ControlStream;
 use crate::ServerWatch;
@@ -203,7 +203,7 @@ impl PluginBridge {
         data: &[u8],
         state_use: tutti_plugin_types::StateUse,
     ) -> std::result::Result<(), StateError> {
-        let audio = self.audio.load_state(data, state_use);
+        let audio = waited_state(self.audio.load_state(data, state_use));
         // Also load into GUI instance so its display stays in sync.
         self.editor.mirror_state(main, data);
         audio
@@ -211,7 +211,7 @@ impl PluginBridge {
 
     /// Loads `data` into the in-process editor instance alone, best effort, so
     /// its display follows a state the audio instance took
-    /// ([`AudioBridge::load_state_answer`]).
+    /// ([`AudioBridge::load_state`]).
     pub fn mirror_state(&self, main: MainThreadMarker, data: &[u8]) {
         self.editor.mirror_state(main, data);
     }

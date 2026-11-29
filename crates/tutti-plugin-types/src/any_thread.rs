@@ -7,14 +7,14 @@
 //! [`MainThreadMarker`](crate::MainThreadMarker).
 
 use crate::{
-    AutomationMode, AutomationModeError, PipelineCounts, PluginFailure, RenderMode, StateError,
-    StateUse, TerminationReason,
+    AutomationMode, AutomationModeError, PipelineCounts, PluginFailure, RenderMode,
+    TerminationReason,
 };
 use tutti_units::Normalized;
 use tutti_units::ParamId;
 
 /// A plugin's saved state with the writes the host made that the bytes do not
-/// hold yet ([`AnyThread::save_state`]): a save never waits for a block, so it
+/// hold yet ([`StateCalls::save_state`](crate::StateCalls::save_state)): a save never waits for a block, so it
 /// states what a block has not applied, and a load replays it
 /// ([`pending`](Self::pending), after the bytes).
 ///
@@ -69,7 +69,8 @@ impl PluginValue {
 }
 
 /// What a loaded plugin answers from any thread, without a main-thread token,
-/// beyond its parameters ([`ParameterCalls`](crate::ParameterCalls)).
+/// beyond its parameters and state ([`ParameterCalls`](crate::ParameterCalls),
+/// [`StateCalls`](crate::StateCalls)).
 ///
 /// [`Control`](crate::Control) is a format's main-thread surface, and every
 /// call of it takes the token that proves it. This is a *hosting's* surface,
@@ -79,13 +80,13 @@ impl PluginValue {
 /// - **In-process**, the plugin may only be touched on the main thread, so the
 ///   hosting hops there (through its owner's `MainWork`) and calls `Control`; off the main
 ///   thread the call waits for the next main-thread tick up to a deadline, and
-///   answers "unavailable" when it passes (`false`,
-///   [`StateError::Unavailable`]). An owner that has never run its collector
-///   has no main thread to hop to: the call answers "unavailable" at once.
+///   answers "unavailable" when it passes (`false`). An owner that has never run
+///   its collector has no main thread to hop to: the call answers "unavailable"
+///   at once.
 /// - **Served**, a bridge answers from any thread, concurrently with the main
 ///   thread's own calls, so no hop is added. A host
-///   that blocks its main thread on a snapshot would be
-///   told "unavailable" if it hopped, for a call the bridge can answer.
+///   that blocks its main thread on such a call would be told "unavailable" if
+///   it hopped, for a call the bridge can answer.
 ///
 /// A token-free `Control` would erase that difference by pretending the main
 /// thread is not needed, which is false for every in-process format; so the
@@ -94,22 +95,6 @@ impl PluginValue {
 /// Object-safe, `&self`, `Send + Sync`: a handle stores it as `Arc<dyn
 /// AnyThread>`.
 pub trait AnyThread: Send + Sync {
-    /// Serializes the plugin's state for `state_use`: its own bytes, the same a
-    /// project save stores for [`StateUse::Project`], with the host writes no
-    /// block has applied beside them ([`PluginState`]). A plugin with nothing to
-    /// save answers empty bytes.
-    ///
-    /// Never waits for a block. Blocks on a round trip (served) or a main-thread
-    /// tick (in-process).
-    ///
-    /// # Errors
-    ///
-    /// A [`StateError`] saying why no state was produced: the plugin crashed,
-    /// refused, the state exceeds the transport's limit, the transfer stalled,
-    /// or ([`StateError::Unavailable`]) the plugin was not asked because the
-    /// main thread did not answer in time.
-    fn save_state(&self, state_use: StateUse) -> Result<PluginState, StateError>;
-
     /// Tells the plugin whether it is rendering offline, and returns whether it
     /// *accepted* the mode (`false` is a refusal or an unavailable plugin, not
     /// an error: the render is unchanged). See

@@ -15,7 +15,7 @@ use crate::param_list::ParamList as _;
 use crate::param_reads::ParamReads as _;
 use std::path::PathBuf;
 use std::sync::MutexGuard;
-use tutti_fixtures::main_thread;
+use tutti_fixtures::{block_on, main_thread};
 use tutti_rt::Mutex;
 use tutti_vst2_host::Vst2Loaded;
 
@@ -144,8 +144,8 @@ fn handle_state_roundtrip() {
     let _lock = lock_probe();
     let handle = load_handle(&[("TUTTI_VST2_PROBE_PARAMS", "4")]);
 
-    let original = handle
-        .save_state(tutti_plugin_types::StateUse::Project)
+    let original = block_on(handle.save_state(tutti_plugin_types::StateUse::Project))
+        .expect("answered")
         .expect("the probe declares chunk-based state")
         .bytes;
     assert!(!original.is_empty(), "a declared chunk must not be empty");
@@ -156,14 +156,13 @@ fn handle_state_roundtrip() {
     let mut modified = original.clone();
     modified.extend_from_slice(b"tutti-roundtrip-marker");
 
-    assert!(
-        handle
-            .load_state(main_thread(), &modified)
-            .map(|loaded| loaded.expect("the probe accepts a chunk it just produced"))
-            .is_ready()
+    assert_eq!(
+        block_on(handle.load_state(&modified)),
+        Some(Ok(())),
+        "the probe accepts a chunk it just produced"
     );
-    let after = handle
-        .save_state(tutti_plugin_types::StateUse::Project)
+    let after = block_on(handle.save_state(tutti_plugin_types::StateUse::Project))
+        .expect("answered")
         .expect("state must still be readable after a load")
         .bytes;
 
@@ -186,15 +185,14 @@ fn an_accepted_chunk_reports_success() {
     let _lock = lock_probe();
     let handle = load_handle(&[]);
 
-    let blob = handle
-        .save_state(tutti_plugin_types::StateUse::Project)
+    let blob = block_on(handle.save_state(tutti_plugin_types::StateUse::Project))
+        .expect("answered")
         .expect("probe declares state")
         .bytes;
-    assert!(
-        handle
-            .load_state(main_thread(), &blob)
-            .map(|loaded| loaded.expect("a chunk the plugin just produced must be accepted"))
-            .is_ready()
+    assert_eq!(
+        block_on(handle.load_state(&blob)),
+        Some(Ok(())),
+        "a chunk the plugin just produced must be accepted"
     );
 }
 

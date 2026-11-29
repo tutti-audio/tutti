@@ -1,13 +1,14 @@
 //! A plugin's parameters as its handle asks them: [`ParameterCalls`], what the
-//! two hostings add to it ([`InProcessParams`], [`OutOfProcessParams`]), and why
-//! a question about one has no answer ([`ParamAskError`]).
+//! two hostings add to it with the state calls ([`InProcessCalls`],
+//! [`OutOfProcessCalls`]), and why a question about a parameter has no answer
+//! ([`ParamAskError`]).
 
 use thiserror::Error;
 use tutti_units::{Normalized, ParamId};
 
 use crate::{
     Answer, BypassWrite, EditOutcome, OwnBypass, ParamEdit, ParamRole, ParamWriteError,
-    ParameterInfo, PluginValue,
+    ParameterInfo, PluginValue, StateCalls,
 };
 
 /// Why a question about a parameter has no answer from the plugin.
@@ -110,10 +111,10 @@ pub trait ParameterCalls: Send + Sync {
     ) -> Answer<Result<Normalized, ParamAskError>>;
 }
 
-/// The parameter calls of a plugin in this process: [`ParameterCalls`] run on
-/// the plugin's main thread, and the bypass only a plugin the host reaches there
-/// can keep.
-pub trait InProcessParams: ParameterCalls {
+/// The calls of a plugin in this process: its [`ParameterCalls`] and
+/// [`StateCalls`] run on the plugin's main thread, and the bypass only a plugin
+/// the host reaches there can keep.
+pub trait InProcessCalls: ParameterCalls + StateCalls {
     /// Whether the plugin's own bypass is on now, read from the plugin without
     /// waiting: `None` when it did not answer, the instance is busy, or this is
     /// not the main thread, so a control tick skips a busy plugin instead of
@@ -127,8 +128,14 @@ pub trait InProcessParams: ParameterCalls {
     fn set_property_bypass(&self, bypassed: bool) -> BypassWrite;
 }
 
-/// The parameter calls of a plugin in a plugin-server process: each is a request
-/// on the bridge's control lane, answered at the server's reply or at the query
+/// The calls of a plugin in a plugin-server process: each is a request on the
+/// bridge's control lane, answered at the server's reply or at the bridge's
 /// deadline. Its bypass is a parameter, compared through the host's mirrored
 /// values.
-pub trait OutOfProcessParams: ParameterCalls {}
+pub trait OutOfProcessCalls: ParameterCalls + StateCalls {
+    /// Loads `state` into the plugin's in-process editor instance alone, the
+    /// one an Audio Unit's editor runs in, so its display follows a state the
+    /// server took ([`StateCalls::load_state`]). Best effort: a plugin whose
+    /// editor instance cannot take it shows its defaults.
+    fn mirror_state(&self, main: crate::MainThreadMarker, state: &[u8]);
+}

@@ -46,6 +46,9 @@ pub(crate) enum Loop {
     ParamRead,
     /// A state snapshot.
     Snapshot,
+    /// What follows a state restore or a preset load the plugin took, which waits
+    /// for the plugin's answer whatever became of the app's future.
+    Followup,
 }
 
 impl Loop {
@@ -54,6 +57,7 @@ impl Loop {
             Self::Reload => "reload",
             Self::ParamRead => "parameter read",
             Self::Snapshot => "state snapshot",
+            Self::Followup => "state or preset follow-up",
         }
     }
 
@@ -63,7 +67,7 @@ impl Loop {
         match self {
             Self::Reload => timeouts.load,
             Self::ParamRead => timeouts.param,
-            Self::Snapshot => timeouts.state,
+            Self::Snapshot | Self::Followup => timeouts.state,
         }
     }
 }

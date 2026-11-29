@@ -241,6 +241,7 @@ mod render_mode;
 mod reports;
 mod requests;
 mod server_error;
+mod state_calls;
 mod state_frame;
 mod state_use;
 mod sysex;
@@ -307,7 +308,7 @@ pub use host::{
 pub use hosting::{Describe, Editor, EditorWindow, InProcess, OutOfProcess, Reopen};
 pub use invalidation::{PluginInvalidation, PluginRefresh, ResyncClass, ResyncKind};
 pub use order::{StableOrder, insertion_sort_by_key};
-pub use param_calls::{InProcessParams, OutOfProcessParams, ParamAskError, ParameterCalls};
+pub use param_calls::{InProcessCalls, OutOfProcessCalls, ParamAskError, ParameterCalls};
 pub use plugin_ref::{PluginRef, canonical_path};
 pub use points::{PointBuf, PointPool};
 pub use process_wake::ProcessWake;
@@ -315,6 +316,7 @@ pub use rate_refusal::{RateRefusal, RateRefusalCause};
 pub use reports::{ReportDrain, ReportSink, reports};
 pub use requests::taken;
 pub use server_error::ServerError;
+pub use state_calls::StateCalls;
 pub use state_frame::{
     BareFrame, FrameReader, MAX_STATE_BYTES, Opened, StateFrame, StateFrameError,
 };
