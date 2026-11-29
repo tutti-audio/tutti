@@ -13,7 +13,7 @@ fn drain(handler: &ComponentHandler) -> Vec<PluginNotification> {
 /// Spec: vst3.IComponentHandler.beginEdit, vst3.IComponentHandler.performEdit, vst3.IComponentHandler.endEdit
 #[test]
 fn edit_gestures_forward_in_order_with_their_operands() {
-    let handler = ComponentHandler::new();
+    let handler = ComponentHandler::new(tutti_fixtures::panic_tally());
     let ptr = handler.to_com_ptr::<IComponentHandler>().unwrap();
 
     // SAFETY: the test calls a COM method on a live object it owns, with arguments valid for
@@ -47,7 +47,7 @@ fn edit_gestures_forward_in_order_with_their_operands() {
 /// Spec: vst3.IComponentHandler.restartComponent
 #[test]
 fn restart_component_forwards_the_raw_flag_word() {
-    let handler = ComponentHandler::new();
+    let handler = ComponentHandler::new(tutti_fixtures::panic_tally());
     let ptr = handler.to_com_ptr::<IComponentHandler>().unwrap();
 
     // SAFETY: the test calls a COM method on a live object it owns, with arguments valid for
@@ -67,7 +67,7 @@ fn restart_component_forwards_the_raw_flag_word() {
 /// the host as their union, and a take leaves nothing behind for the next.
 #[test]
 fn restart_flags_merge_across_calls_and_reset_on_take() {
-    let handler = ComponentHandler::new();
+    let handler = ComponentHandler::new(tutti_fixtures::panic_tally());
     let ptr = handler.to_com_ptr::<IComponentHandler>().unwrap();
 
     // SAFETY: the test calls a COM method on a live object it owns, with arguments valid for
@@ -108,7 +108,7 @@ fn restart_flags_merge_across_calls_and_reset_on_take() {
 /// grows nor evicts what is already queued.
 #[test]
 fn overflow_is_counted_and_keeps_the_queued_events() {
-    let handler = ComponentHandler::new();
+    let handler = ComponentHandler::new(tutti_fixtures::panic_tally());
     let ptr = handler.to_com_ptr::<IComponentHandler>().unwrap();
 
     let extra = 3;
@@ -150,7 +150,7 @@ fn overflow_is_counted_and_keeps_the_queued_events() {
 /// poll calls.
 #[test]
 fn callbacks_and_the_host_drain_do_not_allocate() {
-    let handler = ComponentHandler::new();
+    let handler = ComponentHandler::new(tutti_fixtures::panic_tally());
     let edit = handler.to_com_ptr::<IComponentHandler>().unwrap();
     let edit2 = handler.to_com_ptr::<IComponentHandler2>().unwrap();
     let bus = handler
@@ -227,7 +227,7 @@ fn restart_flags_are_the_header_bits() {
 /// flags it names.
 #[test]
 fn restart_component_drops_bits_the_sdk_does_not_define() {
-    let handler = ComponentHandler::new();
+    let handler = ComponentHandler::new(tutti_fixtures::panic_tally());
     let ptr = handler.to_com_ptr::<IComponentHandler>().unwrap();
 
     // SAFETY: the test calls a COM method on a live object it owns, with arguments valid for
@@ -244,7 +244,7 @@ fn restart_component_drops_bits_the_sdk_does_not_define() {
 /// Spec: vst3.IProgress.start, vst3.IProgress.update, vst3.IProgress.finish
 #[test]
 fn progress_start_mints_an_id_that_update_and_finish_quote_back() {
-    let handler = ComponentHandler::new();
+    let handler = ComponentHandler::new(tutti_fixtures::panic_tally());
     let ptr = handler.to_com_ptr::<IProgress>().unwrap();
 
     // SAFETY: the test calls a COM method on a live object it owns, with arguments valid for
@@ -314,7 +314,7 @@ fn a_long_progress_description_is_truncated_at_a_char_boundary() {
 /// the handler must read it as empty rather than dereferencing it.
 #[test]
 fn progress_start_accepts_a_null_description() {
-    let handler = ComponentHandler::new();
+    let handler = ComponentHandler::new(tutti_fixtures::panic_tally());
     let ptr = handler.to_com_ptr::<IProgress>().unwrap();
 
     // SAFETY: the test calls a COM method on a live object it owns, with arguments valid for
@@ -335,7 +335,7 @@ fn progress_start_accepts_a_null_description() {
 /// Spec: vst3.IUnitHandler.notifyUnitSelection, vst3.IUnitHandler.notifyProgramListChange
 #[test]
 fn unit_selection_and_program_list_changes_forward_their_ids() {
-    let handler = ComponentHandler::new();
+    let handler = ComponentHandler::new(tutti_fixtures::panic_tally());
     let ptr = handler.to_com_ptr::<IUnitHandler>().unwrap();
 
     // SAFETY: the test calls a COM method on a live object it owns, with arguments valid for
@@ -366,7 +366,7 @@ fn unit_selection_and_program_list_changes_forward_their_ids() {
 /// unit change the plugin made *before* an edit is read before it.
 #[test]
 fn notifications_keep_their_order_across_kinds() {
-    let handler = ComponentHandler::new();
+    let handler = ComponentHandler::new(tutti_fixtures::panic_tally());
     let edit = handler.to_com_ptr::<IComponentHandler>().unwrap();
     let progress = handler.to_com_ptr::<IProgress>().unwrap();
     let unit = handler.to_com_ptr::<IUnitHandler>().unwrap();
@@ -391,7 +391,7 @@ fn notifications_keep_their_order_across_kinds() {
 #[test]
 #[cfg_attr(miri, ignore = "threaded stress test")]
 fn concurrent_edits_all_reach_the_host() {
-    let handler = ComponentHandler::new();
+    let handler = ComponentHandler::new(tutti_fixtures::panic_tally());
     let ptr = handler.to_com_ptr::<IComponentHandler>().unwrap();
     let ptr_addr = ptr.as_ptr() as usize;
 
@@ -423,7 +423,7 @@ fn concurrent_edits_all_reach_the_host() {
 /// a plugin's `f64` is clamped at the edge, as `addPoint`'s is.
 #[test]
 fn an_edit_value_is_clamped_to_the_unit_interval() {
-    let handler = ComponentHandler::new();
+    let handler = ComponentHandler::new(tutti_fixtures::panic_tally());
     let ptr = handler.to_com_ptr::<IComponentHandler>().unwrap();
     // SAFETY: COM calls on a live object the test owns, with valid arguments.
     unsafe {
@@ -447,7 +447,7 @@ fn an_edit_value_is_clamped_to_the_unit_interval() {
 /// Spec: vst3.IComponentHandlerBusActivation.requestBusActivation
 #[test]
 fn an_undefined_bus_activation_is_refused_and_not_forwarded() {
-    let handler = ComponentHandler::new();
+    let handler = ComponentHandler::new(tutti_fixtures::panic_tally());
     let bus = handler
         .to_com_ptr::<IComponentHandlerBusActivation>()
         .unwrap();

@@ -284,6 +284,7 @@ fn fake::FakePlugin::hold_events
 fn fake::FakePlugin::lose_plugin_on_refusal
 fn fake::FakePlugin::new
 fn fake::FakePlugin::only_32_bit
+fn fake::FakePlugin::panic_callbacks
 fn fake::FakePlugin::panic_in_activate
 fn fake::FakePlugin::panic_in_deactivate
 fn fake::FakePlugin::panic_in_latency
@@ -326,8 +327,6 @@ fn format::PluginFormat::module_kind
 fn format::PluginId::format
 fn format::Uid::get
 fn format::Uid::new
-fn guard::contained_panics
-fn guard::ffi_guard
 fn host::Rebuilt::whole
 fn host::process_block
 fn host_edits::HostEdits::drain

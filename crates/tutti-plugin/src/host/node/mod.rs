@@ -853,6 +853,7 @@ mod event_route_tests {
             lanes_lost: 1,
             nonfinite_blocks: tutti_units::Blocks::new(6),
             flushes_failed: tutti_units::Calls::new(7),
+            panicked_callbacks: tutti_units::Calls::new(2),
         }));
         assert_eq!(
             controls.server_losses(),
@@ -864,6 +865,7 @@ mod event_route_tests {
                 lanes_lost: 1,
                 nonfinite_blocks: tutti_units::Blocks::new(6),
                 flushes_failed: tutti_units::Calls::new(7),
+                panicked_callbacks: tutti_units::Calls::new(2),
             }
         );
         route.hear(IpcEvent::ServerLosses(tutti_plugin_types::ServerLosses {
@@ -874,6 +876,7 @@ mod event_route_tests {
             lanes_lost: 1,
             nonfinite_blocks: tutti_units::Blocks::new(6),
             flushes_failed: tutti_units::Calls::new(7),
+            panicked_callbacks: tutti_units::Calls::new(2),
         }));
         assert_eq!(controls.server_losses().commands_refused, 5);
         // The server's sanitized blocks are blocks the node's own count adds to.

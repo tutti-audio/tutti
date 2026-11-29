@@ -391,6 +391,11 @@ impl Control for Vst2Loaded {
         tutti_units::Calls::ZERO
     }
 
+    /// The plugin's calls into the host callback that panicked, each contained.
+    fn panicked_callbacks(&self) -> tutti_units::Calls {
+        self.panicked_callbacks.get()
+    }
+
     /// VST2 has no host log a plugin writes to: none is lost.
     fn log_lines_lost(&self) -> tutti_units::Losses {
         tutti_units::Losses::NONE

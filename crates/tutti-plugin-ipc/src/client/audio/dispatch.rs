@@ -1389,6 +1389,7 @@ fn file_news(inbox: &mut Unsolicited, news: News) {
             lanes_lost,
             nonfinite_blocks,
             flushes_failed,
+            panicked_callbacks,
         } => inbox.server_losses(ServerLosses {
             commands_refused,
             edits_refused,
@@ -1397,6 +1398,7 @@ fn file_news(inbox: &mut Unsolicited, news: News) {
             lanes_lost,
             nonfinite_blocks,
             flushes_failed,
+            panicked_callbacks,
         }),
         News::ProcessRequested => inbox.process_requested(),
         News::TransportRequested { request } => inbox.transport(request),

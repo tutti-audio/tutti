@@ -23,8 +23,8 @@
 //! therefore driven from the library-scoped loop, via
 //! the host's editor loop iteration.
 
-use tutti_plugin_types::ffi_guard;
 use tutti_rt::Mutex;
+use tutti_rt::PanicTally;
 use vst3::Steinberg::{IPlugView, ViewRect, kInvalidArgument, kResultOk, tresult};
 use vst3::{Class, ComWrapper};
 
@@ -53,6 +53,8 @@ pub(crate) struct HostPlugFrame {
         reason = "read by the `IRunLoop` impl, which exists only on Linux"
     )]
     owner: Option<Owner>,
+    /// Contains a panic in a method the plugin calls.
+    panics: PanicTally,
 }
 
 impl Class for HostPlugFrame {
@@ -61,11 +63,16 @@ impl Class for HostPlugFrame {
 
 impl HostPlugFrame {
     /// A frame with no pending request and, on Linux, the shared `run_loop`.
-    pub(crate) fn new(run_loop: Arc<RunLoop>, owner: Option<Owner>) -> ComWrapper<Self> {
+    pub(crate) fn new(
+        run_loop: Arc<RunLoop>,
+        owner: Option<Owner>,
+        panics: PanicTally,
+    ) -> ComWrapper<Self> {
         ComWrapper::new(Self {
             resize_request: Mutex::new(None),
             run_loop,
             owner,
+            panics,
         })
     }
 
@@ -77,7 +84,7 @@ impl HostPlugFrame {
 
 impl vst3::Steinberg::IPlugFrameTrait for HostPlugFrame {
     unsafe fn resizeView(&self, _view: *mut IPlugView, new_size: *mut ViewRect) -> tresult {
-        ffi_guard(vst3::Steinberg::kInternalError, || {
+        self.panics.run(vst3::Steinberg::kInternalError, || {
             if new_size.is_null() {
                 return kResultOk;
             }
@@ -113,7 +120,7 @@ mod tests {
     }
 
     fn frame() -> ComWrapper<HostPlugFrame> {
-        HostPlugFrame::new(RunLoop::new(), None)
+        HostPlugFrame::new(RunLoop::new(), None, tutti_fixtures::panic_tally())
     }
 
     fn rect(width: i32, height: i32) -> ViewRect {

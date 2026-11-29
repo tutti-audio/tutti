@@ -112,9 +112,15 @@ impl Vst3Loaded {
             Some(wanted) => find_audio_class_by_id(&library, path, wanted)?,
             None => find_audio_class(&library, path)?,
         };
+        let panicked_callbacks = tutti_rt::tally();
         let plugin = library
             .module()
-            .create_plugin(main, work, &class.cid)
+            .create_plugin(
+                main,
+                work,
+                &class.cid,
+                tutti_rt::PanicTally::new(panicked_callbacks.writer()),
+            )
             .map_err(|e| match e {
                 CreateError::NoAudioProcessor => Vst3Error::LoadFailed {
                     path: path.to_path_buf(),
@@ -137,7 +143,14 @@ impl Vst3Loaded {
         // The plugin chosen by id even when the load named none, so a reopen
         // takes the same class.
         let origin = PluginRef::new(path, PluginId::Vst3(id_of(&class.cid)));
-        let mut loaded = Self::assemble(library, plugin, info, origin, work.clone());
+        let mut loaded = Self::assemble(
+            library,
+            plugin,
+            info,
+            origin,
+            work.clone(),
+            panicked_callbacks,
+        );
         loaded.initialize(main)?;
         // Whether there is an editor is asked of the plugin here, on the main
         // thread; `Control::info` has no token and reads the answer.
@@ -154,6 +167,7 @@ impl Vst3Loaded {
         info: PluginInfo,
         origin: PluginRef,
         work: MainWorkHandle,
+        panicked_callbacks: tutti_rt::Tally<tutti_units::Calls>,
     ) -> Self {
         Self {
             _library: library,
@@ -167,10 +181,17 @@ impl Vst3Loaded {
             carried: Vec::new(),
             host_edits: Arc::new(tutti_plugin_types::HostEdits::new()),
             refused: tutti_rt::tally(),
+            panicked_callbacks,
             declared: None,
             assignments: Vec::new(),
             dropped_seen: 0,
         }
+    }
+
+    /// The guard of the host objects the plugin's processing calls into: a
+    /// panic in one counts in [`panicked_callbacks`](Self::panicked_callbacks).
+    pub(crate) fn panics(&self) -> tutti_rt::PanicTally {
+        tutti_rt::PanicTally::new(self.panicked_callbacks.writer())
     }
 
     /// Metadata snapshot (id, name, vendor, bus counts, MIDI and f64 support).

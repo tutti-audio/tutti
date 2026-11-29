@@ -37,6 +37,7 @@ use tutti_plugin_types::{
     ContentScale, EditorCapabilities, MainThreadMarker, MainWorkHandle, WindowHandle,
     read_utf16_str, write_c_chars, write_utf16_str,
 };
+use tutti_rt::PanicTally;
 use tutti_units::ParamId;
 
 use crate::audio::{Arrangement, AudioSide, Setup, Shared};
@@ -249,6 +250,9 @@ pub struct Parts {
     process_context_requirements: u32,
     shared: Arc<Shared>,
     _not_sync: PhantomData<Cell<()>>,
+    /// Contains a panic in a callback any host object of this plugin makes:
+    /// each object holds a clone.
+    panics: PanicTally,
     module: Arc<Module>,
 }
 
@@ -297,9 +301,10 @@ impl Plugin {
         component: Component,
         main: MainThreadMarker,
         work: MainWorkHandle,
+        panics: PanicTally,
     ) -> Result<Self, CreateError> {
         Ok(Self {
-            parts: ManuallyDrop::new(Parts::assemble(module, component, main)?),
+            parts: ManuallyDrop::new(Parts::assemble(module, component, main, panics)?),
             work,
         })
     }
@@ -369,6 +374,7 @@ impl Parts {
         module: &Arc<Module>,
         component: Component,
         main: MainThreadMarker,
+        panics: PanicTally,
     ) -> Result<Self, CreateError> {
         let component = component.0;
         let processor = component
@@ -400,8 +406,8 @@ impl Parts {
             processor,
             controller,
             ext,
-            handler: ComponentHandler::new(),
-            application: module.new_host_application(owner),
+            handler: ComponentHandler::new(panics.clone()),
+            application: module.new_host_application(owner, panics.clone()),
             editor: None,
             home: Home::new(main),
             owner,
@@ -412,6 +418,7 @@ impl Parts {
             process_context_requirements: u32::MAX,
             shared,
             _not_sync: PhantomData,
+            panics,
             module: module.clone(),
         })
     }

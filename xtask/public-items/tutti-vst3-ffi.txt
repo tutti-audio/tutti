@@ -99,6 +99,7 @@ fn module::Module::compatibility_json
 fn module::Module::create_plugin
 fn module::Module::factory_info
 fn module::Module::open
+fn module::Module::panicked_callbacks
 fn plugin::BusDirection::from_raw
 fn plugin::MediaType::from_raw
 fn plugin::MidiLearn::live_controller_input

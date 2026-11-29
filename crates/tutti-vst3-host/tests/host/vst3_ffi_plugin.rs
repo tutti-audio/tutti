@@ -38,6 +38,7 @@ fn plugin() -> (Arc<Module>, Plugin) {
             tutti_fixtures::main_thread(),
             &tutti_fixtures::detached_work(),
             &class.cid,
+            tutti_fixtures::panic_tally(),
         )
         .expect("a plugin");
     plugin
@@ -118,17 +119,19 @@ fn the_audio_half_answers_not_initialized_after_the_plugin_drops() {
         BLOCK,
     )
     .unwrap();
-    let in_events = EventList::input();
-    let out_events = EventList::output();
+    let in_events = EventList::input(tutti_fixtures::panic_tally());
+    let out_events = EventList::output(tutti_fixtures::panic_tally());
     let params = ParameterChangesImpl::with_queues(
         4,
         MIN_POINT_ROOM,
         tutti_plugin_types::PointPool::default(),
+        tutti_fixtures::panic_tally(),
     );
     let in_params = ParameterChangesImpl::with_queues(
         4,
         MIN_POINT_ROOM,
         tutti_plugin_types::PointPool::default(),
+        tutti_fixtures::panic_tally(),
     );
 
     let mut block = |side: &mut AudioSide| {

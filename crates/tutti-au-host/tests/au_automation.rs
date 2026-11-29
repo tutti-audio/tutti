@@ -158,11 +158,15 @@ fn the_blocks_last_value_reaches_other_listeners_at_the_tick_not_the_render() {
     let (mut processor, mut controller) = activate(delay_loaded());
     let heard: Arc<Mutex<Vec<(u32, f32)>>> = Arc::default();
     let sink = Arc::clone(&heard);
-    let editor = AuParameterListener::new(controller.unit(), move |event| {
-        if let AuEvent::ParameterChanged { id, value, .. } = event {
-            sink.lock().push((id, value));
-        }
-    })
+    let editor = AuParameterListener::new(
+        controller.unit(),
+        tutti_fixtures::panic_tally(),
+        move |event| {
+            if let AuEvent::ParameterChanged { id, value, .. } = event {
+                sink.lock().push((id, value));
+            }
+        },
+    )
     .expect("a listener registers");
     for id in [DRY_WET, CUTOFF] {
         editor.watch_parameter(id, EventAddress::GLOBAL).unwrap();
@@ -233,11 +237,15 @@ fn many_blocks_between_ticks_tell_each_parameter_once() {
     let (mut processor, mut controller) = activate(delay_loaded());
     let heard: Arc<Mutex<Vec<(u32, f32)>>> = Arc::default();
     let sink = Arc::clone(&heard);
-    let editor = AuParameterListener::new(controller.unit(), move |event| {
-        if let AuEvent::ParameterChanged { id, value, .. } = event {
-            sink.lock().push((id, value));
-        }
-    })
+    let editor = AuParameterListener::new(
+        controller.unit(),
+        tutti_fixtures::panic_tally(),
+        move |event| {
+            if let AuEvent::ParameterChanged { id, value, .. } = event {
+                sink.lock().push((id, value));
+            }
+        },
+    )
     .expect("a listener registers");
     for id in [DRY_WET, DELAY_TIME, CUTOFF] {
         editor.watch_parameter(id, EventAddress::GLOBAL).unwrap();

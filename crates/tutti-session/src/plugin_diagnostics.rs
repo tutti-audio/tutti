@@ -144,6 +144,16 @@ impl<'a> Diagnostics<'a> {
         self.hosted.refused_off_thread_calls()
     }
 
+    /// The plugin's calls into a host callback that panicked over the life of
+    /// the node, each contained and answered with the callback's fallback: a
+    /// nonzero count is a bug in the host. Not
+    /// [`panicked_round_trips`](Self::panicked_round_trips), which are the
+    /// session's own tasks for the plugin. A served plugin's is the server's,
+    /// as it last told.
+    pub fn panicked_callbacks(&self) -> tutti_units::Calls {
+        self.hosted.panicked_callbacks()
+    }
+
     /// The latency the graph compensates for this plugin's node, as of the last
     /// update: the plugin's own, and out of process one chunk of the pipeline
     /// that carries its audio.

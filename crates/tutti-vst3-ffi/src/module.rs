@@ -5,7 +5,7 @@ use std::ffi::c_void;
 use std::mem::ManuallyDrop;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use tutti_rt::Mutex;
+use tutti_rt::{Mutex, PanicTally, Tally};
 
 use libloading::Library;
 use vst3::Steinberg::{
@@ -18,6 +18,8 @@ use vst3::{ComPtr, ComWrapper, Interface};
 use tutti_plugin_types::{
     LoadStage, MainThreadMarker, MainWorkHandle, read_c_chars, read_utf16_str,
 };
+
+use tutti_units::Calls;
 
 use crate::com::{BStream, HostApplication};
 use crate::error::{Vst3Error, check};
@@ -138,6 +140,9 @@ struct Parts {
     /// editor exists and it must outlive every `HostPlugFrame`. Off Linux it
     /// holds nothing: the OS has the loop.
     run_loop: Arc<crate::com::RunLoop>,
+    /// The panics contained in what the module's own host context and
+    /// compatibility query call: [`Module::panicked_callbacks`].
+    panicked_callbacks: Tally<Calls>,
     /// Runs the paired module exit point (`bundleExit` / `ModuleExit` /
     /// `ExitDll`) on drop. Held only for that side effect.
     _entry: ModuleEntry,
@@ -203,12 +208,24 @@ impl Module {
     }
 
     /// The host application a plugin created from this module is handed, with
-    /// the module's run loop. One per instance.
+    /// the module's run loop. One per instance; a panic in it counts in
+    /// `panics`.
     pub(crate) fn new_host_application(
         &self,
         owner: crate::com::Owner,
+        panics: PanicTally,
     ) -> ComWrapper<HostApplication> {
-        HostApplication::new(HOST_NAME, self.parts.run_loop.clone(), Some(owner))
+        HostApplication::new(HOST_NAME, self.parts.run_loop.clone(), Some(owner), panics)
+    }
+
+    /// How many calls into the module's own host objects panicked, each
+    /// contained: the host context the factory holds (`setHostContext`, which
+    /// serves every plugin of the module and exists before any instance) and
+    /// the stream of [`compatibility_json`](Self::compatibility_json). A
+    /// plugin's own host objects count in the plugin's guard.
+    #[must_use]
+    pub fn panicked_callbacks(&self) -> Calls {
+        self.parts.panicked_callbacks.get()
     }
 
     /// Opens a VST3 module from a pre-resolved path to the actual binary (the
@@ -268,11 +285,14 @@ impl Module {
         // IPluginFactory2 has nothing to set, which is not an error.
         let factory3 = factory.cast::<IPluginFactory3>();
         let run_loop = crate::com::RunLoop::new();
+        let panicked_callbacks = tutti_rt::tally();
         let host_context = HostApplication::new(
             HOST_NAME,
             run_loop.clone(),
-            // The module's own context serves every plugin: it has no owner.
+            // The module's own context serves every plugin: it has no owner,
+            // and its panics count with the module's.
             None,
+            PanicTally::new(panicked_callbacks.writer()),
         );
         if let Some(f3) = factory3.as_ref()
             && let Some(app) = host_context.as_com_ref::<IHostApplication>()
@@ -294,6 +314,7 @@ impl Module {
                 factory3,
                 _host_context: host_context,
                 run_loop,
+                panicked_callbacks,
                 _entry: entry,
                 _library: library,
             }),
@@ -438,8 +459,9 @@ impl Module {
 
     /// Creates a plugin from an audio class: the component, its audio
     /// processor and its edit controller, not yet initialized. `main` is the
-    /// thread the plugin lives on, and `work` is where a drop with an editor
-    /// open off that thread hands its teardown.
+    /// thread the plugin lives on, `work` is where a drop with an editor
+    /// open off that thread hands its teardown, and `panics` contains a panic
+    /// in any callback the plugin makes into the host.
     ///
     /// # Errors
     ///
@@ -450,9 +472,10 @@ impl Module {
         main: MainThreadMarker,
         work: &MainWorkHandle,
         cid: &[i8; 16],
+        panics: PanicTally,
     ) -> Result<Plugin, CreateError> {
         let component = self.create_component(cid).map_err(CreateError::Create)?;
-        Plugin::assemble(self, component, main, work.clone())
+        Plugin::assemble(self, component, main, work.clone(), panics)
     }
 
     /// Creates the edit controller of a component whose controller is a
@@ -475,7 +498,7 @@ impl Module {
             .find_map(|info| (info.category == COMPATIBILITY_CATEGORY).then_some(info.cid))?;
         let compat = self.create_instance::<IPluginCompatibility>(&cid).ok()?;
 
-        let stream = BStream::new();
+        let stream = BStream::new(PanicTally::new(self.parts.panicked_callbacks.writer()));
         let stream_ptr = stream.as_com_ref::<IBStream>()?;
         // SAFETY: the stream is a live host object that `stream` keeps alive
         // across the call.

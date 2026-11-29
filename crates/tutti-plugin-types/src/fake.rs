@@ -294,6 +294,7 @@ struct Shared {
     /// (`FakePlugin::drop_reported_edits`).
     dropped_edits: AtomicU64,
     refused_off_thread: AtomicU64,
+    panicked_callbacks: AtomicU64,
     /// The parameters the fake declares and whether each is read-only. None
     /// until [`FakePlugin::declare`]: the fake refuses a write to an id it does
     /// not declare, as every format does.
@@ -398,6 +399,7 @@ impl FakePlugin {
             process_wake: std::sync::OnceLock::new(),
             dropped_edits: AtomicU64::new(0),
             refused_off_thread: AtomicU64::new(0),
+            panicked_callbacks: AtomicU64::new(0),
             declared: Mutex::new(Vec::new()),
             mirror_failure: Mutex::new(None),
             track_infos: Mutex::new(Vec::new()),
@@ -609,6 +611,12 @@ impl FakePlugin {
     /// ([`Control::refused_off_thread_calls`]).
     pub fn refuse_off_thread_calls(&self, n: u64) {
         self.0.refused_off_thread.fetch_add(n, Ordering::Relaxed);
+    }
+
+    /// The plugin reports `n` more callbacks that panicked
+    /// ([`Control::panicked_callbacks`]).
+    pub fn panic_callbacks(&self, n: u64) {
+        self.0.panicked_callbacks.fetch_add(n, Ordering::Relaxed);
     }
 
     /// The output channel count the plugin reports from now on.
@@ -909,6 +917,11 @@ macro_rules! fake_control {
             /// As [`FakePlugin::refuse_off_thread_calls`] counted them.
             fn refused_off_thread_calls(&self) -> tutti_units::Calls {
                 tutti_units::Calls::new(self.shared.refused_off_thread.load(Ordering::Relaxed))
+            }
+
+            /// As [`FakePlugin::panic_callbacks`] counted them.
+            fn panicked_callbacks(&self) -> tutti_units::Calls {
+                tutti_units::Calls::new(self.shared.panicked_callbacks.load(Ordering::Relaxed))
             }
 
             /// The fake carries no log line.

@@ -846,6 +846,9 @@ pub enum News {
         nonfinite_blocks: tutti_units::Blocks,
         /// Parameter flushes the plugin failed between blocks.
         flushes_failed: tutti_units::Calls,
+        /// Calls of the plugin into a host callback that panicked, each
+        /// answered with the callback's fallback.
+        panicked_callbacks: tutti_units::Calls,
     },
     /// Plugin re-declared its controller table (VST3 `kMidiCCAssignmentChanged`).
     /// The host asks for the wiring again ([`ControlRequest::GetWiring`]).

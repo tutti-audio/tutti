@@ -695,6 +695,11 @@ impl Control for Vst3Loaded {
         tutti_units::Calls::ZERO
     }
 
+    /// The plugin's calls into a host callback that panicked, each contained.
+    fn panicked_callbacks(&self) -> tutti_units::Calls {
+        self.panicked_callbacks.get()
+    }
+
     /// VST3's host carries no plugin log line: none is lost.
     fn log_lines_lost(&self) -> tutti_units::Losses {
         tutti_units::Losses::NONE
