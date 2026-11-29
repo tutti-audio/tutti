@@ -153,7 +153,7 @@ pub trait MainThreadCalls: Send + Sync {
     /// How many parameter-change events the plugin sent that the host lost, over
     /// the plugin's life ([`EditPasses::dropped_reported_edits`](crate::EditPasses::dropped_reported_edits));
     /// zero once the plugin is lost.
-    fn dropped_parameter_events(&self) -> u64;
+    fn dropped_parameter_events(&self) -> Losses;
 
     /// How many callbacks the plugin made from a thread its format's rules
     /// forbid, which the host refused, over the plugin's life; zero once it is

@@ -7,9 +7,7 @@ use std::sync::Arc;
 use tutti_graph::NodeKey;
 use tutti_plugin_host::{PluginControls, PluginHandle};
 use tutti_plugin_types::fake::FakeLoaded;
-use tutti_plugin_types::{
-    Answer, Control, PluginFailure, PluginTail, PresetError, StateError, Writes,
-};
+use tutti_plugin_types::{Answer, Control, PluginTail, PresetError, StateError, Writes};
 use tutti_units::Normalized;
 use tutti_units::ParamId;
 use tutti_units::{SampleRate, Samples};
@@ -227,21 +225,5 @@ impl tutti_plugin_types::MainThreadCalls for Inert {
 }
 
 impl tutti_plugin_types::Health for Inert {
-    fn is_crashed(&self) -> bool {
-        false
-    }
-    fn crash_cause(&self) -> Option<PluginFailure> {
-        None
-    }
-    fn rate_refusal(&self) -> Option<tutti_plugin_types::RateRefusal> {
-        None
-    }
-    fn block_counts(&self) -> tutti_plugin_types::PipelineCounts {
-        tutti_plugin_types::PipelineCounts::default()
-    }
-    fn refused_edits(&self) -> u64 {
-        0
-    }
-
-    fn terminate(&self, _reason: tutti_plugin_types::TerminationReason) {}
+    tutti_plugin_types::healthy_rows!();
 }

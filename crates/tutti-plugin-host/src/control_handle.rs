@@ -659,7 +659,7 @@ impl PluginHandle {
     /// Host parameter writes the plugin did not take. See
     /// [`Health::refused_edits`].
     #[must_use]
-    pub fn refused_edits(&self) -> u64 {
+    pub fn refused_edits(&self) -> tutti_units::Losses {
         self.hosting.health().refused_edits()
     }
 
@@ -677,7 +677,7 @@ impl PluginHandle {
     /// stale readout, not audio, and the subprocess backend follows each drop
     /// with an [`subscribe`](Self::subscribe) of
     /// [`PluginRefresh::ParamValues`] so a host that re-reads loses nothing.
-    pub fn dropped_parameter_events(&self) -> u64 {
+    pub fn dropped_parameter_events(&self) -> tutti_units::Losses {
         self.hosting.main().dropped_parameter_events()
     }
 

@@ -35,7 +35,7 @@ pub trait Health: Send + Sync {
     /// write to a plugin that was already lost is refused at the call
     /// ([`ParameterCalls::set_parameter_value`](crate::ParameterCalls::set_parameter_value)) and not counted. A
     /// served plugin's is the server's count, as it last told.
-    fn refused_edits(&self) -> u64;
+    fn refused_edits(&self) -> tutti_units::Losses;
 
     /// Ends the plugin's server process, latching
     /// [`PluginFailure::Terminated`] with `reason` as why it is dead

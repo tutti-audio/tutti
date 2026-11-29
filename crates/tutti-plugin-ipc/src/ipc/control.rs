@@ -354,8 +354,8 @@ impl MainThreadCalls for IpcController {
 
     /// The edits the host lost: counted by the bridge, which forwards a served
     /// plugin's edits through its listener ([`Ipc::forward_events`]).
-    fn dropped_parameter_events(&self) -> u64 {
-        self.link.bridge.audio().dropped_parameter_events()
+    fn dropped_parameter_events(&self) -> tutti_units::Losses {
+        tutti_units::Losses::lost(self.link.bridge.audio().dropped_parameter_events())
     }
 
     /// The off-thread callbacks the plugin server refused, as its
@@ -401,14 +401,16 @@ impl Health for IpcController {
         self.link.bridge.audio().block_counts()
     }
 
-    fn refused_edits(&self) -> u64 {
+    fn refused_edits(&self) -> tutti_units::Losses {
         // Two counts of one kind, each in the place that sees it: the server
         // counts the edits its plugin refused when applied
         // (`ServerLosses::edits_refused`), the client counts the writes a flush
         // the server answered as not applied did not deliver
         // (`AudioBridge::unapplied_edits`).
-        self.link.counters.server_losses().edits_refused
-            + self.link.bridge.audio().unapplied_edits()
+        tutti_units::Losses::refused(
+            self.link.counters.server_losses().edits_refused
+                + self.link.bridge.audio().unapplied_edits(),
+        )
     }
 
     fn terminate(&self, reason: TerminationReason) {

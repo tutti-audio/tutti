@@ -1483,8 +1483,8 @@ impl HostedPlugin {
     pub(crate) fn losses(&self) -> tutti_units::Losses {
         self.banked
             + self.node_losses()
-            + tutti_units::Losses::lost(self.handle.dropped_parameter_events())
-            + tutti_units::Losses::refused(self.handle.refused_edits())
+            + self.handle.dropped_parameter_events()
+            + self.handle.refused_edits()
             + tutti_units::Losses::refused(self.writes.lost())
     }
 
@@ -1510,8 +1510,7 @@ impl HostedPlugin {
     /// [`replace`](Self::replace)'s handle half: everything but the
     /// controls.
     fn adopt(&mut self, handle: PluginHandle, placement: Placement) -> Outgoing {
-        self.banked += tutti_units::Losses::lost(self.handle.dropped_parameter_events())
-            + tutti_units::Losses::refused(self.handle.refused_edits());
+        self.banked += self.handle.dropped_parameter_events() + self.handle.refused_edits();
         self.banked_off_thread += self.handle.refused_off_thread_calls();
         self.banked_panicked += self.handle.panicked_callbacks();
         let (mirror, read) = tutti_plugin_host::PluginParamValues::start(&handle);
@@ -3631,8 +3630,8 @@ mod tests {
         fn block_counts(&self) -> tutti_plugin_types::PipelineCounts {
             tutti_plugin_types::PipelineCounts::default()
         }
-        fn refused_edits(&self) -> u64 {
-            0
+        fn refused_edits(&self) -> tutti_units::Losses {
+            tutti_units::Losses::NONE
         }
 
         fn terminate(&self, _reason: tutti_plugin_types::TerminationReason) {}

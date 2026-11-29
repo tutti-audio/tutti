@@ -1466,8 +1466,8 @@ macro_rules! healthy_rows {
         fn block_counts(&self) -> $crate::PipelineCounts {
             $crate::PipelineCounts::default()
         }
-        fn refused_edits(&self) -> u64 {
-            0
+        fn refused_edits(&self) -> $crate::fake::Losses {
+            $crate::fake::Losses::NONE
         }
         fn terminate(&self, _reason: $crate::TerminationReason) {}
     };
@@ -1591,7 +1591,7 @@ macro_rules! main_calls_via {
         }
     };
     (@row $self:ident ($route:expr) dropped_parameter_events) => {
-        fn dropped_parameter_events(&$self) -> u64 {
+        fn dropped_parameter_events(&$self) -> $crate::fake::Losses {
             $crate::MainThreadCalls::dropped_parameter_events($route)
         }
     };
@@ -1737,8 +1737,8 @@ impl crate::MainThreadCalls for NoRoute {
     fn poll_editor_resize_request(&self, _main: MainThreadMarker) -> Option<Size> {
         None
     }
-    fn dropped_parameter_events(&self) -> u64 {
-        0
+    fn dropped_parameter_events(&self) -> tutti_units::Losses {
+        tutti_units::Losses::NONE
     }
     fn refused_off_thread_calls(&self) -> tutti_units::Calls {
         tutti_units::Calls::ZERO
@@ -1870,8 +1870,8 @@ impl crate::MainThreadCalls for FakeLoaded {
     fn poll_editor_resize_request(&self, main: MainThreadMarker) -> Option<Size> {
         EditorWindow::poll_editor_resize_request(&mut self.clone(), main)
     }
-    fn dropped_parameter_events(&self) -> u64 {
-        EditPasses::dropped_reported_edits(self)
+    fn dropped_parameter_events(&self) -> tutti_units::Losses {
+        tutti_units::Losses::lost(EditPasses::dropped_reported_edits(self))
     }
     fn refused_off_thread_calls(&self) -> tutti_units::Calls {
         Control::refused_off_thread_calls(self)

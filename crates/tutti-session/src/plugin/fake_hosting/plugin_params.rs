@@ -18,7 +18,7 @@ use tutti_plugin_host::{PluginControls, PluginHandle, RefreshSink};
 use tutti_plugin_types::{
     Answer, AutomationMode, AutomationModeError, Health, InProcessCalls, LinearRange,
     MainThreadCalls, ParamAskError, ParamFlags, ParamUnit, ParameterCalls, ParameterInfo, PlainMap,
-    PluginFailure, PluginRefresh, PluginTail, StateError,
+    PluginRefresh, PluginTail, StateError,
 };
 use tutti_rt::Mutex;
 use tutti_units::Normalized;
@@ -302,23 +302,7 @@ impl MainThreadCalls for Fake {
 }
 
 impl Health for Fake {
-    fn is_crashed(&self) -> bool {
-        false
-    }
-    fn crash_cause(&self) -> Option<PluginFailure> {
-        None
-    }
-    fn rate_refusal(&self) -> Option<tutti_plugin_types::RateRefusal> {
-        None
-    }
-    fn block_counts(&self) -> tutti_plugin_types::PipelineCounts {
-        tutti_plugin_types::PipelineCounts::default()
-    }
-    fn refused_edits(&self) -> u64 {
-        0
-    }
-
-    fn terminate(&self, _reason: tutti_plugin_types::TerminationReason) {}
+    tutti_plugin_types::healthy_rows!();
 }
 
 /// An offline session with the fake hosted at a node, its parameters not yet

@@ -584,8 +584,8 @@ impl<L: InProcess> Health for ControlBackend<L> {
     /// undeclared or read-only parameter), read from the count it adds to. A
     /// write refused at the call
     /// ([`set_parameter_value`](ParameterCalls::set_parameter_value)) is not counted.
-    fn refused_edits(&self) -> u64 {
-        self.refused.get()
+    fn refused_edits(&self) -> tutti_units::Losses {
+        tutti_units::Losses::refused(self.refused.get())
     }
 
     fn terminate(&self, _reason: TerminationReason) {}
@@ -742,11 +742,13 @@ where
             .flatten()
     }
 
-    fn dropped_parameter_events(&self) -> u64 {
-        self.inner
-            .lock()
-            .edit_passes()
-            .map_or(0, |passes| passes.dropped_reported_edits())
+    fn dropped_parameter_events(&self) -> tutti_units::Losses {
+        tutti_units::Losses::lost(
+            self.inner
+                .lock()
+                .edit_passes()
+                .map_or(0, |passes| passes.dropped_reported_edits()),
+        )
     }
 
     fn refused_off_thread_calls(&self) -> tutti_units::Calls {
