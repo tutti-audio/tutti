@@ -327,8 +327,8 @@ pub use node_facts::NodeFacts;
 pub use patch::InstrumentDecl;
 pub use patch::{
     AudioFeed, AutomateDecl, ChannelEnds, Declarations, End, Ends, EventInletDecl, GainEnd,
-    InletDecl, IntoPatch, KeyError, MixEnd, ModEnd, Modulation, ModulatorDecl, NodeDecl, ParamEnd,
-    PatchTarget, RangeDecl, Section, WireEnds,
+    InletDecl, IntoPatch, KeyError, MixEnd, ModEnd, ModProblem, Modulation, ModulatorDecl,
+    NodeDecl, ParamEnd, PatchTarget, RangeDecl, Section, WireEnds,
 };
 #[cfg(feature = "plugin")]
 pub use patch::{PluginDecl, PluginParamEnd};
@@ -352,8 +352,8 @@ pub use sampler::{OpenStream, OpenStreamError, OpenedStream, OpeningStream, Samp
 #[cfg(feature = "plugin")]
 pub use session::PluginPatchError;
 pub use session::{
-    AppKey, EventTapEnd, InletLeaseError, MainOutputTopologyStatus, ModProblem, ModTargetError,
-    PHASES, PatchError, Patched, Phase, PhaseCx, Session, SessionEvent, TapEndError,
+    AppKey, EventTapEnd, InletLeaseError, MainOutputTopologyStatus, ModTargetError, PHASES,
+    PatchError, Patched, Phase, PhaseCx, Session, SessionEvent, TapEndError,
 };
 #[cfg(feature = "midi")]
 pub use session::{LeaseError, MidiNodes};

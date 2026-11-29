@@ -77,19 +77,17 @@ pub(crate) enum Role {
     Strip,
 }
 
-impl<K> ChannelEnds<K> {
-    /// The ports the channel wire joins, its keys named by `node`: the
-    /// output leaves from `source`, the strip of an instrument or its node.
-    pub(crate) fn resolve(
-        &self,
-        source: Role,
-        node: impl Fn(&K, Role) -> NodeKey,
-    ) -> (OutputPort, InputPort) {
-        (
-            OutputPort::new(node(&self.source, source), self.output),
-            InputPort::new(node(&self.sink, Role::Node), self.input),
-        )
-    }
+/// The ports the channel wire `ends` joins, its keys named by `node`: the
+/// output leaves from `source`, the strip of an instrument or its node.
+pub(super) fn resolve_channel<K>(
+    ends: &ChannelEnds<K>,
+    source: Role,
+    node: impl Fn(&K, Role) -> NodeKey,
+) -> (OutputPort, InputPort) {
+    (
+        OutputPort::new(node(&ends.source, source), ends.output),
+        InputPort::new(node(&ends.sink, Role::Node), ends.input),
+    )
 }
 
 /// A wire as the graph names it, with its feedback delay (`None` for a direct
@@ -121,7 +119,7 @@ impl Resolved {
                     WireEnds::InstrumentNode(_) => Role::Node,
                     _ => Role::Strip,
                 };
-                let (from, to) = ends.resolve(source, &node);
+                let (from, to) = resolve_channel(ends, source, &node);
                 Self::Channel(from, to, delay)
             }
             WireEnds::Event(from, port, to, input) => Self::Event(

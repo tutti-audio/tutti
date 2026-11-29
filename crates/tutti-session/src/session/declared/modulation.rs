@@ -5,27 +5,26 @@
 use std::any::TypeId;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
-use std::time::Duration;
 
 use thiserror::Error;
-use tutti_graph::{EventOutputPort, NodeKey, PassError};
+use tutti_graph::{EventOutputPort, NodeKey};
 use tutti_modulation::{
-    Law, Polarity, ProgramCompileError, RouteDecl, RouteKey, RouteSource, Scale, SignalKey,
-    SignalKind, TargetDecl, TargetKey, TimeKey, TimeSource,
+    Law, Polarity, RouteDecl, RouteKey, RouteSource, Scale, SignalKey, SignalKind, TargetDecl,
+    TargetKey, TimeKey, TimeSource,
 };
 use tutti_rt::Param;
 use tutti_units::ParamRange;
 use tutti_units::{Bipolar, ParamAddr};
 
-use super::wire::{KeptWire, Role};
+use super::wire::{KeptWire, Role, resolve_channel};
 use super::{Kept, PatchError, Planned};
 use crate::modulation::lower::Feed as Lowered;
 use crate::modulation::patched::{Live, PatchedMods};
 use crate::modulation::{AutomationTake, OpenTake, Problem};
-use crate::patch::KeyError;
 use crate::patch::{
     ChannelEnds, Curve, End, Feed, ModDecls, ModEnd, ModKind, PatchFloat, Placed, WireId, end_of,
 };
+use crate::patch::{KeyError, ModProblem};
 use crate::value::{
     Automation, Bounds, Declared, DepthKey, DepthSlot, Edited, Field, PublishedSlot, ShapeKey,
     SlotId, SourceRef, ValueTable,
@@ -351,7 +350,7 @@ impl<K: AppKey, F: PatchFloat> Kept<K, F> {
             }
             Placed::Mix(key) => TargetKey::mix(self.at(key, Role::Node).0),
             Placed::Gain(ends) => {
-                let (from, to) = ends.resolve(Role::Strip, |key, role| self.at(key, role));
+                let (from, to) = resolve_channel(ends, Role::Strip, |key, role| self.at(key, role));
                 let edge = ChannelEdge::new(from, to);
                 let key = match next.edges.get(ends).or_else(|| old.get(ends)) {
                     Some(&key) => key,
@@ -679,74 +678,6 @@ impl<K: AppKey, F: PatchFloat> Kept<K, F> {
     }
 }
 
-/// One reason a patch's modulation is not doing what was declared, as
-/// [`Session::modulation_problems`] lists it: the keys the patch declared it
-/// under.
-#[derive(Clone, Debug, PartialEq, Error)]
-#[non_exhaustive]
-pub enum ModProblem<K> {
-    /// The declarations do not compile.
-    #[error("modulation does not compile: {cause}")]
-    Uncompilable {
-        /// Why.
-        cause: ProgramCompileError,
-        /// The end the cause names, or the one of the route it names.
-        at: Option<End<K>>,
-    },
-    /// A route from a source whose input is downstream of the route's own end:
-    /// its edge would close a cycle. The patch refuses the cycles its own
-    /// declarations make ([`PatchError::ModulationCycle`](crate::PatchError)); this
-    /// one closes later, through an edge made by hand (`Graph::connect`) after
-    /// the patch.
-    #[error("the route from {source:?} into {end:?} closes a cycle")]
-    Cycle {
-        /// The route's source.
-        source: K,
-        /// The route's end.
-        end: End<K>,
-    },
-    /// A param end whose node does not have the param now. The patch refuses a
-    /// node of another config type
-    /// ([`PatchError::NoSuchParam`](crate::PatchError)); this arises later, for a
-    /// param the config declares only when it gives a value (an `Option` param
-    /// left out), or a node swapped by hand.
-    #[error("{end:?} is not a param its node declares")]
-    NoSuchParam {
-        /// The end.
-        end: End<K>,
-    },
-    /// A mix end on a node with no pass: the dry side of the mix would be a
-    /// guess.
-    #[error("no mix without a pass at {end:?}: {error}")]
-    Unplaced {
-        /// The end.
-        end: End<K>,
-        /// What the node would need to declare.
-        error: PassError,
-    },
-    /// A note envelope fed from an event output its node does not have.
-    #[error("{source:?} has a feed it cannot take")]
-    WrongFeed {
-        /// The source.
-        source: K,
-    },
-    /// An end the last apply could not resolve: no node, or a node not
-    /// committed yet.
-    #[error("{end:?} is unresolved after {waited:?}")]
-    Unresolved {
-        /// The end.
-        end: End<K>,
-        /// How long it has been unresolved, as of the last apply.
-        waited: Duration,
-    },
-    /// A follower the last apply could not feed.
-    #[error("{source:?} cannot be fed: its node is not there")]
-    Unfed {
-        /// The source.
-        source: K,
-    },
-}
-
 /// Why a write or a take by `(K, end)` found nothing declared to write to: the
 /// last patch declared no such route, range or automation.
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
@@ -981,36 +912,16 @@ impl<K: AppKey, C: crate::Clock> Session<K, C> {
         self.mods
             .state
             .problems()
-            .filter_map(|problem| self.declared.mod_problem(problem))
+            .filter_map(|problem| self.mod_problem(problem))
             .collect()
     }
 
-    /// The node of the signal source declared under `key` (a follower's, a
-    /// note envelope's): `None` for a time source, and while a signal source
-    /// has no node yet.
-    ///
-    /// # Errors
-    ///
-    /// [`KeyError::Undeclared`] when the last patch declared no source under
-    /// `key`.
-    pub fn modulator_node(&self, key: &K) -> Result<Option<NodeKey>, KeyError<K>> {
-        let Some(source) = self.declared.mods.sources.get(key) else {
-            return Err(KeyError::Undeclared(key.clone()));
-        };
-        Ok(source
-            .key
-            .signal()
-            .and_then(|key| self.mods.state.source_node(key)))
-    }
-}
-
-impl<K: Clone + Ord, F: PatchFloat> Kept<K, F> {
     /// `problem` by the keys the last patch declared its targets, routes and
     /// sources under: what both the problems list and the update's events
     /// report. `None` for a problem whose target, route or source the patch
     /// does not name.
     pub(crate) fn mod_problem(&self, problem: &Problem) -> Option<ModProblem<K>> {
-        let named = &self.mods.named;
+        let named = &self.declared.mods.named;
         let end = |target: &TargetKey| named.targets.get(target).cloned();
         let source = |key: &SignalKey| named.sources.get(key).cloned();
         Some(match problem {
@@ -1040,5 +951,23 @@ impl<K: Clone + Ord, F: PatchFloat> Kept<K, F> {
                 source: source(name)?,
             },
         })
+    }
+
+    /// The node of the signal source declared under `key` (a follower's, a
+    /// note envelope's): `None` for a time source, and while a signal source
+    /// has no node yet.
+    ///
+    /// # Errors
+    ///
+    /// [`KeyError::Undeclared`] when the last patch declared no source under
+    /// `key`.
+    pub fn modulator_node(&self, key: &K) -> Result<Option<NodeKey>, KeyError<K>> {
+        let Some(source) = self.declared.mods.sources.get(key) else {
+            return Err(KeyError::Undeclared(key.clone()));
+        };
+        Ok(source
+            .key
+            .signal()
+            .and_then(|key| self.mods.state.source_node(key)))
     }
 }

@@ -162,13 +162,19 @@ impl<K: AppKey, C: Clock> Session<K, C> {
         let from = out.len();
         SessionEvent::<NodeKey>::hand_over(found, |node| self.declared.names.of(node), out);
         for event in &out[from..] {
-            self.declared.settle(event);
+            match event {
+                SessionEvent::Replaced { key } => self.declared.swap_ended(key, Ok(())),
+                SessionEvent::ReplaceFailed { key, refused } => {
+                    self.declared.swap_ended(key, Err(refused));
+                }
+                _ => {}
+            }
         }
         let problems = std::mem::take(&mut self.mods.reported);
         out.extend(
             problems
                 .iter()
-                .filter_map(|problem| self.declared.mod_problem(problem))
+                .filter_map(|problem| self.mod_problem(problem))
                 .map(SessionEvent::Modulation),
         );
         if phase == Phase::Reclaim {

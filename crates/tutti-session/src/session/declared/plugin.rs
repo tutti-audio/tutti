@@ -242,7 +242,7 @@ impl<K: AppKey, C: Clock> Session<K, C> {
             Fate::Add(_) => {
                 let node = <C::Float as Sealed>::install_declared(self, declared).erase();
                 self.write_initials(node, &held.initials, writes);
-                kept.nodes.insert(key, Stored { node, declaration });
+                kept.nodes.insert(key, Stored::new(node, declaration));
             }
             Fate::Readd(_) => {
                 // Taking out a node that is gone finds nothing.
@@ -255,7 +255,7 @@ impl<K: AppKey, C: Clock> Session<K, C> {
                 let node = <C::Float as Sealed>::install_declared(self, declared).erase();
                 self.write_initials(node, &held.initials, writes);
                 patched.readded.push(key.clone());
-                kept.nodes.insert(key, Stored { node, declaration });
+                kept.nodes.insert(key, Stored::new(node, declaration));
             }
             Fate::Swap(_) => {
                 let old = kept.nodes.get_mut(&key).expect("a swap has its old node");

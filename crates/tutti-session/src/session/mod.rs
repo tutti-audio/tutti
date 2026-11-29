@@ -19,7 +19,7 @@ pub use declared::LeaseError;
 #[cfg(feature = "plugin")]
 pub use declared::PluginPatchError;
 pub(crate) use declared::Role;
-pub use declared::{InletLeaseError, ModProblem, ModTargetError, PatchError, Patched};
+pub use declared::{InletLeaseError, ModTargetError, PatchError, Patched};
 pub use event::SessionEvent;
 pub use main_output::MainOutputTopologyStatus;
 #[cfg(feature = "midi")]
