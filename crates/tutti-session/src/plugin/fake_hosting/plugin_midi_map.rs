@@ -269,7 +269,7 @@ fn a_redeclared_table_replaces_the_declared_one_and_is_reported_once() {
     ];
     fake.declare_midi_map(&declared);
     invalidate.fire(PluginInvalidation::MidiMap);
-    let out = s.update_on(tutti_fixtures::main_thread());
+    let out = super::update_raw(&mut s, Some(tutti_fixtures::main_thread()));
     let changed = out
         .iter()
         .filter(|e| {
@@ -302,7 +302,7 @@ fn a_redeclared_table_replaces_the_declared_one_and_is_reported_once() {
         ]
     );
 
-    let out = s.update_on(tutti_fixtures::main_thread());
+    let out = super::update_raw(&mut s, Some(tutti_fixtures::main_thread()));
     assert!(
         !out.iter().any(|e| matches!(e, SessionEvent::Plugin(_))),
         "{out:?}"

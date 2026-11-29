@@ -456,6 +456,9 @@ pub(crate) struct Kept<K, F: PatchFloat> {
     lends: BTreeMap<K, Lend>,
     /// The modulation the last patch declared.
     mods: KeptMods<K>,
+    /// The key of each node of `nodes` and of each part of `instruments`: the
+    /// reverse of `nodes`, written and removed with it.
+    pub(crate) names: crate::session::names::Names<K>,
 }
 
 /// Why [`Session::inlet_writer`] or [`Session::event_inlet_writer`] lent no
@@ -519,6 +522,7 @@ impl<K, F: PatchFloat> Default for Kept<K, F> {
             wires: BTreeMap::new(),
             sections: BTreeMap::new(),
             mods: KeptMods::default(),
+            names: crate::session::names::Names::default(),
         }
     }
 }
@@ -851,6 +855,16 @@ impl<K: AppKey, C: Clock> Session<K, C> {
         }) {
             self.mods.patched = modulation;
         }
+        kept.names.sync(
+            kept.nodes
+                .iter()
+                .map(|(key, stored)| (stored.node, key))
+                .chain(
+                    kept.instruments
+                        .iter()
+                        .flat_map(|(key, parts)| parts.nodes().map(move |node| (node, key))),
+                ),
+        );
         self.declared = kept;
         // One call, one gesture: every changed initial lands in one batch.
         self.values

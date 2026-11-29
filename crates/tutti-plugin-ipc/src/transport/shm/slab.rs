@@ -285,7 +285,7 @@ impl AudioSlab {
             );
         }
         if !held || !header.recheck(direction, slot, seq) {
-            output.fill(T::default());
+            output.fill(T::SILENCE);
             return Ok(0);
         }
         Ok(copy_samples)

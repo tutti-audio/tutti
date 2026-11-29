@@ -6,6 +6,7 @@
     expect(dead_code, reason = "a device restart (feature `device`) is the user")
 )]
 
+use crate::SessionEvent;
 use std::sync::Arc;
 use tutti_platform::Instant;
 
@@ -22,7 +23,7 @@ use crate::graph::Graph;
 use crate::midi::MidiState;
 use crate::midi_follow::{ClockAction, FollowCx, Placed};
 use crate::value::{SlotCell, SlotId, ValueTable};
-use crate::{Playhead, SessionEvent, TransportHandle};
+use crate::{Playhead, TransportHandle};
 
 #[cfg(feature = "midi-hardware")]
 mod hardware;
@@ -132,7 +133,7 @@ impl MidiPart {
         &mut self,
         graph: &mut Graph<F>,
         now: Instant,
-        out: &mut Vec<SessionEvent>,
+        out: &mut Vec<SessionEvent<NodeKey>>,
     ) -> bool {
         let networks = self
             .state
@@ -154,7 +155,7 @@ impl MidiPart {
         transport: &TransportPart,
         playhead: Playhead,
         graph: &mut Graph<F>,
-        out: &mut Vec<SessionEvent>,
+        out: &mut Vec<SessionEvent<NodeKey>>,
     ) -> Followed {
         let follow = FollowCx {
             settings: transport.settings(),
@@ -179,7 +180,7 @@ impl MidiPart {
     pub(crate) fn send_follow(
         followed: Followed,
         handle: &TransportHandle,
-        out: &mut Vec<SessionEvent>,
+        out: &mut Vec<SessionEvent<NodeKey>>,
     ) {
         let refused: Losses = followed
             .actions

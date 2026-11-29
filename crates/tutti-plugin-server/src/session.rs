@@ -1525,7 +1525,7 @@ mod tests {
             "the block was not published: the plugin refused it"
         );
         let out = [0, 1].map(|ch| {
-            let mut v = vec![T::default(); F64_FRAMES];
+            let mut v = vec![T::SILENCE; F64_FRAMES];
             shm.read_output_into::<T>(SEQ, ch, &mut v).unwrap();
             v
         });

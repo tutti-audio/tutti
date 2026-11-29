@@ -100,11 +100,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let plugin = entry.plugin_ref();
     eprintln!("{name}: {:?} in {}", plugin.id(), plugin.path().display());
 
-    // 3. Load it on the main thread and add it to the session. The load
+    // 3. Load it on the main thread and declare it in a patch. The load
     //    names the catalog's answer for the plugin's id, so a plugin the catalog
     //    blacklisted does not resolve and fails, before any server starts. The
     //    thread that runs the load is the main thread: make the token once. The
-    //    load gives the node the session takes; its handle observes the plugin.
+    //    load gives the plugin the patch takes; its handle observes the plugin.
     let main = tutti::plugin::MainThreadMarker::new().ok_or("run on the process's main thread")?;
     let id = entry
         .id
@@ -118,10 +118,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     //    The plugin is declared under an app key, which is what the calls that
     //    ask the plugin something take (`save_state`, `restore_state`,
     //    `load_preset`); its node's key comes from it.
-    session
-        .patch(PluginDecl::new("plugin", opened))
-        .map_err(|e| e.to_string())?;
-    let node = session.plugin_key(&"plugin").map_err(|e| e.to_string())?;
+    session.patch(PluginDecl::new("plugin", opened))?;
+    let node = session.plugin_key(&"plugin")?;
 
     // 4. Wire it: the plugin's outputs feed the main output's channels. `node` is a
     //    `Key<AnyPlugin>`: ports come from it as from any node's key
@@ -229,7 +227,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // 9. Events. What the plugin reports (its own edit of a parameter, a new
     //    tail) and what happens to it (died, reloading) is one stream: the
-    //    session's `SessionEvent::Plugin`, named by node. A host reads it from
+    //    session's `SessionEvent::Plugin`, named by the key it was declared under. A host reads it from
     //    `update()`; there is no callback to install and none to clear.
     //    A session with recovery reloads a plugin that died. An app that wants
     //    its own reload composes it: `load_plugin_as` with the plugin's `info()`
@@ -238,8 +236,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     //    `update` on the main thread also drops the plugins the session
     //    retired and services every open editor.
     for event in session.update() {
-        if let SessionEvent::Plugin(PluginEvent { node, change, .. }) = event {
-            eprintln!("{node:?}: {change:?}");
+        if let SessionEvent::Plugin(PluginEvent { key, change, .. }) = event {
+            eprintln!("{key}: {change:?}");
         }
     }
 

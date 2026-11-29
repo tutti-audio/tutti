@@ -179,7 +179,7 @@ impl MidiEvent {
     }
 }
 
-impl From<MidiEvent> for crate::SessionEvent {
+impl<K> From<MidiEvent> for crate::SessionEvent<K> {
     fn from(event: MidiEvent) -> Self {
         Self::Midi(event)
     }

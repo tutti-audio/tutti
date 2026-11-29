@@ -6,6 +6,7 @@
     expect(dead_code, reason = "a device restart (feature `device`) is the user")
 )]
 
+use tutti_graph::NodeKey;
 use tutti_platform::Instant;
 
 use tutti_buffers::Float;
@@ -42,7 +43,7 @@ impl Hardware {
         _: Option<&MidiNodes>,
         _: &mut Graph<F>,
         _: Instant,
-        _: &mut Vec<SessionEvent>,
+        _: &mut Vec<SessionEvent<NodeKey>>,
     ) -> bool {
         false
     }

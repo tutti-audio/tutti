@@ -16,7 +16,7 @@ use tutti_platform::Instant;
 use tutti_clap_test_plugin::{ClapProbe, ClapSwitch, Site, ThreadAnswer};
 
 use crate::loading::Perform as _;
-use crate::loading::{Hosted as _, LoadFrom as _, LoadFromKeyed as _};
+use crate::loading::{Hosted as _, LoadFrom as _, LoadFromKeyed as _, OpenFrom as _};
 use tutti_buffers::MaxBlock;
 use tutti_plugin_db::PluginDb;
 use tutti_plugin_db::{Catalog, CatalogConfig, Hosting};
@@ -77,6 +77,25 @@ fn catalog() -> (Catalog, tempfile::TempDir) {
     (catalog, dir)
 }
 
+/// The key a plugin is declared under.
+const PLUGIN: &str = "plugin";
+
+/// `id` loaded as `hosting` and declared under [`PLUGIN`]: the key of its
+/// node. The plugin's events name that key.
+fn declare(
+    s: &mut Session,
+    catalog: &Catalog,
+    id: &PluginId,
+    hosting: Hosting,
+) -> tutti_session::Key<tutti_session::AnyPlugin> {
+    let loaded = s
+        .open_from(tutti_fixtures::main_thread(), catalog, id, hosting, None)
+        .unwrap();
+    s.patch(tutti_session::PluginDecl::new(PLUGIN, loaded))
+        .expect("declares");
+    s.plugin_key(&PLUGIN).expect("declared")
+}
+
 fn session() -> Session {
     Session::builder()
         .max_block(MaxBlock::of(Samples::new(512)))
@@ -128,9 +147,7 @@ fn a_served_plugin_swapped_over_an_in_process_one_is_reloaded_when_it_dies() {
     let (catalog, _dir) = catalog();
     let mut s = session();
     let main = tutti_fixtures::main_thread();
-    let (_, node) = s
-        .load_from(main, &catalog, &id(), Hosting::InProcess, None)
-        .unwrap();
+    let node = declare(&mut s, &catalog, &id(), Hosting::InProcess);
     let served = {
         use crate::loading::Block as _;
         s.load_out_of_process(&second_id(), &catalog)
@@ -414,15 +431,7 @@ fn rebound(layout: u32) -> Rebound {
     probe().set(ClapSwitch::RenderMode, 2);
     let (catalog, _dir) = catalog();
     let mut s = session();
-    let (_, node) = s
-        .load_from(
-            tutti_fixtures::main_thread(),
-            &catalog,
-            &id(),
-            Hosting::InProcess,
-            None,
-        )
-        .unwrap();
+    let node = declare(&mut s, &catalog, &id(), Hosting::InProcess);
     let g = s.graph();
     let a = g.add(ForkByClone(Const::mono(0.25)));
     let b = g.add(ForkByClone(Const::mono(0.5)));
@@ -882,15 +891,7 @@ fn a_port_change_during_a_sample_rate_change_ends_with_the_new_ports() {
         .block_dates(tutti_session::BlockDates::Frames)
         .build()
         .expect("an offline session builds");
-    let (_, node) = s
-        .load_from(
-            tutti_fixtures::main_thread(),
-            &catalog,
-            &id(),
-            Hosting::InProcess,
-            None,
-        )
-        .unwrap();
+    let node = declare(&mut s, &catalog, &id(), Hosting::InProcess);
     let mut out = vec![0.0f32; 512 * 2];
     // The plugin has its Processor in the graph before the re-prepare.
     let _ = s.update();
@@ -940,8 +941,8 @@ fn a_node_removed_while_its_rebuild_settles_leaves_nothing_behind() {
     assert!(
         !events.iter().any(|event| matches!(
             event,
-            SessionEvent::Plugin(tutti_session::PluginEvent { node: n, .. })
-                if *n == node.erase()
+            SessionEvent::Plugin(tutti_session::PluginEvent { key: n, .. })
+                if *n == PLUGIN
         )),
         "nothing is said of a removed node: {events:?}"
     );
@@ -1017,15 +1018,7 @@ fn a_served_plugin_that_grows_its_ports_gets_a_wider_node() {
     env.set("TUTTI_PLUGIN_SERVER", tutti_fixtures::plugin_server());
     let (catalog, _dir) = catalog();
     let mut s = session();
-    let (_, node) = s
-        .load_from(
-            tutti_fixtures::main_thread(),
-            &catalog,
-            &id(),
-            Hosting::OutOfProcess,
-            None,
-        )
-        .unwrap();
+    let node = declare(&mut s, &catalog, &id(), Hosting::OutOfProcess);
     for (from, to) in [
         (node.output(0), tutti_session::MainOutput::channel(0)),
         (node.output(1), tutti_session::MainOutput::channel(1)),
@@ -1055,46 +1048,6 @@ fn a_served_plugin_that_grows_its_ports_gets_a_wider_node() {
     s.close(tutti_fixtures::main_thread());
 }
 
-/// **A served plugin inserted with `Graph::add_plugin`, no load
-/// behind it, that grows its ports gets a wider node at the same key and
-/// renders through it**: the session ticks the node's rebinder, so the
-/// plugin restarts into a new slab and the node follows. The tags of its first
-/// two outputs play before and after.
-fn an_inserted_served_plugin_that_grows_its_ports_gets_a_wider_node() {
-    // Removed when the case ends, so the next case probes with none set.
-    let mut env = tutti_fixtures::ScopedEnv::new();
-    env.set("TUTTI_PLUGIN_SERVER", tutti_fixtures::plugin_server());
-    env.set("TUTTI_CLAP_PROBE_RENDER_MODE", "2");
-    env.set("TUTTI_CLAP_PROBE_PORT_CHANGE_FILE", port_change_file());
-    let mut s = session();
-    let client = tutti_plugin::PluginClient::new(
-        tutti_plugin_ipc::IpcConfig::new(),
-        tutti_fixtures::executor(),
-        &tutti_fixtures::detached_work(),
-        &tutti_plugin_db::Loadable::uncatalogued(tutti_plugin_types::PluginRef::file(clap_probe())),
-        SampleRate::SR_48K,
-    )
-    .expect("the reference plugin loads");
-    let node = s.graph().add_plugin(Box::new(client));
-    for (from, to) in [
-        (node.output(0), tutti_session::MainOutput::channel(0)),
-        (node.output(1), tutti_session::MainOutput::channel(1)),
-    ] {
-        s.graph().connect(from, to).unwrap().unfaded();
-    }
-    let mut refused = render_until(&mut s, "the stereo tags", &mut |_, t| t == [1.0, 2.0]);
-    assert_eq!(s.graph_ref().node_outputs(node).unwrap(), 2);
-    std::fs::write(port_change_file(), "1").expect("the change is asked");
-    refused |= render_until(&mut s, "the wider node", &mut |s, _| {
-        s.graph_ref().node_outputs(node).is_ok_and(|n| n == 3)
-    });
-    refused |= render_until(&mut s, "the tags through the new node", &mut |s, t| {
-        t == [1.0, 2.0] && s.graph_ref().node_outputs(node).is_ok_and(|n| n == 3)
-    });
-    assert!(!refused, "a change the slab can follow is not refused");
-    s.close(tutti_fixtures::main_thread());
-}
-
 pub(crate) const CASES: &[(&str, fn())] = tutti_fixtures::cases!["plugin_in_process_main";
 a_swap_replaces_an_in_process_nodes_plugin,
 a_served_plugin_swapped_over_an_in_process_one_is_reloaded_when_it_dies,
@@ -1113,5 +1066,4 @@ a_bypassed_plugin_node_is_re_inserted_and_takes_its_processor,
 a_port_change_during_a_sample_rate_change_ends_with_the_new_ports,
 a_node_removed_while_its_rebuild_settles_leaves_nothing_behind,
 a_served_plugin_that_grows_its_ports_gets_a_wider_node,
-an_inserted_served_plugin_that_grows_its_ports_gets_a_wider_node,
 ];

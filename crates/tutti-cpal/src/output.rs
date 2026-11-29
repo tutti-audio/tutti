@@ -69,10 +69,9 @@ impl OutputConfig {
         &self.device
     }
 
-    /// Opens the device at `format`, at its default rate and width. An
-    /// unsigned device format opens as the signed format of its width, and a
+    /// Opens the device at `format`, at its default rate and width. A
     /// format the device does not offer is [`DeviceError::OutputFormatUnavailable`],
-    /// never another format.
+    /// never another format (an unsigned `U16` device offers `U16`, not `I16`).
     #[must_use]
     pub fn sample_format(mut self, format: SampleFormat) -> Self {
         self.sample_format = Some(format);

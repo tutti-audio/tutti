@@ -60,25 +60,23 @@ fn a_chosen_output_format_picks_that_format_at_the_default_rate_and_width() {
     );
 }
 
-/// **An I16 choice opens the U16 type on a device that offers only that, and the
-/// signed type when both exist.**
+/// **A format opens as exactly itself**: U16 as U16, never as I16, and an I16
+/// choice on a device that offers only U16 is the named error.
 #[test]
-fn a_chosen_i16_output_opens_u16_only_when_nothing_signed_is_offered() {
-    let only = choose(
-        &[range(2, 44_100, 96_000, cpal::SampleFormat::U16)],
-        Some(SampleFormat::I16),
-    )
-    .unwrap();
-    assert_eq!(only.sample_format(), cpal::SampleFormat::U16);
-    let both = choose(
-        &[
-            range(2, 44_100, 96_000, cpal::SampleFormat::U16),
-            range(2, 44_100, 96_000, cpal::SampleFormat::I16),
-        ],
-        Some(SampleFormat::I16),
-    )
-    .unwrap();
-    assert_eq!(both.sample_format(), cpal::SampleFormat::I16);
+fn a_chosen_output_format_opens_as_exactly_that_format() {
+    let ranges = [
+        range(2, 44_100, 96_000, cpal::SampleFormat::U16),
+        range(2, 44_100, 96_000, cpal::SampleFormat::I16),
+    ];
+    let u16s = choose(&ranges, Some(SampleFormat::U16)).unwrap();
+    assert_eq!(u16s.sample_format(), cpal::SampleFormat::U16);
+    let i16s = choose(&ranges, Some(SampleFormat::I16)).unwrap();
+    assert_eq!(i16s.sample_format(), cpal::SampleFormat::I16);
+    let err = choose(&ranges[..1], Some(SampleFormat::I16)).expect_err("only U16 is offered");
+    assert!(
+        matches!(err, DeviceError::OutputFormatUnavailable { .. }),
+        "{err:?}"
+    );
 }
 
 /// **A chosen format the device lacks is the named error**, with the device and
