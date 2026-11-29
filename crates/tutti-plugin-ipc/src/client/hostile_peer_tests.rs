@@ -1023,13 +1023,14 @@ fn the_servers_loss_counts_are_heard() {
                 nonfinite_blocks: tutti_units::Blocks::new(6),
                 flushes_failed: tutti_units::Calls::new(7),
                 panicked_callbacks: tutti_units::Calls::new(2),
+                log_lines_lost: 8,
             }],
             Box::new(mode_took()),
         ),
         ControlRequest::GetCurrentPreset => Action::Reply(Box::new(applied_fence())),
         _ => Action::Silent,
     });
-    let heard: Arc<Mutex<Vec<(u64, u64, u64, u64, u64, u64, u64, u64)>>> =
+    let heard: Arc<Mutex<Vec<(u64, u64, u64, u64, u64, u64, u64, u64, u64)>>> =
         Arc::new(Mutex::new(Vec::new()));
     let sink = Arc::clone(&heard);
     mock.bridge.audio().set_listener(Some(Arc::new(move |ev| {
@@ -1043,6 +1044,7 @@ fn the_servers_loss_counts_are_heard() {
                 losses.nonfinite_blocks.get(),
                 losses.flushes_failed.get(),
                 losses.panicked_callbacks.get(),
+                losses.log_lines_lost.lost,
             ));
         }
     })));
@@ -1054,7 +1056,7 @@ fn the_servers_loss_counts_are_heard() {
     tutti_fixtures::wait_until("the counts to be heard", NOTICE_TIMEOUT, || {
         !heard.lock().is_empty()
     });
-    assert_eq!(*heard.lock(), [(3, 2, 5, 4, 1, 6, 7, 2)]);
+    assert_eq!(*heard.lock(), [(3, 2, 5, 4, 1, 6, 7, 2, 8)]);
 }
 
 /// A handle to a real slab of `layout`: what the host sends, to a mock server
@@ -1509,6 +1511,7 @@ fn a_reply_to_a_block_never_sent_is_a_protocol_error() {
                 refused: false,
                 writes: crate::BlockWrites::Handed,
                 refusals: Default::default(),
+                lines: Default::default(),
             })),
             _ => Action::Silent,
         },
@@ -2572,9 +2575,65 @@ fn answer_blocks(msg: AudioRequest) -> Action {
             refused: false,
             writes: crate::BlockWrites::Handed,
             refusals: Default::default(),
+            lines: Default::default(),
         })),
         _ => Action::Silent,
     }
+}
+
+/// **The lines of two replies drained together are kept to a block's room and
+/// the rest are counted, not dropped quietly**: each reply carries four lines
+/// (the most a block carries), both are queued when the audio side drains them,
+/// and the drain keeps the first four in order and reports the other four.
+#[test]
+fn lines_past_a_blocks_room_are_counted_when_replies_are_drained_together() {
+    let mut mock = MockServer::start_lanes(
+        "lines-merge",
+        |msg| match msg {
+            AudioRequest::ProcessAudio(data) => {
+                let tag = if data.seq == 1 { "first" } else { "second" };
+                Action::Audio(Box::new(AudioReply::AudioProcessed {
+                    latency_us: 0,
+                    seq: data.seq,
+                    midi_out: Default::default(),
+                    status: Default::default(),
+                    refused: false,
+                    writes: crate::BlockWrites::Handed,
+                    refusals: Default::default(),
+                    lines: (0..tutti_plugin_types::MAX_LINES)
+                        .map(|_| {
+                            tutti_plugin_types::RtRecord::line(
+                                tutti_plugin_types::RtLevel::Info,
+                                tutti_plugin_types::RtTarget::Plugin,
+                                tag,
+                            )
+                        })
+                        .collect(),
+                }))
+            }
+            _ => Action::Silent,
+        },
+        |_| Action::Silent,
+    );
+    hold_replies(&mock);
+    submit_block(&mock.bridge, 1);
+    submit_block(&mock.bridge, 2);
+    tutti_fixtures::wait_until("both replies to be queued", NOTICE_TIMEOUT, || {
+        mock.bridge.audio().block_counts().replies >= Chunks::new(2)
+    });
+    let (mut midi, mut status, mut refusals) = Default::default();
+    let (mut lines, mut dropped) = (tutti_plugin_types::LineVec::new(), 0);
+    assert!(mock.replies.take(
+        2,
+        &mut midi,
+        &mut status,
+        &mut refusals,
+        &mut lines,
+        &mut dropped
+    ));
+    let texts: Vec<_> = lines.iter().filter_map(|l| l.text()).collect();
+    assert_eq!(texts, ["first"; 4], "the first reply's, in order");
+    assert_eq!(dropped, 4, "the second reply's, counted");
 }
 
 /// Gives each block's reply up to `NOTICE_TIMEOUT`, so no block is abandoned at
@@ -2587,8 +2646,15 @@ fn hold_replies(mock: &MockServer) {
 /// Whether block `seq` has been answered on the ring.
 fn answered(mock: &mut MockServer, seq: u64) -> bool {
     let (mut midi, mut status, mut refusals) = Default::default();
-    mock.replies
-        .take(seq, &mut midi, &mut status, &mut refusals)
+    let (mut lines, mut dropped) = Default::default();
+    mock.replies.take(
+        seq,
+        &mut midi,
+        &mut status,
+        &mut refusals,
+        &mut lines,
+        &mut dropped,
+    )
 }
 
 /// A control lane that holds the first `GetParameter` until `release` says go,
@@ -2908,6 +2974,7 @@ fn scripted_server(
                     refused,
                     writes,
                     refusals: Default::default(),
+                    lines: Default::default(),
                 }))
             }
             AudioRequest::ApplyParameters { id, param_changes } => {

@@ -339,6 +339,13 @@ pub(crate) trait Chunks {
     /// were read since the last call, handed over with their
     /// [`status`](Self::status).
     fn refusals(&mut self, _refusals: Refusals) {}
+    /// One of the plugin's log lines from the chunks whose replies were read
+    /// since the last call, handed over with their [`refusals`](Self::refusals).
+    /// Returns whether the host took it: a line the host has no room for is
+    /// counted lost by the caller.
+    fn line(&mut self, _line: tutti_plugin_types::RtRecord) -> bool {
+        false
+    }
     /// One of those events, at frame `frame` of this call: where the ring
     /// plays the chunk frame it was emitted at, so it keeps its place against
     /// the plugin's audio. Called in frame order.
@@ -390,6 +397,11 @@ pub(crate) struct Batcher {
     /// What the replies drained in `collect` said the plugin's host refused:
     /// `None` when none was drained, which says nothing of the chunk.
     refused: Option<Refusals>,
+    /// The plugin's log lines the replies drained in `collect` carried, on
+    /// their way to the host; inline, so the drain never allocates.
+    lines: tutti_plugin_types::LineVec,
+    /// The lines of those replies that `lines` had no room for.
+    lines_dropped: u64,
     /// What the pipeline reports to its controls.
     counters: Arc<ChunkCounters>,
     /// Chunks collected unanswered, and not yet seen answered
@@ -437,6 +449,8 @@ impl Batcher {
             reply: MidiEventVec::new(),
             said: BlockStatus::Continue,
             refused: None,
+            lines: tutti_plugin_types::LineVec::new(),
+            lines_dropped: 0,
             counters: Arc::default(),
             unanswered: [0; BATCH_OUTCOMES],
         }
@@ -594,9 +608,14 @@ impl Batcher {
         // its MIDI, never the audio (no `give_up`).
         progress.wait_until(deadline, || {
             bridge.is_crashed()
-                || self
-                    .replies
-                    .take(seq, &mut self.reply, &mut self.said, &mut self.refused)
+                || self.replies.take(
+                    seq,
+                    &mut self.reply,
+                    &mut self.said,
+                    &mut self.refused,
+                    &mut self.lines,
+                    &mut self.lines_dropped,
+                )
         });
     }
 
@@ -653,6 +672,8 @@ impl Batcher {
         self.reply.clear();
         self.said = BlockStatus::Continue;
         self.refused = None;
+        self.lines.clear();
+        self.lines_dropped = 0;
         self.watch_late(bridge);
         self.await_output(bridge);
         let chunk = self.chunk;
@@ -677,6 +698,8 @@ impl Batcher {
             &mut self.reply,
             &mut self.said,
             &mut self.refused,
+            &mut self.lines,
+            &mut self.lines_dropped,
         );
         let last = u32::try_from(chunk.saturating_sub(1)).unwrap_or(u32::MAX);
         for e in self.reply.iter_mut() {
@@ -687,6 +710,14 @@ impl Batcher {
         if let Some(refusals) = self.refused.take() {
             host.refusals(refusals);
         }
+        // The lines the host has no room for are lost beside the ones the
+        // replies had no room for: one count, the pipeline's.
+        for line in self.lines.drain(..) {
+            if !host.line(line) {
+                self.lines_dropped += 1;
+            }
+        }
+        self.counters.note_lines_lost(self.lines_dropped);
         self.expect_seq = None;
         self.counters.in_flight.store(0, Ordering::Release);
     }

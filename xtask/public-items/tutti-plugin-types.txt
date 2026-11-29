@@ -35,6 +35,7 @@ const midi::MIDI_STACK_BOUND
 const midi::MIDI_STACK_CAPACITY
 const midi::RT_MIDI_CAPACITY
 const pipeline::MAX_CHUNK
+const process::MAX_LINES
 const state_frame::MAX_STATE_BYTES
 const sysex::SYSEX_MESSAGE_CAPACITY
 const widths::Widths::BOTH
@@ -488,7 +489,9 @@ fn pipeline::ChunkCounters::attach_skipped
 fn pipeline::ChunkCounters::attach_unapplied_settings
 fn pipeline::ChunkCounters::bridge_losses
 fn pipeline::ChunkCounters::in_flight_answered
+fn pipeline::ChunkCounters::lines_lost
 fn pipeline::ChunkCounters::note_late
+fn pipeline::ChunkCounters::note_lines_lost
 fn pipeline::ChunkCounters::note_missed
 fn pipeline::ChunkCounters::note_refused
 fn pipeline::ChunkCounters::note_server_losses
@@ -779,4 +782,5 @@ type metadata::BusChannels
 type metadata::PluginBuses
 type midi::MidiEventVec
 type midi::RtMidiEvents
+type process::LineVec
 type transport::TransportChanges

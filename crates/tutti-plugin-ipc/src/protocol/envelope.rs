@@ -160,6 +160,11 @@ pub enum AudioReply {
         writes: BlockWrites,
         /// What the plugin's host refused while it ran the block.
         refusals: Refusals,
+        /// The plugin's own log lines from the block, at most
+        /// [`MAX_LINES`](tutti_plugin_types::MAX_LINES); the host refuses a
+        /// longer list at decode.
+        #[serde(with = "super::wire::lines")]
+        lines: tutti_plugin_types::LineVec,
     },
     /// The answer to an [`ApplyParameters`](AudioRequest::ApplyParameters),
     /// sent once the render thread has tried the changes: the outcome says
@@ -849,6 +854,10 @@ pub enum News {
         /// Calls of the plugin into a host callback that panicked, each
         /// answered with the callback's fallback.
         panicked_callbacks: tutti_units::Calls,
+        /// The plugin's log lines the server lost before a reply carried them,
+        /// a bare count: `Losses` is not a wire type (types stop at the IPC
+        /// boundary).
+        log_lines_lost: u64,
     },
     /// Plugin re-declared its controller table (VST3 `kMidiCCAssignmentChanged`).
     /// The host asks for the wiring again ([`ControlRequest::GetWiring`]).

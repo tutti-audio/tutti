@@ -13,6 +13,7 @@ fn processed(seq: u64) -> AudioReply {
         refused: false,
         writes: crate::BlockWrites::Handed,
         refusals: Default::default(),
+        lines: Default::default(),
     }
 }
 

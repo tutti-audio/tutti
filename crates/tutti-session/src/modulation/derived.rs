@@ -41,7 +41,8 @@ use tutti_graph::{
     ScheduleError,
 };
 use tutti_modulation::{
-    Compiled, ControlProgram, Declarations, SignalKind, SourceId, SourceKey, TargetKey, compile,
+    Compiled, ControlProgram, Declarations, RouteSource, SignalKey, SignalKind, SourceId,
+    TargetKey, compile,
 };
 use tutti_nodes::automation::{
     ControlLaneNode, ForeignLaneConfig, ForeignLaneControls, LaneControls, UnitLaneConfig,
@@ -69,7 +70,7 @@ pub(crate) struct Applied {
     pub(crate) unresolved_targets: Vec<TargetKey>,
     /// Followers with no feed, or whose feed node is not in the graph: no node
     /// until a later apply.
-    pub(crate) unresolved_sources: Vec<SourceKey>,
+    pub(crate) unresolved_sources: Vec<SignalKey>,
     /// A plugin target waits for its parameter's value to be read: nothing
     /// the editor holds says when, so the next update applies again.
     pub(crate) awaiting_values: bool,
@@ -132,14 +133,14 @@ struct Seen {
 #[derive(Debug, Default)]
 pub(crate) struct Derived {
     lanes: BTreeMap<TargetKey, Lane>,
-    sources: BTreeMap<SourceKey, Signal>,
+    sources: BTreeMap<SignalKey, Signal>,
     /// Event edges as wired: source -> target.
-    wired: BTreeSet<(SourceKey, TargetKey)>,
+    wired: BTreeSet<(SignalKey, TargetKey)>,
     /// The last compile: sources keep their ids and rate edits are dated.
     prev: Option<Compiled>,
     /// Sources owed a resync at the next commit: a note envelope newly read
     /// by a lane, and a source rebuilt.
-    owed: BTreeSet<SourceKey>,
+    owed: BTreeSet<SignalKey>,
     /// Resyncs the editor refused for good and that were dropped.
     resyncs_dropped: u64,
     seen: Option<Seen>,
@@ -174,7 +175,7 @@ impl Derived {
     }
 
     /// Signal source `source`'s node, `None` while it has none.
-    pub(crate) fn source(&self, source: SourceKey) -> Option<NodeKey> {
+    pub(crate) fn source(&self, source: SignalKey) -> Option<NodeKey> {
         self.sources.get(&source).map(|s| s.key)
     }
 
@@ -370,7 +371,7 @@ impl Derived {
         }
         // Signal nodes that went, or whose declaration, feed or width changed.
         let mut rebuilt = BTreeSet::new();
-        let gone: Vec<SourceKey> = self
+        let gone: Vec<SignalKey> = self
             .sources
             .iter()
             .filter(|(s, node)| lowered.sources.get(s).is_none_or(|p| p != &node.plan))
@@ -385,7 +386,7 @@ impl Derived {
             *commit = true;
         }
         // The edges whose ends survive and are no longer wanted.
-        let stale: Vec<(SourceKey, TargetKey)> = self
+        let stale: Vec<(SignalKey, TargetKey)> = self
             .wired
             .iter()
             .copied()
@@ -504,7 +505,7 @@ impl Derived {
 /// The node keys of what was lowered.
 struct Keys {
     lanes: BTreeMap<TargetKey, NodeKey>,
-    sources: BTreeMap<SourceKey, NodeKey>,
+    sources: BTreeMap<SignalKey, NodeKey>,
 }
 
 /// What the keys of `target` name, and the cells its lane starts from: a
@@ -613,7 +614,7 @@ fn resolve_target<F: Float>(
 /// against `editor`: its feed and a follower's width. `None` while a follower
 /// has no feed.
 fn resolve_source<F: Float>(
-    source: SourceKey,
+    source: SignalKey,
     decl: tutti_modulation::SignalSource,
     feed: Option<Feed>,
     editor: &Editor<F>,
@@ -648,7 +649,7 @@ fn resolve_source<F: Float>(
 /// derived edge is the route's; any other the commit reports.
 fn check_cycle<F: Float>(
     lanes: &BTreeMap<TargetKey, Lane>,
-    sources: &BTreeMap<SourceKey, Signal>,
+    sources: &BTreeMap<SignalKey, Signal>,
     lowered: &Lowered,
     keys: &Keys,
     decl: &Declarations<'_>,
@@ -712,7 +713,7 @@ fn check_cycle<F: Float>(
     let Some(cycle) = spec.cycle() else {
         return Ok(());
     };
-    let closes = |s: SourceKey, t: TargetKey| {
+    let closes = |s: SignalKey, t: TargetKey| {
         cycle.contains(&tutti_graph::CycleEdge::Event {
             at: EventInputPort::new(keys.lanes[&t], 0),
             from: EventOutputPort::new(keys.sources[&s], 0),
@@ -722,7 +723,10 @@ fn check_cycle<F: Float>(
     routes.sort_by_key(|(k, _)| *k);
     for (key, route) in routes {
         let t = route.to;
-        if lowered.edges.contains(&(route.source, t)) && closes(route.source, t) {
+        let RouteSource::Signal(source) = route.source else {
+            continue;
+        };
+        if lowered.edges.contains(&(source, t)) && closes(source, t) {
             return Err(Refusal::Cycle { route: *key });
         }
     }
@@ -756,7 +760,7 @@ fn strip(spec: &mut GraphSpec, gone: &BTreeSet<NodeKey>) {
 /// Queues a resync for every note envelope `now` reads that `was` did not
 /// (every one `now` reads, for a new lane).
 fn owe_resyncs(
-    owed: &mut BTreeSet<SourceKey>,
+    owed: &mut BTreeSet<SignalKey>,
     compiled: &Compiled,
     was: Option<&ControlProgram>,
     now: &ControlProgram,
