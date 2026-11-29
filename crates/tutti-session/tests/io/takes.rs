@@ -129,7 +129,9 @@ impl Rig {
                 None => [i as f32, -(i as f32)],
             })
             .collect();
-        self.capture
+        // A removed input's ring has no reader, as for a real capture callback.
+        let _ = self
+            .capture
             .lock()
             .writer
             .as_mut()

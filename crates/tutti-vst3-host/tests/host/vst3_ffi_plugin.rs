@@ -28,7 +28,7 @@ fn setup() -> ProcessSetup {
 
 /// A probe plugin, initialized and not yet set up.
 fn plugin() -> (Arc<Module>, Plugin) {
-    let module = Module::open(&probe_path()).expect("the probe loads");
+    let module = Module::open(&probe_path(), crate::active::panics()).expect("the probe loads");
     let class = module
         .classes()
         .find(|c| c.category.contains("Audio"))
@@ -38,6 +38,7 @@ fn plugin() -> (Arc<Module>, Plugin) {
             tutti_fixtures::main_thread(),
             &tutti_fixtures::detached_work(),
             &class.cid,
+            tutti_fixtures::panic_tally(),
         )
         .expect("a plugin");
     plugin
@@ -118,17 +119,19 @@ fn the_audio_half_answers_not_initialized_after_the_plugin_drops() {
         BLOCK,
     )
     .unwrap();
-    let in_events = EventList::input();
-    let out_events = EventList::output();
+    let in_events = EventList::input(tutti_fixtures::panic_tally());
+    let out_events = EventList::output(tutti_fixtures::panic_tally());
     let params = ParameterChangesImpl::with_queues(
         4,
         MIN_POINT_ROOM,
         tutti_plugin_types::PointPool::default(),
+        tutti_fixtures::panic_tally(),
     );
     let in_params = ParameterChangesImpl::with_queues(
         4,
         MIN_POINT_ROOM,
         tutti_plugin_types::PointPool::default(),
+        tutti_fixtures::panic_tally(),
     );
 
     let mut block = |side: &mut AudioSide| {
@@ -205,7 +208,9 @@ fn concurrent_opens_of_one_image_do_not_corrupt_the_plugins_globals() {
                 s.spawn(|| {
                     start.wait();
                     (0..OPENS)
-                        .map(|_| Module::open(&path).expect("the probe opens"))
+                        .map(|_| {
+                            Module::open(&path, crate::active::panics()).expect("the probe opens")
+                        })
                         .collect::<Vec<_>>()
                 })
             })
@@ -242,7 +247,8 @@ fn concurrent_opens_and_drops_of_one_image_do_not_corrupt_the_plugins_globals() 
             s.spawn(|| {
                 start.wait();
                 for _ in 0..LOOPS {
-                    let module = Module::open(&path).expect("the probe opens");
+                    let module =
+                        Module::open(&path, crate::active::panics()).expect("the probe opens");
                     assert!(module.class_count() > 0);
                 }
             });
@@ -270,8 +276,9 @@ fn a_failed_open_does_not_deadlock_the_next() {
     let path = probe_path();
     let (done, answer) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        let refused = Module::open(std::path::Path::new(NOT_A_PLUGIN)).is_err();
-        let opened = Module::open(&path).is_ok();
+        let refused =
+            Module::open(std::path::Path::new(NOT_A_PLUGIN), crate::active::panics()).is_err();
+        let opened = Module::open(&path, crate::active::panics()).is_ok();
         let _ = done.send((refused, opened));
     });
     let (refused, opened) = answer

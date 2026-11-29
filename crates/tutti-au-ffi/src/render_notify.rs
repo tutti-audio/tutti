@@ -17,6 +17,8 @@
 use std::os::raw::c_void;
 use std::sync::Arc;
 
+use tutti_rt::PanicTally;
+
 use coreaudio_sys::{
     AudioBufferList, AudioTimeStamp, AudioUnitAddRenderNotify, AudioUnitParameterEvent,
     AudioUnitParameterEvent__bindgen_ty_1 as ParamEventValues,
@@ -26,7 +28,7 @@ use coreaudio_sys::{
     kParameterEvent_Immediate, kParameterEvent_Ramped,
 };
 
-use crate::callback::with_state;
+use crate::callback::{Guarded, with_state};
 use crate::error::{Result, check};
 use crate::property::{Element, Scope};
 use crate::status::{CANNOT_DO_IN_CURRENT_CONTEXT, NO_ERR};
@@ -281,6 +283,14 @@ struct NotifyState {
     /// A null check is not enough: an over-release leaves the pointer null and
     /// the suite green either way. A balance assertion has to watch the count.
     deliveries: std::sync::atomic::AtomicU32,
+    /// Contains a panic in the host's callback.
+    panics: PanicTally,
+}
+
+impl Guarded for NotifyState {
+    fn panics(&self) -> &PanicTally {
+        &self.panics
+    }
 }
 
 /// An RAII render-notification registration.
@@ -309,7 +319,8 @@ impl std::fmt::Debug for RenderNotify {
 // `new` requires `Send + Sync` of the host closure.
 
 impl RenderNotify {
-    /// Installs a render notification on `unit`.
+    /// Installs a render notification on `unit`; a panic in `callback` is
+    /// contained by `panics`.
     ///
     /// `callback` is invoked **twice per render on the AU's render thread** —
     /// once with [`RenderPhase::Pre`] and once with [`RenderPhase::Post`].
@@ -318,13 +329,14 @@ impl RenderNotify {
     /// Returns the `OSStatus` if the AU refuses `AudioUnitAddRenderNotify`. Measured on macOS 15.6: no installed
     /// unit does, including the ones with no editor and the ones that refuse
     /// every other optional property.
-    pub fn new<F>(unit: &Unit, callback: F) -> Result<Self>
+    pub fn new<F>(unit: &Unit, panics: PanicTally, callback: F) -> Result<Self>
     where
         F: Fn(RenderNotification) + Send + Sync + 'static,
     {
         let state = Arc::new(NotifyState {
             callback: Box::new(callback),
             deliveries: std::sync::atomic::AtomicU32::new(0),
+            panics,
         });
         // The pointer the AU retains. Derived from the `Arc`'s payload, whose
         // address is stable for as long as this handle holds a strong count.

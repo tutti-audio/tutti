@@ -679,7 +679,7 @@ impl ParameterInfo {
 ///
 /// The one write policy, whatever the format: a write names a parameter the
 /// plugin declares and that is not read-only, or it fails at the call
-/// ([`Control::set_parameter`](crate::Control::set_parameter)).
+/// ([`Writes::set_parameter`](crate::Writes::set_parameter)).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum ParamWriteError {
     /// The plugin declares no parameter with this id.

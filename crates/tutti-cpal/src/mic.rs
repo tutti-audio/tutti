@@ -50,7 +50,7 @@ use tutti_buffers::{ChannelLayout, ChannelSet, SampleFormat};
 use tutti_buffers::{Float, Fold, Interleaved, InterleavedMut, Pull, Source};
 use tutti_codec::{Format, Spec};
 use tutti_graph::{InletRing, TapReader, TapWriter};
-use tutti_rt::Drained;
+use tutti_rt::{Drained, Fuse, Fused};
 use tutti_units::Samples;
 use tutti_units::{SampleRate, Seconds};
 
@@ -625,7 +625,11 @@ impl<F: Float> Capture<F> {
             let Ok(pushed) = Interleaved::new(pushed, selected) else {
                 continue;
             };
-            self.writer.push_interleaved(pushed);
+            // The reader is gone (the input was removed): the rest of the
+            // block has nowhere to go.
+            if self.writer.push_interleaved(pushed).is_err() {
+                break;
+            }
         }
     }
 }
@@ -658,27 +662,21 @@ fn build_input<T: cpal::SizedSample + 'static, F: Float>(
     convert: fn(T) -> F,
 ) -> Result<cpal::Stream> {
     let delivering = Arc::clone(&faults);
-    // Set by a panic in `capture.block`, whose state may be torn: the capture
+    // Blown by a panic in `capture.block`, whose state may be torn: the capture
     // then does nothing, and its source answers `Failed` (the faults' latch).
-    let mut failed = false;
+    let fuse = Fuse::new();
     let stream = device
         .build_input_stream(
             *config,
             move |data: &[T], info: &cpal::InputCallbackInfo| {
-                if failed {
-                    return;
-                }
-                delivering.delivered();
-                latency.record(edge::input_delay(&info.timestamp()));
                 // A panic must not unwind out of the device's C frame.
-                let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let ran = fuse.run(|| {
+                    delivering.delivered();
+                    latency.record(edge::input_delay(&info.timestamp()));
                     capture.block(data, convert);
-                }));
-                if let Err(payload) = ran {
-                    failed = true;
+                });
+                if let Fused::Blew = ran {
                     delivering.record_panic("the capture callback panicked");
-                    // Dropping the payload would free on the audio thread.
-                    std::mem::forget(payload);
                 }
             },
             // Not exercised without a device: what it calls, `StreamFaults::record`

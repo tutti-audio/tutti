@@ -101,7 +101,7 @@ impl Vst2Loaded {
     ///
     /// A plugin that echoes the write through `audioMasterAutomate` from
     /// inside the call is not reported in
-    /// [`Control::take_reported_edits`](tutti_plugin_types::Control::take_reported_edits): the host set the
+    /// [`EditPasses::take_reported_edits`](tutti_plugin_types::EditPasses::take_reported_edits): the host set the
     /// value, so it is not the plugin's edit.
     pub fn write_parameter(&self, id: ParamId, value: Normalized) -> bool {
         match self.param_index(id) {
@@ -177,7 +177,7 @@ impl Vst2Loaded {
     /// Each entry's [`id`](crate::ParameterInfo::id) is the parameter's index as
     /// a [`ParamId`], to pass to
     /// [`Control::parameter`](tutti_plugin_types::Control::parameter) and
-    /// [`Control::set_parameter`](tutti_plugin_types::Control::set_parameter). The list dispatches several
+    /// [`Writes::set_parameter`](tutti_plugin_types::Writes::set_parameter). The list dispatches several
     /// opcodes per parameter, so call it from the main thread, not per block.
     ///
     /// Range and steps come from `effGetParameterProperties` (opcode 56) per
@@ -342,7 +342,7 @@ impl Vst2Loaded {
     ///
     /// Non-zero means automation was lost, which is otherwise invisible: a
     /// dropped knob move and a knob that never moved produce the same empty
-    /// [`Control::take_reported_edits`](tutti_plugin_types::Control::take_reported_edits). In practice it
+    /// [`EditPasses::take_reported_edits`](tutti_plugin_types::EditPasses::take_reported_edits). In practice it
     /// indicates a host that has stopped draining, not a busy plugin — the
     /// capacity is sized for a whole-preset burst.
     pub fn dropped_param_changes(&self) -> &Tally<u64> {

@@ -76,7 +76,7 @@ fn a_sysex_from_the_plugin_reaches_the_host_whole() {
         let mut message = vec![0xF0];
         message.extend((0..len).map(|i| (i % 0x7F) as u8));
         message.push(0xF7);
-        let list = EventList::output();
+        let list = EventList::output(tutti_fixtures::panic_tally());
         let ptr = list.to_com_ptr::<IEventList>().unwrap();
         let mut e = data_sysex(11, &message);
         // SAFETY: the test calls a COM method on a live object it owns, with arguments valid
@@ -95,7 +95,7 @@ fn a_sysex_from_the_plugin_reaches_the_host_whole() {
 /// list keeps working for the next message.
 #[test]
 fn a_sysex_past_the_output_room_is_dropped_whole_and_counted() {
-    let list = EventList::output();
+    let list = EventList::output(tutti_fixtures::panic_tally());
     let ptr = list.to_com_ptr::<IEventList>().unwrap();
     let mut long = vec![0xF0];
     long.extend(std::iter::repeat_n(1u8, SYSEX_OUT_ROOM));
@@ -125,7 +125,7 @@ fn a_sysex_past_the_output_room_is_dropped_whole_and_counted() {
 fn a_sysex_is_detected_by_its_data_type() {
     for len in [7usize, 10, 16] {
         let payload: Vec<u8> = (1..=len as u8).collect();
-        let list = EventList::output();
+        let list = EventList::output(tutti_fixtures::panic_tally());
         let ptr = list.to_com_ptr::<IEventList>().unwrap();
         let mut e = data_sysex(5, &payload);
         // SAFETY: the test calls a COM method on a live object it owns, with arguments valid
@@ -141,7 +141,7 @@ fn a_sysex_is_detected_by_its_data_type() {
     let mut other = vec![0xF0];
     other.extend(std::iter::repeat_n(1u8, 38));
     other.push(0xF7);
-    let list = EventList::output();
+    let list = EventList::output(tutti_fixtures::panic_tally());
     let ptr = list.to_com_ptr::<IEventList>().unwrap();
     let mut e = data_event(K_DATA_TYPE_MIDI_SYSEX + 1, 0, &other);
     // SAFETY: the test calls a COM method on a live object it owns, with arguments valid for
@@ -154,7 +154,7 @@ fn a_sysex_is_detected_by_its_data_type() {
 
     // A raw note-on carried as data (status byte first) is still a
     // MIDI-1 message.
-    let list = EventList::output();
+    let list = EventList::output(tutti_fixtures::panic_tally());
     let ptr = list.to_com_ptr::<IEventList>().unwrap();
     let raw = [0x90u8, 60, 100];
     let mut e = data_sysex(0, &raw);
@@ -175,7 +175,7 @@ fn a_sysex_is_detected_by_its_data_type() {
 /// the message before it arrives intact.
 #[test]
 fn a_sysex_past_the_midi_pool_is_counted_lost() {
-    let list = EventList::output();
+    let list = EventList::output(tutti_fixtures::panic_tally());
     let ptr = list.to_com_ptr::<IEventList>().unwrap();
     // The first takes all but one of the pool's packets, the second
     // needs two; both fit the arena.
@@ -201,7 +201,7 @@ fn a_sysex_past_the_midi_pool_is_counted_lost() {
 /// `drain_midi` over what it holds.
 #[test]
 fn the_plugin_sysex_path_is_allocation_free() {
-    let list = EventList::output();
+    let list = EventList::output(tutti_fixtures::panic_tally());
     let ptr = list.to_com_ptr::<IEventList>().unwrap();
     let message = framed(&midi::sysex_payload(200));
     let mut e = data_sysex(1, &message);
@@ -257,7 +257,7 @@ fn a_full_text_arena_refuses_rather_than_moving_its_pointers() {
         ..Default::default()
     };
 
-    let list = EventList::input();
+    let list = EventList::input(tutti_fixtures::panic_tally());
     let mut stager = Stager::default();
     assert_no_alloc::assert_no_alloc(|| {
         assert!(stager.stage(&list, &sources));
@@ -336,7 +336,7 @@ fn a_banked_program_change_is_not_staged_and_is_counted() {
             }),
         ),
     );
-    let list = EventList::input();
+    let list = EventList::input(tutti_fixtures::panic_tally());
     let mut stager = Stager::default();
     assert_no_alloc::assert_no_alloc(|| stager.stage(&list, &midi_only(&[pc])));
     assert_eq!(count(&list), 0, "no event carries a program change");
@@ -378,7 +378,7 @@ fn a_multi_packet_sysex_reaches_the_plugin_whole() {
             ),
         ),
     );
-    let list = EventList::input();
+    let list = EventList::input(tutti_fixtures::panic_tally());
     // A plugin with two event input buses: Group 1 is bus 1.
     let mut stager = Stager::new(tutti_ump::GroupSpan::of(2));
     assert_no_alloc::assert_no_alloc(|| {
@@ -402,7 +402,7 @@ fn a_sysex_spanning_blocks_completes_in_the_block_of_its_end() {
     let body = midi::sysex_payload(MIDI_STACK_CAPACITY * 6 + 100);
     let midi = sysex_packets(&body, 0);
     assert!(midi.len() > MIDI_STACK_CAPACITY);
-    let list = EventList::input();
+    let list = EventList::input(tutti_fixtures::panic_tally());
     let mut stager = Stager::default();
     let (first, second) = midi.split_at(MIDI_STACK_CAPACITY);
     assert!(stager.stage(&list, &midi_only(first)));
@@ -420,7 +420,7 @@ fn a_sysex_spanning_blocks_completes_in_the_block_of_its_end() {
 fn a_sysex_past_capacity_is_dropped_whole_and_counted() {
     use tutti_plugin_types::SYSEX_MESSAGE_CAPACITY;
     let long = midi::sysex_payload(SYSEX_MESSAGE_CAPACITY - 1); // framed: one past
-    let list = EventList::input();
+    let list = EventList::input(tutti_fixtures::panic_tally());
     let mut stager = Stager::default();
     for block in sysex_packets(&long, 0).chunks(MIDI_STACK_CAPACITY) {
         assert!(stager.stage(&list, &midi_only(block)));
@@ -442,7 +442,7 @@ fn a_start_without_its_end_before_the_next_start_is_dropped() {
     let mut midi = sysex_packets(&a, 0);
     midi.truncate(2); // START and one CONTINUE
     midi.extend(sysex_packets(&b, 4));
-    let list = EventList::input();
+    let list = EventList::input(tutti_fixtures::panic_tally());
     let mut stager = Stager::default();
     assert!(stager.stage(&list, &midi_only(&midi)));
     assert_eq!(sysex_read_by_plugin(&list), vec![(4, framed(&b))]);

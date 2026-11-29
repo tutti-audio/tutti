@@ -265,12 +265,11 @@ pub(crate) fn send_detached(
     stream: &mut ControlStream,
     id: ReqId,
     msg: impl Into<ControlRequest>,
-    detached: Option<Detached>,
+    detached: Detached,
 ) -> IpcResult<Option<Lease>> {
     match detached {
-        Some(Detached::Blob(blob)) => send_object(stream, id, msg, blob).map(Some),
-        Some(Detached::Slab(slab)) => send_object(stream, id, msg, slab).map(|_| None),
-        None => send_object(stream, id, msg, ()).map(|()| None),
+        Detached::Blob(blob) => send_object(stream, id, msg, blob).map(Some),
+        Detached::Slab(slab) => send_object(stream, id, msg, slab).map(|_| None),
     }
 }
 
@@ -730,7 +729,7 @@ fn crashed_on_eof(e: std::io::Error) -> IpcError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{AudioReply, AudioRequest, ControlFrame, News};
+    use crate::{AttachedRequest, AudioReply, AudioRequest, ControlFrame, News};
 
     /// A connected pair of local sockets.
     ///
@@ -785,7 +784,9 @@ mod tests {
 
         let Request { id, body } = read_frame(&mut server).unwrap();
         assert_eq!(id, ReqId::new(7));
-        let ControlRequest::SetupSharedMemory { slab, layout: got } = body else {
+        let ControlRequest::Attached(AttachedRequest::SetupSharedMemory { slab, layout: got }) =
+            body
+        else {
             panic!("the frame is not a setup");
         };
         assert_eq!(got, layout);
@@ -822,6 +823,7 @@ mod tests {
             refused: false,
             writes: crate::BlockWrites::Handed,
             refusals: Default::default(),
+            lines: Default::default(),
         };
         let mut round = || {
             send(&mut p.host, &block).expect("send");

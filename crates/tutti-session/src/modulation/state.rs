@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use tutti_buffers::Float;
 use tutti_graph::{NodeKey, PassError};
-use tutti_modulation::{Declarations, ProgramCompileError, RouteKey, SourceKey, TargetKey};
+use tutti_modulation::{Declarations, ProgramCompileError, RouteKey, SignalKey, TargetKey};
 use tutti_platform::Instant;
 
 use super::derived::{Applied, Derived};
@@ -60,7 +60,7 @@ pub enum Problem {
     /// A note envelope fed from an event output its node does not have.
     WrongFeed {
         /// The source.
-        source: SourceKey,
+        source: SignalKey,
     },
     /// A target the last apply could not resolve: no node, a node not
     /// committed yet, or a plugin's values not read yet.
@@ -73,7 +73,7 @@ pub enum Problem {
     /// A follower the last apply could not feed.
     Unfed {
         /// The source.
-        source: SourceKey,
+        source: SignalKey,
     },
 }
 
@@ -81,10 +81,9 @@ pub enum Problem {
 fn compile_route(cause: &ProgramCompileError) -> Option<RouteKey> {
     use ProgramCompileError as C;
     match cause {
-        C::DuplicateRoute(route)
-        | C::UnknownSource { route }
-        | C::UndeclaredTarget { route }
-        | C::DepthBySignal { route } => Some(*route),
+        C::DuplicateRoute(route) | C::UnknownSource { route } | C::UndeclaredTarget { route } => {
+            Some(*route)
+        }
         _ => None,
     }
 }
@@ -296,7 +295,7 @@ impl ModState {
     }
 
     /// Signal source `source`'s node (a follower's, a note envelope's).
-    pub(crate) fn source_node(&self, source: SourceKey) -> Option<NodeKey> {
+    pub(crate) fn source_node(&self, source: SignalKey) -> Option<NodeKey> {
         self.derived.source(source)
     }
 

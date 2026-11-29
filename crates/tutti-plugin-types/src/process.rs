@@ -177,7 +177,7 @@ pub struct ProcessOutput {
     /// pushes with `try_push` and keeps the line for the next block when the
     /// four are taken, so nothing is lost between blocks. Reset by
     /// [`clear`](Self::clear), which keeps the storage.
-    pub lines: ArrayVec<RtRecord, MAX_LINES>,
+    pub lines: LineVec,
     // MIDI events `emit_midi` dropped this block for want of room.
     midi_dropped: usize,
     // Parameter writes the plugin refused this block.
@@ -203,7 +203,10 @@ pub struct ProcessOutput {
 /// The plugin's log lines one block carries: the room a node call has for
 /// records (`tutti_graph`'s four slots), so a block cannot carry a line the
 /// call would count lost.
-const MAX_LINES: usize = 4;
+pub const MAX_LINES: usize = 4;
+
+/// The plugin's log lines one block carries ([`ProcessOutput::lines`]).
+pub type LineVec = ArrayVec<RtRecord, MAX_LINES>;
 
 impl ProcessOutput {
     /// Empties every list, keeping the storage behind it.

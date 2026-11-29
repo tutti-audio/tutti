@@ -297,7 +297,7 @@ impl Parts {
     /// The plugin's refusal.
     pub fn component_state(&self, main: MainThreadMarker) -> Result<Vec<u8>, Vst3Error> {
         let _scope = self.scoped(main);
-        let stream = BStream::new();
+        let stream = BStream::new(self.panics.clone());
         let stream_ptr = stream
             .as_com_ref::<IBStream>()
             .ok_or(Vst3Error::InternalError)?;
@@ -318,7 +318,7 @@ impl Parts {
         data: &[u8],
     ) -> Result<(), Vst3Error> {
         let _scope = self.scoped(main);
-        let stream = BStream::from_data(data.to_vec());
+        let stream = BStream::from_data(data.to_vec(), self.panics.clone());
         let stream_ptr = stream
             .as_com_ref::<IBStream>()
             .ok_or(Vst3Error::InternalError)?;
@@ -333,7 +333,7 @@ impl Parts {
     pub fn controller_state(&self, main: MainThreadMarker) -> Option<Vec<u8>> {
         let _scope = self.scoped(main);
         let ctrl = self.controller.get()?;
-        let stream = BStream::new();
+        let stream = BStream::new(self.panics.clone());
         let stream_ptr = stream.as_com_ref::<IBStream>()?;
         // SAFETY: the stream is live for the call, kept by `stream`.
         state_ok(unsafe { ctrl.getState(stream_ptr.as_ptr()) }).ok()?;
@@ -352,7 +352,7 @@ impl Parts {
         let Some(ctrl) = self.controller.get() else {
             return;
         };
-        let stream = BStream::from_data(data.to_vec());
+        let stream = BStream::from_data(data.to_vec(), self.panics.clone());
         if let Some(stream_ref) = stream.as_com_ref::<IBStream>() {
             // SAFETY: the stream is live for the call, kept by `stream`.
             unsafe {
@@ -367,7 +367,7 @@ impl Parts {
         let Some(ctrl) = self.controller.get() else {
             return;
         };
-        let stream = BStream::from_data(data.to_vec());
+        let stream = BStream::from_data(data.to_vec(), self.panics.clone());
         if let Some(stream_ref) = stream.as_com_ref::<IBStream>() {
             // SAFETY: the stream is live for the call, kept by `stream`.
             unsafe {

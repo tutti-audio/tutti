@@ -883,6 +883,7 @@ impl RenderSide {
             refused: true,
             writes: BlockWrites::Dropped,
             refusals: Refusals::default(),
+            lines: Default::default(),
         };
 
         // NOTE: every early return below replies WITHOUT publishing to the slab,
@@ -955,6 +956,8 @@ impl RenderSide {
             refused: output.refused,
             writes: output.writes,
             refusals: pipeline.refusals(),
+            // An allocation-free copy of the inline list, as the MIDI's.
+            lines: pipeline.lines().clone(),
         })
     }
 

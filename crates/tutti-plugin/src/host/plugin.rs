@@ -353,7 +353,7 @@ impl Plugin {
     {
         let mut restore = state.map(|data| {
             move |loaded: &mut L| {
-                tutti_plugin_types::Control::load_state(
+                tutti_plugin_types::Writes::load_state(
                     loaded,
                     main,
                     data,

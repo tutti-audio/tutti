@@ -78,7 +78,6 @@ fn ipc::Ipc::controller
 fn ipc::Ipc::descriptor
 fn ipc::Ipc::format
 fn ipc::Ipc::forward_events
-fn ipc::Ipc::guard
 fn ipc::Ipc::launch
 fn ipc::Ipc::load_preset
 fn ipc::Ipc::load_state
@@ -177,6 +176,7 @@ struct transport::shm::slab::SlabWriter
 trait protocol::frame::Framed
 trait protocol::message::Answered
 trait protocol::message::Handle
+trait protocol::message::HandleAttached
 trait protocol::message::Message
 trait protocol::message::Unanswered
 type transport::control::ControlStream

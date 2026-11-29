@@ -11,11 +11,12 @@ use std::os::raw::c_void;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
 use tutti_plugin_types::TransportInfo;
+use tutti_rt::PanicTally;
 use tutti_units::{Beat, Bpm};
 
 use coreaudio_sys::OSStatus;
 
-use crate::callback::with_state;
+use crate::callback::{Guarded, with_state};
 use crate::property::{Element, HostCallbacksProperty, Scope};
 use crate::status::{CANNOT_DO_IN_CURRENT_CONTEXT, NO_ERR};
 
@@ -141,15 +142,24 @@ pub struct TransportState {
     /// pairs with the `Acquire` load in the procs, so an AU that sees it set
     /// also sees the snapshot's values.
     published: AtomicBool,
+    /// Contains a panic in a proc the AU calls on this state.
+    panics: PanicTally,
 }
 
-impl Default for TransportState {
-    /// No transport published yet: the procs answer
-    /// `kAudioUnitErr_CannotDoInCurrentContext` until the first
-    /// [`set_transport`](TransportState::set_transport). The stored values are
-    /// a stopped 120 BPM, 4/4 transport at beat 0, the same musical defaults
-    /// [`TransportInfo`] uses, so the getters never report 0 BPM.
-    fn default() -> Self {
+impl Guarded for TransportState {
+    fn panics(&self) -> &PanicTally {
+        &self.panics
+    }
+}
+
+impl TransportState {
+    /// A state with nothing published yet, its procs contained by `panics`.
+    ///
+    /// The procs answer `kAudioUnitErr_CannotDoInCurrentContext` until the
+    /// first [`set_transport`](TransportState::set_transport). The stored
+    /// values are a stopped 120 BPM, 4/4 transport at beat 0, the same musical
+    /// defaults [`TransportInfo`] uses, so the getters never report 0 BPM.
+    pub fn new(panics: PanicTally) -> Self {
         Self {
             tempo_bits: AtomicU64::new(120.0f64.to_bits()),
             beat_bits: AtomicU64::new(0.0f64.to_bits()),
@@ -165,14 +175,8 @@ impl Default for TransportState {
             cycling: AtomicBool::new(false),
             state_changed: AtomicBool::new(false),
             published: AtomicBool::new(false),
+            panics,
         }
-    }
-}
-
-impl TransportState {
-    /// A state with nothing published yet. See [`Default`].
-    pub fn new() -> Self {
-        Self::default()
     }
 
     /// Publishes a new transport snapshot. Called once per block by the thread
@@ -656,12 +660,12 @@ impl std::fmt::Debug for HostCallbacks {
 }
 
 impl HostCallbacks {
-    /// A fresh, unpublished state for `unit`; nothing is installed until
-    /// [`install`](Self::install).
-    pub fn new(unit: &crate::Unit) -> Self {
+    /// A fresh, unpublished state for `unit`, its procs contained by `panics`;
+    /// nothing is installed until [`install`](Self::install).
+    pub fn new(unit: &crate::Unit, panics: PanicTally) -> Self {
         Self {
             unit: unit.clone(),
-            state: std::sync::Arc::new(TransportState::new()),
+            state: std::sync::Arc::new(TransportState::new(panics)),
             installed: std::sync::atomic::AtomicBool::new(false),
         }
     }

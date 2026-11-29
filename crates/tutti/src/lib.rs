@@ -144,8 +144,8 @@ pub use tutti_session::Error;
 pub use tutti_curve::DECLICK;
 pub use tutti_graph::{
     EventCapacity, EventInletNode, EventInletWriter, EventTapId, EventTapOptions, EventTapReader,
-    Fade, FadeLaw, InletNode, InletRing, Level, MeterReader, NodeMode, Stamp, TapAlign, TapEvent,
-    TapId, TapOptions, TapReader, TapWriter,
+    Fade, FadeLaw, InletNode, InletRing, Level, MeterReader, NodeMode, ReaderGone, Stamp, TapAlign,
+    TapEvent, TapId, TapOptions, TapReader, TapWriter,
 };
 pub use tutti_rt::PushError;
 // The engine's health: a `Gauge<Load>` and a `Counter<BlockCounts>`.
@@ -227,12 +227,12 @@ pub use tutti_session::{
 #[cfg(feature = "session")]
 pub use tutti_session::{
     AppKey, AudioFeed, AutomateDecl, BlockDates, Chain, ChannelEdge, ChannelEnds, Clock,
-    ConnectError, Connected, Declarations, End, Ends, GainEnd, InputEnd, InputPort, IntoPatch, Key,
-    KeyError, MainOutput, Mention, MixEnd, ModEnd, ModProblem, ModTargetError, Modulation,
-    ModulatorDecl, NoSuchNode, NodeDecl, Offline, OfflineSession, OutputEnd, OutputPort, ParamEnd,
-    PatchError, PatchTarget, Patched, Playhead, RangeDecl, RealTime, Section, Session,
-    SessionBuilder, SessionEvent, SessionFloat, SystemClock, SystemSession, ToNode, ToOutput,
-    TransportHandle, WireEnd, WireEnds, WireStart, Workers,
+    ConnectError, Connected, Declarations, End, Ends, EventInletDecl, GainEnd, InletDecl,
+    InletLeaseError, InputEnd, InputPort, IntoPatch, Key, KeyError, MainOutput, Mention, MixEnd,
+    ModEnd, ModProblem, ModTargetError, Modulation, ModulatorDecl, NoSuchNode, NodeDecl, Offline,
+    OfflineSession, OutputEnd, OutputPort, ParamEnd, PatchError, PatchTarget, Patched, Playhead,
+    RangeDecl, RealTime, Section, Session, SessionBuilder, SessionEvent, SessionFloat, SystemClock,
+    SystemSession, ToNode, ToOutput, TransportHandle, WireEnd, WireEnds, WireStart, Workers,
 };
 #[cfg(all(feature = "session", feature = "export"))]
 pub use tutti_session::{
@@ -787,7 +787,7 @@ pub mod modulation {
     };
     pub use tutti_modulation::{
         DepthSnapshot, LayerClock, LayerId, Leg, PlayGrid, ProgramTime, RateAnchor, RouteKey,
-        SourceKey, TargetKey,
+        SignalKey, TargetKey, TimeKey,
     };
 }
 

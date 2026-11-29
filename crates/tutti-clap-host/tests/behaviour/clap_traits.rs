@@ -20,9 +20,9 @@ use tutti_clap_test_plugin::{
 };
 use tutti_plugin_types::fake::{at_frame, unit_value};
 use tutti_plugin_types::{
-    Activation, Control, Controller, Flushed, Loaded, MaxBlock, ModeAnswer, PluginError, PluginIo,
-    PluginTail, Prepare, PresetId, ProcessContext, ProcessOutput, Processor, RenderMode,
-    SampleRate, Samples, Widths, Wraps,
+    Activation, Control, Controller, EditPasses, Flushed, Loaded, MaxBlock, ModeAnswer,
+    PluginError, PluginIo, PluginTail, Prepare, PresetId, ProcessContext, ProcessOutput, Processor,
+    RenderMode, SampleRate, Samples, Widths, Wraps, Writes,
 };
 use tutti_units::Normalized;
 use tutti_units::ParamId;
@@ -192,7 +192,7 @@ fn activation_splits_the_plugin_and_renders_at_the_prepared_width() {
     let probe = Probe::acquire();
     let Activation {
         mut processor,
-        controller,
+        mut controller,
         ..
     } = probe
         .load()
@@ -200,12 +200,12 @@ fn activation_splits_the_plugin_and_renders_at_the_prepared_width() {
         .expect("activates");
     assert!(!processor.is_f64());
     assert_eq!(
-        controller.latency(main_thread()),
+        controller.driven().latency(main_thread()),
         controller.loaded().latency_samples(main_thread()),
         "the trait's figure is the plugin's"
     );
     assert!(matches!(
-        controller.tail(main_thread()),
+        controller.driven().tail(main_thread()),
         PluginTail::Finite(_)
     ));
     render(&mut processor, FloatWidth::F32).expect("an f32 block renders");
@@ -486,7 +486,7 @@ fn a_controller_write_is_pending_until_a_block_took_it() {
         .set_parameter(main_thread(), id, Normalized::of(0.25))
         .expect("a declared, writable parameter");
     assert_eq!(
-        Control::pending(&mut controller),
+        Writes::pending(&mut controller),
         [(id, Normalized::of(0.25))],
         "the Processor has not taken the write"
     );
@@ -495,12 +495,12 @@ fn a_controller_write_is_pending_until_a_block_took_it() {
         .set_parameter(main_thread(), id, Normalized::of(0.5))
         .expect("a declared, writable parameter");
     assert_eq!(
-        Control::pending(&mut controller),
+        Writes::pending(&mut controller),
         [(id, Normalized::of(0.5))],
         "the block applied the first write; the second waits for its block"
     );
     render(&mut processor, FloatWidth::F32).expect("block");
-    assert!(Control::pending(&mut controller).is_empty());
+    assert!(Writes::pending(&mut controller).is_empty());
 }
 
 /// **A flushed write of a `REQUIRES_PROCESS` parameter waits for the next
@@ -544,14 +544,14 @@ fn a_flushed_requires_process_write_waits_for_the_next_block() {
     );
     assert_eq!(peek_param(MANUAL_PARAM_ID), Some(0.0), "kept for the block");
     assert_eq!(
-        Control::pending(&mut controller).len(),
+        Writes::pending(&mut controller).len(),
         2,
         "one mark cannot cover the one the plugin has and not the other"
     );
 
     render(&mut processor, FloatWidth::F32).expect("a block");
     assert_eq!(peek_param(MANUAL_PARAM_ID), Some(1.0), "taken by the block");
-    assert!(Control::pending(&mut controller).is_empty());
+    assert!(Writes::pending(&mut controller).is_empty());
 }
 
 /// **A host change of a `REQUIRES_PROCESS` parameter in a flush waits too, and
@@ -679,6 +679,7 @@ fn a_state_load_makes_queued_writes_stale() {
         .set_parameter(main_thread(), id, Normalized::of(0.25))
         .expect("a declared, writable parameter");
     let saved = controller
+        .plugin_mut()
         .save_state(main_thread(), tutti_plugin_types::StateUse::Project)
         .expect("saves");
     controller
@@ -719,7 +720,7 @@ fn a_refused_preset_keeps_the_queued_writes() {
         .set_parameter(main_thread(), id, Normalized::of(0.25))
         .expect("a declared, writable parameter");
     assert_eq!(
-        Control::load_preset(&mut controller, main_thread(), &PresetId::Number(3)),
+        Writes::load_preset(&mut controller, main_thread(), &PresetId::Number(3)),
         Err(tutti_plugin_types::PresetError::Unsupported)
     );
 
@@ -964,9 +965,13 @@ fn the_controller_serves_reads_while_the_processor_renders() {
         processor
     });
     for step in 0..200 {
-        let _ = controller.parameter(main_thread(), id).expect("a value");
-        let _ = controller.parameters(main_thread());
+        let _ = controller
+            .plugin()
+            .parameter(main_thread(), id)
+            .expect("a value");
+        let _ = controller.plugin().parameters(main_thread());
         controller
+            .plugin_mut()
             .save_state(main_thread(), tutti_plugin_types::StateUse::Project)
             .expect("state saves beside process");
         controller

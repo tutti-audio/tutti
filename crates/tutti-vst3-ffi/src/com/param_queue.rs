@@ -21,7 +21,7 @@
 
 use super::Lost;
 use crate::guard::Out;
-use tutti_plugin_types::ffi_guard;
+use tutti_rt::PanicTally;
 use vst3::Steinberg::{
     Vst::{IParamValueQueue, IParamValueQueueTrait, kNoParamId},
     kInvalidArgument, kResultFalse, kResultOk, tresult,
@@ -56,6 +56,8 @@ pub(super) struct ParamValueQueueImpl {
     /// queue full; it kept the latest value). Atomic, not in `state`, so a COM
     /// entry that finds `state` borrowed still counts its refusal.
     dropped: Lost,
+    /// Contains a panic in a method the plugin calls.
+    panics: PanicTally,
 }
 
 impl Class for ParamValueQueueImpl {
@@ -160,13 +162,18 @@ impl ParamValueQueueImpl {
     /// An empty queue with room for exactly `points` points (a pooled list's
     /// queue draws on the list's shared pool past them). Allocates; call it
     /// off the audio thread.
-    pub(super) fn with_room(param_id: ParamId, points: usize) -> ComWrapper<Self> {
+    pub(super) fn with_room(
+        param_id: ParamId,
+        points: usize,
+        panics: PanicTally,
+    ) -> ComWrapper<Self> {
         ComWrapper::new(Self {
             state: AudioThreadCell::new(QueueState {
                 param_id,
                 points: PointBuf::with_capacity(points),
             }),
             dropped: Lost::new(),
+            panics,
         })
     }
 
@@ -216,14 +223,14 @@ impl IParamValueQueueTrait for ParamValueQueueImpl {
     /// `kNoParamId` while another thread is resetting the queue.
     unsafe fn getParameterId(&self) -> u32 {
         // The ABI's bare `ParamID`, which is where the opaque id leaves.
-        ffi_guard(kNoParamId, || {
+        self.panics.run(kNoParamId, || {
             self.try_param_id().map_or(kNoParamId, ParamId::get)
         })
     }
 
     /// Zero while another thread is writing the queue.
     unsafe fn getPointCount(&self) -> i32 {
-        ffi_guard(0, || {
+        self.panics.run(0, || {
             self.state.try_borrow().map_or(0, |s| s.points.len() as i32)
         })
     }
@@ -232,7 +239,7 @@ impl IParamValueQueueTrait for ParamValueQueueImpl {
     unsafe fn getPoint(&self, index: i32, sample_offset: *mut i32, value: *mut f64) -> tresult {
         // SAFETY: COM out-parameters: each null or valid for this call.
         let (offset_out, value_out) = unsafe { (Out::new(sample_offset), Out::new(value)) };
-        ffi_guard(vst3::Steinberg::kInternalError, || {
+        self.panics.run(vst3::Steinberg::kInternalError, || {
             let Some(state) = self.state.try_borrow() else {
                 return kResultFalse;
             };
@@ -262,7 +269,7 @@ impl IParamValueQueueTrait for ParamValueQueueImpl {
     unsafe fn addPoint(&self, sample_offset: i32, value: f64, index: *mut i32) -> tresult {
         // SAFETY: a COM out-parameter: null or valid for this call.
         let index = unsafe { Out::new(index) };
-        ffi_guard(vst3::Steinberg::kInternalError, || {
+        self.panics.run(vst3::Steinberg::kInternalError, || {
             let Some(mut state) = self.state.try_borrow_mut() else {
                 self.count_dropped();
                 return kResultFalse;
@@ -305,7 +312,11 @@ mod tests {
     #[test]
     fn concurrent_reads_of_a_queue_both_succeed() {
         use std::sync::Barrier;
-        let queue = ParamValueQueueImpl::with_room(ParamId::new(9), MIN_POINT_ROOM);
+        let queue = ParamValueQueueImpl::with_room(
+            ParamId::new(9),
+            MIN_POINT_ROOM,
+            tutti_fixtures::panic_tally(),
+        );
         queue.stage().refill(&queue_with_points(2));
         let (taken, done) = (Barrier::new(2), Barrier::new(2));
         std::thread::scope(|scope| {
@@ -334,7 +345,11 @@ mod tests {
     /// failure value instead of panicking into the plugin.
     #[test]
     fn a_read_during_a_write_fails_at_the_com_level() {
-        let queue = ParamValueQueueImpl::with_room(ParamId::new(9), MIN_POINT_ROOM);
+        let queue = ParamValueQueueImpl::with_room(
+            ParamId::new(9),
+            MIN_POINT_ROOM,
+            tutti_fixtures::panic_tally(),
+        );
         queue.stage().refill(&queue_with_points(2));
         let ptr = queue.to_com_ptr::<IParamValueQueue>().unwrap();
         let (mut offset, mut value) = (0, 0.0);
@@ -385,7 +400,11 @@ mod tests {
         source.add_point(at_frame(0), unit_value(0.25));
         source.add_point(at_frame(128), unit_value(0.5));
 
-        let queue = ParamValueQueueImpl::with_room(ParamId::new(0), MIN_POINT_ROOM);
+        let queue = ParamValueQueueImpl::with_room(
+            ParamId::new(0),
+            MIN_POINT_ROOM,
+            tutti_fixtures::panic_tally(),
+        );
         queue.stage().refill(&source);
 
         let mut got = Vec::new();
@@ -413,7 +432,11 @@ mod tests {
         for i in 0..RUN {
             source.add_point(at_frame(2 * i + 1), unit_value(0.75));
         }
-        let queue = ParamValueQueueImpl::with_room(ParamId::new(0), 2 * RUN as usize);
+        let queue = ParamValueQueueImpl::with_room(
+            ParamId::new(0),
+            2 * RUN as usize,
+            tutti_fixtures::panic_tally(),
+        );
         let left_out = assert_no_alloc::assert_no_alloc(|| queue.stage().refill(&source));
         assert_eq!(left_out, 0);
         let mut got = Vec::new();
@@ -432,7 +455,11 @@ mod tests {
         source.add_point(at_frame(64), unit_value(0.1)); // old value
         source.add_point(at_frame(64), unit_value(0.9)); // new value at the same instant
 
-        let queue = ParamValueQueueImpl::with_room(ParamId::new(0), MIN_POINT_ROOM);
+        let queue = ParamValueQueueImpl::with_room(
+            ParamId::new(0),
+            MIN_POINT_ROOM,
+            tutti_fixtures::panic_tally(),
+        );
         queue.stage().refill(&source);
 
         let mut got = Vec::new();
@@ -454,7 +481,11 @@ mod tests {
             source.add_point(at_frame(i * 8), unit_value(f64::from(i) * 0.01));
         }
 
-        let queue = ParamValueQueueImpl::with_room(ParamId::new(0), MIN_POINT_ROOM);
+        let queue = ParamValueQueueImpl::with_room(
+            ParamId::new(0),
+            MIN_POINT_ROOM,
+            tutti_fixtures::panic_tally(),
+        );
         queue.stage().refill(&source); // warm up capacity
 
         assert_no_alloc::assert_no_alloc(|| {
@@ -470,7 +501,11 @@ mod tests {
     /// automation path where a DAW streams per-buffer points.
     #[test]
     fn refill_from_queue_is_allocation_free() {
-        let queue = ParamValueQueueImpl::with_room(ParamId::new(0), MIN_POINT_ROOM);
+        let queue = ParamValueQueueImpl::with_room(
+            ParamId::new(0),
+            MIN_POINT_ROOM,
+            tutti_fixtures::panic_tally(),
+        );
         let source = queue_with_points(8);
 
         // Warm up.
@@ -490,7 +525,8 @@ mod tests {
     /// returned for counting, still without allocating.
     #[test]
     fn refill_from_queue_holds_its_room_and_never_grows() {
-        let queue = ParamValueQueueImpl::with_room(ParamId::new(0), 32);
+        let queue =
+            ParamValueQueueImpl::with_room(ParamId::new(0), 32, tutti_fixtures::panic_tally());
         let big = queue_with_points(32);
         let over = queue_with_points(33);
         let left_out = assert_no_alloc::assert_no_alloc(|| {
@@ -519,7 +555,11 @@ mod tests {
     #[test]
     fn add_point_past_the_room_keeps_the_latest_counted() {
         use vst3::Steinberg::Vst::IParamValueQueueTrait;
-        let queue = ParamValueQueueImpl::with_room(ParamId::new(3), MIN_POINT_ROOM);
+        let queue = ParamValueQueueImpl::with_room(
+            ParamId::new(3),
+            MIN_POINT_ROOM,
+            tutti_fixtures::panic_tally(),
+        );
         let ptr = queue.to_com_ptr::<IParamValueQueue>().unwrap();
         // SAFETY: the test calls a COM method on a live object it owns, with arguments valid
         // for the call.

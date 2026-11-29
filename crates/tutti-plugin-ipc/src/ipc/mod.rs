@@ -53,11 +53,11 @@ use tutti_rt::Mutex;
 use tutti_buffers::FloatWidth;
 use tutti_platform::{Executor, WeakExecutor};
 use tutti_plugin_types::{
-    Activation, ChunkCounters, Controller, Features, IpcError, IpcResult, Loaded, MainThreadMarker,
-    ModeAnswer, ParamAccess, ParamWriteError, ParameterChanges, ParameterQueue, PluginDescriptor,
-    PluginError, PluginFormat, PluginRef, PluginResult, PluginTail, PluginWiring, Prepare,
-    PresetId, ProcessWake, Refused, Reopen, Request, RestartRules, ResyncKind, SampleRate, Samples,
-    StateError, StateUse, Stuck, Told, WaitSwitch, Widths,
+    Activation, ChunkCounters, Controller, Driven, Features, IpcError, IpcResult, Loaded,
+    MainThreadMarker, ModeAnswer, ParamAccess, ParamWriteError, ParameterChanges, ParameterQueue,
+    PluginDescriptor, PluginError, PluginFormat, PluginRef, PluginResult, PluginTail, PluginWiring,
+    Prepare, PresetId, ProcessWake, Refused, RenderMode, Reopen, Request, RestartRules, ResyncKind,
+    SampleRate, Samples, StateError, StateUse, Stuck, Told, WaitSwitch, Widths,
 };
 use tutti_rt::AtomicCell;
 use tutti_units::ParamId;
@@ -172,11 +172,11 @@ struct Events {
     requests: Mutex<Vec<Request>>,
     /// What the server answered to the rate and render mode the host told it,
     /// oldest first, until the control side takes them
-    /// ([`Control::take_answers`](tutti_plugin_types::Control::take_answers)).
+    /// ([`Driven::take_answers`]).
     told: Mutex<Vec<Told>>,
     forward: Mutex<Option<IpcListener>>,
     /// What the plugin's request to be processed again raises, from the
-    /// bridge's thread ([`Control::bind_wake`](tutti_plugin_types::Control::bind_wake)).
+    /// bridge's thread ([`Driven::bind_wake`]).
     wake: OnceLock<ProcessWake>,
     /// The parameters the plugin declares: see [`DeclaredCache`].
     declared: DeclaredCache,
@@ -394,6 +394,27 @@ impl Link {
             .audio()
             .declare_host_edits(list.iter().map(|&(id, _)| id));
         Ok(list)
+    }
+
+    /// Whether the host may write the parameter `id`, from the declared
+    /// parameters ([`declared`](Self::declared)).
+    ///
+    /// # Errors
+    ///
+    /// As [`declared`](Self::declared), then [`ParamWriteError::check_sorted`].
+    pub(crate) fn writable(&self, id: ParamId) -> Result<(), ParamWriteError> {
+        ParamWriteError::check_sorted(id, &self.declared(id)?)
+    }
+
+    /// Queued on the command bus as the blocks around it are, so the change
+    /// lands between two blocks, and never needs a restart. `true` when
+    /// queued: the plugin's answer reaches the host as [`Told`]. A plugin
+    /// without `Features::RENDER_MODE` is not asked, as one in process is not:
+    /// it has no mode to take.
+    pub(crate) fn set_render_mode(&self, mode: RenderMode) -> bool {
+        self.loaded.features.contains(Features::RENDER_MODE)
+            && !self.bridge.audio().is_crashed()
+            && self.bridge.audio().set_render_mode(mode)
     }
 
     pub(crate) fn tail(&self) -> PluginTail {
@@ -615,6 +636,7 @@ impl Ipc {
             server.control,
             origin.clone(),
             format,
+            server.loaded.features.contains(Features::EDITOR),
             load_editor.clone(),
             rate,
             Arc::clone(guard.watch()),
@@ -774,11 +796,6 @@ impl Ipc {
         self.link.rate()
     }
 
-    /// The server's lifetime guard.
-    pub fn guard(&self) -> &Arc<ProcessGuard> {
-        &self.link.guard
-    }
-
     /// Another view of this plugin's control side, for a handle: it shares the
     /// link, so it answers from the same bridge and ends the same server
     /// ([`Health::terminate`](tutti_plugin_types::Health::terminate)).
@@ -803,7 +820,7 @@ impl Ipc {
 pub struct IpcController {
     pub(crate) link: Arc<Link>,
     /// The buses the activation this controller belongs to was laid out for:
-    /// what its [`wiring`](tutti_plugin_types::Control::wiring) answers, whatever the plugin has announced
+    /// what its [`wiring`](tutti_plugin_types::Driven::wiring) answers, whatever the plugin has announced
     /// since. `None` for a view that belongs to no activation, which answers
     /// the buses announced last.
     activated: Option<Arc<PluginWiring>>,
@@ -818,7 +835,7 @@ impl std::fmt::Debug for IpcController {
 }
 
 impl Ipc {
-    /// What `Control::wiring` answers: the buses announced last.
+    /// What `Driven::wiring` answers: the buses announced last.
     pub(crate) fn wiring_now(&self) -> PluginWiring {
         self.link.current()
     }
@@ -836,7 +853,7 @@ impl IpcController {
         self.link.bridge.audio().set_app_midi_map(app)
     }
 
-    /// What `Control::wiring` answers: the buses of the activation this
+    /// What `Driven::wiring` answers: the buses of the activation this
     /// controller belongs to, or the ones announced last for a view of none.
     pub(crate) fn wiring_now(&self) -> PluginWiring {
         self.activated
@@ -849,7 +866,7 @@ impl IpcController {
     /// (`PluginIoChanged`), else those it reported at load: the trigger for a
     /// restart, not the buses of an activation. The slab, the pipeline and the
     /// node's ports are laid out from the one reading an activation takes
-    /// (`Control::wiring` of its controller).
+    /// (`Driven::wiring` of its controller).
     #[must_use]
     pub fn layout(&self) -> tutti_plugin_types::Layout {
         let loaded = self.link.current();
@@ -874,16 +891,8 @@ impl Controller for IpcController {
     type Loaded = Ipc;
     type Processor = IpcProcessor;
 
-    /// The plugin's own latency as it reports it now. The pipeline's chunk,
-    /// which out-of-process audio adds (it is submitted now and collected a
-    /// chunk later), is the Processor's ([`Processor::latency`](tutti_plugin_types::Processor::latency)): the node
-    /// declares both, and that is what turns the chunk into compensated delay.
-    fn latency(&self, _main: MainThreadMarker) -> Samples {
-        self.link.latency()
-    }
-
-    fn tail(&self, _main: MainThreadMarker) -> PluginTail {
-        self.link.tail()
+    fn driven(&mut self) -> &mut dyn Driven {
+        self
     }
 }
 
@@ -906,7 +915,7 @@ impl Ipc {
         } = self;
         let replies = (*replies).into_inner();
         // The one reading of the buses this activation lays out: the slab, the
-        // pipeline's widths and (through `Control::wiring` at the same restart)
+        // pipeline's widths and (through `Driven::wiring` at the same restart)
         // the node's ports follow it. A change after it is the next restart's.
         let snapshot = link.current();
         let slab = match swap_slab(
@@ -1014,7 +1023,7 @@ impl Ipc {
 
 /// A served activation's render mode: told to the server, whose answer comes
 /// later as a [`Told`] through
-/// [`Control::take_answers`](tutti_plugin_types::Control::take_answers).
+/// [`Driven::take_answers`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AnswerLater;
 

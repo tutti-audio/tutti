@@ -202,7 +202,6 @@ pub mod fake;
 mod fault;
 pub mod features;
 mod format;
-mod guard;
 mod harmony;
 mod host;
 mod host_edits;
@@ -300,10 +299,9 @@ pub use editor::{
 };
 pub use failure::{PluginFailure, TerminationReason};
 pub use format::{FourCc, PluginFormat, PluginId, PluginIdError, Uid, UnknownExtension};
-pub use guard::{contained_panics, ffi_guard};
 pub use host::{
-    Activation, Control, Controller, Flushed, Loaded, PluginIo, Processor, Rebuilt, Refused, Stuck,
-    Wraps, process_block,
+    Activation, Control, Controller, Driven, EditPasses, Flushed, Loaded, PluginIo, Processor,
+    Rebuilt, Refused, Stuck, Wraps, Writes, process_block, write_bypass_parameter,
 };
 pub use hosting::{Describe, Editor, EditorWindow, InProcess, OutOfProcess, Reopen};
 pub use invalidation::{PluginInvalidation, PluginRefresh, ResyncClass, ResyncKind};
@@ -325,9 +323,7 @@ pub use version::{EmptyVersionText, PluginVersion, VersionText};
 // Exported as `PluginResult` only: the bare name `Result` shadows std's under a
 // glob import.
 pub use deadline::Deadline;
-pub use error::{
-    Delivered, PluginError, PluginLearnError, PresetError, Result as PluginResult, StateError,
-};
+pub use error::{PluginError, PluginLearnError, PresetError, Result as PluginResult, StateError};
 pub use features::{FeatureReport, Features};
 pub use harmony::{
     ChordChanges, ChordValue, HARMONY_CAPACITY, NoteExpressionIntChanges, NoteExpressionIntValue,
@@ -353,7 +349,7 @@ pub use midi::{
 };
 pub use midi_intake::MidiIntake;
 pub use timeouts::{Timeouts, ZeroTimeout};
-pub use tutti_graph::{BusRole, Offset};
+pub use tutti_graph::{BusRole, Offset, RtLevel, RtRecord, RtTarget, TEXT_CAPACITY};
 // In the public `IpcError::Slab`, so a host matches it without depending on ipc-ffi.
 pub use tutti_plugin_ipc_ffi::SlabError;
 pub use wakeups::Wakeups;
@@ -390,7 +386,9 @@ pub use probe_exit::{ProbeDeath, ProbeExit};
 pub use probe_failure::{MeasureFailure, ProbeError, ProbeRefusal, Unmeasured};
 #[cfg(feature = "probe-wire")]
 pub use probe_wire::{ProbeOutcome, read_result, write_result};
-pub use process::{BlockStatus, ExpressiveContext, ProcessContext, ProcessOutput};
+pub use process::{
+    BlockStatus, ExpressiveContext, LineVec, MAX_LINES, ProcessContext, ProcessOutput,
+};
 pub use render_mode::{ModeAnswer, ModeTold, RenderModeSupport};
 pub use sysex::{SYSEX_MESSAGE_CAPACITY, push_sysex, sysex_assembler, sysex_packets};
 pub use transport::{
@@ -400,5 +398,5 @@ pub use transport::{
 pub use wait_switch::{WaitArmed, WaitSwitch};
 pub use widths::Widths;
 pub use written_values::WrittenValues;
-// The session's render mode, which a plugin's `Prepare` carries and `Control::set_render_mode` takes.
+// The session's render mode, which a plugin's `Prepare` carries and `Driven::set_render_mode` takes.
 pub use tutti_graph::RenderMode;

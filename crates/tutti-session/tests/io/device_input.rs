@@ -146,7 +146,9 @@ fn a_restart_reopens_an_added_input_into_the_same_node() {
     let block = [0.25, -0.25].repeat(16);
     let mut rec = record.lock();
     let view = Interleaved::new(&block, ChannelLayout::STEREO).unwrap();
-    rec.writers[0].push_interleaved(view);
+    rec.writers[0]
+        .push_interleaved(view)
+        .expect("the reader is held");
     drop(rec);
     assert_eq!(first_frame(&mut session, &stream), [0.25, -0.25]);
 
@@ -172,12 +174,16 @@ fn a_restart_reopens_an_added_input_into_the_same_node() {
     );
     {
         let mut rec = record.lock();
-        rec.writers[0].push_interleaved(
-            Interleaved::new(&[0.9, 0.9].repeat(16), ChannelLayout::STEREO).unwrap(),
-        );
-        rec.writers[1].push_interleaved(
-            Interleaved::new(&[0.5, -0.5].repeat(16), ChannelLayout::STEREO).unwrap(),
-        );
+        rec.writers[0]
+            .push_interleaved(
+                Interleaved::new(&[0.9, 0.9].repeat(16), ChannelLayout::STEREO).unwrap(),
+            )
+            .expect("the reader is held");
+        rec.writers[1]
+            .push_interleaved(
+                Interleaved::new(&[0.5, -0.5].repeat(16), ChannelLayout::STEREO).unwrap(),
+            )
+            .expect("the reader is held");
     }
     // The swap crossfades in over 10 ms; give it its blocks.
     let mut last = [0.0; 2];
@@ -186,7 +192,9 @@ fn a_restart_reopens_an_added_input_into_the_same_node() {
         let block = [0.5, -0.5].repeat(16);
         let mut rec = record.lock();
         let view = Interleaved::new(&block, ChannelLayout::STEREO).unwrap();
-        rec.writers[1].push_interleaved(view);
+        rec.writers[1]
+            .push_interleaved(view)
+            .expect("the reader is held");
     }
     assert_eq!(
         last,
@@ -228,7 +236,8 @@ fn a_tap_on_a_monitored_input_reads_the_captured_frames() {
         let mut rec = record.lock();
         for piece in pushed.chunks(2 * 5) {
             rec.writers[0]
-                .push_interleaved(Interleaved::new(piece, ChannelLayout::STEREO).unwrap());
+                .push_interleaved(Interleaved::new(piece, ChannelLayout::STEREO).unwrap())
+                .expect("the reader is held");
         }
     }
     let _ = session.update();

@@ -40,6 +40,7 @@ fn control_handle::PluginHandle::name
 fn control_handle::PluginHandle::open_editor
 fn control_handle::PluginHandle::open_floating_editor
 fn control_handle::PluginHandle::output_buses
+fn control_handle::PluginHandle::panicked_callbacks
 fn control_handle::PluginHandle::parameter_normalized
 fn control_handle::PluginHandle::parameter_plain
 fn control_handle::PluginHandle::parameter_text

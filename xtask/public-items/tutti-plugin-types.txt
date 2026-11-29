@@ -35,6 +35,7 @@ const midi::MIDI_STACK_BOUND
 const midi::MIDI_STACK_CAPACITY
 const midi::RT_MIDI_CAPACITY
 const pipeline::MAX_CHUNK
+const process::MAX_LINES
 const state_frame::MAX_STATE_BYTES
 const sysex::SYSEX_MESSAGE_CAPACITY
 const widths::Widths::BOTH
@@ -65,7 +66,6 @@ enum editor::EditorMirrorError
 enum editor::EditorUnit
 enum editor::KeyUse
 enum editor::ModifierConvention
-enum error::Delivered
 enum error::PluginError
 enum error::PluginLearnError
 enum error::PresetError
@@ -234,10 +234,13 @@ fn driver::Lifecycle::apply
 fn driver::Lifecycle::control
 fn driver::Lifecycle::control_ref
 fn driver::Lifecycle::drive
+fn driver::Lifecycle::driven
+fn driver::Lifecycle::edit_passes
 fn driver::Lifecycle::initial_state
 fn driver::Lifecycle::is_poisoned
 fn driver::Lifecycle::new
 fn driver::Lifecycle::processor
+fn driver::Lifecycle::writes
 fn driver::Successor::new
 fn edit_slots::EditReader::drain
 fn edit_slots::EditReader::drain_in_epoch
@@ -284,6 +287,7 @@ fn fake::FakePlugin::hold_events
 fn fake::FakePlugin::lose_plugin_on_refusal
 fn fake::FakePlugin::new
 fn fake::FakePlugin::only_32_bit
+fn fake::FakePlugin::panic_callbacks
 fn fake::FakePlugin::panic_in_activate
 fn fake::FakePlugin::panic_in_deactivate
 fn fake::FakePlugin::panic_in_latency
@@ -326,10 +330,9 @@ fn format::PluginFormat::module_kind
 fn format::PluginId::format
 fn format::Uid::get
 fn format::Uid::new
-fn guard::contained_panics
-fn guard::ffi_guard
 fn host::Rebuilt::whole
 fn host::process_block
+fn host::write_bypass_parameter
 fn host_edits::HostEdits::drain
 fn host_edits::HostEdits::drain_while
 fn host_edits::HostEdits::holds
@@ -489,7 +492,9 @@ fn pipeline::ChunkCounters::attach_skipped
 fn pipeline::ChunkCounters::attach_unapplied_settings
 fn pipeline::ChunkCounters::bridge_losses
 fn pipeline::ChunkCounters::in_flight_answered
+fn pipeline::ChunkCounters::lines_lost
 fn pipeline::ChunkCounters::note_late
+fn pipeline::ChunkCounters::note_lines_lost
 fn pipeline::ChunkCounters::note_missed
 fn pipeline::ChunkCounters::note_refused
 fn pipeline::ChunkCounters::note_server_losses
@@ -763,9 +768,12 @@ trait any_thread::AnyThread
 trait any_thread::Health
 trait host::Control
 trait host::Controller
+trait host::Driven
+trait host::EditPasses
 trait host::Loaded
 trait host::Processor
 trait host::Wraps
+trait host::Writes
 trait hosting::Describe
 trait hosting::Editor
 trait hosting::EditorWindow
@@ -780,4 +788,5 @@ type metadata::BusChannels
 type metadata::PluginBuses
 type midi::MidiEventVec
 type midi::RtMidiEvents
+type process::LineVec
 type transport::TransportChanges

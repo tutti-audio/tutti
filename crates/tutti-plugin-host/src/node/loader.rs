@@ -256,7 +256,7 @@ fn wire<L, F>(
     spares: usize,
 ) -> IpcResult<Wired<L, F>>
 where
-    L: Loaded + 'static,
+    L: InProcess + 'static,
     L::Processor: 'static,
     F: Float,
 {

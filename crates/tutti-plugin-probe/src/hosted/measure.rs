@@ -446,7 +446,7 @@ pub(crate) fn measure<L: InProcess>(
     for (rate, block) in CONFIGS {
         let Activation {
             mut processor,
-            controller,
+            mut controller,
             ..
         } = loaded
             .activate(main, Prepare::new(rate, block))
@@ -459,8 +459,8 @@ pub(crate) fn measure<L: InProcess>(
             inputs: wiring.total_inputs(),
             outputs: wiring.total_outputs(),
             instrument,
-            tail: controller.tail(main),
-            latency: controller.latency(main),
+            tail: controller.driven().tail(main),
+            latency: controller.driven().latency(main),
         };
         let config = ProbeConfig {
             rate,

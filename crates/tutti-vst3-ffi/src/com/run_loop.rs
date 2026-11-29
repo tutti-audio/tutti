@@ -472,9 +472,10 @@ impl RunLoop {
     }
 }
 
-/// `IRunLoopTrait` for a host object that holds `run_loop: Arc<RunLoop>` and
-/// `owner: Option<Owner>`: every method delegates to the one [`RunLoop`], under
-/// the panic guard. One body for the host application and the plug frame.
+/// `IRunLoopTrait` for a host object that holds `run_loop: Arc<RunLoop>`,
+/// `owner: Option<Owner>` and `panics: PanicTally`: every method delegates to
+/// the one [`RunLoop`], under the object's panic guard. One body for the host
+/// application and the plug frame.
 macro_rules! delegate_run_loop {
     ($ty:ty) => {
         impl ::vst3::Steinberg::Linux::IRunLoopTrait for $ty {
@@ -483,7 +484,7 @@ macro_rules! delegate_run_loop {
                 handler: *mut ::vst3::Steinberg::Linux::IEventHandler,
                 fd: ::vst3::Steinberg::Linux::FileDescriptor,
             ) -> ::vst3::Steinberg::tresult {
-                ::tutti_plugin_types::ffi_guard(::vst3::Steinberg::kInternalError, || {
+                self.panics.run(::vst3::Steinberg::kInternalError, || {
                     // SAFETY: the plugin keeps `handler` alive until it unregisters
                     // it and calls from the UI thread (the `IRunLoop` contract).
                     unsafe {
@@ -497,7 +498,7 @@ macro_rules! delegate_run_loop {
                 &self,
                 handler: *mut ::vst3::Steinberg::Linux::IEventHandler,
             ) -> ::vst3::Steinberg::tresult {
-                ::tutti_plugin_types::ffi_guard(::vst3::Steinberg::kInternalError, || {
+                self.panics.run(::vst3::Steinberg::kInternalError, || {
                     self.run_loop.unregister_event_handler(handler)
                 })
             }
@@ -507,7 +508,7 @@ macro_rules! delegate_run_loop {
                 handler: *mut ::vst3::Steinberg::Linux::ITimerHandler,
                 milliseconds: ::vst3::Steinberg::Linux::TimerInterval,
             ) -> ::vst3::Steinberg::tresult {
-                ::tutti_plugin_types::ffi_guard(::vst3::Steinberg::kInternalError, || {
+                self.panics.run(::vst3::Steinberg::kInternalError, || {
                     // SAFETY: as for `registerEventHandler`.
                     unsafe {
                         self.run_loop
@@ -520,7 +521,7 @@ macro_rules! delegate_run_loop {
                 &self,
                 handler: *mut ::vst3::Steinberg::Linux::ITimerHandler,
             ) -> ::vst3::Steinberg::tresult {
-                ::tutti_plugin_types::ffi_guard(::vst3::Steinberg::kInternalError, || {
+                self.panics.run(::vst3::Steinberg::kInternalError, || {
                     self.run_loop.unregister_timer(handler)
                 })
             }

@@ -270,7 +270,7 @@ mod seq_scratch_tests {
             expr_ints: expr_ints_of(Some(&expressive)),
             ..Default::default()
         };
-        let list = EventList::input();
+        let list = EventList::input(tutti_fixtures::panic_tally());
         assert!(Stager::default().stage(&list, &events));
         list.with_events(|staged| match staged.events {
             [e] => match e.payload {

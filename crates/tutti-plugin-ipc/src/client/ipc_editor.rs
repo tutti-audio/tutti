@@ -25,11 +25,17 @@ use super::audio::AudioBridge;
 pub(crate) struct IpcEditor {
     audio: AudioBridge,
     open: bool,
+    /// The plugin's answer at load ([`Features::EDITOR`](tutti_plugin_types::Features::EDITOR)).
+    has_editor: bool,
 }
 
 impl IpcEditor {
-    pub(crate) fn new(audio: AudioBridge) -> Self {
-        Self { audio, open: false }
+    pub(crate) fn new(audio: AudioBridge, has_editor: bool) -> Self {
+        Self {
+            audio,
+            open: false,
+            has_editor,
+        }
     }
 
     /// Whether an editor is open in the server, as far as this end knows.
@@ -51,11 +57,9 @@ fn plugin_error(e: EditorError) -> PluginError {
 }
 
 impl EditorWindow for IpcEditor {
-    /// Always `true`: whether the plugin has an editor is the descriptor's to
-    /// say (`PluginDescriptor::editor`, which the host asks), and one without
-    /// is refused by the server when it is asked to open it.
+    /// What the plugin answered when it loaded.
     fn has_editor(&self, _main: MainThreadMarker) -> bool {
-        true
+        self.has_editor
     }
 
     /// Embeds the server's editor into `parent`, which the server can only do

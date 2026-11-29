@@ -267,7 +267,7 @@ impl EventRoute {
             // A rate's or a mode's answer is the lifecycle's: the node's pump
             // reports it.
             IpcEvent::Told(_) => {}
-            // The wake it raises is bound through `Control::bind_wake` and
+            // The wake it raises is bound through `Driven::bind_wake` and
             // raised by `Ipc` before this listener runs.
             IpcEvent::ProcessRequested => {}
             // Asked for again by the node's pump (`Request::MidiCcAssignmentChanged`).
@@ -853,6 +853,8 @@ mod event_route_tests {
             lanes_lost: 1,
             nonfinite_blocks: tutti_units::Blocks::new(6),
             flushes_failed: tutti_units::Calls::new(7),
+            panicked_callbacks: tutti_units::Calls::new(2),
+            log_lines_lost: tutti_units::Losses::lost(9),
         }));
         assert_eq!(
             controls.server_losses(),
@@ -864,6 +866,8 @@ mod event_route_tests {
                 lanes_lost: 1,
                 nonfinite_blocks: tutti_units::Blocks::new(6),
                 flushes_failed: tutti_units::Calls::new(7),
+                panicked_callbacks: tutti_units::Calls::new(2),
+                log_lines_lost: tutti_units::Losses::lost(9),
             }
         );
         route.hear(IpcEvent::ServerLosses(tutti_plugin_types::ServerLosses {
@@ -874,6 +878,8 @@ mod event_route_tests {
             lanes_lost: 1,
             nonfinite_blocks: tutti_units::Blocks::new(6),
             flushes_failed: tutti_units::Calls::new(7),
+            panicked_callbacks: tutti_units::Calls::new(2),
+            log_lines_lost: tutti_units::Losses::lost(9),
         }));
         assert_eq!(controls.server_losses().commands_refused, 5);
         // The server's sanitized blocks are blocks the node's own count adds to.

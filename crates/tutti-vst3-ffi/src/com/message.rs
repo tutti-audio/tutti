@@ -3,7 +3,7 @@
 
 use std::ffi::CStr;
 use std::sync::Arc;
-use tutti_plugin_types::ffi_guard;
+use tutti_rt::PanicTally;
 
 use tutti_rt::Mutex;
 use vst3::Steinberg::{
@@ -29,6 +29,8 @@ struct Ids {
 pub(super) struct Message {
     message_id: Mutex<Ids>,
     attributes: ComWrapper<AttributeList>,
+    /// Contains a panic in a method the plugin calls.
+    panics: PanicTally,
 }
 
 impl Class for Message {
@@ -36,17 +38,18 @@ impl Class for Message {
 }
 
 impl Message {
-    pub(super) fn new() -> ComWrapper<Self> {
+    pub(super) fn new(panics: PanicTally) -> ComWrapper<Self> {
         ComWrapper::new(Self {
             message_id: Mutex::new(Ids::default()),
-            attributes: AttributeList::new(),
+            attributes: AttributeList::new(panics.clone()),
+            panics,
         })
     }
 }
 
 impl IMessageTrait for Message {
     unsafe fn getMessageID(&self) -> FIDString {
-        ffi_guard(std::ptr::null(), || {
+        self.panics.run(std::ptr::null(), || {
             // A bare pointer: `FIDString` carries no lifetime. The id is kept
             // in `lent` once handed out, so it stays valid until the next
             // `getMessageID` or the message's drop, whatever `setMessageID`
@@ -62,7 +65,7 @@ impl IMessageTrait for Message {
     }
 
     unsafe fn setMessageID(&self, id: FIDString) {
-        ffi_guard((), || {
+        self.panics.run((), || {
             let mut ids = self.message_id.lock();
             ids.current = if id.is_null() {
                 None
@@ -75,7 +78,7 @@ impl IMessageTrait for Message {
     }
 
     unsafe fn getAttributes(&self) -> *mut IAttributeList {
-        ffi_guard(std::ptr::null_mut(), || {
+        self.panics.run(std::ptr::null_mut(), || {
             // Borrowed pointer (plugin does not release).
             self.attributes
                 .as_com_ref::<IAttributeList>()
@@ -96,7 +99,7 @@ mod tests {
     /// reading freed memory.
     #[test]
     fn an_id_pointer_outlives_its_replacement() {
-        let message = Message::new();
+        let message = Message::new(tutti_fixtures::panic_tally());
         let weak;
         // SAFETY: a COM method on a live object the test owns; the ids are NUL-terminated.
         unsafe {

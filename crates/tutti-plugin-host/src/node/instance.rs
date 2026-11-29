@@ -338,6 +338,18 @@ impl<L: InProcess> Instance<L> {
         let (this, rt) = Self::start(main, loaded, Some(origin), sample_rate, block_size, width)?;
         Ok((this, rt, restored))
     }
+
+    /// The plugin's `Control` surface (parameters, state, presets), wherever
+    /// it is in its life. `None` once it is lost.
+    pub(super) fn control(&mut self) -> Option<&mut dyn tutti_plugin_types::Control> {
+        self.lifecycle.control()
+    }
+
+    /// The plugin's [`Writes`](tutti_plugin_types::Writes) wherever it is in
+    /// its life: the controller's while it is active. `None` once it is lost.
+    pub(super) fn writes(&mut self) -> Option<&mut dyn tutti_plugin_types::Writes> {
+        self.lifecycle.writes()
+    }
 }
 
 impl<L: Loaded> Instance<L> {
@@ -359,7 +371,7 @@ impl<L: Loaded> Instance<L> {
         width: FloatWidth,
     ) -> IpcResult<(Self, Rt<L::Processor>)> {
         let widths = loaded.widths(main);
-        let wiring = tutti_plugin_types::Control::wiring(&loaded, main);
+        let wiring = tutti_plugin_types::Driven::wiring(&loaded, main);
         let prepare = MaxBlock::new(Samples::new(block_size))
             .map(|block| Prepare::new(sample_rate, block).with_format(widths.negotiate(width)))
             .ok_or(IpcError::BlockUnsupported { frames: block_size })?;
@@ -446,8 +458,8 @@ impl<L: Loaded> Instance<L> {
     /// and for the plugin's life (a format host keeps its first binding).
     fn bind_process_request(&mut self) {
         let requested = Arc::clone(&self.requested);
-        if let Some(control) = self.lifecycle.control() {
-            control.bind_wake(ProcessWake::new(move || requested.raise()));
+        if let Some(driven) = self.lifecycle.driven() {
+            driven.bind_wake(ProcessWake::new(move || requested.raise()));
         }
     }
 
@@ -573,10 +585,11 @@ impl<L: Loaded> Instance<L> {
         self.figures.publish(latency, tail);
     }
 
-    /// The plugin's `Control` surface (parameters, state, presets), wherever
-    /// it is in its life. `None` once it is lost.
-    pub(super) fn control(&mut self) -> Option<&mut dyn tutti_plugin_types::Control> {
-        self.lifecycle.control()
+    /// The plugin's [`EditPasses`](tutti_plugin_types::EditPasses) wherever it
+    /// is in its life: the controller's while it is active. `None` once it is
+    /// lost.
+    pub(super) fn edit_passes(&mut self) -> Option<&mut dyn tutti_plugin_types::EditPasses> {
+        self.lifecycle.edit_passes()
     }
 
     /// The controller map the nodes over this instance translate by.
@@ -586,8 +599,8 @@ impl<L: Loaded> Instance<L> {
 
     /// Takes the table the plugin declares now. Main thread.
     fn declare_midi_map(&mut self, main: MainThreadMarker) {
-        if let Some(control) = self.lifecycle.control() {
-            self.midi_map.declare(&control.wiring(main));
+        if let Some(driven) = self.lifecycle.driven() {
+            self.midi_map.declare(&driven.wiring(main));
         }
     }
 
@@ -762,7 +775,7 @@ impl<L: Loaded> Instance<L> {
     /// Asks for the plugin to run in `mode`. Main thread.
     ///
     /// What happens is the plugin's
-    /// [`render_mode_support`](tutti_plugin_types::Control::render_mode_support)
+    /// [`render_mode_support`](tutti_plugin_types::Driven::render_mode_support)
     /// ([`reconcile`](Self::reconcile)): a `Live` plugin is told and answers in
     /// the call, a `Served` one is told and answers later (`pump`), an
     /// `OnActivation` one is reconfigured through the lifecycle, the
@@ -836,8 +849,8 @@ impl<L: Loaded> Instance<L> {
     fn mode_support(&mut self, main: Option<MainThreadMarker>) -> Option<RenderModeSupport> {
         let main = main?;
         self.lifecycle
-            .control()
-            .map(|c| c.render_mode_support(main))
+            .driven()
+            .map(|driven| driven.render_mode_support(main))
     }
 
     /// How far the plugin is from what the host wants ([`State::behind`]); the
@@ -1065,9 +1078,9 @@ impl<L: Loaded> Instance<L> {
         self.midi_map.reclaim();
         let mut asked = Vec::new();
         let mut told = Vec::new();
-        if let Some(control) = self.lifecycle.control() {
-            control.take_requests(main, &mut asked);
-            control.take_answers(main, &mut told);
+        if let Some(driven) = self.lifecycle.driven() {
+            driven.take_requests(main, &mut asked);
+            driven.take_answers(main, &mut told);
         }
         for answer in told {
             if let Some(trouble) = self.drive(main, Event::Answered(answer)) {
@@ -1128,8 +1141,8 @@ impl<L: Loaded> Instance<L> {
     /// The plugin's parameter edits since the last call.
     pub(super) fn drain_param_changes(&mut self, main: MainThreadMarker) -> Vec<ParamEdit> {
         let mut edits = Vec::new();
-        if let Some(control) = self.lifecycle.control() {
-            control.take_reported_edits(main, &mut edits);
+        if let Some(passes) = self.lifecycle.edit_passes() {
+            passes.take_reported_edits(main, &mut edits);
         }
         edits
     }
@@ -1400,7 +1413,7 @@ mod tests {
         Rt<tutti_plugin_types::fake::FakeProcessor>,
         tutti_plugin_types::fake::FakePlugin,
     ) {
-        use tutti_plugin_types::{Control, Loaded};
+        use tutti_plugin_types::{Driven, Loaded};
         let (fake, loaded) = tutti_plugin_types::fake::FakePlugin::new();
         fake.take_render_mode(support);
         let main = main_thread();

@@ -18,7 +18,7 @@ impl ClapLoaded {
     /// [`ClapError::StateError`] if the plugin does not implement state or
     /// its `save` callback returns failure (the cap included).
     pub(crate) fn read_state(&self, main: MainThreadMarker) -> Result<Vec<u8>> {
-        let mut stream = OutputStream::new();
+        let mut stream = OutputStream::new(self.host_state.panics());
         match self.plugin.state_save(main, &mut stream) {
             Ok(()) => Ok(stream.into_data()),
             Err(CallError::NoExtension) => {
@@ -43,7 +43,7 @@ impl ClapLoaded {
         if data.is_empty() {
             return Ok(());
         }
-        let mut stream = InputStream::new(data);
+        let mut stream = InputStream::new(data, self.host_state.panics());
         match self.plugin.state_load(main, &mut stream) {
             Ok(()) => Ok(()),
             Err(CallError::NoExtension) => {
@@ -82,7 +82,7 @@ impl ClapLoaded {
         main: MainThreadMarker,
         context: StateContext,
     ) -> Result<Vec<u8>> {
-        let mut stream = OutputStream::new();
+        let mut stream = OutputStream::new(self.host_state.panics());
         match self
             .plugin
             .state_save_with_context(main, &mut stream, context)
@@ -99,7 +99,7 @@ impl ClapLoaded {
 
     /// Loads state with a specific [`StateContext`].
     ///
-    /// Falls back to [`Control::load_state`](tutti_plugin_types::Control::load_state) **only** when the plugin does not
+    /// Falls back to [`Writes::load_state`](tutti_plugin_types::Writes::load_state) **only** when the plugin does not
     /// implement `CLAP_EXT_STATE_CONTEXT` (or implements it without a `load`
     /// entry point). Empty slices are treated as a no-op.
     ///
@@ -121,7 +121,7 @@ impl ClapLoaded {
         if data.is_empty() {
             return Ok(());
         }
-        let mut stream = InputStream::new(data);
+        let mut stream = InputStream::new(data, self.host_state.panics());
         match self
             .plugin
             .state_load_with_context(main, &mut stream, context)

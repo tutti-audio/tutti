@@ -109,7 +109,7 @@
 //! ## MIDI across a thread boundary
 //!
 //! Into the graph, a control thread pushes into an event inlet's writer
-//! (`Graph::open_event_inlet`), held on the graph's clock until its frame, and
+//! (`Session::event_inlet_writer`), held on the graph's clock until its frame, and
 //! `MidiKeys` adds the key helpers. Nothing here allocates or locks on the audio
 //! thread.
 //!

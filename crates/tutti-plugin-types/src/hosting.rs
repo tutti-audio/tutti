@@ -18,9 +18,9 @@ use dpi::Size;
 use tutti_plugin_ipc_ffi::Ready;
 
 use crate::{
-    AutomationMode, ContentScale, EditorCapabilities, EditorError, EditorOpened, KeyEvent, KeyUse,
-    Loaded, MainThreadMarker, MainWorkHandle, ParamEdit, PluginDescriptor, PluginError, PluginId,
-    PluginRef, PluginResult, Request, Wakeups, WindowHandle,
+    AutomationMode, ContentScale, Control, EditorCapabilities, EditorError, EditorOpened, KeyEvent,
+    KeyUse, Loaded, MainThreadMarker, MainWorkHandle, ParamEdit, PluginDescriptor, PluginError,
+    PluginId, PluginRef, PluginResult, Request, Wakeups, WindowHandle, Wraps,
 };
 use tutti_units::Normalized;
 use tutti_units::ParamId;
@@ -30,7 +30,9 @@ use tutti_units::ParamId;
     message = "`{Self}` cannot be hosted in this process",
     note = "implement `InProcess` only if the plugin can be loaded and run here"
 )]
-pub trait InProcess: Loaded<Later = std::convert::Infallible> {
+pub trait InProcess:
+    Loaded<Later = std::convert::Infallible, Controller: Wraps<Plugin = Self>> + Control
+{
     /// Loads the plugin into this process, not activated, honouring the
     /// format's own thread rules.
     ///
@@ -147,7 +149,7 @@ impl<L: InProcess> Reopen for L {
 }
 
 /// A plugin's editor window, in whatever object holds the plugin: a
-/// [`Control`](crate::Control) (loaded or active) or an [`Editor`] (the
+/// [`Control`] (loaded or active) or an [`Editor`] (the
 /// editor-only instance). Every method is a main-thread call, which the
 /// `MainThreadMarker` proves.
 ///
@@ -240,8 +242,8 @@ pub trait EditorWindow {
     /// The editor's main-thread tick, where the format has one that is not a
     /// request: VST2's `effEditIdle`, VST3's run loop on Linux. What a plugin
     /// asks for (CLAP's timers, descriptors and callbacks) is served by
-    /// [`Control::take_requests`](crate::Control::take_requests) and
-    /// [`Lifecycle::drive`](crate::Lifecycle::drive), so a [`Control`](crate::Control)
+    /// [`Driven::take_requests`](crate::Driven::take_requests) and
+    /// [`Lifecycle::drive`](crate::Lifecycle::drive), so a [`Control`]
     /// that has no such tick does nothing here. An [`Editor`] has no
     /// `Lifecycle` to feed, so its idle serves those requests itself.
     fn editor_idle(&mut self, main: MainThreadMarker);
@@ -266,7 +268,7 @@ pub trait EditorWindow {
     /// with something ready or due, on the main thread. A format either runs
     /// the plugin's callbacks now (VST3's handlers) or latches what is due for
     /// the pass that already serves its requests
-    /// ([`Control::take_requests`](crate::Control::take_requests): CLAP's
+    /// ([`Driven::take_requests`](crate::Driven::take_requests): CLAP's
     /// `on_fd` and `on_timer`, under the lifecycle's budget). The default does
     /// nothing.
     fn wake(&mut self, main: MainThreadMarker, ready: &[Ready], now: Instant) {
@@ -341,7 +343,7 @@ pub trait Editor: EditorWindow + Send {
 
     /// What the editor instance asked of the host since the last call, oldest
     /// first, appended to `out`: the same meaning as
-    /// [`Control::take_requests`](crate::Control::take_requests), for the
+    /// [`Driven::take_requests`](crate::Driven::take_requests), for the
     /// requests the host must answer. The editor instance serves its own
     /// callbacks, timers and descriptors in
     /// [`editor_idle`](EditorWindow::editor_idle) and is never active, so what

@@ -549,10 +549,20 @@ mod tests {
             side,
             input: BusBuffers::new(width, &[2], ChannelLayout::from(2u16), BLOCK).unwrap(),
             output: BusBuffers::new(width, &[2], ChannelLayout::from(2u16), BLOCK).unwrap(),
-            in_events: EventList::input(),
-            out_events: EventList::output(),
-            in_params: ParameterChangesImpl::with_queues(1, 16, PointPool::default()),
-            out_params: ParameterChangesImpl::with_queues(1, 16, PointPool::default()),
+            in_events: EventList::input(tutti_fixtures::panic_tally()),
+            out_events: EventList::output(tutti_fixtures::panic_tally()),
+            in_params: ParameterChangesImpl::with_queues(
+                1,
+                16,
+                PointPool::default(),
+                tutti_fixtures::panic_tally(),
+            ),
+            out_params: ParameterChangesImpl::with_queues(
+                1,
+                16,
+                PointPool::default(),
+                tutti_fixtures::panic_tally(),
+            ),
         }
     }
 

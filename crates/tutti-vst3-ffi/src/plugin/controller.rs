@@ -245,7 +245,7 @@ impl Parts {
         let Some(listener) = &self.ext.info_listener else {
             return;
         };
-        let list = crate::com::AttributeList::channel_context(name, argb);
+        let list = crate::com::AttributeList::channel_context(name, argb, self.panics.clone());
         let Some(list) = list.to_com_ptr::<vst3::Steinberg::Vst::IAttributeList>() else {
             return;
         };
@@ -471,7 +471,7 @@ impl Parts {
         write_c_chars(&mut info.version, version);
         write_c_chars(&mut info.host, host);
 
-        let stream = BStream::new();
+        let stream = BStream::new(self.panics.clone());
         let stream_ptr = stream.as_com_ref::<IBStream>()?;
         // SAFETY: `info` and the stream are valid for the call; `stream` keeps
         // the stream alive.

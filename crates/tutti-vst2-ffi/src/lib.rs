@@ -45,7 +45,8 @@
 //!     let host = Arc::new(SampleHost);
 //!     let path = Path::new("/path/to/vst");
 //!
-//!     let mut loader = PluginLoader::load(path, host.clone()).unwrap();
+//!     let panics = tutti_rt::PanicTally::new(tutti_rt::tally().writer());
+//!     let mut loader = PluginLoader::load(path, host.clone(), panics).unwrap();
 //!     let main = tutti_plugin_types::MainThreadMarker::new().unwrap();
 //!     let (_collector, work) = tutti_plugin_types::MainWork::new();
 //!     let mut instance = loader.instance(main, &work).unwrap();

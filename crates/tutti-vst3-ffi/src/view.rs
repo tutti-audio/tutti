@@ -470,7 +470,11 @@ mod attach_tests {
         let view = ComWrapper::new(Refusing(calls.clone()))
             .to_com_ptr::<IPlugView>()
             .expect("the view implements IPlugView");
-        let frame = HostPlugFrame::new(crate::com::RunLoop::new(), None);
+        let frame = HostPlugFrame::new(
+            crate::com::RunLoop::new(),
+            None,
+            tutti_fixtures::panic_tally(),
+        );
         // SAFETY: the handle is never dereferenced by the stub view.
         let parent = unsafe { WindowHandle::from_u64(1) };
         let result = Editor::open(view, parent, ContentScale::default(), frame);

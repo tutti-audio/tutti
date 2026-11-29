@@ -22,7 +22,7 @@
 
 use super::Lost;
 use crate::guard::Out;
-use tutti_plugin_types::ffi_guard;
+use tutti_rt::PanicTally;
 use vst3::Steinberg::Vst::{IParamValueQueue, IParameterChanges, IParameterChangesTrait};
 use vst3::{Class, ComWrapper};
 
@@ -58,6 +58,8 @@ pub struct ParameterChangesImpl {
     /// Calls the audio thread skipped because a plugin thread held the list or
     /// one of its queues ([`busy`](Self::busy)).
     busy: Lost,
+    /// Contains a panic in a method the plugin calls.
+    panics: PanicTally,
 }
 
 struct Inner {
@@ -80,8 +82,9 @@ impl ParameterChangesImpl {
     /// An empty list of `queues` queues, each owning `floor` points, with
     /// `pool`'s blocks to lend a queue past its floor for a refill
     /// ([`PointPool::default`] for none; its holders are the queues'
-    /// indices). Allocates; call it off the audio thread with every queue a
-    /// block can carry.
+    /// indices). A panic in a method the plugin calls on the list or a queue is
+    /// contained by `panics`. Allocates; call it off the audio thread with
+    /// every queue a block can carry.
     ///
     /// The host's input list is laid out as the host's chunk is
     /// (`ParameterChanges::point_layout` for the chunk's queues and room,
@@ -89,15 +92,21 @@ impl ParameterChangesImpl {
     /// through `addPoint` and so cannot borrow, has no per-chunk figure and
     /// gives every queue [`MIN_POINT_ROOM`](super::MIN_POINT_ROOM) and no
     /// pool.
-    pub fn with_queues(queues: usize, floor: usize, pool: PointPool) -> ComWrapper<Self> {
+    pub fn with_queues(
+        queues: usize,
+        floor: usize,
+        pool: PointPool,
+        panics: PanicTally,
+    ) -> ComWrapper<Self> {
         ComWrapper::new(Self {
             inner: AudioThreadCell::new(Inner { live: 0, pool }),
             // Placeholder param ids: each queue is refilled before it is live.
             queues: (0..queues)
-                .map(|_| ParamValueQueueImpl::with_room(ParamId::new(0), floor))
+                .map(|_| ParamValueQueueImpl::with_room(ParamId::new(0), floor, panics.clone()))
                 .collect(),
             dropped: Lost::new(),
             busy: Lost::new(),
+            panics,
         })
     }
 
@@ -396,7 +405,7 @@ opaque_debug!(ParamStaging<'_>, "ParamStaging");
 impl IParameterChangesTrait for ParameterChangesImpl {
     /// Zero while another thread is adding to the list.
     unsafe fn getParameterCount(&self) -> i32 {
-        ffi_guard(0, || {
+        self.panics.run(0, || {
             self.inner
                 .try_borrow()
                 .map_or(0, |inner| i32::try_from(inner.live).unwrap_or(i32::MAX))
@@ -405,7 +414,7 @@ impl IParameterChangesTrait for ParameterChangesImpl {
 
     /// Null while another thread is adding to the list.
     unsafe fn getParameterData(&self, index: i32) -> *mut IParamValueQueue {
-        ffi_guard(std::ptr::null_mut(), || {
+        self.panics.run(std::ptr::null_mut(), || {
             let Some(inner) = self.inner.try_borrow() else {
                 return std::ptr::null_mut();
             };
@@ -434,7 +443,7 @@ impl IParameterChangesTrait for ParameterChangesImpl {
     unsafe fn addParameterData(&self, id: *const u32, index: *mut i32) -> *mut IParamValueQueue {
         // SAFETY: a COM out-parameter: null or valid for this call.
         let index = unsafe { Out::new(index) };
-        ffi_guard(std::ptr::null_mut(), || {
+        self.panics.run(std::ptr::null_mut(), || {
             if id.is_null() {
                 return std::ptr::null_mut();
             }

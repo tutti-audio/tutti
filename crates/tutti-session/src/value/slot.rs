@@ -20,7 +20,7 @@ use super::error::SetRefusal;
 use super::saved::capture;
 use super::state::Params;
 use super::target::{AnyAssign, Modulatable, Target, TargetId, sealed, target_builders};
-use tutti_modulation::{RouteKey, SourceKey, TargetKey};
+use tutti_modulation::{RouteKey, SignalKey, TargetKey, TimeKey};
 
 use crate::ChannelEdge;
 
@@ -1387,10 +1387,37 @@ mod tests {
     }
 }
 
+/// A source by the key the compile holds it under, of either kind.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) enum SourceRef {
+    /// A time source.
+    Time(TimeKey),
+    /// A signal source.
+    Signal(SignalKey),
+}
+
+impl SourceRef {
+    /// The time source's key, `None` for a signal source.
+    pub(crate) const fn time(self) -> Option<TimeKey> {
+        match self {
+            Self::Time(key) => Some(key),
+            Self::Signal(_) => None,
+        }
+    }
+
+    /// The signal source's key, `None` for a time source.
+    pub(crate) const fn signal(self) -> Option<SignalKey> {
+        match self {
+            Self::Signal(key) => Some(key),
+            Self::Time(_) => None,
+        }
+    }
+}
+
 /// What names a route's depth: the route from a source into a target, by the
 /// keys the compile holds them under.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct DepthKey(pub(crate) SourceKey, pub(crate) TargetKey);
+pub struct DepthKey(pub(crate) SourceRef, pub(crate) TargetKey);
 
 /// What names a polarity or a curve: a route's, or its scale's.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]

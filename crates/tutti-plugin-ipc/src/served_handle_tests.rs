@@ -175,6 +175,7 @@ fn handle_with_mock_server(
         control_stream,
         tutti_plugin_types::PluginRef::file("test.vst3"),
         tutti_plugin_types::PluginFormat::Vst3,
+        false,
         Some(crate::EditorLoader::new(
             no_editor,
             tutti_fixtures::detached_work(),
@@ -257,6 +258,7 @@ fn handle_with_multi_reply_server(
         control_stream,
         tutti_plugin_types::PluginRef::file("test.vst3"),
         tutti_plugin_types::PluginFormat::Vst3,
+        false,
         Some(crate::EditorLoader::new(
             no_editor,
             tutti_fixtures::detached_work(),

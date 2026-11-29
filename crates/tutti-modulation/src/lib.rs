@@ -50,14 +50,14 @@
 //! ```rust
 //! use tutti_modulation::{
 //!     compile, LayerClock, Law, Declarations, LfoShape, Polarity, ProgramTime, RouteDecl,
-//!     RouteKey, SourceKey, TargetDecl, TargetKey, TimeSource, Waveform,
+//!     RouteKey, RouteSource, TargetDecl, TargetKey, TimeKey, TimeSource, Waveform,
 //! };
 //! use tutti_rt::Param;
 //! use tutti_units::{Beat, BeatsPerCycle, Bipolar, Frame, ParamAddr, ParamRange, PhaseIncrement, PlayReading, SamplePosition, SampleRate, UnitParam};
 //!
 //! let cutoff = TargetKey::param(7, ParamAddr::Unit(UnitParam::Cutoff));
 //! let time = [(
-//!     SourceKey(1),
+//!     TimeKey(1),
 //!     TimeSource::Lfo {
 //!         wave: Waveform::Shape { shape: LfoShape::Square, seed: 0 },
 //!         clock: LayerClock::Beats { per_cycle: BeatsPerCycle::of(4.0), phase: PhaseIncrement::new(0.0) },
@@ -66,12 +66,11 @@
 //! let routes = [(
 //!     RouteKey(1),
 //!     RouteDecl {
-//!         source: SourceKey(1),
+//!         source: RouteSource::Time { key: TimeKey(1), scale: None },
 //!         to: cutoff,
 //!         depth: Param::new(Bipolar::of(0.25)),
 //!         polarity: Polarity::Bipolar,
 //!         curve: Law::Linear,
-//!         scale: None,
 //!     },
 //! )];
 //! let targets = [(cutoff, TargetDecl { range: ParamRange::of(200.0, 1_000.0), automation: None })];
@@ -109,8 +108,8 @@ mod sources;
 
 pub use compile::{
     Compiled, Declarations, MAX_CLOCK_PHASE, NoteEnvelope, ProgramCompileError, RATE_ANCHOR_MARGIN,
-    RouteDecl, RouteKey, Scale, SignalKind, SignalSource, SourceKey, TargetDecl, TargetKey,
-    TimeSource, compile, layer_id,
+    RouteDecl, RouteKey, RouteSource, Scale, SignalKey, SignalKind, SignalSource, TargetDecl,
+    TargetKey, TimeKey, TimeSource, compile, layer_id,
 };
 pub use curve::{Curve, CurveSegment};
 pub use program::{

@@ -33,6 +33,8 @@ tutti-ump = { version = "0.0.1", path = "../tutti-ump", default-features = false
 [dev-dependencies]
 # The test messages (`tutti_fixtures::midi`).
 tutti-fixtures = { path = "../../testing/tutti-fixtures" }
+# The count a test reads a callback's panics from.
+tutti-units = { version = "0.0.1", path = "../tutti-units" }
 # Test-only global allocator: the grown-pins refusal must not allocate.
 assert_no_alloc = { version = "1", default-features = false }
 

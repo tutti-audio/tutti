@@ -106,6 +106,7 @@ use crate::host::Host;
 use crate::library::{Bundle, LoadError, Stage};
 use crate::roles::ThreadRoles;
 use tutti_plugin_types::{ContentScale, MainThreadMarker, MainWorkHandle, read_c_chars};
+use tutti_rt::PanicTally;
 
 macro_rules! extensions {
     ($($(#[$m:meta])* $field:ident: $ty:ty = [$($id:expr),+];)*) => {
@@ -177,6 +178,8 @@ pub(crate) struct Core {
     pub(crate) roles: Arc<ThreadRoles>,
     exts: Exts,
     host_id: usize,
+    /// The guard the event lists of a call run their callbacks in: the host's.
+    pub(crate) panics: PanicTally,
     /// Set by `Plugin`'s drop before the plugin is destroyed; an `AudioSide`
     /// checks it under the claim and calls nothing once it is set.
     pub(crate) retired: AtomicBool,
@@ -390,6 +393,7 @@ impl Plugin {
             roles,
             exts: Exts::query(raw),
             host_id: host.id(),
+            panics: host.panics().clone(),
             retired: AtomicBool::new(false),
             active: AtomicBool::new(false),
             processing: AtomicBool::new(false),
@@ -639,8 +643,8 @@ impl Plugin {
             return false;
         };
         let _claim = self.is_active().then(|| self.core.roles.claim());
-        crate::events::with_input(input, |inp| {
-            crate::events::with_output(output, |out| {
+        crate::events::with_input(input, &self.core.panics, |inp| {
+            crate::events::with_output(output, &self.core.panics, |out| {
                 // SAFETY: the plugin's own `flush` with the instance, and
                 // lists valid for this call; the role is the audio claim when
                 // active and the main thread (`&mut self`) when not.
@@ -1548,8 +1552,8 @@ impl crate::AudioSide {
         let Some(flush) = flush else {
             return false;
         };
-        crate::events::with_input(input, |inp| {
-            crate::events::with_output(output, |out| {
+        crate::events::with_input(input, &self.core().panics, |inp| {
+            crate::events::with_output(output, &self.core().panics, |out| {
                 // SAFETY: the plugin's own `flush` with the instance, and lists
                 // valid for this call, under the audio claim this thread holds.
                 unsafe { flush(self.core().raw(), inp, out) };

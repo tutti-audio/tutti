@@ -71,29 +71,6 @@ impl From<crate::PluginTooWide> for PluginError {
 /// Result alias for the plugin-instance capability trait methods.
 pub type Result<T> = core::result::Result<T, PluginError>;
 
-/// Whether a fire-and-forget command reached the plugin's queue.
-///
-/// Three states rather than a bool because two of them want **opposite**
-/// responses: [`PluginDead`](Self::PluginDead) is permanent, so a caller should
-/// stop trying, while [`Dropped`](Self::Dropped) is transient and the very next
-/// call may succeed. A caller reading a merged `false` either spins against a
-/// corpse or abandons a backlog that would have cleared.
-///
-/// Fieldless, and deliberately not a `Result`: there is no message to carry —
-/// neither condition produces one — and these calls sit on the RT-adjacent
-/// queue path where an allocation would not be welcome. A `Result` whose error
-/// is a fieldless single variant implies a reason that does not exist.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-#[must_use = "a command that was not delivered did not reach the plugin"]
-pub enum Delivered {
-    /// Queued for the audio thread.
-    Yes,
-    /// The queue was full. Transient — the same call may succeed next block.
-    Dropped,
-    /// The plugin is gone. Permanent; every later call answers the same.
-    PluginDead,
-}
-
 /// Why a preset call did not do what it was asked.
 ///
 /// What a load answers, one value per cause: the plugin cannot address the id,
