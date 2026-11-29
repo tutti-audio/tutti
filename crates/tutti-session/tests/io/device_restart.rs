@@ -14,9 +14,7 @@ use tutti_graph::ForkByClone;
 use tutti_graph::NodeKey;
 use tutti_nodes::testing::{Osc, Through};
 use tutti_nodes::{LimiterConfig, LimiterControls, LimiterNode};
-use tutti_session::{
-    Error, InputPort, LiveSession, MainOutput, OutputPort, Replacement, Session, SessionEvent,
-};
+use tutti_session::{Error, InputPort, LiveSession, MainOutput, OutputPort, Session};
 use tutti_timeline::MotionCommand;
 use tutti_units::{At, Db, Frame, Hz, SampleRate, Samples};
 
@@ -450,18 +448,28 @@ fn a_restart_the_hook_refuses_leaves_the_device_placement_as_it_was() {
 /// `graph.rs`'s `a_replace_during_a_re_prepare_lands_on_a_later_update`.
 #[test]
 fn a_replace_after_the_restart_lands_at_once() {
-    let (mut s, _old, osc, _) = engine();
+    use tutti_session::{Mention, NodeDecl, SessionEvent, WireStart as _};
+    let (driver, _stream) = ManualStreamDriver::new();
+    let mut s = Session::builder()
+        .device(tutti_cpal::DeviceSelector::Default)
+        .build_device_on(spec_at(OLD), driver)
+        .expect("builds with no device");
+    s.patch((
+        NodeDecl::new("osc", ForkByClone(Osc::sine(Hz::new(1_000.0)))),
+        Mention::new("osc").connect(MainOutput).unfaded(),
+    ))
+    .expect("patches");
+    let _ = s.update();
     let (driver, new) = ManualStreamDriver::new();
     s.restart_on(spec_at(NEW), driver, None, None)
         .expect("restarts");
-    let landed = s
-        .graph()
-        .replace(
-            osc,
-            Replacement::new(ForkByClone(Osc::sine(Hz::new(2_000.0)))),
-        )
+    let patched = s
+        .patch((
+            NodeDecl::new("osc", ForkByClone(Osc::sine(Hz::new(2_000.0)))),
+            Mention::new("osc").connect(MainOutput).unfaded(),
+        ))
         .expect("the replace is accepted");
-    assert_eq!(landed.erase(), osc);
+    assert_eq!(patched.rebuilt, ["osc"]);
     let mut events = s.update();
     let mut out = Vec::new();
     for _ in 0..50 {

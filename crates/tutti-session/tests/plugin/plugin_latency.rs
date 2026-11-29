@@ -10,7 +10,7 @@
 //! every test here fails, naming that command. They must fail rather than
 //! skip.
 
-use crate::loading::{LoadPlugin, Perform, Spec};
+use crate::loading::{OpenPlugin as _, Perform, Spec};
 use crate::support;
 use tutti_session::ToMemory;
 
@@ -50,13 +50,19 @@ fn offline() -> Session {
         .expect("an offline session builds")
 }
 
+/// The key the probe is declared under.
+const PROBE: &str = "probe";
+
 fn add_probe_on_outputs(s: &mut Session) -> tutti_session::Key<tutti_session::AnyPlugin> {
-    let node = s
-        .load_plugin_blocking(
+    let loaded = s
+        .open_plugin(
             tutti_fixtures::main_thread(),
             Spec::new(PluginRef::file(clap_probe())),
         )
         .expect("the reference CLAP plugin loads");
+    s.patch(tutti_session::PluginDecl::new(PROBE, loaded))
+        .expect("declares");
+    let node = s.plugin_key(&PROBE).expect("declared");
     s.graph()
         .set_sources(MainOutput::channel(0), [OutputPort::new(node, 0)])
         .unwrap();
@@ -207,8 +213,8 @@ fn a_latency_the_plugin_reports_reaches_the_graph() {
     assert!(
         events.iter().any(|e| matches!(
             e,
-            SessionEvent::Plugin(PluginEvent { node: n, change: PluginChange::LatencyChanged { latency }, .. })
-                if *n == node.erase() && *latency == Samples::new(own + 300 + BLOCK)
+            SessionEvent::Plugin(PluginEvent { key: n, change: PluginChange::LatencyChanged { latency }, .. })
+                if *n == PROBE && *latency == Samples::new(own + 300 + BLOCK)
         )),
         "{events:?}"
     );

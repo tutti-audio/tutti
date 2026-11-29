@@ -977,9 +977,9 @@ fn a_hand_wired_event_edge_survives_the_sequencers_feed() {
 
 /// **A port that loses events says so, as a session event**: a chord of 1,100
 /// notes on beat 0 against a port of 1,024 (the session's block) has its last
-/// 76 note-ons refused. The next update reports `EventsDropped` once, for the
-/// clip's port 0, with count 76; a second update with no further loss reports
-/// nothing.
+/// 76 note-ons refused. The clip's node is the session's own, which no key
+/// names, so the next update reports `EventsDroppedElsewhere(76)` once and no
+/// `EventsDropped`; a second update with no further loss reports nothing.
 #[test]
 fn a_port_that_loses_events_is_reported() {
     let mut s = offline();
@@ -999,20 +999,25 @@ fn a_port_that_loses_events_is_reported() {
         .expect("takes MIDI");
     let _ = s.update();
     roll(&mut s, 512);
-    let lost: Vec<_> = s
-        .update()
-        .into_iter()
+    let events = s.update();
+    let lost: Vec<_> = events
+        .iter()
         .filter_map(|e| match e {
-            SessionEvent::EventsDropped { port, count, .. } => Some((port, count)),
+            SessionEvent::EventsDroppedElsewhere(count) => Some(*count),
             _ => None,
         })
         .collect();
-    assert_eq!(lost, vec![(Some(0), 76)]);
+    assert_eq!(lost, vec![76], "{events:?}");
     assert!(
-        s.update()
+        !events
             .iter()
-            .all(|e| !matches!(e, SessionEvent::EventsDropped { .. }))
+            .any(|e| matches!(e, SessionEvent::EventsDropped { .. })),
+        "a node no key names is never the subject of an event: {events:?}"
     );
+    assert!(s.update().iter().all(|e| !matches!(
+        e,
+        SessionEvent::EventsDropped { .. } | SessionEvent::EventsDroppedElsewhere(_)
+    )));
 }
 
 /// **A MIDI-CI peer of an input port is in the port's info** (M2-101 §5.5 and

@@ -7,7 +7,11 @@
 //! the reference plugin in process (a count that is the same figure in both
 //! hostings: lost MIDI).
 
-use crate::loading::{LoadPlugin, Spec};
+#[cfg(feature = "clap")]
+use crate::loading::LoadPlugin;
+#[cfg(feature = "vst2")]
+use crate::loading::OpenPlugin as _;
+use crate::loading::Spec;
 use tutti_buffers::InterleavedMut;
 use tutti_buffers::{ChannelLayout, MaxBlock};
 use tutti_plugin_types::PluginRef;
@@ -199,12 +203,15 @@ mod vst2 {
     fn midi_past_the_nodes_input_bound_is_reported_as_dropped_events() {
         use tutti_session::SessionEvent;
         let mut s = offline();
-        let node = s
-            .load_plugin_blocking(
+        let loaded = s
+            .open_plugin(
                 tutti_fixtures::main_thread(),
                 Spec::new(PluginRef::file(tutti_fixtures::vst2_probe().to_path_buf())),
             )
             .expect("the in-process VST2 loads");
+        s.patch(tutti_session::PluginDecl::new("vst2", loaded))
+            .expect("declares");
+        let node = s.plugin_key(&"vst2").expect("declared");
         s.graph().connect(node, MainOutput).unwrap();
         let (inlet_node, mut writer) = tutti_graph::EventInletNode::pair(EventCapacity::of(512));
         let inlet = s.graph().add(inlet_node);
@@ -237,11 +244,11 @@ mod vst2 {
                 .into_iter()
                 .filter_map(|e| match e {
                     SessionEvent::EventsDropped {
-                        node: n,
+                        key: "vst2",
                         port: None,
                         count,
                         ..
-                    } if n == node.into() => Some(count),
+                    } => Some(count),
                     _ => None,
                 })
                 .sum::<u64>()

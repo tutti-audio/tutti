@@ -321,7 +321,7 @@ fn session_keyed() -> (Session, Key<AnyPlugin>, Arc<Fake>, RefreshSink) {
 }
 
 /// The plugin events among `events`.
-fn plugin_events(events: Vec<SessionEvent>) -> Vec<PluginEvent> {
+fn plugin_events(events: Vec<SessionEvent<NodeKey>>) -> Vec<PluginEvent<NodeKey>> {
     events
         .into_iter()
         .filter_map(|event| match event {
@@ -333,10 +333,10 @@ fn plugin_events(events: Vec<SessionEvent>) -> Vec<PluginEvent> {
 
 /// An update that starts a parameter read, the wait for its task to end, and an update
 /// that lands it; the plugin events both reported.
-fn update(s: &mut Session) -> Vec<PluginEvent> {
-    let mut reported = plugin_events(s.update());
+fn update(s: &mut Session) -> Vec<PluginEvent<NodeKey>> {
+    let mut reported = plugin_events(super::update_raw(s, None));
     super::await_tasks(s);
-    reported.extend(plugin_events(s.update()));
+    reported.extend(plugin_events(super::update_raw(s, None)));
     reported
 }
 
@@ -351,7 +351,7 @@ fn cutoff(s: &Session, node: NodeKey) -> crate::PluginParam<'_> {
     s.plugin_view(node).unwrap().params().get(CUTOFF).unwrap()
 }
 
-fn changes(events: Vec<PluginEvent>) -> Vec<PluginChange> {
+fn changes(events: Vec<PluginEvent<NodeKey>>) -> Vec<PluginChange> {
     events.into_iter().map(|e| e.change).collect()
 }
 
@@ -584,13 +584,13 @@ fn a_rescan_replaces_the_declarations_and_the_values_with_them() {
 
     // The notice is heard by this update, which submits the read; the old
     // declarations stand until the read lands, in the next update.
-    let mut events = plugin_events(s.update());
+    let mut events = plugin_events(super::update_raw(&mut s, None));
     assert!(
         s.plugin_view(node).unwrap().params().get(MODE).is_ok(),
         "not yet"
     );
     super::await_tasks(&s);
-    events.extend(plugin_events(s.update()));
+    events.extend(plugin_events(super::update_raw(&mut s, None)));
     assert!(
         changes(events)
             .iter()

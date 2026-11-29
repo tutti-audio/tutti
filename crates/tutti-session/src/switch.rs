@@ -39,6 +39,7 @@ use tutti_buffers::ChannelLayout;
 use tutti_cpal::Resolved;
 use tutti_cpal::{AudioEngine, DeviceHost, DeviceSelector, OutputConfig, TuttiDriver};
 use tutti_engine::{OutputQuantum, OutputSpec, StreamDriver, TimerDriver};
+use tutti_graph::NodeKey;
 use tutti_units::SampleRate;
 
 use crate::clock::SystemEngine;
@@ -101,7 +102,7 @@ fn after_stop(switch: Error, undone: Result<()>) -> Error {
 }
 
 /// Reports a rate the switch changed.
-fn note_rate_change(events: &mut Vec<SessionEvent>, from: SampleRate, to: SampleRate) {
+fn note_rate_change(events: &mut Vec<SessionEvent<NodeKey>>, from: SampleRate, to: SampleRate) {
     if from != to {
         events.push(SessionEvent::RateChanged { from, to });
     }
@@ -277,7 +278,7 @@ impl<K: crate::AppKey, F: crate::SessionFloat> Session<K, SystemClock<F>> {
         driver: TuttiDriver<F>,
         chosen: DeviceSelector,
         previous: SampleRate,
-        mut events: Vec<SessionEvent>,
+        mut events: Vec<SessionEvent<NodeKey>>,
     ) -> LiveSession<K, F> {
         let audio_host = self.running.audio_host;
         let (mut live, _timer) =

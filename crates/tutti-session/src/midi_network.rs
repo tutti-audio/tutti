@@ -269,7 +269,7 @@ pub enum NetworkEvent {
     },
 }
 
-impl From<NetworkEvent> for SessionEvent {
+impl<K> From<NetworkEvent> for SessionEvent<K> {
     fn from(event: NetworkEvent) -> Self {
         MidiEvent::Network(event).into()
     }
@@ -673,7 +673,7 @@ impl Networks {
         graph: &mut Graph<F>,
         host: &HostValues,
         layout: MidiInputPorts,
-        out: &mut Vec<SessionEvent>,
+        out: &mut Vec<SessionEvent<NodeKey>>,
     ) -> bool {
         let cx = InputCx { host, layout };
         let mut edited = false;
@@ -704,7 +704,7 @@ impl Net {
         retiring: &mut Vec<Retiring<()>>,
         graph: &mut Graph<F>,
         cx: &InputCx<'_>,
-        out: &mut Vec<SessionEvent>,
+        out: &mut Vec<SessionEvent<NodeKey>>,
     ) -> bool {
         let mut edited = false;
         let shared = Arc::clone(&self.shared);

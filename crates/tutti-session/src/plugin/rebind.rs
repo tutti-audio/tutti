@@ -81,7 +81,7 @@ impl<K: crate::AppKey, C: Clock<Float = f32>> Session<K, C> {
     pub(crate) fn rebind_plugins(
         &mut self,
         main: Option<MainThreadMarker>,
-        out: &mut Vec<SessionEvent>,
+        out: &mut Vec<SessionEvent<NodeKey>>,
     ) {
         let nodes: Vec<NodeKey> = self
             .graph
@@ -114,7 +114,7 @@ impl<K: crate::AppKey, C: Clock<Float = f32>> Session<K, C> {
         node: NodeKey,
         state: RebindState,
         main: Option<MainThreadMarker>,
-        out: &mut Vec<SessionEvent>,
+        out: &mut Vec<SessionEvent<NodeKey>>,
     ) -> RebindState {
         let (rebinder, laid_out) = match &state {
             RebindState::Staged(_) => {
@@ -208,9 +208,9 @@ impl<K: crate::AppKey, C: Clock<Float = f32>> Session<K, C> {
     }
 }
 
-fn refused(node: NodeKey, why: PortsRefusal) -> SessionEvent {
+fn refused(node: NodeKey, why: PortsRefusal) -> SessionEvent<NodeKey> {
     SessionEvent::Plugin(PluginEvent {
-        node,
+        key: node,
         change: PluginChange::PortsRefused { why },
     })
 }

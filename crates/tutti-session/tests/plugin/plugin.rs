@@ -14,7 +14,7 @@
 //! skip.
 
 use crate::bounced::bounced;
-use crate::loading::{Block as _, LoadFrom as _, LoadPlugin, Perform as _, Spec};
+use crate::loading::{Block as _, OpenFrom as _, OpenPlugin as _, Perform as _, Spec};
 use crate::support;
 use tutti_fixtures::block_on;
 use tutti_plugin_db::Hosting;
@@ -79,13 +79,21 @@ fn session_built(
         .expect("an offline session builds")
 }
 
-/// Loads the probe into `s` (blocking), unwired.
+/// The key the probe is declared under.
+const PROBE: &str = "probe";
+
+/// Loads the probe into `s` (blocking) and declares it under [`PROBE`],
+/// unwired: its events name that key.
 fn add_probe(s: &mut Session) -> Key<AnyPlugin> {
-    s.load_plugin_blocking(
-        tutti_fixtures::main_thread(),
-        Spec::new(PluginRef::file(clap_probe())),
-    )
-    .expect("the reference CLAP plugin loads")
+    let loaded = s
+        .open_plugin(
+            tutti_fixtures::main_thread(),
+            Spec::new(PluginRef::file(clap_probe())),
+        )
+        .expect("the reference CLAP plugin loads");
+    s.patch(tutti_session::PluginDecl::new(PROBE, loaded))
+        .expect("declares");
+    s.plugin_key(&PROBE).expect("declared")
 }
 
 /// The probe's own latency (without the pipeline's chunk), as its node's
@@ -312,7 +320,7 @@ fn a_plugin_dead_for_the_window_stays_silent_at_its_node_and_is_reported_once() 
         out.into_iter()
             .filter_map(|e| match e {
                 SessionEvent::Plugin(PluginEvent {
-                    node,
+                    key: node,
                     change: PluginChange::Died { cause },
                     ..
                 }) => Some((node, cause)),
@@ -334,7 +342,7 @@ fn a_plugin_dead_for_the_window_stays_silent_at_its_node_and_is_reported_once() 
     }
     let died = plugins_at(&mut s, 60);
     assert_eq!(died.len(), 1, "one report: {died:?}");
-    assert_eq!(died[0].0, node.erase());
+    assert_eq!(died[0].0, PROBE);
     assert!(
         matches!(
             died[0].1,
@@ -649,7 +657,7 @@ fn a_crashed_plugin_comes_back_at_its_node_with_its_last_state() {
         0
     );
     let Some(SessionEvent::Plugin(PluginEvent {
-        node: at,
+        key: at,
         change:
             PluginChange::Recovered {
                 state,
@@ -670,7 +678,7 @@ fn a_crashed_plugin_comes_back_at_its_node_with_its_last_state() {
     else {
         unreachable!()
     };
-    assert_eq!(*at, node.erase(), "the same node");
+    assert_eq!(*at, PROBE, "the same node");
     assert!(
         matches!(state, tutti_session::StateRestore::Restored { .. }),
         "{state:?}"
@@ -783,7 +791,7 @@ fn a_plugin_that_crashes_every_time_is_given_up_on() {
         0
     );
     let Some(SessionEvent::Plugin(PluginEvent {
-        node: at,
+        key: at,
         change: PluginChange::GaveUp { why, .. },
         ..
     })) = drive.events.iter().find(|e| {
@@ -798,7 +806,7 @@ fn a_plugin_that_crashes_every_time_is_given_up_on() {
     else {
         unreachable!()
     };
-    assert_eq!(*at, node.erase());
+    assert_eq!(*at, PROBE);
     assert_eq!(why.failures, 3);
     assert!(
         matches!(
@@ -837,9 +845,13 @@ fn a_gave_up_node_is_revived_by_a_load_composed_from_its_state() {
         },
     );
     let main = tutti_fixtures::main_thread();
-    let (handle, node) = s
-        .load_from(main, &catalog, &id, Hosting::OutOfProcess, None)
+    let loaded = s
+        .open_from(main, &catalog, &id, Hosting::OutOfProcess, None)
         .expect("the reference plugin loads");
+    let handle = loaded.instance();
+    s.patch(tutti_session::PluginDecl::new(PROBE, loaded))
+        .expect("declares");
+    let node = s.plugin_key(&PROBE).expect("declared");
     s.graph().connect(node, MainOutput).unwrap();
     let _ = s.update();
     let gain = gain_param(&s, node.erase());
@@ -1105,10 +1117,10 @@ fn a_killed_server_reads_died_then_reloading() {
         s.run_phase(Phase::Plugins, PhaseCx::at(now), &mut events);
         if let Some(found) = events.into_iter().find_map(|e| match e {
             SessionEvent::Plugin(PluginEvent {
-                node: n,
+                key: n,
                 change: PluginChange::Reloading { cause, attempt, .. },
                 ..
-            }) if n == node.erase() => Some((cause, attempt)),
+            }) if n == PROBE => Some((cause, attempt)),
             _ => None,
         }) {
             break found;
@@ -1180,7 +1192,7 @@ fn a_plugin_that_stops_answering_is_declared_hung_with_recovery_off() {
         )
     });
     let Some(SessionEvent::Plugin(PluginEvent {
-        node: died,
+        key: died,
         change: PluginChange::Died { cause },
         ..
     })) = drive.events.iter().find(|e| {
@@ -1195,7 +1207,7 @@ fn a_plugin_that_stops_answering_is_declared_hung_with_recovery_off() {
     else {
         unreachable!()
     };
-    assert_eq!(*died, node.erase());
+    assert_eq!(*died, PROBE);
     assert!(
         matches!(
             cause,

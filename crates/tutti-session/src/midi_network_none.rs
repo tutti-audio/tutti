@@ -2,11 +2,11 @@
 //! target with no UDP sockets (the web). None is ever opened, so each step over
 //! them does nothing. `midi_network` is this module's twin where they are built.
 
+use crate::SessionEvent;
 use tutti_buffers::Float;
 use tutti_graph::NodeKey;
 use tutti_midi_runtime::MidiInputPorts;
 
-use crate::SessionEvent;
 use crate::graph::Graph;
 
 /// What a network reports where there is none: nothing, so no value of it exists.
@@ -69,7 +69,7 @@ impl Networks {
         _: &mut Graph<F>,
         _: &tutti_graph::HostValues,
         _: MidiInputPorts,
-        _: &mut Vec<SessionEvent>,
+        _: &mut Vec<SessionEvent<NodeKey>>,
     ) -> bool {
         false
     }
