@@ -43,9 +43,7 @@
 1 crates/tutti-session/tests/modulation/mix_modulation.rs
 4 crates/tutti-session/tests/modulation/mod_lanes.rs
 8 crates/tutti-session/tests/modulation/modulation.rs
-1 crates/tutti-session/tests/modulation/problems.rs
 1 crates/tutti-session/tests/modulation/ranges.rs
-1 crates/tutti-session/tests/modulation/routes.rs
 3 crates/tutti-session/tests/nodes/main.rs
 1 crates/tutti-session/tests/nodes/multiband_params.rs
 3 crates/tutti-session/tests/nodes/node_mix.rs

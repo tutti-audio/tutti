@@ -17,8 +17,7 @@ mod offline;
 #[global_allocator]
 static A: tutti_fixtures::RtAllocCheck = tutti_fixtures::RtAllocCheck;
 
-// A steady update, and the session's own declarations (`Session::mods`) applied by
-// the modulation phase.
+// A route onto a dropped wire, and a steady update.
 mod modulation;
 // The value a lane drives a param or an edge's gain to, read beside the base.
 mod effective;
@@ -26,17 +25,14 @@ mod effective;
 mod f64_modulation;
 // A route onto a declared wire's gain.
 mod edge_modulation;
-// A route onto the gain of an edge a narrower re-insert dropped (the session's own
-// declarations).
-mod unwired_route;
 // A route onto a declared node's mix.
 mod mix_modulation;
 // Modulation on control lanes declared in a patch: renders, removals, swaps, takes
 // and the node-side declarations (`export` and `synth` gate two cases inside the
 // file).
 mod mod_lanes;
-// The tests of the session's own declarations (`Session::mods_mut`), until it is
-// deleted, and their rigs.
+// What only the session's own declarations (`Session::mods_mut`) have: target keys
+// and the view that reads them back, until it is deleted.
 mod mods;
 // The insertion paths address a declared node's params, so a lane's knob is its cell.
 mod params_at_insert;
@@ -45,10 +41,6 @@ mod params_at_insert;
 mod indexed_params;
 // A range is a range of the end's unit; a backwards one is refused.
 mod ranges;
-// The session's own routes found again through a view (`Session::mods`).
-mod routes;
-// One place to ask why nothing modulates: the session's own declarations' problems.
-mod problems;
 // A node's automation outlives a swap of the node.
 mod automation_replace;
 // Modulation declared in a patch: sources, routes and ends by app keys.

@@ -10,8 +10,8 @@ use std::time::Duration;
 use thiserror::Error;
 use tutti_graph::{EventOutputPort, NodeKey, ParamRange, PassError};
 use tutti_modulation::{
-    Law, Polarity, ProgramCompileError, RouteDecl, RouteKey, Scale, SignalKind, SourceKey,
-    TargetDecl, TargetKey, TimeSource,
+    Law, ProgramCompileError, RouteDecl, RouteKey, Scale, SignalKind, SourceKey, TargetDecl,
+    TargetKey, TimeSource,
 };
 use tutti_rt::Param;
 use tutti_units::{Bipolar, ParamAddr};
@@ -458,6 +458,10 @@ impl<K: AppKey, F: PatchFloat> Kept<K, F> {
                 cell
             });
             let source = source_key(&next, &r.source);
+            let scale_polarity = r
+                .scale
+                .as_ref()
+                .map(|_| Declared::new(r.scale_polarity, &next.edited));
             let polarity = Declared::new(r.polarity, &next.edited);
             let curve = Declared::new(r.curve, &next.edited);
             let shape = ShapeKey::Route(route_id(key));
@@ -476,6 +480,11 @@ impl<K: AppKey, F: PatchFloat> Kept<K, F> {
             );
             table.provide_staged(curve_slot, PublishedSlot::new(Field(Arc::clone(&curve))));
             slots.extend([depth_slot, polarity_slot, curve_slot]);
+            if let Some(cell) = scale_polarity.as_ref() {
+                let slot = SlotId::RoutePolarity(ShapeKey::Scale(route_id(key)));
+                table.provide_staged(slot, PublishedSlot::new(Field(Arc::clone(cell))));
+                slots.push(slot);
+            }
             live.shapes.insert(key, (polarity, curve));
             let decl = RouteDecl {
                 source,
@@ -490,10 +499,13 @@ impl<K: AppKey, F: PatchFloat> Kept<K, F> {
                     .map(|(scale, cell)| Scale {
                         source: source_key(&next, &scale.source),
                         depth: cell.handle(),
-                        polarity: Polarity::Bipolar,
+                        polarity: r.scale_polarity,
                         curve: Law::Linear,
                     }),
             };
+            if let Some(cell) = scale_polarity {
+                live.scale_polarities.insert(key, cell);
+            }
             routes.push((key, decl));
             next.named.routes.insert(key, id.clone());
             next.routes.insert(
@@ -607,6 +619,14 @@ pub enum ModTargetError<K> {
         /// The route's end.
         end: End<K>,
     },
+    /// The route from the modulator into the end has no scale.
+    #[error("the route from {modulator:?} into {end:?} has no scale")]
+    NoScale {
+        /// The route's source.
+        modulator: K,
+        /// The route's end.
+        end: End<K>,
+    },
     /// The end has no declared range.
     #[error("{0:?} has no declared range")]
     NoRange(End<K>),
@@ -671,6 +691,35 @@ impl<K: AppKey, C: crate::Clock> Session<K, C> {
         end: &E,
     ) -> Result<PolarityTarget, ModTargetError<K>> {
         Ok(self.route_ids(source, end)?.route.polarity())
+    }
+
+    /// The polarity of the scale of the route the last patch declared from
+    /// `source` into `end`: how the scale's source maps onto the scale.
+    ///
+    /// # Errors
+    ///
+    /// [`ModTargetError::NoRoute`] when the last patch declared no such route,
+    /// [`ModTargetError::NoScale`] when the route is not scaled.
+    pub fn scale_polarity_of<E: ModEnd<K>>(
+        &self,
+        source: &K,
+        end: &E,
+    ) -> Result<PolarityTarget, ModTargetError<K>> {
+        let ids = self.route_ids(source, end)?;
+        let scaled = self
+            .declared
+            .mods
+            .routes
+            .get(&(source.clone(), end_of(end)))
+            .is_some_and(|route| route.scale.is_some());
+        if scaled {
+            Ok(PolarityTarget::scale_of(ids.route))
+        } else {
+            Err(ModTargetError::NoScale {
+                modulator: source.clone(),
+                end: end_of(end),
+            })
+        }
     }
 
     /// The law of the route the last patch declared from `source` into `end`.
@@ -838,3 +887,6 @@ impl<K: AppKey, C: crate::Clock> Session<K, C> {
             .source_node(crate::modulation::source_id(source.key)))
     }
 }
+
+#[cfg(test)]
+mod tests;

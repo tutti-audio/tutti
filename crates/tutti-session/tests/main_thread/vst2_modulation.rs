@@ -4,8 +4,9 @@
 //!
 //! The plugin is the reference VST2 probe, in process.
 
-use crate::loading::{LoadPlugin, Spec};
+use crate::loading::{OpenPlugin as _, Spec};
 use crate::param_reads::ParamReads as _;
+use tutti_modulation::Macro;
 use tutti_platform::Instant;
 use tutti_session::MainOutput;
 
@@ -14,7 +15,8 @@ use tutti_graph::NodeKey;
 use tutti_graph::{Cx, Io, Node, Prepare, Shape, Status};
 use tutti_plugin_types::PluginRef;
 use tutti_session::{
-    EventInputPort, Feeder, PHASES, ParamRef, PhaseCx, RouteSpec, Session, SessionEvent,
+    Declarations, EventInputPort, Feeder, Graph, Mention, ModProblem, ModulatorDecl, PHASES,
+    PhaseCx, PluginDecl, RangeDecl, Session, SessionEvent, WireStart,
 };
 use tutti_units::Normalized;
 use tutti_units::ParamId;
@@ -26,28 +28,41 @@ fn vst2_probe() -> std::path::PathBuf {
     tutti_fixtures::vst2_probe().to_path_buf()
 }
 
-/// An offline stereo session at 48 kHz with the probe loaded in process, on
-/// the outputs, its parameter values read.
-fn session_with_probe() -> (Session, NodeKey) {
+/// An offline stereo session at 48 kHz with the probe loaded in process,
+/// declared on the outputs with a route from one macro (`value`) into each of
+/// the parameters `routes` names (`id`, `depth`), its parameter values read.
+fn session_with_probe(value: f64, routes: &[(u32, f64)]) -> (Session, NodeKey) {
     let mut s = Session::builder()
         .outputs_floor(ChannelLayout::STEREO)
         .sample_rate(RATE)
         .block_dates(tutti_session::BlockDates::Frames)
         .build()
         .expect("an offline session builds");
-    let node = s
-        .load_plugin_blocking(
+    let loaded = s
+        .open_plugin(
             tutti_fixtures::main_thread(),
             Spec::new(PluginRef::file(vst2_probe())),
         )
         .expect("the in-process VST2 loads");
-    s.graph().connect(node, MainOutput).unwrap();
+    let fx = PluginDecl::new("fx", loaded);
+    let source = ModulatorDecl::macro_("source", Macro(value));
+    let mut d = Declarations::<&'static str, Graph>::default();
+    for &(id, depth) in routes {
+        let end = fx.param(ParamId::new(id));
+        d.extend([RangeDecl::new(end.clone(), Normalized::of(0.0)..=Normalized::of(1.0)).unwrap()]);
+        d.extend([source.modulate(end, Bipolar::of(depth))]);
+    }
+    d.extend([source]);
+    d.extend([Mention::new("fx").connect(MainOutput).unfaded()]);
+    d.extend([fx]);
+    s.patch(d).unwrap();
+    let node = s.plugins().next().expect("a plugin is hosted").node();
     let _ = s.update();
     assert!(
         s.plugin_view(node).is_ok_and(|p| p.params().is_ready()),
         "an in-process plugin's values are read as it opens"
     );
-    (s, node.erase())
+    (s, node)
 }
 
 /// `frames` stereo frames rendered in `block`-frame blocks, as a device would.
@@ -67,33 +82,39 @@ fn update(s: &mut Session, now: Instant) -> Vec<SessionEvent> {
     out
 }
 
-/// Updates until `target` has a lane, and its knob.
-fn knob_of(s: &mut Session, target: ParamRef) -> f64 {
+/// Updates until `lanes` lanes feed the plugin's event input, and returns their
+/// nodes.
+fn lanes_of(s: &mut Session, node: NodeKey, lanes: usize) -> Vec<NodeKey> {
     let now = Instant::now();
-    let mut knob = None;
-    tutti_fixtures::wait_until(
-        &format!("a lane on {target:?}"),
-        tutti_fixtures::HANG_GUARD,
-        || {
-            assert!(
-                !s.mod_state().problems().any(|p| !matches!(
-                    p,
-                    tutti_session::Problem::Unresolved { .. }
-                        | tutti_session::Problem::Unfed { .. }
-                )),
-                "the declarations apply"
-            );
-            knob = s
-                .mod_state()
-                .lane(target.key())
-                .map(|(_, lane)| lane.value().expect("a plugin lane has a knob"));
-            if knob.is_none() {
-                update(s, now);
-            }
-            knob.is_some()
-        },
-    );
-    knob.expect("the wait ended on a lane")
+    let mut found = Vec::new();
+    tutti_fixtures::wait_until("the plugin's lanes", tutti_fixtures::HANG_GUARD, || {
+        assert!(
+            s.modulation_problems()
+                .iter()
+                .all(|p| matches!(p, ModProblem::Unresolved { .. } | ModProblem::Unfed { .. })),
+            "the declarations apply"
+        );
+        found = s
+            .graph_ref()
+            .sources(EventInputPort::new(node, 0))
+            .expect("an event input")
+            .into_iter()
+            .map(|source| source.node())
+            .collect();
+        if found.len() < lanes {
+            update(s, now);
+        }
+        found.len() >= lanes
+    });
+    found
+}
+
+/// What the plugin holds of parameter `id`.
+fn held(s: &Session, node: NodeKey, id: u32) -> Option<Normalized> {
+    s.plugin_view(node)
+        .expect("the handle")
+        .handle()
+        .parameter_value(ParamId::new(id))
 }
 
 /// Calls the one-argument switch `name` the probe exports, in the image the
@@ -118,22 +139,13 @@ fn probe_switch<T>(name: &[u8], arg: T) {
 /// the next update writes it into the lane's knob on parameter 0, leaving
 /// parameter 1's knob where the plugin started it.
 fn a_plugin_gui_edit_becomes_the_knob() {
-    let (mut s, node) = session_with_probe();
-    let (p0, p1) = (
-        ParamRef::plugin(node, ParamId::new(0)),
-        ParamRef::plugin(node, ParamId::new(1)),
-    );
-    {
-        let mut m = s.mods_mut();
-        m.range_raw(p0, 0.0, 1.0).unwrap();
-        m.range_raw(p1, 0.0, 1.0).unwrap();
-        let zero = m.macro_(0.0);
-        m.route(RouteSpec::new(zero, p0, Bipolar::of(1.0))).unwrap();
-        m.route(RouteSpec::new(zero, p1, Bipolar::of(1.0))).unwrap();
-    }
-    // The probe's parameter `i` starts at `i / 16`.
-    assert_eq!(knob_of(&mut s, p0), 0.0);
-    assert_eq!(knob_of(&mut s, p1), 1.0 / 16.0);
+    let (mut s, node) = session_with_probe(0.0, &[(0, 1.0), (1, 1.0)]);
+    lanes_of(&mut s, node, 2);
+    render(&mut s, 1_024, 128);
+    update(&mut s, Instant::now());
+    // The probe's parameter `i` starts at `i / 16`, and the macro adds nothing.
+    assert_eq!(held(&s, node, 0), Some(Normalized::of(0.0)));
+    assert_eq!(held(&s, node, 1), Some(Normalized::of(1.0 / 16.0)));
 
     probe_switch::<u32>(b"tutti_vst2_probe_set_automate_burst\0", 1);
     let mut out = [0.0f32; 2];
@@ -144,12 +156,18 @@ fn a_plugin_gui_edit_becomes_the_knob() {
         .handle()
         .editor_idle(tutti_fixtures::main_thread());
     update(&mut s, Instant::now());
+    render(&mut s, 1_024, 128);
+    update(&mut s, Instant::now());
 
-    let state = s.mod_state();
-    assert_eq!(state.lane(p0.key()).expect("a lane").1.value(), Some(0.5));
     assert_eq!(
-        state.lane(p1.key()).expect("a lane").1.value(),
-        Some(1.0 / 16.0)
+        held(&s, node, 0),
+        Some(Normalized::of(0.5)),
+        "the edit is the knob, and the lane plays it"
+    );
+    assert_eq!(
+        held(&s, node, 1),
+        Some(Normalized::of(1.0 / 16.0)),
+        "the other parameter's knob stays where the plugin started it"
     );
     assert_eq!(
         s.plugin_view(node)
@@ -188,26 +206,11 @@ impl Node for EventSource1 {
 /// (`Graph::set_sources` keeps the edges it did not make), so
 /// `sources` still lists the lane and the plugin still reads `0.25`.
 fn a_plugins_midi_rewiring_keeps_its_lanes() {
-    let (mut s, node) = session_with_probe();
-    let p0 = ParamRef::plugin(node, ParamId::new(0));
-    {
-        let mut m = s.mods_mut();
-        m.range_raw(p0, 0.0, 1.0).unwrap();
-        let offset = m.macro_(1.0);
-        m.route(RouteSpec::new(offset, p0, Bipolar::of(0.25)))
-            .unwrap();
-    }
-    knob_of(&mut s, p0);
-    let lane = s.mod_state().lane(p0.key()).expect("a lane").0;
+    let (mut s, node) = session_with_probe(1.0, &[(0, 0.25)]);
+    let lane = lanes_of(&mut s, node, 1)[0];
     let clip = s.graph().add(tutti_graph::ForkByClone(EventSource1));
     let _ = s.update();
-    let value = |s: &Session| {
-        s.plugin_view(node)
-            .expect("the handle")
-            .handle()
-            .parameter_value(ParamId::new(0))
-            .expect("a value")
-    };
+    let value = |s: &Session| held(s, node, 0).expect("a value");
     let check = |s: &mut Session, want: &[NodeKey], what: &str| {
         let mut want = want.to_vec();
         want.sort();
@@ -251,16 +254,8 @@ fn a_plugins_midi_rewiring_keeps_its_lanes() {
 /// (`tutti-vst2-host`'s `host_write`), so after four rounds of render, drain
 /// and update the knob is still 0 and the plugin still reads 0.25.
 fn a_plugin_echoing_the_lane_keeps_its_knob() {
-    let (mut s, node) = session_with_probe();
-    let p0 = ParamRef::plugin(node, ParamId::new(0));
-    {
-        let mut m = s.mods_mut();
-        m.range_raw(p0, 0.0, 1.0).unwrap();
-        let offset = m.macro_(1.0);
-        m.route(RouteSpec::new(offset, p0, Bipolar::of(0.25)))
-            .unwrap();
-    }
-    assert_eq!(knob_of(&mut s, p0), 0.0);
+    let (mut s, node) = session_with_probe(1.0, &[(0, 0.25)]);
+    lanes_of(&mut s, node, 1);
     probe_switch::<bool>(b"tutti_vst2_probe_set_echo_set_parameter\0", true);
 
     for round in 0..4 {
@@ -273,14 +268,9 @@ fn a_plugin_echoing_the_lane_keeps_its_knob() {
         handle.editor_idle(tutti_fixtures::main_thread());
         update(&mut s, Instant::now());
         assert_eq!(
-            s.mod_state().lane(p0.key()).expect("a lane").1.value(),
-            Some(0.0),
-            "round {round}: the knob"
-        );
-        assert_eq!(
             handle.parameter_value(ParamId::new(0)),
             Some(Normalized::of(0.25)),
-            "round {round}: the plugin reads the knob plus the offset"
+            "round {round}: the plugin reads the knob (0) plus the offset"
         );
     }
     probe_switch::<bool>(b"tutti_vst2_probe_set_echo_set_parameter\0", false);
