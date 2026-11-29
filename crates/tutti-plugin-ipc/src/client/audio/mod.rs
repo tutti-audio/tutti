@@ -1065,15 +1065,6 @@ impl AudioBridge {
         list.ok().map(|list| list.parameters)
     }
 
-    /// A parameter's value over the blocking path, or `None` when it cannot be
-    /// asked: the probe the hostile-peer suite drives [`call`](Self::call)'s
-    /// waiting, slot and deadline rules with.
-    #[cfg(test)]
-    pub(crate) fn parameter(&self, param_id: ParamId) -> Option<Normalized> {
-        let read = self.call(GetParameter { param_id }, Deadline::Query);
-        read.ok().and_then(|read| read.value)
-    }
-
     /// The plugin's preset list, or `None` when the subprocess is gone.
     ///
     /// `None` and `Some(vec![])` are different answers: the first means the

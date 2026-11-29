@@ -583,6 +583,22 @@ fn call_within<T: Send + 'static>(
     rx.recv_timeout(NOTICE_TIMEOUT).map_err(|_| start.elapsed())
 }
 
+/// A parameter `id` listed with the normalized default `value`: what the peer
+/// answers a list request with when a test needs one readable value.
+fn listed(id: u32, value: f64) -> tutti_plugin_types::ParameterInfo {
+    tutti_plugin_types::ParameterInfo::new(ParamId::new(id), "p").with_normalized_default(value)
+}
+
+/// `id`'s normalized value as the blocking list read answers it: its listed
+/// default, `None` when the list is not answered or does not hold `id`.
+fn listed_value(audio: &crate::client::audio::AudioBridge, id: ParamId) -> Option<Normalized> {
+    audio
+        .parameters()?
+        .into_iter()
+        .find(|info| info.id() == id)
+        .map(|info| Normalized::clamped(info.default_value()))
+}
+
 // ── Death mid-session ────────────────────────────────────────────────────────
 
 /// A server that dies **after** a successful exchange must mark the bridge
@@ -600,12 +616,12 @@ fn a_server_that_dies_mid_session_marks_the_bridge_crashed() {
     SEEN.store(0, Ordering::SeqCst);
 
     let mock = MockServer::start("mid-death", |msg| match msg {
-        ControlRequest::GetParameter { .. } => {
+        ControlRequest::GetParameterList => {
             // Answer the first request, die on the second. Answering once is
             // what makes this "died mid-session" rather than "never worked".
             if SEEN.fetch_add(1, Ordering::SeqCst) == 0 {
-                Action::Reply(Box::new(ControlReply::ParameterValue {
-                    value: Some(Normalized::of(0.5)),
+                Action::Reply(Box::new(ControlReply::ParameterList {
+                    parameters: vec![listed(1, 0.5)],
                 }))
             } else {
                 Action::Die
@@ -614,7 +630,7 @@ fn a_server_that_dies_mid_session_marks_the_bridge_crashed() {
         _ => Action::Silent,
     });
 
-    let first = mock.bridge.audio().parameter(ParamId::new(1));
+    let first = listed_value(mock.bridge.audio(), ParamId::new(1));
     assert_eq!(
         first,
         Some(Normalized::of(0.5)),
@@ -627,7 +643,7 @@ fn a_server_that_dies_mid_session_marks_the_bridge_crashed() {
     );
 
     // Second request: the server dies instead of replying.
-    let second = mock.bridge.audio().parameter(ParamId::new(1));
+    let second = listed_value(mock.bridge.audio(), ParamId::new(1));
     assert_eq!(
         second, None,
         "a request to a dead server returned a value: {second:?}"
@@ -671,7 +687,7 @@ fn a_crash_latches_a_cause_that_outlives_the_call() {
         "a bridge reported a cause before anything went wrong"
     );
 
-    let _ = mock.bridge.audio().parameter(ParamId::new(1));
+    let _ = listed_value(mock.bridge.audio(), ParamId::new(1));
     mock.wait_for_crash("the bridge to notice the peer died");
 
     let cause = mock.bridge.audio().crash_cause();
@@ -712,7 +728,7 @@ fn a_listener_hears_the_crash_with_its_cause() {
         }
     })));
 
-    let _ = mock.bridge.audio().parameter(ParamId::new(1));
+    let _ = listed_value(mock.bridge.audio(), ParamId::new(1));
     tutti_fixtures::wait_until(
         &format!(
             "a crash notification after the peer died (crashed={}, cause={:?}); a latched \
@@ -1142,7 +1158,7 @@ fn a_crash_before_any_listener_is_still_reported_by_the_query() {
     let mock = MockServer::start("pre-listener", |_| Action::Die);
 
     // No listener is ever installed. Provoke the death.
-    let _ = mock.bridge.audio().parameter(ParamId::new(1));
+    let _ = listed_value(mock.bridge.audio(), ParamId::new(1));
     mock.wait_for_crash("the bridge to notice the peer died");
 
     assert!(
@@ -1166,14 +1182,14 @@ fn calls_after_a_crash_fail_fast_instead_of_waiting_out_the_timeout() {
 
     // First call establishes the crash.
     let bridge = Arc::clone(&mock.bridge);
-    let _ = call_within(move || bridge.audio().parameter(ParamId::new(1)))
+    let _ = call_within(move || listed_value(bridge.audio(), ParamId::new(1)))
         .unwrap_or_else(|w| panic!("the call that meets the death blocked for {w:?}"));
     mock.wait_for_crash("the bridge to notice the server was gone");
 
     let bridge = Arc::clone(&mock.bridge);
     let values = call_within(move || {
         (0..5)
-            .map(|_| bridge.audio().parameter(ParamId::new(1)))
+            .map(|_| listed_value(bridge.audio(), ParamId::new(1)))
             .collect::<Vec<_>>()
     })
     .unwrap_or_else(|w| {
@@ -1243,18 +1259,19 @@ fn a_crash_during_save_state_does_not_block_the_caller_forever() {
 fn an_absurd_length_prefix_does_not_hang_or_exhaust_memory() {
     let mock =
         MockServer::start_with_timeouts("huge-len", unreachable_deadline(), |msg| match msg {
-            ControlRequest::GetParameter { .. } => Action::Raw(u32::MAX, vec![0u8; 4]),
+            ControlRequest::GetParameterList => Action::Raw(u32::MAX, vec![0u8; 4]),
             _ => Action::Silent,
         });
 
     let bridge = Arc::clone(&mock.bridge);
-    let value =
-        call_within(move || bridge.audio().parameter(ParamId::new(1))).unwrap_or_else(|waited| {
+    let value = call_within(move || listed_value(bridge.audio(), ParamId::new(1))).unwrap_or_else(
+        |waited| {
             panic!(
                 "a 4 GiB length prefix left the host blocked after {waited:?} — it \
              is allocating on an unvalidated wire length and waiting for the body"
             )
-        });
+        },
+    );
     assert_eq!(
         value, None,
         "the host returned a parameter value from a frame it could not have read"
@@ -1279,13 +1296,13 @@ fn the_frame_cap_is_the_boundary_it_claims_to_be() {
 
     let over =
         MockServer::start_with_timeouts("cap-over", unreachable_deadline(), |msg| match msg {
-            ControlRequest::GetParameter { .. } => {
+            ControlRequest::GetParameterList => {
                 Action::Raw(CONTROL_FRAME_BYTES as u32 + 1, Vec::new())
             }
             _ => Action::Silent,
         });
     let bridge = Arc::clone(&over.bridge);
-    call_within(move || bridge.audio().parameter(ParamId::new(1)))
+    call_within(move || listed_value(bridge.audio(), ParamId::new(1)))
         .unwrap_or_else(|w| panic!("an over-cap frame blocked the caller for {w:?}"));
     over.wait_for_crash("the bridge to refuse a frame over the cap");
     assert!(
@@ -1300,11 +1317,11 @@ fn the_frame_cap_is_the_boundary_it_claims_to_be() {
     let mut quick = Timeouts::default();
     quick.param = Duration::from_millis(300);
     let under = MockServer::start_with_timeouts("cap-under", quick, |msg| match msg {
-        ControlRequest::GetParameter { .. } => Action::Raw(CONTROL_FRAME_BYTES as u32, Vec::new()),
+        ControlRequest::GetParameterList => Action::Raw(CONTROL_FRAME_BYTES as u32, Vec::new()),
         _ => Action::Silent,
     });
     let bridge = Arc::clone(&under.bridge);
-    call_within(move || bridge.audio().parameter(ParamId::new(1)))
+    call_within(move || listed_value(bridge.audio(), ParamId::new(1)))
         .unwrap_or_else(|w| panic!("an at-cap frame blocked the caller for {w:?}"));
     under.wait_for_crash("the bridge to give up on the body that never comes");
     assert!(
@@ -1351,7 +1368,7 @@ fn the_frame_cap_is_the_boundary_it_claims_to_be() {
 #[test]
 fn a_dribbling_peer_cannot_hold_the_bridge_thread_open() {
     let mock = MockServer::start("dribble", |msg| match msg {
-        ControlRequest::GetParameter { .. } => Action::Dribble {
+        ControlRequest::GetParameterList => Action::Dribble {
             len: u32::MAX,
             gap: Duration::from_millis(50),
         },
@@ -1359,13 +1376,14 @@ fn a_dribbling_peer_cannot_hold_the_bridge_thread_open() {
     });
 
     let bridge = Arc::clone(&mock.bridge);
-    let value =
-        call_within(move || bridge.audio().parameter(ParamId::new(1))).unwrap_or_else(|waited| {
+    let value = call_within(move || listed_value(bridge.audio(), ParamId::new(1))).unwrap_or_else(
+        |waited| {
             panic!(
                 "a dribbling peer left the caller blocked after {waited:?} — the \
                      host entered a multi-syscall read on an unvalidated length"
             )
-        });
+        },
+    );
     assert_eq!(value, None, "a dribbled frame produced a value");
 
     // The assertion that matters. The caller returning is not evidence: it has
@@ -1388,13 +1406,13 @@ fn a_garbage_payload_is_rejected_rather_than_decoded() {
     // framing, unlike the truncated and oversized cases.
     const GARBAGE_LEN: usize = 64;
     let mock = MockServer::start("garbage", |msg| match msg {
-        ControlRequest::GetParameter { .. } => {
+        ControlRequest::GetParameterList => {
             Action::Raw(GARBAGE_LEN as u32, vec![0xABu8; GARBAGE_LEN])
         }
         _ => Action::Silent,
     });
 
-    let value = mock.bridge.audio().parameter(ParamId::new(1));
+    let value = listed_value(mock.bridge.audio(), ParamId::new(1));
     assert_eq!(
         value, None,
         "the host decoded a parameter value out of 64 bytes of 0xAB"
@@ -1412,18 +1430,19 @@ fn a_truncated_body_is_not_mistaken_for_a_complete_message() {
     let mock = MockServer::start("truncated", |msg| match msg {
         // Advertise 4 KiB, send 8 bytes, then the closure returns and the
         // server loops — the remaining bytes never come.
-        ControlRequest::GetParameter { .. } => Action::Raw(4096, vec![0u8; 8]),
+        ControlRequest::GetParameterList => Action::Raw(4096, vec![0u8; 8]),
         _ => Action::Silent,
     });
 
     let bridge = Arc::clone(&mock.bridge);
-    let value =
-        call_within(move || bridge.audio().parameter(ParamId::new(1))).unwrap_or_else(|waited| {
+    let value = call_within(move || listed_value(bridge.audio(), ParamId::new(1))).unwrap_or_else(
+        |waited| {
             panic!(
                 "a truncated frame left the host blocked after {waited:?}, waiting \
              for a body the server never finished sending"
             )
-        });
+        },
+    );
     assert_eq!(value, None, "a truncated frame produced a value");
 }
 
@@ -1438,13 +1457,13 @@ fn a_truncated_body_is_not_mistaken_for_a_complete_message() {
 fn a_valid_but_wrong_reply_type_does_not_satisfy_the_request() {
     let mock = MockServer::start("wrong-type", |msg| match msg {
         // Asked for a parameter value; answer with a state acknowledgement instead.
-        ControlRequest::GetParameter { .. } => {
+        ControlRequest::GetParameterList => {
             Action::Reply(Box::new(ControlReply::StateLoaded { error: None }))
         }
         _ => Action::Silent,
     });
 
-    let value = mock.bridge.audio().parameter(ParamId::new(1));
+    let value = listed_value(mock.bridge.audio(), ParamId::new(1));
     assert_eq!(
         value, None,
         "a StateLoaded reply was accepted as the answer to GetParameter — the \
@@ -1544,13 +1563,14 @@ fn a_silent_server_is_bounded_by_the_timeout() {
     let mock = MockServer::start("silent", |_| Action::Silent);
 
     let bridge = Arc::clone(&mock.bridge);
-    let value =
-        call_within(move || bridge.audio().parameter(ParamId::new(1))).unwrap_or_else(|waited| {
+    let value = call_within(move || listed_value(bridge.audio(), ParamId::new(1))).unwrap_or_else(
+        |waited| {
             panic!(
                 "a server that never replies left the caller blocked for {waited:?} \
              — the request timeout is not bounding this path"
             )
-        });
+        },
+    );
     assert_eq!(value, None, "a silent server produced a value");
 }
 
@@ -1608,11 +1628,9 @@ fn an_unanswered_rate_change_is_a_refusal_and_its_late_answer_clears_it() {
             },
             gap: Duration::from_millis(800),
         },
-        ControlRequest::GetParameter { .. } => {
-            Action::Reply(Box::new(ControlReply::ParameterValue {
-                value: Some(Normalized::of(0.5)),
-            }))
-        }
+        ControlRequest::GetParameterList => Action::Reply(Box::new(ControlReply::ParameterList {
+            parameters: vec![listed(1, 0.5)],
+        })),
         _ => Action::Silent,
     });
     assert!(mock.bridge.audio().set_sample_rate(SampleRate::SR_96K));
@@ -1632,7 +1650,7 @@ fn an_unanswered_rate_change_is_a_refusal_and_its_late_answer_clears_it() {
 
     // The bridge reads the stream when it has something to do: the next
     // command finds the late answer ahead of its own reply and applies it.
-    let value = mock.bridge.audio().parameter(ParamId::new(1));
+    let value = listed_value(mock.bridge.audio(), ParamId::new(1));
     assert_eq!(
         value,
         Some(Normalized::of(0.5)),
@@ -1682,9 +1700,9 @@ fn a_late_rate_answer_does_not_override_a_later_one() {
                         }))
                     }
                 }
-                ControlRequest::GetParameter { .. } => {
-                    Action::Reply(Box::new(ControlReply::ParameterValue {
-                        value: Some(Normalized::of(0.5)),
+                ControlRequest::GetParameterList => {
+                    Action::Reply(Box::new(ControlReply::ParameterList {
+                        parameters: vec![listed(1, 0.5)],
                     }))
                 }
                 _ => Action::Silent,
@@ -1705,7 +1723,7 @@ fn a_late_rate_answer_does_not_override_a_later_one() {
     });
     // Barrier: B's command has ended, with everything it applies.
     assert_eq!(
-        mock.bridge.audio().parameter(ParamId::new(1)),
+        listed_value(mock.bridge.audio(), ParamId::new(1)),
         Some(Normalized::of(0.5))
     );
     assert_eq!(
@@ -1845,7 +1863,7 @@ mod shell_server {
 #[test]
 fn an_under_cap_dribble_is_stopped_by_the_total_deadline() {
     let mock = MockServer::start("dribble-under", |msg| match msg {
-        ControlRequest::GetParameter { .. } => Action::Dribble {
+        ControlRequest::GetParameterList => Action::Dribble {
             // Comfortably under CONTROL_FRAME_BYTES: the size check must let this
             // through, or the test proves nothing about the deadline.
             len: 4096,
@@ -1855,10 +1873,9 @@ fn an_under_cap_dribble_is_stopped_by_the_total_deadline() {
     });
 
     let bridge = Arc::clone(&mock.bridge);
-    let value =
-        call_within(move || bridge.audio().parameter(ParamId::new(1))).unwrap_or_else(|waited| {
-            panic!("an under-cap dribbled frame left the caller blocked after {waited:?}")
-        });
+    let value = call_within(move || listed_value(bridge.audio(), ParamId::new(1))).unwrap_or_else(
+        |waited| panic!("an under-cap dribbled frame left the caller blocked after {waited:?}"),
+    );
     assert_eq!(value, None, "a dribbled frame produced a value");
     mock.wait_for_crash("the bridge to report a crash");
 }
@@ -2524,13 +2541,13 @@ fn a_live_peer_mid_frame_at_the_budget_is_not_a_crash() {
     let mut shorter = Timeouts::default();
     shorter.param = Duration::from_secs(1);
     let mock = MockServer::start_with_timeouts("split-events", shorter, |msg| match msg {
-        ControlRequest::GetParameter { .. } => Action::SplitEvents {
+        ControlRequest::GetParameterList => Action::SplitEvents {
             split: Duration::from_millis(200),
         },
         _ => Action::Silent,
     });
 
-    assert_eq!(mock.bridge.audio().parameter(ParamId::new(1)), None);
+    assert_eq!(listed_value(mock.bridge.audio(), ParamId::new(1)), None);
     // The barrier: the bridge thread takes commands in order, so this one is
     // handled only after the first has ended, drain included. A crash the
     // first caused is latched by then.
@@ -2546,7 +2563,7 @@ fn a_live_peer_mid_frame_at_the_budget_is_not_a_crash() {
 /// answered once the slot is free, in place of failing: a project save must not
 /// fail during an editor open. The first request (a parameter list) is never
 /// answered; the bridge gives up on it at its own constructed deadline (under
-/// one receive slice, so it is not rounded up), which frees the slot, and the second call (a parameter value, which has the slot
+/// one receive slice, so it is not rounded up), which frees the slot, and the second call (a second list, which has the slot
 /// only by waiting) is then sent and answered. A slot that refused the second
 /// call at once returns `None` for it, whatever the timing.
 #[test]
@@ -2562,15 +2579,17 @@ fn a_second_control_call_while_a_reply_is_owed_waits_for_it() {
         let log = Arc::clone(&log);
         MockServer::start_with_timeouts("queued", timeouts, move |msg| match msg {
             ControlRequest::GetParameterList => {
-                log.lock().push("list");
-                let _ = seen.try_send(());
-                Action::Silent
-            }
-            ControlRequest::GetParameter { .. } => {
-                log.lock().push("value");
-                Action::Reply(Box::new(ControlReply::ParameterValue {
-                    value: Some(Normalized::of(0.25)),
-                }))
+                // The first list request is never answered, the second is.
+                if log.lock().is_empty() {
+                    log.lock().push("list");
+                    let _ = seen.try_send(());
+                    Action::Silent
+                } else {
+                    log.lock().push("value");
+                    Action::Reply(Box::new(ControlReply::ParameterList {
+                        parameters: vec![listed(2, 0.25)],
+                    }))
+                }
             }
             _ => Action::Silent,
         })
@@ -2583,7 +2602,7 @@ fn a_second_control_call_while_a_reply_is_owed_waits_for_it() {
 
     // The first request owes its reply until the bridge's deadline passes.
     assert_eq!(
-        mock.bridge.audio().parameter(ParamId::new(2)),
+        listed_value(mock.bridge.audio(), ParamId::new(2)),
         Some(Normalized::of(0.25)),
         "the second call failed instead of waiting for the slot"
     );
@@ -2694,13 +2713,13 @@ fn hold_first_query(
 ) -> impl Fn(ControlRequest) -> Action + Send + 'static {
     let first = std::sync::atomic::AtomicBool::new(true);
     move |msg| match msg {
-        ControlRequest::GetParameter { .. } => {
+        ControlRequest::GetParameterList => {
             if first.swap(false, Ordering::SeqCst) {
                 seen.send(()).expect("the test is listening");
                 release.recv().expect("the test releases the request");
             }
-            Action::Reply(Box::new(ControlReply::ParameterValue {
-                value: Some(Normalized::of(0.5)),
+            Action::Reply(Box::new(ControlReply::ParameterList {
+                parameters: vec![listed(1, 0.5)],
             }))
         }
         _ => Action::Silent,
@@ -2719,7 +2738,7 @@ fn a_block_completes_while_a_control_request_is_outstanding() {
         hold_first_query(seen, release)
     });
     let bridge = Arc::clone(&mock.bridge);
-    let query = std::thread::spawn(move || bridge.audio().parameter(ParamId::new(1)));
+    let query = std::thread::spawn(move || listed_value(bridge.audio(), ParamId::new(1)));
     seen_rx
         .recv_timeout(NOTICE_TIMEOUT)
         .expect("the query reached the control lane");
@@ -2778,11 +2797,11 @@ fn a_crash_the_control_lane_sees_is_answered_by_the_audio_lane() {
         "control-death",
         |_| Action::Silent,
         |msg| match msg {
-            ControlRequest::GetParameter { .. } => Action::Die,
+            ControlRequest::GetParameterList => Action::Die,
             _ => Action::Silent,
         },
     );
-    assert_eq!(mock.bridge.audio().parameter(ParamId::new(1)), None);
+    assert_eq!(listed_value(mock.bridge.audio(), ParamId::new(1)), None);
     mock.wait_for_crash("the control lane's end to be seen");
     tutti_fixtures::wait_until(
         "the audio lane's thread to answer the crash",
@@ -2849,13 +2868,13 @@ fn a_shutdown_ends_when_a_control_request_is_stuck_in_the_server() {
     };
     let mut mock =
         MockServer::start_lanes_under("stuck-shutdown", timeouts, answer_blocks, move |msg| {
-            if matches!(msg, ControlRequest::GetParameter { .. }) {
+            if matches!(msg, ControlRequest::GetParameterList) {
                 let _ = seen.try_send(());
             }
             Action::Silent
         });
     let bridge = Arc::clone(&mock.bridge);
-    let query = std::thread::spawn(move || bridge.audio().parameter(ParamId::new(1)));
+    let query = std::thread::spawn(move || listed_value(bridge.audio(), ParamId::new(1)));
     seen_rx
         .recv_timeout(NOTICE_TIMEOUT)
         .expect("the query is stuck in the server");
@@ -3287,14 +3306,14 @@ fn a_shutdown_ends_a_waiting_setting_through_its_reply() {
     };
     let mut mock =
         MockServer::start_lanes_under("setting-shutdown", timeouts, answer_blocks, move |msg| {
-            if matches!(msg, ControlRequest::GetParameter { .. }) {
+            if matches!(msg, ControlRequest::GetParameterList) {
                 let _ = seen.try_send(());
                 let _ = release.recv();
             }
             Action::Silent
         });
     let bridge = Arc::clone(&mock.bridge);
-    let query = std::thread::spawn(move || bridge.audio().parameter(ParamId::new(1)));
+    let query = std::thread::spawn(move || listed_value(bridge.audio(), ParamId::new(1)));
     seen_rx
         .recv_timeout(NOTICE_TIMEOUT)
         .expect("the control lane is held in the query");
