@@ -1,0 +1,8 @@
+{
+  "goog:chromeOptions": {
+    "prefs": {
+      "profile.default_content_setting_values.midi": 1,
+      "profile.default_content_setting_values.midi_sysex": 1
+    }
+  }
+}

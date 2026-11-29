@@ -15,6 +15,16 @@ workspace = true
 # The umbrella with the web features (the set `cargo xtask check-wasm` builds): its own
 # dependencies are the ones that build for wasm32, which `tutti`'s native dev-dependencies
 # (a plugin host, a sound card) are not.
+[features]
+# The browser suite (`tests/browser`, `cargo xtask test-web-browser`): it needs Chrome and a
+# chromedriver, so `cargo xtask test-wasm` under node does not build it.
+browser = []
+
+[[test]]
+name = "browser"
+path = "tests/browser/main.rs"
+required-features = ["browser"]
+
 [dev-dependencies]
 tutti = { path = "../../crates/tutti", features = ["sampler", "analyze", "decode-wav", "encode-wav", "export", "midi"] }
 wasm-bindgen-test = "0.3.80"
@@ -26,6 +36,8 @@ gloo-timers = { version = "0.4.1", features = ["futures"] }
 tutti-midi-hardware = { path = "../../crates/tutti-midi-hardware" }
 tutti-midi-device = { path = "../../crates/tutti-midi-device" }
 js-sys = "0.3.107"
+# The browser suite awaits the promises Chrome returns.
+wasm-bindgen-futures = "0.4.80"
 # What its input test renders: the inlet a connected input pushes into, heard by a node.
 tutti-graph = { path = "../../crates/tutti-graph" }
 tutti-buffers = { path = "../../crates/tutti-buffers" }

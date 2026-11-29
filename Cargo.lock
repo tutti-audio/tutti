@@ -3819,6 +3819,7 @@ dependencies = [
  "tutti-platform",
  "tutti-ump",
  "tutti-units",
+ "wasm-bindgen-futures",
  "wasm-bindgen-test",
 ]
 

@@ -517,3 +517,27 @@ fn test_wasm_junit_wraps_the_run_in_a_junit_step() {
     );
     assert!(plan("test-wasm", &["--xml".into(), "x".into()], &ctx()).is_err());
 }
+
+/// `test-web-browser` builds only the browser binary with its feature, hands the runner the
+/// profile that grants MIDI, and requires the virtual port only with `--ports`.
+#[test]
+fn test_web_browser_requires_the_port_only_when_asked() {
+    let plain = dry("test-web-browser", &[]);
+    let ports = dry("test-web-browser", &["--ports"]);
+    assert_eq!(plain.len(), 2);
+    assert!(
+        plain[1].contains("--features browser --test browser"),
+        "{}",
+        plain[1]
+    );
+    assert!(
+        plain[1].contains(
+            "WASM_BINDGEN_TEST_WEBDRIVER_JSON=/repo/testing/tutti-web-test/webdriver.json"
+        ),
+        "{}",
+        plain[1]
+    );
+    assert!(!plain[1].contains("TUTTI_WEB_MIDI_PORTS"));
+    assert!(ports[1].contains("TUTTI_WEB_MIDI_PORTS=1"));
+    assert!(plan("test-web-browser", &["--port".into()], &ctx()).is_err());
+}

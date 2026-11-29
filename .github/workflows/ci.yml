@@ -169,6 +169,47 @@ jobs:
       - name: test (wasm32, node)
         run: cargo xtask test-wasm
 
+  # The Web MIDI code in the runner's own headless Chrome, with no mock (`testing/tutti-web-test/tests/browser`):
+  # what `requestMIDIAccess` answers, the ports it lists and the backend over the same `navigator`. The runner
+  # ships Chrome and a chromedriver of one version (`CHROMEWEBDRIVER`). A virtual ALSA sequencer port
+  # (`snd-seq-dummy`'s Midi Through) gives Chrome a real port to list and loop a note through; when the kernel
+  # lacks the module the suite runs without `--ports` and requires the access and an empty list.
+  web-browser:
+    name: test (wasm32, chrome)
+    needs: changes
+    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.full == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: web-browser
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: taiki-e/install-action@v2
+        with:
+          # `cargo xtask test-web-browser` refuses a runner that does not match Cargo.lock's wasm-bindgen.
+          tool: wasm-bindgen@0.2.130
+      - name: Virtual MIDI port
+        id: midi
+        continue-on-error: true
+        run: |
+          sudo modprobe snd-seq-dummy || {
+            sudo apt-get -o Acquire::Retries=5 install -y --no-install-recommends "linux-modules-extra-$(uname -r)"
+            sudo modprobe snd-seq-dummy
+          }
+          test -c /dev/snd/seq
+          sudo chmod a+rw /dev/snd/seq
+      - name: test (wasm32, chrome)
+        env:
+          PORTS: ${{ steps.midi.outcome == 'success' && '--ports' || '' }}
+        run: |
+          google-chrome --version
+          export CHROMEDRIVER="$CHROMEWEBDRIVER/chromedriver"
+          "$CHROMEDRIVER" --version
+          cargo xtask test-web-browser $PORTS
+
   # Lints what the Linux job cannot see: `#[cfg(windows)]` blocks, and casts that differ by platform (the vst3
   # bindings type SDK enum constants `c_uint` on unix and `c_int` on Windows). A native runner, because
   # `cargo xtask check-windows` cannot reach `tutti-vst3-host`'s `conformance` build, which needs
@@ -776,6 +817,7 @@ jobs:
       - bench-smoke
       - test
       - test-more
+      - web-browser
       - doc
       - miri
       - changes
