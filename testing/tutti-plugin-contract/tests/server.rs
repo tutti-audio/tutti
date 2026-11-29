@@ -1041,3 +1041,127 @@ mod faults {
         vst3_cpp: Vst3Cpp, bundle_of(&vst3_cpp_module());
     }
 }
+
+/// A line the plugin writes in `process` reaches the node's log with its text
+/// and its mapped level, and a line the host had no room for is counted. The
+/// plugin hosted in this process; the shared plugin writes `LOG_LINE` at the
+/// format's warning severity, as many times in every `process` call as its
+/// state says.
+mod lines {
+    use super::*;
+    use tutti_graph::contract::Direct;
+    use tutti_graph::{LogFilter, Node, RtLevel, RtRecord, RtTarget};
+    use tutti_plugin_contract::patch_lines;
+    use tutti_plugin_host::PluginHandle;
+    use tutti_plugin_types::StateUse;
+
+    /// The ring between the plugin and its Processor holds 64 lines and a block
+    /// carries 4 of them out; the 15 lines a block writes at most fill it within
+    /// a few blocks.
+    const RING: u64 = 64;
+    const CARRIED: u64 = 4;
+
+    fn hosted<F: Format>(path: PathBuf, lines: u32) -> (Direct<dyn Node>, PluginHandle)
+    where
+        F::L: tutti_plugin_types::InProcess + 'static,
+        <F::L as tutti_plugin_types::Loaded>::Processor: 'static,
+    {
+        let (client, handle) = tutti_plugin_host::load_client::<F::L, f32>(
+            main_thread(),
+            &tutti_fixtures::pumped_work(),
+            &tutti_plugin_types::PluginRef::file(path),
+            SampleRate::SR_48K,
+        )
+        .unwrap_or_else(|_| panic!("{}: loads", F::NAME));
+        let state = handle
+            .save_state_on(main_thread(), StateUse::Project)
+            .expect("saves")
+            .bytes;
+        let blob = patch_lines(F::extract_blob(&state), lines);
+        assert!(
+            handle
+                .load_state(main_thread(), &F::embed_blob(&state, &blob))
+                .map(|loaded| loaded.expect("takes the lines"))
+                .is_ready()
+        );
+        let unit = Direct::boxed(
+            Box::new(client.bind(tutti_fixtures::tempo())) as Box<dyn Node>,
+            SampleRate::SR_48K,
+            BLOCK,
+        )
+        .log(LogFilter::new(None, Some(RtLevel::Debug)));
+        (unit, handle)
+    }
+
+    /// Blocks the plugin has processed, as it counted them in its state.
+    fn processed<F: Format>(handle: &PluginHandle) -> u64 {
+        let state = handle
+            .save_state_on(main_thread(), StateUse::Project)
+            .expect("saves")
+            .bytes;
+        Transcript::parse(&F::extract_blob(&state)).calls
+    }
+
+    fn is_the_line(record: &RtRecord) -> bool {
+        record.text() == Some(spec::LOG_LINE)
+            && record.level() == RtLevel::Warn
+            && record.target() == RtTarget::Plugin
+    }
+
+    fn a_line_reaches_the_log_with_its_text_and_level<F: Format>(path: PathBuf)
+    where
+        F::L: tutti_plugin_types::InProcess + 'static,
+        <F::L as tutti_plugin_types::Loaded>::Processor: 'static,
+    {
+        const LINES: u32 = 3;
+        let (mut unit, handle) = hosted::<F>(path, LINES);
+        for _ in 0..5 {
+            unit.block();
+        }
+        let blocks = processed::<F>(&handle);
+        assert!(blocks > 0, "{}: the plugin processed", F::NAME);
+        assert_eq!(
+            unit.logged().len() as u64,
+            blocks * u64::from(LINES),
+            "{}: every line of every block",
+            F::NAME
+        );
+        assert!(unit.logged().iter().all(is_the_line), "{}", F::NAME);
+        assert_eq!(unit.log_lost(), 0, "{}", F::NAME);
+        assert_eq!(handle.log_lines_lost().lost, 0, "{}", F::NAME);
+    }
+
+    fn lines_past_the_ring_are_counted<F: Format>(path: PathBuf)
+    where
+        F::L: tutti_plugin_types::InProcess + 'static,
+        <F::L as tutti_plugin_types::Loaded>::Processor: 'static,
+    {
+        let (mut unit, handle) = hosted::<F>(path, spec::MAX_LOG_LINES);
+        for _ in 0..20 {
+            unit.block();
+        }
+        let blocks = processed::<F>(&handle);
+        let written = blocks * u64::from(spec::MAX_LOG_LINES);
+        let carried = unit.logged().len() as u64;
+        assert_eq!(carried, blocks * CARRIED, "{}: four a block", F::NAME);
+        assert_eq!(unit.log_lost(), 0, "{}: four fit the call", F::NAME);
+        // What was not carried is in the ring, whose room the block that wrote
+        // last left four short, or was counted lost.
+        assert_eq!(
+            handle.log_lines_lost().lost,
+            written - carried - (RING - CARRIED),
+            "{}: the ring's loss, as the plugin's reader tells it",
+            F::NAME
+        );
+    }
+
+    #[test]
+    fn clap_a_line_reaches_the_log_with_its_text_and_level_hosted_in_process() {
+        a_line_reaches_the_log_with_its_text_and_level::<Clap>(clap_path());
+    }
+
+    #[test]
+    fn clap_lines_past_the_ring_are_counted_hosted_in_process() {
+        lines_past_the_ring_are_counted::<Clap>(clap_path());
+    }
+}

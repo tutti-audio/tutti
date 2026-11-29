@@ -159,7 +159,8 @@ impl ClapLoaded {
             PluginId::Clap(bundle.descriptors()[index].id.clone()),
         );
 
-        let host_state = Arc::new(HostState::new(main));
+        let (host_state, lines) = HostState::new(main);
+        let host_state = Arc::new(host_state);
         // The id is set before `instantiate`: `init` may already log.
         let _ = host_state
             .plugin_id
@@ -194,6 +195,7 @@ impl ClapLoaded {
             origin,
             work: work.clone(),
             flush_lost: 0,
+            lines: Some(lines),
         };
         Ok(loaded)
     }

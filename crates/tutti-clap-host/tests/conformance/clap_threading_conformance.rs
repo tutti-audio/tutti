@@ -752,9 +752,9 @@ fn host_routes_plugin_log_lines_at_every_severity() {
         "each line carries the plugin's id"
     );
     assert_eq!(
-        inst.loaded().log_lines_dropped(),
+        tutti_plugin_types::Control::log_lines_lost(inst.loaded()).lost,
         0,
-        "main-thread lines are emitted, never counted as dropped"
+        "main-thread lines are emitted, never counted as lost"
     );
 }
 

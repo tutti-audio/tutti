@@ -10,12 +10,20 @@
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 use tutti_clap_ffi::ThreadRoles;
+use tutti_graph::RtRecord;
 use tutti_platform::Instant;
 use tutti_plugin_types::{
     AtomicRequestFlags, MainThreadMarker, ProcessWake, TrackInfo, TransportRequest,
 };
 use tutti_rt::AtomicCell;
 use tutti_rt::Mutex;
+use tutti_rt::{Claim, Counter, Overflow, RingReader, RingWriter, TallyWriter};
+
+/// The log lines the ring between the plugin and its Processor holds. A block
+/// carries at most four, so the ring is sixteen blocks deep: a burst of lines
+/// from `process`, a flush or a stop waits for the blocks that follow. About
+/// 18 KiB.
+const LINE_CAPACITY: usize = 64;
 
 pub(crate) struct TimerEntry {
     pub id: u32,
@@ -265,9 +273,17 @@ pub struct HostState {
     pub flush_requested: AtomicBool,
     /// Editor close and resize requests.
     pub gui: GuiState,
-    /// The `clap.log` lines refused on the audio thread: counted, not
-    /// emitted, since emitting allocates.
-    pub log_dropped: AtomicU32,
+    /// The writing end of the plugin's `clap.log` lines from a thread that holds
+    /// the instance's audio claim. It has a claim of its own, apart from
+    /// [`roles`](Self::roles): the claim holder's frame already holds the audio
+    /// claim's `&mut`, so the line's push takes this one for the push alone.
+    pub(crate) lines: Claim<RingWriter<RtRecord>>,
+    /// What the ring lost, as the ring counts it.
+    pub(crate) lines_ring_lost: Counter<u64>,
+    /// The lines lost beside the ring's: a line whose writer claim was refused
+    /// (dead after a panic, or held), a line the ring's reader no longer
+    /// takes, and a line from a served pool task, which is only counted.
+    pub(crate) lines_lost: TallyWriter<u64>,
     /// The `[main-thread]` callbacks the plugin made from another thread,
     /// refused. Added to from any thread.
     pub refused_off_thread: tutti_rt::TallyWriter<u64>,
@@ -288,8 +304,16 @@ impl HostState {
     /// Builds an unclaimed `HostState`. The thread `main` proves is taken as
     /// the `[main-thread]` role for the instance's whole life; it is recorded
     /// once, in the instance's [`ThreadRoles`], which every answer reads.
+    ///
+    /// The reader of the plugin's log lines comes back beside it: it belongs to
+    /// the instance, not to the state the plugin's callbacks share.
     #[must_use]
-    pub fn new(main: MainThreadMarker) -> Self {
+    pub fn new(main: MainThreadMarker) -> (Self, RingReader<RtRecord>) {
+        let (writer, reader) = tutti_rt::ring(LINE_CAPACITY, Overflow::DropNewest);
+        (Self::with_lines(main, writer), reader)
+    }
+
+    fn with_lines(main: MainThreadMarker, writer: RingWriter<RtRecord>) -> Self {
         Self {
             roles: Arc::new(ThreadRoles::new(main)),
             requests: AtomicRequestFlags::new(),
@@ -297,7 +321,9 @@ impl HostState {
             state_dirty: AtomicBool::new(false),
             flush_requested: AtomicBool::new(false),
             gui: GuiState::new(),
-            log_dropped: AtomicU32::new(0),
+            lines_ring_lost: writer.losses(),
+            lines: Claim::new(writer),
+            lines_lost: tutti_rt::tally().writer(),
             refused_off_thread: tutti_rt::tally().writer(),
             plugin_id: OnceLock::new(),
             timer: TimerState::new(),

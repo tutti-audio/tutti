@@ -12,8 +12,54 @@
 use super::state::{HostState, PosixFdEntry, TRANSPORT_QUEUE, TimerEntry};
 use std::sync::atomic::Ordering;
 use tutti_clap_ffi::{AudioPortsRescanFlags, HostCallbacks, LogSeverity, ParamsRescanFlags};
+use tutti_graph::{RtLevel, RtRecord, RtTarget};
 use tutti_plugin_ipc_ffi::FdId;
 use tutti_plugin_types::{Request, RescanScope, TrackInfo, TransportRequest};
+use tutti_rt::PushError;
+
+/// The graph's level for a CLAP severity: the one mapping, whether the line is
+/// emitted as a `tracing` event or carried to the node's log. Both misbehaving
+/// severities are errors; a severity CLAP does not name is a warning.
+pub(crate) fn rt_level(severity: LogSeverity) -> RtLevel {
+    match severity {
+        LogSeverity::Debug => RtLevel::Debug,
+        LogSeverity::Info => RtLevel::Info,
+        LogSeverity::Warning | LogSeverity::Unknown(_) => RtLevel::Warn,
+        LogSeverity::Error
+        | LogSeverity::Fatal
+        | LogSeverity::HostMisbehaving
+        | LogSeverity::PluginMisbehaving => RtLevel::Error,
+    }
+}
+
+impl HostState {
+    /// Emits `message` as a `tracing` event on target `tutti::plugin` at `level`,
+    /// with the plugin's id as the `plugin` field and, for a severity CLAP does
+    /// not name, its raw value as `severity`.
+    pub(crate) fn emit(&self, level: RtLevel, severity: Option<i32>, message: &str) {
+        let plugin = self.plugin_id.get().map_or("", String::as_str);
+        match (level, severity) {
+            (_, Some(raw)) => {
+                tracing::warn!(target: "tutti::plugin", plugin, severity = raw, "{message}");
+            }
+            (RtLevel::Error, None) => tracing::error!(target: "tutti::plugin", plugin, "{message}"),
+            (RtLevel::Warn, None) => tracing::warn!(target: "tutti::plugin", plugin, "{message}"),
+            (RtLevel::Info, None) => tracing::info!(target: "tutti::plugin", plugin, "{message}"),
+            (RtLevel::Debug | RtLevel::Trace, None) => {
+                tracing::debug!(target: "tutti::plugin", plugin, "{message}");
+            }
+        }
+    }
+
+    /// The plugin's log lines lost before a node could log them: the ring's
+    /// count, and the lines whose writer claim was refused, whose reader was
+    /// gone, or that came from a served pool task.
+    pub(crate) fn log_lines_lost(&self) -> u64 {
+        self.lines_ring_lost
+            .get()
+            .saturating_add(self.lines_lost.get())
+    }
+}
 
 impl HostCallbacks for HostState {
     fn is_main_thread(&self) -> bool {
@@ -25,45 +71,46 @@ impl HostCallbacks for HostState {
     }
 
     /// Emits one line as a `tracing` event on target `tutti::plugin`, with the
-    /// plugin's id as the `plugin` field. (An audio-thread line never gets
-    /// here: the FFI crate counts it through
-    /// [`log_dropped_on_audio_thread`](Self::log_dropped_on_audio_thread)
-    /// before decoding it, because building the `String` is itself one of the
-    /// allocations that guard exists to prevent.)
+    /// plugin's id as the `plugin` field. (A line from a thread holding the audio
+    /// claim never gets here: it goes to the plugin's node through
+    /// [`log_on_audio_thread`](Self::log_on_audio_thread), because building the
+    /// `String` is itself one of the allocations the audio thread must not make.)
     ///
     /// Debug maps to `DEBUG`, info to `INFO`, warning to `WARN`; error, fatal
-    /// and both misbehaving severities to `ERROR`. A severity CLAP does not
-    /// name is `WARN`, with the raw value in `severity`.
+    /// and both misbehaving severities to `ERROR` ([`rt_level`]). A severity
+    /// CLAP does not name is `WARN`, with the raw value in `severity`.
     fn log(&self, severity: LogSeverity, message: &str) {
-        let plugin = self.plugin_id.get().map_or("", String::as_str);
-        match severity {
-            LogSeverity::Debug => {
-                tracing::debug!(target: "tutti::plugin", plugin, "{message}");
-            }
-            LogSeverity::Info => {
-                tracing::info!(target: "tutti::plugin", plugin, "{message}");
-            }
-            LogSeverity::Warning => {
-                tracing::warn!(target: "tutti::plugin", plugin, "{message}");
-            }
-            LogSeverity::Error
-            | LogSeverity::Fatal
-            | LogSeverity::HostMisbehaving
-            | LogSeverity::PluginMisbehaving => {
-                tracing::error!(target: "tutti::plugin", plugin, "{message}");
-            }
-            LogSeverity::Unknown(raw) => {
-                tracing::warn!(target: "tutti::plugin", plugin, severity = raw, "{message}");
-            }
+        let raw = match severity {
+            LogSeverity::Unknown(raw) => Some(raw),
+            _ => None,
+        };
+        self.emit(rt_level(severity), raw, message);
+    }
+
+    /// `clap.log` from a thread holding the audio claim: the line goes to the
+    /// ring its Processor drains into the block's [`ProcessOutput`]. The ring's
+    /// writer has a claim of its own; a refused try, or a ring whose reader is
+    /// gone, counts a lost line beside the ring's own count
+    /// ([`log_lines_lost`](HostState::log_lines_lost)). Nothing here allocates,
+    /// locks or waits.
+    ///
+    /// [`ProcessOutput`]: tutti_plugin_types::ProcessOutput
+    fn log_on_audio_thread(&self, severity: LogSeverity, message: &str) {
+        let line = RtRecord::line(rt_level(severity), RtTarget::Plugin, message);
+        let pushed = self
+            .lines
+            .try_claim()
+            .map(|mut writer| writer.push(line).map_err(|r| r.error));
+        // A full ring counted the line itself.
+        if !matches!(pushed, Some(Ok(()) | Err(PushError::Full))) {
+            self.lines_lost.add(1);
         }
     }
 
-    /// `clap.log` is `[thread-safe]`, audio thread included, but emitting a
-    /// line allocates, so an audio-thread line is counted, not emitted
-    /// (visible through [`log_lines_dropped`](crate::ClapLoaded::log_lines_dropped)).
-    /// That loses the message text, a real cost.
-    fn log_dropped_on_audio_thread(&self) {
-        self.log_dropped.fetch_add(1, Ordering::Relaxed);
+    /// `clap.log` from a served pool task: counted, because many threads run
+    /// tasks at once and the audio thread waits for them.
+    fn log_counted_in_task(&self) {
+        self.lines_lost.add(1);
     }
 
     fn refused_off_thread_call(&self) {
@@ -229,8 +276,8 @@ mod tests {
     #[test]
     fn a_refused_off_thread_call_counts_on_its_own_instance() {
         let (one, other) = (
-            HostState::new(tutti_fixtures::main_thread()),
-            HostState::new(tutti_fixtures::main_thread()),
+            HostState::new(tutti_fixtures::main_thread()).0,
+            HostState::new(tutti_fixtures::main_thread()).0,
         );
         one.refused_off_thread_call();
         one.refused_off_thread_call();
@@ -238,11 +285,70 @@ mod tests {
         assert_eq!(other.refused_off_thread.get(), 0);
     }
 
+    /// Every severity maps to the one level, whether the line is emitted or
+    /// carried: both misbehaving severities and fatal are errors, and a severity
+    /// CLAP does not name is a warning.
+    #[test]
+    fn a_carried_line_has_the_level_its_severity_maps_to() {
+        let (state, mut reader) = HostState::new(tutti_fixtures::main_thread());
+        let cases = [
+            (LogSeverity::Debug, RtLevel::Debug),
+            (LogSeverity::Info, RtLevel::Info),
+            (LogSeverity::Warning, RtLevel::Warn),
+            (LogSeverity::Error, RtLevel::Error),
+            (LogSeverity::Fatal, RtLevel::Error),
+            (LogSeverity::HostMisbehaving, RtLevel::Error),
+            (LogSeverity::PluginMisbehaving, RtLevel::Error),
+            (LogSeverity::Unknown(99), RtLevel::Warn),
+        ];
+        for (severity, level) in cases {
+            state.log_on_audio_thread(severity, "a line");
+            let line = reader.pop().expect("the line is queued");
+            assert_eq!(
+                (line.level(), line.text(), line.target()),
+                (level, Some("a line"), RtTarget::Plugin),
+                "{severity:?}"
+            );
+        }
+        assert_eq!(state.log_lines_lost(), 0);
+    }
+
+    /// **A line the host lost is one count whichever way it was lost**: a full
+    /// ring counts it itself, a refused writer claim and a pool task's line
+    /// are counted beside it, and the total is the sum with nothing counted
+    /// twice.
+    #[test]
+    fn a_lost_line_is_one_count_whichever_way_it_was_lost() {
+        let (state, _reader) = HostState::new(tutti_fixtures::main_thread());
+        // 64 fit; the next 3 are the ring's loss.
+        for _ in 0..67 {
+            state.log_on_audio_thread(LogSeverity::Info, "a line");
+        }
+        assert_eq!(state.log_lines_lost(), 3, "the full ring");
+        // Another thread holds the writer's claim: the line is refused.
+        let held = state.lines.try_claim().expect("the claim is free");
+        state.log_on_audio_thread(LogSeverity::Info, "a line");
+        drop(held);
+        assert_eq!(state.log_lines_lost(), 4, "the refused claim");
+        state.log_counted_in_task();
+        state.log_counted_in_task();
+        assert_eq!(state.log_lines_lost(), 6, "the pool task's lines");
+    }
+
+    /// A line whose reader is gone is lost and counted, not silently queued.
+    #[test]
+    fn a_line_with_no_reader_is_counted_lost() {
+        let (state, reader) = HostState::new(tutti_fixtures::main_thread());
+        drop(reader);
+        state.log_on_audio_thread(LogSeverity::Info, "a line");
+        assert_eq!(state.log_lines_lost(), 1);
+    }
+
     /// An audio-ports rescan asks for a restart only when a flag that changes a
     /// buffer's shape is set; a cosmetic name change asks for nothing.
     #[test]
     fn a_ports_rescan_asks_for_a_restart_only_for_a_change_of_shape() {
-        let state = HostState::new(tutti_fixtures::main_thread());
+        let state = HostState::new(tutti_fixtures::main_thread()).0;
 
         state.audio_ports_rescan(AudioPortsRescanFlags::NAMES);
         assert_eq!(tutti_plugin_types::taken(&state.requests).count(), 0);
@@ -257,7 +363,7 @@ mod tests {
     /// excuse it.
     #[test]
     fn every_non_name_ports_flag_asks_for_a_restart() {
-        let state = HostState::new(tutti_fixtures::main_thread());
+        let state = HostState::new(tutti_fixtures::main_thread()).0;
         for flag in [
             AudioPortsRescanFlags::FLAGS,
             AudioPortsRescanFlags::CHANNEL_COUNT,
@@ -276,7 +382,7 @@ mod tests {
     /// which the lifecycle serves with the plugin deactivated.
     #[test]
     fn a_full_parameter_rescan_is_its_own_scope() {
-        let state = HostState::new(tutti_fixtures::main_thread());
+        let state = HostState::new(tutti_fixtures::main_thread()).0;
         state.params_rescan(ParamsRescanFlags::VALUES);
         let got: Vec<_> = tutti_plugin_types::taken(&state.requests).collect();
         assert_eq!(got, [Request::RescanParams(RescanScope::Values)]);
@@ -290,7 +396,7 @@ mod tests {
     /// an I/O change the lifecycle serves with a restart.
     #[test]
     fn a_note_ports_rescan_asks_for_a_restart() {
-        let state = HostState::new(tutti_fixtures::main_thread());
+        let state = HostState::new(tutti_fixtures::main_thread()).0;
         state.note_ports_rescan();
         let got: Vec<_> = tutti_plugin_types::taken(&state.requests).collect();
         assert_eq!(got, [Request::IoChanged]);
@@ -299,7 +405,7 @@ mod tests {
     /// A take returns the last resize request once, then none.
     #[test]
     fn a_resize_request_is_taken_once() {
-        let state = HostState::new(tutti_fixtures::main_thread());
+        let state = HostState::new(tutti_fixtures::main_thread()).0;
         assert_eq!(state.gui.take_resize(), None);
         assert!(state.gui_request_resize(640, 480));
         assert!(state.gui_request_resize(800, 600));
@@ -311,7 +417,7 @@ mod tests {
     /// the word empty for it, never clears it afterwards.
     #[test]
     fn a_resize_request_after_a_take_is_seen_by_the_next_take() {
-        let state = HostState::new(tutti_fixtures::main_thread());
+        let state = HostState::new(tutti_fixtures::main_thread()).0;
         assert!(state.gui_request_resize(640, 480));
         assert_eq!(state.gui.take_resize(), Some([640, 480]));
         assert!(state.gui_request_resize(1024, 768));
@@ -321,7 +427,7 @@ mod tests {
     /// Two rescans between takes keep both requests, each once.
     #[test]
     fn rescans_between_takes_accumulate_rather_than_overwrite() {
-        let state = HostState::new(tutti_fixtures::main_thread());
+        let state = HostState::new(tutti_fixtures::main_thread()).0;
 
         state.params_rescan(ParamsRescanFlags::VALUES);
         state.params_rescan(ParamsRescanFlags::TEXT | ParamsRescanFlags::VALUES);
@@ -338,7 +444,7 @@ mod tests {
     /// A restart, a callback, a latency and a tail change each reach the word.
     #[test]
     fn the_plain_callbacks_raise_their_requests() {
-        let state = HostState::new(tutti_fixtures::main_thread());
+        let state = HostState::new(tutti_fixtures::main_thread()).0;
         state.request_restart();
         state.request_callback();
         state.latency_changed();

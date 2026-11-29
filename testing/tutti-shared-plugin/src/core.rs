@@ -108,8 +108,8 @@
 //!
 //! Only the VST3 Rust shell has an editor, on every platform (it draws nothing
 //! and ignores its parent; only the run-loop registrations are Linux's), and its behaviour is the second
-//! byte of the state's mode word (`mode | editor << 8`; 0 when a blob leaves it
-//! out): `EDITOR_NONE` offers no view; `EDITOR_TIDY` registers one run-loop
+//! nibble of the state's mode word (`mode | editor << 8`, the nibble at bit 8; 0
+//! when a blob leaves it out): `EDITOR_NONE` offers no view; `EDITOR_TIDY` registers one run-loop
 //! timer and one file descriptor when the view is attached, as VSTGUI does on
 //! Linux, and unregisters both when it is removed; `EDITOR_LEAKY` registers the
 //! same and never unregisters them. The host's run-loop bookkeeping is the
@@ -118,6 +118,14 @@
 //! `EDITOR_LIVE` registers as `EDITOR_TIDY` does and is interactive (see its
 //! constant). The view also aborts the
 //! process if `removed` runs on a thread other than the one `attached` did.
+//!
+//! # Lines
+//!
+//! The nibble at bit 12 of the mode word (`mode | editor << 8 | lines << 12`) is
+//! the number of log lines the plugin writes in every `process` call and every
+//! parameter flush: 0 (the default) to 15. A line is `LOG_LINE`, whatever the
+//! count, at the format's warning severity. Only the CLAP shell has a host log
+//! to write to; the other shells keep the number and write nothing.
 //!
 //! # Notice
 //!
@@ -347,6 +355,10 @@ pub const EDITOR_LATE: u32 = 4;
 pub const EDITOR_LIVE: u32 = 5;
 /// Number of editor behaviours.
 pub const EDITORS: u32 = 6;
+/// Most log lines a state can ask for in every `process` or flush (see "Lines").
+pub const MAX_LOG_LINES: u32 = 15;
+/// The text of every log line the plugin writes (see "Lines").
+pub const LOG_LINE: &std::ffi::CStr = c"shared plugin log line";
 /// The plugin raises nothing of its own accord.
 pub const NOTICE_NONE: u32 = 0;
 /// Every state load raises one notice to the host, from the control thread:
@@ -628,6 +640,7 @@ pub struct Core {
     mode: AtomicU32,
     fault: AtomicU32,
     editor: AtomicU32,
+    lines: AtomicU32,
     notice: AtomicU32,
     tail: AtomicU32,
     rings: AtomicU32,
@@ -766,6 +779,7 @@ impl Core {
             mode: z(),
             fault: z(),
             editor: z(),
+            lines: z(),
             notice: z(),
             tail: z(),
             rings: z(),
@@ -791,6 +805,12 @@ impl Core {
     /// The editor behaviour a state load selected (`EDITOR_*`).
     pub fn editor(&self) -> u32 {
         self.editor.load(Relaxed)
+    }
+
+    /// The log lines a state load selected for every `process` and flush
+    /// (see "Lines").
+    pub fn lines(&self) -> u32 {
+        self.lines.load(Relaxed)
     }
 
     /// The tail the plugin reports, in the formats' raw frames: [`TAIL`], the
@@ -1280,6 +1300,7 @@ impl Core {
         let word = self.mode.load(Relaxed)
             | self.fault.load(Relaxed) << 4
             | self.editor.load(Relaxed) << 8
+            | self.lines.load(Relaxed) << 12
             | self.notice.load(Relaxed) << 16
             | (self.tail.load(Relaxed) | self.rings.load(Relaxed) << 4) << 24;
         b.extend_from_slice(&word.to_le_bytes());
@@ -1343,9 +1364,10 @@ impl Core {
         if word(0) != MAGIC {
             return Err(BadState);
         }
-        let (mode, editor, notice, tail, rings, fault) = (
+        let (mode, editor, lines, notice, tail, rings, fault) = (
             word(4) & 0xF,
-            (word(4) >> 8) & 0xFF,
+            (word(4) >> 8) & 0xF,
+            (word(4) >> 12) & 0xF,
             (word(4) >> 16) & 0xFF,
             (word(4) >> 24) & 0xF,
             word(4) >> 28,
@@ -1365,6 +1387,7 @@ impl Core {
         }
         self.mode.store(mode, Relaxed);
         self.editor.store(editor, Relaxed);
+        self.lines.store(lines, Relaxed);
         self.notice.store(notice, Relaxed);
         self.tail.store(tail, Relaxed);
         self.rings.store(rings, Relaxed);
@@ -1445,6 +1468,22 @@ mod tests {
         assert_eq!(core.editor(), EDITOR_LEAKY);
         let saved = core.save();
         assert_eq!(&saved[4..8], &(3 | EDITOR_LEAKY << 8).to_le_bytes());
+        blob[4..8].copy_from_slice(&(EDITORS << 8).to_le_bytes());
+        assert!(core.load(&blob).is_err());
+    }
+
+    #[test]
+    fn the_lines_nibble_round_trips_beside_the_editor() {
+        let core = Core::new();
+        let mut blob = core.save();
+        blob[4..8].copy_from_slice(&(3 | EDITOR_LEAKY << 8 | MAX_LOG_LINES << 12).to_le_bytes());
+        core.load(&blob).unwrap();
+        assert_eq!((core.editor(), core.lines()), (EDITOR_LEAKY, MAX_LOG_LINES));
+        assert_eq!(
+            &core.save()[4..8],
+            &(3 | EDITOR_LEAKY << 8 | MAX_LOG_LINES << 12).to_le_bytes()
+        );
+        // An editor past the last behaviour is refused, not read as lines.
         blob[4..8].copy_from_slice(&(EDITORS << 8).to_le_bytes());
         assert!(core.load(&blob).is_err());
     }

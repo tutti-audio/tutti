@@ -160,6 +160,18 @@ pub fn patch_level(mut blob: Vec<u8>, level: f64) -> Vec<u8> {
     blob
 }
 
+/// `blob` with the number of log lines the plugin writes in every `process`
+/// call set (the nibble at bit 12 of the mode word), keeping the rest of it.
+#[must_use]
+pub fn patch_lines(mut blob: Vec<u8>, lines: u32) -> Vec<u8> {
+    let at = MAGIC.len();
+    let mut word = [0u8; 4];
+    word.copy_from_slice(&blob[at..at + 4]);
+    let kept = u32::from_le_bytes(word) & !(0xF << 12);
+    blob[at..at + 4].copy_from_slice(&(kept | lines << 12).to_le_bytes());
+    blob
+}
+
 /// `blob` with its mode word set.
 #[must_use]
 pub fn patch_mode(mut blob: Vec<u8>, mode: Mode) -> Vec<u8> {

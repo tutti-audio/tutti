@@ -358,7 +358,7 @@ where
                         Rendered::Failed(why) => Some(why),
                         _ => None,
                     };
-                    this.causes.take(&this.out, why);
+                    this.causes.take(&this.out, why, at, size);
                 }
                 slept &= rendered == Rendered::Ran && asleep(&this.out, &outs);
                 if rendered == Rendered::Ran {
@@ -549,7 +549,7 @@ where
                 Rendered::Failed(why) => Some(why),
                 _ => None,
             };
-            this.causes.take(&this.out, why);
+            this.causes.take(&this.out, why, 0, size);
         }
         this.causes.finish(&io);
         if processed {

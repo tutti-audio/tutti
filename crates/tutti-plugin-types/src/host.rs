@@ -514,6 +514,16 @@ pub trait Control: EditorWindow {
     /// its own impl.
     fn refused_off_thread_calls(&self) -> tutti_units::Calls;
 
+    /// How many of the plugin's own log lines the host lost before a node
+    /// could log them, over the plugin's life: [`Losses::lost`](tutti_units::Losses::lost).
+    /// Monotonic. This is the plugin's side of a line's loss (a full queue
+    /// between the plugin and the block, a line the host could not take, a
+    /// line logged where the host only counts); the node's own side, a line a
+    /// call had no record slot for, is counted by the graph at the node.
+    /// Required, because zero is a claim: a format whose host carries no line
+    /// says `0` in its own impl.
+    fn log_lines_lost(&self) -> tutti_units::Losses;
+
     /// Gives the plugin's host the [`ProcessWake`] to raise when the plugin
     /// asks to be processed again (CLAP's `request_process`, which a plugin
     /// that returned `CLAP_PROCESS_SLEEP` calls from any thread). Any thread;
@@ -1112,6 +1122,10 @@ impl<W: Wraps> Control for W {
 
     fn refused_off_thread_calls(&self) -> tutti_units::Calls {
         self.plugin().refused_off_thread_calls()
+    }
+
+    fn log_lines_lost(&self) -> tutti_units::Losses {
+        self.plugin().log_lines_lost()
     }
 
     fn bind_wake(&self, wake: ProcessWake) {

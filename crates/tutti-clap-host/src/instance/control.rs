@@ -550,6 +550,13 @@ impl Control for ClapLoaded {
         tutti_units::Calls::new(self.host_state.refused_off_thread.get())
     }
 
+    /// The plugin's `clap.log` lines the host lost before a node could log
+    /// them: a full ring, a refused or dead writer claim, and the lines of a
+    /// served pool task, which are only counted.
+    fn log_lines_lost(&self) -> tutti_units::Losses {
+        tutti_units::Losses::lost(self.host_state.log_lines_lost())
+    }
+
     /// What the plugin's `request_process` raises: CLAP's `SLEEP` status is
     /// the plugin's word that it needs no `process` until it asks.
     fn bind_wake(&self, wake: ProcessWake) {

@@ -911,6 +911,11 @@ macro_rules! fake_control {
                 tutti_units::Calls::new(self.shared.refused_off_thread.load(Ordering::Relaxed))
             }
 
+            /// The fake carries no log line.
+            fn log_lines_lost(&self) -> tutti_units::Losses {
+                tutti_units::Losses::NONE
+            }
+
             /// The first binding stands, as in a format host.
             fn bind_wake(&self, wake: crate::ProcessWake) {
                 let _ = self.shared.process_wake.set(wake);
