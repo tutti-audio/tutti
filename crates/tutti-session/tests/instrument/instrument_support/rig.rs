@@ -3,23 +3,38 @@
 use tutti_buffers::ChannelLayout;
 use tutti_buffers::InterleavedMut;
 use tutti_buffers::MaxBlock;
-use tutti_graph::NodeKey;
-use tutti_session::MainOutput;
-use tutti_session::{InstrumentHandle, Session};
+use tutti_graph::{NodeConfig, NodeKey};
+use tutti_midi_runtime::MidiKeys;
+use tutti_session::WireStart;
+use tutti_session::{Graph, InstrumentDecl, InstrumentHandle, IntoPatch, MainOutput, Session};
 use tutti_ump::Ump;
 use tutti_units::Moment;
-use tutti_units::{SampleRate, Samples};
+use tutti_units::{Amplitude, SampleRate, Samples};
 
 pub(crate) const RATE: SampleRate = SampleRate::SR_48K;
 /// The frames a render call hands over; also the session's largest block.
 pub(crate) const BLOCK: usize = 128;
+
+/// The key an instrument is declared under.
+const KEY: &str = "instrument";
+
+/// What plays the instrument and sets its strip's gain: a declaration the rig
+/// patches again to move the gain, or the handle of a hosted plugin (a plugin
+/// is made an instrument by `Session::instrument`, not declared).
+pub(crate) enum Played {
+    Declared {
+        keys: MidiKeys,
+        regain: Box<dyn Fn(&mut Session, Amplitude)>,
+    },
+    Handle(InstrumentHandle),
+}
 
 pub(crate) struct Rig {
     pub session: Session,
     pub node: NodeKey,
     /// The key of the hosted plugin the instrument is, when it is one.
     pub plugin: Option<tutti_session::Key<tutti_session::AnyPlugin>>,
-    pub handle: InstrumentHandle,
+    pub played: Played,
     /// Left channel of everything rendered, from frame 0.
     pub left: Vec<f32>,
     /// Right channel.
@@ -37,36 +52,77 @@ pub(crate) fn offline_session() -> Session {
 }
 
 impl Rig {
-    /// Makes `node` (already in `session`) an instrument and wires its strip
-    /// to the outputs.
-    pub(crate) fn new(mut session: Session, node: NodeKey) -> Result<Self, tutti_session::Error> {
-        let handle = session.instrument(node)?;
-        Ok(Self::wired(session, handle))
+    /// A rig over an instrument declared from `config` under one key, its
+    /// strip wired to the main output.
+    pub(crate) fn declared<C>(mut session: Session, config: C) -> Self
+    where
+        C: NodeConfig<f32>,
+        InstrumentDecl<&'static str, C>: IntoPatch<&'static str, Graph<f32>>,
+    {
+        let patch = move |gain: Amplitude| {
+            let instrument = InstrumentDecl::new(KEY, config.clone()).initial_gain(gain);
+            let wire = (&instrument).connect(MainOutput);
+            (instrument, wire)
+        };
+        session
+            .patch(patch(Amplitude::UNITY))
+            .expect("an instrument declares");
+        let keys = session.take_keys(&KEY).expect("an instrument has keys");
+        let node = session.key::<C>(&KEY).expect("declared").erase();
+        let regain = Box::new(move |session: &mut Session, gain| {
+            session.patch(patch(gain)).expect("the gain is a value");
+        });
+        Self::played(session, node, Played::Declared { keys, regain })
     }
 
-    /// A rig over a handle the session already made, its strip wired to the
-    /// outputs here.
-    pub(crate) fn wired<N: ?Sized>(mut session: Session, handle: InstrumentHandle<N>) -> Self {
+    /// A rig over the plugin `node` of `session`, made an instrument with its
+    /// strip wired to the outputs.
+    pub(crate) fn new(mut session: Session, node: NodeKey) -> Result<Self, tutti_session::Error> {
+        let handle = session.instrument(node)?;
         session
             .graph()
             .connect(handle.output(), MainOutput)
             .unwrap();
-        Self::played(session, handle)
+        Ok(Self::played(session, node, Played::Handle(handle.erase())))
     }
 
-    /// A rig over a handle whose strip is wired to the outputs already
-    /// (`add_instrument` does it).
-    pub(crate) fn played<N: ?Sized>(mut session: Session, handle: InstrumentHandle<N>) -> Self {
-        let handle = handle.erase();
+    fn played(mut session: Session, node: NodeKey, played: Played) -> Self {
         let _ = session.update();
         Self {
             session,
-            node: handle.node().erase(),
+            node,
             plugin: None,
-            handle,
+            played,
             left: Vec::new(),
             right: Vec::new(),
             origin: 0,
+        }
+    }
+
+    /// The keys that play the instrument.
+    pub(crate) fn keys(&self) -> &MidiKeys {
+        match &self.played {
+            Played::Declared { keys, .. } => keys,
+            Played::Handle(handle) => handle.keys(),
+        }
+    }
+
+    /// The keys, to send with.
+    pub(crate) fn keys_mut(&mut self) -> &mut MidiKeys {
+        match &mut self.played {
+            Played::Declared { keys, .. } => keys,
+            Played::Handle(handle) => handle.keys_mut(),
+        }
+    }
+
+    /// Sets the strip's gain.
+    pub(crate) fn set_gain(&mut self, gain: Amplitude) {
+        match &self.played {
+            Played::Declared { regain, .. } => regain(&mut self.session, gain),
+            Played::Handle(handle) => self
+                .session
+                .set(handle.gain().to(gain))
+                .expect("the strip is in the graph"),
         }
     }
 
@@ -132,8 +188,7 @@ impl Rig {
     /// The queue's clock is the origin a frame is measured from.
     pub(crate) fn clock_of(&self, frame: usize) -> Moment {
         assert!(frame >= self.frame(), "frame {frame} is already rendered");
-        self.handle
-            .keys()
+        self.keys()
             .clock()
             .expect("the queue is prepared")
             .after(Samples::new(frame - self.frame()))
@@ -143,8 +198,7 @@ impl Rig {
     /// engine's clock.
     pub(crate) fn at(&mut self, frame: usize, ump: Ump) {
         let moment = self.clock_of(frame);
-        self.handle
-            .keys_mut()
+        self.keys_mut()
             .push(moment, ump)
             .expect("the queue has room");
     }

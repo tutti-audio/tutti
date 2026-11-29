@@ -8,11 +8,11 @@ use crate::common::{Seen, Tap, blocks, offline};
 use tutti_buffers::ChannelLayout;
 use tutti_fixtures::midi;
 use tutti_graph::{
-    Cx, EventCapacity, ForkByClone, InstrumentNode, IntoNode, Io, Node, NodeParts, Prepare, Shape,
-    Status,
+    Cx, EventCapacity, ForkByClone, HostValues, Initials, InstrumentNode, IntoNode, Io, Node,
+    NodeConfig, NodeParts, Prepare, Shape, Status,
 };
 use tutti_midi_runtime::TimedMidiEvent;
-use tutti_session::{MidiError, Session};
+use tutti_session::{EventInletDecl, InstrumentDecl, Mention, MidiError, Session, WireStart};
 #[cfg(feature = "serde")]
 use tutti_ump::MidiGroup;
 use tutti_ump::{MidiChannel, NoteNumber, NoteVelocity, Voice2};
@@ -40,6 +40,22 @@ impl IntoNode for Probe {
     }
 }
 impl InstrumentNode<f32> for Probe {}
+
+/// What makes a [`Probe`]: it has no value or structure to compare.
+#[derive(Clone)]
+struct ProbeConfig;
+impl NodeConfig<f32> for ProbeConfig {
+    type Node = Probe;
+    fn build(&self, _: &HostValues) -> Probe {
+        Probe(ForkByClone(Five))
+    }
+    fn same_structure(&self, _: &Self) -> bool {
+        true
+    }
+    fn initials(&self) -> Initials {
+        Initials::default()
+    }
+}
 // --- Recording a take --------------------------------------------------------
 
 /// A silent stereo source that declares 256 frames of latency, so the graph's
@@ -105,20 +121,19 @@ fn a_take_records_the_live_input_on_its_frames_and_the_target_still_hears_it() {
 #[test]
 fn a_take_of_an_instrument_records_what_its_handle_plays() {
     let mut s = offline();
-    let mut synth = s
-        .add_instrument(Probe(ForkByClone(Five)))
+    s.patch(InstrumentDecl::new("synth", ProbeConfig))
         .expect("an instrument");
+    let mut keys = s.take_keys(&"synth").expect("an instrument has keys");
+    let node = s.key::<ProbeConfig>(&"synth").expect("declared");
     let mut take = s
         .midi()
-        .tap(synth.node(), EventCapacity::of(64))
+        .tap(node, EventCapacity::of(64))
         .expect("an instrument takes MIDI");
     let _ = s.update();
     let (c, k) = (MidiChannel::of(2), NoteNumber::of(60));
-    synth
-        .keys_mut()
-        .note_on(Frame::new(600), c, k, NoteVelocity::CENTER)
+    keys.note_on(Frame::new(600), c, k, NoteVelocity::CENTER)
         .unwrap();
-    synth.keys_mut().note_off(Frame::new(900), c, k).unwrap();
+    keys.note_off(Frame::new(900), c, k).unwrap();
     blocks(&mut s, 3);
     let got: Vec<_> = take.drain().map(|e| (e.frame, e.ump)).collect();
     assert_eq!(
@@ -135,10 +150,9 @@ fn a_take_of_an_instrument_records_what_its_handle_plays() {
 #[test]
 fn an_instrument_has_its_handles_keys_and_no_second_live_input() {
     let mut s = offline();
-    let synth = s
-        .add_instrument(Probe(ForkByClone(Five)))
+    s.patch(InstrumentDecl::new("synth", ProbeConfig))
         .expect("an instrument");
-    let key = synth.node().erase();
+    let key = s.key::<ProbeConfig>(&"synth").expect("declared").erase();
     assert!(matches!(
         s.midi().input(key),
         Err(MidiError::InstrumentKeys(n)) if n == key
@@ -178,26 +192,28 @@ fn a_node_whose_live_input_has_its_keys_is_not_made_an_instrument() {
     );
 }
 
-/// **The instrument's key is typed, so a source of the caller's own wires into
-/// its event input** (`event_input` is a method of `Key`, which an erased
-/// `NodeKey` has not).
+/// **A source of the patch's own wires into the instrument's event input**
+/// (`InstrumentDecl::event_input`), beside the queue its keys fill.
 #[test]
-fn an_instruments_typed_key_takes_a_wire_of_the_callers_own() {
+fn an_instruments_event_input_takes_a_wire_of_the_patchs_own() {
     let mut s = offline();
-    let synth = s
-        .add_instrument(Probe(ForkByClone(Five)))
-        .expect("an instrument");
-    let (node, _writer) = tutti_graph::EventInletNode::pair(EventCapacity::of(8));
-    let inlet = s.graph().add(node);
-    s.graph()
-        .connect(inlet.event_output(0), synth.node().event_input(0))
+    let synth = InstrumentDecl::new("synth", ProbeConfig);
+    let wire = Mention::new("inlet")
+        .event_output(0)
+        .connect(synth.event_input(0));
+    let patched = s
+        .patch((
+            synth,
+            EventInletDecl::new("inlet", EventCapacity::of(8)),
+            wire,
+        ))
         .expect("the instrument's main event input takes a second source");
-    assert!(
-        s.graph_ref()
-            .sources(synth.node().event_input(0))
-            .unwrap()
-            .contains(&inlet.event_output(0)),
-        "the caller's wire is one of the input's sources"
+    assert!(patched.dormant.is_empty(), "{:?}", patched.dormant);
+    let node = s.key::<ProbeConfig>(&"synth").expect("declared");
+    assert_eq!(
+        s.graph_ref().sources(node.event_input(0)).unwrap().len(),
+        2,
+        "the queue and the patch's inlet"
     );
 }
 
