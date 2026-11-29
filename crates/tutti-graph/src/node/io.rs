@@ -422,6 +422,17 @@ impl<'a, F: Float> Io<'a, F> {
         }
     }
 
+    /// Counts `n` lines of `level` for `target` in this call's log loss, the
+    /// count a record past the call's slots goes to: lines the node held no
+    /// room to [`log_line`](Self::log_line). Lines the block's filter would
+    /// not take are not counted. Audio thread: one add.
+    #[inline]
+    pub fn count_lost_lines(&self, target: RtTarget, level: RtLevel, n: u64) {
+        if let Some(log) = self.log {
+            log.lose(target, level, n);
+        }
+    }
+
     #[inline]
     fn log_to(
         &self,
