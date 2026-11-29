@@ -154,7 +154,7 @@ pub enum PluginLearnError {
 /// came from another plugin), while [`PluginCrashed`](Self::PluginCrashed) means
 /// stop using this plugin and [`NoStateRoute`](Self::NoStateRoute) means never
 /// offer the operation again for this backend.
-#[derive(thiserror::Error, Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(thiserror::Error, Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub enum StateError {

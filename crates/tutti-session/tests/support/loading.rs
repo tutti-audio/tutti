@@ -95,6 +95,29 @@ pub(crate) fn catalog_of(plugin: &PluginRef) -> (Catalog, PluginId, tempfile::Te
     (catalog, id, dir)
 }
 
+/// A catalog that probed the shared plugin's VST3 bundle, served from a
+/// `plugin-server`, and the id the bundle names in it.
+pub(crate) fn vst3_catalog() -> (Catalog, PluginId, tempfile::TempDir) {
+    tutti_fixtures::set_env("TUTTI_PLUGIN_SERVER", tutti_fixtures::plugin_server());
+    let module = tutti_fixtures::vst3_module();
+    let bundle = tutti_plugin_types::bundle::bundle_dir_of(
+        &module,
+        tutti_plugin_types::bundle::ModuleKind::Vst3,
+    )
+    .expect("a .vst3 bundle around the module");
+    catalog_of(&PluginRef::file(bundle.to_path_buf()))
+}
+
+/// An offline session builder with stereo outputs at the default rate and
+/// block dates in frames: what a test of the shared VST3 plugin adds its own
+/// options to.
+pub(crate) fn offline_stereo() -> tutti_session::SessionBuilder {
+    Session::builder()
+        .outputs_floor(tutti_buffers::ChannelLayout::STEREO)
+        .sample_rate(tutti_units::SampleRate::DEFAULT)
+        .block_dates(tutti_session::BlockDates::Frames)
+}
+
 /// The CLAP id of the plugin `plugin` names: the text a test compares with the
 /// reference plugin's constants.
 ///

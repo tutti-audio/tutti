@@ -1988,22 +1988,37 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
                 } => {
                     self.land_snapshot(node, &token, asked, state);
                 }
-                Arrival::Landed { node, gate, mirror } => self.land_loaded(node, &gate, mirror),
+                Arrival::Landed {
+                    node,
+                    gate,
+                    pending,
+                    mirror,
+                } => self.land_loaded(node, &gate, &pending, mirror),
             }
         }
     }
 
-    /// A state restore or a preset load the plugin took: reads its parameters
-    /// again, and loads `mirror` into its editor-only in-process instance on the
+    /// A state restore or a preset load the plugin took: sends the `pending`
+    /// writes of the restored state, reads the parameters again, and loads
+    /// `mirror` into its editor-only in-process instance on the
     /// main thread at the next update. A note of a plugin the node no longer
     /// hosts is dropped.
-    fn land_loaded(&mut self, node: NodeKey, gate: &Gate, mirror: Option<crate::PeerState>) {
+    fn land_loaded(
+        &mut self,
+        node: NodeKey,
+        gate: &Gate,
+        pending: &[(ParamId, Normalized)],
+        mirror: Option<crate::PeerState>,
+    ) {
         let Some(hosted) = self.graph.plugins.get(&node) else {
             return;
         };
         if !hosted.gate.is(gate) {
             return;
         }
+        // The writes the state does not hold, after it: the load made every write
+        // before it stale, so these are the plugin's wanted values.
+        hosted.writes.send_each(&hosted.handle, pending);
         hosted.refresh_values();
         if let Some(state) = mirror {
             let handle = hosted.handle.clone();
@@ -2899,6 +2914,7 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
                     Arc::clone(&hosted.snapshot_token),
                     hosted.timeouts(),
                     hosted.panicked_round_trips.writer(),
+                    Race::of(hosted, &self.plugins.timer, now, hosted.timeouts().state),
                 )
             });
 
@@ -2955,7 +2971,7 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
                     },
                 ));
             }
-            if let Some((handle, token, timeouts, panics)) = snapshot {
+            if let Some((handle, token, timeouts, panics, race)) = snapshot {
                 let asked = now;
                 let post = self.plugins.inbox.post();
                 // The save is awaited on the executor: the plugin's answer wakes it, and no
@@ -2969,8 +2985,21 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
                         }) else {
                             return;
                         };
-                        // An answer cancelled unanswered is a plugin whose hosting ended.
-                        let state = asking.await.unwrap_or(Err(StateError::PluginCrashed));
+                        // Bounded as every call is: a plugin that never answers ends the
+                        // snapshot at its deadline, freeing the token.
+                        let state =
+                            Awaiting::new(asking, race)
+                                .await
+                                .map_err(|error| match error {
+                                    crate::PeerError::Refused(error) => error,
+                                    crate::PeerError::TimedOut => StateError::Stalled {
+                                        after: timeouts.state,
+                                    },
+                                    crate::PeerError::Unsupported => StateError::NoStateRoute,
+                                    // The plugin's hosting ended or its node went: the snapshot
+                                    // lands nowhere.
+                                    _ => StateError::PluginCrashed,
+                                });
                         post.snapshot(node, token, asked, state);
                     });
             }

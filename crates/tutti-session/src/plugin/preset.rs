@@ -17,7 +17,6 @@ use std::task::{Context, Poll};
 use tutti_graph::NodeKey;
 use tutti_plugin_types::{MainThreadMarker, PresetError, PresetId, PresetSupport};
 
-use super::state::Landing;
 use super::{AnyPlugin, Awaiting, HostedPlugin, Race};
 use crate::{AppKey, Clock, Key, KeyError, ListedPreset, PeerError, Session};
 
@@ -48,9 +47,10 @@ pub enum PresetStartError<K> {
 /// **The session's mirror of the plugin's parameters follows at the next
 /// [`update`](Session::update) after the future resolves.**
 ///
-/// Dropped after the call was sent, it is not recalled: **the plugin may still
-/// load the preset**, and the session's mirror is stale until the parameters
-/// are read again.
+/// **The call is sent when the method is called, not at the first poll, and
+/// dropping the future loses only the answer**: the plugin loads the preset, and
+/// the session follows the plugin's answer from its inbox whatever became of the
+/// future, reading the parameters again at the next update.
 ///
 /// # Errors
 ///
@@ -62,12 +62,12 @@ pub enum PresetStartError<K> {
 /// ([`Unlisted`](PresetError::Unlisted), [`Refused`](PresetError::Refused), a
 /// full queue, a failed server);
 /// [`Released`](PeerError::Released) when its node was removed or its plugin
-/// replaced before it answered.
+/// replaced and the future saw no answer by then: an answer that arrived first
+/// is the answer.
 #[must_use = "a load is answered only when it is awaited"]
 #[derive(Debug)]
 pub struct LoadPreset {
     call: Awaiting<(), PresetError>,
-    landing: Option<Landing>,
 }
 
 /// # Panics
@@ -77,14 +77,7 @@ impl Future for LoadPreset {
     type Output = Result<(), PeerError<PresetError>>;
 
     fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
-        let this = &mut *self;
-        Pin::new(&mut this.call).poll(cx).map_ok(|()| {
-            let landing = this
-                .landing
-                .take()
-                .expect("a future is not polled once ready");
-            landing.land(None);
-        })
+        Pin::new(&mut self.call).poll(cx)
     }
 }
 
@@ -165,9 +158,15 @@ impl<K: AppKey, C: Clock<Float = f32>> Session<K, C> {
     ) -> LoadPreset {
         let asked = tutti_platform::Instant::now();
         let race = Race::of(hosted, &self.plugins.timer, asked, hosted.timeouts().state);
+        let answer = self.followed(
+            node,
+            hosted,
+            hosted.handle.load_preset(id),
+            Vec::new(),
+            None,
+        );
         LoadPreset {
-            call: Awaiting::new(hosted.handle.load_preset(id), race),
-            landing: Some(Landing::of(self, node, hosted)),
+            call: Awaiting::new(answer, race),
         }
     }
 }

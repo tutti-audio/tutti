@@ -256,3 +256,27 @@ fn a_replayed_write_the_plugin_did_not_answer_for_is_owed_and_sent_again() {
     let _ = s.update();
     assert_eq!(cells.sent.lock().len(), 1, "owed once");
 }
+
+/// **A restore whose future was dropped at once still has its follow-up when
+/// the plugin's answer arrives**: the call was sent, so the plugin loaded the
+/// state, and the session sends the state's pending writes (the plugin holds
+/// their exact values), whatever became of the future. The follow-up is the
+/// plugin inbox's, run by the update that finds the answer.
+#[test]
+fn a_dropped_restore_still_sends_its_pending_writes() {
+    use std::sync::atomic::Ordering::SeqCst;
+    let (mut s, key, cells) = hosted_answering();
+    let id = tutti_units::ParamId::new(7);
+    let value = tutti_units::Normalized::of(0.625);
+    cells.refuse.store(Inert::TAKES, SeqCst);
+    let saved = Saved::with_pending(PeerState::of_plugin(plugin(), vec![1]), vec![(id, value)]);
+    drop(restore(&s, key, saved).unwrap());
+    // The follow-up task has the plugin's answer; the update lands it.
+    super::await_tasks(&s);
+    let _ = s.update();
+    assert_eq!(
+        *cells.sent.lock(),
+        [(id, value)],
+        "the pending write, exactly"
+    );
+}

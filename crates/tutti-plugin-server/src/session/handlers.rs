@@ -143,7 +143,9 @@ impl Handle<SaveState> for Session {
             });
         };
         // The writes are read before the bytes: the controller's while the
-        // plugin renders, which no block has applied.
+        // plugin renders, which no block has applied. A `None` is a plugin lost
+        // to a panic in a call into it (`ServerPlugin::is_lost`): the dying
+        // server's, so `PluginCrashed` (`lost()`) is the right variant.
         let saved = match plugin.writes_mut() {
             Some(writes) => Ok(writes.pending()),
             None => Err(lost()),
@@ -153,7 +155,7 @@ impl Handle<SaveState> for Session {
             Ok((control.save_state(cx.main, state_use)?, pending))
         });
         // A plugin that fails to serialise is not a transport problem: one
-        // `Error` frame carrying the typed state failure.
+        // `StateRefused` frame carrying the typed state failure.
         let (bytes, pending) = saved.map_err(StateError::from)?;
         // Refuse an over-limit state here rather than sending a gigabyte the
         // host is only going to reject.

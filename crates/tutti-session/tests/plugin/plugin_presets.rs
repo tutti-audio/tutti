@@ -177,13 +177,10 @@ mod vst3 {
     use crate::loading::{
         Block as _, Hosted as _, LoadFromKeyed as _, OpenFrom as _, Perform as _,
     };
-    use tutti_buffers::ChannelLayout;
     use tutti_plugin_db::Hosting;
-    use tutti_plugin_types::PluginRef;
     use tutti_plugin_types::PresetId;
     use tutti_session::PresetStartError;
     use tutti_session::{Peer as _, Session};
-    use tutti_units::SampleRate;
 
     /// **A served plugin's list is read by the load, which runs on the main
     /// thread.** The shared plugin's VST3 declares one program list, `Factory`,
@@ -191,19 +188,8 @@ mod vst3 {
     /// and bank, as soon as the load returns, and so does the info of a clone.
     #[test]
     fn a_served_list_is_read_at_the_load() {
-        tutti_fixtures::set_env("TUTTI_PLUGIN_SERVER", tutti_fixtures::plugin_server());
-        let module = tutti_fixtures::vst3_module();
-        let bundle = tutti_plugin_types::bundle::bundle_dir_of(
-            &module,
-            tutti_plugin_types::bundle::ModuleKind::Vst3,
-        )
-        .expect("a .vst3 bundle around the module");
-        let plugin = PluginRef::file(bundle.to_path_buf());
-        let (catalog, id, _dir) = crate::loading::catalog_of(&plugin);
-        let s = Session::builder()
-            .outputs_floor(ChannelLayout::STEREO)
-            .sample_rate(SampleRate::DEFAULT)
-            .block_dates(tutti_session::BlockDates::Frames)
+        let (catalog, id, _dir) = crate::loading::vst3_catalog();
+        let s = crate::loading::offline_stereo()
             .build()
             .expect("an offline session builds");
         let opened = s
@@ -246,20 +232,9 @@ mod vst3 {
     /// refused at the call.
     #[test]
     fn a_declared_plugin_loads_a_preset_its_plugin_listed() {
-        tutti_fixtures::set_env("TUTTI_PLUGIN_SERVER", tutti_fixtures::plugin_server());
-        let module = tutti_fixtures::vst3_module();
-        let bundle = tutti_plugin_types::bundle::bundle_dir_of(
-            &module,
-            tutti_plugin_types::bundle::ModuleKind::Vst3,
-        )
-        .expect("a .vst3 bundle around the module");
-        let (catalog, id, _dir) =
-            crate::loading::catalog_of(&PluginRef::file(bundle.to_path_buf()));
+        let (catalog, id, _dir) = crate::loading::vst3_catalog();
         let main = tutti_fixtures::main_thread();
-        let mut s = Session::builder()
-            .outputs_floor(ChannelLayout::STEREO)
-            .sample_rate(SampleRate::DEFAULT)
-            .block_dates(tutti_session::BlockDates::Frames)
+        let mut s = crate::loading::offline_stereo()
             .build()
             .expect("an offline session builds");
         // Both declared in one patch, which declares every key it keeps.
@@ -294,21 +269,10 @@ mod vst3 {
     /// instance, and the listing belongs to the one that died.
     #[test]
     fn a_preset_listed_before_a_crash_recovery_is_another_plugins() {
-        tutti_fixtures::set_env("TUTTI_PLUGIN_SERVER", tutti_fixtures::plugin_server());
-        let module = tutti_fixtures::vst3_module();
-        let bundle = tutti_plugin_types::bundle::bundle_dir_of(
-            &module,
-            tutti_plugin_types::bundle::ModuleKind::Vst3,
-        )
-        .expect("a .vst3 bundle around the module");
-        let (catalog, id, _dir) =
-            crate::loading::catalog_of(&PluginRef::file(bundle.to_path_buf()));
+        let (catalog, id, _dir) = crate::loading::vst3_catalog();
         let main = tutti_fixtures::main_thread();
-        let mut s = Session::builder()
-            .outputs_floor(ChannelLayout::STEREO)
+        let mut s = crate::loading::offline_stereo()
             .plugin_recovery(tutti_session::RecoveryPolicy::default())
-            .sample_rate(SampleRate::DEFAULT)
-            .block_dates(tutti_session::BlockDates::Frames)
             .build()
             .expect("an offline session builds");
         let (_, node) = s
@@ -422,6 +386,45 @@ mod vst2 {
                 Err(PresetStartError::Unsupported)
             ),
             "a list-and-load format takes no file"
+        );
+    }
+
+    /// **A call that takes a key and finds none declared is refused by name,
+    /// and nothing is sent**: `save_state`, `restore_state`, `load_preset` and
+    /// `load_preset_file` each answer `KeyError::Undeclared` through their own
+    /// error.
+    #[test]
+    fn a_call_on_an_undeclared_key_is_refused_by_name() {
+        use tutti_session::{KeyError, StateStartError};
+        let (s, plugin, _node, _env) = probe_with("3");
+        let listed = plugin
+            .info()
+            .presets()
+            .iter()
+            .next()
+            .expect("a listed preset");
+        let undeclared = || KeyError::Undeclared("nowhere");
+        assert_eq!(
+            s.save_state(&"nowhere", tutti_plugin_types::StateUse::Project)
+                .unwrap_err(),
+            undeclared()
+        );
+        let saved = tutti_session::Saved::new(tutti_session::PeerState::of_plugin(
+            PluginRef::file(tutti_fixtures::vst2_probe().to_path_buf()),
+            Vec::new(),
+        ));
+        assert_eq!(
+            s.restore_state(&"nowhere", saved).unwrap_err(),
+            StateStartError::Key(undeclared())
+        );
+        assert_eq!(
+            s.load_preset(&"nowhere", &listed).unwrap_err(),
+            PresetStartError::Key(undeclared())
+        );
+        assert_eq!(
+            s.load_preset_file(&"nowhere", "/x.tutti-preset")
+                .unwrap_err(),
+            PresetStartError::Key(undeclared())
         );
     }
 

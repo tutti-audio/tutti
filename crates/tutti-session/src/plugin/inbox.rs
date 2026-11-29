@@ -24,6 +24,7 @@ use std::time::Duration;
 use tutti_graph::NodeKey;
 use tutti_platform::Instant;
 use tutti_plugin_types::StateError;
+use tutti_units::{Normalized, ParamId};
 
 use super::{Gate, ParamValues, PluginLoaded};
 use crate::{PeerState, RecoveryFailure};
@@ -58,6 +59,9 @@ pub(crate) enum Arrival {
         node: NodeKey,
         /// The plugin instance the call was made on.
         gate: Gate,
+        /// The writes the restored state did not hold, which the session sends
+        /// after the load.
+        pending: Vec<(ParamId, Normalized)>,
         mirror: Option<PeerState>,
     },
     /// A state snapshot ended with its state.
@@ -135,8 +139,19 @@ impl Post {
     }
 
     /// A state restore or a preset load the plugin took.
-    pub(crate) fn landed(&self, node: NodeKey, gate: Gate, mirror: Option<PeerState>) {
-        let _ = self.0.send(Arrival::Landed { node, gate, mirror });
+    pub(crate) fn landed(
+        &self,
+        node: NodeKey,
+        gate: Gate,
+        pending: Vec<(ParamId, Normalized)>,
+        mirror: Option<PeerState>,
+    ) {
+        let _ = self.0.send(Arrival::Landed {
+            node,
+            gate,
+            pending,
+            mirror,
+        });
     }
 
     /// A reload's way back: sends its end exactly once.
