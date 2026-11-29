@@ -88,20 +88,21 @@ impl ParamRange {
     /// `min <= max` like any range; a half-span of 180° or more is the whole
     /// circle.
     ///
+    /// `None` when a bound would be NaN: a NaN centre or half-span, or an
+    /// infinite centre with an infinite half-span.
+    ///
     /// ```
     /// use tutti_units::{ArcDegrees, Azimuth, ParamRange};
     ///
     /// // 20 degrees either side of straight behind.
-    /// let behind = ParamRange::arc(Azimuth::new(180.0), ArcDegrees::new(20.0));
+    /// let behind = ParamRange::arc(Azimuth::new(180.0), ArcDegrees::new(20.0)).unwrap();
     /// assert_eq!((behind.min(), behind.max()), (160.0, 200.0));
+    /// assert_eq!(ParamRange::arc(Azimuth::new(f64::NAN), ArcDegrees::new(20.0)), None);
     /// ```
     #[must_use]
-    pub fn arc(centre: Azimuth, half_span: ArcDegrees) -> Self {
+    pub fn arc(centre: Azimuth, half_span: ArcDegrees) -> Option<Self> {
         let half = half_span.get().abs();
-        Self {
-            min: centre.get() - half,
-            max: centre.get() + half,
-        }
+        Self::new(centre.get() - half, centre.get() + half)
     }
 
     /// The bounds, ordered so `clamp` cannot panic.

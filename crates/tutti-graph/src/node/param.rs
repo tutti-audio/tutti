@@ -339,7 +339,7 @@ impl RangeView {
     /// use tutti_units::{ArcDegrees, Azimuth, ParamRange, UnitParam};
     ///
     /// // 20 degrees either side of straight behind.
-    /// let behind = ParamRange::arc(Azimuth::new(180.0), ArcDegrees::new(20.0));
+    /// let behind = ParamRange::arc(Azimuth::new(180.0), ArcDegrees::new(20.0)).expect("a finite arc");
     /// let view = RangeView::new(behind, Some(UnitParam::Azimuth));
     /// assert!(view.contains(180.0) && view.contains(-170.0));
     /// assert!(!view.contains(0.0));

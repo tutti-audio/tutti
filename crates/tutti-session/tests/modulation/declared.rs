@@ -883,11 +883,12 @@ fn wire_gain() -> tutti_session::GainEnd<&'static str> {
         .gain()
 }
 
-/// The slots a wire's declarations make live: depth, polarity, curve, range
-/// and automation.
+/// The slots a wire's declarations make live: depth, polarity, curve, range,
+/// automation, and the polarity of a scaled route's scale.
 struct GainTargets {
     depth: tutti_session::DepthTarget,
     polarity: tutti_session::PolarityTarget,
+    scale_polarity: tutti_session::PolarityTarget,
     curve: tutti_session::CurveTarget,
     range: tutti_session::RangeTarget<Gain>,
     automation: tutti_session::AutomationTarget<Gain>,
@@ -902,25 +903,36 @@ impl GainTargets {
         };
         no_such(s.set(self.depth.to(Bipolar::of(0.2))));
         no_such(s.set(self.polarity.to(Polarity::Unipolar)));
+        no_such(s.set(self.scale_polarity.to(Polarity::Unipolar)));
         no_such(s.set(self.curve.to(Law::Hold)));
         no_such(s.set(self.range.to(Gain::new(0.0)..Gain::new(2.0))));
         no_such(s.set(self.automation.to(Arc::new(Trajectory::new()))));
     }
 }
 
-/// The targets of the route onto the wire's gain and of the range and
-/// automation declared on it, each written once to show it is live.
+/// The targets of the routes onto the wire's gain (the second scaled by a
+/// macro) and of the range and automation declared on it, each written once to
+/// show it is live.
 fn live_gain_targets(s: &mut Session) -> GainTargets {
     let mut parts = gain_patch(0.4);
     parts.extend([AutomateDecl::new(
         wire_gain(),
         Arc::new(Trajectory::<Gain>::new()),
     )]);
+    let second = ModulatorDecl::lfo("second", Lfo::sine().rate(BeatsPerCycle::of(1.0)));
+    let scale = ModulatorDecl::macro_("scale", Macro(0.5));
+    let scaled = second
+        .modulate(wire_gain(), Bipolar::of(0.1))
+        .scaled_by(&scale, Bipolar::of(1.0));
+    parts.extend([second]);
+    parts.extend([scale]);
+    parts.extend([scaled]);
     s.patch(parts).unwrap();
     settle(s);
     let targets = GainTargets {
         depth: s.depth_of(&"lfo", &wire_gain()).unwrap(),
         polarity: s.polarity_of(&"lfo", &wire_gain()).unwrap(),
+        scale_polarity: s.scale_polarity_of(&"second", &wire_gain()).unwrap(),
         curve: s.curve_of(&"lfo", &wire_gain()).unwrap(),
         range: s.range_of(&wire_gain()).unwrap(),
         automation: s.automation_of(&wire_gain()).unwrap(),
@@ -929,6 +941,8 @@ fn live_gain_targets(s: &mut Session) -> GainTargets {
         .expect("the route is live");
     s.set(targets.polarity.to(Polarity::Bipolar))
         .expect("the polarity is live");
+    s.set(targets.scale_polarity.to(Polarity::Bipolar))
+        .expect("the scale's polarity is live");
     s.set(targets.curve.to(Law::Hold))
         .expect("the curve is live");
     s.set(targets.range.to(Gain::new(0.0)..Gain::new(1.0)))
@@ -939,7 +953,8 @@ fn live_gain_targets(s: &mut Session) -> GainTargets {
 }
 
 /// **A wire's declared slots go the moment a node of the wire is removed by
-/// hand**: the depth, polarity, curve, range and automation written a moment
+/// hand**: the depth, polarity, scale polarity, curve, range and automation
+/// written a moment
 /// before are refused at the call as no such target, with no update between.
 #[test]
 fn removing_a_wires_node_by_hand_retires_the_wires_declared_slots() {

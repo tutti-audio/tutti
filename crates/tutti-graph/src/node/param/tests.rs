@@ -11,7 +11,7 @@ const EL: Option<UnitParam> = Some(UnitParam::Elevation);
 #[test]
 fn an_arc_across_180_contains_180_and_not_0() {
     let behind = RangeView::new(
-        ParamRange::arc(Azimuth::new(180.0), ArcDegrees::new(20.0)),
+        ParamRange::arc(Azimuth::new(180.0), ArcDegrees::new(20.0)).expect("a finite arc"),
         AZ,
     );
     for v in [180.0, -180.0, 165.0, -165.0, 160.0, -160.0] {
@@ -37,7 +37,7 @@ fn a_circular_ranges_span_is_its_arcs_length() {
     );
     let arc = |half| {
         RangeView::new(
-            ParamRange::arc(Azimuth::new(0.0), ArcDegrees::new(half)),
+            ParamRange::arc(Azimuth::new(0.0), ArcDegrees::new(half)).expect("a finite arc"),
             AZ,
         )
     };
@@ -67,7 +67,7 @@ fn constrain_wraps_a_circle_and_clamps_a_line() {
     assert_eq!(RangeView::new(r, AZ).constrain(190.0), -170.0);
     assert_eq!(RangeView::new(r, EL).constrain(190.0), 180.0);
     let arc = RangeView::new(
-        ParamRange::arc(Azimuth::new(90.0), ArcDegrees::new(30.0)),
+        ParamRange::arc(Azimuth::new(90.0), ArcDegrees::new(30.0)).expect("a finite arc"),
         AZ,
     );
     assert_eq!(arc.constrain(100.0), 100.0);

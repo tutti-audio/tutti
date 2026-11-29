@@ -1259,7 +1259,7 @@ fn an_azimuth_param_port_is_allocation_free() {
     let transport = TransportPosition::default();
     let mut out = vec![0.0f32; 256];
     let ranges = [
-        ParamRange::arc(Azimuth::new(180.0), ArcDegrees::new(30.0)),
+        ParamRange::arc(Azimuth::new(180.0), ArcDegrees::new(30.0)).expect("a finite arc"),
         ParamRange::of(-180.0, 180.0),
         ParamRange::UNBOUNDED,
     ];
@@ -1312,7 +1312,8 @@ fn a_range_published_while_blocks_render_is_allocation_free() {
                 let half = 10.0 + f64::from(k % 160);
                 ed.set_param_range(
                     azimuth,
-                    ParamRange::arc(Azimuth::new(180.0), ArcDegrees::new(half)),
+                    ParamRange::arc(Azimuth::new(180.0), ArcDegrees::new(half))
+                        .expect("a finite arc"),
                 )
                 .expect("a bearing's range");
                 if k.is_multiple_of(8) {
@@ -1358,7 +1359,7 @@ fn removing_a_node_with_a_moved_range_frees_nothing_on_the_audio_thread() {
     for half in [30.0, 60.0, 90.0] {
         ed.set_param_range(
             azimuth,
-            ParamRange::arc(Azimuth::new(180.0), ArcDegrees::new(half)),
+            ParamRange::arc(Azimuth::new(180.0), ArcDegrees::new(half)).expect("a finite arc"),
         )
         .expect("a bearing's range");
         exec.process(64, &transport, &[], &mut [&mut out[..64]]);

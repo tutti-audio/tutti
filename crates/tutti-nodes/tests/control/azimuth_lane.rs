@@ -181,7 +181,7 @@ fn a_modulated_bearing_across_180_wraps_not_clamps() {
 /// The depth scales by the arc's length: 0.1 of a 40-degree arc is 4 degrees.
 #[test]
 fn a_bearings_modulation_depth_scales_by_the_arcs_length() {
-    let arc = ParamRange::arc(Azimuth::new(180.0), ArcDegrees::new(20.0));
+    let arc = ParamRange::arc(Azimuth::new(180.0), ArcDegrees::new(20.0)).expect("a finite arc");
     let (mut ed, mut exec) = rig(arc, ParamRange::UNBOUNDED);
     let program = ControlProgramBuilder::new()
         .layers(vec![constant(0.1)])
