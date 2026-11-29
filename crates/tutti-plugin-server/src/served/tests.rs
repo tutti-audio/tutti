@@ -3,7 +3,11 @@
 use super::*;
 use std::path::Path;
 use tutti_buffers::{Float, FloatWidth};
-use tutti_plugin_types::{PluginFormat, PluginIo, PluginRef, ProcessContext, Processor};
+use tutti_plugin_types::{
+    PluginFormat, PluginIo, PluginPreset, PluginRef, PresetError, PresetId, ProcessContext,
+    Processor,
+};
+use tutti_units::{Normalized, ParamId};
 
 #[cfg(served_au)]
 mod au;
@@ -72,7 +76,9 @@ impl<L: ServerSide> Server<L> {
 impl<L: ServerSide> Server<L> {
     /// A parameter's value, which the plugin must have.
     fn normalized(&self, main: MainThreadMarker, id: ParamId) -> f64 {
-        self.parameter(main, id)
+        self.lifecycle
+            .control_ref()
+            .and_then(|control| control.parameter(main, id))
             .expect("the plugin has the parameter")
             .get()
     }
