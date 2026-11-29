@@ -82,8 +82,8 @@ impl<K: AppKey, C: Clock> Session<K, C> {
         Ok(NodeFacts {
             latency: shape.latency.samples(),
             tail: shape.tail,
-            inputs: shape.audio_in().count() as usize,
-            outputs: shape.audio_out().count() as usize,
+            inputs: usize::from(shape.audio_in().count()),
+            outputs: usize::from(shape.audio_out().count()),
             input_buses: *shape.buses_in(),
             output_buses: *shape.buses_out(),
             event_inputs: usize::from(shape.event_in),
