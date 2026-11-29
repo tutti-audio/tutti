@@ -4,14 +4,16 @@
 //! `plugin-server`.
 
 use crate::loading::Perform as _;
-use crate::loading::{Hosted, LoadPlugin, Spec, catalog_of};
+use crate::loading::{Hosted, LoadPlugin, OpenPlugin as _, Spec, catalog_of};
 use crate::support::clap_probe;
 use tutti_buffers::MaxBlock;
 use tutti_plugin_db::PluginEntry;
 use tutti_plugin_types::PluginFormat;
 use tutti_plugin_types::{PluginClass, PluginDescriptor, StateUse};
 use tutti_plugin_types::{PluginId, PluginRef};
-use tutti_session::{PeerState, SavedPeer, Session, StateStartError};
+use tutti_session::{
+    Declarations, Graph, PeerState, PluginDecl, SavedPeer, Session, StateStartError,
+};
 use tutti_units::Samples;
 
 /// The plugin a state names.
@@ -92,17 +94,24 @@ fn a_state_is_refused_by_another_plugin() {
     let second_ref = entry_ref(&path, second_id());
     let mut s = session();
     let main = tutti_fixtures::main_thread();
+    // Both declared in one patch: a patch declares every key it keeps.
     let first = s
-        .load_plugin_blocking(main, Spec::new(first_ref.clone()))
+        .open_plugin(main, Spec::new(first_ref.clone()))
         .expect("loads");
     let second = s
-        .load_plugin_blocking(main, Spec::new(second_ref.clone()))
+        .open_plugin(main, Spec::new(second_ref.clone()))
         .expect("loads");
+    let mut declared = Declarations::<&'static str, Graph>::default();
+    declared.extend([
+        PluginDecl::new("first", first),
+        PluginDecl::new("second", second),
+    ]);
+    s.patch(declared).expect("both plugins are declared");
 
     let from_first = s
-        .save_state(&first, StateUse::Project)
+        .save_state(&"first", StateUse::Project)
         .unwrap()
-        .perform(main)
+        .perform()
         .expect("saves");
     // The catalog names a plugin by its file's canonical path.
     assert_eq!(
@@ -116,9 +125,9 @@ fn a_state_is_refused_by_another_plugin() {
         "in its own file"
     );
     let from_second = s
-        .save_state(&second, StateUse::Project)
+        .save_state(&"second", StateUse::Project)
         .unwrap()
-        .perform(main)
+        .perform()
         .expect("saves");
 
     // The load's initial state: the load is built and its state checked, and
@@ -147,18 +156,16 @@ fn a_state_is_refused_by_another_plugin() {
 
     // The hosted plugin.
     let refused = s
-        .restore_state(&second, tutti_session::Saved::new(from_first.clone()))
+        .restore_state(&"second", tutti_session::Saved::new(from_first.clone()))
         .expect_err("a hosted plugin refuses another's state");
     assert!(
         matches!(refused, StateStartError::OtherPeer(_)),
         "{refused:?}"
     );
-    let restored = s
-        .restore_state(&second, tutti_session::Saved::new(from_second))
+    s.restore_state(&"second", tutti_session::Saved::new(from_second))
         .expect("and takes its own")
-        .perform(main)
+        .perform()
         .expect("the plugin takes it");
-    s.apply(restored).expect("the node hosts the plugin");
     assert_eq!(
         from_first.media_type().as_str(),
         "application/x-clap-state",

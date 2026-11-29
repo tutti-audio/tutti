@@ -650,6 +650,7 @@ fn written_values::WrittenValues::record
 fn written_values::WrittenValues::recorded
 macro contract::mapping_contract
 macro fake::no_parameter_rows
+macro fake::no_state_rows
 mod bundle
 mod contract
 mod contract::cases
@@ -782,11 +783,12 @@ trait hosting::EditorWindow
 trait hosting::InProcess
 trait hosting::OutOfProcess
 trait hosting::Reopen
-trait param_calls::InProcessParams
-trait param_calls::OutOfProcessParams
+trait param_calls::InProcessCalls
+trait param_calls::OutOfProcessCalls
 trait param_calls::ParameterCalls
 trait param_mapping::ParamMapping
 trait param_unit::PlainUnit
+trait state_calls::StateCalls
 type bridge_error::IpcResult
 type error::Result
 type metadata::BusChannels

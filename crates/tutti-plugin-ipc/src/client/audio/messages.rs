@@ -215,7 +215,8 @@ pub(crate) enum Lost {
     Server(ServerError),
     /// The server answered with another kind of reply than the request's.
     Wrong,
-    /// The object that followed the reply was refused.
+    /// The state was refused: the object that followed the reply, or the
+    /// plugin's own failure to save it.
     Object(StateError),
 }
 
@@ -225,6 +226,7 @@ impl Lost {
     pub(super) fn of(reply: ControlReply) -> Self {
         match reply {
             ControlReply::Error { error } => Self::Server(error),
+            ControlReply::StateRefused { error } => Self::Object(error),
             _ => Self::Wrong,
         }
     }

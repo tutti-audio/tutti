@@ -18,7 +18,7 @@
 
 #![cfg(feature = "clap")]
 
-use tutti_fixtures::WavePlanes;
+use tutti_fixtures::{WavePlanes, block_on};
 use tutti_graph::testing::WireDeclared;
 
 use crate::clap_probe;
@@ -210,9 +210,16 @@ fn a_fork_and_the_live_instance_do_not_reach_each_other() {
             tutti_timeline::TempoReader::constant(tutti_units::Bpm::of(120.0)).expect("a tempo"),
         )
         .expect("the probe forks");
-    // No block has run: the -6 dB write is the host's, stated beside the state.
-    let state_at_fork = handle
-        .save_state(tutti_plugin_types::StateUse::Project)
+    // The fork's own save flushed the -6 dB write to the live plugin, as every
+    // save does. A write made after it, with no block run, is the host's alone:
+    // stated beside the state.
+    probe
+        .client
+        .handle()
+        .send_parameter(GAIN, gain_at(-6.0))
+        .expect("a declared parameter");
+    let state_at_fork = block_on(handle.save_state(tutti_plugin_types::StateUse::Project))
+        .expect("answered")
         .expect("the probe saves");
     assert_eq!(state_at_fork.pending.len(), 1, "the write no block applied");
 
@@ -276,20 +283,22 @@ fn a_fork_and_the_live_instance_do_not_reach_each_other() {
 
     // The live state moved only by its own parameter change: the blocks of its
     // run applied -15 dB, and put the gain back (through the handle, the path a
-    // host has once the node is in a graph) it is byte for byte what the run
-    // left, with the -6 dB write stated beside it as it was at the fork.
-    let ran = handle
-        .save_state(tutti_plugin_types::StateUse::Project)
+    // host has once the node is in a graph) it is byte for byte what it was at
+    // the fork (a save flushes the host's writes to the plugin before it reads
+    // the state), with the -6 dB write stated beside it as it was at the fork.
+    let ran = block_on(handle.save_state(tutti_plugin_types::StateUse::Project))
+        .expect("answered")
         .expect("the probe saves");
     assert!(ran.pending.is_empty(), "the run's blocks applied its write");
     handle
         .send_parameter(GAIN, gain_at(-6.0))
         .expect("a declared parameter");
-    let back = handle
-        .save_state(tutti_plugin_types::StateUse::Project)
+    let back = block_on(handle.save_state(tutti_plugin_types::StateUse::Project))
+        .expect("answered")
         .expect("the probe saves");
+    assert_ne!(back.bytes, ran.bytes, "the flush put the gain back");
     assert_eq!(
-        back.bytes, ran.bytes,
+        back.bytes, state_at_fork.bytes,
         "rendering the fork changed the live instance's state"
     );
     assert_eq!(back.pending, state_at_fork.pending, "the gain put back");
@@ -367,11 +376,14 @@ fn a_fork_is_saved_and_restored_as_a_duplicate_and_a_project_save_is_not() {
 
     // The probe stamps the context after its 4-byte magic.
     const CONTEXT_BYTE: usize = 4;
-    let project = probe
-        .handle
-        .save_state(tutti_plugin_types::StateUse::Project)
-        .expect("the project save")
-        .bytes;
+    let project = block_on(
+        probe
+            .handle
+            .save_state(tutti_plugin_types::StateUse::Project),
+    )
+    .expect("answered")
+    .expect("the project save")
+    .bytes;
     assert_eq!(project[CONTEXT_BYTE], 3, "a project save is FOR_PROJECT");
 
     probe
@@ -1439,9 +1451,8 @@ fn a_served_restore_loads_the_preset_and_the_state_into_a_fresh_served_instance(
     );
     let saved = loop {
         let _ = drive_live(&mut live, 4);
-        let saved = probe
-            .handle
-            .save_state(StateUse::Duplicate)
+        let saved = block_on(probe.handle.save_state(StateUse::Duplicate))
+            .expect("answered")
             .expect("the probe saves");
         if saved.pending.is_empty() {
             break saved;

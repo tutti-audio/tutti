@@ -29,8 +29,8 @@ where
     .unwrap_or_else(|e| panic!("in-process load of {path:?}: {e:?}"));
     for (mode, raw) in surface.automation {
         assert_eq!(handle.set_automation_mode(*mode), Ok(()), "{mode:?}");
-        let state = handle
-            .save_state(StateUse::Project)
+        let state = tutti_fixtures::block_on(handle.save_state(StateUse::Project))
+            .expect("answered")
             .expect("the plugin saves")
             .bytes;
         let told = Transcript::parse(&find_blob(&state));

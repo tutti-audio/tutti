@@ -135,7 +135,7 @@ impl Handle<SaveState> for Session {
         &mut self,
         cx: &mut Handling<'_>,
         SaveState { state_use }: SaveState,
-    ) -> Result<SavedState, ServerError> {
+    ) -> Result<SavedState, StateError> {
         let Some(plugin) = self.plugin.as_mut().map(AnyServer::plugin_mut) else {
             return Ok(SavedState {
                 bytes: Vec::new(),
@@ -143,7 +143,9 @@ impl Handle<SaveState> for Session {
             });
         };
         // The writes are read before the bytes: the controller's while the
-        // plugin renders, which no block has applied.
+        // plugin renders, which no block has applied. A `None` is a plugin lost
+        // to a panic in a call into it (`ServerPlugin::is_lost`): the dying
+        // server's, so `PluginCrashed` (`lost()`) is the right variant.
         let saved = match plugin.writes_mut() {
             Some(writes) => Ok(writes.pending()),
             None => Err(lost()),
@@ -153,16 +155,14 @@ impl Handle<SaveState> for Session {
             Ok((control.save_state(cx.main, state_use)?, pending))
         });
         // A plugin that fails to serialise is not a transport problem: one
-        // `Error` frame, and the host reports it as a rejection.
-        let (bytes, pending) = saved.map_err(|e| ServerError::SaveFailed {
-            reason: e.to_string(),
-        })?;
+        // `StateRefused` frame carrying the typed state failure.
+        let (bytes, pending) = saved.map_err(StateError::from)?;
         // Refuse an over-limit state here rather than sending a gigabyte the
         // host is only going to reject.
         if bytes.len() > MAX_STATE_BYTES {
-            return Err(ServerError::StateTooLarge {
-                bytes: bytes.len() as u64,
-                limit: MAX_STATE_BYTES as u64,
+            return Err(StateError::TooLarge {
+                bytes: bytes.len(),
+                limit: MAX_STATE_BYTES,
             });
         }
         Ok(SavedState { bytes, pending })

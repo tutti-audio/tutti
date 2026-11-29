@@ -3,11 +3,6 @@
 # A new public item needs its row in the change that adds it, argued in the pull request;
 # a row with no item is deleted, so the list only shrinks on its own.
 enum host::placement::ResolvedHosting
-fn host::node::PluginAnswers::load_preset
-fn host::node::PluginAnswers::load_state
-fn host::node::PluginAnswers::mirror_state
-fn host::node::PluginAnswers::save_state
-fn host::node::PluginClient::answers
 fn host::node::PluginClient::bind
 fn host::node::PluginClient::controls
 fn host::node::PluginClient::declared_shape
@@ -50,7 +45,6 @@ fn host::plugin::PluginRebinder::tick
 fn host::plugin::Rebuilt::into_parts
 mod catalog
 struct host::node::Bound
-struct host::node::PluginAnswers
 struct host::node::PluginClient
 struct host::node::Unbound
 struct host::plugin::BoundPlugin

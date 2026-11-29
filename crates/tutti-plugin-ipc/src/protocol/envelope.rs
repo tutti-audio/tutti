@@ -408,7 +408,7 @@ messages! {
             /// (a preset load's, say), read before the state: what the bytes may
             /// not hold, never waited for.
             pending: Vec<(ParamId, Normalized)>,
-        } => Result<SavedState, ServerError>;
+        } => Result<SavedState, StateError>;
         /// Ask the subprocess to exit cleanly.
         Shutdown => Stop;
         /// Ask for the plugin's preset list.

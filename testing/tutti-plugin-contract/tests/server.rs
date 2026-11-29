@@ -9,7 +9,7 @@
 //! hosting is the contract's own `hostings`.
 
 use std::path::PathBuf;
-use tutti_fixtures::main_thread;
+use tutti_fixtures::{block_on, main_thread};
 
 use tutti_buffers::FloatWidth;
 use tutti_plugin::PluginClient;
@@ -25,6 +25,13 @@ use tutti_plugin_types::{
 };
 use tutti_units::Normalized;
 use tutti_units::ParamId;
+
+/// The state the plugin saves for a project, waited for.
+fn saved(handle: &tutti_plugin_host::PluginHandle) -> tutti_plugin_types::PluginState {
+    block_on(handle.save_state(tutti_plugin_types::StateUse::Project))
+        .expect("answered")
+        .expect("saves")
+}
 
 fn through_server<F: Format>(path: PathBuf) {
     // SAFETY: set before any thread of this test reads it.
@@ -44,22 +51,15 @@ fn through_server<F: Format>(path: PathBuf) {
     // The tables the plugin declared ride the load reply.
     tutti_plugin_contract::assert_tables::<F>(handle.loaded(), "served");
 
-    let state = handle
-        .save_state(tutti_plugin_types::StateUse::Project)
-        .expect("saves")
-        .bytes;
+    let state = saved(&handle).bytes;
     let blob = patch_mode(F::extract_blob(&state), Mode::Level);
-    assert!(
-        handle
-            .load_state(main_thread(), &F::embed_blob(&state, &blob))
-            .map(|loaded| loaded.expect("loads"))
-            .is_ready()
+    assert_eq!(
+        block_on(handle.load_state(&F::embed_blob(&state, &blob))),
+        Some(Ok(())),
+        "loads"
     );
 
-    let saved = handle
-        .save_state(tutti_plugin_types::StateUse::Project)
-        .expect("saves again")
-        .bytes;
+    let saved = saved(&handle).bytes;
     let after = Transcript::parse(&F::extract_blob(&saved));
     assert_eq!(after.mode, Mode::Level.index(), "the mode crossed");
     // The mirror a session reads: its load-time read of the served plugin's values.
@@ -106,8 +106,8 @@ fn through_server<F: Format>(path: PathBuf) {
     // A load the plugin cannot take answers the spec's variant, as in process.
     for id in spec::unlisted_ids(F::SURFACE.preset_ids) {
         assert_eq!(
-            handle.load_preset(main, &id),
-            std::task::Poll::Ready(Err(F::SURFACE.unlisted_preset)),
+            block_on(handle.load_preset(&id)),
+            Some(Err(F::SURFACE.unlisted_preset)),
             "{}: the answer to the unlisted {id:?}, across the boundary",
             F::NAME
         );
@@ -557,7 +557,7 @@ mod node_midi_map {
     use tutti_plugin::{Bound, PluginClient};
     use tutti_plugin_contract::Kind;
     use tutti_plugin_host::PluginHandle;
-    use tutti_plugin_types::{ChannelLayout, StateUse};
+    use tutti_plugin_types::ChannelLayout;
     use tutti_units::Samples;
 
     /// The word of the Control Change sent: a quarter of the 32-bit scale.
@@ -578,7 +578,7 @@ mod node_midi_map {
     /// What the plugin recorded of `level`: the points it was handed and the
     /// level it holds.
     fn level_points<F: Format>(handle: &PluginHandle) -> (Vec<f64>, f64) {
-        let state = handle.save_state(StateUse::Project).expect("saves").bytes;
+        let state = saved(handle).bytes;
         let t = Transcript::parse(&F::extract_blob(&state));
         let points = t
             .of(Kind::Param)
@@ -1085,7 +1085,6 @@ mod lines {
     use tutti_graph::{IntoNode, LogFilter, Node, RtLevel, RtRecord, RtTarget};
     use tutti_plugin_contract::patch_lines;
     use tutti_plugin_host::PluginHandle;
-    use tutti_plugin_types::StateUse;
 
     /// The ring between the plugin and its Processor holds 64 lines and a block
     /// carries 4 of them out; the 15 lines a block writes at most fill it within
@@ -1104,16 +1103,12 @@ mod lines {
     }
 
     fn with_lines<F: Format>(handle: &PluginHandle, lines: u32) {
-        let state = handle
-            .save_state_on(main_thread(), StateUse::Project)
-            .expect("saves")
-            .bytes;
+        let state = saved(handle).bytes;
         let blob = patch_lines(F::extract_blob(&state), lines);
-        assert!(
-            handle
-                .load_state(main_thread(), &F::embed_blob(&state, &blob))
-                .map(|loaded| loaded.expect("takes the lines"))
-                .is_ready()
+        assert_eq!(
+            block_on(handle.load_state(&F::embed_blob(&state, &blob))),
+            Some(Ok(())),
+            "takes the lines"
         );
     }
 
@@ -1184,11 +1179,7 @@ mod lines {
 
         /// Blocks the plugin has processed, as it counted them in its state.
         fn processed<F: Format>(&self) -> u64 {
-            let state = self
-                .handle
-                .save_state_on(main_thread(), StateUse::Project)
-                .expect("saves")
-                .bytes;
+            let state = saved(&self.handle).bytes;
             Transcript::parse(&F::extract_blob(&state)).calls
         }
     }

@@ -63,9 +63,8 @@ use std::convert::Infallible;
 use std::future::Future;
 use std::pin::Pin;
 use std::task::{Context, Poll};
-use std::time::Duration;
 
-use tutti_platform::{Instant, Shutdown, Sleep, Timer};
+use tutti_platform::{Instant, Timer};
 
 use tutti_graph::NodeKey;
 
@@ -74,7 +73,7 @@ use tutti_rt::Mutex;
 use tutti_units::Normalized;
 use tutti_units::ParamId;
 
-use crate::plugin::{Gate, HostedPlugin};
+use crate::plugin::{Awaiting, HostedPlugin, Race};
 use crate::{PeerError, PluginParamRefusal, PluginParamTarget, PluginUnit, UnitError};
 
 /// The lane knobs of a plugin's driven parameters: where a set of one goes,
@@ -195,12 +194,7 @@ impl<'a> PluginParams<'a> {
     /// this process the deadline of the question.
     fn race(&self) -> Race {
         let hosted = self.hosted;
-        Race {
-            gate: hosted.gate.clone(),
-            deadline: hosted.runs_in_process().then(|| {
-                Deadline::new(self.timer.clone(), Instant::now(), hosted.timeouts().param)
-            }),
-        }
+        Race::of(hosted, self.timer, Instant::now(), hosted.timeouts().param)
     }
 
     /// The plugin's node.
@@ -321,52 +315,14 @@ impl<'a> PluginParam<'a> {
 #[must_use = "a question is answered only when the future is awaited"]
 #[derive(Debug)]
 pub struct ParamAnswer<T> {
-    answer: Answer<Result<T, ParamAskError>>,
-    race: Race,
-}
-
-/// What a [`ParamAnswer`] is raced against besides the plugin: the end of the
-/// node, and for a plugin in this process the question's deadline. A plugin in a
-/// plugin server has its own, the bridge's, and races nothing here.
-#[derive(Debug)]
-struct Race {
-    /// Ended when the node is removed or its plugin replaced.
-    gate: Gate,
-    deadline: Option<Deadline>,
-}
-
-/// The deadline of a question asked of a plugin in this process: the instant it
-/// was asked plus the query timeout, computed once, and the session's timer
-/// sleeping until it.
-#[derive(Debug)]
-struct Deadline {
-    timer: Timer,
-    /// When the question times out.
-    at: Instant,
-    sleep: Option<Sleep>,
-}
-
-impl Deadline {
-    fn new(timer: Timer, asked: Instant, limit: Duration) -> Self {
-        Self {
-            timer,
-            at: asked + limit,
-            sleep: None,
-        }
-    }
-
-    /// Whether the deadline has come: `Ok(true)`; `Err(Shutdown)` when the
-    /// executor that fires it is gone.
-    fn poll(&mut self, cx: &mut Context<'_>) -> Poll<Result<(), Shutdown>> {
-        let (timer, at) = (&self.timer, self.at);
-        let sleep = self.sleep.get_or_insert_with(|| timer.sleep_until(at));
-        Pin::new(sleep).poll(cx)
-    }
+    call: Awaiting<T, ParamAskError>,
 }
 
 impl<T> ParamAnswer<T> {
     fn new(answer: Answer<Result<T, ParamAskError>>, race: Race) -> Self {
-        Self { answer, race }
+        Self {
+            call: Awaiting::new(answer, race),
+        }
     }
 }
 
@@ -374,131 +330,6 @@ impl<T> Future for ParamAnswer<T> {
     type Output = Result<T, PeerError<Infallible>>;
 
     fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
-        let this = &mut *self;
-        let error = match Pin::new(&mut this.answer).poll(cx) {
-            Poll::Ready(Some(Ok(figure))) => return Poll::Ready(Ok(figure)),
-            Poll::Ready(Some(Err(ParamAskError::Unsupported))) => PeerError::Unsupported,
-            Poll::Ready(Some(Err(ParamAskError::Stalled))) => PeerError::TimedOut,
-            Poll::Ready(Some(Err(ParamAskError::Lost)) | None) => PeerError::Disconnected,
-            Poll::Pending => match this.race.deadline.as_mut().map(|due| due.poll(cx)) {
-                Some(Poll::Ready(Ok(()))) => PeerError::TimedOut,
-                Some(Poll::Ready(Err(Shutdown))) => PeerError::Disconnected,
-                Some(Poll::Pending) | None => return Poll::Pending,
-            },
-        };
-        // The gate ends before a removed node's plugin is dropped, so an end seen
-        // here is the removal's, whatever it cut the question short with.
-        Poll::Ready(Err(if this.race.gate.is_ended() {
-            PeerError::Released
-        } else {
-            error
-        }))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use tutti_fixtures::block_on;
-
-    /// The answer of a plugin whose question ended as `ended`, for a node that
-    /// is still there (`removed` false) or was removed.
-    fn resolved(
-        ended: Option<Result<f64, ParamAskError>>,
-        removed: bool,
-    ) -> Result<f64, PeerError<Infallible>> {
-        let gate = Gate::default();
-        if removed {
-            gate.end();
-        }
-        let answer = match ended {
-            Some(ended) => Answer::ready(ended),
-            None => {
-                let (sender, answer) = Answer::channel();
-                drop(sender);
-                answer
-            }
-        };
-        block_on(ParamAnswer::new(
-            answer,
-            Race {
-                gate,
-                deadline: None,
-            },
-        ))
-    }
-
-    /// **Each way a question ends is one `PeerError`**: lost or hosting ended
-    /// is `Disconnected`, stalled is `TimedOut`, no answer to give is
-    /// `Unsupported`; an answer given stands even for a removed node, and every
-    /// failure of a removed node is `Released`.
-    #[test]
-    fn each_end_of_a_question_is_its_peer_error() {
-        assert_eq!(resolved(Some(Ok(2.5)), false), Ok(2.5));
-        assert_eq!(resolved(Some(Ok(2.5)), true), Ok(2.5));
-        let ends = [
-            (Some(Err(ParamAskError::Lost)), PeerError::Disconnected),
-            (None, PeerError::Disconnected),
-            (Some(Err(ParamAskError::Stalled)), PeerError::TimedOut),
-            (
-                Some(Err(ParamAskError::Unsupported)),
-                PeerError::Unsupported,
-            ),
-        ];
-        for (ended, error) in ends {
-            assert_eq!(resolved(ended, false), Err(error), "{ended:?}");
-            assert_eq!(resolved(ended, true), Err(PeerError::Released), "{ended:?}");
-        }
-    }
-
-    /// **A question asked of a plugin in this process is bounded by the instant it
-    /// was asked plus the query timeout, computed once, and the session's timer
-    /// fires it**: a question whose deadline is past times out at its first poll,
-    /// one whose executor is gone is `Disconnected`, an answer that came stands,
-    /// and a removed node is `Released` before either. No deadline is waited out.
-    #[test]
-    fn an_in_process_question_is_bounded_by_its_deadline() {
-        use std::time::Duration;
-        let executor = tutti_platform::Executor::new();
-        let limit = Duration::from_secs(5);
-        let asked = Instant::now();
-        let held = |asked, removed| {
-            let gate = Gate::default();
-            if removed {
-                gate.end();
-            }
-            let (sender, answer) = Answer::<Result<f64, ParamAskError>>::channel();
-            let race = Race {
-                gate,
-                deadline: Some(Deadline::new(executor.timer(), asked, limit)),
-            };
-            (sender, ParamAnswer::new(answer, race))
-        };
-
-        let (_sender, question) = held(asked, false);
-        assert_eq!(
-            question.race.deadline.as_ref().map(|due| due.at),
-            Some(asked + limit),
-            "the deadline is computed once, from when it was asked"
-        );
-
-        // Asked longer ago than the timeout: due at the first poll.
-        let long_ago = asked
-            .checked_sub(limit + Duration::from_secs(1))
-            .expect("the monotonic clock reads past the timeout");
-        let (_sender, late) = held(long_ago, false);
-        assert_eq!(block_on(late), Err(PeerError::TimedOut));
-        let (_sender, late_and_removed) = held(long_ago, true);
-        assert_eq!(block_on(late_and_removed), Err(PeerError::Released));
-
-        // An answer that came is the answer, however late.
-        let (sender, answered) = held(long_ago, false);
-        assert!(sender.send(Ok(1.5)).is_ok());
-        assert_eq!(block_on(answered), Ok(1.5));
-
-        // Nothing fires deadlines once the executor is gone.
-        let (_sender, orphaned) = held(asked, false);
-        drop(executor);
-        assert_eq!(block_on(orphaned), Err(PeerError::Disconnected));
+        Pin::new(&mut self.call).poll(cx)
     }
 }

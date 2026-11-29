@@ -10,7 +10,7 @@
 //! every test here fails, naming that command. They must fail rather than
 //! skip.
 
-use crate::loading::{OpenPlugin as _, Perform, Spec};
+use crate::loading::{OpenPlugin as _, Spec};
 use crate::support;
 use tutti_session::ToMemory;
 
@@ -436,26 +436,13 @@ fn a_clock_switch_re_declares_a_plugins_latency_and_keeps_its_handle() {
         "one 256-frame callback"
     );
     assert_eq!(live.latency(), Samples::new(137 + 256));
-    assert!(
-        live.save_state(&node, tutti_plugin_types::StateUse::Project)
-            .expect("hosted")
-            .perform(tutti_fixtures::main_thread())
-            .is_ok(),
-        "the handle still answers"
-    );
+    assert!(answers(&live, node), "the handle still answers");
 
     let mut system = live
         .into_system_clock()
         .unwrap_or_else(|e| panic!("switches: {}", e.error()));
     let _ = system.update();
-    assert!(
-        system
-            .save_state(&node, tutti_plugin_types::StateUse::Project)
-            .expect("hosted")
-            .perform(tutti_fixtures::main_thread())
-            .is_ok(),
-        "and on the timer"
-    );
+    assert!(answers(&system, node), "and on the timer");
     assert_eq!(
         system.graph_ref().node_latency(node).unwrap(),
         Samples::new(137 + 480),
@@ -474,8 +461,18 @@ fn diagnostics_of(
 /// `latency.changed` of a render mode after that call's reply, and the bridge
 /// thread reads it off the socket only while it waits for the next reply.
 fn round_trip(s: &Session, node: tutti_session::Key<tutti_session::AnyPlugin>) {
-    let _ = s
-        .save_state(&node, tutti_plugin_types::StateUse::Project)
+    let _ = answers(s, node);
+}
+
+/// Whether the plugin at `node` answers a control request: its preset list,
+/// asked of its server.
+fn answers<C: tutti_session::Clock<Float = f32>>(
+    s: &tutti_session::Session<&'static str, C>,
+    node: tutti_session::Key<tutti_session::AnyPlugin>,
+) -> bool {
+    s.plugin_view(node)
         .expect("hosted")
-        .perform(tutti_fixtures::main_thread());
+        .handle()
+        .presets(tutti_fixtures::main_thread())
+        .is_ok()
 }
