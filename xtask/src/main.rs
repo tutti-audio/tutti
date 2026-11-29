@@ -232,6 +232,41 @@ fn execute(step: &Step, ctx: &Ctx) -> Result<(), u8> {
                 Err(1)
             }
         }
+        Step::LibtestJunit {
+            cmd,
+            classname,
+            path,
+        } => {
+            let out = command(cmd, ctx)
+                .stdout(process::Stdio::piped())
+                .stderr(process::Stdio::inherit())
+                .output()
+                .map_err(|e| spawn_failed(cmd, &e))?;
+            let text = String::from_utf8_lossy(&out.stdout);
+            print!("{text}");
+            let written = path
+                .parent()
+                .map_or(Ok(()), std::fs::create_dir_all)
+                .and_then(|()| {
+                    std::fs::write(
+                        path,
+                        gates::libtest_junit(&text, classname, out.status.success()),
+                    )
+                });
+            if let Err(e) = written {
+                eprintln!("xtask: cannot write {}: {e}", path.display());
+                return Err(1);
+            }
+            if out.status.success() {
+                return Ok(());
+            }
+            eprintln!("xtask: `{}` failed ({})", cmd.display(), out.status);
+            Err(out
+                .status
+                .code()
+                .and_then(|n| u8::try_from(n).ok())
+                .unwrap_or(1))
+        }
         Step::RequireWasmRunner => {
             let lock = std::fs::read_to_string(ctx.root.join("Cargo.lock")).map_err(|e| {
                 eprintln!("xtask: cannot read Cargo.lock: {e}");
