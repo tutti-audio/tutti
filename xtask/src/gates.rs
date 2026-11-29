@@ -378,8 +378,8 @@ fn spec_text(var: &str, source: &str) -> Result<String, String> {
 }
 
 /// The JUnit document for a libtest-style run's output (`test-wasm --junit`).
-pub(crate) fn libtest_junit(output: &str, classname: &str) -> String {
-    junit::from_libtest(output, classname)
+pub(crate) fn libtest_junit(output: &str, classname: &str, succeeded: bool) -> String {
+    junit::from_libtest(output, classname, succeeded)
 }
 
 /// `conformance --results <dir> --out <dir>`: the dashboard at `<out>/index.html`,

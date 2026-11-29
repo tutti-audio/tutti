@@ -275,13 +275,6 @@ pub(super) fn report(tree: &dyn Tree, results: &[(Os, String)]) -> Result<Vec<Ar
     Ok(out)
 }
 
-fn esc(s: &str) -> String {
-    s.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
-}
-
 fn json_str(s: &str) -> String {
     let mut out = String::from("\"");
     for c in s.chars() {
@@ -383,7 +376,7 @@ fn cell(r: &RowReport, os: Os) -> String {
     };
     format!(
         "<td class=\"s {class}\" title=\"{}\">{text}</td>",
-        esc(&title)
+        junit::escape(&title)
     )
 }
 
@@ -420,13 +413,13 @@ and <b>n/a</b> when the spec itself excludes the row (hover for the citation). \
     );
     h.push_str("<nav>");
     for f in areas {
-        h.push_str(&format!("<a href=\"#{0}\">{0}</a>", esc(&f.name)));
+        h.push_str(&format!("<a href=\"#{0}\">{0}</a>", junit::escape(&f.name)));
     }
     h.push_str("</nav>\n<input id=\"filter\" type=\"search\" placeholder=\"filter rows (id, text, status)\" autocomplete=\"off\">\n");
     for f in areas {
         h.push_str(&format!(
             "<h2 id=\"{0}\">{0}</h2>\n<p class=\"counts\">",
-            esc(&f.name)
+            junit::escape(&f.name)
         ));
         for os in Os::ALL {
             let name = os.name();
@@ -447,10 +440,10 @@ and <b>n/a</b> when the spec itself excludes the row (hover for the citation). \
         for r in &f.rows {
             h.push_str(&format!(
                 "<tr><td class=\"id\">{}</td><td>{}</td><td>{}</td><td>{}</td>",
-                esc(&r.row.id),
-                esc(&r.row.side.to_string()),
-                esc(&r.row.kind),
-                esc(&r.row.paraphrase),
+                junit::escape(&r.row.id),
+                junit::escape(&r.row.side.to_string()),
+                junit::escape(&r.row.kind),
+                junit::escape(&r.row.paraphrase),
             ));
             for os in Os::ALL {
                 h.push_str(&cell(r, os));
@@ -756,8 +749,11 @@ pub fn gapped_one<F>() {}
         );
         let wasm = |result| {
             junit::from_libtest(
-                &format!("running 1 test\ntest web_midi::a_page_grants ... {result}\n"),
+                &format!(
+                    "running 1 test\ntest web_midi::a_page_grants ... {result}\ntest result: x\n"
+                ),
                 "tutti-web-test::web",
+                true,
             )
         };
         let covered = &report(&mem, &[(LINUX, wasm("ok"))]).unwrap();

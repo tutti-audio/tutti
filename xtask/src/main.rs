@@ -247,7 +247,12 @@ fn execute(step: &Step, ctx: &Ctx) -> Result<(), u8> {
             let written = path
                 .parent()
                 .map_or(Ok(()), std::fs::create_dir_all)
-                .and_then(|()| std::fs::write(path, gates::libtest_junit(&text, classname)));
+                .and_then(|()| {
+                    std::fs::write(
+                        path,
+                        gates::libtest_junit(&text, classname, out.status.success()),
+                    )
+                });
             if let Err(e) = written {
                 eprintln!("xtask: cannot write {}: {e}", path.display());
                 return Err(1);
