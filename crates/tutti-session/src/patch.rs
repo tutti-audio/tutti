@@ -803,16 +803,19 @@ tuple! {
     (P1, P2, P3, P4, P5, P6, P7, P8, P9, P10, P11, P12, P13, P14, P15, P16)
 }
 
-/// Why [`Session::key`](crate::Session::key) found no node.
+/// Why [`Session::key`](crate::Session::key) or
+/// [`Session::plugin_key`](crate::Session::plugin_key) found no node.
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
 #[non_exhaustive]
 pub enum KeyError<K> {
     /// No patch declared the key.
     #[error("{0:?} is not declared")]
     Undeclared(K),
-    /// The key is declared with a config of another type than the one asked.
-    #[error("{0:?} is declared with a config of another type")]
-    OtherConfig(K),
+    /// The key is declared as another kind of node than the one asked: a
+    /// config of another type, or a plugin where a config was asked, or the
+    /// reverse.
+    #[error("{0:?} is declared as another kind of node")]
+    OtherKind(K),
     /// The key is declared, but its node was removed by hand.
     #[error("{0:?} is declared, but its node was removed")]
     Gone(K),

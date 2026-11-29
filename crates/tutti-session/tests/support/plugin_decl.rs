@@ -16,7 +16,7 @@ use tutti_nodes::DcBlockerConfig;
 use tutti_plugin_db::{Catalog, Hosting};
 use tutti_plugin_types::{PluginId, PluginRef};
 use tutti_session::{
-    Declarations, End, Graph, LoadedPlugin, MainOutput, Mention, ModulatorDecl, NodeDecl,
+    Declarations, End, Graph, KeyError, LoadedPlugin, MainOutput, Mention, ModulatorDecl, NodeDecl,
     PatchError, Peer as _, PluginDecl, PluginPatchError, Presence, Resource as _, Section, Session,
     WireStart as _,
 };
@@ -49,6 +49,7 @@ macro_rules! cases {
             an_initial_is_written_once_per_declared_change,
             a_route_into_a_plugin_parameter_drives_it,
             a_route_into_a_parameter_that_is_not_a_plugins_is_refused,
+            a_declared_plugin_has_a_key_the_plugin_calls_take,
         }
     };
 }
@@ -508,4 +509,51 @@ pub(crate) fn a_route_into_a_parameter_that_is_not_a_plugins_is_refused(hosting:
     assert!(matches!(loaded.instance().presence(), Presence::Live));
     rig.session.patch(declare(plugin(), fx(LEVEL))).unwrap();
     assert_eq!(rig.hosted(), 1);
+}
+
+/// **A declared plugin has a key the plugin calls take**: `plugin_key` names
+/// the node the patch made, a preset call reaches its plugin through it, and
+/// each miss is its named error: a key no patch declared, a node built from a
+/// config, a plugin asked as a config, and a node removed by hand.
+pub(crate) fn a_declared_plugin_has_a_key_the_plugin_calls_take(hosting: Hosting) {
+    let mut rig = Rig::new(hosting);
+    let mut parts = Declarations::<&str, Graph>::default();
+    parts.extend([PluginDecl::new("fx", rig.load())]);
+    parts.extend([NodeDecl::new(
+        "dc",
+        DcBlockerConfig::new(ChannelLayout::MONO),
+    )]);
+    rig.session.patch(parts).unwrap();
+
+    let key = rig.session.plugin_key(&"fx").unwrap();
+    assert_eq!(
+        NodeKey::from(key),
+        rig.node(),
+        "the key is the declared plugin's node"
+    );
+    assert!(
+        rig.session
+            .load_preset_file(&key, "missing.clap-preset")
+            .is_ok(),
+        "a call that takes the key finds the plugin hosted at it"
+    );
+
+    assert_eq!(
+        rig.session.plugin_key(&"nowhere").unwrap_err(),
+        KeyError::Undeclared("nowhere")
+    );
+    assert_eq!(
+        rig.session.plugin_key(&"dc").unwrap_err(),
+        KeyError::OtherKind("dc")
+    );
+    assert_eq!(
+        rig.session.key::<DcBlockerConfig>(&"fx").unwrap_err(),
+        KeyError::OtherKind("fx")
+    );
+
+    let _ = rig.session.remove(key).unwrap();
+    assert_eq!(
+        rig.session.plugin_key(&"fx").unwrap_err(),
+        KeyError::Gone("fx")
+    );
 }

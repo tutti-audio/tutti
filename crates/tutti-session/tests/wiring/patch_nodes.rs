@@ -382,7 +382,7 @@ fn a_key_error_names_its_cause() {
     declare(&mut s, tone());
     assert_eq!(
         s.key::<HumConfig>(&"a").unwrap_err(),
-        KeyError::OtherConfig("a")
+        KeyError::OtherKind("a")
     );
     let key = s.key::<ToneConfig>(&"a").unwrap();
     let _ = s.remove(key).unwrap();

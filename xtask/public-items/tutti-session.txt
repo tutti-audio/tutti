@@ -724,6 +724,7 @@ fn session::declared::modulation::Session::modulator_node
 fn session::declared::modulation::Session::polarity_of
 fn session::declared::modulation::Session::range_of
 fn session::declared::modulation::Session::record_automation
+fn session::declared::plugin::Session::plugin_key
 fn session::main_output::Session::declare_main_output_topology
 fn session::main_output::Session::main_output_topology
 fn session::main_output::Session::main_output_topology_status

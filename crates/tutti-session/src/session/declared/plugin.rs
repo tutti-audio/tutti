@@ -21,7 +21,7 @@ use crate::patch::{
     Body, Declaration, Declarations, HoldsPlugin, IntoPatch, ModDecls, PluginHeld,
     Sealed as PatchSealed,
 };
-use crate::{AnyAssign, AppKey, Clock, Graph, Session};
+use crate::{AnyAssign, AnyPlugin, AppKey, Clock, Graph, Key, KeyError, Session};
 
 /// Why a [`PluginDecl`](crate::PluginDecl) refuses a patch. Nothing is changed,
 /// and the plugin is not taken: it is declared again by a patch that is clean.
@@ -136,6 +136,26 @@ fn check_params<K: Clone>(
 }
 
 impl<K: AppKey, C: Clock> Session<K, C> {
+    /// The key of the plugin declared under `key`, for the calls that take a
+    /// plugin's key: its presets, state, info and editor.
+    ///
+    /// # Errors
+    ///
+    /// [`KeyError`]: `Undeclared`, `OtherKind` (declared as
+    /// a node built from a config) or `Gone` (its node was removed by hand).
+    pub fn plugin_key(&self, key: &K) -> Result<Key<AnyPlugin>, KeyError<K>> {
+        let Some(stored) = self.declared.nodes.get(key) else {
+            return Err(KeyError::Undeclared(key.clone()));
+        };
+        if stored.declaration.body.plugin().is_none() {
+            return Err(KeyError::OtherKind(key.clone()));
+        }
+        if !self.graph.contains(stored.node) {
+            return Err(KeyError::Gone(key.clone()));
+        }
+        Ok(Key::new(stored.node))
+    }
+
     /// Refuses what the declared plugins cannot be made of, with nothing taken:
     /// one plugin under two keys, a plugin a node took or whose node is gone, a
     /// plugin that is lost or another session's, and a declared parameter the
