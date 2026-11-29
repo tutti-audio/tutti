@@ -52,6 +52,7 @@ mod inlet;
 #[cfg(feature = "device")]
 mod rt_log;
 mod tap_close;
+mod tap_ends;
 #[cfg(feature = "record")]
 mod tap_to_wav_roundtrip;
 // A take's recording flag, as a hosted plugin is told it.

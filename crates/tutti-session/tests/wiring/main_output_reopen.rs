@@ -92,9 +92,7 @@ fn drain(tap: &mut tutti_graph::TapReader) -> (Vec<f32>, bool) {
 fn a_main_output_width_change_reopens_the_main_output_tap_and_closes_the_old_reader() {
     let mut s = session();
     let mut old = s
-        .graph()
-        .taps()
-        .open_main_output(Samples::new(4096))
+        .open_main_output_tap(Samples::new(4096))
         .expect("the outputs exist");
     assert_eq!(old.width(), 2);
     for _ in 0..3 {
@@ -161,9 +159,7 @@ fn a_main_output_width_change_reopens_the_main_output_tap_and_closes_the_old_rea
 fn a_declaration_that_keeps_the_width_leaves_the_tap_alone() {
     let mut s = session();
     let mut tap = s
-        .graph()
-        .taps()
-        .open_main_output(Samples::new(4096))
+        .open_main_output_tap(Samples::new(4096))
         .expect("the outputs exist");
     let _ = block(&mut s);
     s.declare_main_output_topology(tutti_buffers::Bed::Stereo.topology())
@@ -230,11 +226,7 @@ fn a_meter_nobody_took_is_replaced_without_an_event() {
 #[test]
 fn only_the_last_of_two_changes_before_an_update_is_reported() {
     let mut s = session();
-    let mut old = s
-        .graph()
-        .taps()
-        .open_main_output(Samples::new(4096))
-        .expect("opens");
+    let mut old = s.open_main_output_tap(Samples::new(4096)).expect("opens");
     let _ = block(&mut s);
     s.declare_main_output_topology(mono())
         .expect("mono")
@@ -259,11 +251,7 @@ fn only_the_last_of_two_changes_before_an_update_is_reported() {
 #[test]
 fn a_second_reopen_before_the_claim_replaces_the_held_reader() {
     let mut s = session();
-    let _old = s
-        .graph()
-        .taps()
-        .open_main_output(Samples::new(4096))
-        .expect("opens");
+    let _old = s.open_main_output_tap(Samples::new(4096)).expect("opens");
     s.declare_main_output_topology(mono())
         .expect("mono")
         .unfaded();
@@ -290,11 +278,7 @@ fn a_second_reopen_before_the_claim_replaces_the_held_reader() {
 #[test]
 fn an_unclaimed_reader_survives_ignored_updates_and_is_claimed_later() {
     let mut s = session();
-    let _old = s
-        .graph()
-        .taps()
-        .open_main_output(Samples::new(4096))
-        .expect("opens");
+    let _old = s.open_main_output_tap(Samples::new(4096)).expect("opens");
     s.declare_main_output_topology(mono())
         .expect("mono")
         .unfaded();
@@ -324,11 +308,7 @@ fn a_claim_of_an_unknown_id_is_refused() {
 #[test]
 fn a_tap_that_has_the_main_outputs_width_is_not_reopened_by_a_declaration() {
     let mut s = session();
-    let old = s
-        .graph()
-        .taps()
-        .open_main_output(Samples::new(4096))
-        .expect("opens");
+    let old = s.open_main_output_tap(Samples::new(4096)).expect("opens");
     let four = tutti_buffers::Bed::Quad.topology();
     s.declare_main_output_topology(four)
         .expect("quad")
@@ -356,18 +336,14 @@ fn a_tap_that_has_the_main_outputs_width_is_not_reopened_by_a_declaration() {
 #[test]
 fn closing_a_tap_drops_the_reader_held_for_it() {
     let mut s = session();
-    let mut old = s
-        .graph()
-        .taps()
-        .open_main_output(Samples::new(4096))
-        .expect("opens");
+    let mut old = s.open_main_output_tap(Samples::new(4096)).expect("opens");
     let id = old.id().expect("named");
     let _ = block(&mut s);
     s.declare_main_output_topology(mono())
         .expect("mono")
         .unfaded();
     assert_eq!(reopened(block(&mut s)).len(), 1);
-    s.graph().taps().close(id).expect("open");
+    s.close_tap(id).expect("open");
     let _ = block(&mut s);
     let _ = s.update();
     assert_eq!(
@@ -389,7 +365,7 @@ fn closing_the_main_output_meter_drops_the_reader_held_for_it() {
         .expect("mono")
         .unfaded();
     assert_eq!(reopened(block(&mut s)).len(), 1);
-    s.graph().meters().close(id).expect("open");
+    s.close_meter(id).expect("open");
     for _ in 0..2 {
         let _ = block(&mut s);
     }

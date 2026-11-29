@@ -1000,6 +1000,13 @@ pub(in crate::gates) const ALLOW: &[Allow] = &[
         "both alignments are everyday uses (a track's level reads `Raw`, a device's output reads `ToOutput`), \
          so the alignment is the call's choice, not an option",
     ),
+    ty(
+        "crates/tutti-session/src/session/taps.rs",
+        "Session::open_meter",
+        DEFAULT_ENUM,
+        "`Meters::open` on the ends of a patch: both alignments are everyday uses, so the \
+         alignment is the call's choice, not an option",
+    ),
 ];
 
 pub(super) fn allowed(path: &str, s: &Site, a: &Allow) -> bool {
