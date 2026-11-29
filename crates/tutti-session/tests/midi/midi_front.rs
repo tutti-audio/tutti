@@ -12,7 +12,9 @@ use tutti_graph::{
     NodeConfig, NodeParts, Prepare, Shape, Status,
 };
 use tutti_midi_runtime::TimedMidiEvent;
-use tutti_session::{EventInletDecl, InstrumentDecl, Mention, MidiError, Session, WireStart};
+use tutti_session::{
+    EventInletDecl, Feeder, InstrumentDecl, Mention, MidiError, Session, WireStart,
+};
 #[cfg(feature = "serde")]
 use tutti_ump::MidiGroup;
 use tutti_ump::{MidiChannel, NoteNumber, NoteVelocity, Voice2};
@@ -210,10 +212,13 @@ fn an_instruments_event_input_takes_a_wire_of_the_patchs_own() {
         .expect("the instrument's main event input takes a second source");
     assert!(patched.dormant.is_empty(), "{:?}", patched.dormant);
     let node = s.key::<ProbeConfig>(&"synth").expect("declared");
-    assert_eq!(
-        s.graph_ref().sources(node.event_input(0)).unwrap().len(),
-        2,
-        "the queue and the patch's inlet"
+    let held = s.graph_ref().sources(node.event_input(0)).unwrap();
+    let queue = s.graph_ref().feed(node, Feeder::Instrument).unwrap();
+    assert_eq!(queue.len(), 1, "one queue: {queue:?}");
+    assert_eq!(held.len(), 2, "the queue and the patch's inlet: {held:?}");
+    assert!(
+        held.contains(&queue[0]),
+        "the queue stays a source: {held:?}"
     );
 }
 

@@ -15,7 +15,7 @@ use tutti_timeline::{OfflineTimeline, OfflineTimelineConfig};
 use tutti_units::{Amplitude, At, Frame, SampleRate, Tail};
 
 use super::midi::*;
-use super::rig::{BLOCK, Rig};
+use super::rig::{BLOCK, Played, Rig};
 use crate::bounced::{bounced, first_frames};
 use tutti_ump::{Message, NoteNumber, NoteVelocity, Ump, Voice2};
 
@@ -523,7 +523,9 @@ fn rate_change_instant_once<S: Subject>(send_after_the_change: bool) -> Judged {
 }
 
 /// **An instrument has one queue**: making a node that is an instrument an
-/// instrument again is refused, naming why, and the first keeps playing.
+/// instrument again is refused, naming why, and the first keeps playing. A
+/// node made one by [`Session::instrument`](tutti_session::Session::instrument)
+/// can be made one again once its queue and strip are removed; the node stays.
 pub(crate) fn an_instrument_has_one_queue<S: Subject>() {
     let mut rig = S::rig();
     let err = rig
@@ -546,6 +548,22 @@ pub(crate) fn an_instrument_has_one_queue<S: Subject>() {
         rig.peak(rig.t(STAMP)..rig.t(STAMP) + 2_000) > 1e-4,
         "the first queue plays"
     );
+    if let Played::Handle(handle) = &rig.played {
+        let (queue, strip) = (handle.queue().erase(), handle.output().erase());
+        rig.session
+            .remove(queue)
+            .expect("the queue is in the graph");
+        rig.session
+            .remove(strip)
+            .expect("the strip is in the graph");
+        assert!(
+            rig.session.graph_ref().contains(rig.node),
+            "the instrument stays"
+        );
+        rig.session
+            .instrument(rig.node)
+            .expect("a node can be made an instrument again");
+    }
 }
 
 /// **A fork starts silent, and plays what it is given**: the graph forked

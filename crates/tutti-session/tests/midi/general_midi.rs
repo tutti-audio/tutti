@@ -9,8 +9,8 @@ use tutti_graph::NodeKey;
 use tutti_midi_runtime::MidiKeys;
 use tutti_nodes::{BusStripConfig, FreeverbConfig, ModDelayConfig};
 use tutti_session::{
-    GeneralMidi, Graph, InstrumentDecl, IntoPatch, MainOutput, Mention, NodeMode, Session,
-    WireStart,
+    GeneralMidi, Graph, InputPort, InstrumentDecl, IntoPatch, MainOutput, Mention, NodeMode,
+    OutputPort, Session, WireStart,
 };
 use tutti_sf2::SoundFont;
 use tutti_soundfont::SoundFontConfig;
@@ -143,6 +143,56 @@ fn wet_peak(chorus: u8, reverb: u8) -> f32 {
         }
     }
     peak
+}
+
+/// The sources of input `port` of `node`, sorted.
+fn sources(session: &Session, node: NodeKey, port: usize) -> Vec<OutputPort> {
+    let mut held = session
+        .graph_ref()
+        .sources(InputPort::new(node, port))
+        .unwrap();
+    held.sort();
+    held
+}
+
+/// Each send goes to its effect, and each effect and the dry pair to the
+/// fader's left and right inputs: the unit's outputs 2 and 3 are the chorus's
+/// two inputs, 4 the reverb's one, and the fader's port 0 sums the dry strip's,
+/// the chorus's and the reverb's left, port 1 their right (a set: the graph
+/// sums it, in no order the test relies on). The dry strip carries the unit's
+/// outputs 0 and 1.
+#[test]
+fn the_sends_feed_the_effects_and_the_effects_feed_the_fader() {
+    let mut session = offline_session();
+    session
+        .patch(setup(unit(), Amplitude::UNITY, false))
+        .expect("a SoundFont unit");
+    let unit = node::<SoundFontConfig>(&session, "unit");
+    let chorus = node::<ModDelayConfig>(&session, "chorus");
+    let reverb = node::<FreeverbConfig>(&session, "reverb");
+    let fader = node::<BusStripConfig>(&session, "strip");
+    assert_eq!(sources(&session, chorus, 0), [OutputPort::new(unit, 2)]);
+    assert_eq!(sources(&session, chorus, 1), [OutputPort::new(unit, 3)]);
+    assert_eq!(sources(&session, reverb, 0), [OutputPort::new(unit, 4)]);
+    for channel in [0, 1] {
+        let held = sources(&session, fader, channel);
+        let wet = [
+            OutputPort::new(chorus, channel),
+            OutputPort::new(reverb, channel),
+        ];
+        let dry: Vec<_> = held.iter().filter(|s| !wet.contains(s)).collect();
+        assert_eq!(held.len(), 3, "fader input {channel}: {held:?}");
+        assert!(wet.iter().all(|w| held.contains(w)), "{held:?}");
+        let [dry] = dry[..] else {
+            panic!("one dry source on fader input {channel}: {held:?}")
+        };
+        assert_eq!(dry.index(), channel, "the dry strip's own channel");
+        assert_ne!(dry.node(), unit, "the dry pair passes the strip");
+        assert_eq!(
+            sources(&session, dry.node(), channel),
+            [OutputPort::new(unit, channel)]
+        );
+    }
 }
 
 /// **Each send reaches the mix through its own effect.** With the dry strip
