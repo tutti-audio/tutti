@@ -327,12 +327,12 @@ pub use hang::HangPolicy;
 pub use midi_hardware::{MidiPolicy, MidiPolicyError};
 #[cfg(feature = "midi")]
 pub use patch::InstrumentDecl;
-#[cfg(feature = "plugin")]
-pub use patch::PluginDecl;
 pub use patch::{
     AudioFeed, AutomateDecl, Declarations, End, Ends, GainEnd, IntoPatch, KeyError, MixEnd, ModEnd,
     Modulation, ModulatorDecl, NodeDecl, ParamEnd, PatchTarget, RangeDecl, Section, WireEnds,
 };
+#[cfg(feature = "plugin")]
+pub use patch::{PluginDecl, PluginParamEnd};
 #[cfg(feature = "plugin")]
 pub use plugin_diagnostics::{Diagnostics, PluginBuses};
 #[cfg(feature = "plugin")]

@@ -191,14 +191,19 @@ pub(super) fn check_mods<K: AppKey, F: PatchFloat>(
     wires: &BTreeMap<WireId<K>, KeptWire>,
     mods: &ModDecls<K>,
 ) -> Result<Resolved<K>, PatchError<K>> {
-    let config_type = |key: &K| -> Option<TypeId> {
-        let declaration = planned
+    let declaration = |key: &K| {
+        planned
             .nodes
             .iter()
             .find(|p| &p.key == key)
             .map(|p| &p.declaration)
-            .or_else(|| kept.nodes.get(key).map(|stored| &stored.declaration))?;
-        declaration.body.node().map(|config| config.config_type())
+            .or_else(|| kept.nodes.get(key).map(|stored| &stored.declaration))
+    };
+    let config_type = |key: &K| -> Option<TypeId> {
+        declaration(key)?
+            .body
+            .node()
+            .map(|config| config.config_type())
     };
     let placed = |at: &Placed<K>| -> Result<(), PatchError<K>> {
         declared_node(planned, at.key())?;
@@ -210,6 +215,12 @@ pub(super) fn check_mods<K: AppKey, F: PatchFloat>(
             // (`Graph::held_edge_id_in`), so the ends name the wire.
             Placed::Gain(ends) if !wires.keys().any(|id| id.ends == *ends) => {
                 Err(PatchError::NoSuchWire(at.end()))
+            }
+            #[cfg(feature = "plugin")]
+            Placed::Plugin { key, .. }
+                if declaration(key).is_none_or(|d| d.body.plugin().is_none()) =>
+            {
+                Err(PatchError::NoSuchParam(at.end()))
             }
             _ => Ok(()),
         }
@@ -288,7 +299,8 @@ impl<K: AppKey, F: PatchFloat> Kept<K, F> {
     }
 
     /// The compile's key for the end `at` and the target its values are
-    /// named by, once the patch's nodes are in the graph. A wire's gain is
+    /// named by, on the nodes the patch committed (a plugin's node is the one
+    /// its install made). A wire's gain is
     /// keyed by a number minted for the wire and kept while it is declared.
     fn target(
         &self,
@@ -323,6 +335,13 @@ impl<K: AppKey, F: PatchFloat> Kept<K, F> {
                 next.edges.insert(ends.clone(), key);
                 next.edge_refs.insert(key, edge);
                 (TargetKey::edge(key), ModTarget::Edge(edge))
+            }
+            // A plugin's node is the one its install made, once the patch's
+            // nodes are in the graph.
+            #[cfg(feature = "plugin")]
+            Placed::Plugin { key, id } => {
+                let param = ParamRef::new(self.at(key, Role::Node), ParamAddr::Id(*id));
+                (param.key(), ModTarget::Param(param))
             }
         }
     }

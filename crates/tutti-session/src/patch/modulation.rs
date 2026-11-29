@@ -25,6 +25,8 @@ use tutti_graph::ParamRange;
 use tutti_modulation::{Law, Lfo, Macro, NoteEnvelope, Polarity, SignalKind, TimeSource};
 use tutti_nodes::automation::Trajectory;
 use tutti_units::{Ballistics, Bipolar, UnitAddr};
+#[cfg(feature = "plugin")]
+use tutti_units::{Normalized, ParamId};
 
 use super::{IntoPatch, NodeDecl, PatchTarget, WireEnds};
 use crate::value::{
@@ -45,6 +47,9 @@ pub enum End<K> {
     Mix(K),
     /// The gain of the channel wire declared with these ends.
     Gain(WireEnds<K>),
+    /// A parameter of the plugin declared under the key, by its id.
+    #[cfg(feature = "plugin")]
+    Plugin(K, ParamId),
 }
 
 pub(crate) mod sealed {
@@ -52,6 +57,8 @@ pub(crate) mod sealed {
 
     use tutti_graph::ParamRange;
 
+    #[cfg(feature = "plugin")]
+    use tutti_units::ParamId;
     use tutti_units::UnitAddr;
 
     use super::{End, WireEnds};
@@ -72,6 +79,9 @@ pub(crate) mod sealed {
         Mix(K),
         /// The gain of the channel wire declared with these ends.
         Gain(WireEnds<K>),
+        /// A parameter of the plugin declared under `key`.
+        #[cfg(feature = "plugin")]
+        Plugin { key: K, id: ParamId },
     }
 
     impl<K: Clone> Placed<K> {
@@ -81,6 +91,8 @@ pub(crate) mod sealed {
                 Self::Param { key, addr, .. } => End::Param(key.clone(), *addr),
                 Self::Mix(key) => End::Mix(key.clone()),
                 Self::Gain(ends) => End::Gain(ends.clone()),
+                #[cfg(feature = "plugin")]
+                Self::Plugin { key, id } => End::Plugin(key.clone(), *id),
             }
         }
     }
@@ -92,15 +104,20 @@ pub(crate) mod sealed {
             match self {
                 Self::Param { key, .. } | Self::Mix(key) => key,
                 Self::Gain(ends) => ends.source(),
+                #[cfg(feature = "plugin")]
+                Self::Plugin { key, .. } => key,
             }
         }
 
-        /// The range the end has when none is declared: a mix's `0..=1`; a
-        /// param's and a gain's has none the session knows.
+        /// The range the end has when none is declared: a mix's `0..=1` and a
+        /// plugin parameter's normalized `0..=1`; a param's and a gain's has
+        /// none the session knows.
         pub fn whole(&self) -> Option<ParamRange> {
             match self {
                 Self::Param { .. } | Self::Gain(_) => None,
                 Self::Mix(_) => Some(ParamRange::of(0.0, 1.0)),
+                #[cfg(feature = "plugin")]
+                Self::Plugin { .. } => Some(ParamRange::of(0.0, 1.0)),
             }
         }
     }
@@ -119,7 +136,8 @@ pub(crate) fn end_of<K: Clone, E: ModEnd<K>>(end: &E) -> End<K> {
 }
 
 /// An end a route can drive, in the unit of its value ([`Unit`](Self::Unit)):
-/// [`ParamEnd`], [`MixEnd`] and [`GainEnd`]. Sealed.
+/// [`ParamEnd`], [`MixEnd`], [`GainEnd`] and, with the `plugin` feature,
+/// [`PluginParamEnd`]. Sealed.
 pub trait ModEnd<K>: sealed::Sealed<K> {
     /// The unit of the end's value: what its range is a range of.
     type Unit: Scalar;
@@ -212,6 +230,37 @@ impl<K> GainEnd<K> {
     pub(crate) fn of(ends: WireEnds<K>) -> Self {
         Self(ends)
     }
+}
+
+/// A parameter of a declared plugin, in [`Normalized`]. Made by
+/// [`PluginDecl::param`](crate::PluginDecl::param).
+#[cfg(feature = "plugin")]
+#[derive(Clone, Debug)]
+pub struct PluginParamEnd<K> {
+    key: K,
+    id: ParamId,
+}
+
+#[cfg(feature = "plugin")]
+impl<K> PluginParamEnd<K> {
+    pub(crate) fn new(key: K, id: ParamId) -> Self {
+        Self { key, id }
+    }
+}
+
+#[cfg(feature = "plugin")]
+impl<K: Clone> sealed::Sealed<K> for PluginParamEnd<K> {
+    fn placed(&self) -> Placed<K> {
+        Placed::Plugin {
+            key: self.key.clone(),
+            id: self.id,
+        }
+    }
+}
+
+#[cfg(feature = "plugin")]
+impl<K: Clone> ModEnd<K> for PluginParamEnd<K> {
+    type Unit = Normalized;
 }
 
 /// The ends of a declared node whose config is of the type `C`: its params, by the methods
@@ -603,6 +652,25 @@ impl<K> Default for ModDecls<K> {
 }
 
 impl<K> ModDecls<K> {
+    /// The ids of the parameters of the plugin declared under `key` that a
+    /// route, a range or an automation names.
+    #[cfg(feature = "plugin")]
+    pub(crate) fn plugin_ids<'a>(&'a self, key: &'a K) -> impl Iterator<Item = ParamId> + 'a
+    where
+        K: PartialEq,
+    {
+        let routes = self.routes.iter().map(|r| &r.at);
+        let ranges = self.ranges.iter().map(|r| &r.at);
+        let automation = self.automation.iter().map(|a| &a.at);
+        routes
+            .chain(ranges)
+            .chain(automation)
+            .filter_map(move |at| match at {
+                Placed::Plugin { key: on, id } if on == key => Some(*id),
+                _ => None,
+            })
+    }
+
     pub(crate) fn is_empty(&self) -> bool {
         self.modulators.is_empty()
             && self.routes.is_empty()

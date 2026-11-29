@@ -457,6 +457,11 @@ fn modulation_edges<K: AppKey, F: PatchFloat>(
                     spec.connect_edge_gain(edge, out);
                 }
             }
+            // A plugin's parameter is driven through its event input.
+            #[cfg(feature = "plugin")]
+            Placed::Plugin { .. } => {
+                spec.connect_events(EventInputPort::new(target, 0), EventEdge::Direct(out))
+            }
         }
         let input = EventInputPort::new(lane, 0);
         let from = EventOutputPort::new(source, 0);
