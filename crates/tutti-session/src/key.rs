@@ -279,8 +279,7 @@ impl EventEdge {
 }
 
 /// One audio edge, named: what feeds which channel. What
-/// [`Graph::connect`] adds and a modulation route onto its gain
-/// (`ModTarget`) drives: the
+/// [`Graph::connect`] adds and a modulation route onto its gain drives: the
 /// **gain** of an edge is a weight of the sum its sink holds. The edge must
 /// exist; a target whose edge is not in the graph yet
 /// is unresolved until it is.

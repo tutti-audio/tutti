@@ -211,7 +211,6 @@ struct Shared {
     knob: Option<ParamCell>,
     thinned: AtomicU64,
     truncated: AtomicU64,
-    unranged: AtomicU64,
 }
 
 impl std::fmt::Debug for Shared {
@@ -318,12 +317,6 @@ impl LaneControls {
     /// with no grid left to thin (more than that many corners in one block).
     pub fn blocks_truncated(&self) -> u64 {
         self.0.truncated.load(Ordering::Relaxed)
-    }
-
-    /// Blocks whose program had offsets while the range was not finite: the
-    /// lane sent the base alone.
-    pub fn blocks_unranged(&self) -> u64 {
-        self.0.unranged.load(Ordering::Relaxed)
     }
 }
 
@@ -647,7 +640,6 @@ impl<K: LaneKind> ControlLaneNode<K> {
             knob,
             thinned: AtomicU64::new(0),
             truncated: AtomicU64::new(0),
-            unranged: AtomicU64::new(0),
         };
         Self {
             program: shared.program.reader(),
@@ -1247,10 +1239,6 @@ impl<F: Float, K: LaneKind> Node<F> for ControlLaneNode<K> {
         } else {
             f64::INFINITY
         };
-        let offsets = !program.layers().is_empty() || !program.inputs().is_empty();
-        if offsets && !span.is_finite() {
-            s.unranged.fetch_add(1, Ordering::Relaxed);
-        }
         let range_bits = (range.min().to_bits(), range.max().to_bits());
         let depths = program.depth_snapshot();
         if seq != self.seen.seq {

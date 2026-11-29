@@ -53,7 +53,7 @@ use tutti_rt::ParamCell;
 use tutti_units::{At, Normalized, ParamAddr, ParamId, PlayReading};
 
 use super::lower::{Drive, Feed, LanePlan, Lowered, Refusal, Resolved, SourcePlan, lower};
-use super::state::Names;
+use super::patched::PatchedMods;
 
 /// What one apply did.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -147,6 +147,7 @@ pub(crate) struct Derived {
 impl Derived {
     /// `target`'s lane: its node key and its controls. `None` while it has
     /// none.
+    #[cfg(test)]
     pub(crate) fn lane(&self, target: TargetKey) -> Option<(NodeKey, &LaneControls)> {
         self.lanes.get(&target).map(|l| (l.key, l.controls.lane()))
     }
@@ -252,7 +253,7 @@ impl Derived {
     pub(crate) fn apply<F: Float>(
         &mut self,
         decl: &Declarations<'_>,
-        own: &impl Names,
+        own: &PatchedMods,
         editor: &mut Editor<F>,
         cell: &dyn Fn(ParamIn) -> Option<ParamCell>,
         mirror: &dyn Fn(NodeKey, ParamId) -> Option<Option<Normalized>>,
@@ -269,7 +270,7 @@ impl Derived {
     fn resolve_and_diff<F: Float>(
         &mut self,
         decl: &Declarations<'_>,
-        own: &impl Names,
+        own: &PatchedMods,
         editor: &mut Editor<F>,
         cell: &dyn Fn(ParamIn) -> Option<ParamCell>,
         mirror: &dyn Fn(NodeKey, ParamId) -> Option<Option<Normalized>>,
@@ -520,7 +521,7 @@ struct Keys {
 /// nothing.
 fn ask<F: Float>(
     target: TargetKey,
-    own: &impl Names,
+    own: &PatchedMods,
     cell: &dyn Fn(ParamIn) -> Option<ParamCell>,
     mirror: &dyn Fn(NodeKey, ParamId) -> Option<Option<Normalized>>,
     editor: &Editor<F>,

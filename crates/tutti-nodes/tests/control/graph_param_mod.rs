@@ -1000,7 +1000,7 @@ fn mix_cases() -> Vec<MixCase> {
 }
 
 /// **A node's mix is the graph's, and a route onto it is the one a node's own
-/// mix param was**: driving the mix port (`ModTarget::Mix`'s lane) to `v`
+/// mix param was**: driving the mix port (a mix end's lane) to `v`
 /// sounds like the graph's mix set to `v` (within the few ulps a per-frame
 /// path and a held one differ by), for two values that sound different from
 /// each other. These nodes had a `Wet` param of their own, whose port this

@@ -13,14 +13,14 @@ use std::num::NonZeroUsize;
 use std::sync::{Arc, Weak};
 
 use tutti_buffers::Float;
-use tutti_graph::{EventInletWriter, NodeKey, Stamp};
+use tutti_graph::{EventInletWriter, HostValues, NodeConfig, NodeKey, Stamp};
 use tutti_midi_device::{Capabilities, Endpoint, EndpointReply, Supports};
 use tutti_midi_network::{
     Admission, AuthFailure, ByeReason, Client, Credentials, EndedBy, EndpointIdentity, Event,
     FoundHost, Host, HostConfig, NetworkEndpoint, NetworkLink, SessionConfig,
 };
 use tutti_midi_runtime::{
-    LIVE_INLET_CAPACITY, MidiInputNode, MidiInputPorts, MidiOut, Outgoing, Taken,
+    LIVE_INLET_CAPACITY, MidiInputConfig, MidiInputPorts, MidiOut, Outgoing, Taken,
 };
 use tutti_platform::{Executor, Instant};
 use tutti_rt::Mutex;
@@ -569,7 +569,7 @@ impl std::fmt::Debug for Networks {
 /// an input hears.
 #[derive(Clone, Copy)]
 struct InputCx<'a> {
-    mpe: &'a tutti_rt::Publisher<tutti_midi_protocol::MpeMode>,
+    host: &'a HostValues,
     layout: MidiInputPorts,
 }
 
@@ -585,12 +585,12 @@ impl Entry {
     ) -> Self {
         let (departure, generation) = Departure::new();
         let node = graph
-            .add(
-                MidiInputNode::new()
+            .add(NodeConfig::<F>::build(
+                &MidiInputConfig::new()
                     .hearing(cx.layout)
-                    .mpe(cx.mpe)
                     .following(&generation),
-            )
+                cx.host,
+            ))
             .erase();
         let (inlet, writer) = graph.open_event_inlet(LIVE_INLET_CAPACITY);
         let inlet = inlet.erase();
@@ -671,11 +671,11 @@ impl Networks {
     pub(crate) fn poll<F: Float>(
         &mut self,
         graph: &mut Graph<F>,
-        mpe: &tutti_rt::Publisher<tutti_midi_protocol::MpeMode>,
+        host: &HostValues,
         layout: MidiInputPorts,
         out: &mut Vec<SessionEvent>,
     ) -> bool {
-        let cx = InputCx { mpe, layout };
+        let cx = InputCx { host, layout };
         let mut edited = false;
         let mut at = 0;
         while at < self.nets.len() {

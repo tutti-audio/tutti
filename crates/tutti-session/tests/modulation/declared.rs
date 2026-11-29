@@ -537,34 +537,6 @@ fn a_source_key_is_not_a_node_key() {
     nothing_applied(&s);
 }
 
-/// **A session has one modulation declarer**: a patch that declares modulation
-/// while `mods_mut` holds a declaration is refused, with nothing applied.
-#[test]
-fn a_patch_with_modulation_is_refused_while_mods_mut_holds_some() {
-    let mut s = offline_48k();
-    let _ = s.mods_mut().lfo(Lfo::sine());
-    assert_eq!(
-        s.patch(lfo_patch(0.3)).unwrap_err(),
-        PatchError::TwoModulationDeclarers
-    );
-    nothing_applied(&s);
-}
-
-/// **The converse: `mods_mut` declaring after a patch did is refused at the
-/// update**, holding both back and naming the two declarers.
-#[test]
-fn mods_mut_declaring_after_a_patch_is_a_named_problem() {
-    let mut s = offline_48k();
-    s.patch(lfo_patch(0.3)).unwrap();
-    settle(&mut s);
-    let _ = s.mods_mut().lfo(Lfo::sine());
-    let _ = s.update();
-    assert_eq!(
-        s.modulation_problems(),
-        vec![tutti_session::ModProblem::TwoDeclarers]
-    );
-}
-
 // ---------------------------------------------------------- gain ends --
 
 /// A level of 0.5 into a halving node over a weighted wire at gain 1 (ranged
@@ -850,46 +822,6 @@ fn a_patch_changing_the_curve_replaces_a_staged_write() {
     });
 }
 
-/// **A declarer's teardown never removes the other's targets**: the session's
-/// own route onto the cutoff a patch routes into is declared and cleared while
-/// the patch's route stands, and the patch's depth write still lands. The keys
-/// both declarers mint come from one counter, so their slot ids differ.
-#[test]
-fn clearing_the_sessions_own_modulation_leaves_the_patchs_depth_writable() {
-    use tutti_session::{ParamRef, RouteSpec};
-    let mut s = offline_48k();
-    s.patch(lfo_patch(0.3)).unwrap();
-    settle(&mut s);
-    s.play().expect("room");
-    render_lfo(&mut s, 0, 40, 0.3, DECLICK);
-
-    let cutoff_ref = ParamRef::unit(
-        s.key::<LevelConfig>(&"level").unwrap().erase(),
-        UnitParam::Cutoff,
-    );
-    let mut m = s.mods_mut();
-    m.range_raw(cutoff_ref, 0.0, 1.0).unwrap();
-    let own = m.lfo(Lfo::sine());
-    m.route(RouteSpec::new(own, cutoff_ref, Bipolar::of(0.1)))
-        .unwrap();
-    let _ = s.update();
-    assert_eq!(
-        s.modulation_problems(),
-        vec![tutti_session::ModProblem::TwoDeclarers]
-    );
-    let mut m = s.mods_mut();
-    m.remove_source(own).unwrap();
-    assert!(m.clear_range(cutoff_ref));
-    let _ = s.update();
-    assert_eq!(s.modulation_problems(), vec![]);
-
-    let depth = s.depth_of(&"lfo", &cutoff()).unwrap();
-    s.set(depth.to(Bipolar::of(0.15))).unwrap();
-    let _ = s.update();
-    let _ = common::render(&mut s, 4, BLOCK);
-    render_lfo(&mut s, 44 * BLOCK, 30, 0.15, 44 * BLOCK);
-}
-
 /// **An undeclared route, range or automation is a named error at the call**,
 /// and a target made before the declaration went is refused at its write:
 /// nothing is written to nothing.
@@ -936,6 +868,63 @@ fn a_write_to_an_undeclared_route_or_range_is_a_named_error_at_the_call() {
         "no route to write"
     );
     assert!(s.set(range.to(Hz::new(0.0)..Hz::new(1.0))).is_err());
+}
+
+/// The gain end of the wire `gain_patch` declares.
+fn wire_gain() -> tutti_session::GainEnd<&'static str> {
+    Mention::new("level")
+        .output(0)
+        .connect(Mention::new("halve").input(0))
+        .gain()
+}
+
+/// The depth and range targets of the route onto the wire's gain, each written
+/// once to show it is live.
+fn live_gain_targets(
+    s: &mut Session,
+) -> (tutti_session::DepthTarget, tutti_session::RangeTarget<Gain>) {
+    s.patch(gain_patch(0.4)).unwrap();
+    settle(s);
+    let depth = s.depth_of(&"lfo", &wire_gain()).unwrap();
+    let range = s.range_of(&wire_gain()).unwrap();
+    s.set(depth.to(Bipolar::of(0.1)))
+        .expect("the route is live");
+    s.set(range.to(Gain::new(0.0)..Gain::new(1.0)))
+        .expect("the range is live");
+    (depth, range)
+}
+
+/// **A wire's declared slots go the moment a node of the wire is removed by
+/// hand**: the depth and range written a moment before are refused at the
+/// call, with no update between.
+#[test]
+fn removing_a_wires_node_by_hand_retires_the_wires_declared_slots() {
+    let mut s = offline_48k();
+    let (depth, range) = live_gain_targets(&mut s);
+    let halve = s.key::<HalveConfig>(&"halve").unwrap();
+    let _ = s.remove(halve).unwrap();
+    assert!(
+        s.set(depth.to(Bipolar::of(0.2))).is_err(),
+        "the route's depth is retired"
+    );
+    assert!(
+        s.set(range.to(Gain::new(0.0)..Gain::new(2.0))).is_err(),
+        "the wire's range is retired"
+    );
+}
+
+/// **A patch that stops declaring the wire's node retires the wire's slots
+/// too.**
+#[test]
+fn a_patch_dropping_a_wires_node_retires_the_wires_declared_slots() {
+    let mut s = offline_48k();
+    let (depth, range) = live_gain_targets(&mut s);
+    let mut d = Parts::default();
+    d.extend([NodeDecl::new("level", LevelConfig::new())]);
+    d.extend([Mention::new("level").connect(MainOutput).unfaded()]);
+    s.patch(d).unwrap();
+    assert!(s.set(depth.to(Bipolar::of(0.2))).is_err());
+    assert!(s.set(range.to(Gain::new(0.0)..Gain::new(2.0))).is_err());
 }
 
 // --------------------------------------------------------------- takes --

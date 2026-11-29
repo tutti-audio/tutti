@@ -67,7 +67,7 @@ impl Networks {
     pub(crate) fn poll<F: Float>(
         &mut self,
         _: &mut Graph<F>,
-        _: &tutti_rt::Publisher<tutti_midi_protocol::MpeMode>,
+        _: &tutti_graph::HostValues,
         _: MidiInputPorts,
         _: &mut Vec<SessionEvent>,
     ) -> bool {

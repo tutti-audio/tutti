@@ -4,7 +4,7 @@ use thiserror::Error;
 
 /// Why a declaration was refused: a value declared with a wire or a target
 /// ([`Connection::gain`](crate::Connection::gain),
-/// [`Mods::range`](crate::Mods::range)). Nothing is declared. The value
+/// [`RangeDecl::new`](crate::RangeDecl::new)). Nothing is declared. The value
 /// declared is the declaration's initial one, and later changes to it are
 /// writes to its target.
 #[derive(Clone, Copy, Debug, PartialEq, Error)]
@@ -450,11 +450,6 @@ pub enum Error {
     #[error("graph re-prepare: {0}")]
     Reprepare(#[from] tutti_graph::CommitError),
 
-    /// A modulation declaration refused when it was made: wraps
-    /// [`RouteError`](crate::RouteError).
-    #[error(transparent)]
-    Modulation(#[from] crate::RouteError),
-
     /// The block the system clock's stream renders is longer than a device
     /// callback can be ([`MAX_FRAMES`](tutti_engine::MAX_FRAMES)): the timer
     /// opens at the block it is given, never a shorter one.
@@ -513,7 +508,7 @@ pub enum Error {
     #[error(transparent)]
     Connect(#[from] ConnectError),
 
-    /// A declaration was refused ([`Mods::range`](crate::Mods::range),
+    /// A declaration was refused ([`RangeDecl::new`](crate::RangeDecl::new),
     /// [`Connection::gain`](crate::Connection::gain)).
     #[error(transparent)]
     Declaration(#[from] DeclarationError),

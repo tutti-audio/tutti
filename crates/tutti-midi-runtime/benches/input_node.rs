@@ -22,10 +22,10 @@ use tutti_platform::Instant;
 use tutti_buffers::MaxBlock;
 use tutti_fixtures::midi;
 use tutti_graph::{
-    Editor, EventCapacity, EventEdge, EventInputPort, EventOutputPort, Executor, NodeKey, Prepare,
-    TransportPosition,
+    Editor, EventCapacity, EventEdge, EventInputPort, EventOutputPort, Executor, HostValues,
+    NodeConfig, NodeKey, Prepare, TransportPosition,
 };
-use tutti_midi_runtime::{DeviceGeneration, DeviceInput, InputInlets, MidiInputNode};
+use tutti_midi_runtime::{DeviceGeneration, DeviceInput, InputInlets, MidiInputConfig};
 use tutti_ump::{CCNumber, MidiChannel, U7, Ump};
 use tutti_units::{SampleRate, Samples};
 
@@ -60,7 +60,10 @@ fn rig() -> (Executor, DeviceInput) {
     editor.insert(
         NodeKey(1),
         "input_node",
-        MidiInputNode::new().following(&generation),
+        NodeConfig::<f32>::build(
+            &MidiInputConfig::new().following(&generation),
+            &HostValues::new(),
+        ),
     );
     editor.insert(NodeKey(2), "inlet", inlet);
     editor

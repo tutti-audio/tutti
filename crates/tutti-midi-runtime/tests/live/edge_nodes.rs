@@ -22,8 +22,7 @@ use tutti_midi_protocol::{
 };
 use tutti_midi_runtime::{
     DeviceGeneration, MIDI_INPUT_EVENT_CAPACITY, MachineControlEvent, MachineControlFollower,
-    MidiInputNode, MidiInputPorts, MidiOutNode, MpeTransformNode, SyncMessages, SyncOut,
-    SyncOutConfig,
+    MidiInputConfig, MidiInputPorts, MidiOutNode, SyncMessages, SyncOut, SyncOutConfig,
 };
 use tutti_rt::Publisher;
 use tutti_ump::{
@@ -93,16 +92,25 @@ fn input(
     tutti_midi_runtime::MidiInputControls,
     Seen,
 ) {
-    let Input { node, inlet } = input;
-    rig_with(node, ports, max, |ed| {
-        let key = NodeKey(3);
-        ed.insert(key, "inlet", inlet);
-        ed.connect_events(
-            EventInputPort::new(NodeKey(1), 0),
-            EventEdge::Direct(EventOutputPort::new(key, 0)),
-        )
-        .unwrap();
-    })
+    let Input {
+        config,
+        mode,
+        inlet,
+    } = input;
+    rig_with(
+        common::input_node(config, mode.as_ref()),
+        ports,
+        max,
+        |ed| {
+            let key = NodeKey(3);
+            ed.insert(key, "inlet", inlet);
+            ed.connect_events(
+                EventInputPort::new(NodeKey(1), 0),
+                EventEdge::Direct(EventOutputPort::new(key, 0)),
+            )
+            .unwrap();
+        },
+    )
 }
 
 fn block(exec: &mut Executor, len: usize) {
@@ -123,7 +131,9 @@ impl Script {
 /// An input node, and the inlet its device's thread has pushed the script
 /// into, every event for its frame; an inlet holds it until its block.
 struct Input {
-    node: MidiInputNode,
+    config: MidiInputConfig,
+    /// The MPE mode the host lends, if it lends one.
+    mode: Option<Publisher<MpeMode>>,
     inlet: EventInletNode,
 }
 
@@ -137,18 +147,19 @@ impl Input {
             }
         }
         Self {
-            node: MidiInputNode::new(),
+            config: MidiInputConfig::new(),
+            mode: None,
             inlet,
         }
     }
 
     fn hearing(mut self, ports: MidiInputPorts) -> Self {
-        self.node = self.node.hearing(ports);
+        self.config = self.config.hearing(ports);
         self
     }
 
     fn mpe(mut self, mode: &Publisher<MpeMode>) -> Self {
-        self.node = self.node.mpe(mode);
+        self.mode = Some(mode.clone());
         self
     }
 }
@@ -724,9 +735,8 @@ fn a_slot_a_new_device_takes_forgets_the_previous_devices_half_sent_run() {
     };
     for reopened in [false, true] {
         let (mut writer, generation) = DeviceGeneration::new();
-        let Input { node, inlet } = Input::new(script());
-        let node = node.following(&generation);
-        let (_ed, mut exec, _controls, seen) = input(Input { node, inlet }, FIRST.count(), 512);
+        let (_ed, mut exec, _controls, seen) =
+            input(following(script(), &generation), FIRST.count(), 512);
         block(&mut exec, 512);
         if reopened {
             writer.arrive();
@@ -744,11 +754,9 @@ fn a_slot_a_new_device_takes_forgets_the_previous_devices_half_sent_run() {
 
 /// An input node that follows `generation`, over the script's device.
 fn following(script: Script, generation: &DeviceGeneration) -> Input {
-    let Input { node, inlet } = Input::new(script);
-    Input {
-        node: node.following(generation),
-        inlet,
-    }
+    let mut input = Input::new(script);
+    input.config = input.config.following(generation);
+    input
 }
 
 /// A System message of `group`.
@@ -1707,7 +1715,7 @@ fn transform(
     tutti_midi_runtime::MpeTransformControls,
     Seen,
 ) {
-    transform_over(MpeTransformNode::new(mode), script)
+    transform_over(common::mpe_transform(Some(mode)), script)
 }
 
 /// [`transform`] over any node that stands where the transform does.
@@ -1840,15 +1848,14 @@ fn a_reset_transform_sends_the_zones_ranges_again() {
         Offset::ZERO,
         midi::cc(MidiChannel::FIRST, CCNumber::SUSTAIN, 0),
     );
-    let mut d = Direct::new(
-        tutti_midi_runtime::MpeTransformNode::new(&Publisher::new(midi::lower_zone(3))),
-        SampleRate::SR_48K,
-        256,
-    );
+    let (node, _controls) = tutti_graph::IntoNode::<f32>::into_node(common::mpe_transform(Some(
+        &Publisher::new(midi::lower_zone(3)),
+    )));
+    let mut d = Direct::boxed(node, SampleRate::SR_48K, 256);
     let shape = tutti_graph::Node::<f32>::shape(&*d.node);
     let input = shape.event_input(0).expect("an event input");
     let output = shape.event_output(0).expect("an event output");
-    let ranges = |d: &mut Direct<tutti_midi_runtime::MpeTransformNode>| {
+    let ranges = |d: &mut Direct<dyn tutti_graph::Node<f32>>| {
         d.events(input, &[pedal]);
         let _ = d.block();
         d.event_output(output)
@@ -1863,6 +1870,24 @@ fn a_reset_transform_sends_the_zones_ranges_again() {
     assert_eq!(ranges(&mut d), 0, "told once");
     tutti_graph::Node::<f32>::reset(&mut *d.node);
     assert_eq!(ranges(&mut d), 7, "after the reset");
+}
+
+/// **A transform over a host that lends no mode is in the default mode**
+/// (`Disabled`): a member's bend passes as a channel bend and no zone ranges
+/// are sent, as for a transform whose cell holds `Disabled`.
+#[test]
+fn a_transform_over_a_host_with_no_mode_is_disabled() {
+    let member = MidiChannel::of(1);
+    let bend = at(0, midi::pitch_bend(member, 0xC000_0000));
+    let (_ed, mut exec, _c, seen) =
+        transform_over(common::mpe_transform(None), Script::new(vec![vec![bend]]));
+    block(&mut exec, 512);
+    let got = voices(&seen);
+    assert!(
+        got.iter().all(|(_, v)| matches!(v, Voice2::PitchBend(_))),
+        "{got:?}"
+    );
+    assert_eq!(got.len(), 1, "{got:?}");
 }
 
 /// **A fork is a transform in the mode the cell held when it was forked, and
@@ -1882,7 +1907,7 @@ fn a_fork_keeps_the_mode_it_was_forked_in() {
     let script = || Script::new(vec![vec![note, bend], vec![bend]]);
     let cell = Publisher::new(MpeMode::Disabled);
     let NodeParts { fork, .. } =
-        tutti_graph::IntoNode::<f32>::into_parts(MpeTransformNode::new(&cell));
+        tutti_graph::IntoNode::<f32>::into_parts(common::mpe_transform(Some(&cell)));
     let forked = fork
         .expect("a transform forks")
         .fork(RenderMode::Realtime)
@@ -1909,7 +1934,7 @@ fn a_fork_keeps_the_mode_it_was_forked_in() {
     );
 
     // The live transform over the same cell adopts the zone.
-    let (_ed, mut exec, _c, seen) = transform_over(MpeTransformNode::new(&cell), script());
+    let (_ed, mut exec, _c, seen) = transform_over(common::mpe_transform(Some(&cell)), script());
     block(&mut exec, 512);
     assert!(
         voices(&seen)

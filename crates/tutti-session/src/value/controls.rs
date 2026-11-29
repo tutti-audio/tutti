@@ -235,7 +235,7 @@ keyed_slot_target!(
     /// (`out = y * m + x̂ * (1 - m)`), as [`Key::mix`](crate::Key::mix) names
     /// it: [`Mix::WET`] is the node alone and [`Mix::DRY`] its input alone,
     /// with the node still running. The mode wins: a bypassed or muted node
-    /// ignores it. A route onto the mix ([`MixRef`](crate::MixRef)) modulates
+    /// ignores it. A route onto the mix ([`MixEnd`](crate::MixEnd)) modulates
     /// around this value.
     ///
     /// Stored and landed as [`ModeTarget`] is. NaN and infinity are refused
