@@ -1,4 +1,4 @@
-//! The causes a block's faults and failures give the node's log.
+//! The causes a block's counts, faults and failures give the node's log.
 //!
 //! A cause is logged in the first block it appears after a block without it:
 //! the count (the [`BlockLosses`](crate::BlockLosses) and the Processor's own)
@@ -10,9 +10,16 @@ use tutti_buffers::Float;
 use tutti_graph::{Io, Offset, RtLevel, RtValue};
 use tutti_plugin_types::{MAX_FAULTS, ProcessOutput};
 
-/// The causes a block can name: every fault its `ProcessOutput` holds, and a
-/// failed piece's text.
-const ROOM: usize = MAX_FAULTS + 2;
+/// The causes a block can name: each of the four counts its `ProcessOutput`
+/// holds, each fault, and a failed piece's text.
+const ROOM: usize = 4 + MAX_FAULTS + 1;
+
+/// What the record says of each count a Processor leaves in its
+/// `ProcessOutput`.
+const PARAMS_REFUSED: &str = "the plugin refused a parameter write";
+const INPUT_REFUSED: &str = "the host refused an input message";
+const ENTRY_REFUSED: &str = "the plugin refused an audio entry";
+const HARMONY_LOST: &str = "chord or scale past the chunk's room";
 
 /// What the record says when the block named more causes than it has room for.
 const MORE: &str = "more plugin faults than a block names";
@@ -26,9 +33,9 @@ pub(super) struct Causes {
     last: ArrayVec<&'static str, ROOM>,
     // A cause that found no room in `now`.
     more: bool,
-    // Whether a piece of this block ran or failed: a block that did not leaves
+    // Whether a piece of this block ran or failed, and was answered: a block that did not leaves
     // `last` as it was, since it says nothing of the plugin.
-    heard: bool,
+    answered: bool,
 }
 
 impl Causes {
@@ -37,7 +44,7 @@ impl Causes {
             now: ArrayVec::new(),
             last: ArrayVec::new(),
             more: false,
-            heard: false,
+            answered: false,
         }
     }
 
@@ -45,19 +52,27 @@ impl Causes {
     pub(super) fn begin(&mut self) {
         self.now.clear();
         self.more = false;
-        self.heard = false;
+        self.answered = false;
     }
 
-    /// Takes in a piece the Processor ran or failed: the faults in `out`, and
+    /// Takes in a piece the Processor ran or failed: the counts and faults in `out`, and
     /// the failure's text if it failed. A cause already in the block adds to
     /// its count.
     pub(super) fn take(&mut self, out: &ProcessOutput, failure: Option<&'static str>) {
-        self.heard |= !out.faults_unheard() || failure.is_some();
+        self.answered |= !out.unanswered() || failure.is_some();
+        let counts = [
+            (PARAMS_REFUSED, out.params_refused()),
+            (INPUT_REFUSED, out.input_refused()),
+            (ENTRY_REFUSED, out.entries_refused()),
+            (HARMONY_LOST, out.harmony_lost()),
+        ];
+        for (text, n) in counts {
+            if n > 0 {
+                self.add(RtLevel::Warn, text, n as u64);
+            }
+        }
         for (fault, n) in out.faults().iter() {
             self.add(fault.level(), fault.text(), u64::from(n));
-        }
-        if out.faults().overflowed() {
-            self.more = true;
         }
         if let Some(why) = failure {
             self.add(RtLevel::Warn, why, 1);
@@ -75,7 +90,7 @@ impl Causes {
     /// Ends the block: logs each cause the last block did not have, and keeps
     /// this block's as the last's.
     pub(super) fn finish<F: Float>(&mut self, io: &Io<'_, F>) {
-        if !self.heard {
+        if !self.answered {
             return;
         }
         let more = [(RtLevel::Warn, MORE, 1)];

@@ -44,6 +44,10 @@ const SR: SampleRate = SampleRate::SR_48K;
 /// Quarter notes per frame at 120 BPM and 48 kHz.
 const BEATS_PER_FRAME: f64 = 2.0 / 48_000.0;
 const PARAM: ParamId = ParamId::new(7);
+/// What the log says of two refused parameter writes, and of chords the chunk
+/// had no room for.
+const PARAMS_REFUSED: &str = "the plugin refused a parameter write";
+const HARMONY_LOST: &str = "chord or scale past the chunk's room";
 /// The reason the rig's plugin gives for a block it fails.
 const FAILURE: &str = "scripted failure";
 
@@ -1428,7 +1432,6 @@ fn a_refusal_is_logged_when_it_starts_and_again_after_a_gap() {
         let rig = Rig::new(chunk, Features::TRANSPORT);
         let (unit, controls) = node(&rig, 128, tempo(None));
         let mut unit = unit.log(LogFilter::new(None, Some(RtLevel::Warn)));
-        let cause = tutti_plugin_types::PluginFault::ParamRefused;
         rig.refuse.store(true, Ordering::Relaxed);
         for block in 0..3 {
             run_block(&mut unit, 128 * block, 128);
@@ -1436,8 +1439,8 @@ fn a_refusal_is_logged_when_it_starts_and_again_after_a_gap() {
         let [record] = unit.logged() else {
             panic!("chunk {chunk:?}: one record, got {:?}", unit.logged());
         };
-        assert_eq!(record.message(), cause.text(), "chunk {chunk:?}");
-        assert_eq!(record.level(), cause.level(), "chunk {chunk:?}");
+        assert_eq!(record.message(), PARAMS_REFUSED, "chunk {chunk:?}");
+        assert_eq!(record.level(), RtLevel::Warn, "chunk {chunk:?}");
         assert_eq!(record.target(), RtTarget::Plugin, "chunk {chunk:?}");
         assert_eq!(
             record.fields(),
@@ -1481,9 +1484,6 @@ fn harmony_a_chunk_had_no_room_for_is_counted_and_logged() {
     let [record] = unit.logged() else {
         panic!("one record, got {:?}", unit.logged());
     };
-    assert_eq!(
-        record.message(),
-        tutti_plugin_types::PluginFault::HarmonyOverflow.text()
-    );
+    assert_eq!(record.message(), HARMONY_LOST);
     assert_eq!(record.fields(), [("count", RtValue::U64(6))]);
 }

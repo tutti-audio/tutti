@@ -172,10 +172,9 @@ pub enum AudioReply {
     },
 }
 
-/// What a block's host refused or hit, as a `ProcessOutput` counts it: input
+/// What a block's host refused or hit, as a `ProcessOutput` holds it: input
 /// messages the host refused, parameter writes the plugin refused, and the
-/// faults it named (at most [`MAX_FAULTS`](tutti_plugin_types::MAX_FAULTS), a
-/// cause and its count each). Each refusal count saturates at `u16::MAX`,
+/// faults that have no count of their own (a cause and its count each). Each refusal count saturates at `u16::MAX`,
 /// which no block reaches.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Refusals {
@@ -201,11 +200,9 @@ impl Refusals {
 
     /// Adds these counts to `out`'s.
     pub(crate) fn count_in(self, out: &mut tutti_plugin_types::ProcessOutput) {
-        out.relay(
-            usize::from(self.inputs),
-            usize::from(self.params),
-            &self.faults,
-        );
+        out.count_input_refused(usize::from(self.inputs));
+        out.count_params_refused(usize::from(self.params));
+        out.merge_faults(&self.faults);
     }
 
     /// Notes one occurrence of `fault`.

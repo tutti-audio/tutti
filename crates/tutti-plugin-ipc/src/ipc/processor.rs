@@ -73,7 +73,7 @@ impl IpcProcessor {
 impl Processor for IpcProcessor {
     fn process<S: Float>(&mut self, io: &mut PluginIo<'_, S>) -> PluginResult<()> {
         // Told when this call collects a chunk that has been answered.
-        io.out.leave_faults_unheard();
+        io.out.mark_unanswered();
         let mut piece = Piece {
             ctx: io.ctx,
             out: &mut *io.out,
@@ -234,8 +234,9 @@ impl Chunks for Piece<'_> {
         }
         // The chunk's harmony carries the degrees a plugin acts on, shifted to
         // the chunk's frames. A piece's list fits the cap, the chunk's several
-        // pieces may not: what the chunk's list refuses is counted lost. Chord and scale text is not carried yet: cloning
-        // a `String` here would allocate, and a refused event would free it.
+        // pieces may not: what the chunk's list refuses is counted lost.
+        // Chord and scale text is not carried yet: cloning a `String` here
+        // would allocate, and a refused event would free it.
         let shift = i32::try_from(at).unwrap_or(i32::MAX);
         if let Some(expressive) = &self.ctx.expressive {
             if let Some(chords) = expressive.chords {
@@ -327,6 +328,7 @@ impl Chunks for Piece<'_> {
     }
 
     fn refusals(&mut self, refusals: Refusals) {
+        self.out.mark_answered();
         refusals.count_in(self.out);
     }
 
@@ -488,7 +490,7 @@ mod tests {
         assert_eq!(pending.harmony.scales.changes[0].mask, 0x0AB5);
         assert_eq!(out.harmony_lost(), 0, "four of each fit the chunk");
         // A second piece into the full chunk: its four chords and four scales
-        // are refused and counted, once each, with their cause.
+        // are refused and counted, once each.
         let mut piece = Piece {
             ctx: &ctx,
             out: &mut out,
@@ -501,12 +503,5 @@ mod tests {
         };
         assert_no_alloc::assert_no_alloc(|| piece.take(0, 64, 128));
         assert_eq!(out.harmony_lost(), 2 * tutti_plugin_types::HARMONY_CAPACITY);
-        assert_eq!(
-            out.faults().iter().collect::<Vec<_>>(),
-            [(
-                tutti_plugin_types::PluginFault::HarmonyOverflow,
-                2 * tutti_plugin_types::HARMONY_CAPACITY as u32
-            )]
-        );
     }
 }

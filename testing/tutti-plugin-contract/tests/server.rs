@@ -901,7 +901,6 @@ mod faults {
     use super::*;
     use tutti_graph::contract::Direct;
     use tutti_graph::{Event, IntoNode, LogFilter, Node, RtLevel, RtTarget, RtValue};
-    use tutti_plugin_types::PluginFault;
 
     /// Blocks with nothing to refuse, enough for a served reply to the last
     /// refused block to have come back before the refusals return.
@@ -940,9 +939,8 @@ mod faults {
             guard.check("no block logged the refusal");
             block(&mut unit, true);
         }
-        let cause = PluginFault::InputRefused;
         let record = &unit.logged()[0];
-        assert_eq!(record.message(), cause.text(), "{name}");
+        assert_eq!(record.message(), spec::INPUT_REFUSED_RECORD, "{name}");
         assert_eq!(record.level(), RtLevel::Warn, "{name}");
         assert_eq!(record.target(), RtTarget::Plugin, "{name}");
         let [("count", RtValue::U64(n))] = record.fields() else {

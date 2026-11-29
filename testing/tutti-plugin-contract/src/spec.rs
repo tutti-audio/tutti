@@ -258,6 +258,9 @@ pub const SEGMENT: [(i32, f64); 2] = [(8, 0.25), (40, 0.75)];
 /// The value the step at the end of [`SEGMENT`] lands on.
 pub const SEGMENT_STEP: f64 = 0.125;
 
+/// What the node's log says of input messages the plugin's host refused.
+pub const INPUT_REFUSED_RECORD: &str = "the host refused an input message";
+
 /// An id the plugin does not list.
 pub const UNLISTED: ParamId = ParamId::new(77);
 

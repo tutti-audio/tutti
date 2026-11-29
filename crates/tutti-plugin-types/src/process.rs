@@ -187,8 +187,8 @@ pub struct ProcessOutput {
     status: BlockStatus,
     // The faults the block's format code pushed.
     faults: Faults,
-    // Whether the Processor could not say what happened of the faults.
-    faults_unheard: bool,
+    // Whether the Processor has no answer yet to say what happened.
+    unanswered: bool,
     // Chords and scales a chunked Processor could not hold.
     harmony_lost: usize,
 }
@@ -210,16 +210,16 @@ impl ProcessOutput {
         self.params_unsent = false;
         self.status = BlockStatus::Continue;
         self.faults.clear();
-        self.faults_unheard = false;
+        self.unanswered = false;
         self.harmony_lost = 0;
         self.param_changes.clear();
         self.note_expression.changes.clear();
     }
 
     /// Says `n` occurrences of `fault` happened in this block, for the node to
-    /// log once when it begins ([`Faults::push`]). The `count_*` methods
-    /// below say theirs themselves; this is for a fault with no count of its
-    /// own. Reset by [`clear`](Self::clear).
+    /// log once when it begins ([`Faults::push`]). For a fault with no count of
+    /// its own: a refusal that has one is counted by its `count_*` method.
+    /// Reset by [`clear`](Self::clear).
     pub fn fault(&mut self, fault: PluginFault, n: usize) {
         self.faults.push(fault, n);
     }
@@ -229,29 +229,30 @@ impl ProcessOutput {
         &self.faults
     }
 
-    /// Takes in what the server's host reported for a block: its refusal
-    /// counts and its faults, which already name those refusals, so this adds
-    /// the counts without a second fault for each.
-    pub fn relay(&mut self, inputs: usize, params: usize, faults: &Faults) {
-        self.input_refused += inputs;
-        self.params_refused += params;
-        self.faults.merge(faults);
-        self.faults_unheard = false;
+    /// Adds the faults another block, on the far side of a wire, collected.
+    pub fn merge_faults(&mut self, other: &Faults) {
+        self.faults.merge(other);
     }
 
-    /// Says this call cannot tell the block's faults yet: a Processor whose
-    /// host answers a chunk or two late has nothing to report for a call that
-    /// heard nothing, which is not a call without faults. [`relay`](Self::relay)
-    /// takes it back. Reset by [`clear`](Self::clear).
-    pub fn leave_faults_unheard(&mut self) {
-        self.faults_unheard = true;
+    /// Says this call cannot tell what happened to the block's faults and
+    /// refusals yet: a Processor whose host answers a chunk or two late has
+    /// nothing to report for a call that collected no answer, which is not a
+    /// call without faults. [`mark_answered`](Self::mark_answered) takes it back.
+    /// Reset by [`clear`](Self::clear).
+    pub fn mark_unanswered(&mut self) {
+        self.unanswered = true;
     }
 
-    /// Whether [`leave_faults_unheard`](Self::leave_faults_unheard) was called
-    /// and nothing was relayed since: [`faults`](Self::faults) is empty for want
-    /// of an answer, not because nothing happened.
-    pub fn faults_unheard(&self) -> bool {
-        self.faults_unheard
+    /// Says the call has its answer: what its counts and faults hold is what
+    /// happened.
+    pub fn mark_answered(&mut self) {
+        self.unanswered = false;
+    }
+
+    /// Whether the call is [`mark_unanswered`](Self::mark_unanswered): its counts
+    /// and faults are empty for want of an answer, not because nothing happened.
+    pub fn unanswered(&self) -> bool {
+        self.unanswered
     }
 
     /// Adds `n` to the chords and scales a chunked Processor could not hold in
@@ -259,7 +260,6 @@ impl ProcessOutput {
     /// [`clear`](Self::clear).
     pub fn count_harmony_lost(&mut self, n: usize) {
         self.harmony_lost += n;
-        self.faults.push(PluginFault::HarmonyOverflow, n);
     }
 
     /// The chords and scales counted by [`count_harmony_lost`](Self::count_harmony_lost)
@@ -313,7 +313,6 @@ impl ProcessOutput {
     /// plugin lacks) says how many. Reset by [`clear`](Self::clear).
     pub fn count_params_refused(&mut self, n: usize) {
         self.params_refused += n;
-        self.faults.push(PluginFault::ParamRefused, n);
     }
 
     /// The parameter writes the plugin refused since the last
@@ -347,7 +346,6 @@ impl ProcessOutput {
     /// cut the SysEx it has open. Reset by [`clear`](Self::clear).
     pub fn count_input_refused(&mut self, n: usize) {
         self.input_refused += n;
-        self.faults.push(PluginFault::InputRefused, n);
     }
 
     /// The messages counted by [`count_input_refused`](Self::count_input_refused) since the
@@ -362,7 +360,6 @@ impl ProcessOutput {
     /// returns `Ok`: its other pieces rendered. Reset by [`clear`](Self::clear).
     pub fn count_entries_refused(&mut self, n: usize) {
         self.entries_refused += n;
-        self.faults.push(PluginFault::EntryRefused, n);
     }
 
     /// The audio entries counted by [`count_entries_refused`](Self::count_entries_refused)
@@ -478,25 +475,20 @@ mod tests {
         assert!(!out.params_unsent());
     }
 
-    /// **A relayed answer takes back an unheard call, and `clear` resets it**:
+    /// **`mark_answered` takes back `mark_unanswered`, and `clear` resets it**:
     /// a served call that collected no reply is not a call without faults, and
     /// the node must not read it as one.
     #[test]
-    fn a_relay_answers_an_unheard_call_and_clear_resets_it() {
+    fn unanswered_is_taken_back_and_cleared() {
         let mut out = ProcessOutput::default();
-        assert!(!out.faults_unheard());
-        out.leave_faults_unheard();
-        assert!(out.faults_unheard());
-        out.relay(1, 2, &Faults::default());
-        assert!(!out.faults_unheard());
-        assert_eq!((out.input_refused(), out.params_refused()), (1, 2));
-        assert!(
-            out.faults().iter().next().is_none(),
-            "the relay adds no fault of its own"
-        );
-        out.leave_faults_unheard();
+        assert!(!out.unanswered());
+        out.mark_unanswered();
+        assert!(out.unanswered());
+        out.mark_answered();
+        assert!(!out.unanswered());
+        out.mark_unanswered();
         out.clear();
-        assert!(!out.faults_unheard());
+        assert!(!out.unanswered());
     }
 
     /// **A block's status is the last one set and `clear` resets it**: the

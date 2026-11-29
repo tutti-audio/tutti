@@ -320,6 +320,7 @@ mod tests {
         let mut out = tutti_plugin_types::ProcessOutput::default();
         out.count_input_refused(70_000);
         out.count_params_refused(3);
+        out.fault(tutti_plugin_types::PluginFault::OutputListBusy, 2);
         let wire = crate::Refusals::of(&out);
         assert_eq!(
             wire,
@@ -335,11 +336,7 @@ mod tests {
             (host.input_refused(), host.params_refused()),
             (usize::from(u16::MAX), 3)
         );
-        assert_eq!(
-            host.faults(),
-            out.faults(),
-            "the faults come back whole, the refusals among them once"
-        );
+        assert_eq!(host.faults(), out.faults(), "the faults come back whole");
     }
 
     /// **The audio, news and frame enums' tags are their declaration order, pinned
@@ -916,13 +913,13 @@ mod tests {
     /// `offset` and four data words, each integer a postcard varint (seven
     /// bits a byte, low group first), then the block's `status` (the
     /// `BlockStatus` variant index: 2 is *sleep*), `refused`, `writes` and the
-    /// two `refusals` counts and its fault list (a length, then a cause index and a count each, and the overflow flag). The bytes are
+    /// two `refusals` counts and its fault list (a length, then a cause index and a count each). The bytes are
     /// written out, so a layout change fails here instead of as a desync
     /// between two binaries built apart.
     #[test]
     fn audio_processed_midi_out_has_pinned_bytes() {
         #[rustfmt::skip]
-        const BYTES: [u8; 38] = [
+        const BYTES: [u8; 37] = [
             0, // variant
             42, // latency_us
             7, // seq
@@ -933,7 +930,7 @@ mod tests {
             1, // refused
             1, // writes: handed
             2, 0xAC, 0x02, // refusals: inputs 2, params 300
-            2, 1, 5, 4, 0x82, 0x01, 0, // faults: two, (input refused, 5), (harmony overflow, 130), no overflow
+            2, 0, 5, 1, 0x82, 0x01, // faults: two, (output list busy, 5), (offline gave up, 130)
         ];
         let midi_out: MidiEventVec = [
             WireMidi {
@@ -959,8 +956,8 @@ mod tests {
                 params: 300,
                 faults: {
                     let mut faults = tutti_plugin_types::Faults::default();
-                    faults.push(tutti_plugin_types::PluginFault::InputRefused, 5);
-                    faults.push(tutti_plugin_types::PluginFault::HarmonyOverflow, 130);
+                    faults.push(tutti_plugin_types::PluginFault::OutputListBusy, 5);
+                    faults.push(tutti_plugin_types::PluginFault::OfflineGaveUp, 130);
                     faults
                 },
             },
