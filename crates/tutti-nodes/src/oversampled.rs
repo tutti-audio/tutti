@@ -38,6 +38,46 @@ impl<F: Float + Lerp> Oversampled<F> {
         })
     }
 
+    /// The oversampling of `width` channels at `rate` (see [`Oversampled::new`]) and the rate
+    /// the stage behind it runs at: the oversampled one, or `rate` without oversampling.
+    pub(crate) fn open(
+        factor: OversamplingFactor,
+        rate: SampleRate,
+        max_block: MaxBlock,
+        width: usize,
+    ) -> (Option<Self>, SampleRate) {
+        let opened = Self::new(factor, rate, max_block, width);
+        let stage_rate = opened.as_ref().map_or(rate, |o| o.plan.high_rate());
+        (opened, stage_rate)
+    }
+
+    /// Clears every channel's oversampler state; nothing without oversampling.
+    pub(crate) fn reset(this: &mut Option<Self>) {
+        for state in this.iter_mut().flat_map(|o| &mut o.channels) {
+            state.reset();
+        }
+    }
+
+    /// The round trip of the up- and downsampling, in base frames: zero without oversampling.
+    pub(crate) fn latency(this: &Option<Self>) -> Samples {
+        this.as_ref().map_or(Samples::ZERO, |o| o.plan.latency())
+    }
+
+    /// `block` through `stage` at the oversampled rate, or through `stage` itself without
+    /// oversampling. `stage` runs on blocks as wide as `block`.
+    pub(crate) fn render_stage(
+        this: &mut Option<Self>,
+        block: &mut InputOutput<'_, F>,
+        mut stage: impl FnMut(&mut InputOutput<'_, F>) -> Result<(), BlockMismatch>,
+    ) -> Result<(), BlockMismatch> {
+        match this {
+            Some(oversampled) => {
+                oversampled.render(None::<Mono<'_, F>>, block, |_, wide| stage(wide))
+            }
+            None => stage(block),
+        }
+    }
+
     /// `block` through `shape` at the oversampled rate, in blocks of at most the prepared
     /// maximum. `shape` takes the control signal held at that rate (`signal` per frame, NaN
     /// past its end) and the oversampled block, as wide as the block.

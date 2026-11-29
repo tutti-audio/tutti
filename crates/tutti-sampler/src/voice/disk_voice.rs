@@ -31,7 +31,7 @@ use super::live_read::{LiveRead, Out};
 use super::memory_source::VoiceWindow;
 use super::offline_read::OfflineRead;
 use super::types::PlayDirection;
-use crate::lanes::{Gather, Lanes, UNPREPARED_FRAMES, audible_gain};
+use crate::lanes::{Gather, Lanes, UNPREPARED_FRAMES, audible_gain, channel_slices};
 use crate::streamer::{Cells, RingReader, SharedReader, StatusCell, StreamFile, StreamReader};
 
 // ---------------------------------------------------------------------------
@@ -1037,10 +1037,7 @@ impl<F: SamplerFloat> Node<F> for DiskVoice<F> {
         for c in n..outs.len() {
             outs.get(c).fill(F::ZERO);
         }
-        let mut refs: [&mut [F]; MAX_CHANNELS] = std::array::from_fn(|_| Default::default());
-        for (slot, ch) in refs.iter_mut().zip(outs.iter_mut()) {
-            *slot = ch;
-        }
+        let mut refs = channel_slices(outs.iter_mut());
         if frames <= self.positions.len() {
             let mut positions = std::mem::take(&mut self.positions);
             self.render_piece(&clock, 0..frames, &mut positions, &mut refs[..n]);

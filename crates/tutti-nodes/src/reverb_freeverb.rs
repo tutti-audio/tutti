@@ -6,10 +6,11 @@
 use tutti_buffers::Float;
 use tutti_buffers::{ChannelTopology, InputOutput, MaxBlock};
 use tutti_dsp::{BlockMismatch, FreeverbBank, FreeverbControls, FreeverbRamps, Lerp};
-use tutti_graph::{Buses, Cost, MAX_NODE_TAIL, Shape};
+use tutti_graph::{Buses, Cost, Shape};
 use tutti_units::{Mix, SampleRate, Tail};
 
 use crate::kernel::{ControlSignals, Kernel, KernelNode};
+use crate::tail_clock::bounded;
 
 /// Freeverb as a graph node: mono in, stereo out, wet only.
 ///
@@ -174,15 +175,11 @@ impl<F: Float + Lerp> Kernel for FreeverbKernel<F> {
     }
 
     /// The bank's ceiling (the room at its largest), or [`Tail::Unbounded`] when that is past what a graph takes as a finite figure
-    /// ([`MAX_NODE_TAIL`] at the prepared rate).
+    /// ([`MAX_NODE_TAIL`](tutti_graph::MAX_NODE_TAIL) at the prepared rate).
     fn tail(&self) -> Tail {
-        let Some(r) = &self.running else {
-            return Tail::Unknown;
-        };
-        match r.bank.tail() {
-            Tail::Finite(n) if n > MAX_NODE_TAIL.to_samples_ceil(r.rate) => Tail::Unbounded,
-            tail => tail,
-        }
+        self.running
+            .as_ref()
+            .map_or(Tail::Unknown, |r| bounded(r.bank.tail(), r.rate))
     }
 
     fn tail_of(&mut self, controls: &FreeverbControls) -> Tail {
