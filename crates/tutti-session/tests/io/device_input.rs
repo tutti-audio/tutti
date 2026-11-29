@@ -14,8 +14,8 @@ use tutti_cpal::MicConfig;
 use tutti_engine::{ManualStream, ManualStreamDriver, OutputSpec, StreamLatency};
 use tutti_graph::{InletRing, TapAlign, TapOptions, TapWriter};
 use tutti_session::{
-    DeviceEvent, Error, Input, InputConfig, InputDecl, InputOpener, LiveSession, MainOutput,
-    Mention, OpenedInput, Phase, PhaseCx, Session, SessionEvent, WireStart,
+    DeviceEvent, Error, Input, InputConfig, InputDecl, InputOpener, KeyError, LiveSession,
+    MainOutput, Mention, OpenedInput, PatchError, Phase, PhaseCx, Session, SessionEvent, WireStart,
 };
 use tutti_units::{SampleRate, Samples};
 
@@ -487,4 +487,74 @@ fn a_capture_refusing_the_sessions_width_fails_the_open_input_call() {
         "{refused:?}"
     );
     assert!(record.lock().writers.is_empty());
+}
+
+/// **One capture declared under two keys in one patch is refused, naming the
+/// second key, and nothing changes**: the ring goes to one node only.
+#[test]
+fn a_capture_declared_under_two_keys_is_refused_and_changes_nothing() {
+    let record = Arc::new(Mutex::new(Record::default()));
+    let (mut session, _stream) = live(&record);
+    let capture = session.open_input(InputConfig::default()).expect("opens");
+    let refused = session.patch((
+        InputDecl::new("a", capture.clone()),
+        InputDecl::new("b", capture),
+    ));
+    assert_eq!(refused.map(drop), Err(PatchError::SpentCapture("b")));
+    assert!(matches!(
+        session.input(&"a"),
+        Err(KeyError::Undeclared("a"))
+    ));
+    assert!(matches!(
+        session.input(&"b"),
+        Err(KeyError::Undeclared("b"))
+    ));
+}
+
+/// **A capture a key keeps across patches is accepted each time and stays
+/// live**: the second patch declares the same capture under the same key, takes
+/// nothing, and the input still renders what its ring is fed.
+#[test]
+fn a_capture_kept_under_its_key_is_accepted_again_and_stays_live() {
+    let record = Arc::new(Mutex::new(Record::default()));
+    let (mut session, stream) = live(&record);
+    let capture = session.open_input(InputConfig::default()).expect("opens");
+    let declare = |session: &mut LiveSession| {
+        let wire = Mention::new("in").connect(MainOutput).unfaded();
+        session
+            .patch((InputDecl::new("in", capture.clone()), wire))
+            .expect("declares")
+    };
+    declare(&mut session);
+    let patched = declare(&mut session);
+    assert!(
+        patched.rebuilt.is_empty() && patched.readded.is_empty(),
+        "{patched:?}"
+    );
+    let block = [0.25, -0.25].repeat(16);
+    record.lock().writers[0]
+        .push_interleaved(Interleaved::new(&block, ChannelLayout::STEREO).unwrap())
+        .expect("the reader is held");
+    assert_eq!(first_frame(&mut session, &stream), [0.25, -0.25]);
+}
+
+/// **A capture whose key a patch removed is spent**: declaring it again under
+/// that key is refused, and it is opened again to be declared again.
+#[test]
+fn a_capture_whose_key_was_removed_cannot_be_declared_again() {
+    let record = Arc::new(Mutex::new(Record::default()));
+    let (mut session, _stream) = live(&record);
+    let capture = session.open_input(InputConfig::default()).expect("opens");
+    session
+        .patch(InputDecl::new("in", capture.clone()))
+        .expect("declares");
+    session
+        .patch(Vec::<InputDecl<&'static str>>::new())
+        .expect("a patch without the input removes it");
+    let again = session.patch(InputDecl::new("in", capture));
+    assert_eq!(again.map(drop), Err(PatchError::SpentCapture("in")));
+    let fresh = session.open_input(InputConfig::default()).expect("opens");
+    session
+        .patch(InputDecl::new("in", fresh))
+        .expect("a capture opened again declares");
 }
