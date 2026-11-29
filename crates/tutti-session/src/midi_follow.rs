@@ -36,7 +36,7 @@
 //!
 //! **A session that leads while it follows sends the tempo it plays.** The sync
 //! node (`SyncOut`) reads the same published map the transport renders, the base
-//! then the steps, so a followed step reaches every output on the frame the
+//! then the steps, so a followed step reaches the outputs the sync node feeds on the frame the
 //! transport takes it, and the beat clock or Flex tempo a downstream device hears
 //! is the transport's. A locate a follower makes is a locate of the transport
 //! and is sent on.
