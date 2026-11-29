@@ -1680,22 +1680,17 @@ impl HostedPlugin {
 /// plugin format, in or out of process, as [`Key::erase`] names none; the
 /// node below the session is `tutti_plugin_host::PluginNode`, and the view of
 /// the plugin is [`Plugin`].
-/// `key.param(id)` is a plugin parameter's
-/// `ParamRef` (see `Key::param`).
+/// `key.param(id)` is a plugin parameter's target (see `Key::param`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AnyPlugin {}
 
 impl Key<AnyPlugin> {
-    /// Parameter `id` of the plugin, as the target `session.set` writes and a
-    /// modulation route or an automation lane targets: the same one
-    /// [`PluginParam::target`](crate::PluginParam::target) gives, and it converts into the
-    /// [`ParamRef`](crate::ParamRef) a native node's param does, so a route
-    /// names a plugin's parameter and a native one alike.
+    /// Parameter `id` of the plugin, as the target `session.set` writes: the
+    /// same one [`PluginParam::target`](crate::PluginParam::target) gives.
     ///
     /// A plain value, like a native param's: it borrows no session and checks
     /// nothing. An id the plugin does not declare is refused where the target
-    /// is written ([`SetRefusal::Plugin`](crate::SetRefusal::Plugin)) or a route
-    /// is resolved (`Mods`'s [`Problem`](crate::Problem));
+    /// is written ([`SetRefusal::Plugin`](crate::SetRefusal::Plugin));
     /// [`Plugin::params`] resolves one now.
     #[must_use]
     pub fn param(self, id: ParamId) -> crate::PluginParamTarget {

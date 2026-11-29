@@ -40,13 +40,13 @@ pub enum Phase {
     RenderMode,
     /// The values written since the last update that wait for it published
     /// (the tempo map, the meter, the loop region, a clip's events, a
-    /// harmony node's changes, a modulation route's polarity and curve, an
-    /// LFO's rate, a macro's value), together and in a fixed order: the
-    /// tempo, the meter, the loop, then the rest by what they are on. Then
-    /// modulation's apply: the declarations (`Session::mods_mut`, with the
-    /// published values in them) onto the graph, staging what is new for the commit, so a
-    /// program value lands as one republish in the update that wrote it. A
-    /// refusal is `SessionEvent::Modulation`.
+    /// harmony node's changes, a modulation route's polarity and curve),
+    /// together and in a fixed order: the tempo, the meter, the loop, then the
+    /// rest by what they are on. Then modulation's apply: the patch's
+    /// declarations (with the published values in them) onto the graph,
+    /// staging what is new for the commit, so a program value lands as one
+    /// republish in the update that wrote it. A refusal is
+    /// `SessionEvent::Modulation`.
     Modulation,
     /// The output policy staged since the last update, applied
     /// ([`Session::policy`]); then the commit, iff the graph was edited since

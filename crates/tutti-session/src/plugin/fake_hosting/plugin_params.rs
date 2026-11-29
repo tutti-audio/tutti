@@ -593,32 +593,15 @@ fn text_and_plain_values_go_through_the_plugin() {
     assert_eq!(level(&s, key).text().as_deref(), Some("0.50 units"));
 }
 
-/// **A plugin parameter is targeted by the same reference a native one is**
-/// (`modulation`): `PluginParam::target` is the `ParamRef` a route takes.
+/// **A plugin's key names a parameter as the target the view gives**:
+/// `key.param(id)` is `PluginParam::target`, so a write by either lands on the
+/// same parameter.
 #[test]
-fn a_plugin_parameter_targets_a_modulation_route_through_a_param_ref() {
-    let (s, node, _, _) = ready();
-    let level = s.plugin_view(node).unwrap().params().get(LEVEL).unwrap();
-    assert_eq!(
-        crate::ParamRef::from(level.target()),
-        crate::ParamRef::plugin(node, LEVEL)
-    );
-}
-
-/// **A plugin's key names a parameter as a route's target** (`modulation`):
-/// `key.param(id)` is the reference `PluginParam::target` gives, and a route onto it
-/// is declared and read back through the key, as a native param's is.
-#[test]
-fn a_plugin_key_names_a_parameter_a_route_targets() {
-    use crate::{ParamRef, RouteSpec};
-    use tutti_units::Bipolar;
-
+fn a_plugin_keys_param_is_the_target_the_view_gives() {
     let (mut s, key, _, _) = session_keyed();
     let _ = update(&mut s);
-    let target = key.param(LEVEL);
-    assert_eq!(ParamRef::from(target), ParamRef::plugin(key, LEVEL));
     assert_eq!(
-        target,
+        key.param(LEVEL),
         s.plugin_view(key)
             .unwrap()
             .params()
@@ -626,15 +609,6 @@ fn a_plugin_key_names_a_parameter_a_route_targets() {
             .unwrap()
             .target()
     );
-    let id = {
-        let mut m = s.mods_mut();
-        m.range_raw(target, 0.0, 1.0).unwrap();
-        let source = m.macro_(0.5);
-        m.route(RouteSpec::new(source, target, Bipolar::of(0.25)))
-            .unwrap()
-    };
-    let routed: Vec<_> = s.mods().routes_to(target).map(|r| r.id).collect();
-    assert_eq!(routed, [id]);
 }
 
 /// **A hosted plugin's key wires like a native node's**: `connect` takes the

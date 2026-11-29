@@ -15,8 +15,8 @@ use tutti_modulation::Macro;
 use tutti_plugin_db::{Catalog, Hosting};
 use tutti_plugin_types::{PluginId, PluginRef};
 use tutti_session::{
-    AnyPlugin, Declarations, Graph, Key, MainOutput, Mention, ModulatorDecl, ParamRef, PluginDecl,
-    RangeDecl, RouteSpec, Session, WireStart,
+    AnyPlugin, Declarations, Graph, Key, MainOutput, Mention, ModulatorDecl, PluginDecl, RangeDecl,
+    Session, WireStart,
 };
 use tutti_shared_plugin::transcript::{Kind, Transcript, find_blob};
 use tutti_units::{Bipolar, Normalized, ParamId, Samples};
@@ -44,9 +44,8 @@ pub(crate) use cases;
 struct Rig {
     session: Session,
     node: NodeKey,
-    /// The node's typed key, when the plugin was added by hand: a declared
-    /// plugin has none.
-    key: Option<Key<AnyPlugin>>,
+    /// The plugin's typed key.
+    key: Key<AnyPlugin>,
     _dir: tempfile::TempDir,
 }
 
@@ -80,7 +79,7 @@ impl Rig {
         Self {
             session,
             node: key.erase(),
-            key: Some(key),
+            key,
             _dir: dir,
         }
     }
@@ -104,11 +103,11 @@ impl Rig {
         d.extend([Mention::new("fx").connect(MainOutput).unfaded()]);
         d.extend([fx]);
         session.patch(d).unwrap();
-        let node = session.plugins().next().expect("a plugin is hosted").node();
+        let key = session.plugin_key(&"fx").expect("the plugin is declared");
         Self {
             session,
-            node,
-            key: None,
+            node: key.erase(),
+            key,
             _dir: dir,
         }
     }
@@ -133,32 +132,16 @@ impl Rig {
             .expect("the helper is declared");
     }
 
-    /// A modulation lane that holds the helper `depth` above where the plugin
-    /// has it.
-    fn drive_by(&mut self, depth: f64) {
-        let key = self.key.expect("a plugin added by hand");
-        let helper = ParamRef::from(key.param(HELPER));
-        let mut mods = self.session.mods_mut();
-        mods.range_raw(helper, 0.0, 1.0).unwrap();
-        let source = mods.macro_(1.0);
-        mods.route(RouteSpec::new(source, helper, Bipolar::of(depth)))
-            .unwrap();
-    }
-
     /// Every value the plugin's controller was given for the helper, in order,
     /// read from the state the plugin saves.
     fn heard(&self) -> Vec<f64> {
         let state = self
             .session
-            .plugin_view(self.node)
+            .save_state(&self.key, tutti_plugin_types::StateUse::Project)
             .expect("hosted")
-            .handle()
-            .save_state_on(
-                tutti_fixtures::main_thread(),
-                tutti_plugin_types::StateUse::Project,
-            )
+            .perform(tutti_fixtures::main_thread())
             .expect("the plugin saves");
-        Transcript::parse(&find_blob(&state.bytes))
+        Transcript::parse(&find_blob(state.bytes()))
             .events
             .iter()
             .filter(|e| e.kind == Kind::HostValue && e.id == HELPER.get())
@@ -227,8 +210,7 @@ pub(crate) fn a_host_write_reaches_the_controller_with_no_block_running(hosting:
 pub(crate) fn a_preset_load_between_automated_blocks_leaves_the_automations_value(
     hosting: Hosting,
 ) {
-    let mut rig = Rig::new(hosting);
-    rig.drive_by(0.25);
+    let mut rig = Rig::declared_driven_by(hosting, 0.25);
     rig.until_heard(true, "the lane's value to reach the controller", |heard| {
         heard.last() == Some(&0.25)
     });
@@ -244,7 +226,7 @@ pub(crate) fn a_preset_load_between_automated_blocks_leaves_the_automations_valu
         .expect("the plugin lists programs");
     let loaded = rig
         .session
-        .load_preset(&rig.key.expect("a plugin added by hand"), &preset)
+        .load_preset(&rig.key, &preset)
         .expect("a preset of the node's own plugin")
         .perform(main)
         .expect("the plugin takes it");

@@ -1,13 +1,10 @@
-use std::sync::Arc;
-
 use tutti_buffers::MaxBlock;
 use tutti_graph::{Editor, Prepare};
 use tutti_modulation::{Declarations, SourceKey, TimeSource};
 use tutti_units::{Frame, PlayReading, SampleRate, Samples};
 
 use super::Derived;
-use crate::modulation::OwnMods;
-use crate::value::ValueTable;
+use crate::modulation::patched::PatchedMods;
 
 const fn reading(epoch: u32) -> PlayReading {
     PlayReading {
@@ -22,7 +19,7 @@ const fn reading(epoch: u32) -> PlayReading {
 fn applied(time: &[(SourceKey, TimeSource)]) -> (bool, bool, bool) {
     let prepare = Prepare::new(SampleRate::SR_48K, MaxBlock::of(Samples::new(64)));
     let (mut editor, _exec) = Editor::<f32>::new(prepare);
-    let own = OwnMods::new(Arc::new(ValueTable::default()));
+    let own = PatchedMods::default();
     let mut derived = Derived::default();
     let decl = Declarations {
         time,

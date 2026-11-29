@@ -229,11 +229,6 @@ pub enum PatchError<K> {
         /// The route's end.
         end: End<K>,
     },
-    /// The patch declares modulation while the session's own declarations
-    /// ([`Session::mods_mut`](crate::Session::mods_mut)) hold some: a session
-    /// has one declarer.
-    #[error("the patch and `mods_mut` both declare modulation")]
-    TwoModulationDeclarers,
 }
 
 /// What [`Session::patch`](crate::Session::patch) did to nodes it had already
@@ -538,9 +533,7 @@ impl<K: AppKey, C: Clock> Session<K, C> {
     /// [`RangeDecl`](crate::RangeDecl), [`AutomateDecl`](crate::AutomateDecl)) is
     /// refused the same way: a key no part declares, a second route, range or
     /// automation on one end, a param the node is not the type of, a route with
-    /// no range, a route that closes a cycle, and
-    /// [`PatchError::TwoModulationDeclarers`] while
-    /// [`mods_mut`](Self::mods_mut) holds a declaration.
+    /// no range, and a route that closes a cycle.
     ///
     /// # Panics
     ///
@@ -573,9 +566,6 @@ impl<K: AppKey, C: Clock> Session<K, C> {
         // one modulation declarer.
         if let Some(m) = mods.modulators.iter().find(|m| seen.contains(&m.key)) {
             return Err(PatchError::DuplicateKey(m.key.clone()));
-        }
-        if !mods.is_empty() && !self.mods.own.is_empty() {
-            return Err(PatchError::TwoModulationDeclarers);
         }
         // A plugin's initials are `Normalized`: finite by their type.
         let finite = |declaration: &Declaration<Graph<C::Float>>| {
@@ -657,8 +647,8 @@ impl<K: AppKey, C: Clock> Session<K, C> {
         let old = std::mem::take(&mut kept.wires);
         kept.wires = self.wire(&kept, old, wires, &fresh, &mut patched, &mut writes);
         kept.keep_sections(&carried, evaluated, &patched);
-        if let Some(modulation) = kept.keep_mods(mods, &resolved, self.mods.own.table(), &|| {
-            self.mods.own.mint()
+        if let Some(modulation) = kept.keep_mods(mods, &resolved, &self.mods.table, &|| {
+            self.mods.minted.mint().get()
         }) {
             self.mods.patched = modulation;
         }

@@ -10,7 +10,6 @@ use tutti_modulation::{ControlProgram, Law, Lfo, Polarity};
 use tutti_nodes::{SvfFilterConfig, SvfType};
 use tutti_units::{Bipolar, Hz};
 
-use super::ModTarget;
 use crate::{
     Declarations, Graph, MainOutput, Mention, ModulatorDecl, NodeDecl, RangeDecl, Session,
     WireStart,
@@ -49,10 +48,7 @@ fn program(s: &Session<&'static str>) -> Arc<ControlProgram> {
 /// The lane's controls and program.
 fn lane(s: &Session<&'static str>) -> (tutti_nodes::automation::LaneControls, Arc<ControlProgram>) {
     let route = s.declared.mods.routes.values().next().expect("a route");
-    let ModTarget::Param(param) = route.target else {
-        panic!("a param end");
-    };
-    let (_, controls) = s.mod_state().lane(param.key()).expect("a lane");
+    let (_, controls) = s.mod_state().lane(route.target).expect("a lane");
     (controls.clone(), controls.program())
 }
 

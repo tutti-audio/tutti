@@ -31,9 +31,6 @@ mod mix_modulation;
 // and the node-side declarations (`export` and `synth` gate two cases inside the
 // file).
 mod mod_lanes;
-// What only the session's own declarations (`Session::mods_mut`) have: target keys
-// and the view that reads them back, until it is deleted.
-mod mods;
 // The insertion paths address a declared node's params, so a lane's knob is its cell.
 mod params_at_insert;
 // Indexed param addresses through the session: a graph write to a node's second

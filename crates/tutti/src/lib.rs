@@ -219,10 +219,10 @@ pub use tutti_session::{
 #[cfg(feature = "session")]
 pub use tutti_session::{
     AnyAssign, AnyTarget, Assign, AutomationTarget, ClickTargets, ClickVolumeTarget, CurveTarget,
-    DepthKey, DepthTarget, Effective, GainTarget, GainTargetError, Info, IntoAssign, IntoRead,
-    LoopTarget, MacroTarget, MeterTarget, MixTarget, ModeTarget, Modify, Modulatable,
-    OutputPolicyTarget, ParamTarget, PolarityTarget, RangeTarget, RateTarget, ScalarTarget,
-    SetRefusal, SettingTarget, Target, TargetInfo, TempoTarget, ValueError, ValueErrorKind, Values,
+    DepthTarget, Effective, GainTarget, GainTargetError, Info, IntoAssign, IntoRead, LoopTarget,
+    MeterTarget, MixTarget, ModeTarget, Modify, Modulatable, OutputPolicyTarget, ParamTarget,
+    PolarityTarget, RangeTarget, ScalarTarget, SetRefusal, SettingTarget, Target, TargetInfo,
+    TempoTarget, ValueError, ValueErrorKind, Values,
 };
 #[cfg(feature = "session")]
 pub use tutti_session::{
@@ -267,8 +267,6 @@ pub use tutti_session::{MidiPolicyTarget, Mpe11Target};
 pub use tutti_session::{OpenStream, OpenStreamError, OpenedStream, OpeningStream};
 #[cfg(all(feature = "session", feature = "plugin"))]
 pub use tutti_session::{OtherPeer, PeerState, SavedPeer};
-#[cfg(feature = "session")]
-pub use tutti_session::{ParamRef, RouteSpec};
 
 // --- the modules ------------------------------------------------------------
 
@@ -625,11 +623,7 @@ pub mod session {
         )
     ))]
     pub use tutti_session::{AudioData, LoadAudio, LoadedAudio, LoadingAudio, Tier};
-    pub use tutti_session::{
-        AutomationTake, MixRef, ModRouteId, ModSource, ModSourceId, ModState, ModTarget, Mods,
-        ModsView, NoAutomation, NoSuchModRoute, NoSuchModSource, Problem, Ranged, RouteError,
-        RouteInfo, Scale, ScaleError, SourceError, SourceInfo, SourceName, TargetName,
-    };
+    pub use tutti_session::{AutomationTake, ModState, Problem};
     #[cfg(feature = "device")]
     pub use tutti_session::{
         Backoff, DeviceLatency, DevicePolicy, DeviceRestart, DeviceRestarted, DeviceWatch, Follow,
