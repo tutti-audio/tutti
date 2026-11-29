@@ -18,8 +18,8 @@ use tutti_fixtures::WavePlanes;
 use tutti_session::MainOutput;
 use tutti_session::ToMemory;
 use tutti_session::{
-    Declarations, Graph, LoadedPlugin, Mention, ModProblem, ModulatorDecl, PluginDecl, RangeDecl,
-    WireStart,
+    Declarations, End, Graph, LoadedPlugin, Mention, ModProblem, ModulatorDecl, PluginDecl,
+    RangeDecl, WireStart,
 };
 use tutti_session::{PluginChange, PluginEvent, Replacement};
 
@@ -335,8 +335,8 @@ fn a_modulation_lane_on_the_plugin_survives_its_replacement() {
 /// session's spawner, landed by a later update), and until it
 /// lands a lane on the plugin would wait; then the lane feeds whichever plugin
 /// the node holds now, the incoming one (a crossfade keeps the key and its
-/// edges). When a patch leaves the plugin out, its node goes and the lane
-/// leaves the graph with it.
+/// edges). When the node goes, the lane's target no longer resolves and the
+/// lane leaves the graph with it.
 #[test]
 fn a_crossfaded_plugin_keeps_its_lane_and_a_removed_one_drops_it() {
     let mut s = session();
@@ -380,13 +380,23 @@ fn a_crossfaded_plugin_keeps_its_lane_and_a_removed_one_drops_it() {
     );
     assert!(s.graph_ref().contains(lane), "while its plugin is");
 
-    // A patch that leaves the plugin out removes its node, and the route with it.
-    s.patch(Parts::default()).unwrap();
-    drive.update(&mut s);
-    drive.update(&mut s);
+    // The route stays declared and the node is removed by hand. Its edges fade
+    // out first, so the node leaves the editor once blocks have rendered.
+    s.remove(node).unwrap();
+    for _ in 0..4 {
+        drive.frame(&mut s);
+    }
     assert!(
         !s.graph_ref().contains(lane),
         "the lane leaves with its plugin"
+    );
+    assert!(
+        matches!(
+            s.modulation_problems().as_slice(),
+            [ModProblem::Unresolved { end: End::Plugin("fx", id), .. }] if *id == ParamId::new(GAIN)
+        ),
+        "the route reads unresolved: {:?}",
+        s.modulation_problems()
     );
 }
 
