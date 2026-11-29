@@ -242,14 +242,7 @@ fn editor::Editor::rescale
 fn editor::Editor::resize
 fn editor::Session::editor
 fn error::NoSuchNode::node
-fn general_midi::GeneralMidi::chorus
-fn general_midi::GeneralMidi::gain
-fn general_midi::GeneralMidi::instrument
-fn general_midi::GeneralMidi::instrument_mut
-fn general_midi::GeneralMidi::output
-fn general_midi::GeneralMidi::remove
-fn general_midi::GeneralMidi::reverb
-fn general_midi::Session::add_general_midi
+fn general_midi::GeneralMidi::new
 fn graph::Graph::add
 fn graph::Graph::add_plugin
 fn graph::Graph::bus_sources
@@ -300,7 +293,9 @@ fn input::InputConfig::channels
 fn input::InputConfig::device
 fn input::InputConfig::offset
 fn input::InputConfig::sample_format
-fn input::Session::add_input
+fn input::InputDecl::new
+fn input::Session::input
+fn input::Session::open_input
 fn instrument::InstrumentHandle::erase
 fn instrument::InstrumentHandle::gain
 fn instrument::InstrumentHandle::keys
@@ -309,10 +304,7 @@ fn instrument::InstrumentHandle::main_outputs
 fn instrument::InstrumentHandle::node
 fn instrument::InstrumentHandle::output
 fn instrument::InstrumentHandle::queue
-fn instrument::Session::add_instrument
-fn instrument::Session::add_instrument_unwired
 fn instrument::Session::instrument
-fn instrument::Session::remove_instrument
 fn key::BusInputPort::new
 fn key::ChannelEdge::clear_gain
 fn key::ChannelEdge::new
@@ -831,6 +823,7 @@ fn wire_ends::Connected::gain
 fn wire_ends::Connected::initial_gain
 fn wire_ends::InstrumentDecl::bus_output
 fn wire_ends::InstrumentDecl::event_input
+fn wire_ends::InstrumentDecl::node_output
 fn wire_ends::InstrumentDecl::output
 fn wire_ends::Mention::bus_input
 fn wire_ends::Mention::bus_output
@@ -885,8 +878,10 @@ struct graph::observe::Meters
 struct graph::observe::NotReopened
 struct graph::observe::Taps
 struct hang::HangPolicy
+struct input::Capture
 struct input::Input
 struct input::InputConfig
+struct input::InputDecl
 struct input::OpenedInput
 struct instrument::InstrumentHandle
 struct key::BusInputPort
