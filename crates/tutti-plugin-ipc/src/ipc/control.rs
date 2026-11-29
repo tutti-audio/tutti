@@ -464,10 +464,14 @@ macro_rules! served_control {
                 self.link.counters.server_losses().refused_off_thread_calls
             }
 
-            /// A served plugin's lines do not cross the wire, so the host
-            /// counts none.
+            /// The plugin's log lines lost before the node could log them: what
+            /// the server lost before a reply carried them, as its latest
+            /// `News::ServerLosses` told, and what this side lost between a
+            /// reply and the node's call. Both are cumulative, so the sum is.
             fn log_lines_lost(&self) -> tutti_units::Losses {
-                tutti_units::Losses::NONE
+                let counters = &self.link.counters;
+                counters.server_losses().log_lines_lost
+                    + tutti_units::Losses::lost(counters.lines_lost())
             }
         }
     };

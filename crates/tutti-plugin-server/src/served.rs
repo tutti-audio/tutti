@@ -711,6 +711,10 @@ impl<L: ServerSide> ServerPlugin for Server<L> {
             lanes_lost: self.ties.lanes_lost.get(),
             nonfinite_blocks: Blocks::new(self.ties.nonfinite_blocks.get()),
             flushes_failed: Calls::new(self.ties.flushes_failed.get()),
+            log_lines_lost: self
+                .lifecycle
+                .control()
+                .map_or(self.told_losses.log_lines_lost, |c| c.log_lines_lost()),
             refused_off_thread_calls: self
                 .lifecycle
                 .control()
@@ -728,6 +732,7 @@ impl<L: ServerSide> ServerPlugin for Server<L> {
                 lanes_lost: losses.lanes_lost,
                 nonfinite_blocks: losses.nonfinite_blocks,
                 flushes_failed: losses.flushes_failed,
+                log_lines_lost: losses.log_lines_lost.lost,
             });
         }
         std::mem::take(&mut self.events)

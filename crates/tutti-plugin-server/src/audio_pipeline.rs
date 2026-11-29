@@ -315,6 +315,12 @@ impl AudioPipeline {
         self.status
     }
 
+    /// The plugin's own log lines from the most recent
+    /// [`process`](Self::process), at most a block carries.
+    pub(crate) fn lines(&self) -> &tutti_plugin_types::LineVec {
+        &self.plugin_output.lines
+    }
+
     /// What the plugin's host refused in the most recent
     /// [`process`](Self::process).
     pub(crate) fn refusals(&self) -> Refusals {
