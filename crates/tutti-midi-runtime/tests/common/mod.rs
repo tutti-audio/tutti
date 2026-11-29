@@ -7,11 +7,33 @@
 use tutti_fixtures::midi;
 use tutti_graph::{
     Editor, EventEdge, EventInputPort, EventOutputPort, EventTapId, EventTapOptions,
-    EventTapReader, NodeKey, TapAlign, TapEvent, TransportPosition,
+    EventTapReader, HostValues, NodeConfig, NodeKey, TapAlign, TapEvent, TransportPosition,
 };
-use tutti_midi_runtime::TimedMidiEvent;
+use tutti_midi_protocol::MpeMode;
+use tutti_midi_runtime::{
+    MidiInputConfig, MidiInputNode, MpeTransformConfig, MpeTransformNode, TimedMidiEvent,
+};
+use tutti_rt::Publisher;
 use tutti_ump::{MidiChannel, Ump};
 use tutti_units::{Beat, Bpm};
+
+/// A host that lends `mode` as its MPE mode, or lends none.
+pub(crate) fn host(mode: Option<&Publisher<MpeMode>>) -> HostValues {
+    mode.map_or_else(HostValues::new, |mode| HostValues::new().provide(mode))
+}
+
+/// The input node of `config` over a host that lends `mode`, or none.
+pub(crate) fn input_node(
+    config: MidiInputConfig,
+    mode: Option<&Publisher<MpeMode>>,
+) -> MidiInputNode {
+    NodeConfig::<f32>::build(&config, &host(mode))
+}
+
+/// The MPE transform over a host that lends `mode`, or none.
+pub(crate) fn mpe_transform(mode: Option<&Publisher<MpeMode>>) -> MpeTransformNode {
+    NodeConfig::<f32>::build(&MpeTransformConfig::new(), &host(mode))
+}
 
 /// Frames in a beat at 120 BPM and 48 kHz, so a frame is exact in beats.
 const FRAMES_PER_BEAT: f64 = 24_000.0;

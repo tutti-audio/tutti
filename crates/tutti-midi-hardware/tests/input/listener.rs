@@ -11,8 +11,10 @@ use std::time::Duration;
 use tutti_platform::Instant;
 
 use tutti_fixtures::{BlockClock, EventRig};
-use tutti_graph::{EventEdge, EventInletNode, EventInputPort, EventOutputPort, NodeKey};
-use tutti_midi_runtime::{InputInlets, MidiInputNode};
+use tutti_graph::{
+    EventEdge, EventInletNode, EventInputPort, EventOutputPort, HostValues, NodeConfig, NodeKey,
+};
+use tutti_midi_runtime::{InputInlets, MidiInputConfig};
 use tutti_ump::Ump;
 use tutti_units::{Frame, SampleRate};
 
@@ -59,7 +61,11 @@ impl Listener {
         let slots = if input { ports } else { 1 };
         let mut rig = EventRig::new(RATE, BLOCK, slots);
         if input {
-            rig.editor.insert(INPUT, "input", MidiInputNode::new());
+            rig.editor.insert(
+                INPUT,
+                "input",
+                NodeConfig::<f32>::build(&MidiInputConfig::new(), &HostValues::new()),
+            );
             for port in 0..ports {
                 rig.feed(INPUT, port, port);
             }

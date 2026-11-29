@@ -20,11 +20,13 @@ use tutti_graph::UmpAt;
 use tutti_platform::Instant;
 
 use std::sync::{Arc, Weak};
-use tutti_graph::{EventTapOptions, EventTapReader, NodeKey, Offset, TapEvent};
+use tutti_graph::{
+    EventTapOptions, EventTapReader, HostValues, NodeConfig, NodeKey, Offset, TapEvent,
+};
 use tutti_midi_protocol::MpeMode;
 use tutti_midi_runtime::{
     ClipEvents, ClockMap, DeviceGeneration, GenerationWriter, MidiClipConfig, MidiClipNode,
-    MidiInputPorts, MidiKeys, MpeTransformNode, Outgoing, OutputLatency, OutputPlan, OutputTerms,
+    MidiInputPorts, MidiKeys, MpeTransformConfig, Outgoing, OutputLatency, OutputPlan, OutputTerms,
     Placement, RouteRule, SendAt, TimedMidiEvent, compile_routes,
 };
 use tutti_rt::Mint;
@@ -844,6 +846,11 @@ impl MidiState {
         &self.mpe
     }
 
+    /// The values the session holds once for many MIDI nodes: the MPE mode.
+    pub(crate) fn host_values(&self) -> HostValues {
+        HostValues::new().provide(&self.mpe)
+    }
+
     /// `node` left the graph: a clip or live input of the session's own is
     /// forgotten (the graph took it out of every feed), and a routed sink
     /// is no longer one. A clip and its transform go together: the other node
@@ -951,7 +958,7 @@ impl MidiState {
         out: &mut Vec<crate::SessionEvent>,
     ) -> bool {
         let layout = nodes.map_or(MidiInputPorts::FIRST_GROUP, |n| n.input_ports);
-        let edited = self.networks.poll(graph, &self.mpe, layout, out);
+        let edited = self.networks.poll(graph, &self.host_values(), layout, out);
         // A peer that joined hears what the output has said, and it alone: the
         // peers already listening heard it as it was sent.
         for joined in self.networks.take_joined() {
@@ -1403,7 +1410,10 @@ impl<F: Float> Midi<'_, F> {
                 let clip = clip.erase();
                 // The clip's MIDI is classic MPE until the transform says
                 // otherwise: it is the one holder of the zones.
-                let transform = self.graph.add(MpeTransformNode::new(self.state.mpe()));
+                let transform = self.graph.add(NodeConfig::<F>::build(
+                    &MpeTransformConfig::new(),
+                    &self.state.host_values(),
+                ));
                 let transform = transform.erase();
                 // The transform was just added, so it is in the graph.
                 let fed = self.graph.set_feed(

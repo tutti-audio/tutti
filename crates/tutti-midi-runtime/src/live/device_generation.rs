@@ -5,7 +5,7 @@
 //! The input's **generation** counts the comings and goings of its devices: each
 //! [`arrive`](GenerationWriter::arrive) and each [`depart`](GenerationWriter::depart)
 //! moves it on, and it is odd while a device is there and even while none is. A
-//! node built [`following`](crate::MidiInputNode::following) the generation
+//! node built [`following`](crate::MidiInputConfig::following) the generation
 //! compares the generation every block. A change ends what the device before it
 //! started: the notes it held and the pedals and bends it left are released
 //! downstream at the block's first frame, and its half-sent RPN and MPE state
@@ -34,6 +34,15 @@ use std::sync::atomic::{AtomicU64, Ordering};
 pub struct DeviceGeneration {
     cell: Arc<Cell>,
 }
+
+/// Equal when both read one cell: a handle's identity, which a clone keeps.
+impl PartialEq for DeviceGeneration {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.cell, &other.cell)
+    }
+}
+
+impl Eq for DeviceGeneration {}
 
 #[derive(Debug, Default)]
 struct Cell {

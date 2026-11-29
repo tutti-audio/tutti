@@ -29,9 +29,10 @@ pub use input_inlets::{
     ArrivalClock, DeviceInput, DeviceWriters, InputId, InputInlets, InputReaders, InputWriters,
 };
 pub use input_node::{
-    MIDI_INPUT_DENSITY, MIDI_INPUT_EVENT_CAPACITY, MidiInputControls, MidiInputNode, MidiInputPorts,
+    MIDI_INPUT_DENSITY, MIDI_INPUT_EVENT_CAPACITY, MidiInputConfig, MidiInputControls,
+    MidiInputNode, MidiInputPorts,
 };
 pub use keys::{LIVE_INLET_CAPACITY, MidiKeys};
 pub use mpe_translator::MpeTranslator;
 pub use route::{RouteRule, compile_routes};
-pub use transform_node::{MpeTransformControls, MpeTransformNode};
+pub use transform_node::{MpeTransformConfig, MpeTransformControls, MpeTransformNode};

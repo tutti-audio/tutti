@@ -11,8 +11,10 @@
 //!
 //! One event input and one event output, every Group. Events that are not MIDI
 //! are not forwarded. The zones are the [`MpeMode`] of the cell the node is
-//! built over ([`MpeTransformNode::new`]), which the session owns and every
-//! reader of it shares; the node adopts a new one at the next block. A mode
+//! built over ([`MpeTransformConfig`]'s `build`: the host's [`HostValues`] cell,
+//! which the session owns and every reader of it shares); the node adopts a new
+//! one at the next block. A host that provides none leaves the node in
+//! [`MpeMode::default`] (translation off). A mode
 //! starts each Group at its zones' default bend ranges and a change of it stops
 //! and resets the channels that enter or leave MPE control, which is what a
 //! receiver's zone change sends ([`MpeTranslator::zone_defaults`]); the transform
@@ -23,16 +25,18 @@
 //! goes in whole or is dropped whole, and the drops are counted
 //! ([`MpeTransformControls::losses`]).
 //!
-//! Its fork is a transform in the mode the cell holds when it is made, which
-//! it keeps: a later write to the cell does not reach it, as an export renders
-//! the session as it stood at the fork. It has no state of the notes: an
+//! Its fork is a transform built over a host of its own, whose cell holds the
+//! mode the host's cell holds when the fork is made and which it keeps: a later
+//! write to the host's cell does not reach it, as an export renders the session
+//! as it stood at the fork. It has no state of the notes: an
 //! offline render starts its clip from the top.
 
 use std::num::NonZeroU32;
 use tutti_buffers::Float;
 use tutti_graph::{
-    Cost, Cx, Event, EventKind, ForkCause, ForkSource, Forked, InEvents, IntoNode, Io, Node,
-    NodeParts, Offset, OutEvents, Prepare, RenderMode, Shape, Status, UmpAt, note_off_room,
+    Cost, Cx, Event, EventKind, ForkCause, ForkSource, Forked, HostValues, InEvents, Initials,
+    IntoNode, Io, Node, NodeConfig, NodeParts, Offset, OutEvents, Prepare, RenderMode, Shape,
+    Status, UmpAt, note_off_room,
 };
 use tutti_midi_protocol::{Midi2Translator, MpeMode};
 use tutti_rt::{Counter, CounterWriter, Publisher, Reader, counter};
@@ -49,14 +53,16 @@ use crate::schedule::CLIP_EVENT_DENSITY;
 /// ```
 /// use tutti_buffers::MaxBlock;
 /// use tutti_units::{SampleRate, Samples};
-/// use tutti_graph::{Editor, NodeKey, Prepare};
+/// use tutti_graph::{Editor, HostValues, NodeConfig, NodeKey, Prepare};
 /// use tutti_midi_protocol::MpeMode;
-/// use tutti_midi_runtime::MpeTransformNode;
+/// use tutti_midi_runtime::MpeTransformConfig;
 /// use tutti_rt::Publisher;
 ///
 /// let (mut editor, _exec) = Editor::new(Prepare::new(SampleRate::SR_48K, MaxBlock::of(Samples::new(512))));
 /// let mode = Publisher::new(MpeMode::Disabled);
-/// let controls = editor.insert(NodeKey(1), "mpe", MpeTransformNode::new(&mode)).controls;
+/// let host = HostValues::new().provide(&mode);
+/// let node = NodeConfig::<f32>::build(&MpeTransformConfig::new(), &host);
+/// let controls = editor.insert(NodeKey(1), "mpe", node).controls;
 /// assert_eq!(controls.losses().refused, 0);
 /// ```
 pub struct MpeTransformNode {
@@ -64,11 +70,12 @@ pub struct MpeTransformNode {
     mpe: MpeTranslator,
     /// The mode in force.
     mode: MpeMode,
-    /// The session's mode, read once per block.
-    request: Reader<MpeMode>,
-    /// The cell `request` reads, kept for the fork, which registers a reader
-    /// of its own on it; the node never touches it.
-    request_cell: Publisher<MpeMode>,
+    /// The host's mode, read once per block; `None` over a host that
+    /// provides none, whose mode stays [`MpeMode::default`].
+    request: Option<Reader<MpeMode>>,
+    /// The host the node was built over, kept for the fork, which builds over
+    /// a host of its own; the node never touches it.
+    host: HostValues,
     /// What the block sends, which may outnumber what it read.
     out: Box<[UmpAt]>,
     /// The events a block translates and the port holds.
@@ -121,25 +128,45 @@ impl MpeTransformNode {
     const OUT: OutEvents = Self::declared(MIDI_INPUT_PORT_CAPACITY)
         .event_output(0)
         .expect("declared");
+}
 
-    /// A transform that starts in the mode `mode` holds and follows it: a
-    /// publish to `mode` is adopted at the next block. The reader is
-    /// registered here, so build the node on the control side.
-    ///
-    /// A new mode stops and resets the channels that enter or leave MPE
-    /// control (M1-100 section 2.2.3: All Sound Off and Reset All Controllers,
-    /// sent ahead of the new zones' default bend ranges); the others keep
-    /// their notes. Publishing the mode in force changes nothing.
+/// What a [`MpeTransformNode`] is made from: nothing but the host. The zones are
+/// the host's [`MpeMode`] ([`HostValues`]): [`NodeConfig::build`] registers a
+/// reader of it, so build the node on the control side. The node starts in the
+/// mode the host's cell holds and follows it: a publish is adopted at the next
+/// block.
+///
+/// A new mode stops and resets the channels that enter or leave MPE control
+/// (M1-100 section 2.2.3: All Sound Off and Reset All Controllers, sent ahead
+/// of the new zones' default bend ranges); the others keep their notes.
+/// Publishing the mode in force changes nothing. A host that provides no mode
+/// leaves the node in [`MpeMode::default`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MpeTransformConfig;
+
+impl MpeTransformConfig {
+    /// The one transform config.
     #[must_use]
-    pub fn new(mode: &Publisher<MpeMode>) -> Self {
-        let initial = *mode.current();
+    pub const fn new() -> Self {
+        Self
+    }
+}
+
+impl<F: Float> NodeConfig<F> for MpeTransformConfig {
+    type Node = MpeTransformNode;
+
+    fn build(&self, host: &HostValues) -> MpeTransformNode {
+        let mut request = host.reader::<MpeMode>();
+        let initial = request
+            .as_mut()
+            .map_or_else(MpeMode::default, |reader| *reader.lend());
         let (dropped, dropped_reader) = counter();
-        Self {
+        MpeTransformNode {
             translator: Midi2Translator::default(),
             mpe: MpeTranslator::new(initial),
             mode: initial,
-            request: mode.reader(),
-            request_cell: mode.clone(),
+            request,
+            host: host.clone(),
             out: vec![BLANK; note_off_room(MIDI_INPUT_EVENT_CAPACITY)].into_boxed_slice(),
             capacity: MIDI_INPUT_PORT_CAPACITY,
             active: MidiGroupSet::EMPTY,
@@ -147,6 +174,16 @@ impl MpeTransformNode {
             dropped,
             dropped_reader,
         }
+    }
+
+    /// Always: the config holds nothing, and the mode is the host's.
+    fn same_structure(&self, _other: &Self) -> bool {
+        true
+    }
+
+    /// None: the config has no param, setting or published value.
+    fn initials(&self) -> Initials {
+        Initials::new()
     }
 }
 
@@ -182,7 +219,7 @@ impl<F: Float> Node<F> for MpeTransformNode {
     }
 
     fn process(&mut self, _cx: &Cx<'_>, mut io: Io<'_, F>) -> Status {
-        let requested = *self.request.lend();
+        let requested = self.request.as_mut().map_or(self.mode, |r| *r.lend());
         let mut staging = Staging::new(&mut self.out, self.capacity.get() as usize);
         // A new mode's stops and ranges, at frame 0, ahead of the block's
         // events, for the Groups that have carried some.
@@ -239,16 +276,21 @@ impl<F: Float> Node<F> for MpeTransformNode {
     }
 }
 
-/// A [`MpeTransformNode`]'s fork: a transform in the mode the cell holds when
-/// the fork is taken, over a cell of its own that no write reaches.
+/// A [`MpeTransformNode`]'s fork: a transform built over a host of its own,
+/// whose cell holds the mode the live host's cell holds when the fork is made
+/// and that no write reaches.
 struct ModeFork {
-    mode: Publisher<MpeMode>,
+    host: HostValues,
 }
 
 impl<F: Float> ForkSource<F> for ModeFork {
     fn fork(&self, _mode: RenderMode) -> Result<Forked<F>, ForkCause> {
-        let snapshot = Publisher::new(*self.mode.current());
-        Ok(Forked::new(Box::new(MpeTransformNode::new(&snapshot))))
+        let own = self.host.reader::<MpeMode>().map(|mut reader| {
+            let snapshot = Publisher::new(*reader.lend());
+            HostValues::new().provide(&snapshot)
+        });
+        let node = NodeConfig::<F>::build(&MpeTransformConfig::new(), &own.unwrap_or_default());
+        Ok(Forked::new(Box::new(node)))
     }
 }
 
@@ -256,14 +298,14 @@ impl<F: Float> IntoNode<F> for MpeTransformNode {
     type Controls = MpeTransformControls;
 
     fn into_parts(self) -> NodeParts<MpeTransformControls, F> {
-        let mode = self.request_cell.clone();
+        let host = self.host.clone();
         let controls = MpeTransformControls {
             dropped: self.dropped_reader.clone(),
         };
         NodeParts::new(
             Box::new(self),
             controls,
-            Some(Box::new(ModeFork { mode })),
+            Some(Box::new(ModeFork { host })),
             None,
         )
     }
