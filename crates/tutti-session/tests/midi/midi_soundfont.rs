@@ -23,8 +23,8 @@ use crate::common::{note, play};
 use tutti_buffers::ChannelLayout;
 use tutti_buffers::InterleavedMut;
 use tutti_fixtures::midi;
-use tutti_graph::{EventCapacity, NodeKey};
-use tutti_midi_runtime::MidiInputNode;
+use tutti_graph::{EventCapacity, HostValues, NodeConfig, NodeKey};
+use tutti_midi_runtime::MidiInputConfig;
 use tutti_session::Stamp;
 use tutti_session::{MidiRouteRule, Session};
 use tutti_sf2::SoundFont;
@@ -187,7 +187,10 @@ fn routed_level(channel: MidiChannel) -> f64 {
     let (mut s, synth) = rig();
     // The device's inlet, wired to the input node's one event input.
     let (inlet, mut device) = s.graph().open_event_inlet(EventCapacity::of(64));
-    let input = s.graph().add(MidiInputNode::new());
+    let input = s.graph().add(NodeConfig::<f32>::build(
+        &MidiInputConfig::new(),
+        &HostValues::new(),
+    ));
     s.graph()
         .connect(inlet.event_output(0), input.event_input(0))
         .unwrap();

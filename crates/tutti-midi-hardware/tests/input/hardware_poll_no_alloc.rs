@@ -25,13 +25,13 @@ use tutti_platform::Instant;
 
 use tutti_fixtures::midi;
 use tutti_graph::EventInletNode;
-use tutti_graph::NodeKey;
 use tutti_graph::{
     Editor, EventEdge, EventInputPort, EventOutputPort, EventTapId, EventTapOptions,
     EventTapReader, Executor, Prepare, TapAlign, TapEvent, TransportPosition,
 };
+use tutti_graph::{HostValues, NodeConfig, NodeKey};
 use tutti_midi_hardware::{HardwareMidiInputs, InputProducerHandle};
-use tutti_midi_runtime::{InputInlets, InputWriters, MidiInputNode};
+use tutti_midi_runtime::{InputInlets, InputWriters, MidiInputConfig};
 use tutti_ump::{JrTicks, Message, MidiChannel, Ump, Utility};
 use tutti_units::{Frame, SampleRate, Samples};
 
@@ -64,7 +64,11 @@ impl Rig {
         // An input node for each port, the first one's channel 0 under the tap.
         for (input, node) in ports.into_iter().enumerate() {
             let input_node = NodeKey(INPUT.0 + 1000 * input as u64);
-            editor.insert(input_node, "in", MidiInputNode::new());
+            editor.insert(
+                input_node,
+                "in",
+                NodeConfig::<f32>::build(&MidiInputConfig::new(), &HostValues::new()),
+            );
             let key = NodeKey(100 + input as u64);
             editor.insert(key, "inlet", node);
             editor
