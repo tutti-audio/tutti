@@ -206,7 +206,6 @@ fn destination::ToSink::new
 fn device::Device::device_name
 fn device::Device::devices
 fn device::Device::faults
-fn device::Device::graph_rate
 fn device::Device::is_running
 fn device::Device::latency
 fn device::Device::opened_id
