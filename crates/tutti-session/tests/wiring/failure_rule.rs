@@ -7,7 +7,7 @@ use tutti_graph::{Cx, ForkByClone, Io, Node, NodeKey, Prepare, SampleRates, Shap
 use tutti_nodes::testing::{Const, Through};
 use tutti_session::{
     Committed, ConnectError, EventInputPort, EventOutputPort, Feeder, InputPort, MainOutput,
-    OutputPort, ReplaceRefused, Replacement, Session, SessionEvent, SetRateError,
+    NodeDecl, OutputPort, ReplaceRefused, Replacement, Session, SessionEvent, SetRateError,
 };
 use tutti_units::SampleRate;
 
@@ -123,7 +123,8 @@ fn disconnect_and_sources_refuse_a_node_that_is_not_there() {
 #[test]
 fn a_replace_of_a_missing_node_is_refused_during_a_re_prepare() {
     let mut s = session();
-    let knob = s.graph().add(ForkByClone(Const::frame(&[1.0])));
+    s.patch(NodeDecl::new("knob", ForkByClone(Const::frame(&[1.0]))))
+        .expect("patches");
     let _ = s.update();
     s.set_sample_rate(SampleRate::SR_44K1).unwrap();
     assert_eq!(s.commit(), Committed::Retry, "mid re-prepare");
@@ -135,8 +136,7 @@ fn a_replace_of_a_missing_node_is_refused_during_a_re_prepare() {
     assert_eq!(refused, ReplaceRefused::NoSuchNode(GHOST));
 
     // The node that is there waits, as before, and lands once the graph resumes.
-    s.graph()
-        .replace(knob, Replacement::new(ForkByClone(Const::frame(&[2.0]))))
+    s.patch(NodeDecl::new("knob", ForkByClone(Const::frame(&[2.0]))))
         .expect("the node is there");
     let mut out = [0.0f32];
     let mut landed = false;
@@ -145,12 +145,12 @@ fn a_replace_of_a_missing_node_is_refused_during_a_re_prepare() {
         landed |= s
             .update()
             .iter()
-            .any(|e| matches!(e, SessionEvent::Committed));
+            .any(|e| matches!(e, SessionEvent::Replaced { key: "knob" }));
         if landed {
             break;
         }
     }
-    assert!(landed, "the replace waited, then landed in a commit");
+    assert!(landed, "the replace waited, then landed");
 }
 
 /// **A tap or meter source whose port index no `u16` holds is named, not
