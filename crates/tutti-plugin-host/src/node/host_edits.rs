@@ -260,7 +260,9 @@ impl EditPort {
         // One Processor, so one noter: only the node whose block the plugin's
         // one Processor ran calls this, and the borrow ends with the call, so
         // the claim is never refused.
-        let Some(mut writer) = self.0.driven.try_borrow_mut() else {
+        let writer = self.0.driven.try_borrow_mut();
+        debug_assert!(writer.is_some(), "one Processor, so one noter");
+        let Some(mut writer) = writer else {
             return;
         };
         for (id, value) in points {
