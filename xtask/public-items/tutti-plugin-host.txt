@@ -34,6 +34,7 @@ fn control_handle::PluginHandle::layout_support
 fn control_handle::PluginHandle::load_preset
 fn control_handle::PluginHandle::load_state
 fn control_handle::PluginHandle::loaded
+fn control_handle::PluginHandle::log_lines_lost
 fn control_handle::PluginHandle::midi_map
 fn control_handle::PluginHandle::name
 fn control_handle::PluginHandle::open_editor

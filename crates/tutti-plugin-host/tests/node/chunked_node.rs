@@ -91,6 +91,8 @@ struct Rig {
     refuse: AtomicBool,
     /// Chords the chunk had no room for, said in every `process` call.
     harmony_lost: AtomicUsize,
+    /// Log lines each `process` call carries.
+    lines: AtomicUsize,
     /// MIDI events each `process` call sends out.
     emit: AtomicUsize,
     /// Write a NaN in the first output channel of every `process` call.
@@ -113,6 +115,7 @@ impl Rig {
             fail: AtomicBool::new(false),
             refuse: AtomicBool::new(false),
             harmony_lost: AtomicUsize::new(0),
+            lines: AtomicUsize::new(0),
             emit: AtomicUsize::new(0),
             poison: AtomicBool::new(false),
             panic_in_flush: AtomicBool::new(false),
@@ -233,6 +236,9 @@ macro_rules! rec_control {
             }
             fn refused_off_thread_calls(&self) -> tutti_units::Calls {
                 tutti_units::Calls::ZERO
+            }
+            fn log_lines_lost(&self) -> tutti_units::Losses {
+                tutti_units::Losses::NONE
             }
             /// The control side's idle flush, which a test makes panic.
             fn flush_edits(&mut self, _: MainThreadMarker) {
@@ -405,6 +411,13 @@ impl RecProcessor {
             out.count_params_refused(2);
         }
         out.count_harmony_lost(self.rig.harmony_lost.load(Ordering::Relaxed));
+        for _ in 0..self.rig.lines.load(Ordering::Relaxed) {
+            let line = tutti_graph::RtRecord::line(RtLevel::Info, RtTarget::Plugin, LINE);
+            assert!(
+                out.lines.try_push(line).is_ok(),
+                "the rig carries within the room"
+            );
+        }
         let emitted = self.rig.emit.load(Ordering::Relaxed);
         out.emit_midi((0..emitted).map(|_| tutti_plugin_types::WireMidi {
             offset: 0,
@@ -1486,4 +1499,67 @@ fn harmony_a_chunk_had_no_room_for_is_counted_and_logged() {
     };
     assert_eq!(record.message(), HARMONY_LOST);
     assert_eq!(record.fields(), [("count", RtValue::U64(6))]);
+}
+
+/// The text of the rig's log lines.
+const LINE: &str = "the rig's line";
+
+/// **A plugin's lines are logged at the start of the piece that carried them**,
+/// each with its text and level: one line in each of a chunked block's two
+/// pieces is at the block's first frame and 64 frames in, and in a whole block
+/// at its first. The drain allocates nothing.
+#[test]
+fn a_line_is_logged_at_the_start_of_its_piece() {
+    for (chunk, offsets) in [(None, vec![0u64]), (Some(64), vec![0, 64])] {
+        let rig = Rig::new(chunk, Features::TRANSPORT);
+        rig.lines.store(1, Ordering::Relaxed);
+        let (unit, _controls) = node(&rig, 128, tempo(None));
+        let mut unit = unit.log(LogFilter::new(None, Some(RtLevel::Debug)));
+        run_block(&mut unit, 0, 128);
+        assert_no_alloc::assert_no_alloc(|| run_block(&mut unit, 128, 128));
+        let got: Vec<_> = unit
+            .logged()
+            .iter()
+            .map(|r| (r.text().map(str::to_owned), r.level(), r.frame().get()))
+            .collect();
+        let want: Vec<_> = [0u64, 128]
+            .iter()
+            .flat_map(|block| offsets.iter().map(move |o| block + o))
+            .map(|frame| (Some(LINE.to_owned()), RtLevel::Info, frame))
+            .collect();
+        assert_eq!(got, want, "chunk {chunk:?}");
+        assert_eq!(unit.log_lost(), 0, "chunk {chunk:?}");
+    }
+}
+
+/// **Lines past the call's four record slots are counted by the graph, not
+/// dropped quietly**: three lines in each of two pieces are six lines for four
+/// slots, so four are logged and two are counted lost.
+#[test]
+fn lines_past_the_slots_are_counted_lost() {
+    let rig = Rig::new(Some(64), Features::TRANSPORT);
+    rig.lines.store(3, Ordering::Relaxed);
+    let (unit, _controls) = node(&rig, 128, tempo(None));
+    let mut unit = unit.log(LogFilter::new(None, Some(RtLevel::Debug)));
+    run_block(&mut unit, 0, 128);
+    assert_eq!(unit.logged().len(), 4, "the call's four slots");
+    assert_eq!(unit.log_lost(), 2, "the other two");
+}
+
+/// **A line the node had no room to keep is counted lost by the graph, and one
+/// the block's filter would not take is not**: eight pieces of three lines is
+/// 24 lines for the node's eight and the call's four slots. With the filter
+/// open four are logged and the other twenty are lost; with it above the
+/// lines' level none is logged and none is counted.
+#[test]
+fn lines_the_node_had_no_room_for_are_counted_unless_the_filter_drops_them() {
+    for (filter, logged, lost) in [(RtLevel::Debug, 4, 20), (RtLevel::Warn, 0, 0)] {
+        let rig = Rig::new(Some(16), Features::TRANSPORT);
+        rig.lines.store(3, Ordering::Relaxed);
+        let (unit, _controls) = node(&rig, 128, tempo(None));
+        let mut unit = unit.log(LogFilter::new(None, Some(filter)));
+        run_block(&mut unit, 0, 128);
+        assert_eq!(unit.logged().len(), logged, "filter {filter:?}");
+        assert_eq!(unit.log_lost(), lost, "filter {filter:?}");
+    }
 }

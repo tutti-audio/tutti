@@ -348,7 +348,7 @@ fn serving_requests_does_not_allocate() {
 
 /// A task that logs through `clap.log` is held to the audio thread's rules on
 /// whichever thread runs it, since the audio thread waits for it: the line
-/// is counted as dropped, not formatted, printed and kept (which allocates
+/// is counted as lost, not formatted, printed and kept (which allocates
 /// and locks).
 #[test]
 #[cfg_attr(miri, ignore = "threads and a dlopen'd plugin")]
@@ -358,7 +358,7 @@ fn a_task_that_logs_does_not_allocate() {
     inst.set_task_pool(Some(gated(4)));
     block(&mut inst);
     switch_bool(b"tutti_test_plugin_set_thread_pool_log\0", true);
-    let dropped = inst.loaded().log_lines_dropped();
+    let lost = tutti_plugin_types::Control::log_lines_lost(inst.loaded()).lost;
     assert_no_alloc::assert_no_alloc(|| {
         for _ in 0..200 {
             block(&mut inst);
@@ -368,5 +368,8 @@ fn a_task_that_logs_does_not_allocate() {
     let cap = capture();
     assert_eq!(cap.accepted, 201);
     assert!(cap.spread > 0, "no task reached a helper: {cap:?}");
-    assert_eq!(inst.loaded().log_lines_dropped() - dropped, 200 * 16);
+    assert_eq!(
+        tutti_plugin_types::Control::log_lines_lost(inst.loaded()).lost - lost,
+        200 * 16
+    );
 }

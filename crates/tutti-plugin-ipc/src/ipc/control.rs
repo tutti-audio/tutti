@@ -463,6 +463,12 @@ macro_rules! served_control {
             fn refused_off_thread_calls(&self) -> tutti_units::Calls {
                 self.link.counters.server_losses().refused_off_thread_calls
             }
+
+            /// A served plugin's lines do not cross the wire, so the host
+            /// counts none.
+            fn log_lines_lost(&self) -> tutti_units::Losses {
+                tutti_units::Losses::NONE
+            }
         }
     };
 }

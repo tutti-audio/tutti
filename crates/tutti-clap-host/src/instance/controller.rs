@@ -227,12 +227,15 @@ impl ClapLoaded {
         // once, nothing is rendering, so none is contended.
         let mut pending = Vec::new();
         processor.take_edits(&mut pending);
-        drop(processor);
+        // The Processor goes, and its reader returns to the plugin.
+        let ClapProcessor { lines, .. } = processor;
         let mut loaded = controller
             .loaded
             .take()
             .expect("a Controller holds its plugin until it is consumed");
+        loaded.lines = Some(lines);
         loaded.deactivate_plugin(main);
+        loaded.drain_lines();
         // An inactive plugin takes a `params.flush` on the main thread, so the
         // writes land now and the next activation starts from them.
         for (id, value) in pending {

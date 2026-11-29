@@ -404,7 +404,7 @@ fn test_input_stream_partial_reads() {
 /// of the thread to drift from it).
 #[test]
 fn test_host_state_main_thread_is_the_one_that_proved_it() {
-    let state = std::sync::Arc::new(HostState::new(main_thread()));
+    let state = std::sync::Arc::new(HostState::new(main_thread()).0);
     assert!(state.is_main_thread());
     let elsewhere = {
         let state = std::sync::Arc::clone(&state);
@@ -422,7 +422,7 @@ fn test_host_state_main_thread_is_the_one_that_proved_it() {
 fn host_gui_show_and_hide_requests_are_declined() {
     use clap_sys::ext::gui::{CLAP_EXT_GUI, clap_host_gui};
 
-    let host = ClapHost::new(std::sync::Arc::new(HostState::new(main_thread())));
+    let host = ClapHost::new(std::sync::Arc::new(HostState::new(main_thread()).0));
     let raw = host.as_raw();
     let get_ext = unsafe { (*raw).get_extension.unwrap() };
     let gui_ext = unsafe { &*(get_ext(raw, CLAP_EXT_GUI.as_ptr()) as *const clap_host_gui) };
@@ -439,7 +439,7 @@ fn host_gui_closed_was_destroyed_latches_window_destroyed() {
     use clap_sys::ext::gui::{CLAP_EXT_GUI, clap_host_gui};
     use std::sync::atomic::Ordering;
 
-    let host = ClapHost::new(std::sync::Arc::new(HostState::new(main_thread())));
+    let host = ClapHost::new(std::sync::Arc::new(HostState::new(main_thread()).0));
     let raw = host.as_raw();
     let get_ext = unsafe { (*raw).get_extension.unwrap() };
     let gui_ext = unsafe { get_ext(raw, CLAP_EXT_GUI.as_ptr()) as *const clap_host_gui };
@@ -493,7 +493,7 @@ fn test_host_get_extension_returns_non_null_for_supported() {
     use clap_sys::ext::track_info::CLAP_EXT_TRACK_INFO;
     use clap_sys::ext::voice_info::CLAP_EXT_VOICE_INFO;
 
-    let host = ClapHost::new(std::sync::Arc::new(HostState::new(main_thread())));
+    let host = ClapHost::new(std::sync::Arc::new(HostState::new(main_thread()).0));
     let raw = host.as_raw();
     let get_ext = unsafe { (*raw).get_extension.unwrap() };
 
@@ -550,7 +550,7 @@ fn test_host_get_extension_answers_the_compat_ids_with_the_stable_vtable() {
     use clap_sys::ext::preset_load::{CLAP_EXT_PRESET_LOAD, CLAP_EXT_PRESET_LOAD_COMPAT};
     use clap_sys::ext::surround::{CLAP_EXT_SURROUND, CLAP_EXT_SURROUND_COMPAT};
 
-    let host = ClapHost::new(std::sync::Arc::new(HostState::new(main_thread())));
+    let host = ClapHost::new(std::sync::Arc::new(HostState::new(main_thread()).0));
     let raw = host.as_raw();
     let get_ext = unsafe { (*raw).get_extension.unwrap() };
 
@@ -571,7 +571,7 @@ fn test_host_get_extension_answers_the_compat_ids_with_the_stable_vtable() {
 /// host does not implement).
 #[test]
 fn test_host_does_not_advertise_extensions_it_does_not_serve() {
-    let host = ClapHost::new(std::sync::Arc::new(HostState::new(main_thread())));
+    let host = ClapHost::new(std::sync::Arc::new(HostState::new(main_thread()).0));
     let raw = host.as_raw();
     let get_ext = unsafe { (*raw).get_extension.unwrap() };
 
@@ -590,7 +590,7 @@ fn test_host_does_not_advertise_extensions_it_does_not_serve() {
 
 #[test]
 fn test_host_get_extension_returns_null_for_null_id() {
-    let host = ClapHost::new(std::sync::Arc::new(HostState::new(main_thread())));
+    let host = ClapHost::new(std::sync::Arc::new(HostState::new(main_thread()).0));
     let raw = host.as_raw();
     let get_ext = unsafe { (*raw).get_extension.unwrap() };
 
@@ -606,7 +606,7 @@ fn test_host_request_process_raises_the_bound_wake() {
     use std::sync::atomic::{AtomicU32, Ordering};
     use tutti_plugin_types::ProcessWake;
 
-    let state = Arc::new(HostState::new(main_thread()));
+    let state = Arc::new(HostState::new(main_thread()).0);
     let host = ClapHost::new(state.clone());
     let raw = host.as_raw();
     let request_process = unsafe { (*raw).request_process.unwrap() };
@@ -739,7 +739,7 @@ fn test_host_timer_register_unregister() {
     use clap_sys::ext::timer_support::{CLAP_EXT_TIMER_SUPPORT, clap_host_timer_support};
     use std::sync::Arc;
 
-    let state = Arc::new(HostState::new(main_thread()));
+    let state = Arc::new(HostState::new(main_thread()).0);
     let host = ClapHost::new(state.clone());
     let raw = host.as_raw();
     let get_ext = unsafe { (*raw).get_extension.unwrap() };
@@ -777,7 +777,7 @@ fn test_host_event_registry_claims_no_space() {
     use clap_sys::ext::event_registry::{CLAP_EXT_EVENT_REGISTRY, clap_host_event_registry};
     use std::sync::Arc;
 
-    let state = Arc::new(HostState::new(main_thread()));
+    let state = Arc::new(HostState::new(main_thread()).0);
     let host = ClapHost::new(state.clone());
     let raw = host.as_raw();
     let get_ext = unsafe { (*raw).get_extension.unwrap() };
@@ -802,7 +802,7 @@ fn test_host_thread_pool_request_exec_rejects() {
     use clap_sys::ext::thread_pool::{CLAP_EXT_THREAD_POOL, clap_host_thread_pool};
     use std::sync::Arc;
 
-    let host = ClapHost::new(Arc::new(HostState::new(main_thread())));
+    let host = ClapHost::new(Arc::new(HostState::new(main_thread()).0));
     let raw = host.as_raw();
     let get_ext = unsafe { (*raw).get_extension.unwrap() };
     let tp_ptr = unsafe { get_ext(raw, CLAP_EXT_THREAD_POOL.as_ptr()) };
@@ -882,7 +882,7 @@ fn test_host_posix_fd_register_and_unregister() {
     };
     use std::sync::Arc;
 
-    let state = Arc::new(HostState::new(main_thread()));
+    let state = Arc::new(HostState::new(main_thread()).0);
     let host = ClapHost::new(state.clone());
     let raw = host.as_raw();
     let get_ext = unsafe { (*raw).get_extension.unwrap() };
@@ -932,7 +932,7 @@ fn test_host_posix_fd_modify() {
     };
     use std::sync::Arc;
 
-    let state = Arc::new(HostState::new(main_thread()));
+    let state = Arc::new(HostState::new(main_thread()).0);
     let host = ClapHost::new(state.clone());
     let raw = host.as_raw();
     let get_ext = unsafe { (*raw).get_extension.unwrap() };
@@ -962,7 +962,7 @@ fn each_log_severity_maps_to_its_tracing_level() {
     use tracing::Level;
     use tutti_clap_ffi::{HostCallbacks, LogSeverity};
 
-    let state = HostState::new(main_thread());
+    let state = HostState::new(main_thread()).0;
     state.plugin_id.set("org.example.synth".to_owned()).unwrap();
     let severities = [
         (LogSeverity::Debug, Level::DEBUG, None),

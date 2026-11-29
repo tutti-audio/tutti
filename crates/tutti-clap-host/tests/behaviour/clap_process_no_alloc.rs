@@ -1069,46 +1069,117 @@ fn start_processing_failure_is_allocation_free() {
     );
 }
 
-/// A plugin logging through `clap.log` from inside `process` must not make the
-/// host allocate.
+/// One block through the Processor's production path (`render`, which carries
+/// the plugin's log lines into `out`), with `out` cleared first.
+fn render_block(
+    inst: &mut Active<f32>,
+    bufs: &mut StereoBufs,
+    out: &mut tutti_plugin_types::ProcessOutput,
+) {
+    let outs: &mut [&mut [f32]] = &mut [&mut bufs.out_l[..], &mut bufs.out_r[..]];
+    let ins: &[&[f32]] = &[&bufs.in_l[..], &bufs.in_r[..]];
+    let mut buffer =
+        InputOutput::from_slices(tutti_plugin_types::Samples::new(ins[0].len()), ins, outs)
+            .expect("equal channels");
+    out.clear();
+    inst.processor()
+        .render(&mut buffer, &tutti_plugin_types::ProcessContext::new(), out)
+        .expect("process");
+}
+
+/// What the probe logs through `clap.log` from inside `process`, at the
+/// severity it logs it at (`CLAP_LOG_WARNING`).
+const PROBE_LINE: &str = "tutti-probe logging from the audio thread";
+
+/// A plugin logging through `clap.log` from inside `process` reaches the
+/// block's `ProcessOutput` with its text and level, and the host allocates
+/// nothing to carry it.
 ///
 /// CLAP marks `clap.log` `[thread-safe]`, which includes the audio thread.
 /// Treating such a line like a main-thread one would mean decoding the message
-/// into a `String` and emitting a `tracing` event, both allocations.
+/// into a `String` and emitting a `tracing` event, both allocations; the host
+/// decodes it into a stack buffer and queues a fixed-size record.
 ///
-/// `log_lines_dropped` is asserted to move, so a host that silently discarded
-/// audio-thread logs would fail here rather than pass.
+/// The lines are read back from the output, so a host that discarded them or
+/// recorded them by allocating would fail here, not pass.
 #[test]
-fn audio_thread_logging_does_not_allocate() {
+fn audio_thread_logging_carries_the_lines_without_allocating() {
     let _lock = PROBE_LOCK.lock();
     reset_probe();
     let mut inst = load_probe();
     let mut bufs = StereoBufs::new();
-    let transport = TransportInfo::new(tutti_plugin_types::SampleRate::SR_48K);
-    let ctx = ClapProcessContext {
-        transport: Some(&transport),
-        ..Default::default()
-    };
+    let mut out = tutti_plugin_types::ProcessOutput::default();
 
-    const LINES_PER_BLOCK: u32 = 4;
-    const GATED_BLOCKS: u32 = 256;
-    set_audio_thread_log_lines(LINES_PER_BLOCK);
+    const LINES_PER_BLOCK: usize = 3;
+    const GATED_BLOCKS: usize = 256;
+    set_audio_thread_log_lines(LINES_PER_BLOCK as u32);
 
     // A few blocks outside the gate for the host's one-off post-activation setup.
-    drive(&mut inst, &mut bufs, 8, &ctx).expect("process");
-    let before = inst.loaded().log_lines_dropped();
-
+    for _ in 0..8 {
+        render_block(&mut inst, &mut bufs, &mut out);
+    }
+    // Counted inside the gate and compared outside it: a failing assertion
+    // formats, and formatting allocates.
+    let mut carried = 0;
+    let mut as_logged = 0;
     assert_no_alloc::assert_no_alloc(|| {
-        drive(&mut inst, &mut bufs, GATED_BLOCKS as usize, &ctx).expect("process");
+        for _ in 0..GATED_BLOCKS {
+            render_block(&mut inst, &mut bufs, &mut out);
+            carried += out.lines.len();
+            as_logged += out
+                .lines
+                .iter()
+                .filter(|l| l.text() == Some(PROBE_LINE) && l.level() == tutti_graph::RtLevel::Warn)
+                .count();
+        }
     });
-
-    let after = inst.loaded().log_lines_dropped();
+    assert_eq!(carried, LINES_PER_BLOCK * GATED_BLOCKS, "every line");
+    assert_eq!(as_logged, carried, "each with its text and level");
     assert_eq!(
-        after - before,
-        LINES_PER_BLOCK * GATED_BLOCKS,
-        "every audio-thread line must be counted as dropped — a host that \
-         silently swallowed them would leave this at 0, and one that recorded \
-         them would have allocated inside the gate"
+        tutti_plugin_types::Control::log_lines_lost(inst.loaded()),
+        tutti_units::Losses::NONE,
+        "the ring held every line"
+    );
+}
+
+/// The lines no block carried (the ring holds what a block had no room for)
+/// are emitted through `tracing` when the plugin is deactivated, as a
+/// main-thread line is, so a line never waits for an activation that may not
+/// come and none is lost uncounted.
+#[test]
+fn lines_no_block_carried_are_emitted_at_deactivation() {
+    let _lock = PROBE_LOCK.lock();
+    reset_probe();
+    let mut inst = load_probe();
+    let mut bufs = StereoBufs::new();
+    let mut out = tutti_plugin_types::ProcessOutput::default();
+
+    // One block writes 15 lines and carries 4 (`ProcessOutput`'s room).
+    const WRITTEN: usize = 15;
+    set_audio_thread_log_lines(WRITTEN as u32);
+    render_block(&mut inst, &mut bufs, &mut out);
+    let carried = out.lines.len();
+    assert!(
+        carried > 0 && carried < WRITTEN,
+        "the block had no room for all"
+    );
+
+    let id = inst.loaded().info().id.clone();
+    let emitted = crate::support::logs::plugin_events(|| {
+        inst.reactivate().expect("reactivates");
+    });
+    assert_eq!(emitted.len(), WRITTEN - carried, "the rest, nothing more");
+    assert!(
+        emitted.iter().all(|e| {
+            e.level == tracing::Level::WARN
+                && e.message == PROBE_LINE
+                && e.plugin.as_deref() == Some(id.as_str())
+        }),
+        "each at its level, with its text, tagged with the plugin: {emitted:?}"
+    );
+    assert_eq!(
+        tutti_plugin_types::Control::log_lines_lost(inst.loaded()),
+        tutti_units::Losses::NONE
     );
 }
 

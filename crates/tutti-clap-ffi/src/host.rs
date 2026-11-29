@@ -53,7 +53,7 @@ use clap_sys::version::CLAP_VERSION;
 use tutti_plugin_types::{TrackInfo, TrackKind, TransportRequest};
 use tutti_units::{Beat, BeatDuration};
 
-use crate::guard::{lossy, or_abort};
+use crate::guard::{bounded, lossy, or_abort};
 use crate::plugin::Plain;
 
 use crate::types::{AudioPortsRescanFlags, LogSeverity, ParamsRescanFlags};
@@ -99,9 +99,20 @@ pub trait HostCallbacks: Send + Sync + 'static {
     /// wait-free: count it, nothing more. Required, because a host that drops
     /// the count hides a plugin that breaks CLAP's thread rules.
     fn refused_off_thread_call(&self);
-    /// `clap.log` on the audio thread (or in a served pool task): the line is
-    /// counted, not recorded, because recording allocates.
-    fn log_dropped_on_audio_thread(&self) {}
+    /// `clap.log` from a thread that holds the instance's audio claim (the
+    /// one `clap.thread-check` answers `[audio-thread]` for): `process`,
+    /// `reset`, `stop`, `params.flush`, or the main thread's own flush.
+    /// `message` is the line's valid UTF-8, uncut up to
+    /// [`TEXT_CAPACITY`](tutti_graph::TEXT_CAPACITY) bytes and a character's
+    /// room beyond it; the callee cuts it. Wait-free: nothing here allocates,
+    /// locks or waits.
+    fn log_on_audio_thread(&self, severity: LogSeverity, message: &str) {
+        let _ = (severity, message);
+    }
+    /// `clap.log` from a served pool task, which the audio thread waits for and
+    /// which many threads run at once: the line is counted, not recorded.
+    /// Wait-free.
+    fn log_counted_in_task(&self) {}
     /// `clap_host.request_restart`.
     fn request_restart(&self) {}
     /// `clap_host.request_process`.
@@ -434,11 +445,11 @@ static HOST_LOG: clap_host_log = clap_host_log {
     log: Some(host_log),
 };
 
-// `clap.log` is `[thread-safe]`, audio thread included, but every step of
-// recording a line allocates or locks, so a line from the audio thread (or a
-// served pool task, which the audio thread waits for) is only counted, and
-// the message is not even decoded: building the `String` is itself one of the
-// allocations the guard exists to prevent.
+// `clap.log` is `[thread-safe]`, audio thread included, but building a
+// `String` and emitting an event allocate and lock. A line from a served pool
+// task (many threads, and the audio thread waits for them) is only counted. A
+// line from a thread holding the audio claim is decoded into a stack buffer and
+// handed over as a `&str`.
 trampoline!(
     host_log(severity: clap_log_severity, msg: *const c_char),
     guarded,
@@ -447,8 +458,15 @@ trampoline!(
         if msg.is_null() {
             return;
         }
-        if cb.is_audio_thread() || crate::pool::in_served_task() {
-            cb.log_dropped_on_audio_thread();
+        if crate::pool::in_served_task() {
+            cb.log_counted_in_task();
+            return;
+        }
+        if cb.is_audio_thread() {
+            // SAFETY: `msg` is a nul-terminated string valid for the call
+            // (`log.h`); checked non-null.
+            let bytes = unsafe { bounded(msg) };
+            cb.log_on_audio_thread(LogSeverity::from_raw(severity), bytes.as_str());
             return;
         }
         // SAFETY: `msg` is a nul-terminated string valid for the call
@@ -1029,6 +1047,75 @@ mod tests {
             self.reached.fetch_add(1, Ordering::SeqCst);
             true
         }
+    }
+
+    /// What a host got of `clap.log`: the lines of a claim holder, and the
+    /// others.
+    #[derive(Default)]
+    struct Lines {
+        audio: std::sync::atomic::AtomicBool,
+        carried: tutti_rt::Mutex<Vec<(LogSeverity, String)>>,
+        emitted: tutti_rt::Mutex<Vec<(LogSeverity, String)>>,
+    }
+
+    impl HostCallbacks for Lines {
+        fn is_main_thread(&self) -> bool {
+            !self.audio.load(Ordering::SeqCst)
+        }
+
+        fn is_audio_thread(&self) -> bool {
+            self.audio.load(Ordering::SeqCst)
+        }
+
+        fn refused_off_thread_call(&self) {}
+
+        fn log(&self, severity: LogSeverity, message: &str) {
+            self.emitted.lock().push((severity, message.to_owned()));
+        }
+
+        fn log_on_audio_thread(&self, severity: LogSeverity, message: &str) {
+            self.carried.lock().push((severity, message.to_owned()));
+        }
+    }
+
+    /// **A line goes where the claim says**: from a thread holding the audio
+    /// claim it is handed over as text, cut at no more than the capacity and a
+    /// character's room past it, and from any other thread it is emitted whole.
+    #[test]
+    fn a_line_is_carried_from_the_claim_holder_and_emitted_from_any_other_thread() {
+        use clap_sys::ext::log::{CLAP_EXT_LOG, CLAP_LOG_ERROR, CLAP_LOG_WARNING, clap_host_log};
+        let lines = Arc::new(Lines::default());
+        let host = Host::new(lines.clone());
+        let raw = host.as_raw();
+        let long = std::ffi::CString::new("é".repeat(80)).unwrap();
+        let short = std::ffi::CString::new("a line").unwrap();
+        // SAFETY: `raw` is the live vtable `host` built, and `log` the static
+        // table `get_extension` answers for its id; the strings are
+        // nul-terminated and outlive the calls.
+        unsafe {
+            let get_ext = (*raw).get_extension.unwrap();
+            let log = (*get_ext(raw, CLAP_EXT_LOG.as_ptr()).cast::<clap_host_log>())
+                .log
+                .unwrap();
+            lines.audio.store(true, Ordering::SeqCst);
+            log(raw, CLAP_LOG_WARNING, short.as_ptr());
+            log(raw, CLAP_LOG_ERROR, long.as_ptr());
+            lines.audio.store(false, Ordering::SeqCst);
+            log(raw, CLAP_LOG_WARNING, long.as_ptr());
+        }
+        let carried = lines.carried.lock();
+        assert_eq!(carried[0], (LogSeverity::Warning, "a line".to_owned()));
+        let (severity, text) = &carried[1];
+        assert_eq!(*severity, LogSeverity::Error);
+        assert!(
+            text.len() >= tutti_graph::TEXT_CAPACITY
+                && text.len() <= tutti_graph::TEXT_CAPACITY + 3
+        );
+        assert!(text.chars().all(|c| c == 'é'), "no character is split");
+        let emitted = lines.emitted.lock();
+        assert_eq!(emitted.len(), 1, "the other thread's line");
+        assert_eq!(emitted[0].1, "é".repeat(80), "whole");
+        assert_eq!(carried.len(), 2);
     }
 
     /// A plugin's call to a host entry CLAP marks `[main-thread]` reaches the

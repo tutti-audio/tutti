@@ -21,6 +21,7 @@ use clap_sys::ext::audio_ports::{
     CLAP_PORT_STEREO, clap_audio_port_info, clap_plugin_audio_ports,
 };
 use clap_sys::ext::latency::{CLAP_EXT_LATENCY, clap_plugin_latency};
+use clap_sys::ext::log::{CLAP_EXT_LOG, CLAP_LOG_WARNING, clap_host_log};
 use clap_sys::ext::note_name::{CLAP_EXT_NOTE_NAME, clap_note_name, clap_plugin_note_name};
 use clap_sys::ext::note_ports::{
     CLAP_EXT_NOTE_PORTS, CLAP_NOTE_DIALECT_CLAP, CLAP_NOTE_DIALECT_MIDI, clap_note_port_info,
@@ -58,6 +59,26 @@ struct Inst {
     dsp: Mutex<Dsp>,
     /// The host, for `core::NOTICE_ON_LOAD`'s `request_callback`.
     host: *const clap_host,
+}
+
+/// Writes the state's log lines (`core`, "Lines") to the host's `clap.log`, from
+/// whichever thread the call came on. A host without the extension gets none.
+unsafe fn log_lines(me: &Inst) {
+    let count = me.core.lines();
+    // SAFETY, for this function's `unsafe` blocks: the host outlives the plugin and answers `get_extension` for any extension id; the extension it returns is its own table.
+    let Some(host) = (unsafe { me.host.as_ref() }) else {
+        return;
+    };
+    let Some(get_extension) = host.get_extension else {
+        return;
+    };
+    let table = unsafe { get_extension(me.host, CLAP_EXT_LOG.as_ptr()) } as *const clap_host_log;
+    let Some(log) = (unsafe { table.as_ref() }).and_then(|t| t.log) else {
+        return;
+    };
+    for _ in 0..count {
+        unsafe { log(me.host, CLAP_LOG_WARNING, core::LOG_LINE.as_ptr()) };
+    }
 }
 
 unsafe fn inst<'a>(p: *const clap_plugin) -> &'a Inst {
@@ -527,6 +548,7 @@ unsafe extern "C" fn params_flush(
     // SAFETY, for this function's `unsafe` blocks: the host's event list, and its `size` and `get` callbacks, are valid for the call; `get(i)` is called with `i < size`.
     let me = unsafe { inst(p) };
     unsafe { report_gesture(me, out) };
+    unsafe { log_lines(me) };
     let Some(input) = (unsafe { input.as_ref() }) else {
         return;
     };
@@ -686,6 +708,7 @@ unsafe extern "C" fn process(
     let mut guard = me.dsp.lock().unwrap_or_else(PoisonError::into_inner);
     let dsp = &mut *guard;
     unsafe { report_gesture(me, p.out_events) };
+    unsafe { log_lines(me) };
     if let Some(t) = unsafe { p.transport.as_ref() } {
         me.core.log_transport(told(t, 0));
     }

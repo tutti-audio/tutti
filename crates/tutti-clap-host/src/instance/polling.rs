@@ -222,15 +222,6 @@ impl ClapLoaded {
         self.host_state.take(&self.host_state.state_dirty)
     }
 
-    /// How many `clap.log` lines the plugin sent from the audio thread, where
-    /// the host counts a line rather than emit it (emitting allocates).
-    /// Cumulative, not consumed on read, so callers track their own delta.
-    pub fn log_lines_dropped(&self) -> u32 {
-        self.host_state
-            .log_dropped
-            .load(std::sync::atomic::Ordering::Acquire)
-    }
-
     /// Fires any expired timers the plugin registered via
     /// `CLAP_EXT_TIMER_SUPPORT`. Call periodically from the main thread.
     /// Returns the number of timer callbacks invoked.

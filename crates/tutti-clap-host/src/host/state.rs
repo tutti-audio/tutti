@@ -10,12 +10,70 @@
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 use tutti_clap_ffi::ThreadRoles;
+use tutti_graph::RtRecord;
 use tutti_platform::Instant;
 use tutti_plugin_types::{
     AtomicRequestFlags, MainThreadMarker, ProcessWake, TrackInfo, TransportRequest,
 };
 use tutti_rt::AtomicCell;
 use tutti_rt::Mutex;
+use tutti_rt::{Claim, Counter, Overflow, PushError, RingReader, RingWriter, TallyWriter};
+
+/// The log lines the ring between the plugin and its Processor holds. A block
+/// carries at most four, so the ring is sixteen blocks deep: a burst of lines
+/// from `process`, a flush or a stop waits for the blocks that follow. About
+/// 18 KiB.
+const LINE_CAPACITY: usize = 64;
+
+/// The writing end of the plugin's `clap.log` lines from a thread that holds
+/// the instance's audio claim, with the count of the lines lost on the way.
+///
+/// The writer has a claim of its own, apart from the roles': the claim
+/// holder's frame already holds the audio claim's `&mut`, so a push takes this
+/// one for the push alone.
+#[derive(Debug)]
+pub(crate) struct LineSink {
+    writer: Claim<RingWriter<RtRecord>>,
+    /// What the ring lost, as the ring counts it.
+    ring_lost: Counter<u64>,
+    /// The lines lost beside the ring's: a line whose writer claim was refused
+    /// (dead after a panic, or held), a line the ring's reader no longer
+    /// takes, and a line from a served pool task, which is only counted.
+    other_lost: TallyWriter<u64>,
+}
+
+impl LineSink {
+    fn new(writer: RingWriter<RtRecord>) -> Self {
+        Self {
+            ring_lost: writer.losses(),
+            writer: Claim::new(writer),
+            other_lost: tutti_rt::tally().writer(),
+        }
+    }
+
+    /// Queues `line`, or counts it lost. Wait-free; nothing here allocates,
+    /// locks or waits.
+    pub(crate) fn carry(&self, line: RtRecord) {
+        let pushed = self
+            .writer
+            .try_claim()
+            .map(|mut writer| writer.push(line).map_err(|r| r.error));
+        // A full ring counted the line itself.
+        if !matches!(pushed, Some(Ok(()) | Err(PushError::Full))) {
+            self.other_lost.add(1);
+        }
+    }
+
+    /// Counts a line that is not queued: a served pool task's.
+    pub(crate) fn count(&self) {
+        self.other_lost.add(1);
+    }
+
+    /// The lines lost before a node could log them.
+    pub(crate) fn lost(&self) -> u64 {
+        self.ring_lost.get().saturating_add(self.other_lost.get())
+    }
+}
 
 pub(crate) struct TimerEntry {
     pub id: u32,
@@ -265,9 +323,8 @@ pub struct HostState {
     pub flush_requested: AtomicBool,
     /// Editor close and resize requests.
     pub gui: GuiState,
-    /// The `clap.log` lines refused on the audio thread: counted, not
-    /// emitted, since emitting allocates.
-    pub log_dropped: AtomicU32,
+    /// Where the plugin's `clap.log` lines from the audio claim's threads go.
+    pub(crate) lines: LineSink,
     /// The `[main-thread]` callbacks the plugin made from another thread,
     /// refused. Added to from any thread.
     pub refused_off_thread: tutti_rt::TallyWriter<u64>,
@@ -288,8 +345,16 @@ impl HostState {
     /// Builds an unclaimed `HostState`. The thread `main` proves is taken as
     /// the `[main-thread]` role for the instance's whole life; it is recorded
     /// once, in the instance's [`ThreadRoles`], which every answer reads.
+    ///
+    /// The reader of the plugin's log lines comes back beside it: it belongs to
+    /// the instance, not to the state the plugin's callbacks share.
     #[must_use]
-    pub fn new(main: MainThreadMarker) -> Self {
+    pub fn new(main: MainThreadMarker) -> (Self, RingReader<RtRecord>) {
+        let (writer, reader) = tutti_rt::ring(LINE_CAPACITY, Overflow::DropNewest);
+        (Self::with_lines(main, writer), reader)
+    }
+
+    fn with_lines(main: MainThreadMarker, writer: RingWriter<RtRecord>) -> Self {
         Self {
             roles: Arc::new(ThreadRoles::new(main)),
             requests: AtomicRequestFlags::new(),
@@ -297,7 +362,7 @@ impl HostState {
             state_dirty: AtomicBool::new(false),
             flush_requested: AtomicBool::new(false),
             gui: GuiState::new(),
-            log_dropped: AtomicU32::new(0),
+            lines: LineSink::new(writer),
             refused_off_thread: tutti_rt::tally().writer(),
             plugin_id: OnceLock::new(),
             timer: TimerState::new(),
@@ -345,5 +410,32 @@ impl HostState {
     /// what `flush_params`' own docs already recommend.
     pub fn is_main_thread(&self) -> bool {
         self.roles.is_main_thread()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tutti_graph::{RtLevel, RtTarget};
+
+    fn line() -> RtRecord {
+        RtRecord::line(RtLevel::Info, RtTarget::Plugin, "a line")
+    }
+
+    /// **A line is refused, and counted once, while the writer's claim is held
+    /// by another thread**: the claim's try fails, the line is not queued, and
+    /// the count is the sink's own beside the ring's.
+    #[test]
+    fn a_line_is_counted_when_the_writer_claim_is_held() {
+        let (writer, mut reader) = tutti_rt::ring(4, Overflow::DropNewest);
+        let sink = LineSink::new(writer);
+        let held = sink.writer.try_claim().expect("the claim is free");
+        sink.carry(line());
+        drop(held);
+        assert_eq!(sink.lost(), 1, "the refused claim");
+        assert!(reader.pop().is_none(), "nothing was queued");
+        sink.carry(line());
+        assert_eq!(sink.lost(), 1, "a free claim queues the line");
+        assert!(reader.pop().is_some());
     }
 }
