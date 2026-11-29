@@ -17,42 +17,44 @@ mod offline;
 #[global_allocator]
 static A: tutti_fixtures::RtAllocCheck = tutti_fixtures::RtAllocCheck;
 
-// The session's modulation loop (`Session::mods`).
+// A steady update, and the session's own declarations (`Session::mods`) applied by
+// the modulation phase.
 mod modulation;
 // The value a lane drives a param or an edge's gain to, read beside the base.
 mod effective;
 // A route onto a param on an `f64` session.
 mod f64_modulation;
-// A route onto an edge's gain (doc 013, "Edge gain", G2).
+// A route onto a declared wire's gain.
 mod edge_modulation;
-// A route onto the gain of an edge a narrower re-insert dropped.
+// A route onto the gain of an edge a narrower re-insert dropped (the session's own
+// declarations).
 mod unwired_route;
-// A route onto a node's mix (doc 013, "Bypass and mute are graph state", M4b).
+// A route onto a declared node's mix.
 mod mix_modulation;
-// Modulation on control lanes through the session: renders, takes, refusals
-// and the node-side declarations (`export` and `synth` gate two cases inside
-// the file).
+// Modulation on control lanes declared in a patch: renders, removals, swaps, takes
+// and the node-side declarations (`export` and `synth` gate two cases inside the
+// file).
 mod mod_lanes;
-// The insertion paths address a node's params, so a lane's knob is its cell.
+// The tests of the session's own declarations (`Session::mods_mut`), until it is
+// deleted, and their rigs.
+mod mods;
+// The insertion paths address a declared node's params, so a lane's knob is its cell.
 mod params_at_insert;
-// Indexed param addresses through the session: a graph write and a modulation
-// route to a node's second param of one kind.
+// Indexed param addresses through the session: a graph write to a node's second
+// param of one kind.
 mod indexed_params;
-// A route's range is a range of the target's unit; a backwards one is refused.
+// A range is a range of the end's unit; a backwards one is refused.
 mod ranges;
-// A route is found again and edited through a view; its keys are minted
-// (doc 030, T4).
+// The session's own routes found again through a view (`Session::mods`).
 mod routes;
-// One place to ask why nothing modulates (doc 030, T5).
+// One place to ask why nothing modulates: the session's own declarations' problems.
 mod problems;
-// A node's automation outlives a replace of the node.
+// A node's automation outlives a swap of the node.
 mod automation_replace;
-// A source's feed follows its kind.
-mod source_kinds;
 // Modulation declared in a patch: sources, routes and ends by app keys.
 mod declared;
-// A route's polarity and curve, an LFO's rate and a macro's value are values:
-// staged at `set`, republished at the update.
+// A route's polarity and curve are values staged at `set` and republished at the
+// update; a depth lands at once.
 mod program_targets;
 
 // Starts a bounce, awaits its render and applies it.

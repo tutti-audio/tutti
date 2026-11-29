@@ -1,23 +1,308 @@
-//! A modulation program's values (`route.polarity()`, `route.curve()`,
-//! `lfo.rate()`, `macro_.value()`): a write is staged, the update publishes it
-//! as one republish of the lanes it reaches, and a lane that republishes keeps
-//! its LFO's phase.
+//! A modulation program's values: a write to a declared route's polarity or
+//! curve is staged, the update publishes it as one republish of the lanes it
+//! reaches, and a lane that republishes keeps its LFO's phase; a depth lands at
+//! once.
+//!
+//! The tests that read the lane's program itself (`Arc` identity, an LFO's
+//! anchor, a source's value targets) stay on `Session::mods_mut` until it is
+//! deleted: the declared surface names no lane. They are at the end.
+
+use crate::common;
+use crate::common::declared::{
+    BLOCK, DECLICK, LevelConfig, Parts, RATE, STEP, assert_holds, cutoff, last, lfo_patch,
+    lfo_tolerance, macro_patch, render_lfo, settle,
+};
+use crate::offline::offline_48k;
 
 use std::sync::Arc;
 
-use tutti_modulation::{
-    Law, LayerClock, Lfo, LfoRate, Polarity, ProgramTime, RATE_ANCHOR_MARGIN, Waveform, shape,
-};
+use tutti_buffers::{ChannelLayout, InterleavedMut};
+use tutti_modulation::{Law, LayerClock, Lfo, LfoRate, Polarity, Waveform};
+use tutti_modulation::{ProgramTime, RATE_ANCHOR_MARGIN};
 use tutti_nodes::automation::{Breakpoint, Trajectory};
 use tutti_session::{
-    DepthTarget, ModRouteId, ModSourceId, ParamRef, RouteSpec, SourceError, ValueErrorKind,
+    AutomateDecl, MainOutput, Mention, ModRouteId, ModSourceId, ModulatorDecl, NodeDecl, ParamRef,
+    RangeDecl, RouteSpec, Session, SourceError, ValueErrorKind, WireStart,
 };
-use tutti_units::{Beat, BeatsPerCycle, Bipolar, Hz, SamplePosition, SampleRate, UnitParam};
+use tutti_units::{
+    Beat, BeatsPerCycle, Bipolar, Hz, PhaseIncrement, SamplePosition, SampleRate, UnitParam,
+};
 
 use crate::common::probe::ProbeUnit;
-use crate::mod_lanes::{frame, main_output, render, rig, settle};
+use crate::mods::{frame, main_output, render as mods_render, rig, settle as settle_mods};
 
-const RATE: f64 = 48_000.0;
+// ---------------------------------------------------------- declared --
+
+/// **A read before the update is the pending value, and the lane still plays the
+/// one in force.** A polarity written to unipolar reads unipolar at once; the
+/// block rendered before the update is still the bipolar figure, the block after
+/// it the unipolar one, `0.5 + d (1 + sin) / 2`.
+#[test]
+fn a_get_before_the_update_is_the_pending_value() {
+    let mut s = offline_48k();
+    s.patch(lfo_patch(0.3)).unwrap();
+    settle(&mut s);
+    s.play().expect("room");
+    render_lfo(&mut s, 0, 20, 0.3, DECLICK);
+    let polarity = s.polarity_of(&"lfo", &cutoff()).unwrap();
+    assert_eq!(s.get(polarity).unwrap(), Polarity::Bipolar);
+
+    s.set(polarity.to(Polarity::Unipolar)).unwrap();
+    assert_eq!(s.get(polarity).unwrap(), Polarity::Unipolar, "pending");
+    render_lfo(&mut s, 20 * BLOCK, 20, 0.3, 20 * BLOCK);
+
+    let _ = s.update();
+    assert_eq!(s.get(polarity).unwrap(), Polarity::Unipolar);
+    let done = 40 * BLOCK;
+    let _ = common::render(&mut s, 2, BLOCK);
+    let out = common::render(&mut s, 20, BLOCK);
+    for (i, &v) in out.iter().enumerate() {
+        let f = done + 2 * BLOCK + i;
+        let sin = (std::f64::consts::TAU * 4.0 * f as f64 / RATE).sin();
+        let want = 0.5 + 0.3 * (1.0 + sin) / 2.0;
+        assert!(
+            (f64::from(v) - want).abs() < lfo_tolerance(0.3),
+            "frame {f}: {v} vs {want}"
+        );
+    }
+}
+
+/// A level at 0.5 on `0..=1` with a sine of `per_cycle` beats a cycle, at depth
+/// 0.3, `phase` cycles in.
+fn beats_patch(per_cycle: f64, phase: f64) -> Parts {
+    let level = NodeDecl::new("level", LevelConfig::new());
+    let lfo = ModulatorDecl::lfo(
+        "lfo",
+        Lfo::sine()
+            .phase(PhaseIncrement::new(phase))
+            .rate(BeatsPerCycle::of(per_cycle)),
+    );
+    let mut d = Parts::default();
+    d.extend([RangeDecl::new(level.ends().cutoff(), Hz::new(0.0)..=Hz::new(1.0)).unwrap()]);
+    d.extend([lfo.modulate(level.ends().cutoff(), Bipolar::of(0.3))]);
+    d.extend([lfo]);
+    d.extend([Mention::new("level").connect(MainOutput).unfaded()]);
+    d.extend([level]);
+    d
+}
+
+/// A beat is 24 000 frames at 120 BPM and 48 kHz.
+fn beats_value(per_cycle: f64, phase: f64, f: usize) -> f64 {
+    0.5 + 0.3 * (std::f64::consts::TAU * (f as f64 / 24_000.0 / per_cycle + phase)).sin()
+}
+
+/// **A rate in beats per cycle is bar-locked: the layer is at `beat / per_cycle`
+/// cycles**, and a phase offset keeps: at 4 beats a cycle and a quarter cycle in,
+/// beat 2 is at 0.75 cycles.
+#[test]
+fn an_lfo_rate_in_beats_per_cycle_is_bar_locked() {
+    let mut s = offline_48k();
+    s.patch(beats_patch(4.0, 0.25)).unwrap();
+    settle(&mut s);
+    s.play().expect("room");
+    let out = common::render(&mut s, 400, BLOCK);
+    for f in [24_000, 36_000, 48_000] {
+        let at = f - f % STEP + STEP;
+        assert!(
+            (f64::from(out[at]) - beats_value(4.0, 0.25, at)).abs() < 1e-3,
+            "frame {at}: {} vs {}",
+            out[at],
+            beats_value(4.0, 0.25, at)
+        );
+    }
+    let (lo, hi) = out
+        .iter()
+        .fold((f32::MAX, f32::MIN), |(l, h), &x| (l.min(x), h.max(x)));
+    assert!(lo < 0.35 && hi > 0.75, "it swings about 0.5: {lo}..{hi}");
+}
+
+/// **A change of beats per cycle is bar-locked, with no anchor**: the layer is at
+/// `beat / per_cycle` cycles on either side of the update, so the phase at a beat
+/// follows the new span at once.
+#[test]
+fn an_lfo_beats_rate_change_is_bar_locked_with_no_anchor() {
+    let mut s = offline_48k();
+    s.patch(beats_patch(4.0, 0.0)).unwrap();
+    settle(&mut s);
+    s.play().expect("room");
+    let before = common::render(&mut s, 100, BLOCK);
+    for (f, &v) in before.iter().enumerate().skip(DECLICK) {
+        assert!(
+            (f64::from(v) - beats_value(4.0, 0.0, f)).abs() < 1e-3,
+            "frame {f}"
+        );
+    }
+
+    s.patch(beats_patch(2.0, 0.0)).unwrap();
+    let _ = s.update();
+    let _ = common::render(&mut s, 2, BLOCK);
+    let done = 102 * BLOCK;
+    let after = common::render(&mut s, 400, BLOCK);
+    for (i, &v) in after.iter().enumerate() {
+        let f = done + i;
+        assert!(
+            (f64::from(v) - beats_value(2.0, 0.0, f)).abs() < 1e-3,
+            "the new span at once, frame {f}: {v} vs {}",
+            beats_value(2.0, 0.0, f)
+        );
+    }
+}
+
+/// **A macro stays a constant when its value is declared again, so its lane stays
+/// steady**: every frame is the new value's figure, which is what keeps the lane
+/// from walking a grid.
+#[test]
+fn a_macro_set_keeps_the_lane_steady() {
+    let mut s = offline_48k();
+    s.patch(macro_patch(500.0, 1_000.0, &[("knob", 0.5, 0.4)]))
+        .unwrap();
+    settle(&mut s);
+    assert_holds(&mut s, 16, 700.0, "the macro at 0.5");
+
+    s.patch(macro_patch(500.0, 1_000.0, &[("knob", -0.25, 0.4)]))
+        .unwrap();
+    settle(&mut s);
+    let _ = common::render(&mut s, 4, BLOCK);
+    let out = common::render(&mut s, 16, BLOCK);
+    assert!(out.iter().all(|&v| v == out[0]), "steady: {:?}", &out[..4]);
+    assert!((f64::from(out[0]) - 400.0).abs() < 1e-3, "{}", out[0]);
+}
+
+/// **A block that adopts a republished program or automation curve allocates
+/// nothing**: the writes and the update run outside the gate, and the audio side
+/// only lends.
+#[test]
+fn blocks_adopting_a_republished_program_and_curve_do_not_allocate() {
+    let patch = |rate: f64, curve: Arc<Trajectory<Hz>>| {
+        let level = NodeDecl::new("level", LevelConfig::new().cutoff(Hz::new(500.0)));
+        let lfo = ModulatorDecl::lfo("lfo", Lfo::sine().rate(Hz::new(rate)));
+        let mut d = Parts::default();
+        d.extend([RangeDecl::new(level.ends().cutoff(), Hz::new(0.0)..=Hz::new(1_000.0)).unwrap()]);
+        d.extend([AutomateDecl::new(level.ends().cutoff(), curve)]);
+        d.extend([lfo.modulate(level.ends().cutoff(), Bipolar::of(0.5))]);
+        d.extend([lfo]);
+        d.extend([Mention::new("level").connect(MainOutput).unfaded()]);
+        d.extend([level]);
+        d
+    };
+    let mut s = offline_48k();
+    s.patch(patch(2.0, Arc::new(ramp(100.0, 900.0)))).unwrap();
+    settle(&mut s);
+    let mut block = vec![0.0f32; 2 * BLOCK];
+    let render = |s: &mut Session, block: &mut Vec<f32>| {
+        assert_no_alloc::assert_no_alloc(|| {
+            s.render(&mut InterleavedMut::new(block, ChannelLayout::STEREO).unwrap());
+        });
+    };
+    render(&mut s, &mut block);
+    let before = block.clone();
+
+    let route = s.polarity_of(&"lfo", &cutoff()).unwrap();
+    let curve = s.curve_of(&"lfo", &cutoff()).unwrap();
+    s.set((route.to(Polarity::Unipolar), curve.to(Law::Hold)))
+        .unwrap();
+    s.patch(patch(7.0, Arc::new(ramp(900.0, 100.0)))).unwrap();
+    s.set((route.to(Polarity::Unipolar), curve.to(Law::Hold)))
+        .unwrap();
+    let _ = s.update();
+    for _ in 0..8 {
+        render(&mut s, &mut block);
+    }
+    // The transport is stopped at beat 0. The route is `Hold`, which offsets
+    // nothing below full scale, so the cutoff is the new ramp's first value, 900,
+    // within the `f32` the block holds.
+    let want = 900.0f64;
+    let got = f64::from(block[2 * 127]);
+    assert!(
+        (got - want).abs() < 4.0 * f64::from(f32::EPSILON) * want,
+        "the republished curve and program are adopted: {got} is not {want}"
+    );
+    // The program before the update read at most 100 + 0.5 * 1000 there.
+    assert!(
+        f64::from(before[2 * 127]) <= 600.0 + 1e-3,
+        "the block before the update is on the old program"
+    );
+}
+
+/// **An automation curve set lands at the update, and the param follows it.** A
+/// cutoff automated from 100 Hz at beat 0 to 900 Hz at beat 4 reads 100 on the
+/// stopped transport and 500 at beat 2; set to a ramp from 900 down to 100 it
+/// reads 900 stopped and 500 at beat 2. A read before the update is the pending
+/// curve, and a param with no declared automation has no target.
+#[test]
+fn an_automation_curve_set_lands_at_the_update_and_the_param_follows_it() {
+    let patch = |automated: bool, first: &Arc<Trajectory<Hz>>| {
+        let level = NodeDecl::new("level", LevelConfig::new().cutoff(Hz::new(300.0)));
+        let mut d = Parts::default();
+        d.extend([RangeDecl::new(level.ends().cutoff(), Hz::new(0.0)..=Hz::new(1_000.0)).unwrap()]);
+        d.extend(automated.then(|| AutomateDecl::new(level.ends().cutoff(), Arc::clone(first))));
+        d.extend([Mention::new("level").connect(MainOutput).unfaded()]);
+        d.extend([level]);
+        d
+    };
+    let first = Arc::new(ramp(100.0, 900.0));
+    let mut s = offline_48k();
+    s.patch(patch(false, &first)).unwrap();
+    assert!(
+        s.automation_of(&cutoff()).is_err(),
+        "no automation declared: no target"
+    );
+    s.patch(patch(true, &first)).unwrap();
+    settle(&mut s);
+    let target = s.automation_of(&cutoff()).unwrap();
+    assert_eq!(s.get(target).unwrap(), first);
+    assert_eq!(last(&mut s, 8), 100.0, "beat 0, stopped");
+
+    let second = Arc::new(ramp(900.0, 100.0));
+    s.set(target.to(Arc::clone(&second))).unwrap();
+    assert_eq!(s.get(target).unwrap(), second, "pending");
+    assert_eq!(last(&mut s, 8), 100.0, "the lane still plays the first");
+    let _ = s.update();
+    assert_eq!(s.get(target).unwrap(), second);
+    assert_eq!(last(&mut s, 8), 900.0, "beat 0 on the second curve");
+
+    // Rolling: the second curve reads 700 at beat 1 and 500 at beat 2.
+    let mut rolling = offline_48k();
+    rolling.patch(patch(true, &second)).unwrap();
+    settle(&mut rolling);
+    rolling.play().expect("room");
+    let out = common::render(&mut rolling, 2 * 24_000 / BLOCK + 1, BLOCK);
+    for (f, want) in [(24_000, 700.0), (48_000, 500.0)] {
+        assert!(
+            (f64::from(out[f]) - want).abs() < 0.5,
+            "frame {f}: {}",
+            out[f]
+        );
+    }
+}
+
+/// **A depth set lands at once**: the lane reads the depth from a cell, so no
+/// update has run when the next block carries the new offset. A macro at 0.5 on a
+/// route of depth 0.4 over a span of 1000 offsets the knob (500) by
+/// `0.4 * 0.5 * 1000 = 200`; set to -0.2 the offset is `-100`.
+#[test]
+fn a_depth_set_lands_at_once() {
+    let mut s = offline_48k();
+    s.patch(macro_patch(500.0, 1_000.0, &[("source", 0.5, 0.4)]))
+        .unwrap();
+    settle(&mut s);
+    assert_holds(&mut s, 16, 700.0, "declared");
+
+    let depth = s.depth_of(&"source", &cutoff()).unwrap();
+    assert_eq!(s.get(depth).unwrap(), Bipolar::of(0.4));
+    s.set(depth.to(Bipolar::of(-0.2))).unwrap();
+    assert_eq!(s.get(depth).unwrap(), Bipolar::of(-0.2));
+    // No update ran: the next block is the new figure.
+    assert_holds(&mut s, 16, 400.0, "no update between");
+
+    // Inverted and zero: the offset follows the depth.
+    s.set(depth.to(Bipolar::of(-0.4))).unwrap();
+    assert_holds(&mut s, 16, 300.0, "inverted");
+    s.set(depth.to(Bipolar::ZERO)).unwrap();
+    assert_holds(&mut s, 16, 500.0, "zero");
+}
+
+// ---------------------------------------------- on `Session::mods_mut` --
 
 /// A cutoff probe (knob 500, range `0..=1000`) on output 0 with `source`
 /// routed into it at `depth`, settled and rendered once. Returns the param and
@@ -36,8 +321,8 @@ fn scene(
     let route = m
         .route(RouteSpec::new(source, cutoff, Bipolar::of(depth)))
         .unwrap();
-    settle(s);
-    render(s, 1_024, 128);
+    settle_mods(s);
+    mods_render(s, 1_024, 128);
     (cutoff, source, route)
 }
 
@@ -59,82 +344,6 @@ fn program(s: &tutti_session::Session, cutoff: ParamRef) -> Arc<tutti_modulation
 /// The clock of the one layer of the lane's program.
 fn clock(s: &tutti_session::Session, cutoff: ParamRef) -> LayerClock {
     program(s, cutoff).layers()[0].clock
-}
-
-/// **A route's polarity and curve land at the update, as the figure the shape
-/// gives.** A macro at 0.5 on a route of depth 0.4 over a span of 1000:
-/// bipolar linear offsets by `0.4 * 0.5 * 1000` = 200; unipolar maps 0.5 to
-/// 0.75 and offsets by 300; bipolar `Hold` below full scale offsets by 0.
-#[test]
-fn a_route_polarity_and_curve_land_at_the_update_as_the_shaped_offset() {
-    let mut s = rig(1);
-    let (cutoff, _, route) = scene(&mut s, |m| m.macro_(0.5), 0.4);
-    // The route's depth is the lane's cell, an `f32` in the program: its
-    // offsets carry that rounding.
-    let offset = |s: &tutti_session::Session| {
-        let amount = program(s, cutoff).layers()[0].amount;
-        tutti_modulation::Amount {
-            depth: s.mods().route(route).expect("the route").depth,
-            ..amount
-        }
-        .offset(0.5f32, 1_000.0)
-    };
-    // The depth is stored as an `f32`: a few ulps of the figure's own size.
-    let near = |got: f64, want: f64| {
-        let bound = 4.0 * f64::from(f32::EPSILON) * want.abs().max(1.0);
-        assert!((got - want).abs() < bound, "{got} is not {want}");
-    };
-    near(offset(&s), 200.0);
-
-    s.set(route.polarity().to(Polarity::Unipolar)).unwrap();
-    near(offset(&s), 200.0);
-    let _ = s.update();
-    near(offset(&s), 300.0);
-    let amount = program(&s, cutoff).layers()[0].amount;
-    assert_eq!(amount.polarity, Polarity::Unipolar);
-    assert_eq!(
-        shape(0.5f32, Bipolar::of(0.4), amount.polarity, amount.curve),
-        0.3f32,
-        "unipolar 0.5 is 0.75, at depth 0.4"
-    );
-
-    s.set((
-        route.polarity().to(Polarity::Bipolar),
-        route.curve().to(Law::Hold),
-    ))
-    .unwrap();
-    let _ = s.update();
-    assert_eq!(offset(&s), 0.0);
-    assert_eq!(program(&s, cutoff).layers()[0].amount.curve, Law::Hold);
-}
-
-/// **A read before the update is the pending value, and the lane still holds
-/// the one in force.**
-#[test]
-fn a_get_before_the_update_is_the_pending_value() {
-    let mut s = rig(1);
-    let (cutoff, lfo, route) = scene(&mut s, |m| m.lfo(Lfo::sine().rate(Hz::new(2.0))), 0.5);
-    let before = program(&s, cutoff);
-    assert_eq!(s.get(route.polarity()).unwrap(), Polarity::Bipolar);
-    assert_eq!(s.get(route.curve()).unwrap(), Law::Linear);
-    assert_eq!(s.get(lfo.rate()).unwrap(), LfoRate::Hz(Hz::new(2.0)));
-
-    s.set((
-        route.polarity().to(Polarity::Unipolar),
-        lfo.rate().to(LfoRate::Hz(Hz::new(5.0))),
-    ))
-    .unwrap();
-    assert_eq!(s.get(route.polarity()).unwrap(), Polarity::Unipolar);
-    assert_eq!(s.get(lfo.rate()).unwrap(), LfoRate::Hz(Hz::new(5.0)));
-    assert!(
-        Arc::ptr_eq(&program(&s, cutoff), &before),
-        "nothing is published before the update"
-    );
-
-    let _ = s.update();
-    assert!(!Arc::ptr_eq(&program(&s, cutoff), &before), "published");
-    assert_eq!(s.get(route.polarity()).unwrap(), Polarity::Unipolar);
-    assert_eq!(s.get(lfo.rate()).unwrap(), LfoRate::Hz(Hz::new(5.0)));
 }
 
 /// **Two writes before an update publish the second, and a pair that ends
@@ -230,78 +439,6 @@ fn an_lfo_rate_set_lands_at_the_update_and_the_phase_continues() {
     );
 }
 
-/// **A rate in beats per cycle replaces the clock and keeps its phase offset:
-/// the layer is at `beat / per_cycle` cycles.**
-#[test]
-fn an_lfo_rate_in_beats_per_cycle_is_bar_locked() {
-    let mut s = rig(1);
-    let (cutoff, lfo, _) = scene(
-        &mut s,
-        |m| m.lfo(Lfo::sine().phase(tutti_units::PhaseIncrement::new(0.25))),
-        0.5,
-    );
-    s.set(lfo.rate().to(LfoRate::Beats(BeatsPerCycle::of(4.0))))
-        .unwrap();
-    let _ = s.update();
-    let clock = clock(&s, cutoff);
-    let at = |beat: f64| ProgramTime {
-        beat: Beat::new(beat),
-        play: SamplePosition::new(0.0),
-        play_epoch: 0,
-        rate: SampleRate::of(RATE),
-    };
-    assert!((clock.cycles(&at(2.0)).unwrap() - 0.75).abs() < 1e-12);
-    assert!((clock.cycles(&at(6.0)).unwrap() - 1.75).abs() < 1e-12);
-}
-
-/// **A change of beats per cycle is bar-locked, with no anchor**: the layer is
-/// at `beat / per_cycle` cycles on either side of the update, so the phase at
-/// a beat follows the new span at once.
-#[test]
-fn an_lfo_beats_rate_change_is_bar_locked_with_no_anchor() {
-    let mut s = rig(1);
-    let (cutoff, lfo, _) = scene(
-        &mut s,
-        |m| m.lfo(Lfo::sine().rate(BeatsPerCycle::of(4.0))),
-        0.5,
-    );
-    s.set(lfo.rate().to(LfoRate::Beats(BeatsPerCycle::of(2.0))))
-        .unwrap();
-    let _ = s.update();
-    let clock = clock(&s, cutoff);
-    assert!(
-        matches!(clock, LayerClock::Beats { .. }),
-        "no anchor on a beats clock"
-    );
-    let at = ProgramTime {
-        beat: Beat::new(3.0),
-        play: SamplePosition::new(0.0),
-        play_epoch: 0,
-        rate: SampleRate::of(RATE),
-    };
-    assert!((clock.cycles(&at).unwrap() - 1.5).abs() < 1e-12);
-}
-
-/// **A macro stays a constant when its value is set, so its lane stays steady**:
-/// every layer is a `Waveform::Const` of the new value, which is what keeps the
-/// lane from walking a grid.
-#[test]
-fn a_macro_set_keeps_the_lane_steady() {
-    let mut s = rig(1);
-    let (cutoff, knob, _) = scene(&mut s, |m| m.macro_(0.5), 0.4);
-    assert!(program(&s, cutoff).layers().iter().all(|l| l.is_constant()));
-
-    s.set(knob.value().to(Bipolar::of(-0.25))).unwrap();
-    assert_eq!(s.get(knob.value()).unwrap(), Bipolar::of(-0.25), "pending");
-    assert_eq!(program(&s, cutoff).layers()[0].wave, Waveform::Const(0.5));
-    let _ = s.update();
-    let program = program(&s, cutoff);
-    assert_eq!(program.layers().len(), 1);
-    assert!(program.layers().iter().all(|l| l.is_constant()), "steady");
-    assert_eq!(program.layers()[0].wave, Waveform::Const(-0.25));
-    assert_eq!(s.get(knob.value()).unwrap(), Bipolar::of(-0.25));
-}
-
 /// **A target names what the source is.** A macro has a value and no rate, an
 /// LFO a rate and no value, and a route or source that was removed has none: a
 /// call that names one fails at the call, and `set_source` refuses a source
@@ -344,195 +481,5 @@ fn a_target_the_source_does_not_have_is_refused_at_the_call() {
     assert_eq!(
         refused(s.set(knob.rate().to(LfoRate::Hz(Hz::new(1.0))))),
         ValueErrorKind::NoSuchTarget
-    );
-}
-
-/// **A block that adopts a republished program or automation curve allocates
-/// nothing**: the writes and the update run outside the gate, and the audio
-/// side only lends.
-#[test]
-fn blocks_adopting_a_republished_program_and_curve_do_not_allocate() {
-    let mut s = tutti_session::Session::builder()
-        .max_block(tutti_buffers::MaxBlock::of(tutti_units::Samples::new(128)))
-        .build()
-        .expect("builds");
-    let probe = s.graph().add(ProbeUnit::new(500.0));
-    s.graph()
-        .set_sources(
-            tutti_session::MainOutput::channel(0),
-            [tutti_session::OutputPort::new(probe, 0)],
-        )
-        .unwrap();
-    let cutoff = ParamRef::unit(probe, UnitParam::Cutoff);
-    let mut m = s.mods_mut();
-    m.range_raw(cutoff, 0.0, 1_000.0).unwrap();
-    assert!(m.automate(cutoff, Arc::new(ramp(100.0, 900.0))));
-    let lfo = m.lfo(Lfo::sine().rate(Hz::new(2.0)));
-    let route = m
-        .route(RouteSpec::new(lfo, cutoff, Bipolar::of(0.5)))
-        .unwrap();
-    for _ in 0..4 {
-        let _ = s.update();
-    }
-    let mut block = vec![0.0f32; 2 * 128];
-    let render = |s: &mut tutti_session::Session, block: &mut Vec<f32>| {
-        s.render(
-            &mut tutti_buffers::InterleavedMut::new(block, tutti_buffers::ChannelLayout::STEREO)
-                .unwrap(),
-        );
-    };
-    render(&mut s, &mut block);
-    let before = block.clone();
-
-    s.set((
-        route.polarity().to(Polarity::Unipolar),
-        route.curve().to(Law::Hold),
-        lfo.rate().to(LfoRate::Hz(Hz::new(7.0))),
-    ))
-    .unwrap();
-    s.set(probe.cutoff().automation().to(Arc::new(ramp(900.0, 100.0))))
-        .unwrap();
-    let _ = s.update();
-    for _ in 0..8 {
-        render(&mut s, &mut block);
-    }
-    // The probe is on output 0 of a stereo mix: the last frame's left sample.
-    // The transport is stopped at beat 0. The route is `Hold`, which offsets
-    // nothing below full scale, so the cutoff is the new ramp's first value,
-    // 900, within the `f32` the block holds.
-    let want = 900.0f64;
-    let got = f64::from(block[2 * 127]);
-    assert!(
-        (got - want).abs() < 4.0 * f64::from(f32::EPSILON) * want,
-        "the republished curve and program are adopted: {got} is not {want}"
-    );
-    // The program before the update read at most 100 + 0.5 * 1000 there.
-    assert!(
-        f64::from(before[2 * 127]) <= 600.0 + 1e-3,
-        "the block before the update is on the old program"
-    );
-}
-
-/// **An automation curve set lands at the update, and the param's value at a
-/// beat follows it.** A cutoff automated from 100 Hz at beat 0 to 900 Hz at
-/// beat 4 reads 500 at beat 2; set to a ramp from 900 down to 100 it reads 500
-/// at beat 2 and 700 at beat 1. A read before the update is the pending
-/// curve, and a param with no automation has no target.
-#[test]
-fn an_automation_curve_set_lands_at_the_update_and_the_param_follows_it() {
-    let mut s = rig(1);
-    let probe = s.graph().add(ProbeUnit::new(300.0));
-    main_output(&mut s, &[probe.erase()]);
-    let cutoff = ParamRef::unit(probe, UnitParam::Cutoff);
-    let target = probe.cutoff().automation();
-    assert_eq!(
-        s.get(target).unwrap_err().kind,
-        ValueErrorKind::NoSuchTarget,
-        "no lane declared"
-    );
-    let first = Arc::new(ramp(100.0, 900.0));
-    let mut m = s.mods_mut();
-    m.range_raw(cutoff, 0.0, 1_000.0).unwrap();
-    assert!(m.automate(cutoff, Arc::clone(&first)));
-    assert!(
-        !m.automate(cutoff, Arc::new(ramp(0.0, 0.0))),
-        "a declared lane keeps its curve: the target sets it"
-    );
-    settle(&mut s);
-    let at = |s: &tutti_session::Session, beat: f64| {
-        let program = program(s, cutoff);
-        program
-            .automation()
-            .expect("automated")
-            .value_at(Beat::new(beat))
-    };
-    assert_eq!(at(&s, 2.0), Some(500.0));
-    assert_eq!(s.get(target).unwrap(), first);
-
-    let second = Arc::new(ramp(900.0, 100.0));
-    s.set(target.to(Arc::clone(&second))).unwrap();
-    assert_eq!(s.get(target).unwrap(), second, "pending");
-    assert_eq!(at(&s, 1.0), Some(300.0), "the lane still plays the first");
-    let _ = s.update();
-    assert_eq!(at(&s, 1.0), Some(700.0));
-    assert_eq!(at(&s, 2.0), Some(500.0));
-    assert_eq!(s.get(target).unwrap(), second);
-
-    s.mods_mut().clear_automation(cutoff);
-    assert_eq!(
-        s.set(target.to(first)).unwrap_err().kind,
-        ValueErrorKind::NoSuchTarget,
-        "a cleared lane has no target"
-    );
-}
-
-/// **A depth set lands at once, with no republish**: the lane reads the depth
-/// from a cell, so the lane's program is the same `Arc` and no update has run
-/// when the next block carries the new offset. A macro at 0.5 on a route of
-/// depth 0.4 over a span of 1000 offsets the knob (500) by
-/// `0.4 * 0.5 * 1000 = 200`; set to -0.2 the offset is `-100`.
-#[test]
-fn a_depth_set_lands_at_once_with_no_republish() {
-    let mut s = rig(1);
-    let (cutoff, source, route) = scene(&mut s, |m| m.macro_(0.5), 0.4);
-    let before = program(&s, cutoff);
-    let tail = |s: &mut tutti_session::Session| *render(s, 1_024, 128)[0].last().unwrap();
-    let near = |got: f32, want: f32| {
-        assert!((got - want).abs() < 1e-3, "{got} is not {want}");
-    };
-    near(tail(&mut s), 700.0);
-
-    let depth = DepthTarget::of(source, cutoff);
-    assert_eq!(s.get(depth).unwrap(), Bipolar::of(0.4));
-    s.set(depth.to(Bipolar::of(-0.2))).unwrap();
-    assert_eq!(s.get(depth).unwrap(), Bipolar::of(-0.2));
-    assert_eq!(s.mods().route(route).unwrap().depth, Bipolar::of(-0.2));
-    // No update ran: the next block is the new figure.
-    near(tail(&mut s), 400.0);
-    assert!(
-        Arc::ptr_eq(&program(&s, cutoff), &before),
-        "the program was not republished"
-    );
-    let _ = s.update();
-    assert!(
-        Arc::ptr_eq(&program(&s, cutoff), &before),
-        "nor by the update"
-    );
-    near(tail(&mut s), 400.0);
-
-    // Inverted and zero: the offset follows the depth.
-    s.set(depth.to(Bipolar::of(-0.4))).unwrap();
-    near(tail(&mut s), 300.0);
-    s.set(depth.to(Bipolar::ZERO)).unwrap();
-    near(tail(&mut s), 500.0);
-}
-
-/// **A depth target names its route by source and target**, so a pair with no
-/// route (never declared, or removed) is `NoSuchTarget`, and a second route
-/// between the pair is refused where it is declared.
-#[test]
-fn a_depth_target_is_named_by_its_source_and_target() {
-    let mut s = rig(1);
-    let (cutoff, source, route) = scene(&mut s, |m| m.macro_(0.5), 0.4);
-    let other = s.mods_mut().macro_(0.0);
-    assert_eq!(
-        s.set(DepthTarget::of(other, cutoff).to(Bipolar::of(0.1)))
-            .unwrap_err()
-            .kind,
-        ValueErrorKind::NoSuchTarget,
-        "no route from this source"
-    );
-    assert!(matches!(
-        s.mods_mut()
-            .route(RouteSpec::new(source, cutoff, Bipolar::of(0.1))),
-        Err(tutti_session::RouteError::Duplicate { .. })
-    ));
-    s.mods_mut().remove_route(route).unwrap();
-    assert_eq!(
-        s.set(DepthTarget::of(source, cutoff).to(Bipolar::of(0.1)))
-            .unwrap_err()
-            .kind,
-        ValueErrorKind::NoSuchTarget,
-        "the route is gone"
     );
 }
