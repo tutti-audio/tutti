@@ -67,8 +67,8 @@ pub(crate) mod midi {
 /// most [`TEXT_CAPACITY`](tutti_plugin_types::TEXT_CAPACITY) bytes of UTF-8.
 ///
 /// [`RtRecord`](tutti_plugin_types::RtRecord) is not serde, and its other fields are
-/// the executor's to fill, so the wire carries only what a plugin's line is: the
-/// types stop at the IPC boundary (CLAUDE.md, "Where the types stop"). Used as
+/// the executor's to fill, so the wire carries only what a plugin's line is: a
+/// level and a text, and the types stop at the IPC boundary. Used as
 /// `#[serde(with = "wire::lines")]`. A decoded line is a plugin's
 /// ([`RtTarget::Plugin`](tutti_plugin_types::RtTarget::Plugin)).
 ///
