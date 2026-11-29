@@ -26,6 +26,7 @@ mod declick;
 mod edge_gain;
 mod edit_log;
 mod engine;
+mod event_keys;
 mod event_ports;
 mod f64_session;
 mod failure_rule;

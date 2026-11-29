@@ -125,23 +125,6 @@ impl ParamNode for Knob {
 
 tutti_graph::declare_params!([] Knob, n { Drive => Drive = &n.drive });
 
-/// A source with an event output, which no knob has: another shape. It holds
-/// a token to see when the node is dropped.
-#[derive(Clone)]
-struct Holder(#[expect(dead_code, reason = "held to be counted")] std::sync::Arc<()>);
-
-impl Node for Holder {
-    fn shape(&self) -> Shape {
-        Shape::source_unassigned(ChannelLayout::MONO).events(0, 1)
-    }
-    fn prepare(&mut self, _: &Prepare) {}
-    fn process(&mut self, _: &Cx<'_>, mut io: Io<'_>) -> Status {
-        io.output(0).fill(0.0);
-        Status::Modified
-    }
-    fn reset(&mut self) {}
-}
-
 /// A [`Knob`] of another type: the same source and the same param, under a
 /// type of its own, so a replacement of one by the other changes the node's
 /// type and keeps its shape.
@@ -476,8 +459,9 @@ fn a_replace_on_a_removed_node_is_refused_naming_it() {
 
 /// **A replace during a re-prepare lands on a later update**, its params
 /// addressed under the key: the graph an engine runs changing rate, and a replace before the executor has handed its
-/// units back. The call returns the key; the update that lands it sends
-/// `Replaced`.
+/// units back. The call returns the key; the update that lands it sends the
+/// commit and says nothing of the node, which no patch declared
+/// (`event_keys.rs` has `Replaced` for a declared one).
 ///
 /// `Editor::replace` refuses while re-preparing and consumes its unit, so
 /// without the wait the new unit would be lost.
@@ -518,12 +502,10 @@ fn a_replace_during_a_re_prepare_lands_on_a_later_update() {
     );
 
     let events = s.update();
-    match events.as_slice() {
-        [SessionEvent::Replaced { node }, SessionEvent::Committed] => {
-            assert_eq!(*node, knob.erase());
-        }
-        other => panic!("landed once the graph resumed: {other:?}"),
-    }
+    assert!(
+        matches!(events.as_slice(), [SessionEvent::Committed]),
+        "landed once the graph resumed, and nothing is said of an undeclared node: {events:?}"
+    );
     for _ in 0..512 {
         s.render(&mut InterleavedMut::one_frame(&mut out).unwrap());
     }
@@ -539,10 +521,8 @@ fn a_replace_during_a_re_prepare_lands_on_a_later_update() {
 }
 
 /// **Removing a node purges the replacements parked on it**: the graph
-/// re-prepares, a replacement waits, the node is removed, and the later updates
-/// report no `ReplaceFailed` for it (before, the retry failed `NoSuchNode`
-/// and dropped the incoming node then); the incoming node is dropped at the
-/// removal.
+/// re-prepares, a replacement waits, the node is removed, and the incoming node
+/// is dropped at the removal.
 #[test]
 fn removing_a_node_purges_the_replacements_parked_on_it() {
     use std::sync::Arc;
@@ -561,18 +541,6 @@ fn removing_a_node_purges_the_replacements_parked_on_it() {
 
     s.remove(knob).unwrap();
     assert_eq!(Arc::strong_count(&token), 1, "the incoming node dropped");
-
-    let mut out = [0.0f32];
-    for _ in 0..8 {
-        let events = s.update();
-        assert!(
-            !events
-                .iter()
-                .any(|e| matches!(e, SessionEvent::ReplaceFailed { .. })),
-            "{events:?}"
-        );
-        s.render(&mut InterleavedMut::one_frame(&mut out).unwrap());
-    }
 }
 
 /// An offline session with a knob playing at the main output, its first plan sent
@@ -638,45 +606,6 @@ fn a_fade_over_a_shape_change_is_refused_and_a_zero_fade_cuts() {
     assert_eq!(out[0], 0.0, "the incoming node, with no blend of the knob");
 }
 
-/// **A parked swap checks the shapes when it lands**: a re-prepare is between
-/// its commits, a fade is asked over another shape, and the update that finds
-/// the graph resumed reports `ReplaceFailed { ShapeChanged }`. The incoming
-/// node is dropped, and the key gives the outgoing knob its values back: a
-/// write through it reaches the knob that is still playing.
-#[test]
-fn a_parked_swap_over_a_shape_change_fails_when_it_lands() {
-    use std::sync::Arc;
-
-    let (mut s, knob) = playing_knob();
-    let token = Arc::new(());
-    s.set_sample_rate(SampleRate::SR_44K1).unwrap();
-    s.graph()
-        .replace(
-            knob,
-            Replacement::new(ForkByClone(Holder(Arc::clone(&token)))),
-        )
-        .expect("accepted: the shapes are checked when it lands");
-    assert!(Arc::strong_count(&token) > 1, "the incoming node waits");
-
-    let mut out = [0.0f32];
-    let mut failed = None;
-    for _ in 0..8 {
-        for event in s.update() {
-            if let SessionEvent::ReplaceFailed { node, refused } = event {
-                failed = Some((node, refused));
-            }
-        }
-        s.render(&mut InterleavedMut::one_frame(&mut out).unwrap());
-    }
-    let (node, refused) = failed.expect("the retry was refused");
-    assert_eq!(node, knob.erase());
-    assert!(
-        matches!(refused, ReplaceRefused::ShapeChanged { .. }),
-        "{refused:?}"
-    );
-    assert_eq!(Arc::strong_count(&token), 1, "the incoming node is dropped");
-}
-
 /// **A parked swap with a zero fade lands over another shape**, as the same
 /// swap does at once.
 #[test]
@@ -690,15 +619,10 @@ fn a_parked_swap_with_a_zero_fade_lands_over_a_shape_change() {
         )
         .expect("accepted");
     let mut out = [0.0f32];
-    let mut landed = false;
     for _ in 0..8 {
-        landed |= s
-            .update()
-            .iter()
-            .any(|e| matches!(e, SessionEvent::Replaced { node } if *node == knob.erase()));
+        let _ = s.update();
         s.render(&mut InterleavedMut::one_frame(&mut out).unwrap());
     }
-    assert!(landed, "reported as replaced");
     assert_eq!(out[0], 0.0, "the incoming node renders");
 }
 
@@ -780,28 +704,6 @@ fn the_readers_of_a_parked_swaps_key_answer_for_the_incoming_node() {
         "the key names the incoming node's controls"
     );
     assert!(s.update().is_empty(), "parked: the swap has not landed");
-}
-
-/// **A removal drops a parked swap and says so**: the graph re-prepares, a
-/// replacement waits, the node is removed, and the next update reports
-/// `ReplaceDropped` for the node, once.
-#[test]
-fn removing_a_node_reports_the_parked_swap_it_drops() {
-    let (mut s, knob) = playing_knob();
-    s.set_sample_rate(SampleRate::SR_44K1).unwrap();
-    s.graph()
-        .replace(knob, Replacement::new(Params(Knob::at(3.0))))
-        .unwrap();
-    s.remove(knob).unwrap();
-    let mut dropped = Vec::new();
-    for _ in 0..4 {
-        for event in s.update() {
-            if let SessionEvent::ReplaceDropped { node } = event {
-                dropped.push(node);
-            }
-        }
-    }
-    assert_eq!(dropped, vec![knob.erase()]);
 }
 
 /// **`remove` fades the node out, and `.unfaded()` cuts it**: a removed node
@@ -1358,16 +1260,12 @@ fn a_refused_parked_replace_leaves_the_next_ones_controls_under_the_key() {
         events.extend(s.update());
         s.render(&mut InterleavedMut::one_frame(&mut out).unwrap());
     }
-    let count = |want: fn(&SessionEvent) -> bool| events.iter().filter(|e| want(e)).count();
-    assert_eq!(
-        count(|e| matches!(e, SessionEvent::ReplaceFailed { .. })),
-        1,
-        "the first was refused: {events:?}"
-    );
-    assert_eq!(
-        count(|e| matches!(e, SessionEvent::Replaced { .. })),
-        1,
-        "the second landed: {events:?}"
+    assert!(
+        events.iter().all(|e| !matches!(
+            e,
+            SessionEvent::ReplaceFailed { .. } | SessionEvent::Replaced { .. }
+        )),
+        "the swaps of an undeclared node are not reported: {events:?}"
     );
 
     s.set(knob.drive().to(Drive::new(7.0)))

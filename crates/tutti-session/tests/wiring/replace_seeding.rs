@@ -229,12 +229,7 @@ fn a_parked_replace_seeds_the_same_way() {
         .graph()
         .replace(tone, Replacement::new(Params(Tone::new(1_000.0, 3.0))))
         .expect("the node is in the graph");
-    assert!(
-        !s.update()
-            .iter()
-            .any(|e| matches!(e, SessionEvent::Replaced { .. })),
-        "parked: nothing has landed yet"
-    );
+    assert!(s.update().is_empty(), "parked: nothing has landed yet");
     assert_eq!(s.get(tone.cutoff()).unwrap(), Hz::new(800.0));
     assert_eq!(s.get(tone.q()).unwrap(), Q::new(3.0));
 
@@ -245,12 +240,12 @@ fn a_parked_replace_seeds_the_same_way() {
         landed |= s
             .update()
             .iter()
-            .any(|e| matches!(e, SessionEvent::Replaced { .. }));
+            .any(|e| matches!(e, SessionEvent::Committed));
         if landed {
             break;
         }
     }
-    assert!(landed, "the swap lands once the graph resumes");
+    assert!(landed, "the swap lands in a commit once the graph resumes");
     assert_eq!(s.get(tone.cutoff()).unwrap(), Hz::new(800.0));
     assert_eq!(s.get(tone.q()).unwrap(), Q::new(3.0));
 }
@@ -275,16 +270,15 @@ fn a_replace_behind_a_waiting_one_seeds_from_it() {
     assert_eq!(s.get(tone.cutoff()).unwrap(), Hz::new(800.0));
 
     let mut out = [0.0f32];
-    let mut landed = 0;
+    let mut events = Vec::new();
     for _ in 0..16 {
         s.render(&mut InterleavedMut::one_frame(&mut out).unwrap());
-        landed += s
-            .update()
-            .iter()
-            .filter(|e| matches!(e, SessionEvent::Replaced { .. }))
-            .count();
+        events.extend(s.update());
     }
-    assert_eq!(landed, 2, "both replaces land");
+    assert!(
+        events.iter().any(|e| matches!(e, SessionEvent::Committed)),
+        "the replaces land in a commit: an undeclared node's swaps are not reported, {events:?}"
+    );
     assert_eq!(s.get(tone.cutoff()).unwrap(), Hz::new(800.0));
 }
 
@@ -339,18 +333,10 @@ fn a_refused_parked_swap_gives_the_outgoing_params_back_whole() {
         .replace(tone, Replacement::new(ForkByClone(Eventful)))
         .expect("accepted: the shapes are checked when it lands");
     let mut out = [0.0f32];
-    let mut failed = false;
     for _ in 0..16 {
         s.render(&mut InterleavedMut::one_frame(&mut out).unwrap());
-        failed |= s
-            .update()
-            .iter()
-            .any(|e| matches!(e, SessionEvent::ReplaceFailed { .. }));
-        if failed {
-            break;
-        }
+        let _ = s.update();
     }
-    assert!(failed, "the landing is refused");
     assert_eq!(s.get(tone.cutoff()).unwrap(), Hz::new(800.0));
 
     let tone = s

@@ -67,6 +67,21 @@ pub(super) fn host_served<K: crate::AppKey, C: Clock<Float = f32>>(
 
 /// Waits until the session has no plugin task in flight ([`Session::plugin_tasks`]): the
 /// ends the tasks sent are in the inbox for the next update. The guard only bounds a hang.
+/// One update's events, still subject to graph keys: a fake plugin is hosted at
+/// a node no key names, and `Session::update` leaves such a node's events out.
+pub(super) fn update_raw<K: crate::AppKey, C: Clock<Float = f32>>(
+    session: &mut Session<K, C>,
+    main: Option<tutti_platform::MainThreadMarker>,
+) -> Vec<crate::RawEvent> {
+    let mut cx = crate::PhaseCx::at(tutti_platform::Instant::now());
+    cx.main = main;
+    let mut out = Vec::new();
+    for &phase in crate::PHASES {
+        session.run_phase_raw(phase, cx, &mut out);
+    }
+    out
+}
+
 pub(super) fn await_tasks<K: crate::AppKey, C: Clock<Float = f32>>(session: &Session<K, C>) {
     let guard = tutti_platform::Instant::now() + std::time::Duration::from_secs(60);
     while session.plugin_tasks() > 0 {

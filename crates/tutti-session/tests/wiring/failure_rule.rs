@@ -145,12 +145,12 @@ fn a_replace_of_a_missing_node_is_refused_during_a_re_prepare() {
         landed |= s
             .update()
             .iter()
-            .any(|e| matches!(e, SessionEvent::Replaced { .. }));
+            .any(|e| matches!(e, SessionEvent::Committed));
         if landed {
             break;
         }
     }
-    assert!(landed, "the replace waited, then landed");
+    assert!(landed, "the replace waited, then landed in a commit");
 }
 
 /// **A tap or meter source whose port index no `u16` holds is named, not

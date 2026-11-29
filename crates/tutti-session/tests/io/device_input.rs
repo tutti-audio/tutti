@@ -273,7 +273,7 @@ fn an_input_that_cannot_be_reopened_is_reported_with_its_error() {
     let record = Arc::new(Mutex::new(Record::default()));
     let (live, _stream) = live(&record);
     let mut session = live;
-    let input = declare(&mut session, InputConfig::default(), "in", false);
+    declare(&mut session, InputConfig::default(), "in", false);
     record.lock().fail_from = Some(1);
 
     let (driver, _new) = ManualStreamDriver::new();
@@ -291,7 +291,7 @@ fn an_input_that_cannot_be_reopened_is_reported_with_its_error() {
             _ => None,
         })
         .unwrap_or_else(|| panic!("no InputReopenFailed in {events:?}"));
-    assert_eq!(*failed.0, input.node().erase());
+    assert_eq!(*failed.0, "in");
     assert!(
         matches!(failed.1, Error::Device(tutti_cpal::DeviceError::InvalidDevice(why)) if why == "unplugged"),
         "{:?}",
@@ -423,7 +423,6 @@ fn a_switch_to_the_timer_ends_every_capture_and_reports_each_once() {
         ))
         .expect("declares");
     let first = session.input(&"first").expect("declared");
-    let second = session.input(&"second").expect("declared");
     let mut system = session
         .into_system_clock()
         .unwrap_or_else(|e| panic!("switches: {}", e.error()));
@@ -440,11 +439,7 @@ fn a_switch_to_the_timer_ends_every_capture_and_reports_each_once() {
             _ => None,
         })
         .collect();
-    assert_eq!(
-        closed,
-        [first.node().erase(), second.node().erase()],
-        "{events:?}"
-    );
+    assert_eq!(closed, ["first", "second"], "{events:?}");
     let again = system.update();
     assert!(
         !again

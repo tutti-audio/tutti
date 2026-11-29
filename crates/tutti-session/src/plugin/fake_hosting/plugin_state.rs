@@ -379,8 +379,7 @@ fn a_replayed_write_the_plugin_refuses_as_undeclared_is_told_once() {
         .unwrap();
     let mut told = 0;
     for _ in 0..3 {
-        told += s
-            .update()
+        told += super::update_raw(&mut s, None)
             .into_iter()
             .filter(|e| {
                 matches!(e, crate::SessionEvent::Plugin(p)

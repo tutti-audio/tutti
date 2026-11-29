@@ -900,22 +900,26 @@ fn a_reloaded_plugins_node_is_cut_to_the_same_input_bound() {
     use tutti_units::Losses;
 
     let cut = 300 - u64::from(tutti_plugin_types::MIDI_STACK_BOUND.get());
-    let dropped_at = |events: Vec<SessionEvent>, node: tutti_graph::NodeKey| -> u64 {
+    let dropped_at = |events: Vec<SessionEvent>| -> u64 {
         events
             .into_iter()
             .filter_map(|e| match e {
                 SessionEvent::EventsDropped {
-                    node: n,
+                    key: "plugin",
                     port: None,
                     count,
                     ..
-                } if n == node => Some(count),
+                } => Some(count),
                 _ => None,
             })
             .sum()
     };
     let (catalog, _dir) = catalog();
-    let (mut s, node) = with_node(&catalog);
+    let mut s = session(true);
+    let opened = load(&s, &catalog, &first_id());
+    s.patch(tutti_session::PluginDecl::new("plugin", opened))
+        .expect("the plugin is declared");
+    let node = s.plugin_key(&"plugin").expect("declared");
     s.graph().connect(node, MainOutput).unwrap();
     let (inlet_node, mut writer) = tutti_graph::EventInletNode::pair(EventCapacity::of(512));
     let inlet = s.graph().add(inlet_node);
@@ -943,7 +947,7 @@ fn a_reloaded_plugins_node_is_cut_to_the_same_input_bound() {
     writer.push_all(notes().map(|n| (Stamp::NextBlock, n)));
     let _ = pump(&mut s);
     answered(&s);
-    assert_eq!(dropped_at(pump(&mut s), node.into()), cut);
+    assert_eq!(dropped_at(pump(&mut s)), cut);
     assert_eq!(
         losses(&s),
         Losses::NONE,
@@ -966,7 +970,7 @@ fn a_reloaded_plugins_node_is_cut_to_the_same_input_bound() {
             && matches!(s.plugin_view(node).unwrap().health(), PluginHealth::Running)
     });
     assert_eq!(
-        dropped_at(pump(&mut s), node.into()),
+        dropped_at(pump(&mut s)),
         0,
         "the reload reports no cut of its own"
     );
@@ -976,7 +980,7 @@ fn a_reloaded_plugins_node_is_cut_to_the_same_input_bound() {
     let _ = pump(&mut s);
     answered(&s);
     assert_eq!(
-        dropped_at(pump(&mut s), node.into()),
+        dropped_at(pump(&mut s)),
         cut,
         "the reloaded plugin's node is cut to the same bound"
     );
