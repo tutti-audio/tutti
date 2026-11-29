@@ -1908,6 +1908,10 @@ impl<F: Float> Midi<'_, F> {
     /// which Flex allows (a Flex message carries no time of its own). The
     /// transport's beat stays continuous when a publish lands late.
     ///
+    /// **While it follows, the session's own clock output sends the followed
+    /// tempo**: the sync node sends the map the transport plays, the base then
+    /// the steps, on the frame the transport takes each step.
+    ///
     /// **One follower at a time**: following again replaces the first. The
     /// steps laid so far stay over the base, and the tempo in force stays until
     /// the new source sends one.
@@ -2003,6 +2007,11 @@ impl<F: Float> Midi<'_, F> {
     /// reads its time against the transport's at `MtcFollower::SLIP_FRAMES` (2
     /// frames). A source off nominal speed is followed by those locates alone; MTC
     /// running backward stops the transport ([`MidiEvent::ClockReversed`]).
+    ///
+    /// **The session's own clock output sends what the transport plays**: a
+    /// followed tempo reaches the outputs on the frame the transport takes it,
+    /// and a locate the follower makes is sent on as a Song Position or a Full
+    /// Message.
     ///
     /// **One clock at a time**: following again replaces the first.
     ///

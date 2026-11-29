@@ -12,7 +12,9 @@
 //!
 //! **The tempo is the published map's**: the engine hands
 //! the node a segment for every cell where the chord tempo changes, seated on
-//! the map's exact beat, and `tick` reads `transport.tempo` of each. A
+//! the map's exact beat, and `tick` reads `transport.tempo` of each. While a
+//! follower steps the tempo, that map is the base then the steps, and the
+//! clock sends the tempo the transport plays ([`SyncOut`](crate::SyncOut)). A
 //! segment that starts where the previous ended (within `SEEK_EPSILON`)
 //! is a continuation, so a ramp's cell edge or a step is no locate; the
 //! ticks are the first frames at or after beat `k / 24` on the playhead, which

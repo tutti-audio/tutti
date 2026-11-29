@@ -11,16 +11,17 @@ use crate::common::{Keyed, blocks};
 use std::time::Duration;
 use tutti_platform::Instant;
 
+use tutti_graph::TapEvent;
 use tutti_midi_device::EndpointId;
 use tutti_midi_hardware::test_support::{FakeBackend, FakeCounters, endpoint};
-use tutti_midi_runtime::{BeatClockFollower, MidiClockDecoder};
+use tutti_midi_runtime::{BeatClockFollower, MidiClockDecoder, SyncMessages};
 use tutti_session::{
     ClockKind, ClockOffset, FollowClock, FollowKind, FollowTempo, MidiError, MidiEvent, Session,
     SessionEvent, UnfollowCause,
 };
 use tutti_timeline::MotionCommand;
 use tutti_ump::{Message, MidiGroup, Sysex7Packets, System, U7, U14, Ump};
-use tutti_units::{At, Bpm, Losses, SampleRate};
+use tutti_units::{At, Bpm, Frame, Losses, SampleRate};
 
 const RATE: f64 = 48_000.0;
 const BLOCK: f64 = 512.0;
@@ -450,4 +451,112 @@ fn mtc_running_backward_is_reported_and_stops_the_transport() {
         .count();
     assert_eq!(reversed, 1, "{events:?}");
     until_rolling(&mut s, false, 100);
+}
+
+/// The frames of every Timing Clock the sync node sent, and of every other
+/// System message, drained from `tap` in order.
+fn drain_sync(
+    tap: &mut tutti_graph::EventTapReader,
+    ticks: &mut Vec<u64>,
+    others: &mut Vec<System>,
+) {
+    let mut chunk = [TapEvent {
+        frame: Frame::ZERO,
+        ump: Ump([0; 4]),
+    }; 256];
+    loop {
+        let n = tap.pop_into(&mut chunk);
+        for e in &chunk[..n] {
+            match e.ump.decode() {
+                Ok(Message::System(_, System::TimingClock)) => ticks.push(e.frame.get()),
+                Ok(Message::System(_, other)) => others.push(other),
+                _ => {}
+            }
+        }
+        if n < chunk.len() {
+            break;
+        }
+    }
+}
+
+/// **A followed tempo reaches the output ticks on the played map.** The master
+/// plays at the base 120 bpm (a tick every 1/48 s, 1 000 frames at 48 kHz)
+/// while a Beat Clock at 150 bpm is followed. The step is placed at the beat
+/// `TempoFollowed` reports; a tick is due every `60 / (24 T)` s = `120 000 / T`
+/// frames after it, `T` the tempo reported, and every 1 000 before it. The step
+/// is no locate: the one Start of the play edge is the only transport message
+/// the output carries.
+#[test]
+fn a_followed_tempo_is_the_one_the_master_sends() {
+    let (mut s, fake) = rig();
+    follow(&mut s, ClockKind::BeatClock);
+    let sync = s.midi_nodes().expect("the engine's MIDI nodes").sync;
+    s.midi_nodes()
+        .expect("the engine's MIDI nodes")
+        .sync_controls
+        .messages()
+        .store(SyncMessages {
+            clock: true,
+            ..SyncMessages::OFF
+        });
+    let mut tap = s
+        .graph()
+        .taps()
+        .open_event(
+            tutti_session::EventOutputPort::new(sync, 0),
+            tutti_graph::EventTapOptions::new(tutti_graph::EventCapacity::of(8_192))
+                .align(tutti_graph::TapAlign::Raw),
+        )
+        .expect("the sync node is in the graph");
+    let _ = s.update();
+    s.play().expect("room");
+    let (mut ticks, mut others) = (Vec::new(), Vec::new());
+    for _ in 0..8 {
+        pump(&mut s);
+    }
+    send_ticks(
+        &fake,
+        Instant::now(),
+        Duration::from_secs_f64(60.0 / (150.0 * 24.0)),
+        96,
+    );
+    let mut followed = None;
+    for _ in 0..600 {
+        for e in pump(&mut s) {
+            if let MidiEvent::TempoFollowed { tempo, beat } = e {
+                let (first, _) = *followed.get_or_insert((tempo, beat));
+                assert_eq!(tempo, first, "one step, not a second tempo");
+            }
+        }
+        drain_sync(&mut tap, &mut ticks, &mut others);
+        if followed.is_some() && ticks.len() > 24 * 12 {
+            break;
+        }
+    }
+    let (tempo, beat) = followed.expect("the clock was followed");
+    assert!(
+        !tempo.differs_from(Bpm::of(150.0), Bpm::of(0.5)),
+        "{tempo:?} for ticks at 150 bpm"
+    );
+    assert_eq!(tap.take_lost(), 0, "the tap held every event");
+    assert_eq!(others, [System::Start], "a step is no locate");
+
+    let after = 120_000.0 / tempo.get();
+    let first = (beat.get() * 24.0).ceil() as usize;
+    assert!(
+        first > 2 && first + 24 < ticks.len(),
+        "{first} of {}",
+        ticks.len()
+    );
+    for k in 0..ticks.len() - 1 {
+        let gap = (ticks[k + 1] - ticks[k]) as f64;
+        if (k + 1) as f64 / 24.0 < beat.get() {
+            assert_eq!(gap, 1_000.0, "tick {k} is before the step at beat {beat:?}");
+        } else if k >= first {
+            assert!(
+                (gap - after).abs() <= 1.0,
+                "tick {k}: {gap} frames, {after} at {tempo:?}"
+            );
+        }
+    }
 }

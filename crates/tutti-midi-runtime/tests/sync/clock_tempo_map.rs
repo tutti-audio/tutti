@@ -31,10 +31,11 @@ use tutti_buffers::InterleavedMut;
 use tutti_engine::Engine;
 use tutti_graph::{Editor, Executor, NodeKey, Prepare};
 use tutti_midi_runtime::{SyncMessages, SyncOut, SyncOutConfig};
+use tutti_music::LoopRange;
 use tutti_tempo::{TempoMap, TempoPoint, Transition};
-use tutti_timeline::{AfterLocate, FadeOut, MotionCommand, Transport};
+use tutti_timeline::{AfterLocate, FadeOut, LoopEdit, MotionCommand, Transport};
 use tutti_ump::{Message, System, U14};
-use tutti_units::{Beat, Bpm, SampleRate, Samples};
+use tutti_units::{At, Beat, Bpm, SampleRate, Samples};
 
 const SR: f64 = 48_000.0;
 const TICKS_PER_BEAT: f64 = 24.0;
@@ -363,10 +364,8 @@ fn the_ticks_do_not_depend_on_the_block_size() {
 /// `F + seconds(k / 24) x rate - seconds(3) x rate`, to within the ramp
 /// bound and the frame `seconds(3) x rate` is short of one (2 frames in all).
 /// Exactly one Song Position (of 12 sixteenths) is sent, on `F`, and the tick
-/// of beat 3 is on `F` after it. A loop wrap inside a ramp is not
-/// rendered here: it is the same seat on the wrap frame (the engine's
-/// `tempo_ramps` tests pin the walker's seat), and `clock_master`'s unit
-/// tests pin the wrap's Song Position at a constant tempo.
+/// of beat 3 is on `F` after it. A loop wrap inside a ramp is
+/// `a_loop_wrap_inside_a_ramp_restarts_the_ramps_tempo_each_pass`.
 #[test]
 fn a_locate_inside_a_ramp_sends_one_song_position_then_the_maps_ticks() {
     let rig = rig(&ramp(), false);
@@ -426,5 +425,113 @@ fn mtc_keeps_wall_clock_time_across_a_ramp() {
     assert!(frames_of(&reference, SONG_POSITION).is_empty());
     for block in [64, 100] {
         assert_eq!(run(block), reference, "block {block}");
+    }
+}
+
+/// How far a tick is from its pass's wrap frame plus the analytic offset (see
+/// `check_loop_in_ramp`).
+const TICK_FROM_WRAP: f64 = 1.25;
+
+/// Plays `ramp()` looping `[start, end)` from `start` for eight passes in
+/// blocks of `block`, and checks it against the map's own times (no render is
+/// compared with another).
+///
+/// One pass is `P = (s(end) - s(start)) x rate` frames, `s` the ramp's seconds
+/// of a beat. The tempo is a function of the beat, so a pass repeats the
+/// first one's offsets: the ticks of a pass are the grid beats in
+/// `[start, end)`, and the tick of grid beat `k / 24` is `(s(k / 24) - s(start))
+/// x rate` frames after the pass's own wrap frame. Each wrap sends one Song
+/// Position of `start` in sixteenths; the play edge sends the first on frame 0.
+/// What is bounded, per pass and not cumulatively:
+/// - a wrap is on its previous wrap's frame plus `P`, within 1 frame (the
+///   frame the walker's whole-frame pass cannot hold): only a per-pass length
+///   error above 1 frame fails, and the walker's drift of about half a frame
+///   a pass, summed over the passes, is left to the transport's own fix;
+/// - a tick is on its pass's wrap frame plus the analytic offset, within
+///   `TICK_FROM_WRAP`: the ramp's cell chord (0.04), the first frame at or after
+///   a beat (1), and the frame a wrap lands after its pass's origin (a pass
+///   after the first has its ticks 1 frame earlier than that figure, so the
+///   measured range is -1.19 to 0.80 at every pass and block size).
+fn check_loop_in_ramp(start: f64, end: f64, sixteenths: u16, block: usize) {
+    let rig = rig(&ramp(), false);
+    let range = LoopRange::new(Beat::new(start), Beat::new(end)).expect("ordered");
+    rig.transport
+        .motion()
+        .schedule(At::NextBlock, LoopEdit::over(range))
+        .expect("room");
+    rig.send(MotionCommand::play_from(Beat::new(start)));
+    let pass = (ramp_seconds(end) - ramp_seconds(start)) * SR;
+    let passes = 8;
+    let frames = (f64::from(passes) * pass) as usize + 6_000;
+    let mut sent = Vec::new();
+    rig.render(frames, block, &mut sent);
+
+    // Song Positions: the play edge's, then one per wrap.
+    let sp: Vec<&Sent> = sent.iter().filter(|e| SONG_POSITION.is(e.system)).collect();
+    assert_eq!(sp.len(), 1 + passes as usize, "block {block}: {sent:?}");
+    assert_eq!(sp[0].frame, 0, "block {block}: the play edge");
+    for (n, e) in sp.iter().enumerate() {
+        assert_eq!(e.system, System::SongPosition(U14::of(sixteenths)));
+        if n > 0 {
+            let want = sp[n - 1].frame as f64 + pass;
+            assert!(
+                (e.frame as f64 - want).abs() <= 1.0,
+                "block {block}: wrap {n} on {}, the previous wrap and a pass say {want}",
+                e.frame
+            );
+        }
+    }
+    // The ticks of each pass, from its own wrap frame.
+    let first = (start * TICKS_PER_BEAT).ceil() as u32;
+    let last = (end * TICKS_PER_BEAT).ceil() as u32; // exclusive
+    let offsets: Vec<f64> = (first..last)
+        .map(|k| (ramp_seconds(f64::from(k) / TICKS_PER_BEAT) - ramp_seconds(start)) * SR)
+        .collect();
+    let ticks = frames_of(&sent, CLOCK);
+    for (n, wrap) in sp.iter().enumerate() {
+        let until = sp.get(n + 1).map_or(u64::MAX, |next| next.frame);
+        let of_pass: Vec<u64> = ticks
+            .iter()
+            .copied()
+            .filter(|&t| t >= wrap.frame && t < until)
+            .collect();
+        if n < passes as usize {
+            assert_eq!(of_pass.len(), offsets.len(), "block {block}: pass {n}");
+        }
+        assert!(!of_pass.is_empty() && of_pass.len() <= offsets.len());
+        for (j, &got) in of_pass.iter().enumerate() {
+            let want = wrap.frame as f64 + offsets[j];
+            assert!(
+                (got as f64 - want).abs() <= TICK_FROM_WRAP,
+                "block {block}: pass {n} tick {j} on {got}, its wrap and the map say {want}"
+            );
+        }
+    }
+}
+
+/// **A loop wrap inside a tempo ramp.** The loop `[2, 4)` sits inside the
+/// 60 to 240 BPM ramp (`s(2)` = 1.25808 s, frame 60 388; `s(4)` = 2.04317 s,
+/// frame 98 072; a pass of 37 684.56 frames). Every pass restarts the
+/// ramp's tempo of beat 2: its 48 ticks are on the first pass's offsets (0,
+/// 913.92, 1 820.48, 2 719.84 ...) from the pass's own wrap frame, each wrap is a pass
+/// after the one before (within a frame) and sends one Song Position of 8
+/// sixteenths and a tick on the loop's start, over eight passes at block sizes 64,
+/// 100 and 512. A wrap that kept the pass-end tempo or the old grid is off by
+/// frames or ticks.
+#[test]
+fn a_loop_wrap_inside_a_ramp_restarts_the_ramps_tempo_each_pass() {
+    for block in [64, 100, 512] {
+        check_loop_in_ramp(2.0, 4.0, 8, block);
+    }
+}
+
+/// **A loop that starts off the tick grid, inside a ramp.** The loop
+/// `[2.01, 4.01)`: 2.01 is 48.24 ticks, so a pass's first tick is grid beat
+/// 49 / 24 and the Song Position is the nearest sixteenth of 2.01 (8.04, so
+/// 8), as after any locate.
+#[test]
+fn an_off_grid_loop_inside_a_ramp_ticks_from_the_next_grid_beat() {
+    for block in [64, 100, 512] {
+        check_loop_in_ramp(2.01, 4.01, 8, block);
     }
 }
