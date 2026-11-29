@@ -14,6 +14,9 @@ use tutti_plugin_types::{MAX_FAULTS, ProcessOutput};
 /// holds, each fault, and a failed piece's text.
 const ROOM: usize = 4 + MAX_FAULTS + 1;
 
+/// The texts a block can log: its causes, and [`MORE`] when they overflowed.
+const NAMED: usize = ROOM + 1;
+
 /// What the record says of each count a Processor leaves in its
 /// `ProcessOutput`.
 const PARAMS_REFUSED: &str = "the plugin refused a parameter write";
@@ -30,7 +33,7 @@ type Cause = (RtLevel, &'static str, u64);
 /// The causes of the block in progress and the texts of the last block's.
 pub(super) struct Causes {
     now: ArrayVec<Cause, ROOM>,
-    last: ArrayVec<&'static str, ROOM>,
+    last: ArrayVec<&'static str, NAMED>,
     // A cause that found no room in `now`.
     more: bool,
     // Whether a piece of this block ran or failed, and was answered: a block that did not leaves
@@ -55,8 +58,8 @@ impl Causes {
         self.answered = false;
     }
 
-    /// Takes in a piece the Processor ran or failed: the counts and faults in `out`, and
-    /// the failure's text if it failed. A cause already in the block adds to
+    /// Takes in a piece the Processor ran or failed: the counts in `out` if it
+    /// ran, its faults, and the failure's text if it failed. A cause already in the block adds to
     /// its count.
     pub(super) fn take(&mut self, out: &ProcessOutput, failure: Option<&'static str>) {
         self.answered |= !out.unanswered() || failure.is_some();
@@ -66,8 +69,10 @@ impl Causes {
             (ENTRY_REFUSED, out.entries_refused()),
             (HARMONY_LOST, out.harmony_lost()),
         ];
+        // The node counts a piece's counts only when it ran, so a failed
+        // piece's are not named: the record follows the count.
         for (text, n) in counts {
-            if n > 0 {
+            if n > 0 && failure.is_none() {
                 self.add(RtLevel::Warn, text, n as u64);
             }
         }
@@ -90,18 +95,56 @@ impl Causes {
     /// Ends the block: logs each cause the last block did not have, and keeps
     /// this block's as the last's.
     pub(super) fn finish<F: Float>(&mut self, io: &Io<'_, F>) {
+        self.edge(|level, text, n| {
+            io.log_plugin(level, text, Offset::ZERO, &[("count", RtValue::U64(n))]);
+        });
+    }
+
+    /// Gives `log` each cause of the block the last block did not have, and
+    /// keeps this block's as the last's. An unanswered block keeps the last's.
+    fn edge(&mut self, mut log: impl FnMut(RtLevel, &'static str, u64)) {
         if !self.answered {
             return;
         }
         let more = [(RtLevel::Warn, MORE, 1)];
         let named = self.now.iter().chain(self.more.then_some(&more[0]));
-        let mut keep = ArrayVec::<&'static str, ROOM>::new();
+        let mut keep = ArrayVec::<&'static str, NAMED>::new();
         for &(level, text, n) in named {
             if !self.last.contains(&text) {
-                io.log_plugin(level, text, Offset::ZERO, &[("count", RtValue::U64(n))]);
+                log(level, text, n);
             }
-            let _ = keep.try_push(text);
+            // `now` holds at most ROOM and MORE is one more: every text fits.
+            keep.push(text);
         }
         self.last = keep;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// One block whose pieces fail with more distinct texts than the block
+    /// has room for, and what it logs.
+    fn overflowing_block(causes: &mut Causes) -> Vec<&'static str> {
+        const TEXTS: [&str; ROOM + 2] = ["a", "b", "c", "d", "e", "f", "g", "h", "i"];
+        causes.begin();
+        for why in TEXTS {
+            causes.take(&ProcessOutput::default(), Some(why));
+        }
+        let mut logged = Vec::new();
+        causes.edge(|_, text, _| logged.push(text));
+        logged
+    }
+
+    /// **An overflow is logged once while it lasts**: the first overflowing
+    /// block logs its causes and [`MORE`], the next logs nothing.
+    #[test]
+    fn an_overflow_that_lasts_logs_more_once() {
+        let mut causes = Causes::new();
+        let first = overflowing_block(&mut causes);
+        assert_eq!(first.len(), NAMED, "every cause with room, then MORE");
+        assert_eq!(first.last(), Some(&MORE));
+        assert!(overflowing_block(&mut causes).is_empty(), "nothing new");
     }
 }

@@ -556,7 +556,6 @@ fn process::ProcessOutput::fault
 fn process::ProcessOutput::faults
 fn process::ProcessOutput::harmony_lost
 fn process::ProcessOutput::input_refused
-fn process::ProcessOutput::mark_answered
 fn process::ProcessOutput::mark_unanswered
 fn process::ProcessOutput::merge_faults
 fn process::ProcessOutput::midi_dropped

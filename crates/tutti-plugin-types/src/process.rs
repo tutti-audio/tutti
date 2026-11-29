@@ -237,16 +237,9 @@ impl ProcessOutput {
     /// Says this call cannot tell what happened to the block's faults and
     /// refusals yet: a Processor whose host answers a chunk or two late has
     /// nothing to report for a call that collected no answer, which is not a
-    /// call without faults. [`mark_answered`](Self::mark_answered) takes it back.
-    /// Reset by [`clear`](Self::clear).
+    /// call without faults. Reset by [`clear`](Self::clear).
     pub fn mark_unanswered(&mut self) {
         self.unanswered = true;
-    }
-
-    /// Says the call has its answer: what its counts and faults hold is what
-    /// happened.
-    pub fn mark_answered(&mut self) {
-        self.unanswered = false;
     }
 
     /// Whether the call is [`mark_unanswered`](Self::mark_unanswered): its counts
@@ -475,18 +468,15 @@ mod tests {
         assert!(!out.params_unsent());
     }
 
-    /// **`mark_answered` takes back `mark_unanswered`, and `clear` resets it**:
+    /// **`clear` resets `mark_unanswered`**:
     /// a served call that collected no reply is not a call without faults, and
     /// the node must not read it as one.
     #[test]
-    fn unanswered_is_taken_back_and_cleared() {
+    fn unanswered_is_cleared() {
         let mut out = ProcessOutput::default();
         assert!(!out.unanswered());
         out.mark_unanswered();
         assert!(out.unanswered());
-        out.mark_answered();
-        assert!(!out.unanswered());
-        out.mark_unanswered();
         out.clear();
         assert!(!out.unanswered());
     }

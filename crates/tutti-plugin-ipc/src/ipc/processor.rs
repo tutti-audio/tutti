@@ -72,8 +72,6 @@ impl IpcProcessor {
 
 impl Processor for IpcProcessor {
     fn process<S: Float>(&mut self, io: &mut PluginIo<'_, S>) -> PluginResult<()> {
-        // Told when this call collects a chunk that has been answered.
-        io.out.mark_unanswered();
         let mut piece = Piece {
             ctx: io.ctx,
             out: &mut *io.out,
@@ -83,12 +81,16 @@ impl Processor for IpcProcessor {
             params: &mut self.params,
             over: 0,
             said: BlockStatus::Continue,
+            answered: false,
         };
         self.batcher
             .process(self.link.bridge.audio(), &mut io.buffer, &mut piece);
         let carries = carries_input(piece.ctx, io.buffer.split().0);
         let over = piece.over;
         let said = piece.said;
+        if !piece.answered {
+            io.out.mark_unanswered();
+        }
         // **A sleep is applied only to a piece that gave the plugin nothing.**
         // The status is the plugin's word on the chunk collected at this
         // piece's start, whose input is a chunk behind; this piece's input and
@@ -193,6 +195,8 @@ struct Piece<'a> {
     over: u64,
     /// What the plugin said at the end of the chunk collected in this call.
     said: BlockStatus,
+    /// Whether this call collected a chunk the server answered.
+    answered: bool,
 }
 
 /// Whether a piece hands the plugin anything a sleeping plugin would wake
@@ -328,7 +332,7 @@ impl Chunks for Piece<'_> {
     }
 
     fn refusals(&mut self, refusals: Refusals) {
-        self.out.mark_answered();
+        self.answered = true;
         refusals.count_in(self.out);
     }
 
@@ -417,6 +421,7 @@ mod tests {
                 params: &mut params,
                 over: 0,
                 said: BlockStatus::Continue,
+                answered: false,
             };
             piece.take(0, 64, 0);
             over += piece.over;
@@ -474,6 +479,7 @@ mod tests {
             params: &mut params,
             over: 0,
             said: BlockStatus::Continue,
+            answered: false,
         };
         assert_no_alloc::assert_no_alloc(|| piece.take(0, 64, 64));
         let at: Vec<i32> = pending
@@ -500,6 +506,7 @@ mod tests {
             params: &mut params,
             over: 0,
             said: BlockStatus::Continue,
+            answered: false,
         };
         assert_no_alloc::assert_no_alloc(|| piece.take(0, 64, 128));
         assert_eq!(out.harmony_lost(), 2 * tutti_plugin_types::HARMONY_CAPACITY);

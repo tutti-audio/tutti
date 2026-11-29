@@ -100,7 +100,8 @@ impl Faults {
             *count = count.saturating_add(n);
         } else {
             // One slot for each variant: a new fault always has room.
-            let _ = self.causes.try_push((fault, n));
+            let pushed = self.causes.try_push((fault, n));
+            debug_assert!(pushed.is_ok(), "MAX_FAULTS is below the variant count");
         }
     }
 
