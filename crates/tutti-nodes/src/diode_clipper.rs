@@ -298,7 +298,7 @@ mod tests {
     #[test]
     fn the_drive_is_settable_by_unit_param_and_the_pair_clips() {
         let mut n = node(5_000.0, 0.0);
-        let (a, b, _) = drive_step_amplitudes(&mut n, 20.0);
+        let (a, b, _) = drive_step_amplitudes(&mut n, Db::new(20.0));
         assert!(b > a && b < 2.0 * a, "{a} -> {b}");
     }
 }

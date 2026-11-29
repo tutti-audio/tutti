@@ -395,19 +395,19 @@ pub(crate) fn assert_modulated_shape(shape: &Shape) {
 }
 
 /// The 1 kHz amplitude of a half-scale sine through `node`, before and after the node's
-/// `GainDb` param is set to `to_db`: `(before, after, the render after)`. A settled
+/// `GainDb` param is set to `to`: `(before, after, the render after)`. A settled
 /// stretch of 2400 frames is measured.
 #[track_caller]
 pub(crate) fn drive_step_amplitudes<N: Node + ParamNode>(
     node: &mut N,
-    to_db: f64,
+    to: Db,
 ) -> (f64, f64, Vec<f32>) {
     let x: Vec<f32> = sine::<f32>(1_000.0, 48_000.0, 4_800)
         .iter()
         .map(|v| v * 0.5)
         .collect();
     let before = render_chunked(node, std::slice::from_ref(&x), 256).remove(0);
-    assert!(node.param_set().set(UnitParam::GainDb, to_db));
+    assert!(node.param_set().set(UnitParam::GainDb, to.get()));
     let _ = drive_block(node, &[&x[..64]]);
     let after = render_chunked(node, &[x], 256).remove(0);
     let at = |y: &[f32]| amplitude_at(&y[2_400..], Hz::new(1_000.0), RATE);

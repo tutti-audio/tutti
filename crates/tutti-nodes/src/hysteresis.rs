@@ -251,7 +251,7 @@ mod tests {
     #[test]
     fn the_drive_is_settable_by_unit_param_and_the_material_saturates() {
         let mut n = node(0.0);
-        let (a, b, after) = drive_step_amplitudes(&mut n, 18.0);
+        let (a, b, after) = drive_step_amplitudes(&mut n, Db::new(18.0));
         assert!(b > a && b < 7.94 * a, "{a} -> {b}");
         assert!(
             after.iter().all(|v| v.abs() < 1.1),
