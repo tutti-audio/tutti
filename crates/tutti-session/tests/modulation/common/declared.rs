@@ -6,7 +6,7 @@
 
 use tutti_buffers::ChannelLayout;
 use tutti_graph::{Cx, Event, Io, Node, OutEvents, Prepare, Shape, Status, declare_params};
-use tutti_modulation::Lfo;
+use tutti_modulation::{Law, Lfo};
 use tutti_session::{
     Declarations, Graph, MainOutput, Mention, ModulatorDecl, NodeDecl, RangeDecl, Session,
     WireStart,
@@ -34,10 +34,17 @@ pub(crate) fn settle(s: &mut Session) {
 /// A level node at 0.5 on `0..=1`, an LFO of four cycles a second routed into
 /// its cutoff at `depth`, and the node on the main output.
 pub(crate) fn lfo_patch(depth: f64) -> Parts {
+    lfo_patch_in(depth, 1.0, Law::Linear)
+}
+
+/// `lfo_patch` with the range `0..=top` and the route's `curve`.
+pub(crate) fn lfo_patch_in(depth: f64, top: f64, curve: Law) -> Parts {
     let level = NodeDecl::new("level", LevelConfig::new());
     let lfo = ModulatorDecl::lfo("lfo", Lfo::sine().rate(BeatsPerCycle::of(0.5)));
-    let range = RangeDecl::new(level.ends().cutoff(), Hz::new(0.0)..=Hz::new(1.0)).unwrap();
-    let route = lfo.modulate(level.ends().cutoff(), Bipolar::of(depth));
+    let range = RangeDecl::new(level.ends().cutoff(), Hz::new(0.0)..=Hz::new(top)).unwrap();
+    let route = lfo
+        .modulate(level.ends().cutoff(), Bipolar::of(depth))
+        .curve(curve);
     let wire = Mention::new("level").connect(MainOutput).unfaded();
     let mut d = Parts::default();
     d.extend([level]);

@@ -38,7 +38,7 @@ pub use modulation::{
     AudioFeed, AutomateDecl, End, Ends, GainEnd, MixEnd, ModEnd, Modulation, ModulatorDecl,
     ParamEnd, RangeDecl,
 };
-pub(crate) use modulation::{Feed, Kind as ModKind, ModDecls, Placed, end_of};
+pub(crate) use modulation::{Curve, Feed, Kind as ModKind, ModDecls, Placed, end_of};
 pub use wire::WireEnds;
 pub(crate) use wire::{WireDecl, WireId};
 

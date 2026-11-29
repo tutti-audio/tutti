@@ -269,6 +269,9 @@ pub(crate) trait AutomationCell: Send + Sync + 'static {
 
     /// The cell as the [`Automation`] of its unit.
     fn as_any(&self) -> &dyn Any;
+
+    /// The cell as an owned `dyn Any`.
+    fn into_any(self: Arc<Self>) -> Arc<dyn Any + Send + Sync>;
 }
 
 impl<U: crate::Scalar> AutomationCell for Automation<U> {
@@ -277,6 +280,10 @@ impl<U: crate::Scalar> AutomationCell for Automation<U> {
     }
 
     fn as_any(&self) -> &dyn Any {
+        self
+    }
+
+    fn into_any(self: Arc<Self>) -> Arc<dyn Any + Send + Sync> {
         self
     }
 }

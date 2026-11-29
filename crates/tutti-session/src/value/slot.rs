@@ -929,6 +929,12 @@ impl<C: Held> PublishedSlot<C> {
             pending: Mutex::new(None),
         })
     }
+
+    /// Drops the staged value, if there is one: a value written to the cell
+    /// directly wins over a write not yet published.
+    pub(crate) fn discard_pending(&self) {
+        *self.pending.lock() = None;
+    }
 }
 
 impl<C: Held> Slot<C::Value> for PublishedSlot<C> {
