@@ -3812,6 +3812,7 @@ dependencies = [
  "js-sys",
  "tutti",
  "tutti-buffers",
+ "tutti-coremidi-ffi",
  "tutti-graph",
  "tutti-midi-device",
  "tutti-midi-hardware",

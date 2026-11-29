@@ -3,25 +3,39 @@
 //! same `navigator`. The node suite (`tests/web`) drives a mock; this one checks the browser's own
 //! answers and that the `web-sys` bindings the backend calls match them.
 //!
-//! It runs on Windows, where Chrome grants access with no kernel module and lists the GS
-//! Wavetable Synth, an output with no input beside it: the suite needs that one output.
+//! It runs on macOS, where `examples/virtual_loopback.rs` publishes a CoreMIDI virtual source and
+//! destination under one name before the suite starts. Chrome lists that name as an input and as
+//! an output, and a message sent to the output comes back from the input.
 #![cfg(target_arch = "wasm32")]
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use js_sys::wasm_bindgen::{JsCast, JsValue};
 use js_sys::{Array, Function, Object, Promise, Reflect};
+use tutti_buffers::MaxBlock;
+use tutti_graph::{
+    Editor, EventCapacity, EventEdge, EventInputPort, EventOutputPort, ForkByClone, NodeKey,
+    Offset, Prepare, Shape, TransportPosition,
+};
 use tutti_midi_device::PortDirection;
-use tutti_midi_hardware::{HardwareMidiInputs, MidiHardwareConfig, MidiSession};
+use tutti_midi_hardware::{Connected, HardwareMidiInputs, MidiHardwareConfig, MidiSession};
 use tutti_midi_runtime::{InputInlets, Outgoing, SendAt};
 use tutti_ump::Ump;
+use tutti_units::{SampleRate, Samples};
 use wasm_bindgen_futures::JsFuture;
 use wasm_bindgen_test::{wasm_bindgen_test, wasm_bindgen_test_configure};
 
+#[path = "../common/hear.rs"]
+mod hear;
+
+use hear::{Hear, Heard};
+
 wasm_bindgen_test_configure!(run_in_browser);
 
-/// The OS's name for the synth.
-const SYNTH: &str = "Microsoft GS Wavetable Synth";
+/// The name `examples/virtual_loopback.rs` gives its virtual endpoints, listed as an input and as
+/// an output.
+const LOOPBACK: &str = "tutti web test loopback";
 
 fn get(object: &JsValue, key: &str) -> JsValue {
     Reflect::get(object, &JsValue::from_str(key)).unwrap_or_else(|_| panic!("`{key}` is readable"))
@@ -54,9 +68,9 @@ async fn access(options: &[(&str, bool)]) -> JsValue {
         .unwrap_or_else(|e| panic!("the request rejected with {}", error_name(&e)))
 }
 
-/// The ports of the access's `outputs` map, each with the key it is listed by.
-fn outputs(access: &JsValue) -> Vec<(String, JsValue)> {
-    let map = get(access, "outputs");
+/// The ports of one of the access's maps (`inputs`, `outputs`), each with the key it is listed by.
+fn ports(access: &JsValue, map: &str) -> Vec<(String, JsValue)> {
+    let map = get(access, map);
     Array::from(&call(&map, "entries", &[]))
         .iter()
         .map(|entry| {
@@ -64,29 +78,6 @@ fn outputs(access: &JsValue) -> Vec<(String, JsValue)> {
             (pair.get(0).as_string().expect("a string key"), pair.get(1))
         })
         .collect()
-}
-
-/// The names of the access's output ports, for a failure to show what Chrome listed.
-fn output_names(access: &JsValue) -> Vec<String> {
-    outputs(access)
-        .iter()
-        .filter_map(|(_, port)| get(port, "name").as_string())
-        .collect()
-}
-
-/// The synth's output port of a fresh access.
-async fn synth() -> (JsValue, JsValue) {
-    let access = access(&[]).await;
-    let (_, port) = outputs(&access)
-        .into_iter()
-        .find(|(_, port)| get(port, "name").as_string().as_deref() == Some(SYNTH))
-        .unwrap_or_else(|| {
-            panic!(
-                "the access lists an output named {SYNTH}, not {:?}",
-                output_names(&access)
-            )
-        });
-    (access, port)
 }
 
 /// **`requestMIDIAccess` returns a Promise at once, resolves with a new `MIDIAccess` on each call
@@ -133,36 +124,45 @@ async fn a_request_resolves_with_a_new_access_each_time() {
     assert!(Object::is(&get(&first, "onstatechange"), &handler));
 }
 
-/// **The access lists the synth in `outputs`, a map keyed by port id, as an `output` port in the
-/// `connected` state with an id of its own.**
+/// **The access lists the system's ports in two maps keyed by port id, each port with its
+/// direction's `type`, a unique id and the `connected` state.**
 ///
-/// Spec: webmidi/5.2#1, webmidi/5.3/outputs#1, webmidi/5.4/id#3, webmidi/5.4/type#2, webmidi/5.4.3/output#1, webmidi/5.4.4/connected#1, webmidi/5.4/onstatechange#2
+/// Spec: webmidi/5.1#1, webmidi/5.2#1, webmidi/5.3/inputs#1, webmidi/5.3/outputs#1, webmidi/5.4/id#3, webmidi/5.4/type#2, webmidi/5.4/type#3, webmidi/5.4.3/input#1, webmidi/5.4.3/output#1, webmidi/5.4.4/connected#1, webmidi/5.4.1/onmidimessage#1, webmidi/5.4/onstatechange#2
 #[wasm_bindgen_test]
-async fn the_outputs_map_lists_the_synth_by_id() {
+async fn the_maps_list_connected_ports_by_id() {
     let access = access(&[]).await;
-    let outputs = outputs(&access);
-    let mut ids = Vec::new();
-    for (key, port) in &outputs {
-        assert_eq!(
-            &get(port, "id").as_string().unwrap(),
-            key,
-            "keyed by its id"
-        );
-        assert_eq!(get(port, "type").as_string().as_deref(), Some("output"));
-        assert_eq!(get(port, "state").as_string().as_deref(), Some("connected"));
+    let inputs = ports(&access, "inputs");
+    let outputs = ports(&access, "outputs");
+    for (map, list) in [("inputs", &inputs), ("outputs", &outputs)] {
         assert!(
-            Reflect::has(port, &"onstatechange".into()).unwrap(),
-            "a port supports statechange"
+            list.iter()
+                .any(|(_, port)| get(port, "name").as_string().as_deref() == Some(LOOPBACK)),
+            "the loopback is listed in {map}"
         );
-        ids.push(key.clone());
     }
-    assert!(
-        outputs
-            .iter()
-            .any(|(_, port)| get(port, "name").as_string().as_deref() == Some(SYNTH)),
-        "the synth is listed among {:?}",
-        output_names(&access)
-    );
+    let mut ids = Vec::new();
+    for (kind, list) in [("input", &inputs), ("output", &outputs)] {
+        for (key, port) in list {
+            assert_eq!(
+                &get(port, "id").as_string().unwrap(),
+                key,
+                "keyed by its id"
+            );
+            assert_eq!(get(port, "type").as_string().as_deref(), Some(kind));
+            assert_eq!(get(port, "state").as_string().as_deref(), Some("connected"));
+            assert!(
+                Reflect::has(port, &"onstatechange".into()).unwrap(),
+                "a port supports statechange"
+            );
+            ids.push(key.clone());
+        }
+    }
+    for (_, port) in &inputs {
+        assert!(
+            Reflect::has(port, &"onmidimessage".into()).unwrap(),
+            "an input supports midimessage"
+        );
+    }
     let count = ids.len();
     ids.sort();
     ids.dedup();
@@ -176,8 +176,12 @@ async fn the_outputs_map_lists_the_synth_by_id() {
 ///
 /// Spec: webmidi/5.4/open#5, webmidi/5.4/open#6, webmidi/5.4/open#18, webmidi/5.4/close#5, webmidi/5.4/close#6, webmidi/5.4/close#16, webmidi/5.4.5/open#1, webmidi/5.4.5/closed#1, webmidi/5.4.5/closed#2, webmidi/5.4.2/send#3, webmidi/5.4.2/send#6
 #[wasm_bindgen_test]
-async fn the_synth_opens_and_closes_with_events_and_send_checks_its_data() {
-    let (access, port) = synth().await;
+async fn a_port_opens_and_closes_with_events_and_send_checks_its_data() {
+    let access = access(&[]).await;
+    let (_, port) = ports(&access, "outputs")
+        .into_iter()
+        .find(|(_, port)| get(port, "name").as_string().as_deref() == Some(LOOPBACK))
+        .expect("the loopback is listed as an output");
     let id = get(&port, "id").as_string().unwrap();
     let connection = |port: &JsValue| get(port, "connection").as_string();
     // What each `statechange` carried: the event's port id and connection.
@@ -246,16 +250,20 @@ async fn the_synth_opens_and_closes_with_events_and_send_checks_its_data() {
     assert_eq!(seen("access")[1], format!("{id}:closed"));
 }
 
-/// **The backend lists the outputs the page lists and opens the synth's output over the real
-/// `navigator`, and a Note On sent to it is accepted.** The backend is one per page, so the
-/// whole session runs in one test.
+/// **The backend lists the ports the page lists, and a Note On sent to the loopback port comes
+/// back through the input's inlet as the type 2 UMP of that note.** The backend is one per page,
+/// so the whole session runs in one test. The input's callback reads the browser's
+/// `MIDIMessageEvent`, whose `data` is a `Uint8Array` of one message.
+///
+/// Spec: webmidi/5.4.2/send#1, webmidi/5.5#1, webmidi/5.5/data#1
 #[wasm_bindgen_test]
-async fn the_backend_lists_the_pages_outputs_and_opens_the_synth() {
+async fn the_backend_lists_the_pages_ports_and_loops_a_note_back() {
+    const RATE: f64 = 48_000.0;
     let executor = tutti_platform::Executor::new();
-    let inlets = InputInlets::new(tutti_graph::EventCapacity::of(64), Duration::ZERO);
-    let session = MidiSession::open(
+    let inlets = InputInlets::new(EventCapacity::of(64), Duration::ZERO);
+    let mut session = MidiSession::open(
         &executor,
-        HardwareMidiInputs::new(inlets),
+        HardwareMidiInputs::new(Arc::clone(&inlets)),
         MidiHardwareConfig::new(),
     )
     .expect("the session opens");
@@ -263,37 +271,76 @@ async fn the_backend_lists_the_pages_outputs_and_opens_the_synth() {
     let started = session.start().await.expect("Chrome grants the start");
 
     let page = access(&[]).await;
-    let mut page_names: Vec<String> = outputs(&page)
+    let mut page_names: Vec<String> = ["inputs", "outputs"]
         .into_iter()
+        .flat_map(|map| ports(&page, map))
         .map(|(_, port)| get(&port, "name").as_string().expect("a name"))
         .collect();
     page_names.sort();
-    let listed = devices.list();
-    let mut names: Vec<String> = listed
-        .iter()
-        .filter(|d| d.direction == PortDirection::Output)
-        .map(|d| d.name.clone())
-        .collect();
+    let mut listed = devices.list();
+    let mut names: Vec<String> = listed.iter().map(|d| d.name.clone()).collect();
     names.sort();
     assert_eq!(names, page_names, "the backend lists what the page lists");
 
-    let synth = listed
-        .iter()
-        .find(|d| d.name == SYNTH)
-        .unwrap_or_else(|| panic!("the backend lists {SYNTH}, not {listed:?}"));
+    listed.retain(|d| d.name.contains(LOOPBACK));
+    let id_of = |direction| {
+        listed
+            .iter()
+            .find(|d| d.direction == direction)
+            .expect("the loopback is listed both ways")
+            .id
+            .clone()
+    };
+    let Connected::Opened(inlet) = session
+        .connect_input(started, &id_of(PortDirection::Input))
+        .expect("the input connects")
+    else {
+        panic!("a new input opens");
+    };
     let mut sink = session
-        .connect_output(started, &synth.id)
+        .connect_output(started, &id_of(PortDirection::Output))
         .expect("the output opens");
-    assert!(sink.is_alive());
-    let note_on = Ump([0x2090_3C64, 0, 0, 0]);
-    let batch = [Outgoing::new(
-        tutti_graph::Offset::ZERO,
-        SendAt::Now,
-        note_on,
-    )];
-    assert_eq!(sink.queue_timed(&batch).packets(), 1);
-    assert!(
-        sink.is_alive(),
-        "a send the browser accepted keeps it alive"
+
+    let (mut editor, mut graph) = Editor::new(Prepare::new(
+        SampleRate::of(RATE),
+        MaxBlock::of(Samples::new(512)),
+    ));
+    let heard = Heard::default();
+    editor.insert(
+        NodeKey(1),
+        "hear",
+        ForkByClone(Hear(
+            heard.clone(),
+            Shape::EMPTY.events(1, 0).event_inputs().collect(),
+        )),
     );
+    editor.insert(NodeKey(2), "inlet", inlet);
+    editor
+        .connect_events(
+            EventInputPort::new(NodeKey(1), 0),
+            EventEdge::Direct(EventOutputPort::new(NodeKey(2), 0)),
+        )
+        .unwrap();
+    editor.commit().expect("commits");
+
+    let note_on = Ump([0x2090_3C64, 0, 0, 0]);
+    let batch = [Outgoing::new(Offset::ZERO, SendAt::Now, note_on)];
+    assert_eq!(sink.queue_timed(&batch).packets(), 1);
+    // The note arrives as a browser task: render a block per turn of the event loop until it is
+    // heard. The bound only guards a hang.
+    for _ in 0..400 {
+        graph.process(512, &TransportPosition::default(), &[], &mut []);
+        if !heard.0.lock().unwrap().is_empty() {
+            break;
+        }
+        gloo_timers::future::TimeoutFuture::new(25).await;
+    }
+    let notes: Vec<_> = heard
+        .0
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|&(_, ump)| ump)
+        .collect();
+    assert_eq!(notes, [note_on]);
 }

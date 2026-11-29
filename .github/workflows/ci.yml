@@ -170,18 +170,18 @@ jobs:
         run: cargo xtask test-wasm
 
   # The Web MIDI code in the runner's own headless Chrome, with no mock (`testing/tutti-web-test/tests/browser`):
-  # what `requestMIDIAccess` answers, the output port it lists (opened, closed, sent to) and the backend over the
-  # same `navigator`. On Windows because Chrome on Linux needs the ALSA sequencer, which the hosted Linux runners'
-  # kernel lacks. The port is the GS Wavetable Synth, which opens only with an audio endpoint, so the virtual audio
-  # driver goes in first, as in `clippy (windows)`. The synth is an output with no input beside it, so the suite has
-  # no input or loopback case. `webdriver.json` turns off Chrome's WinRT MIDI backend (`MidiManagerWinrt`) so it
-  # lists through WinMM: the WinRT one leaves out the software synth, the only port a hosted runner has. The runner ships Chrome and a chromedriver of one version (`CHROMEWEBDRIVER`). It runs
-  # when the Web MIDI code, its harness, the lock or this file changes.
+  # what `requestMIDIAccess` answers, the ports it lists (opened, closed, sent to, looped back) and the backend over
+  # the same `navigator`. On macOS because a hosted runner needs a real MIDI port for Chrome to list: Chrome on Linux
+  # needs the ALSA sequencer, which the hosted kernel lacks, and Chrome on Windows hides the GS Wavetable Synth, the
+  # only port there. `examples/virtual_loopback.rs` publishes a CoreMIDI source and destination under one name, so
+  # Chrome lists it as an input and as an output and a note sent out comes back in. The runner ships Chrome and a
+  # chromedriver of one version (`CHROMEWEBDRIVER`). It runs when the Web MIDI code, its harness, the lock or this
+  # file changes.
   web-browser:
     name: test (wasm32, chrome)
     needs: changes
     if: needs.changes.outputs.code == 'true' && needs.changes.outputs.full == 'true' && needs.changes.outputs.web_midi == 'true'
-    runs-on: windows-latest
+    runs-on: macos-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
@@ -194,37 +194,24 @@ jobs:
         with:
           # `cargo xtask test-web-browser` refuses a runner that does not match Cargo.lock's wasm-bindgen.
           tool: wasm-bindgen@0.2.130
-      # Keyed by the pin in the script, so a vendor swap breaks only a cold cache.
-      - uses: actions/cache@v6
-        with:
-          path: ${{ runner.temp }}/vbcable-cache
-          key: vbcable-pack46-bc44e8974191a5a2427d6c979e2dab08dbb09925f3f435dfa2f0ba3e45b6eb90
-      - name: Virtual audio endpoint
-        timeout-minutes: 5
-        shell: pwsh
-        run: ./.github/scripts/install-virtual-audio.ps1
       # Chrome and its chromedriver must both be there and share a major version.
       - name: Chrome and chromedriver
-        shell: pwsh
         run: |
-          $chrome = 'C:\Program Files\Google\Chrome\Application\chrome.exe'
-          $driver = Join-Path $env:CHROMEWEBDRIVER 'chromedriver.exe'
-          foreach ($p in $chrome, $driver) { if (-not (Test-Path $p)) { throw "missing: $p" } }
-          $chromeVersion = (Get-Item $chrome).VersionInfo.ProductVersion
-          $driverVersion = ((& $driver --version) -split ' ')[1]
-          Write-Host "chrome $chromeVersion, chromedriver $driverVersion"
-          if ($chromeVersion.Split('.')[0] -ne $driverVersion.Split('.')[0]) { throw 'chrome and chromedriver differ in major version' }
-          "CHROMEDRIVER=$driver" >> $env:GITHUB_ENV
-      # The WinMM output devices, so a failing run says whether the synth or Chrome's listing is missing.
-      - name: WinMM outputs
-        shell: pwsh
-        run: |
-          Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class WinMm { [DllImport("winmm.dll")] public static extern uint midiOutGetNumDevs(); [DllImport("winmm.dll", CharSet = CharSet.Unicode)] public static extern uint midiOutGetDevCapsW(UIntPtr id, byte[] caps, uint size); }'
-          $n = [WinMm]::midiOutGetNumDevs()
-          Write-Host "WinMM output devices: $n"
-          foreach ($i in 0..($n - 1)) { if ($n -gt 0) { $c = New-Object byte[] 84; [void][WinMm]::midiOutGetDevCapsW([UIntPtr]$i, $c, 84); Write-Host ("  {0}: {1}" -f $i, [Text.Encoding]::Unicode.GetString($c, 8, 64).Split([char]0)[0]) } }
+          chrome=$("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --version | awk '{print $3}')
+          driver_bin="$CHROMEWEBDRIVER/chromedriver"
+          test -x "$driver_bin"
+          driver=$("$driver_bin" --version | awk '{print $2}')
+          echo "chrome $chrome, chromedriver $driver"
+          test "${chrome%%.*}" = "${driver%%.*}"
+          echo "CHROMEDRIVER=$driver_bin" >> "$GITHUB_ENV"
+      # The helper prints `ready` once its endpoints exist: the read waits for that line, and fails if the helper
+      # exits without it. The helper then stays up for the suite.
       - name: test (wasm32, chrome)
-        run: cargo xtask test-web-browser
+        run: |
+          exec 3< <(cargo run --locked -p tutti-web-test --example virtual_loopback)
+          read -r -u 3 ready
+          test "$ready" = ready
+          cargo xtask test-web-browser
 
   # Lints what the Linux job cannot see: `#[cfg(windows)]` blocks, and casts that differ by platform (the vst3
   # bindings type SDK enum constants `c_uint` on unix and `c_int` on Windows). A native runner, because
