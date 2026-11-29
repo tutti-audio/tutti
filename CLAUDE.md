@@ -20,12 +20,13 @@ them that, never with a getter or a mechanical move. A PR that removes a finding
 a cycle's members, rewrites the list with `cargo xtask write-deslop-allow`, and its diff of
 the list adds no line it does not explain. It builds the workspace, so it is not in `gates`.
 
-`cargo xtask dupes` runs Code Buster's duplicate-block rule (a repeated block of 15 or
-more lines) against `.code-buster-baseline`, the repeated blocks on main. A PR adds no
-repeated block: share the logic through its owner, never a macro or helper that only
-hides the copy. A PR that removes one rewrites the baseline with `cargo xtask
-write-dupes-baseline` and lists in its body each baseline entry it adds or drops.
-`code-buster.toml` excludes generated sources.
+`cargo xtask dupes` runs Code Buster's duplicate-block rule against
+`.code-buster-baseline`, the repeated blocks on main. The rule finds one normalized
+block of 15 or more lines repeated; a copied run of short items passes it, so it is no
+proof a copy is absent. A PR adds no repeated block: share the logic through its owner,
+never a macro or helper that only hides the copy. A PR that removes one rewrites the
+baseline with `cargo xtask write-dupes-baseline` and lists in its body each baseline
+entry it adds or drops. `code-buster.toml` excludes generated sources.
 
 ```bash
 cargo build

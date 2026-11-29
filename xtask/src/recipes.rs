@@ -178,7 +178,6 @@ impl Step {
     }
 }
 
-/// `(name, arguments, what it does)`, in the justfile's order.
 /// `dupes`: Code Buster's duplicate-block findings, the ones `.code-buster-baseline`
 /// lists passing. `code-buster.toml` reports the maintainability group, which holds
 /// the rule, and excludes generated sources. `--no-cache` keeps the run off the
@@ -191,6 +190,7 @@ pub(crate) const DUPES: &str =
 pub(crate) const WRITE_DUPES_BASELINE: &str =
     "cb baseline create --only duplicate-block --no-cache";
 
+/// `(name, arguments, what it does)`, in the justfile's order.
 pub(crate) const RECIPES: &[(&str, &str, &str)] = &[
     (
         "test",
