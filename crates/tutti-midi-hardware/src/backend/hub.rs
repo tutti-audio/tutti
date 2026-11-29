@@ -360,9 +360,8 @@ fn look(watcher: &Shared) {
 pub(crate) struct Registry {
     watches: Mutex<Vec<(u64, Shared)>>,
     next: AtomicU64,
-    /// Runs the OS's notification callbacks (see [`contained`](Self::contained)).
-    /// Blown before the watches are failed: a watch that joins after it ends at
-    /// once.
+    /// Runs the OS's notification callbacks (see [`contained`](Self::contained));
+    /// a watch that joins after it blew ends at once.
     fuse: Fuse,
 }
 
