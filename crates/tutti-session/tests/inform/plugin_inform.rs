@@ -8,11 +8,16 @@
 //! **Build `plugin-server` and `plugin-probe` first**
 //! (`cargo build -p tutti-plugin-server -p tutti-plugin-probe`).
 
-use crate::loading::{LoadFrom as _, Perform as _, catalog_of};
+use crate::loading::{LoadFrom as _, OpenFrom as _, Perform as _, catalog_of};
 use tutti_buffers::{ChannelLayout, InterleavedMut, MaxBlock};
-use tutti_plugin_db::Hosting;
-use tutti_plugin_types::PluginRef;
-use tutti_session::{AnyPlugin, Key, MainOutput, ParamRef, RouteSpec, Session};
+use tutti_graph::NodeKey;
+use tutti_modulation::Macro;
+use tutti_plugin_db::{Catalog, Hosting};
+use tutti_plugin_types::{PluginId, PluginRef};
+use tutti_session::{
+    AnyPlugin, Declarations, Graph, Key, MainOutput, Mention, ModulatorDecl, ParamRef, PluginDecl,
+    RangeDecl, RouteSpec, Session, WireStart,
+};
 use tutti_shared_plugin::transcript::{Kind, Transcript, find_blob};
 use tutti_units::{Bipolar, Normalized, ParamId, Samples};
 
@@ -38,33 +43,72 @@ pub(crate) use cases;
 /// A session hosting the shared plugin's VST3 at one node.
 struct Rig {
     session: Session,
-    key: Key<AnyPlugin>,
+    node: NodeKey,
+    /// The node's typed key, when the plugin was added by hand: a declared
+    /// plugin has none.
+    key: Option<Key<AnyPlugin>>,
     _dir: tempfile::TempDir,
 }
 
+/// A session, and the catalog the shared plugin's VST3 loads from.
+fn session_and_catalog(hosting: Hosting) -> (Session, Catalog, PluginId, tempfile::TempDir) {
+    if hosting == Hosting::OutOfProcess {
+        tutti_fixtures::set_env("TUTTI_PLUGIN_SERVER", tutti_fixtures::plugin_server());
+    }
+    let module = tutti_fixtures::vst3_module();
+    let bundle = tutti_plugin_types::bundle::bundle_dir_of(
+        &module,
+        tutti_plugin_types::bundle::ModuleKind::Vst3,
+    )
+    .expect("a .vst3 bundle around the module");
+    let (catalog, id, dir) = catalog_of(&PluginRef::file(bundle.to_path_buf()));
+    let session = Session::builder()
+        .max_block(MaxBlock::of(Samples::new(BLOCK)))
+        .build()
+        .expect("an offline session builds");
+    (session, catalog, id, dir)
+}
+
 impl Rig {
+    /// The plugin added by hand to a node on the outputs.
     fn new(hosting: Hosting) -> Self {
-        if hosting == Hosting::OutOfProcess {
-            tutti_fixtures::set_env("TUTTI_PLUGIN_SERVER", tutti_fixtures::plugin_server());
-        }
-        let module = tutti_fixtures::vst3_module();
-        let bundle = tutti_plugin_types::bundle::bundle_dir_of(
-            &module,
-            tutti_plugin_types::bundle::ModuleKind::Vst3,
-        )
-        .expect("a .vst3 bundle around the module");
-        let (catalog, id, dir) = catalog_of(&PluginRef::file(bundle.to_path_buf()));
-        let mut session = Session::builder()
-            .max_block(MaxBlock::of(Samples::new(BLOCK)))
-            .build()
-            .expect("an offline session builds");
+        let (mut session, catalog, id, dir) = session_and_catalog(hosting);
         let (_, key) = session
             .load_from(tutti_fixtures::main_thread(), &catalog, &id, hosting, None)
             .expect("the shared plugin loads");
         session.graph().connect(key, MainOutput).unwrap();
         Self {
             session,
-            key,
+            node: key.erase(),
+            key: Some(key),
+            _dir: dir,
+        }
+    }
+
+    /// The plugin declared as the node `fx` on the outputs, with a lane that
+    /// holds the helper `depth` above where the plugin has it.
+    fn declared_driven_by(hosting: Hosting, depth: f64) -> Self {
+        let (mut session, catalog, id, dir) = session_and_catalog(hosting);
+        let loaded = session
+            .open_from(tutti_fixtures::main_thread(), &catalog, &id, hosting, None)
+            .expect("the shared plugin loads");
+        let fx = PluginDecl::new("fx", loaded);
+        let helper = fx.param(HELPER);
+        let source = ModulatorDecl::macro_("source", Macro(1.0));
+        let mut d = Declarations::<&'static str, Graph>::default();
+        d.extend([
+            RangeDecl::new(helper.clone(), Normalized::of(0.0)..=Normalized::of(1.0)).unwrap(),
+        ]);
+        d.extend([source.modulate(helper, Bipolar::of(depth))]);
+        d.extend([source]);
+        d.extend([Mention::new("fx").connect(MainOutput).unfaded()]);
+        d.extend([fx]);
+        session.patch(d).unwrap();
+        let node = session.plugins().next().expect("a plugin is hosted").node();
+        Self {
+            session,
+            node,
+            key: None,
             _dir: dir,
         }
     }
@@ -82,7 +126,7 @@ impl Rig {
     /// The host writes `value` to the helper, as the session's own writes do.
     fn write(&self, value: f64) {
         self.session
-            .plugin_view(self.key)
+            .plugin_view(self.node)
             .expect("hosted")
             .handle()
             .send_parameter(HELPER, Normalized::of(value))
@@ -92,7 +136,8 @@ impl Rig {
     /// A modulation lane that holds the helper `depth` above where the plugin
     /// has it.
     fn drive_by(&mut self, depth: f64) {
-        let helper = ParamRef::from(self.key.param(HELPER));
+        let key = self.key.expect("a plugin added by hand");
+        let helper = ParamRef::from(key.param(HELPER));
         let mut mods = self.session.mods_mut();
         mods.range_raw(helper, 0.0, 1.0).unwrap();
         let source = mods.macro_(1.0);
@@ -105,11 +150,15 @@ impl Rig {
     fn heard(&self) -> Vec<f64> {
         let state = self
             .session
-            .save_state(&self.key, tutti_plugin_types::StateUse::Project)
+            .plugin_view(self.node)
             .expect("hosted")
-            .perform(tutti_fixtures::main_thread())
+            .handle()
+            .save_state_on(
+                tutti_fixtures::main_thread(),
+                tutti_plugin_types::StateUse::Project,
+            )
             .expect("the plugin saves");
-        Transcript::parse(&find_blob(state.bytes()))
+        Transcript::parse(&find_blob(&state.bytes))
             .events
             .iter()
             .filter(|e| e.kind == Kind::HostValue && e.id == HELPER.get())
@@ -131,9 +180,8 @@ impl Rig {
 /// 0.25 above where the plugin has it, and blocks run: the plugin's controller
 /// is told 0.25, with no host write made.
 pub(crate) fn a_graph_driven_value_reaches_the_controller(hosting: Hosting) {
-    let mut rig = Rig::new(hosting);
+    let mut rig = Rig::declared_driven_by(hosting, 0.25);
     assert!(rig.heard().is_empty(), "nothing is told before the lane");
-    rig.drive_by(0.25);
     rig.until_heard(true, "the lane's value to reach the controller", |heard| {
         heard.last() == Some(&0.25)
     });
@@ -188,7 +236,7 @@ pub(crate) fn a_preset_load_between_automated_blocks_leaves_the_automations_valu
     let main = tutti_fixtures::main_thread();
     let preset = rig
         .session
-        .plugin_view(rig.key)
+        .plugin_view(rig.node)
         .expect("hosted")
         .presets(main)
         .iter()
@@ -196,7 +244,7 @@ pub(crate) fn a_preset_load_between_automated_blocks_leaves_the_automations_valu
         .expect("the plugin lists programs");
     let loaded = rig
         .session
-        .load_preset(&rig.key, &preset)
+        .load_preset(&rig.key.expect("a plugin added by hand"), &preset)
         .expect("a preset of the node's own plugin")
         .perform(main)
         .expect("the plugin takes it");

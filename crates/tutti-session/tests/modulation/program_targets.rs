@@ -2,10 +2,6 @@
 //! curve is staged, the update publishes it as one republish of the lanes it
 //! reaches, and a lane that republishes keeps its LFO's phase; a depth lands at
 //! once.
-//!
-//! The tests that read the lane's program itself (`Arc` identity, an LFO's
-//! anchor, a source's value targets) stay on `Session::mods_mut` until it is
-//! deleted: the declared surface names no lane. They are at the end.
 
 use crate::common;
 use crate::common::declared::{
@@ -17,19 +13,13 @@ use crate::offline::offline_48k;
 use std::sync::Arc;
 
 use tutti_buffers::{ChannelLayout, InterleavedMut};
-use tutti_modulation::{Law, LayerClock, Lfo, LfoRate, Polarity, Waveform};
-use tutti_modulation::{ProgramTime, RATE_ANCHOR_MARGIN};
+use tutti_modulation::RATE_ANCHOR_MARGIN;
+use tutti_modulation::{Law, Lfo, Polarity};
 use tutti_nodes::automation::{Breakpoint, Trajectory};
 use tutti_session::{
-    AutomateDecl, MainOutput, Mention, ModRouteId, ModSourceId, ModulatorDecl, NodeDecl, ParamRef,
-    RangeDecl, RouteSpec, Session, SourceError, ValueErrorKind, WireStart,
+    AutomateDecl, MainOutput, Mention, ModulatorDecl, NodeDecl, RangeDecl, Session, WireStart,
 };
-use tutti_units::{
-    Beat, BeatsPerCycle, Bipolar, Hz, PhaseIncrement, SamplePosition, SampleRate, UnitParam,
-};
-
-use crate::common::probe::ProbeUnit;
-use crate::mods::{frame, main_output, render as mods_render, rig, settle as settle_mods};
+use tutti_units::{Beat, BeatsPerCycle, Bipolar, Hz, PhaseIncrement};
 
 // ---------------------------------------------------------- declared --
 
@@ -302,29 +292,7 @@ fn a_depth_set_lands_at_once() {
     assert_holds(&mut s, 16, 500.0, "zero");
 }
 
-// ---------------------------------------------- on `Session::mods_mut` --
-
-/// A cutoff probe (knob 500, range `0..=1000`) on output 0 with `source`
-/// routed into it at `depth`, settled and rendered once. Returns the param and
-/// the route.
-fn scene(
-    s: &mut tutti_session::Session,
-    source: impl FnOnce(&mut tutti_session::Mods<'_>) -> ModSourceId,
-    depth: f64,
-) -> (ParamRef, ModSourceId, ModRouteId) {
-    let probe = s.graph().add(ProbeUnit::new(500.0));
-    main_output(s, &[probe.erase()]);
-    let cutoff = ParamRef::unit(probe, UnitParam::Cutoff);
-    let mut m = s.mods_mut();
-    m.range_raw(cutoff, 0.0, 1_000.0).unwrap();
-    let source = source(&mut m);
-    let route = m
-        .route(RouteSpec::new(source, cutoff, Bipolar::of(depth)))
-        .unwrap();
-    settle_mods(s);
-    mods_render(s, 1_024, 128);
-    (cutoff, source, route)
-}
+// ---------------------------------------------------------- helpers --
 
 /// A trajectory in `Hz` that moves linearly from `from` at beat 0 to `to` at
 /// beat 4.
@@ -335,151 +303,65 @@ fn ramp(from: f64, to: f64) -> Trajectory<Hz> {
     curve
 }
 
-/// The program the lane on `cutoff` holds now.
-fn program(s: &tutti_session::Session, cutoff: ParamRef) -> Arc<tutti_modulation::ControlProgram> {
-    let (_, lane) = s.mod_state().lane(cutoff.key()).expect("a lane");
-    lane.program()
-}
-
-/// The clock of the one layer of the lane's program.
-fn clock(s: &tutti_session::Session, cutoff: ParamRef) -> LayerClock {
-    program(s, cutoff).layers()[0].clock
-}
-
-/// **Two writes before an update publish the second, and a pair that ends
-/// where it began publishes nothing.**
-#[test]
-fn two_writes_before_an_update_publish_the_second_value_once() {
-    let mut s = rig(1);
-    let (cutoff, _, route) = scene(&mut s, |m| m.macro_(0.5), 0.4);
-    let settled = program(&s, cutoff);
-
-    s.set(route.polarity().to(Polarity::Unipolar)).unwrap();
-    s.set(route.polarity().to(Polarity::Bipolar)).unwrap();
-    let _ = s.update();
-    assert!(
-        Arc::ptr_eq(&program(&s, cutoff), &settled),
-        "the first write never reached the lane, and the second changes nothing"
-    );
-
-    s.set(route.curve().to(Law::Hold)).unwrap();
-    s.set(route.curve().to(Law::Smootherstep)).unwrap();
-    let _ = s.update();
-    assert_eq!(
-        program(&s, cutoff).layers()[0].amount.curve,
-        Law::Smootherstep
-    );
-    let published = program(&s, cutoff);
-    let _ = s.update();
-    assert!(
-        Arc::ptr_eq(&program(&s, cutoff), &published),
-        "an update with nothing written republishes nothing"
-    );
+/// A level at knob 500 on `0..=1000` under a sine of `hz` at depth 0.5, on the
+/// main output.
+fn sine_patch(hz: f64) -> Parts {
+    let level = NodeDecl::new("level", LevelConfig::new().cutoff(Hz::new(500.0)));
+    let lfo = ModulatorDecl::lfo("lfo", Lfo::sine().rate(Hz::new(hz)));
+    let mut d = Parts::default();
+    d.extend([RangeDecl::new(level.ends().cutoff(), Hz::new(0.0)..=Hz::new(1_000.0)).unwrap()]);
+    d.extend([lfo.modulate(level.ends().cutoff(), Bipolar::of(0.5))]);
+    d.extend([lfo]);
+    d.extend([Mention::new("level").connect(MainOutput).unfaded()]);
+    d.extend([level]);
+    d
 }
 
 /// **A rate set lands at the update with the LFO's phase continuing.** A 2 Hz
-/// sine set to 5 Hz is dated by an anchor, at which the layer is where 2 Hz
-/// left it (`2 * at / rate` cycles, not 0) and from which it advances 5
-/// cycles a second: the layer's cycles are continuous across the anchor and
-/// gain 5 over the next second.
+/// sine declared again at 5 Hz is dated by an anchor a margin past the frames
+/// already played (`RATE_ANCHOR_MARGIN`): before it the render is the 2 Hz sine,
+/// after it the sine of 5 Hz from where 2 Hz left the phase (`2 * at / rate`
+/// cycles, not 0), so the render is continuous across the anchor and advances 5
+/// cycles a second from it.
 #[test]
 fn an_lfo_rate_set_lands_at_the_update_and_the_phase_continues() {
-    let mut s = rig(1);
-    let (cutoff, lfo, _) = scene(&mut s, |m| m.lfo(Lfo::sine().rate(Hz::new(2.0))), 0.5);
-    assert!(matches!(
-        clock(&s, cutoff),
-        LayerClock::Seconds {
-            rate,
-            anchor: None,
-            ..
-        } if rate == Hz::new(2.0)
-    ));
+    let mut s = offline_48k();
+    s.patch(sine_patch(2.0)).unwrap();
+    settle(&mut s);
+    s.play().expect("room");
+    let played = 20 * BLOCK;
+    let _ = common::render(&mut s, 20, BLOCK);
 
-    s.set(lfo.rate().to(LfoRate::Hz(Hz::new(5.0)))).unwrap();
-    frame(&mut s);
-    let LayerClock::Seconds {
-        rate,
-        anchor: Some(anchor),
-        ..
-    } = clock(&s, cutoff)
-    else {
-        panic!("the new rate is dated by an anchor");
-    };
-    assert_eq!(rate, Hz::new(5.0));
-    assert_eq!(anchor.prev_rate, Hz::new(2.0));
-    let at = anchor.at.get() as f64;
-    let played = 1_024.0; // rendered before the update that dates the anchor
-    assert!(
-        at >= played + RATE_ANCHOR_MARGIN.get() as f64,
-        "the anchor is a margin past the frames already played"
-    );
-    assert!(
-        (anchor.phase - 2.0 * at / RATE).abs() < 1e-9,
-        "the anchor holds where 2 Hz left the phase: {} cycles",
-        anchor.phase
-    );
-
-    let layer = program(&s, cutoff).layers()[0].clone();
-    let cycles = |frame: f64| {
-        layer
-            .clock
-            .cycles(&ProgramTime {
-                beat: Beat::new(0.0),
-                play: SamplePosition::new(frame),
-                play_epoch: anchor.epoch,
-                rate: SampleRate::of(RATE),
-            })
-            .unwrap()
-    };
-    assert!((cycles(at - 4_800.0) - 2.0 * (at - 4_800.0) / RATE).abs() < 1e-9);
-    assert!((cycles(at) - 2.0 * at / RATE).abs() < 1e-9, "continuous");
-    assert!(
-        (cycles(at + RATE) - cycles(at) - 5.0).abs() < 1e-9,
-        "5 cycles in the next second"
-    );
-}
-
-/// **A target names what the source is.** A macro has a value and no rate, an
-/// LFO a rate and no value, and a route or source that was removed has none: a
-/// call that names one fails at the call, and `set_source` refuses a source
-/// of another kind, so a macro keeps its value target.
-#[test]
-fn a_target_the_source_does_not_have_is_refused_at_the_call() {
-    let mut s = rig(1);
-    let (cutoff, knob, route) = scene(&mut s, |m| m.macro_(0.5), 0.4);
-    fn refused<T>(r: Result<T, tutti_session::ValueError<&'static str>>) -> ValueErrorKind {
-        r.err().expect("refused").kind
-    }
-    assert_eq!(
-        refused(s.set(knob.rate().to(LfoRate::Hz(Hz::new(1.0))))),
-        ValueErrorKind::NoSuchTarget
-    );
-
-    assert!(matches!(
-        s.mods_mut().set_source(knob, Lfo::sine()),
-        Err(SourceError::ChangesKind { .. })
-    ));
-    s.set(knob.value().to(Bipolar::ZERO))
-        .expect("still a macro");
-    assert_eq!(
-        refused(s.set(knob.rate().to(LfoRate::Hz(Hz::new(1.0))))),
-        ValueErrorKind::NoSuchTarget,
-        "still no rate"
-    );
+    s.patch(sine_patch(5.0)).unwrap();
     let _ = s.update();
-    assert!(matches!(
-        program(&s, cutoff).layers()[0].wave,
-        Waveform::Const(_)
-    ));
-
-    s.mods_mut().remove_route(route).unwrap();
-    assert_eq!(
-        refused(s.set(route.curve().to(Law::Hold))),
-        ValueErrorKind::NoSuchTarget
-    );
-    s.mods_mut().remove_source(knob).unwrap();
-    assert_eq!(
-        refused(s.set(knob.rate().to(LfoRate::Hz(Hz::new(1.0))))),
-        ValueErrorKind::NoSuchTarget
+    let at = (played + RATE_ANCHOR_MARGIN.get()) as f64;
+    let blocks = (RATE_ANCHOR_MARGIN.get() + 12 * BLOCK) / BLOCK;
+    let out = common::render(&mut s, blocks, BLOCK);
+    let cycles = |f: f64| {
+        if f < at {
+            2.0 * f / RATE
+        } else {
+            2.0 * at / RATE + 5.0 * (f - at) / RATE
+        }
+    };
+    // A chord of the 5 Hz sine on the control grid, times the swing.
+    let h = std::f64::consts::TAU * 5.0 * STEP as f64 / RATE;
+    let tolerance = h * h / 8.0 * 500.0 + 1e-3;
+    let mut checked_after = 0;
+    for (i, &v) in out.iter().enumerate() {
+        let f = (played + i) as f64;
+        if f < DECLICK as f64 || (f - at).abs() < 2.0 * STEP as f64 {
+            continue;
+        }
+        let want = 500.0 + 500.0 * (std::f64::consts::TAU * cycles(f)).sin();
+        assert!(
+            (f64::from(v) - want).abs() < tolerance,
+            "frame {f} (anchor {at}): {v} vs {want}"
+        );
+        checked_after += usize::from(f > at);
+    }
+    assert!(
+        checked_after > 10 * BLOCK,
+        "the render runs past the anchor"
     );
 }

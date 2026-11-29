@@ -52,7 +52,11 @@ struct RouteValues {
     scale_depth: Option<Bipolar>,
     polarity: Polarity,
     curve: Law,
+    scale_polarity: Option<Polarity>,
 }
+
+/// A scale's polarity cell and the slot its writes are staged in.
+type ScalePolarity = (Arc<Declared<Polarity>>, Arc<PublishedSlot<Field<Polarity>>>);
 
 /// What the last patch declared of one route: the key it is known by, the
 /// cells its values are read from and written to, the values it declared
@@ -67,6 +71,9 @@ struct KeptRoute {
     /// patch so a write not yet published stands.
     polarity_slot: Arc<PublishedSlot<Field<Polarity>>>,
     curve_slot: Arc<PublishedSlot<Field<Law>>>,
+    /// The scale's polarity cell and its staging slot, while the route is
+    /// scaled.
+    scale_polarity: Option<ScalePolarity>,
     declared: RouteValues,
     target: ModTarget,
 }
@@ -517,18 +524,20 @@ impl<K: AppKey, F: PatchFloat> Kept<K, F> {
                 scale_depth: r.scale.as_ref().map(|scale| scale.depth),
                 polarity: r.polarity,
                 curve: r.curve,
+                scale_polarity: r.scale.as_ref().map(|scale| scale.polarity),
             };
             // The values the patch writes: all of a new route's, and of one
             // whose source (or scale's) is new, else those that changed.
             let renewed = fresh.contains(&r.source)
                 || r.scale.as_ref().is_some_and(|s| fresh.contains(&s.source));
-            let (key, depth, scale_depth, polarity, curve, last) = match kept {
+            let (key, depth, scale_depth, polarity, curve, kept_scale_polarity, last) = match kept {
                 Some(kept) => (
                     kept.key,
                     kept.depth,
                     kept.scale,
                     (kept.polarity, kept.polarity_slot),
                     (kept.curve, kept.curve_slot),
+                    kept.scale_polarity,
                     (!renewed).then_some(kept.declared),
                 ),
                 None => {
@@ -540,6 +549,7 @@ impl<K: AppKey, F: PatchFloat> Kept<K, F> {
                         None,
                         (Arc::clone(&polarity), PublishedSlot::new(Field(polarity))),
                         (Arc::clone(&curve), PublishedSlot::new(Field(curve))),
+                        None,
                         None,
                     )
                 }
@@ -567,6 +577,20 @@ impl<K: AppKey, F: PatchFloat> Kept<K, F> {
                 cell
             });
             let source = source_key(&next, &r.source);
+            let scale_polarity = declared.scale_polarity.map(|value| {
+                let (made, (cell, slot)) = match kept_scale_polarity {
+                    Some(kept) => (false, kept),
+                    None => {
+                        let cell = Declared::new(value, &next.edited);
+                        (true, (Arc::clone(&cell), PublishedSlot::new(Field(cell))))
+                    }
+                };
+                if made || last.is_none_or(|last| last.scale_polarity != declared.scale_polarity) {
+                    slot.discard_pending();
+                    cell.set(value);
+                }
+                (cell, slot)
+            });
             let shape = ShapeKey::Route(route_id(key));
             let [depth_slot, polarity_id, curve_id] = [
                 SlotId::RouteDepth(DepthKey::Into(source_id(source), named)),
@@ -580,6 +604,11 @@ impl<K: AppKey, F: PatchFloat> Kept<K, F> {
             table.provide_staged(polarity_id, Arc::clone(&polarity_slot));
             table.provide_staged(curve_id, Arc::clone(&curve_slot));
             slots.extend([depth_slot, polarity_id, curve_id]);
+            if let Some((_, slot)) = scale_polarity.as_ref() {
+                let id = SlotId::RoutePolarity(ShapeKey::Scale(route_id(key)));
+                table.provide_staged(id, Arc::clone(slot));
+                slots.push(id);
+            }
             live.shapes
                 .insert(key, (Arc::clone(&polarity), Arc::clone(&curve)));
             let decl = RouteDecl {
@@ -595,10 +624,15 @@ impl<K: AppKey, F: PatchFloat> Kept<K, F> {
                     .map(|(scale, cell)| Scale {
                         source: source_key(&next, &scale.source),
                         depth: cell.handle(),
-                        polarity: Polarity::Bipolar,
+                        polarity: scale_polarity
+                            .as_ref()
+                            .map_or(Polarity::Bipolar, |(cell, _)| cell.get()),
                         curve: Law::Linear,
                     }),
             };
+            if let Some((cell, _)) = &scale_polarity {
+                live.scale_polarities.insert(key, Arc::clone(cell));
+            }
             routes.push((key, decl));
             next.named.routes.insert(key, id.clone());
             next.routes.insert(
@@ -611,6 +645,7 @@ impl<K: AppKey, F: PatchFloat> Kept<K, F> {
                     curve,
                     polarity_slot,
                     curve_slot,
+                    scale_polarity,
                     declared,
                     target: named,
                 },
@@ -717,6 +752,14 @@ pub enum ModTargetError<K> {
         /// The route's end.
         end: End<K>,
     },
+    /// The route from the modulator into the end has no scale.
+    #[error("the route from {modulator:?} into {end:?} has no scale")]
+    NoScale {
+        /// The route's source.
+        modulator: K,
+        /// The route's end.
+        end: End<K>,
+    },
     /// The end has no declared range.
     #[error("{0:?} has no declared range")]
     NoRange(End<K>),
@@ -783,6 +826,35 @@ impl<K: AppKey, C: crate::Clock> Session<K, C> {
         end: &E,
     ) -> Result<PolarityTarget, ModTargetError<K>> {
         Ok(self.route_ids(source, end)?.route.polarity())
+    }
+
+    /// The polarity of the scale of the route the last patch declared from
+    /// `source` into `end`: how the scale's source maps onto the scale.
+    ///
+    /// # Errors
+    ///
+    /// [`ModTargetError::NoRoute`] when the last patch declared no such route,
+    /// [`ModTargetError::NoScale`] when the route is not scaled.
+    pub fn scale_polarity_of<E: ModEnd<K>>(
+        &self,
+        source: &K,
+        end: &E,
+    ) -> Result<PolarityTarget, ModTargetError<K>> {
+        let ids = self.route_ids(source, end)?;
+        let scaled = self
+            .declared
+            .mods
+            .routes
+            .get(&(source.clone(), end_of(end)))
+            .is_some_and(|route| route.scale.is_some());
+        if scaled {
+            Ok(PolarityTarget::scale_of(ids.route))
+        } else {
+            Err(ModTargetError::NoScale {
+                modulator: source.clone(),
+                end: end_of(end),
+            })
+        }
     }
 
     /// The law of the route the last patch declared from `source` into `end`.
@@ -960,3 +1032,6 @@ impl<K: AppKey, C: crate::Clock> Session<K, C> {
             .source_node(crate::modulation::source_id(source.key)))
     }
 }
+
+#[cfg(test)]
+mod tests;
