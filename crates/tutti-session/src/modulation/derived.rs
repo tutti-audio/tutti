@@ -145,13 +145,6 @@ pub(crate) struct Derived {
 }
 
 impl Derived {
-    /// `target`'s lane: its node key and its controls. `None` while it has
-    /// none.
-    #[cfg(test)]
-    pub(crate) fn lane(&self, target: TargetKey) -> Option<(NodeKey, &LaneControls)> {
-        self.lanes.get(&target).map(|l| (l.key, l.controls.lane()))
-    }
-
     /// The lanes with a knob that drive the plugin parameters of `node`, by
     /// parameter id.
     #[cfg(feature = "plugin")]
@@ -927,5 +920,7 @@ fn wire_feed<F: Float>(
     }
 }
 
+#[cfg(test)]
+mod lanes;
 #[cfg(test)]
 mod tests;

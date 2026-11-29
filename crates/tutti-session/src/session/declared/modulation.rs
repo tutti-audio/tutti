@@ -1016,6 +1016,3 @@ impl<K: AppKey, C: crate::Clock> Session<K, C> {
         Ok(self.mods.state.source_node(source.key))
     }
 }
-
-#[cfg(test)]
-mod tests;

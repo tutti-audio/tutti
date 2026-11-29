@@ -45,10 +45,17 @@ fn program(s: &Session<&'static str>) -> Arc<ControlProgram> {
     lane(s).1
 }
 
-/// The lane's controls and program.
+/// The lane's controls and program: the patch has one lane.
 fn lane(s: &Session<&'static str>) -> (tutti_nodes::automation::LaneControls, Arc<ControlProgram>) {
-    let route = s.declared.mods.routes.values().next().expect("a route");
-    let (_, controls) = s.mod_state().lane(route.target).expect("a lane");
+    let derived = &s.mods.state.derived;
+    assert_eq!(derived.lanes.len(), 1, "one lane");
+    let controls = derived
+        .lanes
+        .values()
+        .next()
+        .expect("a lane")
+        .controls
+        .lane();
     (controls.clone(), controls.program())
 }
 
