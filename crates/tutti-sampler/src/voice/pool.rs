@@ -12,10 +12,10 @@ use super::roster::{Exit, Installed, Roster};
 use super::table::{VoicePoolConfig, VoiceTable, VoiceTableKind};
 use super::types::Reach;
 use crate::SamplerFloat;
-use crate::lanes::{BlockScratch, UNPREPARED_FRAMES};
+use crate::lanes::{BlockScratch, UNPREPARED_FRAMES, silenced_slices};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use tutti_buffers::{ChannelLayout, MAX_CHANNELS};
+use tutti_buffers::ChannelLayout;
 use tutti_graph::{
     Cx, ForkCause, ForkSource, Forked, HasPublished, IntoNode, Io, Node, NodeParts, Prepare,
     RenderMode, Shape, Status,
@@ -475,17 +475,7 @@ impl<F: SamplerFloat> Node<F> for VoicePool<F> {
         let clock = self.clock.observe_with(cx.env, cx.tempo);
         let frames = io.frames();
         let (_, mut outs) = io.split();
-        for ch in outs.iter_mut() {
-            ch.fill(F::ZERO);
-        }
-        // Stride derived once per block, above the loops.
-        let n = (self.channels.count() as usize)
-            .min(outs.len())
-            .min(MAX_CHANNELS);
-        let mut refs: [&mut [F]; MAX_CHANNELS] = std::array::from_fn(|_| Default::default());
-        for (slot, ch) in refs.iter_mut().zip(outs.iter_mut()) {
-            *slot = ch;
-        }
+        let (mut refs, n) = silenced_slices(&mut outs, self.channels.count() as usize);
         for voice in self.roster.voices.iter_mut() {
             voice.receive(self.sample_rate, self.render_mode);
         }

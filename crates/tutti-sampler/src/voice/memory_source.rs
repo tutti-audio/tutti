@@ -31,7 +31,7 @@ use super::loop_span::{Loop, LoopSpan};
 use super::slot::Piece;
 use super::types::PlayDirection;
 use crate::PlaceError;
-use crate::lanes::{Gather, Lane, UNPREPARED_FRAMES, audible_gain, scale};
+use crate::lanes::{Gather, Lane, UNPREPARED_FRAMES, audible_gain, channel_slices, scale};
 use tutti_buffers::MAX_CHANNELS;
 
 /// The span of timeline a voice occupies: where it starts, and how long it
@@ -1198,13 +1198,11 @@ impl<F: Float> MemorySource<F> {
         }
         let span = self.placed_tail(clock, range.clone(), positions);
         let first = span.as_ref().map_or(0, |s| s.start);
-        let mut views: [&mut [F]; MAX_CHANNELS] = std::array::from_fn(|_| Default::default());
-        for (view, lane) in views.iter_mut().zip(tail.iter_mut()) {
-            *view = lane
-                .as_mut()
+        let mut views = channel_slices(tail.iter_mut().map(|lane| {
+            lane.as_mut()
                 .get_mut(span.clone().unwrap_or(0..0))
-                .unwrap_or_default();
-        }
+                .unwrap_or_default()
+        }));
         // Only the frames the tail sounds over are read.
         if let Some(span) = &span {
             self.read_placed_lanes(&positions[span.clone()], direction, &mut views, n, gather);
@@ -1299,11 +1297,7 @@ impl<F: Float> MemorySource<F> {
             let frames = range.len();
             let positions = &mut positions[..frames];
             if gather.frames() >= frames {
-                let mut lanes: [&mut [F]; MAX_CHANNELS] =
-                    std::array::from_fn(|_| Default::default());
-                for (lane, ch) in lanes.iter_mut().zip(out.iter_mut()) {
-                    *lane = &mut ch[range.clone()];
-                }
+                let mut lanes = channel_slices(out.iter_mut().map(|ch| &mut ch[range.clone()]));
                 let lanes = &mut lanes[..n];
                 let gain = self.block_gain();
                 let piece = self.render_placed(
@@ -1541,10 +1535,7 @@ impl<F: Float> Node<F> for MemorySource<F> {
         for c in n..width {
             outs.get(c).fill(F::ZERO);
         }
-        let mut refs: [&mut [F]; MAX_CHANNELS] = std::array::from_fn(|_| Default::default());
-        for (slot, ch) in refs.iter_mut().zip(outs.iter_mut()) {
-            *slot = ch;
-        }
+        let mut refs = channel_slices(outs.iter_mut());
         // One piece: in a graph, `prepare` sized the positions for every
         // block.
         if frames <= self.positions.len() {

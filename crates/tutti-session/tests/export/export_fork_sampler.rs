@@ -16,6 +16,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tutti_buffers::Interleaved;
 use tutti_buffers::InterleavedMut;
+use tutti_fixtures::signal::{ramp_value, write_ramp};
 use tutti_fixtures::{WavePlanes, block_on};
 use tutti_session::MainOutput;
 use tutti_session::ToMemory;
@@ -175,32 +176,9 @@ fn a_node_export_follows_a_90_bpm_timeline() {
 // A disk-streamed clip through a fork
 // ---------------------------------------------------------------------------
 
-/// Frame `i` of every test file: distinct per frame, and exactly what an
-/// f32 WAV hands back.
-fn value(i: usize) -> f32 {
-    (i as f32 + 1.0) * 1e-5
-}
-
-/// The file frame a sample of [`value`] came from.
+/// The file frame a sample of [`ramp_value`] came from.
 fn frame_of(s: f32) -> i64 {
     (s / 1e-5).round() as i64 - 1
-}
-
-/// A stereo f32 WAV of `frames` at `rate`: `value(i)` left, `-value(i)`
-/// right.
-fn write_ramp(path: &Path, rate: u32, frames: usize) {
-    let spec = hound::WavSpec {
-        channels: 2,
-        sample_rate: rate,
-        bits_per_sample: 32,
-        sample_format: hound::SampleFormat::Float,
-    };
-    let mut w = hound::WavWriter::create(path, spec).expect("writes");
-    for i in 0..frames {
-        w.write_sample(value(i)).expect("writes");
-        w.write_sample(-value(i)).expect("writes");
-    }
-    w.finalize().expect("writes");
 }
 
 /// A hand-stepped streamer at the export's rate streaming `path`, primed, and
@@ -254,7 +232,7 @@ fn a_disk_voice_exports_its_file_from_its_beat_and_matches_memory() {
     const LEN: usize = 48_000;
     let dir = tempfile::tempdir().expect("a temp dir");
     let path = dir.path().join("ramp.wav");
-    write_ramp(&path, RATE as u32, LEN);
+    write_ramp(&path, SampleRate::of(RATE), LEN);
     // A stream serves one live voice, so each of the two has its own.
     let (((_streamer, _stream), reader), ((_other, other_stream), other_reader)) =
         (streamer_on(&path), streamer_on(&path));
@@ -265,7 +243,7 @@ fn a_disk_voice_exports_its_file_from_its_beat_and_matches_memory() {
         let wrapped = disk_node_of(disk_voice(other_reader, 3.0), other_stream);
         let mut wave = tutti_buffers::Wave::new(2, SampleRate::of(RATE));
         for i in 0..LEN {
-            wave.append(Interleaved::new(&[value(i), -value(i)], wave.layout()).unwrap())
+            wave.append(Interleaved::new(&[ramp_value(i), -ramp_value(i)], wave.layout()).unwrap())
                 .unwrap();
         }
         let memory = voice_node(
@@ -286,10 +264,14 @@ fn a_disk_voice_exports_its_file_from_its_beat_and_matches_memory() {
             "{what}: sounded before beat 3"
         );
         for k in 0..LEN {
-            assert_eq!(planes[0][AT + k], value(k), "{what}: left, file frame {k}");
+            assert_eq!(
+                planes[0][AT + k],
+                ramp_value(k),
+                "{what}: left, file frame {k}"
+            );
             assert_eq!(
                 planes[1][AT + k],
-                -value(k),
+                -ramp_value(k),
                 "{what}: right, file frame {k}"
             );
         }
@@ -317,7 +299,7 @@ fn a_disk_voice_exports_its_file_from_its_beat_and_matches_memory() {
 fn a_node_export_of_a_disk_voice_plays_its_file() {
     let dir = tempfile::tempdir().expect("a temp dir");
     let path = dir.path().join("ramp.wav");
-    write_ramp(&path, RATE as u32, 4_800);
+    write_ramp(&path, SampleRate::of(RATE), 4_800);
     let ((_streamer, stream), reader) = streamer_on(&path);
 
     let mut session = session();
@@ -331,7 +313,7 @@ fn a_node_export_of_a_disk_voice_plays_its_file() {
         "sounded before beat 1"
     );
     for k in 0..4_800 {
-        assert_eq!(planes[0][24_000 + k], value(k), "file frame {k}");
+        assert_eq!(planes[0][24_000 + k], ramp_value(k), "file frame {k}");
     }
 }
 
@@ -345,7 +327,7 @@ fn a_disk_voice_at_another_rate_exports_resampled() {
     const AT: usize = 24_000;
     let dir = tempfile::tempdir().expect("a temp dir");
     let path = dir.path().join("ramp_24k.wav");
-    write_ramp(&path, 24_000, 24_000);
+    write_ramp(&path, SampleRate::of(24_000.0), 24_000);
     let (_streamer, reader) = streamer_on(&path);
 
     let mut session = session();
@@ -359,7 +341,11 @@ fn a_disk_voice_at_another_rate_exports_resampled() {
         planes[0][..AT].iter().all(|&s| s == 0.0),
         "sounded before beat 1"
     );
-    assert_eq!(planes[0][AT], value(0), "the clip's first frame on beat 1");
+    assert_eq!(
+        planes[0][AT],
+        ramp_value(0),
+        "the clip's first frame on beat 1"
+    );
     // From frame 4: the first frames' taps clamp at the file's start.
     for n in 4..47_990 {
         let want = (n as f32 / 2.0 + 1.0) * 1e-5;
@@ -395,7 +381,7 @@ fn live_disk_playback_is_untouched_while_its_voice_exports() {
     // Long enough that the live side, paced below, cannot run out of
     // file while the export renders.
     let len = 30 * RATE as usize;
-    write_ramp(&path, RATE as u32, len);
+    write_ramp(&path, SampleRate::of(RATE), len);
     let ((mut streamer, _stream), reader) = streamer_on(&path);
 
     let mut session = session();
@@ -458,7 +444,7 @@ fn live_disk_playback_is_untouched_while_its_voice_exports() {
         );
     }
     for (k, &s) in rendered[0].iter().enumerate() {
-        assert_eq!(s, value(k), "the export's frame {k}");
+        assert_eq!(s, ramp_value(k), "the export's frame {k}");
     }
 }
 
@@ -488,7 +474,7 @@ fn open_handles(path: &Path) -> usize {
 fn an_export_leaves_nothing_open_behind_it() {
     let dir = tempfile::tempdir().expect("a temp dir");
     let path = dir.path().join("ramp.wav");
-    write_ramp(&path, RATE as u32, 4_800);
+    write_ramp(&path, SampleRate::of(RATE), 4_800);
     let (_streamer, reader) = streamer_on(&path);
 
     let mut session = session();
@@ -499,7 +485,11 @@ fn an_export_leaves_nothing_open_behind_it() {
     }
     let before = open_handles(&path);
     let planes = render(&mut session, on(0.2, &timeline(120.0)));
-    assert_eq!(planes[0][100], value(100), "the export played the clip");
+    assert_eq!(
+        planes[0][100],
+        ramp_value(100),
+        "the export played the clip"
+    );
     assert_eq!(
         open_handles(&path),
         before,
@@ -516,7 +506,7 @@ fn an_export_leaves_nothing_open_behind_it() {
 fn a_disk_voice_whose_file_cannot_be_read_fails_the_export_by_name() {
     let dir = tempfile::tempdir().expect("a temp dir");
     let path = dir.path().join("vanished.wav");
-    write_ramp(&path, RATE as u32, 4_800);
+    write_ramp(&path, SampleRate::of(RATE), 4_800);
     let (_streamer, reader) = streamer_on(&path);
 
     let mut session = session();
