@@ -329,6 +329,7 @@ fn format::Uid::get
 fn format::Uid::new
 fn host::Rebuilt::whole
 fn host::process_block
+fn host::write_bypass_parameter
 fn host_edits::HostEdits::drain
 fn host_edits::HostEdits::drain_while
 fn host_edits::HostEdits::holds
@@ -764,9 +765,12 @@ trait any_thread::AnyThread
 trait any_thread::Health
 trait host::Control
 trait host::Controller
+trait host::Driven
+trait host::EditPasses
 trait host::Loaded
 trait host::Processor
 trait host::Wraps
+trait host::Writes
 trait hosting::Describe
 trait hosting::Editor
 trait hosting::EditorWindow

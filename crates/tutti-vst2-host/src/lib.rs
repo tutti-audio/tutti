@@ -197,7 +197,7 @@
 //! next control-side call (`activate`, a `flush_edits` tick) to destroy.
 //!
 //! [`Vst2Loaded`]: crate::Vst2Loaded
-//! [`Vst2Loaded::take_requests`]: tutti_plugin_types::Control::take_requests
+//! [`Vst2Loaded::take_requests`]: tutti_plugin_types::Driven::take_requests
 //! [`Vst2Processor`]: crate::Vst2Processor
 //! [`Vst2Processor::process_planes`]: crate::Vst2Processor::process_planes
 //! [`Vst2Controller`]: crate::Vst2Controller

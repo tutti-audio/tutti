@@ -15,6 +15,7 @@ use tutti_fixtures::{Activation, main_thread};
 use tutti_buffers::FloatWidth;
 use tutti_plugin_types::{
     Control, MainThreadMarker, MaxBlock, PluginError, Prepare, RenderMode, SampleRate, Samples,
+    Writes,
 };
 use tutti_units::Normalized;
 use tutti_units::ParamId;
@@ -318,7 +319,7 @@ impl<T: Vst3Sample> ActiveExt<T> for Active<T> {
 }
 
 /// The normalized read and write the suites were written against, as bare
-/// `f64`s: `Control::parameter` and `Control::set_parameter` without the
+/// `f64`s: `Control::parameter` and `Writes::set_parameter` without the
 /// newtypes. On an [`Active`] they go through the Controller, so a write is
 /// queued to the Processor too.
 pub(crate) trait ParamExt {
@@ -334,7 +335,7 @@ impl ParamExt for Vst3Loaded {
     }
 
     fn set_parameter(&mut self, id: u32, value: f64) {
-        Control::set_parameter(
+        Writes::set_parameter(
             self,
             main_thread(),
             ParamId::new(id),
@@ -350,7 +351,7 @@ impl ParamExt for Vst3Controller {
     }
 
     fn set_parameter(&mut self, id: u32, value: f64) {
-        Control::set_parameter(
+        Writes::set_parameter(
             self,
             main_thread(),
             ParamId::new(id),
@@ -371,7 +372,7 @@ impl<T: Vst3Sample> ParamExt for Active<T> {
 }
 
 /// State in and out as the suites were written against it, with the shared
-/// vocabulary's error: `Control::save_state` and `Control::load_state`.
+/// vocabulary's error: `Control::save_state` and `Writes::load_state`.
 pub(crate) trait StateExt {
     /// The plugin's state as bytes.
     fn get_state(&mut self) -> Result<Vec<u8>, PluginError>;
@@ -385,7 +386,7 @@ impl StateExt for Vst3Loaded {
     }
 
     fn set_state(&mut self, bytes: &[u8]) -> Result<(), PluginError> {
-        Control::load_state(
+        Writes::load_state(
             self,
             main_thread(),
             bytes,
@@ -400,7 +401,7 @@ impl StateExt for Vst3Controller {
     }
 
     fn set_state(&mut self, bytes: &[u8]) -> Result<(), PluginError> {
-        Control::load_state(
+        Writes::load_state(
             self,
             main_thread(),
             bytes,

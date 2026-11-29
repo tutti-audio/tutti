@@ -8,10 +8,10 @@ use tutti_buffers::InputOutput;
 use tutti_graph::Offset;
 use tutti_graph::UmpAt;
 use tutti_plugin_types::{
-    Activation, BusRole, BypassWrite, Control, Controller, Loaded, MidiAssignment, OwnBypass,
-    ParamFlags, ParamWriteError, ParameterChanges, PluginBus, PluginIo, PluginLearnError,
-    PluginPreset, PluginTail, PluginWiring, PresetId, ProcessContext, ProcessOutput, Processor,
-    Reopen, Samples, TransportChange, TransportInfo,
+    Activation, BusRole, BypassWrite, Control, Driven, EditPasses, Loaded, MidiAssignment,
+    OwnBypass, ParamFlags, ParamWriteError, ParameterChanges, PluginBus, PluginIo,
+    PluginLearnError, PluginPreset, PluginTail, PluginWiring, PresetId, ProcessContext,
+    ProcessOutput, Processor, Reopen, Samples, TransportChange, TransportInfo, Writes,
 };
 use tutti_plugin_types::{ParamEdit, ParamMapping, PlainMap, Request};
 use tutti_ump::{CCNumber, MidiChannel, MidiGroup, NoteVelocity};
@@ -37,7 +37,7 @@ fn write<C: Control + ?Sized>(c: &mut C, param: Param, value: f64) {
 }
 
 /// A save as the host states it: the bytes, and the writes no block has applied
-/// beside them ([`Control::pending`]).
+/// beside them ([`Writes::pending`]).
 type Saved = (Vec<u8>, Vec<(tutti_units::ParamId, Normalized)>);
 
 fn save<C: Control + ?Sized>(c: &mut C) -> Saved {
@@ -789,7 +789,7 @@ pub fn the_plugins_own_midi_learn_is_armed_or_refused<F: Format>() {
                 0.25,
                 "the plugin is told from the main thread, not the block"
             );
-            Control::flush_edits(a.controller_mut(), main);
+            EditPasses::flush_edits(a.controller_mut(), main);
             assert_eq!(aux(&a), f64::from(spec::LEARNED_CONTROLLER) / 127.0);
             assert_eq!(
                 a.controller_mut().arm_plugin_midi_learn(main, false),
@@ -797,7 +797,7 @@ pub fn the_plugins_own_midi_learn_is_armed_or_refused<F: Format>() {
             );
             let later = controller(spec::LEARNED_CONTROLLER + 1);
             a.render(&silence(BLOCK), BLOCK, &ProcessContext::new().midi(&later));
-            Control::flush_edits(a.controller_mut(), main);
+            EditPasses::flush_edits(a.controller_mut(), main);
             assert_eq!(
                 aux(&a),
                 f64::from(spec::LEARNED_CONTROLLER) / 127.0,
@@ -977,7 +977,7 @@ pub fn read_only_parameter_write_is_refused<F: Format>() {
     );
     write(a.controller_mut(), Param::Level, spec::WRITE);
     a.silent(BLOCK);
-    tutti_plugin_types::Control::flush_edits(a.controller_mut(), main_thread());
+    tutti_plugin_types::EditPasses::flush_edits(a.controller_mut(), main_thread());
     let t = transcript::<F, _>(a.controller_mut());
     assert_eq!(
         t.level,
@@ -1024,7 +1024,7 @@ pub fn automation_to_a_read_only_parameter_is_not_applied<F: Format>() {
         1,
         "the queue of the read-only parameter is the one write refused"
     );
-    tutti_plugin_types::Control::flush_edits(a.controller_mut(), main_thread());
+    tutti_plugin_types::EditPasses::flush_edits(a.controller_mut(), main_thread());
     let t = transcript::<F, _>(a.controller_mut());
     assert!(
         t.of(Kind::Param).all(|e| e.id != Param::Meter.id().get()),
@@ -1063,7 +1063,7 @@ pub fn automation_to_an_undeclared_parameter_is_not_applied<F: Format>() {
         1,
         "the queue of the undeclared id is the one write refused"
     );
-    tutti_plugin_types::Control::flush_edits(a.controller_mut(), main_thread());
+    tutti_plugin_types::EditPasses::flush_edits(a.controller_mut(), main_thread());
     let t = transcript::<F, _>(a.controller_mut());
     assert!(
         t.of(Kind::Param).all(|e| e.id != spec::UNLISTED.get()),
@@ -1156,7 +1156,7 @@ pub fn automation_segment_and_step<F: Format>() {
         BLOCK,
         &ProcessContext::new().params(&points),
     );
-    tutti_plugin_types::Control::flush_edits(a.controller_mut(), main_thread());
+    tutti_plugin_types::EditPasses::flush_edits(a.controller_mut(), main_thread());
     let t = transcript::<F, _>(a.controller_mut());
     let sent: Vec<(u32, f64)> = t.of(Kind::Param).map(|e| (e.offset, e.value)).collect();
     let level = Param::Level.id().get();
@@ -1241,7 +1241,7 @@ pub fn arrival_is_ordered_and_sized<F: Format>() {
     }
     // The control side's tick: a host that tells its listeners of the block's
     // parameters writes the unit here, and the transcript would show it.
-    tutti_plugin_types::Control::flush_edits(a.controller_mut(), main_thread());
+    tutti_plugin_types::EditPasses::flush_edits(a.controller_mut(), main_thread());
     let t = transcript::<F, _>(a.controller_mut());
     assert_eq!(t.blocks, [64, 1, 7, 33], "block sizes the host sent");
     for kind in [Kind::Param, Kind::NoteOn, Kind::NoteOff] {

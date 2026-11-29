@@ -9,7 +9,7 @@ use std::sync::MutexGuard;
 use tutti_fixtures::main_thread;
 use tutti_rt::Mutex;
 
-use tutti_plugin_types::Control;
+use tutti_plugin_types::Driven;
 use tutti_vst2_host::{Samples, TransportInfo, Vst2ProcessContext};
 // From the probe's rlib, not a hand-written mirror that can drift out of
 // layout agreement with the cdylib the host loads.

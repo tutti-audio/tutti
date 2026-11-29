@@ -19,7 +19,7 @@
 //!
 //! **Every format reports**: each plugin's own edits reach
 //! the parameter callback as [`ParamEdit`](tutti_plugin_types::ParamEdit)s, in
-//! process through `Control::take_reported_edits` and through the plugin-server
+//! process through `EditPasses::take_reported_edits` and through the plugin-server
 //! as `News::ParameterChanged`.
 //!
 //! **An echo is not an edit.** A plugin that reports the value a host just

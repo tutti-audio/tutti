@@ -197,7 +197,9 @@ fn chords_the_node_had_no_room_for_land_in_the_plugins_losses() {
     use tutti_graph::contract::Direct;
     use tutti_graph::{Event, Harmony, Offset};
     use tutti_plugin_types::fake::FakeLoaded;
-    use tutti_plugin_types::{Control, Features, HARMONY_CAPACITY, Loaded, MaxBlock, Prepare};
+    use tutti_plugin_types::{
+        Control, Driven, Features, HARMONY_CAPACITY, Loaded, MaxBlock, Prepare,
+    };
 
     let (s, node, counters, _fake) = hosted();
     let (_plugin, loaded) = FakePlugin::new();
@@ -248,7 +250,7 @@ fn chords_the_node_had_no_room_for_land_in_the_plugins_losses() {
 fn leave_unlent(controls: &PluginControls, blocks: usize) {
     use tutti_graph::contract::Direct;
     use tutti_plugin_types::fake::FakeLoaded;
-    use tutti_plugin_types::{Control, Loaded, MaxBlock, Prepare};
+    use tutti_plugin_types::{Control, Driven, Loaded, MaxBlock, Prepare};
 
     let (_plugin, loaded) = FakePlugin::new();
     let main = tutti_fixtures::main_thread();

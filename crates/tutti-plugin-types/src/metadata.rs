@@ -342,15 +342,15 @@ pub struct PluginWiring {
     /// A node over it declares
     /// [`Shape::own_bypass`](tutti_graph::Shape::own_bypass) and the
     /// host writes the plugin's bypass when the node's mode changes
-    /// ([`Control::set_bypassed`](crate::Control::set_bypassed)).
+    /// ([`Writes::set_bypassed`](crate::Writes::set_bypassed)).
     #[cfg_attr(feature = "serde", serde(default))]
     pub own_bypass: Option<OwnBypass>,
     /// The controller table the plugin declares (VST3 `IMidiMapping`, AU
     /// `kAudioUnitProperty_AllParameterMIDIMappings`): empty for a format or a
     /// plugin with none. VST3's host applies it (it turns each mapped controller
     /// into a parameter change) and an AU applies its own table inside the unit;
-    /// [`Control::rebuild_midi_mapping`](crate::Control::rebuild_midi_mapping)
-    /// re-reads it, and [`Control::wiring`](crate::Control::wiring) answers the
+    /// [`Driven::rebuild_midi_mapping`](crate::Driven::rebuild_midi_mapping)
+    /// re-reads it, and [`Driven::wiring`](crate::Driven::wiring) answers the
     /// table read last.
     #[cfg_attr(feature = "serde", serde(default))]
     pub assignments: Vec<MidiAssignment>,

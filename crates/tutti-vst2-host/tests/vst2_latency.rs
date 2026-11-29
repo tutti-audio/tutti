@@ -22,7 +22,7 @@ use std::sync::MutexGuard;
 use tutti_fixtures::main_thread;
 use tutti_rt::Mutex;
 
-use tutti_plugin_types::Control;
+use tutti_plugin_types::Driven;
 use tutti_vst2_host::Samples;
 
 #[path = "support/active.rs"]

@@ -16,7 +16,7 @@
 //! from there would be a property call on a unit the owning thread may be
 //! rendering through, so the callback records only *that* something changed, as
 //! a flag of an [`AtomicRequestFlags`], and the main thread does the read when it takes
-//! the flags, between blocks (`Control::take_requests`). One flag each: a latency
+//! the flags, between blocks (`Driven::take_requests`). One flag each: a latency
 //! change and a parameter-list change have different consequences downstream,
 //! and collapsing them would make every mode switch re-pull the whole parameter
 //! list.

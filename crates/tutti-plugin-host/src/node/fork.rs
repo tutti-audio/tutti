@@ -36,7 +36,7 @@
 //!    so the library outlives both instances whatever order they drop in.
 //! 3. **Restore the state** (the load took the live instance's plugin id, so a
 //!    file that now holds another plugin refuses there):
-//!    the preset first, then the blob (`Control::load_state`, a duplicate). In that order
+//!    the preset first, then the blob (`Writes::load_state`, a duplicate). In that order
 //!    because a preset change may move every parameter; the blob is what the
 //!    live instance holds now.
 //! 4. **Read the transport from the block's `Cx`**, as the live node does:
@@ -90,7 +90,7 @@
 //! # What a fork does not have
 //!
 //! - **State the plugin does not save.** A plugin saves what its
-//!   [`Control::save_state`] holds (VST2 without `effFlagsProgramChunks`: its
+//!   [`tutti_plugin_types::Control::save_state`] holds (VST2 without `effFlagsProgramChunks`: its
 //!   parameter values and current program); anything it holds outside that
 //!   (a loaded sample, a non-parameter setting) is not in the fork.
 //! - **Running state.** Voices, delay lines, a reverb's tail: a fork starts
@@ -108,7 +108,7 @@ use tutti_buffers::Float;
 use tutti_plugin_types::{MainThreadMarker, MainWorkHandle};
 
 use tutti_graph::{ForkBuild, ForkCause, ForkSource, Forked};
-use tutti_plugin_types::{Control, Features, InProcess, PluginRef, RenderMode, StateUse};
+use tutti_plugin_types::{Features, InProcess, PluginRef, RenderMode, StateUse, Writes};
 use tutti_rt::Mutex;
 
 use super::client::{PluginNode, TransportFeed};
@@ -225,9 +225,9 @@ where
         let mut restore = |loaded: &mut L| -> Result<(), StateError> {
             snapshot.restore(
                 loaded,
-                |loaded, preset| Control::load_preset(loaded, main, preset),
+                |loaded, preset| Writes::load_preset(loaded, main, preset),
                 |loaded, state| {
-                    Control::load_state(loaded, main, state, StateUse::Duplicate)
+                    Writes::load_state(loaded, main, state, StateUse::Duplicate)
                         .map_err(StateError::from)
                 },
             )
@@ -337,7 +337,7 @@ where
     /// any thread.
     ///
     /// The state is the current preset (when the plugin has presets) and
-    /// what the plugin saves ([`Control::save_state`]). The fork reads
+    /// what the plugin saves ([`tutti_plugin_types::Control::save_state`]). The fork reads
     /// its transport from the graph it renders in, as the live node does,
     /// with the meter installed on this node now.
     /// [`RenderMode::Offline`] tells the plugin it renders offline;

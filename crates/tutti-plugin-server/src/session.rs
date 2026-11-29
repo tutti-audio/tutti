@@ -317,7 +317,7 @@ impl Session {
 
     /// Tells the plugin's edit controller of the values the blocks since the
     /// last tick carried, each parameter's newest
-    /// ([`Control::inform_controller`](tutti_plugin_types::Control::inform_controller)):
+    /// ([`Writes::inform_controller`](tutti_plugin_types::Writes::inform_controller)):
     /// the component has them through the block, and the controller hears them
     /// on the main thread, as a VST3 host informs both halves.
     fn inform_controller(&mut self, main: MainThreadMarker) {

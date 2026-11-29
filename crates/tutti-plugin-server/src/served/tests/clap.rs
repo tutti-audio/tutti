@@ -3,7 +3,7 @@ use crate::served::format::clap::{THREAD_POOL, pool_participants};
 use tutti_buffers::InputOutput;
 use tutti_fixtures::main_thread;
 use tutti_plugin_ipc::News;
-use tutti_plugin_types::Control;
+use tutti_plugin_types::Driven;
 
 use std::path::Path;
 use std::sync::atomic::Ordering;

@@ -240,7 +240,7 @@ pub trait EditorWindow {
     /// The editor's main-thread tick, where the format has one that is not a
     /// request: VST2's `effEditIdle`, VST3's run loop on Linux. What a plugin
     /// asks for (CLAP's timers, descriptors and callbacks) is served by
-    /// [`Control::take_requests`](crate::Control::take_requests) and
+    /// [`Driven::take_requests`](crate::Driven::take_requests) and
     /// [`Lifecycle::drive`](crate::Lifecycle::drive), so a [`Control`](crate::Control)
     /// that has no such tick does nothing here. An [`Editor`] has no
     /// `Lifecycle` to feed, so its idle serves those requests itself.
@@ -266,7 +266,7 @@ pub trait EditorWindow {
     /// with something ready or due, on the main thread. A format either runs
     /// the plugin's callbacks now (VST3's handlers) or latches what is due for
     /// the pass that already serves its requests
-    /// ([`Control::take_requests`](crate::Control::take_requests): CLAP's
+    /// ([`Driven::take_requests`](crate::Driven::take_requests): CLAP's
     /// `on_fd` and `on_timer`, under the lifecycle's budget). The default does
     /// nothing.
     fn wake(&mut self, main: MainThreadMarker, ready: &[Ready], now: Instant) {
@@ -341,7 +341,7 @@ pub trait Editor: EditorWindow + Send {
 
     /// What the editor instance asked of the host since the last call, oldest
     /// first, appended to `out`: the same meaning as
-    /// [`Control::take_requests`](crate::Control::take_requests), for the
+    /// [`Driven::take_requests`](crate::Driven::take_requests), for the
     /// requests the host must answer. The editor instance serves its own
     /// callbacks, timers and descriptors in
     /// [`editor_idle`](EditorWindow::editor_idle) and is never active, so what

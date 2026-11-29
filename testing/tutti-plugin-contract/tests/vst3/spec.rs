@@ -18,7 +18,7 @@ use tutti_plugin_contract::spec::{Mode, Param};
 use tutti_plugin_contract::{
     Active, BLOCK, Format, Kind, RATE, Render, Vst3, Vst3Cpp, prepare, select, set_mode, transcript,
 };
-use tutti_plugin_types::{Control, ProcessContext, Processor, Samples};
+use tutti_plugin_types::{Control, EditPasses, ProcessContext, Processor, Samples, Writes};
 use tutti_ump::{CCNumber, ControlValue, MidiChannel, NoteVelocity, U7};
 use tutti_units::Normalized;
 use tutti_vst3_host::Vst3Loaded;

@@ -1,7 +1,7 @@
 use super::*;
 use tutti_fixtures::main_thread;
 use tutti_plugin_ipc::News;
-use tutti_plugin_types::{Control, Notice, PluginError, ProcessOutput, Request};
+use tutti_plugin_types::{Control, Driven, Notice, PluginError, ProcessOutput, Request};
 use tutti_vst3_host::Vst3Loaded;
 
 type Vst3Instance = Server<Vst3Loaded>;
@@ -150,7 +150,7 @@ fn the_request_reads_do_not_allocate_with_edits_pending() {
     assert_no_alloc::assert_no_alloc(|| {
         let loaded = instance.vst3_loaded_mut();
         loaded.discard_notifications();
-        Control::take_requests(loaded, main_thread(), &mut requests);
+        Driven::take_requests(loaded, main_thread(), &mut requests);
     });
     assert!(requests.is_empty());
 
@@ -166,7 +166,7 @@ fn the_request_reads_do_not_allocate_with_edits_pending() {
 
     assert_no_alloc::assert_no_alloc(|| {
         loaded.discard_notifications();
-        Control::take_requests(loaded, main_thread(), &mut requests);
+        Driven::take_requests(loaded, main_thread(), &mut requests);
     });
     assert_eq!(
         loaded.pending_notifications(),
@@ -181,7 +181,7 @@ fn the_request_reads_do_not_allocate_with_edits_pending() {
         "two flags are one request"
     );
     requests.clear();
-    Control::take_requests(loaded, main_thread(), &mut requests);
+    Driven::take_requests(loaded, main_thread(), &mut requests);
     assert!(requests.is_empty(), "a take consumes the requests");
 
     // And the bridge turns one into the host's event, once.

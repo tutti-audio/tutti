@@ -11,7 +11,9 @@
 
 use tutti_fixtures::{machine_lock, main_thread};
 use tutti_plugin_ipc::{Ipc, IpcConfig, Launched};
-use tutti_plugin_types::{AnyThread, Control, Health, RenderMode, SampleRate, StateUse};
+use tutti_plugin_types::{
+    AnyThread, Control, Driven, Health, RenderMode, SampleRate, StateUse, Writes,
+};
 use tutti_units::ParamId;
 
 use super::real_stall_tests::plugin_server_path;
@@ -99,7 +101,7 @@ fn the_served_control_and_any_thread_answer_alike() {
 
     assert!(AnyThread::set_render_mode(&any, RenderMode::Offline));
     assert_eq!(
-        Control::set_render_mode(&mut control, main, RenderMode::Realtime),
+        Driven::set_render_mode(&mut control, main, RenderMode::Realtime),
         tutti_plugin_types::ModeTold::Asked
     );
     assert!(
@@ -139,9 +141,9 @@ fn a_live_served_load_reaches_the_plugin_in_the_context_it_names() {
 
     let copy = Control::save_state(&mut control, main, StateUse::Duplicate)
         .expect("the probe saves for a duplicate");
-    Control::load_state(&mut control, main, &copy, StateUse::Duplicate)
+    Writes::load_state(&mut control, main, &copy, StateUse::Duplicate)
         .expect("a duplicate's state loads in the duplicate context");
-    Control::load_state(
+    Writes::load_state(
         &mut control,
         main,
         &copy,

@@ -14,11 +14,12 @@ use assert_no_alloc::assert_no_alloc;
 use tutti_buffers::FloatWidth;
 use tutti_fixtures::midi;
 use tutti_graph::Offset;
+use tutti_plugin_types::Driven as _;
 use tutti_plugin_types::fake::{at_frame, unit_value};
 use tutti_plugin_types::{
-    Activation, AutomationMode, Control, Controller, Describe, EditorWindow, Event, Hand, HostOp,
+    Activation, AutomationMode, Control, Describe, EditPasses, EditorWindow, Event, Hand, HostOp,
     Lifecycle, Loaded, MaxBlock, Notice, ParameterChanges, PluginError, PluginIo, Prepare,
-    ProcessContext, ProcessOutput, Processor, RenderMode, SampleRate, Samples, Stage,
+    ProcessContext, ProcessOutput, Processor, RenderMode, SampleRate, Samples, Stage, Writes,
 };
 use tutti_ump::{Address, MidiChannel, MidiGroup};
 use tutti_units::Normalized;
@@ -600,8 +601,8 @@ fn the_controller_serves_the_surface_while_the_processor_renders() {
             let _ = controller.wiring(main_thread());
             let _ = controller.presets(main_thread());
             let _ = controller.load_preset(main_thread(), &tutti_plugin_types::PresetId::Number(0));
-            let _ = Controller::latency(&controller, main_thread());
-            let _ = Controller::tail(&controller, main_thread());
+            let _ = tutti_plugin_types::Driven::latency(&controller, main_thread());
+            let _ = tutti_plugin_types::Driven::tail(&controller, main_thread());
         }
         // And leave it rendering after the last call.
         let seen = rendered.load(Ordering::Acquire);
@@ -770,7 +771,7 @@ fn a_snapshots_values_are_host_writes_and_its_program_is_bracketed() {
     let mut loaded = probe.load();
     let state = parameter_state(1, &[0.25, 0.75]);
     set_flag("tutti_vst2_probe_set_echo_set_parameter", true);
-    Control::load_state(
+    Writes::load_state(
         &mut loaded,
         main_thread(),
         &state,
@@ -801,7 +802,7 @@ fn a_saved_value_that_is_not_a_normalized_one_refuses_the_restore() {
     let before = Control::parameter(&loaded, main_thread(), ParamId::new(0));
     for bad in [f32::NAN, f32::INFINITY, -0.5, 1.5] {
         let state = parameter_state(0, &[0.9, bad]);
-        let error = Control::load_state(
+        let error = Writes::load_state(
             &mut loaded,
             main_thread(),
             &state,
@@ -1146,7 +1147,7 @@ fn a_state_carries_the_program_and_a_restore_selects_it_first() {
     let mut fresh = probe.load();
     assert_eq!(fresh.current_program(main_thread()), 0, "a fresh instance");
     clear_trace();
-    Control::load_state(
+    Writes::load_state(
         &mut fresh,
         main_thread(),
         &saved,

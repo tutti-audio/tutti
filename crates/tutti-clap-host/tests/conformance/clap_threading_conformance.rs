@@ -50,7 +50,7 @@ use tutti_clap_test_plugin::{
     CMD_LOG_ALL_SEVERITIES, CMD_REGISTER_TIMER, CMD_REQUEST_PROCESS, CMD_REQUEST_RESTART,
     CMD_UNREGISTER_TIMER, CMD_UNREGISTER_TIMER_IN_DEACTIVATE, Site, ThreadCapture,
 };
-use tutti_plugin_types::Control;
+use tutti_plugin_types::Driven;
 
 /// The probe's capture, command word and reset are process-globals shared by
 /// every test in this binary. Serialize whole scenarios — reset → drive → read
@@ -429,7 +429,7 @@ fn a_flush_between_activate_and_the_first_process_is_an_audio_thread_call() {
 fn request_process_raises_the_bound_wake_and_no_restart() {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicU32, Ordering};
-    use tutti_plugin_types::{Control, ProcessWake};
+    use tutti_plugin_types::{Driven, ProcessWake};
 
     let probe = Probe::acquire();
     let mut inst = probe.activate();
@@ -826,7 +826,7 @@ fn info_asks_the_plugin_nothing_until_a_main_thread_call_measures() {
     .join()
     .expect("info does not panic");
     assert_eq!(before, EditorPresence::Unknown);
-    let _ = Control::wiring(&inst, main_thread());
+    let _ = Driven::wiring(&inst, main_thread());
     let (inst, after) = std::thread::spawn(move || {
         let editor = Control::info(&inst).editor;
         (inst, editor)

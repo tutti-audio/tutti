@@ -36,7 +36,7 @@ use tutti_clap_test_plugin::{
     GuiCapture, GuiMode,
 };
 use tutti_fixtures::StandInWindow;
-use tutti_plugin_types::{Control, EditorCapabilities, EditorError, EditorWindow, PluginError};
+use tutti_plugin_types::{Driven, EditorCapabilities, EditorError, EditorWindow, PluginError};
 
 /// Serializes whole scenarios — set mode → reset → load → drive → read — so one
 /// test cannot observe another's calls or run against another's selected
@@ -533,7 +533,7 @@ fn close_editor_destroys_exactly_once() {
 /// The main-thread pass that serves what the plugin raised, which
 /// acknowledges a `gui.closed` with `gui.destroy`.
 fn serve_requests(loaded: &mut ClapLoaded) {
-    Control::take_requests(loaded, main_thread(), &mut Vec::new());
+    Driven::take_requests(loaded, main_thread(), &mut Vec::new());
 }
 
 /// When the plugin's window went away and it told the host so via
@@ -1093,7 +1093,7 @@ fn a_closed_floating_editor_is_destroyed_by_the_main_thread_pass_and_reopens() {
     assert_eq!(probe.capture().create_balance, 1, "not yet acknowledged");
 
     let mut requests = Vec::new();
-    Control::take_requests(&mut loaded, main_thread(), &mut requests);
+    Driven::take_requests(&mut loaded, main_thread(), &mut requests);
 
     let cap = probe.capture();
     assert!(

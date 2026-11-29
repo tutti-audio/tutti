@@ -20,7 +20,7 @@ pub(crate) trait ServerSide: OutOfProcess + InProcess {
 
     /// Appends the parameter edits the plugin made of its own accord since the
     /// last call to `out`, in order, for the server to forward to the host
-    /// ([`Control::take_reported_edits`](tutti_plugin_types::Control::take_reported_edits)),
+    /// ([`EditPasses::take_reported_edits`](tutti_plugin_types::EditPasses::take_reported_edits)),
     /// and drops what else the plugin queued that the server has no use for, so
     /// a bounded queue the plugin fills holds no backlog (VST3's progress and
     /// unit news).
@@ -36,7 +36,7 @@ pub(crate) trait ServerSide: OutOfProcess + InProcess {
 
     /// What the plugin raised since the pass's first take, on a later pass of the
     /// same call (a restart a pass performs may make the plugin ask for more).
-    /// The first take is [`Control::take_requests`](tutti_plugin_types::Control::take_requests),
+    /// The first take is [`Driven::take_requests`](tutti_plugin_types::Driven::take_requests),
     /// which serves what is due on the main thread (CLAP's callbacks, timers and
     /// descriptors); taking it again would serve a period-0 timer on every
     /// pass. The default takes it again, for a format whose take is only what

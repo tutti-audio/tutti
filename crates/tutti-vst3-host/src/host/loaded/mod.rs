@@ -76,7 +76,7 @@ pub struct Vst3Loaded {
     /// the next activation's first block.
     pub(super) carried: Vec<(ParamId, Normalized)>,
     /// The host's gestures toward the plugin's controller, drained on
-    /// [`flush_edits`](tutti_plugin_types::Control::flush_edits); the same list
+    /// [`flush_edits`](tutti_plugin_types::EditPasses::flush_edits); the same list
     /// for the plugin's life.
     pub(in crate::host) host_edits: Arc<tutti_plugin_types::HostEdits>,
     /// The writes refused off the audio path, over the plugin's life: a carried

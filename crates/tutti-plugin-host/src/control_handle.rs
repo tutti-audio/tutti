@@ -656,7 +656,7 @@ impl PluginHandle {
 
     /// How many parameter-change events the plugin sent that the host lost,
     /// over the plugin's life. Monotonic; the plugin's
-    /// [`Control::dropped_reported_edits`]. A dropped event costs a
+    /// [`tutti_plugin_types::EditPasses::dropped_reported_edits`]. A dropped event costs a
     /// stale readout, not audio, and the subprocess backend follows each drop
     /// with an [`subscribe`](Self::subscribe) of
     /// [`PluginRefresh::ParamValues`] so a host that re-reads loses nothing.
@@ -761,7 +761,7 @@ impl PluginHandle {
     ///
     /// # Errors
     ///
-    /// What the plugin's [`Control::load_preset`] answered, or
+    /// What the plugin's [`tutti_plugin_types::Writes::load_preset`] answered, or
     /// [`PresetError::Unsupported`] when this handle carries no route to
     /// presets and [`PresetError::Lost`] when the plugin is gone. On any error
     /// leave the UI selection where it was.
@@ -1062,8 +1062,8 @@ impl PluginHandle {
         lent(control, |c| c.set_track_info(main, info)).unwrap_or(Err(PushError::Disconnected))
     }
 
-    /// The plugin's wiring read now ([`Control::wiring`]), so a table it
-    /// re-declared ([`Control::rebuild_midi_mapping`]) shows;
+    /// The plugin's wiring read now ([`tutti_plugin_types::Driven::wiring`]), so a table it
+    /// re-declared ([`tutti_plugin_types::Driven::rebuild_midi_mapping`]) shows;
     /// [`loaded`](Self::loaded) stays the copy read at load. The load copy when the
     /// handle has no route to the plugin.
     pub fn wiring(&self, main: MainThreadMarker) -> PluginWiring {
@@ -1147,7 +1147,8 @@ impl PluginHandle {
 mod tests {
     use super::*;
     use tutti_plugin_types::{
-        EditorWindow, ParameterInfo, PluginClass, PluginPreset, PresetId, RenderMode,
+        BypassWrite, Driven, EditPasses, EditorWindow, ParameterInfo, PluginClass, PluginPreset,
+        PresetId, RenderMode, Writes, write_bypass_parameter,
     };
     use tutti_units::Normalized;
     use tutti_units::ParamId;
@@ -1208,23 +1209,72 @@ mod tests {
         }
     }
 
+    impl Driven for FakePresets {
+        fn render_mode_support(
+            &self,
+            _main: MainThreadMarker,
+        ) -> tutti_plugin_types::RenderModeSupport {
+            unreachable!("the preset tests never ask")
+        }
+        fn wiring(&self, _main: MainThreadMarker) -> PluginWiring {
+            PluginWiring::default()
+        }
+
+        fn latency(&self, _main: MainThreadMarker) -> tutti_plugin_types::Samples {
+            unreachable!("the preset tests never ask")
+        }
+
+        fn tail(&self, _main: MainThreadMarker) -> tutti_plugin_types::PluginTail {
+            unreachable!("the preset tests never ask")
+        }
+    }
+
+    impl EditPasses for FakePresets {
+        fn dropped_reported_edits(&self) -> u64 {
+            0
+        }
+    }
+
+    impl Writes for FakePresets {
+        fn set_bypassed(&mut self, main: MainThreadMarker, bypassed: bool) -> BypassWrite {
+            write_bypass_parameter(self, main, bypassed).unwrap_or(BypassWrite::NoOwnBypass)
+        }
+
+        fn pending(&mut self) -> Vec<(ParamId, Normalized)> {
+            Vec::new()
+        }
+        fn set_parameter(
+            &mut self,
+            _main: MainThreadMarker,
+            _id: ParamId,
+            _value: Normalized,
+        ) -> Result<(), tutti_plugin_types::ParamWriteError> {
+            Ok(())
+        }
+        fn load_state(
+            &mut self,
+            _main: MainThreadMarker,
+            _bytes: &[u8],
+            _: tutti_plugin_types::StateUse,
+        ) -> tutti_plugin_types::PluginResult<()> {
+            Ok(())
+        }
+        fn load_preset(
+            &mut self,
+            _main: MainThreadMarker,
+            _id: &PresetId,
+        ) -> Result<(), PresetError> {
+            self.load.clone()
+        }
+    }
+
     impl Control for FakePresets {
         /// A count that never moves: The fake refuses no write at the drain.
         fn refused_edits(&self) -> tutti_rt::Tally<u64> {
             tutti_rt::tally()
         }
 
-        fn pending(&mut self) -> Vec<(ParamId, Normalized)> {
-            Vec::new()
-        }
-
         fn info(&self) -> &PluginDescriptor {
-            unreachable!("the preset tests never ask")
-        }
-        fn render_mode_support(
-            &self,
-            _main: MainThreadMarker,
-        ) -> tutti_plugin_types::RenderModeSupport {
             unreachable!("the preset tests never ask")
         }
         fn set_track_info(
@@ -1234,22 +1284,11 @@ mod tests {
         ) -> Result<(), PushError> {
             self.track
         }
-        fn wiring(&self, _main: MainThreadMarker) -> PluginWiring {
-            PluginWiring::default()
-        }
         fn parameters(&self, _main: MainThreadMarker) -> Vec<ParameterInfo> {
             Vec::new()
         }
         fn parameter(&self, _main: MainThreadMarker, _id: ParamId) -> Option<Normalized> {
             None
-        }
-        fn set_parameter(
-            &mut self,
-            _main: MainThreadMarker,
-            _id: ParamId,
-            _value: Normalized,
-        ) -> Result<(), tutti_plugin_types::ParamWriteError> {
-            Ok(())
         }
         fn parameter_plain(
             &self,
@@ -1274,26 +1313,8 @@ mod tests {
         ) -> tutti_plugin_types::PluginResult<Vec<u8>> {
             Ok(Vec::new())
         }
-        fn load_state(
-            &mut self,
-            _main: MainThreadMarker,
-            _bytes: &[u8],
-            _: tutti_plugin_types::StateUse,
-        ) -> tutti_plugin_types::PluginResult<()> {
-            Ok(())
-        }
         fn presets(&mut self, _main: MainThreadMarker) -> Vec<PluginPreset> {
             self.listed.clone()
-        }
-        fn load_preset(
-            &mut self,
-            _main: MainThreadMarker,
-            _id: &PresetId,
-        ) -> Result<(), PresetError> {
-            self.load.clone()
-        }
-        fn dropped_reported_edits(&self) -> u64 {
-            0
         }
         fn refused_off_thread_calls(&self) -> tutti_units::Calls {
             tutti_units::Calls::ZERO

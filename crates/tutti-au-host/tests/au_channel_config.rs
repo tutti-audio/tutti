@@ -209,14 +209,14 @@ fn a_quad_request_is_honoured_where_the_au_takes_it() {
 /// Spec: au.prop.StreamFormat
 #[test]
 fn the_wiring_reports_the_configured_widths() {
-    use tutti_plugin_types::Control;
+    use tutti_plugin_types::Driven;
     let _g = AU_LOCK.lock();
     for unit in ACCEPTS_MONO {
         let info = unit.require();
         let has_input = unit.au_type == tutti_au_host::AuType::Effect;
         let au = Au::new_with_config(info.component, config_at(ChannelLayout::MONO, has_input))
             .unwrap_or_else(|e| panic!("{}: instantiate in mono failed: {e:?}", unit.label));
-        let wiring = Control::wiring(&*au, tutti_fixtures::main_thread());
+        let wiring = Driven::wiring(&*au, tutti_fixtures::main_thread());
         assert_eq!(
             wiring.total_outputs(),
             au.num_outputs() as usize,

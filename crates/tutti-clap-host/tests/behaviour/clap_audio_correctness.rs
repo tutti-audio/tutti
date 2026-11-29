@@ -27,7 +27,7 @@
 use std::path::Path;
 use std::sync::MutexGuard;
 use tutti_graph::UmpAt;
-use tutti_plugin_types::{Control, RenderMode};
+use tutti_plugin_types::{Driven, RenderMode};
 use tutti_rt::Mutex;
 
 use crate::support;

@@ -22,12 +22,13 @@ use tutti_rt::AtomicRequestFlags;
 
 use crate::PluginClass;
 use crate::{
-    Activation, ChannelLayout, ContentScale, Control, Controller, EditReader, EditWriter,
-    EditorError, EditorWindow, Layout, Loaded, MainThreadMarker, MidiAssignment, MidiMapApplied,
-    ModeAnswer, ParamEdit, ParamFlags, ParameterInfo, PluginBus, PluginDescriptor, PluginError,
-    PluginIo, PluginResult, PluginTail, PluginWiring, Prepare, Processor, Rebuilt, Refused,
-    RenderMode, RenderModeSupport, Request, RescanScope, RestartRules, SampleRate, Samples, Stuck,
-    TimerId, Widths, WindowHandle, edit_slots,
+    Activation, BypassWrite, ChannelLayout, ContentScale, Control, Controller, Driven, EditPasses,
+    EditReader, EditWriter, EditorError, EditorWindow, Layout, Loaded, MainThreadMarker,
+    MidiAssignment, MidiMapApplied, ModeAnswer, ParamEdit, ParamFlags, ParameterInfo, PluginBus,
+    PluginDescriptor, PluginError, PluginIo, PluginResult, PluginTail, PluginWiring, Prepare,
+    Processor, Rebuilt, Refused, RenderMode, RenderModeSupport, Request, RescanScope, RestartRules,
+    SampleRate, Samples, Stuck, TimerId, Widths, WindowHandle, Writes, edit_slots,
+    write_bypass_parameter,
 };
 use tutti_buffers::{Float, FloatWidth};
 use tutti_graph::Offset;
@@ -55,23 +56,23 @@ pub enum Call {
     Latency,
     /// `Controller::tail`.
     Tail,
-    /// `Control::wiring`.
+    /// `Driven::wiring`.
     Wiring,
-    /// `Control::set_parameter` on the Controller or the loaded plugin.
+    /// `Writes::set_parameter` on the Controller or the loaded plugin.
     SetParameter(ParamId),
     /// `Control::save_state`.
     SaveState,
-    /// `Control::load_state`, with this many bytes.
+    /// `Writes::load_state`, with this many bytes.
     LoadState(usize),
-    /// `Control::rescan_parameters`.
+    /// `EditPasses::rescan_parameters`.
     RescanParameters(RescanScope),
-    /// `Control::rebuild_midi_mapping`.
+    /// `Driven::rebuild_midi_mapping`.
     RebuildMidiMapping,
-    /// `Control::run_main_thread`.
+    /// `Driven::run_main_thread`.
     RunMainThread,
-    /// `Control::run_timer`.
+    /// `Driven::run_timer`.
     RunTimer(TimerId),
-    /// `Control::service_fd`.
+    /// `Driven::service_fd`.
     ServiceFd(FdId),
     /// `EditorWindow::open_editor`.
     OpenEditor,
@@ -81,7 +82,7 @@ pub enum Call {
     EditorIdle,
     /// `EditorWindow::set_editor_scale`, with the factor's bits.
     SetEditorScale(u64),
-    /// `Control::inform_controller`: the plugin's edit controller was told of a
+    /// `Writes::inform_controller`: the plugin's edit controller was told of a
     /// host write.
     InformController(ParamId, Normalized),
     /// A parameter value a block's context carried: the last point of a queue.
@@ -588,7 +589,7 @@ impl FakePlugin {
     }
 
     /// The mode the fake was last told live, through
-    /// [`Control::set_render_mode`]; `None` before any.
+    /// [`Driven::set_render_mode`]; `None` before any.
     #[must_use]
     pub fn told_render_mode(&self) -> Option<RenderMode> {
         match self.0.told_mode.load(Ordering::Relaxed) {
@@ -599,13 +600,13 @@ impl FakePlugin {
     }
 
     /// The plugin reports `n` more parameter edits the host did not hear
-    /// ([`Control::dropped_reported_edits`]).
+    /// ([`EditPasses::dropped_reported_edits`]).
     pub fn drop_reported_edits(&self, n: u64) {
         self.0.dropped_edits.fetch_add(n, Ordering::Relaxed);
     }
 
     /// The plugin asks to be processed again, as CLAP's `request_process`: raises
-    /// the wake the host bound ([`Control::bind_wake`]), and nothing before one is.
+    /// the wake the host bound ([`Driven::bind_wake`]), and nothing before one is.
     pub fn request_process(&self) {
         if let Some(wake) = self.0.process_wake.get() {
             wake.raise();
@@ -734,10 +735,101 @@ fn set_value(values: &mut Vec<(ParamId, Normalized)>, id: ParamId, value: Normal
 
 macro_rules! fake_control {
     ($ty:ty, $set:expr, $flush:expr, $pending:expr) => {
-        impl Control for $ty {
-            /// A count that never moves: The fake refuses no write at the drain.
-            fn refused_edits(&self) -> tutti_rt::Tally<u64> {
-                tutti_rt::tally()
+        impl Driven for $ty {
+            fn wiring(&self, _main: MainThreadMarker) -> PluginWiring {
+                self.shared.wiring()
+            }
+
+            fn rebuild_midi_mapping(&mut self, _main: MainThreadMarker) {
+                self.shared.log.push(Call::RebuildMidiMapping);
+            }
+
+            fn run_main_thread(&mut self, _main: MainThreadMarker) {
+                self.shared.log.push(Call::RunMainThread);
+            }
+
+            fn run_timer(&mut self, _main: MainThreadMarker, id: TimerId) {
+                self.shared.log.push(Call::RunTimer(id));
+            }
+
+            fn service_fd(&mut self, _main: MainThreadMarker, id: FdId) {
+                self.shared.log.push(Call::ServiceFd(id));
+            }
+
+            /// What a test raised on [`FakePlugin::request_flags`], taken once.
+            fn take_requests(&mut self, _main: MainThreadMarker, out: &mut Vec<Request>) {
+                out.extend(crate::taken(&self.shared.requests));
+            }
+
+            /// As [`FakePlugin::take_render_mode`] set it; at activation by
+            /// default, as VST3 takes it.
+            fn render_mode_support(&self, _main: MainThreadMarker) -> RenderModeSupport {
+                match self.shared.render_mode_support.load(Ordering::Relaxed) {
+                    1 => RenderModeSupport::Live,
+                    2 => RenderModeSupport::Unsupported,
+                    _ => RenderModeSupport::OnActivation,
+                }
+            }
+
+            /// Takes the mode where the fake is [`RenderModeSupport::Live`],
+            /// recording it for [`FakePlugin::told_render_mode`].
+            fn set_render_mode(
+                &mut self,
+                main: MainThreadMarker,
+                mode: RenderMode,
+            ) -> $crate::ModeTold {
+                if self.render_mode_support(main) != RenderModeSupport::Live {
+                    return $crate::ModeTold::Answered($crate::ModeAnswer::Unsupported);
+                }
+                let code = if mode.is_offline() { 2 } else { 1 };
+                self.shared.told_mode.store(code, Ordering::Relaxed);
+                $crate::ModeTold::Answered($crate::ModeAnswer::Took)
+            }
+
+            /// The first binding stands, as in a format host.
+            fn bind_wake(&self, wake: crate::ProcessWake) {
+                let _ = self.shared.process_wake.set(wake);
+            }
+
+            fn latency(&self, _main: MainThreadMarker) -> Samples {
+                self.shared.log.push(Call::Latency);
+                assert!(
+                    !self.shared.panic_in_latency.load(Ordering::Relaxed),
+                    "the fake was told to panic in latency"
+                );
+                Samples::new(self.shared.latency.load(Ordering::Relaxed))
+            }
+
+            fn tail(&self, _main: MainThreadMarker) -> PluginTail {
+                self.shared.log.push(Call::Tail);
+                self.shared.tail()
+            }
+        }
+
+        impl EditPasses for $ty {
+            fn flush_edits(&mut self, main: MainThreadMarker) {
+                let flush: fn(&mut Self, MainThreadMarker) = $flush;
+                flush(self, main);
+            }
+
+            fn rescan_parameters(&mut self, _main: MainThreadMarker, scope: RescanScope) {
+                self.shared.log.push(Call::RescanParameters(scope));
+            }
+
+            /// The fake reports no edits outside a block.
+            fn take_reported_edits(&mut self, _main: MainThreadMarker, _out: &mut Vec<ParamEdit>) {}
+
+            /// As [`FakePlugin::drop_reported_edits`] counted them: none until a
+            /// test says so (the fake reports edits in `ProcessOutput`, like
+            /// CLAP and VST3).
+            fn dropped_reported_edits(&self) -> u64 {
+                self.shared.dropped_edits.load(Ordering::Relaxed)
+            }
+        }
+
+        impl Writes for $ty {
+            fn set_bypassed(&mut self, main: MainThreadMarker, bypassed: bool) -> BypassWrite {
+                write_bypass_parameter(self, main, bypassed).unwrap_or(BypassWrite::NoOwnBypass)
             }
 
             fn pending(&mut self) -> Vec<(ParamId, Normalized)> {
@@ -745,12 +837,51 @@ macro_rules! fake_control {
                 pending(self)
             }
 
-            fn info(&self) -> &PluginDescriptor {
-                &self.descriptor
+            fn inform_controller(
+                &mut self,
+                _main: MainThreadMarker,
+                id: ParamId,
+                value: Normalized,
+            ) {
+                self.shared.log.push(Call::InformController(id, value));
             }
 
-            fn wiring(&self, _main: MainThreadMarker) -> PluginWiring {
-                self.shared.wiring()
+            /// Follows the write policy: only a parameter the fake declares
+            /// ([`FakePlugin::declare`]) is written.
+            fn set_parameter(
+                &mut self,
+                main: MainThreadMarker,
+                id: ParamId,
+                value: Normalized,
+            ) -> Result<(), $crate::ParamWriteError> {
+                self.parameter_writable(main, id)?;
+                self.shared.log.push(Call::SetParameter(id));
+                set_value(&mut self.values, id, value);
+                let set: fn(&mut Self, ParamId, Normalized) = $set;
+                set(self, id, value);
+                Ok(())
+            }
+
+            fn load_state(
+                &mut self,
+                _main: MainThreadMarker,
+                bytes: &[u8],
+                _: $crate::StateUse,
+            ) -> PluginResult<()> {
+                self.shared.log.push(Call::LoadState(bytes.len()));
+                *self.shared.state.lock() = bytes.to_vec();
+                Ok(())
+            }
+        }
+
+        impl Control for $ty {
+            /// A count that never moves: The fake refuses no write at the drain.
+            fn refused_edits(&self) -> tutti_rt::Tally<u64> {
+                tutti_rt::tally()
+            }
+
+            fn info(&self) -> &PluginDescriptor {
+                &self.descriptor
             }
 
             fn set_track_info(
@@ -808,31 +939,6 @@ macro_rules! fake_control {
                 Normalized::new(plain)
             }
 
-            fn inform_controller(
-                &mut self,
-                _main: MainThreadMarker,
-                id: ParamId,
-                value: Normalized,
-            ) {
-                self.shared.log.push(Call::InformController(id, value));
-            }
-
-            /// Follows the write policy: only a parameter the fake declares
-            /// ([`FakePlugin::declare`]) is written.
-            fn set_parameter(
-                &mut self,
-                main: MainThreadMarker,
-                id: ParamId,
-                value: Normalized,
-            ) -> Result<(), $crate::ParamWriteError> {
-                self.parameter_writable(main, id)?;
-                self.shared.log.push(Call::SetParameter(id));
-                set_value(&mut self.values, id, value);
-                let set: fn(&mut Self, ParamId, Normalized) = $set;
-                set(self, id, value);
-                Ok(())
-            }
-
             fn save_state(
                 &mut self,
                 _main: MainThreadMarker,
@@ -840,82 +946,6 @@ macro_rules! fake_control {
             ) -> PluginResult<Vec<u8>> {
                 self.shared.log.push(Call::SaveState);
                 Ok(self.shared.state.lock().clone())
-            }
-
-            fn load_state(
-                &mut self,
-                _main: MainThreadMarker,
-                bytes: &[u8],
-                _: $crate::StateUse,
-            ) -> PluginResult<()> {
-                self.shared.log.push(Call::LoadState(bytes.len()));
-                *self.shared.state.lock() = bytes.to_vec();
-                Ok(())
-            }
-
-            fn flush_edits(&mut self, main: MainThreadMarker) {
-                let flush: fn(&mut Self, MainThreadMarker) = $flush;
-                flush(self, main);
-            }
-
-            fn rebuild_midi_mapping(&mut self, _main: MainThreadMarker) {
-                self.shared.log.push(Call::RebuildMidiMapping);
-            }
-
-            fn rescan_parameters(&mut self, _main: MainThreadMarker, scope: RescanScope) {
-                self.shared.log.push(Call::RescanParameters(scope));
-            }
-
-            fn run_main_thread(&mut self, _main: MainThreadMarker) {
-                self.shared.log.push(Call::RunMainThread);
-            }
-
-            fn run_timer(&mut self, _main: MainThreadMarker, id: TimerId) {
-                self.shared.log.push(Call::RunTimer(id));
-            }
-
-            fn service_fd(&mut self, _main: MainThreadMarker, id: FdId) {
-                self.shared.log.push(Call::ServiceFd(id));
-            }
-
-            /// What a test raised on [`FakePlugin::request_flags`], taken once.
-            fn take_requests(&mut self, _main: MainThreadMarker, out: &mut Vec<Request>) {
-                out.extend(crate::taken(&self.shared.requests));
-            }
-
-            /// As [`FakePlugin::take_render_mode`] set it; at activation by
-            /// default, as VST3 takes it.
-            fn render_mode_support(&self, _main: MainThreadMarker) -> RenderModeSupport {
-                match self.shared.render_mode_support.load(Ordering::Relaxed) {
-                    1 => RenderModeSupport::Live,
-                    2 => RenderModeSupport::Unsupported,
-                    _ => RenderModeSupport::OnActivation,
-                }
-            }
-
-            /// Takes the mode where the fake is [`RenderModeSupport::Live`],
-            /// recording it for [`FakePlugin::told_render_mode`].
-            fn set_render_mode(
-                &mut self,
-                main: MainThreadMarker,
-                mode: RenderMode,
-            ) -> $crate::ModeTold {
-                if self.render_mode_support(main) != RenderModeSupport::Live {
-                    return $crate::ModeTold::Answered($crate::ModeAnswer::Unsupported);
-                }
-                let code = if mode.is_offline() { 2 } else { 1 };
-                self.shared.told_mode.store(code, Ordering::Relaxed);
-                $crate::ModeTold::Answered($crate::ModeAnswer::Took)
-            }
-
-            /// The fake reports no edits outside a block.
-            fn take_reported_edits(&mut self, _main: MainThreadMarker, _out: &mut Vec<ParamEdit>) {}
-
-            /// As [`FakePlugin::drop_reported_edits`] counted them: none until a
-            /// test says so (the fake reports edits in `ProcessOutput`, like
-            /// CLAP and VST3).
-            fn dropped_reported_edits(&self) -> u64 {
-                self.shared.dropped_edits.load(Ordering::Relaxed)
             }
 
             /// As [`FakePlugin::refuse_off_thread_calls`] counted them.
@@ -931,11 +961,6 @@ macro_rules! fake_control {
             /// The fake carries no log line.
             fn log_lines_lost(&self) -> tutti_units::Losses {
                 tutti_units::Losses::NONE
-            }
-
-            /// The first binding stands, as in a format host.
-            fn bind_wake(&self, wake: crate::ProcessWake) {
-                let _ = self.shared.process_wake.set(wake);
             }
         }
 
@@ -1153,20 +1178,6 @@ impl Loaded for FakeLoaded {
 impl Controller for FakeController {
     type Loaded = FakeLoaded;
     type Processor = FakeProcessor;
-
-    fn latency(&self, _main: MainThreadMarker) -> Samples {
-        self.shared.log.push(Call::Latency);
-        assert!(
-            !self.shared.panic_in_latency.load(Ordering::Relaxed),
-            "the fake was told to panic in latency"
-        );
-        Samples::new(self.shared.latency.load(Ordering::Relaxed))
-    }
-
-    fn tail(&self, _main: MainThreadMarker) -> PluginTail {
-        self.shared.log.push(Call::Tail);
-        self.shared.tail()
-    }
 }
 
 impl Processor for FakeProcessor {

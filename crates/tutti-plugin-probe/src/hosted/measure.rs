@@ -35,7 +35,7 @@ use tutti_platform::Instant;
 
 use tutti_graph::{MAX_NODE_TAIL, Offset, UmpAt};
 use tutti_plugin_types::{
-    Activation, Controller, Deadline, InProcess, LatencyVerdict, MainThreadMarker, MaxBlock,
+    Activation, Deadline, Driven, InProcess, LatencyVerdict, MainThreadMarker, MaxBlock,
     MeasureFailure, Measured, NotChecked, PROBE_FLOOR, PluginError, PluginId, PluginIo, PluginRef,
     PluginTail, Prepare, ProbeConfig, ProcessContext, ProcessOutput, Processor, StateHash,
     TailVerdict, Verdict,

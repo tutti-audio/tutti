@@ -24,7 +24,7 @@ use tutti_au_host::{AuComponentInfo, AuController, AuError, AuLoaded, AuProcesso
 use tutti_buffers::{Float, InputOutput, Planes, PlanesMut};
 use tutti_fixtures::main_thread;
 use tutti_plugin_types::{
-    Activation, ChannelTable, Control, Loaded, MaxBlock, PluginError, Prepare, RenderMode,
+    Activation, ChannelTable, Driven, Loaded, MaxBlock, PluginError, Prepare, RenderMode,
     SampleRate,
 };
 use tutti_units::Samples;
@@ -253,9 +253,9 @@ impl Au {
             self.initialize()?;
         } else {
             // Not active: the unit takes the mode now, as the host's
-            // `Control::set_render_mode` does on a loaded one.
+            // `Driven::set_render_mode` does on a loaded one.
             let mode = self.prepare.mode();
-            Control::set_render_mode(&mut **self, main_thread(), mode);
+            Driven::set_render_mode(&mut **self, main_thread(), mode);
         }
         Ok(self.render_mode_accepted())
     }

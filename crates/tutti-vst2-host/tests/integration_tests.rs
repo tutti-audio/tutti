@@ -17,7 +17,7 @@ use tutti_fixtures::main_thread;
 use tutti_graph::UmpAt;
 use tutti_rt::Mutex;
 
-use tutti_plugin_types::{ContentScale, Control, EditorWindow, ParamWriteError};
+use tutti_plugin_types::{ContentScale, Control, Driven, EditorWindow, ParamWriteError, Writes};
 use tutti_units::Normalized;
 use tutti_units::ParamId;
 use tutti_vst2_host::Vst2ProcessContext;
@@ -1224,7 +1224,7 @@ fn a_plugin_with_no_set_parameter_refuses_the_write() {
         Err(ParamWriteError::ReadOnly(id))
     );
     assert_eq!(
-        Control::set_parameter(bare.loaded_mut(), main_thread(), id, Normalized::of(0.5)),
+        Writes::set_parameter(bare.loaded_mut(), main_thread(), id, Normalized::of(0.5)),
         Err(ParamWriteError::ReadOnly(id))
     );
     assert_eq!(
@@ -1237,7 +1237,7 @@ fn a_plugin_with_no_set_parameter_refuses_the_write() {
     // An id the plugin does not declare is still undeclared.
     let past = pid(1_000);
     assert_eq!(
-        Control::set_parameter(bare.loaded_mut(), main_thread(), past, Normalized::of(0.5)),
+        Writes::set_parameter(bare.loaded_mut(), main_thread(), past, Normalized::of(0.5)),
         Err(ParamWriteError::Undeclared(past))
     );
     drop(bare);
@@ -1252,7 +1252,7 @@ fn a_plugin_with_no_set_parameter_refuses_the_write() {
         "a plugin with a setter reports no read-only bit"
     );
     assert_eq!(
-        Control::set_parameter(whole.loaded_mut(), main_thread(), id, Normalized::of(0.5)),
+        Writes::set_parameter(whole.loaded_mut(), main_thread(), id, Normalized::of(0.5)),
         Ok(())
     );
 }

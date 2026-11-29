@@ -578,7 +578,7 @@ impl<T: Vst3Sample> Vst3Processor<T> {
     /// Hands the Controller what the plugin put in `outputParameterChanges`:
     /// the last value of each parameter this block, to be applied there with
     /// `setParamNormalized` on the main thread
-    /// ([`flush_edits`](tutti_plugin_types::Control::flush_edits)). The portal's
+    /// ([`flush_edits`](tutti_plugin_types::EditPasses::flush_edits)). The portal's
     /// "Processor and Controller" section has the host transmit them; a meter,
     /// a processor-driven parameter or a program change reaches the controller
     /// no other way. A full ring drops the value, counted

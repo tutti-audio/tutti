@@ -359,7 +359,7 @@ impl<L: Loaded> Instance<L> {
         width: FloatWidth,
     ) -> IpcResult<(Self, Rt<L::Processor>)> {
         let widths = loaded.widths(main);
-        let wiring = tutti_plugin_types::Control::wiring(&loaded, main);
+        let wiring = tutti_plugin_types::Driven::wiring(&loaded, main);
         let prepare = MaxBlock::new(Samples::new(block_size))
             .map(|block| Prepare::new(sample_rate, block).with_format(widths.negotiate(width)))
             .ok_or(IpcError::BlockUnsupported { frames: block_size })?;
@@ -762,7 +762,7 @@ impl<L: Loaded> Instance<L> {
     /// Asks for the plugin to run in `mode`. Main thread.
     ///
     /// What happens is the plugin's
-    /// [`render_mode_support`](tutti_plugin_types::Control::render_mode_support)
+    /// [`render_mode_support`](tutti_plugin_types::Driven::render_mode_support)
     /// ([`reconcile`](Self::reconcile)): a `Live` plugin is told and answers in
     /// the call, a `Served` one is told and answers later (`pump`), an
     /// `OnActivation` one is reconfigured through the lifecycle, the
@@ -1400,7 +1400,7 @@ mod tests {
         Rt<tutti_plugin_types::fake::FakeProcessor>,
         tutti_plugin_types::fake::FakePlugin,
     ) {
-        use tutti_plugin_types::{Control, Loaded};
+        use tutti_plugin_types::{Driven, Loaded};
         let (fake, loaded) = tutti_plugin_types::fake::FakePlugin::new();
         fake.take_render_mode(support);
         let main = main_thread();

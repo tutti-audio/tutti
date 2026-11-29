@@ -21,7 +21,7 @@ use std::sync::MutexGuard;
 use tutti_fixtures::main_thread;
 use tutti_rt::Mutex;
 
-use tutti_plugin_types::{Control, ParamFlags, ParamSteps};
+use tutti_plugin_types::{Control, EditPasses, ParamFlags, ParamSteps};
 use tutti_units::Normalized;
 use tutti_units::ParamId;
 

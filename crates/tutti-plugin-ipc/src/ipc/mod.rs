@@ -172,11 +172,11 @@ struct Events {
     requests: Mutex<Vec<Request>>,
     /// What the server answered to the rate and render mode the host told it,
     /// oldest first, until the control side takes them
-    /// ([`Control::take_answers`](tutti_plugin_types::Control::take_answers)).
+    /// ([`Driven::take_answers`](tutti_plugin_types::Driven::take_answers)).
     told: Mutex<Vec<Told>>,
     forward: Mutex<Option<IpcListener>>,
     /// What the plugin's request to be processed again raises, from the
-    /// bridge's thread ([`Control::bind_wake`](tutti_plugin_types::Control::bind_wake)).
+    /// bridge's thread ([`Driven::bind_wake`](tutti_plugin_types::Driven::bind_wake)).
     wake: OnceLock<ProcessWake>,
     /// The parameters the plugin declares: see [`DeclaredCache`].
     declared: DeclaredCache,
@@ -799,7 +799,7 @@ impl Ipc {
 pub struct IpcController {
     pub(crate) link: Arc<Link>,
     /// The buses the activation this controller belongs to was laid out for:
-    /// what its [`wiring`](tutti_plugin_types::Control::wiring) answers, whatever the plugin has announced
+    /// what its [`wiring`](tutti_plugin_types::Driven::wiring) answers, whatever the plugin has announced
     /// since. `None` for a view that belongs to no activation, which answers
     /// the buses announced last.
     activated: Option<Arc<PluginWiring>>,
@@ -814,7 +814,7 @@ impl std::fmt::Debug for IpcController {
 }
 
 impl Ipc {
-    /// What `Control::wiring` answers: the buses announced last.
+    /// What `Driven::wiring` answers: the buses announced last.
     pub(crate) fn wiring_now(&self) -> PluginWiring {
         self.link.current()
     }
@@ -832,7 +832,7 @@ impl IpcController {
         self.link.bridge.audio().set_app_midi_map(app)
     }
 
-    /// What `Control::wiring` answers: the buses of the activation this
+    /// What `Driven::wiring` answers: the buses of the activation this
     /// controller belongs to, or the ones announced last for a view of none.
     pub(crate) fn wiring_now(&self) -> PluginWiring {
         self.activated
@@ -845,7 +845,7 @@ impl IpcController {
     /// (`PluginIoChanged`), else those it reported at load: the trigger for a
     /// restart, not the buses of an activation. The slab, the pipeline and the
     /// node's ports are laid out from the one reading an activation takes
-    /// (`Control::wiring` of its controller).
+    /// (`Driven::wiring` of its controller).
     #[must_use]
     pub fn layout(&self) -> tutti_plugin_types::Layout {
         let loaded = self.link.current();
@@ -869,18 +869,6 @@ impl IpcController {
 impl Controller for IpcController {
     type Loaded = Ipc;
     type Processor = IpcProcessor;
-
-    /// The plugin's own latency as it reports it now. The pipeline's chunk,
-    /// which out-of-process audio adds (it is submitted now and collected a
-    /// chunk later), is the Processor's ([`Processor::latency`](tutti_plugin_types::Processor::latency)): the node
-    /// declares both, and that is what turns the chunk into compensated delay.
-    fn latency(&self, _main: MainThreadMarker) -> Samples {
-        self.link.latency()
-    }
-
-    fn tail(&self, _main: MainThreadMarker) -> PluginTail {
-        self.link.tail()
-    }
 }
 
 impl Ipc {
@@ -902,7 +890,7 @@ impl Ipc {
         } = self;
         let replies = (*replies).into_inner();
         // The one reading of the buses this activation lays out: the slab, the
-        // pipeline's widths and (through `Control::wiring` at the same restart)
+        // pipeline's widths and (through `Driven::wiring` at the same restart)
         // the node's ports follow it. A change after it is the next restart's.
         let snapshot = link.current();
         let slab = match swap_slab(
@@ -1010,7 +998,7 @@ impl Ipc {
 
 /// A served activation's render mode: told to the server, whose answer comes
 /// later as a [`Told`] through
-/// [`Control::take_answers`](tutti_plugin_types::Control::take_answers).
+/// [`Driven::take_answers`](tutti_plugin_types::Driven::take_answers).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AnswerLater;
 

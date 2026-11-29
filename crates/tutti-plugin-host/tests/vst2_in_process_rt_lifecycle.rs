@@ -525,7 +525,7 @@ fn a_plugin_wider_than_a_block_is_refused_at_load() {
 }
 
 /// A plugin's parameter reports the host lost are counted on its
-/// `PluginHandle`, through `Control::dropped_reported_edits`. The probe sends a burst of
+/// `PluginHandle`, through `EditPasses::dropped_reported_edits`. The probe sends a burst of
 /// `audioMasterAutomate` reports from inside each `process` call, more than
 /// the instance's bounded queue holds, and nothing drains the queue between
 /// the two blocks: the first block overflows it, and every report of the

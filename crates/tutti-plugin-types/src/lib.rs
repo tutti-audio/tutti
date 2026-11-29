@@ -300,8 +300,8 @@ pub use editor::{
 pub use failure::{PluginFailure, TerminationReason};
 pub use format::{FourCc, PluginFormat, PluginId, PluginIdError, Uid, UnknownExtension};
 pub use host::{
-    Activation, Control, Controller, Flushed, Loaded, PluginIo, Processor, Rebuilt, Refused, Stuck,
-    Wraps, process_block,
+    Activation, Control, Controller, Driven, EditPasses, Flushed, Loaded, PluginIo, Processor,
+    Rebuilt, Refused, Stuck, Wraps, Writes, process_block, write_bypass_parameter,
 };
 pub use hosting::{Describe, Editor, EditorWindow, InProcess, OutOfProcess, Reopen};
 pub use invalidation::{PluginInvalidation, PluginRefresh, ResyncClass, ResyncKind};
@@ -398,5 +398,5 @@ pub use transport::{
 pub use wait_switch::{WaitArmed, WaitSwitch};
 pub use widths::Widths;
 pub use written_values::WrittenValues;
-// The session's render mode, which a plugin's `Prepare` carries and `Control::set_render_mode` takes.
+// The session's render mode, which a plugin's `Prepare` carries and `Driven::set_render_mode` takes.
 pub use tutti_graph::RenderMode;

@@ -559,7 +559,7 @@ impl Vst2Loaded {
     }
 
     /// Sets whether the host reports itself as rendering offline: the body of
-    /// [`Control::set_render_mode`](tutti_plugin_types::Control::set_render_mode),
+    /// [`Driven::set_render_mode`](tutti_plugin_types::Driven::set_render_mode),
     /// kept inherent for the one caller that has no
     /// [`MainThreadMarker`] (a render-mode change from
     /// the thread that drives the plugin's node) and holds only a `&self`.

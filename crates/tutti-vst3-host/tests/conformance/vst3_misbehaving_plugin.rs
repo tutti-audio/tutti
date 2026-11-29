@@ -954,7 +954,7 @@ fn a_refused_connection_does_not_fail_the_load() {
 /// Processor; it is refused `ReadOnly`, as the activation declared it.
 #[test]
 fn a_write_is_answered_from_the_activations_table_not_the_live_info() {
-    use tutti_plugin_types::{Control, ParamFlags, ParamWriteError};
+    use tutti_plugin_types::{Control, ParamFlags, ParamWriteError, Writes};
     use tutti_units::Normalized;
     use tutti_units::ParamId;
     const OBSERVED_PROCESS_MODE: u32 = 106;
@@ -972,7 +972,7 @@ fn a_write_is_answered_from_the_activations_table_not_the_live_info() {
         .expect("activate");
     let observed = ParamId::new(OBSERVED_PROCESS_MODE);
     let write = |inst: &mut Active| {
-        Control::set_parameter(
+        Writes::set_parameter(
             inst.controller_mut(),
             main_thread(),
             observed,
