@@ -49,9 +49,10 @@ impl Session {
     /// message the service delivered that cannot be read is the `Err` it receives in its
     /// place (`Error::Call` for a failed read, `Error::NotAMessage` for a word count that is
     /// not a whole message), so a caller counts each drop. It runs on a thread of the
-    /// service, one message at a time, and a panic in it is caught and dropped. `on_message` is dropped on whichever thread releases the service's
-    /// handler last, which is a thread of the service when the connection closes while a
-    /// message is delivered.
+    /// service, one message at a time; a panic out of it aborts the process at the
+    /// handler's `extern` boundary, so it contains its own panics. `on_message` is dropped on
+    /// whichever thread releases the service's handler last, which is a thread of the
+    /// service when the connection closes while a message is delivered.
     ///
     /// # Errors
     ///

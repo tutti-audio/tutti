@@ -33,8 +33,8 @@ use tutti_ump::{Protocol, Ump};
 /// ([`truncated`](Self::truncated)). Owns its port, which is disposed on drop, and
 /// that disconnects it.
 ///
-/// A panic in the callback is caught as in [`UmpDestination`](crate::UmpDestination):
-/// the callback is dropped and [`faults`](Self::faults) counts it. Dropping the port
+/// A panic out of the callback aborts the process, so the callback contains its
+/// own panics. Dropping the port
 /// waits for a call in progress, so it must not run inside the callback. The
 /// port's block is never freed, so a call CoreMIDI still has in flight after the
 /// drop finds no callback: each port keeps a few dozen bytes for the life of the
@@ -49,7 +49,6 @@ impl fmt::Debug for InputPort {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("InputPort")
             .field("port", &self.port)
-            .field("faults", &self.faults())
             .finish_non_exhaustive()
     }
 }
@@ -130,13 +129,6 @@ impl InputPort {
             unsafe { MIDIPortConnectSource(port.port, source.reference(), ptr::null_mut()) };
         OsStatus::check(status).map_err(|status| Error::call(Operation::ConnectSource, status))?;
         Ok(port)
-    }
-
-    /// How many panics in the callback have been caught: 0, or 1 once the
-    /// callback panicked and was dropped.
-    #[must_use]
-    pub fn faults(&self) -> u64 {
-        self.receiver.faults()
     }
 
     /// How many packets ended inside a message, whose tail was dropped.

@@ -8,7 +8,6 @@
 //! the thread's chance to look for what no notification told it.
 
 use super::client::SharedClient;
-use super::receive::drop_guarded;
 use core_foundation::base::TCFType;
 use core_foundation::date::CFDate;
 use core_foundation::runloop::{
@@ -16,7 +15,6 @@ use core_foundation::runloop::{
     CFRunLoopTimerRef, kCFRunLoopDefaultMode,
 };
 use std::ffi::c_void;
-use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr;
 use std::time::Duration;
 
@@ -42,8 +40,9 @@ impl Drop for Armed {
 /// started on this thread: notifications reach the loop of the thread that created
 /// the process's first client. When the loop has a source (the client's), the
 /// thread simply runs it and `on_tick` is never called. When it has none, a timer
-/// calls `on_tick` on this thread every `period` while the loop runs. A panic in
-/// `on_tick` is caught and the tick is lost.
+/// calls `on_tick` on this thread every `period` while the loop runs. A panic out of
+/// `on_tick` aborts the process at the timer's `extern` boundary, so `on_tick`
+/// contains its own panics.
 pub fn run_notifications<F>(_client: SharedClient, period: Duration, on_tick: F)
 where
     F: FnMut() + 'static,
@@ -86,11 +85,7 @@ extern "C" fn fire(_timer: CFRunLoopTimerRef, info: *mut c_void) {
     // so this runs only while `tick` is alive; it runs on that thread, one call at
     // a time, so nothing else reads it.
     let tick = unsafe { &mut *info.cast::<Tick>() };
-    // A panic must not unwind into CoreFoundation's frames, and neither may the
-    // drop of its payload.
-    if let Err(payload) = catch_unwind(AssertUnwindSafe(tick)) {
-        drop_guarded(payload);
-    }
+    tick();
 }
 
 #[cfg(test)]
