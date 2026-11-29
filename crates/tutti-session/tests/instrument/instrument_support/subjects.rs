@@ -2,9 +2,9 @@
 
 use crate::loading::{LoadPlugin, Perform, Spec};
 use tutti_music::Adsr;
-use tutti_polysynth::{FilterType, OscillatorType, PolySynth, SynthConfig};
+use tutti_polysynth::{FilterType, OscillatorType, SynthConfig};
 use tutti_sf2::SoundFont;
-use tutti_soundfont::{SoundFontConfig, SoundFontUnit};
+use tutti_soundfont::SoundFontConfig;
 use tutti_units::{Amplitude, Seconds};
 
 use super::cases::{Chunks, Gap, Subject};
@@ -22,23 +22,17 @@ impl Subject for Poly {
     const CUT: usize = 1;
 
     fn rig() -> Rig {
-        let synth = PolySynth::from(
-            SynthConfig::new()
-                .polyphony(std::num::NonZeroUsize::new(8).unwrap())
-                .oscillator(OscillatorType::Saw)
-                .filter(FilterType::None)
-                .envelope(Adsr {
-                    attack: Seconds::new(0.001),
-                    decay: Seconds::new(0.0),
-                    sustain: Amplitude::new(1.0),
-                    release: Seconds::new(0.05),
-                }),
-        );
-        let mut session = offline_session();
-        let handle = session
-            .add_instrument(synth)
-            .expect("a synth is an instrument");
-        Rig::played(session, handle)
+        let synth = SynthConfig::new()
+            .polyphony(std::num::NonZeroUsize::new(8).unwrap())
+            .oscillator(OscillatorType::Saw)
+            .filter(FilterType::None)
+            .envelope(Adsr {
+                attack: Seconds::new(0.001),
+                decay: Seconds::new(0.0),
+                sustain: Amplitude::new(1.0),
+                release: Seconds::new(0.05),
+            });
+        Rig::declared(offline_session(), synth)
     }
 }
 
@@ -60,13 +54,8 @@ impl Subject for Soundfont {
         let path = tutti_fixtures::asset("soundfonts/TimGM6mb.sf2");
         let font =
             std::sync::Arc::new(SoundFont::open(path.as_path()).expect("the test font parses"));
-        let unit =
-            SoundFontUnit::from(SoundFontConfig::new(font).expect("a font with a playable preset"));
-        let mut session = offline_session();
-        let handle = session
-            .add_instrument(unit)
-            .expect("a SoundFont unit is an instrument");
-        Rig::played(session, handle)
+        let config = SoundFontConfig::new(font).expect("a font with a playable preset");
+        Rig::declared(offline_session(), config)
     }
 }
 
@@ -168,11 +157,9 @@ impl Subject for Plugin {
     }
 
     fn rig() -> Rig {
-        let (mut session, node) = Self::notes();
-        let handle = session
-            .instrument(node)
-            .expect("the plugin declares itself an instrument");
-        let mut rig = Rig::wired(session, handle);
+        let (session, node) = Self::notes();
+        let mut rig =
+            Rig::new(session, node.into()).expect("the plugin declares itself an instrument");
         rig.plugin = Some(node);
         rig
     }

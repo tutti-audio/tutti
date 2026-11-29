@@ -1,12 +1,12 @@
 //! Inputs: a capture device read into the graph, and reopened by a restart
-//! ([`Session::add_input`]).
+//! ([`Session::open_input`], [`InputDecl`]).
 //!
 //! An input is two things that belong together: a capture stream on the
 //! session's audio host ([`tutti_cpal::MicIn`]) and the inlet node that copies
-//! its monitor ring into the graph (an [`InletNode`]). Both are made by one
-//! call, and the node is the input's name in the graph: wire it
-//! (`connect(input.node(), ..)`) like any node, to hear the device live
-//! through effects.
+//! its monitor ring into the graph (an [`InletNode`]). One call opens both
+//! ([`Session::open_input`], a [`Capture`]) and a patch declares the node over
+//! them ([`InputDecl`]): the node is the input's name in the graph, wired by
+//! its key like any node, to hear the device live through effects.
 //!
 //! A capture stream runs at the rate it was opened at, and an inlet does not
 //! resample, so a restart onto a device of another rate leaves every input
@@ -17,21 +17,27 @@
 //! device is gone) is reported ([`DeviceEvent::InputReopenFailed`]) and left
 //! silent until the next restart tries again.
 
-use std::any::Any;
+use std::any::{Any, TypeId};
 use std::sync::Arc;
 
 use tutti_buffers::{Float, SampleFormat};
 use tutti_cpal::{AudioHost, DeviceSelector, MONITOR_RING, MicConfig, MicIn};
 use tutti_engine::StreamLatency;
-use tutti_graph::{InletNode, InletRing};
+use tutti_graph::{HostValues, Initials, InletNode, InletRing, NodeKey, Shape};
 use tutti_platform::Executor;
-use tutti_units::{SampleRate, Samples, Seconds};
+use tutti_rt::Mutex;
+use tutti_units::{Amplitude, SampleRate, Samples, Seconds};
 
-use crate::graph::ReplaceRefused;
-use crate::graph::Replacement;
-use crate::{DeviceEvent, Error, Key, Result, Session, SessionEvent, SessionFloat, Trim};
+use crate::graph::{ReplaceRefused, Replacement, Split};
+use crate::patch::{
+    Built, Declarations, Declared, Fading, IntoPatch, KeyError, PatchFloat, Sealed,
+};
+use crate::{
+    AppKey, Clock, DeviceEvent, Error, Graph, Key, Result, Session, SessionEvent, SessionFloat,
+    Trim,
+};
 
-/// What [`Session::add_input`] opens: the capture device, which of its inputs,
+/// What [`Session::open_input`] opens: the capture device, which of its inputs,
 /// and how deep the ring that carries them into the graph is.
 ///
 /// `Default` is the host's default input device, its first two inputs (a mono
@@ -124,12 +130,11 @@ impl InputConfig {
     }
 }
 
-/// An input the session opened ([`Session::add_input`]): the name of its
-/// inlet node.
+/// An input a patch declared ([`Session::input`]): the name of its inlet node.
 ///
-/// `F` is the session's float. It is a plain value. The input lives as long as the session, which owns the
-/// capture stream and reopens it after a restart; remove the node
-/// ([`Session::remove`]) to end it.
+/// `F` is the session's float. It is a plain value. The input lives as long as
+/// its key is declared: the session owns the capture stream and reopens it
+/// after a restart, and a patch without the key ends it.
 pub struct Input<F: Float = f32> {
     node: Key<InletNode<F>>,
 }
@@ -209,12 +214,12 @@ impl<O: InputOpener<f32> + InputOpener<f64>> Openers for O {}
 
 /// The sound card's capture streams.
 #[derive(Debug)]
-struct Capture {
+struct Card {
     /// The executor whose dedicated threads own the capture streams.
     executor: Executor,
 }
 
-impl<F: Float> InputOpener<F> for Capture {
+impl<F: Float> InputOpener<F> for Card {
     fn open(&mut self, config: &MicConfig, rate: SampleRate) -> tutti_cpal::Result<OpenedInput<F>> {
         let (stream, ring) = MicIn::<F>::open_with_monitor(&self.executor, config, rate)?;
         Ok(OpenedInput {
@@ -274,7 +279,7 @@ impl<F: SessionFloat> Inputs<F> {
             latency: Arc::new(StreamLatency::new()),
             opener: opener.map_or_else(
                 || {
-                    Box::new(Capture {
+                    Box::new(Card {
                         executor: executor.clone(),
                     }) as Box<dyn InputOpener<F>>
                 },
@@ -288,6 +293,19 @@ impl<F: SessionFloat> Inputs<F> {
     /// The cell the output stream reports into, for a take's placement.
     pub(crate) fn set_output_latency(&mut self, latency: Arc<StreamLatency>) {
         self.output_latency = Some(latency);
+    }
+
+    /// Holds `capture`'s stream and config as the input of `node`, which now
+    /// reads its ring; an input held there before closes.
+    pub(crate) fn hold(&mut self, node: NodeKey, capture: &Capture<F>) {
+        let (keep, lead) = capture.shared.slot.lock().take_stream();
+        self.forget(node);
+        self.held.push(Held {
+            node: Key::new(node),
+            config: capture.shared.config.clone(),
+            lead,
+            keep: Some(keep),
+        });
     }
 
     /// The input whose inlet node is `node`.
@@ -334,36 +352,41 @@ impl<F: SessionFloat> Inputs<F> {
 }
 
 impl<K: crate::AppKey, F: crate::SessionFloat> Session<K, crate::DeviceClock<F>> {
-    /// Opens a capture input on the session's host and puts it in the graph:
-    /// the capture stream ([`tutti_cpal::MicIn`]) and the inlet node that copies
-    /// it in (an [`InletNode`]), in one call. Wire
-    /// [`Input::node`] to monitor it. To record it, open a raw tap
-    /// ([`TapAlign::Raw`](tutti_graph::TapAlign::Raw)) on that node's outputs
-    /// with [`Taps::open_ports`](crate::Taps::open_ports): it reads the frames
-    /// the capture pushed, in order, and silence for the frames it had not.
+    /// Opens a capture input on the session's host: the capture stream
+    /// ([`tutti_cpal::MicIn`]) and the ring that carries it into the graph,
+    /// as a [`Capture`] a patch declares with [`InputDecl`]. Wire the key to
+    /// monitor it. To record it, arm a take ([`Session::record`](crate::Session::record))
+    /// on [`Session::input`].
     ///
-    /// The session keeps the input's config and **reopens it after every
-    /// restart** ([`Session::restart`](crate::Session::restart)), at
-    /// the graph's new rate, into the same node: nothing to rewire. The capture
-    /// delay it reports reads back as [`Device::latency`](crate::Device::latency)'s
-    /// `input`.
+    /// The session keeps the input's config once a patch declares it, and
+    /// **reopens it after every restart** ([`Session::restart`](crate::Session::restart)),
+    /// at the graph's new rate, into the same node: nothing to rewire. The
+    /// capture delay it reports reads back as
+    /// [`Device::latency`](crate::Device::latency)'s `input`. A capture no patch
+    /// declares closes when its last handle drops.
     ///
     /// # Errors
     ///
     /// [`Error::Device`] when the host or the device cannot be opened, cannot
     /// run at the graph's rate, or has not the inputs asked for;
     /// [`Error::Inlet`] when the stream's rate is not the graph's.
-    pub fn add_input(&mut self, config: InputConfig) -> Result<Input<F>> {
+    pub fn open_input(&mut self, config: InputConfig) -> Result<Capture<F>> {
         let rate = self.graph.prepared().sample_rate();
         let opened = self.inputs.opener.open(&self.inputs.mic(&config), rate)?;
-        let node = self.graph.add_inlet(opened.ring)?;
-        self.inputs.held.push(Held {
-            node,
-            config,
-            lead: opened.lead,
-            keep: Some(opened.keep),
-        });
-        Ok(Input { node })
+        let split = Split::of(self.graph.inlet_node(opened.ring)?);
+        let shape = split.shape();
+        Ok(Capture {
+            shared: Arc::new(Shared {
+                config,
+                rate,
+                shape,
+                slot: Mutex::new(Slot {
+                    split: Some(split),
+                    keep: Some(opened.keep),
+                    lead: opened.lead,
+                }),
+            }),
+        })
     }
 
     /// Reopens every input at the graph's rate, after a restart: the old stream
@@ -405,5 +428,201 @@ impl<K: crate::AppKey, F: crate::SessionFloat> Session<K, crate::DeviceClock<F>>
         input.keep = Some(opened.keep);
         input.lead = opened.lead;
         Ok(())
+    }
+}
+
+/// An opened capture input ([`Session::open_input`]): the stream and the ring
+/// it fills, as a handle a patch declares ([`InputDecl`]).
+///
+/// The capture is the input node's identity, as a
+/// [`LoadedPlugin`](crate::LoadedPlugin) is a plugin node's: a clone is the same
+/// capture, and a patch that declares the key again with it keeps the node. The
+/// first patch that adds it takes the ring into a node; a patch that would
+/// take it a second time is refused
+/// ([`PatchError::SpentCapture`](crate::PatchError::SpentCapture)). A capture
+/// is opened at the graph's rate, and a restart reopens only the declared
+/// ones: one no patch declared before a restart onto another rate is refused
+/// ([`PatchError::CaptureRate`](crate::PatchError::CaptureRate)) and opened
+/// again.
+pub struct Capture<F: PatchFloat = f32> {
+    shared: Arc<Shared<F>>,
+}
+
+impl<F: PatchFloat> Clone for Capture<F> {
+    fn clone(&self) -> Self {
+        Self {
+            shared: Arc::clone(&self.shared),
+        }
+    }
+}
+
+impl<F: PatchFloat> std::fmt::Debug for Capture<F> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Capture")
+            .field("config", &self.shared.config)
+            .field("spent", &self.is_spent())
+            .finish_non_exhaustive()
+    }
+}
+
+impl<F: PatchFloat> Capture<F> {
+    /// Whether a node took the ring already.
+    pub(crate) fn is_spent(&self) -> bool {
+        self.shared.slot.lock().split.is_none()
+    }
+
+    /// The rate its ring is filled at, which a restart onto another rate
+    /// leaves behind until the capture is declared and reopened.
+    pub(crate) fn rate(&self) -> SampleRate {
+        self.shared.rate
+    }
+
+    /// Whether `other` is this capture.
+    pub(crate) fn is(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.shared, &other.shared)
+    }
+}
+
+struct Shared<F: PatchFloat> {
+    config: InputConfig,
+    /// The rate the ring is filled at: the graph's when it was opened.
+    rate: SampleRate,
+    /// The shape of the node over the ring, known before it is placed.
+    shape: Shape,
+    slot: Mutex<Slot<F>>,
+}
+
+/// What the ring's node and the stream are, until a patch takes them.
+struct Slot<F: PatchFloat> {
+    split: Option<Split<InletNode<F>, F>>,
+    keep: Option<Box<dyn Any + Send>>,
+    lead: Samples,
+}
+
+impl<F: PatchFloat> Slot<F> {
+    fn take_stream(&mut self) -> (Box<dyn Any + Send>, Samples) {
+        (
+            self.keep.take().expect("the stream goes with the ring"),
+            self.lead,
+        )
+    }
+}
+
+/// A capture declared as a node is the node of its ring, taken once.
+impl<F: PatchFloat> Declared<Graph<F>> for Capture<F> {
+    fn config_type(&self) -> TypeId {
+        TypeId::of::<Self>()
+    }
+
+    fn node_type(&self) -> TypeId {
+        TypeId::of::<InletNode<F>>()
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+
+    fn same_structure(&self, other: &dyn Declared<Graph<F>>) -> bool {
+        other
+            .as_any()
+            .downcast_ref::<Self>()
+            .is_some_and(|other| self.is(other))
+    }
+
+    fn initials(&self) -> Initials {
+        Initials::default()
+    }
+
+    fn played(&self) -> Option<Amplitude> {
+        None
+    }
+
+    fn build(&self, _: &HostValues, _: SampleRate) -> Built {
+        Built {
+            node: Box::new(()),
+            shape: self.shared.shape,
+            main: None,
+            lend: None,
+        }
+    }
+
+    fn add(&self, target: &mut Graph<F>, id: NodeKey, _: Built) {
+        let split = self
+            .shared
+            .slot
+            .lock()
+            .split
+            .take()
+            .expect("a patch refuses a spent capture");
+        target.add_split(id, split);
+    }
+
+    fn replace(
+        &self,
+        target: &mut Graph<F>,
+        _: Built,
+        node: NodeKey,
+        fading: Fading,
+    ) -> std::result::Result<(), ReplaceRefused> {
+        let split = self
+            .shared
+            .slot
+            .lock()
+            .split
+            .take()
+            .expect("a patch refuses a spent capture");
+        target.replace_split(node, split, fading.fade()).map(drop)
+    }
+}
+
+/// One input node of a patch: the app's key for it and the [`Capture`] it
+/// reads.
+///
+/// The node has no inputs and an output a channel of the capture; wire it by
+/// its key like any node. A patch that declares the key again with the same
+/// capture keeps the node; with another it swaps the node over the graph's
+/// declick (the old capture closes), and without the key removes it and ends
+/// the capture. [`Session::input`] gives the [`Input`] a take records. An
+/// export of a graph that holds it is refused, naming the node: it is
+/// unforkable.
+#[must_use = "a declaration is part of a patch only once `Session::patch` takes it"]
+#[derive(Debug)]
+pub struct InputDecl<K, F: PatchFloat = f32> {
+    key: K,
+    capture: Capture<F>,
+}
+
+impl<K, F: PatchFloat> InputDecl<K, F> {
+    /// The input node over `capture` under `key`.
+    pub fn new(key: K, capture: Capture<F>) -> Self {
+        Self { key, capture }
+    }
+}
+
+impl<K, F: PatchFloat> IntoPatch<K, Graph<F>> for InputDecl<K, F> {
+    fn add_to(self, patch: &mut Declarations<K, Graph<F>>, _: Sealed) {
+        patch.nodes.push((
+            self.key,
+            crate::patch::Declaration {
+                body: crate::patch::Body::Node(Box::new(self.capture)),
+                fading: Fading::default(),
+            },
+        ));
+    }
+}
+
+impl<K: AppKey, C: Clock> Session<K, C> {
+    /// The [`Input`] declared under `key` by an [`InputDecl`], for a take to
+    /// record.
+    ///
+    /// # Errors
+    ///
+    /// [`KeyError`]: `Undeclared`, `OtherKind` (declared as another kind of
+    /// node) or `Gone` (its node was removed by hand).
+    pub fn input(&self, key: &K) -> std::result::Result<Input<C::Float>, KeyError<K>> {
+        let node = self.declared_node::<Capture<C::Float>>(key)?;
+        Ok(Input {
+            node: Key::new(node),
+        })
     }
 }

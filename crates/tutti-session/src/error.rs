@@ -240,8 +240,8 @@ pub enum MidiError {
     InputTaken(tutti_graph::NodeKey),
 
     /// `Midi::input` was asked for the live input of an instrument made by
-    /// `Session::add_instrument` (or `Session::instrument`): it is played
-    /// through its [`InstrumentHandle`](crate::InstrumentHandle)'s keys.
+    /// `Session::instrument`: it is played through its
+    /// [`InstrumentHandle`](crate::InstrumentHandle)'s keys.
     #[error("{0:?} is an instrument: play it through its handle's keys")]
     InstrumentKeys(tutti_graph::NodeKey),
 
@@ -481,9 +481,8 @@ pub enum Error {
     #[error("MIDI hardware: {0}")]
     MidiHardware(tutti_midi_hardware::MidiHardwareError),
 
-    /// [`Session::instrument`](crate::Session::instrument) (or
-    /// `add_instrument`) was given a node that cannot be played as an
-    /// instrument.
+    /// [`Session::instrument`](crate::Session::instrument) was given a node that
+    /// cannot be played as an instrument.
     #[cfg(feature = "midi")]
     #[error("{node:?} is not an instrument: {why}")]
     NotInstrument {

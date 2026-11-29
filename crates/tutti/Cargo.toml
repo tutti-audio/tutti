@@ -202,7 +202,7 @@ soundfont = ["midi", "dep:tutti-soundfont", "dep:tutti-sf2", "tutti-session?/sou
 sampler = ["dep:tutti-sampler", "tutti-session?/sampler"]
 # `Session::analyze` and `tutti::measure`.
 analyze = ["session", "dep:tutti-measure", "tutti-session?/analyze"]
-# Live audio input from the sound card: `Session::add_input`, takes, mic capture;
+# Live audio input from the sound card: `Session::open_input`, takes, mic capture;
 # implies `device` and `record`.
 capture = ["record", "device", "tutti-cpal/capture", "tutti-session/capture"]
 # Export. `export` is the offline renderer and WAV, which is pure Rust; FLAC and

@@ -54,7 +54,7 @@ mod midi_velocity;
 // beside it, a routed hardware note.
 #[cfg(feature = "soundfont")]
 mod midi_soundfont;
-// The General MIDI setup of a SoundFont unit (`Session::add_general_midi`).
+// The General MIDI setup of a SoundFont unit (`GeneralMidi`).
 #[cfg(feature = "soundfont")]
 mod general_midi;
 // A network endpoint as the session's MIDI: a Host's peers and a Client's Host, over loopback.

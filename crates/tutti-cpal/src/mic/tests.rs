@@ -309,7 +309,7 @@ fn monitor_capture<F: Float>(
 }
 
 /// A monitor capture, whose only consumer is the graph's inlet draining the
-/// ring (the `Session::add_input` path), loses no frames however many blocks
+/// ring (the `Session::open_input` path), loses no frames however many blocks
 /// run: no recording ring fills with nobody to pull it.
 #[test]
 fn a_monitor_only_capture_never_counts_a_loss() {

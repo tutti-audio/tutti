@@ -67,6 +67,13 @@ fn a_declaration_unequal_to_itself_is_refused_by_name() {
             .map(drop),
         Err(PatchError::UnequalToItself("nan"))
     );
+    assert!(
+        matches!(
+            s.key::<ForkByClone<Nan>>(&"nan"),
+            Err(tutti_session::KeyError::Undeclared("nan"))
+        ),
+        "the refused key is not in the session"
+    );
     s.patch(NodeDecl::new("nan", ForkByClone(Nan(1.0))))
         .expect("equal to itself");
 }

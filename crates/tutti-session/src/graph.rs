@@ -204,7 +204,7 @@ pub enum Feeder {
     /// The session's MIDI route rules.
     Routes,
     /// The timed queue of an instrument's handle
-    /// (`Session::add_instrument`, feature `midi`).
+    /// (an `InstrumentDecl`, feature `midi`).
     Instrument,
     /// A host's declarations.
     Declared,
@@ -1072,44 +1072,13 @@ impl<N: IntoNode<F>, F: Float> Split<N, F> {
 }
 
 impl<F: Float> Graph<F> {
-    /// Adds an inlet: audio a thread of your own pushes into the graph. The
-    /// ring comes from the producer's layer ([`InletRing::pair`], which
-    /// states the width, the capacity and the rate its producer fills it at);
-    /// an [`InletNode`] (unwired; declare what it feeds like any node) reads
-    /// it, and the writer [`InletRing::pair`] returned is the producer's end:
-    /// push whole frames with
-    /// [`push_interleaved`](tutti_graph::TapWriter::push_interleaved) from any one thread.
-    /// The mirror of [`Taps::open_ports`], which copies the other way.
-    ///
-    /// An inlet **does not resample**, and its clock is not the graph's: the
-    /// producer must run at the graph's rate, checked here, once. After that
-    /// two clocks drift however slowly, and
-    /// nothing corrects it: a producer ahead of the graph finds the ring full
-    /// and its writer refuses whole frames, counting them; one behind leaves
-    /// the ring empty and the node writes silence for the frames it lacks.
-    /// Neither side blocks. A ring of a few blocks keeps both rare, at that
-    /// much latency. A later
-    /// [`Session::set_sample_rate`](crate::Session::set_sample_rate) to another
-    /// rate is refused, naming the inlet, as for any node whose rates leave it out.
-    ///
-    /// The node is unforkable: an export of a graph that holds it is refused,
-    /// naming its key.
+    /// The node for `ring`, once its rate is the graph's: an input's node and
+    /// what its reopening swaps in. An inlet **does not resample**, and its clock is not
+    /// the graph's: the producer must run at the graph's rate, checked here, once.
     ///
     /// # Errors
     ///
-    /// [`InletError::RateMismatch`] when the ring's rate is not the graph's;
-    /// nothing is opened.
-    #[cfg(feature = "capture")]
-    pub(crate) fn add_inlet(
-        &mut self,
-        ring: InletRing<F>,
-    ) -> Result<Key<InletNode<F>>, InletError> {
-        let node = self.inlet_node(ring)?;
-        Ok(self.add(node))
-    }
-
-    /// The node for `ring`, once its rate is the graph's: what
-    /// [`add_inlet`](Self::add_inlet) adds and an input's reopening swaps in.
+    /// [`InletError::RateMismatch`] when the ring's rate is not the graph's.
     #[cfg(feature = "capture")]
     pub(crate) fn inlet_node(&self, ring: InletRing<F>) -> Result<InletNode<F>, InletError> {
         let graph = self.editor.prepare().sample_rate();

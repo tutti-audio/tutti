@@ -1277,8 +1277,8 @@ impl<F: Float> Midi<'_, F> {
     /// ([`Stamp::NextBlock`](tutti_graph::Stamp::NextBlock)) or on a frame of
     /// the engine's clock.
     ///
-    /// **An instrument has its keys already**: one made by
-    /// [`Session::add_instrument`](crate::Session::add_instrument) or
+    /// **An instrument has its keys already**: one declared as an
+    /// [`InstrumentDecl`](crate::InstrumentDecl) or made by
     /// [`Session::instrument`](crate::Session::instrument) is played through
     /// [`InstrumentHandle::keys_mut`](crate::InstrumentHandle::keys_mut), and
     /// asking for its input here is refused, so an instrument never has two
@@ -1764,7 +1764,7 @@ impl<F: Float> Midi<'_, F> {
     /// Taps what is played into `target`: an event tap on the event output
     /// of the inlet that feeds it, which every note sent through its keys
     /// passes. For an instrument with a handle
-    /// ([`Session::add_instrument`](crate::Session::add_instrument),
+    /// ([`InstrumentDecl`](crate::InstrumentDecl),
     /// [`Session::instrument`](crate::Session::instrument)) that inlet is the
     /// handle's own queue, so **what the handle's
     /// [`keys`](crate::InstrumentHandle::keys_mut) play is recorded**; any

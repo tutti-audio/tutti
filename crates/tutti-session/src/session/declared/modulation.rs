@@ -351,7 +351,7 @@ impl<K: AppKey, F: PatchFloat> Kept<K, F> {
             }
             Placed::Mix(key) => TargetKey::mix(self.at(key, Role::Node).0),
             Placed::Gain(ends) => {
-                let (from, to) = ends.resolve(|key, role| self.at(key, role));
+                let (from, to) = ends.resolve(Role::Strip, |key, role| self.at(key, role));
                 let edge = ChannelEdge::new(from, to);
                 let key = match next.edges.get(ends).or_else(|| old.get(ends)) {
                     Some(&key) => key,

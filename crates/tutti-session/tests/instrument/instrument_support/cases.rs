@@ -15,7 +15,7 @@ use tutti_timeline::{OfflineTimeline, OfflineTimelineConfig};
 use tutti_units::{Amplitude, At, Frame, SampleRate, Tail};
 
 use super::midi::*;
-use super::rig::{BLOCK, Rig};
+use super::rig::{BLOCK, Played, Rig};
 use crate::bounced::{bounced, first_frames};
 use tutti_ump::{Message, NoteNumber, NoteVelocity, Ump, Voice2};
 
@@ -275,8 +275,7 @@ pub(crate) fn a_frame_already_past_plays_at_the_next_block<S: Subject>() {
         let before = S::chunks(&rig);
         // The origin of the clock, long gone.
         assert!(
-            rig.handle
-                .keys_mut()
+            rig.keys_mut()
                 .push(Frame::new(1), note_on(0, 60, 100))
                 .is_ok()
         );
@@ -404,16 +403,12 @@ pub(crate) fn gain_reaches_the_output<S: Subject>() {
     rig.at(rig.t(STAMP), note_on(0, 60, 100));
     rig.render_to(rig.t(STAMP) + 4_000);
     assert!(rig.peak(rig.t(STAMP) + 3_000..rig.t(STAMP) + 4_000) > 1e-4);
-    rig.session
-        .set(rig.handle.gain().to(Amplitude::new(0.0)))
-        .unwrap();
+    rig.set_gain(Amplitude::new(0.0));
     let at = rig.frame();
     rig.render_to(at + 3 * BLOCK);
     let p = rig.peak(at + 2 * BLOCK..at + 3 * BLOCK);
     assert_eq!(p, 0.0, "gain 0 still sounds {p}");
-    rig.session
-        .set(rig.handle.gain().to(Amplitude::new(1.0)))
-        .unwrap();
+    rig.set_gain(Amplitude::new(1.0));
     let at = rig.frame();
     rig.render_to(at + 4 * BLOCK);
     assert!(
@@ -486,11 +481,10 @@ fn rate_change_instant_once<S: Subject>(send_after_the_change: bool) -> Judged {
     const AHEAD: usize = 12_000;
     let mut rig = S::rig();
     rig.render_to(2 * BLOCK);
-    let read = rig.handle.keys().clock().expect("the queue is prepared");
+    let read = rig.keys().clock().expect("the queue is prepared");
     assert_eq!(read.rate(), super::rig::RATE);
     let send = |rig: &mut Rig| {
-        rig.handle
-            .keys_mut()
+        rig.keys_mut()
             .push(
                 read.after(tutti_units::Samples::new(AHEAD)),
                 note_on(0, 60, 100),
@@ -514,7 +508,7 @@ fn rate_change_instant_once<S: Subject>(send_after_the_change: bool) -> Judged {
     // The instant, at the new rate: the executor's own arithmetic.
     let target = Frame::new(read.frame().get() + AHEAD as u64)
         .rescaled(super::rig::RATE, tutti_units::SampleRate::SR_44K1);
-    let now = rig.handle.keys().clock().expect("the queue is prepared");
+    let now = rig.keys().clock().expect("the queue is prepared");
     assert_eq!(now.rate(), tutti_units::SampleRate::SR_44K1);
     let ahead = target
         .since(now.frame())
@@ -528,16 +522,16 @@ fn rate_change_instant_once<S: Subject>(send_after_the_change: bool) -> Judged {
     Judged { outcome, chunks }
 }
 
-/// **An instrument has one handle at a time**: making a node an instrument
-/// twice is refused, naming why, and the first handle keeps playing; once the
-/// handle is removed (its queue and strip, not the instrument) the node can be
-/// made one again.
-pub(crate) fn an_instrument_is_one_handle_at_a_time<S: Subject>() {
+/// **An instrument has one queue**: making a node that is an instrument an
+/// instrument again is refused, naming why, and the first keeps playing. A
+/// node made one by [`Session::instrument`](tutti_session::Session::instrument)
+/// can be made one again once its queue and strip are removed; the node stays.
+pub(crate) fn an_instrument_has_one_queue<S: Subject>() {
     let mut rig = S::rig();
     let err = rig
         .session
         .instrument(rig.node)
-        .expect_err("a second handle");
+        .expect_err("a second queue");
     assert!(
         matches!(
             err,
@@ -552,24 +546,24 @@ pub(crate) fn an_instrument_is_one_handle_at_a_time<S: Subject>() {
     rig.render_to(rig.t(STAMP) + 2_000);
     assert!(
         rig.peak(rig.t(STAMP)..rig.t(STAMP) + 2_000) > 1e-4,
-        "the first handle plays"
+        "the first queue plays"
     );
-    let (queue, strip) = (rig.handle.queue(), rig.handle.output());
-    rig.session.remove(strip.erase()).unwrap();
-    assert_eq!(
-        rig.session.remove_instrument(rig.handle),
-        Err(tutti_session::RemoveError::NoSuchNode(strip.erase())),
-        "a part removed by its key is the one the removal names, the other goes all the same"
-    );
-    assert!(
-        rig.session.graph_ref().contains(rig.node),
-        "the instrument stays"
-    );
-    assert!(!rig.session.graph_ref().contains(queue));
-    assert!(!rig.session.graph_ref().contains(strip));
-    rig.session
-        .instrument(rig.node)
-        .expect("a node can be made an instrument again");
+    if let Played::Handle(handle) = &rig.played {
+        let (queue, strip) = (handle.queue().erase(), handle.output().erase());
+        rig.session
+            .remove(queue)
+            .expect("the queue is in the graph");
+        rig.session
+            .remove(strip)
+            .expect("the strip is in the graph");
+        assert!(
+            rig.session.graph_ref().contains(rig.node),
+            "the instrument stays"
+        );
+        rig.session
+            .instrument(rig.node)
+            .expect("a node can be made an instrument again");
+    }
 }
 
 /// **A fork starts silent, and plays what it is given**: the graph forked
@@ -648,8 +642,7 @@ pub(crate) fn sending_allocates_nothing<S: Subject>() {
     let off = note_off(0, 64);
     // The blocks run inside `RtScope`; the pushes are checked here.
     let push = |rig: &mut Rig, packet| {
-        assert_no_alloc::assert_no_alloc(|| rig.handle.keys_mut().push(Stamp::NextBlock, packet))
-            .is_ok()
+        assert_no_alloc::assert_no_alloc(|| rig.keys_mut().push(Stamp::NextBlock, packet)).is_ok()
     };
     let a = push(&mut rig, on);
     rig.session.render(

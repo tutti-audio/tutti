@@ -451,7 +451,7 @@ fn modulation_edges<K: AppKey, F: PatchFloat>(
                 // The wire's edge, with the wire's own delay: a patch keeps
                 // one edge, direct or feedback, on a pair of ports
                 // (`Graph::held_edge_id_in`), so the ends name the wire.
-                let (from, to) = ends.resolve(|key, role| planned.of(key, role));
+                let (from, to) = ends.resolve(Role::Strip, |key, role| planned.of(key, role));
                 let edge = wires.keys().find(|id| id.is_channel(ends)).and_then(|id| {
                     Graph::<F>::edge_id(crate::ChannelEdge::new(from, to), id.delay)
                 });

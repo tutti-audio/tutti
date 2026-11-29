@@ -623,7 +623,7 @@ impl<F: SessionFloat> SessionBuilder<crate::DeviceClock<F>> {
 
 impl<C: Clock> SessionBuilder<C> {
     /// The platform audio host the output device and every input the session
-    /// opens (`Session::add_input`, feature `capture`) go through.
+    /// opens (`Session::open_input`, feature `capture`) go through.
     /// Default [`AudioHost::Default`](tutti_cpal::AudioHost::Default); asking for
     /// one this build cannot reach (JACK without the `jack` feature, or with
     /// no server running) is refused when the device opens, as
@@ -700,12 +700,12 @@ impl<C: Clock> SessionBuilder<C> {
         self
     }
 
-    /// Opens the session's inputs ([`Session::add_input`]) through `opener`
+    /// Opens the session's inputs ([`Session::open_input`]) through `opener`
     /// instead of the sound card: a test's own capture, with no device.
     ///
     /// The opener serves both widths, so it carries over
     /// [`float`](SessionBuilder::float); the session opens its inputs at its own
-    /// width, and an opener that refuses that width fails [`Session::add_input`].
+    /// width, and an opener that refuses that width fails [`Session::open_input`].
     #[cfg(all(feature = "capture", feature = "testing"))]
     #[must_use]
     pub fn input_opener(
@@ -755,8 +755,8 @@ impl<C: Clock> SessionBuilder<C> {
     }
 
     /// The session's MPE mode to begin with: what the engine's MIDI input
-    /// reads in, and what a synth added through
-    /// [`Session::add_instrument`](crate::Session::add_instrument) is built
+    /// reads in, and what a synth declared as an
+    /// [`InstrumentDecl`](crate::InstrumentDecl) is built
     /// to follow (writing `session.mpe()` changes it later).
     /// Default `Disabled`.
     #[cfg(feature = "midi")]

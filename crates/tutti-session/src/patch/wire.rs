@@ -11,8 +11,13 @@ pub enum WireEnds<K> {
     /// A main bus into another node's main bus, or into the main output
     /// (`None`).
     Main(K, Option<K>),
-    /// One output channel into one input channel.
+    /// One output channel into one input channel. Of a declared instrument the
+    /// output is its strip's.
     Channel(ChannelEnds<K>),
+    /// One output channel of a declared instrument's own node (its sends, not
+    /// its strip) into one input channel
+    /// ([`InstrumentDecl::node_output`](crate::InstrumentDecl::node_output)).
+    InstrumentNode(ChannelEnds<K>),
     /// An event output into an event input: the source, its output, the sink
     /// and its input.
     Event(K, u16, K, u16),
@@ -40,15 +45,15 @@ impl<K> WireEnds<K> {
     /// The key the wire leaves from.
     pub(crate) fn source(&self) -> &K {
         match self {
-            Self::Channel(ends) => &ends.source,
+            Self::Channel(ends) | Self::InstrumentNode(ends) => &ends.source,
             Self::Main(from, _) | Self::Event(from, ..) | Self::Bus(from, ..) => from,
         }
     }
 
-    /// The channel ends, when the wire is a channel wire.
+    /// The channel ends, when the wire joins channels.
     pub(crate) fn channel(&self) -> Option<&ChannelEnds<K>> {
         match self {
-            Self::Channel(ends) => Some(ends),
+            Self::Channel(ends) | Self::InstrumentNode(ends) => Some(ends),
             _ => None,
         }
     }
@@ -57,7 +62,7 @@ impl<K> WireEnds<K> {
     pub(crate) fn sink(&self) -> Option<&K> {
         match self {
             Self::Main(_, to) => to.as_ref(),
-            Self::Channel(ends) => Some(&ends.sink),
+            Self::Channel(ends) | Self::InstrumentNode(ends) => Some(&ends.sink),
             Self::Event(_, _, to, _) => Some(to),
             Self::Bus(_, _, to) => to.as_ref().map(|(to, _)| to),
         }
@@ -75,7 +80,7 @@ pub(crate) struct WireId<K> {
 impl<K: PartialEq> WireId<K> {
     /// Whether the wire is the channel wire with these ends, of any delay.
     pub(crate) fn is_channel(&self, ends: &ChannelEnds<K>) -> bool {
-        self.ends.channel() == Some(ends)
+        matches!(&self.ends, WireEnds::Channel(own) if own == ends)
     }
 }
 

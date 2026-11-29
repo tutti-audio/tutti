@@ -234,7 +234,7 @@ pub use graph::{
     ReplaceRefused, Replacement, Taps,
 };
 #[cfg(feature = "capture")]
-pub use input::{Input, InputConfig, InputOpener, OpenedInput};
+pub use input::{Capture, Input, InputConfig, InputDecl, InputOpener, OpenedInput};
 #[cfg(feature = "midi")]
 pub use instrument::{AnyNode, InstrumentHandle, NotInstrument};
 pub use key::{

@@ -1,4 +1,4 @@
-//! A bounce of the General MIDI setup (`Session::add_general_midi`) that ends on a note-off:
+//! A bounce of the General MIDI setup (`GeneralMidi`) that ends on a note-off:
 //! its length is the tail the nodes report, not the ceiling the reverb declares.
 
 use crate::bounced::bounced;
@@ -12,11 +12,11 @@ use tutti_midi_runtime::TimedMidiEvent;
 use tutti_nodes::FreeverbControls;
 use tutti_session::ToMemory;
 use tutti_session::{
-    Bounce, BounceLatency, BounceTail, ExportClock, LIVE_MAX_BLOCK, MainOutput, OutputPort, Range,
-    Session, Stem, StemKey,
+    Bounce, BounceLatency, BounceTail, ExportClock, GeneralMidi, InstrumentDecl, LIVE_MAX_BLOCK,
+    MainOutput, Mention, Range, Session, Stem, StemKey, WireStart,
 };
 use tutti_sf2::SoundFont;
-use tutti_soundfont::{SoundFontConfig, SoundFontUnit};
+use tutti_soundfont::SoundFontConfig;
 use tutti_timeline::{OfflineTimeline, OfflineTimelineConfig};
 use tutti_ump::{Message, MidiChannel, NoteNumber, NoteVelocity, Voice2};
 use tutti_units::{Beat, Bpm, SampleRate, Seconds, Tail};
@@ -54,21 +54,24 @@ fn a_general_midi_bounce_ends_at_the_rooms_tail_after_the_reverb_is_last_fed() {
         ))
         .expect("the built font parses"),
     );
-    let unit =
-        SoundFontUnit::from(SoundFontConfig::new(font).expect("a font with a playable preset"));
+    let unit = SoundFontConfig::new(font).expect("a font with a playable preset");
     let mut session = Session::builder()
         .outputs_floor(ChannelLayout::STEREO)
         .sample_rate(SampleRate::of(RATE))
         .block_dates(tutti_session::BlockDates::Frames)
         .build()
         .expect("an offline session builds");
-    let gm = session.add_general_midi(unit).expect("a SoundFont unit");
-    for c in 0..2 {
-        session
-            .graph()
-            .set_sources(MainOutput::channel(c), [OutputPort::new(gm.output(), c)])
-            .unwrap();
-    }
+    let setup = GeneralMidi::new(
+        InstrumentDecl::new("unit", unit),
+        "chorus",
+        "reverb",
+        "strip",
+    );
+    let mix = Mention::new("strip").connect(MainOutput);
+    session.patch((setup, mix)).expect("a SoundFont unit");
+    let unit = session
+        .key::<SoundFontConfig>(&"unit")
+        .expect("the unit is declared");
     let key = NoteNumber::of(69);
     let clip = vec![
         TimedMidiEvent::new(
@@ -84,7 +87,7 @@ fn a_general_midi_bounce_ends_at_the_rooms_tail_after_the_reverb_is_last_fed() {
     ];
     session
         .midi()
-        .play_clip(gm.instrument().node(), Beat::new(0.0), clip)
+        .play_clip(unit, Beat::new(0.0), clip)
         .expect("the unit takes a clip");
     let _ = session.update();
 
@@ -115,7 +118,7 @@ fn a_general_midi_bounce_ends_at_the_rooms_tail_after_the_reverb_is_last_fed() {
             .clock(ExportClock::timeline(timeline))
             .latency(BounceLatency::Keep)
             .tail(BounceTail::default())
-            .stem_with(Stem::new(gm.instrument().node().erase()).channels([REVERB_SEND])),
+            .stem_with(Stem::new(unit.erase()).channels([REVERB_SEND])),
     )
     .expect("the bounce renders")
     .into_parts();
