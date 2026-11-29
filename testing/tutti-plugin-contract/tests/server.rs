@@ -768,31 +768,126 @@ mod node_midi_map {
 
     /// In process: a host write to the read-only parameter passes the call (the
     /// slots hold every id the plugin lists), and the Processor refuses it when
-    /// the block takes it, so the handle's `refused_edits` reads 1 after one
-    /// block. A write refused at the call is not counted.
-    #[test]
-    fn an_in_process_vst3_node_counts_a_write_to_a_read_only_parameter_refused() {
+    /// the block takes it: the block's refused writes, which the node counts in
+    /// its dropped parameter points, read 1 after one block. A write refused at
+    /// the call is not counted.
+    fn an_in_process_node_counts_a_write_to_a_read_only_parameter_refused<F: Format>(path: PathBuf)
+    where
+        F::L: tutti_plugin_types::InProcess + 'static,
+        <F::L as tutti_plugin_types::Loaded>::Processor: 'static,
+    {
         use tutti_graph::contract::Direct;
-        let (client, handle) = tutti_plugin_host::load_client::<tutti_vst3_host::Vst3Loaded, f32>(
+        let (client, handle) = tutti_plugin_host::load_client::<F::L, f32>(
             main_thread(),
             &tutti_fixtures::pumped_work(),
-            &tutti_plugin_types::PluginRef::file(bundle_of(&vst3_module())),
+            &tutti_plugin_types::PluginRef::file(path),
             SampleRate::SR_48K,
         )
-        .expect("loads");
+        .unwrap_or_else(|_| panic!("{}: loads", F::NAME));
         let mut unit = Direct::new(
             client.bind(tutti_fixtures::tempo()),
             SampleRate::SR_48K,
             BLOCK,
         );
-        assert_eq!(handle.refused_edits(), 0);
+        let controls = unit.node.controls();
+        let dropped = || controls.param_delivery().points_dropped;
+        assert_eq!(dropped(), 0);
         handle
-            .send_parameter(
-                tutti_plugin_contract::spec::Param::Meter.id(),
-                tutti_units::Normalized::of(1.0),
-            )
+            .send_parameter(Param::Meter.id(), Normalized::of(1.0))
             .expect("the slots hold every listed id");
         unit.block();
-        assert_eq!(handle.refused_edits(), 1);
+        assert_eq!(dropped(), 1, "{}", F::NAME);
+    }
+
+    #[test]
+    fn an_in_process_vst3_node_counts_a_write_to_a_read_only_parameter_refused() {
+        an_in_process_node_counts_a_write_to_a_read_only_parameter_refused::<Vst3>(bundle_of(
+            &vst3_module(),
+        ));
+    }
+
+    #[test]
+    fn an_in_process_clap_node_counts_a_write_to_a_read_only_parameter_refused() {
+        an_in_process_node_counts_a_write_to_a_read_only_parameter_refused::<Clap>(clap_path());
+    }
+}
+
+/// What the host refuses of a block, as the Processor's `ProcessOutput` counts it, in
+/// both hostings: the in-process Processor answers in the block's own output, and the
+/// served one in the reply (`Refusals`), which reaches the client's output a block or two
+/// later, so the blocks run until the count has arrived.
+mod refusals {
+    use super::*;
+    use tutti_plugin_types::{ProcessContext, ProcessOutput};
+
+    fn silent() -> Vec<Vec<f32>> {
+        vec![vec![0.0; BLOCK]; 2]
+    }
+
+    /// Renders blocks that each carry `ctx` until one reports refusals, and
+    /// returns what `count` reads of it: a served reply arrives a block or two
+    /// after its block, and an earlier block may find the pipeline still filling.
+    /// Every block carries the same, so every report is the same figure.
+    fn reported<R: Render>(
+        a: &mut R,
+        ctx: &ProcessContext<'_>,
+        count: fn(&ProcessOutput) -> usize,
+    ) -> usize {
+        let guard = HangGuard::new();
+        loop {
+            guard.check("no block reported a refusal");
+            let counted = count(&a.render_out(&silent(), BLOCK, ctx).1);
+            if counted > 0 {
+                return counted;
+            }
+        }
+    }
+
+    fn activated<F: Format>() -> Active<F::L> {
+        Active::activate(F::load(), prepare(RATE, BLOCK, FloatWidth::F32))
+            .unwrap_or_else(|(_, why)| panic!("{}: activates: {why:?}", F::NAME))
+    }
+
+    fn a_write_to_an_undeclared_parameter_is_one_refused_write<F: Format, R: Render>(a: &mut R) {
+        let points = tutti_plugin_contract::undeclared_and_level_points();
+        let counted = reported(a, &ProcessContext::new().params(&points), |o| {
+            o.params_refused()
+        });
+        assert_eq!(counted, 1, "{}: the queue of the undeclared id", F::NAME);
+    }
+
+    fn the_notes_of_other_groups_are_refused_inputs<F: Format, R: Render>(a: &mut R) {
+        let notes = tutti_plugin_contract::notes_of_three_groups();
+        let counted = reported(a, &ProcessContext::new().midi(&notes), |o| {
+            o.input_refused()
+        });
+        assert_eq!(counted, 2, "{}: the notes of Groups 1 and 2", F::NAME);
+    }
+
+    macro_rules! hostings {
+        ($($name:ident: $case:ident, $format:ty, $path:expr;)*) => {$(
+            mod $name {
+                use super::*;
+
+                #[test]
+                fn hosted_in_process() {
+                    $case::<$format, _>(&mut super::activated::<$format>());
+                }
+
+                #[test]
+                fn hosted_served() {
+                    $case::<$format, _>(&mut served::<$format>($path).0);
+                }
+            }
+        )*};
+    }
+
+    hostings! {
+        clap_undeclared_write: a_write_to_an_undeclared_parameter_is_one_refused_write, Clap, clap_path();
+        vst3_undeclared_write: a_write_to_an_undeclared_parameter_is_one_refused_write, Vst3, bundle_of(&vst3_module());
+        vst3_cpp_undeclared_write: a_write_to_an_undeclared_parameter_is_one_refused_write, Vst3Cpp, bundle_of(&vst3_cpp_module());
+        clap_other_groups: the_notes_of_other_groups_are_refused_inputs, Clap, clap_path();
+        vst3_other_groups: the_notes_of_other_groups_are_refused_inputs, Vst3, bundle_of(&vst3_module());
+        vst3_cpp_other_groups: the_notes_of_other_groups_are_refused_inputs, Vst3Cpp, bundle_of(&vst3_cpp_module());
     }
 }

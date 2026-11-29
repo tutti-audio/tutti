@@ -40,6 +40,19 @@ pub type Active<L> = tutti_fixtures::Active<Whole<L>>;
 
 /// Renders blocks through an [`Active`]'s Processor.
 pub trait Render {
+    /// One block; returns the two output channels and what the Processor put in
+    /// its `ProcessOutput`.
+    ///
+    /// # Panics
+    ///
+    /// When the block does not render.
+    fn render_out<S: Width>(
+        &mut self,
+        inputs: &[Vec<S>],
+        frames: usize,
+        ctx: &ProcessContext<'_>,
+    ) -> (Vec<Vec<S>>, ProcessOutput);
+
     /// One block; returns the two output channels.
     ///
     /// # Panics
@@ -50,7 +63,9 @@ pub trait Render {
         inputs: &[Vec<S>],
         frames: usize,
         ctx: &ProcessContext<'_>,
-    ) -> Vec<Vec<S>>;
+    ) -> Vec<Vec<S>> {
+        self.render_out(inputs, frames, ctx).0
+    }
 
     /// A block of silence in, the outputs back.
     fn silent(&mut self, frames: usize) -> Vec<Vec<f32>> {
@@ -63,12 +78,12 @@ pub trait Render {
 }
 
 impl<L: Loaded> Render for Active<L> {
-    fn render<S: Width>(
+    fn render_out<S: Width>(
         &mut self,
         inputs: &[Vec<S>],
         frames: usize,
         ctx: &ProcessContext<'_>,
-    ) -> Vec<Vec<S>> {
+    ) -> (Vec<Vec<S>>, ProcessOutput) {
         let ins: Vec<&[S]> = inputs.iter().map(Vec::as_slice).collect();
         let mut outs = vec![vec![S::from(UNWRITTEN as f32); frames]; 2];
         let mut refs: Vec<&mut [S]> = outs.iter_mut().map(Vec::as_mut_slice).collect();
@@ -82,7 +97,7 @@ impl<L: Loaded> Render for Active<L> {
         self.processor()
             .process(&mut io)
             .expect("the block renders");
-        outs
+        (outs, out)
     }
 }
 

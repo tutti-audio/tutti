@@ -69,6 +69,16 @@ pub struct ClapProcessor {
     pub(crate) input_ports: Vec<u32>,
     pub(crate) output_ports: Vec<u32>,
     pub(crate) max_frames: u32,
+    /// What the input list and the note-expression conversion had refused as of
+    /// the last block: a block reports what it added.
+    told: RefusalsTold,
+}
+
+/// The refusals the blocks have already put in their `ProcessOutput`.
+#[derive(Clone, Copy, Default)]
+struct RefusalsTold {
+    params: u64,
+    inputs: u64,
 }
 
 impl std::fmt::Debug for ClapProcessor {
@@ -109,6 +119,7 @@ impl ClapProcessor {
             input_ports,
             output_ports,
             max_frames,
+            told: RefusalsTold::default(),
         }
     }
 
@@ -255,6 +266,7 @@ impl ClapProcessor {
             .map_err(|e| PluginError::Block(block_reason(&e)));
         self.scratch.in_note_expressions = expressions;
         if result.is_ok() {
+            self.count_refusals(out);
             self.report_edits();
             // The plugin's own word on the block. CLAP's
             // *continue* and *continue if not quiet* say nothing the graph can
@@ -268,6 +280,20 @@ impl ClapProcessor {
             });
         }
         result
+    }
+
+    /// Puts what the host refused since the last block in `out`: the writes to a
+    /// parameter the plugin does not take, and the input messages not handed to
+    /// it (past a room, of a Group with no note port, a SysEx dropped whole, a
+    /// note expression past its room).
+    fn count_refusals(&mut self, out: &mut tutti_plugin_types::ProcessOutput) {
+        let list = &self.scratch.input_events;
+        let params = list.params_refused();
+        let inputs = list.inputs_refused() + self.scratch.in_note_expressions_dropped;
+        let narrow = |n: u64| usize::try_from(n).unwrap_or(usize::MAX);
+        out.count_params_refused(narrow(params.saturating_sub(self.told.params)));
+        out.count_input_refused(narrow(inputs.saturating_sub(self.told.inputs)));
+        self.told = RefusalsTold { params, inputs };
     }
 
     /// Queues the parameter edits the block's output events carried, in the

@@ -299,8 +299,9 @@ impl AuLoaded {
 
 impl Control for AuLoaded {
     /// The host gesture values the unit refused (an undeclared or read-only
-    /// parameter): AU writes the unit at the call, so its Processor refuses no
-    /// write by itself, and a call's own refusal is answered to its caller.
+    /// parameter): AU writes the unit at the call, and a call's own refusal is
+    /// answered to its caller; the writes its Processor refuses are counted in
+    /// its blocks.
     fn refused_edits(&self) -> tutti_rt::Tally<u64> {
         self.refused.clone()
     }
