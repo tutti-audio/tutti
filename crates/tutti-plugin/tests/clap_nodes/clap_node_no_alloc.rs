@@ -25,7 +25,8 @@ use tutti_fixtures::machine_lock;
 use std::sync::Arc;
 
 use tutti_fixtures::midi;
-use tutti_graph::{Offset, ParamRange, TransportChanges, TransportPosition};
+use tutti_graph::{Offset, TransportChanges, TransportPosition};
+use tutti_units::ParamRange;
 
 use tutti_modulation::{
     Amount, ControlProgram, ControlProgramBuilder, Layer, LayerClock, LayerId, LfoShape, Polarity,

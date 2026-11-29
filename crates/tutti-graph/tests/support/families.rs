@@ -259,7 +259,7 @@ pub(crate) fn drive(desc: &mut Desc, rng: &mut Rng) {
         });
         let (min, max) = LANE_RANGES[rng.below(LANE_RANGES.len() as u64) as usize];
         desc.gain_ranges
-            .insert(id, tutti_graph::ParamRange::of(min, max));
+            .insert(id, tutti_units::ParamRange::of(min, max));
     }
 }
 
@@ -341,7 +341,7 @@ pub(crate) fn drive_mixes(desc: &mut Desc, rng: &mut Rng) {
         if rng.chance(50) {
             let (min, max) = LANE_RANGES[rng.below(LANE_RANGES.len() as u64) as usize];
             desc.port_ranges
-                .insert(at, tutti_graph::ParamRange::of(min, max));
+                .insert(at, tutti_units::ParamRange::of(min, max));
         }
     }
 }

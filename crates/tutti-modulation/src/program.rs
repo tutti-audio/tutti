@@ -686,7 +686,7 @@ impl ControlProgram {
     /// A circular `param` ([`UnitParam::is_circular`], `Azimuth`) moves along
     /// the short arc between an automation curve's breakpoints and takes its
     /// offsets as `wrap(base + offsets)`, never a clamp; `span` is then the
-    /// arc's length (`ParamRange::span`). A line is unchanged,
+    /// arc's length (`RangeView::span`). A line is unchanged,
     /// to the bit.
     pub fn value_at(
         &self,

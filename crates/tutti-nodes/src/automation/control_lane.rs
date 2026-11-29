@@ -9,8 +9,8 @@ use tutti_buffers::Float;
 use tutti_curve::Piece;
 use tutti_graph::{
     Cost, Cx, ForkCause, ForkSource, Forked, InEvents, IntoNode, Io, Law, Node, NodeParts, Offset,
-    OutEvents, ParamEvent, ParamKind, ParamRange, ParamRangeCell, ParamRangeReader, ParamSegment,
-    PlayReading, Prepare, RenderMode, Shape, Status, TransportPosition,
+    OutEvents, ParamEvent, ParamKind, ParamRangeCell, ParamRangeReader, ParamSegment, PlayReading,
+    Prepare, RangeView, RenderMode, Shape, Status, TransportPosition,
 };
 use tutti_modulation::{
     CONTROL_GRID, ControlProgram, CurveSegment, DepthSnapshot, LayerClock, MAX_LANE_INPUTS,
@@ -18,6 +18,7 @@ use tutti_modulation::{
 };
 use tutti_rt::ParamCell;
 use tutti_rt::{Publisher, Reader};
+use tutti_units::ParamRange;
 use tutti_units::{
     Frame, Normalized, ParamAddr, ParamId, SamplePosition, SampleSpan, Samples, Tail, UnitAddr,
     UnitParam,
@@ -1233,7 +1234,7 @@ impl<F: Float, K: LaneKind> Node<F> for ControlLaneNode<K> {
             .filter(|k| k.is_finite());
         let range = K::load(&mut self.range);
         let unit = K::unit(self.addr);
-        let span = range.view(unit).span();
+        let span = RangeView::new(range, unit).span();
         let span = if span.is_finite() && span >= 0.0 {
             span
         } else {

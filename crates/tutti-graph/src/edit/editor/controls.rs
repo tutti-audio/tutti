@@ -13,8 +13,9 @@ use crate::model::bus_edge::{BusOutputPort, NodeBus};
 use crate::model::gain::{EdgeFade, EdgeGain, EdgeGainError, GainCell};
 use crate::model::mode::{MixError, ModeCell, ModeError, NodeMix, NodeMode};
 use crate::model::pass::Pass;
-use crate::node::param::{EffectiveCell, ParamIn, ParamRange, ParamRangeCell, ParamRangeError};
+use crate::node::param::{EffectiveCell, ParamIn, ParamRangeCell, ParamRangeError, fits};
 use crate::{Edge, EdgeId, PortSink};
+use tutti_units::ParamRange;
 
 impl<F: Float> Editor<F> {
     /// Sets param port `at`'s range — what its driven value is clamped
@@ -58,7 +59,7 @@ impl<F: Float> Editor<F> {
         at: ParamIn,
         range: ParamRange,
     ) -> Result<(), ParamRangeError> {
-        if !range.fits(at.param.param) {
+        if !fits(range, at.param.param) {
             return Err(ParamRangeError::InvalidRange { at });
         }
         if !self.spec.topology.nodes.contains_key(&at.node) {

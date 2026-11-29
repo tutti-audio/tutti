@@ -40,7 +40,6 @@ const node::bus::Buses::NONE
 const node::bus::MAX_BUSES
 const node::param::MAX_PARAM_PORTS
 const node::param::ParamPorts::NONE
-const node::param::ParamRange::UNBOUNDED
 const node::play::PlayClock::ZERO
 const node::rates::SampleRates::ALL
 const node::shape::Shape::EMPTY
@@ -771,13 +770,6 @@ fn node::param::ParamPorts::of
 fn node::param::ParamPorts::try_new
 fn node::param::ParamPorts::try_of
 fn node::param::ParamPorts::whole
-fn node::param::ParamRange::arc
-fn node::param::ParamRange::max
-fn node::param::ParamRange::min
-fn node::param::ParamRange::new
-fn node::param::ParamRange::of
-fn node::param::ParamRange::ordered
-fn node::param::ParamRange::view
 fn node::param::ParamRangeCell::current
 fn node::param::ParamRangeCell::detached
 fn node::param::ParamRangeCell::reader
@@ -785,6 +777,7 @@ fn node::param::ParamRangeCell::same_cell
 fn node::param::ParamRangeReader::load
 fn node::param::RangeView::constrain
 fn node::param::RangeView::contains
+fn node::param::RangeView::new
 fn node::param::RangeView::span
 fn node::param_event::ParamEvent::ramp
 fn node::param_event::ParamEvent::segment
@@ -1116,7 +1109,6 @@ struct node::io::Outputs
 struct node::param::EffectiveCell
 struct node::param::ParamIn
 struct node::param::ParamPorts
-struct node::param::ParamRange
 struct node::param::ParamRangeCell
 struct node::param::ParamRangeReader
 struct node::param_event::ParamEvent

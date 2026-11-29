@@ -12,10 +12,11 @@ use super::slot::{Slot, SlotCell, SlotId};
 use super::state::Params;
 use super::target::{Target, TargetId, sealed, target_builders};
 use tutti_modulation::TargetKey;
+use tutti_units::ParamRange;
 
 /// A range declared on a target: the cell the declaration and the
 /// [`RangeTarget`] share, as bounds in the cell's raw `f64`.
-pub(crate) type Bounds = Declared<(f64, f64)>;
+pub(crate) type Bounds = Declared<ParamRange>;
 
 /// The range of a modulation end, in the unit `U` of the end's value: what a
 /// route's depth is a fraction of, and what the lane clamps its effective
@@ -96,8 +97,8 @@ impl<U: Scalar> RangeSlot<U> {
 
 impl<U: Scalar> Slot<Range<U>> for RangeSlot<U> {
     fn load(&self) -> Range<U> {
-        let (min, max) = self.bounds.get();
-        U::from_cell(min)..U::from_cell(max)
+        let range = self.bounds.get();
+        U::from_cell(range.min())..U::from_cell(range.max())
     }
 
     fn check(&self, value: &Range<U>) -> Result<(), SetRefusal> {
@@ -112,8 +113,10 @@ impl<U: Scalar> Slot<Range<U>> for RangeSlot<U> {
     }
 
     fn store(&self, value: &Range<U>) {
-        self.bounds
-            .set((value.start.to_cell(), value.end.to_cell()));
+        // `check` refused a bound that is not finite, so `new` has one.
+        if let Some(range) = ParamRange::new(value.start.to_cell(), value.end.to_cell()) {
+            self.bounds.set(range);
+        }
     }
 }
 

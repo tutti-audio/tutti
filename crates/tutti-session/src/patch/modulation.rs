@@ -22,14 +22,14 @@ use std::marker::PhantomData;
 use std::ops::RangeInclusive;
 use std::sync::Arc;
 
-use tutti_graph::ParamRange;
 use tutti_modulation::{Law, Lfo, Macro, NoteEnvelope, Polarity, SignalKind, TimeSource};
 use tutti_nodes::automation::Trajectory;
+use tutti_units::ParamRange;
 use tutti_units::{Ballistics, Bipolar, UnitAddr};
 #[cfg(feature = "plugin")]
 use tutti_units::{Normalized, ParamId};
 
-use super::{IntoPatch, NodeDecl, PatchTarget, WireEnds};
+use super::{ChannelEnds, IntoPatch, NodeDecl, PatchTarget};
 use crate::value::{
     Automation, AutomationCell, AutomationField, Bounds, Edited, PublishedSlot, RangeSlot, SlotId,
     ValueTable,
@@ -47,7 +47,7 @@ pub enum End<K> {
     /// The mix of the node declared under the key.
     Mix(K),
     /// The gain of the channel wire declared with these ends.
-    Gain(WireEnds<K>),
+    Gain(ChannelEnds<K>),
     /// A parameter of the plugin declared under the key, by its id.
     #[cfg(feature = "plugin")]
     Plugin(K, ParamId),
@@ -56,13 +56,13 @@ pub enum End<K> {
 pub(crate) mod sealed {
     use std::any::TypeId;
 
-    use tutti_graph::ParamRange;
+    use tutti_units::ParamRange;
 
     #[cfg(feature = "plugin")]
     use tutti_units::ParamId;
     use tutti_units::UnitAddr;
 
-    use super::{End, WireEnds};
+    use super::{ChannelEnds, End};
 
     /// An end as the patch places it: the node it is on, and what it is of
     /// that node. A param carries the config type it was named through; a
@@ -79,7 +79,7 @@ pub(crate) mod sealed {
         /// The mix of the node declared under the key.
         Mix(K),
         /// The gain of the channel wire declared with these ends.
-        Gain(WireEnds<K>),
+        Gain(ChannelEnds<K>),
         /// A parameter of the plugin declared under `key`.
         #[cfg(feature = "plugin")]
         Plugin { key: K, id: ParamId },
@@ -104,7 +104,7 @@ pub(crate) mod sealed {
         pub fn key(&self) -> &K {
             match self {
                 Self::Param { key, .. } | Self::Mix(key) => key,
-                Self::Gain(ends) => ends.source(),
+                Self::Gain(ends) => &ends.source,
                 #[cfg(feature = "plugin")]
                 Self::Plugin { key, .. } => key,
             }
@@ -215,7 +215,7 @@ impl<K: Clone> ModEnd<K> for MixEnd<K> {
 /// declares it. A gain has no range of its own: a route into it needs a
 /// [`RangeDecl`].
 #[derive(Clone, Debug)]
-pub struct GainEnd<K>(WireEnds<K>);
+pub struct GainEnd<K>(ChannelEnds<K>);
 
 impl<K: Clone> sealed::Sealed<K> for GainEnd<K> {
     fn placed(&self) -> Placed<K> {
@@ -228,7 +228,7 @@ impl<K: Clone> ModEnd<K> for GainEnd<K> {
 }
 
 impl<K> GainEnd<K> {
-    pub(crate) fn of(ends: WireEnds<K>) -> Self {
+    pub(crate) fn of(ends: ChannelEnds<K>) -> Self {
         Self(ends)
     }
 }

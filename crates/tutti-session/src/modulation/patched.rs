@@ -90,7 +90,7 @@ impl PatchedMods {
         }
         for (key, target) in &mut self.targets {
             if let Some(bounds) = self.live.bounds.get(key) {
-                (target.min, target.max) = bounds.get();
+                target.range = bounds.get();
             }
             if let Some((cell, open)) = self.live.automation.get(key) {
                 target.automation = (!open.get()).then(|| cell.curve());
@@ -111,7 +111,7 @@ impl PatchedMods {
 
 impl PatchedMods {
     /// The target `route` drives.
-    pub(super) fn route_target(&self, route: RouteKey) -> Option<TargetKey> {
+    pub(crate) fn route_target(&self, route: RouteKey) -> Option<TargetKey> {
         let (_, decl) = self.routes.iter().find(|(k, _)| *k == route)?;
         Some(decl.to)
     }

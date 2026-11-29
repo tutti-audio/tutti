@@ -1001,12 +1001,12 @@ impl<F: Float> Harness<F> {
     }
 
     /// Sets the range a lane declared by the next switch starts with.
-    pub fn start_edge_gain_range(&mut self, id: crate::EdgeId, range: crate::ParamRange) {
+    pub fn start_edge_gain_range(&mut self, id: crate::EdgeId, range: tutti_units::ParamRange) {
         self.editor.values_mut().set_gain_range(id, range);
     }
 
     /// Sets the range a port of a node placed by the next switch starts with.
-    pub fn start_param_range(&mut self, at: crate::ParamIn, range: crate::ParamRange) {
+    pub fn start_param_range(&mut self, at: crate::ParamIn, range: tutti_units::ParamRange) {
         self.editor.values_mut().set_range(at, range);
     }
 
@@ -1045,7 +1045,7 @@ impl<F: Float> Harness<F> {
 
     /// Move `key`'s mix range, as a host narrowing a send's knob: the
     /// editor's `set_param_range` at the mix's address (a store, no commit).
-    pub fn set_mix_range(&mut self, key: NodeKey, range: crate::ParamRange) {
+    pub fn set_mix_range(&mut self, key: NodeKey, range: tutti_units::ParamRange) {
         self.know(key);
         let at = crate::ParamIn {
             node: key,
@@ -1058,7 +1058,7 @@ impl<F: Float> Harness<F> {
 
     /// Move edge `id`'s range: the editor's `set_edge_gain_range` (a store,
     /// no commit).
-    pub fn set_edge_gain_range(&mut self, id: crate::EdgeId, range: crate::ParamRange) {
+    pub fn set_edge_gain_range(&mut self, id: crate::EdgeId, range: tutti_units::ParamRange) {
         self.editor
             .set_edge_gain_range(id, range)
             .expect("the edge has a gain entry");

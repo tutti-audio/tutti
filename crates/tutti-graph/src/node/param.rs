@@ -60,7 +60,7 @@ use std::sync::atomic::Ordering;
 use tutti_buffers::Float;
 use tutti_rt::{AtomicCell, Publisher, Reader, RtScope, atomic_word};
 use tutti_units::{
-    ArcDegrees, Azimuth, Normalized, ParamAddr, Quantity, Samples, UnitAddr, UnitParam,
+    ArcDegrees, Azimuth, Normalized, ParamAddr, ParamRange, Quantity, Samples, UnitAddr, UnitParam,
 };
 
 use crate::exec::lane::{Progress, arc_in, control_in, declick_gains, ramp_in, wrap_in};
@@ -298,148 +298,14 @@ impl Quantity for CellValue {
     }
 }
 
-/// The range a modulated param is held to, in the param's own units: clamped
-/// for a line, an arc of the circle for a circular param
-/// ([`arc`](Self::arc)).
-///
-/// Bare `f64` bounds, the unit's own width, not a unit type: a param port is
-/// erased over its unit (a cutoff is `Hz`, a threshold `Db`), as the
-/// `ParamRamp` wire is. A bound is never NaN ([`new`](Self::new) refuses
-/// one and the fields are private), so a clamp by it cannot panic or yield
-/// NaN; an infinite bound is no clamp on that side. Crossed bounds are
-/// ordered where they are applied, never a panic.
-///
-/// Sixteen bytes, so a port's live range is published whole through a
-/// [`ParamRangeCell`] and a reader sees one publish's `min` and `max`
-/// together.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct ParamRange {
-    min: f64,
-    max: f64,
+/// Whether `param` may hold `range`: a circular param's bounds are in order
+/// (see [`ParamRange::arc`]); a line orders them, so any range fits.
+#[must_use]
+pub(crate) fn fits(range: ParamRange, param: UnitParam) -> bool {
+    !param.is_circular() || range.min() <= range.max()
 }
 
-impl ParamRange {
-    /// No clamp at all.
-    pub const UNBOUNDED: Self = Self {
-        min: f64::NEG_INFINITY,
-        max: f64::INFINITY,
-    };
-
-    /// `min..=max`, or `None` when either bound is NaN. For a circular param
-    /// ([`UnitParam::is_circular`]) the bounds read as an arc, `min` to `max`
-    /// counter-clockwise, and `min` must not exceed `max` (a crossed range is
-    /// refused, [`ParamRangeError::InvalidRange`]); [`arc`](Self::arc) writes
-    /// one by its centre.
-    ///
-    /// ```
-    /// use tutti_graph::ParamRange;
-    ///
-    /// assert_eq!(ParamRange::new(0.0, 1.0), Some(ParamRange::of(0.0, 1.0)));
-    /// assert_eq!(ParamRange::new(f64::NAN, 1.0), None);
-    /// assert!(ParamRange::new(f64::NEG_INFINITY, 1.0).is_some());
-    /// ```
-    #[must_use]
-    pub const fn new(min: f64, max: f64) -> Option<Self> {
-        if min.is_nan() || max.is_nan() {
-            None
-        } else {
-            Some(Self { min, max })
-        }
-    }
-
-    /// [`new`](Self::new) for bounds known not to be NaN, such as literals.
-    ///
-    /// # Panics
-    ///
-    /// If either bound is NaN (a compile error in a `const`).
-    #[must_use]
-    pub const fn of(min: f64, max: f64) -> Self {
-        match Self::new(min, max) {
-            Some(range) => range,
-            None => panic!("a range bound is not NaN"),
-        }
-    }
-
-    /// The lowest bound, never NaN.
-    #[inline]
-    #[must_use]
-    pub const fn min(self) -> f64 {
-        self.min
-    }
-
-    /// The highest bound, never NaN.
-    #[inline]
-    #[must_use]
-    pub const fn max(self) -> f64 {
-        self.max
-    }
-
-    /// The arc of the circle `half_span` either side of `centre`: the range
-    /// of a circular param ([`UnitParam::is_circular`], `Azimuth`). It is the
-    /// only way to write a bounded range of one: `of(170.0, -170.0)` would
-    /// be ordered into `-170..170`, the opposite arc, and a circular param's
-    /// port refuses a crossed range
-    /// ([`ParamRangeError::InvalidRange`]).
-    ///
-    /// `half_span` is taken as its magnitude. The stored bounds are
-    /// `centre ∓ half_span`, not wrapped, so an arc across ±180° has
-    /// `min <= max` like any range; a half-span of 180° or more is the whole
-    /// circle.
-    ///
-    /// ```
-    /// use tutti_graph::ParamRange;
-    /// use tutti_units::{ArcDegrees, Azimuth, UnitParam};
-    ///
-    /// // 20 degrees either side of straight behind.
-    /// let behind = ParamRange::arc(Azimuth::new(180.0), ArcDegrees::new(20.0));
-    /// let view = behind.view(Some(UnitParam::Azimuth));
-    /// assert!(view.contains(180.0) && view.contains(-170.0));
-    /// assert!(!view.contains(0.0));
-    /// ```
-    #[must_use]
-    pub fn arc(centre: Azimuth, half_span: ArcDegrees) -> Self {
-        let half = half_span.get().abs();
-        Self {
-            min: centre.get() - half,
-            max: centre.get() + half,
-        }
-    }
-
-    /// The bounds, ordered so `clamp` cannot panic.
-    #[inline]
-    #[must_use]
-    pub fn ordered(self) -> (f64, f64) {
-        (self.min.min(self.max), self.max.max(self.min))
-    }
-
-    /// The range as `param` reads it, resolved once: the form a per-block
-    /// loop constrains by ([`RangeView::constrain`]). `None` is a param of
-    /// no tutti unit (a plugin's), which is a line.
-    #[must_use]
-    pub fn view(self, param: Option<UnitParam>) -> RangeView {
-        let (lo, hi) = self.ordered();
-        if !param.is_some_and(UnitParam::is_circular) {
-            return RangeView::Line { lo, hi };
-        }
-        let half = (hi - lo) * 0.5;
-        if !(lo.is_finite() && hi.is_finite()) || half >= 180.0 {
-            return RangeView::Circle;
-        }
-        RangeView::Arc {
-            centre: Azimuth::new((lo + hi) * 0.5),
-            half: ArcDegrees::new(half),
-        }
-    }
-
-    /// Whether `param` may hold this range: a circular param's bounds are in
-    /// order (see [`arc`](Self::arc)); a line orders them, so any range fits.
-    #[must_use]
-    pub(crate) fn fits(self, param: UnitParam) -> bool {
-        !param.is_circular() || self.min <= self.max
-    }
-}
-
-/// A [`ParamRange`] as a param reads it ([`ParamRange::view`]): the one form
+/// A [`ParamRange`] as a param reads it ([`RangeView::new`]): the one form
 /// a block's loop constrains values by, with the arc's centre and half-span
 /// worked out once.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -464,6 +330,36 @@ pub enum RangeView {
 }
 
 impl RangeView {
+    /// `range` as `param` reads it, resolved once: the form a per-block loop
+    /// constrains by ([`constrain`](Self::constrain)). `None` is a param of no
+    /// tutti unit (a plugin's), which is a line.
+    ///
+    /// ```
+    /// use tutti_graph::RangeView;
+    /// use tutti_units::{ArcDegrees, Azimuth, ParamRange, UnitParam};
+    ///
+    /// // 20 degrees either side of straight behind.
+    /// let behind = ParamRange::arc(Azimuth::new(180.0), ArcDegrees::new(20.0)).expect("a finite arc");
+    /// let view = RangeView::new(behind, Some(UnitParam::Azimuth));
+    /// assert!(view.contains(180.0) && view.contains(-170.0));
+    /// assert!(!view.contains(0.0));
+    /// ```
+    #[must_use]
+    pub fn new(range: ParamRange, param: Option<UnitParam>) -> Self {
+        let (lo, hi) = range.ordered();
+        if !param.is_some_and(UnitParam::is_circular) {
+            return Self::Line { lo, hi };
+        }
+        let half = (hi - lo) * 0.5;
+        if !(lo.is_finite() && hi.is_finite()) || half >= 180.0 {
+            return Self::Circle;
+        }
+        Self::Arc {
+            centre: Azimuth::new((lo + hi) * 0.5),
+            half: ArcDegrees::new(half),
+        }
+    }
+
     /// How far the range reaches: `hi - lo` for a line (infinite when
     /// unbounded), the arc's length for an arc, 360 for the whole circle. What
     /// a modulation depth scales by.
@@ -538,19 +434,13 @@ pub enum ParamRangeError {
         node: crate::NodeKey,
     },
     /// The range has crossed bounds on a circular param (an arc is written
-    /// [`ParamRange::arc`]; ordering `170..-170` would read the opposite arc).
+    /// [`ParamRange::arc`](tutti_units::ParamRange::arc); ordering `170..-170` would read the opposite arc).
     /// A line orders its bounds, so any range fits it.
     #[error("the range of {at:?} is a crossed arc")]
     InvalidRange {
         /// The param port.
         at: ParamIn,
     },
-}
-
-impl Default for ParamRange {
-    fn default() -> Self {
-        Self::UNBOUNDED
-    }
 }
 
 /// What a node reads for one of its params this block
@@ -1767,7 +1657,7 @@ impl<F: Float> ParamState<F> {
                     .ranges
                     .get_mut(k)
                     .map_or(ParamRange::UNBOUNDED, ParamRangeReader::load);
-                let view = range.view(Some(param.param));
+                let view = RangeView::new(range, Some(param.param));
                 view.constrain_lane(out);
             }
             None => {

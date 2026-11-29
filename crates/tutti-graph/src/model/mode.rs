@@ -116,10 +116,11 @@ use crate::exec::lane::{Progress, declick_gains, ramp_in};
 use crate::exec::rings::AudioRing;
 use crate::model::pass::Pass;
 use crate::model::spec::EventOutputPort;
-use crate::node::param::{ParamPorts, ParamRange, ParamRangeCell, ParamRanges, ParamState};
+use crate::node::param::{ParamPorts, ParamRangeCell, ParamRanges, ParamState};
 use crate::node::param_event::ParamEvent;
 use crate::node::shape::Shape;
 use tutti_buffers::Float;
+use tutti_units::ParamRange;
 
 /// What the graph does with a node: a state the graph holds for any node, a
 /// plugin included. See the module docs of `src/model/mode.rs` for what each mode

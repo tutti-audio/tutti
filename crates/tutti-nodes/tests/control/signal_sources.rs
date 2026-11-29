@@ -21,9 +21,8 @@ use tutti_fixtures::{cycle_blocks, midi};
 use tutti_graph::NodeKey;
 use tutti_graph::{
     Cx, Editor, Event, EventEdge, EventInputPort, EventOutputPort, Executor, ForkByClone,
-    ForkTarget, InEvents, Io, Node, Offset, OutEvents, ParamIn, ParamKind, ParamRange,
-    ParamSegment, Prepare, RenderMode, Shape, Status, TransportChanges, TransportPosition,
-    control_in,
+    ForkTarget, InEvents, Io, Node, Offset, OutEvents, ParamIn, ParamKind, ParamSegment, Prepare,
+    RenderMode, Shape, Status, TransportChanges, TransportPosition, control_in,
 };
 use tutti_graph::{Edge, InputPort, OutputPort, PortSource};
 use tutti_modulation::{
@@ -35,6 +34,7 @@ use tutti_nodes::{
     EnvelopeFollowerConfig, EnvelopeFollowerNode, NoteEnvelopeConfig, NoteEnvelopeNode,
 };
 use tutti_ump::NoteVelocity;
+use tutti_units::ParamRange;
 use tutti_units::{
     Amplitude, Ballistics, Beat, Bipolar, Bpm, Frame, Hz, ParamId, ParamKey, SampleRate, Samples,
     Seconds, UnitParam,

@@ -226,13 +226,13 @@ pub use tutti_session::{
 };
 #[cfg(feature = "session")]
 pub use tutti_session::{
-    AppKey, AudioFeed, AutomateDecl, BlockDates, Chain, ChannelEdge, Clock, ConnectError,
-    Connected, Declarations, End, Ends, GainEnd, InputEnd, InputPort, IntoPatch, Key, KeyError,
-    MainOutput, Mention, MixEnd, ModEnd, ModProblem, ModTargetError, Modulation, ModulatorDecl,
-    NoSuchNode, NodeDecl, Offline, OfflineSession, OutputEnd, OutputPort, ParamEnd, PatchError,
-    PatchTarget, Patched, Playhead, RangeDecl, RealTime, Section, Session, SessionBuilder,
-    SessionEvent, SessionFloat, SystemClock, SystemSession, ToNode, ToOutput, TransportHandle,
-    WireEnd, WireEnds, WireStart, Workers,
+    AppKey, AudioFeed, AutomateDecl, BlockDates, Chain, ChannelEdge, ChannelEnds, Clock,
+    ConnectError, Connected, Declarations, End, Ends, GainEnd, InputEnd, InputPort, IntoPatch, Key,
+    KeyError, MainOutput, Mention, MixEnd, ModEnd, ModProblem, ModTargetError, Modulation,
+    ModulatorDecl, NoSuchNode, NodeDecl, Offline, OfflineSession, OutputEnd, OutputPort, ParamEnd,
+    PatchError, PatchTarget, Patched, Playhead, RangeDecl, RealTime, Section, Session,
+    SessionBuilder, SessionEvent, SessionFloat, SystemClock, SystemSession, ToNode, ToOutput,
+    TransportHandle, WireEnd, WireEnds, WireStart, Workers,
 };
 #[cfg(all(feature = "session", feature = "export"))]
 pub use tutti_session::{
@@ -470,12 +470,12 @@ pub mod types {
         Elevation, Feedback, FramesPerBeat, FramesPerBeatOutOfRange, FrequencyRatio,
         FrequencyRatioOutOfRange, Gain, HoldFactor, KeyFilterSetting, Latency, Metres,
         MetresOutOfRange, Mix, ModulationIndex, ModulationIndexOutOfRange, Moment,
-        NormalizedOutOfRange, Pan, ParamAddr, ParamKey, PhaseIncrement, PhaseStep, PlayReading,
-        PlaybackRate, PlaybackRateOutOfRange, Radians, ReadPosition, ReadRate, Resonance,
-        RunningPhase, SamplePosition, SampleRateOutOfRange, SampleSpan, SampleSpanOutOfRange,
-        Setting, SettingKind, Speed, SpeedOutOfRange, Spread, SrcRatio, StereoBalance, StereoWidth,
-        StretchFactor, SyncSetting, Tail, TimecodeFrames, Unit, UnitAddr, UnitParam,
-        UnitParamOutOfRange, Velocity,
+        NormalizedOutOfRange, Pan, ParamAddr, ParamKey, ParamRange, PhaseIncrement, PhaseStep,
+        PlayReading, PlaybackRate, PlaybackRateOutOfRange, Radians, ReadPosition, ReadRate,
+        Resonance, RunningPhase, SamplePosition, SampleRateOutOfRange, SampleSpan,
+        SampleSpanOutOfRange, Setting, SettingKind, Speed, SpeedOutOfRange, Spread, SrcRatio,
+        StereoBalance, StereoWidth, StretchFactor, SyncSetting, Tail, TimecodeFrames, Unit,
+        UnitAddr, UnitParam, UnitParamOutOfRange, Velocity,
     };
     pub use tutti_units::{Blocks, Calls, Chunks, Phase, Quantity, Real, Resyncs, UndoSteps};
 }
@@ -510,8 +510,8 @@ pub mod graph {
         Due, Edge, EffectiveCell, Event, EventKind, EventOrderError, EventRejected, EventWriter,
         ForkBuild, ForkCause, ForkFaultKind, ForkHealth, ForkSource, Forked, GraphInvalid, Harmony,
         HarmonyKind, InPlaceMask, NodeParts, Offset, ParamEvent, ParamInput, ParamKind, ParamPorts,
-        ParamPortsError, ParamRamp, ParamRange, ParamRangeCell, ParamRangeReader, ParamSegment,
-        Pass, PlayClock, PortSink, PortSource, RenderMode, Resolution, SilenceMask, SortedEvents,
+        ParamPortsError, ParamRamp, ParamRangeCell, ParamRangeReader, ParamSegment, Pass,
+        PlayClock, PortSink, PortSource, RenderMode, Resolution, SilenceMask, SortedEvents,
         SubBlocks, TransportChange, TransportChangeRejected, TransportChanges, TransportHistory,
         TransportPosition, UmpAt, VerifyError, Wake, WiredMask,
     };

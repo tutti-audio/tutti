@@ -101,6 +101,7 @@ mod units;
 // range-checked type, used as `tutti_units::ranged!`.
 mod maths;
 mod normalized;
+mod param_range;
 mod ranged;
 mod real;
 
@@ -121,6 +122,7 @@ pub use frame::{At, Frame, Moment};
 pub use latency::Latency;
 pub use losses::Losses;
 pub use normalized::{Normalized, NormalizedOutOfRange};
+pub use param_range::ParamRange;
 pub use play::PlayReading;
 pub use real::Real;
 pub use samples::Samples;

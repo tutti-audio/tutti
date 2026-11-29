@@ -29,12 +29,12 @@ use tutti_vst2_host::Vst2Loaded;
 use tutti_graph::Node as _;
 use tutti_graph::contract::Direct;
 use tutti_graph::{
-    ForkTarget, GraphBuilder, Offset, ParamEvent, ParamRamp, ParamRange, Prepare, RenderMode,
-    TransportPosition,
+    ForkTarget, GraphBuilder, Offset, ParamEvent, ParamRamp, Prepare, RenderMode, TransportPosition,
 };
 use tutti_modulation::ControlProgram;
 use tutti_nodes::automation::ForeignLaneConfig;
 use tutti_plugin_host::PluginHandle;
+use tutti_units::ParamRange;
 #[path = "support/param_reads.rs"]
 mod param_reads;
 use param_reads::ParamReads as _;
