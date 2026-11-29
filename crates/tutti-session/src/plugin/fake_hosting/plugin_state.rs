@@ -160,7 +160,7 @@ fn a_note_of_a_removed_node_or_a_replaced_plugin_lands_nowhere() {
     assert_eq!(block_on(restoring), Ok(()));
     s.graph().remove(node).unwrap();
     land(&mut s);
-    assert!(s.graph.plugins.get(&node.erase()).is_none());
+    assert!(!s.graph.plugins.contains_key(&node.erase()));
 }
 
 /// **A call on a plugin in this process is due at the state timeout after it

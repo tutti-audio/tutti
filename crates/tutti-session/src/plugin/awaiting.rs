@@ -22,18 +22,18 @@ use crate::PeerError;
 /// `TimedOut`, no such operation is `Unsupported`, the plugin's own refusal is
 /// `Refused`. A node removed or a plugin replaced is `Released` for every
 /// error ([`Awaiting`]).
-pub(crate) trait AsPeerError {
+pub(crate) trait IntoPeerError {
     /// What the plugin refused with, when the call can be refused.
     type Refusal;
 
     /// The error as the peer's.
-    fn as_peer(self) -> PeerError<Self::Refusal>;
+    fn into_peer(self) -> PeerError<Self::Refusal>;
 }
 
-impl AsPeerError for ParamAskError {
+impl IntoPeerError for ParamAskError {
     type Refusal = Infallible;
 
-    fn as_peer(self) -> PeerError<Infallible> {
+    fn into_peer(self) -> PeerError<Infallible> {
         match self {
             Self::Lost => PeerError::Disconnected,
             Self::Stalled => PeerError::TimedOut,
@@ -42,10 +42,10 @@ impl AsPeerError for ParamAskError {
     }
 }
 
-impl AsPeerError for StateError {
+impl IntoPeerError for StateError {
     type Refusal = Self;
 
-    fn as_peer(self) -> PeerError<Self> {
+    fn into_peer(self) -> PeerError<Self> {
         match self {
             Self::PluginCrashed | Self::NoPlugin => PeerError::Disconnected,
             Self::Stalled { .. } => PeerError::TimedOut,
@@ -55,10 +55,10 @@ impl AsPeerError for StateError {
     }
 }
 
-impl AsPeerError for PresetError {
+impl IntoPeerError for PresetError {
     type Refusal = Self;
 
-    fn as_peer(self) -> PeerError<Self> {
+    fn into_peer(self) -> PeerError<Self> {
         match self {
             Self::Lost => PeerError::Disconnected,
             Self::Stalled { .. } => PeerError::TimedOut,
@@ -141,14 +141,14 @@ impl<T, E> Awaiting<T, E> {
     }
 }
 
-impl<T, E: AsPeerError> Future for Awaiting<T, E> {
+impl<T, E: IntoPeerError> Future for Awaiting<T, E> {
     type Output = Result<T, PeerError<E::Refusal>>;
 
     fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
         let this = &mut *self;
         let error = match Pin::new(&mut this.answer).poll(cx) {
             Poll::Ready(Some(Ok(figure))) => return Poll::Ready(Ok(figure)),
-            Poll::Ready(Some(Err(error))) => error.as_peer(),
+            Poll::Ready(Some(Err(error))) => error.into_peer(),
             Poll::Ready(None) => PeerError::Disconnected,
             Poll::Pending => match this.race.deadline.as_mut().map(|due| due.poll(cx)) {
                 Some(Poll::Ready(Ok(()))) => PeerError::TimedOut,
@@ -186,7 +186,7 @@ mod tests {
 
     /// The answer of a call that ended as `ended` (`None`: its sender was
     /// dropped unanswered), for a node that is still there or was removed.
-    fn resolved<T, E: AsPeerError>(
+    fn resolved<T, E: IntoPeerError>(
         ended: Option<Result<T, E>>,
         removed: bool,
     ) -> Result<T, PeerError<E::Refusal>> {
@@ -205,7 +205,7 @@ mod tests {
     /// removed: the figure it was given stands (even for a removed node), every
     /// failure of a removed node is `Released`, and a failure of a node that
     /// is there is the table's `PeerError`.
-    fn each_end<T: Clone + PartialEq + Debug, E: AsPeerError + Clone + Debug>(
+    fn each_end<T: Clone + PartialEq + Debug, E: IntoPeerError + Clone + Debug>(
         figure: T,
         ends: impl IntoIterator<Item = (Option<E>, PeerError<E::Refusal>)>,
     ) where

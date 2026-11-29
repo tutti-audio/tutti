@@ -1406,7 +1406,7 @@ macro_rules! no_parameter_rows {
 /// The rows of a fake plugin that has no state route, for the rows a fake does
 /// not answer itself: `no_state_rows!(save, load, preset)` expands, inside an
 /// `impl StateCalls`, to those rows, each answering that the plugin has none
-/// ([`StateError::NoStateRoute`], [`PresetError::Unsupported`]).
+/// ([`StateError::NoStateRoute`](crate::StateError::NoStateRoute), [`PresetError::Unsupported`](crate::PresetError::Unsupported)).
 #[macro_export]
 macro_rules! no_state_rows {
     ($($row:ident),* $(,)?) => { $( $crate::no_state_rows!(@row $row); )* };

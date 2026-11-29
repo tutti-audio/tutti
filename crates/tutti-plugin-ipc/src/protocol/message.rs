@@ -6,7 +6,7 @@
 //! table is `envelope.rs`'s, and its row order is the wire's.
 
 use super::envelope::{ControlReply, ControlRequest, Working};
-use tutti_plugin_types::{MainThreadMarker, ServerError};
+use tutti_plugin_types::{MainThreadMarker, ServerError, StateError};
 use tutti_units::{Normalized, ParamId};
 
 /// What the server's loop does once a request is handled.
@@ -40,6 +40,16 @@ impl From<ControlReply> for Reaction {
 impl From<()> for Reaction {
     fn from((): ()) -> Self {
         Self::None
+    }
+}
+
+/// A handled save is its state, or the typed failure that answers in its place.
+impl From<Result<SavedState, StateError>> for Reaction {
+    fn from(handled: Result<SavedState, StateError>) -> Self {
+        match handled {
+            Ok(state) => state.into(),
+            Err(error) => Self::Reply(ControlReply::StateRefused { error }),
+        }
     }
 }
 
@@ -427,6 +437,12 @@ macro_rules! messages {
             Error {
                 /// What failed.
                 error: ServerError,
+            },
+            /// The plugin could not save its state: its own typed failure, in
+            /// place of the [`StateReady`] a save awaits.
+            StateRefused {
+                /// Why.
+                error: StateError,
             },
         }
 

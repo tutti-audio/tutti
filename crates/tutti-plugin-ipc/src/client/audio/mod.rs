@@ -44,7 +44,7 @@ use tutti_platform::Executor;
 use tutti_plugin_types::{Answer, ParamAskError};
 use tutti_plugin_types::{
     BlockStatus, ContentScale, EditWriter, EditorError, IpcResult, ParamWriteError, PluginFailure,
-    PresetError, ServerError, StateError, StateUse, edit_slots,
+    PresetError, StateError, StateUse, edit_slots,
 };
 use tutti_plugin_types::{
     ChordChanges, MidiEventVec, NoteExpressionChanges, NoteExpressionIntChanges,
@@ -1762,8 +1762,6 @@ fn state_lost(lost: Lost) -> StateError {
         Lost::Crashed => StateError::PluginCrashed,
         Lost::NoAnswer { after } => StateError::Stalled { after },
         Lost::Object(error) => error,
-        // The plugin's own failure, typed as the server saw it.
-        Lost::Server(ServerError::State(error)) => error,
         Lost::Server(error) => StateError::Rejected(error.to_string()),
         Lost::Wrong => StateError::UnexpectedReply,
     }

@@ -2194,8 +2194,8 @@ fn a_save_state_failure_the_server_typed_reaches_the_caller_typed() {
     let refusal = StateError::TooLarge { bytes: 9, limit: 4 };
     let sent = refusal.clone();
     let mock = MockServer::start("typed-save-refusal", move |msg| match msg {
-        ControlRequest::SaveState { .. } => Action::Reply(Box::new(ControlReply::Error {
-            error: tutti_plugin_types::ServerError::State(sent.clone()),
+        ControlRequest::SaveState { .. } => Action::Reply(Box::new(ControlReply::StateRefused {
+            error: sent.clone(),
         })),
         _ => Action::Silent,
     });

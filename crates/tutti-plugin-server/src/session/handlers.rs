@@ -135,7 +135,7 @@ impl Handle<SaveState> for Session {
         &mut self,
         cx: &mut Handling<'_>,
         SaveState { state_use }: SaveState,
-    ) -> Result<SavedState, ServerError> {
+    ) -> Result<SavedState, StateError> {
         let Some(plugin) = self.plugin.as_mut().map(AnyServer::plugin_mut) else {
             return Ok(SavedState {
                 bytes: Vec::new(),
@@ -154,14 +154,14 @@ impl Handle<SaveState> for Session {
         });
         // A plugin that fails to serialise is not a transport problem: one
         // `Error` frame carrying the typed state failure.
-        let (bytes, pending) = saved.map_err(|e| ServerError::State(StateError::from(e)))?;
+        let (bytes, pending) = saved.map_err(StateError::from)?;
         // Refuse an over-limit state here rather than sending a gigabyte the
         // host is only going to reject.
         if bytes.len() > MAX_STATE_BYTES {
-            return Err(ServerError::State(StateError::TooLarge {
+            return Err(StateError::TooLarge {
                 bytes: bytes.len(),
                 limit: MAX_STATE_BYTES,
-            }));
+            });
         }
         Ok(SavedState { bytes, pending })
     }
