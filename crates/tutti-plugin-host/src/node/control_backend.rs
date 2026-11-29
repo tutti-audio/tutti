@@ -1098,10 +1098,11 @@ mod off_main_tests {
             futures_lite::future::block_on(text),
             Some(Ok(t)) if t.contains("0.75")
         ));
-        // The plugin's own parser answers, whether it reads the figure or not.
-        assert!(matches!(
+        // The probe declines `effString2Parameter` unless its switch is set, so
+        // the pumped parse answers that the plugin has no parse for the text.
+        assert_eq!(
             futures_lite::future::block_on(from_text),
-            Some(Ok(_) | Err(ParamAskError::Unsupported))
-        ));
+            Some(Err(ParamAskError::Unsupported))
+        );
     }
 }

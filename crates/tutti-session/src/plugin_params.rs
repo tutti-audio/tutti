@@ -483,7 +483,9 @@ mod tests {
         );
 
         // Asked longer ago than the timeout: due at the first poll.
-        let long_ago = asked - limit - Duration::from_secs(1);
+        let long_ago = asked
+            .checked_sub(limit + Duration::from_secs(1))
+            .expect("the monotonic clock reads past the timeout");
         let (_sender, late) = held(long_ago, false);
         assert_eq!(block_on(late), Err(PeerError::TimedOut));
         let (_sender, late_and_removed) = held(long_ago, true);
