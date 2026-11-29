@@ -910,7 +910,7 @@ mod tests {
     /// `offset` and four data words, each integer a postcard varint (seven
     /// bits a byte, low group first), then the block's `status` (the
     /// `BlockStatus` variant index: 2 is *sleep*), `refused`, `writes` and the
-    /// three `refusals` counts. The bytes are
+    /// two `refusals` counts. The bytes are
     /// written out, so a layout change fails here instead of as a desync
     /// between two binaries built apart.
     #[test]

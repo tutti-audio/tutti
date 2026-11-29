@@ -1708,7 +1708,7 @@ mod tests {
         /// Fails every block with the next of these, built beforehand: errors
         /// that own memory, as a Processor breaking its contract returns.
         Owned(Vec<PluginError>),
-        /// Runs every block, refusing one audio entry, two inputs and three
+        /// Runs every block, refusing two inputs and three
         /// parameter writes.
         Refuse,
     }
