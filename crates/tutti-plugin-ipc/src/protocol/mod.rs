@@ -318,22 +318,22 @@ mod tests {
     #[test]
     fn refusals_saturate_and_return_to_a_process_output() {
         let mut out = tutti_plugin_types::ProcessOutput::default();
-        out.count_entries_refused(70_000);
-        out.count_input_refused(2);
+        out.count_input_refused(70_000);
         out.count_params_refused(3);
         let wire = crate::Refusals::of(&out);
         assert_eq!(
             wire,
             crate::Refusals {
-                entries: u16::MAX,
-                inputs: 2,
+                inputs: u16::MAX,
                 params: 3
             }
         );
         let mut host = tutti_plugin_types::ProcessOutput::default();
         wire.count_in(&mut host);
-        assert_eq!(host.entries_refused(), usize::from(u16::MAX));
-        assert_eq!((host.input_refused(), host.params_refused()), (2, 3));
+        assert_eq!(
+            (host.input_refused(), host.params_refused()),
+            (usize::from(u16::MAX), 3)
+        );
     }
 
     /// **The audio, news and frame enums' tags are their declaration order, pinned
@@ -916,7 +916,7 @@ mod tests {
     #[test]
     fn audio_processed_midi_out_has_pinned_bytes() {
         #[rustfmt::skip]
-        const BYTES: [u8; 32] = [
+        const BYTES: [u8; 31] = [
             0, // variant
             42, // latency_us
             7, // seq
@@ -926,7 +926,7 @@ mod tests {
             2, // status: sleep
             1, // refused
             1, // writes: handed
-            1, 2, 0xAC, 0x02, // refusals: entries 1, inputs 2, params 300
+            2, 0xAC, 0x02, // refusals: inputs 2, params 300
         ];
         let midi_out: MidiEventVec = [
             WireMidi {
@@ -948,7 +948,6 @@ mod tests {
             refused: true,
             writes: crate::BlockWrites::Handed,
             refusals: crate::Refusals {
-                entries: 1,
                 inputs: 2,
                 params: 300,
             },

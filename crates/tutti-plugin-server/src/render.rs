@@ -1747,7 +1747,6 @@ mod tests {
                 Mode::Fail => true,
                 Mode::Flood => false,
                 Mode::Refuse => {
-                    out.count_entries_refused(1);
                     out.count_input_refused(2);
                     out.count_params_refused(3);
                     return Ok(());
@@ -1895,7 +1894,6 @@ mod tests {
         };
         let (_link, mut side, _host) = seated(Faulty::new(Mode::Refuse));
         let one_block = Refusals {
-            entries: 1,
             inputs: 2,
             params: 3,
         };

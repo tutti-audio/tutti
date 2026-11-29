@@ -1663,7 +1663,6 @@ fn status_for(seq: u64) -> BlockStatus {
 fn refusals_for(seq: u64) -> crate::Refusals {
     let seq = u16::try_from(seq).unwrap();
     crate::Refusals {
-        entries: seq,
         inputs: 10 * seq,
         params: 100 * seq,
     }
