@@ -233,11 +233,16 @@ async fn a_port_opens_and_closes_with_events_and_send_checks_its_data() {
         "send",
         &[Array::of3(&0x90.into(), &60.into(), &100.into()).into()],
     );
-    for bad in [Array::new(), Array::of2(&0x90.into(), &60.into())] {
+    // A lone data byte (running status) and a Note On cut short by a status byte hold no valid message.
+    for bad in [
+        Array::of1(&60.into()),
+        Array::of3(&0x90.into(), &60.into(), &0x90.into()),
+    ] {
         let send: Function = get(&port, "send").unchecked_into();
-        let thrown = send
-            .call1(&port, &bad)
-            .expect_err("no whole message is refused");
+        let thrown = send.call1(&port, &bad).expect_err(&format!(
+            "{:?} holds no valid message and is refused",
+            bad.to_vec()
+        ));
         assert_eq!(error_name(&thrown), "TypeError");
     }
 
