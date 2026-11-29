@@ -858,7 +858,7 @@ fn host_render_mode_reaches_the_plugin() {
 
     assert_eq!(
         loaded.set_render_mode(main_thread(), RenderMode::Offline),
-        tutti_plugin_types::ModeTold::Took,
+        tutti_plugin_types::ModeTold::Answered(tutti_plugin_types::ModeAnswer::Took),
         "plugin accepts offline render"
     );
     assert_eq!(
@@ -870,7 +870,7 @@ fn host_render_mode_reaches_the_plugin() {
 
     assert_eq!(
         loaded.set_render_mode(main_thread(), RenderMode::Realtime),
-        tutti_plugin_types::ModeTold::Took,
+        tutti_plugin_types::ModeTold::Answered(tutti_plugin_types::ModeAnswer::Took),
         "plugin accepts realtime"
     );
     assert_eq!(

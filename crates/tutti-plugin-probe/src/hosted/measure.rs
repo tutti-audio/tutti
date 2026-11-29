@@ -35,10 +35,10 @@ use tutti_platform::Instant;
 
 use tutti_graph::{MAX_NODE_TAIL, Offset, UmpAt};
 use tutti_plugin_types::{
-    Controller, Deadline, InProcess, LatencyVerdict, MainThreadMarker, MaxBlock, MeasureFailure,
-    Measured, NotChecked, PROBE_FLOOR, PluginError, PluginId, PluginIo, PluginRef, PluginTail,
-    Prepare, ProbeConfig, ProcessContext, ProcessOutput, Processor, StateHash, TailVerdict,
-    Verdict,
+    Activation, Controller, Deadline, InProcess, LatencyVerdict, MainThreadMarker, MaxBlock,
+    MeasureFailure, Measured, NotChecked, PROBE_FLOOR, PluginError, PluginId, PluginIo, PluginRef,
+    PluginTail, Prepare, ProbeConfig, ProcessContext, ProcessOutput, Processor, StateHash,
+    TailVerdict, Verdict,
 };
 use tutti_ump::{
     Address, Attribute, Message, MidiChannel, MidiGroup, NoteNumber, NoteVelocity, Ump, Voice2,
@@ -444,7 +444,11 @@ pub(crate) fn measure<L: InProcess>(
     let instrument = wiring.total_inputs() == 0;
     let mut record: Option<Measured> = None;
     for (rate, block) in CONFIGS {
-        let (mut processor, controller) = loaded
+        let Activation {
+            mut processor,
+            controller,
+            ..
+        } = loaded
             .activate(main, Prepare::new(rate, block))
             .map_err(|refused| MeasureFailure::Activate {
                 rate,

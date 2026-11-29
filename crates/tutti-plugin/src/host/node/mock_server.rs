@@ -363,12 +363,11 @@ pub(super) fn fork_node(rig: Rig, tempo: TempoReader, mode: tutti_graph::RenderM
     let descriptor = ipc.descriptor().clone();
     let wiring = ipc.loaded().clone();
     let any_thread: Arc<dyn tutti_plugin_types::AnyThread> = Arc::new(ipc.controller());
-    let (processor, controller) = ipc
+    let activation = ipc
         .activate_anywhere(prepare)
         .unwrap_or_else(|_| panic!("the served plugin activates"));
     let mut client = client_over::<Ipc, f32>(
-        processor,
-        controller,
+        activation,
         prepare,
         descriptor,
         &wiring,

@@ -11,9 +11,9 @@ use tutti_rt::Mutex;
 use tutti_buffers::FloatWidth;
 use tutti_fixtures::{machine_lock, main_thread};
 use tutti_plugin_types::{
-    AnyThread, ChannelLayout, Control, Controller, EditorError, Loaded, MaxBlock, ParamAccess,
-    ParameterInfo, PluginBus, PluginClass, PluginDescriptor, PluginWiring, Prepare, Processor,
-    RenderMode, Reopen, Request, SampleRate, Samples,
+    Activation, AnyThread, ChannelLayout, Control, Controller, EditorError, Loaded, MaxBlock,
+    ParamAccess, ParameterInfo, PluginBus, PluginClass, PluginDescriptor, PluginWiring, Prepare,
+    Processor, RenderMode, Reopen, Request, SampleRate, Samples,
 };
 use tutti_units::{Chunks, ParamId};
 
@@ -385,6 +385,16 @@ fn mock_featuring(
                         },
                     )
                 }
+                // The server answers each mode in order, as `Handle<SetRenderMode>`
+                // does; the plugin here takes every mode.
+                ControlRequest::SetRenderMode { mode } => reply_control(
+                    &served,
+                    id,
+                    &ControlReply::RenderModeSet {
+                        mode: *mode,
+                        outcome: crate::ModeOutcome::Took,
+                    },
+                ),
                 ControlRequest::SetEditorSize { size } => reply_control(
                     &served,
                     id,
@@ -496,7 +506,11 @@ fn prepare(block: usize) -> Prepare {
 
 fn activate(ipc: Ipc, block: usize) -> (IpcProcessor, IpcController) {
     match ipc.activate(main_thread(), prepare(block)) {
-        Ok(halves) => halves,
+        Ok(Activation {
+            processor,
+            controller,
+            ..
+        }) => (processor, controller),
         Err(refused) => panic!("{}", refused.reason),
     }
 }
@@ -537,8 +551,11 @@ fn the_processor_chunk_is_its_configured_chunk() {
     // A fresh activation takes the device's callback size, as a retune does.
     let (ipc, _server) = mock();
     let quantum = MaxBlock::of(Samples::new(40));
-    let (fresh, _controller) = match ipc.activate(main_thread(), prepare(48).with_quantum(quantum))
-    {
+    let Activation {
+        processor: fresh,
+        controller: _controller,
+        ..
+    } = match ipc.activate(main_thread(), prepare(48).with_quantum(quantum)) {
         Ok(halves) => halves,
         Err(refused) => panic!("{}", refused.reason),
     };
@@ -1386,6 +1403,50 @@ fn a_plugin_without_a_render_mode_is_not_asked_for_one() {
     ));
     // A round trip after it: the control lane has sent all it was given.
     assert!(AnyThread::save_state(&controller, tutti_plugin_types::StateUse::Project).is_ok());
+    assert!(
+        !server.received.holds(|log: &[Sent]| log
+            .iter()
+            .any(|m| matches!(m, Sent::Control(ControlRequest::SetRenderMode { .. })))),
+        "nothing was queued"
+    );
+}
+
+/// **An activation tells the server the mode it asks, and answers `Asked`**: the
+/// server's answer comes later, as any live tell's. A plugin with no render mode
+/// is not told one, and its activation answers `Unsupported`.
+#[test]
+fn a_served_activation_tells_its_mode_and_answers_asked_or_unsupported() {
+    let _machine = machine_lock();
+    let (ipc, server) = mock();
+    let offline = prepare(32).with_mode(RenderMode::Offline);
+    let Ok(taken) = ipc.activate(main_thread(), offline) else {
+        panic!("the mock activates");
+    };
+    assert_eq!(taken.mode, Err(crate::AnswerLater), "answered later");
+    assert!(
+        server.wait_for(|log| log.iter().any(|m| matches!(
+            m,
+            Sent::Control(ControlRequest::SetRenderMode {
+                mode: RenderMode::Offline
+            })
+        ))),
+        "the server heard the activation's mode"
+    );
+
+    let (ipc, server) = mock_featuring(
+        tutti_plugin_types::PluginRef::file("test.vst3"),
+        tutti_plugin_types::PluginFormat::Vst3,
+        Some(crate::EditorLoader::new(
+            no_editor,
+            tutti_fixtures::detached_work(),
+        )),
+        tutti_plugin_types::Features::empty(),
+    );
+    let Ok(none) = ipc.activate(main_thread(), offline) else {
+        panic!("the mock activates");
+    };
+    assert_eq!(none.mode, Ok(tutti_plugin_types::ModeAnswer::Unsupported));
+    assert!(AnyThread::save_state(&none.controller, tutti_plugin_types::StateUse::Project).is_ok());
     assert!(
         !server.received.holds(|log: &[Sent]| log
             .iter()

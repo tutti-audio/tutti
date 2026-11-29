@@ -61,14 +61,14 @@
 //! # let main = tutti_plugin_types::MainThreadMarker::new().expect("on the UI thread");
 //! # let (_collector, work) = tutti_plugin_types::MainWork::new();
 //! use tutti_buffers::{InputOutput, Planes, PlanesMut};
-//! use tutti_plugin_types::{Loaded, MaxBlock, Prepare, SampleRate, Samples};
+//! use tutti_plugin_types::{Activation, Loaded, MaxBlock, Prepare, SampleRate, Samples};
 //! use tutti_vst2_host::{Vst2ProcessContext, Vst2Loaded};
 //!
 //! let plugin = Vst2Loaded::load(main, &work, "path/to/plugin.vst")?;
 //! let (inputs_width, outputs_width) = plugin.pins();
 //!
 //! // The rate, block size and precision are the activation's.
-//! let Ok((mut processor, controller)) = plugin.activate(main, Prepare::new(SampleRate::SR_48K, MaxBlock::of(Samples::new(512)))) else {
+//! let Ok(Activation { mut processor, controller, .. }) = plugin.activate(main, Prepare::new(SampleRate::SR_48K, MaxBlock::of(Samples::new(512)))) else {
 //!     panic!("the plugin refused to run");
 //! };
 //!

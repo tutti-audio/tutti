@@ -30,7 +30,7 @@ use tutti_units::ParamId;
     message = "`{Self}` cannot be hosted in this process",
     note = "implement `InProcess` only if the plugin can be loaded and run here"
 )]
-pub trait InProcess: Loaded {
+pub trait InProcess: Loaded<Later = std::convert::Infallible> {
     /// Loads the plugin into this process, not activated, honouring the
     /// format's own thread rules.
     ///

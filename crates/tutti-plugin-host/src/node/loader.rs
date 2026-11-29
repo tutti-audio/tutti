@@ -9,12 +9,13 @@ use tutti_rt::Mutex;
 
 use super::client::{Declared, InProcessClient, Reload};
 use super::control_backend::{ControlBackend, Reporting};
-use super::instance::{Instance, Refusals};
+use super::instance::Instance;
 use super::width_error::WidthError;
 use crate::PluginHandle;
 use crate::{ParameterChangeSink, PluginControls};
 use tutti_plugin_types::{
-    Features, InProcess, Loaded, PluginDescriptor, PluginRef, PluginTooWide, PluginWiring, Prepare,
+    Activation, Features, InProcess, Loaded, PluginDescriptor, PluginRef, PluginTooWide,
+    PluginWiring, Prepare,
 };
 use tutti_plugin_types::{IpcError, IpcResult, StateError};
 use tutti_units::ParamId;
@@ -187,7 +188,7 @@ where
     let reporting = Reporting {
         invalidate: invalidate_sink.clone(),
         transport: transport_sink.clone(),
-        rates_only: false,
+        settings_only: false,
     };
     // A pump the node's rebinder runs reports through the handle's listeners too.
     client.reporting = Some(reporting.clone());
@@ -310,7 +311,7 @@ where
         None,
     );
     client.edits = Some(port);
-    client.count_refused(Refusals::RatesAndModes);
+    client.count_refused();
     Ok(Wired {
         client,
         inner,
@@ -361,8 +362,7 @@ pub enum ClientOverError {
 /// than a block serves; [`ClientOverError::Width`] when `prepare` is not at
 /// `F`'s width. No node is built over it, and the halves are dropped.
 pub fn client_over<L, F>(
-    processor: L::Processor,
-    controller: L::Controller,
+    activation: Activation<L>,
     prepare: Prepare,
     descriptor: PluginDescriptor,
     wiring: &PluginWiring,
@@ -382,7 +382,7 @@ where
         });
     }
     let declared = Declared::of(wiring)?;
-    let (inner, rt) = Instance::<L>::adopt(processor, controller, prepare, wiring);
+    let (inner, rt) = Instance::<L>::adopt(activation, prepare, wiring);
     let client = InProcessClient::new(
         Arc::new(Mutex::new(inner)),
         rt,
@@ -398,7 +398,7 @@ where
         None,
         None,
     );
-    client.count_refused(Refusals::Rates);
+    client.count_refused();
     Ok(client)
 }
 

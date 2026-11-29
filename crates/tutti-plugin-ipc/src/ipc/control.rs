@@ -10,11 +10,11 @@ use dpi::Size;
 use tutti_plugin_types::{
     Answer, AnyThread, AutomationMode, AutomationModeError, BypassWrite, ContentScale, Control,
     Delivered, EditOutcome, EditorCapabilities, EditorOpened, EditorPresence, EditorWindow,
-    Features, Health, MainThreadMarker, MidiAssignment, MidiMapApplied, ModeTold, OwnBypass,
-    ParamEdit, ParamRole, ParamWriteError, ParameterInfo, PipelineCounts, PluginDescriptor,
-    PluginError, PluginFailure, PluginLearnError, PluginPreset, PluginResult, PluginWiring,
-    PresetId, ProcessWake, RateRefusal, RenderMode, RenderModeSupport, Request, StateError,
-    StateUse, TerminationReason, Told, TrackInfo, WindowHandle, bypass_value,
+    Features, Health, MainThreadMarker, MidiAssignment, MidiMapApplied, ModeAnswer, ModeTold,
+    OwnBypass, ParamEdit, ParamRole, ParamWriteError, ParameterInfo, PipelineCounts,
+    PluginDescriptor, PluginError, PluginFailure, PluginLearnError, PluginPreset, PluginResult,
+    PluginWiring, PresetId, ProcessWake, RateRefusal, RenderMode, RenderModeSupport, Request,
+    StateError, StateUse, TerminationReason, Told, TrackInfo, WindowHandle, bypass_value,
 };
 use tutti_units::Normalized;
 use tutti_units::ParamId;
@@ -445,7 +445,7 @@ macro_rules! served_control {
                 if AnyThread::set_render_mode(self, mode) {
                     ModeTold::Asked
                 } else {
-                    ModeTold::Refused
+                    ModeTold::Answered(ModeAnswer::Refused)
                 }
             }
 

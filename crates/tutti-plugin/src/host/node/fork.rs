@@ -580,12 +580,11 @@ mod tests {
             SampleRate::SR_48K,
             tutti_plugin_types::MaxBlock::of(Samples::new(ipc.ceiling())),
         );
-        let (processor, controller) = ipc
+        let activation = ipc
             .activate_anywhere(prepare)
             .unwrap_or_else(|_| panic!("the mock activates"));
         let client = tutti_plugin_host::client_over::<tutti_plugin_ipc::Ipc, f32>(
-            processor,
-            controller,
+            activation,
             prepare,
             descriptor,
             &loaded,

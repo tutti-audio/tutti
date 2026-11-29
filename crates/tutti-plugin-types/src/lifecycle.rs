@@ -28,8 +28,8 @@ use tutti_buffers::FloatWidth;
 use tutti_plugin_ipc_ffi::FdId;
 
 use crate::{
-    IpcError, Layout, MaxBlock, PluginError, PluginTail, RateRefusal, RateRefusalCause, RenderMode,
-    RenderModeSupport, SampleRate, Samples, TransportRequest,
+    IpcError, Layout, MaxBlock, ModeAnswer, ModeTold, PluginError, PluginTail, RateRefusal,
+    RateRefusalCause, RenderMode, RenderModeSupport, SampleRate, Samples, TransportRequest,
 };
 
 /// How many effects one [`step`] can emit.
@@ -453,8 +453,13 @@ pub enum Effect {
 /// Exhaustive: [`step`] matches every variant.
 #[derive(Debug)]
 pub enum Reply {
-    /// `CallActivate`: the plugin is split.
-    Activated,
+    /// `CallActivate`: the plugin is split, and answers to the mode the
+    /// activation asked: [`Took`](ModeAnswer::Took) it,
+    /// [`Refused`](ModeAnswer::Refused) it and runs in the mode it had,
+    /// [`Unsupported`](ModeAnswer::Unsupported) (it has none), or
+    /// [`Asked`](ModeTold::Asked): told, and answers later
+    /// ([`Event::Answered`]).
+    Activated(ModeTold),
     /// `CallActivate` or `Rebuild`: the plugin would not take it and is loaded.
     Refused(PluginError),
     /// `CallDeactivate`: the halves are rejoined.
@@ -1457,10 +1462,40 @@ impl State {
         // its answer.
         let continuing = std::mem::take(&mut self.after_main);
         match reply {
-            Reply::Activated if matches!(wait, Wait::Activate | Wait::Rollback) => {
+            Reply::Activated(answer) if matches!(wait, Wait::Activate | Wait::Rollback) => {
                 self.stage = Stage::Active;
-                self.applied = self.trying.take();
+                let trying = self.trying.take();
+                // The mode the plugin ran in before this activation; a first
+                // activation starts every format in real time.
+                let running = self.applied.map_or(RenderMode::Realtime, |p| p.mode);
+                // What the plugin runs in is what it answered, never what was
+                // asked: a refused or still unanswered mode leaves it in the
+                // mode it had.
+                self.applied = trying.map(|p| match answer {
+                    ModeTold::Answered(ModeAnswer::Took | ModeAnswer::Unsupported) => p,
+                    ModeTold::Answered(ModeAnswer::Refused) | ModeTold::Asked => {
+                        p.with_mode(running)
+                    }
+                });
                 self.tells.superseded();
+                let mut mode_refused = None;
+                if let Some(p) = trying {
+                    match answer {
+                        // The activation's own tell is the one still waited
+                        // for; its answer arrives as any tell's.
+                        ModeTold::Asked => self.tells.told(p.mode),
+                        // One report per refusal of a mode still wanted: a
+                        // want that moved on since is the host's to ask again.
+                        ModeTold::Answered(ModeAnswer::Refused) if p.mode != running => {
+                            if let Some(wanted) = self.wanted.as_mut().filter(|w| w.mode == p.mode)
+                            {
+                                wanted.mode = running;
+                                mode_refused = Some(p.mode);
+                            }
+                        }
+                        ModeTold::Answered(_) => {}
+                    }
+                }
                 self.retuning = None;
                 emit(out, Effect::ReadLatency);
                 emit(out, Effect::ReadTail);
@@ -1477,6 +1512,9 @@ impl State {
                             recovery: Recovery::RolledBack { running },
                         }),
                     );
+                }
+                if let Some(mode) = mode_refused {
+                    emit(out, Effect::Notify(Notice::ModeRefused { mode }));
                 }
                 if std::mem::take(&mut self.reread_params) {
                     self.plan

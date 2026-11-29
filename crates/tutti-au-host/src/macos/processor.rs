@@ -901,6 +901,7 @@ mod tests {
             MaxBlock::of(tutti_units::Samples::new(512)),
         );
         au.activate(tutti_fixtures::main_thread(), prepare)
+            .map(|activation| (activation.processor, activation.controller))
             .unwrap_or_else(|e| panic!("AUDelay activates: {}", e.reason))
     }
 

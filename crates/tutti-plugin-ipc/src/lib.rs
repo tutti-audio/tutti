@@ -92,7 +92,7 @@ pub(crate) use wake::Wake;
 pub use client::audio::{PARAM_BUFFERS, PayloadPool};
 pub use config::{AudioConfig, IpcConfig};
 pub use error::PluginRenderFault;
-pub use ipc::{Ipc, IpcController, IpcParts, IpcProcessor, LaunchSpec, Launched};
+pub use ipc::{AnswerLater, Ipc, IpcController, IpcParts, IpcProcessor, LaunchSpec, Launched};
 pub use offline_wait::OfflineWait;
 pub use process_guard::ProcessGuard;
 pub use protocol::frame::{FrameBuf, read_frame, write_frame};

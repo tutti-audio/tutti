@@ -6,10 +6,10 @@ use tutti_plugin_types::MainThreadMarker;
 use tutti_plugin_types::features::probed;
 use tutti_plugin_types::{
     AutomationMode, ContentScale, Control, EditorPresence, EditorWindow, Features, KeyEvent,
-    KeyUse, ModeTold, ModifierConvention, NoteName, ParamAccess, ParamEdit, ParamWriteError,
-    ParameterInfo, PluginBus, PluginBuses, PluginClass, PluginDescriptor, PluginError,
-    PluginPreset, PluginResult, PluginWiring, PresetError, PresetId, RenderMode, RenderModeSupport,
-    Request, StateUse, Widths, WindowHandle,
+    KeyUse, ModeAnswer, ModeTold, ModifierConvention, NoteName, ParamAccess, ParamEdit,
+    ParamWriteError, ParameterInfo, PluginBus, PluginBuses, PluginClass, PluginDescriptor,
+    PluginError, PluginPreset, PluginResult, PluginWiring, PresetError, PresetId, RenderMode,
+    RenderModeSupport, Request, StateUse, Widths, WindowHandle,
 };
 use tutti_ump::NoteNumber;
 use tutti_units::Normalized;
@@ -351,7 +351,7 @@ impl Control for Vst2Loaded {
     /// while the control thread sets it.
     fn set_render_mode(&mut self, _main: MainThreadMarker, mode: RenderMode) -> ModeTold {
         self.set_offline_render(mode.is_offline());
-        ModeTold::Took
+        ModeTold::Answered(ModeAnswer::Took)
     }
 
     /// Stores the mode the plugin is told: `audioMasterGetAutomationState` answers it from
