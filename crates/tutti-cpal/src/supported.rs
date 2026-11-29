@@ -10,10 +10,10 @@ use crate::driver_seam::DeviceFormat;
 /// One configuration a device offers for a direction: a width, a range of
 /// rates and a sample format.
 ///
-/// An offset-binary device format is listed as the signed format of its width,
-/// the one an app asks for ([`MicConfig::sample_format`](crate::MicConfig),
-/// [`OutputConfig::sample_format`](crate::OutputConfig::sample_format)), so a
-/// device offering both `U16` and `I16` lists one row.
+/// A device format is listed as the format an app asks for
+/// ([`MicConfig::sample_format`](crate::MicConfig),
+/// [`OutputConfig::sample_format`](crate::OutputConfig::sample_format)): a
+/// device offering both `U16` and `I16` lists two rows.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SupportedConfig {
     /// How many channels the device runs.
@@ -71,10 +71,10 @@ mod tests {
         )
     }
 
-    /// **An offset-binary format and its signed twin are one row**: the app
-    /// chooses a `SampleFormat`, and `U16` is how a device offers `I16`.
+    /// **An offset-binary format and its signed twin are two rows**: the app
+    /// chooses a `SampleFormat`, and `U16` and `I16` are different ones.
     #[test]
-    fn the_listing_collapses_u16_and_i16_into_one_row() {
+    fn the_listing_keeps_u16_and_i16_apart() {
         let rows = SupportedConfig::list(
             [
                 range(2, 44_100, 48_000, cpal::SampleFormat::U16),
@@ -82,14 +82,12 @@ mod tests {
             ]
             .into_iter(),
         );
-        assert_eq!(
-            rows,
-            [SupportedConfig {
-                channels: ChannelLayout::STEREO,
-                rates: SampleRate::SR_44K1..=SampleRate::SR_48K,
-                format: SampleFormat::I16,
-            }]
-        );
+        let row = |format| SupportedConfig {
+            channels: ChannelLayout::STEREO,
+            rates: SampleRate::SR_44K1..=SampleRate::SR_48K,
+            format,
+        };
+        assert_eq!(rows, [row(SampleFormat::U16), row(SampleFormat::I16)]);
     }
 
     /// **Rows that differ in width, rates or format stay apart.**

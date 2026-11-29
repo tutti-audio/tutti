@@ -13,6 +13,9 @@ fn each_format_states_its_width_kind_and_variant() {
     assert_eq!(describe::<i16>(), (16, false, SampleFormat::I16));
     assert_eq!(describe::<I24>(), (24, false, SampleFormat::I24));
     assert_eq!(describe::<i32>(), (32, false, SampleFormat::I32));
+    assert_eq!(describe::<u8>(), (8, false, SampleFormat::U8));
+    assert_eq!(describe::<u16>(), (16, false, SampleFormat::U16));
+    assert_eq!(describe::<u32>(), (32, false, SampleFormat::U32));
     assert_eq!(describe::<f32>(), (32, true, SampleFormat::F32));
     assert_eq!(describe::<f64>(), (64, true, SampleFormat::F64));
 }
@@ -29,6 +32,9 @@ fn the_bits_are_the_storage_width() {
         stored::<i16>(),
         stored::<I24>(),
         stored::<i32>(),
+        stored::<u8>(),
+        stored::<u16>(),
+        stored::<u32>(),
         stored::<f32>(),
         stored::<f64>(),
     ] {
@@ -36,20 +42,27 @@ fn the_bits_are_the_storage_width() {
     }
 }
 
-/// Silence is the default value and sorts as zero in every format.
+/// Silence reads as zero in every format: the value zero for a signed or float
+/// format, mid-scale for an offset-binary one.
 #[test]
-fn silence_is_the_default_in_every_format() {
+fn silence_reads_as_zero_and_is_mid_scale_when_unsigned() {
     fn zero<S: Sample>() {
-        assert_eq!(S::default(), S::SILENCE);
-        assert!(S::SILENCE <= S::default() && S::SILENCE >= S::default());
         assert_eq!(S::SILENCE.to_f64(), 0.0);
+        assert_eq!(0.0f64.convert_to::<S>(), S::SILENCE);
     }
     zero::<i8>();
     zero::<i16>();
     zero::<I24>();
     zero::<i32>();
+    zero::<u8>();
+    zero::<u16>();
+    zero::<u32>();
     zero::<f32>();
     zero::<f64>();
+    assert_eq!(u8::SILENCE, 0x80);
+    assert_eq!(u16::SILENCE, 0x8000);
+    assert_eq!(u32::SILENCE, 0x8000_0000);
+    assert_eq!(i16::SILENCE, 0);
 }
 
 /// The formats a run-time dispatch sees are all distinct.
@@ -60,6 +73,9 @@ fn the_variants_are_distinct() {
         <i16 as Sample>::FORMAT,
         <I24 as Sample>::FORMAT,
         <i32 as Sample>::FORMAT,
+        <u8 as Sample>::FORMAT,
+        <u16 as Sample>::FORMAT,
+        <u32 as Sample>::FORMAT,
         <f32 as Sample>::FORMAT,
         <f64 as Sample>::FORMAT,
     ];
@@ -94,6 +110,9 @@ fn an_integer_format_is_no_float_width() {
         SampleFormat::I16,
         SampleFormat::I24,
         SampleFormat::I32,
+        SampleFormat::U8,
+        SampleFormat::U16,
+        SampleFormat::U32,
     ] {
         assert_eq!(FloatWidth::try_from(format), Err(NotAFloat(format)));
     }

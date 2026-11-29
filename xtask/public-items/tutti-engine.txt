@@ -37,8 +37,6 @@ fn callback::OutputBlock::layout
 fn callback::OutputBlock::new
 fn callback::OutputBlock::render
 fn callback::OutputBlock::render_delayed
-fn callback::OutputBlock::render_delayed_with
-fn callback::OutputBlock::render_with
 fn callback::process_audio
 fn callback_frames::CallbackFrames::new
 fn callback_frames::CallbackFrames::take
