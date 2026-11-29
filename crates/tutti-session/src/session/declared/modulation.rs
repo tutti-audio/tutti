@@ -524,7 +524,7 @@ impl<K: AppKey, F: PatchFloat> Kept<K, F> {
                 scale_depth: r.scale.as_ref().map(|scale| scale.depth),
                 polarity: r.polarity,
                 curve: r.curve,
-                scale_polarity: r.scale.as_ref().map(|_| r.scale_polarity),
+                scale_polarity: r.scale.as_ref().map(|scale| scale.polarity),
             };
             // The values the patch writes: all of a new route's, and of one
             // whose source (or scale's) is new, else those that changed.

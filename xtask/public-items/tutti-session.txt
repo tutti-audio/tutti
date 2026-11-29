@@ -553,8 +553,8 @@ fn patch::modulation::Mention::ends
 fn patch::modulation::Mention::mix
 fn patch::modulation::Modulation::curve
 fn patch::modulation::Modulation::polarity
-fn patch::modulation::Modulation::scale_polarity
 fn patch::modulation::Modulation::scaled_by
+fn patch::modulation::Modulation::scaled_by_polarity
 fn patch::modulation::ModulatorDecl::follower
 fn patch::modulation::ModulatorDecl::key
 fn patch::modulation::ModulatorDecl::lfo

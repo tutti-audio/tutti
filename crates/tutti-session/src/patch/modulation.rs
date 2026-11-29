@@ -447,7 +447,6 @@ impl<K: Clone, S> ModulatorDecl<K, S> {
                 polarity: Polarity::Bipolar,
                 curve: Law::Linear,
                 scale: None,
-                scale_polarity: Polarity::Bipolar,
             },
             kind: PhantomData,
         }
@@ -467,6 +466,7 @@ impl<K: fmt::Debug, S> fmt::Debug for ModulatorDecl<K, S> {
 pub(crate) struct Scaling<K> {
     pub(crate) source: K,
     pub(crate) depth: Bipolar,
+    pub(crate) polarity: Polarity,
 }
 
 /// A route as the patch holds it, erased over its source's kind.
@@ -478,8 +478,6 @@ pub(crate) struct Route<K> {
     pub(crate) polarity: Polarity,
     pub(crate) curve: Law,
     pub(crate) scale: Option<Scaling<K>>,
-    /// How the scale's source maps onto the scale, when the route is scaled.
-    pub(crate) scale_polarity: Polarity,
 }
 
 /// One route of a patch: a source into an end, at a depth of the end's range.
@@ -510,22 +508,27 @@ impl<K, S> Modulation<K, S> {
 
 impl<K: Clone> Modulation<K, TimeSource> {
     /// Scales the route's depth by `by`, a time source, through `depth` of it:
-    /// linear, and bipolar until [`scale_polarity`](Self::scale_polarity) says
-    /// otherwise. A route has one scale; a signal source is neither the route's
-    /// nor the scale's.
-    pub fn scaled_by(mut self, by: &ModulatorDecl<K, TimeSource>, depth: Bipolar) -> Self {
+    /// linear and bipolar ([`scaled_by_polarity`](Self::scaled_by_polarity)
+    /// names another polarity). A route has one scale; a signal source is
+    /// neither the route's nor the scale's.
+    pub fn scaled_by(self, by: &ModulatorDecl<K, TimeSource>, depth: Bipolar) -> Self {
+        self.scaled_by_polarity(by, depth, Polarity::Bipolar)
+    }
+
+    /// As [`scaled_by`](Self::scaled_by), with the scale's source mapped onto
+    /// the scale by `polarity`, as [`polarity`](Modulation::polarity) does the
+    /// route's.
+    pub fn scaled_by_polarity(
+        mut self,
+        by: &ModulatorDecl<K, TimeSource>,
+        depth: Bipolar,
+        polarity: Polarity,
+    ) -> Self {
         self.inner.scale = Some(Scaling {
             source: by.inner.key.clone(),
             depth,
+            polarity,
         });
-        self
-    }
-
-    /// How the scale's source maps onto the scale, as
-    /// [`polarity`](Modulation::polarity) does the route's. It applies once the
-    /// route is [`scaled_by`](Self::scaled_by) a source, in either order.
-    pub fn scale_polarity(mut self, polarity: Polarity) -> Self {
-        self.inner.scale_polarity = polarity;
         self
     }
 }

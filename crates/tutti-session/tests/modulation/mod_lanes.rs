@@ -969,9 +969,7 @@ fn scaled_by_polarity(scale: Option<f64>, half: Option<f64>, polarity: Polarity)
     d.extend([RangeDecl::new(level.ends().cutoff(), Hz::new(0.0)..=Hz::new(1_000.0)).unwrap()]);
     let route = full.modulate(level.ends().cutoff(), Bipolar::of(0.2));
     d.extend([match scale {
-        Some(depth) => route
-            .scaled_by(&knob, Bipolar::of(depth))
-            .scale_polarity(polarity),
+        Some(depth) => route.scaled_by_polarity(&knob, Bipolar::of(depth), polarity),
         None => route,
     }]);
     if let Some(depth) = half {
