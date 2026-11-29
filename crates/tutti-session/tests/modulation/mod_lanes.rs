@@ -1119,6 +1119,48 @@ fn a_scales_polarity_shapes_the_scale_not_the_route() {
     );
 }
 
+/// **A scale's polarity written by the app stands across a patch that declares
+/// it unchanged, and a changed declaration takes its own.** The scene's scale is
+/// written unipolar (650); the same patch again leaves it (650); a patch
+/// declaring the scale unipolar differs from the bipolar the last one declared,
+/// so it is written (650 from the declaration), and one declaring it bipolar
+/// again writes that back (600).
+#[test]
+fn a_scale_polarity_write_stands_across_an_unchanged_patch() {
+    let cutoff = crate::common::declared::cutoff();
+    let mut s = offline_48k();
+    s.patch(scaled(Some(1.0), None)).unwrap();
+    settle(&mut s);
+    let scale = s.scale_polarity_of(&"full", &cutoff).unwrap();
+    s.set(scale.to(Polarity::Unipolar)).unwrap();
+    let _ = s.update();
+    assert_holds(&mut s, 16, 650.0, "written");
+
+    s.patch(scaled(Some(1.0), None)).unwrap();
+    settle(&mut s);
+    assert_holds(
+        &mut s,
+        16,
+        650.0,
+        "the write stands over an unchanged patch",
+    );
+    assert_eq!(s.get(scale).unwrap(), Polarity::Unipolar);
+
+    s.patch(scaled_by_polarity(Some(1.0), None, Polarity::Unipolar))
+        .unwrap();
+    settle(&mut s);
+    assert_holds(&mut s, 16, 650.0, "declared unipolar");
+
+    s.patch(scaled(Some(1.0), None)).unwrap();
+    settle(&mut s);
+    assert_eq!(
+        s.get(scale).unwrap(),
+        Polarity::Bipolar,
+        "the declaration is its own"
+    );
+    assert_holds(&mut s, 16, 600.0, "declared bipolar again");
+}
+
 // ------------------------------------------------------------- fork --
 
 /// **An export renders a modulated param as live does**, a knob written under
