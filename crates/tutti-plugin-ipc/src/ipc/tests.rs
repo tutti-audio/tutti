@@ -21,9 +21,9 @@ use super::DeclaredCache;
 use crate::Request as WireRequest;
 
 use crate::{
-    AudioReply, AudioRequest, AudioSlab, ControlFrame, ControlReply, ControlRequest, Framed, Ipc,
-    IpcController, IpcEvent, IpcParts, IpcProcessor, News, PluginBridge, ProcessGuard, RING_SLOTS,
-    ReqId, SlabHandle, SlabLayout,
+    AttachedRequest, AudioReply, AudioRequest, AudioSlab, ControlFrame, ControlReply,
+    ControlRequest, Framed, Ipc, IpcController, IpcEvent, IpcParts, IpcProcessor, News,
+    PluginBridge, ProcessGuard, RING_SLOTS, ReqId, SlabHandle, SlabLayout,
 };
 
 const CEILING: usize = 64;
@@ -314,14 +314,14 @@ fn mock_featuring(
             };
             // A setup's slab and a state's object follow their frame on the stream.
             match &message {
-                ControlRequest::SetupSharedMemory { slab, .. } => {
+                ControlRequest::Attached(AttachedRequest::SetupSharedMemory { slab, .. }) => {
                     let received =
                         SlabHandle::receive(crate::transport::connection(&served), slab.clone());
                     if received.is_err() {
                         break;
                     }
                 }
-                ControlRequest::LoadState { len, blob, .. } => {
+                ControlRequest::Attached(AttachedRequest::LoadState { len, blob, .. }) => {
                     let state = tutti_plugin_ipc_ffi::Blob::receive(
                         crate::transport::connection(&served),
                         blob.clone(),
@@ -363,7 +363,7 @@ fn mock_featuring(
                         },
                     },
                 ),
-                ControlRequest::SetupSharedMemory { .. } => {
+                ControlRequest::Attached(AttachedRequest::SetupSharedMemory { .. }) => {
                     if let Some(layout) = announcing.lock().take() {
                         reply(
                             &served,
@@ -401,7 +401,7 @@ fn mock_featuring(
                     id,
                     &ControlReply::EditorSized { result: Ok(*size) },
                 ),
-                ControlRequest::LoadState { .. } => {
+                ControlRequest::Attached(AttachedRequest::LoadState { .. }) => {
                     reply_control(&served, id, &ControlReply::StateLoaded { error: None })
                 }
                 ControlRequest::SaveState { .. } => match saving.lock().clone() {
@@ -782,7 +782,10 @@ fn slab_setups(server: &Mock) -> Vec<SlabLayout> {
         .lock()
         .iter()
         .filter_map(|m| match m {
-            Sent::Control(ControlRequest::SetupSharedMemory { layout, .. }) => Some(layout.clone()),
+            Sent::Control(ControlRequest::Attached(AttachedRequest::SetupSharedMemory {
+                layout,
+                ..
+            })) => Some(layout.clone()),
             _ => None,
         })
         .collect()
@@ -1999,7 +2002,12 @@ fn a_write_in_a_block_pushed_before_a_load_reaches_the_server_before_the_load() 
         .expect("the block was sent");
     let load = log
         .iter()
-        .position(|m| matches!(m, Sent::Control(ControlRequest::LoadState { .. })))
+        .position(|m| {
+            matches!(
+                m,
+                Sent::Control(ControlRequest::Attached(AttachedRequest::LoadState { .. }))
+            )
+        })
         .expect("the load was sent");
     assert!(block < load, "the block, and its write, came first");
     let Sent::Audio(AudioRequest::ProcessAudio(data)) = &log[block] else {

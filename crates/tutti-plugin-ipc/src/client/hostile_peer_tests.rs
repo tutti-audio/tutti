@@ -25,8 +25,8 @@ use super::PluginBridge;
 use crate::client::audio::IpcThread;
 use crate::transport::shm::RING_SLOTS;
 use crate::{
-    AudioReply, AudioRequest, AudioSlab, ControlFrame, ControlReply, ControlRequest, Framed, News,
-    ReqId, Request, SlabHandle, SlabLayout,
+    AttachedRequest, AudioReply, AudioRequest, AudioSlab, ControlFrame, ControlReply,
+    ControlRequest, Framed, News, ReqId, Request, SlabHandle, SlabLayout,
 };
 use std::io::{Read, Write};
 use std::sync::Arc;
@@ -168,11 +168,12 @@ impl Wire for Request {
 
     fn follow(body: &ControlRequest, stream: &Stream) {
         match body {
-            ControlRequest::SetupSharedMemory { slab, .. } => {
+            ControlRequest::Attached(AttachedRequest::SetupSharedMemory { slab, .. }) => {
                 SlabHandle::receive(crate::transport::connection(stream), slab.clone())
                     .expect("the slab follows its setup");
             }
-            ControlRequest::LoadState { blob, .. } | ControlRequest::StageState { blob, .. } => {
+            ControlRequest::Attached(AttachedRequest::LoadState { blob, .. })
+            | ControlRequest::Attached(AttachedRequest::StageState { blob, .. }) => {
                 Blob::receive(crate::transport::connection(stream), blob.clone())
                     .expect("the object follows its state");
             }
@@ -1073,7 +1074,7 @@ fn a_handle(layout: &SlabLayout) -> SlabHandle {
 fn a_slab_setup_is_answered_refused_or_given_up_on_within_the_deadline() {
     let layout = stereo_layout();
     let ready = MockServer::start("slab-ready", |msg| match msg {
-        ControlRequest::SetupSharedMemory { .. } => {
+        ControlRequest::Attached(AttachedRequest::SetupSharedMemory { .. }) => {
             Action::Reply(Box::new(ControlReply::SharedMemoryReady))
         }
         _ => Action::Silent,
@@ -1087,11 +1088,13 @@ fn a_slab_setup_is_answered_refused_or_given_up_on_within_the_deadline() {
     );
 
     let refusing = MockServer::start("slab-refused", |msg| match msg {
-        ControlRequest::SetupSharedMemory { .. } => Action::Reply(Box::new(ControlReply::Error {
-            error: tutti_plugin_types::ServerError::SlabNotOpened {
-                reason: "the slab does not open".into(),
-            },
-        })),
+        ControlRequest::Attached(AttachedRequest::SetupSharedMemory { .. }) => {
+            Action::Reply(Box::new(ControlReply::Error {
+                error: tutti_plugin_types::ServerError::SlabNotOpened {
+                    reason: "the slab does not open".into(),
+                },
+            }))
+        }
         _ => Action::Silent,
     });
     assert!(
@@ -1116,7 +1119,7 @@ fn a_slab_setup_is_answered_refused_or_given_up_on_within_the_deadline() {
     assert!(!answered, "no answer is a refusal");
 
     let dying = MockServer::start("slab-dies", |msg| match msg {
-        ControlRequest::SetupSharedMemory { .. } => Action::Die,
+        ControlRequest::Attached(AttachedRequest::SetupSharedMemory { .. }) => Action::Die,
         _ => Action::Silent,
     });
     let dying_bridge = Arc::clone(&dying.bridge);
@@ -2115,7 +2118,7 @@ fn a_stalled_load_state_fails_typed_and_leaves_the_bridge_healthy() {
     let mock = MockServer::start_with_state_timeout("stalled-load", STATE_TIMEOUT, move |msg| {
         match msg {
             // The object is accepted and never acknowledged.
-            ControlRequest::LoadState { .. } => Action::Silent,
+            ControlRequest::Attached(AttachedRequest::LoadState { .. }) => Action::Silent,
             ControlRequest::GetParameterList => {
                 Action::Reply(Box::new(ControlReply::ParameterList {
                     parameters: Vec::new(),
@@ -2155,9 +2158,11 @@ fn a_load_state_refusal_the_server_typed_reaches_the_caller_typed() {
     };
     let sent = refusal.clone();
     let mock = MockServer::start("typed-state-refusal", move |msg| match msg {
-        ControlRequest::LoadState { .. } => Action::Reply(Box::new(ControlReply::StateLoaded {
-            error: Some(sent.clone()),
-        })),
+        ControlRequest::Attached(AttachedRequest::LoadState { .. }) => {
+            Action::Reply(Box::new(ControlReply::StateLoaded {
+                error: Some(sent.clone()),
+            }))
+        }
         _ => Action::Silent,
     });
     let bridge = Arc::clone(&mock.bridge);
@@ -2177,9 +2182,11 @@ fn a_load_state_refusal_the_server_typed_reaches_the_caller_typed() {
 #[test]
 fn a_state_load_answered_with_another_reply_is_unexpected() {
     let mock = MockServer::start("wrong-state-reply", |msg| match msg {
-        ControlRequest::LoadState { .. } => Action::Reply(Box::new(ControlReply::ParameterList {
-            parameters: Vec::new(),
-        })),
+        ControlRequest::Attached(AttachedRequest::LoadState { .. }) => {
+            Action::Reply(Box::new(ControlReply::ParameterList {
+                parameters: Vec::new(),
+            }))
+        }
         _ => Action::Silent,
     });
     let bridge = Arc::clone(&mock.bridge);

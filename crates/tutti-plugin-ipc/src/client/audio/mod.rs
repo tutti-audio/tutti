@@ -31,13 +31,13 @@ use crate::Refusals;
 use crate::ServerWatch;
 use crate::SlabHandle;
 use crate::SlabLayout;
-use crate::transport::control::Announced;
+use crate::transport::control::{Announced, Announces, Detached};
 use crate::{
-    Answered, ArmPluginMidiLearn, CloseEditor, GetCurrentPreset, GetParameter, GetParameterList,
-    GetParameterNormalized, GetParameterPlain, GetParameterText, GetParameterValueFromText,
-    GetPresetList, GetWiring, HostEdit, LoadPreset, LoadState, OpenEditor, PresetLoaded, SaveState,
-    SetAppMidiMap, SetAutomationState, SetEditorSize, SetSampleRate, SetTrackInfo,
-    SetupSharedMemory, StateLoaded, StateReady, Unanswered,
+    Alone, Answered, ArmPluginMidiLearn, CloseEditor, GetCurrentPreset, GetParameter,
+    GetParameterList, GetParameterNormalized, GetParameterPlain, GetParameterText,
+    GetParameterValueFromText, GetPresetList, GetWiring, HostEdit, LoadPreset, LoadState,
+    OpenEditor, PresetLoaded, SaveState, SetAppMidiMap, SetAutomationState, SetEditorSize,
+    SetSampleRate, SetTrackInfo, SetupSharedMemory, StateLoaded, StateReady, Unanswered,
 };
 use dpi::Size;
 use tutti_platform::Executor;
@@ -106,8 +106,7 @@ pub(crate) use channels::response_ring;
 pub(crate) use channels::{BATCH_OUTCOMES, BatchOutcome};
 use lifecycle::Lifecycle;
 use messages::{
-    AudioCommand, AudioResponse, Call, ControlCommand, Deadline, Lost, Object, Outcome, Received,
-    Setting,
+    AudioCommand, AudioResponse, Call, ControlCommand, Deadline, Lost, Outcome, Received, Setting,
 };
 pub use payload_pool::{PARAM_BUFFERS, PayloadPool};
 use std::sync::Arc;
@@ -710,7 +709,7 @@ impl AudioBridge {
         rate: SampleRate,
     ) -> std::result::Result<(), tutti_plugin_types::RateRefusal> {
         self.channels.set_sample_rate(rate);
-        let cause = match self.call(SetSampleRate { rate }, Deadline::Rate, Object::None) {
+        let cause = match self.call(SetSampleRate { rate }, Deadline::Rate) {
             Ok(set) => set.refusal,
             Err(Lost::NoAnswer { after }) => Some(RateRefusalCause::NoAnswer { after }),
             Err(lost) => Some(RateRefusalCause::Deactivated {
@@ -883,9 +882,8 @@ impl AudioBridge {
         // is what let an unsaved preset look like a plugin that had nothing to
         // save.
         self.call_with(
-            SaveState { state_use },
+            |call| ControlCommand::ask_state(SaveState { state_use }, call),
             Deadline::State,
-            Object::State,
             move |outcome| outcome.and_then(|received| saved(received, pending)),
         )
         .map_err(state_lost)
@@ -902,9 +900,8 @@ impl AudioBridge {
         data: &[u8],
         state_use: StateUse,
     ) -> std::result::Result<(), StateError> {
-        let (msg, object) = Object::announced(self.state_message(data, state_use)?);
         // A refusal to answer is not an acceptance.
-        state_loaded(self.call(msg, Deadline::State, object))
+        state_loaded(self.call_announcing(self.state_message(data, state_use)?, Deadline::State))
     }
 
     /// The object a state travels as: the one copy of it the host makes, on the
@@ -948,9 +945,8 @@ impl AudioBridge {
     /// it or drops it.
     fn call_with<R: Send + 'static>(
         &self,
-        msg: impl Answered,
+        command: impl FnOnce(Call) -> ControlCommand,
         deadline: Deadline,
-        object: Object,
         finish: impl FnOnce(Outcome) -> std::result::Result<R, Lost> + Send + 'static,
     ) -> std::result::Result<R, Lost> {
         if self.lifecycle.is_crashed() {
@@ -965,11 +961,10 @@ impl AudioBridge {
         let call = Call {
             flush: None,
             deadline,
-            object,
             done: Box::new(move |outcome| reply.send(finish(outcome))),
         };
         // A refused push drops the command and its reply with it: the slot is free.
-        if !self.channels.push_control(ControlCommand::ask(msg, call)) {
+        if !self.channels.push_control(command(call)) {
             return Err(Lost::Busy);
         }
         // The lane answers at the request's own deadline, so this outlasts it by
@@ -986,16 +981,32 @@ impl AudioBridge {
     /// Asks the server the answered request `M`: its reply, or why there is none.
     /// As [`call_with`](Self::call_with), with the reply read as `M::Reply` and
     /// no other kind.
-    fn call<M: Answered + 'static>(
+    fn call<M: Alone + 'static>(
         &self,
         msg: M,
         deadline: Deadline,
-        object: Object,
     ) -> std::result::Result<M::Reply, Lost>
     where
         M::Reply: Send + 'static,
     {
-        self.call_with(msg, deadline, object, typed::<M>)
+        self.call_with(|call| ControlCommand::ask(msg, call), deadline, typed::<M>)
+    }
+
+    /// [`call`](Self::call) for a request that announces an object, sent with it.
+    fn call_announcing<M: Announces + Answered + 'static>(
+        &self,
+        announced: Announced<M>,
+        deadline: Deadline,
+    ) -> std::result::Result<M::Reply, Lost>
+    where
+        M::Object: Into<Detached>,
+        M::Reply: Send + 'static,
+    {
+        self.call_with(
+            |call| ControlCommand::ask_announcing(announced, call),
+            deadline,
+            typed::<M>,
+        )
     }
 
     /// Queues `msg` and returns the [`Answer`] **the control lane's thread
@@ -1007,10 +1018,9 @@ impl AudioBridge {
     /// `flush` (the audio lane's answer to the host's writes) before it sends.
     fn answer_with<T: Send + 'static>(
         &self,
-        msg: impl Answered,
+        command: impl FnOnce(Call) -> ControlCommand,
         deadline: Deadline,
         flush: Option<Ask<bool>>,
-        object: Object,
         finish: impl FnOnce(Outcome) -> Option<T> + Send + 'static,
     ) -> Answer<T> {
         let (answer, reply) = ask::awaited();
@@ -1023,7 +1033,6 @@ impl AudioBridge {
         let call = Call {
             flush,
             deadline,
-            object,
             // `None` drops the reply unanswered, which cancels the answer.
             done: Box::new(move |outcome| {
                 if let Some(value) = finish(outcome) {
@@ -1031,22 +1040,24 @@ impl AudioBridge {
                 }
             }),
         };
-        self.queue(ControlCommand::ask(msg, call));
+        self.queue(command(call));
         answer
     }
 
     /// [`answer_with`](Self::answer_with) for a reply read as `M::Reply`.
-    fn call_answer<M: Answered + 'static, T: Send + 'static>(
+    fn call_answer<M: Alone + 'static, T: Send + 'static>(
         &self,
         msg: M,
         deadline: Deadline,
         flush: Option<Ask<bool>>,
-        object: Object,
         finish: impl FnOnce(std::result::Result<M::Reply, Lost>) -> Option<T> + Send + 'static,
     ) -> Answer<T> {
-        self.answer_with(msg, deadline, flush, object, move |outcome| {
-            finish(typed::<M>(outcome))
-        })
+        self.answer_with(
+            |call| ControlCommand::ask(msg, call),
+            deadline,
+            flush,
+            move |outcome| finish(typed::<M>(outcome)),
+        )
     }
 
     /// Queues a request nothing answers, saying **why** if it did not go.
@@ -1073,7 +1084,7 @@ impl AudioBridge {
     ) -> std::result::Result<Option<Size>, EditorError> {
         // The server may take as long as a plugin takes to build its window; the
         // lane answers with its own refusal at `Timeouts::editor`.
-        self.call(OpenEditor { parent, scale }, Deadline::Editor, Object::None)
+        self.call(OpenEditor { parent, scale }, Deadline::Editor)
             .map_err(|lost| editor_lost(lost, self.lifecycle.is_crashed()))?
             .result
     }
@@ -1094,7 +1105,7 @@ impl AudioBridge {
         &self,
         size: Size,
     ) -> std::result::Result<Size, EditorError> {
-        self.call(SetEditorSize { size }, Deadline::Editor, Object::None)
+        self.call(SetEditorSize { size }, Deadline::Editor)
             .map_err(|lost| editor_lost(lost, self.lifecycle.is_crashed()))?
             .result
     }
@@ -1115,7 +1126,7 @@ impl AudioBridge {
     /// query's wait for a request already owed, then up to it again for its own
     /// answer.
     pub fn parameters(&self) -> Option<Vec<ParameterInfo>> {
-        let list = self.call(GetParameterList, Deadline::Query, Object::None);
+        let list = self.call(GetParameterList, Deadline::Query);
         list.ok().map(|list| list.parameters)
     }
 
@@ -1124,7 +1135,7 @@ impl AudioBridge {
     /// `None` and `Some(vec![])` are different answers: the first means the
     /// question could not be asked, the second that the plugin listed nothing.
     pub fn presets(&self) -> Option<Vec<PluginPreset>> {
-        let list = self.call(GetPresetList, Deadline::Query, Object::None);
+        let list = self.call(GetPresetList, Deadline::Query);
         list.ok().map(|list| list.presets)
     }
 
@@ -1133,7 +1144,7 @@ impl AudioBridge {
     /// error a caller must leave its selection where it was.
     pub(crate) fn load_preset(&self, id: PresetId) -> std::result::Result<(), PresetError> {
         self.reset_host_edits();
-        preset_loaded(self.call(LoadPreset { id }, Deadline::Query, Object::None))
+        preset_loaded(self.call(LoadPreset { id }, Deadline::Query))
     }
 
     // --- Requests answered into a future ---
@@ -1156,10 +1167,9 @@ impl AudioBridge {
         let pending = self.pending_edits();
         let flush = self.request_flush();
         self.answer_with(
-            SaveState { state_use },
+            |call| ControlCommand::ask_state(SaveState { state_use }, call),
             Deadline::State,
             flush,
-            Object::State,
             move |outcome| {
                 Some(
                     outcome
@@ -1180,12 +1190,12 @@ impl AudioBridge {
         state_use: StateUse,
     ) -> Answer<std::result::Result<(), StateError>> {
         match self.state_message(data, state_use) {
-            Ok(announced) => {
-                let (msg, object) = Object::announced(announced);
-                self.call_answer(msg, Deadline::State, None, object, |a| {
-                    Some(state_loaded(a))
-                })
-            }
+            Ok(announced) => self.answer_with(
+                |call| ControlCommand::ask_announcing(announced, call),
+                Deadline::State,
+                None,
+                |outcome| Some(state_loaded(typed::<LoadState>(outcome))),
+            ),
             Err(error) => Answer::ready(Err(error)),
         }
     }
@@ -1195,13 +1205,9 @@ impl AudioBridge {
     /// [`PresetError::Stalled`] at [`Timeouts::param`].
     pub fn load_preset_answer(&self, id: PresetId) -> Answer<std::result::Result<(), PresetError>> {
         self.reset_host_edits();
-        self.call_answer(
-            LoadPreset { id },
-            Deadline::Query,
-            None,
-            Object::None,
-            |a| Some(preset_loaded(a)),
-        )
+        self.call_answer(LoadPreset { id }, Deadline::Query, None, |a| {
+            Some(preset_loaded(a))
+        })
     }
 
     /// [`parameters`](Self::parameters) as an answer: queued, and **the control
@@ -1210,13 +1216,9 @@ impl AudioBridge {
     /// unanswered, which cancels the answer, as does a full queue. The request
     /// takes no slot and queues behind one in flight.
     pub fn parameters_answer(&self) -> Answer<Option<Vec<ParameterInfo>>> {
-        self.call_answer(
-            GetParameterList,
-            Deadline::Query,
-            None,
-            Object::None,
-            |list| unless_refused(list).map(|list| list.ok().map(|list| list.parameters)),
-        )
+        self.call_answer(GetParameterList, Deadline::Query, None, |list| {
+            unless_refused(list).map(|list| list.ok().map(|list| list.parameters))
+        })
     }
 
     /// [`parameter`](Self::parameter) as an answer, filled and bounded as
@@ -1235,7 +1237,6 @@ impl AudioBridge {
             GetParameter { param_id },
             Deadline::Query,
             flush,
-            Object::None,
             move |read| {
                 unless_refused(read).map(|read| {
                     read.ok()
@@ -1257,7 +1258,6 @@ impl AudioBridge {
             GetParameterNormalized { param_id, plain },
             Deadline::Query,
             None,
-            Object::None,
             |read| unless_refused(read).map(|read| read.ok().and_then(|read| read.value)),
         )
     }
@@ -1274,8 +1274,11 @@ impl AudioBridge {
     /// it refused, did not answer within [`Timeouts::param`](tutti_plugin_types::Timeouts::param) or is gone.
     /// Control thread; the old slab stays valid until the caller drops it.
     pub(crate) fn setup_shared_memory(&self, slab: SlabHandle, layout: SlabLayout) -> bool {
-        let (msg, object) = Object::announced(Announced::<SetupSharedMemory>::new(slab, layout));
-        self.call(msg, Deadline::Query, object).is_ok()
+        self.call_announcing(
+            Announced::<SetupSharedMemory>::new(slab, layout),
+            Deadline::Query,
+        )
+        .is_ok()
     }
 
     /// Wait until every setting queued before this call (a rate change, a render
@@ -1310,7 +1313,7 @@ impl AudioBridge {
     /// a query's wait for a request already owed, then up to it again for its own
     /// answer.
     pub fn current_preset(&self) -> Option<PresetId> {
-        let current = self.call(GetCurrentPreset, Deadline::Query, Object::None);
+        let current = self.call(GetCurrentPreset, Deadline::Query);
         current.ok().and_then(|current| current.id)
     }
 
@@ -1322,7 +1325,7 @@ impl AudioBridge {
         app: &[tutti_plugin_types::MidiAssignment],
     ) -> tutti_plugin_types::MidiMapApplied {
         let msg = SetAppMidiMap { app: app.to_vec() };
-        match self.call(msg, Deadline::Query, Object::None) {
+        match self.call(msg, Deadline::Query) {
             Ok(answer) => answer.applied,
             Err(_) => tutti_plugin_types::MidiMapApplied::Host,
         }
@@ -1331,7 +1334,7 @@ impl AudioBridge {
     /// The server plugin's wiring as it reads now, or `None` when it is gone or
     /// does not answer in time.
     pub(crate) fn wiring(&self) -> Option<tutti_plugin_types::PluginWiring> {
-        let read = self.call(GetWiring, Deadline::Query, Object::None);
+        let read = self.call(GetWiring, Deadline::Query);
         read.ok().map(|read| read.wiring)
     }
 
@@ -1343,7 +1346,7 @@ impl AudioBridge {
         armed: bool,
     ) -> std::result::Result<(), tutti_plugin_types::PluginLearnError> {
         let msg = ArmPluginMidiLearn { armed };
-        self.call(msg, Deadline::Query, Object::None)
+        self.call(msg, Deadline::Query)
             .map_err(|_| tutti_plugin_types::PluginLearnError::Lost)?
             .result
     }
@@ -1354,7 +1357,7 @@ impl AudioBridge {
     pub fn parameter(&self, param_id: ParamId) -> Option<Normalized> {
         // A read answers the plugin's own value: the writes no block has
         // applied are stated beside it ([`pending_edits`](Self::pending_edits)).
-        let read = self.call(GetParameter { param_id }, Deadline::Query, Object::None);
+        let read = self.call(GetParameter { param_id }, Deadline::Query);
         read.ok().and_then(|read| read.value)
     }
 
@@ -1363,14 +1366,14 @@ impl AudioBridge {
     /// queued, or the format has no plain value for it.
     pub(crate) fn parameter_plain(&self, param_id: ParamId, value: Normalized) -> Option<f64> {
         let msg = GetParameterPlain { param_id, value };
-        let read = self.call(msg, Deadline::Query, Object::None);
+        let read = self.call(msg, Deadline::Query);
         read.ok().and_then(|read| read.plain)
     }
 
     /// The inverse of [`parameter_plain`](Self::parameter_plain).
     pub(crate) fn parameter_normalized(&self, param_id: ParamId, plain: f64) -> Option<Normalized> {
         let msg = GetParameterNormalized { param_id, plain };
-        let read = self.call(msg, Deadline::Query, Object::None);
+        let read = self.call(msg, Deadline::Query);
         read.ok().and_then(|read| read.value)
     }
 
@@ -1381,7 +1384,7 @@ impl AudioBridge {
     /// renders the raw number.
     pub(crate) fn parameter_text(&self, param_id: ParamId, value: Normalized) -> Option<String> {
         let msg = GetParameterText { param_id, value };
-        let read = self.call(msg, Deadline::Query, Object::None);
+        let read = self.call(msg, Deadline::Query);
         read.ok().and_then(|read| read.text)
     }
 
@@ -1399,7 +1402,7 @@ impl AudioBridge {
             param_id,
             text: text.to_string(),
         };
-        let read = self.call(msg, Deadline::Query, Object::None);
+        let read = self.call(msg, Deadline::Query);
         read.ok().and_then(|read| read.value)
     }
 }
@@ -1867,7 +1870,7 @@ mod preset_loaded_tests {
     #[test]
     fn a_preset_answer_is_refused_only_when_the_plugin_declined() {
         let after = Duration::from_millis(250);
-        let server = ServerError::StateWithoutObject;
+        let server = ServerError::LaneAlreadyOpen;
         let cases = [
             (
                 Ok(PresetLoaded {

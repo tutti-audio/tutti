@@ -474,7 +474,7 @@ fn an_error_answers_only_its_own_request() {
     let error = |id| ControlFrame::Reply {
         id,
         reply: ControlReply::Error {
-            error: tutti_plugin_types::ServerError::StateWithoutObject,
+            error: tutti_plugin_types::ServerError::LaneAlreadyOpen,
         },
     };
     assert!(matches!(

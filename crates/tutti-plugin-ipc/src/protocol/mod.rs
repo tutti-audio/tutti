@@ -20,7 +20,7 @@ pub(crate) mod wire;
 /// self-describing, a struct is positional and an enum is a varint over declaration
 /// order. Any change to a serialized type's shape, an appended field and an
 /// appended variant included, moves this.
-pub const PROTOCOL_VERSION: u32 = 80;
+pub const PROTOCOL_VERSION: u32 = 81;
 
 /// Largest frame body the control connection carries, either way, in bytes.
 ///
@@ -83,20 +83,23 @@ pub(crate) fn check_protocol_version(got: u32) -> tutti_plugin_types::IpcResult<
 
 pub(crate) use envelope::default_format;
 pub use envelope::{
-    AppMidiMapApplied, ApplyOutcome, ArmPluginMidiLearn, AudioReply, AudioRequest, BlockWrites,
-    CloseEditor, ControlFrame, ControlReply, ControlRequest, CurrentPreset, EditorOpened,
-    EditorSized, GetCurrentPreset, GetParameter, GetParameterList, GetParameterNormalized,
-    GetParameterPlain, GetParameterText, GetParameterValueFromText, GetPresetList, GetWiring,
-    HostEdit, Lane, LaneOpened, LoadPlugin, LoadPreset, LoadState, ModeOutcome, News, OpenEditor,
-    OpenLane, ParameterList, ParameterNormalized, ParameterPlain, ParameterText, ParameterValue,
-    ParameterValueFromText, PluginLoaded, PluginMidiLearn, PresetList, PresetLoaded, Refusals,
-    RenderModeSet, ReqId, Request, SampleRateSet, SaveState, SetAppMidiMap, SetAutomationState,
-    SetEditorSize, SetRenderMode, SetSampleRate, SetTrackInfo, SetupSharedMemory,
-    SharedMemoryReady, Shutdown, StageState, StagedState, StateLoaded, StateReady, StateStaged,
-    Wiring, Working, serve,
+    AppMidiMapApplied, ApplyOutcome, ArmPluginMidiLearn, AttachedRequest, AudioReply, AudioRequest,
+    BlockWrites, CloseEditor, ControlFrame, ControlReply, ControlRequest, CurrentPreset,
+    EditorOpened, EditorSized, GetCurrentPreset, GetParameter, GetParameterList,
+    GetParameterNormalized, GetParameterPlain, GetParameterText, GetParameterValueFromText,
+    GetPresetList, GetWiring, HostEdit, Lane, LaneOpened, LoadPlugin, LoadPreset, LoadState,
+    ModeOutcome, News, OpenEditor, OpenLane, ParameterList, ParameterNormalized, ParameterPlain,
+    ParameterText, ParameterValue, ParameterValueFromText, PluginLoaded, PluginMidiLearn,
+    PresetList, PresetLoaded, Refusals, RenderModeSet, ReqId, Request, SampleRateSet, SaveState,
+    SetAppMidiMap, SetAutomationState, SetEditorSize, SetRenderMode, SetSampleRate, SetTrackInfo,
+    SetupSharedMemory, SharedMemoryReady, Shutdown, StageState, StagedState, StateLoaded,
+    StateReady, StateStaged, Wiring, Working, serve,
 };
 pub use frame::Framed;
-pub use message::{Answered, Handle, Handling, Message, Reaction, SavedState, Stop, Unanswered};
+pub(crate) use message::{Alone, ReturnsState};
+pub use message::{
+    Answered, Handle, HandleAttached, Handling, Message, Reaction, SavedState, Stop, Unanswered,
+};
 pub use process::ProcessAudioData;
 pub use shm::SlabLayout;
 
@@ -143,7 +146,7 @@ mod tests {
     /// be listed and never loaded.
     #[test]
     fn every_preset_frame_round_trips() {
-        let requests = [
+        let requests: [ControlRequest; 5] = [
             ControlRequest::GetPresetList,
             ControlRequest::LoadPreset {
                 id: PresetId::Number(9000),
@@ -218,7 +221,7 @@ mod tests {
     /// empty label.
     #[test]
     fn every_parameter_display_frame_round_trips() {
-        let requests = [
+        let requests: [ControlRequest; 4] = [
             ControlRequest::GetParameterText {
                 param_id: ParamId::new(0x8000_0001),
                 value: Normalized::of(0.375),
@@ -284,7 +287,7 @@ mod tests {
     /// 632.4555320336758 into 632.4555053710938).
     #[test]
     fn every_parameter_conversion_frame_round_trips() {
-        let requests = [
+        let requests: [ControlRequest; 2] = [
             ControlRequest::GetParameterPlain {
                 param_id: ParamId::new(3),
                 value: Normalized::of(0.375),
@@ -502,21 +505,6 @@ mod tests {
                     state_use: StateUse::Project,
                 },
             ),
-            (
-                "LoadState",
-                ControlRequest::LoadState {
-                    state_use: StateUse::Project,
-                    len: 0,
-                    blob: blob(),
-                },
-            ),
-            (
-                "SetupSharedMemory",
-                ControlRequest::SetupSharedMemory {
-                    slab: handle.wire(),
-                    layout,
-                },
-            ),
             ("Shutdown", ControlRequest::Shutdown),
             ("GetPresetList", ControlRequest::GetPresetList),
             (
@@ -535,13 +523,6 @@ mod tests {
                 ControlRequest::GetParameterValueFromText {
                     param_id,
                     text: String::new(),
-                },
-            ),
-            (
-                "StageState",
-                ControlRequest::StageState {
-                    len: 0,
-                    blob: blob(),
                 },
             ),
             (
@@ -576,13 +557,6 @@ mod tests {
                 },
             ),
             (
-                "OpenLane",
-                ControlRequest::OpenLane {
-                    lane: Lane::Audio,
-                    wire: LaneWire::fresh().unwrap(),
-                },
-            ),
-            (
                 "SetAppMidiMap",
                 ControlRequest::SetAppMidiMap { app: vec![] },
             ),
@@ -602,6 +576,35 @@ mod tests {
                 ControlRequest::HostEdit {
                     edit: tutti_plugin_types::ParamEdit::Begin(param_id),
                 },
+            ),
+            (
+                "SetupSharedMemory",
+                ControlRequest::Attached(AttachedRequest::SetupSharedMemory {
+                    slab: handle.wire(),
+                    layout,
+                }),
+            ),
+            (
+                "OpenLane",
+                ControlRequest::Attached(AttachedRequest::OpenLane {
+                    lane: Lane::Audio,
+                    wire: LaneWire::fresh().unwrap(),
+                }),
+            ),
+            (
+                "LoadState",
+                ControlRequest::Attached(AttachedRequest::LoadState {
+                    state_use: StateUse::Project,
+                    len: 0,
+                    blob: blob(),
+                }),
+            ),
+            (
+                "StageState",
+                ControlRequest::Attached(AttachedRequest::StageState {
+                    len: 0,
+                    blob: blob(),
+                }),
             ),
         ]
     }
@@ -647,8 +650,6 @@ mod tests {
                     pending: vec![],
                 },
             ),
-            ("LoadState", ControlReply::StateLoaded { error: None }),
-            ("SetupSharedMemory", ControlReply::SharedMemoryReady),
             (
                 "GetPresetList",
                 ControlReply::PresetList { presets: vec![] },
@@ -663,7 +664,6 @@ mod tests {
                 "GetParameterValueFromText",
                 ControlReply::ParameterValueFromText { value },
             ),
-            ("StageState", ControlReply::StateStaged { error: None }),
             (
                 "GetParameterPlain",
                 ControlReply::ParameterPlain { plain: None },
@@ -682,7 +682,6 @@ mod tests {
                     result: Ok(Size::Logical(LogicalSize::new(1.0, 1.0))),
                 },
             ),
-            ("OpenLane", ControlReply::LaneOpened),
             (
                 "SetAppMidiMap",
                 ControlReply::AppMidiMapApplied {
@@ -706,30 +705,48 @@ mod tests {
                     outcome: ModeOutcome::Took,
                 },
             ),
+            ("SetupSharedMemory", ControlReply::SharedMemoryReady),
+            ("OpenLane", ControlReply::LaneOpened),
+            ("LoadState", ControlReply::StateLoaded { error: None }),
+            ("StageState", ControlReply::StateStaged { error: None }),
             (
                 "Error",
                 ControlReply::Error {
-                    error: ServerError::StateWithoutObject,
+                    error: ServerError::LaneAlreadyOpen,
                 },
             ),
         ]
     }
 
-    /// **A control request's tag is its row's place in the message table, and
-    /// every row is pinned here.** postcard writes a varint over declaration
-    /// order, so a reordered or inserted row renumbers every later request,
-    /// and a round trip cannot see it because both ends move together. The list
-    /// above is the expected order as literals; a row added to the table fails
-    /// the count until it is added to the list.
+    /// **A control request's tag is its row's place among the plain rows, and an
+    /// attached request is the tag after them all followed by its own place among
+    /// the attached rows; every row is pinned here.** postcard writes a varint over
+    /// declaration order, so a reordered or inserted row renumbers every later
+    /// request, and a round trip cannot see it because both ends move together.
+    /// The list above is the expected order as literals; a row added to the table
+    /// fails the count until it is added to the list.
     #[test]
     fn every_control_request_is_pinned_to_its_row() {
         let requests = control_requests();
         assert_eq!(requests.len(), ControlRequest::VARIANTS, "a row has no pin");
+        let plain = requests
+            .iter()
+            .position(|(_, msg)| matches!(msg, ControlRequest::Attached(_)))
+            .expect("an attached row");
         for (row, (name, msg)) in requests.iter().enumerate() {
             let bytes = postcard::to_allocvec(msg).expect("serialize");
-            assert_eq!(usize::from(bytes[0]), row, "{name}");
             assert!(bytes[0] < 0x80, "{name}: a one-byte varint tag");
-            assert!(format!("{msg:?}").starts_with(name), "{name}: {msg:?}");
+            if row < plain {
+                assert_eq!(usize::from(bytes[0]), row, "{name}");
+                assert!(format!("{msg:?}").starts_with(name), "{name}: {msg:?}");
+            } else {
+                assert_eq!(usize::from(bytes[0]), plain, "{name}: after the plain rows");
+                assert_eq!(usize::from(bytes[1]), row - plain, "{name}");
+                assert!(
+                    format!("{msg:?}").starts_with(&format!("Attached({name}")),
+                    "{name}: {msg:?}"
+                );
+            }
         }
     }
 
@@ -782,23 +799,23 @@ mod tests {
                 param_id,
                 text: "ab".into(),
             }),
-            [13, 3, 2, b'a', b'b'],
-            "row 13: `param_id`, `text`"
+            [11, 3, 2, b'a', b'b'],
+            "row 11: `param_id`, `text`"
         );
         assert_eq!(
             bytes(ControlRequest::GetParameterNormalized {
                 param_id,
                 plain: 0.5,
             }),
-            [16, 3, 0, 0, 0, 0, 0, 0, 0xE0, 0x3F],
-            "row 16: `param_id`, `plain`"
+            [13, 3, 0, 0, 0, 0, 0, 0, 0xE0, 0x3F],
+            "row 13: `param_id`, `plain`"
         );
         assert_eq!(
             bytes(ControlRequest::ArmPluginMidiLearn { armed: true }),
-            [23, 1],
-            "row 23: `armed`"
+            [19, 1],
+            "row 19: `armed`"
         );
-        assert_eq!(bytes(ControlRequest::GetWiring), [24], "row 24: no fields");
+        assert_eq!(bytes(ControlRequest::GetWiring), [20], "row 20: no fields");
     }
 
     fn is_note_on(ev: &WireMidi) -> bool {
@@ -1054,7 +1071,7 @@ mod tests {
 
     #[test]
     fn test_load_plugin_f64_serialization() {
-        let msg = ControlRequest::LoadPlugin {
+        let msg: ControlRequest = ControlRequest::LoadPlugin {
             path: PathBuf::from("/test/reverb.so"),
             format: PluginFormat::Vst3,
             plugin: Some(PluginId::Vst3(Uid::new([
