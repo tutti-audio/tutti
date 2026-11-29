@@ -37,9 +37,7 @@ fn pushed_frames_reach_the_outputs_in_order() {
     declare(&mut s, ChannelLayout::STEREO, 256);
     let mut producer = s.inlet_writer(&"in").expect("declared as an inlet");
     let mut tap = s
-        .graph()
-        .taps()
-        .open_main_output(Samples::new(1_024))
+        .open_main_output_tap(Samples::new(1_024))
         .expect("the sources exist");
     let _ = s.update();
 
@@ -75,9 +73,7 @@ fn a_writer_takes_a_block_in_another_sample_format() {
     declare(&mut s, ChannelLayout::STEREO, 64);
     let mut producer = s.inlet_writer(&"in").expect("declared as an inlet");
     let mut tap = s
-        .graph()
-        .taps()
-        .open_main_output(Samples::new(64))
+        .open_main_output_tap(Samples::new(64))
         .expect("the sources exist");
     let _ = s.update();
     producer

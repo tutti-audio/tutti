@@ -48,9 +48,7 @@ fn the_session_publishes_the_meter_and_taps_its_callback_feeds() {
         .unwrap()
         .unfaded();
     let mut tap = session
-        .graph()
-        .taps()
-        .open_main_output(Samples::new(1_024))
+        .open_main_output_tap(Samples::new(1_024))
         .expect("the sources exist");
     let _ = session.update();
     let mut meter = session

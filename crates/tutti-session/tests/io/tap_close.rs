@@ -44,9 +44,7 @@ fn opening_a_tap_yields_a_reader_that_sees_the_rendered_frames() {
     let mut out = [0.0f32];
     s.render(&mut InterleavedMut::one_frame(&mut out).unwrap());
     let mut reader = s
-        .graph()
-        .taps()
-        .open_main_output(Samples::new(64))
+        .open_main_output_tap(Samples::new(64))
         .expect("the sources exist");
     let _ = s.update();
     for _ in 0..3 {
@@ -70,17 +68,15 @@ fn opening_a_tap_yields_a_reader_that_sees_the_rendered_frames() {
 fn closing_the_tap_stops_the_copy() {
     let mut s = session();
     let mut reader = s
-        .graph()
-        .taps()
-        .open_main_output(Samples::new(64))
+        .open_main_output_tap(Samples::new(64))
         .expect("the sources exist");
     let _ = s.update();
     let mut out = [0.0f32];
     s.render(&mut InterleavedMut::one_frame(&mut out).unwrap());
     let id = reader.id().expect("the session named it");
-    s.graph().taps().close(id).unwrap();
+    s.close_tap(id).unwrap();
     assert_eq!(
-        s.graph().taps().close(id),
+        s.close_tap(id),
         Err(CloseError::Tap(id)),
         "a closed tap is not open"
     );
@@ -107,9 +103,7 @@ fn a_session_without_a_tap_renders_untouched() {
     s.render(&mut InterleavedMut::one_frame(&mut out).unwrap());
     assert_eq!(out[0], 0.25);
     let reader = s
-        .graph()
-        .taps()
-        .open_main_output(Samples::new(64))
+        .open_main_output_tap(Samples::new(64))
         .expect("the sources exist");
     assert_eq!(
         reader.available(),
@@ -125,9 +119,7 @@ fn a_session_without_a_tap_renders_untouched() {
 fn a_session_taps_notified_resolves_once_a_block_renders() {
     let mut s = session();
     let mut reader = s
-        .graph()
-        .taps()
-        .open_main_output(Samples::new(64))
+        .open_main_output_tap(Samples::new(64))
         .expect("the sources exist");
     let _ = s.update();
     let mut cx = Context::from_waker(Waker::noop());

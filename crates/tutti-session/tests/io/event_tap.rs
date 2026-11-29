@@ -11,14 +11,18 @@ use crate::committed::committed;
 use tutti_buffers::ChannelLayout;
 use tutti_buffers::InterleavedMut;
 use tutti_graph::{
-    Cx, Event, EventCapacity, EventTapOptions, Io, MissingSource, Node, Prepare, Shape, Status,
-    TapAlign, TapEvent, Unforkable,
+    Cx, Event, EventCapacity, EventTapOptions, ForkByClone, Io, MissingSource, Node, Prepare,
+    Shape, Status, TapAlign, TapEvent, Unforkable,
 };
-use tutti_session::{CloseError, Committed, EventInputPort, EventOutputPort, Session};
+use tutti_session::{
+    CloseError, Committed, EventInputPort, EventOutputPort, KeyError, Mention, NodeDecl, Session,
+    TapEndError,
+};
 use tutti_ump::Ump;
 use tutti_units::{Frame, SampleRate};
 
 /// A note-on on every frame that is a multiple of 4, its own frame in word 0.
+#[derive(Clone, PartialEq)]
 struct Every4;
 
 impl Every4 {
@@ -155,9 +159,9 @@ fn closing_the_tap_stops_the_copy() {
         .expect("the port exists");
     let _ = s.update();
     frames(6, &mut s);
-    s.graph().taps().close_event(tap.id()).unwrap();
+    s.close_event_tap(tap.id()).unwrap();
     assert_eq!(
-        s.graph().taps().close_event(tap.id()),
+        s.close_event_tap(tap.id()),
         Err(CloseError::EventTap(tap.id())),
         "a closed event tap is not open"
     );
@@ -292,4 +296,95 @@ fn a_tap_of_an_event_input_hears_what_the_node_hears() {
         !drain(&mut new).is_empty(),
         "the reopened tap still hears it"
     );
+}
+
+/// A session with `Every4` declared as `"ev"`, its node removed by hand when
+/// `removed`.
+fn keyed_session(removed: bool) -> Session {
+    let mut s = Session::builder()
+        .outputs_floor(ChannelLayout::MONO)
+        .outputs(ChannelLayout::MONO)
+        .sample_rate(SampleRate::SR_48K)
+        .block_dates(tutti_session::BlockDates::Frames)
+        .build()
+        .expect("builds");
+    s.patch(NodeDecl::new("ev", ForkByClone(Every4)))
+        .expect("patches");
+    let _ = s.update();
+    if removed {
+        let key = s.key::<ForkByClone<Every4>>(&"ev").expect("declared");
+        let _ = s.remove(key).unwrap();
+    }
+    s
+}
+
+fn raw_events() -> EventTapOptions {
+    EventTapOptions::new(EventCapacity::of(64)).align(TapAlign::Raw)
+}
+
+/// A tap on an event output end hears what the node writes, each event on its
+/// frame, as a tap on the port does.
+#[test]
+fn a_tap_on_an_event_output_end_hears_the_events() {
+    let mut s = keyed_session(false);
+    let mut tap = s
+        .open_event_tap(Mention::new("ev").event_output(0), raw_events())
+        .expect("declared");
+    let _ = s.update();
+    frames(15, &mut s);
+    assert_eq!(drain(&mut tap), vec![0, 4, 8, 12]);
+}
+
+/// A key no patch declares is `Undeclared`, on an output end and on an input
+/// end.
+#[test]
+fn an_undeclared_key_is_refused_by_an_event_tap() {
+    let mut s = keyed_session(false);
+    assert_eq!(
+        s.open_event_tap(Mention::new("ghost").event_output(0), raw_events())
+            .err(),
+        Some(TapEndError::Key(KeyError::Undeclared("ghost")))
+    );
+    assert_eq!(
+        s.open_event_tap(Mention::new("ghost").event_input(0), raw_events())
+            .err(),
+        Some(TapEndError::Key(KeyError::Undeclared("ghost")))
+    );
+}
+
+/// A node removed by hand is `Gone`, on an output end and on an input end.
+#[test]
+fn a_node_removed_by_hand_is_refused_by_an_event_tap() {
+    let mut s = keyed_session(true);
+    assert_eq!(
+        s.open_event_tap(Mention::new("ev").event_output(0), raw_events())
+            .err(),
+        Some(TapEndError::Key(KeyError::Gone("ev")))
+    );
+    assert_eq!(
+        s.open_event_tap(Mention::new("ev").event_input(0), raw_events())
+            .err(),
+        Some(TapEndError::Key(KeyError::Gone("ev")))
+    );
+}
+
+/// An event output the node lacks is `EventPort`, and an input it lacks
+/// `EventInputPort`.
+#[test]
+fn an_event_port_the_node_lacks_is_refused_by_an_event_tap() {
+    let mut s = keyed_session(false);
+    assert!(matches!(
+        s.open_event_tap(Mention::new("ev").event_output(3), raw_events()),
+        Err(TapEndError::Missing(MissingSource::EventPort {
+            port: 3,
+            ..
+        }))
+    ));
+    assert!(matches!(
+        s.open_event_tap(Mention::new("ev").event_input(0), raw_events()),
+        Err(TapEndError::Missing(MissingSource::EventInputPort {
+            port: 0,
+            ..
+        }))
+    ));
 }

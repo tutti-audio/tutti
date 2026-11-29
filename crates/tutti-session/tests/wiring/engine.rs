@@ -425,9 +425,7 @@ fn opening_a_tap_or_meter_on_a_missing_source_is_refused() {
         .meters()
         .open(&[OutputPort::new(a, 0)], TapAlign::Raw)
         .expect("it exists, uncommitted");
-    s.graph()
-        .taps()
-        .open_main_output(Samples::new(64))
+    s.open_main_output_tap(Samples::new(64))
         .expect("the outputs exist");
 }
 
@@ -514,9 +512,9 @@ fn closing_a_meter_names_one_that_is_not_open() {
         .expect("the sources exist");
     let _ = s.update();
 
-    s.graph().meters().close(track.id()).unwrap();
+    s.close_meter(track.id()).unwrap();
     assert_eq!(
-        s.graph().meters().close(track.id()),
+        s.close_meter(track.id()),
         Err(CloseError::Meter(track.id())),
         "closed already"
     );
@@ -536,7 +534,7 @@ fn closing_a_meter_names_one_that_is_not_open() {
     drop(dropped);
     let _ = s.update();
     assert_eq!(
-        s.graph().meters().close(id),
+        s.close_meter(id),
         Err(CloseError::Meter(id)),
         "the reclaim of the update closed it"
     );
@@ -572,9 +570,7 @@ fn an_offline_render_feeds_an_output_tap() {
     // The tap is the only edit of the second update.
     let _ = s.update();
     let mut tap = s
-        .graph()
-        .taps()
-        .open_main_output(Samples::new(1_024))
+        .open_main_output_tap(Samples::new(1_024))
         .expect("the sources exist");
     assert_eq!(tap.width(), 2);
     let _ = s.update();
@@ -607,9 +603,7 @@ fn an_output_tap_follows_a_rewired_output() {
         .unwrap()
         .unfaded();
     let mut tap = s
-        .graph()
-        .taps()
-        .open_main_output(Samples::new(1_024))
+        .open_main_output_tap(Samples::new(1_024))
         .expect("the sources exist");
     let _ = s.update();
     let mut block = vec![0.0f32; 64 * 2];
@@ -638,9 +632,7 @@ fn an_output_tap_follows_a_rewired_output() {
 fn a_dropped_reader_leaves_the_plan_at_the_reclaim_phase() {
     let mut s = offline_48k();
     let tap = s
-        .graph()
-        .taps()
-        .open_main_output(Samples::new(64))
+        .open_main_output_tap(Samples::new(64))
         .expect("the sources exist");
     assert_eq!(committed(&s.update()), 1, "the tap's plan");
     drop(tap);
@@ -706,9 +698,7 @@ fn a_tap_steps_at_a_transport_stop_where_the_output_fades() {
         .unwrap()
         .unfaded();
     let mut tap = s
-        .graph()
-        .taps()
-        .open_main_output(Samples::new(16_384))
+        .open_main_output_tap(Samples::new(16_384))
         .expect("the sources exist");
     let _ = s.update();
     let motion = s.transport_handle();
@@ -773,9 +763,7 @@ fn the_heard_tap_carries_the_fade_at_a_stop() {
         .unwrap()
         .unfaded();
     let mut plan = s
-        .graph()
-        .taps()
-        .open_main_output(Samples::new(16_384))
+        .open_main_output_tap(Samples::new(16_384))
         .expect("the sources exist");
     let mut heard = s.open_heard_tap(Samples::new(16_384));
     let _ = s.update();
