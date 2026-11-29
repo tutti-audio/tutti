@@ -133,7 +133,7 @@ fn an_lfo_lane_sweeps_around_a_real_filters_cutoff_cell() {
         node: probe,
         param: UnitParam::Cutoff.into(),
     };
-    ed.set_param_range(at, ParamRange::of(lo, hi))
+    ed.set_param_range(at, tutti_graph::testing::line(lo, hi))
         .expect("a probe");
     ed.commit().expect("commits");
     let layer = Layer {
@@ -219,13 +219,15 @@ fn render_chorus(
         node: n,
         param: UnitParam::Rate.into(),
     };
-    g.param_range(at, ParamRange::of(0.0, 10.0));
     let mut r = g
         .renderer(Prepare::new(
             SampleRate::SR_48K,
             MaxBlock::of(Samples::new(128)),
         ))
         .expect("builds");
+    r.editor_mut()
+        .set_param_range(at, tutti_graph::testing::line(0.0, 10.0))
+        .expect("a range");
     if let Some(depth) = lane {
         let ed = r.editor_mut();
         let layer = Layer {
@@ -391,13 +393,13 @@ fn render_lfo(param: UnitParam, range: ParamRange, depth: f64) -> (Vec<f32>, f64
         node: n,
         param: param.into(),
     };
-    g.param_range(at, range);
     let mut r = g
         .renderer(Prepare::new(
             SampleRate::SR_48K,
             MaxBlock::of(Samples::new(128)),
         ))
         .expect("builds");
+    r.editor_mut().set_param_range(at, range).expect("a range");
     let knob = params.cell(param).expect("the LFO addresses it");
     let ed = r.editor_mut();
     let layer = Layer {
@@ -444,13 +446,13 @@ fn render_lfo(param: UnitParam, range: ParamRange, depth: f64) -> (Vec<f32>, f64
 /// miss a clock that drifts. Neither cell moves.
 #[test]
 fn a_lane_drives_an_lfo_nodes_depth_and_rate() {
-    let (out, knob) = render_lfo(UnitParam::Depth, ParamRange::of(0.0, 1.0), 0.5);
+    let (out, knob) = render_lfo(UnitParam::Depth, tutti_graph::testing::line(0.0, 1.0), 0.5);
     let peak = tutti_fixtures::signal::peak(&out);
     assert!((peak - 0.75).abs() < 1e-3, "peaks at 0.75, not {peak}");
     assert_eq!(knob, 0.25, "the lane never writes the depth cell");
     assert_crossings(&out, 48_000, 1);
 
-    let (out, knob) = render_lfo(UnitParam::Rate, ParamRange::of(0.0, 10.0), 0.2);
+    let (out, knob) = render_lfo(UnitParam::Rate, tutti_graph::testing::line(0.0, 10.0), 0.2);
     assert_crossings(&out, 16_000, 3);
     assert_eq!(knob, 1.0, "the lane never writes the rate cell");
 }
@@ -497,13 +499,13 @@ where
         node: n,
         param: param.into(),
     };
-    g.param_range(at, range);
     let mut r = g
         .renderer(Prepare::new(
             SampleRate::SR_48K,
             MaxBlock::of(Samples::new(128)),
         ))
         .expect("builds");
+    r.editor_mut().set_param_range(at, range).expect("a range");
     let ed = r.editor_mut();
     let layer = Layer {
         id: LayerId(1),
@@ -570,7 +572,7 @@ fn a_limiter_driven_below_its_release_floor_still_releases() {
             },
         )),
         UnitParam::Release,
-        ParamRange::of(-1.0, 1.0),
+        tutti_graph::testing::line(-1.0, 1.0),
         -0.25,
         &input,
     );
@@ -622,7 +624,7 @@ fn a_phaser_driven_past_its_depth_range_stays_stable() {
                 PhaserConfig::new(ChannelTopology::MONO, Stages::of(4), Stagger::NONE).unwrap(),
             ),
             UnitParam::Depth,
-            ParamRange::of(-8.0, 8.0),
+            tutti_graph::testing::line(-8.0, 8.0),
             depth,
             &noise,
         );
@@ -652,7 +654,7 @@ fn a_chorus_depth_lane_past_its_range_is_held_at_the_sweeps_bound() {
     let out = render_driven(
         n,
         UnitParam::Depth,
-        ParamRange::of(0.0, 1.0),
+        tutti_graph::testing::line(0.0, 1.0),
         0.495,
         &ramp(FRAMES),
     );
@@ -686,7 +688,7 @@ fn a_chorus_rate_lane_below_its_range_is_held_at_the_floor() {
     let out = render_driven(
         dry_chorus(ChannelTopology::MONO),
         UnitParam::Rate,
-        ParamRange::of(-10.0, 10.0),
+        tutti_graph::testing::line(-10.0, 10.0),
         -0.3,
         &ramp(FRAMES),
     );
@@ -759,13 +761,15 @@ fn shelf_handed_back(block: usize) -> Vec<f32> {
         node: n,
         param: UnitParam::GainDb.into(),
     };
-    g.param_range(at, ParamRange::of(-24.0, 24.0));
     let mut r = g
         .renderer(Prepare::new(
             SampleRate::SR_48K,
             MaxBlock::of(Samples::new(256)),
         ))
         .expect("builds");
+    r.editor_mut()
+        .set_param_range(at, tutti_graph::testing::line(-24.0, 24.0))
+        .expect("a range");
     r.set_block(Samples::new(block));
     let ed = r.editor_mut();
     let layer = Layer {

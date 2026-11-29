@@ -35,6 +35,7 @@ use tutti_plugin::PluginClient;
 use tutti_plugin_db::Loadable;
 use tutti_plugin_types::PluginRef;
 use tutti_session::{EventInputPort, EventOutputPort, PHASES, PhaseCx, Session, SessionEvent};
+use tutti_units::LineRange;
 use tutti_units::Normalized;
 use tutti_units::ParamId;
 use tutti_units::{Bipolar, Hz, SampleRate, Seconds};
@@ -179,7 +180,10 @@ fn parts(loaded: &LoadedPlugin, route: Option<Route>) -> Parts {
     }) = route
     {
         let gain = fx.param(ParamId::new(GAIN));
-        d.extend([RangeDecl::new(gain.clone(), Normalized::of(lo)..=Normalized::of(hi)).unwrap()]);
+        d.extend([RangeDecl::new(
+            gain.clone(),
+            LineRange::new(Normalized::of(lo), Normalized::of(hi)).unwrap(),
+        )]);
         d.extend([source.modulate(gain, Bipolar::of(depth))]);
         d.extend([source]);
     }

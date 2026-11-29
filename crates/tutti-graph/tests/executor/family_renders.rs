@@ -20,7 +20,6 @@ use tutti_buffers::Float;
 use tutti_graph::EdgeId;
 use tutti_graph::testing::{self as common, Harness, Word, input_signal};
 use tutti_units::Gain;
-use tutti_units::ParamRange;
 
 use crate::families::*;
 use crate::generator::{Desc, MAX_BLOCK, Rng, mutate, random_graph, schedule};
@@ -192,7 +191,7 @@ fn driven_gains(seed: u64, which: usize, workers: usize) -> Trace {
             && let Some(id) = rng.pick(&ids)
         {
             let (min, max) = LANE_RANGES[rng.below(LANE_RANGES.len() as u64) as usize];
-            let range = ParamRange::of(min, max);
+            let range = common::gain_line(min, max);
             harness.set_edge_gain_range(id, range);
             desc.gain_ranges.insert(id, range);
         }
@@ -340,7 +339,7 @@ fn driven_mixes(seed: u64, which: usize, workers: usize) -> Trace {
             && let Some(key) = rng.pick(&desc.order)
         {
             let (min, max) = LANE_RANGES[rng.below(LANE_RANGES.len() as u64) as usize];
-            let range = ParamRange::of(min, max);
+            let range = common::line(min, max);
             harness.set_mix_range(key, range);
             desc.port_ranges.insert(mix_port(key), range);
         }

@@ -226,10 +226,11 @@ pub use tutti_session::{
     AppKey, AudioFeed, AutomateDecl, BlockDates, Chain, ChannelEdge, ChannelEnds, Clock,
     ConnectError, Connected, Declarations, End, Ends, EventInletDecl, GainEnd, InletDecl,
     InletLeaseError, InputEnd, InputPort, IntoPatch, Key, KeyError, MainOutput, Mention, MixEnd,
-    ModEnd, ModProblem, ModTargetError, Modulation, ModulatorDecl, NoSuchNode, NodeDecl, Offline,
-    OfflineSession, OutputEnd, OutputPort, ParamEnd, PatchError, PatchTarget, Patched, Playhead,
-    RangeDecl, RealTime, Section, Session, SessionBuilder, SessionEvent, SessionFloat, SystemClock,
-    SystemSession, ToNode, ToOutput, TransportHandle, WireEnd, WireEnds, WireStart, Workers,
+    ModEnd, ModProblem, ModTargetError, Modulation, ModulatorDecl, NoSuchNode, NodeDecl, NodeFacts,
+    Offline, OfflineSession, OutputEnd, OutputPort, ParamEnd, PatchError, PatchTarget, Patched,
+    Playhead, RangeDecl, RealTime, Section, Session, SessionBuilder, SessionEvent, SessionFloat,
+    SystemClock, SystemSession, ToNode, ToOutput, TransportHandle, WireEnd, WireEnds, WireStart,
+    Workers,
 };
 #[cfg(all(feature = "session", feature = "export"))]
 pub use tutti_session::{
@@ -463,15 +464,15 @@ pub mod types {
     };
     pub use tutti_rt::{Mint, Param, Param64, ParamCell};
     pub use tutti_units::{
-        ArcDegrees, Azimuth, Balance, Ballistics, BarCount, BeatDuration, BeatsPerCycle,
+        ArcDegrees, ArcRange, Azimuth, Balance, Ballistics, BarCount, BeatDuration, BeatsPerCycle,
         BeatsPerCycleOutOfRange, BipolarOutOfRange, BitDepth, BpmOutOfRange, CentsSpan,
         CentsSpanOutOfRange, CompressionRatio, Confidence, Correlation, Direction, Drive,
         Elevation, Feedback, FramesPerBeat, FramesPerBeatOutOfRange, FrequencyRatio,
-        FrequencyRatioOutOfRange, Gain, HoldFactor, KeyFilterSetting, Latency, Metres,
-        MetresOutOfRange, Mix, ModulationIndex, ModulationIndexOutOfRange, Moment,
-        NormalizedOutOfRange, Pan, ParamAddr, ParamKey, ParamRange, PhaseIncrement, PhaseStep,
-        PlayReading, PlaybackRate, PlaybackRateOutOfRange, Radians, ReadPosition, ReadRate,
-        Resonance, RunningPhase, SamplePosition, SampleRateOutOfRange, SampleSpan,
+        FrequencyRatioOutOfRange, Gain, HoldFactor, KeyFilterSetting, Latency, LineBounds,
+        LineRange, Metres, MetresOutOfRange, Mix, ModulationIndex, ModulationIndexOutOfRange,
+        Moment, NormalizedOutOfRange, Pan, ParamAddr, ParamKey, ParamRange, PhaseIncrement,
+        PhaseStep, PlayReading, PlaybackRate, PlaybackRateOutOfRange, Radians, ReadPosition,
+        ReadRate, Resonance, RunningPhase, SamplePosition, SampleRateOutOfRange, SampleSpan,
         SampleSpanOutOfRange, Setting, SettingKind, Speed, SpeedOutOfRange, Spread, SrcRatio,
         StereoBalance, StereoWidth, StretchFactor, SyncSetting, Tail, TimecodeFrames, Unit,
         UnitAddr, UnitParam, UnitParamOutOfRange, Velocity,

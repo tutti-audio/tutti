@@ -20,6 +20,7 @@ use tutti_session::{
     ChannelEnds, End, MainOutput, Mention, ModProblem, ModulatorDecl, NodeDecl, PHASES, PhaseCx,
     Problem, RangeDecl, Replacement, Session, SessionEvent, WireStart,
 };
+use tutti_units::LineRange;
 use tutti_units::{Bipolar, Gain, Samples, UnitParam};
 
 /// Every phase at `now`: one update, at a time the test picks.
@@ -48,7 +49,10 @@ fn wire_route() -> Parts {
         HalveConfig::new(ChannelLayout::STEREO),
     )]);
     d.extend([Mention::new("sum").connect(MainOutput).unfaded()]);
-    d.extend([RangeDecl::new(wire.gain(), Gain::new(-2.0)..=Gain::new(2.0)).unwrap()]);
+    d.extend([RangeDecl::new(
+        wire.gain(),
+        LineRange::new(Gain::new(-2.0), Gain::new(2.0)).unwrap(),
+    )]);
     d.extend([source.modulate(wire.gain(), Bipolar::of(0.25))]);
     d.extend([source]);
     d.extend([wire]);

@@ -7,7 +7,7 @@ use crate::{Adsr, NoteEnvelope};
 use tutti_curve::Exponent;
 use tutti_curve::{Breakpoint, Trajectory};
 use tutti_rt::Param;
-use tutti_units::{Amplitude, Ballistics, Frame, Hz, ParamId, Seconds, UnitParam};
+use tutti_units::{Amplitude, Ballistics, Frame, Hz, LineRange, ParamId, Seconds, UnitParam};
 
 const SR: SampleRate = SampleRate::SR_48K;
 
@@ -28,7 +28,9 @@ fn plugin(node: u64, id: u32) -> TargetKey {
 
 fn ranged(min: f64, max: f64) -> TargetDecl {
     TargetDecl {
-        range: ParamRange::of(min, max),
+        range: LineRange::new(Hz::new(min), Hz::new(max))
+            .expect("ordered")
+            .into(),
         automation: None,
     }
 }
@@ -634,17 +636,6 @@ fn each_refusal_fires_by_name() {
         })
     );
     let r1 = [(RouteKey(1), route(1, to(1), 0.5))];
-    // A circular target's range is an arc, min at most max: 170..-170 would
-    // read the opposite arc once ordered. A line takes crossed bounds as ever,
-    // and an arc across ±180 is 170..190.
-    let bearing = TargetKey::param(1, ParamAddr::Unit(UnitParam::Azimuth));
-    assert_eq!(
-        run(&one_lfo, &[], &[(bearing, ranged(170.0, -170.0))]),
-        Err(ProgramCompileError::CrossedArc(bearing))
-    );
-    assert!(run(&one_lfo, &[], &[(bearing, ranged(170.0, 190.0))]).is_ok());
-    let height = TargetKey::param(1, ParamAddr::Unit(UnitParam::Elevation));
-    assert!(run(&one_lfo, &[], &[(height, ranged(170.0, -170.0))]).is_ok());
     // An automation curve that is not frozen.
     struct Live;
     impl Curve for Live {

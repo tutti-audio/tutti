@@ -116,11 +116,10 @@ use crate::exec::lane::{Progress, declick_gains, ramp_in};
 use crate::exec::rings::AudioRing;
 use crate::model::pass::Pass;
 use crate::model::spec::EventOutputPort;
-use crate::node::param::{ParamPorts, ParamRangeCell, ParamRanges, ParamState};
+use crate::node::param::{ParamPorts, ParamRangeCell, ParamRanges, ParamState, RangeView};
 use crate::node::param_event::ParamEvent;
 use crate::node::shape::Shape;
 use tutti_buffers::Float;
-use tutti_units::ParamRange;
 
 /// What the graph does with a node: a state the graph holds for any node, a
 /// plugin included. See the module docs of `src/model/mode.rs` for what each mode
@@ -209,16 +208,21 @@ impl NodeMix {
     pub const ADDR: UnitAddr = UnitAddr::new(UnitParam::Wet, u8::MAX);
 
     /// The range a mix's port gets without an entry: the whole blend.
-    pub const DEFAULT_RANGE: ParamRange = ParamRange::of(0.0, 1.0);
+    pub const DEFAULT_RANGE: RangeView = RangeView::Line { lo: 0.0, hi: 1.0 };
 
     /// `range` as the lane clamps to it: inside `0..=1` whatever was asked (a
     /// mix off the ends is not a blend), so a range a host sets wider than
     /// the blend is narrowed here, once, and the lane's step needs no second
     /// clamp.
     #[must_use]
-    pub fn lane_range(range: ParamRange) -> ParamRange {
-        let (lo, hi) = range.ordered();
-        ParamRange::of(lo.clamp(0.0, 1.0), hi.clamp(0.0, 1.0))
+    pub(crate) fn lane_range(range: RangeView) -> RangeView {
+        match range {
+            RangeView::Line { lo, hi } => RangeView::Line {
+                lo: lo.clamp(0.0, 1.0),
+                hi: hi.clamp(0.0, 1.0),
+            },
+            circular => circular,
+        }
     }
 
     /// Whether `mix` can be one: finite and in `0..=1` (what
@@ -284,7 +288,7 @@ impl ModeCell {
 
     /// Publish the range a driven mix is clamped to (narrowed to `0..=1`).
     /// Control side.
-    pub(crate) fn store_range(&self, range: ParamRange) {
+    pub(crate) fn store_range(&self, range: RangeView) {
         self.range.store(NodeMix::ADDR, NodeMix::lane_range(range));
     }
 

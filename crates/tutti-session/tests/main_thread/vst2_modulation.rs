@@ -18,6 +18,7 @@ use tutti_session::{
     Declarations, EventInputPort, Feeder, Graph, Mention, ModProblem, ModulatorDecl, PHASES,
     PhaseCx, PluginDecl, RangeDecl, Session, SessionEvent, WireStart,
 };
+use tutti_units::LineRange;
 use tutti_units::Normalized;
 use tutti_units::ParamId;
 use tutti_units::{Bipolar, SampleRate};
@@ -49,7 +50,10 @@ fn session_with_probe(value: f64, routes: &[(u32, f64)]) -> (Session, NodeKey) {
     let mut d = Declarations::<&'static str, Graph>::default();
     for &(id, depth) in routes {
         let end = fx.param(ParamId::new(id));
-        d.extend([RangeDecl::new(end.clone(), Normalized::of(0.0)..=Normalized::of(1.0)).unwrap()]);
+        d.extend([RangeDecl::new(
+            end.clone(),
+            LineRange::new(Normalized::of(0.0), Normalized::of(1.0)).unwrap(),
+        )]);
         d.extend([source.modulate(end, Bipolar::of(depth))]);
     }
     d.extend([source]);

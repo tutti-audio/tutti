@@ -10,23 +10,22 @@
 use std::collections::BTreeMap;
 
 use crate::model::mode::{NodeMix, NodeMode};
-use crate::node::param::ParamIn;
+use crate::node::param::{ParamIn, RangeView};
 use crate::{EdgeFade, EdgeGain, EdgeId, NodeKey};
-use tutti_units::ParamRange;
-use tutti_units::{Gain, Mix};
+use tutti_units::{Gain, LineRange, Mix};
 
 /// The table. A value at its default has no entry, so two tables with the same
 /// values are equal: a node's mode ([`NodeMode::Active`]) and mix
-/// ([`Mix::WET`]), a port's range ([`ParamRange::UNBOUNDED`], the whole blend
-/// for a mix), an edge's base ([`Gain::UNITY`]) and range
-/// ([`EdgeGain::DEFAULT_RANGE`]) and fade ([`EdgeFade::None`]).
+/// ([`Mix::WET`]), a port's range (the whole circle for a circular param, the
+/// unbounded line for the rest, the whole blend for a mix), an edge's base ([`Gain::UNITY`]) and range
+/// ([`EdgeGain::default_range`]) and fade ([`EdgeFade::None`]).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct GraphValues {
     modes: BTreeMap<NodeKey, NodeMode>,
     mixes: BTreeMap<NodeKey, Mix>,
-    ranges: BTreeMap<ParamIn, ParamRange>,
+    ranges: BTreeMap<ParamIn, RangeView>,
     bases: BTreeMap<EdgeId, Gain>,
-    gain_ranges: BTreeMap<EdgeId, ParamRange>,
+    gain_ranges: BTreeMap<EdgeId, LineRange<Gain>>,
     fades: BTreeMap<EdgeId, EdgeFade>,
 }
 
@@ -40,11 +39,11 @@ fn set<K: Ord, V: PartialEq>(map: &mut BTreeMap<K, V>, key: K, value: V, default
 }
 
 /// The range a port without an entry has.
-fn default_range(at: ParamIn) -> ParamRange {
+fn default_range(at: ParamIn) -> RangeView {
     if at.param == NodeMix::ADDR {
         NodeMix::DEFAULT_RANGE
     } else {
-        ParamRange::UNBOUNDED
+        RangeView::unbounded(at.param.param)
     }
 }
 
@@ -75,7 +74,7 @@ impl GraphValues {
 
     /// Port `at`'s range: unbounded unless one was set, and the whole blend
     /// for a node's mix.
-    pub(crate) fn range(&self, at: ParamIn) -> ParamRange {
+    pub(crate) fn range(&self, at: ParamIn) -> RangeView {
         self.ranges
             .get(&at)
             .copied()
@@ -83,7 +82,7 @@ impl GraphValues {
     }
 
     /// Sets port `at`'s range.
-    pub(crate) fn set_range(&mut self, at: ParamIn, range: ParamRange) {
+    pub(crate) fn set_range(&mut self, at: ParamIn, range: RangeView) {
         set(&mut self.ranges, at, range, default_range(at));
     }
 
@@ -97,17 +96,17 @@ impl GraphValues {
         set(&mut self.bases, id, base, Gain::UNITY);
     }
 
-    /// Edge `id`'s range: [`EdgeGain::DEFAULT_RANGE`] unless one was set.
-    pub(crate) fn gain_range(&self, id: EdgeId) -> ParamRange {
+    /// Edge `id`'s range: [`EdgeGain::default_range`] unless one was set.
+    pub(crate) fn gain_range(&self, id: EdgeId) -> LineRange<Gain> {
         self.gain_ranges
             .get(&id)
             .copied()
-            .unwrap_or(EdgeGain::DEFAULT_RANGE)
+            .unwrap_or_else(EdgeGain::default_range)
     }
 
     /// Sets edge `id`'s range.
-    pub(crate) fn set_gain_range(&mut self, id: EdgeId, range: ParamRange) {
-        set(&mut self.gain_ranges, id, range, EdgeGain::DEFAULT_RANGE);
+    pub(crate) fn set_gain_range(&mut self, id: EdgeId, range: LineRange<Gain>) {
+        set(&mut self.gain_ranges, id, range, EdgeGain::default_range());
     }
 
     /// Edge `id`'s fade: [`EdgeFade::None`] unless one was set.

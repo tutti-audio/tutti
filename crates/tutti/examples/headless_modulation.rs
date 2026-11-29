@@ -30,6 +30,7 @@ use tutti::{
     ModulatorDecl, NodeDecl, Q, RangeDecl, SampleRate, Samples, Seconds, Session, SessionEvent,
     WireStart,
 };
+use tutti_units::LineRange;
 
 const RATE: f64 = 48_000.0;
 
@@ -120,12 +121,12 @@ fn declare(s: &mut Session, depth: f64) -> Result<(), Error> {
     let mut d = Declarations::default();
     d.extend([RangeDecl::new(
         filter.ends().cutoff(),
-        Hz::new(100.0)..=Hz::new(4_000.0),
-    )?]);
+        LineRange::new(Hz::new(100.0), Hz::new(4_000.0)).unwrap(),
+    )]);
     d.extend([RangeDecl::new(
         filter.ends().q(),
-        Q::new(0.5)..=Q::new(8.0),
-    )?]);
+        LineRange::new(Q::new(0.5), Q::new(8.0)).unwrap(),
+    )]);
     d.extend([wobble.modulate(filter.ends().cutoff(), Bipolar::of(depth))]);
     d.extend([hits.modulate(filter.ends().q(), Bipolar::of(0.5))]);
     d.extend([wobble]);

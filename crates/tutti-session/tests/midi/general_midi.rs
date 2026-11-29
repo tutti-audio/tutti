@@ -68,34 +68,12 @@ fn the_setup_declares_a_chorus_a_reverb_and_a_fader_of_the_right_widths() {
         .patch(setup(unit(), Amplitude::UNITY, false))
         .expect("a SoundFont unit");
     assert!(patched.dormant.is_empty(), "{:?}", patched.dormant);
-    let unit = node::<SoundFontConfig>(&session, "unit");
-    let chorus = node::<ModDelayConfig>(&session, "chorus");
-    let reverb = node::<FreeverbConfig>(&session, "reverb");
-    let strip = node::<BusStripConfig>(&session, "strip");
-    let graph = session.graph_ref();
-    assert_eq!(graph.node_outputs(unit).unwrap(), 5);
-    assert_eq!(
-        (
-            graph.node_inputs(chorus).unwrap(),
-            graph.node_outputs(chorus).unwrap()
-        ),
-        (2, 2)
-    );
-    assert_eq!(
-        (
-            graph.node_inputs(reverb).unwrap(),
-            graph.node_outputs(reverb).unwrap()
-        ),
-        (1, 2)
-    );
-    assert_eq!(
-        (
-            graph.node_inputs(strip).unwrap(),
-            graph.node_outputs(strip).unwrap()
-        ),
-        (2, 2),
-        "the fader"
-    );
+    let facts = |key| session.node(&key).expect("declared");
+    assert_eq!(facts("unit").outputs(), 5);
+    let widths = |key| (facts(key).inputs(), facts(key).outputs());
+    assert_eq!(widths("chorus"), (2, 2));
+    assert_eq!(widths("reverb"), (1, 2));
+    assert_eq!(widths("strip"), (2, 2), "the fader");
 }
 
 /// The peak of the mix of a setup whose dry strip is silent, with the chorus
@@ -241,27 +219,16 @@ fn every_stage_declares_its_own_tail() {
         .patch(setup(unit(), Amplitude::UNITY, false))
         .expect("a SoundFont unit");
     let _ = session.update();
-    let graph = session.graph_ref();
-    let frames = |node| match graph.node_tail(node).unwrap() {
+    let tail = |key| session.node(&key).expect("declared").tail();
+    let frames = |key| match tail(key) {
         Tail::Finite(n) => n.get(),
-        other => panic!("{node:?}: {other:?}"),
+        other => panic!("{key:?}: {other:?}"),
     };
-    let seconds = |node| frames(node) as f64 / RATE.get();
-    assert!(
-        seconds(node::<SoundFontConfig>(&session, "unit")) > 50.0,
-        "the longest release in the font"
-    );
-    assert_eq!(frames(node::<ModDelayConfig>(&session, "chorus")), 240);
-    assert!(
-        seconds(node::<FreeverbConfig>(&session, "reverb")) > 10.0,
-        "the room at its largest"
-    );
-    assert_eq!(
-        graph
-            .node_tail(node::<BusStripConfig>(&session, "strip"))
-            .unwrap(),
-        Tail::None
-    );
+    let seconds = |key| frames(key) as f64 / RATE.get();
+    assert!(seconds("unit") > 50.0, "the longest release in the font");
+    assert_eq!(frames("chorus"), 240);
+    assert!(seconds("reverb") > 10.0, "the room at its largest");
+    assert_eq!(tail("strip"), Tail::None);
 }
 
 /// The ring-out of 3a holds against the per-node tails: a note let go through
@@ -307,15 +274,12 @@ fn a_note_through_the_setup_rings_out_within_the_summed_tails() {
         .expect("a SoundFont unit");
     let mut keys = session.take_keys(&"unit").expect("an instrument");
     let _ = session.update();
-    let tail = |node| match session.graph_ref().node_tail(node).unwrap() {
+    let tail = |key| match session.node(&key).expect("declared").tail() {
         Tail::Finite(n) => n.get(),
-        other => panic!("{node:?}: {other:?}"),
+        other => panic!("{key:?}: {other:?}"),
     };
-    let unit = node::<SoundFontConfig>(&session, "unit");
-    let summed = tail(unit)
-        + tail(node::<ModDelayConfig>(&session, "chorus"))
-            .max(tail(node::<FreeverbConfig>(&session, "reverb")));
-    let release = tail(unit);
+    let summed = tail("unit") + tail("chorus").max(tail("reverb"));
+    let release = tail("unit");
     assert!(
         release > 11_000 && release < 13_000,
         "about 0.25 s: {release}"

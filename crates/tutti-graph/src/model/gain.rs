@@ -58,13 +58,14 @@ use tutti_curve::FadeLaw;
 use atomic_float::AtomicF64;
 
 use tutti_rt::{AtomicCell, CappedVec, ParamCell, atomic_word};
-use tutti_units::{Gain, Samples, UnitAddr, UnitParam};
+use tutti_units::{Gain, LineRange, Samples, UnitAddr, UnitParam};
 
 use crate::exec::lane::{Progress, declick_between, fade_in, ramp_in};
 use crate::model::spec::EventOutputPort;
-use crate::node::param::{EffectiveCell, ParamPorts, ParamRangeCell, ParamRanges, ParamState};
+use crate::node::param::{
+    EffectiveCell, ParamPorts, ParamRangeCell, ParamRanges, ParamState, RangeView,
+};
 use crate::node::param_event::ParamEvent;
-use tutti_units::ParamRange;
 
 /// A fade an edge's lane runs over [`DECLICK`](crate::DECLICK), counted from the
 /// lane's first block under it. It is a value the editor holds for the lane (a
@@ -129,7 +130,14 @@ impl EdgeGain {
 
     /// The range an edge gain gets until one is set: finite, so `w * s` cannot
     /// meet infinity, and polarity is allowed (about +18 dB either way).
-    pub const DEFAULT_RANGE: ParamRange = ParamRange::of(-8.0, 8.0);
+    ///
+    /// # Panics
+    ///
+    /// Never: the bounds are in order.
+    #[must_use]
+    pub fn default_range() -> LineRange<Gain> {
+        LineRange::new(Gain::new(-8.0), Gain::new(8.0)).expect("-8 is below 8")
+    }
 }
 
 /// Why an edge-gain control ([`Editor::set_edge_gain`](crate::Editor::set_edge_gain),
@@ -184,9 +192,9 @@ pub(crate) struct GainCell {
 
 impl GainCell {
     /// A cell holding `base` and `range`. Control side: allocates.
-    pub(crate) fn new(base: Gain, range: ParamRange) -> Self {
+    pub(crate) fn new(base: Gain, range: LineRange<Gain>) -> Self {
         let ranges = ParamRanges::new(ParamPorts::of(&[EdgeGain::ADDR]));
-        ranges.store(EdgeGain::ADDR, range);
+        ranges.store(EdgeGain::ADDR, RangeView::of_line(range));
         Self {
             base: Arc::new(AtomicF64::new(base.get())),
             range: ranges,
@@ -211,8 +219,8 @@ impl GainCell {
     }
 
     /// Publish `range`. Control side.
-    pub(crate) fn store_range(&self, range: ParamRange) {
-        self.range.store(EdgeGain::ADDR, range);
+    pub(crate) fn store_range(&self, range: LineRange<Gain>) {
+        self.range.store(EdgeGain::ADDR, RangeView::of_line(range));
     }
 
     /// Frees the ranges the audio thread has let go of; how many are still
@@ -699,7 +707,7 @@ mod tests {
     }
 
     fn lane(base: f32) -> (GainCell, SumLane<f32>) {
-        let cell = GainCell::new(amp(base), EdgeGain::DEFAULT_RANGE);
+        let cell = GainCell::new(amp(base), EdgeGain::default_range());
         (cell.clone(), SumLane::weighted(cell, false, 8))
     }
 
@@ -804,7 +812,7 @@ mod tests {
 
     #[test]
     fn the_cell_returns_what_was_stored() {
-        let cell = GainCell::new(amp(-1.5), EdgeGain::DEFAULT_RANGE);
+        let cell = GainCell::new(amp(-1.5), EdgeGain::default_range());
         assert_eq!(cell.load(), amp(-1.5));
         cell.store(amp(0.125));
         assert_eq!(cell.load(), amp(0.125));

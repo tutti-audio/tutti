@@ -126,7 +126,7 @@ fn an_entry_without_a_cell_commits_as_a_unity_lane() {
     exec.process(64, &transport, &[], &mut [&mut block[..]]);
     assert!(block.iter().all(|&x| x == 0.5), "the lane weighs unity");
     assert_eq!(ed.edge_gain(id), Some(tutti_units::Gain::UNITY));
-    assert_eq!(ed.edge_gain_range(id), Some(EdgeGain::DEFAULT_RANGE));
+    assert_eq!(ed.edge_gain_range(id), Some(EdgeGain::default_range()));
 }
 
 /// A const wired to a one-channel main output, committed and not yet applied.

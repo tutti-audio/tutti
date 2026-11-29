@@ -15,7 +15,6 @@ use tutti_graph::{
     Cx, Editor, Fade, FadeLaw, Io, Node, ParamIn, Prepare, Shape, Status, Unforkable,
 };
 use tutti_graph::{Edge, EdgeId, OutputPort, PortSink, PortSource};
-use tutti_units::ParamRange;
 use tutti_units::{Latency, SampleRate, Samples, UnitParam};
 
 struct Out;
@@ -89,7 +88,7 @@ fn every_edit_moves_the_revision_and_nothing_else_does() {
                 node: one,
                 param: UnitParam::Cutoff.into(),
             },
-            ParamRange::of(0.0, 1.0),
+            tutti_graph::testing::line(0.0, 1.0),
         )
         .expect("a node");
     });

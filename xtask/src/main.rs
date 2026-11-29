@@ -302,15 +302,13 @@ fn execute(step: &Step, ctx: &Ctx) -> Result<(), u8> {
                 Err(1)
             }
         }
-        Step::RequireCodeBuster => {
-            let out = process::Command::new("cb").arg("--version").output();
+        Step::RequireJscpd => {
+            let out = process::Command::new("jscpd").arg("--version").output();
             let version = out.map(|o| String::from_utf8_lossy(&o.stdout).into_owned());
-            if version.is_ok_and(|v| v.lines().next() == Some("cb 0.15.0")) {
+            if version.is_ok_and(|v| v.lines().next() == Some("jscpd 5.4.3")) {
                 Ok(())
             } else {
-                eprintln!(
-                    "code-buster 0.15.0 is not installed; run: cargo install code-buster --version 0.15.0 --locked"
-                );
+                eprintln!("jscpd 5.4.3 is not installed; run: npm install --global jscpd@5.4.3");
                 Err(1)
             }
         }

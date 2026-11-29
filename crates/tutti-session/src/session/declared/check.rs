@@ -364,7 +364,7 @@ fn acyclic<K: AppKey, F: PatchFloat>(
         .into_iter()
         .find(|(edge, ..)| cycle.contains(edge))
     {
-        return Err(PatchError::ModulationCycle { source, end });
+        return Err(PatchError::ModulationCycle { from: source, end });
     }
     // Only a cycle through a declared wire is the patch's; any other the
     // commit reports.

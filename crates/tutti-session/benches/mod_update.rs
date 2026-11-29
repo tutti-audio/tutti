@@ -30,7 +30,7 @@ use tutti_session::{
     SessionEvent, WireStart,
 };
 use tutti_units::Samples;
-use tutti_units::{Ballistics, BeatsPerCycle, Bipolar, Hz, Q, Seconds};
+use tutti_units::{Ballistics, BeatsPerCycle, Bipolar, Hz, LineRange, Q, Seconds};
 
 const UPDATES: usize = 2_000;
 
@@ -66,12 +66,13 @@ fn patch(
     d.extend([Mention::new(*names.last().expect("n > 0")).connect(MainOutput)]);
     if modulated {
         for (i, (filter, &lfo)) in filters.iter().zip(lfos).enumerate() {
-            let range = Hz::new(20.0)..=Hz::new(if i == 0 { hi } else { 20_000.0 });
+            let range = LineRange::new(Hz::new(20.0), Hz::new(if i == 0 { hi } else { 20_000.0 }))
+                .expect("20 is below the top");
             let lfo = ModulatorDecl::lfo(
                 lfo,
                 Lfo::sine().rate(BeatsPerCycle::new(0.25 + i as f64 / 64.0).expect("above zero")),
             );
-            d.extend([RangeDecl::new(filter.ends().cutoff(), range).unwrap()]);
+            d.extend([RangeDecl::new(filter.ends().cutoff(), range)]);
             d.extend([lfo.modulate(filter.ends().cutoff(), Bipolar::of(0.1))]);
             d.extend([lfo]);
         }

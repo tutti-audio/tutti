@@ -34,7 +34,7 @@ use tutti_graph::{
 use tutti_modulation::ControlProgram;
 use tutti_nodes::automation::ForeignLaneConfig;
 use tutti_plugin_host::PluginHandle;
-use tutti_units::ParamRange;
+use tutti_units::LineRange;
 #[path = "support/param_reads.rs"]
 mod param_reads;
 use param_reads::ParamReads as _;
@@ -235,7 +235,11 @@ fn an_export_renders_an_edit_made_in_the_plugin_as_live_does() {
     let held = ForeignLaneConfig::new(
         ParamId::new(0),
         ControlProgram::default(),
-        ParamRange::of(0.0, 1.0),
+        LineRange::new(
+            tutti_units::Normalized::of(0.0),
+            tutti_units::Normalized::of(1.0),
+        )
+        .expect("0 is below 1"),
     )
     .knob(Normalized::of(0.25))
     .build()

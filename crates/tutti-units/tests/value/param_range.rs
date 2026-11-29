@@ -1,39 +1,41 @@
-//! [`ParamRange`]: a bound is never NaN.
+//! [`LineRange`] and [`ArcRange`]: no end is NaN, a line is in order.
 
-use tutti_units::{ArcDegrees, Azimuth, ParamRange};
+use tutti_units::{ArcDegrees, ArcRange, Azimuth, Hz, LineRange, ParamRange};
 
-/// A NaN at either end is no range; an infinite end is a range; `of` is
-/// `new` for bounds that are not NaN.
+/// A NaN at either end is no line; an infinite end is a line; the ends come
+/// back as written.
 #[test]
-fn a_range_holds_no_nan_bound() {
-    assert_eq!(ParamRange::new(f64::NAN, 1.0), None);
-    assert_eq!(ParamRange::new(0.0, f64::NAN), None);
-    assert_eq!(ParamRange::new(f64::NAN, f64::NAN), None);
-    let open = ParamRange::new(f64::NEG_INFINITY, f64::INFINITY).expect("infinite bounds");
-    assert_eq!(open, ParamRange::UNBOUNDED);
-    let r = ParamRange::new(-1.0, 2.0).expect("finite bounds");
-    assert_eq!(r, ParamRange::of(-1.0, 2.0));
-    assert_eq!((r.min(), r.max()), (-1.0, 2.0));
+fn a_line_range_holds_no_nan_end() {
+    let hz = Hz::new;
+    assert_eq!(LineRange::new(hz(f64::NAN), hz(1.0)), None);
+    assert_eq!(LineRange::new(hz(0.0), hz(f64::NAN)), None);
+    assert_eq!(LineRange::new(hz(f64::NAN), hz(f64::NAN)), None);
+    let open = LineRange::new(hz(f64::NEG_INFINITY), hz(f64::INFINITY)).expect("infinite ends");
+    assert_eq!(ParamRange::from(open), ParamRange::UNBOUNDED);
+    let r = LineRange::new(hz(-1.0), hz(2.0)).expect("finite ends");
+    assert_eq!((r.lo(), r.hi()), (hz(-1.0), hz(2.0)));
 }
 
-/// `of` refuses a NaN bound by panicking, as a literal's error.
+/// A line is in order: `lo > hi` is no line, and `lo == hi` is a point.
 #[test]
-#[should_panic(expected = "not NaN")]
-fn of_panics_on_a_nan_bound() {
-    let _ = ParamRange::of(f64::NAN, 0.0);
+fn a_line_range_is_in_order() {
+    let hz = Hz::new;
+    assert_eq!(LineRange::new(hz(2.0), hz(1.0)), None);
+    assert!(LineRange::new(hz(1.0), hz(1.0)).is_some());
 }
 
-/// **An arc holds no NaN bound**: a NaN centre or half-span, or an infinite
-/// centre with an infinite half-span (`inf - inf`), is no arc.
+/// **An arc holds no NaN and no infinite centre**: a NaN centre or half-span is
+/// no arc; an infinite half-span is the whole circle.
 #[test]
-fn an_arc_holds_no_nan_bound() {
+fn an_arc_holds_no_nan_end() {
     let deg = ArcDegrees::new;
-    assert_eq!(ParamRange::arc(Azimuth::new(f64::NAN), deg(20.0)), None);
-    assert_eq!(ParamRange::arc(Azimuth::new(0.0), deg(f64::NAN)), None);
+    assert_eq!(ArcRange::new(Azimuth::new(f64::NAN), deg(20.0)), None);
+    assert_eq!(ArcRange::new(Azimuth::new(0.0), deg(f64::NAN)), None);
+    assert_eq!(ArcRange::new(Azimuth::new(f64::INFINITY), deg(20.0)), None);
+    assert!(ArcRange::new(Azimuth::new(0.0), deg(f64::INFINITY)).is_some());
+    let behind = ArcRange::new(Azimuth::new(180.0), deg(-20.0)).expect("a finite arc");
     assert_eq!(
-        ParamRange::arc(Azimuth::new(f64::INFINITY), deg(f64::INFINITY)),
-        None
+        (behind.centre(), behind.half()),
+        (Azimuth::new(180.0), deg(20.0))
     );
-    let behind = ParamRange::arc(Azimuth::new(180.0), deg(20.0)).expect("a finite arc");
-    assert_eq!((behind.min(), behind.max()), (160.0, 200.0));
 }
