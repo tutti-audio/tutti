@@ -4,9 +4,11 @@
 use std::num::NonZeroU32;
 
 use tutti_buffers::{ChannelLayout, InterleavedMut};
-use tutti_graph::{Cx, Event, ForkByClone, Io, Node, Offset, OutEvents, Prepare, Shape, Status};
+use tutti_graph::{
+    Cx, Event, ForkByClone, Io, MAX_PORTS, Node, Offset, OutEvents, Prepare, Shape, Status,
+};
 use tutti_nodes::testing::Const;
-use tutti_session::{NodeDecl, ReplaceRefused, Session, SessionEvent};
+use tutti_session::{NodeDecl, PatchError, ReplaceRefused, Session, SessionEvent};
 use tutti_ump::Ump;
 use tutti_units::SampleRate;
 
@@ -90,11 +92,11 @@ fn a_parked_swap_is_reported_under_the_declared_key() {
     );
 }
 
-/// **A parked swap over another shape fails under its key when it lands**: the
-/// shapes are checked when the swap lands, and `ReplaceFailed` names the declared
-/// key with `ShapeChanged`.
-#[test]
-fn a_parked_swap_that_fails_is_reported_under_the_declared_key() {
+/// "w" declared as a `Wide` of no event ports, then put through a rate change
+/// and redeclared with one: the swap parks, and the shapes it is checked
+/// against when it lands differ. The session, and what the updates after the
+/// swap reported.
+fn swap_refused_on_landing() -> (Session, Vec<SessionEvent>) {
     let mut s = session();
     s.patch(NodeDecl::new("w", ForkByClone(Wide { events: 0 })))
         .expect("patches");
@@ -102,8 +104,16 @@ fn a_parked_swap_that_fails_is_reported_under_the_declared_key() {
     s.set_sample_rate(SampleRate::SR_44K1).unwrap();
     s.patch(NodeDecl::new("w", ForkByClone(Wide { events: 1 })))
         .expect("accepted: the shapes are checked when it lands");
-
     let events = run(&mut s, 8);
+    (s, events)
+}
+
+/// **A parked swap over another shape fails under its key when it lands**: the
+/// shapes are checked when the swap lands, and `ReplaceFailed` names the declared
+/// key with `ShapeChanged`.
+#[test]
+fn a_parked_swap_that_fails_is_reported_under_the_declared_key() {
+    let (_, events) = swap_refused_on_landing();
     let failed: Vec<_> = events
         .iter()
         .filter_map(|e| match e {
@@ -117,6 +127,34 @@ fn a_parked_swap_that_fails_is_reported_under_the_declared_key() {
             [("w", ReplaceRefused::ShapeChanged { .. })]
         ),
         "{events:?}"
+    );
+}
+
+/// **A swap refused when it lands leaves the key's declaration unmet, so the
+/// same patch tries the swap again.** The session reads the declaration the
+/// node runs, not the one the refused swap asked for: the second patch is not
+/// "unchanged" and reports the refusal at the call (`unconverged`, under the
+/// key). Reading the new declaration instead would leave the node on its old
+/// shape and the app told nothing.
+#[test]
+fn a_swap_refused_on_landing_is_tried_again_by_the_same_patch() {
+    let (mut s, events) = swap_refused_on_landing();
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(e, SessionEvent::ReplaceFailed { key: "w", .. })),
+        "{events:?}"
+    );
+
+    let again = s
+        .patch(NodeDecl::new("w", ForkByClone(Wide { events: 1 })))
+        .expect("patches");
+    assert!(
+        matches!(
+            again.unconverged.as_slice(),
+            [("w", ReplaceRefused::ShapeChanged { .. })]
+        ),
+        "the declaration is still unmet: {again:?}"
     );
 }
 
@@ -222,4 +260,34 @@ fn a_loss_at_a_declared_port_names_the_key_and_one_at_a_keyless_node_is_counted_
         })
         .collect();
     assert_eq!(elsewhere, [2], "{events:?}");
+}
+
+/// **A node with more ports than the graph compiles is refused at the call,
+/// by its key**, not accepted and then refused by every commit: the widest
+/// side is one past `MAX_PORTS` and the session is left as it was.
+#[test]
+fn a_node_with_too_many_ports_is_refused_by_its_key() {
+    let mut s = session();
+    let wide = MAX_PORTS as u16 + 1;
+    assert_eq!(
+        s.patch(NodeDecl::new("w", ForkByClone(Wide { events: wide })))
+            .unwrap_err(),
+        PatchError::TooManyPorts {
+            key: "w",
+            count: usize::from(wide),
+        }
+    );
+    assert!(
+        s.key::<ForkByClone<Wide>>(&"w").is_err(),
+        "nothing was declared"
+    );
+    let events = run(&mut s, 4);
+    assert!(
+        !events
+            .iter()
+            .any(|e| matches!(e, SessionEvent::CommitRefused(_))),
+        "{events:?}"
+    );
+    s.patch(NodeDecl::new("w", ForkByClone(Wide { events: wide - 1 })))
+        .expect("the limit itself is taken");
 }

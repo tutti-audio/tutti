@@ -159,7 +159,24 @@ impl<K: AppKey, C: Clock> Session<K, C> {
     pub fn run_phase(&mut self, phase: Phase, cx: PhaseCx, out: &mut Vec<SessionEvent<K>>) {
         let mut found: Vec<SessionEvent<NodeKey>> = Vec::new();
         self.run_phase_raw(phase, cx, &mut found);
+        let from = out.len();
         SessionEvent::<NodeKey>::hand_over(found, |node| self.declared.names.of(node), out);
+        for event in &out[from..] {
+            match event {
+                SessionEvent::Replaced { key } => self.declared.swap_ended(key, Ok(())),
+                SessionEvent::ReplaceFailed { key, refused } => {
+                    self.declared.swap_ended(key, Err(refused));
+                }
+                _ => {}
+            }
+        }
+        let problems = std::mem::take(&mut self.mods.reported);
+        out.extend(
+            problems
+                .iter()
+                .filter_map(|problem| self.mod_problem(problem))
+                .map(SessionEvent::Modulation),
+        );
         if phase == Phase::Reclaim {
             self.declared.names.forget_leaving();
         }
@@ -225,7 +242,7 @@ impl<K: AppKey, C: Clock> Session<K, C> {
                 self.values.publish_pending();
                 self.graph.apply_controls();
                 self.declared.close_takes();
-                self.mods.modulation_phase(&mut self.graph, cx.now, out);
+                self.mods.modulation_phase(&mut self.graph, cx.now);
             }
             Phase::MidiOut => {
                 if self.midi.out_phase(&mut self.graph, cx.now) {

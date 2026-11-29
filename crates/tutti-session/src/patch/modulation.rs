@@ -20,8 +20,13 @@ use std::any::TypeId;
 use std::fmt;
 use std::marker::PhantomData;
 use std::sync::Arc;
+use std::time::Duration;
 
-use tutti_modulation::{Law, Lfo, Macro, NoteEnvelope, Polarity, SignalKind, TimeSource};
+use thiserror::Error;
+use tutti_graph::PassError;
+use tutti_modulation::{
+    Law, Lfo, Macro, NoteEnvelope, Polarity, ProgramCompileError, SignalKind, TimeSource,
+};
 use tutti_nodes::automation::Trajectory;
 use tutti_units::ParamRange;
 use tutti_units::{Ballistics, Bipolar, UnitAddr};
@@ -50,6 +55,74 @@ pub enum End<K> {
     /// A parameter of the plugin declared under the key, by its id.
     #[cfg(feature = "plugin")]
     Plugin(K, ParamId),
+}
+
+/// One reason a patch's modulation is not doing what was declared, as
+/// [`Session::modulation_problems`](crate::Session::modulation_problems) lists it: the keys the patch declared it
+/// under.
+#[derive(Clone, Debug, PartialEq, Error)]
+#[non_exhaustive]
+pub enum ModProblem<K> {
+    /// The declarations do not compile.
+    #[error("modulation does not compile: {cause}")]
+    Uncompilable {
+        /// Why.
+        cause: ProgramCompileError,
+        /// The end the cause names, or the one of the route it names.
+        at: Option<End<K>>,
+    },
+    /// A route from a source whose input is downstream of the route's own end:
+    /// its edge would close a cycle. The patch refuses the cycles its own
+    /// declarations make ([`PatchError::ModulationCycle`](crate::PatchError)); this
+    /// one closes later, through an edge made by hand (`Graph::connect`) after
+    /// the patch.
+    #[error("the route from {source:?} into {end:?} closes a cycle")]
+    Cycle {
+        /// The route's source.
+        source: K,
+        /// The route's end.
+        end: End<K>,
+    },
+    /// A param end whose node does not have the param now. The patch refuses a
+    /// node of another config type
+    /// ([`PatchError::NoSuchParam`](crate::PatchError)); this arises later, for a
+    /// param the config declares only when it gives a value (an `Option` param
+    /// left out), or a node swapped by hand.
+    #[error("{end:?} is not a param its node declares")]
+    NoSuchParam {
+        /// The end.
+        end: End<K>,
+    },
+    /// A mix end on a node with no pass: the dry side of the mix would be a
+    /// guess.
+    #[error("no mix without a pass at {end:?}: {error}")]
+    Unplaced {
+        /// The end.
+        end: End<K>,
+        /// What the node would need to declare.
+        error: PassError,
+    },
+    /// A note envelope fed from an event output its node does not have.
+    #[error("{source:?} has a feed it cannot take")]
+    WrongFeed {
+        /// The source.
+        source: K,
+    },
+    /// An end the last apply could not resolve: no node, or a node not
+    /// committed yet.
+    #[error("{end:?} is unresolved after {waited:?}")]
+    Unresolved {
+        /// The end.
+        end: End<K>,
+        /// How long it has been unresolved, as of the last apply.
+        waited: Duration,
+    },
+    /// A follower the last apply could not feed.
+    #[error("{source:?} cannot be fed: its node is not there")]
+    Unfed {
+        /// The source.
+        source: K,
+    },
 }
 
 pub(crate) mod sealed {

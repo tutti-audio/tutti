@@ -70,6 +70,7 @@ enum midi_port::PortCause
 enum modulation::state::Problem
 enum patch::KeyError
 enum patch::modulation::End
+enum patch::modulation::ModProblem
 enum patch::modulation::sealed::Placed
 enum patch::wire::WireEnds
 enum peer::PeerError
@@ -103,7 +104,6 @@ enum sampler::SamplerError
 enum session::declared::InletLeaseError
 enum session::declared::PatchError
 enum session::declared::instrument::LeaseError
-enum session::declared::modulation::ModProblem
 enum session::declared::modulation::ModTargetError
 enum session::declared::plugin::PluginPatchError
 enum session::event::SessionEvent

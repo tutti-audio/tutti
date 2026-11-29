@@ -4,7 +4,7 @@
 //! not in them: a patch neither keeps nor removes it.
 
 use std::any::{Any, TypeId};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt;
 
 use thiserror::Error;
@@ -42,13 +42,14 @@ mod modulation;
 #[cfg(feature = "plugin")]
 mod plugin;
 mod section;
+mod swaps;
 mod wire;
 use check::check;
 #[cfg(feature = "midi")]
 pub use instrument::LeaseError;
 use instrument::{NewParts, Parts};
+pub use modulation::ModTargetError;
 use modulation::{KeptMods, check_mods};
-pub use modulation::{ModProblem, ModTargetError};
 #[cfg(feature = "plugin")]
 pub use plugin::PluginPatchError;
 use section::{Decided, KeptSection, Kind, decide};
@@ -281,6 +282,19 @@ pub enum PatchError<K> {
     /// `ForkByClone` node's `PartialEq`): every patch would rebuild it.
     #[error("{0:?} declares a config that is not equal to itself")]
     UnequalToItself(K),
+    /// The key's node has more ports on one side than a node can have
+    /// ([`MAX_PORTS`](tutti_graph::MAX_PORTS)): audio channels or event ports,
+    /// in or out. The graph could not compile it.
+    #[error(
+        "{key:?} has {count} ports on one side; the limit is {}",
+        tutti_graph::MAX_PORTS
+    )]
+    TooManyPorts {
+        /// The key.
+        key: K,
+        /// The widest side's count.
+        count: usize,
+    },
     /// The key declares a [`Capture`] that is spent: another
     /// node took its ring, or the patch declares it under two keys. It is
     /// opened again ([`Session::open_input`](crate::Session::open_input)).
@@ -440,6 +454,20 @@ impl<K: Ord, F: PatchFloat> Planned<K, F> {
 pub(crate) struct Stored<F: PatchFloat> {
     pub(crate) node: NodeKey,
     pub(crate) declaration: Declaration<Graph<F>>,
+    /// The declaration each swap of the node that waits out a re-prepare
+    /// replaced, in request order: the one that runs once the swap is refused
+    /// when it lands.
+    pub(crate) waiting: VecDeque<Declaration<Graph<F>>>,
+}
+
+impl<F: PatchFloat> Stored<F> {
+    fn new(node: NodeKey, declaration: Declaration<Graph<F>>) -> Self {
+        Self {
+            node,
+            declaration,
+            waiting: VecDeque::new(),
+        }
+    }
 }
 
 /// The declarations of the last patch, by app key. Control side only.
@@ -1164,13 +1192,7 @@ impl<K: AppKey, C: Clock> Session<K, C> {
                 if let (Some(parts), Some(main)) = (parts, main) {
                     self.add_parts(kept, key.clone(), id, main, parts);
                 }
-                kept.nodes.insert(
-                    key,
-                    Stored {
-                        node: id,
-                        declaration,
-                    },
-                );
+                kept.nodes.insert(key, Stored::new(id, declaration));
             }
             Fate::Readd(mut built) => {
                 // Taking out a node that is gone finds nothing.
@@ -1191,13 +1213,7 @@ impl<K: AppKey, C: Clock> Session<K, C> {
                     self.add_parts(kept, key.clone(), id, main, parts);
                 }
                 patched.readded.push(key.clone());
-                kept.nodes.insert(
-                    key,
-                    Stored {
-                        node: id,
-                        declaration,
-                    },
-                );
+                kept.nodes.insert(key, Stored::new(id, declaration));
             }
             Fate::Swap(mut built) => {
                 let old = kept.nodes.get_mut(&key).expect("a swap has its old node");
@@ -1215,8 +1231,9 @@ impl<K: AppKey, C: Clock> Session<K, C> {
                         if let Some(writer) = writer {
                             kept.lends.insert(key.clone(), Lend::of(writer));
                         }
+                        let waits = self.graph.is_parked(old.node);
+                        kept.swapped(&key, declaration, waits);
                         patched.rebuilt.push(key);
-                        old.declaration = declaration;
                     }
                     Err(refused) => patched.unconverged.push((key, refused)),
                 }

@@ -93,7 +93,7 @@ impl<F: Float> Graph<F> {
             self.take_rewired()
                 .into_iter()
                 .map(|r| SessionEvent::Rewired {
-                    node: r.node,
+                    key: r.node,
                     was: r.was,
                     now: r.now,
                 }),
