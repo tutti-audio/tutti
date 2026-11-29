@@ -64,8 +64,8 @@ fn a_delays_changed_layout_rebuilds_it() {
 }
 
 /// **`Session::node` reads a declared node's shape by its key**: the delay's
-/// one input and one output, no event input and no tail past its longest
-/// delay; an undeclared key is `Undeclared` and a node removed by hand `Gone`.
+/// one input and one output, no event input and no latency; an undeclared key
+/// is `Undeclared` and a node removed by hand `Gone`.
 #[test]
 fn a_declared_nodes_facts_are_read_by_its_key() {
     let mut s = session();
