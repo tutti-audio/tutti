@@ -1042,9 +1042,12 @@ fn channel_mode_messages_are_not_chased() {
 /// restores**: after it, a render that starts later chases Modulation (with its
 /// LSB), Expression 127, the pedals, the pressure and the bend at their reset
 /// values, not the values set before it; the program, Volume, Pan and a
-/// parameter set before it are still chased, another channel is untouched, the
-/// reset itself is never sent, and a start before it chases the old values. A
-/// setter on the reset's beat after it, and one after it, win over it.
+/// parameter set before it are still chased, another channel and another Group
+/// are untouched, the reset itself is never sent, and a start before it chases
+/// the old values. A setter on the reset's beat after it, and one after it, win
+/// over it; one on its beat before it loses. A second reset restores the same
+/// values again, and a start exactly on a reset's beat plays it live over the
+/// values chased from before it, never chased as well.
 #[test]
 fn a_chase_past_reset_all_controllers_restores_its_values() {
     let (g, c0, c1) = (MidiGroup::FIRST, MidiChannel::FIRST, MidiChannel::of(1));
@@ -1053,6 +1056,11 @@ fn a_chase_past_reset_all_controllers_restores_its_values() {
     let program = midi::program_change(a0, 5, None);
     let range = midi::registered(a0, Rpn::PITCH_BEND_SENSITIVITY, 0x1800_0000);
     let beat = |b: u64| b * 24_000;
+    let other_group = midi::cc(
+        Address::new(MidiGroup::of(1), c0),
+        CCNumber::of(1),
+        0x4000_0000,
+    );
     let events = vec![
         at(beat(1), program),
         at(beat(1), range),
@@ -1064,6 +1072,8 @@ fn a_chase_past_reset_all_controllers_restores_its_values() {
         at(beat(1), cc(c0, 64, 0xFFFF_FFFF)),
         at(beat(1), midi::channel_pressure(a0, 0x3000_0000)),
         at(beat(1), cc(c1, 1, 0x4000_0000)),
+        at(beat(1), other_group),
+        at(beat(2), cc(c0, 11, 0x2000_0000)),
         at(beat(2), cc(c0, 121, 0)),
     ];
     let heard_from = |frame: u64, after: &[TimedMidiEvent]| {
@@ -1091,23 +1101,23 @@ fn a_chase_past_reset_all_controllers_restores_its_values() {
         midi::channel_pressure(a0, 0),
         bend(0, 0x8000_0000),
         cc(c1, 1, 0x4000_0000),
+        other_group,
     ];
     assert_eq!(heard_from(beat(3), &[]), reset);
-    assert_eq!(
-        heard_from(beat(1) + beat(1) / 2, &[]),
-        vec![
-            program,
-            range,
-            cc(c0, 1, 0x4000_0000),
-            cc(c0, 7, 0x5000_0000),
-            cc(c0, 10, 0x2000_0000),
-            cc(c0, 11, 0x1000_0000),
-            cc(c0, 64, 0xFFFF_FFFF),
-            midi::channel_pressure(a0, 0x3000_0000),
-            bend(0, 0x7000_0000),
-            cc(c1, 1, 0x4000_0000),
-        ]
-    );
+    let before = vec![
+        program,
+        range,
+        cc(c0, 1, 0x4000_0000),
+        cc(c0, 7, 0x5000_0000),
+        cc(c0, 10, 0x2000_0000),
+        cc(c0, 11, 0x1000_0000),
+        cc(c0, 64, 0xFFFF_FFFF),
+        midi::channel_pressure(a0, 0x3000_0000),
+        bend(0, 0x7000_0000),
+        cc(c1, 1, 0x4000_0000),
+        other_group,
+    ];
+    assert_eq!(heard_from(beat(1) + beat(1) / 2, &[]), before);
     let after = [
         at(beat(2), cc(c0, 1, 0x2000_0000)),
         at(beat(2) + beat(1) / 2, bend(0, 0x6000_0000)),
@@ -1116,6 +1126,21 @@ fn a_chase_past_reset_all_controllers_restores_its_values() {
     wins[2] = cc(c0, 1, 0x2000_0000);
     wins[13] = bend(0, 0x6000_0000);
     assert_eq!(heard_from(beat(3), &after), wins);
+    // A second reset restores the same values again: what was set between
+    // them loses, and a start between them chases it.
+    let between = [
+        at(beat(2) + beat(1) / 4, cc(c0, 1, 0x2000_0000)),
+        at(beat(2) + beat(1) / 2, cc(c0, 121, 0)),
+    ];
+    assert_eq!(heard_from(beat(3), &between), reset);
+    let mut mid = reset.clone();
+    mid[2] = cc(c0, 1, 0x2000_0000);
+    assert_eq!(heard_from(beat(2) + beat(1) / 3, &between), mid);
+    // A start exactly on the reset's beat plays what is on it live, in order:
+    // the chase is of before it, so the reset is neither lost nor chased.
+    let mut live = before.clone();
+    live.extend([cc(c0, 11, 0x2000_0000), cc(c0, 121, 0)]);
+    assert_eq!(heard_from(beat(2), &[]), live);
 }
 
 /// **A chase larger than the port is cut short, and what is cut is counted.**

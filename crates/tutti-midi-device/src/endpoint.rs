@@ -322,10 +322,11 @@ impl FunctionBlock {
         }
     }
 
-    /// Block 0 from Group 1 over `groups`: active, bidirectional, no hint and
-    /// no MIDI 1.0 port. Group 1 and at most 16 Groups never run past Group 16,
-    /// so the builder's checks have nothing to refuse.
-    pub(crate) const fn first(groups: GroupSpan) -> Self {
+    /// Block 0 from Group 1 over `groups`: active, bidirectional, no hint, no
+    /// MIDI 1.0 port, declaring the MIDI-CI version `ci`. Group 1 and at most 16
+    /// Groups never run past Group 16, so the builder's checks have nothing to
+    /// refuse.
+    pub(crate) const fn first(groups: GroupSpan, ci: Option<CiVersion>) -> Self {
         Self {
             id: FunctionBlockId::of(0),
             active: true,
@@ -334,7 +335,7 @@ impl FunctionBlock {
             midi1: Midi1Port::No,
             first_group: FirstGroup::of(0),
             groups,
-            midi_ci_version: None,
+            midi_ci_version: ci,
             max_sysex8_streams: Sysex8StreamCount::new(0),
             name: None,
         }
@@ -344,7 +345,7 @@ impl FunctionBlock {
     /// over Group 1 alone, a MIDI 1.0 port of unrestricted bandwidth, with a
     /// UI hint of both.
     pub(crate) const fn inferred() -> Self {
-        let mut block = Self::first(GroupSpan::of(1));
+        let mut block = Self::first(GroupSpan::of(1), None);
         block.ui_hint = UiHint::Both;
         block.midi1 = Midi1Port::Unrestricted;
         block
@@ -694,14 +695,16 @@ impl Endpoint {
 
     /// The Endpoint a MIDI application presents for a port over `groups` from
     /// Group 1: UMP version 1.1, declaring `supports`, and one static, active,
-    /// bidirectional Function Block, number 0, over those Groups. Its identity and names are the
-    /// application's ([`identified`](Self::identified),
+    /// bidirectional Function Block, number 0, over those Groups. The block
+    /// declares the MIDI-CI Message Version/Format `ci` runs on it (M2-104
+    /// §7.1.8: `None` is "none or unknown", the field's 0). Its identity and
+    /// names are the application's ([`identified`](Self::identified),
     /// [`named`](Self::named)).
     #[must_use]
-    pub fn local(supports: Supports, groups: GroupSpan) -> Self {
+    pub fn local(supports: Supports, groups: GroupSpan, ci: Option<CiVersion>) -> Self {
         Self::new(supports)
             .static_blocks(true)
-            .block(FunctionBlock::first(groups))
+            .block(FunctionBlock::first(groups, ci))
     }
 
     /// An Endpoint with nothing known, for a discoverer to fill.

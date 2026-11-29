@@ -19,6 +19,8 @@ use tutti_ump::{BendValue, ControlValue};
 use tutti_ump::{CCNumber, NoteNumber, RegisteredData, Rpn, U7, U14, Voice2};
 use tutti_units::{Bipolar, Cents, Normalized, Pan, Seconds, Semitones};
 
+use crate::Controller;
+
 /// What a full Modulation Wheel spans until RPN 5 says otherwise: General MIDI
 /// 2 section 3.4.4, default 00H/40H (+/-50 cents) (MSB semitones, LSB
 /// 100/128 cent: 64 of them).
@@ -130,27 +132,8 @@ impl ChannelState {
         }
     }
 
-    /// Reset All Controllers (RP-015): each state of
-    /// [`tutti_ump::ChannelState::RESET_ALL_CONTROLLERS`] this value holds takes its
-    /// [`reset_value`](tutti_ump::ChannelState::reset_value), and Portamento goes
-    /// off. The parameters, Volume, Pan and the Legato Footswitch stay. The pedals
-    /// are the note logic's and the pitch wheel centres in
-    /// [`VoiceAllocator`](crate::VoiceAllocator), which tells the instrument.
-    pub(crate) fn reset_controllers(&mut self) {
-        for state in tutti_ump::ChannelState::RESET_ALL_CONTROLLERS {
-            match state.reset_value() {
-                Some(Voice2::ControlChange { controller, value }) => {
-                    self.control(controller, value.to_u7());
-                }
-                Some(Voice2::ChannelPressure(value)) => self.set_pressure(value.normalized()),
-                _ => {}
-            }
-        }
-        self.portamento = false;
-    }
-
     /// Sets what Control Change `controller` at `value` sets in the value, if
-    /// it is one of the 14-bit controllers or Portamento Time. A Note On or the
+    /// it is one of the 14-bit controllers, Portamento On/Off or Portamento Time. A Note On or the
     /// notes are never its business.
     pub(crate) fn control(&mut self, controller: CCNumber, value: U7) {
         match controller {
@@ -162,6 +145,7 @@ impl ChannelState {
             PAN_LSB => self.pan = with_lsb(self.pan, value),
             CCNumber::EXPRESSION => self.expression = with_msb(value),
             EXPRESSION_LSB => self.expression = with_lsb(self.expression, value),
+            CCNumber::PORTAMENTO_SWITCH => self.portamento = Controller::pedal(value),
             CCNumber::PORTAMENTO_TIME => self.portamento_time = with_msb(value),
             PORTAMENTO_TIME_LSB => {
                 self.portamento_time = with_lsb(self.portamento_time, value);
@@ -445,42 +429,6 @@ mod tests {
         let mut c = ChannelState::new(Semitones::new(2.0));
         c.control(CCNumber::PAN, U7::of(controller));
         c.pan()
-    }
-
-    /// RP-015: Reset All Controllers returns exactly the states of
-    /// `RESET_ALL_CONTROLLERS` this value holds (Modulation and Expression with their
-    /// LSBs, pressure, Portamento off) to a fresh channel's, and leaves Volume,
-    /// Pan, the Modulation Depth Range and the other controllers as they were.
-    #[test]
-    fn reset_all_controllers_returns_the_listed_states_and_keeps_the_rest() {
-        let fresh = ChannelState::new(Semitones::new(2.0));
-        let mut c = fresh;
-        for (controller, value) in [
-            (CCNumber::MOD_WHEEL, 64),
-            (CCNumber::MOD_WHEEL.lsb().unwrap(), 5),
-            (CCNumber::EXPRESSION, 40),
-            (CCNumber::EXPRESSION.lsb().unwrap(), 3),
-            (CCNumber::VOLUME, 90),
-            (CCNumber::PAN, 30),
-            (CCNumber::PORTAMENTO_TIME, 20),
-        ] {
-            c.control(controller, U7::of(value));
-        }
-        c.set_pressure(Normalized::of(0.5));
-        c.portamento = true;
-        c.set_modulation_range(RegisteredData::new(U7::of(3), U7::of(0)));
-        let (volume, pan, range, glide) =
-            (c.volume(), c.pan(), c.modulation_range(), c.portamento_time);
-        c.reset_controllers();
-        assert_eq!(c.modulation, fresh.modulation);
-        assert_eq!(c.expression, fresh.expression);
-        assert_eq!(c.pressure(), fresh.pressure());
-        assert!(!c.portamento());
-        assert_eq!(c.volume(), volume);
-        assert_eq!(c.pan(), pan);
-        assert_eq!(c.modulation_range(), range);
-        assert_eq!(c.portamento_time, glide);
-        assert_ne!(volume, fresh.volume());
     }
 
     /// RP-036: 64 (40H) is centre, values 0 and 1 both pan hard left, and

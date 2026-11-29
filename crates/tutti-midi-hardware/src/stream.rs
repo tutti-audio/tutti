@@ -76,7 +76,7 @@ use std::sync::Arc;
 use tutti_platform::Instant;
 
 use tutti_graph::Offset;
-use tutti_midi_ci::{ProfileOffer, ResourceStore};
+use tutti_midi_ci::{CI_VERSION, ProfileOffer, ResourceStore};
 use tutti_midi_device::{
     Capabilities, DiscoveryAction, DiscoveryEnding, Endpoint, EndpointDiscovery, EndpointReply,
     IdentityInquiry, InquiryAction, Learned, Supports,
@@ -920,7 +920,7 @@ impl UmpNegotiation {
             return None;
         }
         let was = self.answering.take();
-        let mut endpoint = Endpoint::local(self.supports(), now.groups)
+        let mut endpoint = Endpoint::local(self.supports(), now.groups, Some(CI_VERSION))
             .identified(now.identity.device)
             .named(now.identity.name);
         if let Some(id) = now.identity.instance {
