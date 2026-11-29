@@ -62,10 +62,9 @@ use tutti_units::{Gain, Samples, UnitAddr, UnitParam};
 
 use crate::exec::lane::{Progress, declick_between, fade_in, ramp_in};
 use crate::model::spec::EventOutputPort;
-use crate::node::param::{
-    EffectiveCell, ParamPorts, ParamRange, ParamRangeCell, ParamRanges, ParamState,
-};
+use crate::node::param::{EffectiveCell, ParamPorts, ParamRangeCell, ParamRanges, ParamState};
 use crate::node::param_event::ParamEvent;
+use tutti_units::ParamRange;
 
 /// A fade an edge's lane runs over [`DECLICK`](crate::DECLICK), counted from the
 /// lane's first block under it. It is a value the editor holds for the lane (a

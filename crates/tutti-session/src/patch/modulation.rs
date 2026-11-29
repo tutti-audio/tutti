@@ -22,9 +22,9 @@ use std::marker::PhantomData;
 use std::ops::RangeInclusive;
 use std::sync::Arc;
 
-use tutti_graph::ParamRange;
 use tutti_modulation::{Law, Lfo, Macro, NoteEnvelope, Polarity, SignalKind, TimeSource};
 use tutti_nodes::automation::Trajectory;
+use tutti_units::ParamRange;
 use tutti_units::{Ballistics, Bipolar, UnitAddr};
 #[cfg(feature = "plugin")]
 use tutti_units::{Normalized, ParamId};
@@ -56,7 +56,7 @@ pub enum End<K> {
 pub(crate) mod sealed {
     use std::any::TypeId;
 
-    use tutti_graph::ParamRange;
+    use tutti_units::ParamRange;
 
     #[cfg(feature = "plugin")]
     use tutti_units::ParamId;

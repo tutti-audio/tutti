@@ -8,12 +8,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use thiserror::Error;
-use tutti_graph::{EventOutputPort, NodeKey, ParamRange, PassError};
+use tutti_graph::{EventOutputPort, NodeKey, PassError};
 use tutti_modulation::{
     Law, Polarity, ProgramCompileError, RouteDecl, RouteKey, Scale, SignalKind, SourceKey,
     TargetDecl, TargetKey, TimeSource,
 };
 use tutti_rt::Param;
+use tutti_units::ParamRange;
 use tutti_units::{Bipolar, ParamAddr};
 
 use super::wire::{KeptWire, Resolved as Wire, Role};
@@ -79,7 +80,7 @@ struct KeptRoute {
 /// the cell at, and the target they are named by.
 struct KeptRange {
     cell: Arc<Bounds>,
-    declared: (f64, f64),
+    declared: ParamRange,
     target: TargetKey,
 }
 
@@ -438,8 +439,7 @@ impl<K: AppKey, F: PatchFloat> Kept<K, F> {
             let range = resolved.ends[&end];
             next.named.targets.insert(target, end);
             targets.entry(target).or_insert(TargetDecl {
-                min: range.min(),
-                max: range.max(),
+                range,
                 automation: None,
             });
             target
@@ -447,7 +447,7 @@ impl<K: AppKey, F: PatchFloat> Kept<K, F> {
         let mut slots = Vec::new();
         for r in &mods.ranges {
             let target = declare(&r.at, &mut next, &mut targets);
-            let declared = (r.bounds.min(), r.bounds.max());
+            let declared = r.bounds;
             let end = r.at.end();
             let bounds = match old.ranges.remove(&end) {
                 Some(kept) => {
@@ -458,9 +458,8 @@ impl<K: AppKey, F: PatchFloat> Kept<K, F> {
                 }
                 None => Declared::new(declared, &next.edited),
             };
-            let (min, max) = bounds.get();
             let decl = targets.get_mut(&target).expect("declared just above");
-            (decl.min, decl.max) = (min, max);
+            decl.range = bounds.get();
             let id = SlotId::Range(target);
             (r.provide)(table, id, Arc::clone(&bounds));
             slots.push(id);

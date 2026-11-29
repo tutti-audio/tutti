@@ -10,13 +10,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use tutti_buffers::ChannelLayout;
-use tutti_graph::{
-    EdgeId, EventInputPort, EventOutputPort, NodeKey, NodeMix, ParamIn, ParamRange, PassError,
-};
+use tutti_graph::{EdgeId, EventInputPort, EventOutputPort, NodeKey, NodeMix, ParamIn, PassError};
 use tutti_modulation::{
     Compiled, ControlProgram, Declarations, ProgramCompileError, SignalSource, SourceKey, TargetKey,
 };
 use tutti_rt::ParamCell;
+use tutti_units::ParamRange;
 use tutti_units::{Normalized, ParamId};
 
 /// What a target's lane drives.
@@ -157,15 +156,12 @@ pub(crate) fn lower(
             .iter()
             .find(|(k, _)| *k == target)
             .expect("a compiled target is declared: compile refuses it (UndeclaredTarget)");
-        let (min, max) = (t.min, t.max);
-        let range = ParamRange::new(min, max)
-            .expect("a compiled target has no NaN bound: compile refuses it (NanRange)");
         lanes.insert(
             target,
             LanePlan {
                 resolved,
                 program: program.clone(),
-                range,
+                range: t.range,
             },
         );
     }

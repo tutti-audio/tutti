@@ -90,7 +90,7 @@ impl PatchedMods {
         }
         for (key, target) in &mut self.targets {
             if let Some(bounds) = self.live.bounds.get(key) {
-                (target.min, target.max) = bounds.get();
+                target.range = bounds.get();
             }
             if let Some((cell, open)) = self.live.automation.get(key) {
                 target.automation = (!open.get()).then(|| cell.curve());

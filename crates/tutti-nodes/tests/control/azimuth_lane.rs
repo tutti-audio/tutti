@@ -15,7 +15,7 @@ use tutti_buffers::{ChannelLayout, MaxBlock};
 use tutti_curve::{Breakpoint, Law, Trajectory};
 use tutti_graph::{
     Cx, Editor, EventOutputPort, Executor, ForkByClone, Io, Node, NodeKey, ParamIn, ParamInput,
-    ParamRange, Prepare, Shape, Status, TransportChanges, TransportPosition,
+    Prepare, Shape, Status, TransportChanges, TransportPosition,
 };
 use tutti_graph::{OutputPort, PortSource};
 use tutti_modulation::{
@@ -23,6 +23,7 @@ use tutti_modulation::{
 };
 use tutti_music::FrameClock;
 use tutti_nodes::automation::{ControlLaneNode, UnitLaneConfig};
+use tutti_units::ParamRange;
 use tutti_units::{ArcDegrees, Azimuth, Beat, Bipolar, Bpm, SampleRate, Samples, UnitParam};
 
 const RATE: f64 = 48_000.0;

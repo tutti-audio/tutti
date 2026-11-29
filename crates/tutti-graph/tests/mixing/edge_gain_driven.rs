@@ -19,9 +19,10 @@ use common::{Harness, Kind, SpecBehaviour, TestNode, driver_value, input_signal,
 use tutti_buffers::MaxBlock;
 use tutti_graph::{
     CompileError, Edge, EdgeId, Editor, EventOutputPort, ForkCause, ForkSource, Forked,
-    GraphInvalid, GraphSpec, InputPort, IntoNode, Node, NodeKey, NodeParts, OutputPort, ParamRange,
-    PortSink, PortSource, Prepare, RenderMode, Topology, Unforkable, ValidGraph, compile,
+    GraphInvalid, GraphSpec, InputPort, IntoNode, Node, NodeKey, NodeParts, OutputPort, PortSink,
+    PortSource, Prepare, RenderMode, Topology, Unforkable, ValidGraph, compile,
 };
+use tutti_units::ParamRange;
 use tutti_units::{Gain, SampleRate, Samples, Tail};
 
 const BLOCK: usize = 32;

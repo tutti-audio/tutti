@@ -53,10 +53,11 @@ use tutti_buffers::ChannelLayout;
 use tutti_graph::NodeKey;
 use tutti_graph::{
     Cx, Editor, EventOutputPort, Executor, ForkByClone, ForkTarget, Io, Law, Node, ParamEvent,
-    ParamIn, ParamInput, ParamRamp, ParamRange, ParamRangeError, ParamSegment, Prepare, Shape,
-    Status, Unforkable,
+    ParamIn, ParamInput, ParamRamp, ParamRangeError, ParamSegment, Prepare, Shape, Status,
+    Unforkable,
 };
 use tutti_graph::{Edge, InputPort, OutputPort, PortSource};
+use tutti_units::ParamRange;
 use tutti_units::{Hz, Latency, ParamKey, Q, Real, SampleRate, Samples, UnitParam};
 
 const RATE: SampleRate = SampleRate::SR_48K;

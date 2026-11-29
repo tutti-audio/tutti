@@ -23,7 +23,7 @@ use std::sync::Arc;
 use tutti_graph::NodeKey;
 use tutti_graph::{
     Editor, EventEdge, EventInputPort, EventOutputPort, ForkTarget, Law, ParamKind, ParamRamp,
-    ParamRange, ParamSegment, Prepare, RenderMode,
+    ParamSegment, Prepare, RenderMode,
 };
 use tutti_graph::{OutputPort, PortSource};
 use tutti_modulation::ControlProgram;
@@ -31,6 +31,7 @@ use tutti_nodes::automation::{
     Breakpoint, ControlLaneNode, Curve, ForeignLane, ForeignLaneConfig, Trajectory,
 };
 use tutti_timeline::{OfflineTimeline, OfflineTimelineConfig, render_graph};
+use tutti_units::ParamRange;
 use tutti_units::{At, Beat, Frame, SampleRate, Samples};
 
 const SAMPLE_RATE: f64 = 48_000.0;

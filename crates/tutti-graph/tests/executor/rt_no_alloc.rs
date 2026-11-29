@@ -947,9 +947,9 @@ fn modulated_params_are_allocation_free_on(workers: usize) {
     // range runs inside it. No commit, so nothing to apply.
     ed.collect();
     let ranges = [
-        tutti_graph::ParamRange::of(0.0, 0.5),
-        tutti_graph::ParamRange::of(2.0, -1.0),
-        tutti_graph::ParamRange::UNBOUNDED,
+        tutti_units::ParamRange::of(0.0, 0.5),
+        tutti_units::ParamRange::of(2.0, -1.0),
+        tutti_units::ParamRange::UNBOUNDED,
     ];
     for i in 0..60 {
         ed.set_param_range(cut, ranges[i % 3]).expect("a range");
@@ -1240,7 +1240,8 @@ impl Node for SeamEvery {
 /// allocates nothing.
 #[test]
 fn an_azimuth_param_port_is_allocation_free() {
-    use tutti_graph::{ParamIn, ParamRange};
+    use tutti_graph::ParamIn;
+    use tutti_units::ParamRange;
     use tutti_units::{ArcDegrees, Azimuth};
     let (mut ed, mut exec) = Editor::new(prepare(256));
     ed.insert(NodeKey(1), "sink", Unforkable(AzimuthSink));
@@ -1284,7 +1285,8 @@ fn an_azimuth_param_port_is_allocation_free() {
 #[test]
 fn a_range_published_while_blocks_render_is_allocation_free() {
     use std::sync::atomic::AtomicBool;
-    use tutti_graph::{ParamIn, ParamRange};
+    use tutti_graph::ParamIn;
+    use tutti_units::ParamRange;
     use tutti_units::{ArcDegrees, Azimuth};
     let (mut ed, mut exec) = Editor::new(prepare(256));
     ed.insert(NodeKey(1), "sink", Unforkable(AzimuthSink));
@@ -1335,7 +1337,8 @@ fn a_range_published_while_blocks_render_is_allocation_free() {
 /// freed by the control side's `collect`, never inside a block.
 #[test]
 fn removing_a_node_with_a_moved_range_frees_nothing_on_the_audio_thread() {
-    use tutti_graph::{ParamIn, ParamRange};
+    use tutti_graph::ParamIn;
+    use tutti_units::ParamRange;
     use tutti_units::{ArcDegrees, Azimuth};
     let (mut ed, mut exec) = Editor::new(prepare(256));
     ed.insert(NodeKey(1), "sink", Unforkable(AzimuthSink));
@@ -1982,8 +1985,9 @@ on_workers! {
 /// warm-up, a parked node and a lane that has just been let go (a source
 /// disconnected halfway, its fade running out). Blocks of four lengths.
 fn driven_mixes_are_allocation_free_on(workers: usize) {
-    use tutti_graph::{NodeMix, NodeMode, ParamIn, ParamRange};
+    use tutti_graph::{NodeMix, NodeMode, ParamIn};
     use tutti_units::Mix;
+    use tutti_units::ParamRange;
     let (mut ed, mut exec) = mode_graph(workers);
     for (i, latency) in [0usize, 0, 40, 150].into_iter().enumerate() {
         ed.insert(

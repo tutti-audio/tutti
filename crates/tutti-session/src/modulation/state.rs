@@ -94,7 +94,6 @@ fn compile_target(cause: &ProgramCompileError) -> Option<TargetKey> {
     use ProgramCompileError as C;
     match cause {
         C::DuplicateTarget(t)
-        | C::NanRange(t)
         | C::CrossedArc(t)
         | C::LiveCurve(t)
         | C::LayerIdCollision(t)

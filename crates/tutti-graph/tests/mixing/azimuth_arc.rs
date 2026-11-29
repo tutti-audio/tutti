@@ -14,9 +14,10 @@ use tutti_buffers::{ChannelLayout, MaxBlock};
 use tutti_graph::testing as common;
 use tutti_graph::{
     Cx, Editor, EventOutputPort, Executor, FadeLaw, Io, Law, Node, NodeKey, ParamEvent, ParamIn,
-    ParamInput, ParamRange, ParamRangeError, ParamSegment, Prepare, Shape, Status, Unforkable,
+    ParamInput, ParamRangeError, ParamSegment, Prepare, Shape, Status, Unforkable,
 };
 use tutti_graph::{OutputPort, PortSource};
+use tutti_units::ParamRange;
 use tutti_units::{ArcDegrees, Azimuth, SampleRate, Samples, UnitParam};
 
 const RATE: SampleRate = SampleRate::SR_48K;
