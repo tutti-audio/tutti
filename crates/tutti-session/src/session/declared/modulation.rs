@@ -301,8 +301,10 @@ pub(super) fn check_mods<K: AppKey, F: PatchFloat>(
         // A scale takes a time source on both sides.
         if let Some(scale) = &r.scale {
             for time in [&scale.source, &r.source] {
-                if !sources.get(time).copied().unwrap_or(false) {
-                    return Err(PatchError::Undeclared(time.clone()));
+                match sources.get(time) {
+                    None => return Err(PatchError::Undeclared(time.clone())),
+                    Some(false) => return Err(PatchError::NotATimeSource(time.clone())),
+                    Some(true) => {}
                 }
             }
         }
@@ -610,33 +612,34 @@ impl<K: AppKey, F: PatchFloat> Kept<K, F> {
             }
             live.shapes
                 .insert(key, (Arc::clone(&polarity), Arc::clone(&curve)));
-            // Both kinds `check_mods` resolved: a scale's source and a scaled
-            // route's own are time sources.
-            let scale = r
-                .scale
-                .as_ref()
-                .zip(scale_depth.as_ref())
-                .map(|(scale, cell)| Scale {
-                    source: next.sources[&scale.source]
-                        .key
-                        .time()
-                        .expect("checked: a scale's source is a time source"),
-                    depth: cell.handle(),
-                    polarity: scale_polarity
-                        .as_ref()
-                        .map_or(Polarity::Bipolar, |(cell, _)| cell.get()),
-                    curve: Law::Linear,
-                });
-            let decl = RouteDecl {
-                source: match source {
-                    SourceRef::Time(key) => RouteSource::Time { key, scale },
-                    SourceRef::Signal(key) => RouteSource::Signal(key),
-                },
-                to: target,
-                depth: depth.handle(),
-                polarity: polarity.get(),
-                curve: curve.get(),
-            };
+            let decl =
+                RouteDecl {
+                    source: match source {
+                        // `check_mods` resolved a scale's source, and a scaled
+                        // route's own, as time sources.
+                        SourceRef::Time(key) => RouteSource::Time {
+                            key,
+                            scale: r.scale.as_ref().zip(scale_depth.as_ref()).map(
+                                |(scale, cell)| Scale {
+                                    source: next.sources[&scale.source]
+                                        .key
+                                        .time()
+                                        .expect("checked: a scale's source is a time source"),
+                                    depth: cell.handle(),
+                                    polarity: scale_polarity
+                                        .as_ref()
+                                        .map_or(Polarity::Bipolar, |(cell, _)| cell.get()),
+                                    curve: Law::Linear,
+                                },
+                            ),
+                        },
+                        SourceRef::Signal(key) => RouteSource::Signal(key),
+                    },
+                    to: target,
+                    depth: depth.handle(),
+                    polarity: polarity.get(),
+                    curve: curve.get(),
+                };
             if let Some((cell, _)) = &scale_polarity {
                 live.scale_polarities.insert(key, Arc::clone(cell));
             }

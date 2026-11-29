@@ -154,6 +154,11 @@ pub enum PatchError<K> {
     /// A wire names a key that no part of the patch declares.
     #[error("{0:?} is mentioned by a wire but not declared in the patch")]
     Undeclared(K),
+    /// A scaled route names a key the patch declares a signal source, as the
+    /// scale's source or as the route's own: a scale takes a time source on
+    /// both sides.
+    #[error("{0:?} scales or is scaled, but the patch declares it a signal source")]
+    NotATimeSource(K),
     /// A wire closes a cycle the graph would not compile, with the edges the
     /// graph holds and the wires declared: audio, event and bus. A feedback
     /// edge is not one.

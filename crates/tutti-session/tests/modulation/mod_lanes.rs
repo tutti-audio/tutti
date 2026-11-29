@@ -1097,7 +1097,7 @@ fn a_scaled_route_from_a_key_declared_a_signal_source_is_refused() {
     d.extend([kick]);
     assert_eq!(
         s.patch(d).unwrap_err(),
-        tutti_session::PatchError::Undeclared("full")
+        tutti_session::PatchError::NotATimeSource("full")
     );
     assert_holds(&mut s, 16, 600.0, "nothing changed");
 }
