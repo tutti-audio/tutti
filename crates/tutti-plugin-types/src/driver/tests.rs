@@ -29,7 +29,7 @@ fn active_value(lifecycle: &Lifecycle<FakeLoaded>, id: ParamId) -> Option<f64> {
     let Lifecycle::Active { controller, .. } = lifecycle else {
         return None;
     };
-    Control::parameter(controller, main(), id).map(Normalized::get)
+    Control::parameter(Wraps::plugin(controller), main(), id).map(Normalized::get)
 }
 
 fn prepare(rate: f64) -> Prepare {
