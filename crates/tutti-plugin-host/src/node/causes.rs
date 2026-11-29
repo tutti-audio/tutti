@@ -25,7 +25,8 @@ const NAMED: usize = ROOM + 1;
 /// graph for each one it cannot place, and the graph counts them.
 const LINES: usize = 8;
 
-/// The targets and levels a dropped line is counted under.
+/// The targets and levels a dropped line is counted under, in the order
+/// [`slot`] numbers them.
 const TARGETS: [RtTarget; 2] = [RtTarget::Rt, RtTarget::Plugin];
 const LEVELS: [RtLevel; 5] = [
     RtLevel::Error,
@@ -35,11 +36,22 @@ const LEVELS: [RtLevel; 5] = [
     RtLevel::Trace,
 ];
 
-/// The row and column of a line's target and level in the counts.
+/// The row and column of a line's target and level in the counts: an index
+/// into [`TARGETS`] and [`LEVELS`]. Exhaustive, so a new variant of either
+/// enum does not compile until it is numbered.
 fn slot(line: &RtRecord) -> (usize, usize) {
-    let target = TARGETS.iter().position(|t| *t == line.target());
-    let level = LEVELS.iter().position(|l| *l == line.level());
-    (target.unwrap_or(0), level.unwrap_or(0))
+    let target = match line.target() {
+        RtTarget::Rt => 0,
+        RtTarget::Plugin => 1,
+    };
+    let level = match line.level() {
+        RtLevel::Error => 0,
+        RtLevel::Warn => 1,
+        RtLevel::Info => 2,
+        RtLevel::Debug => 3,
+        RtLevel::Trace => 4,
+    };
+    (target, level)
 }
 
 /// What the record says of each count a Processor leaves in its
