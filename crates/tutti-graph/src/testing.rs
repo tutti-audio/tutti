@@ -34,6 +34,22 @@ use tutti_units::{Frame, Latency, SampleRate, Samples, Tail};
 
 pub const RATE: SampleRate = SampleRate::SR_48K;
 
+/// The range `lo..=hi` of an edge's gain, for the editor's
+/// `set_edge_gain_range`. Panics for a NaN end or `lo > hi`.
+pub fn gain_line(lo: f64, hi: f64) -> tutti_units::LineRange<tutti_units::Gain> {
+    tutti_units::LineRange::new(tutti_units::Gain::new(lo), tutti_units::Gain::new(hi))
+        .expect("an ordered range")
+}
+
+/// The line `lo..=hi` over bare numbers, as the graph's erased API takes a
+/// range: for a probe whose param's unit does not matter to the test. Panics
+/// for a NaN end or `lo > hi`.
+pub fn line(lo: f64, hi: f64) -> tutti_units::ParamRange {
+    tutti_units::LineRange::new(tutti_units::Hz::new(lo), tutti_units::Hz::new(hi))
+        .expect("an ordered line")
+        .into()
+}
+
 /// Makes `edges` exactly the sources of audio input `at`, through the editor's
 /// wiring calls.
 pub fn feed_input<F: Float>(
@@ -1001,13 +1017,19 @@ impl<F: Float> Harness<F> {
     }
 
     /// Sets the range a lane declared by the next switch starts with.
-    pub fn start_edge_gain_range(&mut self, id: crate::EdgeId, range: tutti_units::ParamRange) {
+    pub fn start_edge_gain_range(
+        &mut self,
+        id: crate::EdgeId,
+        range: tutti_units::LineRange<tutti_units::Gain>,
+    ) {
         self.editor.values_mut().set_gain_range(id, range);
     }
 
     /// Sets the range a port of a node placed by the next switch starts with.
     pub fn start_param_range(&mut self, at: crate::ParamIn, range: tutti_units::ParamRange) {
-        self.editor.values_mut().set_range(at, range);
+        let view =
+            crate::RangeView::resolve(range, at.param.param).expect("the range fits the param");
+        self.editor.values_mut().set_range(at, view);
     }
 
     /// As [`start_mode`](Self::start_mode), for the mix.
@@ -1058,7 +1080,11 @@ impl<F: Float> Harness<F> {
 
     /// Move edge `id`'s range: the editor's `set_edge_gain_range` (a store,
     /// no commit).
-    pub fn set_edge_gain_range(&mut self, id: crate::EdgeId, range: tutti_units::ParamRange) {
+    pub fn set_edge_gain_range(
+        &mut self,
+        id: crate::EdgeId,
+        range: tutti_units::LineRange<tutti_units::Gain>,
+    ) {
         self.editor
             .set_edge_gain_range(id, range)
             .expect("the edge has a gain entry");

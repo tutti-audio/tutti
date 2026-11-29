@@ -32,7 +32,6 @@ const exec::command::CANCEL_CAPACITY
 const exec::command::COMMAND_CAPACITY
 const exec::history::TransportHistory::JUMPS
 const model::gain::EdgeGain::ADDR
-const model::gain::EdgeGain::DEFAULT_RANGE
 const model::mode::NodeMix::ADDR
 const model::mode::NodeMix::DEFAULT_RANGE
 const node::MAX_PORTS
@@ -337,7 +336,6 @@ fn edit::builder::GraphBuilder::mix
 fn edit::builder::GraphBuilder::new
 fn edit::builder::GraphBuilder::output_count
 fn edit::builder::GraphBuilder::outputs
-fn edit::builder::GraphBuilder::param_range
 fn edit::builder::GraphBuilder::pipe
 fn edit::builder::GraphBuilder::pipe_input
 fn edit::builder::GraphBuilder::pipe_output
@@ -550,6 +548,7 @@ fn model::bus_edge::NodeBus::with_band
 fn model::fade::Fade::law
 fn model::fade::Fade::new
 fn model::fade::Fade::seconds
+fn model::gain::EdgeGain::default_range
 fn model::graph::EdgeId::into_output
 fn model::graph::EdgeId::into_port
 fn model::graph::EventTapPort::node
@@ -580,7 +579,6 @@ fn model::graph::Topology::topo_order
 fn model::graph::Topology::unconnected
 fn model::graph::Topology::validate
 fn model::graph::Valid::get
-fn model::mode::NodeMix::lane_range
 fn model::pass::Pass::contributions
 fn model::pass::Pass::inputs
 fn model::pass::Pass::outputs
@@ -777,8 +775,8 @@ fn node::param::ParamRangeCell::same_cell
 fn node::param::ParamRangeReader::load
 fn node::param::RangeView::constrain
 fn node::param::RangeView::contains
-fn node::param::RangeView::new
 fn node::param::RangeView::span
+fn node::param::RangeView::unbounded
 fn node::param_event::ParamEvent::ramp
 fn node::param_event::ParamEvent::segment
 fn node::param_event::ParamRamp::addr
@@ -941,7 +939,9 @@ fn testing::declick
 fn testing::driver_value
 fn testing::feed_input
 fn testing::feed_output
+fn testing::gain_line
 fn testing::input_signal
+fn testing::line
 fn testing::pooled
 fn testing::pooled_fresh
 fn testing::prepare

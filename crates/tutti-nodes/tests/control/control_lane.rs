@@ -35,7 +35,7 @@ use tutti_nodes::automation::{
     ControlLaneNode, ForeignLaneConfig, LaneControls, LaneKind, PortLane, UnitLaneConfig,
 };
 use tutti_rt::ParamCell;
-use tutti_units::ParamRange;
+use tutti_units::LineRange;
 use tutti_units::{
     Beat, BeatsPerCycle, Bipolar, Bpm, Frame, Hz, Normalized, ParamId, ParamKey, Phase,
     PhaseIncrement, SampleRate, Samples, UnitParam,
@@ -182,7 +182,7 @@ fn probes(max: usize, probes: &[u64], range: (f64, f64)) -> (Editor, Executor) {
         };
     }
     for &p in probes {
-        ed.set_param_range(cutoff(p), ParamRange::of(range.0, range.1))
+        ed.set_param_range(cutoff(p), tutti_graph::testing::line(range.0, range.1))
             .expect("a probe");
     }
     ed.commit().expect("commits");
@@ -355,6 +355,11 @@ fn program(automation: Option<Arc<dyn Curve>>, layers: Vec<Layer>) -> ControlPro
     builder.build().expect("a valid program")
 }
 
+/// The line `lo..=hi` of a plugin parameter's normalised value.
+fn unit_line(lo: f64, hi: f64) -> LineRange<Normalized> {
+    LineRange::new(Normalized::of(lo), Normalized::of(hi)).expect("ordered")
+}
+
 /// A linear trajectory through `points` (beat, value).
 fn trajectory(points: &[(f64, f64)]) -> Trajectory<Hz> {
     let mut e = Trajectory::new();
@@ -382,15 +387,17 @@ fn triangle(cycles: f64) -> f64 {
 /// frame:
 ///
 /// - knob 1000 under a constant 500 automation reads 500.0 on every frame,
-///   on a native port (exact mode) and, over knob 1, on a plugin lane (the
-///   program's own evaluation: a plugin lane never takes exact mode);
+///   on a native port (exact mode) and, on a plugin lane (the program's own
+///   evaluation: a plugin lane never takes exact mode) over knob 1 under a
+///   constant 0.25, reads 0.25;
 /// - a ±100 bar-locked square (depth 0.125 of a 100..900 range) on knob 500
 ///   reads 600.0 for the first two beats and 400.0 for the next two, its
 ///   edge on its own frame (48 000) inside a block;
 /// - a linear 0 → 10 piece over one beat under a bound of 5.0625 meets it
 ///   at frame 12 150, off the grid (12 150 = 379·32 + 22), and holds it: on
-///   a native port (exact mode; the port clamps) and on a plugin lane, which
-///   clamps its own pieces and splits the grid piece at the crossing.
+///   a native port (exact mode; the port clamps) and, a tenth the size
+///   (0 → 1 under 0.50625), on a plugin lane, which clamps its own pieces
+///   and splits the grid piece at the crossing.
 #[test]
 fn automation_replaces_the_knob_and_the_clamp_is_per_frame() {
     // Knob 1000, automation 500.
@@ -403,10 +410,11 @@ fn automation_replaces_the_knob_and_the_clamp_is_per_frame() {
         Some(1000.0),
     );
     wire(&mut ed, 1, lane, 2);
+    let flat_unit: Arc<dyn Curve> = Arc::new(trajectory(&[(0.0, 0.25)]));
     let plugin = ForeignLaneConfig::new(
         ParamId::new(9),
-        program(Some(flat), vec![]),
-        ParamRange::of(0.0, 2000.0),
+        program(Some(flat_unit), vec![]),
+        unit_line(0.0, 1.0),
     )
     .knob(Normalized::of(1.0))
     .build()
@@ -417,9 +425,9 @@ fn automation_replaces_the_knob_and_the_clamp_is_per_frame() {
     for _ in 0..20 {
         host.roll(&mut ed, &mut exec, 128, &mut all);
     }
-    for (name, v) in [("native", &all[0]), ("plugin", &all[1])] {
+    for (name, v, want) in [("native", &all[0], 500.0), ("plugin", &all[1], 0.25)] {
         assert!(
-            v.iter().all(|&v| v == 500.0),
+            v.iter().all(|&v| v == want),
             "{name}: the automation, not the knob"
         );
     }
@@ -441,14 +449,14 @@ fn automation_replaces_the_knob_and_the_clamp_is_per_frame() {
 
     // A clamped ramp, native and plugin.
     const BOUND: f32 = 5.0625;
-    let ramp = || -> Arc<dyn Curve> { Arc::new(trajectory(&[(0.0, 0.0), (1.0, 10.0)])) };
+    let ramp = |top: f64| -> Arc<dyn Curve> { Arc::new(trajectory(&[(0.0, 0.0), (1.0, top)])) };
     let (mut ed, mut exec) = probes(128, &[2], (0.0, f64::from(BOUND)));
-    let lane = native(&ed, 2, program(Some(ramp()), vec![]), Some(0.0));
+    let lane = native(&ed, 2, program(Some(ramp(10.0)), vec![]), Some(0.0));
     wire(&mut ed, 1, lane, 2);
     let plugin = ForeignLaneConfig::new(
         ParamId::new(9),
-        program(Some(ramp()), vec![]),
-        ParamRange::of(0.0, f64::from(BOUND)),
+        program(Some(ramp(1.0)), vec![]),
+        unit_line(0.0, f64::from(BOUND) / 10.0),
     )
     .build()
     .0;
@@ -458,17 +466,18 @@ fn automation_replaces_the_knob_and_the_clamp_is_per_frame() {
     for _ in 0..200 {
         host.roll(&mut ed, &mut exec, 128, &mut all);
     }
-    for (name, v) in [("native", &all[0]), ("plugin", &all[1])] {
+    for (name, v, tenths) in [("native", &all[0], 1.0), ("plugin", &all[1], 10.0)] {
+        let bound = (f64::from(BOUND) / tenths) as f32;
         for (f, &got) in v.iter().enumerate() {
-            let line = 10.0 * f as f64 / FPB;
-            let want = line.min(f64::from(BOUND));
-            assert!(got <= BOUND, "{name}, frame {f}: {got} past the bound");
+            let line = 10.0 / tenths * f as f64 / FPB;
+            let want = line.min(f64::from(BOUND) / tenths);
+            assert!(got <= bound, "{name}, frame {f}: {got} past the bound");
             assert!(
                 (f64::from(got) - want).abs() <= 1e-4,
                 "{name}, frame {f}: {got} vs {want}"
             );
             if f > 12_150 {
-                assert_eq!(got, BOUND, "{name}, frame {f}: held at the bound");
+                assert_eq!(got, bound, "{name}, frame {f}: held at the bound");
             }
         }
     }
@@ -589,7 +598,7 @@ fn an_export_is_the_live_render_bit_for_bit() {
     wire_sink(
         &mut ed,
         300,
-        ForeignLaneConfig::new(ParamId::new(5), foreign, ParamRange::of(0.0, 1.0))
+        ForeignLaneConfig::new(ParamId::new(5), foreign, unit_line(0.0, 1.0))
             .knob(Normalized::of(0.5))
             .build()
             .0,
@@ -797,7 +806,7 @@ fn a_range_edit_rescales_on_the_next_block() {
         host.roll(&mut ed, &mut exec, 100, &mut all);
     }
     assert!(all[0].iter().all(|&v| v == 600.0));
-    ed.set_param_range(cutoff(2), ParamRange::of(100.0, 700.0))
+    ed.set_param_range(cutoff(2), tutti_graph::testing::line(100.0, 700.0))
         .expect("a probe");
     let edit = all[0].len();
     assert_ne!(edit % STEP, 0, "the edit lands off the grid");
@@ -888,7 +897,7 @@ fn a_plugin_lane_sends_linear_grid_pieces() {
     let lane = ForeignLaneConfig::new(
         ParamId::new(3),
         ControlProgram::from_curve(Arc::clone(&curve)),
-        ParamRange::of(0.0, 1.0),
+        unit_line(0.0, 1.0),
     )
     .build()
     .0;
@@ -1291,7 +1300,7 @@ fn an_unread_source_is_no_point() {
         .inputs(vec![input])
         .build()
         .expect("valid");
-    let lane = ForeignLaneConfig::new(ParamId::new(3), p, ParamRange::of(0.0, 1.0))
+    let lane = ForeignLaneConfig::new(ParamId::new(3), p, unit_line(0.0, 1.0))
         .knob(Normalized::of(0.25))
         .build()
         .0;
@@ -1417,7 +1426,7 @@ fn foreign_controls_reach_the_lanes_own_knob() {
         ForeignLaneConfig::new(
             ParamId::new(1),
             ControlProgram::default(),
-            ParamRange::of(0.0, 1.0),
+            unit_line(0.0, 1.0),
         )
     };
     let (_lane, c) = config().knob(Normalized::of(0.25)).build();
@@ -1459,7 +1468,7 @@ fn a_constant_layer_is_one_held_value() {
     for (layers, rolling) in cases {
         let (mut ed, mut exec) = probes(128, &[], (0.0, 1.0));
         let p = program(None, layers);
-        let lane = ForeignLaneConfig::new(ParamId::new(3), p, ParamRange::of(0.0, 1.0))
+        let lane = ForeignLaneConfig::new(ParamId::new(3), p, unit_line(0.0, 1.0))
             .knob(Normalized::of(0.25))
             .build()
             .0;

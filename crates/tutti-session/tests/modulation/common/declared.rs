@@ -12,6 +12,7 @@ use tutti_session::{
     WireStart,
 };
 use tutti_ump::{Message, MidiChannel, NoteNumber, U7, Voice1};
+use tutti_units::LineRange;
 use tutti_units::{BeatsPerCycle, Bipolar, Frame, Hz};
 
 pub(crate) const RATE: f64 = 48_000.0;
@@ -41,7 +42,10 @@ pub(crate) fn lfo_patch(depth: f64) -> Parts {
 pub(crate) fn lfo_patch_in(depth: f64, top: f64, curve: Law) -> Parts {
     let level = NodeDecl::new("level", LevelConfig::new());
     let lfo = ModulatorDecl::lfo("lfo", Lfo::sine().rate(BeatsPerCycle::of(0.5)));
-    let range = RangeDecl::new(level.ends().cutoff(), Hz::new(0.0)..=Hz::new(top)).unwrap();
+    let range = RangeDecl::new(
+        level.ends().cutoff(),
+        LineRange::new(Hz::new(0.0), Hz::new(top)).unwrap(),
+    );
     let route = lfo
         .modulate(level.ends().cutoff(), Bipolar::of(depth))
         .curve(curve);
@@ -387,7 +391,10 @@ pub(crate) fn cutoff() -> tutti_session::ParamEnd<&'static str, Hz> {
 pub(crate) fn macro_patch(knob: f64, hi: f64, macros: &[(&'static str, f64, f64)]) -> Parts {
     let level = NodeDecl::new("level", LevelConfig::new().cutoff(Hz::new(knob)));
     let mut d = Parts::default();
-    d.extend([RangeDecl::new(level.ends().cutoff(), Hz::new(0.0)..=Hz::new(hi)).unwrap()]);
+    d.extend([RangeDecl::new(
+        level.ends().cutoff(),
+        LineRange::new(Hz::new(0.0), Hz::new(hi)).unwrap(),
+    )]);
     for &(key, value, depth) in macros {
         let source = ModulatorDecl::macro_(key, tutti_modulation::Macro(value));
         d.extend([source.modulate(level.ends().cutoff(), Bipolar::of(depth))]);

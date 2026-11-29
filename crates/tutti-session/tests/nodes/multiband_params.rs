@@ -25,6 +25,7 @@ use tutti_session::{
     Declarations, Graph, InputPort, Key, MainOutput, Mention, ModulatorDecl, NodeDecl, OutputPort,
     RangeDecl, Session, ValueErrorKind, WireStart,
 };
+use tutti_units::LineRange;
 use tutti_units::{Amplitude, SampleRate};
 use tutti_units::{BeatsPerCycle, Bipolar};
 use tutti_units::{CompressionRatio, Db, Hz, Seconds};
@@ -275,7 +276,10 @@ fn a_route_to_band_1_modulates_band_1_only() {
         .gain_db_at(1);
     let lfo = ModulatorDecl::lfo("lfo", Lfo::sine().rate(BeatsPerCycle::of(0.5)));
     let mut d = Declarations::<&'static str, Graph>::default();
-    d.extend([RangeDecl::new(band1.clone(), Db::new(-24.0)..=Db::new(24.0)).unwrap()]);
+    d.extend([RangeDecl::new(
+        band1.clone(),
+        LineRange::new(Db::new(-24.0), Db::new(24.0)).unwrap(),
+    )]);
     d.extend([lfo.modulate(band1, Bipolar::of(0.25))]);
     d.extend([lfo]);
     d.extend([NodeDecl::new(
@@ -396,7 +400,10 @@ fn band_patch(bands: u8) -> Declarations<&'static str, Graph> {
         .gain_db_at(1);
     let source = ModulatorDecl::macro_("macro", Macro(1.0));
     let mut d = Declarations::<&'static str, Graph>::default();
-    d.extend([RangeDecl::new(end.clone(), Db::new(-24.0)..=Db::new(24.0)).unwrap()]);
+    d.extend([RangeDecl::new(
+        end.clone(),
+        LineRange::new(Db::new(-24.0), Db::new(24.0)).unwrap(),
+    )]);
     d.extend([source.modulate(end, Bipolar::of(0.25))]);
     d.extend([source]);
     // A swap with no fade: a crossfade across another shape is refused.

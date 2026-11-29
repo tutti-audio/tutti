@@ -55,12 +55,11 @@ use crate::exec::Executor;
 use crate::model::mode::NodeMix;
 use crate::model::spec::{EventEdge, EventInputPort, EventOutputPort, GraphSpec};
 use crate::model::values::GraphValues;
-use crate::node::param::{ParamIn, fits};
+use crate::node::param::ParamIn;
 use crate::node::shape::Shape;
 use crate::node::time::TransportPosition;
 use crate::node::{IntoNode, NodeParts, Prepare};
 use tutti_buffers::{Float, Planes, PlanesMut};
-use tutti_units::ParamRange;
 
 /// One unit waiting for [`GraphBuilder::build`], with its fork source, so a
 /// built graph forks like one inserted by hand ([`Editor::fork`]).
@@ -325,20 +324,6 @@ impl<F: Float> GraphBuilder<F> {
         self.check_node(node);
         assert!(NodeMix::is_sound(mix), "a mix is finite and in 0..=1");
         self.values.set_mix(node, mix);
-        self
-    }
-
-    /// Sets param port `at`'s range: the built graph starts the port clamping
-    /// a driven value to `range` ([`Editor::set_param_range`]).
-    ///
-    /// # Panics
-    ///
-    /// If `at`'s node is not in the builder, or `range` has crossed bounds on
-    /// a circular param (make one with [`ParamRange::arc`]).
-    pub fn param_range(&mut self, at: ParamIn, range: ParamRange) -> &mut Self {
-        self.check_node(at.node);
-        assert!(fits(range, at.param.param), "a range has no crossed arc");
-        self.values.set_range(at, range);
         self
     }
 

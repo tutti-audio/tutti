@@ -383,17 +383,14 @@ fn render_wide(
     ranges: bool,
     extra: usize,
 ) -> Vec<Vec<f32>> {
-    const CUT: [ParamRange; 4] = [
-        ParamRange::of(1.0, 2.0),
-        ParamRange::of(0.5, 1.2),
-        ParamRange::of(3.0, 1.5),
+    let line = tutti_graph::testing::line;
+    let cuts = [
+        line(1.0, 2.0),
+        line(0.5, 1.2),
+        line(1.5, 3.0),
         ParamRange::UNBOUNDED,
     ];
-    const Q: [ParamRange; 3] = [
-        ParamRange::of(1.8, 2.2),
-        ParamRange::UNBOUNDED,
-        ParamRange::of(2.0, 2.05),
-    ];
+    let qs = [line(1.8, 2.2), ParamRange::UNBOUNDED, line(2.0, 2.05)];
     let [cut, q] = sink_ports();
     let outputs = 5;
     let mut all = vec![Vec::new(); outputs];
@@ -412,9 +409,9 @@ fn render_wide(
         }
         if ranges && i % 5 == 2 {
             let k = i / 5;
-            ed.set_param_range(cut, CUT[k % CUT.len()])
+            ed.set_param_range(cut, cuts[k % cuts.len()])
                 .expect("a range");
-            ed.set_param_range(q, Q[k % Q.len()]).expect("a range");
+            ed.set_param_range(q, qs[k % qs.len()]).expect("a range");
         }
         let input: Vec<f32> = (0..n)
             .map(|k| (((frame + k as u64) * 7919) % 211) as f32 / 211.0 - 0.5)

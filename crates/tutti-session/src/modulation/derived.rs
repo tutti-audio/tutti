@@ -37,7 +37,7 @@ use tutti_buffers::ChannelLayout;
 use tutti_buffers::Float;
 use tutti_graph::{
     Edge, EdgeGain, EdgeId, Editor, EventEdge, EventInputPort, EventKind, EventOutputPort,
-    ForkByClone, GraphSpec, InputPort, NodeKey, NodeSpec, OutputPort, ParamIn, PortSource,
+    ForkByClone, GraphSpec, InputPort, NodeKey, NodeSpec, OutputPort, ParamIn, PortSource, Scalar,
     ScheduleError,
 };
 use tutti_modulation::{
@@ -51,8 +51,7 @@ use tutti_nodes::{
     EnvelopeFollowerConfig, EnvelopeFollowerNode, NoteEnvelopeConfig, NoteEnvelopeNode,
 };
 use tutti_rt::ParamCell;
-use tutti_units::ParamRange;
-use tutti_units::{At, Normalized, ParamAddr, ParamId, PlayReading};
+use tutti_units::{At, LineRange, Normalized, ParamAddr, ParamId, ParamRange, PlayReading};
 
 use super::lower::{Drive, Feed, LanePlan, Lowered, Refusal, Resolved, SourcePlan, lower};
 use super::patched::PatchedMods;
@@ -109,8 +108,8 @@ struct Lane {
     key: NodeKey,
     resolved: Resolved,
     controls: Controls,
-    /// The range last stored, as bits.
-    range: (u64, u64),
+    /// The range last stored.
+    range: ParamRange,
 }
 
 /// A signal source's node as built.
@@ -424,7 +423,6 @@ impl Derived {
 
         for (&target, plan) in &lowered.lanes {
             let program = &plan.program;
-            let range = range_bits(plan.range);
             if let Some(lane) = self.lanes.get_mut(&target) {
                 // Sources the new program reads that the published one did
                 // not: the lane frees their slots on adoption, so a note
@@ -434,9 +432,9 @@ impl Derived {
                 if *published != *program {
                     lane.controls.lane().publish(program.clone());
                 }
-                if lane.range != range {
+                if lane.range != plan.range {
                     store_range(editor, &lane.resolved.drive, &lane.controls, plan.range);
-                    lane.range = range;
+                    lane.range = plan.range;
                 }
                 continue;
             }
@@ -779,9 +777,9 @@ fn owe_resyncs(
     }
 }
 
-/// A range as a lane records it.
-fn range_bits(range: ParamRange) -> (u64, u64) {
-    (range.min().to_bits(), range.max().to_bits())
+/// The line a gain or plugin lane holds, in the unit of its end.
+fn line_of<U: Scalar<Range = LineRange<U>>>(range: ParamRange) -> LineRange<U> {
+    U::range_from(range).expect("an edge's gain and a plugin parameter take a line")
 }
 
 /// Stores a range edit: the port's cell for a port lane or an edge's gain (a
@@ -795,15 +793,17 @@ fn store_range<F: Float>(
     match (drive, controls) {
         (Drive::Gain(id), _) => {
             editor
-                .set_edge_gain_range(*id, range)
+                .set_edge_gain_range(*id, line_of(range))
                 .expect("checked: the edge");
         }
-        (Drive::Plugin { .. }, Controls::Foreign(controls)) => controls.publish_range(range),
+        (Drive::Plugin { .. }, Controls::Foreign(controls)) => {
+            controls.publish_range(line_of(range));
+        }
         (Drive::Port(_) | Drive::Mix(_) | Drive::Plugin { .. }, _) => {
             if let Some(at) = drive.port() {
                 editor
                     .set_param_range(at, range)
-                    .expect("checked: a node, and compile refuses a crossed arc");
+                    .expect("checked: a node, and a range of the unit's own kind");
             }
         }
     }
@@ -818,7 +818,7 @@ fn build_lane<F: Float>(editor: &mut Editor<F>, key: NodeKey, plan: &LanePlan) -
     let mut resolved = plan.resolved.clone();
     let controls = match resolved.drive {
         Drive::Plugin { input, id } => {
-            let mut config = ForeignLaneConfig::new(id, program, plan.range);
+            let mut config = ForeignLaneConfig::new(id, program, line_of(plan.range));
             if let Some(seed) = resolved.seed {
                 config = config.knob(seed);
             }
@@ -832,7 +832,7 @@ fn build_lane<F: Float>(editor: &mut Editor<F>, key: NodeKey, plan: &LanePlan) -
         Drive::Gain(id) => {
             // An edge with no entry gets one, and the lane binds to its cells.
             editor
-                .set_edge_gain_range(id, plan.range)
+                .set_edge_gain_range(id, line_of(plan.range))
                 .expect("checked: the edge");
             let (knob, range) = editor
                 .edge_gain_cell(id)
@@ -857,7 +857,7 @@ fn build_lane<F: Float>(editor: &mut Editor<F>, key: NodeKey, plan: &LanePlan) -
                 .expect("a port or mix drive has its port");
             editor
                 .set_param_range(at, plan.range)
-                .expect("checked: a node, and compile refuses a crossed arc");
+                .expect("checked: a node, and a range of the unit's own kind");
             let cell = editor.param_range_cell(at);
             let mut config = UnitLaneConfig::new(at.param, program)
                 .range(cell.expect("a bound param has its range cell from its staging"));
@@ -877,7 +877,7 @@ fn build_lane<F: Float>(editor: &mut Editor<F>, key: NodeKey, plan: &LanePlan) -
         key,
         resolved,
         controls,
-        range: range_bits(plan.range),
+        range: plan.range,
     }
 }
 

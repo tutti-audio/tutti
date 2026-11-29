@@ -10,6 +10,7 @@ use tutti_session::{
     Declarations, Graph, MainOutput, Mention, ModulatorDecl, NodeDecl, RangeDecl, Session,
     WireStart,
 };
+use tutti_units::LineRange;
 use tutti_units::{Amplitude, Bipolar, SampleRate};
 
 const BLOCK: usize = 128;
@@ -32,9 +33,8 @@ fn render(lo: f64, value: f64) -> Vec<f64> {
     let mut d = Declarations::<&'static str, Graph<f64>>::default();
     d.extend([RangeDecl::new(
         amp.ends().volume(),
-        Amplitude::new(lo)..=Amplitude::new(2.0),
-    )
-    .unwrap()]);
+        LineRange::new(Amplitude::new(lo), Amplitude::new(2.0)).unwrap(),
+    )]);
     d.extend([source.modulate(amp.ends().volume(), Bipolar::of(0.25))]);
     d.extend([source]);
     d.extend([Mention::new("dc").connect(Mention::new("amp")).unfaded()]);

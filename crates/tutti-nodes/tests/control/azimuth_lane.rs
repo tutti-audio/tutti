@@ -24,7 +24,9 @@ use tutti_modulation::{
 use tutti_music::FrameClock;
 use tutti_nodes::automation::{ControlLaneNode, UnitLaneConfig};
 use tutti_units::ParamRange;
-use tutti_units::{ArcDegrees, Azimuth, Beat, Bipolar, Bpm, SampleRate, Samples, UnitParam};
+use tutti_units::{
+    ArcDegrees, ArcRange, Azimuth, Beat, Bipolar, Bpm, SampleRate, Samples, UnitParam,
+};
 
 const RATE: f64 = 48_000.0;
 const TEMPO: Bpm = Bpm::of(120.0);
@@ -178,10 +180,43 @@ fn a_modulated_bearing_across_180_wraps_not_clamps() {
     );
 }
 
+/// A lane built with no range cell scales by its param's whole range: a
+/// bearing's is the circle (0.1 of 360 degrees on 170 is -154 wrapped), a
+/// height's is unbounded, so it sends the base alone.
+#[test]
+fn an_unranged_lane_scales_by_the_whole_circle_and_a_height_by_nothing() {
+    let (mut ed, mut exec) = rig(ParamRange::UNBOUNDED, ParamRange::UNBOUNDED);
+    let program = ControlProgramBuilder::new()
+        .layers(vec![constant(0.1)])
+        .build()
+        .expect("valid");
+    for (key, param, knob) in [
+        (1, UnitParam::Azimuth, 170.0),
+        (3, UnitParam::Elevation, 80.0),
+    ] {
+        let node = ControlLaneNode::from(
+            UnitLaneConfig::new(param, program.clone()).knob(Arc::new(AtomicF64::new(knob)).into()),
+        );
+        ed.insert(NodeKey(key), "lane", node);
+        ed.connect_param(at(param), EventOutputPort::new(NodeKey(key), 0))
+            .unwrap();
+    }
+    ed.commit().expect("commits");
+    let [az, el] = roll(&mut ed, &mut exec, 0.0, 256, 3);
+    assert!(
+        az[512..].iter().all(|&v| (v + 154.0).abs() < 1e-3),
+        "{:?}",
+        &az[512..516]
+    );
+    assert!(el[512..].iter().all(|&v| v == 80.0), "{:?}", &el[512..516]);
+}
+
 /// The depth scales by the arc's length: 0.1 of a 40-degree arc is 4 degrees.
 #[test]
 fn a_bearings_modulation_depth_scales_by_the_arcs_length() {
-    let arc = ParamRange::arc(Azimuth::new(180.0), ArcDegrees::new(20.0)).expect("a finite arc");
+    let arc = ArcRange::new(Azimuth::new(180.0), ArcDegrees::new(20.0))
+        .expect("a finite arc")
+        .into();
     let (mut ed, mut exec) = rig(arc, ParamRange::UNBOUNDED);
     let program = ControlProgramBuilder::new()
         .layers(vec![constant(0.1)])
@@ -202,7 +237,10 @@ fn a_bearings_modulation_depth_scales_by_the_arcs_length() {
 /// its 180-degree range is 116, clamped to the range's 90.
 #[test]
 fn a_modulated_height_is_clamped_as_ever() {
-    let (mut ed, mut exec) = rig(ParamRange::UNBOUNDED, ParamRange::of(-90.0, 90.0));
+    let (mut ed, mut exec) = rig(
+        ParamRange::UNBOUNDED,
+        tutti_graph::testing::line(-90.0, 90.0),
+    );
     let program = ControlProgramBuilder::new()
         .layers(vec![constant(0.2)])
         .build()
@@ -212,7 +250,10 @@ fn a_modulated_height_is_clamped_as_ever() {
     let [_, el] = roll(&mut ed, &mut exec, 0.0, 256, 3);
     assert!(el[512..].iter().all(|&v| v == 90.0), "{:?}", &el[512..516]);
     // And 0.05 of it (9) gives 89, a plain sum.
-    let (mut ed, mut exec) = rig(ParamRange::UNBOUNDED, ParamRange::of(-90.0, 90.0));
+    let (mut ed, mut exec) = rig(
+        ParamRange::UNBOUNDED,
+        tutti_graph::testing::line(-90.0, 90.0),
+    );
     let program = ControlProgramBuilder::new()
         .layers(vec![constant(0.05)])
         .build()
@@ -241,7 +282,10 @@ fn seam_program() -> ControlProgram {
 /// bearing never nears 0, the height passes through it.
 #[test]
 fn an_automation_curve_across_180_turns_through_it_and_a_height_does_not() {
-    let (mut ed, mut exec) = rig(ParamRange::UNBOUNDED, ParamRange::of(-200.0, 200.0));
+    let (mut ed, mut exec) = rig(
+        ParamRange::UNBOUNDED,
+        tutti_graph::testing::line(-200.0, 200.0),
+    );
     let program = seam_program();
     lane(&mut ed, 1, UnitParam::Azimuth, &program, 0.0);
     lane(&mut ed, 3, UnitParam::Elevation, &program, 0.0);
