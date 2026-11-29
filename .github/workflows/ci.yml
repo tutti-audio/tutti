@@ -169,6 +169,52 @@ jobs:
       - name: test (wasm32, node)
         run: cargo xtask test-wasm
 
+  # The Web MIDI code in the runner's own headless Chrome, with no mock (`testing/tutti-web-test/tests/browser`):
+  # what `requestMIDIAccess` answers, the ports it lists (opened, closed, sent to, looped back) and the backend over
+  # the same `navigator`. On macOS because a hosted runner needs a real MIDI port for Chrome to list: Chrome on Linux
+  # needs the ALSA sequencer, which the hosted kernel lacks, and Chrome on Windows hides the GS Wavetable Synth, the
+  # only port there. `examples/virtual_loopback.rs` publishes a CoreMIDI source and destination under one name, so
+  # Chrome lists it as an input and as an output and a note sent out comes back in. The runner ships Chrome and a
+  # chromedriver of one version (`CHROMEWEBDRIVER`). It runs when the Web MIDI code, its harness, the lock or this
+  # file changes.
+  web-browser:
+    name: test (wasm32, chrome)
+    needs: changes
+    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.full == 'true' && needs.changes.outputs.web_midi == 'true'
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: web-browser
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: taiki-e/install-action@v2
+        with:
+          # `cargo xtask test-web-browser` refuses a runner that does not match Cargo.lock's wasm-bindgen.
+          tool: wasm-bindgen@0.2.130
+      # Chrome and its chromedriver must both be there and share a major version.
+      - name: Chrome and chromedriver
+        run: |
+          chrome=$("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --version | awk '{print $3}')
+          driver_bin="$CHROMEWEBDRIVER/chromedriver"
+          test -x "$driver_bin"
+          driver=$("$driver_bin" --version | awk '{print $2}')
+          echo "chrome $chrome, chromedriver $driver"
+          test "${chrome%%.*}" = "${driver%%.*}"
+          echo "CHROMEDRIVER=$driver_bin" >> "$GITHUB_ENV"
+      - name: Build the virtual loopback helper
+        run: cargo build --locked -p tutti-web-test --example virtual_loopback
+      # The helper prints `ready` once its endpoints exist: the read waits for that line for two minutes at most,
+      # and fails if the helper exits without it. The helper then stays up for the suite.
+      - name: test (wasm32, chrome)
+        run: |
+          exec 3< <(target/debug/examples/virtual_loopback)
+          read -r -t 120 -u 3 ready
+          test "$ready" = ready
+          cargo xtask test-web-browser
+
   # Lints what the Linux job cannot see: `#[cfg(windows)]` blocks, and casts that differ by platform (the vst3
   # bindings type SDK enum constants `c_uint` on unix and `c_int` on Windows). A native runner, because
   # `cargo xtask check-windows` cannot reach `tutti-vst3-host`'s `conformance` build, which needs
@@ -603,6 +649,7 @@ jobs:
       loom: ${{ steps.diff.outputs.loom }}
       macos: ${{ steps.diff.outputs.macos }}
       midi_services: ${{ steps.diff.outputs.midi_services }}
+      web_midi: ${{ steps.diff.outputs.web_midi }}
       test_os: ${{ steps.diff.outputs.test_os }}
       test_more_os: ${{ steps.diff.outputs.test_more_os }}
       deps: ${{ steps.diff.outputs.deps }}
@@ -624,6 +671,7 @@ jobs:
             echo "loom=true" >> "$GITHUB_OUTPUT"
             echo "macos=true" >> "$GITHUB_OUTPUT"
             echo "midi_services=true" >> "$GITHUB_OUTPUT"
+            echo "web_midi=true" >> "$GITHUB_OUTPUT"
             echo 'test_os=["ubuntu-latest","macos-latest"]' >> "$GITHUB_OUTPUT"
             echo 'test_more_os=["ubuntu-latest","macos-latest"]' >> "$GITHUB_OUTPUT"
             echo "deps=true" >> "$GITHUB_OUTPUT"
@@ -666,6 +714,11 @@ jobs:
             echo "midi_services=true" >> "$GITHUB_OUTPUT"
           else
             echo "midi_services=false" >> "$GITHUB_OUTPUT"
+          fi
+          if echo "$changed" | grep -qE '^(crates/(tutti-midi-hardware|tutti-midi-device|tutti-midi-runtime|tutti-coremidi-ffi|tutti-ump|tutti-platform)/|testing/tutti-web-test/|Cargo\.lock$|xtask/src/recipes\.rs$|\.github/workflows/ci\.yml$)'; then
+            echo "web_midi=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "web_midi=false" >> "$GITHUB_OUTPUT"
           fi
           if echo "$changed" | grep -qE '^(crates/(tutti-rt|tutti-cpal|tutti-midi-hardware|tutti-coremidi-ffi|tutti-au-[a-z]+|tutti-vst2-[a-z]+|tutti-vst3-[a-z]+|tutti-clap-[a-z]+|tutti-plugin[a-z-]*)/|crates/tutti-session/(src|tests)/plugin|testing/tutti-(shared-plugin[a-z0-9-]*|clap-test-plugin|vst2-[a-z]+|vst2-test-plugin|plugin-contract|fixtures)/|vendor/|Cargo\.(toml|lock)$|rust-toolchain\.toml$|\.github/workflows/ci\.yml$)'; then
             echo "macos=true" >> "$GITHUB_OUTPUT"
@@ -776,6 +829,7 @@ jobs:
       - bench-smoke
       - test
       - test-more
+      - web-browser
       - doc
       - miri
       - changes

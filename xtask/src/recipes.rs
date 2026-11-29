@@ -212,6 +212,11 @@ pub(crate) const RECIPES: &[(&str, &str, &str)] = &[
         "run the web suite under node (needs node, `wasm-bindgen-cli` at Cargo.lock's version); --junit also writes its results as JUnit",
     ),
     (
+        "test-web-browser",
+        "",
+        "run the Web MIDI suite in headless Chrome (needs Chrome, a chromedriver of its version on PATH or as CHROMEDRIVER, `wasm-bindgen-cli` at Cargo.lock's version, and the virtual port `cargo run -p tutti-web-test --example virtual_loopback` publishes on macOS)",
+    ),
+    (
         "test-all",
         "",
         "test, test-features, test-doc, test-release, test-wasm",
@@ -784,6 +789,20 @@ impl Planner<'_> {
                         path: self.ctx.root.join(path),
                     }),
                 }
+            }
+            "test-web-browser" => {
+                if !args.is_empty() {
+                    return Err("`test-web-browser` takes no arguments".into());
+                }
+                self.out.push(Step::RequireWasmRunner);
+                // The profile that grants `midi` and `midi_sysex`, which a headless Chrome cannot prompt for.
+                let profile = self.ctx.root.join("testing/tutti-web-test/webdriver.json");
+                self.run(
+                    Cmd::sh(
+                        "cargo test --locked --target wasm32-unknown-unknown -p tutti-web-test --features browser --test browser",
+                    )
+                    .env("WASM_BINDGEN_TEST_WEBDRIVER_JSON", profile.display().to_string()),
+                );
             }
             "check-features" => self.lines(CHECK_FEATURES),
             "test-features" => self.lines(TEST_FEATURES),

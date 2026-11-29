@@ -3813,6 +3813,7 @@ dependencies = [
  "js-sys",
  "tutti",
  "tutti-buffers",
+ "tutti-coremidi-ffi",
  "tutti-graph",
  "tutti-midi-device",
  "tutti-midi-hardware",
@@ -3820,6 +3821,7 @@ dependencies = [
  "tutti-platform",
  "tutti-ump",
  "tutti-units",
+ "wasm-bindgen-futures",
  "wasm-bindgen-test",
 ]
 
