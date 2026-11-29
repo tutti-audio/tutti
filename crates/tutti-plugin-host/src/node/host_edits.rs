@@ -51,13 +51,17 @@ use tutti_units::{Normalized, ParamId};
 
 /// The slots for `ids`: the backend's post and the first node's port.
 pub(super) fn host_edits(ids: impl IntoIterator<Item = ParamId>) -> (EditPost, EditPort) {
-    let (writer, reader) = edit_slots(ids);
+    let ids: Vec<ParamId> = ids.into_iter().collect();
+    let (writer, reader) = edit_slots(ids.iter().copied());
+    let (driven_writer, driven_reader) = edit_slots(ids);
     let shared = Arc::new(Shared {
         state: Mutex::new(PostState {
             writer,
             to_inform: Vec::new(),
+            driven: driven_reader,
             scheduled: false,
         }),
+        driven: AudioThreadCell::new(driven_writer),
         epoch: reader.epoch_watch(),
         reader: AudioThreadCell::new(reader),
         wake: Mutex::new(None),
@@ -71,6 +75,10 @@ struct Shared {
     state: Mutex<PostState>,
     /// The one reader of the slots: claimed by whoever drains.
     reader: AudioThreadCell<EditReader>,
+    /// The values the graph drove, newest per parameter: written by the node
+    /// as a block hands them to the plugin, drained by the main thread
+    /// ([`EditPost::take_driven`]).
+    driven: AudioThreadCell<EditWriter>,
     /// The slots' epoch, read without the reader: a node whose claim is refused
     /// still learns of a reset.
     epoch: tutti_rt::EpochWatch,
@@ -84,6 +92,8 @@ struct PostState {
     writer: EditWriter,
     /// The newest write of each parameter the edit controller was not told of.
     to_inform: Vec<(ParamId, Normalized)>,
+    /// The reader of the values the graph drove.
+    driven: EditReader,
     /// A main-thread job to tell the controller is queued.
     scheduled: bool,
 }
@@ -182,6 +192,19 @@ impl EditPost {
         }
     }
 
+    /// The values the graph drove since the last call, for the plugin's edit
+    /// controller: the newest of each parameter. A host write is not among
+    /// them ([`take_inform`](Self::take_inform) tells it). Main thread.
+    pub(super) fn take_driven(&self) -> Vec<(ParamId, Normalized)> {
+        let mut told = Vec::new();
+        self.0
+            .state
+            .lock()
+            .driven
+            .drain(|id, value| told.push((id, value)));
+        told
+    }
+
     /// The job runs: what it tells the controller, and its claim is released.
     pub(super) fn take_inform(&self) -> Vec<(ParamId, Normalized)> {
         let mut state = self.0.state.lock();
@@ -227,6 +250,18 @@ impl EditPort {
     pub(super) fn publish_applied(&self, through: Generation) {
         if let Some(mut reader) = self.0.reader.try_borrow_mut() {
             reader.publish_applied(through);
+        }
+    }
+
+    /// Notes the values the graph drove into the block the plugin ran, for
+    /// [`EditPost::take_driven`]. Wait-free and allocation-free; a parameter the
+    /// plugin did not declare is skipped (the delivery counts it).
+    pub(super) fn note_driven(&self, points: impl Iterator<Item = (ParamId, f64)>) {
+        let Some(mut writer) = self.0.driven.try_borrow_mut() else {
+            return;
+        };
+        for (id, value) in points {
+            let _ = writer.write(id, Normalized::clamped(value));
         }
     }
 
@@ -392,6 +427,20 @@ mod tests {
 
     /// **A reset moves the epoch past what a drain observed**, and the writes
     /// before it are not yielded again.
+    #[test]
+    fn driven_values_reach_the_post_newest_per_parameter_and_apart_from_host_writes() {
+        let (post, port) = host_edits([id(1), id(2)]);
+        port.note_driven([(id(1), 0.25), (id(2), 0.5)].into_iter());
+        port.note_driven([(id(1), 0.75), (id(9), 0.5)].into_iter());
+        post.write(id(2), Normalized::of(0.125)).unwrap();
+        assert_eq!(
+            post.take_driven(),
+            [(id(1), Normalized::of(0.75)), (id(2), Normalized::of(0.5))],
+            "the newest of each declared parameter; a host write is not one"
+        );
+        assert_eq!(post.take_driven(), [], "told once");
+    }
+
     #[test]
     fn a_reset_voids_what_a_drain_kept() {
         let (post, port) = host_edits([id(1)]);
