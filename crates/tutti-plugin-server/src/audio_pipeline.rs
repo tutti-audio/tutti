@@ -15,7 +15,7 @@ use tutti_buffers::FloatWidth;
 use tutti_buffers::{Float, InputOutput};
 use tutti_graph::Offset;
 use tutti_graph::UmpAt;
-use tutti_plugin_ipc::{BlockWrites, ProcessAudioData, SlabLayout, SlabWriter};
+use tutti_plugin_ipc::{BlockWrites, ProcessAudioData, Refusals, SlabLayout, SlabWriter};
 #[cfg(test)]
 use tutti_plugin_types::fake::{at_frame, unit_value};
 use tutti_plugin_types::{
@@ -313,6 +313,12 @@ impl AudioPipeline {
     /// [`process`](Self::process): a sleep only over a silent block.
     pub(crate) fn status(&self) -> BlockStatus {
         self.status
+    }
+
+    /// What the plugin's host refused in the most recent
+    /// [`process`](Self::process).
+    pub(crate) fn refusals(&self) -> Refusals {
+        Refusals::of(&self.plugin_output)
     }
 
     /// The MIDI events the most recent [`process`](Self::process) dropped

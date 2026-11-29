@@ -20,7 +20,7 @@ pub(crate) mod wire;
 /// self-describing, a struct is positional and an enum is a varint over declaration
 /// order. Any change to a serialized type's shape, an appended field and an
 /// appended variant included, moves this.
-pub const PROTOCOL_VERSION: u32 = 76;
+pub const PROTOCOL_VERSION: u32 = 77;
 
 /// Largest frame body the control connection carries, either way, in bytes.
 ///
@@ -85,10 +85,11 @@ pub use envelope::{
     GetParameterPlain, GetParameterText, GetParameterValueFromText, GetPresetList, GetWiring,
     HostEdit, Lane, LaneOpened, LoadPlugin, LoadPreset, LoadState, ModeOutcome, News, OpenEditor,
     OpenLane, ParameterList, ParameterNormalized, ParameterPlain, ParameterText, ParameterValue,
-    ParameterValueFromText, PluginLoaded, PluginMidiLearn, PresetList, PresetLoaded, RenderModeSet,
-    ReqId, Request, SampleRateSet, SaveState, SetAppMidiMap, SetAutomationState, SetEditorSize,
-    SetRenderMode, SetSampleRate, SetTrackInfo, SetupSharedMemory, SharedMemoryReady, Shutdown,
-    StageState, StagedState, StateLoaded, StateReady, StateStaged, Wiring, Working, serve,
+    ParameterValueFromText, PluginLoaded, PluginMidiLearn, PresetList, PresetLoaded, Refusals,
+    RenderModeSet, ReqId, Request, SampleRateSet, SaveState, SetAppMidiMap, SetAutomationState,
+    SetEditorSize, SetRenderMode, SetSampleRate, SetTrackInfo, SetupSharedMemory,
+    SharedMemoryReady, Shutdown, StageState, StagedState, StateLoaded, StateReady, StateStaged,
+    Wiring, Working, serve,
 };
 pub use frame::Framed;
 pub use message::{Answered, Handle, Handling, Message, Reaction, SavedState, Stop, Unanswered};
@@ -311,6 +312,30 @@ mod tests {
         }
     }
 
+    /// **A block's refusals narrow to the wire without wrapping**: a count past
+    /// `u16::MAX` is `u16::MAX`, and adding them to a `ProcessOutput` yields the
+    /// counts the output had.
+    #[test]
+    fn refusals_saturate_and_return_to_a_process_output() {
+        let mut out = tutti_plugin_types::ProcessOutput::default();
+        out.count_input_refused(70_000);
+        out.count_params_refused(3);
+        let wire = crate::Refusals::of(&out);
+        assert_eq!(
+            wire,
+            crate::Refusals {
+                inputs: u16::MAX,
+                params: 3
+            }
+        );
+        let mut host = tutti_plugin_types::ProcessOutput::default();
+        wire.count_in(&mut host);
+        assert_eq!(
+            (host.input_refused(), host.params_refused()),
+            (usize::from(u16::MAX), 3)
+        );
+    }
+
     /// **The audio, news and frame enums' tags are their declaration order, pinned
     /// here as literals.** The control messages' are pinned in
     /// `every_control_request_is_pinned_to_its_row` and
@@ -342,6 +367,7 @@ mod tests {
                 status: Default::default(),
                 refused: false,
                 writes: crate::BlockWrites::Handed,
+                refusals: Default::default(),
             })
             .unwrap()),
             0
@@ -815,6 +841,7 @@ mod tests {
             status: tutti_plugin_types::BlockStatus::Sleep,
             refused: true,
             writes: crate::BlockWrites::Handed,
+            refusals: Default::default(),
         };
         let bytes = postcard::to_allocvec(&msg).unwrap();
         let back: AudioReply = postcard::from_bytes(&bytes).unwrap();
@@ -826,6 +853,7 @@ mod tests {
                 status,
                 refused,
                 writes,
+                ..
             } => {
                 assert!(refused);
                 assert_eq!(writes, crate::BlockWrites::Handed);
@@ -881,13 +909,14 @@ mod tests {
     /// index, `latency_us`, `seq`, then a length and each event as
     /// `offset` and four data words, each integer a postcard varint (seven
     /// bits a byte, low group first), then the block's `status` (the
-    /// `BlockStatus` variant index: 2 is *sleep*) and `refused`. The bytes are
+    /// `BlockStatus` variant index: 2 is *sleep*), `refused`, `writes` and the
+    /// two `refusals` counts. The bytes are
     /// written out, so a layout change fails here instead of as a desync
     /// between two binaries built apart.
     #[test]
     fn audio_processed_midi_out_has_pinned_bytes() {
         #[rustfmt::skip]
-        const BYTES: [u8; 28] = [
+        const BYTES: [u8; 31] = [
             0, // variant
             42, // latency_us
             7, // seq
@@ -897,6 +926,7 @@ mod tests {
             2, // status: sleep
             1, // refused
             1, // writes: handed
+            2, 0xAC, 0x02, // refusals: inputs 2, params 300
         ];
         let midi_out: MidiEventVec = [
             WireMidi {
@@ -917,6 +947,10 @@ mod tests {
             status: tutti_plugin_types::BlockStatus::Sleep,
             refused: true,
             writes: crate::BlockWrites::Handed,
+            refusals: crate::Refusals {
+                inputs: 2,
+                params: 300,
+            },
         };
         assert_eq!(postcard::to_allocvec(&msg).unwrap(), BYTES);
         let back: AudioReply = postcard::from_bytes(&BYTES).unwrap();

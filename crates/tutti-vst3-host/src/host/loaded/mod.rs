@@ -79,9 +79,10 @@ pub struct Vst3Loaded {
     /// [`flush_edits`](tutti_plugin_types::Control::flush_edits); the same list
     /// for the plugin's life.
     pub(in crate::host) host_edits: Arc<tutti_plugin_types::HostEdits>,
-    /// The writes the Processor refused when it took them (an undeclared or
-    /// read-only parameter), over the plugin's life: every activation's
-    /// Processor adds to it, and the Control reads it.
+    /// The writes refused off the audio path, over the plugin's life: a carried
+    /// write the activation refused, a write the controller refused while the
+    /// plugin was inactive, and a host gesture's value it refused. The Control
+    /// reads it; the Processor counts its own refusals in its blocks.
     pub(super) refused: tutti_rt::Tally<u64>,
     /// What the plugin declared when it was activated, and what each parameter
     /// declares of its writability, sorted by id: the table the Processor drops

@@ -222,10 +222,13 @@ pub struct Vst3Processor<T: Vst3Sample> {
     /// activation and never grows on the audio thread.
     pending: Vec<(ParamId, Normalized)>,
     /// Writes to a parameter the plugin did not declare or declared read-only,
-    /// carried into the activation, drained from the slots or named by a
-    /// block's changes: the plugin's count, which its Control reads
-    /// ([`Control::refused_edits`](tutti_plugin_types::Control::refused_edits)).
-    refused: TallyWriter<u64>,
+    /// drained from the slots, staged by a flush or named by a block's
+    /// changes, that no block has reported yet: the next block puts them in its
+    /// `ProcessOutput` ([`count_params_refused`](tutti_plugin_types::ProcessOutput::count_params_refused)).
+    refused_writes: usize,
+    /// The input events lost (`input_lost_total`) as of the last block, so a
+    /// block reports what it added.
+    input_lost_told: u64,
     /// The parameters the plugin declared at activation and what each declares
     /// of its writability, sorted by id: the write policy
     /// ([`ParamWriteError::check_sorted`]) reads it, so a Controller write or
@@ -261,9 +264,6 @@ pub(super) struct ProcessorParts {
     /// The reports a full ring dropped, which the Controller adds to its own
     /// count of lost reports.
     pub reports_lost: TallyWriter<u64>,
-    /// The plugin's count of refused writes, which the activation already added
-    /// the carried ones it refused to.
-    pub refused: TallyWriter<u64>,
     pub declared: Arc<[(ParamId, ParamAccess)]>,
 }
 
@@ -277,7 +277,6 @@ impl<T: Vst3Sample> Vst3Processor<T> {
             drain,
             reports,
             reports_lost,
-            refused,
             declared,
         } = parts;
         let pending = Vec::with_capacity(declared.len());
@@ -292,7 +291,8 @@ impl<T: Vst3Sample> Vst3Processor<T> {
             reports,
             reports_lost,
             pending,
-            refused,
+            refused_writes: 0,
+            input_lost_told: 0,
             declared,
             processing: true,
             shell: Hold::new(shell),
@@ -358,11 +358,11 @@ impl<T: Vst3Sample> Vst3Processor<T> {
         let Self {
             drain,
             pending,
-            refused,
+            refused_writes,
             declared,
             ..
         } = self;
-        drain.drain(|id, value| stage_write(pending, refused, declared, id, value));
+        drain.drain(|id, value| stage_write(pending, refused_writes, declared, id, value));
         drain.swept()
     }
 
@@ -463,9 +463,7 @@ impl<T: Vst3Sample> Vst3Processor<T> {
                 .iter()
                 .filter(|q| ParamWriteError::check_sorted(q.param_id, &self.declared).is_err())
                 .count();
-            if refused > 0 {
-                self.refused.add(refused as u64);
-            }
+            self.refused_writes += refused;
         }
         let staged = (|| {
             let mut staging = self.audio.input.param_changes.try_begin().ok_or(Busy)?;
@@ -657,13 +655,19 @@ impl<T: Vst3Sample> Vst3Processor<T> {
             // the Controller queued.
             let Self {
                 pending,
-                refused,
+                refused_writes,
                 declared,
                 ..
             } = self;
             for queue in &changes.queues {
                 if let Some(point) = queue.points.last() {
-                    stage_write(pending, refused, declared, queue.param_id, point.value);
+                    stage_write(
+                        pending,
+                        refused_writes,
+                        declared,
+                        queue.param_id,
+                        point.value,
+                    );
                 }
             }
             return Ok(());
@@ -681,9 +685,7 @@ impl<T: Vst3Sample> Vst3Processor<T> {
             .iter()
             .filter(|q| ParamWriteError::check_sorted(q.param_id, declared).is_err())
             .count();
-        if refused > 0 {
-            self.refused.add(refused as u64);
-        }
+        self.refused_writes += refused;
         let staged = staging
             .refill_where(changes, |id| {
                 ParamWriteError::check_sorted(id, declared).is_ok()
@@ -1022,6 +1024,21 @@ impl Processor for ProcessorAny {
 }
 
 impl<T: Vst3Sample> Vst3Processor<T> {
+    /// Puts what the host refused since the last block in `out`: the writes to
+    /// a parameter the plugin does not take, and the input events dropped
+    /// (past the list's room, of a Group with no event bus, with no VST3
+    /// event, a SysEx dropped whole), in events.
+    fn count_refusals(&mut self, out: &mut tutti_plugin_types::ProcessOutput) {
+        out.count_params_refused(std::mem::take(&mut self.refused_writes));
+        let lost = self.events_dropped()
+            + self.sysex_dropped()
+            + self.groups_dropped()
+            + self.unsendable_dropped();
+        let added = lost.saturating_sub(self.input_lost_told);
+        self.input_lost_told = lost;
+        out.count_input_refused(usize::try_from(added).unwrap_or(usize::MAX));
+    }
+
     /// One block from the shared vocabulary: converts the context into VST3's
     /// (the sequencer streams into scratch, transport on the stack), processes,
     /// and copies what the plugin emitted into `out`.
@@ -1074,6 +1091,7 @@ impl<T: Vst3Sample> Vst3Processor<T> {
         let result = match self.process(buffer, &events, ctx.param_changes, &transport) {
             Ok(output) => {
                 copy_process_output(output, out);
+                self.count_refusals(out);
                 Ok(())
             }
             Err(ProcessFailed {
@@ -1094,19 +1112,19 @@ impl<T: Vst3Sample> Vst3Processor<T> {
 /// declared parameter.
 fn stage_write(
     pending: &mut Vec<(ParamId, Normalized)>,
-    dropped: &TallyWriter<u64>,
+    dropped: &mut usize,
     declared: &[(ParamId, ParamAccess)],
     id: ParamId,
     value: Normalized,
 ) {
     if ParamWriteError::check_sorted(id, declared).is_err() {
-        dropped.add(1);
+        *dropped += 1;
     } else if let Some(slot) = pending.iter_mut().find(|(waiting, _)| *waiting == id) {
         slot.1 = value;
     } else if pending.len() < declared.len() {
         pending.push((id, value));
     } else {
-        dropped.add(1);
+        *dropped += 1;
     }
 }
 

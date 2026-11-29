@@ -105,7 +105,7 @@ pub use protocol::{
     HostEdit, Lane, LaneOpened, LoadPlugin, LoadPreset, LoadState, Message, ModeOutcome, News,
     OpenEditor, OpenLane, PROTOCOL_VERSION, ParameterList, ParameterNormalized, ParameterPlain,
     ParameterText, ParameterValue, ParameterValueFromText, PluginLoaded, PluginMidiLearn,
-    PresetList, PresetLoaded, ProcessAudioData, Reaction, RenderModeSet, ReqId, Request,
+    PresetList, PresetLoaded, ProcessAudioData, Reaction, Refusals, RenderModeSet, ReqId, Request,
     SampleRateSet, SaveState, SavedState, SetAppMidiMap, SetAutomationState, SetEditorSize,
     SetRenderMode, SetSampleRate, SetTrackInfo, SetupSharedMemory, SharedMemoryReady, Shutdown,
     SlabLayout, StageState, StagedState, StateLoaded, StateReady, StateStaged, Stop, Unanswered,

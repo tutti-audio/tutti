@@ -263,9 +263,6 @@ pub struct AuProcessor {
     block_size: u32,
     /// The block's staged automation, which the render notify schedules.
     stage: SharedStage,
-    /// Automation points for a parameter the AU does not declare or declares
-    /// read-only, which are not applied, since activation.
-    param_points_dropped: u64,
 }
 
 /// What `send_midi` delivers through: the protocol the unit takes, the list
@@ -275,6 +272,14 @@ struct MidiDelivery {
     list: EventList,
     groups_dropped: u64,
     unsendable_dropped: u64,
+    /// Calls the unit answered with a status (`MusicDeviceMIDIEvent`,
+    /// `MusicDeviceMIDIEventList`, `MusicDeviceSysEx`): one per call, since
+    /// activation.
+    calls_refused: u64,
+    /// What `groups_dropped`, `unsendable_dropped`, `calls_refused` and the
+    /// SysEx drops had added up to as of the last block: a block reports what
+    /// it added.
+    told: u64,
 }
 
 /// Stages a block's events into `list` and hands it to `send` whenever it is
@@ -325,6 +330,8 @@ impl MidiDelivery {
             }),
             groups_dropped: 0,
             unsendable_dropped: 0,
+            calls_refused: 0,
+            told: 0,
         }
     }
 }
@@ -401,7 +408,6 @@ impl AuProcessor {
             midi: MidiDelivery::new(midi_protocol),
             block_size,
             stage,
-            param_points_dropped: 0,
         }
     }
 
@@ -523,9 +529,13 @@ impl AuProcessor {
 
     fn send_ump(&mut self, events: &[UmpAt]) {
         let unit = &self.unit;
+        let refused = &mut self.midi.calls_refused;
         stage_ump(&mut self.midi.list, events, |list| {
-            // The unit's status has nowhere to go on the audio thread.
-            let _ = unit.midi_event_list(list);
+            // The unit's status has nowhere to go on the audio thread: the call
+            // is counted, and its block reports it as a refused input.
+            if unit.midi_event_list(list).is_err() {
+                *refused += 1;
+            }
         });
     }
 
@@ -547,7 +557,9 @@ impl AuProcessor {
                     for bytes in midi1(message) {
                         sent = true;
                         let [status, d1, d2] = bytes.padded();
-                        let _ = unit.midi_event(status, d1, d2, offset.get());
+                        if unit.midi_event(status, d1, d2, offset.get()).is_err() {
+                            self.midi.calls_refused += 1;
+                        }
                     }
                     if !sent {
                         self.midi.unsendable_dropped += 1;
@@ -560,19 +572,13 @@ impl AuProcessor {
                     if let SysexStep::Complete(message) = self.sysex.push(ev) {
                         // `MusicDeviceSysEx` takes the complete message, `0xF0`
                         // and `0xF7` included (`MusicDevice.h`).
-                        let _ = unit.sysex(self.sysex.message(message).bytes());
+                        if unit.sysex(self.sysex.message(message).bytes()).is_err() {
+                            self.midi.calls_refused += 1;
+                        }
                     }
                 }
             }
         }
-    }
-
-    /// Automation points dropped since activation because the AU does not
-    /// declare their parameter, or declares it read-only
-    /// (`kAudioUnitParameterFlag_IsWritable` clear): the host writes none of
-    /// them.
-    pub fn param_points_dropped(&self) -> u64 {
-        self.param_points_dropped
     }
 
     /// Channel voice messages dropped since activation because they were of a
@@ -710,10 +716,11 @@ impl AuProcessor {
             for queue in &changes.queues {
                 let id = queue.param_id.get();
                 // One policy on every route: a parameter the AU does not declare,
-                // or declares read-only, is never written. Its points are
-                // counted, not applied.
+                // or declares read-only (`kAudioUnitParameterFlag_IsWritable`
+                // clear), is never written. Its queue is counted refused in
+                // `out`, not applied.
                 if ParamWriteError::check(ParamId::new(id), table.access(id)).is_err() {
-                    self.param_points_dropped += queue.points.len() as u64;
+                    out.count_params_refused(1);
                     continue;
                 }
                 let (Some(bounds), Some(slot), Some(last)) =
@@ -753,6 +760,17 @@ impl AuProcessor {
         if !ctx.midi_events.is_empty() && self.receives_midi {
             self.send_midi(ctx.midi_events);
         }
+        // What the host dropped or the unit refused of the input since the last
+        // block (a Group the legacy path cannot send, a message MIDI 1.0 has no
+        // form for, a SysEx dropped whole, a call answered with a status).
+        let lost = self.midi.groups_dropped
+            + self.midi.unsendable_dropped
+            + self.midi.calls_refused
+            + self.sysex.dropped();
+        out.count_input_refused(
+            usize::try_from(lost.saturating_sub(self.midi.told)).unwrap_or(usize::MAX),
+        );
+        self.midi.told = lost;
 
         let rendered = self.render_planes(buffer);
         // The scheduled events do not reach the unit's listeners (the plugin's
@@ -821,7 +839,8 @@ impl Processor for AuProcessor {
 
     /// A direct `AudioUnitSetParameter` of each parameter's last value, between
     /// blocks, under the one write policy every route takes: a parameter the
-    /// unit does not declare or declares read-only is counted and skipped.
+    /// unit does not declare or declares read-only is skipped, and the flush
+    /// answers an error.
     fn flush_parameters(
         &mut self,
         changes: &tutti_plugin_types::ParameterChanges,
@@ -831,7 +850,6 @@ impl Processor for AuProcessor {
         for queue in &changes.queues {
             let id = queue.param_id.get();
             if ParamWriteError::check(ParamId::new(id), table.access(id)).is_err() {
-                self.param_points_dropped += queue.points.len() as u64;
                 refused = true;
                 continue;
             }
@@ -907,8 +925,8 @@ mod tests {
 
     /// **Automation for a parameter the AU does not declare is counted, not
     /// applied**: two points for an id AUDelay lacks leave the unit's stage
-    /// empty and read as two dropped points; a declared parameter's point beside
-    /// them is staged as usual.
+    /// empty and read as one refused write in the block's output, one per queue;
+    /// a declared parameter's point beside them is staged as usual.
     #[test]
     fn automation_for_an_undeclared_parameter_is_counted_not_written() {
         let (mut processor, _controller) = delay();
@@ -931,7 +949,11 @@ mod tests {
         .expect("equal lengths");
         processor.render(&mut buffer, &ctx, &mut out).unwrap();
 
-        assert_eq!(processor.param_points_dropped(), 2);
+        assert_eq!(
+            out.params_refused(),
+            1,
+            "the one queue of the undeclared id"
+        );
         assert_eq!(
             processor.stage.borrow().ends().len(),
             1,

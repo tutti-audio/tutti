@@ -179,14 +179,17 @@ pub trait Control: EditorWindow {
         value: Normalized,
     ) -> Result<(), ParamWriteError>;
 
-    /// The writes the Processor refused when it took them from the host (a
-    /// parameter the activation did not declare, or declared read-only), as a
-    /// cumulative count over the plugin's life, across activations. The control
-    /// side reads it ([`Health::refused_edits`](crate::Health::refused_edits));
-    /// the Processor adds to it. A write refused at the call is not counted
-    /// (its caller was told); a host gesture's value refused when the gesture
-    /// is applied is, because nothing told its caller. A format that refuses
-    /// neither answers a count that never moves, and says why.
+    /// The writes refused off the audio path (a host gesture's value the plugin
+    /// refused when the gesture is applied, a write the controller refused
+    /// while the plugin was inactive, a carried write the activation refused),
+    /// as a cumulative count over the plugin's life, across activations. The
+    /// control side reads it ([`Health::refused_edits`](crate::Health::refused_edits)).
+    /// A write refused at the call is not counted (its caller was told); a
+    /// gesture's value refused later is, because nothing told its caller. A
+    /// write the Processor refuses in a block is that block's
+    /// [`ProcessOutput::params_refused`](crate::ProcessOutput::params_refused),
+    /// not this count. A format that refuses none of these answers a count that
+    /// never moves.
     fn refused_edits(&self) -> tutti_rt::Tally<u64>;
 
     /// The writes made through this `Control` that the saved state does not hold

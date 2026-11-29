@@ -98,6 +98,40 @@ fn note(offset: usize, on: bool) -> UmpAt {
     (offset, ump)
 }
 
+/// A note on in each of the Groups 0, 1 and 2: the shared plugin has one note
+/// port (CLAP) or event bus (VST3), which is Group 0's, so the other two are
+/// the host's to refuse.
+///
+/// # Panics
+///
+/// Never: the Groups are in range.
+#[must_use]
+pub fn notes_of_three_groups() -> [UmpAt; 3] {
+    let note = |group: u8| {
+        let address =
+            tutti_ump::Address::new(MidiGroup::new(group).expect("a group"), MidiChannel::of(0));
+        (
+            Offset::of(Samples::new(3), Samples::new(BLOCK)),
+            midi::note_on(address, 60, 0x4000),
+        )
+    };
+    [note(0), note(1), note(2)]
+}
+
+/// A write to the id the plugin does not declare beside one to its level.
+///
+/// # Panics
+///
+/// Never: the figures are the spec's.
+#[must_use]
+pub fn undeclared_and_level_points() -> ParameterChanges {
+    let mut points = ParameterChanges::reserved(2, 4);
+    let write = Normalized::new(spec::WRITE).expect("the spec's write is normalized");
+    assert!(points.add_change(spec::UNLISTED, Offset::ZERO, write));
+    assert!(points.add_change(Param::Level.id(), Offset::ZERO, write));
+    points
+}
+
 fn changes(points: &[(Param, i32, f64)]) -> ParameterChanges {
     let mut changes = ParameterChanges::reserved(points.len(), 4);
     for &(param, offset, value) in points {
@@ -976,7 +1010,7 @@ pub fn automation_to_a_read_only_parameter_is_not_applied<F: Format>() {
         (Param::Meter, 0, spec::WRITE),
         (Param::Level, 0, spec::WRITE),
     ]);
-    let out = a.render(
+    let (out, counted) = a.render_out(
         &silence(BLOCK),
         BLOCK,
         &ProcessContext::new().params(&points),
@@ -984,6 +1018,11 @@ pub fn automation_to_a_read_only_parameter_is_not_applied<F: Format>() {
     assert!(
         out[0].iter().all(|&v| v == spec::WRITE as f32),
         "the writable parameter took its point"
+    );
+    assert_eq!(
+        counted.params_refused(),
+        1,
+        "the queue of the read-only parameter is the one write refused"
     );
     tutti_plugin_types::Control::flush_edits(a.controller_mut(), main_thread());
     let t = transcript::<F, _>(a.controller_mut());
@@ -1009,11 +1048,8 @@ pub fn automation_to_a_read_only_parameter_is_not_applied<F: Format>() {
 /// Panics when an assertion of the case fails.
 pub fn automation_to_an_undeclared_parameter_is_not_applied<F: Format>() {
     let mut a = active_in::<F>(Mode::Level);
-    let mut points = ParameterChanges::reserved(2, 4);
-    let write = Normalized::new(spec::WRITE).expect("the spec's write is normalized");
-    assert!(points.add_change(spec::UNLISTED, Offset::ZERO, write));
-    assert!(points.add_change(Param::Level.id(), Offset::ZERO, write));
-    let out = a.render(
+    let points = undeclared_and_level_points();
+    let (out, counted) = a.render_out(
         &silence(BLOCK),
         BLOCK,
         &ProcessContext::new().params(&points),
@@ -1021,6 +1057,11 @@ pub fn automation_to_an_undeclared_parameter_is_not_applied<F: Format>() {
     assert!(
         out[0].iter().all(|&v| v == spec::WRITE as f32),
         "the declared parameter took its point"
+    );
+    assert_eq!(
+        counted.params_refused(),
+        1,
+        "the queue of the undeclared id is the one write refused"
     );
     tutti_plugin_types::Control::flush_edits(a.controller_mut(), main_thread());
     let t = transcript::<F, _>(a.controller_mut());
