@@ -102,7 +102,8 @@ fn an_f64_take_reads_back_as_a_clip_holding_a_figure_f32_rounds_away() {
         guard
             .as_mut()
             .expect("opened")
-            .push_interleaved(Interleaved::new(&frame, ChannelLayout::STEREO).unwrap());
+            .push_interleaved(Interleaved::new(&frame, ChannelLayout::STEREO).unwrap())
+            .expect("the reader is held");
         drop(guard);
         let _ = session.update();
         stream.render_block(Samples::new(BLOCK)).expect("open");

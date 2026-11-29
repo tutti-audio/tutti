@@ -100,6 +100,7 @@ enum recovery::RecoveryFailure
 enum recovery::ReloadCause
 enum sampler::OpenStreamError
 enum sampler::SamplerError
+enum session::declared::InletLeaseError
 enum session::declared::PatchError
 enum session::declared::instrument::LeaseError
 enum session::declared::modulation::ModProblem
@@ -250,7 +251,6 @@ fn general_midi::GeneralMidi::remove
 fn general_midi::GeneralMidi::reverb
 fn general_midi::Session::add_general_midi
 fn graph::Graph::add
-fn graph::Graph::add_inlet
 fn graph::Graph::add_plugin
 fn graph::Graph::bus_sources
 fn graph::Graph::connect
@@ -272,11 +272,9 @@ fn graph::Graph::node_inputs
 fn graph::Graph::node_latency
 fn graph::Graph::node_outputs
 fn graph::Graph::node_tail
-fn graph::Graph::open_event_inlet
 fn graph::Graph::outputs
 fn graph::Graph::pool_drops
 fn graph::Graph::pool_spares
-fn graph::Graph::reopen_event_inlet
 fn graph::Graph::replace
 fn graph::Graph::replace_plugin
 fn graph::Graph::set_feed
@@ -487,6 +485,8 @@ fn modulation::AutomationTake::stop
 fn modulation::state::ModState::pending_resyncs
 fn modulation::state::ModState::problems
 fn modulation::state::ModState::resyncs_dropped
+fn patch::EventInletDecl::new
+fn patch::InletDecl::new
 fn patch::InstrumentDecl::initial_gain
 fn patch::InstrumentDecl::key
 fn patch::InstrumentDecl::new
@@ -663,6 +663,8 @@ fn session::Session::mod_state
 fn session::Session::remove
 fn session::Session::render
 fn session::Session::stream_spec
+fn session::declared::Session::event_inlet_writer
+fn session::declared::Session::inlet_writer
 fn session::declared::Session::key
 fn session::declared::Session::patch
 fn session::declared::instrument::Session::take_keys
@@ -948,6 +950,8 @@ struct midi_sink::OpenMidiSink
 struct modulation::AutomationTake
 struct modulation::state::ModState
 struct patch::Declarations
+struct patch::EventInletDecl
+struct patch::InletDecl
 struct patch::InstrumentDecl
 struct patch::NodeDecl
 struct patch::PluginDecl

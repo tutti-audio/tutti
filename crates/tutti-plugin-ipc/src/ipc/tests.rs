@@ -227,6 +227,7 @@ fn mock_featuring(
         control_stream,
         origin,
         format,
+        false,
         load_editor,
         RATE,
         Arc::new(crate::ServerWatch::new()),

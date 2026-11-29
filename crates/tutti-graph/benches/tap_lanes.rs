@@ -38,9 +38,9 @@ fn tap_lanes(c: &mut Criterion) {
             let mut spent = Duration::ZERO;
             for _ in 0..iters {
                 let start = Instant::now();
-                writer.push_interleaved(
-                    Interleaved::new(black_box(&block), writer.layout()).unwrap(),
-                );
+                writer
+                    .push_interleaved(Interleaved::new(black_box(&block), writer.layout()).unwrap())
+                    .expect("the reader is held");
                 spent += start.elapsed();
                 black_box(
                     reader
@@ -57,7 +57,9 @@ fn tap_lanes(c: &mut Criterion) {
         b.iter_custom(|iters| {
             let mut spent = Duration::ZERO;
             for _ in 0..iters {
-                writer.push_interleaved(Interleaved::new(&block, writer.layout()).unwrap());
+                writer
+                    .push_interleaved(Interleaved::new(&block, writer.layout()).unwrap())
+                    .expect("the reader is held");
                 let start = Instant::now();
                 black_box(
                     reader
@@ -75,7 +77,9 @@ fn tap_lanes(c: &mut Criterion) {
     group.bench_function("round_trip_512x2", |b| {
         let (mut reader, mut writer) = TapReader::pair(WIDTH, capacity);
         b.iter(|| {
-            writer.push_interleaved(Interleaved::new(black_box(&block), writer.layout()).unwrap());
+            writer
+                .push_interleaved(Interleaved::new(black_box(&block), writer.layout()).unwrap())
+                .expect("the reader is held");
             black_box(
                 reader
                     .pop_into(InterleavedMut::new(black_box(&mut out), reader.layout()).unwrap())

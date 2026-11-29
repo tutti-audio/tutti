@@ -960,7 +960,9 @@ fn reopening_a_tap_at_another_width_replaces_it() {
 fn pop_planes_reads_whole_frames_and_refuses_another_width() {
     let (mut reader, mut writer) = TapReader::pair(3, Samples::new(8));
     let block = [1.0, 10.0, 100.0, 2.0, 20.0, 200.0, 3.0, 30.0, 300.0];
-    writer.push_interleaved(Interleaved::new(&block, writer.layout()).unwrap());
+    writer
+        .push_interleaved(Interleaved::new(&block, writer.layout()).unwrap())
+        .expect("the reader is held");
     // Two planes for three lanes: refused, nothing popped.
     let mut two = [vec![9.0f32; 2], vec![9.0f32; 2]];
     assert!(

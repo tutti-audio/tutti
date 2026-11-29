@@ -305,7 +305,7 @@ struct Shared {
     /// What `set_track_info` was handed, in order, and the answer it gives
     /// (`FakePlugin::answer_track_info`).
     track_infos: Mutex<Vec<crate::TrackInfo>>,
-    track_answer: Mutex<crate::Delivered>,
+    track_answer: Mutex<Result<(), tutti_rt::PushError>>,
     /// What `set_app_midi_map` was handed, in order.
     app_midi_maps: Mutex<Vec<Vec<crate::MidiAssignment>>>,
     /// The controller table the fake declares and who applies it and the app's
@@ -340,6 +340,11 @@ impl Shared {
             tail: self.tail(),
             assignments,
             assignments_applied,
+            features: if self.editor.load(Ordering::Relaxed) {
+                crate::Features::EDITOR
+            } else {
+                crate::Features::empty()
+            },
             ..PluginWiring::default()
         }
     }
@@ -404,7 +409,7 @@ impl FakePlugin {
             mirror_failure: Mutex::new(None),
             track_infos: Mutex::new(Vec::new()),
             app_midi_maps: Mutex::new(Vec::new()),
-            track_answer: Mutex::new(crate::Delivered::Yes),
+            track_answer: Mutex::new(Ok(())),
             midi_map: Mutex::new(FakeMidiMap {
                 declared: Vec::new(),
                 applied: MidiMapApplied::Host,
@@ -658,9 +663,8 @@ impl FakePlugin {
         self.0.app_midi_maps.lock().clone()
     }
 
-    /// Makes `set_track_info` answer `answer`; the default is
-    /// [`Delivered::Yes`](crate::Delivered::Yes).
-    pub fn answer_track_info(&self, answer: crate::Delivered) {
+    /// Makes `set_track_info` answer `answer`; the default is `Ok`.
+    pub fn answer_track_info(&self, answer: Result<(), tutti_rt::PushError>) {
         *self.0.track_answer.lock() = answer;
     }
 
@@ -753,7 +757,7 @@ macro_rules! fake_control {
                 &mut self,
                 _main: MainThreadMarker,
                 info: &crate::TrackInfo,
-            ) -> crate::Delivered {
+            ) -> Result<(), tutti_rt::PushError> {
                 self.shared.track_infos.lock().push(info.clone());
                 *self.shared.track_answer.lock()
             }

@@ -11,11 +11,11 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use tutti_graph::NodeKey;
 use tutti_plugin_host::{ParamReporter, PluginHandle, PluginParamValues};
 use tutti_plugin_types::{
-    AutomationMode, Delivered, MainThreadMarker, MidiAssignment, ParamAccess, ParamEdit,
-    ParamMapping, ParamRole, ParamUnit, ParamWriteError, ParameterInfo, PlainMap, PlainUnit,
-    TrackInfo, effective_midi_map,
+    AutomationMode, MainThreadMarker, MidiAssignment, ParamAccess, ParamEdit, ParamMapping,
+    ParamRole, ParamUnit, ParamWriteError, ParameterInfo, PlainMap, PlainUnit, TrackInfo,
+    effective_midi_map,
 };
-use tutti_rt::Mutex;
+use tutti_rt::{Mutex, PushError};
 use tutti_units::{
     Amplitude, ArcDegrees, BeatDuration, Bpm, Cents, Db, Hz, Mix, Normalized, Pan, ParamId,
     PlaybackRate, Seconds, Semitones,
@@ -759,7 +759,7 @@ impl TrackInfoSlot {
     pub(crate) fn deliver(&self, handle: &PluginHandle, main: MainThreadMarker) {
         if self.owed.swap(false, Ordering::AcqRel) {
             let info = self.info.lock().clone();
-            if handle.set_track_info(main, &info) == Delivered::Dropped {
+            if handle.set_track_info(main, &info) == Err(PushError::Full) {
                 self.owed.store(true, Ordering::Release);
             }
         }

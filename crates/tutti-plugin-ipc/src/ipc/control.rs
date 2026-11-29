@@ -9,13 +9,14 @@
 use dpi::Size;
 use tutti_plugin_types::{
     Answer, AnyThread, AutomationMode, AutomationModeError, BypassWrite, ContentScale, Control,
-    Delivered, EditOutcome, EditorCapabilities, EditorOpened, EditorPresence, EditorWindow,
-    Features, Health, MainThreadMarker, MidiAssignment, MidiMapApplied, ModeAnswer, ModeTold,
-    OwnBypass, ParamEdit, ParamRole, ParamWriteError, ParameterInfo, PipelineCounts,
-    PluginDescriptor, PluginError, PluginFailure, PluginLearnError, PluginPreset, PluginResult,
-    PluginWiring, PresetId, ProcessWake, RateRefusal, RenderMode, RenderModeSupport, Request,
-    StateError, StateUse, TerminationReason, Told, TrackInfo, WindowHandle, bypass_value,
+    EditOutcome, EditorCapabilities, EditorOpened, EditorWindow, Features, Health,
+    MainThreadMarker, MidiAssignment, MidiMapApplied, ModeAnswer, ModeTold, OwnBypass, ParamEdit,
+    ParamRole, ParamWriteError, ParameterInfo, PipelineCounts, PluginDescriptor, PluginError,
+    PluginFailure, PluginLearnError, PluginPreset, PluginResult, PluginWiring, PresetId,
+    ProcessWake, RateRefusal, RenderMode, RenderModeSupport, Request, StateError, StateUse,
+    TerminationReason, Told, TrackInfo, WindowHandle, bypass_value,
 };
+use tutti_rt::PushError;
 use tutti_units::Normalized;
 use tutti_units::ParamId;
 
@@ -153,20 +154,23 @@ macro_rules! served_control {
             }
 
             /// Delivered to both the audio subprocess and the in-process GUI
-            /// (the knob-glow lives in the GUI). [`Delivered`] says whether
-            /// the command was *queued*; no format confirms the plugin
+            /// (the knob-glow lives in the GUI). `Ok` says the command was
+            /// *queued*; no format confirms the plugin
             /// visibly reacted.
             fn set_automation_mode(&self, mode: AutomationMode) -> Result<(), AutomationModeError> {
                 if self.link.bridge.audio().is_crashed() {
                     return Err(AutomationModeError::PluginDead);
                 }
-                automation_push_outcome(self.link.bridge.set_automation_state_rt(mode))
+                self.link
+                    .bridge
+                    .set_automation_state_rt(mode)
+                    .map_err(AutomationModeError::from)
             }
         }
 
         impl EditorWindow for $ty {
             fn has_editor(&self, _main: MainThreadMarker) -> bool {
-                !matches!(self.link.descriptor.editor, EditorPresence::Absent)
+                self.link.loaded.features.contains(Features::EDITOR)
             }
 
             fn open_editor(
@@ -400,10 +404,14 @@ macro_rules! served_control {
             }
 
             /// Sent to the server, whose format answers the plugin's reads
-            /// from it: queued ([`Yes`](Delivered::Yes)), refused because the
-            /// queue is full ([`Dropped`](Delivered::Dropped)) or because the
-            /// plugin is gone ([`PluginDead`](Delivered::PluginDead)).
-            fn set_track_info(&mut self, _main: MainThreadMarker, info: &TrackInfo) -> Delivered {
+            /// from it: queued, refused because the queue is full
+            /// ([`PushError::Full`]) or because the plugin is gone
+            /// ([`PushError::Disconnected`]).
+            fn set_track_info(
+                &mut self,
+                _main: MainThreadMarker,
+                info: &TrackInfo,
+            ) -> Result<(), PushError> {
                 self.link.bridge.audio().set_track_info(info)
             }
 
@@ -522,59 +530,5 @@ impl Health for IpcController {
             .audio()
             .mark_crashed(PluginFailure::Terminated { reason });
         self.link.guard.terminate();
-    }
-}
-
-/// Turn a queue outcome into the error a UI shows.
-///
-/// The two failures produce **different** errors because they call for
-/// different responses: a dropped push is transient and worth retrying, a dead
-/// plugin is permanent.
-fn automation_push_outcome(delivered: Delivered) -> Result<(), AutomationModeError> {
-    match delivered {
-        Delivered::Yes => Ok(()),
-        Delivered::Dropped => Err(AutomationModeError::Dropped),
-        Delivered::PluginDead => Err(AutomationModeError::PluginDead),
-    }
-}
-
-#[cfg(test)]
-mod automation_outcome_tests {
-    use super::*;
-
-    /// A dropped push and a dead plugin must not produce the same error.
-    ///
-    /// This is the property the `bool` could not express, and the only reason
-    /// [`Delivered`] exists rather than a two-state answer: one is transient and
-    /// worth retrying, the other is permanent. Asserting they *differ* is what
-    /// fails if someone later folds the two arms back together — an assertion
-    /// on either arm alone would survive that.
-    #[test]
-    fn a_dropped_push_and_a_dead_plugin_report_differently() {
-        let dropped = automation_push_outcome(Delivered::Dropped)
-            .expect_err("a dropped push is not a success");
-        let dead = automation_push_outcome(Delivered::PluginDead)
-            .expect_err("a dead plugin is not a success");
-
-        assert!(
-            matches!(dropped, AutomationModeError::Dropped),
-            "a full queue is the plugin declining to be reached, not a crash: {dropped:?}"
-        );
-        assert!(
-            matches!(dead, AutomationModeError::PluginDead),
-            "a dead plugin must report as crashed: {dead:?}"
-        );
-        assert_ne!(
-            dropped.to_string(),
-            dead.to_string(),
-            "the two failures must be distinguishable by a user reading the message"
-        );
-    }
-
-    /// The negative half: a delivered push is not reported as a failure. Without
-    /// this, folding every arm to `Err` would still pass the test above.
-    #[test]
-    fn a_delivered_push_is_not_an_error() {
-        assert!(automation_push_outcome(Delivered::Yes).is_ok());
     }
 }

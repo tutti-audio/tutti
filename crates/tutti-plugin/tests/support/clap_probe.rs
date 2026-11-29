@@ -319,6 +319,12 @@ impl ProbeEnv {
         self
     }
 
+    /// The `clap.gui` shape the plugin presents (`tutti_clap_test_plugin::GuiMode`).
+    pub(crate) fn gui_mode(mut self, mode: tutti_clap_test_plugin::GuiMode) -> Self {
+        self.set("TUTTI_CLAP_PROBE_GUI_MODE", (mode as u32).to_string());
+        self
+    }
+
     /// Makes the plugin answer `clap.preset-load`.
     pub(crate) fn preset_load(mut self) -> Self {
         self.set("TUTTI_CLAP_PROBE_PRESET_LOAD", "1".to_string());

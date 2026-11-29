@@ -47,17 +47,18 @@ use tutti_graph::CompileError;
 use tutti_graph::{BusOutputPort, Buses, EdgeFade, EdgeGain, FeedbackFrom, NodeBus};
 use tutti_graph::{
     CommitError, EdgeGainError, Editor, EventEdge, EventInputPort, EventOutputPort, Executor, Fade,
-    InletNode, InletRing, IntoNode, MeterReader, Prepare, RenderMode,
+    IntoNode, MeterReader, Prepare, RenderMode,
 };
 use tutti_graph::{
     Edge as RawEdge, EdgeId, InputPort as RawIn, NodeKey, OutputPort as RawOut, PortSink,
     PortSource,
 };
 use tutti_graph::{ErasedPublished, ErasedSetting};
-use tutti_graph::{
-    EventCapacity, EventInletNode, EventInletWriter, EventTapId, MeterId, MeterSpec, MissingSource,
-    TapId,
-};
+#[cfg(feature = "midi")]
+use tutti_graph::{EventCapacity, EventInletNode, EventInletWriter};
+use tutti_graph::{EventTapId, MeterId, MeterSpec, MissingSource, TapId};
+#[cfg(feature = "capture")]
+use tutti_graph::{InletNode, InletRing};
 use tutti_graph::{NodeParts, ParamSet};
 use tutti_rt::Mint;
 #[cfg(feature = "plugin")]
@@ -72,14 +73,16 @@ mod wiring;
 pub use observe::{MainOutputReader, Meters, NotReopened, Reopened, Taps};
 pub(crate) use wiring::Pending;
 
+#[cfg(feature = "capture")]
+use crate::InletError;
 use crate::key::{
     BusEnd, BusInputPort, BusWire, Disconnection, Fanin, InEnd, Inlet, MainSink, Outlet, Removal,
     SetSources, Wire,
 };
 use crate::value::{GainTarget, GainTargetError, Outgoing, ValueTable, Write};
 use crate::{
-    ChannelEdge, ConnectError, Connection, DeclarationError, InletError, InputPort, Key,
-    NoSuchNode, OutputPort, RemoveError, SetRateError,
+    ChannelEdge, ConnectError, Connection, DeclarationError, InputPort, Key, NoSuchNode,
+    OutputPort, RemoveError, SetRateError,
 };
 
 /// The largest block a device's graph is prepared for.
@@ -1096,13 +1099,18 @@ impl<F: Float> Graph<F> {
     ///
     /// [`InletError::RateMismatch`] when the ring's rate is not the graph's;
     /// nothing is opened.
-    pub fn add_inlet(&mut self, ring: InletRing<F>) -> Result<Key<InletNode<F>>, InletError> {
+    #[cfg(feature = "capture")]
+    pub(crate) fn add_inlet(
+        &mut self,
+        ring: InletRing<F>,
+    ) -> Result<Key<InletNode<F>>, InletError> {
         let node = self.inlet_node(ring)?;
         Ok(self.add(node))
     }
 
     /// The node for `ring`, once its rate is the graph's: what
     /// [`add_inlet`](Self::add_inlet) adds and an input's reopening swaps in.
+    #[cfg(feature = "capture")]
     pub(crate) fn inlet_node(&self, ring: InletRing<F>) -> Result<InletNode<F>, InletError> {
         let graph = self.editor.prepare().sample_rate();
         if ring.rate() != graph {
@@ -1139,7 +1147,8 @@ impl<F: Float> Graph<F> {
     /// Several producers are several inlets, merged by the graph's event
     /// fan-in. A handle that must be `Clone` shares the writer behind a lock of
     /// its own, taken on control threads only.
-    pub fn open_event_inlet(
+    #[cfg(feature = "midi")]
+    pub(crate) fn open_event_inlet(
         &mut self,
         capacity: EventCapacity,
     ) -> (Key<EventInletNode>, EventInletWriter) {
@@ -1159,7 +1168,8 @@ impl<F: Float> Graph<F> {
     ///
     /// [`ReplaceRefused`] as [`replace`](Self::replace): the graph is poisoned
     /// or the inlet is not in it; nothing changes.
-    pub fn reopen_event_inlet(
+    #[cfg(feature = "midi")]
+    pub(crate) fn reopen_event_inlet(
         &mut self,
         inlet: Key<EventInletNode>,
         capacity: EventCapacity,

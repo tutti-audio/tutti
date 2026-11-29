@@ -74,7 +74,7 @@ impl From<NoSuchNode> for ConnectError {
     }
 }
 
-/// Why [`Graph::add_inlet`](crate::Graph::add_inlet) refused.
+/// Why a capture input's ring was refused.
 #[derive(Clone, Copy, Debug, PartialEq, Error)]
 #[non_exhaustive]
 pub enum InletError {
@@ -434,7 +434,7 @@ pub enum Error {
         undo: Box<Error>,
     },
 
-    /// An inlet refused its producer's ring ([`Graph::add_inlet`](crate::Graph::add_inlet)).
+    /// A capture input's ring was refused.
     #[error(transparent)]
     Inlet(#[from] InletError),
 

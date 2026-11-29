@@ -472,6 +472,7 @@ impl MockServer {
             control_stream,
             tutti_plugin_types::PluginRef::file("test.vst3"),
             tutti_plugin_types::PluginFormat::Vst3,
+            false,
             Some(crate::EditorLoader::new(
                 no_editor,
                 tutti_fixtures::detached_work(),
@@ -2796,7 +2797,7 @@ fn a_control_call_on_a_full_queue_is_busy() {
         .bridge
         .audio()
         .set_automation_state_rt(tutti_plugin_types::AutomationMode::Off)
-        == tutti_plugin_types::Delivered::Yes
+        .is_ok()
     {}
 
     let refused = mock.bridge.audio().commands_refused_cell();
@@ -3444,7 +3445,7 @@ fn a_control_command_pushed_after_a_block_reaches_the_server_after_it() {
         mock.bridge
             .audio()
             .set_automation_state_rt(tutti_plugin_types::AutomationMode::Reading),
-        tutti_plugin_types::Delivered::Yes
+        Ok(())
     );
     release_tx.send(()).expect("the control lane is waiting");
     tutti_fixtures::wait_until("the block to be answered", NOTICE_TIMEOUT, || {

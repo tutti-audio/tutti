@@ -60,3 +60,34 @@ pub enum AutomationModeError {
     #[error("the plugin is gone")]
     PluginDead,
 }
+
+impl From<tutti_rt::PushError> for AutomationModeError {
+    /// A full queue is [`Dropped`](Self::Dropped), transient; a gone reader is
+    /// [`PluginDead`](Self::PluginDead), permanent.
+    fn from(error: tutti_rt::PushError) -> Self {
+        match error {
+            tutti_rt::PushError::Full => Self::Dropped,
+            tutti_rt::PushError::Disconnected => Self::PluginDead,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tutti_rt::PushError;
+
+    /// A full queue and a gone plugin are two different errors: one is worth
+    /// retrying, the other permanent.
+    #[test]
+    fn a_full_queue_is_dropped_and_a_gone_reader_is_plugin_dead() {
+        assert_eq!(
+            AutomationModeError::from(PushError::Full),
+            AutomationModeError::Dropped
+        );
+        assert_eq!(
+            AutomationModeError::from(PushError::Disconnected),
+            AutomationModeError::PluginDead
+        );
+    }
+}

@@ -739,7 +739,7 @@ pub use edges::meter::{Level, MeterReader, MeterWriter};
 pub use edges::rtlog::{
     LogFilter, MAX_FIELDS, RtLevel, RtLogReaders, RtRecord, RtTarget, RtValue, TEXT_CAPACITY,
 };
-pub use edges::tap::{TapOptions, TapReader, TapWriter};
+pub use edges::tap::{ReaderGone, TapOptions, TapReader, TapWriter};
 pub use exec::history::TransportHistory;
 pub use exec::loss::EventLoss;
 pub use exec::par::Pool;

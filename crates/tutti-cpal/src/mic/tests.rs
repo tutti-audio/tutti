@@ -259,7 +259,9 @@ fn mic_with_ring(width: u16, frames: usize) -> (MicIn, TapWriter) {
 fn a_full_ring_counts_the_frames_the_callback_dropped() {
     let (mut mic, mut writer) = mic_with_ring(2, 2);
     for i in 0..5 {
-        writer.push_interleaved(Interleaved::new(&[i as f32, 0.0], writer.layout()).unwrap());
+        writer
+            .push_interleaved(Interleaved::new(&[i as f32, 0.0], writer.layout()).unwrap())
+            .expect("the reader is held");
     }
     assert_eq!(Source::take_lost(&mut mic), Samples::new(3));
     assert_eq!(
@@ -496,7 +498,8 @@ fn a_disconnected_mic_hands_over_its_buffered_frames_then_reads_failed() {
             .unwrap(),
     );
 
-    prod.push_interleaved(Interleaved::new(&[0.5, -0.5], prod.layout()).unwrap());
+    prod.push_interleaved(Interleaved::new(&[0.5, -0.5], prod.layout()).unwrap())
+        .expect("the reader is held");
     faults.record(
         BackendErrorKind::DeviceGone,
         &"device not available",

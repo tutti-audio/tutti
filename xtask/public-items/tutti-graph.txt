@@ -1025,6 +1025,7 @@ struct edges::meter::MeterWriter
 struct edges::rtlog::LogFilter
 struct edges::rtlog::RtLogReaders
 struct edges::rtlog::RtRecord
+struct edges::tap::ReaderGone
 struct edges::tap::TapOptions
 struct edges::tap::TapReader
 struct edges::tap::TapWriter

@@ -24,8 +24,10 @@ use std::any::{Any, TypeId};
 use std::fmt;
 
 use thiserror::Error;
+use tutti_buffers::ChannelLayout;
+use tutti_graph::EventCapacity;
 use tutti_graph::{Fade, HostValues, Initials, NodeKey, Shape};
-use tutti_units::{Amplitude, Samples};
+use tutti_units::{Amplitude, SampleRate, Samples};
 #[cfg(feature = "plugin")]
 use tutti_units::{Normalized, ParamId};
 
@@ -52,6 +54,17 @@ pub(crate) enum Fading {
     Over(Fade),
     /// At the next block boundary, with no fade.
     Cut,
+}
+
+impl Fading {
+    /// The fade a swap runs over: `None` is the target's default declick.
+    pub(crate) fn fade(self) -> Option<Fade> {
+        match self {
+            Self::Declick => None,
+            Self::Over(fade) => Some(fade),
+            Self::Cut => Some(Fade::new(Samples::ZERO)),
+        }
+    }
 }
 
 /// One node of a patch: the app's key for it and the config it is built from.
@@ -205,6 +218,87 @@ impl<K: fmt::Debug, C> fmt::Debug for InstrumentDecl<K, C> {
     }
 }
 
+/// One audio inlet of a patch: the app's key for it, and the ring the session
+/// makes for a thread of the app's own to fill.
+///
+/// The node has no inputs and one output a channel of `layout`; wire it by its
+/// key like any node. The ring holds `capacity` frames at the graph's rate, and
+/// an inlet does not resample: a producer fills it at that rate. The writer is
+/// lent by [`Session::inlet_writer`](crate::Session::inlet_writer), whose
+/// second call opens a new ring and disconnects the first writer.
+///
+/// A patch that declares the key again with the same layout and capacity keeps
+/// the node and its ring; with another it swaps the node, which is refused
+/// across another width (`unconverged`). A patch without the key removes it.
+/// An export of a graph that holds it is refused, naming the node: it is
+/// unforkable.
+#[must_use = "a declaration is part of a patch only once `Session::patch` takes it"]
+#[derive(Clone, Debug)]
+pub struct InletDecl<K> {
+    key: K,
+    spec: InletSpec,
+}
+
+/// What an audio inlet's ring is made from: the structure the declaration is
+/// compared by.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct InletSpec {
+    pub(crate) layout: ChannelLayout,
+    pub(crate) capacity: Samples,
+}
+
+impl<K> InletDecl<K> {
+    /// The inlet under `key`: a ring of `capacity` frames of `layout`.
+    pub fn new(key: K, layout: ChannelLayout, capacity: Samples) -> Self {
+        Self {
+            key,
+            spec: InletSpec { layout, capacity },
+        }
+    }
+
+    /// The key and what the node is made from.
+    pub(crate) fn into_parts(self) -> (K, InletSpec) {
+        (self.key, self.spec)
+    }
+}
+
+/// One event inlet of a patch: the app's key for it, and the ring of MIDI the
+/// session makes for a thread of the app's own to fill.
+///
+/// The node has one event output; wire it by its key. The ring holds `capacity`
+/// events. The writer is lent by
+/// [`Session::event_inlet_writer`](crate::Session::event_inlet_writer), whose
+/// second call opens a new ring and disconnects the first writer. A patch that
+/// declares the key again with another capacity swaps the node. An export of a
+/// graph that holds it renders it silent.
+#[must_use = "a declaration is part of a patch only once `Session::patch` takes it"]
+#[derive(Clone, Debug)]
+pub struct EventInletDecl<K> {
+    key: K,
+    spec: EventInletSpec,
+}
+
+/// What an event inlet's ring is made from.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct EventInletSpec {
+    pub(crate) capacity: EventCapacity,
+}
+
+impl<K> EventInletDecl<K> {
+    /// The event inlet under `key`, a ring of `capacity` events.
+    pub fn new(key: K, capacity: EventCapacity) -> Self {
+        Self {
+            key,
+            spec: EventInletSpec { capacity },
+        }
+    }
+
+    /// The key and what the node is made from.
+    pub(crate) fn into_parts(self) -> (K, EventInletSpec) {
+        (self.key, self.spec)
+    }
+}
+
 /// A subtree of a patch, named by an app key and computed from `deps`: while
 /// the value is equal to the last patch's, the body is not run and its parts
 /// are not compared, and the session keeps what it made of them.
@@ -350,6 +444,9 @@ pub(crate) struct Built {
     pub(crate) shape: Shape,
     /// The pair of outputs an instrument plays by; `None` for a plain node.
     pub(crate) main: Option<[u16; 2]>,
+    /// The writer of the ring the node reads, for an inlet: the session lends
+    /// it ([`Session::inlet_writer`](crate::Session::inlet_writer)).
+    pub(crate) lend: Option<Box<dyn Any + Send>>,
 }
 
 /// That a [`PatchTarget`] places nodes built from the config `C`, at the float the
@@ -361,8 +458,8 @@ pub(crate) trait Place<C>: PatchTarget {
     fn initials(config: &C) -> Initials;
     /// Whether `a` and `b` make the same node but for their values.
     fn same_structure(a: &C, b: &C) -> bool;
-    /// The node `config` builds, and its shape.
-    fn build(config: &C, host: &HostValues) -> Built;
+    /// The node `config` builds at the graph's `rate`, and its shape.
+    fn build(config: &C, host: &HostValues, rate: SampleRate) -> Built;
     /// `built`, a node of `build`, added unwired under `id`, a key no node
     /// holds.
     fn add(&mut self, id: NodeKey, built: Built);
@@ -385,8 +482,8 @@ pub(crate) trait Declared<G: PatchTarget>: Send {
     fn initials(&self) -> Initials;
     /// The strip volume of an instrument declaration; `None` for a plain node.
     fn played(&self) -> Option<Amplitude>;
-    /// The node this config makes, built once.
-    fn build(&self, host: &HostValues) -> Built;
+    /// The node this config makes at the graph's `rate`, built once.
+    fn build(&self, host: &HostValues, rate: SampleRate) -> Built;
     /// `built`, this config's node, placed in `target` under `id`.
     fn add(&self, target: &mut G, id: NodeKey, built: Built);
     /// The node at `node`, swapped for `built`, this config's node.
@@ -452,10 +549,10 @@ where
         self.played.as_ref().map(|played| played.gain)
     }
 
-    fn build(&self, host: &HostValues) -> Built {
+    fn build(&self, host: &HostValues, rate: SampleRate) -> Built {
         match &self.played {
             Some(played) => (played.build)(&self.config, host),
-            None => G::build(&self.config, host),
+            None => G::build(&self.config, host, rate),
         }
     }
 
@@ -470,12 +567,7 @@ where
         node: NodeKey,
         fading: Fading,
     ) -> Result<(), G::Refused> {
-        let fade = match fading {
-            Fading::Declick => None,
-            Fading::Over(fade) => Some(fade),
-            Fading::Cut => Some(Fade::new(Samples::ZERO)),
-        };
-        target.swap(node, built, fade)
+        target.swap(node, built, fading.fade())
     }
 }
 

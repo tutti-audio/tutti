@@ -45,7 +45,7 @@ use tutti_units::{Frame, Samples};
 use super::alive::Alive;
 use crate::compile::ids::AudioSlotId;
 use crate::exec::slots::AudioSlots;
-use tutti_buffers::Float;
+use tutti_buffers::{Float, Sample};
 
 /// How a tap is opened: its ring capacity and where its copy sits in time.
 /// Taken by [`Editor::open_tap`](crate::Editor::open_tap).
@@ -146,6 +146,11 @@ impl TapEnd {
         self.latch.is_raised()
     }
 }
+
+/// A push to a tap whose reader is gone: nothing takes what is written.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("the tap's reader is gone")]
+pub struct ReaderGone;
 
 /// Whether a lane's reader is still held.
 fn is_open<F: Float>(lane: &RingWriter<F>) -> bool {
@@ -265,12 +270,25 @@ impl<F: Float> TapWriter<F> {
     /// there is nothing to write or count. Audio thread: allocates nothing,
     /// locks nothing.
     ///
+    /// The block is in any [`Sample`] format; each value is converted to the
+    /// tap's float as [`Sample::convert_to`] says.
+    ///
     /// The block's frame is the count of frames offered before it: a writer
     /// that is not an op of a plan numbers its frames from zero.
+    ///
+    /// # Errors
+    ///
+    /// [`ReaderGone`] when the tap's reader was dropped or its node left the
+    /// graph: nothing was written or counted, and nothing will be.
     #[inline]
-    pub fn push_interleaved(&mut self, block: Interleaved<'_, F>) {
-        if self.lanes.is_empty() || !self.lanes.first().is_some_and(is_open) {
-            return;
+    pub fn push_interleaved<S: Sample>(
+        &mut self,
+        block: Interleaved<'_, S>,
+    ) -> Result<(), ReaderGone> {
+        match self.lanes.first() {
+            None => return Ok(()),
+            Some(lane) if !is_open(lane) => return Err(ReaderGone),
+            Some(_) => {}
         }
         let frames = block.frames().get();
         let start = self.next;
@@ -284,7 +302,12 @@ impl<F: Float> TapWriter<F> {
             self.note(start, take);
         }
         for (channel, lane) in self.lanes.iter_mut().enumerate() {
-            let pushed = lane.push_iter(block.iter().take(take).map(|frame| frame[channel]));
+            let pushed = lane.push_iter(
+                block
+                    .iter()
+                    .take(take)
+                    .map(|frame| frame[channel].convert_to::<F>()),
+            );
             // A reader dropped since the check above refuses its pushes.
             debug_assert!(
                 pushed == take || lane.is_disconnected(),
@@ -295,6 +318,7 @@ impl<F: Float> TapWriter<F> {
         if take > 0 {
             self.ring();
         }
+        Ok(())
     }
 
     /// Rings the reader's bell, if it has one.
@@ -739,7 +763,9 @@ mod tests {
         use tutti_buffers::{Pull, Source};
         let mut out = [0.0f32; 4];
         let (mut reader, mut writer) = TapReader::<f32>::pair(1, Samples::new(8));
-        writer.push_interleaved(Interleaved::new(&[1.0, 2.0], writer.layout()).unwrap());
+        writer
+            .push_interleaved(Interleaved::new(&[1.0, 2.0], writer.layout()).unwrap())
+            .expect("the reader is held");
         writer.close();
         assert!(reader.source_gone());
         let layout = reader.layout();
@@ -773,7 +799,9 @@ mod tests {
         let bell = bells.bell();
         let (mut reader, mut writer) =
             TapReader::<f32>::named(TapId::of(2), 1, Samples::new(8), Some(bell));
-        writer.push_interleaved(Interleaved::new(&[1.0, 2.0], writer.layout()).unwrap());
+        writer
+            .push_interleaved(Interleaved::new(&[1.0, 2.0], writer.layout()).unwrap())
+            .expect("the reader is held");
         let mut cx = Context::from_waker(Waker::noop());
         assert_eq!(
             pin!(reader.notified().expect("a tap opened with a bell")).poll(&mut cx),
@@ -820,7 +848,9 @@ mod tests {
             "nothing written"
         );
 
-        writer.push_interleaved(Interleaved::new(&[1.0, 2.0], writer.layout()).unwrap());
+        writer
+            .push_interleaved(Interleaved::new(&[1.0, 2.0], writer.layout()).unwrap())
+            .expect("the reader is held");
         assert_eq!(
             pin!(reader.notified().expect("a tap opened with a bell")).poll(&mut cx),
             Poll::Ready(()),
@@ -829,12 +859,16 @@ mod tests {
 
         // The ring holds four frames: a block of eight finds room for none of it once
         // it is full.
-        writer.push_interleaved(Interleaved::new(&[0.0; 4], writer.layout()).unwrap());
+        writer
+            .push_interleaved(Interleaved::new(&[0.0; 4], writer.layout()).unwrap())
+            .expect("the reader is held");
         assert_eq!(
             pin!(reader.notified().expect("a tap opened with a bell")).poll(&mut cx),
             Poll::Ready(())
         );
-        writer.push_interleaved(Interleaved::new(&[0.0; 4], writer.layout()).unwrap());
+        writer
+            .push_interleaved(Interleaved::new(&[0.0; 4], writer.layout()).unwrap())
+            .expect("the reader is held");
         assert_eq!(
             pin!(reader.notified().expect("a tap opened with a bell")).poll(&mut cx),
             Poll::Pending,
@@ -895,7 +929,9 @@ mod tests {
     fn a_stereo_pop_interleaves_in_lane_order_and_stops_at_the_view() {
         let (mut reader, mut writer) = TapReader::<f32>::pair(2, Samples::new(16));
         let block = [1.0, -1.0, 2.0, -2.0, 3.0, -3.0, 4.0, -4.0];
-        writer.push_interleaved(Interleaved::new(&block, writer.layout()).unwrap());
+        writer
+            .push_interleaved(Interleaved::new(&block, writer.layout()).unwrap())
+            .expect("the reader is held");
         let mut out = [9.0f32; 6];
         let view = InterleavedMut::new(&mut out, reader.layout()).unwrap();
         assert_eq!(reader.pop_into(view).unwrap(), Samples::new(3));
@@ -914,7 +950,9 @@ mod tests {
     fn a_pop_into_another_width_is_refused_and_consumes_nothing() {
         let (mut reader, mut writer) = TapReader::<f32>::pair(2, Samples::new(16));
         let block = [1.0, -1.0, 2.0, -2.0, 3.0, -3.0];
-        writer.push_interleaved(Interleaved::new(&block, writer.layout()).unwrap());
+        writer
+            .push_interleaved(Interleaved::new(&block, writer.layout()).unwrap())
+            .expect("the reader is held");
         let three = ChannelLayout::from(3u16);
         let mut wide = [9.0f32; 9];
         let view = InterleavedMut::new(&mut wide, three).unwrap();
@@ -937,7 +975,9 @@ mod tests {
     fn a_pop_into_planes_of_another_width_is_refused_and_consumes_nothing() {
         let (mut reader, mut writer) = TapReader::<f32>::pair(2, Samples::new(16));
         let block = [1.0, -1.0, 2.0, -2.0, 3.0, -3.0];
-        writer.push_interleaved(Interleaved::new(&block, writer.layout()).unwrap());
+        writer
+            .push_interleaved(Interleaved::new(&block, writer.layout()).unwrap())
+            .expect("the reader is held");
         let mut one = [vec![9.0f32; 3]];
         assert_eq!(
             reader.pop_planes(PlanesMut::from_vecs(&mut one).unwrap()),
@@ -960,7 +1000,9 @@ mod tests {
         let (reader, mut writer) = TapReader::<f32>::pair(2, Samples::new(16));
         let block = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0];
         let mono_wide = Interleaved::new(&block, ChannelLayout::from(3u16)).unwrap();
-        writer.push_interleaved(mono_wide);
+        writer
+            .push_interleaved(mono_wide)
+            .expect("the reader is held");
         assert_eq!(reader.available(), Samples::new(0));
         assert_eq!(reader.take_lost(), Samples::new(2));
     }

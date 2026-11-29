@@ -186,7 +186,8 @@ fn preview_still_sounds_under_an_installed_clip() {
 fn routed_level(channel: MidiChannel) -> f64 {
     let (mut s, synth) = rig();
     // The device's inlet, wired to the input node's one event input.
-    let (inlet, mut device) = s.graph().open_event_inlet(EventCapacity::of(64));
+    let (node, mut device) = tutti_graph::EventInletNode::pair(EventCapacity::of(64));
+    let inlet = s.graph().add(node);
     let input = s.graph().add(NodeConfig::<f32>::build(
         &MidiInputConfig::new(),
         &HostValues::new(),

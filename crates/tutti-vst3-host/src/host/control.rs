@@ -11,7 +11,8 @@ use tutti_plugin_types::{
     PluginResult, PluginTail, PluginWiring, PresetError, PresetId, RenderModeSupport, Request,
     RescanScope, Samples, StateUse, Vst3SubCategories, Widths, WindowHandle, bypass_parameter,
 };
-use tutti_plugin_types::{Delivered, MainThreadMarker, PluginLearnError, TrackInfo};
+use tutti_plugin_types::{MainThreadMarker, PluginLearnError, TrackInfo};
+use tutti_rt::PushError;
 use tutti_units::Normalized;
 use tutti_units::ParamId;
 
@@ -353,11 +354,15 @@ impl Control for Vst3Loaded {
     /// The track's name and colour, told to a controller with `IInfoListener`
     /// (`setChannelContextInfos`); VST3 has no field for the kind or the width.
     /// A controller without the interface is told nothing.
-    fn set_track_info(&mut self, main: MainThreadMarker, info: &TrackInfo) -> Delivered {
+    fn set_track_info(
+        &mut self,
+        main: MainThreadMarker,
+        info: &TrackInfo,
+    ) -> Result<(), PushError> {
         let argb = info.color.map(|c| u32::from_be_bytes([c.a, c.r, c.g, c.b]));
         self.plugin
             .set_channel_context(main, info.name.as_deref(), argb);
-        Delivered::Yes
+        Ok(())
     }
 
     fn parameter_count(&self, main: MainThreadMarker) -> usize {
