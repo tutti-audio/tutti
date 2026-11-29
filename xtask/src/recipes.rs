@@ -195,8 +195,8 @@ pub(crate) const RECIPES: &[(&str, &str, &str)] = &[
     ),
     (
         "test-web-browser",
-        "[--ports]",
-        "run the Web MIDI suite in headless Chrome (needs Chrome, a chromedriver of its version on PATH or as CHROMEDRIVER, `wasm-bindgen-cli` at Cargo.lock's version); --ports requires the virtual MIDI port the CI job creates",
+        "",
+        "run the Web MIDI suite in headless Chrome (needs Chrome, a chromedriver of its version on PATH or as CHROMEDRIVER, `wasm-bindgen-cli` at Cargo.lock's version, and the ALSA sequencer's Midi Through port: `modprobe snd-seq-dummy`)",
     ),
     (
         "test-all",
@@ -762,22 +762,18 @@ impl Planner<'_> {
                 }
             }
             "test-web-browser" => {
-                let ports = match args {
-                    [] => false,
-                    [flag] if flag == "--ports" => true,
-                    _ => return Err("`test-web-browser` takes --ports or nothing".into()),
-                };
+                if !args.is_empty() {
+                    return Err("`test-web-browser` takes no arguments".into());
+                }
                 self.out.push(Step::RequireWasmRunner);
                 // The profile that grants `midi` and `midi_sysex`, which a headless Chrome cannot prompt for.
                 let profile = self.ctx.root.join("testing/tutti-web-test/webdriver.json");
-                let mut cmd = Cmd::sh(
-                    "cargo test --locked --target wasm32-unknown-unknown -p tutti-web-test --features browser --test browser",
-                )
-                .env("WASM_BINDGEN_TEST_WEBDRIVER_JSON", profile.display().to_string());
-                if ports {
-                    cmd = cmd.env("TUTTI_WEB_MIDI_PORTS", "1");
-                }
-                self.run(cmd);
+                self.run(
+                    Cmd::sh(
+                        "cargo test --locked --target wasm32-unknown-unknown -p tutti-web-test --features browser --test browser",
+                    )
+                    .env("WASM_BINDGEN_TEST_WEBDRIVER_JSON", profile.display().to_string()),
+                );
             }
             "check-features" => self.lines(CHECK_FEATURES),
             "test-features" => self.lines(TEST_FEATURES),

@@ -3,9 +3,8 @@
 //! same `navigator`. The node suite (`tests/web`) drives a mock; this one checks the browser's own
 //! answers and that the `web-sys` bindings the backend calls match them.
 //!
-//! The ports exist only where the job made a virtual MIDI device; there it sets
-//! `TUTTI_WEB_MIDI_PORTS` (`--ports`) and each test then requires the device's input and output.
-//! Without it a test requires the access and an empty list.
+//! Chrome on Linux grants access only with the ALSA sequencer present, and the tests list its
+//! Midi Through port as an input and as an output (`modprobe snd-seq-dummy`).
 #![cfg(target_arch = "wasm32")]
 
 use std::sync::Arc;
@@ -32,9 +31,6 @@ mod hear;
 use hear::{Hear, Heard};
 
 wasm_bindgen_test_configure!(run_in_browser);
-
-/// Whether the job made a virtual MIDI device, which Chrome then lists as a port both ways.
-const PORTS: bool = option_env!("TUTTI_WEB_MIDI_PORTS").is_some();
 
 /// The name `snd-seq-dummy`'s port has, listed as an input and as an output.
 const LOOPBACK: &str = "Midi Through";
@@ -127,8 +123,7 @@ async fn a_request_resolves_with_a_new_access_each_time() {
 }
 
 /// **The access lists the system's ports in two maps keyed by port id, each port with its
-/// direction's `type`, a unique id and the `connected` state; with no virtual device both are
-/// empty.**
+/// direction's `type`, a unique id and the `connected` state.**
 ///
 /// Spec: webmidi/5.1#1, webmidi/5.2#1, webmidi/5.3/inputs#1, webmidi/5.3/outputs#1, webmidi/5.4/id#3, webmidi/5.4/type#2, webmidi/5.4/type#3, webmidi/5.4.3/input#1, webmidi/5.4.3/output#1, webmidi/5.4.4/connected#1, webmidi/5.4.1/onmidimessage#1, webmidi/5.4/onstatechange#2
 #[wasm_bindgen_test]
@@ -136,13 +131,6 @@ async fn the_maps_list_connected_ports_by_id() {
     let access = access(&[]).await;
     let inputs = ports(&access, "inputs");
     let outputs = ports(&access, "outputs");
-    if !PORTS {
-        assert!(
-            inputs.is_empty() && outputs.is_empty(),
-            "no device, no port"
-        );
-        return;
-    }
     assert!(
         !inputs.is_empty(),
         "the virtual device is listed as an input"
@@ -187,9 +175,6 @@ async fn the_maps_list_connected_ports_by_id() {
 /// Spec: webmidi/5.4/open#5, webmidi/5.4/open#6, webmidi/5.4/close#5, webmidi/5.4/close#6, webmidi/5.4.5/open#1, webmidi/5.4.5/closed#1, webmidi/5.4.5/closed#2, webmidi/5.4.2/send#3, webmidi/5.4.2/send#6
 #[wasm_bindgen_test]
 async fn a_port_opens_and_closes_and_send_checks_its_data() {
-    if !PORTS {
-        return;
-    }
     let access = access(&[]).await;
     let (_, output) = ports(&access, "outputs").remove(0);
     let connection = |port: &JsValue| get(port, "connection").as_string();
@@ -256,10 +241,6 @@ async fn the_backend_lists_the_pages_ports_and_loops_a_note_back() {
     let mut names: Vec<String> = listed.iter().map(|d| d.name.clone()).collect();
     names.sort();
     assert_eq!(names, page_names, "the backend lists what the page lists");
-    if !PORTS {
-        assert!(listed.is_empty());
-        return;
-    }
 
     listed.retain(|d| d.name.contains(LOOPBACK));
     let id_of = |direction| {
