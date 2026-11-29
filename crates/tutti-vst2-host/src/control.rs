@@ -111,7 +111,7 @@ impl Vst2Loaded {
 }
 
 impl Control for Vst2Loaded {
-    /// A count that never moves: VST2 writes the plugin at the call: its Processor refuses no write by itself.
+    /// A count that never moves: VST2 writes the plugin at the call, and its Processor counts the writes it refuses in its blocks.
     fn refused_edits(&self) -> tutti_rt::Tally<u64> {
         tutti_rt::tally()
     }

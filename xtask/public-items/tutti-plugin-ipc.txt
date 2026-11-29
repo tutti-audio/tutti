@@ -108,6 +108,7 @@ fn process_guard::ProcessGuard::launched
 fn process_guard::ProcessGuard::pid
 fn process_guard::ProcessGuard::terminate
 fn process_guard::ProcessGuard::watch
+fn protocol::envelope::Refusals::of
 fn protocol::envelope::ReqId::get
 fn protocol::envelope::ReqId::new
 fn protocol::frame::FrameBuf::new
@@ -158,6 +159,7 @@ struct ipc::Launched
 struct ipc::processor::IpcProcessor
 struct offline_wait::OfflineWait
 struct process_guard::ProcessGuard
+struct protocol::envelope::Refusals
 struct protocol::envelope::ReqId
 struct protocol::envelope::Request
 struct protocol::envelope::StagedState

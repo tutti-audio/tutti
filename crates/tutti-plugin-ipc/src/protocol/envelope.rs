@@ -158,6 +158,8 @@ pub enum AudioReply {
         /// Whether the block's parameter changes reached the plugin: a fact
         /// apart from `refused`, which is about the audio.
         writes: BlockWrites,
+        /// What the plugin's host refused while it ran the block.
+        refusals: Refusals,
     },
     /// The answer to an [`ApplyParameters`](AudioRequest::ApplyParameters),
     /// sent once the render thread has tried the changes: the outcome says
@@ -168,6 +170,44 @@ pub enum AudioReply {
         /// Whether the plugin has the changes.
         outcome: ApplyOutcome,
     },
+}
+
+/// What a block's host refused, as a `ProcessOutput` counts it: input messages
+/// the host refused, and parameter writes the plugin refused. Each count saturates at `u16::MAX`, which no block
+/// reaches.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Refusals {
+    /// [`ProcessOutput::input_refused`](tutti_plugin_types::ProcessOutput::input_refused).
+    pub inputs: u16,
+    /// [`ProcessOutput::params_refused`](tutti_plugin_types::ProcessOutput::params_refused).
+    pub params: u16,
+}
+
+impl Refusals {
+    /// What `out` has counted since its last clear.
+    #[must_use]
+    pub fn of(out: &tutti_plugin_types::ProcessOutput) -> Self {
+        let narrow = |n: usize| u16::try_from(n).unwrap_or(u16::MAX);
+        Self {
+            inputs: narrow(out.input_refused()),
+            params: narrow(out.params_refused()),
+        }
+    }
+
+    /// Adds these counts to `out`'s.
+    pub(crate) fn count_in(self, out: &mut tutti_plugin_types::ProcessOutput) {
+        out.count_input_refused(usize::from(self.inputs));
+        out.count_params_refused(usize::from(self.params));
+    }
+
+    /// The sum of two blocks' counts.
+    #[must_use]
+    pub(crate) fn saturating_add(self, rhs: Self) -> Self {
+        Self {
+            inputs: self.inputs.saturating_add(rhs.inputs),
+            params: self.params.saturating_add(rhs.params),
+        }
+    }
 }
 
 /// What became of the parameter changes a block carried, as the server's

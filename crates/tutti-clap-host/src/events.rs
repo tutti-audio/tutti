@@ -928,6 +928,9 @@ pub struct InputEventList {
     /// Edits, note expressions and transport changes refused for want of
     /// their source's room: see [`refused`](Self::refused).
     refused: u64,
+    /// Writes to a parameter the plugin does not take (read-only, or missing from
+    /// a table the plugin claims): see [`params_refused`](Self::params_refused).
+    params_refused: u64,
     /// Parameter points not handed on whole since the list was built: see
     /// [`param_points_dropped`](Self::param_points_dropped). A tally, so an
     /// app reads it from any thread.
@@ -981,6 +984,7 @@ impl InputEventList {
             param_points_dropped: tally::<u64>().writer(),
             midi_dropped: 0,
             refused: 0,
+            params_refused: 0,
             notes: Self::per_note_state(tutti_ump::GroupSpan::of(1)),
             midi1_translator: Midi1Translator::new(),
             ports: 0,
@@ -1100,6 +1104,25 @@ impl InputEventList {
     /// was built, each past the room its source was given at activation.
     pub fn refused(&self) -> u64 {
         self.refused
+    }
+
+    /// Parameter writes refused since the list was built, one per queue of
+    /// [`add_param_changes`](Self::add_param_changes) and one per edit of
+    /// [`add_param_edit`](Self::add_param_edit): a parameter the plugin declares
+    /// read-only (`params.h`: "can't be changed by the host"), or one its table
+    /// lacks while the plugin claims parameters.
+    pub(crate) fn params_refused(&self) -> u64 {
+        self.params_refused
+    }
+
+    /// Input messages the list did not hand the plugin since it was built: those
+    /// counted by [`refused`](Self::refused), [`midi_dropped`](Self::midi_dropped),
+    /// [`groups_dropped`](Self::groups_dropped) and
+    /// [`sysex_dropped`](Self::sysex_dropped). Each is counted by one of the four:
+    /// the list refuses an event only past the room of its source, which the
+    /// MIDI paths check first.
+    pub(crate) fn inputs_refused(&self) -> u64 {
+        self.refused + self.midi_dropped + self.groups_dropped + self.sysex.dropped()
     }
 
     /// MIDI events refused since the list was built, for lack of MIDI
@@ -1568,10 +1591,12 @@ impl InputEventList {
                 continue;
             }
             if range.is_none() && plugin_claims_params {
+                self.params_refused += 1;
                 continue;
             }
             // `params.h`: a read-only parameter "can't be changed by the host".
             if range.is_some_and(|b| b.read_only) {
+                self.params_refused += 1;
                 continue;
             }
             let mut pushed_here = false;
@@ -1644,13 +1669,17 @@ impl InputEventList {
     ) -> &mut Self {
         let range = ParamBounds::find(ranges, param_id);
         if range.is_some_and(|b| b.read_only) {
+            self.params_refused += 1;
             return self;
         }
         let plain = match range {
             Some(bounds) => bounds.plain(Normalized::clamped(value)),
             // No table entry and the plugin claims parameters: the table is
             // short, and raw `0..1` into an unknown range is silent and audible.
-            None if plugin_claims_params => return self,
+            None if plugin_claims_params => {
+                self.params_refused += 1;
+                return self;
+            }
             None => value,
         };
         if self.edits_pushed >= self.edit_room {

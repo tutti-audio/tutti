@@ -270,7 +270,7 @@ impl ClapLoaded {
 }
 
 impl Control for ClapLoaded {
-    /// A count that never moves: CLAP's refusals are the event list's own (`input_events_refused`), already in the losses.
+    /// A count that never moves: CLAP's Processor counts the writes it refuses in its blocks.
     fn refused_edits(&self) -> tutti_rt::Tally<u64> {
         tutti_rt::tally()
     }

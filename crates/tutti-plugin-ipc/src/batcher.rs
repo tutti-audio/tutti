@@ -70,7 +70,8 @@
 
 use crate::OfflineWait;
 use crate::{
-    AudioBridge, AudioSlab, BATCH_OUTCOMES, BatchOutcome, HarmonyInputs, Replies, SlabWriter,
+    AudioBridge, AudioSlab, BATCH_OUTCOMES, BatchOutcome, HarmonyInputs, Refusals, Replies,
+    SlabWriter,
 };
 use std::ops::Range;
 use std::sync::Arc;
@@ -334,6 +335,10 @@ pub(crate) trait Chunks {
     /// had not arrived by the time the chunk was collected: a status that is
     /// late is not applied, and the caller errs long.
     fn status(&mut self, _status: BlockStatus) {}
+    /// What the plugin's host refused while it ran the chunks whose replies
+    /// were read since the last call, handed over with their
+    /// [`status`](Self::status).
+    fn refusals(&mut self, _refusals: Refusals) {}
     /// One of those events, at frame `frame` of this call: where the ring
     /// plays the chunk frame it was emitted at, so it keeps its place against
     /// the plugin's audio. Called in frame order.
@@ -382,6 +387,8 @@ pub(crate) struct Batcher {
     /// What the plugin said at the end of the chunk the ring holds
     /// (`collect`): `Continue` until its reply is read.
     said: BlockStatus,
+    /// What the replies drained in `collect` said the plugin's host refused.
+    refused: Refusals,
     /// What the pipeline reports to its controls.
     counters: Arc<ChunkCounters>,
     /// Chunks collected unanswered, and not yet seen answered
@@ -428,6 +435,7 @@ impl Batcher {
             reply_armed: false,
             reply: MidiEventVec::new(),
             said: BlockStatus::Continue,
+            refused: Refusals::default(),
             counters: Arc::default(),
             unanswered: [0; BATCH_OUTCOMES],
         }
@@ -585,7 +593,10 @@ impl Batcher {
         // two raced. Within the same budget; a reply that never comes costs
         // its MIDI, never the audio (no `give_up`).
         progress.wait_until(deadline, || {
-            bridge.is_crashed() || self.replies.take(seq, &mut self.reply, &mut self.said)
+            bridge.is_crashed()
+                || self
+                    .replies
+                    .take(seq, &mut self.reply, &mut self.said, &mut self.refused)
         });
     }
 
@@ -641,6 +652,7 @@ impl Batcher {
     fn collect(&mut self, bridge: &AudioBridge, host: &mut impl Chunks) {
         self.reply.clear();
         self.said = BlockStatus::Continue;
+        self.refused = Refusals::default();
         self.watch_late(bridge);
         self.await_output(bridge);
         let chunk = self.chunk;
@@ -664,6 +676,7 @@ impl Batcher {
             self.expect_seq.unwrap_or(0),
             &mut self.reply,
             &mut self.said,
+            &mut self.refused,
         );
         let last = u32::try_from(chunk.saturating_sub(1)).unwrap_or(u32::MAX);
         for e in self.reply.iter_mut() {
@@ -671,6 +684,7 @@ impl Batcher {
         }
         tutti_plugin_types::insertion_sort_by_key(&mut self.reply, |e| e.offset);
         host.status(self.said);
+        host.refusals(self.refused);
         self.expect_seq = None;
         self.counters.in_flight.store(0, Ordering::Release);
     }

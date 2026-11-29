@@ -24,7 +24,7 @@ use tutti_plugin_types::{
 };
 
 use super::Link;
-use crate::{Batcher, BlockPayload, Chunks, Replies, SlabWriter};
+use crate::{Batcher, BlockPayload, Chunks, Refusals, Replies, SlabWriter};
 #[cfg(test)]
 use tutti_plugin_types::fake::{at_frame, unit_value};
 
@@ -319,6 +319,10 @@ impl Chunks for Piece<'_> {
 
     fn status(&mut self, status: BlockStatus) {
         self.said = status;
+    }
+
+    fn refusals(&mut self, refusals: Refusals) {
+        refusals.count_in(self.out);
     }
 
     /// Each event goes out where it plays.

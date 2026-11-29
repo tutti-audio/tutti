@@ -319,6 +319,7 @@ fn answer(slab: &mut SlabWriter, scratch: &mut [f32], data: ProcessAudioData) ->
         status: Default::default(),
         refused: false,
         writes: tutti_plugin_ipc::BlockWrites::Handed,
+        refusals: Default::default(),
     }
 }
 

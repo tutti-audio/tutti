@@ -335,6 +335,7 @@ fn bridge_with_server_mode(
                             status: Default::default(),
                             refused,
                             writes: crate::BlockWrites::Handed,
+                            refusals: Default::default(),
                         }
                     }
                     _ => continue,
@@ -1628,6 +1629,7 @@ fn stamped_server(stall: Stall, first_only: bool, rate: SampleRate) -> Rig {
                             status: status_for(seq),
                             refused: false,
                             writes: crate::BlockWrites::Handed,
+                            refusals: refusals_for(seq),
                         }
                     }
                     _ => continue,
@@ -1656,10 +1658,22 @@ fn status_for(seq: u64) -> BlockStatus {
     }
 }
 
-/// A host that records the status each collected chunk was handed.
+/// What the stamped server says its host refused in block `seq`: counts that
+/// differ by block and by kind, so a mispairing or a swap names itself.
+fn refusals_for(seq: u64) -> crate::Refusals {
+    let seq = u16::try_from(seq).unwrap();
+    crate::Refusals {
+        inputs: 10 * seq,
+        params: 100 * seq,
+    }
+}
+
+/// A host that records the status and the refusals each collected chunk was
+/// handed.
 #[derive(Default)]
 struct StatusProbe {
     said: Vec<BlockStatus>,
+    refused: Vec<crate::Refusals>,
 }
 
 impl crate::Chunks for StatusProbe {
@@ -1674,6 +1688,10 @@ impl crate::Chunks for StatusProbe {
         self.said.push(status);
     }
 
+    fn refusals(&mut self, refusals: crate::Refusals) {
+        self.refused.push(refusals);
+    }
+
     fn emit(&mut self, _frame: usize, _event: tutti_plugin_types::WireMidi) {}
 }
 
@@ -1683,6 +1701,7 @@ impl crate::Chunks for StatusProbe {
 /// the batcher collects block `n` as it starts chunk `n + 1`, and hands the
 /// host block `n`'s status then: nothing's before any chunk is in flight
 /// (continue), then each block's own, never a neighbour's.
+/// The refusals the server counted for block `n` arrive the same way.
 #[test]
 fn a_blocks_status_reaches_the_host_with_its_chunk() {
     let _lock = machine_lock();
@@ -1737,6 +1756,16 @@ fn a_blocks_status_reaches_the_host_with_its_chunk() {
             status_for(2),
             status_for(3)
         ]
+    );
+    assert_eq!(
+        host.refused,
+        [
+            crate::Refusals::default(),
+            refusals_for(1),
+            refusals_for(2),
+            refusals_for(3)
+        ],
+        "each chunk's own refusals, never a neighbour's"
     );
 }
 
@@ -1989,6 +2018,7 @@ fn two_stale_blocks(
                     status: Default::default(),
                     refused: false,
                     writes: crate::BlockWrites::Handed,
+                    refusals: Default::default(),
                 };
                 if try_send_bridge_msg(&server_stream, &reply).is_err() {
                     break;

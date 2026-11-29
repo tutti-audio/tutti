@@ -195,7 +195,7 @@ impl Vst3Controller {
     /// The writes handed to the Processor that no block has applied yet, and
     /// so are in no component stream. Forgets the ones that have been. A write
     /// the Processor dropped on its way (a drain past `pending`'s room, counted
-    /// in the plugin's refused count) is forgotten with them: it is in no save.
+    /// in the block's refused writes) is forgotten with them: it is in no save.
     fn undrained(&mut self) -> Vec<(ParamId, Normalized)> {
         let edits = &self.edits;
         self.handed.retain(|h| !edits.has_applied(h.sent_at));
@@ -252,8 +252,8 @@ impl Wraps for Vst3Controller {
         }
         // A write the controller refuses (undeclared, read-only) has nothing to
         // follow: the call that made the write answered the app that
-        // `ParamWriteError`, and the Processor counts its own refusal
-        // (`refused_edits`), so this one is not counted again.
+        // `ParamWriteError`, and the Processor counts its own refusal in its
+        // blocks' `ProcessOutput`, so this one is not counted again.
         let _ = self.loaded_mut().set_parameter(main, id, value);
     }
 
@@ -464,7 +464,6 @@ impl Vst3Loaded {
             drain,
             reports: reports_in,
             reports_lost: reports_lost.writer(),
-            refused,
             declared: Arc::clone(&declared),
         });
         Ok((
