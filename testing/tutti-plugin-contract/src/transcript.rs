@@ -6,7 +6,7 @@
 //! environment variable or a symbol of the plugin image.
 
 use crate::active::main_thread;
-use tutti_plugin_types::Control;
+use tutti_plugin_types::{Control, Controller, Driven, EditPasses, Wraps, Writes};
 
 use crate::Format;
 use crate::spec::Mode;
@@ -14,6 +14,67 @@ pub use tutti_shared_plugin::transcript::{
     CLOSED_ON_CREATOR, Kind, Logged, MAGIC, Told, Transcript, close_record_path, find_blob,
     replace_blob,
 };
+
+/// The calls a shell makes of a plugin, each through the half that answers it.
+/// A loaded plugin, or a served controller, answers all four itself; an active
+/// in-process plugin answers its edit passes and writes through its
+/// controller, which adds the Processor's side, and the rest through the
+/// plugin ([`ThroughController`]).
+pub trait Shell {
+    /// What the lifecycle drives.
+    fn driven(&mut self) -> &mut dyn Driven;
+    /// The passes over the plugin's parameter edits.
+    fn edit_passes(&mut self) -> &mut dyn EditPasses;
+    /// The app's writes and restores.
+    fn writes(&mut self) -> &mut dyn Writes;
+    /// The plugin's own control surface.
+    fn control(&mut self) -> &mut dyn Control;
+}
+
+impl<C: Control> Shell for C {
+    fn driven(&mut self) -> &mut dyn Driven {
+        self
+    }
+
+    fn edit_passes(&mut self) -> &mut dyn EditPasses {
+        self
+    }
+
+    fn writes(&mut self) -> &mut dyn Writes {
+        self
+    }
+
+    fn control(&mut self) -> &mut dyn Control {
+        self
+    }
+}
+
+/// An active in-process plugin, through its controller.
+pub struct ThroughController<'a, C>(pub &'a mut C);
+
+impl<C> std::fmt::Debug for ThroughController<'_, C> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ThroughController").finish_non_exhaustive()
+    }
+}
+
+impl<C: Controller + Wraps> Shell for ThroughController<'_, C> {
+    fn driven(&mut self) -> &mut dyn Driven {
+        self.0.driven()
+    }
+
+    fn edit_passes(&mut self) -> &mut dyn EditPasses {
+        self.0
+    }
+
+    fn writes(&mut self) -> &mut dyn Writes {
+        self.0
+    }
+
+    fn control(&mut self) -> &mut dyn Control {
+        self.0.plugin_mut()
+    }
+}
 
 /// The transcript of what `c`'s plugin has been sent.
 ///
@@ -75,8 +136,9 @@ pub fn set_level<F: Format, C: Control + ?Sized>(c: &mut C, level: f64) {
 /// # Panics
 ///
 /// Panics when an assertion of the case fails.
-pub fn select<F: Format, C: Control + ?Sized>(c: &mut C, editor: u32, notice: u32) {
+pub fn select<F: Format, S: Shell + ?Sized>(c: &mut S, editor: u32, notice: u32) {
     let state = c
+        .control()
         .save_state(main_thread(), tutti_plugin_types::StateUse::Project)
         .expect("the plugin saves");
     let mut blob = F::extract_blob(&state);
@@ -84,12 +146,13 @@ pub fn select<F: Format, C: Control + ?Sized>(c: &mut C, editor: u32, notice: u3
     let mode = blob[at];
     blob[at..at + 4].copy_from_slice(&(u32::from(mode) | editor << 8 | notice << 16).to_le_bytes());
     let patched = F::embed_blob(&state, &blob);
-    c.load_state(
-        main_thread(),
-        &patched,
-        tutti_plugin_types::StateUse::Project,
-    )
-    .expect("the plugin takes its configuration");
+    c.writes()
+        .load_state(
+            main_thread(),
+            &patched,
+            tutti_plugin_types::StateUse::Project,
+        )
+        .expect("the plugin takes its configuration");
 }
 
 /// Selects the plugin's tail behaviour (the fourth byte of the mode word),

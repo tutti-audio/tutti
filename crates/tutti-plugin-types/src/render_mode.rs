@@ -53,14 +53,14 @@ pub enum ModeAnswer {
 }
 
 /// What a plugin did with the render mode it was told
-/// ([`Control::set_render_mode`](crate::Control::set_render_mode), or an
+/// ([`Driven::set_render_mode`](crate::Driven::set_render_mode), or an
 /// activation).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ModeTold {
     /// The plugin answered at once.
     Answered(ModeAnswer),
     /// The plugin was told and answers later, through
-    /// [`Control::take_answers`](crate::Control::take_answers). An activation
+    /// [`Driven::take_answers`](crate::Driven::take_answers). An activation
     /// that answers it runs in the mode it had until the answer comes.
     Asked,
 }

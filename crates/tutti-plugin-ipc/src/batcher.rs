@@ -1066,12 +1066,13 @@ mod tests {
             reason: "the plugin's own message".to_owned(),
         };
         let mock = MockServer::start("batcher_refusal", move |msg| match msg {
-            crate::ControlRequest::SetSampleRate { rate } => {
-                Action::Reply(Box::new(crate::ControlReply::SampleRateSet {
+            crate::ControlRequest::SetSampleRate { rate } => Action::Reply(Box::new(
+                crate::SampleRateSet {
                     rate,
                     refusal: Some(cause()),
-                }))
-            }
+                }
+                .into(),
+            )),
             _ => Action::Silent,
         });
         let audio = mock.bridge.audio();

@@ -280,6 +280,7 @@ pub(crate) mod size_opt_result {
 
 #[cfg(test)]
 mod tests {
+    use crate::AttachedRequest;
     use serde::{Deserialize, Serialize};
     use tutti_plugin_types::{
         EditorError, LineVec, MAX_LINES, MIDI_STACK_CAPACITY, MidiEventVec, RtLevel, RtRecord,
@@ -404,17 +405,17 @@ mod tests {
         use tutti_units::ParamId;
         use tutti_units::SampleRate;
 
-        let text = ControlRequest::GetParameterText {
+        let text: ControlRequest = ControlRequest::GetParameterText {
             param_id: ParamId::new(0x0102_0304),
             value: Normalized::of(0.25),
         };
-        // variant 12, id 0x0102_0304 as a varint, 0.25f64
+        // variant 10, id 0x0102_0304 as a varint, 0.25f64
         assert_eq!(
             postcard::to_allocvec(&text).unwrap(),
-            [12, 0x84, 0x86, 0x88, 0x08, 0, 0, 0, 0, 0, 0, 208, 63]
+            [10, 0x84, 0x86, 0x88, 0x08, 0, 0, 0, 0, 0, 0, 208, 63]
         );
 
-        let rate = ControlRequest::SetSampleRate {
+        let rate: ControlRequest = ControlRequest::SetSampleRate {
             rate: SampleRate::SR_48K,
         };
         // variant 4, 48000.0f64
@@ -501,8 +502,8 @@ mod tests {
     }
 
     /// **The editor messages are written in the widths the spec's rules give.** A
-    /// variant tag is a varint over declaration order (`OpenEditor` is 17 of the
-    /// control requests, `EditorOpened` 15 of the replies); a size is a unit tag then two varints (physical) or two `f64`
+    /// variant tag is a varint over declaration order (`OpenEditor` is 14 of the
+    /// control requests, `EditorOpened` 12 of the replies); a size is a unit tag then two varints (physical) or two `f64`
     /// (logical), a scale an `f64`, a parent an `Option<u64>`.
     #[test]
     fn the_editor_messages_are_written_in_the_specs_widths() {
@@ -519,34 +520,35 @@ mod tests {
             postcard::to_allocvec(&Size::Logical(LogicalSize::new(1.0, 2.0))).unwrap(),
             [1, 0, 0, 0, 0, 0, 0, 0xf0, 0x3f, 0, 0, 0, 0, 0, 0, 0, 0x40]
         );
-        let open = ControlRequest::OpenEditor {
+        let open: ControlRequest = ControlRequest::OpenEditor {
             parent: None,
             scale: ContentScale::IDENTITY,
         };
         assert_eq!(
             postcard::to_allocvec(&open).unwrap(),
-            [17, 0, 0, 0, 0, 0, 0, 0, 0xf0, 0x3f]
+            [14, 0, 0, 0, 0, 0, 0, 0, 0xf0, 0x3f]
         );
-        let embedded = ControlRequest::OpenEditor {
+        let embedded: ControlRequest = ControlRequest::OpenEditor {
             parent: Some(300),
             scale: ContentScale::IDENTITY,
         };
         assert_eq!(
             postcard::to_allocvec(&embedded).unwrap(),
-            [17, 1, 0xac, 0x02, 0, 0, 0, 0, 0, 0, 0xf0, 0x3f]
+            [14, 1, 0xac, 0x02, 0, 0, 0, 0, 0, 0, 0xf0, 0x3f]
         );
         assert_eq!(
-            postcard::to_allocvec(&ControlRequest::CloseEditor).unwrap(),
-            [18]
+            postcard::to_allocvec(&ControlRequest::<AttachedRequest>::CloseEditor).unwrap(),
+            [15]
         );
-        let mut resize = vec![19];
+        let mut resize = vec![16];
         resize.extend(size_bytes);
         assert_eq!(
-            postcard::to_allocvec(&ControlRequest::SetEditorSize { size }).unwrap(),
+            postcard::to_allocvec(&ControlRequest::<AttachedRequest>::SetEditorSize { size })
+                .unwrap(),
             resize
         );
 
-        let mut opened = vec![15, 0, 1];
+        let mut opened = vec![12, 0, 1];
         opened.extend(size_bytes);
         assert_eq!(
             postcard::to_allocvec(&ControlReply::EditorOpened {
@@ -560,9 +562,9 @@ mod tests {
                 result: Err(EditorError::NoPlugin)
             })
             .unwrap(),
-            [15, 1, 4]
+            [12, 1, 4]
         );
-        let mut sized = vec![16, 0];
+        let mut sized = vec![13, 0];
         sized.extend(size_bytes);
         assert_eq!(
             postcard::to_allocvec(&ControlReply::EditorSized { result: Ok(size) }).unwrap(),
@@ -573,10 +575,10 @@ mod tests {
                 result: Err(EditorError::FloatingEditor)
             })
             .unwrap(),
-            [16, 1, 14]
+            [13, 1, 14]
         );
         assert!(matches!(
-            postcard::from_bytes::<ControlReply>(&[16, 1, 14]),
+            postcard::from_bytes::<ControlReply>(&[13, 1, 14]),
             Ok(ControlReply::EditorSized {
                 result: Err(EditorError::FloatingEditor)
             })
@@ -589,7 +591,7 @@ mod tests {
         );
         assert_eq!(postcard::to_allocvec(&News::EditorClosed).unwrap(), [8]);
         // The scale is a checked value on the wire: a NaN is refused.
-        let mut nan = vec![17, 0];
+        let mut nan = vec![14, 0];
         nan.extend(f64::NAN.to_le_bytes());
         assert!(postcard::from_bytes::<ControlRequest>(&nan).is_err());
     }
@@ -610,7 +612,9 @@ mod tests {
             logical(1.0, f64::NEG_INFINITY),
         ];
         let roundtrips = |size: Size| {
-            let host = postcard::to_allocvec(&ControlRequest::SetEditorSize { size }).unwrap();
+            let host =
+                postcard::to_allocvec(&ControlRequest::<AttachedRequest>::SetEditorSize { size })
+                    .unwrap();
             let wants = postcard::to_allocvec(&News::EditorWantsSize { size }).unwrap();
             let sized =
                 postcard::to_allocvec(&ControlReply::EditorSized { result: Ok(size) }).unwrap();
@@ -650,7 +654,7 @@ mod tests {
             bytes
         };
         let get_text = || {
-            postcard::to_allocvec(&ControlRequest::GetParameterText {
+            postcard::to_allocvec(&ControlRequest::<AttachedRequest>::GetParameterText {
                 param_id: ParamId::new(1),
                 value: Normalized::of(0.5),
             })

@@ -9,7 +9,7 @@ use dpi::Size;
 use tutti_plugin_types::{
     AutomationMode, ContentScale, Control, Editor, EditorCapabilities, EditorError, EditorOpened,
     EditorWindow, InProcess, KeyEvent, KeyUse, MainThreadMarker, MainWorkHandle, ParamEdit,
-    PluginError, PluginRef, PluginResult, WindowHandle,
+    PluginError, PluginRef, PluginResult, WindowHandle, Writes,
 };
 use tutti_units::Normalized;
 use tutti_units::ParamId;
@@ -108,7 +108,7 @@ impl Editor for Vst3Editor {
         // `set_parameter_value` answers the app that refusal at the call
         // (`ParamWriteError`), so an `Err` here is that one write and is not
         // counted again.
-        let _ = Control::set_parameter(&mut self.inner, main, id, value);
+        let _ = Writes::set_parameter(&mut self.inner, main, id, value);
     }
 
     fn set_automation_state(&mut self, main: MainThreadMarker, mode: AutomationMode) {
@@ -120,7 +120,7 @@ impl Editor for Vst3Editor {
     }
 
     fn set_state(&mut self, main: MainThreadMarker, data: &[u8]) -> PluginResult<()> {
-        Control::load_state(
+        Writes::load_state(
             &mut self.inner,
             main,
             data,

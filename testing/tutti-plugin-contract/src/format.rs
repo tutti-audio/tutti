@@ -3,7 +3,7 @@
 use std::any::Any;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-use tutti_plugin_types::Loaded;
+use tutti_plugin_types::InProcess;
 
 /// Where in a block a format places a parameter point.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -44,7 +44,7 @@ pub trait Format {
     /// The format a load of its plugin names.
     const FORMAT: tutti_plugin_types::PluginFormat;
     /// The loaded type.
-    type L: Loaded;
+    type L: InProcess;
     /// Where a parameter point lands.
     const PARAM_TIMING: ParamTiming;
     /// How far a parameter's value may move through the format's own

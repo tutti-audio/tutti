@@ -159,7 +159,7 @@ pub(super) fn launch_with(
 }
 
 /// `launch_with`, restoring the request's state into the plugin before it is
-/// activated: staged ahead of the load (`ControlRequest::StageState`),
+/// activated: staged ahead of the load (`AttachedRequest::StageState`),
 /// applied by the server between opening the plugin and activating it, so the
 /// activation, and the reply's buses and latency, are the state's.
 pub(super) fn launch_with_state(

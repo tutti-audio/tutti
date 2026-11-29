@@ -37,12 +37,6 @@ pub enum ServerError {
         /// Why.
         reason: String,
     },
-    /// A state request arrived without its state object.
-    #[error("a state arrived without its object")]
-    StateWithoutObject,
-    /// A slab setup arrived without its slab.
-    #[error("a slab setup arrived without its slab")]
-    SlabSetupWithoutSlab,
     /// A load declared one state length and the server holds another.
     #[error("the load declares a state of {declared:?} bytes and the server holds {staged:?}")]
     StateLengthMismatch {
@@ -80,9 +74,6 @@ pub enum ServerError {
         /// Why.
         reason: String,
     },
-    /// A lane open arrived without the lane's end.
-    #[error("a lane open arrived without its end")]
-    LaneWithoutEnd,
     /// A lane was opened that is already open.
     #[error("the audio lane is already open")]
     LaneAlreadyOpen,

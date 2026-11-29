@@ -16,9 +16,9 @@ use std::marker::PhantomData;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use crate::{
-    Activation, Control, Controller, Effect, Event, HostOp, Layout, Loaded, MainThreadMarker,
-    ModeAnswer, ModeTold, Notice, PluginError, PluginWiring, Prepare, Processor, Rebuilt, Refused,
-    Reply, SampleRate, State, Stuck, Told, step,
+    Activation, Control, Controller, Driven, EditPasses, Effect, Event, HostOp, InProcess, Layout,
+    Loaded, MainThreadMarker, ModeAnswer, ModeTold, Notice, PluginError, PluginWiring, Prepare,
+    Processor, Rebuilt, Refused, Reply, SampleRate, State, Stuck, Told, Wraps, Writes, step,
 };
 
 /// The main thread's end of the Processor's trip to the realtime thread.
@@ -296,8 +296,19 @@ impl<L: Loaded> Lifecycle<L> {
         matches!(self, Self::Poisoned)
     }
 
-    /// The control surface, in any state that has a plugin, lent or not.
-    pub fn control(&mut self) -> Option<&mut dyn Control> {
+    /// What the lifecycle drives, in any state that has a plugin: the plugin
+    /// itself while it is not active, the controller's answer while it is.
+    pub fn driven(&mut self) -> Option<&mut dyn Driven> {
+        match self {
+            Self::Loaded(plugin) | Self::Refused { plugin, .. } => Some(plugin),
+            Self::Active { controller, .. } => Some(controller.driven()),
+            Self::Poisoned => None,
+        }
+    }
+
+    /// The edit passes, in any state that has a plugin: an active plugin's are
+    /// its controller's, which adds the Processor's edits to the plugin's.
+    pub fn edit_passes(&mut self) -> Option<&mut dyn EditPasses> {
         match self {
             Self::Loaded(plugin) | Self::Refused { plugin, .. } => Some(plugin),
             Self::Active { controller, .. } => Some(controller),
@@ -314,16 +325,6 @@ impl<L: Loaded> Lifecycle<L> {
                 ..
             } => Some(processor),
             _ => None,
-        }
-    }
-
-    /// [`control`](Self::control), shared: for the reads that take `&self`.
-    #[must_use]
-    pub fn control_ref(&self) -> Option<&dyn Control> {
-        match self {
-            Self::Loaded(plugin) | Self::Refused { plugin, .. } => Some(plugin),
-            Self::Active { controller, .. } => Some(controller),
-            Self::Poisoned => None,
         }
     }
 
@@ -382,8 +383,8 @@ impl<L: Loaded> Lifecycle<L> {
             | Effect::Recall => {
                 unreachable!("transitions and moves are applied by `apply`")
             }
-            Effect::SetMode(mode) => match self.control() {
-                Some(control) => match control.set_render_mode(main, mode) {
+            Effect::SetMode(mode) => match self.driven() {
+                Some(driven) => match driven.set_render_mode(main, mode) {
                     ModeTold::Answered(ModeAnswer::Took) => Reply::Answered(Told::ModeTook(mode)),
                     ModeTold::Answered(ModeAnswer::Refused) => {
                         Reply::Answered(Told::ModeRefused(mode))
@@ -398,24 +399,29 @@ impl<L: Loaded> Lifecycle<L> {
                 None => Reply::NotActive,
             },
             Effect::ReadLatency => match self {
-                Self::Active { controller, .. } => Reply::Latency(controller.latency(main)),
+                Self::Active { controller, .. } => {
+                    Reply::Latency(controller.driven().latency(main))
+                }
                 _ => Reply::NotActive,
             },
             Effect::ReadTail => match self {
-                Self::Active { controller, .. } => Reply::Tail(controller.tail(main)),
+                Self::Active { controller, .. } => Reply::Tail(controller.driven().tail(main)),
                 _ => Reply::NotActive,
             },
             Effect::ReadLayout => match self {
                 Self::Active { controller, .. } => {
-                    Reply::Layout(Layout::from(&controller.wiring(main)))
+                    Reply::Layout(Layout::from(&controller.driven().wiring(main)))
                 }
                 _ => Reply::NotActive,
             },
-            Effect::ReadParams(scope) => self.with_control(|c| c.rescan_parameters(main, scope)),
-            Effect::RebuildMidiMapping => self.with_control(|c| c.rebuild_midi_mapping(main)),
-            Effect::RunMainThread => self.with_control(|c| c.run_main_thread(main)),
-            Effect::RunTimer(id) => self.with_control(|c| c.run_timer(main, id)),
-            Effect::ServiceFd(id) => self.with_control(|c| c.service_fd(main, id)),
+            Effect::ReadParams(scope) => done(
+                self.edit_passes()
+                    .map(|passes| passes.rescan_parameters(main, scope)),
+            ),
+            Effect::RebuildMidiMapping => done(self.driven().map(|d| d.rebuild_midi_mapping(main))),
+            Effect::RunMainThread => done(self.driven().map(|d| d.run_main_thread(main))),
+            Effect::RunTimer(id) => done(self.driven().map(|d| d.run_timer(main, id))),
+            Effect::ServiceFd(id) => done(self.driven().map(|d| d.service_fd(main, id))),
             Effect::Notify(_) => Reply::Done,
         }
     }
@@ -526,16 +532,6 @@ impl<L: Loaded> Lifecycle<L> {
                 Trade::Idle
             }
             Seat::Held(_) => Trade::Idle,
-        }
-    }
-
-    fn with_control(&mut self, f: impl FnOnce(&mut dyn Control)) -> Reply {
-        match self.control() {
-            Some(control) => {
-                f(control);
-                Reply::Done
-            }
-            None => Reply::NotActive,
         }
     }
 
@@ -699,8 +695,8 @@ impl<L: Loaded> Lifecycle<L> {
             // The idle pass is the Controller's tick to retry what a full edit
             // ring refused.
             self.guarded(|this| {
-                if let Some(control) = this.control() {
-                    control.flush_edits(main);
+                if let Some(passes) = this.edit_passes() {
+                    passes.flush_edits(main);
                 }
             });
             if self.is_poisoned() {
@@ -754,6 +750,46 @@ impl<L: Loaded> Lifecycle<L> {
         }
         state
     }
+}
+
+impl<L: InProcess> Lifecycle<L> {
+    /// The app's writes, in any state that has a plugin: an active plugin's
+    /// are its controller's, which hands them to the Processor too.
+    pub fn writes(&mut self) -> Option<&mut dyn Writes> {
+        match self {
+            Self::Loaded(plugin) | Self::Refused { plugin, .. } => Some(plugin),
+            Self::Active { controller, .. } => Some(controller),
+            Self::Poisoned => None,
+        }
+    }
+
+    /// The plugin's own control surface, in any state that has a plugin: an
+    /// active plugin is reached through its controller's
+    /// [`plugin_mut`](Wraps::plugin_mut), so it answers what the controller
+    /// does not add to.
+    pub fn control(&mut self) -> Option<&mut dyn Control> {
+        match self {
+            Self::Loaded(plugin) | Self::Refused { plugin, .. } => Some(plugin),
+            Self::Active { controller, .. } => Some(controller.plugin_mut()),
+            Self::Poisoned => None,
+        }
+    }
+
+    /// [`control`](Self::control), shared: for the reads that take `&self`.
+    #[must_use]
+    pub fn control_ref(&self) -> Option<&dyn Control> {
+        match self {
+            Self::Loaded(plugin) | Self::Refused { plugin, .. } => Some(plugin),
+            Self::Active { controller, .. } => Some(controller.plugin()),
+            Self::Poisoned => None,
+        }
+    }
+}
+
+/// [`Reply::Done`] for a call that ran, [`Reply::NotActive`] for one that had
+/// no plugin to run on.
+fn done(ran: Option<()>) -> Reply {
+    ran.map_or(Reply::NotActive, |()| Reply::Done)
 }
 
 impl From<&PluginWiring> for Layout {

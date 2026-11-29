@@ -99,7 +99,7 @@ impl ClapLoaded {
 
     /// Loads state with a specific [`StateContext`].
     ///
-    /// Falls back to [`Control::load_state`](tutti_plugin_types::Control::load_state) **only** when the plugin does not
+    /// Falls back to [`Writes::load_state`](tutti_plugin_types::Writes::load_state) **only** when the plugin does not
     /// implement `CLAP_EXT_STATE_CONTEXT` (or implements it without a `load`
     /// entry point). Empty slices are treated as a no-op.
     ///

@@ -511,8 +511,8 @@ pub enum Notice {
     /// Parameters were added, removed or described differently.
     ParamTitlesChanged,
     /// The plugin's declared controller table changed and was re-read
-    /// ([`Control::rebuild_midi_mapping`](crate::Control::rebuild_midi_mapping)):
-    /// [`Control::wiring`](crate::Control::wiring) answers the new one.
+    /// ([`Driven::rebuild_midi_mapping`](crate::Driven::rebuild_midi_mapping)):
+    /// [`Driven::wiring`](crate::Driven::wiring) answers the new one.
     MidiMapChanged,
     /// The instance was rebuilt.
     Reloaded,
@@ -709,7 +709,7 @@ impl Pending {
 /// that connection in order (`Handle<SetRenderMode>` in
 /// `tutti-plugin-server`'s `session/handlers.rs`); the answers reach the
 /// lifecycle in that order through `Unsolicited::modes` and
-/// `Control::take_answers`. A plugin in this process answers each tell at
+/// `Driven::take_answers`. A plugin in this process answers each tell at
 /// once, through `Reply::Answered`, so its count goes 0, 1, 0. A lost bridge
 /// answers nothing and poisons the state, which clears the count.
 #[derive(Debug, Clone, Copy, Default)]
@@ -836,7 +836,7 @@ impl State {
     ///
     /// A shell that has taken no request since its last pass can skip
     /// [`Lifecycle::drive`](crate::Lifecycle::drive) for the tick while this
-    /// holds (and call [`Control::flush_edits`](crate::Control::flush_edits)
+    /// holds (and call [`EditPasses::flush_edits`](crate::EditPasses::flush_edits)
     /// itself, which is all else a tick does), so an idle pass of a realtime
     /// thread allocates nothing. Conservative: `false` may still tick to nothing.
     #[must_use]

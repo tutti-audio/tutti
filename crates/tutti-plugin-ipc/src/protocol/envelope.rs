@@ -12,9 +12,13 @@
 //! the end of this file: each row is a request and the reply that answers it.
 
 use serde::{Deserialize, Serialize};
+use std::convert::Infallible;
 use std::path::PathBuf;
 
-use super::message::{Answered, Handle, Handling, Message, Reaction, SavedState, Stop, Unanswered};
+use super::message::{
+    Alone, Answered, Handle, Handling, Message, Reaction, ReturnsState, SavedState, Stop,
+    Unanswered,
+};
 use super::process::ProcessAudioData;
 use super::shm::SlabLayout;
 use crate::{BlobWire, LaneWire, SlabWire};
@@ -69,11 +73,11 @@ impl ReqId {
 
 /// A request on the control connection, with the id its answer carries.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Request {
+pub struct Request<A = AttachedRequest> {
     /// What the answer to this request echoes.
     pub id: ReqId,
     /// What is asked.
-    pub body: ControlRequest,
+    pub body: ControlRequest<A>,
 }
 
 /// What the server is doing for a request that has no answer yet: a sign of
@@ -272,457 +276,462 @@ pub enum Lane {
 }
 
 messages! {
-    /// Instantiate and activate the plugin, ready to process audio. A state
-    /// staged before ([`StageState`](ControlRequest::StageState)) and declared
-    /// in `state` is restored between the two; the server says
-    /// [`ControlFrame::Working`] (`Restoring`) just before it starts.
-    LoadPlugin {
-        /// Filesystem path to the plugin bundle or shared library.
-        path: PathBuf,
-        /// The format whose loader opens the file: the catalog's reading of it,
-        /// which a path's extension need not give (a link `Foo.clap` to
-        /// `libfoo.so` is CLAP).
-        format: PluginFormat,
-        /// Which plugin of the file to load, when it exports several. The
-        /// server hands it, with the path, to its format's
-        /// `OutOfProcess::load_served`. The file's first plugin when it
-        /// chooses none; an id of another format than `format` is refused.
+    plain {
+        /// Instantiate and activate the plugin, ready to process audio. A state
+        /// staged before ([`StageState`](AttachedRequest::StageState)) and declared
+        /// in `state` is restored between the two; the server says
+        /// [`ControlFrame::Working`] (`Restoring`) just before it starts.
+        LoadPlugin {
+            /// Filesystem path to the plugin bundle or shared library.
+            path: PathBuf,
+            /// The format whose loader opens the file: the catalog's reading of it,
+            /// which a path's extension need not give (a link `Foo.clap` to
+            /// `libfoo.so` is CLAP).
+            format: PluginFormat,
+            /// Which plugin of the file to load, when it exports several. The
+            /// server hands it, with the path, to its format's
+            /// `OutOfProcess::load_served`. The file's first plugin when it
+            /// chooses none; an id of another format than `format` is refused.
+            ///
+            /// A [`PluginId`] crosses as itself: it is plain data (a CLAP id's text,
+            /// a VST3 class id's sixteen bytes, an AU's three codes, a VST2 number),
+            /// and a value the peer cannot make is a decode failure.
+            plugin: Option<PluginId>,
+            /// Sample rate, an `f64` on the wire because plugin ABIs denominate it so.
+            sample_rate: SampleRate,
+            /// Maximum frames per [`ProcessAudio`](AudioRequest::ProcessAudio) block. The
+            /// plugin sizes its internal buffers from this, so a later block may not
+            /// exceed it.
+            block_size: usize,
+            /// Sample format the host would rather exchange; the subprocess replies
+            /// with what it actually negotiated.
+            preferred_format: FloatWidth,
+            /// The state this load restores, staged before it
+            /// ([`StageState`](AttachedRequest::StageState)): what the host expects the
+            /// server to hold. The server refuses a load whose declaration and stage
+            /// do not agree (a state staged and none declared, or the reverse, or
+            /// another length), so a stage left over from another load is never
+            /// restored by this one.
+            state: Option<StagedState>,
+        }
+        ->
+        /// The plugin was loaded successfully.
+        PluginLoaded {
+            /// The plugin the load opened: the chosen one, or the file's first when
+            /// it chose none.
+            id: PluginId,
+            /// Catalog identity (name, vendor, version, native class, editor).
+            descriptor: Box<PluginDescriptor>,
+            /// Engine-wiring data from instantiation (bus widths, latency, f64).
+            loaded: Box<PluginWiring>,
+            /// The sample format actually agreed on, which may differ from the
+            /// host's preference.
+            negotiated_format: FloatWidth,
+            /// The plugin refused the staged state
+            /// ([`AttachedRequest::StageState`]): it loaded at its defaults. `None`
+            /// when it took the state, and when none was staged.
+            state_error: Option<StateError>,
+        };
+        /// Enter or leave an automation gesture, so the plugin can record it.
+        SetAutomationState {
+            /// Format-neutral automation mode; the format loader encodes it onto its
+            /// own ABI server-side. See [`AutomationMode`](tutti_plugin_types::AutomationMode).
+            mode: tutti_plugin_types::AutomationMode,
+        };
+        /// Read one parameter's current normalized value.
+        GetParameter {
+            /// Which parameter — opaque handle or positional index, per format.
+            param_id: ParamId,
+        }
+        ->
+        /// One parameter's normalized value, or `None` if the plugin declined.
+        ParameterValue {
+            /// Normalized `0.0..=1.0`.
+            value: Option<Normalized>,
+        };
+        /// Ask for every parameter the plugin declares.
+        GetParameterList
+        ->
+        /// Every parameter the plugin declares, in the plugin's own order.
+        ParameterList {
+            /// The declarations, empty if the plugin exposes no parameters.
+            parameters: Vec<ParameterInfo>,
+        };
+        /// Re-rate the plugin. Deactivates and reactivates it server-side, and is
+        /// answered by [`ControlReply::SampleRateSet`]: the host must learn
+        /// whether the plugin runs at the rate before it renders another block.
+        SetSampleRate {
+            /// Sample rate, an `f64` on the wire because plugin ABIs denominate it so.
+            rate: SampleRate,
+        }
+        ->
+        /// Answers a `ControlRequest::SetSampleRate`: the plugin runs at the rate, or
+        /// it does not.
         ///
-        /// A [`PluginId`] crosses as itself: it is plain data (a CLAP id's text,
-        /// a VST3 class id's sixteen bytes, an AU's three codes, a VST2 number),
-        /// and a value the peer cannot make is a decode failure.
-        plugin: Option<PluginId>,
-        /// Sample rate, an `f64` on the wire because plugin ABIs denominate it so.
-        sample_rate: SampleRate,
-        /// Maximum frames per [`ProcessAudio`](AudioRequest::ProcessAudio) block. The
-        /// plugin sizes its internal buffers from this, so a later block may not
-        /// exceed it.
-        block_size: usize,
-        /// Sample format the host would rather exchange; the subprocess replies
-        /// with what it actually negotiated.
-        preferred_format: FloatWidth,
-        /// The state this load restores, staged before it
-        /// ([`StageState`](ControlRequest::StageState)): what the host expects the
-        /// server to hold. The server refuses a load whose declaration and stage
-        /// do not agree (a state staged and none declared, or the reverse, or
-        /// another length), so a stage left over from another load is never
-        /// restored by this one.
-        state: Option<StagedState>,
+        /// A refusal is not "keep the old rate": the plugin may have rolled back to
+        /// the rate it had or been left deactivated, and the host's blocks are
+        /// already at the new one, so neither renders the audio the host asked for.
+        /// The server renders silence for a refused plugin rather than let it be
+        /// heard at the wrong pitch, and the host retries it at every later rate
+        /// change.
+        SampleRateSet {
+            /// The rate that was asked for, echoed so a reply read late is never
+            /// attributed to a later request.
+            rate: SampleRate,
+            /// Why the plugin refused `rate`, or `None` when it now runs at it.
+            refusal: Option<RateRefusalCause>,
+        };
+        /// Ask the plugin to serialize its state for `state_use`, answered by
+        /// `ControlReply::StateData`.
+        @state
+        SaveState {
+            /// What the state is saved for.
+            state_use: StateUse,
+        }
+        ->
+        /// The plugin's serialized state, answering [`ControlRequest::SaveState`]:
+        /// the state follows this frame as a memory object, as
+        /// [`AttachedRequest::LoadState`]'s does, and the host refuses one of another
+        /// length than `len`, or a `len` over [`MAX_STATE_BYTES`].
+        ///
+        /// An **empty** state (a plugin that declines, or no plugin loaded) is an
+        /// object of length 0, not an absent reply.
+        ///
+        /// [`MAX_STATE_BYTES`]: tutti_plugin_types::MAX_STATE_BYTES
+        StateReady {
+            /// The length in bytes of the state, which the object must have.
+            len: u64,
+            /// What the frame carries of the object, as for
+            /// [`AttachedRequest::LoadState`].
+            blob: BlobWire,
+            /// The writes the server's own control made that no block has applied
+            /// (a preset load's, say), read before the state: what the bytes may
+            /// not hold, never waited for.
+            pending: Vec<(ParamId, Normalized)>,
+        } => Result<SavedState, ServerError>;
+        /// Ask the subprocess to exit cleanly.
+        Shutdown => Stop;
+        /// Ask for the plugin's preset list.
+        GetPresetList
+        ->
+        /// The plugin's preset list.
+        ///
+        /// Empty when the format cannot enumerate — CLAP, whose discovery is a
+        /// factory-level extension this host does not bind. That is **not** the
+        /// same as "this plugin has no presets"; a caller separates the two by
+        /// reading `Features::PRESET_LIST`, which is unprobed for CLAP and
+        /// `Some(false)` for a format that was asked and declined.
+        PresetList {
+            /// The plugin's presets, in its own order.
+            presets: Vec<PluginPreset>,
+        };
+        /// Ask the plugin to load one preset, by an id its list produced.
+        ///
+        /// [`PresetId`] is opaque and format-shaped —
+        /// never construct one host-side. Three of the four formats number presets
+        /// in a space that is not a position in the list, so an invented id loads
+        /// the wrong preset rather than failing.
+        LoadPreset {
+            /// Opaque, format-shaped preset id taken from the plugin's own list.
+            id: tutti_plugin_types::PresetId,
+        }
+        ->
+        /// What the plugin's control answered to a
+        /// [`LoadPreset`](ControlRequest::LoadPreset): the answer of
+        /// `Writes::load_preset`, as it was given.
+        PresetLoaded {
+            /// `Ok` when the plugin took the preset, else the plugin's
+            /// [`PresetError`](tutti_plugin_types::PresetError). The bridge's own
+            /// answers (`Busy`, `Stalled`) are the client's and never sent.
+            result: Result<(), tutti_plugin_types::PresetError>,
+        };
+        /// Ask which preset the plugin considers current.
+        GetCurrentPreset
+        ->
+        /// The preset the plugin considers current, if it will say. `None` means
+        /// the format has no query (VST3, CLAP) or the plugin declined — never
+        /// "the first one".
+        CurrentPreset {
+            /// The current preset's opaque id, if the plugin will say.
+            id: Option<PresetId>,
+        };
+        /// Ask the plugin to render `value` as the text it would display for it.
+        ///
+        /// `value` is normalized, as everywhere on this wire; the loader converts
+        /// to its format's domain.
+        GetParameterText {
+            /// Which parameter — opaque handle or positional index, per format.
+            param_id: tutti_units::ParamId,
+            /// The value to render, normalized.
+            value: tutti_units::Normalized,
+        }
+        ->
+        /// The plugin's display string for the value that was asked about. `None`
+        /// means the plugin did not answer — the caller renders the raw number
+        /// rather than treating this as an empty label.
+        ParameterText {
+            /// The plugin's display string, or `None` if it did not answer.
+            text: Option<String>,
+        };
+        /// Ask the plugin to parse `text` into a value.
+        ///
+        /// Note this is not a pure query for VST2, whose `effString2Parameter`
+        /// applies the parsed value as it reads it — see that loader's
+        /// `parameter_value_from_text`.
+        GetParameterValueFromText {
+            /// Which parameter — opaque handle or positional index, per format.
+            param_id: tutti_units::ParamId,
+            /// Display text to parse, in whatever form the plugin renders.
+            text: String,
+        }
+        ->
+        /// The value the plugin parsed a string into, normalized. `None` means it
+        /// could not parse it, and the caller must leave its field unchanged.
+        ParameterValueFromText {
+            /// The parsed value, normalized.
+            value: Option<Normalized>,
+        };
+    /// Ask the plugin's format for the plain value `value` stands for
+        /// (`Control::parameter_plain`): the conversion is the format's, so the
+        /// host never computes it from a range. Answered by
+        /// [`ControlReply::ParameterPlain`].
+        GetParameterPlain {
+            /// Which parameter — opaque handle or positional index, per format.
+            param_id: tutti_units::ParamId,
+            /// The value to convert, normalized.
+            value: tutti_units::Normalized,
+        }
+        ->
+        /// The plain value the format converted a normalized one to. `None` means
+        /// the format has none (a parameter it does not declare, or VST2 without an
+        /// integer range).
+        ParameterPlain {
+            /// The plain value, in the parameter's own unit.
+            plain: Option<f64>,
+        };
+        /// Ask the plugin's format for the normalized value a plain one stands for
+        /// (`Control::parameter_normalized`). Answered by
+        /// [`ControlReply::ParameterNormalized`].
+        GetParameterNormalized {
+            /// Which parameter — opaque handle or positional index, per format.
+            param_id: tutti_units::ParamId,
+            /// The plain value, in the parameter's own unit.
+            plain: f64,
+        }
+        ->
+        /// The normalized value the format converted a plain one to. `None` as for
+        /// [`ParameterPlain`].
+        ParameterNormalized {
+            /// The normalized value.
+            value: Option<Normalized>,
+        };
+        /// Open the plugin's editor on the served instance itself, in this server
+        /// process, answered by
+        /// [`ControlReply::EditorOpened`].
+        ///
+        /// `parent` is the host window's platform number
+        /// (`WindowHandle::as_u64`), where a window can be embedded across
+        /// processes (`WindowHandle::embeds_across_processes`: an X11 window id),
+        /// and `None` for the plugin's own floating window. A number the server
+        /// cannot embed into is refused in the answer.
+        OpenEditor {
+            /// The host window to embed into, or `None` for a floating editor.
+            parent: Option<u64>,
+            /// The parent's backing-store scale; the format takes it where it
+            /// can.
+            scale: ContentScale,
+        }
+        ->
+        /// Answers a [`ControlRequest::OpenEditor`]: the editor's size when it
+        /// embedded, `None` for a floating one, or why it did not open.
+        EditorOpened {
+            /// The size, or why the editor did not open.
+            #[serde(with = "super::wire::size_opt_result")]
+            result: Result<Option<Size>, EditorError>,
+        };
+        /// Close the editor. Nothing happens when none is open; there is no
+        /// answer.
+        CloseEditor;
+        /// Ask the open editor to take `size`, answered by
+        /// [`ControlReply::EditorSized`].
+        SetEditorSize {
+            /// The size the host's window has, in either unit: the server's format
+            /// converts it at the scale the editor opened with. A `dpi::Size` crosses
+            /// the wire serialized through `dpi`'s `serde` feature, the unit part of
+            /// the value; a logical one that is not finite and non-negative is
+            /// refused on decode (see `wire::size`).
+            #[serde(with = "super::wire::size")]
+            size: Size,
+        }
+        ->
+        /// Answers a [`ControlRequest::SetEditorSize`]: the size the editor took, or
+        /// why it did not.
+        EditorSized {
+            /// The size taken, or why the editor did not take one.
+            #[serde(with = "super::wire::size_result")]
+            result: Result<Size, EditorError>,
+        };
+        /// What the host says of the track the plugin sits on, for the formats
+        /// that tell their plugin (CLAP `track-info`). Fire-and-forget; a format
+        /// without the extension drops it.
+        SetTrackInfo {
+            /// The format-neutral value; the server's format answers the plugin's
+            /// reads from it.
+            info: tutti_plugin_types::TrackInfo,
+        };
+        /// The app's controller entries, replacing the last set
+        /// ([`Control::set_app_midi_map`](tutti_plugin_types::Control::set_app_midi_map)).
+        /// Answered by [`ControlReply::AppMidiMapApplied`].
+        SetAppMidiMap {
+            /// The entries.
+            app: Vec<tutti_plugin_types::MidiAssignment>,
+        }
+        ->
+        /// Who applies the entries of a [`ControlRequest::SetAppMidiMap`].
+        AppMidiMapApplied {
+            /// The plugin's answer.
+            applied: tutti_plugin_types::MidiMapApplied,
+        };
+        /// Arms or disarms the plugin's own MIDI learn
+        /// ([`Control::arm_plugin_midi_learn`](tutti_plugin_types::Control::arm_plugin_midi_learn)).
+        /// Answered by [`ControlReply::PluginMidiLearn`].
+        ArmPluginMidiLearn {
+            /// Arm (`true`) or disarm.
+            armed: bool,
+        }
+        ->
+        /// Answers a [`ControlRequest::ArmPluginMidiLearn`].
+        PluginMidiLearn {
+            /// Armed, or why not.
+            result: Result<(), tutti_plugin_types::PluginLearnError>,
+        };
+        /// The plugin's wiring read now
+        /// ([`Driven::wiring`](tutti_plugin_types::Driven::wiring)), not the
+        /// one announced at load. Answered by [`ControlReply::Wiring`].
+        GetWiring
+        ->
+        /// Answers a [`ControlRequest::GetWiring`].
+        Wiring {
+            /// The plugin's wiring as it reads now.
+            wiring: tutti_plugin_types::PluginWiring,
+        };
+        /// Tell the plugin whether it is rendering under realtime pressure.
+        ///
+        /// A sibling of [`SetSampleRate`](ControlRequest::SetSampleRate) rather than a field
+        /// on [`ProcessAudio`](AudioRequest::ProcessAudio): three of the four formats can
+        /// only accept this while the plugin is deactivated, and two of those
+        /// rebuild buffers around it. Sending it per block would be both wasteful
+        /// and unrepresentable. Answered by [`ControlReply::RenderModeSet`]: the
+        /// host must learn whether the plugin runs in the mode, as it learns its
+        /// rate.
+        SetRenderMode {
+            /// Realtime or offline.
+            mode: tutti_plugin_types::RenderMode,
+        }
+        ->
+        /// Answers a [`ControlRequest::SetRenderMode`].
+        RenderModeSet {
+            /// The mode that was asked for, echoed so a reply read late is never
+            /// attributed to a later request.
+            mode: tutti_plugin_types::RenderMode,
+            /// What the plugin did with the mode.
+            outcome: ModeOutcome,
+        };
+        /// One step of a host gesture toward the plugin
+        /// ([`AnyThread::edit`](tutti_plugin_types::AnyThread::edit)): the server
+        /// posts it to the plugin's list, which its main loop drains in order.
+        /// Fire-and-forget; a format with no host gesture drops it.
+        HostEdit {
+            /// The step: a begin, a value or an end.
+            edit: tutti_plugin_types::ParamEdit,
+        };
     }
-    ->
-    /// The plugin was loaded successfully.
-    PluginLoaded {
-        /// The plugin the load opened: the chosen one, or the file's first when
-        /// it chose none.
-        id: PluginId,
-        /// Catalog identity (name, vendor, version, native class, editor).
-        descriptor: Box<PluginDescriptor>,
-        /// Engine-wiring data from instantiation (bus widths, latency, f64).
-        loaded: Box<PluginWiring>,
-        /// The sample format actually agreed on, which may differ from the
-        /// host's preference.
-        negotiated_format: FloatWidth,
-        /// The plugin refused the staged state
-        /// ([`ControlRequest::StageState`]): it loaded at its defaults. `None`
-        /// when it took the state, and when none was staged.
-        state_error: Option<StateError>,
-    };
-    /// Enter or leave an automation gesture, so the plugin can record it.
-    SetAutomationState {
-        /// Format-neutral automation mode; the format loader encodes it onto its
-        /// own ABI server-side. See [`AutomationMode`](tutti_plugin_types::AutomationMode).
-        mode: tutti_plugin_types::AutomationMode,
-    };
-    /// Read one parameter's current normalized value.
-    GetParameter {
-        /// Which parameter — opaque handle or positional index, per format.
-        param_id: ParamId,
+    attached {
+        /// Point the subprocess at the shared-memory audio slab, which follows this
+        /// frame as a descriptor of its own on unix (`send_attached` writes both, and the
+        /// server's transport reads both before this reaches its session).
+        SetupSharedMemory {
+            /// What the frame carries of the slab: nothing on unix, where the
+            /// descriptor follows, and the slab's checked name on Windows.
+            slab: SlabWire,
+            /// Region geometry, which both sides must agree on exactly.
+            layout: SlabLayout,
+        }
+        ->
+        /// The subprocess mapped the shared-memory slab and is ready to process.
+        SharedMemoryReady;
+        /// Open a lane to the server: the audio lane's stream, whose server end is
+        /// the descriptor that follows this frame on unix (`send_lane`) and the pipe
+        /// `wire` names on Windows. Answered by [`ControlReply::LaneOpened`]; a lane
+        /// is opened once, and a frame without its descriptor is refused.
+        OpenLane {
+            /// Which lane the stream is.
+            lane: Lane,
+            /// What the frame carries of the stream's server end: nothing on unix,
+            /// where the descriptor follows, and the pipe's checked name on Windows.
+            wire: LaneWire,
+        }
+        ->
+        /// The server holds its end of the lane an
+        /// [`OpenLane`](AttachedRequest::OpenLane) opened and serves it.
+        LaneOpened;
+        /// Restore a plugin state, which follows this frame as a memory object of its
+        /// own (`send_attached` writes both, and the server's transport reads both
+        /// before this reaches its session), answered by
+        /// [`ControlReply::StateLoaded`].
+        ///
+        /// State is the one message whose size a plugin chooses, and it routinely
+        /// exceeds what a frame may carry (see [`MAX_STATE_BYTES`]), so it travels as
+        /// an object and the frame only declares it. The receiver refuses an object
+        /// of another length than `len`, and a `len` over the limit, before it
+        /// copies a byte.
+        ///
+        /// [`MAX_STATE_BYTES`]: tutti_plugin_types::MAX_STATE_BYTES
+        LoadState {
+            /// What the state is restored for.
+            state_use: StateUse,
+            /// The length in bytes of the state, which the object must have.
+            len: u64,
+            /// What the frame carries of the object: nothing on unix, where the
+            /// object follows, and its checked name on Windows.
+            blob: BlobWire,
+        }
+        ->
+        /// Acknowledges a `AttachedRequest::LoadState`, carrying the plugin's refusal
+        /// if it had one.
+        ///
+        /// A caller awaits this frame, so the answer reports that the state was
+        /// *loaded* rather than merely that the request was sent. It carries the
+        /// refusal rather than a bool because a caller wants to show the user *why*
+        /// their preset did not load, and whether another blob may do.
+        StateLoaded {
+            /// The refusal, or `None` on success.
+            error: Option<StateError>,
+        };
+        /// A plugin state to restore into the plugin the **next**
+        /// [`LoadPlugin`](ControlRequest::LoadPlugin) opens, which follows this frame as a
+        /// memory object, as [`LoadState`](AttachedRequest::LoadState)'s does for the plugin
+        /// that is open.
+        ///
+        /// A load activates the plugin, and a plugin may take its mode from the
+        /// state when it is activated; a state restored after is restored too late.
+        /// So the state is staged first and the server applies it between opening the
+        /// plugin and activating it. Answered by [`ControlReply::StateLoaded`]:
+        /// `error: None` means staged, not applied.
+        StageState {
+            /// The length in bytes of the state, which the object must have.
+            len: u64,
+            /// What the frame carries of the object, as for [`LoadState`](AttachedRequest::LoadState).
+            blob: BlobWire,
+        }
+        ->
+        /// Acknowledges a `AttachedRequest::StageState`, carrying the plugin's refusal
+        /// if it had one: `error: None` means staged, not applied.
+        StateStaged {
+            /// The refusal, or `None` when the state is staged.
+            error: Option<StateError>,
+        };
     }
-    ->
-    /// One parameter's normalized value, or `None` if the plugin declined.
-    ParameterValue {
-        /// Normalized `0.0..=1.0`.
-        value: Option<Normalized>,
-    };
-    /// Ask for every parameter the plugin declares.
-    GetParameterList
-    ->
-    /// Every parameter the plugin declares, in the plugin's own order.
-    ParameterList {
-        /// The declarations, empty if the plugin exposes no parameters.
-        parameters: Vec<ParameterInfo>,
-    };
-    /// Re-rate the plugin. Deactivates and reactivates it server-side, and is
-    /// answered by [`ControlReply::SampleRateSet`]: the host must learn
-    /// whether the plugin runs at the rate before it renders another block.
-    SetSampleRate {
-        /// Sample rate, an `f64` on the wire because plugin ABIs denominate it so.
-        rate: SampleRate,
-    }
-    ->
-    /// Answers a `ControlRequest::SetSampleRate`: the plugin runs at the rate, or
-    /// it does not.
-    ///
-    /// A refusal is not "keep the old rate": the plugin may have rolled back to
-    /// the rate it had or been left deactivated, and the host's blocks are
-    /// already at the new one, so neither renders the audio the host asked for.
-    /// The server renders silence for a refused plugin rather than let it be
-    /// heard at the wrong pitch, and the host retries it at every later rate
-    /// change.
-    SampleRateSet {
-        /// The rate that was asked for, echoed so a reply read late is never
-        /// attributed to a later request.
-        rate: SampleRate,
-        /// Why the plugin refused `rate`, or `None` when it now runs at it.
-        refusal: Option<RateRefusalCause>,
-    };
-    /// Ask the plugin to serialize its state for `state_use`, answered by
-    /// `ControlReply::StateData`.
-    SaveState {
-        /// What the state is saved for.
-        state_use: StateUse,
-    }
-    ->
-    /// The plugin's serialized state, answering [`ControlRequest::SaveState`]:
-    /// the state follows this frame as a memory object, as
-    /// [`ControlRequest::LoadState`]'s does, and the host refuses one of another
-    /// length than `len`, or a `len` over [`MAX_STATE_BYTES`].
-    ///
-    /// An **empty** state (a plugin that declines, or no plugin loaded) is an
-    /// object of length 0, not an absent reply.
-    ///
-    /// [`MAX_STATE_BYTES`]: tutti_plugin_types::MAX_STATE_BYTES
-    StateReady {
-        /// The length in bytes of the state, which the object must have.
-        len: u64,
-        /// What the frame carries of the object, as for
-        /// [`ControlRequest::LoadState`].
-        blob: BlobWire,
-        /// The writes the server's own control made that no block has applied
-        /// (a preset load's, say), read before the state: what the bytes may
-        /// not hold, never waited for.
-        pending: Vec<(ParamId, Normalized)>,
-    } => Result<SavedState, ServerError>;
-    /// Restore a plugin state, which follows this frame as a memory object of its
-    /// own (`send_attached` writes both, and the server's transport reads both
-    /// before this reaches its session), answered by
-    /// [`ControlReply::StateLoaded`].
-    ///
-    /// State is the one message whose size a plugin chooses, and it routinely
-    /// exceeds what a frame may carry (see [`MAX_STATE_BYTES`]), so it travels as
-    /// an object and the frame only declares it. The receiver refuses an object
-    /// of another length than `len`, and a `len` over the limit, before it
-    /// copies a byte.
-    ///
-    /// [`MAX_STATE_BYTES`]: tutti_plugin_types::MAX_STATE_BYTES
-    LoadState {
-        /// What the state is restored for.
-        state_use: StateUse,
-        /// The length in bytes of the state, which the object must have.
-        len: u64,
-        /// What the frame carries of the object: nothing on unix, where the
-        /// object follows, and its checked name on Windows.
-        blob: BlobWire,
-    }
-    ->
-    /// Acknowledges a `ControlRequest::LoadState`, carrying the plugin's refusal
-    /// if it had one.
-    ///
-    /// A caller awaits this frame, so the answer reports that the state was
-    /// *loaded* rather than merely that the request was sent. It carries the
-    /// refusal rather than a bool because a caller wants to show the user *why*
-    /// their preset did not load, and whether another blob may do.
-    StateLoaded {
-        /// The refusal, or `None` on success.
-        error: Option<StateError>,
-    };
-    /// Point the subprocess at the shared-memory audio slab, which follows this
-    /// frame as a descriptor of its own on unix (`send_attached` writes both, and the
-    /// server's transport reads both before this reaches its session).
-    SetupSharedMemory {
-        /// What the frame carries of the slab: nothing on unix, where the
-        /// descriptor follows, and the slab's checked name on Windows.
-        slab: SlabWire,
-        /// Region geometry, which both sides must agree on exactly.
-        layout: SlabLayout,
-    }
-    ->
-    /// The subprocess mapped the shared-memory slab and is ready to process.
-    SharedMemoryReady;
-    /// Ask the subprocess to exit cleanly.
-    Shutdown => Stop;
-    /// Ask for the plugin's preset list.
-    GetPresetList
-    ->
-    /// The plugin's preset list.
-    ///
-    /// Empty when the format cannot enumerate — CLAP, whose discovery is a
-    /// factory-level extension this host does not bind. That is **not** the
-    /// same as "this plugin has no presets"; a caller separates the two by
-    /// reading `Features::PRESET_LIST`, which is unprobed for CLAP and
-    /// `Some(false)` for a format that was asked and declined.
-    PresetList {
-        /// The plugin's presets, in its own order.
-        presets: Vec<PluginPreset>,
-    };
-    /// Ask the plugin to load one preset, by an id its list produced.
-    ///
-    /// [`PresetId`] is opaque and format-shaped —
-    /// never construct one host-side. Three of the four formats number presets
-    /// in a space that is not a position in the list, so an invented id loads
-    /// the wrong preset rather than failing.
-    LoadPreset {
-        /// Opaque, format-shaped preset id taken from the plugin's own list.
-        id: tutti_plugin_types::PresetId,
-    }
-    ->
-    /// What the plugin's control answered to a
-    /// [`LoadPreset`](ControlRequest::LoadPreset): the answer of
-    /// `Control::load_preset`, as it was given.
-    PresetLoaded {
-        /// `Ok` when the plugin took the preset, else the plugin's
-        /// [`PresetError`](tutti_plugin_types::PresetError). The bridge's own
-        /// answers (`Busy`, `Stalled`) are the client's and never sent.
-        result: Result<(), tutti_plugin_types::PresetError>,
-    };
-    /// Ask which preset the plugin considers current.
-    GetCurrentPreset
-    ->
-    /// The preset the plugin considers current, if it will say. `None` means
-    /// the format has no query (VST3, CLAP) or the plugin declined — never
-    /// "the first one".
-    CurrentPreset {
-        /// The current preset's opaque id, if the plugin will say.
-        id: Option<PresetId>,
-    };
-    /// Ask the plugin to render `value` as the text it would display for it.
-    ///
-    /// `value` is normalized, as everywhere on this wire; the loader converts
-    /// to its format's domain.
-    GetParameterText {
-        /// Which parameter — opaque handle or positional index, per format.
-        param_id: tutti_units::ParamId,
-        /// The value to render, normalized.
-        value: tutti_units::Normalized,
-    }
-    ->
-    /// The plugin's display string for the value that was asked about. `None`
-    /// means the plugin did not answer — the caller renders the raw number
-    /// rather than treating this as an empty label.
-    ParameterText {
-        /// The plugin's display string, or `None` if it did not answer.
-        text: Option<String>,
-    };
-    /// Ask the plugin to parse `text` into a value.
-    ///
-    /// Note this is not a pure query for VST2, whose `effString2Parameter`
-    /// applies the parsed value as it reads it — see that loader's
-    /// `parameter_value_from_text`.
-    GetParameterValueFromText {
-        /// Which parameter — opaque handle or positional index, per format.
-        param_id: tutti_units::ParamId,
-        /// Display text to parse, in whatever form the plugin renders.
-        text: String,
-    }
-    ->
-    /// The value the plugin parsed a string into, normalized. `None` means it
-    /// could not parse it, and the caller must leave its field unchanged.
-    ParameterValueFromText {
-        /// The parsed value, normalized.
-        value: Option<Normalized>,
-    };
-    /// A plugin state to restore into the plugin the **next**
-    /// [`LoadPlugin`](ControlRequest::LoadPlugin) opens, which follows this frame as a
-    /// memory object, as [`LoadState`](ControlRequest::LoadState)'s does for the plugin
-    /// that is open.
-    ///
-    /// A load activates the plugin, and a plugin may take its mode from the
-    /// state when it is activated; a state restored after is restored too late.
-    /// So the state is staged first and the server applies it between opening the
-    /// plugin and activating it. Answered by [`ControlReply::StateLoaded`]:
-    /// `error: None` means staged, not applied.
-    StageState {
-        /// The length in bytes of the state, which the object must have.
-        len: u64,
-        /// What the frame carries of the object, as for [`LoadState`](ControlRequest::LoadState).
-        blob: BlobWire,
-    }
-    ->
-    /// Acknowledges a `ControlRequest::StageState`, carrying the plugin's refusal
-    /// if it had one: `error: None` means staged, not applied.
-    StateStaged {
-        /// The refusal, or `None` when the state is staged.
-        error: Option<StateError>,
-    };
-/// Ask the plugin's format for the plain value `value` stands for
-    /// (`Control::parameter_plain`): the conversion is the format's, so the
-    /// host never computes it from a range. Answered by
-    /// [`ControlReply::ParameterPlain`].
-    GetParameterPlain {
-        /// Which parameter — opaque handle or positional index, per format.
-        param_id: tutti_units::ParamId,
-        /// The value to convert, normalized.
-        value: tutti_units::Normalized,
-    }
-    ->
-    /// The plain value the format converted a normalized one to. `None` means
-    /// the format has none (a parameter it does not declare, or VST2 without an
-    /// integer range).
-    ParameterPlain {
-        /// The plain value, in the parameter's own unit.
-        plain: Option<f64>,
-    };
-    /// Ask the plugin's format for the normalized value a plain one stands for
-    /// (`Control::parameter_normalized`). Answered by
-    /// [`ControlReply::ParameterNormalized`].
-    GetParameterNormalized {
-        /// Which parameter — opaque handle or positional index, per format.
-        param_id: tutti_units::ParamId,
-        /// The plain value, in the parameter's own unit.
-        plain: f64,
-    }
-    ->
-    /// The normalized value the format converted a plain one to. `None` as for
-    /// [`ParameterPlain`].
-    ParameterNormalized {
-        /// The normalized value.
-        value: Option<Normalized>,
-    };
-    /// Open the plugin's editor on the served instance itself, in this server
-    /// process, answered by
-    /// [`ControlReply::EditorOpened`].
-    ///
-    /// `parent` is the host window's platform number
-    /// (`WindowHandle::as_u64`), where a window can be embedded across
-    /// processes (`WindowHandle::embeds_across_processes`: an X11 window id),
-    /// and `None` for the plugin's own floating window. A number the server
-    /// cannot embed into is refused in the answer.
-    OpenEditor {
-        /// The host window to embed into, or `None` for a floating editor.
-        parent: Option<u64>,
-        /// The parent's backing-store scale; the format takes it where it
-        /// can.
-        scale: ContentScale,
-    }
-    ->
-    /// Answers a [`ControlRequest::OpenEditor`]: the editor's size when it
-    /// embedded, `None` for a floating one, or why it did not open.
-    EditorOpened {
-        /// The size, or why the editor did not open.
-        #[serde(with = "super::wire::size_opt_result")]
-        result: Result<Option<Size>, EditorError>,
-    };
-    /// Close the editor. Nothing happens when none is open; there is no
-    /// answer.
-    CloseEditor;
-    /// Ask the open editor to take `size`, answered by
-    /// [`ControlReply::EditorSized`].
-    SetEditorSize {
-        /// The size the host's window has, in either unit: the server's format
-        /// converts it at the scale the editor opened with. A `dpi::Size` crosses
-        /// the wire serialized through `dpi`'s `serde` feature, the unit part of
-        /// the value; a logical one that is not finite and non-negative is
-        /// refused on decode (see `wire::size`).
-        #[serde(with = "super::wire::size")]
-        size: Size,
-    }
-    ->
-    /// Answers a [`ControlRequest::SetEditorSize`]: the size the editor took, or
-    /// why it did not.
-    EditorSized {
-        /// The size taken, or why the editor did not take one.
-        #[serde(with = "super::wire::size_result")]
-        result: Result<Size, EditorError>,
-    };
-    /// What the host says of the track the plugin sits on, for the formats
-    /// that tell their plugin (CLAP `track-info`). Fire-and-forget; a format
-    /// without the extension drops it.
-    SetTrackInfo {
-        /// The format-neutral value; the server's format answers the plugin's
-        /// reads from it.
-        info: tutti_plugin_types::TrackInfo,
-    };
-    /// Open a lane to the server: the audio lane's stream, whose server end is
-    /// the descriptor that follows this frame on unix (`send_lane`) and the pipe
-    /// `wire` names on Windows. Answered by [`ControlReply::LaneOpened`]; a lane
-    /// is opened once, and a frame without its descriptor is refused.
-    OpenLane {
-        /// Which lane the stream is.
-        lane: Lane,
-        /// What the frame carries of the stream's server end: nothing on unix,
-        /// where the descriptor follows, and the pipe's checked name on Windows.
-        wire: LaneWire,
-    }
-    ->
-    /// The server holds its end of the lane an
-    /// [`OpenLane`](ControlRequest::OpenLane) opened and serves it.
-    LaneOpened;
-    /// The app's controller entries, replacing the last set
-    /// ([`Control::set_app_midi_map`](tutti_plugin_types::Control::set_app_midi_map)).
-    /// Answered by [`ControlReply::AppMidiMapApplied`].
-    SetAppMidiMap {
-        /// The entries.
-        app: Vec<tutti_plugin_types::MidiAssignment>,
-    }
-    ->
-    /// Who applies the entries of a [`ControlRequest::SetAppMidiMap`].
-    AppMidiMapApplied {
-        /// The plugin's answer.
-        applied: tutti_plugin_types::MidiMapApplied,
-    };
-    /// Arms or disarms the plugin's own MIDI learn
-    /// ([`Control::arm_plugin_midi_learn`](tutti_plugin_types::Control::arm_plugin_midi_learn)).
-    /// Answered by [`ControlReply::PluginMidiLearn`].
-    ArmPluginMidiLearn {
-        /// Arm (`true`) or disarm.
-        armed: bool,
-    }
-    ->
-    /// Answers a [`ControlRequest::ArmPluginMidiLearn`].
-    PluginMidiLearn {
-        /// Armed, or why not.
-        result: Result<(), tutti_plugin_types::PluginLearnError>,
-    };
-    /// The plugin's wiring read now
-    /// ([`Control::wiring`](tutti_plugin_types::Control::wiring)), not the
-    /// one announced at load. Answered by [`ControlReply::Wiring`].
-    GetWiring
-    ->
-    /// Answers a [`ControlRequest::GetWiring`].
-    Wiring {
-        /// The plugin's wiring as it reads now.
-        wiring: tutti_plugin_types::PluginWiring,
-    };
-    /// Tell the plugin whether it is rendering under realtime pressure.
-    ///
-    /// A sibling of [`SetSampleRate`](ControlRequest::SetSampleRate) rather than a field
-    /// on [`ProcessAudio`](AudioRequest::ProcessAudio): three of the four formats can
-    /// only accept this while the plugin is deactivated, and two of those
-    /// rebuild buffers around it. Sending it per block would be both wasteful
-    /// and unrepresentable. Answered by [`ControlReply::RenderModeSet`]: the
-    /// host must learn whether the plugin runs in the mode, as it learns its
-    /// rate.
-    SetRenderMode {
-        /// Realtime or offline.
-        mode: tutti_plugin_types::RenderMode,
-    }
-    ->
-    /// Answers a [`ControlRequest::SetRenderMode`].
-    RenderModeSet {
-        /// The mode that was asked for, echoed so a reply read late is never
-        /// attributed to a later request.
-        mode: tutti_plugin_types::RenderMode,
-        /// What the plugin did with the mode.
-        outcome: ModeOutcome,
-    };
-    /// One step of a host gesture toward the plugin
-    /// ([`AnyThread::edit`](tutti_plugin_types::AnyThread::edit)): the server
-    /// posts it to the plugin's list, which its main loop drains in order.
-    /// Fire-and-forget; a format with no host gesture drops it.
-    HostEdit {
-        /// The step: a begin, a value or an end.
-        edit: tutti_plugin_types::ParamEdit,
-    };
 }
 
 /// What a plugin did with the render mode it was told

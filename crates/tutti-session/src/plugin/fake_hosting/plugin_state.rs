@@ -237,14 +237,22 @@ impl tutti_plugin_host::MainThreadControl for Draining {
         f(&mut self.plugin.clone());
     }
 
+    fn lend_writes(&self, f: &mut dyn FnMut(&mut dyn tutti_plugin_types::Writes)) {
+        f(&mut self.plugin.clone());
+    }
+
+    fn lend_edit_passes(&self, f: &mut dyn FnMut(&mut dyn tutti_plugin_types::EditPasses)) {
+        f(&mut self.plugin.clone());
+    }
+
     fn restoring(
         &self,
-        f: &mut dyn FnMut(&mut dyn tutti_plugin_types::Control),
+        f: &mut dyn FnMut(&mut dyn tutti_plugin_types::Writes),
     ) -> std::task::Poll<()> {
         if self.draining.load(std::sync::atomic::Ordering::Acquire) {
             return std::task::Poll::Pending;
         }
-        self.lend(f);
+        self.lend_writes(f);
         std::task::Poll::Ready(())
     }
 

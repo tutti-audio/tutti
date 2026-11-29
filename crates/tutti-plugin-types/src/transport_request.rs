@@ -3,7 +3,7 @@
 //! A plugin may ask; the host decides. [`TransportRequest`] is the value a
 //! format's request callback is decoded into, and the application hears it
 //! as [`Request::Transport`](crate::Request::Transport) from
-//! [`Control::take_requests`](crate::Control::take_requests) and then as a
+//! [`Driven::take_requests`](crate::Driven::take_requests) and then as a
 //! notice.
 
 use tutti_units::{Beat, BeatDuration};

@@ -131,6 +131,34 @@ pub trait Handle<M: Message> {
     fn handle(&mut self, cx: &mut Handling<'_>, msg: M) -> M::Handled;
 }
 
+/// The server's handling of an [attached](super::AttachedRequest) request with the
+/// object the transport read after its frame. It returns the row's
+/// [`Handled`](Message::Handled), as [`Handle`] does.
+///
+/// An attached row has no [`Handle`], and [`serve`](super::serve) has no arm for it: the
+/// transport reads the object that follows the frame off the stream, so the
+/// request reaches a handler only here, with the object it announced.
+pub trait HandleAttached<M: Message> {
+    /// What follows the request's frame on the stream, as the transport read it.
+    type Object;
+
+    /// Handles `msg` with `object` on the main thread `main` proves.
+    fn handle_attached(
+        &mut self,
+        main: MainThreadMarker,
+        msg: M,
+        object: Self::Object,
+    ) -> M::Handled;
+}
+
+/// An answered request that is one frame out and one frame back: no object
+/// follows it and none follows its reply. Every row but the attached ones and
+/// [`ReturnsState`].
+pub(crate) trait Alone: Answered {}
+
+/// An answered request whose reply is followed by a state's object.
+pub(crate) trait ReturnsState: Answered {}
+
 /// A request the server answers: its [`Reply`](Message::Reply) is built from, and
 /// only from, the [`ControlReply`] of its row, so a call
 /// that asks it gets that reply or a refusal and never another kind.
@@ -139,7 +167,8 @@ pub trait Answered: Message<Reply: TryFrom<ControlReply, Error = ControlReply>> 
 /// A request nothing answers: only a tell can carry it.
 pub trait Unanswered: Message<Reply = ()> {}
 
-/// Declares the control messages: one row per request, in wire order.
+/// Declares the control messages: one row per request, in two classes, `plain`
+/// rows then `attached` rows.
 ///
 /// A row is the request's docs, its name, its fields in braces (none for a unit
 /// request), then an optional `->` and the reply it is answered with, written the
@@ -161,20 +190,28 @@ pub trait Unanswered: Message<Reply = ()> {}
 /// the state's bytes, whose object the transport makes, and `Shutdown` returns
 /// [`Stop`].
 ///
+/// A **plain** row is a variant of [`ControlRequest`] and is [`Alone`], or
+/// [`ReturnsState`] where its name is preceded by `@state`. An **attached**
+/// row is followed on the stream by an object the transport reads: it is a
+/// variant of [`AttachedRequest`](super::AttachedRequest), which [`ControlRequest::Attached`] holds, so
+/// no [`Handle`] covers it and [`serve`](super::serve) takes a request that cannot be one.
+///
 /// It declares, for every row, a `pub struct` for the request and one for the
 /// reply (docs and field attributes carried through), a variant of the same
-/// name and fields in [`ControlRequest`] and in [`ControlReply`] (which ends in
+/// name and fields in the request enum and in [`ControlReply`] (which ends in
 /// `Error`, the failure any request may be answered with), `From<Request> for
 /// ControlRequest`, `From<Reply> for ControlReply`, `TryFrom<ControlReply>` for
 /// the reply (the one place a reply's variant is matched), and [`Message`] for
 /// the request, with [`Answered`] or [`Unanswered`] by whether it has a reply.
-/// It also declares `serve`, the one match over [`ControlRequest`]: it calls the
-/// [`Handle`] of the row and returns what that handled as a [`Reaction`], and it
-/// compiles only for a handler of every row.
+/// It also declares `serve`, the one match over the plain requests
+/// (`ControlRequest<Infallible>`, which [`ControlRequest::plain`] makes): it
+/// calls the [`Handle`] of the row and returns what that handled as a
+/// [`Reaction`], and it compiles only for a handler of every plain row.
 ///
-/// A request's wire tag is its row's place among the rows, and a reply's is its
-/// place among the rows that have one: append a row, never reorder them, and bump
-/// [`PROTOCOL_VERSION`](super::PROTOCOL_VERSION).
+/// A request's wire tag is its row's place among the plain rows (the attached
+/// request follows them all), and a reply's is its place among the rows that
+/// have one, plain then attached: append a row to a class, never reorder them,
+/// and bump [`PROTOCOL_VERSION`](super::PROTOCOL_VERSION).
 macro_rules! messages {
     (@request $(#[$meta:meta])* $name:ident { $($(#[$fmeta:meta])* $field:ident : $fty:ty),* }) => {
         $(#[$meta])*
@@ -197,6 +234,25 @@ macro_rules! messages {
         impl From<$name> for ControlRequest {
             fn from(_: $name) -> Self {
                 Self::$name
+            }
+        }
+    };
+    (@attached_request $(#[$meta:meta])* $name:ident { $($(#[$fmeta:meta])* $field:ident : $fty:ty),* }) => {
+        $(#[$meta])*
+        #[derive(Debug, Clone, Serialize, Deserialize)]
+        pub struct $name {
+            $($(#[$fmeta])* pub $field: $fty,)*
+        }
+
+        impl From<$name> for AttachedRequest {
+            fn from(m: $name) -> Self {
+                Self::$name { $($field: m.$field),* }
+            }
+        }
+
+        impl From<$name> for ControlRequest {
+            fn from(m: $name) -> Self {
+                Self::Attached(m.into())
             }
         }
     };
@@ -280,46 +336,92 @@ macro_rules! messages {
     (@impl $name:ident) => {
         messages! { @impl $name => () }
     };
-    ($(
-        $(#[$meta:meta])*
-        $name:ident $({ $($(#[$fmeta:meta])* $field:ident : $fty:ty),* $(,)? })?
-        $(->
-            $(#[$rmeta:meta])*
-            $reply:ident $({ $($(#[$rfmeta:meta])* $rfield:ident : $rfty:ty),* $(,)? })?
-        )?
-        $(=> $handled:ty)?
-        ;
-    )*) => {
+    (@kind $name:ident -> $reply:ident) => {
+        impl Alone for $name {}
+    };
+    (@kind $name:ident -> $reply:ident state) => {
+        impl ReturnsState for $name {}
+    };
+    (@kind $name:ident) => {};
+    (
+        plain {$(
+            $(#[$meta:meta])*
+            $(@$kind:ident)?
+            $name:ident $({ $($(#[$fmeta:meta])* $field:ident : $fty:ty),* $(,)? })?
+            $(->
+                $(#[$rmeta:meta])*
+                $reply:ident $({ $($(#[$rfmeta:meta])* $rfield:ident : $rfty:ty),* $(,)? })?
+            )?
+            $(=> $handled:ty)?
+            ;
+        )*}
+        attached {$(
+            $(#[$ameta:meta])*
+            $aname:ident { $($(#[$afmeta:meta])* $afield:ident : $afty:ty),* $(,)? }
+            ->
+                $(#[$armeta:meta])*
+                $areply:ident $({ $($(#[$arfmeta:meta])* $arfield:ident : $arfty:ty),* $(,)? })?
+            ;
+        )*}
+    ) => {
         $(
             messages! { @request $(#[$meta])* $name $({ $($(#[$fmeta])* $field : $fty),* })? }
             $(messages! { @reply $(#[$rmeta])* $reply $({ $($(#[$rfmeta])* $rfield : $rfty),* })? })?
             messages! { @impl $name $(-> $reply)? $(=> $handled)? }
+            messages! { @kind $name $(-> $reply)? $($kind)? }
+        )*
+        $(
+            messages! { @attached_request $(#[$ameta])* $aname { $($(#[$afmeta])* $afield : $afty),* } }
+            messages! { @reply $(#[$armeta])* $areply $({ $($(#[$arfmeta])* $arfield : $arfty),* })? }
+            messages! { @impl $aname -> $areply }
         )*
 
         /// A request on the control connection: everything but a block.
         ///
-        /// One variant per row of the message table, with the fields of the
-        /// row's request struct. Variant order is wire-significant; see the
-        /// module docs.
+        /// One variant per plain row of the message table, with the fields of
+        /// the row's request struct, and [`Attached`](Self::Attached) last.
+        /// Variant order is wire-significant; see the module docs.
+        ///
+        /// `A` is what an attached request is: [`AttachedRequest`] on the wire,
+        /// and [`Infallible`] once the transport has taken those out
+        /// ([`plain`](ControlRequest::plain)), so what the server handles has
+        /// no such variant.
         #[derive(Debug, Clone, Serialize, Deserialize)]
-        pub enum ControlRequest {
+        pub enum ControlRequest<A = AttachedRequest> {
             $(
                 $(#[$meta])*
                 $name $({ $($(#[$fmeta])* $field : $fty),* })?,
+            )*
+            /// A request an object follows on the stream.
+            Attached(A),
+        }
+
+        /// A request an object follows on the stream: one variant per attached
+        /// row, with the fields of the row's request struct. Variant order is
+        /// wire-significant; see the module docs.
+        #[derive(Debug, Clone, Serialize, Deserialize)]
+        pub enum AttachedRequest {
+            $(
+                $(#[$ameta])*
+                $aname { $($(#[$afmeta])* $afield : $afty),* },
             )*
         }
 
         /// What the server answers a [`ControlRequest`] with.
         ///
-        /// One variant per row that has a reply, with the fields of the row's
-        /// reply struct, and [`Error`](Self::Error) last. Variant order is
-        /// wire-significant; see the module docs.
+        /// One variant per row that has a reply, plain rows then attached ones,
+        /// with the fields of the row's reply struct, and [`Error`](Self::Error)
+        /// last. Variant order is wire-significant; see the module docs.
         #[derive(Debug, Clone, Serialize, Deserialize)]
         pub enum ControlReply {
             $($(
                 $(#[$rmeta])*
                 $reply $({ $($(#[$rfmeta])* $rfield : $rfty),* })?,
             )?)*
+            $(
+                $(#[$armeta])*
+                $areply $({ $($(#[$arfmeta])* $arfield : $arfty),* })?,
+            )*
             /// The subprocess failed at something it was asked to do, in place of
             /// the answer a request awaits.
             Error {
@@ -329,13 +431,36 @@ macro_rules! messages {
         }
 
         impl ControlRequest {
-            /// How many requests there are.
-            pub const VARIANTS: usize = [$(stringify!($name)),*].len();
+            /// How many requests there are, [`Attached`](Self::Attached) and
+            /// the attached rows each counted.
+            pub const VARIANTS: usize =
+                [$(stringify!($name),)* $(stringify!($aname)),*].len();
+
+            /// The request as the server handles it, or the attached request
+            /// whose object the transport has yet to read.
+            ///
+            /// # Errors
+            ///
+            /// The request is attached.
+            pub fn plain(self) -> Result<ControlRequest<Infallible>, AttachedRequest> {
+                match self {
+                    $(
+                        Self::$name $({ $($field),* })? => {
+                            Ok(ControlRequest::$name $({ $($field),* })?)
+                        }
+                    )*
+                    Self::Attached(attached) => Err(attached),
+                }
+            }
         }
 
         /// Handles `request` with the handler of its row and returns what the
         /// server's loop does next.
-        pub fn serve<H>(handler: &mut H, cx: &mut Handling<'_>, request: ControlRequest) -> Reaction
+        pub fn serve<H>(
+            handler: &mut H,
+            cx: &mut Handling<'_>,
+            request: ControlRequest<Infallible>,
+        ) -> Reaction
         where
             H: $(Handle<$name> +)*
         {
@@ -351,7 +476,9 @@ macro_rules! messages {
 
         impl ControlReply {
             /// How many replies there are, the failure included.
-            pub const VARIANTS: usize = 1 $($(+ { let _ = stringify!($reply); 1 })?)*;
+            pub const VARIANTS: usize = 1
+                $($(+ { let _ = stringify!($reply); 1 })?)*
+                $(+ { let _ = stringify!($areply); 1 })*;
         }
     };
 }

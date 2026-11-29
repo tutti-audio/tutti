@@ -11,7 +11,9 @@
 
 use tutti_fixtures::{machine_lock, main_thread};
 use tutti_plugin_ipc::{Ipc, IpcConfig, Launched};
-use tutti_plugin_types::{AnyThread, Control, Health, RenderMode, SampleRate, StateUse};
+use tutti_plugin_types::{
+    AnyThread, Control, Driven, Health, RenderMode, SampleRate, StateUse, Writes,
+};
 use tutti_units::ParamId;
 
 use super::real_stall_tests::plugin_server_path;
@@ -99,7 +101,7 @@ fn the_served_control_and_any_thread_answer_alike() {
 
     assert!(AnyThread::set_render_mode(&any, RenderMode::Offline));
     assert_eq!(
-        Control::set_render_mode(&mut control, main, RenderMode::Realtime),
+        Driven::set_render_mode(&mut control, main, RenderMode::Realtime),
         tutti_plugin_types::ModeTold::Asked
     );
     assert!(
@@ -139,9 +141,9 @@ fn a_live_served_load_reaches_the_plugin_in_the_context_it_names() {
 
     let copy = Control::save_state(&mut control, main, StateUse::Duplicate)
         .expect("the probe saves for a duplicate");
-    Control::load_state(&mut control, main, &copy, StateUse::Duplicate)
+    Writes::load_state(&mut control, main, &copy, StateUse::Duplicate)
         .expect("a duplicate's state loads in the duplicate context");
-    Control::load_state(
+    Writes::load_state(
         &mut control,
         main,
         &copy,
@@ -162,11 +164,10 @@ fn a_live_served_load_reaches_the_plugin_in_the_context_it_names() {
 /// suite (`event_loop`).
 #[test]
 fn a_client_with_no_editor_loader_asks_the_real_server_for_its_editor() {
-    use tutti_plugin_types::EditorWindow;
     let _lock = machine_lock();
     let mut env = tutti_fixtures::ScopedEnv::new();
     env.set("TUTTI_PLUGIN_SERVER", plugin_server_path());
-    let Launched { mut ipc, .. } = Ipc::launch(
+    let Launched { ipc, .. } = Ipc::launch(
         IpcConfig::new(),
         &tutti_plugin_ipc::LoadRequest {
             origin: &tutti_plugin_types::PluginRef::file(tutti_fixtures::clap_probe()),
@@ -181,6 +182,8 @@ fn a_client_with_no_editor_loader_asks_the_real_server_for_its_editor() {
     let main = main_thread();
 
     let refused = ipc
+        .bridge()
+        .editor()
         .open_floating_editor(main)
         .expect_err("the probe has no gui in the server");
     let reason = refused.to_string();
@@ -195,6 +198,8 @@ fn a_client_with_no_editor_loader_asks_the_real_server_for_its_editor() {
         "the refused open left the server serving"
     );
     let resize = ipc
+        .bridge()
+        .editor()
         .set_editor_size(main, dpi::PhysicalSize::new(100, 100).into())
         .expect_err("no editor is open");
     assert!(resize.to_string().contains("not open"), "{resize}");

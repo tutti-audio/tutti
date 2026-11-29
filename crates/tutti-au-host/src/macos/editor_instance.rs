@@ -7,8 +7,8 @@
 
 use dpi::Size;
 use tutti_plugin_types::{
-    ContentScale, Control, Editor, EditorCapabilities, EditorWindow, InProcess, MainThreadMarker,
-    MainWorkHandle, ParamEdit, PluginRef, PluginResult, WindowHandle,
+    ContentScale, EditPasses, Editor, EditorCapabilities, EditorWindow, InProcess,
+    MainThreadMarker, MainWorkHandle, ParamEdit, PluginRef, PluginResult, WindowHandle, Writes,
 };
 use tutti_units::Normalized;
 use tutti_units::ParamId;
@@ -62,7 +62,7 @@ impl AuEditorInstance {
 }
 
 impl Editor for AuEditorInstance {
-    /// The unit's own [`Control::set_parameter`]: `AudioUnitSetParameter` takes
+    /// The unit's own [`Writes::set_parameter`]: `AudioUnitSetParameter` takes
     /// **plain** units, and the host denormalizes against the one range table
     /// the audio path reads too, so the editor's knob and what is heard agree.
     fn set_parameter(&mut self, main: MainThreadMarker, id: ParamId, value: Normalized) {
@@ -71,7 +71,7 @@ impl Editor for AuEditorInstance {
         // `set_parameter_value` answers the app that refusal at the call
         // (`ParamWriteError`), so an `Err` here is that one write and is not
         // counted again.
-        let _ = Control::set_parameter(&mut self.inner, main, id, value);
+        let _ = Writes::set_parameter(&mut self.inner, main, id, value);
     }
 
     fn set_state(&mut self, _main: MainThreadMarker, data: &[u8]) -> PluginResult<()> {
@@ -89,7 +89,7 @@ impl Editor for AuEditorInstance {
     fn poll_edits(&mut self, main: MainThreadMarker) -> Vec<ParamEdit> {
         // What the Cocoa view changed, heard by the listener `load` installed.
         let mut edits = Vec::new();
-        Control::take_reported_edits(&mut self.inner, main, &mut edits);
+        EditPasses::take_reported_edits(&mut self.inner, main, &mut edits);
         edits
     }
 }

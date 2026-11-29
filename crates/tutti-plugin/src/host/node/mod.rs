@@ -267,7 +267,7 @@ impl EventRoute {
             // A rate's or a mode's answer is the lifecycle's: the node's pump
             // reports it.
             IpcEvent::Told(_) => {}
-            // The wake it raises is bound through `Control::bind_wake` and
+            // The wake it raises is bound through `Driven::bind_wake` and
             // raised by `Ipc` before this listener runs.
             IpcEvent::ProcessRequested => {}
             // Asked for again by the node's pump (`Request::MidiCcAssignmentChanged`).

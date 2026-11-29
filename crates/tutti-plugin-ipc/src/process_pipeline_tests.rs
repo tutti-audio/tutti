@@ -270,6 +270,7 @@ fn bridge_with_server_mode(
         control,
         tutti_plugin_types::PluginRef::file("test.vst3"),
         tutti_plugin_types::PluginFormat::Vst3,
+        false,
         Some(crate::EditorLoader::new(
             no_editor,
             tutti_fixtures::detached_work(),
@@ -803,6 +804,7 @@ fn bridge_with_no_server() -> (
         control,
         tutti_plugin_types::PluginRef::file("test.vst3"),
         tutti_plugin_types::PluginFormat::Vst3,
+        false,
         Some(crate::EditorLoader::new(
             no_editor,
             tutti_fixtures::detached_work(),
@@ -1569,6 +1571,7 @@ fn stamped_server(stall: Stall, first_only: bool, rate: SampleRate) -> Rig {
         control,
         tutti_plugin_types::PluginRef::file("test.vst3"),
         tutti_plugin_types::PluginFormat::Vst3,
+        false,
         Some(crate::EditorLoader::new(
             no_editor,
             tutti_fixtures::detached_work(),
@@ -1887,6 +1890,7 @@ fn a_refused_chunk_reports_its_midi_lost() {
         control,
         tutti_plugin_types::PluginRef::file("test.vst3"),
         tutti_plugin_types::PluginFormat::Vst3,
+        false,
         Some(crate::EditorLoader::new(
             no_editor,
             tutti_fixtures::detached_work(),
@@ -2023,6 +2027,7 @@ fn two_stale_blocks(
         control,
         tutti_plugin_types::PluginRef::file("test.vst3"),
         tutti_plugin_types::PluginFormat::Vst3,
+        false,
         Some(crate::EditorLoader::new(
             no_editor,
             tutti_fixtures::detached_work(),

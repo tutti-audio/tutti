@@ -10,13 +10,15 @@ use crate::render::{NotHome, RenderSide, RenderThread};
 use crate::session::Session;
 use crate::transport::Pulser;
 use crate::transport::{ControlTransport, Incoming, SocketTransport, Transport};
+use std::convert::Infallible;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::Duration;
 use tutti_platform::{Executor, Task, Unjoined, join_within};
 use tutti_plugin_ipc::{
-    ControlFrame, ControlReply, ControlRequest, PROTOCOL_VERSION, Reaction, ReqId, Request, Working,
+    ControlFrame, ControlRequest, HandleAttached, LaneOpened, Message, PROTOCOL_VERSION, Reaction,
+    ReqId, Request, Working,
 };
 use tutti_plugin_types::MainThreadMarker;
 use tutti_plugin_types::{IpcError, IpcResult};
@@ -265,7 +267,7 @@ impl PluginServer {
         // open, so the answer goes before the accept.
         control.send(&ControlFrame::Reply {
             id,
-            reply: ControlReply::LaneOpened,
+            reply: LaneOpened.into(),
         })?;
         let audio = SocketTransport::audio(lane.accept()?)?;
         let side = self
@@ -396,7 +398,7 @@ impl PluginServer {
         &mut self,
         transport: &mut ControlTransport,
         id: ReqId,
-        body: ControlRequest,
+        body: ControlRequest<Infallible>,
     ) -> Reaction {
         let restoring = Arc::new(AtomicBool::new(false));
         let pulse = transport.pulser();
@@ -481,24 +483,33 @@ pub(crate) fn react(
             };
             (id, reaction)
         }
-        Incoming::SetupSlab { id, layout, slab } => (id, session.setup_slab(&slab, layout)),
-        Incoming::LoadState {
-            id,
-            state_use,
-            state,
-        } => {
+        Incoming::SetupSlab { id, msg, slab } => (id, handle_attached(session, main, msg, slab)),
+        Incoming::LoadState { id, msg, state } => {
             let detached = session.ties().detached.writer();
             (
                 id,
                 working(executor, &detached, transport, id, true, || {
-                    session.load_state(main, &state, state_use)
+                    handle_attached(session, main, msg, state)
                 }),
             )
         }
-        Incoming::StageState { id, state } => (id, session.stage_state(state)),
+        Incoming::StageState { id, msg, state } => (id, handle_attached(session, main, msg, state)),
         Incoming::StateRefused { id, staging, error } => (id, session.refuse_state(staging, error)),
         Incoming::OpenAudio { id, .. } => (id, session.refuse_second_lane()),
     }
+}
+
+/// What `session` answers an attached request `msg` with, given its `object`.
+fn handle_attached<M: Message>(
+    session: &mut Session,
+    main: MainThreadMarker,
+    msg: M,
+    object: <Session as HandleAttached<M>>::Object,
+) -> Reaction
+where
+    Session: HandleAttached<M>,
+{
+    session.handle_attached(main, msg, object).into()
 }
 
 /// The beat of a request: a task on a thread of the executor's of its own that

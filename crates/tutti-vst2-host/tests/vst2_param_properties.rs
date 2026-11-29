@@ -21,7 +21,7 @@ use std::sync::MutexGuard;
 use tutti_fixtures::main_thread;
 use tutti_rt::Mutex;
 
-use tutti_plugin_types::{Control, ParamFlags, ParamSteps};
+use tutti_plugin_types::{Control, EditPasses, ParamFlags, ParamSteps, Wraps};
 use tutti_units::Normalized;
 use tutti_units::ParamId;
 
@@ -826,6 +826,7 @@ fn an_out_of_range_id_never_reaches_the_plugin() {
     ] {
         assert_eq!(
             instance
+                .plugin()
                 .parameter(main_thread(), pid(id))
                 .map(|n| n.get() as f32),
             None,
@@ -847,6 +848,7 @@ fn an_out_of_range_id_never_reaches_the_plugin() {
     for id in 0..count {
         assert!(
             instance
+                .plugin()
                 .parameter(main_thread(), pid(id))
                 .map(|n| n.get() as f32)
                 .is_some(),
@@ -997,6 +999,7 @@ fn a_refused_string_parse_reports_none_and_writes_nothing() {
     }
 
     let after = instance
+        .plugin()
         .parameter(main_thread(), pid(0))
         .map(|n| n.get() as f32)
         .expect("param 0 is readable");
@@ -1089,6 +1092,7 @@ fn a_plugins_echo_of_a_host_write_is_not_reported() {
 
     assert_eq!(
         instance
+            .plugin()
             .parameter(main_thread(), pid(0))
             .map(|n| n.get() as f32),
         Some(0.5),
@@ -1114,12 +1118,16 @@ fn parameter_text_answers_for_the_f64_written_and_not_for_one_an_f32_step_away()
     let word = written.get() as f32;
     assert_ne!(f64::from(word), written.get(), "the write must narrow");
 
-    let at_write = instance.parameter_text(main_thread(), pid(0), written);
+    let at_write = instance
+        .plugin()
+        .parameter_text(main_thread(), pid(0), written);
     let a_step_away = Normalized::of(f64::from(word.next_up()));
 
     assert!(at_write.is_some(), "the write is the current value");
     assert_eq!(
-        instance.parameter_text(main_thread(), pid(0), a_step_away),
+        instance
+            .plugin()
+            .parameter_text(main_thread(), pid(0), a_step_away),
         None
     );
 }

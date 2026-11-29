@@ -22,13 +22,13 @@ use tutti_platform::Instant;
 use tutti_buffers::FloatWidth;
 use tutti_plugin_ipc::{ModeOutcome, News};
 use tutti_plugin_types::{
-    AutomationMode, Control, Delivered, Event, Features, Hand, HostOp, Layout, Lifecycle,
-    LoadStage, MainThreadMarker, MainWorkHandle, MaxBlock, MidiAssignment, MidiMapApplied, Notice,
+    AutomationMode, Control, Event, Features, Hand, HostOp, Layout, Lifecycle, LoadStage,
+    MainThreadMarker, MainWorkHandle, MaxBlock, MidiAssignment, MidiMapApplied, Notice,
     OutOfProcess, ParamEdit, ParameterInfo, PluginClass, PluginDescriptor, PluginError, PluginIo,
     PluginLearnError, PluginPreset, PluginRef, PluginResult, PluginState, PluginWiring, Prepare,
     PresetError, PresetId, ProcessWake, RateRefusal, RateRefusalCause, Recovery, RenderMode,
     RenderModeSupport, Request, SampleRate, Samples, Seat, ServerLosses, Stage, State, StateError,
-    StateUse, TrackInfo, Widths,
+    StateUse, TrackInfo, Widths, Writes,
 };
 use tutti_rt::TallyWriter;
 use tutti_units::ParamId;
@@ -97,6 +97,10 @@ pub(crate) trait ServerPlugin {
     /// served plugin opens on the instance itself.
     /// `None` when the plugin is lost.
     fn control_mut(&mut self) -> Option<&mut dyn Control>;
+    /// The plugin's writes: while the plugin renders they are its
+    /// controller's, which hands the Processor what the plugin is told.
+    /// `None` when the plugin is lost.
+    fn writes_mut(&mut self) -> Option<&mut dyn Writes>;
     /// Acts on what the plugin asked of the host since the last call, and
     /// returns what the host should be told. Between blocks, on the thread
     /// that loaded the plugin.
@@ -384,15 +388,15 @@ impl<L: ServerSide> Server<L> {
         };
         // The wake outlives every activation: the plugin's host state is the
         // loaded plugin's.
-        if let Some(control) = this.lifecycle.control() {
+        if let Some(driven) = this.lifecycle.driven() {
             let bell = this.ties.bell.clone();
-            control.bind_wake(ProcessWake::new(move || bell.ring()));
+            driven.bind_wake(ProcessWake::new(move || bell.ring()));
         }
         // Before the activation: see above.
         let state_error = state.and_then(|(data, state_use)| {
             before_restore();
-            match this.lifecycle.control() {
-                Some(control) => control.load_state(main, data, state_use).err(),
+            match this.lifecycle.writes() {
+                Some(writes) => writes.load_state(main, data, state_use).err(),
                 None => Some(lost()),
             }
         });
@@ -611,8 +615,8 @@ impl<L: ServerSide> Server<L> {
         for pass in 0..MAX_PASSES {
             requests.clear();
             if pass == 0 {
-                if let Some(control) = self.lifecycle.control() {
-                    control.take_requests(main, &mut requests);
+                if let Some(driven) = self.lifecycle.driven() {
+                    driven.take_requests(main, &mut requests);
                 }
             } else {
                 L::take_raised(&mut self.lifecycle, main, &mut requests);
@@ -621,8 +625,8 @@ impl<L: ServerSide> Server<L> {
             if !asked && self.state.is_quiet() {
                 // The idle pass: all a tick would do is retry what a full edit
                 // ring refused.
-                if let Some(control) = self.lifecycle.control() {
-                    control.flush_edits(main);
+                if let Some(passes) = self.lifecycle.edit_passes() {
+                    passes.flush_edits(main);
                 }
                 break;
             }
@@ -695,6 +699,10 @@ impl<L: ServerSide> ServerPlugin for Server<L> {
 
     fn control_mut(&mut self) -> Option<&mut dyn Control> {
         self.lifecycle.control()
+    }
+
+    fn writes_mut(&mut self) -> Option<&mut dyn Writes> {
+        self.lifecycle.writes()
     }
 
     fn poll(&mut self, main: MainThreadMarker) -> Vec<News> {
@@ -798,7 +806,7 @@ impl<L: ServerSide> ServerPlugin for Server<L> {
             })
     }
 
-    /// What happens is the plugin's [`Control::render_mode_support`]: a `Live`
+    /// What happens is the plugin's [`tutti_plugin_types::Driven::render_mode_support`]: a `Live`
     /// plugin (CLAP's `render.set`, VST2's callback) is told; an
     /// `OnActivation` one (VST3's `setupProcessing`, AU's
     /// `AudioUnitInitialize`) is activated again in the mode, keeping its
@@ -813,10 +821,10 @@ impl<L: ServerSide> ServerPlugin for Server<L> {
             return ModeOutcome::Refused;
         };
         let unchanged = previous.mode() == mode && self.is_active();
-        let Some(control) = self.lifecycle.control() else {
+        let Some(driven) = self.lifecycle.driven() else {
             return ModeOutcome::Refused;
         };
-        match control.render_mode_support(main) {
+        match driven.render_mode_support(main) {
             RenderModeSupport::Unsupported => {
                 self.state.want(previous.with_mode(mode));
                 ModeOutcome::Unsupported
@@ -877,8 +885,7 @@ impl<L: ServerSide> ServerPlugin for Server<L> {
     fn set_track_info(&mut self, main: MainThreadMarker, info: &TrackInfo) {
         if let Some(control) = self.lifecycle.control() {
             let delivered = control.set_track_info(main, info);
-            self.edits_refused
-                .add(u64::from(delivered != Delivered::Yes));
+            self.edits_refused.add(u64::from(delivered.is_err()));
         }
     }
 
@@ -963,7 +970,7 @@ impl<L: ServerSide> ServerPlugin for Server<L> {
 
     fn load_preset(&mut self, main: MainThreadMarker, id: &PresetId) -> Result<(), PresetError> {
         self.lifecycle
-            .control()
+            .writes()
             .ok_or(PresetError::Lost)?
             .load_preset(main, id)
     }
@@ -977,8 +984,8 @@ impl<L: ServerSide> ServerPlugin for Server<L> {
         main: MainThreadMarker,
         state_use: StateUse,
     ) -> PluginResult<PluginState> {
+        let pending = self.lifecycle.writes().ok_or_else(lost)?.pending();
         let control = self.lifecycle.control().ok_or_else(lost)?;
-        let pending = control.pending();
         let bytes = control.save_state(main, state_use)?;
         Ok(PluginState { bytes, pending })
     }
@@ -990,7 +997,7 @@ impl<L: ServerSide> ServerPlugin for Server<L> {
         state_use: StateUse,
     ) -> PluginResult<()> {
         self.lifecycle
-            .control()
+            .writes()
             .ok_or_else(lost)?
             .load_state(main, data, state_use)
     }

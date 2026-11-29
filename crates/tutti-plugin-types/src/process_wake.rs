@@ -8,7 +8,7 @@ use std::sync::Arc;
 /// plugin called on, and whoever bound it acts on.
 ///
 /// A host that parks a plugin which reported it has nothing to render binds
-/// one through [`Control::bind_wake`](crate::Control::bind_wake). `raise`
+/// one through [`Driven::bind_wake`](crate::Driven::bind_wake). `raise`
 /// allocates nothing and takes no lock, so it is safe from any thread, an
 /// audio callback included; what the bound closure does is the binder's, and
 /// must be as cheap.

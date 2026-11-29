@@ -396,8 +396,8 @@ mod halves {
     use super::*;
     use tutti_au_host::{AuController, AuLoaded, AuProcessor};
     use tutti_plugin_types::{
-        Control, Controller, Loaded, MaxBlock, ParamFlags, ParameterChanges, ParameterQueue,
-        PluginIo, ProcessContext, ProcessOutput, Processor, Request, taken,
+        Control, Driven, Loaded, MaxBlock, ParamFlags, ParameterChanges, ParameterQueue, PluginIo,
+        ProcessContext, ProcessOutput, Processor, Request, Writes, taken,
     };
     use tutti_units::Normalized;
     use tutti_units::ParamId;
@@ -470,7 +470,7 @@ mod halves {
     fn automation_through_plugin_io_is_denormalized_and_reads_back_normalized() {
         let (mut processor, controller) = active(tutti_units::SampleRate::SR_44K1, 64);
         let main = main_thread();
-        let target = Control::parameters(&controller, main)
+        let target = Control::parameters(&*controller, main)
             .into_iter()
             .find(|p| {
                 p.bounds().is_some_and(|(_, max)| max > 2.0)
@@ -510,7 +510,7 @@ mod halves {
                 (f64::from(plain) - expected_plain).abs() < 1e-3 * (max - min).abs().max(1.0),
                 "{normalized} must land on {expected_plain}, not stay {plain}"
             );
-            let read = Control::parameter(&controller, main, target.id()).expect("declared");
+            let read = Control::parameter(&*controller, main, target.id()).expect("declared");
             assert!(
                 (read.get() - normalized).abs() < 1e-3,
                 "the read is normalized: {read:?} for {normalized}"
@@ -524,14 +524,14 @@ mod halves {
     fn a_controller_parameter_round_trips_normalized() {
         let (_processor, mut controller) = active(tutti_units::SampleRate::SR_44K1, 512);
         let main = main_thread();
-        let id = Control::parameters(&controller, main)
+        let id = Control::parameters(&*controller, main)
             .into_iter()
             .find(|p| p.bounds().is_some_and(|(_, max)| max > 2.0))
             .expect("a wide-range parameter")
             .id();
-        Control::set_parameter(&mut controller, main, id, Normalized::of(0.25))
+        Writes::set_parameter(&mut controller, main, id, Normalized::of(0.25))
             .expect("a declared, writable parameter");
-        let read = Control::parameter(&controller, main, id).unwrap();
+        let read = Control::parameter(&*controller, main, id).unwrap();
         assert!((read.get() - 0.25).abs() < 1e-3, "{read:?}");
         let _ = ParamId::new(id.get());
     }
@@ -544,10 +544,10 @@ mod halves {
         let main = main_thread();
         Request::LatencyChanged.raise(controller.requests());
         let mut out = Vec::new();
-        Control::take_requests(&mut controller, main, &mut out);
+        Driven::take_requests(&mut *controller, main, &mut out);
         assert_eq!(out, [Request::LatencyChanged]);
         out.clear();
-        Control::take_requests(&mut controller, main, &mut out);
+        Driven::take_requests(&mut *controller, main, &mut out);
         assert!(out.is_empty(), "taken once");
         let _ = taken;
     }
@@ -559,8 +559,8 @@ mod halves {
         let (_processor, controller) = active(tutti_units::SampleRate::SR_44K1, 512);
         let main = main_thread();
         assert_eq!(
-            Controller::latency(&controller, main),
-            Control::wiring(&controller, main).latency_samples
+            Driven::latency(&*controller, main),
+            Driven::wiring(&*controller, main).latency_samples
         );
     }
 
@@ -622,16 +622,16 @@ mod halves {
 mod tail {
     use super::*;
     use coreaudio_sys::kAudioUnitType_MusicDevice;
-    use tutti_plugin_types::{Control, PluginTail};
+    use tutti_plugin_types::{Driven, PluginTail};
     use tutti_units::Samples;
 
     fn wiring_tail(au: &Au) -> PluginTail {
-        Control::wiring(&**au, main_thread()).tail
+        Driven::wiring(&**au, main_thread()).tail
     }
 
     /// An AU that declines `kAudioUnitProperty_TailTime` is `Unknown`, never
     /// `None`, which is what a plain sample count would have collapsed it to. The
-    /// classification is the unit's wiring (`Control::wiring`), the figure PDC
+    /// classification is the unit's wiring (`Driven::wiring`), the figure PDC
     /// and a bounce read.
     ///
     /// Every Apple effect answers the property and every Apple instrument,

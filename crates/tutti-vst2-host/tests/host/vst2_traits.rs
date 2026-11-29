@@ -14,11 +14,13 @@ use assert_no_alloc::assert_no_alloc;
 use tutti_buffers::FloatWidth;
 use tutti_fixtures::midi;
 use tutti_graph::Offset;
+use tutti_plugin_types::Driven as _;
 use tutti_plugin_types::fake::{at_frame, unit_value};
 use tutti_plugin_types::{
-    Activation, AutomationMode, Control, Controller, Describe, EditorWindow, Event, Hand, HostOp,
-    Lifecycle, Loaded, MaxBlock, Notice, ParameterChanges, PluginError, PluginIo, Prepare,
-    ProcessContext, ProcessOutput, Processor, RenderMode, SampleRate, Samples, Stage,
+    Activation, AutomationMode, Control, Controller, Describe, EditPasses, EditorWindow, Event,
+    Hand, HostOp, Lifecycle, Loaded, MaxBlock, Notice, ParameterChanges, PluginError, PluginIo,
+    Prepare, ProcessContext, ProcessOutput, Processor, RenderMode, SampleRate, Samples, Stage,
+    Wraps, Writes,
 };
 use tutti_ump::{Address, MidiChannel, MidiGroup};
 use tutti_units::Normalized;
@@ -440,7 +442,7 @@ fn a_controller_write_is_direct_and_automation_lands_at_the_block_head() {
         .set_parameter(main_thread(), id, Normalized::of(0.5))
         .expect("a declared, writable parameter");
     assert_eq!(
-        Control::parameter(&controller, main_thread(), id),
+        Control::parameter(controller.plugin(), main_thread(), id),
         Some(Normalized::of(0.5))
     );
 
@@ -450,7 +452,7 @@ fn a_controller_write_is_direct_and_automation_lands_at_the_block_head() {
     changes.add_change(ParamId::new(u32::MAX), at_frame(0), unit_value(0.5));
     render_f32(&mut processor, &ProcessContext::new().params(&changes));
     assert_eq!(
-        Control::parameter(&controller, main_thread(), id),
+        Control::parameter(controller.plugin(), main_thread(), id),
         Some(Normalized::of(0.75))
     );
     drop(rejoin(processor, controller));
@@ -584,6 +586,7 @@ fn the_controller_serves_the_surface_while_the_processor_renders() {
         }
         for round in 0..40 {
             let saved = controller
+                .plugin_mut()
                 .save_state(main_thread(), tutti_plugin_types::StateUse::Project)
                 .expect("saves");
             controller
@@ -596,12 +599,18 @@ fn the_controller_serves_the_surface_while_the_processor_renders() {
                     Normalized::clamped(f64::from(round) / 40.0),
                 )
                 .expect("a declared, writable parameter");
-            let _ = controller.parameter(main_thread(), ParamId::new(0));
-            let _ = controller.wiring(main_thread());
-            let _ = controller.presets(main_thread());
-            let _ = controller.load_preset(main_thread(), &tutti_plugin_types::PresetId::Number(0));
-            let _ = Controller::latency(&controller, main_thread());
-            let _ = Controller::tail(&controller, main_thread());
+            let _ = controller
+                .plugin()
+                .parameter(main_thread(), ParamId::new(0));
+            let _ = controller.plugin().wiring(main_thread());
+            let _ = controller.plugin_mut().presets(main_thread());
+            let _ = Writes::load_preset(
+                &mut controller,
+                main_thread(),
+                &tutti_plugin_types::PresetId::Number(0),
+            );
+            let _ = controller.driven().latency(main_thread());
+            let _ = controller.driven().tail(main_thread());
         }
         // And leave it rendering after the last call.
         let seen = rendered.load(Ordering::Acquire);
@@ -770,7 +779,7 @@ fn a_snapshots_values_are_host_writes_and_its_program_is_bracketed() {
     let mut loaded = probe.load();
     let state = parameter_state(1, &[0.25, 0.75]);
     set_flag("tutti_vst2_probe_set_echo_set_parameter", true);
-    Control::load_state(
+    Writes::load_state(
         &mut loaded,
         main_thread(),
         &state,
@@ -801,7 +810,7 @@ fn a_saved_value_that_is_not_a_normalized_one_refuses_the_restore() {
     let before = Control::parameter(&loaded, main_thread(), ParamId::new(0));
     for bad in [f32::NAN, f32::INFINITY, -0.5, 1.5] {
         let state = parameter_state(0, &[0.9, bad]);
-        let error = Control::load_state(
+        let error = Writes::load_state(
             &mut loaded,
             main_thread(),
             &state,
@@ -874,7 +883,9 @@ fn the_render_mode_changes_live_without_a_restart() {
     assert!(controller.loaded().is_offline_render());
 
     assert_eq!(
-        controller.set_render_mode(main_thread(), RenderMode::Realtime),
+        controller
+            .driven()
+            .set_render_mode(main_thread(), RenderMode::Realtime),
         tutti_plugin_types::ModeTold::Answered(tutti_plugin_types::ModeAnswer::Took)
     );
     render_f32(&mut processor, &ProcessContext::new());
@@ -908,7 +919,9 @@ fn the_automation_mode_reaches_the_plugin_as_state_and_time_info_flags() {
         (AutomationMode::ReadWriting, 4, true, true),
         (AutomationMode::Off, 1, false, false),
     ] {
-        controller.set_automation_state(main_thread(), mode);
+        controller
+            .plugin_mut()
+            .set_automation_state(main_thread(), mode);
         render_f32(&mut processor, &ctx);
         let cap = capture();
         assert_eq!(cap.automation_state, state, "{mode:?} state");
@@ -1036,7 +1049,7 @@ impl Driven {
     fn pass(&mut self) {
         let mut asked = Vec::new();
         if let Lifecycle::Active { controller, .. } = &mut self.lifecycle {
-            controller.take_requests(main_thread(), &mut asked);
+            controller.driven().take_requests(main_thread(), &mut asked);
         }
         for request in asked {
             self.drive(Event::Request(request));
@@ -1146,7 +1159,7 @@ fn a_state_carries_the_program_and_a_restore_selects_it_first() {
     let mut fresh = probe.load();
     assert_eq!(fresh.current_program(main_thread()), 0, "a fresh instance");
     clear_trace();
-    Control::load_state(
+    Writes::load_state(
         &mut fresh,
         main_thread(),
         &saved,
@@ -1179,12 +1192,12 @@ fn a_size_window_request_reaches_the_resize_slot() {
     });
     assert_eq!(answered, 1, "supported");
     assert_eq!(
-        EditorWindow::poll_editor_resize_request(&mut controller, main_thread())
+        EditorWindow::poll_editor_resize_request(controller.plugin_mut(), main_thread())
             .map(|s| s.to_physical::<u32>(1.0)),
         Some(dpi::PhysicalSize::new(900, 640))
     );
     assert_eq!(
-        EditorWindow::poll_editor_resize_request(&mut controller, main_thread()),
+        EditorWindow::poll_editor_resize_request(controller.plugin_mut(), main_thread()),
         None,
         "taken once"
     );

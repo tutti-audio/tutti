@@ -62,7 +62,7 @@ pub(crate) fn plugin_error(error: ClapError) -> PluginError {
 
 impl ClapLoaded {
     /// Tells the plugin `mode` through `clap.render`: what it answered, which
-    /// [`Control::set_render_mode`](tutti_plugin_types::Control::set_render_mode) and an activation both report.
+    /// [`Driven::set_render_mode`](tutti_plugin_types::Driven::set_render_mode) and an activation both report.
     pub(super) fn tell_mode(&mut self, main: MainThreadMarker, mode: RenderMode) -> ModeAnswer {
         if !self.plugin.supports_render() {
             ModeAnswer::Unsupported

@@ -9,7 +9,7 @@ use tutti_graph::contract::Direct;
 use tutti_graph::{Event, Node, Offset};
 use tutti_plugin_types::fake::{Call, FakeLoaded, FakePlugin};
 use tutti_plugin_types::{
-    Control, Loaded, MaxBlock, MidiAssignment, MidiMapApplied, MidiSource, Prepare, Request,
+    Control, Driven, Loaded, MaxBlock, MidiAssignment, MidiMapApplied, MidiSource, Prepare, Request,
 };
 use tutti_tempo::TempoMap;
 use tutti_timeline::TempoReader;

@@ -639,7 +639,7 @@ impl<L: Loaded, F: Float> InProcessClient<L, F> {
     }
 
     /// Sets the render mode the plugin runs in, as its
-    /// [`render_mode_support`](tutti_plugin_types::Control::render_mode_support)
+    /// [`render_mode_support`](tutti_plugin_types::Driven::render_mode_support)
     /// says: told live, or a reconfiguration through the lifecycle whose
     /// activation carries the mode, or (where the plugin has no mode) kept for
     /// its next activation with the plugin left running.

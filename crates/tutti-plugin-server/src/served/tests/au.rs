@@ -517,7 +517,7 @@ fn direct_parameter_path_is_normalized_end_to_end() {
     let (min, max) = cutoff.bounds().expect("a plain range");
     let addr = cutoff.id();
 
-    au.control_mut()
+    au.writes_mut()
         .expect("a live plugin")
         .set_parameter(main, addr, Normalized::of(1.0))
         .expect("a declared, writable parameter");
@@ -535,7 +535,7 @@ fn direct_parameter_path_is_normalized_end_to_end() {
     );
     assert!((au.normalized(main, addr) - 1.0).abs() < 1e-3);
 
-    au.control_mut()
+    au.writes_mut()
         .expect("a live plugin")
         .set_parameter(main, addr, Normalized::of(0.0))
         .expect("a declared, writable parameter");
@@ -649,7 +649,7 @@ fn au_parameter_text_denormalizes_and_reports_absence_honestly() {
     let (min, max) = target.bounds().expect("AU declares a plain range");
 
     // The write path lands full scale on `max`, not on the raw `1.0`.
-    au.control_mut()
+    au.writes_mut()
         .expect("a live plugin")
         .set_parameter(main, target.id(), Normalized::of(1.0))
         .expect("a declared, writable parameter");

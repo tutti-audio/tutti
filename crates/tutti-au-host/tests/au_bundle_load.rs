@@ -64,11 +64,11 @@ fn each_declared_id_loads_the_unit_with_that_triple() {
 /// Spec: au.prop.HostCallbacks
 #[test]
 fn a_loaded_unit_has_been_offered_the_host_callbacks() {
-    use tutti_plugin_types::{Control, Features};
+    use tutti_plugin_types::{Driven, Features};
     let loaded = load_id(&id("au.aufx.dely.appl")).expect("the delay loads");
     assert!(loaded.transport().is_some());
     assert!(
-        Control::wiring(&loaded, main_thread())
+        Driven::wiring(&loaded, main_thread())
             .features
             .contains(Features::TRANSPORT)
     );

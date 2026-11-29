@@ -7,7 +7,7 @@
 //! controller-number slot and asks the controller which parameter, if any, that
 //! controller drives; the result is the plugin's declared
 //! [`MidiAssignment`]s
-//! ([`Control::wiring`](tutti_plugin_types::Control::wiring)).
+//! ([`Driven::wiring`](tutti_plugin_types::Driven::wiring)).
 //!
 //! The host does not apply the table here: the plugin node translates each
 //! mapped controller into a parameter change (`tutti-plugin-host`'s controller
