@@ -62,7 +62,7 @@ pub(crate) enum Arrival {
         /// The writes the restored state did not hold, which the session sends
         /// after the load.
         pending: Vec<(ParamId, Normalized)>,
-        mirror: Option<PeerState>,
+        mirror: Option<Box<PeerState>>,
     },
     /// A state snapshot ended with its state.
     Snapshot {
@@ -144,7 +144,7 @@ impl Post {
         node: NodeKey,
         gate: Gate,
         pending: Vec<(ParamId, Normalized)>,
-        mirror: Option<PeerState>,
+        mirror: Option<Box<PeerState>>,
     ) {
         let _ = self.0.send(Arrival::Landed {
             node,

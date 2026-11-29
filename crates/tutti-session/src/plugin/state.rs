@@ -310,7 +310,7 @@ impl<K: AppKey, C: Clock<Float = f32>> Session<K, C> {
                         gate,
                         served,
                     } = landing;
-                    post.landed(node, gate, pending, mirror.filter(|_| served));
+                    post.landed(node, gate, pending, mirror.filter(|_| served).map(Box::new));
                 }
                 // The future was dropped: nobody to tell.
                 drop(tx.send(result));

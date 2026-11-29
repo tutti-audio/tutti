@@ -370,8 +370,9 @@ fn a_save_after_a_write_states_it_pending_and_a_restore_replays_it() {
     set(&s, 0.6);
     blocks(&mut s);
     assert!((own(&save(&s)) - 0.6).abs() < 1e-4);
-    crate::loading::now_or_never(s.restore_state(&"fx", stated).expect("its own plugin's"))
-        .expect("no node holds the claim between blocks")
+    // The follow-up (the state's pending writes) is the plugin inbox's: the update
+    // in `blocks` finds the note the answer left before the future resolved.
+    tutti_fixtures::block_on(s.restore_state(&"fx", stated).expect("its own plugin's"))
         .expect("the plugin takes it");
     blocks(&mut s);
     assert!(

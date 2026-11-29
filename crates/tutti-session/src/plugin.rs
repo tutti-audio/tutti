@@ -2008,7 +2008,7 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
         node: NodeKey,
         gate: &Gate,
         pending: &[(ParamId, Normalized)],
-        mirror: Option<crate::PeerState>,
+        mirror: Option<Box<crate::PeerState>>,
     ) {
         let Some(hosted) = self.graph.plugins.get(&node) else {
             return;
