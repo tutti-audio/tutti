@@ -43,8 +43,8 @@ use dpi::Size;
 use tutti_platform::Executor;
 use tutti_plugin_types::Answer;
 use tutti_plugin_types::{
-    BlockStatus, ContentScale, Delivered, EditWriter, EditorError, IpcResult, ParamWriteError,
-    PluginFailure, PresetError, StateError, StateUse, edit_slots,
+    BlockStatus, ContentScale, EditWriter, EditorError, IpcResult, ParamWriteError, PluginFailure,
+    PresetError, StateError, StateUse, edit_slots,
 };
 use tutti_plugin_types::{
     ChordChanges, MidiEventVec, NoteExpressionChanges, NoteExpressionIntChanges,
@@ -114,7 +114,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use tutti_plugin_ipc_ffi::Blob;
 use tutti_plugin_types::Timeouts;
-use tutti_rt::Mutex;
+use tutti_rt::{Mutex, PushError};
 
 pub use messages::IpcEvent;
 pub use thread::IpcThread;
@@ -640,18 +640,13 @@ impl AudioBridge {
     /// Queue an automation-state push, saying **why** if it did not go.
     ///
     /// The one member of this family whose answer a caller reads and turns into
-    /// a user-visible message (`AnyThread::set_automation_mode`). The
-    /// other nine are `let _ =`'d or forwarded, so they keep the bool: an enum
-    /// nobody matches on is ceremony, and this family is RT-adjacent.
-    ///
-    /// The two causes want opposite responses — a dead plugin will answer the
-    /// same forever, a full queue may take the very next call — and a `bool`
-    /// merged them into one "not delivered" that a caller could only report,
-    /// never act on.
+    /// a user-visible message (`AnyThread::set_automation_mode`). The two causes
+    /// want opposite responses: a gone plugin will answer the same forever, a
+    /// full queue may take the very next call.
     pub(crate) fn set_automation_state_rt(
         &self,
         mode: tutti_plugin_types::AutomationMode,
-    ) -> Delivered {
+    ) -> Result<(), PushError> {
         self.tell(SetAutomationState { mode })
     }
 
@@ -675,7 +670,10 @@ impl AudioBridge {
 
     /// Queues what the host says of the plugin's track, saying **why** if it
     /// did not go. Main thread: the value is cloned here, off the audio thread.
-    pub(crate) fn set_track_info(&self, info: &tutti_plugin_types::TrackInfo) -> Delivered {
+    pub(crate) fn set_track_info(
+        &self,
+        info: &tutti_plugin_types::TrackInfo,
+    ) -> Result<(), PushError> {
         self.tell(SetTrackInfo { info: info.clone() })
     }
 
@@ -1052,7 +1050,7 @@ impl AudioBridge {
     }
 
     /// Queues a request nothing answers, saying **why** if it did not go.
-    fn tell(&self, msg: impl Unanswered) -> Delivered {
+    fn tell(&self, msg: impl Unanswered) -> Result<(), PushError> {
         delivery(self.lifecycle.is_crashed(), || {
             self.channels.push_control(ControlCommand::tell(msg))
         })
@@ -1080,10 +1078,10 @@ impl AudioBridge {
             .result
     }
 
-    /// Closes the server's editor. No answer: `false` when the command could
+    /// Closes the server's editor. No answer: an error when the command could
     /// not be queued.
-    pub(crate) fn close_editor_in_server(&self) -> bool {
-        matches!(self.tell(CloseEditor), Delivered::Yes)
+    pub(crate) fn close_editor_in_server(&self) -> Result<(), PushError> {
+        self.tell(CloseEditor)
     }
 
     /// Asks the server's editor to take `size`, and answers with the size it
@@ -1825,13 +1823,15 @@ fn preset_loaded(
     }
 }
 
-fn delivery(crashed: bool, push: impl FnOnce() -> bool) -> Delivered {
+/// What a one-way push answers: the queue's own refusal, or a gone peer when the
+/// bridge has crashed (its queue is not tried).
+fn delivery(crashed: bool, push: impl FnOnce() -> bool) -> Result<(), PushError> {
     if crashed {
-        Delivered::PluginDead
+        Err(PushError::Disconnected)
     } else if push() {
-        Delivered::Yes
+        Ok(())
     } else {
-        Delivered::Dropped
+        Err(PushError::Full)
     }
 }
 
@@ -1839,16 +1839,16 @@ fn delivery(crashed: bool, push: impl FnOnce() -> bool) -> Delivered {
 mod delivery_tests {
     use super::*;
 
-    /// A command that was queued is `Yes`; one the full queue refused is
-    /// `Dropped`, which a later call may cure; a dead plugin is `PluginDead`,
-    /// and its queue is not even tried.
+    /// A command that was queued is `Ok`; one the full queue refused is `Full`,
+    /// which a later call may cure; a dead plugin is `Disconnected`, and its
+    /// queue is not even tried.
     #[test]
-    fn a_push_is_delivered_dropped_or_to_a_dead_plugin_each_by_itself() {
-        assert_eq!(delivery(false, || true), Delivered::Yes);
-        assert_eq!(delivery(false, || false), Delivered::Dropped);
+    fn a_push_is_queued_full_or_to_a_gone_plugin_each_by_itself() {
+        assert_eq!(delivery(false, || true), Ok(()));
+        assert_eq!(delivery(false, || false), Err(PushError::Full));
         assert_eq!(
             delivery(true, || panic!("a dead plugin's queue is not tried")),
-            Delivered::PluginDead
+            Err(PushError::Disconnected)
         );
     }
 }

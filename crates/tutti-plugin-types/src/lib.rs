@@ -323,9 +323,7 @@ pub use version::{EmptyVersionText, PluginVersion, VersionText};
 // Exported as `PluginResult` only: the bare name `Result` shadows std's under a
 // glob import.
 pub use deadline::Deadline;
-pub use error::{
-    Delivered, PluginError, PluginLearnError, PresetError, Result as PluginResult, StateError,
-};
+pub use error::{PluginError, PluginLearnError, PresetError, Result as PluginResult, StateError};
 pub use features::{FeatureReport, Features};
 pub use harmony::{
     ChordChanges, ChordValue, HARMONY_CAPACITY, NoteExpressionIntChanges, NoteExpressionIntValue,

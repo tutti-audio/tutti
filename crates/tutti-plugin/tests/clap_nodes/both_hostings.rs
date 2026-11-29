@@ -12,6 +12,8 @@
 //! the rate it had, silent, reported, and retried; a rate it takes clears it**,
 //! and **a render mode it refuses is reported and leaves a muted node muted,
 //! while one it takes is applied where it runs, with no restart.**
+//! A plugin's `has_editor` is what it answered when it loaded: present with a
+//! `clap.gui`, absent without one.
 //!
 //! Needs `cargo build -p tutti-plugin-server` first.
 
@@ -27,7 +29,7 @@ use tutti_rt::Mutex;
 
 use tutti_buffers::{ChannelLayout, MaxBlock};
 use tutti_clap_host::ClapLoaded;
-use tutti_clap_test_plugin::{ClapProbe, ClapSwitch};
+use tutti_clap_test_plugin::{ClapProbe, ClapSwitch, GuiMode};
 use tutti_graph::{GraphBuilder, Prepare, Renderer};
 use tutti_plugin_host::{PluginHandle, PluginSignal, PluginStatus, Subscription};
 use tutti_plugin_types::RenderMode;
@@ -114,6 +116,7 @@ impl Drop for HostedProbe {
             probe.set_activate_refusal(u64::MAX);
             probe.set(ClapSwitch::RefuseOffline, 0);
             probe.set(ClapSwitch::RenderExtension, 1);
+            probe.set_gui_mode(GuiMode::Absent);
         }
     }
 }
@@ -123,7 +126,13 @@ impl HostedProbe {
     /// at `refused_hz`, taking the render mode as `render` says, and writing its
     /// tag to every output. The caller holds `machine_lock`: the
     /// refusal is process-wide, and the served one rides in the environment.
-    pub(crate) fn load(hosting: Hosting, rate: f64, refused_hz: f64, render: Render) -> Self {
+    pub(crate) fn load(
+        hosting: Hosting,
+        rate: f64,
+        refused_hz: f64,
+        render: Render,
+        gui: GuiMode,
+    ) -> Self {
         let seen = Arc::new(Mutex::new(Vec::new()));
         let record = {
             let seen = Arc::clone(&seen);
@@ -140,6 +149,8 @@ impl HostedProbe {
                     tutti_fixtures::clap_probe(),
                 );
                 probe.set(ClapSwitch::RenderMode, render::TAG_ONLY);
+                // Read once, when the plugin loads.
+                probe.set_gui_mode(gui);
                 probe.set_activate_refusal(refused_hz.to_bits());
                 probe.set(
                     ClapSwitch::RefuseOffline,
@@ -180,6 +191,7 @@ impl HostedProbe {
             Hosting::OutOfProcess => {
                 let mut env = ProbeEnv::new()
                     .render_mode(render::TAG_ONLY)
+                    .gui_mode(gui)
                     .refuse_rate(refused_hz);
                 match render {
                     Render::Takes => {}
@@ -384,13 +396,31 @@ fn tempo() -> tutti_timeline::TempoReader {
 /// `plugin-server`: a test for each, named `<case>::in_process` and
 /// `<case>::out_of_process`, with the body's `$probe` a [`HostedProbe`] loaded
 /// at `$rate` that refuses an activation at `$refused`, taking the render mode
-/// as `$render` says.
+/// as `$render` says and presenting the `clap.gui` shape `$gui` (the plugin has
+/// none when a case names no `gui`).
 macro_rules! in_both_hostings {
     (
         $case:ident,
         rate = $rate:expr,
         refusing = $refused:expr,
         render = $render:expr,
+        |$probe:ident| $body:block
+    ) => {
+        in_both_hostings! {
+            $case,
+            rate = $rate,
+            refusing = $refused,
+            render = $render,
+            gui = GuiMode::Absent,
+            |$probe| $body
+        }
+    };
+    (
+        $case:ident,
+        rate = $rate:expr,
+        refusing = $refused:expr,
+        render = $render:expr,
+        gui = $gui:expr,
         |$probe:ident| $body:block
     ) => {
         mod $case {
@@ -401,7 +431,7 @@ macro_rules! in_both_hostings {
             #[test]
             fn in_process() {
                 let _lock = tutti_fixtures::machine_lock();
-                let mut probe = HostedProbe::load(Hosting::InProcess, $rate, $refused, $render);
+                let mut probe = HostedProbe::load(Hosting::InProcess, $rate, $refused, $render, $gui);
                 run(&mut probe);
                 probe.dropped();
             }
@@ -409,7 +439,7 @@ macro_rules! in_both_hostings {
             #[test]
             fn out_of_process() {
                 let _lock = tutti_fixtures::machine_lock();
-                let mut probe = HostedProbe::load(Hosting::OutOfProcess, $rate, $refused, $render);
+                let mut probe = HostedProbe::load(Hosting::OutOfProcess, $rate, $refused, $render, $gui);
                 run(&mut probe);
                 probe.dropped();
             }
@@ -590,5 +620,26 @@ in_both_hostings! {
             "{reports:?}"
         );
         assert_eq!(probe.activations(), activations, "the plugin was not restarted");
+    }
+}
+
+in_both_hostings! {
+    a_plugin_with_a_gui_reports_an_editor_as_it_answered_at_load,
+    rate = LOAD_RATE,
+    refusing = REFUSED_RATE,
+    render = Render::Takes,
+    gui = GuiMode::Embeddable,
+    |probe| {
+        assert!(probe.handle.has_editor(), "`clap.gui` is present and embeddable");
+    }
+}
+
+in_both_hostings! {
+    a_plugin_without_a_gui_reports_no_editor,
+    rate = LOAD_RATE,
+    refusing = REFUSED_RATE,
+    render = Render::Takes,
+    |probe| {
+        assert!(!probe.handle.has_editor(), "`get_extension(\"clap.gui\")` is null");
     }
 }

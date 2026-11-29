@@ -615,6 +615,7 @@ impl Ipc {
             server.control,
             origin.clone(),
             format,
+            server.loaded.features.contains(Features::EDITOR),
             load_editor.clone(),
             rate,
             Arc::clone(guard.watch()),
@@ -772,11 +773,6 @@ impl Ipc {
     /// server, which a standing refusal says it does not run at.
     pub fn rate(&self) -> SampleRate {
         self.link.rate()
-    }
-
-    /// The server's lifetime guard.
-    pub fn guard(&self) -> &Arc<ProcessGuard> {
-        &self.link.guard
     }
 
     /// Another view of this plugin's control side, for a handle: it shares the

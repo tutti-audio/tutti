@@ -9,13 +9,14 @@ use tutti_plugin_types::MainThreadMarker;
 use tutti_plugin_ipc_ffi::FdId;
 use tutti_plugin_types::features::probed;
 use tutti_plugin_types::{
-    AutomationMode, BusRole, ChannelLayout, ClapFeature, ContentScale, Control, Delivered,
-    EditorOpened, EditorPresence, EditorWindow, Features, Layout, ModeTold, OwnBypass, ParamAccess,
-    ParamEdit, ParamFlags, ParamMapping, ParamWriteError, ParameterInfo, PluginBus, PluginBuses,
-    PluginClass, PluginDescriptor, PluginError, PluginResult, PluginTail, PluginWiring,
-    PresetError, PresetId, ProcessWake, RenderMode, RenderModeSupport, Request, RescanScope,
-    Samples, StateUse, TimerId, TrackInfo, Widths, WindowHandle, Wraps, bypass_parameter,
+    AutomationMode, BusRole, ChannelLayout, ClapFeature, ContentScale, Control, EditorOpened,
+    EditorPresence, EditorWindow, Features, Layout, ModeTold, OwnBypass, ParamAccess, ParamEdit,
+    ParamFlags, ParamMapping, ParamWriteError, ParameterInfo, PluginBus, PluginBuses, PluginClass,
+    PluginDescriptor, PluginError, PluginResult, PluginTail, PluginWiring, PresetError, PresetId,
+    ProcessWake, RenderMode, RenderModeSupport, Request, RescanScope, Samples, StateUse, TimerId,
+    TrackInfo, Widths, WindowHandle, Wraps, bypass_parameter,
 };
+use tutti_rt::PushError;
 use tutti_units::Normalized;
 use tutti_units::ParamId;
 
@@ -354,16 +355,20 @@ impl Control for ClapLoaded {
     /// told (`track-info.changed`) when it differs from the last. A plugin
     /// without `clap.track-info` is told nothing, and its host callback still
     /// answers.
-    fn set_track_info(&mut self, main: MainThreadMarker, info: &TrackInfo) -> Delivered {
+    fn set_track_info(
+        &mut self,
+        main: MainThreadMarker,
+        info: &TrackInfo,
+    ) -> Result<(), PushError> {
         {
             let mut held = self.host_state.track.info.lock();
             if held.as_ref() == Some(info) {
-                return Delivered::Yes;
+                return Ok(());
             }
             *held = Some(info.clone());
         }
         self.plugin.track_info_changed(main);
-        Delivered::Yes
+        Ok(())
     }
 
     /// Normalized `0..=1`; CLAP has no normalization concept, so the plugin
