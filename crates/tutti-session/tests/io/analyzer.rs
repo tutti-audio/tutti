@@ -12,7 +12,7 @@ use tutti_measure::{
     MeterError as MeasureError, PeakBlocks, PeakConfig, VectorscopeConfig, WindowedLoudnessConfig,
 };
 use tutti_nodes::testing::{Const, Osc, Through};
-use tutti_session::{Analyzer, AnalyzerError, MeterBindError, Session};
+use tutti_session::{Analyzer, AnalyzerError, MeterBindError, Session, TapEndError};
 use tutti_units::{Amplitude, Hz, SampleRate, Samples};
 
 const RATE: SampleRate = SampleRate::SR_48K;
@@ -110,7 +110,7 @@ fn a_source_missing_at_open_is_missing_source() {
         .open_analyzer(&[src.output(0)], peak_blocks(BLOCK), tap(64))
         .unwrap_err();
     assert!(
-        matches!(refused, AnalyzerError::MissingSource(_)),
+        matches!(refused, AnalyzerError::End(TapEndError::Missing(_))),
         "{refused:?}"
     );
 }
@@ -130,20 +130,10 @@ fn a_config_the_context_refuses_opens_no_tap() {
         matches!(refused, AnalyzerError::Measure(MeasureError::ZeroBlock)),
         "{refused:?}"
     );
-    let next = s
-        .graph()
-        .taps()
-        .open_main_output(Samples::new(64))
-        .unwrap()
-        .id();
+    let next = s.open_main_output_tap(Samples::new(64)).unwrap().id();
 
     let mut fresh = offline();
-    let first = fresh
-        .graph()
-        .taps()
-        .open_main_output(Samples::new(64))
-        .unwrap()
-        .id();
+    let first = fresh.open_main_output_tap(Samples::new(64)).unwrap().id();
     assert_eq!(next, first, "the refused open minted no tap");
 }
 
@@ -163,19 +153,9 @@ fn a_view_the_tap_width_cannot_make_opens_no_tap() {
         matches!(refused, AnalyzerError::Bind(MeterBindError::Width { .. })),
         "{refused:?}"
     );
-    let next = s
-        .graph()
-        .taps()
-        .open_main_output(Samples::new(64))
-        .unwrap()
-        .id();
+    let next = s.open_main_output_tap(Samples::new(64)).unwrap().id();
     let mut fresh = offline();
-    let first = fresh
-        .graph()
-        .taps()
-        .open_main_output(Samples::new(64))
-        .unwrap()
-        .id();
+    let first = fresh.open_main_output_tap(Samples::new(64)).unwrap().id();
     assert_eq!(next, first);
 }
 

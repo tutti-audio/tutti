@@ -220,19 +220,17 @@ fn a_restart_reopens_a_declared_input_into_the_same_node() {
 
 /// **A tap on a monitored input's node reads exactly the frames the capture
 /// pushed**, in order and at the capture's width: recording a monitored input
-/// is a raw tap on [`Input::node`](tutti_session::Input::node), beside the wire
+/// is a raw tap on the input's end, beside the wire
 /// that monitors it. Frames the capture had not yet pushed read as silence.
 #[test]
 fn a_tap_on_a_monitored_input_reads_the_captured_frames() {
     let record = Arc::new(Mutex::new(Record::default()));
     let (mut session, stream) = live(&record);
-    let input = declare(&mut session, InputConfig::default(), "in", true);
-    let ports = [input.node().output(0), input.node().output(1)];
+    declare(&mut session, InputConfig::default(), "in", true);
+    let ends = [Mention::new("in").output(0), Mention::new("in").output(1)];
     let mut tap = session
-        .graph()
-        .taps()
-        .open_ports(
-            &ports,
+        .open_tap(
+            &ends,
             TapOptions::new(Samples::new(256)).align(TapAlign::Raw),
         )
         .expect("the input's node exists");
