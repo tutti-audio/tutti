@@ -23,6 +23,8 @@ use crate::value::{AutomationCell, Bounds, Declared, Edited};
 pub(crate) struct Live {
     /// Each route's polarity and law.
     pub(crate) shapes: BTreeMap<RouteKey, (Arc<Declared<Polarity>>, Arc<Declared<Law>>)>,
+    /// Each scaled route's scale polarity.
+    pub(crate) scale_polarities: BTreeMap<RouteKey, Arc<Declared<Polarity>>>,
     /// Each declared range.
     pub(crate) bounds: BTreeMap<TargetKey, Arc<Bounds>>,
     /// Each declared automation's curve, and whether a take is open on it
@@ -89,6 +91,11 @@ impl PatchedMods {
             if let Some((polarity, curve)) = self.live.shapes.get(key) {
                 route.polarity = polarity.get();
                 route.curve = curve.get();
+            }
+            if let (Some(scale), Some(polarity)) =
+                (&mut route.scale, self.live.scale_polarities.get(key))
+            {
+                scale.polarity = polarity.get();
             }
         }
         for (key, target) in &mut decls.targets {

@@ -554,6 +554,7 @@ fn patch::modulation::Mention::mix
 fn patch::modulation::Modulation::curve
 fn patch::modulation::Modulation::polarity
 fn patch::modulation::Modulation::scaled_by
+fn patch::modulation::Modulation::scaled_by_polarity
 fn patch::modulation::ModulatorDecl::follower
 fn patch::modulation::ModulatorDecl::key
 fn patch::modulation::ModulatorDecl::lfo
@@ -724,6 +725,8 @@ fn session::declared::modulation::Session::modulator_node
 fn session::declared::modulation::Session::polarity_of
 fn session::declared::modulation::Session::range_of
 fn session::declared::modulation::Session::record_automation
+fn session::declared::modulation::Session::scale_polarity_of
+fn session::declared::plugin::Session::plugin_key
 fn session::main_output::Session::declare_main_output_topology
 fn session::main_output::Session::main_output_topology
 fn session::main_output::Session::main_output_topology_status

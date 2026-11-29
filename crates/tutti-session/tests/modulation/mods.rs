@@ -1,178 +1,21 @@
-//! What the session's own declarations (`Session::mods_mut`) keep until they
-//! are deleted: the tests whose subject only `Mods` declares (a plugin
-//! parameter, a scale's polarity), and the rigs they and `program_targets` share.
-//!
-//! Every test here declares through [`Session::mods_mut`], runs the session's
-//! updates, and asserts on what the graph renders: the nodes are
-//! [`ProbeUnit`]s, which write the value their param port reads to their
-//! output, so a render is the delivered value frame by frame.
+//! What only the session's own declarations (`Session::mods_mut`) have: the
+//! keys their targets are minted under and the view that reads them back. They
+//! go with `Mods`; every other test declares in a patch.
 
-use crate::committed::committed;
-use crate::common;
-use tutti_buffers::ChannelLayout;
-use tutti_buffers::InterleavedMut;
-
-use tutti_graph::{Cx, ForkByClone, Io, Node, NodeKey, Prepare, Shape, Status};
-use tutti_modulation::Polarity;
-use tutti_nodes::testing::Const;
-use tutti_session::{
-    ChannelEdge, InputPort, Key, MainOutput, MixRef, ModSourceId, ModTarget, OutputPort, ParamRef,
-    PolarityTarget, Problem, RouteSpec, Scale, Session, SessionEvent, TargetName,
-};
-use tutti_units::{Bipolar, Gain, SampleRate, UnitParam};
-
-use crate::common::declared::RATE;
+use crate::common::session;
 use crate::offline::{offline, offline_48k};
-use common::probe::{ProbeUnit, Pulse};
+use tutti_buffers::ChannelLayout;
+use tutti_graph::{Cx, ForkByClone, Io, Node, NodeKey, Prepare, Shape, Status};
+use tutti_modulation::{Law, Lfo, Polarity, TargetKey, TimeSource};
+use tutti_nodes::testing::Const;
+use tutti_nodes::{SvfFilterConfig, SvfFilterNode, SvfType};
+use tutti_session::{
+    ChannelEdge, InputPort, Key, MainOutput, MixRef, ModSource, ModTarget, NoSuchModRoute,
+    NoSuchModSource, OutputPort, ParamRef, RouteSpec, Session, SourceError,
+};
+use tutti_units::{Bipolar, Gain, Hz, Q, UnitParam};
 
-/// An offline session of `outputs` channels at 48 kHz, rendered between updates
-/// in device-sized blocks.
-pub(crate) fn rig(outputs: usize) -> Session {
-    Session::builder()
-        .outputs_floor(ChannelLayout::clamped(outputs))
-        .outputs(ChannelLayout::clamped(outputs))
-        .sample_rate(SampleRate::of(RATE))
-        .block_dates(tutti_session::BlockDates::Frames)
-        .build()
-        .expect("builds")
-}
-
-/// Output channel `c` from `nodes[c]`'s port 0.
-pub(crate) fn main_output(s: &mut Session, nodes: &[NodeKey]) {
-    for (c, &n) in nodes.iter().enumerate() {
-        s.graph()
-            .set_sources(MainOutput::channel(c), [OutputPort::new(n, 0)])
-            .unwrap();
-    }
-}
-
-/// Updates and renders until an update commits nothing: nodes committed, then
-/// lanes, each landing at the block after its update. The bound is a hang guard.
-pub(crate) fn settle(s: &mut Session) {
-    let mut quiet = false;
-    for _ in 0..16 {
-        quiet = committed(&s.update()) == 0;
-        render(s, 128, 128);
-        if quiet {
-            break;
-        }
-    }
-    assert!(quiet, "the updates stopped committing");
-    assert_eq!(
-        s.mod_state().problems().next(),
-        None,
-        "the declarations apply"
-    );
-}
-
-/// `frames` frames of every output, stopped, in `block`-frame blocks.
-fn render_n(s: &mut Session, frames: usize, block: usize) -> Vec<Vec<f32>> {
-    let channels = s.graph_ref().outputs();
-    let mut out = vec![Vec::with_capacity(frames); channels];
-    let mut interleaved = vec![0.0f32; block * channels];
-    let layout = ChannelLayout::clamped(channels);
-    let mut done = 0;
-    while done < frames {
-        let len = block.min(frames - done);
-        s.render(&mut InterleavedMut::new(&mut interleaved[..len * channels], layout).unwrap());
-        for frame in interleaved[..len * channels].chunks_exact(channels) {
-            for (plane, &v) in out.iter_mut().zip(frame) {
-                plane.push(v);
-            }
-        }
-        done += len;
-    }
-    out
-}
-
-/// [`render_n`] of the first output.
-pub(crate) fn render(s: &mut Session, frames: usize, block: usize) -> Vec<Vec<f32>> {
-    let mut planes = render_n(s, frames, block);
-    planes.truncate(1);
-    planes
-}
-
-/// One update, then a block rendered, as a device would between updates.
-pub(crate) fn frame(s: &mut Session) -> usize {
-    let plans = committed(&s.update());
-    render(s, 128, 128);
-    plans
-}
-
-/// What one update reports of modulation.
-fn reported(events: Vec<SessionEvent>) -> Vec<Problem> {
-    events
-        .into_iter()
-        .filter_map(|e| match e {
-            SessionEvent::Modulation(p) => Some(p),
-            _ => None,
-        })
-        .collect()
-}
-
-/// A macro of 1 at depth 0.2 on the cutoff probe's `0..=1000` (knob 500),
-/// scaled by a macro of 0.5 at depth 1:
-/// `1000 * 0.2 * (1 * 0.5)` = 100 over the knob, so 600. Settled; returns the
-/// session and the two macros.
-fn scaled_scene() -> (Session, ParamRef, ModSourceId, ModSourceId) {
-    let mut s = rig(1);
-    let probe = s.graph().add(ProbeUnit::new(500.0));
-    main_output(&mut s, &[probe.erase()]);
-    let cutoff = ParamRef::unit(probe, UnitParam::Cutoff);
-    let mut m = s.mods_mut();
-    m.range_raw(cutoff, 0.0, 1_000.0).unwrap();
-    let full = m.macro_(1.0);
-    let half = m.macro_(0.5);
-    let scaled = m
-        .route(RouteSpec::new(full, cutoff, Bipolar::of(0.2)))
-        .unwrap();
-    m.scale(scaled, Some(Scale::new(half, Bipolar::of(1.0))))
-        .unwrap();
-    settle(&mut s);
-    assert_eq!(*render(&mut s, 1_024, 128)[0].last().unwrap(), 600.0);
-    let _ = s.update();
-    (s, cutoff, full, half)
-}
-
-/// **A plugin parameter on a node with no event input is refused by target**:
-/// the lane would feed an input the node does not have.
-#[test]
-fn a_plugin_parameter_on_a_node_with_no_event_input_is_refused() {
-    let mut s = rig(1);
-    let probe = s.graph().add(ProbeUnit::new(500.0));
-    main_output(&mut s, &[probe.erase()]);
-    let param = ParamRef::plugin(probe, tutti_units::ParamId::new(7));
-    let mut m = s.mods_mut();
-    m.range_raw(param, 0.0, 1.0).unwrap();
-    let source = m.macro_(1.0);
-    m.route(RouteSpec::new(source, param, Bipolar::of(0.5)))
-        .unwrap();
-    assert_eq!(
-        reported(s.update()),
-        [Problem::NoSuchEventInput {
-            target: TargetName::Own(param.into()),
-        }]
-    );
-    assert!(s.mod_state().lane(param.key()).is_none(), "nothing built");
-}
-
-/// **A scale's polarity is its own target.** From the scene's 600 (scale
-/// `0.5` at depth 1, bipolar), a unipolar scale maps the macro's 0.5 to
-/// `(0.5 + 1) / 2` = 0.75: `1000 * 0.2 * 0.75` = 150 over the knob, so 650.
-/// The route's own polarity is not the scale's: the route's macro at 1 stays
-/// 1 under unipolar, so writing it moves nothing.
-#[test]
-fn a_scales_polarity_shapes_the_scale_not_the_route() {
-    let (mut s, _, full, _) = scaled_scene();
-    let scaled = s.mods().routes().find(|r| r.source == full).unwrap().id;
-    s.set(PolarityTarget::scale_of(scaled).to(Polarity::Unipolar))
-        .unwrap();
-    let _ = s.update();
-    assert_eq!(*render(&mut s, 1_024, 128)[0].last().unwrap(), 650.0);
-    s.set(scaled.polarity().to(Polarity::Unipolar)).unwrap();
-    let _ = s.update();
-    assert_eq!(*render(&mut s, 1_024, 128)[0].last().unwrap(), 650.0);
-}
+use crate::common::probe::Pulse;
 
 // ----------------------------------------------------- targets keyed --
 
@@ -266,4 +109,124 @@ fn a_mix_target_keys_apart_from_a_param_of_its_node() {
         s.mods_mut().key(ParamRef::unit(node, UnitParam::Volume))
     );
     assert_eq!(ParamRef::from_key(key), None);
+}
+
+/// The key a session `ParamRef` names is its node's key bits.
+#[test]
+fn a_param_ref_round_trips_through_its_key() {
+    let node = NodeKey(42);
+    let p = ParamRef::unit(node, UnitParam::Cutoff);
+    assert_eq!(p.key().node(), Some(42));
+    assert_eq!(ParamRef::from_key(p.key()), Some(p));
+    assert_eq!(
+        ParamRef::from_key(TargetKey::edge(42)),
+        None,
+        "an edge is no param"
+    );
+}
+
+// -------------------------------------------------------- the view --
+
+fn filter(s: &mut Session) -> ParamRef {
+    let lp = s.graph().add(SvfFilterNode::<f32>::from(
+        SvfFilterConfig::new(ChannelLayout::MONO, SvfType::LowPass)
+            .freq(Hz::new(1_000.0))
+            .q(Q::new(0.7)),
+    ));
+    ParamRef::from(lp.cutoff())
+}
+
+/// **`routes_to` finds exactly the routes into a target, with what each was
+/// declared with**, `routes` all of them in declaration order, and `sources`
+/// the sources with what feeds them. A removed source takes its routes out of
+/// every listing.
+#[test]
+fn routes_and_sources_are_found_again() {
+    let mut s = session();
+    let (a, b) = (filter(&mut s), filter(&mut s));
+    let mut m = s.mods_mut();
+    m.range_raw(a, 0.0, 1.0).unwrap();
+    m.range_raw(b, 0.0, 1.0).unwrap();
+    let lfo = m.lfo(Lfo::sine());
+    let knob = m.macro_(0.5);
+    let r1 = m
+        .route(RouteSpec::new(lfo, a, Bipolar::of(0.25)).curve(Law::Smootherstep))
+        .unwrap();
+    let r2 = m
+        .route(RouteSpec::new(knob, a, Bipolar::of(-0.5)).polarity(Polarity::Unipolar))
+        .unwrap();
+    let r3 = m.route(RouteSpec::new(knob, b, Bipolar::MAX)).unwrap();
+
+    let view = s.mods();
+    let into_a: Vec<_> = view.routes_to(a).collect();
+    assert_eq!(
+        into_a.iter().map(|r| r.id).collect::<Vec<_>>(),
+        [r1, r2],
+        "the routes into a, in order"
+    );
+    assert_eq!(
+        (
+            into_a[0].source,
+            into_a[0].depth,
+            into_a[0].polarity,
+            into_a[0].curve
+        ),
+        (lfo, Bipolar::of(0.25), Polarity::Bipolar, Law::Smootherstep)
+    );
+    assert_eq!(
+        (
+            into_a[1].source,
+            into_a[1].depth,
+            into_a[1].polarity,
+            into_a[1].curve
+        ),
+        (knob, Bipolar::of(-0.5), Polarity::Unipolar, Law::Linear)
+    );
+    assert_eq!(into_a[0].target, ModTarget::from(a));
+    assert_eq!(
+        view.routes_to(b).map(|r| r.id).collect::<Vec<_>>(),
+        [r3],
+        "and into b"
+    );
+    assert_eq!(view.routes().count(), 3);
+    assert_eq!(view.route(r2), Some(into_a[1]));
+    assert_eq!(
+        view.sources()
+            .map(|i| (i.id, i.source, i.fed_by))
+            .collect::<Vec<_>>(),
+        [
+            (lfo, ModSource::from(Lfo::sine()), None),
+            (
+                knob,
+                ModSource::Time(TimeSource::Macro { value: 0.5 }),
+                None
+            ),
+        ]
+    );
+
+    s.mods_mut().remove_source(knob).unwrap();
+    let view = s.mods();
+    assert_eq!(view.routes().map(|r| r.id).collect::<Vec<_>>(), [r1]);
+    assert_eq!(view.routes_to(b).count(), 0, "the source's routes went");
+    assert_eq!(view.source(knob), None);
+    assert_eq!(
+        s.mods_mut().remove_route(r3),
+        Err(NoSuchModRoute(r3)),
+        "a route that went with its source is not there"
+    );
+    assert_eq!(
+        s.mods_mut().set_source(knob, Lfo::sine()),
+        Err(SourceError::NoSuchSource(NoSuchModSource(knob)))
+    );
+}
+
+/// **Reading the declarations takes a shared borrow of the session**: a
+/// reader of `mods()` does not mark the declarations edited. (A compile
+/// property: `mods()` taking `&mut self` fails this function.)
+#[test]
+fn reading_the_declarations_needs_only_a_shared_session() {
+    fn routes_in(s: &Session) -> usize {
+        s.mods().routes().count()
+    }
+    assert_eq!(routes_in(&session()), 0);
 }

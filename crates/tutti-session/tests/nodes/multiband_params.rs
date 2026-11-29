@@ -18,7 +18,7 @@ use tutti_buffers::{ChannelLayout, ChannelTopology};
 #[cfg(feature = "export")]
 use tutti_fixtures::{WavePlanes, block_on};
 use tutti_graph::ForkByClone;
-use tutti_modulation::Lfo;
+use tutti_modulation::{Lfo, Macro};
 use tutti_nodes::testing::Osc;
 use tutti_nodes::{MultibandBands, MultibandCompressorConfig, MultibandCompressorNode};
 use tutti_session::{
@@ -386,4 +386,88 @@ fn a_crossover_write_moves_the_split() {
     let want = A * (1.0 / (1.0 + x4) + x4 / (1.0 + x4) * gain(-60.0));
     assert!((l - want).abs() < 1e-5, "{l} vs {want}");
     assert!(l < A * lp * 0.9, "the split moved: {l}");
+}
+
+/// The compressor of `bands` bands on the main output, band 1's make-up under a
+/// macro of 1 at depth 0.25 over `-24..=24` dB: `+12 dB`.
+fn band_patch(bands: u8) -> Declarations<&'static str, Graph> {
+    let end = Mention::new("mb")
+        .ends::<MultibandCompressorConfig>()
+        .gain_db_at(1);
+    let source = ModulatorDecl::macro_("macro", Macro(1.0));
+    let mut d = Declarations::<&'static str, Graph>::default();
+    d.extend([RangeDecl::new(end.clone(), Db::new(-24.0)..=Db::new(24.0)).unwrap()]);
+    d.extend([source.modulate(end, Bipolar::of(0.25))]);
+    d.extend([source]);
+    // A swap with no fade: a crossfade across another shape is refused.
+    d.extend([NodeDecl::new(
+        "mb",
+        MultibandCompressorConfig::new(ChannelTopology::STEREO, MultibandBands::of(bands)),
+    )
+    .unfaded()]);
+    d.extend([Mention::new("mb").connect(MainOutput).unfaded()]);
+    d
+}
+
+/// **A route to band 1 keeps modulating when the node is swapped for one with
+/// another band count.** The 6 kHz tone is band 1's under two bands (split at
+/// 1 kHz) and band 2's under three (200 Hz and 3 kHz), so the `+12 dB` make-up on
+/// band 1 reaches it by the share of band 1: `lp + hp * g` of the 1 kHz split,
+/// then `hp + lp * g` of the 3 kHz one, where `lp` and `hp` are the Linkwitz-Riley
+/// shares at the tone.
+#[test]
+fn a_route_to_a_band_survives_the_node_swapped_for_another_band_count() {
+    let boost = gain(12.0);
+    let right = |s: &mut Session| measure(s).1;
+    let share = |split: f64| {
+        let x4 = (warp(HIGH) * (PI * SPLIT / RATE).tan() / (PI * split / RATE).tan()).powi(4);
+        (1.0 / (1.0 + x4), x4 / (1.0 + x4))
+    };
+
+    let mut s = Session::builder()
+        .sample_rate(SampleRate::of(RATE))
+        .build()
+        .expect("builds");
+    s.patch(band_patch(2)).unwrap();
+    let mb = s
+        .key::<MultibandCompressorConfig>(&"mb")
+        .expect("declared")
+        .erase();
+    let g = s.graph();
+    let high = g.add(ForkByClone(
+        Osc::sine(Hz::new(HIGH)).with_amplitude(Amplitude::new(A)),
+    ));
+    g.set_sources(InputPort::new(mb, 1), [OutputPort::new(high, 0)])
+        .unwrap();
+    unity(&mut s, 2);
+    let (lp, hp) = share(1_000.0);
+    let before = right(&mut s);
+    assert!(
+        (before - A * (lp + hp * boost)).abs() < 1e-3,
+        "two bands: {before}"
+    );
+
+    let patched = s.patch(band_patch(3)).unwrap();
+    assert_eq!(patched.rebuilt.len(), 1, "the node is swapped");
+    unity(&mut s, 3);
+    let (lp, hp) = share(3_000.0);
+    let after = right(&mut s);
+    assert!(
+        (after - A * (hp + lp * boost)).abs() < 1e-3,
+        "three bands: {after}"
+    );
+    assert_eq!(s.modulation_problems(), vec![], "the route resolved");
+}
+
+/// Updates until the node and its lanes are committed, with the ratio of each of
+/// the `bands` bands at 1: nothing is reduced, the make-ups are the gains.
+fn unity(s: &mut Session, bands: u8) {
+    let mb = s.key::<MultibandCompressorConfig>(&"mb").expect("declared");
+    for band in 0..bands {
+        s.set(mb.ratio_at(band).to(CompressionRatio::new(1.0)))
+            .unwrap();
+    }
+    for _ in 0..4 {
+        let _ = s.update();
+    }
 }
