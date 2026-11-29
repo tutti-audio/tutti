@@ -26,11 +26,11 @@ use crate::modulation::{
 };
 use crate::patch::KeyError;
 use crate::patch::{
-    End, Feed, ModDecls, ModEnd, ModKind, PatchFloat, Placed, WireEnds, WireId, end_of,
+    Curve, End, Feed, ModDecls, ModEnd, ModKind, PatchFloat, Placed, WireEnds, WireId, end_of,
 };
 use crate::value::{
-    Automation, AutomationCell, Declared, DepthKey, DepthSlot, Edited, Field, PublishedSlot,
-    ShapeKey, SlotId, ValueTable,
+    Automation, Bounds, Declared, DepthKey, DepthSlot, Edited, Field, PublishedSlot, ShapeKey,
+    SlotId, ValueTable,
 };
 use crate::{
     AppKey, AutomationTarget, ChannelEdge, CurveTarget, DepthTarget, PolarityTarget, RangeTarget,
@@ -44,21 +44,46 @@ struct KeptSource<K> {
     kind: ModKind<K>,
 }
 
+/// The values the last patch declared of one route: what a patch compares
+/// its own against, whatever the app wrote since.
+#[derive(Clone, Copy, PartialEq)]
+struct RouteValues {
+    depth: Bipolar,
+    scale_depth: Option<Bipolar>,
+    polarity: Polarity,
+    curve: Law,
+}
+
 /// What the last patch declared of one route: the key it is known by, the
-/// cells its depth and its scale's depth are read from, and the target its
-/// values are named by.
+/// cells its values are read from and written to, the values it declared
+/// them at, and the target they are named by.
 struct KeptRoute {
     key: RouteKey,
     depth: Param<Bipolar>,
     scale: Option<Param<Bipolar>>,
+    polarity: Arc<Declared<Polarity>>,
+    curve: Arc<Declared<Law>>,
+    /// The staging slots of `polarity` and `curve`, registered again by every
+    /// patch so a write not yet published stands.
+    polarity_slot: Arc<PublishedSlot<Field<Polarity>>>,
+    curve_slot: Arc<PublishedSlot<Field<Law>>>,
+    declared: RouteValues,
     target: ModTarget,
 }
 
-/// What the last patch declared of one automation: its cell, whether a take
-/// is open on it, and the take.
+/// What the last patch declared of one range: its cell, the bounds it declared
+/// the cell at, and the target they are named by.
+struct KeptRange {
+    cell: Arc<Bounds>,
+    declared: (f64, f64),
+    target: ModTarget,
+}
+
+/// What the last patch declared of one automation: its cell and curve, whether
+/// a take is open on it, and the take.
 struct KeptAutomation {
     target: TargetKey,
-    cell: Arc<dyn AutomationCell>,
+    curve: Curve,
     open: Arc<Declared<bool>>,
     take: Option<Box<dyn OpenTake>>,
 }
@@ -86,7 +111,7 @@ pub(super) struct KeptMods<K> {
     sources: BTreeMap<K, KeptSource<K>>,
     routes: BTreeMap<(K, End<K>), KeptRoute>,
     /// The target each declared range's value is named by.
-    ranges: BTreeMap<End<K>, ModTarget>,
+    ranges: BTreeMap<End<K>, KeptRange>,
     automation: BTreeMap<End<K>, KeptAutomation>,
     /// The key the compile is given for each wire whose gain is an end: minted
     /// once, kept for as long as the wire is declared.
@@ -128,7 +153,7 @@ impl<K> KeptMods<K> {
                 .is_some_and(|take| take.is_finished())
                 && let Some(take) = automation.take.take()
             {
-                take.finish_into(&*automation.cell);
+                take.finish_into(&*automation.curve.cell);
                 automation.open.set(false);
             }
         }
@@ -349,10 +374,18 @@ impl<K: AppKey, F: PatchFloat> Kept<K, F> {
     /// Keeps the modulation `mods` declares, after the patch's nodes are in
     /// the graph, and lowers it: a source keeps its key through a change of
     /// its values or its feed, and a source of another kind is a new one; a
-    /// route keeps its key and its depth cells for as long as its source and
+    /// route keeps its key and its value cells for as long as its source and
     /// end are declared. Each declared value is registered in `table` as the
-    /// target that writes it. `None` when neither this patch nor the last
-    /// declared any.
+    /// target that writes it.
+    ///
+    /// A patch writes a declared value (a route's depth, polarity and curve,
+    /// a scale's depth, a range, an automation's curve) only when its route,
+    /// range or automation is new, or its source is, or the value differs from
+    /// the one the last patch declared; otherwise the cell keeps what it holds,
+    /// an app's write included, and so does a write staged and not yet
+    /// published (the staging slot is kept). A value the patch changes
+    /// replaces both the cell's and a staged write against it. `None` when
+    /// neither this patch nor the last declared any.
     pub(super) fn keep_mods(
         &mut self,
         mods: ModDecls<K>,
@@ -374,10 +407,15 @@ impl<K: AppKey, F: PatchFloat> Kept<K, F> {
         let mut time = Vec::new();
         let mut signals = Vec::new();
         let mut feeds = BTreeMap::new();
+        // The sources that are new: a route from one declares its values anew.
+        let mut fresh = BTreeSet::new();
         for m in mods.modulators {
             let key = match old.sources.get(&m.key) {
                 Some(kept) if kept.kind.class() == m.kind.class() => kept.key,
-                _ => SourceKey(mint()),
+                _ => {
+                    fresh.insert(m.key.clone());
+                    SourceKey(mint())
+                }
             };
             match &m.kind {
                 ModKind::Time(source) => time.push((key, source.clone())),
@@ -410,20 +448,47 @@ impl<K: AppKey, F: PatchFloat> Kept<K, F> {
         let mut slots = Vec::new();
         for r in &mods.ranges {
             let (target, named) = declare(&r.at, &mut next, &mut targets);
-            let bounds = Declared::new((r.bounds.min(), r.bounds.max()), &next.edited);
+            let declared = (r.bounds.min(), r.bounds.max());
+            let end = r.at.end();
+            let bounds = match old.ranges.remove(&end) {
+                Some(kept) => {
+                    if kept.declared != declared {
+                        kept.cell.set(declared);
+                    }
+                    kept.cell
+                }
+                None => Declared::new(declared, &next.edited),
+            };
+            let (min, max) = bounds.get();
+            let decl = targets.get_mut(&target).expect("declared just above");
+            (decl.min, decl.max) = (min, max);
             let id = SlotId::Range(named);
             (r.provide)(table, id, Arc::clone(&bounds));
             slots.push(id);
-            live.bounds.insert(target, bounds);
-            next.ranges.insert(r.at.end(), named);
+            live.bounds.insert(target, Arc::clone(&bounds));
+            next.ranges.insert(
+                end,
+                KeptRange {
+                    cell: bounds,
+                    declared,
+                    target: named,
+                },
+            );
         }
         for a in &mods.automation {
             let (target, _) = declare(&a.at, &mut next, &mut targets);
             let end = a.at.end();
             let id = SlotId::Automation(target);
-            let cell = (a.make)(&next.edited, table, id);
+            let kept = old.automation.remove(&end);
+            let curve = (a.make)(
+                &next.edited,
+                table,
+                id,
+                kept.as_ref().map(|kept| &kept.curve),
+            );
+            let cell = Arc::clone(&curve.cell);
             slots.push(id);
-            let take = old.automation.remove(&end).and_then(|kept| kept.take);
+            let take = kept.and_then(|kept| kept.take);
             let open = Declared::new(take.is_some(), &next.edited);
             targets
                 .get_mut(&target)
@@ -435,7 +500,7 @@ impl<K: AppKey, F: PatchFloat> Kept<K, F> {
                 end,
                 KeptAutomation {
                     target,
-                    cell,
+                    curve,
                     open,
                     take,
                 },
@@ -447,21 +512,63 @@ impl<K: AppKey, F: PatchFloat> Kept<K, F> {
             let id = (r.source.clone(), end.clone());
             let (target, named) = declare(&r.at, &mut next, &mut targets);
             let kept = old.routes.remove(&id);
-            let (key, depth, scale_depth) = match kept {
-                Some(kept) => (kept.key, kept.depth, kept.scale),
-                None => (RouteKey(mint()), Param::new(r.depth), None),
+            let declared = RouteValues {
+                depth: r.depth,
+                scale_depth: r.scale.as_ref().map(|scale| scale.depth),
+                polarity: r.polarity,
+                curve: r.curve,
             };
-            depth.store(r.depth);
+            // The values the patch writes: all of a new route's, and of one
+            // whose source (or scale's) is new, else those that changed.
+            let renewed = fresh.contains(&r.source)
+                || r.scale.as_ref().is_some_and(|s| fresh.contains(&s.source));
+            let (key, depth, scale_depth, polarity, curve, last) = match kept {
+                Some(kept) => (
+                    kept.key,
+                    kept.depth,
+                    kept.scale,
+                    (kept.polarity, kept.polarity_slot),
+                    (kept.curve, kept.curve_slot),
+                    (!renewed).then_some(kept.declared),
+                ),
+                None => {
+                    let polarity = Declared::new(r.polarity, &next.edited);
+                    let curve = Declared::new(r.curve, &next.edited);
+                    (
+                        RouteKey(mint()),
+                        Param::new(r.depth),
+                        None,
+                        (Arc::clone(&polarity), PublishedSlot::new(Field(polarity))),
+                        (Arc::clone(&curve), PublishedSlot::new(Field(curve))),
+                        None,
+                    )
+                }
+            };
+            let ((polarity, polarity_slot), (curve, curve_slot)) = (polarity, curve);
+            if last.is_none_or(|last| last.depth != declared.depth) {
+                depth.store(declared.depth);
+            }
+            if last.is_none_or(|last| last.polarity != declared.polarity) {
+                polarity_slot.discard_pending();
+                polarity.set(declared.polarity);
+            }
+            if last.is_none_or(|last| last.curve != declared.curve) {
+                curve_slot.discard_pending();
+                curve.set(declared.curve);
+            }
             let scale_depth = r.scale.as_ref().map(|scale| {
-                let cell = scale_depth.unwrap_or_else(|| Param::new(scale.depth));
-                cell.store(scale.depth);
+                let (cell, made) = match scale_depth {
+                    Some(cell) => (cell, false),
+                    None => (Param::new(scale.depth), true),
+                };
+                if made || last.is_none_or(|last| last.scale_depth != declared.scale_depth) {
+                    cell.store(scale.depth);
+                }
                 cell
             });
             let source = source_key(&next, &r.source);
-            let polarity = Declared::new(r.polarity, &next.edited);
-            let curve = Declared::new(r.curve, &next.edited);
             let shape = ShapeKey::Route(route_id(key));
-            let [depth_slot, polarity_slot, curve_slot] = [
+            let [depth_slot, polarity_id, curve_id] = [
                 SlotId::RouteDepth(DepthKey::Into(source_id(source), named)),
                 SlotId::RoutePolarity(shape),
                 SlotId::RouteCurve(shape),
@@ -470,19 +577,17 @@ impl<K: AppKey, F: PatchFloat> Kept<K, F> {
                 depth_slot,
                 Arc::new(DepthSlot(depth.handle())) as crate::value::SlotCell<Bipolar>,
             );
-            table.provide_staged(
-                polarity_slot,
-                PublishedSlot::new(Field(Arc::clone(&polarity))),
-            );
-            table.provide_staged(curve_slot, PublishedSlot::new(Field(Arc::clone(&curve))));
-            slots.extend([depth_slot, polarity_slot, curve_slot]);
-            live.shapes.insert(key, (polarity, curve));
+            table.provide_staged(polarity_id, Arc::clone(&polarity_slot));
+            table.provide_staged(curve_id, Arc::clone(&curve_slot));
+            slots.extend([depth_slot, polarity_id, curve_id]);
+            live.shapes
+                .insert(key, (Arc::clone(&polarity), Arc::clone(&curve)));
             let decl = RouteDecl {
                 source,
                 to: target,
                 depth: depth.handle(),
-                polarity: r.polarity,
-                curve: r.curve,
+                polarity: polarity.get(),
+                curve: curve.get(),
                 scale: r
                     .scale
                     .as_ref()
@@ -502,6 +607,11 @@ impl<K: AppKey, F: PatchFloat> Kept<K, F> {
                     key,
                     depth,
                     scale: scale_depth,
+                    polarity,
+                    curve,
+                    polarity_slot,
+                    curve_slot,
+                    declared,
                     target: named,
                 },
             );
@@ -645,7 +755,8 @@ impl<K: AppKey, C: crate::Clock> Session<K, C> {
 
     /// The depth of the route the last patch declared from `source` into
     /// `end`, a fraction of the end's range. A write lands at once and plans
-    /// nothing.
+    /// nothing, and stands until a patch declares another depth than the last
+    /// patch did.
     ///
     /// # Errors
     ///
@@ -660,7 +771,8 @@ impl<K: AppKey, C: crate::Clock> Session<K, C> {
     }
 
     /// The polarity of the route the last patch declared from `source` into
-    /// `end`.
+    /// `end`. A write stands until a patch declares another polarity than the
+    /// last patch did.
     ///
     /// # Errors
     ///
@@ -674,6 +786,8 @@ impl<K: AppKey, C: crate::Clock> Session<K, C> {
     }
 
     /// The law of the route the last patch declared from `source` into `end`.
+    /// A write stands until a patch declares another law than the last patch
+    /// did.
     ///
     /// # Errors
     ///
@@ -686,7 +800,8 @@ impl<K: AppKey, C: crate::Clock> Session<K, C> {
         Ok(self.route_ids(source, end)?.route.curve())
     }
 
-    /// The range the last patch declared on `end`, in the end's unit.
+    /// The range the last patch declared on `end`, in the end's unit. A write
+    /// stands until a patch declares another range than the last patch did.
     ///
     /// # Errors
     ///
@@ -696,14 +811,21 @@ impl<K: AppKey, C: crate::Clock> Session<K, C> {
         end: &E,
     ) -> Result<RangeTarget<E::Unit>, ModTargetError<K>> {
         let end = end_of(end);
-        let target = self.declared.mods.ranges.get(&end).copied();
+        let target = self
+            .declared
+            .mods
+            .ranges
+            .get(&end)
+            .map(|range| range.target);
         target
             .map(RangeTarget::new)
             .ok_or(ModTargetError::NoRange(end))
     }
 
     /// The automation the last patch declared on `end`, whose value a finished
-    /// take ([`record_automation`](Self::record_automation)) writes.
+    /// take ([`record_automation`](Self::record_automation)) writes. A write
+    /// or a finished take stands until a patch declares another curve than
+    /// the last patch did.
     ///
     /// # Errors
     ///
@@ -742,7 +864,7 @@ impl<K: AppKey, C: crate::Clock> Session<K, C> {
     ) -> Result<(), ModTargetError<K>> {
         let end = end_of(end);
         match self.declared.mods.automation.get_mut(&end) {
-            Some(kept) if kept.cell.as_any().is::<Automation<E::Unit>>() => {
+            Some(kept) if kept.curve.cell.as_any().is::<Automation<E::Unit>>() => {
                 kept.take = Some(Box::new(take));
                 kept.open.set(true);
                 Ok(())

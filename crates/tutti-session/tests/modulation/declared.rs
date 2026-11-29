@@ -15,7 +15,7 @@ use std::sync::Arc;
 
 use tutti_buffers::ChannelLayout;
 use tutti_graph::NodeKey;
-use tutti_modulation::{Law, Lfo, Macro, Polarity};
+use tutti_modulation::{Exponent, Law, Lfo, Macro, Polarity};
 use tutti_nodes::automation::{Breakpoint, RecordMode, Trajectory};
 use tutti_session::{
     AutomateDecl, AutomationTake, Declarations, End, Graph, KeyError, MainOutput, Mention,
@@ -45,10 +45,17 @@ fn settle(s: &mut Session) {
 /// A level node at 0.5 on `0..=1`, an LFO of four cycles a second routed into
 /// its cutoff at `depth`, and the node on the main output.
 fn lfo_patch(depth: f64) -> Parts {
+    lfo_patch_in(depth, 1.0, Law::Linear)
+}
+
+/// `lfo_patch` with the range `0..=top` and the route's `curve`.
+fn lfo_patch_in(depth: f64, top: f64, curve: Law) -> Parts {
     let level = NodeDecl::new("level", LevelConfig::new());
     let lfo = ModulatorDecl::lfo("lfo", Lfo::sine().rate(BeatsPerCycle::of(0.5)));
-    let range = RangeDecl::new(level.ends().cutoff(), Hz::new(0.0)..=Hz::new(1.0)).unwrap();
-    let route = lfo.modulate(level.ends().cutoff(), Bipolar::of(depth));
+    let range = RangeDecl::new(level.ends().cutoff(), Hz::new(0.0)..=Hz::new(top)).unwrap();
+    let route = lfo
+        .modulate(level.ends().cutoff(), Bipolar::of(depth))
+        .curve(curve);
     let wire = Mention::new("level").connect(MainOutput).unfaded();
     let mut d = Parts::default();
     d.extend([level]);
@@ -812,6 +819,106 @@ fn a_polarity_a_law_and_a_range_written_by_source_and_end_reshape_the_lane() {
     let range = s.range_of(&cutoff()).unwrap();
     s.set(range.to(Hz::new(0.0)..Hz::new(0.6))).unwrap();
     check(&mut s, &|f| (0.5 + 0.3 * 0.6 * sin(f)).min(0.6));
+}
+
+/// Patches `parts`, applies it and renders `blocks` blocks of the figure
+/// `want`, after the `done` frames rendered; returns the frames rendered.
+fn repatch_and_check(
+    s: &mut Session,
+    parts: Parts,
+    done: usize,
+    depth: f64,
+    want: impl Fn(usize) -> f64,
+) -> usize {
+    s.patch(parts).unwrap();
+    assert_eq!(committed(&s.update()), 0, "values: no plan");
+    let _ = common::render(s, 2, BLOCK);
+    let done = done + 2 * BLOCK;
+    render_figure(s, done, 20, done, depth, want);
+    done + 20 * BLOCK
+}
+
+/// **A depth the app wrote stands across a patch that declares the depth the
+/// last patch declared**, and a patch that declares another depth takes it:
+/// a patch writes a declared value only when it changes it.
+#[test]
+fn a_written_depth_stands_across_a_patch_declaring_the_same_depth() {
+    let mut s = offline_48k();
+    s.patch(lfo_patch(0.3)).unwrap();
+    settle(&mut s);
+    s.play().expect("room");
+    let depth = s.depth_of(&"lfo", &cutoff()).unwrap();
+    s.set(depth.to(Bipolar::of(0.15))).unwrap();
+    let sin = |f: usize| (std::f64::consts::TAU * 4.0 * f as f64 / RATE).sin();
+    let mut done = 0;
+    done = repatch_and_check(&mut s, lfo_patch(0.3), done, 0.15, |f| 0.5 + 0.15 * sin(f));
+    done = repatch_and_check(&mut s, lfo_patch(0.3), done, 0.15, |f| 0.5 + 0.15 * sin(f));
+    let _ = repatch_and_check(&mut s, lfo_patch(0.2), done, 0.2, |f| 0.5 + 0.2 * sin(f));
+}
+
+/// **A range the app wrote stands across a patch that declares the range the
+/// last patch declared**, and a patch that declares another takes it. A
+/// range of `0..=top` at depth 0.3 on knob 0.5 swings `0.3 * top`, held to
+/// `top`.
+#[test]
+fn a_written_range_stands_across_a_patch_declaring_the_same_range() {
+    let mut s = offline_48k();
+    s.patch(lfo_patch(0.3)).unwrap();
+    settle(&mut s);
+    s.play().expect("room");
+    let range = s.range_of(&cutoff()).unwrap();
+    s.set(range.to(Hz::new(0.0)..Hz::new(0.6))).unwrap();
+    let sin = |f: usize| (std::f64::consts::TAU * 4.0 * f as f64 / RATE).sin();
+    let mut done = 0;
+    let held = |f: usize| (0.5 + 0.3 * 0.6 * sin(f)).min(0.6);
+    done = repatch_and_check(&mut s, lfo_patch(0.3), done, 0.3, held);
+    done = repatch_and_check(&mut s, lfo_patch(0.3), done, 0.3, held);
+    let _ = repatch_and_check(
+        &mut s,
+        lfo_patch_in(0.3, 0.8, Law::Linear),
+        done,
+        0.3,
+        |f| 0.5 + 0.3 * 0.8 * sin(f),
+    );
+}
+
+/// **A law the app wrote stands across a patch that declares the law the last
+/// patch declared**, and a patch that declares another takes it: held to the
+/// knob under `Hold`, linear again once a patch changes the declared law back.
+#[test]
+fn a_written_curve_stands_across_a_patch_declaring_the_same_curve() {
+    let mut s = offline_48k();
+    s.patch(lfo_patch(0.3)).unwrap();
+    settle(&mut s);
+    s.play().expect("room");
+    let curve = s.curve_of(&"lfo", &cutoff()).unwrap();
+    s.set(curve.to(Law::Hold)).unwrap();
+    // The write stays staged: no update publishes it before the patches.
+    let sin = |f: usize| (std::f64::consts::TAU * 4.0 * f as f64 / RATE).sin();
+    let mut done = 0;
+    done = repatch_and_check(&mut s, lfo_patch(0.3), done, 0.3, |_| 0.5);
+    done = repatch_and_check(&mut s, lfo_patch_in(0.3, 1.0, Law::Hold), done, 0.3, |_| {
+        0.5
+    });
+    let _ = repatch_and_check(&mut s, lfo_patch(0.3), done, 0.3, |f| 0.5 + 0.3 * sin(f));
+}
+
+/// **A law staged and not yet published is replaced by a patch that changes
+/// the declared law**: the update publishes the patch's (`PowerIn(1)` is
+/// linear), not the staged `Hold`.
+#[test]
+fn a_patch_changing_the_curve_replaces_a_staged_write() {
+    let mut s = offline_48k();
+    s.patch(lfo_patch(0.3)).unwrap();
+    settle(&mut s);
+    s.play().expect("room");
+    let curve = s.curve_of(&"lfo", &cutoff()).unwrap();
+    s.set(curve.to(Law::Hold)).unwrap();
+    let sin = |f: usize| (std::f64::consts::TAU * 4.0 * f as f64 / RATE).sin();
+    let power = Law::PowerIn(Exponent::of(1.0));
+    let _ = repatch_and_check(&mut s, lfo_patch_in(0.3, 1.0, power), 0, 0.3, |f| {
+        0.5 + 0.3 * sin(f)
+    });
 }
 
 /// **A declarer's teardown never removes the other's targets**: the session's
