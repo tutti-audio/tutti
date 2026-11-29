@@ -199,7 +199,7 @@ impl Replies {
         seq: u64,
         midi_out: &mut MidiEventVec,
         status: &mut BlockStatus,
-        refusals: &mut Refusals,
+        refusals: &mut Option<Refusals>,
     ) -> bool {
         let mut answered = false;
         while let Some(resp) = self.pop() {
@@ -213,7 +213,7 @@ impl Replies {
                     answered |= s == seq;
                     // Every drained reply's refusals happened, whichever
                     // chunk it answers.
-                    *refusals = refusals.saturating_add(refused);
+                    refusals.get_or_insert_default().add(&refused);
                     if s == seq {
                         *status = said;
                     }

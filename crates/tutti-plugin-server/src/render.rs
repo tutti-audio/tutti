@@ -1893,9 +1893,13 @@ mod tests {
             other => panic!("not a block's answer: {other:?}"),
         };
         let (_link, mut side, _host) = seated(Faulty::new(Mode::Refuse));
+        let mut faults = tutti_plugin_types::Faults::default();
+        faults.push(tutti_plugin_types::PluginFault::InputRefused, 2);
+        faults.push(tutti_plugin_types::PluginFault::ParamRefused, 3);
         let one_block = Refusals {
             inputs: 2,
             params: 3,
+            faults,
         };
         assert_eq!(refusals(&mut side, 1), one_block);
         assert_eq!(refusals(&mut side, 2), one_block, "cleared between blocks");

@@ -31,7 +31,7 @@ use arrayvec::ArrayVec;
 use tutti_buffers::Float;
 use tutti_graph::{
     BusOutput, Cx, Event, EventKind, Harmony, HarmonyKind, InBus, IntoNode, Io, MAX_BUSES, Node,
-    NodeParts, Offset, OutBus, Prepare, RtLevel, Shape, Status,
+    NodeParts, Offset, OutBus, Prepare, Shape, Status,
 };
 use tutti_units::{Latency, Samples, Tail};
 
@@ -212,8 +212,7 @@ where
             this.out_events.clear();
             let mut block = this.transport.lend(features);
             let (inputs, mut outputs) = io.split();
-            // The cause of the last piece the Processor failed, for the log.
-            let mut failure = None;
+            this.causes.begin();
             let mut harmony_dropped = 0u64;
             let mut out_dropped = 0u64;
             // Whether every piece of the block was asleep (`asleep`): one that
@@ -354,8 +353,12 @@ where
                 if rendered != Rendered::Ran {
                     silence(&mut outs, n);
                 }
-                if let Rendered::Failed(why) = rendered {
-                    failure = Some(why);
+                if rendered != Rendered::Unlent {
+                    let why = match rendered {
+                        Rendered::Failed(why) => Some(why),
+                        _ => None,
+                    };
+                    this.causes.take(&this.out, why);
                 }
                 slept &= rendered == Rendered::Ran && asleep(&this.out, &outs);
                 if rendered == Rendered::Ran {
@@ -367,6 +370,8 @@ where
                         .entries_refused
                         .add(this.out.entries_refused() as u64);
                     losses.inputs_refused.add(this.out.input_refused() as u64);
+                    // The chords and scales the chunk's list had no room for.
+                    harmony_dropped += this.out.harmony_lost() as u64;
                     // What the Processor shipped in this call, and lost.
                     let reported = this.out.midi_lost() as u64;
                     if reported > 0 {
@@ -421,9 +426,7 @@ where
             let losses = this.params.losses();
             losses.harmony.add(harmony_dropped);
             losses.midi_out.add(out_dropped);
-            if let Some(why) = failure {
-                io.log_plugin(RtLevel::Warn, why, Offset::ZERO, &[]);
-            }
+            this.causes.finish(&io);
             if let Some(out) = out {
                 let writer = io.event_out(out);
                 let block = Samples::new(size);
@@ -540,9 +543,15 @@ where
         };
         let (rendered, slept) = rendered;
         let processed = rendered == Rendered::Ran;
-        if let Rendered::Failed(why) = rendered {
-            io.log_plugin(RtLevel::Warn, why, Offset::ZERO, &[]);
+        this.causes.begin();
+        if rendered != Rendered::Unlent {
+            let why = match rendered {
+                Rendered::Failed(why) => Some(why),
+                _ => None,
+            };
+            this.causes.take(&this.out, why);
         }
+        this.causes.finish(&io);
         if processed {
             // The writes the plugin refused, counted dropped.
             this.params.refused(this.out.params_refused() as u64);

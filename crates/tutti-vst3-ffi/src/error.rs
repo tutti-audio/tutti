@@ -38,6 +38,11 @@ pub enum Vst3Error {
     /// state cannot change under it.
     #[error("the audio half is out")]
     Busy,
+    /// Not a `tresult`: a plugin thread was inside a call on one of the host's
+    /// event or parameter lists when the audio thread needed it, so the block
+    /// cannot run on it.
+    #[error("a plugin thread holds an event or parameter list")]
+    ListBusy,
     /// Not a `tresult`: host code panicked while it held the plugin, which ends
     /// the instance: no entry runs on it again, and only deactivating it still
     /// does anything.

@@ -10,8 +10,8 @@
 use tutti_graph::{Offset, UmpAt};
 
 use crate::{
-    ChordChanges, MidiEventVec, NoteExpressionChanges, NoteExpressionTextChanges, ParameterChanges,
-    ScaleChanges, TransportChange, TransportInfo, WireMidi,
+    ChordChanges, Faults, MidiEventVec, NoteExpressionChanges, NoteExpressionTextChanges,
+    ParameterChanges, PluginFault, ScaleChanges, TransportChange, TransportInfo, WireMidi,
 };
 use tutti_units::{Normalized, ParamId};
 
@@ -185,6 +185,12 @@ pub struct ProcessOutput {
     params_unsent: bool,
     // What the plugin said of itself at the end of the block.
     status: BlockStatus,
+    // The faults the block's format code pushed.
+    faults: Faults,
+    // Whether the Processor could not say what happened of the faults.
+    faults_unheard: bool,
+    // Chords and scales a chunked Processor could not hold.
+    harmony_lost: usize,
 }
 
 impl ProcessOutput {
@@ -203,8 +209,63 @@ impl ProcessOutput {
         self.input_refused = 0;
         self.params_unsent = false;
         self.status = BlockStatus::Continue;
+        self.faults.clear();
+        self.faults_unheard = false;
+        self.harmony_lost = 0;
         self.param_changes.clear();
         self.note_expression.changes.clear();
+    }
+
+    /// Says `n` occurrences of `fault` happened in this block, for the node to
+    /// log once when it begins ([`Faults::push`]). The `count_*` methods
+    /// below say theirs themselves; this is for a fault with no count of its
+    /// own. Reset by [`clear`](Self::clear).
+    pub fn fault(&mut self, fault: PluginFault, n: usize) {
+        self.faults.push(fault, n);
+    }
+
+    /// The faults pushed since the last [`clear`](Self::clear).
+    pub fn faults(&self) -> &Faults {
+        &self.faults
+    }
+
+    /// Takes in what the server's host reported for a block: its refusal
+    /// counts and its faults, which already name those refusals, so this adds
+    /// the counts without a second fault for each.
+    pub fn relay(&mut self, inputs: usize, params: usize, faults: &Faults) {
+        self.input_refused += inputs;
+        self.params_refused += params;
+        self.faults.merge(faults);
+        self.faults_unheard = false;
+    }
+
+    /// Says this call cannot tell the block's faults yet: a Processor whose
+    /// host answers a chunk or two late has nothing to report for a call that
+    /// heard nothing, which is not a call without faults. [`relay`](Self::relay)
+    /// takes it back. Reset by [`clear`](Self::clear).
+    pub fn leave_faults_unheard(&mut self) {
+        self.faults_unheard = true;
+    }
+
+    /// Whether [`leave_faults_unheard`](Self::leave_faults_unheard) was called
+    /// and nothing was relayed since: [`faults`](Self::faults) is empty for want
+    /// of an answer, not because nothing happened.
+    pub fn faults_unheard(&self) -> bool {
+        self.faults_unheard
+    }
+
+    /// Adds `n` to the chords and scales a chunked Processor could not hold in
+    /// the chunk. The node adds them to its dropped harmony events. Reset by
+    /// [`clear`](Self::clear).
+    pub fn count_harmony_lost(&mut self, n: usize) {
+        self.harmony_lost += n;
+        self.faults.push(PluginFault::HarmonyOverflow, n);
+    }
+
+    /// The chords and scales counted by [`count_harmony_lost`](Self::count_harmony_lost)
+    /// since the last [`clear`](Self::clear).
+    pub fn harmony_lost(&self) -> usize {
+        self.harmony_lost
     }
 
     /// Sizes [`param_changes`](Self::param_changes) for `queues` parameter
@@ -252,6 +313,7 @@ impl ProcessOutput {
     /// plugin lacks) says how many. Reset by [`clear`](Self::clear).
     pub fn count_params_refused(&mut self, n: usize) {
         self.params_refused += n;
+        self.faults.push(PluginFault::ParamRefused, n);
     }
 
     /// The parameter writes the plugin refused since the last
@@ -285,6 +347,7 @@ impl ProcessOutput {
     /// cut the SysEx it has open. Reset by [`clear`](Self::clear).
     pub fn count_input_refused(&mut self, n: usize) {
         self.input_refused += n;
+        self.faults.push(PluginFault::InputRefused, n);
     }
 
     /// The messages counted by [`count_input_refused`](Self::count_input_refused) since the
@@ -299,6 +362,7 @@ impl ProcessOutput {
     /// returns `Ok`: its other pieces rendered. Reset by [`clear`](Self::clear).
     pub fn count_entries_refused(&mut self, n: usize) {
         self.entries_refused += n;
+        self.faults.push(PluginFault::EntryRefused, n);
     }
 
     /// The audio entries counted by [`count_entries_refused`](Self::count_entries_refused)
@@ -412,6 +476,27 @@ mod tests {
         assert_eq!(out.entries_refused(), 0);
         assert_eq!(out.input_refused(), 0);
         assert!(!out.params_unsent());
+    }
+
+    /// **A relayed answer takes back an unheard call, and `clear` resets it**:
+    /// a served call that collected no reply is not a call without faults, and
+    /// the node must not read it as one.
+    #[test]
+    fn a_relay_answers_an_unheard_call_and_clear_resets_it() {
+        let mut out = ProcessOutput::default();
+        assert!(!out.faults_unheard());
+        out.leave_faults_unheard();
+        assert!(out.faults_unheard());
+        out.relay(1, 2, &Faults::default());
+        assert!(!out.faults_unheard());
+        assert_eq!((out.input_refused(), out.params_refused()), (1, 2));
+        assert!(
+            out.faults().iter().next().is_none(),
+            "the relay adds no fault of its own"
+        );
+        out.leave_faults_unheard();
+        out.clear();
+        assert!(!out.faults_unheard());
     }
 
     /// **A block's status is the last one set and `clear` resets it**: the

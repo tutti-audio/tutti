@@ -21,7 +21,7 @@ use tutti_fixtures::main_thread;
 use tutti_graph::contract::Direct;
 use tutti_graph::{
     Env, Event, Harmony, LogFilter, Node, Offset, ParamEvent, ParamRamp, PlayClock, RtLevel,
-    RtTarget, TransportChanges, TransportPosition,
+    RtTarget, RtValue, TransportChanges, TransportPosition,
 };
 
 use tutti_plugin_host::{InProcessClient, NodeControls, PluginNode, load_client};
@@ -83,6 +83,10 @@ struct Rig {
     key_bus: AtomicBool,
     /// Fail every `process` call.
     fail: AtomicBool,
+    /// Refuse two parameter writes in every `process` call.
+    refuse: AtomicBool,
+    /// Chords the chunk had no room for, said in every `process` call.
+    harmony_lost: AtomicUsize,
     /// MIDI events each `process` call sends out.
     emit: AtomicUsize,
     /// Write a NaN in the first output channel of every `process` call.
@@ -103,6 +107,8 @@ impl Rig {
             unsent: AtomicBool::new(false),
             key_bus: AtomicBool::new(false),
             fail: AtomicBool::new(false),
+            refuse: AtomicBool::new(false),
+            harmony_lost: AtomicUsize::new(0),
             emit: AtomicUsize::new(0),
             poison: AtomicBool::new(false),
             panic_in_flush: AtomicBool::new(false),
@@ -391,6 +397,10 @@ impl RecProcessor {
         if self.rig.fail.load(Ordering::Relaxed) {
             return Err(PluginError::Block(FAILURE));
         }
+        if self.rig.refuse.load(Ordering::Relaxed) {
+            out.count_params_refused(2);
+        }
+        out.count_harmony_lost(self.rig.harmony_lost.load(Ordering::Relaxed));
         let emitted = self.rig.emit.load(Ordering::Relaxed);
         out.emit_midi((0..emitted).map(|_| tutti_plugin_types::WireMidi {
             offset: 0,
@@ -1405,4 +1415,75 @@ fn the_shape_declares_the_plugins_buses_with_their_placement() {
             .unwrap(),
         &[Speaker::FrontCenter]
     );
+}
+
+/// **A fault is logged in the first block it appears in, once while it stays,
+/// and again after a block without it**, whole block and chunked alike. The
+/// plugin refuses two parameter writes in each call: the count is every
+/// block's (two a call, so four over a chunked block's two pieces), the record
+/// is one per run, naming the cause and the block's count.
+#[test]
+fn a_refusal_is_logged_when_it_starts_and_again_after_a_gap() {
+    for (chunk, per_block) in [(None, 2), (Some(64), 4)] {
+        let rig = Rig::new(chunk, Features::TRANSPORT);
+        let (unit, controls) = node(&rig, 128, tempo(None));
+        let mut unit = unit.log(LogFilter::new(None, Some(RtLevel::Warn)));
+        let cause = tutti_plugin_types::PluginFault::ParamRefused;
+        rig.refuse.store(true, Ordering::Relaxed);
+        for block in 0..3 {
+            run_block(&mut unit, 128 * block, 128);
+        }
+        let [record] = unit.logged() else {
+            panic!("chunk {chunk:?}: one record, got {:?}", unit.logged());
+        };
+        assert_eq!(record.message(), cause.text(), "chunk {chunk:?}");
+        assert_eq!(record.level(), cause.level(), "chunk {chunk:?}");
+        assert_eq!(record.target(), RtTarget::Plugin, "chunk {chunk:?}");
+        assert_eq!(
+            record.fields(),
+            [("count", RtValue::U64(per_block))],
+            "chunk {chunk:?}: the first block's count"
+        );
+        assert_eq!(
+            controls.param_delivery().points_dropped,
+            3 * per_block,
+            "chunk {chunk:?}: every block is counted"
+        );
+        rig.refuse.store(false, Ordering::Relaxed);
+        run_block(&mut unit, 128 * 3, 128);
+        assert_eq!(unit.logged().len(), 1, "chunk {chunk:?}: a clean block");
+        rig.refuse.store(true, Ordering::Relaxed);
+        run_block(&mut unit, 128 * 4, 128);
+        assert_eq!(unit.logged().len(), 2, "chunk {chunk:?}: logged again");
+        // The drain allocates nothing, in a block that logs and in one that
+        // does not.
+        rig.refuse.store(false, Ordering::Relaxed);
+        assert_no_alloc::assert_no_alloc(|| run_block(&mut unit, 128 * 5, 128));
+        rig.refuse.store(true, Ordering::Relaxed);
+        assert_no_alloc::assert_no_alloc(|| run_block(&mut unit, 128 * 6, 128));
+        assert_no_alloc::assert_no_alloc(|| run_block(&mut unit, 128 * 7, 128));
+        assert_eq!(unit.logged().len(), 3, "chunk {chunk:?}");
+        assert_eq!(unit.log_lost(), 0, "chunk {chunk:?}");
+    }
+}
+
+/// **The chords a chunked Processor's chunk had no room for join the node's
+/// dropped harmony events and are logged as their cause**: each piece says
+/// three, the block of two pieces counts six and logs one record.
+#[test]
+fn harmony_a_chunk_had_no_room_for_is_counted_and_logged() {
+    let rig = Rig::new(Some(64), Features::TRANSPORT);
+    rig.harmony_lost.store(3, Ordering::Relaxed);
+    let (unit, controls) = node(&rig, 128, tempo(None));
+    let mut unit = unit.log(LogFilter::new(None, Some(RtLevel::Warn)));
+    run_block(&mut unit, 0, 128);
+    assert_eq!(controls.harmony_dropped(), 6);
+    let [record] = unit.logged() else {
+        panic!("one record, got {:?}", unit.logged());
+    };
+    assert_eq!(
+        record.message(),
+        tutti_plugin_types::PluginFault::HarmonyOverflow.text()
+    );
+    assert_eq!(record.fields(), [("count", RtValue::U64(6))]);
 }

@@ -172,15 +172,19 @@ pub enum AudioReply {
     },
 }
 
-/// What a block's host refused, as a `ProcessOutput` counts it: input messages
-/// the host refused, and parameter writes the plugin refused. Each count saturates at `u16::MAX`, which no block
-/// reaches.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// What a block's host refused or hit, as a `ProcessOutput` counts it: input
+/// messages the host refused, parameter writes the plugin refused, and the
+/// faults it named (at most [`MAX_FAULTS`](tutti_plugin_types::MAX_FAULTS), a
+/// cause and its count each). Each refusal count saturates at `u16::MAX`,
+/// which no block reaches.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Refusals {
     /// [`ProcessOutput::input_refused`](tutti_plugin_types::ProcessOutput::input_refused).
     pub inputs: u16,
     /// [`ProcessOutput::params_refused`](tutti_plugin_types::ProcessOutput::params_refused).
     pub params: u16,
+    /// [`ProcessOutput::faults`](tutti_plugin_types::ProcessOutput::faults).
+    pub faults: tutti_plugin_types::Faults,
 }
 
 impl Refusals {
@@ -191,22 +195,29 @@ impl Refusals {
         Self {
             inputs: narrow(out.input_refused()),
             params: narrow(out.params_refused()),
+            faults: out.faults().clone(),
         }
     }
 
     /// Adds these counts to `out`'s.
     pub(crate) fn count_in(self, out: &mut tutti_plugin_types::ProcessOutput) {
-        out.count_input_refused(usize::from(self.inputs));
-        out.count_params_refused(usize::from(self.params));
+        out.relay(
+            usize::from(self.inputs),
+            usize::from(self.params),
+            &self.faults,
+        );
     }
 
-    /// The sum of two blocks' counts.
-    #[must_use]
-    pub(crate) fn saturating_add(self, rhs: Self) -> Self {
-        Self {
-            inputs: self.inputs.saturating_add(rhs.inputs),
-            params: self.params.saturating_add(rhs.params),
-        }
+    /// Notes one occurrence of `fault`.
+    pub(crate) fn fault(&mut self, fault: tutti_plugin_types::PluginFault) {
+        self.faults.push(fault, 1);
+    }
+
+    /// Adds another block's counts and faults to these.
+    pub(crate) fn add(&mut self, rhs: &Self) {
+        self.inputs = self.inputs.saturating_add(rhs.inputs);
+        self.params = self.params.saturating_add(rhs.params);
+        self.faults.merge(&rhs.faults);
     }
 }
 

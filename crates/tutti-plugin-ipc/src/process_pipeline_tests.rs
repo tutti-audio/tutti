@@ -1665,6 +1665,7 @@ fn refusals_for(seq: u64) -> crate::Refusals {
     crate::Refusals {
         inputs: 10 * seq,
         params: 100 * seq,
+        faults: tutti_plugin_types::Faults::default(),
     }
 }
 
@@ -1759,13 +1760,8 @@ fn a_blocks_status_reaches_the_host_with_its_chunk() {
     );
     assert_eq!(
         host.refused,
-        [
-            crate::Refusals::default(),
-            refusals_for(1),
-            refusals_for(2),
-            refusals_for(3)
-        ],
-        "each chunk's own refusals, never a neighbour's"
+        [refusals_for(1), refusals_for(2), refusals_for(3)],
+        "each answered chunk's own refusals, never a neighbour's; the chunk with no reply says nothing"
     );
 }
 

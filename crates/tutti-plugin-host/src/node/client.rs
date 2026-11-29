@@ -42,6 +42,7 @@ use tutti_tempo::TempoView;
 use tutti_timeline::TempoReader;
 use tutti_units::{SampleRate, Samples};
 
+use super::causes::Causes;
 use super::control_backend::Reporting;
 use super::host_edits::EditPort;
 use super::instance::{Figures, Instance, Lost, ProcessRequest, Silenced, WakeSlot};
@@ -154,6 +155,8 @@ pub struct InProcessClient<L: Loaded, F: Float = f32> {
     /// What the plugin emits in a block: owned here and cleared at the head of
     /// each block, so its storage is the one allocation, made at construction.
     pub(super) out: ProcessOutput,
+    /// The causes the blocks' faults and failures give the log.
+    pub(super) causes: Causes,
     /// The block's transport, read from the graph's [`Cx`] (live and in a
     /// fork alike), with the project meter installed through
     /// [`NodeControls::set_meter`](crate::NodeControls::set_meter).
@@ -585,6 +588,7 @@ impl<L: Loaded, F: Float> InProcessClient<L, F> {
             midi: MidiEventVec::new(),
             intake: MidiIntake::default(),
             out: ProcessOutput::default(),
+            causes: Causes::new(),
             transport,
             controls,
             wait_switch: None,

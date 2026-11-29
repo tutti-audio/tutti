@@ -20,7 +20,7 @@ pub(crate) mod wire;
 /// self-describing, a struct is positional and an enum is a varint over declaration
 /// order. Any change to a serialized type's shape, an appended field and an
 /// appended variant included, moves this.
-pub const PROTOCOL_VERSION: u32 = 77;
+pub const PROTOCOL_VERSION: u32 = 78;
 
 /// Largest frame body the control connection carries, either way, in bytes.
 ///
@@ -325,7 +325,8 @@ mod tests {
             wire,
             crate::Refusals {
                 inputs: u16::MAX,
-                params: 3
+                params: 3,
+                faults: out.faults().clone(),
             }
         );
         let mut host = tutti_plugin_types::ProcessOutput::default();
@@ -333,6 +334,11 @@ mod tests {
         assert_eq!(
             (host.input_refused(), host.params_refused()),
             (usize::from(u16::MAX), 3)
+        );
+        assert_eq!(
+            host.faults(),
+            out.faults(),
+            "the faults come back whole, the refusals among them once"
         );
     }
 
@@ -910,13 +916,13 @@ mod tests {
     /// `offset` and four data words, each integer a postcard varint (seven
     /// bits a byte, low group first), then the block's `status` (the
     /// `BlockStatus` variant index: 2 is *sleep*), `refused`, `writes` and the
-    /// two `refusals` counts. The bytes are
+    /// two `refusals` counts and its fault list (a length, then a cause index and a count each, and the overflow flag). The bytes are
     /// written out, so a layout change fails here instead of as a desync
     /// between two binaries built apart.
     #[test]
     fn audio_processed_midi_out_has_pinned_bytes() {
         #[rustfmt::skip]
-        const BYTES: [u8; 31] = [
+        const BYTES: [u8; 38] = [
             0, // variant
             42, // latency_us
             7, // seq
@@ -927,6 +933,7 @@ mod tests {
             1, // refused
             1, // writes: handed
             2, 0xAC, 0x02, // refusals: inputs 2, params 300
+            2, 1, 5, 4, 0x82, 0x01, 0, // faults: two, (input refused, 5), (harmony overflow, 130), no overflow
         ];
         let midi_out: MidiEventVec = [
             WireMidi {
@@ -950,6 +957,12 @@ mod tests {
             refusals: crate::Refusals {
                 inputs: 2,
                 params: 300,
+                faults: {
+                    let mut faults = tutti_plugin_types::Faults::default();
+                    faults.push(tutti_plugin_types::PluginFault::InputRefused, 5);
+                    faults.push(tutti_plugin_types::PluginFault::HarmonyOverflow, 130);
+                    faults
+                },
             },
         };
         assert_eq!(postcard::to_allocvec(&msg).unwrap(), BYTES);

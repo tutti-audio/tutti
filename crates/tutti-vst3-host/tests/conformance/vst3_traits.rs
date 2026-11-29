@@ -182,6 +182,10 @@ fn render_last_f32(processor: &mut ProcessorAny, ctx: &ProcessContext<'_>) -> f6
     f64::from(o[0][FRAMES - 1])
 }
 
+fn render_f32_result(processor: &mut ProcessorAny) -> Result<f64, PluginError> {
+    render(processor, FloatWidth::F32, &ProcessContext::new())
+}
+
 fn render_f32(processor: &mut ProcessorAny) -> f64 {
     render(processor, FloatWidth::F32, &ProcessContext::new()).expect("a block renders")
 }
@@ -491,6 +495,37 @@ fn an_erroring_block_does_not_allocate() {
     let _ = block.run(&mut processor);
     let error = assert_no_alloc(|| block.run(&mut processor));
     assert!(matches!(error, Err(PluginError::Block(_))), "{error:?}");
+    Vst3Loaded::deactivate(main_thread(), processor, controller).expect("a pair");
+}
+
+/// **A block that finds the input list held by a plugin thread fails with the
+/// cause "event list busy"**, which the node counts in `BlockLosses.failed` and
+/// logs; the next block, with the list free, renders.
+#[cfg(feature = "conformance")]
+#[test]
+fn a_held_event_list_fails_the_block_with_its_cause() {
+    let probe = Probe::behaving();
+    let Activation {
+        mut processor,
+        controller,
+        ..
+    } = probe
+        .load()
+        .activate(main_thread(), prepare())
+        .expect("activates");
+    let ProcessorAny::F32(inner) = &processor else {
+        panic!("activated at 32-bit");
+    };
+    let list = inner.input_event_list();
+    let held = {
+        let _plugin_inside_get_event = list.hold_as_plugin();
+        render_f32_result(&mut processor)
+    };
+    assert!(
+        matches!(held, Err(PluginError::Block("event list busy"))),
+        "{held:?}"
+    );
+    render_f32(&mut processor);
     Vst3Loaded::deactivate(main_thread(), processor, controller).expect("a pair");
 }
 
