@@ -8,7 +8,12 @@
 
 use crate::committed::committed;
 use crate::common;
-use crate::common::declared::{BurstConfig, HalveConfig, HumConfig, LevelConfig};
+#[cfg(feature = "export")]
+use crate::common::declared::lfo_value;
+use crate::common::declared::{
+    BLOCK, BurstConfig, DECLICK, HalveConfig, HumConfig, LevelConfig, Parts, RATE, STEP, cutoff,
+    lfo_patch, lfo_tolerance, render_lfo, settle,
+};
 use crate::offline::offline_48k;
 
 use std::sync::Arc;
@@ -18,76 +23,12 @@ use tutti_graph::NodeKey;
 use tutti_modulation::{Law, Lfo, Macro, Polarity};
 use tutti_nodes::automation::{Breakpoint, RecordMode, Trajectory};
 use tutti_session::{
-    AutomateDecl, AutomationTake, Declarations, End, Graph, KeyError, MainOutput, Mention,
-    ModTargetError, ModulatorDecl, NodeDecl, ParamEnd, PatchError, RangeDecl, Session, WireStart,
+    AutomateDecl, AutomationTake, End, KeyError, MainOutput, Mention, ModTargetError,
+    ModulatorDecl, NodeDecl, PatchError, RangeDecl, Session, WireStart,
 };
 use tutti_units::{
     Ballistics, Beat, BeatsPerCycle, Bipolar, Gain, Hz, Seconds, UnitAddr, UnitParam,
 };
-
-const RATE: f64 = 48_000.0;
-/// A lane's control step (`tutti_modulation::CONTROL_GRID`).
-const STEP: usize = 32;
-/// A port's connect crossfade: `DECLICK` at 48 kHz.
-const DECLICK: usize = 240;
-const BLOCK: usize = 128;
-
-type Parts = Declarations<&'static str, Graph>;
-
-/// Updates until nothing is left to resolve: nodes committed, then lanes.
-fn settle(s: &mut Session) {
-    for _ in 0..4 {
-        let _ = s.update();
-    }
-    assert_eq!(s.modulation_problems(), vec![], "the declarations apply");
-}
-
-/// A level node at 0.5 on `0..=1`, an LFO of four cycles a second routed into
-/// its cutoff at `depth`, and the node on the main output.
-fn lfo_patch(depth: f64) -> Parts {
-    let level = NodeDecl::new("level", LevelConfig::new());
-    let lfo = ModulatorDecl::lfo("lfo", Lfo::sine().rate(BeatsPerCycle::of(0.5)));
-    let range = RangeDecl::new(level.ends().cutoff(), Hz::new(0.0)..=Hz::new(1.0)).unwrap();
-    let route = lfo.modulate(level.ends().cutoff(), Bipolar::of(depth));
-    let wire = Mention::new("level").connect(MainOutput).unfaded();
-    let mut d = Parts::default();
-    d.extend([level]);
-    d.extend([lfo]);
-    d.extend([range]);
-    d.extend([route]);
-    d.extend([wire]);
-    d
-}
-
-/// `0.5 + depth * sin(2 pi * 4 Hz * t)` at frame `f`: a bipolar linear sine
-/// route on a `0..=1` param with knob 0.5 (span 1).
-fn lfo_value(depth: f64, f: usize) -> f64 {
-    0.5 + depth * (std::f64::consts::TAU * 4.0 * f as f64 / RATE).sin()
-}
-
-/// The bound for a linear sine at 4 Hz on the 32-frame grid (a chord of the
-/// sine, `h^2 / 8` of its swing) times the swing, plus `f32` rounding.
-fn lfo_tolerance(depth: f64) -> f64 {
-    let h = std::f64::consts::TAU * 4.0 * STEP as f64 / RATE;
-    h * h / 8.0 * depth + 1e-4
-}
-
-/// Renders `blocks` blocks after the `done` frames already rendered, and
-/// checks them against `lfo_value(depth, ..)` from frame `from`.
-fn render_lfo(s: &mut Session, done: usize, blocks: usize, depth: f64, from: usize) {
-    let out = common::render(s, blocks, BLOCK);
-    for (i, &v) in out.iter().enumerate() {
-        let f = done + i;
-        if f < from {
-            continue;
-        }
-        let want = lfo_value(depth, f);
-        assert!(
-            (f64::from(v) - want).abs() < lfo_tolerance(depth),
-            "frame {f}: {v} vs {want}"
-        );
-    }
-}
 
 /// **An LFO route declared in a patch renders its analytic swing**, and a patch
 /// that declares the same route at half the depth halves the swing with no
@@ -733,11 +674,6 @@ fn a_gain_end_on_a_wire_not_in_the_patch_or_without_a_range_is_refused() {
 }
 
 // ------------------------------------------------------- value writes --
-
-/// The cutoff end `lfo_patch` routes into.
-fn cutoff() -> ParamEnd<&'static str, Hz> {
-    Mention::new("level").ends::<LevelConfig>().cutoff()
-}
 
 /// Checks `blocks` blocks after the `done` frames rendered against `want(f)`.
 fn render_figure(
