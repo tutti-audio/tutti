@@ -44,6 +44,7 @@ use std::pin::Pin;
 use std::sync::mpsc::{self, Receiver};
 use std::task::{Context, Poll, Waker};
 use std::time::Duration;
+use tutti_graph::NodeKey;
 
 use tutti_platform::{Executor, Instant, Task, WeakExecutor};
 
@@ -52,7 +53,6 @@ use tutti_cpal::{
     Snapshot, SnapshotSource,
 };
 
-use crate::RawEvent;
 use crate::{DeviceEvent, DeviceRestart, SessionEvent};
 
 /// How the retries of one device are spaced.
@@ -464,7 +464,7 @@ impl OutputListing {
     }
 
     /// The event this poll has, and whether the listing is over.
-    pub(crate) fn poll(&mut self, now: Instant) -> (Option<RawEvent>, bool) {
+    pub(crate) fn poll(&mut self, now: Instant) -> (Option<SessionEvent<NodeKey>>, bool) {
         let answer = match &mut self.state {
             ListingState::Refused(why) => why.take().map(Err),
             ListingState::Running(task) if task.is_finished() => {

@@ -7,13 +7,12 @@ use tutti_buffers::Float;
 use tutti_graph::NodeKey;
 
 use super::{Graph, Retried};
-use crate::RawEvent;
 use crate::SessionEvent;
 
 impl<F: Float> Graph<F> {
     /// Retries the replacements that waited out a re-prepare, and reports each
     /// as it landed or failed.
-    pub(crate) fn report_replacements(&mut self, out: &mut Vec<RawEvent>) {
+    pub(crate) fn report_replacements(&mut self, out: &mut Vec<SessionEvent<NodeKey>>) {
         out.extend(
             self.take_dropped()
                 .into_iter()
@@ -45,7 +44,7 @@ impl<F: Float> Graph<F> {
 
     /// The events the graph's ports lost since the last update, as
     /// [`SessionEvent::EventsDropped`], one per port.
-    pub(crate) fn report_event_losses(&mut self, out: &mut Vec<RawEvent>) {
+    pub(crate) fn report_event_losses(&mut self, out: &mut Vec<SessionEvent<NodeKey>>) {
         let mut sums: BTreeMap<(NodeKey, Option<u16>), (u64, u64)> = BTreeMap::new();
         for loss in self.take_event_losses() {
             let sum = sums.entry((loss.node, loss.port)).or_default();
@@ -72,7 +71,7 @@ impl<F: Float> Graph<F> {
 
     /// What a commit left to report: the main output readers reopened and the wiring
     /// a re-insert dropped.
-    pub(crate) fn report_commit(&mut self, out: &mut Vec<RawEvent>) {
+    pub(crate) fn report_commit(&mut self, out: &mut Vec<SessionEvent<NodeKey>>) {
         out.extend(
             self.announce_reopened()
                 .into_iter()
@@ -89,7 +88,7 @@ impl<F: Float> Graph<F> {
     }
 
     /// Pushes the nodes the commits since the last report rewired.
-    pub(crate) fn report_rewired(&mut self, out: &mut Vec<RawEvent>) {
+    pub(crate) fn report_rewired(&mut self, out: &mut Vec<SessionEvent<NodeKey>>) {
         out.extend(
             self.take_rewired()
                 .into_iter()

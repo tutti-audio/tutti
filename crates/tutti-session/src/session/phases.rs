@@ -2,12 +2,12 @@
 //! a phase reads besides the session, and `Session::update` and `run_phase` run them,
 //! reporting what they found as [`SessionEvent`]s.
 
+use tutti_graph::NodeKey;
 use tutti_platform::Instant;
 
 use tutti_engine::OutputQuantum;
 use tutti_platform::MainThreadMarker;
 
-use super::event::RawEvent;
 use super::parts::MidiPart;
 use crate::clock::sealed::Running;
 use crate::format::Sealed;
@@ -157,16 +157,21 @@ impl<K: AppKey, C: Clock> Session<K, C> {
     /// its node was declared under, and the losses at ports no key names are
     /// one [`EventsDroppedElsewhere`](SessionEvent::EventsDroppedElsewhere).
     pub fn run_phase(&mut self, phase: Phase, cx: PhaseCx, out: &mut Vec<SessionEvent<K>>) {
-        let mut found: Vec<RawEvent> = Vec::new();
+        let mut found: Vec<SessionEvent<NodeKey>> = Vec::new();
         self.run_phase_raw(phase, cx, &mut found);
-        RawEvent::hand_over(found, |node| self.declared.name_of(node), out);
+        SessionEvent::<NodeKey>::hand_over(found, |node| self.declared.names.of(node), out);
         if phase == Phase::Reclaim {
-            self.declared.forget_leaving();
+            self.declared.names.forget_leaving();
         }
     }
 
     /// [`run_phase`](Self::run_phase) with the events subject to graph keys.
-    pub(crate) fn run_phase_raw(&mut self, phase: Phase, cx: PhaseCx, out: &mut Vec<RawEvent>) {
+    pub(crate) fn run_phase_raw(
+        &mut self,
+        phase: Phase,
+        cx: PhaseCx,
+        out: &mut Vec<SessionEvent<NodeKey>>,
+    ) {
         match phase {
             Phase::Collect => {
                 // The bells wake what the audio thread rang for, and the polled
@@ -300,7 +305,7 @@ impl<K: AppKey, C: Clock> Session<K, C> {
     }
 
     /// [`commit`](Self::commit), a sent plan or a refusal pushed onto `out`: whether it sent.
-    fn commit_reporting(&mut self, out: &mut Vec<RawEvent>) -> bool {
+    fn commit_reporting(&mut self, out: &mut Vec<SessionEvent<NodeKey>>) -> bool {
         match self.commit() {
             Committed::Sent => {
                 out.push(SessionEvent::Committed);
@@ -318,7 +323,7 @@ impl<K: AppKey, C: Clock> Session<K, C> {
 
     /// Reports the newest fault the stream raised since the last poll, if the
     /// clock has a stream. Whether the stream was lost: its device left.
-    pub(crate) fn fault_poll(&mut self, out: &mut Vec<RawEvent>) -> bool {
+    pub(crate) fn fault_poll(&mut self, out: &mut Vec<SessionEvent<NodeKey>>) -> bool {
         self.reports.faults(Running::stream(&self.running), out)
     }
 }

@@ -901,7 +901,7 @@ impl MidiState {
         link: Option<&crate::midi_link::MidiLink>,
         graph: &mut Graph<F>,
         now: Instant,
-        out: &mut Vec<crate::RawEvent>,
+        out: &mut Vec<crate::SessionEvent<tutti_graph::NodeKey>>,
     ) -> bool {
         let Some(link) = link else { return false };
         let mut io = link.lock();
@@ -976,7 +976,7 @@ impl MidiState {
         &mut self,
         nodes: Option<&MidiNodes>,
         graph: &mut Graph<F>,
-        out: &mut Vec<crate::RawEvent>,
+        out: &mut Vec<crate::SessionEvent<tutti_graph::NodeKey>>,
     ) -> bool {
         let layout = nodes.map_or(MidiInputPorts::FIRST_GROUP, |n| n.input_ports);
         let edited = self.networks.poll(graph, &self.mpe.host, layout, out);
@@ -1012,7 +1012,7 @@ impl MidiState {
         &mut self,
         cx: &FollowCx<'_>,
         graph: &mut Graph<F>,
-        out: &mut Vec<crate::RawEvent>,
+        out: &mut Vec<crate::SessionEvent<tutti_graph::NodeKey>>,
     ) -> (Vec<Placed>, bool) {
         let Some(clock) = self.clock.as_mut() else {
             return (Vec::new(), false);
@@ -1039,7 +1039,7 @@ impl MidiState {
         &mut self,
         cx: &FollowCx<'_>,
         graph: &mut Graph<F>,
-        out: &mut Vec<crate::RawEvent>,
+        out: &mut Vec<crate::SessionEvent<tutti_graph::NodeKey>>,
     ) -> (Vec<Placed>, bool) {
         let Some(machine) = self.machine.as_mut() else {
             return (Vec::new(), false);
@@ -1066,7 +1066,7 @@ impl MidiState {
         &mut self,
         cx: &FollowCx<'_>,
         graph: &mut Graph<F>,
-        out: &mut Vec<crate::RawEvent>,
+        out: &mut Vec<crate::SessionEvent<tutti_graph::NodeKey>>,
     ) -> bool {
         out.extend(self.follow_events.drain(..).map(Into::into));
         let Some(follow) = self.follow.as_mut() else {

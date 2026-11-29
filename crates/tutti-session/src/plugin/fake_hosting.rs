@@ -72,7 +72,7 @@ pub(super) fn host_served<K: crate::AppKey, C: Clock<Float = f32>>(
 pub(super) fn update_raw<K: crate::AppKey, C: Clock<Float = f32>>(
     session: &mut Session<K, C>,
     main: Option<tutti_platform::MainThreadMarker>,
-) -> Vec<crate::RawEvent> {
+) -> Vec<crate::SessionEvent<tutti_graph::NodeKey>> {
     let mut cx = crate::PhaseCx::at(tutti_platform::Instant::now());
     cx.main = main;
     let mut out = Vec::new();

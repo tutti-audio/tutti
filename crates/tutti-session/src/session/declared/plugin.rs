@@ -242,20 +242,20 @@ impl<K: AppKey, C: Clock> Session<K, C> {
             Fate::Add(_) => {
                 let node = <C::Float as Sealed>::install_declared(self, declared).erase();
                 self.write_initials(node, &held.initials, writes);
-                kept.store(key, Stored { node, declaration });
+                kept.nodes.insert(key, Stored { node, declaration });
             }
             Fate::Readd(_) => {
                 // Taking out a node that is gone finds nothing.
-                if let Some(old) = kept.take(&key) {
-                    if let Some(parts) = kept.take_parts(&key) {
+                if let Some(old) = kept.nodes.get(&key) {
+                    if let Some(parts) = kept.instruments.remove(&key) {
                         self.take_out_parts(&parts, old.declaration.fading);
                     }
-                    self.take_out(&old);
+                    self.take_out(old);
                 }
                 let node = <C::Float as Sealed>::install_declared(self, declared).erase();
                 self.write_initials(node, &held.initials, writes);
                 patched.readded.push(key.clone());
-                kept.store(key, Stored { node, declaration });
+                kept.nodes.insert(key, Stored { node, declaration });
             }
             Fate::Swap(_) => {
                 let old = kept.nodes.get_mut(&key).expect("a swap has its old node");

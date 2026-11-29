@@ -4,7 +4,6 @@
 //! `plugin-server`), hosted at a node over `host`.
 
 use super::host;
-use crate::RawEvent;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -290,7 +289,7 @@ fn session_keyed() -> (Session, Key<AnyPlugin>, Arc<Fake>, RefreshSink) {
 }
 
 /// The plugin events among `events`.
-fn plugin_events(events: Vec<RawEvent>) -> Vec<PluginEvent<NodeKey>> {
+fn plugin_events(events: Vec<SessionEvent<NodeKey>>) -> Vec<PluginEvent<NodeKey>> {
     events
         .into_iter()
         .filter_map(|event| match event {

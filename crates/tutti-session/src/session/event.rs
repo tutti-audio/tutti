@@ -228,12 +228,7 @@ pub enum SessionEvent<K = &'static str> {
     },
 }
 
-/// The events as the session's parts push them: their node subject is the
-/// graph's key. [`Session`](crate::Session) maps each to the app's key once,
-/// where it hands them over.
-pub(crate) type RawEvent = SessionEvent<NodeKey>;
-
-impl RawEvent {
+impl SessionEvent<NodeKey> {
     /// This event with its node subject named by `name`, the key the patch
     /// declared the node under, or `None` for a node no key names.
     ///

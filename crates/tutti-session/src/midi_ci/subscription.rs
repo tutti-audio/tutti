@@ -2,6 +2,7 @@
 //! the record the session keeps current under it.
 
 use std::sync::{Arc, Weak};
+use tutti_graph::NodeKey;
 
 use tutti_midi_ci::{PeData, PeResource, SubscribeId};
 use tutti_midi_hardware::{PeerId, PropertyAsk, PropertyCall, PropertyPeer};
@@ -9,7 +10,6 @@ use tutti_rt::Mutex;
 
 use super::reply::peer_future;
 use super::{PeFailure, PortLink, ResourcePeer, listed, listed_peer};
-use crate::RawEvent;
 use crate::midi_port::InputRequest;
 use crate::peer::sealed::Sealed;
 use crate::{PeerEvent, PeerResourceId, Presence, Resource, ResourceFact, SessionEvent};
@@ -167,7 +167,7 @@ struct Held {
 pub(crate) struct Subscriptions {
     held: Vec<Held>,
     /// The notices of leases that ended, for the session to report.
-    notices: Vec<RawEvent>,
+    notices: Vec<SessionEvent<NodeKey>>,
     /// Whether the record changed since it was last read for the port's info.
     dirty: bool,
 }
@@ -238,7 +238,7 @@ impl Subscriptions {
     }
 
     /// The notices of the leases that ended since the last call.
-    pub(crate) fn take_notices(&mut self) -> Vec<RawEvent> {
+    pub(crate) fn take_notices(&mut self) -> Vec<SessionEvent<NodeKey>> {
         std::mem::take(&mut self.notices)
     }
 
@@ -264,7 +264,7 @@ impl Subscriptions {
     }
 }
 
-fn lose(lease: &Lease, cause: SubscriptionCause, out: &mut Vec<RawEvent>) {
+fn lose(lease: &Lease, cause: SubscriptionCause, out: &mut Vec<SessionEvent<NodeKey>>) {
     if lease.lose(cause) {
         out.push(SessionEvent::Peer(PeerEvent::ResourceChanged {
             id: lease.id,

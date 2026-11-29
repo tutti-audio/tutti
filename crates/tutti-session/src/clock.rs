@@ -58,7 +58,8 @@ pub(crate) mod sealed {
 
     use tutti_engine::{OutputQuantum, OutputStream};
 
-    use crate::RawEvent;
+    use crate::SessionEvent;
+    use tutti_graph::NodeKey;
 
     pub trait Sealed {}
 
@@ -77,7 +78,7 @@ pub(crate) mod sealed {
             _now: Instant,
             _lost: bool,
             _prepared: Option<OutputQuantum>,
-            _out: &mut Vec<RawEvent>,
+            _out: &mut Vec<SessionEvent<NodeKey>>,
         ) {
         }
     }
@@ -286,7 +287,7 @@ impl<F: SessionFloat> sealed::Running for crate::device::DeviceHandle<F> {
         now: tutti_platform::Instant,
         lost: bool,
         prepared: Option<tutti_engine::OutputQuantum>,
-        out: &mut Vec<crate::RawEvent>,
+        out: &mut Vec<crate::SessionEvent<tutti_graph::NodeKey>>,
     ) {
         self.poll_device(now, lost, prepared, out);
     }

@@ -27,7 +27,6 @@ use tutti_rt::Mutex;
 use tutti_ump::Ump;
 use tutti_units::Losses;
 
-use crate::RawEvent;
 use crate::graph::Graph;
 use crate::midi::{Claim, Departure, Held, Retiring, settle};
 use crate::{
@@ -674,7 +673,7 @@ impl Networks {
         graph: &mut Graph<F>,
         host: &HostValues,
         layout: MidiInputPorts,
-        out: &mut Vec<RawEvent>,
+        out: &mut Vec<SessionEvent<NodeKey>>,
     ) -> bool {
         let cx = InputCx { host, layout };
         let mut edited = false;
@@ -705,7 +704,7 @@ impl Net {
         retiring: &mut Vec<Retiring<()>>,
         graph: &mut Graph<F>,
         cx: &InputCx<'_>,
-        out: &mut Vec<RawEvent>,
+        out: &mut Vec<SessionEvent<NodeKey>>,
     ) -> bool {
         let mut edited = false;
         let shared = Arc::clone(&self.shared);

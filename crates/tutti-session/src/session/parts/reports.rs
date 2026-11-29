@@ -6,8 +6,8 @@
 )]
 
 use tutti_engine::{OutputStream, StreamFaultKind};
+use tutti_graph::NodeKey;
 
-use crate::RawEvent;
 use crate::SessionEvent;
 
 /// The stream-fault count the last poll saw, which the next reports the rise
@@ -18,7 +18,7 @@ pub(crate) struct Reports {
     faults_seen: u64,
     /// Events the session kept for its next poll: what a clock switch reported
     /// on the clock it left.
-    carried: Vec<RawEvent>,
+    carried: Vec<SessionEvent<NodeKey>>,
 }
 
 impl Reports {
@@ -32,7 +32,7 @@ impl Reports {
     pub(crate) fn faults(
         &mut self,
         stream: Option<&OutputStream>,
-        out: &mut Vec<RawEvent>,
+        out: &mut Vec<SessionEvent<NodeKey>>,
     ) -> bool {
         let Some(stream) = stream else {
             return false;
@@ -62,12 +62,12 @@ impl Reports {
     }
 
     /// Keeps `events` for the next poll.
-    pub(crate) fn carry(&mut self, events: &mut Vec<RawEvent>) {
+    pub(crate) fn carry(&mut self, events: &mut Vec<SessionEvent<NodeKey>>) {
         self.carried.append(events);
     }
 
     /// Moves the kept events onto `out`.
-    pub(crate) fn drain_carried(&mut self, out: &mut Vec<RawEvent>) {
+    pub(crate) fn drain_carried(&mut self, out: &mut Vec<SessionEvent<NodeKey>>) {
         out.append(&mut self.carried);
     }
 }

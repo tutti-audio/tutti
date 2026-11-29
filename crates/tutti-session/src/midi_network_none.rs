@@ -6,7 +6,6 @@ use tutti_buffers::Float;
 use tutti_graph::NodeKey;
 use tutti_midi_runtime::MidiInputPorts;
 
-use crate::RawEvent;
 use crate::graph::Graph;
 
 /// What a network reports where there is none: nothing, so no value of it exists.
@@ -69,7 +68,7 @@ impl Networks {
         _: &mut Graph<F>,
         _: &tutti_graph::HostValues,
         _: MidiInputPorts,
-        _: &mut Vec<RawEvent>,
+        _: &mut Vec<SessionEvent<NodeKey>>,
     ) -> bool {
         false
     }

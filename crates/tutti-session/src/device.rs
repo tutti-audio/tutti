@@ -49,7 +49,6 @@ use tutti_engine::{OutputQuantum, OutputSpec, Stopped, StreamDriver, StreamFault
 use tutti_graph::NodeKey;
 use tutti_units::{SampleRate, Samples, Seconds};
 
-use crate::RawEvent;
 use crate::callback_size::{CallbackSize, CallbackSizeRule};
 use crate::{
     Clock, DeviceClock, DevicePolicy, DeviceWatch, Error, FollowEvent, RealTime, Result, Session,
@@ -72,7 +71,7 @@ pub struct DeviceHandle<F: SessionFloat = f32> {
     pub(crate) audio_host: tutti_cpal::AudioHost,
     /// The device watch, and what restarts reported since the last poll.
     pub(crate) watch: Option<DeviceWatch>,
-    pub(crate) events: Vec<RawEvent>,
+    pub(crate) events: Vec<SessionEvent<NodeKey>>,
     /// What the stream's callbacks have shown of their size against the one
     /// the graph is prepared for.
     callback_size: CallbackSizeRule,
@@ -128,7 +127,7 @@ impl<F: SessionFloat> DeviceHandle<F> {
         now: tutti_platform::Instant,
         lost: bool,
         prepared: Option<OutputQuantum>,
-        out: &mut Vec<RawEvent>,
+        out: &mut Vec<SessionEvent<NodeKey>>,
     ) {
         out.append(&mut self.events);
         self.poll_callback_size(prepared, out);
@@ -153,7 +152,11 @@ impl<F: SessionFloat> DeviceHandle<F> {
     /// none to compare. A callback longer than `MAX_FRAMES` is no size here:
     /// the engine renders its head, silences its tail and counts it
     /// (`BlockCounts::truncated`).
-    fn poll_callback_size(&mut self, prepared: Option<OutputQuantum>, out: &mut Vec<RawEvent>) {
+    fn poll_callback_size(
+        &mut self,
+        prepared: Option<OutputQuantum>,
+        out: &mut Vec<SessionEvent<NodeKey>>,
+    ) {
         let device = self.device();
         let Some(prepared) = prepared else {
             self.callback_size = CallbackSizeRule::default();

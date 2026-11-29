@@ -6,6 +6,7 @@
     expect(dead_code, reason = "a device restart (feature `device`) is the user")
 )]
 
+use crate::SessionEvent;
 use tutti_platform::Instant;
 
 use tutti_buffers::Float;
@@ -13,7 +14,6 @@ use tutti_graph::NodeKey;
 use tutti_units::{SampleRate, Samples};
 
 use super::TransportPart;
-use crate::RawEvent;
 use crate::builder::{Options, Parts};
 use crate::graph::Graph;
 use crate::value::ValueTable;
@@ -65,7 +65,7 @@ impl MidiPart {
         &mut self,
         _: &mut Graph<F>,
         _: Instant,
-        _: &mut Vec<RawEvent>,
+        _: &mut Vec<SessionEvent<NodeKey>>,
     ) -> bool {
         false
     }
@@ -76,13 +76,18 @@ impl MidiPart {
         _: &TransportPart,
         _: Playhead,
         _: &mut Graph<F>,
-        _: &mut Vec<RawEvent>,
+        _: &mut Vec<SessionEvent<NodeKey>>,
     ) -> Followed {
         Followed
     }
 
     /// Nothing was asked of the transport.
-    pub(crate) fn send_follow(_: Followed, _: &TransportHandle, _: &mut Vec<RawEvent>) {}
+    pub(crate) fn send_follow(
+        _: Followed,
+        _: &TransportHandle,
+        _: &mut Vec<SessionEvent<NodeKey>>,
+    ) {
+    }
 
     /// No inlet to place.
     pub(crate) fn set_block(&self, _: Samples, _: SampleRate) {}

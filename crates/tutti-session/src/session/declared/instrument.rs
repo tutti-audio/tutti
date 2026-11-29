@@ -191,7 +191,7 @@ impl<K: AppKey, C: Clock> Session<K, C> {
             writer: writer_view,
         };
         self.join_audio(&parts, node);
-        kept.keep_parts(key, parts);
+        kept.instruments.insert(key, parts);
     }
 
     /// Connects the strip to the node's main pair, with no fade: the strip

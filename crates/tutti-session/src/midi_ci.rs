@@ -29,8 +29,10 @@
 //! lost, or of a peer, Profile or Resource the port no longer lists, fails at the
 //! call: its future is returned already resolved, as [`PeerError::Disconnected`].
 
+use crate::SessionEvent;
 use std::collections::BTreeMap;
 use std::sync::Weak;
+use tutti_graph::NodeKey;
 
 use tutti_midi_ci::{
     BodyLimit, CallError, CiDeviceId, Nak, PartialUpdate, PeData, PeEncoding, PeOutcome, PePage,
@@ -48,7 +50,6 @@ use tutti_rt::Mutex;
 use tutti_ump::MidiChannel;
 
 use crate::PeerError;
-use crate::RawEvent;
 use crate::midi_port::{InputRequest, InputShared, Shut};
 use crate::peer::{PeerResourceId, ResourceIds};
 use reply::{PeerReply, peer_future};
@@ -1319,7 +1320,7 @@ impl Pending {
     }
 
     /// The notices of the leases that ended since the last call.
-    pub(crate) fn take_notices(&mut self) -> Vec<RawEvent> {
+    pub(crate) fn take_notices(&mut self) -> Vec<SessionEvent<NodeKey>> {
         self.subs.take_notices()
     }
 

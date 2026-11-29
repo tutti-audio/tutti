@@ -6,7 +6,9 @@
     expect(dead_code, reason = "a device restart (feature `device`) is the user")
 )]
 
+use crate::SessionEvent;
 use std::sync::Arc;
+use tutti_graph::NodeKey;
 use tutti_platform::Instant;
 
 use tutti_buffers::Float;
@@ -21,7 +23,6 @@ use tutti_units::{SampleRate, Samples};
 
 use super::MidiNodes;
 use crate::MidiPolicy;
-use crate::RawEvent;
 use crate::builder::Parts;
 use crate::graph::Graph;
 use crate::midi::MidiState;
@@ -99,7 +100,7 @@ impl Hardware {
         nodes: Option<&MidiNodes>,
         graph: &mut Graph<F>,
         now: Instant,
-        out: &mut Vec<RawEvent>,
+        out: &mut Vec<SessionEvent<NodeKey>>,
     ) -> bool {
         self.apply_policy(nodes);
         state.midi_input_phase(self.link(), graph, now, out)

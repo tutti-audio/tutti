@@ -7,6 +7,7 @@
 )]
 
 use std::sync::Arc;
+use tutti_graph::NodeKey;
 
 use tutti_buffers::Float;
 use tutti_buffers::{ChannelLayout, ChannelTopology};
@@ -15,7 +16,6 @@ use tutti_engine::{BlockCounts, Load};
 use tutti_graph::MainOutputError;
 use tutti_rt::{Counter, Gauge};
 
-use crate::RawEvent;
 use crate::graph::Graph;
 use crate::value::Cell;
 use crate::{OutputPolicy, SessionEvent};
@@ -118,7 +118,7 @@ impl<F: Float> OutputPart<F> {
     /// The blocks the engine silenced since the last update, as one
     /// [`SessionEvent::BlocksSilenced`]. The counter's tally is cumulative,
     /// so the rise is read against the last reading.
-    pub(crate) fn report_silenced(&mut self, out: &mut Vec<RawEvent>) {
+    pub(crate) fn report_silenced(&mut self, out: &mut Vec<SessionEvent<NodeKey>>) {
         let now = self.readings.1.get().silenced;
         let rise = now.saturating_sub(self.silenced_seen);
         self.silenced_seen = now;

@@ -197,7 +197,6 @@ pub use state::{
     SaveStateOutOfProcess, Saved, StateStartError,
 };
 
-use crate::RawEvent;
 use crate::plugin_diagnostics::Figures;
 use crate::session::parts::Loop;
 use crate::{
@@ -763,7 +762,7 @@ pub enum PluginChange {
 }
 
 /// `change` at `node`, as the session's event.
-pub(crate) fn event(node: NodeKey, change: PluginChange) -> RawEvent {
+pub(crate) fn event(node: NodeKey, change: PluginChange) -> SessionEvent<NodeKey> {
     SessionEvent::Plugin(PluginEvent { key: node, change })
 }
 
@@ -1597,7 +1596,7 @@ impl HostedPlugin {
         delay: Duration,
         attempt: u32,
         node: NodeKey,
-        out: &mut Vec<RawEvent>,
+        out: &mut Vec<SessionEvent<NodeKey>>,
     ) {
         self.status = PluginLiveness::Recovering {
             cause: cause.clone(),
@@ -1955,7 +1954,7 @@ impl Default for RenderModeState {
 /// `f32` because a plugin format is `f32` at its FFI.
 impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
     /// Lands what the plugin loops sent since the last phase, in arrival order.
-    fn land_arrivals(&mut self, out: &mut Vec<RawEvent>) {
+    fn land_arrivals(&mut self, out: &mut Vec<SessionEvent<NodeKey>>) {
         for arrival in self.plugins.inbox.drain() {
             match arrival {
                 Arrival::Reload {
@@ -2193,7 +2192,7 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
         token: &Arc<()>,
         snapshot_age: Option<Duration>,
         loaded: PluginLoaded,
-        out: &mut Vec<RawEvent>,
+        out: &mut Vec<SessionEvent<NodeKey>>,
     ) {
         let now = self.plugins.now;
         let mut gave_up = Vec::new();
@@ -2282,7 +2281,7 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
         node: NodeKey,
         ready: Ready,
         now: Instant,
-        out: &mut Vec<RawEvent>,
+        out: &mut Vec<SessionEvent<NodeKey>>,
     ) {
         let Ready {
             client,
@@ -2452,7 +2451,7 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
         node: NodeKey,
         cause: RecoveryFailure,
         now: Instant,
-        out: &mut Vec<RawEvent>,
+        out: &mut Vec<SessionEvent<NodeKey>>,
         gave_up: &mut Vec<(NodeKey, GiveUp)>,
     ) {
         let Some(hosted) = self.graph.plugins.get_mut(&node) else {
@@ -2478,7 +2477,7 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
         action: RecoveryAction,
         reason: ReloadCause,
         now: Instant,
-        out: &mut Vec<RawEvent>,
+        out: &mut Vec<SessionEvent<NodeKey>>,
         gave_up: &mut Vec<(NodeKey, GiveUp)>,
     ) {
         match action {
@@ -2501,7 +2500,7 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
     /// key, silent in the plugin's place, and its handle reads lost
     /// ([`PluginCause`]) until a swap ([`Session::swap_plugin`]) brings a plugin to
     /// it; any other plugin's node goes.
-    fn end_node(&mut self, node: NodeKey, out: &mut Vec<RawEvent>) {
+    fn end_node(&mut self, node: NodeKey, out: &mut Vec<SessionEvent<NodeKey>>) {
         if self
             .graph
             .plugins
@@ -2519,7 +2518,7 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
     /// next phase. A graph that refuses is not asked again: the refusal is
     /// reported once ([`PluginChange::NodeNotSilenced`]) and the node is not
     /// [`Silenced`](Silence::Silenced).
-    fn silence_node(&mut self, node: NodeKey, out: &mut Vec<RawEvent>) {
+    fn silence_node(&mut self, node: NodeKey, out: &mut Vec<SessionEvent<NodeKey>>) {
         let silence = match self.graph.silence_plugin(node) {
             Ok(true) => Silence::Silenced,
             Ok(false) => return,
@@ -2534,7 +2533,11 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
         }
     }
 
-    fn finish_gave_up(&mut self, gave_up: Vec<(NodeKey, GiveUp)>, out: &mut Vec<RawEvent>) {
+    fn finish_gave_up(
+        &mut self,
+        gave_up: Vec<(NodeKey, GiveUp)>,
+        out: &mut Vec<SessionEvent<NodeKey>>,
+    ) {
         for (node, why) in gave_up {
             // The last state worth offering a user: what was withheld, else
             // the last snapshot. The record goes with the node.
@@ -2564,7 +2567,7 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
         &mut self,
         node: NodeKey,
         now: Instant,
-        out: &mut Vec<RawEvent>,
+        out: &mut Vec<SessionEvent<NodeKey>>,
         gave_up: &mut Vec<(NodeKey, GiveUp)>,
     ) {
         let rate = self.graph.prepared().sample_rate();
@@ -2649,7 +2652,7 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
         node: NodeKey,
         token: &Arc<()>,
         cause: RecoveryFailure,
-        out: &mut Vec<RawEvent>,
+        out: &mut Vec<SessionEvent<NodeKey>>,
     ) {
         let now = self.plugins.now;
         let Some(hosted) = self.graph.plugins.get(&node) else {
@@ -2671,7 +2674,11 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
     }
 
     /// `Phase::Plugins`. See the module docs.
-    pub(crate) fn plugins_phase(&mut self, cx: crate::PhaseCx, out: &mut Vec<RawEvent>) {
+    pub(crate) fn plugins_phase(
+        &mut self,
+        cx: crate::PhaseCx,
+        out: &mut Vec<SessionEvent<NodeKey>>,
+    ) {
         self.graph.graveyard.warn_if_piling();
         self.graph.reconcile_own_bypass();
         let now = cx.now;
@@ -3332,7 +3339,7 @@ mod tests {
             rig.session.graph.plugins[&rig.node].param_read.is_none(),
             "the read was consumed by the task"
         );
-        let is_unread = |e: &RawEvent| {
+        let is_unread = |e: &SessionEvent<NodeKey>| {
             matches!(
                 e,
                 SessionEvent::Plugin(PluginEvent {
@@ -3744,7 +3751,7 @@ mod tests {
     impl Rig {
         /// `Phase::Plugins` at `t0 + ms`: every event it reported. What the loops'
         /// tasks sent lands first; what is due starts a task.
-        fn events_at(&mut self, ms: u64) -> Vec<RawEvent> {
+        fn events_at(&mut self, ms: u64) -> Vec<SessionEvent<NodeKey>> {
             let mut out = Vec::new();
             let cx = crate::PhaseCx::at(self.t0 + Duration::from_millis(ms));
             self.session
@@ -3760,7 +3767,7 @@ mod tests {
 
         /// Lands what the tasks sent, without deciding anything is due: the events it
         /// reported.
-        fn land(&mut self) -> Vec<RawEvent> {
+        fn land(&mut self) -> Vec<SessionEvent<NodeKey>> {
             let mut out = Vec::new();
             self.session.plugins.now = self.t0;
             self.session.land_arrivals(&mut out);
