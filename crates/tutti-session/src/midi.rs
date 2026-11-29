@@ -37,7 +37,7 @@ use crate::RouteDeclarer;
 use crate::graph::{Feeder, Graph};
 use crate::instrument::open_keys;
 use crate::midi_follow::{
-    CLOCK_TAP_CAPACITY, ClockAction, ClockFollow, FOLLOW_TAP_CAPACITY, Follow, FollowCx,
+    CLOCK_TAP_CAPACITY, ClockAction, ClockFollow, FOLLOW_TAP_CAPACITY, Follow, FollowCx, Following,
     MACHINE_TAP_CAPACITY, MachineFollow, Placed,
 };
 use crate::midi_record::Record;
@@ -1015,9 +1015,38 @@ impl MidiState {
 
     /// How long after its frame the outputs send an event ([`OutputTerms::net_delay`]);
     /// zero offline, where every event is sent at once.
-    fn output_delay(&self) -> tutti_units::Seconds {
+    pub(crate) fn output_delay(&self) -> tutti_units::Seconds {
         self.output_terms()
             .map_or(tutti_units::Seconds::ZERO, |terms| terms.net_delay())
+    }
+
+    /// Ends the follower in `slot` if its source was the session's own output
+    /// or its input node is gone, else reopens its taps at the graph's rate.
+    /// Whether the graph was edited.
+    fn settle<T: Following, F: Float>(
+        slot: &mut Option<T>,
+        cx: &FollowCx<'_>,
+        graph: &mut Graph<F>,
+        out: &mut Vec<crate::SessionEvent<tutti_graph::NodeKey>>,
+    ) -> bool {
+        let Some(follower) = slot.as_mut() else {
+            return false;
+        };
+        let kind = follower.kind();
+        let hearing = follower.hearing();
+        let cause = if hearing.looped() {
+            Some(UnfollowCause::Loop)
+        } else if hearing.source_gone() {
+            Some(UnfollowCause::InputGone)
+        } else {
+            None
+        };
+        let Some(cause) = cause else {
+            return hearing.reopen(graph);
+        };
+        *slot = None;
+        cx.end(kind, cause, out);
+        false
     }
 
     /// `Phase::Poll`, for the MIDI clock the session follows: reads its tap,
@@ -1030,28 +1059,11 @@ impl MidiState {
         graph: &mut Graph<F>,
         out: &mut Vec<crate::SessionEvent<tutti_graph::NodeKey>>,
     ) -> (Vec<Placed>, bool) {
-        let output_delay = self.output_delay();
         let Some(clock) = self.clock.as_mut() else {
             return (Vec::new(), false);
         };
-        let actions = clock.heard(cx, output_delay, out);
-        if clock.looped() {
-            if let Some(ended) = self.clock.take() {
-                cx.end(FollowKind::Clock(ended.kind()), UnfollowCause::Loop, out);
-            }
-            return (actions, false);
-        }
-        if clock.tap.source_gone() {
-            if let Some(ended) = self.clock.take() {
-                cx.end(
-                    FollowKind::Clock(ended.kind()),
-                    UnfollowCause::InputGone,
-                    out,
-                );
-            }
-            return (actions, false);
-        }
-        (actions, clock.reopen(graph))
+        let actions = clock.heard(cx, out);
+        (actions, Self::settle(&mut self.clock, cx, graph, out))
     }
 
     /// `Phase::Poll`, for the Machine Control the session follows: reads its
@@ -1064,26 +1076,15 @@ impl MidiState {
         graph: &mut Graph<F>,
         out: &mut Vec<crate::SessionEvent<tutti_graph::NodeKey>>,
     ) -> (Vec<Placed>, bool) {
-        let output_delay = self.output_delay();
         let Some(machine) = self.machine.as_mut() else {
             return (Vec::new(), false);
         };
         let actions = machine
-            .heard(cx, output_delay, out)
+            .heard(cx, out)
             .into_iter()
             .map(ClockAction::at_next_block)
             .collect();
-        if machine.looped() {
-            self.machine = None;
-            cx.end(FollowKind::MachineControl, UnfollowCause::Loop, out);
-            return (actions, false);
-        }
-        if machine.tap.source_gone() {
-            self.machine = None;
-            cx.end(FollowKind::MachineControl, UnfollowCause::InputGone, out);
-            return (actions, false);
-        }
-        (actions, machine.reopen(graph))
+        (actions, Self::settle(&mut self.machine, cx, graph, out))
     }
 
     /// `Phase::Poll`, for the tempo the session follows: reports what
@@ -1098,25 +1099,14 @@ impl MidiState {
         out: &mut Vec<crate::SessionEvent<tutti_graph::NodeKey>>,
     ) -> bool {
         out.extend(self.follow_events.drain(..).map(Into::into));
-        let output_delay = self.output_delay();
         let Some(follow) = self.follow.as_mut() else {
             return false;
         };
         // What the tap holds is read at the scale it was opened at, then the
         // tap is reopened if the graph has been re-prepared at another rate.
-        let heard = follow.heard(output_delay);
+        let heard = follow.heard(cx);
         cx.apply(&heard, out);
-        if follow.looped() {
-            self.follow = None;
-            cx.end(FollowKind::Tempo, UnfollowCause::Loop, out);
-            return false;
-        }
-        if follow.tap.source_gone() {
-            self.follow = None;
-            cx.end(FollowKind::Tempo, UnfollowCause::InputGone, out);
-            return false;
-        }
-        follow.reopen(graph)
+        Self::settle(&mut self.follow, cx, graph, out)
     }
 
     /// The outputs' taps are on one scale of frames, the rate they were opened
@@ -1965,9 +1955,11 @@ impl<F: Float> Midi<'_, F> {
     ///
     /// **A source that is the session's own output ends the follower.** A Flex
     /// Set Tempo that the session's sync node sent (`flex`) and the followed
-    /// input repeats within 50 ms is an echo (a device's thru, a loopback port):
-    /// the follower ends, [`MidiEvent::Unfollowed`] says [`UnfollowCause::Loop`],
-    /// and the base is published again. Without it the echo of a stale tempo
+    /// input repeats within 50 ms (and the input's block) is an echo (a device's
+    /// thru, a loopback port): the follower ends, [`MidiEvent::Unfollowed`] says
+    /// [`UnfollowCause::Loop`], and the base is published again. **A peer that
+    /// mirrors or repeats what the session sent within that window is taken for
+    /// a loop and ends the follower too.** Without it the echo of a stale tempo
     /// would step the tempo back and forth.
     ///
     /// **One follower at a time**: following again replaces the first. The
@@ -2074,8 +2066,9 @@ impl<F: Float> Midi<'_, F> {
     ///
     /// **A source that is the session's own output ends the follower.** A
     /// Start, Continue, Stop, Song Position or MTC Full Message that the
-    /// session's sync node sent and the followed input repeats within 50 ms is
-    /// an echo: the follower ends with [`UnfollowCause::Loop`] (what the echo
+    /// session's sync node sent and the followed input repeats within 50 ms (and
+    /// the input's block) is an echo, and so is a peer that mirrors or repeats
+    /// what the session sent within that window: the follower ends with [`UnfollowCause::Loop`] (what the echo
     /// said is not applied) and the base is published again. Without it each
     /// echoed locate is a locate the session sends and hears again, at the
     /// message rate, and the trim of a Beat Clock follower closes the echo's
@@ -2194,6 +2187,13 @@ impl<F: Float> Midi<'_, F> {
     ///
     /// **A follower whose input node is removed ends**, reported as
     /// [`MidiEvent::Unfollowed`].
+    ///
+    /// **A source that is the session's own output ends the follower.** A
+    /// Machine Control message that the session's sync node sent (`mmc`) and the
+    /// followed input repeats within 50 ms (and the input's block) is an echo,
+    /// and so is a peer that mirrors or repeats what the session sent within
+    /// that window: the follower ends with [`UnfollowCause::Loop`], nothing the
+    /// echo said is done, and the transport is left as it was.
     ///
     /// # Errors
     ///

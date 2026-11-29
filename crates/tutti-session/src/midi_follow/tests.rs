@@ -179,6 +179,7 @@ fn a_tempo_step_lands_on_the_beat_at_its_placed_frame() {
         meter: meter.clone(),
         bases: &bases,
         playhead: Playhead::default(),
+        output_delay: Seconds::ZERO,
     };
     let mut out = Vec::new();
     cx.apply_tempos(&[(Bpm::of(90.0), Frame::new(96_960))], &stand, &mut out);
@@ -323,6 +324,7 @@ fn an_echo_through_an_output_with_latency_is_inside_the_window() {
         tutti_ump::Message::System(tutti_ump::MidiGroup::FIRST, tutti_ump::System::Start).into();
     let sent = [(start, Seconds::new(1.0))];
     let heard = [(start, Seconds::new(1.085))];
-    assert!(EchoGuard::new(None).compare(&sent, &heard, Seconds::new(0.08)));
-    assert!(!EchoGuard::new(None).compare(&sent, &heard, Seconds::ZERO));
+    let hearing = || Hearing::new(tapped().2, None);
+    assert!(hearing().compare(&sent, &heard, Seconds::new(0.08), Seconds::ZERO));
+    assert!(!hearing().compare(&sent, &heard, Seconds::ZERO, Seconds::ZERO));
 }

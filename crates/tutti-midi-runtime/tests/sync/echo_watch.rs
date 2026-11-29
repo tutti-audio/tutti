@@ -35,7 +35,7 @@ fn a_repeat_inside_the_window_is_an_echo_and_outside_it_is_not() {
         let mut watch = EchoWatch::new();
         watch.sent(system(G, System::Start), at(1.0));
         assert_eq!(
-            watch.heard(system(G, System::Start), at(heard)),
+            watch.heard(system(G, System::Start), at(heard), Seconds::ZERO),
             echo,
             "heard at {heard}"
         );
@@ -49,7 +49,7 @@ fn a_repeat_inside_the_window_is_an_echo_and_outside_it_is_not() {
 fn content_must_match() {
     let mut watch = EchoWatch::new();
     assert!(
-        !watch.heard(system(G, System::Start), at(1.0)),
+        !watch.heard(system(G, System::Start), at(1.0), Seconds::ZERO),
         "nothing sent"
     );
     watch.sent(system(G, System::Start), at(2.0));
@@ -57,19 +57,27 @@ fn content_must_match() {
     for ump in full(G, 3) {
         watch.sent(ump, at(2.0));
     }
-    assert!(!watch.heard(system(G, System::Stop), at(2.01)));
-    assert!(!watch.heard(system(G, System::Continue), at(2.01)));
-    assert!(!watch.heard(system(G, System::SongPosition(U14::of(9))), at(2.01)));
+    assert!(!watch.heard(system(G, System::Stop), at(2.01), Seconds::ZERO));
+    assert!(!watch.heard(system(G, System::Continue), at(2.01), Seconds::ZERO));
+    assert!(!watch.heard(
+        system(G, System::SongPosition(U14::of(9))),
+        at(2.01),
+        Seconds::ZERO
+    ));
     let heard: Vec<bool> = full(G, 4)
         .into_iter()
-        .map(|u| watch.heard(u, at(2.01)))
+        .map(|u| watch.heard(u, at(2.01), Seconds::ZERO))
         .collect();
     assert!(heard.iter().all(|&h| !h), "a Full Message of another time");
 
-    assert!(watch.heard(system(G, System::SongPosition(U14::of(8))), at(2.01)));
+    assert!(watch.heard(
+        system(G, System::SongPosition(U14::of(8))),
+        at(2.01),
+        Seconds::ZERO
+    ));
     let heard: Vec<bool> = full(G, 3)
         .into_iter()
-        .map(|u| watch.heard(u, at(2.02)))
+        .map(|u| watch.heard(u, at(2.02), Seconds::ZERO))
         .collect();
     assert_eq!(
         heard,
@@ -84,7 +92,7 @@ fn content_must_match() {
 fn an_echo_may_come_back_on_another_group() {
     let mut watch = EchoWatch::new();
     watch.sent(system(G, System::Continue), at(1.0));
-    assert!(watch.heard(system(OTHER, System::Continue), at(1.01)));
+    assert!(watch.heard(system(OTHER, System::Continue), at(1.01), Seconds::ZERO));
 }
 
 /// **Timing Clocks are never read**: sent and heard at once, a Timing Clock is
@@ -93,7 +101,7 @@ fn an_echo_may_come_back_on_another_group() {
 fn timing_clocks_are_not_read() {
     let mut watch = EchoWatch::new();
     watch.sent(system(G, System::TimingClock), at(1.0));
-    assert!(!watch.heard(system(G, System::TimingClock), at(1.001)));
+    assert!(!watch.heard(system(G, System::TimingClock), at(1.001), Seconds::ZERO));
 }
 
 /// **What left long ago is forgotten**: a hundred Starts sent a second apart
@@ -105,8 +113,8 @@ fn what_left_long_ago_is_forgotten() {
     for second in 0..100 {
         watch.sent(system(G, System::Start), at(f64::from(second)));
     }
-    assert!(watch.heard(system(G, System::Start), at(99.01)));
-    assert!(!watch.heard(system(G, System::Start), at(160.0)));
+    assert!(watch.heard(system(G, System::Start), at(99.01), Seconds::ZERO));
+    assert!(!watch.heard(system(G, System::Start), at(160.0), Seconds::ZERO));
 }
 
 /// **A Flex Set Tempo is an echo when its field is the same**: the tempo the
@@ -117,6 +125,19 @@ fn a_set_tempo_is_an_echo_of_the_same_field() {
         |field: u32| -> Ump { Message::Flex(G, Flex::SetTempo(FlexTempo::new(field))).into() };
     let mut watch = EchoWatch::new();
     watch.sent(tempo(45_112_782), at(1.0));
-    assert!(watch.heard(tempo(45_112_782), at(1.005)));
-    assert!(!watch.heard(tempo(50_000_000), at(1.005)));
+    assert!(watch.heard(tempo(45_112_782), at(1.005), Seconds::ZERO));
+    assert!(!watch.heard(tempo(50_000_000), at(1.005), Seconds::ZERO));
+}
+
+/// **An arrival placed up to a block late is still the echo**: an echo that
+/// left at 1.000 s and was heard at 1.058 s (the window of 50 ms and most of a
+/// 10 ms block late) is matched with the block, and missed without it.
+#[test]
+fn the_window_holds_the_inputs_block() {
+    let block = Seconds::new(0.01);
+    let mut watch = EchoWatch::new();
+    watch.sent(system(G, System::Start), at(1.0));
+    assert!(watch.heard(system(G, System::Start), at(1.058), block));
+    assert!(!watch.heard(system(G, System::Start), at(1.058), Seconds::ZERO));
+    assert!(!watch.heard(system(G, System::Start), at(1.061), block));
 }

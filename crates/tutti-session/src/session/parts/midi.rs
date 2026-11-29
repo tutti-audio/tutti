@@ -162,6 +162,7 @@ impl MidiPart {
             meter: transport.settings().project_meter().clone(),
             bases: &transport.bases,
             playhead,
+            output_delay: self.state.output_delay(),
         };
         let tempo_edited = self.state.follow_phase(&follow, graph, out);
         let (clock_actions, clock_edited) = self.state.clock_phase(&follow, graph, out);

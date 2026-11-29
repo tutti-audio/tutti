@@ -10,6 +10,9 @@ use tutti_units::Seconds;
 const SYSEX_MAX: usize = 16;
 const SYSEX_ROOM: usize = 2 * SYSEX_MAX + 8;
 
+/// How long a sent message is kept: past every window plus block.
+const RETAIN: Seconds = Seconds::new(1.0);
+
 /// A message that is one decision of a clock, not a stream: what an echo of
 /// is told from a source's own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -100,10 +103,13 @@ pub struct EchoWatch {
 }
 
 impl EchoWatch {
-    /// How long after a message left an equal one heard counts as its echo: 50 ms.
-    /// Well above the round trip of a USB or an OS port (a few milliseconds)
-    /// and of a network link on one LAN, and far below how often a person or a
-    /// peer repeats a locate.
+    /// How long after a message left an equal one heard counts as its echo: 50 ms,
+    /// and the block the input places its arrival late by
+    /// ([`heard`](Self::heard)). Well above the round trip of a USB or an OS port
+    /// (a few milliseconds) and of a network link on one LAN, and far below how
+    /// often a person or a peer repeats a locate. What the window does not hold is
+    /// jitter past it, which is no echo of this watch: a wire that is that late is
+    /// a peer.
     pub const WINDOW: Seconds = Seconds::new(0.05);
 
     /// A watch that has seen nothing.
@@ -126,23 +132,27 @@ impl EchoWatch {
     }
 
     /// Whether `ump`, which the follower heard at `at`, is an echo of a message
-    /// the session sent.
-    pub fn heard(&mut self, ump: Ump, at: Seconds) -> bool {
+    /// the session sent: one of equal content that left at most
+    /// [`WINDOW`](Self::WINDOW) plus `block` before it and not after it. `block`
+    /// is the length of the input's block: an input places an arrival at the end
+    /// of the block it came in, up to a block late.
+    pub fn heard(&mut self, ump: Ump, at: Seconds, block: Seconds) -> bool {
         self.forget(at);
         let Some(decision) = self.hearing.read(ump) else {
             return false;
         };
-        self.sent
-            .iter()
-            .any(|&(sent, left)| sent == decision && left <= at)
+        self.sent.iter().any(|&(sent, left)| {
+            sent == decision && left <= at && at - left <= Self::WINDOW + block
+        })
     }
 
-    /// Drops what left more than a window before `at`.
+    /// Drops what left more than [`RETAIN`] before `at`: far past any window and
+    /// block.
     fn forget(&mut self, at: Seconds) {
         while self
             .sent
             .front()
-            .is_some_and(|&(_, left)| at - left > Self::WINDOW)
+            .is_some_and(|&(_, left)| at - left > RETAIN)
         {
             self.sent.pop_front();
         }
