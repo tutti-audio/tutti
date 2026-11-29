@@ -1668,10 +1668,15 @@ impl HostedPlugin {
 
     /// The IPC timeouts the plugin was loaded with, which bound its loops' round trips; the
     /// defaults for a plugin with no origin (one the host inserted in process).
-    fn timeouts(&self) -> tutti_plugin_types::Timeouts {
+    pub(crate) fn timeouts(&self) -> tutti_plugin_types::Timeouts {
         self.reloadable
             .as_ref()
             .map_or_else(Default::default, |r| r.origin.config.timeouts)
+    }
+
+    /// Whether the plugin runs in this process.
+    pub(crate) fn runs_in_process(&self) -> bool {
+        self.placement == Placement::InProcess
     }
 
     /// Asks for the parameters to be read again (the plugin announced a
@@ -1721,14 +1726,22 @@ pub struct Plugin<'a> {
     node: NodeKey,
     hosted: &'a HostedPlugin,
     figures: Figures,
+    /// The session's deadlines, for a question asked of a plugin in this process.
+    timer: &'a tutti_platform::Timer,
 }
 
 impl<'a> Plugin<'a> {
-    pub(crate) fn new(node: NodeKey, hosted: &'a HostedPlugin, figures: Figures) -> Self {
+    pub(crate) fn new(
+        node: NodeKey,
+        hosted: &'a HostedPlugin,
+        figures: Figures,
+        timer: &'a tutti_platform::Timer,
+    ) -> Self {
         Self {
             node,
             hosted,
             figures,
+            timer,
         }
     }
 
@@ -1869,7 +1882,7 @@ impl<'a> Plugin<'a> {
     /// it announces a rescan, and the value of each, kept current from what the
     /// plugin reports and the host sets.
     pub fn params(&self) -> PluginParams<'a> {
-        PluginParams::new(self.node, self.hosted)
+        PluginParams::new(self.node, self.hosted, self.timer)
     }
 
     /// The target of what the host tells the plugin about the track it sits on.
@@ -2057,7 +2070,14 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
         self.graph
             .plugins
             .get(&node)
-            .map(|hosted| Plugin::new(node, hosted, self.graph.plugin_figures(node)))
+            .map(|hosted| {
+                Plugin::new(
+                    node,
+                    hosted,
+                    self.graph.plugin_figures(node),
+                    &self.plugins.timer,
+                )
+            })
             .ok_or_else(|| crate::NoSuchNode::new(node))
     }
 
@@ -2085,10 +2105,14 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
 
     /// Every hosted plugin, in node order.
     pub fn plugins(&self) -> impl Iterator<Item = Plugin<'_>> {
-        self.graph
-            .plugins
-            .iter()
-            .map(|(&node, hosted)| Plugin::new(node, hosted, self.graph.plugin_figures(node)))
+        self.graph.plugins.iter().map(|(&node, hosted)| {
+            Plugin::new(
+                node,
+                hosted,
+                self.graph.plugin_figures(node),
+                &self.plugins.timer,
+            )
+        })
     }
 
     /// Lands a finished snapshot: the plugin's last snapshot becomes it. A

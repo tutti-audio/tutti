@@ -218,6 +218,9 @@ pub(crate) struct PluginPart {
     /// The session's executor, reached by the loads and loops this session queues
     /// without keeping it alive: a task upgrades it only to spawn.
     pub(crate) executor: WeakExecutor,
+    /// The session executor's deadlines, which bound a question asked of a plugin in
+    /// this process (`ParamAnswer`); it keeps nothing of the executor alive.
+    pub(crate) timer: tutti_platform::Timer,
     /// What the plugin loops sent back, drained by `Phase::Plugins`.
     pub(crate) inbox: Inbox,
     /// The loops' tasks in flight, which a close waits for.
@@ -249,6 +252,7 @@ impl PluginPart {
                 render_mode: RenderModeState::default(),
                 work,
                 executor: executor.downgrade(),
+                timer: executor.timer(),
                 inbox: Inbox::new(),
                 tasks,
                 main_work,

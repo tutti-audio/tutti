@@ -17,7 +17,8 @@ pub enum ParamAskError {
     #[error("the plugin is lost")]
     Lost,
     /// The plugin did not answer in time: out of process the query deadline
-    /// passed; in process the main thread that runs the question does not run.
+    /// passed. (In process the question waits for the main thread, and the
+    /// session's own deadline ends it.)
     #[error("the plugin did not answer in time")]
     Stalled,
     /// The plugin has no answer: it does not declare the parameter, or its

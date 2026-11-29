@@ -183,45 +183,39 @@ where
 
     /// `work` on the plugin on the main thread, answered into an [`Answer`]
     /// and never waited for: at once when this is the main thread, else by the
-    /// main-thread job queued here, which the main thread's next tick runs.
-    /// `unreachable` is the answer when the collector has never run (no main
-    /// thread to hop to); a job dropped unrun cancels the answer.
+    /// main-thread job queued here, which the main thread's next tick runs, the
+    /// first one included: a question asked before any tick stays pending until
+    /// it, as a served plugin's does until its reply. Nothing here bounds the
+    /// wait: the session's timer does, for a parameter question. A job dropped unrun cancels the answer.
     fn on_main_answer<R: Send + 'static>(
         &self,
         work: impl FnOnce(MainThreadMarker, &mut Instance<L>) -> R + Send + 'static,
-        unreachable: R,
     ) -> Answer<R> {
         let (tx, answer) = Answer::channel();
         if let Some(main) = MainThreadMarker::new() {
             // The receiver is held here: the send cannot fail.
             drop(tx.send(work(main, &mut self.inner.lock())));
-        } else if self.work.is_pumped() {
+        } else {
             let inner = Arc::clone(&self.inner);
             self.work.defer(move |main| {
                 // A dropped receiver has no one to tell.
                 drop(tx.send(work(main, &mut inner.lock())));
             });
-        } else {
-            drop(tx.send(unreachable));
         }
         answer
     }
 
     /// A question about a parameter, answered by the plugin's `Control`:
-    /// [`ParamAskError::Lost`] for a lost plugin, [`Unsupported`](ParamAskError::Unsupported)
-    /// when `ask` has no figure, and [`Stalled`](ParamAskError::Stalled) when no
-    /// main thread runs the question.
+    /// [`ParamAskError::Lost`] for a lost plugin and
+    /// [`Unsupported`](ParamAskError::Unsupported) when `ask` has no figure.
     fn ask_parameter<R: Send + 'static>(
         &self,
         ask: impl FnOnce(MainThreadMarker, &mut dyn Control) -> Option<R> + Send + 'static,
     ) -> Answer<Result<R, ParamAskError>> {
-        self.on_main_answer(
-            move |main, instance| match instance.control() {
-                None => Err(ParamAskError::Lost),
-                Some(control) => ask(main, control).ok_or(ParamAskError::Unsupported),
-            },
-            Err(ParamAskError::Stalled),
-        )
+        self.on_main_answer(move |main, instance| match instance.control() {
+            None => Err(ParamAskError::Lost),
+            Some(control) => ask(main, control).ok_or(ParamAskError::Unsupported),
+        })
     }
 
     /// Queues the main-thread job that tells the plugin's edit controller of
@@ -311,26 +305,20 @@ where
     /// plugin's value, read first so a block between the two is not missed.
     fn parameter_value(&self, id: ParamId) -> Answer<Option<PluginValue>> {
         let post = self.edits.clone();
-        self.on_main_answer(
-            move |main, instance| {
-                let pending = pending_writes(&post, instance.writes()?);
-                let plugin = instance.control()?.parameter(main, id)?;
-                Some(PluginValue {
-                    plugin,
-                    pending: pending
-                        .into_iter()
-                        .find_map(|(known, value)| (known == id).then_some(value)),
-                })
-            },
-            None,
-        )
+        self.on_main_answer(move |main, instance| {
+            let pending = pending_writes(&post, instance.writes()?);
+            let plugin = instance.control()?.parameter(main, id)?;
+            Some(PluginValue {
+                plugin,
+                pending: pending
+                    .into_iter()
+                    .find_map(|(known, value)| (known == id).then_some(value)),
+            })
+        })
     }
 
     fn parameter_descriptors(&self) -> Answer<Option<Vec<ParameterInfo>>> {
-        self.on_main_answer(
-            |main, instance| Some(instance.control()?.parameters(main)),
-            None,
-        )
+        self.on_main_answer(|main, instance| Some(instance.control()?.parameters(main)))
     }
 
     fn parameter_normalized(
@@ -794,24 +782,30 @@ mod off_main_tests {
         assert_eq!(value.map(|v| v.plugin.get()), Some(0.75));
     }
 
-    /// **With a collector that has never run, an off-main call answers
-    /// "unavailable" and queues nothing**: it waits for no main thread.
+    /// **With a collector that has never run, an off-main call that waits for the
+    /// main thread answers "unavailable" and queues nothing, and a question is
+    /// queued and answered by the first pump.**
     #[test]
-    fn a_never_run_collector_gets_the_unavailable_answer_and_queues_nothing() {
+    fn a_never_run_collector_refuses_the_wait_and_queues_the_question() {
         let (collector, work) = MainWork::new();
         let (_unit, handle) = load(&work);
         let id = ParamId::new(1);
         let (state, value) = std::thread::spawn(move || {
             (
                 handle.save_state(StateUse::Project),
-                futures_lite::future::block_on(handle.parameter_value(id)).flatten(),
+                handle.parameter_value(id),
             )
         })
         .join()
         .expect("the job returns");
         assert!(matches!(state, Err(StateError::Unavailable)), "{state:?}");
-        assert_eq!(value, None);
-        assert_eq!(collector.run(main_thread()), 0, "nothing was queued");
+        assert_eq!(collector.run(main_thread()), 1, "the question was queued");
+        assert_eq!(
+            futures_lite::future::block_on(value)
+                .flatten()
+                .map(|v| v.plugin.get()),
+            Some(0.75)
+        );
     }
 
     /// **The parameter reads answer on the main thread**: the catalog lists
@@ -1063,33 +1057,51 @@ mod off_main_tests {
             "there is no process to end"
         );
     }
-    /// **The rest of the calls have the same unavailable answer when nothing
-    /// pumps the main thread**: the catalog is `None`, a question stalls, a render
-    /// mode is refused (`false`), never a default that looks like an answer.
-    /// (The advisory runs on the main thread too: it answers `Dropped`.)
+    /// **The calls that wait for the main thread refuse when nothing has ever
+    /// pumped it, and the questions stay pending until the first pump answers
+    /// them**: a render mode is refused (`false`) and the advisory is `Dropped`,
+    /// never a default that looks like an answer, while the catalog, the text and
+    /// the parse are asked and answered by the pump that comes, as a served
+    /// plugin's are by its reply.
     #[test]
-    fn an_unpumped_main_thread_refuses_the_other_calls_too() {
-        let (_collector, work) = MainWork::new();
+    fn an_unpumped_main_thread_refuses_the_calls_it_waits_for_and_answers_the_questions_at_its_first_pump()
+     {
+        let (collector, work) = MainWork::new();
         let (_unit, handle) = load(&work);
         let (catalog, text, from_text, mode, automation) = std::thread::spawn(move || {
             (
-                futures_lite::future::block_on(handle.parameter_descriptors()).flatten(),
-                futures_lite::future::block_on(
-                    handle.parameter_text(ParamId::new(1), Normalized::of(0.5)),
-                ),
-                futures_lite::future::block_on(
-                    handle.parameter_value_from_text(ParamId::new(1), "0.5"),
-                ),
+                handle.parameter_descriptors(),
+                handle.parameter_text(ParamId::new(1), Normalized::of(0.75)),
+                handle.parameter_value_from_text(ParamId::new(1), "0.5"),
                 handle.announce_render_mode(RenderMode::Offline),
                 handle.set_automation_mode(AutomationMode::Off),
             )
         })
         .join()
         .expect("the job returns");
-        assert!(catalog.is_none());
-        assert_eq!(text, Some(Err(ParamAskError::Stalled)));
-        assert_eq!(from_text, Some(Err(ParamAskError::Stalled)));
         assert!(!mode);
         assert_eq!(automation, Err(AutomationModeError::Dropped));
+        // Asked before any pump: nothing has answered yet.
+        let mut text = std::pin::pin!(text);
+        assert_eq!(
+            futures_lite::future::block_on(futures_lite::future::poll_once(&mut text)),
+            None,
+            "pending, not refused"
+        );
+        collector.run(main_thread());
+        assert!(
+            futures_lite::future::block_on(catalog)
+                .flatten()
+                .is_some_and(|list| list.iter().any(|p| p.id() == ParamId::new(1)))
+        );
+        assert!(matches!(
+            futures_lite::future::block_on(text),
+            Some(Ok(t)) if t.contains("0.75")
+        ));
+        // The plugin's own parser answers, whether it reads the figure or not.
+        assert!(matches!(
+            futures_lite::future::block_on(from_text),
+            Some(Ok(_) | Err(ParamAskError::Unsupported))
+        ));
     }
 }

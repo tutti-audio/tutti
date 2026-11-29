@@ -283,7 +283,7 @@ impl Hosting {
 /// # What each call costs
 ///
 /// Nothing in a method's signature says whether it touches the plugin, so the
-/// surface divides into three tiers that a caller has to know about. Getting
+/// surface divides into four tiers that a caller has to know about. Getting
 /// this wrong is not a slow frame — it is a **ten-second** one.
 ///
 /// **Free.** [`descriptor`](Self::descriptor), [`loaded`](Self::loaded),
@@ -302,15 +302,27 @@ impl Hosting {
 /// [`set_automation_mode`](Self::set_automation_mode) does not wait either; it
 /// answers at once whether the push was accepted.
 ///
+/// **Questions.** [`parameter_text`](Self::parameter_text),
+/// [`parameter_value_from_text`](Self::parameter_value_from_text),
+/// [`parameter_plain`](Self::parameter_plain) and
+/// [`parameter_normalized`](Self::parameter_normalized) queue the question and
+/// return an [`Answer`], a future that resolves when the plugin replies: a
+/// plugin in a plugin server at its reply or at the five-second query deadline,
+/// one in this process at the main thread's next tick (at once when the call is
+/// made on it), the first tick included, so a question asked before any tick
+/// waits for it. Nothing here bounds that wait in process; the session does, by
+/// the same deadline (`tutti-session`'s `ParamAnswer`).
+///
 /// **Blocking round-trips.** [`AnyThread::save_state`],
-/// [`load_state`](Self::load_state), the parameter catalog,
-/// [`presets`](Self::presets),
+/// [`load_state`](Self::load_state), [`presets`](Self::presets),
 /// [`load_preset`](Self::load_preset), [`current_preset`](Self::current_preset)
-/// and [`AnyThread::set_render_mode`] wait for the reply. An out-of-process plugin's answer is bounded by five seconds
-/// for the parameter and preset calls and ten for state, a wedged plugin
-/// spending the whole timeout before returning `None`. An in-process plugin
-/// answers at once on the main thread; off it the call waits up to two
-/// seconds for the main thread's next tick.
+/// and [`AnyThread::set_render_mode`] wait for the reply, and so does the
+/// parameter catalog until its calls are retyped. An out-of-process plugin's
+/// answer is bounded by five seconds for the parameter and preset calls and ten
+/// for state, a wedged plugin spending the whole timeout before returning
+/// `None`. An in-process plugin answers at once on the main thread; off it the
+/// call waits up to two seconds for the main thread's next tick, and answers
+/// "unavailable" at once when no tick has ever run.
 ///
 /// The last group is why this type is `Send + Sync + Clone`: clone the handle
 /// into whatever the host already uses for off-thread work and call it there.
@@ -318,9 +330,9 @@ impl Hosting {
 /// `pool.spawn(async move { handle.save_state(StateUse::Project) })` — polled next
 /// frame.
 ///
-/// These are deliberately **not** `async` and do not return futures. That would
-/// put an executor choice inside a library that needs none, and would not save
-/// a host any work: the reply arrives on a channel, so a future
+/// The blocking group is deliberately **not** `async` and returns no futures.
+/// That would put an executor choice inside a library that needs none, and would
+/// not save a host any work: the reply arrives on a channel, so a future
 /// would have to be driven by *something* — which is the same something that
 /// can run the blocking call directly.
 #[derive(Clone)]
@@ -381,7 +393,9 @@ impl PluginHandle {
     /// A handle over the client of a plugin in a plugin-server process, which
     /// adds its refresh sink and server pid below. `backend` is the client's
     /// [`AnyThread`] and [`Health`], `params` its parameter calls, and `control`
-    /// the main-thread route.
+    /// the main-thread route. `backend` and `params` are two objects because the
+    /// served backend announces a render mode through the plugin's lifecycle,
+    /// which the bridge's own parameter calls do not.
     pub fn out_of_process<B: AnyThread + Health + 'static>(
         backend: Arc<B>,
         params: Arc<dyn OutOfProcessParams>,
