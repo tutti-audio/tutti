@@ -422,6 +422,17 @@ impl<'a, F: Float> Io<'a, F> {
         }
     }
 
+    /// Counts `record` (a plugin's line) in this call's log loss, the count a
+    /// record past the call's slots goes to: a line the node held no room to
+    /// [`log_line`](Self::log_line). A line the filter would not take is not
+    /// counted. Audio thread: one add.
+    #[inline]
+    pub fn count_lost_line(&self, record: &RtRecord) {
+        if let Some(log) = self.log {
+            log.lose(record);
+        }
+    }
+
     #[inline]
     fn log_to(
         &self,
