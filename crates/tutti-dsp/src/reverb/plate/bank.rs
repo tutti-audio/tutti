@@ -33,8 +33,7 @@
 //! stored as a complement.
 
 use crate::BlockMismatch;
-use crate::block::expect_output_width;
-use tutti_buffers::MAX_CHANNELS;
+use crate::block::{MixdownBlock, stereo_planes};
 use tutti_buffers::{Float, InputOutput};
 use tutti_units::{Hz, ReadPosition, SampleRate, SampleSpan, Samples, Seconds, Tail};
 
@@ -436,20 +435,13 @@ impl<F: Float + Lerp> PlateBank<F> {
         block: &mut InputOutput<'_, F>,
     ) -> Result<(), BlockMismatch> {
         // Any input is mixed down to the one wet signal, which is a stereo pair.
-        expect_output_width(block, 2)?;
-        let frames = block.frames().get();
-        let (input, mut output) = block.split();
-        let width = input.channels();
-        let xs: [&[F]; MAX_CHANNELS] = core::array::from_fn(|c| {
-            if c < width {
-                &input.plane(c).samples()[..frames]
-            } else {
-                &[]
-            }
-        });
-        let mut planes = output.iter_mut();
-        let mut left = planes.next().map(|p| &mut p.into_samples_mut()[..frames]);
-        let mut right = planes.next().map(|p| &mut p.into_samples_mut()[..frames]);
+        let MixdownBlock {
+            xs,
+            width,
+            frames,
+            mut output,
+        } = MixdownBlock::new(block)?;
+        let (mut left, mut right) = stereo_planes(&mut output, frames);
 
         if ramps.decay.target() == F::ZERO {
             for y in left.iter_mut().chain(right.iter_mut()) {

@@ -6,11 +6,9 @@ use core::f64::consts::PI;
 
 use tutti_units::{Db, Hz, SampleRate};
 
-use super::analog::{PassbandRipple, Poles, Stage, StopbandAttenuation, push_stage};
-use super::butterworth::check_cutoff;
+use super::analog::{PassbandRipple, Poles, Stage, StopbandAttenuation, design_prototype};
 use super::{ButterworthOrder, CutResponse, Sos, SosError};
 use crate::Complex64;
-use crate::design::prewarp;
 
 /// A Chebyshev type I filter, described without a sample rate: equiripple in the passband,
 /// monotone in the stopband, `|H|^2 = 1 / (1 + e^2 c(w / wc)^2)` for the Chebyshev
@@ -46,9 +44,9 @@ impl ChebyshevI {
     ///
     /// [`SosError::CutoffOutOfRange`] for a cutoff outside `(0, Nyquist)`.
     pub fn design(&self, cutoff: Hz, rate: SampleRate) -> Result<Sos, SosError> {
-        let mut sos = Sos::new(Vec::with_capacity(usize::from(self.order.get())), rate);
-        self.design_into(cutoff, rate, &mut sos)?;
-        Ok(sos)
+        Sos::designed(usize::from(self.order.get()), rate, |sos| {
+            self.design_into(cutoff, rate, sos)
+        })
     }
 
     /// [`design`](Self::design) into `into`, reusing its sections' storage: no allocation
@@ -63,32 +61,16 @@ impl ChebyshevI {
         rate: SampleRate,
         into: &mut Sos,
     ) -> Result<(), SosError> {
-        let g = prewarp(check_cutoff(cutoff, rate)?, rate);
-        into.rate = rate;
-        into.sections.clear();
         let n = usize::from(self.order.get());
         let a = libm::asinh(1.0 / ripple_epsilon(self.ripple.get())) / n as f64;
         let dc = dc_gain(n, self.ripple.get());
-        let (sinh, cosh) = (libm::sinh(a), libm::cosh(a));
-        if n % 2 == 1 {
-            let stage = Stage {
-                poles: Poles::Real(-sinh),
-                zero: None,
-                dc: 1.0,
-            };
-            push_stage(into, self.response, g, stage);
-        }
-        for k in (1..=n / 2).rev() {
-            let theta = chebyshev_angle(k, n);
-            let pole = Complex64::new(-sinh * libm::sin(theta), cosh * libm::cos(theta));
-            let stage = Stage {
-                poles: Poles::Pair(pole),
+        design_prototype(into, self.response, cutoff, rate, n, -libm::sinh(a), |k| {
+            Stage {
+                poles: Poles::Pair(type_one_pole(a, k, n).1),
                 zero: None,
                 dc,
-            };
-            push_stage(into, self.response, g, stage);
-        }
-        Ok(())
+            }
+        })
     }
 }
 
@@ -130,9 +112,9 @@ impl ChebyshevII {
     ///
     /// [`SosError::CutoffOutOfRange`] for a cutoff outside `(0, Nyquist)`.
     pub fn design(&self, cutoff: Hz, rate: SampleRate) -> Result<Sos, SosError> {
-        let mut sos = Sos::new(Vec::with_capacity(usize::from(self.order.get())), rate);
-        self.design_into(cutoff, rate, &mut sos)?;
-        Ok(sos)
+        Sos::designed(usize::from(self.order.get()), rate, |sos| {
+            self.design_into(cutoff, rate, sos)
+        })
     }
 
     /// [`design`](Self::design) into `into`, reusing its sections' storage: no allocation
@@ -147,34 +129,31 @@ impl ChebyshevII {
         rate: SampleRate,
         into: &mut Sos,
     ) -> Result<(), SosError> {
-        let g = prewarp(check_cutoff(cutoff, rate)?, rate);
-        into.rate = rate;
-        into.sections.clear();
         let n = usize::from(self.order.get());
         // The inverse of the type I poles with e = sqrt(10^(A/10) - 1) in place of 1 / e.
         let power = self.attenuation.get().to_amplitude().get().powi(2);
         let a = libm::asinh(libm::sqrt(power - 1.0)) / n as f64;
-        let (sinh, cosh) = (libm::sinh(a), libm::cosh(a));
-        if n % 2 == 1 {
-            let stage = Stage {
-                poles: Poles::Real(-1.0 / sinh),
-                zero: None,
-                dc: 1.0,
-            };
-            push_stage(into, self.response, g, stage);
-        }
-        for k in (1..=n / 2).rev() {
-            let theta = chebyshev_angle(k, n);
-            let type_one = Complex64::new(-sinh * libm::sin(theta), cosh * libm::cos(theta));
-            let stage = Stage {
+        let real = -1.0 / libm::sinh(a);
+        design_prototype(into, self.response, cutoff, rate, n, real, |k| {
+            let (theta, type_one) = type_one_pole(a, k, n);
+            Stage {
                 poles: Poles::Pair(Complex64::new(1.0, 0.0) / type_one),
                 zero: Some(1.0 / libm::cos(theta)),
                 dc: 1.0,
-            };
-            push_stage(into, self.response, g, stage);
-        }
-        Ok(())
+            }
+        })
     }
+}
+
+/// The `k`-th type I pole of order `n` for `a = asinh(1 / e) / n`, with the angle `theta` of
+/// its Chebyshev root.
+fn type_one_pole(a: f64, k: usize, n: usize) -> (f64, Complex64) {
+    let theta = chebyshev_angle(k, n);
+    let pole = Complex64::new(
+        -libm::sinh(a) * libm::sin(theta),
+        libm::cosh(a) * libm::cos(theta),
+    );
+    (theta, pole)
 }
 
 /// `(2k - 1) pi / 2N`: the angle of the `k`-th Chebyshev root.

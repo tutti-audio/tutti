@@ -26,7 +26,7 @@ use tutti_buffers::{Float, InputOutput, Mono, Planes};
 use tutti_units::{CompressionRatio, Db, Hz, Q, SampleRate, Seconds};
 
 use super::curves::{db_gain, gain_reduction, level_db};
-use super::gain_pass::{CHUNK, GAIN_RAMP, MAX_KNEE, floored};
+use super::gain_pass::{GAIN_RAMP, MAX_KNEE, floored, for_chunks, scale_by_gains};
 use super::key_filter::{KeyFilter, KeyPath};
 use crate::follower::{Follower, Smoothed};
 use crate::{Lerp, Ramp, SimdLanes, Steps};
@@ -281,42 +281,23 @@ impl<F: Float + SimdLanes + Lerp> CompressorBank<F> {
         let d = self.detector;
         let threshold_set = F::from_unit(d.threshold);
         let blended = self.makeup.blended_frames(frames);
-        let taken = self.makeup.steps_taken();
-        let mut gains = [F::ZERO; CHUNK];
-        let mut start = 0;
-        while start < frames {
-            let n = (frames - start).min(CHUNK);
-            let end = start + n;
-            let gains = &mut gains[..n];
+        for_chunks(frames, |chunk, gains| {
             // The key's level: the loudest channel at each frame, after the key filter.
-            self.key.levels(&key, start..end, gains);
+            self.key.levels(&key, chunk.clone(), gains);
             for (k, g) in gains.iter_mut().enumerate() {
-                let i = start + k;
+                let i = chunk.start + k;
                 let threshold = signals
                     .threshold
                     .and_then(|l| l.samples().get(i))
                     .copied()
                     .filter(|t| t.is_finite())
                     .unwrap_or(threshold_set);
-                let makeup = if i < blended {
-                    self.makeup
-                        .at(taken.saturating_add(1).saturating_add(i as u32))
-                } else {
-                    self.makeup.target()
-                };
+                let makeup = self.makeup.at_frame(i, blended);
                 *g = d.frame(&mut self.reduction, *g, threshold, makeup);
                 self.deepest = self.deepest.max(self.reduction.value());
             }
-            for c in 0..width {
-                let xs = &input.plane(c).samples()[start..end];
-                let mut plane = output.plane_mut(c);
-                let ys = &mut plane.samples_mut()[start..end];
-                for ((y, &x), &g) in ys.iter_mut().zip(xs).zip(gains.iter()) {
-                    *y = x * g;
-                }
-            }
-            start = end;
-        }
+            scale_by_gains(&input, &mut output, width, chunk, gains);
+        });
         self.makeup
             .advance(u32::try_from(frames).unwrap_or(u32::MAX));
         Ok(())

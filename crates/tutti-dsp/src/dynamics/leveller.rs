@@ -51,7 +51,7 @@ use tutti_buffers::{Float, InputOutput, Planes, PlanesMut};
 use tutti_units::{Db, SampleRate, Samples, Seconds};
 
 use super::curves::db_gain;
-use super::gain_pass::{CHUNK, floored};
+use super::gain_pass::{CHUNK, floored, scale_by_gains};
 use crate::follower::{Follower, Smoothed};
 use crate::{ChannelWeights, Ramp, SimdLanes, SosBank, SosCoefficients};
 
@@ -410,14 +410,7 @@ impl<F: Float + SimdLanes> LevellerBank<F> {
                 }
                 *g = self.gain_frame();
             }
-            for c in 0..width {
-                let xs = &input.plane(c).samples()[start..end];
-                let mut plane = output.plane_mut(c);
-                let ys = &mut plane.samples_mut()[start..end];
-                for ((y, &x), &g) in ys.iter_mut().zip(xs).zip(&gains[..n]) {
-                    *y = x * g;
-                }
-            }
+            scale_by_gains(&input, &mut output, width, start..end, &gains[..n]);
             start = end;
         }
         Ok(())

@@ -7,7 +7,7 @@ use core::f64::consts::PI;
 
 use tutti_units::{Hz, Normalized, SampleRate};
 
-use super::analog::{PassbandRipple, Poles, Stage, StopbandAttenuation, push_stage};
+use super::analog::{PassbandRipple, Poles, Stage, StopbandAttenuation, design_prototype};
 use super::butterworth::check_cutoff;
 use super::chebyshev::{dc_gain, ripple_epsilon};
 use super::jacobi::{Modulus, cd, complete_k, incomplete_k, sn_cn_dn};
@@ -127,9 +127,9 @@ impl Elliptic {
     ///
     /// [`SosError::CutoffOutOfRange`] for a cutoff outside `(0, Nyquist)`.
     pub fn design(&self, cutoff: Hz, rate: SampleRate) -> Result<Sos, SosError> {
-        let mut sos = Sos::new(Vec::with_capacity(usize::from(self.order.get())), rate);
-        self.design_into(cutoff, rate, &mut sos)?;
-        Ok(sos)
+        Sos::designed(usize::from(self.order.get()), rate, |sos| {
+            self.design_into(cutoff, rate, sos)
+        })
     }
 
     /// [`design`](Self::design) into `into`, reusing its sections' storage: no allocation
@@ -144,10 +144,7 @@ impl Elliptic {
         rate: SampleRate,
         into: &mut Sos,
     ) -> Result<(), SosError> {
-        let g = prewarp(check_cutoff(cutoff, rate)?, rate);
         let (m, k1) = self.moduli();
-        into.rate = rate;
-        into.sections.clear();
         let n = usize::from(self.order.get());
         let k = complete_k(m);
         // The imaginary part of the pole argument, from sn(j y, k1) = j / e_ripple.
@@ -160,28 +157,18 @@ impl Elliptic {
         // The functions of the imaginary argument are read in the complementary modulus.
         let (s1, c1, d1) = sn_cn_dn(y, m.complement());
         let dc = dc_gain(n, self.tolerances.ripple.get());
-        if n % 2 == 1 {
-            let stage = Stage {
-                poles: Poles::Real(-s1 / c1),
-                zero: None,
-                dc: 1.0,
-            };
-            push_stage(into, self.response, g, stage);
-        }
-        for i in (1..=n / 2).rev() {
+        design_prototype(into, self.response, cutoff, rate, n, -s1 / c1, |i| {
             let x = (2 * i - 1) as f64 / n as f64 * k;
             let zero = 1.0 / (m.k() * cd(x, m));
             // p = j sn(x + K - j y, k), by the addition formula with the imaginary argument in k'.
             let (s, c, d) = sn_cn_dn(x + k, m);
             let denominator = c1 * c1 + m.k() * m.k() * s * s * s1 * s1;
             let pole = Complex64::new(c * d * s1 * c1, s * d1) / denominator;
-            let stage = Stage {
+            Stage {
                 poles: Poles::Pair(pole),
                 zero: Some(zero),
                 dc,
-            };
-            push_stage(into, self.response, g, stage);
-        }
-        Ok(())
+            }
+        })
     }
 }

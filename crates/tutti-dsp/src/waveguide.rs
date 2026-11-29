@@ -19,7 +19,7 @@
 //! time, the average's loss apart. A frequency is held between the string's lowest and `fs / 8`.
 
 use crate::BlockMismatch;
-use crate::block::expect_widths;
+use crate::block::tick_channels;
 use core::num::NonZeroUsize;
 use tutti_buffers::{ChannelLayout, Float, InputOutput};
 use tutti_units::{Feedback, Hz, Normalized, SampleRate, SampleSpan, Samples, Seconds, Tail};
@@ -244,18 +244,7 @@ impl<F: Float> WaveguideBank<F> {
     ///
     /// [`BlockMismatch`] when the block's input or output is not the bank's width in channels.
     pub fn process(&mut self, block: &mut InputOutput<'_, F>) -> Result<(), BlockMismatch> {
-        let width = self.strings.len();
-        expect_widths(block, width, width)?;
-        let frames = block.frames().get();
-        let (input, mut output) = block.split();
-        for (c, string) in self.strings.iter_mut().enumerate().take(width) {
-            let x = &input.plane(c).samples()[..frames];
-            let mut plane = output.plane_mut(c);
-            for (y, &x) in plane.samples_mut()[..frames].iter_mut().zip(x) {
-                *y = string.tick(x);
-            }
-        }
-        Ok(())
+        tick_channels(block, &mut self.strings, |string, x| string.tick(x))
     }
 }
 

@@ -37,7 +37,7 @@ use tutti_buffers::{Float, InputOutput, Mono, Planes};
 use tutti_units::{Amplitude, CompressionRatio, Db, Hz, Q, SampleRate, Seconds};
 
 use super::curves::{db_gain, gate_gain_at, level_db};
-use super::gain_pass::{CHUNK, GAIN_RAMP, floored};
+use super::gain_pass::{GAIN_RAMP, floored, for_chunks, scale_by_gains};
 use super::key_filter::{KeyFilter, KeyPath};
 use crate::follower::{Follower, Smoothed};
 use crate::{Lerp, Ramp, SimdLanes, Steps};
@@ -280,18 +280,12 @@ impl<F: Float + SimdLanes + Lerp> GateBank<F> {
         let threshold = F::from_unit(d.threshold);
         let threshold_db = F::from_unit(d.threshold_db);
         let blended = self.range.blended_frames(frames);
-        let taken = self.range.steps_taken();
         let held = db_gain(self.range.target());
-        let mut gains = [F::ZERO; CHUNK];
-        let mut start = 0;
-        while start < frames {
-            let n = (frames - start).min(CHUNK);
-            let end = start + n;
-            let gains = &mut gains[..n];
+        for_chunks(frames, |chunk, gains| {
             // The key's level: the loudest channel at each frame, after the key filter.
-            self.key.levels(&key, start..end, gains);
+            self.key.levels(&key, chunk.clone(), gains);
             for (k, g) in gains.iter_mut().enumerate() {
-                let i = start + k;
+                let i = chunk.start + k;
                 let level = *g;
                 let (open, threshold_db) = match signals
                     .threshold
@@ -303,10 +297,7 @@ impl<F: Float + SimdLanes + Lerp> GateBank<F> {
                     None => (opens(level, threshold, d.silence_opens), threshold_db),
                 };
                 let range = if i < blended {
-                    db_gain(
-                        self.range
-                            .at(taken.saturating_add(1).saturating_add(i as u32)),
-                    )
+                    db_gain(self.range.at_frame(i, blended))
                 } else {
                     held
                 };
@@ -326,16 +317,8 @@ impl<F: Float + SimdLanes + Lerp> GateBank<F> {
                 }
                 *g = gate_gain_at(self.follower.value(), range);
             }
-            for c in 0..width {
-                let xs = &input.plane(c).samples()[start..end];
-                let mut plane = output.plane_mut(c);
-                let ys = &mut plane.samples_mut()[start..end];
-                for ((y, &x), &g) in ys.iter_mut().zip(xs).zip(gains.iter()) {
-                    *y = x * g;
-                }
-            }
-            start = end;
-        }
+            scale_by_gains(&input, &mut output, width, chunk, gains);
+        });
         self.range
             .advance(u32::try_from(frames).unwrap_or(u32::MAX));
         Ok(())

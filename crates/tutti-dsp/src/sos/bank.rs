@@ -6,7 +6,7 @@ use crate::block::expect_widths;
 use tutti_buffers::ChannelLayout;
 use tutti_buffers::{Float, InputOutput, Planes, PlanesMut};
 
-use super::{Sos, svf_form};
+use super::Sos;
 use crate::{Lerp, Ramp, SimdLanes, SvfCoefficients, svf_step};
 
 /// The most sections a [`SosCoefficients`] holds: a 31-band graphic equalizer's.
@@ -25,15 +25,16 @@ impl<F: Float + SimdLanes> SosCoefficients<F> {
     /// `None` for a cascade of more than [`MAX_SECTIONS`] sections.
     #[must_use]
     pub fn new(sos: &Sos) -> Option<Self> {
-        let sections = sos.sections();
-        if sections.len() > MAX_SECTIONS {
+        let forms = sos.svf_forms();
+        let len = forms.len();
+        if len > MAX_SECTIONS {
             return None;
         }
         let mut set = Self::THROUGH;
-        for (to, b) in set.sections.iter_mut().zip(sections) {
-            *to = SvfCoefficients::from(&svf_form(b));
+        for (to, form) in set.sections.iter_mut().zip(forms) {
+            *to = SvfCoefficients::from(&form);
         }
-        set.len = sections.len();
+        set.len = len;
         Some(set)
     }
 

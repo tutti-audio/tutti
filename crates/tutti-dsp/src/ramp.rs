@@ -152,6 +152,19 @@ impl<T: Lerp> Ramp<T> {
         }
     }
 
+    /// The value for frame `i` of a block: step `steps_taken + 1 + i` of the blend while `i` is
+    /// below `blended` (as [`blended_frames`](Self::blended_frames) gave it for the block), the
+    /// target after.
+    #[inline]
+    #[must_use]
+    pub(crate) fn at_frame(&self, i: usize, blended: usize) -> T {
+        if i < blended {
+            self.at(self.k.saturating_add(1).saturating_add(i as u32))
+        } else {
+            self.to
+        }
+    }
+
     /// The value at the current step.
     #[inline]
     #[must_use]

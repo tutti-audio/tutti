@@ -1,9 +1,11 @@
 //! What the Chebyshev and elliptic designs share: the ripple and attenuation settings, and
 //! the bilinear map of one analog low-pass prototype stage into a [`Biquad`].
 
-use tutti_units::Db;
+use tutti_units::{Db, Hz, SampleRate};
 
-use super::{CutResponse, Sos};
+use super::butterworth::check_cutoff;
+use super::{CutResponse, Sos, SosError};
+use crate::design::prewarp;
 use crate::{Biquad, Complex64};
 
 tutti_units::ranged! {
@@ -90,5 +92,41 @@ pub(super) fn push_stage(into: &mut Sos, response: CutResponse, g: f64, stage: S
             }
         }
     };
-    into.sections.push(biquad);
+    into.push(biquad);
+}
+
+/// Empties `into` at `rate` for a filter cut at `cutoff`: the prewarped gain at `cutoff`, with
+/// `into` untouched when `cutoff` is out of range.
+pub(super) fn start_cut(into: &mut Sos, cutoff: Hz, rate: SampleRate) -> Result<f64, SosError> {
+    let g = prewarp(check_cutoff(cutoff, rate)?, rate);
+    into.restart(rate);
+    Ok(g)
+}
+
+/// Designs an order-`n` prototype at `cutoff` and `rate` into `into`: the real pole `real`
+/// first for an odd order, then `pair(k)` for `k = n / 2` down to 1, so the poles nearest the
+/// unit circle come last. Each stage goes through [`push_stage`]; `into` is untouched when
+/// `cutoff` is out of range.
+pub(super) fn design_prototype(
+    into: &mut Sos,
+    response: CutResponse,
+    cutoff: Hz,
+    rate: SampleRate,
+    n: usize,
+    real: f64,
+    mut pair: impl FnMut(usize) -> Stage,
+) -> Result<(), SosError> {
+    let g = start_cut(into, cutoff, rate)?;
+    if n % 2 == 1 {
+        let stage = Stage {
+            poles: Poles::Real(real),
+            zero: None,
+            dc: 1.0,
+        };
+        push_stage(into, response, g, stage);
+    }
+    for k in (1..=n / 2).rev() {
+        push_stage(into, response, g, pair(k));
+    }
+    Ok(())
 }
