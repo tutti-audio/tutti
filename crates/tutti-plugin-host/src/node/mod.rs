@@ -15,6 +15,7 @@
 //! Nothing here names a format: [`load_client`] takes any `InProcess` format the
 //! caller names.
 
+mod causes;
 mod client;
 mod control_backend;
 mod fork;

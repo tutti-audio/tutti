@@ -82,7 +82,8 @@ pub struct BlockLosses {
     /// Blocks rendered silent because the realtime end held no Processor
     /// (recalled for a rate change, or the plugin refused its rate).
     pub unlent: Blocks,
-    /// Blocks rendered silent because the Processor failed them.
+    /// Blocks rendered silent because the Processor failed or declined them
+    /// (the logged cause says which).
     pub failed: Blocks,
     /// Blocks the plugin wrote a NaN or an infinity in, passed on with those
     /// samples zeroed.

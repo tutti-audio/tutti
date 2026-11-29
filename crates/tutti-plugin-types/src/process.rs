@@ -10,8 +10,8 @@
 use tutti_graph::{Offset, UmpAt};
 
 use crate::{
-    ChordChanges, MidiEventVec, NoteExpressionChanges, NoteExpressionTextChanges, ParameterChanges,
-    ScaleChanges, TransportChange, TransportInfo, WireMidi,
+    ChordChanges, Faults, MidiEventVec, NoteExpressionChanges, NoteExpressionTextChanges,
+    ParameterChanges, PluginFault, ScaleChanges, TransportChange, TransportInfo, WireMidi,
 };
 use tutti_units::{Normalized, ParamId};
 
@@ -185,6 +185,12 @@ pub struct ProcessOutput {
     params_unsent: bool,
     // What the plugin said of itself at the end of the block.
     status: BlockStatus,
+    // The faults the block's format code pushed.
+    faults: Faults,
+    // Whether the Processor has no answer yet to say what happened.
+    unanswered: bool,
+    // Chords and scales a chunked Processor could not hold.
+    harmony_lost: usize,
 }
 
 impl ProcessOutput {
@@ -203,8 +209,56 @@ impl ProcessOutput {
         self.input_refused = 0;
         self.params_unsent = false;
         self.status = BlockStatus::Continue;
+        self.faults.clear();
+        self.unanswered = false;
+        self.harmony_lost = 0;
         self.param_changes.clear();
         self.note_expression.changes.clear();
+    }
+
+    /// Says `n` occurrences of `fault` happened in this block, for the node to
+    /// log once when it begins ([`Faults::push`]). For a fault with no count of
+    /// its own: a refusal that has one is counted by its `count_*` method.
+    /// Reset by [`clear`](Self::clear).
+    pub fn fault(&mut self, fault: PluginFault, n: usize) {
+        self.faults.push(fault, n);
+    }
+
+    /// The faults pushed since the last [`clear`](Self::clear).
+    pub fn faults(&self) -> &Faults {
+        &self.faults
+    }
+
+    /// Adds the faults another block, on the far side of a wire, collected.
+    pub fn merge_faults(&mut self, other: &Faults) {
+        self.faults.merge(other);
+    }
+
+    /// Says this call cannot tell what happened to the block's faults and
+    /// refusals yet: a Processor whose host answers a chunk or two late has
+    /// nothing to report for a call that collected no answer, which is not a
+    /// call without faults. Reset by [`clear`](Self::clear).
+    pub fn mark_unanswered(&mut self) {
+        self.unanswered = true;
+    }
+
+    /// Whether the call is [`mark_unanswered`](Self::mark_unanswered): its counts
+    /// and faults are empty for want of an answer, not because nothing happened.
+    pub fn unanswered(&self) -> bool {
+        self.unanswered
+    }
+
+    /// Adds `n` to the chords and scales a chunked Processor could not hold in
+    /// the chunk. The node adds them to its dropped harmony events. Reset by
+    /// [`clear`](Self::clear).
+    pub fn count_harmony_lost(&mut self, n: usize) {
+        self.harmony_lost += n;
+    }
+
+    /// The chords and scales counted by [`count_harmony_lost`](Self::count_harmony_lost)
+    /// since the last [`clear`](Self::clear).
+    pub fn harmony_lost(&self) -> usize {
+        self.harmony_lost
     }
 
     /// Sizes [`param_changes`](Self::param_changes) for `queues` parameter
@@ -412,6 +466,19 @@ mod tests {
         assert_eq!(out.entries_refused(), 0);
         assert_eq!(out.input_refused(), 0);
         assert!(!out.params_unsent());
+    }
+
+    /// **`clear` resets `mark_unanswered`**:
+    /// a served call that collected no reply is not a call without faults, and
+    /// the node must not read it as one.
+    #[test]
+    fn unanswered_is_cleared() {
+        let mut out = ProcessOutput::default();
+        assert!(!out.unanswered());
+        out.mark_unanswered();
+        assert!(out.unanswered());
+        out.clear();
+        assert!(!out.unanswered());
     }
 
     /// **A block's status is the last one set and `clear` resets it**: the

@@ -522,7 +522,6 @@ wide-directory crates/tutti-sampler/src/voice/
 wide-directory crates/tutti-sampler/tests/voice/
 wide-directory crates/tutti-session/src/
 wide-directory crates/tutti-session/src/value/
-wide-directory crates/tutti-session/tests/modulation/
 wide-directory crates/tutti-session/tests/nodes/
 wide-directory crates/tutti-session/tests/wiring/
 wide-directory crates/tutti-sf2/src/

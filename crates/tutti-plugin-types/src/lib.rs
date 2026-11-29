@@ -199,6 +199,7 @@ mod error;
 mod failure;
 #[cfg(any(test, feature = "testing"))]
 pub mod fake;
+mod fault;
 pub mod features;
 mod format;
 mod guard;
@@ -363,6 +364,7 @@ pub use bypass::{BypassWrite, OwnBypass, bypass_parameter, bypass_value, is_bypa
 pub use control_role::{
     Axis, ControlRole, MidiAssignment, MidiMapApplied, MidiSource, effective_midi_map,
 };
+pub use fault::{Faults, MAX_FAULTS, PluginFault};
 pub use host_edits::{EditOutcome, HostEdits};
 pub use locate::{Helper, Locator};
 pub use note_expression::{

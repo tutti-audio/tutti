@@ -99,6 +99,10 @@ pub(super) struct OutputStaging {
     /// the block in hand (the change): the events the host reports as lost MIDI.
     pub(super) lost_told: u64,
     pub(super) emitted_lost: usize,
+    /// The output lists a plugin thread held when the host read them, in the
+    /// block just drained, and the stream's count already told.
+    pub(super) emitted_busy: usize,
+    pub(super) busy_told: u64,
     pub(super) emitted_param_changes: ParameterChanges,
 }
 
@@ -111,6 +115,7 @@ impl OutputStaging {
     pub(super) fn clear_emitted(&mut self) {
         self.emitted_midi.clear();
         self.emitted_lost = 0;
+        self.emitted_busy = 0;
         self.emitted_param_changes.clear();
     }
 
@@ -136,13 +141,18 @@ impl OutputStaging {
         self.emitted_lost =
             usize::try_from(lost.saturating_sub(self.lost_told)).unwrap_or(usize::MAX);
         self.lost_told = lost;
+        let busy = self.emitted_stream.lists_busy();
+        let mut held = busy.saturating_sub(self.busy_told);
+        self.busy_told = busy;
         // A refusal is counted in `lists_busy` and leaves the pool empty.
         if !self
             .param_changes
             .fill_changes(&mut self.emitted_param_changes)
         {
             self.emitted_param_changes.clear();
+            held += 1;
         }
+        self.emitted_busy = usize::try_from(held).unwrap_or(usize::MAX);
     }
 }
 
@@ -381,8 +391,10 @@ impl<T: Vst3Sample> Vst3Processor<T> {
     ///
     /// # Errors
     ///
-    /// [`ProcessFailed`] when the plugin returns a non-OK `tresult`; the block's
-    /// outputs are cleared and what the plugin emitted is dropped.
+    /// [`ProcessFailed`] when the plugin returns a non-OK `tresult`, or
+    /// ([`Vst3Error::ListBusy`](tutti_vst3_ffi::Vst3Error::ListBusy)) when a
+    /// plugin thread holds a list the block needs; the block's outputs are
+    /// cleared and what the plugin emitted is dropped.
     ///
     /// Call from the audio thread. Buffers and event lists are sized at
     /// activation, so the steady-state path does not allocate.
@@ -436,23 +448,27 @@ impl<T: Vst3Sample> Vst3Processor<T> {
         if !staged {
             // A plugin thread is inside the input list, which therefore still
             // holds the last block's events: processing now would replay them.
-            // The block is silence, nothing is emitted, and the skip is counted
-            // (`lists_busy`). The controller's writes wait in `pending`.
+            // The block fails: silence, nothing emitted, counted in
+            // `lists_busy`. The controller's writes wait in `pending`.
             buffer.output().silence();
-            return Ok(self.audio.output.emitted_ref());
+            return Err(ProcessFailed {
+                error: tutti_vst3_ffi::Vst3Error::ListBusy,
+            });
         }
         if !self.audio.output.events.clear() {
             // The output list is busy the same way: the plugin would append to
             // the last block's output, and the host would read it twice.
             buffer.output().silence();
-            return Ok(self.audio.output.emitted_ref());
+            return Err(ProcessFailed {
+                error: tutti_vst3_ffi::Vst3Error::ListBusy,
+            });
         }
 
         // Refill the pooled input/output ParameterChanges wrappers in
         // place instead of building fresh ComWrappers every block. A list a
-        // plugin thread still holds is skipped like a busy event list: the
-        // block is silence, nothing is emitted, and the skip is counted
-        // (`lists_busy`). The controller's writes wait in `pending`.
+        // plugin thread still holds fails the block like a busy event list:
+        // silence, nothing emitted, counted in `lists_busy`. The controller's
+        // writes wait in `pending`.
         let input_params = param_changes.filter(|pc| !pc.is_empty());
         // A queue for a parameter the plugin did not declare or declared
         // read-only is a write it refuses (counted per queue; the list counts
@@ -485,7 +501,9 @@ impl<T: Vst3Sample> Vst3Processor<T> {
         })();
         if staged.is_err() {
             buffer.output().silence();
-            return Ok(self.audio.output.emitted_ref());
+            return Err(ProcessFailed {
+                error: tutti_vst3_ffi::Vst3Error::ListBusy,
+            });
         }
 
         let mut process_context = to_process_context(
@@ -1091,6 +1109,10 @@ impl<T: Vst3Sample> Vst3Processor<T> {
         let result = match self.process(buffer, &events, ctx.param_changes, &transport) {
             Ok(output) => {
                 copy_process_output(output, out);
+                out.fault(
+                    tutti_plugin_types::PluginFault::OutputListBusy,
+                    self.audio.output.emitted_busy,
+                );
                 self.count_refusals(out);
                 Ok(())
             }
@@ -1099,6 +1121,9 @@ impl<T: Vst3Sample> Vst3Processor<T> {
             }) => Err(PluginError::Block(
                 "host code panicked while holding the plugin; no block runs on it again",
             )),
+            Err(ProcessFailed {
+                error: tutti_vst3_ffi::Vst3Error::ListBusy,
+            }) => Err(PluginError::Block("event list busy")),
             Err(_) => Err(PluginError::Block("the plugin's process returned an error")),
         };
         self.seq = Some(seq);
