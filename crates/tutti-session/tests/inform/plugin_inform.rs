@@ -1,9 +1,10 @@
 //! A plugin's edit controller is told every value the plugin runs with, once:
 //! a host write by the write's own path, a value the graph drives (a modulation
 //! lane) by the block that carried it. The same cases in both hostings with the
-//! same figures. The shared test plugin's VST3, whose
-//! controller records each `setParamNormalized` of its `helper` parameter in the
-//! transcript its state carries, is the witness: it records no other parameter's.
+//! same figures, except one a served controller cannot fail (its doc says why).
+//! The shared test plugin's VST3, whose controller records each
+//! `setParamNormalized` of its `helper` parameter in the transcript its state
+//! carries, is the witness: it records no other parameter's.
 //!
 //! **Build `plugin-server` and `plugin-probe` first**
 //! (`cargo build -p tutti-plugin-server -p tutti-plugin-probe`).
@@ -27,14 +28,19 @@ const HELPER: ParamId = ParamId::new(7);
 
 const BLOCK: usize = 512;
 
-/// Every case, by name: the runner of each binary names them once.
+/// Every case, by name: the runner of each binary names them once. A case under
+/// `in_process` runs in that hosting alone.
 macro_rules! cases {
     ($run:ident) => {
         $run! {
-            a_graph_driven_value_reaches_the_controller,
-            a_host_write_is_told_once_with_the_device_rendering,
-            a_host_write_reaches_the_controller_with_no_block_running,
-            a_preset_load_between_automated_blocks_leaves_the_automations_value,
+            both: [
+                a_graph_driven_value_reaches_the_controller,
+                a_host_write_is_told_once_with_the_device_rendering,
+                a_host_write_reaches_the_controller_with_no_block_running,
+            ],
+            in_process: [
+                a_preset_load_between_automated_blocks_leaves_the_automations_value,
+            ],
         }
     };
 }
@@ -207,6 +213,11 @@ pub(crate) fn a_host_write_reaches_the_controller_with_no_block_running(hosting:
 /// it; a host write made just before the load is stale once the preset replaced
 /// the values it was written against, so it reaches the controller never, and
 /// the controller ends where the lane holds the plugin.
+///
+/// In process only: a served controller is told on the server's tick, which
+/// the case's blocks finish before, so a stale write could not fail it there.
+/// The served guard is pinned in `tutti-plugin-ipc`'s
+/// `a_write_made_before_a_load_is_not_carried_after_it`.
 pub(crate) fn a_preset_load_between_automated_blocks_leaves_the_automations_value(
     hosting: Hosting,
 ) {

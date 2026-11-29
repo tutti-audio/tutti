@@ -22,17 +22,25 @@ mod inform;
 use tutti_plugin_db::Hosting;
 
 macro_rules! both_hostings {
-    ($($case:ident,)*) => {
-        const CASES: &[(&str, fn())] = &[$(
-            (
-                concat!("in_process::", stringify!($case)),
-                || inform::$case(Hosting::InProcess),
-            ),
-            (
-                concat!("served::", stringify!($case)),
-                || inform::$case(Hosting::OutOfProcess),
-            ),
-        )*];
+    (both: [$($case:ident,)*], in_process: [$($only:ident,)*],) => {
+        const CASES: &[(&str, fn())] = &[
+            $(
+                (
+                    concat!("in_process::", stringify!($case)),
+                    || inform::$case(Hosting::InProcess),
+                ),
+                (
+                    concat!("served::", stringify!($case)),
+                    || inform::$case(Hosting::OutOfProcess),
+                ),
+            )*
+            $(
+                (
+                    concat!("in_process::", stringify!($only)),
+                    || inform::$only(Hosting::InProcess),
+                ),
+            )*
+        ];
     };
 }
 
