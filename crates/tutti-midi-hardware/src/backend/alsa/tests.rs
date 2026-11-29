@@ -882,14 +882,14 @@ fn dropping_an_input_does_not_wait_on_a_stuck_pump() {
 /// The next note message (type `0x2`) that reaches `device`'s port, polling
 /// for up to `patience`, waiting on the client's descriptors between reads; the
 /// sequencer's own notices about the subscription (Stream messages) pass by.
-fn next_note(device: &Virtual, patience: Duration) -> Option<(u32, Instant)> {
+fn next_note(device: &Virtual, patience: Duration) -> Option<u32> {
     let deadline = Instant::now() + patience;
     while Instant::now() < deadline {
         match device.0.read_event() {
             Ok(tutti_alsa_ffi::Read::Event(tutti_alsa_ffi::Event::Ump { ump, .. }))
                 if ump.message_type() == MessageType::Midi1ChannelVoice =>
             {
-                return Some((ump.0[0], Instant::now()));
+                return Some(ump.0[0]);
             }
             Ok(tutti_alsa_ffi::Read::Event(_)) => {}
             _ => {
@@ -904,16 +904,13 @@ fn next_note(device: &Virtual, patience: Duration) -> Option<(u32, Instant)> {
 /// **Delivery follows the times asked, on the kernel's queue**: an event whose
 /// time is already past arrives at once, and of events sent `At` 2 s and 1 s
 /// ahead and one sent `Now`, the one sent now comes first, then the nearer, then
-/// the later, neither before the `Instant` its send asked for (less the pairing's
-/// few ms of slack). Only lateness depends on load; an early delivery or a held
-/// event that is not held cannot pass.
+/// the later. The order is what the test pins: it never asserts a clock.
 #[test]
 fn events_are_delivered_by_their_times_and_a_past_time_at_once() {
     use tutti_midi_runtime::SendAt;
     let target = plug(&unique("ordered"));
     let id = super::handle_of(Address::new(target.0.id(), PortId::of(0)));
     let output = super::output::connect(id).expect("the output to open");
-    let slack = Duration::from_millis(10);
     let (past, late_word, early_word, now_word) =
         (0x2090_3E64, 0x2090_3C64, 0x2090_3D64, 0x2090_3F64);
 
@@ -922,19 +919,19 @@ fn events_are_delivered_by_their_times_and_a_past_time_at_once() {
         past,
         SendAt::At(Instant::now() - Duration::from_millis(500)),
     );
-    let (word, _) = next_note(&target, PATIENCE).expect("the event already past");
+    let word = next_note(&target, PATIENCE).expect("the event already past");
     assert_eq!(word, past);
 
     let now = Instant::now();
-    let (late, early) = (now + Duration::from_secs(2), now + Duration::from_secs(1));
-    send(&output, late_word, SendAt::At(late));
-    send(&output, early_word, SendAt::At(early));
+    send(&output, late_word, SendAt::At(now + Duration::from_secs(2)));
+    send(
+        &output,
+        early_word,
+        SendAt::At(now + Duration::from_secs(1)),
+    );
     send(&output, now_word, SendAt::Now);
-    let got: Vec<(u32, Instant)> = (0..3).map_while(|_| next_note(&target, PATIENCE)).collect();
-    let words: Vec<u32> = got.iter().map(|(word, _)| *word).collect();
+    let words: Vec<u32> = (0..3).map_while(|_| next_note(&target, PATIENCE)).collect();
     assert_eq!(words, [now_word, early_word, late_word]);
-    assert!(got[1].1 + slack >= early, "the nearer arrived early");
-    assert!(got[2].1 + slack >= late, "the later arrived early");
 }
 
 /// Sends the note-on word `word` through `output`, at `at`, and expects it

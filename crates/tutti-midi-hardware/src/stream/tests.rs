@@ -519,7 +519,13 @@ fn a_silent_midi1_device_is_asked_twice_then_left_described_with_the_sysex_copy_
     let mut sends = 0;
     for step in 0..=u64::from(INQUIRY_ATTEMPTS) {
         assert!(wire.session.poll(wire.at(step * ms)).next().is_none());
-        sends += identity_requests(&received(&wire));
+        let sent = received(&wire);
+        assert_eq!(
+            payloads(&sent).len(),
+            identity_requests(&sent),
+            "nothing but requests"
+        );
+        sends += identity_requests(&sent);
     }
     assert_eq!(sends, usize::from(INQUIRY_ATTEMPTS));
     let stream = wire.session.stream(&wire.id).unwrap();

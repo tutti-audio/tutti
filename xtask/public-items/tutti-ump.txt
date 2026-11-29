@@ -120,6 +120,7 @@ enum channel_state::ChannelEffect
 enum channel_state::ChannelMode
 enum channel_state::ChannelState
 enum channel_state::ParameterKind
+enum channel_state::StateValue
 enum flex_text::FlexTextStep
 enum flex_write::EntryError
 enum flex_write::FlexTextError

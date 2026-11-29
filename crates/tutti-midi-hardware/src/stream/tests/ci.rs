@@ -305,8 +305,9 @@ fn a_reply_to_discovery_makes_the_peer_appear_and_is_reported_once() {
 /// Appendix E: a Responder answers Discovery from another device at any time,
 /// long after its own window closed, with a Reply to that device that echoes
 /// the Output Path ID (§5.6.1) and declares no Function Block (§5.6.2). A
-/// Discovery is not a peer found.
-/// Spec: m2-101/4.1#2, m2-101/5.6#1
+/// Discovery is not a peer found, and the Reply's Destination is the one device
+/// that sent it, never Broadcast (§3.3.3).
+/// Spec: m2-101/4.1#2, m2-101/5.6#1, m2-101/3.3.3#3
 #[test]
 fn a_discovery_a_peer_sends_is_answered_long_after_the_window_closed() {
     let (mut wire, ours) = midi1_running();
@@ -512,61 +513,6 @@ fn nothing_midi_ci_reaches_the_sessions_output_and_the_graph_still_hears_sysex()
     assert_eq!(heard, said, "the graph hears every packet MIDI-CI heard");
 }
 
-/// MIDI-CI "closes with the input": once it is disconnected its peers are
-/// gone and nothing more is sent, whatever the poll's time.
-#[test]
-fn the_inputs_disconnect_ends_midi_ci() {
-    let (mut wire, ours) = midi1_running();
-    say(
-        &wire,
-        GROUP_0,
-        &CiMessage::DiscoveryReply {
-            device_id: CiDeviceId::FunctionBlock,
-            source: peer(),
-            to: ours,
-            data: peer_data(),
-        },
-        40,
-    );
-    let _ = polled(&mut wire, 50);
-    assert_eq!(wire.session.ci_peers(&wire.id).len(), 1, "alive");
-
-    wire.session
-        .disconnect_input(&wire.id.clone())
-        .expect("the input is open");
-    // The close announced the MUID invalid, once; nothing follows it.
-    assert_eq!(ci_sent(&wire).len(), 1);
-    for ms in [60, 5_000, 60_000] {
-        let _ = polled(&mut wire, ms);
-    }
-    assert!(received(&wire).is_empty());
-    assert!(wire.session.ci_peers(&wire.id).is_empty());
-}
-
-/// A Destination the Reply to Discovery is for is one device, never Broadcast
-/// (§3.3.3), as sent.
-/// Spec: m2-101/3.3.3#3
-#[test]
-fn a_reply_to_discovery_is_addressed_to_one_device() {
-    let (mut wire, _) = midi1_running();
-    say(
-        &wire,
-        GROUP_0,
-        &CiMessage::Discovery {
-            device_id: CiDeviceId::FunctionBlock,
-            source: peer(),
-            data: DiscoveryData::new(peer_data().body),
-        },
-        40,
-    );
-    let _ = polled(&mut wire, 50);
-    let sent = ci_sent(&wire);
-    assert_eq!(
-        sent.first().map(|(_, m)| m.destination()),
-        Some(Destination::Muid(peer()))
-    );
-}
-
 /// Once the inquiry has given up on a silent device, an enabled MIDI-CI takes over the
 /// port's copy of the device's SysEx7 packets (it stays on, and the graph still
 /// hears them, the next test), and no Identity Request is sent again: what
@@ -599,8 +545,8 @@ fn after_giving_up_the_sysex_copy_stays_on_for_midi_ci_and_no_request_is_sent() 
 }
 
 /// MIDI-CI is off until the app gives an identity: a settled block that declares
-/// MIDI-CI and a MIDI 1.0 port are sent no Discovery, and the port's SysEx copy
-/// is off after the Identity Request (which is sent all the same).
+/// MIDI-CI is sent no Discovery. (A MIDI 1.0 port's Identity Requests and its
+/// SysEx copy are `a_silent_midi1_device_is_asked_twice_then_left_described_with_the_sysex_copy_off`.)
 #[test]
 fn midi_ci_is_off_by_default() {
     let mut wire = session_over(
@@ -619,30 +565,6 @@ fn midi_ci_is_off_by_default() {
         "a block that declares MIDI-CI, unasked"
     );
     assert_eq!(wire.session.presented(), None);
-
-    use tutti_midi_device::{INQUIRY_ATTEMPTS, INQUIRY_TIMEOUT};
-    let mut wire = midi1_wire();
-    let ms = INQUIRY_TIMEOUT.as_millis() as u64;
-    let mut requests = 0;
-    for step in 0..=u64::from(INQUIRY_ATTEMPTS) + 2 {
-        let _ = polled(&mut wire, step * ms);
-        let sent = received(&wire);
-        requests += identity_requests(&sent);
-        assert_eq!(
-            payloads(&sent).len(),
-            identity_requests(&sent),
-            "nothing but requests"
-        );
-    }
-    assert_eq!(requests, usize::from(INQUIRY_ATTEMPTS));
-    let slot = wire.session.ports().list_input_ports()[0].id;
-    let _ = wire.session.ports().drain_stream(slot).count();
-    reply_at(&wire, sysex(&[0x7E, 0x7F, 0x09, 0x01]), 20 * ms);
-    assert_eq!(
-        wire.session.ports().drain_stream(slot).count(),
-        0,
-        "the copy is off"
-    );
 }
 
 /// The peers read are a snapshot: a list held across a change keeps what it
@@ -912,7 +834,8 @@ fn a_block_that_moves_ends_the_old_groups_device_and_starts_the_new() {
 
 /// §5.9 lists a shutdown among the reasons for an Invalidate MUID: closing an
 /// input sends one for each running device's own MUID, on that device's
-/// output, and reports no peer lost (the app closed it).
+/// output, and reports no peer lost (the app closed it); MIDI-CI closes with the
+/// input.
 #[test]
 fn disconnecting_an_input_sends_one_invalidate_muid_from_our_muid() {
     let (mut wire, ours) = midi1_running();
@@ -934,6 +857,13 @@ fn disconnecting_an_input_sends_one_invalidate_muid_from_our_muid() {
         polled(&mut wire, 100).is_empty(),
         "no Lost for a closed input"
     );
+    // Closed means closed: nothing follows, whatever the poll's time, and the
+    // peers are gone.
+    for ms in [5_000, 60_000] {
+        let _ = polled(&mut wire, ms);
+    }
+    assert!(received(&wire).is_empty());
+    assert!(wire.session.ci_peers(&wire.id).is_empty());
 }
 
 /// Every input is closed the same way, by `disconnect_all_inputs`.
@@ -1126,51 +1056,72 @@ fn profile_events(polled: &[Polled]) -> Vec<&ProfilesChange> {
         .collect()
 }
 
-/// M2-101 section 7.2: the Initiator asks a peer that declared Profile
-/// Configuration for its Profiles, with a Profile Inquiry (Sub-ID#2 `0x20`) to
-/// the Function Block (`0x7F`), from its own MUID to the peer's. A peer that
-/// declared none is not asked.
-/// Spec: m2-101/7.2#1, m2-101/2.2#4
+/// The Initiator asks a peer that declared a category for it, with the first
+/// Inquiry of that category (Sub-ID#2 `0x20` Profile Inquiry, M2-101 section
+/// 7.2; `0x30` Property Exchange Capabilities, section 8.5; `0x40` Process
+/// Inquiry Capabilities, section 9.2) to the Function Block (`0x7F`), from its
+/// own MUID to the peer's, and holds no handle for it until it answers. A peer
+/// that declared none is not asked.
+/// Spec: m2-101/7.2#1, m2-101/2.2#4, m2-101/8.5#1, m2-101/9.2#1
 #[test]
-fn a_peer_that_declares_profile_configuration_is_sent_a_profile_inquiry() {
-    let (mut wire, ours) = midi1_running();
-    say(
-        &wire,
-        GROUP_0,
-        &CiMessage::DiscoveryReply {
-            device_id: CiDeviceId::FunctionBlock,
-            source: peer(),
-            to: ours,
-            data: peer_data_of(CiCategories::PROFILE_CONFIGURATION),
-        },
-        40,
-    );
-    let _ = polled(&mut wire, 50);
-    let sent = payloads(&received(&wire));
-    let [(group, payload)] = sent.as_slice() else {
-        panic!("one message, the Profile Inquiry: {sent:?}");
+fn a_peer_that_declares_a_category_is_sent_its_first_inquiry_and_one_that_declares_none_is_not() {
+    let held = |wire: &Wire| {
+        (
+            wire.session.profiles(&wire.id).len(),
+            wire.session.report_peers(&wire.id).len(),
+            wire.session.property_peers(&wire.id).len(),
+        )
     };
-    assert_eq!(*group, GROUP_0);
-    assert_eq!(payload[..4], [0x7E, 0x7F, 0x0D, 0x20]);
-    assert_eq!(payload[5..9], ours.to_bytes(), "from our MUID");
-    assert_eq!(payload[9..13], peer().to_bytes(), "to the peer's");
+    for (category, sub_id2, length, handles) in [
+        (CiCategories::PROFILE_CONFIGURATION, 0x20, None, (1, 0, 0)),
+        (CiCategories::PROCESS_INQUIRY, 0x40, Some(13), (0, 0, 0)),
+        (CiCategories::PROPERTY_EXCHANGE, 0x30, None, (0, 0, 0)),
+    ] {
+        let (mut wire, ours) = midi1_running();
+        say(
+            &wire,
+            GROUP_0,
+            &CiMessage::DiscoveryReply {
+                device_id: CiDeviceId::FunctionBlock,
+                source: peer(),
+                to: ours,
+                data: peer_data_of(category),
+            },
+            40,
+        );
+        let _ = polled(&mut wire, 50);
+        let sent = payloads(&received(&wire));
+        let [(group, payload)] = sent.as_slice() else {
+            panic!("one message, the first inquiry: {sent:?}, {category:?}");
+        };
+        assert_eq!(*group, GROUP_0, "{category:?}");
+        assert_eq!(payload[..4], [0x7E, 0x7F, 0x0D, sub_id2], "{category:?}");
+        assert_eq!(payload[5..9], ours.to_bytes(), "from our MUID");
+        assert_eq!(payload[9..13], peer().to_bytes(), "to the peer's");
+        if let Some(length) = length {
+            assert_eq!(payload.len(), length, "{category:?}");
+        }
+        if category != CiCategories::PROFILE_CONFIGURATION {
+            assert_eq!(held(&wire), handles, "not yet answered: {category:?}");
+        }
 
-    // Another peer, which declares no category, is sent nothing.
-    let other = Muid::of(0x0023_4567);
-    say(
-        &wire,
-        GROUP_0,
-        &CiMessage::DiscoveryReply {
-            device_id: CiDeviceId::FunctionBlock,
-            source: other,
-            to: ours,
-            data: peer_data(),
-        },
-        60,
-    );
-    let _ = polled(&mut wire, 70);
-    assert!(ci_sent(&wire).is_empty());
-    assert_eq!(wire.session.profiles(&wire.id).len(), 1);
+        // Another peer, which declares no category, is sent nothing.
+        let other = Muid::of(0x0023_4567);
+        say(
+            &wire,
+            GROUP_0,
+            &CiMessage::DiscoveryReply {
+                device_id: CiDeviceId::FunctionBlock,
+                source: other,
+                to: ours,
+                data: peer_data(),
+            },
+            60,
+        );
+        let _ = polled(&mut wire, 70);
+        assert!(ci_sent(&wire).is_empty(), "{category:?}");
+        assert_eq!(held(&wire), handles, "{category:?}");
+    }
 }
 
 /// M2-102 section 2.4: the peer answers a Function Block Profile Inquiry with a
@@ -1986,58 +1937,6 @@ fn function_block_request() -> ReportRequest {
     )
 }
 
-/// M2-101 section 9.2 and Table 7: the Initiator asks a peer that declared
-/// Process Inquiry for its capabilities, with an Inquiry: Process Inquiry
-/// Capabilities (Sub-ID#2 `0x40`) to the Function Block (`0x7F`), from its own
-/// MUID to the peer's. A peer that declared none is not asked.
-/// Spec: m2-101/9.2#1
-#[test]
-fn a_peer_that_declares_process_inquiry_is_sent_a_capabilities_inquiry() {
-    let (mut wire, ours) = midi1_running();
-    say(
-        &wire,
-        GROUP_0,
-        &CiMessage::DiscoveryReply {
-            device_id: CiDeviceId::FunctionBlock,
-            source: peer(),
-            to: ours,
-            data: peer_data_of(CiCategories::PROCESS_INQUIRY),
-        },
-        40,
-    );
-    let _ = polled(&mut wire, 50);
-    let sent = payloads(&received(&wire));
-    let [(group, payload)] = sent.as_slice() else {
-        panic!("one message, the capabilities inquiry: {sent:?}");
-    };
-    assert_eq!(*group, GROUP_0);
-    // F0 7E 7F 0D 40 <version> <source> <destination> F7
-    assert_eq!(payload[..4], [0x7E, 0x7F, 0x0D, 0x40]);
-    assert_eq!(payload[5..9], ours.to_bytes(), "from our MUID");
-    assert_eq!(payload[9..13], peer().to_bytes(), "to the peer's");
-    assert_eq!(payload.len(), 13);
-    assert!(
-        wire.session.report_peers(&wire.id).is_empty(),
-        "not yet answered"
-    );
-
-    // A peer that declares no category is sent nothing.
-    let other = Muid::of(0x0023_4567);
-    say(
-        &wire,
-        GROUP_0,
-        &CiMessage::DiscoveryReply {
-            device_id: CiDeviceId::FunctionBlock,
-            source: other,
-            to: ours,
-            data: peer_data(),
-        },
-        60,
-    );
-    let _ = polled(&mut wire, 70);
-    assert!(ci_sent(&wire).is_empty());
-}
-
 /// Table 42: a reply without D0, MIDI Message Report, leaves the peer one a report
 /// cannot be asked of: it has no handle.
 #[test]
@@ -2533,29 +2432,6 @@ fn answers(far: &mut Far, heard: &[CiMessage], ms: u64, wire: &Wire) -> Vec<CiMe
         .iter()
         .flat_map(|message| far.hear(message, wire.at(ms)))
         .collect()
-}
-
-/// M2-101 section 8.5: a peer that declared Property Exchange (Table 7, D3) is
-/// sent Inquiry: Property Exchange Capabilities (Sub-ID#2 `0x30`) from our MUID
-/// to its own, and has no handle until it answers.
-/// Spec: m2-101/8.5#1
-#[test]
-fn a_peer_that_declares_property_exchange_is_sent_a_capabilities_inquiry() {
-    let (wire, ours, sent) = property_peer();
-    let [
-        CiMessage::PropertyExchange {
-            header,
-            to,
-            message,
-        },
-    ] = sent.as_slice()
-    else {
-        panic!("one message, the capabilities inquiry: {sent:?}");
-    };
-    assert_eq!(header.source, ours);
-    assert_eq!(*to, peer());
-    assert!(matches!(message, PeCiMessage::CapabilitiesInquiry(_)));
-    assert!(wire.session.property_peers(&wire.id).is_empty());
 }
 
 /// The session declares Property Exchange, so a peer's Capabilities Inquiry is

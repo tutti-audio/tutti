@@ -346,7 +346,7 @@ fn chase_table(events: &[ClipEvent]) -> Box<[Box<[Setter]>]> {
         let channel = (address.group.index(), address.channel.index());
         if ChannelEffect::of_midi2(voice) == Some(ChannelEffect::ResetsControllers) {
             for state in ChannelState::RESET_ALL_CONTROLLERS {
-                if let Some(value) = state.reset_value() {
+                if let Some(value) = state.reset_value().map(Voice2::from) {
                     table
                         .entry((channel.0, channel.1, state))
                         .or_default()
