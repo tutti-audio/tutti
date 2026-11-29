@@ -250,6 +250,22 @@ fn deny_probes_cargo_deny_first() {
 }
 
 #[test]
+fn dupes_probes_code_buster_first_and_reads_the_baseline() {
+    let steps = plan("dupes", &[], &ctx()).unwrap();
+    assert_eq!(steps[0], Step::RequireCodeBuster);
+    assert_eq!(
+        steps[1].display(),
+        "cb --only duplicate-block --no-cache --baseline .code-buster-baseline --fail-on-issues"
+    );
+    let steps = plan("write-dupes-baseline", &[], &ctx()).unwrap();
+    assert_eq!(steps[0], Step::RequireCodeBuster);
+    assert_eq!(
+        steps[1].display(),
+        "cb baseline create --only duplicate-block --no-cache"
+    );
+}
+
+#[test]
 fn deslop_probes_deslop_please_first_and_reads_the_allow_list() {
     let steps = plan("deslop", &[], &ctx()).unwrap();
     assert_eq!(steps[0], Step::RequireDeslop);
