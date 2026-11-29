@@ -4,7 +4,7 @@
 //! record, a live plugin is never written off, and a graph with no hosted
 //! plugin is never marked edited by the phase.
 //!
-//! The plugin is a fake backend (`PluginHandle::from_backend`) hosted at a
+//! The plugin is a fake backend (`PluginHandle::in_process`) hosted at a
 //! node over `host`, so no `plugin-server` is needed; what the
 //! plugin reports (`SessionEvent::Plugin`'s `ParamChanged` and the rest) is driven through the same fake's listeners. The real
 //! plugin's death is `plugin.rs`'s
@@ -24,7 +24,7 @@ use tutti_graph::NodeKey;
 use tutti_nodes::testing::Const;
 use tutti_plugin_host::Liveness;
 use tutti_plugin_host::PluginHandle;
-use tutti_plugin_types::{IpcError, ParameterInfo, PluginFailure};
+use tutti_plugin_types::{IpcError, PluginFailure};
 use tutti_units::Normalized;
 use tutti_units::ParamId;
 use tutti_units::SampleRate;
@@ -34,50 +34,24 @@ struct FakeBackend {
     cause: Option<PluginFailure>,
 }
 
-impl tutti_plugin_types::AnyThread for FakeBackend {
-    fn edit(
-        &self,
-        _: tutti_plugin_types::ParamEdit,
-        _: tutti_plugin_types::ParamRole,
-    ) -> tutti_plugin_types::EditOutcome {
-        tutti_plugin_types::EditOutcome::NotDefined
-    }
-    fn parameter_descriptors(&self) -> tutti_plugin_types::Answer<Option<Vec<ParameterInfo>>> {
-        tutti_plugin_types::Answer::ready(None)
-    }
-    fn parameter_value(
-        &self,
-        _id: ParamId,
-    ) -> tutti_plugin_types::Answer<Option<tutti_plugin_types::PluginValue>> {
-        tutti_plugin_types::Answer::ready(None)
-    }
+impl tutti_plugin_types::ParameterCalls for FakeBackend {
+    tutti_plugin_types::no_parameter_rows!(
+        descriptors,
+        value,
+        set_value,
+        edit,
+        plain,
+        normalized,
+        text,
+        from_text
+    );
+}
 
-    fn set_parameter_value(
-        &self,
-        _id: ParamId,
-        _value: Normalized,
-    ) -> Result<(), tutti_plugin_types::ParamWriteError> {
-        Ok(())
-    }
-    fn bypassed(&self, _site: tutti_plugin_types::OwnBypass) -> Option<bool> {
-        None
-    }
-    fn parameter_plain(&self, _id: ParamId, _value: Normalized) -> Option<f64> {
-        None
-    }
-    fn parameter_normalized(
-        &self,
-        _id: ParamId,
-        _plain: f64,
-    ) -> tutti_plugin_types::Answer<Option<Normalized>> {
-        tutti_plugin_types::Answer::ready(None)
-    }
-    fn parameter_text(&self, _id: ParamId, _value: Normalized) -> Option<String> {
-        None
-    }
-    fn parameter_value_from_text(&self, _id: ParamId, _text: &str) -> Option<Normalized> {
-        None
-    }
+impl tutti_plugin_types::InProcessParams for FakeBackend {
+    tutti_plugin_types::no_parameter_rows!(bypassed, property_bypass);
+}
+
+impl tutti_plugin_types::AnyThread for FakeBackend {
     fn save_state(
         &self,
         _: tutti_plugin_types::StateUse,
@@ -116,7 +90,7 @@ impl tutti_plugin_types::Health for FakeBackend {
 }
 
 fn handle_with(cause: Option<PluginFailure>) -> PluginHandle {
-    PluginHandle::from_backend(
+    PluginHandle::in_process(
         Arc::new(FakeBackend { cause }),
         None,
         tutti_plugin_types::PluginDescriptor::new("", tutti_plugin_types::PluginClass::Unknown),
@@ -336,7 +310,7 @@ fn session_reporting() -> (
         tutti_plugin_host::RefreshSink::new(),
         tutti_plugin_host::InvalidateSink::new(),
     );
-    let handle = PluginHandle::from_backend(
+    let handle = PluginHandle::in_process(
         Arc::new(FakeBackend { cause: None }),
         None,
         tutti_plugin_types::PluginDescriptor::new("", tutti_plugin_types::PluginClass::Unknown),

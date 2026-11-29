@@ -1,12 +1,12 @@
 //! A hosted plugin's record over a fake backend (no `plugin-server`): the
-//! plugin is a `PluginHandle::from_backend`, put in the record of a node the
+//! plugin is a `PluginHandle::in_process`, put in the record of a node the
 //! test added, as the session's own load does with a loaded plugin.
 
 use std::sync::Arc;
 
 use tutti_graph::NodeKey;
 use tutti_plugin_host::{PluginControls, PluginHandle};
-use tutti_plugin_types::{ParameterInfo, PluginFailure, PluginTail};
+use tutti_plugin_types::{PluginFailure, PluginTail};
 use tutti_units::Normalized;
 use tutti_units::ParamId;
 use tutti_units::{SampleRate, Samples};
@@ -103,23 +103,16 @@ impl Drop for Inert {
     }
 }
 
-impl tutti_plugin_types::AnyThread for Inert {
-    fn edit(
-        &self,
-        _: tutti_plugin_types::ParamEdit,
-        _: tutti_plugin_types::ParamRole,
-    ) -> tutti_plugin_types::EditOutcome {
-        tutti_plugin_types::EditOutcome::NotDefined
-    }
-    fn parameter_descriptors(&self) -> tutti_plugin_types::Answer<Option<Vec<ParameterInfo>>> {
-        tutti_plugin_types::Answer::ready(None)
-    }
-    fn parameter_value(
-        &self,
-        _id: ParamId,
-    ) -> tutti_plugin_types::Answer<Option<tutti_plugin_types::PluginValue>> {
-        tutti_plugin_types::Answer::ready(None)
-    }
+impl tutti_plugin_types::ParameterCalls for Inert {
+    tutti_plugin_types::no_parameter_rows!(
+        descriptors,
+        value,
+        edit,
+        plain,
+        normalized,
+        text,
+        from_text
+    );
 
     fn set_parameter_value(
         &self,
@@ -135,25 +128,13 @@ impl tutti_plugin_types::AnyThread for Inert {
             }
         }
     }
-    fn bypassed(&self, _site: tutti_plugin_types::OwnBypass) -> Option<bool> {
-        None
-    }
-    fn parameter_plain(&self, _id: ParamId, _value: Normalized) -> Option<f64> {
-        None
-    }
-    fn parameter_normalized(
-        &self,
-        _id: ParamId,
-        _plain: f64,
-    ) -> tutti_plugin_types::Answer<Option<Normalized>> {
-        tutti_plugin_types::Answer::ready(None)
-    }
-    fn parameter_text(&self, _id: ParamId, _value: Normalized) -> Option<String> {
-        None
-    }
-    fn parameter_value_from_text(&self, _id: ParamId, _text: &str) -> Option<Normalized> {
-        None
-    }
+}
+
+impl tutti_plugin_types::InProcessParams for Inert {
+    tutti_plugin_types::no_parameter_rows!(bypassed, property_bypass);
+}
+
+impl tutti_plugin_types::AnyThread for Inert {
     fn save_state(
         &self,
         _: tutti_plugin_types::StateUse,

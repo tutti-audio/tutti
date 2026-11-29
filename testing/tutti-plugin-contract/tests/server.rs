@@ -118,7 +118,11 @@ fn through_server<F: Format>(path: PathBuf) {
     let tone = F::SURFACE.tone;
     for (i, &n) in spec::TONE_AT.iter().enumerate() {
         let any = &handle;
-        let plain = any.parameter_plain(Param::Tone.id(), Normalized::of(n));
+        let plain = futures_lite::future::block_on(
+            any.parameter_plain(Param::Tone.id(), Normalized::of(n)),
+        )
+        .expect("the server answers")
+        .ok();
         let want = tone.plain.map(|p| p[i]);
         match (plain, want) {
             (Some(got), Some(want)) => {
@@ -269,13 +273,13 @@ fn a_served_gesture_arrives_in_order<F: Format>(path: PathBuf) {
 /// reaches one in process**: begin, the latest value, end on a helper parameter,
 /// nothing for an automatable one, and `NotDefined` at the call for it.
 fn a_served_host_gesture_reaches_the_plugin_in_order<F: Format>(path: PathBuf) {
-    use tutti_plugin_types::{AnyThread, EditOutcome, ParamRole};
+    use tutti_plugin_types::{EditOutcome, ParamRole, ParameterCalls};
     let (mut a, _heard) = served::<F>(path);
     let helper = spec::HELPER_ID;
     let level = Param::Level.id();
     let c = a.controller();
     assert_eq!(
-        AnyThread::edit(c, ParamEdit::Begin(level), ParamRole::Other),
+        ParameterCalls::edit(c, ParamEdit::Begin(level), ParamRole::Other),
         EditOutcome::NotDefined,
         "{}: an automatable parameter has no host gesture, said at the call",
         F::NAME
@@ -287,7 +291,7 @@ fn a_served_host_gesture_reaches_the_plugin_in_order<F: Format>(path: PathBuf) {
         ParamEdit::End(helper),
     ] {
         assert_eq!(
-            AnyThread::edit(c, edit, ParamRole::Helper),
+            ParameterCalls::edit(c, edit, ParamRole::Helper),
             EditOutcome::Queued
         );
     }
@@ -353,10 +357,10 @@ fn vst3_cpp_host_gesture_reaches_the_served_plugin_in_order() {
 
 #[test]
 fn clap_host_gesture_is_not_defined_for_a_served_plugin() {
-    use tutti_plugin_types::{AnyThread, EditOutcome, ParamRole};
+    use tutti_plugin_types::{EditOutcome, ParamRole, ParameterCalls};
     let (a, _heard) = served::<Clap>(clap_path());
     assert_eq!(
-        AnyThread::edit(
+        ParameterCalls::edit(
             a.controller(),
             ParamEdit::Begin(Param::Level.id()),
             ParamRole::Other
@@ -372,13 +376,13 @@ fn clap_host_gesture_is_not_defined_for_a_served_plugin() {
 /// send the write as a flush; the gesture it raises arrives in order.
 #[test]
 fn clap_gesture_from_a_flush_crosses_the_process_boundary_in_order() {
-    use tutti_plugin_types::AnyThread;
+    use tutti_plugin_types::ParameterCalls;
     let (mut a, heard) = served::<Clap>(clap_path());
     select::<Clap, _>(a.controller_mut(), 0, spec::NOTICE_GESTURE_ON_LOAD);
-    AnyThread::set_parameter_value(a.controller(), Param::Level.id(), Normalized::of(0.5))
+    ParameterCalls::set_parameter_value(a.controller(), Param::Level.id(), Normalized::of(0.5))
         .expect("a declared parameter");
     // The read, asked as an answer, sends the write ahead of itself, as a flush.
-    drop(AnyThread::parameter_value(
+    drop(ParameterCalls::parameter_value(
         a.controller(),
         Param::Level.id(),
     ));
@@ -434,23 +438,23 @@ fn a_served_value_keeps_its_f64_width<F: Format>(path: PathBuf) {
 }
 
 /// **A write to the read-only parameter on the realtime route is not applied by
-/// the server**: `AnyThread::set_parameter_value` sends it with the next block
+/// the server**: `ParameterCalls::set_parameter_value` sends it with the next block
 /// (the client checks only that the plugin declares it), and the server's own
 /// `Writes::set_parameter` refuses it. The plugin's record of what the host sent has an event for `level`, the
 /// writable write sent the same way, and none for the meter.
 fn a_read_only_write_on_the_realtime_route_is_not_applied<F: Format>(path: PathBuf) {
     use tutti_plugin_contract::Kind;
-    use tutti_plugin_types::AnyThread;
+    use tutti_plugin_types::ParameterCalls;
 
     let (mut a, _) = served::<F>(path);
     let main = tutti_fixtures::main_thread();
-    AnyThread::set_parameter_value(
+    ParameterCalls::set_parameter_value(
         a.controller(),
         Param::Meter.id(),
         Normalized::of(spec::WRITE),
     )
     .expect("a declared parameter");
-    AnyThread::set_parameter_value(
+    ParameterCalls::set_parameter_value(
         a.controller(),
         Param::Level.id(),
         Normalized::of(spec::WRITE),
