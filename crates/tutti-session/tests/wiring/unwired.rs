@@ -171,3 +171,18 @@ fn a_parked_swap_that_lands_narrower_has_no_declared_wire_to_report() {
     assert!(!refused_commit(&events), "{events:?}");
     assert!(!unwired_in(&events), "{events:?}");
 }
+
+/// **A parked swap to a narrower shape, with the wire kept, is refused at the
+/// patch**: the wire's check runs against the shapes the patch declares, not the
+/// node still running, so the wire to the lost port never reaches the swap.
+#[test]
+fn a_parked_swap_that_keeps_a_wire_to_a_lost_port_is_refused() {
+    let mut s = Session::builder().build().expect("builds");
+    s.patch(patch(2, true)).expect("patches");
+    let _ = s.update();
+    s.set_sample_rate(SampleRate::SR_44K1).unwrap();
+
+    let refused = s.patch(patch(1, true)).expect_err("the port is gone");
+
+    assert!(matches!(refused, PatchError::Wire { .. }), "{refused:?}");
+}

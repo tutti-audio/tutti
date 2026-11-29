@@ -444,6 +444,14 @@ struct Rebound {
 }
 
 fn rebound(layout: u32) -> Rebound {
+    rebound_with(layout, |_| {})
+}
+
+/// [`rebound`] with the declarations `extra` adds to its patch.
+fn rebound_with(
+    layout: u32,
+    extra: impl FnOnce(&mut tutti_session::Declarations<&'static str, tutti_session::Graph>),
+) -> Rebound {
     use tutti_graph::ForkByClone;
     use tutti_nodes::testing::Const;
     use tutti_session::{Declarations, MainOutput, Mention, NodeDecl, PluginDecl};
@@ -479,6 +487,7 @@ fn rebound(layout: u32) -> Rebound {
     d.extend([Mention::new("pair").connect(Mention::new(PLUGIN)).unfaded()]);
     d.extend([Mention::new(PLUGIN).connect(MainOutput).unfaded()]);
     d.extend([PluginDecl::new(PLUGIN, loaded)]);
+    extra(&mut d);
     s.patch(d).expect("declares");
     let node = s.plugin_key(&PLUGIN).expect("declared");
     // Commits the wiring.
@@ -818,6 +827,49 @@ fn a_plugin_that_narrows_its_ports_reports_the_wiring_it_lost() {
     r.s.close(tutti_fixtures::main_thread());
 }
 
+/// **A main bus wire that kept its pairings is not listed beside a channel wire
+/// between the same two nodes that lost its edge.** The plugin has an aux output
+/// (output 2); `thru` takes its main bus (a `Main` wire) and its aux output on
+/// input 0 (a `Channel` wire). Narrowed to the stereo layout, only the aux
+/// wire lost its edge, and it alone is listed.
+fn a_main_wire_that_kept_its_pairings_is_not_listed_beside_a_channel_wire_that_lost_its_edge() {
+    use tutti_graph::ForkByClone;
+    use tutti_nodes::testing::Through;
+    use tutti_session::{ChannelEnds, Mention, NodeDecl};
+    let mut r = rebound_with(1, |d| {
+        d.extend([NodeDecl::new(
+            "thru",
+            ForkByClone(Through::new(ChannelLayout::STEREO)),
+        )]);
+        d.extend([Mention::new(PLUGIN).connect(Mention::new("thru")).unfaded()]);
+        d.extend([Mention::new(PLUGIN)
+            .output(2)
+            .connect(Mention::new("thru").input(0))
+            .unfaded()]);
+    });
+    let node = r.node;
+    r.until("a block", |s| s.graph_ref().node_outputs(node).is_ok());
+
+    r.change_ports(0);
+    let events = r.until("the narrower node", |s| {
+        s.graph_ref().node_outputs(node).is_ok_and(|n| n == 2)
+    });
+    let [(key, wires)] = <[_; 1]>::try_from(unwired_of(&events))
+        .unwrap_or_else(|v| panic!("one Unwired for the re-inserted key, got {v:?}"));
+    assert_eq!(key, PLUGIN);
+    assert_eq!(
+        wires,
+        [WireEnds::Channel(ChannelEnds {
+            source: PLUGIN,
+            output: 2,
+            sink: "thru",
+            input: 0,
+        })],
+        "the aux wire alone: the main wire kept every pairing"
+    );
+    r.s.close(tutti_fixtures::main_thread());
+}
+
 /// **A plugin whose new ports are wider than a block serves is refused by
 /// name, once, and its node stays.** The stereo plugin announces one bus of 17
 /// channels: the session reports [`PluginChange::PortsRefused`] with
@@ -1102,6 +1154,7 @@ a_save_after_a_write_states_it_pending_and_a_restore_replays_it,
 a_restore_applies_the_saved_state_to_a_served_plugin,
 a_plugin_that_widens_its_ports_is_re_inserted_wider,
 a_plugin_that_narrows_its_ports_reports_the_wiring_it_lost,
+a_main_wire_that_kept_its_pairings_is_not_listed_beside_a_channel_wire_that_lost_its_edge,
 the_predecessor_still_renders_the_plugin_while_the_commit_that_carries_its_successor_is_refused,
 the_plugin_moves_to_its_successor_when_a_commit_succeeds,
 the_successor_is_silent_and_unreported_between_the_cut_and_the_hand_over,

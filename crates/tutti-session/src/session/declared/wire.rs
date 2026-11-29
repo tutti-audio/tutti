@@ -341,8 +341,8 @@ fn cut<F: PatchFloat, O: Outlet, T: Inlet<O::Wire>>(
 }
 
 impl Resolved {
-    /// Whether `dropped`'s re-insert took an edge from the wire. A main bus
-    /// wire is one that lost an audio edge between its two nodes.
+    /// Whether `dropped`'s re-insert took an edge from the wire: for a main
+    /// bus wire, one of its main-bus pairings.
     fn lost(self, dropped: &Unwiring) -> bool {
         match self {
             Self::Channel(o, i, _) => dropped.edges.contains(&ChannelEdge::new(o, i)),
@@ -352,7 +352,7 @@ impl Resolved {
                     MainSink::MainOutput => None,
                 };
                 dropped
-                    .edges
+                    .main
                     .iter()
                     .any(|e| e.source().node() == from && e.sink().node() == to)
             }
