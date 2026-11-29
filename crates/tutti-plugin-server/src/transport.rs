@@ -4,19 +4,20 @@
 //! schema and its version constant are `tutti_plugin_ipc`'s; this module
 //! only moves bytes.
 //!
+use std::convert::Infallible;
 use std::io::Read;
 use std::marker::PhantomData;
 use std::sync::{Arc, MutexGuard};
 use std::time::Duration;
 use tutti_platform::Instant;
 use tutti_plugin_ipc::{
-    AUDIO_REPLY_FRAME_BYTES, AUDIO_REQUEST_FRAME_BYTES, AudioReply, AudioRequest, BlobWire,
-    ControlFrame, ControlReply, ControlRequest, FrameBuf, Framed, Lane, ReqId, Request, SavedState,
-    SlabHandle, SlabLayout, read_frame, write_frame,
+    AUDIO_REPLY_FRAME_BYTES, AUDIO_REQUEST_FRAME_BYTES, AttachedRequest, AudioReply, AudioRequest,
+    BlobWire, ControlFrame, ControlReply, FrameBuf, Framed, Lane, LoadState, ReqId, Request,
+    SavedState, SetupSharedMemory, SlabHandle, StageState, StateReady, read_frame, write_frame,
 };
 use tutti_plugin_ipc_ffi::{Blob, Lease};
 use tutti_plugin_types::{
-    Deadline, IpcError, IpcResult, MAX_STATE_BYTES, ServerError, SlabError, StateError, StateUse,
+    Deadline, IpcError, IpcResult, MAX_STATE_BYTES, ServerError, SlabError, StateError,
 };
 use tutti_rt::Mutex;
 
@@ -44,23 +45,21 @@ pub(crate) type AudioTransport = dyn Transport<AudioRequest, AudioReply>;
 /// The control connection's transport: requests in, answers and news out.
 pub(crate) type ControlTransport = dyn Transport<Incoming, ControlFrame>;
 
-/// What the control connection delivers: a request, or a slab setup, a lane
-/// open or a state with the object it announced.
+/// What the control connection delivers: a request, or an attached request
+/// with the object that followed its frame.
 ///
-/// A `SetupSharedMemory`, `OpenLane`, `LoadState` or `StageState` frame is not
-/// delivered as a [`Request`]: the transport reads the object that follows it
-/// and delivers both, so a setup, a lane or a state without its object cannot
-/// reach the session.
+/// The transport reads the object of an [`AttachedRequest`] and delivers both,
+/// so a setup, a lane or a state without its object cannot reach the session.
 #[derive(Debug)]
 pub(crate) enum Incoming {
-    /// Any request but a slab setup.
-    Request(Request),
+    /// Any request but an attached one.
+    Request(Request<Infallible>),
     /// The host's `SetupSharedMemory` and the slab that came with it.
     SetupSlab {
         /// The request's id, which the answer echoes.
         id: ReqId,
-        /// The region geometry the host sized the slab for.
-        layout: SlabLayout,
+        /// The request.
+        msg: SetupSharedMemory,
         /// The slab, as received.
         slab: SlabHandle,
     },
@@ -76,8 +75,8 @@ pub(crate) enum Incoming {
     LoadState {
         /// The request's id, which the answer echoes.
         id: ReqId,
-        /// What the state is restored for.
-        state_use: StateUse,
+        /// The request.
+        msg: LoadState,
         /// The state: the object's bytes, checked against the declared length.
         state: Vec<u8>,
     },
@@ -85,6 +84,8 @@ pub(crate) enum Incoming {
     StageState {
         /// The request's id, which the answer echoes.
         id: ReqId,
+        /// The request.
+        msg: StageState,
         /// The state: the object's bytes, checked against the declared length.
         state: Vec<u8>,
     },
@@ -126,14 +127,23 @@ impl Inbound for Incoming {
     type Frame = Request;
 
     fn complete(Request { id, body }: Request, stream: &PlatformStream) -> IpcResult<Self> {
-        match body {
-            ControlRequest::SetupSharedMemory { slab, layout } => {
+        let attached = match body.plain() {
+            Ok(body) => return Ok(Self::Request(Request { id, body })),
+            Err(attached) => attached,
+        };
+        match attached {
+            AttachedRequest::SetupSharedMemory { slab, layout } => {
                 // The slab is the next message on the stream: an exact read
                 // right after the frame, so no read ahead can have taken it.
-                let slab = SlabHandle::receive(crate::main_loop::connection(stream), slab)?;
-                Ok(Self::SetupSlab { id, layout, slab })
+                let received =
+                    SlabHandle::receive(crate::main_loop::connection(stream), slab.clone())?;
+                Ok(Self::SetupSlab {
+                    id,
+                    msg: SetupSharedMemory { slab, layout },
+                    slab: received,
+                })
             }
-            ControlRequest::OpenLane {
+            AttachedRequest::OpenLane {
                 lane: Lane::Audio,
                 wire,
             } => {
@@ -141,14 +151,18 @@ impl Inbound for Incoming {
                 let lane = crate::main_loop::receive_lane(stream, &wire)?;
                 Ok(Self::OpenAudio { id, lane })
             }
-            ControlRequest::LoadState {
+            AttachedRequest::LoadState {
                 state_use,
                 len,
                 blob,
-            } => Ok(match take_state(stream, len, blob)? {
+            } => Ok(match take_state(stream, len, blob.clone())? {
                 Ok(state) => Self::LoadState {
                     id,
-                    state_use,
+                    msg: LoadState {
+                        state_use,
+                        len,
+                        blob,
+                    },
                     state,
                 },
                 Err(e) => Self::StateRefused {
@@ -157,15 +171,20 @@ impl Inbound for Incoming {
                     error: refusal(e),
                 },
             }),
-            ControlRequest::StageState { len, blob } => Ok(match take_state(stream, len, blob)? {
-                Ok(state) => Self::StageState { id, state },
-                Err(e) => Self::StateRefused {
-                    id,
-                    staging: true,
-                    error: refusal(e),
-                },
-            }),
-            body => Ok(Self::Request(Request { id, body })),
+            AttachedRequest::StageState { len, blob } => {
+                Ok(match take_state(stream, len, blob.clone())? {
+                    Ok(state) => Self::StageState {
+                        id,
+                        msg: StageState { len, blob },
+                        state,
+                    },
+                    Err(e) => Self::StateRefused {
+                        id,
+                        staging: true,
+                        error: refusal(e),
+                    },
+                })
+            }
         }
     }
 }
@@ -214,12 +233,18 @@ pub(crate) fn send_state(
 ) -> IpcResult<()> {
     match Blob::create(&state.bytes) {
         Ok(object) => {
-            let reply = ControlReply::StateReady {
+            let reply = StateReady {
                 len: state.bytes.len() as u64,
                 blob: object.wire(),
                 pending: state.pending,
             };
-            transport.send_attached(&ControlFrame::Reply { id, reply }, object)
+            transport.send_attached(
+                &ControlFrame::Reply {
+                    id,
+                    reply: reply.into(),
+                },
+                object,
+            )
         }
         Err(e) => transport.send(&ControlFrame::Reply {
             id,
@@ -551,6 +576,7 @@ mod lane_tests {
     use std::io::{Read, Write};
     use std::os::fd::{AsFd, OwnedFd};
     use std::os::unix::net::UnixStream;
+    use tutti_plugin_ipc::ControlRequest;
     use tutti_plugin_ipc::LaneWire;
     use tutti_plugin_types::SlabError;
 
@@ -565,10 +591,10 @@ mod lane_tests {
     fn open_lane(id: u64) -> Request {
         Request {
             id: ReqId::new(id),
-            body: ControlRequest::OpenLane {
+            body: ControlRequest::Attached(AttachedRequest::OpenLane {
                 lane: Lane::Audio,
                 wire: LaneWire::fresh().expect("a lane wire"),
-            },
+            }),
         }
     }
 
@@ -629,6 +655,8 @@ mod state_object_tests {
     use super::*;
     use std::os::fd::{AsFd, OwnedFd};
     use std::os::unix::net::UnixStream;
+    use tutti_plugin_ipc::ControlRequest;
+    use tutti_plugin_types::StateUse;
 
     const CAP_PLUS: u64 = MAX_STATE_BYTES as u64 + 1;
 
@@ -656,10 +684,12 @@ mod state_object_tests {
     }
 
     fn load(declared: u64) -> impl FnOnce(u64, BlobWire) -> ControlRequest {
-        move |_, blob| ControlRequest::LoadState {
-            state_use: StateUse::Project,
-            len: declared,
-            blob,
+        move |_, blob| {
+            ControlRequest::Attached(AttachedRequest::LoadState {
+                state_use: StateUse::Project,
+                len: declared,
+                blob,
+            })
         }
     }
 
@@ -690,7 +720,7 @@ mod state_object_tests {
         }
         host_sends(
             &mut host,
-            |len, blob| ControlRequest::StageState { len, blob },
+            |len, blob| ControlRequest::Attached(AttachedRequest::StageState { len, blob }),
             bytes.len() as u64,
             Blob::create(&bytes).unwrap(),
         );
@@ -767,7 +797,7 @@ mod state_object_tests {
         }
         host_sends(
             &mut host,
-            |len, blob| ControlRequest::StageState { len, blob },
+            |len, blob| ControlRequest::Attached(AttachedRequest::StageState { len, blob }),
             1 << 20,
             Blob::create(&[1u8; 100]).unwrap(),
         );

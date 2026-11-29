@@ -1,23 +1,26 @@
-//! The handlers of the control messages: one [`Handle`] per row of the table,
-//! which `serve` picks by the request.
+//! The handlers of the control messages: one [`Handle`] per plain row of the
+//! table, which `serve` picks by the request, and a [`HandleAttached`] for each
+//! attached row the session takes, which the server's loop calls with the object
+//! it read (the loop opens the lane, so `OpenLane` has none).
 
 use super::{Session, editor_wire_error, load_failure};
 use crate::audio_pipeline::Clock;
 use crate::render::ToRender;
 use crate::served::AnyServer;
 use tutti_plugin_ipc::{
-    AppMidiMapApplied, ArmPluginMidiLearn, CloseEditor, CurrentPreset, EditorOpened, EditorSized,
-    GetCurrentPreset, GetParameter, GetParameterList, GetParameterNormalized, GetParameterPlain,
-    GetParameterText, GetParameterValueFromText, GetPresetList, GetWiring, Handle, Handling,
-    HostEdit, LoadPlugin, LoadPreset, LoadState, ModeOutcome, OpenEditor, OpenLane, ParameterList,
-    ParameterNormalized, ParameterPlain, ParameterText, ParameterValue, ParameterValueFromText,
-    PluginLoaded, PluginMidiLearn, PresetList, PresetLoaded, RenderModeSet, SampleRateSet,
-    SaveState, SavedState, SetAppMidiMap, SetAutomationState, SetEditorSize, SetRenderMode,
-    SetSampleRate, SetTrackInfo, SetupSharedMemory, Shutdown, StageState, Stop, Wiring, Working,
+    AppMidiMapApplied, ArmPluginMidiLearn, AudioSlab, CloseEditor, CurrentPreset, EditorOpened,
+    EditorSized, GetCurrentPreset, GetParameter, GetParameterList, GetParameterNormalized,
+    GetParameterPlain, GetParameterText, GetParameterValueFromText, GetPresetList, GetWiring,
+    Handle, HandleAttached, Handling, HostEdit, LoadPlugin, LoadPreset, LoadState, ModeOutcome,
+    OpenEditor, ParameterList, ParameterNormalized, ParameterPlain, ParameterText, ParameterValue,
+    ParameterValueFromText, PluginLoaded, PluginMidiLearn, PresetList, PresetLoaded, RenderModeSet,
+    SampleRateSet, SaveState, SavedState, SetAppMidiMap, SetAutomationState, SetEditorSize,
+    SetRenderMode, SetSampleRate, SetTrackInfo, SetupSharedMemory, SharedMemoryReady, Shutdown,
+    SlabHandle, StageState, StateLoaded, StateStaged, Stop, Wiring, Working,
 };
 use tutti_plugin_types::{
-    MAX_STATE_BYTES, MidiMapApplied, ParameterQueue, PluginLearnError, PluginRef, PresetError,
-    ServerError, StateError,
+    MAX_STATE_BYTES, MainThreadMarker, MidiMapApplied, ParameterQueue, PluginLearnError, PluginRef,
+    PresetError, ServerError, StateError,
 };
 
 impl Handle<LoadPlugin> for Session {
@@ -445,46 +448,73 @@ impl Handle<SetEditorSize> for Session {
     }
 }
 
-// The transport delivers a state with its object as `Incoming::LoadState` and
-// `Incoming::StageState`, a slab as `Incoming::SetupSlab` and a lane's end as
-// `Incoming::OpenAudio`; a frame that reaches a handler has none.
-impl Handle<LoadState> for Session {
-    fn handle(
+/// A slab the server cannot open, or a render thread that does not take it, is
+/// the host's to hear of as a reply, not the end of the session: the answer is
+/// `SharedMemoryReady` only once the render thread holds the slab.
+impl HandleAttached<SetupSharedMemory> for Session {
+    type Object = SlabHandle;
+
+    fn handle_attached(
         &mut self,
-        _: &mut Handling<'_>,
-        _: LoadState,
-    ) -> Result<tutti_plugin_ipc::StateLoaded, ServerError> {
-        Err(ServerError::StateWithoutObject)
+        _: MainThreadMarker,
+        SetupSharedMemory { layout, .. }: SetupSharedMemory,
+        slab: SlabHandle,
+    ) -> Result<SharedMemoryReady, ServerError> {
+        let opened = AudioSlab::open(&slab, layout).map_err(|e| ServerError::SlabNotOpened {
+            reason: e.to_string(),
+        })?;
+        // The scratch is sized by the attach, to the most a block may carry;
+        // the render thread refuses any block longer.
+        self.render
+            .attach_slab(opened)
+            .map_err(|e| ServerError::SlabNotTaken {
+                reason: e.to_string(),
+            })?;
+        Ok(SharedMemoryReady)
     }
 }
 
-impl Handle<StageState> for Session {
-    fn handle(
+/// Keeps the state for the next load: nothing is applied until `LoadPlugin`.
+impl HandleAttached<StageState> for Session {
+    type Object = Vec<u8>;
+
+    fn handle_attached(
         &mut self,
-        _: &mut Handling<'_>,
+        _: MainThreadMarker,
         _: StageState,
-    ) -> Result<tutti_plugin_ipc::StateStaged, ServerError> {
-        Err(ServerError::StateWithoutObject)
+        state: Vec<u8>,
+    ) -> Result<StateStaged, ServerError> {
+        self.staged = Some(state);
+        Ok(StateStaged { error: None })
     }
 }
 
-impl Handle<SetupSharedMemory> for Session {
-    fn handle(
-        &mut self,
-        _: &mut Handling<'_>,
-        _: SetupSharedMemory,
-    ) -> Result<tutti_plugin_ipc::SharedMemoryReady, ServerError> {
-        Err(ServerError::SlabSetupWithoutSlab)
-    }
-}
+/// Applies the state to the plugin that is open.
+///
+/// Always answers, so the host's waiting caller is never left guessing: every
+/// path produces a `StateLoaded`, "no plugin loaded" included, which is a
+/// refusal rather than a silence.
+impl HandleAttached<LoadState> for Session {
+    type Object = Vec<u8>;
 
-impl Handle<OpenLane> for Session {
-    fn handle(
+    fn handle_attached(
         &mut self,
-        _: &mut Handling<'_>,
-        _: OpenLane,
-    ) -> Result<tutti_plugin_ipc::LaneOpened, ServerError> {
-        Err(ServerError::LaneWithoutEnd)
+        main: MainThreadMarker,
+        LoadState { state_use, .. }: LoadState,
+        state: Vec<u8>,
+    ) -> Result<StateLoaded, ServerError> {
+        self.forget_informs();
+        let error = match self.plugin.as_mut() {
+            None => Some(StateError::NoPlugin),
+            Some(plugin) => plugin
+                .plugin_mut()
+                .load_state(main, &state, state_use)
+                .err()
+                .map(StateError::from),
+        };
+        self.forget_informs();
+        self.publish();
+        Ok(StateLoaded { error })
     }
 }
 

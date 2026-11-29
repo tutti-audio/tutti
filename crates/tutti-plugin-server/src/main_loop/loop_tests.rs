@@ -9,6 +9,7 @@
 //! end ([`HostEnd`]) sends blocks into from wherever a test wants.
 
 use std::collections::VecDeque;
+use std::convert::Infallible;
 use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixStream;
 use std::time::Duration;
@@ -36,7 +37,7 @@ use crate::transport::{Alone, Incoming, SocketTransport, Transport};
 /// One thing the scripted host does.
 #[allow(clippy::large_enum_variant)] // a test script, built once
 enum Step {
-    Send(ControlRequest),
+    Send(ControlRequest<Infallible>),
     /// Does something (on the loop's thread, when the script reaches it).
     Call(Box<dyn FnOnce() + Send>),
     /// Says nothing until the condition holds over what the host has heard so
@@ -215,7 +216,7 @@ impl Fixture {
 
 const TICK: Duration = Duration::from_millis(10);
 
-fn load_message() -> ControlRequest {
+fn load_message<A>() -> ControlRequest<A> {
     ControlRequest::LoadPlugin {
         path: std::path::PathBuf::from(crate::test_utils::clap_probe_path()),
         format: tutti_plugin_types::PluginFormat::Clap,

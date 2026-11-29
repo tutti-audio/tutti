@@ -3,7 +3,7 @@
 
 use super::ask::{Ask, Reply};
 use crate::transport::control::{Announced, Announces, Detached};
-use crate::{Answered, ControlReply, ControlRequest, Refusals, Unanswered};
+use crate::{Alone, Answered, ControlReply, ControlRequest, Refusals, ReturnsState, Unanswered};
 use dpi::Size;
 use std::time::Duration;
 use tutti_plugin_types::{
@@ -102,13 +102,35 @@ pub(super) enum Setting {
 /// message table, and what an answered one waits on.
 ///
 /// A tell is the request alone, built without an allocation, so the audio thread
-/// can queue one. An answered request carries its [`Call`], boxed so the slot
-/// stays the request's size: the lane sends it, waits for the one reply and
-/// hands it to the call. There is no shared response queue: a reply cannot be
-/// misrouted between requests.
-pub(super) struct ControlCommand {
-    request: ControlRequest,
-    call: Option<Box<Call>>,
+/// can queue one. An answered request is boxed so the slot stays the request's
+/// size: the lane sends it, waits for the one reply and hands it to the call.
+/// There is no shared response queue: a reply cannot be misrouted between
+/// requests.
+pub(super) enum ControlCommand {
+    /// A request nothing answers.
+    Tell(ControlRequest),
+    /// An answered request.
+    Ask(Box<Asked>),
+}
+
+/// An answered request: how it travels, and what the lane does for it besides
+/// sending it.
+pub(super) struct Asked {
+    pub(super) carriage: Carriage,
+    pub(super) call: Call,
+}
+
+/// A request with what travels with it or comes with its reply, bound when the
+/// command is built: only [`ControlCommand`]'s constructors make one, each from
+/// the marker its row's kind carries, so a request has no way to go with an
+/// object its row does not take.
+pub(super) enum Carriage {
+    /// One frame out and one back ([`Alone`]).
+    Alone(ControlRequest),
+    /// The request, then the object it announces.
+    Announcing(ControlRequest, Detached),
+    /// One frame out; a state's object follows the reply ([`ReturnsState`]).
+    ReturningState(ControlRequest),
 }
 
 /// What the lane does for an answered request besides sending it.
@@ -119,8 +141,6 @@ pub(super) struct Call {
     pub(super) flush: Option<Ask<bool>>,
     /// The request's wait.
     pub(super) deadline: Deadline,
-    /// What travels with the request or comes with its reply.
-    pub(super) object: Object,
     /// Given what the lane heard, on the lane's thread. Dropped unanswered when
     /// the lane ends, which cancels what waits on it.
     pub(super) done: Box<dyn FnOnce(Outcome) + Send>,
@@ -172,30 +192,8 @@ impl Deadline {
     }
 }
 
-/// An object that goes with a request, or comes with its reply.
-pub(super) enum Object {
-    /// None: the request is one frame.
-    None,
-    /// What the request announces, sent after it.
-    Detached(Detached),
-    /// A state's blob the server sends after its reply, read on the lane.
-    State,
-}
-
-impl Object {
-    /// The request of `announced` and the object it announces, queued together:
-    /// the pair is the one the announcement made.
-    pub(super) fn announced<M: Announces>(announced: Announced<M>) -> (M, Self)
-    where
-        M::Object: Into<Detached>,
-    {
-        let (msg, object) = announced.detach();
-        (msg, Self::Detached(object))
-    }
-}
-
 /// What the lane heard of an answered request: the reply, and the object that
-/// followed it when it was an [`Object::State`].
+/// followed it when its row [`ReturnsState`].
 pub(super) struct Received {
     pub(super) reply: ControlReply,
     pub(super) object: Vec<u8>,
@@ -238,36 +236,46 @@ pub(super) type Outcome = Result<Received, Lost>;
 impl ControlCommand {
     /// A request nothing answers.
     pub(super) fn tell(msg: impl Unanswered) -> Self {
-        Self {
-            request: msg.into(),
-            call: None,
-        }
+        Self::Tell(msg.into())
     }
 
-    /// A request answered into `done`.
-    pub(super) fn ask(msg: impl Answered, call: Call) -> Self {
-        Self {
-            request: msg.into(),
-            call: Some(Box::new(call)),
-        }
+    /// A request that is one frame each way, answered into `call`.
+    pub(super) fn ask(msg: impl Alone, call: Call) -> Self {
+        Self::asked(Carriage::Alone(msg.into()), call)
     }
 
-    /// The request, and what the lane does for it.
-    pub(super) fn into_parts(self) -> (ControlRequest, Option<Box<Call>>) {
-        (self.request, self.call)
+    /// A request that announces an object, sent with it, answered into `call`.
+    pub(super) fn ask_announcing<M: Announces + Answered>(
+        announced: Announced<M>,
+        call: Call,
+    ) -> Self
+    where
+        M::Object: Into<Detached>,
+    {
+        let (msg, object) = announced.detach();
+        Self::asked(Carriage::Announcing(msg.into(), object), call)
+    }
+
+    /// A request whose reply a state's object follows, answered into `call`.
+    pub(super) fn ask_state(msg: impl ReturnsState, call: Call) -> Self {
+        Self::asked(Carriage::ReturningState(msg.into()), call)
+    }
+
+    fn asked(carriage: Carriage, call: Call) -> Self {
+        Self::Ask(Box::new(Asked { carriage, call }))
     }
 
     /// Whether the command has no reply: its caller learns nothing of its fate
     /// but from the counts.
     pub(super) fn is_fire_and_forget(&self) -> bool {
-        self.call.is_none()
+        matches!(self, Self::Tell(_))
     }
 
     /// Answers a request the queue refused with [`Lost::Busy`], so an awaiting
     /// caller is told it was not sent and not that the plugin died.
     pub(super) fn refuse(self) {
-        if let Some(call) = self.call {
-            (call.done)(Err(Lost::Busy));
+        if let Self::Ask(asked) = self {
+            (asked.call.done)(Err(Lost::Busy));
         }
     }
 }
@@ -762,14 +770,14 @@ mod tests {
         );
     }
 
-    /// **A queued command is one request and a pointer**, the slot size the audio
-    /// thread's push path was built for: an answered request's state travels
-    /// boxed, and a tell is the request alone.
+    /// **A queued command is the size of one request**, the slot the audio
+    /// thread's push path was built for: an answered request's carriage and call
+    /// travel boxed, and a tell is the request alone.
     #[test]
-    fn a_queued_command_is_a_request_and_a_pointer() {
+    fn a_queued_command_is_the_size_of_a_request() {
         assert_eq!(
             std::mem::size_of::<ControlCommand>(),
-            std::mem::size_of::<ControlRequest>() + std::mem::size_of::<usize>()
+            std::mem::size_of::<ControlRequest>()
         );
         assert!(std::mem::size_of::<ControlCommand>() <= 96);
     }
@@ -784,7 +792,6 @@ mod tests {
             Call {
                 flush: None,
                 deadline: Deadline::Query,
-                object: Object::None,
                 done: Box::new(move |outcome| reply.send(matches!(outcome, Err(Lost::Busy)))),
             },
         )
