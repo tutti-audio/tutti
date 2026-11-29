@@ -3,7 +3,8 @@
 //! and `skipped` children and its `system-out` text (nextest keeps a passing
 //! test's output with `store-success-output`). Everything else (attributes the
 //! join does not use, `system-err`, `flakyFailure`, `rerunFailure`, comments) is
-//! read past.
+//! read past. [`from_libtest`] writes the same shape from the plain output of a
+//! libtest-style runner, for a runner (`wasm-bindgen-test-runner`) that writes no JUnit.
 
 /// How one test ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -101,6 +102,51 @@ pub(super) fn parse(xml: &str) -> Result<Vec<Case>, String> {
     Ok(cases)
 }
 
+/// The JUnit document for the `test <name> ... <result>` lines of a libtest-style
+/// run, every test a `testcase` of `classname`: `ok` passes, `FAILED` carries a
+/// `failure`, `ignored` is `skipped`. Any other line is read past. A run that failed
+/// (`succeeded` false) without a `test result:` line crashed or did not build: it adds
+/// one failing `testcase` that no `/// Spec:` tag names, so the suite reads as failed, not as empty.
+pub(crate) fn from_libtest(output: &str, classname: &str, succeeded: bool) -> String {
+    let mut xml = String::from("<testsuites>\n");
+    for line in output.lines() {
+        let Some((name, result)) = line
+            .strip_prefix("test ")
+            .and_then(|l| l.rsplit_once(" ... "))
+        else {
+            continue;
+        };
+        let kid = match result.split(',').next().unwrap_or("") {
+            "ok" => "",
+            "FAILED" => "<failure/>",
+            "ignored" => "<skipped/>",
+            _ => continue,
+        };
+        xml.push_str(&format!(
+            "<testcase name=\"{}\" classname=\"{}\">{kid}</testcase>\n",
+            escape(name),
+            escape(classname)
+        ));
+    }
+    if !succeeded && !output.contains("test result:") {
+        xml.push_str(&format!(
+            "<testcase name=\"{NO_RESULT}\" classname=\"{}\"><failure/></testcase>\n",
+            escape(classname)
+        ));
+    }
+    xml + "</testsuites>\n"
+}
+
+/// The name of the failing case a run with no result line gets.
+const NO_RESULT: &str = "the_run_ended_without_a_test_result";
+
+pub(super) fn escape(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
 /// The offset just past `end` in `s`.
 fn skip_to(s: &str, end: &str) -> Result<usize, String> {
     s.find(end)
@@ -188,6 +234,40 @@ mod tests {
             outcome,
             output: String::new(),
         }
+    }
+
+    #[test]
+    fn libtest_output_is_written_as_junit_the_reader_reads_back() {
+        let out = "running 4 tests\n\
+                   test top_level ... ok\n\
+                   test web_midi::a_page ... FAILED\n\
+                   test later ... ignored, why\n\
+                   test result: FAILED. 1 passed; 1 failed; 1 ignored\n";
+        let cases = parse(&from_libtest(out, "pkg::bin", false)).unwrap();
+        let got: Vec<_> = cases
+            .iter()
+            .map(|c| (c.binary.as_str(), c.name.as_str(), c.outcome))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("pkg::bin", "top_level", Outcome::Passed),
+                ("pkg::bin", "web_midi::a_page", Outcome::Failed),
+                ("pkg::bin", "later", Outcome::Skipped),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_failed_run_with_no_result_line_is_one_failing_case_and_a_clean_run_adds_none() {
+        let crashed = parse(&from_libtest("error: could not compile\n", "p::b", false)).unwrap();
+        assert_eq!(crashed.len(), 1);
+        assert_eq!(crashed[0].name, NO_RESULT);
+        assert_eq!(crashed[0].outcome, Outcome::Failed);
+        let ok = "test a ... ok\ntest result: ok. 1 passed\n";
+        assert_eq!(parse(&from_libtest(ok, "p::b", true)).unwrap().len(), 1);
+        let red = "test a ... FAILED\ntest result: FAILED. 0 passed\n";
+        assert_eq!(parse(&from_libtest(red, "p::b", false)).unwrap().len(), 1);
     }
 
     const DOC: &str = r#"<?xml version="1.0" encoding="UTF-8"?>

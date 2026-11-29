@@ -78,10 +78,26 @@ jobs:
         run: |
           mkdir junit
           cp target/nextest/conformance/junit.xml "junit/${{ matrix.name }}.xml"
+      # The web suite's results do not depend on the OS: the Linux leg runs it, and its JUnit
+      # is `linux-wasm.xml`, read with `linux.xml` as the same OS's results. The runner writes
+      # no JUnit; `--junit` writes its output as one. As the nextest step, a failing test is a
+      # red cell, not a failed publish.
+      - uses: actions/setup-node@v4
+        if: runner.os == 'Linux'
+        with:
+          node-version: 22
+      - uses: taiki-e/install-action@v2
+        if: runner.os == 'Linux'
+        with:
+          # `cargo xtask test-wasm` refuses a runner that does not match Cargo.lock's wasm-bindgen.
+          tool: wasm-bindgen@0.2.130
+      - name: Web suite (wasm32, node)
+        if: runner.os == 'Linux'
+        run: cargo xtask test-wasm --junit junit/linux-wasm.xml || echo "some tests failed; the dashboard shows them"
       - uses: actions/upload-artifact@v4
         with:
           name: junit-${{ matrix.name }}
-          path: junit/${{ matrix.name }}.xml
+          path: junit/*.xml
           if-no-files-found: error
 
   coverage:

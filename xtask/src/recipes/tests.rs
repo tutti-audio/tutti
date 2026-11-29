@@ -501,3 +501,19 @@ fn the_model_and_target_recipes_carry_their_cfg_and_target() {
         }
     }
 }
+
+/// `test-wasm --junit` runs the same command and writes its output as the web suite's binary id.
+#[test]
+fn test_wasm_junit_wraps_the_run_in_a_junit_step() {
+    let plain = dry("test-wasm", &[]);
+    let with = dry("test-wasm", &["--junit", "out/linux-wasm.xml"]);
+    assert_eq!(plain.len(), 2);
+    assert_eq!(
+        with[1],
+        format!(
+            "{} (its output as JUnit to /repo/out/linux-wasm.xml)",
+            plain[1]
+        )
+    );
+    assert!(plan("test-wasm", &["--xml".into(), "x".into()], &ctx()).is_err());
+}

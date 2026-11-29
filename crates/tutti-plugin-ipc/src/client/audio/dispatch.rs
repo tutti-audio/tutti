@@ -403,6 +403,7 @@ impl AudioState {
     /// what skipped blocks kept ([`carry`](Self::carry)); the request's number,
     /// whose answer says what became of them. Audio lane's thread: may allocate.
     pub(super) fn flush_frame(&mut self, channels: &Channels) -> (ParameterChanges, u64) {
+        channels.release_idle_flush();
         let drained = channels.take_host_edits().map(|(taken, drain)| {
             let fresh = taken
                 .into_iter()

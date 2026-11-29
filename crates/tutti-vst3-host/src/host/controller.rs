@@ -6,7 +6,7 @@ use std::marker::PhantomData;
 use std::sync::Arc;
 use tutti_plugin_types::MainThreadMarker;
 
-use tutti_rt::Generation;
+use tutti_rt::{Generation, Tally};
 
 use tutti_buffers::FloatWidth;
 use tutti_plugin_types::{
@@ -24,7 +24,7 @@ use crate::types::{ProcessMode, Vst3Sample};
 const PROCESSOR_EDITS_ROOM: usize = 4096;
 
 /// The reports the Processor can have waiting for a tick.
-const REPORT_CAPACITY: usize = 256;
+pub(super) const REPORT_CAPACITY: usize = 256;
 
 use super::control::plugin_error;
 use super::instance::Staged;
@@ -72,6 +72,8 @@ pub struct Vst3Controller {
     /// The processor's reports that were dropped for want of room in
     /// `processor_edits`.
     processor_edits_dropped: u64,
+    /// The reports the Processor's ring refused for want of room.
+    reports_lost: Tally<u64>,
     _not_sync: PhantomData<Cell<()>>,
 }
 
@@ -99,6 +101,7 @@ impl Vst3Controller {
         edits: EditWriter,
         handed: Vec<Handed>,
         reports: ReportDrain,
+        reports_lost: Tally<u64>,
     ) -> Self {
         Self {
             loaded: Some(loaded),
@@ -108,6 +111,7 @@ impl Vst3Controller {
             reports,
             processor_edits: Vec::new(),
             processor_edits_dropped: 0,
+            reports_lost,
             _not_sync: PhantomData,
         }
     }
@@ -311,7 +315,7 @@ impl Wraps for Vst3Controller {
     }
 
     fn lost_reports(&self) -> u64 {
-        self.processor_edits_dropped
+        self.processor_edits_dropped + self.reports_lost.get()
     }
 
     /// Applies what the plugin's `outputParameterChanges` reported to the edit
@@ -435,6 +439,7 @@ impl Vst3Loaded {
         // reactivation, so the table cannot go stale while this activation lasts.
         let (mut sink, drain) = tutti_plugin_types::edit_slots(declared.iter().map(|&(id, _)| id));
         let (reports_in, reports_out) = tutti_plugin_types::reports(REPORT_CAPACITY);
+        let reports_lost = tutti_rt::tally();
         // The carried writes the plugin declares go through the slots like any
         // write, so the first block takes them and the Controller's record of
         // them is told apart by generation; the rest are refused and counted.
@@ -458,11 +463,12 @@ impl Vst3Loaded {
             context_requirements,
             drain,
             reports: reports_in,
+            reports_lost: reports_lost.writer(),
             declared: Arc::clone(&declared),
         });
         Ok((
             processor,
-            Vst3Controller::new(loaded, shell, sink, handed, reports_out),
+            Vst3Controller::new(loaded, shell, sink, handed, reports_out, reports_lost),
         ))
     }
 

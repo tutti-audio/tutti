@@ -112,6 +112,7 @@ impl Node for Hear {
 /// leaves its output dead, and an output whose own `statechange` reports it disconnected is
 /// dead before any send; a dead output counts each packet lost and calls `send` for none.
 /// Dropping the connections clears the input's callback and closes the ports.
+/// Spec: webmidi/4.3.1/sysex#1, webmidi/5.4.2/send#11
 #[wasm_bindgen_test]
 async fn a_page_grants_delivers_sends_and_disconnects() {
     const RATE: f64 = 48_000.0;

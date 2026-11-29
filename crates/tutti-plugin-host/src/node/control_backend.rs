@@ -543,6 +543,11 @@ where
             let param_changes = match instance.control() {
                 Some(control) => {
                     control.editor_idle(main);
+                    // The values the graph drove, which no host write told the
+                    // controller of: the plugin's editor shows what it runs.
+                    for (id, value) in self.edits.take_driven() {
+                        control.inform_controller(main, id, value);
+                    }
                     instance.drain_param_changes(main)
                 }
                 // A lost plugin has nothing to idle; what it reported is told.
