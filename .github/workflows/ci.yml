@@ -174,7 +174,8 @@ jobs:
   # same `navigator`. On Windows because Chrome on Linux needs the ALSA sequencer, which the hosted Linux runners'
   # kernel lacks. The port is the GS Wavetable Synth, which opens only with an audio endpoint, so the virtual audio
   # driver goes in first, as in `clippy (windows)`. The synth is an output with no input beside it, so the suite has
-  # no input or loopback case. The runner ships Chrome and a chromedriver of one version (`CHROMEWEBDRIVER`). It runs
+  # no input or loopback case. `webdriver.json` turns off Chrome's WinRT MIDI backend (`MidiManagerWinrt`) so it
+  # lists through WinMM: the WinRT one leaves out the software synth, the only port a hosted runner has. The runner ships Chrome and a chromedriver of one version (`CHROMEWEBDRIVER`). It runs
   # when the Web MIDI code, its harness, the lock or this file changes.
   web-browser:
     name: test (wasm32, chrome)
@@ -214,6 +215,14 @@ jobs:
           Write-Host "chrome $chromeVersion, chromedriver $driverVersion"
           if ($chromeVersion.Split('.')[0] -ne $driverVersion.Split('.')[0]) { throw 'chrome and chromedriver differ in major version' }
           "CHROMEDRIVER=$driver" >> $env:GITHUB_ENV
+      # The WinMM output devices, so a failing run says whether the synth or Chrome's listing is missing.
+      - name: WinMM outputs
+        shell: pwsh
+        run: |
+          Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class WinMm { [DllImport("winmm.dll")] public static extern uint midiOutGetNumDevs(); [DllImport("winmm.dll", CharSet = CharSet.Unicode)] public static extern uint midiOutGetDevCapsW(UIntPtr id, byte[] caps, uint size); }'
+          $n = [WinMm]::midiOutGetNumDevs()
+          Write-Host "WinMM output devices: $n"
+          foreach ($i in 0..($n - 1)) { if ($n -gt 0) { $c = New-Object byte[] 84; [void][WinMm]::midiOutGetDevCapsW([UIntPtr]$i, $c, 84); Write-Host ("  {0}: {1}" -f $i, [Text.Encoding]::Unicode.GetString($c, 8, 64).Split([char]0)[0]) } }
       - name: test (wasm32, chrome)
         run: cargo xtask test-web-browser
 
