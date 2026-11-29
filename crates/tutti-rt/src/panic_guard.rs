@@ -2,10 +2,8 @@
 //! plugin calls it, so a panic in it never unwinds into the caller's frames.
 //!
 //! A panic that unwinds out of an `extern "C"` function aborts the process,
-//! and one that unwinds out of a closure a C callback runs goes through C
-//! frames that are not built to be unwound. So a foreign callback's body runs
-//! inside one of these, and what the body's owner does after a panic chooses
-//! which:
+//! so a foreign callback's body runs inside one of these, and what the body's
+//! owner does after a panic chooses which:
 //!
 //! - [`PanicTally`]: the callback may run again, and each call stands alone (a
 //!   plugin calling a host callback). A panic answers the caller's fallback
@@ -36,8 +34,12 @@ use crate::TallyWriter;
 use crate::sync::{AtomicBool, Ordering};
 
 /// Runs a foreign callback's body that may be called again after a panic: a
-/// panic answers the fallback and counts one call. See the module docs
-/// (`src/panic_guard.rs`).
+/// panic answers the fallback and counts one call. A callback whose owner
+/// stops after one panic runs in a [`Fuse`] instead.
+///
+/// The payload is forgotten, never dropped, so the guard frees nothing on the
+/// calling thread. The panic hook runs before the guard sees the panic, and the
+/// default one writes to stderr; an app picks its own.
 #[derive(Clone, Debug)]
 pub struct PanicTally {
     panics: TallyWriter<Calls>,
@@ -65,8 +67,12 @@ impl PanicTally {
 }
 
 /// Runs a foreign callback's body whose owner stops after one panic: the
-/// first panic blows the fuse, and no later call runs its body. See the
-/// module docs (`src/panic_guard.rs`).
+/// first panic blows the fuse, and no later call runs its body. A callback
+/// that may run again after a panic runs in a [`PanicTally`] instead.
+///
+/// The fuse records nothing: the call that blew it answers [`Fused::Blew`],
+/// and the owner records the panic in its own order. The payload is
+/// forgotten, never dropped.
 #[derive(Debug, Default)]
 pub struct Fuse {
     blown: AtomicBool,

@@ -49,3 +49,28 @@ fn the_first_panic_blows_the_fuse_and_later_bodies_do_not_run() {
     assert_eq!(fuse.run(|| -> u32 { panic!("never runs") }), Fused::Blown);
     assert!(!ran, "a blown fuse runs no body");
 }
+
+/// **One `Blew` per fuse**: of bodies that panic side by side on several
+/// threads, exactly one call answers `Blew` and the rest `Blown`.
+#[test]
+fn bodies_that_panic_side_by_side_blow_the_fuse_once() {
+    use std::sync::{Arc, Barrier};
+    for _ in 0..50 {
+        let fuse = Arc::new(Fuse::new());
+        let start = Arc::new(Barrier::new(4));
+        let threads: Vec<_> = (0..4)
+            .map(|_| {
+                let (fuse, start) = (Arc::clone(&fuse), Arc::clone(&start));
+                std::thread::spawn(move || {
+                    fuse.run(|| -> u32 {
+                        start.wait();
+                        panic!("side by side")
+                    })
+                })
+            })
+            .collect();
+        let answers: Vec<Fused<u32>> = threads.into_iter().map(|t| t.join().unwrap()).collect();
+        let blew = answers.iter().filter(|a| **a == Fused::Blew).count();
+        assert_eq!(blew, 1, "{answers:?}");
+    }
+}
