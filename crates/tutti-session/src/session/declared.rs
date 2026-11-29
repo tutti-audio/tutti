@@ -277,7 +277,7 @@ pub enum PatchError<K> {
     /// `ForkByClone` node's `PartialEq`): every patch would rebuild it.
     #[error("{0:?} declares a config that is not equal to itself")]
     UnequalToItself(K),
-    /// The key declares a [`Capture`](crate::Capture) that is spent: another
+    /// The key declares a [`Capture`] that is spent: another
     /// node took its ring, or the patch declares it under two keys. It is
     /// opened again ([`Session::open_input`](crate::Session::open_input)).
     #[cfg(feature = "capture")]

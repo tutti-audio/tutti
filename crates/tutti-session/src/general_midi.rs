@@ -6,9 +6,9 @@
 //! send), and a synthesizer with the sound of a General MIDI one needs what its
 //! sends were for. [`GeneralMidi`] declares them: the chorus is a `ModDelayNode`
 //! with [`ModDelayConfig::general_midi_chorus`] (wet only), the reverb a
-//! [`FreeverbNode`], the graph sums the dry pair and both effects' pairs into
+//! [`FreeverbConfig`], the graph sums the dry pair and both effects' pairs into
 //! one stereo mix (each of the fader's two inputs has three sources), and a
-//! [`BusStripNode`] after the sum is the setup's fader, whose output is the
+//! [`BusStripConfig`] after the sum is the setup's fader, whose output is the
 //! strip key's. The sends are post-fader, as a mixer channel's are: the
 //! strip's gain and its [`NodeMode`](tutti_graph::NodeMode) act on the whole
 //! mix, effects included.
