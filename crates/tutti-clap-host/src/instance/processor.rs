@@ -298,7 +298,7 @@ impl ClapProcessor {
     /// allocates.
     fn carry_lines(&mut self, out: &mut tutti_plugin_types::ProcessOutput) {
         while let Some(&line) = self.lines.peek() {
-            if out.push_line(line).is_err() {
+            if out.lines.try_push(line).is_err() {
                 break;
             }
             let _ = self.lines.pop();

@@ -15,7 +15,6 @@ use tutti_clap_ffi::{AudioPortsRescanFlags, HostCallbacks, LogSeverity, ParamsRe
 use tutti_graph::{RtLevel, RtRecord, RtTarget};
 use tutti_plugin_ipc_ffi::FdId;
 use tutti_plugin_types::{Request, RescanScope, TrackInfo, TransportRequest};
-use tutti_rt::PushError;
 
 /// The graph's level for a CLAP severity: the one mapping, whether the line is
 /// emitted as a `tracing` event or carried to the node's log. Both misbehaving
@@ -50,15 +49,6 @@ impl HostState {
             }
         }
     }
-
-    /// The plugin's log lines lost before a node could log them: the ring's
-    /// count, and the lines whose writer claim was refused, whose reader was
-    /// gone, or that came from a served pool task.
-    pub(crate) fn log_lines_lost(&self) -> u64 {
-        self.lines_ring_lost
-            .get()
-            .saturating_add(self.lines_lost.get())
-    }
 }
 
 impl HostCallbacks for HostState {
@@ -77,7 +67,7 @@ impl HostCallbacks for HostState {
     /// `String` is itself one of the allocations the audio thread must not make.)
     ///
     /// Debug maps to `DEBUG`, info to `INFO`, warning to `WARN`; error, fatal
-    /// and both misbehaving severities to `ERROR` ([`rt_level`]). A severity
+    /// and both misbehaving severities to `ERROR` (`rt_level`). A severity
     /// CLAP does not name is `WARN`, with the raw value in `severity`.
     fn log(&self, severity: LogSeverity, message: &str) {
         let raw = match severity {
@@ -91,26 +81,22 @@ impl HostCallbacks for HostState {
     /// ring its Processor drains into the block's [`ProcessOutput`]. The ring's
     /// writer has a claim of its own; a refused try, or a ring whose reader is
     /// gone, counts a lost line beside the ring's own count
-    /// ([`log_lines_lost`](HostState::log_lines_lost)). Nothing here allocates,
+    /// (counted with it by `Control::log_lines_lost`). Nothing here allocates,
     /// locks or waits.
     ///
     /// [`ProcessOutput`]: tutti_plugin_types::ProcessOutput
     fn log_on_audio_thread(&self, severity: LogSeverity, message: &str) {
-        let line = RtRecord::line(rt_level(severity), RtTarget::Plugin, message);
-        let pushed = self
-            .lines
-            .try_claim()
-            .map(|mut writer| writer.push(line).map_err(|r| r.error));
-        // A full ring counted the line itself.
-        if !matches!(pushed, Some(Ok(()) | Err(PushError::Full))) {
-            self.lines_lost.add(1);
-        }
+        self.lines.carry(RtRecord::line(
+            rt_level(severity),
+            RtTarget::Plugin,
+            message,
+        ));
     }
 
     /// `clap.log` from a served pool task: counted, because many threads run
     /// tasks at once and the audio thread waits for them.
     fn log_counted_in_task(&self) {
-        self.lines_lost.add(1);
+        self.lines.count();
     }
 
     fn refused_off_thread_call(&self) {
@@ -310,7 +296,7 @@ mod tests {
                 "{severity:?}"
             );
         }
-        assert_eq!(state.log_lines_lost(), 0);
+        assert_eq!(state.lines.lost(), 0);
     }
 
     /// **A line the host lost is one count whichever way it was lost**: a full
@@ -324,15 +310,15 @@ mod tests {
         for _ in 0..67 {
             state.log_on_audio_thread(LogSeverity::Info, "a line");
         }
-        assert_eq!(state.log_lines_lost(), 3, "the full ring");
+        assert_eq!(state.lines.lost(), 3, "the full ring");
         // Another thread holds the writer's claim: the line is refused.
-        let held = state.lines.try_claim().expect("the claim is free");
+        let held = state.lines.claim().try_claim().expect("the claim is free");
         state.log_on_audio_thread(LogSeverity::Info, "a line");
         drop(held);
-        assert_eq!(state.log_lines_lost(), 4, "the refused claim");
+        assert_eq!(state.lines.lost(), 4, "the refused claim");
         state.log_counted_in_task();
         state.log_counted_in_task();
-        assert_eq!(state.log_lines_lost(), 6, "the pool task's lines");
+        assert_eq!(state.lines.lost(), 6, "the pool task's lines");
     }
 
     /// A line whose reader is gone is lost and counted, not silently queued.
@@ -341,7 +327,7 @@ mod tests {
         let (state, reader) = HostState::new(tutti_fixtures::main_thread());
         drop(reader);
         state.log_on_audio_thread(LogSeverity::Info, "a line");
-        assert_eq!(state.log_lines_lost(), 1);
+        assert_eq!(state.lines.lost(), 1);
     }
 
     /// An audio-ports rescan asks for a restart only when a flag that changes a

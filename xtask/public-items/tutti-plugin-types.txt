@@ -556,14 +556,12 @@ fn process::ProcessOutput::fault
 fn process::ProcessOutput::faults
 fn process::ProcessOutput::harmony_lost
 fn process::ProcessOutput::input_refused
-fn process::ProcessOutput::lines
 fn process::ProcessOutput::mark_unanswered
 fn process::ProcessOutput::merge_faults
 fn process::ProcessOutput::midi_dropped
 fn process::ProcessOutput::midi_lost
 fn process::ProcessOutput::params_refused
 fn process::ProcessOutput::params_unsent
-fn process::ProcessOutput::push_line
 fn process::ProcessOutput::reserve_params
 fn process::ProcessOutput::set_params_unsent
 fn process::ProcessOutput::set_status

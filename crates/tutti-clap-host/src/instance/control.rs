@@ -554,7 +554,7 @@ impl Control for ClapLoaded {
     /// them: a full ring, a refused or dead writer claim, and the lines of a
     /// served pool task, which are only counted.
     fn log_lines_lost(&self) -> tutti_units::Losses {
-        tutti_units::Losses::lost(self.host_state.log_lines_lost())
+        tutti_units::Losses::lost(self.host_state.lines.lost())
     }
 
     /// What the plugin's `request_process` raises: CLAP's `SLEEP` status is

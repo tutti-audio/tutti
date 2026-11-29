@@ -172,6 +172,12 @@ pub struct ProcessOutput {
     pub param_changes: ParameterChanges,
     /// Note expression the plugin emitted this block.
     pub note_expression: NoteExpressionChanges,
+    /// The plugin's own log lines (built with [`RtRecord::line`]) the Processor
+    /// carried this block, for the node to log at its piece. A Processor
+    /// pushes with `try_push` and keeps the line for the next block when the
+    /// four are taken, so nothing is lost between blocks. Reset by
+    /// [`clear`](Self::clear), which keeps the storage.
+    pub lines: ArrayVec<RtRecord, MAX_LINES>,
     // MIDI events `emit_midi` dropped this block for want of room.
     midi_dropped: usize,
     // Parameter writes the plugin refused this block.
@@ -192,8 +198,6 @@ pub struct ProcessOutput {
     unanswered: bool,
     // Chords and scales a chunked Processor could not hold.
     harmony_lost: usize,
-    // The plugin's own log lines the Processor carried this block.
-    lines: ArrayVec<RtRecord, MAX_LINES>,
 }
 
 /// The plugin's log lines one block carries: the room a node call has for
@@ -236,23 +240,6 @@ impl ProcessOutput {
     /// The faults pushed since the last [`clear`](Self::clear).
     pub fn faults(&self) -> &Faults {
         &self.faults
-    }
-
-    /// Carries one of the plugin's own log lines (built with
-    /// [`RtRecord::line`]) for the node to log at its piece. Hands the line
-    /// back when the block already carries four: the Processor keeps it for
-    /// the next. Reset by [`clear`](Self::clear), which keeps the storage.
-    ///
-    /// # Errors
-    ///
-    /// The line itself, when the block's room is taken.
-    pub fn push_line(&mut self, line: RtRecord) -> Result<(), RtRecord> {
-        self.lines.try_push(line).map_err(|full| full.element())
-    }
-
-    /// The lines pushed since the last [`clear`](Self::clear), in order.
-    pub fn lines(&self) -> &[RtRecord] {
-        &self.lines
     }
 
     /// Adds the faults another block, on the far side of a wire, collected.
@@ -503,15 +490,17 @@ mod tests {
         let line = |n: usize| RtRecord::line(RtLevel::Info, RtTarget::Plugin, &n.to_string());
         let mut out = ProcessOutput::default();
         for n in 0..MAX_LINES {
-            assert!(out.push_line(line(n)).is_ok());
+            assert!(out.lines.try_push(line(n)).is_ok());
         }
-        let refused = out.push_line(line(9)).expect_err("the fifth does not fit");
-        assert_eq!(refused.text(), Some("9"), "handed back whole");
-        let texts: Vec<_> = out.lines().iter().filter_map(RtRecord::text).collect();
+        assert!(
+            out.lines.try_push(line(9)).is_err(),
+            "the fifth does not fit"
+        );
+        let texts: Vec<_> = out.lines.iter().filter_map(RtRecord::text).collect();
         assert_eq!(texts, ["0", "1", "2", "3"], "in the order pushed");
         out.clear();
-        assert!(out.lines().is_empty());
-        assert!(out.push_line(line(5)).is_ok(), "the room is back");
+        assert!(out.lines.is_empty());
+        assert!(out.lines.try_push(line(5)).is_ok(), "the room is back");
     }
 
     /// **`clear` resets `mark_unanswered`**:

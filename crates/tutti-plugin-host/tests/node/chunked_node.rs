@@ -414,7 +414,7 @@ impl RecProcessor {
         for _ in 0..self.rig.lines.load(Ordering::Relaxed) {
             let line = tutti_graph::RtRecord::line(RtLevel::Info, RtTarget::Plugin, LINE);
             assert!(
-                out.push_line(line).is_ok(),
+                out.lines.try_push(line).is_ok(),
                 "the rig carries within the room"
             );
         }

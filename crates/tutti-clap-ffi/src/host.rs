@@ -1054,8 +1054,8 @@ mod tests {
     #[derive(Default)]
     struct Lines {
         audio: std::sync::atomic::AtomicBool,
-        carried: std::sync::Mutex<Vec<(LogSeverity, String)>>,
-        emitted: std::sync::Mutex<Vec<(LogSeverity, String)>>,
+        carried: tutti_rt::Mutex<Vec<(LogSeverity, String)>>,
+        emitted: tutti_rt::Mutex<Vec<(LogSeverity, String)>>,
     }
 
     impl HostCallbacks for Lines {
@@ -1070,17 +1070,11 @@ mod tests {
         fn refused_off_thread_call(&self) {}
 
         fn log(&self, severity: LogSeverity, message: &str) {
-            self.emitted
-                .lock()
-                .unwrap()
-                .push((severity, message.to_owned()));
+            self.emitted.lock().push((severity, message.to_owned()));
         }
 
         fn log_on_audio_thread(&self, severity: LogSeverity, message: &str) {
-            self.carried
-                .lock()
-                .unwrap()
-                .push((severity, message.to_owned()));
+            self.carried.lock().push((severity, message.to_owned()));
         }
     }
 
@@ -1109,7 +1103,7 @@ mod tests {
             lines.audio.store(false, Ordering::SeqCst);
             log(raw, CLAP_LOG_WARNING, long.as_ptr());
         }
-        let carried = lines.carried.lock().unwrap();
+        let carried = lines.carried.lock();
         assert_eq!(carried[0], (LogSeverity::Warning, "a line".to_owned()));
         let (severity, text) = &carried[1];
         assert_eq!(*severity, LogSeverity::Error);
@@ -1118,7 +1112,7 @@ mod tests {
                 && text.len() <= tutti_graph::TEXT_CAPACITY + 3
         );
         assert!(text.chars().all(|c| c == 'é'), "no character is split");
-        let emitted = lines.emitted.lock().unwrap();
+        let emitted = lines.emitted.lock();
         assert_eq!(emitted.len(), 1, "the other thread's line");
         assert_eq!(emitted[0].1, "é".repeat(80), "whole");
         assert_eq!(carried.len(), 2);

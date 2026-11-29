@@ -86,7 +86,7 @@ impl Causes {
         size: usize,
     ) {
         let start = Offset::new(Samples::new(at), Samples::new(size)).unwrap_or(Offset::ZERO);
-        for &line in out.lines() {
+        for &line in &out.lines {
             if self.lines.try_push((line, start)).is_err() {
                 self.lines_over += 1;
             }

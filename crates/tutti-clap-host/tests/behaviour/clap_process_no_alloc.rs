@@ -1125,9 +1125,9 @@ fn audio_thread_logging_carries_the_lines_without_allocating() {
     assert_no_alloc::assert_no_alloc(|| {
         for _ in 0..GATED_BLOCKS {
             render_block(&mut inst, &mut bufs, &mut out);
-            carried += out.lines().len();
+            carried += out.lines.len();
             as_logged += out
-                .lines()
+                .lines
                 .iter()
                 .filter(|l| l.text() == Some(PROBE_LINE) && l.level() == tutti_graph::RtLevel::Warn)
                 .count();
@@ -1158,7 +1158,7 @@ fn lines_no_block_carried_are_emitted_at_deactivation() {
     const WRITTEN: usize = 15;
     set_audio_thread_log_lines(WRITTEN as u32);
     render_block(&mut inst, &mut bufs, &mut out);
-    let carried = out.lines().len();
+    let carried = out.lines.len();
     assert!(
         carried > 0 && carried < WRITTEN,
         "the block had no room for all"
