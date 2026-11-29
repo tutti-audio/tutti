@@ -891,3 +891,153 @@ mod refusals {
         vst3_cpp_other_groups: the_notes_of_other_groups_are_refused_inputs, Vst3Cpp, bundle_of(&vst3_cpp_module());
     }
 }
+
+/// A fault the plugin's host raises is logged by the node in the first block it
+/// appears in, once while it stays, and again after a block without it; the
+/// plugin hosted in this process and hosted in a server alike. The shared
+/// plugin refuses nothing by itself: the block carries the notes of Groups 1
+/// and 2, which no format's host takes (`spec`'s two refused inputs).
+mod faults {
+    use super::*;
+    use tutti_graph::contract::Direct;
+    use tutti_graph::{Event, IntoNode, LogFilter, Node, RtLevel, RtTarget, RtValue};
+
+    /// Blocks with nothing to refuse, enough for a served reply to the last
+    /// refused block to have come back before the refusals return.
+    const GAP: usize = 8;
+    /// Refused blocks after the first record, over which it stays one.
+    const STUCK: usize = 6;
+
+    /// The node, and whether the chunk it has in flight is answered (always,
+    /// for a plugin hosted in this process).
+    type Hosted = (Direct<dyn Node>, Box<dyn Fn() -> bool>);
+
+    fn the_notes_of_other_groups_are_logged_when_they_start(
+        (mut unit, answered): Hosted,
+        name: &str,
+    ) {
+        let port = unit.node.shape().event_input(0).expect("an event input");
+        let notes: Vec<Event> = tutti_plugin_contract::notes_of_three_groups()
+            .into_iter()
+            .map(|(at, ump)| Event::midi(at, ump))
+            .collect();
+        let guard = HangGuard::new();
+        // One block, then until the server has answered it: a reply that came
+        // after the next block's collect would be read with that one's, and a
+        // clean block among refused ones would not be seen.
+        let block = |unit: &mut Direct<dyn Node>, refused: bool| {
+            if refused {
+                unit.events(port, &notes);
+            }
+            unit.block();
+            while !answered() {
+                guard.check("the server never answered the block");
+                std::thread::yield_now();
+            }
+        };
+        while unit.logged().is_empty() {
+            guard.check("no block logged the refusal");
+            block(&mut unit, true);
+        }
+        let record = &unit.logged()[0];
+        assert_eq!(record.message(), spec::INPUT_REFUSED_RECORD, "{name}");
+        assert_eq!(record.level(), RtLevel::Warn, "{name}");
+        assert_eq!(record.target(), RtTarget::Plugin, "{name}");
+        let [("count", RtValue::U64(n))] = record.fields() else {
+            panic!("{name}: the count, got {:?}", record.fields());
+        };
+        assert!(*n >= 2 && n % 2 == 0, "{name}: Groups 1 and 2, got {n}");
+
+        for _ in 0..STUCK {
+            block(&mut unit, true);
+        }
+        assert_eq!(unit.logged().len(), 1, "{name}: stuck is one record");
+
+        // A served reply can still reach the node a block late, so a clean
+        // block may be read with a refused one: the gap is tried again until
+        // one is seen.
+        while unit.logged().len() < 2 {
+            guard.check("the refusal returned and was not logged again");
+            for _ in 0..GAP {
+                block(&mut unit, false);
+            }
+            for _ in 0..STUCK {
+                block(&mut unit, true);
+            }
+        }
+        for _ in 0..STUCK {
+            block(&mut unit, true);
+        }
+        assert_eq!(unit.logged().len(), 2, "{name}: logged again after a gap");
+        assert_eq!(unit.log_lost(), 0, "{name}");
+    }
+
+    fn in_process<F: Format>(path: PathBuf) -> Hosted
+    where
+        F::L: tutti_plugin_types::InProcess + 'static,
+        <F::L as tutti_plugin_types::Loaded>::Processor: 'static,
+    {
+        let (client, _handle) = tutti_plugin_host::load_client::<F::L, f32>(
+            main_thread(),
+            &tutti_fixtures::pumped_work(),
+            &tutti_plugin_types::PluginRef::file(path),
+            SampleRate::SR_48K,
+        )
+        .unwrap_or_else(|_| panic!("{}: loads", F::NAME));
+        let unit = Direct::boxed(
+            Box::new(client.bind(tutti_fixtures::tempo())) as Box<dyn Node>,
+            SampleRate::SR_48K,
+            BLOCK,
+        )
+        .log(LogFilter::new(None, Some(RtLevel::Warn)));
+        (unit, Box::new(|| true))
+    }
+
+    fn through_a_server<F: Format>(path: PathBuf) -> Hosted {
+        // SAFETY: set before any thread of this test reads it.
+        unsafe { std::env::set_var("TUTTI_PLUGIN_SERVER", tutti_fixtures::plugin_server()) };
+        let client = PluginClient::new(
+            IpcConfig::new(),
+            tutti_fixtures::executor(),
+            &tutti_fixtures::detached_work(),
+            &tutti_plugin_db::Loadable::uncatalogued(tutti_plugin_types::PluginRef::file(path)),
+            SampleRate::SR_48K,
+        )
+        .unwrap_or_else(|e| panic!("{}: the server loads the plugin: {e:?}", F::NAME));
+        let bound = client.bind(tutti_fixtures::tempo());
+        let controls = bound.controls();
+        let unit = Direct::boxed(bound.into_node().0, SampleRate::SR_48K, BLOCK)
+            .log(LogFilter::new(None, Some(RtLevel::Warn)));
+        (unit, Box::new(move || controls.chunk_in_flight_answered()))
+    }
+
+    macro_rules! hostings {
+        ($($name:ident: $format:ty, $path:expr;)*) => {$(
+            mod $name {
+                use super::*;
+
+                #[test]
+                fn hosted_in_process() {
+                    the_notes_of_other_groups_are_logged_when_they_start(
+                        in_process::<$format>($path),
+                        <$format as Format>::NAME,
+                    );
+                }
+
+                #[test]
+                fn hosted_served() {
+                    the_notes_of_other_groups_are_logged_when_they_start(
+                        through_a_server::<$format>($path),
+                        <$format as Format>::NAME,
+                    );
+                }
+            }
+        )*};
+    }
+
+    hostings! {
+        clap: Clap, clap_path();
+        vst3: Vst3, bundle_of(&vst3_module());
+        vst3_cpp: Vst3Cpp, bundle_of(&vst3_cpp_module());
+    }
+}

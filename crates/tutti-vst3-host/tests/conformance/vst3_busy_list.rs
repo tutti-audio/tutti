@@ -15,7 +15,7 @@ use active::{Active, ActiveExt};
 use tutti_plugin_types::fake::{at_frame, unit_value};
 use tutti_vst3_host::{InputEvents, TransportInfo};
 
-/// **A block skipped for a busy input list is silence, and counted.** The
+/// **A block skipped for a busy input list fails, silent, and is counted.** The
 /// shared plugin's default mode renders `input + tag`, so a processed block is
 /// never zero and a skipped one is.
 #[test]
@@ -35,11 +35,12 @@ fn a_block_is_skipped_while_the_plugin_holds_the_input_list() {
             PlanesMut::new(outs).expect("equal channels"),
         )
         .expect("equal lengths");
-        let _ = plugin.process(&mut buffer, &InputEvents::default(), None, &transport);
-        out
+        let result = plugin.try_process(&mut buffer, &InputEvents::default(), None, &transport);
+        (out, result.is_ok())
     };
 
-    let free = render(&mut plugin);
+    let (free, ran) = render(&mut plugin);
+    assert!(ran);
     assert!(
         free[0].iter().all(|&s| s > 1.0),
         "processed: input plus tag"
@@ -47,17 +48,19 @@ fn a_block_is_skipped_while_the_plugin_holds_the_input_list() {
     assert_eq!(plugin.processor().lists_busy(), 0);
 
     let list = plugin.processor().input_event_list();
-    let held = {
+    let (held, ran) = {
         let _hold = list.hold_as_plugin();
         render(&mut plugin)
     };
+    assert!(!ran, "the block fails");
     assert!(
         held.iter().flatten().all(|&s| s == 0.0),
         "a skipped block is silence"
     );
     assert_eq!(plugin.processor().lists_busy(), 1);
 
-    let after = render(&mut plugin);
+    let (after, ran) = render(&mut plugin);
+    assert!(ran);
     assert!(
         after[0].iter().all(|&s| s > 1.0),
         "the next block is processed"
@@ -65,8 +68,8 @@ fn a_block_is_skipped_while_the_plugin_holds_the_input_list() {
     assert_eq!(plugin.processor().lists_busy(), 1, "and counts nothing");
 }
 
-/// **A block skipped for a parameter queue a plugin thread still holds is
-/// silence, and counted, never a panic.** A plugin whose worker is still
+/// **A block skipped for a parameter queue a plugin thread still holds
+/// fails, silent and counted, never a panic.** A plugin whose worker is still
 /// reading a queue (`getPoint`) when the host stages the next block used to
 /// panic the audio thread in the host's `borrow_mut`.
 #[test]
@@ -88,31 +91,34 @@ fn a_block_is_skipped_while_the_plugin_holds_a_parameter_queue() {
             PlanesMut::new(outs).expect("equal channels"),
         )
         .expect("equal lengths");
-        let _ = plugin.process(
+        let result = plugin.try_process(
             &mut buffer,
             &InputEvents::default(),
             Some(&automation),
             &transport,
         );
-        out
+        (out, result.is_ok())
     };
 
-    let free = render(&mut plugin);
+    let (free, ran) = render(&mut plugin);
+    assert!(ran);
     assert!(free[0].iter().all(|&s| s > 1.0), "processed");
     assert_eq!(plugin.processor().lists_busy(), 0);
 
     let list = plugin.processor().input_param_list();
-    let held = {
+    let (held, ran) = {
         let _hold = list.hold_queue_as_plugin(0);
         render(&mut plugin)
     };
+    assert!(!ran, "the block fails");
     assert!(
         held.iter().flatten().all(|&s| s == 0.0),
         "a skipped block is silence"
     );
     assert_eq!(plugin.processor().lists_busy(), 1);
 
-    let after = render(&mut plugin);
+    let (after, ran) = render(&mut plugin);
+    assert!(ran);
     assert!(after[0].iter().all(|&s| s > 1.0), "the next is processed");
     assert_eq!(plugin.processor().lists_busy(), 1, "and counts nothing");
 }
