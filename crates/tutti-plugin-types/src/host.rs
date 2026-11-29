@@ -562,7 +562,7 @@ pub trait Control: Driven + EditPasses + Writes + EditorWindow {
 }
 
 /// A plugin that is configured but not rendering.
-pub trait Loaded: Driven + EditPasses + Writes + Sized + Send {
+pub trait Loaded: Driven + EditPasses + Sized + Send {
     /// The realtime half.
     type Processor: Processor;
     /// The main-thread half.
@@ -776,7 +776,7 @@ pub trait Processor: Send {
 ///
 /// `Send` so a server can build it on one thread and run it on another, not
 /// `Sync`, and never used from two threads at once.
-pub trait Controller: EditPasses + Writes + Send {
+pub trait Controller: EditPasses + Send {
     /// The loaded plugin this rejoins into.
     type Loaded: Loaded<Controller = Self, Processor = Self::Processor>;
     /// The realtime half of the same activation.

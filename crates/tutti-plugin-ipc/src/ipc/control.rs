@@ -23,8 +23,8 @@ use tutti_units::ParamId;
 
 use super::{Ipc, IpcController};
 
-/// `$ty`'s [`Driven`], [`EditPasses`] and [`Writes`], all through its `link`:
-/// what the lifecycle drives of a served plugin, loaded or active.
+/// `$ty`'s [`Driven`] and [`EditPasses`], all through its `link`: what the
+/// lifecycle drives of a served plugin, loaded or active.
 macro_rules! served_driver {
     ($ty:ty) => {
         impl Driven for $ty {
@@ -106,62 +106,10 @@ macro_rules! served_driver {
                 self.link.bridge.audio().dropped_parameter_events()
             }
         }
-
-        impl Writes for $ty {
-            fn set_bypassed(&mut self, main: MainThreadMarker, bypassed: bool) -> BypassWrite {
-                write_bypass_parameter(
-                    &self.link.bridge.audio().parameters().unwrap_or_default(),
-                    self,
-                    main,
-                    bypassed,
-                )
-                .unwrap_or(BypassWrite::NoOwnBypass)
-            }
-
-            /// The host's writes the server has not answered for, from the
-            /// client's own record: a block or flush that was answered
-            /// carried them, one that was lost has not.
-            fn pending(&mut self) -> Vec<(ParamId, Normalized)> {
-                self.link.bridge.audio().pending_edits()
-            }
-
-            fn set_parameter(
-                &mut self,
-                _main: MainThreadMarker,
-                id: ParamId,
-                value: Normalized,
-            ) -> Result<(), ParamWriteError> {
-                // The policy answers here, at the call, from the declared
-                // parameters kept on the client; the write itself is
-                // fire-and-forget across the wire.
-                self.link.writable(id)?;
-                self.link.bridge.set_parameter_value(id, value)
-            }
-
-            fn load_state(
-                &mut self,
-                main: MainThreadMarker,
-                bytes: &[u8],
-                state_use: StateUse,
-            ) -> PluginResult<()> {
-                self.link
-                    .bridge
-                    .load_state(main, bytes, state_use)
-                    .map_err(PluginError::StateFailed)
-            }
-
-            fn load_preset(
-                &mut self,
-                _main: MainThreadMarker,
-                id: &PresetId,
-            ) -> Result<(), tutti_plugin_types::PresetError> {
-                self.link.bridge.audio().load_preset(id.clone())
-            }
-        }
     };
 }
 
-/// `$ty`'s [`AnyThread`], [`EditorWindow`] and [`Control`], all through its
+/// `$ty`'s [`AnyThread`], [`EditorWindow`], [`Writes`] and [`Control`], all through its
 /// `link`.
 ///
 /// Each call both traits carry has **one** body, in `AnyThread`; `Control`'s
@@ -366,6 +314,58 @@ macro_rules! served_app {
 
             fn poll_editor_resize_request(&mut self, main: MainThreadMarker) -> Option<Size> {
                 self.link.bridge.editor().poll_editor_resize_request(main)
+            }
+        }
+
+        impl Writes for $ty {
+            fn set_bypassed(&mut self, main: MainThreadMarker, bypassed: bool) -> BypassWrite {
+                write_bypass_parameter(
+                    &self.link.bridge.audio().parameters().unwrap_or_default(),
+                    self,
+                    main,
+                    bypassed,
+                )
+                .unwrap_or(BypassWrite::NoOwnBypass)
+            }
+
+            /// The host's writes the server has not answered for, from the
+            /// client's own record: a block or flush that was answered
+            /// carried them, one that was lost has not.
+            fn pending(&mut self) -> Vec<(ParamId, Normalized)> {
+                self.link.bridge.audio().pending_edits()
+            }
+
+            fn set_parameter(
+                &mut self,
+                _main: MainThreadMarker,
+                id: ParamId,
+                value: Normalized,
+            ) -> Result<(), ParamWriteError> {
+                // The policy answers here, at the call, from the declared
+                // parameters kept on the client; the write itself is
+                // fire-and-forget across the wire.
+                self.link.writable(id)?;
+                self.link.bridge.set_parameter_value(id, value)
+            }
+
+            fn load_state(
+                &mut self,
+                main: MainThreadMarker,
+                bytes: &[u8],
+                state_use: StateUse,
+            ) -> PluginResult<()> {
+                self.link
+                    .bridge
+                    .load_state(main, bytes, state_use)
+                    .map_err(PluginError::StateFailed)
+            }
+
+            fn load_preset(
+                &mut self,
+                _main: MainThreadMarker,
+                id: &PresetId,
+            ) -> Result<(), tutti_plugin_types::PresetError> {
+                self.link.bridge.audio().load_preset(id.clone())
             }
         }
 

@@ -344,6 +344,12 @@ impl<L: InProcess> Instance<L> {
     pub(super) fn control(&mut self) -> Option<&mut dyn tutti_plugin_types::Control> {
         self.lifecycle.control()
     }
+
+    /// The plugin's [`Writes`](tutti_plugin_types::Writes) wherever it is in
+    /// its life: the controller's while it is active. `None` once it is lost.
+    pub(super) fn writes(&mut self) -> Option<&mut dyn tutti_plugin_types::Writes> {
+        self.lifecycle.writes()
+    }
 }
 
 impl<L: Loaded> Instance<L> {
@@ -577,12 +583,6 @@ impl<L: Loaded> Instance<L> {
     fn publish_figures(&self) {
         let (latency, tail) = self.figures();
         self.figures.publish(latency, tail);
-    }
-
-    /// The plugin's [`Writes`](tutti_plugin_types::Writes) wherever it is in
-    /// its life: the controller's while it is active. `None` once it is lost.
-    pub(super) fn writes(&mut self) -> Option<&mut dyn tutti_plugin_types::Writes> {
-        self.lifecycle.writes()
     }
 
     /// The plugin's [`EditPasses`](tutti_plugin_types::EditPasses) wherever it

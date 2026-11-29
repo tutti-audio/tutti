@@ -316,16 +316,6 @@ impl<L: Loaded> Lifecycle<L> {
         }
     }
 
-    /// The app's writes, in any state that has a plugin: an active plugin's
-    /// are its controller's, which hands them to the Processor too.
-    pub fn writes(&mut self) -> Option<&mut dyn Writes> {
-        match self {
-            Self::Loaded(plugin) | Self::Refused { plugin, .. } => Some(plugin),
-            Self::Active { controller, .. } => Some(controller),
-            Self::Poisoned => None,
-        }
-    }
-
     /// The Processor, while it is held. A single-thread user renders through
     /// this.
     pub fn processor(&mut self) -> Option<&mut L::Processor> {
@@ -763,6 +753,16 @@ impl<L: Loaded> Lifecycle<L> {
 }
 
 impl<L: InProcess> Lifecycle<L> {
+    /// The app's writes, in any state that has a plugin: an active plugin's
+    /// are its controller's, which hands them to the Processor too.
+    pub fn writes(&mut self) -> Option<&mut dyn Writes> {
+        match self {
+            Self::Loaded(plugin) | Self::Refused { plugin, .. } => Some(plugin),
+            Self::Active { controller, .. } => Some(controller),
+            Self::Poisoned => None,
+        }
+    }
+
     /// The plugin's own control surface, in any state that has a plugin: an
     /// active plugin is reached through its controller's
     /// [`plugin_mut`](Wraps::plugin_mut), so it answers what the controller

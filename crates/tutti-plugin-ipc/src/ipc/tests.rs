@@ -1568,20 +1568,20 @@ fn a_served_write_is_checked_against_one_ask() {
     use tutti_plugin_types::ParamWriteError;
     use tutti_units::Normalized;
     let _machine = machine_lock();
-    let (mut ipc, server) = mock();
+    let (ipc, server) = mock();
     *server.parameters.lock() = vec![param(3, false), param(4, true)];
     let main = main_thread();
     let half = Normalized::of(0.5);
     let id = ParamId::new;
     assert_eq!(
-        ipc.set_parameter(main, id(4), half),
+        ipc.controller().set_parameter(main, id(4), half),
         Err(ParamWriteError::ReadOnly(id(4)))
     );
     assert_eq!(
-        ipc.set_parameter(main, id(9), half),
+        ipc.controller().set_parameter(main, id(9), half),
         Err(ParamWriteError::Undeclared(id(9)))
     );
-    assert_eq!(ipc.set_parameter(main, id(3), half), Ok(()));
+    assert_eq!(ipc.controller().set_parameter(main, id(3), half), Ok(()));
     assert_eq!(
         list_asks(&server),
         1,
@@ -1599,11 +1599,14 @@ fn a_resync_with_a_changed_list_flips_the_answer() {
     use tutti_plugin_types::{ParamWriteError, ResyncKind};
     use tutti_units::Normalized;
     let _machine = machine_lock();
-    let (mut ipc, server) = mock();
+    let (ipc, server) = mock();
     *server.parameters.lock() = vec![param(3, false)];
     let main = main_thread();
     let half = Normalized::of(0.5);
-    assert_eq!(ipc.set_parameter(main, ParamId::new(3), half), Ok(()));
+    assert_eq!(
+        ipc.controller().set_parameter(main, ParamId::new(3), half),
+        Ok(())
+    );
     let arrived: Arc<Log<()>> = Arc::default();
     let heard = Arc::clone(&arrived);
     ipc.forward_events(Some(Arc::new(move |event| {
@@ -1620,7 +1623,7 @@ fn a_resync_with_a_changed_list_flips_the_answer() {
     // The cache is forgotten before the event is forwarded: no read of the
     // bridge stands between the event and this write.
     assert_eq!(
-        ipc.set_parameter(main, ParamId::new(3), half),
+        ipc.controller().set_parameter(main, ParamId::new(3), half),
         Err(ParamWriteError::ReadOnly(ParamId::new(3)))
     );
     assert!(list_asks(&server) >= 2, "the list was asked again");
@@ -1681,7 +1684,10 @@ fn a_write_waits_for_the_news_the_bridge_has_not_delivered() {
     *server.parameters.lock() = vec![param(3, false)];
     let main = main_thread();
     let half = Normalized::of(0.5);
-    assert_eq!(ipc.set_parameter(main, ParamId::new(3), half), Ok(()));
+    assert_eq!(
+        ipc.controller().set_parameter(main, ParamId::new(3), half),
+        Ok(())
+    );
     // A read of the plugin as an answer sends what no block has carried, ahead
     // of itself.
     drop(ipc.bridge().audio().parameter_answer(ParamId::new(3)));
@@ -1718,7 +1724,8 @@ fn a_write_waits_for_the_news_the_bridge_has_not_delivered() {
         let ipc = &mut ipc;
         let write = scope.spawn(move || {
             calling_tx.send(()).unwrap();
-            ipc.set_parameter(main_thread(), ParamId::new(3), half)
+            ipc.controller()
+                .set_parameter(main_thread(), ParamId::new(3), half)
         });
         // The bridge is released once the write is on its way: a write answered
         // from the old list is `Ok`, and the refusal below is the settled one.
@@ -1747,11 +1754,14 @@ fn a_values_resync_keeps_the_declared_list() {
     use tutti_plugin_types::ResyncKind;
     use tutti_units::Normalized;
     let _machine = machine_lock();
-    let (mut ipc, server) = mock();
+    let (ipc, server) = mock();
     *server.parameters.lock() = vec![param(3, false)];
     let main = main_thread();
     let half = Normalized::of(0.5);
-    assert_eq!(ipc.set_parameter(main, ParamId::new(3), half), Ok(()));
+    assert_eq!(
+        ipc.controller().set_parameter(main, ParamId::new(3), half),
+        Ok(())
+    );
     let arrived: Arc<Log<()>> = Arc::default();
     let heard = Arc::clone(&arrived);
     ipc.forward_events(Some(Arc::new(move |event| {
@@ -1764,7 +1774,10 @@ fn a_values_resync_keeps_the_declared_list() {
         arrived.wait_for(|log| !log.is_empty()),
         "the event never arrived"
     );
-    assert_eq!(ipc.set_parameter(main, ParamId::new(3), half), Ok(()));
+    assert_eq!(
+        ipc.controller().set_parameter(main, ParamId::new(3), half),
+        Ok(())
+    );
     assert_eq!(list_asks(&server), 1, "the write asked nothing");
 }
 
@@ -1775,16 +1788,19 @@ fn a_lost_plugin_refuses_the_write() {
     use tutti_plugin_types::{ParamWriteError, PluginFailure};
     use tutti_units::Normalized;
     let _machine = machine_lock();
-    let (mut ipc, _server) = mock();
+    let (ipc, _server) = mock();
     let main = main_thread();
     let half = Normalized::of(0.5);
-    assert_eq!(ipc.set_parameter(main, ParamId::new(3), half), Ok(()));
+    assert_eq!(
+        ipc.controller().set_parameter(main, ParamId::new(3), half),
+        Ok(())
+    );
     ipc.link
         .bridge
         .audio()
         .mark_crashed(PluginFailure::StreamClosed);
     assert_eq!(
-        ipc.set_parameter(main, ParamId::new(3), half),
+        ipc.controller().set_parameter(main, ParamId::new(3), half),
         Err(ParamWriteError::Lost(ParamId::new(3)))
     );
     assert_eq!(
