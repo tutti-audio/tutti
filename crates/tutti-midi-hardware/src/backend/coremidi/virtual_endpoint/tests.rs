@@ -36,7 +36,11 @@ fn a_panicking_callback_ends_the_endpoint_and_is_not_called_again() {
     out.follow(Protocol::Midi2);
     let note = |key| midi::note_on(MidiChannel::of(3), key, 0x8000);
 
-    out.queue(&[(Offset::ZERO, note(60)), (Offset::ZERO, note(61))]);
+    let first = [(Offset::ZERO, note(60)), (Offset::ZERO, note(61))];
+    assert!(
+        out.queue(&first).is_all(&first),
+        "the output takes the list"
+    );
     // The latch is the event; the bound only guards a hang.
     let hang = tutti_platform::Instant::now() + Duration::from_secs(10);
     while endpoint.is_alive() {
@@ -46,7 +50,11 @@ fn a_panicking_callback_ends_the_endpoint_and_is_not_called_again() {
         );
         std::thread::yield_now();
     }
-    out.queue(&[(Offset::ZERO, note(62))]);
+    let later = [(Offset::ZERO, note(62))];
+    assert!(
+        out.queue(&later).is_all(&later),
+        "the output takes the later list"
+    );
     // The drop waits for a call in progress, so no call is still to be counted.
     drop(endpoint);
     assert_eq!(calls.load(Ordering::SeqCst), 1);
