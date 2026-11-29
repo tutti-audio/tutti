@@ -2,6 +2,7 @@
 //! target with no UDP sockets (the web). None is ever opened, so each step over
 //! them does nothing. `midi_network` is this module's twin where they are built.
 
+use crate::SessionEvent;
 use tutti_buffers::Float;
 use tutti_graph::NodeKey;
 use tutti_midi_runtime::MidiInputPorts;
