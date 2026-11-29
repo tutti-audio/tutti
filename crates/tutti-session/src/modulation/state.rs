@@ -224,7 +224,7 @@ impl ModState {
         decl: &Declarations<'_>,
         declared: bool,
         now: Instant,
-        out: &mut Vec<crate::SessionEvent<tutti_graph::NodeKey>>,
+        out: &mut Vec<Problem>,
     ) -> bool {
         let clock = graph.modulation_clock();
         if !self.derived.stale(declared, self.awaiting_values, clock) {
@@ -315,7 +315,7 @@ impl ModState {
         applied: Result<Applied, Refusal>,
         patched: &PatchedMods,
         now: Instant,
-        out: &mut Vec<crate::SessionEvent<tutti_graph::NodeKey>>,
+        out: &mut Vec<Problem>,
     ) {
         self.applied = true;
         match applied {
@@ -355,11 +355,7 @@ impl ModState {
     /// Reports, once, each target that has been unresolved for
     /// the builder's unresolved warning time. Every update runs it: the time
     /// passes while nothing else changes.
-    pub(super) fn warn(
-        &mut self,
-        now: Instant,
-        out: &mut Vec<crate::SessionEvent<tutti_graph::NodeKey>>,
-    ) {
+    pub(super) fn warn(&mut self, now: Instant, out: &mut Vec<Problem>) {
         let warn_after = self.warn_after;
         for (&target, (from, warned)) in &mut self.unresolved_since {
             let waited = now.saturating_duration_since(*from);
@@ -377,21 +373,17 @@ impl ModState {
             {
                 *held = problem.clone();
             }
-            out.push(crate::SessionEvent::Modulation(problem));
+            out.push(problem);
         }
     }
 
     /// Holds `refusal`, reporting it when it starts
     /// or changes.
-    pub(super) fn refuse(
-        &mut self,
-        refusal: Problem,
-        out: &mut Vec<crate::SessionEvent<tutti_graph::NodeKey>>,
-    ) {
+    pub(super) fn refuse(&mut self, refusal: Problem, out: &mut Vec<Problem>) {
         if self.refusal.as_ref() != Some(&refusal) {
             tracing::error!("{refusal}");
             self.refusal = Some(refusal.clone());
-            out.push(crate::SessionEvent::Modulation(refusal));
+            out.push(refusal);
         }
     }
 }

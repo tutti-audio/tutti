@@ -5,7 +5,7 @@ use tutti_engine::StreamFault;
 use tutti_graph::{BusOutputPort, CommitError, NodeKey, Wired};
 use tutti_units::SampleRate;
 
-use crate::{BusInputPort, ChannelEdge, EventEdge, MainOutputReader, Problem, ReplaceRefused};
+use crate::{BusInputPort, ChannelEdge, EventEdge, MainOutputReader, ReplaceRefused};
 
 /// Something an [`update`](crate::Session::update) found for the host.
 ///
@@ -94,10 +94,11 @@ pub enum SessionEvent<K = &'static str> {
     /// control-side notice a plugin needs to activate or deactivate an aux
     /// bus; the block that applies the commit reads the same answer through
     /// [`Io::wired_inputs`](tutti_graph::Io::wired_inputs). A node with only
-    /// a main bus is never reported; it reads its per-block masks.
+    /// a main bus is never reported; it reads its per-block masks. A node no
+    /// key names (the session's own, one added by hand) is not reported.
     Rewired {
-        /// The node.
-        node: NodeKey,
+        /// The key of the node.
+        key: K,
         /// Its wired ports before.
         was: Wired,
         /// Its wired ports now.
@@ -180,14 +181,16 @@ pub enum SessionEvent<K = &'static str> {
     /// restart wanted, done or failed ([`DeviceEvent`](crate::DeviceEvent)).
     #[cfg(feature = "device")]
     Device(crate::DeviceEvent<K>),
-    /// A modulation problem (design 015 §4.7), the one type
-    /// [`ModState::problems`](crate::ModState::problems) lists. Reported
+    /// A modulation problem, named by the keys the patch declared its ends
+    /// under, the one type
+    /// [`Session::modulation_problems`](crate::Session::modulation_problems)
+    /// lists (a problem no declared key names is not reported). Reported
     /// once: a refusal when it starts or changes (the problems list holds it
     /// while it lasts), a target that has stayed unresolved for the session's
     /// warning time ([`SessionBuilder::unresolved_warning`](crate::SessionBuilder::unresolved_warning),
     /// 4 s by default) of [`crate::PhaseCx::now`], likely a key no node is ever bound to,
     /// once per stretch it stays unresolved.
-    Modulation(Problem),
+    Modulation(crate::ModProblem<K>),
     /// A MIDI event of the session's, by area (design 030, convention 1):
     /// a device came or went, a held input or the output was lost, a
     /// negotiation settled, the device watch ended, or events were dropped.
@@ -278,13 +281,19 @@ impl SessionEvent<NodeKey> {
                 event_edges,
                 bus_edges,
             },
-            Self::Rewired { node, was, now } => SessionEvent::Rewired { node, was, now },
+            Self::Rewired { key, was, now } => SessionEvent::Rewired {
+                key: name(key)?,
+                was,
+                now,
+            },
             Self::EventsDroppedElsewhere(count) => SessionEvent::EventsDroppedElsewhere(count),
             Self::BlocksSilenced(count) => SessionEvent::BlocksSilenced(count),
             Self::OutputRoutingRefused(error) => SessionEvent::OutputRoutingRefused(error),
             Self::RateChanged { from, to } => SessionEvent::RateChanged { from, to },
             Self::Fault(fault) => SessionEvent::Fault(fault),
-            Self::Modulation(problem) => SessionEvent::Modulation(problem),
+            // The modulation phase reports through `run_phase`, which names a
+            // problem by the keys the patch declared.
+            Self::Modulation(_) => return None,
             #[cfg(feature = "midi")]
             Self::Midi(event) => SessionEvent::Midi(event),
             Self::Peer(event) => SessionEvent::Peer(event),

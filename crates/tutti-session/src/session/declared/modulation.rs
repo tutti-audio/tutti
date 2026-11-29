@@ -978,44 +978,10 @@ impl<K: AppKey, C: crate::Clock> Session<K, C> {
     /// waiting for its node. Empty while it applies and every lane is built.
     #[must_use]
     pub fn modulation_problems(&self) -> Vec<ModProblem<K>> {
-        let named = &self.declared.mods.named;
-        let end = |target: &TargetKey| named.targets.get(target).cloned();
-        let source = |key: &SignalKey| named.sources.get(key).cloned();
         self.mods
             .state
             .problems()
-            .filter_map(|problem| {
-                Some(match problem {
-                    Problem::Uncompilable { cause, at } => ModProblem::Uncompilable {
-                        cause: *cause,
-                        at: at.as_ref().and_then(end),
-                    },
-                    Problem::Cycle { route, .. } => {
-                        let (source, end) = named.routes.get(route)?.clone();
-                        ModProblem::Cycle { source, end }
-                    }
-                    Problem::NoSuchParam { target } => {
-                        ModProblem::NoSuchParam { end: end(target)? }
-                    }
-                    Problem::NoSuchEventInput { target } => {
-                        ModProblem::NoSuchParam { end: end(target)? }
-                    }
-                    Problem::Unplaced { target, error } => ModProblem::Unplaced {
-                        end: end(target)?,
-                        error: *error,
-                    },
-                    Problem::WrongFeed { source: name } => ModProblem::WrongFeed {
-                        source: source(name)?,
-                    },
-                    Problem::Unresolved { target, waited } => ModProblem::Unresolved {
-                        end: end(target)?,
-                        waited: *waited,
-                    },
-                    Problem::Unfed { source: name } => ModProblem::Unfed {
-                        source: source(name)?,
-                    },
-                })
-            })
+            .filter_map(|problem| self.declared.mod_problem(problem))
             .collect()
     }
 
@@ -1035,5 +1001,44 @@ impl<K: AppKey, C: crate::Clock> Session<K, C> {
             .key
             .signal()
             .and_then(|key| self.mods.state.source_node(key)))
+    }
+}
+
+impl<K: Clone + Ord, F: PatchFloat> Kept<K, F> {
+    /// `problem` by the keys the last patch declared its targets, routes and
+    /// sources under: what both the problems list and the update's events
+    /// report. `None` for a problem whose target, route or source the patch
+    /// does not name.
+    pub(crate) fn mod_problem(&self, problem: &Problem) -> Option<ModProblem<K>> {
+        let named = &self.mods.named;
+        let end = |target: &TargetKey| named.targets.get(target).cloned();
+        let source = |key: &SignalKey| named.sources.get(key).cloned();
+        Some(match problem {
+            Problem::Uncompilable { cause, at } => ModProblem::Uncompilable {
+                cause: *cause,
+                at: at.as_ref().and_then(end),
+            },
+            Problem::Cycle { route, .. } => {
+                let (source, end) = named.routes.get(route)?.clone();
+                ModProblem::Cycle { source, end }
+            }
+            Problem::NoSuchParam { target } | Problem::NoSuchEventInput { target } => {
+                ModProblem::NoSuchParam { end: end(target)? }
+            }
+            Problem::Unplaced { target, error } => ModProblem::Unplaced {
+                end: end(target)?,
+                error: *error,
+            },
+            Problem::WrongFeed { source: name } => ModProblem::WrongFeed {
+                source: source(name)?,
+            },
+            Problem::Unresolved { target, waited } => ModProblem::Unresolved {
+                end: end(target)?,
+                waited: *waited,
+            },
+            Problem::Unfed { source: name } => ModProblem::Unfed {
+                source: source(name)?,
+            },
+        })
     }
 }

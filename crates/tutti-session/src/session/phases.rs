@@ -164,6 +164,13 @@ impl<K: AppKey, C: Clock> Session<K, C> {
         for event in &out[from..] {
             self.declared.settle(event);
         }
+        let problems = std::mem::take(&mut self.mods.reported);
+        out.extend(
+            problems
+                .iter()
+                .filter_map(|problem| self.declared.mod_problem(problem))
+                .map(SessionEvent::Modulation),
+        );
         if phase == Phase::Reclaim {
             self.declared.names.forget_leaving();
         }
@@ -229,7 +236,7 @@ impl<K: AppKey, C: Clock> Session<K, C> {
                 self.values.publish_pending();
                 self.graph.apply_controls();
                 self.declared.close_takes();
-                self.mods.modulation_phase(&mut self.graph, cx.now, out);
+                self.mods.modulation_phase(&mut self.graph, cx.now);
             }
             Phase::MidiOut => {
                 if self.midi.out_phase(&mut self.graph, cx.now) {

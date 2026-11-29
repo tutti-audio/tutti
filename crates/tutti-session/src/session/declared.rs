@@ -281,6 +281,19 @@ pub enum PatchError<K> {
     /// `ForkByClone` node's `PartialEq`): every patch would rebuild it.
     #[error("{0:?} declares a config that is not equal to itself")]
     UnequalToItself(K),
+    /// The key's node has more ports on one side than a node can have
+    /// ([`MAX_PORTS`](tutti_graph::MAX_PORTS)): audio channels or event ports,
+    /// in or out. The graph could not compile it.
+    #[error(
+        "{key:?} has {count} ports on one side; the limit is {}",
+        tutti_graph::MAX_PORTS
+    )]
+    TooManyPorts {
+        /// The key.
+        key: K,
+        /// The widest side's count.
+        count: usize,
+    },
     /// The key declares a [`Capture`] that is spent: another
     /// node took its ring, or the patch declares it under two keys. It is
     /// opened again ([`Session::open_input`](crate::Session::open_input)).
@@ -518,7 +531,10 @@ impl<K: Ord, F: PatchFloat> Kept<K, F> {
         let stored = self.nodes.get_mut(key).expect("a swap has its old node");
         let before = std::mem::replace(&mut stored.declaration, declaration);
         if waits {
-            self.waiting.entry(key.clone()).or_default().push_back(before);
+            self.waiting
+                .entry(key.clone())
+                .or_default()
+                .push_back(before);
         }
     }
 

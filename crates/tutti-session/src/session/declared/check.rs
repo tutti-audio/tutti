@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use tutti_buffers::ChannelLayout;
 use tutti_graph::{
     BusOutputPort, CycleEdge, Edge, EdgeId, EventEdge, EventInputPort, EventOutputPort, GraphSpec,
-    NodeKey, NodeMix, NodeSpec, ParamIn, PortSink, PortSource,
+    MAX_PORTS, NodeKey, NodeMix, NodeSpec, ParamIn, PortSink, PortSource,
 };
 use tutti_units::Samples;
 
@@ -29,7 +29,8 @@ pub(super) fn check<K: AppKey, F: PatchFloat>(
     mods: &ModDecls<K>,
     derived: &BTreeSet<NodeKey>,
 ) -> Result<Cuts, PatchError<K>> {
-    ports(planned)
+    widths(planned)
+        .and_then(|()| ports(planned))
         .and_then(|()| self::wires(graph, planned, wires))
         .and_then(|()| feedback(graph, planned, wires, kept))
         .and_then(|()| acyclic(graph, planned, wires, kept, mods, derived))
@@ -79,6 +80,31 @@ fn forget_nodes(spec: &mut GraphSpec, gone: &BTreeSet<NodeKey>) {
     });
     spec.main_output_sources
         .retain(|feed| !bus_gone(&feed.source));
+}
+
+/// Refuses a node with more ports on one side than the graph compiles.
+fn widths<K: AppKey, F: PatchFloat>(planned: &Planned<K, F>) -> Result<(), PatchError<K>> {
+    for p in &planned.nodes {
+        let Some(shape) = planned.shapes.get(&p.id) else {
+            continue;
+        };
+        let widest = [
+            shape.audio_in().count() as usize,
+            shape.audio_out().count() as usize,
+            usize::from(shape.event_in),
+            usize::from(shape.event_out),
+        ]
+        .into_iter()
+        .max()
+        .unwrap_or(0);
+        if widest > MAX_PORTS {
+            return Err(PatchError::TooManyPorts {
+                key: p.key.clone(),
+                count: widest,
+            });
+        }
+    }
+    Ok(())
 }
 
 /// Refuses an instrument whose node lacks the ports the session wires: an
