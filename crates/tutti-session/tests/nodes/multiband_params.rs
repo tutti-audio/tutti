@@ -21,8 +21,10 @@ use tutti_graph::ForkByClone;
 use tutti_modulation::Lfo;
 use tutti_nodes::testing::Osc;
 use tutti_nodes::{MultibandBands, MultibandCompressorConfig, MultibandCompressorNode};
-use tutti_session::{InputPort, Key, MainOutput, OutputPort, Session};
-use tutti_session::{RouteSpec, ValueErrorKind};
+use tutti_session::{
+    Declarations, Graph, InputPort, Key, MainOutput, Mention, ModulatorDecl, NodeDecl, OutputPort,
+    RangeDecl, Session, ValueErrorKind, WireStart,
+};
 use tutti_units::{Amplitude, SampleRate};
 use tutti_units::{BeatsPerCycle, Bipolar};
 use tutti_units::{CompressionRatio, Db, Hz, Seconds};
@@ -85,6 +87,43 @@ fn rig() -> (Session, Key<MultibandCompressorNode<f32>>) {
     }
     let _ = s.update();
     (s, mb)
+}
+
+/// The same rig with the compressor declared in a patch (its main bus on the
+/// outputs), under the same unity ratios; the tones are the graph's own.
+fn declared_rig() -> Session {
+    let mut s = Session::builder()
+        .sample_rate(SampleRate::of(RATE))
+        .build()
+        .expect("builds");
+    let mb = NodeDecl::new(
+        "mb",
+        MultibandCompressorConfig::new(ChannelTopology::STEREO, MultibandBands::of(2)),
+    );
+    s.patch((mb, Mention::new("mb").connect(MainOutput).unfaded()))
+        .unwrap();
+    let mb = s
+        .key::<MultibandCompressorConfig>(&"mb")
+        .expect("declared")
+        .erase();
+    let g = s.graph();
+    let low = g.add(ForkByClone(
+        Osc::sine(Hz::new(LOW)).with_amplitude(Amplitude::new(A)),
+    ));
+    let high = g.add(ForkByClone(
+        Osc::sine(Hz::new(HIGH)).with_amplitude(Amplitude::new(A)),
+    ));
+    g.set_sources(InputPort::new(mb, 0), [OutputPort::new(low, 0)])
+        .unwrap();
+    g.set_sources(InputPort::new(mb, 1), [OutputPort::new(high, 0)])
+        .unwrap();
+    let mb = s.key::<MultibandCompressorConfig>(&"mb").expect("declared");
+    for band in 0..2 {
+        s.set(mb.ratio_at(band).to(CompressionRatio::new(1.0)))
+            .unwrap();
+    }
+    let _ = s.update();
+    s
 }
 
 /// Renders `frames` frames from a rolling transport, in blocks of 128.
@@ -230,21 +269,25 @@ fn the_meter_of_band_1_follows_its_threshold() {
 /// (w tau)^2)` of its depth and `atan(w tau)` late (0.992 and 0.125 rad at 4 Hz).
 #[test]
 fn a_route_to_band_1_modulates_band_1_only() {
-    let (mut s, mb) = rig();
-    let band1 = mb.gain_db_at(1);
-    let mut m = s.mods_mut();
-    m.range(band1, Db::new(-24.0)..Db::new(24.0)).unwrap();
-    let lfo = m.lfo(Lfo::sine().rate(BeatsPerCycle::of(0.5)));
-    m.route(RouteSpec::new(lfo, band1, Bipolar::of(0.25)))
-        .unwrap();
+    let mut s = declared_rig();
+    let band1 = Mention::new("mb")
+        .ends::<MultibandCompressorConfig>()
+        .gain_db_at(1);
+    let lfo = ModulatorDecl::lfo("lfo", Lfo::sine().rate(BeatsPerCycle::of(0.5)));
+    let mut d = Declarations::<&'static str, Graph>::default();
+    d.extend([RangeDecl::new(band1.clone(), Db::new(-24.0)..=Db::new(24.0)).unwrap()]);
+    d.extend([lfo.modulate(band1, Bipolar::of(0.25))]);
+    d.extend([lfo]);
+    d.extend([NodeDecl::new(
+        "mb",
+        MultibandCompressorConfig::new(ChannelTopology::STEREO, MultibandBands::of(2)),
+    )]);
+    d.extend([Mention::new("mb").connect(MainOutput).unfaded()]);
+    s.patch(d).unwrap();
     for _ in 0..4 {
         let _ = s.update();
     }
-    assert_eq!(
-        s.mod_state().problems().next(),
-        None,
-        "the declarations apply"
-    );
+    assert_eq!(s.modulation_problems(), vec![], "the declarations apply");
 
     // 120 BPM: one cycle per half beat is 4 Hz. Past the declick and the
     // make-up ramp's first blocks.

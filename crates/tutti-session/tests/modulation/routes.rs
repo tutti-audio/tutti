@@ -7,8 +7,8 @@ use tutti_buffers::ChannelLayout;
 use tutti_modulation::{Law, Lfo, Polarity, TimeSource};
 use tutti_nodes::{SvfFilterConfig, SvfFilterNode, SvfType};
 use tutti_session::{
-    DepthTarget, ModSource, ModTarget, NoSuchModRoute, NoSuchModSource, ParamRef, RouteSpec,
-    Session, SourceError, ValueErrorKind,
+    ModSource, ModTarget, NoSuchModRoute, NoSuchModSource, ParamRef, RouteSpec, Session,
+    SourceError,
 };
 use tutti_units::{Bipolar, Hz, Q};
 
@@ -105,47 +105,6 @@ fn routes_and_sources_are_found_again() {
     );
 }
 
-/// **A route is edited through its targets** (`DepthTarget`, `route.polarity()`,
-/// `route.curve()`), and a route that is not there is `NoSuchTarget`, not a
-/// silent no-op. What they change is what `routes()` then reads: the depth at
-/// once, the others at the update.
-#[test]
-fn a_route_is_edited_through_its_view() {
-    let mut s = session();
-    let a = filter(&mut s);
-    let mut m = s.mods_mut();
-    m.range_raw(a, 0.0, 1.0).unwrap();
-    let lfo = m.lfo(Lfo::sine());
-    let route = m.route(RouteSpec::new(lfo, a, Bipolar::of(0.5))).unwrap();
-
-    s.set((
-        DepthTarget::of(lfo, a).to(Bipolar::of(-0.75)),
-        route.polarity().to(Polarity::Unipolar),
-        route.curve().to(Law::Hold),
-    ))
-    .unwrap();
-    assert_eq!(
-        s.mods().route(route).unwrap().depth,
-        Bipolar::of(-0.75),
-        "the depth is in force at once"
-    );
-    let _ = s.update();
-    let read = s.mods().route(route).unwrap();
-    assert_eq!(
-        (read.depth, read.polarity, read.curve),
-        (Bipolar::of(-0.75), Polarity::Unipolar, Law::Hold)
-    );
-
-    s.mods_mut().remove_route(route).unwrap();
-    assert_eq!(
-        s.set(DepthTarget::of(lfo, a).to(Bipolar::of(0.1)))
-            .unwrap_err()
-            .kind,
-        ValueErrorKind::NoSuchTarget
-    );
-    assert_eq!(s.mods().route(route), None);
-}
-
 /// **Reading the declarations takes a shared borrow of the session**: a
 /// reader of `mods()` does not mark the declarations edited. (A compile
 /// property: `mods()` taking `&mut self` fails this function.)
@@ -155,37 +114,4 @@ fn reading_the_declarations_needs_only_a_shared_session() {
         s.mods().routes().count()
     }
     assert_eq!(routes_in(&session()), 0);
-}
-
-/// **A take on a target with no automation is refused, naming the target**,
-/// and opens nothing: the take is dropped and `take_mut` finds none. With
-/// automation declared the same call opens it.
-#[test]
-fn recording_where_nothing_is_automated_is_refused() {
-    use std::sync::Arc;
-    use tutti_buffers::ChannelLayout;
-    use tutti_nodes::automation::{RecordMode, Trajectory};
-    use tutti_session::{AutomationTake, NoAutomation};
-    use tutti_units::Hz;
-
-    let mut s = session();
-    let lp = s.graph().add(SvfFilterNode::<f32>::from(
-        SvfFilterConfig::new(ChannelLayout::MONO, SvfType::LowPass)
-            .freq(Hz::new(1_000.0))
-            .q(Q::new(0.7)),
-    ));
-    let a = lp.cutoff();
-    let mut m = s.mods_mut();
-    let take = || AutomationTake::record(RecordMode::Touch, Hz::new(0.0), Hz::new(1.0));
-    assert_eq!(
-        m.record(a, take()),
-        Err(NoAutomation {
-            target: ModTarget::from(a)
-        })
-    );
-    assert!(m.take_mut(a).is_none());
-
-    assert!(m.automate(a, Arc::new(Trajectory::<Hz>::default())));
-    m.record(a, take()).unwrap();
-    assert!(m.take_mut(a).is_some());
 }

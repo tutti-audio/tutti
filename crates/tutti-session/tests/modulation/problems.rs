@@ -7,7 +7,6 @@ use std::time::Duration;
 
 use tutti_platform::Instant;
 
-use tutti_buffers::ChannelLayout;
 use tutti_graph::NodeKey;
 use tutti_modulation::Lfo;
 use tutti_session::{
@@ -88,33 +87,5 @@ fn an_unresolved_target_and_an_unfed_follower_are_named() {
             waited: Duration::from_secs(5),
         }],
         "reported once, as the problem the list holds"
-    );
-}
-
-/// **Nothing is a problem while everything applies**: no declarations, and
-/// declarations on a node that is there once committed.
-#[test]
-fn no_problems_while_the_declarations_apply() {
-    let mut s = session();
-    assert_eq!(s.mod_state().problems().count(), 0);
-    let lp = s.graph().add(tutti_nodes::SvfFilterNode::<f32>::from(
-        tutti_nodes::SvfFilterConfig::new(ChannelLayout::MONO, tutti_nodes::SvfType::LowPass)
-            .freq(Hz::new(1_000.0))
-            .q(tutti_units::Q::new(0.7)),
-    ));
-    let mut m = s.mods_mut();
-    m.range(lp.cutoff(), Hz::new(100.0)..Hz::new(4_000.0))
-        .unwrap();
-    let lfo = m.lfo(Lfo::sine().rate(Hz::new(2.0)));
-    m.route(RouteSpec::new(lfo, lp.cutoff(), Bipolar::of(0.5)))
-        .unwrap();
-    for _ in 0..4 {
-        let _ = s.update();
-    }
-    assert_eq!(s.mod_state().problems().next(), None);
-    assert!(
-        s.mod_state()
-            .lane(ParamRef::from(lp.cutoff()).key())
-            .is_some()
     );
 }

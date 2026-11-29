@@ -1,123 +1,117 @@
-//! A node's params are addressed as the node goes in, so a modulation lane's
-//! knob is the node's own cell.
+//! A node's params are addressed as the patch declares the node, so a modulation
+//! lane's knob is the node's own cell.
 //!
-//! The insertion paths are `Graph::add` and `Graph::replace`; these pin
-//! them: a lane finds a native param's knob
-//! through the node's `ParamSet`, which the insertion keeps by key
-//! (`NodeParts::params`, `set_node_params`). They stand at the insertion
-//! paths rather than at a fixture that addresses by hand, because a path that
-//! forgot to would leave every hand-built suite green. The nodes are the
-//! suites' own `ProbeUnit` of `Drive` (a host's `ParamNode`) and an engine
-//! node, `DistortionNode`.
+//! The reconciler's insertion paths are a declared node's add and its swap; these
+//! pin them: a lane finds a native param's knob through the node's `ParamSet`,
+//! which the insertion keeps by key. They stand at the insertion paths rather than
+//! at a fixture that addresses by hand, because a path that forgot to would leave
+//! every hand-built suite green. The nodes are the suite's own `Level` (a host's
+//! `ParamNode`) and an engine node, `DistortionNode`.
 
 use crate::common;
-
-use atomic_float::AtomicF64;
-use std::sync::Arc;
-use std::sync::atomic::Ordering;
+use crate::common::declared::{BLOCK, LevelConfig, Parts, settle};
+use crate::offline::offline_48k;
 
 use tutti_buffers::ChannelLayout;
-use tutti_graph::NodeKey;
-use tutti_nodes::{DistortionConfig, DistortionNode, ShapeKind, Waveshape};
-use tutti_rt::ParamCell;
-use tutti_session::{MainOutput, OutputPort, ParamRef, Replacement, RouteSpec, Session};
-use tutti_units::{Bipolar, Drive, UnitParam};
-
-use common::probe::ProbeUnit;
+use tutti_modulation::Macro;
+use tutti_nodes::{DistortionConfig, ShapeKind, Waveshape};
+use tutti_session::{MainOutput, Mention, ModulatorDecl, NodeDecl, RangeDecl, Session, WireStart};
+use tutti_units::{Bipolar, Drive, Hz};
 
 const BASE: f64 = 5.0;
 
-fn session() -> Session {
-    Session::builder()
-        .outputs(ChannelLayout::MONO)
-        .build()
-        .expect("builds")
+/// A level node of the structure `tag` (a change of it is a crossfaded swap) with its
+/// cutoff at `knob`, `0..=10`, a macro of 1 at depth 0.1 routed into it (offset 1), on the main output.
+fn level(knob: f64, tag: u64) -> Parts {
+    let node = NodeDecl::new("node", LevelConfig::new().cutoff(Hz::new(knob)).tag(tag));
+    let offset = ModulatorDecl::macro_("offset", Macro(1.0));
+    let mut d = Parts::default();
+    d.extend([RangeDecl::new(node.ends().cutoff(), Hz::new(0.0)..=Hz::new(10.0)).unwrap()]);
+    d.extend([offset.modulate(node.ends().cutoff(), Bipolar::of(0.1))]);
+    d.extend([offset]);
+    d.extend([Mention::new("node").connect(MainOutput).unfaded()]);
+    d.extend([node]);
+    d
 }
 
-/// A macro on `node`'s drive, `0..=10`, and updates until it applies.
-fn modulate_drive(s: &mut Session, node: NodeKey) {
-    let drive = ParamRef::unit(node, UnitParam::Drive);
-    let mut m = s.mods_mut();
-    m.range_raw(drive, 0.0, 10.0).unwrap();
-    let offset = m.macro_(1.0);
-    m.route(RouteSpec::new(offset, drive, Bipolar::of(0.1)))
-        .unwrap();
-    settle(s);
+/// The effective cutoff of the level and its knob, after a few blocks.
+fn level_reads(s: &mut Session) -> (f64, f64) {
+    let _ = common::render(s, 8, BLOCK);
+    let key = s.key::<LevelConfig>(&"node").unwrap();
+    (
+        s.get(key.cutoff().effective()).unwrap().get(),
+        s.get(key.cutoff()).unwrap().get(),
+    )
 }
 
-fn settle(s: &mut Session) {
-    for _ in 0..4 {
-        let _ = s.update();
-    }
+/// **A declared host's param node is addressed**: the lane rides on the knob the
+/// node was built with, and a knob written through the session is the lane's.
+#[test]
+fn a_declared_param_node_is_addressed() {
+    let mut s = offline_48k();
+    s.patch(level(BASE, 0)).unwrap();
+    settle(&mut s);
+    assert_eq!(level_reads(&mut s), (BASE + 1.0, BASE), "the built knob");
+    let key = s.key::<LevelConfig>(&"node").unwrap();
+    s.set(key.cutoff().to(Hz::new(7.5))).unwrap();
     assert_eq!(
-        s.mod_state().problems().next(),
-        None,
-        "the declarations apply"
+        level_reads(&mut s),
+        (8.5, 7.5),
+        "the knob is the node's cell"
     );
 }
 
-/// The knob of `node`'s drive lane, `None` with no lane or no knob.
-fn knob(s: &Session, node: NodeKey) -> Option<f64> {
-    s.mod_state()
-        .lane(ParamRef::unit(node, UnitParam::Drive).key())
-        .and_then(|(_, lane)| lane.value())
-}
-
-/// The lane's knob reads `cell`: what it holds, and a write into it.
-fn assert_knob_is(s: &Session, node: NodeKey, cell: impl Into<ParamCell>) {
-    let cell = cell.into();
-    assert_eq!(knob(s, node), Some(cell.load(Ordering::Acquire)));
-    cell.store(7.5, Ordering::Release);
-    assert_eq!(knob(s, node), Some(7.5), "the knob is the node's cell");
-}
-
+/// **A declared engine node is addressed**: a distortion's drive is the lane's
+/// knob, built at `BASE` and written through the session.
 #[test]
-fn add_addresses_a_hosts_param_node() {
-    let mut s = session();
-    let unit = ProbeUnit::of(UnitParam::Drive, BASE);
-    let cell = unit.knob();
-    let node = s.graph().add(unit);
-    modulate_drive(&mut s, node.erase());
-    assert_knob_is(&s, node.erase(), cell);
-}
-
-#[test]
-fn add_addresses_an_engine_node() {
-    let mut s = session();
-    let node = DistortionNode::<f32>::from(
+fn a_declared_engine_node_is_addressed() {
+    let mut s = offline_48k();
+    let node = NodeDecl::new(
+        "node",
         DistortionConfig::new(ChannelLayout::STEREO, Waveshape::new(ShapeKind::Tanh))
             .drive(Drive::new(BASE)),
     );
-    let cell: Arc<AtomicF64> = tutti_graph::ParamNode::param_set(&node)
-        .cell(UnitParam::Drive)
-        .expect("a distortion has a drive")
-        .into();
-    let key = s.graph().add(node);
-    modulate_drive(&mut s, key.erase());
-    assert_knob_is(&s, key.erase(), cell);
+    let offset = ModulatorDecl::macro_("offset", Macro(1.0));
+    let mut d = Parts::default();
+    d.extend([RangeDecl::new(node.ends().drive(), Drive::new(0.0)..=Drive::new(10.0)).unwrap()]);
+    d.extend([offset.modulate(node.ends().drive(), Bipolar::of(0.1))]);
+    d.extend([offset]);
+    d.extend([Mention::new("node").connect(MainOutput).unfaded()]);
+    d.extend([node]);
+    s.patch(d).unwrap();
+    settle(&mut s);
+    let key = s.key::<DistortionConfig>(&"node").unwrap();
+    let reads = |s: &mut Session| {
+        let _ = common::render(s, 8, BLOCK);
+        (
+            s.get(key.drive().effective()).unwrap().get(),
+            s.get(key.drive()).unwrap().get(),
+        )
+    };
+    assert_eq!(reads(&mut s), (BASE + 1.0, BASE), "the built knob");
+    s.set(key.drive().to(Drive::new(7.5))).unwrap();
+    assert_eq!(reads(&mut s), (8.5, 7.5), "the knob is the node's cell");
 }
 
-/// After a crossfade the lane's knob is the **incoming** node's cell: a
-/// write into it moves the knob, and one into the outgoing node's does not.
+/// After a crossfade the lane's knob is the **incoming** node's cell: the lane
+/// rides on the knob the incoming node was built with (3), not the outgoing
+/// node's (5), and a write moves it.
 #[test]
 fn a_crossfade_hands_the_lane_the_incoming_nodes_cell() {
-    let mut s = session();
-    let outgoing = ProbeUnit::of(UnitParam::Drive, BASE);
-    let old = outgoing.knob();
-    let node = s.graph().add(outgoing);
-    s.graph()
-        .set_sources(MainOutput::channel(0), [OutputPort::new(node, 0)])
-        .unwrap();
-    modulate_drive(&mut s, node.erase());
-    assert_eq!(knob(&s, node.erase()), Some(BASE), "precondition: the lane");
-
-    let incoming = ProbeUnit::of(UnitParam::Drive, 3.0);
-    let new = incoming.knob();
-    s.graph()
-        .replace(node, Replacement::new(incoming))
-        .expect("the crossfade starts");
+    let mut s = offline_48k();
+    s.patch(level(BASE, 0)).unwrap();
     settle(&mut s);
-    old.store(9.0, Ordering::Release);
-    assert_eq!(knob(&s, node.erase()), Some(3.0), "not the outgoing cell");
-    assert_knob_is(&s, node.erase(), new);
+    assert_eq!(
+        level_reads(&mut s),
+        (BASE + 1.0, BASE),
+        "precondition: the lane"
+    );
+
+    let patched = s.patch(level(3.0, 1)).unwrap();
+    assert_eq!(patched.rebuilt.len(), 1, "the node is swapped");
+    settle(&mut s);
+    assert_eq!(level_reads(&mut s), (4.0, 3.0), "not the outgoing cell");
+    let key = s.key::<LevelConfig>(&"node").unwrap();
+    s.set(key.cutoff().to(Hz::new(7.5))).unwrap();
+    assert_eq!(level_reads(&mut s), (8.5, 7.5), "the incoming node's cell");
 }
