@@ -163,6 +163,9 @@ struct HostEdits {
     /// A write was made since the last flush was asked for: a flush with none
     /// asks the audio lane for nothing.
     written: bool,
+    /// The newest block sequence pushed when the latest write was made
+    /// ([`Channels::pushed`]): a block pushed after it takes every write.
+    written_after: u64,
 }
 
 impl std::fmt::Debug for AudioBridge {
@@ -484,7 +487,7 @@ impl AudioBridge {
             return Err(ParamWriteError::Lost(id));
         }
         if let Some(table) = self.host_edits.lock().as_mut() {
-            table.written = true;
+            self.note_written(table);
             return Ok(table.writer.write(id, value)?);
         }
         // No table: the plugin's list is asked, once, outside the lock (a round
@@ -495,10 +498,39 @@ impl AudioBridge {
         self.declare_host_edits(infos.iter().map(ParameterInfo::id));
         match self.host_edits.lock().as_mut() {
             Some(table) => {
-                table.written = true;
+                self.note_written(table);
                 Ok(table.writer.write(id, value)?)
             }
             None => Err(ParamWriteError::Unanswered(id)),
+        }
+    }
+
+    /// A write is being made: a flush has something to send, and the block
+    /// sequence it was made after is stamped.
+    fn note_written(&self, table: &mut HostEdits) {
+        table.written = true;
+        table.written_after = self.channels.pushed();
+    }
+
+    /// Asks for one flush of the host's writes when no block will carry them:
+    /// writes wait in the slots and no block has been pushed since the latest
+    /// one. A block pushed after a write takes it, so while blocks run the
+    /// writes keep riding them and nothing is asked. Coalesced: while a flush is
+    /// queued, a further write rides it. **Main-thread tick** (the Control's
+    /// `flush_edits`), so a write reaches the plugin and the server's
+    /// controller with the device stopped, the node muted or the Processor
+    /// recalled.
+    ///
+    /// The flush is `ApplyParameters` on the lane, serialized with `process` on
+    /// the server's render thread; a CLAP plugin's `params.flush` is called only
+    /// while it is not processing, which that serialization holds.
+    pub(crate) fn flush_idle_writes(&self) {
+        let idle =
+            self.host_edits.lock().as_ref().is_some_and(|table| {
+                table.written && table.written_after == self.channels.pushed()
+            });
+        if idle && self.channels.claim_idle_flush() && self.request_flush().is_none() {
+            self.channels.release_idle_flush();
         }
     }
 
@@ -515,6 +547,7 @@ impl AudioBridge {
             *slot = Some(HostEdits {
                 writer,
                 written: false,
+                written_after: 0,
             });
         }
     }
@@ -1411,6 +1444,66 @@ mod tests {
             .flat_map(|q| q.points.iter().map(|p| p.value.get()))
             .collect();
         assert_eq!(sent, [0.75], "the newest write, taken when dequeued");
+    }
+
+    /// **A write no block follows asks one flush, which later writes ride**: the
+    /// device is stopped, so the tick (`flush_idle_writes`) queues a flush
+    /// ahead of any block; a second tick and a write made before the lane
+    /// dequeues it ask nothing more, and the one flush sends the newest value.
+    /// Once the lane has dequeued it, the next write asks again.
+    #[test]
+    fn a_write_no_block_follows_asks_one_flush_that_later_writes_ride() {
+        let bridge = bridge_without_a_lane();
+        let id = ParamId::new(1);
+        bridge.declare_host_edits([id]);
+        bridge.flush_idle_writes();
+        assert!(bridge.channels.pop_block().is_none(), "nothing written");
+
+        assert_eq!(bridge.write_parameter(id, Normalized::of(0.25)), Ok(()));
+        bridge.flush_idle_writes();
+        assert_eq!(bridge.write_parameter(id, Normalized::of(0.75)), Ok(()));
+        bridge.flush_idle_writes();
+        let Some(AudioCommand::Params { .. }) = bridge.channels.pop_block() else {
+            panic!("the flush is queued");
+        };
+        assert!(
+            bridge.channels.pop_block().is_none(),
+            "a second write rode the queued flush"
+        );
+        let mut lane = lane_state();
+        let (changes, _) = lane.flush_frame(&bridge.channels);
+        let sent: Vec<f64> = changes
+            .queues
+            .iter()
+            .flat_map(|q| q.points.iter().map(|p| p.value.get()))
+            .collect();
+        assert_eq!(sent, [0.75], "one flush, the newest value");
+
+        assert_eq!(bridge.write_parameter(id, Normalized::of(0.5)), Ok(()));
+        bridge.flush_idle_writes();
+        assert!(
+            matches!(
+                bridge.channels.pop_block(),
+                Some(AudioCommand::Params { .. })
+            ),
+            "the lane dequeued the flush, so a write asks again"
+        );
+    }
+
+    /// **A write a block followed asks no flush**: while blocks run the write
+    /// rides the next block, as it always has, with no command-bus round trip.
+    #[test]
+    fn a_write_a_block_followed_asks_no_flush() {
+        let bridge = bridge_without_a_lane();
+        let id = ParamId::new(1);
+        bridge.declare_host_edits([id]);
+        assert_eq!(bridge.write_parameter(id, Normalized::of(0.25)), Ok(()));
+        bridge.channels.note_pushed(1);
+        bridge.flush_idle_writes();
+        assert!(
+            bridge.channels.pop_block().is_none(),
+            "a block pushed after the write takes it"
+        );
     }
 
     /// **A flush the full block queue refused is asked for again**: the writes
