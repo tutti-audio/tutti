@@ -3,11 +3,10 @@
 //! An instrument is a [`tutti_graph::InstrumentNode`]: a node that turns MIDI on its
 //! event input into audio and names its main output pair. A patch declares one
 //! ([`InstrumentDecl`](crate::InstrumentDecl), whose keys are
-//! [`Session::take_keys`]'s). The session makes an [`InstrumentHandle`] of a node already in the graph
-//! ([`Session::instrument`]), or of a hosted plugin whose format says it is one
-//! (a loaded plugin's node, through [`Session::instrument`]), and hands back an [`InstrumentHandle`]: an
-//! event inlet before the event input, and a strip after the main pair (the
-//! gain no two instruments agree on).
+//! [`Session::take_keys`]'s). [`Session::instrument`] makes an
+//! [`InstrumentHandle`] of a node already in the graph, or of a hosted plugin
+//! whose format says it is one: an event inlet before the event input, and a
+//! strip after the main pair (the gain no two instruments agree on).
 //!
 //! # What a frame is
 //!

@@ -23,13 +23,13 @@
 //!
 //! [`open_with_monitor`](MicIn::open_with_monitor) captures into a shallow
 //! ring instead of a recording ring and hands back its reader. Give it to
-//! `tutti-session`, whose inlet node reads the rate off the ring and
-//! refuses one that is not the graph's, and copies the
-//! ring into the graph. (`tutti-session`'s `Session::open_input` does both
-//! halves, and `InputDecl` declares the node, which a restart reopens.) Wire that node through effects if you like to hear the
-//! mic live. The recording ring is deep (dropout-resistant, latency irrelevant
-//! to a file); the monitor ring is shallow (low-latency, so you don't hear
-//! yourself slapped-back). A capture fills one of them, the one its caller reads.
+//! `tutti-session`, whose inlet node refuses a ring whose rate is not the
+//! graph's and copies it into the graph: `Session::open_input` opens both
+//! halves, `InputDecl` declares the node, and a restart reopens it. Wire that
+//! node through effects to hear the mic live. The recording ring is deep
+//! (dropout-resistant, latency irrelevant to a file); the monitor ring is
+//! shallow (low-latency, so you don't hear yourself slapped-back). A capture
+//! fills one of them, the one its caller reads.
 //!
 //! # Which inputs
 //!
@@ -293,9 +293,9 @@ impl<F: Float> MicIn<F> {
     /// running, and the [`InletRing`] is the reader of a shallow (about 10 ms)
     /// ring the capture callback fills, one lane a selected input.
     ///
-    /// Give the ring to an inlet node (`tutti-session`'s `Session::open_input`), with the
-    /// stream's [`sample_rate`](CaptureStream::sample_rate), to hear the mic
-    /// live, through effects if wanted. When the ring is full the callback
+    /// Give the ring to an inlet node (`tutti-session`'s `Session::open_input`),
+    /// with the stream's [`sample_rate`](CaptureStream::sample_rate), to hear
+    /// the mic live, through effects if wanted. When the ring is full the callback
     /// drops frames without stalling the capture thread. Nothing records, so
     /// there is no recording ring to fill and lose frames.
     ///

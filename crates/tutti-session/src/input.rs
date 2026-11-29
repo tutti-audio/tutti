@@ -26,7 +26,7 @@ use tutti_engine::StreamLatency;
 use tutti_graph::{HostValues, Initials, InletNode, InletRing, NodeKey, Shape};
 use tutti_platform::Executor;
 use tutti_rt::Mutex;
-use tutti_units::{SampleRate, Samples, Seconds};
+use tutti_units::{Amplitude, SampleRate, Samples, Seconds};
 
 use crate::graph::{ReplaceRefused, Replacement, Split};
 use crate::patch::{
@@ -36,7 +36,6 @@ use crate::{
     AppKey, Clock, DeviceEvent, Error, Graph, Key, Result, Session, SessionEvent, SessionFloat,
     Trim,
 };
-use tutti_units::Amplitude;
 
 /// What [`Session::open_input`] opens: the capture device, which of its inputs,
 /// and how deep the ring that carries them into the graph is.

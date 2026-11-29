@@ -238,8 +238,8 @@ pub const SYNTH_BLOCK_FRAMES: usize = Render::BLOCK;
 /// CC 93 and CC 91), and the chorus and reverb are graph nodes
 /// (`tutti_nodes::ModDelayConfig::general_midi_chorus`, and
 /// `tutti_nodes::FreeverbNode`) summed back with the dry pair by the graph's
-/// fan-in (the setup's fader holds all three as sources); `tutti-session`'s `GeneralMidi` declares all of
-/// that. A send with nothing to send is reported silent in the block's status
+/// fan-in (the setup's fader holds all three as sources); `tutti-session`'s
+/// `GeneralMidi` declares all of that. A send with nothing to send is reported silent in the block's status
 /// (`Status::Masked`), and a unit with no voice sounding is `Status::Idle`. Make it from a [`SoundFontConfig`] with `from`, pick a preset with
 /// [`select`](Self::select) (a preset's bank and program) or
 /// [`program_change`](Self::program_change), then insert it into a graph
