@@ -438,7 +438,7 @@ messages! {
         ->
         /// What the plugin's control answered to a
         /// [`LoadPreset`](ControlRequest::LoadPreset): the answer of
-        /// `Control::load_preset`, as it was given.
+        /// `Writes::load_preset`, as it was given.
         PresetLoaded {
             /// `Ok` when the plugin took the preset, else the plugin's
             /// [`PresetError`](tutti_plugin_types::PresetError). The bridge's own
@@ -606,7 +606,7 @@ messages! {
             result: Result<(), tutti_plugin_types::PluginLearnError>,
         };
         /// The plugin's wiring read now
-        /// ([`Control::wiring`](tutti_plugin_types::Control::wiring)), not the
+        /// ([`Driven::wiring`](tutti_plugin_types::Driven::wiring)), not the
         /// one announced at load. Answered by [`ControlReply::Wiring`].
         GetWiring
         ->

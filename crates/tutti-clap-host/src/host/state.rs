@@ -308,10 +308,10 @@ pub struct HostState {
     /// What the plugin asked of the host, by any callback on any thread: a
     /// restart, a main-thread callback, a latency or tail change, an
     /// audio-ports or parameter rescan. The main thread takes it once per
-    /// pass ([`Control::take_requests`](tutti_plugin_types::Control::take_requests)).
+    /// pass ([`Driven::take_requests`](tutti_plugin_types::Driven::take_requests)).
     pub requests: AtomicRequestFlags,
     /// What `request_process` raises: the host's wake for a plugin it parked.
-    /// Set once, by [`Control::bind_wake`](tutti_plugin_types::Control::bind_wake);
+    /// Set once, by [`Driven::bind_wake`](tutti_plugin_types::Driven::bind_wake);
     /// a request before then has nobody to wake.
     pub process_wake: OnceLock<ProcessWake>,
     /// The plugin's saveable state changed (`state.mark_dirty`), so a state

@@ -798,7 +798,7 @@ impl<L: ServerSide> ServerPlugin for Server<L> {
             })
     }
 
-    /// What happens is the plugin's [`Control::render_mode_support`]: a `Live`
+    /// What happens is the plugin's [`tutti_plugin_types::Driven::render_mode_support`]: a `Live`
     /// plugin (CLAP's `render.set`, VST2's callback) is told; an
     /// `OnActivation` one (VST3's `setupProcessing`, AU's
     /// `AudioUnitInitialize`) is activated again in the mode, keeping its

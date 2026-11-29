@@ -25,7 +25,7 @@ use tutti_graph::{
 use tutti_plugin_host::{ClientOverError, PluginNode, client_over};
 use tutti_plugin_types::fake::{Call, FakeLoaded, FakePlugin};
 use tutti_plugin_types::{
-    ChannelLayout, Control, Loaded, MAX_BLOCK_CHANNELS, PluginBus, PluginTooWide, Prepare,
+    ChannelLayout, Control, Driven, Loaded, MAX_BLOCK_CHANNELS, PluginBus, PluginTooWide, Prepare,
 };
 use tutti_tempo::TempoMap;
 use tutti_timeline::TempoReader;

@@ -71,7 +71,7 @@ pub(crate) struct ControlBackend<L: InProcess> {
     /// ([`Control::refused_edits`]), across activations.
     pub(crate) refused: tutti_rt::Tally<u64>,
     /// Where the host's gestures toward the plugin are posted, for a format
-    /// that defines one ([`Control::host_edits`]); the plugin's own list, read
+    /// that defines one ([`tutti_plugin_types::Driven::host_edits`]); the plugin's own list, read
     /// when it was wired.
     pub(crate) host_edits: Option<Arc<tutti_plugin_types::HostEdits>>,
     /// The plugin's format name, for the refusal of an advisory the plugin
@@ -246,7 +246,7 @@ where
 }
 
 /// The writes no block has applied: the plugin's own record
-/// ([`Control::pending`]) under the host's, which is the newer for a parameter
+/// ([`tutti_plugin_types::Writes::pending`]) under the host's, which is the newer for a parameter
 /// both hold.
 pub(super) fn pending_writes(
     post: &super::host_edits::EditPost,
@@ -335,7 +335,7 @@ where
     }
 
     /// Posted to the plugin's list, which its next main-thread tick drains
-    /// ([`Control::flush_edits`]); a format with no list answers
+    /// ([`tutti_plugin_types::EditPasses::flush_edits`]); a format with no list answers
     /// [`EditOutcome::NotDefined`].
     fn edit(&self, edit: ParamEdit, role: ParamRole) -> EditOutcome {
         match &self.host_edits {
@@ -620,7 +620,7 @@ mod inform_tests {
                 return false;
             };
             for &(id, value) in told {
-                tutti_plugin_types::Control::inform_controller(&mut *controller, main, id, value);
+                tutti_plugin_types::Writes::inform_controller(&mut *controller, main, id, value);
             }
             true
         })

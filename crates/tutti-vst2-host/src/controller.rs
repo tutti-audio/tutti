@@ -7,8 +7,8 @@ use tutti_plugin_types::MainThreadMarker;
 
 use tutti_buffers::FloatWidth;
 use tutti_plugin_types::{
-    Activation, Controller, Loaded, ModeAnswer, PluginError, PluginTail, Prepare, Processor,
-    Refused, RestartRules, Samples, Stuck, Widths, Wraps,
+    Activation, Controller, Loaded, ModeAnswer, PluginError, Prepare, Processor, Refused,
+    RestartRules, Stuck, Widths, Wraps,
 };
 
 use crate::loaded::Vst2Loaded;
@@ -101,14 +101,6 @@ impl Wraps for Vst2Controller {
 impl Controller for Vst2Controller {
     type Loaded = Vst2Loaded;
     type Processor = Vst2Processor;
-
-    fn latency(&self, _main: MainThreadMarker) -> Samples {
-        self.loaded.latency_samples()
-    }
-
-    fn tail(&self, main: MainThreadMarker) -> PluginTail {
-        Vst2Loaded::tail(&self.loaded, main)
-    }
 }
 
 impl Loaded for Vst2Loaded {

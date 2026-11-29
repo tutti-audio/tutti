@@ -11,9 +11,9 @@ use tutti_rt::Mutex;
 use tutti_buffers::FloatWidth;
 use tutti_fixtures::{machine_lock, main_thread};
 use tutti_plugin_types::{
-    Activation, AnyThread, ChannelLayout, Control, Controller, EditorError, Loaded, MaxBlock,
+    Activation, AnyThread, ChannelLayout, Control, Driven, EditorError, Loaded, MaxBlock,
     ParamAccess, ParameterInfo, PluginBus, PluginClass, PluginDescriptor, PluginWiring, Prepare,
-    Processor, RenderMode, Reopen, Request, SampleRate, Samples,
+    Processor, RenderMode, Reopen, Request, SampleRate, Samples, Writes,
 };
 use tutti_units::{Chunks, ParamId};
 
@@ -1367,7 +1367,7 @@ fn telling_a_fork_offline_does_not_make_its_realtime_graph_wait() {
     let (mut processor, mut controller) = activate(ipc, 32);
     assert!(AnyThread::set_render_mode(&controller, RenderMode::Offline));
     assert_eq!(
-        Control::set_render_mode(&mut controller, main_thread(), RenderMode::Offline),
+        Driven::set_render_mode(&mut controller, main_thread(), RenderMode::Offline),
         tutti_plugin_types::ModeTold::Asked
     );
     assert!(!wait.armed(), "a render mode is not the wait");

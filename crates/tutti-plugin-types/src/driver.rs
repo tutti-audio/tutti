@@ -16,7 +16,7 @@ use std::marker::PhantomData;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use crate::{
-    Activation, Control, Controller, Effect, Event, HostOp, Layout, Loaded, MainThreadMarker,
+    Activation, Control, Driven, Effect, Event, HostOp, Layout, Loaded, MainThreadMarker,
     ModeAnswer, ModeTold, Notice, PluginError, PluginWiring, Prepare, Processor, Rebuilt, Refused,
     Reply, SampleRate, State, Stuck, Told, step,
 };

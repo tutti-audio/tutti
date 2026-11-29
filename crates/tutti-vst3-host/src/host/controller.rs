@@ -11,8 +11,8 @@ use tutti_rt::{Generation, Tally};
 use tutti_buffers::FloatWidth;
 use tutti_plugin_types::{
     Control, Controller, EditWriter, Loaded, ModeAnswer, ParamAccess, ParamEdit, ParamWriteError,
-    PluginError, PluginTail, Prepare, PresetError, PresetId, Processor, Rebuilt, Refused,
-    ReportDrain, Request, RestartRules, Samples, Stuck, Widths, Wraps,
+    PluginError, Prepare, PresetError, PresetId, Processor, Rebuilt, Refused, ReportDrain, Request,
+    RestartRules, Stuck, Widths, Wraps, Writes,
 };
 use tutti_units::Normalized;
 use tutti_units::ParamId;
@@ -65,7 +65,7 @@ pub struct Vst3Controller {
     handed: Vec<Handed>,
     /// The plugin's `outputParameterChanges`, the last value of each parameter
     /// per block, applied to the controller on a tick
-    /// ([`flush_edits`](Control::flush_edits)).
+    /// ([`flush_edits`](tutti_plugin_types::EditPasses::flush_edits)).
     reports: ReportDrain,
     /// What `apply_reports` applied, for `take_reported_edits`.
     processor_edits: Vec<ParamEdit>,
@@ -332,14 +332,6 @@ impl Wraps for Vst3Controller {
 impl Controller for Vst3Controller {
     type Loaded = Vst3Loaded;
     type Processor = ProcessorAny;
-
-    fn latency(&self, main: MainThreadMarker) -> Samples {
-        Samples::new(self.loaded().latency_samples(main) as usize)
-    }
-
-    fn tail(&self, main: MainThreadMarker) -> PluginTail {
-        PluginTail::from_vst3_samples(self.loaded().tail_samples(main))
-    }
 }
 
 impl Vst3Loaded {

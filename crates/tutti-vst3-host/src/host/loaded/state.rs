@@ -110,7 +110,7 @@ impl Vst3Loaded {
     }
 
     /// Captures the plugin's state as an opaque byte blob suitable for
-    /// persisting and later feeding back to [`load_state`](tutti_plugin_types::Control::load_state).
+    /// persisting and later feeding back to [`load_state`](tutti_plugin_types::Writes::load_state).
     ///
     /// This carries **both** of the plugin's streams. The spec gives the
     /// controller its own `getState`/`setState` pair, distinct from the
@@ -130,7 +130,7 @@ impl Vst3Loaded {
     /// write made while the plugin is not active waits in `carried` for the
     /// next activation's first block, and one handed to a Processor waits for a
     /// block to take it: the blob does not hold them, and
-    /// [`Control::pending`](tutti_plugin_types::Control::pending) states them
+    /// [`Writes::pending`](tutti_plugin_types::Writes::pending) states them
     /// beside it. (A blob saved by an earlier version stores them in container
     /// version 2, and `load_state` still puts them back.) A write a plugin makes
     /// itself (`performEdit`) while no block runs is the plugin's to carry; the
@@ -187,7 +187,7 @@ impl Vst3Loaded {
     /// blob is empty. Errors from the controller are tolerated (some plugins
     /// return `kResultFalse` when they have no controller state to load) —
     /// this is best-effort synchronisation, shared by
-    /// [`load_state`](tutti_plugin_types::Control::load_state) and [`initialize`](Self::initialize).
+    /// [`load_state`](tutti_plugin_types::Writes::load_state) and [`initialize`](Self::initialize).
     pub(super) fn push_controller_state(&self, main: MainThreadMarker, data: &[u8]) {
         self.plugin.sync_controller_to_component_state(main, data);
     }

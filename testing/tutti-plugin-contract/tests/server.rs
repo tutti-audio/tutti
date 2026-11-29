@@ -21,6 +21,7 @@ use tutti_plugin_contract::{
 use tutti_plugin_ipc::{Ipc, IpcConfig, IpcEvent, Launched};
 use tutti_plugin_types::{
     Control, Editor, IpcError, IpcResult, LoadStage, MainThreadMarker, ParamEdit, SampleRate,
+    Writes,
 };
 use tutti_units::Normalized;
 use tutti_units::ParamId;
@@ -435,7 +436,7 @@ fn a_served_value_keeps_its_f64_width<F: Format>(path: PathBuf) {
 /// **A write to the read-only parameter on the realtime route is not applied by
 /// the server**: `AnyThread::set_parameter_value` sends it with the next block
 /// (the client checks only that the plugin declares it), and the server's own
-/// `Control::set_parameter` refuses it. The plugin's record of what the host sent has an event for `level`, the
+/// `Writes::set_parameter` refuses it. The plugin's record of what the host sent has an event for `level`, the
 /// writable write sent the same way, and none for the meter.
 fn a_read_only_write_on_the_realtime_route_is_not_applied<F: Format>(path: PathBuf) {
     use tutti_plugin_contract::Kind;

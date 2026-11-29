@@ -15,9 +15,9 @@ use assert_no_alloc::assert_no_alloc;
 use tutti_buffers::FloatWidth;
 use tutti_plugin_types::fake::{at_frame, unit_value};
 use tutti_plugin_types::{
-    Activation, Control, Controller, Loaded, MaxBlock, ParamEdit, ParameterChanges, PluginError,
+    Activation, Control, Driven, Loaded, MaxBlock, ParamEdit, ParameterChanges, PluginError,
     PluginIo, PluginTail, Prepare, PresetId, ProcessContext, ProcessOutput, Processor, RenderMode,
-    Request, RescanScope, SampleRate, Samples, Wraps,
+    Request, RescanScope, SampleRate, Samples, Wraps, Writes,
 };
 use tutti_units::Normalized;
 use tutti_units::ParamId;
@@ -651,7 +651,7 @@ fn halves_of_two_activations_are_stuck() {
 fn a_rebuild_keeps_the_state() {
     let probe = Probe::behaving();
     let mut loaded = probe.load();
-    Control::set_parameter(
+    Writes::set_parameter(
         &mut loaded,
         main_thread(),
         id(PARAM_UI_STATE),
@@ -679,7 +679,7 @@ fn a_rebuild_keeps_the_state() {
 fn a_rebuild_reports_a_plugin_that_refuses_its_saved_state() {
     let probe = Probe::behaving();
     let mut loaded = probe.load();
-    Control::set_parameter(
+    Writes::set_parameter(
         &mut loaded,
         main_thread(),
         id(PARAM_UI_STATE),
@@ -843,7 +843,7 @@ fn the_control_surface_is_the_same_loaded_and_active() {
         listed.len()
     );
     assert_eq!(
-        Control::wiring(&controller, main_thread()).inputs.len(),
+        Driven::wiring(&controller, main_thread()).inputs.len(),
         2,
         "the probe's [2, 1] input buses"
     );
@@ -890,7 +890,7 @@ fn a_write_on_a_loaded_plugin_overrides_a_carried_one() {
         .set_parameter(main_thread(), id(PARAM_RAMP), Normalized::of(0.3))
         .expect("a declared, writable parameter");
     let mut loaded = Vst3Loaded::deactivate(main_thread(), processor, controller).expect("a pair");
-    Control::set_parameter(
+    Writes::set_parameter(
         &mut loaded,
         main_thread(),
         id(PARAM_RAMP),
@@ -934,7 +934,7 @@ fn a_state_load_on_a_loaded_plugin_drops_the_carried_writes() {
         .set_parameter(main_thread(), id(PARAM_RAMP), Normalized::of(0.3))
         .expect("a declared, writable parameter");
     let mut loaded = Vst3Loaded::deactivate(main_thread(), processor, controller).expect("a pair");
-    Control::load_state(
+    Writes::load_state(
         &mut loaded,
         main_thread(),
         &state,
@@ -1025,7 +1025,7 @@ fn a_refused_preset_keeps_the_queued_writes() {
         .set_parameter(main_thread(), id(PARAM_RAMP), Normalized::of(0.3))
         .expect("a declared, writable parameter");
     assert_eq!(
-        Control::load_preset(&mut controller, main_thread(), &PresetId::Number(3)),
+        Writes::load_preset(&mut controller, main_thread(), &PresetId::Number(3)),
         Err(tutti_plugin_types::PresetError::Unsupported)
     );
     let rendered = render_f32(&mut processor);
@@ -1295,14 +1295,14 @@ fn a_host_gesture_value_the_controller_refuses_is_counted() {
         record: true,
     };
 
-    Control::apply_host_edit(&mut plugin, main_thread(), change(PARAM_RAMP));
+    Driven::apply_host_edit(&mut plugin, main_thread(), change(PARAM_RAMP));
     assert_eq!(
         refused.get(),
         0,
         "a value the controller takes is not counted"
     );
 
-    Control::apply_host_edit(&mut plugin, main_thread(), change(9_999));
+    Driven::apply_host_edit(&mut plugin, main_thread(), change(9_999));
     assert_eq!(
         refused.get(),
         1,

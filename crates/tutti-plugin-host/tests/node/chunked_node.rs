@@ -26,12 +26,12 @@ use tutti_graph::{
 
 use tutti_plugin_host::{InProcessClient, NodeControls, PluginNode, load_client};
 use tutti_plugin_types::{
-    Activation, BusRole, ChannelLayout, ChannelTopology, ContentScale, Control, Controller,
-    EditorError, EditorWindow, Features, InProcess, Loaded, MainThreadMarker, MainWorkHandle,
-    ModeAnswer, ParameterInfo, PluginBus, PluginClass, PluginDescriptor, PluginError, PluginIo,
-    PluginRef, PluginResult, PluginTail, PluginWiring, Prepare, ProcessContext, ProcessOutput,
-    Processor, Refused, RenderModeSupport, RestartRules, Samples, Speaker, Stuck, Widths,
-    WindowHandle,
+    Activation, BusRole, BypassWrite, ChannelLayout, ChannelTopology, ContentScale, Control,
+    Controller, Driven, EditPasses, EditorError, EditorWindow, Features, InProcess, Loaded,
+    MainThreadMarker, MainWorkHandle, ModeAnswer, ParameterInfo, PluginBus, PluginClass,
+    PluginDescriptor, PluginError, PluginIo, PluginRef, PluginResult, PluginTail, PluginWiring,
+    Prepare, ProcessContext, ProcessOutput, Processor, Refused, RenderModeSupport, RestartRules,
+    Samples, Speaker, Stuck, Widths, WindowHandle, Writes, write_bypass_parameter,
 };
 use tutti_tempo::{TempoMap, TempoPoint, Transition};
 use tutti_timeline::TempoReader;
@@ -153,19 +153,7 @@ struct RecController {
 
 macro_rules! rec_control {
     ($ty:ty) => {
-        impl Control for $ty {
-            /// A count that never moves: The fake refuses no write at the drain.
-            fn refused_edits(&self) -> tutti_rt::Tally<u64> {
-                tutti_rt::tally()
-            }
-
-            fn pending(&mut self) -> Vec<(ParamId, Normalized)> {
-                Vec::new()
-            }
-
-            fn info(&self) -> &PluginDescriptor {
-                &self.descriptor
-            }
+        impl Driven for $ty {
             fn render_mode_support(&self, _: MainThreadMarker) -> RenderModeSupport {
                 RenderModeSupport::OnActivation
             }
@@ -186,11 +174,36 @@ macro_rules! rec_control {
                 }
                 wiring
             }
-            fn parameters(&self, _: MainThreadMarker) -> Vec<ParameterInfo> {
-                vec![ParameterInfo::new(PARAM, "p")]
+
+            fn latency(&self, _: MainThreadMarker) -> Samples {
+                Samples::new(0)
             }
-            fn parameter(&self, _: MainThreadMarker, _: ParamId) -> Option<Normalized> {
-                None
+
+            fn tail(&self, _: MainThreadMarker) -> PluginTail {
+                PluginTail::None
+            }
+        }
+
+        impl EditPasses for $ty {
+            fn dropped_reported_edits(&self) -> u64 {
+                0
+            }
+            /// The control side's idle flush, which a test makes panic.
+            fn flush_edits(&mut self, _: MainThreadMarker) {
+                assert!(
+                    !self.rig.panic_in_flush.load(Ordering::Relaxed),
+                    "scripted panic in the idle flush"
+                );
+            }
+        }
+
+        impl Writes for $ty {
+            fn set_bypassed(&mut self, main: MainThreadMarker, bypassed: bool) -> BypassWrite {
+                write_bypass_parameter(self, main, bypassed).unwrap_or(BypassWrite::NoOwnBypass)
+            }
+
+            fn pending(&mut self) -> Vec<(ParamId, Normalized)> {
+                Vec::new()
             }
             fn set_parameter(
                 &mut self,
@@ -199,6 +212,31 @@ macro_rules! rec_control {
                 _: Normalized,
             ) -> Result<(), tutti_plugin_types::ParamWriteError> {
                 Ok(())
+            }
+            fn load_state(
+                &mut self,
+                _: MainThreadMarker,
+                _: &[u8],
+                _: tutti_plugin_types::StateUse,
+            ) -> PluginResult<()> {
+                Ok(())
+            }
+        }
+
+        impl Control for $ty {
+            /// A count that never moves: The fake refuses no write at the drain.
+            fn refused_edits(&self) -> tutti_rt::Tally<u64> {
+                tutti_rt::tally()
+            }
+
+            fn info(&self) -> &PluginDescriptor {
+                &self.descriptor
+            }
+            fn parameters(&self, _: MainThreadMarker) -> Vec<ParameterInfo> {
+                vec![ParameterInfo::new(PARAM, "p")]
+            }
+            fn parameter(&self, _: MainThreadMarker, _: ParamId) -> Option<Normalized> {
+                None
             }
             fn parameter_plain(
                 &self,
@@ -223,17 +261,6 @@ macro_rules! rec_control {
             ) -> PluginResult<Vec<u8>> {
                 Ok(Vec::new())
             }
-            fn load_state(
-                &mut self,
-                _: MainThreadMarker,
-                _: &[u8],
-                _: tutti_plugin_types::StateUse,
-            ) -> PluginResult<()> {
-                Ok(())
-            }
-            fn dropped_reported_edits(&self) -> u64 {
-                0
-            }
             fn refused_off_thread_calls(&self) -> tutti_units::Calls {
                 tutti_units::Calls::ZERO
             }
@@ -242,13 +269,6 @@ macro_rules! rec_control {
             }
             fn log_lines_lost(&self) -> tutti_units::Losses {
                 tutti_units::Losses::NONE
-            }
-            /// The control side's idle flush, which a test makes panic.
-            fn flush_edits(&mut self, _: MainThreadMarker) {
-                assert!(
-                    !self.rig.panic_in_flush.load(Ordering::Relaxed),
-                    "scripted panic in the idle flush"
-                );
             }
         }
         impl EditorWindow for $ty {
@@ -344,12 +364,6 @@ impl Loaded for Rec {
 impl Controller for RecController {
     type Loaded = Rec;
     type Processor = RecProcessor;
-    fn latency(&self, _: MainThreadMarker) -> Samples {
-        Samples::new(0)
-    }
-    fn tail(&self, _: MainThreadMarker) -> PluginTail {
-        PluginTail::None
-    }
 }
 
 impl InProcess for Rec {

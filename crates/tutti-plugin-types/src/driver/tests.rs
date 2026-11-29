@@ -909,7 +909,7 @@ fn an_adopted_plugin_is_in_the_state_a_driven_activation_leaves() {
 
     let (plugin, loaded) = FakePlugin::new();
     plugin.set_latency(Samples::new(32));
-    let wiring = Control::wiring(&loaded, main());
+    let wiring = Driven::wiring(&loaded, main());
     let Ok(activation) = loaded.activate(main(), prepare(48_000.0)) else {
         panic!("the fake activates");
     };
