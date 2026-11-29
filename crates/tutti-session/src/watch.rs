@@ -332,9 +332,9 @@ impl DeviceWatch {
     /// policy asks for a start, runs `start` with the selector. A failure
     /// is told to the policy, which waits out its backoff. `events` gets the
     /// device events the poll found (for a list). `None`: nothing was due.
-    pub fn retry_start<T, E>(
+    pub fn retry_start<K, T, E>(
         &mut self,
-        events: &mut Vec<RawEvent>,
+        events: &mut Vec<SessionEvent<K>>,
         start: impl FnOnce(DeviceSelector) -> std::result::Result<T, E>,
     ) -> Option<std::result::Result<T, E>> {
         let now = Instant::now();
@@ -387,7 +387,7 @@ impl DeviceWatch {
 
     /// Takes the newest snapshot, reports what changed, and asks the policy
     /// whether to restart. Before the first snapshot nothing is decided.
-    pub fn poll(&mut self, now: Instant, out: &mut Vec<RawEvent>) {
+    pub fn poll<K>(&mut self, now: Instant, out: &mut Vec<SessionEvent<K>>) {
         if let Some(snapshot) = self.source.poll() {
             self.looked = true;
             for change in self.roster.apply(snapshot) {
