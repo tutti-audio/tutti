@@ -29,6 +29,7 @@ use std::sync::Arc;
 
 use tutti_engine::{OutputSpec, StreamFaults};
 use tutti_graph::NodeKey;
+use tutti_modulation::TargetKey;
 use tutti_units::Amplitude;
 
 use crate::background::Background;
@@ -445,7 +446,14 @@ impl<K: AppKey, C: Clock> Session<K, C> {
             .filter(|(_, edge)| edge.touches(node))
             .map(|(&key, _)| key)
             .collect();
-        self.mods.table.retire_declared_edges(&edges);
+        let patched = &self.mods.patched;
+        self.mods.table.retire_declared(
+            |target| match target {
+                TargetKey::Param { node: n, .. } | TargetKey::Mix(n) => *n == node.0,
+                TargetKey::Edge(k) => edges.contains(k),
+            },
+            |route| patched.route_target(route),
+        );
         if let Some(pair) = self.midi.forget_node(node) {
             // A clip and its transform are one wiring: the other goes too
             // (it is in the graph unless the caller removed it first).

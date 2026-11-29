@@ -2443,7 +2443,6 @@ impl<F: Float> Graph<F> {
         let node = node.into();
         self.values.retire(node);
         self.values.retire_node_controls(node);
-        self.values.retire_declared_on(node);
         let Some(entry) = self.nodes.remove(&node) else {
             return Err(RemoveError::NoSuchNode(node));
         };

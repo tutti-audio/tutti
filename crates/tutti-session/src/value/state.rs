@@ -4,7 +4,7 @@
 
 use std::any::TypeId;
 use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fmt;
 use std::marker::PhantomData;
 use std::sync::atomic::Ordering;
@@ -13,7 +13,7 @@ use std::sync::{Arc, MutexGuard, Weak};
 use tutti_graph::{
     DeclaredUnit, EffectiveCell, ErasedPublished, ErasedSetting, NodeKey, ParamSet, PassError,
 };
-use tutti_modulation::TargetKey;
+use tutti_modulation::{RouteKey, TargetKey};
 use tutti_rt::Mutex;
 use tutti_rt::ParamCell;
 use tutti_units::UnitAddr;
@@ -423,36 +423,34 @@ impl ValueTable {
         );
     }
 
-    /// Forgets the targets of what is declared on `node`'s params and mix (a
-    /// range, a route's depth), the moment the node leaves the graph: a call
-    /// that names them fails at the call, not at the next update. Control
-    /// thread.
-    pub(crate) fn retire_declared_on(&self, node: NodeKey) {
-        let touches = |target: &TargetKey| match target {
-            TargetKey::Param { node: n, .. } | TargetKey::Mix(n) => *n == node.0,
-            TargetKey::Edge(_) => false,
-        };
-        self.retire_declared(touches);
-    }
-
-    /// Forgets the targets of what is declared on the gains of the edges `keys`
-    /// name, as [`retire_declared_on`](Self::retire_declared_on) does for a
-    /// node. Control thread.
-    pub(crate) fn retire_declared_edges(&self, keys: &BTreeSet<u64>) {
-        self.retire_declared(|target| matches!(target, TargetKey::Edge(k) if keys.contains(k)));
-    }
-
-    fn retire_declared(&self, touches: impl Fn(&TargetKey) -> bool) {
-        let gone: Vec<_> =
-            self.params
-                .lock()
-                .slots
-                .extract_if(.., |id, _| match id {
-                    SlotId::Range(target)
-                    | SlotId::RouteDepth(super::slot::DepthKey(_, target)) => touches(target),
-                    _ => false,
-                })
-                .collect();
+    /// Forgets every slot declared on the targets `touches` names, the moment
+    /// what carries them leaves the graph: a range, an automation, a route's
+    /// depth, polarity and curve (a route-keyed slot is on the target
+    /// `route_target` gives its route). A call that names them fails at the
+    /// call, not at the next update. Control thread.
+    pub(crate) fn retire_declared(
+        &self,
+        touches: impl Fn(&TargetKey) -> bool,
+        route_target: impl Fn(RouteKey) -> Option<TargetKey>,
+    ) {
+        let on_route = |route: RouteKey| route_target(route).is_some_and(|t| touches(&t));
+        let gone: Vec<_> = self
+            .params
+            .lock()
+            .slots
+            .extract_if(.., |id, _| match id {
+                SlotId::Range(target)
+                | SlotId::Automation(target)
+                | SlotId::RouteDepth(super::slot::DepthKey(_, target)) => touches(target),
+                SlotId::RoutePolarity(
+                    super::slot::ShapeKey::Route(route) | super::slot::ShapeKey::Scale(route),
+                )
+                | SlotId::RouteCurve(
+                    super::slot::ShapeKey::Route(route) | super::slot::ShapeKey::Scale(route),
+                ) => on_route(*route),
+                _ => false,
+            })
+            .collect();
         drop(gone);
     }
 

@@ -111,7 +111,7 @@ impl PatchedMods {
 
 impl PatchedMods {
     /// The target `route` drives.
-    pub(super) fn route_target(&self, route: RouteKey) -> Option<TargetKey> {
+    pub(crate) fn route_target(&self, route: RouteKey) -> Option<TargetKey> {
         let (_, decl) = self.routes.iter().find(|(k, _)| *k == route)?;
         Some(decl.to)
     }
