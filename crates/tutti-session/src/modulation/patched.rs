@@ -9,8 +9,8 @@ use std::sync::atomic::Ordering;
 use tutti_buffers::Float;
 use tutti_graph::{EdgeId, Editor};
 use tutti_modulation::{
-    Declarations, Law, Polarity, RouteDecl, RouteKey, SignalKind, SourceKey, TargetDecl, TargetKey,
-    TimeSource,
+    Declarations, Law, Polarity, RouteDecl, RouteKey, RouteSource, SignalKey, SignalKind,
+    TargetDecl, TargetKey, TimeKey, TimeSource,
 };
 
 use super::lower::Feed;
@@ -42,12 +42,12 @@ impl std::fmt::Debug for Live {
 /// A patch's modulation, in the compile's terms.
 #[derive(Debug, Default)]
 pub(crate) struct PatchedMods {
-    pub(crate) time: Vec<(SourceKey, TimeSource)>,
-    pub(crate) signals: Vec<(SourceKey, SignalKind)>,
+    pub(crate) time: Vec<(TimeKey, TimeSource)>,
+    pub(crate) signals: Vec<(SignalKey, SignalKind)>,
     pub(crate) routes: Vec<(RouteKey, RouteDecl)>,
     pub(crate) targets: Vec<(TargetKey, TargetDecl)>,
     /// What feeds each signal source.
-    pub(crate) feeds: BTreeMap<SourceKey, Feed>,
+    pub(crate) feeds: BTreeMap<SignalKey, Feed>,
     /// The edge each wire-gain target key names.
     pub(crate) edges: BTreeMap<u64, ChannelEdge>,
     pub(crate) live: Live,
@@ -82,8 +82,12 @@ impl PatchedMods {
                 route.polarity = polarity.get();
                 route.curve = curve.get();
             }
-            if let (Some(scale), Some(polarity)) =
-                (&mut route.scale, self.live.scale_polarities.get(key))
+            if let (
+                RouteSource::Time {
+                    scale: Some(scale), ..
+                },
+                Some(polarity),
+            ) = (&mut route.source, self.live.scale_polarities.get(key))
             {
                 scale.polarity = polarity.get();
             }
@@ -123,7 +127,7 @@ impl PatchedMods {
     }
 
     /// What feeds source `source`.
-    pub(super) fn feed_of(&self, source: SourceKey) -> Option<Feed> {
+    pub(super) fn feed_of(&self, source: SignalKey) -> Option<Feed> {
         self.feeds.get(&source).copied()
     }
 }

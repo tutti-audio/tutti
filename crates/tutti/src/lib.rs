@@ -787,7 +787,7 @@ pub mod modulation {
     };
     pub use tutti_modulation::{
         DepthSnapshot, LayerClock, LayerId, Leg, PlayGrid, ProgramTime, RateAnchor, RouteKey,
-        SourceKey, TargetKey,
+        SignalKey, TargetKey, TimeKey,
     };
 }
 
