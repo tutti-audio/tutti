@@ -23,7 +23,7 @@ fn handle() -> (PluginHandle, FakePlugin) {
 }
 
 fn handle_over(control: Arc<dyn tutti_plugin_host::MainThreadControl>) -> PluginHandle {
-    PluginHandle::from_backend(
+    PluginHandle::in_process(
         Arc::new(Inert::default()),
         Some(control),
         tutti_plugin_types::PluginDescriptor::new("", tutti_plugin_types::PluginClass::Unknown),
@@ -346,7 +346,7 @@ fn hosted_answering() -> (Session, Key<AnyPlugin>, Inert) {
         refuse: Arc::clone(&backend.refuse),
         sent: Arc::clone(&backend.sent),
     };
-    let handle = PluginHandle::from_backend(
+    let handle = PluginHandle::in_process(
         Arc::new(backend),
         Some(control),
         tutti_plugin_types::PluginDescriptor::new("", tutti_plugin_types::PluginClass::Unknown),

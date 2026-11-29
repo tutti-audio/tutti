@@ -46,7 +46,8 @@ use crate::MainThreadControl;
 use crate::ParameterChangeSink;
 use tutti_plugin_types::{
     Answer, AnyThread, AutomationMode, AutomationModeError, BypassWrite, Control, EditPasses,
-    Health, InProcess, OwnBypass, ParamWriteError, StateError, Writes, bypass_value, is_bypassed,
+    Health, InProcess, InProcessParams, OwnBypass, ParamAskError, ParamWriteError, ParameterCalls,
+    StateError, Writes, is_bypassed,
 };
 use tutti_plugin_types::{ParameterInfo, PluginFailure, RenderMode, TerminationReason};
 use tutti_units::Normalized;
@@ -182,27 +183,39 @@ where
 
     /// `work` on the plugin on the main thread, answered into an [`Answer`]
     /// and never waited for: at once when this is the main thread, else by the
-    /// main-thread job queued here, which the main thread's next tick runs. `None`
-    /// when `work` has no answer, and when the collector has never run (no main
-    /// thread to hop to); a job dropped unrun cancels the answer.
+    /// main-thread job queued here, which the main thread's next tick runs, the
+    /// first one included: a question asked before any tick stays pending until
+    /// it, as a served plugin's does until its reply. Nothing here bounds the
+    /// wait: the session's timer does, for a parameter question. A job dropped unrun cancels the answer.
     fn on_main_answer<R: Send + 'static>(
         &self,
-        work: impl FnOnce(MainThreadMarker, &mut Instance<L>) -> Option<R> + Send + 'static,
-    ) -> Answer<Option<R>> {
+        work: impl FnOnce(MainThreadMarker, &mut Instance<L>) -> R + Send + 'static,
+    ) -> Answer<R> {
         let (tx, answer) = Answer::channel();
         if let Some(main) = MainThreadMarker::new() {
             // The receiver is held here: the send cannot fail.
             drop(tx.send(work(main, &mut self.inner.lock())));
-        } else if self.work.is_pumped() {
+        } else {
             let inner = Arc::clone(&self.inner);
             self.work.defer(move |main| {
                 // A dropped receiver has no one to tell.
                 drop(tx.send(work(main, &mut inner.lock())));
             });
-        } else {
-            drop(tx.send(None));
         }
         answer
+    }
+
+    /// A question about a parameter, answered by the plugin's `Control`:
+    /// [`ParamAskError::Lost`] for a lost plugin and
+    /// [`Unsupported`](ParamAskError::Unsupported) when `ask` has no figure.
+    fn ask_parameter<R: Send + 'static>(
+        &self,
+        ask: impl FnOnce(MainThreadMarker, &mut dyn Control) -> Option<R> + Send + 'static,
+    ) -> Answer<Result<R, ParamAskError>> {
+        self.on_main_answer(move |main, instance| match instance.control() {
+            None => Err(ParamAskError::Lost),
+            Some(control) => ask(main, control).ok_or(ParamAskError::Unsupported),
+        })
     }
 
     /// Queues the main-thread job that tells the plugin's edit controller of
@@ -281,7 +294,7 @@ pub(super) fn queue_inform(
     });
 }
 
-impl<L> AnyThread for ControlBackend<L>
+impl<L> ParameterCalls for ControlBackend<L>
 where
     L: InProcess + 'static,
     L::Processor: 'static,
@@ -308,10 +321,12 @@ where
         self.on_main_answer(|main, instance| Some(instance.control()?.parameters(main)))
     }
 
-    fn parameter_normalized(&self, id: ParamId, plain: f64) -> Answer<Option<Normalized>> {
-        self.on_main_answer(move |main, instance| {
-            instance.control()?.parameter_normalized(main, id, plain)
-        })
+    fn parameter_normalized(
+        &self,
+        id: ParamId,
+        plain: f64,
+    ) -> Answer<Result<Normalized, ParamAskError>> {
+        self.ask_parameter(move |main, control| control.parameter_normalized(main, id, plain))
     }
 
     /// Stored in the parameter's slot, from any thread, with no instance lock
@@ -348,30 +363,44 @@ where
         }
     }
 
-    /// The plugin's own bypass at `site`. A parameter bypass is a parameter
-    /// write ([`set_parameter_value`](Self::set_parameter_value)): stored, from
-    /// any thread, and applied at the next block. A property bypass is written
-    /// on the main thread and only there: the write runs at once and is
-    /// [`Lost`](BypassWrite::Lost) when the instance is locked (a long
-    /// `editor_idle`), and off the main thread without waiting for it: an
-    /// in-process plugin's own property bypass is kept only by a session ticked
-    /// on the main thread, where the session makes it.
-    fn set_bypassed(&self, site: OwnBypass, bypassed: bool) -> BypassWrite {
-        match site {
-            OwnBypass::Parameter(id) => {
-                match self.set_parameter_value(id, bypass_value(bypassed)) {
-                    Ok(()) => BypassWrite::Sent,
-                    Err(ParamWriteError::Lost(_)) => BypassWrite::Lost,
-                    Err(_) => BypassWrite::Refused,
-                }
-            }
-            OwnBypass::Property => self
-                .try_main(|main, instance| Some(instance.writes()?.set_bypassed(main, bypassed)))
-                .flatten()
-                .unwrap_or(BypassWrite::Lost),
-        }
+    /// The format's own conversion ([`Control::parameter_plain`]).
+    fn parameter_plain(
+        &self,
+        id: ParamId,
+        value: Normalized,
+    ) -> Answer<Result<f64, ParamAskError>> {
+        self.ask_parameter(move |main, control| control.parameter_plain(main, id, value))
     }
 
+    /// The plugin's display string for `value`, as
+    /// [`Control::parameter_text`]
+    /// answers it (VST2's only for the value it currently holds).
+    fn parameter_text(
+        &self,
+        id: ParamId,
+        value: Normalized,
+    ) -> Answer<Result<String, ParamAskError>> {
+        self.ask_parameter(move |main, control| control.parameter_text(main, id, value))
+    }
+
+    /// Parse through the plugin's own parser
+    /// ([`Control::parameter_value_from_text`]).
+    /// **On VST2 this writes**, since its opcode parses by applying.
+    fn parameter_value_from_text(
+        &self,
+        id: ParamId,
+        text: &str,
+    ) -> Answer<Result<Normalized, ParamAskError>> {
+        let text = text.to_owned();
+        self.ask_parameter(move |main, control| control.parameter_value_from_text(main, id, &text))
+    }
+}
+
+impl<L> InProcessParams for ControlBackend<L>
+where
+    L: InProcess + 'static,
+    L::Processor: 'static,
+{
     /// The bypass the plugin holds now, read without waiting for the instance:
     /// `None` when it is locked or this is not the main thread, so a control
     /// tick skips a busy plugin instead of waiting on it.
@@ -386,30 +415,23 @@ where
         .flatten()
     }
 
-    /// The format's own conversion ([`Control::parameter_plain`]).
-    fn parameter_plain(&self, id: ParamId, value: Normalized) -> Option<f64> {
-        self.on_main(move |main, instance| instance.control()?.parameter_plain(main, id, value))?
+    /// A property bypass is written on the main thread and only there: the
+    /// write runs at once and is [`Lost`](BypassWrite::Lost) when the instance
+    /// is locked (a long `editor_idle`), and off the main thread without waiting
+    /// for it: an in-process plugin's own property bypass is kept only by a
+    /// session ticked on the main thread, where the session makes it.
+    fn set_property_bypass(&self, bypassed: bool) -> BypassWrite {
+        self.try_main(|main, instance| Some(instance.writes()?.set_bypassed(main, bypassed)))
+            .flatten()
+            .unwrap_or(BypassWrite::Lost)
     }
+}
 
-    /// The plugin's display string for `value`, as
-    /// [`Control::parameter_text`]
-    /// answers it (VST2's only for the value it currently holds).
-    fn parameter_text(&self, id: ParamId, value: Normalized) -> Option<String> {
-        self.on_main(move |main, instance| instance.control()?.parameter_text(main, id, value))?
-    }
-
-    /// Parse through the plugin's own parser
-    /// ([`Control::parameter_value_from_text`]).
-    /// **On VST2 this writes**, since its opcode parses by applying.
-    fn parameter_value_from_text(&self, id: ParamId, text: &str) -> Option<Normalized> {
-        let text = text.to_owned();
-        self.on_main(move |main, instance| {
-            instance
-                .control()?
-                .parameter_value_from_text(main, id, &text)
-        })?
-    }
-
+impl<L> AnyThread for ControlBackend<L>
+where
+    L: InProcess + 'static,
+    L::Processor: 'static,
+{
     /// The plugin's own failure, forwarded rather than dropped, so the caller
     /// can tell "the plugin has no state" from "asking it failed".
     ///
@@ -498,7 +520,7 @@ impl<L: InProcess> Health for ControlBackend<L> {
     /// What the Processor refused when it took the host's writes (an
     /// undeclared or read-only parameter), read from the count it adds to. A
     /// write refused at the call
-    /// ([`set_parameter_value`](AnyThread::set_parameter_value)) is not counted.
+    /// ([`set_parameter_value`](ParameterCalls::set_parameter_value)) is not counted.
     fn refused_edits(&self) -> u64 {
         self.refused.get()
     }
@@ -695,8 +717,8 @@ mod inform_tests {
 mod off_main_tests {
     use tutti_fixtures::main_thread;
     use tutti_plugin_types::{
-        AutomationMode, AutomationModeError, MainWork, MainWorkHandle, PluginValue, RenderMode,
-        StateError, StateUse,
+        AutomationMode, AutomationModeError, MainWork, MainWorkHandle, ParamAskError, PluginValue,
+        RenderMode, StateError, StateUse,
     };
     use tutti_units::ParamId;
     use tutti_units::{Normalized, SampleRate};
@@ -729,8 +751,7 @@ mod off_main_tests {
         .unwrap_or_else(|e| panic!("in-process load of the probe: {e:?}"));
         let mut unit = Unit::new(client.bind(tutti_fixtures::tempo()), SampleRate::SR_48K, 64);
         handle
-            .any_thread()
-            .set_parameter_value(ParamId::new(1), Normalized::of(0.75))
+            .send_parameter(ParamId::new(1), Normalized::of(0.75))
             .expect("a declared parameter");
         unit.block();
         (unit, handle)
@@ -744,7 +765,6 @@ mod off_main_tests {
     fn a_pool_threads_calls_are_answered_by_the_main_threads_tick() {
         let (_unit, handle, _pump) = loaded();
         let expected = handle
-            .any_thread()
             .save_state(StateUse::Project)
             .expect("saved on the main thread");
         let id = ParamId::new(1);
@@ -752,9 +772,8 @@ mod off_main_tests {
             let handle = handle.clone();
             std::thread::spawn(move || {
                 (
-                    handle.any_thread().save_state(StateUse::Project),
-                    futures_lite::future::block_on(handle.any_thread().parameter_value(id))
-                        .flatten(),
+                    handle.save_state(StateUse::Project),
+                    futures_lite::future::block_on(handle.parameter_value(id)).flatten(),
                 )
             })
         };
@@ -763,24 +782,30 @@ mod off_main_tests {
         assert_eq!(value.map(|v| v.plugin.get()), Some(0.75));
     }
 
-    /// **With a collector that has never run, an off-main call answers
-    /// "unavailable" and queues nothing**: it waits for no main thread.
+    /// **With a collector that has never run, an off-main call that waits for the
+    /// main thread answers "unavailable" and queues nothing, and a question is
+    /// queued and answered by the first pump.**
     #[test]
-    fn a_never_run_collector_gets_the_unavailable_answer_and_queues_nothing() {
+    fn a_never_run_collector_refuses_the_wait_and_queues_the_question() {
         let (collector, work) = MainWork::new();
         let (_unit, handle) = load(&work);
         let id = ParamId::new(1);
         let (state, value) = std::thread::spawn(move || {
             (
-                handle.any_thread().save_state(StateUse::Project),
-                futures_lite::future::block_on(handle.any_thread().parameter_value(id)).flatten(),
+                handle.save_state(StateUse::Project),
+                handle.parameter_value(id),
             )
         })
         .join()
         .expect("the job returns");
         assert!(matches!(state, Err(StateError::Unavailable)), "{state:?}");
-        assert_eq!(value, None);
-        assert_eq!(collector.run(main_thread()), 0, "nothing was queued");
+        assert_eq!(collector.run(main_thread()), 1, "the question was queued");
+        assert_eq!(
+            futures_lite::future::block_on(value)
+                .flatten()
+                .map(|v| v.plugin.get()),
+            Some(0.75)
+        );
     }
 
     /// **The parameter reads answer on the main thread**: the catalog lists
@@ -790,25 +815,28 @@ mod off_main_tests {
     #[test]
     fn the_parameter_reads_answer_on_the_main_thread() {
         let (_unit, handle, _pump) = loaded();
-        let any = handle.any_thread();
-        let catalog = futures_lite::future::block_on(any.parameter_descriptors())
+        let catalog = futures_lite::future::block_on(handle.parameter_descriptors())
             .expect("answered")
             .expect("the probe lists");
         assert!(catalog.iter().any(|p| p.id() == ParamId::new(1)));
         assert_eq!(
-            futures_lite::future::block_on(any.parameter_value(ParamId::new(1)))
+            futures_lite::future::block_on(handle.parameter_value(ParamId::new(1)))
                 .flatten()
                 .map(|v| v.plugin.get()),
             Some(0.75)
         );
-        let text = any.parameter_text(ParamId::new(1), Normalized::of(0.75));
+        let text = futures_lite::future::block_on(
+            handle.parameter_text(ParamId::new(1), Normalized::of(0.75)),
+        );
         assert!(
-            text.as_deref().is_some_and(|t| t.contains("0.75")),
+            matches!(&text, Some(Ok(t)) if t.contains("0.75")),
             "the plugin's own display string: {text:?}"
         );
         assert_eq!(
-            any.parameter_value_from_text(ParamId::new(1), "no such value"),
-            None,
+            futures_lite::future::block_on(
+                handle.parameter_value_from_text(ParamId::new(1), "no such value")
+            ),
+            Some(Err(ParamAskError::Unsupported)),
             "a text the plugin cannot parse leaves the field where it was"
         );
     }
@@ -818,12 +846,11 @@ mod off_main_tests {
     fn a_parameter_write_lands_on_the_plugin() {
         let (mut unit, handle, _pump) = loaded();
         handle
-            .any_thread()
-            .set_parameter_value(ParamId::new(1), Normalized::of(0.25))
+            .send_parameter(ParamId::new(1), Normalized::of(0.25))
             .expect("a declared parameter");
         unit.block();
         assert_eq!(
-            futures_lite::future::block_on(handle.any_thread().parameter_value(ParamId::new(1)))
+            futures_lite::future::block_on(handle.parameter_value(ParamId::new(1)))
                 .flatten()
                 .map(|v| v.plugin.get()),
             Some(0.25)
@@ -864,11 +891,10 @@ mod off_main_tests {
             )],
         );
         unit.block();
-        let read =
-            futures_lite::future::block_on(handle.any_thread().parameter_value(ParamId::new(1)))
-                .flatten()
-                .map(|v| v.plugin.get())
-                .expect("a declared parameter");
+        let read = futures_lite::future::block_on(handle.parameter_value(ParamId::new(1)))
+            .flatten()
+            .map(|v| v.plugin.get())
+            .expect("a declared parameter");
         let expected = f64::from(word) / f64::from(u32::MAX);
         assert!((read - expected).abs() < 1e-6, "{read} against {expected}");
     }
@@ -887,15 +913,14 @@ mod off_main_tests {
         let instance = std::sync::Arc::clone(&unit.node.client.inner);
         let held = instance.lock();
         handle
-            .any_thread()
-            .set_parameter_value(ParamId::new(1), Normalized::of(0.25))
+            .send_parameter(ParamId::new(1), Normalized::of(0.25))
             .expect("a declared parameter");
         collector.run(main_thread());
         drop(held);
         unit.block();
         let _pump = tutti_fixtures::pump(collector);
         assert_eq!(
-            futures_lite::future::block_on(handle.any_thread().parameter_value(ParamId::new(1)))
+            futures_lite::future::block_on(handle.parameter_value(ParamId::new(1)))
                 .flatten()
                 .map(|v| v.plugin.get()),
             Some(0.25)
@@ -911,14 +936,13 @@ mod off_main_tests {
         let (mut unit, handle, _pump) = loaded();
         let id = ParamId::new(1);
         let read = || {
-            futures_lite::future::block_on(handle.any_thread().parameter_value(id))
+            futures_lite::future::block_on(handle.parameter_value(id))
                 .flatten()
                 .expect("a declared parameter")
         };
         assert_eq!(read(), PluginValue::new(Normalized::of(0.75)));
         handle
-            .any_thread()
-            .set_parameter_value(id, Normalized::of(0.25))
+            .send_parameter(id, Normalized::of(0.25))
             .expect("a declared parameter");
         assert_eq!(
             read(),
@@ -940,20 +964,19 @@ mod off_main_tests {
     fn a_save_after_a_write_with_no_block_states_the_write_pending() {
         let (mut unit, handle, _pump) = loaded();
         let id = ParamId::new(1);
-        let applied = handle.any_thread().save_state(StateUse::Project).unwrap();
+        let applied = handle.save_state(StateUse::Project).unwrap();
         assert!(
             applied.pending.is_empty(),
             "the load's block applied its write"
         );
         handle
-            .any_thread()
-            .set_parameter_value(id, Normalized::of(0.25))
+            .send_parameter(id, Normalized::of(0.25))
             .expect("a declared parameter");
-        let saved = handle.any_thread().save_state(StateUse::Project).unwrap();
+        let saved = handle.save_state(StateUse::Project).unwrap();
         assert_eq!(saved.pending, [(id, Normalized::of(0.25))]);
         assert_eq!(saved.bytes, applied.bytes, "the plugin has not changed");
         unit.block();
-        let after = handle.any_thread().save_state(StateUse::Project).unwrap();
+        let after = handle.save_state(StateUse::Project).unwrap();
         assert!(after.pending.is_empty(), "the block applied the write");
     }
 
@@ -963,9 +986,7 @@ mod off_main_tests {
     fn a_write_to_an_unknown_parameter_fails_at_the_call() {
         let (_unit, handle, _pump) = loaded();
         assert_eq!(
-            handle
-                .any_thread()
-                .set_parameter_value(ParamId::new(9_999), Normalized::of(0.5)),
+            handle.send_parameter(ParamId::new(9_999), Normalized::of(0.5)),
             Err(tutti_plugin_types::ParamWriteError::Undeclared(
                 ParamId::new(9_999)
             ))
@@ -978,7 +999,6 @@ mod off_main_tests {
     fn the_state_saves_on_the_main_thread() {
         let (_unit, handle, _pump) = loaded();
         let state = handle
-            .any_thread()
             .save_state(StateUse::Project)
             .expect("the probe saves");
         assert!(!state.bytes.is_empty());
@@ -989,36 +1009,8 @@ mod off_main_tests {
     #[test]
     fn the_render_mode_is_accepted_on_the_main_thread() {
         let (_unit, handle, _pump) = loaded();
-        assert!(handle.any_thread().set_render_mode(RenderMode::Offline));
-        assert!(handle.any_thread().set_render_mode(RenderMode::Realtime));
-    }
-
-    /// **Off the main thread an in-process property bypass is lost and unread,
-    /// and a parameter bypass is stored but unread**: a tick on a pool thread
-    /// neither writes nor reads the plugin's property (the main thread's pump is
-    /// not asked), while a parameter bypass is a parameter write, which needs no
-    /// main thread. A write that took the main thread's hop would be answered by
-    /// the pump, not lost.
-    #[test]
-    fn off_the_main_thread_an_in_process_bypass_is_stored_or_lost_and_unread() {
-        let (_unit, handle, _pump) = loaded();
-        for (site, written) in [
-            (
-                tutti_plugin_types::OwnBypass::Parameter(ParamId::new(1)),
-                tutti_plugin_types::BypassWrite::Sent,
-            ),
-            (
-                tutti_plugin_types::OwnBypass::Property,
-                tutti_plugin_types::BypassWrite::Lost,
-            ),
-        ] {
-            assert_eq!(
-                handle.any_thread().set_bypassed(site, true),
-                written,
-                "{site:?}"
-            );
-            assert_eq!(handle.any_thread().bypassed(site), None, "{site:?}");
-        }
+        assert!(handle.announce_render_mode(RenderMode::Offline));
+        assert!(handle.announce_render_mode(RenderMode::Realtime));
     }
 
     /// **A VST2 plugin that advertises the soft bypass and refuses it claims no
@@ -1065,34 +1057,52 @@ mod off_main_tests {
             "there is no process to end"
         );
     }
-    /// **The rest of the calls have the same unavailable answer when nothing
-    /// pumps the main thread**: the catalog and the text are `None`, a render
-    /// mode is refused (`false`), never a default that looks like an answer.
-    /// (The advisory runs on the main thread too: it answers `Dropped`.)
+    /// **The calls that wait for the main thread refuse when nothing has ever
+    /// pumped it, and the questions stay pending until the first pump answers
+    /// them**: a render mode is refused (`false`) and the advisory is `Dropped`,
+    /// never a default that looks like an answer, while the catalog, the text and
+    /// the parse are asked and answered by the pump that comes, as a served
+    /// plugin's are by its reply.
     #[test]
-    fn an_unpumped_main_thread_refuses_the_other_calls_too() {
-        let (_collector, work) = MainWork::new();
+    fn an_unpumped_main_thread_refuses_the_calls_it_waits_for_and_answers_the_questions_at_its_first_pump()
+     {
+        let (collector, work) = MainWork::new();
         let (_unit, handle) = load(&work);
         let (catalog, text, from_text, mode, automation) = std::thread::spawn(move || {
             (
-                futures_lite::future::block_on(handle.any_thread().parameter_descriptors())
-                    .flatten(),
-                handle
-                    .any_thread()
-                    .parameter_text(ParamId::new(1), Normalized::of(0.5)),
-                handle
-                    .any_thread()
-                    .parameter_value_from_text(ParamId::new(1), "0.5"),
-                handle.any_thread().set_render_mode(RenderMode::Offline),
+                handle.parameter_descriptors(),
+                handle.parameter_text(ParamId::new(1), Normalized::of(0.75)),
+                handle.parameter_value_from_text(ParamId::new(1), "0.5"),
+                handle.announce_render_mode(RenderMode::Offline),
                 handle.set_automation_mode(AutomationMode::Off),
             )
         })
         .join()
         .expect("the job returns");
-        assert!(catalog.is_none());
-        assert!(text.is_none());
-        assert!(from_text.is_none());
         assert!(!mode);
         assert_eq!(automation, Err(AutomationModeError::Dropped));
+        // Asked before any pump: nothing has answered yet.
+        let mut text = std::pin::pin!(text);
+        assert_eq!(
+            futures_lite::future::block_on(futures_lite::future::poll_once(&mut text)),
+            None,
+            "pending, not refused"
+        );
+        collector.run(main_thread());
+        assert!(
+            futures_lite::future::block_on(catalog)
+                .flatten()
+                .is_some_and(|list| list.iter().any(|p| p.id() == ParamId::new(1)))
+        );
+        assert!(matches!(
+            futures_lite::future::block_on(text),
+            Some(Ok(t)) if t.contains("0.75")
+        ));
+        // The probe declines `effString2Parameter` unless its switch is set, so
+        // the pumped parse answers that the plugin has no parse for the text.
+        assert_eq!(
+            futures_lite::future::block_on(from_text),
+            Some(Err(ParamAskError::Unsupported))
+        );
     }
 }

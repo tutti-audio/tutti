@@ -46,7 +46,7 @@ use tutti_buffers::MaxBlock;
 use tutti_fixtures::{cycle_blocks, fixed_blocks};
 use tutti_graph::EdgeId;
 use tutti_graph::testing as common;
-use tutti_graph::{Curvature, Exponent};
+use tutti_graph::{Curvature, Exponent, RangeView};
 
 use proptest::prelude::*;
 use tutti_buffers::ChannelLayout;
@@ -476,8 +476,11 @@ fn render(exec: &mut Executor, ed: &mut Editor, frames: usize, block: usize) -> 
 fn an_unconnected_param_reads_its_base_never_zero() {
     let (cutoff, q) = (Cell::new(440.0), Cell::new(0.7));
     let (mut ed, mut exec) = probe_graph(64, &cutoff, &q);
-    ed.set_param_range(param(PROBE, UnitParam::Cutoff), ParamRange::of(0.0, 100.0))
-        .expect("a range");
+    ed.set_param_range(
+        param(PROBE, UnitParam::Cutoff),
+        tutti_graph::testing::line(0.0, 100.0),
+    )
+    .expect("a range");
     ed.commit().expect("commits");
     let out = render(&mut exec, &mut ed, 300, 64);
     assert!(out[0].iter().all(|&x| x == 440.0), "the base, unclamped");
@@ -501,8 +504,11 @@ fn an_event_sources_value_is_clamped_to_the_range() {
             .unwrap();
         ed.connect_param(param(PROBE, UnitParam::Q), ev(1)).unwrap();
     }
-    ed.set_param_range(param(PROBE, UnitParam::Q), ParamRange::of(-0.5, 0.5))
-        .expect("a range");
+    ed.set_param_range(
+        param(PROBE, UnitParam::Q),
+        tutti_graph::testing::line(-0.5, 0.5),
+    )
+    .expect("a range");
     ed.commit().expect("commits");
     let out = render(&mut exec, &mut ed, 500, 64);
     #[allow(clippy::needless_range_loop, reason = "three outputs at one frame")]
@@ -1011,8 +1017,11 @@ fn an_event_sources_held_value_survives_an_edit_to_its_node() {
         out[0].iter().find(|&&x| x != 500.0)
     );
 
-    ed.set_param_range(param(PROBE, UnitParam::Q), ParamRange::of(-0.5, 0.5))
-        .expect("a range");
+    ed.set_param_range(
+        param(PROBE, UnitParam::Q),
+        tutti_graph::testing::line(-0.5, 0.5),
+    )
+    .expect("a range");
     ed.commit().expect("a range on Q");
     let out = render(&mut exec, &mut ed, 512, 64);
     assert!(out[0].iter().all(|&x| x == 500.0), "the port holds");
@@ -1335,8 +1344,11 @@ fn removing_a_modulated_target_leaves_the_graph_committable() {
     ed.insert(NodeKey(1), "sig", Unforkable(Signal { seed: 3 }));
     ed.connect_param(param(PROBE, UnitParam::Cutoff), ev(1))
         .unwrap();
-    ed.set_param_range(param(PROBE, UnitParam::Q), ParamRange::of(0.0, 1.0))
-        .expect("a range");
+    ed.set_param_range(
+        param(PROBE, UnitParam::Q),
+        tutti_graph::testing::line(0.0, 1.0),
+    )
+    .expect("a range");
     ed.commit().expect("commits");
     let _ = render(&mut exec, &mut ed, 64, 64);
 
@@ -1733,7 +1745,7 @@ fn a_range_clamps_a_segment_without_rewriting_it() {
     };
     let unbounded = (f64::NEG_INFINITY, f64::INFINITY);
     check(&block(&mut exec, &mut ed, 64)[0], unbounded, "on the curve");
-    ed.set_param_range(at, ParamRange::of(0.0, 0.25))
+    ed.set_param_range(at, tutti_graph::testing::line(0.0, 0.25))
         .expect("a range");
     for _ in 0..3 {
         let out = block(&mut exec, &mut ed, 64);
@@ -1969,7 +1981,7 @@ fn a_range_move_lands_on_the_next_block_without_a_commit() {
     ed.insert(NodeKey(1), "sig", Unforkable(Signal { seed: SEED }));
     let at = param(PROBE, UnitParam::Cutoff);
     ed.connect_param(at, ev(1)).unwrap();
-    ed.set_param_range(at, ParamRange::of(-2.0, 2.0))
+    ed.set_param_range(at, tutti_graph::testing::line(-2.0, 2.0))
         .expect("a range");
     ed.commit().expect("commits");
     let plan = Arc::clone(ed.base().expect("a plan"));
@@ -1991,7 +2003,7 @@ fn a_range_move_lands_on_the_next_block_without_a_commit() {
         check(&out, &mut frame, (-2.0, 2.0), "the first range");
     }
     // The signal reaches past ±0.25 in a block, so the clamp shows.
-    ed.set_param_range(at, ParamRange::of(-0.25, 0.25))
+    ed.set_param_range(at, tutti_graph::testing::line(-0.25, 0.25))
         .expect("a range");
     let out = block(&mut exec, &mut ed, 37);
     assert!(out[0].contains(&0.25) && out[0].contains(&-0.25));
@@ -2001,11 +2013,6 @@ fn a_range_move_lands_on_the_next_block_without_a_commit() {
         (-0.25, 0.25),
         "the next block, every frame",
     );
-    // Crossed bounds are ordered, as they always were.
-    ed.set_param_range(at, ParamRange::of(0.5, -0.1))
-        .expect("a range");
-    let out = block(&mut exec, &mut ed, 64);
-    check(&out, &mut frame, (-0.1, 0.5), "crossed bounds");
     assert!(
         Arc::ptr_eq(&plan, ed.base().expect("a plan")),
         "no plan was sent for a range move"
@@ -2020,7 +2027,7 @@ fn a_range_move_lands_on_the_next_block_without_a_commit() {
     // A plan the range rode along with: a unit placed by a commit starts
     // with the editor's range.
     ed.insert(NodeKey(PROBE), "probe", Unforkable(Probe::new(&cutoff, &q)));
-    ed.set_param_range(at, ParamRange::of(-0.5, 0.5))
+    ed.set_param_range(at, tutti_graph::testing::line(-0.5, 0.5))
         .expect("a range");
     ed.commit().expect("a regenerated probe");
     let out = block(&mut exec, &mut ed, 64);
@@ -2057,7 +2064,7 @@ fn a_range_move_reaches_a_unit_that_faded_in() {
     );
     assert_eq!(ed.fades_in_flight(), 0, "the fade is over");
 
-    ed.set_param_range(at, ParamRange::of(-1.0, 0.5))
+    ed.set_param_range(at, tutti_graph::testing::line(-1.0, 0.5))
         .expect("a range");
     let out = render(&mut exec, &mut ed, 64, 64);
     assert!(
@@ -2081,9 +2088,9 @@ fn a_reordered_param_list_clamps_each_port_to_its_own_range() {
     for at in [cut_at, q_at] {
         ed.connect_param(at, ev(1)).unwrap();
     }
-    ed.set_param_range(cut_at, ParamRange::of(-1.0, 0.25))
+    ed.set_param_range(cut_at, tutti_graph::testing::line(-1.0, 0.25))
         .expect("a range");
-    ed.set_param_range(q_at, ParamRange::of(-1.0, 0.75))
+    ed.set_param_range(q_at, tutti_graph::testing::line(-1.0, 0.75))
         .expect("a range");
     ed.commit().expect("commits");
     let out = render(&mut exec, &mut ed, 64, 64);
@@ -2107,7 +2114,7 @@ fn a_reordered_param_list_clamps_each_port_to_its_own_range() {
         out[1].iter().all(|&x| x == 0.25),
         "Cutoff, now on port 1, clamps to Cutoff's range"
     );
-    ed.set_param_range(q_at, ParamRange::of(-1.0, 0.5))
+    ed.set_param_range(q_at, tutti_graph::testing::line(-1.0, 0.5))
         .expect("a range");
     let out = render(&mut exec, &mut ed, 64, 64);
     assert!(out[0].iter().all(|&x| x == 0.5), "a move reaches Q's port");
@@ -2122,7 +2129,7 @@ fn a_range_move_on_a_missing_node_is_refused() {
     let (mut ed, _exec) = probe_graph(64, &cutoff, &q);
     let gone = param(99, UnitParam::Cutoff);
     assert!(matches!(
-        ed.set_param_range(gone, ParamRange::of(0.0, 1.0)),
+        ed.set_param_range(gone, tutti_graph::testing::line(0.0, 1.0)),
         Err(ParamRangeError::NoSuchNode { node }) if node == NodeKey(99)
     ));
     assert!(ed.spec().params.is_empty(), "nothing recorded");
@@ -2186,7 +2193,7 @@ fn a_shrinking_range_rewrites_neither_the_base_nor_a_ramp() {
     let out = block(&mut exec, &mut ed, 64);
     check(&out, &mut frame, unbounded, "ramping");
     // Shrink below the base itself: the value sits on the upper bound.
-    ed.set_param_range(at, ParamRange::of(0.0, 0.25))
+    ed.set_param_range(at, tutti_graph::testing::line(0.0, 0.25))
         .expect("a range");
     for _ in 0..4 {
         let out = block(&mut exec, &mut ed, 64);
@@ -2373,7 +2380,9 @@ fn generator() -> impl Strategy<Value = Gen> {
                     0..steps,
                     0..np,
                     0usize..2,
-                    prop::option::of((-1.5f64..0.5, -0.5f64..1.5)),
+                    prop::option::of(
+                        (-1.5f64..0.5, -0.5f64..1.5).prop_map(|(a, b)| (a.min(b), a.max(b))),
+                    ),
                 ),
                 0..4,
             ),
@@ -2479,7 +2488,7 @@ fn render_generated(g: &Gen, workers: usize) -> Vec<Vec<Vec<f32>>> {
                 // port replaces whichever it had.
                 ed.connect_param(at, from).unwrap();
                 if let Some((lo, hi)) = e.range {
-                    ed.set_param_range(at, ParamRange::of(lo, hi))
+                    ed.set_param_range(at, tutti_graph::testing::line(lo, hi))
                         .expect("a range");
                 }
             }
@@ -2511,7 +2520,9 @@ fn render_generated(g: &Gen, workers: usize) -> Vec<Vec<Vec<f32>>> {
                     node: NodeKey(300 + p as u64),
                     param: PARAMS[k].into(),
                 };
-                let r = r.map_or(ParamRange::UNBOUNDED, |(lo, hi)| ParamRange::of(lo, hi));
+                let r = r.map_or(ParamRange::UNBOUNDED, |(lo, hi)| {
+                    tutti_graph::testing::line(lo, hi)
+                });
                 ed.set_param_range(at, r).expect("a range");
             }
         }
@@ -2588,27 +2599,36 @@ fn a_range_cell_handle_is_the_ports_own() {
         cell.same_cell(&staged),
         "the commit hands the unit the staged cell"
     );
-    assert_eq!(cell.current(), ParamRange::UNBOUNDED);
+    assert_eq!(cell.current(), RangeView::unbounded(UnitParam::Cutoff));
 
-    ed.set_param_range(at, ParamRange::of(-0.5, 0.5))
+    ed.set_param_range(at, tutti_graph::testing::line(-0.5, 0.5))
         .expect("a range");
     assert_eq!(
         cell.current(),
-        ParamRange::of(-0.5, 0.5),
+        RangeView::Line { lo: -0.5, hi: 0.5 },
         "read back at once"
     );
 
     let frame = block(&mut exec, &mut ed, 64)[0].len() as u64;
-    ed.set_param_range(at, ParamRange::of(-0.25, 0.25))
+    ed.set_param_range(at, tutti_graph::testing::line(-0.25, 0.25))
         .expect("a range");
-    assert_eq!(cell.current(), ParamRange::of(-0.25, 0.25));
+    assert_eq!(
+        cell.current(),
+        RangeView::Line {
+            lo: -0.25,
+            hi: 0.25
+        }
+    );
     // An unrelated commit (another node joins): the cell is rewritten from
     // the editor's values, which hold the same range.
     ed.insert(NodeKey(3), "other", Unforkable(Signal { seed: 1 }));
     ed.commit().expect("commits");
     assert_eq!(
         cell.current(),
-        ParamRange::of(-0.25, 0.25),
+        RangeView::Line {
+            lo: -0.25,
+            hi: 0.25
+        },
         "a commit keeps it"
     );
     let out = block(&mut exec, &mut ed, 64);
@@ -2713,7 +2733,7 @@ fn an_effective_cell_reads_the_lane_and_then_no_lane() {
     );
     assert_eq!(cutoff.get(), 0.25, "the base is not the lane's");
 
-    ed.set_param_range(at, ParamRange::of(-0.5, 0.5))
+    ed.set_param_range(at, tutti_graph::testing::line(-0.5, 0.5))
         .expect("a range");
     let _ = render(&mut exec, &mut ed, 64, 64);
     assert_eq!(cell.current(), Some(0.5), "held to the range");

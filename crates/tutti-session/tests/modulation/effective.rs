@@ -8,7 +8,7 @@ use crate::common::declared::{BLOCK, LevelConfig, Parts, cutoff, macro_patch, se
 use crate::offline::offline_48k;
 
 use tutti_session::{KeyError, Session, ValueErrorKind};
-use tutti_units::Hz;
+use tutti_units::{Hz, LineRange};
 
 fn effective(s: &Session) -> f64 {
     let key = s.key::<LevelConfig>(&"level").expect("declared");
@@ -52,7 +52,8 @@ fn a_lane_moves_the_effective_value_and_never_the_base() {
     assert_eq!(s.get(key.cutoff()).unwrap(), Hz::new(500.0));
 
     let range = s.range_of(&cutoff()).unwrap();
-    s.set(range.to(Hz::new(0.0)..Hz::new(600.0))).unwrap();
+    s.set(range.to(LineRange::new(Hz::new(0.0), Hz::new(600.0)).unwrap()))
+        .unwrap();
     settle(&mut s);
     let _ = common::render(&mut s, 8, BLOCK);
     near(&s, 600.0);
@@ -62,7 +63,8 @@ fn a_lane_moves_the_effective_value_and_never_the_base() {
         "the base is not the range's"
     );
 
-    s.set(range.to(Hz::new(0.0)..Hz::new(1_000.0))).unwrap();
+    s.set(range.to(LineRange::new(Hz::new(0.0), Hz::new(1_000.0)).unwrap()))
+        .unwrap();
     settle(&mut s);
     let _ = common::render(&mut s, 8, BLOCK);
     near(&s, 700.0);

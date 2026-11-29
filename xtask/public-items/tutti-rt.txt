@@ -132,6 +132,7 @@ fn level_cell::LevelWriter::fold
 fn level_cell::level_cell
 fn mint::Mint::mint
 fn mint::Mint::new
+fn panic_guard::Fuse::is_blown
 fn panic_guard::Fuse::new
 fn panic_guard::Fuse::run
 fn panic_guard::PanicTally::new

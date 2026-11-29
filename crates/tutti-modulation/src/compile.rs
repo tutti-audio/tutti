@@ -249,8 +249,8 @@ impl Scale {
 }
 
 /// A target's range and automation. The knob is a cell, not a declaration,
-/// and so is the range the lane reads: the range here is checked, and the
-/// host stores it into the target's range cell.
+/// and so is the range the lane reads: the host stores the range here into
+/// the target's range cell.
 ///
 /// Plain data, built with a struct literal; [`compile`] checks it.
 #[derive(Clone)]
@@ -440,12 +440,6 @@ pub enum ProgramCompileError {
     /// An LFO declared with a rate anchor: anchors are the compiler's.
     #[error("source {}: a rate anchor is the compiler's to set", .0.0)]
     AnchorDeclared(TimeKey),
-    /// A circular target ([`tutti_units::UnitParam::is_circular`], `Azimuth`) whose
-    /// `min` is above its `max`: an arc is the bounds in order, across ±180°
-    /// as `170..190` (`tutti_units::ParamRange::arc` writes one), since
-    /// ordering `170..-170` would read the opposite arc.
-    #[error("target {0:?}: a circular target's range is an arc, min at most max")]
-    CrossedArc(TargetKey),
     /// An automation curve that is not frozen (its `Curve::frozen` returns
     /// a copy): a program compares it by identity, and reads it on the
     /// audio thread.
@@ -537,12 +531,6 @@ pub fn compile(
         }
     }
     for (&key, t) in &targets {
-        if t.range.min() > t.range.max()
-            && matches!(key, TargetKey::Param { param, .. }
-                if param.as_unit().is_some_and(|a| a.param.is_circular()))
-        {
-            return Err(ProgramCompileError::CrossedArc(key));
-        }
         if t.automation.as_ref().is_some_and(|c| c.frozen().is_some()) {
             return Err(ProgramCompileError::LiveCurve(key));
         }

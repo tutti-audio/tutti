@@ -31,7 +31,7 @@ use tutti_nodes::automation::{
     Breakpoint, ControlLaneNode, Curve, ForeignLane, ForeignLaneConfig, Trajectory,
 };
 use tutti_timeline::{OfflineTimeline, OfflineTimelineConfig, render_graph};
-use tutti_units::ParamRange;
+use tutti_units::LineRange;
 use tutti_units::{At, Beat, Frame, SampleRate, Samples};
 
 const SAMPLE_RATE: f64 = 48_000.0;
@@ -73,7 +73,11 @@ fn automation_reaches_the_plugin_through_its_event_input() {
     let automation = ForeignLaneConfig::new(
         GAIN,
         ControlProgram::from_curve(Arc::new(Constant(0.75))),
-        ParamRange::of(0.0, 1.0),
+        LineRange::new(
+            tutti_units::Normalized::of(0.0),
+            tutti_units::Normalized::of(1.0),
+        )
+        .expect("0 is below 1"),
     )
     .build()
     .0;
@@ -360,7 +364,11 @@ fn a_lane_drives_a_plugin_parameter_along_its_curve() {
     let lane = ForeignLaneConfig::new(
         GAIN,
         ControlProgram::from_curve(Arc::new(env.clone())),
-        ParamRange::of(0.0, 1.0),
+        LineRange::new(
+            tutti_units::Normalized::of(0.0),
+            tutti_units::Normalized::of(1.0),
+        )
+        .expect("0 is below 1"),
     )
     .build()
     .0;

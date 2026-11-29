@@ -1,7 +1,7 @@
 //! The host's parameter writes to an in-process plugin: [`host_edits`].
 //!
 //! The session and automation write through the plugin's handle
-//! ([`AnyThread::set_parameter_value`](tutti_plugin_types::AnyThread::set_parameter_value)),
+//! ([`ParameterCalls::set_parameter_value`](tutti_plugin_types::ParameterCalls::set_parameter_value)),
 //! from any thread, with no instance lock: the backend's [`EditPost`] stores a
 //! write in the slot of its parameter. A format's own slots
 //! ([`edit_slots`](tutti_plugin_types::edit_slots())) carry the writes made

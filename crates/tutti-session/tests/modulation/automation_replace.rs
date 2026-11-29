@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 use tutti_nodes::automation::{Breakpoint, Trajectory};
 use tutti_session::{AutomateDecl, MainOutput, Mention, NodeDecl, RangeDecl, WireStart};
+use tutti_units::LineRange;
 use tutti_units::{Beat, Hz};
 
 /// A trajectory holding `at` Hz from beat 0.
@@ -24,7 +25,10 @@ fn patch(knob: f64, tag: u64, cut: bool, curve: &Arc<Trajectory<Hz>>) -> Parts {
     let level = NodeDecl::new("level", LevelConfig::new().cutoff(Hz::new(knob)).tag(tag));
     let level = if cut { level.unfaded() } else { level };
     let mut d = Parts::default();
-    d.extend([RangeDecl::new(level.ends().cutoff(), Hz::new(0.0)..=Hz::new(1_000.0)).unwrap()]);
+    d.extend([RangeDecl::new(
+        level.ends().cutoff(),
+        LineRange::new(Hz::new(0.0), Hz::new(1_000.0)).unwrap(),
+    )]);
     d.extend([AutomateDecl::new(level.ends().cutoff(), Arc::clone(curve))]);
     d.extend([Mention::new("level").connect(MainOutput).unfaded()]);
     d.extend([level]);

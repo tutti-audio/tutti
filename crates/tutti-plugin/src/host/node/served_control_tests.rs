@@ -2,17 +2,17 @@
 //! real `plugin-server`.
 //!
 //! [`IpcController`] answers a call twice over: through [`Control`] (with the
-//! main-thread token the trait takes) and through [`AnyThread`] (with none).
-//! The two exist because a handle's off-thread calls have no token to give,
-//! and each call has **one** body, in
-//! `AnyThread`, which `Control` forwards to. This suite is what holds the
-//! forwards to it: a `Control` call that answered a default instead of
+//! main-thread token the trait takes) and through [`AnyThread`] and
+//! [`ParameterCalls`] (with none). The two exist because a handle's off-thread
+//! calls have no token to give, and each call both carry has **one** body, in
+//! the token-free trait, which `Control` forwards to. This suite is what holds
+//! the forwards to it: a `Control` call that answered a default instead of
 //! forwarding would pass every test that reads only one surface.
 
 use tutti_fixtures::{machine_lock, main_thread};
 use tutti_plugin_ipc::{Ipc, IpcConfig, Launched};
 use tutti_plugin_types::{
-    AnyThread, Control, Driven, Health, RenderMode, SampleRate, StateUse, Writes,
+    AnyThread, Control, Driven, Health, ParameterCalls, RenderMode, SampleRate, StateUse, Writes,
 };
 use tutti_units::ParamId;
 
@@ -22,12 +22,12 @@ use super::real_stall_tests::plugin_server_path;
 const GAIN: ParamId = ParamId::new(77);
 
 /// **Every call both surfaces carry answers alike**, each against the same
-/// real plugin: the parameter catalog, a value, its text, the value parsed from
-/// that text, the state, and the
+/// real plugin: the parameter catalog, a value, the state, and the
 /// render mode. (A parameter write is queued for the audio path and lands
 /// only when blocks run, so it is not read back here; its forward is one line
-/// onto the same bridge call.) The text and the parse are `Some` for this plugin, so a forward
-/// that answered the default (`None`) differs from `AnyThread`'s answer.
+/// onto the same bridge call.) The text and the parse are `Some` for this
+/// plugin, so a forward that answered the default (`None`) differs from
+/// `ParameterCalls`' answer.
 ///
 /// `Control::set_automation_state` returns nothing, so the advisory is pinned
 /// on the `AnyThread` side alone (it is delivered).
@@ -55,7 +55,7 @@ fn the_served_control_and_any_thread_answer_alike() {
     let mut control = ipc.controller();
     let any = ipc.controller();
 
-    let catalog = futures_lite::future::block_on(AnyThread::parameter_descriptors(&any))
+    let catalog = futures_lite::future::block_on(ParameterCalls::parameter_descriptors(&any))
         .expect("answered")
         .expect("the probe lists its parameters");
     assert!(!catalog.is_empty());
@@ -65,7 +65,7 @@ fn the_served_control_and_any_thread_answer_alike() {
         "the catalog"
     );
 
-    let value = futures_lite::future::block_on(AnyThread::parameter_value(&any, GAIN))
+    let value = futures_lite::future::block_on(ParameterCalls::parameter_value(&any, GAIN))
         .flatten()
         .expect("the probe answers a value")
         .plugin;
@@ -75,15 +75,20 @@ fn the_served_control_and_any_thread_answer_alike() {
         "the value"
     );
 
-    let text = AnyThread::parameter_text(&any, GAIN, value).expect("the probe gives a text");
+    let text = futures_lite::future::block_on(ParameterCalls::parameter_text(&any, GAIN, value))
+        .expect("answered")
+        .expect("the probe gives a text");
     assert_eq!(
         Control::parameter_text(&control, main, GAIN, value),
         Some(text.clone()),
         "the text"
     );
 
-    let parsed = AnyThread::parameter_value_from_text(&any, GAIN, &text)
-        .expect("the probe parses its own text");
+    let parsed = futures_lite::future::block_on(ParameterCalls::parameter_value_from_text(
+        &any, GAIN, &text,
+    ))
+    .expect("answered")
+    .expect("the probe parses its own text");
     assert_eq!(
         Control::parameter_value_from_text(&control, main, GAIN, &text),
         Some(parsed),
@@ -193,7 +198,7 @@ fn a_client_with_no_editor_loader_asks_the_real_server_for_its_editor() {
     );
     // The server's answer was an answer, not a crash: the plugin is still served.
     assert!(
-        futures_lite::future::block_on(AnyThread::parameter_descriptors(&ipc.controller()))
+        futures_lite::future::block_on(ParameterCalls::parameter_descriptors(&ipc.controller()))
             .is_some_and(|listed| listed.is_some()),
         "the refused open left the server serving"
     );
@@ -230,9 +235,15 @@ fn a_served_bypass_write_is_lost_when_the_link_is_dead() {
     )
     .expect("the probe launches in a real plugin-server");
     let any = ipc.controller();
-    let site = tutti_plugin_types::OwnBypass::Parameter(GAIN);
+    let bypass = || {
+        tutti_plugin_types::BypassWrite::of_write(ParameterCalls::set_parameter_value(
+            &any,
+            GAIN,
+            tutti_plugin_types::bypass_value(true),
+        ))
+    };
     assert_eq!(
-        AnyThread::set_bypassed(&any, site, true),
+        bypass(),
         tutti_plugin_types::BypassWrite::Sent,
         "a live link takes the write"
     );
@@ -245,7 +256,7 @@ fn a_served_bypass_write_is_lost_when_the_link_is_dead() {
     );
     assert!(Health::is_crashed(&any), "the server is ended");
     assert_eq!(
-        AnyThread::set_bypassed(&any, site, true),
+        bypass(),
         tutti_plugin_types::BypassWrite::Lost,
         "a dead link takes nothing"
     );
@@ -310,14 +321,17 @@ fn a_served_read_and_save_after_a_write_state_it_pending() {
     .expect("the probe launches in a real plugin-server");
     let any = ipc.controller();
 
-    let own = futures_lite::future::block_on(AnyThread::parameter_value(&any, GAIN))
+    let own = futures_lite::future::block_on(ParameterCalls::parameter_value(&any, GAIN))
         .flatten()
         .expect("the probe answers a value");
     assert_eq!(own.pending, None, "nothing was written");
 
     let wanted = Normalized::of(if own.plugin.get() > 0.3 { 0.125 } else { 0.875 });
-    assert_eq!(AnyThread::set_parameter_value(&any, GAIN, wanted), Ok(()));
-    let read = futures_lite::future::block_on(AnyThread::parameter_value(&any, GAIN))
+    assert_eq!(
+        ParameterCalls::set_parameter_value(&any, GAIN, wanted),
+        Ok(())
+    );
+    let read = futures_lite::future::block_on(ParameterCalls::parameter_value(&any, GAIN))
         .flatten()
         .expect("the probe answers a value");
     assert_eq!(read.pending, Some(wanted), "no block has applied the write");
@@ -325,7 +339,10 @@ fn a_served_read_and_save_after_a_write_state_it_pending() {
     // The read asked the audio lane to flush its write, which the answer may
     // have applied: a later write is pending when the save is asked.
     let later = Normalized::of(0.5);
-    assert_eq!(AnyThread::set_parameter_value(&any, GAIN, later), Ok(()));
+    assert_eq!(
+        ParameterCalls::set_parameter_value(&any, GAIN, later),
+        Ok(())
+    );
     let state = AnyThread::save_state(&any, StateUse::Project).expect("the probe saves");
     assert_eq!(state.pending, [(GAIN, later)], "the save states it too");
 }

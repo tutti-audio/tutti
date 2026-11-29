@@ -1318,6 +1318,91 @@ pub fn unit_value(value: f64) -> Normalized {
     Normalized::new(value).expect("a normalized value in 0..=1")
 }
 
+/// The rows of a fake plugin that declares no parameters, for the rows a fake
+/// does not answer itself: `no_parameter_rows!(plain, text)` expands, inside an
+/// `impl ParameterCalls` or `impl InProcessParams`, to those rows, each
+/// answering "nothing" (an empty list, no value, nothing writable, no
+/// conversion, no gesture, no bypass). Names: `descriptors`, `value`,
+/// `set_value`, `edit`, `plain`, `normalized`, `text`, `from_text`, `bypassed`,
+/// `property_bypass`.
+#[macro_export]
+macro_rules! no_parameter_rows {
+    ($($row:ident),* $(,)?) => { $( $crate::no_parameter_rows!(@row $row); )* };
+    (@row descriptors) => {
+        fn parameter_descriptors(&self) -> $crate::Answer<Option<Vec<$crate::ParameterInfo>>> {
+            $crate::Answer::ready(Some(Vec::new()))
+        }
+    };
+    (@row value) => {
+        fn parameter_value(
+            &self,
+            _id: ::tutti_units::ParamId,
+        ) -> $crate::Answer<Option<$crate::PluginValue>> {
+            $crate::Answer::ready(None)
+        }
+    };
+    (@row set_value) => {
+        fn set_parameter_value(
+            &self,
+            id: ::tutti_units::ParamId,
+            _value: ::tutti_units::Normalized,
+        ) -> Result<(), $crate::ParamWriteError> {
+            Err($crate::ParamWriteError::Undeclared(id))
+        }
+    };
+    (@row edit) => {
+        fn edit(&self, _edit: $crate::ParamEdit, _role: $crate::ParamRole) -> $crate::EditOutcome {
+            $crate::EditOutcome::NotDefined
+        }
+    };
+    (@row plain) => {
+        fn parameter_plain(
+            &self,
+            _id: ::tutti_units::ParamId,
+            _value: ::tutti_units::Normalized,
+        ) -> $crate::Answer<Result<f64, $crate::ParamAskError>> {
+            $crate::Answer::ready(Err($crate::ParamAskError::Unsupported))
+        }
+    };
+    (@row normalized) => {
+        fn parameter_normalized(
+            &self,
+            _id: ::tutti_units::ParamId,
+            _plain: f64,
+        ) -> $crate::Answer<Result<::tutti_units::Normalized, $crate::ParamAskError>> {
+            $crate::Answer::ready(Err($crate::ParamAskError::Unsupported))
+        }
+    };
+    (@row text) => {
+        fn parameter_text(
+            &self,
+            _id: ::tutti_units::ParamId,
+            _value: ::tutti_units::Normalized,
+        ) -> $crate::Answer<Result<String, $crate::ParamAskError>> {
+            $crate::Answer::ready(Err($crate::ParamAskError::Unsupported))
+        }
+    };
+    (@row from_text) => {
+        fn parameter_value_from_text(
+            &self,
+            _id: ::tutti_units::ParamId,
+            _text: &str,
+        ) -> $crate::Answer<Result<::tutti_units::Normalized, $crate::ParamAskError>> {
+            $crate::Answer::ready(Err($crate::ParamAskError::Unsupported))
+        }
+    };
+    (@row bypassed) => {
+        fn bypassed(&self, _site: $crate::OwnBypass) -> Option<bool> {
+            None
+        }
+    };
+    (@row property_bypass) => {
+        fn set_property_bypass(&self, _bypassed: bool) -> $crate::BypassWrite {
+            $crate::BypassWrite::Lost
+        }
+    };
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

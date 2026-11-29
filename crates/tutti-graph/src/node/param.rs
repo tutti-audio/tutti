@@ -60,7 +60,8 @@ use std::sync::atomic::Ordering;
 use tutti_buffers::Float;
 use tutti_rt::{AtomicCell, Publisher, Reader, RtScope, atomic_word};
 use tutti_units::{
-    ArcDegrees, Azimuth, Normalized, ParamAddr, ParamRange, Quantity, Samples, UnitAddr, UnitParam,
+    ArcDegrees, Azimuth, LineRange, Normalized, ParamAddr, ParamRange, Quantity, Samples, UnitAddr,
+    UnitParam,
 };
 
 use crate::exec::lane::{Progress, arc_in, control_in, declick_gains, ramp_in, wrap_in};
@@ -298,16 +299,9 @@ impl Quantity for CellValue {
     }
 }
 
-/// Whether `param` may hold `range`: a circular param's bounds are in order
-/// (see [`ParamRange::arc`]); a line orders them, so any range fits.
-#[must_use]
-pub(crate) fn fits(range: ParamRange, param: UnitParam) -> bool {
-    !param.is_circular() || range.min() <= range.max()
-}
-
-/// A [`ParamRange`] as a param reads it ([`RangeView::new`]): the one form
-/// a block's loop constrains values by, with the arc's centre and half-span
-/// worked out once.
+/// A [`ParamRange`] as a param reads it: the one form a block's loop
+/// constrains values by, resolved once when the range is set, with the arc's
+/// centre and half-span worked out.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub enum RangeView {
@@ -330,34 +324,66 @@ pub enum RangeView {
 }
 
 impl RangeView {
-    /// `range` as `param` reads it, resolved once: the form a per-block loop
-    /// constrains by ([`constrain`](Self::constrain)). `None` is a param of no
-    /// tutti unit (a plugin's), which is a line.
-    ///
-    /// ```
-    /// use tutti_graph::RangeView;
-    /// use tutti_units::{ArcDegrees, Azimuth, ParamRange, UnitParam};
-    ///
-    /// // 20 degrees either side of straight behind.
-    /// let behind = ParamRange::arc(Azimuth::new(180.0), ArcDegrees::new(20.0)).expect("a finite arc");
-    /// let view = RangeView::new(behind, Some(UnitParam::Azimuth));
-    /// assert!(view.contains(180.0) && view.contains(-170.0));
-    /// assert!(!view.contains(0.0));
-    /// ```
+    /// No clamp, as `param` reads it: the whole circle for a circular param,
+    /// the unbounded line for the rest. A port's range before one is set, and
+    /// an unranged lane's.
     #[must_use]
-    pub fn new(range: ParamRange, param: Option<UnitParam>) -> Self {
-        let (lo, hi) = range.ordered();
-        if !param.is_some_and(UnitParam::is_circular) {
-            return Self::Line { lo, hi };
+    pub fn unbounded(param: UnitParam) -> Self {
+        if param.is_circular() {
+            Self::Circle
+        } else {
+            Self::Line {
+                lo: f64::NEG_INFINITY,
+                hi: f64::INFINITY,
+            }
         }
+    }
+
+    /// `range` as `param` reads it, or `None` for an arc on a line param.
+    ///
+    /// A line on a circular param reads as the arc between its bounds (the
+    /// unbounded line is the whole circle); an arc reaching 180 degrees or
+    /// more either side is the whole circle.
+    #[must_use]
+    pub(crate) fn resolve(range: ParamRange, param: UnitParam) -> Option<Self> {
+        let (lo, hi) = match range {
+            ParamRange::Line(line) if !param.is_circular() => {
+                return Some(Self::Line {
+                    lo: line.lo(),
+                    hi: line.hi(),
+                });
+            }
+            ParamRange::Line(line) => (line.lo(), line.hi()),
+            ParamRange::Circular(_) if !param.is_circular() => return None,
+            ParamRange::Circular(arc) => {
+                let (centre, half) = (arc.centre().get(), arc.half().get());
+                (centre - half, centre + half)
+            }
+        };
         let half = (hi - lo) * 0.5;
-        if !(lo.is_finite() && hi.is_finite()) || half >= 180.0 {
-            return Self::Circle;
+        Some(if !(lo.is_finite() && hi.is_finite()) || half >= 180.0 {
+            Self::Circle
+        } else {
+            Self::Arc {
+                centre: Azimuth::new((lo + hi) * 0.5),
+                half: ArcDegrees::new(half),
+            }
+        })
+    }
+
+    /// A typed line as the view reads it.
+    #[must_use]
+    pub(crate) fn of_line<U: Quantity>(range: LineRange<U>) -> Self {
+        Self::Line {
+            lo: range.lo().value(),
+            hi: range.hi().value(),
         }
-        Self::Arc {
-            centre: Azimuth::new((lo + hi) * 0.5),
-            half: ArcDegrees::new(half),
-        }
+    }
+
+    /// Whether the range is of a circular param: an arc or the whole circle.
+    #[must_use]
+    pub(crate) fn is_circular(self) -> bool {
+        matches!(self, Self::Circle | Self::Arc { .. })
     }
 
     /// How far the range reaches: `hi - lo` for a line (infinite when
@@ -433,10 +459,9 @@ pub enum ParamRangeError {
         /// The key.
         node: crate::NodeKey,
     },
-    /// The range has crossed bounds on a circular param (an arc is written
-    /// [`ParamRange::arc`](tutti_units::ParamRange::arc); ordering `170..-170` would read the opposite arc).
-    /// A line orders its bounds, so any range fits it.
-    #[error("the range of {at:?} is a crossed arc")]
+    /// The range is an arc ([`ParamRange::Circular`])
+    /// on a param that is not circular. A line fits any param.
+    #[error("the range of {at:?} is an arc, and the param is not circular")]
     InvalidRange {
         /// The param port.
         at: ParamIn,
@@ -821,8 +846,13 @@ impl ParamRanges {
     pub(crate) fn new(declared: ParamPorts) -> Arc<Self> {
         Arc::new(Self {
             declared,
-            cells: (0..declared.len())
-                .map(|_| ParamRangeCell(Arc::new(Publisher::new(ParamRange::UNBOUNDED))))
+            cells: declared
+                .as_slice()
+                .iter()
+                .map(|a| {
+                    let view = RangeView::unbounded(a.param);
+                    ParamRangeCell(Arc::new(Publisher::new(view)))
+                })
                 .collect(),
             lanes: (0..declared.len()).map(|_| EffectiveCell::new()).collect(),
         })
@@ -860,7 +890,7 @@ impl ParamRanges {
     /// Publishes `range` as `param`'s range when it differs from the one
     /// published; `false` if `param` is not one of these ports. Control
     /// side.
-    pub(crate) fn store(&self, param: UnitAddr, range: ParamRange) -> bool {
+    pub(crate) fn store(&self, param: UnitAddr, range: RangeView) -> bool {
         let Some(cell) = self
             .declared
             .index_of(param)
@@ -969,14 +999,14 @@ impl EffectiveCell {
 /// the table), so a publish that went to the cell alone would be undone by the
 /// next commit.
 #[derive(Clone, Debug)]
-pub struct ParamRangeCell(Arc<Publisher<ParamRange>>);
+pub struct ParamRangeCell(Arc<Publisher<RangeView>>);
 
 impl ParamRangeCell {
     /// The range now: both bounds as one publish left them. Control side
     /// (it locks); the audio thread reads through a
     /// [`ParamRangeReader`].
     #[must_use]
-    pub fn current(&self) -> ParamRange {
+    pub fn current(&self) -> RangeView {
         *self.0.current()
     }
 
@@ -1008,13 +1038,13 @@ impl ParamRangeCell {
 /// alive, so it is dropped where its node is: on the control side, when a
 /// commit hands the retired unit back.
 #[derive(Debug)]
-pub struct ParamRangeReader(Reader<ParamRange>);
+pub struct ParamRangeReader(Reader<RangeView>);
 
 impl ParamRangeReader {
     /// The range this block: both bounds as one publish left them. Wait-free
     /// and free-free.
     #[inline]
-    pub fn load(&mut self) -> ParamRange {
+    pub fn load(&mut self) -> RangeView {
         *self.0.lend()
     }
 }
@@ -1637,6 +1667,14 @@ impl<F: Float> ParamState<F> {
             ..
         } = &mut self.delivered;
         let out = &mut scratch[k * *slot..k * *slot + frames];
+        // The live range, read once per block: a move lands on the next
+        // block, and the stored base and the source's ramp are never
+        // rewritten, so a range that widens again releases the value to where
+        // they put it.
+        let view = self
+            .ranges
+            .get_mut(k)
+            .map_or(RangeView::unbounded(param.param), ParamRangeReader::load);
         match m {
             Some((_, events)) => {
                 let mut corners = Corners::new(&mut corner_slots[k * *slot..(k + 1) * *slot]);
@@ -1649,15 +1687,6 @@ impl<F: Float> ParamState<F> {
                     &mut corners,
                 );
                 corner_count[k] = corners.len();
-                // The live range, read once per block: a move lands on the
-                // next block, and the stored base and the source's ramp are
-                // never rewritten, so a range that widens again releases
-                // the value to where they put it.
-                let range = self
-                    .ranges
-                    .get_mut(k)
-                    .map_or(ParamRange::UNBOUNDED, ParamRangeReader::load);
-                let view = RangeView::new(range, Some(param.param));
                 view.constrain_lane(out);
             }
             None => {
@@ -1667,7 +1696,7 @@ impl<F: Float> ParamState<F> {
             }
         }
         if fading {
-            let circular = param.param.is_circular();
+            let circular = view.is_circular();
             for (i, o) in out.iter_mut().enumerate() {
                 let j = st.progress.done(declick) + Samples::new(i);
                 if j >= declick {

@@ -10,18 +10,24 @@ use dpi::Size;
 use tutti_plugin_types::{
     Answer, AnyThread, AutomationMode, AutomationModeError, BypassWrite, ContentScale, Control,
     Driven, EditOutcome, EditPasses, EditorCapabilities, EditorOpened, EditorWindow, Features,
-    Health, MainThreadMarker, MidiAssignment, MidiMapApplied, ModeAnswer, ModeTold, OwnBypass,
-    ParamEdit, ParamRole, ParamWriteError, ParameterInfo, PipelineCounts, PluginDescriptor,
-    PluginError, PluginFailure, PluginLearnError, PluginPreset, PluginResult, PluginTail,
-    PluginWiring, PresetId, ProcessWake, RateRefusal, RenderMode, RenderModeSupport, Request,
-    Samples, StateError, StateUse, TerminationReason, Told, TrackInfo, WindowHandle, Writes,
-    bypass_value, write_bypass_parameter,
+    Health, MainThreadMarker, MidiAssignment, MidiMapApplied, ModeAnswer, ModeTold,
+    OutOfProcessParams, ParamAskError, ParamEdit, ParamRole, ParamWriteError, ParameterCalls,
+    ParameterInfo, PipelineCounts, PluginDescriptor, PluginError, PluginFailure, PluginLearnError,
+    PluginPreset, PluginResult, PluginTail, PluginWiring, PresetId, ProcessWake, RateRefusal,
+    RenderMode, RenderModeSupport, Request, Samples, StateError, StateUse, TerminationReason, Told,
+    TrackInfo, WindowHandle, Writes, write_bypass_parameter,
 };
 use tutti_rt::PushError;
 use tutti_units::Normalized;
 use tutti_units::ParamId;
 
 use super::{Ipc, IpcController};
+
+/// A parameter question's figure, waited for on the caller's thread: what the
+/// served `Control` answers until P5-7 deletes it. `None` when there is none.
+fn waited<T>(answer: Answer<Result<T, ParamAskError>>) -> Option<T> {
+    futures_lite::future::block_on(answer).and_then(Result::ok)
+}
 
 /// `$ty`'s [`Driven`] and [`EditPasses`], all through its `link`: what the
 /// lifecycle drives of a served plugin, loaded or active.
@@ -109,18 +115,17 @@ macro_rules! served_driver {
     };
 }
 
-/// `$ty`'s [`AnyThread`], [`EditorWindow`], [`Writes`] and [`Control`], all through its
-/// `link`.
+/// `$ty`'s [`ParameterCalls`], [`AnyThread`], [`EditorWindow`], [`Writes`] and
+/// [`Control`], all through its `link`.
 ///
-/// Each call both traits carry has **one** body, in `AnyThread`; `Control`'s
-/// forwards to it. The two exist because `Control` takes the main-thread
-/// token a served plugin does not need, and a handle's off-thread calls have
-/// none to give.
+/// The parameter calls a handle makes have **one** body, in `ParameterCalls`,
+/// each a request on the bridge's control lane. `Control` answers only what the
+/// lifecycle drives of a served plugin.
 // The handle's served arm is an `IpcController` through `MainThreadControl`
-// until P5-5..7 give it typed wire calls and delete these rows.
+// until P5-6..7 give the rest of its calls typed wire calls and delete these rows.
 macro_rules! served_app {
     ($ty:ty) => {
-        impl AnyThread for $ty {
+        impl ParameterCalls for $ty {
             fn parameter_descriptors(&self) -> Answer<Option<Vec<ParameterInfo>>> {
                 self.link.bridge.audio().parameters_answer()
             }
@@ -132,19 +137,6 @@ macro_rules! served_app {
                 id: ParamId,
             ) -> Answer<Option<tutti_plugin_types::PluginValue>> {
                 self.link.bridge.audio().parameter_answer(id)
-            }
-
-            /// `None`: the session compares a served plugin's bypass through its
-            /// mirrored parameter values.
-            fn bypassed(&self, _site: OwnBypass) -> Option<bool> {
-                None
-            }
-
-            fn parameter_normalized(&self, id: ParamId, plain: f64) -> Answer<Option<Normalized>> {
-                self.link
-                    .bridge
-                    .audio()
-                    .parameter_normalized_answer(id, plain)
             }
 
             /// Stored in the parameter's slot and sent with the next block as a
@@ -184,32 +176,31 @@ macro_rules! served_app {
                 outcome
             }
 
-            /// A parameter bypass is a parameter write: [`Lost`](BypassWrite::Lost)
-            /// when the link is gone, so the session writes it again,
-            /// [`Refused`](BypassWrite::Refused) for a parameter the plugin does
-            /// not declare. A property bypass is not claimed by a served plugin.
-            fn set_bypassed(&self, site: OwnBypass, bypassed: bool) -> BypassWrite {
-                match site {
-                    OwnBypass::Parameter(_) if self.link.bridge.audio().is_crashed() => {
-                        BypassWrite::Lost
-                    }
-                    OwnBypass::Parameter(id) => {
-                        match self.set_parameter_value(id, bypass_value(bypassed)) {
-                            Ok(()) => BypassWrite::Sent,
-                            Err(ParamWriteError::Lost(_)) => BypassWrite::Lost,
-                            Err(_) => BypassWrite::Refused,
-                        }
-                    }
-                    OwnBypass::Property => BypassWrite::Lost,
-                }
+            fn parameter_plain(
+                &self,
+                id: ParamId,
+                value: Normalized,
+            ) -> Answer<Result<f64, ParamAskError>> {
+                self.link.bridge.audio().parameter_plain_answer(id, value)
             }
 
-            fn parameter_plain(&self, id: ParamId, value: Normalized) -> Option<f64> {
-                self.link.bridge.audio().parameter_plain(id, value)
+            fn parameter_normalized(
+                &self,
+                id: ParamId,
+                plain: f64,
+            ) -> Answer<Result<Normalized, ParamAskError>> {
+                self.link
+                    .bridge
+                    .audio()
+                    .parameter_normalized_answer(id, plain)
             }
 
-            fn parameter_text(&self, id: ParamId, value: Normalized) -> Option<String> {
-                self.link.bridge.audio().parameter_text(id, value)
+            fn parameter_text(
+                &self,
+                id: ParamId,
+                value: Normalized,
+            ) -> Answer<Result<String, ParamAskError>> {
+                self.link.bridge.audio().parameter_text_answer(id, value)
             }
 
             /// Asked of the audio instance, like every other parameter read.
@@ -217,10 +208,21 @@ macro_rules! served_app {
             /// parses by applying), the instance `set_parameter_value`
             /// targets; the editor's mirror follows through the existing
             /// `PluginParamValuesChanged` refresh.
-            fn parameter_value_from_text(&self, id: ParamId, text: &str) -> Option<Normalized> {
-                self.link.bridge.audio().parameter_value_from_text(id, text)
+            fn parameter_value_from_text(
+                &self,
+                id: ParamId,
+                text: &str,
+            ) -> Answer<Result<Normalized, ParamAskError>> {
+                self.link
+                    .bridge
+                    .audio()
+                    .parameter_value_from_text_answer(id, text)
             }
+        }
 
+        impl OutOfProcessParams for $ty {}
+
+        impl AnyThread for $ty {
             /// The host's writes the server has not answered for, and the
             /// server's own control's, are stated beside the bytes; the save
             /// never waits for them.
@@ -405,7 +407,7 @@ macro_rules! served_app {
                 id: ParamId,
                 value: Normalized,
             ) -> Option<f64> {
-                AnyThread::parameter_plain(self, id, value)
+                waited(ParameterCalls::parameter_plain(self, id, value))
             }
 
             fn parameter_normalized(
@@ -414,7 +416,7 @@ macro_rules! served_app {
                 id: ParamId,
                 plain: f64,
             ) -> Option<Normalized> {
-                self.link.bridge.audio().parameter_normalized(id, plain)
+                waited(ParameterCalls::parameter_normalized(self, id, plain))
             }
 
             fn parameter_text(
@@ -423,7 +425,7 @@ macro_rules! served_app {
                 id: ParamId,
                 value: Normalized,
             ) -> Option<String> {
-                AnyThread::parameter_text(self, id, value)
+                waited(ParameterCalls::parameter_text(self, id, value))
             }
 
             fn parameter_value_from_text(
@@ -432,7 +434,7 @@ macro_rules! served_app {
                 id: ParamId,
                 text: &str,
             ) -> Option<Normalized> {
-                AnyThread::parameter_value_from_text(self, id, text)
+                waited(ParameterCalls::parameter_value_from_text(self, id, text))
             }
 
             fn save_state(

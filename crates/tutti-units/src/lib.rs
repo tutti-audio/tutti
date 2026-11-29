@@ -122,7 +122,7 @@ pub use frame::{At, Frame, Moment};
 pub use latency::Latency;
 pub use losses::Losses;
 pub use normalized::{Normalized, NormalizedOutOfRange};
-pub use param_range::ParamRange;
+pub use param_range::{ArcRange, LineBounds, LineRange, ParamRange};
 pub use play::PlayReading;
 pub use real::Real;
 pub use samples::Samples;

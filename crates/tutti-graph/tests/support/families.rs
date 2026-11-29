@@ -228,7 +228,7 @@ const LANE_LATENCIES: [usize; 4] = [0, 16, 40, 150];
 
 /// The ranges a driven lane is clamped to.
 pub(crate) const LANE_RANGES: [(f64, f64); 4] =
-    [(-8.0, 8.0), (-1.0, 1.0), (0.0, 0.5), (0.5, -0.25)];
+    [(-8.0, 8.0), (-1.0, 1.0), (0.0, 0.5), (-0.25, 0.5)];
 
 /// Adds lane nodes (once) and, for about half the entries, a source among
 /// them (or none: a source that goes, declicked) and a range.
@@ -258,8 +258,7 @@ pub(crate) fn drive(desc: &mut Desc, rng: &mut Rng) {
             )
         });
         let (min, max) = LANE_RANGES[rng.below(LANE_RANGES.len() as u64) as usize];
-        desc.gain_ranges
-            .insert(id, tutti_units::ParamRange::of(min, max));
+        desc.gain_ranges.insert(id, common::gain_line(min, max));
     }
 }
 
@@ -340,8 +339,7 @@ pub(crate) fn drive_mixes(desc: &mut Desc, rng: &mut Rng) {
         }
         if rng.chance(50) {
             let (min, max) = LANE_RANGES[rng.below(LANE_RANGES.len() as u64) as usize];
-            desc.port_ranges
-                .insert(at, tutti_units::ParamRange::of(min, max));
+            desc.port_ranges.insert(at, common::line(min, max));
         }
     }
 }

@@ -19,7 +19,6 @@ use std::any::Any;
 use std::any::TypeId;
 use std::fmt;
 use std::marker::PhantomData;
-use std::ops::RangeInclusive;
 use std::sync::Arc;
 
 use tutti_modulation::{Law, Lfo, Macro, NoteEnvelope, Polarity, SignalKind, TimeSource};
@@ -35,7 +34,7 @@ use crate::value::{
     ValueTable,
 };
 use crate::wire_ends::Out;
-use crate::{DeclarationError, EventWire, Mention, OutputEnd, ParamValue, Scalar};
+use crate::{EventWire, Mention, OutputEnd, Scalar};
 
 /// What a route, a range or an automation names: an end of a declared node,
 /// as a problem or a refusal reports it.
@@ -56,11 +55,9 @@ pub enum End<K> {
 pub(crate) mod sealed {
     use std::any::TypeId;
 
-    use tutti_units::ParamRange;
-
+    use tutti_units::{LineRange, Mix, ParamRange, UnitAddr};
     #[cfg(feature = "plugin")]
-    use tutti_units::ParamId;
-    use tutti_units::UnitAddr;
+    use tutti_units::{Normalized, ParamId};
 
     use super::{ChannelEnds, End};
 
@@ -116,9 +113,11 @@ pub(crate) mod sealed {
         pub fn whole(&self) -> Option<ParamRange> {
             match self {
                 Self::Param { .. } | Self::Gain(_) => None,
-                Self::Mix(_) => Some(ParamRange::of(0.0, 1.0)),
+                Self::Mix(_) => LineRange::new(Mix::new(0.0), Mix::new(1.0)).map(Into::into),
                 #[cfg(feature = "plugin")]
-                Self::Plugin { .. } => Some(ParamRange::of(0.0, 1.0)),
+                Self::Plugin { .. } => {
+                    LineRange::new(Normalized::of(0.0), Normalized::of(1.0)).map(Into::into)
+                }
             }
         }
     }
@@ -563,31 +562,20 @@ pub struct RangeDecl<K, E> {
 }
 
 impl<K, E: ModEnd<K>> RangeDecl<K, E> {
-    /// The range `lo..=hi` of `end`, in the end's unit.
-    ///
-    /// # Errors
-    ///
-    /// [`DeclarationError::NotFinite`] for a bound that is NaN or infinite and
-    /// [`DeclarationError::Backwards`] when the start is above the end.
-    pub fn new(end: E, range: RangeInclusive<E::Unit>) -> Result<Self, DeclarationError> {
-        let (min, max) = (range.start().to_cell(), range.end().to_cell());
-        if !min.is_finite() || !max.is_finite() {
-            return Err(DeclarationError::NotFinite);
-        }
-        if min > max {
-            return Err(DeclarationError::Backwards { min, max });
-        }
-        let bounds = ParamRange::new(min, max).ok_or(DeclarationError::NotFinite)?;
-        Ok(Self {
+    /// The range of `end`, of the kind its unit takes: a
+    /// [`LineRange`](tutti_units::LineRange) of the unit, or for an azimuth an
+    /// [`ArcRange`](tutti_units::ArcRange).
+    pub fn new(end: E, range: <E::Unit as Scalar>::Range) -> Self {
+        Self {
             inner: Ranged {
                 at: end.placed(),
-                bounds,
+                bounds: range.into(),
                 provide: |table, id, bounds| {
                     table.provide(id, RangeSlot::<E::Unit>::cell(bounds));
                 },
             },
             end: PhantomData,
-        })
+        }
     }
 }
 

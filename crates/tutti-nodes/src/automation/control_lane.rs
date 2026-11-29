@@ -18,10 +18,9 @@ use tutti_modulation::{
 };
 use tutti_rt::ParamCell;
 use tutti_rt::{Publisher, Reader};
-use tutti_units::ParamRange;
 use tutti_units::{
-    Frame, Normalized, ParamAddr, ParamId, SamplePosition, SampleSpan, Samples, Tail, UnitAddr,
-    UnitParam,
+    Frame, LineRange, Normalized, ParamAddr, ParamId, SamplePosition, SampleSpan, Samples, Tail,
+    UnitAddr, UnitParam,
 };
 
 use crate::SOURCE_EVENT_CAPACITY;
@@ -40,13 +39,16 @@ pub trait LaneKind: sealed::Sealed + Send + Sync + 'static {
     type Source: Clone + Send + Sync + 'static;
     /// The target's range as the node reads it, lent once per block.
     type Range: Send + 'static;
+    /// What the node loads of the range each block: the form its walk clamps
+    /// and scales by. Equal views are the same range.
+    type View: Copy + PartialEq + Send + 'static;
     /// Whether a program that is automation alone is sent as the curve's
     /// own shaped pieces (exact mode).
     const SHAPED: bool;
 
     /// The built-in param behind `addr`, which says whether its values
-    /// run on a circle ([`UnitParam::is_circular`]): the one place a lane
-    /// asks. `None` for a parameter of no tutti unit.
+    /// run on a circle ([`UnitParam::is_circular`]): what the program reads
+    /// to take the short arc. `None` for a parameter of no tutti unit.
     fn unit(addr: Self::Addr) -> Option<UnitParam>;
 
     /// A segment for `addr` from `from` to `to` along `law`. The values
@@ -58,7 +60,7 @@ pub trait LaneKind: sealed::Sealed + Send + Sync + 'static {
     fn segment(addr: Self::Addr, from: f64, to: f64, law: Law) -> ParamSegment;
 
     /// A reader of `source`, registered here. Control side: allocates.
-    fn reader(source: &Self::Source) -> Self::Range;
+    fn reader(addr: Self::Addr, source: &Self::Source) -> Self::Range;
 
     /// The range now, in a cell of its own. Control side: it locks.
     fn frozen(source: &Self::Source) -> Self::Source;
@@ -68,14 +70,19 @@ pub trait LaneKind: sealed::Sealed + Send + Sync + 'static {
     fn reclaim(source: &Self::Source) -> usize;
 
     /// The range this block.
-    fn load(range: &mut Self::Range) -> ParamRange;
+    fn load(range: &mut Self::Range) -> Self::View;
 
-    /// `value` as the lane sends it under `range`.
-    fn clamp(range: ParamRange, value: f64) -> f64;
+    /// How far `view` reaches: what the program's offsets scale by. Infinite
+    /// (or NaN, between two equal infinite bounds) when unbounded: the lane
+    /// then sends the base alone.
+    fn span(view: Self::View) -> f64;
+
+    /// `value` as the lane sends it under `view`.
+    fn clamp(view: Self::View, value: f64) -> f64;
 
     /// Where along a piece from `from` to `to` the lane ends it early, as
-    /// a fraction of the piece: the first bound of `range` it crosses.
-    fn cut(range: ParamRange, from: f64, to: f64) -> Option<f64>;
+    /// a fraction of the piece: the first bound of `view` it crosses.
+    fn cut(view: Self::View, from: f64, to: f64) -> Option<f64>;
 }
 
 /// A lane into a param port: a node's declared param, a node's mix, or an
@@ -102,7 +109,10 @@ impl LaneKind for PortLane {
     /// The port's own cell (`Editor::param_range_cell`); `None` for an
     /// unranged target, which takes no modulation.
     type Source = Option<ParamRangeCell>;
-    type Range = Option<ParamRangeReader>;
+    /// A reader of the port's cell, and the view of an unranged target (the
+    /// whole circle for a bearing, the unbounded line for the rest).
+    type Range = (Option<ParamRangeReader>, RangeView);
+    type View = RangeView;
     const SHAPED: bool = true;
 
     fn unit(addr: UnitAddr) -> Option<UnitParam> {
@@ -113,8 +123,11 @@ impl LaneKind for PortLane {
         ParamSegment::unit(addr, from, to, Samples::new(0)).law(law)
     }
 
-    fn reader(source: &Self::Source) -> Self::Range {
-        source.as_ref().map(ParamRangeCell::reader)
+    fn reader(addr: UnitAddr, source: &Self::Source) -> Self::Range {
+        (
+            source.as_ref().map(ParamRangeCell::reader),
+            RangeView::unbounded(addr.param),
+        )
     }
 
     fn frozen(source: &Self::Source) -> Self::Source {
@@ -128,20 +141,24 @@ impl LaneKind for PortLane {
     }
 
     #[inline]
-    fn load(range: &mut Self::Range) -> ParamRange {
-        range
-            .as_mut()
-            .map_or(ParamRange::UNBOUNDED, ParamRangeReader::load)
+    fn load(range: &mut Self::Range) -> RangeView {
+        let (reader, unranged) = range;
+        reader.as_mut().map_or(*unranged, ParamRangeReader::load)
+    }
+
+    #[inline]
+    fn span(view: RangeView) -> f64 {
+        view.span()
     }
 
     /// The port clamps for itself, per frame.
     #[inline]
-    fn clamp(_: ParamRange, value: f64) -> f64 {
+    fn clamp(_: RangeView, value: f64) -> f64 {
         value
     }
 
     #[inline]
-    fn cut(_: ParamRange, _: f64, _: f64) -> Option<f64> {
+    fn cut(_: RangeView, _: f64, _: f64) -> Option<f64> {
         None
     }
 }
@@ -149,8 +166,9 @@ impl LaneKind for PortLane {
 impl LaneKind for ForeignLane {
     type Addr = ParamId;
     /// The lane's own cell, which its `ForeignLaneControls` publish to.
-    type Source = Arc<Publisher<ParamRange>>;
-    type Range = Reader<ParamRange>;
+    type Source = Arc<Publisher<LineRange<Normalized>>>;
+    type Range = Reader<LineRange<Normalized>>;
+    type View = LineRange<Normalized>;
     const SHAPED: bool = false;
 
     fn unit(_: ParamId) -> Option<UnitParam> {
@@ -161,7 +179,7 @@ impl LaneKind for ForeignLane {
         ParamSegment::by_id(id, from, to, Samples::new(0)).law(law)
     }
 
-    fn reader(source: &Self::Source) -> Self::Range {
+    fn reader(_: ParamId, source: &Self::Source) -> Self::Range {
         source.reader()
     }
 
@@ -174,25 +192,24 @@ impl LaneKind for ForeignLane {
     }
 
     #[inline]
-    fn load(range: &mut Self::Range) -> ParamRange {
+    fn load(range: &mut Self::Range) -> LineRange<Normalized> {
         *range.lend()
     }
 
     #[inline]
-    fn clamp(range: ParamRange, value: f64) -> f64 {
-        let (lo, hi) = (range.min(), range.max());
-        if lo.is_nan() || hi.is_nan() || lo > hi {
-            value
-        } else {
-            value.clamp(lo, hi)
-        }
+    fn span(view: LineRange<Normalized>) -> f64 {
+        view.hi().get() - view.lo().get()
     }
 
     #[inline]
-    fn cut(range: ParamRange, from: f64, to: f64) -> Option<f64> {
-        [range.min(), range.max()]
+    fn clamp(view: LineRange<Normalized>, value: f64) -> f64 {
+        value.clamp(view.lo().get(), view.hi().get())
+    }
+
+    #[inline]
+    fn cut(view: LineRange<Normalized>, from: f64, to: f64) -> Option<f64> {
+        [view.lo().get(), view.hi().get()]
             .into_iter()
-            .filter(|x| x.is_finite())
             .filter(|&x| (from - x) * (to - x) < 0.0)
             .map(|x| (x - from) / (to - from))
             .min_by(f64::total_cmp)
@@ -354,12 +371,13 @@ struct Walk {
 
 /// What the lane saw at the end of its last block.
 #[derive(Clone, Copy)]
-struct Seen {
+struct Seen<V> {
     /// The sequence number of the program it read (`Loan::seq`); `None`
     /// before its first block, so that block counts as a change.
     seq: Option<u64>,
     knob: Option<u64>,
-    range: (u64, u64),
+    /// The range it read; `None` before its first block.
+    range: Option<V>,
     /// The program's depths at the last block's start.
     depths: DepthSnapshot,
     /// The frame after the last block, the transport and play clock at its
@@ -425,7 +443,7 @@ pub struct ControlLaneNode<K: LaneKind> {
     /// once per block.
     range: K::Range,
     walk: Walk,
-    seen: Seen,
+    seen: Seen<K::View>,
     scratch: Vec<ParamEvent>,
 }
 
@@ -446,11 +464,11 @@ fn fresh_walk() -> Walk {
     }
 }
 
-fn fresh_seen() -> Seen {
+fn fresh_seen<V>() -> Seen<V> {
     Seen {
         seq: None,
         knob: None,
-        range: (0, 0),
+        range: None,
         depths: DepthSnapshot::EMPTY,
         end: None,
     }
@@ -463,7 +481,7 @@ fn fresh_seen() -> Seen {
 #[derive(Clone, Debug)]
 pub struct ForeignLaneControls {
     lane: LaneControls,
-    range: Arc<Publisher<ParamRange>>,
+    range: Arc<Publisher<LineRange<Normalized>>>,
 }
 
 impl ForeignLaneControls {
@@ -476,7 +494,7 @@ impl ForeignLaneControls {
     /// Sets the lane's range, the span its offsets scale by and the clamp,
     /// from the next block. Control thread; the value it replaces is freed
     /// by [`reclaim`](Self::reclaim).
-    pub fn publish_range(&self, range: ParamRange) {
+    pub fn publish_range(&self, range: LineRange<Normalized>) {
         self.range.publish(range);
     }
 
@@ -571,7 +589,7 @@ impl From<UnitLaneConfig> for ControlLaneNode<PortLane> {
 pub struct ForeignLaneConfig {
     id: ParamId,
     program: ControlProgram,
-    range: ParamRange,
+    range: LineRange<Normalized>,
     knob: Option<Normalized>,
 }
 
@@ -579,7 +597,7 @@ impl ForeignLaneConfig {
     /// A lane for the foreign parameter `id` running `program`, clamped to `range`, with no
     /// knob.
     #[must_use]
-    pub fn new(id: ParamId, program: ControlProgram, range: ParamRange) -> Self {
+    pub fn new(id: ParamId, program: ControlProgram, range: LineRange<Normalized>) -> Self {
         Self {
             id,
             program,
@@ -644,7 +662,7 @@ impl<K: LaneKind> ControlLaneNode<K> {
         };
         Self {
             program: shared.program.reader(),
-            range: K::reader(&source),
+            range: K::reader(addr, &source),
             shared: Arc::new(shared),
             addr,
             source,
@@ -766,7 +784,7 @@ struct Block<'b, K: LaneKind> {
     cx: &'b Cx<'b>,
     program: &'b ControlProgram,
     knob: Option<f64>,
-    range: ParamRange,
+    range: K::View,
     span: f64,
     addr: K::Addr,
     /// The built-in param behind `addr`: a circular one takes the short arc
@@ -1234,13 +1252,7 @@ impl<F: Float, K: LaneKind> Node<F> for ControlLaneNode<K> {
             .filter(|k| k.is_finite());
         let range = K::load(&mut self.range);
         let unit = K::unit(self.addr);
-        let span = RangeView::new(range, unit).span();
-        let span = if span.is_finite() && span >= 0.0 {
-            span
-        } else {
-            f64::INFINITY
-        };
-        let range_bits = (range.min().to_bits(), range.max().to_bits());
+        let span = K::span(range);
         let depths = program.depth_snapshot();
         if seq != self.seen.seq {
             // A new program: forget every input it does not read, so a
@@ -1254,7 +1266,7 @@ impl<F: Float, K: LaneKind> Node<F> for ControlLaneNode<K> {
         }
         let changed = seq != self.seen.seq
             || knob.map(f64::to_bits) != self.seen.knob
-            || range_bits != self.seen.range
+            || Some(range) != self.seen.range
             || depths != self.seen.depths;
         // A resync is a point at frame 0, never a ramp (`LaneControls::resync`).
         let resync = s.resync.swap(false, Ordering::AcqRel);
@@ -1325,7 +1337,7 @@ impl<F: Float, K: LaneKind> Node<F> for ControlLaneNode<K> {
         self.seen = Seen {
             seq,
             knob: knob.map(f64::to_bits),
-            range: range_bits,
+            range: Some(range),
             depths,
             end: Some((
                 env.frame + Samples::new(len),
@@ -1434,7 +1446,13 @@ mod tests {
         assert_eq!(exact_span(max / 2.0 + 10.0, max / 2.0 + 10.0), None);
     }
 
-    fn foreign(range: ParamRange) -> (ControlLaneNode<ForeignLane>, ForeignLaneControls) {
+    fn unit_line(lo: f64, hi: f64) -> LineRange<Normalized> {
+        LineRange::new(Normalized::of(lo), Normalized::of(hi)).expect("ordered")
+    }
+
+    fn foreign(
+        range: LineRange<Normalized>,
+    ) -> (ControlLaneNode<ForeignLane>, ForeignLaneControls) {
         ForeignLaneConfig::new(ParamId::new(0), ControlProgram::default(), range).build()
     }
 
@@ -1442,7 +1460,7 @@ mod tests {
     /// by the next `reclaim`**, with no further publish.
     #[test]
     fn reclaim_frees_a_program_a_block_held_across_its_replacement() {
-        let (mut node, foreign) = foreign(ParamRange::of(0.0, 1.0));
+        let (mut node, foreign) = foreign(unit_line(0.0, 1.0));
         let controls = foreign.lane();
         let first = program();
         let gone = Arc::downgrade(&first);
@@ -1463,11 +1481,11 @@ mod tests {
     /// the program-only `LaneControls::reclaim` leaves it.
     #[test]
     fn reclaim_and_the_reclaimer_free_a_range_a_block_held_across_its_replacement() {
-        let (mut node, controls) = foreign(ParamRange::of(0.0, 1.0));
+        let (mut node, controls) = foreign(unit_line(0.0, 1.0));
         {
             // A block in progress across the range change.
             let _held = node.range.lend();
-            controls.publish_range(ParamRange::of(0.25, 0.75));
+            controls.publish_range(unit_line(0.25, 0.75));
         }
         assert_eq!(controls.lane().reclaim(), 0);
         assert_eq!(
@@ -1490,7 +1508,7 @@ mod tests {
         let mut block = controls.range.reader();
         {
             let _held = block.lend();
-            controls.publish_range(ParamRange::of(0.5, 0.75));
+            controls.publish_range(unit_line(0.5, 0.75));
         }
         assert_eq!(controls.range.retired_len(), 1, "retired, pinned");
         assert_eq!(reclaimer.reclaim(), 0);
@@ -1506,12 +1524,12 @@ mod tests {
     /// not reach the fork.
     #[test]
     fn a_plugin_lane_and_its_fork_read_the_range_set_before_them() {
-        let (mut node, controls) = foreign(ParamRange::of(0.0, 1.0));
-        controls.publish_range(ParamRange::of(0.1, 0.9));
-        assert_eq!(*node.range.lend(), ParamRange::of(0.1, 0.9));
+        let (mut node, controls) = foreign(unit_line(0.0, 1.0));
+        controls.publish_range(unit_line(0.1, 0.9));
+        assert_eq!(*node.range.lend(), unit_line(0.1, 0.9));
         let mut fork = node.fork_fresh();
-        controls.publish_range(ParamRange::of(0.2, 0.3));
-        assert_eq!(*node.range.lend(), ParamRange::of(0.2, 0.3));
-        assert_eq!(*fork.range.lend(), ParamRange::of(0.1, 0.9));
+        controls.publish_range(unit_line(0.2, 0.3));
+        assert_eq!(*node.range.lend(), unit_line(0.2, 0.3));
+        assert_eq!(*fork.range.lend(), unit_line(0.1, 0.9));
     }
 }

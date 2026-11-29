@@ -41,7 +41,7 @@ use crate::{
 };
 use dpi::Size;
 use tutti_platform::Executor;
-use tutti_plugin_types::Answer;
+use tutti_plugin_types::{Answer, ParamAskError};
 use tutti_plugin_types::{
     BlockStatus, ContentScale, EditWriter, EditorError, IpcResult, ParamWriteError, PluginFailure,
     PresetError, StateError, StateUse, edit_slots,
@@ -964,7 +964,7 @@ impl AudioBridge {
             done: Box::new(move |outcome| reply.send(finish(outcome))),
         };
         // A refused push drops the command and its reply with it: the slot is free.
-        if !self.channels.push_control(command(call)) {
+        if self.channels.push_control(command(call)).is_err() {
             return Err(Lost::Busy);
         }
         // The lane answers at the request's own deadline, so this outlasts it by
@@ -1161,11 +1161,7 @@ impl AudioBridge {
         &self,
         state_use: StateUse,
     ) -> Answer<std::result::Result<tutti_plugin_types::PluginState, StateError>> {
-        // The lane sends the flush ahead of the save and does not wait for the
-        // writes to apply: what is pending is stated beside the bytes, read
-        // before the request.
-        let pending = self.pending_edits();
-        let flush = self.request_flush();
+        let (pending, flush) = self.settled();
         self.answer_with(
             |call| ControlCommand::ask_state(SaveState { state_use }, call),
             Deadline::State,
@@ -1228,11 +1224,10 @@ impl AudioBridge {
         &self,
         param_id: ParamId,
     ) -> Answer<Option<tutti_plugin_types::PluginValue>> {
-        let pending = self
-            .pending_edits()
+        let (pending, flush) = self.settled();
+        let pending = pending
             .into_iter()
             .find_map(|(id, value)| (id == param_id).then_some(value));
-        let flush = self.request_flush();
         self.call_answer(
             GetParameter { param_id },
             Deadline::Query,
@@ -1247,19 +1242,78 @@ impl AudioBridge {
         )
     }
 
-    /// [`parameter_normalized`](Self::parameter_normalized) as an answer, filled
-    /// and bounded as [`parameters_answer`](Self::parameters_answer) is.
+    /// The writes no block has applied, stated beside an answer, and the flush
+    /// the lane sends ahead of the request: **a read or a save made after a write
+    /// sees it**. The lane does not wait for the writes to apply; what is
+    /// pending is read before the request, so a write applied between the two is
+    /// in both rather than in neither.
+    fn settled(&self) -> (Vec<(ParamId, Normalized)>, Option<Ask<bool>>) {
+        (self.pending_edits(), self.request_flush())
+    }
+
+    /// One question about a parameter, answered at the server's reply or at the
+    /// query deadline ([`Timeouts::param`](tutti_plugin_types::Timeouts::param)):
+    /// the lane's thread fills the answer, `read` takes the figure out of the
+    /// reply (`None`: the plugin has none), and a request that got no reply is
+    /// the [`ParamAskError`] that says why.
+    fn ask_parameter<M: Alone + 'static, T: Send + 'static>(
+        &self,
+        msg: M,
+        read: impl FnOnce(M::Reply) -> Option<T> + Send + 'static,
+    ) -> Answer<std::result::Result<T, ParamAskError>>
+    where
+        M::Reply: Send + 'static,
+    {
+        self.call_answer(msg, Deadline::Query, None, move |reply| {
+            Some(match reply {
+                Ok(reply) => read(reply).ok_or(ParamAskError::Unsupported),
+                Err(Lost::Crashed | Lost::Wrong) => Err(ParamAskError::Lost),
+                Err(Lost::Busy | Lost::NoAnswer { .. }) => Err(ParamAskError::Stalled),
+                Err(Lost::Server(_) | Lost::Object(_)) => Err(ParamAskError::Unsupported),
+            })
+        })
+    }
+
+    /// The plain value `value` stands for, in the plugin format's own conversion.
+    pub(crate) fn parameter_plain_answer(
+        &self,
+        param_id: ParamId,
+        value: Normalized,
+    ) -> Answer<std::result::Result<f64, ParamAskError>> {
+        self.ask_parameter(GetParameterPlain { param_id, value }, |read| read.plain)
+    }
+
+    /// The inverse of [`parameter_plain_answer`](Self::parameter_plain_answer).
     pub(crate) fn parameter_normalized_answer(
         &self,
         param_id: ParamId,
         plain: f64,
-    ) -> Answer<Option<Normalized>> {
-        self.call_answer(
-            GetParameterNormalized { param_id, plain },
-            Deadline::Query,
-            None,
-            |read| unless_refused(read).map(|read| read.ok().and_then(|read| read.value)),
-        )
+    ) -> Answer<std::result::Result<Normalized, ParamAskError>> {
+        self.ask_parameter(GetParameterNormalized { param_id, plain }, |read| {
+            read.value
+        })
+    }
+
+    /// The plugin's display string for `value`.
+    pub(crate) fn parameter_text_answer(
+        &self,
+        param_id: ParamId,
+        value: Normalized,
+    ) -> Answer<std::result::Result<String, ParamAskError>> {
+        self.ask_parameter(GetParameterText { param_id, value }, |read| read.text)
+    }
+
+    /// The value the plugin parses `text` into, asked of the audio instance
+    /// like every other parameter read.
+    pub(crate) fn parameter_value_from_text_answer(
+        &self,
+        param_id: ParamId,
+        text: &str,
+    ) -> Answer<std::result::Result<Normalized, ParamAskError>> {
+        let text = text.to_string();
+        self.ask_parameter(GetParameterValueFromText { param_id, text }, |read| {
+            read.value
+        })
     }
 
     /// Queues `command`; a full queue answers it `Busy`.
@@ -1358,51 +1412,6 @@ impl AudioBridge {
         // A read answers the plugin's own value: the writes no block has
         // applied are stated beside it ([`pending_edits`](Self::pending_edits)).
         let read = self.call(GetParameter { param_id }, Deadline::Query);
-        read.ok().and_then(|read| read.value)
-    }
-
-    /// The plain value the plugin's format converts `value` to, on one
-    /// parameter. `None` when the subprocess is gone, the request could not be
-    /// queued, or the format has no plain value for it.
-    pub(crate) fn parameter_plain(&self, param_id: ParamId, value: Normalized) -> Option<f64> {
-        let msg = GetParameterPlain { param_id, value };
-        let read = self.call(msg, Deadline::Query);
-        read.ok().and_then(|read| read.plain)
-    }
-
-    /// The inverse of [`parameter_plain`](Self::parameter_plain).
-    pub(crate) fn parameter_normalized(&self, param_id: ParamId, plain: f64) -> Option<Normalized> {
-        let msg = GetParameterNormalized { param_id, plain };
-        let read = self.call(msg, Deadline::Query);
-        read.ok().and_then(|read| read.value)
-    }
-
-    /// The plugin's display string for `value` on one parameter.
-    ///
-    /// `None` when the subprocess is gone, the request could not be queued, or
-    /// the plugin declined — all three mean there is no text, and a caller
-    /// renders the raw number.
-    pub(crate) fn parameter_text(&self, param_id: ParamId, value: Normalized) -> Option<String> {
-        let msg = GetParameterText { param_id, value };
-        let read = self.call(msg, Deadline::Query);
-        read.ok().and_then(|read| read.text)
-    }
-
-    /// The value the plugin parses `text` into.
-    ///
-    /// `None` when it cannot parse the string, on the same three failure paths
-    /// as [`parameter_text`](Self::parameter_text). A caller must leave its
-    /// field unchanged rather than substituting a fallback.
-    pub(crate) fn parameter_value_from_text(
-        &self,
-        param_id: ParamId,
-        text: &str,
-    ) -> Option<Normalized> {
-        let msg = GetParameterValueFromText {
-            param_id,
-            text: text.to_string(),
-        };
-        let read = self.call(msg, Deadline::Query);
         read.ok().and_then(|read| read.value)
     }
 }
@@ -1647,6 +1656,7 @@ mod tests {
         while bridge
             .channels
             .push_control(ControlCommand::tell(crate::CloseEditor))
+            .is_ok()
         {}
 
         assert_eq!(
@@ -1672,6 +1682,7 @@ mod tests {
         while bridge
             .channels
             .push_control(ControlCommand::tell(crate::CloseEditor))
+            .is_ok()
         {}
         assert!(
             futures_lite::future::block_on(bridge.parameters_answer()).is_none(),
@@ -1828,13 +1839,11 @@ fn preset_loaded(
 
 /// What a one-way push answers: the queue's own refusal, or a gone peer when the
 /// bridge has crashed (its queue is not tried).
-fn delivery(crashed: bool, push: impl FnOnce() -> bool) -> Result<(), PushError> {
+fn delivery(crashed: bool, push: impl FnOnce() -> Result<(), PushError>) -> Result<(), PushError> {
     if crashed {
         Err(PushError::Disconnected)
-    } else if push() {
-        Ok(())
     } else {
-        Err(PushError::Full)
+        push()
     }
 }
 
@@ -1847,8 +1856,11 @@ mod delivery_tests {
     /// queue is not even tried.
     #[test]
     fn a_push_is_queued_full_or_to_a_gone_plugin_each_by_itself() {
-        assert_eq!(delivery(false, || true), Ok(()));
-        assert_eq!(delivery(false, || false), Err(PushError::Full));
+        assert_eq!(delivery(false, || Ok(())), Ok(()));
+        assert_eq!(
+            delivery(false, || Err(PushError::Full)),
+            Err(PushError::Full)
+        );
         assert_eq!(
             delivery(true, || panic!("a dead plugin's queue is not tried")),
             Err(PushError::Disconnected)

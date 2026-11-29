@@ -638,7 +638,7 @@ messages! {
             outcome: ModeOutcome,
         };
         /// One step of a host gesture toward the plugin
-        /// ([`AnyThread::edit`](tutti_plugin_types::AnyThread::edit)): the server
+        /// ([`ParameterCalls::edit`](tutti_plugin_types::ParameterCalls::edit)): the server
         /// posts it to the plugin's list, which its main loop drains in order.
         /// Fire-and-forget; a format with no host gesture drops it.
         HostEdit {

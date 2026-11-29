@@ -467,15 +467,15 @@ pub mod types {
     };
     pub use tutti_rt::{Mint, Param, Param64, ParamCell};
     pub use tutti_units::{
-        ArcDegrees, Azimuth, Balance, Ballistics, BarCount, BeatDuration, BeatsPerCycle,
+        ArcDegrees, ArcRange, Azimuth, Balance, Ballistics, BarCount, BeatDuration, BeatsPerCycle,
         BeatsPerCycleOutOfRange, BipolarOutOfRange, BitDepth, BpmOutOfRange, CentsSpan,
         CentsSpanOutOfRange, CompressionRatio, Confidence, Correlation, Direction, Drive,
         Elevation, Feedback, FramesPerBeat, FramesPerBeatOutOfRange, FrequencyRatio,
-        FrequencyRatioOutOfRange, Gain, HoldFactor, KeyFilterSetting, Latency, Metres,
-        MetresOutOfRange, Mix, ModulationIndex, ModulationIndexOutOfRange, Moment,
-        NormalizedOutOfRange, Pan, ParamAddr, ParamKey, ParamRange, PhaseIncrement, PhaseStep,
-        PlayReading, PlaybackRate, PlaybackRateOutOfRange, Radians, ReadPosition, ReadRate,
-        Resonance, RunningPhase, SamplePosition, SampleRateOutOfRange, SampleSpan,
+        FrequencyRatioOutOfRange, Gain, HoldFactor, KeyFilterSetting, Latency, LineBounds,
+        LineRange, Metres, MetresOutOfRange, Mix, ModulationIndex, ModulationIndexOutOfRange,
+        Moment, NormalizedOutOfRange, Pan, ParamAddr, ParamKey, ParamRange, PhaseIncrement,
+        PhaseStep, PlayReading, PlaybackRate, PlaybackRateOutOfRange, Radians, ReadPosition,
+        ReadRate, Resonance, RunningPhase, SamplePosition, SampleRateOutOfRange, SampleSpan,
         SampleSpanOutOfRange, Setting, SettingKind, Speed, SpeedOutOfRange, Spread, SrcRatio,
         StereoBalance, StereoWidth, StretchFactor, SyncSetting, Tail, TimecodeFrames, Unit,
         UnitAddr, UnitParam, UnitParamOutOfRange, Velocity,
@@ -634,9 +634,9 @@ pub mod session {
     };
     #[cfg(feature = "plugin")]
     pub use tutti_session::{
-        Editor, EditorCallError, GiveUp, HangPolicy, PluginCause, PluginParam, PluginPorts,
-        PortsRefusal, Recovery, RecoveryAction, RecoveryEvent, RecoveryFailure, RecoveryPolicy,
-        ReloadCause, StateRestore, StateView,
+        Editor, EditorCallError, GiveUp, HangPolicy, ParamAnswer, PluginCause, PluginParam,
+        PluginPorts, PortsRefusal, Recovery, RecoveryAction, RecoveryEvent, RecoveryFailure,
+        RecoveryPolicy, ReloadCause, StateRestore, StateView,
     };
     #[cfg(feature = "record")]
     pub use tutti_session::{FinalizeError, PumpLoop, PumpLoopError, PumpPass};

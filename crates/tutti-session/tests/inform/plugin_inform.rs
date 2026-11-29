@@ -20,6 +20,7 @@ use tutti_session::{
     Session, WireStart,
 };
 use tutti_shared_plugin::transcript::{Kind, Transcript, find_blob};
+use tutti_units::LineRange;
 use tutti_units::{Bipolar, Normalized, ParamId, Samples};
 
 /// The shared plugin's `helper` parameter, which a host may write and which the
@@ -101,9 +102,10 @@ impl Rig {
         let helper = fx.param(HELPER);
         let source = ModulatorDecl::macro_("source", Macro(1.0));
         let mut d = Declarations::<&'static str, Graph>::default();
-        d.extend([
-            RangeDecl::new(helper.clone(), Normalized::of(0.0)..=Normalized::of(1.0)).unwrap(),
-        ]);
+        d.extend([RangeDecl::new(
+            helper.clone(),
+            LineRange::new(Normalized::of(0.0), Normalized::of(1.0)).unwrap(),
+        )]);
         d.extend([source.modulate(helper, Bipolar::of(depth))]);
         d.extend([source]);
         d.extend([Mention::new("fx").connect(MainOutput).unfaded()]);

@@ -2794,7 +2794,7 @@ impl<F: Float> Graph<F> {
             .get(&id)
             .is_some_and(|g| g.source.is_none())
             && self.editor.edge_gain(id) == Some(Gain::UNITY)
-            && self.editor.edge_gain_range(id) == Some(EdgeGain::DEFAULT_RANGE);
+            && self.editor.edge_gain_range(id) == Some(EdgeGain::default_range());
         if plain {
             self.editor.clear_edge_gain(id);
             self.sweep_gain_targets();
@@ -3260,7 +3260,7 @@ impl<F: Float> Graph<F> {
                 .set_edge_gain(id, Gain::UNITY)
                 .expect("the lane has its entry");
             self.editor
-                .set_edge_gain_range(id, EdgeGain::DEFAULT_RANGE)
+                .set_edge_gain_range(id, EdgeGain::default_range())
                 .expect("the lane has its entry");
             true
         } else {

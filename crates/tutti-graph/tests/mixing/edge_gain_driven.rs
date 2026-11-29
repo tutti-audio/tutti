@@ -20,10 +20,9 @@ use tutti_buffers::MaxBlock;
 use tutti_graph::{
     CompileError, Edge, EdgeId, Editor, EventOutputPort, ForkCause, ForkSource, Forked,
     GraphInvalid, GraphSpec, InputPort, IntoNode, Node, NodeKey, NodeParts, OutputPort, PortSink,
-    PortSource, Prepare, RenderMode, Topology, Unforkable, ValidGraph, compile,
+    PortSource, Prepare, RangeView, RenderMode, Topology, Unforkable, ValidGraph, compile,
 };
-use tutti_units::ParamRange;
-use tutti_units::{Gain, SampleRate, Samples, Tail};
+use tutti_units::{Gain, LineRange, SampleRate, Samples, Tail};
 
 const BLOCK: usize = 32;
 const PERIOD: u64 = 16;
@@ -87,7 +86,7 @@ struct Rig {
     at: Where,
     sink: u64,
     /// The range a harness starts a lane with.
-    range: Option<(EdgeId, ParamRange)>,
+    range: Option<(EdgeId, LineRange<Gain>)>,
 }
 
 impl Rig {
@@ -229,7 +228,7 @@ fn a_driven_lane_renders_the_analytic_weight() {
 fn a_driven_lane_is_clamped_to_its_range() {
     let mut rig = Rig::new(&[dc(1.0), driver(0)], &[1], Where::Output);
     let id = rig.drive(1, 2);
-    rig.range = Some((id, ParamRange::of(0.0, 0.5)));
+    rig.range = Some((id, common::gain_line(0.0, 0.5)));
     let got = render_both(&rig, 4);
     for (n, &g) in got.iter().enumerate() {
         let w = stepped(n, 0).expect("step").clamp(0.0, 0.5);
@@ -254,7 +253,7 @@ fn narrowing_a_driven_lanes_range_clamps_the_value_and_leaves_the_base() {
         let w = stepped(n, 0).expect("step");
         assert_eq!(g.to_bits(), (0.0 + w * 1.0).to_bits(), "frame {n}");
     }
-    harness.set_edge_gain_range(id, ParamRange::of(0.0, 0.5));
+    harness.set_edge_gain_range(id, common::gain_line(0.0, 0.5));
     let narrowed = run(&mut harness, 4);
     for (i, &g) in narrowed.iter().enumerate() {
         let w = stepped(2 * BLOCK + i, 0).expect("step").clamp(0.0, 0.5);
@@ -646,9 +645,9 @@ fn a_source_is_structural_and_a_range_is_a_control() {
     assert_eq!(driven.gain_ports().len(), 1);
     assert!(reader.same_cell(&ed.edge_gain_range_cell(id).expect("cell")));
 
-    ed.set_edge_gain_range(id, ParamRange::of(-1.0, 1.0))
+    ed.set_edge_gain_range(id, common::gain_line(-1.0, 1.0))
         .expect("an edge with an entry");
-    assert_eq!(reader.current(), ParamRange::of(-1.0, 1.0));
+    assert_eq!(reader.current(), RangeView::Line { lo: -1.0, hi: 1.0 });
     ed.commit().expect("commits");
     assert!(
         std::sync::Arc::ptr_eq(&driven, ed.base().expect("a plan")),

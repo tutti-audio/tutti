@@ -103,6 +103,7 @@ enum measured::LatencyVerdict
 enum measured::NotChecked
 enum measured::TailVerdict
 enum note_expression::NoteExpressionType
+enum param_calls::ParamAskError
 enum param_edit::ParamEdit
 enum param_mapping::PlainMap
 enum param_unit::ParamUnit
@@ -648,6 +649,7 @@ fn written_values::WrittenValues::new
 fn written_values::WrittenValues::record
 fn written_values::WrittenValues::recorded
 macro contract::mapping_contract
+macro fake::no_parameter_rows
 mod bundle
 mod contract
 mod contract::cases
@@ -780,6 +782,9 @@ trait hosting::EditorWindow
 trait hosting::InProcess
 trait hosting::OutOfProcess
 trait hosting::Reopen
+trait param_calls::InProcessParams
+trait param_calls::OutOfProcessParams
+trait param_calls::ParameterCalls
 trait param_mapping::ParamMapping
 trait param_unit::PlainUnit
 type bridge_error::IpcResult
