@@ -46,7 +46,7 @@ pub struct MidiKeys {
 }
 
 impl MidiKeys {
-    /// The helpers over `writer` (from `Graph::open_event_inlet` or
+    /// The helpers over `writer` (from `Session::event_inlet_writer` or
     /// `EventInletNode::pair`, opened with [`LIVE_INLET_CAPACITY`]), sending on
     /// `group`: the one Group of sixteen channels an instrument plays
     /// (`MidiGroup::FIRST` for the first).

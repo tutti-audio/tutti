@@ -88,7 +88,7 @@ forks_by_clone!(Const, Osc, Through, Split, Sink);
 /// is not an [`Amplitude`] (a gain, floored at zero), and it is multiplied onto
 /// nothing, so it is not any other control either. It is the signal itself —
 /// the thing the unit newtypes describe properties *of*.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Const {
     values: Vec<f32>,
 }
@@ -172,7 +172,7 @@ fn naive(wave: OscillatorWave, phase: Phase) -> f64 {
 ///
 /// **Starts at the placeholder [`SampleRate::DEFAULT`]** until it is
 /// prepared ([`Node::prepare`], which a graph does at insert).
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Osc {
     waveform: OscillatorWave,
     frequency: Hz,
@@ -292,7 +292,7 @@ impl Node for Osc {
 ///
 /// The node a test uses where it needs *a* node of a given width and no
 /// processing: a sink port to declare wiring into, a stand-in for a track.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Through {
     layout: ChannelLayout,
 }
@@ -331,7 +331,7 @@ impl Node for Through {
 }
 
 /// A fan-out node: one input copied to every channel of `layout`.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Split {
     layout: ChannelLayout,
 }
@@ -369,7 +369,7 @@ impl Node for Split {
 }
 
 /// A sink node: `N` inputs, no outputs; consumes whatever is wired into it.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Sink {
     layout: ChannelLayout,
 }

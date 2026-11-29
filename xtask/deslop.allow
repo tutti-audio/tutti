@@ -404,7 +404,6 @@ field-leak tutti_voicing::channel::ChannelState::bend
 field-leak tutti_voicing::channel::ChannelState::glide_from
 field-leak tutti_voicing::channel::ChannelState::last_key
 field-leak tutti_voicing::channel::ChannelState::legato
-field-leak tutti_voicing::channel::ChannelState::portamento
 field-leak tutti_voicing::channel::ChannelState::pressure
 field-leak tutti_voicing::channel::ChannelState::tuning_bank
 field-leak tutti_voicing::channel::ChannelState::tuning_program
@@ -461,6 +460,7 @@ shallow-module tutti_rt::gauge
 shallow-module tutti_rt::pos_ring
 shallow-module tutti_rt::ring
 shallow-module tutti_sampler::voice::node_config
+shallow-module tutti_session::graph
 shallow-module tutti_session::patch::modulation
 shallow-module tutti_session::session::parts
 shallow-module tutti_session::value::batch

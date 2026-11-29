@@ -27,7 +27,8 @@ fn inlet_process_is_allocation_free() {
     let mut node = Direct::new(node, SampleRate::SR_48K, 64);
 
     for _ in 0..2048 {
-        prod.push_interleaved(Interleaved::new(&[0.2, 0.2], prod.layout()).unwrap());
+        prod.push_interleaved(Interleaved::new(&[0.2, 0.2], prod.layout()).unwrap())
+            .expect("the reader is held");
     }
     for _ in 0..8 {
         node.block();

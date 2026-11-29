@@ -206,7 +206,8 @@ mod vst2 {
             )
             .expect("the in-process VST2 loads");
         s.graph().connect(node, MainOutput).unwrap();
-        let (inlet, mut writer) = s.graph().open_event_inlet(EventCapacity::of(512));
+        let (inlet_node, mut writer) = tutti_graph::EventInletNode::pair(EventCapacity::of(512));
+        let inlet = s.graph().add(inlet_node);
         s.graph()
             .connect(inlet.event_output(0), node.event_input(0))
             .unwrap();

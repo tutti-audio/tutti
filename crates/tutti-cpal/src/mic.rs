@@ -625,7 +625,11 @@ impl<F: Float> Capture<F> {
             let Ok(pushed) = Interleaved::new(pushed, selected) else {
                 continue;
             };
-            self.writer.push_interleaved(pushed);
+            // The reader is gone (the input was removed): the rest of the
+            // block has nowhere to go.
+            if self.writer.push_interleaved(pushed).is_err() {
+                break;
+            }
         }
     }
 }

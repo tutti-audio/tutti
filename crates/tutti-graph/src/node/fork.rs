@@ -13,6 +13,7 @@ use tutti_units::{Gain, SampleRate};
 
 use crate::NodeKey;
 use crate::{Edge, FeedbackFrom, InputPort, OutputPort, PortSink, PortSource, Topology};
+use crate::{HostValues, Initials, NodeConfig};
 
 use crate::CompileError;
 use crate::RenderMode;
@@ -686,6 +687,30 @@ impl<F: Float, N: Node<F> + Clone + Send + 'static> IntoNode<F> for ForkByClone<
     fn into_parts(self) -> NodeParts<(), F> {
         let fork = CloneFork(self.0.clone());
         NodeParts::new(Box::new(self.0), (), Some(Box::new(fork)), None)
+    }
+}
+
+/// A plain node is its own config: `build` clones it, [`same_structure`](NodeConfig::same_structure)
+/// is `==`, and it gives no initial values.
+///
+/// The comparison is between the kept declaration and the new one, never the
+/// running node, which a declaration never is. A node whose `PartialEq` is not
+/// reflexive (a NaN field) is rebuilt by every patch that declares it; a
+/// session refuses a declaration that is not equal to itself. A node that needs
+/// a float in its structure writes a config, whose initials are checked.
+impl<F: Float, N: Node<F> + Clone + PartialEq + Send + 'static> NodeConfig<F> for ForkByClone<N> {
+    type Node = Self;
+
+    fn build(&self, _: &HostValues) -> Self {
+        self.clone()
+    }
+
+    fn same_structure(&self, other: &Self) -> bool {
+        self.0 == other.0
+    }
+
+    fn initials(&self) -> Initials {
+        Initials::default()
     }
 }
 
