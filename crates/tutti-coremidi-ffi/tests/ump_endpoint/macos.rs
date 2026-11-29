@@ -300,6 +300,7 @@ pub(crate) fn an_endpoint_receives_what_is_sent_to_its_destination() {
         .expect("the message sent to the destination arrives")
         != jr()
     {}
+    drop(endpoint);
 }
 
 /// What the sender publishes reaches an input port connected to the endpoint's
