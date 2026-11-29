@@ -456,6 +456,13 @@ pub(crate) struct Kept<K, F: PatchFloat> {
     lends: BTreeMap<K, Lend>,
     /// The modulation the last patch declared.
     mods: KeptMods<K>,
+    /// The key of each node of `nodes` and of each part of `instruments`: the
+    /// reverse of `nodes`, written and removed with it.
+    names: BTreeMap<NodeKey, K>,
+    /// The entries `names` lost since the last update ended: a node a patch
+    /// removed still has its key for the events of the update that reports its
+    /// removal.
+    leaving: BTreeMap<NodeKey, K>,
 }
 
 /// Why [`Session::inlet_writer`] or [`Session::event_inlet_writer`] lent no
@@ -500,6 +507,61 @@ impl<K, F: PatchFloat> Kept<K, F> {
     }
 }
 
+impl<K: Ord + Clone, F: PatchFloat> Kept<K, F> {
+    /// Keeps `stored` under `key`: the node's name is written with it, and the
+    /// node it replaces (a re-add) leaves.
+    fn store(&mut self, key: K, stored: Stored<F>) {
+        self.names.insert(stored.node, key.clone());
+        if let Some(old) = self.nodes.insert(key, stored) {
+            self.leave(old.node);
+        }
+    }
+
+    /// Takes the node under `key` out of the record: its name leaves.
+    fn take(&mut self, key: &K) -> Option<Stored<F>> {
+        let stored = self.nodes.remove(key)?;
+        self.leave(stored.node);
+        Some(stored)
+    }
+
+    /// Takes the queue and strip of `key` out of the record: their names leave.
+    fn take_parts(&mut self, key: &K) -> Option<Parts> {
+        let parts = self.instruments.remove(key)?;
+        for node in parts.nodes() {
+            self.leave(node);
+        }
+        Some(parts)
+    }
+
+    /// Writes the names of the queue and strip of the instrument `key`.
+    #[cfg(feature = "midi")]
+    fn keep_parts(&mut self, key: K, parts: Parts) {
+        for node in parts.nodes() {
+            self.names.insert(node, key.clone());
+        }
+        self.instruments.insert(key, parts);
+    }
+
+    /// Moves `node`'s name to the entries that leave with the update's events.
+    fn leave(&mut self, node: NodeKey) {
+        if let Some(key) = self.names.remove(&node) {
+            self.leaving.insert(node, key);
+        }
+    }
+
+    /// The key `node` was declared under, as a part of an instrument or a
+    /// node a patch just removed: `None` for a node no key names.
+    pub(crate) fn name_of(&self, node: NodeKey) -> Option<K> {
+        self.names.get(&node).or(self.leaving.get(&node)).cloned()
+    }
+
+    /// Forgets the names of the nodes removed before this update ended: their
+    /// events were handed over.
+    pub(crate) fn forget_leaving(&mut self) {
+        self.leaving.clear();
+    }
+}
+
 impl<K: Ord, F: PatchFloat> Kept<K, F> {
     /// The node `key` names at a wire's end.
     fn at(&self, key: &K, role: Role) -> NodeKey {
@@ -519,6 +581,8 @@ impl<K, F: PatchFloat> Default for Kept<K, F> {
             wires: BTreeMap::new(),
             sections: BTreeMap::new(),
             mods: KeptMods::default(),
+            names: BTreeMap::new(),
+            leaving: BTreeMap::new(),
         }
     }
 }
@@ -824,10 +888,10 @@ impl<K: AppKey, C: Clock> Session<K, C> {
             .collect();
         drop(seen);
         for key in gone {
-            let Some(stored) = kept.nodes.remove(&key) else {
+            let Some(stored) = kept.take(&key) else {
                 continue;
             };
-            if let Some(parts) = kept.instruments.remove(&key) {
+            if let Some(parts) = kept.take_parts(&key) {
                 self.take_out_parts(&parts, stored.declaration.fading);
             }
             kept.lends.remove(&key);
@@ -1150,7 +1214,7 @@ impl<K: AppKey, C: Clock> Session<K, C> {
                 if let (Some(parts), Some(main)) = (parts, main) {
                     self.add_parts(kept, key.clone(), id, main, parts);
                 }
-                kept.nodes.insert(
+                kept.store(
                     key,
                     Stored {
                         node: id,
@@ -1160,11 +1224,11 @@ impl<K: AppKey, C: Clock> Session<K, C> {
             }
             Fate::Readd(mut built) => {
                 // Taking out a node that is gone finds nothing.
-                if let Some(old) = kept.nodes.get(&key) {
-                    if let Some(parts) = kept.instruments.remove(&key) {
+                if let Some(old) = kept.take(&key) {
+                    if let Some(parts) = kept.take_parts(&key) {
                         self.take_out_parts(&parts, old.declaration.fading);
                     }
-                    self.take_out(old);
+                    self.take_out(&old);
                 }
                 kept.lends.remove(&key);
                 if let Some(writer) = built.lend.take() {
@@ -1177,7 +1241,7 @@ impl<K: AppKey, C: Clock> Session<K, C> {
                     self.add_parts(kept, key.clone(), id, main, parts);
                 }
                 patched.readded.push(key.clone());
-                kept.nodes.insert(
+                kept.store(
                     key,
                     Stored {
                         node: id,

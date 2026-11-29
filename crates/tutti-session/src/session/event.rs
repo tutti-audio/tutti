@@ -8,9 +8,19 @@ use tutti_units::SampleRate;
 use crate::{BusInputPort, ChannelEdge, EventEdge, MainOutputReader, Problem, ReplaceRefused};
 
 /// Something an [`update`](crate::Session::update) found for the host.
+///
+/// `K` is the app's key ([`AppKey`](crate::AppKey)): a variant that names a
+/// node names it by the key the patch declared it under. The session's own
+/// parts push the same events subject to a graph key (`SessionEvent<NodeKey>`)
+/// and the session maps each to `K` once, where it hands the events over. A
+/// node no key names (the session's click, sync-out, MIDI clip, transform and
+/// port nodes, a node added to the graph by hand) is never the subject of such
+/// a variant: a drop of events on one is counted in
+/// [`EventsDroppedElsewhere`](Self::EventsDroppedElsewhere), and a replacement
+/// of one is not reported.
 #[derive(Debug)]
 #[non_exhaustive]
-pub enum SessionEvent {
+pub enum SessionEvent<K = &'static str> {
     /// The graph's edits could not be committed: the plan sent last keeps
     /// playing. Each update tries again; a refusal is reported once, until a
     /// commit is sent or it fails another way.
@@ -24,28 +34,27 @@ pub enum SessionEvent {
     /// that shows plugin delay re-reads them on it. It is
     /// [`CommitRefused`](Self::CommitRefused)'s success.
     Committed,
-    /// A [`replace`](crate::Graph::replace) that waited out a re-prepare
-    /// swapped its node in: the key the call returned reaches the incoming
-    /// node's values. Sent only for a swap that was deferred; one made at the
-    /// call sends nothing.
+    /// A swap of a declared node's structure that waited out a re-prepare
+    /// landed: the incoming node's values are reachable at the key. Sent only
+    /// for a swap that was deferred; one made at the call sends nothing.
     Replaced {
-        /// The node it swapped behind.
-        node: NodeKey,
+        /// The key of the node it swapped behind.
+        key: K,
     },
     /// A replacement that waited out a re-prepare was refused when it was
     /// retried (the graph is poisoned): the incoming node was dropped.
     ReplaceFailed {
-        /// The node it was to swap behind.
-        node: NodeKey,
+        /// The key of the node it was to swap behind.
+        key: K,
         /// Why.
         refused: ReplaceRefused,
     },
-    /// A node was removed while a [`replace`](crate::Graph::replace) of it
-    /// waited out a re-prepare: the waiting replacement was dropped with its
-    /// incoming node, one event for each.
+    /// A node was removed while a swap of it waited out a re-prepare: the
+    /// waiting replacement was dropped with its incoming node, one event for
+    /// each.
     ReplaceDropped {
-        /// The node that was removed.
-        node: NodeKey,
+        /// The key the removed node was declared under.
+        key: K,
     },
     /// A node re-inserted with a narrower shape (a plugin whose ports changed,
     /// a node re-declared at a new width) lost wiring to the ports it no
@@ -102,14 +111,18 @@ pub enum SessionEvent {
     /// sum over the blocks of the update. A note-off refused and sent again
     /// later counts as refused.
     ///
+    /// Only a node a patch declared is named: the losses at the ports of any
+    /// other node are counted in
+    /// [`EventsDroppedElsewhere`](Self::EventsDroppedElsewhere).
+    ///
     /// `port` is `None` for a loss no output port owns. The graph's total is
     /// [`BlockCounts::dropped_events`](tutti_engine::BlockCounts::dropped_events), exact
     /// where this is per port: a block that loses at more than 64 places, or
     /// a host that does not run `Collect` for long enough to fill a ring of
     /// 256 entries, leaves some out here and not there.
     EventsDropped {
-        /// The node.
-        node: NodeKey,
+        /// The key of the node.
+        key: K,
         /// Its event output port, `None` for a loss the node had that no
         /// output port owns: events a plugin took in and did not deliver, a
         /// scheduled command that did not fit.
@@ -120,9 +133,10 @@ pub enum SessionEvent {
         /// again): `count - recovered` never arrived, summed over updates.
         recovered: u64,
     },
-    /// Events the graph lost that no [`EventsDropped`](Self::EventsDropped)
-    /// names: a merge's, and those a block that lost at more than 64 places
-    /// or a full report ring left out. The count since the last update.
+    /// Events the graph lost at ports no declared key names: those of a node
+    /// the session made for itself or the host added by hand, a merge's, and
+    /// those a block that lost at more than 64 places or a full report ring
+    /// left out. The count since the last update, in one event.
     EventsDroppedElsewhere(u64),
     /// The engine rendered silence for blocks it could not render: an
     /// **audible dropout** (the listener hears a gap, and a heard tap or
@@ -165,7 +179,7 @@ pub enum SessionEvent {
     /// The sound card or its devices: a device that came or went, a
     /// restart wanted, done or failed ([`DeviceEvent`](crate::DeviceEvent)).
     #[cfg(feature = "device")]
-    Device(crate::DeviceEvent),
+    Device(crate::DeviceEvent<K>),
     /// A modulation problem (design 015 §4.7), the one type
     /// [`ModState::problems`](crate::ModState::problems) lists. Reported
     /// once: a refusal when it starts or changes (the problems list holds it
@@ -184,7 +198,7 @@ pub enum SessionEvent {
     /// new tail) and every transition of its life (died, reloading, recovered,
     /// gave up). See [`PluginEvent`](crate::PluginEvent).
     #[cfg(feature = "plugin")]
-    Plugin(crate::PluginEvent),
+    Plugin(crate::PluginEvent<K>),
     /// A reading of one of the session's peers changed. See
     /// [`PeerEvent`](crate::PeerEvent).
     Peer(crate::PeerEvent),
@@ -212,4 +226,101 @@ pub enum SessionEvent {
         /// The main output's topology the reader was opened for.
         topology: ChannelTopology,
     },
+}
+
+/// The events as the session's parts push them: their node subject is the
+/// graph's key. [`Session`](crate::Session) maps each to the app's key once,
+/// where it hands them over.
+pub(crate) type RawEvent = SessionEvent<NodeKey>;
+
+impl RawEvent {
+    /// This event with its node subject named by `name`, the key the patch
+    /// declared the node under, or `None` for a node no key names.
+    ///
+    /// The one place a graph key becomes an app key. A node with no key is
+    /// never the subject of a node-naming variant: events lost at its ports
+    /// become [`EventsDroppedElsewhere`](SessionEvent::EventsDroppedElsewhere)
+    /// and its replacement is not reported.
+    pub(crate) fn named<K>(self, name: impl Fn(NodeKey) -> Option<K>) -> Option<SessionEvent<K>> {
+        Some(match self {
+            Self::Replaced { key } => SessionEvent::Replaced { key: name(key)? },
+            Self::ReplaceFailed { key, refused } => SessionEvent::ReplaceFailed {
+                key: name(key)?,
+                refused,
+            },
+            Self::ReplaceDropped { key } => SessionEvent::ReplaceDropped { key: name(key)? },
+            Self::EventsDropped {
+                key,
+                port,
+                count,
+                recovered,
+            } => match name(key) {
+                Some(key) => SessionEvent::EventsDropped {
+                    key,
+                    port,
+                    count,
+                    recovered,
+                },
+                None => SessionEvent::EventsDroppedElsewhere(count),
+            },
+            #[cfg(feature = "plugin")]
+            Self::Plugin(event) => SessionEvent::Plugin(crate::PluginEvent {
+                key: name(event.key)?,
+                change: event.change,
+            }),
+            #[cfg(feature = "device")]
+            Self::Device(event) => SessionEvent::Device(event.named(name)?),
+            Self::CommitRefused(refused) => SessionEvent::CommitRefused(refused),
+            Self::Committed => SessionEvent::Committed,
+            Self::Unwired {
+                node,
+                edges,
+                event_edges,
+                bus_edges,
+            } => SessionEvent::Unwired {
+                node,
+                edges,
+                event_edges,
+                bus_edges,
+            },
+            Self::Rewired { node, was, now } => SessionEvent::Rewired { node, was, now },
+            Self::EventsDroppedElsewhere(count) => SessionEvent::EventsDroppedElsewhere(count),
+            Self::BlocksSilenced(count) => SessionEvent::BlocksSilenced(count),
+            Self::OutputRoutingRefused(error) => SessionEvent::OutputRoutingRefused(error),
+            Self::RateChanged { from, to } => SessionEvent::RateChanged { from, to },
+            Self::Fault(fault) => SessionEvent::Fault(fault),
+            Self::Modulation(problem) => SessionEvent::Modulation(problem),
+            #[cfg(feature = "midi")]
+            Self::Midi(event) => SessionEvent::Midi(event),
+            Self::Peer(event) => SessionEvent::Peer(event),
+            Self::MainOutputReaderReopened { id, topology } => {
+                SessionEvent::MainOutputReaderReopened { id, topology }
+            }
+        })
+    }
+
+    /// `events` named by `name`, appended to `out`, with every loss counted
+    /// elsewhere summed into one [`EventsDroppedElsewhere`](SessionEvent::EventsDroppedElsewhere)
+    /// at the place of the first.
+    pub(crate) fn hand_over<K>(
+        events: Vec<Self>,
+        name: impl Fn(NodeKey) -> Option<K>,
+        out: &mut Vec<SessionEvent<K>>,
+    ) {
+        let mut elsewhere: Option<(usize, u64)> = None;
+        for event in events.into_iter().filter_map(|event| event.named(&name)) {
+            if let SessionEvent::EventsDroppedElsewhere(count) = event {
+                let (_, sum) = elsewhere.get_or_insert((out.len(), 0));
+                *sum += count;
+                if *sum == count {
+                    out.push(SessionEvent::EventsDroppedElsewhere(0));
+                }
+            } else {
+                out.push(event);
+            }
+        }
+        if let Some((at, sum)) = elsewhere {
+            out[at] = SessionEvent::EventsDroppedElsewhere(sum);
+        }
+    }
 }

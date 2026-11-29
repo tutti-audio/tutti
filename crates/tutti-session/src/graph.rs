@@ -1241,7 +1241,8 @@ impl Graph {
     ///
     /// It always lands, as [`replace`](Self::replace)'s does: now, or on the
     /// first update after a re-prepare resumes
-    /// ([`SessionEvent::Replaced`](crate::SessionEvent::Replaced)).
+    /// ([`SessionEvent::Replaced`](crate::SessionEvent::Replaced), for a node a
+    /// patch declared).
     ///
     /// Unlike [`replace`](Self::replace), the key keeps naming the outgoing
     /// plugin while the swap waits: writes through it reach the outgoing
@@ -1584,11 +1585,13 @@ impl<F: Float> Graph<F> {
     /// first update that finds the graph resumed swaps it in and reports
     /// [`SessionEvent::Replaced`](crate::SessionEvent::Replaced), or
     /// [`SessionEvent::ReplaceFailed`](crate::SessionEvent::ReplaceFailed)
-    /// when the shapes then turn out to differ under a fade. A replacement
+    /// when the shapes then turn out to differ under a fade; a node no patch
+    /// declared is swapped and reported nothing. A replacement
     /// asked for while another of the same node waits waits behind it, so the
     /// later one still wins. [`Session::remove`](crate::Session::remove) drops a waiting
     /// replacement and reports it
-    /// ([`SessionEvent::ReplaceDropped`](crate::SessionEvent::ReplaceDropped)).
+    /// ([`SessionEvent::ReplaceDropped`](crate::SessionEvent::ReplaceDropped),
+    /// for a node a patch declared).
     ///
     /// **The returned key names the incoming node from the call on**, also
     /// while it waits: its params are addressed at once, so a write through

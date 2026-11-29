@@ -431,14 +431,14 @@ impl FollowCx<'_> {
         &self,
         follower: FollowKind,
         cause: UnfollowCause,
-        out: &mut Vec<crate::SessionEvent>,
+        out: &mut Vec<crate::RawEvent>,
     ) {
         out.push(ended(self.bases, self.settings, &self.meter, follower, cause).into());
     }
 
     /// Places what was heard at the next block start and publishes the new
     /// maps. The events say what was applied.
-    pub(crate) fn apply(&self, heard: &[Followed], out: &mut Vec<crate::SessionEvent>) {
+    pub(crate) fn apply(&self, heard: &[Followed], out: &mut Vec<crate::RawEvent>) {
         if heard.is_empty() {
             return;
         }
@@ -449,12 +449,7 @@ impl FollowCx<'_> {
 
     /// Steps the tempo to each of `tempos` on the beat the transport reaches at
     /// its frame.
-    fn apply_tempos(
-        &self,
-        tempos: &[(Bpm, Frame)],
-        stand: &Stand,
-        out: &mut Vec<crate::SessionEvent>,
-    ) {
+    fn apply_tempos(&self, tempos: &[(Bpm, Frame)], stand: &Stand, out: &mut Vec<crate::RawEvent>) {
         for &(tempo, frame) in tempos {
             let beat = stand.beat_at(&self.settings.tempo_map(), frame);
             self.apply_at(&[Followed::Tempo(tempo)], beat, out);
@@ -464,7 +459,7 @@ impl FollowCx<'_> {
     /// As [`apply`](Self::apply), placing each change at `beat`. Each change
     /// is kept as a step over the base, then laid over the map in force, which
     /// is published once.
-    fn apply_at(&self, heard: &[Followed], beat: Beat, out: &mut Vec<crate::SessionEvent>) {
+    fn apply_at(&self, heard: &[Followed], beat: Beat, out: &mut Vec<crate::RawEvent>) {
         let (tempo_before, meter_before) = (self.settings.tempo_map(), self.meter.current());
         let (mut tempo, mut meter) = (Arc::clone(&tempo_before), Arc::clone(&meter_before));
         for change in heard {
@@ -729,8 +724,8 @@ fn lay<S: Source>(
     kind: ClockKind,
     rolling: bool,
     poll: &Poll<'_>,
-    out: &mut Vec<crate::SessionEvent>,
-    mut other: impl FnMut(S::Event, &mut Vec<crate::SessionEvent>),
+    out: &mut Vec<crate::RawEvent>,
+    mut other: impl FnMut(S::Event, &mut Vec<crate::RawEvent>),
 ) -> Vec<Placed> {
     let Poll {
         stand, tempo, map, ..
@@ -850,7 +845,7 @@ impl ClockFollow {
     pub(crate) fn heard(
         &mut self,
         cx: &FollowCx<'_>,
-        out: &mut Vec<crate::SessionEvent>,
+        out: &mut Vec<crate::RawEvent>,
     ) -> Vec<Placed> {
         let rate = self.tap.rate();
         let instant = |frame: Frame| frame.to_seconds(rate);
@@ -922,8 +917,8 @@ fn drive<S: Source>(
     arrived: &[(Ump, Seconds)],
     was_rolling: bool,
     poll: &Poll<'_>,
-    out: &mut Vec<crate::SessionEvent>,
-    other: impl FnMut(S::Event, &mut Vec<crate::SessionEvent>),
+    out: &mut Vec<crate::RawEvent>,
+    other: impl FnMut(S::Event, &mut Vec<crate::RawEvent>),
 ) -> (Vec<Placed>, bool) {
     let Poll {
         stand, map, now, ..
@@ -972,7 +967,7 @@ impl MachineFollow {
     pub(crate) fn heard(
         &mut self,
         cx: &FollowCx<'_>,
-        out: &mut Vec<crate::SessionEvent>,
+        out: &mut Vec<crate::RawEvent>,
     ) -> Vec<ClockAction> {
         let mut events = Vec::new();
         for event in self.tap.heard() {

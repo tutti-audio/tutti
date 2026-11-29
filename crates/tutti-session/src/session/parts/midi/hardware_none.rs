@@ -12,6 +12,7 @@ use tutti_buffers::Float;
 use tutti_units::{SampleRate, Samples};
 
 use super::MidiNodes;
+use crate::RawEvent;
 use crate::SessionEvent;
 use crate::builder::Parts;
 use crate::graph::Graph;
@@ -42,7 +43,7 @@ impl Hardware {
         _: Option<&MidiNodes>,
         _: &mut Graph<F>,
         _: Instant,
-        _: &mut Vec<SessionEvent>,
+        _: &mut Vec<RawEvent>,
     ) -> bool {
         false
     }

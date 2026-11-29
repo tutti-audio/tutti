@@ -19,6 +19,7 @@ pub use declared::LeaseError;
 pub use declared::PluginPatchError;
 pub(crate) use declared::Role;
 pub use declared::{InletLeaseError, ModProblem, ModTargetError, PatchError, Patched};
+pub(crate) use event::RawEvent;
 pub use event::SessionEvent;
 pub use main_output::MainOutputTopologyStatus;
 #[cfg(feature = "midi")]
@@ -200,7 +201,7 @@ impl<K: AppKey, C: RealTime> Session<K, C> {
 #[cfg(feature = "plugin")]
 impl<K: AppKey, C: Clock<Float = f32>> Session<K, C> {
     /// Serves the plugins: the part of a phase only an `f32` session has.
-    pub(crate) fn serve_plugins(&mut self, cx: PhaseCx, out: &mut Vec<SessionEvent>) {
+    pub(crate) fn serve_plugins(&mut self, cx: PhaseCx, out: &mut Vec<RawEvent>) {
         self.plugins_phase(cx, out);
         self.rebind_plugins(cx.main, out);
     }

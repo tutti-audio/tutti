@@ -351,6 +351,7 @@ pub use recovery::{
 pub use sampler::{OpenStream, OpenStreamError, OpenedStream, OpeningStream, SamplerError};
 #[cfg(feature = "plugin")]
 pub use session::PluginPatchError;
+pub(crate) use session::RawEvent;
 pub use session::{
     AppKey, EventTapEnd, InletLeaseError, MainOutputTopologyStatus, ModProblem, ModTargetError,
     PHASES, PatchError, Patched, Phase, PhaseCx, Session, SessionEvent, TapEndError,

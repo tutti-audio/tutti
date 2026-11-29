@@ -4,11 +4,13 @@
 //! `plugin-server`), hosted at a node over `host`.
 
 use super::host;
+use crate::RawEvent;
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::Instant;
 
 use crate::{
-    AnyPlugin, Key, PluginChange, PluginEvent, PluginParamRefusal, Session, SessionEvent,
+    AnyPlugin, Key, PhaseCx, PluginChange, PluginEvent, PluginParamRefusal, Session, SessionEvent,
     SetRefusal, UnitError, ValueError, ValueErrorKind,
 };
 use tutti_buffers::ChannelLayout;
@@ -289,7 +291,7 @@ fn session_keyed() -> (Session, Key<AnyPlugin>, Arc<Fake>, RefreshSink) {
 }
 
 /// The plugin events among `events`.
-fn plugin_events(events: Vec<SessionEvent>) -> Vec<PluginEvent> {
+fn plugin_events(events: Vec<RawEvent>) -> Vec<PluginEvent<NodeKey>> {
     events
         .into_iter()
         .filter_map(|event| match event {
@@ -299,12 +301,22 @@ fn plugin_events(events: Vec<SessionEvent>) -> Vec<PluginEvent> {
         .collect()
 }
 
+/// One update's events, subject to graph keys: the plugin is hosted on a node
+/// no key names.
+fn update_raw(s: &mut Session) -> Vec<RawEvent> {
+    let mut out = Vec::new();
+    for &phase in crate::PHASES {
+        s.run_phase_raw(phase, PhaseCx::at(Instant::now()), &mut out);
+    }
+    out
+}
+
 /// An update that starts a parameter read, the wait for its task to end, and an update
 /// that lands it; the plugin events both reported.
-fn update(s: &mut Session) -> Vec<PluginEvent> {
-    let mut reported = plugin_events(s.update());
+fn update(s: &mut Session) -> Vec<PluginEvent<NodeKey>> {
+    let mut reported = plugin_events(update_raw(s));
     super::await_tasks(s);
-    reported.extend(plugin_events(s.update()));
+    reported.extend(plugin_events(update_raw(s)));
     reported
 }
 
@@ -319,7 +331,7 @@ fn cutoff(s: &Session, node: NodeKey) -> crate::PluginParam<'_> {
     s.plugin_view(node).unwrap().params().get(CUTOFF).unwrap()
 }
 
-fn changes(events: Vec<PluginEvent>) -> Vec<PluginChange> {
+fn changes(events: Vec<PluginEvent<NodeKey>>) -> Vec<PluginChange> {
     events.into_iter().map(|e| e.change).collect()
 }
 
@@ -552,13 +564,13 @@ fn a_rescan_replaces_the_declarations_and_the_values_with_them() {
 
     // The notice is heard by this update, which submits the read; the old
     // declarations stand until the read lands, in the next update.
-    let mut events = plugin_events(s.update());
+    let mut events = plugin_events(update_raw(&mut s));
     assert!(
         s.plugin_view(node).unwrap().params().get(MODE).is_ok(),
         "not yet"
     );
     super::await_tasks(&s);
-    events.extend(plugin_events(s.update()));
+    events.extend(plugin_events(update_raw(&mut s)));
     assert!(
         changes(events)
             .iter()

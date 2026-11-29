@@ -46,8 +46,10 @@ use std::time::Duration;
 use tutti_buffers::{ChannelTopology, MaxBlock};
 use tutti_cpal::{DeviceId, DeviceSelector, SnapshotSource, TuttiDriver};
 use tutti_engine::{OutputQuantum, OutputSpec, Stopped, StreamDriver, StreamFaults, StreamLatency};
+use tutti_graph::NodeKey;
 use tutti_units::{SampleRate, Samples, Seconds};
 
+use crate::RawEvent;
 use crate::callback_size::{CallbackSize, CallbackSizeRule};
 use crate::{
     Clock, DeviceClock, DevicePolicy, DeviceWatch, Error, FollowEvent, RealTime, Result, Session,
@@ -70,7 +72,7 @@ pub struct DeviceHandle<F: SessionFloat = f32> {
     pub(crate) audio_host: tutti_cpal::AudioHost,
     /// The device watch, and what restarts reported since the last poll.
     pub(crate) watch: Option<DeviceWatch>,
-    pub(crate) events: Vec<SessionEvent>,
+    pub(crate) events: Vec<RawEvent>,
     /// What the stream's callbacks have shown of their size against the one
     /// the graph is prepared for.
     callback_size: CallbackSizeRule,
@@ -126,7 +128,7 @@ impl<F: SessionFloat> DeviceHandle<F> {
         now: tutti_platform::Instant,
         lost: bool,
         prepared: Option<OutputQuantum>,
-        out: &mut Vec<SessionEvent>,
+        out: &mut Vec<RawEvent>,
     ) {
         out.append(&mut self.events);
         self.poll_callback_size(prepared, out);
@@ -151,7 +153,7 @@ impl<F: SessionFloat> DeviceHandle<F> {
     /// none to compare. A callback longer than `MAX_FRAMES` is no size here:
     /// the engine renders its head, silences its tail and counts it
     /// (`BlockCounts::truncated`).
-    fn poll_callback_size(&mut self, prepared: Option<OutputQuantum>, out: &mut Vec<SessionEvent>) {
+    fn poll_callback_size(&mut self, prepared: Option<OutputQuantum>, out: &mut Vec<RawEvent>) {
         let device = self.device();
         let Some(prepared) = prepared else {
             self.callback_size = CallbackSizeRule::default();
@@ -840,7 +842,7 @@ pub struct DeviceLatency {
 /// [`update`](Session::update) found ([`SessionEvent::Device`]).
 #[derive(Debug)]
 #[non_exhaustive]
-pub enum DeviceEvent {
+pub enum DeviceEvent<K = &'static str> {
     /// A device is no longer listed by the host (a [`DeviceWatch`] is
     /// running). The stream's own loss is [`SessionEvent::Fault`].
     Lost {
@@ -880,20 +882,19 @@ pub enum DeviceEvent {
     RestartFailed(RestartError),
     /// An input the session added could not be reopened by a restart: it
     /// stays in the graph, silent, and is tried again at the next restart.
-    #[cfg(feature = "capture")]
+    /// Reported only by a session with feature `capture`.
     InputReopenFailed {
-        /// The input's inlet node ([`Input::node`](crate::Input::node), erased).
-        input: tutti_graph::NodeKey,
+        /// The key the input was declared under ([`InputDecl`](crate::InputDecl)).
+        input: K,
         /// Why not.
         error: Error,
     },
     /// A capture the session held ended because the session left the sound
     /// card's clock ([`Session::into_system_clock`]): the input's node stays in
     /// the graph, silent. One event for each input.
-    #[cfg(feature = "capture")]
     InputClosed {
-        /// The input's inlet node ([`Input::node`](crate::Input::node), erased).
-        input: tutti_graph::NodeKey,
+        /// The key the input was declared under ([`InputDecl`](crate::InputDecl)).
+        input: K,
     },
     /// The stream's callbacks keep changing size and settle at none, so no
     /// size the graph is prepared for lines up with them (a hosted plugin
@@ -912,8 +913,8 @@ pub enum DeviceEvent {
     OutputsListSlow(Duration),
 }
 
-impl From<DeviceEvent> for SessionEvent {
-    fn from(event: DeviceEvent) -> Self {
+impl<K> From<DeviceEvent<K>> for SessionEvent<K> {
+    fn from(event: DeviceEvent<K>) -> Self {
         Self::Device(event)
     }
 }
@@ -1046,6 +1047,32 @@ impl<K: crate::AppKey, C: Clock> Session<K, C> {
         // `Session::open_heard_tap`).
         self.output.set_device_width(spec.channels);
         Ok(())
+    }
+}
+
+impl DeviceEvent<NodeKey> {
+    /// This event with its input named by `name`, or `None` for an input no
+    /// key names.
+    pub(crate) fn named<K>(self, name: impl Fn(NodeKey) -> Option<K>) -> Option<DeviceEvent<K>> {
+        Some(match self {
+            Self::Lost { direction, id } => DeviceEvent::Lost { direction, id },
+            Self::Appeared { direction, id } => DeviceEvent::Appeared { direction, id },
+            Self::DefaultChanged { direction, id } => DeviceEvent::DefaultChanged { direction, id },
+            Self::RestartWanted(restart) => DeviceEvent::RestartWanted(restart),
+            Self::Restarted(restarted) => DeviceEvent::Restarted(restarted),
+            Self::RestartFailed(error) => DeviceEvent::RestartFailed(error),
+            Self::InputReopenFailed { input, error } => DeviceEvent::InputReopenFailed {
+                input: name(input)?,
+                error,
+            },
+            Self::InputClosed { input } => DeviceEvent::InputClosed {
+                input: name(input)?,
+            },
+            Self::CallbackSizeVaries => DeviceEvent::CallbackSizeVaries,
+            Self::OutputsListed(devices) => DeviceEvent::OutputsListed(devices),
+            Self::OutputsListFailed(error) => DeviceEvent::OutputsListFailed(error),
+            Self::OutputsListSlow(waited) => DeviceEvent::OutputsListSlow(waited),
+        })
     }
 }
 

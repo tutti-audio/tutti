@@ -51,6 +51,7 @@ use tutti_plugin_host::{RebindError, Settlement};
 use tutti_plugin_types::MainThreadMarker;
 
 use super::{PluginChange, PluginEvent, RebindState, Silence, Staged};
+use crate::RawEvent;
 use crate::graph::SwapRefused;
 use crate::{Clock, ReplaceRefused, Session, SessionEvent};
 use tutti_graph::NodeKey;
@@ -81,7 +82,7 @@ impl<K: crate::AppKey, C: Clock<Float = f32>> Session<K, C> {
     pub(crate) fn rebind_plugins(
         &mut self,
         main: Option<MainThreadMarker>,
-        out: &mut Vec<SessionEvent>,
+        out: &mut Vec<RawEvent>,
     ) {
         let nodes: Vec<NodeKey> = self
             .graph
@@ -114,7 +115,7 @@ impl<K: crate::AppKey, C: Clock<Float = f32>> Session<K, C> {
         node: NodeKey,
         state: RebindState,
         main: Option<MainThreadMarker>,
-        out: &mut Vec<SessionEvent>,
+        out: &mut Vec<RawEvent>,
     ) -> RebindState {
         let (rebinder, laid_out) = match &state {
             RebindState::Staged(_) => {
@@ -208,9 +209,9 @@ impl<K: crate::AppKey, C: Clock<Float = f32>> Session<K, C> {
     }
 }
 
-fn refused(node: NodeKey, why: PortsRefusal) -> SessionEvent {
+fn refused(node: NodeKey, why: PortsRefusal) -> RawEvent {
     SessionEvent::Plugin(PluginEvent {
-        node,
+        key: node,
         change: PluginChange::PortsRefused { why },
     })
 }

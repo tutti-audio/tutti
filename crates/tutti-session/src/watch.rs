@@ -52,6 +52,7 @@ use tutti_cpal::{
     Snapshot, SnapshotSource,
 };
 
+use crate::RawEvent;
 use crate::{DeviceEvent, DeviceRestart, SessionEvent};
 
 /// How the retries of one device are spaced.
@@ -333,7 +334,7 @@ impl DeviceWatch {
     /// device events the poll found (for a list). `None`: nothing was due.
     pub fn retry_start<T, E>(
         &mut self,
-        events: &mut Vec<SessionEvent>,
+        events: &mut Vec<RawEvent>,
         start: impl FnOnce(DeviceSelector) -> std::result::Result<T, E>,
     ) -> Option<std::result::Result<T, E>> {
         let now = Instant::now();
@@ -386,7 +387,7 @@ impl DeviceWatch {
 
     /// Takes the newest snapshot, reports what changed, and asks the policy
     /// whether to restart. Before the first snapshot nothing is decided.
-    pub fn poll(&mut self, now: Instant, out: &mut Vec<SessionEvent>) {
+    pub fn poll(&mut self, now: Instant, out: &mut Vec<RawEvent>) {
         if let Some(snapshot) = self.source.poll() {
             self.looked = true;
             for change in self.roster.apply(snapshot) {
@@ -463,7 +464,7 @@ impl OutputListing {
     }
 
     /// The event this poll has, and whether the listing is over.
-    pub(crate) fn poll(&mut self, now: Instant) -> (Option<SessionEvent>, bool) {
+    pub(crate) fn poll(&mut self, now: Instant) -> (Option<RawEvent>, bool) {
         let answer = match &mut self.state {
             ListingState::Refused(why) => why.take().map(Err),
             ListingState::Running(task) if task.is_finished() => {

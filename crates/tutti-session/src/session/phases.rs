@@ -7,6 +7,7 @@ use tutti_platform::Instant;
 use tutti_engine::OutputQuantum;
 use tutti_platform::MainThreadMarker;
 
+use super::event::RawEvent;
 use super::parts::MidiPart;
 use crate::clock::sealed::Running;
 use crate::format::Sealed;
@@ -128,20 +129,20 @@ impl<K: AppKey, C: Clock> Session<K, C> {
     /// for an update on that thread. A host whose main thread is not the OS's
     /// calls [`update_on`](Self::update_on).
     #[must_use = "the events carry faults and dropouts (a refused commit, a plugin that died, a lost block): handle them, or bind `let _events` with a reason"]
-    pub fn update(&mut self) -> Vec<SessionEvent> {
+    pub fn update(&mut self) -> Vec<SessionEvent<K>> {
         self.update_in(PhaseCx::at(Instant::now()))
     }
 
     /// [`update`](Self::update) on a thread that stands in for the main thread:
     /// a host whose UI thread is not the process's main one, or a test.
     #[must_use = "the events carry faults and dropouts (a refused commit, a plugin that died, a lost block): handle them, or bind `let _events` with a reason"]
-    pub fn update_on(&mut self, main: MainThreadMarker) -> Vec<SessionEvent> {
+    pub fn update_on(&mut self, main: MainThreadMarker) -> Vec<SessionEvent<K>> {
         let mut cx = PhaseCx::at(Instant::now());
         cx.main = Some(main);
         self.update_in(cx)
     }
 
-    pub(super) fn update_in(&mut self, cx: PhaseCx) -> Vec<SessionEvent> {
+    pub(super) fn update_in(&mut self, cx: PhaseCx) -> Vec<SessionEvent<K>> {
         let mut out = Vec::new();
         for &phase in PHASES {
             self.run_phase(phase, cx, &mut out);
@@ -151,7 +152,21 @@ impl<K: AppKey, C: Clock> Session<K, C> {
 
     /// Runs one phase, pushing what it found onto `out`. A host running the
     /// phases itself runs them in [`PHASES`] order, once each per update.
-    pub fn run_phase(&mut self, phase: Phase, cx: PhaseCx, out: &mut Vec<SessionEvent>) {
+    ///
+    /// This is where the session's events leave it: each is named by the key
+    /// its node was declared under, and the losses at ports no key names are
+    /// one [`EventsDroppedElsewhere`](SessionEvent::EventsDroppedElsewhere).
+    pub fn run_phase(&mut self, phase: Phase, cx: PhaseCx, out: &mut Vec<SessionEvent<K>>) {
+        let mut found: Vec<RawEvent> = Vec::new();
+        self.run_phase_raw(phase, cx, &mut found);
+        RawEvent::hand_over(found, |node| self.declared.name_of(node), out);
+        if phase == Phase::Reclaim {
+            self.declared.forget_leaving();
+        }
+    }
+
+    /// [`run_phase`](Self::run_phase) with the events subject to graph keys.
+    pub(crate) fn run_phase_raw(&mut self, phase: Phase, cx: PhaseCx, out: &mut Vec<RawEvent>) {
         match phase {
             Phase::Collect => {
                 // The bells wake what the audio thread rang for, and the polled
@@ -285,7 +300,7 @@ impl<K: AppKey, C: Clock> Session<K, C> {
     }
 
     /// [`commit`](Self::commit), a sent plan or a refusal pushed onto `out`: whether it sent.
-    fn commit_reporting(&mut self, out: &mut Vec<SessionEvent>) -> bool {
+    fn commit_reporting(&mut self, out: &mut Vec<RawEvent>) -> bool {
         match self.commit() {
             Committed::Sent => {
                 out.push(SessionEvent::Committed);
@@ -303,7 +318,7 @@ impl<K: AppKey, C: Clock> Session<K, C> {
 
     /// Reports the newest fault the stream raised since the last poll, if the
     /// clock has a stream. Whether the stream was lost: its device left.
-    pub(crate) fn fault_poll(&mut self, out: &mut Vec<SessionEvent>) -> bool {
+    pub(crate) fn fault_poll(&mut self, out: &mut Vec<RawEvent>) -> bool {
         self.reports.faults(Running::stream(&self.running), out)
     }
 }

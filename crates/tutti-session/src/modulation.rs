@@ -180,7 +180,7 @@ impl ModSession {
         &mut self,
         graph: &mut Graph<F>,
         now: Instant,
-        out: &mut Vec<crate::SessionEvent>,
+        out: &mut Vec<crate::RawEvent>,
     ) {
         let declared = self.patched.take_dirty();
         if self.patched.is_empty() && !self.state.applied {

@@ -20,12 +20,13 @@ use tutti_rt::Reclaim;
 use tutti_units::{SampleRate, Samples};
 
 use super::MidiNodes;
+use crate::MidiPolicy;
+use crate::RawEvent;
 use crate::builder::Parts;
 use crate::graph::Graph;
 use crate::midi::MidiState;
 use crate::midi_link::MidiLink;
 use crate::value::{Cell, SlotCell, SlotId, ValueTable};
-use crate::{MidiPolicy, SessionEvent};
 
 /// The OS MIDI layer and the identity the session presents on it.
 #[derive(Debug)]
@@ -98,7 +99,7 @@ impl Hardware {
         nodes: Option<&MidiNodes>,
         graph: &mut Graph<F>,
         now: Instant,
-        out: &mut Vec<SessionEvent>,
+        out: &mut Vec<RawEvent>,
     ) -> bool {
         self.apply_policy(nodes);
         state.midi_input_phase(self.link(), graph, now, out)

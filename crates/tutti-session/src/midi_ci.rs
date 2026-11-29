@@ -48,7 +48,7 @@ use tutti_rt::Mutex;
 use tutti_ump::MidiChannel;
 
 use crate::PeerError;
-use crate::SessionEvent;
+use crate::RawEvent;
 use crate::midi_port::{InputRequest, InputShared, Shut};
 use crate::peer::{PeerResourceId, ResourceIds};
 use reply::{PeerReply, peer_future};
@@ -1319,7 +1319,7 @@ impl Pending {
     }
 
     /// The notices of the leases that ended since the last call.
-    pub(crate) fn take_notices(&mut self) -> Vec<SessionEvent> {
+    pub(crate) fn take_notices(&mut self) -> Vec<RawEvent> {
         self.subs.take_notices()
     }
 

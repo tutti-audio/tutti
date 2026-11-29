@@ -13,10 +13,11 @@ use tutti_graph::NodeKey;
 use tutti_units::{SampleRate, Samples};
 
 use super::TransportPart;
+use crate::RawEvent;
 use crate::builder::{Options, Parts};
 use crate::graph::Graph;
 use crate::value::ValueTable;
-use crate::{Playhead, SessionEvent, TransportHandle};
+use crate::{Playhead, TransportHandle};
 
 /// No MIDI.
 #[derive(Debug)]
@@ -64,7 +65,7 @@ impl MidiPart {
         &mut self,
         _: &mut Graph<F>,
         _: Instant,
-        _: &mut Vec<SessionEvent>,
+        _: &mut Vec<RawEvent>,
     ) -> bool {
         false
     }
@@ -75,13 +76,13 @@ impl MidiPart {
         _: &TransportPart,
         _: Playhead,
         _: &mut Graph<F>,
-        _: &mut Vec<SessionEvent>,
+        _: &mut Vec<RawEvent>,
     ) -> Followed {
         Followed
     }
 
     /// Nothing was asked of the transport.
-    pub(crate) fn send_follow(_: Followed, _: &TransportHandle, _: &mut Vec<SessionEvent>) {}
+    pub(crate) fn send_follow(_: Followed, _: &TransportHandle, _: &mut Vec<RawEvent>) {}
 
     /// No inlet to place.
     pub(crate) fn set_block(&self, _: Samples, _: SampleRate) {}

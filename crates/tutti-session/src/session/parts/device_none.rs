@@ -3,7 +3,7 @@
 
 use tutti_platform::{Executor, Instant};
 
-use crate::SessionEvent;
+use crate::RawEvent;
 
 /// No output device listing.
 #[derive(Debug)]
@@ -16,5 +16,5 @@ impl DevicePart {
     }
 
     /// No listing answers.
-    pub(crate) fn poll(&mut self, _: Instant, _: &mut Vec<SessionEvent>) {}
+    pub(crate) fn poll(&mut self, _: Instant, _: &mut Vec<RawEvent>) {}
 }
