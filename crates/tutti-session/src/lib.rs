@@ -143,6 +143,7 @@ mod midi_record;
 #[cfg(feature = "midi")]
 mod midi_sink;
 mod modulation;
+mod node_facts;
 mod params;
 mod patch;
 mod peer;
@@ -321,6 +322,7 @@ use hang::HangDetector;
 pub use hang::HangPolicy;
 #[cfg(feature = "midi-hardware")]
 pub use midi_hardware::{MidiPolicy, MidiPolicyError};
+pub use node_facts::NodeFacts;
 #[cfg(feature = "midi")]
 pub use patch::InstrumentDecl;
 pub use patch::{
