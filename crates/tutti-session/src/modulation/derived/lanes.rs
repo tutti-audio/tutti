@@ -8,6 +8,7 @@ use std::sync::Arc;
 use tutti_buffers::{ChannelLayout, InterleavedMut};
 use tutti_modulation::{ControlProgram, Law, Lfo, Polarity};
 use tutti_nodes::{SvfFilterConfig, SvfType};
+use tutti_units::LineRange;
 use tutti_units::{Bipolar, Hz};
 
 use crate::{
@@ -24,7 +25,10 @@ fn patch(rate: Hz) -> Declarations<&'static str, Graph> {
     );
     let lfo = ModulatorDecl::lfo("lfo", Lfo::sine().rate(rate));
     let mut d = Declarations::default();
-    d.extend([RangeDecl::new(filter.ends().cutoff(), Hz::new(0.0)..=Hz::new(1_000.0)).unwrap()]);
+    d.extend([RangeDecl::new(
+        filter.ends().cutoff(),
+        LineRange::new(Hz::new(0.0), Hz::new(1_000.0)).unwrap(),
+    )]);
     d.extend([lfo.modulate(filter.ends().cutoff(), Bipolar::of(0.5))]);
     d.extend([lfo]);
     d.extend([Mention::new("filter").connect(MainOutput).unfaded()]);

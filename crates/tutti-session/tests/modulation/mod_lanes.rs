@@ -26,6 +26,7 @@ use tutti_session::{
     AutomateDecl, AutomationTake, KeyError, MainOutput, Mention, ModProblem, ModulatorDecl,
     NodeDecl, RangeDecl, Session, WireStart,
 };
+use tutti_units::LineRange;
 use tutti_units::{Amplitude, Beat, BeatsPerCycle, Bipolar, Gain, Hz, Samples, Seconds};
 
 // --------------------------------------------------------- export --
@@ -49,7 +50,10 @@ fn an_export_plays_a_knob_written_after_the_lanes_were_built() {
     let level = NodeDecl::new("level", LevelConfig::new().cutoff(Hz::new(500.0)));
     let lfo = ModulatorDecl::lfo("lfo", Lfo::sine().rate(Hz::new(3.0)));
     let mut d = Parts::default();
-    d.extend([RangeDecl::new(level.ends().cutoff(), Hz::new(0.0)..=Hz::new(1_000.0)).unwrap()]);
+    d.extend([RangeDecl::new(
+        level.ends().cutoff(),
+        LineRange::new(Hz::new(0.0), Hz::new(1_000.0)).unwrap(),
+    )]);
     d.extend([lfo.modulate(level.ends().cutoff(), Bipolar::of(0.3))]);
     d.extend([lfo]);
     d.extend([Mention::new("level").connect(MainOutput).unfaded()]);
@@ -107,7 +111,10 @@ fn scene(follower: bool) -> Parts {
     let kick = NodeDecl::new("kick", BurstConfig::new().from(0).to(2_400));
     let lfo = ModulatorDecl::lfo("lfo", Lfo::sine().rate(BeatsPerCycle::of(0.5)));
     let mut d = Parts::default();
-    d.extend([RangeDecl::new(level.ends().cutoff(), Hz::new(0.0)..=Hz::new(1.0)).unwrap()]);
+    d.extend([RangeDecl::new(
+        level.ends().cutoff(),
+        LineRange::new(Hz::new(0.0), Hz::new(1.0)).unwrap(),
+    )]);
     d.extend([lfo.modulate(level.ends().cutoff(), Bipolar::of(0.1))]);
     if follower {
         let follower = ModulatorDecl::follower("follower", common::meter(), &kick);
@@ -178,7 +185,10 @@ fn a_removed_feed_node_leaves_its_source_unfed() {
     let mut d = scene(true);
     let steady = NodeDecl::new("steady", LevelConfig::new().cutoff(Hz::new(0.1)));
     let one = ModulatorDecl::macro_("one", Macro(1.0));
-    d.extend([RangeDecl::new(steady.ends().cutoff(), Hz::new(0.0)..=Hz::new(1.0)).unwrap()]);
+    d.extend([RangeDecl::new(
+        steady.ends().cutoff(),
+        LineRange::new(Hz::new(0.0), Hz::new(1.0)).unwrap(),
+    )]);
     d.extend([one.modulate(steady.ends().cutoff(), Bipolar::of(0.5))]);
     d.extend([one]);
     d.extend([steady]);
@@ -227,7 +237,10 @@ fn a_knob_written_after_a_route_edit_is_the_knob() {
         let level = NodeDecl::new("level", LevelConfig::new().cutoff(Hz::new(500.0)));
         let lfo = ModulatorDecl::lfo("lfo", Lfo::sine().rate(BeatsPerCycle::of(0.5)));
         let mut d = Parts::default();
-        d.extend([RangeDecl::new(level.ends().cutoff(), Hz::new(0.0)..=Hz::new(1_000.0)).unwrap()]);
+        d.extend([RangeDecl::new(
+            level.ends().cutoff(),
+            LineRange::new(Hz::new(0.0), Hz::new(1_000.0)).unwrap(),
+        )]);
         d.extend([lfo.modulate(level.ends().cutoff(), Bipolar::of(depth))]);
         d.extend([lfo]);
         d.extend([Mention::new("level").connect(MainOutput).unfaded()]);
@@ -279,7 +292,10 @@ fn held_envelope(adsr: Adsr, also: bool) -> Parts {
     let zero = ModulatorDecl::macro_("zero", Macro(0.0));
     let mut d = Parts::default();
     for node in [&one, &two] {
-        d.extend([RangeDecl::new(node.ends().cutoff(), Hz::new(0.0)..=Hz::new(1.0)).unwrap()]);
+        d.extend([RangeDecl::new(
+            node.ends().cutoff(),
+            LineRange::new(Hz::new(0.0), Hz::new(1.0)).unwrap(),
+        )]);
     }
     d.extend([env.modulate(one.ends().cutoff(), Bipolar::of(0.5))]);
     d.extend([zero.modulate(two.ends().cutoff(), Bipolar::of(0.5))]);
@@ -475,7 +491,10 @@ fn a_note_envelope_fed_from_a_missing_event_output_is_a_problem() {
     let env =
         ModulatorDecl::note_envelope("env", common::envelope(sustain()), feed.event_output(3));
     let mut d = Parts::default();
-    d.extend([RangeDecl::new(level.ends().cutoff(), Hz::new(0.0)..=Hz::new(1.0)).unwrap()]);
+    d.extend([RangeDecl::new(
+        level.ends().cutoff(),
+        LineRange::new(Hz::new(0.0), Hz::new(1.0)).unwrap(),
+    )]);
     d.extend([env.modulate(level.ends().cutoff(), Bipolar::of(0.5))]);
     d.extend([env]);
     d.extend([Mention::new("level").connect(MainOutput).unfaded()]);
@@ -506,7 +525,10 @@ fn a_latch_take_becomes_the_automation_when_stopped() {
     let mut lane = Trajectory::new().with_range(Hz::new(0.0), Hz::new(1_000.0));
     lane.add_breakpoint(Breakpoint::new(Beat::new(0.0), Hz::new(800.0)));
     let mut d = Parts::default();
-    d.extend([RangeDecl::new(end.clone(), Hz::new(0.0)..=Hz::new(1_000.0)).unwrap()]);
+    d.extend([RangeDecl::new(
+        end.clone(),
+        LineRange::new(Hz::new(0.0), Hz::new(1_000.0)).unwrap(),
+    )]);
     d.extend([AutomateDecl::new(end.clone(), Arc::new(lane))]);
     d.extend([Mention::new("level").connect(MainOutput).unfaded()]);
     d.extend([level]);
@@ -562,8 +584,14 @@ fn a_patch_that_adds_nodes_and_their_modulation_sends_one_plan() {
     let half = ModulatorDecl::macro_("half", Macro(0.5));
     let neg = ModulatorDecl::macro_("neg", Macro(-0.5));
     let mut d = Parts::default();
-    d.extend([RangeDecl::new(level.ends().cutoff(), Hz::new(0.0)..=Hz::new(1_000.0)).unwrap()]);
-    d.extend([RangeDecl::new(wire.gain(), Gain::new(-2.0)..=Gain::new(2.0)).unwrap()]);
+    d.extend([RangeDecl::new(
+        level.ends().cutoff(),
+        LineRange::new(Hz::new(0.0), Hz::new(1_000.0)).unwrap(),
+    )]);
+    d.extend([RangeDecl::new(
+        wire.gain(),
+        LineRange::new(Gain::new(-2.0), Gain::new(2.0)).unwrap(),
+    )]);
     d.extend([offset.modulate(level.ends().cutoff(), Bipolar::of(0.25))]);
     d.extend([neg.modulate(halve.mix(), Bipolar::of(0.5))]);
     d.extend([half.modulate(wire.gain(), Bipolar::of(0.25))]);
@@ -625,7 +653,10 @@ fn a_lane_to_a_node_added_in_the_update_sends_one_plan_with_its_latency() {
     let level = NodeDecl::new("level", LevelConfig::new().cutoff(Hz::new(500.0)));
     let follower = ModulatorDecl::follower("follower", common::meter(), &late);
     let mut d = Parts::default();
-    d.extend([RangeDecl::new(level.ends().cutoff(), Hz::new(0.0)..=Hz::new(1_000.0)).unwrap()]);
+    d.extend([RangeDecl::new(
+        level.ends().cutoff(),
+        LineRange::new(Hz::new(0.0), Hz::new(1_000.0)).unwrap(),
+    )]);
     d.extend([follower.modulate(level.ends().cutoff(), Bipolar::of(0.5))]);
     d.extend([follower]);
     d.extend([Mention::new("level").connect(MainOutput).unfaded()]);
@@ -652,7 +683,10 @@ fn a_node_swapped_for_another_structure_keeps_modulating() {
             NodeDecl::new("level", LevelConfig::new().cutoff(Hz::new(knob)).tag(tag)).unfaded();
         let offset = ModulatorDecl::macro_("offset", Macro(1.0));
         let mut d = Parts::default();
-        d.extend([RangeDecl::new(level.ends().cutoff(), Hz::new(0.0)..=Hz::new(1_000.0)).unwrap()]);
+        d.extend([RangeDecl::new(
+            level.ends().cutoff(),
+            LineRange::new(Hz::new(0.0), Hz::new(1_000.0)).unwrap(),
+        )]);
         d.extend([offset.modulate(level.ends().cutoff(), Bipolar::of(0.25))]);
         d.extend([offset]);
         d.extend([Mention::new("level").connect(MainOutput).unfaded()]);
@@ -674,7 +708,8 @@ fn a_node_swapped_for_another_structure_keeps_modulating() {
     assert_holds(&mut s, 16, 650.0, "the new node, modulated");
 
     let range = s.range_of(&crate::common::declared::cutoff()).unwrap();
-    s.set(range.to(Hz::new(0.0)..Hz::new(2_000.0))).unwrap();
+    s.set(range.to(LineRange::new(Hz::new(0.0), Hz::new(2_000.0)).unwrap()))
+        .unwrap();
     let _ = s.update();
     assert_holds(&mut s, 16, 900.0, "a later range write lands");
 }
@@ -690,7 +725,10 @@ fn a_node_left_out_of_the_patch_takes_its_routes_with_it() {
         let source = NodeDecl::new("source", LevelConfig::new().cutoff(Hz::new(0.25)));
         let offset = ModulatorDecl::macro_("offset", Macro(1.0));
         let mut d = Parts::default();
-        d.extend([RangeDecl::new(kept.ends().cutoff(), Hz::new(0.0)..=Hz::new(1_000.0)).unwrap()]);
+        d.extend([RangeDecl::new(
+            kept.ends().cutoff(),
+            LineRange::new(Hz::new(0.0), Hz::new(1_000.0)).unwrap(),
+        )]);
         d.extend([offset.modulate(kept.ends().cutoff(), Bipolar::of(0.25))]);
         if both {
             d.extend([offset.modulate(gone.mix(), Bipolar::of(0.5))]);
@@ -776,7 +814,10 @@ fn a_routes_polarity_and_curve_reach_the_render() {
         let level = NodeDecl::new("level", LevelConfig::new().cutoff(Hz::new(500.0)));
         let knob = ModulatorDecl::macro_("knob", Macro(0.5));
         let mut d = Parts::default();
-        d.extend([RangeDecl::new(level.ends().cutoff(), Hz::new(0.0)..=Hz::new(1_000.0)).unwrap()]);
+        d.extend([RangeDecl::new(
+            level.ends().cutoff(),
+            LineRange::new(Hz::new(0.0), Hz::new(1_000.0)).unwrap(),
+        )]);
         d.extend([knob
             .modulate(level.ends().cutoff(), Bipolar::of(0.4))
             .polarity(polarity)
@@ -825,14 +866,12 @@ fn a_bus_strips_volume_and_balance_take_lanes() {
     let mut d = Parts::default();
     d.extend([RangeDecl::new(
         strip.ends().volume(),
-        Amplitude::new(0.0)..=Amplitude::new(1.0),
-    )
-    .unwrap()]);
+        LineRange::new(Amplitude::new(0.0), Amplitude::new(1.0)).unwrap(),
+    )]);
     d.extend([RangeDecl::new(
         strip.ends().balance(),
-        Balance::new(-1.0)..=Balance::new(1.0),
-    )
-    .unwrap()]);
+        LineRange::new(Balance::new(-1.0), Balance::new(1.0)).unwrap(),
+    )]);
     d.extend([offset.modulate(strip.ends().volume(), Bipolar::of(0.5))]);
     d.extend([offset.modulate(strip.ends().balance(), Bipolar::of(0.5))]);
     d.extend([offset]);
@@ -863,7 +902,10 @@ fn a_chorus_rate_and_a_phaser_mix_take_lanes() {
     );
     let offset = ModulatorDecl::macro_("offset", Macro(0.5));
     let mut d = Parts::default();
-    d.extend([RangeDecl::new(chorus.ends().rate(), Hz::new(0.0)..=Hz::new(1.0)).unwrap()]);
+    d.extend([RangeDecl::new(
+        chorus.ends().rate(),
+        LineRange::new(Hz::new(0.0), Hz::new(1.0)).unwrap(),
+    )]);
     d.extend([offset.modulate(chorus.ends().rate(), Bipolar::of(0.5))]);
     d.extend([offset.modulate(phaser.mix(), Bipolar::of(0.5))]);
     d.extend([offset]);
@@ -890,9 +932,8 @@ fn a_declared_synth_is_a_modulation_target() {
     let mut d = Parts::default();
     d.extend([RangeDecl::new(
         synth.ends().volume(),
-        Amplitude::new(0.0)..=Amplitude::new(1.0),
-    )
-    .unwrap()]);
+        LineRange::new(Amplitude::new(0.0), Amplitude::new(1.0)).unwrap(),
+    )]);
     d.extend([offset.modulate(synth.ends().volume(), Bipolar::of(0.25))]);
     d.extend([offset]);
     d.extend([Mention::new("synth").connect(MainOutput).unfaded()]);
@@ -921,7 +962,10 @@ fn a_follower_route_sends_exactly_one_plan() {
         let level = NodeDecl::new("level", LevelConfig::new().cutoff(Hz::new(500.0)));
         let pulse = NodeDecl::new("pulse", LevelConfig::new().cutoff(Hz::new(0.8)));
         let mut d = Parts::default();
-        d.extend([RangeDecl::new(level.ends().cutoff(), Hz::new(0.0)..=Hz::new(1_000.0)).unwrap()]);
+        d.extend([RangeDecl::new(
+            level.ends().cutoff(),
+            LineRange::new(Hz::new(0.0), Hz::new(1_000.0)).unwrap(),
+        )]);
         if follower {
             let kick = ModulatorDecl::follower("kick", common::meter(), &pulse);
             d.extend([kick.modulate(level.ends().cutoff(), Bipolar::of(0.15))]);
@@ -966,7 +1010,10 @@ fn scaled_by_polarity(scale: Option<f64>, half: Option<f64>, polarity: Polarity)
     let full = ModulatorDecl::macro_("full", Macro(1.0));
     let knob = ModulatorDecl::macro_("half", Macro(0.5));
     let mut d = Parts::default();
-    d.extend([RangeDecl::new(level.ends().cutoff(), Hz::new(0.0)..=Hz::new(1_000.0)).unwrap()]);
+    d.extend([RangeDecl::new(
+        level.ends().cutoff(),
+        LineRange::new(Hz::new(0.0), Hz::new(1_000.0)).unwrap(),
+    )]);
     let route = full.modulate(level.ends().cutoff(), Bipolar::of(0.2));
     d.extend([match scale {
         Some(depth) => route.scaled_by_polarity(&knob, Bipolar::of(depth), polarity),
@@ -1086,7 +1133,10 @@ fn a_scaled_route_from_a_key_declared_a_signal_source_is_refused() {
     let knob = ModulatorDecl::macro_("half", Macro(0.5));
     let follower = ModulatorDecl::follower("full", common::meter(), &kick);
     let mut d = Parts::default();
-    d.extend([RangeDecl::new(level.ends().cutoff(), Hz::new(0.0)..=Hz::new(1_000.0)).unwrap()]);
+    d.extend([RangeDecl::new(
+        level.ends().cutoff(),
+        LineRange::new(Hz::new(0.0), Hz::new(1_000.0)).unwrap(),
+    )]);
     d.extend([full
         .modulate(level.ends().cutoff(), Bipolar::of(0.2))
         .scaled_by(&knob, Bipolar::of(1.0))]);
@@ -1209,7 +1259,10 @@ fn an_export_renders_a_modulated_param_as_live_does() {
     let offset = ModulatorDecl::macro_("offset", Macro(1.0));
     let mut d = Parts::default();
     for node in [&written, &built] {
-        d.extend([RangeDecl::new(node.ends().cutoff(), Hz::new(0.0)..=Hz::new(10.0)).unwrap()]);
+        d.extend([RangeDecl::new(
+            node.ends().cutoff(),
+            LineRange::new(Hz::new(0.0), Hz::new(10.0)).unwrap(),
+        )]);
         d.extend([offset.modulate(node.ends().cutoff(), Bipolar::of(0.2))]);
     }
     d.extend([offset]);

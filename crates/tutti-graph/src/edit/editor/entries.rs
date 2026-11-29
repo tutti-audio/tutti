@@ -15,11 +15,10 @@ use crate::model::values::GraphValues;
 use crate::node::Node;
 use crate::node::fork::{ForkHealth, ForkSource};
 use crate::node::param::{
-    EffectiveCell, ParamIn, ParamPorts, ParamRangeCell, ParamRanges, ParamState,
+    EffectiveCell, ParamIn, ParamPorts, ParamRangeCell, ParamRanges, ParamState, RangeView,
 };
 use crate::node::wake::Wake;
 use tutti_buffers::Float;
-use tutti_units::ParamRange;
 
 /// One [`Entry`] per key that was ever placed.
 pub(super) struct Entries<F: Float>(BTreeMap<NodeKey, Entry<F>>);
@@ -237,7 +236,7 @@ impl<F: Float> Entries<F> {
     }
 
     /// Stores `range` into `at`'s cell, if a unit declaring it is staged.
-    pub(super) fn store_range(&self, at: ParamIn, range: ParamRange) {
+    pub(super) fn store_range(&self, at: ParamIn, range: RangeView) {
         if let Some(cells) = self.0.get(&at.node).and_then(|e| e.ranges.as_ref()) {
             cells.store(at.param, range);
         }

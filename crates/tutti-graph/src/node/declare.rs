@@ -15,9 +15,10 @@ use atomic_float::AtomicF64;
 
 use tutti_rt::{Param, ParamCell};
 use tutti_units::{
-    Amplitude, Azimuth, Balance, Bipolar, BitDepth, Cents, CentsSpan, CompressionRatio, Db, Drive,
-    Elevation, Feedback, Gain, HoldFactor, Hz, Metres, Mix, ModulationIndex, Normalized, Pan, Q,
-    Resonance, SampleSpan, Seconds, Semitones, Spread, StereoWidth, Unit, UnitAddr, UnitParam,
+    Amplitude, ArcRange, Azimuth, Balance, Bipolar, BitDepth, Cents, CentsSpan, CompressionRatio,
+    Db, Drive, Elevation, Feedback, Gain, HoldFactor, Hz, LineRange, Metres, Mix, ModulationIndex,
+    Normalized, Pan, ParamRange, Q, Resonance, SampleSpan, Seconds, Semitones, Spread, StereoWidth,
+    Unit, UnitAddr, UnitParam,
 };
 
 use crate::node::IntoNode;
@@ -44,10 +45,18 @@ pub trait ParamValue: Copy + PartialEq + Send + Sync + 'static + sealed::Sealed 
 
 /// A [`ParamValue`] that is a number in a unit (not a switch): what a declared
 /// range is a range of. Sealed.
-pub trait Scalar: ParamValue + Unit<Raw = f64> {}
+pub trait Scalar: ParamValue + Unit<Raw = f64> {
+    /// The range the unit takes: an [`ArcRange`] for the circular [`Azimuth`],
+    /// a [`LineRange`] of the unit for the rest.
+    type Range: Into<ParamRange> + Copy + PartialEq + std::fmt::Debug + Send + Sync + 'static;
 
-macro_rules! scalar_units {
-    ($($unit:ty),+ $(,)?) => {$(
+    /// The unit's own range that `range` is, or `None` for the other kind:
+    /// the inverse of the conversion into [`ParamRange`].
+    fn range_from(range: ParamRange) -> Option<Self::Range>;
+}
+
+macro_rules! scalar_unit {
+    ($unit:ty, $range:ty, $from:expr) => {
         impl sealed::Sealed for $unit {}
         impl ParamValue for $unit {
             fn to_cell(self) -> f64 {
@@ -57,13 +66,37 @@ macro_rules! scalar_units {
                 <$unit as Unit>::from_raw(cell)
             }
         }
-        impl Scalar for $unit {}
+        impl Scalar for $unit {
+            type Range = $range;
+
+            fn range_from(range: ParamRange) -> Option<$range> {
+                let from: fn(ParamRange) -> Option<$range> = $from;
+                from(range)
+            }
+        }
+    };
+}
+
+/// The units whose range is a line.
+macro_rules! scalar_units {
+    ($($unit:ty),+ $(,)?) => {$(
+        scalar_unit!($unit, LineRange<$unit>, |range| match range {
+            ParamRange::Line(line) => LineRange::new(
+                <$unit as ParamValue>::from_cell(line.lo()),
+                <$unit as ParamValue>::from_cell(line.hi()),
+            ),
+            ParamRange::Circular(_) => None,
+        });
     )+};
 }
 
+scalar_unit!(Azimuth, ArcRange, |range| match range {
+    ParamRange::Circular(arc) => Some(arc),
+    ParamRange::Line(_) => None,
+});
+
 scalar_units!(
     Amplitude,
-    Azimuth,
     Balance,
     BitDepth,
     Cents,

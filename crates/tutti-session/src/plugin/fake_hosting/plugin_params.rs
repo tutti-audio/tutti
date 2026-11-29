@@ -16,8 +16,9 @@ use tutti_graph::{ForkByClone, NodeKey};
 use tutti_nodes::testing::Const;
 use tutti_plugin_host::{PluginControls, PluginHandle, RefreshSink};
 use tutti_plugin_types::{
-    AnyThread, AutomationMode, AutomationModeError, Health, LinearRange, ParamFlags, ParamUnit,
-    ParameterInfo, PlainMap, PluginFailure, PluginRefresh, PluginTail, RenderMode,
+    Answer, AnyThread, AutomationMode, AutomationModeError, Health, InProcessParams, LinearRange,
+    ParamAskError, ParamFlags, ParamUnit, ParameterCalls, ParameterInfo, PlainMap, PluginFailure,
+    PluginRefresh, PluginTail, RenderMode,
 };
 use tutti_rt::Mutex;
 use tutti_units::Normalized;
@@ -86,6 +87,9 @@ pub(super) struct Fake {
     /// The plugin declares every parameter read-only now: a write is refused
     /// by name, as a plugin that flagged a parameter after the session read it.
     read_only: std::sync::atomic::AtomicBool,
+    /// While set, a text question is held: its sender waits in `text_sender`.
+    held_text: std::sync::atomic::AtomicBool,
+    text_sender: Mutex<Option<tutti_plugin_types::AnswerSender<Result<String, ParamAskError>>>>,
 }
 
 impl Fake {
@@ -139,7 +143,7 @@ impl Fake {
     }
 }
 
-impl AnyThread for Fake {
+impl ParameterCalls for Fake {
     fn parameter_descriptors(&self) -> tutti_plugin_types::Answer<Option<Vec<ParameterInfo>>> {
         tutti_plugin_types::Answer::ready(Some(self.infos.lock().clone()))
     }
@@ -188,33 +192,61 @@ impl AnyThread for Fake {
         self.edits.lock().push(edit);
         tutti_plugin_types::EditOutcome::Queued
     }
-    fn bypassed(&self, _site: tutti_plugin_types::OwnBypass) -> Option<bool> {
-        None
-    }
-    fn parameter_plain(&self, id: ParamId, value: Normalized) -> Option<f64> {
-        let (min, max) = self.range(id)?;
-        Some(min + (max - min) * value.get())
+    fn parameter_plain(
+        &self,
+        id: ParamId,
+        value: Normalized,
+    ) -> Answer<Result<f64, ParamAskError>> {
+        Answer::ready(
+            self.range(id)
+                .map(|(min, max)| min + (max - min) * value.get())
+                .ok_or(ParamAskError::Unsupported),
+        )
     }
     fn parameter_normalized(
         &self,
         id: ParamId,
         plain: f64,
-    ) -> tutti_plugin_types::Answer<Option<Normalized>> {
-        let read = || {
-            let (min, max) = self.range(id)?;
-            Some(Normalized::clamped((plain - min) / (max - min)))
-        };
-        tutti_plugin_types::Answer::ready(read())
+    ) -> Answer<Result<Normalized, ParamAskError>> {
+        Answer::ready(
+            self.range(id)
+                .map(|(min, max)| Normalized::clamped((plain - min) / (max - min)))
+                .ok_or(ParamAskError::Unsupported),
+        )
     }
-    fn parameter_text(&self, _id: ParamId, value: Normalized) -> Option<String> {
-        Some(format!("{:.2} units", value.get()))
+    /// A held question is in flight until the test answers or drops it
+    /// (`hold_text`).
+    fn parameter_text(
+        &self,
+        _id: ParamId,
+        value: Normalized,
+    ) -> Answer<Result<String, ParamAskError>> {
+        if self.held_text.load(std::sync::atomic::Ordering::SeqCst) {
+            let (tx, answer) = Answer::channel();
+            *self.text_sender.lock() = Some(tx);
+            return answer;
+        }
+        Answer::ready(Ok(format!("{:.2} units", value.get())))
     }
-    fn parameter_value_from_text(&self, _id: ParamId, text: &str) -> Option<Normalized> {
-        text.strip_suffix(" units")?
-            .parse()
-            .ok()
-            .and_then(Normalized::new)
+    fn parameter_value_from_text(
+        &self,
+        _id: ParamId,
+        text: &str,
+    ) -> Answer<Result<Normalized, ParamAskError>> {
+        Answer::ready(
+            text.strip_suffix(" units")
+                .and_then(|figure| figure.parse().ok())
+                .and_then(Normalized::new)
+                .ok_or(ParamAskError::Unsupported),
+        )
     }
+}
+
+impl InProcessParams for Fake {
+    tutti_plugin_types::no_parameter_rows!(bypassed, property_bypass);
+}
+
+impl AnyThread for Fake {
     fn save_state(
         &self,
         _: tutti_plugin_types::StateUse,
@@ -262,7 +294,7 @@ fn session() -> (Session, NodeKey, Arc<Fake>, RefreshSink) {
 fn session_keyed() -> (Session, Key<AnyPlugin>, Arc<Fake>, RefreshSink) {
     let fake = Fake::new();
     let refresh = RefreshSink::default();
-    let handle = PluginHandle::from_backend(
+    let handle = PluginHandle::in_process(
         Arc::clone(&fake),
         None,
         tutti_plugin_types::PluginDescriptor::new("", tutti_plugin_types::PluginClass::Unknown),
@@ -576,21 +608,73 @@ fn a_rescan_replaces_the_declarations_and_the_values_with_them() {
     assert_eq!(params.len(), 2);
 }
 
-/// **The text and the plain value come from the plugin**: the fake's line is
-/// the oracle for the plain value, and the text follows a write.
+/// **The text and the plain value come from the plugin**: the fake's line
+/// is the oracle for the plain value, the text follows a write, and a plugin with
+/// no map for a parameter answers `Unsupported`.
 #[test]
 fn text_and_plain_values_go_through_the_plugin() {
+    use tutti_fixtures::block_on;
     let (mut s, key, _, _) = session_keyed();
     let _ = update(&mut s);
-    fn level(s: &Session, key: Key<AnyPlugin>) -> crate::PluginParam<'_> {
-        s.plugin_view(key).unwrap().params().get(LEVEL).unwrap()
+    fn param(s: &Session, key: Key<AnyPlugin>, id: ParamId) -> crate::PluginParam<'_> {
+        s.plugin_view(key).unwrap().params().get(id).unwrap()
     }
-    assert_eq!(level(&s, key).plain(), Some(-60.0 + 72.0 * 0.25));
+    assert_eq!(
+        block_on(param(&s, key, LEVEL).plain()),
+        Ok(-60.0 + 72.0 * 0.25)
+    );
 
     s.set(key.param(LEVEL).to(Normalized::of(0.5))).unwrap();
-    assert_eq!(level(&s, key).normalized(), Normalized::of(0.5));
-    assert_eq!(level(&s, key).plain(), Some(-24.0));
-    assert_eq!(level(&s, key).text().as_deref(), Some("0.50 units"));
+    assert_eq!(param(&s, key, LEVEL).normalized(), Normalized::of(0.5));
+    assert_eq!(block_on(param(&s, key, LEVEL).plain()), Ok(-24.0));
+    assert_eq!(
+        block_on(param(&s, key, LEVEL).text()),
+        Ok("0.50 units".to_owned())
+    );
+    assert_eq!(
+        block_on(param(&s, key, MODE).plain()),
+        Err(crate::PeerError::Unsupported),
+        "`mode` declares no plain range"
+    );
+}
+
+/// **A question in flight when its node is removed answers `Released`, never
+/// `Disconnected`, whichever of the two teardowns comes first**: the removal
+/// (the record's gate ends before its plugin drops) or the plugin letting go of
+/// the question it held.
+#[test]
+fn a_question_in_flight_when_the_node_is_removed_is_released_in_either_order() {
+    use std::sync::atomic::Ordering::SeqCst;
+    use tutti_fixtures::block_on;
+    for plugin_drops_first in [false, true] {
+        let (mut s, key, fake, _) = session_keyed();
+        let _ = update(&mut s);
+        fake.held_text.store(true, SeqCst);
+        let asked = s
+            .plugin_view(key)
+            .unwrap()
+            .params()
+            .get(CUTOFF)
+            .unwrap()
+            .text();
+        let held = fake
+            .text_sender
+            .lock()
+            .take()
+            .expect("the question is held");
+        if plugin_drops_first {
+            drop(held);
+            s.remove(key.erase()).unwrap();
+        } else {
+            s.remove(key.erase()).unwrap();
+            drop(held);
+        }
+        assert_eq!(
+            block_on(asked),
+            Err(crate::PeerError::Released),
+            "the plugin dropped first: {plugin_drops_first}"
+        );
+    }
 }
 
 /// **A plugin's key names a parameter as the target the view gives**:
@@ -794,7 +878,7 @@ fn a_plugin_without_automation_state_has_no_automation_mode_target() {
 /// the graph's replace does: the record takes the new handle, the old one is
 /// retired and the value table is told.
 fn replace_with(s: &mut Session, node: NodeKey, fake: &Arc<Fake>, plugin: &str) {
-    let handle = PluginHandle::from_backend(
+    let handle = PluginHandle::in_process(
         Arc::clone(fake),
         None,
         tutti_plugin_types::PluginDescriptor::new("", tutti_plugin_types::PluginClass::Unknown),

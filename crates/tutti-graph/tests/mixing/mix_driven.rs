@@ -26,7 +26,7 @@ use tutti_buffers::ChannelLayout;
 use tutti_graph::{
     CompileError, CycleEdge, Edge, Editor, EventOutputPort, ForkTarget, GraphInvalid, GraphSpec,
     InputPort, NodeKey, NodeMix, NodeMode, OutputPort, ParamIn, ParamPorts, ParamPortsError,
-    PortSource, RenderMode, Topology, TransportPosition, ValidGraph, compile,
+    PortSource, RangeView, RenderMode, Topology, TransportPosition, ValidGraph, compile,
 };
 use tutti_units::ParamRange;
 use tutti_units::{Mix, Tail, UnitAddr, UnitParam};
@@ -265,8 +265,8 @@ fn a_driven_block_whose_ends_agree_is_not_static() {
 /// inside it, and one wider than it (`NodeMix::lane_range`).
 #[test]
 fn a_driven_mix_is_clamped_to_its_range_and_to_the_blend() {
-    let wide = ParamRange::of(-5.0, 5.0);
-    let narrow = ParamRange::of(0.25, 0.75);
+    let wide = tutti_graph::testing::line(-5.0, 5.0);
+    let narrow = tutti_graph::testing::line(0.25, 0.75);
     for (range, lo, hi) in [
         (None, 0.0, 1.0),
         (Some(wide), 0.0, 1.0),
@@ -297,7 +297,7 @@ fn a_range_moved_between_blocks_clamps_from_the_next() {
     let mut harness = Harness::new(BLOCK);
     harness.switch(&rig.graph(), &rig.kinds);
     let (first, _) = run(&mut harness, 0, 2);
-    harness.set_mix_range(key(2), ParamRange::of(0.5, 0.5));
+    harness.set_mix_range(key(2), tutti_graph::testing::line(0.5, 0.5));
     let (second, x) = run(&mut harness, 2 * BLOCK, 2);
     let (_, x0) = (0, input_signal(0, 2 * BLOCK));
     for (n, &g) in first.iter().enumerate() {
@@ -709,14 +709,14 @@ fn the_mix_cell_is_the_one_writer() {
     let at = mix_of(1);
     let range = ed.param_range_cell(at).expect("the mix has a range cell");
     assert_eq!(range.current(), NodeMix::DEFAULT_RANGE);
-    ed.set_param_range(at, ParamRange::of(-3.0, 3.0))
+    ed.set_param_range(at, tutti_graph::testing::line(-3.0, 3.0))
         .expect("set");
     assert_eq!(
         range.current(),
-        ParamRange::of(0.0, 1.0),
+        RangeView::Line { lo: 0.0, hi: 1.0 },
         "narrowed to the blend"
     );
-    ed.set_param_range(at, ParamRange::of(0.25, 0.5))
+    ed.set_param_range(at, tutti_graph::testing::line(0.25, 0.5))
         .expect("set");
-    assert_eq!(range.current(), ParamRange::of(0.25, 0.5));
+    assert_eq!(range.current(), RangeView::Line { lo: 0.25, hi: 0.5 });
 }

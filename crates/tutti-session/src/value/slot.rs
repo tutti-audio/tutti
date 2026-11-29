@@ -212,7 +212,8 @@ pub trait Slot<V>: Send + Sync + 'static {
         self.load()
     }
 
-    /// Whether `value` may be stored.
+    /// Whether `value` may be stored. A slot whose type admits only valid
+    /// values (a range, a mode word) answers `Ok`.
     fn check(&self, value: &V) -> Result<(), SetRefusal>;
 
     /// Stores `value`. Infallible once `check` passed.

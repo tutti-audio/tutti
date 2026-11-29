@@ -84,7 +84,7 @@ impl GainCells {
             .into_iter()
             .map(|id| {
                 if let Some(&(w, fade)) = bus_weights.get(&id) {
-                    let cell = GainCell::new(w, EdgeGain::DEFAULT_RANGE);
+                    let cell = GainCell::new(w, EdgeGain::default_range());
                     cell.store_fade(fade);
                     return (id, cell);
                 }

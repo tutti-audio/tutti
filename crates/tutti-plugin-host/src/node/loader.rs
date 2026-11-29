@@ -220,10 +220,10 @@ where
         work: work.clone(),
     });
 
-    // The one backend serves all three slots, so a mode set through the handle
+    // The one backend serves every slot, so a mode set through the handle
     // reaches the very instance the node renders.
     let control: Arc<dyn crate::MainThreadControl> = backend.clone();
-    let handle = PluginHandle::from_backend(backend, Some(control), descriptor, loaded, param_sink)
+    let handle = PluginHandle::in_process(backend, Some(control), descriptor, loaded, param_sink)
         .invalidate_sink(invalidate_sink)
         .transport_sink(transport_sink)
         .midi_map(midi_map);

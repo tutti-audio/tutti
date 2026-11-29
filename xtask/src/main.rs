@@ -302,6 +302,18 @@ fn execute(step: &Step, ctx: &Ctx) -> Result<(), u8> {
                 Err(1)
             }
         }
+        Step::RequireCodeBuster => {
+            let out = process::Command::new("cb").arg("--version").output();
+            let version = out.map(|o| String::from_utf8_lossy(&o.stdout).into_owned());
+            if version.is_ok_and(|v| v.lines().next() == Some("cb 0.15.0")) {
+                Ok(())
+            } else {
+                eprintln!(
+                    "code-buster 0.15.0 is not installed; run: cargo install code-buster --version 0.15.0 --locked"
+                );
+                Err(1)
+            }
+        }
         Step::RequireCargoDeny => {
             let ok = process::Command::new("cargo")
                 .args(["deny", "--version"])

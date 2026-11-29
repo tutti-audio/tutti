@@ -947,8 +947,8 @@ fn modulated_params_are_allocation_free_on(workers: usize) {
     // range runs inside it. No commit, so nothing to apply.
     ed.collect();
     let ranges = [
-        tutti_units::ParamRange::of(0.0, 0.5),
-        tutti_units::ParamRange::of(2.0, -1.0),
+        tutti_graph::testing::line(0.0, 0.5),
+        tutti_graph::testing::line(-1.0, 2.0),
         tutti_units::ParamRange::UNBOUNDED,
     ];
     for i in 0..60 {
@@ -1242,7 +1242,7 @@ impl Node for SeamEvery {
 fn an_azimuth_param_port_is_allocation_free() {
     use tutti_graph::ParamIn;
     use tutti_units::ParamRange;
-    use tutti_units::{ArcDegrees, Azimuth};
+    use tutti_units::{ArcDegrees, ArcRange, Azimuth};
     let (mut ed, mut exec) = Editor::new(prepare(256));
     ed.insert(NodeKey(1), "sink", Unforkable(AzimuthSink));
     ed.insert(NodeKey(4), "segs", Unforkable(SeamEvery));
@@ -1259,8 +1259,10 @@ fn an_azimuth_param_port_is_allocation_free() {
     let transport = TransportPosition::default();
     let mut out = vec![0.0f32; 256];
     let ranges = [
-        ParamRange::arc(Azimuth::new(180.0), ArcDegrees::new(30.0)).expect("a finite arc"),
-        ParamRange::of(-180.0, 180.0),
+        ArcRange::new(Azimuth::new(180.0), ArcDegrees::new(30.0))
+            .expect("a finite arc")
+            .into(),
+        tutti_graph::testing::line(-180.0, 180.0),
         ParamRange::UNBOUNDED,
     ];
     let sizes = [256usize, 1, 7, 64, 100, 255, 33];
@@ -1286,8 +1288,7 @@ fn an_azimuth_param_port_is_allocation_free() {
 fn a_range_published_while_blocks_render_is_allocation_free() {
     use std::sync::atomic::AtomicBool;
     use tutti_graph::ParamIn;
-    use tutti_units::ParamRange;
-    use tutti_units::{ArcDegrees, Azimuth};
+    use tutti_units::{ArcDegrees, ArcRange, Azimuth};
     let (mut ed, mut exec) = Editor::new(prepare(256));
     ed.insert(NodeKey(1), "sink", Unforkable(AzimuthSink));
     ed.insert(NodeKey(4), "segs", Unforkable(SeamEvery));
@@ -1312,8 +1313,9 @@ fn a_range_published_while_blocks_render_is_allocation_free() {
                 let half = 10.0 + f64::from(k % 160);
                 ed.set_param_range(
                     azimuth,
-                    ParamRange::arc(Azimuth::new(180.0), ArcDegrees::new(half))
-                        .expect("a finite arc"),
+                    ArcRange::new(Azimuth::new(180.0), ArcDegrees::new(half))
+                        .expect("a finite arc")
+                        .into(),
                 )
                 .expect("a bearing's range");
                 if k.is_multiple_of(8) {
@@ -1339,8 +1341,7 @@ fn a_range_published_while_blocks_render_is_allocation_free() {
 #[test]
 fn removing_a_node_with_a_moved_range_frees_nothing_on_the_audio_thread() {
     use tutti_graph::ParamIn;
-    use tutti_units::ParamRange;
-    use tutti_units::{ArcDegrees, Azimuth};
+    use tutti_units::{ArcDegrees, ArcRange, Azimuth};
     let (mut ed, mut exec) = Editor::new(prepare(256));
     ed.insert(NodeKey(1), "sink", Unforkable(AzimuthSink));
     ed.insert(NodeKey(4), "segs", Unforkable(SeamEvery));
@@ -1359,7 +1360,9 @@ fn removing_a_node_with_a_moved_range_frees_nothing_on_the_audio_thread() {
     for half in [30.0, 60.0, 90.0] {
         ed.set_param_range(
             azimuth,
-            ParamRange::arc(Azimuth::new(180.0), ArcDegrees::new(half)).expect("a finite arc"),
+            ArcRange::new(Azimuth::new(180.0), ArcDegrees::new(half))
+                .expect("a finite arc")
+                .into(),
         )
         .expect("a bearing's range");
         exec.process(64, &transport, &[], &mut [&mut out[..64]]);
@@ -1988,7 +1991,6 @@ on_workers! {
 fn driven_mixes_are_allocation_free_on(workers: usize) {
     use tutti_graph::{NodeMix, NodeMode, ParamIn};
     use tutti_units::Mix;
-    use tutti_units::ParamRange;
     let (mut ed, mut exec) = mode_graph(workers);
     for (i, latency) in [0usize, 0, 40, 150].into_iter().enumerate() {
         ed.insert(
@@ -2033,7 +2035,7 @@ fn driven_mixes_are_allocation_free_on(workers: usize) {
                 .expect("a node");
             if k >= 5 && block % 11 == k as usize {
                 let (min, max) = ranges[(block / 11 + k as usize) % ranges.len()];
-                ed.set_param_range(port(k), ParamRange::of(min, max))
+                ed.set_param_range(port(k), tutti_graph::testing::line(min, max))
                     .expect("a node");
             }
             if k % 3 == 0 {

@@ -39,7 +39,7 @@ fn hosting_as(backend: Inert, served: bool) -> (Session, NodeKey, FakePlugin) {
     fake.with_editor(true);
     let wiring = tutti_plugin_types::Driven::wiring(&loaded, tutti_fixtures::main_thread());
     let control: Arc<dyn tutti_plugin_host::MainThreadControl> = Arc::new(loaded);
-    let handle = PluginHandle::from_backend(
+    let handle = PluginHandle::in_process(
         Arc::new(backend),
         Some(control),
         tutti_plugin_types::PluginDescriptor::new("", tutti_plugin_types::PluginClass::Unknown),

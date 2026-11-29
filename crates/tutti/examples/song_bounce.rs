@@ -24,6 +24,7 @@ use tutti::{
 use tutti_buffers::Interleaved;
 use tutti_codec::IntDepth;
 use tutti_codec::IntPcm;
+use tutti_units::LineRange;
 
 const RATE: SampleRate = SampleRate::SR_48K;
 
@@ -101,8 +102,8 @@ fn song(dir: &std::path::Path) -> Result<Written, Error> {
     let mut patch = Declarations::default();
     patch.extend([RangeDecl::new(
         filter.ends().cutoff(),
-        Hz::new(200.0)..=Hz::new(3_000.0),
-    )?]);
+        LineRange::new(Hz::new(200.0), Hz::new(3_000.0)).unwrap(),
+    )]);
     patch.extend([wobble.modulate(filter.ends().cutoff(), Bipolar::of(0.5))]);
     patch.extend([wobble]);
     patch.extend([filter]);

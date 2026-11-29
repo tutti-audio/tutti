@@ -641,8 +641,9 @@ impl<S> PluginClient<S> {
             self.served.clone(),
             self.live.clone(),
         ));
-        let handle = PluginHandle::from_backend(
+        let handle = PluginHandle::out_of_process(
             backend,
+            served.clone(),
             Some(served),
             self.descriptor().clone(),
             self.loaded().clone(),
