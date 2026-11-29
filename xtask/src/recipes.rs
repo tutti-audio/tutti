@@ -53,6 +53,13 @@ pub(crate) enum Step {
     /// `test-wasm`'s probe: fails when `wasm-bindgen-test-runner` is not at the
     /// version `Cargo.lock` pins for `wasm-bindgen`.
     RequireWasmRunner,
+    /// Run the command and write its libtest-style output as JUnit (`test-wasm --junit`):
+    /// the file is written whether the run passed or not.
+    LibtestJunit {
+        cmd: Cmd,
+        classname: String,
+        path: PathBuf,
+    },
     /// The release edits (`release.rs`): the workspace version, the path
     /// dependency pins and the changelog section.
     Release(Version),
@@ -112,6 +119,9 @@ impl Step {
             Step::RequireDeslop => {
                 "deslop-please --help || fail (cargo install deslop-please --version 0.1.4 --locked)"
                     .to_owned()
+            }
+            Step::LibtestJunit { cmd, path, .. } => {
+                format!("{} (its output as JUnit to {})", cmd.display(), path.display())
             }
             Step::RequireWasmRunner => {
                 "wasm-bindgen-test-runner --version == Cargo.lock's wasm-bindgen, or fail"
@@ -180,8 +190,8 @@ pub(crate) const RECIPES: &[(&str, &str, &str)] = &[
     ),
     (
         "test-wasm",
-        "",
-        "run the web suite under node (needs node, `wasm-bindgen-cli` at Cargo.lock's version)",
+        "[--junit <path>]",
+        "run the web suite under node (needs node, `wasm-bindgen-cli` at Cargo.lock's version); --junit also writes its results as JUnit",
     ),
     (
         "test-all",
@@ -733,10 +743,18 @@ impl Planner<'_> {
                 }
             }
             "test-wasm" => {
+                let o = options(name, args, &["--junit"])?;
                 self.out.push(Step::RequireWasmRunner);
-                self.lines(&[
-                    "cargo test --locked --target wasm32-unknown-unknown -p tutti-web-test",
-                ]);
+                let cmd = Cmd::sh("cargo test --locked --target wasm32-unknown-unknown -p tutti-web-test");
+                match o.get("--junit") {
+                    None => self.run(cmd),
+                    // The binary id nextest gives `tests/web/main.rs`: the package, then the target.
+                    Some(path) => self.out.push(Step::LibtestJunit {
+                        cmd,
+                        classname: "tutti-web-test::web".to_owned(),
+                        path: self.ctx.root.join(path),
+                    }),
+                }
             }
             "check-features" => self.lines(CHECK_FEATURES),
             "test-features" => self.lines(TEST_FEATURES),
