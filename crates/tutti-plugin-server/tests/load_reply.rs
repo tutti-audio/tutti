@@ -19,8 +19,8 @@ use std::time::Duration;
 use interprocess::local_socket::Stream;
 use tutti_buffers::FloatWidth;
 use tutti_plugin_ipc::{
-    ControlFrame, ControlReply, ControlRequest, Lane, LaneWire, ReqId, Request, Working,
-    read_frame, write_frame,
+    AttachedRequest, ControlFrame, ControlReply, ControlRequest, Lane, LaneWire, ReqId, Request,
+    Working, read_frame, write_frame,
 };
 use tutti_plugin_types::{PluginFormat, PluginId, SampleRate, ServerError};
 
@@ -56,10 +56,10 @@ fn request_audio_lane(broker: &mut Stream, id: u64) -> (Stream, ControlReply) {
         broker,
         &Request {
             id: ReqId::new(id),
-            body: ControlRequest::OpenLane {
+            body: ControlRequest::Attached(AttachedRequest::OpenLane {
                 lane: Lane::Audio,
                 wire: LaneWire::fresh().expect("a lane wire"),
-            },
+            }),
         },
     )
     .expect("send OpenLane");

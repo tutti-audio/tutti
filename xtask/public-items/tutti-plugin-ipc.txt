@@ -177,6 +177,7 @@ struct transport::shm::slab::SlabWriter
 trait protocol::frame::Framed
 trait protocol::message::Answered
 trait protocol::message::Handle
+trait protocol::message::HandleAttached
 trait protocol::message::Message
 trait protocol::message::Unanswered
 type transport::control::ControlStream

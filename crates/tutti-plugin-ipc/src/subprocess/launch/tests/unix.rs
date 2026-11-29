@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::transport::broker_pair;
-use crate::{ControlRequest, Request};
+use crate::{AttachedRequest, ControlRequest, Request};
 
 /// The host's `Launch` over the host end of a broker pair, and the server's end.
 fn broker(t: &Timeouts) -> (Launch<'_>, ControlStream) {
@@ -17,7 +17,7 @@ fn take_open_lane(server: &mut ControlStream) -> (ReqId, std::os::fd::OwnedFd) {
     use std::os::fd::AsFd as _;
     let Request { id, body } =
         ipc::recv_within(server, Duration::from_secs(60)).expect("the OpenLane frame arrives");
-    let ControlRequest::OpenLane { lane, wire } = body else {
+    let ControlRequest::Attached(AttachedRequest::OpenLane { lane, wire }) = body else {
         panic!("expected OpenLane, got {body:?}");
     };
     assert_eq!(lane, Lane::Audio);
