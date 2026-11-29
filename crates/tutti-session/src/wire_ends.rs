@@ -478,9 +478,13 @@ impl<K: Clone, E> Connected<K, ChannelWire, E> {
     /// [`RangeDecl`](crate::RangeDecl).
     #[must_use]
     pub fn gain(&self) -> GainEnd<K> {
+        GainEnd::of(self.last_ends().clone())
+    }
+
+    /// The ends of the last wire: `join` makes a `ChannelWire`'s of channels.
+    fn last_ends(&self) -> &ChannelEnds<K> {
         let last = self.wires.last().expect("a wire has its first wire");
-        let ends = last.ends.channel();
-        GainEnd::of(ends.expect("a channel wire joins channels").clone())
+        last.ends.channel().expect("a channel wire joins channels")
     }
 }
 
