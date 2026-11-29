@@ -257,6 +257,9 @@ impl EditPort {
     /// [`EditPost::take_driven`]. Wait-free and allocation-free; a parameter the
     /// plugin did not declare is skipped (the delivery counts it).
     pub(super) fn note_driven(&self, points: impl Iterator<Item = (ParamId, f64)>) {
+        // One Processor, so one noter: only the node whose block the plugin's
+        // one Processor ran calls this, and the borrow ends with the call, so
+        // the claim is never refused.
         let Some(mut writer) = self.0.driven.try_borrow_mut() else {
             return;
         };
