@@ -108,7 +108,7 @@ use tutti_plugin_ipc::{
 };
 use tutti_plugin_types::{
     Features, IpcError, IpcResult, MainWorkHandle, MaxBlock, ParameterChanges, PluginDescriptor,
-    PluginInvalidation, PluginRef, PluginWiring, Prepare, ResyncClass, Told,
+    PluginInvalidation, PluginRef, PluginWiring, Prepare, ResyncClass,
 };
 use tutti_units::ParamId;
 use tutti_units::{SampleRate, Samples};
@@ -264,7 +264,9 @@ impl EventRoute {
                 ResyncClass::Invalidate(i) => self.invalidate.fire(i),
             },
             IpcEvent::ServerLosses(losses) => self.chunks.note_server_losses(losses),
-            IpcEvent::Told(told) => self.tell(told),
+            // A rate's or a mode's answer is the lifecycle's: the node's pump
+            // reports it.
+            IpcEvent::Told(_) => {}
             // The wake it raises is bound through `Control::bind_wake` and
             // raised by `Ipc` before this listener runs.
             IpcEvent::ProcessRequested => {}
@@ -277,22 +279,6 @@ impl EventRoute {
             // The layout is read from the link when the `Io` resync that follows it lands.
             IpcEvent::IoLayout(_) => {}
             IpcEvent::Transport { request } => self.transport.fire(request),
-        }
-    }
-}
-
-impl EventRoute {
-    /// What the plugin answered to a rate or a render mode, as the handle's
-    /// subscribers hear it: a refusal, a rate taken after one, a mode not taken.
-    fn tell(&self, told: Told) {
-        match told {
-            // A rate's answer is the lifecycle's: the node's pump reports it.
-            Told::RateRefused(_) | Told::RateTook(_) => {}
-            Told::ModeRefused(mode) => {
-                self.invalidate
-                    .fire(PluginInvalidation::RenderModeNotApplied { mode });
-            }
-            Told::ModeTook(_) => {}
         }
     }
 }
@@ -477,12 +463,11 @@ impl PluginClient<Unbound> {
         // Report the FULL input width (main + sidechain/aux input buses) so a
         // graph edge into port 1 lands on a real sidechain port.
         let (inputs, outputs) = (loaded.total_inputs(), loaded.total_outputs());
-        let (processor, controller) = ipc
+        let activation = ipc
             .activate_anywhere(prepare)
             .map_err(|refused| IpcError::from(refused.reason))?;
         let mut client = client_over::<Ipc, f32>(
-            processor,
-            controller,
+            activation,
             prepare,
             descriptor.clone(),
             &loaded,
@@ -491,10 +476,10 @@ impl PluginClient<Unbound> {
             Some(controls.clone()),
         )
         .map_err(tutti_plugin_host::ClientOverError::into_bridge)?;
-        // What the lifecycle finds of a rate (its refusal and restoring) is the
-        // handle's through the node's pump, as in process; the bridge's
-        // listener does not report it.
-        client.report_rates_to(invalidate_sink.clone());
+        // What the lifecycle finds of a rate or a render mode (a refusal, a
+        // rate's restoring) is the handle's through the node's pump, as in
+        // process; the bridge's listener does not report it.
+        client.report_settings_to(invalidate_sink.clone());
         Ok(Self {
             bridge,
             descriptor,

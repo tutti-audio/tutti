@@ -40,8 +40,8 @@ use crate::{
     PluginLearnError, bypass_parameter, bypass_value, is_bypassed,
 };
 use crate::{
-    MainThreadMarker, ModeTold, Prepare, RenderMode, RenderModeSupport, Request, RescanScope,
-    RestartRules, StateUse, TimerId, Told, TrackInfo, Wakeups, Widths,
+    MainThreadMarker, ModeAnswer, ModeTold, Prepare, RenderMode, RenderModeSupport, Request,
+    RescanScope, RestartRules, StateUse, TimerId, Told, TrackInfo, Wakeups, Widths,
 };
 use tutti_plugin_ipc_ffi::{FdId, Ready};
 use tutti_units::Normalized;
@@ -471,11 +471,11 @@ pub trait Control: EditorWindow {
     /// and returns what it did with it. A host calls this only where
     /// [`render_mode_support`](Self::render_mode_support) is `Live`; elsewhere
     /// the mode reaches the plugin as the [`Prepare::mode`](crate::Prepare::mode)
-    /// of its next activation, and this answers [`ModeTold::Unsupported`] and
+    /// of its next activation, and this answers [`ModeAnswer::Unsupported`] and
     /// changes nothing.
     fn set_render_mode(&mut self, main: MainThreadMarker, mode: RenderMode) -> ModeTold {
         let _ = (main, mode);
-        ModeTold::Unsupported
+        ModeTold::Answered(ModeAnswer::Unsupported)
     }
 
     /// Appends the parameter edits the plugin reported of its own accord (its
@@ -529,6 +529,12 @@ pub trait Loaded: Control + Sized + Send {
     /// The main-thread half.
     type Controller: Controller<Loaded = Self, Processor = Self::Processor>;
 
+    /// What an activation hands back when the plugin answers its render mode
+    /// later ([`ModeTold::Asked`]): [`Infallible`](std::convert::Infallible) for
+    /// every [`InProcess`](crate::InProcess) format, which answers at once, so
+    /// the pending answer cannot be written there.
+    type Later;
+
     /// What this format needs a restart for. A reload restarts on every format.
     const RESTARTS: RestartRules;
 
@@ -547,7 +553,11 @@ pub trait Loaded: Control + Sized + Send {
     /// reload.
     fn widths(&mut self, main: MainThreadMarker) -> Widths;
 
-    /// Splits the plugin. On failure the whole plugin comes back in the error.
+    /// Splits the plugin, and tells it [`Prepare::mode`]: the
+    /// [`Activation::mode`] it answers is the mode the plugin then runs in.
+    /// A plugin that refuses the mode still activates and runs in the mode it
+    /// had; the activation fails only for a configuration the plugin will not
+    /// run. On failure the whole plugin comes back in the error.
     ///
     /// # Errors
     ///
@@ -556,7 +566,7 @@ pub trait Loaded: Control + Sized + Send {
         self,
         main: MainThreadMarker,
         prepare: Prepare,
-    ) -> Result<(Self::Processor, Self::Controller), Refused<Self>>;
+    ) -> Result<Activation<Self>, Refused<Self>>;
 
     /// Rejoins the halves of one activation.
     ///
@@ -1187,6 +1197,25 @@ impl<L> Rebuilt<L> {
             plugin,
             restored: Ok(()),
         }
+    }
+}
+
+/// An activation that took: the plugin split in two, and what it answered to
+/// the render mode the activation asked.
+pub struct Activation<L: Loaded> {
+    /// The realtime half.
+    pub processor: L::Processor,
+    /// The main-thread half.
+    pub controller: L::Controller,
+    /// What the plugin answered to [`Prepare::mode`], or [`Loaded::Later`] when
+    /// it answers later. The mode the plugin runs in is this answer's, never
+    /// the mode that was asked.
+    pub mode: Result<ModeAnswer, L::Later>,
+}
+
+impl<L: Loaded> std::fmt::Debug for Activation<L> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Activation").finish_non_exhaustive()
     }
 }
 

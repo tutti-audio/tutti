@@ -26,11 +26,12 @@ use tutti_graph::{
 
 use tutti_plugin_host::{InProcessClient, NodeControls, PluginNode, load_client};
 use tutti_plugin_types::{
-    BusRole, ChannelLayout, ChannelTopology, ContentScale, Control, Controller, EditorError,
-    EditorWindow, Features, InProcess, Loaded, MainThreadMarker, MainWorkHandle, ParameterInfo,
-    PluginBus, PluginClass, PluginDescriptor, PluginError, PluginIo, PluginRef, PluginResult,
-    PluginTail, PluginWiring, Prepare, ProcessContext, ProcessOutput, Processor, Refused,
-    RenderModeSupport, RestartRules, Samples, Speaker, Stuck, Widths, WindowHandle,
+    Activation, BusRole, ChannelLayout, ChannelTopology, ContentScale, Control, Controller,
+    EditorError, EditorWindow, Features, InProcess, Loaded, MainThreadMarker, MainWorkHandle,
+    ModeAnswer, ParameterInfo, PluginBus, PluginClass, PluginDescriptor, PluginError, PluginIo,
+    PluginRef, PluginResult, PluginTail, PluginWiring, Prepare, ProcessContext, ProcessOutput,
+    Processor, Refused, RenderModeSupport, RestartRules, Samples, Speaker, Stuck, Widths,
+    WindowHandle,
 };
 use tutti_tempo::{TempoMap, TempoPoint, Transition};
 use tutti_timeline::TempoReader;
@@ -283,29 +284,27 @@ rec_control!(RecController);
 impl Loaded for Rec {
     type Processor = RecProcessor;
     type Controller = RecController;
+    type Later = std::convert::Infallible;
     const RESTARTS: RestartRules = RestartRules::CLAP;
 
     fn widths(&mut self, _: MainThreadMarker) -> Widths {
         Widths::BOTH
     }
 
-    fn activate(
-        self,
-        _: MainThreadMarker,
-        _: Prepare,
-    ) -> Result<(RecProcessor, RecController), Refused<Self>> {
-        Ok((
-            RecProcessor {
+    fn activate(self, _: MainThreadMarker, _: Prepare) -> Result<Activation<Self>, Refused<Self>> {
+        Ok(Activation {
+            processor: RecProcessor {
                 rig: self.rig.clone(),
                 pos: 0,
             },
-            RecController {
+            controller: RecController {
                 rig: self.rig,
                 descriptor: self.descriptor,
                 origin: self.origin,
                 work: self.work,
             },
-        ))
+            mode: Ok(ModeAnswer::Took),
+        })
     }
 
     fn deactivate(
@@ -910,12 +909,11 @@ fn a_node_built_over_an_activated_plugin_has_no_origin_to_fork_from() {
     let wiring = loaded.wiring(main);
     let descriptor = loaded.info().clone();
     let prepare = Prepare::new(SR, MaxBlock::new(Samples::new(64)).expect("a block"));
-    let Ok((processor, controller)) = loaded.activate(main, prepare) else {
+    let Ok(activation) = loaded.activate(main, prepare) else {
         panic!("the recording plugin activates");
     };
     let client = tutti_plugin_host::client_over::<Rec, f32>(
-        processor,
-        controller,
+        activation,
         prepare,
         descriptor,
         &wiring,
@@ -1081,14 +1079,13 @@ fn a_rebuilt_nodes_overflow_is_counted_once_in_the_shared_controls() {
     let wiring = loaded.wiring(main);
     let descriptor = loaded.info().clone();
     let prepare = Prepare::new(SR, MaxBlock::new(Samples::new(128)).expect("a block"));
-    let Ok((processor, controller)) = loaded.activate(main, prepare) else {
+    let Ok(activation) = loaded.activate(main, prepare) else {
         panic!("the recording plugin activates");
     };
     let (controls, _reports) =
         tutti_plugin_host::PluginControls::new(Samples::new(0), PluginTail::None, SR);
     let client = tutti_plugin_host::client_over::<Rec, f32>(
-        processor,
-        controller,
+        activation,
         prepare,
         descriptor,
         &wiring,

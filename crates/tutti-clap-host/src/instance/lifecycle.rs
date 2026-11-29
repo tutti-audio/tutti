@@ -25,7 +25,8 @@ use tutti_clap_ffi::ActivateError;
 #[cfg(test)]
 use tutti_plugin_types::fake::{at_frame, unit_value};
 use tutti_plugin_types::{
-    Control, MIDI_STACK_BOUND, PluginError, Prepare, Refused, Request, taken,
+    Activation, MIDI_STACK_BOUND, ModeAnswer, PluginError, Prepare, Refused, RenderMode, Request,
+    taken,
 };
 use tutti_plugin_types::{MainThreadMarker, SampleRate};
 use tutti_rt::Publisher;
@@ -60,6 +61,18 @@ pub(crate) fn plugin_error(error: ClapError) -> PluginError {
 }
 
 impl ClapLoaded {
+    /// Tells the plugin `mode` through `clap.render`: what it answered, which
+    /// [`Control::set_render_mode`](tutti_plugin_types::Control::set_render_mode) and an activation both report.
+    pub(super) fn tell_mode(&mut self, main: MainThreadMarker, mode: RenderMode) -> ModeAnswer {
+        if !self.plugin.supports_render() {
+            ModeAnswer::Unsupported
+        } else if self.plugin.set_render_offline(main, mode.is_offline()) {
+            ModeAnswer::Took
+        } else {
+            ModeAnswer::Refused
+        }
+    }
+
     /// Whether every one of the plugin's audio ports, inputs and outputs,
     /// advertised 64-bit support at the last port read (and it has at least
     /// one). Activating as `f64` requires this, because the host hands one
@@ -101,7 +114,7 @@ impl ClapLoaded {
         mut self,
         main: MainThreadMarker,
         prepare: Prepare,
-    ) -> std::result::Result<(ClapProcessor, ClapController), Refused<Self>> {
+    ) -> std::result::Result<Activation<Self>, Refused<Self>> {
         let wide = prepare.format() == FloatWidth::F64;
         let refuse = |plugin: Self, error: ClapError| Refused {
             plugin: Some(plugin),
@@ -110,9 +123,10 @@ impl ClapLoaded {
 
         let max_block = prepare.max_block();
         // CLAP's render mode is `[main-thread]` and carries no activation
-        // constraint; a plugin without the extension has declined, which is
-        // not a failure.
-        let _ = Control::set_render_mode(&mut self, main, prepare.mode());
+        // constraint; a plugin without the extension has no mode, and one that
+        // refuses runs in the mode it had. Neither fails the activation: the
+        // answer is the activation's.
+        let mode = self.tell_mode(main, prepare.mode());
 
         // The plugin may have changed its ports since it was loaded or last
         // deactivated, and the 64-bit flag is part of them.
@@ -216,7 +230,11 @@ impl ClapLoaded {
         });
         let controller =
             ClapController::new(self, sink, ranges, pools, (reported, reports_dropped));
-        Ok((processor, controller))
+        Ok(Activation {
+            processor,
+            controller,
+            mode: Ok(mode),
+        })
     }
 
     /// Calls the plugin's `activate` FFI. Shared by `activate_now` and the

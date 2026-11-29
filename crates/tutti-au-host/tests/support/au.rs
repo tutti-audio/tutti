@@ -24,7 +24,8 @@ use tutti_au_host::{AuComponentInfo, AuController, AuError, AuLoaded, AuProcesso
 use tutti_buffers::{Float, InputOutput, Planes, PlanesMut};
 use tutti_fixtures::main_thread;
 use tutti_plugin_types::{
-    ChannelTable, Control, Loaded, MaxBlock, PluginError, Prepare, RenderMode, SampleRate,
+    Activation, ChannelTable, Control, Loaded, MaxBlock, PluginError, Prepare, RenderMode,
+    SampleRate,
 };
 use tutti_units::Samples;
 
@@ -146,7 +147,11 @@ impl Au {
     pub(crate) fn initialize(&mut self) -> tutti_au_host::Result<()> {
         match std::mem::replace(&mut self.state, State::Gone) {
             State::Loaded(loaded) => match loaded.initialize(self.prepare) {
-                Ok((processor, controller)) => {
+                Ok(Activation {
+                    processor,
+                    controller,
+                    ..
+                }) => {
                     self.state = State::Active {
                         processor: Box::new(RefCell::new(processor)),
                         controller,

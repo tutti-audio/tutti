@@ -76,7 +76,7 @@
 //! use tutti_au_host::component::enumerate_components_of_type;
 //! use tutti_au_host::{AuLoaded, AuType};
 //! use tutti_buffers::{InputOutput, Planes, PlanesMut};
-//! use tutti_plugin_types::{Loaded, MainThreadMarker, MainWork, MaxBlock, Prepare, SampleRate, Samples};
+//! use tutti_plugin_types::{Activation, Loaded, MainThreadMarker, MainWork, MaxBlock, Prepare, SampleRate, Samples};
 //!
 //! let effects = enumerate_components_of_type(AuType::Effect);
 //! if let Some(info) = effects.first() {
@@ -84,7 +84,7 @@
 //!     let (_collector, work) = MainWork::new();
 //!     let au = AuLoaded::new(info.component, SampleRate::SR_44K1, 512, &work).unwrap();
 //!     let prepare = Prepare::new(SampleRate::SR_44K1, MaxBlock::of(Samples::new(512)));
-//!     let Ok((mut processor, _controller)) = au.activate(main, prepare) else {
+//!     let Ok(Activation { mut processor, .. }) = au.activate(main, prepare) else {
 //!         return;
 //!     };
 //!

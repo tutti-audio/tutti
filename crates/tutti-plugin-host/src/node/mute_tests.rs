@@ -59,12 +59,11 @@ impl Rig {
         let wiring = loaded.wiring(main);
         let descriptor = loaded.info().clone();
         let prepare = Prepare::new(A, MaxBlock::new(Samples::new(BLOCK)).expect("a block"));
-        let Ok((processor, controller)) = loaded.activate(main, prepare) else {
+        let Ok(activation) = loaded.activate(main, prepare) else {
             panic!("the fake activates");
         };
         let mut client = client_over::<FakeLoaded, f32>(
-            processor,
-            controller,
+            activation,
             prepare,
             descriptor,
             &wiring,

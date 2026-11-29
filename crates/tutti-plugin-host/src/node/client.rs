@@ -100,8 +100,9 @@ pub struct InProcessClient<L: Loaded, F: Float = f32> {
     pub(super) figures: Arc<Figures>,
     /// Where a pump of the instance delivers what it finds, for a node whose
     /// plugin has a handle to hear it; the successor a [`Rebinder`](super::Rebinder) builds
-    /// delivers through the same. An out-of-process plugin's delivers the rates
-    /// only ([`report_rates_to`](Self::report_rates_to)): its own listener reports the rest.
+    /// delivers through the same. An out-of-process plugin's delivers its
+    /// settings' answers only ([`report_settings_to`](Self::report_settings_to)):
+    /// its own listener reports the rest.
     pub(super) reporting: Option<Reporting>,
     /// The host's parameter writes (`host_edits`), drained at the head of each
     /// block a Processor renders. `None` for a plugin whose writes do not come
@@ -609,14 +610,13 @@ impl<L: Loaded, F: Float> InProcessClient<L, F> {
         }
     }
 
-    /// Makes this node's controls the ones that count the plugin's refused
-    /// changes (`refusals`, the kinds its lifecycle reports): the node the
-    /// plugin starts with, as [`Pending::commit`](crate::Pending::commit) does
-    /// for a successor.
-    pub(super) fn count_refused(&self, refusals: super::instance::Refusals) {
+    /// Makes this node's controls the ones that count the rates and render
+    /// modes the plugin refused: the node the plugin starts with, as
+    /// [`Pending::commit`](crate::Pending::commit) does for a successor.
+    pub(super) fn count_refused(&self) {
         self.inner
             .lock()
-            .count_refused_into(&self.params.counters(), refusals);
+            .count_refused_into(&self.params.counters());
     }
 
     /// Binds the client to the reader of the project's tempo map it tells the
@@ -651,14 +651,14 @@ impl<L: Loaded, F: Float> InProcessClient<L, F> {
         }
     }
 
-    /// Where the node's pump delivers what it finds of a rate, for an
-    /// out-of-process plugin: the refusal its activation or a tell met and its
-    /// restoring, which no listener of the bridge reports.
-    pub fn report_rates_to(&mut self, invalidate: crate::InvalidateSink) {
+    /// Where the node's pump delivers what it finds of a rate or a render
+    /// mode, for an out-of-process plugin: the refusal its activation or a
+    /// tell met, a rate's restoring, which no listener of the bridge reports.
+    pub fn report_settings_to(&mut self, invalidate: crate::InvalidateSink) {
         self.reporting = Some(Reporting {
             invalidate,
             transport: crate::TransportSink::new(),
-            rates_only: true,
+            settings_only: true,
         });
     }
 

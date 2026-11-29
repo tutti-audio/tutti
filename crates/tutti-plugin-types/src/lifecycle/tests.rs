@@ -126,7 +126,7 @@ fn stereo() -> Layout {
 fn active(rules: RestartRules, p: Prepare) -> State {
     let s = State::new(rules);
     let (s, _) = go(s, Event::Op(HostOp::Activate(p)));
-    let (s, _) = reply(s, Reply::Activated);
+    let (s, _) = reply(s, Reply::Activated(ModeTold::Answered(ModeAnswer::Took)));
     let (s, _) = reply(s, Reply::Latency(Samples::new(0)));
     let (s, _) = reply(s, Reply::Tail(PluginTail::Unknown));
     let (s, _) = reply(s, Reply::Layout(stereo()));
@@ -204,7 +204,7 @@ fn kind(event: &Event) -> Kind {
         Event::Answered(_) => Kind::Answered,
         Event::Request(_) => Kind::Request,
         Event::Tick => Kind::Tick,
-        Event::Replied(Reply::Activated) => Kind::Activated,
+        Event::Replied(Reply::Activated(_)) => Kind::Activated,
         Event::Replied(Reply::Refused(_)) => Kind::Refused,
         Event::Replied(_) => Kind::Reply,
         Event::Returned => Kind::Returned,
@@ -336,7 +336,7 @@ impl Shell {
                     Reply::Refused(err())
                 } else {
                     self.real_active = true;
-                    Reply::Activated
+                    Reply::Activated(ModeTold::Answered(ModeAnswer::Took))
                 }
             }
             Effect::CallDeactivate => {
@@ -471,7 +471,7 @@ fn lazy<T: std::fmt::Debug>(make: fn() -> T) -> impl Strategy<Value = T> {
 
 fn any_reply() -> impl Strategy<Value = Reply> {
     prop_oneof![
-        lazy(|| Reply::Activated),
+        lazy(|| Reply::Activated(ModeTold::Answered(ModeAnswer::Took))),
         lazy(|| Reply::Refused(err())),
         lazy(|| Reply::Deactivated),
         lazy(|| Reply::Rebuilt { restored: Ok(()) }),
@@ -833,7 +833,7 @@ fn rule_1_activate_and_reconfigure() {
     let (s, fx) = reply(s, Reply::Deactivated);
     assert_eq!(fx, [Fx::Activate(q)]);
     assert_eq!(s.applied(), Some(p), "accepted only when the activation is");
-    let (s, _) = reply(s, Reply::Activated);
+    let (s, _) = reply(s, Reply::Activated(ModeTold::Answered(ModeAnswer::Took)));
     assert_eq!(s.applied(), Some(q));
     // Poisoned: nothing.
     let (dead, _) = go(State::new(REST), Event::Died);
@@ -872,7 +872,7 @@ fn rule_2_a_change_raised_before_the_deactivation_is_answered_by_the_reads() {
     let s = req(s, Request::LatencyChanged);
     let s = req(s, Request::TailChanged);
     let (s, _) = reply(s, Reply::Deactivated);
-    let (s, fx) = reply(s, Reply::Activated);
+    let (s, fx) = reply(s, Reply::Activated(ModeTold::Answered(ModeAnswer::Took)));
     assert_eq!(fx, [Fx::Latency, Fx::Tail, Fx::Layout, Fx::Lend]);
     assert!(go(s, Event::Tick).1.is_empty());
 }
@@ -898,7 +898,7 @@ fn rule_3_a_refusal_reads_nothing_and_a_later_activation_retries() {
     assert!(!s.renders());
     let (s, fx) = go(s, Event::Op(HostOp::Reconfigure(prep(4))));
     assert_eq!(fx, [Fx::Activate(prep(4))]);
-    let (s, _) = reply(s, Reply::Activated);
+    let (s, _) = reply(s, Reply::Activated(ModeTold::Answered(ModeAnswer::Took)));
     assert!(s.renders());
 }
 
@@ -921,7 +921,10 @@ fn rule_3_a_refused_reconfigure_rolls_back_to_the_accepted_setting_and_says_so()
     assert_eq!(out.iter().map(tag).collect::<Vec<_>>(), [Fx::Activate(p)]);
     assert!(!s.renders(), "the rollback is in flight");
     assert_eq!(s.applied(), Some(p));
-    let (s, out) = step(s, Event::Replied(Reply::Activated));
+    let (s, out) = step(
+        s,
+        Event::Replied(Reply::Activated(ModeTold::Answered(ModeAnswer::Took))),
+    );
     assert_eq!(
         out.iter().map(tag).collect::<Vec<_>>(),
         [
@@ -1202,7 +1205,10 @@ fn rule_3_a_different_rate_wanted_before_the_refusal_is_the_next_tell() {
 fn rule_3_a_restart_after_a_refused_rate_uses_the_accepted_rate() {
     let (p, q) = (prep(1), prep(2));
     let (s, _) = refused_reconfigure(RESTARTS, p, q);
-    let (s, _) = step(s, Event::Replied(Reply::Activated));
+    let (s, _) = step(
+        s,
+        Event::Replied(Reply::Activated(ModeTold::Answered(ModeAnswer::Took))),
+    );
     let s = req(s, Request::Restart);
     let (s, fx) = go(s, Event::Tick);
     assert_eq!(fx, [Fx::Recall]);
@@ -1215,7 +1221,7 @@ fn rule_3_a_restart_after_a_refused_rate_uses_the_accepted_rate() {
 fn rule_4_a_figure_is_notified_when_it_moved_or_was_announced() {
     // The first read after load only records the figure.
     let (s, _) = go(State::new(RESTARTS), Event::Op(HostOp::Activate(prep(1))));
-    let (s, _) = reply(s, Reply::Activated);
+    let (s, _) = reply(s, Reply::Activated(ModeTold::Answered(ModeAnswer::Took)));
     let (s, fx) = reply(s, Reply::Latency(Samples::new(7)));
     assert!(fx.is_empty());
     assert_eq!(s.latency(), Some(Samples::new(7)));
@@ -1338,7 +1344,7 @@ fn rule_5_a_rescan_restarts_only_when_it_must() {
     assert_eq!(fx, [Fx::Recall]);
     let (s, _) = reply(s, Reply::Returned);
     let (s, _) = reply(s, Reply::Deactivated);
-    let (_, fx) = reply(s, Reply::Activated);
+    let (_, fx) = reply(s, Reply::Activated(ModeTold::Answered(ModeAnswer::Took)));
     assert_eq!(
         fx,
         [
@@ -1363,14 +1369,14 @@ fn rule_6_a_request_during_an_activation_is_kept_except_latency_and_tail() {
     assert_eq!(fx, [Fx::Activate(p)]);
     let s = req(s, Request::LatencyChanged);
     let s = req(s, Request::TailChanged);
-    let (s, _) = reply(s, Reply::Activated);
+    let (s, _) = reply(s, Reply::Activated(ModeTold::Answered(ModeAnswer::Took)));
     assert!(go(s, Event::Tick).1.is_empty());
     // Anything else raised inside the activation is acted on after it.
     let (s, _) = go(active(RESTARTS, p), Event::Op(HostOp::Reconfigure(p)));
     let (s, _) = reply(s, Reply::Returned);
     let (s, _) = reply(s, Reply::Deactivated);
     let s = req(s, Request::IoChanged);
-    let (s, _) = reply(s, Reply::Activated);
+    let (s, _) = reply(s, Reply::Activated(ModeTold::Answered(ModeAnswer::Took)));
     assert_eq!(go(s, Event::Tick).1, [Fx::Recall]);
 }
 
@@ -1416,7 +1422,7 @@ fn rule_7_a_request_on_a_plugin_that_is_not_running_changes_nothing() {
         if name != "poisoned" {
             // Nothing was kept for the activation that follows.
             let (s, _) = go(s, Event::Op(HostOp::Activate(prep(1))));
-            let (s, _) = reply(s, Reply::Activated);
+            let (s, _) = reply(s, Reply::Activated(ModeTold::Answered(ModeAnswer::Took)));
             assert!(go(s, Event::Tick).1.is_empty(), "{name} then active");
         }
     }
@@ -1473,7 +1479,7 @@ fn rule_7_a_rescan_on_a_loaded_plugin_is_answered() {
     assert_eq!(s.stage(), Stage::Loaded);
     // Nothing is left for the activation to read as a restart.
     let (s, _) = go(s, Event::Op(HostOp::Activate(prep(1))));
-    let (s, _) = reply(s, Reply::Activated);
+    let (s, _) = reply(s, Reply::Activated(ModeTold::Answered(ModeAnswer::Took)));
     assert!(go(s, Event::Tick).1.is_empty());
 }
 
@@ -1517,7 +1523,7 @@ fn rule_9_a_plan_parks_behind_a_lent_processor_and_runs_once() {
     let (s, fx) = reply(s, Reply::Deactivated);
     assert_eq!(fx, [Fx::Activate(r)]);
     // The restart raised meanwhile is answered by the plan itself.
-    let (s, _) = reply(s, Reply::Activated);
+    let (s, _) = reply(s, Reply::Activated(ModeTold::Answered(ModeAnswer::Took)));
     assert!(go(s, Event::Tick).1.is_empty());
 }
 
@@ -1553,7 +1559,7 @@ fn a_reply_that_answers_nothing_is_ignored() {
     for r in [
         Reply::Deactivated,
         Reply::Rebuilt { restored: Ok(()) },
-        Reply::Activated,
+        Reply::Activated(ModeTold::Answered(ModeAnswer::Took)),
         Reply::Refused(err()),
         Reply::Stuck(err()),
         Reply::Returned,
@@ -1580,7 +1586,7 @@ fn a_request_raised_while_a_plan_waits_is_answered_by_the_plan() {
         s
     };
     let finish = |s: State| {
-        let (s, _) = reply(s, Reply::Activated);
+        let (s, _) = reply(s, Reply::Activated(ModeTold::Answered(ModeAnswer::Took)));
         assert!(go(s, Event::Tick).1.is_empty());
     };
     for request in [
@@ -1598,7 +1604,7 @@ fn a_request_raised_while_a_plan_waits_is_answered_by_the_plan() {
         Reply::Deactivated,
     );
     assert_eq!(fx, [Fx::Activate(q)]);
-    let (s, fx) = reply(s, Reply::Activated);
+    let (s, fx) = reply(s, Reply::Activated(ModeTold::Answered(ModeAnswer::Took)));
     assert_eq!(
         fx[4..],
         [
@@ -1714,7 +1720,7 @@ fn a_refusal_forgets_what_was_pending() {
     let s = req(s, Request::Callback);
     let (s, _) = reply(s, Reply::Refused(err()));
     let (s, _) = go(s, Event::Op(HostOp::Activate(p)));
-    let (s, _) = reply(s, Reply::Activated);
+    let (s, _) = reply(s, Reply::Activated(ModeTold::Answered(ModeAnswer::Took)));
     assert!(go(s, Event::Tick).1.is_empty());
 }
 
@@ -1845,7 +1851,7 @@ fn a_rescan_raised_before_a_deactivation_is_read_after_the_next_activation() {
     let (s, fx) = reply(s, Reply::Deactivated);
     assert!(fx.is_empty());
     let (s, _) = go(s, Event::Op(HostOp::Activate(q)));
-    let (s, fx) = reply(s, Reply::Activated);
+    let (s, fx) = reply(s, Reply::Activated(ModeTold::Answered(ModeAnswer::Took)));
     assert_eq!(
         fx[4..],
         [
@@ -1858,7 +1864,7 @@ fn a_rescan_raised_before_a_deactivation_is_read_after_the_next_activation() {
     let (s, _) = go(s, Event::Op(HostOp::Reconfigure(q)));
     let (s, _) = reply(s, Reply::Returned);
     let (s, _) = reply(s, Reply::Deactivated);
-    let (_, fx) = reply(s, Reply::Activated);
+    let (_, fx) = reply(s, Reply::Activated(ModeTold::Answered(ModeAnswer::Took)));
     assert_eq!(fx.len(), 4);
 }
 
@@ -1895,7 +1901,7 @@ fn a_mapping_change_beside_a_restart_is_rebuilt_after_the_activation() {
     assert_eq!(fx, [Fx::Deactivate]);
     let (s, fx) = reply(s, Reply::Deactivated);
     assert_eq!(fx, [Fx::Activate(prep(1))]);
-    let (s, fx) = reply(s, Reply::Activated);
+    let (s, fx) = reply(s, Reply::Activated(ModeTold::Answered(ModeAnswer::Took)));
     assert_eq!(
         fx,
         [
@@ -2096,7 +2102,7 @@ fn an_answer_arriving_after_a_restart_began_changes_nothing() {
     // Told while the activation was in flight, answered after it ended.
     let mut s = s;
     s.retune_asked();
-    let (s, _) = reply(s, Reply::Activated);
+    let (s, _) = reply(s, Reply::Activated(ModeTold::Answered(ModeAnswer::Took)));
     let (s, _) = reply(s, Reply::Latency(Samples::new(0)));
     let (s, _) = reply(s, Reply::Tail(PluginTail::Unknown));
     let (s, _) = reply(s, Reply::Layout(stereo()));
@@ -2145,7 +2151,7 @@ fn a_taken_mode_arriving_after_a_restart_finished_changes_nothing() {
     let (s, _) = go(s, Event::Op(HostOp::Reconfigure(q)));
     let (s, _) = reply(s, Reply::Returned);
     let (s, _) = reply(s, Reply::Deactivated);
-    let (s, _) = reply(s, Reply::Activated);
+    let (s, _) = reply(s, Reply::Activated(ModeTold::Answered(ModeAnswer::Took)));
     let (s, _) = reply(s, Reply::Latency(Samples::new(0)));
     let (s, _) = reply(s, Reply::Tail(PluginTail::Unknown));
     let (s, _) = reply(s, Reply::Layout(stereo()));
@@ -2174,6 +2180,156 @@ fn a_callback_size_alone_restarts_a_retuning_processor_that_was_not_told() {
     );
     s.retune_asked();
     assert_eq!(s.behind(true, RenderModeSupport::Unsupported), Behind::No);
+}
+
+/// An activation at `p` that the plugin answers `answer` for, with the steps
+/// that follow it; the effects of the reply.
+fn activated(p: Prepare, answer: ModeTold) -> (State, Vec<Fx>) {
+    let (s, _) = go(State::new(RESTARTS), Event::Op(HostOp::Activate(p)));
+    reply(s, Reply::Activated(answer))
+}
+
+/// **An activation answered `Took` runs in the mode it asked**: the plugin has
+/// that mode and the host is told nothing.
+#[test]
+fn an_activation_that_took_its_mode_runs_in_it() {
+    let offline = prep(1).with_mode(RenderMode::Offline);
+    let (s, fx) = activated(offline, ModeTold::Answered(ModeAnswer::Took));
+    assert_eq!(s.applied(), Some(offline));
+    assert_eq!(s.wanted(), Some(offline));
+    assert!(!fx.contains(&Fx::ModeRefusedNotice));
+}
+
+/// **An activation answered `Refused` runs in the mode it had and gives the
+/// want up**: a first activation ran in real time, a later one in the mode the
+/// plugin was running, and the host hears of the refusal once.
+#[test]
+fn an_activation_that_refused_its_mode_runs_in_the_mode_it_had() {
+    let p = prep(1);
+    let offline = p.with_mode(RenderMode::Offline);
+    let (s, fx) = activated(offline, ModeTold::Answered(ModeAnswer::Refused));
+    assert_eq!(
+        s.applied(),
+        Some(p),
+        "real time, the default of every format"
+    );
+    assert_eq!(s.wanted(), Some(p), "the want is given up");
+    assert_eq!(
+        fx.iter().filter(|f| **f == Fx::ModeRefusedNotice).count(),
+        1
+    );
+    assert_eq!(s.behind(false, RenderModeSupport::OnActivation), Behind::No);
+
+    // Running offline, a restart into real time that the plugin refuses.
+    let mut s = active(RESTARTS, offline);
+    s.want(p);
+    let s = req(s, Request::Restart);
+    let (s, _) = go(s, Event::Tick);
+    let (s, _) = reply(s, Reply::Returned);
+    let (s, _) = reply(s, Reply::Deactivated);
+    let (s, fx) = reply(s, Reply::Activated(ModeTold::Answered(ModeAnswer::Refused)));
+    assert_eq!(s.applied(), Some(offline), "the mode it was running");
+    assert_eq!(s.wanted(), Some(offline));
+    assert_eq!(
+        fx.iter().filter(|f| **f == Fx::ModeRefusedNotice).count(),
+        1
+    );
+}
+
+/// **A refusal of a mode no longer wanted is not reported**: one report per
+/// refusal of a mode still wanted. The want that moved on stays, and the plugin
+/// is behind in it.
+#[test]
+fn an_activation_that_refused_a_mode_no_longer_wanted_reports_nothing() {
+    let p = prep(1);
+    let offline = p.with_mode(RenderMode::Offline);
+    let (mut s, _) = go(State::new(RESTARTS), Event::Op(HostOp::Activate(offline)));
+    s.want(p);
+    let (s, fx) = reply(s, Reply::Activated(ModeTold::Answered(ModeAnswer::Refused)));
+    assert!(!fx.contains(&Fx::ModeRefusedNotice));
+    assert_eq!(s.applied(), Some(p));
+    assert_eq!(s.wanted(), Some(p));
+}
+
+/// **An activation answered `Asked` runs in the mode it had until the answer
+/// comes**: the activation's tell is the one waited for, so the plugin is not
+/// told again, a taken answer applies the mode, and a refusal gives the want up
+/// with one report.
+#[test]
+fn an_activation_that_asked_its_mode_is_settled_by_the_later_answer() {
+    let p = prep(1);
+    let offline = p.with_mode(RenderMode::Offline);
+    let (s, fx) = activated(offline, ModeTold::Asked);
+    assert!(!fx.contains(&Fx::ModeRefusedNotice));
+    assert_eq!(s.applied(), Some(p), "real time until it answers");
+    assert_eq!(s.wanted(), Some(offline));
+    assert_eq!(
+        s.behind(false, RenderModeSupport::Live),
+        Behind::No,
+        "told by the activation, not told again"
+    );
+
+    let (took, fx) = go(
+        s.clone(),
+        Event::Answered(Told::ModeTook(RenderMode::Offline)),
+    );
+    assert!(fx.is_empty());
+    assert_eq!(took.applied(), Some(offline), "the answer is not stale");
+
+    let (refused, fx) = go(s, Event::Answered(Told::ModeRefused(RenderMode::Offline)));
+    assert_eq!(fx, [Fx::ModeRefusedNotice]);
+    assert_eq!(refused.applied(), Some(p));
+    assert_eq!(refused.wanted(), Some(p));
+}
+
+/// **A mode asked while a refused rate's rollback runs is reported once, and
+/// the plugin ends in the mode it had**: the ask waits for the rollback, is told
+/// after it, and its refusal gives the want up, whether the rollback activation
+/// answered at once (in process) or asked its mode (served, so that its own
+/// answer comes first and the refusal is the second).
+#[test]
+fn a_mode_asked_during_a_rate_rollback_is_reported_once_and_ends_in_real_time() {
+    let (p, q) = (prep(1), prep(2));
+    let offline = RenderMode::Offline;
+    for (answer, earlier) in [
+        (ModeTold::Answered(ModeAnswer::Took), vec![]),
+        (
+            ModeTold::Asked,
+            vec![Event::Answered(Told::ModeTook(RenderMode::Realtime))],
+        ),
+    ] {
+        let (mut s, _) = refused_reconfigure(RESTARTS, p, q);
+        s.want(p.with_mode(offline));
+        let (s, fx) = go(s, Event::Op(HostOp::SetMode(offline)));
+        assert!(fx.is_empty(), "the rollback is in flight: {fx:?}");
+        let (mut s, fx) = reply(s, Reply::Activated(answer));
+        assert_eq!(
+            fx.last(),
+            Some(&Fx::SetMode(offline)),
+            "told once the rollback is done"
+        );
+        let mut notices = 0;
+        for event in earlier {
+            s = go(s, event).0;
+        }
+        let (s, fx) = go(s, Event::Answered(Told::ModeRefused(offline)));
+        notices += fx.iter().filter(|f| **f == Fx::ModeRefusedNotice).count();
+        assert_eq!(notices, 1, "{answer:?}");
+        assert_eq!(s.applied(), Some(p), "{answer:?}");
+        assert_eq!(s.wanted(), Some(p), "{answer:?}");
+        assert_eq!(s.behind(false, RenderModeSupport::Live), Behind::No);
+    }
+}
+
+/// **An activation answered `Unsupported` leaves the mode with the host**: the
+/// plugin has none to run in, so nothing is reported and it is never behind.
+#[test]
+fn an_activation_answered_unsupported_reports_nothing() {
+    let offline = prep(1).with_mode(RenderMode::Offline);
+    let (s, fx) = activated(offline, ModeTold::Answered(ModeAnswer::Unsupported));
+    assert!(!fx.contains(&Fx::ModeRefusedNotice));
+    assert_eq!(s.applied(), Some(offline));
+    assert_eq!(s.behind(false, RenderModeSupport::Unsupported), Behind::No);
 }
 
 /// **A mode read at activation restarts the plugin, and a plugin with no mode

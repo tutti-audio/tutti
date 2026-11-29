@@ -53,11 +53,11 @@ use tutti_rt::Mutex;
 use tutti_buffers::FloatWidth;
 use tutti_platform::{Executor, WeakExecutor};
 use tutti_plugin_types::{
-    ChunkCounters, Controller, IpcError, IpcResult, Loaded, MainThreadMarker, ParamAccess,
-    ParamWriteError, ParameterChanges, ParameterQueue, PluginDescriptor, PluginError, PluginFormat,
-    PluginRef, PluginResult, PluginTail, PluginWiring, Prepare, PresetId, ProcessWake, Refused,
-    Reopen, Request, RestartRules, ResyncKind, SampleRate, Samples, StateError, StateUse, Stuck,
-    Told, WaitSwitch, Widths,
+    Activation, ChunkCounters, Controller, Features, IpcError, IpcResult, Loaded, MainThreadMarker,
+    ModeAnswer, ParamAccess, ParamWriteError, ParameterChanges, ParameterQueue, PluginDescriptor,
+    PluginError, PluginFormat, PluginRef, PluginResult, PluginTail, PluginWiring, Prepare,
+    PresetId, ProcessWake, Refused, Reopen, Request, RestartRules, ResyncKind, SampleRate, Samples,
+    StateError, StateUse, Stuck, Told, WaitSwitch, Widths,
 };
 use tutti_rt::AtomicCell;
 use tutti_units::ParamId;
@@ -896,10 +896,7 @@ impl Ipc {
     ///
     /// The server refused the rate: the plugin comes back loaded, still at the
     /// rate it ran at.
-    pub fn activate_anywhere(
-        self,
-        prepare: Prepare,
-    ) -> Result<(IpcProcessor, IpcController), Refused<Self>> {
+    pub fn activate_anywhere(self, prepare: Prepare) -> Result<Activation<Self>, Refused<Self>> {
         let Self {
             link,
             slab,
@@ -991,20 +988,40 @@ impl Ipc {
             link.bridge.audio().set_reply_wait(None);
         }
         link.reserve(batcher.chunk());
+        // The server renders in the mode the activation asks: told on the
+        // command bus, which the blocks of this activation wait behind, and
+        // answered later as any live tell is.
+        let mode = if link.loaded.features.contains(Features::RENDER_MODE) {
+            // `false` only for a crashed bridge, reached here when neither the
+            // slab nor the rate needed the server. Nothing was refused: the
+            // death is the answer, and recovery replaces this plugin.
+            let _ = link.bridge.audio().set_render_mode(prepare.mode());
+            Err(AnswerLater)
+        } else {
+            Ok(ModeAnswer::Unsupported)
+        };
         let processor = IpcProcessor::new(Arc::clone(&link), batcher);
-        Ok((
+        Ok(Activation {
             processor,
-            IpcController {
+            controller: IpcController {
                 link,
                 activated: Some(Arc::new(snapshot)),
             },
-        ))
+            mode,
+        })
     }
 }
+
+/// A served activation's render mode: told to the server, whose answer comes
+/// later as a [`Told`] through
+/// [`Control::take_answers`](tutti_plugin_types::Control::take_answers).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AnswerLater;
 
 impl Loaded for Ipc {
     type Processor = IpcProcessor;
     type Controller = IpcController;
+    type Later = AnswerLater;
 
     /// A change of the plugin's buses restarts it: the activation lays out a
     /// slab, a pipeline and a node for the new ones. A rate, a block and a
@@ -1032,7 +1049,7 @@ impl Loaded for Ipc {
         self,
         _main: MainThreadMarker,
         prepare: Prepare,
-    ) -> Result<(IpcProcessor, IpcController), Refused<Self>> {
+    ) -> Result<Activation<Self>, Refused<Self>> {
         self.activate_anywhere(prepare)
     }
 

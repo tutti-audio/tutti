@@ -8,7 +8,7 @@ use std::sync::atomic::AtomicU64;
 use tutti_plugin_types::MainThreadMarker;
 
 use tutti_plugin_types::{
-    Control, Controller, EditWriter, Loaded, PluginError, PluginTail, Prepare, Refused,
+    Activation, Control, Controller, EditWriter, Loaded, PluginError, PluginTail, Prepare, Refused,
     ReportDrain, RestartRules, Samples, Stuck, Widths,
 };
 use tutti_rt::Publisher;
@@ -249,6 +249,7 @@ impl ClapLoaded {
 impl Loaded for ClapLoaded {
     type Processor = ClapProcessor;
     type Controller = ClapController;
+    type Later = std::convert::Infallible;
 
     /// CLAP restarts for latency and for the audio ports.
     const RESTARTS: RestartRules = RestartRules::CLAP;
@@ -276,7 +277,7 @@ impl Loaded for ClapLoaded {
         self,
         main: MainThreadMarker,
         prepare: Prepare,
-    ) -> Result<(ClapProcessor, ClapController), Refused<Self>> {
+    ) -> Result<Activation<Self>, Refused<Self>> {
         self.activate_now(main, prepare)
     }
 

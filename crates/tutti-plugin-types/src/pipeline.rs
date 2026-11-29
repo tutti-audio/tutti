@@ -134,12 +134,10 @@ pub struct BridgeLosses {
     /// exit watch) that did not stop in time and were left running.
     /// Raw: a task is not a block, chunk or call, and no unit counts tasks.
     pub detached_tasks: u64,
-    /// Changes of rate or render mode the plugin did not apply, over the
-    /// bridge's life: a mode the server refused, or a change it did not answer
-    /// within the fence deadline (the change may still land). A refused rate,
-    /// and an in-process plugin's refused mode, are
-    /// `NodeControls::refused_settings`: each refusal is counted once, where
-    /// it is reported.
+    /// Changes of rate or render mode the server did not answer within the
+    /// fence deadline, over the bridge's life: the bridge gave up on them, and
+    /// the change may still land. One the plugin refused is
+    /// `NodeControls::refused_settings`, as in process.
     pub unapplied_settings: u64,
 }
 

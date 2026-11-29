@@ -7,8 +7,8 @@ use tutti_plugin_types::MainThreadMarker;
 
 use tutti_buffers::FloatWidth;
 use tutti_plugin_types::{
-    Controller, Loaded, PluginError, PluginTail, Prepare, Processor, Refused, RestartRules,
-    Samples, Stuck, Widths, Wraps,
+    Activation, Controller, Loaded, ModeAnswer, PluginError, PluginTail, Prepare, Processor,
+    Refused, RestartRules, Samples, Stuck, Widths, Wraps,
 };
 
 use crate::loaded::Vst2Loaded;
@@ -114,6 +114,7 @@ impl Controller for Vst2Controller {
 impl Loaded for Vst2Loaded {
     type Processor = Vst2Processor;
     type Controller = Vst2Controller;
+    type Later = std::convert::Infallible;
 
     /// `audioMasterIOChanged` restarts the plugin (deactivate, activate), which re-reads the
     /// pins the render buffers are sized from and re-declares the node's shape, as CLAP's and
@@ -134,7 +135,8 @@ impl Loaded for Vst2Loaded {
     /// `effFlagsCanDoubleReplacing`: the opcode states the width the host WILL
     /// call the plugin at, and a plugin told 64 that is then called at 32 may
     /// route `processReplacing` to a stub. The render mode needs no call: it
-    /// answers `audioMasterGetCurrentProcessLevel`.
+    /// answers `audioMasterGetCurrentProcessLevel`, and the spec has no refusal,
+    /// so the activation answers it taken.
     ///
     /// Whatever the plugin asked of the host from inside the activation about
     /// its pins, latency or tail is answered by the reads after it, and is
@@ -150,7 +152,7 @@ impl Loaded for Vst2Loaded {
         mut self,
         main: MainThreadMarker,
         prepare: Prepare,
-    ) -> Result<(Vst2Processor, Vst2Controller), Refused<Self>> {
+    ) -> Result<Activation<Self>, Refused<Self>> {
         let rate = prepare.rate();
         let block = prepare.max_block().get();
         let Some(audio) = self.audio.take() else {
@@ -224,7 +226,13 @@ impl Loaded for Vst2Loaded {
                 dispatcher: self.instance.dispatcher_cleared().clone(),
             },
         });
-        Ok((processor, Vst2Controller::new(self)))
+        // The spec has no refusal of a render mode: the host's answer to
+        // `audioMasterGetCurrentProcessLevel` is the level, set above.
+        Ok(Activation {
+            processor,
+            controller: Vst2Controller::new(self),
+            mode: Ok(ModeAnswer::Took),
+        })
     }
 
     /// Rejoins the halves of one activation: checks they are a pair, stops the

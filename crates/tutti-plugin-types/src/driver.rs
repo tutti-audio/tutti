@@ -16,9 +16,9 @@ use std::marker::PhantomData;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use crate::{
-    Control, Controller, Effect, Event, HostOp, Layout, Loaded, MainThreadMarker, ModeTold, Notice,
-    PluginError, PluginWiring, Prepare, Processor, Rebuilt, Refused, Reply, SampleRate, State,
-    Stuck, Told, step,
+    Activation, Control, Controller, Effect, Event, HostOp, Layout, Loaded, MainThreadMarker,
+    ModeAnswer, ModeTold, Notice, PluginError, PluginWiring, Prepare, Processor, Rebuilt, Refused,
+    Reply, SampleRate, State, Stuck, Told, step,
 };
 
 /// The main thread's end of the Processor's trip to the realtime thread.
@@ -228,12 +228,16 @@ impl<L: Loaded> Lifecycle<L> {
     /// been taught, never a property of the plugin.
     #[must_use]
     pub fn adopt(
-        processor: L::Processor,
-        controller: L::Controller,
+        activation: Activation<L>,
         prepare: Prepare,
         wiring: &PluginWiring,
         hand: &mut Hand<L::Processor>,
     ) -> (Self, State) {
+        let Activation {
+            processor,
+            controller,
+            mode,
+        } = activation;
         let mut lifecycle = Self::Active {
             seat: Seat::Held(processor),
             controller,
@@ -246,7 +250,7 @@ impl<L: Loaded> Lifecycle<L> {
             matches!(planned.as_slice(), [Effect::CallActivate(_)]),
             "an activation is planned as one call, which the shell made: {planned:?}"
         );
-        let mut replies = VecDeque::from([Reply::Activated]);
+        let mut replies = VecDeque::from([Reply::Activated(told(mode))]);
         while let Some(reply) = replies.pop_front() {
             let (next, effects) = step(state, Event::Replied(reply));
             state = next;
@@ -380,11 +384,15 @@ impl<L: Loaded> Lifecycle<L> {
             }
             Effect::SetMode(mode) => match self.control() {
                 Some(control) => match control.set_render_mode(main, mode) {
-                    ModeTold::Took => Reply::Answered(Told::ModeTook(mode)),
-                    ModeTold::Refused => Reply::Answered(Told::ModeRefused(mode)),
+                    ModeTold::Answered(ModeAnswer::Took) => Reply::Answered(Told::ModeTook(mode)),
+                    ModeTold::Answered(ModeAnswer::Refused) => {
+                        Reply::Answered(Told::ModeRefused(mode))
+                    }
                     // The host asked a mode of a plugin that has none: it did
                     // not take it, as a served plugin's server says.
-                    ModeTold::Unsupported => Reply::Answered(Told::ModeRefused(mode)),
+                    ModeTold::Answered(ModeAnswer::Unsupported) => {
+                        Reply::Answered(Told::ModeRefused(mode))
+                    }
                     ModeTold::Asked => Reply::Asked,
                 },
                 None => Reply::NotActive,
@@ -540,12 +548,16 @@ impl<L: Loaded> Lifecycle<L> {
             }
         };
         match catch_unwind(AssertUnwindSafe(|| plugin.activate(main, prepare))) {
-            Ok(Ok((processor, controller))) => {
+            Ok(Ok(Activation {
+                processor,
+                controller,
+                mode,
+            })) => {
                 *self = Self::Active {
                     seat: Seat::Held(processor),
                     controller,
                 };
-                Reply::Activated
+                Reply::Activated(told(mode))
             }
             Ok(Err(Refused { plugin, reason })) => {
                 if let Some(plugin) = plugin {
@@ -755,3 +767,12 @@ impl From<&PluginWiring> for Layout {
 
 #[cfg(test)]
 mod tests;
+
+/// What an activation's answer is to the lifecycle: the plugin answered, or
+/// ([`Loaded::Later`]) it answers later.
+fn told<Later>(mode: Result<ModeAnswer, Later>) -> ModeTold {
+    match mode {
+        Ok(answer) => ModeTold::Answered(answer),
+        Err(_) => ModeTold::Asked,
+    }
+}

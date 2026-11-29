@@ -10,9 +10,9 @@ use tutti_rt::Generation;
 
 use tutti_buffers::FloatWidth;
 use tutti_plugin_types::{
-    Control, Controller, EditWriter, Loaded, ParamAccess, ParamEdit, ParamWriteError, PluginError,
-    PluginTail, Prepare, PresetError, PresetId, Processor, Rebuilt, Refused, ReportDrain, Request,
-    RestartRules, Samples, Stuck, Widths, Wraps,
+    Control, Controller, EditWriter, Loaded, ModeAnswer, ParamAccess, ParamEdit, ParamWriteError,
+    PluginError, PluginTail, Prepare, PresetError, PresetId, Processor, Rebuilt, Refused,
+    ReportDrain, Request, RestartRules, Samples, Stuck, Widths, Wraps,
 };
 use tutti_units::Normalized;
 use tutti_units::ParamId;
@@ -568,6 +568,7 @@ pub(super) fn latest_per_parameter(
 impl Loaded for Vst3Loaded {
     type Processor = ProcessorAny;
     type Controller = Vst3Controller;
+    type Later = std::convert::Infallible;
 
     /// VST3 restarts for latency and for the buses (`kIoChanged`).
     const RESTARTS: RestartRules = RestartRules::VST3;
@@ -585,14 +586,26 @@ impl Loaded for Vst3Loaded {
         self,
         main: MainThreadMarker,
         prepare: Prepare,
-    ) -> Result<(ProcessorAny, Vst3Controller), Refused<Self>> {
+    ) -> Result<tutti_plugin_types::Activation<Self>, Refused<Self>> {
+        // `ProcessSetup::processMode` rides `IAudioProcessor::setupProcessing`
+        // (`pluginterfaces/vst/ivstaudioprocessor.h`), whose failure refuses
+        // the activation: an activation that took ran in the mode it asked.
+        let mode = Ok(ModeAnswer::Took);
         match prepare.format() {
             FloatWidth::F64 => self
                 .activate_typed::<f64>(main, prepare)
-                .map(|(p, c)| (ProcessorAny::F64(p), c)),
+                .map(|(p, controller)| tutti_plugin_types::Activation {
+                    processor: ProcessorAny::F64(p),
+                    controller,
+                    mode,
+                }),
             FloatWidth::F32 => self
                 .activate_typed::<f32>(main, prepare)
-                .map(|(p, c)| (ProcessorAny::F32(p), c)),
+                .map(|(p, controller)| tutti_plugin_types::Activation {
+                    processor: ProcessorAny::F32(p),
+                    controller,
+                    mode,
+                }),
         }
     }
 

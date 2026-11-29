@@ -169,6 +169,13 @@ impl<L: Loaded> Activation for Whole<L> {
     ) -> Result<(L::Processor, L::Controller), (Option<L>, PluginError)> {
         loaded
             .activate(main, prepare)
+            .map(
+                |tutti_plugin_types::Activation {
+                     processor,
+                     controller,
+                     ..
+                 }| (processor, controller),
+            )
             .map_err(|refused| (refused.plugin, refused.reason))
     }
 

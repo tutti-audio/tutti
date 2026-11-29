@@ -885,13 +885,6 @@ impl Channels {
         self.unapplied_edits.tally()
     }
 
-    /// A writer onto the cell [`note_unapplied`](Self::note_unapplied) counts
-    /// into, for the control lane's inbox, which counts the mode refusals it
-    /// files.
-    pub(super) fn unapplied_writer(&self) -> TallyWriter<u64> {
-        self.unapplied.clone()
-    }
-
     /// The cell [`note_unapplied`](Self::note_unapplied) counts into.
     pub(super) fn unapplied_cell(&self) -> Tally<u64> {
         self.unapplied.tally()

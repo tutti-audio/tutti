@@ -91,9 +91,10 @@ pub(crate) struct ControlBackend<L: InProcess> {
 pub(crate) struct Reporting {
     pub(crate) invalidate: crate::InvalidateSink,
     pub(crate) transport: crate::TransportSink,
-    /// Deliver only what the instance reports of a rate (a refusal, its
-    /// restoring): an out-of-process plugin's own listener reports the rest.
-    pub(crate) rates_only: bool,
+    /// Deliver only what the instance reports of a setting (a refused rate,
+    /// its restoring, a mode not applied): an out-of-process plugin's own
+    /// listener reports the rest.
+    pub(crate) settings_only: bool,
 }
 
 impl Reporting {
@@ -111,17 +112,18 @@ impl Reporting {
             reports,
         } = changes;
         for report in reports {
-            if !self.rates_only
+            if !self.settings_only
                 || matches!(
                     report,
-                    tutti_plugin_types::PluginInvalidation::RateRefused(_)
-                        | tutti_plugin_types::PluginInvalidation::RateRestored
+                    PluginInvalidation::RateRefused(_)
+                        | PluginInvalidation::RateRestored
+                        | PluginInvalidation::RenderModeNotApplied { .. }
                 )
             {
                 self.invalidate.fire(report);
             }
         }
-        if self.rates_only {
+        if self.settings_only {
             return;
         }
         if let Some(samples) = latency {
@@ -565,7 +567,7 @@ mod inform_tests {
     use super::*;
     use tutti_fixtures::main_thread;
     use tutti_plugin_types::fake::{Call, FakePlugin};
-    use tutti_plugin_types::{Loaded, MainWork, MaxBlock, Prepare};
+    use tutti_plugin_types::{Activation, Loaded, MainWork, MaxBlock, Prepare};
 
     /// A fake whose controller is told through `queue_inform`, and the post
     /// that feeds it.
@@ -580,7 +582,12 @@ mod inform_tests {
             tutti_units::SampleRate::SR_48K,
             MaxBlock::new(tutti_plugin_types::Samples::new(64)).expect("a block"),
         );
-        let Ok((_processor, controller)) = loaded.activate(main_thread(), prepare) else {
+        let Ok(Activation {
+            processor: _processor,
+            controller,
+            ..
+        }) = loaded.activate(main_thread(), prepare)
+        else {
             panic!("the fake activates");
         };
         let (post, _port) =

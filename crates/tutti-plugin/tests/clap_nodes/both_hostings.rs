@@ -340,15 +340,12 @@ impl HostedProbe {
         }
     }
 
-    /// The changes of rate and render mode the plugin has refused, where each
-    /// is reported (the node's controls; served, the bridge for a mode): the
-    /// same figure in either hosting.
+    /// The changes of rate and render mode the plugin has refused, as the
+    /// node's controls count them: the same figure in either hosting.
     fn refused_settings(&self) -> u64 {
         match &self.stage {
             Stage::Local { controls, .. } => controls.refused_settings(),
-            Stage::Served { rig, .. } => {
-                rig.controls.refused_settings() + rig.controls.bridge_losses().unapplied_settings
-            }
+            Stage::Served { rig, .. } => rig.controls.refused_settings(),
         }
     }
 
@@ -525,6 +522,11 @@ in_both_hostings! {
         );
         probe.assert_silent("a mode the plugin refused");
         assert!(!probe.rebindable(), "the mode left the refusal in place");
+        // Reported once, by the node's lifecycle, in either hosting: the
+        // passes after it report nothing more of it.
+        let reports = probe.invalidations();
+        assert_eq!(reports.iter().filter(|e| is_mode_refused(e)).count(), 1, "{reports:?}");
+        assert_eq!(probe.refused_settings(), 2, "the mode counted where it was reported");
 
         // A rate it takes brings it back, once, in the mode it had.
         probe.reprepare(OTHER_RATE);
