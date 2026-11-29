@@ -23,14 +23,102 @@ use tutti_units::ParamId;
 
 use super::{Ipc, IpcController};
 
-/// `$ty`'s [`AnyThread`], [`EditorWindow`] and [`Control`], all through its
+/// `$ty`'s [`Driven`] and [`EditPasses`], all through its `link`: what the
+/// lifecycle drives of a served plugin, loaded or active.
+macro_rules! served_driver {
+    ($ty:ty) => {
+        impl Driven for $ty {
+            fn wiring(&self, _main: MainThreadMarker) -> PluginWiring {
+                // The buses are the activation's; the declared controller table is
+                // the server's, read now.
+                let mut wiring = self.wiring_now();
+                if let Some(live) = self.link.bridge.audio().wiring() {
+                    wiring.assignments = live.assignments;
+                    wiring.assignments_applied = live.assignments_applied;
+                }
+                wiring
+            }
+
+            /// What the plugin re-reported since the last call (a latency or
+            /// a tail), as the requests the lifecycle answers by re-reading.
+            fn take_requests(&mut self, _main: MainThreadMarker, out: &mut Vec<Request>) {
+                let mut asked = self.link.events.requests.lock();
+                out.append(&mut asked);
+            }
+
+            /// What the server answered to the rate and render mode the host
+            /// told it since the last call.
+            fn take_answers(&mut self, _main: MainThreadMarker, out: &mut Vec<Told>) {
+                out.append(&mut self.link.events.told.lock());
+            }
+
+            /// What the server's `ProcessRequested` raises, from the bridge's
+            /// thread.
+            fn bind_wake(&self, wake: ProcessWake) {
+                let _ = self.link.events.wake.set(wake);
+            }
+
+            /// `Live` from here wherever the plugin has a mode: the server
+            /// tells it or activates it again itself and answers, so the host
+            /// never reactivates a served plugin for its mode.
+            fn render_mode_support(&self, _main: MainThreadMarker) -> RenderModeSupport {
+                if self.link.loaded.features.contains(Features::RENDER_MODE) {
+                    RenderModeSupport::Live
+                } else {
+                    RenderModeSupport::Unsupported
+                }
+            }
+
+            /// Queued for the server, which answers later.
+            fn set_render_mode(&mut self, _main: MainThreadMarker, mode: RenderMode) -> ModeTold {
+                if self.link.set_render_mode(mode) {
+                    ModeTold::Asked
+                } else {
+                    ModeTold::Answered(ModeAnswer::Refused)
+                }
+            }
+
+            /// The plugin's own latency as it reports it now. The pipeline's chunk,
+            /// which out-of-process audio adds (it is submitted now and collected a
+            /// chunk later), is the Processor's ([`Processor::latency`](tutti_plugin_types::Processor::latency)): the
+            /// node declares both, and that is what turns the chunk into compensated delay.
+            fn latency(&self, _main: MainThreadMarker) -> Samples {
+                self.link.latency()
+            }
+
+            fn tail(&self, _main: MainThreadMarker) -> PluginTail {
+                self.link.tail()
+            }
+        }
+
+        impl EditPasses for $ty {
+            /// Retries the gesture steps a full control queue kept back, and
+            /// flushes the host's writes no block is carrying.
+            fn flush_edits(&mut self, _main: MainThreadMarker) {
+                self.link.bridge.flush_host_edits();
+                self.link.bridge.audio().flush_idle_writes();
+            }
+
+            /// The edits the host lost: counted by the bridge, which forwards
+            /// a served plugin's edits through its listener
+            /// ([`Ipc::forward_events`]).
+            fn dropped_reported_edits(&self) -> u64 {
+                self.link.bridge.audio().dropped_parameter_events()
+            }
+        }
+    };
+}
+
+/// `$ty`'s [`AnyThread`], [`EditorWindow`], [`Writes`] and [`Control`], all through its
 /// `link`.
 ///
 /// Each call both traits carry has **one** body, in `AnyThread`; `Control`'s
 /// forwards to it. The two exist because `Control` takes the main-thread
 /// token a served plugin does not need, and a handle's off-thread calls have
 /// none to give.
-macro_rules! served_control {
+// The handle's served arm is an `IpcController` through `MainThreadControl`
+// until P5-5..7 give it typed wire calls and delete these rows.
+macro_rules! served_app {
     ($ty:ty) => {
         impl AnyThread for $ty {
             fn parameter_descriptors(&self) -> Answer<Option<Vec<ParameterInfo>>> {
@@ -143,15 +231,8 @@ macro_rules! served_control {
                 self.link.bridge.audio().save_state(state_use)
             }
 
-            /// Queued on the command bus as the blocks around it are, so the
-            /// change lands between two blocks, and never needs a restart.
-            /// `true` when queued: the plugin's answer reaches the host as
-            /// [`Told`]. A plugin without `Features::RENDER_MODE` is not asked,
-            /// as one in process is not: it has no mode to take.
             fn set_render_mode(&self, mode: RenderMode) -> bool {
-                self.link.loaded.features.contains(Features::RENDER_MODE)
-                    && !self.link.bridge.audio().is_crashed()
-                    && self.link.bridge.audio().set_render_mode(mode)
+                self.link.set_render_mode(mode)
             }
 
             /// Delivered to both the audio subprocess and the in-process GUI
@@ -236,89 +317,15 @@ macro_rules! served_control {
             }
         }
 
-        impl Driven for $ty {
-            fn wiring(&self, _main: MainThreadMarker) -> PluginWiring {
-                // The buses are the activation's; the declared controller table is
-                // the server's, read now.
-                let mut wiring = self.wiring_now();
-                if let Some(live) = self.link.bridge.audio().wiring() {
-                    wiring.assignments = live.assignments;
-                    wiring.assignments_applied = live.assignments_applied;
-                }
-                wiring
-            }
-
-            /// What the plugin re-reported since the last call (a latency or
-            /// a tail), as the requests the lifecycle answers by re-reading.
-            fn take_requests(&mut self, _main: MainThreadMarker, out: &mut Vec<Request>) {
-                let mut asked = self.link.events.requests.lock();
-                out.append(&mut asked);
-            }
-
-            /// What the server answered to the rate and render mode the host
-            /// told it since the last call.
-            fn take_answers(&mut self, _main: MainThreadMarker, out: &mut Vec<Told>) {
-                out.append(&mut self.link.events.told.lock());
-            }
-
-            /// What the server's `ProcessRequested` raises, from the bridge's
-            /// thread.
-            fn bind_wake(&self, wake: ProcessWake) {
-                let _ = self.link.events.wake.set(wake);
-            }
-
-            /// `Live` from here wherever the plugin has a mode: the server
-            /// tells it or activates it again itself and answers, so the host
-            /// never reactivates a served plugin for its mode.
-            fn render_mode_support(&self, _main: MainThreadMarker) -> RenderModeSupport {
-                if self.link.loaded.features.contains(Features::RENDER_MODE) {
-                    RenderModeSupport::Live
-                } else {
-                    RenderModeSupport::Unsupported
-                }
-            }
-
-            /// Queued for the server, which answers later.
-            fn set_render_mode(&mut self, _main: MainThreadMarker, mode: RenderMode) -> ModeTold {
-                if AnyThread::set_render_mode(self, mode) {
-                    ModeTold::Asked
-                } else {
-                    ModeTold::Answered(ModeAnswer::Refused)
-                }
-            }
-
-            /// The plugin's own latency as it reports it now. The pipeline's chunk,
-            /// which out-of-process audio adds (it is submitted now and collected a
-            /// chunk later), is the Processor's ([`Processor::latency`](tutti_plugin_types::Processor::latency)): the
-            /// node declares both, and that is what turns the chunk into compensated delay.
-            fn latency(&self, _main: MainThreadMarker) -> Samples {
-                self.link.latency()
-            }
-
-            fn tail(&self, _main: MainThreadMarker) -> PluginTail {
-                self.link.tail()
-            }
-        }
-
-        impl EditPasses for $ty {
-            /// Retries the gesture steps a full control queue kept back, and
-            /// flushes the host's writes no block is carrying.
-            fn flush_edits(&mut self, _main: MainThreadMarker) {
-                self.link.bridge.flush_host_edits();
-                self.link.bridge.audio().flush_idle_writes();
-            }
-
-            /// The edits the host lost: counted by the bridge, which forwards
-            /// a served plugin's edits through its listener
-            /// ([`Ipc::forward_events`]).
-            fn dropped_reported_edits(&self) -> u64 {
-                self.link.bridge.audio().dropped_parameter_events()
-            }
-        }
-
         impl Writes for $ty {
             fn set_bypassed(&mut self, main: MainThreadMarker, bypassed: bool) -> BypassWrite {
-                write_bypass_parameter(self, main, bypassed).unwrap_or(BypassWrite::NoOwnBypass)
+                write_bypass_parameter(
+                    &self.link.bridge.audio().parameters().unwrap_or_default(),
+                    self,
+                    main,
+                    bypassed,
+                )
+                .unwrap_or(BypassWrite::NoOwnBypass)
             }
 
             /// The host's writes the server has not answered for, from the
@@ -330,15 +337,15 @@ macro_rules! served_control {
 
             fn set_parameter(
                 &mut self,
-                main: MainThreadMarker,
+                _main: MainThreadMarker,
                 id: ParamId,
                 value: Normalized,
-            ) -> Result<(), tutti_plugin_types::ParamWriteError> {
+            ) -> Result<(), ParamWriteError> {
                 // The policy answers here, at the call, from the declared
                 // parameters kept on the client; the write itself is
                 // fire-and-forget across the wire.
-                self.parameter_writable(main, id)?;
-                AnyThread::set_parameter_value(self, id, value)
+                self.link.writable(id)?;
+                self.link.bridge.set_parameter_value(id, value)
             }
 
             fn load_state(
@@ -389,8 +396,7 @@ macro_rules! served_control {
                 _main: MainThreadMarker,
                 id: ParamId,
             ) -> Result<(), tutti_plugin_types::ParamWriteError> {
-                let declared = self.link.declared(id)?;
-                tutti_plugin_types::ParamWriteError::check_sorted(id, &declared)
+                self.link.writable(id)
             }
 
             fn parameter_plain(
@@ -514,8 +520,9 @@ macro_rules! served_control {
     };
 }
 
-served_control!(Ipc);
-served_control!(IpcController);
+served_driver!(Ipc);
+served_driver!(IpcController);
+served_app!(IpcController);
 
 /// A served plugin's liveness, from the bridge and the server's guard.
 impl Health for IpcController {

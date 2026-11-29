@@ -20,9 +20,9 @@ use tutti_clap_test_plugin::{
 };
 use tutti_plugin_types::fake::{at_frame, unit_value};
 use tutti_plugin_types::{
-    Activation, Control, Driven, EditPasses, Flushed, Loaded, MaxBlock, ModeAnswer, PluginError,
-    PluginIo, PluginTail, Prepare, PresetId, ProcessContext, ProcessOutput, Processor, RenderMode,
-    SampleRate, Samples, Widths, Wraps, Writes,
+    Activation, Control, Controller, EditPasses, Flushed, Loaded, MaxBlock, ModeAnswer,
+    PluginError, PluginIo, PluginTail, Prepare, PresetId, ProcessContext, ProcessOutput, Processor,
+    RenderMode, SampleRate, Samples, Widths, Wraps, Writes,
 };
 use tutti_units::Normalized;
 use tutti_units::ParamId;
@@ -192,7 +192,7 @@ fn activation_splits_the_plugin_and_renders_at_the_prepared_width() {
     let probe = Probe::acquire();
     let Activation {
         mut processor,
-        controller,
+        mut controller,
         ..
     } = probe
         .load()
@@ -200,12 +200,12 @@ fn activation_splits_the_plugin_and_renders_at_the_prepared_width() {
         .expect("activates");
     assert!(!processor.is_f64());
     assert_eq!(
-        controller.latency(main_thread()),
+        controller.driven().latency(main_thread()),
         controller.loaded().latency_samples(main_thread()),
         "the trait's figure is the plugin's"
     );
     assert!(matches!(
-        controller.tail(main_thread()),
+        controller.driven().tail(main_thread()),
         PluginTail::Finite(_)
     ));
     render(&mut processor, FloatWidth::F32).expect("an f32 block renders");
@@ -679,6 +679,7 @@ fn a_state_load_makes_queued_writes_stale() {
         .set_parameter(main_thread(), id, Normalized::of(0.25))
         .expect("a declared, writable parameter");
     let saved = controller
+        .plugin_mut()
         .save_state(main_thread(), tutti_plugin_types::StateUse::Project)
         .expect("saves");
     controller
@@ -964,9 +965,13 @@ fn the_controller_serves_reads_while_the_processor_renders() {
         processor
     });
     for step in 0..200 {
-        let _ = controller.parameter(main_thread(), id).expect("a value");
-        let _ = controller.parameters(main_thread());
+        let _ = controller
+            .plugin()
+            .parameter(main_thread(), id)
+            .expect("a value");
+        let _ = controller.plugin().parameters(main_thread());
         controller
+            .plugin_mut()
             .save_state(main_thread(), tutti_plugin_types::StateUse::Project)
             .expect("state saves beside process");
         controller

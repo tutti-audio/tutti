@@ -18,9 +18,9 @@ use dpi::Size;
 use tutti_plugin_ipc_ffi::Ready;
 
 use crate::{
-    AutomationMode, ContentScale, EditorCapabilities, EditorError, EditorOpened, KeyEvent, KeyUse,
-    Loaded, MainThreadMarker, MainWorkHandle, ParamEdit, PluginDescriptor, PluginError, PluginId,
-    PluginRef, PluginResult, Request, Wakeups, WindowHandle,
+    AutomationMode, ContentScale, Control, EditorCapabilities, EditorError, EditorOpened, KeyEvent,
+    KeyUse, Loaded, MainThreadMarker, MainWorkHandle, ParamEdit, PluginDescriptor, PluginError,
+    PluginId, PluginRef, PluginResult, Request, Wakeups, WindowHandle, Wraps,
 };
 use tutti_units::Normalized;
 use tutti_units::ParamId;
@@ -30,7 +30,9 @@ use tutti_units::ParamId;
     message = "`{Self}` cannot be hosted in this process",
     note = "implement `InProcess` only if the plugin can be loaded and run here"
 )]
-pub trait InProcess: Loaded<Later = std::convert::Infallible> {
+pub trait InProcess:
+    Loaded<Later = std::convert::Infallible, Controller: Wraps<Plugin = Self>> + Control
+{
     /// Loads the plugin into this process, not activated, honouring the
     /// format's own thread rules.
     ///
@@ -147,7 +149,7 @@ impl<L: InProcess> Reopen for L {
 }
 
 /// A plugin's editor window, in whatever object holds the plugin: a
-/// [`Control`](crate::Control) (loaded or active) or an [`Editor`] (the
+/// [`Control`] (loaded or active) or an [`Editor`] (the
 /// editor-only instance). Every method is a main-thread call, which the
 /// `MainThreadMarker` proves.
 ///
@@ -241,7 +243,7 @@ pub trait EditorWindow {
     /// request: VST2's `effEditIdle`, VST3's run loop on Linux. What a plugin
     /// asks for (CLAP's timers, descriptors and callbacks) is served by
     /// [`Driven::take_requests`](crate::Driven::take_requests) and
-    /// [`Lifecycle::drive`](crate::Lifecycle::drive), so a [`Control`](crate::Control)
+    /// [`Lifecycle::drive`](crate::Lifecycle::drive), so a [`Control`]
     /// that has no such tick does nothing here. An [`Editor`] has no
     /// `Lifecycle` to feed, so its idle serves those requests itself.
     fn editor_idle(&mut self, main: MainThreadMarker);

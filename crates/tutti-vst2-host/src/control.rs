@@ -1,5 +1,6 @@
 //! The control surface of a VST2 plugin in the shared vocabulary, implemented by
-//! [`Vst2Loaded`] and, through it, by [`Vst2Controller`](crate::Vst2Controller).
+//! [`Vst2Loaded`]. [`Vst2Controller`](crate::Vst2Controller) answers its edit
+//! passes and writes through it and hands it out for the rest.
 
 use tutti_buffers::{ChannelLayout, ChannelTopology};
 use tutti_plugin_types::MainThreadMarker;
@@ -232,7 +233,8 @@ impl EditPasses for Vst2Loaded {
 
 impl Writes for Vst2Loaded {
     fn set_bypassed(&mut self, main: MainThreadMarker, bypassed: bool) -> BypassWrite {
-        write_bypass_parameter(self, main, bypassed).unwrap_or(BypassWrite::NoOwnBypass)
+        write_bypass_parameter(&self.parameters(main), self, main, bypassed)
+            .unwrap_or(BypassWrite::NoOwnBypass)
     }
 
     /// None: VST2 has no slots, and a write is applied to the plugin at the

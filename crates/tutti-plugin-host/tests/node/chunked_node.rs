@@ -31,7 +31,7 @@ use tutti_plugin_types::{
     MainThreadMarker, MainWorkHandle, ModeAnswer, ParameterInfo, PluginBus, PluginClass,
     PluginDescriptor, PluginError, PluginIo, PluginRef, PluginResult, PluginTail, PluginWiring,
     Prepare, ProcessContext, ProcessOutput, Processor, Refused, RenderModeSupport, RestartRules,
-    Samples, Speaker, Stuck, Widths, WindowHandle, Writes, write_bypass_parameter,
+    Samples, Speaker, Stuck, Widths, WindowHandle, Wraps, Writes, write_bypass_parameter,
 };
 use tutti_tempo::{TempoMap, TempoPoint, Transition};
 use tutti_timeline::TempoReader;
@@ -145,180 +145,159 @@ struct RecProcessor {
 }
 
 struct RecController {
-    rig: Arc<Rig>,
-    descriptor: PluginDescriptor,
-    origin: PluginRef,
-    work: MainWorkHandle,
+    plugin: Rec,
 }
 
-macro_rules! rec_control {
-    ($ty:ty) => {
-        impl Driven for $ty {
-            fn render_mode_support(&self, _: MainThreadMarker) -> RenderModeSupport {
-                RenderModeSupport::OnActivation
-            }
-            fn wiring(&self, _: MainThreadMarker) -> PluginWiring {
-                let stereo =
-                    ChannelTopology::new([Speaker::FrontLeft, Speaker::FrontRight]).unwrap();
-                let mut wiring = PluginWiring {
-                    inputs: vec![PluginBus::main(ChannelLayout::STEREO).placed(stereo.clone())],
-                    outputs: vec![PluginBus::main(ChannelLayout::STEREO).placed(stereo)],
-                    features: self.rig.features,
-                    ..PluginWiring::default()
-                };
-                if self.rig.key_bus.load(Ordering::Relaxed) {
-                    wiring.inputs.push(
-                        PluginBus::new(ChannelLayout::MONO, BusRole::Aux)
-                            .placed(ChannelTopology::new([Speaker::FrontCenter]).unwrap()),
-                    );
-                }
-                wiring
-            }
-
-            fn latency(&self, _: MainThreadMarker) -> Samples {
-                Samples::new(0)
-            }
-
-            fn tail(&self, _: MainThreadMarker) -> PluginTail {
-                PluginTail::None
-            }
+impl Driven for Rec {
+    fn render_mode_support(&self, _: MainThreadMarker) -> RenderModeSupport {
+        RenderModeSupport::OnActivation
+    }
+    fn wiring(&self, _: MainThreadMarker) -> PluginWiring {
+        let stereo = ChannelTopology::new([Speaker::FrontLeft, Speaker::FrontRight]).unwrap();
+        let mut wiring = PluginWiring {
+            inputs: vec![PluginBus::main(ChannelLayout::STEREO).placed(stereo)],
+            outputs: vec![PluginBus::main(ChannelLayout::STEREO).placed(stereo)],
+            features: self.rig.features,
+            ..PluginWiring::default()
+        };
+        if self.rig.key_bus.load(Ordering::Relaxed) {
+            wiring.inputs.push(
+                PluginBus::new(ChannelLayout::MONO, BusRole::Aux)
+                    .placed(ChannelTopology::new([Speaker::FrontCenter]).unwrap()),
+            );
         }
+        wiring
+    }
 
-        impl EditPasses for $ty {
-            fn dropped_reported_edits(&self) -> u64 {
-                0
-            }
-            /// The control side's idle flush, which a test makes panic.
-            fn flush_edits(&mut self, _: MainThreadMarker) {
-                assert!(
-                    !self.rig.panic_in_flush.load(Ordering::Relaxed),
-                    "scripted panic in the idle flush"
-                );
-            }
-        }
+    fn latency(&self, _: MainThreadMarker) -> Samples {
+        Samples::new(0)
+    }
 
-        impl Writes for $ty {
-            fn set_bypassed(&mut self, main: MainThreadMarker, bypassed: bool) -> BypassWrite {
-                write_bypass_parameter(self, main, bypassed).unwrap_or(BypassWrite::NoOwnBypass)
-            }
-
-            fn pending(&mut self) -> Vec<(ParamId, Normalized)> {
-                Vec::new()
-            }
-            fn set_parameter(
-                &mut self,
-                _: MainThreadMarker,
-                _: ParamId,
-                _: Normalized,
-            ) -> Result<(), tutti_plugin_types::ParamWriteError> {
-                Ok(())
-            }
-            fn load_state(
-                &mut self,
-                _: MainThreadMarker,
-                _: &[u8],
-                _: tutti_plugin_types::StateUse,
-            ) -> PluginResult<()> {
-                Ok(())
-            }
-        }
-
-        impl Control for $ty {
-            /// A count that never moves: The fake refuses no write at the drain.
-            fn refused_edits(&self) -> tutti_rt::Tally<u64> {
-                tutti_rt::tally()
-            }
-
-            fn info(&self) -> &PluginDescriptor {
-                &self.descriptor
-            }
-            fn parameters(&self, _: MainThreadMarker) -> Vec<ParameterInfo> {
-                vec![ParameterInfo::new(PARAM, "p")]
-            }
-            fn parameter(&self, _: MainThreadMarker, _: ParamId) -> Option<Normalized> {
-                None
-            }
-            fn parameter_plain(
-                &self,
-                _: MainThreadMarker,
-                _: ParamId,
-                _: Normalized,
-            ) -> Option<f64> {
-                None
-            }
-            fn parameter_normalized(
-                &self,
-                _: MainThreadMarker,
-                _: ParamId,
-                _: f64,
-            ) -> Option<Normalized> {
-                None
-            }
-            fn save_state(
-                &mut self,
-                _: MainThreadMarker,
-                _: tutti_plugin_types::StateUse,
-            ) -> PluginResult<Vec<u8>> {
-                Ok(Vec::new())
-            }
-            fn refused_off_thread_calls(&self) -> tutti_units::Calls {
-                tutti_units::Calls::ZERO
-            }
-            fn panicked_callbacks(&self) -> tutti_units::Calls {
-                tutti_units::Calls::ZERO
-            }
-            fn log_lines_lost(&self) -> tutti_units::Losses {
-                tutti_units::Losses::NONE
-            }
-        }
-        impl EditorWindow for $ty {
-            fn has_editor(&self, _: MainThreadMarker) -> bool {
-                false
-            }
-            fn open_editor(
-                &mut self,
-                _: MainThreadMarker,
-                _: WindowHandle,
-                _: ContentScale,
-            ) -> PluginResult<tutti_plugin_types::EditorOpened<dpi::Size>> {
-                Err(PluginError::Editor(EditorError::PluginError("none".into())))
-            }
-            fn close_editor(&mut self, _: MainThreadMarker) {}
-            fn editor_idle(&mut self, _: MainThreadMarker) {}
-
-            /// The default capabilities: this surface reports no resize support.
-            fn editor_capabilities(
-                &mut self,
-                _main: tutti_plugin_types::MainThreadMarker,
-            ) -> tutti_plugin_types::EditorCapabilities {
-                tutti_plugin_types::EditorCapabilities::default()
-            }
-
-            /// Not supported here.
-            fn set_editor_size(
-                &mut self,
-                _main: tutti_plugin_types::MainThreadMarker,
-                _requested: dpi::Size,
-            ) -> tutti_plugin_types::PluginResult<dpi::Size> {
-                Err(tutti_plugin_types::PluginError::Editor(
-                    tutti_plugin_types::EditorError::PluginError(
-                        "set_editor_size not supported".into(),
-                    ),
-                ))
-            }
-
-            /// Nothing asked: this surface never queues a resize request.
-            fn poll_editor_resize_request(
-                &mut self,
-                _main: tutti_plugin_types::MainThreadMarker,
-            ) -> Option<dpi::Size> {
-                None
-            }
-        }
-    };
+    fn tail(&self, _: MainThreadMarker) -> PluginTail {
+        PluginTail::None
+    }
 }
-rec_control!(Rec);
-rec_control!(RecController);
+
+impl EditPasses for Rec {
+    fn dropped_reported_edits(&self) -> u64 {
+        0
+    }
+    /// The control side's idle flush, which a test makes panic.
+    fn flush_edits(&mut self, _: MainThreadMarker) {
+        assert!(
+            !self.rig.panic_in_flush.load(Ordering::Relaxed),
+            "scripted panic in the idle flush"
+        );
+    }
+}
+
+impl Writes for Rec {
+    fn set_bypassed(&mut self, main: MainThreadMarker, bypassed: bool) -> BypassWrite {
+        write_bypass_parameter(&self.parameters(main), self, main, bypassed)
+            .unwrap_or(BypassWrite::NoOwnBypass)
+    }
+
+    fn pending(&mut self) -> Vec<(ParamId, Normalized)> {
+        Vec::new()
+    }
+    fn set_parameter(
+        &mut self,
+        _: MainThreadMarker,
+        _: ParamId,
+        _: Normalized,
+    ) -> Result<(), tutti_plugin_types::ParamWriteError> {
+        Ok(())
+    }
+    fn load_state(
+        &mut self,
+        _: MainThreadMarker,
+        _: &[u8],
+        _: tutti_plugin_types::StateUse,
+    ) -> PluginResult<()> {
+        Ok(())
+    }
+}
+
+impl Control for Rec {
+    /// A count that never moves: The fake refuses no write at the drain.
+    fn refused_edits(&self) -> tutti_rt::Tally<u64> {
+        tutti_rt::tally()
+    }
+
+    fn info(&self) -> &PluginDescriptor {
+        &self.descriptor
+    }
+    fn parameters(&self, _: MainThreadMarker) -> Vec<ParameterInfo> {
+        vec![ParameterInfo::new(PARAM, "p")]
+    }
+    fn parameter(&self, _: MainThreadMarker, _: ParamId) -> Option<Normalized> {
+        None
+    }
+    fn parameter_plain(&self, _: MainThreadMarker, _: ParamId, _: Normalized) -> Option<f64> {
+        None
+    }
+    fn parameter_normalized(&self, _: MainThreadMarker, _: ParamId, _: f64) -> Option<Normalized> {
+        None
+    }
+    fn save_state(
+        &mut self,
+        _: MainThreadMarker,
+        _: tutti_plugin_types::StateUse,
+    ) -> PluginResult<Vec<u8>> {
+        Ok(Vec::new())
+    }
+    fn refused_off_thread_calls(&self) -> tutti_units::Calls {
+        tutti_units::Calls::ZERO
+    }
+    fn panicked_callbacks(&self) -> tutti_units::Calls {
+        tutti_units::Calls::ZERO
+    }
+    fn log_lines_lost(&self) -> tutti_units::Losses {
+        tutti_units::Losses::NONE
+    }
+}
+impl EditorWindow for Rec {
+    fn has_editor(&self, _: MainThreadMarker) -> bool {
+        false
+    }
+    fn open_editor(
+        &mut self,
+        _: MainThreadMarker,
+        _: WindowHandle,
+        _: ContentScale,
+    ) -> PluginResult<tutti_plugin_types::EditorOpened<dpi::Size>> {
+        Err(PluginError::Editor(EditorError::PluginError("none".into())))
+    }
+    fn close_editor(&mut self, _: MainThreadMarker) {}
+    fn editor_idle(&mut self, _: MainThreadMarker) {}
+
+    /// The default capabilities: this surface reports no resize support.
+    fn editor_capabilities(
+        &mut self,
+        _main: tutti_plugin_types::MainThreadMarker,
+    ) -> tutti_plugin_types::EditorCapabilities {
+        tutti_plugin_types::EditorCapabilities::default()
+    }
+
+    /// Not supported here.
+    fn set_editor_size(
+        &mut self,
+        _main: tutti_plugin_types::MainThreadMarker,
+        _requested: dpi::Size,
+    ) -> tutti_plugin_types::PluginResult<dpi::Size> {
+        Err(tutti_plugin_types::PluginError::Editor(
+            tutti_plugin_types::EditorError::PluginError("set_editor_size not supported".into()),
+        ))
+    }
+
+    /// Nothing asked: this surface never queues a resize request.
+    fn poll_editor_resize_request(
+        &mut self,
+        _main: tutti_plugin_types::MainThreadMarker,
+    ) -> Option<dpi::Size> {
+        None
+    }
+}
 
 impl Loaded for Rec {
     type Processor = RecProcessor;
@@ -336,12 +315,7 @@ impl Loaded for Rec {
                 rig: self.rig.clone(),
                 pos: 0,
             },
-            controller: RecController {
-                rig: self.rig,
-                descriptor: self.descriptor,
-                origin: self.origin,
-                work: self.work,
-            },
+            controller: RecController { plugin: self },
             mode: Ok(ModeAnswer::Took),
         })
     }
@@ -352,18 +326,33 @@ impl Loaded for Rec {
         controller: RecController,
     ) -> Result<Self, Stuck<RecProcessor, RecController>> {
         let _ = processor;
-        Ok(Rec {
-            rig: controller.rig,
-            descriptor: controller.descriptor,
-            origin: controller.origin,
-            work: controller.work,
-        })
+        Ok(controller.plugin)
+    }
+}
+
+impl Wraps for RecController {
+    type Plugin = Rec;
+
+    fn plugin(&self) -> &Rec {
+        &self.plugin
+    }
+
+    fn plugin_mut(&mut self) -> &mut Rec {
+        &mut self.plugin
+    }
+
+    fn pending(&mut self) -> Vec<(ParamId, Normalized)> {
+        Vec::new()
     }
 }
 
 impl Controller for RecController {
     type Loaded = Rec;
     type Processor = RecProcessor;
+
+    fn driven(&mut self) -> &mut dyn Driven {
+        self.plugin_mut()
+    }
 }
 
 impl InProcess for Rec {

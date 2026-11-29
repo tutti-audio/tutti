@@ -29,8 +29,8 @@ pub(crate) trait ServerSide: OutOfProcess + InProcess {
         main: MainThreadMarker,
         out: &mut Vec<ParamEdit>,
     ) {
-        if let Some(control) = lifecycle.control() {
-            control.take_reported_edits(main, out);
+        if let Some(passes) = lifecycle.edit_passes() {
+            passes.take_reported_edits(main, out);
         }
     }
 
@@ -46,8 +46,8 @@ pub(crate) trait ServerSide: OutOfProcess + InProcess {
         main: MainThreadMarker,
         out: &mut Vec<Request>,
     ) {
-        if let Some(control) = lifecycle.control() {
-            control.take_requests(main, out);
+        if let Some(driven) = lifecycle.driven() {
+            driven.take_requests(main, out);
         }
     }
 }
@@ -158,8 +158,8 @@ impl ServerSide for tutti_vst3_host::Vst3Loaded {
         main: MainThreadMarker,
         out: &mut Vec<ParamEdit>,
     ) {
-        if let Some(control) = lifecycle.control() {
-            control.take_reported_edits(main, out);
+        if let Some(passes) = lifecycle.edit_passes() {
+            passes.take_reported_edits(main, out);
         }
         match lifecycle {
             Lifecycle::Loaded(plugin) | Lifecycle::Refused { plugin, .. } => {

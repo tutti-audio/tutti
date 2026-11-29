@@ -16,6 +16,7 @@ mod ramped {
     use tutti_plugin_contract::{
         Active, Au, BLOCK, Format, Kind, RATE, Render, prepare, set_mode, transcript,
     };
+    use tutti_plugin_types::Wraps;
 
     fn level_unit() -> Active<<Au as Format>::L> {
         let mut loaded = Au::load();
@@ -55,7 +56,7 @@ mod ramped {
             };
             assert_eq!(v, want, "frame {i}");
         }
-        let t = transcript::<Au, _>(a.controller_mut());
+        let t = transcript::<Au, _>(a.controller_mut().plugin_mut());
         let ramps: Vec<_> = t.of(Kind::Ramp).collect();
         assert_eq!(ramps.len(), 1, "one ramp arrived");
         let r = ramps[0].ramp.expect("a ramp carries its span");

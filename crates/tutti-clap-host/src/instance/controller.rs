@@ -8,8 +8,8 @@ use std::sync::atomic::AtomicU64;
 use tutti_plugin_types::MainThreadMarker;
 
 use tutti_plugin_types::{
-    Activation, Controller, EditWriter, Loaded, PluginError, Prepare, Refused, ReportDrain,
-    RestartRules, Stuck, Widths, Writes,
+    Activation, Controller, Driven, EditWriter, Loaded, PluginError, Prepare, Refused, ReportDrain,
+    RestartRules, Stuck, Widths, Wraps, Writes,
 };
 use tutti_rt::Publisher;
 use tutti_units::Normalized;
@@ -157,6 +157,10 @@ impl Drop for ClapController {
 impl Controller for ClapController {
     type Loaded = ClapLoaded;
     type Processor = ClapProcessor;
+
+    fn driven(&mut self) -> &mut dyn Driven {
+        self.plugin_mut()
+    }
 }
 
 impl ClapController {

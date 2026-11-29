@@ -15,9 +15,9 @@ use assert_no_alloc::assert_no_alloc;
 use tutti_buffers::FloatWidth;
 use tutti_plugin_types::fake::{at_frame, unit_value};
 use tutti_plugin_types::{
-    Activation, Control, Driven, Loaded, MaxBlock, ParamEdit, ParameterChanges, PluginError,
-    PluginIo, PluginTail, Prepare, PresetId, ProcessContext, ProcessOutput, Processor, RenderMode,
-    Request, RescanScope, SampleRate, Samples, Wraps, Writes,
+    Activation, Control, Controller, Driven, Loaded, MaxBlock, ParamEdit, ParameterChanges,
+    PluginError, PluginIo, PluginTail, Prepare, PresetId, ProcessContext, ProcessOutput, Processor,
+    RenderMode, Request, RescanScope, SampleRate, Samples, Wraps, Writes,
 };
 use tutti_units::Normalized;
 use tutti_units::ParamId;
@@ -203,19 +203,19 @@ fn activation_splits_the_plugin_and_renders_at_the_prepared_width() {
     );
     let Activation {
         mut processor,
-        controller,
+        mut controller,
         ..
     } = loaded
         .activate(main_thread(), prepare())
         .expect("activates");
     assert!(!processor.is_f64());
     assert_eq!(
-        controller.latency(main_thread()),
+        controller.driven().latency(main_thread()),
         Samples::new(controller.loaded().latency_samples(main_thread()) as usize),
         "the trait's figure is the plugin's"
     );
     assert_eq!(
-        controller.tail(main_thread()),
+        controller.driven().tail(main_thread()),
         PluginTail::from_vst3_samples(controller.loaded().tail_samples(main_thread()))
     );
     render_f32(&mut processor);
@@ -318,6 +318,7 @@ fn a_controller_write_reaches_the_plugin_in_the_next_block() {
         .expect("a declared, writable parameter");
     assert_eq!(
         controller
+            .plugin()
             .parameter(main_thread(), id(PARAM_RAMP))
             .map(Normalized::get),
         Some(0.25),
@@ -715,6 +716,7 @@ fn a_write_is_in_the_state_saved_before_any_block() {
         .set_parameter(main_thread(), id(PARAM_UI_STATE), Normalized::of(0.375))
         .expect("a declared, writable parameter");
     let saved = controller
+        .plugin_mut()
         .save_state(main_thread(), tutti_plugin_types::StateUse::Project)
         .expect("the probe saves");
     let Activation {
@@ -730,6 +732,7 @@ fn a_write_is_in_the_state_saved_before_any_block() {
         .expect("restores");
     assert_eq!(
         fresh
+            .plugin()
             .parameter(main_thread(), id(PARAM_UI_STATE))
             .map(Normalized::get),
         Some(0.375)
@@ -839,11 +842,13 @@ fn the_control_surface_is_the_same_loaded_and_active() {
         .activate(main_thread(), prepare())
         .expect("activates");
     assert_eq!(
-        Control::parameters(&controller, main_thread()).len(),
+        Control::parameters(controller.plugin(), main_thread()).len(),
         listed.len()
     );
     assert_eq!(
-        Driven::wiring(&controller, main_thread()).inputs.len(),
+        Driven::wiring(controller.plugin(), main_thread())
+            .inputs
+            .len(),
         2,
         "the probe's [2, 1] input buses"
     );
@@ -1099,7 +1104,7 @@ fn informing_the_controller_sets_it_and_queues_nothing_to_the_processor() {
         Normalized::of(0.4),
     );
     assert_eq!(
-        controller.parameter(main_thread(), id(PARAM_RAMP)),
+        controller.plugin().parameter(main_thread(), id(PARAM_RAMP)),
         Some(Normalized::of(0.4)),
         "the controller follows the host's write"
     );

@@ -24,17 +24,14 @@
 
 use std::num::{NonZeroU32, NonZeroUsize};
 use std::sync::Arc;
-use tutti_platform::Instant;
 
-use dpi::Size;
 use tutti_buffers::{Float, InputOutput};
 use tutti_rt::PushError;
 
 use crate::{
-    AutomationMode, BypassWrite, ChannelTable, ContentScale, EditorCapabilities, EditorOpened,
-    EditorWindow, KeyEvent, KeyUse, ParamWriteError, ParameterInfo, PluginDescriptor, PluginError,
-    PluginPreset, PluginResult, PluginTail, PluginWiring, PresetError, PresetId, ProcessContext,
-    ProcessOutput, ProcessWake, SampleRate, Samples, WindowHandle,
+    AutomationMode, BypassWrite, ChannelTable, EditorWindow, ParamWriteError, ParameterInfo,
+    PluginDescriptor, PluginError, PluginPreset, PluginResult, PluginTail, PluginWiring,
+    PresetError, PresetId, ProcessContext, ProcessOutput, ProcessWake, SampleRate, Samples,
 };
 use crate::{
     HostEdits, MidiAssignment, MidiMapApplied, ParamEdit, ParameterChanges, PluginLearnError,
@@ -42,9 +39,9 @@ use crate::{
 };
 use crate::{
     MainThreadMarker, ModeAnswer, ModeTold, Prepare, RenderMode, RenderModeSupport, Request,
-    RescanScope, RestartRules, StateUse, TimerId, Told, TrackInfo, Wakeups, Widths,
+    RescanScope, RestartRules, StateUse, TimerId, Told, TrackInfo, Widths,
 };
-use tutti_plugin_ipc_ffi::{FdId, Ready};
+use tutti_plugin_ipc_ffi::FdId;
 use tutti_units::Normalized;
 use tutti_units::ParamId;
 
@@ -63,17 +60,18 @@ pub enum Flushed {
     Held,
 }
 
-/// Writes the plugin's bypass parameter, if it lists one: what a format whose
-/// bypass is that parameter answers [`Writes::set_bypassed`] with, and what a
-/// wrapped plugin's write goes through, so an active plugin's reaches its
-/// Processor.
-pub fn write_bypass_parameter<C: Control + ?Sized>(
-    plugin: &mut C,
+/// Writes the bypass parameter `listed` names, if it lists one: what a format
+/// whose bypass is that parameter answers [`Writes::set_bypassed`] with, and
+/// what a wrapped plugin's write goes through, so an active plugin's reaches
+/// its Processor.
+pub fn write_bypass_parameter<W: Writes + ?Sized>(
+    listed: &[ParameterInfo],
+    writer: &mut W,
     main: MainThreadMarker,
     bypassed: bool,
 ) -> Option<BypassWrite> {
-    let id = bypass_parameter(&plugin.parameters(main))?;
-    Some(BypassWrite::of_write(plugin.set_parameter(
+    let id = bypass_parameter(listed)?;
+    Some(BypassWrite::of_write(writer.set_parameter(
         main,
         id,
         bypass_value(bypassed),
@@ -564,7 +562,7 @@ pub trait Control: Driven + EditPasses + Writes + EditorWindow {
 }
 
 /// A plugin that is configured but not rendering.
-pub trait Loaded: Control + Sized + Send {
+pub trait Loaded: Driven + EditPasses + Sized + Send {
     /// The realtime half.
     type Processor: Processor;
     /// The main-thread half.
@@ -778,27 +776,33 @@ pub trait Processor: Send {
 ///
 /// `Send` so a server can build it on one thread and run it on another, not
 /// `Sync`, and never used from two threads at once.
-pub trait Controller: Control + Send {
+pub trait Controller: EditPasses + Send {
     /// The loaded plugin this rejoins into.
     type Loaded: Loaded<Controller = Self, Processor = Self::Processor>;
     /// The realtime half of the same activation.
     type Processor: Processor;
+
+    /// What the lifecycle drives of the activated plugin: the plugin itself
+    /// for an in-process format, the bridge for a served one.
+    fn driven(&mut self) -> &mut dyn Driven;
 }
 
-/// A [`Control`] that is a loaded plugin's own, with what an activation adds.
+/// A [`Controller`] that holds the [`Loaded`] it was split from, with what an
+/// activation adds.
 ///
-/// An in-process format's [`Controller`] holds the [`Loaded`] it was split from
-/// and answers the whole control surface through it. What an activation adds is
+/// An in-process format's [`Controller`] hands the plugin out
+/// ([`Controller::driven`], [`Plugin`](Self::Plugin)) for the calls the
+/// activation does not touch. What an activation adds is
 /// one concern: the Controller owns the pipeline of edits to and from the
 /// Processor ([`edit_slots`](crate::edit_slots()) for host writes, a report drain for
 /// what the plugin reported, the ranges the Processor denormalizes against).
 /// This trait names the plugin and the few points where that pipeline joins the
-/// plugin's answers; [`Driven`], [`EditPasses`], [`Writes`], [`Control`] and [`EditorWindow`] are implemented once for
+/// plugin's answers; [`EditPasses`] and [`Writes`] are implemented once for
 /// every `Wraps`, here, so a format writes only those points. Every point
 /// defaults to nothing, so a format with no such pipeline (VST2) writes none.
 ///
 /// A served controller holds no plugin (its plugin is across the wire) and does
-/// not implement this: it implements [`Control`] itself.
+/// not implement this: it implements [`EditPasses`] and [`Writes`] itself.
 pub trait Wraps {
     /// The plugin whose surface this one answers.
     type Plugin: Control;
@@ -906,68 +910,6 @@ pub trait Wraps {
     }
 }
 
-impl<W: Wraps> Driven for W {
-    fn wiring(&self, main: MainThreadMarker) -> PluginWiring {
-        self.plugin().wiring(main)
-    }
-
-    fn rebuild_midi_mapping(&mut self, main: MainThreadMarker) {
-        self.plugin_mut().rebuild_midi_mapping(main);
-    }
-
-    fn host_edits(&self) -> Option<&Arc<HostEdits>> {
-        self.plugin().host_edits()
-    }
-
-    fn apply_host_edit(&mut self, main: MainThreadMarker, edit: ParamEdit) {
-        self.plugin_mut().apply_host_edit(main, edit);
-    }
-
-    fn adopt_host_edits(&mut self, list: Arc<HostEdits>) {
-        self.plugin_mut().adopt_host_edits(list);
-    }
-
-    fn run_main_thread(&mut self, main: MainThreadMarker) {
-        self.plugin_mut().run_main_thread(main);
-    }
-
-    fn run_timer(&mut self, main: MainThreadMarker, id: TimerId) {
-        self.plugin_mut().run_timer(main, id);
-    }
-
-    fn service_fd(&mut self, main: MainThreadMarker, id: FdId) {
-        self.plugin_mut().service_fd(main, id);
-    }
-
-    fn take_requests(&mut self, main: MainThreadMarker, out: &mut Vec<Request>) {
-        self.plugin_mut().take_requests(main, out);
-    }
-
-    fn take_answers(&mut self, main: MainThreadMarker, out: &mut Vec<Told>) {
-        self.plugin_mut().take_answers(main, out);
-    }
-
-    fn render_mode_support(&self, main: MainThreadMarker) -> RenderModeSupport {
-        self.plugin().render_mode_support(main)
-    }
-
-    fn set_render_mode(&mut self, main: MainThreadMarker, mode: RenderMode) -> ModeTold {
-        self.plugin_mut().set_render_mode(main, mode)
-    }
-
-    fn bind_wake(&self, wake: ProcessWake) {
-        self.plugin().bind_wake(wake);
-    }
-
-    fn latency(&self, main: MainThreadMarker) -> Samples {
-        self.plugin().latency(main)
-    }
-
-    fn tail(&self, main: MainThreadMarker) -> PluginTail {
-        self.plugin().tail(main)
-    }
-}
-
 impl<W: Wraps> EditPasses for W {
     fn rescan_parameters(&mut self, main: MainThreadMarker, scope: RescanScope) {
         self.plugin_mut().rescan_parameters(main, scope);
@@ -981,7 +923,7 @@ impl<W: Wraps> EditPasses for W {
     fn flush_edits(&mut self, main: MainThreadMarker) {
         self.plugin_mut().flush_edits(main);
         self.tick(main);
-        self.drain_host_edits(main);
+        self.plugin_mut().drain_host_edits(main);
     }
 
     fn take_reported_edits(&mut self, main: MainThreadMarker, out: &mut Vec<ParamEdit>) {
@@ -1001,7 +943,7 @@ impl<W: Wraps> Writes for W {
     /// ([`queue_write`](Wraps::queue_write)); one that is not (AU's unit
     /// property) is the plugin's own to write.
     fn set_bypassed(&mut self, main: MainThreadMarker, bypassed: bool) -> BypassWrite {
-        write_bypass_parameter(self, main, bypassed)
+        write_bypass_parameter(&self.plugin().parameters(main), self, main, bypassed)
             .unwrap_or_else(|| self.plugin_mut().set_bypassed(main, bypassed))
     }
 
@@ -1048,191 +990,6 @@ impl<W: Wraps> Writes for W {
 
     fn load_preset(&mut self, main: MainThreadMarker, id: &PresetId) -> Result<(), PresetError> {
         Wraps::load_preset(self, main, id)
-    }
-}
-
-impl<W: Wraps> Control for W {
-    fn info(&self) -> &PluginDescriptor {
-        self.plugin().info()
-    }
-
-    fn parameters(&self, main: MainThreadMarker) -> Vec<ParameterInfo> {
-        self.plugin().parameters(main)
-    }
-
-    fn controls(&self, main: MainThreadMarker) -> Vec<ParameterInfo> {
-        self.plugin().controls(main)
-    }
-
-    fn bypassed(&self, main: MainThreadMarker) -> Option<bool> {
-        self.plugin().bypassed(main)
-    }
-
-    fn parameter_count(&self, main: MainThreadMarker) -> usize {
-        self.plugin().parameter_count(main)
-    }
-
-    fn parameter(&self, main: MainThreadMarker, id: ParamId) -> Option<Normalized> {
-        self.plugin().parameter(main, id)
-    }
-
-    fn parameter_writable(
-        &self,
-        main: MainThreadMarker,
-        id: ParamId,
-    ) -> Result<(), ParamWriteError> {
-        self.plugin().parameter_writable(main, id)
-    }
-
-    fn refused_edits(&self) -> tutti_rt::Tally<u64> {
-        self.plugin().refused_edits()
-    }
-
-    fn parameter_plain(
-        &self,
-        main: MainThreadMarker,
-        id: ParamId,
-        value: Normalized,
-    ) -> Option<f64> {
-        self.plugin().parameter_plain(main, id, value)
-    }
-
-    fn parameter_normalized(
-        &self,
-        main: MainThreadMarker,
-        id: ParamId,
-        plain: f64,
-    ) -> Option<Normalized> {
-        self.plugin().parameter_normalized(main, id, plain)
-    }
-
-    fn parameter_text(
-        &self,
-        main: MainThreadMarker,
-        id: ParamId,
-        value: Normalized,
-    ) -> Option<String> {
-        self.plugin().parameter_text(main, id, value)
-    }
-
-    fn parameter_value_from_text(
-        &self,
-        main: MainThreadMarker,
-        id: ParamId,
-        text: &str,
-    ) -> Option<Normalized> {
-        self.plugin().parameter_value_from_text(main, id, text)
-    }
-
-    fn save_state(&mut self, main: MainThreadMarker, state_use: StateUse) -> PluginResult<Vec<u8>> {
-        self.plugin_mut().save_state(main, state_use)
-    }
-
-    fn presets(&mut self, main: MainThreadMarker) -> Vec<PluginPreset> {
-        self.plugin_mut().presets(main)
-    }
-
-    fn current_preset(&mut self, main: MainThreadMarker) -> Option<PresetId> {
-        self.plugin_mut().current_preset(main)
-    }
-
-    fn set_automation_state(&mut self, main: MainThreadMarker, mode: AutomationMode) -> bool {
-        self.plugin_mut().set_automation_state(main, mode)
-    }
-
-    fn set_track_info(
-        &mut self,
-        main: MainThreadMarker,
-        info: &TrackInfo,
-    ) -> Result<(), PushError> {
-        self.plugin_mut().set_track_info(main, info)
-    }
-
-    fn set_app_midi_map(
-        &mut self,
-        main: MainThreadMarker,
-        app: &[MidiAssignment],
-    ) -> MidiMapApplied {
-        self.plugin_mut().set_app_midi_map(main, app)
-    }
-
-    fn arm_plugin_midi_learn(
-        &mut self,
-        main: MainThreadMarker,
-        armed: bool,
-    ) -> Result<(), PluginLearnError> {
-        self.plugin_mut().arm_plugin_midi_learn(main, armed)
-    }
-
-    fn refused_off_thread_calls(&self) -> tutti_units::Calls {
-        self.plugin().refused_off_thread_calls()
-    }
-
-    fn panicked_callbacks(&self) -> tutti_units::Calls {
-        self.plugin().panicked_callbacks()
-    }
-
-    fn log_lines_lost(&self) -> tutti_units::Losses {
-        self.plugin().log_lines_lost()
-    }
-}
-
-impl<W: Wraps> EditorWindow for W {
-    fn has_editor(&self, main: MainThreadMarker) -> bool {
-        self.plugin().has_editor(main)
-    }
-
-    fn open_editor(
-        &mut self,
-        main: MainThreadMarker,
-        parent: WindowHandle,
-        scale: ContentScale,
-    ) -> PluginResult<EditorOpened<Size>> {
-        self.plugin_mut().open_editor(main, parent, scale)
-    }
-
-    fn open_floating_editor(&mut self, main: MainThreadMarker) -> PluginResult<EditorOpened<()>> {
-        self.plugin_mut().open_floating_editor(main)
-    }
-
-    fn set_editor_scale(
-        &mut self,
-        main: MainThreadMarker,
-        scale: ContentScale,
-    ) -> PluginResult<()> {
-        self.plugin_mut().set_editor_scale(main, scale)
-    }
-
-    fn editor_key(&mut self, main: MainThreadMarker, event: KeyEvent) -> PluginResult<KeyUse> {
-        self.plugin_mut().editor_key(main, event)
-    }
-
-    fn close_editor(&mut self, main: MainThreadMarker) {
-        self.plugin_mut().close_editor(main);
-    }
-
-    fn editor_idle(&mut self, main: MainThreadMarker) {
-        self.plugin_mut().editor_idle(main);
-    }
-
-    fn wakeups(&mut self, main: MainThreadMarker, out: &mut Wakeups) {
-        self.plugin_mut().wakeups(main, out);
-    }
-
-    fn wake(&mut self, main: MainThreadMarker, ready: &[Ready], now: Instant) {
-        self.plugin_mut().wake(main, ready, now);
-    }
-
-    fn editor_capabilities(&mut self, main: MainThreadMarker) -> EditorCapabilities {
-        self.plugin_mut().editor_capabilities(main)
-    }
-
-    fn set_editor_size(&mut self, main: MainThreadMarker, requested: Size) -> PluginResult<Size> {
-        self.plugin_mut().set_editor_size(main, requested)
-    }
-
-    fn poll_editor_resize_request(&mut self, main: MainThreadMarker) -> Option<Size> {
-        self.plugin_mut().poll_editor_resize_request(main)
     }
 }
 

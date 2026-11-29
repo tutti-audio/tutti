@@ -194,17 +194,17 @@ where
         let snapshot = {
             let mut instance = live.lock();
             let live_mode = instance.render_mode();
-            let control = instance
-                .control()
-                .ok_or(PluginForkError::SaveState(StateError::PluginCrashed))?;
+            let lost = || PluginForkError::SaveState(StateError::PluginCrashed);
             // Read before the state, as a save does: a write a block applies
             // in between is then in both, and none in neither. `Node::fork` is
             // synchronous and the graph may be undriven, so nothing waits for a
             // block.
+            let writes = instance.writes().ok_or_else(lost)?;
             let pending = match &self.edits {
-                Some(post) => super::control_backend::pending_writes(post, control),
-                None => control.pending(),
+                Some(post) => super::control_backend::pending_writes(post, writes),
+                None => writes.pending(),
             };
+            let control = instance.control().ok_or_else(lost)?;
             // A plugin with no presets has none to carry (and would refuse
             // the current one's id).
             let preset = if self.features.contains(Features::PRESET_LOAD) {

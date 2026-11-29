@@ -12,9 +12,10 @@ use dpi::Size;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tutti_plugin_types::{
-    AnyThread, AutomationMode, AutomationModeError, Control, EditOutcome, EditorCapabilities,
-    EditorError, Features, Health, ParamEdit, ParamRole, ParamWriteError, PluginError,
-    PluginFailure, PluginState, RenderMode, StateError, TerminationReason, WindowHandle,
+    AnyThread, AutomationMode, AutomationModeError, Control, EditOutcome, EditPasses,
+    EditorCapabilities, EditorError, Features, Health, ParamEdit, ParamRole, ParamWriteError,
+    PluginError, PluginFailure, PluginState, RenderMode, StateError, TerminationReason,
+    WindowHandle, Writes,
 };
 use tutti_plugin_types::{BypassWrite, PipelineCounts};
 use tutti_plugin_types::{ContentScale, KeyEvent, KeyUse};
@@ -40,10 +41,25 @@ use tutti_units::ParamId;
 /// holds no lock, which is the blanket impl; an in-process plugin's is
 /// `ControlBackend`, which locks the instance and pumps on
 /// [`editor_idle`](Self::editor_idle).
+///
+/// The plain [`Control`] is the plugin's own. What an activation adds to a
+/// write or to the edit passes is the controller's, which the plugin's `Control`
+/// does not answer, so [`lend_writes`](Self::lend_writes) and
+/// [`lend_edit_passes`](Self::lend_edit_passes) lend those.
 pub trait MainThreadControl: Send + Sync {
     /// Runs `f` on the plugin's `Control`, or does not run it when the plugin
     /// is lost.
     fn lend(&self, f: &mut dyn FnMut(&mut dyn Control));
+
+    /// Runs `f` on the plugin's [`Writes`]: the controller's while the plugin
+    /// is active, so a write reaches the Processor too. Not run when the plugin
+    /// is lost.
+    fn lend_writes(&self, f: &mut dyn FnMut(&mut dyn Writes));
+
+    /// Runs `f` on the plugin's [`EditPasses`]: the controller's while the
+    /// plugin is active, which adds what the Processor reported. Not run when
+    /// the plugin is lost.
+    fn lend_edit_passes(&self, f: &mut dyn FnMut(&mut dyn EditPasses));
 
     /// The host's parameter writes no block has applied, from the record kept
     /// apart from the plugin: the writes [`AnyThread::set_parameter_value`]
@@ -54,18 +70,18 @@ pub trait MainThreadControl: Send + Sync {
         Vec::new()
     }
 
-    /// Runs `f`, a state or preset load, on the plugin's `Control`, or does not
+    /// Runs `f`, a state or preset load, on the plugin's [`Writes`], or does not
     /// run it when the plugin is lost. The values the host's parameter writes
     /// so far were made against are replaced by it: those writes are made
     /// stale, so none lands after the load, and a write made while `f` runs is
     /// held and applies after it. The default is for a control whose writes are
-    /// not held apart from the plugin (an out-of-process plugin's `Control`
+    /// not held apart from the plugin (an out-of-process plugin's `Writes`
     /// resets its own).
     ///
     /// `Pending`, and `f` not run, while a node is draining the host's writes:
     /// the load begins once no drain can straddle it, so ask again.
-    fn restoring(&self, f: &mut dyn FnMut(&mut dyn Control)) -> std::task::Poll<()> {
-        self.lend(f);
+    fn restoring(&self, f: &mut dyn FnMut(&mut dyn Writes)) -> std::task::Poll<()> {
+        self.lend_writes(f);
         std::task::Poll::Ready(())
     }
 
@@ -84,8 +100,16 @@ pub trait MainThreadControl: Send + Sync {
     }
 }
 
-impl<C: Control + Clone + Send + Sync> MainThreadControl for C {
+impl<C: Control + Writes + EditPasses + Clone + Send + Sync> MainThreadControl for C {
     fn lend(&self, f: &mut dyn FnMut(&mut dyn Control)) {
+        f(&mut self.clone());
+    }
+
+    fn lend_writes(&self, f: &mut dyn FnMut(&mut dyn Writes)) {
+        f(&mut self.clone());
+    }
+
+    fn lend_edit_passes(&self, f: &mut dyn FnMut(&mut dyn EditPasses)) {
         f(&mut self.clone());
     }
 
@@ -102,10 +126,33 @@ fn lent<R>(control: &dyn MainThreadControl, f: impl FnOnce(&mut dyn Control) -> 
     answer
 }
 
-/// [`lent`] for a state or preset load ([`MainThreadControl::restoring`]).
+/// [`lent`] for the plugin's [`Writes`] ([`MainThreadControl::lend_writes`]).
+fn lent_writes<R>(
+    control: &dyn MainThreadControl,
+    f: impl FnOnce(&mut dyn Writes) -> R,
+) -> Option<R> {
+    let mut f = Some(f);
+    let mut answer = None;
+    control.lend_writes(&mut |c| answer = f.take().map(|f| f(c)));
+    answer
+}
+
+/// [`lent`] for the plugin's [`EditPasses`]
+/// ([`MainThreadControl::lend_edit_passes`]).
+fn lent_edit_passes<R>(
+    control: &dyn MainThreadControl,
+    f: impl FnOnce(&mut dyn EditPasses) -> R,
+) -> Option<R> {
+    let mut f = Some(f);
+    let mut answer = None;
+    control.lend_edit_passes(&mut |c| answer = f.take().map(|f| f(c)));
+    answer
+}
+
+/// [`lent_writes`] for a state or preset load ([`MainThreadControl::restoring`]).
 fn lent_restoring<R>(
     control: &dyn MainThreadControl,
-    f: impl FnOnce(&mut dyn Control) -> R,
+    f: impl FnOnce(&mut dyn Writes) -> R,
 ) -> std::task::Poll<Option<R>> {
     let mut f = Some(f);
     let mut answer = None;
@@ -402,8 +449,11 @@ impl PluginHandle {
             return Err(StateError::NoStateRoute);
         };
         let host = control.pending();
+        let Some(held) = lent_writes(control, |c| c.pending()) else {
+            return Err(StateError::PluginCrashed);
+        };
+        let pending = tutti_plugin_types::overlay_writes(held, host);
         match lent(control, |c| {
-            let pending = tutti_plugin_types::overlay_writes(c.pending(), host);
             c.save_state(main, state_use)
                 .map(|bytes| PluginState { bytes, pending })
         }) {
@@ -663,7 +713,7 @@ impl PluginHandle {
     pub fn dropped_parameter_events(&self) -> u64 {
         self.control
             .as_deref()
-            .and_then(|control| lent(control, |c| c.dropped_reported_edits()))
+            .and_then(|control| lent_edit_passes(control, |c| c.dropped_reported_edits()))
             .unwrap_or(0)
     }
 
@@ -1237,7 +1287,8 @@ mod tests {
 
     impl Writes for FakePresets {
         fn set_bypassed(&mut self, main: MainThreadMarker, bypassed: bool) -> BypassWrite {
-            write_bypass_parameter(self, main, bypassed).unwrap_or(BypassWrite::NoOwnBypass)
+            write_bypass_parameter(&self.parameters(main), self, main, bypassed)
+                .unwrap_or(BypassWrite::NoOwnBypass)
         }
 
         fn pending(&mut self) -> Vec<(ParamId, Normalized)> {
@@ -1566,6 +1617,8 @@ mod tests {
 
     impl MainThreadControl for Lost {
         fn lend(&self, _f: &mut dyn FnMut(&mut dyn Control)) {}
+        fn lend_writes(&self, _f: &mut dyn FnMut(&mut dyn Writes)) {}
+        fn lend_edit_passes(&self, _f: &mut dyn FnMut(&mut dyn EditPasses)) {}
         fn editor_idle(&self, _main: MainThreadMarker) {}
     }
 

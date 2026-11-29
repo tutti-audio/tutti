@@ -470,7 +470,7 @@ mod halves {
     fn automation_through_plugin_io_is_denormalized_and_reads_back_normalized() {
         let (mut processor, controller) = active(tutti_units::SampleRate::SR_44K1, 64);
         let main = main_thread();
-        let target = Control::parameters(&controller, main)
+        let target = Control::parameters(&*controller, main)
             .into_iter()
             .find(|p| {
                 p.bounds().is_some_and(|(_, max)| max > 2.0)
@@ -510,7 +510,7 @@ mod halves {
                 (f64::from(plain) - expected_plain).abs() < 1e-3 * (max - min).abs().max(1.0),
                 "{normalized} must land on {expected_plain}, not stay {plain}"
             );
-            let read = Control::parameter(&controller, main, target.id()).expect("declared");
+            let read = Control::parameter(&*controller, main, target.id()).expect("declared");
             assert!(
                 (read.get() - normalized).abs() < 1e-3,
                 "the read is normalized: {read:?} for {normalized}"
@@ -524,14 +524,14 @@ mod halves {
     fn a_controller_parameter_round_trips_normalized() {
         let (_processor, mut controller) = active(tutti_units::SampleRate::SR_44K1, 512);
         let main = main_thread();
-        let id = Control::parameters(&controller, main)
+        let id = Control::parameters(&*controller, main)
             .into_iter()
             .find(|p| p.bounds().is_some_and(|(_, max)| max > 2.0))
             .expect("a wide-range parameter")
             .id();
         Writes::set_parameter(&mut controller, main, id, Normalized::of(0.25))
             .expect("a declared, writable parameter");
-        let read = Control::parameter(&controller, main, id).unwrap();
+        let read = Control::parameter(&*controller, main, id).unwrap();
         assert!((read.get() - 0.25).abs() < 1e-3, "{read:?}");
         let _ = ParamId::new(id.get());
     }
@@ -544,10 +544,10 @@ mod halves {
         let main = main_thread();
         Request::LatencyChanged.raise(controller.requests());
         let mut out = Vec::new();
-        Driven::take_requests(&mut controller, main, &mut out);
+        Driven::take_requests(&mut *controller, main, &mut out);
         assert_eq!(out, [Request::LatencyChanged]);
         out.clear();
-        Driven::take_requests(&mut controller, main, &mut out);
+        Driven::take_requests(&mut *controller, main, &mut out);
         assert!(out.is_empty(), "taken once");
         let _ = taken;
     }
@@ -559,8 +559,8 @@ mod halves {
         let (_processor, controller) = active(tutti_units::SampleRate::SR_44K1, 512);
         let main = main_thread();
         assert_eq!(
-            Driven::latency(&controller, main),
-            Driven::wiring(&controller, main).latency_samples
+            Driven::latency(&*controller, main),
+            Driven::wiring(&*controller, main).latency_samples
         );
     }
 

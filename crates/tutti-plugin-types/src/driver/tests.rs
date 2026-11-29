@@ -24,6 +24,14 @@ fn main() -> MainThreadMarker {
     tutti_fixtures::main_thread()
 }
 
+/// What the active controller reads of a parameter's value.
+fn active_value(lifecycle: &Lifecycle<FakeLoaded>, id: ParamId) -> Option<f64> {
+    let Lifecycle::Active { controller, .. } = lifecycle else {
+        return None;
+    };
+    Control::parameter(Wraps::plugin(controller), main(), id).map(Normalized::get)
+}
+
 fn prepare(rate: f64) -> Prepare {
     Prepare::new(SampleRate::of(rate), MaxBlock::of(Samples::new(64)))
         .with_format(FloatWidth::F32)
@@ -197,7 +205,7 @@ fn a_refused_rate_leaves_the_plugin_loaded_and_a_later_rate_revives_it() {
     ));
     assert!(matches!(rig.lifecycle, Lifecycle::Refused { .. }));
     assert!(rig.lifecycle.processor().is_none(), "no half pair");
-    assert!(rig.lifecycle.control().is_some(), "the plugin is intact");
+    assert!(rig.lifecycle.driven().is_some(), "the plugin is intact");
     let notices = rig.take_notices();
     assert!(
         matches!(notices.as_slice(), [Notice::Refused { rate, .. }] if *rate == SampleRate::SR_22K05),
@@ -223,8 +231,9 @@ fn a_lost_plugin_poisons_and_the_refusal_is_still_told() {
         rig.take_notices().as_slice(),
         [Notice::Refused { .. }]
     ));
-    assert!(rig.lifecycle.control().is_none());
-    assert!(rig.lifecycle.control_ref().is_none());
+    assert!(rig.lifecycle.driven().is_none());
+    assert!(rig.lifecycle.edit_passes().is_none());
+    assert!(rig.lifecycle.writes().is_none());
 }
 
 /// **A panic in `activate` poisons the same way.**
@@ -376,7 +385,7 @@ fn a_parameter_set_reaches_the_processor_at_the_next_block() {
     let (a, b) = (ParamId::new(3), ParamId::new(9));
     rig.plugin.declare(&[(a, false), (b, false)]);
     rig.lifecycle
-        .control()
+        .writes()
         .unwrap()
         .set_parameter(main(), a, Normalized::of(0.5))
         .expect("a declared, writable parameter");
@@ -385,21 +394,18 @@ fn a_parameter_set_reaches_the_processor_at_the_next_block() {
 
     rig.op(HostOp::Activate(prepare(48_000.0)));
     assert_eq!(
-        rig.lifecycle
-            .control_ref()
-            .and_then(|c| c.parameter(main(), a))
-            .map(Normalized::get),
+        active_value(&rig.lifecycle, a),
         Some(0.5),
         "values survive the split"
     );
     rig.plugin.clear_calls();
     rig.lifecycle
-        .control()
+        .writes()
         .expect("the plugin is there")
         .set_parameter(main(), a, Normalized::of(0.25))
         .expect("a declared, writable parameter");
     rig.lifecycle
-        .control()
+        .writes()
         .expect("the plugin is there")
         .set_parameter(main(), b, Normalized::of(0.75))
         .expect("a declared, writable parameter");
@@ -599,7 +605,7 @@ fn writes_before_a_block_arrive_as_the_latest_value_per_parameter() {
     rig.op(HostOp::Activate(prepare(48_000.0)));
     for (id, value) in [(a, 0.1), (b, 0.2), (b, 0.9)] {
         rig.lifecycle
-            .control()
+            .writes()
             .expect("the plugin is there")
             .set_parameter(main(), id, Normalized::of(value))
             .expect("a declared, writable parameter");
@@ -614,13 +620,7 @@ fn writes_before_a_block_arrive_as_the_latest_value_per_parameter() {
             Call::Process(64)
         ]
     );
-    assert_eq!(
-        rig.lifecycle
-            .control_ref()
-            .and_then(|c| c.parameter(main(), b))
-            .map(Normalized::get),
-        Some(0.9)
-    );
+    assert_eq!(active_value(&rig.lifecycle, b), Some(0.9));
     rig.tick();
     rig.plugin.clear_calls();
     rig.render(64).unwrap();

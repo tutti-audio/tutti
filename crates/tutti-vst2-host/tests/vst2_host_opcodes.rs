@@ -42,7 +42,7 @@ use std::sync::MutexGuard;
 use tutti_fixtures::main_thread;
 use tutti_rt::Mutex;
 
-use tutti_plugin_types::{Driven, Request, RescanScope};
+use tutti_plugin_types::{Controller, Request, RescanScope};
 
 #[path = "support/active.rs"]
 mod active;
@@ -115,7 +115,10 @@ impl Drop for Probe {
 /// The requests the plugin has raised since the last call.
 fn requests(instance: &mut Active) -> Vec<Request> {
     let mut asked = Vec::new();
-    instance.take_requests(main_thread(), &mut asked);
+    instance
+        .controller_mut()
+        .driven()
+        .take_requests(main_thread(), &mut asked);
     asked
 }
 
