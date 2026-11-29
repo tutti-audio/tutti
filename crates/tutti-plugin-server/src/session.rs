@@ -22,8 +22,8 @@ use tutti_plugin_ipc_ffi::Ready;
 #[cfg(all(test, feature = "clap"))]
 use tutti_plugin_types::fake::{at_frame, unit_value};
 use tutti_plugin_types::{
-    EditorError, MainThreadMarker, MainWork, MainWorkHandle, PluginError, PluginResult,
-    RateRefusalCause, ServerError, StateError, Wakeups, WindowHandle,
+    Control, EditorError, MainThreadMarker, MainWork, MainWorkHandle, PluginError, PluginResult,
+    RateRefusalCause, ServerError, StateError, Wakeups, WindowHandle, Writes,
 };
 
 /// What the main thread holds of one hosted plugin, and the dispatch over the
@@ -167,6 +167,18 @@ impl Session {
         self.plugin.as_ref().is_some_and(|p| p.plugin().is_lost())
     }
 
+    /// The loaded plugin's control surface: `None` when no plugin is loaded or
+    /// it is lost.
+    fn control(&mut self) -> Option<&mut dyn Control> {
+        self.plugin.as_mut()?.plugin_mut().control_mut()
+    }
+
+    /// The loaded plugin's writes ([`ServerPlugin::writes_mut`](crate::served::ServerPlugin::writes_mut)): `None` when no
+    /// plugin is loaded or it is lost.
+    fn writes(&mut self) -> Option<&mut dyn Writes> {
+        self.plugin.as_mut()?.plugin_mut().writes_mut()
+    }
+
     /// Whether a plugin is loaded.
     pub(crate) fn has_plugin(&self) -> bool {
         self.plugin.is_some()
@@ -200,7 +212,9 @@ impl Session {
             .iter()
             .any(|e| matches!(e, News::PluginParamTitlesChanged | News::PluginReloaded))
         {
-            let params = plugin.plugin().parameter_count(main);
+            let params = self
+                .control()
+                .map_or(0, |control| control.parameter_count(main));
             self.render.fit_params(params);
         }
         self.publish();
@@ -285,7 +299,7 @@ impl Session {
 
     /// Tells the plugin's edit controller of the values the blocks since the
     /// last tick carried, each parameter's newest
-    /// ([`Writes::inform_controller`](tutti_plugin_types::Writes::inform_controller)):
+    /// ([`Writes::inform_controller`]):
     /// the component has them through the block, and the controller hears them
     /// on the main thread, as a VST3 host informs both halves.
     fn inform_controller(&mut self, main: MainThreadMarker) {
@@ -2475,12 +2489,7 @@ mod tests {
                 state: None,
             },
         );
-        let params = s
-            .plugin
-            .as_ref()
-            .unwrap()
-            .plugin()
-            .parameter_count(main_thread());
+        let params = s.control().unwrap().parameter_count(main_thread());
         assert!(params > 1, "the probe has parameters to refit to");
         assert_eq!(
             s.side().pipeline().param_queues(),
@@ -2518,15 +2527,15 @@ mod tests {
     #[cfg(all(feature = "clap", feature = "vst3"))]
     fn the_parameter_count_agrees_with_the_list() {
         let _lock = crate::test_utils::PLUGIN_LOAD_LOCK.lock();
-        let (s, _shm) = load_clap(FloatWidth::F32);
-        let clap = s.plugin.as_ref().unwrap().plugin();
+        let (mut s, _shm) = load_clap(FloatWidth::F32);
+        let clap = s.control().unwrap();
         assert!(clap.parameter_count(main_thread()) > 0);
         assert_eq!(
             clap.parameter_count(main_thread()),
             clap.parameters(main_thread()).len()
         );
 
-        let (vst3, _) = crate::served::Server::<tutti_vst3_host::Vst3Loaded>::load(
+        let (mut vst3, _) = crate::served::Server::<tutti_vst3_host::Vst3Loaded>::load(
             main_thread(),
             &tutti_fixtures::detached_work(),
             &tutti_plugin_types::PluginRef::file(crate::test_utils::vst3_probe_path()),
@@ -2539,7 +2548,7 @@ mod tests {
             crate::ties::ties().expect("bells").0,
         )
         .expect("the vendored VST3 probe loads");
-        let vst3: &dyn crate::served::ServerPlugin = &vst3;
+        let vst3 = crate::served::ServerPlugin::control_mut(&mut vst3).unwrap();
         assert!(vst3.parameter_count(main_thread()) > 0);
         assert_eq!(
             vst3.parameter_count(main_thread()),
