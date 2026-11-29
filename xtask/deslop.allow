@@ -371,7 +371,6 @@ field-leak tutti_session::midi::MidiState::host_routes
 field-leak tutti_session::midi::MidiState::live
 field-leak tutti_session::midi::MidiState::machine
 field-leak tutti_session::midi::MidiState::minted
-field-leak tutti_session::midi::MidiState::mpe
 field-leak tutti_session::midi::MidiState::output_clock
 field-leak tutti_session::midi::MidiState::output_latency
 field-leak tutti_session::midi::MidiState::ports

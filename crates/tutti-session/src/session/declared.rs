@@ -1036,7 +1036,7 @@ impl<K: AppKey, C: Clock> Session<K, C> {
     /// through a reader registered as it is built.
     fn host_values(&self) -> HostValues {
         #[cfg(feature = "midi")]
-        let host = self.midi.state.host_values();
+        let host = self.midi.state.host_values().clone();
         #[cfg(not(feature = "midi"))]
         let host = HostValues::new();
         host

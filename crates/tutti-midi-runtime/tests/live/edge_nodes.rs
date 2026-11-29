@@ -1848,15 +1848,14 @@ fn a_reset_transform_sends_the_zones_ranges_again() {
         Offset::ZERO,
         midi::cc(MidiChannel::FIRST, CCNumber::SUSTAIN, 0),
     );
-    let mut d = Direct::new(
-        common::mpe_transform(Some(&Publisher::new(midi::lower_zone(3)))),
-        SampleRate::SR_48K,
-        256,
-    );
+    let (node, _controls) = tutti_graph::IntoNode::<f32>::into_node(common::mpe_transform(Some(
+        &Publisher::new(midi::lower_zone(3)),
+    )));
+    let mut d = Direct::boxed(node, SampleRate::SR_48K, 256);
     let shape = tutti_graph::Node::<f32>::shape(&*d.node);
     let input = shape.event_input(0).expect("an event input");
     let output = shape.event_output(0).expect("an event output");
-    let ranges = |d: &mut Direct<tutti_midi_runtime::MpeTransformNode>| {
+    let ranges = |d: &mut Direct<dyn tutti_graph::Node<f32>>| {
         d.events(input, &[pedal]);
         let _ = d.block();
         d.event_output(output)

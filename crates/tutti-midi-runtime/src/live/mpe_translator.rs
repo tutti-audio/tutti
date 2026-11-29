@@ -682,7 +682,7 @@ impl MpeTranslator {
 
     /// Reconfigure every Group to a new zone layout. Allocates nothing, so the
     /// input node calls it on the audio thread when the cell it follows
-    /// (the input node's host MPE mode)
+    /// ([`MidiInputConfig`](crate::MidiInputConfig)'s host MPE mode)
     /// publishes a new mode.
     ///
     /// What a channel held or was told is kept where the channel is what it

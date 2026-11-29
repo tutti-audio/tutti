@@ -756,6 +756,27 @@ impl Default for LatencyCell {
 }
 
 /// The session's MIDI state.
+/// The session's MPE mode cell and the host values that lend it, made together
+/// so the two always name one cell.
+struct MpeCells {
+    cell: tutti_rt::Publisher<MpeMode>,
+    host: HostValues,
+}
+
+impl MpeCells {
+    fn new(mode: MpeMode) -> Self {
+        let cell = tutti_rt::Publisher::new(mode);
+        let host = HostValues::new().provide(&cell);
+        Self { cell, host }
+    }
+}
+
+impl Default for MpeCells {
+    fn default() -> Self {
+        Self::new(MpeMode::default())
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct MidiState {
     clips: BTreeMap<NodeKey, Clip>,
@@ -776,7 +797,7 @@ pub(crate) struct MidiState {
     pub(crate) networks: crate::midi_network::Networks,
     /// The session's one MPE mode ([`MpeModeTarget`](crate::MpeModeTarget)),
     /// the cell every input and clip transform reads.
-    mpe: tutti_rt::Publisher<MpeMode>,
+    mpe: MpeCells,
     /// The tempo the session follows, if it does ([`Midi::follow_tempo`]).
     follow: Option<Follow>,
     /// The MIDI clock the session follows, if it does ([`Midi::follow_clock`]).
@@ -837,18 +858,18 @@ impl MidiState {
 
     /// The state with the session's MPE mode as the builder declared it.
     pub(crate) fn with_mpe(mut self, mpe: MpeMode) -> Self {
-        self.mpe = tutti_rt::Publisher::new(mpe);
+        self.mpe = MpeCells::new(mpe);
         self
     }
 
     /// The cell holding the session's MPE mode.
     pub(crate) fn mpe(&self) -> &tutti_rt::Publisher<MpeMode> {
-        &self.mpe
+        &self.mpe.cell
     }
 
     /// The values the session holds once for many MIDI nodes: the MPE mode.
-    pub(crate) fn host_values(&self) -> HostValues {
-        HostValues::new().provide(&self.mpe)
+    pub(crate) fn host_values(&self) -> &HostValues {
+        &self.mpe.host
     }
 
     /// `node` left the graph: a clip or live input of the session's own is
@@ -958,7 +979,7 @@ impl MidiState {
         out: &mut Vec<crate::SessionEvent>,
     ) -> bool {
         let layout = nodes.map_or(MidiInputPorts::FIRST_GROUP, |n| n.input_ports);
-        let edited = self.networks.poll(graph, &self.host_values(), layout, out);
+        let edited = self.networks.poll(graph, &self.mpe.host, layout, out);
         // A peer that joined hears what the output has said, and it alone: the
         // peers already listening heard it as it was sent.
         for joined in self.networks.take_joined() {
@@ -1412,7 +1433,7 @@ impl<F: Float> Midi<'_, F> {
                 // otherwise: it is the one holder of the zones.
                 let transform = self.graph.add(NodeConfig::<F>::build(
                     &MpeTransformConfig::new(),
-                    &self.state.host_values(),
+                    self.state.host_values(),
                 ));
                 let transform = transform.erase();
                 // The transform was just added, so it is in the graph.

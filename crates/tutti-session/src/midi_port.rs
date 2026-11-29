@@ -2038,7 +2038,7 @@ impl<F: tutti_buffers::Float> crate::Midi<'_, F> {
             .following(&generation);
         let key = self
             .graph
-            .add(NodeConfig::<F>::build(&config, &self.state.host_values()));
+            .add(NodeConfig::<F>::build(&config, self.state.host_values()));
         let controls = self
             .graph
             .controls(&key)

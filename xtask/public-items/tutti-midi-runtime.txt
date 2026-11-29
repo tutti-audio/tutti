@@ -232,6 +232,7 @@ struct live::input_node::MidiInputPorts
 struct live::keys::MidiKeys
 struct live::mpe_translator::MpeTranslator
 struct live::route::RouteRule
+struct live::transform_node::HostedMpeTransform
 struct live::transform_node::MpeTransformConfig
 struct live::transform_node::MpeTransformControls
 struct live::transform_node::MpeTransformNode

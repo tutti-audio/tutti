@@ -35,4 +35,6 @@ pub use input_node::{
 pub use keys::{LIVE_INLET_CAPACITY, MidiKeys};
 pub use mpe_translator::MpeTranslator;
 pub use route::{RouteRule, compile_routes};
-pub use transform_node::{MpeTransformConfig, MpeTransformControls, MpeTransformNode};
+pub use transform_node::{
+    HostedMpeTransform, MpeTransformConfig, MpeTransformControls, MpeTransformNode,
+};

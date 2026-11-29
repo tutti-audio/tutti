@@ -11,7 +11,7 @@ use tutti_graph::{
 };
 use tutti_midi_protocol::MpeMode;
 use tutti_midi_runtime::{
-    MidiInputConfig, MidiInputNode, MpeTransformConfig, MpeTransformNode, TimedMidiEvent,
+    HostedMpeTransform, MidiInputConfig, MidiInputNode, MpeTransformConfig, TimedMidiEvent,
 };
 use tutti_rt::Publisher;
 use tutti_ump::{MidiChannel, Ump};
@@ -31,7 +31,7 @@ pub(crate) fn input_node(
 }
 
 /// The MPE transform over a host that lends `mode`, or none.
-pub(crate) fn mpe_transform(mode: Option<&Publisher<MpeMode>>) -> MpeTransformNode {
+pub(crate) fn mpe_transform(mode: Option<&Publisher<MpeMode>>) -> HostedMpeTransform {
     NodeConfig::<f32>::build(&MpeTransformConfig::new(), &host(mode))
 }
 

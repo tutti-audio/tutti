@@ -205,11 +205,11 @@ mod traits;
 
 pub use clock_map::{ClockMap, ClockReading, GAIN, Observed, RESYNC};
 pub use live::{
-    ArrivalClock, DeviceGeneration, DeviceInput, DeviceWriters, GenerationWriter, InputId,
-    InputInlets, InputReaders, InputWriters, LIVE_INLET_CAPACITY, MIDI_INPUT_DENSITY,
-    MIDI_INPUT_EVENT_CAPACITY, MidiInputConfig, MidiInputControls, MidiInputNode, MidiInputPorts,
-    MidiKeys, MpeTransformConfig, MpeTransformControls, MpeTransformNode, MpeTranslator, RouteRule,
-    compile_routes,
+    ArrivalClock, DeviceGeneration, DeviceInput, DeviceWriters, GenerationWriter,
+    HostedMpeTransform, InputId, InputInlets, InputReaders, InputWriters, LIVE_INLET_CAPACITY,
+    MIDI_INPUT_DENSITY, MIDI_INPUT_EVENT_CAPACITY, MidiInputConfig, MidiInputControls,
+    MidiInputNode, MidiInputPorts, MidiKeys, MpeTransformConfig, MpeTransformControls,
+    MpeTransformNode, MpeTranslator, RouteRule, compile_routes,
 };
 pub use mpe_features::{MpeFeaturesError, ask_mpe_features, mpe_features};
 pub use outbound::{

@@ -73,9 +73,6 @@ pub struct MpeTransformNode {
     /// The host's mode, read once per block; `None` over a host that
     /// provides none, whose mode stays [`MpeMode::default`].
     request: Option<Reader<MpeMode>>,
-    /// The host the node was built over, kept for the fork, which builds over
-    /// a host of its own; the node never touches it.
-    host: HostValues,
     /// What the block sends, which may outnumber what it read.
     out: Box<[UmpAt]>,
     /// The events a block translates and the port holds.
@@ -153,26 +150,29 @@ impl MpeTransformConfig {
 }
 
 impl<F: Float> NodeConfig<F> for MpeTransformConfig {
-    type Node = MpeTransformNode;
+    type Node = HostedMpeTransform;
 
-    fn build(&self, host: &HostValues) -> MpeTransformNode {
+    fn build(&self, host: &HostValues) -> HostedMpeTransform {
         let mut request = host.reader::<MpeMode>();
         let initial = request
             .as_mut()
             .map_or_else(MpeMode::default, |reader| *reader.lend());
         let (dropped, dropped_reader) = counter();
-        MpeTransformNode {
+        let node = MpeTransformNode {
             translator: Midi2Translator::default(),
             mpe: MpeTranslator::new(initial),
             mode: initial,
             request,
-            host: host.clone(),
             out: vec![BLANK; note_off_room(MIDI_INPUT_EVENT_CAPACITY)].into_boxed_slice(),
             capacity: MIDI_INPUT_PORT_CAPACITY,
             active: MidiGroupSet::EMPTY,
             told: MidiGroupSet::EMPTY,
             dropped,
             dropped_reader,
+        };
+        HostedMpeTransform {
+            node,
+            host: host.clone(),
         }
     }
 
@@ -184,6 +184,23 @@ impl<F: Float> NodeConfig<F> for MpeTransformConfig {
     /// None: the config has no param, setting or published value.
     fn initials(&self) -> Initials {
         Initials::new()
+    }
+}
+
+/// What [`MpeTransformConfig`] builds: the node and the host it was built over,
+/// which stays on the control side. [`IntoNode::into_parts`] boxes the node
+/// alone for the audio thread and gives the fork source the host, so the audio
+/// thread holds no handle on the host's cells.
+pub struct HostedMpeTransform {
+    node: MpeTransformNode,
+    host: HostValues,
+}
+
+impl std::fmt::Debug for HostedMpeTransform {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HostedMpeTransform")
+            .field("node", &self.node)
+            .finish_non_exhaustive()
     }
 }
 
@@ -290,20 +307,20 @@ impl<F: Float> ForkSource<F> for ModeFork {
             HostValues::new().provide(&snapshot)
         });
         let node = NodeConfig::<F>::build(&MpeTransformConfig::new(), &own.unwrap_or_default());
-        Ok(Forked::new(Box::new(node)))
+        Ok(Forked::new(Box::new(node.node)))
     }
 }
 
-impl<F: Float> IntoNode<F> for MpeTransformNode {
+impl<F: Float> IntoNode<F> for HostedMpeTransform {
     type Controls = MpeTransformControls;
 
     fn into_parts(self) -> NodeParts<MpeTransformControls, F> {
-        let host = self.host.clone();
+        let Self { node, host } = self;
         let controls = MpeTransformControls {
-            dropped: self.dropped_reader.clone(),
+            dropped: node.dropped_reader.clone(),
         };
         NodeParts::new(
-            Box::new(self),
+            Box::new(node),
             controls,
             Some(Box::new(ModeFork { host })),
             None,
