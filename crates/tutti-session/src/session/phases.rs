@@ -159,7 +159,11 @@ impl<K: AppKey, C: Clock> Session<K, C> {
     pub fn run_phase(&mut self, phase: Phase, cx: PhaseCx, out: &mut Vec<SessionEvent<K>>) {
         let mut found: Vec<SessionEvent<NodeKey>> = Vec::new();
         self.run_phase_raw(phase, cx, &mut found);
+        let from = out.len();
         SessionEvent::<NodeKey>::hand_over(found, |node| self.declared.names.of(node), out);
+        for event in &out[from..] {
+            self.declared.settle(event);
+        }
         if phase == Phase::Reclaim {
             self.declared.names.forget_leaving();
         }

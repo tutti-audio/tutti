@@ -120,6 +120,41 @@ fn a_parked_swap_that_fails_is_reported_under_the_declared_key() {
     );
 }
 
+/// **A swap refused when it lands leaves the key's declaration unmet, so the
+/// same patch tries the swap again.** The session reads the declaration the
+/// node runs, not the one the refused swap asked for: the second patch is not
+/// "unchanged" and reports the refusal at the call (`unconverged`, under the
+/// key). Reading the new declaration instead would leave the node on its old
+/// shape and the app told nothing.
+#[test]
+fn a_swap_refused_on_landing_is_tried_again_by_the_same_patch() {
+    let mut s = session();
+    s.patch(NodeDecl::new("w", ForkByClone(Wide { events: 0 })))
+        .expect("patches");
+    let _ = run(&mut s, 2);
+    s.set_sample_rate(SampleRate::SR_44K1).unwrap();
+    s.patch(NodeDecl::new("w", ForkByClone(Wide { events: 1 })))
+        .expect("accepted: the shapes are checked when it lands");
+    let events = run(&mut s, 8);
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(e, SessionEvent::ReplaceFailed { key: "w", .. })),
+        "{events:?}"
+    );
+
+    let again = s
+        .patch(NodeDecl::new("w", ForkByClone(Wide { events: 1 })))
+        .expect("patches");
+    assert!(
+        matches!(
+            again.unconverged.as_slice(),
+            [("w", ReplaceRefused::ShapeChanged { .. })]
+        ),
+        "the declaration is still unmet: {again:?}"
+    );
+}
+
 /// **A removal drops a parked swap and names the key the node was declared
 /// under**: the patch that omits the key removes the node, and the next update
 /// reports `ReplaceDropped` for it once, never `Replaced` or `ReplaceFailed`.

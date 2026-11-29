@@ -800,6 +800,11 @@ impl<F: Float> Graph<F> {
         Ok(())
     }
 
+    /// Whether a replacement of `node` waits out a re-prepare.
+    pub(crate) fn is_parked(&self, node: NodeKey) -> bool {
+        self.parked.iter().any(|p| p.node == node)
+    }
+
     /// Whether a re-prepare is between its two commits.
     pub(crate) fn is_repreparing(&self) -> bool {
         self.editor.is_repreparing()

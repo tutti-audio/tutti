@@ -262,8 +262,9 @@ impl<K: AppKey, C: Clock> Session<K, C> {
                 match <C::Float as Sealed>::swap_declared(self, old.node, declared) {
                     Ok(()) => {
                         self.write_initials(old.node, &held.initials, writes);
+                        let waits = self.graph.is_parked(old.node);
+                        kept.swapped(&key, declaration, waits);
                         patched.rebuilt.push(key);
-                        old.declaration = declaration;
                     }
                     Err(refused) => patched.unconverged.push((key, refused)),
                 }

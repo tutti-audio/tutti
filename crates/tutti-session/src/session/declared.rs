@@ -4,7 +4,7 @@
 //! not in them: a patch neither keeps nor removes it.
 
 use std::any::{Any, TypeId};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt;
 
 use thiserror::Error;
@@ -29,7 +29,7 @@ use crate::patch::{
 use crate::value::{declared_param, declared_published, declared_setting};
 use crate::{
     AnyAssign, AppKey, ChannelWire, Clock, ConnectError, EventWire, Graph, InputEnd, Key,
-    OutputEnd, OutputPort, ReplaceRefused, Session,
+    OutputEnd, OutputPort, ReplaceRefused, Session, SessionEvent,
 };
 
 mod check;
@@ -459,6 +459,10 @@ pub(crate) struct Kept<K, F: PatchFloat> {
     /// The key of each node of `nodes` and of each part of `instruments`: the
     /// reverse of `nodes`, written and removed with it.
     pub(crate) names: crate::session::names::Names<K>,
+    /// For each key whose swap waits out a re-prepare, the declaration each
+    /// waiting swap replaced, in request order: the one that runs once the
+    /// swap is refused when it lands.
+    waiting: BTreeMap<K, VecDeque<Declaration<Graph<F>>>>,
 }
 
 /// Why [`Session::inlet_writer`] or [`Session::event_inlet_writer`] lent no
@@ -504,6 +508,58 @@ impl<K, F: PatchFloat> Kept<K, F> {
 }
 
 impl<K: Ord, F: PatchFloat> Kept<K, F> {
+    /// Keeps `declaration` as `key`'s once its swap is accepted. A swap that
+    /// waits out a re-prepare (`waits`) is not in force yet: the declaration
+    /// it replaced is noted until [`settle`](Self::settle) sees how it ended.
+    fn swapped(&mut self, key: &K, declaration: Declaration<Graph<F>>, waits: bool)
+    where
+        K: Clone,
+    {
+        let stored = self.nodes.get_mut(key).expect("a swap has its old node");
+        let before = std::mem::replace(&mut stored.declaration, declaration);
+        if waits {
+            self.waiting.entry(key.clone()).or_default().push_back(before);
+        }
+    }
+
+    /// Settles a waiting swap by the event that reports its end: a swap that
+    /// landed is in force, one refused leaves the node running the
+    /// declaration before it (the next waiting swap's, when one follows), and
+    /// a dropped one leaves nothing to settle.
+    pub(crate) fn settle(&mut self, event: &SessionEvent<K>) {
+        match event {
+            SessionEvent::Replaced { key } => {
+                if let Some(queue) = self.waiting.get_mut(key) {
+                    queue.pop_front();
+                    if queue.is_empty() {
+                        self.waiting.remove(key);
+                    }
+                }
+            }
+            SessionEvent::ReplaceFailed { key, .. } => {
+                let Some(queue) = self.waiting.get_mut(key) else {
+                    return;
+                };
+                let Some(before) = queue.pop_front() else {
+                    return;
+                };
+                match queue.front_mut() {
+                    Some(next) => *next = before,
+                    None => {
+                        self.waiting.remove(key);
+                        if let Some(stored) = self.nodes.get_mut(key) {
+                            stored.declaration = before;
+                        }
+                    }
+                }
+            }
+            SessionEvent::ReplaceDropped { key } => {
+                self.waiting.remove(key);
+            }
+            _ => {}
+        }
+    }
+
     /// The node `key` names at a wire's end.
     fn at(&self, key: &K, role: Role) -> NodeKey {
         match (role, self.instruments.get(key)) {
@@ -523,6 +579,7 @@ impl<K, F: PatchFloat> Default for Kept<K, F> {
             sections: BTreeMap::new(),
             mods: KeptMods::default(),
             names: crate::session::names::Names::default(),
+            waiting: BTreeMap::new(),
         }
     }
 }
@@ -1215,8 +1272,9 @@ impl<K: AppKey, C: Clock> Session<K, C> {
                         if let Some(writer) = writer {
                             kept.lends.insert(key.clone(), Lend::of(writer));
                         }
+                        let waits = self.graph.is_parked(old.node);
+                        kept.swapped(&key, declaration, waits);
                         patched.rebuilt.push(key);
-                        old.declaration = declaration;
                     }
                     Err(refused) => patched.unconverged.push((key, refused)),
                 }
