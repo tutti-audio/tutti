@@ -24,6 +24,24 @@ int!(i8);
 int!(i16);
 int!(i32);
 
+/// An offset-binary format, by the raw value of the signed integer it is with
+/// the sign bit flipped.
+macro_rules! offset {
+    ($t:ty, $signed:ty) => {
+        impl Int for $t {
+            fn make(raw: i32) -> Self {
+                (<$signed>::try_from(raw).unwrap() as $t) ^ (1 << (<$t>::BITS - 1))
+            }
+            fn raw(self) -> i32 {
+                i32::from((self ^ (1 << (<$t>::BITS - 1))) as $signed)
+            }
+        }
+    };
+}
+offset!(u8, i8);
+offset!(u16, i16);
+offset!(u32, i32);
+
 impl Int for I24 {
     fn make(raw: i32) -> Self {
         I24::of(raw)
@@ -164,7 +182,67 @@ macro_rules! per_format {
         }
     )*};
 }
-per_format!(i8_fmt: i8, i16_fmt: i16, i24_fmt: I24, i32_fmt: i32);
+per_format!(
+    i8_fmt: i8,
+    i16_fmt: i16,
+    i24_fmt: I24,
+    i32_fmt: i32,
+    u8_fmt: u8,
+    u16_fmt: u16,
+    u32_fmt: u32
+);
+
+/// An offset-binary value is the signed value with the sign bit flipped: `-1.0`
+/// is `0`, silence is mid-scale and the top is `MAX`.
+#[test]
+fn an_unsigned_format_is_offset_binary() {
+    assert_eq!((-1.0f64).convert_to::<u8>(), 0);
+    assert_eq!(0.0f64.convert_to::<u8>(), 0x80);
+    assert_eq!(1.0f64.convert_to::<u8>(), u8::MAX);
+    assert_eq!((-1.0f64).convert_to::<u16>(), 0);
+    assert_eq!(0.0f64.convert_to::<u16>(), 0x8000);
+    assert_eq!(1.0f64.convert_to::<u16>(), u16::MAX);
+    assert_eq!((-1.0f64).convert_to::<u32>(), 0);
+    assert_eq!(0.0f64.convert_to::<u32>(), 0x8000_0000);
+    assert_eq!(1.0f64.convert_to::<u32>(), u32::MAX);
+    assert_eq!(0.5f32.convert_to::<u16>(), 0xC000);
+    assert_eq!(0u16.convert_to::<f64>(), -1.0);
+    assert_eq!(0x8000u16.convert_to::<f64>(), 0.0);
+    assert_eq!(u16::MAX.convert_to::<f64>(), 32767.0 / 32768.0);
+}
+
+/// Between an unsigned format and the signed one of its width the conversion is
+/// exactly the sign-bit flip, for every value.
+#[test]
+fn unsigned_to_signed_of_the_same_width_flips_the_sign_bit() {
+    for v in u8::MIN..=u8::MAX {
+        assert_eq!(v.convert_to::<i8>(), (v ^ 0x80) as i8);
+        assert_eq!(((v ^ 0x80) as i8).convert_to::<u8>(), v);
+    }
+    for v in u16::MIN..=u16::MAX {
+        assert_eq!(v.convert_to::<i16>(), (v ^ 0x8000) as i16);
+        assert_eq!(((v ^ 0x8000) as i16).convert_to::<u16>(), v);
+    }
+    for v in [0u32, 1, 0x7fff_ffff, 0x8000_0000, 0x8000_0001, u32::MAX] {
+        assert_eq!(v.convert_to::<i32>(), (v ^ 0x8000_0000) as i32);
+        assert_eq!(((v ^ 0x8000_0000) as i32).convert_to::<u32>(), v);
+    }
+}
+
+/// Across widths an offset-binary value converts as its signed value does.
+#[test]
+fn unsigned_widens_and_narrows_as_its_signed_value_does() {
+    assert_eq!(0x80u8.convert_to::<u16>(), 0x8000);
+    assert_eq!(0u8.convert_to::<u16>(), 0);
+    assert_eq!(u8::MAX.convert_to::<u16>(), 0xFF00);
+    assert_eq!(0x1234u16.convert_to::<u32>(), 0x1234_0000);
+    assert_eq!(0x8000u16.convert_to::<i32>(), 0);
+    assert_eq!(0i16.convert_to::<u8>(), 0x80);
+    assert_eq!(u16::MAX.convert_to::<u8>(), u8::MAX, "rounds up, clipped");
+    assert_eq!(u32::MAX.convert_to::<u16>(), u16::MAX);
+    assert_eq!(0x8080u16.convert_to::<u8>(), 0x80, "128 / 256 ties to even");
+    assert_eq!(0x8180u16.convert_to::<u8>(), 0x82, "385 / 256 ties to even");
+}
 
 #[test]
 fn integer_to_f32_to_integer_is_exact_up_to_24_bits() {
@@ -306,6 +384,10 @@ fn silence_converts_to_silence() {
     );
     assert_eq!(<i8 as Sample>::SILENCE.convert_to::<f64>(), 0.0);
     assert_eq!(<I24 as Sample>::SILENCE, I24::ZERO);
+    assert_eq!(<f32 as Sample>::SILENCE.convert_to::<u8>(), 0x80);
+    assert_eq!(<i16 as Sample>::SILENCE.convert_to::<u16>(), 0x8000);
+    assert_eq!(<u32 as Sample>::SILENCE.convert_to::<i32>(), 0);
+    assert_eq!(<u8 as Sample>::SILENCE.convert_to::<f64>(), 0.0);
 }
 
 #[test]

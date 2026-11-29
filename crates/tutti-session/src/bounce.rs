@@ -67,11 +67,11 @@ use std::task::{Context, Poll};
 use std::time::Duration;
 use tutti_platform::{Instant, WeakExecutor};
 
-use tutti_buffers::{ChannelLayout, ChannelTopology, Float, Sink, Wave};
+use tutti_buffers::{ChannelLayout, ChannelSet, ChannelTopology, Float, Sink, Wave};
 use tutti_export::{
     BufferKey, BufferTarget, CancelToken, Control, Done, DoneError, EventLossPolicy, FileKey,
     FileTarget, GRAPH_MAX_BLOCK, Gain, Job, JobError, Normalize, Outcome, Output, Outputs,
-    Placement, Progress, SinkTarget, TailPolicy, Written,
+    Progress, SinkTarget, TailPolicy, Written,
 };
 use tutti_graph::{CommitError, Editor, MissingSource, NodeKey, OutputPort, TapId, TapOptions};
 use tutti_rt::Mutex;
@@ -208,11 +208,9 @@ pub struct NoMainOutput;
 
 pub(crate) mod render_output {
     use super::{StemGain, StemKey};
-    use tutti_buffers::ChannelLayout;
+    use tutti_buffers::{ChannelLayout, ChannelSet};
     use tutti_dsp::FftFloat;
-    use tutti_export::{
-        BufferTarget, Done, DoneError, FileKey, FileTarget, Gain, Output, Outputs, Placement,
-    };
+    use tutti_export::{BufferTarget, Done, DoneError, FileKey, FileTarget, Gain, Output, Outputs};
     use tutti_graph::TapReader;
 
     /// What a main output is built from: the bounce's figures that a destination turns into
@@ -255,7 +253,7 @@ pub(crate) mod render_output {
             self: Box<Self>,
             outputs: &mut Outputs<F>,
             reader: TapReader<F>,
-            placement: Placement,
+            placement: ChannelSet,
             main: Option<&FileKey>,
         ) -> StemKey;
     }
@@ -399,7 +397,7 @@ impl<F: FftFloat> StemOutput<F> for FileStem {
         self: Box<Self>,
         outputs: &mut Outputs<F>,
         reader: tutti_graph::TapReader<F>,
-        placement: Placement,
+        placement: ChannelSet,
         main: Option<&FileKey>,
     ) -> StemKey {
         let Self { target, gain } = *self;
@@ -430,7 +428,7 @@ impl<F: FftFloat> StemOutput<F> for MemoryStem {
         self: Box<Self>,
         outputs: &mut Outputs<F>,
         reader: tutti_graph::TapReader<F>,
-        placement: Placement,
+        placement: ChannelSet,
         _main: Option<&FileKey>,
     ) -> StemKey {
         StemKey::Buffers(outputs.buffers(Output::tap(reader, placement, self.0)))
@@ -544,7 +542,7 @@ impl<F: FftFloat> StemOutput<F> for SinkStem<F> {
         self: Box<Self>,
         outputs: &mut Outputs<F>,
         reader: tutti_graph::TapReader<F>,
-        placement: Placement,
+        placement: ChannelSet,
         _main: Option<&FileKey>,
     ) -> StemKey {
         outputs.sink(Output::tap(reader, placement, self.0));
@@ -1991,7 +1989,7 @@ struct StemTap<F: Float> {
     node: NodeKey,
     /// The node's output ports, one lane each.
     ports: Vec<u16>,
-    placement: Placement,
+    placement: ChannelSet,
     output: Box<dyn StemOutput<F>>,
 }
 
@@ -2303,8 +2301,8 @@ where
             }
             let lanes = ChannelLayout::from_count(ports.len().try_into().unwrap_or(u16::MAX));
             let placement = match topology {
-                Some(topology) => Placement::new(topology),
-                None => Placement::of_width(lanes),
+                Some(topology) => ChannelSet::from(topology),
+                None => ChannelSet::default_for(lanes),
             };
             if gain == StemGain::Shared && normalize.is_none() {
                 return Err(BounceConfigError::SharedGainWithoutMainOutput.into());

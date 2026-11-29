@@ -162,48 +162,6 @@ impl BufferTarget {
     }
 }
 
-/// What the channels of a tap are: the speakers (or unassigned feeds) its lanes
-/// carry, in lane order, so the fold onto the target's layout can place them.
-///
-/// Built by whoever opened the tap (the session, for a stem); the pipeline
-/// checks it against the tap's width and the target's layout.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Placement(ChannelSet);
-
-impl Placement {
-    /// Lanes that are the channels of `topology`.
-    #[must_use]
-    pub fn new(topology: ChannelTopology) -> Self {
-        Self(ChannelSet::from(topology))
-    }
-
-    /// `layout` lanes in the engine's order for the width
-    /// ([`ChannelSet::default_for`]); past
-    /// [`MAX_CHANNELS`](tutti_buffers::MAX_CHANNELS) they have no topology and are
-    /// unassigned channels.
-    #[must_use]
-    pub fn of_width(layout: ChannelLayout) -> Self {
-        Self(ChannelSet::default_for(layout))
-    }
-
-    /// The lanes' channels: the topology, or the engine's order for the width.
-    pub(crate) fn channel_set(&self) -> ChannelSet {
-        self.0
-    }
-
-    /// How many lanes.
-    #[must_use]
-    pub fn layout(&self) -> ChannelLayout {
-        self.0.width()
-    }
-
-    /// What the lanes are, when the width has a topology.
-    #[must_use]
-    pub fn topology(&self) -> Option<&ChannelTopology> {
-        self.0.topology()
-    }
-}
-
 /// The audio an output reads.
 #[derive(Debug)]
 #[non_exhaustive]
@@ -212,8 +170,8 @@ pub enum Feed<F: Float = f32> {
     /// width), folded onto the target's layout.
     MainOutput,
     /// A plan tap ([`Editor::open_tap`](tutti_graph::Editor::open_tap)), read
-    /// after every block: its lanes are `lanes`, folded onto the target's
-    /// layout.
+    /// after every block: its lanes are `lanes`, in lane order, folded onto the
+    /// target's layout.
     ///
     /// Open the tap with [`TapAlign::ToOutput`](tutti_graph::TapAlign::ToOutput)
     /// so it is on the outputs' time (one latency trim serves every output),
@@ -224,8 +182,10 @@ pub enum Feed<F: Float = f32> {
     Tap {
         /// The tap's reader: the render is its one consumer.
         reader: TapReader<F>,
-        /// What its lanes are.
-        lanes: Placement,
+        /// The speakers (or unassigned feeds) its lanes carry, in lane order.
+        /// Built by whoever opened the tap (the session, for a stem); the
+        /// pipeline checks it against the tap's width and the target's layout.
+        lanes: ChannelSet,
     },
 }
 
@@ -251,7 +211,7 @@ impl<T, F: Float> Output<T, F> {
 
     /// What `reader` taps, placed as `lanes`, into `target`.
     #[must_use]
-    pub fn tap(reader: TapReader<F>, lanes: Placement, target: T) -> Self {
+    pub fn tap(reader: TapReader<F>, lanes: ChannelSet, target: T) -> Self {
         Self {
             feed: Feed::Tap { reader, lanes },
             target,

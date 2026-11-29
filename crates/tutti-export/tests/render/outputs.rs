@@ -23,7 +23,7 @@ use tutti_codec::IntPcm;
 use tutti_codec::ToFile;
 use tutti_codec::{FlacLevel, Format, IntDepth, Pcm};
 use tutti_export::{
-    BufferTarget, Control, DoneError, FileTarget, Gain, Job, Normalize, Output, Outputs, Placement,
+    BufferTarget, Control, DoneError, FileTarget, Gain, Job, Normalize, Output, Outputs,
     RenderError, RenderGraph, Setup, TailPolicy, TargetError, Written, render,
 };
 use tutti_fixtures::WavePlanes;
@@ -99,8 +99,8 @@ fn finish(g: GraphBuilder) -> RenderGraph {
     rig(g).assemble()
 }
 
-fn stereo_placement() -> Placement {
-    Placement::new(tutti_buffers::Bed::Stereo.topology())
+fn stereo_placement() -> ChannelSet {
+    ChannelSet::from(tutti_buffers::Bed::Stereo.topology())
 }
 
 fn job(frames: usize) -> Job {
@@ -477,7 +477,7 @@ fn a_tap_that_cannot_be_placed_is_a_named_error() {
     let mut outputs = Outputs::new();
     outputs.file(Output::tap(
         wide,
-        Placement::new(tutti_buffers::Bed::Mono.topology()),
+        ChannelSet::from(tutti_buffers::Bed::Mono.topology()),
         wav(
             &dir.path().join("a.wav"),
             Pcm::Int(IntPcm::new(IntDepth::Int16)),
@@ -511,7 +511,7 @@ fn a_tap_that_cannot_be_placed_is_a_named_error() {
     )));
     outputs.file(Output::tap(
         narrow,
-        Placement::new(ChannelTopology::unassigned(ChannelLayout::from(3u16)).unwrap()),
+        ChannelSet::from(ChannelTopology::unassigned(ChannelLayout::from(3u16)).unwrap()),
         wav(
             &dir.path().join("b.wav"),
             Pcm::Int(IntPcm::new(IntDepth::Int16)),
@@ -553,7 +553,7 @@ fn a_placement_the_target_cannot_take_is_a_target_error_and_leaves_nothing() {
         reader,
         // Two unassigned feeds onto a mono file: unassigned channels are
         // not downmixed, so there is no place for them.
-        Placement::new(ChannelTopology::unassigned(ChannelLayout::STEREO).unwrap()),
+        ChannelSet::from(ChannelTopology::unassigned(ChannelLayout::STEREO).unwrap()),
         FileTarget::new(ToFile::new(
             dir.path().join("t.wav"),
             Encoding::new(Format::Wav(Pcm::Int(IntPcm::new(IntDepth::Int16))))

@@ -8,8 +8,7 @@ use std::io;
 
 #[cfg(doc)]
 use crate::{
-    BufferTarget, Done, EventLossPolicy, Gain, Normalize, Output, Outputs, Placement, SinkTarget,
-    Written,
+    BufferTarget, Done, EventLossPolicy, Gain, Normalize, Output, Outputs, SinkTarget, Written,
 };
 #[cfg(doc)]
 use tutti_buffers::ChannelTopology;
@@ -23,7 +22,7 @@ pub enum TargetError {
     /// target's layout: the topology it states cannot take them.
     #[error("the channels cannot be placed into the target's: {0}")]
     Placement(FoldError),
-    /// The tap has a lane count other than its [`Placement`]'s width.
+    /// The tap has a lane count other than the width of its `ChannelSet`.
     #[error("the tap carries {lanes:?} but its placement names {placement:?}")]
     Lanes {
         /// The tap's width.

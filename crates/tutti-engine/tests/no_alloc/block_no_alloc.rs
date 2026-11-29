@@ -206,7 +206,7 @@ fn a_delayed_render_and_the_render_thread_fault_records_are_allocation_free() {
     let mut block = OutputBlock::new(std::sync::Arc::new(state), ChannelLayout::STEREO);
     let mut out = vec![0.0f32; 480 * 2];
     for _ in 0..4 {
-        block.render_delayed_with(&mut out, Some(std::time::Duration::ZERO), |x| x);
+        block.render_delayed(&mut out, Some(std::time::Duration::ZERO));
     }
     let disconnected = tutti_engine::StreamFaults::new();
     disconnected.record(
@@ -225,7 +225,7 @@ fn a_delayed_render_and_the_render_thread_fault_records_are_allocation_free() {
 
     assert_no_alloc::assert_no_alloc(|| {
         for _ in 4..64 {
-            block.render_delayed_with(&mut out, Some(std::time::Duration::ZERO), |x| x);
+            block.render_delayed(&mut out, Some(std::time::Duration::ZERO));
         }
         disconnected.record_overrun("the timer fell behind");
         backend.record_overrun("the timer fell behind");

@@ -154,7 +154,7 @@ impl<F: Float> ManualStream<F> {
         let mut out = vec![F::ZERO; layout.interleaved_len(frames)];
         self.with_block(|b| match os_ns {
             Some(os_ns) => b.render_at(&mut out, os_ns, delay),
-            None => b.render_delayed_with(&mut out, delay, |x| x),
+            None => b.render_delayed(&mut out, delay),
         })?;
         if let Some(open) = self.slot.lock().as_ref() {
             open.faults.delivered();
