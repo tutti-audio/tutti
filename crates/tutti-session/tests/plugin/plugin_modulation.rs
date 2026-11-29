@@ -736,9 +736,6 @@ fn an_export_is_the_live_render_on_a_clap_gain() {
         drive.update(&mut s);
     }
 
-    // The lane's knob started at the plugin's own value (0 dB: 60/72), so the
-    // plugin holds it to within the swing.
-
     let request = config.clock(ExportClock::timeline(timeline));
     let export = bounced(&mut s, request)
         .expect("the export renders")
