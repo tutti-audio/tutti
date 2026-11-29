@@ -66,10 +66,7 @@ fn declare(s: &mut Live, config: &Config) {
 
 fn hold(s: &Live) -> Option<StreamHold> {
     let key = s.key::<Config>(&"voice").expect("declared");
-    s.graph_ref()
-        .handle(&key)
-        .expect("in the graph")
-        .stream_hold()
+    s.handle(&key).expect("in the graph").stream_hold()
 }
 
 /// The loudest sample of a rendered block.

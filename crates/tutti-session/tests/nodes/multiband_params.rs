@@ -210,7 +210,7 @@ fn the_node_declares_each_band_and_crossover() {
 }
 
 /// A write at index 1 reaches the band meter of band 1 through the
-/// `Graph::gain_reduction`: a tone over the threshold is reduced by a
+/// `Session::gain_reduction`: a tone over the threshold is reduced by a
 /// band-1 threshold written low and not by one written high, band 0 never.
 ///
 /// The right tone (0.4, -8 dB) is over a -30 dB threshold at 2:1 (the reduction
@@ -231,24 +231,24 @@ fn the_meter_of_band_1_follows_its_threshold() {
     s.set(mb.threshold_at(1).to(Db::new(-30.0))).unwrap();
     render(&mut s, 9_600);
     assert!(
-        s.graph_ref().gain_reduction(&mb, 1).unwrap() > Db::new(3.0),
+        s.gain_reduction(&mb, 1).unwrap() > Db::new(3.0),
         "{:?}",
-        s.graph_ref().gain_reduction(&mb, 1).unwrap()
+        s.gain_reduction(&mb, 1).unwrap()
     );
     assert!(
-        s.graph_ref().gain_reduction(&mb, 0).unwrap() < Db::new(1e-2),
+        s.gain_reduction(&mb, 0).unwrap() < Db::new(1e-2),
         "{:?}",
-        s.graph_ref().gain_reduction(&mb, 0).unwrap()
+        s.gain_reduction(&mb, 0).unwrap()
     );
     s.set(mb.threshold_at(1).to(Db::new(0.0))).unwrap();
     render(&mut s, 9_600);
     assert!(
-        s.graph_ref().gain_reduction(&mb, 1).unwrap() < Db::new(1e-4),
+        s.gain_reduction(&mb, 1).unwrap() < Db::new(1e-4),
         "{:?}",
-        s.graph_ref().gain_reduction(&mb, 1).unwrap()
+        s.gain_reduction(&mb, 1).unwrap()
     );
     assert_eq!(
-        s.graph_ref().gain_reduction(&mb, 2),
+        s.gain_reduction(&mb, 2),
         None,
         "a band past the last names nothing"
     );
