@@ -435,6 +435,25 @@ pub(crate) struct Kept<K, F: PatchFloat> {
     mods: KeptMods<K>,
 }
 
+/// Why [`Session::inlet_writer`] or [`Session::event_inlet_writer`] lent no
+/// writer.
+#[derive(Clone, Debug, PartialEq, Eq, Error)]
+#[non_exhaustive]
+pub enum InletLeaseError<K> {
+    /// The key names no inlet node in the graph.
+    #[error(transparent)]
+    Key(#[from] KeyError<K>),
+    /// The graph refused the node over the new ring; the inlet keeps the ring
+    /// it had, and the writer before keeps writing into it.
+    #[error("{key:?}'s new ring was refused: {refused}")]
+    Refused {
+        /// The inlet's key.
+        key: K,
+        /// Why the graph refused it.
+        refused: ReplaceRefused,
+    },
+}
+
 /// The writer of the ring an inlet node reads: the type it is, and the writer
 /// until a lease takes it.
 struct Lend {
@@ -1206,10 +1225,11 @@ impl<K: AppKey, C: Clock> Session<K, C> {
     ///
     /// # Errors
     ///
-    /// [`KeyError::Undeclared`] and [`KeyError::OtherKind`] for a key that no
-    /// patch declares as an audio inlet, and [`KeyError::Gone`] when its node is
-    /// not in the graph or the graph refused the new ring (it is poisoned).
-    pub fn inlet_writer(&mut self, key: &K) -> Result<TapWriter<C::Float>, KeyError<K>> {
+    /// [`InletLeaseError::Key`] for a key that no patch declares as an audio inlet
+    /// or whose node is not in the graph, and [`InletLeaseError::Refused`] when the
+    /// graph refused the new ring (it is poisoned or re-preparing); the writer
+    /// before it keeps its ring.
+    pub fn inlet_writer(&mut self, key: &K) -> Result<TapWriter<C::Float>, InletLeaseError<K>> {
         self.lease(key)
     }
 
@@ -1223,15 +1243,15 @@ impl<K: AppKey, C: Clock> Session<K, C> {
     /// # Errors
     ///
     /// As [`inlet_writer`](Self::inlet_writer).
-    pub fn event_inlet_writer(&mut self, key: &K) -> Result<EventInletWriter, KeyError<K>> {
+    pub fn event_inlet_writer(&mut self, key: &K) -> Result<EventInletWriter, InletLeaseError<K>> {
         self.lease(key)
     }
 
     /// The writer of type `W` of the inlet declared under `key`: the one the
     /// patch made, or one of a new ring in the node's place.
-    fn lease<W: Send + 'static>(&mut self, key: &K) -> Result<W, KeyError<K>> {
+    fn lease<W: Send + 'static>(&mut self, key: &K) -> Result<W, InletLeaseError<K>> {
         let Some(stored) = self.declared.nodes.get(key) else {
-            return Err(KeyError::Undeclared(key.clone()));
+            return Err(KeyError::Undeclared(key.clone()).into());
         };
         let Some(lend) = self
             .declared
@@ -1239,10 +1259,10 @@ impl<K: AppKey, C: Clock> Session<K, C> {
             .get_mut(key)
             .filter(|lend| lend.kind == TypeId::of::<W>())
         else {
-            return Err(KeyError::OtherKind(key.clone()));
+            return Err(KeyError::OtherKind(key.clone()).into());
         };
         if !self.graph.contains(stored.node) {
-            return Err(KeyError::Gone(key.clone()));
+            return Err(KeyError::Gone(key.clone()).into());
         }
         if let Some(writer) = lend.writer.take() {
             return Ok(*writer
@@ -1262,7 +1282,10 @@ impl<K: AppKey, C: Clock> Session<K, C> {
             .expect("an inlet's build lends its writer");
         config
             .replace(&mut self.graph, built, stored.node, Fading::Declick)
-            .map_err(|_| KeyError::Gone(key.clone()))?;
+            .map_err(|refused| InletLeaseError::Refused {
+                key: key.clone(),
+                refused,
+            })?;
         Ok(*writer
             .downcast::<W>()
             .expect("a lend holds the writer type it names"))

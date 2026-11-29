@@ -20,7 +20,8 @@ use tutti_graph::{Cx, EventTapOptions, ForkByClone, Io, Node, Prepare, Shape, St
 use tutti_graph::{EventCapacity, EventInletNode, EventTapReader, TapAlign, TapEvent};
 use tutti_rt::PushError;
 use tutti_session::{
-    EventInletDecl, KeyError, MainOutput, Mention, NodeDecl, Session, Stamp, WireStart,
+    EventInletDecl, InletLeaseError, KeyError, MainOutput, Mention, NodeDecl, Session, Stamp,
+    WireStart,
 };
 use tutti_ump::{MidiChannel, U7, Ump};
 use tutti_units::Losses;
@@ -158,11 +159,11 @@ fn a_lease_of_another_kind_of_key_is_refused() {
     declare(&mut s, 8);
     assert_eq!(
         s.event_inlet_writer(&"hear").map(drop),
-        Err(KeyError::OtherKind("hear"))
+        Err(InletLeaseError::Key(KeyError::OtherKind("hear")))
     );
     assert_eq!(
         s.inlet_writer(&"in").map(drop),
-        Err(KeyError::OtherKind("in")),
+        Err(InletLeaseError::Key(KeyError::OtherKind("in"))),
         "an event inlet has no audio writer"
     );
 }

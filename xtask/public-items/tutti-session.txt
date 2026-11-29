@@ -100,6 +100,7 @@ enum recovery::RecoveryFailure
 enum recovery::ReloadCause
 enum sampler::OpenStreamError
 enum sampler::SamplerError
+enum session::declared::InletLeaseError
 enum session::declared::PatchError
 enum session::declared::instrument::LeaseError
 enum session::declared::modulation::ModProblem

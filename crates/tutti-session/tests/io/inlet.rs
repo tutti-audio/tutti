@@ -6,7 +6,9 @@ use tutti_buffers::ChannelLayout;
 use tutti_buffers::Interleaved;
 use tutti_buffers::InterleavedMut;
 use tutti_graph::ReaderGone;
-use tutti_session::{InletDecl, KeyError, MainOutput, Mention, Session, WireStart};
+use tutti_session::{
+    InletDecl, InletLeaseError, KeyError, MainOutput, Mention, Session, WireStart,
+};
 use tutti_units::{SampleRate, Samples};
 
 const RATE: SampleRate = SampleRate::SR_48K;
@@ -131,12 +133,12 @@ fn a_lease_of_another_kind_of_key_is_refused() {
     declare(&mut s, ChannelLayout::STEREO, 64);
     assert_eq!(
         s.event_inlet_writer(&"in").map(drop),
-        Err(KeyError::OtherKind("in")),
+        Err(InletLeaseError::Key(KeyError::OtherKind("in"))),
         "an audio inlet has no event writer"
     );
     assert_eq!(
         s.inlet_writer(&"other").map(drop),
-        Err(KeyError::Undeclared("other"))
+        Err(InletLeaseError::Key(KeyError::Undeclared("other")))
     );
 }
 

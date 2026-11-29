@@ -404,7 +404,6 @@ field-leak tutti_voicing::channel::ChannelState::bend
 field-leak tutti_voicing::channel::ChannelState::glide_from
 field-leak tutti_voicing::channel::ChannelState::last_key
 field-leak tutti_voicing::channel::ChannelState::legato
-field-leak tutti_voicing::channel::ChannelState::portamento
 field-leak tutti_voicing::channel::ChannelState::pressure
 field-leak tutti_voicing::channel::ChannelState::tuning_bank
 field-leak tutti_voicing::channel::ChannelState::tuning_program
