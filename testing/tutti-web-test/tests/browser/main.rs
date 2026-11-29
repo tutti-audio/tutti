@@ -66,13 +66,26 @@ fn outputs(access: &JsValue) -> Vec<(String, JsValue)> {
         .collect()
 }
 
+/// The names of the access's output ports, for a failure to show what Chrome listed.
+fn output_names(access: &JsValue) -> Vec<String> {
+    outputs(access)
+        .iter()
+        .filter_map(|(_, port)| get(port, "name").as_string())
+        .collect()
+}
+
 /// The synth's output port of a fresh access.
 async fn synth() -> (JsValue, JsValue) {
     let access = access(&[]).await;
     let (_, port) = outputs(&access)
         .into_iter()
         .find(|(_, port)| get(port, "name").as_string().as_deref() == Some(SYNTH))
-        .unwrap_or_else(|| panic!("the access lists an output named {SYNTH}"));
+        .unwrap_or_else(|| {
+            panic!(
+                "the access lists an output named {SYNTH}, not {:?}",
+                output_names(&access)
+            )
+        });
     (access, port)
 }
 
@@ -147,7 +160,8 @@ async fn the_outputs_map_lists_the_synth_by_id() {
         outputs
             .iter()
             .any(|(_, port)| get(port, "name").as_string().as_deref() == Some(SYNTH)),
-        "the synth is listed"
+        "the synth is listed among {:?}",
+        output_names(&access)
     );
     let count = ids.len();
     ids.sort();
@@ -266,7 +280,7 @@ async fn the_backend_lists_the_pages_outputs_and_opens_the_synth() {
     let synth = listed
         .iter()
         .find(|d| d.name == SYNTH)
-        .unwrap_or_else(|| panic!("the backend lists {SYNTH}"));
+        .unwrap_or_else(|| panic!("the backend lists {SYNTH}, not {listed:?}"));
     let mut sink = session
         .connect_output(started, &synth.id)
         .expect("the output opens");
