@@ -11,7 +11,6 @@ use arrayvec::ArrayVec;
 use tutti_buffers::Float;
 use tutti_graph::{Io, Offset, RtLevel, RtRecord, RtTarget, RtValue};
 use tutti_plugin_types::{MAX_FAULTS, ProcessOutput};
-use tutti_units::Samples;
 
 /// The causes a block can name: each of the four counts its `ProcessOutput`
 /// holds, each fault, and a failed piece's text.
@@ -20,9 +19,9 @@ const ROOM: usize = 4 + MAX_FAULTS + 1;
 /// The texts a block can log: its causes, and [`MORE`] when they overflowed.
 const NAMED: usize = ROOM + 1;
 
-/// The plugin's lines a block holds for its node call: twice the call's four
-/// record slots, so a block that overflows the slots has a line to hand the
-/// graph for each one it cannot place, and the graph counts them.
+/// The plugin's lines a block keeps for its node call, beyond the call's four
+/// record slots: the lines of a block's pieces, each logged at its piece. A
+/// line past them is counted lost by its target and level.
 const LINES: usize = 8;
 
 /// The targets and levels a dropped line is counted under, in the order
@@ -106,15 +105,13 @@ impl Causes {
     /// Takes in a piece the Processor ran or failed: the counts in `out` if it
     /// ran, its faults, and the failure's text if it failed. A cause already in the block adds to
     /// its count. The plugin's lines in `out` are kept for the piece that begins
-    /// `at` frames into the block.
+    /// at `start`.
     pub(super) fn take(
         &mut self,
         out: &ProcessOutput,
         failure: Option<&'static str>,
-        at: usize,
-        size: usize,
+        start: Offset,
     ) {
-        let start = Offset::new(Samples::new(at), Samples::new(size)).unwrap_or(Offset::ZERO);
         for &line in &out.lines {
             if self.lines.try_push((line, start)).is_err() {
                 let (target, level) = slot(&line);
@@ -197,13 +194,25 @@ impl Causes {
 mod tests {
     use super::*;
 
+    /// **`slot` numbers a line by its place in `TARGETS` and `LEVELS`**: the
+    /// finish loop reads the counts by those arrays, so a reordered array would
+    /// file a count under the wrong target or level.
+    #[test]
+    fn a_slot_is_the_place_of_its_target_and_level_in_the_arrays() {
+        for (i, target) in TARGETS.into_iter().enumerate() {
+            for (j, level) in LEVELS.into_iter().enumerate() {
+                assert_eq!(slot(&RtRecord::line(level, target, "x")), (i, j));
+            }
+        }
+    }
+
     /// One block whose pieces fail with more distinct texts than the block
     /// has room for, and what it logs.
     fn overflowing_block(causes: &mut Causes) -> Vec<&'static str> {
         const TEXTS: [&str; ROOM + 2] = ["a", "b", "c", "d", "e", "f", "g", "h", "i"];
         causes.begin();
         for why in TEXTS {
-            causes.take(&ProcessOutput::default(), Some(why), 0, 1);
+            causes.take(&ProcessOutput::default(), Some(why), Offset::ZERO);
         }
         let mut logged = Vec::new();
         causes.edge(|_, text, _| logged.push(text));

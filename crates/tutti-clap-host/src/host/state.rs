@@ -73,12 +73,6 @@ impl LineSink {
     pub(crate) fn lost(&self) -> u64 {
         self.ring_lost.get().saturating_add(self.other_lost.get())
     }
-
-    /// The writer's claim, for a test that holds it.
-    #[cfg(test)]
-    pub(crate) fn claim(&self) -> &Claim<RingWriter<RtRecord>> {
-        &self.writer
-    }
 }
 
 pub(crate) struct TimerEntry {
@@ -416,5 +410,32 @@ impl HostState {
     /// what `flush_params`' own docs already recommend.
     pub fn is_main_thread(&self) -> bool {
         self.roles.is_main_thread()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tutti_graph::{RtLevel, RtTarget};
+
+    fn line() -> RtRecord {
+        RtRecord::line(RtLevel::Info, RtTarget::Plugin, "a line")
+    }
+
+    /// **A line is refused, and counted once, while the writer's claim is held
+    /// by another thread**: the claim's try fails, the line is not queued, and
+    /// the count is the sink's own beside the ring's.
+    #[test]
+    fn a_line_is_counted_when_the_writer_claim_is_held() {
+        let (writer, mut reader) = tutti_rt::ring(4, Overflow::DropNewest);
+        let sink = LineSink::new(writer);
+        let held = sink.writer.try_claim().expect("the claim is free");
+        sink.carry(line());
+        drop(held);
+        assert_eq!(sink.lost(), 1, "the refused claim");
+        assert!(reader.pop().is_none(), "nothing was queued");
+        sink.carry(line());
+        assert_eq!(sink.lost(), 1, "a free claim queues the line");
+        assert!(reader.pop().is_some());
     }
 }

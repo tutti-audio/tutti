@@ -300,9 +300,9 @@ mod tests {
     }
 
     /// **A line the host lost is one count whichever way it was lost**: a full
-    /// ring counts it itself, a refused writer claim and a pool task's line
-    /// are counted beside it, and the total is the sum with nothing counted
-    /// twice.
+    /// ring counts it itself, a pool task's line is counted beside it, and the
+    /// total is the sum with nothing counted twice. (A refused writer claim is
+    /// `LineSink`'s own test.)
     #[test]
     fn a_lost_line_is_one_count_whichever_way_it_was_lost() {
         let (state, _reader) = HostState::new(tutti_fixtures::main_thread());
@@ -311,14 +311,9 @@ mod tests {
             state.log_on_audio_thread(LogSeverity::Info, "a line");
         }
         assert_eq!(state.lines.lost(), 3, "the full ring");
-        // Another thread holds the writer's claim: the line is refused.
-        let held = state.lines.claim().try_claim().expect("the claim is free");
-        state.log_on_audio_thread(LogSeverity::Info, "a line");
-        drop(held);
-        assert_eq!(state.lines.lost(), 4, "the refused claim");
         state.log_counted_in_task();
         state.log_counted_in_task();
-        assert_eq!(state.lines.lost(), 6, "the pool task's lines");
+        assert_eq!(state.lines.lost(), 5, "the pool task's lines");
     }
 
     /// A line whose reader is gone is lost and counted, not silently queued.
