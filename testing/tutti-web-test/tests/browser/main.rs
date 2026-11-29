@@ -225,8 +225,8 @@ async fn a_port_opens_and_closes_with_events_and_send_checks_its_data() {
     assert_eq!(connection(&port).as_deref(), Some("open"));
     until(|| !seen("port").is_empty() && !seen("access").is_empty()).await;
     let open_event = format!("{id}:open");
-    assert_eq!(seen("port"), [open_event.clone()]);
-    assert_eq!(seen("access"), [open_event]);
+    assert_eq!(seen("port"), [open_event.as_str()]);
+    assert_eq!(seen("access"), [open_event.as_str()]);
 
     call(
         &port,

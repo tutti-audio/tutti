@@ -12,9 +12,6 @@ publish = false
 [lints]
 workspace = true
 
-# The umbrella with the web features (the set `cargo xtask check-wasm` builds): its own
-# dependencies are the ones that build for wasm32, which `tutti`'s native dev-dependencies
-# (a plugin host, a sound card) are not.
 [features]
 # The browser suite (`tests/browser`, `cargo xtask test-web-browser`): it needs Chrome and a
 # chromedriver, so `cargo xtask test-wasm` under node does not build it.
@@ -25,6 +22,9 @@ name = "browser"
 path = "tests/browser/main.rs"
 required-features = ["browser"]
 
+# The umbrella with the web features (the set `cargo xtask check-wasm` builds): its own
+# dependencies are the ones that build for wasm32, which `tutti`'s native dev-dependencies
+# (a plugin host, a sound card) are not.
 [dev-dependencies]
 tutti = { path = "../../crates/tutti", features = ["sampler", "analyze", "decode-wav", "encode-wav", "export", "midi"] }
 wasm-bindgen-test = "0.3.80"
