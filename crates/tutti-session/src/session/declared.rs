@@ -18,7 +18,7 @@ use tutti_units::{Amplitude, Gain, SampleRate, Samples};
 
 #[cfg(feature = "capture")]
 use crate::Capture;
-use crate::graph::{Split, Unwiring};
+use crate::graph::Split;
 #[cfg(feature = "plugin")]
 use crate::patch::HoldsPlugin;
 use crate::patch::{
@@ -28,8 +28,8 @@ use crate::patch::{
 };
 use crate::value::{declared_param, declared_published, declared_setting};
 use crate::{
-    AnyAssign, AppKey, ChannelEdge, ChannelWire, Clock, ConnectError, EventEdge, EventWire, Graph,
-    InputEnd, Key, MainSink, OutputEnd, OutputPort, ReplaceRefused, Session,
+    AnyAssign, AppKey, ChannelWire, Clock, ConnectError, EventWire, Graph, InputEnd, Key,
+    OutputEnd, OutputPort, ReplaceRefused, Session,
 };
 
 mod check;
@@ -528,38 +528,6 @@ impl<K, F: PatchFloat> Kept<K, F> {
     /// Finishes the recording takes that are finished.
     pub(crate) fn close_takes(&mut self) {
         self.mods.close_takes();
-    }
-}
-
-impl<K: Ord + Clone, F: PatchFloat> Kept<K, F> {
-    /// The declared wires `dropped`'s re-insert took an edge from, in key
-    /// order. A main bus wire is one that lost an audio edge between its two
-    /// nodes.
-    pub(crate) fn unwired(&self, dropped: &Unwiring) -> Vec<WireEnds<K>> {
-        let lost = |from: NodeKey, to: Option<NodeKey>| {
-            dropped
-                .edges
-                .iter()
-                .any(|e| e.source().node() == from && e.sink().node() == to)
-        };
-        self.wires
-            .keys()
-            .filter(
-                |id| match Resolved::of(id, |key, role| self.at(key, role)) {
-                    Resolved::Channel(o, i, _) => dropped.edges.contains(&ChannelEdge::new(o, i)),
-                    Resolved::Main(from, to, _) => lost(
-                        from,
-                        match to {
-                            MainSink::Node(node) => Some(node),
-                            MainSink::MainOutput => None,
-                        },
-                    ),
-                    Resolved::Bus(o, i) => dropped.bus_edges.contains(&(o, i)),
-                    Resolved::Event(o, i, _) => dropped.event_edges.contains(&EventEdge::new(o, i)),
-                },
-            )
-            .map(|id| id.ends.clone())
-            .collect()
     }
 }
 

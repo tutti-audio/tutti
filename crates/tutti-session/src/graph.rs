@@ -1944,9 +1944,16 @@ impl<F: Float> Graph<F> {
         std::mem::take(&mut self.rewired)
     }
 
-    /// The re-inserts a sent commit carried since the last call.
-    pub(crate) fn take_due_unwired(&mut self) -> Vec<Unwiring> {
+    /// What `name` makes of each re-insert a sent commit carried since the
+    /// last call.
+    pub(crate) fn name_due_unwired<T>(
+        &mut self,
+        name: impl FnMut(Unwiring) -> Option<T>,
+    ) -> Vec<T> {
         std::mem::take(&mut self.unwired_due)
+            .into_iter()
+            .filter_map(name)
+            .collect()
     }
 
     /// What the re-inserts since the last call unwired, once the commit that
