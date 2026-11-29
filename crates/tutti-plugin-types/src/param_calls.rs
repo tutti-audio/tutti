@@ -163,7 +163,7 @@ pub trait OutOfProcessCalls: ParameterCalls + StateCalls + MainThreadCalls + Hea
     fn tell_render_mode(&self, mode: RenderMode) -> bool;
 }
 
-/// One parameter as a read answers it ([`ParameterCalls::parameter_value`](crate::ParameterCalls::parameter_value)): the
+/// One parameter as a read answers it ([`ParameterCalls::parameter_value`]): the
 /// value the plugin holds beside the host's newest write it has not applied.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PluginValue {

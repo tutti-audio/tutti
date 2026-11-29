@@ -5,16 +5,16 @@
 //! Audio never travels through here; this is the off-RT half.
 
 use crate::{
-    InvalidateSink, LiveView, MidiMapSlot, ParameterChangeSink, PluginSignal, RefreshSink,
-    Subscription, TransportSink, service_now,
+    InvalidateSink, MidiMapSlot, ParameterChangeSink, PluginSignal, RefreshSink, Subscription,
+    TransportSink, service_now,
 };
 use dpi::Size;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tutti_plugin_types::{
     Answer, AutomationMode, AutomationModeError, EditOutcome, EditorCapabilities, EditorError,
-    EditorSize, Features, Health, InProcessCalls, Loaded, MainThreadCalls, OutOfProcessCalls,
-    OwnBypass, ParamAskError, ParamEdit, ParamRole, ParamWriteError, ParameterCalls, ParameterInfo,
+    EditorSize, Features, Health, InProcessCalls, MainThreadCalls, OutOfProcessCalls, OwnBypass,
+    ParamAskError, ParamEdit, ParamRole, ParamWriteError, ParameterCalls, ParameterInfo,
     PluginFailure, PluginState, PluginValue, RenderMode, StateCalls, StateError, TerminationReason,
     WindowHandle, bypass_value,
 };
@@ -129,15 +129,9 @@ pub(crate) struct Served {
 /// announces a render mode through ([`PluginHandle::out_of_process`]).
 pub trait ModeAnnouncer: Send + Sync {
     /// Records that the plugin is to run in `mode` and tells it with `tell`
-    /// ([`LiveView::announce_render_mode`]); `false` once the plugin is gone or
-    /// lost, or when `tell` queues nothing.
+    /// (the lifecycle's `LiveView::announce_render_mode` does); `false` once the
+    /// plugin is gone or lost, or when `tell` queues nothing.
     fn announce(&self, mode: RenderMode, tell: &dyn Fn(RenderMode) -> bool) -> bool;
-}
-
-impl<L: Loaded + 'static> ModeAnnouncer for LiveView<L> {
-    fn announce(&self, mode: RenderMode, tell: &dyn Fn(RenderMode) -> bool) -> bool {
-        self.announce_render_mode(mode, tell)
-    }
 }
 
 impl std::fmt::Debug for Hosting {
@@ -295,7 +289,7 @@ impl PluginHandle {
 
     /// A handle over the client of a plugin in a plugin-server process, which
     /// adds its refresh sink and server pid below. `calls` is the client's
-    /// [`OutOfProcessCalls`]; `live` is the plugin's lifecycle ([`LiveView`]), through which a
+    /// [`OutOfProcessCalls`]; `live` is the plugin's lifecycle ([`LiveView`](crate::LiveView)), through which a
     /// render mode is announced, which records the want and the tell, so the
     /// plugin's answer settles it and is never read as a mode nobody asked for.
     pub fn out_of_process(
@@ -689,14 +683,14 @@ impl PluginHandle {
 
     /// How many callbacks the plugin made from a thread its format's rules
     /// forbid, which the host refused, over the plugin's life; the plugin's
-    /// [`Control::refused_off_thread_calls`]. A served plugin's is the
+    /// [`MainThreadCalls::refused_off_thread_calls`]. A served plugin's is the
     /// server's, as it last told. Not for the audio thread.
     pub fn refused_off_thread_calls(&self) -> tutti_units::Calls {
         self.hosting.main().refused_off_thread_calls()
     }
 
     /// How many calls of the plugin into a host callback panicked, over the
-    /// plugin's life; the plugin's [`Control::panicked_callbacks`]. A served
+    /// plugin's life; the plugin's [`MainThreadCalls::panicked_callbacks`]. A served
     /// plugin's is the server's, as it last told. Not for the audio thread.
     pub fn panicked_callbacks(&self) -> tutti_units::Calls {
         self.hosting.main().panicked_callbacks()
@@ -704,7 +698,7 @@ impl PluginHandle {
 
     /// How many of the plugin's own log lines were lost before the node could
     /// log them, over the plugin's life: the plugin's
-    /// [`Control::log_lines_lost`]. There are two counted losses of a line.
+    /// [`MainThreadCalls::log_lines_lost`]. There are two counted losses of a line.
     /// This one is the plugin's side: a full queue between the plugin and its
     /// block, a line the host could not take, a line logged where the host
     /// only counts. The other is the graph's: a node call has four record
@@ -1045,7 +1039,7 @@ impl PluginHandle {
     }
 
     /// Hands the plugin the app's controller entries, replacing the last set,
-    /// and says who applies them ([`Control::set_app_midi_map`]). On
+    /// and says who applies them ([`MainThreadCalls::set_app_midi_map`]). On
     /// [`Host`](MidiMapApplied::Host) the node translates them with the plugin's
     /// declared table, from its next block. A lost plugin answers `Host`.
     pub fn set_app_midi_map(
@@ -1063,7 +1057,7 @@ impl PluginHandle {
     }
 
     /// Arms or disarms the plugin's own MIDI learn
-    /// ([`Control::arm_plugin_midi_learn`]).
+    /// ([`MainThreadCalls::arm_plugin_midi_learn`]).
     ///
     /// # Errors
     ///

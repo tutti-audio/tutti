@@ -36,7 +36,7 @@ use tutti_graph::Offset;
 use tutti_units::Normalized;
 use tutti_units::ParamId;
 
-/// What the rows of [`main_calls_via!`] name, so a crate that expands them needs no
+/// What the rows of `main_calls_via!` name, so a crate that expands them needs no
 /// dependency of its own on the crates they come from.
 pub use tutti_platform::Instant;
 pub use tutti_plugin_ipc_ffi::Ready;
@@ -702,7 +702,7 @@ impl FakePlugin {
 
 /// The fake, loaded.
 ///
-/// `Clone`, so a test can lend it as a `MainThreadControl`: a clone shares the
+/// `Clone`, so a test can lend it as a `MainThreadCalls`: a clone shares the
 /// fake's state and call log, and copies its parameter values.
 #[derive(Debug, Clone)]
 pub struct FakeLoaded {

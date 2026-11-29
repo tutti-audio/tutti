@@ -51,7 +51,7 @@ pub trait StateCalls: Send + Sync {
 }
 
 /// A plugin's saved state with the writes the host made that the bytes do not
-/// hold yet ([`StateCalls::save_state`](crate::StateCalls::save_state)): a save never waits for a block, so it
+/// hold yet ([`StateCalls::save_state`]): a save never waits for a block, so it
 /// states what a block has not applied, and a load replays it
 /// ([`pending`](Self::pending), after the bytes).
 ///

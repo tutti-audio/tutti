@@ -1,7 +1,7 @@
 //! The in-process host's pass over what a plugin wants waited on: where the
 //! plugin server's main loop blocks, a host without a loop of its own looks
 //! without waiting, each frame, and hands the plugin what fired
-//! ([`EditorWindow::wake`]).
+//! ([`EditorWindow::wake`](tutti_plugin_types::EditorWindow::wake)).
 //!
 //! The look at the descriptors is the platform's, chosen at the `mod` lines
 //! below: unix polls (through the process edge's one OS layer), elsewhere no

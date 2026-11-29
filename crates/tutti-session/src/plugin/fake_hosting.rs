@@ -99,6 +99,7 @@ pub(super) fn await_tasks<K: crate::AppKey, C: Clock<Float = f32>>(session: &Ses
 
 /// A backend that answers nothing but what its `route` does: the main-thread
 /// calls are the fake plugin's own when it is given one.
+#[derive(Default)]
 pub(super) struct Inert {
     /// The thread the backend dropped on: the last owner of the handle lets go there.
     pub(super) dropped_on: Arc<tutti_rt::Mutex<Option<std::thread::ThreadId>>>,
@@ -112,18 +113,6 @@ pub(super) struct Inert {
     /// What the main-thread calls answer through: [`NoRoute`](tutti_plugin_types::fake::NoRoute)
     /// unless a test routes them to its fake plugin.
     pub(super) route: tutti_plugin_types::fake::Routed,
-}
-
-impl Default for Inert {
-    fn default() -> Self {
-        Self {
-            dropped_on: Arc::default(),
-            refuse: Arc::default(),
-            sent: Arc::default(),
-            plugin: None,
-            route: Default::default(),
-        }
-    }
 }
 
 impl Inert {

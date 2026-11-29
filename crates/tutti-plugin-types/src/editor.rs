@@ -651,4 +651,27 @@ mod tests {
             (u32::MAX, 3)
         );
     }
+
+    /// **An editor size is a positive, finite width and height in either unit**:
+    /// `new`, `TryFrom` and `of` agree, and a zero, negative or non-finite size
+    /// is refused whole.
+    #[test]
+    fn an_editor_size_is_positive_and_finite_in_either_unit() {
+        let logical = |w: f64, h: f64| Size::Logical(LogicalSize::new(w, h));
+        let physical = |w: u32, h: u32| Size::Physical(PhysicalSize::new(w, h));
+        tutti_fixtures::check_range_contract(&tutti_fixtures::RangeContract {
+            new: EditorSize::new,
+            get: EditorSize::get,
+            of: Some(EditorSize::of),
+            valid: &[physical(1, 1), physical(800, 600), logical(0.5, 640.0)],
+            invalid: &[
+                physical(0, 600),
+                physical(800, 0),
+                logical(0.0, 480.0),
+                logical(-1.0, 480.0),
+                logical(f64::NAN, 480.0),
+                logical(640.0, f64::INFINITY),
+            ],
+        });
+    }
 }
