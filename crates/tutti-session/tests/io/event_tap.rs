@@ -4,17 +4,19 @@
 //! The graph's own suite (`tutti-graph/tests/event_tap.rs`) holds the op: frames
 //! across block sizes, alignment, loss, a missing port, the parallel render.
 //! This is the session's half: the open marks the graph edited, a close stops
-//! the copy, and a reader dropped first is closed by the `Reclaim` phase.
+//! the copy, a reader dropped first is closed by the `Reclaim` phase, and the
+//! taps are opened again at the graph's new rate.
 
 use crate::committed::committed;
 use tutti_buffers::ChannelLayout;
 use tutti_buffers::InterleavedMut;
 use tutti_graph::{
     Cx, Event, EventCapacity, EventTapOptions, ForkByClone, Io, MissingSource, Node, Prepare,
-    Shape, Status, TapAlign, TapEvent,
+    Shape, Status, TapAlign, TapEvent, Unforkable,
 };
 use tutti_session::{
-    CloseError, EventWire, KeyError, Mention, NodeDecl, OutputEnd, Session, TapEndError, WireStart,
+    CloseError, Committed, EventInputPort, EventOutputPort, EventWire, KeyError, Mention, NodeDecl,
+    OutputEnd, Session, TapEndError,
 };
 use tutti_ump::Ump;
 use tutti_units::{Frame, SampleRate};
@@ -47,6 +49,32 @@ impl Node for Every4 {
         Status::Silent
     }
     fn reset(&mut self) {}
+}
+
+fn raw_session() -> (Session, EventOutputPort) {
+    let mut s = Session::builder()
+        .outputs_floor(ChannelLayout::MONO)
+        .outputs(ChannelLayout::MONO)
+        .sample_rate(SampleRate::SR_48K)
+        .block_dates(tutti_session::BlockDates::Frames)
+        .build()
+        .expect("builds");
+    let key = s.graph().add(Unforkable(Every4));
+    let _ = s.update();
+    (s, key.event_output(0))
+}
+
+/// Blocks and updates until the graph has resumed from a re-prepare: its second
+/// half lands once a block has run and an update has collected.
+fn resumed(s: &mut Session) {
+    for _ in 0..16 {
+        frames(1, s);
+        let _ = s.update();
+        if s.commit() != Committed::Retry {
+            return;
+        }
+    }
+    panic!("the graph never resumed");
 }
 
 /// A session with `Every4` declared as `"ev"`.
@@ -155,37 +183,95 @@ impl Node for Hears {
     fn reset(&mut self) {}
 }
 
-/// A tap opened on an event input copies what the node hears there: the
-/// events its source wrote, on their frames. A port past the node's inputs
+/// After the graph is re-prepared at another rate the taps are opened again:
+/// each new reader replaces the tap of its id, is on the new rate, and the
+/// reader it supersedes is fed no more.
+#[test]
+fn reopening_replaces_the_tap_at_the_new_rate() {
+    let (mut s, source) = raw_session();
+    let mut old = s
+        .graph()
+        .taps()
+        .open_event(
+            source,
+            EventTapOptions::new(EventCapacity::of(64)).align(TapAlign::Raw),
+        )
+        .expect("the port exists");
+    let _ = s.update();
+    frames(5, &mut s);
+    assert_eq!(drain(&mut old), vec![0, 4]);
+    s.set_sample_rate(SampleRate::SR_44K1).unwrap();
+    resumed(&mut s);
+    // What the old reader heard while the graph re-prepared is not the point.
+    let _ = drain(&mut old);
+    let mut new = s
+        .graph()
+        .taps()
+        .reopen_event(old.id())
+        .expect("the tap is open");
+    let _ = s.update();
+    assert_eq!(new.id(), old.id());
+    assert_eq!(old.rate(), SampleRate::SR_48K);
+    assert_eq!(new.rate(), SampleRate::SR_44K1);
+    frames(16, &mut s);
+    assert_eq!(
+        drain(&mut old),
+        Vec::<u64>::new(),
+        "the superseded reader is fed no more"
+    );
+    assert!(!drain(&mut new).is_empty(), "the new reader is");
+}
+
+/// A tap opened on an event input (`key.event_input(0)`) copies what the node
+/// hears there: the events its source wrote, on their frames, and the tap
+/// survives a re-rate through `reopen_event`. A port past the node's inputs
 /// is refused as an input.
 #[test]
 fn a_tap_of_an_event_input_hears_what_the_node_hears() {
-    let mut s = session();
-    s.patch((
-        NodeDecl::new("ev", ForkByClone(Every4)),
-        NodeDecl::new("hears", ForkByClone(Hears)),
-        source().connect(Mention::new("hears").event_input(0)),
-    ))
-    .expect("both ports exist");
-    let hears = s
-        .key::<ForkByClone<Hears>>(&"hears")
-        .expect("declared")
-        .erase();
+    let (mut s, source) = raw_session();
+    let hears = s.graph().add(Unforkable(Hears));
+    s.graph()
+        .connect(source, hears.event_input(0))
+        .expect("both ports exist");
     assert_eq!(
-        s.open_event_tap(Mention::new("hears").event_input(1), raw_events())
+        s.graph()
+            .taps()
+            .open_event(
+                EventInputPort::new(hears.erase(), 1),
+                EventTapOptions::new(EventCapacity::of(8)).align(TapAlign::Raw)
+            )
             .err(),
-        Some(TapEndError::Missing(MissingSource::EventInputPort {
-            node: hears,
+        Some(MissingSource::EventInputPort {
+            node: hears.erase(),
             port: 1,
             width: 1
-        }))
+        })
     );
     let mut tap = s
-        .open_event_tap(Mention::new("hears").event_input(0), raw_events())
+        .graph()
+        .taps()
+        .open_event(
+            hears.event_input(0),
+            EventTapOptions::new(EventCapacity::of(64)).align(TapAlign::Raw),
+        )
         .expect("the input exists");
     let _ = s.update();
     frames(16, &mut s);
     assert_eq!(drain(&mut tap), vec![0, 4, 8, 12]);
+    s.set_sample_rate(SampleRate::SR_44K1).unwrap();
+    resumed(&mut s);
+    let mut new = s
+        .graph()
+        .taps()
+        .reopen_event(tap.id())
+        .expect("the tap is open");
+    let _ = s.update();
+    assert_eq!(new.rate(), SampleRate::SR_44K1);
+    frames(8, &mut s);
+    assert!(
+        !drain(&mut new).is_empty(),
+        "the reopened tap still hears it"
+    );
 }
 
 /// A session with `Every4` declared as `"ev"`, its node removed by hand when
