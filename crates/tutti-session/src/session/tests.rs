@@ -15,7 +15,7 @@ use crate::Session;
 /// progress across the publish.
 ///
 /// The nodes' cells are the graph's table, pinned by
-/// `the_update_sweeps_each_nodes_reclaimer_while_it_is_in_the_graph`; the
+/// `graph_tests::the_update_sweeps_each_nodes_reclaimer_while_it_is_in_the_graph`; the
 /// modulation lanes by `declared::modulation::tests`, the hardware ports by
 /// `tests/midi/midi.rs` (`midi-hardware`), a plugin's meter by `plugin.rs`.
 #[test]
