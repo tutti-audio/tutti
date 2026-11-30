@@ -5,9 +5,9 @@
 use std::sync::mpsc;
 use std::time::Duration;
 
+use crate::filters::filters;
 use tutti_buffers::ChannelLayout;
-use tutti_nodes::{SvfFilterConfig, SvfFilterNode, SvfType};
-use tutti_session::{ChangedBy, Key, Session, ValueErrorKind};
+use tutti_session::{ChangedBy, Session, ValueErrorKind};
 use tutti_units::{Hz, Q, SampleRate};
 
 fn session() -> Session {
@@ -20,21 +20,13 @@ fn session() -> Session {
         .expect("builds")
 }
 
-fn filter(s: &mut Session) -> Key<SvfFilterNode<f32>> {
-    s.graph().add(SvfFilterNode::from(
-        SvfFilterConfig::new(ChannelLayout::MONO, SvfType::LowPass)
-            .freq(Hz::new(1_000.0))
-            .q(Q::new(0.75)),
-    ))
-}
-
 /// **A one-target drag over many writes is one gesture id, open until the drop**: each
 /// read shows the newest value not ended, and the end carries the base before the first
 /// write.
 #[test]
 fn a_drag_of_one_target_keeps_one_id_open_until_it_is_dropped() {
     let mut s = session();
-    let lp = filter(&mut s);
+    let [lp] = filters(&mut s, [1_000.0]);
     let mut w = s.watch(lp.cutoff()).unwrap();
     let mut drag = s.gesture(lp.cutoff()).unwrap();
 
@@ -71,7 +63,7 @@ fn a_drag_of_one_target_keeps_one_id_open_until_it_is_dropped() {
 #[test]
 fn an_xy_pair_is_one_id_and_one_end() {
     let mut s = session();
-    let lp = filter(&mut s);
+    let [lp] = filters(&mut s, [1_000.0]);
     let mut x = s.watch(lp.cutoff()).unwrap();
     let mut y = s.watch(lp.q()).unwrap();
     let mut both = s.watch((lp.cutoff(), lp.q())).unwrap();
@@ -105,7 +97,7 @@ fn an_xy_pair_is_one_id_and_one_end() {
 #[test]
 fn a_gesture_that_moved_nothing_records_nothing() {
     let mut s = session();
-    let lp = filter(&mut s);
+    let [lp] = filters(&mut s, [1_000.0]);
     let mut w = s.watch(lp.cutoff()).unwrap();
 
     drop(s.gesture(lp.cutoff()).unwrap());
@@ -123,7 +115,7 @@ fn a_gesture_that_moved_nothing_records_nothing() {
 #[test]
 fn a_drag_back_to_its_base_still_ends() {
     let mut s = session();
-    let lp = filter(&mut s);
+    let [lp] = filters(&mut s, [1_000.0]);
     let mut w = s.watch(lp.cutoff()).unwrap();
     let mut drag = s.gesture(lp.cutoff()).unwrap();
     drag.set(Hz::new(1_500.0)).unwrap();
@@ -141,7 +133,7 @@ fn a_drag_back_to_its_base_still_ends() {
 #[test]
 fn a_write_from_another_thread_lands_ungestured() {
     let mut s = session();
-    let lp = filter(&mut s);
+    let [lp] = filters(&mut s, [1_000.0]);
     let mut w = s.watch(lp.cutoff()).unwrap();
     let mut drag = s.gesture(lp.cutoff()).unwrap();
     drag.set(Hz::new(1_100.0)).unwrap();
@@ -170,8 +162,7 @@ fn a_write_from_another_thread_lands_ungestured() {
 #[test]
 fn a_gesture_on_a_removed_target_answers_no_such_target_and_records_nothing() {
     let mut s = session();
-    let lp = filter(&mut s);
-    let gone = filter(&mut s);
+    let [lp, gone] = filters(&mut s, [1_000.0; 2]);
     let mut w = s.watch((lp.cutoff(), lp.q())).unwrap();
     let mut drag = s.gesture((lp.cutoff(), gone.cutoff())).unwrap();
     s.remove(gone).unwrap();
@@ -196,7 +187,7 @@ fn a_gesture_dropped_inside_a_modify_ends_with_the_call() {
     let (done, finished) = mpsc::channel();
     std::thread::spawn(move || {
         let mut s = session();
-        let lp = filter(&mut s);
+        let [lp] = filters(&mut s, [1_000.0]);
         let mut w = s.watch(lp.cutoff()).unwrap();
         let mut drag = s.gesture(lp.cutoff()).unwrap();
         drag.set(Hz::new(1_100.0)).unwrap();
@@ -225,7 +216,7 @@ fn a_gesture_dropped_inside_a_modify_ends_with_the_call() {
 #[test]
 fn a_gesture_of_a_gone_session_is_closed() {
     let mut s = session();
-    let lp = filter(&mut s);
+    let [lp] = filters(&mut s, [1_000.0]);
     let values = s.values();
     let mut drag = values.gesture(lp.cutoff()).unwrap();
     drop(s);
@@ -238,8 +229,7 @@ fn a_gesture_of_a_gone_session_is_closed() {
 #[test]
 fn a_vec_of_values_not_one_per_target_is_refused_and_writes_nothing() {
     let mut s = session();
-    let a = filter(&mut s);
-    let b = filter(&mut s);
+    let [a, b] = filters(&mut s, [1_000.0; 2]);
     let mut w = s.watch((a.cutoff(), b.cutoff())).unwrap();
     let mut drag = s.gesture(vec![a.cutoff(), b.cutoff()]).unwrap();
 

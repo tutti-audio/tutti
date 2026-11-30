@@ -1,16 +1,14 @@
 //! A node re-inserted with a narrower shape: [`SessionEvent::Unwired`] lists the
 //! declared wires that lost an edge after their patch (a plugin rebind, tested
 //! with the plugin in `main_thread`), a patch's own losses are the patch's
-//! (`Patched::dormant`, or a wire its check refuses), and a session feed is no
-//! declared wire.
+//! (`Patched::dormant`, or a wire its check refuses).
 
 use tutti_buffers::{ChannelLayout, InterleavedMut};
-use tutti_graph::{Cx, Fade, ForkByClone, Io, Node, Prepare, Shape, Status};
+use tutti_graph::{Cx, ForkByClone, Io, Node, Prepare, Shape, Status};
 use tutti_session::{
-    Declarations, Feeder, Graph, Mention, NodeDecl, PatchError, Replacement, Session, SessionEvent,
-    WireStart as _,
+    Declarations, Graph, Mention, NodeDecl, PatchError, Session, SessionEvent, WireStart as _,
 };
-use tutti_units::{SampleRate, Samples};
+use tutti_units::SampleRate;
 
 /// No audio, `IN` event inputs and `OUT` event outputs.
 #[derive(Clone, PartialEq)]
@@ -32,57 +30,6 @@ fn refused_commit(events: &[SessionEvent]) -> bool {
     events
         .iter()
         .any(|e| matches!(e, SessionEvent::CommitRefused(_)))
-}
-
-/// **A feed naming a lost event output is not written back.** Two feeders feed
-/// one sink from two outputs of one source. The source is re-inserted with
-/// one output: the lost output's edge belongs to the session's feed, so it is
-/// not reported ([`SessionEvent::Unwired`] lists declared wires), and a later `set_feed` by
-/// a third feeder on the same sink commits (the lost source is not rewritten
-/// from the first feeder's entry) and leaves exactly the edges whose ports
-/// exist.
-#[test]
-fn a_feed_naming_a_lost_event_output_is_not_written_back() {
-    let mut s = Session::builder().build().expect("builds");
-    let g = s.graph();
-    let src = g.add(ForkByClone(Ports::<0, 2>));
-    let other = g.add(ForkByClone(Ports::<0, 1>));
-    let sink = g.add(ForkByClone(Ports::<1, 0>));
-    g.set_feed(sink, Feeder::Sequencer, vec![src.event_output(0)])
-        .unwrap();
-    g.set_feed(sink, Feeder::Routes, vec![src.event_output(1)])
-        .unwrap();
-    let events = s.update();
-    assert!(!refused_commit(&events));
-
-    s.graph()
-        .replace(
-            src,
-            Replacement::new(ForkByClone(Ports::<0, 1>)).fade(Fade::new(Samples::new(0))),
-        )
-        .expect("the node is there");
-    let events = s.update();
-    assert!(!refused_commit(&events));
-    assert!(
-        !events
-            .iter()
-            .any(|e| matches!(e, SessionEvent::Unwired { .. })),
-        "a feed is no declared wire: {events:?}"
-    );
-
-    s.graph()
-        .set_feed(sink, Feeder::LiveInput, vec![other.event_output(0)])
-        .unwrap();
-    let events = s.update();
-    assert!(
-        !refused_commit(&events),
-        "the lost output is not written back: {events:?}"
-    );
-    assert_eq!(
-        s.graph().sources(sink.event_input(0)).unwrap(),
-        [src.event_output(0), other.event_output(0)],
-        "the feeds whose ports exist still deliver"
-    );
 }
 
 /// A source with `out` event outputs.

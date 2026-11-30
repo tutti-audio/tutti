@@ -1,10 +1,10 @@
 //! One scene, rendered through the session and pinned to independent
 //! reference renders.
 //!
-//! The wiring is each node's input 0 from the previous node, output
-//! channels 0 and 1 from the named nodes, and nothing else is spliced into
-//! it: the nodes are added in order, an offline session two outputs wide, the rate 48 kHz,
-//! and the session rendered in device-sized blocks.
+//! The wiring is each node's input 0 from the previous node, and a stereo join
+//! of the named nodes on output channels 0 and 1: the nodes are declared in
+//! order, an offline session two outputs wide, the rate 48 kHz, and the session
+//! rendered in device-sized blocks.
 //!
 //! # The oracles
 //!
@@ -25,14 +25,15 @@
 use tutti_buffers::InterleavedMut;
 use tutti_buffers::MaxBlock;
 use tutti_buffers::{ChannelLayout, ChannelTopology};
-use tutti_graph::NodeKey;
 use tutti_graph::{Cx, ForkByClone, GraphBuilder, Io, Node, Prepare, Shape, Status, Unforkable};
-use tutti_nodes::testing::Osc;
+use tutti_nodes::testing::{Osc, Through};
 use tutti_nodes::{
     DistortionConfig, DistortionNode, LimiterConfig, LimiterControls, LimiterNode, ShapeKind,
     SvfFilterConfig, SvfFilterNode, SvfType, Waveshape,
 };
-use tutti_session::{InputPort, Key, MainOutput, OutputPort, Replacement, Session};
+use tutti_session::{
+    Declarations, Graph, Key, MainOutput, Mention, NodeDecl, Session, WireStart as _,
+};
 use tutti_units::{Db, Drive, Hz, Q, SampleRate, Samples};
 
 const RATE: f64 = 48_000.0;
@@ -41,27 +42,28 @@ const RATE: f64 = 48_000.0;
 fn saw() -> ForkByClone<Osc> {
     ForkByClone(Osc::saw(Hz::new(110.0)))
 }
-fn low_pass(cutoff: f64) -> SvfFilterNode<f32> {
-    SvfFilterNode::from(
-        SvfFilterConfig::new(ChannelLayout::MONO, SvfType::LowPass)
-            .freq(Hz::new(cutoff))
-            .q(Q::new(0.9)),
-    )
+fn filter_of(kind: SvfType, cutoff: f64) -> SvfFilterConfig {
+    SvfFilterConfig::new(ChannelLayout::MONO, kind)
+        .freq(Hz::new(cutoff))
+        .q(Q::new(0.9))
 }
-fn shaper(drive: f64) -> DistortionNode<f32> {
-    DistortionNode::from(
-        DistortionConfig::new(ChannelLayout::STEREO, Waveshape::new(ShapeKind::Tanh))
-            .drive(Drive::new(drive)),
-    )
+fn low_pass(cutoff: f64) -> SvfFilterConfig {
+    filter_of(SvfType::LowPass, cutoff)
 }
-fn limiter() -> LimiterNode<f32> {
-    LimiterNode::from(
-        LimiterConfig::new(ChannelTopology::MONO).controls(LimiterControls {
-            threshold: Db::new(-12.0),
-            ceiling: Db::new(-1.0),
-            ..LimiterControls::DEFAULT
-        }),
-    )
+/// The filter a crossfade swaps to: another response is another node.
+fn high_pass(cutoff: f64) -> SvfFilterConfig {
+    filter_of(SvfType::HighPass, cutoff)
+}
+fn shaper(drive: f64) -> DistortionConfig {
+    DistortionConfig::new(ChannelLayout::STEREO, Waveshape::new(ShapeKind::Tanh))
+        .drive(Drive::new(drive))
+}
+fn limiter() -> LimiterConfig {
+    LimiterConfig::new(ChannelTopology::MONO).controls(LimiterControls {
+        threshold: Db::new(-12.0),
+        ceiling: Db::new(-1.0),
+        ..LimiterControls::DEFAULT
+    })
 }
 
 /// The scene's waveshaper drive, unless a test says otherwise.
@@ -70,10 +72,9 @@ const DRIVE: f64 = 1.5;
 /// The nodes a scene declares, for the tests that edit it.
 struct Scene {
     session: Session,
-    filter: NodeKey,
     drive: Key<DistortionNode<f32>>,
-    /// The limiter on the right channel, when the scene has one.
-    limiter: Option<NodeKey>,
+    /// Whether the scene has the limiter on the right channel.
+    limiter: bool,
 }
 
 /// A saw through a low-pass and a waveshaper on the left channel, the same
@@ -84,6 +85,44 @@ fn scene(with_limiter: bool) -> Scene {
     scene_driven(with_limiter, DRIVE)
 }
 
+/// The scene's declarations: `filter` between the saw and the waveshaper at
+/// `drive`, the limiter when `with_limiter`, and a stereo join of the left and
+/// right channels on the main output.
+fn declared(
+    with_limiter: bool,
+    drive: f64,
+    filter: SvfFilterConfig,
+) -> Declarations<&'static str, Graph> {
+    let wire = |from: &'static str, to: &'static str| {
+        Mention::new(from)
+            .output(0)
+            .connect(Mention::new(to).input(0))
+            .unfaded()
+    };
+    let right = if with_limiter { "lim" } else { "osc" };
+    let mut d = Declarations::default();
+    d.extend([NodeDecl::new("osc", saw())]);
+    d.extend([NodeDecl::new(
+        "ears",
+        ForkByClone(Through::new(ChannelLayout::STEREO)),
+    )]);
+    d.extend([NodeDecl::new("filter", filter)]);
+    d.extend([NodeDecl::new("drive", shaper(drive))]);
+    d.extend(with_limiter.then(|| NodeDecl::new("lim", limiter())));
+    d.extend([
+        wire("osc", "filter"),
+        wire("filter", "drive"),
+        wire("drive", "ears"),
+        Mention::new(right)
+            .output(0)
+            .connect(Mention::new("ears").input(1))
+            .unfaded(),
+    ]);
+    d.extend([Mention::new("ears").connect(MainOutput).unfaded()]);
+    d.extend(with_limiter.then(|| wire("osc", "lim")));
+    d
+}
+
 /// [`scene`], with the waveshaper at `drive`.
 fn scene_driven(with_limiter: bool, drive: f64) -> Scene {
     let mut session = Session::builder()
@@ -92,37 +131,15 @@ fn scene_driven(with_limiter: bool, drive: f64) -> Scene {
         .block_dates(tutti_session::BlockDates::Frames)
         .build()
         .expect("builds");
-
-    let g = session.graph();
-    let osc = g.add(saw());
-    let filter = g.add(low_pass(1_200.0));
-    g.set_sources(InputPort::new(filter, 0), [OutputPort::new(osc, 0)])
-        .unwrap()
-        .unfaded();
-    let drive = g.add(shaper(drive));
-    g.set_sources(InputPort::new(drive, 0), [OutputPort::new(filter, 0)])
-        .unwrap()
-        .unfaded();
-    let limiter = with_limiter.then(|| {
-        let lim = g.add(limiter());
-        g.set_sources(InputPort::new(lim, 0), [OutputPort::new(osc, 0)])
-            .unwrap()
-            .unfaded();
-        lim.erase()
-    });
-    let right = limiter.unwrap_or_else(|| osc.erase());
-    g.set_sources(MainOutput::channel(0), [OutputPort::new(drive, 0)])
-        .unwrap()
-        .unfaded();
-    g.set_sources(MainOutput::channel(1), [OutputPort::new(right, 0)])
-        .unwrap()
-        .unfaded();
+    session
+        .patch(declared(with_limiter, drive, low_pass(1_200.0)))
+        .expect("patches");
     let _ = session.update();
+    let drive = session.key::<DistortionConfig>(&"drive").expect("declared");
     Scene {
         session,
-        filter: filter.erase(),
         drive,
-        limiter,
+        limiter: with_limiter,
     }
 }
 
@@ -183,8 +200,8 @@ fn assert_sounds(out: &[Vec<f32>], what: &str) {
 #[test]
 fn a_compensated_scene_delays_its_dry_channel_by_the_lookahead() {
     let mut s = scene(true);
-    let lim = s.limiter.expect("a limiter");
-    let lookahead = s.session.graph_ref().node_latency(lim).unwrap().get();
+    assert!(s.limiter, "a limiter");
+    let lookahead = s.session.node(&"lim").unwrap().latency().get();
     // The limiter's default lookahead, in frames at `RATE`.
     assert!(lookahead > 0, "the limiter reports its lookahead");
     let b = render(&mut s.session, 9_600, 256);
@@ -201,7 +218,7 @@ fn a_compensated_scene_delays_its_dry_channel_by_the_lookahead() {
 
     let mut g = GraphBuilder::new(ChannelLayout::EMPTY, ChannelLayout::MONO);
     let osc = g.add(saw());
-    let lim = g.add_with_controls(limiter()).0;
+    let lim = g.add_with_controls(LimiterNode::from(limiter())).0;
     g.connect(osc, 0, lim, 0).connect_output(lim, 0, 0);
     let latent = render_builder(g, 9_600);
     assert_eq!(
@@ -296,8 +313,8 @@ impl Node for From {
     fn reset(&mut self) {}
 }
 
-/// **A crossfade follows its law to the new filter.** `Graph::replace`
-/// fades the filter to one with another cutoff over 5 ms (240 frames),
+/// **A crossfade follows its law to the new filter.** A patch that declares the
+/// filter with another response fades it to the new one over 5 ms (240 frames),
 /// starting on the first frame of the next block (1 024), along
 /// `FadeLaw::EqualAmplitude`:
 ///
@@ -317,8 +334,7 @@ fn a_crossfade_follows_its_law_to_the_new_filter() {
     let mut s = scene(false);
     let mut b = render(&mut s.session, FADE_AT, 256);
     s.session
-        .graph()
-        .replace(s.filter, Replacement::new(low_pass(300.0)))
+        .patch(declared(false, DRIVE, high_pass(300.0)))
         .expect("the crossfade starts");
     let _ = s.session.update();
     for (c, rest) in b
@@ -334,12 +350,14 @@ fn a_crossfade_follows_its_law_to_the_new_filter() {
     // one shaped.
     let mut g = GraphBuilder::new(ChannelLayout::EMPTY, ChannelLayout::from_count(3));
     let osc = g.add(saw());
-    let old_filter = g.add_with_controls(low_pass(1_200.0)).0;
+    let old_filter = g
+        .add_with_controls(SvfFilterNode::from(low_pass(1_200.0)))
+        .0;
     let gate = g.add(Unforkable(From {
         from: FADE_AT as u64,
     }));
-    let filter = g.add_with_controls(low_pass(300.0)).0;
-    let drive = g.add_with_controls(shaper(DRIVE)).0;
+    let filter = g.add_with_controls(SvfFilterNode::from(high_pass(300.0))).0;
+    let drive = g.add_with_controls(DistortionNode::from(shaper(DRIVE))).0;
     g.connect(osc, 0, old_filter, 0)
         .connect(osc, 0, gate, 0)
         .connect(gate, 0, filter, 0)
@@ -380,26 +398,5 @@ fn a_crossfade_follows_its_law_to_the_new_filter() {
     assert!(
         (FADE_AT..FADE_AT + FADE).any(|f| (old_in[f] - new_in[f]).abs() > 1e-2),
         "the filters differ inside the fade"
-    );
-}
-
-/// **PDC is the compiler's: nothing is spliced into the wiring.** The
-/// compensated scene's dry left channel still reads the waveshaper itself,
-/// and the plan carries the delay (it renders the delayed dry channel:
-/// [`a_compensated_scene_delays_its_dry_channel_by_the_lookahead`]).
-///
-/// This is what tells a compiled compensation from a spliced one.
-#[test]
-fn pdc_is_the_compilers() {
-    let mut s = scene(true);
-    assert_eq!(
-        s.session.graph().sources(MainOutput::channel(0)).unwrap(),
-        [s.drive.output(0)],
-        "nothing is spliced in; the plan delays the channel"
-    );
-    let lim = s.limiter.expect("a limiter");
-    assert!(
-        s.session.graph_ref().node_latency(lim).unwrap().get() > 0,
-        "the limiter reports its lookahead"
     );
 }

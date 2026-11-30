@@ -5,37 +5,20 @@
 //! where a fold is involved the expected frame is written out from the ITU
 //! rules (`MINUS_3_DB`), not read from another render.
 
+use crate::sources::feed;
 use tutti_buffers::Float;
 use tutti_buffers::MaxBlock;
 use tutti_buffers::{ChannelLayout, ChannelTopology, Placement, Speaker};
 use tutti_buffers::{FoldError, InterleavedMut};
 #[cfg(feature = "export")]
 use tutti_codec::Encoding;
-use tutti_graph::{ForkByClone, MainOutputError};
-use tutti_nodes::testing::Const;
+use tutti_graph::MainOutputError;
 #[cfg(feature = "export")]
 use tutti_session::ToMemory;
-use tutti_session::{
-    Error, MainOutput, MainOutputTopologyStatus, OutputPort, Session, SessionBuilder,
-};
+use tutti_session::{Error, MainOutputTopologyStatus, Session, SessionBuilder};
 use tutti_units::{SampleRate, Samples};
 
 const RATE: SampleRate = SampleRate::SR_48K;
-
-/// The channels `values` hold, one per main output from channel 0.
-fn feed<K: tutti_session::AppKey, C: tutti_session::Clock<Float = f32>>(
-    session: &mut Session<K, C>,
-    values: &[f32],
-) {
-    let node = session.graph().add(ForkByClone(Const::frame(values)));
-    for c in 0..values.len() {
-        session
-            .graph()
-            .set_sources(MainOutput::channel(c), [OutputPort::new(node, c)])
-            .unwrap()
-            .unfaded();
-    }
-}
 
 /// Frame 0 of the second device block (the first installs the plan), after the
 /// session commits. `device` channels wide.
@@ -66,7 +49,6 @@ fn buses(n: u16) -> ChannelTopology {
 #[test]
 fn a_declared_unassigned_main_output_keeps_its_buses_by_index() {
     let mut s = offline(Session::builder().main_output_topology(buses(4)), 6).unwrap();
-    assert_eq!(s.graph_ref().outputs(), 4);
     assert_eq!(s.main_output_topology(), &buses(4));
     feed(&mut s, &[0.1, 0.2, 0.3, 0.4]);
     assert_eq!(heard(&mut s, 6), [0.1, 0.2, 0.3, 0.4, 0.0, 0.0]);
@@ -80,7 +62,6 @@ fn a_declared_unassigned_main_output_keeps_its_buses_by_index() {
 fn a_declared_surround_main_output_folds_by_the_surround_rules() {
     let five_one = tutti_buffers::Bed::Surround51.topology();
     let mut s = offline(Session::builder().main_output_topology(five_one), 2).unwrap();
-    assert_eq!(s.graph_ref().outputs(), 6);
     feed(&mut s, &[1.0, 2.0, 3.0, 4.0, 5.0, 6.0]);
     assert_eq!(
         heard(&mut s, 2),
@@ -117,17 +98,11 @@ fn a_main_output_nothing_declared_is_the_engines_order_for_the_floor_and_device(
         s.main_output_topology(),
         &tutti_buffers::Bed::Surround51.topology()
     );
-    assert_eq!(
-        s.graph_ref().outputs(),
-        6,
-        "the device floors the main output"
-    );
-    feed(&mut s, &[0.1, 0.2, 0.3, 0.4]);
+    feed(&mut s, &[0.1, 0.2, 0.3, 0.4, 0.0, 0.0]);
     assert_eq!(heard(&mut s, 6), [0.1, 0.2, 0.3, 0.4, 0.0, 0.0]);
 
     // A project of four on a stereo device is quad, folded at -3 dB.
     let mut quad = offline(Session::builder().outputs_floor(ChannelLayout::QUAD), 2).unwrap();
-    assert_eq!(quad.graph_ref().outputs(), 4);
     feed(&mut quad, &[0.1, 0.2, 0.3, 0.4]);
     assert_eq!(
         heard(&mut quad, 2),
@@ -172,7 +147,6 @@ fn an_unplaceable_declaration_is_refused() {
         s.declare_main_output_topology(buses(4)),
         Err(Error::Output(FoldError::Unplaced { channel: 2, .. }))
     ));
-    assert_eq!(s.graph_ref().outputs(), 2);
     assert_eq!(
         s.main_output_topology(),
         &tutti_buffers::Bed::Stereo.topology()
@@ -188,16 +162,18 @@ fn an_unplaceable_declaration_is_refused() {
 #[test]
 fn a_declaration_sets_the_main_outputs_width() {
     let mut s = offline(Session::builder(), 6).unwrap();
-    assert_eq!(s.graph_ref().outputs(), 6);
     s.declare_main_output_topology(buses(4)).unwrap();
-    assert_eq!(s.graph_ref().outputs(), 4);
+    assert_eq!(s.main_output_topology(), &buses(4));
     feed(&mut s, &[0.1, 0.2, 0.3, 0.4]);
     assert_eq!(heard(&mut s, 6), [0.1, 0.2, 0.3, 0.4, 0.0, 0.0]);
 
     s.declare_main_output_topology(tutti_buffers::Bed::Quad.topology())
         .unwrap()
         .unfaded();
-    assert_eq!(s.graph_ref().outputs(), 4);
+    assert_eq!(
+        s.main_output_topology(),
+        &tutti_buffers::Bed::Quad.topology()
+    );
     assert_eq!(heard(&mut s, 6), [0.1, 0.2, 0.0, 0.0, 0.3, 0.4]);
     assert_eq!(
         s.main_output_topology_status(),
@@ -432,7 +408,11 @@ fn an_offline_session_never_has_a_main_output_of_no_channels() {
     ));
     let mut s = offline(Session::builder(), 2).unwrap();
     assert!(s.declare_main_output_topology(empty).is_err());
-    assert_eq!(s.graph_ref().outputs(), 2, "the main output is unchanged");
+    assert_eq!(
+        s.main_output_topology(),
+        &tutti_buffers::Bed::Stereo.topology(),
+        "the main output is unchanged"
+    );
     let floorless = Session::builder()
         .outputs_floor(ChannelLayout::from_count(0))
         .outputs(ChannelLayout::from_count(0))

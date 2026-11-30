@@ -1,15 +1,9 @@
-//! Events that name a node name it by the key a patch declared it under; a
-//! node no key names is never the subject of one.
-
-use std::num::NonZeroU32;
+//! Events that name a node name it by the key a patch declared it under.
 
 use tutti_buffers::{ChannelLayout, InterleavedMut};
-use tutti_graph::{
-    Cx, Event, ForkByClone, Io, MAX_PORTS, Node, Offset, OutEvents, Prepare, Shape, Status,
-};
+use tutti_graph::{Cx, ForkByClone, Io, MAX_PORTS, Node, Prepare, Shape, Status};
 use tutti_nodes::testing::Const;
 use tutti_session::{NodeDecl, PatchError, ReplaceRefused, Session, SessionEvent};
-use tutti_ump::Ump;
 use tutti_units::SampleRate;
 
 fn session() -> Session {
@@ -193,73 +187,6 @@ fn a_removal_reports_the_parked_swap_it_drops_under_the_declared_key() {
             .all(|e| !matches!(e, SessionEvent::ReplaceDropped { .. })),
         "reported once: the removed node's name does not outlive its update"
     );
-}
-
-/// Writes six note-ons a block to a port that takes four.
-#[derive(Clone, PartialEq)]
-struct Loud;
-
-impl Loud {
-    const SHAPE: Shape = Shape::EMPTY
-        .events(0, 1)
-        .event_capacity(NonZeroU32::new(4).unwrap());
-    const OUT: OutEvents = Self::SHAPE
-        .event_output(0)
-        .expect("one event output is declared");
-}
-
-impl Node for Loud {
-    fn shape(&self) -> Shape {
-        Self::SHAPE
-    }
-    fn prepare(&mut self, _: &Prepare) {}
-    fn process(&mut self, _: &Cx<'_>, mut io: Io<'_>) -> Status {
-        for note in 0..6u32 {
-            let _ = io.event_out(Self::OUT).push(Event::midi(
-                Offset::ZERO,
-                Ump([0x4090_0000 | note << 8, 0x8000_0000, 0, 0]),
-            ));
-        }
-        Status::Silent
-    }
-    fn reset(&mut self) {}
-}
-
-/// **Events lost at a declared node's port are named by its key; those at a
-/// node no key names are counted once in `EventsDroppedElsewhere`.** Both nodes
-/// refuse two of six note-ons in the one block they render: the declared one is
-/// `EventsDropped { key: "loud", port: Some(0), count: 2 }`, the node the graph
-/// was handed directly is never the subject of an event, and its two are the
-/// whole of `EventsDroppedElsewhere`.
-#[test]
-fn a_loss_at_a_declared_port_names_the_key_and_one_at_a_keyless_node_is_counted_elsewhere() {
-    let mut s = session();
-    s.patch(NodeDecl::new("loud", ForkByClone(Loud)))
-        .expect("patches");
-    let _stray = s.graph().add(ForkByClone(Loud));
-    let _ = s.update();
-    let mut out = [0.0f32];
-    s.render(&mut InterleavedMut::one_frame(&mut out).unwrap());
-    let events = s.update();
-
-    let named: Vec<_> = events
-        .iter()
-        .filter_map(|e| match e {
-            SessionEvent::EventsDropped {
-                key, port, count, ..
-            } => Some((*key, *port, *count)),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(named, [("loud", Some(0), 2)], "{events:?}");
-    let elsewhere: Vec<_> = events
-        .iter()
-        .filter_map(|e| match e {
-            SessionEvent::EventsDroppedElsewhere(count) => Some(*count),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(elsewhere, [2], "{events:?}");
 }
 
 /// **A node with more ports than the graph compiles is refused at the call,
