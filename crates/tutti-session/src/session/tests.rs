@@ -301,3 +301,81 @@ fn a_takes_stop_the_queue_refuses_is_sent_by_the_next_update() {
         .send_recording(extra, When::NextBlock)
         .expect("the render passed the owed stop");
 }
+
+/// **A node that cannot be forked refuses the export by its key**, which a host
+/// maps back to whatever it bound to the node; and so does a bounce whose stem
+/// names its sibling, since a stem renders in the main output's fork, which holds
+/// every node an output hears. An audio inlet is such a node: its frames come
+/// from a thread of its own, so a fork of it would render silence where the
+/// signal is, and the file would look complete.
+#[cfg(feature = "export")]
+#[test]
+fn a_live_audio_inlet_refuses_the_bounce_by_its_key() {
+    use tutti_fixtures::block_on;
+    use tutti_graph::{ForkByClone, NodeKey};
+    use tutti_nodes::testing::{Osc, Through};
+    use tutti_units::Hz;
+
+    use crate::{
+        Bounce, BounceError, BounceLatency, BounceTail, ExportClock, InletDecl, MainOutput,
+        Mention, NodeDecl, Range, Stem, ToMemory, WireStart,
+    };
+
+    let mut s = Session::builder()
+        .sample_rate(SampleRate::SR_48K)
+        .block_dates(crate::BlockDates::Frames)
+        .build()
+        .expect("builds");
+    s.patch((
+        InletDecl::new("mic", ChannelLayout::MONO, Samples::new(256)),
+        NodeDecl::new("osc", ForkByClone(Osc::sine(Hz::new(220.0)))),
+        NodeDecl::new("ears", ForkByClone(Through::new(ChannelLayout::STEREO))),
+        Mention::new("mic")
+            .output(0)
+            .connect(Mention::new("ears").input(0))
+            .unfaded(),
+        Mention::new("osc")
+            .output(0)
+            .connect(Mention::new("ears").input(1))
+            .unfaded(),
+        Mention::new("ears").connect(MainOutput).unfaded(),
+    ))
+    .expect("patches");
+    let mic = s.declared_any(&"mic").expect("declared");
+    let osc = s.declared_any(&"osc").expect("declared");
+
+    let mut refused = |bounce: Bounce<NodeKey, ToMemory>| match s.bounce(bounce) {
+        Err(error) => error,
+        Ok(job) => s
+            .apply(block_on(job))
+            .map(|_| ())
+            .expect_err("the bounce is refused"),
+    };
+    let request = || {
+        Bounce::new()
+            .main_output(ToMemory::new())
+            .range(Range::Seconds(
+                tutti_units::Seconds::new(0.0),
+                tutti_units::Seconds::new(0.05),
+            ))
+            .clock(ExportClock::frozen())
+            .latency(BounceLatency::Keep)
+            .tail(BounceTail::None)
+    };
+    match refused(request()) {
+        BounceError::NotForkable { node: key } => {
+            assert_eq!(key, mic);
+            assert!(
+                tutti_export::RenderError::NotForkable { key }
+                    .to_string()
+                    .contains(&format!("{mic:?}")),
+                "the message names it"
+            );
+        }
+        other => panic!("expected a named refusal, got {other:?}"),
+    }
+    match refused(request().stem_with(Stem::new(osc))) {
+        BounceError::NotForkable { node: key } => assert_eq!(key, mic),
+        other => panic!("expected the same named refusal, got {other:?}"),
+    }
+}

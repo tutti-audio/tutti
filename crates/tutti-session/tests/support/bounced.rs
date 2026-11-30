@@ -33,3 +33,36 @@ pub(crate) fn first_frames(frames: u64) -> Bounce<NodeKey, tutti_session::ToMemo
         .latency(tutti_session::BounceLatency::Keep)
         .tail(tutti_session::BounceTail::None)
 }
+
+/// A bounce of the mix into memory for `seconds` at `rate`: stereo, trimming
+/// nothing and keeping no tail, on `clock`.
+pub(crate) fn bounce_of(
+    seconds: f64,
+    rate: f64,
+    clock: tutti_session::ExportClock,
+) -> Bounce<NodeKey, tutti_session::ToMemory> {
+    Bounce::new()
+        .main_output(tutti_session::ToMemory::new().channels(
+            tutti_buffers::ChannelSet::default_for(tutti_buffers::ChannelLayout::STEREO),
+        ))
+        .range(tutti_session::Range::Seconds(
+            tutti_units::Seconds::new(0.0),
+            tutti_units::Seconds::new(seconds),
+        ))
+        .sample_rate(tutti_units::SampleRate::of(rate))
+        .clock(clock)
+        .latency(tutti_session::BounceLatency::Keep)
+        .tail(tutti_session::BounceTail::None)
+}
+
+/// The planes `bounce` renders, run on this thread.
+pub(crate) fn render(
+    session: &mut Session,
+    bounce: Bounce<NodeKey, tutti_session::ToMemory>,
+) -> Vec<Vec<f32>> {
+    use tutti_fixtures::WavePlanes;
+    bounced(session, bounce)
+        .expect("the bounce renders")
+        .into_main_output()
+        .to_planes()
+}

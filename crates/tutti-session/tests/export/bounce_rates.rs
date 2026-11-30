@@ -3,15 +3,16 @@
 
 use tutti_buffers::ChannelLayout;
 use tutti_fixtures::WavePlanes;
-use tutti_graph::{Cx, ForkByClone, ForkError, Io, Node, Prepare, SampleRates, Shape, Status};
+use tutti_graph::{Cx, ForkError, Io, Node, Prepare, SampleRates, Shape, Status};
 use tutti_session::ToMemory;
-use tutti_session::{Bounce, BounceError, MainOutput, Range, Session};
+use tutti_session::{Bounce, BounceError, Range, Session};
 use tutti_units::{SampleRate, Seconds};
 
 use crate::bounced::bounced;
+use crate::declared::to_main_hard;
 
 /// A source of silence that runs at `rates` only.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 struct Rated(SampleRates);
 
 impl Node for Rated {
@@ -47,15 +48,14 @@ fn a_bounce_at_a_rate_a_node_does_not_run_at_is_refused() {
         .build()
         .expect("an offline session builds");
     let rates = SampleRates::of(SampleRate::SR_44K1, SampleRate::SR_48K);
-    let node = session.graph().add(ForkByClone(Rated(rates)));
-    session.graph().connect(node, MainOutput).unwrap().unfaded();
+    let node = to_main_hard(&mut session, "node", Rated(rates));
 
     let refused = bounce_at(&mut session, SampleRate::SR_96K).unwrap_err();
     assert!(
         matches!(
             refused,
             BounceError::Fork(ForkError::RateUnsupported { key, supported, rate })
-                if key == node.erase() && supported == rates && rate == SampleRate::SR_96K
+                if key == node && supported == rates && rate == SampleRate::SR_96K
         ),
         "{refused:?}"
     );

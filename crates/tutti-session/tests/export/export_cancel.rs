@@ -3,12 +3,12 @@
 //! the job from inside the render, at a block the test picks.
 
 use crate::bounced::bounced;
+use crate::declared::to_main;
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 use tutti_codec::{Encoding, ToFile};
 use tutti_fixtures::block_on;
-use tutti_session::MainOutput;
 use tutti_session::ToMemory;
 
 use tutti_buffers::ChannelLayout;
@@ -16,7 +16,7 @@ use tutti_codec::IntDepth;
 use tutti_codec::IntPcm;
 use tutti_codec::{Format, Pcm};
 use tutti_export::{GRAPH_MAX_BLOCK, Normalize, Stage};
-use tutti_graph::{Cx, ForkByClone, Io, Node, NodeKey, Prepare, Shape, Status};
+use tutti_graph::{Cx, Io, Node, NodeKey, Prepare, Shape, Status};
 use tutti_session::{Bounce, BounceError, BounceHandle, BounceTail, ExportClock, Range, Session};
 use tutti_units::{Db, Frame, SampleRate, Samples};
 
@@ -31,6 +31,14 @@ struct CancelAt {
     at: usize,
     blocks: Arc<AtomicUsize>,
     handle: Arc<OnceLock<BounceHandle>>,
+}
+
+impl PartialEq for CancelAt {
+    fn eq(&self, other: &Self) -> bool {
+        self.at == other.at
+            && Arc::ptr_eq(&self.blocks, &other.blocks)
+            && Arc::ptr_eq(&self.handle, &other.handle)
+    }
 }
 
 impl Node for CancelAt {
@@ -68,11 +76,10 @@ fn rig(at: usize) -> Rig {
         blocks: Arc::clone(&blocks),
         handle: Arc::clone(&handle),
     };
-    let node = session.graph().add(ForkByClone(node));
-    session.graph().connect(node, MainOutput).unwrap();
+    let node = to_main(&mut session, "node", node);
     Rig {
         session,
-        node: node.erase(),
+        node,
         blocks,
         handle,
     }
