@@ -7,11 +7,10 @@ use crate::offline::offline_48k;
 
 use tutti_buffers::ChannelLayout;
 use tutti_buffers::InterleavedMut;
-use tutti_graph::Params;
-use tutti_session::{MainOutput, OutputPort, Session, ValueErrorKind};
+use tutti_session::{MainOutput, Mention, NodeDecl, Session, ValueErrorKind, WireStart};
 use tutti_units::Db;
 
-use crate::common::bands::Bands;
+use crate::common::bands::BandsConfig;
 
 /// Renders `frames` frames from a rolling transport, in blocks of 128;
 /// returns the two output channels.
@@ -34,15 +33,15 @@ fn render(s: &mut Session, frames: usize) -> [Vec<f32>; 2] {
 #[test]
 fn a_write_reaches_the_index_it_names() {
     let mut s = offline_48k();
-    let node = s.graph().add(Params(Bands::new(100.0, 500.0)));
-    s.graph()
-        .set_sources(MainOutput::channel(0), [OutputPort::new(node, 0)])
-        .unwrap()
-        .unfaded();
-    s.graph()
-        .set_sources(MainOutput::channel(1), [OutputPort::new(node, 1)])
-        .unwrap()
-        .unfaded();
+    s.patch((
+        NodeDecl::new(
+            "bands",
+            BandsConfig::new().bands([Db::new(100.0), Db::new(500.0)]),
+        ),
+        Mention::new("bands").connect(MainOutput).unfaded(),
+    ))
+    .expect("patches");
+    let node = s.key::<BandsConfig>(&"bands").expect("declared");
     let _ = s.update();
 
     let [a, b] = render(&mut s, 256);

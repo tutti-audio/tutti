@@ -12,6 +12,8 @@ mod graph_tests;
 #[cfg(test)]
 mod hand_wired_tests;
 mod main_output;
+#[cfg(test)]
+mod misc_tests;
 mod names;
 pub(crate) mod parts;
 mod phases;

@@ -8,7 +8,7 @@
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use tutti_fixtures::WavePlanes;
-use tutti_session::{ExportClock, Stamp};
+use tutti_session::{ExportClock, NodeDecl, Stamp};
 use tutti_tempo::TempoMap;
 use tutti_timeline::{OfflineTimeline, OfflineTimelineConfig};
 
@@ -84,11 +84,7 @@ pub(crate) trait Subject {
     /// compiler. A subject whose declaration is not what it does says what it
     /// does.
     fn lag(rig: &Rig) -> usize {
-        rig.session
-            .graph_ref()
-            .node_latency(rig.node)
-            .unwrap()
-            .get()
+        rig.session.node(&rig.key).unwrap().latency().get()
     }
 }
 
@@ -214,12 +210,17 @@ const OFF: usize = 6_011;
 /// itself an effect is refused in `tests/plugin/plugin.rs`: it needs a plugin.)
 pub(crate) fn only_an_instrument_is_one<S: Subject>() {
     let mut rig = S::rig();
+    rig.session
+        .patch(NodeDecl::new(
+            "dc",
+            tutti_graph::ForkByClone(tutti_nodes::testing::Const::mono(0.5)),
+        ))
+        .expect("a source declares");
     let dc = rig
         .session
-        .graph()
-        .add(tutti_graph::ForkByClone(tutti_nodes::testing::Const::mono(
-            0.5,
-        )));
+        .key::<tutti_graph::ForkByClone<tutti_nodes::testing::Const>>(&"dc")
+        .expect("declared")
+        .erase();
     let err = rig
         .session
         .instrument(dc)
@@ -324,7 +325,7 @@ pub(crate) fn tail_covers_the_ring_out<S: Subject>() {
     rig.render_to(end);
     let last = rig.last_audible().expect("it sounded");
     let rang = last.saturating_sub(rig.t(OFF) + S::lag(&rig));
-    let tail = rig.session.graph_ref().node_tail(rig.node).unwrap();
+    let tail = rig.session.node(&rig.key).unwrap().tail();
     let declared = match tail {
         Tail::None | Tail::Unknown => 0,
         Tail::Finite(n) => n.get(),
@@ -556,10 +557,7 @@ pub(crate) fn an_instrument_has_one_queue<S: Subject>() {
         rig.session
             .remove(strip)
             .expect("the strip is in the graph");
-        assert!(
-            rig.session.graph_ref().contains(rig.node),
-            "the instrument stays"
-        );
+        assert!(rig.session.node(&rig.key).is_ok(), "the instrument stays");
         rig.session
             .instrument(rig.node)
             .expect("a node can be made an instrument again");

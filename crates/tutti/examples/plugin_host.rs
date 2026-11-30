@@ -44,8 +44,9 @@ use tutti::plugin::PresetSupport;
 use tutti::plugin::catalog::{CatalogConfig, PluginDb};
 use tutti::session::Peer as _;
 use tutti::{
-    Beat, Bounce, Catalog, Format, LoadPlugin, MainOutput, MaxBlock, ParamId, Pcm, PluginDecl,
-    PluginEvent, Range, SampleRate, Samples, Session, SessionEvent, StateUse,
+    Beat, Bounce, Catalog, Format, LoadPlugin, MainOutput, MaxBlock, Mention, ParamId, Pcm,
+    PluginDecl, PluginEvent, Range, SampleRate, Samples, Session, SessionEvent, StateUse,
+    WireStart,
 };
 use tutti_codec::IntDepth;
 use tutti_codec::IntPcm;
@@ -115,17 +116,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         LoadPlugin::OutOfProcess(load) => block_on(load.into_future())?,
     };
     let loaded = opened.instance();
-    //    The plugin is declared under an app key, which is what the calls that
-    //    ask the plugin something take (`save_state`, `restore_state`,
-    //    `load_preset`); its node's key comes from it.
-    session.patch(PluginDecl::new("plugin", opened))?;
-    let node = session.plugin_key(&"plugin")?;
 
-    // 4. Wire it: the plugin's outputs feed the main output's channels. `node` is a
-    //    `Key<AnyPlugin>`: ports come from it as from any node's key
-    //    (`node.output(0)`, `node.event_input(0)`), and
-    //    `node.param(id)` is the reference a route targets.
-    session.graph().connect(node, MainOutput)?;
+    // 4. Declare it under an app key and wire it in the same patch: the
+    //    plugin's outputs feed the main output's channels. The wire names the
+    //    plugin by its app key through `Mention`, as any wire does, and the
+    //    calls that ask the plugin something (`save_state`, `restore_state`,
+    //    `load_preset`) take that key.
+    session.patch((
+        PluginDecl::new("plugin", opened),
+        Mention::new("plugin").connect(MainOutput),
+    ))?;
+    //    `node` is the plugin's `Key<AnyPlugin>`, which the clip, the view and
+    //    the preset reads below take.
+    let node = session.plugin_key(&"plugin")?;
 
     // 5. Play. An instrument takes a note on its event input: middle C for the
     //    first two beats, as a clip on the project's timeline.

@@ -160,7 +160,7 @@ impl Subject for Plugin {
     fn rig() -> Rig {
         let (session, node) = Self::notes();
         let mut rig =
-            Rig::new(session, node.into()).expect("the plugin declares itself an instrument");
+            Rig::new(session, "fx", node.into()).expect("the plugin declares itself an instrument");
         rig.plugin = Some(node);
         rig
     }
