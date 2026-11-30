@@ -1088,7 +1088,11 @@ fn a_write_to_a_lost_in_process_plugin_fails_at_the_call() {
         written,
         Err(tutti_plugin_types::ParamWriteError::Lost(ParamId::new(1)))
     );
-    assert_eq!(handle.refused_edits(), 0, "a refusal counts only refusals");
+    assert_eq!(
+        handle.refused_edits(),
+        tutti_units::Losses::NONE,
+        "a refusal counts only refusals"
+    );
 }
 
 /// **A rebuilt node of a plugin with controls of its own counts into the same

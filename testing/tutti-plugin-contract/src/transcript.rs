@@ -6,7 +6,10 @@
 //! environment variable or a symbol of the plugin image.
 
 use crate::active::main_thread;
-use tutti_plugin_types::{Control, Controller, Driven, EditPasses, Wraps, Writes};
+use tutti_plugin_types::{
+    Control, Controller, Driven, EditPasses, EditorWindow, MainThreadMarker, PluginResult,
+    StateUse, Wraps, Writes,
+};
 
 use crate::Format;
 use crate::spec::Mode;
@@ -16,19 +19,29 @@ pub use tutti_shared_plugin::transcript::{
 };
 
 /// The calls a shell makes of a plugin, each through the half that answers it.
-/// A loaded plugin, or a served controller, answers all four itself; an active
-/// in-process plugin answers its edit passes and writes through its
-/// controller, which adds the Processor's side, and the rest through the
-/// plugin ([`ThroughController`]).
+/// A loaded plugin answers all of them itself; an active in-process plugin
+/// answers its edit passes and writes through its controller, which adds the
+/// Processor's side, and the rest through the plugin ([`ThroughController`]); a
+/// served plugin answers through the bridge.
 pub trait Shell {
     /// What the lifecycle drives.
     fn driven(&mut self) -> &mut dyn Driven;
     /// The passes over the plugin's parameter edits.
     fn edit_passes(&mut self) -> &mut dyn EditPasses;
-    /// The app's writes and restores.
-    fn writes(&mut self) -> &mut dyn Writes;
-    /// The plugin's own control surface.
-    fn control(&mut self) -> &mut dyn Control;
+    /// The plugin's state, saved for a project.
+    ///
+    /// # Errors
+    ///
+    /// The plugin cannot save.
+    fn save_project(&mut self) -> PluginResult<Vec<u8>>;
+    /// Restores a project's state `bytes`.
+    ///
+    /// # Errors
+    ///
+    /// The plugin refuses them.
+    fn load_project(&mut self, bytes: &[u8]) -> PluginResult<()>;
+    /// Whether the plugin has an editor.
+    fn has_editor(&mut self, main: MainThreadMarker) -> bool;
 }
 
 impl<C: Control> Shell for C {
@@ -40,12 +53,16 @@ impl<C: Control> Shell for C {
         self
     }
 
-    fn writes(&mut self) -> &mut dyn Writes {
-        self
+    fn save_project(&mut self) -> PluginResult<Vec<u8>> {
+        Control::save_state(self, main_thread(), StateUse::Project)
     }
 
-    fn control(&mut self) -> &mut dyn Control {
-        self
+    fn load_project(&mut self, bytes: &[u8]) -> PluginResult<()> {
+        Writes::load_state(self, main_thread(), bytes, StateUse::Project)
+    }
+
+    fn has_editor(&mut self, main: MainThreadMarker) -> bool {
+        EditorWindow::has_editor(self, main)
     }
 }
 
@@ -67,12 +84,16 @@ impl<C: Controller + Wraps> Shell for ThroughController<'_, C> {
         self.0
     }
 
-    fn writes(&mut self) -> &mut dyn Writes {
-        self.0
+    fn save_project(&mut self) -> PluginResult<Vec<u8>> {
+        Control::save_state(self.0.plugin_mut(), main_thread(), StateUse::Project)
     }
 
-    fn control(&mut self) -> &mut dyn Control {
-        self.0.plugin_mut()
+    fn load_project(&mut self, bytes: &[u8]) -> PluginResult<()> {
+        Writes::load_state(self.0, main_thread(), bytes, StateUse::Project)
+    }
+
+    fn has_editor(&mut self, main: MainThreadMarker) -> bool {
+        EditorWindow::has_editor(self.0.plugin_mut(), main)
     }
 }
 
@@ -81,10 +102,8 @@ impl<C: Controller + Wraps> Shell for ThroughController<'_, C> {
 /// # Panics
 ///
 /// When the plugin's log overflowed.
-pub fn transcript<F: Format, C: Control + ?Sized>(c: &mut C) -> Transcript {
-    let state = c
-        .save_state(main_thread(), tutti_plugin_types::StateUse::Project)
-        .expect("the plugin saves");
+pub fn transcript<F: Format, S: Shell + ?Sized>(c: &mut S) -> Transcript {
+    let state = c.save_project().expect("the plugin saves");
     Transcript::parse(&F::extract_blob(&state)).complete()
 }
 
@@ -96,17 +115,11 @@ pub fn transcript<F: Format, C: Control + ?Sized>(c: &mut C) -> Transcript {
 /// # Panics
 ///
 /// Panics when an assertion of the case fails.
-pub fn set_mode<F: Format, C: Control + ?Sized>(c: &mut C, mode: Mode) {
-    let state = c
-        .save_state(main_thread(), tutti_plugin_types::StateUse::Project)
-        .expect("the plugin saves");
+pub fn set_mode<F: Format, S: Shell + ?Sized>(c: &mut S, mode: Mode) {
+    let state = c.save_project().expect("the plugin saves");
     let patched = F::embed_blob(&state, &patch_mode(F::extract_blob(&state), mode));
-    c.load_state(
-        main_thread(),
-        &patched,
-        tutti_plugin_types::StateUse::Project,
-    )
-    .expect("the plugin takes its configuration");
+    c.load_project(&patched)
+        .expect("the plugin takes its configuration");
 }
 
 /// Selects the plugin's `level` the same way: through the state, so it reaches
@@ -115,17 +128,11 @@ pub fn set_mode<F: Format, C: Control + ?Sized>(c: &mut C, mode: Mode) {
 /// # Panics
 ///
 /// Panics when an assertion of the case fails.
-pub fn set_level<F: Format, C: Control + ?Sized>(c: &mut C, level: f64) {
-    let state = c
-        .save_state(main_thread(), tutti_plugin_types::StateUse::Project)
-        .expect("the plugin saves");
+pub fn set_level<F: Format, S: Shell + ?Sized>(c: &mut S, level: f64) {
+    let state = c.save_project().expect("the plugin saves");
     let patched = F::embed_blob(&state, &patch_level(F::extract_blob(&state), level));
-    c.load_state(
-        main_thread(),
-        &patched,
-        tutti_plugin_types::StateUse::Project,
-    )
-    .expect("the plugin takes its configuration");
+    c.load_project(&patched)
+        .expect("the plugin takes its configuration");
 }
 
 /// Selects the plugin's editor and notice behaviours (the second and third
@@ -137,30 +144,20 @@ pub fn set_level<F: Format, C: Control + ?Sized>(c: &mut C, level: f64) {
 ///
 /// Panics when an assertion of the case fails.
 pub fn select<F: Format, S: Shell + ?Sized>(c: &mut S, editor: u32, notice: u32) {
-    let state = c
-        .control()
-        .save_state(main_thread(), tutti_plugin_types::StateUse::Project)
-        .expect("the plugin saves");
+    let state = c.save_project().expect("the plugin saves");
     let mut blob = F::extract_blob(&state);
     let at = MAGIC.len();
     let mode = blob[at];
     blob[at..at + 4].copy_from_slice(&(u32::from(mode) | editor << 8 | notice << 16).to_le_bytes());
     let patched = F::embed_blob(&state, &blob);
-    c.writes()
-        .load_state(
-            main_thread(),
-            &patched,
-            tutti_plugin_types::StateUse::Project,
-        )
+    c.load_project(&patched)
         .expect("the plugin takes its configuration");
 }
 
 /// Selects the plugin's tail behaviour (the fourth byte of the mode word),
 /// keeping the rest of the word, through the state like [`set_mode`].
-pub(crate) fn select_tail<F: Format, C: Control + ?Sized>(c: &mut C, tail: u32) {
-    let state = c
-        .save_state(main_thread(), tutti_plugin_types::StateUse::Project)
-        .expect("the plugin saves");
+pub(crate) fn select_tail<F: Format, S: Shell + ?Sized>(c: &mut S, tail: u32) {
+    let state = c.save_project().expect("the plugin saves");
     let mut blob = F::extract_blob(&state);
     let at = MAGIC.len();
     let mut word = [0u8; 4];
@@ -168,12 +165,8 @@ pub(crate) fn select_tail<F: Format, C: Control + ?Sized>(c: &mut C, tail: u32) 
     let kept = u32::from_le_bytes(word) & 0x00FF_FFFF;
     blob[at..at + 4].copy_from_slice(&(kept | tail << 24).to_le_bytes());
     let patched = F::embed_blob(&state, &blob);
-    c.load_state(
-        main_thread(),
-        &patched,
-        tutti_plugin_types::StateUse::Project,
-    )
-    .expect("the plugin takes its configuration");
+    c.load_project(&patched)
+        .expect("the plugin takes its configuration");
 }
 
 /// The state of a fresh plugin of format `F` with its ring behaviour and tail

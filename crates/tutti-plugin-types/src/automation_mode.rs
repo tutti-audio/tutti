@@ -35,7 +35,7 @@ pub enum AutomationMode {
     ReadWriting,
 }
 
-/// Why [`AnyThread::set_automation_mode`](crate::AnyThread::set_automation_mode)
+/// Why [`MainThreadCalls::set_automation_mode`](crate::MainThreadCalls::set_automation_mode)
 /// did not reach the plugin. The mode is an advisory, so none of these is a
 /// failure of the plugin's audio; they differ in what the caller does next.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]

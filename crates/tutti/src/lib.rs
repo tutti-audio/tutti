@@ -871,8 +871,8 @@ pub mod plugin {
         NoteName, ParamGroup, PluginPreset, TrackInfo, TrackKind,
     };
     pub use tutti_plugin_types::{
-        EditorError, EditorMirrorError, EditorOpened, LoadStage, NoEditorHost, RateRefusal,
-        RateRefusalCause, ServerError, TerminationReason,
+        EditorError, EditorMirrorError, EditorOpened, EditorSize, LoadStage, NoEditorHost,
+        NotAnEditorSize, RateRefusal, RateRefusalCause, ServerError, TerminationReason,
     };
     pub use tutti_plugin_types::{
         FrameTooLarge, ResultError, SlabAccessError, SlabError, SlabLayoutError,

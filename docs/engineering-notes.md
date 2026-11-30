@@ -418,7 +418,7 @@ source reads its fault flag before its ring (`tutti_rt::FaultLatch`) so a
 range *or* distinct algebra; two names for the same behaviour is not a type") has
 a trait analogue worth applying: a trait earns its name if you can state its
 boundary in one sentence without "and". The plugin hosting split (`Loaded` / `Processor` /
-`Controller` / `Control`, and `AnyThread` / `Health` beside them) passes — each
+`Controller` / `Control`, and `MainThreadCalls` / `Health` beside them) passes — each
 answers a *different* "why is this not just a graph node?", which is why they
 are separate doc comments and not one. The failure mode to watch is reaching for a **compile-time** guarantee where
 the quantity is genuinely runtime, which is exactly how `AudioIn` ended up with a

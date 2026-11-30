@@ -26,7 +26,6 @@ fn client::audio::AudioBridge::dropped_parameter_events
 fn client::audio::AudioBridge::is_crashed
 fn client::audio::AudioBridge::load_preset
 fn client::audio::AudioBridge::load_state
-fn client::audio::AudioBridge::parameter
 fn client::audio::AudioBridge::parameter_answer
 fn client::audio::AudioBridge::parameters
 fn client::audio::AudioBridge::parameters_answer

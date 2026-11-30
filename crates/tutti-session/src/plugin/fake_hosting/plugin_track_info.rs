@@ -19,10 +19,8 @@ use tutti_units::SampleRate;
 /// An offline session with a fake plugin at a node.
 fn hosting() -> (Session, NodeKey, FakePlugin) {
     let (fake, loaded) = FakePlugin::new();
-    let control: Arc<dyn tutti_plugin_host::MainThreadControl> = Arc::new(loaded);
     let handle = PluginHandle::in_process(
-        Arc::new(Inert::default()),
-        Some(control),
+        Arc::new(Inert::routed(loaded)),
         tutti_plugin_types::PluginDescriptor::new("", tutti_plugin_types::PluginClass::Unknown),
         Default::default(),
         Default::default(),

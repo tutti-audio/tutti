@@ -739,6 +739,16 @@ impl<L: Loaded> LiveView<L> {
     }
 }
 
+impl<L: Loaded + 'static> crate::ModeAnnouncer for LiveView<L> {
+    fn announce(
+        &self,
+        mode: tutti_plugin_types::RenderMode,
+        tell: &dyn Fn(tutti_plugin_types::RenderMode) -> bool,
+    ) -> bool {
+        self.announce_render_mode(mode, tell)
+    }
+}
+
 /// Moves the host's parameter writes since the last call into the block's
 /// changes, at chunk frame `at`: each is sent though the plugin has the value
 /// from this node already, since the write says where it stands, and carries

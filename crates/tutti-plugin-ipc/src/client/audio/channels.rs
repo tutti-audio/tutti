@@ -163,15 +163,6 @@ pub(super) struct Channels {
     /// What became of each of the last [`BATCH_OUTCOMES`] chunks the bridge thread
     /// dealt with, for the batcher to look up.
     fates: Arc<BatchOutcomes>,
-    /// The control thread is reading the control connection for news: set when
-    /// its wait ended on the stream, cleared after the lane is read dry and
-    /// the events are delivered.
-    news: Arc<std::sync::atomic::AtomicBool>,
-    /// A watch on the control connection, kept while the control thread runs:
-    /// [`bytes_waiting`](Self::bytes_waiting) asks it whether bytes the thread
-    /// has not read are there, which `news` alone misses before the thread's
-    /// wait has returned.
-    probe: Arc<Mutex<Option<Arc<crate::transport::control::Watch>>>>,
     /// Notified on a lane's thread when a response is queued and when it has
     /// finished a turn (a lane read dry, a command answered): what a control or
     /// worker thread waiting on the bridge sleeps on. The server's watch
@@ -375,8 +366,6 @@ impl Channels {
             dropped_midi: dropped_midi.writer(),
             skipped: skipped.writer(),
             fates: Arc::new(BatchOutcomes::new()),
-            news: Arc::default(),
-            probe: Arc::default(),
             progress,
         };
         Ok((
@@ -541,51 +530,6 @@ impl Channels {
             return Some(Setting::RenderMode(mode));
         }
         None
-    }
-
-    /// The control thread is reading the control connection for news.
-    pub(super) fn set_news(&self) {
-        self.news.store(true, Ordering::Release);
-        // Pairs with the fence after `bytes_waiting`'s poll: this flag is
-        // visible before the bytes it covers are taken off the connection, so
-        // a checker that saw the bytes gone and then fenced reads it set.
-        std::sync::atomic::fence(Ordering::SeqCst);
-    }
-
-    /// Whether [`set_news`](Self::set_news) was called since the last
-    /// [`clear_news`](Self::clear_news).
-    pub(super) fn news_pending(&self) -> bool {
-        self.news.load(Ordering::Acquire)
-    }
-
-    /// Keeps `watch` as the probe [`bytes_waiting`](Self::bytes_waiting) asks.
-    pub(super) fn set_probe(&self, watch: Arc<crate::transport::control::Watch>) {
-        *self.probe.lock() = Some(watch);
-    }
-
-    /// Lets the connection's duplicate go once nothing watches it.
-    pub(super) fn clear_probe(&self) {
-        *self.probe.lock() = None;
-    }
-
-    /// Whether the control connection has bytes the control thread has not read
-    /// (one `poll`, no wait). `false` with no probe. A fence follows the poll,
-    /// so a [`news_pending`](Self::news_pending) read after this sees a flag
-    /// the control thread set before it took the bytes.
-    pub(super) fn bytes_waiting(&self) -> bool {
-        let waiting = self
-            .probe
-            .lock()
-            .as_ref()
-            .is_some_and(|watch| watch.wait_readable(Duration::ZERO));
-        std::sync::atomic::fence(Ordering::SeqCst);
-        waiting
-    }
-
-    /// The control thread has read the control connection dry and delivered
-    /// what it said.
-    pub(super) fn clear_news(&self) {
-        self.news.store(false, Ordering::Release);
     }
 
     /// Wake both lanes' threads to re-check their stop condition (shutdown, a

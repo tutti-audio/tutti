@@ -1,7 +1,7 @@
 //! The in-process host's pass over what a plugin wants waited on: where the
 //! plugin server's main loop blocks, a host without a loop of its own looks
 //! without waiting, each frame, and hands the plugin what fired
-//! ([`EditorWindow::wake`]).
+//! ([`EditorWindow::wake`](tutti_plugin_types::EditorWindow::wake)).
 //!
 //! The look at the descriptors is the platform's, chosen at the `mod` lines
 //! below: unix polls (through the process edge's one OS layer), elsewhere no
@@ -10,7 +10,7 @@
 use tutti_platform::Instant;
 
 use tutti_plugin_ipc_ffi::Ready;
-use tutti_plugin_types::{EditorWindow, MainThreadMarker, Wakeups};
+use tutti_plugin_types::Wakeups;
 
 #[cfg(unix)]
 #[path = "wakeups/unix.rs"]
@@ -26,24 +26,25 @@ thread_local! {
         const { std::cell::Cell::new(None) };
 }
 
-/// One non-blocking pass over what `plugin` wants waited on: asks it
-/// ([`EditorWindow::wakeups`]), looks at its descriptors and the clock without
-/// waiting, and hands it what fired ([`EditorWindow::wake`]).
+/// One non-blocking pass over what a plugin wants waited on: asks it
+/// (`describe`, filling the [`Wakeups`] it is given), looks at its descriptors
+/// and the clock without waiting, and hands it what fired (`wake`, with the
+/// ready descriptors and the time).
 ///
 /// The handle's `editor_idle` calls it each frame. Cheap when the plugin has
 /// nothing registered: one empty description and no clock read.
-pub fn service_now(plugin: &mut dyn EditorWindow, main: MainThreadMarker) {
+pub fn service_now(describe: impl FnOnce(&mut Wakeups), wake: impl FnOnce(&[Ready], Instant)) {
     // Taken out for the pass, so a handler that re-enters finds it empty and
     // works on a fresh pair.
     let mut scratch = SCRATCH.take().unwrap_or_default();
     let (wakeups, ready) = &mut *scratch;
     wakeups.clear();
-    plugin.wakeups(main, wakeups);
+    describe(wakeups);
     if !wakeups.is_empty() {
         sys::poll_now(wakeups, ready);
         let now = Instant::now();
         if !ready.is_empty() || wakeups.is_due(now) {
-            plugin.wake(main, ready, now);
+            wake(ready, now);
         }
     }
     SCRATCH.set(Some(scratch));
@@ -53,93 +54,63 @@ pub fn service_now(plugin: &mut dyn EditorWindow, main: MainThreadMarker) {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
-    mod unix {
-        use super::*;
-        use std::time::Duration;
-        use tutti_plugin_ipc_ffi::{FdId, Interest};
+    use std::time::Duration;
+    use tutti_plugin_ipc_ffi::{FdId, Interest};
 
-        /// A plugin that asks for one descriptor and a timer, and records what it
-        /// is woken with.
-        struct Asks {
-            fd: FdId,
-            deadline: Instant,
-            woken: Vec<(Vec<Ready>, Instant)>,
-        }
+    /// A plugin that asks for one descriptor and a timer, and records what it
+    /// is woken with.
+    struct Asks {
+        fd: FdId,
+        deadline: Instant,
+        woken: Vec<(Vec<Ready>, Instant)>,
+    }
 
-        impl EditorWindow for Asks {
-            fn has_editor(&self, _: MainThreadMarker) -> bool {
-                false
-            }
-            fn open_editor(
-                &mut self,
-                _: MainThreadMarker,
-                _: tutti_plugin_types::WindowHandle,
-                _: tutti_plugin_types::ContentScale,
-            ) -> tutti_plugin_types::PluginResult<tutti_plugin_types::EditorOpened<dpi::Size>>
-            {
-                unreachable!("no editor")
-            }
-            fn close_editor(&mut self, _: MainThreadMarker) {}
-            fn editor_idle(&mut self, _: MainThreadMarker) {}
-            fn editor_capabilities(
-                &mut self,
-                _: MainThreadMarker,
-            ) -> tutti_plugin_types::EditorCapabilities {
-                tutti_plugin_types::EditorCapabilities::default()
-            }
-            fn set_editor_size(
-                &mut self,
-                _: MainThreadMarker,
-                _: dpi::Size,
-            ) -> tutti_plugin_types::PluginResult<dpi::Size> {
-                unreachable!("no editor")
-            }
-            fn poll_editor_resize_request(&mut self, _: MainThreadMarker) -> Option<dpi::Size> {
-                None
-            }
-            fn wakeups(&mut self, _: MainThreadMarker, out: &mut Wakeups) {
-                out.watch(self.fd, Interest::READ);
-                out.due_at(self.deadline);
-            }
-            fn wake(&mut self, _: MainThreadMarker, ready: &[Ready], now: Instant) {
-                self.woken.push((ready.to_vec(), now));
-            }
-        }
-
-        /// **A pass wakes the plugin when a descriptor it asked for is readable
-        /// or its timer is due, and only then.**
-        #[test]
-        fn a_pass_wakes_the_plugin_with_what_fired_and_not_otherwise() {
-            use std::io::Write;
-            use std::os::fd::AsRawFd;
-            let main = tutti_fixtures::main_thread();
-            let (reader, mut writer) = std::io::pipe().unwrap();
-            let mut plugin = Asks {
-                fd: FdId::new(reader.as_raw_fd()).unwrap(),
-                deadline: Instant::now() + Duration::from_secs(3600),
-                woken: Vec::new(),
-            };
-            service_now(&mut plugin, main);
-            assert!(plugin.woken.is_empty(), "nothing readable, nothing due");
-            writer.write_all(b"x").unwrap();
-            service_now(&mut plugin, main);
-            let (ready, _) = &plugin.woken[0];
-            assert_eq!(
-                ready,
-                &[Ready {
-                    fd: plugin.fd,
-                    events: Interest::READ
-                }]
+    impl Asks {
+        fn pass(&mut self) {
+            let (fd, deadline) = (self.fd, self.deadline);
+            let woken = &mut self.woken;
+            service_now(
+                |out| {
+                    out.watch(fd, Interest::READ);
+                    out.due_at(deadline);
+                },
+                |ready, now| woken.push((ready.to_vec(), now)),
             );
-            // Drained, and its timer due: it is woken with nothing ready.
-            let mut byte = [0u8; 1];
-            std::io::Read::read_exact(&mut &reader, &mut byte).unwrap();
-            service_now(&mut plugin, main);
-            assert_eq!(plugin.woken.len(), 1, "drained and not due");
-            plugin.deadline = Instant::now();
-            service_now(&mut plugin, main);
-            assert_eq!(plugin.woken.len(), 2, "a due timer wakes it too");
-            assert!(plugin.woken[1].0.is_empty());
         }
+    }
+
+    /// **A pass wakes the plugin when a descriptor it asked for is readable
+    /// or its timer is due, and only then.**
+    #[test]
+    fn a_pass_wakes_the_plugin_with_what_fired_and_not_otherwise() {
+        use std::io::Write;
+        use std::os::fd::AsRawFd;
+        let (reader, mut writer) = std::io::pipe().unwrap();
+        let mut plugin = Asks {
+            fd: FdId::new(reader.as_raw_fd()).unwrap(),
+            deadline: Instant::now() + Duration::from_secs(3600),
+            woken: Vec::new(),
+        };
+        plugin.pass();
+        assert!(plugin.woken.is_empty(), "nothing readable, nothing due");
+        writer.write_all(b"x").unwrap();
+        plugin.pass();
+        let (ready, _) = &plugin.woken[0];
+        assert_eq!(
+            ready,
+            &[Ready {
+                fd: plugin.fd,
+                events: Interest::READ
+            }]
+        );
+        // Drained, and its timer due: it is woken with nothing ready.
+        let mut byte = [0u8; 1];
+        std::io::Read::read_exact(&mut &reader, &mut byte).unwrap();
+        plugin.pass();
+        assert_eq!(plugin.woken.len(), 1, "drained and not due");
+        plugin.deadline = Instant::now();
+        plugin.pass();
+        assert_eq!(plugin.woken.len(), 2, "a due timer wakes it too");
+        assert!(plugin.woken[1].0.is_empty());
     }
 }

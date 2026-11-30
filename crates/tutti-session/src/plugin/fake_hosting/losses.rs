@@ -23,10 +23,8 @@ use crate::Session;
 /// sets.
 fn handle() -> (PluginHandle, FakePlugin) {
     let (fake, control) = FakePlugin::new();
-    let control: Arc<dyn tutti_plugin_host::MainThreadControl> = Arc::new(control);
     let handle = PluginHandle::in_process(
-        Arc::new(Inert::default()),
-        Some(control),
+        Arc::new(Inert::routed(control)),
         tutti_plugin_types::PluginDescriptor::new("", tutti_plugin_types::PluginClass::Unknown),
         Default::default(),
         Default::default(),

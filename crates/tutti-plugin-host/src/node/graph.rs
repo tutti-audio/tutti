@@ -802,7 +802,7 @@ mod owed_tests {
 
     fn read(handle: &PluginHandle, i: i32) -> Option<f64> {
         futures_lite::future::block_on(handle.parameter_value(ParamId::new(i as u32)))
-            .flatten()
+            .and_then(Result::ok)
             .map(|v| v.plugin.get())
     }
 
