@@ -6,7 +6,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use crate::common::{MF, Seen, Tap, blocks, note, offline, play, same_record, tap};
+use crate::common::{MF, Seen, Tap, blocks, note, offline, play, tap};
 use crate::declared::node_key;
 use tutti_buffers::ChannelLayout;
 use tutti_buffers::InterleavedMut;
@@ -174,7 +174,7 @@ struct HarmonyTap(tutti_fixtures::Record<(u64, Harmony)>);
 
 impl PartialEq for HarmonyTap {
     fn eq(&self, other: &Self) -> bool {
-        same_record(&self.0, &other.0)
+        self.0.ptr_eq(&other.0)
     }
 }
 
@@ -418,16 +418,20 @@ fn a_write_after_a_clip_is_redeclared_reaches_the_node_at_the_key() {
     let _ = s.update();
     declare(&mut s, MidiClipConfig::default());
     let _ = s.update();
+    // A pass over beat 0, where the first clip's note 60 would sound.
+    play(&s);
+    blocks(&mut s, 4);
+    assert_eq!(note_ons(&seen), vec![], "the first clip never sounds");
 
     let written = clip_of(note(64, MF, Beat::new(1.0 / 3.0), BeatDuration::new(1.0)));
     s.set(clip.events().to(written)).unwrap();
     let _ = s.update();
-    play(&s);
+    s.locate(Beat::new(0.0)).expect("room");
     blocks(&mut s, 18);
     assert_eq!(
         note_ons(&seen),
-        vec![(8_000, 64)],
-        "the node at the key plays the written clip, the first clip's note 60 never"
+        vec![(4 * 512 + 8_000, 64)],
+        "the node at the key plays the written clip, a third of a beat after the first pass's 4 blocks"
     );
 }
 

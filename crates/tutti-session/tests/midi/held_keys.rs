@@ -3,7 +3,7 @@
 //! a commit, and the sink that loses the feed hears the note end. The one that
 //! gains it hears the later off of a note it never started, which ends nothing.
 
-use crate::common::{Mail, Seen, Src, blocks, offline, same_shared, tap_decls, tap_key, taps};
+use crate::common::{Mail, Seen, Src, blocks, offline, tap_decls, tap_key, taps};
 use crate::declared::node_key;
 use tutti_graph::{Cx, Event, ForkByClone, Io, Node, Offset, Prepare, Shape, Status};
 use tutti_midi_runtime::{MidiInputPorts, TimedMidiEvent};
@@ -129,7 +129,7 @@ struct GroupSrc(Mail, MidiInputPorts);
 
 impl PartialEq for GroupSrc {
     fn eq(&self, other: &Self) -> bool {
-        same_shared(&self.0, &other.0) && self.1 == other.1
+        self.0.ptr_eq(&other.0) && self.1 == other.1
     }
 }
 

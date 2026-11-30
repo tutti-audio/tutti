@@ -36,6 +36,12 @@ impl<T> Default for Record<T> {
 }
 
 impl<T> Record<T> {
+    /// Whether `self` and `other` are clones of one record: no lock is taken.
+    #[must_use]
+    pub fn ptr_eq(&self, other: &Self) -> bool {
+        self.0.ptr_eq(&other.0)
+    }
+
     /// An empty record with room for the default run of entries.
     #[must_use]
     pub fn new() -> Self {

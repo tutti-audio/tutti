@@ -32,26 +32,16 @@ pub(crate) fn next_block() -> tutti_platform::Instant {
 /// `(absolute frame, event)` of every MIDI event a [`Tap`] received.
 pub(crate) type Seen = tutti_fixtures::Record<(u64, Ump)>;
 
-/// Whether two handles are one shared value: the address of what each locks.
-pub(crate) fn same_shared<T>(a: &tutti_fixtures::Shared<T>, b: &tutti_fixtures::Shared<T>) -> bool {
-    let address = |s: &tutti_fixtures::Shared<T>| std::ptr::from_ref(&*s.lock().unwrap());
-    std::ptr::eq(address(a), address(b))
-}
-
-/// Whether two handles are one record: the address of what each locks.
-pub(crate) fn same_record<T>(a: &tutti_fixtures::Record<T>, b: &tutti_fixtures::Record<T>) -> bool {
-    let address = |r: &tutti_fixtures::Record<T>| std::ptr::from_ref(&*r.lock().unwrap());
-    std::ptr::eq(address(a), address(b))
-}
-
 /// A stand-in synth: one MIDI event input, logged with each event's absolute frame.
-/// Two taps are equal when they log into one record.
+/// Two taps are equal when they log into one record. As a `ForkByClone` node,
+/// a bounce's fork shares the live record, so a test that bounces a session
+/// with a tap reads both runs in one record.
 #[derive(Clone)]
 pub(crate) struct Tap(pub Seen);
 
 impl PartialEq for Tap {
     fn eq(&self, other: &Self) -> bool {
-        same_record(&self.0, &other.0)
+        self.0.ptr_eq(&other.0)
     }
 }
 
@@ -89,7 +79,7 @@ pub(crate) type Mail = tutti_fixtures::Shared<Vec<[u32; 4]>>;
 
 impl PartialEq for Src {
     fn eq(&self, other: &Self) -> bool {
-        same_shared(&self.0, &other.0)
+        self.0.ptr_eq(&other.0)
     }
 }
 
