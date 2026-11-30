@@ -6,7 +6,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use crate::common::{MF, Seen, blocks, note, offline, play, same_record, tap};
+use crate::common::{MF, Seen, Tap, blocks, note, offline, play, same_record, tap};
 use crate::declared::node_key;
 use tutti_buffers::ChannelLayout;
 use tutti_buffers::InterleavedMut;
@@ -385,6 +385,50 @@ fn blocks_adopting_written_values_do_not_allocate() {
     );
     // The replaced clip's off, and the new note at 2 400 frames; the one chord.
     assert_eq!((after.0 - before.0, after.1 - before.1), (2, 1));
+}
+
+/// **A write after the clip is redeclared reaches the node at the key, and
+/// the clip it held before never sounds**: the key declares the clip with note
+/// 60, a patch declares it again empty, and a write through the key is the
+/// clip that plays at the next block.
+#[test]
+fn a_write_after_a_clip_is_redeclared_reaches_the_node_at_the_key() {
+    let mut s = offline();
+    let seen = Seen::new();
+    let declare = |s: &mut Session, config: MidiClipConfig| {
+        s.patch((
+            NodeDecl::new("synth", ForkByClone(Tap(seen.clone()))),
+            NodeDecl::new("clip", config),
+            Mention::new("clip")
+                .event_output(0)
+                .connect(Mention::new("synth").event_input(0)),
+        ))
+        .expect("patches");
+    };
+    declare(
+        &mut s,
+        MidiClipConfig::default().events(ClipEvents::from_iter(note(
+            60,
+            MF,
+            Beat::new(0.0),
+            BeatDuration::new(1.0),
+        ))),
+    );
+    let clip = s.key::<MidiClipConfig>(&"clip").expect("declared");
+    let _ = s.update();
+    declare(&mut s, MidiClipConfig::default());
+    let _ = s.update();
+
+    let written = clip_of(note(64, MF, Beat::new(1.0 / 3.0), BeatDuration::new(1.0)));
+    s.set(clip.events().to(written)).unwrap();
+    let _ = s.update();
+    play(&s);
+    blocks(&mut s, 18);
+    assert_eq!(
+        note_ons(&seen),
+        vec![(8_000, 64)],
+        "the node at the key plays the written clip, the first clip's note 60 never"
+    );
 }
 
 /// **A clip written with the `Arc` it already holds publishes nothing**, by
