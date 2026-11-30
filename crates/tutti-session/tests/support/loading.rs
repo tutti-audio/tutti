@@ -203,7 +203,9 @@ impl<C: tutti_session::Clock<Float = f32>> LoadPlugin for Session<&'static str, 
 }
 
 /// Declares `loaded` under a key no other call of this process used, and
-/// returns its node's key.
+/// returns its node's key. The patch is the session's whole declared set, so
+/// a node an earlier patch declared (an earlier call's plugin included) is
+/// removed: a test that needs two declared nodes declares both in one patch.
 fn declare_fresh<C: tutti_session::Clock<Float = f32>>(
     session: &mut Session<&'static str, C>,
     loaded: tutti_session::LoadedPlugin,
