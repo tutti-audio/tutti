@@ -17,7 +17,8 @@ use crate::offline::offline_48k;
 use tutti_buffers::ChannelLayout;
 use tutti_modulation::Macro;
 use tutti_session::{
-    GainEnd, MainOutput, Mention, ModulatorDecl, NodeDecl, RangeDecl, Session, WireStart,
+    ChannelEdge, GainEnd, GainTarget, InputPort, MainOutput, Mention, ModulatorDecl, NodeDecl,
+    OutputPort, RangeDecl, Session, WireStart,
 };
 use tutti_units::LineRange;
 use tutti_units::{Bipolar, Gain, Hz, Samples};
@@ -69,6 +70,16 @@ fn gain_end() -> GainEnd<&'static str> {
         .output(0)
         .connect(Mention::new("sum").input(0))
         .gain()
+}
+
+/// The gain knob of the first source's wire.
+fn knob(s: &Session) -> GainTarget {
+    let a = s.key::<LevelConfig>(&"a").expect("declared").erase();
+    let sum = s.key::<HalveConfig>(&"sum").expect("declared").erase();
+    let edge = ChannelEdge::new(OutputPort::new(a, 0), InputPort::new(sum, 0));
+    s.graph_ref()
+        .gain_target(edge.source(), edge.sink())
+        .expect("a lane")
 }
 
 /// Every frame past the lane's first block and the connect's declick is the
@@ -156,6 +167,30 @@ fn the_base_is_the_lanes_knob_and_a_route_returns_to_it() {
     s.patch(mixer(None, 0.25)).unwrap();
     settle(&mut s);
     figure(&mut s, 0.25, "the route left out: the base, not unity");
+}
+
+/// **A gain reads its effective value beside its base**: the base with no
+/// route, the lane's weight (`1.0 + 0.25 * 0.5 * 4 = 1.5`) while a route drives
+/// it, the base again once the route is left out and its declick is over; the
+/// base reads unity throughout.
+#[test]
+fn a_gain_reads_its_effective_value_beside_its_base() {
+    let mut s = offline_48k();
+    s.patch(mixer(None, 1.0)).unwrap();
+    settle(&mut s);
+    let _ = render(&mut s, 2, BLOCK);
+    assert_eq!(s.get(knob(&s).effective()).unwrap(), Gain::UNITY);
+
+    s.patch(mixer(Some((0.5, 0.25, (-2.0, 2.0))), 1.0)).unwrap();
+    settle(&mut s);
+    let _ = render(&mut s, 12, BLOCK);
+    assert_eq!(s.get(knob(&s).effective()).unwrap(), Gain::new(1.5));
+    assert_eq!(s.get(knob(&s)).unwrap(), Gain::UNITY, "the base stays");
+
+    s.patch(mixer(None, 1.0)).unwrap();
+    settle(&mut s);
+    let _ = render(&mut s, 12, BLOCK);
+    assert_eq!(s.get(knob(&s).effective()).unwrap(), Gain::UNITY);
 }
 
 /// **A node declared after a route on a wire sends its own plan alone**: the
