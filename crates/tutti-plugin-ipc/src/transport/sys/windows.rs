@@ -8,7 +8,7 @@ use super::control::{ControlStream, back_off};
 use crate::ProcessGuard;
 use interprocess::local_socket::traits::Stream as _;
 use interprocess::local_socket::{GenericNamespaced, Stream, ToNsName as _};
-use std::os::windows::io::{AsHandle, OwnedHandle};
+use std::os::windows::io::AsHandle;
 use std::process::Command;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -210,50 +210,6 @@ fn bytes_available(stream: &ControlStream) -> std::io::Result<u32> {
 /// or broken stream, and this must never be able to hide one.
 fn has_pending(stream: &ControlStream) -> bool {
     bytes_available(stream).map_or(true, |n| n > 0)
-}
-
-/// A second handle on a control stream that only *waits* for it to have
-/// something to read, from a thread of its own: it never reads, so the thread
-/// that does keeps every byte and its frame cursor.
-///
-/// The duplicated handle is peeked with the [`back_off`] naps, because a named
-/// pipe has no `poll`. Holding it keeps the pipe open: drop it promptly when the
-/// stream's owner is done.
-pub(crate) struct Watch {
-    handle: OwnedHandle,
-}
-
-impl Watch {
-    /// A watch on `stream`.
-    ///
-    /// # Errors
-    ///
-    /// The OS refuses to duplicate the handle.
-    pub(crate) fn of(stream: &ControlStream) -> std::io::Result<Self> {
-        let Stream::NamedPipe(pipe) = stream;
-        Ok(Self {
-            handle: pipe.as_handle().try_clone_to_owned()?,
-        })
-    }
-
-    /// Waits up to `timeout` for the stream to have something to read.
-    /// `true` when it has, or when asking fails (a read is the authority on a
-    /// closed or broken stream); `false` on a timeout.
-    pub(crate) fn wait_readable(&self, timeout: Duration) -> bool {
-        let deadline = Instant::now() + timeout;
-        let mut empty = 0u32;
-        loop {
-            match tutti_plugin_ipc_ffi::pipe_bytes_available(self.handle.as_handle()) {
-                Ok(0) => {}
-                Ok(_) | Err(_) => return true,
-            }
-            let left = deadline.saturating_duration_since(Instant::now());
-            if left.is_zero() {
-                return false;
-            }
-            back_off(&mut empty, left);
-        }
-    }
 }
 
 /// The unparking side of a control thread's wait ([`control_unparker`]): a flag the

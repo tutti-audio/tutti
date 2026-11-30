@@ -1,6 +1,7 @@
 //! A plugin's state and presets as its handle asks them: [`StateCalls`].
 
-use crate::{Answer, PluginState, PresetError, PresetId, StateError, StateUse};
+use crate::{Answer, PresetError, PresetId, StateError, StateUse};
+use tutti_units::{Normalized, ParamId};
 
 /// The state and preset calls both hostings answer, from any thread: each is an
 /// [`Answer`] filled when the plugin replies. A plugin in a plugin server
@@ -47,4 +48,31 @@ pub trait StateCalls: Send + Sync {
     ///
     /// What the plugin answered, or [`PresetError::Lost`] when it is gone.
     fn load_preset(&self, id: &PresetId) -> Answer<Result<(), PresetError>>;
+}
+
+/// A plugin's saved state with the writes the host made that the bytes do not
+/// hold yet ([`StateCalls::save_state`]): a save never waits for a block, so it
+/// states what a block has not applied, and a load replays it
+/// ([`pending`](Self::pending), after the bytes).
+///
+/// **The one gap.** A change the plugin made itself, whose report has not yet
+/// reached the host, is not in the host's record: replaying a pending write over
+/// it can overwrite it, by one report's latency.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PluginState {
+    /// The plugin's own bytes.
+    pub bytes: Vec<u8>,
+    /// The newest unapplied host write of each parameter.
+    pub pending: Vec<(ParamId, Normalized)>,
+}
+
+impl PluginState {
+    /// The bytes with nothing pending.
+    #[must_use]
+    pub const fn new(bytes: Vec<u8>) -> Self {
+        Self {
+            bytes,
+            pending: Vec::new(),
+        }
+    }
 }

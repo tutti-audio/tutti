@@ -108,9 +108,9 @@
 //! - [`PluginHandle`](tutti_plugin_host::PluginHandle) (`tutti-plugin-host`'s;
 //!   [`PluginClient::handle`] makes one) — the
 //!   control surface: the editor, state restore and presets (main thread), and the
-//!   parameters, state save and render mode (`PluginHandle::any_thread`, from any
-//!   thread: an out-of-process plugin answers concurrently, an in-process one hops to the
-//!   main thread with a deadline). Cheap to clone (`Arc`-shared).
+//!   parameters, state save and render mode (from any thread: an
+//!   out-of-process plugin answers concurrently, an in-process one hops to the main
+//!   thread with a deadline). Cheap to clone (`Arc`-shared).
 //!
 //! Per-block inputs (MIDI, chord/scale context, parameter automation) are gated
 //! on what the plugin reported at load: an accessor answers `None` or `false`

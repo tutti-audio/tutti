@@ -146,38 +146,6 @@ pub fn broker_pair() -> (ControlStream, ControlStream) {
     (host, Stream::UdSocket(OwnedFd::from(server).into()))
 }
 
-/// A second handle on a control stream that only *waits* for it to have
-/// something to read, from a thread of its own: it never reads, so the thread
-/// that does keeps every byte and its frame cursor.
-///
-/// The duplicated descriptor is `poll`ed, so the wait ends the instant a byte
-/// (or a hang-up) arrives. Holding it keeps the socket open: drop it promptly
-/// when the stream's owner is done.
-pub(crate) struct Watch {
-    fd: OwnedFd,
-}
-
-impl Watch {
-    /// A watch on `stream`.
-    ///
-    /// # Errors
-    ///
-    /// The OS refuses to duplicate the descriptor.
-    pub(crate) fn of(stream: &ControlStream) -> std::io::Result<Self> {
-        let Stream::UdSocket(socket) = stream;
-        Ok(Self {
-            fd: socket.as_fd().try_clone_to_owned()?,
-        })
-    }
-
-    /// Waits up to `timeout` for the stream to have something to read.
-    /// `true` when it has, or when asking fails (a read is the authority on a
-    /// closed or broken stream); `false` on a timeout.
-    pub(crate) fn wait_readable(&self, timeout: Duration) -> bool {
-        tutti_plugin_ipc_ffi::wait_readable(self.fd.as_fd(), Some(timeout)).unwrap_or(true)
-    }
-}
-
 /// The unparking side of a control thread's wait ([`control_unparker`]): wakes the
 /// wait from any thread, the audio thread included.
 ///
