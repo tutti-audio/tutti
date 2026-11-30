@@ -6,15 +6,18 @@
 
 use core::f64::consts::PI;
 use tutti_buffers::{ChannelLayout, ChannelTopology, InterleavedMut};
-use tutti_graph::ForkByClone;
+use tutti_graph::{Cx, ForkByClone, Io, Node, NodeConfig, Prepare, Shape, Status, declare_params};
 use tutti_music::NoteDuration;
 use tutti_nodes::testing::{Const, Osc};
 use tutti_nodes::{
-    CompressorConfig, CompressorControls, CompressorNode, DelayConfig, DelayControls, DelayLayout,
-    DelayNode, DelaySync, GateConfig, GateControls, GateNode, KeyFilter, KeySource, LfoConfig,
-    LfoNode, LfoShape, LfoSync, MaxDelay, NoteTimes,
+    CompressorConfig, CompressorControls, DelayConfig, DelayControls, DelayLayout, DelayNode,
+    DelaySync, GateConfig, GateControls, KeyFilter, KeySource, LfoConfig, LfoShape, LfoSync,
+    MaxDelay, NoteTimes,
 };
-use tutti_session::{InputPort, Key, MainOutput, OutputPort, Replacement, Session, ValueErrorKind};
+use tutti_session::{
+    Declarations, Graph, IntoPatch, Key, MainOutput, Mention, NodeDecl, Session, ValueErrorKind,
+    WireStart,
+};
 use tutti_units::{
     Amplitude, BeatsPerCycle, CompressionRatio, Db, Feedback, Hz, Q, SampleRate, Seconds,
 };
@@ -30,6 +33,10 @@ const AUDIO: f32 = 0.5;
 const WINDOW: usize = 4_800;
 const THRESHOLD: f64 = -40.0;
 const RATIO: f64 = 4.0;
+/// A gate's ratio: a declaration refuses an infinite initial (`PatchError::NotFinite`), and
+/// the gate's default is infinite. A ratio this steep reaches the range at any level under
+/// the threshold the figures use, which is where an infinite one is.
+const GATE_RATIO: CompressionRatio = CompressionRatio::new(1_000.0);
 
 fn session() -> Session {
     Session::builder()
@@ -54,26 +61,38 @@ fn render(s: &mut Session, frames: usize) -> Vec<f32> {
 /// channel 0, committed once. A session's default transport is stopped at 120 bpm.
 fn delay_rig() -> (Session, Key<DelayNode<f32>>) {
     let mut s = session();
-    let g = s.graph();
-    let source = g.add(ForkByClone(Const::mono(AUDIO)));
+    s.patch(delay_chain()).expect("patches");
+    let delay = s.key::<DelayConfig>(&"delay").expect("declared");
+    (s, delay)
+}
+
+/// The constant `"source"` into `"delay"` into the main output.
+fn delay_chain() -> Declarations<&'static str, Graph> {
+    let mut d = Declarations::default();
+    d.extend([NodeDecl::new("source", ForkByClone(Const::mono(AUDIO)))]);
+    d.extend([delay_decl(0.25, DelaySync::Free)]);
+    d.extend([Mention::new("source")
+        .connect(Mention::new("delay"))
+        .unfaded()]);
+    d.extend([Mention::new("delay").connect(MainOutput).unfaded()]);
+    d
+}
+
+/// The delay `"delay"` of a quarter note's layout, at `time` and `sync`, no feedback.
+fn delay_decl(time: f64, sync: DelaySync) -> NodeDecl<&'static str, DelayConfig> {
     let layout = DelayLayout::builder(ChannelTopology::MONO, MaxDelay::of(Seconds::new(2.0)))
         .notes(NoteTimes::all(NoteDuration::QUARTER))
         .build()
         .expect("a layout");
-    let delay = g.add(DelayNode::<f32>::from(DelayConfig::new(layout).controls(
-        DelayControls {
-            time: Seconds::new(0.25),
+    NodeDecl::new(
+        "delay",
+        DelayConfig::new(layout).controls(DelayControls {
+            time: Seconds::new(time),
             feedback: Feedback::NONE,
+            sync,
             ..DelayControls::DEFAULT
-        },
-    )));
-    g.connect(OutputPort::new(source, 0), InputPort::new(delay, 0))
-        .unwrap()
-        .unfaded();
-    g.connect(OutputPort::new(delay, 0), MainOutput::channel(0))
-        .unwrap()
-        .unfaded();
-    (s, delay)
+        }),
+    )
 }
 
 /// The first frame a delay's output is not silent on.
@@ -95,26 +114,31 @@ fn a_delay_synced_through_its_key_echoes_at_its_note() {
 }
 
 /// `AUDIO` through `node` as the audio, with a 250 Hz tone of amplitude 0.5 as its key.
-fn keyed<N>(node: N) -> (Session, Key<N>)
+fn keyed<C>(config: C) -> (Session, Key<C::Node>)
 where
-    N: tutti_graph::IntoNode<f32, Controls = tutti_graph::ParamSet> + Send + 'static,
+    C: NodeConfig,
+    NodeDecl<&'static str, C>: IntoPatch<&'static str, Graph>,
 {
     let mut s = session();
-    let g = s.graph();
-    let audio = g.add(ForkByClone(Const::mono(AUDIO)));
-    let key = g.add(ForkByClone(
-        Osc::sine(Hz::new(250.0)).with_amplitude(Amplitude::new(0.5)),
-    ));
-    let node = g.add(node);
-    g.connect(OutputPort::new(audio, 0), InputPort::new(node, 0))
-        .unwrap()
-        .unfaded();
-    g.connect(OutputPort::new(key, 0), InputPort::new(node, 1))
-        .unwrap()
-        .unfaded();
-    g.connect(OutputPort::new(node, 0), MainOutput::channel(0))
-        .unwrap()
-        .unfaded();
+    s.patch((
+        NodeDecl::new("audio", ForkByClone(Const::mono(AUDIO))),
+        NodeDecl::new(
+            "key",
+            ForkByClone(Osc::sine(Hz::new(250.0)).with_amplitude(Amplitude::new(0.5))),
+        ),
+        NodeDecl::new("node", config),
+        Mention::new("audio")
+            .output(0)
+            .connect(Mention::new("node").input(0))
+            .unfaded(),
+        Mention::new("key")
+            .output(0)
+            .connect(Mention::new("node").input(1))
+            .unfaded(),
+        Mention::new("node").connect(MainOutput).unfaded(),
+    ))
+    .expect("patches");
+    let node = s.key::<C>(&"node").expect("declared");
     (s, node)
 }
 
@@ -129,19 +153,20 @@ fn amplitude_db(a: f64) -> f64 {
     Amplitude::new(a).to_db().get()
 }
 
-/// The deepest reduction over the last [`WINDOW`] frames of `out`, in dB.
+/// The last [`WINDOW`] frames of `out`.
+fn settled(out: &[f32]) -> &[f32] {
+    &out[out.len() - WINDOW..]
+}
+
+/// The deepest reduction over the settled window, in dB.
 fn deepest_reduction_db(out: &[f32]) -> f64 {
-    let lowest = out[out.len() - WINDOW..]
-        .iter()
-        .fold(f32::MAX, |m, &x| m.min(x));
+    let lowest = settled(out).iter().copied().fold(f32::MAX, f32::min);
     -amplitude_db(f64::from(lowest) / f64::from(AUDIO))
 }
 
-/// The highest gain over the last [`WINDOW`] frames of `out`.
+/// The highest gain over the settled window.
 fn highest_gain(out: &[f32]) -> f64 {
-    let highest = out[out.len() - WINDOW..]
-        .iter()
-        .fold(f32::MIN, |m, &x| m.max(x));
+    let highest = settled(out).iter().copied().fold(f32::MIN, f32::max);
     f64::from(highest) / f64::from(AUDIO)
 }
 
@@ -156,7 +181,7 @@ fn a_compressors_key_filter_set_through_its_key_moves_the_reduction() {
     let off = curve(amplitude_db(a));
     let on = curve(amplitude_db(a) + high_pass_db(f, fc, BUTTERWORTH));
     assert!(on < off - 5.0, "the filter is heard");
-    let (mut s, comp) = keyed(CompressorNode::<f32>::from(
+    let (mut s, comp) = keyed(
         CompressorConfig::new(ChannelTopology::MONO)
             .key(KeySource::Sidechain)
             .controls(CompressorControls {
@@ -166,7 +191,7 @@ fn a_compressors_key_filter_set_through_its_key_moves_the_reduction() {
                 key_q: Q::new(BUTTERWORTH),
                 ..CompressorControls::DEFAULT
             }),
-    ));
+    );
     let tolerance = 0.02 - 20.0 * (PI * f / RATE as f64).cos().log10();
     for (filter, want) in [
         (KeyFilter::Off, off),
@@ -189,17 +214,18 @@ fn a_compressors_key_filter_set_through_its_key_moves_the_reduction() {
 fn a_gates_key_filter_set_through_its_key_closes_it() {
     let (f, fc, a) = (250.0, 1_000.0, 0.5);
     let threshold = amplitude_db(a) + high_pass_db(f, fc, BUTTERWORTH) + 0.3;
-    let (mut s, gate) = keyed(GateNode::<f32>::from(
+    let (mut s, gate) = keyed(
         GateConfig::new(ChannelTopology::MONO)
             .key(KeySource::Sidechain)
             .controls(GateControls {
                 threshold: Db::new(threshold),
                 range: Db::new(-80.0),
+                ratio: GATE_RATIO,
                 key_cutoff: Hz::new(fc),
                 key_q: Q::new(BUTTERWORTH),
                 ..GateControls::DEFAULT
             }),
-    ));
+    );
     for (filter, opens) in [
         (KeyFilter::Off, true),
         (KeyFilter::HighPass, false),
@@ -222,15 +248,17 @@ fn a_gates_key_filter_set_through_its_key_closes_it() {
 #[test]
 fn an_lfos_sync_set_through_its_key_locks_it_to_the_beat() {
     let mut s = session();
-    let g = s.graph();
-    let lfo = g.add(LfoNode::from(
-        LfoConfig::new(LfoShape::Sawtooth)
-            .rate(Hz::new(1.0))
-            .beats_per_cycle(BeatsPerCycle::of(1.0)),
-    ));
-    g.connect(OutputPort::new(lfo, 0), MainOutput::channel(0))
-        .unwrap()
-        .unfaded();
+    s.patch((
+        NodeDecl::new(
+            "lfo",
+            LfoConfig::new(LfoShape::Sawtooth)
+                .rate(Hz::new(1.0))
+                .beats_per_cycle(BeatsPerCycle::of(1.0)),
+        ),
+        Mention::new("lfo").connect(MainOutput).unfaded(),
+    ))
+    .expect("patches");
+    let lfo = s.key::<LfoConfig>(&"lfo").expect("declared");
     let free = render(&mut s, 960);
     for (k, &v) in free.iter().enumerate() {
         let want = 2.0 * (k as f64 / RATE as f64) - 1.0;
@@ -251,14 +279,22 @@ fn a_setting_reads_back_every_word_it_was_set_to() {
         s.set(delay.sync().to(word)).unwrap();
         assert_eq!(s.get(delay.sync()).unwrap(), word);
     }
-    let gate = s.graph().add(GateNode::<f32>::from(GateConfig::new(
-        ChannelTopology::MONO,
-    )));
+    let mut all = delay_chain();
+    all.extend([NodeDecl::new(
+        "gate",
+        GateConfig::new(ChannelTopology::MONO).controls(GateControls {
+            ratio: GATE_RATIO,
+            ..GateControls::DEFAULT
+        }),
+    )]);
+    all.extend([NodeDecl::new("lfo", LfoConfig::new(LfoShape::Sine))]);
+    s.patch(all).expect("patches");
+    let gate = s.key::<GateConfig>(&"gate").expect("declared");
     for word in [KeyFilter::HighPass, KeyFilter::BandPass, KeyFilter::Off] {
         s.set(gate.key_filter().to(word)).unwrap();
         assert_eq!(s.get(gate.key_filter()).unwrap(), word);
     }
-    let lfo = s.graph().add(LfoNode::from(LfoConfig::new(LfoShape::Sine)));
+    let lfo = s.key::<LfoConfig>(&"lfo").expect("declared");
     for word in [LfoSync::Synced, LfoSync::Free] {
         s.set(lfo.sync().to(word)).unwrap();
         assert_eq!(s.get(lfo.sync()).unwrap(), word);
@@ -296,7 +332,7 @@ fn a_restored_session_keeps_the_setting_it_saved() {
 /// A setting enum of the test's own, which the session does not know.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
-enum Pace {
+pub enum Pace {
     Slow,
     Fast,
     Frantic,
@@ -307,35 +343,35 @@ tutti_rt::atomic_word!(Pace {
     Frantic
 });
 
-/// A node with a `Sync` setting in the test's own enum.
-struct Metronome {
-    pace: std::sync::Arc<tutti_rt::AtomicCell<Pace>>,
+/// A source whose output is the index of the word its `Sync` setting holds, in the test's own
+/// enum.
+#[derive(Clone)]
+pub struct Metronome {
+    cells: MetronomeCells,
 }
 
-impl tutti_graph::HasSetting<tutti_units::SyncSetting> for Metronome {
-    type Word = Pace;
-}
+declare_params!([] Metronome, MetronomeConfig, MetronomeCells {
+    settings { pace @ tutti_units::SyncSetting: Pace = Pace::Slow }
+});
 
-impl tutti_graph::Node for Metronome {
-    fn shape(&self) -> tutti_graph::Shape {
-        tutti_graph::Shape::source_unassigned(ChannelLayout::MONO)
+impl From<MetronomeConfig> for Metronome {
+    fn from(config: MetronomeConfig) -> Self {
+        Self {
+            cells: MetronomeCells::from_config(&config),
+        }
     }
-    fn prepare(&mut self, _: &tutti_graph::Prepare) {}
-    fn process(&mut self, _: &tutti_graph::Cx<'_>, _: tutti_graph::Io<'_>) -> tutti_graph::Status {
-        tutti_graph::Status::Silent
+}
+
+impl Node for Metronome {
+    fn shape(&self) -> Shape {
+        Shape::source_unassigned(ChannelLayout::MONO)
+    }
+    fn prepare(&mut self, _: &Prepare) {}
+    fn process(&mut self, _: &Cx<'_>, mut io: Io<'_>) -> Status {
+        io.output(0).fill(f32::from(self.cells.pace.load() as u8));
+        Status::Modified
     }
     fn reset(&mut self) {}
-}
-
-impl tutti_graph::IntoNode for Metronome {
-    type Controls = ();
-
-    fn into_parts(self) -> tutti_graph::NodeParts<()> {
-        let setting = tutti_graph::ErasedSetting::new::<Self, tutti_units::SyncSetting>(
-            std::sync::Arc::clone(&self.pace),
-        );
-        tutti_graph::NodeParts::new(Box::new(self), (), None, None).settings(vec![setting])
-    }
 }
 
 /// **A node's setting in an enum the session has never heard of is set and read through
@@ -343,48 +379,39 @@ impl tutti_graph::IntoNode for Metronome {
 /// never the node's enum.
 #[test]
 fn a_setting_in_the_nodes_own_enum_is_set_and_read_through_its_key() {
-    let pace = std::sync::Arc::new(tutti_rt::AtomicCell::new(Pace::Slow));
     let mut s = session();
-    let node = s.graph().add(Metronome {
-        pace: std::sync::Arc::clone(&pace),
-    });
+    s.patch((
+        NodeDecl::new("metronome", MetronomeConfig::new()),
+        Mention::new("metronome").connect(MainOutput).unfaded(),
+    ))
+    .expect("patches");
+    let node = s.key::<MetronomeConfig>(&"metronome").expect("declared");
     for word in [Pace::Frantic, Pace::Fast, Pace::Slow] {
         s.set(node.sync().to(word)).unwrap();
         assert_eq!(s.get(node.sync()).unwrap(), word);
-        assert_eq!(pace.load(), word);
+        assert_eq!(
+            render(&mut s, BLOCK)[BLOCK - 1],
+            f32::from(word as u8),
+            "the node's own cell holds what was set"
+        );
     }
 }
 
-/// A delay declared at `sync`.
-fn delay_declared(sync: DelaySync) -> DelayNode<f32> {
-    let layout = DelayLayout::builder(ChannelTopology::MONO, MaxDelay::of(Seconds::new(2.0)))
-        .build()
-        .expect("a layout");
-    DelayNode::<f32>::from(DelayConfig::new(layout).controls(DelayControls {
-        sync,
-        ..DelayControls::DEFAULT
-    }))
-}
-
-/// **A replace keeps a setting the app set, unless its declared initial changed**: a delay
-/// set to `Synced` and replaced by one declared `Free` (as the first was) reads `Synced`; one
-/// declared `Synced` (a changed declaration) reads its new initial.
+/// **A redeclaration keeps a setting the app set, unless its declared initial changed**: a
+/// delay set to `Synced` and redeclared `Free` (as the first was) reads `Synced`; one declared
+/// `Synced` (a changed declaration) reads its new initial.
 #[test]
-fn a_replace_keeps_a_set_setting_unless_its_initial_changed() {
+fn a_redeclaration_keeps_a_set_setting_unless_its_initial_changed() {
     let mut s = session();
-    let delay = s.graph().add(delay_declared(DelaySync::Free));
+    s.patch(delay_decl(0.25, DelaySync::Free)).expect("patches");
+    let delay = s.key::<DelayConfig>(&"delay").expect("declared");
     s.set(delay.sync().to(DelaySync::Synced)).unwrap();
 
-    let delay = s
-        .graph()
-        .replace(delay, Replacement::new(delay_declared(DelaySync::Free)))
-        .unwrap_or_else(|_| panic!("a running graph swaps at once"));
+    s.patch(delay_decl(0.25, DelaySync::Free)).expect("patches");
     assert_eq!(s.get(delay.sync()).unwrap(), DelaySync::Synced, "kept");
 
     s.set(delay.sync().to(DelaySync::Free)).unwrap();
-    let delay = s
-        .graph()
-        .replace(delay, Replacement::new(delay_declared(DelaySync::Synced)))
-        .unwrap_or_else(|_| panic!("a running graph swaps at once"));
+    s.patch(delay_decl(0.25, DelaySync::Synced))
+        .expect("patches");
     assert_eq!(s.get(delay.sync()).unwrap(), DelaySync::Synced, "changed");
 }

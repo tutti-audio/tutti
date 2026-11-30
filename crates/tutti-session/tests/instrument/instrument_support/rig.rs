@@ -31,6 +31,8 @@ pub(crate) enum Played {
 
 pub(crate) struct Rig {
     pub session: Session,
+    /// The key the instrument's node is declared under.
+    pub key: &'static str,
     pub node: NodeKey,
     /// The key of the hosted plugin the instrument is, when it is one.
     pub plugin: Option<tutti_session::Key<tutti_session::AnyPlugin>>,
@@ -72,24 +74,29 @@ impl Rig {
         let regain = Box::new(move |session: &mut Session, gain| {
             session.patch(patch(gain)).expect("the gain is a value");
         });
-        Self::played(session, node, Played::Declared { keys, regain })
+        Self::played(session, KEY, node, Played::Declared { keys, regain })
     }
 
     /// A rig over the plugin `node` of `session`, made an instrument with its
     /// strip wired to the outputs.
-    pub(crate) fn new(mut session: Session, node: NodeKey) -> Result<Self, tutti_session::Error> {
+    pub(crate) fn new(
+        mut session: Session,
+        key: &'static str,
+        node: NodeKey,
+    ) -> Result<Self, tutti_session::Error> {
         let handle = session.instrument(node)?;
         session
             .graph()
             .connect(handle.output(), MainOutput)
             .unwrap();
-        Ok(Self::played(session, node, Played::Handle(handle)))
+        Ok(Self::played(session, key, node, Played::Handle(handle)))
     }
 
-    fn played(mut session: Session, node: NodeKey, played: Played) -> Self {
+    fn played(mut session: Session, key: &'static str, node: NodeKey, played: Played) -> Self {
         let _ = session.update();
         Self {
             session,
+            key,
             node,
             plugin: None,
             played,

@@ -5,13 +5,14 @@
 //! The figures are counts of blocks rendered, so they stand on no oracle but
 //! the render calls the test makes.
 
+use crate::declared::to_main;
 use crate::offline::offline_48k;
 use std::time::Duration;
 
 use tutti_buffers::ChannelLayout;
 use tutti_buffers::InterleavedMut;
-use tutti_graph::{Cx, ForkByClone, Io, Node, Prepare, Shape, Status};
-use tutti_session::{MainOutput, OutputPort, Session, SessionEvent};
+use tutti_graph::{Cx, Io, Node, Prepare, Shape, Status};
+use tutti_session::{Session, SessionEvent};
 
 /// A stereo block, rendered: the width the offline engine supports.
 fn good_block(s: &mut Session) {
@@ -39,7 +40,7 @@ fn silenced(events: &[SessionEvent]) -> Vec<u64> {
 }
 
 /// A node that takes far longer than a 64-frame block's budget (1.3 ms).
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 struct Slow;
 
 impl Node for Slow {
@@ -81,13 +82,7 @@ fn one_event_per_update_with_the_blocks_silenced_since_the_last() {
 #[test]
 fn over_budget_alone_is_no_event() {
     let mut s = offline_48k();
-    let slow = s.graph().add(ForkByClone(Slow));
-    s.graph()
-        .set_sources(MainOutput::channel(0), [OutputPort::new(slow, 0)])
-        .unwrap();
-    s.graph()
-        .set_sources(MainOutput::channel(1), [OutputPort::new(slow, 0)])
-        .unwrap();
+    to_main(&mut s, "slow", Slow);
     let events = s.update();
     assert!(silenced(&events).is_empty());
     good_block(&mut s);

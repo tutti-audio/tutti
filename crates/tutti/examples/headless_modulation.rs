@@ -161,11 +161,12 @@ fn main() -> Result<(), Error> {
     // goes on in phase. It edits no wiring, so the graph holds nothing for a
     // commit and no plan is sent.
     declare(&mut s, 0.45)?;
+    let events = s.update();
     assert!(
-        !s.graph_ref().has_uncommitted_edits(),
+        !events.iter().any(|e| matches!(e, SessionEvent::Committed)),
         "a depth edit sends no plan"
     );
-    report(s.update());
+    report(events);
     println!("LFO depth 0.45:");
     play(&mut s, 20);
     Ok(())

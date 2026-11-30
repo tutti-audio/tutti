@@ -80,9 +80,13 @@ impl Rig {
         let loaded = session
             .open_from(tutti_fixtures::main_thread(), &catalog, &id, hosting, None)
             .expect("the shared plugin loads");
-        session.patch(PluginDecl::new("fx", loaded)).unwrap();
+        session
+            .patch((
+                PluginDecl::new("fx", loaded),
+                Mention::new("fx").connect(MainOutput),
+            ))
+            .unwrap();
         let key = session.plugin_key(&"fx").expect("the plugin is declared");
-        session.graph().connect(key, MainOutput).unwrap();
         Self {
             session,
             node: key.erase(),

@@ -22,8 +22,8 @@ use tutti_modulation::{Lfo, Macro};
 use tutti_nodes::testing::Osc;
 use tutti_nodes::{MultibandBands, MultibandCompressorConfig, MultibandCompressorNode};
 use tutti_session::{
-    Declarations, Graph, InputPort, Key, MainOutput, Mention, ModulatorDecl, NodeDecl, OutputPort,
-    RangeDecl, Session, ValueErrorKind, WireStart,
+    Declarations, Graph, Key, MainOutput, Mention, ModulatorDecl, NodeDecl, RangeDecl, Session,
+    ValueErrorKind, WireStart,
 };
 use tutti_units::LineRange;
 use tutti_units::{Amplitude, SampleRate};
@@ -57,30 +57,45 @@ fn expected(hz: f64, g0: f64, g1: f64) -> f64 {
     A * (lp * gain(g0) + hp * gain(g1))
 }
 
+/// The multiband compressor of `bands` bands on a stereo bus.
+fn mb_config(bands: u8) -> MultibandCompressorConfig {
+    MultibandCompressorConfig::new(ChannelTopology::STEREO, MultibandBands::of(bands))
+}
+
+/// The tones `"low"` and `"high"`, and their wires into the inputs of `"mb"`: the left
+/// channel's and the right's.
+fn tones(d: &mut Declarations<&'static str, Graph>) {
+    for (key, hz) in [("low", LOW), ("high", HIGH)] {
+        d.extend([NodeDecl::new(
+            key,
+            ForkByClone(Osc::sine(Hz::new(hz)).with_amplitude(Amplitude::new(A))),
+        )]);
+    }
+    for (input, key) in ["low", "high"].into_iter().enumerate() {
+        d.extend([Mention::new(key)
+            .output(0)
+            .connect(Mention::new("mb").input(input))]);
+    }
+}
+
+/// The tones and the compressor of `bands` bands, its main bus on the outputs.
+fn rig_patch(bands: u8) -> Declarations<&'static str, Graph> {
+    let mut d = Declarations::default();
+    tones(&mut d);
+    // A swap with no fade: a crossfade across another shape is refused.
+    d.extend([NodeDecl::new("mb", mb_config(bands)).unfaded()]);
+    d.extend([Mention::new("mb").connect(MainOutput).unfaded()]);
+    d
+}
+
 /// An offline stereo session with the rig wired to the outputs.
 fn rig() -> (Session, Key<MultibandCompressorNode<f32>>) {
     let mut s = Session::builder()
         .sample_rate(SampleRate::of(RATE))
         .build()
         .expect("builds");
-    let g = s.graph();
-    let low = g.add(ForkByClone(
-        Osc::sine(Hz::new(LOW)).with_amplitude(Amplitude::new(A)),
-    ));
-    let high = g.add(ForkByClone(
-        Osc::sine(Hz::new(HIGH)).with_amplitude(Amplitude::new(A)),
-    ));
-    let mb = g.add(MultibandCompressorNode::<f32>::from(
-        MultibandCompressorConfig::new(ChannelTopology::STEREO, MultibandBands::of(2)),
-    ));
-    g.set_sources(InputPort::new(mb, 0), [OutputPort::new(low, 0)])
-        .unwrap();
-    g.set_sources(InputPort::new(mb, 1), [OutputPort::new(high, 0)])
-        .unwrap();
-    g.set_sources(MainOutput::channel(0), [OutputPort::new(mb, 0)])
-        .unwrap();
-    g.set_sources(MainOutput::channel(1), [OutputPort::new(mb, 1)])
-        .unwrap();
+    s.patch(rig_patch(2)).unwrap();
+    let mb = s.key::<MultibandCompressorConfig>(&"mb").expect("declared");
     // Unity ratio on both bands: nothing is reduced, the make-ups are the gains.
     for band in 0..2 {
         s.set(mb.ratio_at(band).to(CompressionRatio::new(1.0)))
@@ -90,41 +105,11 @@ fn rig() -> (Session, Key<MultibandCompressorNode<f32>>) {
     (s, mb)
 }
 
-/// The same rig with the compressor declared in a patch (its main bus on the
-/// outputs), under the same unity ratios; the tones are the graph's own.
-fn declared_rig() -> Session {
-    let mut s = Session::builder()
-        .sample_rate(SampleRate::of(RATE))
-        .build()
-        .expect("builds");
-    let mb = NodeDecl::new(
-        "mb",
-        MultibandCompressorConfig::new(ChannelTopology::STEREO, MultibandBands::of(2)),
-    );
-    s.patch((mb, Mention::new("mb").connect(MainOutput).unfaded()))
-        .unwrap();
-    let mb = s
-        .key::<MultibandCompressorConfig>(&"mb")
+/// Band `band`'s gain reduction in the last block: the band is there.
+fn gain_reduction(s: &Session, band: usize) -> Db {
+    s.gain_reduction::<MultibandCompressorConfig>(&"mb", band)
         .expect("declared")
-        .erase();
-    let g = s.graph();
-    let low = g.add(ForkByClone(
-        Osc::sine(Hz::new(LOW)).with_amplitude(Amplitude::new(A)),
-    ));
-    let high = g.add(ForkByClone(
-        Osc::sine(Hz::new(HIGH)).with_amplitude(Amplitude::new(A)),
-    ));
-    g.set_sources(InputPort::new(mb, 0), [OutputPort::new(low, 0)])
-        .unwrap();
-    g.set_sources(InputPort::new(mb, 1), [OutputPort::new(high, 0)])
-        .unwrap();
-    let mb = s.key::<MultibandCompressorConfig>(&"mb").expect("declared");
-    for band in 0..2 {
-        s.set(mb.ratio_at(band).to(CompressionRatio::new(1.0)))
-            .unwrap();
-    }
-    let _ = s.update();
-    s
+        .expect("a band of the node")
 }
 
 /// Renders `frames` frames from a rolling transport, in blocks of 128.
@@ -232,24 +217,25 @@ fn the_meter_of_band_1_follows_its_threshold() {
     s.set(mb.threshold_at(1).to(Db::new(-30.0))).unwrap();
     render(&mut s, 9_600);
     assert!(
-        s.graph_ref().gain_reduction(&mb, 1).unwrap() > Db::new(3.0),
+        gain_reduction(&s, 1) > Db::new(3.0),
         "{:?}",
-        s.graph_ref().gain_reduction(&mb, 1).unwrap()
+        gain_reduction(&s, 1)
     );
     assert!(
-        s.graph_ref().gain_reduction(&mb, 0).unwrap() < Db::new(1e-2),
+        gain_reduction(&s, 0) < Db::new(1e-2),
         "{:?}",
-        s.graph_ref().gain_reduction(&mb, 0).unwrap()
+        gain_reduction(&s, 0)
     );
     s.set(mb.threshold_at(1).to(Db::new(0.0))).unwrap();
     render(&mut s, 9_600);
     assert!(
-        s.graph_ref().gain_reduction(&mb, 1).unwrap() < Db::new(1e-4),
+        gain_reduction(&s, 1) < Db::new(1e-4),
         "{:?}",
-        s.graph_ref().gain_reduction(&mb, 1).unwrap()
+        gain_reduction(&s, 1)
     );
     assert_eq!(
-        s.graph_ref().gain_reduction(&mb, 2),
+        s.gain_reduction::<MultibandCompressorConfig>(&"mb", 2)
+            .unwrap(),
         None,
         "a band past the last names nothing"
     );
@@ -270,7 +256,7 @@ fn the_meter_of_band_1_follows_its_threshold() {
 /// (w tau)^2)` of its depth and `atan(w tau)` late (0.992 and 0.125 rad at 4 Hz).
 #[test]
 fn a_route_to_band_1_modulates_band_1_only() {
-    let mut s = declared_rig();
+    let mut s = rig().0;
     let band1 = Mention::new("mb")
         .ends::<MultibandCompressorConfig>()
         .gain_db_at(1);
@@ -282,11 +268,7 @@ fn a_route_to_band_1_modulates_band_1_only() {
     )]);
     d.extend([lfo.modulate(band1, Bipolar::of(0.25))]);
     d.extend([lfo]);
-    d.extend([NodeDecl::new(
-        "mb",
-        MultibandCompressorConfig::new(ChannelTopology::STEREO, MultibandBands::of(2)),
-    )]);
-    d.extend([Mention::new("mb").connect(MainOutput).unfaded()]);
+    d.extend([rig_patch(2)]);
     s.patch(d).unwrap();
     for _ in 0..4 {
         let _ = s.update();
@@ -406,13 +388,7 @@ fn band_patch(bands: u8) -> Declarations<&'static str, Graph> {
     )]);
     d.extend([source.modulate(end, Bipolar::of(0.25))]);
     d.extend([source]);
-    // A swap with no fade: a crossfade across another shape is refused.
-    d.extend([NodeDecl::new(
-        "mb",
-        MultibandCompressorConfig::new(ChannelTopology::STEREO, MultibandBands::of(bands)),
-    )
-    .unfaded()]);
-    d.extend([Mention::new("mb").connect(MainOutput).unfaded()]);
+    d.extend([rig_patch(bands)]);
     d
 }
 
@@ -436,16 +412,6 @@ fn a_route_to_a_band_survives_the_node_swapped_for_another_band_count() {
         .build()
         .expect("builds");
     s.patch(band_patch(2)).unwrap();
-    let mb = s
-        .key::<MultibandCompressorConfig>(&"mb")
-        .expect("declared")
-        .erase();
-    let g = s.graph();
-    let high = g.add(ForkByClone(
-        Osc::sine(Hz::new(HIGH)).with_amplitude(Amplitude::new(A)),
-    ));
-    g.set_sources(InputPort::new(mb, 1), [OutputPort::new(high, 0)])
-        .unwrap();
     unity(&mut s, 2);
     let (lp, hp) = share(1_000.0);
     let before = right(&mut s);

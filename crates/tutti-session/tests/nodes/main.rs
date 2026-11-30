@@ -14,6 +14,11 @@ static ALLOC: tutti_fixtures::RtAllocCheck = tutti_fixtures::RtAllocCheck;
 
 // The offline sessions the files share.
 mod bus_strip;
+#[path = "../support/committed.rs"]
+mod committed;
+#[path = "../support/declared.rs"]
+mod declared;
+mod halve_rig;
 mod multiband_params;
 mod node_mix;
 mod node_mode;

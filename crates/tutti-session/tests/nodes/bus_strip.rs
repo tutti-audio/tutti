@@ -5,12 +5,15 @@
 //! value, and a fold's gain is the fold's stated rule, not another render's.
 
 use tutti_buffers::{ChannelLayout, ChannelTopology, InterleavedMut, MaxBlock};
-use tutti_graph::{Cx, Io, Node, Prepare, Shape, Status, Unforkable};
-use tutti_nodes::{BusStripConfig, BusStripNode};
-use tutti_session::{MainOutput, OutputPort, Session, SessionBuilder, ValueErrorKind};
+use tutti_graph::{Cx, ForkByClone, Io, Node, Prepare, Shape, Status};
+use tutti_nodes::BusStripConfig;
+use tutti_session::{
+    MainOutput, Mention, NodeDecl, Session, SessionBuilder, ValueErrorKind, WireStart,
+};
 use tutti_units::{Balance, Samples};
 
 /// Constant `values` on its output channels, declaring `out` as its bus.
+#[derive(Clone, PartialEq)]
 struct Src {
     values: Vec<f32>,
     out: ChannelTopology,
@@ -56,22 +59,22 @@ fn heard(s: &mut Session, device: u16) -> Vec<f32> {
 #[test]
 fn a_mono_source_reaches_both_sides_of_a_stereo_strip() {
     let mut s = offline(Session::builder(), 2);
-    let g = s.graph();
-    let src = g.add(Unforkable(Src {
-        values: vec![0.5],
-        out: ChannelTopology::MONO,
-    }));
-    let strip = g.add(BusStripNode::from(BusStripConfig::new(
-        ChannelTopology::STEREO,
-    )));
-    g.connect(src.bus_output(0), strip.bus_input(0))
-        .expect("a mono bus folds onto a stereo one")
-        .unfaded();
-    for c in 0..2 {
-        g.set_sources(MainOutput::channel(c), [OutputPort::new(strip, c)])
-            .unwrap()
-            .unfaded();
-    }
+    s.patch((
+        NodeDecl::new(
+            "src",
+            ForkByClone(Src {
+                values: vec![0.5],
+                out: ChannelTopology::MONO,
+            }),
+        ),
+        NodeDecl::new("strip", BusStripConfig::new(ChannelTopology::STEREO)),
+        Mention::new("src")
+            .bus_output(0)
+            .connect(Mention::new("strip").bus_input(0))
+            .unfaded(),
+        Mention::new("strip").connect(MainOutput).unfaded(),
+    ))
+    .expect("a mono bus folds onto a stereo one");
     assert_eq!(heard(&mut s, 2), [0.5, 0.5]);
 }
 
@@ -81,18 +84,22 @@ fn a_mono_source_reaches_both_sides_of_a_stereo_strip() {
 fn a_stereo_strip_feeds_a_declared_surround_main_output() {
     let five_one = tutti_buffers::Bed::Surround51.topology();
     let mut s = offline(Session::builder().main_output_topology(five_one), 6);
-    let g = s.graph();
-    let src = g.add(Unforkable(Src {
-        values: vec![0.25, 0.75],
-        out: ChannelTopology::STEREO,
-    }));
-    let strip = g.add(BusStripNode::from(BusStripConfig::new(
-        ChannelTopology::STEREO,
-    )));
-    g.connect(src, strip).expect("same width").unfaded();
-    g.connect(strip.bus_output(0), MainOutput)
-        .expect("a placed stereo bus folds onto 5.1")
-        .unfaded();
+    s.patch((
+        NodeDecl::new(
+            "src",
+            ForkByClone(Src {
+                values: vec![0.25, 0.75],
+                out: ChannelTopology::STEREO,
+            }),
+        ),
+        NodeDecl::new("strip", BusStripConfig::new(ChannelTopology::STEREO)),
+        Mention::new("src").connect(Mention::new("strip")).unfaded(),
+        Mention::new("strip")
+            .bus_output(0)
+            .connect(MainOutput)
+            .unfaded(),
+    ))
+    .expect("a placed stereo bus folds onto 5.1");
     assert_eq!(heard(&mut s, 6), [0.25, 0.75, 0.0, 0.0, 0.0, 0.0]);
 }
 
@@ -101,12 +108,13 @@ fn a_stereo_strip_feeds_a_declared_surround_main_output() {
 #[test]
 fn a_strip_without_a_pair_refuses_a_balance_by_name() {
     let mut s = offline(Session::builder(), 2);
-    let stereo = s.graph().add(BusStripNode::from(BusStripConfig::new(
-        ChannelTopology::STEREO,
-    )));
-    let mono = s.graph().add(BusStripNode::from(BusStripConfig::new(
-        ChannelTopology::MONO,
-    )));
+    s.patch((
+        NodeDecl::new("stereo", BusStripConfig::new(ChannelTopology::STEREO)),
+        NodeDecl::new("mono", BusStripConfig::new(ChannelTopology::MONO)),
+    ))
+    .expect("patches");
+    let stereo = s.key::<BusStripConfig>(&"stereo").expect("declared");
+    let mono = s.key::<BusStripConfig>(&"mono").expect("declared");
     s.set(stereo.balance().to(Balance::new(0.5)))
         .expect("a stereo strip balances");
     assert_eq!(

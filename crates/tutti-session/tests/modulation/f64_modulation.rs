@@ -2,9 +2,10 @@
 //! holds a figure `f32` cannot: the lane's segments are `f32` by spec, the audio
 //! they scale is `f64`.
 
-use crate::common::declared::{AmpConfig, DcConfig};
+use crate::f64_nodes::{Dc, FINE, GainConfig};
 
 use tutti_buffers::{ChannelLayout, InterleavedMut};
+use tutti_graph::ForkByClone;
 use tutti_modulation::Macro;
 use tutti_session::{
     Declarations, Graph, MainOutput, Mention, ModulatorDecl, NodeDecl, RangeDecl, Session,
@@ -15,9 +16,6 @@ use tutti_units::{Amplitude, Bipolar, SampleRate};
 
 const BLOCK: usize = 128;
 
-/// One part in 2^40 above one: past `f32`'s 24-bit significand, inside `f64`'s 53.
-const FINE: f64 = 1.0 + 1.0 / 1_099_511_627_776.0;
-
 /// An `f64` session whose `FINE` source runs through a gain of base 1 on
 /// `lo..=2`, a macro of `value` routed into the gain at depth 0.25, rendered for
 /// twelve blocks: the first output channel.
@@ -27,8 +25,8 @@ fn render(lo: f64, value: f64) -> Vec<f64> {
         .sample_rate(SampleRate::SR_48K)
         .build()
         .expect("an f64 session builds");
-    let dc = NodeDecl::new("dc", DcConfig::new().value(FINE));
-    let amp = NodeDecl::new("amp", AmpConfig::new());
+    let dc = NodeDecl::new("dc", ForkByClone(Dc(FINE)));
+    let amp = NodeDecl::new("amp", GainConfig::new());
     let source = ModulatorDecl::macro_("source", Macro(value));
     let mut d = Declarations::<&'static str, Graph<f64>>::default();
     d.extend([RangeDecl::new(
