@@ -14,7 +14,7 @@ use tutti_midi_hardware::InputFault;
 use tutti_midi_hardware::test_support::{FakeBackend, FakeCounters, endpoint, persistent_endpoint};
 use tutti_midi_runtime::{ClipEvents, MidiClipConfig, MidiClipNode};
 use tutti_session::{
-    EventInputPort, MidiInput, MidiOutput, MidiPortError, MidiRouteRule, Peer, PeerEvent,
+    EventInputPort, MidiInput, MidiOutput, MidiPortError, MidiRouteRule, NodeDecl, Peer, PeerEvent,
     PortCause, Presence, Resource, ResourceFact, Session, SessionEvent, Stamp,
 };
 use tutti_ump::{
@@ -1840,7 +1840,9 @@ fn an_mpe11_write_for_a_node_that_is_not_an_output_fails_at_the_call() {
     let _ = s.update();
     let synth = device(&mut s, "Synth");
     let keys = input(&mut s, &synth);
-    let clip = s.graph().add(MidiClipNode::from(MidiClipConfig::default()));
+    s.patch(NodeDecl::new("clip", MidiClipConfig::default()))
+        .expect("patches");
+    let clip = s.key::<MidiClipConfig>(&"clip").expect("declared");
     for node in [keys.node(), clip.erase()] {
         let target = Mpe11Target::of(node, MidiGroup::FIRST);
         assert_eq!(

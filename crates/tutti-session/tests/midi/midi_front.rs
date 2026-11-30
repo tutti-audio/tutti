@@ -4,7 +4,8 @@
 
 #[cfg(feature = "midi-hardware")]
 use crate::common::OpenPorts as _;
-use crate::common::{Seen, Tap, blocks, offline};
+use crate::common::{Seen, blocks, offline, tap, tap_decls, tap_key, taps};
+use crate::declared::node_key;
 use tutti_buffers::ChannelLayout;
 use tutti_fixtures::midi;
 use tutti_graph::{
@@ -13,7 +14,8 @@ use tutti_graph::{
 };
 use tutti_midi_runtime::TimedMidiEvent;
 use tutti_session::{
-    EventInletDecl, Feeder, InstrumentDecl, Mention, MidiError, Session, WireStart,
+    EventInletDecl, Feeder, InstrumentDecl, MainOutput, Mention, MidiError, NodeDecl, Offline,
+    Session, WireStart,
 };
 #[cfg(feature = "serde")]
 use tutti_ump::MidiGroup;
@@ -62,7 +64,7 @@ impl NodeConfig<f32> for ProbeConfig {
 
 /// A silent stereo source that declares 256 frames of latency, so the graph's
 /// output time is 256 frames behind its nodes: what an aligned tap would delay by.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 struct Latent;
 impl Node for Latent {
     fn shape(&self) -> Shape {
@@ -85,12 +87,11 @@ impl Node for Latent {
 #[test]
 fn a_take_records_the_live_input_on_its_frames_and_the_target_still_hears_it() {
     let mut s = offline();
-    let seen = tutti_fixtures::Record::new();
-    let target = s.graph().add(Tap(seen.clone()));
-    let latent = s.graph().add(ForkByClone(Latent));
-    s.graph()
-        .connect(latent, tutti_session::MainOutput)
-        .unwrap();
+    let (mut d, [seen]) = tap_decls(["target"]);
+    d.extend([NodeDecl::new("latent", ForkByClone(Latent))]);
+    d.extend([Mention::new("latent").connect(MainOutput).unfaded()]);
+    s.patch(d).expect("patches");
+    let target = tap_key(&s, "target");
     let mut live = s.midi().input(target).expect("a live input");
     let mut take = s
         .midi()
@@ -175,8 +176,9 @@ fn an_instrument_has_its_handles_keys_and_no_second_live_input() {
 #[test]
 fn a_node_whose_live_input_has_its_keys_is_not_made_an_instrument() {
     let mut s = offline();
-    let node = s.graph().add(Probe(ForkByClone(Five)));
-    let key = node.erase();
+    s.patch(NodeDecl::new("probe", ProbeConfig))
+        .expect("patches");
+    let key = s.key::<ProbeConfig>(&"probe").expect("declared").erase();
     let _keys = s.midi().input(key).expect("the live input's keys");
     assert!(matches!(
         s.instrument(key),
@@ -226,10 +228,10 @@ fn an_instruments_event_input_takes_a_wire_of_the_patchs_own() {
 #[test]
 fn tapping_a_target_with_no_live_input_is_refused() {
     let mut s = offline();
-    let target = s.graph().add(Tap(tutti_fixtures::Record::new()));
+    let (target, _) = tap(&mut s);
     assert!(matches!(
         s.midi().tap(target, EventCapacity::of(8)),
-        Err(MidiError::NoLiveInput(n)) if n == target.erase()
+        Err(MidiError::NoLiveInput(n)) if n == target
     ));
 }
 
@@ -237,12 +239,15 @@ fn tapping_a_target_with_no_live_input_is_refused() {
 #[test]
 fn recording_a_target_with_no_event_input_is_refused() {
     let mut s = offline();
-    let dc = s
-        .graph()
-        .add(ForkByClone(tutti_nodes::testing::Const::mono(0.5)));
+    s.patch(NodeDecl::new(
+        "dc",
+        ForkByClone(tutti_nodes::testing::Const::mono(0.5)),
+    ))
+    .expect("patches");
+    let dc = node_key::<Offline, tutti_nodes::testing::Const>(&s, "dc");
     assert!(matches!(
         s.midi().tap(dc, EventCapacity::of(8)),
-        Err(MidiError::NoEventInput(n)) if n == dc.erase()
+        Err(MidiError::NoEventInput(n)) if n == dc
     ));
 }
 
@@ -301,7 +306,7 @@ fn a_clip_plays_through_the_sessions_mpe_mode() {
         .build()
         .expect("builds");
     assert_eq!(s.get(s.mpe()).unwrap(), midi::lower_zone(3));
-    let (target, seen) = crate::common::tap(&mut s);
+    let (target, seen) = tap(&mut s);
     s.midi()
         .play_clip(target, Beat::new(0.0), mpe_clip())
         .unwrap();
@@ -331,7 +336,7 @@ fn a_clip_plays_through_the_sessions_mpe_mode() {
 #[test]
 fn the_mpe_mode_reaches_a_clip_already_in_the_graph() {
     let mut s = crate::common::offline();
-    let (target, seen) = crate::common::tap(&mut s);
+    let (target, seen) = tap(&mut s);
     s.midi()
         .play_clip(target, Beat::new(0.0), mpe_clip())
         .unwrap();
@@ -361,8 +366,7 @@ fn the_mpe_mode_reaches_a_clip_already_in_the_graph() {
 #[test]
 fn a_clips_transform_goes_with_the_clip_and_follows_a_retarget() {
     let mut s = crate::common::offline();
-    let (first, _) = crate::common::tap(&mut s);
-    let (second, seen) = crate::common::tap(&mut s);
+    let [(first, _), (second, seen)] = taps(&mut s, ["a", "b"]);
     let before = s.graph().node_count();
     s.midi()
         .play_clip(first, Beat::new(0.0), mpe_clip())

@@ -6,10 +6,12 @@ use tutti_buffers::ChannelLayout;
 use tutti_buffers::InterleavedMut;
 use tutti_fixtures::midi;
 use tutti_graph::UmpAt;
-use tutti_graph::{Cx, EventKind, IntoNode, Io, Node, NodeKey, NodeParts, Prepare, Shape, Status};
+use tutti_graph::{
+    Cx, Event, EventKind, ForkByClone, Io, Node, NodeKey, Offset, Prepare, Shape, Status,
+};
 use tutti_midi_runtime::{ClipEvents, MidiOut, Outgoing, Taken, TimedMidiEvent};
 use tutti_rt::Mutex;
-use tutti_session::Session;
+use tutti_session::{Declarations, Graph, NodeDecl, Offline, Session};
 use tutti_ump::{Address, CCNumber, MidiGroup};
 use tutti_ump::{Message, MidiChannel, NoteNumber, NoteVelocity, Ump, Voice2};
 use tutti_units::{Beat, BeatDuration};
@@ -30,8 +32,28 @@ pub(crate) fn next_block() -> tutti_platform::Instant {
 /// `(absolute frame, event)` of every MIDI event a [`Tap`] received.
 pub(crate) type Seen = tutti_fixtures::Record<(u64, Ump)>;
 
+/// Whether two handles are one shared value: the address of what each locks.
+pub(crate) fn same_shared<T>(a: &tutti_fixtures::Shared<T>, b: &tutti_fixtures::Shared<T>) -> bool {
+    let address = |s: &tutti_fixtures::Shared<T>| std::ptr::from_ref(&*s.lock().unwrap());
+    std::ptr::eq(address(a), address(b))
+}
+
+/// Whether two handles are one record: the address of what each locks.
+pub(crate) fn same_record<T>(a: &tutti_fixtures::Record<T>, b: &tutti_fixtures::Record<T>) -> bool {
+    let address = |r: &tutti_fixtures::Record<T>| std::ptr::from_ref(&*r.lock().unwrap());
+    std::ptr::eq(address(a), address(b))
+}
+
 /// A stand-in synth: one MIDI event input, logged with each event's absolute frame.
+/// Two taps are equal when they log into one record.
+#[derive(Clone)]
 pub(crate) struct Tap(pub Seen);
+
+impl PartialEq for Tap {
+    fn eq(&self, other: &Self) -> bool {
+        same_record(&self.0, &other.0)
+    }
+}
 
 impl Tap {
     const SHAPE: Shape = Shape::EMPTY.events(1, 0);
@@ -57,11 +79,41 @@ impl Node for Tap {
     fn reset(&mut self) {}
 }
 
-impl IntoNode for Tap {
-    type Controls = ();
-    fn into_parts(self) -> NodeParts<()> {
-        IntoNode::into_parts(tutti_graph::Unforkable(self))
+/// Sends what it is mailed on event output 0: stands in for a source of MIDI.
+/// Two are equal when they share one mailbox.
+#[derive(Clone)]
+pub(crate) struct Src(pub Mail);
+
+/// What a [`Src`] and a group source are mailed: UMP words.
+pub(crate) type Mail = tutti_fixtures::Shared<Vec<[u32; 4]>>;
+
+impl PartialEq for Src {
+    fn eq(&self, other: &Self) -> bool {
+        same_shared(&self.0, &other.0)
     }
+}
+
+impl Src {
+    const SHAPE: Shape = Shape::EMPTY.events(0, 1);
+    const OUT: tutti_graph::OutEvents = Self::SHAPE
+        .event_output(0)
+        .expect("one event output is declared");
+}
+
+impl Node for Src {
+    fn shape(&self) -> Shape {
+        Self::SHAPE
+    }
+    fn prepare(&mut self, _: &Prepare) {}
+    fn process(&mut self, _: &Cx<'_>, mut io: Io<'_>) -> Status {
+        for w in self.0.lock().unwrap().drain(..) {
+            let _ = io
+                .event_out(Self::OUT)
+                .push(Event::midi(Offset::ZERO, Ump(w)));
+        }
+        Status::Modified
+    }
+    fn reset(&mut self) {}
 }
 
 /// An offline session at 48 kHz, stereo: the builder's MIDI nodes in.
@@ -94,11 +146,41 @@ impl Wire {
     }
 }
 
-/// A tap in `s`'s graph, and what it hears.
+/// The declarations of the taps `names`, and what each hears: a patch that
+/// declares more nodes extends them, since a patch declares the whole graph.
+pub(crate) fn tap_decls<const N: usize>(
+    names: [&'static str; N],
+) -> (Declarations<&'static str, Graph>, [Seen; N]) {
+    let seen = names.map(|_| Seen::new());
+    let mut d = Declarations::default();
+    d.extend(
+        names
+            .iter()
+            .zip(&seen)
+            .map(|(&name, seen)| NodeDecl::new(name, ForkByClone(Tap(seen.clone())))),
+    );
+    (d, seen)
+}
+
+/// The node key of the tap declared under `name`.
+pub(crate) fn tap_key(s: &Session, name: &'static str) -> NodeKey {
+    crate::declared::node_key::<Offline, Tap>(s, name)
+}
+
+/// The taps `names` declared in `s` in one patch, each node's key and what it hears.
+pub(crate) fn taps<const N: usize>(
+    s: &mut Session,
+    names: [&'static str; N],
+) -> [(NodeKey, Seen); N] {
+    let (d, seen) = tap_decls(names);
+    s.patch(d).expect("patches");
+    std::array::from_fn(|i| (tap_key(s, names[i]), seen[i].clone()))
+}
+
+/// A tap in `s`, and what it hears.
 pub(crate) fn tap(s: &mut Session) -> (NodeKey, Seen) {
-    let seen = tutti_fixtures::Record::new();
-    let node = s.graph().add(Tap(seen.clone()));
-    (node.erase(), seen)
+    let [one] = taps(s, ["tap"]);
+    one
 }
 
 /// Renders `n` 512-frame blocks.

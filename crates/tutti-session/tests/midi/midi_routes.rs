@@ -11,14 +11,15 @@
 use std::collections::BTreeSet;
 
 use crate::common::{Keyed, every_input_port, input_ports, with_input};
+use crate::declared::node_key;
 use tutti_graph::{Cx, ForkByClone, Io, Node, Prepare, Shape, Status};
 use tutti_graph::{EventOutputPort, NodeKey};
 use tutti_midi_runtime::MidiInputPorts;
-use tutti_session::{Feeder, MidiError, MidiRouteRule, Session};
+use tutti_session::{Declarations, Feeder, MidiError, MidiRouteRule, NodeDecl, Offline, Session};
 use tutti_ump::MidiChannel;
 
 /// A stand-in synth: one MIDI event input.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 struct Sink;
 
 impl Node for Sink {
@@ -30,6 +31,24 @@ impl Node for Sink {
         Status::Modified
     }
     fn reset(&mut self) {}
+}
+
+/// Declares a `Sink` under each name of `sinks`
+/// under each name of `sinks` and a `Mute` under each of `mutes`: their node
+/// keys, sinks first.
+fn declare<const S: usize, const M: usize>(
+    s: &mut Session,
+    sinks: [&'static str; S],
+    mutes: [&'static str; M],
+) -> ([NodeKey; S], [NodeKey; M]) {
+    let mut d = Declarations::default();
+    d.extend(sinks.map(|name| NodeDecl::new(name, ForkByClone(Sink))));
+    d.extend(mutes.map(|name| NodeDecl::new(name, ForkByClone(Mute))));
+    s.patch(d).expect("patches");
+    (
+        sinks.map(|name| node_key::<Offline, Sink>(s, name)),
+        mutes.map(|name| node_key::<Offline, Mute>(s, name)),
+    )
 }
 
 fn session() -> (Keyed, NodeKey) {
@@ -55,31 +74,20 @@ fn ports(s: &Session, input: NodeKey, node: NodeKey) -> BTreeSet<EventOutputPort
 #[test]
 fn two_rules_on_one_target_take_the_union() {
     let (mut s, input) = session();
-    let lead = s.graph().add(ForkByClone(Sink));
-    let pad = s.graph().add(ForkByClone(Sink));
+    let ([lead, pad], []) = declare(&mut s, ["lead", "pad"], []);
     s.midi()
-        .route(
-            MidiRouteRule::new()
-                .channel(MidiChannel::of(2))
-                .to(lead.erase()),
-        )
+        .route(MidiRouteRule::new().channel(MidiChannel::of(2)).to(lead))
         .unwrap();
     s.midi()
-        .route(
-            MidiRouteRule::new()
-                .channel(MidiChannel::of(5))
-                .to(lead.erase()),
-        )
+        .route(MidiRouteRule::new().channel(MidiChannel::of(5)).to(lead))
         .unwrap();
-    s.midi()
-        .route(MidiRouteRule::new().to(pad.erase()))
-        .unwrap();
+    s.midi().route(MidiRouteRule::new().to(pad)).unwrap();
     assert_eq!(
-        ports(&s, input, lead.erase()),
+        ports(&s, input, lead),
         input_ports(MidiInputPorts::FIRST_GROUP, input, 0, &[2, 5])
     );
     assert_eq!(
-        ports(&s, input, pad.erase()),
+        ports(&s, input, pad),
         every_input_port(MidiInputPorts::FIRST_GROUP, input)
     );
 }
@@ -89,26 +97,24 @@ fn two_rules_on_one_target_take_the_union() {
 #[test]
 fn a_disabled_rule_routes_nothing_until_it_is_armed() {
     let (mut s, input) = session();
-    let lead = s.graph().add(ForkByClone(Sink));
-    let armed = MidiRouteRule::new()
-        .channel(MidiChannel::FIRST)
-        .to(lead.erase());
+    let ([lead], []) = declare(&mut s, ["lead"], []);
+    let armed = MidiRouteRule::new().channel(MidiChannel::FIRST).to(lead);
     s.midi().set_routes(input, [&armed], None, Some).unwrap();
-    assert!(!ports(&s, input, lead.erase()).is_empty(), "armed");
+    assert!(!ports(&s, input, lead).is_empty(), "armed");
 
     let off = MidiRouteRule::new()
         .channel(MidiChannel::FIRST)
-        .to(lead.erase())
+        .to(lead)
         .disabled();
     s.midi().set_routes(input, [&off], None, Some).unwrap();
-    assert!(ports(&s, input, lead.erase()).is_empty(), "disabled");
+    assert!(ports(&s, input, lead).is_empty(), "disabled");
 
     s.midi().set_routes(input, [&armed], None, Some).unwrap();
-    assert!(!ports(&s, input, lead.erase()).is_empty(), "re-armed");
+    assert!(!ports(&s, input, lead).is_empty(), "re-armed");
 }
 
 /// A node with no event input: it takes no MIDI.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 struct Mute;
 
 impl Node for Mute {
@@ -127,17 +133,14 @@ impl Node for Mute {
 #[test]
 fn a_rule_to_a_target_without_an_event_input_is_refused() {
     let (mut s, input) = session();
-    let mute = s.graph().add(ForkByClone(Mute));
-    let lead = s.graph().add(ForkByClone(Sink));
-    let refused = s
-        .midi()
-        .route(MidiRouteRule::new().to(lead.erase()).to(mute.erase()));
+    let ([lead], [mute]) = declare(&mut s, ["lead"], ["mute"]);
+    let refused = s.midi().route(MidiRouteRule::new().to(lead).to(mute));
     assert!(
-        matches!(refused, Err(MidiError::NoEventInput(n)) if n == mute.erase()),
+        matches!(refused, Err(MidiError::NoEventInput(n)) if n == mute),
         "{refused:?}"
     );
     assert!(
-        ports(&s, input, lead.erase()).is_empty(),
+        ports(&s, input, lead).is_empty(),
         "the refused rule wired none of its targets"
     );
 }
@@ -147,27 +150,25 @@ fn a_rule_to_a_target_without_an_event_input_is_refused() {
 #[test]
 fn a_fallback_without_an_event_input_is_refused() {
     let (mut s, input) = session();
-    let mute = s.graph().add(ForkByClone(Mute));
-    let lead = s.graph().add(ForkByClone(Sink));
-    s.midi().set_route_fallback(Some(lead.erase())).unwrap();
-    let refused = s.midi().set_route_fallback(Some(mute.erase()));
+    let ([lead], [mute]) = declare(&mut s, ["lead"], ["mute"]);
+    s.midi().set_route_fallback(Some(lead)).unwrap();
+    let refused = s.midi().set_route_fallback(Some(mute));
     assert!(
-        matches!(refused, Err(MidiError::NoEventInput(n)) if n == mute.erase()),
+        matches!(refused, Err(MidiError::NoEventInput(n)) if n == mute),
         "{refused:?}"
     );
-    assert!(!ports(&s, input, lead.erase()).is_empty(), "kept");
+    assert!(!ports(&s, input, lead).is_empty(), "kept");
 }
 
 /// **`set_routes` from a node with no event outputs is refused as not an input.**
 #[test]
 fn set_routes_from_a_node_that_is_not_an_input_is_refused() {
     let (mut s, _input) = session();
-    let mute = s.graph().add(ForkByClone(Mute));
-    let lead = s.graph().add(ForkByClone(Sink));
-    let rule = MidiRouteRule::new().to(lead.erase());
-    let refused = s.midi().set_routes(mute.erase(), [&rule], None, Some);
+    let ([lead], [mute]) = declare(&mut s, ["lead"], ["mute"]);
+    let rule = MidiRouteRule::new().to(lead);
+    let refused = s.midi().set_routes(mute, [&rule], None, Some);
     assert!(
-        matches!(refused, Err(MidiError::NotAnInput(n)) if n == mute.erase()),
+        matches!(refused, Err(MidiError::NotAnInput(n)) if n == mute),
         "{refused:?}"
     );
 }

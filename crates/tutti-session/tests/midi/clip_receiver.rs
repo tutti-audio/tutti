@@ -2,45 +2,66 @@
 //! setup (`MidiClipControls::receiver_changed`): the session raises it when the
 //! commit that holds the new edge is sent, and for a sink replaced at its key.
 
-use crate::common::{Seen, blocks, headed_clip, offline, play, program, tap, tick, volume};
+use crate::common::{
+    Seen, Tap, blocks, headed_clip, offline, play, program, tap, tap_key, taps, tick, volume,
+};
 use std::sync::Arc;
-use tutti_graph::{EventInputPort, Fade, NodeKey};
+use tutti_graph::{ForkByClone, NodeKey};
 use tutti_midi_runtime::{MidiClipConfig, MidiClipNode};
 use tutti_music::MeterMap;
-use tutti_session::{Feeder, Key, LoadedTrack, Replacement, Session};
+use tutti_session::{
+    Declarations, Graph, Key, LoadedTrack, Mention, NodeDecl, Session, WireStart as _,
+};
 use tutti_tempo::TempoMap;
 use tutti_timeline::ProjectMeter;
 use tutti_ump::Ump;
-use tutti_units::{Beat, Bpm, SampleRate, Samples};
+use tutti_units::{Beat, Bpm, SampleRate};
 
 /// Frames in one block of `blocks`.
 const BLOCK: u64 = 512;
 
+/// The clip node feeding tap A (and tap B, when `to_b`), declared under
+/// "clip", "a" and "b" over the taps' records. `cut` swaps tap A with no fade.
+fn nodes(a: &Seen, b: &Seen, to_b: bool, cut: bool) -> Declarations<&'static str, Graph> {
+    let mut d = Declarations::default();
+    let a_node = NodeDecl::new("a", ForkByClone(Tap(a.clone())));
+    d.extend([if cut { a_node.unfaded() } else { a_node }]);
+    d.extend([NodeDecl::new("b", ForkByClone(Tap(b.clone())))]);
+    d.extend([NodeDecl::new("clip", MidiClipConfig::default())]);
+    d.extend([Mention::new("clip")
+        .event_output(0)
+        .connect(Mention::new("a").event_input(0))]);
+    if to_b {
+        d.extend([Mention::new("clip")
+            .event_output(0)
+            .connect(Mention::new("b").event_input(0))]);
+    }
+    d
+}
+
 /// The clip node feeding tap A, and both taps' logs.
 fn rig() -> (Session, Key<MidiClipNode>, (NodeKey, Seen), (NodeKey, Seen)) {
     let mut s = offline();
-    let a = tap(&mut s);
-    let b = tap(&mut s);
-    let clip = s.graph().add(MidiClipNode::from(MidiClipConfig::default()));
+    let (a_seen, b_seen) = (Seen::new(), Seen::new());
+    s.patch(nodes(&a_seen, &b_seen, false, false))
+        .expect("patches");
+    let clip = s.key::<MidiClipConfig>(&"clip").expect("declared");
     s.set(clip.events().to(headed_clip())).expect("sets");
-    s.graph()
-        .set_feed(a.0, Feeder::Declared, vec![clip.event_output(0)])
-        .expect("tap A is there");
+    let (a, b) = (tap_key(&s, "a"), tap_key(&s, "b"));
     let _ = s.update();
-    // The feed's own telling lands at the next update, while stopped, where
+    // The wire's own telling lands at the next update, while stopped, where
     // it adds nothing: a later telling is then only about what a test wires.
     blocks(&mut s, 1);
     let _ = s.update();
-    (s, clip, a, b)
+    (s, clip, (a, a_seen), (b, b_seen))
 }
 
 /// Frame of the transport's start: the one stopped block `rig` renders.
 const START: u64 = BLOCK;
 
-fn wire(s: &mut Session, clip: Key<MidiClipNode>, to: NodeKey) {
-    s.graph()
-        .connect(clip.event_output(0), EventInputPort::new(to, 0))
-        .expect("both ends are there");
+/// Wires the clip to tap B as well.
+fn wire(s: &mut Session, a: &Seen, b: &Seen) {
+    s.patch(nodes(a, b, true, false)).expect("patches");
     let _ = s.update();
 }
 
@@ -57,7 +78,7 @@ fn heard(seen: &Seen) -> Vec<(u64, Ump)> {
 /// it.
 #[test]
 fn a_clip_wired_to_a_second_receiver_while_playing_sends_it_the_setup() {
-    let (mut s, clip, a, b) = rig();
+    let (mut s, _clip, a, b) = rig();
     play(&s);
     blocks(&mut s, 2);
     assert_eq!(
@@ -70,7 +91,7 @@ fn a_clip_wired_to_a_second_receiver_while_playing_sends_it_the_setup() {
     );
     assert_eq!(heard(&b.1), vec![]);
 
-    wire(&mut s, clip, b.0);
+    wire(&mut s, &a.1, &b.1);
     blocks(&mut s, 1);
     assert_eq!(heard(&b.1), vec![], "applied, the clip not yet told");
     let _ = s.update();
@@ -98,9 +119,9 @@ fn a_clip_wired_to_a_second_receiver_while_playing_sends_it_the_setup() {
 /// header to both.**
 #[test]
 fn a_clip_wired_to_a_second_receiver_while_stopped_sends_nothing_until_the_start() {
-    let (mut s, clip, a, b) = rig();
+    let (mut s, _clip, a, b) = rig();
     blocks(&mut s, 2);
-    wire(&mut s, clip, b.0);
+    wire(&mut s, &a.1, &b.1);
     blocks(&mut s, 2);
     let _ = s.update();
     blocks(&mut s, 1);
@@ -118,15 +139,15 @@ fn a_clip_wired_to_a_second_receiver_while_stopped_sends_nothing_until_the_start
 /// from the start, and the second `connect` is not a new receiver.
 #[test]
 fn re_adding_an_existing_edge_sends_no_setup() {
-    let (mut s, clip, _a, b) = rig();
-    wire(&mut s, clip, b.0);
+    let (mut s, _clip, a, b) = rig();
+    wire(&mut s, &a.1, &b.1);
     blocks(&mut s, 1);
     let _ = s.update();
     play(&s);
     blocks(&mut s, 2);
     let before = heard(&b.1);
     assert_eq!(before.iter().filter(|e| e.1 == program(1)).count(), 1);
-    wire(&mut s, clip, b.0);
+    wire(&mut s, &a.1, &b.1);
     blocks(&mut s, 1);
     let _ = s.update();
     blocks(&mut s, 2);
@@ -137,23 +158,18 @@ fn re_adding_an_existing_edge_sends_no_setup() {
 /// the setup, and gets it on the block after the update that collects the swap.
 #[test]
 fn a_sink_replaced_at_its_key_while_the_clip_plays_gets_the_setup() {
-    let (mut s, _clip, a, _b) = rig();
+    let (mut s, _clip, _a, b) = rig();
     play(&s);
     blocks(&mut s, 2);
-    let fresh = crate::common::Tap(a.1.clone());
-    s.graph()
-        .replace(
-            a.0,
-            Replacement::new(fresh).fade(Fade::new(Samples::new(0))),
-        )
-        .expect("tap A is there");
+    let fresh = Seen::new();
+    s.patch(nodes(&fresh, &b.1, false, true)).expect("patches");
     let _ = s.update();
     blocks(&mut s, 1);
     let _ = s.update();
     blocks(&mut s, 1);
     let at = START + 3 * BLOCK;
     assert_eq!(
-        heard(&a.1)[3..],
+        heard(&fresh),
         [(at, program(1)), (at, volume()), (at, program(5))]
     );
 }
@@ -171,14 +187,11 @@ fn the_setup_is_sent_after_the_executor_applied_the_wiring() {
         .block_dates(tutti_session::BlockDates::Frames)
         .build()
         .expect("builds");
-    let heard_b = Seen::new();
-    let a = s.graph().add(crate::common::Tap(Seen::new())).erase();
-    let b = s.graph().add(crate::common::Tap(heard_b.clone())).erase();
-    let clip = s.graph().add(MidiClipNode::from(MidiClipConfig::default()));
+    let (heard_a, heard_b) = (Seen::new(), Seen::new());
+    s.patch(nodes(&heard_a, &heard_b, false, false))
+        .expect("patches");
+    let clip = s.key::<MidiClipConfig>(&"clip").expect("declared");
     s.set(clip.events().to(headed_clip())).expect("sets");
-    s.graph()
-        .set_feed(a, Feeder::Declared, vec![clip.event_output(0)])
-        .expect("tap A is there");
     let _ = s.update();
     s.locate(Beat::new(0.01)).expect("room");
     play(&s);
@@ -188,9 +201,8 @@ fn the_setup_is_sent_after_the_executor_applied_the_wiring() {
     // the clip is yet to be told of.
     let _ = s.update();
     tick(&mut s);
-    s.graph()
-        .connect(clip.event_output(0), EventInputPort::new(b, 0))
-        .expect("both ends are there");
+    s.patch(nodes(&heard_a, &heard_b, true, false))
+        .expect("patches");
     let _ = s.update();
     tick(&mut s);
     assert_eq!(
@@ -229,19 +241,16 @@ fn a_played_tracks_target_replaced_at_its_key_gets_the_setup() {
     blocks(&mut s, 2);
     let heard_before = heard(&seen).len();
     assert_eq!(heard_before, 3, "header, header, chase at the start");
-    s.graph()
-        .replace(
-            target,
-            Replacement::new(crate::common::Tap(seen.clone())).fade(Fade::new(Samples::new(0))),
-        )
-        .expect("the target is there");
+    let fresh = Seen::new();
+    s.patch(NodeDecl::new("tap", ForkByClone(Tap(fresh.clone()))).unfaded())
+        .expect("patches");
     let _ = s.update();
     blocks(&mut s, 1);
     let _ = s.update();
     blocks(&mut s, 1);
     let at = START + 3 * BLOCK;
     assert_eq!(
-        heard(&seen)[heard_before..],
+        heard(&fresh),
         [(at, program(1)), (at, volume()), (at, program(5))]
     );
 }
@@ -252,8 +261,7 @@ fn a_played_tracks_target_replaced_at_its_key_gets_the_setup() {
 #[test]
 fn a_played_clip_retargeted_while_playing_sends_the_new_target_the_setup() {
     let mut s = offline();
-    let (first, first_seen) = tap(&mut s);
-    let (second, second_seen) = tap(&mut s);
+    let [(first, first_seen), (second, second_seen)] = taps(&mut s, ["a", "b"]);
     s.midi().play_track(first, &track()).expect("plays");
     let _ = s.update();
     blocks(&mut s, 1);
