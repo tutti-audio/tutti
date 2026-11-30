@@ -3,8 +3,12 @@
 //! removal, modulation and reclaim calls; its submodules hold the rest of its
 //! methods by job.
 
+#[cfg(test)]
+mod click_tests;
 mod declared;
 mod event;
+#[cfg(test)]
+mod graph_tests;
 mod main_output;
 mod names;
 pub(crate) mod parts;

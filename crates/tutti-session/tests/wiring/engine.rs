@@ -1,10 +1,12 @@
-//! The engine an offline session builds, rendered from the builder's own
-//! wiring (the click it inserts).
+//! The engine an offline session builds, rendered through declared nodes: a
+//! sampler voice in time, the load and block counts, the output meter and the
+//! taps, a re-rate, and what the device can take. (The click the builder
+//! inserts is a session-owned node, tested in `session::click_tests`.)
 //!
-//! Each test stands on analytic figures (onset frames, the tone a dry voice
-//! reads, a pitched voice's fifth up) and on what needs no oracle (a voice's
-//! render at two block sizes, which a voice's frames do not depend on). No
-//! test pins a past render.
+//! Each test stands on analytic figures (the tone a dry voice reads, a pitched
+//! voice's fifth up) and on what needs no oracle (a voice's render at two
+//! block sizes, which a voice's frames do not depend on). No test pins a past
+//! render.
 
 #[cfg(feature = "export")]
 use crate::bounced::{bounced, first_frames};
@@ -19,179 +21,46 @@ use tutti_graph::ForkByClone;
 
 use tutti_buffers::ChannelLayout;
 use tutti_buffers::InterleavedMut;
-use tutti_graph::{TapAlign, TapOptions};
-use tutti_music::{MeterChange, MeterMap, TimeSignature};
-use tutti_nodes::MetronomeMode;
+use tutti_graph::TapAlign;
 use tutti_nodes::testing::Const;
-use tutti_session::{CloseError, MainOutput, MissingSource, OutputPort, Session};
+use tutti_session::{
+    CloseError, Graph, IntoPatch, KeyError, MainOutput, Mention, MissingSource, NodeDecl, Session,
+    TapEndError, WireStart as _,
+};
 use tutti_timeline::MotionCommand;
-use tutti_units::{Amplitude, Beat, SampleRate, Samples};
+use tutti_units::{Beat, SampleRate, Samples};
 
 const RATE: f64 = 48_000.0;
 
-/// An offline session at `RATE`, stereo, graph blocks of up to 1 024 frames
-/// (the live engine's `LIVE_MAX_BLOCK`).
+/// `config` declared under "src" and wired, unfaded, to the main output.
+fn to_main<C>(config: C) -> impl IntoPatch<&'static str, Graph>
+where
+    NodeDecl<&'static str, C>: IntoPatch<&'static str, Graph>,
+{
+    (
+        NodeDecl::new("src", config),
+        Mention::new("src").connect(MainOutput).unfaded(),
+    )
+}
+
+/// A mono constant `level`, declared under "src" and wired to the main output:
+/// both channels read it.
+fn level(level: f32) -> impl IntoPatch<&'static str, Graph> {
+    to_main(ForkByClone(Const::mono(level)))
+}
+
 /// `frames` stereo frames of `s` in `block`-frame device blocks, the
-/// transport rolling from the first block, and (with `seek`) a locate to
-/// beat 0.75 between two blocks past the first 60 000 frames.
-fn run(s: &mut Session, frames: usize, block: usize, seek: bool) -> Vec<f32> {
-    let transport = s.transport_handle();
-    transport.play().expect("room");
+/// transport rolling from the first block.
+fn run(s: &mut Session, block: usize, frames: usize) -> Vec<f32> {
+    s.transport_handle().play().expect("room");
     let mut out = Vec::with_capacity(frames * 2);
     let mut buf = vec![0.0f32; block * 2];
-    let mut located = !seek;
-    while out.len() < frames * 2 {
-        // A seek between two blocks, past the first second: the beat clock
-        // has to follow the transport, not just count frames.
-        if !located && out.len() >= 2 * 60_000 {
-            located = true;
-            transport
-                .schedule(
-                    tutti_units::At::NextBlock,
-                    MotionCommand::Locate {
-                        beat: tutti_units::Beat::new(0.75),
-                        fade: tutti_timeline::FadeOut::Immediate,
-                        then: tutti_timeline::AfterLocate::Keep,
-                    },
-                )
-                .expect("room");
-        }
+    for _ in 0..frames.div_ceil(block) {
         s.render(&mut InterleavedMut::new(&mut buf, ChannelLayout::STEREO).unwrap());
         out.extend_from_slice(&buf);
     }
     out.truncate(frames * 2);
     out
-}
-
-/// The session's click at full volume on every beat, on both main
-/// outputs, rolling from the first block: `frames` stereo frames in
-/// 512-frame device blocks, with a seek past the first second.
-///
-/// The click has no inputs: it reads its block's `Env`.
-fn render_click(frames: usize) -> Vec<f32> {
-    let mut s = offline_48k();
-    s.set((
-        s.click().mode().to(MetronomeMode::Always),
-        s.click().volume().to(Amplitude::new(1.0)),
-    ))
-    .unwrap();
-    let click = s.click_node().expect("the builder inserts the click");
-    for port in 0..2 {
-        s.graph()
-            .set_sources(MainOutput::channel(port), [OutputPort::new(click, port)])
-            .unwrap()
-            .unfaded();
-    }
-    let _ = s.update();
-    run(&mut s, frames, 512, true)
-}
-
-/// Frames on which the left channel starts sounding after two silent frames (or the
-/// start). One zero frame is not silence: a click's sine reads an exact zero where its
-/// phase wraps to a whole cycle. A sine below a quarter of the rate never reads two exact
-/// zeros in a row, so two silent frames are silence.
-fn onsets(stereo: &[f32]) -> Vec<usize> {
-    let left: Vec<f32> = stereo.iter().step_by(2).copied().collect();
-    (1..left.len())
-        .filter(|&f| left[f] != 0.0 && left[f.saturating_sub(2)..f].iter().all(|&x| x == 0.0))
-        .chain((left.first().is_some_and(|&x| x != 0.0)).then_some(0))
-        .collect()
-}
-
-/// **The builder's engine clicks on every beat, across a seek.** The click reads the
-/// beat of every frame from its block's `Env` (the transport the engine's
-/// own `TransportClock` reports). The transport starts before the first
-/// block, so the play gate opens on the first frame.
-///
-/// The onsets, analytically: at 120 BPM a beat is 24 000 frames, the seek
-/// lands on the 118th 512-frame block (frame 60 416) at beat 0.75, and the
-/// next beat is a quarter beat (6 000 frames) later; a click is heard from
-/// the frame after its beat (its first sample is `sin(0)`). The locate
-/// itself clicks too (60 417): it moves the whole beat from 2 to 0, which
-/// the click takes for a new beat.
-#[test]
-fn the_click_sounds_on_every_beat_across_the_seek() {
-    let frames = 3 * RATE as usize;
-    let rendered = render_click(frames);
-    assert_eq!(
-        onsets(&rendered),
-        vec![1, 24_001, 48_001, 60_417, 66_417, 90_417, 114_417, 138_417],
-        "a click on every beat, across the seek"
-    );
-}
-
-/// The session's click at full volume on both outputs under `meter`,
-/// rolling from beat 5 (the click is `render_click`'s), `frames` stereo
-/// frames in 512-frame device blocks.
-fn render_click_under(meter: MeterMap, frames: usize) -> Vec<f32> {
-    let mut s = offline_48k();
-    s.set((
-        s.click().mode().to(MetronomeMode::Always),
-        s.click().volume().to(Amplitude::new(1.0)),
-        s.transport_handle().meter().to(meter),
-    ))
-    .unwrap();
-    let click = s.click_node().expect("the builder inserts the click");
-    for port in 0..2 {
-        s.graph()
-            .set_sources(MainOutput::channel(port), [OutputPort::new(click, port)])
-            .unwrap()
-            .unfaded();
-    }
-    let _ = s.update();
-    s.transport_handle()
-        .schedule(
-            tutti_units::At::NextBlock,
-            MotionCommand::play_from(Beat::new(5.0)),
-        )
-        .expect("room");
-    let mut out = Vec::with_capacity(frames * 2);
-    let mut buf = vec![0.0f32; 512 * 2];
-    while out.len() < frames * 2 {
-        s.render(&mut InterleavedMut::new(&mut buf, ChannelLayout::STEREO).unwrap());
-        out.extend_from_slice(&buf);
-    }
-    out.truncate(frames * 2);
-    out
-}
-
-/// **The session's click accents the bar the project's meter changes to, on
-/// the change's frame.** Rolling from beat 5 under 4/4 then 3/4 from beat
-/// 6.5 at 120 BPM and 48 kHz (24 000 frames a beat): clicks on beats 5 and 6,
-/// then a bar begins at 6.5 (frame 36 000, mid-block) and is accented, 7.5
-/// and 8.5 are its other beats, and 9.5 begins the next bar. Each is heard a
-/// frame after its beat (its first sample is `sin(0)`); an accent peaks at
-/// 1.0 and the others at 0.7.
-#[test]
-fn the_session_click_accents_follow_the_project_meter_from_its_change() {
-    let meter = MeterMap::new([
-        MeterChange::new(Beat::new(0.0), TimeSignature::of(4, 4)),
-        MeterChange::new(Beat::new(6.5), TimeSignature::of(3, 4)),
-    ]);
-    let rendered = render_click_under(meter, 120_000);
-    let got = onsets(&rendered);
-    assert_eq!(got, vec![1, 24_001, 36_001, 60_001, 84_001, 108_001]);
-    let left: Vec<f32> = rendered.iter().step_by(2).copied().collect();
-    let accents: Vec<bool> = got
-        .iter()
-        .map(|&f| {
-            left[f..f + 1_440]
-                .iter()
-                .fold(0.0f32, |m, x| m.max(x.abs()))
-                > 0.85
-        })
-        .collect();
-    assert_eq!(accents, [false, false, true, false, false, true]);
-}
-
-/// **The graph runs at the rate it was built at.** At 120 BPM and 48 kHz
-/// the click lands every 24 000 frames. Every unit inserted is prepared at
-/// the graph's rate, so a graph left at its 44.1 kHz default would click
-/// every 22 050 frames.
-#[test]
-fn the_graph_runs_at_the_rate_it_was_built_at() {
-    let on = onsets(&render_click(50_000));
-    assert_eq!(on, vec![1, 24_001, 48_001]);
 }
 
 /// **The transport converts at the session's rate.** Its rate is not the
@@ -219,9 +88,9 @@ fn tone_at(i: usize) -> f32 {
 
 /// One sampler voice on a second of the tone, placed at beat 0 and pitched
 /// by `cents`. It reads the transport from its blocks' `Env`.
-fn voice(cents: f64) -> tutti_sampler::VoicePool<f32> {
+fn voice(cents: f64) -> tutti_sampler::VoicePoolConfig<f32> {
     use tutti_sampler::testing::placed_config;
-    use tutti_sampler::{SlotId, VoiceNodeConfig, VoicePool, VoicePoolConfig, VoiceWindow};
+    use tutti_sampler::{SlotId, VoiceNodeConfig, VoicePoolConfig, VoiceWindow};
     let mut wave = tutti_buffers::Wave::new(1, SampleRate::of(RATE));
     for i in 0..RATE as usize {
         wave.append(Interleaved::new(&[tone_at(i)], wave.layout()).unwrap())
@@ -235,7 +104,7 @@ fn voice(cents: f64) -> tutti_sampler::VoicePool<f32> {
         .expect("a finite gain and a nonempty width")
         .pitch(tutti_units::Cents::new(cents));
     let config = VoicePoolConfig::new(ChannelLayout::STEREO).expect("a stereo pool");
-    VoicePool::from(config.row(SlotId(1), row).expect("a row in the table"))
+    config.row(SlotId(1), row).expect("a row in the table")
 }
 
 /// An offline session with one sampler voice ([`voice`]) on both main
@@ -243,42 +112,9 @@ fn voice(cents: f64) -> tutti_sampler::VoicePool<f32> {
 /// frames in `block`-frame device blocks.
 fn render_voice(cents: f64, frames: usize, block: usize) -> Vec<f32> {
     let mut s = offline_48k();
-    let voice = s.graph().add(voice(cents));
-    for port in 0..2 {
-        s.graph()
-            .set_sources(MainOutput::channel(port), [OutputPort::new(voice, port)])
-            .unwrap()
-            .unfaded();
-    }
+    s.patch(to_main(voice(cents))).expect("patches");
     let _ = s.update();
-    run(&mut s, frames, block, false)
-}
-
-/// The dominant frequency of `x[from..]` between 500 and 900 Hz: the peak
-/// of its Hann-windowed spectrum, scanned in quarter-hertz steps. A
-/// tolerance check on it is portable (a last-ulp libm difference moves no
-/// peak).
-fn dominant_frequency(x: &[f32], from: usize, rate: f64) -> f64 {
-    use std::f64::consts::TAU;
-    let w = &x[from..];
-    let n = w.len() as f64;
-    let mut best = (0.0, 0.0);
-    let mut f = 500.0;
-    while f < 900.0 {
-        let (mut re, mut im) = (0.0f64, 0.0f64);
-        for (i, &s) in w.iter().enumerate() {
-            let hann = 0.5 - 0.5 * (TAU * i as f64 / n).cos();
-            let p = TAU * f * i as f64 / rate;
-            re += f64::from(s) * hann * p.cos();
-            im -= f64::from(s) * hann * p.sin();
-        }
-        let m = re * re + im * im;
-        if m > best.1 {
-            best = (f, m);
-        }
-        f += 0.25;
-    }
-    best.0
+    run(&mut s, block, frames)
 }
 
 /// **A sampler voice plays in time through the builder's engine**, at
@@ -308,7 +144,7 @@ fn a_voice_plays_in_time(block: usize) {
             // thousand frames, within 1% (a semitone is 6%).
             let left: Vec<f32> = rendered.iter().step_by(2).copied().collect();
             let want = 440.0 * 2f64.powf(7.0 / 12.0);
-            let got = dominant_frequency(&left, 4_096, RATE);
+            let got = dominant_frequency(&left, 4_096);
             assert!(
                 (got - want).abs() < want * 1e-2,
                 "{block}-frame blocks: {got} Hz, a fifth up is {want} Hz"
@@ -339,6 +175,38 @@ fn a_voice_plays_in_time_at_every_device_block_size() {
     }
 }
 
+/// The dominant frequency of `x[from..]` between 500 and 900 Hz: the peak
+/// of its Hann-windowed spectrum, scanned in quarter-hertz steps. A
+/// tolerance check on it is portable (a last-ulp libm difference moves no
+/// peak).
+fn dominant_frequency(x: &[f32], from: usize) -> f64 {
+    use std::f64::consts::TAU;
+    let w = &x[from..];
+    let n = w.len() as f64;
+    let power = |f: f64| {
+        let (re, im) = w
+            .iter()
+            .enumerate()
+            .fold((0.0f64, 0.0f64), |(re, im), (i, &s)| {
+                let hann = 0.5 - 0.5 * (TAU * i as f64 / n).cos();
+                let phase = TAU * f * i as f64 / RATE;
+                (
+                    re + f64::from(s) * hann * phase.cos(),
+                    im - f64::from(s) * hann * phase.sin(),
+                )
+            });
+        re * re + im * im
+    };
+    (0..1_600)
+        .map(|quarter| 500.0 + f64::from(quarter) * 0.25)
+        .map(|f| (f, power(f)))
+        .fold(
+            (0.0, 0.0),
+            |best, now| if now.1 > best.1 { now } else { best },
+        )
+        .0
+}
+
 /// An offline session's [`Session::render`] feeds its load and block counts,
 /// one block per call.
 #[test]
@@ -359,15 +227,7 @@ fn an_offline_render_feeds_the_load_and_the_block_counts() {
 fn an_offline_render_feeds_the_main_output_meter() {
     let mut s = offline_48k();
     let mut meter = s.take_main_output_meter().expect("declared at the build");
-    let dc = s.graph().add(ForkByClone(Const::mono(0.5)));
-    s.graph()
-        .set_sources(MainOutput::channel(0), [OutputPort::new(dc, 0)])
-        .unwrap()
-        .unfaded();
-    s.graph()
-        .set_sources(MainOutput::channel(1), [OutputPort::new(dc, 0)])
-        .unwrap()
-        .unfaded();
+    s.patch(level(0.5)).unwrap();
     let _ = s.update();
     let mut block = vec![0.0f32; 128 * 2];
     s.render(&mut InterleavedMut::new(&mut block, ChannelLayout::STEREO).unwrap());
@@ -377,83 +237,64 @@ fn an_offline_render_feeds_the_main_output_meter() {
     assert_eq!(r[0].frames, Samples::new(128));
 }
 
-/// Opening a tap or a meter on a source the graph lacks is refused, with the
-/// source named, and opens nothing; a node no graph holds is `MissingSource::Node`.
-/// A node inserted since the last update is accepted (the edited graph is
-/// what is checked).
+/// Opening a tap or a meter on an end the session lacks is refused, with the
+/// end named, and opens nothing: an undeclared key is `KeyError::Undeclared`,
+/// a port its node lacks is `MissingSource::Port`. A node declared since the
+/// last update is accepted (the edited graph is what is checked).
 #[test]
 fn opening_a_tap_or_meter_on_a_missing_source_is_refused() {
     let mut s = offline_48k();
-    let a = s.graph().add(ForkByClone(Const::mono(0.5)));
-    let ghost = tutti_graph::NodeKey(0xdead);
+    s.patch(level(0.5)).unwrap();
     assert_eq!(
-        s.graph()
-            .meters()
-            .open(&[OutputPort::new(ghost, 0)], TapAlign::Raw)
+        s.open_meter(&[Mention::new("ghost").output(0)], TapAlign::Raw)
             .err(),
-        Some(MissingSource::Node { node: ghost })
+        Some(TapEndError::Key(KeyError::Undeclared("ghost")))
     );
-    assert_eq!(
-        s.graph()
-            .taps()
-            .open_ports(
-                &[OutputPort::new(a, 1)],
-                TapOptions::new(Samples::new(64)).align(TapAlign::Raw)
-            )
-            .err(),
-        Some(MissingSource::Port {
-            node: a.erase(),
-            port: 1,
-            width: 1
-        })
+    let missing = s
+        .open_tap(
+            &[Mention::new("src").output(1)],
+            tutti_graph::TapOptions::new(Samples::new(64)).align(TapAlign::Raw),
+        )
+        .err();
+    assert!(
+        matches!(
+            missing,
+            Some(TapEndError::Missing(MissingSource::Port {
+                port: 1,
+                width: 1,
+                ..
+            }))
+        ),
+        "{missing:?}"
     );
-    // An output cannot be wired to a missing port in the first place: the
-    // wiring call refuses it and the output tap has nothing to refuse.
-    assert_eq!(
-        s.graph()
-            .set_sources(MainOutput::channel(0), [OutputPort::new(a, 5)])
-            .err(),
-        Some(tutti_session::ConnectError::NoSuchOutPort(OutputPort::new(
-            a, 5
-        )))
-    );
-    s.graph()
-        .set_sources(MainOutput::channel(0), [OutputPort::new(a, 0)])
-        .unwrap()
-        .unfaded();
-    s.graph()
-        .meters()
-        .open(&[OutputPort::new(a, 0)], TapAlign::Raw)
+    s.open_meter(&[Mention::new("src").output(0)], TapAlign::Raw)
         .expect("it exists, uncommitted");
     s.open_main_output_tap(Samples::new(64))
         .expect("the outputs exist");
 }
 
-/// A track meter declared on a node's port reads that node, through `Graph`;
-/// a second meter on the same port is its own consumer; and removing the node
-/// leaves the channel on silence while the graph still commits. A dropped
-/// reader's meter is closed by the Reclaim phase and its op leaves the plan.
+/// A track meter declared on a node's port reads that node; a second meter on
+/// the same port is its own consumer; and removing a node leaves the channel
+/// on silence while the graph still commits.
 #[test]
 fn a_track_meter_reads_a_nodes_port_and_goes_with_the_node() {
     let mut s = offline_48k();
-    let a = s.graph().add(ForkByClone(Const::mono(0.5)));
-    let b = s.graph().add(ForkByClone(Const::mono(0.25)));
-    s.graph()
-        .set_sources(MainOutput::channel(0), [OutputPort::new(a, 0)])
-        .unwrap()
-        .unfaded();
+    let patch = |with_b: bool| {
+        (
+            NodeDecl::new("a", ForkByClone(Const::mono(0.5))),
+            with_b.then(|| NodeDecl::new("b", ForkByClone(Const::mono(0.25)))),
+            Mention::new("a").connect(MainOutput).unfaded(),
+        )
+    };
+    s.patch(patch(true)).unwrap();
     // The meters are the only edit of the second update.
     let _ = s.update();
     let mut track = s
-        .graph()
-        .meters()
-        .open(&[OutputPort::new(a, 0)], TapAlign::Raw)
+        .open_meter(&[Mention::new("a").output(0)], TapAlign::Raw)
         .expect("the sources exist");
     let mut other = s
-        .graph()
-        .meters()
-        .open(
-            &[OutputPort::new(a, 0), OutputPort::new(b, 0)],
+        .open_meter(
+            &[Mention::new("a").output(0), Mention::new("b").output(0)],
             TapAlign::Raw,
         )
         .expect("the sources exist");
@@ -467,7 +308,7 @@ fn a_track_meter_reads_a_nodes_port_and_goes_with_the_node() {
     let o = other.read();
     assert_eq!((o[0].peak.get(), o[1].peak.get()), (0.5, 0.25));
 
-    s.remove(b).unwrap();
+    s.patch(patch(false)).unwrap();
     let _ = s.update();
     s.render(&mut InterleavedMut::new(&mut block, ChannelLayout::STEREO).unwrap());
     let o = other.read();
@@ -480,11 +321,10 @@ fn a_track_meter_reads_a_nodes_port_and_goes_with_the_node() {
 #[test]
 fn a_dropped_meter_reader_leaves_the_plan_at_the_reclaim_phase() {
     let mut s = offline_48k();
-    let a = s.graph().add(ForkByClone(Const::mono(0.5)));
+    s.patch(level(0.5)).unwrap();
+    let _ = s.update();
     let track = s
-        .graph()
-        .meters()
-        .open(&[OutputPort::new(a, 0)], TapAlign::Raw)
+        .open_meter(&[Mention::new("src").output(0)], TapAlign::Raw)
         .expect("the sources exist");
     assert_eq!(committed(&s.update()), 1, "the meter's plan");
     drop(track);
@@ -504,11 +344,11 @@ fn a_dropped_meter_reader_leaves_the_plan_at_the_reclaim_phase() {
 #[test]
 fn closing_a_meter_names_one_that_is_not_open() {
     let mut s = offline_48k();
-    let a = s.graph().add(ForkByClone(Const::mono(0.5)));
+    s.patch(level(0.5)).unwrap();
+    let _ = s.update();
+    let end = [Mention::new("src").output(0)];
     let track = s
-        .graph()
-        .meters()
-        .open(&[OutputPort::new(a, 0)], TapAlign::Raw)
+        .open_meter(&end, TapAlign::Raw)
         .expect("the sources exist");
     let _ = s.update();
 
@@ -525,9 +365,7 @@ fn closing_a_meter_names_one_that_is_not_open() {
     );
 
     let dropped = s
-        .graph()
-        .meters()
-        .open(&[OutputPort::new(a, 0)], TapAlign::Raw)
+        .open_meter(&end, TapAlign::Raw)
         .expect("the sources exist");
     let id = dropped.id();
     let _ = s.update();
@@ -562,11 +400,8 @@ fn closing_the_heard_tap_with_none_open_is_a_no_op() {
 #[test]
 fn an_offline_render_feeds_an_output_tap() {
     let mut s = offline_48k();
-    let dc = s.graph().add(ForkByClone(Const::mono(0.5)));
-    s.graph()
-        .set_sources(MainOutput::channel(0), [OutputPort::new(dc, 0)])
-        .unwrap()
-        .unfaded();
+    s.patch(to_main(ForkByClone(Const::frame(&[0.5, 0.0]))))
+        .unwrap();
     // The tap is the only edit of the second update.
     let _ = s.update();
     let mut tap = s
@@ -596,22 +431,21 @@ fn an_offline_render_feeds_an_output_tap() {
 #[test]
 fn an_output_tap_follows_a_rewired_output() {
     let mut s = offline_48k();
-    let a = s.graph().add(ForkByClone(Const::mono(0.5)));
-    let b = s.graph().add(ForkByClone(Const::mono(0.25)));
-    s.graph()
-        .set_sources(MainOutput::channel(0), [OutputPort::new(a, 0)])
-        .unwrap()
-        .unfaded();
+    let patch = |from: &'static str| {
+        (
+            NodeDecl::new("a", ForkByClone(Const::mono(0.5))),
+            NodeDecl::new("b", ForkByClone(Const::mono(0.25))),
+            Mention::new(from).connect(MainOutput).unfaded(),
+        )
+    };
+    s.patch(patch("a")).unwrap();
     let mut tap = s
         .open_main_output_tap(Samples::new(1_024))
         .expect("the sources exist");
     let _ = s.update();
     let mut block = vec![0.0f32; 64 * 2];
     s.render(&mut InterleavedMut::new(&mut block, ChannelLayout::STEREO).unwrap());
-    s.graph()
-        .set_sources(MainOutput::channel(0), [OutputPort::new(b, 0)])
-        .unwrap()
-        .unfaded();
+    s.patch(patch("b")).unwrap();
     let _ = s.update();
     s.render(&mut InterleavedMut::new(&mut block, ChannelLayout::STEREO).unwrap());
 
@@ -646,6 +480,7 @@ fn a_dropped_reader_leaves_the_plan_at_the_reclaim_phase() {
 
 /// A source that plays 0.5 only while the transport rolls, as every
 /// transport-gated source (a clip, a click, a sampler voice) does.
+#[derive(Clone, PartialEq)]
 struct Gated;
 
 impl tutti_graph::Node for Gated {
@@ -688,15 +523,7 @@ impl tutti_graph::Node for Gated {
 fn a_tap_steps_at_a_transport_stop_where_the_output_fades() {
     use tutti_units::{At, Frame};
     let mut s = offline_48k();
-    let gate = s.graph().add(tutti_graph::Unforkable(Gated));
-    s.graph()
-        .set_sources(MainOutput::channel(0), [OutputPort::new(gate, 0)])
-        .unwrap()
-        .unfaded();
-    s.graph()
-        .set_sources(MainOutput::channel(1), [OutputPort::new(gate, 0)])
-        .unwrap()
-        .unfaded();
+    s.patch(to_main(ForkByClone(Gated))).unwrap();
     let mut tap = s
         .open_main_output_tap(Samples::new(16_384))
         .expect("the sources exist");
@@ -753,15 +580,7 @@ fn a_tap_steps_at_a_transport_stop_where_the_output_fades() {
 fn the_heard_tap_carries_the_fade_at_a_stop() {
     use tutti_units::{At, Frame};
     let mut s = offline_48k();
-    let gate = s.graph().add(tutti_graph::Unforkable(Gated));
-    s.graph()
-        .set_sources(MainOutput::channel(0), [OutputPort::new(gate, 0)])
-        .unwrap()
-        .unfaded();
-    s.graph()
-        .set_sources(MainOutput::channel(1), [OutputPort::new(gate, 0)])
-        .unwrap()
-        .unfaded();
+    s.patch(to_main(ForkByClone(Gated))).unwrap();
     let mut plan = s
         .open_main_output_tap(Samples::new(16_384))
         .expect("the sources exist");
@@ -819,15 +638,7 @@ fn the_heard_tap_carries_the_fade_at_a_stop() {
 #[test]
 fn render_feeds_the_heard_tap_and_a_fork_does_not() {
     let mut s = offline_48k();
-    let dc = s.graph().add(ForkByClone(Const::mono(0.5)));
-    s.graph()
-        .set_sources(MainOutput::channel(0), [OutputPort::new(dc, 0)])
-        .unwrap()
-        .unfaded();
-    s.graph()
-        .set_sources(MainOutput::channel(1), [OutputPort::new(dc, 0)])
-        .unwrap()
-        .unfaded();
+    s.patch(level(0.5)).unwrap();
     let _ = s.update();
     let first = s.open_heard_tap(Samples::new(8));
     // The latest open wins: the first reader ends.
