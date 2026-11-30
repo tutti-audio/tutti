@@ -1,13 +1,15 @@
 //! A session on the system clock: an OS timer thread renders the graph, with
 //! no device and no host pulling blocks.
 
+use crate::sources::feed;
 use tutti_buffers::InterleavedMut;
 
 use tutti_buffers::{ChannelLayout, MaxBlock};
 use tutti_engine::StreamFaultKind;
 use tutti_graph::{Cx, ForkByClone, Io, Node, Prepare, Shape, Status};
-use tutti_nodes::testing::Const;
-use tutti_session::{MainOutput, OutputPort, Session, SessionEvent, SystemSession};
+use tutti_session::{
+    MainOutput, Mention, NodeDecl, Session, SessionEvent, SystemSession, WireStart as _,
+};
 use tutti_units::{SampleRate, Samples};
 
 const BLOCK: usize = 480;
@@ -31,13 +33,7 @@ fn system() -> SystemSession {
 fn a_system_session_renders_its_graph_with_no_device() {
     let mut system = system();
     let s = &mut system;
-    let level = s.graph().add(ForkByClone(Const::mono(0.25)));
-    for port in 0..2 {
-        s.graph()
-            .set_sources(MainOutput::channel(port), [OutputPort::new(level, 0)])
-            .unwrap()
-            .unfaded();
-    }
+    feed(s, &[0.25, 0.25]);
     let mut tap = s.open_heard_tap(Samples::new(4 * BLOCK));
     assert_eq!(tap.width(), 2);
 
@@ -65,7 +61,7 @@ fn a_system_session_renders_its_graph_with_no_device() {
 }
 
 /// A source whose render always panics.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 struct AlwaysPanics;
 
 impl Node for AlwaysPanics {
@@ -90,12 +86,12 @@ impl Node for AlwaysPanics {
 #[test]
 fn a_panic_on_the_timer_thread_is_reported_once_as_a_fault_event() {
     let mut system = system();
-    let node = system.graph().add(ForkByClone(AlwaysPanics));
     system
-        .graph()
-        .set_sources(MainOutput::channel(0), [OutputPort::new(node, 0)])
-        .unwrap()
-        .unfaded();
+        .patch((
+            NodeDecl::new("panics", ForkByClone(AlwaysPanics)),
+            Mention::new("panics").connect(MainOutput).unfaded(),
+        ))
+        .unwrap();
     let panics = |events: &[SessionEvent]| {
         events
             .iter()

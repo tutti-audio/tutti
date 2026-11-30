@@ -2,13 +2,14 @@
 //! declared. A key kept with an equal declaration is untouched, a changed
 //! initial is written (and a later `set` wins over it), a changed structure
 //! swaps the node under its key, a changed config type removes and adds, and a
-//! key left out is removed while a node `Graph::add` made is never touched.
+//! key left out is removed.
 
 use tutti_buffers::ChannelLayout;
 use tutti_graph::{Cx, Fade, Io, Node, Prepare, Shape, Status, declare_params};
 use tutti_rt::atomic_word;
 use tutti_session::{
     ChangedBy, Declarations, Graph, KeyError, NodeDecl, PatchError, ReplaceRefused, Session,
+    ValueErrorKind,
 };
 use tutti_units::{Hz, SampleRate, Samples, SyncSetting};
 
@@ -223,7 +224,7 @@ fn a_shape_change_is_unconverged_under_a_fade_and_rebuilt_unfaded() {
 fn a_type_change_removes_and_adds() {
     let mut s = session();
     declare(&mut s, tone());
-    let before = s.key::<ToneConfig>(&"a").unwrap().erase();
+    let before = s.key::<ToneConfig>(&"a").unwrap();
 
     let patched = s.patch(NodeDecl::new("a", HumConfig::new())).unwrap();
 
@@ -231,8 +232,12 @@ fn a_type_change_removes_and_adds() {
     assert!(patched.rebuilt.is_empty());
     assert!(s.key::<ToneConfig>(&"a").is_err());
     let after = s.key::<HumConfig>(&"a").unwrap().erase();
-    assert_ne!(after, before);
-    assert!(!s.graph_ref().contains(before));
+    assert_ne!(after, before.erase());
+    assert_eq!(
+        s.get(before.cutoff()).unwrap_err().kind,
+        ValueErrorKind::NoSuchTarget,
+        "the old node is gone"
+    );
 }
 
 /// **A key dropped from the patch is removed**, in `removed`.
@@ -241,31 +246,19 @@ fn a_key_dropped_from_the_patch_is_removed() {
     let mut s = session();
     s.patch((NodeDecl::new("a", tone()), NodeDecl::new("b", tone())))
         .unwrap();
-    let a = s.key::<ToneConfig>(&"a").unwrap().erase();
-    let b = s.key::<ToneConfig>(&"b").unwrap().erase();
+    let a = s.key::<ToneConfig>(&"a").unwrap();
+    let b = s.key::<ToneConfig>(&"b").unwrap();
 
     let patched = s.patch(NodeDecl::new("b", tone())).unwrap();
 
     assert_eq!(patched.removed, ["a"]);
-    assert!(!s.graph_ref().contains(a));
-    assert!(s.graph_ref().contains(b));
+    assert_eq!(
+        s.get(a.cutoff()).unwrap_err().kind,
+        ValueErrorKind::NoSuchTarget,
+        "the dropped node is gone"
+    );
+    assert!(s.get(b.cutoff()).is_ok(), "the kept node stays");
     assert!(s.key::<ToneConfig>(&"a").is_err());
-}
-
-/// **A node `Graph::add` made is not declared**: a patch that declares other
-/// keys, or none, leaves it.
-#[test]
-fn a_node_added_by_the_graph_survives_a_patch() {
-    let mut s = session();
-    let by_hand = s.graph().add(Tone::from(tone())).erase();
-    declare(&mut s, tone());
-
-    let patched = s
-        .patch(Declarations::<&'static str, Graph>::default())
-        .unwrap();
-
-    assert_eq!(patched.removed, ["a"]);
-    assert!(s.graph_ref().contains(by_hand));
 }
 
 /// **A key declared twice in one patch is refused, naming it**, and nothing
@@ -274,7 +267,6 @@ fn a_node_added_by_the_graph_survives_a_patch() {
 fn a_duplicate_key_is_a_patch_error_naming_it() {
     let mut s = session();
     declare(&mut s, tone());
-    let nodes = s.graph_ref().node_count();
 
     let refused = s.patch((
         NodeDecl::new("b", tone()),
@@ -283,8 +275,9 @@ fn a_duplicate_key_is_a_patch_error_naming_it() {
     ));
 
     assert_eq!(refused.unwrap_err(), PatchError::DuplicateKey("b"));
-    assert_eq!(s.graph_ref().node_count(), nodes);
+    assert!(s.key::<ToneConfig>(&"a").is_ok(), "the declared node stays");
     assert!(s.key::<ToneConfig>(&"b").is_err());
+    assert!(s.key::<ToneConfig>(&"c").is_err());
 }
 
 /// **Every container declares its parts**: a tuple, an array, a `Vec`, an
@@ -394,7 +387,6 @@ fn a_key_error_names_its_cause() {
 #[test]
 fn a_non_finite_initial_is_a_patch_error_naming_its_key() {
     let mut s = session();
-    let nodes = s.graph_ref().node_count();
 
     let refused = s.patch((
         NodeDecl::new("ok", tone()),
@@ -402,5 +394,5 @@ fn a_non_finite_initial_is_a_patch_error_naming_its_key() {
     ));
 
     assert_eq!(refused.unwrap_err(), PatchError::NotFinite("bad"));
-    assert_eq!(s.graph_ref().node_count(), nodes);
+    assert!(s.key::<ToneConfig>(&"ok").is_err(), "nothing was added");
 }

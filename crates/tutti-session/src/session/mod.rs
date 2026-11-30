@@ -13,6 +13,8 @@ mod taps;
 #[cfg(test)]
 mod tests;
 mod transport;
+#[cfg(test)]
+mod wiring_tests;
 
 #[cfg(feature = "midi")]
 pub use declared::LeaseError;

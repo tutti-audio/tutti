@@ -4,15 +4,14 @@
 //! Every figure is analytic: a `Const` writes a known value per channel and the
 //! expected frame is written out from the ITU rules and the ramp's formula.
 
+use crate::sources::feed;
 use tutti_buffers::Float;
 use tutti_buffers::InterleavedMut;
 use tutti_buffers::{Bed, ChannelLayout, MaxBlock};
 use tutti_engine::{OutputMap, OutputStrip, RoutingError};
-use tutti_graph::ForkByClone;
-use tutti_nodes::testing::Const;
 use tutti_session::{
-    MainOutput, OutputPolicy, OutputPolicyError, OutputPort, Session, SessionBuilder, SetRefusal,
-    ValueError, ValueErrorKind,
+    OutputPolicy, OutputPolicyError, Session, SessionBuilder, SetRefusal, ValueError,
+    ValueErrorKind,
 };
 use tutti_units::{Amplitude, SampleRate, Samples};
 
@@ -25,17 +24,6 @@ fn refused(result: Result<(), ValueError<&'static str>>) -> OutputPolicyError {
 }
 
 const RATE: SampleRate = SampleRate::SR_48K;
-
-fn feed(session: &mut Session, values: &[f32]) {
-    let node = session.graph().add(ForkByClone(Const::frame(values)));
-    for c in 0..values.len() {
-        session
-            .graph()
-            .set_sources(MainOutput::channel(c), [OutputPort::new(node, c)])
-            .unwrap()
-            .unfaded();
-    }
-}
 
 fn offline(builder: SessionBuilder, device: u16) -> Session {
     builder

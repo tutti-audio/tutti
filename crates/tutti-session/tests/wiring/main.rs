@@ -31,9 +31,9 @@ mod event_ports;
 mod f64_session;
 mod failure_rule;
 mod fan_in;
+mod filters;
 mod gesture;
 mod graph;
-mod latency_removal;
 mod loop_region;
 mod main_output_crossfade;
 mod main_output_defer;
@@ -56,6 +56,7 @@ mod rewired;
 mod saved;
 mod scene_render;
 mod session_targets;
+mod sources;
 mod staged_values;
 mod system_clock;
 #[path = "../support/tempo.rs"]
