@@ -106,8 +106,9 @@ use tutti_plugin_ipc::{
     Restore,
 };
 use tutti_plugin_types::{
-    Features, IpcError, IpcResult, MainWorkHandle, MaxBlock, ParameterChanges, PluginDescriptor,
-    PluginInvalidation, PluginRef, PluginWiring, Prepare, ResyncClass,
+    Features, IpcError, IpcResult, MainWorkHandle, MaxBlock, ParameterChanges, ParameterInfo,
+    PluginDescriptor, PluginInvalidation, PluginPreset, PluginRef, PluginWiring, Prepare,
+    ResyncClass,
 };
 use tutti_units::ParamId;
 use tutti_units::{SampleRate, Samples};
@@ -208,6 +209,8 @@ pub struct PluginClient<S = Unbound> {
     origin: LaunchSpec,
     /// The plugin this is, with the id it reports.
     plugin: PluginRef,
+    /// The presets the plugin listed at load.
+    presets: Vec<PluginPreset>,
     /// The plugin's lifecycle, which a fork reads the live render mode from.
     live: tutti_plugin_host::LiveView<Ipc>,
     /// On a **fork** only: whether it has failed while rendering
@@ -320,8 +323,7 @@ impl PluginClient<Unbound> {
     /// plugin-server cannot be found or spawned, the handshake fails or times out, the
     /// plugin fails to load (a ref's id that names no plugin of the file is the
     /// format's own load failure), the IPC bridge cannot be set up, or the
-    /// server does not list the plugin's parameters
-    /// ([`IpcError::ParametersUnlisted`]).
+    /// server does not answer the lists the launch asks.
     pub fn new(
         config: IpcConfig,
         executor: &Executor,
@@ -393,8 +395,7 @@ impl PluginClient<Unbound> {
     ///
     /// # Errors
     ///
-    /// [`IpcError::ParametersUnlisted`] when the server does not list the
-    /// plugin's parameters, and the other failures of setting up the node.
+    /// The failures of setting up the node.
     fn over(ipc: Ipc) -> IpcResult<Self> {
         let bridge = Arc::clone(ipc.bridge());
         let descriptor = ipc.descriptor().clone();
@@ -442,16 +443,10 @@ impl PluginClient<Unbound> {
         };
         ipc.forward_events(Some(Arc::new(move |ev| route.hear(ev))));
 
-        // The parameter list, once, while loading blocks anyway: the node's
-        // per-parameter delivery is sized from it. A `prepare` may not make
-        // this round trip; a load already has.
-        let params: Vec<ParamId> = bridge
-            .audio()
-            .parameters()
-            .ok_or(IpcError::ParametersUnlisted)?
-            .into_iter()
-            .map(|p| p.id())
-            .collect();
+        // The parameter list the launch read: the node's per-parameter delivery
+        // is sized from it.
+        let params: Vec<ParamId> = ipc.parameters().iter().map(ParameterInfo::id).collect();
+        let presets = ipc.presets().to_vec();
 
         let origin = ipc.origin().cloned().ok_or(IpcError::NoOrigin)?;
         // The ref carries the id the server loaded, so a state it saves and a
@@ -495,6 +490,7 @@ impl PluginClient<Unbound> {
             served,
             origin,
             plugin,
+            presets,
             live: client.live_view(),
             fork_watch: None,
             state: Unbound {
@@ -536,6 +532,7 @@ impl PluginClient<Unbound> {
             served,
             origin,
             plugin,
+            presets,
             live,
             fork_watch,
             state: Unbound { client },
@@ -557,6 +554,7 @@ impl PluginClient<Unbound> {
             served,
             origin,
             plugin,
+            presets,
             live,
             fork_watch,
             state: Bound {
@@ -611,12 +609,11 @@ impl<S> PluginClient<S> {
             .tail(self.controls.tail())
     }
 
-    /// The presets the plugin lists, asked of its server: a round trip that
-    /// takes no main thread, bounded by the parameter wait. `None` when the
-    /// server is gone or did not answer.
+    /// The presets the plugin listed at load, in its own order: read once, and
+    /// no host reports a change of them.
     #[must_use]
-    pub fn presets(&self) -> Option<Vec<tutti_plugin_types::PluginPreset>> {
-        self.bridge.audio().presets()
+    pub fn presets(&self) -> &[PluginPreset] {
+        &self.presets
     }
 
     /// The main-thread control handle for this plugin: editor, parameters,

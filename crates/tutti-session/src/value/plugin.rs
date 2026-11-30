@@ -407,8 +407,8 @@ pub(crate) enum WriteRefusal {
 /// level is state, so what the carrier lost is owed again and what the target
 /// refused is given up with a notice:
 ///
-/// - `Unanswered` (a served plugin gave no parameter list to check against) is
-///   **owed**: the newest value of each parameter is sent again at the next
+/// - `Unanswered` (a served plugin's parameter list changed and the new one is
+///   not read yet) is **owed**: the newest value of each parameter is sent again at the next
 ///   `Phase::Plugins`, until the plugin takes it. A newer write replaces it.
 /// - `Undeclared` and `ReadOnly` are **refused**: re-sending would repeat the
 ///   refusal, so each is told once ([`WriteRefusal`]).

@@ -434,7 +434,7 @@ impl PluginHandle {
     /// # Errors
     ///
     /// [`ParamWriteError`] when the plugin did not declare `id`, is lost, or
-    /// gave no parameter list to check it against
+    /// has not read its changed parameter list yet
     /// ([`ParameterCalls::set_parameter_value`]).
     pub fn send_parameter(&self, id: ParamId, value: Normalized) -> Result<(), ParamWriteError> {
         self.hosting.calls().set_parameter_value(id, value)
@@ -741,7 +741,8 @@ impl PluginHandle {
         }
     }
 
-    /// Every preset the plugin advertises, in its own order.
+    /// Every preset the plugin advertises, in its own order: the list is read
+    /// once at load, in both hostings, and no host reports a change of it.
     ///
     /// An empty list is a format that cannot enumerate (CLAP) as much as a
     /// plugin with none; [`preset_support`](Self::preset_support) tells them
@@ -1403,7 +1404,7 @@ mod tests {
             *served.written.lock(),
             [(ParamId::new(9), 1.0), (ParamId::new(9), 0.0)]
         );
-        // A plugin that gave no parameter list did not take the write: `Lost`, as
+        // A plugin whose list is being read again did not take the write: `Lost`, as
         // `BypassWrite::of_write` says for a plugin that does not answer, so the
         // session writes it again rather than treating it as refused for good.
         served

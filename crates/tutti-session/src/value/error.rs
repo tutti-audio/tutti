@@ -107,9 +107,9 @@ pub enum PluginParamRefusal {
     /// was not stored.
     #[error("the plugin is lost: parameter {0} was not written")]
     Lost(tutti_units::ParamId),
-    /// A served plugin did not answer in time (or has given no parameter list
-    /// yet), so the write to this parameter was not stored: ask again.
-    #[error("the plugin did not answer its parameter list: parameter {0} was not written")]
+    /// A served plugin's parameter list changed and the new one is not read
+    /// yet, so the write to this parameter was not stored: ask again.
+    #[error("the plugin's parameter list is being read again: parameter {0} was not written")]
     Unanswered(tutti_units::ParamId),
     /// The parameter's declaration no longer reads as the target's unit.
     #[error(transparent)]

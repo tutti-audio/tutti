@@ -64,7 +64,8 @@ fn handle_over(
         slab,
         replies,
         rate: SampleRate::SR_48K,
-        parameters: 0,
+        parameters: Vec::new(),
+        presets: Vec::new(),
         timeout: std::time::Duration::from_secs(5),
         origin: None,
     });

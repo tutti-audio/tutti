@@ -280,7 +280,7 @@ impl MainThreadCalls for IpcController {
     }
 
     fn presets(&self, _main: MainThreadMarker) -> Result<Vec<PluginPreset>, PresetError> {
-        self.link.bridge.audio().presets().ok_or(PresetError::Lost)
+        Ok(self.link.presets.clone())
     }
 
     fn current_preset(&self, _main: MainThreadMarker) -> Option<PresetId> {

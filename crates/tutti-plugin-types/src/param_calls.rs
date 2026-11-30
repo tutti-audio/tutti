@@ -75,8 +75,9 @@ pub trait ParameterCalls: Send + Sync {
     ///
     /// [`ParamWriteError::Undeclared`] when the plugin did not declare `id`;
     /// [`ParamWriteError::Lost`] when it is lost;
-    /// [`ParamWriteError::Unanswered`] when a served plugin gave no parameter
-    /// list to check `id` against. Nothing is stored in any of the three.
+    /// [`ParamWriteError::Unanswered`] when a served plugin's parameter list
+    /// changed and the host has not read the new one yet. Nothing is stored in
+    /// any of the three.
     fn set_parameter_value(&self, id: ParamId, value: Normalized) -> Result<(), ParamWriteError>;
 
     /// Tells the plugin the host holds a parameter, moves it or lets go: one
