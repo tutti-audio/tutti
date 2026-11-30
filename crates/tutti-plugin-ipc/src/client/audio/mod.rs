@@ -507,7 +507,9 @@ impl AudioBridge {
             return Ok(table.writer.write(id, value)?);
         }
         // The gap: the list is being read again. A read that failed left no
-        // table and nothing asked, so this write asks.
+        // table and nothing asked, so this write asks. The `host_edits` guard
+        // above is gone by here: asking takes `refresh`, which is taken before
+        // `host_edits` (`parameters_listed`), never after it.
         self.ask_parameter_list();
         Err(ParamWriteError::Unanswered(id))
     }
@@ -627,12 +629,24 @@ impl AudioBridge {
     /// [`send_parameter_list`](Self::send_parameter_list): `Some` builds the
     /// table, unless the list changed since it was asked, which asks again;
     /// `None` (no answer) leaves the writes unanswered until the next one asks.
+    ///
+    /// The refresh state is held from the decision to the install, so a change
+    /// heard in between waits for the install and then drops the table and asks
+    /// for the new list. **Lock order: `refresh`, then `host_edits`**; nothing
+    /// takes them the other way round.
     fn parameters_listed(&self, listed: Option<Vec<ParameterInfo>>) {
-        let again = std::mem::take(&mut *self.refresh.lock()) == Refresh::Stale;
+        let mut refresh = self.refresh.lock();
         match listed {
-            Some(_) if again => self.ask_parameter_list(),
-            Some(parameters) => self.declare_host_edits(parameters.iter().map(ParameterInfo::id)),
-            None => {}
+            Some(_) if *refresh == Refresh::Stale => {
+                *refresh = Refresh::Asked;
+                drop(refresh);
+                self.send_parameter_list();
+            }
+            Some(parameters) => {
+                self.declare_host_edits(parameters.iter().map(ParameterInfo::id));
+                *refresh = Refresh::Idle;
+            }
+            None => *refresh = Refresh::Idle,
         }
     }
 
@@ -1433,6 +1447,49 @@ mod tests {
             refresh: Arc::default(),
             gesture_outbox: std::sync::Arc::new(tutti_plugin_types::HostEdits::new()),
         }
+    }
+
+    /// **A change heard while a list request is out discards that request's
+    /// answer and asks again**: the old answer builds no table, the second
+    /// request's does, and the table then takes the new list's parameter and
+    /// refuses the old list's.
+    #[test]
+    fn a_change_heard_while_a_list_is_asked_is_read_again_and_the_old_answer_builds_nothing() {
+        let bridge = bridge_without_a_lane();
+        let asked = |bridge: &AudioBridge| {
+            let mut asked = 0;
+            while bridge.channels.pop_control().is_some() {
+                asked += 1;
+            }
+            asked
+        };
+        let (old, new) = (ParamId::new(1), ParamId::new(2));
+        let half = Normalized::of(0.5);
+        bridge.declare_host_edits([old]);
+
+        bridge.refresh_host_edits();
+        assert_eq!(asked(&bridge), 1, "the change asks for the list");
+        bridge.refresh_host_edits();
+        assert_eq!(asked(&bridge), 0, "a change while one is out asks nothing");
+
+        bridge.parameters_listed(Some(vec![ParameterInfo::new(old, "old")]));
+        assert_eq!(
+            bridge.write_parameter(old, half),
+            Err(ParamWriteError::Unanswered(old)),
+            "the old answer built no table"
+        );
+        assert_eq!(asked(&bridge), 1, "the stale answer asks again");
+
+        bridge.parameters_listed(Some(vec![ParameterInfo::new(new, "new")]));
+        assert_eq!(bridge.write_parameter(new, half), Ok(()));
+        assert_eq!(
+            bridge.write_parameter(old, half),
+            Err(ParamWriteError::Undeclared(old))
+        );
+        assert_eq!(asked(&bridge), 0, "nothing more is asked");
+
+        bridge.refresh_host_edits();
+        assert_eq!(asked(&bridge), 1, "a change after the install asks again");
     }
 
     /// **A flush takes the writes when the lane dequeues it, not when it is

@@ -651,7 +651,9 @@ impl Ipc {
         &self.link.loaded
     }
 
-    /// The parameters the plugin listed at load, in its own order.
+    /// The parameters the plugin listed at load, in its own order. Never read
+    /// again after a change of the list: the bridge's table of the host's
+    /// writes is what follows changes.
     pub fn parameters(&self) -> &[ParameterInfo] {
         &self.link.parameters
     }
