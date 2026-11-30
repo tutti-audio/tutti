@@ -89,6 +89,17 @@ struct Rig {
 }
 
 fn rig(config: InputConfig, lead: Samples) -> Rig {
+    rig_with(config, lead, |_| None)
+}
+
+/// [`rig`], with the plugin `plugin` loads from the built session declared as
+/// `"plugin"` in the patch that declares the input: a patch declares every key
+/// it keeps.
+fn rig_with(
+    config: InputConfig,
+    lead: Samples,
+    plugin: impl FnOnce(&LiveSession) -> Option<tutti_session::LoadedPlugin>,
+) -> Rig {
     let capture = Arc::new(Mutex::new(Capture {
         writer: None,
         lead,
@@ -107,9 +118,11 @@ fn rig(config: InputConfig, lead: Samples) -> Rig {
         .expect("builds with no device");
     let mut session = live;
     let opened = session.open_input(config).expect("opens");
-    session
-        .patch(InputDecl::new("in", opened))
-        .expect("declares");
+    let plugin = plugin(&session);
+    let mut declared = tutti_session::Declarations::default();
+    declared.extend([InputDecl::new("in", opened)]);
+    declared.extend(plugin.map(|loaded| tutti_session::PluginDecl::new("plugin", loaded)));
+    session.patch(declared).expect("declares");
     let input = session.input(&"in").expect("declared");
     Rig {
         session,
@@ -347,12 +360,11 @@ fn a_recording_only_click_sounds_from_punch_in_to_punch_out() {
 #[cfg(feature = "clap")]
 #[test]
 fn a_plugin_is_told_the_host_records_during_a_take() {
-    use crate::loading::{LoadPlugin, Spec};
+    use crate::loading::{OpenPlugin, Spec};
     use tutti_shared_plugin::transcript::{Transcript, find_blob};
 
     tutti_fixtures::set_env("TUTTI_PLUGIN_SERVER", tutti_fixtures::plugin_server());
     let dir = tempfile::tempdir().unwrap();
-    let mut rig = rig(InputConfig::default(), Samples::new(0));
     let plugin = tutti_plugin_types::PluginRef::file(tutti_fixtures::publish_with_extension(
         &tutti_fixtures::cdylib("tutti_shared_plugin", "tutti-shared-plugin"),
         "clap",
@@ -362,13 +374,16 @@ fn a_plugin_is_told_the_host_records_during_a_take() {
         core.set_param(tutti_shared_plugin::core::MODE, 3.0 / 4.0);
         core.save()
     };
-    let node = rig
-        .session
-        .load_plugin_blocking(
-            tutti_fixtures::main_thread(),
-            Spec::new(plugin.clone()).restoring(tutti_session::PeerState::of_plugin(plugin, notes)),
+    let mut rig = rig_with(InputConfig::default(), Samples::new(0), |session| {
+        let spec =
+            Spec::new(plugin.clone()).restoring(tutti_session::PeerState::of_plugin(plugin, notes));
+        Some(
+            session
+                .open_plugin(tutti_fixtures::main_thread(), spec)
+                .expect("the plugin loads"),
         )
-        .expect("the plugin loads");
+    });
+    let node = rig.session.plugin_key(&"plugin").expect("declared");
     let handle = rig
         .session
         .instrument(node)
