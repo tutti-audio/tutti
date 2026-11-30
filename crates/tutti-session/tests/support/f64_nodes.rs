@@ -1,17 +1,20 @@
 //! Two nodes in any sample format and a figure `f32` cannot hold: what the
 //! `f64` session tests render.
 
+#![allow(dead_code, reason = "each area binary uses the nodes it needs")]
+
+use std::marker::PhantomData;
 use tutti_buffers::ChannelLayout;
 use tutti_buffers::Float;
-use tutti_graph::{Cx, Io, Node, ParamNode, ParamSet, Prepare, Shape, Status};
-use tutti_rt::Param;
+use tutti_graph::{Cx, ForkByClone, Io, Node, Prepare, Shape, Status};
+use tutti_session::{Clock, Key, MainOutput, Mention, NodeDecl, Session, WireStart};
 use tutti_units::{Amplitude, UnitParam};
 
 /// One part in 2^40 above one: past `f32`'s 24-bit significand, inside `f64`'s 53.
 pub(crate) const FINE: f64 = 1.0 + 1.0 / 1_099_511_627_776.0;
 
 /// A constant source in any sample format.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub(super) struct Dc(pub f64);
 
 impl<F: Float> Node<F> for Dc {
@@ -28,30 +31,50 @@ impl<F: Float> Node<F> for Dc {
 
 /// Multiplies a mono signal by its `Amplitude` param, in any sample format.
 #[derive(Clone)]
-pub(super) struct Gain(pub Param<Amplitude>);
+pub struct Gain<F: Float> {
+    cells: GainCells,
+    float: PhantomData<fn() -> F>,
+}
 
-impl<F: Float> Node<F> for Gain {
+tutti_graph::declare_params!([F: Float] Gain<F>, GainConfig, GainCells {
+    params { Volume => volume: Amplitude = Amplitude::UNITY }
+});
+
+impl<F: Float> From<GainConfig> for Gain<F> {
+    fn from(config: GainConfig) -> Self {
+        Self {
+            cells: GainCells::from_config(&config),
+            float: PhantomData,
+        }
+    }
+}
+
+impl<F: Float> Node<F> for Gain<F> {
     fn shape(&self) -> Shape {
         Shape::through_unassigned(ChannelLayout::MONO).param_ports(self.declared_ports())
     }
     fn prepare(&mut self, _: &Prepare) {}
     fn process(&mut self, _: &Cx<'_>, mut io: Io<'_, F>) -> Status {
-        let size = io.frames();
-        let driven = self
+        let lane = self
             .declared_param::<{ UnitParam::Volume as u16 }, _>(&io)
             .narrowed();
-        // The param cell is an `f32` word, widened once per block.
-        let cell = F::from_f64(self.0.load().get());
+        let knob = self.cells.volume.load().get();
         let (ins, mut outs) = io.split();
-        for (n, (o, i)) in outs
-            .get(0)
-            .iter_mut()
-            .zip(ins.get(0))
-            .enumerate()
-            .take(size)
-        {
-            let gain = driven.map_or(cell, |lane| lane[n]);
-            *o = *i * gain;
+        let (heard, out) = (ins.get(0), outs.get(0));
+        match lane {
+            // The driven lane, a gain per frame.
+            Some(lane) => {
+                for ((o, &x), &g) in out.iter_mut().zip(heard).zip(lane) {
+                    *o = x * g;
+                }
+            }
+            // The cell holds an `f32` word, widened once per block.
+            None => {
+                let g = F::from_f64(knob);
+                for (o, &x) in out.iter_mut().zip(heard) {
+                    *o = x * g;
+                }
+            }
         }
         Status::Modified
     }
@@ -62,15 +85,30 @@ impl<F: Float> Node<F> for Gain {
     }
 }
 
-impl<F: Float> ParamNode<F> for Gain {
-    fn param_set(&self) -> ParamSet {
-        self.declared_set()
-    }
-    fn fork_fresh(&self) -> Self {
-        let mut fork = self.clone();
-        fork.0.detach();
-        fork
-    }
+/// `FINE` through one gain per name of `gains` (each at unity) into the main
+/// output, with no fade: the gains' keys, in order.
+pub(crate) fn fine_through_gains<C: Clock<Float = f64>>(
+    session: &mut Session<&'static str, C>,
+    gains: &[&'static str],
+) -> Vec<Key<Gain<f64>>> {
+    let lanes: Vec<_> = gains
+        .iter()
+        .map(|&name| {
+            (
+                NodeDecl::new(name, GainConfig::new()),
+                Mention::new("dc")
+                    .output(0)
+                    .connect(Mention::new(name).input(0))
+                    .unfaded(),
+                Mention::new(name).connect(MainOutput).unfaded(),
+            )
+        })
+        .collect();
+    session
+        .patch((NodeDecl::new("dc", ForkByClone(Dc(FINE))), lanes))
+        .expect("patches");
+    gains
+        .iter()
+        .map(|name| session.key::<GainConfig>(name).expect("declared"))
+        .collect()
 }
-
-tutti_graph::declare_params!([] Gain, n { Volume => Amplitude = &n.0 });

@@ -2,11 +2,11 @@
 //! subscriber as an event on `tutti::graph`, with the node and the frame the
 //! executor filled in, on the session's next update.
 
+use crate::declared::to_main_hard;
 use tracing::Level;
 use tutti_buffers::ChannelLayout;
 use tutti_engine::{ManualStreamDriver, OutputSpec};
-use tutti_graph::ForkByClone;
-use tutti_session::{MainOutput, OutputPort, Session};
+use tutti_session::Session;
 use tutti_units::{SampleRate, Samples};
 
 #[path = "../support/rt_log.rs"]
@@ -27,12 +27,7 @@ fn a_node_that_logs_on_the_audio_thread_emits_a_tracing_event_on_the_next_update
             driver,
         )
         .expect("builds with no device");
-    let noisy = session.graph().add(ForkByClone(Noisy));
-    session
-        .graph()
-        .set_sources(MainOutput::channel(0), [OutputPort::new(noisy, 0)])
-        .unwrap()
-        .unfaded();
+    let noisy = to_main_hard(&mut session, "noisy", Noisy);
 
     let events = rt_events(|| {
         let _ = session.update();
@@ -56,11 +51,7 @@ fn a_node_that_logs_on_the_audio_thread_emits_a_tracing_event_on_the_next_update
     assert_eq!(event.fields, "channel=1");
     assert_eq!(
         event.node,
-        format!(
-            "{}#{}",
-            std::any::type_name::<Noisy>(),
-            tutti_graph::NodeKey::from(noisy).0
-        ),
+        format!("{}#{}", std::any::type_name::<Noisy>(), noisy.0),
         "the node is named by its kind and id"
     );
     assert!(
@@ -83,12 +74,7 @@ fn nothing_is_logged_when_no_subscriber_takes_the_target() {
             driver,
         )
         .expect("builds with no device");
-    let noisy = session.graph().add(ForkByClone(Noisy));
-    session
-        .graph()
-        .set_sources(MainOutput::channel(0), [OutputPort::new(noisy, 0)])
-        .unwrap()
-        .unfaded();
+    to_main_hard(&mut session, "noisy", Noisy);
     let _ = session.update();
     stream
         .render_block(Samples::new(64))

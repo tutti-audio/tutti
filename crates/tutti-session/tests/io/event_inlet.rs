@@ -1,4 +1,4 @@
-//! `EventInletDecl` and `Graph::add` of a prebuilt inlet node: MIDI a thread of
+//! `EventInletDecl`: MIDI a thread of
 //! your own pushes into the session's graph, each event on its frame.
 //!
 //! The graph's suite (`tutti-graph/tests/event_inlet.rs`) holds the node:
@@ -17,7 +17,7 @@ use tutti_fixtures::WavePlanes;
 use tutti_fixtures::midi;
 use tutti_fixtures::midi::key_of;
 use tutti_graph::{Cx, EventTapOptions, ForkByClone, Io, Node, Prepare, Shape, Status};
-use tutti_graph::{EventCapacity, EventInletNode, EventTapReader, TapAlign, TapEvent};
+use tutti_graph::{EventCapacity, EventTapReader, TapAlign, TapEvent};
 use tutti_rt::PushError;
 use tutti_session::{
     EventInletDecl, InletLeaseError, KeyError, MainOutput, Mention, NodeDecl, Session, Stamp,
@@ -67,25 +67,24 @@ fn drain(tap: &mut EventTapReader) -> Vec<(u64, u8)> {
 fn pushed_events_come_out_at_their_frames() {
     let mut s = session();
     let _ = s.update();
-    let (node, mut writer) = EventInletNode::pair(EventCapacity::of(64));
-    let key = s.graph().add(node);
-    let (node, mut prebuilt) = EventInletNode::pair(EventCapacity::of(64));
-    let key2 = s.graph().add(node);
-    assert_ne!(key, key2);
-    assert!(s.graph().has_uncommitted_edits(), "the add inserted nodes");
+    s.patch((
+        EventInletDecl::new("in", EventCapacity::of(64)),
+        EventInletDecl::new("other", EventCapacity::of(64)),
+    ))
+    .expect("patches");
+    let mut writer = s.event_inlet_writer(&"in").expect("declared as an inlet");
+    let mut prebuilt = s
+        .event_inlet_writer(&"other")
+        .expect("declared as an inlet");
     let mut tap = s
-        .graph()
-        .taps()
-        .open_event(
-            key.event_output(0),
+        .open_event_tap(
+            Mention::new("in").event_output(0),
             EventTapOptions::new(EventCapacity::of(64)).align(TapAlign::Raw),
         )
         .expect("the port exists");
     let mut tap2 = s
-        .graph()
-        .taps()
-        .open_event(
-            key2.event_output(0),
+        .open_event_tap(
+            Mention::new("other").event_output(0),
             EventTapOptions::new(EventCapacity::of(64)).align(TapAlign::Raw),
         )
         .expect("the port exists");

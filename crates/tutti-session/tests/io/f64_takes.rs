@@ -16,8 +16,11 @@ use tutti_codec::{Encoding, Format, Pcm, ToFile};
 use tutti_cpal::MicConfig;
 use tutti_engine::{ManualStream, ManualStreamDriver, OutputSpec};
 use tutti_graph::{InletRing, TapWriter};
+use tutti_sampler::testing::source_config;
+use tutti_sampler::{VoiceNodeConfig, VoiceWindow};
 use tutti_session::{
-    InputConfig, InputDecl, InputOpener, MainOutput, OpenedInput, Punch, Record, Session,
+    InputConfig, InputDecl, InputOpener, MainOutput, Mention, NodeDecl, OpenedInput, Punch, Record,
+    Session, WireStart,
 };
 use tutti_units::{Frame, SampleRate, Samples};
 
@@ -72,7 +75,7 @@ fn an_f64_take_reads_back_as_a_clip_holding_a_figure_f32_rounds_away() {
         .expect("an f64 device session builds with no device");
     let opened = session.open_input(InputConfig::default()).expect("opens");
     session
-        .patch(InputDecl::new("in", opened))
+        .patch(InputDecl::new("in", opened.clone()))
         .expect("declares");
     let input = session.input(&"in").expect("declared");
 
@@ -122,18 +125,21 @@ fn an_f64_take_reads_back_as_a_clip_holding_a_figure_f32_rounds_away() {
     assert_eq!(wave.len(), Samples::new(200));
     assert!((0..200).all(|i| wave.at(0, i) == FINE && wave.at(1, i) == -FINE));
 
-    let clip = done.clip::<f64>().expect("a clip of the file");
-    let node = session.graph().add(clip);
+    // The take as a placed voice over the file's wave, beside the input the
+    // patch declares again.
+    let clip = VoiceNodeConfig::placed(source_config(
+        Arc::new(wave),
+        ChannelLayout::STEREO,
+        Some(VoiceWindow::from(done.placement().start_beat())),
+    ))
+    .expect("a finite gain and a nonempty width");
     session
-        .graph()
-        .connect(node.output(0), MainOutput::channel(0))
-        .unwrap()
-        .unfaded();
-    session
-        .graph()
-        .connect(node.output(1), MainOutput::channel(1))
-        .unwrap()
-        .unfaded();
+        .patch((
+            InputDecl::new("in", opened),
+            NodeDecl::new("clip", clip),
+            Mention::new("clip").connect(MainOutput).unfaded(),
+        ))
+        .expect("the same capture is declared again");
     let _ = session.update();
     session.play().expect("queued");
     let mut heard = Vec::new();

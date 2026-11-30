@@ -71,3 +71,7 @@ mod committed;
 #[cfg(feature = "export")]
 #[path = "../support/bounced.rs"]
 mod bounced;
+
+// A plain node declared under a key and wired to the main output.
+#[path = "../support/declared.rs"]
+mod declared;

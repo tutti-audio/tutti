@@ -3,11 +3,11 @@
 //! between blocks on the thread that renders (a task of the session's executor).
 
 use crate::bounced::bounced;
+use crate::declared::to_main_hard;
 use tracing::Level;
 use tutti_buffers::ChannelLayout;
-use tutti_graph::ForkByClone;
 use tutti_session::ToMemory;
-use tutti_session::{Bounce, BounceLatency, ExportClock, MainOutput, OutputPort, Range, Session};
+use tutti_session::{Bounce, BounceLatency, ExportClock, Range, Session};
 use tutti_units::{SampleRate, Seconds};
 
 #[path = "../support/rt_log.rs"]
@@ -22,12 +22,7 @@ fn a_node_that_logs_in_a_bounce_emits_a_tracing_event_through_the_export_path() 
         .block_dates(tutti_session::BlockDates::Frames)
         .build()
         .expect("an offline session builds");
-    let noisy = session.graph().add(ForkByClone(Noisy));
-    session
-        .graph()
-        .set_sources(MainOutput::channel(0), [OutputPort::new(noisy, 0)])
-        .unwrap()
-        .unfaded();
+    let noisy = to_main_hard(&mut session, "noisy", Noisy);
     let _ = session.update();
 
     let events = rt_events_on_any_thread(|| {
@@ -58,11 +53,7 @@ fn a_node_that_logs_in_a_bounce_emits_a_tracing_event_through_the_export_path() 
         .map(|start| start + 7)
         .collect();
     assert_eq!(frames, expected, "{events:?}");
-    let node = format!(
-        "{}#{}",
-        std::any::type_name::<Noisy>(),
-        tutti_graph::NodeKey::from(noisy).0
-    );
+    let node = format!("{}#{}", std::any::type_name::<Noisy>(), noisy.0);
     for event in &warn {
         assert_eq!(event.target, "tutti::graph");
         assert_eq!(event.repeats, 2);

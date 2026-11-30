@@ -9,9 +9,13 @@ use tutti_session::ToMemory;
 
 use tutti_buffers::ChannelLayout;
 use tutti_platform::Instant;
-use tutti_sampler::{Clip, StreamFailure, StreamPhase, StreamStart};
-use tutti_session::{Bounce, BounceLatency, BounceTail, MainOutput, Range, Session};
-use tutti_units::{Beat, SampleRate, Seconds};
+use tutti_sampler::{
+    DiskVoice, StreamFailure, StreamPhase, StreamStart, VoiceNodeConfig, VoiceWindow,
+};
+use tutti_session::{
+    Bounce, BounceLatency, BounceTail, MainOutput, Mention, NodeDecl, Range, Session, WireStart,
+};
+use tutti_units::{Amplitude, Beat, Cents, SampleRate, Seconds, StretchFactor};
 
 const RATE: f64 = 48_000.0;
 /// File frames: a second of audio.
@@ -89,12 +93,19 @@ fn a_bounce_of_a_streamed_ramp_at_unity_reproduces_the_files_frames() {
     write_ramp(&path);
     let mut s = session();
     let (stream, reader) = open(&mut s, &path);
-    let node = s
-        .graph()
-        .add(Clip::streaming(reader, stream).at(Beat::new(0.0)));
-    s.graph()
-        .connect(node, MainOutput)
-        .expect("the clip reaches the main output");
+    let voice = VoiceNodeConfig::streaming(
+        DiskVoice::from_reader(reader, VoiceWindow::from(Beat::new(0.0))),
+        stream,
+        Amplitude::UNITY,
+        StretchFactor::UNITY,
+        Cents::new(0.0),
+    )
+    .expect("a finite gain and a nonempty width");
+    s.patch((
+        NodeDecl::new("voice", voice),
+        Mention::new("voice").connect(MainOutput),
+    ))
+    .expect("the voice reaches the main output");
     let _ = s.update();
 
     let rendered = bounced(
