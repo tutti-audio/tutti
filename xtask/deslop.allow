@@ -442,6 +442,7 @@ shallow-module tutti_graph::node
 shallow-module tutti_midi_file::file::to_clip
 shallow-module tutti_midi_hardware::devices
 shallow-module tutti_music
+shallow-module tutti_plugin_ipc::ipc
 shallow-module tutti_plugin_ipc::protocol
 shallow-module tutti_plugin_ipc_ffi
 shallow-module tutti_plugin_server::session

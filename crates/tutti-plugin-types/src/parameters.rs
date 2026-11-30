@@ -692,8 +692,9 @@ pub enum ParamWriteError {
     /// parameter `0` to and no declaration to check it against.
     #[error("the plugin is lost: parameter {0:?} was not written")]
     Lost(ParamId),
-    /// The plugin did not answer in time, so the write could not be checked
-    /// against what it declares and was not made.
+    /// A served plugin said its parameter list changed and the host is reading
+    /// it again, so the write could not be checked against what it declares and
+    /// was not made: send it again.
     #[error("the plugin did not answer in time: parameter {0:?} was not written")]
     Unanswered(ParamId),
 }

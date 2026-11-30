@@ -54,10 +54,11 @@ use tutti_buffers::FloatWidth;
 use tutti_platform::{Executor, WeakExecutor};
 use tutti_plugin_types::{
     Activation, ChunkCounters, Controller, Driven, Features, IpcError, IpcResult, Loaded,
-    MainThreadMarker, ModeAnswer, ParameterChanges, ParameterQueue, PluginDescriptor, PluginError,
-    PluginFormat, PluginRef, PluginResult, PluginTail, PluginWiring, Prepare, PresetId,
-    ProcessWake, Refused, RenderMode, Reopen, Request, RestartRules, ResyncKind, SampleRate,
-    Samples, StateError, StateUse, Stuck, Told, WaitSwitch, Widths,
+    MainThreadMarker, ModeAnswer, ParameterChanges, ParameterInfo, ParameterQueue,
+    PluginDescriptor, PluginError, PluginFormat, PluginPreset, PluginRef, PluginResult, PluginTail,
+    PluginWiring, Prepare, PresetId, ProcessWake, Refused, RenderMode, Reopen, Request,
+    RestartRules, ResyncKind, SampleRate, Samples, StateError, StateUse, Stuck, Told, WaitSwitch,
+    Widths,
 };
 use tutti_rt::AtomicCell;
 
@@ -146,9 +147,12 @@ pub struct IpcParts {
     pub replies: Replies,
     /// The rate the server was launched at.
     pub rate: SampleRate,
-    /// How many parameters the plugin lists: what the bridge's parameter
-    /// buffers are sized by.
-    pub parameters: usize,
+    /// The parameters the plugin lists, as it listed them at load: the
+    /// bridge's table of the host's writes is declared from them, and its
+    /// parameter buffers are sized by their count.
+    pub parameters: Vec<ParameterInfo>,
+    /// The presets the plugin lists, read once at load.
+    pub presets: Vec<PluginPreset>,
     /// The per-chunk wait of an offline fork (`Timeouts::call`).
     pub timeout: Duration,
     /// Where it came from, or `None` for one that cannot be reopened.
@@ -207,7 +211,7 @@ impl Events {
             // A bus change also changes what the plugin declares (its
             // parameters may follow its buses).
             IpcEvent::Resync(ResyncKind::Io) => {
-                self.audio.invalidate_host_edits();
+                self.audio.refresh_host_edits();
                 self.ask(Request::IoChanged);
             }
             // The declared controller table is read again, through the request
@@ -222,9 +226,12 @@ impl Events {
             // rebuilt instance, a bus change (a plugin's parameters may follow
             // its buses), and death (a dead plugin has none). Not `ParamValues`,
             // which every dropped parameter event raises and which says nothing
-            // of the list: a forget on it would make the next write a round trip.
-            IpcEvent::Resync(ResyncKind::ParamTitles | ResyncKind::Reloaded)
-            | IpcEvent::Crashed { .. } => {
+            // of the list: a refresh on it would ask for a list that did not change.
+            // The table is rebuilt from a fresh list; a dead plugin has none.
+            IpcEvent::Resync(ResyncKind::ParamTitles | ResyncKind::Reloaded) => {
+                self.audio.refresh_host_edits();
+            }
+            IpcEvent::Crashed { .. } => {
                 self.audio.invalidate_host_edits();
             }
             // A transport request reaches the application through the
@@ -250,7 +257,8 @@ pub(crate) struct Link {
     pub(crate) loaded: PluginWiring,
     pub(crate) format: FloatWidth,
     pub(crate) ceiling: usize,
-    pub(crate) parameters: usize,
+    pub(crate) parameters: Vec<ParameterInfo>,
+    pub(crate) presets: Vec<PluginPreset>,
     pub(crate) timeout: Duration,
     pub(crate) origin: Option<LaunchSpec>,
     pub(crate) counters: Arc<ChunkCounters>,
@@ -320,7 +328,7 @@ impl Link {
     /// node's delivery may learn an address into.
     pub(crate) fn param_room(&self, chunk: usize) -> (usize, usize) {
         (
-            self.parameters + ParameterChanges::SPARE_QUEUES,
+            self.parameters.len() + ParameterChanges::SPARE_QUEUES,
             ParameterQueue::chunk_room(chunk),
         )
     }
@@ -381,20 +389,6 @@ pub struct Launched {
     pub restored: Option<std::result::Result<(), StateError>>,
 }
 
-/// How many parameters the server lists for the plugin `bridge` serves.
-///
-/// # Errors
-///
-/// [`IpcError::ParametersUnlisted`] when the server gives no list. A plugin with
-/// no parameters lists none, which is an answer.
-fn listed_parameters(bridge: &PluginBridge) -> IpcResult<usize> {
-    bridge
-        .audio()
-        .parameters()
-        .map(|list| list.len())
-        .ok_or(IpcError::ParametersUnlisted)
-}
-
 impl Ipc {
     /// A served plugin over a running server. Installs the bridge's listener
     /// (the figures the plugin re-reports); a host that wants the events too
@@ -411,6 +405,7 @@ impl Ipc {
             replies,
             rate,
             parameters,
+            presets,
             timeout,
             origin,
         } = parts;
@@ -434,6 +429,11 @@ impl Ipc {
                 counters.attach_editor_requests_dropped(dropped);
             }
         }
+        // The table of the host's writes stands from the launch: no write asks
+        // the plugin for its list.
+        bridge
+            .audio()
+            .declare_host_edits(parameters.iter().map(ParameterInfo::id));
         let events = Arc::new(Events {
             latency: AtomicUsize::new(loaded.latency_samples.get()),
             tail: Mutex::new(loaded.tail),
@@ -456,6 +456,7 @@ impl Ipc {
             format,
             ceiling,
             parameters,
+            presets,
             timeout,
             origin,
             counters,
@@ -492,8 +493,7 @@ impl Ipc {
     ///
     /// The server cannot be found or spawned, the handshake fails or times
     /// out, the plugin fails to load, the bridge cannot be set up, or the server
-    /// does not list the plugin's parameters
-    /// ([`IpcError::ParametersUnlisted`]).
+    /// does not answer the lists it is asked at the launch.
     pub fn launch(
         config: IpcConfig,
         request: &LoadRequest<'_>,
@@ -523,10 +523,6 @@ impl Ipc {
             config.timeouts,
         )?;
         guard.attach(thread);
-        // The parameter list, asked here and by `over`, while loading blocks
-        // anyway: the bridge's buffers are sized by it at activation, which
-        // may not make the trip.
-        let parameters = listed_parameters(&bridge)?;
         let ceiling = config.max_buffer_size.min(tutti_plugin_types::MAX_CHUNK);
         let timeout = config.timeouts.call;
         let ipc = Self::new(IpcParts {
@@ -539,7 +535,8 @@ impl Ipc {
             slab: server.slab,
             replies,
             rate,
-            parameters,
+            parameters: server.parameters,
+            presets: server.presets,
             timeout,
             origin: Some(LaunchSpec {
                 config,
@@ -652,6 +649,19 @@ impl Ipc {
     /// What the server reported at load.
     pub fn loaded(&self) -> &PluginWiring {
         &self.link.loaded
+    }
+
+    /// The parameters the plugin listed at load, in its own order. Never read
+    /// again after a change of the list: the bridge's table of the host's
+    /// writes is what follows changes.
+    pub fn parameters(&self) -> &[ParameterInfo] {
+        &self.link.parameters
+    }
+
+    /// The presets the plugin listed at load, in its own order: read once, and
+    /// no host reports a change of them.
+    pub fn presets(&self) -> &[PluginPreset] {
+        &self.link.presets
     }
 
     /// Where it came from, for a fork to reopen (`None`: built by

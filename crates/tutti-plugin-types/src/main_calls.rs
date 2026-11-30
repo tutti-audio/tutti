@@ -62,7 +62,8 @@ pub trait MainThreadCalls: Send + Sync {
         armed: bool,
     ) -> Result<(), PluginLearnError>;
 
-    /// Every preset the plugin advertises, in its own order.
+    /// Every preset the plugin advertises, in its own order: the list is read
+    /// once at load, in both hostings.
     ///
     /// # Errors
     ///

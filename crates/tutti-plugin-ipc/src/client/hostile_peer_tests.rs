@@ -589,11 +589,18 @@ fn listed(id: u32, value: f64) -> tutti_plugin_types::ParameterInfo {
     tutti_plugin_types::ParameterInfo::new(ParamId::new(id), "p").with_normalized_default(value)
 }
 
-/// `id`'s normalized value as the blocking list read answers it: its listed
-/// default, `None` when the list is not answered or does not hold `id`.
+/// The peer's parameter list as the bridge's request answers it, waited for
+/// here: `None` when the list is not answered.
+fn listed_parameters(
+    audio: &crate::client::audio::AudioBridge,
+) -> Option<Vec<tutti_plugin_types::ParameterInfo>> {
+    futures_lite::future::block_on(audio.parameters_answer())?.ok()
+}
+
+/// `id`'s normalized value as the list request answers it: its listed default,
+/// `None` when the list is not answered or does not hold `id`.
 fn listed_value(audio: &crate::client::audio::AudioBridge, id: ParamId) -> Option<Normalized> {
-    audio
-        .parameters()?
+    listed_parameters(audio)?
         .into_iter()
         .find(|info| info.id() == id)
         .map(|info| Normalized::clamped(info.default_value()))
@@ -2513,7 +2520,7 @@ fn assert_healthy_after_stall(mock: &MockServer, direction: &str) {
     // before it answers this one, and the probe cannot return `Some` after it.
     // A round trip returning `Some` is reachable only on a live bridge.
     assert!(
-        mock.bridge.audio().parameters().is_some(),
+        listed_parameters(mock.bridge.audio()).is_some(),
         "after a stalled {direction} the bridge no longer completes a round \
          trip, so the session is dead in practice however `is_crashed` reads"
     );
@@ -2551,7 +2558,7 @@ fn a_live_peer_mid_frame_at_the_budget_is_not_a_crash() {
     // The barrier: the bridge thread takes commands in order, so this one is
     // handled only after the first has ended, drain included. A crash the
     // first caused is latched by then.
-    let _ = mock.bridge.audio().parameters();
+    let _ = listed_parameters(mock.bridge.audio());
     assert!(
         !mock.bridge.audio().is_crashed(),
         "a live peer was declared unable to frame: {:?}",
@@ -2595,7 +2602,7 @@ fn a_second_control_call_while_a_reply_is_owed_waits_for_it() {
         })
     };
     let bridge = Arc::clone(&mock.bridge);
-    let first = std::thread::spawn(move || bridge.audio().parameters());
+    let first = std::thread::spawn(move || listed_parameters(bridge.audio()));
     seen_rx
         .recv_timeout(NOTICE_TIMEOUT)
         .expect("the first request reached the server");

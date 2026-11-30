@@ -27,10 +27,8 @@ fn client::audio::AudioBridge::is_crashed
 fn client::audio::AudioBridge::load_preset
 fn client::audio::AudioBridge::load_state
 fn client::audio::AudioBridge::parameter_answer
-fn client::audio::AudioBridge::parameters
 fn client::audio::AudioBridge::parameters_answer
 fn client::audio::AudioBridge::pending_edits
-fn client::audio::AudioBridge::presets
 fn client::audio::AudioBridge::rate_refusal
 fn client::audio::AudioBridge::save_state
 fn client::audio::AudioBridge::set_listener
@@ -82,6 +80,8 @@ fn ipc::Ipc::load_state
 fn ipc::Ipc::loaded
 fn ipc::Ipc::new
 fn ipc::Ipc::origin
+fn ipc::Ipc::parameters
+fn ipc::Ipc::presets
 fn ipc::Ipc::rate
 fn ipc::Ipc::reopen_restoring
 fn ipc::Ipc::watch

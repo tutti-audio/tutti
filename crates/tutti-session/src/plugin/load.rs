@@ -30,7 +30,6 @@ use std::task::{Context as TaskContext, Poll};
 use futures_channel::oneshot;
 use tutti_graph::NodeKey;
 use tutti_platform::Asset;
-use tutti_plugin::PluginClient;
 use tutti_plugin::catalog::ResolvedHosting;
 use tutti_plugin_db::{Catalog, Hosting, Loadable};
 use tutti_plugin_ipc::AudioConfig;
@@ -289,7 +288,7 @@ impl LoadingPlugin {
                     request.open(PluginLoad::run_out_of_process, |plugin| {
                         plugin
                             .client()
-                            .and_then(PluginClient::presets)
+                            .map(|client| client.presets().to_vec())
                             .ok_or(PresetError::Lost)
                     })
                 });

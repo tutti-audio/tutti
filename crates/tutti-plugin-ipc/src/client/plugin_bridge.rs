@@ -130,8 +130,8 @@ impl PluginBridge {
     /// [`ParamWriteError::Undeclared`](tutti_plugin_types::ParamWriteError::Undeclared)
     /// when the plugin does not declare `param_id`;
     /// [`Lost`](tutti_plugin_types::ParamWriteError::Lost) when it crashed and
-    /// [`Unanswered`](tutti_plugin_types::ParamWriteError::Unanswered) when it
-    /// gave no parameter list: nothing is stored.
+    /// [`Unanswered`](tutti_plugin_types::ParamWriteError::Unanswered) while the
+    /// host reads its changed parameter list again: nothing is stored.
     pub fn set_parameter_value(
         &self,
         param_id: ParamId,

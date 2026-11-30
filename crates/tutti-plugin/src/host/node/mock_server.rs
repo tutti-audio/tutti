@@ -157,19 +157,11 @@ fn serve_audio(
 }
 
 /// The control connection: the queries a node makes at load and a rate change.
-fn serve_control(stream: &interprocess::local_socket::Stream, log: &Record, lists: bool) {
+fn serve_control(stream: &interprocess::local_socket::Stream, log: &Record) {
     while let Some(Request { id, body }) = read_frame::<Request>(stream) {
         let reply = match body {
-            // A server that cannot list answers with another reply, which is
-            // no list to the bridge.
-            ControlRequest::GetParameterList if !lists => Some(ControlReply::PresetList {
-                presets: Vec::new(),
-            }),
             ControlRequest::GetParameterList => Some(ControlReply::ParameterList {
-                parameters: PARAMS
-                    .iter()
-                    .map(|&id| ParameterInfo::new(ParamId::new(id), "p"))
-                    .collect(),
+                parameters: listed(),
             }),
             ControlRequest::GetPresetList => Some(ControlReply::PresetList {
                 presets: Vec::new(),
@@ -209,9 +201,12 @@ pub(super) fn rig() -> Rig {
     rig_gated(None)
 }
 
-/// [`rig`] whose server cannot list the plugin's parameters.
-pub(super) fn rig_unlisted() -> Rig {
-    build(None, false)
+/// The parameters the mock plugin lists.
+fn listed() -> Vec<ParameterInfo> {
+    PARAMS
+        .iter()
+        .map(|&id| ParameterInfo::new(ParamId::new(id), "p"))
+        .collect()
 }
 
 /// What holds a mock server's replies: the server signals `published` once a
@@ -224,10 +219,10 @@ pub(super) struct ReplyGate {
 
 /// [`rig`] whose server holds each block's reply behind `gate`, if given.
 pub(super) fn rig_gated(gate: Option<ReplyGate>) -> Rig {
-    build(gate, true)
+    build(gate)
 }
 
-fn build(gate: Option<ReplyGate>, lists: bool) -> Rig {
+fn build(gate: Option<ReplyGate>) -> Rig {
     let ((audio_stream, audio), (control_stream, control)) = (
         tutti_plugin_ipc::broker_pair(),
         tutti_plugin_ipc::broker_pair(),
@@ -256,7 +251,7 @@ fn build(gate: Option<ReplyGate>, lists: bool) -> Rig {
         .name("mock-differential-control".into())
         .spawn({
             let log = Arc::clone(&record);
-            move || serve_control(&control, &log, lists)
+            move || serve_control(&control, &log)
         })
         .unwrap();
     let server = std::thread::Builder::new()
@@ -408,7 +403,8 @@ pub(super) fn served(rig: Rig) -> (Ipc, Record, Threads) {
         slab: rig.slab,
         replies: rig.replies,
         rate: SR,
-        parameters: PARAMS.len(),
+        parameters: listed(),
+        presets: Vec::new(),
         timeout: Duration::from_secs(5),
         origin: None,
     });
