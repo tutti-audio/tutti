@@ -263,11 +263,9 @@ field-leak tutti_nodes::dynamics::multiband::Band::release
 field-leak tutti_nodes::dynamics::multiband::Band::solo
 field-leak tutti_nodes::dynamics::multiband::Band::threshold
 field-leak tutti_nodes::dynamics::multiband::MultibandCompressorNode::rig
-field-leak tutti_nodes::oversampled::Oversampled::channels
 field-leak tutti_nodes::oversampled::Oversampled::plan
 field-leak tutti_nodes::params::Params::set
 field-leak tutti_plugin_db::loadable::Loadable::plugin
-field-leak tutti_plugin_host::control_handle::PluginHandle::any_thread
 field-leak tutti_plugin_host::control_handle::PluginHandle::descriptor
 field-leak tutti_plugin_host::node::client::InProcessClient::wait_switch
 field-leak tutti_plugin_host::node::instance::Instance::origin
@@ -315,7 +313,6 @@ field-leak tutti_plugin_server::audio_pipeline::AudioPipeline::plugin_output
 field-leak tutti_plugin_server::audio_pipeline::AudioPipeline::scratch
 field-leak tutti_plugin_types::automation::ParameterChanges::queues
 field-leak tutti_plugin_types::driver::Hand::end
-field-leak tutti_plugin_types::fake::FakeController::sink
 field-leak tutti_plugin_types::lifecycle::State::layout
 field-leak tutti_plugin_types::lifecycle::State::wanted
 field-leak tutti_plugin_types::pipeline::ChunkCounters::in_flight
@@ -371,14 +368,10 @@ field-leak tutti_session::midi::MidiState::live
 field-leak tutti_session::midi::MidiState::machine
 field-leak tutti_session::midi::MidiState::minted
 field-leak tutti_session::midi::MidiState::output_clock
-field-leak tutti_session::midi::MidiState::output_latency
 field-leak tutti_session::midi::MidiState::ports
 field-leak tutti_session::midi::MidiState::rules
 field-leak tutti_session::midi::MidiState::sinks
 field-leak tutti_session::midi::UmpOut::drained
-field-leak tutti_session::midi_follow::ClockFollow::tap
-field-leak tutti_session::midi_follow::Follow::tap
-field-leak tutti_session::midi_follow::MachineFollow::tap
 field-leak tutti_session::midi_record::Record::lost
 field-leak tutti_session::midi_sink::Sinks::ports
 field-leak tutti_session::policy::OutputPolicy::levels
@@ -451,7 +444,6 @@ shallow-module tutti_midi_hardware::devices
 shallow-module tutti_music
 shallow-module tutti_plugin_ipc::protocol
 shallow-module tutti_plugin_ipc_ffi
-shallow-module tutti_plugin_server::served
 shallow-module tutti_plugin_server::session
 shallow-module tutti_plugin_types
 shallow-module tutti_plugin_types::parameters
