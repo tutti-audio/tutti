@@ -5,6 +5,8 @@
 
 mod declared;
 mod event;
+#[cfg(test)]
+mod hand_wired_tests;
 mod main_output;
 mod names;
 pub(crate) mod parts;
