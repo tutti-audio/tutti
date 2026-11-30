@@ -3,44 +3,15 @@
 //! a commit, and the sink that loses the feed hears the note end. The one that
 //! gains it hears the later off of a note it never started, which ends nothing.
 
-use crate::common::{Seen, blocks, offline, tap};
-use tutti_graph::{Cx, Event, IntoNode, Io, Node, NodeParts, Offset, Prepare, Shape, Status};
+use crate::common::{Mail, Seen, Src, blocks, offline, tap_decls, tap_key, taps};
+use crate::declared::node_key;
+use tutti_graph::{Cx, Event, ForkByClone, Io, Node, Offset, Prepare, Shape, Status};
 use tutti_midi_runtime::{MidiInputPorts, TimedMidiEvent};
-use tutti_session::{MidiRouteRule, Session};
+use tutti_session::{MidiRouteRule, NodeDecl, Offline, Session};
 use tutti_ump::{Message, MidiChannel, MidiGroup, NoteNumber, NoteVelocity, Ump, Voice2};
 use tutti_units::{Beat, BeatDuration};
 
 const MF: u16 = 0x8000;
-/// Stands in for the hardware input: sends what it is mailed on port 0.
-struct Src(tutti_fixtures::Shared<Vec<[u32; 4]>>);
-impl Src {
-    const SHAPE: Shape = Shape::EMPTY.events(0, MidiInputPorts::FIRST_GROUP.count());
-    const OUT: tutti_graph::OutEvents = Self::SHAPE
-        .event_output(0)
-        .expect("one event output is declared");
-}
-
-impl Node for Src {
-    fn shape(&self) -> Shape {
-        Self::SHAPE
-    }
-    fn prepare(&mut self, _: &Prepare) {}
-    fn process(&mut self, _: &Cx<'_>, mut io: Io<'_>) -> Status {
-        for w in self.0.lock().unwrap().drain(..) {
-            let _ = io
-                .event_out(Self::OUT)
-                .push(Event::midi(Offset::ZERO, Ump(w)));
-        }
-        Status::Modified
-    }
-    fn reset(&mut self) {}
-}
-impl IntoNode for Src {
-    type Controls = ();
-    fn into_parts(self) -> NodeParts<()> {
-        IntoNode::into_parts(tutti_graph::Unforkable(self))
-    }
-}
 fn is_off(w: &[u32; 4]) -> bool {
     Ump(*w).is_note_off()
 }
@@ -63,8 +34,7 @@ fn offs(seen: &Seen) -> usize {
 #[test]
 fn retarget_with_a_held_clip_note() {
     let mut s = offline();
-    let (a, a_seen) = tap(&mut s);
-    let (b, b_seen) = tap(&mut s);
+    let [(a, a_seen), (b, b_seen)] = taps(&mut s, ["a", "b"]);
     s.midi()
         .play_clip(
             a,
@@ -113,10 +83,12 @@ fn retarget_with_a_held_clip_note() {
 #[test]
 fn set_routes_with_a_held_key() {
     let mut s = offline();
-    let mail = tutti_fixtures::Shared::default();
-    let src = s.graph().add(Src(mail.clone()));
-    let (a, a_seen) = tap(&mut s);
-    let (b, b_seen) = tap(&mut s);
+    let mail = Mail::default();
+    let (mut d, [a_seen, b_seen]) = tap_decls(["a", "b"]);
+    d.extend([NodeDecl::new("src", ForkByClone(Src(mail.clone())))]);
+    s.patch(d).expect("patches");
+    let src = node_key::<Offline, Src>(&s, "src");
+    let [a, b] = ["a", "b"].map(|name| tap_key(&s, name));
     let resolve = |k: u8| match k {
         1 => Some(a),
         2 => Some(b),
@@ -152,9 +124,17 @@ fn set_routes_with_a_held_key() {
 
 /// Stands in for a hardware input that hears Groups 1 and 2: sends each packet
 /// it is mailed out of the port its address names.
-struct GroupSrc(tutti_fixtures::Shared<Vec<[u32; 4]>>, MidiInputPorts);
+#[derive(Clone)]
+struct GroupSrc(Mail, MidiInputPorts);
+
+impl PartialEq for GroupSrc {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.ptr_eq(&other.0) && self.1 == other.1
+    }
+}
+
 impl GroupSrc {
-    fn new(mail: tutti_fixtures::Shared<Vec<[u32; 4]>>, ports: MidiInputPorts) -> Self {
+    fn new(mail: Mail, ports: MidiInputPorts) -> Self {
         Self(mail, ports)
     }
     fn declared(ports: MidiInputPorts) -> Shape {
@@ -179,12 +159,6 @@ impl Node for GroupSrc {
     }
     fn reset(&mut self) {}
 }
-impl IntoNode for GroupSrc {
-    type Controls = ();
-    fn into_parts(self) -> NodeParts<()> {
-        IntoNode::into_parts(tutti_graph::Unforkable(self))
-    }
-}
 /// **A route by Group, cut with two notes held across it, hears one Note Off for
 /// each at offset 0 of the next block, and then nothing.** Group 2's channel 0
 /// reaches `A`; Group 1's reaches nobody (a note of Group 1 is not heard).
@@ -202,9 +176,15 @@ fn a_group_route_cut_with_keys_held_ends_them_at_the_next_block_then_nothing() {
         .midi_nodes()
         .expect("the builder's MIDI nodes")
         .input_ports;
-    let mail = tutti_fixtures::Shared::default();
-    let src = s.graph().add(GroupSrc::new(mail.clone(), ports));
-    let (a, a_seen) = tap(&mut s);
+    let mail = Mail::default();
+    let (mut d, [a_seen]) = tap_decls(["a"]);
+    d.extend([NodeDecl::new(
+        "src",
+        ForkByClone(GroupSrc::new(mail.clone(), ports)),
+    )]);
+    s.patch(d).expect("patches");
+    let src = node_key::<Offline, GroupSrc>(&s, "src");
+    let a = tap_key(&s, "a");
     let resolve = |k: u8| (k == 1).then_some(a);
     let by_group_2 = [MidiRouteRule::<u8>::new().in_group(MidiGroup::of(1)).to(1)];
     s.midi()

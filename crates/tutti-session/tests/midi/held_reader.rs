@@ -3,44 +3,12 @@
 //! On at velocity 0 is a Note Off; CC 64 at 64 or more is the pedal down) and
 //! M2-104 (a Note On, a Control Change and a Pitch Bend as UMP words).
 
-use crate::common::{Seen, Tap, blocks};
-use tutti_graph::{
-    Cx, Event, EventCapacity, IntoNode, Io, Node, NodeParts, Offset, Prepare, Shape, Stamp, Status,
+use crate::common::{Mail, Seen, Src, Tap, blocks};
+use tutti_graph::{EventCapacity, ForkByClone, Stamp};
+use tutti_session::{
+    Declarations, Graph, HeldReader, Key, Mention, NodeDecl, Session, WireStart as _,
 };
-use tutti_session::{HeldReader, Key, Session};
-use tutti_ump::{Held, MidiChannel, NoteNumber, NoteVelocity, Ump};
-
-/// Sends what it is mailed on event output 0.
-struct Src(tutti_fixtures::Shared<Vec<[u32; 4]>>);
-impl Src {
-    const SHAPE: Shape = Shape::EMPTY.events(0, 1);
-    const OUT: tutti_graph::OutEvents = Self::SHAPE
-        .event_output(0)
-        .expect("one event output is declared");
-}
-impl Node for Src {
-    fn shape(&self) -> Shape {
-        Self::SHAPE
-    }
-    fn prepare(&mut self, _: &Prepare) {}
-    fn process(&mut self, _: &Cx<'_>, mut io: Io<'_>) -> Status {
-        for w in self.0.lock().unwrap().drain(..) {
-            let _ = io
-                .event_out(Self::OUT)
-                .push(Event::midi(Offset::ZERO, Ump(w)));
-        }
-        Status::Modified
-    }
-    fn reset(&mut self) {}
-}
-impl IntoNode for Src {
-    type Controls = ();
-    fn into_parts(self) -> NodeParts<()> {
-        IntoNode::into_parts(tutti_graph::Unforkable(self))
-    }
-}
-
-type Mail = tutti_fixtures::Shared<Vec<[u32; 4]>>;
+use tutti_ump::{Held, MidiChannel, NoteNumber, NoteVelocity};
 
 const NOTE_ON_60: [u32; 4] = [0x4090_3c00, 0x8000_0000, 0, 0];
 const NOTE_OFF_60: [u32; 4] = [0x4080_3c00, 0, 0, 0];
@@ -53,22 +21,31 @@ const BEND_CENTRE: [u32; 4] = [0x40e0_0000, 0x8000_0000, 0, 0];
 /// into it, and a reader on it.
 struct Rig {
     s: Session,
-    instrument: Key<Tap>,
-    src: Key<Src>,
+    instrument: Key<ForkByClone<Tap>>,
     mail: Mail,
     reader: HeldReader,
-    _seen: Seen,
+    seen: Seen,
+}
+
+/// The tap "instrument", the source "src", and the wire between them when `wired`.
+fn nodes(seen: &Seen, mail: &Mail, wired: bool) -> Declarations<&'static str, Graph> {
+    let mut d = Declarations::default();
+    d.extend([NodeDecl::new("instrument", ForkByClone(Tap(seen.clone())))]);
+    d.extend([NodeDecl::new("src", ForkByClone(Src(mail.clone())))]);
+    if wired {
+        d.extend([Mention::new("src")
+            .event_output(0)
+            .connect(Mention::new("instrument").event_input(0))]);
+    }
+    d
 }
 
 fn rig(capacity: u32) -> Rig {
     let mut s = crate::common::offline();
-    let seen = tutti_fixtures::Record::new();
-    let instrument = s.graph().add(Tap(seen.clone()));
+    let seen = Seen::new();
     let mail = Mail::default();
-    let src = s.graph().add(Src(mail.clone()));
-    s.graph()
-        .connect(src.event_output(0), instrument.event_input(0))
-        .unwrap();
+    s.patch(nodes(&seen, &mail, true)).expect("patches");
+    let instrument = s.key::<ForkByClone<Tap>>(&"instrument").expect("declared");
     let reader = s
         .midi()
         .held(instrument, EventCapacity::of(capacity))
@@ -77,10 +54,9 @@ fn rig(capacity: u32) -> Rig {
     Rig {
         s,
         instrument,
-        src,
         mail,
         reader,
-        _seen: seen,
+        seen,
     }
 }
 
@@ -113,9 +89,7 @@ fn a_cut_edge_empties_what_an_input_tap_holds() {
     assert_eq!(notes(held), [60]);
     assert_eq!(held.controllers().len(), 2);
 
-    r.s.graph()
-        .disconnect(r.src.event_output(0), r.instrument.event_input(0))
-        .unwrap();
+    r.s.patch(nodes(&r.seen, &r.mail, false)).expect("patches");
     let _ = r.s.update();
     let (held, losses) = r.read();
     assert!(held.is_empty(), "the cut ended everything: {held:?}");
@@ -197,8 +171,10 @@ fn a_tap_too_small_for_a_burst_reports_what_it_lost() {
 #[test]
 fn a_node_not_in_the_graph_fails_at_the_open() {
     let mut s = crate::common::offline();
-    let gone = s.graph().add(Tap(tutti_fixtures::Record::new()));
-    s.remove(gone).unwrap();
+    s.patch(NodeDecl::new("gone", ForkByClone(Tap(Seen::new()))))
+        .expect("patches");
+    let gone = s.key::<ForkByClone<Tap>>(&"gone").expect("declared");
+    s.patch(Declarations::default()).expect("patches");
     let _ = s.update();
     assert!(matches!(
         s.midi().held(gone, EventCapacity::of(8)),
