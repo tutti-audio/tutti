@@ -1,8 +1,8 @@
 //! The plugin as a value: [`Session::load_plugin`] returns a [`LoadPlugin`], a
 //! [`LoadInProcess`] the app runs on the main thread or a [`LoadOutOfProcess`] it
 //! awaits on any thread, which opens the plugin and returns the [`LoadedPlugin`]
-//! that owns it; [`Session::apply`] puts the loaded plugin in the graph, and
-//! [`Session::swap_plugin`] replaces the plugin at a node with one.
+//! that owns it; a [`PluginDecl`](crate::PluginDecl) puts the loaded plugin in
+//! the graph, and [`Session::swap_plugin`] replaces the plugin at a node with one.
 //!
 //! The id is resolved and bound against the catalog, and the hosting resolved
 //! for the format, when the load is built; the load then opens the plugin, the
@@ -13,8 +13,8 @@
 //! One opened plugin is one [`LoadedPlugin`], which a session takes once. Its
 //! [`PluginInstance`] is the cloneable observer: what the load read of the plugin
 //! and whether it is live, or [`Closed`](Presence::Closed) once no plugin is
-//! behind it. A plugin not yet applied closes when its [`LoadedPlugin`] is
-//! dropped, and an applied one with its node in the graph (an in-process plugin
+//! behind it. A plugin not yet in a node closes when its [`LoadedPlugin`] is
+//! dropped, and one with its node in the graph (an in-process plugin
 //! on the main thread, whichever thread drops it; an out-of-process one reaps
 //! its server). The session keeps no cache: two loads of one id are two plugins.
 
@@ -41,11 +41,11 @@ use tutti_plugin_types::{MainThreadMarker, PluginFailure, PluginFormat, PluginId
 use super::opened::{Context, Install, PluginCause, PluginInfo, PluginPorts, Shared, Standing};
 use super::opened::{plugin_failed, ports_of};
 use super::{AnyPlugin, HostPlugin, Open, Origin, PluginLoad};
-use crate::apply::{Cut, Sealed as ApplySealed};
+use crate::apply::Cut;
 use crate::graph::{OnShape, SwapRefused};
 use crate::loaded::{Stamp, caught};
 use crate::peer::sealed;
-use crate::{AppKey, Clock, GiveUp, Key, LoadError, NoSuchNode, Peer, Presence};
+use crate::{GiveUp, Key, LoadError, NoSuchNode, Peer, Presence};
 use crate::{OtherPeer, PeerResourceId, ReplaceRefused, Resource, Saved, SavedPeer, Session};
 
 /// A plugin to open, built by [`Session::load_plugin`] and not yet run. Where it
@@ -376,7 +376,7 @@ fn module_of(plugin: &PluginRef) -> Result<PathBuf, LoadError> {
 ///
 /// It carries what the load read of the plugin ([`info`](Peer::info)) and
 /// whether the plugin is live ([`presence`](Peer::presence)): [`Closed`](Presence::Closed)
-/// once the [`LoadedPlugin`] was dropped unapplied, removed from the graph, or swapped out.
+/// once the [`LoadedPlugin`] was dropped before it had a node, removed from the graph, or swapped out.
 ///
 /// ```
 /// fn send_sync<T: Send + Sync>() {}
@@ -441,14 +441,13 @@ impl Peer for PluginInstance {
     }
 }
 
-/// A plugin loaded and not yet in the graph: a load's output, which
-/// [`Session::apply`] and [`Session::swap_plugin`] take, and which a
-/// [`PluginDecl`](crate::PluginDecl) names.
+/// A plugin loaded and not yet in the graph: a load's output, which a
+/// [`PluginDecl`](crate::PluginDecl) names and [`Session::swap_plugin`] takes.
 ///
 /// A plugin is in one node, and its identity is its [`PluginInstance`]: a clone
 /// is the same plugin, and the node it enters is the first one to take it. Taking
-/// it spends it: a clone applied or declared after that is refused by name
-/// ([`AddPluginError::Spent`], [`PluginPatchError::Spent`](crate::PluginPatchError::Spent)),
+/// it spends it: a clone declared after that is refused by name
+/// ([`PluginPatchError::Spent`](crate::PluginPatchError::Spent)),
 /// and a plugin whose node was removed is loaded again.
 ///
 /// It is `Send`: a session on any thread takes it, whichever thread opened it.
@@ -587,23 +586,6 @@ impl LoadedPlugin {
     pub(crate) fn is_of_another(&self, cut: Cut) -> bool {
         self.cut != cut
     }
-}
-
-/// Why [`Session::apply`] of a [`LoadedPlugin`] added no node. The plugin is
-/// dropped in each case, which closes it.
-#[derive(Debug, thiserror::Error)]
-#[non_exhaustive]
-pub enum AddPluginError {
-    /// The plugin is lost: its server died before it had a node.
-    #[error("the plugin is lost")]
-    Lost,
-    /// A node took the plugin already, through another clone of the load.
-    #[error("the plugin is already in a node; load it again")]
-    Spent,
-    /// Another session loaded the plugin, at its own rate and with its own
-    /// collector of main-thread work.
-    #[error("the plugin was loaded by another session")]
-    Stale,
 }
 
 /// Why [`Session::swap_plugin`] swapped nothing. The node keeps the plugin it
@@ -845,37 +827,6 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
         }
         self.swap_loaded(node.erase(), &with)
             .map_err(|refused| SwapPluginError::Graph(Arc::new(refused)))
-    }
-}
-
-impl ApplySealed<f32> for LoadedPlugin {
-    type Applied = Key<AnyPlugin>;
-    type Error = AddPluginError;
-
-    fn cut(&self) -> &Cut {
-        &self.cut
-    }
-
-    fn stale() -> AddPluginError {
-        AddPluginError::Stale
-    }
-
-    /// Puts the plugin in the graph, unwired. The node's record holds a clone
-    /// of the plugin's instance until the record retires, and then the
-    /// instance reads [`Closed`](Presence::Closed). It takes no main thread:
-    /// the plugin was opened on it, and binding it to a graph node is not
-    /// main-thread work, so a session on another thread applies it too.
-    ///
-    /// A refusal hands nothing back: a plugin no node took closes when the last
-    /// clone of its load drops.
-    fn apply_to<K: AppKey, C: Clock<Float = f32>>(
-        self,
-        session: &mut Session<K, C>,
-    ) -> Result<Key<AnyPlugin>, AddPluginError> {
-        if self.is_lost() {
-            return Err(AddPluginError::Lost);
-        }
-        session.add_loaded(&self).ok_or(AddPluginError::Spent)
     }
 }
 
