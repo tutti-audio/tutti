@@ -22,9 +22,9 @@ use tutti_fixtures::WavePlanes;
 use tutti_graph::{InletRing, TapWriter};
 use tutti_nodes::MetronomeMode;
 use tutti_session::{
-    Armed, Destination, Input, InputConfig, InputDecl, InputOpener, LiveSession, MainOutput,
-    OpenedInput, OutputPort, Punch, Record, Recorded, Rolling, Session, Start, Take, TakeEnd,
-    TakeError, ToMemory, ToSink, Trim,
+    Armed, Destination, Graph, InletDecl, Input, InputConfig, InputDecl, InputOpener, IntoPatch,
+    LiveSession, MainOutput, Mention, OpenedInput, OutputPort, PluginDecl, Punch, Record, Recorded,
+    Rolling, Session, Start, Take, TakeEnd, TakeError, ToMemory, ToSink, Trim, WireStart,
 };
 use tutti_units::{Amplitude, At, Beat, Frame, SampleRate, Samples};
 
@@ -89,16 +89,16 @@ struct Rig {
 }
 
 fn rig(config: InputConfig, lead: Samples) -> Rig {
-    rig_with(config, lead, |_| None)
+    rig_with(config, lead, |_| None::<InletDecl<&'static str>>)
 }
 
-/// [`rig`], with the plugin `plugin` loads from the built session declared as
-/// `"plugin"` in the patch that declares the input: a patch declares every key
-/// it keeps.
-fn rig_with(
+/// [`rig`] with `extra`, the parts of the one patch that declares the input
+/// beside it: a patch declares a capture once, so what else the session holds
+/// is declared with it.
+fn rig_with<P: IntoPatch<&'static str, Graph>>(
     config: InputConfig,
     lead: Samples,
-    plugin: impl FnOnce(&LiveSession) -> Option<tutti_session::LoadedPlugin>,
+    extra: impl FnOnce(&mut LiveSession) -> P,
 ) -> Rig {
     let capture = Arc::new(Mutex::new(Capture {
         writer: None,
@@ -118,11 +118,10 @@ fn rig_with(
         .expect("builds with no device");
     let mut session = live;
     let opened = session.open_input(config).expect("opens");
-    let plugin = plugin(&session);
-    let mut declared = tutti_session::Declarations::default();
-    declared.extend([InputDecl::new("in", opened)]);
-    declared.extend(plugin.map(|loaded| tutti_session::PluginDecl::new("plugin", loaded)));
-    session.patch(declared).expect("declares");
+    let extra = extra(&mut session);
+    session
+        .patch((InputDecl::new("in", opened), extra))
+        .expect("declares");
     let input = session.input(&"in").expect("declared");
     Rig {
         session,
@@ -374,24 +373,18 @@ fn a_plugin_is_told_the_host_records_during_a_take() {
         core.set_param(tutti_shared_plugin::core::MODE, 3.0 / 4.0);
         core.save()
     };
+    let spec =
+        Spec::new(plugin.clone()).restoring(tutti_session::PeerState::of_plugin(plugin, notes));
     let mut rig = rig_with(InputConfig::default(), Samples::new(0), |session| {
-        let spec =
-            Spec::new(plugin.clone()).restoring(tutti_session::PeerState::of_plugin(plugin, notes));
-        Some(
-            session
-                .open_plugin(tutti_fixtures::main_thread(), spec)
-                .expect("the plugin loads"),
+        let loaded = session
+            .open_plugin(tutti_fixtures::main_thread(), spec)
+            .expect("the plugin loads");
+        (
+            PluginDecl::new("plugin", loaded),
+            Mention::new("plugin").connect(MainOutput),
         )
     });
     let node = rig.session.plugin_key(&"plugin").expect("declared");
-    let handle = rig
-        .session
-        .instrument(node)
-        .expect("the plugin declares itself an instrument");
-    rig.session
-        .graph()
-        .connect(handle.output(), MainOutput)
-        .unwrap();
 
     rig.session.play().expect("queued");
     rig.step(64);

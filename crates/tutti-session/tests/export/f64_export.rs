@@ -7,15 +7,11 @@ use tutti_buffers::FloatWidth;
 use tutti_codec::Encoding;
 use tutti_codec::{Format, Pcm};
 use tutti_fixtures::WavePlanes;
-use tutti_graph::{ForkByClone, Params};
-use tutti_rt::Param;
 use tutti_session::ToMemory;
-use tutti_session::{Bounce, BounceTail, MainOutput, Range, Session};
+use tutti_session::{Bounce, BounceTail, Range, Session};
 use tutti_units::{Amplitude, SampleRate, Seconds};
 
-#[path = "../support/f64_nodes.rs"]
-mod f64_nodes;
-use f64_nodes::{Dc, FINE, Gain};
+use crate::f64_nodes::{FINE, fine_through_gains};
 
 /// An offline `f64` session of `0.75 * FINE` on one output: a gain set through
 /// `Session::set`, so the fork starts from the value set.
@@ -28,16 +24,9 @@ fn session() -> tutti_session::OfflineSession<&'static str, f64> {
         .block_dates(tutti_session::BlockDates::Frames)
         .build()
         .expect("an f64 session builds");
-    let dc = s.graph().add(ForkByClone(Dc(FINE)));
-    let gain = s.graph().add(Params(Gain(Param::new(Amplitude::new(1.0)))));
-    s.graph()
-        .connect(dc.output(0), gain.input(0))
-        .unwrap()
-        .unfaded();
-    s.graph()
-        .connect(gain.output(0), MainOutput::channel(0))
-        .unwrap()
-        .unfaded();
+    let [gain] = fine_through_gains(&mut s, &["gain"])[..] else {
+        unreachable!("one gain was declared")
+    };
     let _ = s.update();
     s.set(gain.volume().to(Amplitude::new(0.75))).unwrap();
     s

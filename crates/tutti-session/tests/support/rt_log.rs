@@ -16,7 +16,7 @@ pub(super) static SITE: &str = "non-finite sample";
 
 /// A silent source that logs a warning at frame 7 of every block, three
 /// times (one record, two repeats), and a debug line.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub(super) struct Noisy;
 
 impl Node for Noisy {

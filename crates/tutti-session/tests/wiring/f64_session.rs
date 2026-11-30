@@ -3,14 +3,15 @@
 
 use tutti_buffers::InterleavedMut;
 use tutti_buffers::{ChannelLayout, MaxBlock};
-use tutti_graph::{ForkByClone, Params};
-use tutti_rt::Param;
-use tutti_session::{MainOutput, Offline, Session, Workers};
+use tutti_session::{Offline, Session, Workers};
 use tutti_units::{Amplitude, Samples};
 
 #[path = "../support/f64_nodes.rs"]
 mod f64_nodes;
-use f64_nodes::{Dc, FINE, Gain};
+use f64_nodes::{FINE, fine_through_gains};
+
+/// The lanes' keys, one gain each.
+const LANES: [&str; 8] = ["g0", "g1", "g2", "g3", "g4", "g5", "g6", "g7"];
 
 const BLOCK: usize = 64;
 
@@ -29,20 +30,7 @@ fn session(workers: Workers) -> Session<&'static str, Offline<f64>> {
 /// `0.125 * (lane + 1)` with `Session::set`, render one block and return it.
 fn render(workers: Workers, lanes: usize) -> Vec<f64> {
     let mut s = session(workers);
-    let dc = s.graph().add(ForkByClone(Dc(FINE)));
-    let mut gains = Vec::new();
-    for _ in 0..lanes {
-        let gain = s.graph().add(Params(Gain(Param::new(Amplitude::new(1.0)))));
-        s.graph()
-            .connect(dc.output(0), gain.input(0))
-            .unwrap()
-            .unfaded();
-        s.graph()
-            .connect(gain.output(0), MainOutput::channel(0))
-            .unwrap()
-            .unfaded();
-        gains.push(gain);
-    }
+    let gains = fine_through_gains(&mut s, &LANES[..lanes]);
     let _ = s.update();
     for (lane, gain) in gains.iter().enumerate() {
         let value = 0.125 * (lane + 1) as f64;
@@ -62,16 +50,9 @@ fn an_f64_session_renders_a_figure_f32_rounds_away_through_a_set_gain() {
     assert_ne!(f64::from(FINE as f32), FINE, "FINE is not an f32");
     assert_ne!(f64::from((0.75 * FINE) as f32), 0.75 * FINE);
     let mut s = session(Workers::SERIAL);
-    let dc = s.graph().add(ForkByClone(Dc(FINE)));
-    let gain = s.graph().add(Params(Gain(Param::new(Amplitude::new(1.0)))));
-    s.graph()
-        .connect(dc.output(0), gain.input(0))
-        .unwrap()
-        .unfaded();
-    s.graph()
-        .connect(gain.output(0), MainOutput::channel(0))
-        .unwrap()
-        .unfaded();
+    let [gain] = fine_through_gains(&mut s, &["gain"])[..] else {
+        unreachable!("one gain was declared")
+    };
     let _ = s.update();
     s.set(gain.volume().to(Amplitude::new(0.75))).unwrap();
 

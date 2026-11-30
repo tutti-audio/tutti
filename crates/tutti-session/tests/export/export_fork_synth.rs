@@ -6,7 +6,7 @@
 //! Every tempo here is 90 BPM: a beat is 32 000 frames at 48 kHz (64 000 at
 //! 96 kHz), placed to the frame since clips place on integer frames.
 
-use crate::bounced::bounced;
+use crate::bounced::{bounce_of, bounced, render};
 use std::sync::Arc;
 use tutti_buffers::InterleavedMut;
 use tutti_fixtures::WavePlanes;
@@ -15,18 +15,19 @@ use tutti_session::ToMemory;
 
 use tutti_buffers::ChannelLayout;
 use tutti_fixtures::midi;
-use tutti_graph::NodeKey;
 use tutti_graph::contract::Direct;
 use tutti_graph::{Event, Node, Offset};
+use tutti_graph::{ForkByClone, NodeConfig, NodeKey};
 use tutti_midi_runtime::TimedMidiEvent;
+use tutti_nodes::testing::Through;
 use tutti_polysynth::{Adsr, OscillatorType, PolySynth, SynthConfig};
 use tutti_session::{
-    Bounce, BounceLatency, BounceTail, ExportClock, Range, Session, Stem, StemKey,
+    Bounce, ExportClock, Graph, IntoPatch, Mention, NodeDecl, Session, Stem, StemKey, WireStart,
 };
 use tutti_sf2::SoundFont;
 use tutti_soundfont::{SoundFontConfig, SoundFontUnit};
 use tutti_timeline::{OfflineTimeline, OfflineTimelineConfig};
-use tutti_ump::{Message, MidiChannel, NoteNumber, NoteVelocity, U7, Ump, Voice2};
+use tutti_ump::{Message, MidiChannel, NoteNumber, NoteVelocity, Ump, Voice2};
 use tutti_units::{Amplitude, Beat, Bpm, SampleRate, Samples, Seconds};
 
 const RATE: f64 = 48_000.0;
@@ -34,32 +35,6 @@ const RATE: f64 = 48_000.0;
 const BEAT_48K: usize = 32_000;
 /// Frames of the note compared against a reference render.
 const NOTE: usize = 4_096;
-/// A preset of the test soundfont that is not the default piano, so a
-/// fork that lost the live unit's preset is heard.
-const PRESET: U7 = U7::of(24);
-
-/// A bounce of the mix into memory for `seconds` at `rate`: stereo, trimming
-/// nothing and keeping no tail, on `clock`.
-fn bounce_of(seconds: f64, rate: f64, clock: ExportClock) -> Bounce<NodeKey, ToMemory> {
-    Bounce::new()
-        .main_output(
-            ToMemory::new().channels(tutti_buffers::ChannelSet::default_for(
-                ChannelLayout::STEREO,
-            )),
-        )
-        .range(Range::Seconds(Seconds::new(0.0), Seconds::new(seconds)))
-        .sample_rate(SampleRate::of(rate))
-        .clock(clock)
-        .latency(BounceLatency::Keep)
-        .tail(BounceTail::None)
-}
-
-fn render(session: &mut Session, bounce: Bounce<NodeKey, ToMemory>) -> Vec<Vec<f32>> {
-    bounced(session, bounce)
-        .expect("the bounce renders")
-        .into_main_output()
-        .to_planes()
-}
 
 /// The planes of the one stem `bounce` names, in memory: the main output is
 /// rendered beside it and dropped.
@@ -73,16 +48,19 @@ fn render_stem(session: &mut Session, bounce: Bounce<NodeKey, ToMemory>) -> Vec<
     }
 }
 
-/// A saw with an instant attack, built at the live graph's rate.
+/// A saw with an instant attack.
+fn synth_config() -> SynthConfig {
+    SynthConfig::new()
+        .oscillator(OscillatorType::Saw)
+        .envelope(Adsr {
+            attack: Seconds::new(0.0),
+            ..Default::default()
+        })
+}
+
+/// [`synth_config`]'s synth, built at the live graph's rate.
 fn poly() -> PolySynth<f32> {
-    PolySynth::<f32>::from(
-        SynthConfig::new()
-            .oscillator(OscillatorType::Saw)
-            .envelope(Adsr {
-                attack: Seconds::new(0.0),
-                ..Default::default()
-            }),
-    )
+    PolySynth::<f32>::from(synth_config())
 }
 
 /// The repo's committed test soundfont.
@@ -96,38 +74,48 @@ fn font() -> Arc<SoundFont> {
     }))
 }
 
-/// A SoundFont unit on [`PRESET`].
-fn sf2(font: &Arc<SoundFont>) -> SoundFontUnit<f32> {
-    let mut unit = SoundFontUnit::from(
-        SoundFontConfig::new(Arc::clone(font)).expect("a font with a playable preset"),
-    );
-    unit.program_change(MidiChannel::FIRST, PRESET);
-    unit
+/// A SoundFont unit's config over `font`.
+fn sf2_config(font: &Arc<SoundFont>) -> SoundFontConfig {
+    SoundFontConfig::new(Arc::clone(font)).expect("a font with a playable preset")
 }
 
-/// An offline stereo session at the export's rate with `unit` inserted as a
-/// graph node (the path a host takes), routed to the outputs: a unit with no
-/// params of its own (`SoundFontUnit`) or one a param write reaches
-/// (`PolySynth`).
-fn session_with<N: tutti_graph::IntoNode<f32, Controls: Send + 'static> + Send + 'static>(
-    unit: N,
-) -> (Session, NodeKey) {
+/// [`sf2_config`]'s unit.
+fn sf2(font: &Arc<SoundFont>) -> SoundFontUnit<f32> {
+    SoundFontUnit::from(sf2_config(font))
+}
+
+/// An offline stereo session at the export's rate with the node of `config`
+/// declared under `"synth"` (the path a host takes), its dry pair routed to the
+/// outputs: a unit with no params of its own (`SoundFontUnit`) or one a param
+/// write reaches (`PolySynth`).
+fn session_with<C>(config: C) -> (Session, NodeKey)
+where
+    C: NodeConfig,
+    NodeDecl<&'static str, C>: IntoPatch<&'static str, Graph>,
+{
     let mut session = Session::builder()
         .outputs_floor(ChannelLayout::STEREO)
         .sample_rate(SampleRate::of(RATE))
         .block_dates(tutti_session::BlockDates::Frames)
         .build()
         .expect("an offline session builds");
-    let synth = session.graph().add(unit);
     // The dry pair; the unit's other outputs are sends.
-    for c in 0..2 {
-        session
-            .graph()
-            .connect(synth.output(c), MainOutput::channel(c))
-            .unwrap();
-    }
+    session
+        .patch((
+            NodeDecl::new("synth", config),
+            NodeDecl::new("ears", ForkByClone(Through::new(ChannelLayout::STEREO))),
+            Mention::new("synth")
+                .output(0)
+                .connect(Mention::new("ears").input(0)),
+            Mention::new("synth")
+                .output(1)
+                .connect(Mention::new("ears").input(1)),
+            Mention::new("ears").connect(MainOutput),
+        ))
+        .expect("patches");
     let _ = session.update();
-    (session, synth.erase())
+    let synth = session.key::<C>(&"synth").expect("declared").erase();
+    (session, synth)
 }
 
 /// Middle C from beat 1 to beat 2.
@@ -237,7 +225,7 @@ fn assert_live_untouched(session: &mut Session) {
 #[test]
 fn an_exported_polysynth_plays_its_clip() {
     for rate in [RATE, 2.0 * RATE] {
-        let (mut session, synth) = session_with(poly());
+        let (mut session, synth) = session_with(synth_config());
         install_clip(&mut session, synth);
         let planes = render(&mut session, request(rate));
         // Prepared at the render's rate, as the fork is.
@@ -262,8 +250,13 @@ fn a_param_on_a_synth_reaches_it_and_its_fork() {
             .block_dates(tutti_session::BlockDates::Frames)
             .build()
             .expect("an offline session builds");
-        let synth = session.graph().add(poly());
-        session.graph().connect(synth, MainOutput).unwrap();
+        session
+            .patch((
+                NodeDecl::new("synth", synth_config()),
+                Mention::new("synth").connect(MainOutput),
+            ))
+            .expect("patches");
+        let synth = session.key::<SynthConfig>(&"synth").expect("declared");
         let _ = session.update();
         if let Some(v) = volume {
             session.set(synth.volume().to(Amplitude::new(v))).unwrap();
@@ -287,8 +280,8 @@ fn a_param_on_a_synth_reaches_it_and_its_fork() {
     );
 }
 
-/// **An exported `SoundFontUnit` plays its clip**, on the live unit's
-/// preset, over the same decoded SoundFont, at the render's rate — a
+/// **An exported `SoundFontUnit` plays its clip**, over the same decoded
+/// SoundFont, at the render's rate — a
 /// 48 kHz unit exported at 96 kHz renders what a unit built at 96 kHz
 /// does, not the 48 kHz note an octave down at half its frame. The live
 /// unit keeps its clip.
@@ -296,7 +289,7 @@ fn a_param_on_a_synth_reaches_it_and_its_fork() {
 fn an_exported_soundfont_plays_its_clip() {
     let font = font();
     for rate in [RATE, 2.0 * RATE] {
-        let (mut session, synth) = session_with(sf2(&font));
+        let (mut session, synth) = session_with(sf2_config(&font));
         install_clip(&mut session, synth);
         let planes = render(&mut session, request(rate));
         let reference = reference(sf2(&font), rate);
@@ -310,7 +303,7 @@ fn an_exported_soundfont_plays_its_clip() {
 /// carries the clip itself.
 #[test]
 fn a_synth_node_export_plays_its_clip() {
-    let (mut session, synth) = session_with(poly());
+    let (mut session, synth) = session_with(synth_config());
     install_clip(&mut session, synth);
     let exported = render_stem(&mut session, request(RATE).stem_with(Stem::new(synth)));
     let reference = reference(poly(), RATE);

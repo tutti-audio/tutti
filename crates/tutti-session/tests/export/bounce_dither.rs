@@ -6,13 +6,14 @@
 //! dithered, the samples scatter around it by at most the shape's peak.
 
 use crate::bounced::bounced;
+use crate::declared::to_main_hard;
 use tutti_buffers::ChannelLayout;
 use tutti_codec::Encoding;
 use tutti_codec::IntPcm;
 use tutti_codec::{Format, IntDepth, Pcm};
 use tutti_graph::ForkByClone;
 use tutti_nodes::testing::Const;
-use tutti_session::{Bounce, DitherShape, MainOutput, Range, Session};
+use tutti_session::{Bounce, DitherShape, Range, Session};
 use tutti_units::{SampleRate, Seconds};
 
 /// 9830.1 steps of 16 bit: a tenth of a step off a code.
@@ -24,7 +25,7 @@ fn dithered(pcm: IntPcm) -> Vec<i32> {
 }
 
 /// The 16-bit samples of a bounce of `node` into a file of `pcm`.
-fn bounced_node<N: tutti_graph::Node + Clone + Send + 'static>(
+fn bounced_node<N: tutti_graph::Node + Clone + PartialEq + Send + 'static>(
     node: ForkByClone<N>,
     pcm: IntPcm,
 ) -> Vec<i32> {
@@ -34,8 +35,7 @@ fn bounced_node<N: tutti_graph::Node + Clone + Send + 'static>(
         .block_dates(tutti_session::BlockDates::Frames)
         .build()
         .expect("an offline session builds");
-    let dc = session.graph().add(node);
-    session.graph().connect(dc, MainOutput).unwrap().unfaded();
+    to_main_hard(&mut session, "dc", node.0);
     let dir = tempfile::tempdir().expect("dir");
     let path = dir.path().join("out.wav");
     let bounce = Bounce::new()
@@ -149,14 +149,11 @@ fn the_files_of_a_bounce_are_dithered_with_different_noise() {
         .block_dates(tutti_session::BlockDates::Frames)
         .build()
         .expect("an offline session builds");
-    let silence = session
-        .graph()
-        .add(ForkByClone(Const::new(0.0, ChannelLayout::STEREO)));
-    session
-        .graph()
-        .connect(silence, MainOutput)
-        .unwrap()
-        .unfaded();
+    let silence = to_main_hard(
+        &mut session,
+        "silence",
+        Const::new(0.0, ChannelLayout::STEREO),
+    );
     let dir = tempfile::tempdir().expect("dir");
     let paths = [
         "main.wav",
@@ -171,18 +168,16 @@ fn the_files_of_a_bounce_are_dithered_with_different_noise() {
         .range(Range::Seconds(Seconds::new(0.0), Seconds::new(0.1)))
         .main_output(tutti_codec::ToFile::new(&paths[0], Encoding::new(format)))
         .stem_with(
-            Stem::new(silence.erase())
-                .to(tutti_codec::ToFile::new(&paths[1], Encoding::new(format))),
+            Stem::new(silence).to(tutti_codec::ToFile::new(&paths[1], Encoding::new(format))),
         )
         .stem_with(
-            Stem::new(silence.erase())
-                .to(tutti_codec::ToFile::new(&paths[2], Encoding::new(format))),
+            Stem::new(silence).to(tutti_codec::ToFile::new(&paths[2], Encoding::new(format))),
         )
-        .stem_with(Stem::new(silence.erase()).to(tutti_codec::ToFile::new(
+        .stem_with(Stem::new(silence).to(tutti_codec::ToFile::new(
             &paths[3],
             Encoding::new(format).dither_seed(7),
         )))
-        .stem_with(Stem::new(silence.erase()).to(tutti_codec::ToFile::new(
+        .stem_with(Stem::new(silence).to(tutti_codec::ToFile::new(
             &paths[4],
             Encoding::new(format).dither_seed(7),
         )))
