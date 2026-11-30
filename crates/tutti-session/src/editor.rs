@@ -56,8 +56,8 @@ use raw_window_handle::HasWindowHandle;
 use tutti_graph::NodeKey;
 use tutti_plugin_host::PluginHandle;
 use tutti_plugin_types::{
-    ContentScale, EditorError, EditorMirrorError, Features, KeyEvent, KeyUse, MainThreadMarker,
-    WindowHandle,
+    ContentScale, EditorError, EditorMirrorError, EditorSize, Features, KeyEvent, KeyUse,
+    MainThreadMarker, WindowHandle,
 };
 
 use crate::{Clock, NoSuchNode, Session};
@@ -345,7 +345,8 @@ impl Editor {
     /// Asks the plugin to take `requested` (what
     /// [`requested_size`](Self::requested_size) answered, or the host's own
     /// resize of its window) and returns the size it took, which may be
-    /// snapped or clamped. `requested` may be in either unit: the format
+    /// snapped or clamped. `requested` is a positive, finite size
+    /// ([`EditorSize::new`]), in either unit: the format
     /// converts it at the scale the editor was last given. The size taken is
     /// in the format's own unit, as [`Opened::Embedded`]'s `size` is.
     ///
@@ -354,7 +355,7 @@ impl Editor {
     /// [`EditorCallError::Ended`], or no editor is open, or the plugin cannot
     /// resize. A floating editor is refused with
     /// [`EditorError::FloatingEditor`]: the plugin sizes its own window.
-    pub fn resize(&mut self, requested: Size) -> Result<Size, EditorCallError> {
+    pub fn resize(&mut self, requested: EditorSize) -> Result<Size, EditorCallError> {
         Ok(self.live()?.set_editor_size(self.main, requested)?)
     }
 

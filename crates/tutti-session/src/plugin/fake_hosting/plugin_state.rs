@@ -26,7 +26,6 @@ fn handle() -> (PluginHandle, FakePlugin) {
 fn handle_over(backend: Inert) -> PluginHandle {
     PluginHandle::in_process(
         Arc::new(backend),
-        None,
         tutti_plugin_types::PluginDescriptor::new("", tutti_plugin_types::PluginClass::Unknown),
         Default::default(),
         Default::default(),
@@ -202,6 +201,7 @@ fn hosted_answering() -> (Session, Key<AnyPlugin>, Inert) {
         refuse: Arc::clone(&backend.refuse),
         sent: Arc::clone(&backend.sent),
         plugin: None,
+        route: Default::default(),
     };
     let node = s.graph().add(ForkByClone(Const::mono(0.0)));
     let key = host(&mut s, node, handle_over(backend), plugin());

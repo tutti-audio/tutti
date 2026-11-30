@@ -131,6 +131,19 @@ impl EditorUnit {
     }
 }
 
+tutti_units::ranged! {
+    /// A size to ask an editor to take, in either unit: a positive width and
+    /// height, finite where the unit is logical. A zero, negative or non-finite
+    /// size is no window, so it is not writable.
+    EditorSize(Size), NotAnEditorSize, "a positive, finite width and height",
+    |raw| match raw {
+        Size::Physical(size) => size.width > 0 && size.height > 0,
+        Size::Logical(size) => {
+            size.width.is_finite() && size.width > 0.0 && size.height.is_finite() && size.height > 0.0
+        }
+    }
+}
+
 /// The static resize capabilities of a plugin editor view.
 ///
 /// Covers what VST3 (`canResize`), CLAP (`gui_resize_hints`) and VST2 (which
@@ -637,5 +650,28 @@ mod tests {
             EditorUnit::Logical.native(huge, ContentScale::IDENTITY),
             (u32::MAX, 3)
         );
+    }
+
+    /// **An editor size is a positive, finite width and height in either unit**:
+    /// `new`, `TryFrom` and `of` agree, and a zero, negative or non-finite size
+    /// is refused whole.
+    #[test]
+    fn an_editor_size_is_positive_and_finite_in_either_unit() {
+        let logical = |w: f64, h: f64| Size::Logical(LogicalSize::new(w, h));
+        let physical = |w: u32, h: u32| Size::Physical(PhysicalSize::new(w, h));
+        tutti_fixtures::check_range_contract(&tutti_fixtures::RangeContract {
+            new: EditorSize::new,
+            get: EditorSize::get,
+            of: Some(EditorSize::of),
+            valid: &[physical(1, 1), physical(800, 600), logical(0.5, 640.0)],
+            invalid: &[
+                physical(0, 600),
+                physical(800, 0),
+                logical(0.0, 480.0),
+                logical(-1.0, 480.0),
+                logical(f64::NAN, 480.0),
+                logical(640.0, f64::INFINITY),
+            ],
+        });
     }
 }

@@ -224,7 +224,7 @@ struct param_values::ParamSnapshot
 struct param_values::PluginParamValues
 struct param_values::ReadingParams
 struct time_signature::PluginTimeSignature
-trait control_handle::MainThreadControl
+trait control_handle::ModeAnnouncer
 type listeners::InvalidateSink
 type listeners::ParameterChangeSink
 type listeners::RefreshSink

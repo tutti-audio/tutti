@@ -71,7 +71,6 @@
 //! [`PluginHandle`].
 
 pub(crate) mod fork;
-mod served_handle;
 
 #[cfg(test)]
 mod ipc_node_tests;
@@ -629,14 +628,9 @@ impl<S> PluginClient<S> {
     pub fn handle(&self) -> PluginHandle {
         let served = Arc::new(self.served.clone());
         let pid = served.server_pid();
-        let backend = Arc::new(served_handle::ServedHandle::new(
-            self.served.clone(),
-            self.live.clone(),
-        ));
         let handle = PluginHandle::out_of_process(
-            backend,
-            served.clone(),
-            Some(served),
+            served,
+            Arc::new(self.live.clone()),
             self.descriptor().clone(),
             self.loaded().clone(),
             self.param_sink().clone(),

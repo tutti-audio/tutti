@@ -151,7 +151,7 @@ impl std::fmt::Debug for ReadingParams {
 
 enum Stage {
     Unstarted,
-    Listing(Answer<Option<Vec<ParameterInfo>>>),
+    Listing(Answer<Result<Vec<ParameterInfo>, tutti_plugin_types::ParamAskError>>),
     Reading(Box<Reading>),
     Finished,
 }
@@ -168,7 +168,7 @@ struct Reading {
 
 enum Question {
     /// The plugin's current value, with the host's write it has not applied.
-    Value(Answer<Option<tutti_plugin_types::PluginValue>>),
+    Value(Answer<Result<tutti_plugin_types::PluginValue, tutti_plugin_types::ParamAskError>>),
     /// The declared default of a plain-range parameter, converted by the plugin.
     Default(Answer<Result<Normalized, tutti_plugin_types::ParamAskError>>),
 }
@@ -183,8 +183,8 @@ impl Future for ReadingParams {
             this.stage = Stage::Listing(params.parameter_descriptors());
         }
         if let Stage::Listing(listing) = &mut this.stage {
-            // A canceled answer is as unavailable as a `None` one.
-            let listed = std::task::ready!(Pin::new(listing).poll(cx)).flatten();
+            // A canceled answer is as unavailable as a refused one.
+            let listed = std::task::ready!(Pin::new(listing).poll(cx)).and_then(Result::ok);
             let Some(listed) = listed else {
                 this.stage = Stage::Finished;
                 return Poll::Ready(Err(Box::new(ParamRead::of(&this.handle))));
@@ -220,7 +220,7 @@ impl Future for ReadingParams {
             // own value.
             let answered = match question {
                 Question::Value(answer) => std::task::ready!(Pin::new(answer).poll(cx))
-                    .flatten()
+                    .and_then(Result::ok)
                     .map(tutti_plugin_types::PluginValue::wanted),
                 Question::Default(answer) => {
                     std::task::ready!(Pin::new(answer).poll(cx)).and_then(Result::ok)
@@ -439,10 +439,8 @@ mod tests {
     }
 
     use crate::ParameterChangeSink;
-    use tutti_plugin_types::{
-        AnyThread, AutomationMode, AutomationModeError, Health, InProcessCalls, ParameterCalls,
-        PluginFailure, RenderMode, TerminationReason,
-    };
+    use tutti_plugin_types::fake::NoRoute;
+    use tutti_plugin_types::{Health, InProcessCalls, MainThreadCalls, ParameterCalls};
     use tutti_plugin_types::{ParameterInfo, PluginClass, PluginDescriptor};
     use tutti_units::Normalized;
     use tutti_units::ParamId;
@@ -454,6 +452,8 @@ mod tests {
         mode: Mode,
         /// The normalized default every listed parameter declares.
         default: f64,
+        /// The main-thread calls: none.
+        route: Arc<dyn MainThreadCalls>,
     }
 
     /// How the fake answers: at once, not at all, or when the test says.
@@ -508,34 +508,38 @@ mod tests {
 
     impl FakeParams {
         /// What the plugin lists, with no delivery in between.
-        fn listed(&self) -> Option<Vec<ParameterInfo>> {
+        fn listed(&self) -> Result<Vec<ParameterInfo>, tutti_plugin_types::ParamAskError> {
             if matches!(self.mode, Mode::Unlisted) {
-                return None;
+                return Err(tutti_plugin_types::ParamAskError::Lost);
             }
-            Some(
-                self.params
-                    .iter()
-                    .map(|&(id, _)| {
-                        ParameterInfo::new(id, "p").with_normalized_default(self.default)
-                    })
-                    .collect(),
-            )
+            Ok(self
+                .params
+                .iter()
+                .map(|&(id, _)| ParameterInfo::new(id, "p").with_normalized_default(self.default))
+                .collect())
         }
     }
 
     impl ParameterCalls for FakeParams {
         tutti_plugin_types::no_parameter_rows!(edit, plain, text, from_text);
 
-        fn parameter_descriptors(&self) -> Answer<Option<Vec<ParameterInfo>>> {
+        fn parameter_descriptors(
+            &self,
+        ) -> Answer<Result<Vec<ParameterInfo>, tutti_plugin_types::ParamAskError>> {
             self.deliver(self.listed(), matches!(self.mode, Mode::ListCanceled))
         }
-        fn parameter_value(&self, id: ParamId) -> Answer<Option<tutti_plugin_types::PluginValue>> {
+        fn parameter_value(
+            &self,
+            id: ParamId,
+        ) -> Answer<Result<tutti_plugin_types::PluginValue, tutti_plugin_types::ParamAskError>>
+        {
             let value = self
                 .params
                 .iter()
                 .find(|(a, _)| *a == id)
                 .and_then(|(_, v)| *v)
-                .map(|v| tutti_plugin_types::PluginValue::new(Normalized::clamped(f64::from(v))));
+                .map(|v| tutti_plugin_types::PluginValue::new(Normalized::clamped(f64::from(v))))
+                .ok_or(tutti_plugin_types::ParamAskError::Unsupported);
             self.deliver(value, matches!(self.mode, Mode::ValuesCanceled))
         }
         fn parameter_normalized(
@@ -555,40 +559,19 @@ mod tests {
     }
 
     impl InProcessCalls for FakeParams {
-        tutti_plugin_types::no_parameter_rows!(bypassed, property_bypass);
+        tutti_plugin_types::no_parameter_rows!(bypassed, property_bypass, render_mode);
     }
 
     impl tutti_plugin_types::StateCalls for FakeParams {
         tutti_plugin_types::no_state_rows!(save, load, preset);
     }
 
-    impl AnyThread for FakeParams {
-        fn set_render_mode(&self, _mode: RenderMode) -> bool {
-            false
-        }
-        fn set_automation_mode(&self, _mode: AutomationMode) -> Result<(), AutomationModeError> {
-            Err(AutomationModeError::PluginDead)
-        }
+    impl MainThreadCalls for FakeParams {
+        tutti_plugin_types::main_calls_via!(self.route);
     }
 
     impl Health for FakeParams {
-        fn is_crashed(&self) -> bool {
-            false
-        }
-        fn crash_cause(&self) -> Option<PluginFailure> {
-            None
-        }
-        fn rate_refusal(&self) -> Option<tutti_plugin_types::RateRefusal> {
-            None
-        }
-        fn block_counts(&self) -> tutti_plugin_types::PipelineCounts {
-            tutti_plugin_types::PipelineCounts::default()
-        }
-        fn refused_edits(&self) -> u64 {
-            0
-        }
-
-        fn terminate(&self, _reason: TerminationReason) {}
+        tutti_plugin_types::healthy_rows!();
     }
 
     /// A handle over [`FakeParams`], and the sink its reports go through
@@ -615,10 +598,10 @@ mod tests {
             params,
             mode,
             default,
+            route: Arc::new(NoRoute),
         });
         let handle = PluginHandle::in_process(
             fake,
-            None,
             PluginDescriptor::new("", PluginClass::Unknown),
             Default::default(),
             sink.clone(),
