@@ -306,10 +306,10 @@ pub use peer::{Peer, PeerError, PeerEvent, PeerResourceId, Presence, Resource, R
 pub use peer_state::{OtherPeer, PeerState, SavedPeer};
 #[cfg(feature = "plugin")]
 pub use plugin::{
-    AddPluginError, AnyPlugin, LoadInProcess, LoadOutOfProcess, LoadPlugin, LoadPreset,
-    LoadedPlugin, LoadingPlugin, Plugin, PluginCause, PluginChange, PluginEvent, PluginHealth,
-    PluginInfo, PluginInstance, PluginPorts, PortsRefusal, PresetStartError, RestoreState,
-    SaveState, Saved, StateRestore, StateStartError, StateView, SwapPluginError,
+    AnyPlugin, LoadInProcess, LoadOutOfProcess, LoadPlugin, LoadPreset, LoadedPlugin,
+    LoadingPlugin, Plugin, PluginCause, PluginChange, PluginEvent, PluginHealth, PluginInfo,
+    PluginInstance, PluginPorts, PortsRefusal, PresetStartError, RestoreState, SaveState, Saved,
+    StateRestore, StateStartError, StateView, SwapPluginError,
 };
 
 #[cfg(feature = "plugin")]

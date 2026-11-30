@@ -373,6 +373,7 @@ fn a_saved_state_holds_what_the_plugin_holds_and_refuses_by_name() {
         load(&s, &catalog, &first_id()),
     );
     let first_instance = first.instance();
+    let kept = first.clone();
     let mut declared = tutti_session::Declarations::<&'static str, tutti_session::Graph>::default();
     declared.extend([
         tutti_session::PluginDecl::new("n0", first),
@@ -448,7 +449,7 @@ fn a_saved_state_holds_what_the_plugin_holds_and_refuses_by_name() {
         .expect("its own plugin's state");
     let second = load.block().expect("the plugin loads");
     let second_handle = second.instance();
-    let b = s.apply(second).unwrap();
+    let b = declare_beside(&mut s, &kept, second);
     let read = s
         .plugin_view(b)
         .unwrap()
@@ -499,7 +500,7 @@ fn a_save_of_a_dead_plugin_is_the_plugins_refusal() {
 fn a_swap_to_a_plugin_with_other_ports_is_refused() {
     let (catalog, _dir) = catalog();
     let mut s = session(true);
-    let (_, node) = in_a_node(&mut s, &catalog, &first_id());
+    let (_, node, kept) = in_a_node_kept(&mut s, &catalog, &first_id());
     let first = tutti_clap_test_plugin::PLUGIN_ID.to_str().unwrap();
 
     // The next server starts with the probe's aux-bus layout.
@@ -526,7 +527,16 @@ fn a_swap_to_a_plugin_with_other_ports_is_refused() {
         "the graph still commits"
     );
     // The node comes back whole: it has a node of its own to add.
-    let own = s.apply(returned).expect("the returned node adds");
+    let own = {
+        let mut declared =
+            tutti_session::Declarations::<&'static str, tutti_session::Graph>::default();
+        declared.extend([
+            tutti_session::PluginDecl::new("node", kept.clone()),
+            tutti_session::PluginDecl::new("own", returned),
+        ]);
+        s.patch(declared).expect("the returned node adds");
+        s.plugin_key(&"own").unwrap()
+    };
     assert_ne!(own, node);
     assert!(matches!(handle.presence(), Presence::Live));
 
@@ -617,15 +627,32 @@ fn load<K: tutti_session::AppKey, C: tutti_session::Clock<Float = f32>>(
 }
 
 /// `id` loaded and in a node: the handle, and the node's key.
-fn in_a_node<K: tutti_session::AppKey, C: tutti_session::Clock<Float = f32>>(
-    s: &mut Session<K, C>,
+fn in_a_node<C: tutti_session::Clock<Float = f32>>(
+    s: &mut Session<&'static str, C>,
     catalog: &Catalog,
     id: &PluginId,
 ) -> (PluginInstance, tutti_session::Key<tutti_session::AnyPlugin>) {
+    let (plugin, node, _) = in_a_node_kept(s, catalog, id);
+    (plugin, node)
+}
+
+/// [`in_a_node`], with the load that is in the node, for a patch that declares
+/// the node again beside another.
+fn in_a_node_kept<C: tutti_session::Clock<Float = f32>>(
+    s: &mut Session<&'static str, C>,
+    catalog: &Catalog,
+    id: &PluginId,
+) -> (
+    PluginInstance,
+    tutti_session::Key<tutti_session::AnyPlugin>,
+    LoadedPlugin,
+) {
     let opened = load(s, catalog, id);
     let plugin = opened.instance();
-    let node = s.apply(opened).expect("the plugin enters");
-    (plugin, node)
+    s.patch(tutti_session::PluginDecl::new("node", opened.clone()))
+        .expect("the plugin enters");
+    let node = s.plugin_key(&"node").expect("the plugin was declared");
+    (plugin, node, opened)
 }
 
 /// `id` loaded, declared under the app key `"n0"` and in a node: the handle,
@@ -636,12 +663,44 @@ fn declared_node(
     catalog: &Catalog,
     id: &PluginId,
 ) -> (PluginInstance, tutti_session::Key<tutti_session::AnyPlugin>) {
+    let (plugin, node, _) = declared_node_kept(s, catalog, id);
+    (plugin, node)
+}
+
+/// [`declared_node`], with the load that is in the node, for a patch that
+/// declares the node again beside another.
+fn declared_node_kept(
+    s: &mut Session,
+    catalog: &Catalog,
+    id: &PluginId,
+) -> (
+    PluginInstance,
+    tutti_session::Key<tutti_session::AnyPlugin>,
+    LoadedPlugin,
+) {
     let opened = load(s, catalog, id);
     let plugin = opened.instance();
-    s.patch(tutti_session::PluginDecl::new("n0", opened))
+    s.patch(tutti_session::PluginDecl::new("n0", opened.clone()))
         .expect("the plugin is declared");
     let node = s.plugin_key(&"n0").expect("the plugin was declared");
-    (plugin, node)
+    (plugin, node, opened)
+}
+
+/// Declares `kept` (the load in the node under `"n0"`) again and `added` under
+/// `"added"`, in one patch: a patch declares every key it keeps. Returns the
+/// added node's key.
+fn declare_beside(
+    s: &mut Session,
+    kept: &LoadedPlugin,
+    added: LoadedPlugin,
+) -> tutti_session::Key<tutti_session::AnyPlugin> {
+    let mut declared = tutti_session::Declarations::<&'static str, tutti_session::Graph>::default();
+    declared.extend([
+        tutti_session::PluginDecl::new("n0", kept.clone()),
+        tutti_session::PluginDecl::new("added", added),
+    ]);
+    s.patch(declared).expect("both plugins are declared");
+    s.plugin_key(&"added").expect("the plugin was declared")
 }
 
 fn pid_of<K: tutti_session::AppKey, C: tutti_session::Clock<Float = f32>>(
@@ -748,9 +807,9 @@ fn a_swap_into_a_removed_node_is_refused_and_hands_the_node_back() {
     let Err(SwapPluginError::NoSuchNode(_, second)) = s.swap_plugin(node, second, main) else {
         panic!("a removed node is refused by name");
     };
-    let next = s
-        .apply(second)
+    s.patch(tutti_session::PluginDecl::new("next", second))
         .expect("the refused plugin is the next node's");
+    let next = s.plugin_key(&"next").unwrap();
     assert_eq!(
         crate::loading::clap_id(s.plugin_view(next).unwrap().plugin()),
         tutti_clap_test_plugin::SECOND_PLUGIN_ID.to_str().unwrap()
@@ -1102,7 +1161,7 @@ fn a_served_requires_process_write_waits_for_a_block() {
 fn a_save_awaited_on_a_spawned_thread_returns_the_plugins_state() {
     let (catalog, _dir) = catalog();
     let mut s = session(false);
-    let (_, a) = declared_node(&mut s, &catalog, &first_id());
+    let (_, a, kept) = declared_node_kept(&mut s, &catalog, &first_id());
     let set = Normalized::of(0.9);
     let target = s
         .plugin_view(a)
@@ -1121,7 +1180,7 @@ fn a_save_awaited_on_a_spawned_thread_returns_the_plugins_state() {
 
     let mut load = s.load_out_of_process(&first_id(), &catalog);
     load.initial_state(state).expect("its own plugin's state");
-    let b = s.apply(load.block().expect("the plugin loads")).unwrap();
+    let b = declare_beside(&mut s, &kept, load.block().expect("the plugin loads"));
     let read = s
         .plugin_view(b)
         .unwrap()
@@ -1192,7 +1251,7 @@ fn a_restore_awaited_off_main_takes_effect_at_the_next_update() {
 fn a_restore_dropped_once_asked_still_reaches_the_plugin() {
     let (catalog, _dir) = catalog();
     let mut s = session(false);
-    let (_, node) = declared_node(&mut s, &catalog, &first_id());
+    let (_, node, kept) = declared_node_kept(&mut s, &catalog, &first_id());
     let default = block_on_save(s.save_state(&"n0", StateUse::Project).unwrap());
     let target = s
         .plugin_view(node)
@@ -1216,7 +1275,7 @@ fn a_restore_dropped_once_asked_still_reaches_the_plugin() {
     loaded
         .initial_state(tutti_session::Saved::new(after.into_state()))
         .unwrap();
-    let c = s.apply(loaded.block().unwrap()).unwrap();
+    let c = declare_beside(&mut s, &kept, loaded.block().unwrap());
     let held = s
         .plugin_view(c)
         .unwrap()

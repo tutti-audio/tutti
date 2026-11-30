@@ -17,7 +17,7 @@ use tutti_plugin::catalog::ResolvedHosting;
 use tutti_plugin_db::PluginDb;
 use tutti_plugin_db::{Catalog, CatalogConfig};
 use tutti_plugin_types::{Locator, PluginId};
-use tutti_session::{Peer, Presence, Session};
+use tutti_session::{Peer, PluginDecl, Presence, Session};
 use tutti_units::Samples;
 
 use crate::loading::Hosted;
@@ -144,7 +144,9 @@ fn an_in_process_load_is_a_plugin_hosted_in_this_process() {
     assert_eq!(handle.info().hosting(), ResolvedHosting::InProcess);
     assert_eq!(handle.info().id(), &id());
     assert!(matches!(handle.presence(), Presence::Live));
-    let node = s.apply(opened).expect("the plugin enters");
+    s.patch(PluginDecl::new("plugin", opened))
+        .expect("the plugin enters");
+    let node = s.plugin_key(&"plugin").unwrap();
     assert!(
         s.plugin_view(node)
             .unwrap()
@@ -206,7 +208,8 @@ fn a_node_keeps_an_in_process_plugin_open_after_its_handle_drops() {
     let mut s = session();
     let opened = load(&s, &catalog);
     let watch = opened.instance();
-    let node = s.apply(opened).unwrap();
+    s.patch(PluginDecl::new("plugin", opened)).unwrap();
+    let node = s.plugin_key(&"plugin").unwrap();
     let _ = s.update();
     assert!(!deactivation().observed, "the node holds the plugin");
     assert!(matches!(watch.presence(), Presence::Live));
@@ -230,7 +233,9 @@ fn a_session_on_another_thread_adds_an_in_process_plugin() {
     let opened = load(&s, &catalog);
     let (s, node) = thread::spawn(move || {
         let mut s = s;
-        let node = s.apply(opened).expect("added off the main thread");
+        s.patch(PluginDecl::new("plugin", opened))
+            .expect("added off the main thread");
+        let node = s.plugin_key(&"plugin").unwrap();
         (s, node)
     })
     .join()
@@ -242,7 +247,7 @@ fn a_session_on_another_thread_adds_an_in_process_plugin() {
 
 /// **A plugin loaded by one session is refused `Stale` by another and closes
 /// at the refusal.** The refusal hands nothing back: the load is dropped by
-/// the apply, on the main thread, which closes the plugin there with nothing
+/// the patch, on the main thread, which closes the plugin there with nothing
 /// stranded.
 fn a_plugin_of_another_session_is_refused_stale_and_closes_at_the_refusal() {
     probe().thread_reset();
@@ -251,9 +256,14 @@ fn a_plugin_of_another_session_is_refused_stale_and_closes_at_the_refusal() {
     let mut b = session();
     let opened = load(&a, &catalog);
     let stranded = tutti_plugin_types::MainWork::stranded();
-    let refused = b.apply(opened);
+    let refused = b.patch(PluginDecl::new("plugin", opened));
     assert!(
-        matches!(refused, Err(tutti_session::AddPluginError::Stale)),
+        matches!(
+            refused,
+            Err(tutti_session::PatchError::Plugin(
+                tutti_session::PluginPatchError::Stale { key: "plugin" }
+            ))
+        ),
         "another session's plugin must be refused"
     );
     let closed = deactivation();

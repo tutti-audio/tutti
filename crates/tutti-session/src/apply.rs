@@ -97,7 +97,10 @@ impl<F: SessionFloat, T: sealed::Sealed<F>> Apply<F> for T {
     feature = "midi-hardware",
     feature = "export"
 ))]
-pub(crate) use sealed::{Cut, Sealed};
+pub(crate) use sealed::Cut;
+
+#[cfg(any(feature = "sampler", feature = "midi-hardware", feature = "export"))]
+pub(crate) use sealed::Sealed;
 
 impl<K: AppKey, C: Clock> Session<K, C> {
     /// Takes back the output of work the app ran, and applies it.

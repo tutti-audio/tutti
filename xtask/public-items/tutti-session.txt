@@ -82,7 +82,6 @@ enum plugin::AnyPlugin
 enum plugin::PluginChange
 enum plugin::PluginHealth
 enum plugin::StateRestore
-enum plugin::load::AddPluginError
 enum plugin::load::LoadPlugin
 enum plugin::load::SwapPluginError
 enum plugin::opened::PluginCause

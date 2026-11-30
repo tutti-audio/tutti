@@ -189,7 +189,7 @@ pub(crate) fn prime(plugin: &PluginRef) {
     }
 }
 
-impl<K: tutti_session::AppKey, C: tutti_session::Clock<Float = f32>> LoadPlugin for Session<K, C> {
+impl<C: tutti_session::Clock<Float = f32>> LoadPlugin for Session<&'static str, C> {
     fn load_plugin_handle(
         &mut self,
         main: MainThreadMarker,
@@ -197,9 +197,26 @@ impl<K: tutti_session::AppKey, C: tutti_session::Clock<Float = f32>> LoadPlugin 
     ) -> Result<(PluginInstance, Key<AnyPlugin>), LoadError> {
         let opened = self.open_plugin(main, spec)?;
         let handle = opened.instance();
-        let node = self.apply(opened).expect("a plugin just loaded enters");
+        let node = declare_fresh(self, opened);
         Ok((handle, node))
     }
+}
+
+/// Declares `loaded` under a key no other call of this process used, and
+/// returns its node's key. The patch is the session's whole declared set, so
+/// a node an earlier patch declared (an earlier call's plugin included) is
+/// removed: a test that needs two declared nodes declares both in one patch.
+fn declare_fresh<C: tutti_session::Clock<Float = f32>>(
+    session: &mut Session<&'static str, C>,
+    loaded: tutti_session::LoadedPlugin,
+) -> Key<AnyPlugin> {
+    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let key: &'static str = Box::leak(format!("plugin-{n}").into_boxed_str());
+    session
+        .patch(tutti_session::PluginDecl::new(key, loaded))
+        .expect("a plugin just loaded is declared");
+    session.plugin_key(&key).expect("the plugin was declared")
 }
 
 /// A plugin loaded as a test does where an app declares it: in no node, for
@@ -299,7 +316,7 @@ pub(crate) trait LoadFrom {
     ) -> Result<(PluginInstance, Key<AnyPlugin>), LoadError>;
 }
 
-impl<K: tutti_session::AppKey, C: tutti_session::Clock<Float = f32>> LoadFrom for Session<K, C> {
+impl<C: tutti_session::Clock<Float = f32>> LoadFrom for Session<&'static str, C> {
     fn load_from(
         &mut self,
         main: MainThreadMarker,
@@ -310,7 +327,7 @@ impl<K: tutti_session::AppKey, C: tutti_session::Clock<Float = f32>> LoadFrom fo
     ) -> Result<(PluginInstance, Key<AnyPlugin>), LoadError> {
         let opened = self.open_from(main, catalog, id, hosting, state)?;
         let handle = opened.instance();
-        let node = self.apply(opened).expect("a plugin just loaded enters");
+        let node = declare_fresh(self, opened);
         Ok((handle, node))
     }
 }

@@ -200,14 +200,6 @@ pub use tutti_plugin_types::{
 pub use tutti_session::PluginParams;
 #[cfg(all(feature = "session", feature = "analyze", feature = "sampler"))]
 pub use tutti_session::windows_from_signal;
-#[cfg(all(feature = "session", feature = "plugin"))]
-pub use tutti_session::{
-    AddPluginError, AnyPlugin, Diagnostics, ListedPreset, LoadInProcess, LoadOutOfProcess,
-    LoadPlugin, LoadPreset, LoadedPlugin, LoadingPlugin, Opened, Plugin, PluginBuses, PluginChange,
-    PluginDecl, PluginEvent, PluginHealth, PluginInfo, PluginInstance, PluginParamEnd,
-    PluginPatchError, PluginPresets, PortCounts, PresetStartError, RestoreState, SaveState, Saved,
-    StateStartError, SwapPluginError,
-};
 #[cfg(all(feature = "session", feature = "analyze"))]
 pub use tutti_session::{
     Analyze, AnalyzeError, Analyzer, AnalyzerError, Analyzing, Audio, AudioContext, AudioInput,
@@ -220,6 +212,14 @@ pub use tutti_session::{
     MeterTarget, MixTarget, ModeTarget, Modify, Modulatable, OutputPolicyTarget, ParamTarget,
     PolarityTarget, RangeTarget, ScalarTarget, SetRefusal, SettingTarget, Target, TargetInfo,
     TempoTarget, ValueError, ValueErrorKind, Values,
+};
+#[cfg(all(feature = "session", feature = "plugin"))]
+pub use tutti_session::{
+    AnyPlugin, Diagnostics, ListedPreset, LoadInProcess, LoadOutOfProcess, LoadPlugin, LoadPreset,
+    LoadedPlugin, LoadingPlugin, Opened, Plugin, PluginBuses, PluginChange, PluginDecl,
+    PluginEvent, PluginHealth, PluginInfo, PluginInstance, PluginParamEnd, PluginPatchError,
+    PluginPresets, PortCounts, PresetStartError, RestoreState, SaveState, Saved, StateStartError,
+    SwapPluginError,
 };
 #[cfg(feature = "session")]
 pub use tutti_session::{
