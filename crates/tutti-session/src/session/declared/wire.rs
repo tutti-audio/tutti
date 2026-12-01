@@ -78,35 +78,23 @@ pub(crate) enum Role {
 }
 
 /// The nodes the session owns, as a patch resolves a [`SessionEnd`] to one.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug)]
 pub(crate) struct SessionNodes {
-    /// The metronome's node, when the builder inserted one.
-    pub(crate) click: Option<NodeKey>,
+    /// The metronome's node.
+    pub(crate) click: NodeKey,
 }
 
 impl SessionNodes {
-    /// The node `end` names, `None` for an end that has no node: the main
-    /// output is not a node, and the click may be absent.
+    /// The node `end` names, `None` for the main output, which is not a node.
     pub(crate) fn node(self, end: SessionEnd) -> Option<NodeKey> {
         match end {
-            SessionEnd::Click => self.click,
+            SessionEnd::Click => Some(self.click),
             SessionEnd::MainOutput => None,
         }
     }
 
-    /// The first session end of `ends` that is not there to wire.
-    pub(crate) fn missing<K>(self, ends: &WireEnds<K>) -> Option<SessionEnd> {
-        [ends.source(), ends.sink()]
-            .into_iter()
-            .filter_map(|owner| match owner {
-                Owner::Session(SessionEnd::MainOutput) | Owner::App(_) => None,
-                Owner::Session(end) => Some(*end),
-            })
-            .find(|&end| self.node(end).is_none())
-    }
-
     /// The node `owner` names: an app key through `node`, a session end through
-    /// the session. A wire is checked with [`missing`](Self::missing) first.
+    /// the session.
     fn resolve<K>(
         self,
         owner: &Owner<K>,
@@ -117,7 +105,7 @@ impl SessionNodes {
             Owner::App(key) => node(key, role),
             Owner::Session(end) => self
                 .node(*end)
-                .expect("a session end that is a node is there, or the patch is refused"),
+                .expect("a node's end is never the main output"),
         }
     }
 }

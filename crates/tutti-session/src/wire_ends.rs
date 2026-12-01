@@ -373,9 +373,7 @@ impl<K: Clone> sealed::start::Sealed<K> for Chain<K> {
 }
 
 /// The session's metronome, as a start: its main bus. A value of its own, as
-/// [`MainOutput`] is: `Click.connect(MainOutput)` is a wire of a patch, and a
-/// patch that declares it while the session has no click is
-/// [`PatchError::NoSuchEnd`](crate::PatchError::NoSuchEnd).
+/// [`MainOutput`] is: `Click.connect(MainOutput)` is a wire of a patch.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Click;
 

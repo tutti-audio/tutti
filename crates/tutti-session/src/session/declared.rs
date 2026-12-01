@@ -23,8 +23,8 @@ use crate::graph::Split;
 use crate::patch::HoldsPlugin;
 use crate::patch::{
     Body, Built, Declaration, Declarations, Declared, End, EventInletDecl, EventInletSpec, Fading,
-    InletDecl, InletSpec, IntoPatch, KeyError, PatchFloat, PatchTarget, Place, Sealed, SessionEnd,
-    WireDecl, WireEnds, WireId,
+    InletDecl, InletSpec, IntoPatch, KeyError, PatchFloat, PatchTarget, Place, Sealed, WireDecl,
+    WireEnds, WireId,
 };
 use crate::value::{declared_param, declared_published, declared_setting};
 use crate::{
@@ -313,10 +313,6 @@ pub enum PatchError<K> {
     /// A wire names a key that no part of the patch declares.
     #[error("{0:?} is mentioned by a wire but not declared in the patch")]
     Undeclared(K),
-    /// A wire names a node of the session's own that the session does not
-    /// have: the click, when the builder made none.
-    #[error("the session has no {0:?}")]
-    NoSuchEnd(SessionEnd),
     /// A scaled route names a key the patch declares a signal source, as the
     /// scale's source or as the route's own: a scale takes a time source on
     /// both sides.
@@ -828,7 +824,7 @@ impl<K: AppKey, C: Clock> Session<K, C> {
         Self::check_captures(&nodes, self.graph.prepared().sample_rate())?;
         #[cfg(feature = "plugin")]
         self.check_plugins(&nodes, &mods)?;
-        let mut wires = Self::declared_wires(&declared, &seen, self.session_nodes())?;
+        let mut wires = Self::declared_wires(&declared, &seen)?;
         // A carried wire is kept as it was made: a carried section converged,
         // so none of its wires was left dormant out of the kept ones.
         for id in carried_wires {
@@ -949,15 +945,11 @@ impl<K: AppKey, C: Clock> Session<K, C> {
     fn declared_wires(
         declarations: &[WireDecl<K>],
         declared: &BTreeSet<K>,
-        session: SessionNodes,
     ) -> Result<BTreeMap<WireId<K>, KeptWire>, PatchError<K>> {
         let mut wires = BTreeMap::new();
         for wire in declarations {
             if let Some(key) = wire.ends.keys().find(|k| !declared.contains(k)) {
                 return Err(PatchError::Undeclared(key.clone()));
-            }
-            if let Some(end) = session.missing(&wire.ends) {
-                return Err(PatchError::NoSuchEnd(end));
             }
             if wire.initial.is_some_and(|gain| !gain.get().is_finite()) {
                 return Err(PatchError::NotFiniteGain(wire.ends.clone()));

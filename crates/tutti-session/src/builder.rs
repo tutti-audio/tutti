@@ -243,7 +243,7 @@ pub(crate) struct Parts<F: Float> {
     background: crate::background::Running,
     graph: Graph<F>,
     transport: Transport,
-    click: Option<NodeKey>,
+    click: NodeKey,
     click_settings: Arc<ClickSettings>,
     #[cfg(feature = "midi")]
     pub(crate) midi: Option<crate::MidiNodes>,
@@ -941,7 +941,7 @@ impl<C: Clock> SessionBuilder<C> {
             background,
             graph,
             transport,
-            click: Some(click.erase()),
+            click: click.erase(),
             click_settings,
             #[cfg(feature = "midi")]
             midi,

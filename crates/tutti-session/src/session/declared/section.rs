@@ -329,7 +329,6 @@ impl<K: AppKey, F: PatchFloat> Judge<'_, K, F> {
                         && record.wires.iter().all(|id| {
                             let known = id.keys().all(|key| kept.nodes.contains_key(key));
                             known
-                                && self.session.missing(&id.ends).is_none()
                                 && Resolved::of(id, self.session, |key, role| kept.at(key, role))
                                     .held(self.graph)
                         })

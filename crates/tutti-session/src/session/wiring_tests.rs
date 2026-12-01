@@ -24,7 +24,7 @@ use tutti_units::{Db, Gain, Hz, Q, SampleRate, Samples, Seconds, UnitParam};
 
 use crate::{
     ChangedBy, Click, Declarations, Graph, InputPort, MainOutput, Mention, NodeDecl, OutputPort,
-    PatchError, Replacement, Session, SessionEnd, SessionEvent, ValueErrorKind, WireStart as _,
+    Replacement, Session, SessionEvent, ValueErrorKind, WireStart as _,
 };
 
 #[path = "../../tests/support/echo_node.rs"]
@@ -546,28 +546,6 @@ fn a_node_no_patch_declared_survives_a_patch() {
     assert_eq!(patched.removed, ["a"]);
     s.patch(Click.connect(MainOutput))
         .expect("the click is still the session's");
-}
-
-/// **A wire from a session end the session does not have is refused at the
-/// call**: with no click, a patch that wires it is `NoSuchEnd(Click)` and
-/// declares nothing, not even the node beside the wire.
-#[test]
-fn a_wire_from_an_absent_click_is_refused_and_nothing_changes() {
-    let mut s = Session::builder().build().expect("builds");
-    s.transport.click = None;
-
-    let refused = s
-        .patch((
-            NodeDecl::new("a", ForkByClone(Const::mono(0.0))),
-            Click.connect(MainOutput),
-        ))
-        .map(drop);
-
-    assert_eq!(refused, Err(PatchError::NoSuchEnd(SessionEnd::Click)));
-    assert!(
-        s.key::<ForkByClone<Const>>(&"a").is_err(),
-        "nothing was declared"
-    );
 }
 
 // ---------------------------------------------------------------------------
