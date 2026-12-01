@@ -194,16 +194,7 @@ jobs:
         with:
           # `cargo xtask test-web-browser` refuses a runner that does not match Cargo.lock's wasm-bindgen.
           tool: wasm-bindgen@0.2.130
-      # Chrome and its chromedriver must both be there and share a major version.
-      - name: Chrome and chromedriver
-        run: |
-          chrome=$("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --version | awk '{print $3}')
-          driver_bin="$CHROMEWEBDRIVER/chromedriver"
-          test -x "$driver_bin"
-          driver=$("$driver_bin" --version | awk '{print $2}')
-          echo "chrome $chrome, chromedriver $driver"
-          test "${chrome%%.*}" = "${driver%%.*}"
-          echo "CHROMEDRIVER=$driver_bin" >> "$GITHUB_ENV"
+      - uses: ./.github/actions/chrome-driver
       - name: Build the virtual loopback helper
         run: cargo build --locked -p tutti-web-test --example virtual_loopback
       # The helper prints `ready` once its endpoints exist: the read waits for that line for two minutes at most,

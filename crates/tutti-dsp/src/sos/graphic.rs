@@ -118,9 +118,7 @@ impl GraphicBands {
     /// [`SosError::GainOutOfRange`] for a read gain beyond
     /// [`MAX_GAIN_MAGNITUDE`](super::MAX_GAIN_MAGNITUDE).
     pub fn design(self, gains: &[Db; Self::MAX_COUNT], rate: SampleRate) -> Result<Sos, SosError> {
-        let mut sos = Sos::new(Vec::with_capacity(self.count()), rate);
-        self.design_into(gains, rate, &mut sos)?;
-        Ok(sos)
+        Sos::designed(self.count(), rate, |sos| self.design_into(gains, rate, sos))
     }
 
     /// [`design`](Self::design) into `into`, reusing its sections' storage: no allocation
@@ -142,9 +140,7 @@ impl GraphicBands {
                 *section = Cookbook::Peaking { q, gain }.section(center, rate)?;
             }
         }
-        into.rate = rate;
-        into.sections.clear();
-        into.sections.extend_from_slice(&sections[..self.count()]);
+        into.set(rate, &sections[..self.count()]);
         Ok(())
     }
 

@@ -40,9 +40,7 @@ impl Tilt {
     /// [`SosError::CutoffOutOfRange`] for a center outside `(0, Nyquist)` and
     /// [`SosError::GainOutOfRange`] for a gain beyond [`MAX_GAIN_MAGNITUDE`](super::MAX_GAIN_MAGNITUDE).
     pub fn design(&self, center: Hz, rate: SampleRate) -> Result<Sos, SosError> {
-        let mut sos = Sos::new(Vec::with_capacity(1), rate);
-        self.design_into(center, rate, &mut sos)?;
-        Ok(sos)
+        Sos::designed(1, rate, |sos| self.design_into(center, rate, sos))
     }
 
     /// [`design`](Self::design) into `into`, reusing its sections' storage: no allocation
@@ -63,16 +61,16 @@ impl Tilt {
         let g = prewarp(fc, rate);
         // `s = (1 - z^-1) / (g (1 + z^-1))` into `(A s + 1) / (s + A)`.
         let d = 1.0 + a * g;
-        into.rate = rate;
-        into.sections.clear();
-        into.sections.push(Biquad {
-            b0: (a + g) / d,
-            b1: (g - a) / d,
-            b2: 0.0,
-            a1: (a * g - 1.0) / d,
-            a2: 0.0,
-        });
-        Ok(())
+        into.set_one(
+            rate,
+            Ok(Biquad {
+                b0: (a + g) / d,
+                b1: (g - a) / d,
+                b2: 0.0,
+                a1: (a * g - 1.0) / d,
+                a2: 0.0,
+            }),
+        )
     }
 
     /// The time after which the tilt's output to any input in `[-1, 1]` that stops stays

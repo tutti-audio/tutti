@@ -72,7 +72,8 @@
 //! cancellation between terms of size `1 / x^n`.
 
 use crate::BlockMismatch;
-use crate::block::expect_widths;
+use crate::block::split_block;
+use crate::design::held_drive;
 use crate::newton::capped_newton_steps;
 use crate::{GAIN_RAMP, Lerp, Ramp, Steps};
 use tutti_buffers::{ChannelLayout, Float, InputOutput};
@@ -143,15 +144,7 @@ impl HysteresisDrive {
     /// range is changed; a configured drive is refused by [`new`](Self::new) instead.
     #[must_use]
     pub fn held(raw: Db) -> Self {
-        Self::new(raw).unwrap_or_else(|| {
-            if raw.get().is_nan() {
-                Self::DEFAULT
-            } else if raw.get() < 0.0 {
-                Self::MIN
-            } else {
-                Self::MAX
-            }
-        })
+        held_drive(raw, Self::new, Self::MIN, Self::MAX, Self::DEFAULT)
     }
 }
 
@@ -389,9 +382,7 @@ impl<F: Float + Lerp> Hysteresis<F> {
     /// [`BlockMismatch`] when the block's channels are not the stage's width.
     pub fn process(&mut self, block: &mut InputOutput<'_, F>) -> Result<(), BlockMismatch> {
         let width = self.state.len();
-        expect_widths(block, width, width)?;
-        let frames = block.frames().get();
-        let (input, mut output) = block.split();
+        let (frames, input, mut output) = split_block(block, width, width)?;
         let first = self.drive.steps_taken().saturating_add(1);
         let mut start = 0;
         while start < frames {

@@ -85,6 +85,7 @@
 
 use crate::BlockMismatch;
 use crate::block::expect_widths;
+use crate::design::held_drive;
 use crate::newton::capped_newton;
 use crate::onepole::ring_frames;
 use crate::wright_omega::wright_omega;
@@ -138,15 +139,7 @@ impl ClipperDrive {
     /// instead.
     #[must_use]
     pub fn held(raw: Db) -> Self {
-        Self::new(raw).unwrap_or_else(|| {
-            if raw.get().is_nan() {
-                Self::DEFAULT
-            } else if raw.get() < 0.0 {
-                Self::MIN
-            } else {
-                Self::MAX
-            }
-        })
+        held_drive(raw, Self::new, Self::MIN, Self::MAX, Self::DEFAULT)
     }
 }
 
