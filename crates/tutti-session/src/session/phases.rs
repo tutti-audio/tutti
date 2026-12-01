@@ -8,7 +8,6 @@ use tutti_platform::Instant;
 use tutti_engine::OutputQuantum;
 use tutti_platform::MainThreadMarker;
 
-use super::parts::MidiPart;
 use crate::clock::sealed::Running;
 use crate::format::Sealed;
 use crate::{AppKey, Clock, Committed, Session, SessionEvent};
@@ -276,16 +275,14 @@ impl<K: AppKey, C: Clock> Session<K, C> {
                 }
                 // The tempo the session follows is read after the devices:
                 // what a device sent in the block before is in its tap.
-                let followed = self.midi.poll_follow(
+                if self.midi.poll_follow(
                     &self.transport,
                     self.transport.handle.playhead(),
                     &mut self.graph,
                     out,
-                );
-                if followed.edited() {
+                ) {
                     self.commit();
                 }
-                MidiPart::<K>::send_follow(followed, &self.transport.handle, out);
                 self.reports.drain_carried(out);
                 let lost = self.fault_poll(out);
                 self.devices.poll(cx.now, out);

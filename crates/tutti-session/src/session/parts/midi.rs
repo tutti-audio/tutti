@@ -64,21 +64,6 @@ pub(crate) struct MidiPart<K> {
     pub(crate) hardware: Hardware,
 }
 
-/// What the followed clock and Machine Control asked of the transport in one
-/// poll, and whether following edited the graph.
-#[derive(Debug, Default)]
-pub(crate) struct Followed {
-    actions: Vec<Placed>,
-    edited: bool,
-}
-
-impl Followed {
-    /// Whether the graph was edited, which the caller commits.
-    pub(crate) fn edited(&self) -> bool {
-        self.edited
-    }
-}
-
 impl<K> MidiPart<K> {
     /// The node `end` names, `None` for one that is closed, retired or not
     /// established, and for an end that is not the MIDI's.
@@ -200,13 +185,20 @@ impl<K: Ord + Clone> MidiPart<K> {
 
     /// The tempo, the MIDI clock and Machine Control the session follows, read
     /// after the devices: what a device sent in the block before is in its tap.
+    /// Sends what a followed MIDI clock and Machine Control asked of the
+    /// transport, each command at the frame it was placed on (`At::NextBlock`
+    /// for Machine Control). A command the transport's list has no room for is
+    /// dropped and logged, and counted
+    /// ([`MidiEvent::ClockCommandsRefused`](crate::MidiEvent::ClockCommandsRefused)):
+    /// the source says its position again with the next message. Whether the
+    /// graph was edited, which the caller commits.
     pub(crate) fn poll_follow<F: Float>(
         &mut self,
         transport: &TransportPart,
         playhead: Playhead,
         graph: &mut Graph<F>,
         out: &mut Vec<SessionEvent<NodeKey>>,
-    ) -> Followed {
+    ) -> bool {
         let follow = FollowCx {
             settings: transport.settings(),
             meter: transport.settings().project_meter().clone(),
@@ -217,30 +209,15 @@ impl<K: Ord + Clone> MidiPart<K> {
         let tempo_edited = self.state.follow_phase(&follow, graph, out);
         let (clock_actions, clock_edited) = self.state.clock_phase(&follow, graph, out);
         let (machine_actions, machine_edited) = self.state.machine_phase(&follow, graph, out);
-        Followed {
-            actions: clock_actions.into_iter().chain(machine_actions).collect(),
-            edited: tempo_edited || clock_edited || machine_edited,
-        }
-    }
-
-    /// Sends what a followed MIDI clock asked of the transport, each command at
-    /// the frame it was placed on (`At::NextBlock` for Machine Control). A command
-    /// the transport's list has no room for is dropped and logged, and counted
-    /// ([`MidiEvent::ClockCommandsRefused`](crate::MidiEvent::ClockCommandsRefused)):
-    /// the source says its position again with the next message.
-    pub(crate) fn send_follow(
-        followed: Followed,
-        handle: &TransportHandle,
-        out: &mut Vec<SessionEvent<NodeKey>>,
-    ) {
-        let refused: Losses = followed
-            .actions
+        let refused: Losses = clock_actions
             .into_iter()
-            .map(|placed| Losses::refused(u64::from(!Self::send_action(placed, handle))))
+            .chain(machine_actions)
+            .map(|placed| Losses::refused(u64::from(!Self::send_action(placed, &transport.handle))))
             .sum();
         if refused != Losses::NONE {
             out.push(crate::MidiEvent::ClockCommandsRefused(refused).into());
         }
+        tempo_edited || clock_edited || machine_edited
     }
 
     fn send_action(placed: Placed, handle: &TransportHandle) -> bool {

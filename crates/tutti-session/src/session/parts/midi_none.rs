@@ -14,25 +14,14 @@ use tutti_graph::NodeKey;
 use tutti_units::{SampleRate, Samples};
 
 use super::TransportPart;
+use crate::Playhead;
 use crate::builder::{Options, Parts};
 use crate::graph::Graph;
 use crate::value::ValueTable;
-use crate::{Playhead, TransportHandle};
 
 /// No MIDI.
 #[derive(Debug)]
 pub(crate) struct MidiPart<K>(std::marker::PhantomData<fn() -> K>);
-
-/// Nothing was followed.
-#[derive(Debug, Default)]
-pub(crate) struct Followed;
-
-impl Followed {
-    /// The graph was not edited.
-    pub(crate) fn edited(&self) -> bool {
-        false
-    }
-}
 
 impl<K> MidiPart<K> {
     pub(crate) fn new<F: Float>(_: &mut Parts<F>, _: &Options) -> Self {
@@ -79,23 +68,15 @@ impl<K> MidiPart<K> {
         None
     }
 
-    /// Nothing is followed.
+    /// Nothing is followed: the graph is not edited.
     pub(crate) fn poll_follow<F: Float>(
         &mut self,
         _: &TransportPart,
         _: Playhead,
         _: &mut Graph<F>,
         _: &mut Vec<SessionEvent<NodeKey>>,
-    ) -> Followed {
-        Followed
-    }
-
-    /// Nothing was asked of the transport.
-    pub(crate) fn send_follow(
-        _: Followed,
-        _: &TransportHandle,
-        _: &mut Vec<SessionEvent<NodeKey>>,
-    ) {
+    ) -> bool {
+        false
     }
 
     /// No inlet to place.
