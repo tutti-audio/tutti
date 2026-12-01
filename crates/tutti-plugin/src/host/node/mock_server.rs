@@ -157,8 +157,22 @@ fn serve_audio(
 }
 
 /// The control connection: the queries a node makes at load and a rate change.
-fn serve_control(stream: &interprocess::local_socket::Stream, log: &Record) {
+fn serve_control(
+    stream: &interprocess::local_socket::Stream,
+    log: &Record,
+    hold: Option<std::sync::mpsc::Receiver<()>>,
+) {
     while let Some(Request { id, body }) = read_frame::<Request>(stream) {
+        if let Some(hold) = &hold
+            && matches!(
+                body,
+                ControlRequest::GetCurrentPreset | ControlRequest::SaveState { .. }
+            )
+        {
+            // Unanswered until the test lets go, then the link closes.
+            let _ = hold.recv_timeout(Duration::from_secs(60));
+            break;
+        }
         let reply = match body {
             ControlRequest::GetParameterList => Some(ControlReply::ParameterList {
                 parameters: listed(),
@@ -201,6 +215,13 @@ pub(super) fn rig() -> Rig {
     rig_gated(None)
 }
 
+/// [`rig`] whose control server answers neither the current-preset nor the
+/// state request: it holds them until `release` gets a message (or is dropped),
+/// then closes the link.
+pub(super) fn rig_control_held(release: std::sync::mpsc::Receiver<()>) -> Rig {
+    build(None, Some(release))
+}
+
 /// The parameters the mock plugin lists.
 fn listed() -> Vec<ParameterInfo> {
     PARAMS
@@ -219,10 +240,10 @@ pub(super) struct ReplyGate {
 
 /// [`rig`] whose server holds each block's reply behind `gate`, if given.
 pub(super) fn rig_gated(gate: Option<ReplyGate>) -> Rig {
-    build(gate)
+    build(gate, None)
 }
 
-fn build(gate: Option<ReplyGate>) -> Rig {
+fn build(gate: Option<ReplyGate>, hold: Option<std::sync::mpsc::Receiver<()>>) -> Rig {
     let ((audio_stream, audio), (control_stream, control)) = (
         tutti_plugin_ipc::broker_pair(),
         tutti_plugin_ipc::broker_pair(),
@@ -251,7 +272,7 @@ fn build(gate: Option<ReplyGate>) -> Rig {
         .name("mock-differential-control".into())
         .spawn({
             let log = Arc::clone(&record);
-            move || serve_control(&control, &log)
+            move || serve_control(&control, &log, hold)
         })
         .unwrap();
     let server = std::thread::Builder::new()

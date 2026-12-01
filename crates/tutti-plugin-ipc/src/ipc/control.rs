@@ -284,7 +284,10 @@ impl MainThreadCalls for IpcController {
     }
 
     fn current_preset(&self, _main: MainThreadMarker) -> Option<PresetId> {
-        self.link.bridge.audio().current_preset()
+        // Blocks, bounded by the lane's deadline, until the control calls are answers.
+        futures_lite::future::block_on(self.link.bridge.audio().current_preset())
+            .and_then(Result::ok)
+            .flatten()
     }
 
     fn open_editor(

@@ -33,8 +33,8 @@ use crate::SlabHandle;
 use crate::SlabLayout;
 use crate::transport::control::{Announced, Announces, Detached};
 use crate::{
-    Alone, Answered, ArmPluginMidiLearn, CloseEditor, GetCurrentPreset, GetParameter,
-    GetParameterList, GetParameterNormalized, GetParameterPlain, GetParameterText,
+    Alone, Answered, ArmPluginMidiLearn, CloseEditor, CurrentPreset, GetCurrentPreset,
+    GetParameter, GetParameterList, GetParameterNormalized, GetParameterPlain, GetParameterText,
     GetParameterValueFromText, GetWiring, HostEdit, LoadPreset, LoadState, OpenEditor,
     PresetLoaded, SaveState, SetAppMidiMap, SetAutomationState, SetEditorSize, SetSampleRate,
     SetTrackInfo, SetupSharedMemory, StateLoaded, StateReady, Unanswered,
@@ -1371,12 +1371,19 @@ impl AudioBridge {
         let _ = await_reply(done_ask, wait);
     }
 
-    /// Which preset the plugin considers current, if it will say. Waits up to
-    /// a query's wait for a request already owed, then up to it again for its own
-    /// answer.
-    pub fn current_preset(&self) -> Option<PresetId> {
-        let current = self.call(GetCurrentPreset, Deadline::Query);
-        current.ok().and_then(|current| current.id)
+    /// Which preset the plugin considers current, if it will say (`None`: it
+    /// has no query, or declined), or why the bridge has no answer
+    /// ([`PresetError::Lost`], `Busy`, `Stalled`): filled and bounded as
+    /// [`load_preset`](Self::load_preset) is, at [`Timeouts::param`]. A plugin
+    /// that is gone is no current preset.
+    pub fn current_preset(&self) -> Answer<std::result::Result<Option<PresetId>, PresetError>> {
+        self.call_answer(GetCurrentPreset, Deadline::Query, None, |answer| {
+            Some(
+                answer
+                    .map(|current: CurrentPreset| current.id)
+                    .map_err(preset_lost),
+            )
+        })
     }
 
     /// Hands the server's plugin the app's controller entries and returns who
@@ -1847,14 +1854,18 @@ fn editor_lost(lost: Lost, crashed: bool) -> EditorError {
 fn preset_loaded(
     answer: std::result::Result<PresetLoaded, Lost>,
 ) -> std::result::Result<(), PresetError> {
-    match answer {
-        Ok(PresetLoaded { result }) => result,
-        Err(Lost::Busy) => Err(PresetError::Busy),
-        Err(Lost::Crashed) => Err(PresetError::Lost),
-        Err(Lost::NoAnswer { after }) => Err(PresetError::Stalled { after }),
-        Err(Lost::Server(error)) => Err(PresetError::Server(error)),
-        // A `LoadPreset` carries no object, so `Object` is a reply of the wrong kind.
-        Err(Lost::Wrong | Lost::Object(_)) => Err(PresetError::UnexpectedReply),
+    answer.map_err(preset_lost)?.result
+}
+
+/// A preset request's failure as the error its caller reads.
+fn preset_lost(lost: Lost) -> PresetError {
+    match lost {
+        Lost::Busy => PresetError::Busy,
+        Lost::Crashed => PresetError::Lost,
+        Lost::NoAnswer { after } => PresetError::Stalled { after },
+        Lost::Server(error) => PresetError::Server(error),
+        // These requests carry no object, so `Object` is a reply of the wrong kind.
+        Lost::Wrong | Lost::Object(_) => PresetError::UnexpectedReply,
     }
 }
 
