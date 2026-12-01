@@ -28,8 +28,9 @@
 //! the moment it is sent until it has drained the box back, and refuses a
 //! commit ([`CommitError::Backpressure`](crate::CommitError)) with
 //! [`QUEUE_CAPACITY`] out — so at most that many boxes are ever in the
-//! return ring, whose capacity is one more. (Were it ever full regardless,
-//! the executor would leak the box rather than free it on the audio thread.)
+//! return ring, whose capacity is one more. A refused return push therefore
+//! means the editor is gone: nothing can collect the box, so the executor
+//! leaks it rather than free it on the audio thread.
 //!
 //! **Where boxes are freed.** Drained boxes are dropped by the editor, on the
 //! control thread. If the executor is dropped with commits still queued (or
@@ -289,6 +290,9 @@ pub const DEFAULT_EVENT_CAPACITY: usize = 512;
 /// Commits that may be out at once: sent and not yet drained back. The
 /// queue holds this many; the return ring one more.
 pub const QUEUE_CAPACITY: usize = 4;
+
+/// The commit return ring's length: every box that may be out, and one more.
+pub(crate) const RETURN_CAPACITY: usize = QUEUE_CAPACITY + 1;
 
 /// Crossfades that may be in flight at once — started or waiting, and not
 /// yet drained back by `Editor::collect` — across the whole graph. The

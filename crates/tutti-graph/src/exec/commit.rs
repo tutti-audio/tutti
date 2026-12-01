@@ -431,33 +431,32 @@ impl<F: Float> Commit<F> {
     }
 }
 
-/// Send an applied box back to the editor. The push cannot fail by the
-/// credit count (module docs); were it ever full, or the editor gone (nothing
-/// will collect it), leak rather than free on the audio thread.
+/// Send an applied box back to the editor. The credit count keeps at most
+/// `QUEUE_CAPACITY` boxes out and the return ring holds that many (module
+/// docs), so the push is refused only when the editor is gone.
 pub(super) fn send_back<F: Float>(back: &mut RingWriter<Box<Commit<F>>>, commit: Box<Commit<F>>) {
     if let Err(refused) = back.push(commit) {
-        debug_assert!(
-            refused.error == PushError::Disconnected,
-            "the return ring is full"
-        );
+        let editor_gone = refused.error == PushError::Disconnected;
+        debug_assert!(editor_gone, "the return ring has room for every box out");
+        // Nothing can collect the box and no app can act on a count of it, so
+        // it is leaked: the audio thread never frees it.
         std::mem::forget(refused);
     }
 }
 
 /// Send a crossfade that ended, or was cut, superseded or never started,
 /// back to the editor on the fade-return ring, with the units it carries.
-/// The push cannot fail: the editor reserved this crossfade's slot before
-/// sending the commit that built it (module docs). Were it ever full, or the
-/// editor gone, leak rather than free on the audio thread.
+/// The editor reserved this crossfade's slot before sending the commit that
+/// built it (module docs), so the push is refused only when the editor is
+/// gone, and the crossfade is then leaked rather than freed on the audio
+/// thread.
 pub(super) fn retire_fade<F: Float>(
     fade_back: &mut RingWriter<Box<Crossfade<F>>>,
     x: Box<Crossfade<F>>,
 ) {
     if let Err(refused) = fade_back.push(x) {
-        debug_assert!(
-            refused.error == PushError::Disconnected,
-            "the fade-return ring is full"
-        );
+        let editor_gone = refused.error == PushError::Disconnected;
+        debug_assert!(editor_gone, "the fade-return ring has a slot per fade");
         std::mem::forget(refused);
     }
 }
