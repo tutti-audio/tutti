@@ -4,6 +4,7 @@
 //! published by the next `update()`.
 
 use crate::offline::offline_48k;
+use std::sync::Arc;
 use tutti_buffers::{ChannelLayout, Interleaved, InterleavedMut, Wave};
 use tutti_graph::NodeKey;
 use tutti_sampler::testing::{free_config, voice_node};
@@ -72,7 +73,7 @@ fn window(handle: &VoiceNodeControls<f32>) -> &tutti_rt::Publisher<VoiceWindow> 
 
 /// A clip of constant level placed at `at`, wired to the output.
 fn placed(s: &mut Session, at: Beat) -> (tutti_session::Key<Clip<f32>>, VoiceNodeControls<f32>) {
-    let clip = Clip::new(level(0.5))
+    let clip = Clip::new(Arc::new(level(0.5)))
         .and_then(|c| c.channels(ChannelLayout::STEREO))
         .expect("a placeable wave")
         .at(at)
@@ -140,7 +141,7 @@ fn placed_ramp(s: &mut Session) -> (tutti_session::Key<Clip<f32>>, VoiceNodeCont
         wave.append(Interleaved::new(&[ramp_value(i)], wave.layout()).unwrap())
             .unwrap();
     }
-    let clip = Clip::new(wave)
+    let clip = Clip::new(Arc::new(wave))
         .and_then(|c| c.channels(ChannelLayout::STEREO))
         .expect("a placeable wave");
     let key = s.graph().add(clip);
@@ -319,7 +320,7 @@ impl Rig {
                 wave.append(Interleaved::new(&[x], wave.layout()).unwrap())
                     .unwrap();
             }
-            (Clip::new(wave).expect("a placeable wave"), None)
+            (Clip::new(Arc::new(wave)).expect("a placeable wave"), None)
         };
         Rig::over(s, clip.at(Beat::new(0.0)), streamer, dir)
     }
@@ -930,7 +931,7 @@ fn a_speed_set_mid_play_continues_a_free_running_voice_from_its_cursor() {
 }
 
 fn speed_clip(speed: f64) -> Clip<f32> {
-    Clip::new(level(0.5))
+    Clip::new(Arc::new(level(0.5)))
         .expect("a placeable wave")
         .at(Beat::new(0.0))
         .speed(rate(speed))
