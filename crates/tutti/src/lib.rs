@@ -462,7 +462,7 @@ pub mod types {
         AtomicCell, AtomicWord, Count, Counter, CounterWriter, Drained, Gauge, GaugeWriter,
         LevelSpan, PosFrame, Reading, Reclaim, RingFloat, RingSample, Tally, TallyWriter, Words,
     };
-    pub use tutti_rt::{Mint, Param, Param64, ParamCell};
+    pub use tutti_rt::{Mint, Param, ParamCell};
     pub use tutti_units::{
         ArcDegrees, ArcRange, Azimuth, Balance, Ballistics, BarCount, BeatDuration, BeatsPerCycle,
         BeatsPerCycleOutOfRange, BipolarOutOfRange, BitDepth, BpmOutOfRange, CentsSpan,

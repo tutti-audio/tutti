@@ -56,7 +56,7 @@ use std::time::Duration;
 use tutti_platform::Instant;
 
 use tutti_graph::{EventCapacity, EventInletNode, EventInletWriter, InletCounts, Stamp};
-use tutti_rt::Param64;
+use tutti_rt::AtomicCell;
 use tutti_rt::{
     Counter, CounterWriter, Gauge, GaugeWriter, Publisher, PushError, Reader, Tally, counter,
     gauge, tally,
@@ -101,7 +101,7 @@ pub struct InputInlets {
     last: AtomicU64,
     capacity: EventCapacity,
     /// What each device's thread adds to an arrival's frame.
-    lead: Arc<Param64<Seconds>>,
+    lead: Arc<AtomicCell<Seconds>>,
     /// The engine's block clock, lent to each device's thread. `None` until
     /// the owner has an engine ([`set_clock`](Self::set_clock)).
     clock: Publisher<Option<ArrivalClock>>,
@@ -123,7 +123,7 @@ impl InputInlets {
         Arc::new(Self {
             last: AtomicU64::new(0),
             capacity,
-            lead: Arc::new(Param64::new(Seconds::new(lead.as_secs_f64()))),
+            lead: Arc::new(AtomicCell::new(Seconds::new(lead.as_secs_f64()))),
             clock: Publisher::new(None),
         })
     }
@@ -285,7 +285,7 @@ pub struct DeviceInput {
     writer: EventInletWriter,
     counts: InletCounts,
     clock: Reader<Option<ArrivalClock>>,
-    lead: Arc<Param64<Seconds>>,
+    lead: Arc<AtomicCell<Seconds>>,
     /// The latest reading the map was fed.
     seen: Option<(Instant, Moment)>,
     map: Option<ClockMap>,

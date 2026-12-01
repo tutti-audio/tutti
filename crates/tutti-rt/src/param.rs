@@ -12,12 +12,9 @@
 //! [`ParamCell`] is a cell addressed without its unit type: the value a host
 //! that addresses params by kind (a modulation lane's knob,
 //! `tutti_graph::ParamSet`) reads and writes as `f64`.
-//!
-//! [`Param64<U>`](Param64) is a different thing: an inline, unshared `f64`
-//! cell, for a hot loop's own state.
 
 use core::marker::PhantomData;
-use core::sync::atomic::{AtomicU64, Ordering};
+use core::sync::atomic::Ordering;
 
 use atomic_float::AtomicF64;
 use std::sync::Arc;
@@ -206,123 +203,11 @@ impl<U: Unit<Raw = f64>> core::fmt::Debug for Param<U> {
     }
 }
 
-/// A lock-free scalar cell for a unit whose raw representation is `f64`
-/// (`Unit<Raw = f64>`), held inline: [`Param`]'s neighbour for a hot loop's own
-/// state, not a mode of it.
-///
-/// The width is the reason it exists. [`ReadRate`](tutti_units::ReadRate) and
-/// [`SamplePosition`](tutti_units::SamplePosition) are `f64` because a disk voice adds
-/// the rate into its read position once per sample for the length of the file.
-/// A cell that stored the rate as `f32` and widened it on load would put that
-/// rounding back into the sum on every load, and the error does not average
-/// out: it integrates. (A `Param<ReadRate>` would hold the full width too, but
-/// shared through an `Arc`; this cell is for state nothing else holds.)
-///
-/// Unlike [`Param`], nothing is shared by cloning: the cell is an inline
-/// [`AtomicU64`] holding the value's bits, construction does not allocate, and
-/// another thread reaches it through `&self` on whatever already shares its
-/// owner (a voice's `RtState`, a memory source). It is not what a node's
-/// control is: those are `Param`s, which a host addresses by `UnitAddr`. There
-/// is no `Default`: a default [`ReadRate`](tutti_units::ReadRate) is `0.0`, a stopped
-/// voice, so the initial value is always named.
-///
-/// [`load`](Self::load) and [`store`](Self::store) are audio-thread safe, with
-/// `Param`'s `Acquire`/`Release` pairing. The bits round-trip exactly, a `NaN`
-/// payload included.
-///
-/// # Examples
-///
-/// ```
-/// use tutti_units::ReadRate;
-/// use tutti_rt::Param64;
-///
-/// let stretch_rate = Param64::new(ReadRate::UNITY); // no allocation
-/// stretch_rate.store(ReadRate::new(0.75));
-/// assert_eq!(stretch_rate.load(), ReadRate::new(0.75));
-/// ```
-///
-/// A count is not a `Param64`:
-///
-/// ```compile_fail
-/// use tutti_units::Samples;
-/// use tutti_rt::Param64;
-/// struct Delay {
-///     length: Param64<Samples>, // a count is not a continuous quantity
-/// }
-/// ```
-pub struct Param64<U: Unit<Raw = f64>> {
-    inner: AtomicU64,
-    _unit: PhantomData<U>,
-}
-
-impl<U: Unit<Raw = f64>> Param64<U> {
-    /// A cell holding `v`. Does not allocate.
-    #[inline]
-    pub fn new(v: U) -> Self {
-        Self {
-            inner: AtomicU64::new(v.to_raw().to_bits()),
-            _unit: PhantomData,
-        }
-    }
-
-    /// Loads the current value with `Acquire` ordering, pairing with `store`'s
-    /// `Release`.
-    ///
-    /// Audio-thread safe.
-    #[inline]
-    pub fn load(&self) -> U {
-        U::from_raw(f64::from_bits(self.inner.load(Ordering::Acquire)))
-    }
-
-    /// Stores a new value with `Release` ordering.
-    ///
-    /// Audio-thread safe.
-    #[inline]
-    pub fn store(&self, v: U) {
-        self.inner.store(v.to_raw().to_bits(), Ordering::Release);
-    }
-}
-
-impl<U: Unit<Raw = f64>> core::fmt::Debug for Param64<U> {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.debug_struct("Param64")
-            .field("value", &self.load())
-            .finish()
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{Param, Param64};
+    use super::Param;
     use core::sync::atomic::Ordering;
-    use tutti_units::{Gain, Hz, ReadRate, SamplePosition, SampleSpan};
-
-    /// Both `f64` units round-trip through the cell bit for bit: a value `f32`
-    /// cannot hold, an hour's position at 48 kHz plus a fraction, and a `NaN`
-    /// whose payload bits survive `to_bits`/`from_bits`.
-    #[test]
-    fn param64_round_trips_its_bits() {
-        let nan = f64::from_bits(0x7ff8_0000_dead_beef);
-        assert!(nan.is_nan());
-
-        let rates = [1.0 + f64::EPSILON, 0.1, 17.4, nan];
-        let cell = Param64::new(ReadRate::UNITY);
-        for want in rates {
-            cell.store(ReadRate::new(want));
-            assert_eq!(cell.load().get().to_bits(), want.to_bits(), "{want}");
-        }
-        assert_eq!(
-            Param64::new(ReadRate::new(nan)).load().get().to_bits(),
-            nan.to_bits()
-        );
-
-        let positions = [172_800_000.0 + 0.25, 1.0 / 3.0, -0.0, nan];
-        let cell = Param64::new(SamplePosition::new(0.0));
-        for want in positions {
-            cell.store(SamplePosition::new(want));
-            assert_eq!(cell.load().get().to_bits(), want.to_bits(), "{want}");
-        }
-    }
+    use tutti_units::{Gain, Hz, SampleSpan};
 
     /// An `f64` unit's `Param` holds the full width, shares one cell across
     /// handles, and a `ParamCell` reads and writes it at full width.
