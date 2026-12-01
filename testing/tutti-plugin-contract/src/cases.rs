@@ -18,17 +18,19 @@ use tutti_ump::{CCNumber, MidiChannel, MidiGroup, NoteVelocity};
 use tutti_units::Normalized;
 
 use crate::spec::{self, Mode, Param};
-
-mod requires_process;
 use crate::{
     Active, BLOCK, Format, Kind, ParamTiming, RATE, Render, Shell, ThroughController, prepare,
     select, set_level, set_mode, transcript,
 };
 use crate::{CLOSED_ON_CREATOR, close_record_path, state_with_fault};
-pub use requires_process::*;
 use tutti_fixtures::midi;
 
 use tutti_ump::U7;
+
+mod requires_process;
+pub use requires_process::{
+    a_requires_process_write_is_stated_pending_until_a_block, assert_requires_process_write,
+};
 
 fn read<C: Control + ?Sized>(c: &C, param: Param) -> Option<f64> {
     c.parameter(main_thread(), param.id()).map(Normalized::get)

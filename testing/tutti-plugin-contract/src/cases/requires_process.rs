@@ -22,8 +22,6 @@ pub fn assert_requires_process_write<F: Format>(
     blocks: u64,
 ) {
     let written = Normalized::new(spec::WRITE).expect("the spec's write is normalized");
-    let (_, default) = Param::ALL[1];
-    assert_eq!(Param::ALL[1].0, Param::Aux);
     assert_eq!(wanted, Some(spec::WRITE), "a read answers the wanted value");
     let t = Transcript::parse(&F::extract_blob(saved)).complete();
     let arrived: Vec<_> = t
@@ -43,7 +41,11 @@ pub fn assert_requires_process_write<F: Format>(
             [(Param::Aux.id(), written)],
             "the save states the write pending"
         );
-        assert_eq!(t.aux, default, "the saved bytes hold the old value");
+        assert_eq!(
+            t.aux,
+            spec::AUX_DEFAULT,
+            "the saved bytes hold the old value"
+        );
         assert!(
             arrived.is_empty(),
             "the plugin was handed {arrived:?} outside a block"
