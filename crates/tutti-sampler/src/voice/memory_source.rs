@@ -7,6 +7,7 @@
 //! depending on which tier loaded it.
 
 use std::ops::Range;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tutti_buffers::ChannelLayout;
 use tutti_buffers::{Float, ReadsAs, Wave};
@@ -23,9 +24,10 @@ use tutti_units::{UnitAddr, UnitParam};
 
 use super::clock::{BlockClock, Clock};
 use super::command::GainError;
-use super::interp::{Gate, Place, hermite_lanes, mirrored, place, place_tail, split_position, tap};
+use super::interp::{
+    Gate, MemoryWave, Place, hermite_lanes, mirrored, place, place_tail, split_position, tap,
+};
 use super::loop_span::{Loop, LoopSpan};
-use super::memory_wave::MemoryWave;
 use super::slot::Piece;
 use super::types::PlayDirection;
 use crate::PlaceError;
@@ -86,7 +88,7 @@ impl Default for VoiceWindow {
 ///
 /// The gain is the node's param ([`UnitParam::Volume`]): a change of it is a write
 /// to the running node. Everything else is structure, and the wave is compared by
-/// identity ([`MemoryWave`]).
+/// identity.
 ///
 /// ```
 /// use std::sync::Arc;
@@ -118,7 +120,7 @@ impl<F: Float> MemorySourceConfig<F> {
     ///
     /// The wave is a float wave at the source's width, or an integer wave
     /// (`i16`, [`I24`](tutti_buffers::I24), `i32`) read into it one value at a
-    /// time ([`ReadsAs`]): see [`MemoryWave`].
+    /// time ([`ReadsAs`]), so a 16-bit file takes the memory of a 16-bit file.
     ///
     /// The width is the node's audio outputs, declared here rather than taken from the
     /// wave: a node whose arity followed its content would re-arity itself in the
@@ -132,11 +134,18 @@ impl<F: Float> MemorySourceConfig<F> {
     /// [`PlaceError`] for a wave with a channel no speaker names (a second LFE, a wide
     /// or high speaker), or one the frame has no place for, and for a width the
     /// sampler cannot run a voice at ([`voice_width`](crate::voice_width)).
-    pub fn new(
-        wave: impl Into<MemoryWave<F>>,
+    pub fn new<S: ReadsAs<F>>(
+        wave: impl Into<Arc<Wave<S>>>,
         channels: impl Into<ChannelLayout>,
     ) -> Result<Self, PlaceError> {
-        let wave = wave.into();
+        Self::over(MemoryWave::of(wave), channels)
+    }
+
+    /// [`new`](Self::new) over a wave already in its variant.
+    pub(crate) fn over(
+        wave: MemoryWave<F>,
+        channels: impl Into<ChannelLayout>,
+    ) -> Result<Self, PlaceError> {
         let channels = crate::voice_width(channels.into())?;
         let place = wave.place(channels)?;
         Ok(Self {
@@ -247,7 +256,7 @@ impl<F: Float> NodeConfig<F> for MemorySourceConfig<F> {
 }
 
 /// In-memory sample playback with optional loop crossfade — the resident tier of
-/// [`VoiceSource`](super::types::VoiceSource), reading a [`MemoryWave`] by index
+/// [`VoiceSource`](super::types::VoiceSource), reading a `MemoryWave` by index
 /// rather than streaming.
 ///
 /// Plays immediately when added to the graph, which is what timeline voices and
@@ -624,15 +633,15 @@ impl<F: Float> MemorySource<F> {
         self.speed.read_rate(SrcRatio::UNITY)
     }
 
-    /// Replaces the wave data, in any format [`MemoryWave`] holds. Resets
+    /// Replaces the wave data, in any format [`ReadsAs`] names. Resets
     /// playback position to the start.
     ///
     /// Call from `graph_mut` — not safe to call from the audio thread directly:
     /// it drops the old wave, and if this source held its last reference that
     /// frees the whole decoded buffer. The audio thread uses
     /// `replace_wave` (crate-private), which hands the old wave back.
-    pub fn set_wave(&mut self, wave: impl Into<MemoryWave<F>>) {
-        drop(self.replace_wave(wave));
+    pub fn set_wave<S: ReadsAs<F>>(&mut self, wave: impl Into<Arc<Wave<S>>>) {
+        drop(self.replace_wave(MemoryWave::of(wave)));
     }
 
     /// [`set_wave`](Self::set_wave) that returns the old wave instead of
@@ -640,8 +649,7 @@ impl<F: Float> MemorySource<F> {
     /// caller owns the returned reference and must release it off the audio
     /// thread (the pool's drain retires it to the control thread).
     #[must_use = "dropping the old wave here frees it on this thread"]
-    pub(crate) fn replace_wave(&mut self, wave: impl Into<MemoryWave<F>>) -> MemoryWave<F> {
-        let wave = wave.into();
+    pub(crate) fn replace_wave(&mut self, wave: MemoryWave<F>) -> MemoryWave<F> {
         self.sample_rate = wave.sample_rate();
         let old = std::mem::replace(&mut self.wave, wave);
         self.position.store(SamplePosition::new(0.0));

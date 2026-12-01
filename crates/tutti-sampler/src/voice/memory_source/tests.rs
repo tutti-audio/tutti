@@ -1391,7 +1391,7 @@ fn an_f64_source_reads_each_channel_in_f64() {
         wave.append(tutti_buffers::Interleaved::new(&frame, wave.layout()).unwrap())
             .unwrap();
     }
-    let source = free_source::<f64>(Arc::new(wave));
+    let source = free_source::<f64, _>(Arc::new(wave));
     let mut out = [0.0f64; 2];
     source.sample_raw_into(SamplePosition::new(3.0), &mut out);
     assert_eq!(out, [3.0, -6.0]);

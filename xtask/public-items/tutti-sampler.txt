@@ -15,7 +15,6 @@ enum streamer::status::StreamPhase
 enum streamer::step::StepOutcome
 enum voice::command::GainError
 enum voice::loop_span::LoopError
-enum voice::memory_wave::MemoryWave
 enum voice::node::DirectionKind
 enum voice::node::LoopingKind
 enum voice::node::SpeedKind

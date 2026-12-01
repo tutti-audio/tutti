@@ -113,7 +113,7 @@ fn memory_source_over_an_integer_wave_is_allocation_free() {
     ));
     let window = VoiceWindow::from(Beat::new(0.0));
     for looped in [None, Some(loop_frames(1_000, 9_000, 512))] {
-        let config = placed_config::<f32>(Arc::clone(&wave), window);
+        let config = placed_config::<f32, _>(Arc::clone(&wave), window);
         let config = match looped {
             Some(looped) => config.looped(looped),
             None => config,

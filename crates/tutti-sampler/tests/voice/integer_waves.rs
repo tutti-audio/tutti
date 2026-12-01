@@ -15,8 +15,7 @@ use tutti_sampler::testing::{
     MockTransport, loop_frames, placed_config, placed_source, voice_node,
 };
 use tutti_sampler::{
-    Clip, MemorySource, MemorySourceConfig, MemoryWave, PlayDirection, Playback, SamplerFloat,
-    VoiceWindow,
+    Clip, MemorySource, MemorySourceConfig, PlayDirection, Playback, SamplerFloat, VoiceWindow,
 };
 use tutti_units::{Beat, Bpm, SamplePosition, SampleRate};
 
@@ -81,12 +80,9 @@ fn window() -> VoiceWindow {
 
 /// A stereo wave in `S` plays at unity as `raw / 2^(n-1)` in `F`, in a block
 /// read and in a frame read.
-fn unity_reads_nominal<F: SamplerFloat, S: ReadsAs<F>>(make: impl Fn(i32) -> S + Copy)
-where
-    MemoryWave<F>: From<Arc<Wave<S>>>,
-{
+fn unity_reads_nominal<F: SamplerFloat, S: ReadsAs<F>>(make: impl Fn(i32) -> S + Copy) {
     let wave = wave::<S>(2, make);
-    let out = render::<F, _>(placed_source::<F>(Arc::clone(&wave), window()), 3);
+    let out = render::<F, _>(placed_source::<F, _>(Arc::clone(&wave), window()), 3);
     for (c, lane) in out.iter().enumerate() {
         for (k, &got) in lane.iter().enumerate() {
             assert_eq!(
@@ -154,7 +150,7 @@ fn a_mono_integer_wave_places_into_stereo_and_mono() {
 #[test]
 fn a_looped_integer_wave_wraps_at_its_end() {
     let wave = wave::<i16>(2, |v| v as i16);
-    let config = placed_config::<f64>(wave, window()).looped(loop_frames(8, 40, 0));
+    let config = placed_config::<f64, _>(wave, window()).looped(loop_frames(8, 40, 0));
     let out = render::<f64, _>(MemorySource::from(config), 2);
     for (c, lane) in out.iter().enumerate() {
         for (p, &got) in lane.iter().enumerate() {
@@ -176,7 +172,7 @@ fn a_reversed_integer_wave_plays_from_its_last_frame() {
         direction: PlayDirection::Reverse,
         ..Playback::default()
     };
-    let node = voice_node(placed_config::<f64>(wave, window()), play);
+    let node = voice_node(placed_config::<f64, _>(wave, window()), play);
     let out = render::<f64, _>(node, 2);
     for (c, lane) in out.iter().enumerate() {
         for (p, &got) in lane.iter().enumerate() {

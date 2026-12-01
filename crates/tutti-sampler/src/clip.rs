@@ -2,13 +2,14 @@
 //! graph as a node, resident in memory or streamed from disk.
 
 use crate::SamplerFloat;
-use tutti_buffers::ChannelLayout;
+use std::sync::Arc;
+use tutti_buffers::{ChannelLayout, ReadsAs, Wave};
 use tutti_graph::{HasParam, HasPublished, IntoNode, NodeParts, PublishedKind};
 use tutti_units::{Amplitude, Beat, Cents, PlaybackRate, StretchFactor};
 
 use crate::streamer::{StreamHandle, StreamReader};
 use crate::{
-    DiskVoice, GainError, Loop, MemorySourceConfig, MemoryWave, PlaceError, VoiceDrive, VoiceNode,
+    DiskVoice, GainError, Loop, MemorySourceConfig, PlaceError, VoiceDrive, VoiceNode,
     VoiceNodeConfig, VoiceNodeControls, VoiceWindow, voice_width,
 };
 
@@ -85,7 +86,7 @@ impl<F: SamplerFloat> Clip<F> {
     ///
     /// The wave is a float wave at the clip's own width, or an integer wave
     /// (`i16`, [`I24`](tutti_buffers::I24), `i32`) held as it is and read into
-    /// that width one value at a time ([`ReadsAs`](tutti_buffers::ReadsAs)), so
+    /// that width one value at a time ([`ReadsAs`]), so
     /// a 16-bit file takes the memory of a 16-bit file. A float wave of another
     /// width is the caller's to state, with `Wave::<f64>::from(&wave)` to widen
     /// or `wave.map(|x| x as f32)` to narrow:
@@ -105,7 +106,7 @@ impl<F: SamplerFloat> Clip<F> {
     /// [`PlaceError`] for a wave with a channel no speaker names (a second
     /// LFE, a wide or high speaker): refused here, never played with a
     /// channel in the wrong place.
-    pub fn new(wave: impl Into<MemoryWave<F>>) -> Result<Self, PlaceError> {
+    pub fn new<S: ReadsAs<F>>(wave: impl Into<Arc<Wave<S>>>) -> Result<Self, PlaceError> {
         let wave = wave.into();
         let width = voice_width(ChannelLayout::clamped(wave.channels()))?;
         Ok(Self::over(Tier::Resident {
@@ -143,7 +144,7 @@ impl<F: SamplerFloat> Clip<F> {
         let Tier::Resident { config } = &mut self.tier else {
             return Err(PlaceError::Streamed);
         };
-        **config = MemorySourceConfig::new(config.wave.clone(), channels)?;
+        **config = MemorySourceConfig::over(config.wave.clone(), channels)?;
         Ok(self)
     }
 

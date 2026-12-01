@@ -1,10 +1,10 @@
 //! Building a [`Voice`] from what a host has: a decoded wave, and the width a
 //! file declares.
 
-use tutti_buffers::ChannelLayout;
+use std::sync::Arc;
+use tutti_buffers::{ChannelLayout, ReadsAs, Wave};
 
 use super::memory_source::{MemorySource, MemorySourceConfig, VoiceWindow};
-use super::memory_wave::MemoryWave;
 use super::types::{Playback, Voice, VoiceSource};
 use crate::PlaceError;
 use crate::SamplerFloat;
@@ -28,8 +28,8 @@ use crate::SamplerFloat;
 /// with a channel no speaker names (a `Speaker::Unknown` in its topology) is
 /// refused here rather than played with a channel in the wrong place or
 /// dropped.
-pub fn memory_voice<F: SamplerFloat>(
-    wave: impl Into<MemoryWave<F>>,
+pub fn memory_voice<F: SamplerFloat, S: ReadsAs<F>>(
+    wave: impl Into<Arc<Wave<S>>>,
     width: ChannelLayout,
     play: Playback,
     window: VoiceWindow,

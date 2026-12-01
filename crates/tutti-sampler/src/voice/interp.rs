@@ -16,16 +16,23 @@
 //! implementations of a channel policy is how the two tiers drift apart — the
 //! same failure mode this module exists to prevent for interpolation.
 //!
+//! `MemoryWave` is the resident wave a `MemorySource` reads, in the float or an
+//! integer format, and dispatches these two readers on its format.
+//!
 //! Everything here is pure per-sample arithmetic — no allocation, no locks —
 //! so it is safe to call from `process`/`tick` hot paths.
 
 use std::ops::Range;
+use std::sync::Arc;
 use tutti_buffers::{ChannelLayout, ChannelSet, ChannelTopology, Speaker};
-use tutti_buffers::{Float, Fold, FoldEnd, FoldError, MonoMut, Planes, ReadsAs, Sample, Wave};
+use tutti_buffers::{
+    Float, Fold, FoldEnd, FoldError, HoldWave, I24, MonoMut, Planes, ReadsAs, Sample, Wave,
+};
 use tutti_dsp::cubic_hermite;
 use tutti_music::{TimelineSegment, first_frame_at_or_after, snap_to_whole_frame};
 use tutti_units::{
     Beat, BeatDuration, Bpm, Frame, ReadPosition, ReadRate, SamplePosition, SampleRate, Samples,
+    Seconds,
 };
 
 use super::clock::{BlockClock, Run, Wrap};
@@ -848,6 +855,139 @@ pub(crate) fn interpolate_taps<F: Float>(
     let tap =
         |c: usize| cubic_hermite(sample(c, 0), sample(c, 1), sample(c, 2), sample(c, 3), frac);
     place.frame(src_ch, tap, out);
+}
+
+/// A resident wave held in memory: at the voice's own float width `F`, or in
+/// an integer format (`i16`, [`I24`], `i32`) that the voice reads into `F` one
+/// value at a time, so a 16-bit file takes the memory of a 16-bit file.
+///
+/// The variants are exactly the formats [`ReadsAs<F>`](tutti_buffers::ReadsAs)
+/// names, and [`of`](Self::of) maps a wave's format to its variant. It compares
+/// by the identity of the allocation, so two configs over one wave are one
+/// structure.
+pub(crate) enum MemoryWave<F: Float> {
+    /// A wave at the voice's own width.
+    Float(Arc<Wave<F>>),
+    /// A 16-bit integer wave.
+    I16(Arc<Wave<i16>>),
+    /// A 24-bit integer wave.
+    I24(Arc<Wave<I24>>),
+    /// A 32-bit integer wave. It reads into `f32` rounded to nearest even.
+    I32(Arc<Wave<i32>>),
+}
+
+/// The wave of whichever format `$held` is, as `$w`.
+macro_rules! each {
+    ($held:expr, $w:ident => $body:expr) => {
+        match $held {
+            MemoryWave::Float($w) => $body,
+            MemoryWave::I16($w) => $body,
+            MemoryWave::I24($w) => $body,
+            MemoryWave::I32($w) => $body,
+        }
+    };
+}
+
+impl<F: Float> MemoryWave<F> {
+    /// `wave`, in the variant of its format.
+    pub(crate) fn of<S: ReadsAs<F>>(wave: impl Into<Arc<Wave<S>>>) -> Self {
+        S::hold(wave.into())
+    }
+
+    /// The wave's length in frames.
+    #[inline]
+    pub(crate) fn len(&self) -> Samples {
+        each!(self, w => w.len())
+    }
+
+    /// The wave's own sample rate.
+    #[inline]
+    pub(crate) fn sample_rate(&self) -> SampleRate {
+        each!(self, w => w.sample_rate())
+    }
+
+    /// The wave's length in seconds at its own rate.
+    pub(crate) fn duration(&self) -> Seconds {
+        each!(self, w => w.duration())
+    }
+
+    /// Where the wave's channels go in a frame of `width`:
+    /// [`Place::for_wave`] of whichever format this is.
+    pub(crate) fn place(&self, width: ChannelLayout) -> Result<Place<F>, PlaceError> {
+        each!(self, w => Place::for_wave(w, width))
+    }
+
+    /// [`read_frame`] of whichever format this is.
+    #[inline]
+    pub(crate) fn read_frame(&self, place: &Place<F>, position: SamplePosition, out: &mut [F]) {
+        each!(self, w => read_frame(w, place, position, out));
+    }
+
+    /// [`read_looped_frame`] of whichever format this is.
+    #[inline]
+    pub(crate) fn read_looped_frame(
+        &self,
+        place: &Place<F>,
+        span: &LoopSpan,
+        pos: SamplePosition,
+        looped: bool,
+        out: &mut [F],
+    ) {
+        each!(self, w => read_looped_frame(w, place, span, pos, looped, out));
+    }
+}
+
+impl<F: Float> Clone for MemoryWave<F> {
+    fn clone(&self) -> Self {
+        match self {
+            Self::Float(w) => Self::Float(Arc::clone(w)),
+            Self::I16(w) => Self::I16(Arc::clone(w)),
+            Self::I24(w) => Self::I24(Arc::clone(w)),
+            Self::I32(w) => Self::I32(Arc::clone(w)),
+        }
+    }
+}
+
+impl<F: Float> PartialEq for MemoryWave<F> {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Float(a), Self::Float(b)) => Arc::ptr_eq(a, b),
+            (Self::I16(a), Self::I16(b)) => Arc::ptr_eq(a, b),
+            (Self::I24(a), Self::I24(b)) => Arc::ptr_eq(a, b),
+            (Self::I32(a), Self::I32(b)) => Arc::ptr_eq(a, b),
+            _ => false,
+        }
+    }
+}
+
+impl<F: Float> std::fmt::Debug for MemoryWave<F> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let format = match self {
+            Self::Float(_) => F::FORMAT,
+            Self::I16(_) => <i16 as tutti_buffers::Sample>::FORMAT,
+            Self::I24(_) => <I24 as tutti_buffers::Sample>::FORMAT,
+            Self::I32(_) => <i32 as tutti_buffers::Sample>::FORMAT,
+        };
+        f.debug_struct("MemoryWave")
+            .field("format", &format)
+            .field("frames", &self.len())
+            .finish_non_exhaustive()
+    }
+}
+
+impl<F: Float> HoldWave<F> for MemoryWave<F> {
+    fn float(wave: Arc<Wave<F>>) -> Self {
+        Self::Float(wave)
+    }
+    fn i16(wave: Arc<Wave<i16>>) -> Self {
+        Self::I16(wave)
+    }
+    fn i24(wave: Arc<Wave<I24>>) -> Self {
+        Self::I24(wave)
+    }
+    fn i32(wave: Arc<Wave<i32>>) -> Self {
+        Self::I32(wave)
+    }
 }
 
 #[cfg(test)]
