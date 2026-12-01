@@ -7,7 +7,7 @@ use std::time::Duration;
 use tutti_platform::Instant;
 
 use crate::common::OpenPorts as _;
-use crate::common::{MF, blocks, note, play};
+use crate::common::{MF, blocks, clip_into, clip_out, note, play};
 use std::sync::Arc;
 use tutti_midi_ci::Muid;
 use tutti_midi_ci::{
@@ -22,11 +22,12 @@ use tutti_midi_device::{
 };
 use tutti_midi_hardware::test_support::{FakeBackend, FakeCounters, endpoint};
 use tutti_midi_hardware::{MidiHardwareConfig, ProfilesChange};
-use tutti_midi_runtime::{ClipEvents, MidiClipConfig, MidiClipNode};
+use tutti_midi_runtime::{ClipEvents, MidiClipConfig};
 use tutti_session::Peer as _;
+use tutti_session::WireStart as _;
 use tutti_session::{
-    EventInputPort, MidiEvent, MidiPolicy, MidiPolicyError, PHASES, PhaseCx, Session, SessionEvent,
-    SetRefusal, ValueErrorKind,
+    MidiEvent, MidiPolicy, MidiPolicyError, PHASES, PhaseCx, Session, SessionEvent, SetRefusal,
+    ValueErrorKind,
 };
 use tutti_ump::EndpointName;
 use tutti_ump::{
@@ -580,14 +581,16 @@ fn a_granted_request_moves_the_sessions_output_to_the_protocol_asked() {
         })]
     );
 
-    let clip = s
-        .graph()
-        .add(MidiClipNode::from(MidiClipConfig::default().events(
-            ClipEvents::from_iter(note(60, MF, Beat::new(0.0), BeatDuration::new(1.0))),
-        )));
-    s.graph()
-        .set_sources(EventInputPort::new(out.node(), 0), [clip.event_output(0)])
-        .expect("the port's node takes events");
+    clip_into(
+        &mut s,
+        MidiClipConfig::default().events(ClipEvents::from_iter(note(
+            60,
+            MF,
+            Beat::new(0.0),
+            BeatDuration::new(1.0),
+        ))),
+        clip_out().connect(out),
+    );
     let _ = s.update();
     play(&s);
     blocks(&mut s, 2);

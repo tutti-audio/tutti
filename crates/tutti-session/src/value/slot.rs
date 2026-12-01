@@ -776,7 +776,7 @@ slot_target!(
 #[cfg(feature = "midi-hardware")]
 keyed_slot_target!(
     /// The MPE 1.1 (M1-100) zones an app chooses for one Group of a MIDI output
-    /// port's device, as `Mpe11Target::of(output.node(), group)` names them:
+    /// port's device, as `Mpe11Target::of(&output, group)` names them:
     /// `Some` sends the Configuration Message of each zone and then MPE to it,
     /// `None` ends the zones (a Configuration Message with no Member Channels).
     /// It is the alternate translation M2-104 D.4.2 allows for a device that
@@ -787,7 +787,7 @@ keyed_slot_target!(
     /// The value is kept across an unplug and a replug of the port: the device
     /// that returns is sent the zones in force. A read answers the value last
     /// written, `None` before any. The target exists while the node is a MIDI
-    /// output port of the session ([`MidiOutput::node`](crate::MidiOutput::node));
+    /// output port of the session ([`MidiOutput`](crate::MidiOutput));
     /// a call that names any other node, or a port that has left, fails with
     /// `NoSuchTarget`.
     Mpe11Target,
@@ -798,11 +798,10 @@ keyed_slot_target!(
 
 #[cfg(feature = "midi-hardware")]
 impl Mpe11Target {
-    /// The zones of `group` of the device output port at `node`
-    /// ([`MidiOutput::node`](crate::MidiOutput::node)).
+    /// The zones of `group` of the device output port `output`.
     #[must_use]
-    pub fn of(node: impl Into<NodeKey>, group: tutti_ump::MidiGroup) -> Self {
-        Self::new((node.into(), group))
+    pub fn of(output: &crate::MidiOutput, group: tutti_ump::MidiGroup) -> Self {
+        Self::new((output.node(), group))
     }
 }
 

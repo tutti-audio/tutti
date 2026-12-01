@@ -611,8 +611,6 @@ pub mod session {
     #[cfg(feature = "capture")]
     pub use tutti_timeline::TakeId;
     // `load_audio` decodes a file, so it needs a decoder.
-    #[cfg(feature = "midi")]
-    pub use tutti_session::MidiNodes;
     #[cfg(all(
         feature = "sampler",
         any(
@@ -1027,8 +1025,8 @@ pub mod midi {
     #[cfg(feature = "session")]
     pub use tutti_session::{
         AnyNode, ClockKind, ClockOffset, FollowClock, FollowKind, FollowMachineControl,
-        FollowTempo, HeldReader, InstrumentDecl, InstrumentHandle, LeaseError, LoadMidi,
-        LoadReport, LoadedMidi, LoadedTrack, LoadingMidi, Midi, MidiEvent, MidiRouteId,
+        FollowTempo, FollowedInput, HeldReader, InstrumentDecl, InstrumentHandle, LeaseError,
+        LoadMidi, LoadReport, LoadedMidi, LoadedTrack, LoadingMidi, Midi, MidiEvent, MidiRouteId,
         MidiRouteRule, MidiSink, MidiSync, NoCommonTimelineError, NotInstrument, OpenMidiSink,
         SinkId, Stamping, TrackError, UnfollowCause, Unplayed,
     };
@@ -1083,7 +1081,8 @@ pub mod midi {
         };
         #[cfg(feature = "session")]
         pub use tutti_session::{
-            MidiNetwork, NetworkError, NetworkEvent, NetworkId, OpenClient, OpenHost, PeerSource,
+            MidiNetwork, NetworkError, NetworkEvent, NetworkId, OpenClient, OpenHost, PeerEnd,
+            PeerSource,
         };
     }
 

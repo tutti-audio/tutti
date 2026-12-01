@@ -269,7 +269,7 @@ pub use midi_ci::{
 #[cfg(feature = "midi")]
 pub use midi_follow::{
     ClockKind, ClockOffset, FollowClock, FollowKind, FollowMachineControl, FollowTempo,
-    UnfollowCause,
+    FollowedInput, UnfollowCause,
 };
 #[cfg(feature = "midi")]
 pub use midi_held::HeldReader;
@@ -323,6 +323,8 @@ pub use midi_hardware::{MidiPolicy, MidiPolicyError};
 pub use node_facts::NodeFacts;
 #[cfg(feature = "midi")]
 pub use patch::InstrumentDecl;
+#[cfg(feature = "midi-network")]
+pub use patch::PeerEnd;
 pub use patch::{
     AudioFeed, AutomateDecl, ChannelEnds, Declarations, End, Ends, EventInletDecl, GainEnd,
     InletDecl, IntoPatch, KeyError, MixEnd, ModEnd, ModProblem, Modulation, ModulatorDecl,
@@ -347,14 +349,14 @@ pub use recovery::{
 };
 #[cfg(feature = "sampler")]
 pub use sampler::{OpenStream, OpenStreamError, OpenedStream, OpeningStream, SamplerError};
+#[cfg(feature = "midi")]
+pub use session::LeaseError;
 #[cfg(feature = "plugin")]
 pub use session::PluginPatchError;
 pub use session::{
     AppKey, EventTapEnd, InletLeaseError, MainOutputTopologyStatus, ModTargetError, PHASES,
     PatchError, Patched, Phase, PhaseCx, Session, SessionEvent, TapEndError,
 };
-#[cfg(feature = "midi")]
-pub use session::{LeaseError, MidiNodes};
 #[cfg(all(feature = "analyze", feature = "sampler"))]
 pub use signal_windows::windows_from_signal;
 #[cfg(feature = "device")]

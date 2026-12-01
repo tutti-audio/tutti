@@ -324,7 +324,18 @@ fn an_echo_through_an_output_with_latency_is_inside_the_window() {
         tutti_ump::Message::System(tutti_ump::MidiGroup::FIRST, tutti_ump::System::Start).into();
     let sent = [(start, Seconds::new(1.0))];
     let heard = [(start, Seconds::new(1.085))];
-    let hearing = || Hearing::new(tapped().2, None);
+    let hearing = || {
+        let (mut graph, node, source) = tapped();
+        let sent = graph
+            .taps()
+            .open_event(
+                crate::EventOutputPort::new(node, 0),
+                tutti_graph::EventTapOptions::new(tutti_graph::EventCapacity::of(16))
+                    .align(tutti_graph::TapAlign::Raw),
+            )
+            .expect("the port exists");
+        Hearing::new(source, sent)
+    };
     assert!(hearing().compare(&sent, &heard, Seconds::new(0.08), Seconds::ZERO));
     assert!(!hearing().compare(&sent, &heard, Seconds::ZERO, Seconds::ZERO));
 }

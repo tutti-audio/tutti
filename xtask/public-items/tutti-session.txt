@@ -365,6 +365,7 @@ fn midi::Midi::route
 fn midi::Midi::set_route_fallback
 fn midi::Midi::set_routes
 fn midi::Midi::stop_clip
+fn midi::Midi::sync_controls
 fn midi::Midi::tap
 fn midi::Midi::unfollow_clock
 fn midi::Midi::unfollow_machine_control
@@ -431,12 +432,10 @@ fn midi_network::Midi::open_network_client
 fn midi_network::Midi::open_network_host
 fn midi_network::MidiNetwork::accept
 fn midi_network::MidiNetwork::decline
-fn midi_network::MidiNetwork::input_node
-fn midi_network::MidiNetwork::inputs
 fn midi_network::MidiNetwork::local_addr
 fn midi_network::MidiNetwork::losses
-fn midi_network::MidiNetwork::output_node
 fn midi_network::MidiNetwork::peer
+fn midi_network::MidiNetwork::peers
 fn midi_network::OpenClient::client_of
 fn midi_network::OpenClient::config
 fn midi_network::OpenClient::credentials
@@ -448,7 +447,6 @@ fn midi_network::OpenHost::new
 fn midi_network::PeerSource::channel
 fn midi_network::PeerSource::channelless
 fn midi_port::MidiInput::losses
-fn midi_port::MidiInput::node
 fn midi_port::MidiInput::resyncs
 fn midi_port::MidiInput::timing
 fn midi_port::MidiInputInfo::confirm
@@ -458,14 +456,12 @@ fn midi_port::MidiInputInfo::peers
 fn midi_port::MidiInputInfo::saved
 fn midi_port::MidiInputInfo::stream
 fn midi_port::MidiOutput::losses
-fn midi_port::MidiOutput::node
 fn midi_port::MidiOutputInfo::config
 fn midi_port::MidiOutputInfo::device
 fn midi_port::OpeningMidiOutput::active_sensing
 fn midi_port::Session::open_midi_input
 fn midi_port::Session::open_midi_output
 fn midi_sink::MidiSink::losses
-fn midi_sink::MidiSink::node
 fn midi_sink::OpenMidiSink::open
 fn midi_sink::OpenMidiSink::stamping
 fn midi_sink::Session::open_midi_sink
@@ -701,7 +697,6 @@ fn session::taps::Session::close_meter
 fn session::taps::Session::close_tap
 fn session::taps::Session::load
 fn session::taps::Session::midi
-fn session::taps::Session::midi_nodes
 fn session::taps::Session::open_analyzer
 fn session::taps::Session::open_event_tap
 fn session::taps::Session::open_heard_tap
@@ -992,6 +987,7 @@ struct patch::modulation::ParamEnd
 struct patch::modulation::PluginParamEnd
 struct patch::modulation::RangeDecl
 struct patch::wire::ChannelEnds
+struct patch::wire::PeerEnd
 struct peer::PeerResourceId
 struct peer_state::OtherPeer
 struct peer_state::PeerState
@@ -1027,7 +1023,6 @@ struct sampler::OpenStream
 struct sampler::OpenedStream
 struct session::Session
 struct session::declared::Patched
-struct session::parts::midi::MidiNodes
 struct session::phases::PhaseCx
 struct switch::ClockError
 struct take::Finishing
@@ -1118,6 +1113,8 @@ trait key::Outlet
 trait key::Weighted
 trait key::Wire
 trait key::sealed::Sealed
+trait midi_follow::FollowedInput
+trait midi_follow::sealed::FollowedInput
 trait patch::HoldsPlugin
 trait patch::IntoPatch
 trait patch::PatchFloat
