@@ -280,13 +280,16 @@ stated where the value is declared:
 - Name `Instant` and `SystemTime::now` through `tutti_platform`; std's panic on wasm
   (`cargo xtask check-platform`).
 - New lock-free or `unsafe` runtime structure goes in `tutti-rt`, with a loom model that
-  runs the shipped code. The publish cell is the `arc-lend` crate from its own repository
+  runs the shipped code; a third-party lock-free structure is wrapped there too, and no
+  other crate names it. The publish cell is the `arc-lend` crate from its own repository
   (github.com/tutti-audio/arc-lend); a change to it is made there.
 - Required low-level handling (bit positions, manual buffers, index loops) lives once,
   small, behind a narrow interface; callers are idiomatic and never repeat its shape. A
   hot kernel may stay an index loop as one named function.
 - A C string or array read out of a foreign struct is bounded by the field's size.
 - Store-load pairs use `SeqCst` fences, not `SeqCst` accesses.
+- Memory another thread or process may write at the same time is read and written through
+  atomics, never a plain copy, even where a sequence check discards a torn read.
 - A platform difference sits behind one seam: the `cfg` chooses a platform module, never
   each item.
 
@@ -447,9 +450,18 @@ touched.
   alternatives consumed whole, never for choosing behaviour across methods, and a `bool` or
   `Option` that joins two causes is two variants: see `docs/style-guide.md` T19 (the tells
   and the one-row-per-kind method) before adding a tag, and before splitting.
-- A refactor deletes the shape it replaces in the same PR: no twin type, no pass that only
-  converts, no bag struct built once and destructured once, no fact copied into several
-  owners. Design the end-state data first.
+- A refactor deletes the shape it replaces in the same PR: no twin type, no alias for an
+  old name, no pass that only converts, no bag struct built once and destructured once, no
+  fact copied into several owners. A type made generic is named by its generic name
+  (`Changes<ChordValue>`, never `type ChordChanges = Changes<..>`). Design the end-state
+  data first.
+- Before a `macro_rules!`, try a trait (a blanket or provided method), a generic, a
+  `const` table, a closure or plain functions. A macro stays only for what those cannot
+  say: an impl repeated over a closed type list the orphan rule blocks, variadic tuples,
+  items named from its input, one `extern "C" fn` per signature, one `#[test]` per case.
+  A generator written over a user's struct or enum is a derive.
+- A public signature names only std's, tutti's and the crate's own types; a wrapped
+  library's types stay private to the crate that wraps it.
 - Where data flow is complex (the graph's compile and edit, reconcilers, converters), write
   pure value-to-value functions, iterator chains, `Result` propagation and typed ids, with
   no placeholder patched afterwards and no `as usize` indexing. DSP and render stay
