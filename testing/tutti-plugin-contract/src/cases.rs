@@ -18,11 +18,14 @@ use tutti_ump::{CCNumber, MidiChannel, MidiGroup, NoteVelocity};
 use tutti_units::Normalized;
 
 use crate::spec::{self, Mode, Param};
+
+mod requires_process;
 use crate::{
     Active, BLOCK, Format, Kind, ParamTiming, RATE, Render, Shell, ThroughController, prepare,
     select, set_level, set_mode, transcript,
 };
 use crate::{CLOSED_ON_CREATOR, close_record_path, state_with_fault};
+pub use requires_process::*;
 use tutti_fixtures::midi;
 
 use tutti_ump::U7;

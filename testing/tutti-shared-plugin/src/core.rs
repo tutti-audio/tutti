@@ -46,6 +46,8 @@
 //!   all in the root unit, and the X pan position is `aux` in the `Filter` unit
 //!   (`FUNCTION_NAMES`). No other format declares one.
 //! - **Overview** (AU's `ParametersForOverview`): `level` and `tone`.
+//! - **Process.** CLAP declares `aux` `REQUIRES_PROCESS`: a host's write of it
+//!   takes effect in a block, never at a `params.flush`. No other format has the flag.
 //! - **Shape.** `mode` is a five-position selector: VST3 `stepCount` 4, CLAP
 //!   stepped over `0..=4`, AU indexed over `0..=4`, VST2 says nothing. The
 //!   others are continuous.
