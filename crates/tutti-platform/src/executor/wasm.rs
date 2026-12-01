@@ -253,7 +253,7 @@ pub(super) fn unblock<T: Send + 'static>(
     handle: &Handle,
     f: impl FnOnce() -> T + Send + 'static,
 ) -> io::Result<Task<T>> {
-    Ok(handle.shared.queue.spawn(async move { f() }))
+    Ok(handle.shared.queue.spawn(async move { f() }).into())
 }
 
 /// A dedicated future is a queued one: there is no thread to give it, and no priority.
