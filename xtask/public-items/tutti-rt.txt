@@ -132,7 +132,6 @@ fn level_cell::LevelWriter::fold
 fn level_cell::level_cell
 fn live::LiveReader::fixed
 fn live::LiveReader::get
-fn live::LiveReader::read
 fn live::LiveWriter::get
 fn live::LiveWriter::new
 fn live::LiveWriter::reader
@@ -385,7 +384,6 @@ trait gauge::Words
 trait gauge::bits::RawBits
 trait gauge::bits::Sealed
 trait gauge::words::Sealed
-trait live::Live
 trait pos_ring::RingFloat
 trait pos_ring::RingSample
 trait pos_ring::sealed::Sealed

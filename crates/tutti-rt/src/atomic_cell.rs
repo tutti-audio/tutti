@@ -25,24 +25,6 @@ pub trait AtomicWord: Copy {
 
     /// The value `word` encodes, or `None` for a word no value encodes.
     fn from_word(word: u64) -> Option<Self>;
-
-    /// The value as the `f64` a by-kind control carries: a unit's raw, and for any other
-    /// word its step index, the word itself. A unit listed in `word_of_unit!` overrides
-    /// it. The `f64` is the one by-kind seam, where a control addressed without its type
-    /// crosses; the typed value stays a unit or an enum on both sides of it.
-    fn to_cell(self) -> f64 {
-        self.to_word() as f64
-    }
-
-    /// The value an `f64` stands for: the inverse of [`to_cell`](Self::to_cell), `None`
-    /// for an `f64` that is no value (a step index that is not a whole number, or that no
-    /// value has; a range-checked unit's `f64` outside its range). Never clamps.
-    fn from_cell(value: f64) -> Option<Self> {
-        let whole =
-            value.is_finite() && value.fract() == 0.0 && value >= 0.0 && value < 2f64.powi(53);
-        // The guard makes the cast exact.
-        whole.then(|| Self::from_word(value as u64)).flatten()
-    }
 }
 
 /// One [`AtomicWord`] value in one atomic word: a control thread stores it, the
@@ -185,7 +167,7 @@ impl AtomicWord for bool {
 }
 
 /// Writes [`AtomicWord`] for `Unit<Raw = f64>` types: the word is the raw's bits, so a
-/// value round-trips bit for bit at full width, and the by-kind `f64` is the raw. A unit
+/// value round-trips bit for bit at full width. A unit
 /// is listed where a cell holds it, because `AtomicWord` is this crate's and the orphan
 /// rule leaves the impl here.
 ///
@@ -206,15 +188,6 @@ macro_rules! word_of_unit {
 
             fn from_word(word: u64) -> Option<Self> {
                 let $raw = f64::from_bits(word);
-                $decode
-            }
-
-            fn to_cell(self) -> f64 {
-                self.to_raw()
-            }
-
-            fn from_cell(value: f64) -> Option<Self> {
-                let $raw = value;
                 $decode
             }
         }

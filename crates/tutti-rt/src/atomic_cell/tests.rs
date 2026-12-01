@@ -166,40 +166,36 @@ fn an_f64_unit_round_trips_its_bits() {
     }
 }
 
-/// Every listed unit decodes the word of its own value, and the by-kind `f64` is its raw.
+/// Every listed unit decodes the word of its own value.
 #[test]
-fn every_listed_unit_round_trips_by_word_and_by_cell() {
-    fn check<U: AtomicWord + std::fmt::Debug + PartialEq>(value: U, raw: f64) {
+fn every_listed_unit_round_trips_by_word() {
+    fn check<U: AtomicWord + std::fmt::Debug + PartialEq>(value: U) {
         assert_eq!(U::from_word(value.to_word()), Some(value));
-        assert_eq!(value.to_cell().to_bits(), raw.to_bits());
-        assert_eq!(U::from_cell(raw), Some(value));
     }
-    check(Amplitude::new(0.5), 0.5);
-    check(Bipolar::of(-0.25), -0.25);
-    check(Hz::new(440.0), 440.0);
-    check(PlaybackRate::of(1.5), 1.5);
-    check(ReadRate::new(-2.0), -2.0);
-    check(SamplePosition::new(-0.0), -0.0);
-    check(Seconds::new(0.125), 0.125);
-    check(SrcRatio::new(48_000.0 / 44_100.0), 48_000.0 / 44_100.0);
+    check(Amplitude::new(0.5));
+    check(Bipolar::of(-0.25));
+    check(Hz::new(440.0));
+    check(PlaybackRate::of(1.5));
+    check(ReadRate::new(-2.0));
+    check(SamplePosition::new(-0.0));
+    check(Seconds::new(0.125));
+    check(SrcRatio::new(48_000.0 / 44_100.0));
 }
 
-/// A range-checked unit refuses a word or an `f64` outside its range, and a `NaN`,
+/// A range-checked unit refuses a word outside its range, and a `NaN`,
 /// where an unranged unit keeps every word.
 #[test]
 fn a_range_checked_unit_refuses_a_value_outside_its_range() {
     for raw in [2.0, -1.0000001, f64::NAN, f64::INFINITY] {
         assert_eq!(Bipolar::from_word(raw.to_bits()), None, "{raw}");
-        assert_eq!(Bipolar::from_cell(raw), None, "{raw}");
     }
     for raw in [8.0, 0.0, f64::NAN] {
         assert_eq!(PlaybackRate::from_word(raw.to_bits()), None, "{raw}");
-        assert_eq!(PlaybackRate::from_cell(raw), None, "{raw}");
     }
-    assert_eq!(Bipolar::from_cell(1.0), Some(Bipolar::MAX));
+    assert_eq!(Bipolar::from_word(1f64.to_bits()), Some(Bipolar::MAX));
     let nan = f64::from_bits(0x7ff8_0000_dead_beef);
     assert_eq!(
-        Hz::from_cell(nan).map(|hz| hz.get().to_bits()),
+        Hz::from_word(nan.to_bits()).map(|hz| hz.get().to_bits()),
         Some(nan.to_bits())
     );
 }
@@ -231,19 +227,4 @@ word_of_unit!(unranged: ; ranged: Narrow);
 #[should_panic(expected = "Narrow")]
 fn a_store_outside_a_ranged_units_range_panics_at_the_write() {
     AtomicCell::new(Narrow(0.5)).store(Narrow::from_raw(2.0));
-}
-
-/// An enum word crosses by-kind as its step index: each valid index gives its step, and
-/// a fraction, a negative, a `NaN`, an infinity or an index past the last step is refused.
-#[test]
-fn a_step_index_is_exact_and_a_bad_one_is_refused() {
-    for (mode, index) in [(Mode::Off, 0.0), (Mode::Preroll, 1.0), (Mode::Always, 7.0)] {
-        assert_eq!(mode.to_cell(), index);
-        assert_eq!(Mode::from_cell(index), Some(mode));
-    }
-    for bad in [0.5, -1.0, f64::NAN, f64::INFINITY, 2.0, 8.0, 2f64.powi(60)] {
-        assert_eq!(Mode::from_cell(bad), None, "{bad}");
-    }
-    assert_eq!(bool::from_cell(1.0), Some(true));
-    assert_eq!(bool::from_cell(2.0), None);
 }

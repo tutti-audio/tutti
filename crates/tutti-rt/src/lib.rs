@@ -228,7 +228,7 @@ pub use gauge::{
 pub use handoff::{Handback, Handoff, Rt, handoff};
 pub use job_gate::JobGate;
 pub use level_cell::{LevelReader, LevelSpan, LevelWriter, level_cell};
-pub use live::{Live, LiveReader, LiveWriter};
+pub use live::{LiveReader, LiveWriter};
 pub use mint::Mint;
 pub use panic_guard::{Fuse, Fused, PanicTally};
 pub use param::{Param, ParamCell};

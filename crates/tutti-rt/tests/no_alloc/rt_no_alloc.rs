@@ -190,7 +190,7 @@ fn atomic_cell_store_swap_and_load_are_allocation_free() {
     });
 }
 
-/// A word `LiveWriter::set` and `LiveReader::read` neither allocate nor free; the
+/// A word `LiveWriter::set` and `LiveReader::get` neither allocate nor free; the
 /// writer and its reader are built outside, as the control side builds them.
 #[test]
 fn live_word_set_and_read_are_allocation_free() {
@@ -198,12 +198,12 @@ fn live_word_set_and_read_are_allocation_free() {
     use tutti_units::Seconds;
 
     let writer = LiveWriter::new(Seconds::new(0.0));
-    let mut reader = writer.reader();
+    let reader = writer.reader();
     assert_no_alloc::assert_no_alloc(|| {
         for round in 0..1_000u32 {
             let value = Seconds::new(f64::from(round));
             writer.set(value);
-            assert_eq!(reader.read(), value);
+            assert_eq!(reader.get(), value);
         }
     });
 }
