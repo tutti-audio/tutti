@@ -1,7 +1,7 @@
 //! The click the builder inserts, rendered from the builder's own wiring: its
 //! onsets on the beat grid, its accents under the project meter, and the rate
 //! the graph runs at. The click is a session-owned node no declaration names,
-//! so these tests wire it over the `pub(crate)` graph.
+//! so these tests declare its wire to the main output with [`Click`].
 //!
 //! Each test stands on analytic figures (onset frames at 120 BPM and 48 kHz).
 
@@ -12,7 +12,7 @@ use tutti_nodes::MetronomeMode;
 use tutti_timeline::MotionCommand;
 use tutti_units::{Amplitude, Beat, SampleRate};
 
-use crate::{MainOutput, OutputPort, Session};
+use crate::{Click, MainOutput, Session, WireStart as _};
 
 /// An offline session at 48 kHz.
 fn offline_48k() -> Session {
@@ -66,13 +66,7 @@ fn render_click(frames: usize) -> Vec<f32> {
         s.click().volume().to(Amplitude::new(1.0)),
     ))
     .unwrap();
-    let click = s.click_node().expect("the builder inserts the click");
-    for port in 0..2 {
-        s.graph()
-            .set_sources(MainOutput::channel(port), [OutputPort::new(click, port)])
-            .unwrap()
-            .unfaded();
-    }
+    s.patch(Click.connect(MainOutput).unfaded()).unwrap();
     let _ = s.update();
     run(&mut s, frames, 512, true)
 }
@@ -122,13 +116,7 @@ fn render_click_under(meter: MeterMap, frames: usize) -> Vec<f32> {
         s.transport_handle().meter().to(meter),
     ))
     .unwrap();
-    let click = s.click_node().expect("the builder inserts the click");
-    for port in 0..2 {
-        s.graph()
-            .set_sources(MainOutput::channel(port), [OutputPort::new(click, port)])
-            .unwrap()
-            .unfaded();
-    }
+    s.patch(Click.connect(MainOutput).unfaded()).unwrap();
     let _ = s.update();
     s.transport_handle()
         .schedule(

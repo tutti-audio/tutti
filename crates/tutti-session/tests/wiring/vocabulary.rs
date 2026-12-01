@@ -8,9 +8,11 @@ use crate::offline::offline;
 use tutti_buffers::{ChannelLayout, ChannelTopology};
 use tutti_buffers::{FoldError, InterleavedMut};
 use tutti_graph::ForkByClone;
+use tutti_nodes::PolarityConfig;
 use tutti_nodes::testing::{Const, Through};
 use tutti_session::{
-    ConnectError, MainOutput, Mention, NodeDecl, PatchError, Session, WireEnds, WireStart as _,
+    ChannelEnds, ConnectError, MainOutput, Mention, NodeDecl, Owner, PatchError, Session,
+    SessionEnd, WireEnds, WireStart as _,
 };
 use tutti_units::Gain;
 
@@ -72,7 +74,10 @@ fn a_bus_with_no_place_on_the_main_output_is_refused() {
     let Err(PatchError::Wire { ends, cause }) = refused else {
         panic!("a fold refusal, got {refused:?}");
     };
-    assert_eq!(ends, WireEnds::Main("src", None));
+    assert_eq!(
+        ends,
+        WireEnds::Main(Owner::App("src"), Owner::Session(SessionEnd::MainOutput))
+    );
     assert!(matches!(
         cause,
         ConnectError::MainOutputFold {
@@ -94,7 +99,10 @@ fn a_bus_wider_than_the_main_output_is_refused() {
     let Err(PatchError::Wire { ends, cause }) = refused else {
         panic!("a width refusal, got {refused:?}");
     };
-    assert_eq!(ends, WireEnds::Main("src", None));
+    assert_eq!(
+        ends,
+        WireEnds::Main(Owner::App("src"), Owner::Session(SessionEnd::MainOutput))
+    );
     assert!(matches!(
         cause,
         ConnectError::MainOutputNarrow {
@@ -128,9 +136,37 @@ fn an_input_that_is_not_there_is_refused() {
     assert_eq!(committed(&s.update()), 0, "nothing was stored");
 }
 
+/// **A wire into a key follows the key to the node of another type it is
+/// declared as**: `x` is a pass-through, then a polarity inversion (a config of
+/// another type, so a new node), and the wires on either side of it are made
+/// again onto the new node. The source's `[0.25, 0.5]` is heard as it was, then
+/// inverted.
+#[test]
+fn a_wire_into_a_key_follows_the_key_to_a_node_of_another_type() {
+    let mut s = offline();
+    let wires = || {
+        (
+            NodeDecl::new("src", ForkByClone(Const::frame(&[0.25, 0.5]))),
+            Mention::new("src").connect(Mention::new("x")).unfaded(),
+            Mention::new("x").connect(MainOutput).unfaded(),
+        )
+    };
+    let (src, into, out) = wires();
+    let x = NodeDecl::new("x", ForkByClone(Through::new(ChannelLayout::STEREO)));
+    s.patch((src, x, into, out)).unwrap();
+    assert_eq!(first_frame(&mut s), [0.25, 0.5]);
+
+    let (src, into, out) = wires();
+    let x = NodeDecl::new("x", PolarityConfig::all(ChannelLayout::STEREO).unwrap());
+    let patched = s.patch((src, x, into, out)).unwrap();
+
+    assert_eq!(patched.readded, ["x"]);
+    assert_eq!(first_frame(&mut s), [-0.25, -0.5]);
+}
+
 /// **A wire's initial gain weights the wire**: `0.5` of 0.5 is heard; a patch
 /// that declares the wire without a gain makes it plain again; a gain that is not
-/// a number is refused naming the source and stores nothing.
+/// a number is refused naming the wire and stores nothing.
 #[test]
 fn a_wires_initial_gain_weights_it() {
     let mut s = offline();
@@ -156,7 +192,12 @@ fn a_wires_initial_gain_weights_it() {
 
     assert_eq!(
         s.patch(patch(Some(Gain::new(f64::NAN)))).map(drop),
-        Err(PatchError::NotFinite("src"))
+        Err(PatchError::NotFiniteGain(WireEnds::Channel(ChannelEnds {
+            source: Owner::App("src"),
+            output: 0,
+            sink: Owner::App("through"),
+            input: 0,
+        })))
     );
     assert_eq!(committed(&s.update()), 0, "nothing was stored");
     assert_eq!(first_frame(&mut s), [0.5, 0.5], "the wire is as it was");
