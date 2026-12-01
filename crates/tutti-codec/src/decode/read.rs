@@ -6,7 +6,7 @@
 
 use std::any::Any;
 use std::io::{Read, Seek, SeekFrom};
-use tutti_buffers::{BufferError, I24, Planes, Sample, SampleFormat, Wave};
+use tutti_buffers::{AnyWave, BufferError, I24, Planes, Sample, SampleFormat, Wave};
 use tutti_platform::Asset;
 use tutti_rt::Exclusive;
 use tutti_units::{SampleRate, Samples};
@@ -190,10 +190,10 @@ fn lift(decoded: &GenericAudioBufferRef<'_>, planes: &mut dyn Any, wide: &mut Ve
             }
         )*};
     }
-    direct!(i8, i16, i32, f32, f64);
-    // `Sample` is sealed to those five and `I24`.
+    direct!(i8, i16, i32, u8, u16, u32, f32, f64);
+    // `Sample` is sealed to those eight and `I24`.
     let Some(out) = planes.downcast_mut::<Vec<Vec<I24>>>() else {
-        unreachable!("a Sample is i8, i16, I24, i32, f32 or f64")
+        unreachable!("a Sample is i8, i16, I24, i32, u8, u16, u32, f32 or f64")
     };
     decoded.copy_to_vecs_planar::<i24>(wide);
     out.resize_with(wide.len(), Vec::new);
@@ -360,6 +360,42 @@ pub(super) fn sample_rate_of(params: &AudioCodecParameters) -> Result<SampleRate
 /// ```
 pub fn read_wave<S: Sample>(src: impl Into<Asset>) -> Result<Wave<S>, DecodeError> {
     decode(probe_asset(&src.into()).map_err(convert)?)
+}
+
+/// Decodes the first audio track of `src` into memory at the format the file holds its
+/// samples in ([`WaveMetadata::format`]), keeping every sample exactly.
+///
+/// The wave is what [`read_wave`] gives for that format, in the [`AnyWave`] variant that
+/// names it; [`AnyWave::into_wave`] converts it to another. A caller that does not know the
+/// format before it opens the file reads it here, and one that does reads
+/// [`read_wave`].
+///
+/// # Errors
+///
+/// The errors of [`read_wave`].
+///
+/// # Examples
+///
+/// ```no_run
+/// let wave = tutti_codec::read_any("kick.wav")?;
+/// println!("{:?}, {} channels", wave.format(), wave.channels());
+/// # Ok::<(), tutti_codec::DecodeError>(())
+/// ```
+pub fn read_any(src: impl Into<Asset>) -> Result<AnyWave, DecodeError> {
+    let reader = probe_asset(&src.into()).map_err(convert)?;
+    let (_, params) = first_audio_track(&*reader)?;
+    match native_format(params) {
+        SampleFormat::I8 => decode::<i8>(reader).map(AnyWave::from),
+        SampleFormat::I16 => decode::<i16>(reader).map(AnyWave::from),
+        SampleFormat::I24 => decode::<I24>(reader).map(AnyWave::from),
+        SampleFormat::I32 => decode::<i32>(reader).map(AnyWave::from),
+        SampleFormat::U8 => decode::<u8>(reader).map(AnyWave::from),
+        SampleFormat::U16 => decode::<u16>(reader).map(AnyWave::from),
+        SampleFormat::U32 => decode::<u32>(reader).map(AnyWave::from),
+        SampleFormat::F64 => decode::<f64>(reader).map(AnyWave::from),
+        // A format added to the vocabulary and not yet named here decodes as the float.
+        _ => decode::<f32>(reader).map(AnyWave::from),
+    }
 }
 
 /// Reads an audio source's frame count, sample rate, channel count and

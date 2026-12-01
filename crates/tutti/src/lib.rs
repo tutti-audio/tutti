@@ -179,7 +179,7 @@ pub use tutti_session::Handled;
 
 // A decoded wave, and what a bounce writes.
 #[cfg(feature = "codec")]
-pub use tutti_buffers::Wave;
+pub use tutti_buffers::{AnyWave, I24, I24OutOfRange, Wave, WrongFormat};
 #[cfg(feature = "codec")]
 pub use tutti_codec::{Format, Pcm};
 
@@ -665,7 +665,7 @@ pub mod codec {
         feature = "decode-mp3",
         feature = "decode-ogg"
     ))]
-    pub use tutti_codec::{WaveMetadata, read_wave, read_wave_metadata};
+    pub use tutti_codec::{WaveMetadata, read_any, read_wave, read_wave_metadata};
     pub use tutti_dsp::DitherShape;
 }
 

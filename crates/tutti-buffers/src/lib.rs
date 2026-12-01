@@ -60,6 +60,7 @@
 extern crate alloc;
 
 mod ambisonic;
+mod any_wave;
 mod bed;
 mod bounds;
 mod channel_set;
@@ -83,6 +84,7 @@ pub use ambisonic::{
     AmbisonicFormat, AmbisonicNormalization, AmbisonicOrder, AmbisonicOrderOutOfRange,
     AmbisonicOrdering,
 };
+pub use any_wave::{AnyWave, WrongFormat};
 pub use bed::Bed;
 pub use channel_set::ChannelSet;
 pub use channels::{
