@@ -291,6 +291,30 @@ touched.
   `TimeSignature` and `MeterMap` for meter, `tutti_tempo::TempoMap` for tempo,
   `tutti_buffers::{ChannelLayout, ChannelTopology, ChannelSet}` for channels, and
   `tutti_curve::Trajectory<U>` for an automation curve.
+- A counted event is a `tutti_units` count, never a bare integer: `Losses`, `Calls`,
+  `Blocks`, `Chunks`, `Resyncs`, `UndoSteps`. A span of frames is `Samples`, a frame on
+  the clock is `Frame`. Processing latency is `tutti_units::Latency` and a ring-out is
+  `Tail`, never a `Samples` a node means as one.
+- Beats become frames only through `tutti_units::FramesPerBeat`; a playhead is a
+  `tutti_music::FrameClock`, and the frame a beat lands on is
+  `tutti_music::first_frame_at_or_after`. Nothing writes `beat * rate * 60 / bpm` again.
+- A sample's silence is `Sample::SILENCE` (mid-scale for an offset-binary format), never
+  `Default` or `0`. Resident multichannel audio is a `tutti_buffers::Wave`; the longest
+  block a node is prepared for is a `tutti_buffers::MaxBlock`.
+- A parameter's range is a `tutti_units::ParamRange` (`LineRange<U>` or `ArcRange`), never
+  a `(lo, hi)` pair or a std range.
+- A foreign callback runs in a `tutti_rt::PanicTally` (it may run again) or a `Fuse` (its
+  owner stops after one panic), never a bare `catch_unwind`. A producer that stops for good
+  raises a `tutti_rt::FaultLatch`, which its consumer reads after draining.
+- A request raised on one thread and taken on another is a `tutti_rt::AtomicRequestFlags`
+  bit, not an `AtomicBool` each. A field reached only through `&mut` in a `Sync` owner is a
+  `tutti_rt::Exclusive`, not a lock.
+- The one pseudo-random generator is `tutti_rt::SplitMix64`.
+- A file tutti writes goes through `tutti_platform::Staged` (a temporary beside the
+  target, committed by rename) to a `WriteTarget`; never `File::create` on the target.
+- A plugin call that can be lost answers its own typed `Lost`, never a default value or
+  another variant; a question its hosting answers later is a
+  `tutti_plugin_types::Answer<T>`.
 
 ### Unit types
 
@@ -344,7 +368,7 @@ touched.
 
 ### Plugins
 
-- A main-thread entry takes a `tutti_plugin_types::MainThreadMarker`; holding one is the proof.
+- A main-thread entry takes a `tutti_platform::MainThreadMarker`; holding one is the proof.
 - A format host is a `Loaded` typestate whose `activate` splits a plugin into a realtime
   `Processor` and a main-thread `Controller`.
 - The plugin-server is one `Server<F: OutOfProcess>`; VST2 is not hosted out of process.
