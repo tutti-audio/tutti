@@ -82,7 +82,7 @@ jobs:
       # is `linux-wasm.xml`, read with `linux.xml` as the same OS's results. The runner writes
       # no JUnit; `--junit` writes its output as one. As the nextest step, a failing test is a
       # red cell, not a failed publish.
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         if: runner.os == 'Linux'
         with:
           node-version: 22
@@ -114,7 +114,7 @@ jobs:
           read -r -t 120 -u 3 ready
           test "$ready" = ready
           cargo xtask test-web-browser --junit junit/macos-browser.xml || echo "some tests failed; the dashboard shows them"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: junit-${{ matrix.name }}
           path: junit/*.xml
@@ -138,7 +138,7 @@ jobs:
       - uses: taiki-e/install-action@nextest
       - uses: taiki-e/install-action@cargo-llvm-cov
       - run: cargo xtask coverage --out site/coverage
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: site-coverage
           path: site/coverage
@@ -159,12 +159,12 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: mdbook@0.5.3
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: junit-*
           path: junit
           merge-multiple: true
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: site-coverage
           path: site/coverage
@@ -176,7 +176,7 @@ jobs:
       - run: cargo doc --locked --no-deps -p tutti --features export,encode-flac,device
       - run: cp -r target/doc site/api
       - run: cargo xtask conformance --results junit --out site/conformance
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-pages-artifact@v5
         with:
           path: site
 
@@ -193,6 +193,6 @@ jobs:
       pages: write
       id-token: write
     steps:
-      - uses: actions/configure-pages@v5
+      - uses: actions/configure-pages@v6
       - id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5
