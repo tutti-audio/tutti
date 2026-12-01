@@ -443,7 +443,10 @@ impl<F: Float + SimdLanes> Player<F> {
         let block = self.render.block_len();
         let mut planes = planes.0;
         let length = planes[0].len();
-        debug_assert!(planes.iter().all(|p| p.len() == length));
+        if cfg!(debug_assertions) {
+            let planes_sized = planes.iter().all(|p| p.len() == length);
+            debug_assert!(planes_sized);
+        }
 
         let mut wrote = 0;
         while wrote < length {

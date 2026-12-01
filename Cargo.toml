@@ -113,6 +113,8 @@ too_many_arguments = "allow"
 type_complexity = "allow"
 missing_errors_doc = "warn"
 missing_panics_doc = "warn"
+# A `debug_assert!` argument has no effect: release builds drop it.
+debug_assert_with_mut_call = "warn"
 
 [workspace.dependencies]
 thiserror = { version = "2", default-features = false }
