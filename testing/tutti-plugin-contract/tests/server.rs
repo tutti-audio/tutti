@@ -15,8 +15,9 @@ use tutti_buffers::FloatWidth;
 use tutti_plugin::PluginClient;
 use tutti_plugin_contract::spec::{self, Mode, Param};
 use tutti_plugin_contract::{
-    Active, BLOCK, Clap, Format, RATE, Render, Shell, Transcript, Vst3, Vst3Cpp, bundle_of,
-    clap_path, gesture_edits, patch_mode, prepare, select, vst3_cpp_module, vst3_module,
+    Active, BLOCK, Clap, Format, RATE, Render, Shell, Transcript, Vst3, Vst3Cpp,
+    assert_requires_process_write, bundle_of, clap_path, gesture_edits, patch_mode, prepare,
+    select, vst3_cpp_module, vst3_module,
 };
 use tutti_plugin_ipc::{Ipc, IpcConfig, IpcEvent, Launched};
 use tutti_plugin_types::{
@@ -443,6 +444,52 @@ fn clap_gesture_from_a_flush_crosses_the_process_boundary_in_order() {
         || heard.lock().len() >= gesture_edits().len(),
     );
     assert_eq!(*heard.lock(), gesture_edits());
+}
+
+/// **A `REQUIRES_PROCESS` write on a served plugin no block has run is stated
+/// pending by a read and a save, a load replays it, and one block applies it**:
+/// the in-process case's figures and oracle, from the process the plugin lives in.
+#[test]
+fn clap_requires_process_write_is_stated_pending_until_a_block_across_the_process_boundary() {
+    use tutti_plugin_types::{ParameterCalls, StateCalls, StateUse};
+    let (mut a, _) = served::<Clap>(clap_path());
+    let observed = |a: &Active<Ipc>| {
+        let c = a.controller();
+        let value = block_on(ParameterCalls::parameter_value(c, Param::Aux.id()))
+            .expect("answered")
+            .expect("a declared parameter");
+        let state = block_on(StateCalls::save_state(c, StateUse::Project))
+            .expect("answered")
+            .expect("saves");
+        (value.wanted().get(), state)
+    };
+    let check = |a: &Active<Ipc>, blocks| {
+        let (wanted, state) = observed(a);
+        assert_requires_process_write::<Clap>(Some(wanted), &state.bytes, &state.pending, blocks);
+        state
+    };
+    ParameterCalls::set_parameter_value(
+        a.controller(),
+        Param::Aux.id(),
+        Normalized::of(spec::WRITE),
+    )
+    .expect("a declared, writable parameter");
+    let state = check(&a, 0);
+    let c = a.controller();
+    block_on(StateCalls::load_state(c, &state.bytes))
+        .expect("answered")
+        .expect("loads");
+    for &(id, value) in &state.pending {
+        ParameterCalls::set_parameter_value(c, id, value).expect("replays");
+    }
+    check(&a, 0);
+    a.silent(BLOCK);
+    // The block and the control connection are two wires: wait, as a hang guard
+    // only, for the server to have taken the block's write.
+    tutti_fixtures::wait_until("the block's write to apply", HangGuard::LIMIT, || {
+        observed(&a).1.pending.is_empty()
+    });
+    check(&a, 1);
 }
 
 /// A parameter value keeps its width across the wire: 0.3, which an `f32`
