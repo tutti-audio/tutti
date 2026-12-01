@@ -9,7 +9,7 @@ use tutti_buffers::{Float, InputOutput, Planes, PlanesMut};
 use super::kernel::LadderCoefficients;
 use super::solve::nonlinear_ladder_step;
 use super::{LadderModel, LadderSaturation, LadderType, ladder_step};
-use crate::channel_group::group_size;
+use crate::channel_group::{group_planes, group_size};
 use crate::design::along;
 use crate::{Lerp, Ramp, SimdLanes};
 
@@ -187,16 +187,7 @@ fn group<F: Float + SimdLanes, const N: usize>(
     output: &mut PlanesMut<'_, '_, F>,
     frames: usize,
 ) {
-    let xs: [&[F]; N] = core::array::from_fn(|k| &input.plane(first + k).samples()[..frames]);
-    let mut outs = output.iter_mut().skip(first);
-    // The group is within the width the caller took from both views, so every one of
-    // its `N` channels has a plane.
-    let ys: [&mut [F]; N] = core::array::from_fn(|_| {
-        let plane = outs
-            .next()
-            .expect("a group's channels are below the output's width");
-        &mut plane.into_samples_mut()[..frames]
-    });
+    let (xs, ys) = group_planes::<F, N>(input, output, first, frames);
     let mut st: [[F; 4]; N] = core::array::from_fn(|k| state[k]);
     macro_rules! frame {
         ($i:expr, $d:expr) => {

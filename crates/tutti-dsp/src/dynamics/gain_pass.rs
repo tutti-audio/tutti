@@ -3,7 +3,7 @@
 
 use std::ops::Range;
 
-use tutti_buffers::{Float, Planes};
+use tutti_buffers::{Float, Planes, PlanesMut};
 use tutti_units::{Ballistics, Db, Seconds};
 
 /// The frames a pass over a block takes at a time: the levels of a stretch become its gains
@@ -37,6 +37,40 @@ pub(crate) fn key_levels<F: Float>(key: &Planes<'_, F>, frames: Range<usize>, ou
     for plane in key.iter() {
         for (m, &x) in out.iter_mut().zip(&plane.samples()[frames.clone()]) {
             *m = m.max(level(x));
+        }
+    }
+}
+
+/// A pass over `frames` frames in chunks of at most [`CHUNK`]: `pass(range, gains)` for each
+/// chunk's frames, with the stack array of that many gains to fill.
+#[inline]
+pub(super) fn for_chunks<F: Float>(frames: usize, mut pass: impl FnMut(Range<usize>, &mut [F])) {
+    let mut gains = [F::ZERO; CHUNK];
+    let mut start = 0;
+    while start < frames {
+        let n = (frames - start).min(CHUNK);
+        let end = start + n;
+        pass(start..end, &mut gains[..n]);
+        start = end;
+    }
+}
+
+/// `frames` of the first `width` channels of `input` scaled by `gains`, one gain a frame,
+/// into `output`.
+#[inline]
+pub(super) fn scale_by_gains<F: Float>(
+    input: &Planes<'_, F>,
+    output: &mut PlanesMut<'_, '_, F>,
+    width: usize,
+    frames: Range<usize>,
+    gains: &[F],
+) {
+    for c in 0..width {
+        let xs = &input.plane(c).samples()[frames.clone()];
+        let mut plane = output.plane_mut(c);
+        let ys = &mut plane.samples_mut()[frames.clone()];
+        for ((y, &x), &g) in ys.iter_mut().zip(xs).zip(gains) {
+            *y = x * g;
         }
     }
 }

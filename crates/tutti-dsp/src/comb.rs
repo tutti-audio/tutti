@@ -14,7 +14,7 @@
 //! comb. Freeverb's combs are this filter at their own tunings.
 
 use crate::BlockMismatch;
-use crate::block::expect_widths;
+use crate::block::tick_channels;
 use core::num::NonZeroUsize;
 use tutti_buffers::{ChannelLayout, Float, InputOutput};
 use tutti_units::{Feedback, SampleRate, Samples, Seconds, Tail};
@@ -252,18 +252,7 @@ impl<F: Float> CombBank<F> {
     ///
     /// [`BlockMismatch`] when the block's input or output is not the bank's width in channels.
     pub fn process(&mut self, block: &mut InputOutput<'_, F>) -> Result<(), BlockMismatch> {
-        let width = self.combs.len();
-        expect_widths(block, width, width)?;
-        let frames = block.frames().get();
-        let (input, mut output) = block.split();
-        for (c, comb) in self.combs.iter_mut().enumerate().take(width) {
-            let x = &input.plane(c).samples()[..frames];
-            let mut plane = output.plane_mut(c);
-            for (y, &x) in plane.samples_mut()[..frames].iter_mut().zip(x) {
-                *y = comb.tick(x);
-            }
-        }
-        Ok(())
+        tick_channels(block, &mut self.combs, |comb, x| comb.tick(x))
     }
 }
 

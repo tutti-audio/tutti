@@ -6,7 +6,7 @@
 //! sum, 1 the pair as it is, 2 doubles the side.
 
 use crate::BlockMismatch;
-use crate::block::expect_widths;
+use crate::block::{StereoBlock, stereo_planes};
 use tutti_buffers::{Float, InputOutput};
 use tutti_units::{SampleRate, StereoWidth};
 
@@ -33,20 +33,16 @@ impl MidSide {
     ///
     /// [`BlockMismatch`] when the input or the output is not two channels.
     pub fn process<F: Float>(self, block: &mut InputOutput<'_, F>) -> Result<(), BlockMismatch> {
-        expect_widths(block, 2, 2)?;
-        let frames = block.frames().get();
-        let (input, mut output) = block.split();
-        let (a, b) = (input.plane(0), input.plane(1));
-        let (a, b) = (&a.samples()[..frames], &b.samples()[..frames]);
-        let mut planes = output.iter_mut();
-        let (Some(mut first), Some(mut second)) = (planes.next(), planes.next()) else {
-            // Not reached: the width check above left two output channels.
+        let StereoBlock {
+            l: a,
+            r: b,
+            frames,
+            mut output,
+        } = StereoBlock::new(block)?;
+        let (Some(first), Some(second)) = stereo_planes(&mut output, frames) else {
+            // Not reached: the width check left two output channels.
             return Ok(());
         };
-        let (first, second) = (
-            &mut first.samples_mut()[..frames],
-            &mut second.samples_mut()[..frames],
-        );
         let half = F::lit(0.5);
         for (((&a, &b), o0), o1) in a.iter().zip(b).zip(first).zip(second) {
             match self {
@@ -125,20 +121,16 @@ impl<F: Float + Lerp> WidthBank<F> {
     ///
     /// [`BlockMismatch`] when the input or the output is not two channels.
     pub fn process(&mut self, block: &mut InputOutput<'_, F>) -> Result<(), BlockMismatch> {
-        expect_widths(block, 2, 2)?;
-        let frames = block.frames().get();
-        let (input, mut output) = block.split();
-        let (l, r) = (input.plane(0), input.plane(1));
-        let (l, r) = (&l.samples()[..frames], &r.samples()[..frames]);
-        let mut planes = output.iter_mut();
-        let (Some(mut left), Some(mut right)) = (planes.next(), planes.next()) else {
-            // Not reached: the width check above left two output channels.
+        let StereoBlock {
+            l,
+            r,
+            frames,
+            mut output,
+        } = StereoBlock::new(block)?;
+        let (Some(out_l), Some(out_r)) = stereo_planes(&mut output, frames) else {
+            // Not reached: the width check left two output channels.
             return Ok(());
         };
-        let (out_l, out_r) = (
-            &mut left.samples_mut()[..frames],
-            &mut right.samples_mut()[..frames],
-        );
         let half = F::lit(0.5);
         let blended = self.width.blended_frames(frames);
         let taken = self.width.steps_taken();

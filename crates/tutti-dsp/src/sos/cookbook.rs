@@ -82,9 +82,7 @@ impl Cookbook {
     /// [`SosError::GainOutOfRange`] for a gain beyond
     /// [`MAX_GAIN_MAGNITUDE`](super::MAX_GAIN_MAGNITUDE).
     pub fn design(&self, center: Hz, rate: SampleRate) -> Result<Sos, SosError> {
-        let mut sos = Sos::new(Vec::with_capacity(1), rate);
-        self.design_into(center, rate, &mut sos)?;
-        Ok(sos)
+        Sos::designed(1, rate, |sos| self.design_into(center, rate, sos))
     }
 
     /// [`design`](Self::design) into `into`, reusing its sections' storage: no allocation
@@ -99,11 +97,7 @@ impl Cookbook {
         rate: SampleRate,
         into: &mut Sos,
     ) -> Result<(), SosError> {
-        let section = self.section(center, rate)?;
-        into.rate = rate;
-        into.sections.clear();
-        into.sections.push(section);
-        Ok(())
+        into.set_one(rate, self.section(center, rate))
     }
 
     /// The cookbook section at `center` and `rate`.

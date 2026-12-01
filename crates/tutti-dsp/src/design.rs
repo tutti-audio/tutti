@@ -1,7 +1,7 @@
-//! The helpers a design shares: the prewarped gain and the ramp fraction.
+//! The helpers a design shares: the prewarped gain, the ramp fraction and the held drive.
 
 use tutti_buffers::Float;
-use tutti_units::{Hz, Normalized, SampleRate, Samples, Seconds};
+use tutti_units::{Db, Hz, Normalized, SampleRate, Samples, Seconds};
 
 /// `k / n` of the way along a ramp of `n` steps, as data of the width `F`: how far a blend
 /// of two designs has gone at step `k`.
@@ -36,3 +36,23 @@ pub(crate) fn exact_frames(time: Seconds, rate: SampleRate) -> f64 {
 /// The frames under which a time is none: one that short has no frame to reach its end in, and a
 /// slope over it would not be finite.
 pub(crate) const NO_FRAME: f64 = 1e-12;
+
+/// The value a live drive control reads as: `raw` as `new` takes it, else `min` below 0 dB,
+/// `max` above it, and `default` for a NaN.
+pub(crate) fn held_drive<T>(
+    raw: Db,
+    new: impl FnOnce(Db) -> Option<T>,
+    min: T,
+    max: T,
+    default: T,
+) -> T {
+    new(raw).unwrap_or_else(|| {
+        if raw.get().is_nan() {
+            default
+        } else if raw.get() < 0.0 {
+            min
+        } else {
+            max
+        }
+    })
+}
