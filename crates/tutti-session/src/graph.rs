@@ -238,7 +238,7 @@ struct Held {
     /// freeing ([`NodeParts::reclaimer`]).
     reclaimer: Option<Box<dyn tutti_rt::Reclaim + Send>>,
     /// Registered as the node's slots, each under its kind: an entry of a kind
-    /// the session does not address has no slot, and is adopted all the same.
+    /// the session does not address has no slot.
     published: Vec<ErasedPublished>,
     /// Registered as the node's slots, each under its kind.
     settings: Vec<ErasedSetting>,
@@ -262,6 +262,8 @@ pub(crate) struct Kept<C> {
     cells: Option<Box<dyn tutti_rt::Adopt + Send>>,
     reclaimer: Option<Box<dyn tutti_rt::Reclaim + Send>>,
     published: Vec<ErasedPublished>,
+    /// The published cells the node owns, adopted with `cells`.
+    adopted: Vec<std::sync::Arc<dyn tutti_rt::Adopt + Send + Sync>>,
     settings: Vec<ErasedSetting>,
 }
 
@@ -1085,6 +1087,7 @@ impl<N: IntoNode<F>, F: Float> Split<N, F> {
             cells,
             reclaimer,
             published,
+            adopted,
             settings,
         } = node.into_parts();
         Self {
@@ -1095,6 +1098,7 @@ impl<N: IntoNode<F>, F: Float> Split<N, F> {
                 cells,
                 reclaimer,
                 published,
+                adopted,
                 settings,
             },
         }
@@ -1202,14 +1206,15 @@ impl<F: Float> Graph<F> {
             cells,
             reclaimer,
             published,
+            adopted,
             settings,
         } = placed;
         let collector = self.collector.get_mut();
         if let Some(cells) = &cells {
             cells.adopt(collector);
         }
-        for entry in &published {
-            entry.adopt(collector);
+        for cell in &adopted {
+            cell.adopt(collector);
         }
         let held = Held {
             controls: Box::new(controls),

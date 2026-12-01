@@ -57,6 +57,7 @@ impl<F: Float> Editor<F> {
             cells: _,
             reclaimer: _,
             published: _,
+            adopted: _,
             settings: _,
         } = node.into_parts();
         let wake = Wake::new();
@@ -197,6 +198,7 @@ impl<F: Float> Editor<F> {
             cells: _,
             reclaimer: _,
             published: _,
+            adopted: _,
             settings: _,
         } = node.into_parts();
         let wake = Wake::new();

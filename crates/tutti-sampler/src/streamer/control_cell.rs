@@ -80,35 +80,23 @@ impl<T: Send + Sync + 'static> Adopt for ControlCell<T> {
 }
 
 impl<T: Copy + PartialEq + Send + Sync + 'static> ControlCell<T> {
-    /// The cell as a node's published entry, through which the session reads and
-    /// writes it. A streamed cell is adopted by the streamer's collector where
-    /// its stream's record joins the table, so its entry only writes; a resident
-    /// cell is the node's own, and its entry is adopted with the node's others.
-    pub(crate) fn entry(&self) -> Arc<dyn tutti_graph::Published<Value = T>> {
+    /// Declares the cell as `parts`' published value of the kind `K`, through
+    /// which the session reads and writes it. A resident cell is the node's
+    /// own, adopted with the node; a streamed cell's owner is the streamer,
+    /// whose collector adopts it where its stream's record joins the table.
+    pub(crate) fn declared_in<N, K, C, F>(
+        &self,
+        parts: tutti_graph::NodeParts<C, F>,
+    ) -> tutti_graph::NodeParts<C, F>
+    where
+        N: tutti_graph::HasPublished<K>,
+        K: tutti_graph::PublishedKind<Value = T>,
+        F: tutti_buffers::Float,
+    {
         match self.bell {
-            Some(_) => Arc::new(Streamed(self.clone())),
-            None => Arc::new(self.clone()),
+            Some(_) => parts.published_shared::<N, K>(Arc::new(self.clone())),
+            None => parts.published::<N, K>(Arc::new(self.clone())),
         }
-    }
-}
-
-/// A streamed [`ControlCell`] as a node's published entry: the streamer's
-/// collector holds the cell, so the entry adopts nothing.
-struct Streamed<T>(ControlCell<T>);
-
-impl<T> Adopt for Streamed<T> {
-    fn adopt(&self, _: &mut Collector) {}
-}
-
-impl<T: Copy + PartialEq + Send + Sync + 'static> tutti_graph::Published for Streamed<T> {
-    type Value = T;
-
-    fn current(&self) -> T {
-        tutti_graph::Published::current(&self.0)
-    }
-
-    fn replace(&self, value: &T) {
-        tutti_graph::Published::replace(&self.0, value);
     }
 }
 

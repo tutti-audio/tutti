@@ -197,6 +197,28 @@ fn a_stream_cell_the_streamer_adopted_refuses_a_second_adopter() {
     tutti_rt::Adopt::adopt(&looping, &mut tutti_rt::Collector::new());
 }
 
+/// **The streamer's tick frees a loop replaced while a reader held it.** A
+/// publish that lands under a loan retires the value unfreed; the collector that
+/// adopted the cell where the record joined the table frees it on the tick, once
+/// the loan is gone.
+#[test]
+fn the_tick_frees_a_loop_replaced_while_a_reader_held_it() {
+    let (record, _ring, _pos, _status, looping, _direction) =
+        record_with_cells(StreamId::of(1), PathBuf::from("t.wav"), 1024, 1u16);
+    let mut streams = Streams::<f32>::new();
+    let _ = step(&mut streams, Cmd::Open(Box::new(record)));
+    let replaced = looping.current();
+    let mut reader = looping.reader();
+    {
+        let _held = reader.lend();
+        looping.publish(ask(100, 900));
+        streams.tick();
+        assert_eq!(Arc::strong_count(&replaced), 2, "the loan keeps it");
+    }
+    streams.tick();
+    assert_eq!(Arc::strong_count(&replaced), 1, "freed once the loan ends");
+}
+
 /// **A loop or direction the control side publishes is taken once.** A stream
 /// starts asked for no loop and forwards; a published value that differs is
 /// taken on the next look, and a look at the same value (published again or

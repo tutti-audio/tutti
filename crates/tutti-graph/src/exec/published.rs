@@ -4,7 +4,7 @@
 use std::any::{Any, TypeId};
 use std::sync::Arc;
 
-use tutti_rt::{Adopt, Collector, Loan, Publisher, Reader};
+use tutti_rt::{Loan, Publisher, Reader};
 
 /// Which published value of a node a cell is, and the type it holds: the
 /// vocabulary a session addresses a node's values by. A kind is an
@@ -24,11 +24,14 @@ pub trait PublishedKind: 'static {
 /// session leaves it out.
 pub trait HasPublished<K: PublishedKind> {}
 
-/// A cell the control side reads and replaces one published value through,
-/// and hands to its owner's collector ([`Adopt`]): a published cell frees what
-/// it retired on the owner's tick. Control thread only: the session calls it
-/// under its value lock.
-pub trait Published: Adopt + Send + Sync + 'static {
+/// A cell the control side reads and replaces one published value through.
+/// Control thread only: the session calls it under its value lock.
+///
+/// Whose collector adopts the cell is the node's to say where it declares the
+/// entry: `NodeParts::published` for a cell the node owns (the session
+/// adopts it with the node), `NodeParts::published_shared` for one another
+/// owner holds and adopts.
+pub trait Published: Send + Sync + 'static {
     /// The value in force.
     type Value: Clone + PartialEq + Send + Sync + 'static;
 
@@ -55,13 +58,11 @@ impl<T: Clone + PartialEq + Send + Sync + 'static> Published for Publisher<T> {
 }
 
 /// One published cell of a node as `NodeParts` carries it: its kind and the
-/// cell, an `Arc<dyn Published<Value = K::Value>>` behind `Any`, and the same
-/// cell as an [`Adopt`], so the entry is adopted without knowing its kind.
+/// cell, an `Arc<dyn Published<Value = K::Value>>` behind `Any`.
 pub struct ErasedPublished {
     kind: TypeId,
     kind_name: &'static str,
     cell: Arc<dyn Any + Send + Sync>,
-    adopt: Arc<dyn Adopt + Send + Sync>,
 }
 
 impl ErasedPublished {
@@ -69,7 +70,6 @@ impl ErasedPublished {
         Self {
             kind: TypeId::of::<K>(),
             kind_name: std::any::type_name::<K>(),
-            adopt: cell.clone(),
             cell: Arc::new(cell),
         }
     }
@@ -90,13 +90,6 @@ impl ErasedPublished {
         self.cell
             .downcast_ref::<Arc<dyn Published<Value = K::Value>>>()
             .cloned()
-    }
-}
-
-impl Adopt for ErasedPublished {
-    /// Adopts the cell: the session's graph does, once, where the node enters.
-    fn adopt(&self, collector: &mut Collector) {
-        self.adopt.adopt(collector);
     }
 }
 

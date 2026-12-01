@@ -620,6 +620,7 @@ fn node::Cx::transport_at
 fn node::NodeParts::new
 fn node::NodeParts::params
 fn node::NodeParts::published
+fn node::NodeParts::published_shared
 fn node::NodeParts::reclaimer
 fn node::NodeParts::settings
 fn node::Prepare::max_block

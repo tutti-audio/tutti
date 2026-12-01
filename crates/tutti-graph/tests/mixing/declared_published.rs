@@ -96,7 +96,7 @@ fn the_parts_carry_each_cell_under_its_kind_and_a_write_reaches_the_node() {
     assert_eq!(*probe.events().lend(), Numbers(vec![9]));
 }
 
-/// Each published entry is adopted, and the parts hand no other cells: the
+/// Each published entry is a cell the node owns, adopted with it, and the parts hand no other cells: the
 /// value a block held across a replacement is freed by the collector's tick
 /// once the block is done.
 #[test]
@@ -106,9 +106,13 @@ fn an_entry_frees_what_a_block_held_across_a_replacement() {
     let parts = IntoNode::<f32>::into_parts(node);
     assert!(parts.cells.is_none(), "the entries are the cells");
     let mut collector = tutti_rt::Collector::new();
-    let entry = &parts.published[1];
-    tutti_rt::Adopt::adopt(entry, &mut collector);
-    let cell = entry.cell::<ChangesKind>().expect("the declared value");
+    assert_eq!(parts.adopted.len(), parts.published.len());
+    for owned in &parts.adopted {
+        owned.adopt(&mut collector);
+    }
+    let cell = parts.published[1]
+        .cell::<ChangesKind>()
+        .expect("the declared value");
     {
         let _held = block.changes().lend();
         cell.replace(&Numbers(vec![3]));

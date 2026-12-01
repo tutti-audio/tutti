@@ -242,6 +242,7 @@ impl<F: Float> GraphBuilder<F> {
             cells,
             reclaimer,
             published,
+            adopted,
             settings,
         } = node.into_parts();
         let unit = NodeParts {
@@ -252,6 +253,7 @@ impl<F: Float> GraphBuilder<F> {
             cells,
             reclaimer,
             published,
+            adopted,
             settings,
         };
         (self.insert(N::kind(), unit), controls)
@@ -873,6 +875,7 @@ impl<F: Float> Renderer<F> {
             cells,
             reclaimer,
             published,
+            adopted,
             settings,
         } = node.into_parts();
         let shape = node.shape();
@@ -888,6 +891,7 @@ impl<F: Float> Renderer<F> {
             cells,
             reclaimer,
             published,
+            adopted,
             settings,
         };
         let key = g.insert(N::kind(), unit);

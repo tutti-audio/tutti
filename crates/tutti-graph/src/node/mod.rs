@@ -768,6 +768,9 @@ pub struct NodeParts<C, F: Float = f32> {
     /// The node's published values, one per cell, each under its kind; empty
     /// for a node that publishes nothing.
     pub published: Vec<ErasedPublished>,
+    /// The published cells the node owns, which the owner's collector adopts
+    /// where the node enters, once beside [`cells`](Self::cells).
+    pub adopted: Vec<Arc<dyn Adopt + Send + Sync>>,
     /// The node's settings, one per cell, each under its kind; empty for a
     /// node with none.
     pub settings: Vec<ErasedSetting>,
@@ -806,6 +809,7 @@ impl<C, F: Float> NodeParts<C, F> {
             cells,
             reclaimer: None,
             published: Vec::new(),
+            adopted: Vec::new(),
             settings: Vec::new(),
         }
     }
@@ -834,15 +838,26 @@ impl<C, F: Float> NodeParts<C, F> {
     }
 
     /// The node's published value of the kind `K`, read and replaced through
-    /// `cell`, whose value is `K::Value`. `N` is the node that declares the
-    /// kind ([`HasPublished`]). Whoever takes the parts adopts the cell
-    /// ([`ErasedPublished`] is an [`Adopt`]) into its collector, with the
-    /// node's other entries: the session does where the node enters. It is
-    /// not part of [`cells`](Self::cells).
+    /// `cell`, whose value is `K::Value`, a cell the node owns: whoever takes
+    /// the parts adopts it ([`Adopt`]) into its collector, with the node's
+    /// other cells (the session does where the node enters). `N` is the node
+    /// that declares the kind ([`HasPublished`]). It is not part of
+    /// [`cells`](Self::cells).
     #[must_use]
     pub fn published<N: HasPublished<K>, K: PublishedKind>(
         mut self,
-        cell: Arc<dyn Published<Value = K::Value>>,
+        cell: Arc<impl Published<Value = K::Value> + Adopt>,
+    ) -> Self {
+        self.adopted.push(cell.clone());
+        self.published_shared::<N, K>(cell)
+    }
+
+    /// The node's published value of the kind `K` through `cell`, a cell
+    /// another owner holds and adopts: the node's parts adopt nothing of it.
+    #[must_use]
+    pub fn published_shared<N: HasPublished<K>, K: PublishedKind>(
+        mut self,
+        cell: Arc<impl Published<Value = K::Value>>,
     ) -> Self {
         self.published.push(ErasedPublished::new::<K>(cell));
         self

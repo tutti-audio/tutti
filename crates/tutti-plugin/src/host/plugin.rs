@@ -734,6 +734,7 @@ impl tutti_graph::IntoNode for BoundPlugin {
                     cells,
                     reclaimer,
                     published,
+                    adopted,
                     settings,
                 } = tutti_graph::IntoNode::into_parts(*c);
                 tutti_graph::NodeParts {
@@ -744,6 +745,7 @@ impl tutti_graph::IntoNode for BoundPlugin {
                     cells,
                     reclaimer,
                     published,
+                    adopted,
                     settings,
                 }
             }
@@ -762,6 +764,7 @@ impl tutti_graph::IntoNode for BoundPlugin {
                     cells,
                     reclaimer,
                     published,
+                    adopted,
                     settings,
                     controls: _,
                 } = node.into_parts();
@@ -773,6 +776,7 @@ impl tutti_graph::IntoNode for BoundPlugin {
                     cells,
                     reclaimer,
                     published,
+                    adopted,
                     settings,
                 }
             }

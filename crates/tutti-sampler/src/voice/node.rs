@@ -626,16 +626,17 @@ impl<F: SamplerFloat> IntoNode<F> for VoiceNode<F> {
         } = controls.cells.clone();
         let parts =
             NodeParts::new(Box::new(node), controls, Some(Box::new(fork)), None).params(params);
-        // Every cell is a published entry, which the session sweeps.
-        match driving {
+        // Every cell is a published entry: the node's own are adopted with it,
+        // a stream's by the streamer.
+        let parts = match driving {
             Driving::Free(steering) => {
                 parts.published::<Self, SteeringKind>(Arc::new(steering.cell().clone()))
             }
             Driving::Placed(window) => parts.published::<Self, WindowKind>(Arc::new(window)),
-        }
-        .published::<Self, LoopingKind>(looping.entry())
-        .published::<Self, DirectionKind>(direction.entry())
-        .published::<Self, SpeedKind>(Arc::new(speed))
+        };
+        let parts = looping.declared_in::<Self, LoopingKind, _, _>(parts);
+        let parts = direction.declared_in::<Self, DirectionKind, _, _>(parts);
+        parts.published::<Self, SpeedKind>(Arc::new(speed))
     }
 }
 
