@@ -2625,10 +2625,10 @@ mod tests {
             .unwrap();
     }
 
-    /// An idle `reclaim` (no main output to retire) neither clones nor republishes
+    /// An idle `retire` (no main output to retire) neither clones nor republishes
     /// the fold table: the set the callback lends is the same allocation.
     #[test]
-    fn an_idle_reclaim_leaves_the_published_set_alone() {
+    fn an_idle_retire_leaves_the_published_set_alone() {
         let transport = Transport::new(SampleRate::SR_48K);
         let (mut ed, exec) = Editor::new(Prepare::new(
             SampleRate::SR_48K,
@@ -2998,7 +2998,7 @@ mod tests {
     }
 
     /// A main output generation's folds are published until a plan of a later main output
-    /// has rendered: `reclaim` keeps the older main output while its plan is the one
+    /// has rendered: `retire` keeps the older main output while its plan is the one
     /// rendering, drops it after the new plan's first block, and frees what the
     /// replaced set held once no block holds it.
     #[test]
@@ -3781,7 +3781,7 @@ mod tests {
     }
 
     /// A fold set a block holds when it is replaced stays pinned until the
-    /// block ends, and `OutputControl::reclaim` frees it afterwards.
+    /// block ends, and the collector's next tick frees it afterwards.
     #[test]
     fn a_replaced_fold_set_is_reclaimed_after_the_block() {
         let transport = Transport::new(SampleRate::SR_48K);

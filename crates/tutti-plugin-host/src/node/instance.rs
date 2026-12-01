@@ -599,6 +599,12 @@ impl<L: Loaded> Instance<L> {
         self.lifecycle.edit_passes()
     }
 
+    /// Hands `cell` to this instance's collector, whose pump frees what the
+    /// cell retires. Control thread.
+    pub(super) fn adopt_cell(&mut self, cell: &impl tutti_rt::Adopt) {
+        cell.adopt(&mut self.collector);
+    }
+
     /// The controller map the nodes over this instance translate by.
     pub(super) fn midi_map(&self) -> MidiMapSlot {
         self.midi_map.clone()
