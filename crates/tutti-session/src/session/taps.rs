@@ -305,7 +305,7 @@ impl<K: AppKey, C: Clock> Session<K, C> {
         let midi = crate::Midi {
             graph: &mut self.graph,
             state: &mut self.midi.state,
-            feeds: &mut self.midi.feeds,
+            feeds: &mut self.midi_feeds,
             kept: &self.declared,
             nodes: self.midi.nodes.as_ref(),
             settings: self.transport.settings(),

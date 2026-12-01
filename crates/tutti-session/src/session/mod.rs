@@ -25,11 +25,13 @@ mod transport;
 mod wiring_tests;
 
 #[cfg(feature = "midi")]
+pub(crate) use declared::Kept;
+#[cfg(feature = "midi")]
 pub use declared::LeaseError;
 #[cfg(feature = "plugin")]
 pub use declared::PluginPatchError;
+pub(crate) use declared::Role;
 pub use declared::{InletLeaseError, ModTargetError, PatchError, Patched};
-pub(crate) use declared::{Kept, Role};
 pub use event::SessionEvent;
 pub use main_output::MainOutputTopologyStatus;
 #[cfg(feature = "midi")]
@@ -143,7 +145,10 @@ pub struct Session<K: AppKey = &'static str, C: Clock = Offline> {
     /// What the last update read, for the next one's reports.
     pub(crate) reports: Reports,
     /// The session's MIDI declarations and the OS layer under them.
-    pub(crate) midi: MidiPart<K>,
+    pub(crate) midi: MidiPart,
+    /// What the session feeds into the app's nodes, by key.
+    #[cfg(feature = "midi")]
+    pub(crate) midi_feeds: crate::midi::Feeds<K>,
     /// What modulation applied, and the session's own declarations.
     pub(crate) mods: crate::modulation::ModSession,
     /// The disk streamer and the streams the opens landed. Declared before `background`, so it
@@ -240,6 +245,8 @@ impl<K: AppKey, C: Clock> Session<K, C> {
             output,
             reports,
             midi,
+            #[cfg(feature = "midi")]
+            midi_feeds,
             mods,
             sampler,
             devices,
@@ -261,6 +268,8 @@ impl<K: AppKey, C: Clock> Session<K, C> {
                 output,
                 reports,
                 midi,
+                #[cfg(feature = "midi")]
+                midi_feeds,
                 mods,
                 sampler,
                 devices,
@@ -465,7 +474,8 @@ impl<K: AppKey, C: Clock> Session<K, C> {
             },
             |route| patched.route_target(route),
         );
-        if let Some(pair) = self.midi.forget_node(node) {
+        #[cfg(feature = "midi")]
+        if let Some(pair) = self.midi_feeds.forget_node(node) {
             // A clip and its transform are one wiring: the other goes too
             // (it is in the graph unless the caller removed it first).
             let _ = self.graph.remove(pair);

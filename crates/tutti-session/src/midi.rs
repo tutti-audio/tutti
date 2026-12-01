@@ -805,9 +805,13 @@ impl<K: Ord + Clone> Feeds<K> {
     /// drops those whose key the last patch no longer declares (or whose node
     /// takes no MIDI): their nodes leave the graph, and a [`MidiKeys`] of a
     /// dropped live input counts what it pushes as lost.
-    pub(crate) fn refeed<F: PatchFloat>(&mut self, kept: &Kept<K, F>, graph: &mut Graph<F>) {
+    pub(crate) fn refeed<F: Float>(
+        &mut self,
+        node_of: impl Fn(&K) -> Option<NodeKey>,
+        graph: &mut Graph<F>,
+    ) {
         self.clips.retain(|key, clip| {
-            let fed = kept.get(key, Role::Node).is_some_and(|target| {
+            let fed = node_of(key).is_some_and(|target| {
                 graph
                     .set_feed(
                         target,
@@ -823,7 +827,7 @@ impl<K: Ord + Clone> Feeds<K> {
             fed
         });
         self.live.retain(|key, live| {
-            let fed = kept.get(key, Role::Node).is_some_and(|target| {
+            let fed = node_of(key).is_some_and(|target| {
                 graph
                     .set_feed(
                         target,
@@ -840,10 +844,10 @@ impl<K: Ord + Clone> Feeds<K> {
     }
 
     /// Compiles the session's own route rules onto `inputs`, each target
-    /// resolved through `kept`.
-    pub(crate) fn compile_session_feeds<F: PatchFloat>(
+    /// resolved by `node_of`.
+    pub(crate) fn compile_session_feeds<F: Float>(
         &self,
-        kept: &Kept<K, F>,
+        node_of: impl Fn(&K) -> Option<NodeKey>,
         graph: &mut Graph<F>,
         layout: MidiInputPorts,
         inputs: &[NodeKey],
@@ -869,7 +873,7 @@ impl<K: Ord + Clone> Feeds<K> {
         let fallback = self.fallback.as_ref().map(|k| number(&mut seen, k));
         let mut nodes: Vec<Option<NodeKey>> = vec![None; seen.len()];
         for (key, &at) in &seen {
-            nodes[at] = kept.get(key, Role::Node);
+            nodes[at] = node_of(key);
         }
         compile_feeds(graph, layout, inputs, &rules, fallback, |at| nodes[at]);
     }
@@ -1049,16 +1053,16 @@ impl MidiState {
 
     /// Compiles the session's own routes onto every input node, unless a host
     /// declares them.
-    pub(crate) fn compile_feeds_for<K: Ord + Clone, F: PatchFloat>(
+    pub(crate) fn compile_feeds_for<K: Ord + Clone, F: Float>(
         &self,
         feeds: &Feeds<K>,
-        kept: &Kept<K, F>,
+        node_of: impl Fn(&K) -> Option<NodeKey>,
         nodes: Option<&MidiNodes>,
         graph: &mut Graph<F>,
     ) {
         if !self.host_routes {
             let layout = nodes.map_or(MidiInputPorts::FIRST_GROUP, |n| n.input_ports);
-            feeds.compile_session_feeds(kept, graph, layout, &self.input_nodes());
+            feeds.compile_session_feeds(node_of, graph, layout, &self.input_nodes());
         }
     }
 
@@ -1786,8 +1790,13 @@ impl<K: AppKey, F: PatchFloat> Midi<'_, K, F> {
         if self.state.host_routes {
             return;
         }
-        self.state
-            .compile_feeds_for(self.feeds, self.kept, self.nodes, self.graph);
+        let kept = self.kept;
+        self.state.compile_feeds_for(
+            self.feeds,
+            |key| kept.get(key, Role::Node),
+            self.nodes,
+            self.graph,
+        );
     }
 
     /// Routes `input` (a `MidiInputNode`: one event output per channel and

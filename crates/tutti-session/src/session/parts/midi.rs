@@ -22,9 +22,6 @@ use crate::builder::{Options, Parts};
 use crate::graph::Graph;
 use crate::midi::{Feeds, MidiState};
 use crate::midi_follow::{ClockAction, FollowCx, Placed};
-use crate::patch::PatchFloat;
-use crate::session::AppKey;
-use crate::session::Kept;
 use crate::value::{SlotCell, SlotId, ValueTable};
 use crate::{Playhead, TransportHandle};
 
@@ -54,13 +51,11 @@ pub struct MidiNodes {
 
 /// The session's MIDI: what it declared, and the OS layer under it.
 #[derive(Debug)]
-pub(crate) struct MidiPart<K> {
+pub(crate) struct MidiPart {
     /// The engine's MIDI nodes, when the builder inserted them.
     pub(crate) nodes: Option<MidiNodes>,
     /// Clips, live inputs, routes and the outputs.
     pub(crate) state: MidiState,
-    /// What the session feeds into the app's nodes, by key.
-    pub(crate) feeds: Feeds<K>,
     /// The OS MIDI layer and who the session is on the wire.
     pub(crate) hardware: Hardware,
 }
@@ -80,13 +75,12 @@ impl Followed {
     }
 }
 
-impl<K: AppKey> MidiPart<K> {
+impl MidiPart {
     pub(crate) fn new<F: Float>(parts: &mut Parts<F>, options: &Options) -> Self {
         let (hardware, state) = Hardware::new(parts);
         Self {
             nodes: parts.midi.take(),
             state: state.with_mpe(options.mpe_mode),
-            feeds: Feeds::default(),
             hardware,
         }
     }
@@ -110,20 +104,6 @@ impl<K: AppKey> MidiPart<K> {
         self.hardware.reclaim() + self.state.mpe().reclaim()
     }
 
-    /// `node` left the graph: what the session held of it goes. A clip's
-    /// transform, or a transform's clip, is the other node of the pair, which
-    /// the caller takes out of the graph too.
-    #[must_use = "the clip's other node is still in the graph"]
-    pub(crate) fn forget_node(&mut self, node: NodeKey) -> Option<NodeKey> {
-        self.feeds.forget_node(node)
-    }
-
-    /// A patch was applied: the clips and live inputs follow the keys they
-    /// were played into.
-    pub(crate) fn refeed<F: PatchFloat>(&mut self, kept: &Kept<K, F>, graph: &mut Graph<F>) {
-        self.feeds.refeed(kept, graph);
-    }
-
     /// Each of `gained` that is a clip player node sends its new receiver the
     /// clip's setup.
     pub(crate) fn receivers_gained<F: Float>(&self, graph: &Graph<F>, gained: &[NodeKey]) {
@@ -141,9 +121,10 @@ impl<K: AppKey> MidiPart<K> {
 
     /// The first of `Phase::Poll`'s MIDI: who the session is on the wire is in
     /// force, then the devices are stepped. Whether the graph was edited.
-    pub(crate) fn poll_devices<F: PatchFloat>(
+    pub(crate) fn poll_devices<K: Ord + Clone, F: Float>(
         &mut self,
-        kept: &Kept<K, F>,
+        feeds: &Feeds<K>,
+        node_of: impl Fn(&K) -> Option<NodeKey>,
         graph: &mut Graph<F>,
         now: Instant,
         out: &mut Vec<SessionEvent<NodeKey>>,
@@ -157,7 +138,7 @@ impl<K: AppKey> MidiPart<K> {
         // The input nodes may have changed in either: the routes are compiled once.
         if networks || devices {
             self.state
-                .compile_feeds_for(&self.feeds, kept, self.nodes.as_ref(), graph);
+                .compile_feeds_for(feeds, node_of, self.nodes.as_ref(), graph);
         }
         networks || devices
     }

@@ -263,10 +263,17 @@ impl<K: AppKey, C: Clock> Session<K, C> {
                 // read before the stream's own poll; a device that connected is
                 // heard from the plan that holds its inlet: committed now, not an
                 // update later.
-                if self
-                    .midi
-                    .poll_devices(&self.declared, &mut self.graph, cx.now, out)
-                {
+                #[cfg(feature = "midi")]
+                let edited = self.midi.poll_devices(
+                    &self.midi_feeds,
+                    |key| self.declared.get(key, super::Role::Node),
+                    &mut self.graph,
+                    cx.now,
+                    out,
+                );
+                #[cfg(not(feature = "midi"))]
+                let edited = self.midi.poll_devices(&mut self.graph, cx.now, out);
+                if edited {
                     self.commit();
                 }
                 // The tempo the session follows is read after the devices:
@@ -280,7 +287,7 @@ impl<K: AppKey, C: Clock> Session<K, C> {
                 if followed.edited() {
                     self.commit();
                 }
-                MidiPart::<K>::send_follow(followed, &self.transport.handle, out);
+                MidiPart::send_follow(followed, &self.transport.handle, out);
                 self.reports.drain_carried(out);
                 let lost = self.fault_poll(out);
                 self.devices.poll(cx.now, out);

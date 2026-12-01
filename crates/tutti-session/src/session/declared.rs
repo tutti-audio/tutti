@@ -915,7 +915,9 @@ impl<K: AppKey, C: Clock> Session<K, C> {
                 ),
         );
         self.declared = kept;
-        self.midi.refeed(&self.declared, &mut self.graph);
+        #[cfg(feature = "midi")]
+        self.midi_feeds
+            .refeed(|key| self.declared.get(key, Role::Node), &mut self.graph);
         // One call, one gesture: every changed initial lands in one batch.
         self.values
             .set(writes)
