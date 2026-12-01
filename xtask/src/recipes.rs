@@ -78,6 +78,8 @@ pub(crate) enum Step {
         out: Option<String>,
         app: bool,
     },
+    /// `find <words..> [flags]`: the items of the workspace about a concept (`gates/find.rs`).
+    Find(Vec<String>),
     /// `affected <base>`: print the packages the diff from `<base>` can reach as
     /// `-p` flags, or `all` (`gates/affected.rs`).
     Affected(String),
@@ -153,6 +155,10 @@ impl Step {
                 },
                 out.as_ref()
                     .map_or(String::new(), |o| format!(" (also written to {o})"))
+            ),
+            Step::Find(args) => format!(
+                "find: the items under crates/*/src and testing/*/src whose name or doc holds {}",
+                args.join(" ")
             ),
             Step::Affected(base) => format!(
                 "affected: git diff --name-only {base}...HEAD, then the packages it reaches as -p flags (or all)"
@@ -531,6 +537,11 @@ pub(crate) const RECIPES: &[(&str, &str, &str)] = &[
         "book",
         "[OUT]",
         "render the book's sounds into book/src/sounds, then build it with mdbook into book/build, or into OUT",
+    ),
+    (
+        "find",
+        "<words..> [--kind type|fn|trait|macro|impl] [--crate <name>] [--all]",
+        "every item of the workspace about a concept, ranked (names and docs, 40 by default): run it before adding a type, function or macro, and reuse what it finds",
     ),
     (
         "affected",
@@ -979,6 +990,7 @@ impl Planner<'_> {
                 self.out.push(Step::Release(v));
             }
             "package" => self.out.push(Step::Package),
+            "find" => self.out.push(Step::Find(args.to_vec())),
             "affected" => {
                 let [base] = Self::params(name, args, [""])?;
                 if base.is_empty() {

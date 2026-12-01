@@ -180,7 +180,7 @@ fn names_sample(text: &str) -> bool {
 }
 
 /// The last path segment of the type an `impl` header is for.
-fn impl_owner(header: &str) -> String {
+pub(super) fn impl_owner(header: &str) -> String {
     let mut h = header.trim();
     if h.starts_with('<')
         && let Some(close) = matching(h, 0, b'<', b'>')
