@@ -108,24 +108,6 @@ impl<'a, K> SessionNodes<'a, K> {
         }
     }
 
-    /// The nodes the session ends of `wires` name now: what a patch resolves
-    /// them to from here on, whatever handle drops meanwhile.
-    pub(crate) fn pin<'w>(
-        &self,
-        wires: impl Iterator<Item = &'w WireId<K>>,
-    ) -> BTreeMap<SessionEnd, NodeKey>
-    where
-        K: 'w,
-    {
-        let mut pinned = BTreeMap::new();
-        for end in wires.flat_map(|id| id.ends.session_ends()) {
-            if let Some(node) = self.node(end) {
-                pinned.insert(end.clone(), node);
-            }
-        }
-        pinned
-    }
-
     /// The node `end` names, `None` for the main output, which is not a node,
     /// and for a port, sink or peer that is closed, retired or not established.
     pub(crate) fn node(&self, end: &SessionEnd) -> Option<NodeKey> {
@@ -466,11 +448,10 @@ impl Resolved {
 }
 
 impl<K: Ord + Clone, F: PatchFloat> super::Kept<K, F> {
-    /// The graph's wire for `id`, a wire the last patch made, when each of its
-    /// ends still exists: every key it names is declared, and every session end
-    /// it names names a node. `None` for a wire an end of which is gone, which
-    /// took the wire with it.
-    pub(super) fn resolve_old(
+    /// The graph's wire for `id` when each of its ends exists: every key it
+    /// names is declared, and every session end it names names a node. `None`
+    /// for a wire an end of which is gone, which took the wire with it.
+    pub(super) fn resolve(
         &self,
         id: &WireId<K>,
         session: &SessionNodes<'_, K>,
@@ -490,7 +471,7 @@ impl<K: Ord + Clone, F: PatchFloat> super::Kept<K, F> {
         self.wires
             .keys()
             .filter(|id| {
-                self.resolve_old(id, session)
+                self.resolve(id, session)
                     .is_some_and(|wire| wire.lost(dropped))
             })
             .map(|id| id.ends.clone())

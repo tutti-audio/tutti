@@ -846,9 +846,16 @@ impl<K: AppKey, C: Clock> Session<K, C> {
         let mut kept = std::mem::take(&mut self.declared);
         let planned = self.plan(&kept, nodes, &carried_nodes, &host);
         let derived = self.mods.state.derived_nodes();
-        let pinned = self
-            .session_nodes()
-            .pin(wires.keys().chain(kept.wires.keys()));
+        // The nodes the session ends of this patch's wires and the kept ones
+        // name now: what the patch resolves them to from here on, whatever
+        // handle drops meanwhile.
+        let now = self.session_nodes();
+        let pinned: BTreeMap<SessionEnd, NodeKey> = wires
+            .keys()
+            .chain(kept.wires.keys())
+            .flat_map(|id| id.ends.session_ends())
+            .filter_map(|end| Some((end.clone(), now.node(end)?)))
+            .collect();
         let session = SessionNodes::new(self.transport.click, &self.midi, &pinned);
         let checked = check_mods(&planned, &kept, &wires, &mods).and_then(|resolved| {
             check(
@@ -1089,7 +1096,7 @@ impl<K: AppKey, C: Clock> Session<K, C> {
             // A node that is not kept took its wires with it, and a wire the
             // graph no longer has (its node was removed by hand) has nothing
             // to take out.
-            if let Some(resolved) = kept.resolve_old(
+            if let Some(resolved) = kept.resolve(
                 id,
                 &SessionNodes::new(self.transport.click, &self.midi, pinned),
             ) {
@@ -1114,10 +1121,9 @@ impl<K: AppKey, C: Clock> Session<K, C> {
         for (id, options) in wires {
             // The plan checked every end of the wire against `pinned`, which
             // the resolution here reads too.
-            let Ok(resolved) = Resolved::of(
+            let Some(resolved) = kept.resolve(
                 &id,
                 &SessionNodes::new(self.transport.click, &self.midi, pinned),
-                |key, role| kept.at(key, role),
             ) else {
                 continue;
             };
