@@ -2760,6 +2760,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "tutti-derive"
+version = "0.0.1"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
 name = "tutti-dsp"
 version = "0.0.1"
 dependencies = [
@@ -3432,6 +3441,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tracing",
  "tutti-buffers",
+ "tutti-derive",
  "tutti-fixtures",
  "tutti-platform",
  "tutti-units",

@@ -10,16 +10,15 @@ use tutti_buffers::ChannelLayout;
 use tutti_graph::{
     Cx, HostValues, IntoNode, Io, Node, NodeConfig, Prepare, Shape, Shared, Status, declare_params,
 };
-use tutti_rt::{Publisher, atomic_word};
+use tutti_rt::{AtomicWord, Publisher};
 use tutti_units::{Amplitude, Db, Hz, SettingKind, SyncSetting, UnitAddr, UnitParam};
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, AtomicWord)]
 #[repr(u8)]
 pub enum Mode {
     Off,
     On,
 }
-atomic_word!(Mode { Off, On });
 
 /// A node with one of each: a `required` handle and width, an option, three
 /// kinds of param and a setting.
