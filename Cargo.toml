@@ -150,7 +150,7 @@ sha2 = { version = "0.11.1", default-features = false }
 # The operating system's random bytes, for a Host's authentication nonce.
 getrandom = "0.4.3"
 # mDNS / DNS-SD service advertisement and browsing, `tutti-midi-network`'s discovery module alone.
-mdns-sd = "0.21.7"
+mdns-sd = "0.22.0"
 # NFC composition for text written into UMP messages (M2-104 section 1.8).
 unicode-normalization = { version = "0.1", default-features = false }
 # CoreMIDI's C API (`tutti-coremidi-ffi`'s ports, endpoints and clients) and the
