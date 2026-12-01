@@ -106,7 +106,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use atomic_float::AtomicF64;
-use tutti_rt::{AtomicCell, CappedVec, Collector, ParamCell, atomic_word};
+use tutti_rt::{AtomicCell, AtomicWord, CappedVec, Collector, ParamCell};
 use tutti_units::{Mix, Samples, UnitAddr, UnitParam};
 
 use crate::NodeKey;
@@ -137,7 +137,7 @@ use tutti_buffers::Float;
 ///
 /// Set with [`Editor::set_mode`](crate::Editor::set_mode); a node never given
 /// one is `Active`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord, AtomicWord)]
 pub enum NodeMode {
     /// The node runs.
     #[default]
@@ -148,12 +148,6 @@ pub enum NodeMode {
     /// The node runs and its audio outputs are silence.
     Muted,
 }
-
-atomic_word!(NodeMode {
-    Active,
-    Bypassed,
-    Muted
-});
 
 impl NodeMode {
     /// The weights a steady mode holds, at mix `m` (only Active reads it).

@@ -1,0 +1,22 @@
+[package]
+name = "tutti-derive"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Derive macros for tutti's runtime types"
+license.workspace = true
+repository.workspace = true
+# Not published on its own: `tutti-rt` re-exports the derive beside the trait it implements.
+publish = false
+
+[lints]
+workspace = true
+
+[lib]
+proc-macro = true
+
+[dependencies]
+# Reads the enum and writes the impl; nothing else of syn's is needed.
+syn = { version = "2.0.119", default-features = false, features = ["derive", "parsing", "printing", "proc-macro"] }
+quote = "1"
+proc-macro2 = "1"

@@ -49,7 +49,7 @@ const DATA_DIRS: &[&str] = &["testing/conformance"];
 
 /// Lowest first. A normal or build dependency must land in a strictly lower layer.
 pub(super) const LAYERS: &[&[&str]] = &[
-    &["tutti-platform"],
+    &["tutti-platform", "tutti-derive"],
     &["tutti-units", "tutti-plugin-ipc-ffi"],
     &["tutti-music", "tutti-buffers"],
     &["tutti-ump", "tutti-tempo"],
@@ -111,6 +111,7 @@ pub(super) const LAYERS: &[&[&str]] = &[
 const ONLY: &[(&str, &[&str])] = &[
     // The platform's edges name no workspace crate: every other crate may depend on it.
     ("tutti-platform", &[]),
+    ("tutti-derive", &[]),
     (
         "tutti-midi-protocol",
         &["tutti-ump", "tutti-music", "tutti-units"],
@@ -139,7 +140,12 @@ const ONLY: &[(&str, &[&str])] = &[
     // audio-shaped structures are generic over.
     (
         "tutti-rt",
-        &["tutti-units", "tutti-buffers", "tutti-platform"],
+        &[
+            "tutti-units",
+            "tutti-buffers",
+            "tutti-platform",
+            "tutti-derive",
+        ],
     ),
     // `Mutex`, the lock that refuses a wait inside a render.
     (
@@ -1023,7 +1029,7 @@ mod tests {
     fn a_layered_workspace_passes() {
         let r = run(&base());
         assert!(r.passed(), "{:?}", r.findings);
-        assert_eq!(r.out[0], "check-layout: ok (8 members, 52 ranked)");
+        assert_eq!(r.out[0], "check-layout: ok (8 members, 53 ranked)");
     }
 
     #[test]
@@ -1240,7 +1246,7 @@ mod tests {
             "[dependencies]\ntutti-units = { path = \"x\" }\ntutti-ump = { path = \"x\" }\n",
         ));
         assert!(r.findings.iter().any(|l| l.contains(
-            "tutti-rt may depend on [\"tutti-buffers\", \"tutti-platform\", \"tutti-units\"] only; it depends on {\"tutti-ump\"}"
+            "tutti-rt may depend on [\"tutti-buffers\", \"tutti-derive\", \"tutti-platform\", \"tutti-units\"] only; it depends on {\"tutti-ump\"}"
         )));
     }
 

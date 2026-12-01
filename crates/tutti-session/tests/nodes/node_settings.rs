@@ -330,18 +330,13 @@ fn a_restored_session_keeps_the_setting_it_saved() {
 }
 
 /// A setting enum of the test's own, which the session does not know.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, tutti_rt::AtomicWord)]
 #[repr(u8)]
 pub enum Pace {
     Slow,
     Fast,
     Frantic,
 }
-tutti_rt::atomic_word!(Pace {
-    Slow,
-    Fast,
-    Frantic
-});
 
 /// A source whose output is the index of the word its `Sync` setting holds, in the test's own
 /// enum.

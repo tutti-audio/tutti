@@ -17,7 +17,7 @@ use tutti_graph::{
     Cx, Editor, EventOutputPort, Executor, HasParam, Io, Node, OutputPort, ParamEvent, ParamIn,
     ParamInput, ParamNode, ParamSegment, PortSource, Prepare, Shape, Status, declare_params,
 };
-use tutti_rt::{AtomicWord, atomic_word};
+use tutti_rt::AtomicWord;
 use tutti_units::{Amplitude, Db, Hz, Mix, Q, Samples, UnitAddr, UnitParam};
 
 /// Three outputs: the reads of `Cutoff`, `Q` and `Volume`.
@@ -232,14 +232,13 @@ fn the_contract_fork_check_covers_option_and_set_only_cells() {
 
 /// A node with settings and no params: the two words a node reads once per
 /// block.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, AtomicWord)]
 #[repr(u8)]
 enum Mode {
     Off,
     Slow = 3,
     Fast = 9,
 }
-atomic_word!(Mode { Off, Slow, Fast });
 
 #[derive(Clone)]
 pub struct Switched {
