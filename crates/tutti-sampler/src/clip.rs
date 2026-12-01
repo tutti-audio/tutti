@@ -214,12 +214,11 @@ impl<F: SamplerFloat> Clip<F> {
     }
 }
 
-/// A clip has the params of the node it builds.
 /// A resident clip of a wave whose format was chosen at run time, such as a decoded file's:
 /// [`Clip::new`] of the wave in its own format.
 ///
 /// The format is `F`'s own or `i16`, `I24` or `i32` ([`ReadsAs`]); a float wave of `F`'s
-/// format is moved into an `Arc`, copying its samples once.
+/// format is moved into an `Arc` without a copy.
 ///
 /// # Errors
 ///
@@ -243,6 +242,7 @@ impl<F: SamplerFloat> TryFrom<AnyWave> for Clip<F> {
     }
 }
 
+/// A clip has the params of the node it builds.
 impl<F: SamplerFloat, const P: u16> HasParam<P> for Clip<F>
 where
     VoiceNode<F>: HasParam<P>,

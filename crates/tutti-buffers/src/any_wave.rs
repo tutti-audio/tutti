@@ -1,5 +1,7 @@
 //! [`AnyWave`]: a [`Wave`] whose sample format is a run-time value.
 
+use core::any::Any;
+
 use crate::{ChannelSet, Sample, SampleFormat, Wave};
 use tutti_units::{SampleRate, Samples};
 
@@ -11,6 +13,20 @@ pub struct WrongFormat {
     pub expected: SampleFormat,
     /// The format the wave holds.
     pub found: SampleFormat,
+}
+
+/// `wave` as a `Wave<S>` when `T` and `S` are one type, else `wave` back.
+fn same_format<T: Sample, S: Sample>(wave: Wave<T>) -> Result<Wave<S>, Wave<T>> {
+    let mut held = Some(wave);
+    if let Some(same) = (&mut held as &mut dyn Any).downcast_mut::<Option<Wave<S>>>()
+        && let Some(wave) = same.take()
+    {
+        return Ok(wave);
+    }
+    match held {
+        Some(wave) => Err(wave),
+        None => unreachable!("a failed downcast leaves the stored wave in place"),
+    }
 }
 
 macro_rules! any_wave {
@@ -72,12 +88,17 @@ macro_rules! any_wave {
                 match self { $(Self::$variant(w) => w.channel_set(),)* }
             }
 
-            /// The wave as `S`: the samples themselves when the format is `S`, else each
-            /// converted by [`Sample::convert_to`]. The rate, speakers and length stay.
+            /// The wave as `S`. When the format is `S` the wave itself is returned,
+            /// moved with no copy; any other format is converted into a new wave, each
+            /// sample by [`Sample::convert_to`], with one copy. The rate, speakers and
+            /// length stay.
             #[must_use]
             pub fn into_wave<S: Sample>(self) -> Wave<S> {
                 match self {
-                    $(Self::$variant(w) => w.map(Sample::convert_to::<S>),)*
+                    $(Self::$variant(w) => match same_format::<$t, S>(w) {
+                        Ok(w) => w,
+                        Err(w) => w.map(Sample::convert_to::<S>),
+                    },)*
                 }
             }
         }

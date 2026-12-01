@@ -389,12 +389,12 @@ pub fn read_any(src: impl Into<Asset>) -> Result<AnyWave, DecodeError> {
         SampleFormat::I16 => decode::<i16>(reader).map(AnyWave::from),
         SampleFormat::I24 => decode::<I24>(reader).map(AnyWave::from),
         SampleFormat::I32 => decode::<i32>(reader).map(AnyWave::from),
-        SampleFormat::U8 => decode::<u8>(reader).map(AnyWave::from),
-        SampleFormat::U16 => decode::<u16>(reader).map(AnyWave::from),
-        SampleFormat::U32 => decode::<u32>(reader).map(AnyWave::from),
         SampleFormat::F64 => decode::<f64>(reader).map(AnyWave::from),
-        // A format added to the vocabulary and not yet named here decodes as the float.
-        _ => decode::<f32>(reader).map(AnyWave::from),
+        SampleFormat::F32 => decode::<f32>(reader).map(AnyWave::from),
+        // `native_format` names no offset-binary format: a file holds the signed one.
+        other => Err(DecodeError::Unsupported(
+            format!("a file holding {other:?} samples").into(),
+        )),
     }
 }
 

@@ -38,6 +38,15 @@ fn into_wave_at_the_held_format_is_the_identity() {
     assert_eq!(AnyWave::from(wave.clone()).into_wave::<i16>(), wave);
 }
 
+/// Converting to the held format moves the wave: its planes are the same allocation.
+#[test]
+fn into_wave_at_the_held_format_moves_the_planes() {
+    let wave = stereo(&[i16::MIN, -1, 0, i16::MAX]);
+    let before = wave.channel(0).samples().as_ptr();
+    let back = AnyWave::from(wave).into_wave::<i16>();
+    assert_eq!(back.channel(0).samples().as_ptr(), before);
+}
+
 /// A narrowing conversion follows `Sample`'s rule: scale by `2^(n-1)`, round half to even, clip.
 #[test]
 fn into_wave_narrows_by_the_sample_rule() {
