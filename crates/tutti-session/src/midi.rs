@@ -742,6 +742,7 @@ struct Clip {
 
 /// One live input: its inlet node, and its keys until [`Midi::input`] hands
 /// them out (a take can open the inlet before anyone plays it).
+#[derive(Debug)]
 struct Live {
     node: NodeKey,
     keys: Option<MidiKeys>,
@@ -749,9 +750,11 @@ struct Live {
 
 /// What the session feeds into the nodes the app declared, by the key each is
 /// declared under: a clip, a live input and the session's own route rules.
-/// [`refeed`](Self::refeed) resolves every key to its node through the patch's
-/// declarations, so a feed follows a key that was declared again as another
-/// node, and goes with a key the patch dropped.
+/// [`refeed`](Self::refeed) resolves each clip's and live input's key to its
+/// node through the patch's declarations, so it follows a key that was declared
+/// again as another node, and goes with a key the patch dropped. The route
+/// rules resolve their keys each time they compile, which a patch does after
+/// `refeed`; a rule whose key no node answers takes nothing until it does.
 pub(crate) struct Feeds<K> {
     clips: BTreeMap<K, Clip>,
     live: BTreeMap<K, Live>,
@@ -775,6 +778,7 @@ impl<K: std::fmt::Debug> std::fmt::Debug for Feeds<K> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Feeds")
             .field("clips", &self.clips)
+            .field("live", &self.live)
             .field("rules", &self.rules)
             .field("fallback", &self.fallback)
             .finish_non_exhaustive()
@@ -852,30 +856,26 @@ impl<K: Ord + Clone> Feeds<K> {
         layout: MidiInputPorts,
         inputs: &[NodeKey],
     ) {
-        // Each distinct target key is a number, so the rules compile over
-        // `Copy` targets; a key that names no node takes nothing and still
-        // covers its rule's ports.
-        let mut seen: BTreeMap<&K, usize> = BTreeMap::new();
-        fn number<'k, K: Ord>(seen: &mut BTreeMap<&'k K, usize>, key: &'k K) -> usize {
-            let next = seen.len();
-            *seen.entry(key).or_insert(next)
-        }
-        let rules: Vec<MidiRouteRule<usize>> = self
+        // A key that names no node takes nothing and still covers its rule's
+        // ports.
+        let rules: Vec<MidiRouteRule<&K>> = self
             .rules
             .values()
             .map(|rule| MidiRouteRule {
                 group: rule.group,
                 channel: rule.channel,
-                targets: rule.targets.iter().map(|k| number(&mut seen, k)).collect(),
+                targets: rule.targets.iter().collect(),
                 enabled: rule.enabled,
             })
             .collect();
-        let fallback = self.fallback.as_ref().map(|k| number(&mut seen, k));
-        let mut nodes: Vec<Option<NodeKey>> = vec![None; seen.len()];
-        for (key, &at) in &seen {
-            nodes[at] = node_of(key);
-        }
-        compile_feeds(graph, layout, inputs, &rules, fallback, |at| nodes[at]);
+        compile_feeds(
+            graph,
+            layout,
+            inputs,
+            &rules,
+            self.fallback.as_ref(),
+            |key| node_of(key),
+        );
     }
 }
 
@@ -1521,7 +1521,7 @@ impl<K: AppKey, F: PatchFloat> Midi<'_, K, F> {
         at: Beat,
         events: impl IntoIterator<Item = TimedMidiEvent>,
     ) -> Result<(), K> {
-        self.takes_midi(target)?;
+        let node = self.takes_midi(target)?;
         if !at.get().is_finite() {
             return Err(MidiError::BeatNotFinite(at));
         }
@@ -1531,13 +1531,17 @@ impl<K: AppKey, F: PatchFloat> Midi<'_, K, F> {
             .map(|e| e.shifted(by).ok_or(MidiError::BeatNotFinite(at)))
             .collect::<Result<Vec<_>, K>>()?;
         let events: Arc<ClipEvents> = Arc::new(events.into_iter().collect());
-        self.install_clip(target, events)
+        self.install_clip(target, node, events)
     }
 
-    /// Plays the clip `events` on `target`: the clip it has, replaced in
-    /// place, or a new one fed into its event input.
-    fn install_clip(&mut self, target: &K, events: Arc<ClipEvents>) -> Result<(), K> {
-        let node = self.takes_midi(target)?;
+    /// Plays the clip `events` on `target`, whose node `node` takes MIDI: the
+    /// clip it has, replaced in place, or a new one fed into its event input.
+    fn install_clip(
+        &mut self,
+        target: &K,
+        node: NodeKey,
+        events: Arc<ClipEvents>,
+    ) -> Result<(), K> {
         let transform = match self.feeds.clips.get(target) {
             Some(clip) => {
                 self.publish_clip(clip.clip, events)?;
@@ -1605,8 +1609,8 @@ impl<K: AppKey, F: PatchFloat> Midi<'_, K, F> {
     /// no MIDI; [`MidiError::ClipEvents`] when the target's clip cannot be
     /// written (nothing changes).
     pub fn play_track(&mut self, target: &K, track: &crate::LoadedTrack) -> Result<(), K> {
-        self.takes_midi(target)?;
-        self.install_clip(target, Arc::clone(&track.events))
+        let node = self.takes_midi(target)?;
+        self.install_clip(target, node, Arc::clone(&track.events))
     }
 
     /// Ends `target`'s clip: its events are emptied, which ends the notes it
@@ -1715,11 +1719,15 @@ impl<K: AppKey, F: PatchFloat> Midi<'_, K, F> {
     /// [`set_route_fallback`](Self::set_route_fallback), or a host's
     /// [`set_routes`](Self::set_routes).
     ///
+    /// A target is a key: the rule feeds whatever node a patch declares under
+    /// it. A rule whose target key a later patch drops takes nothing until a
+    /// patch declares the key again.
+    ///
     /// # Errors
     ///
     /// [`MidiError::TwoRouteDeclarers`] while a host's `set_routes` declares
     /// the routes, and [`MidiError::NoEventInput`] naming a target that is not
-    /// in the graph or takes no MIDI. Nothing changes.
+    /// declared or takes no MIDI. Nothing changes.
     pub fn route(&mut self, rule: MidiRouteRule<K>) -> Result<MidiRouteId, K> {
         self.own_may_declare()?;
         for target in &rule.targets {

@@ -359,8 +359,8 @@ fn the_mpe_mode_reaches_a_clip_already_in_the_graph() {
 
 /// **The transform is the clip's wiring**: `retarget` moves the clip with its
 /// MPE transform to the new target, which hears the transformed clip while the
-/// first hears nothing; `stop_clip` empties the clip and a later
-/// `play_clip` plays again.
+/// first hears nothing; `stop_clip` empties the clip, which then plays no note
+/// over the same beats, and a later `play_clip` plays again.
 #[test]
 fn a_clips_transform_follows_a_retarget_and_goes_with_a_stop() {
     let mut s = crate::common::offline();
@@ -391,6 +391,15 @@ fn a_clips_transform_follows_a_retarget_and_goes_with_a_stop() {
         s.graph().node_count(),
         before + 2,
         "the clip and its transform stay"
+    );
+    let stopped = voices(&second_seen).len();
+    s.locate(Beat::new(0.0)).unwrap();
+    play_for(&mut s, 40);
+    assert!(
+        voices(&second_seen)[stopped..]
+            .iter()
+            .all(|(_, v)| !matches!(v, Voice2::NoteOn { .. })),
+        "a stopped clip plays no note"
     );
     let heard = second_seen.lock().unwrap().len();
     s.midi()
