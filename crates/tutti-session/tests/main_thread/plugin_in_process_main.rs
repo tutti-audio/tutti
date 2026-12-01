@@ -764,7 +764,7 @@ fn the_successor_is_silent_and_unreported_between_the_cut_and_the_hand_over() {
 /// layout (no inputs): the two edges into its inputs are `Unwired`, once, and
 /// its outputs, still wired to the main output, carry the plugin's tags.
 fn a_plugin_that_narrows_its_ports_reports_the_wiring_it_lost() {
-    use tutti_session::ChannelEnds;
+    use tutti_session::{ChannelEnds, Owner};
     let mut r = rebound(0);
     let node = r.node;
     assert!(r.renders());
@@ -778,16 +778,16 @@ fn a_plugin_that_narrows_its_ports_reports_the_wiring_it_lost() {
     assert_eq!(key, PLUGIN);
     let into = |source, input| {
         WireEnds::Channel(ChannelEnds {
-            source,
+            source: Owner::App(source),
             output: 0,
-            sink: PLUGIN,
+            sink: Owner::App(PLUGIN),
             input,
         })
     };
     assert_eq!(
         wires,
         [
-            WireEnds::Main("pair", Some(PLUGIN)),
+            WireEnds::Main(Owner::App("pair"), Owner::App(PLUGIN)),
             into("a", 0),
             into("b", 1)
         ],
@@ -813,7 +813,7 @@ fn a_plugin_that_narrows_its_ports_reports_the_wiring_it_lost() {
 fn a_main_wire_that_kept_its_pairings_is_not_listed_beside_a_channel_wire_that_lost_its_edge() {
     use tutti_graph::ForkByClone;
     use tutti_nodes::testing::Through;
-    use tutti_session::{ChannelEnds, Mention, NodeDecl};
+    use tutti_session::{ChannelEnds, Mention, NodeDecl, Owner};
     let mut r = rebound_with(1, |d| {
         d.extend([NodeDecl::new(
             "thru",
@@ -838,9 +838,9 @@ fn a_main_wire_that_kept_its_pairings_is_not_listed_beside_a_channel_wire_that_l
     assert_eq!(
         wires,
         [WireEnds::Channel(ChannelEnds {
-            source: PLUGIN,
+            source: Owner::App(PLUGIN),
             output: 2,
-            sink: "thru",
+            sink: Owner::App("thru"),
             input: 0,
         })],
         "the aux wire alone: the main wire kept every pairing"

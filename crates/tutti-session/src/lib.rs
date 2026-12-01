@@ -188,7 +188,7 @@ mod transport_handle;
 mod unblocked;
 mod wire_ends;
 pub use wire_ends::{
-    Chain, Connected, InputEnd, Mention, OutputEnd, ToNode, ToOutput, WireEnd, WireStart,
+    Chain, Click, Connected, InputEnd, Mention, OutputEnd, ToNode, ToOutput, WireEnd, WireStart,
 };
 mod value;
 #[cfg(feature = "device")]
@@ -324,7 +324,7 @@ pub use patch::InstrumentDecl;
 pub use patch::{
     AudioFeed, AutomateDecl, ChannelEnds, Declarations, End, Ends, EventInletDecl, GainEnd,
     InletDecl, IntoPatch, KeyError, MixEnd, ModEnd, ModProblem, Modulation, ModulatorDecl,
-    NodeDecl, ParamEnd, PatchTarget, RangeDecl, Section, WireEnds,
+    NodeDecl, Owner, ParamEnd, PatchTarget, RangeDecl, Section, SessionEnd, WireEnds,
 };
 #[cfg(feature = "plugin")]
 pub use patch::{PluginDecl, PluginParamEnd};

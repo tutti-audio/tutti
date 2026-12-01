@@ -8,8 +8,8 @@ use tutti_graph::{Cx, InstrumentNode, Io, Node, Prepare, Shape, Stamp, Status, d
 use tutti_midi_runtime::MidiKeys;
 use tutti_rt::PushError;
 use tutti_session::{
-    ConnectError, InstrumentDecl, KeyError, LeaseError, MainOutput, Mention, NodeDecl, PatchError,
-    Session, WireEnds, WireStart,
+    ConnectError, InstrumentDecl, KeyError, LeaseError, MainOutput, Mention, NodeDecl, Owner,
+    PatchError, Session, WireEnds, WireStart,
 };
 use tutti_ump::{MidiChannel, NoteNumber, NoteVelocity};
 use tutti_units::Amplitude;
@@ -248,7 +248,7 @@ fn a_wire_into_an_instruments_audio_is_refused_at_the_check() {
 
     match refused {
         Err(PatchError::Wire {
-            ends: WireEnds::Main("src", Some("i")),
+            ends: WireEnds::Main(Owner::App("src"), Owner::App("i")),
             cause: ConnectError::NotAnInput(_),
         }) => {}
         other => panic!("{other:?}"),

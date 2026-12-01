@@ -668,9 +668,9 @@ fn a_gain_end_on_a_wire_not_in_the_patch_or_without_a_range_is_refused() {
         d
     };
     let ends = tutti_session::ChannelEnds {
-        source: "level",
+        source: tutti_session::Owner::App("level"),
         output: 0,
-        sink: "halve",
+        sink: tutti_session::Owner::App("halve"),
         input: 0,
     };
     assert_eq!(

@@ -23,8 +23,8 @@ use crate::graph::Split;
 use crate::patch::HoldsPlugin;
 use crate::patch::{
     Body, Built, Declaration, Declarations, Declared, End, EventInletDecl, EventInletSpec, Fading,
-    InletDecl, InletSpec, IntoPatch, KeyError, PatchFloat, PatchTarget, Place, Sealed, WireDecl,
-    WireEnds, WireId,
+    InletDecl, InletSpec, IntoPatch, KeyError, PatchFloat, PatchTarget, Place, Sealed, SessionEnd,
+    WireDecl, WireEnds, WireId,
 };
 use crate::value::{declared_param, declared_published, declared_setting};
 use crate::{
@@ -54,7 +54,7 @@ use modulation::{KeptMods, check_mods};
 pub use plugin::PluginPatchError;
 use section::{Decided, KeptSection, Kind, decide};
 pub(crate) use wire::Role;
-use wire::{KeptWire, Resolved};
+use wire::{KeptWire, Resolved, SessionNodes};
 
 /// The session's graph is where declarations go: a config is built at the
 /// graph's float.
@@ -278,6 +278,9 @@ pub enum PatchError<K> {
     /// The key's config gives an initial value that is NaN or infinite.
     #[error("{0:?} declares an initial value that is not finite")]
     NotFinite(K),
+    /// The wire declares an initial gain that is NaN or infinite.
+    #[error("the wire {0:?} declares an initial gain that is not finite")]
+    NotFiniteGain(WireEnds<K>),
     /// The key's config is not the same structure as itself (a NaN field in a
     /// `ForkByClone` node's `PartialEq`): every patch would rebuild it.
     #[error("{0:?} declares a config that is not equal to itself")]
@@ -310,6 +313,10 @@ pub enum PatchError<K> {
     /// A wire names a key that no part of the patch declares.
     #[error("{0:?} is mentioned by a wire but not declared in the patch")]
     Undeclared(K),
+    /// A wire names a node of the session's own that the session does not
+    /// have: the click, when the builder made none.
+    #[error("the session has no {0:?}")]
+    NoSuchEnd(SessionEnd),
     /// A scaled route names a key the patch declares a signal source, as the
     /// scale's source or as the route's own: a scale takes a time source on
     /// both sides.
@@ -438,6 +445,8 @@ struct Planned<K, F: PatchFloat> {
     at: BTreeMap<K, NodeKey>,
     /// The strip of each instrument key once the patch is applied.
     strips: BTreeMap<K, NodeKey>,
+    /// The nodes the session owns, which the patch's wires may name.
+    session: SessionNodes,
 }
 
 impl<K: Ord, F: PatchFloat> Planned<K, F> {
@@ -532,8 +541,10 @@ impl<K, F: PatchFloat> Kept<K, F> {
 }
 
 impl<K: Ord, F: PatchFloat> Kept<K, F> {
-    /// The node `key` names at a wire's end.
-    fn at(&self, key: &K, role: Role) -> NodeKey {
+    /// The node `key` names at a wire's end: the one place a key becomes a
+    /// node, read each time a wire is made, so a key declared again as another
+    /// node type names the new one.
+    pub(crate) fn at(&self, key: &K, role: Role) -> NodeKey {
         match (role, self.instruments.get(key)) {
             (Role::Strip, Some(parts)) => parts.strip(),
             _ => self.nodes[key].node,
@@ -742,8 +753,8 @@ impl<K: AppKey, C: Clock> Session<K, C> {
     ///
     /// [`PatchError::DuplicateKey`] when a key is declared twice in `patch`,
     /// [`PatchError::DuplicateSection`] when a key names two sections,
-    /// [`PatchError::NotFinite`] when a config or a wire gives an initial that
-    /// is NaN or infinite, [`PatchError::UnequalToItself`] for a config whose
+    /// [`PatchError::NotFinite`] when a config gives an initial that is NaN or
+    /// infinite ([`PatchError::NotFiniteGain`] for a wire's), [`PatchError::UnequalToItself`] for a config whose
     /// [`same_structure`](NodeConfig::same_structure) with itself is false (it
     /// would rebuild on every patch), [`PatchError::Undeclared`] for a wire that names a
     /// key `patch` does not declare, and [`PatchError::Wire`] for a wire the
@@ -771,7 +782,12 @@ impl<K: AppKey, C: Clock> Session<K, C> {
             evaluated,
             mods,
             ..
-        } = decide(&self.graph, &self.declared, Declarations::of(patch))?;
+        } = decide(
+            &self.graph,
+            &self.declared,
+            self.session_nodes(),
+            Declarations::of(patch),
+        )?;
         let mut seen = BTreeSet::new();
         let again = nodes
             .iter()
@@ -812,7 +828,7 @@ impl<K: AppKey, C: Clock> Session<K, C> {
         Self::check_captures(&nodes, self.graph.prepared().sample_rate())?;
         #[cfg(feature = "plugin")]
         self.check_plugins(&nodes, &mods)?;
-        let mut wires = Self::declared_wires(&declared, &seen)?;
+        let mut wires = Self::declared_wires(&declared, &seen, self.session_nodes())?;
         // A carried wire is kept as it was made: a carried section converged,
         // so none of its wires was left dormant out of the kept ones.
         for id in carried_wires {
@@ -933,15 +949,18 @@ impl<K: AppKey, C: Clock> Session<K, C> {
     fn declared_wires(
         declarations: &[WireDecl<K>],
         declared: &BTreeSet<K>,
+        session: SessionNodes,
     ) -> Result<BTreeMap<WireId<K>, KeptWire>, PatchError<K>> {
         let mut wires = BTreeMap::new();
         for wire in declarations {
-            let ends = [Some(wire.ends.source()), wire.ends.sink()];
-            if let Some(key) = ends.into_iter().flatten().find(|k| !declared.contains(k)) {
+            if let Some(key) = wire.ends.keys().find(|k| !declared.contains(k)) {
                 return Err(PatchError::Undeclared(key.clone()));
             }
+            if let Some(end) = session.missing(&wire.ends) {
+                return Err(PatchError::NoSuchEnd(end));
+            }
             if wire.initial.is_some_and(|gain| !gain.get().is_finite()) {
-                return Err(PatchError::NotFinite(wire.ends.source().clone()));
+                return Err(PatchError::NotFiniteGain(wire.ends.clone()));
             }
             wires.insert(wire.id(), KeptWire::of(wire));
         }
@@ -963,6 +982,7 @@ impl<K: AppKey, C: Clock> Session<K, C> {
             shapes: Shapes::new(),
             at: BTreeMap::new(),
             strips: BTreeMap::new(),
+            session: self.session_nodes(),
         };
         for key in carried {
             planned.at.insert(key.clone(), kept.nodes[key].node);
@@ -1038,13 +1058,9 @@ impl<K: AppKey, C: Clock> Session<K, C> {
             // A node that is not kept took its wires with it, and a wire the
             // graph no longer has (its node was removed by hand) has nothing
             // to take out.
-            let nodes = [Some(id.source()), id.sink()];
-            if nodes
-                .into_iter()
-                .flatten()
-                .all(|key| kept.nodes.contains_key(key))
-            {
-                let resolved = Resolved::of(id, |key, role| kept.at(key, role));
+            if id.keys().all(|key| kept.nodes.contains_key(key)) {
+                let resolved =
+                    Resolved::of(id, self.session_nodes(), |key, role| kept.at(key, role));
                 let _ = resolved.disconnect(&mut self.graph, old.unfaded);
             }
         }
@@ -1063,15 +1079,12 @@ impl<K: AppKey, C: Clock> Session<K, C> {
     ) -> BTreeMap<WireId<K>, KeptWire> {
         let mut made = BTreeMap::new();
         for (id, options) in wires {
-            let resolved = Resolved::of(&id, |key, role| kept.at(key, role));
+            let resolved = Resolved::of(&id, self.session_nodes(), |key, role| kept.at(key, role));
             if let Err(cause) = resolved.check(&self.graph, None) {
                 patched.dormant.push((id.ends, cause));
                 continue;
             }
-            let touches_fresh = [Some(id.source()), id.sink()]
-                .into_iter()
-                .flatten()
-                .any(|key| fresh.contains(key));
+            let touches_fresh = id.keys().any(|key| fresh.contains(key));
             match old.get(&id) {
                 Some(before) if !touches_fresh && resolved.held(&self.graph) => {
                     self.regain(resolved, before.initial, options.initial, writes);
@@ -1297,6 +1310,14 @@ impl<K: AppKey, C: Clock> Session<K, C> {
     /// hand).
     pub fn key<Cfg: NodeConfig<C::Float>>(&self, key: &K) -> Result<Key<Cfg::Node>, KeyError<K>> {
         self.declared_node::<Cfg>(key).map(Key::new)
+    }
+
+    /// The nodes the session owns, which a patch's wires name by a
+    /// [`SessionEnd`].
+    pub(crate) fn session_nodes(&self) -> SessionNodes {
+        SessionNodes {
+            click: self.transport.click,
+        }
     }
 
     /// The node declared under `key`, of whatever kind, and still in the graph.

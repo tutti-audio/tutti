@@ -33,7 +33,7 @@ use tutti_units::{Ballistics, Bipolar, UnitAddr};
 #[cfg(feature = "plugin")]
 use tutti_units::{Normalized, ParamId};
 
-use super::{ChannelEnds, IntoPatch, NodeDecl, PatchTarget};
+use super::{ChannelEnds, IntoPatch, NodeDecl, Owner, PatchTarget};
 use crate::value::{
     Automation, AutomationCell, AutomationField, Bounds, Edited, PublishedSlot, RangeSlot, SlotId,
     ValueTable,
@@ -174,7 +174,10 @@ pub(crate) mod sealed {
         pub fn key(&self) -> &K {
             match self {
                 Self::Param { key, .. } | Self::Mix(key) => key,
-                Self::Gain(ends) => &ends.source,
+                Self::Gain(ends) => ends
+                    .source
+                    .app()
+                    .expect("a gain's wire leaves a node the app declared"),
                 #[cfg(feature = "plugin")]
                 Self::Plugin { key, .. } => key,
             }
@@ -498,7 +501,9 @@ impl<K> ModulatorDecl<K, SignalKind> {
         let Out::Event(port) = midi.port else {
             unreachable!("an event end's port is an event output")
         };
-        let node = midi.key;
+        let Owner::App(node) = midi.owner else {
+            unreachable!("a note envelope follows a node the app declared")
+        };
         Self::of(key, Kind::Signal(envelope.into(), Feed::Events(node, port)))
     }
 }

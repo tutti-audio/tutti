@@ -12,8 +12,8 @@ use tutti_platform::Instant;
 use tutti_units::{Bipolar, Gain, LineRange, SampleRate, Samples};
 
 use crate::{
-    ChannelEnds, End, MainOutput, Mention, ModProblem, ModulatorDecl, NodeDecl, PHASES, PhaseCx,
-    RangeDecl, Replacement, Session, SessionEvent, WireStart,
+    ChannelEnds, End, MainOutput, Mention, ModProblem, ModulatorDecl, NodeDecl, Owner, PHASES,
+    PhaseCx, RangeDecl, Replacement, Session, SessionEvent, WireStart,
 };
 
 /// Every phase at `now`: one update, at a time the test picks.
@@ -75,9 +75,9 @@ fn the_unresolved_warning_fires_after_four_seconds_not_n_updates() {
         )
         .expect("the node is there");
     let end = End::Gain(ChannelEnds {
-        source: "a",
+        source: Owner::App("a"),
         output: 0,
-        sink: "sum",
+        sink: Owner::App("sum"),
         input: 1,
     });
     let warnings = |events: Vec<SessionEvent>| -> Vec<Duration> {

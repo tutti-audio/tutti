@@ -10,7 +10,8 @@ use tutti_buffers::InterleavedMut;
 use tutti_graph::ForkByClone;
 use tutti_nodes::testing::{Const, Through};
 use tutti_session::{
-    ConnectError, MainOutput, Mention, NodeDecl, PatchError, Session, WireEnds, WireStart as _,
+    ConnectError, MainOutput, Mention, NodeDecl, Owner, PatchError, Session, WireEnds,
+    WireStart as _,
 };
 
 /// The first frame of a committed 64-frame block, per channel.
@@ -89,7 +90,7 @@ fn a_width_mismatch_is_refused_and_stores_nothing() {
         let Err(PatchError::Wire { ends, cause }) = refused else {
             panic!("a width refusal, got {refused:?}");
         };
-        assert_eq!(ends, WireEnds::Main(from, Some(to)));
+        assert_eq!(ends, WireEnds::Main(Owner::App(from), Owner::App(to)));
         assert!(
             matches!(
                 cause,
@@ -119,7 +120,7 @@ fn a_node_that_feeds_itself_is_refused() {
     let Err(PatchError::Wire { ends, cause }) = refused else {
         panic!("a refusal of the wire, got {refused:?}");
     };
-    assert_eq!(ends, WireEnds::Main("a", Some("a")));
+    assert_eq!(ends, WireEnds::Main(Owner::App("a"), Owner::App("a")));
     assert!(matches!(cause, ConnectError::Itself(_)), "{cause:?}");
     assert_eq!(committed(&s.update()), 0, "nothing was stored");
 }
