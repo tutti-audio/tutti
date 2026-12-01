@@ -404,6 +404,42 @@ fn a_clip_and_a_live_input_follow_a_key_declared_again_as_another_node() {
     );
 }
 
+/// **A clip and a live input go with a key the patch drops**: their nodes leave
+/// the graph, and the key has no clip to stop.
+#[test]
+fn a_clip_and_a_live_input_go_with_a_key_the_patch_drops() {
+    let mut s = offline();
+    let (target, _) = tap(&mut s);
+    let declared = s.graph().node_count();
+    s.midi()
+        .play_clip(
+            &target,
+            Beat::new(0.0),
+            note(60, MF, Beat::new(0.0), BeatDuration::new(1.0)),
+        )
+        .unwrap();
+    let _live = s.midi().input(&target).unwrap();
+    let _ = s.update();
+    assert_eq!(
+        s.graph().node_count(),
+        declared + 3,
+        "the clip, its transform and the inlet"
+    );
+
+    // A patch that declares another key in its place drops `target`.
+    let _ = taps(&mut s, ["other"]);
+    let _ = s.update();
+    assert_eq!(
+        s.graph().node_count(),
+        declared,
+        "the clip, its transform and the inlet left with the key"
+    );
+    assert!(
+        matches!(s.midi().stop_clip(&target), Err(MidiError::NoClip(k)) if k == target),
+        "the dropped key has no clip"
+    );
+}
+
 /// A node of another type than [`Tap`], logging as it does.
 #[derive(Clone)]
 struct Other(Seen);
@@ -477,7 +513,8 @@ fn a_live_inputs_keys_send_in_order_and_are_handed_out_once() {
 }
 
 /// **A route follows its key through a patch**: a rule to "a", then "a"
-/// declared as another node, feeds the new node and no longer the old one.
+/// declared as another node, feeds the new node (the old one left the graph
+/// with its type).
 #[cfg(feature = "midi-hardware")]
 #[test]
 fn a_route_follows_its_key_when_the_node_is_redeclared() {

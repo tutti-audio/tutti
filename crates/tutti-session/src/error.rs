@@ -206,8 +206,8 @@ pub enum MidiError<K> {
     NoSuchRoute(crate::MidiRouteId),
 
     /// A MIDI call named a key that is not declared, or whose node takes no
-    /// MIDI (it has no event input): `Midi::play_clip`, `Midi::input`,
-    /// `Midi::retarget`, `Midi::tap`.
+    /// MIDI (it has no event input): any `Midi` call that names a target,
+    /// a route rule's or the fallback's included.
     #[error("{0:?} takes no MIDI: it is not declared, or has no event input")]
     NoEventInput(K),
 
@@ -231,7 +231,7 @@ pub enum MidiError<K> {
     #[error("{0:?} is an instrument: play it through its handle's keys")]
     InstrumentKeys(K),
 
-    /// `Midi::stop_clip` named a target with no clip.
+    /// `Midi::stop_clip` or `Midi::retarget` named a target with no clip.
     #[error("{0:?} has no clip")]
     NoClip(K),
 

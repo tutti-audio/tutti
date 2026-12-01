@@ -874,7 +874,7 @@ impl<K: Ord + Clone> Feeds<K> {
             inputs,
             &rules,
             self.fallback.as_ref(),
-            |key| node_of(key),
+            node_of,
         );
     }
 }
