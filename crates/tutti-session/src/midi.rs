@@ -1349,13 +1349,15 @@ fn compile_feeds<'r, T: Copy + Ord + 'r, F: Float>(
     }
 }
 
-/// What a key of the app names: the node the last patch declared under it.
-pub(crate) trait Declared<K>: std::fmt::Debug {
+/// The node an app key names, as the last patch declared it. `Midi` reads it
+/// through this trait because naming `Kept` itself would close a module cycle
+/// between the patch and the session's MIDI.
+pub(crate) trait KeyNodes<K>: std::fmt::Debug {
     /// The node `key` names, `None` for a key the last patch did not declare.
     fn node(&self, key: &K) -> Option<NodeKey>;
 }
 
-impl<K: Ord + std::fmt::Debug, F: PatchFloat> Declared<K> for Kept<K, F> {
+impl<K: Ord + std::fmt::Debug, F: PatchFloat> KeyNodes<K> for Kept<K, F> {
     fn node(&self, key: &K) -> Option<NodeKey> {
         self.get(key, Role::Node)
     }
@@ -1371,7 +1373,7 @@ pub struct Midi<'a, K, F: PatchFloat = f32> {
     /// What the session feeds into the app's nodes, by key.
     pub(crate) feeds: &'a mut Feeds<K>,
     /// The nodes the last patch declared: how a key names its node.
-    pub(crate) kept: &'a dyn Declared<K>,
+    pub(crate) kept: &'a dyn KeyNodes<K>,
     pub(crate) nodes: Option<&'a MidiNodes>,
     /// The transport's settings (the tempo map a follower publishes).
     pub(crate) settings: &'a tutti_timeline::TransportSettings,

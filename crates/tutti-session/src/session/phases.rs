@@ -172,7 +172,7 @@ impl<K: AppKey, C: Clock> Session<K, C> {
             }
         }
         let declared = &self.declared;
-        let session = super::declared::SessionNodes::new(self.transport.click, &self.midi);
+        let session = super::declared::SessionNodes::new(self.transport.click, &self.midi, None);
         out.extend(self.graph.name_due_unwired(|unwiring| {
             let key = declared.names.of(unwiring.node)?;
             let wires = declared.unwired(&unwiring, &session);

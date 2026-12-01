@@ -107,6 +107,7 @@ fn the_sync_end_carries_the_clock_a_tick_every_thousand_frames() {
         .filter(|e| e.ump == tick)
         .map(|e| e.frame.get())
         .collect();
+    assert!(tapped.len() >= 24, "the tap heard the ticks: {tapped:?}");
     assert!(
         tapped.windows(2).all(|w| w[1] - w[0] == 1_000),
         "{tapped:?}: the tap reads the same ticks"

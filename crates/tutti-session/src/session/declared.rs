@@ -846,7 +846,10 @@ impl<K: AppKey, C: Clock> Session<K, C> {
         let mut kept = std::mem::take(&mut self.declared);
         let planned = self.plan(&kept, nodes, &carried_nodes, &host);
         let derived = self.mods.state.derived_nodes();
-        let session = self.session_nodes();
+        let pinned = self
+            .session_nodes()
+            .pin(wires.keys().chain(kept.wires.keys()));
+        let session = SessionNodes::new(self.transport.click, &self.midi, Some(&pinned));
         let checked = check_mods(&planned, &kept, &wires, &mods).and_then(|resolved| {
             check(
                 &self.graph,
@@ -873,7 +876,7 @@ impl<K: AppKey, C: Clock> Session<K, C> {
             readded: Vec::new(),
             dormant: Vec::new(),
         };
-        self.unwire(&kept, &wires);
+        self.unwire(&kept, &wires, &pinned);
         // What would close a cycle beside the new wiring goes at once, not
         // over a fade.
         self.graph.cut_edges(&cuts.edges);
@@ -908,7 +911,15 @@ impl<K: AppKey, C: Clock> Session<K, C> {
             self.declare(&mut kept, planned, &mut patched, &mut writes);
         }
         let old = std::mem::take(&mut kept.wires);
-        kept.wires = self.wire(&kept, old, wires, &fresh, &mut patched, &mut writes);
+        kept.wires = self.wire(
+            &kept,
+            old,
+            wires,
+            &pinned,
+            &fresh,
+            &mut patched,
+            &mut writes,
+        );
         kept.keep_sections(&carried, evaluated, &patched);
         if let Some(modulation) = kept.keep_mods(mods, &resolved, &self.mods.table, &|| {
             self.mods.minted.mint().get()
@@ -1065,7 +1076,12 @@ impl<K: AppKey, C: Clock> Session<K, C> {
     }
 
     /// Disconnects the wires the last patch made and this one does not.
-    fn unwire(&mut self, kept: &Kept<K, C::Float>, wires: &BTreeMap<WireId<K>, KeptWire>) {
+    fn unwire(
+        &mut self,
+        kept: &Kept<K, C::Float>,
+        wires: &BTreeMap<WireId<K>, KeptWire>,
+        pinned: &BTreeMap<SessionEnd, NodeKey>,
+    ) {
         for (id, old) in &kept.wires {
             if wires.contains_key(id) {
                 continue;
@@ -1073,7 +1089,10 @@ impl<K: AppKey, C: Clock> Session<K, C> {
             // A node that is not kept took its wires with it, and a wire the
             // graph no longer has (its node was removed by hand) has nothing
             // to take out.
-            if let Some(resolved) = kept.resolve_old(id, &self.session_nodes()) {
+            if let Some(resolved) = kept.resolve_old(
+                id,
+                &SessionNodes::new(self.transport.click, &self.midi, Some(pinned)),
+            ) {
                 let _ = resolved.disconnect(&mut self.graph, old.unfaded);
             }
         }
@@ -1086,16 +1105,20 @@ impl<K: AppKey, C: Clock> Session<K, C> {
         kept: &Kept<K, C::Float>,
         old: BTreeMap<WireId<K>, KeptWire>,
         wires: BTreeMap<WireId<K>, KeptWire>,
+        pinned: &BTreeMap<SessionEnd, NodeKey>,
         fresh: &BTreeSet<K>,
         patched: &mut Patched<K>,
         writes: &mut Vec<AnyAssign>,
     ) -> BTreeMap<WireId<K>, KeptWire> {
         let mut made = BTreeMap::new();
         for (id, options) in wires {
-            // The plan checked every end of the wire.
-            let Ok(resolved) =
-                Resolved::of(&id, &self.session_nodes(), |key, role| kept.at(key, role))
-            else {
+            // The plan checked every end of the wire against `pinned`, which
+            // the resolution here reads too.
+            let Ok(resolved) = Resolved::of(
+                &id,
+                &SessionNodes::new(self.transport.click, &self.midi, Some(pinned)),
+                |key, role| kept.at(key, role),
+            ) else {
                 continue;
             };
             if let Err(cause) = resolved.check(&self.graph, None) {
@@ -1333,7 +1356,7 @@ impl<K: AppKey, C: Clock> Session<K, C> {
     /// The nodes the session owns, which a patch's wires name by a
     /// [`SessionEnd`].
     pub(crate) fn session_nodes(&self) -> SessionNodes<'_, K> {
-        SessionNodes::new(self.transport.click, &self.midi)
+        SessionNodes::new(self.transport.click, &self.midi, None)
     }
 
     /// The node declared under `key`, of whatever kind, and still in the graph.

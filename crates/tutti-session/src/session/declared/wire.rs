@@ -2,6 +2,7 @@
 //! patch's ends become nodes, and the ports they name become the ports
 //! [`Graph::connect`] takes.
 
+use std::collections::BTreeMap;
 use tutti_graph::{
     BusOutputPort, CycleEdge, EdgeId, EventInputPort, EventOutputPort, GraphSpec, NodeBus, NodeKey,
     PortSink,
@@ -87,11 +88,42 @@ pub(crate) struct SessionNodes<'a, K> {
     click: NodeKey,
     /// The MIDI's nodes.
     midi: &'a MidiPart<K>,
+    /// The nodes the ends of one patch named when it began: a handle dropped on
+    /// another thread mid-patch does not change what the patch resolves, and the
+    /// node stays in the graph until the sweep takes it out.
+    pinned: Option<&'a BTreeMap<SessionEnd, NodeKey>>,
 }
 
 impl<'a, K> SessionNodes<'a, K> {
-    pub(crate) fn new(click: NodeKey, midi: &'a MidiPart<K>) -> Self {
-        Self { click, midi }
+    /// The session's nodes; `pinned`, when given, answers for the ends it holds.
+    pub(crate) fn new(
+        click: NodeKey,
+        midi: &'a MidiPart<K>,
+        pinned: Option<&'a BTreeMap<SessionEnd, NodeKey>>,
+    ) -> Self {
+        Self {
+            click,
+            midi,
+            pinned,
+        }
+    }
+
+    /// The nodes the session ends of `wires` name now: what a patch resolves
+    /// them to from here on, whatever handle drops meanwhile.
+    pub(crate) fn pin<'w>(
+        &self,
+        wires: impl Iterator<Item = &'w WireId<K>>,
+    ) -> BTreeMap<SessionEnd, NodeKey>
+    where
+        K: 'w,
+    {
+        let mut pinned = BTreeMap::new();
+        for end in wires.flat_map(|id| id.ends.session_ends()) {
+            if let Some(node) = self.node(end) {
+                pinned.insert(end.clone(), node);
+            }
+        }
+        pinned
     }
 
     /// The node `end` names, `None` for the main output, which is not a node,
@@ -99,6 +131,8 @@ impl<'a, K> SessionNodes<'a, K> {
     pub(crate) fn node(&self, end: &SessionEnd) -> Option<NodeKey> {
         if *end == SessionEnd::MainOutput {
             None
+        } else if let Some(&node) = self.pinned.and_then(|pinned| pinned.get(end)) {
+            Some(node)
         } else if *end == SessionEnd::Click {
             Some(self.click)
         } else {

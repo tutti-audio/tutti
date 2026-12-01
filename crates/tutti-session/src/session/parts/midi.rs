@@ -21,7 +21,7 @@ use crate::AppKey;
 use crate::Key;
 use crate::builder::{Options, Parts};
 use crate::graph::Graph;
-use crate::midi::{Declared, Feeds, Midi, MidiState};
+use crate::midi::{Feeds, KeyNodes, Midi, MidiState};
 use crate::midi_follow::{ClockAction, FollowCx, Placed};
 use crate::patch::PatchFloat;
 use crate::value::{SlotCell, SlotId, ValueTable};
@@ -166,7 +166,7 @@ impl<K: Ord + Clone> MidiPart<K> {
     pub(crate) fn open<'a, F: PatchFloat>(
         &'a mut self,
         graph: &'a mut Graph<F>,
-        kept: &'a dyn Declared<K>,
+        kept: &'a dyn KeyNodes<K>,
         transport: &'a TransportPart,
         executor: tutti_platform::WeakExecutor,
     ) -> Midi<'a, K, F>
