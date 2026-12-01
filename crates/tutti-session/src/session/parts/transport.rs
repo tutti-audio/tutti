@@ -16,15 +16,15 @@ pub(crate) struct TransportPart {
     /// [`Session::playhead`](crate::Session::playhead); the clock is `None`
     /// until the builder hands it over.
     pub(crate) handle: TransportHandle,
-    /// The metronome's node, when the builder inserted one.
-    pub(crate) click: Option<NodeKey>,
+    /// The metronome's node.
+    pub(crate) click: NodeKey,
     /// The base of the tempo and the meter: what the app wrote, under what a
     /// followed source steps.
     pub(crate) bases: Bases,
 }
 
 impl TransportPart {
-    pub(crate) fn new(transport: Transport, click: Option<NodeKey>) -> Self {
+    pub(crate) fn new(transport: Transport, click: NodeKey) -> Self {
         Self {
             handle: TransportHandle::new(transport.clone()),
             bases: Bases::of(transport.settings()),

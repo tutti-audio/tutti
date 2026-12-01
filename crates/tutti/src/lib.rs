@@ -223,14 +223,14 @@ pub use tutti_session::{
 };
 #[cfg(feature = "session")]
 pub use tutti_session::{
-    AppKey, AudioFeed, AutomateDecl, BlockDates, Chain, ChannelEdge, ChannelEnds, Clock,
+    AppKey, AudioFeed, AutomateDecl, BlockDates, Chain, ChannelEdge, ChannelEnds, Click, Clock,
     ConnectError, Connected, Declarations, End, Ends, EventInletDecl, EventTapEnd, GainEnd,
     InletDecl, InletLeaseError, InputEnd, InputPort, IntoPatch, Key, KeyError, MainOutput, Mention,
     MixEnd, ModEnd, ModProblem, ModTargetError, Modulation, ModulatorDecl, NoSuchNode, NodeDecl,
-    NodeFacts, Offline, OfflineSession, OutputEnd, OutputPort, ParamEnd, PatchError, PatchTarget,
-    Patched, Playhead, RangeDecl, RealTime, Section, Session, SessionBuilder, SessionEvent,
-    SessionFloat, SystemClock, SystemSession, TapEndError, ToNode, ToOutput, TransportHandle,
-    WireEnd, WireEnds, WireStart, Workers,
+    NodeFacts, Offline, OfflineSession, OutputEnd, OutputPort, Owner, ParamEnd, PatchError,
+    PatchTarget, Patched, Playhead, RangeDecl, RealTime, Section, Session, SessionBuilder,
+    SessionEnd, SessionEvent, SessionFloat, SystemClock, SystemSession, TapEndError, ToNode,
+    ToOutput, TransportHandle, WireEnd, WireEnds, WireStart, Workers,
 };
 #[cfg(all(feature = "session", feature = "export"))]
 pub use tutti_session::{

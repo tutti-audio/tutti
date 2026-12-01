@@ -23,7 +23,7 @@ use tutti_ump::Ump;
 use tutti_units::{Db, Gain, Hz, Q, SampleRate, Samples, Seconds, UnitParam};
 
 use crate::{
-    ChangedBy, Declarations, Graph, InputPort, MainOutput, Mention, NodeDecl, OutputPort,
+    ChangedBy, Click, Declarations, Graph, InputPort, MainOutput, Mention, NodeDecl, OutputPort,
     Replacement, Session, SessionEvent, ValueErrorKind, WireStart as _,
 };
 
@@ -531,11 +531,11 @@ fn a_loss_at_a_declared_port_names_the_key_and_one_at_a_keyless_node_is_counted_
 }
 
 /// **A node no patch declared survives a patch**: the session's own click node
-/// stays in the graph through a patch that declares other keys, or none.
+/// stays in the graph through a patch that declares other keys, or none, and a
+/// later patch still names it.
 #[test]
 fn a_node_no_patch_declared_survives_a_patch() {
-    let mut s = session();
-    let click = s.click_node().expect("the builder inserts the click");
+    let mut s = Session::builder().build().expect("builds");
     s.patch(NodeDecl::new("a", ForkByClone(Const::mono(0.0))))
         .unwrap();
 
@@ -544,7 +544,8 @@ fn a_node_no_patch_declared_survives_a_patch() {
         .unwrap();
 
     assert_eq!(patched.removed, ["a"]);
-    assert!(s.graph_ref().contains(click));
+    s.patch(Click.connect(MainOutput))
+        .expect("the click is still the session's");
 }
 
 // ---------------------------------------------------------------------------
