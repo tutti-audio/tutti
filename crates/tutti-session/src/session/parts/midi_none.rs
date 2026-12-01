@@ -16,12 +16,15 @@ use tutti_units::{SampleRate, Samples};
 use super::TransportPart;
 use crate::builder::{Options, Parts};
 use crate::graph::Graph;
+use crate::patch::PatchFloat;
+use crate::session::AppKey;
+use crate::session::Kept;
 use crate::value::ValueTable;
 use crate::{Playhead, TransportHandle};
 
 /// No MIDI.
 #[derive(Debug)]
-pub(crate) struct MidiPart;
+pub(crate) struct MidiPart<K>(std::marker::PhantomData<K>);
 
 /// Nothing was followed.
 #[derive(Debug, Default)]
@@ -34,9 +37,9 @@ impl Followed {
     }
 }
 
-impl MidiPart {
+impl<K: AppKey> MidiPart<K> {
     pub(crate) fn new<F: Float>(_: &mut Parts<F>, _: &Options) -> Self {
-        Self
+        Self(std::marker::PhantomData)
     }
 
     /// No MIDI cell to register.
@@ -52,6 +55,9 @@ impl MidiPart {
         None
     }
 
+    /// No clip or live input to follow a key.
+    pub(crate) fn refeed<F: PatchFloat>(&mut self, _: &Kept<K, F>, _: &mut Graph<F>) {}
+
     /// No clip to tell.
     pub(crate) fn receivers_gained<F: Float>(&self, _: &Graph<F>, _: &[NodeKey]) {}
 
@@ -61,8 +67,9 @@ impl MidiPart {
     }
 
     /// No device to step.
-    pub(crate) fn poll_devices<F: Float>(
+    pub(crate) fn poll_devices<F: PatchFloat>(
         &mut self,
+        _: &Kept<K, F>,
         _: &mut Graph<F>,
         _: Instant,
         _: &mut Vec<SessionEvent<NodeKey>>,

@@ -16,19 +16,18 @@
 use std::sync::Arc;
 use tutti_buffers::MaxBlock;
 use tutti_fixtures::signal::rms;
-use tutti_session::MainOutput;
 
 use crate::common::{note, play};
 
 use tutti_buffers::ChannelLayout;
 use tutti_buffers::InterleavedMut;
 use tutti_fixtures::midi;
-use tutti_graph::{EventCapacity, HostValues, NodeConfig, NodeKey};
+use tutti_graph::{EventCapacity, HostValues, NodeConfig};
 use tutti_midi_runtime::MidiInputConfig;
 use tutti_session::Stamp;
-use tutti_session::{MidiRouteRule, Session};
+use tutti_session::{MainOutput, Mention, MidiRouteRule, NodeDecl, Session, WireStart as _};
 use tutti_sf2::SoundFont;
-use tutti_soundfont::{SoundFontConfig, SoundFontUnit};
+use tutti_soundfont::SoundFontConfig;
 use tutti_ump::MidiChannel;
 use tutti_units::{Beat, BeatDuration, SampleRate, Samples};
 
@@ -45,24 +44,33 @@ fn soundfont() -> Arc<SoundFont> {
 }
 
 /// An offline stereo session with a SoundFont synth on the outputs.
-fn rig() -> (Session, NodeKey) {
-    let unit = SoundFontUnit::from(
-        SoundFontConfig::new(soundfont()).expect("a font with a playable preset"),
-    );
+fn rig() -> (Session, &'static str) {
     let mut s = Session::builder()
         .sample_rate(RATE)
         .max_block(MaxBlock::of(Samples::new(128)))
         .build()
         .expect("builds");
-    let synth = s.graph().add(unit);
     // The dry pair; the unit's other outputs are sends.
-    for c in 0..2 {
-        s.graph()
-            .connect(synth.output(c), MainOutput::channel(c))
-            .unwrap();
-    }
+    s.patch((
+        NodeDecl::new(
+            "synth",
+            SoundFontConfig::new(soundfont()).expect("a font with a playable preset"),
+        ),
+        NodeDecl::new(
+            "ears",
+            tutti_graph::ForkByClone(tutti_nodes::testing::Through::new(ChannelLayout::STEREO)),
+        ),
+        Mention::new("synth")
+            .output(0)
+            .connect(Mention::new("ears").input(0)),
+        Mention::new("synth")
+            .output(1)
+            .connect(Mention::new("ears").input(1)),
+        Mention::new("ears").connect(MainOutput).unfaded(),
+    ))
+    .expect("patches");
     let _ = s.update();
-    (s, synth.erase())
+    (s, "synth")
 }
 
 /// `frames` frames from the session, in 128-frame blocks.
@@ -85,7 +93,7 @@ fn a_declared_note_produces_audio() {
     let (mut s, synth) = rig();
     s.midi()
         .play_clip(
-            synth,
+            &synth,
             Beat::new(0.0),
             note(60, u16::MAX, Beat::new(0.0), BeatDuration::new(2.0)),
         )
@@ -112,7 +120,7 @@ fn the_note_waits_for_its_beat() {
     let (mut s, synth) = rig();
     s.midi()
         .play_clip(
-            synth,
+            &synth,
             Beat::new(0.0),
             note(60, u16::MAX, Beat::new(4.0), BeatDuration::new(4.0)),
         )
@@ -149,7 +157,7 @@ fn preview_still_sounds_under_an_installed_clip() {
     // the next quarter-second can only be the preview.
     s.midi()
         .play_clip(
-            synth,
+            &synth,
             Beat::new(0.0),
             note(60, u16::MAX, Beat::new(100.0), BeatDuration::new(1.0)),
         )
@@ -164,7 +172,7 @@ fn preview_still_sounds_under_an_installed_clip() {
     );
 
     // A live input on the synth, then a live note, as a keyboard sends it.
-    let mut live = s.midi().input(synth).expect("a synth takes a live input");
+    let mut live = s.midi().input(&synth).expect("a synth takes a live input");
     let _ = s.update();
     live.push(
         Stamp::NextBlock,
@@ -196,8 +204,9 @@ fn routed_level(channel: MidiChannel) -> f64 {
         .connect(inlet.event_output(0), input.event_input(0))
         .unwrap();
     let rule = MidiRouteRule::new().channel(channel).to(synth);
+    let synth_node = s.key::<SoundFontConfig>(&synth).expect("declared").erase();
     s.midi()
-        .set_routes(input, [&rule], None, Some)
+        .set_routes(input, [&rule], None, |_: &'static str| Some(synth_node))
         .expect("one declarer");
     let _ = s.update();
 

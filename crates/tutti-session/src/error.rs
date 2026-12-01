@@ -194,23 +194,22 @@ pub enum ConnectError {
 }
 
 /// Why a MIDI call of the session failed: one error for the area, each cause
-/// carried as its source. `tutti::midi::MidiError` in the umbrella; the session's
-/// own [`Error::Midi`] holds it, and every cause below converts into both with
-/// `?`.
+/// carried as its source. `tutti::midi::MidiError` in the umbrella. `K` is the
+/// app's key, which the variants that name a target carry.
 #[cfg(feature = "midi")]
 #[derive(Error, Debug)]
 #[non_exhaustive]
-pub enum MidiError {
+pub enum MidiError<K> {
     /// There is no route rule with this id ([`Midi::unroute`](crate::Midi::unroute)):
     /// removed already, or never added.
     #[error("no MIDI route {0:?}")]
     NoSuchRoute(crate::MidiRouteId),
 
-    /// A MIDI call named a target that is not in the graph, or takes no
+    /// A MIDI call named a key that is not declared, or whose node takes no
     /// MIDI (it has no event input): `Midi::play_clip`, `Midi::input`,
     /// `Midi::retarget`, `Midi::tap`.
-    #[error("{0:?} takes no MIDI: it is not in the graph, or has no event input")]
-    NoEventInput(tutti_graph::NodeKey),
+    #[error("{0:?} takes no MIDI: it is not declared, or has no event input")]
+    NoEventInput(K),
 
     /// A tap on a MIDI port could not be opened: the port is not in the graph.
     #[error("MIDI tap")]
@@ -221,24 +220,20 @@ pub enum MidiError {
     #[error("{0:?} is not the input node of a MIDI input port")]
     NotAnInput(tutti_graph::NodeKey),
 
-    /// `Midi::retarget` named a node that is not a clip of the session's.
-    #[error("{0:?} is not a clip of this session's")]
-    NotSessionMidi(tutti_graph::NodeKey),
-
     /// `Midi::input` found the keys of the target's live input handed out
     /// already: they are the inlet's one producer.
     #[error("the live input of {0:?} has been taken")]
-    InputTaken(tutti_graph::NodeKey),
+    InputTaken(K),
 
     /// `Midi::input` was asked for the live input of an instrument made by
     /// `Session::instrument`: it is played through its
     /// [`InstrumentHandle`](crate::InstrumentHandle)'s keys.
     #[error("{0:?} is an instrument: play it through its handle's keys")]
-    InstrumentKeys(tutti_graph::NodeKey),
+    InstrumentKeys(K),
 
     /// `Midi::stop_clip` named a target with no clip.
     #[error("{0:?} has no clip")]
-    NoClip(tutti_graph::NodeKey),
+    NoClip(K),
 
     /// A clip's events could not be written through its target: the clip's
     /// node was removed ([`Session::remove`](crate::Session::remove)), or the call
@@ -254,7 +249,7 @@ pub enum MidiError {
     /// `Midi::retarget_input` or `Midi::tap` named a target with no live
     /// input; `Midi::input` opens one.
     #[error("{0:?} has no live input")]
-    NoLiveInput(tutti_graph::NodeKey),
+    NoLiveInput(K),
 
     /// `Midi::follow_tempo` named a Group the MIDI input does not hear
     /// ([`SessionBuilder::midi_groups`](crate::SessionBuilder::midi_groups)).
@@ -457,13 +452,6 @@ pub enum Error {
     #[cfg(feature = "device")]
     #[error(transparent)]
     Device(#[from] tutti_cpal::DeviceError),
-
-    /// A MIDI failure of any kind: the OS port layer, a file, a send, a
-    /// route, or a target that takes no MIDI. One variant for the area;
-    /// [`MidiError`] says which, each with its own error as the source.
-    #[cfg(feature = "midi")]
-    #[error(transparent)]
-    Midi(#[from] MidiError),
 
     /// The OS MIDI layer could not start
     /// ([`SessionBuilder::midi_hardware`](crate::SessionBuilder::midi_hardware)):

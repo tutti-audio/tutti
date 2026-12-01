@@ -2008,7 +2008,7 @@ fn open_device_output(
     Ok(device)
 }
 
-impl<F: tutti_buffers::Float> crate::Midi<'_, F> {
+impl<K: crate::AppKey, F: crate::patch::PatchFloat> crate::Midi<'_, K, F> {
     /// Opens the input port of `saved`, with an id from `ids`: the input node joins the graph
     /// and the device, when it is present, opens into it.
     pub(crate) fn open_input_port(

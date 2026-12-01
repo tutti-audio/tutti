@@ -588,7 +588,7 @@ pub(crate) fn a_fork_starts_silent_and_plays<S: Subject>() {
     rig.session
         .midi()
         .play_clip(
-            rig.node,
+            &rig.key,
             tutti_units::Beat::new(0.0),
             [TimedMidiEvent::new(
                 tutti_units::Beat::new(0.01),

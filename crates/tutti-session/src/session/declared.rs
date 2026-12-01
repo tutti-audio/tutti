@@ -541,10 +541,19 @@ impl<K: Ord, F: PatchFloat> Kept<K, F> {
     /// node, read each time a wire is made, so a key declared again as another
     /// node type names the new one.
     pub(crate) fn at(&self, key: &K, role: Role) -> NodeKey {
-        match (role, self.instruments.get(key)) {
+        self.get(key, role)
+            .expect("a wire's key is declared in the patch")
+    }
+
+    /// The node `key` names now, if the last patch declared it: the lookup a
+    /// session feed (a clip, a live input) resolves at each compile, so it
+    /// follows a key declared again as another node.
+    pub(crate) fn get(&self, key: &K, role: Role) -> Option<NodeKey> {
+        let stored = self.nodes.get(key)?;
+        Some(match (role, self.instruments.get(key)) {
             (Role::Strip, Some(parts)) => parts.strip(),
-            _ => self.nodes[key].node,
-        }
+            _ => stored.node,
+        })
     }
 }
 
@@ -906,6 +915,7 @@ impl<K: AppKey, C: Clock> Session<K, C> {
                 ),
         );
         self.declared = kept;
+        self.midi.refeed(&self.declared, &mut self.graph);
         // One call, one gesture: every changed initial lands in one batch.
         self.values
             .set(writes)

@@ -35,20 +35,17 @@ impl Node for Sink {
 
 /// Declares a `Sink` under each name of `sinks`
 /// under each name of `sinks` and a `Mute` under each of `mutes`: their node
-/// keys, sinks first.
+/// names, sinks first.
 fn declare<const S: usize, const M: usize>(
     s: &mut Session,
     sinks: [&'static str; S],
     mutes: [&'static str; M],
-) -> ([NodeKey; S], [NodeKey; M]) {
+) -> ([&'static str; S], [&'static str; M]) {
     let mut d = Declarations::default();
     d.extend(sinks.map(|name| NodeDecl::new(name, ForkByClone(Sink))));
     d.extend(mutes.map(|name| NodeDecl::new(name, ForkByClone(Mute))));
     s.patch(d).expect("patches");
-    (
-        sinks.map(|name| node_key::<Offline, Sink>(s, name)),
-        mutes.map(|name| node_key::<Offline, Mute>(s, name)),
-    )
+    (sinks, mutes)
 }
 
 fn session() -> (Keyed, NodeKey) {
@@ -56,9 +53,9 @@ fn session() -> (Keyed, NodeKey) {
 }
 
 /// The input ports that feed `node` by the routes.
-fn ports(s: &Session, input: NodeKey, node: NodeKey) -> BTreeSet<EventOutputPort> {
+fn ports(s: &Session, input: NodeKey, name: &'static str) -> BTreeSet<EventOutputPort> {
     s.graph_ref()
-        .feed(node, Feeder::Routes)
+        .feed(node_key::<Offline, Sink>(s, name), Feeder::Routes)
         .unwrap()
         .iter()
         .map(|e| {
@@ -98,18 +95,20 @@ fn two_rules_on_one_target_take_the_union() {
 fn a_disabled_rule_routes_nothing_until_it_is_armed() {
     let (mut s, input) = session();
     let ([lead], []) = declare(&mut s, ["lead"], []);
+    let lead_node = node_key::<Offline, Sink>(&s, lead);
+    let resolve = move |_: &'static str| Some(lead_node);
     let armed = MidiRouteRule::new().channel(MidiChannel::FIRST).to(lead);
-    s.midi().set_routes(input, [&armed], None, Some).unwrap();
+    s.midi().set_routes(input, [&armed], None, resolve).unwrap();
     assert!(!ports(&s, input, lead).is_empty(), "armed");
 
     let off = MidiRouteRule::new()
         .channel(MidiChannel::FIRST)
         .to(lead)
         .disabled();
-    s.midi().set_routes(input, [&off], None, Some).unwrap();
+    s.midi().set_routes(input, [&off], None, resolve).unwrap();
     assert!(ports(&s, input, lead).is_empty(), "disabled");
 
-    s.midi().set_routes(input, [&armed], None, Some).unwrap();
+    s.midi().set_routes(input, [&armed], None, resolve).unwrap();
     assert!(!ports(&s, input, lead).is_empty(), "re-armed");
 }
 
@@ -151,8 +150,8 @@ fn a_rule_to_a_target_without_an_event_input_is_refused() {
 fn a_fallback_without_an_event_input_is_refused() {
     let (mut s, input) = session();
     let ([lead], [mute]) = declare(&mut s, ["lead"], ["mute"]);
-    s.midi().set_route_fallback(Some(lead)).unwrap();
-    let refused = s.midi().set_route_fallback(Some(mute));
+    s.midi().set_route_fallback(Some(&lead)).unwrap();
+    let refused = s.midi().set_route_fallback(Some(&mute));
     assert!(
         matches!(refused, Err(MidiError::NoEventInput(n)) if n == mute),
         "{refused:?}"
@@ -166,9 +165,12 @@ fn set_routes_from_a_node_that_is_not_an_input_is_refused() {
     let (mut s, _input) = session();
     let ([lead], [mute]) = declare(&mut s, ["lead"], ["mute"]);
     let rule = MidiRouteRule::new().to(lead);
-    let refused = s.midi().set_routes(mute, [&rule], None, Some);
+    let mute_node = node_key::<Offline, Mute>(&s, mute);
+    let refused = s
+        .midi()
+        .set_routes(mute_node, [&rule], None, |_: &'static str| None);
     assert!(
-        matches!(refused, Err(MidiError::NotAnInput(n)) if n == mute),
+        matches!(refused, Err(MidiError::NotAnInput(n)) if n == mute_node),
         "{refused:?}"
     );
 }

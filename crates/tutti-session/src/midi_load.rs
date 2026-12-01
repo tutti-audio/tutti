@@ -17,7 +17,6 @@
 use std::future::IntoFuture;
 use std::sync::Arc;
 
-use tutti_buffers::Float;
 use tutti_midi_file::{
     ClipFile, MidiFile, ReadRepair, RefusedTimeSignature, SmfEvent, SmfTimeline, StandardMidiFile,
     Tick, Timebase, TimelineDrop, Track,
@@ -325,7 +324,7 @@ impl LoadedMidi {
     }
 }
 
-impl<F: Float> Midi<'_, F> {
+impl<K: crate::AppKey, F: crate::patch::PatchFloat> Midi<'_, K, F> {
     /// A [`LoadMidi`] of the Standard MIDI File or Clip File `asset` (a path, or bytes);
     /// nothing is read until the app awaits it. A file that cannot be read fails with its
     /// [`tutti_midi_file::ReadError`]. The value holds the session's weak executor and nothing

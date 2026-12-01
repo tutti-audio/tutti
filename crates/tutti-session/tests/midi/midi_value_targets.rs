@@ -6,8 +6,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use crate::common::{MF, Seen, Tap, blocks, note, offline, play, tap};
-use crate::declared::node_key;
+use crate::common::{MF, Seen, Tap, blocks, note, offline, play};
 use tutti_buffers::ChannelLayout;
 use tutti_buffers::InterleavedMut;
 use tutti_graph::{Cx, EventKind, Harmony, Io, Node, Prepare, Shape};
@@ -16,9 +15,7 @@ use tutti_midi_runtime::{
     ClipEvents, HarmonyChanges, HarmonyConfig, HarmonyNode, MidiClipConfig, MidiClipNode,
     TimedHarmony, TimedMidiEvent,
 };
-use tutti_session::{
-    Declarations, Mention, NodeDecl, Offline, Session, ValueErrorKind, WireStart as _,
-};
+use tutti_session::{Declarations, Mention, NodeDecl, Session, ValueErrorKind, WireStart as _};
 use tutti_ump::NoteKeyEvent;
 use tutti_units::{Beat, BeatDuration};
 
@@ -53,19 +50,32 @@ fn heard(seen: &Seen, pick: impl Fn(&tutti_ump::Ump) -> Option<u8>) -> Vec<(u64,
         .collect()
 }
 
+/// A clip node declared beside a tap and wired to it, with `events`: the clip's
+/// key, and what the tap hears.
+fn clip_into_tap(
+    s: &mut Session,
+    events: impl IntoIterator<Item = TimedMidiEvent>,
+) -> (tutti_session::Key<MidiClipNode>, Seen) {
+    let (mut d, [seen]) = crate::common::tap_decls(["synth"]);
+    d.extend([NodeDecl::new(
+        "clip",
+        MidiClipConfig::default().events(clip_of(events)),
+    )]);
+    d.extend([Mention::new("clip")
+        .event_output(0)
+        .connect(Mention::new("synth").event_input(0))]);
+    s.patch(d).expect("patches");
+    (s.key::<MidiClipConfig>(&"clip").expect("declared"), seen)
+}
+
 /// A clip on a tap, started and rendered a block, so its note 60 is sounding
 /// (its Note Off is far off).
 fn sounding() -> (Session, tutti_session::Key<MidiClipNode>, Seen) {
     let mut s = offline();
-    let (synth, seen) = tap(&mut s);
-    s.midi()
-        .play_clip(
-            synth,
-            Beat::new(0.0),
-            note(60, MF, Beat::new(0.0), BeatDuration::new(1_000.0)),
-        )
-        .expect("the tap takes MIDI");
-    let clip = s.midi().clip(synth).expect("the target's clip");
+    let (clip, seen) = clip_into_tap(
+        &mut s,
+        note(60, MF, Beat::new(0.0), BeatDuration::new(1_000.0)),
+    );
     let _ = s.update();
     play(&s);
     blocks(&mut s, 1);
@@ -79,15 +89,7 @@ fn sounding() -> (Session, tutti_session::Key<MidiClipNode>, Seen) {
 #[test]
 fn a_clip_written_through_its_target_plays_from_the_next_block() {
     let mut s = offline();
-    let (synth, seen) = tap(&mut s);
-    s.midi()
-        .play_clip(
-            synth,
-            Beat::new(0.0),
-            note(60, MF, Beat::new(0.0), BeatDuration::new(1.0)),
-        )
-        .expect("the tap takes MIDI");
-    let clip = s.midi().clip(synth).expect("the target's clip");
+    let (clip, seen) = clip_into_tap(&mut s, note(60, MF, Beat::new(0.0), BeatDuration::new(1.0)));
     s.set(clip.events().to(clip_of(note(
         64,
         MF,
@@ -341,21 +343,25 @@ fn blocks_adopting_written_values_do_not_allocate() {
         NodeDecl::new("notes", ForkByClone(Count(Arc::clone(&notes)))),
         NodeDecl::new("chords", ForkByClone(Count(Arc::clone(&chords)))),
         NodeDecl::new("harmony", HarmonyConfig::default()),
+        NodeDecl::new(
+            "clip",
+            MidiClipConfig::default().events(clip_of(note(
+                60,
+                MF,
+                Beat::new(0.0),
+                BeatDuration::new(1_000.0),
+            ))),
+        ),
+        Mention::new("clip")
+            .event_output(0)
+            .connect(Mention::new("notes").event_input(0)),
         Mention::new("harmony")
             .event_output(0)
             .connect(Mention::new("chords").event_input(0)),
     ))
     .expect("patches");
-    let note_sink = node_key::<Offline, Count>(&s, "notes");
     let harmony = s.key::<HarmonyConfig>(&"harmony").expect("declared");
-    s.midi()
-        .play_clip(
-            note_sink,
-            Beat::new(0.0),
-            note(60, MF, Beat::new(0.0), BeatDuration::new(1_000.0)),
-        )
-        .expect("the sink takes MIDI");
-    let clip = s.midi().clip(note_sink).expect("the clip");
+    let clip = s.key::<MidiClipConfig>(&"clip").expect("declared");
     let _ = s.update();
     play(&s);
     blocks(&mut s, 2);

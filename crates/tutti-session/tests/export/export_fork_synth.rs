@@ -137,10 +137,10 @@ fn clip_note_on() -> Ump {
     midi::note_on(MidiChannel::FIRST, 60, 0xFFFF)
 }
 
-fn install_clip(session: &mut Session, synth: NodeKey) {
+fn install_clip(session: &mut Session) {
     session
         .midi()
-        .play_clip(synth, Beat::new(0.0), clip())
+        .play_clip(&"synth", Beat::new(0.0), clip())
         .expect("the synth takes a clip");
     let _ = session.update();
 }
@@ -225,8 +225,8 @@ fn assert_live_untouched(session: &mut Session) {
 #[test]
 fn an_exported_polysynth_plays_its_clip() {
     for rate in [RATE, 2.0 * RATE] {
-        let (mut session, synth) = session_with(synth_config());
-        install_clip(&mut session, synth);
+        let (mut session, _) = session_with(synth_config());
+        install_clip(&mut session);
         let planes = render(&mut session, request(rate));
         // Prepared at the render's rate, as the fork is.
         let reference = reference(poly(), rate);
@@ -267,7 +267,7 @@ fn a_param_on_a_synth_reaches_it_and_its_fork() {
                 "the write reaches the live synth's volume cell"
             );
         }
-        install_clip(&mut session, synth.erase());
+        install_clip(&mut session);
         let planes = render(&mut session, request(RATE));
         planes[0].iter().fold(0.0f32, |a, s| a.max(s.abs()))
     };
@@ -289,8 +289,8 @@ fn a_param_on_a_synth_reaches_it_and_its_fork() {
 fn an_exported_soundfont_plays_its_clip() {
     let font = font();
     for rate in [RATE, 2.0 * RATE] {
-        let (mut session, synth) = session_with(sf2_config(&font));
-        install_clip(&mut session, synth);
+        let (mut session, _) = session_with(sf2_config(&font));
+        install_clip(&mut session);
         let planes = render(&mut session, request(rate));
         let reference = reference(sf2(&font), rate);
         assert_note_at_beat_1("SoundFontUnit", rate, &planes, &reference);
@@ -304,7 +304,7 @@ fn an_exported_soundfont_plays_its_clip() {
 #[test]
 fn a_synth_node_export_plays_its_clip() {
     let (mut session, synth) = session_with(synth_config());
-    install_clip(&mut session, synth);
+    install_clip(&mut session);
     let exported = render_stem(&mut session, request(RATE).stem_with(Stem::new(synth)));
     let reference = reference(poly(), RATE);
     assert_note_at_beat_1("PolySynth node export", RATE, &exported, &reference);

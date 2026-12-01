@@ -6,7 +6,7 @@
 use std::net::{SocketAddr, UdpSocket};
 use std::time::Duration;
 
-use crate::common::{blocks, offline, polled, tap};
+use crate::common::{blocks, keys_into, offline, polled, tap};
 use futures_lite::StreamExt;
 use tutti_fixtures::{block_on_within, wait_until};
 use tutti_midi_device::UMP_VERSION;
@@ -289,10 +289,7 @@ fn a_peers_ump_reaches_a_graph_node() {
 #[test]
 fn a_graph_event_reaches_the_peer() {
     let (mut s, net, port) = hosting(Admission::Open);
-    let mut keys = s
-        .midi()
-        .input(net.output_node())
-        .expect("the output takes MIDI");
+    let mut keys = keys_into(&mut s, net.output_node());
     let _ = s.update();
     let mut peer = Peer::new("Laptop", port);
     peer.join();
@@ -322,10 +319,7 @@ fn a_graph_event_reaches_the_peer() {
 #[test]
 fn a_peer_that_joins_is_caught_up_to_what_the_output_said_and_the_others_hear_nothing() {
     let (mut s, net, port) = hosting(Admission::Open);
-    let mut keys = s
-        .midi()
-        .input(net.output_node())
-        .expect("the output takes MIDI");
+    let mut keys = keys_into(&mut s, net.output_node());
     let _ = s.update();
     let mut a = Peer::new("Laptop", port);
     a.join();
@@ -386,7 +380,7 @@ fn a_peer_that_joins_is_caught_up_to_what_the_output_said_and_the_others_hear_no
 #[test]
 fn an_event_with_no_peer_is_counted_refused() {
     let (mut s, net, _) = hosting(Admission::Open);
-    let mut keys = s.midi().input(net.output_node()).unwrap();
+    let mut keys = keys_into(&mut s, net.output_node());
     let _ = s.update();
     keys.note_on(
         Stamp::NextBlock,

@@ -87,7 +87,7 @@ fn a_general_midi_bounce_ends_at_the_rooms_tail_after_the_reverb_is_last_fed() {
     ];
     session
         .midi()
-        .play_clip(unit, Beat::new(0.0), clip)
+        .play_clip(&"unit", Beat::new(0.0), clip)
         .expect("the unit takes a clip");
     let _ = session.update();
 

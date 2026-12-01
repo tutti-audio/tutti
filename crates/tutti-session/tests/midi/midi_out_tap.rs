@@ -8,7 +8,7 @@
 
 use std::sync::Arc;
 
-use crate::common::{MF, Wire, note};
+use crate::common::{MF, Wire, keys_into, note};
 use tutti_buffers::ChannelLayout;
 use tutti_buffers::InterleavedMut;
 use tutti_graph::{EventCapacity, EventTapOptions, TapAlign, UmpAt};
@@ -296,7 +296,7 @@ fn a_note_off_sent_just_before_the_last_handle_drops_reaches_the_sink() {
     let wire = Wire::default();
     let (mut s, sink) = rig(&wire);
     let node = sink.node();
-    let mut keys = s.midi().input(node).expect("the node takes events");
+    let mut keys = keys_into(&mut s, node);
     let _ = s.update();
     let _ = wire.batches();
 

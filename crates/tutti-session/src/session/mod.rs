@@ -28,8 +28,8 @@ mod wiring_tests;
 pub use declared::LeaseError;
 #[cfg(feature = "plugin")]
 pub use declared::PluginPatchError;
-pub(crate) use declared::Role;
 pub use declared::{InletLeaseError, ModTargetError, PatchError, Patched};
+pub(crate) use declared::{Kept, Role};
 pub use event::SessionEvent;
 pub use main_output::MainOutputTopologyStatus;
 #[cfg(feature = "midi")]
@@ -143,7 +143,7 @@ pub struct Session<K: AppKey = &'static str, C: Clock = Offline> {
     /// What the last update read, for the next one's reports.
     pub(crate) reports: Reports,
     /// The session's MIDI declarations and the OS layer under them.
-    pub(crate) midi: MidiPart,
+    pub(crate) midi: MidiPart<K>,
     /// What modulation applied, and the session's own declarations.
     pub(crate) mods: crate::modulation::ModSession,
     /// The disk streamer and the streams the opens landed. Declared before `background`, so it

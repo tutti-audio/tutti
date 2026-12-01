@@ -63,7 +63,7 @@ struct Follower {
     name: &'static str,
     kind: FollowKind,
     follow: fn(&mut Rig),
-    refused_meanwhile: Option<fn(&mut Rig) -> Result<(), MidiError>>,
+    refused_meanwhile: Option<fn(&mut Rig) -> Result<(), MidiError<&'static str>>>,
     still_following: fn(&mut Session) -> bool,
 }
 

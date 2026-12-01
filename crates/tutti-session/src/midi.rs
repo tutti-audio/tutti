@@ -7,10 +7,10 @@
 //! Every piece is wiring. A clip is a `MidiClipNode`, a live input a
 //! an event inlet, each the session's own node fed into its target's event
 //! input through the session's feeds ([`Graph::set_feed`]); a route rule
-//! gives a target ports of the hardware input node. A clip or a live input
-//! outlives its target: a host that re-binds a target to a new node
-//! re-aims them ([`Midi::retarget`]), and removes one with
-//! [`Session::remove`](crate::Session::remove).
+//! gives a target ports of the hardware input node. A target is named by the
+//! app's key: a clip or a live input follows its key when a patch declares it
+//! as another node, goes with it when a patch drops it, and moves between two
+//! keys with [`Midi::retarget`] and [`Midi::retarget_input`].
 //!
 //! [`Phase::MidiOut`]: crate::Phase::MidiOut
 
@@ -41,6 +41,9 @@ use crate::midi_follow::{
     MACHINE_TAP_CAPACITY, MachineFollow, Placed,
 };
 use crate::midi_record::Record;
+use crate::patch::PatchFloat;
+use crate::session::AppKey;
+use crate::session::{Kept, Role};
 use crate::{
     ClockKind, ClockOffset, FollowClock, FollowKind, FollowMachineControl, FollowTempo,
     UnfollowCause,
@@ -48,7 +51,7 @@ use crate::{
 use crate::{EventOutputPort, Key, MidiError, MidiEvent, MidiNodes};
 
 /// What a [`Midi`] call returns: the area's one error.
-type Result<T> = std::result::Result<T, MidiError>;
+type Result<T, K> = std::result::Result<T, MidiError<K>>;
 
 /// Max events drained per chunk into the stack buffer: one frame of clock at
 /// any sane tempo is a handful of events, so this is generous headroom.
@@ -727,20 +730,149 @@ impl<T> MidiRouteRule<T> {
     }
 }
 
-/// One clip: the MPE transform between it and its target. The target is fed
-/// by the transform, which the clip feeds.
+/// One clip: the player, and the MPE transform between it and its target. The
+/// target is fed by the transform, which the clip feeds.
 #[derive(Debug)]
 struct Clip {
+    clip: NodeKey,
     /// The transform node, which is part of the clip's wiring: it goes with
     /// the clip.
     transform: NodeKey,
 }
 
-/// One live input: the target it feeds, and its keys until [`Midi::input`]
-/// hands them out (a take can open the inlet before anyone plays it).
+/// One live input: its inlet node, and its keys until [`Midi::input`] hands
+/// them out (a take can open the inlet before anyone plays it).
 struct Live {
+    node: NodeKey,
     keys: Option<MidiKeys>,
-    target: NodeKey,
+}
+
+/// What the session feeds into the nodes the app declared, by the key each is
+/// declared under: a clip, a live input and the session's own route rules.
+/// [`refeed`](Self::refeed) resolves every key to its node through the patch's
+/// declarations, so a feed follows a key that was declared again as another
+/// node, and goes with a key the patch dropped.
+pub(crate) struct Feeds<K> {
+    clips: BTreeMap<K, Clip>,
+    live: BTreeMap<K, Live>,
+    /// The session's own route rules.
+    rules: BTreeMap<MidiRouteId, MidiRouteRule<K>>,
+    fallback: Option<K>,
+}
+
+impl<K> Default for Feeds<K> {
+    fn default() -> Self {
+        Self {
+            clips: BTreeMap::new(),
+            live: BTreeMap::new(),
+            rules: BTreeMap::new(),
+            fallback: None,
+        }
+    }
+}
+
+impl<K: std::fmt::Debug> std::fmt::Debug for Feeds<K> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Feeds")
+            .field("clips", &self.clips)
+            .field("rules", &self.rules)
+            .field("fallback", &self.fallback)
+            .finish_non_exhaustive()
+    }
+}
+
+impl<K: Ord + Clone> Feeds<K> {
+    /// `node` left the graph: the clip or live input of the session's own it
+    /// was a node of is forgotten (the graph took it out of every feed). A clip
+    /// and its transform go together: the other node of the pair, which the
+    /// caller takes out of the graph too.
+    #[must_use = "the clip's other node is still in the graph"]
+    pub(crate) fn forget_node(&mut self, node: NodeKey) -> Option<NodeKey> {
+        self.live.retain(|_, live| live.node != node);
+        let key = self
+            .clips
+            .iter()
+            .find_map(|(key, c)| (c.clip == node || c.transform == node).then(|| key.clone()))?;
+        let clip = self.clips.remove(&key)?;
+        Some(if clip.clip == node {
+            clip.transform
+        } else {
+            clip.clip
+        })
+    }
+
+    /// Feeds every clip and live input into the node its key names now, and
+    /// drops those whose key the last patch no longer declares (or whose node
+    /// takes no MIDI): their nodes leave the graph, and a [`MidiKeys`] of a
+    /// dropped live input counts what it pushes as lost.
+    pub(crate) fn refeed<F: PatchFloat>(&mut self, kept: &Kept<K, F>, graph: &mut Graph<F>) {
+        self.clips.retain(|key, clip| {
+            let fed = kept.get(key, Role::Node).is_some_and(|target| {
+                graph
+                    .set_feed(
+                        target,
+                        Feeder::Sequencer,
+                        vec![EventOutputPort::new(clip.transform, 0)],
+                    )
+                    .is_ok()
+            });
+            if !fed {
+                let _ = graph.remove(clip.clip);
+                let _ = graph.remove(clip.transform);
+            }
+            fed
+        });
+        self.live.retain(|key, live| {
+            let fed = kept.get(key, Role::Node).is_some_and(|target| {
+                graph
+                    .set_feed(
+                        target,
+                        Feeder::LiveInput,
+                        vec![EventOutputPort::new(live.node, 0)],
+                    )
+                    .is_ok()
+            });
+            if !fed {
+                let _ = graph.remove(live.node);
+            }
+            fed
+        });
+    }
+
+    /// Compiles the session's own route rules onto `inputs`, each target
+    /// resolved through `kept`.
+    pub(crate) fn compile_session_feeds<F: PatchFloat>(
+        &self,
+        kept: &Kept<K, F>,
+        graph: &mut Graph<F>,
+        layout: MidiInputPorts,
+        inputs: &[NodeKey],
+    ) {
+        // Each distinct target key is a number, so the rules compile over
+        // `Copy` targets; a key that names no node takes nothing and still
+        // covers its rule's ports.
+        let mut seen: BTreeMap<&K, usize> = BTreeMap::new();
+        fn number<'k, K: Ord>(seen: &mut BTreeMap<&'k K, usize>, key: &'k K) -> usize {
+            let next = seen.len();
+            *seen.entry(key).or_insert(next)
+        }
+        let rules: Vec<MidiRouteRule<usize>> = self
+            .rules
+            .values()
+            .map(|rule| MidiRouteRule {
+                group: rule.group,
+                channel: rule.channel,
+                targets: rule.targets.iter().map(|k| number(&mut seen, k)).collect(),
+                enabled: rule.enabled,
+            })
+            .collect();
+        let fallback = self.fallback.as_ref().map(|k| number(&mut seen, k));
+        let mut nodes: Vec<Option<NodeKey>> = vec![None; seen.len()];
+        for (key, &at) in &seen {
+            nodes[at] = kept.get(key, Role::Node);
+        }
+        compile_feeds(graph, layout, inputs, &rules, fallback, |at| nodes[at]);
+    }
 }
 
 /// The outputs' latency and offset, a cell the value table names.
@@ -779,11 +911,6 @@ impl Default for MpeCells {
 
 #[derive(Default)]
 pub(crate) struct MidiState {
-    clips: BTreeMap<NodeKey, Clip>,
-    live: BTreeMap<NodeKey, Live>,
-    /// The session's own route rules.
-    rules: BTreeMap<MidiRouteId, MidiRouteRule>,
-    fallback: Option<NodeKey>,
     /// Names the session's own route rules.
     minted: Mint,
     /// Whether a host's last `set_routes` declared any rule or fallback:
@@ -829,9 +956,6 @@ pub(crate) struct MidiState {
 impl std::fmt::Debug for MidiState {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("MidiState")
-            .field("clips", &self.clips)
-            .field("rules", &self.rules)
-            .field("fallback", &self.fallback)
             .field("minted", &self.minted)
             .field("host_routes", &self.host_routes)
             .finish_non_exhaustive()
@@ -872,24 +996,6 @@ impl MidiState {
         &self.mpe.host
     }
 
-    /// `node` left the graph: a clip or live input of the session's own is
-    /// forgotten (the graph took it out of every feed), and a routed sink
-    /// is no longer one. A clip and its transform go together: the other node
-    /// of the pair, which the caller takes out of the graph too.
-    #[must_use = "the clip's other node is still in the graph"]
-    pub(crate) fn forget_node(&mut self, node: NodeKey) -> Option<NodeKey> {
-        self.live.remove(&node);
-        if let Some(clip) = self.clips.remove(&node) {
-            return Some(clip.transform);
-        }
-        let clip = self
-            .clips
-            .iter()
-            .find_map(|(&clip, c)| (c.transform == node).then_some(clip))?;
-        self.clips.remove(&clip);
-        Some(clip)
-    }
-
     /// `Phase::Poll`, for the ports: retires those whose handles were all dropped, takes in
     /// the devices that came and went (each a [`MidiEvent`], and a port that
     /// held one reads it as its [`Presence`](crate::Presence)), sends what the
@@ -928,20 +1034,6 @@ impl MidiState {
         edits.graph || edits.routes
     }
 
-    /// Compiles the session's own route rules onto every input port's input node
-    /// node.
-    pub(crate) fn compile_session_feeds<F: Float>(
-        &mut self,
-        graph: &mut Graph<F>,
-        layout: MidiInputPorts,
-    ) {
-        let inputs = self.input_nodes();
-        let rules = std::mem::take(&mut self.rules);
-        let fallback = self.fallback;
-        compile_feeds(graph, layout, &inputs, rules.values(), fallback, Some);
-        self.rules = rules;
-    }
-
     /// The input nodes of the input ports: none on a session without the OS
     /// MIDI layer.
     pub(crate) fn input_nodes(&self) -> Vec<NodeKey> {
@@ -957,14 +1049,16 @@ impl MidiState {
 
     /// Compiles the session's own routes onto every input node, unless a host
     /// declares them.
-    pub(crate) fn compile_feeds_for<F: Float>(
-        &mut self,
+    pub(crate) fn compile_feeds_for<K: Ord + Clone, F: PatchFloat>(
+        &self,
+        feeds: &Feeds<K>,
+        kept: &Kept<K, F>,
         nodes: Option<&MidiNodes>,
         graph: &mut Graph<F>,
     ) {
         if !self.host_routes {
             let layout = nodes.map_or(MidiInputPorts::FIRST_GROUP, |n| n.input_ports);
-            self.compile_session_feeds(graph, layout);
+            feeds.compile_session_feeds(kept, graph, layout, &self.input_nodes());
         }
     }
 
@@ -1224,9 +1318,13 @@ fn compile_feeds<'r, T: Copy + Ord + 'r, F: Float>(
 /// input's routes and the outputs. [`Session::midi`](crate::Session::midi)
 /// hands it out; what it edits goes out with the next update's commit.
 #[derive(Debug)]
-pub struct Midi<'a, F: Float = f32> {
+pub struct Midi<'a, K, F: PatchFloat = f32> {
     pub(crate) graph: &'a mut Graph<F>,
     pub(crate) state: &'a mut MidiState,
+    /// What the session feeds into the app's nodes, by key.
+    pub(crate) feeds: &'a mut Feeds<K>,
+    /// The nodes the last patch declared: how a key names its node.
+    pub(crate) kept: &'a Kept<K, F>,
     pub(crate) nodes: Option<&'a MidiNodes>,
     /// The transport's settings (the tempo map a follower publishes).
     pub(crate) settings: &'a tutti_timeline::TransportSettings,
@@ -1244,7 +1342,7 @@ pub struct Midi<'a, F: Float = f32> {
     pub(crate) link: Option<&'a crate::midi_link::MidiLink>,
 }
 
-impl<F: Float> Midi<'_, F> {
+impl<K: AppKey, F: PatchFloat> Midi<'_, K, F> {
     /// Retires the ports and sinks whose handles were all dropped, and ends the
     /// ones the graph has rendered past. An input leaves through
     /// [`Ports::retire`](crate::midi_port::Ports), which `update`'s poll runs as
@@ -1283,13 +1381,13 @@ impl<F: Float> Midi<'_, F> {
         }
     }
 
-    /// `target`, if it takes MIDI: it is in the graph with an event input.
-    fn takes_midi(&self, target: NodeKey) -> Result<()> {
-        if self.graph.node_event_inputs(target).is_ok_and(|n| n > 0) {
-            Ok(())
-        } else {
-            Err(MidiError::NoEventInput(target))
-        }
+    /// The node `key` names, if it takes MIDI: it is declared, with an event
+    /// input.
+    fn takes_midi(&self, key: &K) -> Result<NodeKey, K> {
+        self.kept
+            .get(key, Role::Node)
+            .filter(|&node| self.graph.node_event_inputs(node).is_ok_and(|n| n > 0))
+            .ok_or_else(|| MidiError::NoEventInput(key.clone()))
     }
 
     // --- Live input ---
@@ -1316,29 +1414,30 @@ impl<F: Float> Midi<'_, F> {
     ///
     /// A target has one live input and its keys are the inlet's one
     /// producer: they are handed out once. [`tap`](Self::tap) records what
-    /// they play.
+    /// they play. The input follows `target` when a patch declares it again as
+    /// another node, and goes with it when a patch drops it: the keys then
+    /// count what they push as lost.
     ///
     /// # Errors
     ///
-    /// [`MidiError::NoEventInput`] when `target` is not in the graph or takes
-    /// no MIDI; [`MidiError::InstrumentKeys`] when `target` is an instrument
+    /// [`MidiError::NoEventInput`] when `target` is not declared or takes no
+    /// MIDI; [`MidiError::InstrumentKeys`] when `target` is an instrument
     /// with a handle; [`MidiError::InputTaken`] when the keys were handed out
     /// already.
-    pub fn input(&mut self, target: impl Into<NodeKey>) -> Result<MidiKeys> {
-        let target = target.into();
-        let node = self.live_inlet(target)?;
-        self.state
+    pub fn input(&mut self, target: &K) -> Result<MidiKeys, K> {
+        self.live_inlet(target)?;
+        self.feeds
             .live
-            .get_mut(&node)
+            .get_mut(target)
             .and_then(|live| live.keys.take())
-            .ok_or(MidiError::InputTaken(target))
+            .ok_or_else(|| MidiError::InputTaken(target.clone()))
     }
 
-    /// The queue the handle of instrument `target` plays through, if it has a
+    /// The queue the handle of instrument `node` plays through, if it has a
     /// handle.
-    fn instrument_queue(&self, target: NodeKey) -> Option<NodeKey> {
+    fn instrument_queue(&self, node: NodeKey) -> Option<NodeKey> {
         self.graph
-            .feed(target, Feeder::Instrument)
+            .feed(node, Feeder::Instrument)
             .ok()?
             .first()
             .map(|port| port.node())
@@ -1346,31 +1445,31 @@ impl<F: Float> Midi<'_, F> {
 
     /// The node of `target`'s live input, opened with its keys held if it has
     /// none.
-    fn live_inlet(&mut self, target: NodeKey) -> Result<NodeKey> {
-        self.takes_midi(target)?;
-        if let Some((node, _)) = self.fed_by(target, Feeder::LiveInput, &self.state.live) {
-            return Ok(node);
+    fn live_inlet(&mut self, target: &K) -> Result<NodeKey, K> {
+        let node = self.takes_midi(target)?;
+        if let Some(live) = self.feeds.live.get(target) {
+            return Ok(live.node);
         }
-        if self.instrument_queue(target).is_some() {
-            return Err(MidiError::InstrumentKeys(target));
+        if self.instrument_queue(node).is_some() {
+            return Err(MidiError::InstrumentKeys(target.clone()));
         }
-        let (node, keys) = open_keys(self.graph);
-        let node = node.erase();
+        let (inlet, keys) = open_keys(self.graph);
+        let inlet = inlet.erase();
         self.graph
             .set_feed(
-                target,
+                node,
                 Feeder::LiveInput,
-                vec![EventOutputPort::new(node, 0)],
+                vec![EventOutputPort::new(inlet, 0)],
             )
-            .map_err(|_| MidiError::NoEventInput(target))?;
-        self.state.live.insert(
-            node,
+            .map_err(|_| MidiError::NoEventInput(target.clone()))?;
+        self.feeds.live.insert(
+            target.clone(),
             Live {
+                node: inlet,
                 keys: Some(keys),
-                target,
             },
         );
-        Ok(node)
+        Ok(inlet)
     }
 
     // --- Clips ---
@@ -1378,9 +1477,8 @@ impl<F: Float> Midi<'_, F> {
     /// Plays `events` on `target` through its clip, `at` the beat the
     /// events' beat 0 lands on: the clip it has, its events replaced in place
     /// (which ends the notes the old events left sounding), or a new
-    /// [`MidiClipNode`] fed into its event input. A target has one clip; it
-    /// is found again with [`clip`](Self::clip) and emptied with
-    /// [`stop_clip`](Self::stop_clip).
+    /// [`MidiClipNode`] fed into its event input. A target has one clip,
+    /// emptied and removed with [`stop_clip`](Self::stop_clip).
     ///
     /// The events are [`TimedMidiEvent`]s, positioned in beats from the
     /// clip's own start, in any order; the `packets` of a file's
@@ -1397,28 +1495,28 @@ impl<F: Float> Midi<'_, F> {
     /// **A clip does not loop itself**: it plays on the transport's timeline,
     /// so a repeat is the transport's loop
     /// (`session.transport_handle().looping()`) over the beats it
-    /// occupies.
+    /// occupies. The clip follows `target` when a patch declares it again as
+    /// another node, and goes with it when a patch drops it.
     ///
     /// # Examples
     ///
     /// ```ignore
     /// // The melody's beats 0..4, played from bar 3 of 4/4.
-    /// session.midi().play_clip(synth.node(), Beat::new(8.0), melody)?;
+    /// session.midi().play_clip(&"synth", Beat::new(8.0), melody)?;
     /// ```
     ///
     /// # Errors
     ///
-    /// [`MidiError::NoEventInput`] when `target` is not in the graph or takes
+    /// [`MidiError::NoEventInput`] when `target` is not declared or takes
     /// no MIDI; [`MidiError::BeatNotFinite`] when `at`, or an event moved by
     /// it, is not a finite beat (nothing changes); [`MidiError::ClipEvents`]
     /// when the target's clip cannot be written (nothing changes).
     pub fn play_clip(
         &mut self,
-        target: impl Into<NodeKey>,
+        target: &K,
         at: Beat,
         events: impl IntoIterator<Item = TimedMidiEvent>,
-    ) -> Result<()> {
-        let target = target.into();
+    ) -> Result<(), K> {
         self.takes_midi(target)?;
         if !at.get().is_finite() {
             return Err(MidiError::BeatNotFinite(at));
@@ -1427,18 +1525,19 @@ impl<F: Float> Midi<'_, F> {
         let events = events
             .into_iter()
             .map(|e| e.shifted(by).ok_or(MidiError::BeatNotFinite(at)))
-            .collect::<Result<Vec<_>>>()?;
+            .collect::<Result<Vec<_>, K>>()?;
         let events: Arc<ClipEvents> = Arc::new(events.into_iter().collect());
         self.install_clip(target, events)
     }
 
     /// Plays the clip `events` on `target`: the clip it has, replaced in
     /// place, or a new one fed into its event input.
-    fn install_clip(&mut self, target: NodeKey, events: Arc<ClipEvents>) -> Result<()> {
-        let clip = match self.clip(target) {
+    fn install_clip(&mut self, target: &K, events: Arc<ClipEvents>) -> Result<(), K> {
+        let node = self.takes_midi(target)?;
+        let transform = match self.feeds.clips.get(target) {
             Some(clip) => {
-                self.publish_clip(clip, events)?;
-                clip.erase()
+                self.publish_clip(clip.clip, events)?;
+                clip.transform
             }
             None => {
                 let clip = self
@@ -1446,7 +1545,7 @@ impl<F: Float> Midi<'_, F> {
                     .add(MidiClipNode::from(MidiClipConfig::default()));
                 // A clip that cannot take its events is not left in the
                 // graph.
-                if let Err(refused) = self.publish_clip(clip, events) {
+                if let Err(refused) = self.publish_clip(clip.erase(), events) {
                     // `remove` fails only for a key not in the graph, and
                     // this one was added above.
                     let removed = self.graph.remove(clip);
@@ -1468,20 +1567,21 @@ impl<F: Float> Midi<'_, F> {
                     vec![EventOutputPort::new(clip, 0)],
                 );
                 debug_assert!(fed.is_ok(), "the transform just added is in the graph");
-                self.state.clips.insert(clip, Clip { transform });
-                clip
+                self.feeds
+                    .clips
+                    .insert(target.clone(), Clip { clip, transform });
+                transform
             }
         };
         // Set on every call: `set_feed` leaves an unchanged feed (and the
         // edit flag) alone.
-        let transform = self.state.clips[&clip].transform;
         self.graph
             .set_feed(
-                target,
+                node,
                 Feeder::Sequencer,
                 vec![EventOutputPort::new(transform, 0)],
             )
-            .map_err(|_| MidiError::NoEventInput(target))?;
+            .map_err(|_| MidiError::NoEventInput(target.clone()))?;
         Ok(())
     }
 
@@ -1497,124 +1597,94 @@ impl<F: Float> Midi<'_, F> {
     ///
     /// # Errors
     ///
-    /// [`MidiError::NoEventInput`] when `target` is not in the graph or takes
+    /// [`MidiError::NoEventInput`] when `target` is not declared or takes
     /// no MIDI; [`MidiError::ClipEvents`] when the target's clip cannot be
     /// written (nothing changes).
-    pub fn play_track(
-        &mut self,
-        target: impl Into<NodeKey>,
-        track: &crate::LoadedTrack,
-    ) -> Result<()> {
-        let target = target.into();
+    pub fn play_track(&mut self, target: &K, track: &crate::LoadedTrack) -> Result<(), K> {
         self.takes_midi(target)?;
         self.install_clip(target, Arc::clone(&track.events))
     }
 
-    /// Empties `target`'s clip, ending the notes it left sounding. The clip
-    /// stays, to play the next [`play_clip`](Self::play_clip).
+    /// Ends `target`'s clip: its events are emptied, which ends the notes it
+    /// left sounding, and the clip and its MPE transform leave the graph. The
+    /// next [`play_clip`](Self::play_clip) makes a new one.
     ///
     /// # Errors
     ///
     /// [`MidiError::NoClip`] when `target` has none;
-    /// [`MidiError::ClipEvents`] when the clip's events cannot be written.
+    /// [`MidiError::ClipEvents`] when the clip's events cannot be written (it
+    /// is then left as it was).
     #[must_use = "a target with no clip is an error"]
-    pub fn stop_clip(&mut self, target: impl Into<NodeKey>) -> Result<()> {
-        let target = target.into();
-        match self.clip(target) {
-            Some(clip) => self.publish_clip(clip, ClipEvents::default()),
-            None => Err(MidiError::NoClip(target)),
+    pub fn stop_clip(&mut self, target: &K) -> Result<(), K> {
+        let clip = self
+            .feeds
+            .clips
+            .get(target)
+            .ok_or_else(|| MidiError::NoClip(target.clone()))?;
+        self.publish_clip(clip.clip, ClipEvents::default())?;
+        if let Some(clip) = self.feeds.clips.remove(target) {
+            // Both are in the graph unless the app removed one, which left
+            // the other for this call to take.
+            let _ = self.graph.remove(clip.clip);
+            let _ = self.graph.remove(clip.transform);
         }
-    }
-
-    /// Writes `events` as the events of `clip`, through the clip's target.
-    fn publish_clip(
-        &self,
-        clip: Key<MidiClipNode>,
-        events: impl Into<Arc<ClipEvents>>,
-    ) -> Result<()> {
-        self.graph
-            .value_table()
-            .write(clip.events().to(events.into()))
-            .map_err(MidiError::ClipEvents)
-    }
-
-    /// Returns `target`'s clip node, if it has one.
-    #[must_use]
-    pub fn clip(&self, target: impl Into<NodeKey>) -> Option<Key<MidiClipNode>> {
-        let target = target.into();
-        self.graph
-            .feed(target, Feeder::Sequencer)
-            .ok()?
-            .iter()
-            .find_map(|s| {
-                self.state
-                    .clips
-                    .iter()
-                    .find_map(|(&clip, c)| (c.transform == s.node()).then_some(clip))
-            })
-            .map(Key::new)
-    }
-
-    /// The node of `ours` that `feeder` feeds `target` with: the feed is
-    /// the truth (a host's `Graph::move_feeds` moves it).
-    fn fed_by<'s, V>(
-        &self,
-        target: NodeKey,
-        feeder: Feeder,
-        ours: &'s BTreeMap<NodeKey, V>,
-    ) -> Option<(NodeKey, &'s V)> {
-        self.graph
-            .feed(target, feeder)
-            .ok()?
-            .iter()
-            .find_map(|s| ours.get_key_value(&s.node()))
-            .map(|(&node, v)| (node, v))
-    }
-
-    /// Feeds clip `node` (one this session made) into `target` in place of
-    /// the target it fed: a host whose target was re-bound to a new node keeps
-    /// its clip. A target takes one clip: one it had is no longer fed. A live
-    /// input moves with [`retarget_input`](Self::retarget_input).
-    ///
-    /// # Errors
-    ///
-    /// [`MidiError::NoEventInput`] when `target` is not in the graph or takes
-    /// no MIDI; [`MidiError::NotSessionMidi`] when `node` is not a clip of
-    /// this session's.
-    pub fn retarget(&mut self, node: impl Into<NodeKey>, target: impl Into<NodeKey>) -> Result<()> {
-        let node = node.into();
-        let target = target.into();
-        self.takes_midi(target)?;
-        let Some(clip) = self.state.clips.get(&node) else {
-            return Err(MidiError::NotSessionMidi(node));
-        };
-        let transform = clip.transform;
-        self.refeed(transform, target, Feeder::Sequencer);
         Ok(())
     }
 
-    /// Feeds the live input of `from` into `to` in place of it, a host's
-    /// re-bind of the target (`from` may be gone from the graph already): the
-    /// same inlet and keys, now playing `to`. A target takes one live input:
-    /// one `to` had is no longer fed.
+    /// Writes `events` as the events of `clip`.
+    fn publish_clip(&self, clip: NodeKey, events: impl Into<Arc<ClipEvents>>) -> Result<(), K> {
+        self.graph
+            .value_table()
+            .write(Key::<MidiClipNode>::new(clip).events().to(events.into()))
+            .map_err(MidiError::ClipEvents)
+    }
+
+    /// Moves `from`'s clip to `to`, which hears it from now on and `from`
+    /// hears no more. A target takes one clip: one `to` had is no longer fed.
+    /// A live input moves with [`retarget_input`](Self::retarget_input).
+    ///
+    /// A key declared again as another node needs neither: its clip and live
+    /// input follow it. This moves them between two keys.
     ///
     /// # Errors
     ///
-    /// [`MidiError::NoEventInput`] when `to` is not in the graph or takes no
+    /// [`MidiError::NoEventInput`] when `to` is not declared or takes no
+    /// MIDI; [`MidiError::NoClip`] when `from` has no clip.
+    pub fn retarget(&mut self, from: &K, to: &K) -> Result<(), K> {
+        let node = self.takes_midi(to)?;
+        let clip = self
+            .feeds
+            .clips
+            .remove(from)
+            .ok_or_else(|| MidiError::NoClip(from.clone()))?;
+        self.refeed(clip.transform, node, Feeder::Sequencer);
+        // What `to` had is fed no more: its clip and transform leave.
+        if let Some(old) = self.feeds.clips.insert(to.clone(), clip) {
+            let _ = self.graph.remove(old.clip);
+            let _ = self.graph.remove(old.transform);
+        }
+        Ok(())
+    }
+
+    /// Moves the live input of `from` to `to`: the same inlet and keys, now
+    /// playing `to`. A target takes one live input: one `to` had is no longer
+    /// fed.
+    ///
+    /// # Errors
+    ///
+    /// [`MidiError::NoEventInput`] when `to` is not declared or takes no
     /// MIDI; [`MidiError::NoLiveInput`] when `from` has no live input.
-    pub fn retarget_input(
-        &mut self,
-        from: impl Into<NodeKey>,
-        to: impl Into<NodeKey>,
-    ) -> Result<()> {
-        let from = from.into();
-        let to = to.into();
-        self.takes_midi(to)?;
-        let Some((&node, live)) = self.state.live.iter_mut().find(|(_, l)| l.target == from) else {
-            return Err(MidiError::NoLiveInput(from));
-        };
-        live.target = to;
-        self.refeed(node, to, Feeder::LiveInput);
+    pub fn retarget_input(&mut self, from: &K, to: &K) -> Result<(), K> {
+        let node = self.takes_midi(to)?;
+        let live = self
+            .feeds
+            .live
+            .remove(from)
+            .ok_or_else(|| MidiError::NoLiveInput(from.clone()))?;
+        self.refeed(live.node, node, Feeder::LiveInput);
+        if let Some(old) = self.feeds.live.insert(to.clone(), live) {
+            let _ = self.graph.remove(old.node);
+        }
         Ok(())
     }
 
@@ -1652,13 +1722,13 @@ impl<F: Float> Midi<'_, F> {
     /// [`MidiError::TwoRouteDeclarers`] while a host's `set_routes` declares
     /// the routes, and [`MidiError::NoEventInput`] naming a target that is not
     /// in the graph or takes no MIDI. Nothing changes.
-    pub fn route(&mut self, rule: MidiRouteRule) -> Result<MidiRouteId> {
+    pub fn route(&mut self, rule: MidiRouteRule<K>) -> Result<MidiRouteId, K> {
         self.own_may_declare()?;
-        for &target in &rule.targets {
+        for target in &rule.targets {
             self.takes_midi(target)?;
         }
         let id = MidiRouteId::mint(&self.state.minted);
-        self.state.rules.insert(id, rule);
+        self.feeds.rules.insert(id, rule);
         self.compile_session_routes();
         Ok(id)
     }
@@ -1669,8 +1739,8 @@ impl<F: Float> Midi<'_, F> {
     ///
     /// [`MidiError::NoSuchRoute`] when there is no rule `id` (removed already, or
     /// never added); nothing changes.
-    pub fn unroute(&mut self, id: MidiRouteId) -> Result<()> {
-        if self.state.rules.remove(&id).is_none() {
+    pub fn unroute(&mut self, id: MidiRouteId) -> Result<(), K> {
+        if self.feeds.rules.remove(&id).is_none() {
             return Err(MidiError::NoSuchRoute(id));
         }
         self.compile_session_routes();
@@ -1686,18 +1756,17 @@ impl<F: Float> Midi<'_, F> {
     /// [`set_routes`](Self::set_routes) declares the routes, and
     /// [`MidiError::NoEventInput`] naming a fallback that is not in the graph
     /// or takes no MIDI. Nothing changes.
-    pub fn set_route_fallback(&mut self, fallback: Option<impl Into<NodeKey>>) -> Result<()> {
+    pub fn set_route_fallback(&mut self, fallback: Option<&K>) -> Result<(), K> {
         self.own_may_declare()?;
-        let fallback = fallback.map(Into::into);
         if let Some(target) = fallback {
             self.takes_midi(target)?;
         }
-        self.state.fallback = fallback;
+        self.feeds.fallback = fallback.cloned();
         self.compile_session_routes();
         Ok(())
     }
 
-    fn own_may_declare(&self) -> Result<()> {
+    fn own_may_declare(&self) -> Result<(), K> {
         if self.state.host_routes {
             Err(MidiError::TwoRouteDeclarers(RouteDeclarer::Host))
         } else {
@@ -1717,8 +1786,8 @@ impl<F: Float> Midi<'_, F> {
         if self.state.host_routes {
             return;
         }
-        let layout = self.input_ports();
-        self.state.compile_session_feeds(self.graph, layout);
+        self.state
+            .compile_feeds_for(self.feeds, self.kept, self.nodes, self.graph);
     }
 
     /// Routes `input` (a `MidiInputNode`: one event output per channel and
@@ -1753,7 +1822,7 @@ impl<F: Float> Midi<'_, F> {
         rules: impl IntoIterator<Item = &'r MidiRouteRule<T>>,
         fallback: Option<T>,
         resolve: impl Fn(T) -> Option<NodeKey>,
-    ) -> Result<()> {
+    ) -> Result<(), K> {
         let input = input.into();
         if !self
             .graph
@@ -1762,7 +1831,7 @@ impl<F: Float> Midi<'_, F> {
         {
             return Err(MidiError::NotAnInput(input));
         }
-        if !self.state.rules.is_empty() || self.state.fallback.is_some() {
+        if !self.feeds.rules.is_empty() || self.feeds.fallback.is_some() {
             return Err(MidiError::TwoRouteDeclarers(RouteDeclarer::Session));
         }
         let rules: Vec<&MidiRouteRule<T>> = rules.into_iter().collect();
@@ -1820,28 +1889,28 @@ impl<F: Float> Midi<'_, F> {
     ///
     /// # Errors
     ///
-    /// [`MidiError::NoEventInput`] when `target` is not in the graph or takes no MIDI,
+    /// [`MidiError::NoEventInput`] when `target` is not declared or takes no MIDI,
     /// [`MidiError::NoLiveInput`] when it is no instrument and has no live input
     /// yet, and [`MidiError::Tap`] when the live input's port is gone from the graph.
     pub fn tap(
         &mut self,
-        target: impl Into<NodeKey>,
+        target: &K,
         capacity: tutti_graph::EventCapacity,
-    ) -> Result<EventTapReader> {
-        let target = target.into();
-        self.takes_midi(target)?;
-        let node = if let Some(queue) = self.instrument_queue(target) {
+    ) -> Result<EventTapReader, K> {
+        let node = self.takes_midi(target)?;
+        let source = if let Some(queue) = self.instrument_queue(node) {
             queue
         } else {
-            self.fed_by(target, Feeder::LiveInput, &self.state.live)
-                .map(|(node, _)| node)
-                .ok_or(MidiError::NoLiveInput(target))?
+            self.feeds
+                .live
+                .get(target)
+                .map(|live| live.node)
+                .ok_or_else(|| MidiError::NoLiveInput(target.clone()))?
         };
-        let source = EventOutputPort::new(node, 0);
         self.graph
             .taps()
             .open_event(
-                source,
+                EventOutputPort::new(source, 0),
                 EventTapOptions::new(capacity).align(tutti_graph::TapAlign::Raw),
             )
             .map_err(MidiError::Tap)
@@ -1850,7 +1919,7 @@ impl<F: Float> Midi<'_, F> {
     // --- Holding what is played ---
 
     /// Opens a [`HeldReader`](crate::HeldReader) on `instrument`'s main event input
-    /// ([`Key::event_input`](crate::Key::event_input) 0): the keys and
+    /// (event input 0): the keys and
     /// controllers held there, of everything it hears with every source
     /// merged. It rides an event tap of `capacity` events
     /// ([`EventCapacity`](tutti_graph::EventCapacity), as for
@@ -1864,17 +1933,18 @@ impl<F: Float> Midi<'_, F> {
     ///
     /// # Errors
     ///
-    /// [`MidiError::Tap`] when `instrument` is not in the graph or has no
+    /// [`MidiError::NoEventInput`] when `instrument` is not declared or has no
     /// event input; nothing is opened.
-    pub fn held<N: ?Sized>(
+    pub fn held(
         &mut self,
-        instrument: Key<N>,
+        instrument: &K,
         capacity: tutti_graph::EventCapacity,
-    ) -> Result<crate::HeldReader> {
+    ) -> Result<crate::HeldReader, K> {
+        let node = self.takes_midi(instrument)?;
         self.graph
             .taps()
             .open_event(
-                instrument.event_input(0),
+                crate::EventInputPort::new(node, 0),
                 EventTapOptions::new(capacity).align(tutti_graph::TapAlign::Raw),
             )
             .map(crate::HeldReader::new)
@@ -1890,7 +1960,7 @@ impl<F: Float> Midi<'_, F> {
         input: NodeKey,
         group: MidiGroup,
         capacity: tutti_graph::EventCapacity,
-    ) -> Result<EventTapReader> {
+    ) -> Result<EventTapReader, K> {
         if !self.state.is_input_node(input) {
             return Err(MidiError::NotAnInput(input));
         }
@@ -1909,7 +1979,7 @@ impl<F: Float> Midi<'_, F> {
 
     /// A tap on what the session's sync node sends, for a clock follower to tell
     /// its source from the session's own clock.
-    fn sent_tap(&mut self) -> Result<Option<EventTapReader>> {
+    fn sent_tap(&mut self) -> Result<Option<EventTapReader>, K> {
         let Some(nodes) = self.nodes else {
             return Ok(None);
         };
@@ -1979,7 +2049,7 @@ impl<F: Float> Midi<'_, F> {
     /// [`MidiError::Tap`] when the tap cannot open because the host removed the node, and
     /// [`MidiError::TempoSourceTaken`] while a Beat Clock
     /// [`follow_clock`](Self::follow_clock) publishes the tempo. Nothing changes.
-    pub fn follow_tempo(&mut self, follow: FollowTempo) -> Result<()> {
+    pub fn follow_tempo(&mut self, follow: FollowTempo) -> Result<(), K> {
         if self
             .state
             .clock
@@ -2004,7 +2074,7 @@ impl<F: Float> Midi<'_, F> {
     /// # Errors
     ///
     /// [`MidiError::NotFollowing`] when nothing is followed.
-    pub fn unfollow_tempo(&mut self) -> Result<()> {
+    pub fn unfollow_tempo(&mut self) -> Result<(), K> {
         self.state.follow.take().ok_or(MidiError::NotFollowing)?;
         let event = self.ended(FollowKind::Tempo);
         self.state.follow_events.push(event);
@@ -2092,7 +2162,7 @@ impl<F: Float> Midi<'_, F> {
     /// [`MidiError::Tap`] when the tap cannot open because the host removed the node, and
     /// [`MidiError::TempoSourceTaken`] for a Beat Clock follow while
     /// [`follow_tempo`](Self::follow_tempo) is active. Nothing changes.
-    pub fn follow_clock(&mut self, follow: FollowClock) -> Result<()> {
+    pub fn follow_clock(&mut self, follow: FollowClock) -> Result<(), K> {
         if follow.kind() == ClockKind::BeatClock && self.state.follow.is_some() {
             return Err(MidiError::TempoSourceTaken);
         }
@@ -2128,7 +2198,7 @@ impl<F: Float> Midi<'_, F> {
     /// # Errors
     ///
     /// [`MidiError::NotFollowingClock`] when no clock is followed.
-    pub fn unfollow_clock(&mut self) -> Result<()> {
+    pub fn unfollow_clock(&mut self) -> Result<(), K> {
         let clock = self
             .state
             .clock
@@ -2201,7 +2271,7 @@ impl<F: Float> Midi<'_, F> {
     /// [`MidiError::GroupNotHeard`] for a Group the input does not hear, and
     /// [`MidiError::Tap`] when the tap cannot open because the host removed the node.
     /// Nothing changes.
-    pub fn follow_machine_control(&mut self, follow: FollowMachineControl) -> Result<()> {
+    pub fn follow_machine_control(&mut self, follow: FollowMachineControl) -> Result<(), K> {
         let tap = self.follow_tap(follow.input(), follow.group(), MACHINE_TAP_CAPACITY)?;
         let sent = self.sent_tap()?;
         self.state.machine = Some(MachineFollow::new(
@@ -2219,7 +2289,7 @@ impl<F: Float> Midi<'_, F> {
     /// # Errors
     ///
     /// [`MidiError::NotFollowingMachineControl`] when nothing is followed.
-    pub fn unfollow_machine_control(&mut self) -> Result<()> {
+    pub fn unfollow_machine_control(&mut self) -> Result<(), K> {
         self.state
             .machine
             .take()

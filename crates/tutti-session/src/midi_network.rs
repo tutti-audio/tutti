@@ -821,7 +821,7 @@ impl Net {
     }
 }
 
-impl<F: Float> crate::Midi<'_, F> {
+impl<K: crate::AppKey, F: crate::patch::PatchFloat> crate::Midi<'_, K, F> {
     /// Opens the Client `request`: binds its socket, sends its Invitation and
     /// returns at once. The Host's answer, and who joins, leaves or fails, are
     /// [`NetworkEvent`]s of the next updates.
@@ -837,7 +837,7 @@ impl<F: Float> crate::Midi<'_, F> {
     pub fn open_network_client(
         &mut self,
         request: OpenClient,
-    ) -> Result<MidiNetwork<Client>, MidiError> {
+    ) -> Result<MidiNetwork<Client>, MidiError<K>> {
         let executor = self.executor.upgrade().ok_or(MidiError::NetworkShutDown)?;
         let identity = request.identity;
         Ok(self.adopt(request.spawn(&executor)?, identity))
@@ -849,7 +849,10 @@ impl<F: Float> crate::Midi<'_, F> {
     /// # Errors
     ///
     /// As [`open_network_client`](Self::open_network_client).
-    pub fn open_network_host(&mut self, request: OpenHost) -> Result<MidiNetwork<Host>, MidiError> {
+    pub fn open_network_host(
+        &mut self,
+        request: OpenHost,
+    ) -> Result<MidiNetwork<Host>, MidiError<K>> {
         let executor = self.executor.upgrade().ok_or(MidiError::NetworkShutDown)?;
         let identity = request.identity;
         Ok(self.adopt(request.spawn(&executor)?, identity))

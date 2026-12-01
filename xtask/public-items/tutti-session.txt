@@ -348,7 +348,6 @@ fn load_soundfont::LoadedSoundFont::asset
 fn load_soundfont::LoadedSoundFont::changed
 fn load_soundfont::LoadedSoundFont::font
 fn load_soundfont::Session::load_soundfont
-fn midi::Midi::clip
 fn midi::Midi::clock_error
 fn midi::Midi::follow_clock
 fn midi::Midi::follow_machine_control
