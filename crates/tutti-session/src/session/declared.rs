@@ -1305,7 +1305,7 @@ impl<K: AppKey, C: Clock> Session<K, C> {
     }
 
     /// The nodes the session owns, which a patch's wires name by a
-    /// [`SessionEnd`].
+    /// [`SessionEnd`](crate::SessionEnd).
     pub(crate) fn session_nodes(&self) -> SessionNodes {
         SessionNodes {
             click: self.transport.click,
