@@ -308,6 +308,7 @@ struct topology::Speakers
 struct wave::Wave
 trait edge::Sink
 trait edge::Source
+trait reads_as::ReadsAs
 trait sample::Float
 trait sample::OverFloat
 trait sample::Sample

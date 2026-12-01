@@ -1,6 +1,7 @@
 //! `tutti_sampler::Clip`, a placed sample that is a graph node as it stands.
 
 use crate::offline::offline_48k;
+use std::sync::Arc;
 use tutti_buffers::ChannelLayout;
 use tutti_buffers::Interleaved;
 use tutti_buffers::InterleavedMut;
@@ -49,7 +50,7 @@ fn wire(s: &mut Session, clip: NodeKey) {
 fn a_clip_starts_on_its_beat_at_its_gain() {
     let mut s = offline_48k();
     let clip = s.graph().add(
-        Clip::new(level(0.5))
+        Clip::new(Arc::new(level(0.5)))
             .and_then(|c| c.channels(ChannelLayout::STEREO))
             .expect("a placeable wave")
             .at(Beat::new(1.0))
@@ -67,7 +68,7 @@ fn a_clip_starts_on_its_beat_at_its_gain() {
     // The clip's gain is a scalar on the wave's level: half of the unscaled.
     let (mut full, _) = (offline_48k(), ());
     let whole = full.graph().add(
-        Clip::new(level(0.5))
+        Clip::new(Arc::new(level(0.5)))
             .and_then(|c| c.channels(ChannelLayout::STEREO))
             .unwrap()
             .at(Beat::new(1.0)),
@@ -91,8 +92,8 @@ fn a_clip_is_as_wide_as_its_wave_unless_placed() {
         let node = s.graph().add(clip);
         s.graph().node_buses(node).expect("in the graph").1.width()
     };
-    assert_eq!(outputs(&mut s, Clip::new(level(0.5)).unwrap()), 1);
-    let wide = Clip::new(level(0.5))
+    assert_eq!(outputs(&mut s, Clip::new(Arc::new(level(0.5))).unwrap()), 1);
+    let wide = Clip::new(Arc::new(level(0.5)))
         .unwrap()
         .channels(ChannelLayout::STEREO)
         .unwrap();
