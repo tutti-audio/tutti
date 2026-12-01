@@ -119,8 +119,25 @@ std only. A rule the compiler already enforces is not a gate.
 - **Never weaken a test to make it pass.** Fix the bug, or report the failure and its
   cause.
 - **Never compare a render against another render.** Pin an analytic figure or an
-  invariant. No migration tests (old against new) and no test-only seams.
-- The spec is the oracle: nothing is pinned against another implementation.
+  invariant. No migration tests (old against new) and no test-only seams: a `testing`
+  module holds helpers, fakes and rigs built on the public API, never a read door into
+  production state or a new `pub fn` on a production type.
+- **A test depends on nothing outside its own construction:** no uptime or boot clock,
+  process name, or device, port or loopback pair another test or package shares. A test
+  loads only a plugin the repo builds (`tutti-shared-plugin`, its VST3 twin, the SDK
+  samples, the probes) or a unit the OS ships (Apple's AUs): no env override of a plugin
+  directory, no path into a user's plugin folders. A randomized test uses a fixed seed
+  and an inline PRNG.
+- **A guarantee a doc or comment states has a test that fails when the code stops giving
+  it**, and a loom model fails when a fence or ordering it relies on is weakened. A
+  rewrite keeps the old test's oracle. A test that supersedes others deletes them in the
+  same PR; a PR that deletes tests names the test that now covers each.
+- **Look for a helper before writing one** (test or not): a helper that repeats another is
+  a missing constructor or fixture, so add that.
+- The spec is the oracle: nothing is pinned against another implementation. No spec
+  feature is declined by choice: it is covered (a tagged test passed), missing (work to
+  do) or not applicable where the spec rules it out, with the citation. A cleanup deletes
+  duplication, never a spec capability (opcode, extension, interface) that looks unused.
 
 ## Code rules
 
@@ -133,12 +150,13 @@ std only. A rule the compiler already enforces is not a gate.
   plain node is `ForkByClone` or `Unforkable`. The crate docs' "Writing a node" is the
   guide.
 - A node is `Node<F>` for any `F`. It reads params as `&[F]` lanes or `F::from_unit` cells,
-  and its state is `F`. An f32 graph and an f64 graph never mix except through
-  `Bridged<G, N>`.
+  and its state is `F`. An f32 graph and an f64 graph never mix.
 - `Shape::tail` is a ceiling. A node whose ring-out follows its params narrows it per block
   with `Io::report_tail`, covering the ring-out and erring long. A finite ceiling past
   `MAX_NODE_TAIL` counts as unbounded; nothing clamps it.
 - Musical delay is not latency: report only processing latency.
+- A param is smoothed by the graph or by its node, never both; a node that smooths its
+  own params marks those rows whole.
 - Nodes communicate only through ports. Two nodes sharing mutable state outside the graph
   are unordered on the parallel executor: share through an edge, or make it one node.
 - A cheap node declares its cost (`Shape::cost`); one that declares none is `Heavy`.
@@ -171,6 +189,8 @@ std only. A rule the compiler already enforces is not a gate.
   renders a session wire for another reason wires `.unfaded()`.
 - An inlet whose rate is not the graph's is refused, never resampled.
 - An app reads the playhead through `Session::playhead()`.
+- A fact has one reading: one cell, one type. An event about a fact is the change of that
+  reading, never a second source.
 - An app writes a value one way: `Session::set` (or `Values::set`) over an assignment built
   from a target, and reads it with `get`; a new `pub fn set_*` on the session is refused
   (`cargo xtask check-values`, whose baseline only shrinks).
@@ -189,6 +209,8 @@ std only. A rule the compiler already enforces is not a gate.
   `VecDeque` whose room a `with_capacity` or `reserve` elsewhere promises. An owned item a
   full collection refuses comes back to the caller (`push_within_capacity`), never drops
   there. Test nodes follow the same rule.
+- Every loop on the audio thread (a search, a peak scan, a drain) has a bound fixed when
+  the node is built.
 - The audio thread never calls `tracing`, `log` or a print macro: a subscriber may
   allocate, lock or write a file. What it reports is a count an app can act on, and what
   it logs goes only through `Io::log`.
@@ -214,7 +236,9 @@ std only. A rule the compiler already enforces is not a gate.
   executor, which the app never sees. A blocking OS wait or a priority loop is
   `Executor::spawn_dedicated`; a future keeps a `Timer`, never an `Executor`.
 - Nothing else starts an OS thread: `clippy.toml`'s `disallowed-methods` refuses
-  `std::thread` starts and `tutti_platform::spawn_named`. The starts that stay (the
+  `std::thread` starts and `tutti_platform::spawn_named`. A component never decides "no
+  executor, so run inline": an `Executor` is a required argument below the session, which
+  creates the one executor; shipped code below it creates none. The starts that stay (the
   platform's own, the graph's render workers, the engine's deviceless clock, the CoreMIDI
   hub) carry an `#[expect]` with their reason; test code allows the lint at its root.
 
@@ -258,6 +282,10 @@ stated where the value is declared:
 - New lock-free or `unsafe` runtime structure goes in `tutti-rt`, with a loom model that
   runs the shipped code. The publish cell is the `arc-lend` crate from its own repository
   (github.com/tutti-audio/arc-lend); a change to it is made there.
+- Required low-level handling (bit positions, manual buffers, index loops) lives once,
+  small, behind a narrow interface; callers are idiomatic and never repeat its shape. A
+  hot kernel may stay an index loop as one named function.
+- A C string or array read out of a foreign struct is bounded by the field's size.
 - Store-load pairs use `SeqCst` fences, not `SeqCst` accesses.
 - A platform difference sits behind one seam: the `cfg` chooses a platform module, never
   each item.
@@ -269,7 +297,8 @@ touched.
 
 - A reading the audio thread writes and any thread reads is a `tutti_rt::Gauge<U>` (latest
   value) or `Counter<U>` (a cumulative count that saturates); a count with many writers is
-  a `Tally<U>`. A count of lost events is a `Counter<Losses>` (`tutti_units::Losses`).
+  a `Tally<U>`. A count of lost events is a `Counter<Losses>` (`tutti_units::Losses`):
+  cumulative, never reset on read.
 - A refusable push returns `tutti_rt::PushError { Full, Disconnected }`.
 - A thread's wake-up is `tutti_rt::parker()`: any number of `Unparker`s unpark one
   `Parker`. A future's wake-up is a `tutti_rt::Bell` from the session's `Bells`: the audio
@@ -284,7 +313,8 @@ touched.
   one word is an `AtomicCell`; an atomic float is `atomic_float::AtomicF32`/`AtomicF64`.
 - A value the audio thread reads whole is a `tutti_rt::AtomicCell<T>` over an `AtomicWord`
   (`atomic_word!`); a node declares it in `declare_params!`'s `settings` block.
-- An id type is written with `tutti_rt::id!` and minted from a `tutti_rt::Mint`.
+- An id type is written with `tutti_rt::id!` and minted from a `tutti_rt::Mint`, never a
+  bare atomic counter.
 - A parameter's id is a `tutti_units::ParamId`; a channel's index is a
   `tutti_buffers::ChannelIndex`; a meter's attack and release are a `tutti_units::Ballistics`.
 - Time and layout have one type each: `tutti_music::LoopRange` for a loop,
@@ -307,9 +337,10 @@ touched.
   owner stops after one panic), never a bare `catch_unwind`. A producer that stops for good
   raises a `tutti_rt::FaultLatch`, which its consumer reads after draining.
 - A request raised on one thread and taken on another is a `tutti_rt::AtomicRequestFlags`
-  bit, not an `AtomicBool` each. A field reached only through `&mut` in a `Sync` owner is a
-  `tutti_rt::Exclusive`, not a lock.
+  bit (`raise`, `take`), never a hand `AtomicBool` `store(true)`/`swap(false)`. A field
+  reached only through `&mut` in a `Sync` owner is a `tutti_rt::Exclusive`, not a lock.
 - The one pseudo-random generator is `tutti_rt::SplitMix64`.
+- A panic's text is `tutti_platform::panic_message`, never a local downcast.
 - A file tutti writes goes through `tutti_platform::Staged` (a temporary beside the
   target, committed by rename) to a `WriteTarget`; never `File::create` on the target.
 - A plugin call that can be lost answers its own typed `Lost`, never a default value or
@@ -327,11 +358,19 @@ touched.
 - Measurements are not controls: `Confidence`, `Correlation` and `StereoBalance` are readings.
 - Types stop at C ABI, IPC and wire boundaries; say why in a comment there.
 - Add a unit only for a distinct range or a distinct algebra.
+- Private helpers, private fields and test and bench data take the unit too; coefficients,
+  poles, state and samples stay `F`. No `_f32`/`_f64` twin, and no wording or tolerance
+  that justifies code by f32 rounding: an f64 result asserts with f64 tolerances, or
+  `assert_eq!` where exact.
 - A quantity has one width: continuous units are `f64`, positions and counts are integers.
   Data is generic over the graph's `F`. A quantity becomes data only through `F::from_unit(u)`,
   `F::lit(x)` for a literal, a kernel's `Design::of` (a figure it computes, a coefficient or
   pole, crosses with `F::from_design`), or the graph's lane render;
-  `cargo xtask check-width` holds it.
+  `cargo xtask check-width` holds it. The float is named once where it is chosen (the
+  graph, the session, a standalone construction or test rig); inside generic code
+  `foo::<F>()` is fine. Never `as f32` at a call site, per-field `F::from_f64`, or a
+  turbofish added to rescue inference.
+
 ### Range-checked values
 
 - A range-checked type has the `MidiChannel` shape: `new(raw) -> Option` (never clamps),
@@ -343,6 +382,8 @@ touched.
   crate-local macro; a hand-written one moves to it when its file is touched.
 - The `ranged!` raw for a continuous range is `f64`; an integer range stays its integer raw
   (MIDI words, counts).
+- A value type that is not `ranged!` (a range, an arc, a curve parameter) also refuses
+  NaN and infinity in `new`, with a test.
 - Make a wrong value unwritable before adding a runtime check for it.
 
 ### Edges and buffers
@@ -360,8 +401,8 @@ touched.
   truncated.
 - Every `Source::pull` answers `Starved` (not yet) or `Ended` (never again) correctly, and
   `Failed` only after the frames before it.
-- A width change between data is the user's: `Bridged` in a graph, std `From`/`as` on app
-  buffers, the decode width chosen at load. tutti never converts float data on its own; a
+- A width change between data is the user's: std `From`/`as` on app buffers, the decode
+  width chosen at load. tutti never converts float data on its own; a
   plugin that can't take `F` is an error carrying the plugin.
 - A copy out of the graph is a tap (`TapReader`, `EventTapReader`), a copy in is an inlet.
   Both count what they lose and never block.
@@ -375,6 +416,11 @@ touched.
 - A plugin load, state save or restore, and preset load is a value split by where the plugin
   runs: `InProcess` runs on main (`run(main)`), `OutOfProcess` is a `Send` future the IPC
   reply fills. A reload is the app's composition (`Session::swap_plugin`'s "Reloading").
+  Both hostings behave the same: a difference the process boundary forces is visible in
+  the types (a method on one arm, an error split into "the plugin said" and "could not
+  reach"), never a doc sentence. A new behaviour gets a parity case that runs in both, and
+  a bound only one hosting uses stays off the shared trait. Public names say
+  in-process/out-of-process.
 - `tutti_plugin_types::bundle` is the only code that knows a bundle's layout. Build a VST3
   UID with `inline_uid`.
 - **The plugin contract** (`testing/tutti-plugin-contract`) runs the same cases against
@@ -397,8 +443,38 @@ touched.
   `tutti-measure`); a node file holds only the `Node` adapter.
 - A new trait states its boundary in one sentence without "and".
 - A method that answers "not for this kind" (`None`, `false`, ignored), or an `unreachable!`
-  that says two tags agree, means two kinds share a type: see `docs/style-guide.md` T19
-  before adding a tag, and before splitting.
+  that says two tags agree, means two kinds share a type. An enum is for closed data
+  alternatives consumed whole, never for choosing behaviour across methods, and a `bool` or
+  `Option` that joins two causes is two variants: see `docs/style-guide.md` T19 (the tells
+  and the one-row-per-kind method) before adding a tag, and before splitting.
+- A refactor deletes the shape it replaces in the same PR: no twin type, no pass that only
+  converts, no bag struct built once and destructured once, no fact copied into several
+  owners. Design the end-state data first.
+- Where data flow is complex (the graph's compile and edit, reconcilers, converters), write
+  pure value-to-value functions, iterator chains, `Result` propagation and typed ids, with
+  no placeholder patched afterwards and no `as usize` indexing. DSP and render stay
+  imperative inside.
+- Judge a big struct by whether its fields share one abstraction level, not by count: fold
+  bookkeeping (counters, flags, caches) into the part that owns it.
+- An item only its own tests or doc links use is deleted and its test asserts through the
+  surviving API; a trait method duplicated across impls leaves the trait.
+- No `#[doc(hidden)]` on a public item or a `pub use`: an item is public or private.
+- A PR that changes public items regenerates `xtask/public-items` (`cargo xtask
+  write-public-items`). At a split, trace each caller and fix the caller rather than widen
+  the item.
+- Persistent types derive `Serialize`/`Deserialize` behind an opt-in `serde` feature and the
+  app picks the format and medium. A shipped crate has no `save(path)`/`load(path)`, no file
+  format of its own and no format crate (`serde_json`) as a normal dependency; a version
+  field and odd encodings live in the type's serde impl.
+- Every variant of an error enum is built in non-test code and reached by a test; a
+  conversion between error enums is exhaustive and never maps a distinct cause to a
+  catch-all variant; `map_err(|_| ..)` keeps the cause.
+- A platform-only test expectation matches on a typed seam value, not `cfg!`. After a lint
+  auto-fix on Linux, grep the diff for `pub(crate) use|mod` narrowing a platform module's
+  re-export.
+- `try_` only beside a twin that panics (`borrow`/`try_borrow`), blocks (`lock`/`try_lock`)
+  or cannot fail by type (`From`/`TryFrom`); a single failable call keeps its plain name and
+  returns `Result`.
 - A configured thing is `Type::new(required..)` plus chained options (`self`, a bare
   name, `-> Self`), never a struct of public fields filled with `..Default::default()`;
   a separate builder with `build()` only where finishing does work or can fail.
@@ -409,7 +485,14 @@ touched.
 - Logging is `tracing`: a library never installs a subscriber, and nothing prints
   (`println!`/`eprintln!`) outside a `main`; `cargo xtask check-logging` holds it.
 - Naming: an algorithm uses the theory name, a spec keeps its own, a *frame* is one value
-  per channel, a *sample* is one value. A user-facing node API keeps the control word.
+  per channel, a *sample* is one value. A user-facing node API keeps the control word. A
+  public name with no spec or theory source is a std Rust name (`From`/`TryFrom`, `to_*`,
+  `as_*`, `into_*`, `new`, `get`), never a coined direction word. A new public name spells
+  out `input` and `output`. `*Config`, `*Options`, `*Spec`, `*Command`, `finish`, `close`,
+  `stop`, `reclaim`, "worker" and "pool" each have one meaning:
+  `docs/style-guide.md` N9-N11.
+- A `debug_assert!` argument has no effect: compute the value on its own line and assert on
+  the result (`clippy::debug_assert_with_mut_call`).
 - A comment states what the code does and the invariant it holds, in the present tense;
   rustdoc documents the item. No history, no "why it was added", no removed names, no
   design-doc citations. A comment or doc that disagrees with the code is a bug.
@@ -469,6 +552,8 @@ adapter is [tutti-audio/bevy-tutti](https://github.com/tutti-audio/bevy-tutti).
   crates it may name, and which modules alone may name a wrapped library (`symphonia` in
   `tutti-codec`'s decode module, `winnow` in the listed parser modules, `web_time` and
   `thread_priority` in `tutti-platform`).
+- A normal or build dependency on a workspace crate carries `version = "0.0.1"` beside
+  `path`; a new crate takes `version.workspace = true`.
 - A codec format is a cargo feature (`encode-*`, `decode-*`), none on by default; a decode
   feature pulls no encoder.
 - A MIDI OS backend is a cargo feature of `tutti-midi-hardware` (`alsa`, `coremidi`,
