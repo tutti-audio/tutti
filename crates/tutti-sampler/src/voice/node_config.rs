@@ -159,15 +159,6 @@ impl<F: SamplerFloat, D: VoiceDrive> VoiceNodeConfig<F, D> {
         (self.play, window, self.steering)
     }
 
-    /// A streamed config's stream (tests).
-    #[cfg(test)]
-    pub(crate) fn stream(&self) -> Option<Arc<Mutex<StreamHandle<F>>>> {
-        match &self.form {
-            Form::Streamed { stream, .. } => Some(Arc::clone(stream.arc())),
-            Form::Memory(_) => None,
-        }
-    }
-
     /// Writes a streamed config's loop and direction to its stream's cells; nothing
     /// for a resident one.
     pub(crate) fn steer_stream(&self) {

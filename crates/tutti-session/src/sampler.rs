@@ -189,7 +189,6 @@ impl<F: SessionFloat> Sealed<F> for OpenedStream<F> {
         let (stream, reader) = streamer
             .adopt(opened)
             .map_err(|error| adopt_refusal(cut, error))?;
-        session.graph.adopt(&stream);
         Ok((stream, reader))
     }
 }

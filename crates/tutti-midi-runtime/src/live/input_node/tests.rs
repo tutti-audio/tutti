@@ -41,7 +41,7 @@ fn a_host_with_no_mode_leaves_the_default_and_a_lent_mode_starts_the_node_in_it(
 }
 
 /// **A request the node held across the next `set_mpe_profile` is freed by
-/// the next `reclaim`**, with no further publish.
+/// the collector's next tick**, with no further publish.
 #[test]
 fn a_tick_frees_a_request_a_block_held_across_the_next() {
     let mut node = NodeConfig::<f32>::build(&MidiInputConfig::new(), &HostValues::new());

@@ -123,11 +123,6 @@ pub struct Session<K: AppKey = &'static str, C: Clock = Offline> {
     /// What runs the blocks (the clock's [`Running`](Clock::Running)). First,
     /// so a stream stops before the session's own state drops.
     pub(crate) running: C::Running,
-    /// The graph, whose collector adopted every cell the session publishes to:
-    /// second, so it drops after `running` has stopped the audio thread and
-    /// dropped the engine's units (`a_cell_outlives_the_unit_that_reads_it_and_the_collector_frees_it`
-    /// pins the order), and a reader is never the last owner of a cell.
-    pub(crate) graph: Graph<C::Float>,
     /// The declarations of the last [`patch`](Self::patch), by app key.
     pub(crate) declared: declared::Kept<K, C::Float>,
     /// The source of the ids of the session's resources; a clock switch carries it over.
@@ -146,8 +141,17 @@ pub struct Session<K: AppKey = &'static str, C: Clock = Offline> {
     pub(crate) output: OutputPart<C::Float>,
     /// What the last update read, for the next one's reports.
     pub(crate) reports: Reports,
-    /// The session's MIDI declarations and the OS layer under them.
+    /// The session's MIDI declarations and the OS layer under them: it holds
+    /// readers of cells the graph's collector adopted, so it drops before the graph.
     pub(crate) midi: MidiPart,
+    /// The graph, whose collector adopted every cell the session publishes to.
+    /// After `running` (the audio thread has stopped and the engine's units, the
+    /// readers' holders on it, are gone) and after every field above that holds a
+    /// reader of such a cell (`transport`, `output`, `midi`), so the collector is
+    /// the last holder of each cell and frees it on the control side. Before
+    /// `sampler`, whose streamer's collector holds the stream cells the graph's
+    /// voice nodes and stream handles read and publish.
+    pub(crate) graph: Graph<C::Float>,
     /// What modulation applied, and the session's own declarations.
     pub(crate) mods: crate::modulation::ModSession,
     /// The disk streamer and the streams the opens landed. Declared before `background`, so it
@@ -387,9 +391,10 @@ impl<K: AppKey, C: Clock> Session<K, C> {
     /// meter; the editor's holds its range, mode and gain cells; the
     /// modulation's holds its lanes' (inserted by the modulation apply, not
     /// through `add`). A node's upkeep beyond freeing runs with the graph's.
-    /// The collectors drop with the session, the graph's after the engine
-    /// (`running`, the first field) has stopped the audio thread and every node
-    /// is gone, so a reader is never the last owner of a cell.
+    /// The collectors drop with the session, in field order: the graph's after
+    /// the engine (`running`) has stopped the audio thread and after every field
+    /// holding a reader of a cell it adopted, so the collector is the last owner
+    /// of each cell.
     pub(crate) fn reclaim(&mut self) -> usize {
         self.graph.reclaim() + self.mods.state.reclaim()
     }

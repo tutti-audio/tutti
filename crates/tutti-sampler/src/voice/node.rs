@@ -69,7 +69,9 @@ impl Driven {
     /// The drive of a voice whose source is at `window`: placed there, or
     /// free-running. The readers are of cells nothing publishes to until
     /// [`controlled`](VoiceNode::controlled), so a node driven by hand keeps
-    /// what it was built with.
+    /// what it was built with. The publishers drop here, so the node's reader
+    /// is the cell's last owner and the cell dies with the node, which the
+    /// control side drops (`NodeBox`'s `ControlDrop`).
     fn of(window: Option<VoiceWindow>, steering: Steering) -> Self {
         match window {
             Some(window) => Self::Placed(Publisher::new(window).reader(), window),
@@ -200,6 +202,7 @@ impl<F: SamplerFloat> VoiceNode<F> {
             applied_loop: play.loop_,
             direction: ControlCell::new(play.direction).reader(),
             applied_direction: play.direction,
+            // As `driven`: a cell of this node's alone, until `controlled`.
             speed: Publisher::new(play.speed).reader(),
             applied_speed: play.speed,
             stream: None,
@@ -630,8 +633,8 @@ impl<F: SamplerFloat> IntoNode<F> for VoiceNode<F> {
             }
             Driving::Placed(window) => parts.published::<Self, WindowKind>(Arc::new(window)),
         }
-        .published::<Self, LoopingKind>(Arc::new(looping))
-        .published::<Self, DirectionKind>(Arc::new(direction))
+        .published::<Self, LoopingKind>(looping.entry())
+        .published::<Self, DirectionKind>(direction.entry())
         .published::<Self, SpeedKind>(Arc::new(speed))
     }
 }

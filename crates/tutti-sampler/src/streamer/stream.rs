@@ -210,8 +210,9 @@ impl<F: RingFloat> StreamHandle<F> {
     /// the change reads the new loop from the start of its render.
     ///
     /// The session writes it (`sampler.looping()`); a host driving a stream by
-    /// hand publishes into it, from the control thread. The owner's collector
-    /// adopts it ([`Adopt`](tutti_rt::Adopt)) and frees what a publish retires.
+    /// hand publishes into it, from the control thread. The streamer's
+    /// collector adopted it where the stream was put in service, and frees what
+    /// a publish retires on the streamer's cycle.
     #[must_use]
     pub fn looping_cell(&self) -> &ControlCell<Option<Loop>> {
         &self.asked.looping
@@ -228,17 +229,6 @@ impl<F: RingFloat> StreamHandle<F> {
     #[must_use]
     pub fn direction_cell(&self) -> &ControlCell<PlayDirection> {
         &self.asked.direction
-    }
-}
-
-/// Adopts the loop and direction cells the stream is asked through, which the
-/// streamer and the stream's voice read: the session does where it opens the
-/// stream, and a voice node's published entries of the same cells adopt them
-/// again into the same collector, which changes nothing.
-impl<F: RingFloat> tutti_rt::Adopt for StreamHandle<F> {
-    fn adopt(&self, collector: &mut tutti_rt::Collector) {
-        self.asked.looping.adopt(collector);
-        self.asked.direction.adopt(collector);
     }
 }
 

@@ -199,11 +199,12 @@ std only. A rule the compiler already enforces is not a gate.
 - Register a `Reader` on the control side where the reader is built, and store it in the
   node. Lend once per block (once per segment where a commit can install mid-block),
   never per sample, and never keep a `Loan` across blocks.
-- Every cell is adopted by its owner's `tutti_rt::Collector` where it is built
-  (`Collector::adopt`, through `tutti_rt::Adopt`); the owner's control-side tick calls
-  `Collector::tick`. The collector outlives the audio thread, so a reader is never the
-  last owner of a cell (arc-lend#13 tracks making this unconditional). A cell has one
-  adopter: a second one panics, named, on the control side.
+- A published cell has one adopter: its owner's `tutti_rt::Collector` adopts it where it is
+  built (`Adopt`; a second adopter panics, named, on the control side), the owner's
+  control-side tick calls `Collector::tick`, and the owner outlives every reader of the cell,
+  so a reader is never its last owner. A cell built for one node's reader alone (a fork's
+  snapshot, a placeholder a node is built over) has no owner: it dies with that node, which
+  the graph drops on the control side (`ControlDrop`), never on the audio thread.
 
 ### Work off the audio thread
 

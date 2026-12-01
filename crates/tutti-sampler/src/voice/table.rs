@@ -6,8 +6,6 @@ use std::sync::Arc;
 
 use tutti_buffers::ChannelLayout;
 use tutti_graph::{ForkCause, HostValues, Initials, NodeConfig, PublishedKind, RenderMode};
-#[cfg(test)]
-use tutti_rt::Mutex;
 use tutti_units::{Cents, StretchFactor};
 
 use super::command::MAX_RESIDENT_VOICES;
@@ -16,8 +14,6 @@ use super::node_config::{Built, Free, Placed, Streamed, VoiceDrive, VoiceNodeCon
 use super::node_controls::Steering;
 use super::pool::VoicePool;
 use super::types::{Playback, SlotId, Voice};
-#[cfg(test)]
-use crate::streamer::StreamHandle;
 use crate::{PlaceError, SamplerFloat, voice_width};
 
 const _: () = assert!(MAX_RESIDENT_VOICES <= u16::MAX as usize);
@@ -193,15 +189,6 @@ impl<F: SamplerFloat> Row<F> {
             RowForm::Free(c) => with_stretch(c, self.stretch).forked(mode),
             RowForm::Placed(c) => with_stretch(c, self.stretch).forked(mode),
             RowForm::Streamed(c) => with_stretch(c, self.stretch).forked(mode),
-        }
-    }
-
-    /// The stream a streamed row reads (tests).
-    #[cfg(test)]
-    pub(crate) fn stream(&self) -> Option<Arc<Mutex<StreamHandle<F>>>> {
-        match &self.form {
-            RowForm::Streamed(c) => c.stream(),
-            RowForm::Free(_) | RowForm::Placed(_) => None,
         }
     }
 

@@ -160,11 +160,13 @@ fn a_dropped_session_ends_its_streamer_and_tells_the_stream() {
     );
 }
 
-/// **An update frees the loop a kept stream handle replaced while a reader held it.** A
-/// publish that lands while the streamer's cycle holds the loan retires the value
-/// unfreed, and the handle is no node's, so nothing but the session's sweep frees it.
+/// **The streamer frees the loop a kept stream handle replaced while a reader held
+/// it.** A publish that lands while a reader holds the loan retires the value
+/// unfreed; the publish rings the streamer, and its cycle's tick (the collector
+/// that adopted the cell where the stream was put in service) frees it. The
+/// wait is a hang guard.
 #[test]
-fn an_update_frees_a_loop_replaced_while_the_streamer_held_it() {
+fn the_streamer_frees_a_loop_replaced_while_a_reader_held_it() {
     use std::sync::Arc;
     use tutti_sampler::Loop;
     use tutti_units::Samples;
@@ -187,10 +189,13 @@ fn an_update_frees_a_loop_replaced_while_the_streamer_held_it() {
         2,
         "the publish retires the value the cycle held"
     );
-    let _ = s.update();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while Arc::strong_count(&replaced) != 1 && Instant::now() < deadline {
+        std::thread::park_timeout(Duration::from_millis(1));
+    }
     assert_eq!(
         Arc::strong_count(&replaced),
         1,
-        "the session's sweep frees it"
+        "the streamer's tick frees it"
     );
 }

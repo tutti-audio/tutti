@@ -15,7 +15,9 @@ use tutti_rt::Bell;
 ///
 /// The control side publishes, and the owner's collector adopts the cell
 /// ([`Adopt`]) and frees what a publish retired on its tick; every reader is
-/// lent the value once per block or cycle.
+/// lent the value once per block or cycle. A streamed cell's owner is the
+/// streamer, whose collector adopts it where the stream's record joins its
+/// table; a resident voice's is the node's, adopted where the node enters.
 pub struct ControlCell<T> {
     cell: Publisher<T>,
     /// The streamer to wake after a publish; `None` for a resident voice's.
@@ -69,16 +71,44 @@ impl<T> ControlCell<T> {
     }
 }
 
-/// The cell's own adoption, as a published entry is adopted. A stream's cells
-/// follow the stream, which a session other than the one that opened it may
-/// play: the first collector to adopt the cell keeps it, and a later one only
-/// reclaims it while it lives (`Collector::add`), so no collector's adoption of
-/// it is refused.
+/// The cell adopts as a [`Publisher`] does: one collector, the owner's, and a
+/// second adopter panics with the cell named.
 impl<T: Send + Sync + 'static> Adopt for ControlCell<T> {
     fn adopt(&self, collector: &mut Collector) {
-        if collector.add(&self.cell) {
-            let _ = collector.adopt(&self.cell);
+        self.cell.adopt(collector);
+    }
+}
+
+impl<T: Copy + PartialEq + Send + Sync + 'static> ControlCell<T> {
+    /// The cell as a node's published entry, through which the session reads and
+    /// writes it. A streamed cell is adopted by the streamer's collector where
+    /// its stream's record joins the table, so its entry only writes; a resident
+    /// cell is the node's own, and its entry is adopted with the node's others.
+    pub(crate) fn entry(&self) -> Arc<dyn tutti_graph::Published<Value = T>> {
+        match self.bell {
+            Some(_) => Arc::new(Streamed(self.clone())),
+            None => Arc::new(self.clone()),
         }
+    }
+}
+
+/// A streamed [`ControlCell`] as a node's published entry: the streamer's
+/// collector holds the cell, so the entry adopts nothing.
+struct Streamed<T>(ControlCell<T>);
+
+impl<T> Adopt for Streamed<T> {
+    fn adopt(&self, _: &mut Collector) {}
+}
+
+impl<T: Copy + PartialEq + Send + Sync + 'static> tutti_graph::Published for Streamed<T> {
+    type Value = T;
+
+    fn current(&self) -> T {
+        tutti_graph::Published::current(&self.0)
+    }
+
+    fn replace(&self, value: &T) {
+        tutti_graph::Published::replace(&self.0, value);
     }
 }
 
