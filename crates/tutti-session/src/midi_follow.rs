@@ -161,28 +161,41 @@ pub enum UnfollowCause {
 pub(crate) const FOLLOW_TAP_CAPACITY: tutti_graph::EventCapacity =
     tutti_graph::EventCapacity::of(256);
 
+pub(crate) mod sealed {
+    /// The session inputs a follower can read.
+    pub trait FollowedInput {
+        /// The end naming the input's node.
+        fn end(&self) -> crate::SessionEnd;
+    }
+}
+
+/// A session input whose Groups a follower reads: an input port
+/// ([`MidiInput`](crate::MidiInput)) or a network's peer
+/// ([`PeerSource`](crate::PeerSource)). Sealed: the inputs are this crate's.
+pub trait FollowedInput: sealed::FollowedInput {}
+
+impl<T: sealed::FollowedInput> FollowedInput for T {}
+
 /// What [`Midi::follow_tempo`](crate::Midi::follow_tempo) follows.
 ///
-/// The source is a Group's Flex Data Set Tempo (and Set Time Signature) on an
-/// input port's input node (`MidiInput::node`).
-/// MIDI Beat Clock and MIDI Time Code are followed with
+/// The source is a Group's Flex Data Set Tempo (and Set Time Signature) on a
+/// [`FollowedInput`] input. MIDI Beat Clock and MIDI Time Code are followed with
 /// [`Midi::follow_clock`](crate::Midi::follow_clock) and [`FollowClock`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FollowTempo {
-    input: tutti_graph::NodeKey,
+    input: crate::SessionEnd,
     group: MidiGroup,
     meter: bool,
 }
 
 impl FollowTempo {
-    /// Follows Set Tempo on `group` of the input port whose input node is
-    /// `input` (`MidiInput::node`). A Group is a cable of its own (M2-104
-    /// §2.1.2, Appendix B.1); the Group must be one the input hears
+    /// Follows Set Tempo on `group` of `input`. A Group is a cable of its own
+    /// (M2-104 §2.1.2, Appendix B.1); the Group must be one the input hears
     /// ([`SessionBuilder::midi_groups`](crate::SessionBuilder::midi_groups)).
     #[must_use]
-    pub const fn new(input: tutti_graph::NodeKey, group: MidiGroup) -> Self {
+    pub fn new(input: &impl FollowedInput, group: MidiGroup) -> Self {
         Self {
-            input,
+            input: sealed::FollowedInput::end(input),
             group,
             meter: false,
         }
@@ -195,9 +208,9 @@ impl FollowTempo {
         self
     }
 
-    /// The input node followed.
-    pub(crate) const fn input(&self) -> tutti_graph::NodeKey {
-        self.input
+    /// The end of the input followed.
+    pub(crate) const fn input(&self) -> &crate::SessionEnd {
+        &self.input
     }
 
     /// The Group followed.
@@ -242,30 +255,33 @@ pub enum ClockOffset {
 
 /// What [`Midi::follow_clock`](crate::Midi::follow_clock) follows.
 ///
-/// One Group of an input port
-/// (`MidiInput::node`) is read for one kind of
+/// One Group of a [`FollowedInput`] input is read for one kind of
 /// clock. A device that sends both Beat Clock and MTC is followed for one: the
 /// session has one transport and one authority for its position.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FollowClock {
-    input: tutti_graph::NodeKey,
+    input: crate::SessionEnd,
     group: MidiGroup,
     kind: ClockKind,
 }
 
 impl FollowClock {
-    /// Follows the `kind` of clock that `group` carries on the input port whose
-    /// input node is `input` (`MidiInput::node`). A Group is a cable of its own
-    /// (M2-104 §2.1.2, Appendix B.1); the Group must be one the input hears
+    /// Follows the `kind` of clock that `group` carries on `input`. A Group is a
+    /// cable of its own (M2-104 §2.1.2, Appendix B.1); the Group must be one the
+    /// input hears
     /// ([`SessionBuilder::midi_groups`](crate::SessionBuilder::midi_groups)).
     #[must_use]
-    pub const fn new(input: tutti_graph::NodeKey, group: MidiGroup, kind: ClockKind) -> Self {
-        Self { input, group, kind }
+    pub fn new(input: &impl FollowedInput, group: MidiGroup, kind: ClockKind) -> Self {
+        Self {
+            input: sealed::FollowedInput::end(input),
+            group,
+            kind,
+        }
     }
 
-    /// The input node followed.
-    pub(crate) const fn input(&self) -> tutti_graph::NodeKey {
-        self.input
+    /// The end of the input followed.
+    pub(crate) const fn input(&self) -> &crate::SessionEnd {
+        &self.input
     }
 
     /// The Group followed.
@@ -286,37 +302,36 @@ pub(crate) const MACHINE_TAP_CAPACITY: tutti_graph::EventCapacity =
     tutti_graph::EventCapacity::of(256);
 
 /// What [`Midi::follow_machine_control`](crate::Midi::follow_machine_control)
-/// follows: MIDI Machine Control commands (RP-013) on one Group of an input port
-/// (`MidiInput::node`).
+/// follows: MIDI Machine Control commands (RP-013) on one Group of a [`FollowedInput`]
+/// input.
 ///
 /// MMC carries no clock and no tempo, so it follows beside a
 /// [`FollowClock`] and never contends with it for the tempo map.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FollowMachineControl {
-    input: tutti_graph::NodeKey,
+    input: crate::SessionEnd,
     group: MidiGroup,
     device: SysexDeviceId,
 }
 
 impl FollowMachineControl {
-    /// Follows the commands `group` of the input port whose input node is
-    /// `input` (`MidiInput::node`) sends to `device`, this session's MMC device
-    /// ID: a command to it, to a group it was assigned to, or to the all-call
-    /// (`7F`, always accepted) is followed. A Group is a cable of its own
+    /// Follows the commands `group` of `input` sends to `device`, this session's
+    /// MMC device ID: a command to it, to a group it was assigned to, or to the
+    /// all-call (`7F`, always accepted) is followed. A Group is a cable of its own
     /// (M2-104 §2.1.2, Appendix B.1); the Group must be one the input hears
     /// ([`SessionBuilder::midi_groups`](crate::SessionBuilder::midi_groups)).
     #[must_use]
-    pub const fn new(input: tutti_graph::NodeKey, group: MidiGroup, device: SysexDeviceId) -> Self {
+    pub fn new(input: &impl FollowedInput, group: MidiGroup, device: SysexDeviceId) -> Self {
         Self {
-            input,
+            input: sealed::FollowedInput::end(input),
             group,
             device,
         }
     }
 
-    /// The input node followed.
-    pub(crate) const fn input(&self) -> tutti_graph::NodeKey {
-        self.input
+    /// The end of the input followed.
+    pub(crate) const fn input(&self) -> &crate::SessionEnd {
+        &self.input
     }
 
     /// The Group followed.
@@ -400,9 +415,8 @@ impl FollowTap {
 /// the session sent is the session's own output.
 pub(crate) struct Hearing {
     source: FollowTap,
-    /// What the session's sync node sends; none when the session has no sync
-    /// node, which sends nothing to hear again.
-    sent: Option<FollowTap>,
+    /// What the session's sync node sends.
+    sent: FollowTap,
     watch: EchoWatch,
     /// Whether the source has repeated what the session sent.
     looped: bool,
@@ -411,10 +425,10 @@ pub(crate) struct Hearing {
 impl Hearing {
     /// A follower's reading of `source`, which tells it from the session's own
     /// output by what `sent` reads off the sync node.
-    pub(crate) fn new(source: FollowTap, sent: Option<EventTapReader>) -> Self {
+    pub(crate) fn new(source: FollowTap, sent: EventTapReader) -> Self {
         Self {
             source,
-            sent: sent.map(|tap| FollowTap::new(tap, "sent")),
+            sent: FollowTap::new(sent, "sent"),
             watch: EchoWatch::new(),
             looped: false,
         }
@@ -435,13 +449,13 @@ impl Hearing {
             .iter()
             .map(|event| (event.ump, event.frame.to_seconds(rate)))
             .collect();
-        let sent: Vec<(Ump, Seconds)> = self.sent.as_mut().map_or_else(Vec::new, |tap| {
-            let rate = tap.rate();
-            tap.heard()
-                .into_iter()
-                .map(|event| (event.ump, event.frame.to_seconds(rate)))
-                .collect()
-        });
+        let tap = &mut self.sent;
+        let tap_rate = tap.rate();
+        let sent: Vec<(Ump, Seconds)> = tap
+            .heard()
+            .into_iter()
+            .map(|event| (event.ump, event.frame.to_seconds(tap_rate)))
+            .collect();
         let looped = self.compare(
             &sent,
             &arrived,
@@ -483,7 +497,7 @@ impl Hearing {
     /// Re-opens the taps at another rate; whether any reopened.
     pub(crate) fn reopen<F: Float>(&mut self, graph: &mut Graph<F>) -> bool {
         let source = self.source.reopen(graph);
-        self.sent.as_mut().is_some_and(|sent| sent.reopen(graph)) || source
+        self.sent.reopen(graph) || source
     }
 }
 
@@ -532,11 +546,7 @@ pub(crate) struct FollowCx<'a> {
 impl Follow {
     /// A follower reading `tap`, which tells its source from the session's own
     /// output by what `sent` reads off the sync node.
-    pub(crate) fn new(
-        core: TempoFollower,
-        tap: EventTapReader,
-        sent: Option<EventTapReader>,
-    ) -> Self {
+    pub(crate) fn new(core: TempoFollower, tap: EventTapReader, sent: EventTapReader) -> Self {
         Self {
             core,
             hearing: Hearing::new(FollowTap::new(tap, "tempo"), sent),
@@ -968,7 +978,7 @@ pub(crate) struct ClockFollow {
 impl ClockFollow {
     /// A follower of `kind` reading `tap`, which tells its source from the
     /// session's own clock by what `sent` reads off the sync node.
-    pub(crate) fn new(kind: ClockKind, tap: EventTapReader, sent: Option<EventTapReader>) -> Self {
+    pub(crate) fn new(kind: ClockKind, tap: EventTapReader, sent: EventTapReader) -> Self {
         Self {
             core: match kind {
                 ClockKind::BeatClock => Clock::BeatClock(BeatClockFollower::new()),
@@ -1132,7 +1142,7 @@ impl MachineFollow {
     pub(crate) fn new(
         core: MachineControlFollower,
         tap: EventTapReader,
-        sent: Option<EventTapReader>,
+        sent: EventTapReader,
     ) -> Self {
         Self {
             core,

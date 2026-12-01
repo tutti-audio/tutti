@@ -46,7 +46,6 @@ use tutti_midi_hardware::{
 use tutti_midi_protocol::Mpe11Zones;
 use tutti_midi_runtime::{
     DeviceGeneration, GenerationWriter, InputReaders, InputWriters, JrStream, MidiInputControls,
-    MidiInputPorts,
 };
 use tutti_rt::{Bell, Counter, Gauge, Mutex};
 use tutti_ump::{MidiGroup, StreamConfig};
@@ -579,22 +578,6 @@ impl std::fmt::Debug for InputShared {
 }
 
 impl MidiInput {
-    /// The port's input node: the node to wire from and to follow. Its event
-    /// outputs are one per Group and channel
-    /// ([`MidiNodes::input_ports`](crate::MidiNodes::input_ports)), which a route
-    /// rule, a follower or a tap reads. The node is in the graph while a handle of the
-    /// port lives, and the same node serves the port across an unplug and a
-    /// replug.
-    ///
-    /// Its one event input is the session's: the device's inlet is wired to it
-    /// at every open, so a host `set_sources` onto it would cut the device off
-    /// until the next replug. The graph has no way to refuse an edge into a node
-    /// by who owns it, so it is not refused; do not wire into it.
-    #[must_use]
-    pub fn node(&self) -> NodeKey {
-        self.claim.node
-    }
-
     /// The latest correction the port's clock map made to place the device's
     /// events on the graph's frames, signed in seconds: positive when a reading
     /// came late. A steady input reads a small figure, and one whose timing is
@@ -698,14 +681,8 @@ impl std::fmt::Debug for OutputShared {
 }
 
 impl MidiOutput {
-    /// The port's output node: the node to wire to. What is wired to its event
-    /// input (`Graph::set_sources`) is sent to the device each update, beside the
-    /// session's MIDI clock, which feeds it as a feed of its own
-    /// ([`Feeder::Clock`](crate::Feeder::Clock)) that a host's `set_sources` does not replace. The node is
-    /// in the graph while a handle of the port lives, and the same node serves the
-    /// port across an unplug and a replug.
-    #[must_use]
-    pub fn node(&self) -> NodeKey {
+    /// The port's output node.
+    pub(crate) fn node(&self) -> NodeKey {
         self.claim.node
     }
 
@@ -1405,11 +1382,6 @@ impl Ports {
             .collect()
     }
 
-    /// Whether `node` is the input node of an input port.
-    pub(crate) fn is_input_node(&self, node: NodeKey) -> bool {
-        self.inputs.iter().any(|port| port.node == node)
-    }
-
     /// Makes every open input node follow the MPE Profile zones its device reads
     /// ([`MidiSession::received_mpe_zones`]): the zones enabled by the app's offer
     /// or a peer's switch, and those of the peers' own Profiles. Each Group is
@@ -2046,9 +2018,7 @@ impl<K: crate::AppKey, F: crate::patch::PatchFloat> crate::Midi<'_, K, F> {
         let id = ids.mint();
         let ids = ids.clone();
         let (writer, generation) = DeviceGeneration::new();
-        let layout = self
-            .nodes
-            .map_or(MidiInputPorts::FIRST_GROUP, |n| n.input_ports);
+        let layout = self.state.input_ports;
         let config = tutti_midi_runtime::MidiInputConfig::new()
             .hearing(layout)
             .following(&generation);

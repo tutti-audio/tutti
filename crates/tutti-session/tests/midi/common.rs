@@ -142,14 +142,20 @@ pub(crate) fn tap_decls<const N: usize>(
     names: [&'static str; N],
 ) -> (Declarations<&'static str, Graph>, [Seen; N]) {
     let seen = names.map(|_| Seen::new());
+    (tap_decls_hearing(names.iter().copied().zip(&seen)), seen)
+}
+
+/// The declarations of the taps `taps`, each hearing into the `Seen` it is paired with:
+/// a later patch declares the same taps again over what they already heard.
+pub(crate) fn tap_decls_hearing<'a>(
+    taps: impl IntoIterator<Item = (&'static str, &'a Seen)>,
+) -> Declarations<&'static str, Graph> {
     let mut d = Declarations::default();
     d.extend(
-        names
-            .iter()
-            .zip(&seen)
-            .map(|(&name, seen)| NodeDecl::new(name, ForkByClone(Tap(seen.clone())))),
+        taps.into_iter()
+            .map(|(name, seen)| NodeDecl::new(name, ForkByClone(Tap(seen.clone())))),
     );
-    (d, seen)
+    d
 }
 
 /// The node key of the tap declared under `name`.
@@ -212,20 +218,48 @@ impl Node for Relay {
     fn reset(&mut self) {}
 }
 
-/// A [`Relay`] declared under "relay", fed into `node`'s event input 0, and the
-/// keys that play it: the way a test plays into a node the session owns (a port's
-/// or a sink's), which no app key names. A patch after it declares what it likes.
-pub(crate) fn keys_into(s: &mut Session, node: NodeKey) -> tutti_midi_runtime::MidiKeys {
-    s.patch(NodeDecl::new("relay", ForkByClone(Relay)))
-        .expect("patches");
-    let relay = crate::declared::node_key::<Offline, Relay>(s, "relay");
-    s.graph()
-        .set_sources(
-            tutti_graph::EventInputPort::new(node, 0),
-            [tutti_graph::EventOutputPort::new(relay, 0)],
-        )
-        .expect("the node takes events");
+/// The event output of the [`Relay`] [`keys_into`] declares, as a start of wires.
+pub(crate) fn relay_out() -> tutti_session::OutputEnd<&'static str, tutti_session::EventWire> {
+    tutti_session::Mention::new("relay").event_output(0)
+}
+
+/// A [`Relay`] declared under "relay" with `wire` out of it (into a port's or a
+/// sink's end), and the keys that play it: the way a test plays into a node the
+/// session owns. A patch after it declares what it likes.
+pub(crate) fn keys_into(
+    s: &mut Session,
+    wire: impl tutti_session::IntoPatch<&'static str, Graph>,
+) -> tutti_midi_runtime::MidiKeys {
+    let mut d = Declarations::<&'static str, Graph>::default();
+    d.extend([NodeDecl::new("relay", ForkByClone(Relay))]);
+    s.patch((d, wire)).expect("patches");
     s.midi().input(&"relay").expect("the relay takes events")
+}
+
+/// The event output of the clip [`clip_into`] declares, as a start of wires.
+pub(crate) fn clip_out() -> tutti_session::OutputEnd<&'static str, tutti_session::EventWire> {
+    tutti_session::Mention::new("clip").event_output(0)
+}
+
+/// A clip node declared under "clip" with `config` and `wire` out of it, and its
+/// key. A patch after it declares what it likes.
+pub(crate) fn clip_into(
+    s: &mut Session,
+    config: tutti_midi_runtime::MidiClipConfig,
+    wire: impl tutti_session::IntoPatch<&'static str, Graph>,
+) -> tutti_session::Key<tutti_midi_runtime::MidiClipNode> {
+    let mut d = Declarations::<&'static str, Graph>::default();
+    d.extend([NodeDecl::new("clip", config)]);
+    s.patch((d, wire)).expect("patches");
+    s.key::<tutti_midi_runtime::MidiClipConfig>(&"clip")
+        .expect("declared")
+}
+
+/// Options of an event tap that reads every event as the port wrote it.
+#[cfg(feature = "midi-hardware")]
+pub(crate) fn raw_tap() -> tutti_graph::EventTapOptions {
+    tutti_graph::EventTapOptions::new(tutti_graph::EventCapacity::of(256))
+        .align(tutti_graph::TapAlign::Raw)
 }
 
 /// Renders `n` 512-frame blocks.
@@ -283,9 +317,14 @@ impl Keyed {
         Self { session, keys }
     }
 
-    /// The port's input node: what a route rule or a follower reads.
-    pub(crate) fn input(&self) -> NodeKey {
-        self.keys.node()
+    /// Closes the input port: the session without it.
+    pub(crate) fn close_port(self) -> Session {
+        self.session
+    }
+
+    /// The input port: what a follower or a wire reads.
+    pub(crate) fn port(&self) -> &tutti_session::MidiInput {
+        &self.keys
     }
 }
 
@@ -331,6 +370,25 @@ pub(crate) fn every_input_port(
     layout.listening(input, None, None).collect()
 }
 
+/// The input node of the session's one input port, read from what a route rule
+/// feeds: a probe target is routed to the port and unrouted again.
+#[cfg(feature = "midi-hardware")]
+fn input_node(s: &mut Session) -> NodeKey {
+    let [(probe, _)] = taps(s, ["probe"]);
+    let id = s
+        .midi()
+        .route(tutti_session::MidiRouteRule::new().to(probe))
+        .expect("the session declares its routes");
+    let node = tap_key(s, probe);
+    let fed = s
+        .graph_ref()
+        .feed(node, tutti_session::Feeder::Routes)
+        .expect("the probe is in the graph");
+    let input = fed.first().expect("the route reaches the input").node();
+    s.midi().unroute(id).expect("the route is there");
+    input
+}
+
 /// A session over a fake OS with one device, `Keys`, opened as an input port
 /// (hearing Groups up to `groups`, the first alone with `None`): the port's
 /// input node, which route rules wire from.
@@ -348,7 +406,7 @@ pub(crate) fn with_input(groups: Option<tutti_ump::MidiGroup>) -> (Keyed, NodeKe
     let _ = s.update();
     let keys = s.midi().devices().remove(0);
     let port = s.open_input(keys).expect("opens");
-    let node = port.node();
+    let node = input_node(&mut s);
     (Keyed::new(s, port), node)
 }
 
@@ -471,12 +529,9 @@ impl SyncLoop {
     /// A wire of `latency` seconds on the session's sync node. The tap is
     /// committed by the next update.
     pub(crate) fn new(s: &mut Session, latency: f64) -> Self {
-        let sync = s.midi_nodes().expect("the engine's MIDI nodes").sync;
         let tap = s
-            .graph()
-            .taps()
-            .open_event(
-                tutti_session::EventOutputPort::new(sync, 0),
+            .open_event_tap(
+                tutti_session::MidiSync.event_output(),
                 tutti_graph::EventTapOptions::new(tutti_graph::EventCapacity::of(8_192))
                     .align(tutti_graph::TapAlign::Raw),
             )
