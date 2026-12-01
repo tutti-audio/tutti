@@ -535,7 +535,8 @@ fn test_wasm_junit_wraps_the_run_in_a_junit_step() {
 }
 
 /// `test-web-browser` builds only the browser binary with its feature and hands the runner
-/// the profile that grants MIDI.
+/// the profile that grants MIDI; `--junit` runs the same command and writes its output as
+/// JUnit.
 #[test]
 fn test_web_browser_runs_the_browser_binary_with_the_midi_profile() {
     let steps = dry("test-web-browser", &[]);
@@ -553,4 +554,12 @@ fn test_web_browser_runs_the_browser_binary_with_the_midi_profile() {
         steps[1]
     );
     assert!(plan("test-web-browser", &["--ports".into()], &ctx()).is_err());
+    let with = dry("test-web-browser", &["--junit", "out/macos-browser.xml"]);
+    assert_eq!(
+        with[1],
+        format!(
+            "{} (its output as JUnit to /repo/out/macos-browser.xml)",
+            steps[1]
+        )
+    );
 }

@@ -94,6 +94,34 @@ jobs:
       - name: Web suite (wasm32, node)
         if: runner.os == 'Linux'
         run: cargo xtask test-wasm --junit junit/linux-wasm.xml || echo "some tests failed; the dashboard shows them"
+      # What only a browser can show (`requestMIDIAccess`, the ports Chrome lists, open, close,
+      # send and the loopback) runs on the macOS leg, in the runner's headless Chrome against
+      # the CoreMIDI port `virtual_loopback` publishes, as CI's `test (wasm32, chrome)` job
+      # does. Its JUnit is `macos-browser.xml`, read as macOS results. As the steps above, a
+      # failing test is a red cell, not a failed publish; a missing Chrome, chromedriver or
+      # port fails the step.
+      - uses: taiki-e/install-action@v2
+        if: runner.os == 'macOS'
+        with:
+          tool: wasm-bindgen@0.2.130
+      - name: Chrome and chromedriver
+        if: runner.os == 'macOS'
+        run: |
+          chrome=$("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --version | awk '{print $3}')
+          driver_bin="$CHROMEWEBDRIVER/chromedriver"
+          test -x "$driver_bin"
+          driver=$("$driver_bin" --version | awk '{print $2}')
+          echo "chrome $chrome, chromedriver $driver"
+          test "${chrome%%.*}" = "${driver%%.*}"
+          echo "CHROMEDRIVER=$driver_bin" >> "$GITHUB_ENV"
+      - name: Web MIDI suite (wasm32, chrome)
+        if: runner.os == 'macOS'
+        run: |
+          cargo build --locked -p tutti-web-test --example virtual_loopback
+          exec 3< <(target/debug/examples/virtual_loopback)
+          read -r -t 120 -u 3 ready
+          test "$ready" = ready
+          cargo xtask test-web-browser --junit junit/macos-browser.xml || echo "some tests failed; the dashboard shows them"
       - uses: actions/upload-artifact@v4
         with:
           name: junit-${{ matrix.name }}

@@ -219,8 +219,8 @@ pub(crate) const RECIPES: &[(&str, &str, &str)] = &[
     ),
     (
         "test-web-browser",
-        "",
-        "run the Web MIDI suite in headless Chrome (needs Chrome, a chromedriver of its version on PATH or as CHROMEDRIVER, `wasm-bindgen-cli` at Cargo.lock's version, and the virtual port `cargo run -p tutti-web-test --example virtual_loopback` publishes on macOS)",
+        "[--junit <path>]",
+        "run the Web MIDI suite in headless Chrome (needs Chrome, a chromedriver of its version on PATH or as CHROMEDRIVER, `wasm-bindgen-cli` at Cargo.lock's version, and the virtual port `cargo run -p tutti-web-test --example virtual_loopback` publishes on macOS); --junit also writes its results as JUnit",
     ),
     (
         "test-all",
@@ -655,6 +655,20 @@ impl Planner<'_> {
         self.out.push(Step::Run(c));
     }
 
+    /// Runs `c`, a `cargo test` of one `tutti-web-test` target whose runner prints
+    /// libtest-style output, and with `junit` also writes that output as JUnit there
+    /// under the binary id nextest gives the target: the package, then `target`.
+    fn libtest(&mut self, c: Cmd, target: &str, junit: Option<&String>) {
+        match junit {
+            None => self.run(c),
+            Some(path) => self.out.push(Step::LibtestJunit {
+                cmd: c,
+                classname: format!("tutti-web-test::{target}"),
+                path: self.ctx.root.join(path),
+            }),
+        }
+    }
+
     fn lines<S: AsRef<str>>(&mut self, lines: &[S]) {
         for l in lines {
             self.run(Cmd::sh(l.as_ref()));
@@ -791,29 +805,18 @@ impl Planner<'_> {
                 let o = options(name, args, &["--junit"])?;
                 self.out.push(Step::RequireWasmRunner);
                 let cmd = Cmd::sh("cargo test --locked --target wasm32-unknown-unknown -p tutti-web-test");
-                match o.get("--junit") {
-                    None => self.run(cmd),
-                    // The binary id nextest gives `tests/web/main.rs`: the package, then the target.
-                    Some(path) => self.out.push(Step::LibtestJunit {
-                        cmd,
-                        classname: "tutti-web-test::web".to_owned(),
-                        path: self.ctx.root.join(path),
-                    }),
-                }
+                self.libtest(cmd, "web", o.get("--junit"));
             }
             "test-web-browser" => {
-                if !args.is_empty() {
-                    return Err("`test-web-browser` takes no arguments".into());
-                }
+                let o = options(name, args, &["--junit"])?;
                 self.out.push(Step::RequireWasmRunner);
                 // The profile that grants `midi` and `midi_sysex`, which a headless Chrome cannot prompt for.
                 let profile = self.ctx.root.join("testing/tutti-web-test/webdriver.json");
-                self.run(
-                    Cmd::sh(
-                        "cargo test --locked --target wasm32-unknown-unknown -p tutti-web-test --features browser --test browser",
-                    )
-                    .env("WASM_BINDGEN_TEST_WEBDRIVER_JSON", profile.display().to_string()),
-                );
+                let cmd = Cmd::sh(
+                    "cargo test --locked --target wasm32-unknown-unknown -p tutti-web-test --features browser --test browser",
+                )
+                .env("WASM_BINDGEN_TEST_WEBDRIVER_JSON", profile.display().to_string());
+                self.libtest(cmd, "browser", o.get("--junit"));
             }
             "check-features" => self.lines(CHECK_FEATURES),
             "test-features" => self.lines(TEST_FEATURES),
