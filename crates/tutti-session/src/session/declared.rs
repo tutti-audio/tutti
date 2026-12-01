@@ -849,7 +849,7 @@ impl<K: AppKey, C: Clock> Session<K, C> {
         let pinned = self
             .session_nodes()
             .pin(wires.keys().chain(kept.wires.keys()));
-        let session = SessionNodes::new(self.transport.click, &self.midi, Some(&pinned));
+        let session = SessionNodes::new(self.transport.click, &self.midi, &pinned);
         let checked = check_mods(&planned, &kept, &wires, &mods).and_then(|resolved| {
             check(
                 &self.graph,
@@ -1091,7 +1091,7 @@ impl<K: AppKey, C: Clock> Session<K, C> {
             // to take out.
             if let Some(resolved) = kept.resolve_old(
                 id,
-                &SessionNodes::new(self.transport.click, &self.midi, Some(pinned)),
+                &SessionNodes::new(self.transport.click, &self.midi, pinned),
             ) {
                 let _ = resolved.disconnect(&mut self.graph, old.unfaded);
             }
@@ -1116,7 +1116,7 @@ impl<K: AppKey, C: Clock> Session<K, C> {
             // the resolution here reads too.
             let Ok(resolved) = Resolved::of(
                 &id,
-                &SessionNodes::new(self.transport.click, &self.midi, Some(pinned)),
+                &SessionNodes::new(self.transport.click, &self.midi, pinned),
                 |key, role| kept.at(key, role),
             ) else {
                 continue;
@@ -1356,7 +1356,7 @@ impl<K: AppKey, C: Clock> Session<K, C> {
     /// The nodes the session owns, which a patch's wires name by a
     /// [`SessionEnd`].
     pub(crate) fn session_nodes(&self) -> SessionNodes<'_, K> {
-        SessionNodes::new(self.transport.click, &self.midi, None)
+        SessionNodes::new(self.transport.click, &self.midi, &crate::session::UNPINNED)
     }
 
     /// The node declared under `key`, of whatever kind, and still in the graph.

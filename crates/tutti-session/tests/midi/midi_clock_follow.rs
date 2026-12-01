@@ -52,9 +52,9 @@ fn rig_hearing(last: MidiGroup) -> (Keyed, FakeCounters) {
 }
 
 fn follow(s: &mut Keyed, kind: ClockKind) {
-    let input = s.input();
+    let input = s.port().clone();
     s.midi()
-        .follow_clock(FollowClock::new(input, G, kind))
+        .follow_clock(FollowClock::new(&input, G, kind))
         .expect("follows");
     let _ = s.update();
 }
@@ -143,9 +143,9 @@ fn start_plays_from_zero_and_stop_stops() {
 fn the_clock_of_the_chosen_group_is_followed_and_no_other() {
     let second = MidiGroup::of(1);
     let (mut s, fake) = rig_hearing(second);
-    let input = s.input();
+    let input = s.port().clone();
     s.midi()
-        .follow_clock(FollowClock::new(input, second, ClockKind::BeatClock))
+        .follow_clock(FollowClock::new(&input, second, ClockKind::BeatClock))
         .expect("follows");
     let _ = s.update();
     send(&fake, system(System::Start), Instant::now());
@@ -307,15 +307,15 @@ fn a_beat_clock_follower_is_the_tempo_source_and_mtc_is_not() {
     let (mut s, _fake) = rig();
     follow(&mut s, ClockKind::Mtc);
     assert!(crate::tempo::set_tempo(&mut s, Bpm::of(100.0)).is_ok());
-    let node = s.input();
+    let node = s.port().clone();
     s.midi()
-        .follow_tempo(FollowTempo::new(node, G))
+        .follow_tempo(FollowTempo::new(&node, G))
         .expect("MTC takes no tempo");
     s.midi().unfollow_tempo().unwrap();
 
     follow(&mut s, ClockKind::BeatClock);
     assert!(crate::tempo::set_tempo(&mut s, Bpm::of(100.0)).is_ok());
-    let taken = s.midi().follow_tempo(FollowTempo::new(node, G));
+    let taken = s.midi().follow_tempo(FollowTempo::new(&node, G));
     assert!(matches!(taken, Err(MidiError::TempoSourceTaken)));
 
     s.midi().unfollow_clock().expect("was following");
@@ -490,20 +490,17 @@ fn drain_sync(
 fn a_followed_tempo_is_the_one_the_master_sends() {
     let (mut s, fake) = rig();
     follow(&mut s, ClockKind::BeatClock);
-    let sync = s.midi_nodes().expect("the engine's MIDI nodes").sync;
-    s.midi_nodes()
-        .expect("the engine's MIDI nodes")
-        .sync_controls
+    s.midi()
+        .sync_controls()
+        .expect("the sync node")
         .messages()
         .store(SyncMessages {
             clock: true,
             ..SyncMessages::OFF
         });
     let mut tap = s
-        .graph()
-        .taps()
-        .open_event(
-            tutti_session::EventOutputPort::new(sync, 0),
+        .open_event_tap(
+            tutti_session::MidiSync.event_output(),
             tutti_graph::EventTapOptions::new(tutti_graph::EventCapacity::of(8_192))
                 .align(tutti_graph::TapAlign::Raw),
         )
@@ -573,9 +570,9 @@ fn a_wired_back_clock_ends_the_follower(
 ) {
     let (mut s, fake) = rig();
     follow(&mut s, kind);
-    s.midi_nodes()
-        .expect("the engine's MIDI nodes")
-        .sync_controls
+    s.midi()
+        .sync_controls()
+        .expect("the sync node")
         .messages()
         .store(messages);
     let mut wire = SyncLoop::new(&mut s, 0.005);

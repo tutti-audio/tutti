@@ -31,10 +31,10 @@ fn rig<const N: usize>(
 
 /// A session at 48 kHz that sends its MIDI clock.
 fn clocked() -> Session {
-    let s = offline();
-    s.midi_nodes()
-        .unwrap()
-        .sync_controls
+    let mut s = offline();
+    s.midi()
+        .sync_controls()
+        .expect("the sync node")
         .messages()
         .store(tutti_midi_runtime::SyncMessages {
             clock: true,
@@ -298,7 +298,6 @@ mod ports {
         let (synth, keys) = (device(&mut s, "Synth"), device(&mut s, "Keys"));
         let (out, port) = (output(&mut s, &synth), input(&mut s, &keys));
         let (out_id, port_id) = (out.id(), port.id());
-        let (out_node, port_node) = (out.node(), port.node());
         let mail = Mail::default();
         let into = Mention::new("src").event_output(0).connect(&out);
         let (d, _) = rig(&mail, []);
@@ -308,7 +307,10 @@ mod ports {
         let _ = s.update();
         blocks(&mut s, 3);
         let _ = s.update();
-        assert!(!s.graph_ref().contains(out_node) && !s.graph_ref().contains(port_node));
+        assert!(
+            fake.connected_outputs().is_empty() && fake.connected_inputs().is_empty(),
+            "both ports closed"
+        );
 
         let (d, _) = rig(&mail, []);
         s.patch(d)

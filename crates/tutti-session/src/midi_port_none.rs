@@ -16,11 +16,6 @@ impl Ports {
         Vec::new()
     }
 
-    /// No node is an input port's input node.
-    pub(crate) fn is_input_node(&self, _node: NodeKey) -> bool {
-        false
-    }
-
     /// No output tap to reopen: the graph is not edited.
     pub(crate) fn reopen<F: tutti_buffers::Float>(
         &mut self,

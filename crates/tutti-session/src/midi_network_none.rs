@@ -77,11 +77,6 @@ impl Networks {
         Vec::new()
     }
 
-    /// No node is a network peer's input node.
-    pub(crate) fn is_input_node(&self, _node: NodeKey) -> bool {
-        false
-    }
-
     /// No peer joins.
     pub(crate) fn take_joined(&mut self) -> Vec<Joined> {
         Vec::new()

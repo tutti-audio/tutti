@@ -130,7 +130,7 @@ pub(crate) struct Options {
     #[cfg(feature = "midi")]
     pub(crate) mpe_mode: tutti_midi_protocol::MpeMode,
     #[cfg(feature = "midi")]
-    midi_ports: tutti_midi_runtime::MidiInputPorts,
+    pub(crate) midi_ports: tutti_midi_runtime::MidiInputPorts,
     unresolved_warning: std::time::Duration,
     pub(crate) plugins: crate::session::parts::PluginOptions,
 }
@@ -246,7 +246,8 @@ pub(crate) struct Parts<F: Float> {
     click: NodeKey,
     click_settings: Arc<ClickSettings>,
     #[cfg(feature = "midi")]
-    pub(crate) midi: Option<crate::MidiNodes>,
+    /// The sync node and its controls.
+    pub(crate) midi_sync: (NodeKey, Arc<tutti_midi_runtime::SyncOutControls>),
     #[cfg(feature = "midi-hardware")]
     /// The OS MIDI layer, shared with the MIDI-CI task that drives it.
     pub(crate) midi_io: Option<(Arc<crate::midi_link::MidiLink>, tutti_platform::Task<()>)>,
@@ -928,7 +929,7 @@ impl<C: Clock> SessionBuilder<C> {
         // node are made when their ports open, and the sync node feeds
         // each output.
         #[cfg(feature = "midi")]
-        let midi = {
+        let midi_sync = {
             let sync = graph.add(tutti_midi_runtime::SyncOut::from(
                 tutti_midi_runtime::SyncOutConfig::new(tutti_ump::MidiGroup::FIRST),
             ));
@@ -936,11 +937,7 @@ impl<C: Clock> SessionBuilder<C> {
                 .controls(&sync)
                 .cloned()
                 .expect("the sync node was added a moment ago");
-            Some(crate::MidiNodes {
-                input_ports: self.opts.midi_ports,
-                sync: sync.erase(),
-                sync_controls,
-            })
+            (sync.erase(), sync_controls)
         };
 
         Ok(Parts {
@@ -952,7 +949,7 @@ impl<C: Clock> SessionBuilder<C> {
             click: click.erase(),
             click_settings,
             #[cfg(feature = "midi")]
-            midi,
+            midi_sync,
             #[cfg(feature = "midi-hardware")]
             midi_io,
             #[cfg(feature = "midi-hardware")]

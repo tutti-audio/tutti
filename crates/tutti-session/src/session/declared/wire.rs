@@ -91,15 +91,15 @@ pub(crate) struct SessionNodes<'a, K> {
     /// The nodes the ends of one patch named when it began: a handle dropped on
     /// another thread mid-patch does not change what the patch resolves, and the
     /// node stays in the graph until the sweep takes it out.
-    pinned: Option<&'a BTreeMap<SessionEnd, NodeKey>>,
+    pinned: &'a BTreeMap<SessionEnd, NodeKey>,
 }
 
 impl<'a, K> SessionNodes<'a, K> {
-    /// The session's nodes; `pinned`, when given, answers for the ends it holds.
+    /// The session's nodes; `pinned` answers for the ends it holds.
     pub(crate) fn new(
         click: NodeKey,
         midi: &'a MidiPart<K>,
-        pinned: Option<&'a BTreeMap<SessionEnd, NodeKey>>,
+        pinned: &'a BTreeMap<SessionEnd, NodeKey>,
     ) -> Self {
         Self {
             click,
@@ -130,14 +130,15 @@ impl<'a, K> SessionNodes<'a, K> {
     /// and for a port, sink or peer that is closed, retired or not established.
     pub(crate) fn node(&self, end: &SessionEnd) -> Option<NodeKey> {
         if *end == SessionEnd::MainOutput {
-            None
-        } else if let Some(&node) = self.pinned.and_then(|pinned| pinned.get(end)) {
-            Some(node)
-        } else if *end == SessionEnd::Click {
-            Some(self.click)
-        } else {
-            self.midi.end_node(end)
+            return None;
         }
+        self.pinned.get(end).copied().or_else(|| {
+            if *end == SessionEnd::Click {
+                Some(self.click)
+            } else {
+                self.midi.end_node(end)
+            }
+        })
     }
 
     /// The node `owner` names: an app key through `node`, a session end through

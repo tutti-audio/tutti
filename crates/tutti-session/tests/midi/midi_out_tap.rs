@@ -8,17 +8,18 @@
 
 use std::sync::Arc;
 
-use crate::common::{MF, Wire, keys_into, note};
+use crate::common::{MF, Wire, clip_into, clip_out, keys_into, note, relay_out};
 use tutti_buffers::ChannelLayout;
 use tutti_buffers::InterleavedMut;
 use tutti_graph::{EventCapacity, EventTapOptions, TapAlign, UmpAt};
 use tutti_midi_runtime::MidiOut;
+use tutti_session::WireStart as _;
 use tutti_ump::{MidiGroup, Ump};
 use tutti_units::Losses;
 use tutti_units::SampleRate;
 
-use tutti_midi_runtime::{ClipEvents, MidiClipConfig, MidiClipNode};
-use tutti_session::{EventInputPort, EventOutputPort, MidiSink, Session, Stamp, Stamping};
+use tutti_midi_runtime::{ClipEvents, MidiClipConfig};
+use tutti_session::{MidiSink, MidiSync, Session, Stamp, Stamping};
 use tutti_ump::{Message, System};
 use tutti_ump::{MidiChannel, NoteKeyEvent, NoteNumber};
 use tutti_units::{Beat, BeatDuration};
@@ -33,9 +34,9 @@ fn rig(wire: &Wire) -> (Session, MidiSink) {
         .build()
         .expect("builds");
     let _ = s.update();
-    s.midi_nodes()
-        .unwrap()
-        .sync_controls
+    s.midi()
+        .sync_controls()
+        .expect("the sync node")
         .messages()
         .store(tutti_midi_runtime::SyncMessages {
             clock: true,
@@ -99,12 +100,9 @@ fn the_clock_reaches_the_output_in_order_on_its_frames() {
 fn a_full_tap_counts_what_it_drops() {
     let wire = Wire::default();
     let (mut s, sink) = rig(&wire);
-    let clock = s.midi_nodes().unwrap().sync;
     let mut all = s
-        .graph()
-        .taps()
-        .open_event(
-            EventOutputPort::new(clock, 0),
+        .open_event_tap(
+            MidiSync.event_output(),
             EventTapOptions::new(EventCapacity::of(8_192)).align(TapAlign::Raw),
         )
         .expect("the clock is in the graph");
@@ -160,20 +158,15 @@ fn a_full_tap_counts_what_it_drops() {
 fn reopening_one_tap_leaves_the_others_fed() {
     let wire = Wire::default();
     let (mut s, _sink) = rig(&wire);
-    let clock = s.midi_nodes().unwrap().sync;
     let mut first = s
-        .graph()
-        .taps()
-        .open_event(
-            EventOutputPort::new(clock, 0),
+        .open_event_tap(
+            MidiSync.event_output(),
             EventTapOptions::new(EventCapacity::of(64)).align(TapAlign::Raw),
         )
         .unwrap();
     let mut second = s
-        .graph()
-        .taps()
-        .open_event(
-            EventOutputPort::new(clock, 0),
+        .open_event_tap(
+            MidiSync.event_output(),
             EventTapOptions::new(EventCapacity::of(64)).align(TapAlign::Raw),
         )
         .unwrap();
@@ -209,19 +202,21 @@ fn reopening_one_tap_leaves_the_others_fed() {
 fn a_clip_fed_to_a_sinks_node_arrives_on_its_frames() {
     let wire = Wire::default();
     let (mut s, out) = rig(&wire);
-    s.midi_nodes()
-        .unwrap()
-        .sync_controls
+    s.midi()
+        .sync_controls()
+        .expect("the sync node")
         .messages()
         .store(tutti_midi_runtime::SyncMessages::OFF);
-    let clip = s
-        .graph()
-        .add(MidiClipNode::from(MidiClipConfig::default().events(
-            ClipEvents::from_iter(note(60, MF, Beat::new(1.0), BeatDuration::new(1.0))),
-        )));
-    s.graph()
-        .set_sources(EventInputPort::new(out.node(), 0), [clip.event_output(0)])
-        .expect("the sink's node takes events");
+    clip_into(
+        &mut s,
+        MidiClipConfig::default().events(ClipEvents::from_iter(note(
+            60,
+            MF,
+            Beat::new(1.0),
+            BeatDuration::new(1.0),
+        ))),
+        clip_out().connect(&out),
+    );
     let _ = s.update();
     render(&mut s, 50_000);
     let _ = s.update();
@@ -237,51 +232,91 @@ fn a_clip_fed_to_a_sinks_node_arrives_on_its_frames() {
     assert_eq!(kinds, [(0, true), (24_000, false)], "{sent:?}");
 }
 
-/// **A sink is open while a handle is held**: its node is in the graph, a
-/// clone keeps it open, and a second sink on the same `MidiOut` is a sink of
-/// its own.
+/// **A sink is open while a handle is held**: the session holds the app's
+/// `MidiOut`, a clone keeps the sink open and still sending, and a second sink
+/// on the same `MidiOut` is a sink of its own.
 #[test]
 fn a_sink_is_open_while_a_handle_is_held() {
-    let first: Arc<dyn MidiOut> = Arc::new(Wire::default());
+    let wire = Wire::default();
+    let first: Arc<dyn MidiOut> = Arc::new(wire.clone());
     let mut s = Session::builder()
         .sample_rate(SampleRate::of(RATE))
         .build()
         .expect("builds");
     let sink = s.open_midi_sink(Arc::clone(&first)).open();
     let _ = s.update();
-    assert!(s.graph_ref().contains(sink.node()), "the sink's node");
+    assert_eq!(
+        Arc::strong_count(&first),
+        2,
+        "the session holds the sink's out"
+    );
+    s.midi()
+        .sync_controls()
+        .expect("the sync node")
+        .messages()
+        .store(tutti_midi_runtime::SyncMessages {
+            clock: true,
+            ..tutti_midi_runtime::SyncMessages::OFF
+        });
+    s.play().expect("room");
 
-    let node = sink.node();
     let clone = sink.clone();
     drop(sink);
     let _ = s.update();
     let _ = s.update();
-    assert!(s.graph_ref().contains(node), "a clone keeps the sink open");
+    let _ = wire.batches();
+    render(&mut s, 4_096);
+    let _ = s.update();
+    assert!(!wire.batches().is_empty(), "a clone still sends");
 
-    let other = s.open_midi_sink(first).stamping(Stamping::Jr).open();
-    assert_ne!(other.node(), clone.node(), "a sink of its own");
+    let _other = s
+        .open_midi_sink(Arc::clone(&first))
+        .stamping(Stamping::Jr)
+        .open();
+    assert_eq!(
+        Arc::strong_count(&first),
+        3,
+        "each sink holds the out: a sink of its own"
+    );
+    drop(clone);
 }
 
-/// **Dropping the last handle ends the sink**: its node leaves the graph, and
-/// a clip that was wired to it is heard by nobody.
+/// **Dropping the last handle ends the sink**: what was wired to it before
+/// reached it, nothing reaches it after, and the session lets go of the app's
+/// `MidiOut`.
 #[test]
 fn dropping_the_last_handle_ends_the_sink() {
     let wire = Wire::default();
-    let (mut s, sink) = rig(&wire);
+    let out: Arc<dyn MidiOut> = Arc::new(wire.clone());
+    let mut s = Session::builder()
+        .sample_rate(SampleRate::of(RATE))
+        .build()
+        .expect("builds");
+    let sink = s.open_midi_sink(Arc::clone(&out)).open();
+    let _ = s.update();
+    s.midi()
+        .sync_controls()
+        .expect("the sync node")
+        .messages()
+        .store(tutti_midi_runtime::SyncMessages {
+            clock: true,
+            ..tutti_midi_runtime::SyncMessages::OFF
+        });
+    s.play().expect("room");
     render(&mut s, 4_096);
     let _ = s.update();
     assert!(!wire.batches().is_empty(), "the clock reached the sink");
 
-    let node = sink.node();
     drop(sink);
     let _ = s.update();
-    assert!(
-        s.graph_ref().contains(node),
-        "its node stays until the graph has rendered past the drop"
+    assert_eq!(
+        Arc::strong_count(&out),
+        2,
+        "the session holds the out until the graph has rendered past the drop"
     );
     render(&mut s, 3 * 512);
     let _ = s.update();
-    assert!(!s.graph_ref().contains(node), "its node left");
+    assert_eq!(Arc::strong_count(&out), 1, "the session let go of the out");
     let _ = wire.batches();
     render(&mut s, 4_096);
     let _ = s.update();
@@ -295,8 +330,7 @@ fn dropping_the_last_handle_ends_the_sink() {
 fn a_note_off_sent_just_before_the_last_handle_drops_reaches_the_sink() {
     let wire = Wire::default();
     let (mut s, sink) = rig(&wire);
-    let node = sink.node();
-    let mut keys = keys_into(&mut s, node);
+    let mut keys = keys_into(&mut s, relay_out().connect(&sink));
     let _ = s.update();
     let _ = wire.batches();
 
@@ -304,10 +338,8 @@ fn a_note_off_sent_just_before_the_last_handle_drops_reaches_the_sink() {
         .expect("queued");
     drop(sink);
     let _ = s.update();
-    assert!(s.graph_ref().contains(node), "no block has rendered it yet");
     render(&mut s, 3 * 512);
     let _ = s.update();
-    assert!(!s.graph_ref().contains(node), "the sink retired");
     let off = wire.batches().iter().flatten().any(|(_, ump)| {
         matches!(ump.note_key_event(), Some(NoteKeyEvent::Off(k)) if k.note().get() == 60)
     });
@@ -339,14 +371,16 @@ fn a_stamped_sink_stamps_at_the_new_rate_after_a_re_rate() {
     let _ = s.update();
     let _ = wire.batches();
 
-    let clip = s
-        .graph()
-        .add(MidiClipNode::from(MidiClipConfig::default().events(
-            ClipEvents::from_iter(note(60, MF, Beat::new(1.0), BeatDuration::new(1.0))),
-        )));
-    s.graph()
-        .set_sources(EventInputPort::new(out.node(), 0), [clip.event_output(0)])
-        .expect("the sink's node takes events");
+    clip_into(
+        &mut s,
+        MidiClipConfig::default().events(ClipEvents::from_iter(note(
+            60,
+            MF,
+            Beat::new(1.0),
+            BeatDuration::new(1.0),
+        ))),
+        clip_out().connect(&out),
+    );
     let _ = s.update();
     s.play().expect("room");
     render(&mut s, 50_000);

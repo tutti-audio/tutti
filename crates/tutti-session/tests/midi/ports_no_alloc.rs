@@ -69,12 +69,12 @@ fn an_input_and_an_output_port_render_without_allocating() {
         .route(MidiRouteRule::new().to("synth"))
         .expect("routes");
     let list = s.midi().devices();
-    let input = s.open_input(list[0].clone()).expect("opens");
-    let output = s.open_output(list[1].clone()).expect("opens");
+    let _input = s.open_input(list[0].clone()).expect("opens");
+    let _output = s.open_output(list[1].clone()).expect("opens");
     let _ = s.update();
-    s.midi_nodes()
-        .unwrap()
-        .sync_controls
+    s.midi()
+        .sync_controls()
+        .expect("the sync node")
         .messages()
         .store(tutti_midi_runtime::SyncMessages {
             clock: true,
@@ -111,5 +111,4 @@ fn an_input_and_an_output_port_render_without_allocating() {
         !fake.take_sent(EndpointId::from_raw(10)).is_empty(),
         "the output node forwarded the clock to the device"
     );
-    assert!(input.node() != output.node());
 }

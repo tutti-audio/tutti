@@ -7,7 +7,6 @@
 )]
 
 use crate::SessionEvent;
-use std::sync::Arc;
 use tutti_platform::Instant;
 
 use tutti_buffers::Float;
@@ -35,27 +34,9 @@ mod hardware;
 
 use hardware::Hardware;
 
-/// The engine's MIDI, as graph nodes the builder inserts: the sync node (Beat
-/// Clock, MTC and Machine Control, sending nothing until a host sets its
-/// messages), with its controls. An input port's input node is not here: each
-/// input port makes its own (`MidiInput::node`), and each output its own
-/// (`MidiSink::node`, `MidiOutput::node`), fed by the sync node.
-#[derive(Clone, Debug)]
-pub struct MidiNodes {
-    /// Which of an input port's event outputs carries which Group and channel
-    /// ([`SessionBuilder::midi_groups`](crate::SessionBuilder::midi_groups)).
-    pub input_ports: tutti_midi_runtime::MidiInputPorts,
-    /// The sync node, on Group 1.
-    pub sync: NodeKey,
-    /// What the sync node sends (`messages()`) and could not send (`losses()`).
-    pub sync_controls: Arc<tutti_midi_runtime::SyncOutControls>,
-}
-
 /// The session's MIDI: what it declared, and the OS layer under it.
 #[derive(Debug)]
 pub(crate) struct MidiPart<K> {
-    /// The engine's MIDI nodes, when the builder inserted them.
-    pub(crate) nodes: Option<MidiNodes>,
     /// Clips, live inputs, routes and the outputs.
     pub(crate) state: MidiState,
     /// What the session feeds into the app's nodes, by key.
@@ -68,7 +49,7 @@ impl<K> MidiPart<K> {
     /// The node `end` names, `None` for one that is closed, retired or not
     /// established, and for an end that is not the MIDI's.
     pub(crate) fn end_node(&self, end: &crate::SessionEnd) -> Option<NodeKey> {
-        self.state.end_node(self.nodes.as_ref(), end)
+        self.state.end_node(end)
     }
 }
 
@@ -80,10 +61,12 @@ impl<K: Ord + Clone> MidiPart<K> {
         table: &ValueTable,
     ) -> Self {
         let (hardware, state) = Hardware::new(parts);
-        let state = state.with_mpe(options.mpe_mode);
+        let (sync, controls) = parts.midi_sync.clone();
+        let state = state
+            .with_mpe(options.mpe_mode)
+            .with_sync(sync, controls, options.midi_ports);
         parts.adopt(state.mpe());
         let part = Self {
-            nodes: parts.midi.take(),
             state,
             feeds: Feeds::default(),
             hardware,
@@ -129,16 +112,11 @@ impl<K: Ord + Clone> MidiPart<K> {
         now: Instant,
         out: &mut Vec<SessionEvent<NodeKey>>,
     ) -> bool {
-        let networks = self
-            .state
-            .midi_network_phase(self.nodes.as_ref(), graph, out);
-        let devices = self
-            .hardware
-            .poll(&mut self.state, self.nodes.as_ref(), graph, now, out);
+        let networks = self.state.midi_network_phase(graph, out);
+        let devices = self.hardware.poll(&mut self.state, graph, now, out);
         // The input nodes may have changed in either: the routes are compiled once.
         if networks || devices {
-            self.state
-                .compile_feeds_for(&self.feeds, node_of, self.nodes.as_ref(), graph);
+            self.state.compile_feeds_for(&self.feeds, node_of, graph);
         }
         networks || devices
     }
@@ -150,8 +128,7 @@ impl<K: Ord + Clone> MidiPart<K> {
         node_of: impl Fn(&K) -> Option<NodeKey>,
         graph: &mut Graph<F>,
     ) {
-        self.state
-            .follow_declared(&mut self.feeds, node_of, self.nodes.as_ref(), graph);
+        self.state.follow_declared(&mut self.feeds, node_of, graph);
     }
 
     /// `node` left the graph: the clip or live input of the session's own it
@@ -178,7 +155,6 @@ impl<K: Ord + Clone> MidiPart<K> {
             state: &mut self.state,
             feeds: &mut self.feeds,
             kept,
-            nodes: self.nodes.as_ref(),
             settings: transport.settings(),
             meter: transport.settings().project_meter().clone(),
             bases: transport.bases.clone(),
@@ -192,6 +168,7 @@ impl<K: Ord + Clone> MidiPart<K> {
 
     /// The tempo, the MIDI clock and Machine Control the session follows, read
     /// after the devices: what a device sent in the block before is in its tap.
+    ///
     /// Sends what a followed MIDI clock and Machine Control asked of the
     /// transport, each command at the frame it was placed on (`At::NextBlock`
     /// for Machine Control). A command the transport's list has no room for is

@@ -48,7 +48,7 @@ use crate::{
     ClockKind, ClockOffset, FollowClock, FollowKind, FollowMachineControl, FollowTempo,
     UnfollowCause,
 };
-use crate::{EventOutputPort, Key, MidiError, MidiEvent, MidiNodes};
+use crate::{EventOutputPort, Key, MidiError, MidiEvent};
 
 /// What a [`Midi`] call returns: the area's one error.
 type Result<T, K> = std::result::Result<T, MidiError<K>>;
@@ -513,6 +513,10 @@ fn route_drain<D: Destination>(
 #[derive(Debug)]
 pub(crate) struct Claim<S> {
     pub(crate) shared: Arc<S>,
+    #[cfg_attr(
+        not(feature = "midi-hardware"),
+        expect(dead_code, reason = "read by a port's node")
+    )]
     pub(crate) node: NodeKey,
 }
 
@@ -550,10 +554,16 @@ pub(crate) struct Departure {
 impl Departure {
     /// A generation with its node present, and the node's half.
     pub(crate) fn new() -> (Self, DeviceGeneration) {
-        let (mut writer, generation) = DeviceGeneration::new();
-        writer.arrive();
+        let (writer, generation) = DeviceGeneration::new();
         let node = generation.clone();
-        (Self { writer, generation }, node)
+        let mut departure = Self { writer, generation };
+        departure.arrive();
+        (departure, node)
+    }
+
+    /// A device takes the node again: what the one before held is released.
+    pub(crate) fn arrive(&mut self) {
+        self.writer.arrive();
     }
 
     /// The node's generation moved on, to wait on.
@@ -926,6 +936,11 @@ pub(crate) struct MidiState {
     pub(crate) ports: crate::midi_port::Ports,
     /// The network endpoints opened by `open_network`.
     pub(crate) networks: crate::midi_network::Networks,
+    /// The sync node and its controls, when the builder inserted them.
+    sync: Option<(NodeKey, std::sync::Arc<tutti_midi_runtime::SyncOutControls>)>,
+    /// Which of an input port's event outputs carries which Group and channel
+    /// ([`SessionBuilder::midi_groups`](crate::SessionBuilder::midi_groups)).
+    pub(crate) input_ports: MidiInputPorts,
     /// The session's one MPE mode ([`MpeModeTarget`](crate::MpeModeTarget)),
     /// the cell every input and clip transform reads.
     mpe: MpeCells,
@@ -990,6 +1005,36 @@ impl MidiState {
         self
     }
 
+    /// The state with the engine's sync node `sync`, controlled by `controls`, and the
+    /// layout of the input ports the builder declared.
+    pub(crate) fn with_sync(
+        mut self,
+        sync: NodeKey,
+        controls: std::sync::Arc<tutti_midi_runtime::SyncOutControls>,
+        input_ports: MidiInputPorts,
+    ) -> Self {
+        self.sync = Some((sync, controls));
+        self.input_ports = input_ports;
+        self
+    }
+
+    /// The sync node's controls, `None` without the engine's MIDI nodes.
+    pub(crate) fn sync_controls(
+        &self,
+    ) -> Option<std::sync::Arc<tutti_midi_runtime::SyncOutControls>> {
+        self.sync.as_ref().map(|(_, controls)| controls.clone())
+    }
+
+    /// The channelless port of `group` of the input node `node`, `None` for a
+    /// Group the input ports do not hear.
+    pub(crate) fn channelless_port(
+        &self,
+        node: NodeKey,
+        group: MidiGroup,
+    ) -> Option<EventOutputPort> {
+        self.input_ports.channelless(node, group)
+    }
+
     /// The cell holding the session's MPE mode.
     pub(crate) fn mpe(&self) -> &tutti_rt::Publisher<MpeMode> {
         &self.mpe.cell
@@ -1046,25 +1091,16 @@ impl MidiState {
         nodes
     }
 
-    /// Whether `node` is the input node of an input port or of a network peer.
-    pub(crate) fn is_input_node(&self, node: NodeKey) -> bool {
-        self.ports.is_input_node(node) || self.networks.is_input_node(node)
-    }
-
     /// The node `end` names, `None` for one that is closed, retired or not
     /// established, and for an end that is not the MIDI's.
-    pub(crate) fn end_node(
-        &self,
-        nodes: Option<&MidiNodes>,
-        end: &crate::SessionEnd,
-    ) -> Option<NodeKey> {
+    pub(crate) fn end_node(&self, end: &crate::SessionEnd) -> Option<NodeKey> {
         match end {
-            crate::SessionEnd::MidiSync => nodes.map(|nodes| nodes.sync),
+            crate::SessionEnd::MidiSync => self.sync.as_ref().map(|(node, _)| *node),
             #[cfg(feature = "midi-hardware")]
             crate::SessionEnd::MidiPort(id) => self.ports.node_of(*id),
             crate::SessionEnd::MidiSink(id) => self.sinks.node_of(*id),
             #[cfg(feature = "midi-network")]
-            crate::SessionEnd::Peer(peer) => self.networks.peer_node(peer.0, &peer.1),
+            crate::SessionEnd::Peer(peer) => self.networks.peer_node(peer.network, &peer.identity),
             _ => None,
         }
     }
@@ -1075,11 +1111,10 @@ impl MidiState {
         &self,
         feeds: &mut Feeds<K>,
         node_of: impl Fn(&K) -> Option<NodeKey>,
-        nodes: Option<&MidiNodes>,
         graph: &mut Graph<F>,
     ) {
         feeds.refeed(&node_of, graph);
-        self.compile_feeds_for(feeds, node_of, nodes, graph);
+        self.compile_feeds_for(feeds, node_of, graph);
     }
 
     /// Compiles the session's own routes onto every input node, unless a host
@@ -1088,12 +1123,10 @@ impl MidiState {
         &self,
         feeds: &Feeds<K>,
         node_of: impl Fn(&K) -> Option<NodeKey>,
-        nodes: Option<&MidiNodes>,
         graph: &mut Graph<F>,
     ) {
         if !self.host_routes {
-            let layout = nodes.map_or(MidiInputPorts::FIRST_GROUP, |n| n.input_ports);
-            feeds.compile_session_feeds(node_of, graph, layout, &self.input_nodes());
+            feeds.compile_session_feeds(node_of, graph, self.input_ports, &self.input_nodes());
         }
     }
 
@@ -1103,12 +1136,12 @@ impl MidiState {
     /// with the devices' changes.
     pub(crate) fn midi_network_phase<F: Float>(
         &mut self,
-        nodes: Option<&MidiNodes>,
         graph: &mut Graph<F>,
         out: &mut Vec<crate::SessionEvent<tutti_graph::NodeKey>>,
     ) -> bool {
-        let layout = nodes.map_or(MidiInputPorts::FIRST_GROUP, |n| n.input_ports);
-        let edited = self.networks.poll(graph, &self.mpe.host, layout, out);
+        let edited = self
+            .networks
+            .poll(graph, &self.mpe.host, self.input_ports, out);
         // A peer that joined hears what the output has said, and it alone: the
         // peers already listening heard it as it was sent.
         for joined in self.networks.take_joined() {
@@ -1374,7 +1407,6 @@ pub struct Midi<'a, K, F: PatchFloat = f32> {
     pub(crate) feeds: &'a mut Feeds<K>,
     /// The nodes the last patch declared: how a key names its node.
     pub(crate) kept: &'a dyn KeyNodes<K>,
-    pub(crate) nodes: Option<&'a MidiNodes>,
     /// The transport's settings (the tempo map a follower publishes).
     pub(crate) settings: &'a tutti_timeline::TransportSettings,
     /// The project meter a follower publishes.
@@ -1825,13 +1857,6 @@ impl<K: AppKey, F: PatchFloat> Midi<'_, K, F> {
         }
     }
 
-    /// The layout of the input ports: the first Group's with no MIDI nodes,
-    /// where nothing is compiled.
-    fn input_ports(&self) -> MidiInputPorts {
-        self.nodes
-            .map_or(MidiInputPorts::FIRST_GROUP, |n| n.input_ports)
-    }
-
     /// Compiles the session's own rules onto every input port.
     pub(crate) fn compile_session_routes(&mut self) {
         if self.state.host_routes {
@@ -1839,7 +1864,7 @@ impl<K: AppKey, F: PatchFloat> Midi<'_, K, F> {
         }
         let kept = self.kept;
         self.state
-            .compile_feeds_for(self.feeds, |key| kept.node(key), self.nodes, self.graph);
+            .compile_feeds_for(self.feeds, |key| kept.node(key), self.graph);
     }
 
     /// Routes `input` (a `MidiInputNode`: one event output per channel and
@@ -1901,7 +1926,7 @@ impl<K: AppKey, F: PatchFloat> Midi<'_, K, F> {
         fallback: Option<T>,
         resolve: impl Fn(T) -> Option<NodeKey>,
     ) {
-        let layout = self.input_ports();
+        let layout = self.state.input_ports;
         compile_feeds(self.graph, layout, &[input], rules, fallback, resolve);
     }
 
@@ -2003,22 +2028,36 @@ impl<K: AppKey, F: PatchFloat> Midi<'_, K, F> {
             .map_err(MidiError::Tap)
     }
 
+    /// What the sync node sends and could not send: the app's way to switch
+    /// Beat Clock, MTC and Machine Control on
+    /// ([`messages`](tutti_midi_runtime::SyncOutControls::messages), off until
+    /// set) and to read what it could not send
+    /// ([`losses`](tutti_midi_runtime::SyncOutControls::losses): events past the
+    /// node's port, positions no time code or Song Position names, Machine
+    /// Control messages with no room). `None` on a session built without the
+    /// engine's MIDI nodes.
+    #[must_use]
+    pub fn sync_controls(&self) -> Option<std::sync::Arc<tutti_midi_runtime::SyncOutControls>> {
+        self.state.sync_controls()
+    }
+
     // --- Following an outside tempo ---
 
-    /// A tap on the channelless port of `group` of the input port `input`, for a
+    /// A tap on the channelless port of `group` of the input `end` names, for a
     /// follower to read.
     fn follow_tap(
         &mut self,
-        input: NodeKey,
+        end: &crate::SessionEnd,
         group: MidiGroup,
         capacity: tutti_graph::EventCapacity,
     ) -> Result<EventTapReader, K> {
-        if !self.state.is_input_node(input) {
-            return Err(MidiError::NotAnInput(input));
-        }
+        let input = self
+            .state
+            .end_node(end)
+            .ok_or_else(|| MidiError::NoSuchEnd(end.clone()))?;
         let port = self
-            .input_ports()
-            .channelless(input, group)
+            .state
+            .channelless_port(input, group)
             .ok_or(MidiError::GroupNotHeard(group))?;
         self.graph
             .taps()
@@ -2032,13 +2071,13 @@ impl<K: AppKey, F: PatchFloat> Midi<'_, K, F> {
     /// A tap on what the session's sync node sends, for a clock follower to tell
     /// its source from the session's own clock.
     fn sent_tap(&mut self) -> Result<Option<EventTapReader>, K> {
-        let Some(nodes) = self.nodes else {
+        let Some((sync, _)) = self.state.sync else {
             return Ok(None);
         };
         self.graph
             .taps()
             .open_event(
-                EventOutputPort::new(nodes.sync, 0),
+                EventOutputPort::new(sync, 0),
                 EventTapOptions::new(CLOCK_TAP_CAPACITY).align(tutti_graph::TapAlign::Raw),
             )
             .map(Some)
@@ -2096,7 +2135,7 @@ impl<K: AppKey, F: PatchFloat> Midi<'_, K, F> {
     ///
     /// # Errors
     ///
-    /// [`MidiError::NotAnInput`] when `follow.input` is not an input port's input node,
+    /// [`MidiError::NoSuchEnd`] when `follow.input` is closed, or a peer not established,
     /// [`MidiError::GroupNotHeard`] for a Group the input does not hear,
     /// [`MidiError::Tap`] when the tap cannot open because the host removed the node, and
     /// [`MidiError::TempoSourceTaken`] while a Beat Clock
@@ -2209,7 +2248,7 @@ impl<K: AppKey, F: PatchFloat> Midi<'_, K, F> {
     ///
     /// # Errors
     ///
-    /// [`MidiError::NotAnInput`] when `follow.input` is not an input port's input node,
+    /// [`MidiError::NoSuchEnd`] when `follow.input` is closed, or a peer not established,
     /// [`MidiError::GroupNotHeard`] for a Group the input does not hear,
     /// [`MidiError::Tap`] when the tap cannot open because the host removed the node, and
     /// [`MidiError::TempoSourceTaken`] for a Beat Clock follow while
@@ -2319,7 +2358,7 @@ impl<K: AppKey, F: PatchFloat> Midi<'_, K, F> {
     ///
     /// # Errors
     ///
-    /// [`MidiError::NotAnInput`] when `follow.input` is not an input port's input node and
+    /// [`MidiError::NoSuchEnd`] when `follow.input` is closed, or a peer not established, and
     /// [`MidiError::GroupNotHeard`] for a Group the input does not hear, and
     /// [`MidiError::Tap`] when the tap cannot open because the host removed the node.
     /// Nothing changes.
@@ -2364,13 +2403,11 @@ impl<K: AppKey, F: PatchFloat> Midi<'_, K, F> {
             tutti_midi_runtime::MidiOutNode::new().following(&generation),
         ));
         let node = key.erase();
-        if let Some(nodes) = self.nodes {
+        if let Some((sync, _)) = self.state.sync {
             // The node was just added, so it is in the graph.
-            let fed = self.graph.set_feed(
-                node,
-                Feeder::Clock,
-                vec![EventOutputPort::new(nodes.sync, 0)],
-            );
+            let fed = self
+                .graph
+                .set_feed(node, Feeder::Clock, vec![EventOutputPort::new(sync, 0)]);
             debug_assert!(fed.is_ok(), "the node just added is in the graph");
         }
         let tap = self
@@ -2438,6 +2475,15 @@ mod tests {
             readers.get(),
             tutti_units::Losses::lost(3) + tutti_units::Losses::refused(3)
         );
+    }
+
+    /// **The sync end names no node on a state built without the engine's MIDI
+    /// nodes**: the builder always makes them, so the missing node is only a state
+    /// of its own, where the end names nothing.
+    #[test]
+    fn the_sync_end_names_no_node_without_a_sync_node() {
+        let state = MidiState::default();
+        assert_eq!(state.end_node(&crate::SessionEnd::MidiSync), None);
     }
 
     #[cfg(feature = "midi-hardware")]

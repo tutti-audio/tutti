@@ -20,7 +20,6 @@ use tutti_midi_runtime::MidiInputPorts;
 use tutti_platform::Task;
 use tutti_units::{SampleRate, Samples};
 
-use super::MidiNodes;
 use crate::MidiPolicy;
 use crate::builder::Parts;
 use crate::graph::Graph;
@@ -94,12 +93,11 @@ impl Hardware {
     pub(crate) fn poll<F: Float>(
         &mut self,
         state: &mut MidiState,
-        nodes: Option<&MidiNodes>,
         graph: &mut Graph<F>,
         now: Instant,
         out: &mut Vec<SessionEvent<NodeKey>>,
     ) -> bool {
-        self.apply_policy(nodes);
+        self.apply_policy(state.input_ports);
         state.midi_input_phase(self.link(), graph, now, out)
     }
 
@@ -110,11 +108,9 @@ impl Hardware {
     /// empty store), and the offer only when it differs by content from the one
     /// offered. A peer's switch of a Profile never comes back here: the policy is
     /// the app's alone.
-    fn apply_policy(&mut self, nodes: Option<&MidiNodes>) {
+    fn apply_policy(&mut self, input_ports: MidiInputPorts) {
         let policy = self.policy.current();
-        let groups = nodes
-            .map_or(MidiInputPorts::FIRST_GROUP, |nodes| nodes.input_ports)
-            .groups();
+        let groups = input_ports.groups();
         let wanted = policy
             .identity
             .map(|identity: MidiIdentity| Presented { identity, groups });

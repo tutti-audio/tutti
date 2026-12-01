@@ -12,7 +12,6 @@ use tutti_platform::Instant;
 use tutti_buffers::Float;
 use tutti_units::{SampleRate, Samples};
 
-use super::MidiNodes;
 use crate::SessionEvent;
 use crate::builder::Parts;
 use crate::graph::Graph;
@@ -35,7 +34,6 @@ impl Hardware {
     pub(crate) fn poll<F: Float>(
         &mut self,
         _: &mut MidiState,
-        _: Option<&MidiNodes>,
         _: &mut Graph<F>,
         _: Instant,
         _: &mut Vec<SessionEvent<NodeKey>>,

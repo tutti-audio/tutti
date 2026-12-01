@@ -19,9 +19,9 @@ use tutti_rt::Mutex;
 
 use tutti_buffers::ChannelLayout;
 use tutti_engine::{ManualStream, ManualStreamDriver, OutputSpec};
-use tutti_midi_runtime::{ClipEvents, MidiClipConfig, MidiClipNode, TimedMidiEvent};
+use tutti_midi_runtime::{ClipEvents, MidiClipConfig, TimedMidiEvent};
 use tutti_midi_runtime::{MidiOut, Outgoing, OutputLatency, OutputOffset, SendAt, Taken};
-use tutti_session::{EventInputPort, LiveSession, Session};
+use tutti_session::{LiveSession, Session, WireStart as _};
 use tutti_ump::{Message, MidiGroup, System, Ump};
 use tutti_ump::{MidiChannel, NoteNumber, NoteVelocity, Voice2};
 use tutti_units::{Beat, SampleRate, Samples, Seconds};
@@ -80,9 +80,9 @@ fn rig(wire: &Wire) -> (LiveSession, ManualStream, tutti_session::MidiSink) {
     let _ = s.update();
     let sink = s.open_midi_sink(Arc::new(wire.clone())).open();
     let _ = s.update();
-    s.midi_nodes()
-        .unwrap()
-        .sync_controls
+    s.midi()
+        .sync_controls()
+        .expect("the sync node")
         .messages()
         .store(tutti_midi_runtime::SyncMessages {
             clock: true,
@@ -294,9 +294,9 @@ fn an_unreported_audio_latency_is_left_out_and_reported() {
 fn a_clips_notes_are_sent_when_their_frames_are_heard() {
     let wire = Wire::default();
     let (mut s, stream, sink) = rig(&wire);
-    s.midi_nodes()
-        .unwrap()
-        .sync_controls
+    s.midi()
+        .sync_controls()
+        .expect("the sync node")
         .messages()
         .store(tutti_midi_runtime::SyncMessages::OFF);
     let target = s.midi().output_latency();
@@ -316,14 +316,22 @@ fn a_clips_notes_are_sent_when_their_frames_are_heard() {
         };
         TimedMidiEvent::new(at, Message::midi2(MidiChannel::FIRST, voice)).unwrap()
     };
-    let clip = s
-        .graph()
-        .add(MidiClipNode::from(MidiClipConfig::default().events(
-            ClipEvents::from_iter([note(true, Beat::new(1.0)), note(false, Beat::new(2.0))]),
-        )));
-    s.graph()
-        .set_sources(EventInputPort::new(sink.node(), 0), [clip.event_output(0)])
-        .expect("the sink's node takes events");
+    let mut declarations =
+        tutti_session::Declarations::<&'static str, tutti_session::Graph>::default();
+    declarations.extend([tutti_session::NodeDecl::new(
+        "clip",
+        MidiClipConfig::default().events(ClipEvents::from_iter([
+            note(true, Beat::new(1.0)),
+            note(false, Beat::new(2.0)),
+        ])),
+    )]);
+    s.patch((
+        declarations,
+        tutti_session::Mention::new("clip")
+            .event_output(0)
+            .connect(&sink),
+    ))
+    .expect("patches");
     let _ = s.update();
     let latency = Duration::from_millis(1500);
     let base = Instant::now() - Duration::from_millis(1200);

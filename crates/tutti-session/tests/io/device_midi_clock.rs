@@ -79,9 +79,9 @@ fn a_restart_re_rates_the_midi_clock() {
     let wire = Wire::default();
     let _sink = s.open_midi_sink(Arc::new(wire.clone())).open();
     let _ = s.update();
-    s.midi_nodes()
-        .expect("the engine's MIDI nodes")
-        .sync_controls
+    s.midi()
+        .sync_controls()
+        .expect("the sync node")
         .messages()
         .store(tutti_midi_runtime::SyncMessages {
             clock: true,
