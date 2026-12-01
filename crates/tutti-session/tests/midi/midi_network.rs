@@ -6,7 +6,9 @@
 use std::net::{SocketAddr, UdpSocket};
 use std::time::Duration;
 
-use crate::common::{blocks, keys_into, offline, polled, relay_out, tap, tap_decls};
+use crate::common::{
+    Seen, blocks, keys_into, offline, polled, relay_out, tap, tap_decls, tap_decls_hearing,
+};
 use futures_lite::StreamExt;
 use tutti_fixtures::{block_on_within, wait_until};
 use tutti_graph::{EventCapacity, EventTapOptions};
@@ -599,9 +601,8 @@ fn a_lost_peers_end_is_refused_and_its_wire_is_silent_until_it_returns() {
         Voice2::note_off(NoteNumber::of(60), NoteVelocity::MIN),
     )
     .into();
-    let heard = |seen: &crate::common::Seen| -> Vec<Ump> {
-        seen.lock().unwrap().iter().map(|(_, ump)| *ump).collect()
-    };
+    let heard =
+        |seen: &Seen| -> Vec<Ump> { seen.lock().unwrap().iter().map(|(_, ump)| *ump).collect() };
     assert_eq!(
         heard(&seen),
         [note_on(60), note_off_60],
@@ -641,29 +642,35 @@ fn a_lost_peers_end_is_refused_and_its_wire_is_silent_until_it_returns() {
     );
 }
 
-/// **A wire from a peer that is away is taken out by a patch that drops it**: the peer
-/// that returns plays nothing through it.
-#[test]
-fn a_wire_dropped_while_its_peer_is_away_stays_dropped_when_the_peer_returns() {
+/// A hosting session whose peer "Laptop" has joined and whose first channel is wired to
+/// the tap "tap": the session, the network (the peer lives while it is held), the host's port, the peer and what the tap saw.
+fn laptop_wired_to_a_tap() -> (Session, MidiNetwork<Host>, u16, Peer, Seen) {
     let (mut s, net, port) = hosting(Admission::Open);
-    let laptop = identity("Laptop", "Laptop");
     let mut first = Peer::new("Laptop", port);
     first.join();
     let _ = s.update();
     let from = net
-        .peer(laptop)
+        .peer(identity("Laptop", "Laptop"))
         .channel(MidiGroup::FIRST, MidiChannel::FIRST);
     let wire = from.connect(Mention::new("tap").event_input(0));
     let (d, [seen]) = tap_decls(["tap"]);
     s.patch((d, wire)).expect("the peer is established");
     let _ = s.update();
+    (s, net, port, first, seen)
+}
+
+/// **A wire from a peer that is away is taken out by a patch that drops it**: the peer
+/// that returns plays nothing through it.
+#[test]
+fn a_wire_dropped_while_its_peer_is_away_stays_dropped_when_the_peer_returns() {
+    let (mut s, _net, port, mut first, seen) = laptop_wired_to_a_tap();
     first.close(ByeReason::UserTerminated);
     first.next_event(|e| matches!(e, Event::Closed { .. }).then_some(()));
     let _ = s.update();
     blocks(&mut s, 2);
 
-    let (d, _) = tap_decls(["tap"]);
-    s.patch(d).expect("a patch without the wire");
+    s.patch(tap_decls_hearing([("tap", &seen)]))
+        .expect("a patch without the wire");
     let _ = s.update();
 
     let mut second = Peer::new("Laptop", port);
@@ -684,18 +691,7 @@ fn a_wire_dropped_while_its_peer_is_away_stays_dropped_when_the_peer_returns() {
 /// never ended sounds.
 #[test]
 fn a_peer_that_returns_before_a_block_plays_nothing_its_old_session_queued() {
-    let (mut s, net, port) = hosting(Admission::Open);
-    let laptop = identity("Laptop", "Laptop");
-    let mut first = Peer::new("Laptop", port);
-    first.join();
-    let _ = s.update();
-    let from = net
-        .peer(laptop)
-        .channel(MidiGroup::FIRST, MidiChannel::FIRST);
-    let wire = from.connect(Mention::new("tap").event_input(0));
-    let (d, [seen]) = tap_decls(["tap"]);
-    s.patch((d, wire)).expect("the peer is established");
-    let _ = s.update();
+    let (mut s, _net, port, mut first, seen) = laptop_wired_to_a_tap();
 
     first.send(&[note_on(60)]);
     first.barrier(2);

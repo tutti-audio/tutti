@@ -142,14 +142,20 @@ pub(crate) fn tap_decls<const N: usize>(
     names: [&'static str; N],
 ) -> (Declarations<&'static str, Graph>, [Seen; N]) {
     let seen = names.map(|_| Seen::new());
+    (tap_decls_hearing(names.iter().copied().zip(&seen)), seen)
+}
+
+/// The declarations of the taps `taps`, each hearing into the `Seen` it is paired with:
+/// a later patch declares the same taps again over what they already heard.
+pub(crate) fn tap_decls_hearing<'a>(
+    taps: impl IntoIterator<Item = (&'static str, &'a Seen)>,
+) -> Declarations<&'static str, Graph> {
     let mut d = Declarations::default();
     d.extend(
-        names
-            .iter()
-            .zip(&seen)
-            .map(|(&name, seen)| NodeDecl::new(name, ForkByClone(Tap(seen.clone())))),
+        taps.into_iter()
+            .map(|(name, seen)| NodeDecl::new(name, ForkByClone(Tap(seen.clone())))),
     );
-    (d, seen)
+    d
 }
 
 /// The node key of the tap declared under `name`.
