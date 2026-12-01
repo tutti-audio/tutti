@@ -2,6 +2,7 @@ use super::*;
 use crate::testing::loop_frames;
 use crate::testing::{MockTransport, free_source, placed_source};
 use crate::{PlaceError, VoiceWindow};
+use std::sync::Arc;
 use tutti_buffers::MaxBlock;
 use tutti_buffers::Mono;
 use tutti_buffers::Planes;
@@ -554,7 +555,7 @@ fn loop_wrap_survives_a_degenerate_region() {
 
 #[test]
 fn test_sampler_outputs_silence_when_stopped() {
-    let wave = Wave::with_capacity(1, SampleRate::SR_44K1, Samples::new(100));
+    let wave = Wave::<f32>::with_capacity(1, SampleRate::SR_44K1, Samples::new(100));
     let mut sampler = free_source(Arc::new(wave));
 
     sampler.stop();

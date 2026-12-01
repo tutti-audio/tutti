@@ -20,9 +20,8 @@
 //! so it is safe to call from `process`/`tick` hot paths.
 
 use std::ops::Range;
-use std::sync::Arc;
 use tutti_buffers::{ChannelLayout, ChannelSet, ChannelTopology, Speaker};
-use tutti_buffers::{Float, Fold, FoldEnd, FoldError, MonoMut, Planes, Sample, Wave};
+use tutti_buffers::{Float, Fold, FoldEnd, FoldError, MonoMut, Planes, ReadsAs, Sample, Wave};
 use tutti_dsp::cubic_hermite;
 use tutti_music::{TimelineSegment, first_frame_at_or_after, snap_to_whole_frame};
 use tutti_units::{
@@ -411,8 +410,8 @@ pub(crate) fn hermite_lanes<F: Float>(out: &mut [F], y: [&[F]; 4], t: &[F]) {
 /// - a wave already in the frame's order and width is read channel for
 ///   channel, with no fold.
 #[inline]
-pub(crate) fn read_frame<F: Float>(
-    wave: &Arc<Wave<F>>,
+pub(crate) fn read_frame<F: Float, S: ReadsAs<F>>(
+    wave: &Wave<S>,
     place: &Place<F>,
     position: SamplePosition,
     out: &mut [F],
@@ -430,7 +429,9 @@ pub(crate) fn read_frame<F: Float>(
     // Every channel index `interpolate_taps` asks for is `< src_ch`, which is
     // what keeps `Wave::at` — an unchecked `self.vec[channel][index]` — from
     // panicking; `tap_indices` keeps the frame index in bounds.
-    interpolate_taps(src_ch, place, frac, out, |c, t| wave.at(c, taps[t]));
+    interpolate_taps(src_ch, place, frac, out, |c, t| {
+        wave.at(c, taps[t]).read_as()
+    });
 }
 
 /// The four frames [`read_frame`] interpolates `position` from, in a source
@@ -506,8 +507,8 @@ pub(crate) fn split_position<F: Float>(position: SamplePosition) -> (usize, F) {
 ///
 /// Silent for an empty wave, as `read_frame` is.
 #[inline]
-pub(crate) fn read_looped_frame<F: Float>(
-    wave: &Arc<Wave<F>>,
+pub(crate) fn read_looped_frame<F: Float, S: ReadsAs<F>>(
+    wave: &Wave<S>,
     place: &Place<F>,
     span: &LoopSpan,
     pos: SamplePosition,
@@ -526,9 +527,9 @@ pub(crate) fn read_looped_frame<F: Float>(
     let (taps, frac) = span.taps(len, pos, looped);
     interpolate_taps(src_ch, place, frac, out, |c, t| {
         let tap = taps[t];
-        let tail = wave.at(c, tap.frame);
+        let tail: F = wave.at(c, tap.frame).read_as();
         match tap.fade {
-            Some((lead, out, inn)) => tail * out + wave.at(c, lead) * inn,
+            Some((lead, out, inn)) => tail * out + wave.at(c, lead).read_as() * inn,
             None => tail,
         }
     });
@@ -853,6 +854,7 @@ pub(crate) fn interpolate_taps<F: Float>(
 mod tests {
     use super::*;
     use crate::MemorySourceConfig;
+    use std::sync::Arc;
     use tutti_buffers::Interleaved;
     use tutti_buffers::MAX_CHANNELS;
     use tutti_graph::{Env, Offset, TransportChanges, TransportPosition};

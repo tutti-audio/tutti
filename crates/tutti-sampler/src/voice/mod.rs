@@ -21,6 +21,7 @@ pub(crate) mod clock;
 // Shared zero-alloc interpolation kernel (one cubic Hermite for both units).
 pub(crate) mod interp;
 pub(crate) mod memory_source;
+mod memory_wave;
 // Disk streaming: the unit is fed by the streamer engine (`DiskStreamer`).
 pub(crate) mod disk_voice;
 // The first error an offline voice hit, for its fork's health probe.
@@ -70,6 +71,7 @@ pub use loop_span::{Loop, LoopError};
 /// In-memory playback: the reader, its loop and window vocabulary, and its
 /// configuration. Documented on `memory_source`.
 pub use memory_source::{MemorySource, MemorySourceConfig, VoiceWindow};
+pub use memory_wave::MemoryWave;
 /// One voice as a standalone graph node. Documented on `node`.
 pub use node::{DirectionKind, LoopingKind, SpeedKind, VoiceNode, VoiceNodeError, WindowKind};
 /// The per-track multi-voice mixer. Documented on `pool`.

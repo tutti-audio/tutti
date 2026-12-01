@@ -18,6 +18,7 @@ mod i24;
 mod i24_serde;
 mod interleaved;
 mod planes;
+mod reads_as;
 mod sample_conversion;
 mod sample_format;
 mod views;

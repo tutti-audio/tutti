@@ -1,14 +1,13 @@
 //! Building a [`Voice`] from what a host has: a decoded wave, and the width a
 //! file declares.
 
-use std::sync::Arc;
-
 use tutti_buffers::ChannelLayout;
 
 use super::memory_source::{MemorySource, MemorySourceConfig, VoiceWindow};
+use super::memory_wave::MemoryWave;
 use super::types::{Playback, Voice, VoiceSource};
+use crate::PlaceError;
 use crate::SamplerFloat;
-use crate::{PlaceError, Wave};
 
 /// Builds an in-memory voice from a decoded wave.
 ///
@@ -30,7 +29,7 @@ use crate::{PlaceError, Wave};
 /// refused here rather than played with a channel in the wrong place or
 /// dropped.
 pub fn memory_voice<F: SamplerFloat>(
-    wave: Arc<Wave<F>>,
+    wave: impl Into<MemoryWave<F>>,
     width: ChannelLayout,
     play: Playback,
     window: VoiceWindow,

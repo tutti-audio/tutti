@@ -1,17 +1,14 @@
 //! [`Clip`]: one sample placed on the timeline, built in a line and added to a
 //! graph as a node, resident in memory or streamed from disk.
 
-use std::sync::Arc;
-
 use crate::SamplerFloat;
 use tutti_buffers::ChannelLayout;
-use tutti_buffers::Wave;
 use tutti_graph::{HasParam, HasPublished, IntoNode, NodeParts, PublishedKind};
 use tutti_units::{Amplitude, Beat, Cents, PlaybackRate, StretchFactor};
 
 use crate::streamer::{StreamHandle, StreamReader};
 use crate::{
-    DiskVoice, GainError, Loop, MemorySourceConfig, PlaceError, VoiceDrive, VoiceNode,
+    DiskVoice, GainError, Loop, MemorySourceConfig, MemoryWave, PlaceError, VoiceDrive, VoiceNode,
     VoiceNodeConfig, VoiceNodeControls, VoiceWindow, voice_width,
 };
 
@@ -86,14 +83,16 @@ impl<F: SamplerFloat> Clip<F> {
 
     /// A resident clip of `wave`, at beat 0, at unit gain, playing once.
     ///
-    /// The wave is held at the clip's own float width. Another width is the
-    /// caller's to state, with `Wave::<f64>::from(&wave)` to widen or
-    /// `wave.map(|x| x as f32)` to narrow:
+    /// The wave is a float wave at the clip's own width, or an integer wave
+    /// (`i16`, [`I24`](tutti_buffers::I24), `i32`) held as it is and read into
+    /// that width one value at a time ([`ReadsAs`](tutti_buffers::ReadsAs)), so
+    /// a 16-bit file takes the memory of a 16-bit file. A float wave of another
+    /// width is the caller's to state, with `Wave::<f64>::from(&wave)` to widen
+    /// or `wave.map(|x| x as f32)` to narrow:
     ///
     /// ```compile_fail
     /// use std::sync::Arc;
-    /// use tutti_buffers::Wave;
-    /// use tutti_sampler::Clip;
+    ///     /// use tutti_sampler::Clip;
     /// use tutti_units::SampleRate;
     ///
     /// let wide = Arc::new(Wave::<f64>::new(1, SampleRate::SR_48K));
@@ -105,8 +104,8 @@ impl<F: SamplerFloat> Clip<F> {
     /// [`PlaceError`] for a wave with a channel no speaker names (a second
     /// LFE, a wide or high speaker): refused here, never played with a
     /// channel in the wrong place.
-    pub fn new(wave: impl Into<Arc<Wave<F>>>) -> Result<Self, PlaceError> {
-        let wave: Arc<Wave<F>> = wave.into();
+    pub fn new(wave: impl Into<MemoryWave<F>>) -> Result<Self, PlaceError> {
+        let wave = wave.into();
         let width = voice_width(ChannelLayout::clamped(wave.channels()))?;
         Ok(Self::over(Tier::Resident {
             config: Box::new(MemorySourceConfig::new(wave, width)?),

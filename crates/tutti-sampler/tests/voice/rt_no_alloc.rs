@@ -102,6 +102,32 @@ fn memory_source_process_is_allocation_free() {
     assert_eq!(rig.node().position(), SamplePosition::new(272.0 * 64.0));
 }
 
+/// A source over an integer wave reads it into the voice's float a value at a
+/// time: its block read, plain and on a crossfaded loop, allocates nothing.
+#[test]
+fn memory_source_over_an_integer_wave_is_allocation_free() {
+    let pcm: Vec<i16> = (0..96_000).map(|k| (k % 2_000 - 1_000) as i16).collect();
+    let wave = Arc::new(Wave::from_interleaved(
+        RATE,
+        tutti_buffers::Interleaved::new(&pcm, ChannelLayout::STEREO).expect("whole frames"),
+    ));
+    let window = VoiceWindow::from(Beat::new(0.0));
+    for looped in [None, Some(loop_frames(1_000, 9_000, 512))] {
+        let config = placed_config::<f32>(Arc::clone(&wave), window);
+        let config = match looped {
+            Some(looped) => config.looped(looped),
+            None => config,
+        };
+        let mut rig = Rig::new(MemorySource::from(config), 64);
+        for _ in 0..16 {
+            rig.block();
+        }
+        for _ in 0..256 {
+            rig.block();
+        }
+    }
+}
+
 /// One-frame blocks: the sample-accurate caller's path.
 #[test]
 fn memory_source_one_frame_blocks_are_allocation_free() {

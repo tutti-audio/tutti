@@ -309,5 +309,6 @@ trait edge::Sink
 trait edge::Source
 trait sample::Float
 trait sample::OverFloat
+trait sample::ReadsAs
 trait sample::Sample
 trait sample::sealed::Sealed
