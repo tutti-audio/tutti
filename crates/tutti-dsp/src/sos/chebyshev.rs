@@ -129,9 +129,9 @@ impl ChebyshevII {
         rate: SampleRate,
         into: &mut Sos,
     ) -> Result<(), SosError> {
-        let n = usize::from(self.order.get());
         // The inverse of the type I poles with e = sqrt(10^(A/10) - 1) in place of 1 / e.
         let power = self.attenuation.get().to_amplitude().get().powi(2);
+        let n = usize::from(self.order.get());
         let a = libm::asinh(libm::sqrt(power - 1.0)) / n as f64;
         let real = -1.0 / libm::sinh(a);
         design_prototype(into, self.response, cutoff, rate, n, real, |k| {
