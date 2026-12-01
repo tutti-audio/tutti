@@ -441,8 +441,8 @@ pub mod types {
     };
     pub use tutti_buffers::{
         BufferError, Float, FloatWidth, Fold, FoldEnd, FoldError, FoldLevel, FoldLevels, FoldSpec,
-        NotAFloat, OverFloat, Pull, Sample, SampleFormat, Sink, SinkFailed, Source, StereoPlanes,
-        Stop,
+        NotAFloat, OverFloat, Pull, ReadsAs, Sample, SampleFormat, Sink, SinkFailed, Source,
+        StereoPlanes, Stop,
     };
     pub use tutti_curve::Breakpoint;
     pub use tutti_curve::{

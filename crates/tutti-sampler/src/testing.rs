@@ -15,9 +15,9 @@
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use tutti_buffers::{ChannelLayout, Float, Planes, Wave};
+use tutti_buffers::{ChannelLayout, Float, Planes, ReadsAs, Wave};
 
-use tutti_graph::{Env, Node, Prepare, Shared, TransportChanges, TransportPosition, contract};
+use tutti_graph::{Env, Node, Prepare, TransportChanges, TransportPosition, contract};
 use tutti_music::LoopRange;
 use tutti_units::{Beat, Bpm, Frame, SampleRate, Samples};
 
@@ -42,7 +42,7 @@ pub fn loop_frames(start: usize, end: usize, crossfade: usize) -> Loop {
 /// # Panics
 ///
 /// If the wave has no place in a stereo frame: a test's wave is one the sampler plays.
-pub fn free_source<F: Float>(wave: impl Into<Shared<Wave<F>>>) -> MemorySource<F> {
+pub fn free_source<F: Float, S: ReadsAs<F>>(wave: Arc<Wave<S>>) -> MemorySource<F> {
     MemorySource::from(
         MemorySourceConfig::new(wave, ChannelLayout::STEREO)
             .expect("a test's wave has a place in a stereo frame"),
@@ -54,8 +54,8 @@ pub fn free_source<F: Float>(wave: impl Into<Shared<Wave<F>>>) -> MemorySource<F
 /// # Panics
 ///
 /// As [`free_source`].
-pub fn placed_source<F: Float>(
-    wave: impl Into<Shared<Wave<F>>>,
+pub fn placed_source<F: Float, S: ReadsAs<F>>(
+    wave: Arc<Wave<S>>,
     window: VoiceWindow,
 ) -> MemorySource<F> {
     MemorySource::from(
@@ -70,8 +70,8 @@ pub fn placed_source<F: Float>(
 /// # Panics
 ///
 /// If the wave has no place in `channels`: a test's wave is one the sampler plays.
-pub fn source_config<F: Float>(
-    wave: impl Into<Shared<Wave<F>>>,
+pub fn source_config<F: Float, S: ReadsAs<F>>(
+    wave: Arc<Wave<S>>,
     channels: impl Into<ChannelLayout>,
     window: Option<VoiceWindow>,
 ) -> MemorySourceConfig<F> {
@@ -124,7 +124,7 @@ pub fn voice_node<F: crate::SamplerFloat>(
 /// # Panics
 ///
 /// As [`free_source`].
-pub fn free_config<F: Float>(wave: impl Into<Shared<Wave<F>>>) -> MemorySourceConfig<F> {
+pub fn free_config<F: Float, S: ReadsAs<F>>(wave: Arc<Wave<S>>) -> MemorySourceConfig<F> {
     source_config(wave, ChannelLayout::STEREO, None)
 }
 
@@ -133,8 +133,8 @@ pub fn free_config<F: Float>(wave: impl Into<Shared<Wave<F>>>) -> MemorySourceCo
 /// # Panics
 ///
 /// As [`free_source`].
-pub fn placed_config<F: Float>(
-    wave: impl Into<Shared<Wave<F>>>,
+pub fn placed_config<F: Float, S: ReadsAs<F>>(
+    wave: Arc<Wave<S>>,
     window: VoiceWindow,
 ) -> MemorySourceConfig<F> {
     source_config(wave, ChannelLayout::STEREO, Some(window))

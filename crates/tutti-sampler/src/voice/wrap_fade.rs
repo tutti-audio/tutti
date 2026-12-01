@@ -119,7 +119,7 @@ impl Rig {
             }
             // Placed by `place`.
             Host::Voice => Hosted::Voice(None),
-            Host::Node => Hosted::Node(Box::new(free_source(Arc::new(Wave::new(
+            Host::Node => Hosted::Node(Box::new(free_source(Arc::new(Wave::<f32>::new(
                 2,
                 SampleRate::of(SR),
             ))))),
