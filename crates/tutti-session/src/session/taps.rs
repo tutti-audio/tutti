@@ -257,10 +257,9 @@ impl<K: AppKey, C: Clock> Session<K, C> {
                 self.declared_any(key)?;
                 Ok(self.declared.at(key, role))
             }
-            Owner::Session(SessionEnd::Click) => Ok(self.transport.click),
             Owner::Session(end) => self
-                .midi
-                .end_node(end)
+                .session_nodes()
+                .node(end)
                 .ok_or_else(|| TapEndError::NoSuchEnd(end.clone())),
         }
     }
