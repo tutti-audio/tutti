@@ -6,8 +6,6 @@ rust-version.workspace = true
 description = "Derive macros for tutti's runtime types"
 license.workspace = true
 repository.workspace = true
-# Not published on its own: `tutti-rt` re-exports the derive beside the trait it implements.
-publish = false
 
 [lints]
 workspace = true
