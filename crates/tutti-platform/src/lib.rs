@@ -4,9 +4,9 @@
 //!
 //! The code that differs by operating system or architecture, in one crate at the
 //! bottom of tutti, so that every crate above it builds on every target. It names no
-//! tutti crate; its dependencies are `std`, `async-executor`, `async-task`, `web-time` (the web's `Instant`) and the OS
+//! tutti crate; its dependencies are `std`, `async-executor`, `async-task` and the OS
 //! bindings (`libc` on Unix, `windows` on Windows, `thread-priority` everywhere but the
-//! web, `wasm-bindgen-futures` and `gloo-timers` on it).
+//! web, `web-time`, `wasm-bindgen-futures` and `gloo-timers` on it).
 //!
 //! - [`Instant`] — a point on the monotonic clock, std's on a native target and
 //!   `performance.now()` on the web, where std's `Instant::now` panics. It is a tutti
