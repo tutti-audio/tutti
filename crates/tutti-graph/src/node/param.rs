@@ -58,7 +58,7 @@ use crate::model::mode::NodeMix;
 use atomic_float::AtomicF64;
 use std::sync::atomic::Ordering;
 use tutti_buffers::Float;
-use tutti_rt::{AtomicCell, Publisher, Reader, RtScope, atomic_word};
+use tutti_rt::{Adopt, AtomicCell, Collector, Publisher, Reader, RtScope, atomic_word};
 use tutti_units::{
     ArcDegrees, Azimuth, LineRange, Normalized, ParamAddr, ParamRange, Quantity, Samples, UnitAddr,
     UnitParam,
@@ -831,8 +831,9 @@ pub(crate) fn render_ramps(
 /// control side, [`readers`](Self::readers)): a crossfade keeps the key's
 /// running state, and that state reads these cells. A unit declaring a
 /// different list gets fresh cells, so the unit it replaces never reads a
-/// range meant for another param. The editor sweeps them with
-/// [`reclaim`](Self::reclaim).
+/// range meant for another param. The editor's collector adopts each cell
+/// where [`new`](Self::new) makes it, and frees what a publish retired on its
+/// tick.
 #[derive(Debug)]
 pub(crate) struct ParamRanges {
     declared: ParamPorts,
@@ -842,18 +843,20 @@ pub(crate) struct ParamRanges {
 }
 
 impl ParamRanges {
-    /// Unbounded cells for `declared`. Control side: allocates.
-    pub(crate) fn new(declared: ParamPorts) -> Arc<Self> {
+    /// Unbounded cells for `declared`, each adopted by `collector`. Control
+    /// side: allocates.
+    pub(crate) fn new(declared: ParamPorts, collector: &mut Collector) -> Arc<Self> {
+        let cells: Box<[ParamRangeCell]> = declared
+            .as_slice()
+            .iter()
+            .map(|a| ParamRangeCell(Arc::new(Publisher::new(RangeView::unbounded(a.param)))))
+            .collect();
+        for cell in &cells {
+            cell.0.adopt(collector);
+        }
         Arc::new(Self {
             declared,
-            cells: declared
-                .as_slice()
-                .iter()
-                .map(|a| {
-                    let view = RangeView::unbounded(a.param);
-                    ParamRangeCell(Arc::new(Publisher::new(view)))
-                })
-                .collect(),
+            cells,
             lanes: (0..declared.len()).map(|_| EffectiveCell::new()).collect(),
         })
     }
@@ -902,12 +905,6 @@ impl ParamRanges {
             cell.0.publish(range);
         }
         true
-    }
-
-    /// Frees the ranges the audio thread has let go of; how many are still
-    /// held by a block. Control side.
-    pub(crate) fn reclaim(&self) -> usize {
-        self.cells.iter().map(|c| c.0.reclaim()).sum()
     }
 }
 

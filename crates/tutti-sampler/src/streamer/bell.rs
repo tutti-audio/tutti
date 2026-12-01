@@ -14,8 +14,8 @@
 //! | shutdown | [`Running`](super::thread::Running)'s drop |
 //!
 //! A ring that lands while a cycle runs is kept by the bell, so the listener
-//! resolves again at once. Nothing times out: a cell that goes quiet gets its
-//! `reclaim()` on the control side's own tick.
+//! resolves again at once. Nothing times out: a cell that goes quiet is freed
+//! by its owner's collector on the control side's own tick.
 
 use std::sync::Arc;
 use std::sync::mpsc::{SendError, SyncSender, TrySendError};

@@ -885,6 +885,37 @@ mod owed_tests {
         assert!(fork.inner.lock().pump(main).reports.is_empty(), "told once");
     }
 
+    /// **A fork's meter cleared while a block held it is freed by its instance's
+    /// pump**: the fork's meter cell is its own (the live node's collector does
+    /// not hold it), so the pump of the instance the fork runs on is the tick
+    /// that frees what the clear retired, with nothing published again.
+    #[test]
+    fn a_forks_pump_frees_a_meter_cleared_while_a_block_held_it() {
+        use tutti_music::{MeterChange, MeterMap, TimeSignature};
+        use tutti_timeline::ProjectMeter;
+        let main = main_thread();
+        let (client, _handle) = load_client(main, tutti_fixtures::vst2_probe(), SampleRate::SR_48K)
+            .unwrap_or_else(|e| panic!("in-process load of the probe: {e:?}"));
+        let fork = client
+            .bind(tutti_fixtures::tempo())
+            .fork_instance(main, tutti_graph::RenderMode::Realtime)
+            .expect("the fork loads on the main thread");
+        let meter = fork.transport.meter();
+        let mut block = meter.reader();
+        meter.set_meter(ProjectMeter::new(MeterMap::new([MeterChange::new(
+            tutti_units::Beat::new(0.0),
+            TimeSignature::from_numbers(3, 4).expect("3/4"),
+        )])));
+        {
+            // A block in progress across the clear.
+            let _held = block.lend();
+            meter.clear_meter();
+        }
+        assert_eq!(meter.retired_len(), 1, "retired, pinned by the block");
+        let _ = fork.inner.lock().pump(main);
+        assert_eq!(meter.retired_len(), 0, "freed by the fork's pump");
+    }
+
     /// Starts a rate change the way one pending for the main thread's pump
     /// does: the Processor is recalled, so the node's next block hands it
     /// back and renders without it.

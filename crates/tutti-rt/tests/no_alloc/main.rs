@@ -10,4 +10,5 @@ use assert_no_alloc::AllocDisabler;
 #[global_allocator]
 static ALLOC: AllocDisabler = AllocDisabler;
 
+mod collector;
 mod rt_no_alloc;

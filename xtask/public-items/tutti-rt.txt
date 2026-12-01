@@ -368,6 +368,7 @@ struct split::SplitRw
 struct splitmix::SplitMix64
 struct task_graph::TaskGraph
 struct vec::RtVec
+trait adopt::Adopt
 trait atomic_cell::AtomicWord
 trait fault_latch::Cause
 trait gauge::Count

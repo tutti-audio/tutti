@@ -44,8 +44,8 @@
 //! The control side compiles the map into a [`MidiTable`] and publishes it
 //! through a [`Publisher`]; the node's [`MidiTranslator`] holds the one
 //! [`Reader`], lent once per block (once per piece of a chunked block) and
-//! never kept across blocks. [`MidiMapSlot::reclaim`] runs on the instance's
-//! control tick. The audio side never allocates, locks or logs: a point that
+//! never kept across blocks. The instance's collector adopts the cell and frees the
+//! retired tables on its control tick. The audio side never allocates, locks or logs: a point that
 //! does not fit is counted by the node's [`ParamDelivery`].
 //!
 //! [`Control::set_app_midi_map`]: tutti_plugin_types::Control::set_app_midi_map
@@ -207,6 +207,15 @@ pub struct MidiMapSlot {
     shared: Arc<Shared>,
 }
 
+impl tutti_rt::Adopt for MidiMapSlot {
+    /// Adopts the table's cell, which every clone shares: the instance does,
+    /// where it builds the slot, and its control tick frees the tables the node
+    /// no longer reads.
+    fn adopt(&self, collector: &mut tutti_rt::Collector) {
+        self.shared.cell.adopt(collector);
+    }
+}
+
 impl std::fmt::Debug for MidiMapSlot {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("MidiMapSlot").finish_non_exhaustive()
@@ -286,11 +295,6 @@ impl MidiMapSlot {
     #[must_use]
     pub fn untranslatable(&self) -> usize {
         self.shared.state.lock().untranslatable
-    }
-
-    /// Lets the tables the node no longer reads go. The instance's control tick.
-    pub(crate) fn reclaim(&self) {
-        self.shared.cell.reclaim();
     }
 
     /// The table the entries the host applies make: the declared ones when the
@@ -580,6 +584,5 @@ mod tests {
         );
         slot.declare(&wiring(MidiMapApplied::Plugin));
         assert!(translator.lend().empty, "an AU applies its own table");
-        slot.reclaim();
     }
 }

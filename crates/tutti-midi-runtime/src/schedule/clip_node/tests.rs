@@ -7,9 +7,9 @@ use tutti_ump::{CCNumber, ControlValue, MidiChannel, MidiGroup, NoteNumber, Note
 use tutti_units::Beat;
 
 /// **A clip a block still held when a publish replaced it is freed by
-/// the next `reclaim`**, with no further publish.
+/// the collector's next tick**, with no further publish.
 #[test]
-fn reclaim_frees_a_clip_a_block_held_across_its_replacement() {
+fn a_tick_frees_a_clip_a_block_held_across_its_replacement() {
     let on = midi::note_on(MidiChannel::FIRST, 60, 0xFFFF);
     let mut node = MidiClipNode::from(MidiClipConfig::default().events(ClipEvents::from_iter([
         TimedMidiEvent::new(Beat::new(1.0), on).unwrap(),
@@ -20,13 +20,15 @@ fn reclaim_frees_a_clip_a_block_held_across_its_replacement() {
         receiver: Arc::default(),
     };
     let gone = Arc::downgrade(&node.cell.current());
+    let mut collector = tutti_rt::Collector::new();
+    tutti_rt::Adopt::adopt(&controls, &mut collector);
     {
         // A block in progress across the replacement.
         let _held = node.clip.lend();
         controls.set(ClipEvents::default());
     }
     assert!(gone.upgrade().is_some(), "retired, pinned until a scan");
-    assert_eq!(tutti_rt::Reclaim::reclaim(&controls), 0);
+    assert_eq!(collector.tick().total(), 0);
     assert!(gone.upgrade().is_none(), "freed by the reclaim");
 }
 

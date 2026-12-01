@@ -78,9 +78,11 @@ impl Followed {
 impl MidiPart {
     pub(crate) fn new<F: Float>(parts: &mut Parts<F>, options: &Options) -> Self {
         let (hardware, state) = Hardware::new(parts);
+        let state = state.with_mpe(options.mpe_mode);
+        parts.adopt(state.mpe());
         Self {
             nodes: parts.midi.take(),
-            state: state.with_mpe(options.mpe_mode),
+            state,
             hardware,
         }
     }
@@ -96,12 +98,6 @@ impl MidiPart {
             SlotId::MpeMode,
             crate::value::PublishedSlot::new(self.state.mpe().clone()),
         );
-    }
-
-    /// The cells the audio thread published to, scanned and what no block holds
-    /// freed: how many retired values are still held.
-    pub(crate) fn reclaim(&self) -> usize {
-        self.hardware.reclaim() + self.state.mpe().reclaim()
     }
 
     /// `node` left the graph: what the session held of it goes. A clip's

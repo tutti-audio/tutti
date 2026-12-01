@@ -721,7 +721,7 @@ pub fn input<'a, F: Float>(
 ///   writes the node's [`HasPublished`](crate::HasPublished) for the kind, which
 ///   the session's key method for the kind needs, and puts each cell in the
 ///   node's [`NodeParts`](crate::NodeParts) as a published entry, which the
-///   session writes and sweeps. A published value is no param: it has no address and cannot be
+///   session writes and adopts. A published value is no param: it has no address and cannot be
 ///   modulated.
 ///
 /// - **An option**, `options { seed: u64 = 0 }`, is a plain value of the config
@@ -1238,7 +1238,7 @@ macro_rules! declare_params {
 
             fn into_parts(self) -> $crate::NodeParts<$crate::ParamSet, __LaneF> {
                 // The published cells, shared with the node's: the session
-                // writes and sweeps them.
+                // writes and adopts them.
                 #[allow(unused_variables, unused_mut)]
                 let cells = self.cells.clone();
                 #[allow(unused_mut)]

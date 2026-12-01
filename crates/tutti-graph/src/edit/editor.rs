@@ -281,6 +281,13 @@ pub struct Editor<F: Float = f32> {
     /// Where each tap this editor opens takes its bell
     /// ([`notify_with`](Self::notify_with)); `None` opens taps without one.
     bells: Option<tutti_rt::BellsHandle>,
+    /// Adopts every range, mode and gain cell the editor makes, and frees what
+    /// a publish retired on [`reclaim`](Self::reclaim)'s tick. Last, so it
+    /// drops after every other field: the cells outlive the readers the
+    /// editor's own state holds. The executor it paired with drops where the
+    /// host puts it, which is before the editor when the host's audio thread
+    /// has stopped.
+    collector: tutti_rt::Exclusive<tutti_rt::Collector>,
 }
 
 /// The spec and shapes a commit compiled the running plan from, shared with
@@ -369,6 +376,7 @@ impl<F: Float> Editor<F> {
             stager,
             main_output: MainOutput::new(),
             bells: None,
+            collector: tutti_rt::Exclusive::new(tutti_rt::Collector::new()),
         };
         (editor, Executor::new(prepare, cap, exec_link))
     }

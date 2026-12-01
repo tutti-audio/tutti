@@ -106,7 +106,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use atomic_float::AtomicF64;
-use tutti_rt::{AtomicCell, CappedVec, ParamCell, atomic_word};
+use tutti_rt::{AtomicCell, CappedVec, Collector, ParamCell, atomic_word};
 use tutti_units::{Mix, Samples, UnitAddr, UnitParam};
 
 use crate::NodeKey;
@@ -275,9 +275,10 @@ pub(crate) struct ModeCell {
 }
 
 impl ModeCell {
-    /// A cell holding `mode` and `mix`. Control side: allocates.
-    pub(crate) fn new(mode: NodeMode, mix: Mix) -> Self {
-        let range = ParamRanges::new(ParamPorts::MIX);
+    /// A cell holding `mode` and `mix`, its range cell adopted by
+    /// `collector`. Control side: allocates.
+    pub(crate) fn new(mode: NodeMode, mix: Mix, collector: &mut Collector) -> Self {
+        let range = ParamRanges::new(ParamPorts::MIX, collector);
         range.store(NodeMix::ADDR, NodeMix::DEFAULT_RANGE);
         Self {
             mode: Arc::new(AtomicCell::new(mode)),
@@ -290,12 +291,6 @@ impl ModeCell {
     /// Control side.
     pub(crate) fn store_range(&self, range: RangeView) {
         self.range.store(NodeMix::ADDR, NodeMix::lane_range(range));
-    }
-
-    /// Frees the ranges the audio thread has let go of; how many are still
-    /// held. Control side.
-    pub(crate) fn reclaim(&self) -> usize {
-        self.range.reclaim()
     }
 
     /// The mix as a width-erased cell: the very cell the executor reads and
@@ -1128,7 +1123,7 @@ mod tests {
 
     /// A unit of `shape` at `mix`, steady Active, after the block's snapshot.
     fn at(shape: &Shape, mix: f64) -> (ModeCell, ModeState<f32>) {
-        let cell = ModeCell::new(NodeMode::Active, Mix::new(mix));
+        let cell = ModeCell::new(NodeMode::Active, Mix::new(mix), &mut Collector::new());
         let mut state = ModeState::new(cell.clone(), shape, 64);
         state.snapshot();
         (cell, state)

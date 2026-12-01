@@ -14,7 +14,7 @@ use super::state::{AtomicBpm, ClockLinks, PendingSeek};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use tutti_music::MeterMap;
-use tutti_rt::{Publisher, Reader};
+use tutti_rt::{Adopt, Collector, Publisher, Reader};
 use tutti_tempo::TempoMap;
 
 use atomic_float::AtomicF64;
@@ -30,7 +30,7 @@ pub struct TransportSettings {
     /// ([`set_tempo_map`](Self::set_tempo_map), [`set_tempo`](Self::set_tempo))
     /// and lent to the engine's clock once per block through the one `Reader`
     /// its [`TransportAudio`](super::TransportAudio) registers. The session's
-    /// `Reclaim` phase sweeps it ([`reclaim_tempo`](Self::reclaim_tempo)).
+    /// owner's collector adopts it ([`Adopt`]).
     pub(crate) tempo_map: Publisher<TempoMap>,
     /// Moves on after every publish to [`tempo_map`](Self::tempo_map), which is
     /// stored first: a clock that sees a new count lends the new map or a later
@@ -132,13 +132,6 @@ impl TransportSettings {
         self.meter.reader()
     }
 
-    /// Frees the meters no block holds any more, and returns how many are still
-    /// held ([`ProjectMeter::reclaim`]). Control thread, on a tick it already
-    /// has: the session's `Reclaim` phase.
-    pub fn reclaim_meter(&self) -> usize {
-        self.meter.reclaim()
-    }
-
     /// The tempo the clock is actually running at (see the field).
     #[must_use]
     pub fn current_tempo(&self) -> Bpm {
@@ -182,13 +175,6 @@ impl TransportSettings {
     #[must_use]
     pub fn tempo_map(&self) -> Arc<TempoMap> {
         self.tempo_map.current()
-    }
-
-    /// Frees the maps no block holds any more, and returns how many are still
-    /// held. Control thread, on a tick it already has: the session's `Reclaim`
-    /// phase.
-    pub fn reclaim_tempo(&self) -> usize {
-        self.tempo_map.reclaim()
     }
 
     fn default_map() -> TempoMap {
@@ -256,6 +242,16 @@ impl TransportSettings {
     #[must_use]
     pub fn is_paused(&self) -> bool {
         self.paused.load(Ordering::Acquire)
+    }
+}
+
+impl Adopt for TransportSettings {
+    /// Adopts the tempo map and the project meter's cell, which every clone of
+    /// the settings shares: the session does, once, where it builds the
+    /// transport. A following slot's cell is its node owner's.
+    fn adopt(&self, collector: &mut Collector) {
+        self.tempo_map.adopt(collector);
+        self.meter.adopt(collector);
     }
 }
 
@@ -346,18 +342,20 @@ mod tests {
     }
 
     /// A map a block holds when it is replaced stays retired until the sweep
-    /// after the block, then is freed: `reclaim_tempo` is that sweep.
+    /// after the block, then is freed by the collector's tick.
     #[test]
-    fn the_tempo_map_is_swept_by_reclaim_tempo() {
+    fn the_tempo_map_is_freed_by_the_collector_tick() {
         let s = TransportSettings::new();
+        let mut collector = Collector::new();
+        s.adopt(&mut collector);
         let mut reader = s.tempo_reader();
         let held = reader.lend();
         let old = Arc::downgrade(&s.tempo_map());
         s.set_tempo(Bpm::of(90.0));
         assert!(old.upgrade().is_some(), "a block still reads it");
-        assert_eq!(s.reclaim_tempo(), 1, "pinned by the loan");
+        assert_eq!(collector.tick().total(), 1, "pinned by the loan");
         drop(held);
-        assert_eq!(s.reclaim_tempo(), 0);
+        assert_eq!(collector.tick().total(), 0);
         assert!(old.upgrade().is_none(), "freed on the control side");
     }
 }

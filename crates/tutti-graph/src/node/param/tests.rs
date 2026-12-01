@@ -280,7 +280,8 @@ fn a_range_is_read_whole_while_another_thread_publishes() {
     use std::sync::atomic::{AtomicBool, Ordering};
     const LAST: u32 = 20_000;
     let addr: UnitAddr = UnitParam::Cutoff.into();
-    let ranges = ParamRanges::new(ParamPorts::of(&[addr]));
+    let mut collector = tutti_rt::Collector::new();
+    let ranges = ParamRanges::new(ParamPorts::of(&[addr]), &mut collector);
     let mut reader = ranges.readers().remove(0);
     let done = AtomicBool::new(false);
     std::thread::scope(|s| {
@@ -311,5 +312,9 @@ fn a_range_is_read_whole_while_another_thread_publishes() {
             hi: last
         }
     );
-    assert_eq!(ranges.reclaim(), 0, "nothing is held once the reader idles");
+    assert_eq!(
+        collector.tick().total(),
+        0,
+        "nothing is held once the reader idles"
+    );
 }

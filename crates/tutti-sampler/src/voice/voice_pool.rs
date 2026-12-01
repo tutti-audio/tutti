@@ -1216,23 +1216,6 @@ fn one_block(pool: &mut VoicePool<f32>) {
     tick(pool, &transport, SR, &mut out);
 }
 
-/// A pool of one streamed row at slot 3 looped over `0..64`, its table then replaced by the same
-/// row looped over `0..32`.
-fn pool_with_loop_replaced(
-    port: &crate::streamer::StreamerPort<f32>,
-) -> (VoicePool<f32>, VoicePoolControls<f32>) {
-    let row = stream_config(1, port);
-    let (pool, controls) = controlled_pool(pool_over(
-        2,
-        vec![(3, row.clone().looped(loop_frames(0, 64, 0)).into())],
-    ));
-    controls.replace(&table_of(
-        2,
-        vec![(3, row.looped(loop_frames(0, 32, 0)).into())],
-    ));
-    (pool, controls)
-}
-
 /// A streamer's command queue with no streamer thread behind it: the test
 /// holds the receiving end, so it sees what was sent, drains it by hand,
 /// or drops it (the streamer gone).
@@ -1257,9 +1240,14 @@ fn stream_config(
     region: u64,
     port: &crate::streamer::StreamerPort<f32>,
 ) -> VoiceNodeConfig<f32, Streamed> {
+    config_over(region, stream_of(region, port))
+}
+
+/// The streamed config over `stream` of `region`, at unity gain.
+fn config_over(region: u64, stream: crate::StreamHandle<f32>) -> VoiceNodeConfig<f32, Streamed> {
     VoiceNodeConfig::streaming(
         streaming_voice_of(region),
-        stream_of(region, port),
+        stream,
         Amplitude::UNITY,
         StretchFactor::UNITY,
         Cents::new(0.0),
@@ -1267,21 +1255,41 @@ fn stream_config(
     .expect("a stereo voice at unity gain")
 }
 
-/// Reads the stream the table's row at `key` holds: its loop and direction cells.
-fn held<R>(
-    controls: &VoicePoolControls<f32>,
-    key: SlotId,
-    read: impl FnOnce(&crate::StreamHandle<f32>) -> R,
-) -> R {
-    let table = controls.current();
-    let (_, row) = table
-        .rows()
-        .iter()
-        .find(|(held, _)| *held == key)
-        .expect("the table has the row");
-    let stream = row.stream().expect("a streamed row");
-    let stream = stream.lock();
-    read(&stream)
+/// The cells a stream is asked through: its loop and direction.
+type Asked = (
+    crate::ControlCell<Option<crate::Loop>>,
+    crate::ControlCell<PlayDirection>,
+);
+
+/// The streamed config over stream `region` on `port`, and the cells its
+/// stream is asked through.
+fn stream_config_asked(
+    region: u64,
+    port: &crate::streamer::StreamerPort<f32>,
+) -> (VoiceNodeConfig<f32, Streamed>, Asked) {
+    let stream = stream_of(region, port);
+    let asked = (
+        stream.looping_cell().clone(),
+        stream.direction_cell().clone(),
+    );
+    (config_over(region, stream), asked)
+}
+
+/// A pool of one streamed row at slot 3 looped over `0..64`, its table then replaced by the same
+/// row looped over `0..32`; the stream's cells come back with it.
+fn pool_with_loop_replaced(
+    port: &crate::streamer::StreamerPort<f32>,
+) -> (VoicePool<f32>, VoicePoolControls<f32>, Asked) {
+    let (row, asked) = stream_config_asked(1, port);
+    let (pool, controls) = controlled_pool(pool_over(
+        2,
+        vec![(3, row.clone().looped(loop_frames(0, 64, 0)).into())],
+    ));
+    controls.replace(&table_of(
+        2,
+        vec![(3, row.looped(loop_frames(0, 32, 0)).into())],
+    ));
+    (pool, controls, asked)
 }
 
 /// A loop the table asks of a streamed row is published to the stream's loop
@@ -1290,16 +1298,13 @@ fn held<R>(
 #[test]
 fn a_loop_written_to_the_table_is_published_to_the_stream() {
     let (port, _streamer) = test_streamer(4);
-    let id = SlotId(3);
-    let (mut pool, controls) = pool_with_loop_replaced(&port);
-    held(&controls, id, |stream| {
-        assert_eq!(
-            stream.looping_cell().seq(),
-            2,
-            "the config's loop, then the replacement's"
-        );
-        assert_eq!(stream.loop_(), Some(loop_frames(0, 32, 0)));
-    });
+    let (mut pool, controls, (looping, _)) = pool_with_loop_replaced(&port);
+    assert_eq!(
+        looping.seq(),
+        2,
+        "the config's loop, then the replacement's"
+    );
+    assert_eq!(*looping.current(), Some(loop_frames(0, 32, 0)));
     one_block(&mut pool);
     assert_eq!(controls.drops(), PoolDrops::default());
 }
@@ -1310,11 +1315,10 @@ fn a_loop_written_to_the_table_is_published_to_the_stream() {
 #[test]
 fn a_block_publishes_nothing_to_the_stream() {
     let (port, _streamer) = test_streamer(8);
-    let id = SlotId(3);
-    let (mut pool, controls) = pool_with_loop_replaced(&port);
-    let seq = held(&controls, id, |s| s.looping_cell().seq());
+    let (mut pool, controls, (looping, _)) = pool_with_loop_replaced(&port);
+    let seq = looping.seq();
     one_block(&mut pool);
-    assert_eq!(held(&controls, id, |s| s.looping_cell().seq()), seq);
+    assert_eq!(looping.seq(), seq);
     assert_eq!(controls.drops(), PoolDrops::default());
 }
 
@@ -1324,14 +1328,13 @@ fn a_block_publishes_nothing_to_the_stream() {
 #[test]
 fn a_direction_written_to_the_table_reaches_the_stream() {
     let (port, _streamer) = test_streamer(8);
-    let id = SlotId(2);
-    let row = stream_config(1, &port);
+    let (row, (_, direction)) = stream_config_asked(1, &port);
     let (mut pool, controls) = controlled_pool(pool_over(
         2,
         vec![(2, row.clone().direction(PlayDirection::Reverse).into())],
     ));
     assert_eq!(
-        held(&controls, id, |s| s.direction()),
+        *direction.current(),
         PlayDirection::Reverse,
         "the config's direction"
     );
@@ -1340,7 +1343,7 @@ fn a_direction_written_to_the_table_reaches_the_stream() {
         vec![(2, row.direction(PlayDirection::Forward).into())],
     ));
     assert_eq!(
-        held(&controls, id, |s| s.direction()),
+        *direction.current(),
         PlayDirection::Forward,
         "the replacement's"
     );

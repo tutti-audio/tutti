@@ -544,11 +544,11 @@ impl Published for HarmonyControls {
     }
 }
 
-/// Frees what the control side retired and no block holds, without publishing
-/// (the lanes a replacement left behind); control thread, from the owner's tick.
-impl tutti_rt::Reclaim for HarmonyControls {
-    fn reclaim(&self) -> usize {
-        self.cell.reclaim()
+/// Adopts the lanes' cell, whose replaced lanes a collector's tick frees once
+/// no block holds them; control thread, where the owner takes the node.
+impl tutti_rt::Adopt for HarmonyControls {
+    fn adopt(&self, collector: &mut tutti_rt::Collector) {
+        self.cell.adopt(collector);
     }
 }
 

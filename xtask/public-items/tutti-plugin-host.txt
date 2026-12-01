@@ -188,7 +188,6 @@ fn time_signature::PluginTimeSignature::clear_meter
 fn time_signature::PluginTimeSignature::has_meter
 fn time_signature::PluginTimeSignature::probe_reader
 fn time_signature::PluginTimeSignature::reader
-fn time_signature::PluginTimeSignature::reclaim
 fn time_signature::PluginTimeSignature::retired_len
 fn time_signature::PluginTimeSignature::set_meter
 fn wakeups::service_now

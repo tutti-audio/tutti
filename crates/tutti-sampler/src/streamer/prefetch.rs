@@ -186,14 +186,6 @@ impl<F: RingFloat> Ring<F> {
             .publish(RingControl::new(now.map.clone(), loop_));
     }
 
-    /// Streamer: free the controls the reader has let go of since the last
-    /// publish, without publishing. A ring whose control stops changing would
-    /// otherwise keep one a block held across its last publish for as long as
-    /// the ring lives.
-    pub(crate) fn reclaim_control(&self) -> usize {
-        self.control.reclaim()
-    }
-
     /// Controls retired and not yet freed (tests).
     #[cfg(test)]
     pub(crate) fn retired_controls(&self) -> usize {

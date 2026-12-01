@@ -272,7 +272,7 @@ fn dropping_a_stream_frees_the_ring_in_the_streamers_step() {
 /// end; the streamer publishes a new one meanwhile (a loop edit), which
 /// retires the old one *behind* the block's loan. Dropping the block, on the
 /// audio thread, returns the loan and frees nothing; the old control is freed
-/// by the streamer's next sweep (`reclaim_control`), on its own thread. So a
+/// by the streamer's next sweep (`Streams::tick`), on its own thread. So a
 /// `StreamReader` and its blocks are free-detecting-clean: the audio thread
 /// never owns published state.
 #[test]

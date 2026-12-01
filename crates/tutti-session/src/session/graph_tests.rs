@@ -1,4 +1,4 @@
-//! The session's graph machinery no declaration reaches: a node's reclaimer and
+//! The session's graph machinery no declaration reaches: a node's cells and
 //! controls over the updates (a node with a `Publisher` cell reaches the graph
 //! through `IntoNode`, which no declaration spells), and the compensation
 //! published for main output channels fed by hand. These tests wire over the
@@ -10,7 +10,7 @@ use tutti_buffers::{ChannelLayout, InterleavedMut, MaxBlock};
 use tutti_graph::{
     Cx, Fade, ForkByClone, IntoNode, Io, Node, NodeParts, Prepare, Shape, Status, Unforkable,
 };
-use tutti_nodes::testing::{Const, Osc};
+use tutti_nodes::testing::Osc;
 use tutti_units::{Hz, Latency, SampleRate, Samples};
 
 use crate::{InputPort, MainOutput, OutputPort, Replacement, Session};
@@ -43,7 +43,7 @@ fn pull(s: &mut Session, layout: ChannelLayout, frames: usize, block: usize) -> 
 
 /// A source of zeros whose controls publish to it through a `Publisher`
 /// cell, as a clip or a voice placement does: the node lends once per
-/// block, and its parts hand the graph a reclaimer over its controls.
+/// block, and its parts hand the graph its cells to adopt.
 struct Published {
     node: PublishedNode,
     controls: PublishedControls,
@@ -56,17 +56,18 @@ struct PublishedNode {
 
 /// [`Published`]'s controls: its cell, and a token only the controls hold
 /// (the unit holds none), so a test counts the clones alive (the test's,
-/// the graph's reclaimer's and the graph's own, kept for the node's life).
+/// the cells handed to the graph, which it adopts and lets go, and the graph's
+/// own controls, kept for the node's life).
 #[derive(Clone)]
 struct PublishedControls {
     cell: tutti_rt::Publisher<u32>,
     token: Arc<()>,
 }
 
-/// The cell's `reclaim`, as an engine node's controls have one.
-impl tutti_rt::Reclaim for PublishedControls {
-    fn reclaim(&self) -> usize {
-        self.cell.reclaim()
+/// The cell's adoption, as an engine node's controls have one.
+impl tutti_rt::Adopt for PublishedControls {
+    fn adopt(&self, collector: &mut tutti_rt::Collector) {
+        self.cell.adopt(collector);
     }
 }
 
@@ -123,15 +124,14 @@ fn replace_under_a_held_borrow(controls: &PublishedControls) {
     controls.cell.publish(Arc::new(1));
 }
 
-/// **The update sweeps each node's reclaimer while it is in the graph**:
-/// a value its cell retired while a block held it is freed by the next
-/// update, for a node `add`ed and for the node a replace put in its
-/// place; the reclaimer goes with the node (replaced by the incoming one's,
-/// dropped by a raw replace and by the removal), so a node out of the graph
-/// is not swept. The outgoing node's controls outlive its reclaimer until
-/// the update that collects its retired unit.
+/// **The graph adopts each node's cells where the node enters, and the update's
+/// tick frees what they retired**: a value its cell retired while a block held
+/// it is freed by the next update, for a node `add`ed and for the node a
+/// replace put in its place. The graph keeps only the node's controls, and a
+/// cell stays adopted after its node leaves, freed while any handle holds it,
+/// until the last handle goes.
 #[test]
-fn the_update_sweeps_each_nodes_reclaimer_while_it_is_in_the_graph() {
+fn the_update_frees_what_each_nodes_adopted_cells_retired() {
     let mut s = session(1);
     // An update sends the edits, a block applies them and hands the units
     // they replaced back, and the next update collects those.
@@ -149,8 +149,8 @@ fn the_update_sweeps_each_nodes_reclaimer_while_it_is_in_the_graph() {
     let _ = s.update();
     assert_eq!(
         Arc::strong_count(&first.token),
-        3,
-        "the graph keeps two: the reclaimer's and the node's controls"
+        2,
+        "the graph keeps the node's controls, and lets its cells go"
     );
 
     replace_under_a_held_borrow(&first);
@@ -168,11 +168,11 @@ fn the_update_sweeps_each_nodes_reclaimer_while_it_is_in_the_graph() {
     assert_eq!(
         Arc::strong_count(&first.token),
         2,
-        "the outgoing node's reclaimer went with it; its controls wait for its unit"
+        "the outgoing node's controls wait for its unit"
     );
     assert_eq!(
         Arc::strong_count(&second.token),
-        3,
+        2,
         "the incoming one's kept"
     );
     land(&mut s);
@@ -183,28 +183,13 @@ fn the_update_sweeps_each_nodes_reclaimer_while_it_is_in_the_graph() {
     );
     replace_under_a_held_borrow(&second);
     let _ = s.update();
-    assert_eq!(second.cell.retired_len(), 0, "the incoming node is swept");
-
-    // A replace by a node with no reclaimer (a plain clone-forked one)
-    // takes the outgoing node's with it.
-    assert!(
-        s.graph()
-            .replace(
-                node,
-                Replacement::new(ForkByClone(Const::mono(0.0))).fade(Fade::new(Samples::new(0)))
-            )
-            .is_ok()
-    );
+    assert_eq!(second.cell.retired_len(), 0, "the incoming node's is freed");
+    replace_under_a_held_borrow(&first);
+    let _ = s.update();
     assert_eq!(
-        Arc::strong_count(&second.token),
-        2,
-        "the replaced node's reclaimer went with it"
-    );
-    land(&mut s);
-    assert_eq!(
-        Arc::strong_count(&second.token),
-        1,
-        "and its controls with its collected unit"
+        first.cell.retired_len(),
+        0,
+        "a replaced node's cell stays adopted while a handle holds it"
     );
 
     let (published, third) = Published::new();
@@ -214,7 +199,7 @@ fn the_update_sweeps_each_nodes_reclaimer_while_it_is_in_the_graph() {
     assert_eq!(
         Arc::strong_count(&third.token),
         2,
-        "the removal dropped its reclaimer; its controls wait for its unit"
+        "the removal's controls wait for its unit"
     );
     replace_under_a_held_borrow(&third);
     land(&mut s);
@@ -223,7 +208,11 @@ fn the_update_sweeps_each_nodes_reclaimer_while_it_is_in_the_graph() {
         1,
         "the update collected the removed unit and dropped its controls"
     );
-    assert_eq!(third.cell.retired_len(), 1, "a removed node is not swept");
+    assert_eq!(
+        third.cell.retired_len(),
+        0,
+        "a removed node's cell is freed while a handle holds it"
+    );
 }
 
 /// **A removed node's controls live until its output has faded out**: the
@@ -352,4 +341,88 @@ fn a_latent_branch_is_compensated_on_the_other_to_the_sample() {
             .all(|(a, b)| a.to_bits() == b.to_bits()),
         "the same samples on both, to the bit"
     );
+}
+
+/// A cell value that says whether it was freed.
+struct Freed(Arc<std::sync::atomic::AtomicBool>);
+
+impl Drop for Freed {
+    fn drop(&mut self) {
+        self.0.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+/// A unit holding the one reader of a `Freed` cell, which on its drop lets the
+/// reader go first and records whether that freed the cell.
+struct Reading {
+    reader: Option<tutti_rt::Reader<Freed>>,
+    freed: Arc<std::sync::atomic::AtomicBool>,
+    freed_by_reader: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl Node for Reading {
+    fn shape(&self) -> Shape {
+        Shape::source_unassigned(ChannelLayout::MONO)
+    }
+    fn prepare(&mut self, _: &Prepare) {}
+    fn process(&mut self, _: &Cx<'_>, mut io: Io<'_>) -> Status {
+        io.output(0).fill(0.0);
+        Status::Modified
+    }
+    fn reset(&mut self) {}
+}
+
+impl Drop for Reading {
+    fn drop(&mut self) {
+        drop(self.reader.take());
+        self.freed_by_reader.store(
+            self.freed.load(std::sync::atomic::Ordering::SeqCst),
+            std::sync::atomic::Ordering::SeqCst,
+        );
+    }
+}
+
+impl IntoNode for Reading {
+    type Controls = ();
+    fn into_parts(self) -> NodeParts<()> {
+        let NodeParts { node, fork, .. } = IntoNode::into_parts(Unforkable(self));
+        NodeParts::new(node, (), fork, None)
+    }
+}
+
+/// **A session's collector outlives its engine's units**: the node holding a
+/// cell's reader is dropped with the engine, then the graph's collector frees the
+/// cell, so the reader let go last (on the audio thread's side of the teardown)
+/// frees nothing. Pins the field order of `Session`: `running`, which owns the
+/// engine, drops before `graph`, which owns the collector.
+#[test]
+fn a_cell_outlives_the_unit_that_reads_it_and_the_collector_frees_it() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let freed = Arc::new(AtomicBool::new(false));
+    let freed_by_reader = Arc::new(AtomicBool::new(true));
+    let mut s = session(1);
+    let cell = tutti_rt::Publisher::new(Freed(Arc::clone(&freed)));
+    let node = Reading {
+        reader: Some(cell.reader()),
+        freed: Arc::clone(&freed),
+        freed_by_reader: Arc::clone(&freed_by_reader),
+    };
+    let key = s.graph().add(node);
+    s.graph().adopt(&cell);
+    s.graph()
+        .set_sources(MainOutput::channel(0), [OutputPort::new(key, 0)])
+        .unwrap()
+        .unfaded();
+    let _ = s.update();
+    drop(cell);
+    assert!(
+        !freed.load(Ordering::SeqCst),
+        "the unit and the collector hold it"
+    );
+    drop(s);
+    assert!(
+        !freed_by_reader.load(Ordering::SeqCst),
+        "the unit's reader was not the last owner"
+    );
+    assert!(freed.load(Ordering::SeqCst), "the collector freed it");
 }
