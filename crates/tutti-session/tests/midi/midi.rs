@@ -150,7 +150,7 @@ fn playing_a_clip_leaves_the_edit_log_empty() {
 
 /// **A clip edit updates in place**: a second `play_clip` on one target
 /// replaces its clip's events, and the graph's node count stays the same.
-/// `stop_clip` ends the clip and takes it out of the graph.
+/// `stop_clip` empties the clip and keeps it for the next `play_clip`.
 #[test]
 fn a_clip_edit_updates_in_place() {
     let mut s = offline();
@@ -179,7 +179,35 @@ fn a_clip_edit_updates_in_place() {
 
     s.midi().stop_clip(&synth).expect("the target has a clip");
     let _ = s.update();
-    assert_eq!(plan_nodes(&s), nodes - 2, "the clip and its transform left");
+    assert_eq!(plan_nodes(&s), nodes, "the clip and its transform stay");
+}
+
+/// **`stop_clip` ends the notes the clip left sounding**: a note held across
+/// the stop gets its Note Off at the next block.
+#[test]
+fn a_stopped_clip_ends_the_note_it_held() {
+    let mut s = offline();
+    let (synth, seen) = tap(&mut s);
+    s.midi()
+        .play_clip(
+            &synth,
+            Beat::new(0.0),
+            note(60, MF, Beat::new(0.0), BeatDuration::new(4.0)),
+        )
+        .unwrap();
+    let _ = s.update();
+    roll(&mut s, 2_048);
+    assert_eq!(note_ons(&seen), vec![(0, 60)]);
+    s.midi().stop_clip(&synth).unwrap();
+    let _ = s.update();
+    roll(&mut s, 1_024);
+    let offs = seen
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(_, e)| matches!(e.note_key_event(), Some(NoteKeyEvent::Off(_))))
+        .count();
+    assert_eq!(offs, 1, "the stop ended the note");
 }
 
 /// **A clip's events land `at` beats later**: a third of a beat into the
@@ -445,6 +473,24 @@ fn a_live_inputs_keys_send_in_order_and_are_handed_out_once() {
     assert_eq!(
         keys.note_off(Stamp::NextBlock, MidiChannel::FIRST, NoteNumber::of(60)),
         Err(PushError::Full)
+    );
+}
+
+/// **A route follows its key through a patch**: a rule to "a", then "a"
+/// declared as another node, feeds the new node and no longer the old one.
+#[cfg(feature = "midi-hardware")]
+#[test]
+fn a_route_follows_its_key_when_the_node_is_redeclared() {
+    let (mut s, input) = with_input(None);
+    let [(a, _)] = taps(&mut s, ["a"]);
+    s.midi().route(MidiRouteRule::new().to(a)).unwrap();
+    s.patch(NodeDecl::new("a", ForkByClone(crate::common::Relay)))
+        .expect("patches");
+    let relay = crate::declared::node_key::<tutti_session::Offline, crate::common::Relay>(&s, "a");
+    let fed = s.graph_ref().feed(relay, Feeder::Routes).unwrap();
+    assert!(
+        !fed.is_empty() && fed.iter().all(|e| e.node() == input),
+        "the new node hears the input"
     );
 }
 

@@ -918,6 +918,15 @@ impl<K: AppKey, C: Clock> Session<K, C> {
         #[cfg(feature = "midi")]
         self.midi_feeds
             .refeed(|key| self.declared.get(key, Role::Node), &mut self.graph);
+        // The session's route rules are keyed too: each target resolves to
+        // the node its key names now.
+        #[cfg(feature = "midi")]
+        self.midi.state.compile_feeds_for(
+            &self.midi_feeds,
+            |key| self.declared.get(key, Role::Node),
+            self.midi.nodes.as_ref(),
+            &mut self.graph,
+        );
         // One call, one gesture: every changed initial lands in one batch.
         self.values
             .set(writes)

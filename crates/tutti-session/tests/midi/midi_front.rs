@@ -359,7 +359,7 @@ fn the_mpe_mode_reaches_a_clip_already_in_the_graph() {
 
 /// **The transform is the clip's wiring**: `retarget` moves the clip with its
 /// MPE transform to the new target, which hears the transformed clip while the
-/// first hears nothing; `stop_clip` takes both out of the graph, and a later
+/// first hears nothing; `stop_clip` empties the clip and a later
 /// `play_clip` plays again.
 #[test]
 fn a_clips_transform_follows_a_retarget_and_goes_with_a_stop() {
@@ -387,7 +387,11 @@ fn a_clips_transform_follows_a_retarget_and_goes_with_a_stop() {
     );
 
     s.midi().stop_clip(&second).unwrap();
-    assert_eq!(s.graph().node_count(), before, "the transform went too");
+    assert_eq!(
+        s.graph().node_count(),
+        before + 2,
+        "the clip and its transform stay"
+    );
     let heard = second_seen.lock().unwrap().len();
     s.midi()
         .play_clip(&second, Beat::new(0.0), mpe_clip())

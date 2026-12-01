@@ -1482,7 +1482,7 @@ impl<K: AppKey, F: PatchFloat> Midi<'_, K, F> {
     /// events' beat 0 lands on: the clip it has, its events replaced in place
     /// (which ends the notes the old events left sounding), or a new
     /// [`MidiClipNode`] fed into its event input. A target has one clip,
-    /// emptied and removed with [`stop_clip`](Self::stop_clip).
+    /// emptied with [`stop_clip`](Self::stop_clip).
     ///
     /// The events are [`TimedMidiEvent`]s, positioned in beats from the
     /// clip's own start, in any order; the `packets` of a file's
@@ -1610,8 +1610,9 @@ impl<K: AppKey, F: PatchFloat> Midi<'_, K, F> {
     }
 
     /// Ends `target`'s clip: its events are emptied, which ends the notes it
-    /// left sounding, and the clip and its MPE transform leave the graph. The
-    /// next [`play_clip`](Self::play_clip) makes a new one.
+    /// left sounding at the next block. The clip and its MPE transform stay,
+    /// to play the next [`play_clip`](Self::play_clip) in place; they leave
+    /// with the key's node.
     ///
     /// # Errors
     ///
@@ -1625,14 +1626,7 @@ impl<K: AppKey, F: PatchFloat> Midi<'_, K, F> {
             .clips
             .get(target)
             .ok_or_else(|| MidiError::NoClip(target.clone()))?;
-        self.publish_clip(clip.clip, ClipEvents::default())?;
-        if let Some(clip) = self.feeds.clips.remove(target) {
-            // Both are in the graph unless the app removed one, which left
-            // the other for this call to take.
-            let _ = self.graph.remove(clip.clip);
-            let _ = self.graph.remove(clip.transform);
-        }
-        Ok(())
+        self.publish_clip(clip.clip, ClipEvents::default())
     }
 
     /// Writes `events` as the events of `clip`.
