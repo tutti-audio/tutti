@@ -1,7 +1,7 @@
 # The conformance dashboard, its badges, the coverage report, the book and the
 # API reference it links, published to GitHub Pages from main, nightly. Each OS
 # runs the spec-tagged test tiers with nextest's
-# `conformance` profile (JUnit), `cargo xtask conformance` joins the three
+# `conformance` profile (JUnit), `cargo xtask conformance` joins their
 # files to the spec inventories, and `cargo xtask coverage` adds the line
 # coverage. The tiers run here, not downloaded from CI: a CI run is per pull
 # request and per changed path, so a push to main has no complete set of
@@ -99,21 +99,13 @@ jobs:
       # the CoreMIDI port `virtual_loopback` publishes, as CI's `test (wasm32, chrome)` job
       # does. Its JUnit is `macos-browser.xml`, read as macOS results. As the steps above, a
       # failing test is a red cell, not a failed publish; a missing Chrome, chromedriver or
-      # port fails the step.
+      # port fails an earlier step or the port read.
       - uses: taiki-e/install-action@v2
         if: runner.os == 'macOS'
         with:
           tool: wasm-bindgen@0.2.130
-      - name: Chrome and chromedriver
+      - uses: ./.github/actions/chrome-driver
         if: runner.os == 'macOS'
-        run: |
-          chrome=$("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --version | awk '{print $3}')
-          driver_bin="$CHROMEWEBDRIVER/chromedriver"
-          test -x "$driver_bin"
-          driver=$("$driver_bin" --version | awk '{print $2}')
-          echo "chrome $chrome, chromedriver $driver"
-          test "${chrome%%.*}" = "${driver%%.*}"
-          echo "CHROMEDRIVER=$driver_bin" >> "$GITHUB_ENV"
       - name: Web MIDI suite (wasm32, chrome)
         if: runner.os == 'macOS'
         run: |
