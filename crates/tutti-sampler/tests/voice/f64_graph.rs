@@ -117,7 +117,7 @@ fn memory_config(path: &Path) -> MemorySourceConfig<f64> {
 fn a_memory_source_in_an_f64_graph_plays_the_files_values_exactly() {
     let dir = tempfile::tempdir().expect("a temp dir");
     let wave: Wave<f64> = tutti_codec::read_wave(write_file(dir.path())).expect("decodes");
-    let source = free_source::<f64>(Arc::new(wave));
+    let source = free_source::<f64, _>(Arc::new(wave));
     source.play();
     let (mut solo, ..) = Renderer::<f64>::alone(source, prepare());
     let out = solo.render(RENDERED);

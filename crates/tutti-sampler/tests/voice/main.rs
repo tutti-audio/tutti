@@ -10,6 +10,7 @@ mod f64_graph;
 mod file_formats;
 mod frame_exact_entry;
 mod gain;
+mod integer_waves;
 mod loops_and_handles;
 mod node_config;
 mod pool_table;
