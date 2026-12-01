@@ -501,7 +501,7 @@ impl<F: FftFloat> Recorded<tutti_codec::ToFile, F> {
     /// place.
     pub fn clip<G: tutti_sampler::SamplerFloat>(&self) -> crate::Result<tutti_sampler::Clip<G>> {
         let wave = tutti_codec::read_wave::<G>(&self.output.path)?;
-        Ok(tutti_sampler::Clip::new(wave)?.at(self.placement.start_beat))
+        Ok(tutti_sampler::Clip::new(std::sync::Arc::new(wave))?.at(self.placement.start_beat))
     }
 }
 
