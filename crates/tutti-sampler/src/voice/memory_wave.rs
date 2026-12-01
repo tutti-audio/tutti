@@ -14,7 +14,7 @@ use crate::PlaceError;
 /// an integer format (`i16`, [`I24`], `i32`) that the voice reads into `F` one
 /// value at a time, so a 16-bit file takes the memory of a 16-bit file.
 ///
-/// The variants are exactly the formats [`ReadsAs<F>`](ReadsAs) names. A float
+/// The variants are exactly the formats [`ReadsAs<F>`](tutti_buffers::ReadsAs) names. A float
 /// wave of the other width is no variant: it is refused at compile time, and
 /// the caller narrows or widens it with [`Wave::map`] where it means to.
 ///

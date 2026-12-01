@@ -38,7 +38,7 @@ use crate::{
 /// was loaded as: a wave, or a header to stream).
 ///
 /// A resident clip's width is the wave's own (placed by the wave's
-/// [`topology`](Wave::topology), as every [`MemorySource`](crate::MemorySource) places it; at most
+/// [`topology`](tutti_buffers::Wave::topology), as every [`MemorySource`](crate::MemorySource) places it; at most
 /// the sampler's widest), until [`channels`](Self::channels) places it at
 /// another. A streamed clip's is its stream's, which its open chose.
 ///
@@ -92,7 +92,8 @@ impl<F: SamplerFloat> Clip<F> {
     ///
     /// ```compile_fail
     /// use std::sync::Arc;
-    ///     /// use tutti_sampler::Clip;
+    /// use tutti_buffers::Wave;
+    /// use tutti_sampler::Clip;
     /// use tutti_units::SampleRate;
     ///
     /// let wide = Arc::new(Wave::<f64>::new(1, SampleRate::SR_48K));
