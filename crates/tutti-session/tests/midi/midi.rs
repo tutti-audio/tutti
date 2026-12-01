@@ -578,7 +578,12 @@ fn a_route_rule_names_a_group() {
 fn the_routes_have_one_declarer() {
     let (mut s, input) = with_input(None);
     let [(a, _), (b, _)] = taps(&mut s, ["a", "b"]);
-    let fed = |s: &Session, n: NodeKey| !s.graph_ref().feed(n, Feeder::Routes).unwrap().is_empty();
+    let fed = |s: &Session, n: &'static str| {
+        !s.graph_ref()
+            .feed(tap_key(s, n), Feeder::Routes)
+            .unwrap()
+            .is_empty()
+    };
 
     let own = s.midi().route(MidiRouteRule::new().to(a)).unwrap();
     let host = [MidiRouteRule::<u8>::new().to(1)];
@@ -588,14 +593,11 @@ fn the_routes_have_one_declarer() {
         s.midi().set_routes(input, &host, None, resolve),
         Err(MidiError::TwoRouteDeclarers(RouteDeclarer::Session))
     ));
-    assert!(
-        fed(&s, tap_key(&s, a)) && !fed(&s, tap_key(&s, b)),
-        "the refusal changed nothing"
-    );
+    assert!(fed(&s, a) && !fed(&s, b), "the refusal changed nothing");
 
     s.midi().unroute(own).unwrap();
     s.midi().set_routes(input, &host, None, resolve).unwrap();
-    assert!(fed(&s, tap_key(&s, b)), "the host's routes apply");
+    assert!(fed(&s, b), "the host's routes apply");
     assert!(matches!(
         s.midi().route(MidiRouteRule::new().to(a)),
         Err(MidiError::TwoRouteDeclarers(RouteDeclarer::Host))
@@ -604,17 +606,14 @@ fn the_routes_have_one_declarer() {
         s.midi().set_route_fallback(Some(&a)),
         Err(MidiError::TwoRouteDeclarers(RouteDeclarer::Host))
     ));
-    assert!(
-        !fed(&s, tap_key(&s, a)) && fed(&s, tap_key(&s, b)),
-        "the refusals changed nothing"
-    );
+    assert!(!fed(&s, a) && fed(&s, b), "the refusals changed nothing");
 
     s.midi()
         .set_routes(input, &[] as &[MidiRouteRule<u8>], None, resolve)
         .unwrap();
-    assert!(!fed(&s, tap_key(&s, b)), "handed back: nothing routed");
+    assert!(!fed(&s, b), "handed back: nothing routed");
     s.midi().route(MidiRouteRule::new().to(a)).unwrap();
-    assert!(fed(&s, tap_key(&s, a)), "the session declares again");
+    assert!(fed(&s, a), "the session declares again");
 }
 
 /// Counts what reached the wire.
