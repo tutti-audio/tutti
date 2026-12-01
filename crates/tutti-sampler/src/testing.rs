@@ -42,7 +42,7 @@ pub fn loop_frames(start: usize, end: usize, crossfade: usize) -> Loop {
 /// # Panics
 ///
 /// If the wave has no place in a stereo frame: a test's wave is one the sampler plays.
-pub fn free_source<F: Float, S: ReadsAs<F>>(wave: impl Into<Arc<Wave<S>>>) -> MemorySource<F> {
+pub fn free_source<F: Float, S: ReadsAs<F>>(wave: Arc<Wave<S>>) -> MemorySource<F> {
     MemorySource::from(
         MemorySourceConfig::new(wave, ChannelLayout::STEREO)
             .expect("a test's wave has a place in a stereo frame"),
@@ -55,7 +55,7 @@ pub fn free_source<F: Float, S: ReadsAs<F>>(wave: impl Into<Arc<Wave<S>>>) -> Me
 ///
 /// As [`free_source`].
 pub fn placed_source<F: Float, S: ReadsAs<F>>(
-    wave: impl Into<Arc<Wave<S>>>,
+    wave: Arc<Wave<S>>,
     window: VoiceWindow,
 ) -> MemorySource<F> {
     MemorySource::from(
@@ -71,7 +71,7 @@ pub fn placed_source<F: Float, S: ReadsAs<F>>(
 ///
 /// If the wave has no place in `channels`: a test's wave is one the sampler plays.
 pub fn source_config<F: Float, S: ReadsAs<F>>(
-    wave: impl Into<Arc<Wave<S>>>,
+    wave: Arc<Wave<S>>,
     channels: impl Into<ChannelLayout>,
     window: Option<VoiceWindow>,
 ) -> MemorySourceConfig<F> {
@@ -124,9 +124,7 @@ pub fn voice_node<F: crate::SamplerFloat>(
 /// # Panics
 ///
 /// As [`free_source`].
-pub fn free_config<F: Float, S: ReadsAs<F>>(
-    wave: impl Into<Arc<Wave<S>>>,
-) -> MemorySourceConfig<F> {
+pub fn free_config<F: Float, S: ReadsAs<F>>(wave: Arc<Wave<S>>) -> MemorySourceConfig<F> {
     source_config(wave, ChannelLayout::STEREO, None)
 }
 
@@ -136,7 +134,7 @@ pub fn free_config<F: Float, S: ReadsAs<F>>(
 ///
 /// As [`free_source`].
 pub fn placed_config<F: Float, S: ReadsAs<F>>(
-    wave: impl Into<Arc<Wave<S>>>,
+    wave: Arc<Wave<S>>,
     window: VoiceWindow,
 ) -> MemorySourceConfig<F> {
     source_config(wave, ChannelLayout::STEREO, Some(window))

@@ -106,8 +106,7 @@ impl<F: SamplerFloat> Clip<F> {
     /// [`PlaceError`] for a wave with a channel no speaker names (a second
     /// LFE, a wide or high speaker): refused here, never played with a
     /// channel in the wrong place.
-    pub fn new<S: ReadsAs<F>>(wave: impl Into<Arc<Wave<S>>>) -> Result<Self, PlaceError> {
-        let wave = wave.into();
+    pub fn new<S: ReadsAs<F>>(wave: Arc<Wave<S>>) -> Result<Self, PlaceError> {
         let width = voice_width(ChannelLayout::clamped(wave.channels()))?;
         Ok(Self::over(Tier::Resident {
             config: Box::new(MemorySourceConfig::new(wave, width)?),

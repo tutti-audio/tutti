@@ -29,7 +29,7 @@ use crate::SamplerFloat;
 /// refused here rather than played with a channel in the wrong place or
 /// dropped.
 pub fn memory_voice<F: SamplerFloat, S: ReadsAs<F>>(
-    wave: impl Into<Arc<Wave<S>>>,
+    wave: Arc<Wave<S>>,
     width: ChannelLayout,
     play: Playback,
     window: VoiceWindow,

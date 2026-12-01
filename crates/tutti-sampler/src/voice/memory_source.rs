@@ -1,8 +1,8 @@
 //! In-memory sample playback with optional loop crossfade.
 //!
 //! The resident half of the sampler's two playback tiers: a whole `Wave` in
-//! RAM, as floats or as integers read into the voice's float, indexed at a fractional position, against the disk tier's ring-fed
-//! stream. The two share their interpolation kernel and their transport
+//! RAM, as floats or as integers read into the voice's float, indexed at a
+//! fractional position, against the disk tier's ring-fed stream. The two share their interpolation kernel and their transport
 //! placement gate (`super::interp`) so the same file cannot sound different
 //! depending on which tier loaded it.
 
@@ -135,7 +135,7 @@ impl<F: Float> MemorySourceConfig<F> {
     /// or high speaker), or one the frame has no place for, and for a width the
     /// sampler cannot run a voice at ([`voice_width`](crate::voice_width)).
     pub fn new<S: ReadsAs<F>>(
-        wave: impl Into<Arc<Wave<S>>>,
+        wave: Arc<Wave<S>>,
         channels: impl Into<ChannelLayout>,
     ) -> Result<Self, PlaceError> {
         Self::over(MemoryWave::of(wave), channels)
@@ -221,11 +221,11 @@ impl<F: Float> MemorySourceConfig<F> {
     }
 }
 
-// Hand-written: a `Wave` is not `Debug`. Prints the wave's length and the options.
+// Hand-written: prints the options and never the samples.
 impl<F: Float> std::fmt::Debug for MemorySourceConfig<F> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("MemorySourceConfig")
-            .field("wave_frames", &self.wave.len())
+            .field("wave", &self.wave)
             .field("channels", &self.channels)
             .field("gain", &self.gain)
             .field("speed", &self.speed)
@@ -256,8 +256,8 @@ impl<F: Float> NodeConfig<F> for MemorySourceConfig<F> {
 }
 
 /// In-memory sample playback with optional loop crossfade — the resident tier of
-/// [`VoiceSource`](super::types::VoiceSource), reading a `MemoryWave` by index
-/// rather than streaming.
+/// [`VoiceSource`](super::types::VoiceSource), reading a resident wave, float or
+/// integer, by index rather than streaming.
 ///
 /// Plays immediately when added to the graph, which is what timeline voices and
 /// offline export want. [`stop`](Self::stop) and [`trigger`](Self::trigger) give
@@ -373,12 +373,12 @@ pub struct MemorySource<F: Float> {
     tail: Vec<Lane<F>>,
 }
 
-// Hand-rolled: `wave` holds non-`Debug` samples. Print the wave length +
-// scalar params; never borrow the `Wave` samples.
+// Hand-written: the atomics and lanes are not `Debug`; prints the wave's
+// format and length and the scalar state.
 impl<F: Float> std::fmt::Debug for MemorySource<F> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("MemorySource")
-            .field("wave_frames", &self.wave.len())
+            .field("wave", &self.wave)
             .field("position", &self.position.load())
             .field("playing", &self.playing.load(Ordering::Relaxed))
             .field("gain", &self.gain)
@@ -640,7 +640,7 @@ impl<F: Float> MemorySource<F> {
     /// it drops the old wave, and if this source held its last reference that
     /// frees the whole decoded buffer. The audio thread uses
     /// `replace_wave` (crate-private), which hands the old wave back.
-    pub fn set_wave<S: ReadsAs<F>>(&mut self, wave: impl Into<Arc<Wave<S>>>) {
+    pub fn set_wave<S: ReadsAs<F>>(&mut self, wave: Arc<Wave<S>>) {
         drop(self.replace_wave(MemoryWave::of(wave)));
     }
 

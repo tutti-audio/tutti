@@ -22,11 +22,12 @@
 //! Everything here is pure per-sample arithmetic — no allocation, no locks —
 //! so it is safe to call from `process`/`tick` hot paths.
 
+use std::any::Any;
 use std::ops::Range;
 use std::sync::Arc;
 use tutti_buffers::{ChannelLayout, ChannelSet, ChannelTopology, Speaker};
 use tutti_buffers::{
-    Float, Fold, FoldEnd, FoldError, HoldWave, I24, MonoMut, Planes, ReadsAs, Sample, Wave,
+    Float, Fold, FoldEnd, FoldError, I24, MonoMut, Planes, ReadsAs, Sample, SampleFormat, Wave,
 };
 use tutti_dsp::cubic_hermite;
 use tutti_music::{TimelineSegment, first_frame_at_or_after, snap_to_whole_frame};
@@ -890,8 +891,27 @@ macro_rules! each {
 
 impl<F: Float> MemoryWave<F> {
     /// `wave`, in the variant of its format.
-    pub(crate) fn of<S: ReadsAs<F>>(wave: impl Into<Arc<Wave<S>>>) -> Self {
-        S::hold(wave.into())
+    ///
+    /// Control side: the format is matched once and the `Arc` is downcast
+    /// to the wave type that format names.
+    pub(crate) fn of<S: ReadsAs<F>>(wave: Arc<Wave<S>>) -> Self {
+        /// `wave` as the `Arc<Wave<T>>` its format names; `T` is the type of
+        /// the format the caller matched, so the downcast holds.
+        fn cast<S: Sample, T: Sample>(wave: Arc<Wave<S>>) -> Arc<Wave<T>> {
+            let any: Arc<dyn Any + Send + Sync> = wave;
+            any.downcast::<Wave<T>>()
+                .expect("the matched format names the wave's own sample type")
+        }
+        if S::FORMAT == F::FORMAT {
+            return Self::Float(cast(wave));
+        }
+        match S::FORMAT {
+            SampleFormat::I16 => Self::I16(cast(wave)),
+            SampleFormat::I24 => Self::I24(cast(wave)),
+            SampleFormat::I32 => Self::I32(cast(wave)),
+            // `S: ReadsAs<F>` admits only `F` and these three integer formats.
+            _ => unreachable!("ReadsAs<F> is implemented for F, i16, I24 and i32 only"),
+        }
     }
 
     /// The wave's length in frames.
@@ -972,21 +992,6 @@ impl<F: Float> std::fmt::Debug for MemoryWave<F> {
             .field("format", &format)
             .field("frames", &self.len())
             .finish_non_exhaustive()
-    }
-}
-
-impl<F: Float> HoldWave<F> for MemoryWave<F> {
-    fn float(wave: Arc<Wave<F>>) -> Self {
-        Self::Float(wave)
-    }
-    fn i16(wave: Arc<Wave<i16>>) -> Self {
-        Self::I16(wave)
-    }
-    fn i24(wave: Arc<Wave<I24>>) -> Self {
-        Self::I24(wave)
-    }
-    fn i32(wave: Arc<Wave<i32>>) -> Self {
-        Self::I32(wave)
     }
 }
 
