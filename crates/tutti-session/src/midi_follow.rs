@@ -415,8 +415,7 @@ impl FollowTap {
 /// the session sent is the session's own output.
 pub(crate) struct Hearing {
     source: FollowTap,
-    /// What the session's sync node sends; none when the session has no sync
-    /// node, which sends nothing to hear again.
+    /// What the session's sync node sends.
     sent: FollowTap,
     watch: EchoWatch,
     /// Whether the source has repeated what the session sent.
