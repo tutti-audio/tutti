@@ -41,9 +41,6 @@
 //! - [`Param`] / [`ParamCell`] — a unit held in an atomic cell, shared and cloned by
 //!   handle ([`Param`], addressed without its unit as a [`ParamCell`]); an
 //!   [`AtomicCell`] holds a unit inline.
-//! - [`LiveWriter`] / [`LiveReader`] — one handle family for a value the control side
-//!   writes and the audio thread reads: a word (an [`AtomicWord`]: a unit, a `bool`,
-//!   an enum), set wait-free and read by copy.
 //! - [`Mint`] and [`id!`] — a lock-free counter of unique non-zero numbers from 1,
 //!   and the macro that writes an id type minted from one.
 //! - [`SplitMix64`] — the pseudo-random generator: a seeded stream of
@@ -190,7 +187,6 @@ mod blocking;
 mod id;
 mod job_gate;
 mod level_cell;
-mod live;
 mod mint;
 mod panic_guard;
 mod param;
@@ -228,7 +224,6 @@ pub use gauge::{
 pub use handoff::{Handback, Handoff, Rt, handoff};
 pub use job_gate::JobGate;
 pub use level_cell::{LevelReader, LevelSpan, LevelWriter, level_cell};
-pub use live::{LiveReader, LiveWriter};
 pub use mint::Mint;
 pub use panic_guard::{Fuse, Fused, PanicTally};
 pub use param::{Param, ParamCell};

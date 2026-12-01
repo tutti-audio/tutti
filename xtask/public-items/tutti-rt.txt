@@ -130,12 +130,6 @@ fn job_gate::JobGate::with_waits
 fn level_cell::LevelReader::take
 fn level_cell::LevelWriter::fold
 fn level_cell::level_cell
-fn live::LiveReader::fixed
-fn live::LiveReader::get
-fn live::LiveWriter::get
-fn live::LiveWriter::new
-fn live::LiveWriter::reader
-fn live::LiveWriter::set
 fn mint::Mint::mint
 fn mint::Mint::new
 fn panic_guard::Fuse::is_blown
@@ -325,8 +319,6 @@ struct job_gate::JobGate
 struct level_cell::LevelReader
 struct level_cell::LevelSpan
 struct level_cell::LevelWriter
-struct live::LiveReader
-struct live::LiveWriter
 struct mint::Mint
 struct panic_guard::Fuse
 struct panic_guard::PanicTally

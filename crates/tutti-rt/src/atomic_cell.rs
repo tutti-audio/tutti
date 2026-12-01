@@ -166,15 +166,13 @@ impl AtomicWord for bool {
     }
 }
 
-/// Writes [`AtomicWord`] for `Unit<Raw = f64>` types: the word is the raw's bits, so a
-/// value round-trips bit for bit at full width. A unit
-/// is listed where a cell holds it, because `AtomicWord` is this crate's and the orphan
-/// rule leaves the impl here.
-///
-/// An `unranged` unit decodes every word, a `NaN` payload included. A `ranged` unit
-/// decodes through its own `new`, which refuses a word outside its range, so a decode
-/// never clamps. `from_raw` and `to_raw` are used only here, in the decode and encode of
-/// the unit's own raw.
+// Writes `AtomicWord` for `Unit<Raw = f64>` types: the word is the raw's bits, so a
+// value round-trips bit for bit at full width. A unit is listed where a cell holds it,
+// because `AtomicWord` is this crate's and the orphan rule leaves the impl here.
+//
+// An `unranged` unit decodes every word, a `NaN` payload included. A `ranged` unit
+// decodes through its own `new`, which refuses a word outside its range, so a decode
+// never clamps.
 macro_rules! word_of_unit {
     (unranged: $($ty:ty),* ; ranged: $($rty:ty),* $(,)?) => {
         $(word_of_unit!(@impl $ty, |raw| Some(<$ty as Unit>::from_raw(raw)));)*
