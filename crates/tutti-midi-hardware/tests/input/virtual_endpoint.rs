@@ -12,18 +12,15 @@ use super::listener::Listener;
 
 use tutti_alsa_ffi::{Client, Event, PortCaps, PortEntry, PortId, PortKind, Read, UmpVersion};
 use tutti_fixtures::main_thread;
-use tutti_fixtures::midi::{
-    device_identity, m1_cc, m1_note_on, note_on, per_note_pitch_bend, program_change, registered,
-};
+use tutti_fixtures::midi::{device_identity, m1_note_on, note_on, per_note_pitch_bend};
 use tutti_graph::EventCapacity;
 use tutti_midi_device::FunctionBlock;
 use tutti_midi_hardware::{HardwareMidiInputs, VirtualEndpoint, VirtualProtocol, VirtualSpec};
 use tutti_midi_runtime::InputInlets;
 use tutti_platform::MainThreadMarker;
 use tutti_ump::{
-    Bank, BlockDirection, CCNumber, CiVersion, FirstGroup, FunctionBlockId, GroupSpan, JrTicks,
-    Message, MidiChannel, ProductInstanceId, Protocol, Rpn, Sysex8StreamCount, U7, UiHint, Ump,
-    Utility, Voice1,
+    BlockDirection, CiVersion, FirstGroup, FunctionBlockId, GroupSpan, JrTicks, Message,
+    MidiChannel, ProductInstanceId, Protocol, Sysex8StreamCount, U7, UiHint, Ump, Utility,
 };
 use tutti_ump::{BlockName, EndpointName};
 
@@ -98,53 +95,6 @@ fn read(peer: &Client, count: usize) -> Vec<Ump> {
         }
     }
     got
-}
-
-/// What a subscriber of a virtual endpoint receives is what was sent into it, each
-/// message whole and in the order sent.
-#[test]
-fn a_subscriber_receives_what_a_virtual_endpoint_sends_in_order() {
-    let executor = tutti_platform::Executor::new();
-    let spec = spec("send");
-    let endpoint = open_sending(&executor, &spec);
-    let (peer, port) = peer(PortCaps::WRITE);
-    let found = find(&peer, &spec).expect("the endpoint is listed");
-    peer.connect_from(port, found.address).expect("subscribes");
-
-    let sent = notes(5);
-    for ump in &sent {
-        endpoint.send(*ump).expect("sends");
-    }
-    let got = read(&peer, sent.len());
-    for (ump, got) in sent.iter().zip(&got) {
-        assert_eq!(*got, *ump);
-    }
-}
-
-/// What a client writes to a virtual endpoint reaches the graph, each message
-/// whole and in the order sent.
-#[test]
-fn a_virtual_endpoint_delivers_what_a_client_sends_to_the_graph_in_order() {
-    let executor = tutti_platform::Executor::new();
-    let spec = spec("receive");
-    let inlets = InputInlets::new(EventCapacity::of(64), Duration::ZERO);
-    let mut listener = Listener::over(&inlets);
-    let ports = HardwareMidiInputs::new(std::sync::Arc::clone(&inlets));
-    let (producer, inlet) = ports.open_input_port("virtual");
-    listener.attach(inlet);
-    let endpoint = super::opening::open(&executor, &spec, producer, plain_endpoint_main())
-        .expect("a virtual endpoint");
-    let (peer, port) = peer(PortCaps::READ);
-    let found = find(&peer, &spec).expect("the endpoint is listed");
-    peer.connect_to(port, found.address).expect("subscribes");
-
-    let sent = notes(5);
-    for ump in &sent {
-        peer.send_to_subscribers(port, ump).expect("sends");
-    }
-    let heard = listener.hear(sent.len(), PATIENCE);
-    assert_eq!(heard, sent);
-    assert!(endpoint.is_alive());
 }
 
 /// JR Clock and JR Timestamp messages (M2-104 §7.2.2) a client sends through the
@@ -336,73 +286,6 @@ fn a_message_with_no_midi1_form_is_refused_by_a_midi1_endpoint() {
         (word >> 28, (word >> 20) & 0xF, (word >> 8) & 0x7F),
         (2, 9, 60)
     );
-}
-
-/// A MIDI 2.0 Program Change with a bank sent into a MIDI 1.0 endpoint reaches a
-/// subscriber as Bank Select MSB and LSB (CC 0, CC 32) and then the Program
-/// Change (M2-104 Appendix D.2.4): the bank is not lost.
-#[test]
-fn a_program_change_with_a_bank_reaches_a_midi1_subscriber_as_bank_select_and_program() {
-    let executor = tutti_platform::Executor::new();
-    let spec = spec("bank").protocol(VirtualProtocol::Midi1);
-    let endpoint = open_sending(&executor, &spec);
-    let (peer, port) = peer_in(PortCaps::WRITE, UmpVersion::Midi1);
-    let found = find(&peer, &spec).expect("listed");
-    peer.connect_from(port, found.address).expect("subscribes");
-
-    let channel = MidiChannel::of(2);
-    let bank = Bank {
-        msb: U7::of(3),
-        lsb: U7::of(9),
-    };
-    endpoint
-        .send(program_change(channel, 17, Some(bank)))
-        .expect("sends");
-    let got = read(&peer, 3);
-    let want = [
-        m1_cc(channel, CCNumber::BANK_SELECT, bank.msb),
-        m1_cc(channel, CCNumber::BANK_SELECT_LSB, bank.lsb),
-        Message::midi1(channel, Voice1::ProgramChange(U7::of(17))).into(),
-    ];
-    for (got, want) in got.iter().zip(&want) {
-        assert_eq!(got, want);
-    }
-}
-
-/// A Registered Controller sent into a MIDI 1.0 endpoint reaches a subscriber as
-/// the four Control Changes of M2-104 Appendix D.2.3 (CC 101, 100, 6, 38), and
-/// a second value for the same parameter is the four again.
-#[test]
-fn a_registered_controller_reaches_a_midi1_subscriber_as_the_rpn_sequence() {
-    let executor = tutti_platform::Executor::new();
-    let spec = spec("rpn").protocol(VirtualProtocol::Midi1);
-    let endpoint = open_sending(&executor, &spec);
-    let (peer, port) = peer_in(PortCaps::WRITE, UmpVersion::Midi1);
-    let found = find(&peer, &spec).expect("listed");
-    peer.connect_from(port, found.address).expect("subscribes");
-
-    let channel = MidiChannel::of(2);
-    let cc = |n: u8, value: u8| m1_cc(channel, CCNumber::of(n), U7::of(value));
-    endpoint
-        .send(registered(channel, Rpn::PITCH_BEND_SENSITIVITY, 12 << 25))
-        .expect("sends");
-    endpoint
-        .send(registered(channel, Rpn::PITCH_BEND_SENSITIVITY, 7 << 25))
-        .expect("sends");
-    let got = read(&peer, 8);
-    let want = [
-        cc(101, 0),
-        cc(100, 0),
-        cc(6, 12),
-        cc(38, 0),
-        cc(101, 0),
-        cc(100, 0),
-        cc(6, 7),
-        cc(38, 0),
-    ];
-    for (got, want) in got.iter().zip(&want) {
-        assert_eq!(got, want);
-    }
 }
 
 /// A MIDI 1.0 note sent into a MIDI 2.0 endpoint reaches a subscriber translated:

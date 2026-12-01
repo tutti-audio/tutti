@@ -64,6 +64,10 @@ tutti-plugin-db = { version = "0.0.1", path = "../tutti-plugin-db" }
 # Logging
 tracing.workspace = true
 
+# A served fork captures its state on its own thread, which waits for the
+# bridge's answer.
+futures-lite.workspace = true
+
 thiserror = { workspace = true, features = ["std"] }
 
 serde = { version = "1", features = ["derive"], optional = true }
@@ -89,8 +93,6 @@ tutti-au-host = { version = "0.0.1", path = "../tutti-au-host", optional = true 
 [dev-dependencies]
 # `at_frame` and `unit_value`: the parameter points the tests build.
 tutti-plugin-types = { path = "../tutti-plugin-types", features = ["testing"] }
-# Test reads block on a `ParamRead` (a test may block).
-futures-lite.workspace = true
 tutti-midi-runtime = { path = "../tutti-midi-runtime" }
 # The tests' tempo maps and note timing.
 tutti-tempo = { path = "../tutti-tempo" }

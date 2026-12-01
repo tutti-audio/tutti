@@ -10,7 +10,7 @@
 //! every test here fails, naming that command. They must fail rather than
 //! skip.
 
-use crate::loading::{LoadPlugin, Perform, Spec};
+use crate::loading::{OpenPlugin as _, Spec};
 use crate::support;
 use tutti_session::ToMemory;
 
@@ -50,13 +50,19 @@ fn offline() -> Session {
         .expect("an offline session builds")
 }
 
+/// The key the probe is declared under.
+const PROBE: &str = "probe";
+
 fn add_probe_on_outputs(s: &mut Session) -> tutti_session::Key<tutti_session::AnyPlugin> {
-    let node = s
-        .load_plugin_blocking(
+    let loaded = s
+        .open_plugin(
             tutti_fixtures::main_thread(),
             Spec::new(PluginRef::file(clap_probe())),
         )
         .expect("the reference CLAP plugin loads");
+    s.patch(tutti_session::PluginDecl::new(PROBE, loaded))
+        .expect("declares");
+    let node = s.plugin_key(&PROBE).expect("declared");
     s.graph()
         .set_sources(MainOutput::channel(0), [OutputPort::new(node, 0)])
         .unwrap();
@@ -207,8 +213,8 @@ fn a_latency_the_plugin_reports_reaches_the_graph() {
     assert!(
         events.iter().any(|e| matches!(
             e,
-            SessionEvent::Plugin(PluginEvent { node: n, change: PluginChange::LatencyChanged { latency }, .. })
-                if *n == node.erase() && *latency == Samples::new(own + 300 + BLOCK)
+            SessionEvent::Plugin(PluginEvent { key: n, change: PluginChange::LatencyChanged { latency }, .. })
+                if *n == PROBE && *latency == Samples::new(own + 300 + BLOCK)
         )),
         "{events:?}"
     );
@@ -430,26 +436,13 @@ fn a_clock_switch_re_declares_a_plugins_latency_and_keeps_its_handle() {
         "one 256-frame callback"
     );
     assert_eq!(live.latency(), Samples::new(137 + 256));
-    assert!(
-        live.save_state(&node, tutti_plugin_types::StateUse::Project)
-            .expect("hosted")
-            .perform(tutti_fixtures::main_thread())
-            .is_ok(),
-        "the handle still answers"
-    );
+    assert!(answers(&live, node), "the handle still answers");
 
     let mut system = live
         .into_system_clock()
         .unwrap_or_else(|e| panic!("switches: {}", e.error()));
     let _ = system.update();
-    assert!(
-        system
-            .save_state(&node, tutti_plugin_types::StateUse::Project)
-            .expect("hosted")
-            .perform(tutti_fixtures::main_thread())
-            .is_ok(),
-        "and on the timer"
-    );
+    assert!(answers(&system, node), "and on the timer");
     assert_eq!(
         system.graph_ref().node_latency(node).unwrap(),
         Samples::new(137 + 480),
@@ -468,8 +461,18 @@ fn diagnostics_of(
 /// `latency.changed` of a render mode after that call's reply, and the bridge
 /// thread reads it off the socket only while it waits for the next reply.
 fn round_trip(s: &Session, node: tutti_session::Key<tutti_session::AnyPlugin>) {
-    let _ = s
-        .save_state(&node, tutti_plugin_types::StateUse::Project)
+    let _ = answers(s, node);
+}
+
+/// Whether the plugin at `node` answers a control request: its preset list,
+/// asked of its server.
+fn answers<C: tutti_session::Clock<Float = f32>>(
+    s: &tutti_session::Session<&'static str, C>,
+    node: tutti_session::Key<tutti_session::AnyPlugin>,
+) -> bool {
+    s.plugin_view(node)
         .expect("hosted")
-        .perform(tutti_fixtures::main_thread());
+        .handle()
+        .presets(tutti_fixtures::main_thread())
+        .is_ok()
 }

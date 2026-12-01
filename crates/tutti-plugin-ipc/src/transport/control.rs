@@ -25,7 +25,7 @@ use tutti_plugin_types::StateUse;
 use tutti_plugin_types::{IpcError, IpcResult};
 
 use super::sys::Wakeup;
-pub(crate) use super::sys::{ControlUnparker, ControlWait, Watch, control_unparker};
+pub(crate) use super::sys::{ControlUnparker, ControlWait, control_unparker};
 use interprocess::local_socket::Stream;
 use std::io::Read;
 use std::thread;

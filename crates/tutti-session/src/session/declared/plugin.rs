@@ -242,7 +242,7 @@ impl<K: AppKey, C: Clock> Session<K, C> {
             Fate::Add(_) => {
                 let node = <C::Float as Sealed>::install_declared(self, declared).erase();
                 self.write_initials(node, &held.initials, writes);
-                kept.nodes.insert(key, Stored { node, declaration });
+                kept.nodes.insert(key, Stored::new(node, declaration));
             }
             Fate::Readd(_) => {
                 // Taking out a node that is gone finds nothing.
@@ -255,15 +255,16 @@ impl<K: AppKey, C: Clock> Session<K, C> {
                 let node = <C::Float as Sealed>::install_declared(self, declared).erase();
                 self.write_initials(node, &held.initials, writes);
                 patched.readded.push(key.clone());
-                kept.nodes.insert(key, Stored { node, declaration });
+                kept.nodes.insert(key, Stored::new(node, declaration));
             }
             Fate::Swap(_) => {
                 let old = kept.nodes.get_mut(&key).expect("a swap has its old node");
                 match <C::Float as Sealed>::swap_declared(self, old.node, declared) {
                     Ok(()) => {
                         self.write_initials(old.node, &held.initials, writes);
+                        let waits = self.graph.is_parked(old.node);
+                        kept.swapped(&key, declaration, waits);
                         patched.rebuilt.push(key);
-                        old.declaration = declaration;
                     }
                     Err(refused) => patched.unconverged.push((key, refused)),
                 }

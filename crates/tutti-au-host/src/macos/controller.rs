@@ -25,6 +25,9 @@ pub struct AuController {
     /// The range table the Processor lends once per block; republished when the
     /// unit says its parameter list moved.
     pub(crate) ranges: Publisher<RangeTable>,
+    /// Adopts the range table's cell where the Controller is built; the tick
+    /// ([`free_retired_ranges`](Self::free_retired_ranges)) frees the tables the Processor has finished with.
+    collector: tutti_rt::Collector,
     _not_sync: PhantomData<Cell<()>>,
 }
 
@@ -52,9 +55,12 @@ impl DerefMut for AuController {
 
 impl AuController {
     pub(crate) fn new(loaded: AuLoaded, ranges: Publisher<RangeTable>) -> Self {
+        let mut collector = tutti_rt::Collector::new();
+        tutti_rt::Adopt::adopt(&ranges, &mut collector);
         Self {
             loaded,
             ranges,
+            collector,
             _not_sync: PhantomData,
         }
     }
@@ -86,10 +92,16 @@ impl AuController {
     }
 
     /// Publishes the range table to the Processor after the unit's parameter
-    /// list moved, and sweeps the tables it has finished with.
+    /// list moved; the next [`free_retired_ranges`](Self::free_retired_ranges) frees the tables it has
+    /// finished with.
     pub(crate) fn republish_ranges(&mut self) {
-        self.ranges.reclaim();
         self.ranges.publish(self.loaded.range_snapshot());
+    }
+
+    /// Frees the range tables the Processor has finished with: a retired table
+    /// is let go even when the parameters go quiet and nothing republishes.
+    pub(crate) fn free_retired_ranges(&mut self) {
+        let _ = self.collector.tick();
     }
 
     /// Renders one block through the push path ([`crate::offline`]), for a host

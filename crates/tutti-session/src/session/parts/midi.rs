@@ -6,6 +6,7 @@
     expect(dead_code, reason = "a device restart (feature `device`) is the user")
 )]
 
+use crate::SessionEvent;
 use std::sync::Arc;
 use tutti_platform::Instant;
 
@@ -22,7 +23,7 @@ use crate::graph::Graph;
 use crate::midi::MidiState;
 use crate::midi_follow::{ClockAction, FollowCx, Placed};
 use crate::value::{SlotCell, SlotId, ValueTable};
-use crate::{Playhead, SessionEvent, TransportHandle};
+use crate::{Playhead, TransportHandle};
 
 #[cfg(feature = "midi-hardware")]
 mod hardware;
@@ -77,9 +78,11 @@ impl Followed {
 impl MidiPart {
     pub(crate) fn new<F: Float>(parts: &mut Parts<F>, options: &Options) -> Self {
         let (hardware, state) = Hardware::new(parts);
+        let state = state.with_mpe(options.mpe_mode);
+        parts.adopt(state.mpe());
         Self {
             nodes: parts.midi.take(),
-            state: state.with_mpe(options.mpe_mode),
+            state,
             hardware,
         }
     }
@@ -95,12 +98,6 @@ impl MidiPart {
             SlotId::MpeMode,
             crate::value::PublishedSlot::new(self.state.mpe().clone()),
         );
-    }
-
-    /// The cells the audio thread published to, scanned and what no block holds
-    /// freed: how many retired values are still held.
-    pub(crate) fn reclaim(&self) -> usize {
-        self.hardware.reclaim() + self.state.mpe().reclaim()
     }
 
     /// `node` left the graph: what the session held of it goes. A clip's
@@ -132,7 +129,7 @@ impl MidiPart {
         &mut self,
         graph: &mut Graph<F>,
         now: Instant,
-        out: &mut Vec<SessionEvent>,
+        out: &mut Vec<SessionEvent<NodeKey>>,
     ) -> bool {
         let networks = self
             .state
@@ -154,13 +151,14 @@ impl MidiPart {
         transport: &TransportPart,
         playhead: Playhead,
         graph: &mut Graph<F>,
-        out: &mut Vec<SessionEvent>,
+        out: &mut Vec<SessionEvent<NodeKey>>,
     ) -> Followed {
         let follow = FollowCx {
             settings: transport.settings(),
             meter: transport.settings().project_meter().clone(),
             bases: &transport.bases,
             playhead,
+            output_delay: self.state.output_delay(),
         };
         let tempo_edited = self.state.follow_phase(&follow, graph, out);
         let (clock_actions, clock_edited) = self.state.clock_phase(&follow, graph, out);
@@ -179,7 +177,7 @@ impl MidiPart {
     pub(crate) fn send_follow(
         followed: Followed,
         handle: &TransportHandle,
-        out: &mut Vec<SessionEvent>,
+        out: &mut Vec<SessionEvent<NodeKey>>,
     ) {
         let refused: Losses = followed
             .actions

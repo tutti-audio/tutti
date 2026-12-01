@@ -1,13 +1,14 @@
 //! A plugin's parameters as its handle asks them: [`ParameterCalls`], what the
-//! two hostings add to it ([`InProcessParams`], [`OutOfProcessParams`]), and why
-//! a question about one has no answer ([`ParamAskError`]).
+//! two hostings add to it with the state and main-thread calls
+//! ([`InProcessCalls`], [`OutOfProcessCalls`]), and why a question about a
+//! parameter has no answer ([`ParamAskError`]).
 
 use thiserror::Error;
 use tutti_units::{Normalized, ParamId};
 
 use crate::{
-    Answer, BypassWrite, EditOutcome, OwnBypass, ParamEdit, ParamRole, ParamWriteError,
-    ParameterInfo, PluginValue,
+    Answer, BypassWrite, EditOutcome, Health, MainThreadCalls, OwnBypass, ParamEdit, ParamRole,
+    ParamWriteError, ParameterInfo, RenderMode, StateCalls,
 };
 
 /// Why a question about a parameter has no answer from the plugin.
@@ -32,18 +33,27 @@ pub enum ParamAskError {
 /// (at once for a plugin in this process asked on its main thread), and a write
 /// stores a value the plugin's next block applies.
 pub trait ParameterCalls: Send + Sync {
-    /// The static parameter catalog (id, name, range, flags). `None` is
-    /// unavailable: the plugin is lost, the backend cannot list, or the
-    /// deadline passed; a dropped sender cancels the answer, which a caller
-    /// reads as unavailable too.
-    fn parameter_descriptors(&self) -> Answer<Option<Vec<ParameterInfo>>>;
+    /// The static parameter catalog (id, name, range, flags).
+    ///
+    /// # Errors
+    ///
+    /// [`ParamAskError::Lost`] when the plugin is lost, [`Stalled`](ParamAskError::Stalled)
+    /// when it did not answer in time. A dropped sender cancels the answer
+    /// (`None`), which a caller reads as lost too.
+    fn parameter_descriptors(&self) -> Answer<Result<Vec<ParameterInfo>, ParamAskError>>;
 
     /// The plugin's current value for one parameter, with the host's newest
     /// write to it that no block has applied beside it ([`PluginValue`]): a
-    /// read never waits for a block. `None` if unavailable, including when `id`
-    /// uses the other addressing model, which addresses no parameter of this
-    /// plugin. See [`ParamId`].
-    fn parameter_value(&self, id: ParamId) -> Answer<Option<PluginValue>>;
+    /// read never waits for a block. See [`ParamId`].
+    ///
+    /// # Errors
+    ///
+    /// [`ParamAskError::Unsupported`] when the plugin has no value for `id`,
+    /// including when `id` uses the other addressing model, which addresses no
+    /// parameter of this plugin; [`Lost`](ParamAskError::Lost) and
+    /// [`Stalled`](ParamAskError::Stalled) as
+    /// [`parameter_descriptors`](Self::parameter_descriptors).
+    fn parameter_value(&self, id: ParamId) -> Answer<Result<PluginValue, ParamAskError>>;
 
     /// Writes one parameter value, for a UI knob or an initial value.
     ///
@@ -65,8 +75,9 @@ pub trait ParameterCalls: Send + Sync {
     ///
     /// [`ParamWriteError::Undeclared`] when the plugin did not declare `id`;
     /// [`ParamWriteError::Lost`] when it is lost;
-    /// [`ParamWriteError::Unanswered`] when a served plugin gave no parameter
-    /// list to check `id` against. Nothing is stored in any of the three.
+    /// [`ParamWriteError::Unanswered`] when a served plugin's parameter list
+    /// changed and the host has not read the new one yet. Nothing is stored in
+    /// any of the three.
     fn set_parameter_value(&self, id: ParamId, value: Normalized) -> Result<(), ParamWriteError>;
 
     /// Tells the plugin the host holds a parameter, moves it or lets go: one
@@ -110,10 +121,11 @@ pub trait ParameterCalls: Send + Sync {
     ) -> Answer<Result<Normalized, ParamAskError>>;
 }
 
-/// The parameter calls of a plugin in this process: [`ParameterCalls`] run on
-/// the plugin's main thread, and the bypass only a plugin the host reaches there
-/// can keep.
-pub trait InProcessParams: ParameterCalls {
+/// The calls of a plugin in this process: its [`ParameterCalls`],
+/// [`StateCalls`] and [`MainThreadCalls`] run on the plugin's main thread, its
+/// [`Health`] is the instance's own, and the bypass and render mode only a
+/// plugin the host reaches there can keep.
+pub trait InProcessCalls: ParameterCalls + StateCalls + MainThreadCalls + Health {
     /// Whether the plugin's own bypass is on now, read from the plugin without
     /// waiting: `None` when it did not answer, the instance is busy, or this is
     /// not the main thread, so a control tick skips a busy plugin instead of
@@ -125,10 +137,57 @@ pub trait InProcessParams: ParameterCalls {
     /// [`Lost`](BypassWrite::Lost) when the instance is busy or this is not the
     /// main thread.
     fn set_property_bypass(&self, bypassed: bool) -> BypassWrite;
+
+    /// Tells the plugin whether it is rendering offline and returns whether it
+    /// accepted the mode: told live where its format takes it, else the next
+    /// activation carries it. `false` is a refusal, a lost plugin, or a main
+    /// thread that did not run the call (off it the call waits for the owner's
+    /// next tick up to a deadline). See [`Features::RENDER_MODE`](crate::Features).
+    fn set_render_mode(&self, mode: RenderMode) -> bool;
 }
 
-/// The parameter calls of a plugin in a plugin-server process: each is a request
-/// on the bridge's control lane, answered at the server's reply or at the query
-/// deadline. Its bypass is a parameter, compared through the host's mirrored
-/// values.
-pub trait OutOfProcessParams: ParameterCalls {}
+/// The calls of a plugin in a plugin-server process: each is a request on the
+/// bridge's control lane, answered at the server's reply or at the bridge's
+/// deadline, from any thread. Its [`Health`] is the bridge's, and its bypass is
+/// a parameter, compared through the host's mirrored values.
+pub trait OutOfProcessCalls: ParameterCalls + StateCalls + MainThreadCalls + Health {
+    /// Loads `state` into the plugin's in-process editor instance alone, the
+    /// one an Audio Unit's editor runs in, so its display follows a state the
+    /// server took ([`StateCalls::load_state`]). Best effort: a plugin whose
+    /// editor instance cannot take it shows its defaults.
+    fn mirror_state(&self, main: crate::MainThreadMarker, state: &[u8]);
+
+    /// Queues the render mode for the server and returns whether it was queued:
+    /// the server answers later. The handle announces a mode through the
+    /// plugin's lifecycle, which records the want and calls this as its tell,
+    /// so the server's answer settles it.
+    fn tell_render_mode(&self, mode: RenderMode) -> bool;
+}
+
+/// One parameter as a read answers it ([`ParameterCalls::parameter_value`]): the
+/// value the plugin holds beside the host's newest write it has not applied.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PluginValue {
+    /// The plugin's own value.
+    pub plugin: Normalized,
+    /// The host's newest write no block has applied, if there is one.
+    pub pending: Option<Normalized>,
+}
+
+impl PluginValue {
+    /// A plugin's value with no write pending.
+    #[must_use]
+    pub const fn new(plugin: Normalized) -> Self {
+        Self {
+            plugin,
+            pending: None,
+        }
+    }
+
+    /// What the host wants the parameter to be: the pending write, else the
+    /// plugin's value.
+    #[must_use]
+    pub fn wanted(self) -> Normalized {
+        self.pending.unwrap_or(self.plugin)
+    }
+}

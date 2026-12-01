@@ -11,13 +11,12 @@ use tutti_rt::Mutex;
 use tutti_buffers::FloatWidth;
 use tutti_fixtures::{machine_lock, main_thread};
 use tutti_plugin_types::{
-    Activation, AnyThread, ChannelLayout, Control, Driven, EditorError, Loaded, MaxBlock,
-    ParamAccess, ParameterInfo, PluginBus, PluginClass, PluginDescriptor, PluginWiring, Prepare,
-    Processor, RenderMode, Reopen, Request, SampleRate, Samples, Writes,
+    Activation, ChannelLayout, Driven, EditorError, Loaded, MaxBlock, OutOfProcessCalls,
+    ParameterCalls, ParameterInfo, PluginBus, PluginClass, PluginDescriptor, PluginWiring, Prepare,
+    Processor, RenderMode, Reopen, Request, SampleRate, Samples, StateCalls,
 };
 use tutti_units::{Chunks, ParamId};
 
-use super::DeclaredCache;
 use crate::Request as WireRequest;
 
 use crate::{
@@ -203,12 +202,44 @@ fn mock_with(
     )
 }
 
+/// [`mock`] whose plugin declares `parameters`: the list the launch read, which
+/// the server answers again when it is asked.
+fn mock_declaring(parameters: Vec<ParameterInfo>) -> (Ipc, Mock) {
+    mock_listing(
+        tutti_plugin_types::PluginRef::file("test.vst3"),
+        tutti_plugin_types::PluginFormat::Vst3,
+        Some(crate::EditorLoader::new(
+            no_editor,
+            tutti_fixtures::detached_work(),
+        )),
+        tutti_plugin_types::Features::RENDER_MODE,
+        parameters,
+    )
+}
+
 /// [`mock_with`] whose plugin has `features`.
 fn mock_featuring(
     origin: tutti_plugin_types::PluginRef,
     format: tutti_plugin_types::PluginFormat,
     load_editor: Option<crate::EditorLoader>,
     features: tutti_plugin_types::Features,
+) -> (Ipc, Mock) {
+    mock_listing(
+        origin,
+        format,
+        load_editor,
+        features,
+        vec![ParameterInfo::new(ParamId::new(3), "gain")],
+    )
+}
+
+/// [`mock_featuring`] whose plugin declares `declared`.
+fn mock_listing(
+    origin: tutti_plugin_types::PluginRef,
+    format: tutti_plugin_types::PluginFormat,
+    load_editor: Option<crate::EditorLoader>,
+    features: tutti_plugin_types::Features,
+    declared: Vec<ParameterInfo>,
 ) -> (Ipc, Mock) {
     use crate::transport::broker_pair;
     use std::io::Read;
@@ -243,11 +274,7 @@ fn mock_featuring(
     // Blocks and resets arrive on the audio connection and are only logged.
     let (audio, stream) = (Arc::new(audio), Arc::new(stream));
     let received: Received = Arc::default();
-    let parameters: Arc<Mutex<Vec<ParameterInfo>>> =
-        Arc::new(Mutex::new(vec![ParameterInfo::new(
-            ParamId::new(3),
-            "gain",
-        )]));
+    let parameters: Arc<Mutex<Vec<ParameterInfo>>> = Arc::new(Mutex::new(declared.clone()));
     std::thread::spawn({
         let (log, audio) = (Arc::clone(&received), Arc::clone(&audio));
         move || {
@@ -480,7 +507,8 @@ fn mock_featuring(
         ceiling: CEILING,
         slab,
         rate: RATE,
-        parameters: 1,
+        parameters: declared,
+        presets: Vec::new(),
         timeout: Duration::from_secs(1),
         origin: None,
     });
@@ -503,6 +531,14 @@ fn mock_featuring(
 
 fn prepare(block: usize) -> Prepare {
     Prepare::new(RATE, MaxBlock::of(Samples::new(block)))
+}
+
+/// How many parameters the plugin lists, asked over the control lane: a command whose
+/// reply makes an idle bridge read the news that came before it.
+fn listed(controller: &IpcController) -> usize {
+    futures_lite::future::block_on(controller.parameter_descriptors())
+        .and_then(Result::ok)
+        .map_or(0, |list| list.len())
 }
 
 fn activate(ipc: Ipc, block: usize) -> (IpcProcessor, IpcController) {
@@ -673,7 +709,7 @@ fn the_controller_reports_what_the_plugin_re_reports() {
     assert_eq!(controller.latency(main), Samples::new(5));
     say(Samples::new(77));
     // An idle bridge reads nothing: the next command's reply reads it.
-    assert_eq!(controller.parameters(main).len(), 1);
+    assert_eq!(listed(&controller), 1);
     // The bridge's thread stores the latency, asks for the re-read, then
     // forwards the event, in that order: once the host has heard it, all
     // three are done.
@@ -726,10 +762,12 @@ fn the_buses_a_plugin_announces_are_the_buses_the_host_sees() {
         layout: Some(announced.clone()),
     });
     // An idle bridge reads nothing: the next command's reply reads it.
-    assert_eq!(controller.parameters(main).len(), 1);
+    assert_eq!(listed(&controller), 1);
     ask_until(
         "the host hears it",
-        || drop(controller.parameters(main)),
+        || {
+            listed(&controller);
+        },
         || heard.holds(|log| log.iter().any(|e| e.contains("IoLayout"))),
     );
     assert_eq!(controller.layout(), announced);
@@ -768,7 +806,9 @@ fn announced_and_deactivated(ipc: Ipc, server: &Mock) -> (Ipc, tutti_plugin_type
     });
     ask_until(
         "the host hears it",
-        || drop(controller.parameters(main)),
+        || {
+            listed(&controller);
+        },
         || heard.holds(|log| log.iter().any(|e| e.contains("IoLayout"))),
     );
     let ipc = Ipc::deactivate(main, processor, controller).expect("the halves rejoin");
@@ -850,7 +890,9 @@ fn a_change_inside_an_activation_waits_for_the_next_restart() {
     // activation read the second.
     ask_until(
         "the later buses are heard",
-        || drop(controller.parameters(main_thread())),
+        || {
+            listed(&controller);
+        },
         || controller.layout() == third,
     );
     assert_eq!(
@@ -941,7 +983,9 @@ fn a_failed_setup_is_followed_by_one_even_for_the_layout_held() {
     });
     ask_until(
         "the host hears it",
-        || drop(view.parameters(main_thread())),
+        || {
+            listed(&view);
+        },
         || view.layout() == original,
     );
     server
@@ -1128,10 +1172,7 @@ fn what_the_servers_editor_says_unprompted_is_heard() {
     server.say(News::EditorWantsSize { size: asked });
     server.say(News::EditorClosed);
     // An idle bridge reads nothing: the next command's reply reads both.
-    assert_eq!(
-        ipc.bridge().audio().parameters().expect("answered").len(),
-        1
-    );
+    assert_eq!(listed_count(&ipc), 1);
 
     assert_eq!(
         ipc.bridge().editor().poll_editor_resize_request(main),
@@ -1151,10 +1192,7 @@ fn what_the_servers_editor_says_unprompted_is_heard() {
     // A close of an editor the server already closed sends nothing: asked
     // after it, in order, a reply the mock answers proves what it was sent.
     ipc.bridge().editor().close_editor(main);
-    assert_eq!(
-        ipc.bridge().audio().parameters().expect("answered").len(),
-        1
-    );
+    assert_eq!(listed_count(&ipc), 1);
     assert!(
         !server
             .received
@@ -1178,10 +1216,7 @@ fn a_client_with_a_loader_sends_no_editor_message() {
             .is_err(),
         "no editor in these tests"
     );
-    assert_eq!(
-        ipc.bridge().audio().parameters().expect("answered").len(),
-        1
-    );
+    assert_eq!(listed_count(&ipc), 1);
     assert!(server.wait_for(|got| {
         got.iter()
             .any(|m| matches!(m, Sent::Control(ControlRequest::GetParameterList)))
@@ -1379,7 +1414,7 @@ fn a_realtime_reprepare_with_the_processor_away_stops_the_wait() {
 /// **Telling the plugin it renders offline never arms the wait.** The render
 /// mode is the plugin's own setting (an app sets it through the handle); the
 /// wait is the node's, armed only by an offline prepare. A fork whose graph is
-/// prepared for realtime, told `Offline` through the handle's `AnyThread` and
+/// prepared for realtime, told `Offline` through the handle's `OutOfProcessCalls` and
 /// through `Control`, still renders inside the audio thread's scope without
 /// waiting and never gives up, while the server hears the mode.
 #[test]
@@ -1388,7 +1423,10 @@ fn telling_a_fork_offline_does_not_make_its_realtime_graph_wait() {
     let (mut ipc, server) = mock();
     let (wait, _switch) = ipc.watch();
     let (mut processor, mut controller) = activate(ipc, 32);
-    assert!(AnyThread::set_render_mode(&controller, RenderMode::Offline));
+    assert!(OutOfProcessCalls::tell_render_mode(
+        &controller,
+        RenderMode::Offline
+    ));
     assert_eq!(
         Driven::set_render_mode(&mut controller, main_thread(), RenderMode::Offline),
         tutti_plugin_types::ModeTold::Asked
@@ -1424,12 +1462,18 @@ fn a_plugin_without_a_render_mode_is_not_asked_for_one() {
         tutti_plugin_types::Features::empty(),
     );
     let (_processor, controller) = activate(ipc, 32);
-    assert!(!AnyThread::set_render_mode(
+    assert!(!OutOfProcessCalls::tell_render_mode(
         &controller,
         RenderMode::Offline
     ));
     // A round trip after it: the control lane has sent all it was given.
-    assert!(AnyThread::save_state(&controller, tutti_plugin_types::StateUse::Project).is_ok());
+    assert!(
+        crate::client::audio::waited_state(StateCalls::save_state(
+            &controller,
+            tutti_plugin_types::StateUse::Project
+        ))
+        .is_ok()
+    );
     assert!(
         !server.received.holds(|log: &[Sent]| log
             .iter()
@@ -1473,7 +1517,13 @@ fn a_served_activation_tells_its_mode_and_answers_asked_or_unsupported() {
         panic!("the mock activates");
     };
     assert_eq!(none.mode, Ok(tutti_plugin_types::ModeAnswer::Unsupported));
-    assert!(AnyThread::save_state(&none.controller, tutti_plugin_types::StateUse::Project).is_ok());
+    assert!(
+        crate::client::audio::waited_state(StateCalls::save_state(
+            &none.controller,
+            tutti_plugin_types::StateUse::Project
+        ))
+        .is_ok()
+    );
     assert!(
         !server.received.holds(|log: &[Sent]| log
             .iter()
@@ -1559,76 +1609,6 @@ fn param(id: u32, read_only: bool) -> ParameterInfo {
         .with_flags(tutti_plugin_types::ParamFlags::READ_ONLY, flags)
 }
 
-/// **A served write is checked against the declared parameters, and the server
-/// is asked once**: a read-only parameter is refused (`ReadOnly`), an undeclared
-/// id too, a declared one is written, and the three writes cost one
-/// `GetParameterList` between them.
-#[test]
-fn a_served_write_is_checked_against_one_ask() {
-    use tutti_plugin_types::ParamWriteError;
-    use tutti_units::Normalized;
-    let _machine = machine_lock();
-    let (ipc, server) = mock();
-    *server.parameters.lock() = vec![param(3, false), param(4, true)];
-    let main = main_thread();
-    let half = Normalized::of(0.5);
-    let id = ParamId::new;
-    assert_eq!(
-        ipc.controller().set_parameter(main, id(4), half),
-        Err(ParamWriteError::ReadOnly(id(4)))
-    );
-    assert_eq!(
-        ipc.controller().set_parameter(main, id(9), half),
-        Err(ParamWriteError::Undeclared(id(9)))
-    );
-    assert_eq!(ipc.controller().set_parameter(main, id(3), half), Ok(()));
-    assert_eq!(
-        list_asks(&server),
-        1,
-        "the second and third writes asked nothing"
-    );
-}
-
-/// **A resync that changes the list flips the answer, with no command to
-/// carry it**: the plugin says its parameters changed on an idle bridge, the
-/// bridge reads it off the connection, and the first write after the event
-/// reached the listener asks again and sees the parameter that became
-/// read-only.
-#[test]
-fn a_resync_with_a_changed_list_flips_the_answer() {
-    use tutti_plugin_types::{ParamWriteError, ResyncKind};
-    use tutti_units::Normalized;
-    let _machine = machine_lock();
-    let (ipc, server) = mock();
-    *server.parameters.lock() = vec![param(3, false)];
-    let main = main_thread();
-    let half = Normalized::of(0.5);
-    assert_eq!(
-        ipc.controller().set_parameter(main, ParamId::new(3), half),
-        Ok(())
-    );
-    let arrived: Arc<Log<()>> = Arc::default();
-    let heard = Arc::clone(&arrived);
-    ipc.forward_events(Some(Arc::new(move |event| {
-        if matches!(event, IpcEvent::Resync(ResyncKind::ParamTitles)) {
-            heard.push(());
-        }
-    })));
-    *server.parameters.lock() = vec![param(3, true)];
-    server.say(News::PluginParamTitlesChanged);
-    assert!(
-        arrived.wait_for(|log| !log.is_empty()),
-        "the event never arrived"
-    );
-    // The cache is forgotten before the event is forwarded: no read of the
-    // bridge stands between the event and this write.
-    assert_eq!(
-        ipc.controller().set_parameter(main, ParamId::new(3), half),
-        Err(ParamWriteError::ReadOnly(ParamId::new(3)))
-    );
-    assert!(list_asks(&server) >= 2, "the list was asked again");
-}
-
 /// **A re-declared controller table is a request for the host to read the
 /// wiring again**: the server's news reaches the listener and raises the request
 /// the node's pump turns into a re-read, and the wiring a controller answers
@@ -1658,174 +1638,104 @@ fn news_of_a_re_declared_table_is_a_request_to_read_the_wiring_again() {
     );
 }
 
-/// **A write settles the news the bridge has not delivered yet**: with the
-/// bridge held inside its listener (so the plugin's change of list is on the
-/// connection and the news is pending), a write to the parameter that became
-/// read-only waits, and once the bridge is released it is refused `ReadOnly`
-/// rather than accepted from the old list, and puts nothing on the wire.
-///
-/// The limit: the release follows the write's start, not its arrival in the
-/// settle wait. A release that lands before the write reads the list lets the
-/// news settle first, and a write that did not wait would then pass too; the
-/// test fails such a design only when the write reads the list first.
-#[test]
-fn a_write_waits_for_the_news_the_bridge_has_not_delivered() {
-    use std::sync::atomic::{AtomicBool, Ordering};
-    use std::sync::mpsc;
-    use tutti_plugin_types::ParamWriteError;
-    use tutti_units::Normalized;
-    let _machine = machine_lock();
-    let sets = |got: &[Sent]| {
-        got.iter()
-            .filter(|m| matches!(m, Sent::Audio(AudioRequest::ApplyParameters { .. })))
-            .count()
-    };
-    let (mut ipc, server) = mock();
-    *server.parameters.lock() = vec![param(3, false)];
-    let main = main_thread();
-    let half = Normalized::of(0.5);
-    assert_eq!(
-        ipc.controller().set_parameter(main, ParamId::new(3), half),
-        Ok(())
-    );
-    // A read of the plugin as an answer sends what no block has carried, ahead
-    // of itself.
-    drop(ipc.bridge().audio().parameter_answer(ParamId::new(3)));
-    assert!(
-        server.wait_for(|got| sets(got) == 1),
-        "the first write reaches the server"
-    );
-
-    // The first event the listener sees holds the bridge thread until released.
-    let (held_tx, held_rx) = mpsc::channel::<()>();
-    let (release_tx, release_rx) = mpsc::channel::<()>();
-    let release_rx = Mutex::new(release_rx);
-    let first = AtomicBool::new(true);
-    let held_tx = Mutex::new(held_tx);
-    ipc.forward_events(Some(Arc::new(move |event| {
-        if matches!(event, IpcEvent::LatencyChanged { .. }) && first.swap(false, Ordering::SeqCst) {
-            held_tx.lock().send(()).unwrap();
-            let _ = release_rx.lock().recv();
-        }
-    })));
-    server.say(News::LatencyChanged {
-        samples: tutti_plugin_types::Samples::new(64),
-    });
-    held_rx
-        .recv_timeout(POLL_GUARD)
-        .expect("the bridge reached its listener");
-
-    // The list changes and the plugin says so, behind the held bridge.
-    *server.parameters.lock() = vec![param(3, true)];
-    server.say(News::PluginParamTitlesChanged);
-
-    std::thread::scope(|scope| {
-        let (calling_tx, calling_rx) = mpsc::channel::<()>();
-        let ipc = &mut ipc;
-        let write = scope.spawn(move || {
-            calling_tx.send(()).unwrap();
-            ipc.controller()
-                .set_parameter(main_thread(), ParamId::new(3), half)
-        });
-        // The bridge is released once the write is on its way: a write answered
-        // from the old list is `Ok`, and the refusal below is the settled one.
-        calling_rx.recv().unwrap();
-        release_tx.send(()).unwrap();
-        assert_eq!(
-            write.join().unwrap(),
-            Err(ParamWriteError::ReadOnly(ParamId::new(3)))
-        );
-    });
-    // The control stream is ordered: once a round trip has come back, a write
-    // the refused one had put on it would be on the record.
-    let _ = ipc.bridge().audio().parameter(ParamId::new(3));
-    assert_eq!(
-        sets(&server.received.lock()),
-        1,
-        "the refused write reached the server"
-    );
+/// The parameters the server lists now, asked of it and answered in order with
+/// everything the bridge sent before.
+fn listed_count(ipc: &Ipc) -> usize {
+    futures_lite::future::block_on(ipc.bridge().audio().parameters_answer())
+        .expect("the lane answers")
+        .expect("the server lists")
+        .len()
 }
 
-/// **A value resync does not forget the list**: every dropped parameter event
-/// raises `ParamValues`, which says nothing of the declarations, so the next
-/// write is still answered from the cache.
-#[test]
-fn a_values_resync_keeps_the_declared_list() {
-    use tutti_plugin_types::ResyncKind;
-    use tutti_units::Normalized;
-    let _machine = machine_lock();
-    let (ipc, server) = mock();
-    *server.parameters.lock() = vec![param(3, false)];
-    let main = main_thread();
-    let half = Normalized::of(0.5);
-    assert_eq!(
-        ipc.controller().set_parameter(main, ParamId::new(3), half),
-        Ok(())
-    );
+/// The server says its parameter list changed. Returns once the host has heard
+/// it: the table is gone and the refresh is asked by then.
+fn the_list_changes(ipc: &Ipc, server: &Mock) {
     let arrived: Arc<Log<()>> = Arc::default();
     let heard = Arc::clone(&arrived);
     ipc.forward_events(Some(Arc::new(move |event| {
-        if matches!(event, IpcEvent::Resync(ResyncKind::ParamValues)) {
+        if matches!(
+            event,
+            IpcEvent::Resync(tutti_plugin_types::ResyncKind::ParamTitles)
+        ) {
             heard.push(());
         }
     })));
-    server.say(News::PluginParamValuesChanged);
+    server.say(News::PluginParamTitlesChanged);
     assert!(
         arrived.wait_for(|log| !log.is_empty()),
-        "the event never arrived"
-    );
-    assert_eq!(
-        ipc.controller().set_parameter(main, ParamId::new(3), half),
-        Ok(())
-    );
-    assert_eq!(list_asks(&server), 1, "the write asked nothing");
-}
-
-/// **A lost plugin is refused with `Lost`**, from the first check: a write that
-/// cannot be checked is never `Ok`, and the cache is forgotten.
-#[test]
-fn a_lost_plugin_refuses_the_write() {
-    use tutti_plugin_types::{ParamWriteError, PluginFailure};
-    use tutti_units::Normalized;
-    let _machine = machine_lock();
-    let (ipc, _server) = mock();
-    let main = main_thread();
-    let half = Normalized::of(0.5);
-    assert_eq!(
-        ipc.controller().set_parameter(main, ParamId::new(3), half),
-        Ok(())
-    );
-    ipc.link
-        .bridge
-        .audio()
-        .mark_crashed(PluginFailure::StreamClosed);
-    assert_eq!(
-        ipc.controller().set_parameter(main, ParamId::new(3), half),
-        Err(ParamWriteError::Lost(ParamId::new(3)))
-    );
-    assert_eq!(
-        ipc.link.writable(ParamId::new(3)),
-        Err(ParamWriteError::Lost(ParamId::new(3)))
+        "the news never arrived"
     );
 }
 
-/// **A served write to a plugin whose parameter list did not come fails at the
-/// call**, and stores nothing: `Ok` would be a write that goes nowhere.
+/// **A served plugin's table stands from the launch**: a write names a
+/// declared parameter with no list asked of the server, and one the plugin does
+/// not declare is unknown at the call.
 #[test]
-fn a_served_write_with_no_parameter_list_fails_at_the_call() {
+fn a_served_write_needs_no_list_asked_after_the_launch() {
+    use tutti_plugin_types::ParamWriteError;
     use tutti_units::Normalized;
     let _machine = machine_lock();
     let half = Normalized::of(0.5);
-    let (ipc, server) = mock();
+    let (ipc, server) = mock_declaring(vec![param(3, false)]);
+    assert_eq!(ipc.parameters().len(), 1, "the list the launch read");
+    assert_eq!(
+        ipc.bridge().set_parameter_value(ParamId::new(3), half),
+        Ok(())
+    );
+    assert_eq!(
+        ipc.bridge().set_parameter_value(ParamId::new(9), half),
+        Err(ParamWriteError::Undeclared(ParamId::new(9)))
+    );
+    assert_eq!(list_asks(&server), 0, "nothing asked for the list");
+}
+
+/// **A parameter list that changed is read once, and the table follows it**:
+/// the news raises one request for the list, and the table its answer builds
+/// takes the parameter the plugin declares now.
+#[test]
+fn a_changed_parameter_list_is_read_once_and_builds_the_table() {
+    use tutti_plugin_types::ParamWriteError;
+    use tutti_units::Normalized;
+    let _machine = machine_lock();
+    let half = Normalized::of(0.5);
+    let (ipc, server) = mock_declaring(vec![param(1, false)]);
+    *server.parameters.lock() = vec![param(5, false)];
+    the_list_changes(&ipc, &server);
+    tutti_fixtures::wait_until(
+        "the table to follow the list",
+        Duration::from_secs(30),
+        || ipc.bridge().set_parameter_value(ParamId::new(5), half) == Ok(()),
+    );
+    assert_eq!(
+        ipc.bridge().set_parameter_value(ParamId::new(1), half),
+        Err(ParamWriteError::Undeclared(ParamId::new(1))),
+        "the old list's parameter is gone"
+    );
+    assert_eq!(list_asks(&server), 1, "one request for the list");
+}
+
+/// **A write while the table is read again is not made**: it is `Unanswered`,
+/// which a caller sends again, and stores nothing.
+#[test]
+fn a_served_write_in_the_gap_is_unanswered_and_stores_nothing() {
+    use tutti_units::Normalized;
+    let _machine = machine_lock();
+    let (ipc, server) = mock_declaring(vec![param(3, false)]);
     server
         .lists
         .store(false, std::sync::atomic::Ordering::Relaxed);
+    the_list_changes(&ipc, &server);
     assert_eq!(
-        ipc.bridge().set_parameter_value(ParamId::new(3), half),
+        ipc.bridge()
+            .set_parameter_value(ParamId::new(3), Normalized::of(0.5)),
         Err(tutti_plugin_types::ParamWriteError::Unanswered(
             ParamId::new(3)
         )),
-        "no list came: the write has no table"
+        "no table until a list comes"
+    );
+    assert!(
+        ipc.bridge().audio().pending_edits().is_empty(),
+        "nothing was stored"
     );
 }
 
@@ -1846,30 +1756,6 @@ fn a_served_write_to_a_crashed_plugin_fails_at_the_call() {
         Err(tutti_plugin_types::ParamWriteError::Lost(ParamId::new(3))),
         "a crashed plugin takes no write"
     );
-}
-
-/// **A refill that began before a forgetting does not store its older answer**
-/// (the generation moved): the write that asked is answered from what it read,
-/// and the next one asks again.
-#[test]
-fn a_refill_older_than_a_forgetting_is_not_kept() {
-    let cache = DeclaredCache::default();
-    let list = |read_only| -> Arc<[(ParamId, ParamAccess)]> {
-        vec![(ParamId::new(3), ParamAccess::reported(read_only))].into()
-    };
-    let Err(started) = cache.get() else {
-        panic!("a new cache is empty");
-    };
-    // The plugin resyncs while the read is in flight.
-    cache.forget();
-    cache.store(started, &list(false));
-    assert!(cache.get().is_err(), "the older answer was not kept");
-    // A refill that began after it is kept.
-    let Err(started) = cache.get() else {
-        unreachable!()
-    };
-    cache.store(started, &list(true));
-    assert_eq!(cache.get().unwrap()[0].1, ParamAccess::ReadOnly);
 }
 
 /// Submits one block of silence by hand, and returns the parameter changes the
@@ -1926,8 +1812,7 @@ fn last_change(changes: &tutti_plugin_types::ParameterChanges, id: ParamId) -> O
 fn many_served_writes_before_a_block_leave_each_parameter_at_its_latest() {
     use tutti_units::Normalized;
     let _machine = machine_lock();
-    let (ipc, server) = mock();
-    *server.parameters.lock() = vec![param(1, false), param(2, false), param(3, false)];
+    let (ipc, server) = mock_declaring(vec![param(1, false), param(2, false), param(3, false)]);
     let ids = [ParamId::new(1), ParamId::new(2), ParamId::new(3)];
     let writes = 3 * crate::client::audio::COMMAND_QUEUE_SIZE;
     for n in 0..writes {
@@ -1961,8 +1846,7 @@ fn a_served_write_to_an_unknown_parameter_is_unknown_at_the_call_without_asking_
     use tutti_plugin_types::ParamWriteError;
     use tutti_units::Normalized;
     let _machine = machine_lock();
-    let (ipc, server) = mock();
-    *server.parameters.lock() = vec![param(3, false)];
+    let (ipc, server) = mock_declaring(vec![param(3, false)]);
     let half = Normalized::of(0.5);
     assert_eq!(
         ipc.bridge().set_parameter_value(ParamId::new(3), half),
@@ -1990,8 +1874,7 @@ fn a_served_write_queued_before_a_state_load_does_not_land_after_it() {
     use tutti_plugin_types::StateUse;
     use tutti_units::Normalized;
     let _machine = machine_lock();
-    let (ipc, server) = mock();
-    *server.parameters.lock() = vec![param(1, false), param(2, false)];
+    let (ipc, server) = mock_declaring(vec![param(1, false), param(2, false)]);
     assert_eq!(
         ipc.bridge()
             .set_parameter_value(ParamId::new(1), Normalized::of(0.25)),
@@ -2022,8 +1905,7 @@ fn a_write_in_a_block_pushed_before_a_load_reaches_the_server_before_the_load() 
     use tutti_plugin_types::StateUse;
     use tutti_units::Normalized;
     let _machine = machine_lock();
-    let (ipc, server) = mock();
-    *server.parameters.lock() = vec![param(1, false)];
+    let (ipc, server) = mock_declaring(vec![param(1, false)]);
     assert_eq!(
         ipc.bridge()
             .set_parameter_value(ParamId::new(1), Normalized::of(0.25)),
@@ -2085,8 +1967,7 @@ fn a_loaded_state_reaches_the_server_as_one_object() {
 fn a_flush_rides_the_audio_lane_behind_the_blocks_pushed_before_it() {
     use tutti_units::Normalized;
     let _machine = machine_lock();
-    let (ipc, server) = mock();
-    *server.parameters.lock() = vec![param(1, false)];
+    let (ipc, server) = mock_declaring(vec![param(1, false)]);
     let _ = changes_sent_with_block(&ipc, &server, 1);
     assert_eq!(
         ipc.bridge()
@@ -2397,30 +2278,4 @@ mod editor_mirror {
         editor.editor_idle(main_thread());
         assert_eq!(dropped.get(), 2);
     }
-}
-
-/// **A server that gives no parameter list fails the launch's list step**, with
-/// the error that says so, rather than a plugin with an empty list.
-#[test]
-fn a_server_that_gives_no_parameter_list_is_unlisted() {
-    let _machine = machine_lock();
-    let (ipc, server) = mock();
-    server
-        .lists
-        .store(false, std::sync::atomic::Ordering::Relaxed);
-    let err = super::listed_parameters(ipc.bridge()).expect_err("no list came");
-    assert!(
-        matches!(err, tutti_plugin_types::IpcError::ParametersUnlisted),
-        "{err:?}"
-    );
-}
-
-/// **A plugin with no parameters lists none, which is an answer**: the load's
-/// list step counts zero and does not fail.
-#[test]
-fn a_plugin_with_no_parameters_lists_none_and_loads() {
-    let _machine = machine_lock();
-    let (ipc, server) = mock();
-    server.parameters.lock().clear();
-    assert_eq!(super::listed_parameters(ipc.bridge()).ok(), Some(0));
 }

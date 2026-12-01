@@ -21,7 +21,7 @@
 //! into each device, by speaker. A main output with no channels has no
 //! fold, and one past [`MAX_CHANNELS`] is refused at its
 //! publish: the engine renders no more. A main output's folds stay published until a plan of a later main output has
-//! rendered a block ([`OutputControl::reclaim`]). A main output change that cuts ends
+//! rendered a block ([`OutputControl::retire`]). A main output change that cuts ends
 //! the older main output at the commit's block. One that crossfades
 //! ([`Editor::set_main_output_fade`](tutti_graph::Editor::set_main_output_fade)) keeps the
 //! older main output's folds until the block that ends the fade, since that block
@@ -39,8 +39,9 @@
 //! new way, mixed by [`FadeLaw::EqualAmplitude`](tutti_graph::FadeLaw::EqualAmplitude)
 //! over the declick length. The audio thread counts the frames since it first
 //! lent a table of the new generation, reports the fade's end in an atomic, and
-//! [`OutputControl::reclaim`] drops the replaced table through the cell; the
-//! audio thread never holds or frees it. A change that lands while a main output
+//! [`OutputControl::retire`] drops the replaced table from the set; the
+//! owner's collector frees it ([`Adopt`]), and the audio thread never holds or
+//! frees it. A change that lands while a main output
 //! crossfade runs, or while the last routing fade has not ended, cuts: it holds
 //! no third table.
 //!
@@ -66,7 +67,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use tutti_buffers::{BufferError, Float, Fold, FoldError};
 use tutti_buffers::{ChannelLayout, ChannelSet, MAX_CHANNELS, Placement, Speaker};
 use tutti_graph::{MainOutputError, MainOutputId};
-use tutti_rt::{Mutex, Publisher};
+use tutti_rt::{Adopt, Collector, Mutex, Publisher};
 
 /// The widest device an engine can render into without being told
 /// ([`Engine::support_output`](crate::Engine::support_output)).
@@ -414,7 +415,6 @@ impl<F: Float> OutputControl<F> {
         let mut folds = (*self.cell.current()).clone();
         if edit(&mut folds)? {
             self.cell.publish(folds);
-            self.cell.reclaim();
         }
         Ok(())
     }
@@ -485,7 +485,7 @@ impl<F: Float> OutputControl<F> {
     /// Publishes the main output generation `id`, declared as `main_output`,
     /// before the commit that carries `id` is sent: a plan of that main output
     /// finds its folds on its first block. The older main outputs' folds stay
-    /// until [`reclaim`](Self::reclaim) finds a plan of a later main output has
+    /// until [`retire`](Self::retire) finds a plan of a later main output has
     /// rendered.
     ///
     /// A declaration of independent buses
@@ -616,15 +616,16 @@ impl<F: Float> OutputControl<F> {
         let _writer = self.writer.lock();
         if *self.stage.current() != targets {
             self.stage.publish(targets);
-            self.stage.reclaim();
         }
     }
 
-    /// As [`Engine::reclaim`](crate::Engine::reclaim): first the main outputs a plan
-    /// of a later main output has rendered after are dropped from the published set,
-    /// then what that and every earlier publish retired is freed once no
-    /// block holds it.
-    pub fn reclaim(&self) -> usize {
+    /// First the main outputs a plan of a later main output has rendered
+    /// after are dropped from the published set, then the routing table a
+    /// finished crossfade fades from: what that and every earlier publish
+    /// retired is freed by the collector that adopted the cells, once no block
+    /// holds it. Control side, on the owner's tick; cheap when nothing is to
+    /// retire.
+    pub fn retire(&self) {
         let installed = self.installed.load(Ordering::Acquire);
         // The table is cloned only when a main output drops; an idle tick reads.
         let retired = self
@@ -653,7 +654,15 @@ impl<F: Float> OutputControl<F> {
                 Ok::<_, std::convert::Infallible>(finished)
             });
         }
-        self.cell.reclaim() + self.stage.reclaim()
+    }
+}
+
+impl<F: Float> Adopt for OutputControl<F> {
+    /// Adopts the folds and the stage targets, which every clone shares: the
+    /// session's graph does once, where it keeps the control.
+    fn adopt(&self, collector: &mut Collector) {
+        self.cell.adopt(collector);
+        self.stage.adopt(collector);
     }
 }
 

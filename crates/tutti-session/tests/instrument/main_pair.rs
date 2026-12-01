@@ -7,7 +7,9 @@ use tutti_graph::{
     Cx, ForkByClone, HostValues, Initials, InstrumentNode, IntoNode, Io, Node, NodeConfig,
     NodeParts, Prepare, Shape, Status,
 };
-use tutti_session::{InstrumentDecl, MainOutput, PatchError, WireEnds, WireStart};
+use tutti_session::{
+    InstrumentDecl, MainOutput, Owner, PatchError, SessionEnd, WireEnds, WireStart,
+};
 use tutti_units::Losses;
 
 /// Output `c` is the constant `c + 1`, whatever it is played.
@@ -158,7 +160,7 @@ fn a_wide_main_output_refuses_the_strip_and_never_reads_the_sends() {
     let wire = (&instrument).connect(MainOutput);
     match session.patch((instrument, wire)) {
         Err(PatchError::Wire {
-            ends: WireEnds::Main("i", None),
+            ends: WireEnds::Main(Owner::App("i"), Owner::Session(SessionEnd::MainOutput)),
             cause: ConnectError::MainOutputFold { .. },
         }) => {}
         other => panic!("{other:?}"),

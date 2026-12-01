@@ -10,7 +10,7 @@
 //! `Job`, a list of `Output`s and a `Control`:
 //!
 //! - An `Output` is a `Feed` (the graph's outputs, or a plan tap, `Feed::Tap`, read
-//!   after every block and placed by a `Placement`) and a target: a file
+//!   after every block and placed by a `ChannelSet`) and a target: a file
 //!   (`FileTarget`: a `tutti_codec::Encoding`, a `ToFile` and the normalize) or planes in
 //!   memory (`BufferTarget`, returned as a `tutti_buffers::Wave`) or a caller's sink (`SinkTarget`).
 //!   `Outputs` holds them by kind: `Outputs::file` and `Outputs::buffers` each return the key
@@ -188,7 +188,7 @@ mod job;
 pub use job::{EventLossPolicy, Job, JobError, MAX_FRAMES, TailPolicy};
 
 mod output;
-pub use output::{BufferKey, BufferTarget, Feed, FileKey, FileTarget, Gain, Output, Placement};
+pub use output::{BufferKey, BufferTarget, Feed, FileKey, FileTarget, Gain, Output};
 
 mod sink_target;
 pub use sink_target::SinkTarget;

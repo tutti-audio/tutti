@@ -161,6 +161,9 @@ pub(crate) struct ModSession {
     pub(crate) minted: tutti_rt::Mint,
     /// What a patch declared.
     pub(crate) patched: patched::PatchedMods,
+    /// The problems the modulation phase found, for the update's drain to name
+    /// by the keys the patch declared.
+    pub(crate) reported: Vec<Problem>,
 }
 
 impl ModSession {
@@ -170,28 +173,28 @@ impl ModSession {
             table,
             minted: tutti_rt::Mint::new(),
             patched: patched::PatchedMods::default(),
+            reported: Vec::new(),
         }
     }
 
     /// `Phase::Modulation`: applies what a patch declared when something is
     /// declared or was ever applied (taking every declaration away tears down
     /// what they built).
-    pub(crate) fn modulation_phase<F: Float>(
-        &mut self,
-        graph: &mut Graph<F>,
-        now: Instant,
-        out: &mut Vec<crate::SessionEvent>,
-    ) {
+    pub(crate) fn modulation_phase<F: Float>(&mut self, graph: &mut Graph<F>, now: Instant) {
         let declared = self.patched.take_dirty();
         if self.patched.is_empty() && !self.state.applied {
             return;
         }
         let decl = self.patched.declarations();
-        if !self
-            .state
-            .run(graph, &self.patched, &decl, declared, now, out)
-        {
-            self.state.warn(now, out);
+        if !self.state.run(
+            graph,
+            &self.patched,
+            &decl,
+            declared,
+            now,
+            &mut self.reported,
+        ) {
+            self.state.warn(now, &mut self.reported);
         }
     }
 

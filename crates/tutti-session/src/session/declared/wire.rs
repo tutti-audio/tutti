@@ -8,10 +8,10 @@ use tutti_graph::{
 };
 use tutti_units::{Gain, Samples};
 
-use crate::graph::Pending;
+use crate::graph::{Pending, Unwiring};
 use crate::key::{BusEnd, Inlet, MainSink, Outlet};
 use crate::patch::PatchFloat;
-use crate::patch::{ChannelEnds, WireDecl, WireEnds, WireId};
+use crate::patch::{ChannelEnds, Owner, SessionEnd, WireDecl, WireEnds, WireId};
 use crate::{
     BusInputPort, ChannelEdge, ChannelWire, ConnectError, Connection, EventEdge, Graph, InputPort,
     MainBusWire, MainOutput, OutputPort, Wire,
@@ -77,19 +77,55 @@ pub(crate) enum Role {
     Strip,
 }
 
-impl<K> ChannelEnds<K> {
-    /// The ports the channel wire joins, its keys named by `node`: the
-    /// output leaves from `source`, the strip of an instrument or its node.
-    pub(crate) fn resolve(
-        &self,
-        source: Role,
-        node: impl Fn(&K, Role) -> NodeKey,
-    ) -> (OutputPort, InputPort) {
-        (
-            OutputPort::new(node(&self.source, source), self.output),
-            InputPort::new(node(&self.sink, Role::Node), self.input),
-        )
+/// The nodes the session owns, as a patch resolves a [`SessionEnd`] to one.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct SessionNodes {
+    /// The metronome's node.
+    pub(crate) click: NodeKey,
+}
+
+impl SessionNodes {
+    /// The node `end` names, `None` for the main output, which is not a node.
+    pub(crate) fn node(self, end: SessionEnd) -> Option<NodeKey> {
+        match end {
+            SessionEnd::Click => Some(self.click),
+            SessionEnd::MainOutput => None,
+        }
     }
+
+    /// The node `owner` names: an app key through `node`, a session end through
+    /// the session.
+    fn resolve<K>(
+        self,
+        owner: &Owner<K>,
+        role: Role,
+        node: impl Fn(&K, Role) -> NodeKey,
+    ) -> NodeKey {
+        match owner {
+            Owner::App(key) => node(key, role),
+            Owner::Session(end) => self
+                .node(*end)
+                .expect("a node's end is never the main output"),
+        }
+    }
+}
+
+/// The ports the channel wire `ends` joins, its keys named by `node`: the
+/// output leaves from `source`, the strip of an instrument or its node.
+pub(super) fn resolve_channel<K>(
+    ends: &ChannelEnds<K>,
+    source: Role,
+    node: impl Fn(&K, Role) -> NodeKey,
+) -> (OutputPort, InputPort) {
+    fn app<K>(owner: &Owner<K>) -> &K {
+        owner
+            .app()
+            .expect("a channel wire joins nodes the app declared")
+    }
+    (
+        OutputPort::new(node(app(&ends.source), source), ends.output),
+        InputPort::new(node(app(&ends.sink), Role::Node), ends.input),
+    )
 }
 
 /// A wire as the graph names it, with its feedback delay (`None` for a direct
@@ -103,17 +139,27 @@ pub(crate) enum Resolved {
 }
 
 impl Resolved {
-    /// The graph's wire for `id`, its keys named by `node`: audio leaves an
-    /// instrument from its strip, and everything else is the node.
-    pub(crate) fn of<K>(id: &WireId<K>, node: impl Fn(&K, Role) -> NodeKey) -> Self {
+    /// The graph's wire for `id`, its keys named by `node` and its session
+    /// ends by `session`: audio leaves an instrument from its strip, and
+    /// everything else is the node.
+    pub(crate) fn of<K>(
+        id: &WireId<K>,
+        session: SessionNodes,
+        node: impl Fn(&K, Role) -> NodeKey,
+    ) -> Self {
         let delay = id.delay;
-        let out = |key: &K| node(key, Role::Strip);
-        let at = |key: &K| node(key, Role::Node);
+        let out = |owner: &Owner<K>| session.resolve(owner, Role::Strip, &node);
+        let at = |owner: &Owner<K>| session.resolve(owner, Role::Node, &node);
+        let main_output =
+            |owner: &Owner<K>| matches!(owner, Owner::Session(SessionEnd::MainOutput));
         match &id.ends {
             WireEnds::Main(from, to) => Self::Main(
                 out(from),
-                to.as_ref()
-                    .map_or(MainSink::MainOutput, |to| MainSink::Node(at(to))),
+                if main_output(to) {
+                    MainSink::MainOutput
+                } else {
+                    MainSink::Node(at(to))
+                },
                 delay,
             ),
             WireEnds::Channel(ends) | WireEnds::InstrumentNode(ends) => {
@@ -121,7 +167,7 @@ impl Resolved {
                     WireEnds::InstrumentNode(_) => Role::Node,
                     _ => Role::Strip,
                 };
-                let (from, to) = ends.resolve(source, &node);
+                let (from, to) = resolve_channel(ends, source, &node);
                 Self::Channel(from, to, delay)
             }
             WireEnds::Event(from, port, to, input) => Self::Event(
@@ -129,12 +175,13 @@ impl Resolved {
                 EventInputPort::new(at(to), *input),
                 delay,
             ),
-            WireEnds::Bus(from, port, to) => Self::Bus(
+            WireEnds::Bus(from, port, to, bus) => Self::Bus(
                 BusOutputPort::Node(NodeBus::new(out(from), *port)),
-                to.as_ref()
-                    .map_or(BusInputPort(BusEnd::MainOutput), |(to, bus)| {
-                        BusInputPort::new(at(to), *bus)
-                    }),
+                if main_output(to) {
+                    BusInputPort(BusEnd::MainOutput)
+                } else {
+                    BusInputPort::new(at(to), *bus)
+                },
             ),
         }
     }
@@ -340,4 +387,37 @@ fn cut<F: PatchFloat, O: Outlet, T: Inlet<O::Wire>>(
         let _ = cut.unfaded();
     }
     Ok(())
+}
+
+impl Resolved {
+    /// Whether `dropped`'s re-insert took an edge from the wire: for a main
+    /// bus wire, one of its main-bus pairings.
+    fn lost(self, dropped: &Unwiring) -> bool {
+        match self {
+            Self::Channel(o, i, _) => dropped.edges.contains(&ChannelEdge::new(o, i)),
+            Self::Main(from, to, _) => {
+                let to = match to {
+                    MainSink::Node(node) => Some(node),
+                    MainSink::MainOutput => None,
+                };
+                dropped
+                    .main
+                    .iter()
+                    .any(|e| e.source().node() == from && e.sink().node() == to)
+            }
+            Self::Bus(o, i) => dropped.bus_edges.contains(&(o, i)),
+            Self::Event(o, i, _) => dropped.event_edges.contains(&EventEdge::new(o, i)),
+        }
+    }
+}
+
+impl<K: Ord + Clone, F: PatchFloat> super::Kept<K, F> {
+    /// The declared wires `dropped`'s re-insert took an edge from, in key order.
+    pub(crate) fn unwired(&self, dropped: &Unwiring, session: SessionNodes) -> Vec<WireEnds<K>> {
+        self.wires
+            .keys()
+            .filter(|id| Resolved::of(id, session, |key, role| self.at(key, role)).lost(dropped))
+            .map(|id| id.ends.clone())
+            .collect()
+    }
 }

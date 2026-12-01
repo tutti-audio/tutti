@@ -55,7 +55,6 @@ fn streamer::control_cell::ControlCell::current
 fn streamer::control_cell::ControlCell::new
 fn streamer::control_cell::ControlCell::publish
 fn streamer::control_cell::ControlCell::reader
-fn streamer::control_cell::ControlCell::reclaim
 fn streamer::control_cell::ControlCell::seq
 fn streamer::decode::OpenStream::run
 fn streamer::open::StreamReader::block
@@ -71,8 +70,6 @@ fn streamer::stream::StreamHandle::file
 fn streamer::stream::StreamHandle::id
 fn streamer::stream::StreamHandle::loop_
 fn streamer::stream::StreamHandle::looping_cell
-fn streamer::stream::StreamHandle::reclaim
-fn streamer::stream::StreamHandle::reclaimer
 fn streamer::stream::StreamHandle::status
 fn testing::MockTransport::advance
 fn testing::MockTransport::beat

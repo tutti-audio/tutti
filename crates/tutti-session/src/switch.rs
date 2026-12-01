@@ -39,6 +39,7 @@ use tutti_buffers::ChannelLayout;
 use tutti_cpal::Resolved;
 use tutti_cpal::{AudioEngine, DeviceHost, DeviceSelector, OutputConfig, TuttiDriver};
 use tutti_engine::{OutputQuantum, OutputSpec, StreamDriver, TimerDriver};
+use tutti_graph::NodeKey;
 use tutti_units::SampleRate;
 
 use crate::clock::SystemEngine;
@@ -101,7 +102,7 @@ fn after_stop(switch: Error, undone: Result<()>) -> Error {
 }
 
 /// Reports a rate the switch changed.
-fn note_rate_change(events: &mut Vec<SessionEvent>, from: SampleRate, to: SampleRate) {
+fn note_rate_change(events: &mut Vec<SessionEvent<NodeKey>>, from: SampleRate, to: SampleRate) {
     if from != to {
         events.push(SessionEvent::RateChanged { from, to });
     }
@@ -277,7 +278,7 @@ impl<K: crate::AppKey, F: crate::SessionFloat> Session<K, SystemClock<F>> {
         driver: TuttiDriver<F>,
         chosen: DeviceSelector,
         previous: SampleRate,
-        mut events: Vec<SessionEvent>,
+        mut events: Vec<SessionEvent<NodeKey>>,
     ) -> LiveSession<K, F> {
         let audio_host = self.running.audio_host;
         let (mut live, _timer) =
@@ -538,7 +539,8 @@ mod tests {
     }
 
     /// **A poisoned graph on the timer leaves it stopped, its stream reporting
-    /// what the graph is prepared at**: the rate and the block.
+    /// what the graph is prepared at**: the rate and the block. The double
+    /// failure is named, the card never opened, and the session still answers.
     #[test]
     fn a_poisoned_graph_on_the_timer_leaves_it_stopped_agreeing_with_the_graph() {
         let mut s = Session::builder()
@@ -549,7 +551,7 @@ mod tests {
             .expect("builds");
         s.graph().add(tutti_graph::Unforkable(Grenade));
         let _ = s.update();
-        let (driver, _stream) = ManualStreamDriver::new();
+        let (driver, stream) = ManualStreamDriver::new();
         let err = s
             .into_device_on(spec(SampleRate::of(96_000.0), 256), driver)
             .expect_err("the graph is poisoned by the re-prepare");
@@ -558,7 +560,9 @@ mod tests {
             "{}",
             err.error()
         );
+        assert!(!stream.is_open(), "the card never started");
         let s = err.into_session();
+        assert_eq!(s.faults().count(), 0, "and the session still answers");
         let prepared = s.graph.prepared();
         assert_eq!(s.stream_spec().sample_rate, prepared.sample_rate());
         assert_eq!(

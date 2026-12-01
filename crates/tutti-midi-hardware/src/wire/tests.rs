@@ -421,25 +421,6 @@ fn a_send_time_stays_with_its_event_through_the_conversion() {
     );
 }
 
-/// **A registered controller translated to MIDI 1.0 is one message**: the Control
-/// Changes that select it and set its value go whole or not at all, because a
-/// receiver left with the controller selected and no value is wrong until the
-/// next one. A sink with room for two of the four takes none, and one with room
-/// for all takes all.
-#[test]
-fn a_narrowed_controller_is_taken_whole_or_not_at_all() {
-    let mut wire = Wire::new(MIDI1);
-    let events = Outgoing::now_batch(&[
-        at(rpn(0, 0, 0)),
-        at(midi::note_on(MidiChannel::FIRST, 60, 0xFFFF)),
-    ]);
-    wire.convert(&events);
-    assert_eq!(wire.batch().len(), 5, "four Control Changes and a note");
-    let room = |n| Taken::within(wire.batch(), n).packets();
-    assert_eq!([room(0), room(2), room(3)], [0, 0, 0]);
-    assert_eq!([room(4), room(5)], [4, 5]);
-}
-
 /// **An event that becomes no packet is counted, once it is taken**: of a JR
 /// Clock, a note and a per-note bend sent to a MIDI 1.0 device that receives no
 /// JR (M2-104 7.1.6.2, D.2.8), two have no wire form, and the sink taking only

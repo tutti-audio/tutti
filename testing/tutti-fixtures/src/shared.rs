@@ -30,6 +30,12 @@ impl<T: Default> Default for Shared<T> {
 }
 
 impl<T> Shared<T> {
+    /// Whether `self` and `other` are clones of one value: no lock is taken.
+    #[must_use]
+    pub fn ptr_eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+
     /// Shares `value`, its mutex already taken once.
     ///
     /// # Panics

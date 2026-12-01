@@ -2,9 +2,9 @@
 
 use std::sync::Arc;
 use tutti_buffers::ChannelLayout;
-use tutti_session::{Session, SetRateError};
+use tutti_session::{NodeDecl, Session, SetRateError};
 use tutti_sf2::SoundFont;
-use tutti_soundfont::{SoundFontConfig, SoundFontUnit};
+use tutti_soundfont::SoundFontConfig;
 use tutti_units::SampleRate;
 
 /// **A re-rate outside 16 to 192 kHz is refused by name and changes nothing; one
@@ -13,9 +13,7 @@ use tutti_units::SampleRate;
 fn a_session_refuses_a_rate_the_soundfont_unit_does_not_run_at() {
     let path = tutti_fixtures::asset("soundfonts/TimGM6mb.sf2");
     let font = Arc::new(SoundFont::open(path.as_path()).expect("the test font parses"));
-    let unit = SoundFontUnit::<f32>::from(
-        SoundFontConfig::new(font).expect("a font with a playable preset"),
-    );
+    let config = SoundFontConfig::new(font).expect("a font with a playable preset");
     let mut s = Session::builder()
         .outputs_floor(ChannelLayout::MONO)
         .outputs(ChannelLayout::MONO)
@@ -23,7 +21,8 @@ fn a_session_refuses_a_rate_the_soundfont_unit_does_not_run_at() {
         .block_dates(tutti_session::BlockDates::Frames)
         .build()
         .expect("builds");
-    let key = s.graph().add(unit);
+    s.patch(NodeDecl::new("font", config)).expect("patches");
+    let key = s.key::<SoundFontConfig>(&"font").expect("declared");
     let supported =
         tutti_graph::SampleRates::of(SampleRate::of(16_000.0), SampleRate::of(192_000.0));
 

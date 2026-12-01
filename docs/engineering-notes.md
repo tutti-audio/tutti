@@ -199,7 +199,7 @@ node or structure that reads. `Reader::lend` returns a `Loan`: a borrow,
 `!Send`, lifetime-tied to the reader, with no way to get an owning `Arc` back
 out. `publish()` is control-thread only: it frees every retired value no
 reader still holds, *there*, and leaves one a reader is holding on a
-retirement list for a later publish, a `reclaim()` or the cell's drop to
+retirement list for a later publish, a collector's tick or the cell's drop to
 free — still on the control side. The `Loan`'s drop only clears its reader's
 slot; there is no path from it to a destructor.
 
@@ -248,24 +248,21 @@ Rules:
   and then left alone (a clip edited once, a meter changed once) kept the
   value a block held across that publish for as long as the cell lived,
   when the only `reclaim` caller was the hardware MIDI port set's owner.
-  Every publisher now reclaims on a control-side tick it already has: the
-  session's `Phase::Reclaim` sweeps its graph's table (each node's
-  published entries, which `NodeParts::published` hands the graph as the node
-  goes in through `add` or `crossfade` (clips, harmony, a voice's window,
-  loop, direction and speed), then its reclaimer for what it does not publish
-  (`NodeParts::reclaimer`: the MIDI input, a voice's steering, a pool, a lane's
-  program); both leave with the node; and each hosted plugin's
-  `PluginTimeSignature`, which a `clear_meter` leaves following no project meter)
-  and its own cells (`ProjectMeter`, `Modulation`,
-  `HardwareMidiInputs::collect`). `bevy-tutti`'s `reclaim_graph` only runs
-  that phase. A first cut had the adapter sweep the clip and voice controls
-  on its node entities, so a headless host swept fewer cells than a Bevy
-  one: which nodes publish is a fact of the node type, so the type says it
-  and the session keeps it by node. The streamer's cycle sweeps its rings'
-  maps. Derived at each owner rather than registered in a global list: an
-  owner with a tick already knows its cells. `reclaim` returns at once when
-  nothing is retired, so the per-tick sweep costs a lock and a length check
-  per cell.
+  Every cell is now adopted by its owner's `Collector` where it is built, and
+  the owner's control-side tick calls `Collector::tick`, which frees what each
+  retired once no block holds it. The session's graph adopts each node's cells
+  and published entries as the node goes in through `add` or `replace`
+  (`NodeParts::cells` and `NodeParts::published`; `NodeParts::reclaimer` is
+  the upkeep beyond freeing, a pool's sends), the engine's output folds as the
+  engine is built, the transport's tempo map and project meter, the MIDI
+  cells and each hosted plugin's meter; the editor's collector holds its
+  range, mode and gain cells; the streamer's holds its rings' controls; a
+  plugin instance's holds its controller map. The adopted cell stays in the
+  collector after its node leaves, freed on the tick after the last handle
+  goes, so a reader that drops last frees nothing on its own thread.
+  Derived at each owner rather than registered in a global list: an owner
+  with a tick already knows its cells. A tick returns at once when nothing is
+  retired, so it costs a lock and a length check per cell.
 - **Never `publish` from the audio thread** — it takes the publisher's lock
   *and* frees inside it.
 - Nullable hot-swap slots go through `Publisher` as well, as
@@ -418,7 +415,7 @@ source reads its fault flag before its ring (`tutti_rt::FaultLatch`) so a
 range *or* distinct algebra; two names for the same behaviour is not a type") has
 a trait analogue worth applying: a trait earns its name if you can state its
 boundary in one sentence without "and". The plugin hosting split (`Loaded` / `Processor` /
-`Controller` / `Control`, and `AnyThread` / `Health` beside them) passes — each
+`Controller` / `Control`, and `MainThreadCalls` / `Health` beside them) passes — each
 answers a *different* "why is this not just a graph node?", which is why they
 are separate doc comments and not one. The failure mode to watch is reaching for a **compile-time** guarantee where
 the quantity is genuinely runtime, which is exactly how `AudioIn` ended up with a

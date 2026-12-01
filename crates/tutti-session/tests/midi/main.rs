@@ -12,6 +12,9 @@ mod bounced;
 #[cfg(feature = "midi")]
 mod common;
 #[cfg(feature = "midi")]
+#[path = "../support/declared.rs"]
+mod declared;
+#[cfg(feature = "midi")]
 mod held_keys;
 #[cfg(feature = "midi")]
 mod held_reader;

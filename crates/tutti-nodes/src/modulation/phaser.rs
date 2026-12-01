@@ -343,13 +343,12 @@ mod tests {
     // The tests other than the `f64` ones pin the `f32` instantiation, the session's audio
     // format, so their tolerances are `f32`'s.
     use super::*;
-    use crate::test_support::drive_kernel;
+    use crate::test_support::{assert_modulated_shape, drive_kernel, render_driven_in_blocks};
     use tutti_buffers::ChannelLayout;
     use tutti_graph::contract::{assert_declared_tail, assert_param_fork, drive, prepared};
     use tutti_graph::{Node, ParamNode};
     use tutti_units::{
-        Bipolar, Latency, Phase, PhaseIncrement, PhaseStep, Real, RunningPhase, Samples, Tail,
-        UnitParam,
+        Bipolar, Phase, PhaseIncrement, PhaseStep, Real, RunningPhase, Samples, UnitParam,
     };
 
     const RATE: SampleRate = SampleRate::SR_48K;
@@ -385,16 +384,7 @@ mod tests {
             64,
         );
         let shape = node.shape();
-        assert_eq!(
-            shape.params.as_slice(),
-            &[UnitParam::Rate, UnitParam::Depth, UnitParam::Feedback][..]
-        );
-        assert_eq!(
-            (shape.audio_in().count(), shape.audio_out().count()),
-            (3, 3)
-        );
-        assert_eq!(shape.latency, Latency::new(Samples::new(0)));
-        assert_eq!(shape.tail, Tail::Unknown);
+        assert_modulated_shape(&shape);
         assert_eq!(node.param_base(0), Some(0.3), "the rate's base is its cell");
         assert_eq!(node.param_base(1), Some(0.5));
         assert_eq!(node.param_base(2), Some(0.5));
@@ -544,24 +534,16 @@ mod tests {
         let x: Vec<f32> = (0..len)
             .map(|n| ((n * 7 + 3) % 100) as f32 / 50.0 - 1.0)
             .collect();
-        let render = |block: usize, driven: bool| -> Vec<f32> {
-            let mut node = prepared(
+        let render = |block: usize, driven: bool| {
+            render_driven_in_blocks(
                 PhaserNode::<f32>::from(
                     PhaserConfig::new(ChannelTopology::MONO, Stages::of(6), Stagger::NONE).unwrap(),
                 ),
-                RATE,
-                1_024,
-            );
-            let mut out = Vec::new();
-            for (n, chunk) in x.chunks(block).enumerate() {
-                let at = n * block;
-                let l = &signal[at..at + chunk.len()];
-                let params = [None, driven.then_some(l), None];
-                out.extend(
-                    drive(&mut node, RATE, Planes::new(&[chunk]).unwrap(), &params).remove(0),
-                );
-            }
-            out
+                &x,
+                &signal,
+                block,
+                driven,
+            )
         };
         let whole = render(1_024, true);
         assert_ne!(whole, render(1_024, false), "the signal is heard");

@@ -295,6 +295,9 @@ pub(super) struct Instance<L: Loaded> {
     /// The plugin re-read its declared table (or was rebuilt) since the map
     /// last took it.
     midi_map_stale: bool,
+    /// Adopts the controller map's cell where the instance builds it; the main
+    /// thread's [`pump`](Self::pump) ticks it. Dropped with the instance.
+    collector: tutti_rt::Collector,
     /// Counts the rates and render modes the plugin refused, as the lifecycle
     /// reports them: one count per reported refusal, in either hosting. The
     /// node's controls own the cell it adds to
@@ -395,8 +398,10 @@ impl<L: Loaded> Instance<L> {
             figures: Arc::default(),
             midi_map: MidiMapSlot::new(&wiring),
             midi_map_stale: false,
+            collector: tutti_rt::Collector::new(),
             refused: None,
         };
+        tutti_rt::Adopt::adopt(&this.midi_map, &mut this.collector);
         this.bind_process_request();
         let refused = this.drive(main, Event::Op(HostOp::Activate(prepare)));
         if let Some(trouble) = refused {
@@ -441,8 +446,10 @@ impl<L: Loaded> Instance<L> {
             figures: Arc::default(),
             midi_map: MidiMapSlot::new(wiring),
             midi_map_stale: false,
+            collector: tutti_rt::Collector::new(),
             refused: None,
         };
+        tutti_rt::Adopt::adopt(&this.midi_map, &mut this.collector);
         this.bind_process_request();
         this.publish_figures();
         (this, rt)
@@ -590,6 +597,12 @@ impl<L: Loaded> Instance<L> {
     /// lost.
     pub(super) fn edit_passes(&mut self) -> Option<&mut dyn tutti_plugin_types::EditPasses> {
         self.lifecycle.edit_passes()
+    }
+
+    /// Hands `cell` to this instance's collector, whose pump frees what the
+    /// cell retires. Control thread.
+    pub(super) fn adopt_cell(&mut self, cell: &impl tutti_rt::Adopt) {
+        cell.adopt(&mut self.collector);
     }
 
     /// The controller map the nodes over this instance translate by.
@@ -1075,7 +1088,7 @@ impl<L: Loaded> Instance<L> {
     /// counts and latency may both have moved), and reports what an activation
     /// read. Main thread: a re-read dispatches `effGetTailSize`.
     pub(super) fn pump(&mut self, main: MainThreadMarker) -> Changes {
-        self.midi_map.reclaim();
+        let _ = self.collector.tick();
         let mut asked = Vec::new();
         let mut told = Vec::new();
         if let Some(driven) = self.lifecycle.driven() {

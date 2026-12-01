@@ -226,10 +226,8 @@ pub(crate) mod tests {
 
     use tutti_plugin_host::{ParameterChangeSink, PluginHandle, PluginParamValues};
     use tutti_plugin_types::{
-        AnyThread, AutomationMode, AutomationModeError, Health, InProcessParams, OwnBypass,
-        ParamFlags, ParamWriteError, ParameterCalls, ParameterInfo, PipelineCounts, PluginFailure,
-        PluginWiring, RenderMode, StateError, StateUse, TerminationReason, bypass_value,
-        is_bypassed,
+        Health, InProcessCalls, MainThreadCalls, OwnBypass, ParamAskError, ParamFlags,
+        ParamWriteError, ParameterCalls, ParameterInfo, PluginWiring, bypass_value, is_bypassed,
     };
     use tutti_units::Normalized;
     use tutti_units::ParamId;
@@ -267,16 +265,23 @@ pub(crate) mod tests {
     impl ParameterCalls for Plugin {
         tutti_plugin_types::no_parameter_rows!(edit, plain, normalized, text, from_text);
 
-        fn parameter_descriptors(&self) -> tutti_plugin_types::Answer<Option<Vec<ParameterInfo>>> {
-            tutti_plugin_types::Answer::ready(Some(vec![
+        fn parameter_descriptors(
+            &self,
+        ) -> tutti_plugin_types::Answer<Result<Vec<ParameterInfo>, ParamAskError>> {
+            tutti_plugin_types::Answer::ready(Ok(vec![
                 ParameterInfo::new(ID, "bypass").with_flags(ParamFlags::BYPASS, ParamFlags::BYPASS),
             ]))
         }
         fn parameter_value(
             &self,
             _id: ParamId,
-        ) -> tutti_plugin_types::Answer<Option<tutti_plugin_types::PluginValue>> {
-            tutti_plugin_types::Answer::ready(self.read().map(tutti_plugin_types::PluginValue::new))
+        ) -> tutti_plugin_types::Answer<Result<tutti_plugin_types::PluginValue, ParamAskError>>
+        {
+            tutti_plugin_types::Answer::ready(
+                self.read()
+                    .map(tutti_plugin_types::PluginValue::new)
+                    .ok_or(ParamAskError::Unsupported),
+            )
         }
 
         /// Every write of the bypass is an attempt, and is refused by the write
@@ -301,8 +306,8 @@ pub(crate) mod tests {
         }
     }
 
-    impl InProcessParams for Plugin {
-        tutti_plugin_types::no_parameter_rows!(property_bypass);
+    impl InProcessCalls for Plugin {
+        tutti_plugin_types::no_parameter_rows!(property_bypass, render_mode);
 
         /// The way an in-process backend reads it: the plugin's own value, at
         /// once.
@@ -311,36 +316,16 @@ pub(crate) mod tests {
         }
     }
 
-    impl AnyThread for Plugin {
-        fn save_state(&self, _: StateUse) -> Result<tutti_plugin_types::PluginState, StateError> {
-            Err(StateError::NoStateRoute)
-        }
-        fn set_render_mode(&self, _mode: RenderMode) -> bool {
-            false
-        }
-        fn set_automation_mode(&self, _mode: AutomationMode) -> Result<(), AutomationModeError> {
-            Err(AutomationModeError::PluginDead)
-        }
+    impl tutti_plugin_types::StateCalls for Plugin {
+        tutti_plugin_types::no_state_rows!(save, load, preset);
+    }
+
+    impl MainThreadCalls for Plugin {
+        tutti_plugin_types::main_calls_via!(none);
     }
 
     impl Health for Plugin {
-        fn is_crashed(&self) -> bool {
-            false
-        }
-        fn crash_cause(&self) -> Option<PluginFailure> {
-            None
-        }
-        fn rate_refusal(&self) -> Option<tutti_plugin_types::RateRefusal> {
-            None
-        }
-        fn block_counts(&self) -> PipelineCounts {
-            PipelineCounts::default()
-        }
-        fn refused_edits(&self) -> u64 {
-            0
-        }
-
-        fn terminate(&self, _reason: TerminationReason) {}
+        tutti_plugin_types::healthy_rows!();
     }
 
     /// A handle over a plugin that holds a bypass, in process or out of process, with the
@@ -360,8 +345,7 @@ pub(crate) mod tests {
             ..PluginWiring::default()
         };
         let handle = PluginHandle::in_process(
-            Arc::clone(&plugin),
-            None,
+            plugin.clone(),
             tutti_plugin_types::PluginDescriptor::new("", tutti_plugin_types::PluginClass::Unknown),
             loaded,
             ParameterChangeSink::default(),

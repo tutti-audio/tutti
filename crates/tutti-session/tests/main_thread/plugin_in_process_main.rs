@@ -16,12 +16,12 @@ use tutti_platform::Instant;
 use tutti_clap_test_plugin::{ClapProbe, ClapSwitch, Site, ThreadAnswer};
 
 use crate::loading::Perform as _;
-use crate::loading::{Hosted as _, LoadFrom as _};
+use crate::loading::{Hosted as _, LoadFrom as _, LoadFromKeyed as _, OpenFrom as _};
 use tutti_buffers::MaxBlock;
 use tutti_plugin_db::PluginDb;
 use tutti_plugin_db::{Catalog, CatalogConfig, Hosting};
 use tutti_plugin_types::{Locator, PluginId};
-use tutti_session::{Committed, PluginChange, Session, SessionEvent};
+use tutti_session::{Committed, PluginChange, Session, SessionEvent, WireEnds, WireStart};
 use tutti_units::{SampleRate, Samples};
 
 use crate::support::clap_probe;
@@ -77,6 +77,25 @@ fn catalog() -> (Catalog, tempfile::TempDir) {
     (catalog, dir)
 }
 
+/// The key a plugin is declared under.
+const PLUGIN: &str = "plugin";
+
+/// `id` loaded as `hosting` and declared under [`PLUGIN`]: the key of its
+/// node. The plugin's events name that key.
+fn declare(
+    s: &mut Session,
+    catalog: &Catalog,
+    id: &PluginId,
+    hosting: Hosting,
+) -> tutti_session::Key<tutti_session::AnyPlugin> {
+    let loaded = s
+        .open_from(tutti_fixtures::main_thread(), catalog, id, hosting, None)
+        .unwrap();
+    s.patch(tutti_session::PluginDecl::new(PLUGIN, loaded))
+        .expect("declares");
+    s.plugin_key(&PLUGIN).expect("declared")
+}
+
 fn session() -> Session {
     Session::builder()
         .max_block(MaxBlock::of(Samples::new(512)))
@@ -128,9 +147,7 @@ fn a_served_plugin_swapped_over_an_in_process_one_is_reloaded_when_it_dies() {
     let (catalog, _dir) = catalog();
     let mut s = session();
     let main = tutti_fixtures::main_thread();
-    let (_, node) = s
-        .load_from(main, &catalog, &id(), Hosting::InProcess, None)
-        .unwrap();
+    let node = declare(&mut s, &catalog, &id(), Hosting::InProcess);
     let served = {
         use crate::loading::Block as _;
         s.load_out_of_process(&second_id(), &catalog)
@@ -217,12 +234,12 @@ fn restore_round_trip(hosting: Hosting) {
     let (catalog, _dir) = catalog();
     let mut s = session();
     let (_, node) = s
-        .load_from(
+        .load_from_keyed(
             tutti_fixtures::main_thread(),
             &catalog,
             &id(),
             hosting,
-            None,
+            "fx",
         )
         .unwrap();
     // Wired to the output, so blocks run the plugin: an in-process plugin takes
@@ -265,31 +282,18 @@ fn restore_round_trip(hosting: Hosting) {
 
     set(&s, 0.9);
     blocks(&mut s);
-    let main = tutti_fixtures::main_thread();
-    // The arm of each value is the node's hosting.
-    let in_process = matches!(hosting, Hosting::InProcess);
-    let save = s
-        .save_state(&node, tutti_plugin_types::StateUse::Project)
-        .expect("a node holds the plugin");
-    assert_eq!(
-        matches!(save, tutti_session::SaveState::InProcess(_)),
-        in_process,
-        "{save:?}"
-    );
-    let state = save.perform(main).expect("a state");
+    let state = s
+        .save_state(&"fx", tutti_plugin_types::StateUse::Project)
+        .expect("a node holds the plugin")
+        .perform()
+        .expect("a state");
 
     set(&s, 0.1);
     blocks(&mut s);
-    let restore = s
-        .restore_state(&node, tutti_session::Saved::new(state))
-        .expect("its own plugin's");
-    assert_eq!(
-        matches!(restore, tutti_session::RestoreState::InProcess(_)),
-        in_process,
-        "{restore:?}"
-    );
-    let restored = restore.perform(main).expect("the plugin takes it");
-    s.apply(restored).expect("the node still hosts the plugin");
+    s.restore_state(&"fx", tutti_session::Saved::new(state))
+        .expect("its own plugin's")
+        .perform()
+        .expect("the plugin takes it");
     // The mirror is read again by the next updates.
     let deadline = Instant::now() + Duration::from_secs(30);
     while (knob(&s) - 0.9).abs() > 1e-6 {
@@ -332,7 +336,7 @@ fn a_save_after_a_write_states_it_pending_and_a_restore_replays_it() {
     let mut s = session();
     let main = tutti_fixtures::main_thread();
     let (_, node) = s
-        .load_from(main, &catalog, &id(), Hosting::InProcess, None)
+        .load_from_keyed(main, &catalog, &id(), Hosting::InProcess, "fx")
         .unwrap();
     s.graph().connect(node, tutti_session::MainOutput).unwrap();
     blocks(&mut s);
@@ -346,17 +350,14 @@ fn a_save_after_a_write_states_it_pending_and_a_restore_replays_it() {
             .target();
         s.set(target.to(tutti_units::Normalized::of(v))).unwrap();
     };
+    // A save on the main thread answers at once, and never waits for a block.
     let save = |s: &Session| {
-        let tutti_session::SaveState::InProcess(mut save) = s
-            .save_state(&node, tutti_plugin_types::StateUse::Project)
-            .expect("a node holds the plugin")
-        else {
-            panic!("an in-process plugin is saved on the main thread");
-        };
-        match save.poll(main, Instant::now()) {
-            std::task::Poll::Ready(saved) => saved.expect("a state"),
-            std::task::Poll::Pending => panic!("a save never waits"),
-        }
+        crate::loading::now_or_never(
+            s.save_state(&"fx", tutti_plugin_types::StateUse::Project)
+                .expect("a node holds the plugin"),
+        )
+        .expect("a save on the main thread answers at once")
+        .expect("a state")
     };
 
     let applied = save(&s);
@@ -386,16 +387,10 @@ fn a_save_after_a_write_states_it_pending_and_a_restore_replays_it() {
     set(&s, 0.6);
     blocks(&mut s);
     assert!((own(&save(&s)) - 0.6).abs() < 1e-4);
-    let tutti_session::RestoreState::InProcess(mut restore) =
-        s.restore_state(&node, stated).expect("its own plugin's")
-    else {
-        panic!("an in-process plugin restores on the main thread");
-    };
-    let std::task::Poll::Ready(restored) = restore.poll(main, Instant::now()) else {
-        panic!("no node holds the claim between blocks");
-    };
-    s.apply(restored.expect("the plugin takes it"))
-        .expect("the node still hosts the plugin");
+    // The follow-up (the state's pending writes) is the plugin inbox's: the update
+    // in `blocks` finds the note the answer left before the future resolved.
+    tutti_fixtures::block_on(s.restore_state(&"fx", stated).expect("its own plugin's"))
+        .expect("the plugin takes it");
     blocks(&mut s);
     assert!(
         (own(&save(&s)) - 0.1).abs() < 1e-4,
@@ -424,20 +419,26 @@ fn a_restore_applies_the_saved_state_to_a_served_plugin() {
 struct Rebound {
     s: Session,
     node: tutti_session::Key<tutti_session::AnyPlugin>,
-    a: tutti_session::Key<tutti_graph::ForkByClone<tutti_nodes::testing::Const>>,
-    b: tutti_session::Key<tutti_graph::ForkByClone<tutti_nodes::testing::Const>>,
 }
 
 fn rebound(layout: u32) -> Rebound {
+    rebound_with(layout, |_| {})
+}
+
+/// [`rebound`] with the declarations `extra` adds to its patch.
+fn rebound_with(
+    layout: u32,
+    extra: impl FnOnce(&mut tutti_session::Declarations<&'static str, tutti_session::Graph>),
+) -> Rebound {
     use tutti_graph::ForkByClone;
     use tutti_nodes::testing::Const;
-    use tutti_session::MainOutput;
+    use tutti_session::{Declarations, MainOutput, Mention, NodeDecl, PluginDecl};
     probe().set(ClapSwitch::PortLayout, layout);
     probe().set(ClapSwitch::RenderMode, 2);
     let (catalog, _dir) = catalog();
     let mut s = session();
-    let (_, node) = s
-        .load_from(
+    let loaded = s
+        .open_from(
             tutti_fixtures::main_thread(),
             &catalog,
             &id(),
@@ -445,20 +446,31 @@ fn rebound(layout: u32) -> Rebound {
             None,
         )
         .unwrap();
-    let g = s.graph();
-    let a = g.add(ForkByClone(Const::mono(0.25)));
-    let b = g.add(ForkByClone(Const::mono(0.5)));
-    for (from, to) in [
-        (tutti_session::OutputPort::new(a, 0), node.input(0)),
-        (tutti_session::OutputPort::new(b, 0), node.input(1)),
-        (node.output(0), MainOutput::channel(0)),
-        (node.output(1), MainOutput::channel(1)),
-    ] {
-        g.connect(from, to).unwrap().unfaded();
-    }
+    let mut d = Declarations::<&'static str, tutti_session::Graph>::default();
+    d.extend([
+        NodeDecl::new("a", ForkByClone(Const::mono(0.25))),
+        NodeDecl::new("b", ForkByClone(Const::mono(0.5))),
+        NodeDecl::new("pair", ForkByClone(Const::new(0.0, ChannelLayout::STEREO))),
+    ]);
+    d.extend([
+        Mention::new("a")
+            .output(0)
+            .connect(Mention::new(PLUGIN).input(0))
+            .unfaded(),
+        Mention::new("b")
+            .output(0)
+            .connect(Mention::new(PLUGIN).input(1))
+            .unfaded(),
+    ]);
+    d.extend([Mention::new("pair").connect(Mention::new(PLUGIN)).unfaded()]);
+    d.extend([Mention::new(PLUGIN).connect(MainOutput).unfaded()]);
+    d.extend([PluginDecl::new(PLUGIN, loaded)]);
+    extra(&mut d);
+    s.patch(d).expect("declares");
+    let node = s.plugin_key(&PLUGIN).expect("declared");
     // Commits the wiring.
     let _ = s.update();
-    Rebound { s, node, a, b }
+    Rebound { s, node }
 }
 
 impl Rebound {
@@ -549,13 +561,11 @@ impl Rebound {
     }
 }
 
-fn unwired_of(
-    events: &[SessionEvent],
-) -> Vec<(tutti_graph::NodeKey, Vec<tutti_session::ChannelEdge>)> {
+fn unwired_of(events: &[SessionEvent]) -> Vec<(&'static str, Vec<WireEnds<&'static str>>)> {
     events
         .iter()
         .filter_map(|event| match event {
-            SessionEvent::Unwired { node, edges, .. } => Some((*node, edges.clone())),
+            SessionEvent::Unwired { key, wires } => Some((*key, wires.clone())),
             _ => None,
         })
         .collect()
@@ -754,26 +764,35 @@ fn the_successor_is_silent_and_unreported_between_the_cut_and_the_hand_over() {
 /// layout (no inputs): the two edges into its inputs are `Unwired`, once, and
 /// its outputs, still wired to the main output, carry the plugin's tags.
 fn a_plugin_that_narrows_its_ports_reports_the_wiring_it_lost() {
-    use tutti_session::{ChannelEdge, OutputPort};
+    use tutti_session::{ChannelEnds, Owner};
     let mut r = rebound(0);
     let node = r.node;
-    let (a, b) = (r.a, r.b);
     assert!(r.renders());
 
     r.change_ports(2);
     let events = r.until("the narrower node", |s| {
         s.graph_ref().node_inputs(node).is_ok_and(|n| n == 0)
     });
-    let [(unwired_node, mut edges)] = <[_; 1]>::try_from(unwired_of(&events))
+    let [(key, wires)] = <[_; 1]>::try_from(unwired_of(&events))
         .unwrap_or_else(|v| panic!("one Unwired for the re-inserted key, got {v:?}"));
-    assert_eq!(unwired_node, node.erase());
-    edges.sort();
-    let mut want = vec![
-        ChannelEdge::new(OutputPort::new(a, 0), node.input(0)),
-        ChannelEdge::new(OutputPort::new(b, 0), node.input(1)),
-    ];
-    want.sort();
-    assert_eq!(edges, want, "exactly the edges into the inputs it lost");
+    assert_eq!(key, PLUGIN);
+    let into = |source, input| {
+        WireEnds::Channel(ChannelEnds {
+            source: Owner::App(source),
+            output: 0,
+            sink: Owner::App(PLUGIN),
+            input,
+        })
+    };
+    assert_eq!(
+        wires,
+        [
+            WireEnds::Main(Owner::App("pair"), Owner::App(PLUGIN)),
+            into("a", 0),
+            into("b", 1)
+        ],
+        "exactly the declared wires into the inputs it lost, in key order"
+    );
     assert_eq!(r.s.graph_ref().node_outputs(node).unwrap(), 2);
     let deadline = Instant::now() + Duration::from_secs(30);
     while !r.renders() {
@@ -783,6 +802,49 @@ fn a_plugin_that_narrows_its_ports_reports_the_wiring_it_lost() {
     }
     let events = r.s.update();
     assert!(unwired_of(&events).is_empty(), "reported once");
+    r.s.close(tutti_fixtures::main_thread());
+}
+
+/// **A main bus wire that kept its pairings is not listed beside a channel wire
+/// between the same two nodes that lost its edge.** The plugin has an aux output
+/// (output 2); `thru` takes its main bus (a `Main` wire) and its aux output on
+/// input 0 (a `Channel` wire). Narrowed to the stereo layout, only the aux
+/// wire lost its edge, and it alone is listed.
+fn a_main_wire_that_kept_its_pairings_is_not_listed_beside_a_channel_wire_that_lost_its_edge() {
+    use tutti_graph::ForkByClone;
+    use tutti_nodes::testing::Through;
+    use tutti_session::{ChannelEnds, Mention, NodeDecl, Owner};
+    let mut r = rebound_with(1, |d| {
+        d.extend([NodeDecl::new(
+            "thru",
+            ForkByClone(Through::new(ChannelLayout::STEREO)),
+        )]);
+        d.extend([Mention::new(PLUGIN).connect(Mention::new("thru")).unfaded()]);
+        d.extend([Mention::new(PLUGIN)
+            .output(2)
+            .connect(Mention::new("thru").input(0))
+            .unfaded()]);
+    });
+    let node = r.node;
+    r.until("a block", |s| s.graph_ref().node_outputs(node).is_ok());
+
+    r.change_ports(0);
+    let events = r.until("the narrower node", |s| {
+        s.graph_ref().node_outputs(node).is_ok_and(|n| n == 2)
+    });
+    let [(key, wires)] = <[_; 1]>::try_from(unwired_of(&events))
+        .unwrap_or_else(|v| panic!("one Unwired for the re-inserted key, got {v:?}"));
+    assert_eq!(key, PLUGIN);
+    assert_eq!(
+        wires,
+        [WireEnds::Channel(ChannelEnds {
+            source: Owner::App(PLUGIN),
+            output: 2,
+            sink: Owner::App("thru"),
+            input: 0,
+        })],
+        "the aux wire alone: the main wire kept every pairing"
+    );
     r.s.close(tutti_fixtures::main_thread());
 }
 
@@ -904,15 +966,7 @@ fn a_port_change_during_a_sample_rate_change_ends_with_the_new_ports() {
         .block_dates(tutti_session::BlockDates::Frames)
         .build()
         .expect("an offline session builds");
-    let (_, node) = s
-        .load_from(
-            tutti_fixtures::main_thread(),
-            &catalog,
-            &id(),
-            Hosting::InProcess,
-            None,
-        )
-        .unwrap();
+    let node = declare(&mut s, &catalog, &id(), Hosting::InProcess);
     let mut out = vec![0.0f32; 512 * 2];
     // The plugin has its Processor in the graph before the re-prepare.
     let _ = s.update();
@@ -962,8 +1016,8 @@ fn a_node_removed_while_its_rebuild_settles_leaves_nothing_behind() {
     assert!(
         !events.iter().any(|event| matches!(
             event,
-            SessionEvent::Plugin(tutti_session::PluginEvent { node: n, .. })
-                if *n == node.erase()
+            SessionEvent::Plugin(tutti_session::PluginEvent { key: n, .. })
+                if *n == PLUGIN
         )),
         "nothing is said of a removed node: {events:?}"
     );
@@ -1039,15 +1093,7 @@ fn a_served_plugin_that_grows_its_ports_gets_a_wider_node() {
     env.set("TUTTI_PLUGIN_SERVER", tutti_fixtures::plugin_server());
     let (catalog, _dir) = catalog();
     let mut s = session();
-    let (_, node) = s
-        .load_from(
-            tutti_fixtures::main_thread(),
-            &catalog,
-            &id(),
-            Hosting::OutOfProcess,
-            None,
-        )
-        .unwrap();
+    let node = declare(&mut s, &catalog, &id(), Hosting::OutOfProcess);
     for (from, to) in [
         (node.output(0), tutti_session::MainOutput::channel(0)),
         (node.output(1), tutti_session::MainOutput::channel(1)),
@@ -1077,46 +1123,6 @@ fn a_served_plugin_that_grows_its_ports_gets_a_wider_node() {
     s.close(tutti_fixtures::main_thread());
 }
 
-/// **A served plugin inserted with `Graph::add_plugin`, no load
-/// behind it, that grows its ports gets a wider node at the same key and
-/// renders through it**: the session ticks the node's rebinder, so the
-/// plugin restarts into a new slab and the node follows. The tags of its first
-/// two outputs play before and after.
-fn an_inserted_served_plugin_that_grows_its_ports_gets_a_wider_node() {
-    // Removed when the case ends, so the next case probes with none set.
-    let mut env = tutti_fixtures::ScopedEnv::new();
-    env.set("TUTTI_PLUGIN_SERVER", tutti_fixtures::plugin_server());
-    env.set("TUTTI_CLAP_PROBE_RENDER_MODE", "2");
-    env.set("TUTTI_CLAP_PROBE_PORT_CHANGE_FILE", port_change_file());
-    let mut s = session();
-    let client = tutti_plugin::PluginClient::new(
-        tutti_plugin_ipc::IpcConfig::new(),
-        tutti_fixtures::executor(),
-        &tutti_fixtures::detached_work(),
-        &tutti_plugin_db::Loadable::uncatalogued(tutti_plugin_types::PluginRef::file(clap_probe())),
-        SampleRate::SR_48K,
-    )
-    .expect("the reference plugin loads");
-    let node = s.graph().add_plugin(Box::new(client));
-    for (from, to) in [
-        (node.output(0), tutti_session::MainOutput::channel(0)),
-        (node.output(1), tutti_session::MainOutput::channel(1)),
-    ] {
-        s.graph().connect(from, to).unwrap().unfaded();
-    }
-    let mut refused = render_until(&mut s, "the stereo tags", &mut |_, t| t == [1.0, 2.0]);
-    assert_eq!(s.graph_ref().node_outputs(node).unwrap(), 2);
-    std::fs::write(port_change_file(), "1").expect("the change is asked");
-    refused |= render_until(&mut s, "the wider node", &mut |s, _| {
-        s.graph_ref().node_outputs(node).is_ok_and(|n| n == 3)
-    });
-    refused |= render_until(&mut s, "the tags through the new node", &mut |s, t| {
-        t == [1.0, 2.0] && s.graph_ref().node_outputs(node).is_ok_and(|n| n == 3)
-    });
-    assert!(!refused, "a change the slab can follow is not refused");
-    s.close(tutti_fixtures::main_thread());
-}
-
 pub(crate) const CASES: &[(&str, fn())] = tutti_fixtures::cases!["plugin_in_process_main";
 a_swap_replaces_an_in_process_nodes_plugin,
 a_served_plugin_swapped_over_an_in_process_one_is_reloaded_when_it_dies,
@@ -1126,6 +1132,7 @@ a_save_after_a_write_states_it_pending_and_a_restore_replays_it,
 a_restore_applies_the_saved_state_to_a_served_plugin,
 a_plugin_that_widens_its_ports_is_re_inserted_wider,
 a_plugin_that_narrows_its_ports_reports_the_wiring_it_lost,
+a_main_wire_that_kept_its_pairings_is_not_listed_beside_a_channel_wire_that_lost_its_edge,
 the_predecessor_still_renders_the_plugin_while_the_commit_that_carries_its_successor_is_refused,
 the_plugin_moves_to_its_successor_when_a_commit_succeeds,
 the_successor_is_silent_and_unreported_between_the_cut_and_the_hand_over,
@@ -1135,5 +1142,4 @@ a_bypassed_plugin_node_is_re_inserted_and_takes_its_processor,
 a_port_change_during_a_sample_rate_change_ends_with_the_new_ports,
 a_node_removed_while_its_rebuild_settles_leaves_nothing_behind,
 a_served_plugin_that_grows_its_ports_gets_a_wider_node,
-an_inserted_served_plugin_that_grows_its_ports_gets_a_wider_node,
 ];

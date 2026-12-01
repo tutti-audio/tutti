@@ -6,7 +6,6 @@
 
 use super::plugin_params::Fake;
 use super::{await_tasks, host};
-use std::sync::Arc;
 
 use crate::{MidiMap, PluginParamRefusal, Session, SetRefusal, ValueError, ValueErrorKind};
 use tutti_graph::{ForkByClone, NodeKey};
@@ -49,10 +48,8 @@ fn hosting_reporting() -> (
 ) {
     let invalidate = tutti_plugin_host::InvalidateSink::new();
     let (fake, loaded) = FakePlugin::new();
-    let control: Arc<dyn tutti_plugin_host::MainThreadControl> = Arc::new(loaded);
     let handle = PluginHandle::in_process(
-        Fake::new(),
-        Some(control),
+        Fake::routed(loaded),
         tutti_plugin_types::PluginDescriptor::new("", tutti_plugin_types::PluginClass::Unknown),
         Default::default(),
         Default::default(),
@@ -269,7 +266,7 @@ fn a_redeclared_table_replaces_the_declared_one_and_is_reported_once() {
     ];
     fake.declare_midi_map(&declared);
     invalidate.fire(PluginInvalidation::MidiMap);
-    let out = s.update_on(tutti_fixtures::main_thread());
+    let out = super::update_raw(&mut s, Some(tutti_fixtures::main_thread()));
     let changed = out
         .iter()
         .filter(|e| {
@@ -302,7 +299,7 @@ fn a_redeclared_table_replaces_the_declared_one_and_is_reported_once() {
         ]
     );
 
-    let out = s.update_on(tutti_fixtures::main_thread());
+    let out = super::update_raw(&mut s, Some(tutti_fixtures::main_thread()));
     assert!(
         !out.iter().any(|e| matches!(e, SessionEvent::Plugin(_))),
         "{out:?}"

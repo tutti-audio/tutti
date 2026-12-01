@@ -150,6 +150,36 @@ pub fn write_wav_f32(path: &Path, rate: SampleRate, channels: u16, interleaved: 
     w.finalize().expect("finalize the wav");
 }
 
+/// Sample `i` of the ramp files: distinct per frame, and exactly what an f32 WAV hands back.
+#[must_use]
+pub fn ramp_value(i: usize) -> f32 {
+    (i as f32 + 1.0) * 1e-5
+}
+
+/// Writes a stereo ramp WAV of `frames` at `rate`: [`ramp_value`]`(i)` left and its negation right.
+///
+/// # Panics
+///
+/// As [`write_wav_f32`].
+pub fn write_ramp(path: &Path, rate: SampleRate, frames: usize) {
+    let interleaved: Vec<f32> = (0..frames)
+        .flat_map(|i| [ramp_value(i), -ramp_value(i)])
+        .collect();
+    write_wav_f32(path, rate, 2, &interleaved);
+}
+
+/// Writes a mono WAV of `frames` at `rate`: a unit sine of `period` frames.
+///
+/// # Panics
+///
+/// As [`write_wav_f32`].
+pub fn write_period_sine(path: &Path, rate: SampleRate, period: usize, frames: usize) {
+    let samples: Vec<f32> = (0..frames)
+        .map(|i| (std::f64::consts::TAU * i as f64 / period as f64).sin() as f32)
+        .collect();
+    write_wav_f32(path, rate, 1, &samples);
+}
+
 /// Reads a 32-bit float WAV from `path` into one plane per channel.
 ///
 /// # Panics

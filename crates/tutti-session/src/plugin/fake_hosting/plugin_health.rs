@@ -47,26 +47,16 @@ impl tutti_plugin_types::ParameterCalls for FakeBackend {
     );
 }
 
-impl tutti_plugin_types::InProcessParams for FakeBackend {
-    tutti_plugin_types::no_parameter_rows!(bypassed, property_bypass);
+impl tutti_plugin_types::InProcessCalls for FakeBackend {
+    tutti_plugin_types::no_parameter_rows!(bypassed, property_bypass, render_mode);
 }
 
-impl tutti_plugin_types::AnyThread for FakeBackend {
-    fn save_state(
-        &self,
-        _: tutti_plugin_types::StateUse,
-    ) -> Result<tutti_plugin_types::PluginState, tutti_plugin_types::StateError> {
-        Err(tutti_plugin_types::StateError::NoStateRoute)
-    }
-    fn set_render_mode(&self, _mode: tutti_plugin_types::RenderMode) -> bool {
-        false
-    }
-    fn set_automation_mode(
-        &self,
-        _mode: tutti_plugin_types::AutomationMode,
-    ) -> Result<(), tutti_plugin_types::AutomationModeError> {
-        Err(tutti_plugin_types::AutomationModeError::PluginDead)
-    }
+impl tutti_plugin_types::StateCalls for FakeBackend {
+    tutti_plugin_types::no_state_rows!(save, load, preset);
+}
+
+impl tutti_plugin_types::MainThreadCalls for FakeBackend {
+    tutti_plugin_types::main_calls_via!(none);
 }
 
 impl tutti_plugin_types::Health for FakeBackend {
@@ -82,8 +72,8 @@ impl tutti_plugin_types::Health for FakeBackend {
     fn block_counts(&self) -> tutti_plugin_types::PipelineCounts {
         tutti_plugin_types::PipelineCounts::default()
     }
-    fn refused_edits(&self) -> u64 {
-        0
+    fn refused_edits(&self) -> tutti_units::Losses {
+        tutti_units::Losses::NONE
     }
 
     fn terminate(&self, _reason: tutti_plugin_types::TerminationReason) {}
@@ -92,7 +82,6 @@ impl tutti_plugin_types::Health for FakeBackend {
 fn handle_with(cause: Option<PluginFailure>) -> PluginHandle {
     PluginHandle::in_process(
         Arc::new(FakeBackend { cause }),
-        None,
         tutti_plugin_types::PluginDescriptor::new("", tutti_plugin_types::PluginClass::Unknown),
         Default::default(),
         Default::default(),
@@ -124,7 +113,7 @@ fn session_with(cause: Option<PluginFailure>) -> (Session, NodeKey) {
 /// `Phase::Plugins` at `t0 + ms`: the deaths it reported.
 fn deaths_at(s: &mut Session, t0: Instant, ms: u64) -> Vec<(NodeKey, PluginFailure)> {
     let mut out = Vec::new();
-    s.run_phase(
+    s.run_phase_raw(
         Phase::Plugins,
         PhaseCx::at(t0 + Duration::from_millis(ms)),
         &mut out,
@@ -132,7 +121,7 @@ fn deaths_at(s: &mut Session, t0: Instant, ms: u64) -> Vec<(NodeKey, PluginFailu
     out.into_iter()
         .filter_map(|e| match e {
             SessionEvent::Plugin(PluginEvent {
-                node,
+                key: node,
                 change: PluginChange::Died { cause },
                 ..
             }) => Some((node, cause)),
@@ -312,7 +301,6 @@ fn session_reporting() -> (
     );
     let handle = PluginHandle::in_process(
         Arc::new(FakeBackend { cause: None }),
-        None,
         tutti_plugin_types::PluginDescriptor::new("", tutti_plugin_types::PluginClass::Unknown),
         Default::default(),
         params.clone(),
@@ -338,9 +326,9 @@ fn session_reporting() -> (
 }
 
 /// The plugin events one `Phase::Plugins` reported.
-fn plugin_events(s: &mut Session) -> Vec<PluginEvent> {
+fn plugin_events(s: &mut Session) -> Vec<PluginEvent<NodeKey>> {
     let mut out = Vec::new();
-    s.run_phase(Phase::Plugins, PhaseCx::at(Instant::now()), &mut out);
+    s.run_phase_raw(Phase::Plugins, PhaseCx::at(Instant::now()), &mut out);
     out.into_iter()
         .filter_map(|e| match e {
             SessionEvent::Plugin(event) => Some(event),
@@ -367,7 +355,7 @@ fn a_plugins_own_edit_arrives_as_param_changed() {
     let events = plugin_events(&mut s);
     let changes: Vec<_> = events
         .iter()
-        .inspect(|e| assert_eq!(e.node, node))
+        .inspect(|e| assert_eq!(e.key, node))
         .map(|e| e.change.clone())
         .collect();
     assert!(
@@ -466,7 +454,7 @@ fn a_render_mode_not_applied_arrives_in_the_stream() {
         matches!(
             events.as_slice(),
             [PluginEvent {
-                node: at,
+                key: at,
                 change: PluginChange::RenderModeNotApplied {
                     mode: RenderMode::Offline
                 }
@@ -504,7 +492,7 @@ fn a_graph_that_refuses_the_silent_stand_in_is_reported_and_the_node_is_not_sile
         matches!(
             out.as_slice(),
             [SessionEvent::Plugin(PluginEvent {
-                node,
+                key: node,
                 change: PluginChange::NodeNotSilenced { why: ReplaceRefused::NoSuchNode(missing) },
                 ..
             })] if *node == gone && *missing == gone
@@ -547,7 +535,7 @@ fn a_failed_periodic_snapshot_is_counted() {
         node,
         &token,
         Instant::now(),
-        Err(tutti_plugin_types::StateError::Lost),
+        Err(tutti_plugin_types::StateError::PluginCrashed),
     ));
     assert_eq!(diagnostics(&s), Calls::new(1));
 }

@@ -26,6 +26,33 @@ pub enum ChannelMode {
     MonoPoly,
 }
 
+/// The value of a controller, the channel pressure or the pitch bend: what a
+/// Control Change, a Channel Pressure or a Pitch Bend sets, in MIDI 2.0 resolution.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StateValue {
+    /// A controller's value.
+    Controller {
+        /// The controller.
+        controller: CCNumber,
+        /// Its value.
+        value: ControlValue,
+    },
+    /// The channel pressure.
+    Pressure(ControlValue),
+    /// The pitch bend.
+    Bend(BendValue),
+}
+
+impl From<StateValue> for Voice2 {
+    fn from(value: StateValue) -> Self {
+        match value {
+            StateValue::Controller { controller, value } => Self::control_change(controller, value),
+            StateValue::Pressure(pressure) => Self::ChannelPressure(pressure),
+            StateValue::Bend(bend) => Self::PitchBend(bend),
+        }
+    }
+}
+
 /// One value of a channel's state: what a receiver that joins late has to be told
 /// to sound as the channel does.
 ///
@@ -68,12 +95,12 @@ impl ChannelState {
         Self::Bend,
     ];
 
-    /// The MIDI 2.0 message that sets this state to the value Reset All
-    /// Controllers gives it, or `None` for a state it keeps (exactly those not in
-    /// [`RESET_ALL_CONTROLLERS`](Self::RESET_ALL_CONTROLLERS)): Expression 127 (full
-    /// scale), the other controllers and the pressure 0, the bend centred.
+    /// The value that sets this state as Reset All Controllers does, or `None` for
+    /// a state it keeps (exactly those not in
+    /// [`RESET_ALL_CONTROLLERS`](Self::RESET_ALL_CONTROLLERS)): Expression 127
+    /// (full scale), the other controllers and the pressure 0, the bend centred.
     #[must_use]
-    pub fn reset_value(self) -> Option<Voice2> {
+    pub fn reset_value(self) -> Option<StateValue> {
         if !Self::RESET_ALL_CONTROLLERS.contains(&self) {
             return None;
         }
@@ -84,10 +111,10 @@ impl ChannelState {
                 } else {
                     ControlValue::MIN
                 };
-                Some(Voice2::control_change(controller, value))
+                Some(StateValue::Controller { controller, value })
             }
-            Self::Pressure => Some(Voice2::ChannelPressure(ControlValue::MIN)),
-            Self::Bend => Some(Voice2::PitchBend(BendValue::CENTER)),
+            Self::Pressure => Some(StateValue::Pressure(ControlValue::MIN)),
+            Self::Bend => Some(StateValue::Bend(BendValue::CENTER)),
             Self::Program | Self::Parameter(..) => None,
         }
     }

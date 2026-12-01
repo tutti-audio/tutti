@@ -76,6 +76,8 @@ fn the_border_nodes_process_without_allocating() {
     let mut keys = MidiKeys::new(writer, MidiGroup::FIRST);
     let meter = tutti_timeline::ProjectMeter::default();
     let mut lent_meter = meter.reader();
+    let mut collector = tutti_rt::Collector::new();
+    tutti_rt::Adopt::adopt(&meter, &mut collector);
     ed.insert(
         NodeKey(3),
         "sync",
@@ -120,7 +122,7 @@ fn the_border_nodes_process_without_allocating() {
                 MeterChange::new(Beat::new(0.0), TimeSignature::of(4, 4)),
                 MeterChange::new(Beat::new(0.1), TimeSignature::of(signature.0, signature.1)),
             ]));
-            meter.reclaim();
+            let _ = collector.tick();
         }
         let tempo = Bpm::of(120.0 + f64::from(b % 3) * 10.0);
         let at = Beat::new(f64::from(b) * 512.0 / 24_000.0 + if b % 30 == 0 { 40.0 } else { 0.0 });
@@ -360,6 +362,8 @@ fn an_mpe_mode_change_and_an_mcm_process_without_allocating() {
         MaxBlock::of(Samples::new(512)),
     ));
     let cell = Publisher::new(MpeMode::Disabled);
+    let mut collector = tutti_rt::Collector::new();
+    tutti_rt::Adopt::adopt(&cell, &mut collector);
     ed.insert(
         NodeKey(1),
         "in",
@@ -386,7 +390,7 @@ fn an_mpe_mode_change_and_an_mcm_process_without_allocating() {
         mcm(&mut dev, i as u64 + 1, i % 2 == 1);
         exec.process(512, &t, &[], &mut []);
         reached += out.poll_into(&mut drain);
-        cell.reclaim();
+        let _ = collector.tick();
     }
     // Each block's adoption resets the upper master (channel 15), and every
     // other block's upper MCM resets it again.
@@ -722,6 +726,8 @@ fn the_mpe_transform_node_processes_without_allocating() {
         MaxBlock::of(Samples::new(512)),
     ));
     let cell = Publisher::new(tutti_fixtures::midi::lower_zone(15));
+    let mut collector = tutti_rt::Collector::new();
+    tutti_rt::Adopt::adopt(&cell, &mut collector);
     ed.insert(NodeKey(1), "mpe", common::mpe_transform(Some(&cell)));
     let mut dev = device(&mut ed, 4);
     let mut out = common::sink(&mut ed, 1, &[(1, 0)]);
@@ -756,7 +762,7 @@ fn the_mpe_transform_node_processes_without_allocating() {
         manager(&mut dev, b);
         exec.process(512, &t, &[], &mut []);
         reached += out.poll_into(&mut drain);
-        cell.reclaim();
+        let _ = collector.tick();
     }
     assert!(reached > 50 * 16, "the fan-out reached the port: {reached}");
     assert_eq!(out.dropped(), 0);

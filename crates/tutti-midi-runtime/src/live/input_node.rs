@@ -907,11 +907,11 @@ impl<F: Float> IntoNode<F> for MidiInputNode {
     }
 }
 
-/// Frees what the control side retired and no block holds, without publishing
-/// (the MPE requests a replacement left behind); control thread, from the owner's tick.
-impl tutti_rt::Reclaim for MidiInputControls {
-    fn reclaim(&self) -> usize {
-        self.request.reclaim()
+/// Adopts the MPE request cell, whose replaced requests a collector's tick
+/// frees once no block holds them; control thread, where the owner takes the node.
+impl tutti_rt::Adopt for MidiInputControls {
+    fn adopt(&self, collector: &mut tutti_rt::Collector) {
+        self.request.adopt(collector);
     }
 }
 

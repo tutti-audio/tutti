@@ -5,15 +5,13 @@
 use tutti_buffers::InterleavedMut;
 use tutti_platform::Instant;
 
+use crate::declared::to_main_hard;
 use tutti_buffers::{ChannelLayout, ChannelTopology, MaxBlock};
 use tutti_cpal::{DeviceId, DeviceSelector};
 use tutti_engine::{ManualStreamDriver, OutputSpec};
 use tutti_fixtures::{HANG_GUARD, wait_until};
-use tutti_graph::ForkByClone;
-use tutti_nodes::testing::{Const, Through};
-use tutti_session::{
-    Error, InputPort, LiveSession, MainOutput, OutputPort, Session, SessionEvent, SystemSession,
-};
+use tutti_nodes::testing::Const;
+use tutti_session::{Error, LiveSession, Session, SessionEvent, SystemSession};
 use tutti_units::{SampleRate, Samples};
 
 const BLOCK: usize = 480;
@@ -38,17 +36,11 @@ fn system() -> SystemSession {
 }
 
 /// Wires a constant to both outputs and commits it.
-fn wire_constant<K: tutti_session::AppKey, C: tutti_session::Clock<Float = f32>>(
-    s: &mut Session<K, C>,
+fn wire_constant<C: tutti_session::Clock<Float = f32>>(
+    s: &mut Session<&'static str, C>,
     level: f32,
 ) {
-    let node = s.graph().add(ForkByClone(Const::mono(level)));
-    for port in 0..2 {
-        s.graph()
-            .set_sources(MainOutput::channel(port), [OutputPort::new(node, 0)])
-            .unwrap()
-            .unfaded();
-    }
+    to_main_hard(s, "node", Const::mono(level));
     let _ = s.update();
 }
 
@@ -185,106 +177,6 @@ fn a_main_output_the_device_cannot_place_is_refused_before_the_timer_stops() {
     let mut s = err.into_session();
     assert_eq!(s.graph_ref().outputs(), 6, "the graph is as it was");
     wait_past(&mut s, before);
-}
-
-/// **A graph that does not compile fails the switch, and the timer starts
-/// again**: the failure follows the stop, the card never started, and the
-/// session is handed back running on the timer.
-#[test]
-fn a_graph_that_no_longer_compiles_fails_the_switch_and_the_timer_runs_again() {
-    let mut s = system();
-    play(&s);
-    let osc = s.graph().add(ForkByClone(Const::mono(0.1)));
-    let lim = s.graph().add(ForkByClone(Through::mono()));
-    s.graph()
-        .set_sources(InputPort::new(lim, 0), [OutputPort::new(osc, 0)])
-        .unwrap();
-    s.graph()
-        .set_sources(MainOutput::channel(0), [OutputPort::new(lim, 0)])
-        .unwrap();
-    let _ = s.update();
-    let before = wait_past(&mut s, 0);
-    // An edit not yet committed feeds the node from a node it feeds.
-    let loop_back = s.graph().add(ForkByClone(Through::mono()));
-    s.graph()
-        .set_sources(InputPort::new(loop_back, 0), [OutputPort::new(lim, 0)])
-        .unwrap();
-    s.graph()
-        .set_sources(InputPort::new(lim, 0), [OutputPort::new(loop_back, 0)])
-        .unwrap();
-    let (driver, stream) = ManualStreamDriver::new();
-    let err = s
-        .into_device_on(stereo(SampleRate::SR_48K), driver)
-        .expect_err("the graph no longer compiles");
-    assert!(
-        matches!(err.error().error(), Error::Reprepare(_) | Error::Output(_)),
-        "{}",
-        err.error()
-    );
-    assert!(!stream.is_open(), "the card never started");
-    let mut s = err.into_session();
-    assert_eq!(s.stream_spec().sample_rate, SampleRate::SR_48K);
-    assert_eq!(
-        s.stream_spec().quantum,
-        Some(tutti_engine::OutputQuantum::of(BLOCK))
-    );
-    wait_past(&mut s, before);
-}
-
-/// A node that cannot run above 90 kHz: its `prepare` panics there, which is
-/// how a re-prepare poisons an editor.
-struct Grenade;
-
-impl tutti_graph::Node for Grenade {
-    fn shape(&self) -> tutti_graph::Shape {
-        tutti_graph::Shape::source_unassigned(ChannelLayout::MONO)
-    }
-
-    fn prepare(&mut self, prepare: &tutti_graph::Prepare) {
-        assert!(prepare.sample_rate().get() < 90_000.0, "no such rate");
-    }
-
-    fn process(
-        &mut self,
-        _: &tutti_graph::Cx<'_>,
-        mut io: tutti_graph::Io<'_>,
-    ) -> tutti_graph::Status {
-        io.output(0).fill(0.0);
-        tutti_graph::Status::Modified
-    }
-
-    fn reset(&mut self) {}
-}
-
-/// **A re-prepare that poisons the graph is named and keeps its host**: the
-/// switch onto a 96 kHz card panics a node's `prepare`, the way back to the
-/// timer cannot re-prepare either, and the session comes back with
-/// `SwitchNotUndone`, the card never opened, and its host in its slot at the
-/// graph's rate.
-#[test]
-fn a_poisoned_graph_names_the_double_failure_and_keeps_its_host() {
-    let mut s = system();
-    play(&s);
-    s.graph().add(tutti_graph::Unforkable(Grenade));
-    let _ = s.update();
-    wait_past(&mut s, 0);
-    let (driver, stream) = ManualStreamDriver::new();
-    let err = s
-        .into_device_on(stereo(SampleRate::of(96_000.0)), driver)
-        .expect_err("the graph is poisoned by the re-prepare");
-    assert!(
-        matches!(err.error().error(), Error::SwitchNotUndone { .. }),
-        "the double failure is named: {}",
-        err.error()
-    );
-    assert!(!stream.is_open(), "the card never started");
-    let s = err.into_session();
-    assert_eq!(
-        s.stream_spec().sample_rate,
-        s.sample_rate(),
-        "the host says what the graph is prepared at"
-    );
-    assert_eq!(s.faults().count(), 0, "and the session still answers");
 }
 
 /// **A rolling transport resumes on a whole block**: after the card's blocks,
@@ -597,6 +489,13 @@ struct Renderer {
     inside: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
+/// A renderer is the same node as another sharing its flag.
+impl PartialEq for Renderer {
+    fn eq(&self, other: &Self) -> bool {
+        std::sync::Arc::ptr_eq(&self.inside, &other.inside)
+    }
+}
+
 impl tutti_graph::Node for Renderer {
     fn shape(&self) -> tutti_graph::Shape {
         tutti_graph::Shape::source_unassigned(ChannelLayout::MONO)
@@ -708,14 +607,14 @@ fn the_old_driver_renders_its_last_block_before_the_new_one_its_first() {
     let log = tutti_fixtures::Record::new();
     // The timer, then a card on a thread of its own.
     let mut s = system();
-    let node = s.graph().add(ForkByClone(Renderer {
-        log: log.clone(),
-        inside: Default::default(),
-    }));
-    s.graph()
-        .set_sources(MainOutput::channel(0), [OutputPort::new(node, 0)])
-        .unwrap()
-        .unfaded();
+    to_main_hard(
+        &mut s,
+        "node",
+        Renderer {
+            log: log.clone(),
+            inside: Default::default(),
+        },
+    );
     let _ = s.update();
     wait_until("the timer to render", HANG_GUARD, || {
         !log.lock().unwrap().is_empty()

@@ -76,6 +76,33 @@ fn fork_of(source: &dyn tutti_graph::ForkSource, rate: f64) -> Box<dyn Node> {
 }
 
 /// A mono source config over `wave`, placed from beat 0.
+/// `n` one-frame ticks of `node` with the playhead one sample on from each, and the loudest
+/// output among them.
+fn drive(node: &mut dyn Node, transport: &MockTransport, n: usize) -> f32 {
+    let mut peak = 0.0f32;
+    let mut out = [0.0f32; 1];
+    for _ in 0..n {
+        tick(node, transport, SR, &mut out);
+        transport.advance(1, SampleRate::of(SR));
+        peak = peak.max(out[0].abs());
+    }
+    peak
+}
+
+/// `len` frames of a 3 kHz sine at [`SR`], silent from the middle on when `silent_second_half`.
+fn tone_wave(len: usize, silent_second_half: bool) -> Arc<Wave> {
+    let data: Vec<f32> = (0..len)
+        .map(|i| {
+            if silent_second_half && i >= len / 2 {
+                0.0
+            } else {
+                0.5 * (((std::f64::consts::TAU * 3000.0 * i as f64 / SR).sin()) as f32)
+            }
+        })
+        .collect();
+    Arc::new(Wave::from_mono(SampleRate::of(SR), Mono::new(&data)))
+}
+
 fn mono_placed(wave: Arc<Wave>) -> MemorySourceConfig<f32> {
     source_config(
         wave,
@@ -353,16 +380,7 @@ fn a_transport_seek_flushes_stretch_state() {
 
     // Loud first half at 3 kHz (a real signal — the vocoder needs a changing
     // input to synthesise from), exactly silent second half.
-    let data: Vec<f32> = (0..LEN)
-        .map(|i| {
-            if i < LEN / 2 {
-                0.5 * (((std::f64::consts::TAU * 3000.0 * i as f64 / SR).sin()) as f32)
-            } else {
-                0.0
-            }
-        })
-        .collect();
-    let wave = Arc::new(Wave::from_mono(SampleRate::of(SR), Mono::new(&data)));
+    let wave = tone_wave(LEN, true);
 
     let transport = MockTransport::rolling(Beat::new(SILENT_BEAT), Bpm::of(120.0));
     let mut unit = pool_over(
@@ -384,23 +402,12 @@ fn a_transport_seek_flushes_stretch_state() {
     // moves — a frozen playhead would make every frame re-derive the same
     // position, so the source would emit a constant and the vocoder would
     // have nothing to synthesise from.
-    let drive = |unit: &mut VoicePool<f32>, n: usize| {
-        let mut peak = 0.0f32;
-        let mut out = [0.0f32; 1];
-        for _ in 0..n {
-            tick(unit, &transport, SR, &mut out);
-            transport.advance(1, SampleRate::of(SR));
-            peak = peak.max(out[0].abs());
-        }
-        peak
-    };
-
     // Settle in the silent half: whatever the filter emits here is the floor.
-    drive(&mut unit, 8192);
+    drive(&mut unit, &transport, 8192);
 
     // Seek backwards into the loud half and prime the filter with it.
     transport.set_beat(Beat::new(LOUD_BEAT));
-    let loud = drive(&mut unit, 8192);
+    let loud = drive(&mut unit, &transport, 8192);
     assert!(
         loud > 0.05,
         "the loud half should be audible after seeking into it; peak {loud}"
@@ -409,7 +416,7 @@ fn a_transport_seek_flushes_stretch_state() {
     // Seek back into the silent half. The source is silent from this playhead
     // on, so anything above the floor is stale.
     transport.set_beat(Beat::new(SILENT_BEAT));
-    let after_seek = drive(&mut unit, 2048);
+    let after_seek = drive(&mut unit, &transport, 2048);
 
     assert!(
         after_seek < 0.01,
@@ -428,23 +435,13 @@ fn a_transport_seek_flushes_stretch_state() {
 /// other assertion on this path checks only that output is non-zero.
 #[test]
 fn a_transport_seek_flushes_a_standalone_voice_node() {
-    const SR: f64 = 44_100.0;
     const LEN: usize = 441_000;
     // Beat 30 is source frame 330 750 at 2x, in the silent half: see the
     // pool's test above.
     const LOUD_BEAT: f64 = 2.0;
     const SILENT_BEAT: f64 = 30.0;
 
-    let data: Vec<f32> = (0..LEN)
-        .map(|i| {
-            if i < LEN / 2 {
-                0.5 * (((std::f64::consts::TAU * 3000.0 * i as f64 / SR).sin()) as f32)
-            } else {
-                0.0
-            }
-        })
-        .collect();
-    let wave = Arc::new(Wave::from_mono(SampleRate::of(SR), Mono::new(&data)));
+    let wave = tone_wave(LEN, true);
 
     let transport = MockTransport::rolling(Beat::new(SILENT_BEAT), Bpm::of(120.0));
     let sampler = mono_placed(wave);
@@ -460,28 +457,17 @@ fn a_transport_seek_flushes_a_standalone_voice_node() {
         "test is vacuous unless the stretch path is live"
     );
 
-    let drive = |node: &mut VoiceNode<f32>, n: usize| {
-        let mut peak = 0.0f32;
-        let mut out = [0.0f32; 1];
-        for _ in 0..n {
-            tick(node, &transport, SR, &mut out);
-            transport.advance(1, SampleRate::of(SR));
-            peak = peak.max(out[0].abs());
-        }
-        peak
-    };
-
-    drive(&mut node, 8192);
+    drive(&mut node, &transport, 8192);
 
     transport.set_beat(Beat::new(LOUD_BEAT));
-    let loud = drive(&mut node, 8192);
+    let loud = drive(&mut node, &transport, 8192);
     assert!(
         loud > 0.05,
         "the loud half should be audible after seeking into it; peak {loud}"
     );
 
     transport.set_beat(Beat::new(SILENT_BEAT));
-    let after_seek = drive(&mut node, 2048);
+    let after_seek = drive(&mut node, &transport, 2048);
     assert!(
         after_seek < 0.01,
         "a standalone VoiceNode leaked pre-seek audio across a transport \
@@ -502,10 +488,7 @@ fn continuous_playback_does_not_flush_a_standalone_voice_node() {
     const SR: f64 = 44_100.0;
     const LEN: usize = 441_000;
 
-    let data: Vec<f32> = (0..LEN)
-        .map(|i| 0.5 * (((std::f64::consts::TAU * 3000.0 * i as f64 / SR).sin()) as f32))
-        .collect();
-    let wave = Arc::new(Wave::from_mono(SampleRate::of(SR), Mono::new(&data)));
+    let wave = tone_wave(LEN, false);
 
     let transport = MockTransport::rolling(Beat::new(1.0), Bpm::of(120.0));
     let sampler = mono_placed(wave);
@@ -805,10 +788,7 @@ fn continuous_playback_does_not_flush_the_stretch_filter() {
 
     // Steady 3 kHz throughout: any dropout is the filter being reset, not the
     // material.
-    let data: Vec<f32> = (0..LEN)
-        .map(|i| 0.5 * (((std::f64::consts::TAU * 3000.0 * i as f64 / SR).sin()) as f32))
-        .collect();
-    let wave = Arc::new(Wave::from_mono(SampleRate::of(SR), Mono::new(&data)));
+    let wave = tone_wave(LEN, false);
 
     let transport = MockTransport::rolling(Beat::new(1.0), Bpm::of(120.0));
     let mut unit = pool_over(
@@ -1260,9 +1240,14 @@ fn stream_config(
     region: u64,
     port: &crate::streamer::StreamerPort<f32>,
 ) -> VoiceNodeConfig<f32, Streamed> {
+    config_over(region, stream_of(region, port))
+}
+
+/// The streamed config over `stream` of `region`, at unity gain.
+fn config_over(region: u64, stream: crate::StreamHandle<f32>) -> VoiceNodeConfig<f32, Streamed> {
     VoiceNodeConfig::streaming(
         streaming_voice_of(region),
-        stream_of(region, port),
+        stream,
         Amplitude::UNITY,
         StretchFactor::UNITY,
         Cents::new(0.0),
@@ -1270,21 +1255,41 @@ fn stream_config(
     .expect("a stereo voice at unity gain")
 }
 
-/// Reads the stream the table's row at `key` holds: its loop and direction cells.
-fn held<R>(
-    controls: &VoicePoolControls<f32>,
-    key: SlotId,
-    read: impl FnOnce(&crate::StreamHandle<f32>) -> R,
-) -> R {
-    let table = controls.current();
-    let (_, row) = table
-        .rows()
-        .iter()
-        .find(|(held, _)| *held == key)
-        .expect("the table has the row");
-    let stream = row.stream().expect("a streamed row");
-    let stream = stream.lock();
-    read(&stream)
+/// The cells a stream is asked through: its loop and direction.
+type Asked = (
+    crate::ControlCell<Option<crate::Loop>>,
+    crate::ControlCell<PlayDirection>,
+);
+
+/// The streamed config over stream `region` on `port`, and the cells its
+/// stream is asked through.
+fn stream_config_asked(
+    region: u64,
+    port: &crate::streamer::StreamerPort<f32>,
+) -> (VoiceNodeConfig<f32, Streamed>, Asked) {
+    let stream = stream_of(region, port);
+    let asked = (
+        stream.looping_cell().clone(),
+        stream.direction_cell().clone(),
+    );
+    (config_over(region, stream), asked)
+}
+
+/// A pool of one streamed row at slot 3 looped over `0..64`, its table then replaced by the same
+/// row looped over `0..32`; the stream's cells come back with it.
+fn pool_with_loop_replaced(
+    port: &crate::streamer::StreamerPort<f32>,
+) -> (VoicePool<f32>, VoicePoolControls<f32>, Asked) {
+    let (row, asked) = stream_config_asked(1, port);
+    let (pool, controls) = controlled_pool(pool_over(
+        2,
+        vec![(3, row.clone().looped(loop_frames(0, 64, 0)).into())],
+    ));
+    controls.replace(&table_of(
+        2,
+        vec![(3, row.looped(loop_frames(0, 32, 0)).into())],
+    ));
+    (pool, controls, asked)
 }
 
 /// A loop the table asks of a streamed row is published to the stream's loop
@@ -1293,24 +1298,13 @@ fn held<R>(
 #[test]
 fn a_loop_written_to_the_table_is_published_to_the_stream() {
     let (port, _streamer) = test_streamer(4);
-    let id = SlotId(3);
-    let row = stream_config(1, &port);
-    let (mut pool, controls) = controlled_pool(pool_over(
+    let (mut pool, controls, (looping, _)) = pool_with_loop_replaced(&port);
+    assert_eq!(
+        looping.seq(),
         2,
-        vec![(3, row.clone().looped(loop_frames(0, 64, 0)).into())],
-    ));
-    controls.replace(&table_of(
-        2,
-        vec![(3, row.looped(loop_frames(0, 32, 0)).into())],
-    ));
-    held(&controls, id, |stream| {
-        assert_eq!(
-            stream.looping_cell().seq(),
-            2,
-            "the config's loop, then the replacement's"
-        );
-        assert_eq!(stream.loop_(), Some(loop_frames(0, 32, 0)));
-    });
+        "the config's loop, then the replacement's"
+    );
+    assert_eq!(*looping.current(), Some(loop_frames(0, 32, 0)));
     one_block(&mut pool);
     assert_eq!(controls.drops(), PoolDrops::default());
 }
@@ -1321,19 +1315,10 @@ fn a_loop_written_to_the_table_is_published_to_the_stream() {
 #[test]
 fn a_block_publishes_nothing_to_the_stream() {
     let (port, _streamer) = test_streamer(8);
-    let id = SlotId(3);
-    let row = stream_config(1, &port);
-    let (mut pool, controls) = controlled_pool(pool_over(
-        2,
-        vec![(3, row.clone().looped(loop_frames(0, 64, 0)).into())],
-    ));
-    controls.replace(&table_of(
-        2,
-        vec![(3, row.looped(loop_frames(0, 32, 0)).into())],
-    ));
-    let seq = held(&controls, id, |s| s.looping_cell().seq());
+    let (mut pool, controls, (looping, _)) = pool_with_loop_replaced(&port);
+    let seq = looping.seq();
     one_block(&mut pool);
-    assert_eq!(held(&controls, id, |s| s.looping_cell().seq()), seq);
+    assert_eq!(looping.seq(), seq);
     assert_eq!(controls.drops(), PoolDrops::default());
 }
 
@@ -1343,14 +1328,13 @@ fn a_block_publishes_nothing_to_the_stream() {
 #[test]
 fn a_direction_written_to_the_table_reaches_the_stream() {
     let (port, _streamer) = test_streamer(8);
-    let id = SlotId(2);
-    let row = stream_config(1, &port);
+    let (row, (_, direction)) = stream_config_asked(1, &port);
     let (mut pool, controls) = controlled_pool(pool_over(
         2,
         vec![(2, row.clone().direction(PlayDirection::Reverse).into())],
     ));
     assert_eq!(
-        held(&controls, id, |s| s.direction()),
+        *direction.current(),
         PlayDirection::Reverse,
         "the config's direction"
     );
@@ -1359,7 +1343,7 @@ fn a_direction_written_to_the_table_reaches_the_stream() {
         vec![(2, row.direction(PlayDirection::Forward).into())],
     ));
     assert_eq!(
-        held(&controls, id, |s| s.direction()),
+        *direction.current(),
         PlayDirection::Forward,
         "the replacement's"
     );

@@ -7,13 +7,14 @@ use crate::bounced::bounced;
 use std::sync::Arc;
 use tutti_buffers::Interleaved;
 use tutti_fixtures::WavePlanes;
-use tutti_sampler::testing::{free_source, placed_config};
+use tutti_sampler::testing::{free_config, placed_config, source_config};
 use tutti_session::ToMemory;
 
+use crate::declared::declare_hard;
 use tutti_buffers::ChannelLayout;
 use tutti_buffers::Wave;
-use tutti_sampler::{Clip, Loop, SlotId, VoiceNodeConfig, VoicePool, VoicePoolConfig};
-use tutti_session::{Bounce, BounceTail, MainOutput, Range, Session};
+use tutti_sampler::{Loop, SlotId, VoiceNodeConfig, VoicePoolConfig, VoiceWindow};
+use tutti_session::{Bounce, BounceTail, NodeDecl, Range, Session};
 use tutti_units::{Beat, PlaybackRate, SampleRate, Samples, Seconds};
 
 const RATE: f64 = 48_000.0;
@@ -58,10 +59,13 @@ fn length_of(session: &mut Session, seconds: f64) -> usize {
 #[test]
 fn a_placed_clip_adds_no_tail_to_the_range() {
     let mut session = session();
-    let clip = session
-        .graph()
-        .add(Clip::new(constant(2 * RATE as usize, 0.25)).expect("a placeable wave"));
-    session.graph().connect(clip, MainOutput).unwrap().unfaded();
+    let clip = VoiceNodeConfig::placed(source_config(
+        constant(2 * RATE as usize, 0.25),
+        ChannelLayout::MONO,
+        Some(VoiceWindow::from(Beat::new(0.0))),
+    ))
+    .expect("a finite gain and a nonempty width");
+    declare_hard(&mut session, NodeDecl::new("node", clip));
     assert_eq!(length_of(&mut session, 1.0), RATE as usize);
 }
 
@@ -74,15 +78,12 @@ fn a_free_running_voice_rings_out_its_wave() {
     let frames = 12_000;
     let at = |speed: f64, looped: Option<Loop>| {
         let mut session = session();
-        let mut source = free_source(constant(frames, 0.25));
-        source.set_speed(PlaybackRate::clamped(speed));
-        source.set_loop(looped);
-        let voice = session.graph().add(source);
-        session
-            .graph()
-            .connect(voice, MainOutput)
-            .unwrap()
-            .unfaded();
+        let source = free_config(constant(frames, 0.25)).speed(PlaybackRate::clamped(speed));
+        let config = match looped {
+            Some(looped) => source.looped(looped),
+            None => source,
+        };
+        declare_hard(&mut session, NodeDecl::new("node", config));
         length_of(&mut session, 1.0)
     };
     let second = RATE as usize;
@@ -91,14 +92,10 @@ fn a_free_running_voice_rings_out_its_wave() {
 
     let looped = Loop::new(Samples::new(0)..Samples::new(frames)).expect("a loop");
     let mut session = session();
-    let mut source = free_source(constant(frames, 0.25));
-    source.set_loop(Some(looped));
-    let voice = session.graph().add(source);
-    session
-        .graph()
-        .connect(voice, MainOutput)
-        .unwrap()
-        .unfaded();
+    declare_hard(
+        &mut session,
+        NodeDecl::new("node", free_config(constant(frames, 0.25)).looped(looped)),
+    );
     let cap = Seconds::new(0.5);
     let bounce = Bounce::new()
         .main_output(ToMemory::new())
@@ -124,9 +121,13 @@ fn a_pool_built_with_its_voices_bounces_them() {
     );
     let row = VoiceNodeConfig::placed(source).expect("a finite gain and a nonempty width");
     let config = VoicePoolConfig::new(ChannelLayout::STEREO).expect("a stereo pool");
-    let pool = VoicePool::from(config.row(SlotId(1), row).expect("a row in the table"));
-    let pool = session.graph().add(pool);
-    session.graph().connect(pool, MainOutput).unwrap().unfaded();
+    declare_hard(
+        &mut session,
+        NodeDecl::new(
+            "node",
+            config.row(SlotId(1), row).expect("a row in the table"),
+        ),
+    );
 
     let bounce = Bounce::new()
         .main_output(ToMemory::new())

@@ -11,11 +11,11 @@ use std::future::Future;
 use std::pin::pin;
 use std::task::{Context, Poll, Waker};
 
+use crate::declared::to_main_hard;
 use tutti_buffers::ChannelLayout;
 use tutti_buffers::InterleavedMut;
-use tutti_graph::ForkByClone;
 use tutti_nodes::testing::Const;
-use tutti_session::{CloseError, MainOutput, OutputPort, Session};
+use tutti_session::{CloseError, Session};
 use tutti_units::{SampleRate, Samples};
 
 /// An offline one-output session playing a constant 0.25.
@@ -27,11 +27,7 @@ fn session() -> Session {
         .block_dates(tutti_session::BlockDates::Frames)
         .build()
         .expect("builds");
-    let dc = s.graph().add(ForkByClone(Const::mono(0.25)));
-    s.graph()
-        .set_sources(MainOutput::channel(0), [OutputPort::new(dc, 0)])
-        .unwrap()
-        .unfaded();
+    to_main_hard(&mut s, "dc", Const::mono(0.25));
     let _ = s.update();
     s
 }

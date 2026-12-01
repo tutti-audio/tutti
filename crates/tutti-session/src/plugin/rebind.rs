@@ -16,7 +16,7 @@
 //! the new node, and the record follows the new node's controls.
 //!
 //! The wiring to the ports the new shape keeps stays, and the wiring to the
-//! ports it lacks is reported as [`SessionEvent::Unwired`] by the update that
+//! ports it lacks is reported, by the declared wires it cost, as [`SessionEvent::Unwired`] by the update that
 //! commits the swap. The plugin keeps running. Its Processor is recalled at the
 //! move, returned by the node it replaces at that node's next block (or when
 //! the node is dropped, which hands it back unstopped for the pump to stop), and lent to the new node at
@@ -81,7 +81,7 @@ impl<K: crate::AppKey, C: Clock<Float = f32>> Session<K, C> {
     pub(crate) fn rebind_plugins(
         &mut self,
         main: Option<MainThreadMarker>,
-        out: &mut Vec<SessionEvent>,
+        out: &mut Vec<SessionEvent<NodeKey>>,
     ) {
         let nodes: Vec<NodeKey> = self
             .graph
@@ -114,7 +114,7 @@ impl<K: crate::AppKey, C: Clock<Float = f32>> Session<K, C> {
         node: NodeKey,
         state: RebindState,
         main: Option<MainThreadMarker>,
-        out: &mut Vec<SessionEvent>,
+        out: &mut Vec<SessionEvent<NodeKey>>,
     ) -> RebindState {
         let (rebinder, laid_out) = match &state {
             RebindState::Staged(_) => {
@@ -201,16 +201,21 @@ impl<K: crate::AppKey, C: Clock<Float = f32>> Session<K, C> {
         } = staged;
         commit.commit(main);
         // The record follows the node that holds the Processor.
-        if let (Some(hosted), Some(controls)) = (self.graph.plugins.get_mut(&node), controls) {
-            hosted.set_node(controls);
+        if self.graph.plugins.contains_key(&node)
+            && let Some(controls) = controls
+        {
+            self.graph.adopt(&controls.meter());
+            if let Some(hosted) = self.graph.plugins.get_mut(&node) {
+                hosted.set_node(controls);
+            }
         }
         RebindState::Settling { rebinder, laid_out }
     }
 }
 
-fn refused(node: NodeKey, why: PortsRefusal) -> SessionEvent {
+fn refused(node: NodeKey, why: PortsRefusal) -> SessionEvent<NodeKey> {
     SessionEvent::Plugin(PluginEvent {
-        node,
+        key: node,
         change: PluginChange::PortsRefused { why },
     })
 }

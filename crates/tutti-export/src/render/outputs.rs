@@ -338,11 +338,11 @@ fn check_feed<T, F: Float>(
         return Err(RenderError::UnsupportedChannels);
     }
     if let Feed::Tap { reader, lanes } = placed.output.feed()
-        && reader.layout() != lanes.layout()
+        && reader.layout() != lanes.width()
     {
         return Err(target_error(TargetError::Lanes {
             lanes: reader.layout(),
-            placement: lanes.layout(),
+            declared: lanes.width(),
         }));
     }
     Ok(())
@@ -421,9 +421,9 @@ fn open_lane<F: FftFloat>(
     let (fold, tap) = match feed {
         Feed::MainOutput => (src.fold_onto(&channels)?, None),
         Feed::Tap { reader, lanes } => {
-            let width = lanes.layout();
+            let width = lanes.width();
             let fold = channels
-                .fold_from(usize::from(width.count()), &lanes.channel_set())
+                .fold_from(usize::from(width.count()), &lanes)
                 .map_err(|e| match e {
                     RenderError::InvalidConfig(ConfigError::Placement(why)) => {
                         RenderError::Target {

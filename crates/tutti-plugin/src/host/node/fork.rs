@@ -280,9 +280,11 @@ impl ServedFork {
         } else {
             None
         };
-        let state = live
-            .audio()
-            .save_state(StateUse::Duplicate)
+        // Waited for on the fork's own thread: the state follows the writes
+        // flushed above it on the bridge's FIFO, and a lane that ended
+        // unanswered is a plugin that is gone.
+        let state = futures_lite::future::block_on(live.audio().save_state(StateUse::Duplicate))
+            .unwrap_or(Err(tutti_plugin_types::StateError::PluginCrashed))
             .map_err(PluginForkError::SaveState)?;
         // The writes the state may not hold (the host's no block has applied and
         // the server's own control's), stated beside it: the fork is written
@@ -407,7 +409,7 @@ impl Capture {
             // would live, which is not an error (`Features::RENDER_MODE`).
             let served = fork.served.clone();
             let _ = fork.live.announce_render_mode(RenderMode::Offline, |mode| {
-                tutti_plugin_types::AnyThread::set_render_mode(&served, mode)
+                tutti_plugin_types::OutOfProcessCalls::tell_render_mode(&served, mode)
             });
             // Not pinned end to end here: the out-of-process reference
             // plugin is CLAP, which has no system-time field. The in-process

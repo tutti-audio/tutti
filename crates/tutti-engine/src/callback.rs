@@ -12,7 +12,7 @@
 //! [`StreamDriver`](crate::StreamDriver) as who calls it and on what thread, and
 //! [`RunningStream`](crate::RunningStream) the handle whose drop is the stop.
 //!
-//! [`OutputBlock::render_with`] is **not a second implementation of the
+//! [`OutputBlock::render`] is **not a second implementation of the
 //! callback**: a device driver's closure body is one call to it, and a manual
 //! driver calls the identical method.
 //!
@@ -84,7 +84,7 @@ impl<F: Float> AudioCallbackState<F> {
 ///
 /// If a node, the executor or the engine panics, the panic propagates from
 /// here: this function is not a guard. A stream's callback runs it through
-/// [`OutputBlock::render_with`], which catches the panic, writes silence and
+/// [`OutputBlock::render`], which catches the panic, writes silence and
 /// stops rendering (see there); a caller on a thread of its own that a C frame
 /// called must do the same.
 #[inline]
@@ -107,7 +107,7 @@ fn process_audio_at<F: Float>(
 ///
 /// Every buffer here is allocated in [`OutputBlock::new`], on the control
 /// thread, and never resized: the tail of a callback larger than [`MAX_FRAMES`]
-/// is silenced in [`render_with`](OutputBlock::render_with) and counted in
+/// is silenced in [`render`](OutputBlock::render) and counted in
 /// [`BlockCounts::truncated`](crate::BlockCounts::truncated) rather than
 /// reallocating on the audio thread.
 pub struct OutputBlock<F: Float = f32> {
@@ -126,7 +126,7 @@ pub struct OutputBlock<F: Float = f32> {
     last_rendered_frames: Option<Samples>,
     /// Where each callback's size goes for the control side to read.
     frames: Arc<CallbackFrames>,
-    /// Where each callback's reported delay goes ([`render_delayed_with`](Self::render_delayed_with)).
+    /// Where each callback's reported delay goes ([`render_delayed`](Self::render_delayed)).
     latency: Arc<StreamLatency>,
     /// Where a panic of the render is recorded.
     faults: Arc<StreamFaults>,
@@ -220,23 +220,6 @@ impl<F: Float> OutputBlock<F> {
         self.last_rendered_frames
     }
 
-    /// [`render_with`](Self::render_with), first recording the delay the
-    /// callback's timestamp reports between now and when this block plays
-    /// (`None`: the backend gave none, which clears the reading). A stream
-    /// driver whose buffer is not a [`Sample`] format (offset-binary unsigned)
-    /// calls this with what its backend stamped; wait-free like `render_with`.
-    /// A [`Sample`] format goes through [`render_delayed`](Self::render_delayed).
-    #[inline]
-    pub fn render_delayed_with<T: Copy>(
-        &mut self,
-        data: &mut [T],
-        delay: Option<Duration>,
-        convert: impl Fn(F) -> T,
-    ) {
-        self.latency.record(delay);
-        self.render_with(data, convert);
-    }
-
     /// [`render`](Self::render), first recording the delay the callback's
     /// timestamp reports between now and when this block plays (`None`: the
     /// backend gave none, which clears the reading). A stream driver calls this
@@ -247,28 +230,15 @@ impl<F: Float> OutputBlock<F> {
         self.render(data);
     }
 
-    /// [`render_with`](Self::render_with) into a device buffer of a
-    /// [`Sample`] format: each rendered sample is converted by the rule in
-    /// [`Sample`] ([`tutti_buffers::convert`]), a float to an integer rounding
-    /// and holding at the format's range, and a block shorter than `data`
-    /// leaves the rest silent.
-    #[inline]
-    pub fn render<S: Sample>(&mut self, data: &mut [S]) {
-        self.render_stamped(data, None, S::SILENCE, write_converted);
-    }
-
-    /// Render one block and write it to `data`, each sample made from the
-    /// rendered sample by `convert` (the driver's sample format).
+    /// Renders one block into a device buffer of a [`Sample`] format: each
+    /// rendered sample is converted by the rule in [`Sample`]
+    /// ([`tutti_buffers::convert`]), a float to an integer rounding and holding
+    /// at the format's range, and a block shorter than `data` leaves the rest
+    /// silent.
     ///
-    /// This is the entire output callback for a buffer that is not a
-    /// [`Sample`] format (the offset-binary unsigned ones, which no `Sample`
-    /// is); a [`Sample`] format goes through [`render`](Self::render), the one
-    /// conversion rule. A device driver calls it with
-    /// whatever buffer the backend handed over; a manual driver calls it with a
-    /// buffer of the caller's choosing. `convert` is the driver's one
-    /// conversion from the graph's format to its device's type; it runs
-    /// on the audio thread, so it does not allocate, lock or wait, and it maps
-    /// `0.0` to the format's silence.
+    /// This is the entire output callback: a device driver calls it with
+    /// whatever buffer the backend handed over, and a manual driver calls it
+    /// with a buffer of the caller's choosing.
     ///
     /// # Panics in the render
     ///
@@ -288,19 +258,15 @@ impl<F: Float> OutputBlock<F> {
     /// Runs on the audio thread. Must not allocate, lock, or block, which
     /// `tests/no_alloc/block_no_alloc.rs` gates.
     #[inline]
-    pub fn render_with<T: Copy>(&mut self, data: &mut [T], convert: impl Fn(F) -> T) {
-        let silence = convert(F::ZERO);
-        self.render_stamped(data, None, silence, |mix, data| {
-            write_mapped(mix, data, &convert, silence);
-        });
+    pub fn render<S: Sample>(&mut self, data: &mut [S]) {
+        self.render_stamped(data, None);
     }
 
-    /// [`render_delayed_with`](Self::render_delayed_with) into a [`Sample`]
-    /// buffer ([`render`](Self::render)) for a block due at `os_ns`, a
+    /// [`render_delayed`](Self::render_delayed) for a block due at `os_ns`, a
     /// [`monotonic_ns`](tutti_platform::monotonic_ns) reading: the block clock dates
     /// the block by it, not by the time the render began
     /// ([`Engine::process_at`]). A driver that renders to a schedule calls this
-    /// with the block's deadline. Wait-free like `render_with`, with the same
+    /// with the block's deadline. Wait-free like `render`, with the same
     /// panic latch.
     #[inline]
     pub(crate) fn render_at<S: Sample>(
@@ -310,40 +276,28 @@ impl<F: Float> OutputBlock<F> {
         delay: Option<Duration>,
     ) {
         self.latency.record(delay);
-        self.render_stamped(data, Some(os_ns), S::SILENCE, write_converted);
+        self.render_stamped(data, Some(os_ns));
     }
 
-    /// Renders one block, guarded, and hands the rendered mix and the device
-    /// buffer to `write`, which fills all of `data`.
+    /// Renders one block, guarded, and writes it to all of `data`.
     #[inline]
-    fn render_stamped<T: Copy>(
-        &mut self,
-        data: &mut [T],
-        stamp: Option<i64>,
-        silence: T,
-        write: impl FnOnce(Interleaved<'_, F>, &mut [T]),
-    ) {
+    fn render_stamped<S: Sample>(&mut self, data: &mut [S], stamp: Option<i64>) {
         // The fuse leaves the block for the call, so the body can borrow the
         // block whole: a move of one flag, back before anything reads it.
         let fuse = core::mem::take(&mut self.fuse);
-        let rendered = fuse.run(|| self.render_unguarded(data, stamp, write));
+        let rendered = fuse.run(|| self.render_unguarded(data, stamp));
         self.fuse = fuse;
         match rendered {
             Fused::Ran(()) => {}
             Fused::Blew => {
-                data.fill(silence);
+                data.fill(S::SILENCE);
                 self.faults.record_panic("the output callback panicked");
             }
-            Fused::Blown => data.fill(silence),
+            Fused::Blown => data.fill(S::SILENCE),
         }
     }
 
-    fn render_unguarded<T: Copy>(
-        &mut self,
-        data: &mut [T],
-        stamp: Option<i64>,
-        write: impl FnOnce(Interleaved<'_, F>, &mut [T]),
-    ) {
+    fn render_unguarded<S: Sample>(&mut self, data: &mut [S], stamp: Option<i64>) {
         // The mix buffer never grows. A backend that hands a larger buffer than
         // the stream opened with gets its head rendered and its tail silence,
         // and the engine counts the callback (`BlockCounts::truncated`).
@@ -371,7 +325,7 @@ impl<F: Float> OutputBlock<F> {
             Some(os_ns) => process_audio_at(&self.state, &mut mix, os_ns),
             None => process_audio(&self.state, &mut mix),
         }
-        write(mix.as_interleaved(), data);
+        write_converted(mix.as_interleaved(), data);
     }
 }
 
@@ -391,30 +345,4 @@ fn write_converted<F: Float, S: Sample>(mix: Interleaved<'_, F>, data: &mut [S])
         head.fill(S::SILENCE);
     }
     tail.fill(S::SILENCE);
-}
-
-/// Writes the rendered `mix` to the head of `data`, each sample made by
-/// `convert`, and the tail past the rendered frames `silence`.
-///
-/// `data` stays a bare `&mut [T]`: `T` is whatever the backend's buffer holds,
-/// including offset-binary unsigned formats that no `tutti_buffers::Sample`
-/// is, so `InterleavedMut` cannot describe every destination, and the
-/// driver's own conversion is the one rule applied. The vocabulary stops at
-/// the backend's buffer, as it does at the C ABI and wire boundaries.
-///
-/// Private on purpose: it is reached through [`OutputBlock::render_with`], which
-/// is how a driver reaches it. A parallel public conversion helper would be a
-/// second implementation of the matrix under test.
-#[inline]
-fn write_mapped<F: Float, T: Copy>(
-    mix: Interleaved<'_, F>,
-    data: &mut [T],
-    convert: &impl Fn(F) -> T,
-    silence: T,
-) {
-    let (head, tail) = data.split_at_mut(mix.samples().len());
-    for (sample, rendered) in head.iter_mut().zip(mix.samples()) {
-        *sample = convert(*rendered);
-    }
-    tail.fill(silence);
 }

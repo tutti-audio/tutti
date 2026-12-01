@@ -60,6 +60,7 @@
 extern crate alloc;
 
 mod ambisonic;
+mod any_wave;
 mod bed;
 mod bounds;
 mod channel_set;
@@ -74,6 +75,7 @@ mod interleaved;
 mod max_block;
 mod mono;
 mod planes;
+mod reads_as;
 mod sample;
 mod stereo;
 mod topology;
@@ -83,6 +85,7 @@ pub use ambisonic::{
     AmbisonicFormat, AmbisonicNormalization, AmbisonicOrder, AmbisonicOrderOutOfRange,
     AmbisonicOrdering,
 };
+pub use any_wave::{AnyWave, WrongFormat};
 pub use bed::Bed;
 pub use channel_set::ChannelSet;
 pub use channels::{
@@ -100,6 +103,7 @@ pub use interleaved::{Frames, FramesMut, Interleaved, InterleavedMut};
 pub use max_block::{InvalidMaxBlock, MaxBlock};
 pub use mono::{Mono, MonoMut};
 pub use planes::{PlaneIter, PlaneIterMut, Planes, PlanesMut};
+pub use reads_as::ReadsAs;
 pub use sample::{ByWidth, Float, FloatWidth, NotAFloat, OverFloat, Sample, SampleFormat};
 pub use stereo::StereoPlanes;
 pub use topology::{ChannelTopology, Placement, Speaker, Speakers, TopologyError};

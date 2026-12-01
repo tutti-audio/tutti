@@ -243,7 +243,7 @@ pub(crate) struct Parts<F: Float> {
     background: crate::background::Running,
     graph: Graph<F>,
     transport: Transport,
-    click: Option<NodeKey>,
+    click: NodeKey,
     click_settings: Arc<ClickSettings>,
     #[cfg(feature = "midi")]
     pub(crate) midi: Option<crate::MidiNodes>,
@@ -252,6 +252,14 @@ pub(crate) struct Parts<F: Float> {
     pub(crate) midi_io: Option<(Arc<crate::midi_link::MidiLink>, tutti_platform::Task<()>)>,
     #[cfg(feature = "midi-hardware")]
     pub(crate) device_events: Option<tutti_midi_hardware::DeviceEvents>,
+}
+
+impl<F: Float> Parts<F> {
+    /// Hands `cells` to the session's collector (the graph's), where the part
+    /// that makes them takes them.
+    pub(crate) fn adopt(&mut self, cells: &impl tutti_rt::Adopt) {
+        self.graph.adopt(cells);
+    }
 }
 
 impl<F: SessionFloat> SessionBuilder<Offline<F>> {
@@ -807,7 +815,7 @@ impl<C: Clock> SessionBuilder<C> {
     /// [`no_plugin_recovery`](Self::no_plugin_recovery) for a host that decides itself.
     ///
     /// It covers out-of-process plugins loaded through the session's load
-    /// path ([`Session::apply`](crate::Session::apply)). It does not
+    /// path ([`PluginDecl`](crate::PluginDecl)). It does not
     /// cover an in-process VST2 plugin (its crash takes the process, and a
     /// hang in it is not observed), nor one a host inserted itself with
     /// `Graph::add_plugin` (the session does not know its path): those are
@@ -941,7 +949,7 @@ impl<C: Clock> SessionBuilder<C> {
             background,
             graph,
             transport,
-            click: Some(click.erase()),
+            click: click.erase(),
             click_settings,
             #[cfg(feature = "midi")]
             midi,
@@ -973,6 +981,8 @@ impl<C: Clock> SessionBuilder<C> {
         ),
     ) -> Result<Session<&'static str, N>> {
         let executor = parts.executor.clone();
+        let settings = parts.transport.settings().clone();
+        parts.adopt(&settings);
         let midi = crate::session::parts::MidiPart::new(&mut parts, &self.opts);
         let bells = parts.bells;
         parts.graph.notify_with(bells.handle());

@@ -17,15 +17,16 @@
 //! same executor.
 
 use crate::bounced::bounced;
+use crate::declared::node_key;
 use std::collections::HashSet;
 use std::thread::ThreadId;
-use tutti_session::MainOutput;
 use tutti_session::ToMemory;
 
 use tutti_buffers::{ChannelLayout, Wave};
-use tutti_graph::{Cx, ForkByClone, Io, Node, Prepare, Shape, Status};
+use tutti_graph::{Cx, ForkByClone, Io, Node, NodeKey, Prepare, Shape, Status};
 use tutti_session::{
-    Bounce, BounceTail, ExportClock, InputPort, OutputPort, Range, Session, Stem, StemKey, Workers,
+    Bounce, BounceTail, ExportClock, MainOutput, Mention, NodeDecl, Range, Session, Stem, StemKey,
+    WireStart, Workers,
 };
 use tutti_units::{SampleRate, Samples, Seconds};
 
@@ -49,6 +50,18 @@ struct Branch {
     threads: Threads,
     spread: bool,
 }
+
+/// Two branches are the same node when their settings are: `threads` is the
+/// record every branch writes, not structure.
+impl PartialEq for Branch {
+    fn eq(&self, other: &Self) -> bool {
+        (self.hz, self.phase, self.dt, self.spread)
+            == (other.hz, other.phase, other.dt, other.spread)
+    }
+}
+
+/// The branches' keys, in input order.
+const NAMES: [&str; BRANCHES] = ["b0", "b1", "b2", "b3", "b4", "b5", "b6", "b7"];
 
 impl Node for Branch {
     fn shape(&self) -> Shape {
@@ -85,7 +98,7 @@ impl Node for Branch {
 }
 
 /// The inputs summed in index order: `((a + b) + c) + ...`.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 struct Sum;
 
 impl Node for Sum {
@@ -130,24 +143,39 @@ fn export_with(workers: Workers, stems: &[usize]) -> (Vec<Wave>, usize) {
         .build()
         .unwrap();
     let threads = Threads::new(HashSet::with_capacity(64));
-    let sum = session.graph().add(ForkByClone(Sum));
-    let mut named = Vec::new();
-    for i in 0..BRANCHES {
-        let branch = session.graph().add(ForkByClone(Branch {
-            hz: 110.0 * (i + 1) as f32 + 0.37 * i as f32,
-            phase: 0.0,
-            dt: 0.0,
-            threads: threads.clone(),
-            spread: workers != Workers::SERIAL,
-        }));
-        session
-            .graph()
-            .set_sources(InputPort::new(sum, i), [OutputPort::new(branch, 0)])
-            .unwrap();
-        named.push(branch.erase());
-    }
-    named.push(sum.erase());
-    session.graph().connect(sum, MainOutput).unwrap();
+    let branches: Vec<_> = NAMES
+        .into_iter()
+        .enumerate()
+        .map(|(i, name)| {
+            (
+                NodeDecl::new(
+                    name,
+                    ForkByClone(Branch {
+                        hz: 110.0 * (i + 1) as f32 + 0.37 * i as f32,
+                        phase: 0.0,
+                        dt: 0.0,
+                        threads: threads.clone(),
+                        spread: workers != Workers::SERIAL,
+                    }),
+                ),
+                Mention::new(name)
+                    .output(0)
+                    .connect(Mention::new("sum").input(i)),
+            )
+        })
+        .collect();
+    session
+        .patch((
+            NodeDecl::new("sum", ForkByClone(Sum)),
+            branches,
+            Mention::new("sum").connect(MainOutput),
+        ))
+        .expect("patches");
+    let named: Vec<NodeKey> = NAMES
+        .into_iter()
+        .map(|name| node_key::<_, Branch>(&session, name))
+        .chain([node_key::<_, Sum>(&session, "sum")])
+        .collect();
 
     let mut bounce = Bounce::new()
         .main_output(

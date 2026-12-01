@@ -179,6 +179,7 @@ fn a_tempo_step_lands_on_the_beat_at_its_placed_frame() {
         meter: meter.clone(),
         bases: &bases,
         playhead: Playhead::default(),
+        output_delay: Seconds::ZERO,
     };
     let mut out = Vec::new();
     cx.apply_tempos(&[(Bpm::of(90.0), Frame::new(96_960))], &stand, &mut out);
@@ -310,4 +311,20 @@ fn reopen_answers_whether_it_opened_a_reader() {
         !graph.has_uncommitted_edits(),
         "a gone tap edits nothing on the second ask"
     );
+}
+
+/// **The watch is told when a message leaves, not when it renders.** A Start
+/// rendered at 1.000 s on an output that sends 80 ms after its frame leaves at
+/// 1.080; heard again at 1.085 it is an echo. With the output's delay left out
+/// (the Start taken to leave at 1.000) the same arrival is 85 ms on, outside the
+/// window.
+#[test]
+fn an_echo_through_an_output_with_latency_is_inside_the_window() {
+    let start: Ump =
+        tutti_ump::Message::System(tutti_ump::MidiGroup::FIRST, tutti_ump::System::Start).into();
+    let sent = [(start, Seconds::new(1.0))];
+    let heard = [(start, Seconds::new(1.085))];
+    let hearing = || Hearing::new(tapped().2, None);
+    assert!(hearing().compare(&sent, &heard, Seconds::new(0.08), Seconds::ZERO));
+    assert!(!hearing().compare(&sent, &heard, Seconds::ZERO, Seconds::ZERO));
 }

@@ -346,7 +346,7 @@ fn chase_table(events: &[ClipEvent]) -> Box<[Box<[Setter]>]> {
         let channel = (address.group.index(), address.channel.index());
         if ChannelEffect::of_midi2(voice) == Some(ChannelEffect::ResetsControllers) {
             for state in ChannelState::RESET_ALL_CONTROLLERS {
-                if let Some(value) = state.reset_value() {
+                if let Some(value) = state.reset_value().map(Voice2::from) {
                     table
                         .entry((channel.0, channel.1, state))
                         .or_default()
@@ -1031,11 +1031,11 @@ impl<F: Float> ForkSource<F> for ClipFork {
     }
 }
 
-/// Frees what the control side retired and no block holds, without publishing
-/// (the clips a replacement left behind); control thread, from the owner's tick.
-impl tutti_rt::Reclaim for MidiClipControls {
-    fn reclaim(&self) -> usize {
-        self.cell.reclaim()
+/// Adopts the clip's cell, whose replaced clips a collector's tick frees once
+/// no block holds them; control thread, where the owner takes the node.
+impl tutti_rt::Adopt for MidiClipControls {
+    fn adopt(&self, collector: &mut tutti_rt::Collector) {
+        self.cell.adopt(collector);
     }
 }
 

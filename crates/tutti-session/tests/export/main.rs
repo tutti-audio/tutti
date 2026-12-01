@@ -3,6 +3,10 @@
     clippy::disallowed_methods,
     reason = "a test starts the threads it races, outside any executor"
 )]
+#![allow(
+    unreachable_pub,
+    reason = "a node declared with the cells form is the `Node` of its pub config, so it is pub"
+)]
 
 /// An allocation inside an `RtScope` aborts the running test.
 #[global_allocator]
@@ -70,3 +74,12 @@ mod bounce_general_midi;
 #[cfg(feature = "export")]
 #[path = "../support/bounced.rs"]
 mod bounced;
+
+// A plain node declared under a key and wired to the main output.
+#[path = "../support/declared.rs"]
+mod declared;
+
+// Two nodes in any sample format and a figure `f32` cannot hold.
+#[cfg(feature = "export")]
+#[path = "../support/f64_nodes.rs"]
+mod f64_nodes;

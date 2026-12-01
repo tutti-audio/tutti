@@ -279,6 +279,7 @@ fn wave::Wave::with_placement
 fn wave::Wave::with_topology
 fn wave::Wave::zero
 struct ambisonic::AmbisonicFormat
+struct any_wave::WrongFormat
 struct channel_set::ChannelSet
 struct channels::ChannelLayout
 struct edge::SinkFailed
@@ -307,6 +308,7 @@ struct topology::Speakers
 struct wave::Wave
 trait edge::Sink
 trait edge::Source
+trait reads_as::ReadsAs
 trait sample::Float
 trait sample::OverFloat
 trait sample::Sample

@@ -37,8 +37,6 @@ fn callback::OutputBlock::layout
 fn callback::OutputBlock::new
 fn callback::OutputBlock::render
 fn callback::OutputBlock::render_delayed
-fn callback::OutputBlock::render_delayed_with
-fn callback::OutputBlock::render_with
 fn callback::process_audio
 fn callback_frames::CallbackFrames::new
 fn callback_frames::CallbackFrames::take
@@ -57,7 +55,6 @@ fn engine::Engine::new
 fn engine::Engine::output_control
 fn engine::Engine::process
 fn engine::Engine::process_segment
-fn engine::Engine::reclaim
 fn engine::Engine::support_output
 fn engine::Engine::take_heard_taps
 fn engine::Engine::with_capacity
@@ -93,7 +90,7 @@ fn manual::ManualStreamDriver::new
 fn output::OutputControl::device
 fn output::OutputControl::has_fold
 fn output::OutputControl::publish_main_output
-fn output::OutputControl::reclaim
+fn output::OutputControl::retire
 fn output::OutputControl::routing
 fn output::OutputControl::set_levels
 fn output::OutputControl::set_routing

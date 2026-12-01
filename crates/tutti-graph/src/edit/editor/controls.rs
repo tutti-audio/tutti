@@ -116,11 +116,12 @@ impl<F: Float> Editor<F> {
 
     /// Frees the ranges [`set_param_range`](Self::set_param_range),
     /// [`set_edge_gain_range`](Self::set_edge_gain_range) and a commit
-    /// replaced, once no block holds them; how many are still held by one.
-    /// Control side, and cheap when nothing is retired: call it on a tick
-    /// the owner already has (the session's reclaim phase).
-    pub fn reclaim(&self) -> usize {
-        self.entries.reclaim() + self.gains.reclaim()
+    /// replaced, once no block holds them (the editor's collector ticks); how
+    /// many are still held by one. Control side, and cheap when nothing is
+    /// retired: call it on a tick the owner already has (the session's
+    /// reclaim phase).
+    pub fn reclaim(&mut self) -> usize {
+        self.collector.get_mut().tick().total()
     }
 
     /// Moves edge `id`'s weight to `base` from the next block on, without a
@@ -162,9 +163,11 @@ impl<F: Float> Editor<F> {
         if !self.spec.gains.contains_key(&id) {
             self.values.forget_edge(id);
             self.spec_mut().set_edge_gain(id, EdgeGain::default());
-            self.gains.declare(id, &self.values);
+            self.gains
+                .declare(id, &self.values, self.collector.get_mut());
         } else if !self.gains.has(id) {
-            self.gains.declare(id, &self.values);
+            self.gains
+                .declare(id, &self.values, self.collector.get_mut());
         }
     }
 
@@ -181,7 +184,8 @@ impl<F: Float> Editor<F> {
         spec.gains.retain(|id, _| entries.contains_key(id));
         for (id, entry) in entries {
             if spec.gains.insert(id, entry).is_none() {
-                self.gains.declare(id, &self.values);
+                self.gains
+                    .declare(id, &self.values, self.collector.get_mut());
             }
         }
     }

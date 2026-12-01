@@ -24,12 +24,15 @@ fn a_reload_that_fails_to_load_carries_the_bridge_error_as_its_source() {
             ..Default::default()
         })
     });
-    let node = s
-        .load_plugin_blocking(
+    let loaded = s
+        .open_plugin(
             tutti_fixtures::main_thread(),
             Spec::new(PluginRef::file(&copy)),
         )
         .expect("the copy loads");
+    s.patch(tutti_session::PluginDecl::new("copy", loaded))
+        .expect("declares");
+    let node = s.plugin_key(&"copy").expect("declared");
     s.graph().connect(node, MainOutput).unwrap();
     let _ = s.update();
     std::fs::remove_file(&copy).expect("the copy is removed once it runs");

@@ -1,6 +1,6 @@
 //! Hosted plugins in the session (feature `plugin`): the load that opens one
-//! ([`Session::load_plugin`]), the apply that puts it in the graph
-//! ([`Session::apply`]), the swap that replaces the plugin at a node
+//! ([`Session::load_plugin`]), the declaration that puts it in the graph
+//! ([`PluginDecl`](crate::PluginDecl)), the swap that replaces the plugin at a node
 //! ([`Session::swap_plugin`]), the view of the record the session keeps for each
 //! one ([`Plugin`]), and the work of [`Phase::Plugins`](crate::Phase::Plugins) and
 //! [`Phase::RenderMode`](crate::Phase::RenderMode).
@@ -8,7 +8,7 @@
 //! # The load
 //!
 //! A plugin is a value the app runs ([`LoadPlugin`]): an in-process plugin on the
-//! main thread, an out-of-process one on any thread. It returns a [`LoadedPlugin`], which has a refcounted [`PluginInstance`]; [`Session::apply`] or a
+//! main thread, an out-of-process one on any thread. It returns a [`LoadedPlugin`], which has a refcounted [`PluginInstance`]; a
 //! [`PluginDecl`](crate::PluginDecl) in a patch puts its node in the graph through
 //! the one install, and the node's record holds a clone of the instance until the
 //! record retires.
@@ -16,7 +16,7 @@
 //! # The record
 //!
 //! Each plugin the graph holds (`Graph::add_plugin`,
-//! [`Session::apply`]) has a record,
+//! [`PluginDecl`](crate::PluginDecl)) has a record,
 //! keyed by its [`NodeKey`] and lent as a [`Plugin`] ([`Session::plugin_view`]): the [`PluginRef`] it is, its handle, its
 //! controls (an out-of-process plugin's latency and meter cells), its
 //! liveness, whether it was told the render mode, its last good state
@@ -30,22 +30,25 @@
 //! # The main thread
 //!
 //! An in-process plugin's handle (`PluginHandle`, VST2 today) works from any
-//! thread, which is what the snapshot and parameter-read tasks below need: a
-//! call off the main thread is posted to the session's
-//! [`MainWork`](tutti_plugin_types::MainWork) and the caller waits, for at most two
-//! seconds, for the main thread's next tick to run it
-//! ([`Session::update`], called on the process's main thread, drains it). A host that does not
-//! call it there
-//! has those calls answer "unavailable" at the deadline (`StateError::Unavailable`, `None`,
-//! `false`).
+//! thread, which is what the snapshot and parameter-read tasks below and the
+//! session's state and preset calls need: a question asked off the main thread
+//! is posted to the session's [`MainWork`](tutti_plugin_types::MainWork) and
+//! answered by the main thread's next tick, the first one included
+//! ([`Session::update`], called on the process's main thread, drains it). A
+//! future of such a question ([`SaveState`], [`RestoreState`], [`LoadPreset`],
+//! [`ParamAnswer`](crate::ParamAnswer)) resolves to
+//! [`PeerError::TimedOut`](crate::PeerError::TimedOut) when its deadline passes
+//! first, and no thread waits for it. A host that does not call `update` on
+//! the main thread has the calls that wait on it answer "unavailable" at the
+//! deadline (`None`, `false`).
 //!
 //! # Plugin tasks
 //!
 //! The loops below (a reload, a parameter read, a snapshot) each run as a task on the
-//! session's executor. A reload and a snapshot run a blocking round trip on its blocking pool
+//! session's executor. A reload runs a blocking round trip on its blocking pool
 //! (32 threads, shared with other blocking work: a task may wait in the pool's queue); a
-//! parameter read is a future the plugin's replies wake, and holds no thread while it
-//! waits. [`Session::plugin_tasks`] counts the
+//! parameter read and a snapshot are futures the plugin's replies wake, and hold no thread
+//! while they wait. [`Session::plugin_tasks`] counts the
 //! ones queued or running. A task holds clones of its plugin's handle, so
 //! dropping or [closing](Session::close) a session waits for them first: each is bounded by
 //! its round trip's IPC deadline (the `Timeouts` load for a reload, param for a read, state
@@ -92,7 +95,7 @@
 //!   mirror is not ready, and a lane on the plugin waits for it.
 //! - **Snapshots.** A healthy plugin's state is captured every
 //!   `snapshot_interval` (8 s by default, set on the `SessionBuilder`) of
-//!   `now`, by a task on the same executor (a blocking round trip), landed through
+//!   `now`, by a task on the same executor (a future the plugin's reply wakes), landed through
 //!   the plugin inbox in a later update. One is in flight per plugin at most: the
 //!   task holds the plugin's snapshot token until its end lands, whether it ran,
 //!   panicked or was dropped.
@@ -171,7 +174,6 @@ mod fake_hosting;
 mod inbox;
 mod load;
 mod lost;
-mod op;
 mod opened;
 mod rebind;
 mod scan;
@@ -180,22 +182,15 @@ mod preset;
 mod state;
 pub(crate) use lost::Lost;
 
+pub(crate) use awaiting::{Awaiting, Race};
 use load::NodeLink;
 pub use load::{
-    AddPluginError, LoadInProcess, LoadOutOfProcess, LoadPlugin, LoadedPlugin, LoadingPlugin,
-    PluginInstance, SwapPluginError,
+    LoadInProcess, LoadOutOfProcess, LoadPlugin, LoadedPlugin, LoadingPlugin, PluginInstance,
+    SwapPluginError,
 };
-pub use op::{AwaitingOp, InProcessOp, Op, OutOfProcessOp, PluginOp};
 pub use opened::{PluginCause, PluginInfo, PluginPorts};
-pub use preset::{
-    LoadPreset, LoadPresetInProcess, LoadPresetOp, LoadPresetOutOfProcess, LoadedPreset,
-    PresetStartError,
-};
-pub use state::{
-    PluginApplyError, RestoreState, RestoreStateInProcess, RestoreStateOp,
-    RestoreStateOutOfProcess, RestoredState, SaveState, SaveStateInProcess, SaveStateOp,
-    SaveStateOutOfProcess, Saved, StateStartError,
-};
+pub use preset::{LoadPreset, PresetStartError};
+pub use state::{RestoreState, SaveState, Saved, StateStartError};
 
 use crate::plugin_diagnostics::Figures;
 use crate::session::parts::Loop;
@@ -573,7 +568,9 @@ pub enum PluginHealth {
 }
 
 /// What happened to a hosted plugin, as the session's
-/// [`SessionEvent::Plugin`] reports it: the node, and what changed.
+/// [`SessionEvent::Plugin`] reports it: the key it was declared under, and what
+/// changed. A plugin enters a session only by a
+/// [`PluginDecl`](crate::PluginDecl), so every plugin event has a key.
 ///
 /// One stream carries both what a plugin reports (its own edit of a
 /// parameter, a new tail) and every transition of its life (death, reload,
@@ -582,10 +579,10 @@ pub enum PluginHealth {
 /// subscribes to its handle (`PluginHandle::subscribe`, the low layer).
 #[derive(Debug, Clone)]
 #[non_exhaustive]
-pub struct PluginEvent {
-    /// The plugin's node. After a [`PluginChange::Died`] with recovery off, or
-    /// a [`PluginChange::GaveUp`], it is no longer in the graph.
-    pub node: NodeKey,
+pub struct PluginEvent<K = &'static str> {
+    /// The plugin's key. After a [`PluginChange::Died`] with recovery off, or
+    /// a [`PluginChange::GaveUp`], its node is no longer in the graph.
+    pub key: K,
     /// What happened.
     pub change: PluginChange,
 }
@@ -760,8 +757,8 @@ pub enum PluginChange {
 }
 
 /// `change` at `node`, as the session's event.
-pub(crate) fn event(node: NodeKey, change: PluginChange) -> SessionEvent {
-    SessionEvent::Plugin(PluginEvent { node, change })
+pub(crate) fn event(node: NodeKey, change: PluginChange) -> SessionEvent<NodeKey> {
+    SessionEvent::Plugin(PluginEvent { key: node, change })
 }
 
 /// What a plugin reported, waiting for the next `Phase::Plugins`.
@@ -943,9 +940,6 @@ pub(crate) struct HostedPlugin {
     plugin: PluginRef,
     pub(crate) handle: PluginHandle,
     pub(crate) controls: Option<PluginControls>,
-    /// The state and preset requests of an out-of-process plugin:
-    /// what makes its work values awaited.
-    answers: Option<tutti_plugin::PluginAnswers>,
     /// What the node counts and holds (its meter cell and delivery counters).
     /// The project meter is installed only for a plugin the session added.
     pub(crate) node: NodeControls,
@@ -1224,11 +1218,9 @@ impl HostedPlugin {
         handle: PluginHandle,
         plugin: PluginRef,
         controls: PluginControls,
-        answers: tutti_plugin::PluginAnswers,
     ) -> Self {
         let mut record = Self::placed(Placement::Served, handle, plugin, (*controls).clone());
         record.controls = Some(controls);
-        record.answers = Some(answers);
         record
     }
 
@@ -1246,7 +1238,6 @@ impl HostedPlugin {
             plugin,
             handle,
             controls: None,
-            answers: None,
             node,
             track: crate::value::TrackInfoSlot::new(),
             midi_map: crate::value::MidiMapSlot::new(),
@@ -1351,11 +1342,9 @@ impl HostedPlugin {
         handle: PluginHandle,
         controls: PluginControls,
         plugin: PluginRef,
-        answers: Option<tutti_plugin::PluginAnswers>,
     ) -> Outgoing {
         self.carry_declaration(&plugin);
         self.plugin = plugin;
-        self.answers = answers;
         let outgoing = self.adopt(handle, Placement::Served);
         self.set_node((*controls).clone());
         self.controls = Some(controls);
@@ -1373,7 +1362,6 @@ impl HostedPlugin {
     ) -> Outgoing {
         self.carry_declaration(&plugin);
         self.plugin = plugin;
-        self.answers = None;
         let outgoing = self.adopt(handle, Placement::InProcess);
         // A plugin in process is not reloaded: nothing of an out-of-process
         // outgoing plugin's way back carries over.
@@ -1495,8 +1483,8 @@ impl HostedPlugin {
     pub(crate) fn losses(&self) -> tutti_units::Losses {
         self.banked
             + self.node_losses()
-            + tutti_units::Losses::lost(self.handle.dropped_parameter_events())
-            + tutti_units::Losses::refused(self.handle.refused_edits())
+            + self.handle.dropped_parameter_events()
+            + self.handle.refused_edits()
             + tutti_units::Losses::refused(self.writes.lost())
     }
 
@@ -1522,8 +1510,7 @@ impl HostedPlugin {
     /// [`replace`](Self::replace)'s handle half: everything but the
     /// controls.
     fn adopt(&mut self, handle: PluginHandle, placement: Placement) -> Outgoing {
-        self.banked += tutti_units::Losses::lost(self.handle.dropped_parameter_events())
-            + tutti_units::Losses::refused(self.handle.refused_edits());
+        self.banked += self.handle.dropped_parameter_events() + self.handle.refused_edits();
         self.banked_off_thread += self.handle.refused_off_thread_calls();
         self.banked_panicked += self.handle.panicked_callbacks();
         let (mirror, read) = tutti_plugin_host::PluginParamValues::start(&handle);
@@ -1594,7 +1581,7 @@ impl HostedPlugin {
         delay: Duration,
         attempt: u32,
         node: NodeKey,
-        out: &mut Vec<SessionEvent>,
+        out: &mut Vec<SessionEvent<NodeKey>>,
     ) {
         self.status = PluginLiveness::Recovering {
             cause: cause.clone(),
@@ -1689,8 +1676,8 @@ impl HostedPlugin {
     }
 }
 
-/// The type of a hosted plugin's [`Key`]: what [`Session::apply`]
-/// and [`Graph::add_plugin`](crate::Graph::add_plugin) return, so a plugin's
+/// The type of a hosted plugin's [`Key`]: what
+/// [`Graph::add_plugin`](crate::Graph::add_plugin) returns, so a plugin's
 /// ports and parameters are methods of its key as a native node's are.
 ///
 /// A marker only: no value of it exists. It names the kind of node, any
@@ -1965,7 +1952,7 @@ impl Default for RenderModeState {
 /// `f32` because a plugin format is `f32` at its FFI.
 impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
     /// Lands what the plugin loops sent since the last phase, in arrival order.
-    fn land_arrivals(&mut self, out: &mut Vec<SessionEvent>) {
+    fn land_arrivals(&mut self, out: &mut Vec<SessionEvent<NodeKey>>) {
         for arrival in self.plugins.inbox.drain() {
             match arrival {
                 Arrival::Reload {
@@ -2002,14 +1989,49 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
                 } => {
                     self.land_snapshot(node, &token, asked, state);
                 }
+                Arrival::Landed {
+                    node,
+                    gate,
+                    pending,
+                    mirror,
+                } => self.land_loaded(node, &gate, &pending, mirror),
             }
+        }
+    }
+
+    /// A state restore or a preset load the plugin took: sends the `pending`
+    /// writes of the restored state, reads the parameters again, and loads
+    /// `mirror` into its editor-only in-process instance on the
+    /// main thread at the next update. A note of a plugin the node no longer
+    /// hosts is dropped.
+    fn land_loaded(
+        &mut self,
+        node: NodeKey,
+        gate: &Gate,
+        pending: &[(ParamId, Normalized)],
+        mirror: Option<Box<crate::PeerState>>,
+    ) {
+        let Some(hosted) = self.graph.plugins.get(&node) else {
+            return;
+        };
+        if !hosted.gate.is(gate) {
+            return;
+        }
+        // The writes the state does not hold, after it: the load made every write
+        // before it stale, so these are the plugin's wanted values.
+        hosted.writes.send_each(&hosted.handle, pending);
+        hosted.refresh_values();
+        if let Some(state) = mirror {
+            let handle = hosted.handle.clone();
+            self.plugins
+                .work
+                .defer(move |main| handle.mirror_state(main, state.bytes()));
         }
     }
 
     /// Puts an opened plugin in the graph, unwired, and hosts it: the one
     /// place a plugin enters the session. A plugin enters through
-    /// `install_plugin`, from [`apply`](Self::apply) or a
-    /// [`PluginDecl`](crate::PluginDecl).
+    /// `install_plugin`, from a [`PluginDecl`](crate::PluginDecl).
     /// Its meter is the metronome's, an out-of-process plugin keeps how it
     /// was loaded for a reload (`origin`) and the session's recovery, and a
     /// parameter read that finished at the load is its mirror.
@@ -2042,6 +2064,7 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
                     .graph
                     .add_split(NodeKey::fresh(), crate::graph::Split::of(bound));
                 let hosted = HostedPlugin::new(handle, loaded_ref, node_controls);
+                self.graph.adopt(&hosted.node.meter());
                 self.graph.plugins.insert(node.erase(), hosted);
                 self.graph.write_own_bypass(node.erase());
                 (Key::new(node.erase()), rebinder)
@@ -2214,7 +2237,7 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
         token: &Arc<()>,
         snapshot_age: Option<Duration>,
         loaded: PluginLoaded,
-        out: &mut Vec<SessionEvent>,
+        out: &mut Vec<SessionEvent<NodeKey>>,
     ) {
         let now = self.plugins.now;
         let mut gave_up = Vec::new();
@@ -2303,7 +2326,7 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
         node: NodeKey,
         ready: Ready,
         now: Instant,
-        out: &mut Vec<SessionEvent>,
+        out: &mut Vec<SessionEvent<NodeKey>>,
     ) {
         let Ready {
             client,
@@ -2473,7 +2496,7 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
         node: NodeKey,
         cause: RecoveryFailure,
         now: Instant,
-        out: &mut Vec<SessionEvent>,
+        out: &mut Vec<SessionEvent<NodeKey>>,
         gave_up: &mut Vec<(NodeKey, GiveUp)>,
     ) {
         let Some(hosted) = self.graph.plugins.get_mut(&node) else {
@@ -2499,7 +2522,7 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
         action: RecoveryAction,
         reason: ReloadCause,
         now: Instant,
-        out: &mut Vec<SessionEvent>,
+        out: &mut Vec<SessionEvent<NodeKey>>,
         gave_up: &mut Vec<(NodeKey, GiveUp)>,
     ) {
         match action {
@@ -2522,7 +2545,7 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
     /// key, silent in the plugin's place, and its handle reads lost
     /// ([`PluginCause`]) until a swap ([`Session::swap_plugin`]) brings a plugin to
     /// it; any other plugin's node goes.
-    fn end_node(&mut self, node: NodeKey, out: &mut Vec<SessionEvent>) {
+    fn end_node(&mut self, node: NodeKey, out: &mut Vec<SessionEvent<NodeKey>>) {
         if self
             .graph
             .plugins
@@ -2540,7 +2563,7 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
     /// next phase. A graph that refuses is not asked again: the refusal is
     /// reported once ([`PluginChange::NodeNotSilenced`]) and the node is not
     /// [`Silenced`](Silence::Silenced).
-    fn silence_node(&mut self, node: NodeKey, out: &mut Vec<SessionEvent>) {
+    fn silence_node(&mut self, node: NodeKey, out: &mut Vec<SessionEvent<NodeKey>>) {
         let silence = match self.graph.silence_plugin(node) {
             Ok(true) => Silence::Silenced,
             Ok(false) => return,
@@ -2555,7 +2578,11 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
         }
     }
 
-    fn finish_gave_up(&mut self, gave_up: Vec<(NodeKey, GiveUp)>, out: &mut Vec<SessionEvent>) {
+    fn finish_gave_up(
+        &mut self,
+        gave_up: Vec<(NodeKey, GiveUp)>,
+        out: &mut Vec<SessionEvent<NodeKey>>,
+    ) {
         for (node, why) in gave_up {
             // The last state worth offering a user: what was withheld, else
             // the last snapshot. The record goes with the node.
@@ -2585,7 +2612,7 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
         &mut self,
         node: NodeKey,
         now: Instant,
-        out: &mut Vec<SessionEvent>,
+        out: &mut Vec<SessionEvent<NodeKey>>,
         gave_up: &mut Vec<(NodeKey, GiveUp)>,
     ) {
         let rate = self.graph.prepared().sample_rate();
@@ -2670,7 +2697,7 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
         node: NodeKey,
         token: &Arc<()>,
         cause: RecoveryFailure,
-        out: &mut Vec<SessionEvent>,
+        out: &mut Vec<SessionEvent<NodeKey>>,
     ) {
         let now = self.plugins.now;
         let Some(hosted) = self.graph.plugins.get(&node) else {
@@ -2692,7 +2719,11 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
     }
 
     /// `Phase::Plugins`. See the module docs.
-    pub(crate) fn plugins_phase(&mut self, cx: crate::PhaseCx, out: &mut Vec<SessionEvent>) {
+    pub(crate) fn plugins_phase(
+        &mut self,
+        cx: crate::PhaseCx,
+        out: &mut Vec<SessionEvent<NodeKey>>,
+    ) {
         self.graph.graveyard.warn_if_piling();
         self.graph.reconcile_own_bypass();
         let now = cx.now;
@@ -2892,6 +2923,7 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
                     Arc::clone(&hosted.snapshot_token),
                     hosted.timeouts(),
                     hosted.panicked_round_trips.writer(),
+                    Race::of(hosted, &self.plugins.timer, now, hosted.timeouts().state),
                 )
             });
 
@@ -2948,18 +2980,37 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
                     },
                 ));
             }
-            if let Some((handle, token, timeouts, panics)) = snapshot {
+            if let Some((handle, token, timeouts, panics, race)) = snapshot {
                 let asked = now;
                 let post = self.plugins.inbox.post();
-                // blocks: the state save is an IPC round trip, bounded by `state_wait`.
-                // A refused task drops its token, which frees the plugin for the next ask.
-                let _ = self.plugins.spawn(Loop::Snapshot, &timeouts, move || {
-                    if let Some(state) = contained("state snapshot", node, &panics, move || {
-                        handle.save_state(StateUse::Project)
-                    }) {
+                // The save is awaited on the executor: the plugin's answer wakes it, and no
+                // thread waits for it. A refused task drops its token, which frees the
+                // plugin for the next ask.
+                let _ = self
+                    .plugins
+                    .spawn_future(Loop::Snapshot, &timeouts, async move {
+                        let Some(asking) = contained("state snapshot", node, &panics, move || {
+                            handle.save_state(StateUse::Project)
+                        }) else {
+                            return;
+                        };
+                        // Bounded as every call is: a plugin that never answers ends the
+                        // snapshot at its deadline, freeing the token.
+                        let state =
+                            Awaiting::new(asking, race)
+                                .await
+                                .map_err(|error| match error {
+                                    crate::PeerError::Refused(error) => error,
+                                    crate::PeerError::TimedOut => StateError::Stalled {
+                                        after: timeouts.state,
+                                    },
+                                    crate::PeerError::Unsupported => StateError::NoStateRoute,
+                                    // The plugin's hosting ended or its node went: the snapshot
+                                    // lands nowhere.
+                                    _ => StateError::PluginCrashed,
+                                });
                         post.snapshot(node, token, asked, state);
-                    }
-                });
+                    });
             }
         }
         for node in unsilenced {
@@ -3107,51 +3158,21 @@ mod tests {
         assert_eq!(hosted.timeouts(), timeouts);
     }
 
-    /// **A task still queued when a close begins never runs.** The pool is full, so the
-    /// snapshot waits in its queue; a piece of main-thread work frees a pool thread during
-    /// the close, after it was marked begun, and the freed thread takes the snapshot: it
-    /// ends at its first step, unrun (no save was asked), and the plugin's close reaches
-    /// the main thread with nothing stranded.
+    /// **A snapshot started once a close has begun never runs**: its first poll
+    /// finds the close begun, so it ends unrun (no save was asked) and leaves no
+    /// task in flight, and the plugin's close reaches the main thread with
+    /// nothing stranded.
     #[test]
-    fn a_task_queued_when_a_close_begins_never_runs() {
+    fn a_snapshot_started_after_a_close_began_never_runs() {
         let mut rig = in_process_rig(Some(vec![1]));
-        let executor = rig.executor.upgrade().expect("the session's executor");
-        let held: Vec<_> = (0..32)
-            .map(|_| {
-                let (release, hold) = std::sync::mpsc::channel::<()>();
-                let task = executor
-                    .unblock(move || {
-                        let _ = hold.recv_timeout(HANG_GUARD);
-                    })
-                    .expect("a pool thread starts");
-                (release, task)
-            })
-            .collect();
-        drop(executor);
+        rig.session.plugins.tasks.close();
         let _ = rig.events_at(0);
         let _ = rig.events_at(1_000);
-        assert_eq!(rig.session.plugin_tasks(), 1, "the snapshot is queued");
-
-        // The close runs this on the main thread, once it has begun: it frees a thread and
-        // waits for the queued snapshot to end, which only its first step can do quickly.
-        let tasks = rig.session.plugins.tasks.clone();
-        let (first, _) = &held[0];
-        let first = first.clone();
-        rig.session.plugins.work.defer(move |_| {
-            let _ = first.send(());
-            let guard = tutti_platform::Instant::now() + HANG_GUARD;
-            while tasks.in_flight() > 0 && tutti_platform::Instant::now() < guard {
-                std::thread::yield_now();
-            }
-        });
+        fake_hosting::await_tasks(&rig.session);
         let closed = Arc::clone(&rig.closed);
         let saves = Arc::clone(&rig.saves);
         let stranded = tutti_plugin_types::MainWork::stranded();
         rig.session.close(tutti_fixtures::main_thread());
-        for (release, task) in held {
-            let _ = release.send(());
-            task.detach();
-        }
         assert_eq!(saves.load(Ordering::SeqCst), 0, "the snapshot never ran");
         assert!(closed.load(Ordering::SeqCst), "the plugin's close ran");
         assert_eq!(tutti_plugin_types::MainWork::stranded(), stranded);
@@ -3336,7 +3357,6 @@ mod tests {
                 panics: true,
                 main: None,
             }),
-            None,
             tutti_plugin_types::PluginDescriptor::new("", tutti_plugin_types::PluginClass::Unknown),
             Default::default(),
             Default::default(),
@@ -3353,7 +3373,7 @@ mod tests {
             rig.session.graph.plugins[&rig.node].param_read.is_none(),
             "the read was consumed by the task"
         );
-        let is_unread = |e: &SessionEvent| {
+        let is_unread = |e: &SessionEvent<NodeKey>| {
             matches!(
                 e,
                 SessionEvent::Plugin(PluginEvent {
@@ -3478,35 +3498,38 @@ mod tests {
 
     impl Fake {
         /// What the plugin lists, with no round trip to wait for.
-        fn listing(&self) -> Option<Vec<ParameterInfo>> {
+        fn listing(&self) -> Result<Vec<ParameterInfo>, tutti_plugin_types::ParamAskError> {
             if self.unlisted.load(Ordering::SeqCst) {
-                return None;
+                return Err(tutti_plugin_types::ParamAskError::Lost);
             }
-            Some(
-                self.params
-                    .iter()
-                    .map(|&(id, _)| ParameterInfo::new(id, "p"))
-                    .collect(),
-            )
+            Ok(self
+                .params
+                .iter()
+                .map(|&(id, _)| ParameterInfo::new(id, "p"))
+                .collect())
         }
 
-        /// Waits for the test to release the round trip, when it holds them.
-        fn held(&self) {
-            if let Some((work, _)) = &self.main {
-                let (done, ran) = std::sync::mpsc::channel();
-                let again = work.clone();
-                work.defer(move |_| {
-                    again.defer(move |_| {
-                        let _ = done.send(());
-                    })
-                });
-                ran.recv_timeout(HANG_GUARD)
-                    .expect("the main thread ran the call");
-            }
-            if let Some(hold) = &self.hold {
-                hold.lock()
-                    .recv_timeout(HANG_GUARD)
-                    .expect("the test released the round trip");
+        /// What waits for the test to release a round trip, when it holds
+        /// them: run on a thread of its own, so no executor thread waits.
+        fn held(&self) -> impl FnOnce() + Send + 'static {
+            let (main, hold) = (self.main.clone(), self.hold.clone());
+            move || {
+                if let Some((work, _)) = &main {
+                    let (done, ran) = std::sync::mpsc::channel();
+                    let again = work.clone();
+                    work.defer(move |_| {
+                        again.defer(move |_| {
+                            let _ = done.send(());
+                        })
+                    });
+                    ran.recv_timeout(HANG_GUARD)
+                        .expect("the main thread ran the call");
+                }
+                if let Some(hold) = &hold {
+                    hold.lock()
+                        .recv_timeout(HANG_GUARD)
+                        .expect("the test released the round trip");
+                }
             }
         }
     }
@@ -3517,26 +3540,35 @@ mod tests {
         fn parameter_value(
             &self,
             id: ParamId,
-        ) -> tutti_plugin_types::Answer<Option<tutti_plugin_types::PluginValue>> {
-            tutti_plugin_types::Answer::ready(self.params.iter().find(|(a, _)| *a == id).map(
-                |&(_, v)| tutti_plugin_types::PluginValue::new(Normalized::clamped(f64::from(v))),
-            ))
+        ) -> tutti_plugin_types::Answer<
+            Result<tutti_plugin_types::PluginValue, tutti_plugin_types::ParamAskError>,
+        > {
+            tutti_plugin_types::Answer::ready(
+                self.params
+                    .iter()
+                    .find(|(a, _)| *a == id)
+                    .map(|&(_, v)| {
+                        tutti_plugin_types::PluginValue::new(Normalized::clamped(f64::from(v)))
+                    })
+                    .ok_or(tutti_plugin_types::ParamAskError::Unsupported),
+            )
         }
         /// A held list is a round trip in flight: a thread of its own waits for the test's
         /// token and then answers, so no executor thread waits on it. A dropped sender
         /// (the thread panicked when the test's end of the hold went) cancels the answer.
-        fn parameter_descriptors(&self) -> tutti_plugin_types::Answer<Option<Vec<ParameterInfo>>> {
+        fn parameter_descriptors(
+            &self,
+        ) -> tutti_plugin_types::Answer<Result<Vec<ParameterInfo>, tutti_plugin_types::ParamAskError>>
+        {
             assert!(!self.panics, "the backend failed while asked for its list");
-            let Some(hold) = self.hold.clone() else {
-                self.held();
-                return tutti_plugin_types::Answer::ready(self.listing());
-            };
             let listed = self.listing();
+            if self.hold.is_none() && self.main.is_none() {
+                return tutti_plugin_types::Answer::ready(listed);
+            }
+            let held = self.held();
             let (tx, answer) = tutti_plugin_types::Answer::channel();
             std::thread::spawn(move || {
-                hold.lock()
-                    .recv_timeout(HANG_GUARD)
-                    .expect("the test released the round trip");
+                held();
                 drop(tx.send(listed));
             });
             answer
@@ -3550,31 +3582,39 @@ mod tests {
         }
     }
 
-    impl tutti_plugin_types::InProcessParams for Fake {
-        tutti_plugin_types::no_parameter_rows!(bypassed, property_bypass);
+    impl tutti_plugin_types::InProcessCalls for Fake {
+        tutti_plugin_types::no_parameter_rows!(bypassed, property_bypass, render_mode);
     }
 
-    impl tutti_plugin_types::AnyThread for Fake {
+    /// A save is a round trip: a thread of its own waits for the test, so no
+    /// executor thread does.
+    impl tutti_plugin_types::StateCalls for Fake {
         fn save_state(
             &self,
             _: tutti_plugin_types::StateUse,
-        ) -> Result<tutti_plugin_types::PluginState, tutti_plugin_types::StateError> {
+        ) -> tutti_plugin_types::Answer<
+            Result<tutti_plugin_types::PluginState, tutti_plugin_types::StateError>,
+        > {
             self.saves.fetch_add(1, Ordering::SeqCst);
-            self.held();
-            self.state
+            let saved = self
+                .state
                 .clone()
                 .map(tutti_plugin_types::PluginState::new)
-                .ok_or(tutti_plugin_types::StateError::NoStateRoute)
+                .ok_or(tutti_plugin_types::StateError::NoStateRoute);
+            let held = self.held();
+            let (tx, answer) = tutti_plugin_types::Answer::channel();
+            std::thread::spawn(move || {
+                held();
+                drop(tx.send(saved));
+            });
+            answer
         }
-        fn set_render_mode(&self, _mode: tutti_plugin_types::RenderMode) -> bool {
-            false
-        }
-        fn set_automation_mode(
-            &self,
-            _mode: tutti_plugin_types::AutomationMode,
-        ) -> Result<(), tutti_plugin_types::AutomationModeError> {
-            Err(tutti_plugin_types::AutomationModeError::PluginDead)
-        }
+
+        tutti_plugin_types::no_state_rows!(load, preset);
+    }
+
+    impl tutti_plugin_types::MainThreadCalls for Fake {
+        tutti_plugin_types::main_calls_via!(none);
     }
 
     impl tutti_plugin_types::Health for Fake {
@@ -3590,8 +3630,8 @@ mod tests {
         fn block_counts(&self) -> tutti_plugin_types::PipelineCounts {
             tutti_plugin_types::PipelineCounts::default()
         }
-        fn refused_edits(&self) -> u64 {
-            0
+        fn refused_edits(&self) -> tutti_units::Losses {
+            tutti_units::Losses::NONE
         }
 
         fn terminate(&self, _reason: tutti_plugin_types::TerminationReason) {}
@@ -3664,7 +3704,6 @@ mod tests {
                 hold,
                 main,
             }),
-            None,
             tutti_plugin_types::PluginDescriptor::new("", tutti_plugin_types::PluginClass::Unknown),
             Default::default(),
             Default::default(),
@@ -3714,7 +3753,6 @@ mod tests {
                 hold: None,
                 main: None,
             }),
-            None,
             tutti_plugin_types::PluginDescriptor::new("", tutti_plugin_types::PluginClass::Unknown),
             Default::default(),
             sink.clone(),
@@ -3737,7 +3775,6 @@ mod tests {
                 hold: Some(Arc::new(Mutex::new(hold))),
                 main: None,
             }),
-            None,
             tutti_plugin_types::PluginDescriptor::new("", tutti_plugin_types::PluginClass::Unknown),
             Default::default(),
             Default::default(),
@@ -3748,10 +3785,11 @@ mod tests {
     impl Rig {
         /// `Phase::Plugins` at `t0 + ms`: every event it reported. What the loops'
         /// tasks sent lands first; what is due starts a task.
-        fn events_at(&mut self, ms: u64) -> Vec<SessionEvent> {
+        fn events_at(&mut self, ms: u64) -> Vec<SessionEvent<NodeKey>> {
             let mut out = Vec::new();
             let cx = crate::PhaseCx::at(self.t0 + Duration::from_millis(ms));
-            self.session.run_phase(crate::Phase::Plugins, cx, &mut out);
+            self.session
+                .run_phase_raw(crate::Phase::Plugins, cx, &mut out);
             out
         }
 
@@ -3763,7 +3801,7 @@ mod tests {
 
         /// Lands what the tasks sent, without deciding anything is due: the events it
         /// reported.
-        fn land(&mut self) -> Vec<SessionEvent> {
+        fn land(&mut self) -> Vec<SessionEvent<NodeKey>> {
             let mut out = Vec::new();
             self.session.plugins.now = self.t0;
             self.session.land_arrivals(&mut out);
@@ -3923,8 +3961,9 @@ mod tests {
 
     /// **The update frees a hosted plugin's project-meter cell cleared while a
     /// block held it**: once cleared the node's meter slot follows no project
-    /// meter, so only the session's sweep of its plugins' meters reaches what the
-    /// clear retired, on the next update with nothing published again.
+    /// meter, so only the session's collector, which adopted the slot where the
+    /// plugin was hosted, frees what the clear retired, on the next update with
+    /// nothing published again.
     #[test]
     fn an_update_frees_a_plugin_meter_cleared_while_a_block_held_it() {
         let mut rig = rig(None);
@@ -3933,6 +3972,7 @@ mod tests {
         let project = rig.session.transport.settings().project_meter().clone();
         controls.set_meter(project);
         let meter = controls.meter();
+        rig.session.graph.adopt(&meter);
         rig.session
             .graph
             .plugins
@@ -4048,19 +4088,8 @@ mod tests {
         for open in [true, false] {
             let (fake, control) = FakePlugin::new();
             fake.with_editor(true);
-            let control: Arc<dyn tutti_plugin_host::MainThreadControl> = Arc::new(control);
             let outgoing = PluginHandle::in_process(
-                Arc::new(Fake {
-                    panics: false,
-                    state: None,
-                    saves: Arc::default(),
-                    dead: Arc::default(),
-                    params: Vec::new(),
-                    unlisted: Arc::default(),
-                    hold: None,
-                    main: None,
-                }),
-                Some(control),
+                Arc::new(super::fake_hosting::Inert::routed(control)),
                 tutti_plugin_types::PluginDescriptor::new(
                     "",
                     tutti_plugin_types::PluginClass::Unknown,
@@ -4092,7 +4121,9 @@ mod tests {
             );
             assert!(!editor.is_open(), "the editor reads closed after the swap");
             assert!(matches!(
-                editor.resize(dpi::PhysicalSize::new(1, 1).into()),
+                editor.resize(tutti_plugin_types::EditorSize::of(
+                    dpi::PhysicalSize::new(1, 1).into()
+                )),
                 Err(crate::EditorCallError::Ended)
             ));
             assert!(
@@ -4316,7 +4347,6 @@ mod tests {
                 hold: None,
                 main: None,
             }),
-            None,
             tutti_plugin_types::PluginDescriptor::new("", tutti_plugin_types::PluginClass::Unknown),
             Default::default(),
             Default::default(),

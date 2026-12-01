@@ -188,7 +188,7 @@ mod transport_handle;
 mod unblocked;
 mod wire_ends;
 pub use wire_ends::{
-    Chain, Connected, InputEnd, Mention, OutputEnd, ToNode, ToOutput, WireEnd, WireStart,
+    Chain, Click, Connected, InputEnd, Mention, OutputEnd, ToNode, ToOutput, WireEnd, WireStart,
 };
 mod value;
 #[cfg(feature = "device")]
@@ -306,14 +306,10 @@ pub use peer::{Peer, PeerError, PeerEvent, PeerResourceId, Presence, Resource, R
 pub use peer_state::{OtherPeer, PeerState, SavedPeer};
 #[cfg(feature = "plugin")]
 pub use plugin::{
-    AddPluginError, AnyPlugin, AwaitingOp, InProcessOp, LoadInProcess, LoadOutOfProcess,
-    LoadPlugin, LoadPreset, LoadPresetInProcess, LoadPresetOp, LoadPresetOutOfProcess,
-    LoadedPlugin, LoadedPreset, LoadingPlugin, Op, OutOfProcessOp, Plugin, PluginApplyError,
-    PluginCause, PluginChange, PluginEvent, PluginHealth, PluginInfo, PluginInstance, PluginOp,
-    PluginPorts, PortsRefusal, PresetStartError, RestoreState, RestoreStateInProcess,
-    RestoreStateOp, RestoreStateOutOfProcess, RestoredState, SaveState, SaveStateInProcess,
-    SaveStateOp, SaveStateOutOfProcess, Saved, StateRestore, StateStartError, StateView,
-    SwapPluginError,
+    AnyPlugin, LoadInProcess, LoadOutOfProcess, LoadPlugin, LoadPreset, LoadedPlugin,
+    LoadingPlugin, Plugin, PluginCause, PluginChange, PluginEvent, PluginHealth, PluginInfo,
+    PluginInstance, PluginPorts, PortsRefusal, PresetStartError, RestoreState, SaveState, Saved,
+    StateRestore, StateStartError, StateView, SwapPluginError,
 };
 
 #[cfg(feature = "plugin")]
@@ -327,8 +323,8 @@ pub use node_facts::NodeFacts;
 pub use patch::InstrumentDecl;
 pub use patch::{
     AudioFeed, AutomateDecl, ChannelEnds, Declarations, End, Ends, EventInletDecl, GainEnd,
-    InletDecl, IntoPatch, KeyError, MixEnd, ModEnd, Modulation, ModulatorDecl, NodeDecl, ParamEnd,
-    PatchTarget, RangeDecl, Section, WireEnds,
+    InletDecl, IntoPatch, KeyError, MixEnd, ModEnd, ModProblem, Modulation, ModulatorDecl,
+    NodeDecl, Owner, ParamEnd, PatchTarget, RangeDecl, Section, SessionEnd, WireEnds,
 };
 #[cfg(feature = "plugin")]
 pub use patch::{PluginDecl, PluginParamEnd};
@@ -352,8 +348,8 @@ pub use sampler::{OpenStream, OpenStreamError, OpenedStream, OpeningStream, Samp
 #[cfg(feature = "plugin")]
 pub use session::PluginPatchError;
 pub use session::{
-    AppKey, EventTapEnd, InletLeaseError, MainOutputTopologyStatus, ModProblem, ModTargetError,
-    PHASES, PatchError, Patched, Phase, PhaseCx, Session, SessionEvent, TapEndError,
+    AppKey, EventTapEnd, InletLeaseError, MainOutputTopologyStatus, ModTargetError, PHASES,
+    PatchError, Patched, Phase, PhaseCx, Session, SessionEvent, TapEndError,
 };
 #[cfg(feature = "midi")]
 pub use session::{LeaseError, MidiNodes};

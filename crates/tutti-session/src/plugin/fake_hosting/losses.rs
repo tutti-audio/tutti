@@ -23,10 +23,8 @@ use crate::Session;
 /// sets.
 fn handle() -> (PluginHandle, FakePlugin) {
     let (fake, control) = FakePlugin::new();
-    let control: Arc<dyn tutti_plugin_host::MainThreadControl> = Arc::new(control);
     let handle = PluginHandle::in_process(
-        Arc::new(Inert::default()),
-        Some(control),
+        Arc::new(Inert::routed(control)),
         tutti_plugin_types::PluginDescriptor::new("", tutti_plugin_types::PluginClass::Unknown),
         Default::default(),
         Default::default(),
@@ -323,7 +321,6 @@ fn block_losses_keep_what_a_rebuilt_node_and_a_swapped_plugin_did_not_render() {
         incoming,
         swapped.controls.clone(),
         plugin(),
-        None,
     );
     drop(outgoing);
     assert_eq!(
@@ -369,7 +366,6 @@ fn losses_keep_what_a_rebuilt_node_and_a_swapped_plugin_lost() {
         incoming,
         swapped.controls.clone(),
         plugin(),
-        None,
     );
     drop(outgoing);
     assert_eq!(
@@ -414,7 +410,6 @@ fn refused_off_thread_calls_are_counted_per_plugin() {
         incoming,
         swapped.controls.clone(),
         plugin(),
-        None,
     );
     drop(outgoing);
     assert_eq!(
@@ -466,7 +461,6 @@ fn panicked_callbacks_are_counted_per_plugin() {
         incoming,
         swapped.controls.clone(),
         plugin(),
-        None,
     );
     drop(outgoing);
     assert_eq!(

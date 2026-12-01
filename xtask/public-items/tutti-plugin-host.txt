@@ -36,6 +36,7 @@ fn control_handle::PluginHandle::load_state
 fn control_handle::PluginHandle::loaded
 fn control_handle::PluginHandle::log_lines_lost
 fn control_handle::PluginHandle::midi_map
+fn control_handle::PluginHandle::mirror_state
 fn control_handle::PluginHandle::name
 fn control_handle::PluginHandle::open_editor
 fn control_handle::PluginHandle::open_floating_editor
@@ -53,7 +54,6 @@ fn control_handle::PluginHandle::refresh_sink
 fn control_handle::PluginHandle::refused_edits
 fn control_handle::PluginHandle::refused_off_thread_calls
 fn control_handle::PluginHandle::save_state
-fn control_handle::PluginHandle::save_state_on
 fn control_handle::PluginHandle::send_parameter
 fn control_handle::PluginHandle::server_pid
 fn control_handle::PluginHandle::set_app_midi_map
@@ -188,7 +188,6 @@ fn time_signature::PluginTimeSignature::clear_meter
 fn time_signature::PluginTimeSignature::has_meter
 fn time_signature::PluginTimeSignature::probe_reader
 fn time_signature::PluginTimeSignature::reader
-fn time_signature::PluginTimeSignature::reclaim
 fn time_signature::PluginTimeSignature::retired_len
 fn time_signature::PluginTimeSignature::set_meter
 fn wakeups::service_now
@@ -224,7 +223,7 @@ struct param_values::ParamSnapshot
 struct param_values::PluginParamValues
 struct param_values::ReadingParams
 struct time_signature::PluginTimeSignature
-trait control_handle::MainThreadControl
+trait control_handle::ModeAnnouncer
 type listeners::InvalidateSink
 type listeners::ParameterChangeSink
 type listeners::RefreshSink

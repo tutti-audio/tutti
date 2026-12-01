@@ -6,6 +6,7 @@
     expect(dead_code, reason = "a device restart (feature `device`) is the user")
 )]
 
+use crate::SessionEvent;
 use tutti_platform::Instant;
 
 use tutti_buffers::Float;
@@ -16,7 +17,7 @@ use super::TransportPart;
 use crate::builder::{Options, Parts};
 use crate::graph::Graph;
 use crate::value::ValueTable;
-use crate::{Playhead, SessionEvent, TransportHandle};
+use crate::{Playhead, TransportHandle};
 
 /// No MIDI.
 #[derive(Debug)]
@@ -41,11 +42,6 @@ impl MidiPart {
     /// No MIDI cell to register.
     pub(crate) fn provide_values(&self, _: &ValueTable) {}
 
-    /// No cell published.
-    pub(crate) fn reclaim(&self) -> usize {
-        0
-    }
-
     /// The session holds nothing of `node`.
     pub(crate) fn forget_node(&mut self, _: NodeKey) -> Option<NodeKey> {
         None
@@ -64,7 +60,7 @@ impl MidiPart {
         &mut self,
         _: &mut Graph<F>,
         _: Instant,
-        _: &mut Vec<SessionEvent>,
+        _: &mut Vec<SessionEvent<NodeKey>>,
     ) -> bool {
         false
     }
@@ -75,13 +71,18 @@ impl MidiPart {
         _: &TransportPart,
         _: Playhead,
         _: &mut Graph<F>,
-        _: &mut Vec<SessionEvent>,
+        _: &mut Vec<SessionEvent<NodeKey>>,
     ) -> Followed {
         Followed
     }
 
     /// Nothing was asked of the transport.
-    pub(crate) fn send_follow(_: Followed, _: &TransportHandle, _: &mut Vec<SessionEvent>) {}
+    pub(crate) fn send_follow(
+        _: Followed,
+        _: &TransportHandle,
+        _: &mut Vec<SessionEvent<NodeKey>>,
+    ) {
+    }
 
     /// No inlet to place.
     pub(crate) fn set_block(&self, _: Samples, _: SampleRate) {}

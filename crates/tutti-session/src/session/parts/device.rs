@@ -1,9 +1,10 @@
 //! [`DevicePart`] with the `device` feature: the one-shot listing of the host's output devices.
 
+use crate::SessionEvent;
 use tutti_cpal::DeviceListing;
+use tutti_graph::NodeKey;
 use tutti_platform::{Executor, Instant, WeakExecutor};
 
-use crate::SessionEvent;
 use crate::watch::{OutputListing, PolledSource};
 
 /// The output-device listing the session started.
@@ -57,7 +58,7 @@ impl DevicePart {
 
     /// The listing's share of [`Phase::Poll`](crate::Phase::Poll): the answer of
     /// the output-device listing, if one is running.
-    pub(crate) fn poll(&mut self, now: Instant, out: &mut Vec<SessionEvent>) {
+    pub(crate) fn poll(&mut self, now: Instant, out: &mut Vec<SessionEvent<NodeKey>>) {
         if let Some(listing) = &mut self.listing {
             let (event, finished) = listing.poll(now);
             out.extend(event);

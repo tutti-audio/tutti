@@ -99,8 +99,8 @@ tangle tutti_plugin_types::lifecycle::Request,tutti_plugin_types::requests::FLAG
 tangle tutti_polysynth::polysynth::PolySynth,tutti_polysynth::synth::SynthConfig,tutti_polysynth::synth_voice::SynthVoice
 tangle tutti_sampler::voice::node::VoiceNode,tutti_sampler::voice::node::VoiceNodeFork,tutti_sampler::voice::node_config::VoiceNodeConfig
 tangle tutti_sampler::voice::pool::PoolFork,tutti_sampler::voice::pool::VoicePool,tutti_sampler::voice::table::VoicePoolConfig
-tangle tutti_session::apply::Apply,tutti_session::apply::sealed::Cut,tutti_session::apply::sealed::Sealed,tutti_session::bounce::BounceJob,tutti_session::bounce::BounceRendered,tutti_session::bounce::Bouncing,tutti_session::bounce::Held,tutti_session::clock::Clock,tutti_session::clock::Offline,tutti_session::clock::OfflineEngine,tutti_session::clock::SessionFloat,tutti_session::format::Sealed,tutti_session::midi_sink::OpenMidiSink,tutti_session::sampler::OpenStream,tutti_session::sampler::OpenStreamError,tutti_session::sampler::OpenedStream,tutti_session::sampler::OpeningStream,tutti_session::sampler::adopt_refusal,tutti_session::session::Session,tutti_session::session::parts::capture::Inputs,tutti_session::session::parts::sampler::SamplerPart
-tangle tutti_session::error::ConnectError,tutti_session::error::Error,tutti_session::error::Result,tutti_session::graph::Entry,tutti_session::graph::ErasedSwap,tutti_session::graph::Graph,tutti_session::graph::Held,tutti_session::graph::Parked,tutti_session::graph::Stash,tutti_session::graph::Swap,tutti_session::graph::Unwiring,tutti_session::graph::observe::Meters,tutti_session::graph::observe::Taps,tutti_session::key::BusWire,tutti_session::key::ChannelEdge,tutti_session::key::ChannelWire,tutti_session::key::Connection,tutti_session::key::Disconnection,tutti_session::key::Fanin,tutti_session::key::Inlet,tutti_session::key::InputPort,tutti_session::key::Key,tutti_session::key::MainBusWire,tutti_session::key::MainOutput,tutti_session::key::Outlet,tutti_session::key::OutputPort,tutti_session::key::Removal,tutti_session::key::SetSources,tutti_session::key::Wire,tutti_session::modulation::derived::Derived,tutti_session::modulation::derived::ask,tutti_session::modulation::patched::PatchedMods,tutti_session::session::event::SessionEvent,tutti_session::value::batch::Batch,tutti_session::value::batch::Failure,tutti_session::value::batch::Slot,tutti_session::value::batch::seal::stage::Sealed,tutti_session::value::controls::GainSlot,tutti_session::value::controls::GainTarget,tutti_session::value::controls::GainTargetError,tutti_session::value::controls::MixSlot,tutti_session::value::controls::MixTarget,tutti_session::value::controls::ModeSlot,tutti_session::value::controls::ModeTarget,tutti_session::value::controls::NodeControl,tutti_session::value::controls::Queue,tutti_session::value::controls::Write,tutti_session::value::edit_log::LogSlot,tutti_session::value::edit_log::RawMark,tutti_session::value::edit_log::Step,tutti_session::value::edit_log::Steps,tutti_session::value::gesture::Deferred,tutti_session::value::gesture::Ending,tutti_session::value::saved::Captured,tutti_session::value::saved::CellParam,tutti_session::value::saved::SlotValue,tutti_session::value::saved::capture,tutti_session::value::slot::Erased,tutti_session::value::slot::SlotId,tutti_session::value::slot::erase,tutti_session::value::slot::erase_staged,tutti_session::value::slot::setting_of,tutti_session::value::slot::slot_of,tutti_session::value::state::Held,tutti_session::value::state::Outgoing,tutti_session::value::state::Params,tutti_session::value::state::ValueTable,tutti_session::value::target::AnyAssign,tutti_session::value::target::Assign,tutti_session::value::target::Effective,tutti_session::value::target::Erased,tutti_session::value::target::Modulatable,tutti_session::value::target::Staged,tutti_session::value::target::Target,tutti_session::value::target::TargetId,tutti_session::value::target::sealed::Lane,tutti_session::value::target::sealed::Sealed,tutti_session::value::target::sealed::Store,tutti_session::value::watcher::Drained,tutti_session::value::watcher::Feed,tutti_session::value::watcher::FeedInner,tutti_session::value::watcher::Grouping,tutti_session::value::watcher::Stored,tutti_session::value::watcher::StoredChange,tutti_session::value::watcher::WatchSlot
+tangle tutti_session::apply::Apply,tutti_session::apply::sealed::Cut,tutti_session::apply::sealed::Sealed,tutti_session::bounce::BounceJob,tutti_session::bounce::BounceRendered,tutti_session::bounce::Bouncing,tutti_session::bounce::Held,tutti_session::clock::Clock,tutti_session::clock::Offline,tutti_session::clock::OfflineEngine,tutti_session::clock::SessionFloat,tutti_session::format::Sealed,tutti_session::loading::declare_fresh,tutti_session::midi_sink::OpenMidiSink,tutti_session::sampler::OpenStream,tutti_session::sampler::OpenStreamError,tutti_session::sampler::OpenedStream,tutti_session::sampler::OpeningStream,tutti_session::sampler::adopt_refusal,tutti_session::session::Session,tutti_session::session::parts::capture::Inputs,tutti_session::session::parts::sampler::SamplerPart
+tangle tutti_session::error::ConnectError,tutti_session::error::Error,tutti_session::error::Result,tutti_session::graph::Entry,tutti_session::graph::ErasedSwap,tutti_session::graph::Graph,tutti_session::graph::Held,tutti_session::graph::Parked,tutti_session::graph::Stash,tutti_session::graph::Swap,tutti_session::graph::Unwiring,tutti_session::graph::observe::Meters,tutti_session::graph::observe::Taps,tutti_session::key::BusWire,tutti_session::key::ChannelEdge,tutti_session::key::ChannelWire,tutti_session::key::Connection,tutti_session::key::Disconnection,tutti_session::key::Fanin,tutti_session::key::Inlet,tutti_session::key::InputPort,tutti_session::key::Key,tutti_session::key::MainBusWire,tutti_session::key::MainOutput,tutti_session::key::Outlet,tutti_session::key::OutputPort,tutti_session::key::Removal,tutti_session::key::SetSources,tutti_session::key::Wire,tutti_session::modulation::derived::Derived,tutti_session::modulation::derived::ask,tutti_session::modulation::patched::PatchedMods,tutti_session::value::batch::Batch,tutti_session::value::batch::Failure,tutti_session::value::batch::Slot,tutti_session::value::batch::seal::stage::Sealed,tutti_session::value::controls::GainSlot,tutti_session::value::controls::GainTarget,tutti_session::value::controls::GainTargetError,tutti_session::value::controls::MixSlot,tutti_session::value::controls::MixTarget,tutti_session::value::controls::ModeSlot,tutti_session::value::controls::ModeTarget,tutti_session::value::controls::NodeControl,tutti_session::value::controls::Queue,tutti_session::value::controls::Write,tutti_session::value::edit_log::LogSlot,tutti_session::value::edit_log::RawMark,tutti_session::value::edit_log::Step,tutti_session::value::edit_log::Steps,tutti_session::value::gesture::Deferred,tutti_session::value::gesture::Ending,tutti_session::value::saved::Captured,tutti_session::value::saved::CellParam,tutti_session::value::saved::SlotValue,tutti_session::value::saved::capture,tutti_session::value::slot::Erased,tutti_session::value::slot::SlotId,tutti_session::value::slot::erase,tutti_session::value::slot::erase_staged,tutti_session::value::slot::setting_of,tutti_session::value::slot::slot_of,tutti_session::value::state::Held,tutti_session::value::state::Outgoing,tutti_session::value::state::Params,tutti_session::value::state::ValueTable,tutti_session::value::target::AnyAssign,tutti_session::value::target::Assign,tutti_session::value::target::Effective,tutti_session::value::target::Erased,tutti_session::value::target::Modulatable,tutti_session::value::target::Staged,tutti_session::value::target::Target,tutti_session::value::target::TargetId,tutti_session::value::target::sealed::Lane,tutti_session::value::target::sealed::Sealed,tutti_session::value::target::sealed::Store,tutti_session::value::watcher::Drained,tutti_session::value::watcher::Feed,tutti_session::value::watcher::FeedInner,tutti_session::value::watcher::Grouping,tutti_session::value::watcher::Stored,tutti_session::value::watcher::StoredChange,tutti_session::value::watcher::WatchSlot
 tangle tutti_session::policy::OutputPolicy,tutti_session::value::slot::OutputPolicyTarget
 tangle tutti_session::value::edit_log::EditLog,tutti_session::value::edit_log::EditMark,tutti_session::value::gesture::Gesture,tutti_session::value::saved::SavedValues,tutti_session::value::state::ValueState,tutti_session::value::state::Values,tutti_session::value::watcher::Watcher
 tangle tutti_soundfont::SoundFontUnit,tutti_soundfont::config::SoundFontConfig,tutti_soundfont::fork::SoundFontFork,tutti_soundfont::player::Player
@@ -263,11 +263,9 @@ field-leak tutti_nodes::dynamics::multiband::Band::release
 field-leak tutti_nodes::dynamics::multiband::Band::solo
 field-leak tutti_nodes::dynamics::multiband::Band::threshold
 field-leak tutti_nodes::dynamics::multiband::MultibandCompressorNode::rig
-field-leak tutti_nodes::oversampled::Oversampled::channels
 field-leak tutti_nodes::oversampled::Oversampled::plan
 field-leak tutti_nodes::params::Params::set
 field-leak tutti_plugin_db::loadable::Loadable::plugin
-field-leak tutti_plugin_host::control_handle::PluginHandle::any_thread
 field-leak tutti_plugin_host::control_handle::PluginHandle::descriptor
 field-leak tutti_plugin_host::node::client::InProcessClient::wait_switch
 field-leak tutti_plugin_host::node::instance::Instance::origin
@@ -315,7 +313,6 @@ field-leak tutti_plugin_server::audio_pipeline::AudioPipeline::plugin_output
 field-leak tutti_plugin_server::audio_pipeline::AudioPipeline::scratch
 field-leak tutti_plugin_types::automation::ParameterChanges::queues
 field-leak tutti_plugin_types::driver::Hand::end
-field-leak tutti_plugin_types::fake::FakeController::sink
 field-leak tutti_plugin_types::lifecycle::State::layout
 field-leak tutti_plugin_types::lifecycle::State::wanted
 field-leak tutti_plugin_types::pipeline::ChunkCounters::in_flight
@@ -371,14 +368,10 @@ field-leak tutti_session::midi::MidiState::live
 field-leak tutti_session::midi::MidiState::machine
 field-leak tutti_session::midi::MidiState::minted
 field-leak tutti_session::midi::MidiState::output_clock
-field-leak tutti_session::midi::MidiState::output_latency
 field-leak tutti_session::midi::MidiState::ports
 field-leak tutti_session::midi::MidiState::rules
 field-leak tutti_session::midi::MidiState::sinks
 field-leak tutti_session::midi::UmpOut::drained
-field-leak tutti_session::midi_follow::ClockFollow::tap
-field-leak tutti_session::midi_follow::Follow::tap
-field-leak tutti_session::midi_follow::MachineFollow::tap
 field-leak tutti_session::midi_record::Record::lost
 field-leak tutti_session::midi_sink::Sinks::ports
 field-leak tutti_session::policy::OutputPolicy::levels
@@ -449,9 +442,9 @@ shallow-module tutti_graph::node
 shallow-module tutti_midi_file::file::to_clip
 shallow-module tutti_midi_hardware::devices
 shallow-module tutti_music
+shallow-module tutti_plugin_ipc::ipc
 shallow-module tutti_plugin_ipc::protocol
 shallow-module tutti_plugin_ipc_ffi
-shallow-module tutti_plugin_server::served
 shallow-module tutti_plugin_server::session
 shallow-module tutti_plugin_types
 shallow-module tutti_plugin_types::parameters

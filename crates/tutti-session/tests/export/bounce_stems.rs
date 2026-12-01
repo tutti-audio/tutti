@@ -10,6 +10,7 @@
 //! before anything is written.
 
 use crate::bounced::bounced;
+use crate::declared::{node_key, to_main};
 use std::collections::HashMap;
 use std::path::Path;
 use tutti_codec::Encoding;
@@ -24,10 +25,11 @@ use tutti_codec::Resample;
 use tutti_codec::{Format, Pcm};
 use tutti_export::{Normalize, RenderError, TargetError};
 use tutti_graph::{Cx, ForkByClone, Io, Node, NodeKey, Prepare, Shape, Status};
-use tutti_nodes::testing::Const;
+use tutti_nodes::testing::{Const, Through};
 use tutti_session::{
-    Bounce, BounceConfigError, BounceError, BounceLatency, BounceTail, ExportClock, InputPort,
-    MainOutput, OutputPort, PreparedGraph, Range, Session, Stem, StemGain, StemKey,
+    Bounce, BounceConfigError, BounceError, BounceLatency, BounceTail, ExportClock, Graph,
+    IntoPatch, MainOutput, Mention, NodeDecl, PreparedGraph, Range, Session, Stem, StemGain,
+    StemKey, WireStart,
 };
 use tutti_session::{Bounced, Destination};
 use tutti_units::{Db, SampleRate, Samples, Seconds};
@@ -42,6 +44,22 @@ fn session() -> Session {
         .block_dates(tutti_session::BlockDates::Frames)
         .build()
         .expect("an offline session builds")
+}
+
+/// A three-channel node `"wide"` whose first two channels reach the main output
+/// through a stereo node: the third is heard nowhere.
+fn wide_on_two_outputs() -> impl IntoPatch<&'static str, Graph> {
+    (
+        NodeDecl::new("wide", ForkByClone(Const::frame(&[0.25, -0.5, 0.75]))),
+        NodeDecl::new("ears", ForkByClone(Through::new(ChannelLayout::STEREO))),
+        Mention::new("wide")
+            .output(0)
+            .connect(Mention::new("ears").input(0)),
+        Mention::new("wide")
+            .output(1)
+            .connect(Mention::new("ears").input(1)),
+        Mention::new("ears").connect(MainOutput),
+    )
 }
 
 /// The mix into memory for `seconds`: nothing trimmed, no tail, no musical
@@ -94,7 +112,7 @@ fn float_wav() -> Format {
 /// frames of latency: a look-ahead processor reduced to its bookkeeping. The
 /// graph delays every path that does not have this latency by `LATE` frames to
 /// meet it at the outputs.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 struct Late {
     pos: usize,
 }
@@ -120,7 +138,7 @@ impl Node for Late {
 }
 
 /// Half of its mono input: what a bus or a fader downstream of a node does.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 struct Half;
 
 impl Node for Half {
@@ -149,24 +167,22 @@ impl Node for Half {
 #[test]
 fn stems_are_aligned_with_the_main_output_and_sum_to_it() {
     let mut session = session();
-    let steady = session.graph().add(ForkByClone(Const::mono(0.5)));
-    let late = session.graph().add(ForkByClone(Late { pos: 0 }));
-    for channel in 0..2 {
-        session
-            .graph()
-            .connect(OutputPort::new(steady, 0), MainOutput::channel(channel))
-            .unwrap();
-        session
-            .graph()
-            .connect(OutputPort::new(late, 0), MainOutput::channel(channel))
-            .unwrap();
-    }
+    session
+        .patch((
+            NodeDecl::new("steady", ForkByClone(Const::mono(0.5))),
+            NodeDecl::new("late", ForkByClone(Late { pos: 0 })),
+            Mention::new("steady").connect(MainOutput),
+            Mention::new("late").connect(MainOutput),
+        ))
+        .expect("patches");
+    let steady = node_key::<_, Const>(&session, "steady");
+    let late = node_key::<_, Late>(&session, "late");
     let frames = 2_000;
     let seconds = Samples::new(frames).to_seconds(RATE).get();
     let stems = |bounce: Bounce<NodeKey, ToMemory>| {
         bounce
-            .stem_with(Stem::new(steady.erase()))
-            .stem_with(Stem::new(late.erase()))
+            .stem_with(Stem::new(steady))
+            .stem_with(Stem::new(late))
     };
 
     // BounceLatency kept: the programme starts `LATE` frames in.
@@ -231,30 +247,28 @@ fn stems_are_aligned_with_the_main_output_and_sum_to_it() {
 #[test]
 fn a_stem_is_the_nodes_own_output_and_not_what_is_downstream() {
     let mut session = session();
-    let source = session.graph().add(ForkByClone(Const::mono(0.5)));
-    let half = session.graph().add(ForkByClone(Half));
     session
-        .graph()
-        .set_sources(InputPort::new(half, 0), [OutputPort::new(source, 0)])
-        .unwrap();
-    session.graph().connect(half, MainOutput).unwrap();
-    let wide = session
-        .graph()
-        .add(ForkByClone(Const::frame(&[0.25, -0.5, 0.75])));
-    for channel in 0..2 {
-        session
-            .graph()
-            .connect(OutputPort::new(wide, channel), MainOutput::channel(channel))
-            .unwrap();
-    }
+        .patch((
+            NodeDecl::new("source", ForkByClone(Const::mono(0.5))),
+            NodeDecl::new("half", ForkByClone(Half)),
+            Mention::new("source")
+                .output(0)
+                .connect(Mention::new("half").input(0)),
+            Mention::new("half").connect(MainOutput),
+            wide_on_two_outputs(),
+        ))
+        .expect("patches");
+    let source = node_key::<_, Const>(&session, "source");
+    let half = node_key::<_, Half>(&session, "half");
+    let wide = node_key::<_, Const>(&session, "wide");
 
     let out = planes(bounced(
         &mut session,
         bounce(0.01)
-            .stem_with(Stem::new(source.erase()))
-            .stem_with(Stem::new(half.erase()))
-            .stem_with(Stem::new(wide.erase()))
-            .stem_with(Stem::new(wide.erase()).channels([2, 0])),
+            .stem_with(Stem::new(source))
+            .stem_with(Stem::new(half))
+            .stem_with(Stem::new(wide))
+            .stem_with(Stem::new(wide).channels([2, 0])),
     ));
     let [main_output, source_stem, half_stem, wide_stem, picked] = out.as_slice() else {
         panic!("the main output and four stems")
@@ -294,20 +308,13 @@ fn a_stem_is_the_nodes_own_output_and_not_what_is_downstream() {
 fn a_stem_that_cannot_be_placed_is_refused_not_truncated() {
     let dir = tempfile::tempdir().unwrap();
     let mut session = session();
-    let wide = session
-        .graph()
-        .add(ForkByClone(Const::frame(&[0.25, -0.5, 0.75])));
-    for channel in 0..2 {
-        session
-            .graph()
-            .connect(OutputPort::new(wide, channel), MainOutput::channel(channel))
-            .unwrap();
-    }
-    let to_mono = Stem::new(wide.erase()).to(tutti_codec::ToFile::new(
+    session.patch(wide_on_two_outputs()).expect("patches");
+    let wide = node_key::<_, Const>(&session, "wide");
+    let to_mono = Stem::new(wide).to(tutti_codec::ToFile::new(
         dir.path().join("mono.wav"),
         Encoding::new(float_wav()).width(ChannelLayout::MONO),
     ));
-    let wrong_width = Stem::new(wide.erase())
+    let wrong_width = Stem::new(wide)
         .to(tutti_codec::ToFile::new(
             dir.path().join("two.wav"),
             Encoding::new(float_wav()),
@@ -340,8 +347,7 @@ fn a_stem_that_cannot_be_placed_is_refused_not_truncated() {
 fn every_target_has_the_same_length_and_a_stem_its_own_format() {
     let dir = tempfile::tempdir().unwrap();
     let mut session = session();
-    let node = session.graph().add(ForkByClone(Const::mono(0.5)));
-    session.graph().connect(node, MainOutput).unwrap();
+    let node = to_main(&mut session, "node", Const::mono(0.5));
     let main_output = dir.path().join("main_output.wav");
     let stem = dir.path().join("stem.wav");
     let done = bounced(
@@ -352,7 +358,7 @@ fn every_target_has_the_same_length_and_a_stem_its_own_format() {
                 Encoding::new(Format::Wav(Pcm::Int(IntPcm::new(IntDepth::Int16))))
                     .resample(Resample::to(tutti_units::SampleRate::SR_44K1)),
             ))
-            .stem_with(Stem::new(node.erase()).to(tutti_codec::ToFile::new(
+            .stem_with(Stem::new(node).to(tutti_codec::ToFile::new(
                 &stem,
                 Encoding::new(float_wav()).resample(Resample::to(tutti_units::SampleRate::SR_44K1)),
             ))),
@@ -384,8 +390,7 @@ fn every_target_has_the_same_length_and_a_stem_its_own_format() {
 fn a_quick_stem_follows_the_main_outputs_resample_and_replace() {
     let dir = tempfile::tempdir().unwrap();
     let mut session = session();
-    let node = session.graph().add(ForkByClone(Const::mono(0.5)));
-    session.graph().connect(node, MainOutput).unwrap();
+    let node = to_main(&mut session, "node", Const::mono(0.5));
     let main_output = dir.path().join("main_output.wav");
     let stem = dir.path().join("stem.wav");
     for _ in 0..2 {
@@ -399,7 +404,7 @@ fn a_quick_stem_follows_the_main_outputs_resample_and_replace() {
                     )
                     .replace(),
                 )
-                .stem(node.erase(), &stem),
+                .stem(node, &stem),
         )
         .expect("a replacing bounce runs again over its own files");
     }
@@ -417,18 +422,16 @@ fn a_quick_stem_follows_the_main_outputs_resample_and_replace() {
 #[test]
 fn shared_gain_keeps_the_balance_and_each_measures_its_own() {
     let mut session = session();
-    let loud = session.graph().add(ForkByClone(Const::mono(0.5)));
-    let quiet = session.graph().add(ForkByClone(Const::mono(0.25)));
-    for channel in 0..2 {
-        session
-            .graph()
-            .connect(OutputPort::new(loud, 0), MainOutput::channel(channel))
-            .unwrap();
-        session
-            .graph()
-            .connect(OutputPort::new(quiet, 0), MainOutput::channel(channel))
-            .unwrap();
-    }
+    session
+        .patch((
+            NodeDecl::new("loud", ForkByClone(Const::mono(0.5))),
+            NodeDecl::new("quiet", ForkByClone(Const::mono(0.25))),
+            Mention::new("loud").connect(MainOutput),
+            Mention::new("quiet").connect(MainOutput),
+        ))
+        .expect("patches");
+    let loud = node_key::<_, Const>(&session, "loud");
+    let quiet = node_key::<_, Const>(&session, "quiet");
     let target = Normalize::peak(Db::new(-6.0));
     let dir = tempfile::tempdir().unwrap();
     // The three files' samples, and the gain each reports.
@@ -444,7 +447,7 @@ fn shared_gain_keeps_the_balance_and_each_measures_its_own() {
                 ))
                 .normalize(target)
                 .stem_with(
-                    Stem::new(loud.erase())
+                    Stem::new(loud)
                         .to(tutti_codec::ToFile::new(
                             &paths[1],
                             Encoding::new(float_wav()),
@@ -452,7 +455,7 @@ fn shared_gain_keeps_the_balance_and_each_measures_its_own() {
                         .gain(gain),
                 )
                 .stem_with(
-                    Stem::new(quiet.erase())
+                    Stem::new(quiet)
                         .to(tutti_codec::ToFile::new(
                             &paths[2],
                             Encoding::new(float_wav()),
@@ -528,8 +531,7 @@ fn a_request_that_cannot_work_is_refused_by_name() {
     let dir = tempfile::tempdir().unwrap();
     let path = |n: &str| dir.path().join(n);
     let mut session = session();
-    let node = session.graph().add(ForkByClone(Const::mono(0.5)));
-    session.graph().connect(node, MainOutput).unwrap();
+    let node = to_main(&mut session, "node", Const::mono(0.5));
     fn why<M: Destination<f32>>(session: &mut Session, b: Bounce<NodeKey, M>) -> BounceConfigError {
         match refused(session, b) {
             BounceError::Config(why) => why,
@@ -546,7 +548,7 @@ fn a_request_that_cannot_work_is_refused_by_name() {
                     Encoding::new(float_wav())
                 ))
                 .stem_with(
-                    Stem::new(node.erase())
+                    Stem::new(node)
                         .to(tutti_codec::ToFile::new(
                             path("s.wav"),
                             Encoding::new(float_wav())
@@ -564,7 +566,7 @@ fn a_request_that_cannot_work_is_refused_by_name() {
                     path("one.wav"),
                     Encoding::new(float_wav())
                 ))
-                .stem(node.erase(), path("one.wav")),
+                .stem(node, path("one.wav")),
         ),
         BounceConfigError::DuplicatePath(path("one.wav"))
     );
@@ -576,8 +578,8 @@ fn a_request_that_cannot_work_is_refused_by_name() {
                     path("m.wav"),
                     Encoding::new(float_wav())
                 ))
-                .stem(node.erase(), path("two.wav"))
-                .stem(node.erase(), path("two.wav")),
+                .stem(node, path("two.wav"))
+                .stem(node, path("two.wav")),
         ),
         BounceConfigError::DuplicatePath(path("two.wav"))
     );
@@ -594,9 +596,8 @@ fn a_request_that_cannot_work_is_refused_by_name() {
 #[test]
 fn a_host_resolves_its_own_names_once() {
     let mut session = session();
-    let kick = session.graph().add(ForkByClone(Const::mono(0.5)));
-    session.graph().connect(kick, MainOutput).unwrap();
-    let keys: HashMap<&str, _> = HashMap::from([("kick", kick.erase())]);
+    let kick = to_main(&mut session, "kick", Const::mono(0.5));
+    let keys: HashMap<&str, _> = HashMap::from([("kick", kick)]);
 
     let named = |name| Bounce::<&str>::new().stem_with(Stem::new(name));
     let resolved = named("kick")
@@ -617,16 +618,15 @@ fn a_host_resolves_its_own_names_once() {
 #[test]
 fn a_node_the_edit_removed_is_refused_where_the_taps_open() {
     let mut session = session();
-    let node = session.graph().add(ForkByClone(Const::mono(0.5)));
-    session.graph().connect(node, MainOutput).unwrap();
-    let b = bounce(0.01)
-        .stem_with(Stem::new(node.erase()))
-        .edit(Box::new(move |prepared: PreparedGraph<'_>| {
-            prepared.editor.remove(node.erase());
-        }));
+    let node = to_main(&mut session, "node", Const::mono(0.5));
+    let b = bounce(0.01).stem_with(Stem::new(node)).edit(Box::new(
+        move |prepared: PreparedGraph<'_>| {
+            prepared.editor.remove(node);
+        },
+    ));
     match refused(&mut session, b) {
         BounceError::Config(BounceConfigError::StemNotInGraph { node: gone }) => {
-            assert_eq!(gone, node.erase())
+            assert_eq!(gone, node)
         }
         other => panic!("expected StemNotInGraph, got {other:?}"),
     }

@@ -3,22 +3,33 @@
 //! removal, modulation and reclaim calls; its submodules hold the rest of its
 //! methods by job.
 
+#[cfg(test)]
+mod click_tests;
 mod declared;
 mod event;
+#[cfg(test)]
+mod graph_tests;
+#[cfg(test)]
+mod hand_wired_tests;
 mod main_output;
+#[cfg(test)]
+mod misc_tests;
+mod names;
 pub(crate) mod parts;
 mod phases;
 mod taps;
 #[cfg(test)]
 mod tests;
 mod transport;
+#[cfg(test)]
+mod wiring_tests;
 
 #[cfg(feature = "midi")]
 pub use declared::LeaseError;
 #[cfg(feature = "plugin")]
 pub use declared::PluginPatchError;
 pub(crate) use declared::Role;
-pub use declared::{InletLeaseError, ModProblem, ModTargetError, PatchError, Patched};
+pub use declared::{InletLeaseError, ModTargetError, PatchError, Patched};
 pub use event::SessionEvent;
 pub use main_output::MainOutputTopologyStatus;
 #[cfg(feature = "midi")]
@@ -112,7 +123,6 @@ pub struct Session<K: AppKey = &'static str, C: Clock = Offline> {
     /// What runs the blocks (the clock's [`Running`](Clock::Running)). First,
     /// so a stream stops before the session's own state drops.
     pub(crate) running: C::Running,
-    pub(crate) graph: Graph<C::Float>,
     /// The declarations of the last [`patch`](Self::patch), by app key.
     pub(crate) declared: declared::Kept<K, C::Float>,
     /// The source of the ids of the session's resources; a clock switch carries it over.
@@ -131,8 +141,17 @@ pub struct Session<K: AppKey = &'static str, C: Clock = Offline> {
     pub(crate) output: OutputPart<C::Float>,
     /// What the last update read, for the next one's reports.
     pub(crate) reports: Reports,
-    /// The session's MIDI declarations and the OS layer under them.
+    /// The session's MIDI declarations and the OS layer under them: it holds
+    /// readers of cells the graph's collector adopted, so it drops before the graph.
     pub(crate) midi: MidiPart,
+    /// The graph, whose collector adopted every cell the session publishes to.
+    /// After `running` (the audio thread has stopped and the engine's units, the
+    /// readers' holders on it, are gone) and after every field above that holds a
+    /// reader of such a cell (`transport`, `output`, `midi`), so the collector is
+    /// the last holder of each cell and frees it on the control side. Before
+    /// `sampler`, whose streamer's collector holds the stream cells the graph's
+    /// voice nodes and stream handles read and publish.
+    pub(crate) graph: Graph<C::Float>,
     /// What modulation applied, and the session's own declarations.
     pub(crate) mods: crate::modulation::ModSession,
     /// The disk streamer and the streams the opens landed. Declared before `background`, so it
@@ -200,7 +219,7 @@ impl<K: AppKey, C: RealTime> Session<K, C> {
 #[cfg(feature = "plugin")]
 impl<K: AppKey, C: Clock<Float = f32>> Session<K, C> {
     /// Serves the plugins: the part of a phase only an `f32` session has.
-    pub(crate) fn serve_plugins(&mut self, cx: PhaseCx, out: &mut Vec<SessionEvent>) {
+    pub(crate) fn serve_plugins(&mut self, cx: PhaseCx, out: &mut Vec<SessionEvent<NodeKey>>) {
         self.plugins_phase(cx, out);
         self.rebind_plugins(cx.main, out);
     }
@@ -362,26 +381,22 @@ impl<K: AppKey, C: Clock> Session<K, C> {
     }
 
     /// The [`Reclaim`](Phase::Reclaim) phase: every cell the session
-    /// publishes to, scanned and what no block holds freed. Returns how many
-    /// retired values are still held (by a block in progress).
+    /// publishes to, freed of what no block holds. Returns how many retired
+    /// values are still held (by a block in progress).
     ///
-    /// The nodes are the graph's table: each node's reclaimer, kept by node
-    /// as it went in ([`NodeParts::reclaimer`](tutti_graph::NodeParts::reclaimer)),
-    /// and each hosted plugin's meter. Beside it, the cells the session
-    /// publishes to itself: the project meter (and
-    /// every slot following it), the transport's tempo map, the modulation lanes (inserted by the
-    /// modulation apply, not through `add`), the hardware inlets' clock and an
-    /// offline engine's output folds, and the loop and direction cells of the streams it opened.
+    /// Every cell is adopted where its owner takes it, and this is the tick.
+    /// The graph's collector holds each node's cells and entries (adopted as
+    /// the node enters), the engine's output folds, the transport's tempo map
+    /// and project meter, the MIDI parts' cells and each hosted plugin's
+    /// meter; the editor's holds its range, mode and gain cells; the
+    /// modulation's holds its lanes' (inserted by the modulation apply, not
+    /// through `add`). A node's upkeep beyond freeing runs with the graph's.
+    /// The collectors drop with the session, in field order: the graph's after
+    /// the engine (`running`) has stopped the audio thread and after every field
+    /// holding a reader of a cell it adopted, so the collector is the last owner
+    /// of each cell.
     pub(crate) fn reclaim(&mut self) -> usize {
-        let mut pinned = self.graph.reclaim();
-        pinned += self.transport.settings().reclaim_meter();
-        pinned += self.transport.settings().reclaim_tempo();
-        // The engine's output folds are swept by the graph (`Graph::reclaim`),
-        // offline or on a device, through the `OutputControl` it kept.
-        pinned += self.mods.state.reclaim();
-        pinned += self.midi.reclaim();
-        pinned += self.sampler.reclaim();
-        pinned
+        self.graph.reclaim() + self.mods.state.reclaim()
     }
 
     /// Takes `node` out of the graph, whatever it is (a plugin, an inlet, a

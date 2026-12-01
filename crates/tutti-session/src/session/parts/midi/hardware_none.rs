@@ -6,6 +6,7 @@
     expect(dead_code, reason = "a device restart (feature `device`) is the user")
 )]
 
+use tutti_graph::NodeKey;
 use tutti_platform::Instant;
 
 use tutti_buffers::Float;
@@ -30,11 +31,6 @@ impl Hardware {
     /// No policy cell.
     pub(crate) fn provide_values(&self, _: &ValueTable) {}
 
-    /// No inlet to scan.
-    pub(crate) fn reclaim(&self) -> usize {
-        0
-    }
-
     /// No device to step.
     pub(crate) fn poll<F: Float>(
         &mut self,
@@ -42,7 +38,7 @@ impl Hardware {
         _: Option<&MidiNodes>,
         _: &mut Graph<F>,
         _: Instant,
-        _: &mut Vec<SessionEvent>,
+        _: &mut Vec<SessionEvent<NodeKey>>,
     ) -> bool {
         false
     }

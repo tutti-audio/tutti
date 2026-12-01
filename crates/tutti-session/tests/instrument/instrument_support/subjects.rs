@@ -1,6 +1,6 @@
 //! The three instruments, as subjects.
 
-use crate::loading::{LoadPlugin, Perform, Spec};
+use crate::loading::{LoadKeyed, Perform, Spec};
 use tutti_music::Adsr;
 use tutti_polysynth::{FilterType, OscillatorType, SynthConfig};
 use tutti_sf2::SoundFont;
@@ -82,8 +82,8 @@ impl Plugin {
                 .restoring(tutti_session::PeerState::of_plugin(plugin, bytes)),
             None => Spec::new(plugin),
         };
-        let node = session
-            .load_plugin_blocking(tutti_fixtures::main_thread(), request)
+        let (_, node) = session
+            .load_plugin_keyed(tutti_fixtures::main_thread(), request, "fx")
             .expect("the plugin loads");
         (session, node)
     }
@@ -128,11 +128,12 @@ impl Subject for Plugin {
 
     /// The plugin's own record of what the host sent it, read from its state.
     fn transcript(rig: &Rig) -> Option<tutti_shared_plugin::transcript::Transcript> {
+        rig.plugin?;
         let state = rig
             .session
-            .save_state(&rig.plugin?, tutti_plugin_types::StateUse::Project)
+            .save_state(&"fx", tutti_plugin_types::StateUse::Project)
             .expect("the plugin is hosted")
-            .perform(tutti_fixtures::main_thread())
+            .perform()
             .expect("the plugin saves its state");
         // Not `complete()`: its overflow flag is also set by more blocks than the
         // log keeps, and a case this long renders more. The events are few.
@@ -159,7 +160,7 @@ impl Subject for Plugin {
     fn rig() -> Rig {
         let (session, node) = Self::notes();
         let mut rig =
-            Rig::new(session, node.into()).expect("the plugin declares itself an instrument");
+            Rig::new(session, "fx", node.into()).expect("the plugin declares itself an instrument");
         rig.plugin = Some(node);
         rig
     }

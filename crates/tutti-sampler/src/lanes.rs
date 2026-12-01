@@ -30,6 +30,7 @@
 use crate::voice::stretched::PRIME_SCRATCH;
 use tutti_buffers::Float;
 use tutti_buffers::MAX_CHANNELS;
+use tutti_graph::Outputs;
 use tutti_units::{Amplitude, SamplePosition};
 
 /// Frames of scratch a node holds before any `prepare` (its constructor's
@@ -246,6 +247,31 @@ impl<F: Float> Gather<F> {
         }
         fit(&mut self.run, frames + GATHER_TAPS, F::ZERO);
     }
+}
+
+/// The first [`MAX_CHANNELS`] of `channels` as a fixed array, the rest of it empty slices.
+#[inline]
+pub(crate) fn channel_slices<'a, F>(
+    channels: impl Iterator<Item = &'a mut [F]>,
+) -> [&'a mut [F]; MAX_CHANNELS] {
+    let mut slices: [&mut [F]; MAX_CHANNELS] = std::array::from_fn(|_| Default::default());
+    for (slot, channel) in slices.iter_mut().zip(channels) {
+        *slot = channel;
+    }
+    slices
+}
+
+/// Every output silenced, and the first `width` of them (at most [`MAX_CHANNELS`]) as slices
+/// with their count: a node wider than that leaves the rest silent.
+pub(crate) fn silenced_slices<'a, F: Float>(
+    outs: &'a mut Outputs<'_, '_, F>,
+    width: usize,
+) -> ([&'a mut [F]; MAX_CHANNELS], usize) {
+    for channel in outs.iter_mut() {
+        channel.fill(F::ZERO);
+    }
+    let n = width.min(outs.len()).min(MAX_CHANNELS);
+    (channel_slices(outs.iter_mut()), n)
 }
 
 /// `dst[i] += src[i]` over the shorter of the two: the one mix a block read

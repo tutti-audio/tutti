@@ -81,8 +81,7 @@
 use std::sync::Arc;
 use tutti_buffers::{ChannelLayout, ChannelTopology, Interleaved, InterleavedMut, MaxBlock, Mono};
 use tutti_nodes::{
-    BusStripConfig, BusStripNode, ConvolverConfig, ConvolverNode, ImpulseResponses, IrLayout,
-    LimiterConfig, LimiterControls, LimiterNode,
+    BusStripConfig, ConvolverConfig, ImpulseResponses, IrLayout, LimiterConfig, LimiterControls,
 };
 use tutti_sampler::testing::placed_config;
 
@@ -128,12 +127,14 @@ impl Variant {
     }
 }
 
-use tutti_graph::{Cost, Cx, Event, Io, Node, Offset, Prepare, Shape, Status, Unforkable};
+use tutti_graph::{Cost, Cx, Event, ForkByClone, Io, Node, Offset, Prepare, Shape, Status};
 use tutti_platform::Instant;
-use tutti_polysynth::{Adsr, FilterType, LadderSaturation, OscillatorType, PolySynth, SynthConfig};
+use tutti_polysynth::{Adsr, FilterType, LadderSaturation, OscillatorType, SynthConfig};
 use tutti_rt::SplitMix64;
-use tutti_sampler::{SlotId, VoiceNodeConfig, VoicePool, VoicePoolConfig, VoiceWindow};
-use tutti_session::{InputPort, MainOutput, OutputPort, Session, Workers};
+use tutti_sampler::{SlotId, VoiceNodeConfig, VoicePoolConfig, VoiceWindow};
+use tutti_session::{
+    Declarations, Graph, MainOutput, Mention, NodeDecl, Session, WireStart, Workers,
+};
 use tutti_ump::{Message, MidiChannel, NoteNumber, NoteVelocity, Ump, Voice2};
 use tutti_units::{
     Amplitude, Beat, Cents, Db, Hz, PlaybackRate, Resonance, SampleRate, Samples, Seconds,
@@ -149,6 +150,7 @@ const MEASURED: Seconds = Seconds::new(10.0);
 
 /// Holds `notes` notes on its event output: one note-on per block from the
 /// first, then nothing.
+#[derive(Clone, PartialEq)]
 struct Hold {
     base: u8,
     notes: usize,
@@ -204,35 +206,18 @@ fn ir(seed: u64) -> Vec<f32> {
         .collect()
 }
 
-fn connect_stereo(
-    s: &mut Session,
-    to: impl Into<tutti_graph::NodeKey>,
-    first_port: usize,
-    from: impl Into<tutti_graph::NodeKey>,
-) {
-    let (to, from) = (to.into(), from.into());
-    for c in 0..2 {
-        s.graph()
-            .set_sources(
-                InputPort::new(to, first_port + c),
-                [OutputPort::new(from, c)],
-            )
-            .unwrap();
-    }
+/// A key `"{prefix}{i}"`: a bench names its nodes once, so the names live for the process.
+fn name(prefix: &str, i: usize) -> &'static str {
+    Box::leak(format!("{prefix}{i}").into_boxed_str())
 }
 
-/// Adds `from`'s stereo pair to the sources of `to`'s first two ports: the
-/// graph sums what several calls add.
-fn add_stereo(
-    s: &mut Session,
-    to: impl Into<tutti_graph::NodeKey>,
-    from: impl Into<tutti_graph::NodeKey>,
-) {
-    let (to, from) = (to.into(), from.into());
+/// Wires `from`'s stereo pair into `to`'s first two ports: several wires into
+/// one port sum, as the graph's fan-in does.
+fn wire_stereo(d: &mut Declarations<&'static str, Graph>, from: &'static str, to: &'static str) {
     for c in 0..2 {
-        s.graph()
-            .connect(OutputPort::new(from, c), InputPort::new(to, c))
-            .unwrap();
+        d.extend([Mention::new(from)
+            .output(c)
+            .connect(Mention::new(to).input(c))]);
     }
 }
 
@@ -246,35 +231,38 @@ fn scene(block: usize, workers: Workers, variant: Variant) -> Session {
         .build()
         .expect("builds");
 
-    let mut strips = Vec::new();
+    let mut d = Declarations::<&'static str, Graph>::default();
+    let mut sources = Vec::new();
     let mut sends = Vec::new();
     for i in 0..SYNTHS {
-        let synth = PolySynth::from(
-            SynthConfig::new()
-                .polyphony(std::num::NonZeroUsize::new(NOTES).expect("at least one voice"))
-                .oscillator(OscillatorType::Saw)
-                .filter(FilterType::Moog {
-                    cutoff: Hz::new(1_200.0),
-                    resonance: Resonance::new(0.3),
-                    saturation: LadderSaturation::PerStage,
-                })
-                .envelope(Adsr::new(
-                    Seconds::new(0.005),
-                    Seconds::new(0.2),
-                    Amplitude::new(0.7),
-                    Seconds::new(0.3),
-                )),
-        );
-        let synth = s.graph().add(synth);
-        let hold = s.graph().add(Unforkable(Hold {
-            base: 36 + i as u8,
-            notes: NOTES,
-            sent: 0,
-        }));
-        s.graph()
-            .connect(hold.event_output(0), synth.event_input(0))
-            .unwrap();
-        strips.push(synth.erase());
+        let synth = SynthConfig::new()
+            .polyphony(std::num::NonZeroUsize::new(NOTES).expect("at least one voice"))
+            .oscillator(OscillatorType::Saw)
+            .filter(FilterType::Moog {
+                cutoff: Hz::new(1_200.0),
+                resonance: Resonance::new(0.3),
+                saturation: LadderSaturation::PerStage,
+            })
+            .envelope(Adsr::new(
+                Seconds::new(0.005),
+                Seconds::new(0.2),
+                Amplitude::new(0.7),
+                Seconds::new(0.3),
+            ));
+        let (synth_key, hold_key) = (name("synth", i), name("hold", i));
+        d.extend([NodeDecl::new(synth_key, synth)]);
+        d.extend([NodeDecl::new(
+            hold_key,
+            ForkByClone(Hold {
+                base: 36 + i as u8,
+                notes: NOTES,
+                sent: 0,
+            }),
+        )]);
+        d.extend([Mention::new(hold_key)
+            .event_output(0)
+            .connect(Mention::new(synth_key).event_input(0))]);
+        sources.push(synth_key);
     }
 
     let mut tone = tutti_buffers::Wave::new(1, SampleRate::of(RATE));
@@ -308,36 +296,39 @@ fn scene(block: usize, workers: Workers, variant: Variant) -> Session {
                 .row(SlotId(v as u128 + 1), row)
                 .expect("a row in the table");
         }
-        let pool = VoicePool::from(config);
-        let pool = s.graph().add(pool);
-        strips.push(pool.erase());
+        let pool = name("pool", t);
+        d.extend([NodeDecl::new(pool, config)]);
+        sources.push(pool);
     }
 
     // Each source into its channel strip, and (with the reverb) a send off
     // the source.
     let reverb = variant.reverb();
-    let tracks: Vec<_> = strips
-        .into_iter()
-        .map(|src| {
-            let strip = s.graph().add(BusStripNode::from(BusStripConfig::new(
-                ChannelTopology::STEREO,
-            )));
-            connect_stereo(&mut s, strip, 0, src);
-            if reverb {
-                let send = BusStripNode::from(BusStripConfig::new(ChannelTopology::STEREO));
-                send.volume().store(Db::new(-12.0).to_amplitude());
-                let send = s.graph().add(send);
-                connect_stereo(&mut s, send, 0, src);
-                sends.push(send);
-            }
-            strip
-        })
-        .collect();
+    let mut tracks = Vec::new();
+    for (i, &src) in sources.iter().enumerate() {
+        let strip = name("strip", i);
+        d.extend([NodeDecl::new(
+            strip,
+            BusStripConfig::new(ChannelTopology::STEREO),
+        )]);
+        wire_stereo(&mut d, src, strip);
+        tracks.push(strip);
+        if reverb {
+            let send = name("send", i);
+            d.extend([NodeDecl::new(
+                send,
+                BusStripConfig::new(ChannelTopology::STEREO).volume(Db::new(-12.0).to_amplitude()),
+            )]);
+            wire_stereo(&mut d, src, send);
+            sends.push(send);
+        }
+    }
 
     let mut sums = tracks;
     if reverb {
         let (l, r) = (ir(1), ir(2));
-        let conv = s.graph().add(ConvolverNode::from(
+        d.extend([NodeDecl::new(
+            "conv",
             ConvolverConfig::new(
                 ChannelTopology::STEREO,
                 IrLayout::PerChannel,
@@ -345,36 +336,36 @@ fn scene(block: usize, workers: Workers, variant: Variant) -> Session {
             )
             .unwrap()
             .block_size(Samples::new(PARTITION)),
-        ));
-        for send in &sends {
-            add_stereo(&mut s, conv, *send);
+        )]);
+        for &send in &sends {
+            wire_stereo(&mut d, send, "conv");
         }
-        let ret = s.graph().add(BusStripNode::from(BusStripConfig::new(
-            ChannelTopology::STEREO,
-        )));
-        connect_stereo(&mut s, ret, 0, conv);
-        sums.push(ret);
+        d.extend([NodeDecl::new(
+            "return",
+            BusStripConfig::new(ChannelTopology::STEREO),
+        )]);
+        wire_stereo(&mut d, "conv", "return");
+        sums.push("return");
     }
 
-    let master = s.graph().add(BusStripNode::from(BusStripConfig::new(
-        ChannelTopology::STEREO,
-    )));
-    for strip in &sums {
-        add_stereo(&mut s, master, *strip);
+    d.extend([NodeDecl::new(
+        "master",
+        BusStripConfig::new(ChannelTopology::STEREO),
+    )]);
+    for &strip in &sums {
+        wire_stereo(&mut d, strip, "master");
     }
-    let limiter = s.graph().add(LimiterNode::<f32>::from(
+    d.extend([NodeDecl::new(
+        "limiter",
         LimiterConfig::new(ChannelTopology::STEREO).controls(LimiterControls {
             threshold: Db::new(-1.0),
             ceiling: Db::new(0.0),
             ..LimiterControls::DEFAULT
         }),
-    ));
-    connect_stereo(&mut s, limiter, 0, master);
-    for c in 0..2 {
-        s.graph()
-            .set_sources(MainOutput::channel(c), [OutputPort::new(limiter, c)])
-            .unwrap();
-    }
+    )]);
+    wire_stereo(&mut d, "master", "limiter");
+    d.extend([Mention::new("limiter").connect(MainOutput)]);
+    s.patch(d).expect("the scene declares");
     let _ = s.update();
     s.play().expect("room");
     s

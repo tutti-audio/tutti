@@ -11,7 +11,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use crate::streamer::{ControlCell, StreamHandle};
+use crate::streamer::ControlCell;
 
 use super::node_controls::StreamHold;
 use super::pool::{DrainCounters, PoolDrops, RetireRoom, Retired, retirement_capacity};
@@ -25,7 +25,7 @@ use tutti_buffers::ChannelLayout;
 use tutti_dsp::PhaseVocoder;
 use tutti_graph::Published;
 use tutti_music::LoopRange;
-use tutti_rt::{AtomicCell, Mutex, Publisher, Reclaim, RingReader, RingWriter};
+use tutti_rt::{Adopt, AtomicCell, Collector, Mutex, Publisher, Reclaim, RingReader, RingWriter};
 use tutti_units::{Amplitude, Beat};
 
 /// The voices a pool holds when its config does not say.
@@ -117,8 +117,6 @@ struct Entry<F: SamplerFloat> {
     spare: bool,
     /// Whether a streamed voice holds its stream's reader; `None` for a resident one.
     hold: Option<Arc<AtomicCell<StreamHold>>>,
-    /// A streamed voice's stream, whose cells the sweep reclaims.
-    stream: Option<Arc<Mutex<StreamHandle<F>>>>,
 }
 
 /// The slots the controls have sent, and the writer of the ring that carries them,
@@ -282,7 +280,6 @@ impl<F: SamplerFloat> VoicePoolControls<F> {
                 row: row.clone(),
                 spare: false,
                 hold: built.hold_cell(),
-                stream: row.stream(),
             };
             match self.queue(&mut inner.commands, Message::Install(Box::new(built))) {
                 Ok(()) => {
@@ -339,7 +336,9 @@ impl<F: SamplerFloat> VoicePoolControls<F> {
             let mut inner = self.inner.lock();
             // Under the lock, as `replace` publishes under it (see `send_missing`).
             let table = self.table.current();
-            let Inner { slots, commands } = &mut *inner;
+            let Inner {
+                slots, commands, ..
+            } = &mut *inner;
             for (key, row) in table.rows() {
                 let Some(entry) = slots
                     .get_mut(key)
@@ -449,33 +448,24 @@ impl<F: SamplerFloat> Published for VoicePoolControls<F> {
     }
 }
 
-/// Frees what the audio thread retired (the slots no row matched, the spares it
-/// did not keep) and the tables a replacement left behind, sends what a full ring held
-/// back, and reclaims the cells of the pool's streams; control thread, from the
-/// owner's tick.
+/// The table's cell, which the owner's collector adopts with the node's other
+/// entries.
+impl<F: SamplerFloat> Adopt for VoicePoolControls<F> {
+    fn adopt(&self, collector: &mut Collector) {
+        self.table.adopt(collector);
+    }
+}
+
+/// What the pool's upkeep does beyond freeing a table a replacement left behind
+/// (the owner's collector does that): frees what the audio thread retired (the
+/// slots no row matched, the spares it did not keep) and sends what a full ring
+/// held back; control thread, from the owner's tick.
 impl<F: SamplerFloat> Reclaim for VoicePoolControls<F> {
-    fn reclaim(&self) -> usize {
+    fn reclaim(&self) {
         self.collect_retired();
-        let pinned = self.table.reclaim();
         // The voices a full ring held back, and the spares the loop now asks for.
         self.send_missing();
         self.reconcile_spares();
-        // Each stream's cells, cloned under the lock and reclaimed after it.
-        let streams: Vec<_> = self
-            .inner
-            .lock()
-            .slots
-            .values()
-            .filter_map(|entry| entry.stream.clone())
-            .collect();
-        pinned
-            + streams
-                .iter()
-                .map(|stream| {
-                    let stream = stream.lock();
-                    stream.looping_cell().reclaim() + stream.direction_cell().reclaim()
-                })
-                .sum::<usize>()
     }
 }
 

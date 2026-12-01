@@ -988,7 +988,8 @@ mod tests {
             units,
             |_, ports, max| ParamState::new(ports, max, Vec::new(), Vec::new()),
             |key| {
-                let cell = ModeCell::new(NodeMode::Active, Mix::WET);
+                let cell =
+                    ModeCell::new(NodeMode::Active, Mix::WET, &mut tutti_rt::Collector::new());
                 let shape = &plan.unit(key).expect("placed").shape;
                 ModeState::new(cell, shape, 64)
             },

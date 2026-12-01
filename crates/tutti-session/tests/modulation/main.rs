@@ -9,6 +9,8 @@
 mod common;
 #[path = "../support/echo_node.rs"]
 mod echo_node;
+#[path = "../support/f64_nodes.rs"]
+mod f64_nodes;
 #[path = "../support/offline.rs"]
 mod offline;
 

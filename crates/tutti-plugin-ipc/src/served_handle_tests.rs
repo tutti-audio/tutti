@@ -64,19 +64,31 @@ fn handle_over(
         slab,
         replies,
         rate: SampleRate::SR_48K,
-        parameters: 0,
+        parameters: Vec::new(),
+        presets: Vec::new(),
         timeout: std::time::Duration::from_secs(5),
         origin: None,
     });
-    let served = Arc::new(ipc.controller());
     PluginHandle::out_of_process(
-        Arc::clone(&served),
-        Arc::clone(&served) as _,
-        Some(served),
+        Arc::new(ipc.controller()),
+        Arc::new(NoLifecycle),
         descriptor,
         loaded,
         Default::default(),
     )
+}
+
+/// The lifecycle of a plugin these tests do not announce a render mode to.
+struct NoLifecycle;
+
+impl tutti_plugin_host::ModeAnnouncer for NoLifecycle {
+    fn announce(
+        &self,
+        _mode: tutti_plugin_types::RenderMode,
+        _tell: &dyn Fn(tutti_plugin_types::RenderMode) -> bool,
+    ) -> bool {
+        false
+    }
 }
 
 /// Waits until `seen` holds, polling: a hang guard of a minute, not a speed claim.
@@ -493,7 +505,9 @@ fn handle_save_state_roundtrip() {
             _ => Vec::new(),
         });
 
-    let state = handle.save_state(tutti_plugin_types::StateUse::Project);
+    let state = crate::client::audio::waited_state(
+        handle.save_state(tutti_plugin_types::StateUse::Project),
+    );
     assert_eq!(
         state.expect("mock answered").bytes,
         vec![0xDE, 0xAD, 0xBE, 0xEF]

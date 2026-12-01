@@ -81,7 +81,7 @@ The reviewer checks:
    section; a lock-free structure lives in `tutti-rt` with a loom model of the shipped
    code.
 3. **Real time.** Nothing on the audio thread allocates, frees, locks or waits; a full
-   queue is counted, never waited on; the area's `AllocDisabler` test covers the new
+   queue is counted, never waited on; the area's `tutti_fixtures::RtAllocCheck` test covers the new
    path.
 4. **Public API.** The
    [Rust API Guidelines](https://rust-lang.github.io/api-guidelines/):

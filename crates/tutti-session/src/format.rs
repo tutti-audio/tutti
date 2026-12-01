@@ -3,7 +3,9 @@
 //! A private module with a public trait, so [`SessionFloat`](crate::SessionFloat)
 //! names it and no other crate can implement it.
 
-use crate::{AppKey, Clock, PhaseCx, Session, SessionEvent};
+use crate::SessionEvent;
+use crate::{AppKey, Clock, PhaseCx, Session};
+use tutti_graph::NodeKey;
 
 /// The steps of an update that depend on the session's float format: the
 /// ones that serve and land the hosted plugins, which are `f32` at their FFI.
@@ -14,7 +16,7 @@ pub trait Sealed: tutti_rt::RingFloat + crate::patch::PatchFloat {
     fn serve_plugins<K: AppKey, C: Clock<Float = Self>>(
         session: &mut Session<K, C>,
         cx: PhaseCx,
-        out: &mut Vec<SessionEvent>,
+        out: &mut Vec<SessionEvent<NodeKey>>,
     );
 
     /// Announces the render mode to the hosted plugins: only an `f32` session
@@ -60,7 +62,7 @@ impl Sealed for f32 {
     fn serve_plugins<K: AppKey, C: Clock<Float = f32>>(
         session: &mut Session<K, C>,
         cx: PhaseCx,
-        out: &mut Vec<SessionEvent>,
+        out: &mut Vec<SessionEvent<NodeKey>>,
     ) {
         #[cfg(feature = "plugin")]
         session.serve_plugins(cx, out);
@@ -104,7 +106,7 @@ impl Sealed for f64 {
     fn serve_plugins<K: AppKey, C: Clock<Float = f64>>(
         _: &mut Session<K, C>,
         _: PhaseCx,
-        _: &mut Vec<SessionEvent>,
+        _: &mut Vec<SessionEvent<NodeKey>>,
     ) {
     }
 

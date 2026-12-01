@@ -9,22 +9,81 @@
 //! hosting is the contract's own `hostings`.
 
 use std::path::PathBuf;
-use tutti_fixtures::main_thread;
+use tutti_fixtures::{block_on, main_thread};
 
 use tutti_buffers::FloatWidth;
 use tutti_plugin::PluginClient;
 use tutti_plugin_contract::spec::{self, Mode, Param};
 use tutti_plugin_contract::{
-    Active, BLOCK, Clap, Format, RATE, Render, Transcript, Vst3, Vst3Cpp, bundle_of, clap_path,
-    gesture_edits, patch_mode, prepare, select, vst3_cpp_module, vst3_module,
+    Active, BLOCK, Clap, Format, RATE, Render, Shell, Transcript, Vst3, Vst3Cpp, bundle_of,
+    clap_path, gesture_edits, patch_mode, prepare, select, vst3_cpp_module, vst3_module,
 };
 use tutti_plugin_ipc::{Ipc, IpcConfig, IpcEvent, Launched};
 use tutti_plugin_types::{
-    Control, Editor, IpcError, IpcResult, LoadStage, MainThreadMarker, ParamEdit, SampleRate,
-    Writes,
+    Editor, IpcError, IpcResult, LoadStage, MainThreadMarker, ParamEdit, ParameterCalls, SampleRate,
 };
 use tutti_units::Normalized;
 use tutti_units::ParamId;
+
+/// A served plugin, through the bridge: its state calls are answered at the
+/// server's reply, which the shell waits for.
+struct Served<'a>(pub &'a mut tutti_plugin_ipc::IpcController);
+
+impl std::fmt::Debug for Served<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Served").finish_non_exhaustive()
+    }
+}
+
+impl Shell for Served<'_> {
+    fn driven(&mut self) -> &mut dyn tutti_plugin_types::Driven {
+        self.0
+    }
+
+    fn edit_passes(&mut self) -> &mut dyn tutti_plugin_types::EditPasses {
+        self.0
+    }
+
+    fn save_project(&mut self) -> tutti_plugin_types::PluginResult<Vec<u8>> {
+        block_on(tutti_plugin_types::StateCalls::save_state(
+            &*self.0,
+            tutti_plugin_types::StateUse::Project,
+        ))
+        .unwrap_or(Err(tutti_plugin_types::StateError::PluginCrashed))
+        .map(|state| state.bytes)
+        .map_err(tutti_plugin_types::PluginError::StateFailed)
+    }
+
+    fn load_project(&mut self, bytes: &[u8]) -> tutti_plugin_types::PluginResult<()> {
+        block_on(tutti_plugin_types::StateCalls::load_state(&*self.0, bytes))
+            .unwrap_or(Err(tutti_plugin_types::StateError::PluginCrashed))
+            .map_err(tutti_plugin_types::PluginError::StateFailed)
+    }
+
+    fn has_editor(&mut self, main: tutti_plugin_types::MainThreadMarker) -> bool {
+        tutti_plugin_types::Driven::wiring(&*self.0, main)
+            .features
+            .contains(tutti_plugin_types::Features::EDITOR)
+    }
+}
+
+/// The plugin's own value of `level`, asked of the server: the figure the plugin
+/// holds, with the host's write the server has not answered for beside it.
+fn level_of(controller: &tutti_plugin_ipc::IpcController) -> Option<Normalized> {
+    block_on(tutti_plugin_types::ParameterCalls::parameter_value(
+        controller,
+        Param::Level.id(),
+    ))
+    .and_then(Result::ok)
+    .map(|value| value.plugin)
+}
+
+/// The state the plugin saves for a project, waited for.
+fn saved(handle: &tutti_plugin_host::PluginHandle) -> tutti_plugin_types::PluginState {
+    block_on(handle.save_state(tutti_plugin_types::StateUse::Project))
+        .expect("answered")
+        .expect("saves")
+}
 
 fn through_server<F: Format>(path: PathBuf) {
     // SAFETY: set before any thread of this test reads it.
@@ -44,22 +103,15 @@ fn through_server<F: Format>(path: PathBuf) {
     // The tables the plugin declared ride the load reply.
     tutti_plugin_contract::assert_tables::<F>(handle.loaded(), "served");
 
-    let state = handle
-        .save_state(tutti_plugin_types::StateUse::Project)
-        .expect("saves")
-        .bytes;
+    let state = saved(&handle).bytes;
     let blob = patch_mode(F::extract_blob(&state), Mode::Level);
-    assert!(
-        handle
-            .load_state(main_thread(), &F::embed_blob(&state, &blob))
-            .map(|loaded| loaded.expect("loads"))
-            .is_ready()
+    assert_eq!(
+        block_on(handle.load_state(&F::embed_blob(&state, &blob))),
+        Some(Ok(())),
+        "loads"
     );
 
-    let saved = handle
-        .save_state(tutti_plugin_types::StateUse::Project)
-        .expect("saves again")
-        .bytes;
+    let saved = saved(&handle).bytes;
     let after = Transcript::parse(&F::extract_blob(&saved));
     assert_eq!(after.mode, Mode::Level.index(), "the mode crossed");
     // The mirror a session reads: its load-time read of the served plugin's values.
@@ -106,8 +158,8 @@ fn through_server<F: Format>(path: PathBuf) {
     // A load the plugin cannot take answers the spec's variant, as in process.
     for id in spec::unlisted_ids(F::SURFACE.preset_ids) {
         assert_eq!(
-            handle.load_preset(main, &id),
-            std::task::Poll::Ready(Err(F::SURFACE.unlisted_preset)),
+            block_on(handle.load_preset(&id)),
+            Some(Err(F::SURFACE.unlisted_preset)),
             "{}: the answer to the unlisted {id:?}, across the boundary",
             F::NAME
         );
@@ -237,7 +289,7 @@ impl HangGuard {
 fn a_served_gesture_arrives_in_order<F: Format>(path: PathBuf) {
     let (mut a, heard) = served::<F>(path);
     select::<F, _>(
-        a.controller_mut(),
+        &mut Served(a.controller_mut()),
         if F::SURFACE.selects_editor {
             spec::EDITOR_TIDY
         } else {
@@ -255,12 +307,7 @@ fn a_served_gesture_arrives_in_order<F: Format>(path: PathBuf) {
     // Anything else the server sent before its answer to a control request has
     // arrived by then: the control connection is one ordered stream.
     a.silent(BLOCK);
-    a.controller_mut()
-        .save_state(
-            tutti_fixtures::main_thread(),
-            tutti_plugin_types::StateUse::Project,
-        )
-        .expect("saves");
+    Served(a.controller_mut()).save_project().expect("saves");
     assert_eq!(
         *heard.lock(),
         gesture_edits(),
@@ -300,7 +347,7 @@ fn a_served_host_gesture_reaches_the_plugin_in_order<F: Format>(path: PathBuf) {
     let guard = HangGuard::new();
     let seen: Vec<_> = loop {
         guard.check("the host gesture never reached the plugin");
-        let t = tutti_plugin_contract::transcript::<F, _>(a.controller_mut());
+        let t = tutti_plugin_contract::transcript::<F, _>(&mut Served(a.controller_mut()));
         let seen: Vec<_> = t
             .events
             .iter()
@@ -378,7 +425,11 @@ fn clap_host_gesture_is_not_defined_for_a_served_plugin() {
 fn clap_gesture_from_a_flush_crosses_the_process_boundary_in_order() {
     use tutti_plugin_types::ParameterCalls;
     let (mut a, heard) = served::<Clap>(clap_path());
-    select::<Clap, _>(a.controller_mut(), 0, spec::NOTICE_GESTURE_ON_LOAD);
+    select::<Clap, _>(
+        &mut Served(a.controller_mut()),
+        0,
+        spec::NOTICE_GESTURE_ON_LOAD,
+    );
     ParameterCalls::set_parameter_value(a.controller(), Param::Level.id(), Normalized::of(0.5))
         .expect("a declared parameter");
     // The read, asked as an answer, sends the write ahead of itself, as a flush.
@@ -405,16 +456,14 @@ fn a_served_value_keeps_its_f64_width<F: Format>(path: PathBuf) {
         "the value must not fit an f32, or the test cannot tell"
     );
     let (mut a, _) = served::<F>(path);
-    let main = tutti_fixtures::main_thread();
-    let before = a.controller().parameter(main, Param::Level.id());
+    let before = level_of(a.controller());
     assert_ne!(
         before.map(Normalized::get),
         Some(SENT),
         "{}: a write to see",
         F::NAME
     );
-    a.controller_mut()
-        .set_parameter(main, Param::Level.id(), Normalized::of(SENT))
+    ParameterCalls::set_parameter_value(a.controller(), Param::Level.id(), Normalized::of(SENT))
         .expect("a declared, writable parameter");
     // A control-side write reaches the plugin at the head of a block after the
     // server's main thread has read it, not in step with a particular block:
@@ -426,7 +475,7 @@ fn a_served_value_keeps_its_f64_width<F: Format>(path: PathBuf) {
     while got == before {
         guard.check("the value never moved");
         a.silent(BLOCK);
-        got = a.controller().parameter(main, Param::Level.id());
+        got = level_of(a.controller());
         std::thread::sleep(std::time::Duration::from_millis(1));
     }
     assert_eq!(
@@ -447,7 +496,6 @@ fn a_read_only_write_on_the_realtime_route_is_not_applied<F: Format>(path: PathB
     use tutti_plugin_types::ParameterCalls;
 
     let (mut a, _) = served::<F>(path);
-    let main = tutti_fixtures::main_thread();
     ParameterCalls::set_parameter_value(
         a.controller(),
         Param::Meter.id(),
@@ -463,11 +511,11 @@ fn a_read_only_write_on_the_realtime_route_is_not_applied<F: Format>(path: PathB
     // The writes ride the next block, or a read's flush on the audio
     // connection: blocks run until the writable one has landed.
     let guard = HangGuard::new();
-    let mut level = a.controller().parameter(main, Param::Level.id());
+    let mut level = level_of(a.controller());
     while level.map(Normalized::get) != Some(spec::WRITE) {
         guard.check("the writable write never landed");
         a.silent(BLOCK);
-        level = a.controller().parameter(main, Param::Level.id());
+        level = level_of(a.controller());
         std::thread::sleep(std::time::Duration::from_millis(1));
     }
     assert_eq!(
@@ -479,10 +527,7 @@ fn a_read_only_write_on_the_realtime_route_is_not_applied<F: Format>(path: PathB
     // The read can come back before a block has run on the plugin's side, so the
     // record may lack the write yet: one more block, then the record.
     a.silent(BLOCK);
-    let state = a
-        .controller_mut()
-        .save_state(main, tutti_plugin_types::StateUse::Project)
-        .expect("saves");
+    let state = Served(a.controller_mut()).save_project().expect("saves");
     let t = Transcript::parse(&F::extract_blob(&state));
     assert!(
         t.of(Kind::Param).any(|e| e.id == Param::Level.id().get()),
@@ -557,7 +602,7 @@ mod node_midi_map {
     use tutti_plugin::{Bound, PluginClient};
     use tutti_plugin_contract::Kind;
     use tutti_plugin_host::PluginHandle;
-    use tutti_plugin_types::{ChannelLayout, StateUse};
+    use tutti_plugin_types::ChannelLayout;
     use tutti_units::Samples;
 
     /// The word of the Control Change sent: a quarter of the 32-bit scale.
@@ -578,7 +623,7 @@ mod node_midi_map {
     /// What the plugin recorded of `level`: the points it was handed and the
     /// level it holds.
     fn level_points<F: Format>(handle: &PluginHandle) -> (Vec<f64>, f64) {
-        let state = handle.save_state(StateUse::Project).expect("saves").bytes;
+        let state = saved(handle).bytes;
         let t = Transcript::parse(&F::extract_blob(&state));
         let points = t
             .of(Kind::Param)
@@ -1085,7 +1130,6 @@ mod lines {
     use tutti_graph::{IntoNode, LogFilter, Node, RtLevel, RtRecord, RtTarget};
     use tutti_plugin_contract::patch_lines;
     use tutti_plugin_host::PluginHandle;
-    use tutti_plugin_types::StateUse;
 
     /// The ring between the plugin and its Processor holds 64 lines and a block
     /// carries 4 of them out; the 15 lines a block writes at most fill it within
@@ -1104,16 +1148,12 @@ mod lines {
     }
 
     fn with_lines<F: Format>(handle: &PluginHandle, lines: u32) {
-        let state = handle
-            .save_state_on(main_thread(), StateUse::Project)
-            .expect("saves")
-            .bytes;
+        let state = saved(handle).bytes;
         let blob = patch_lines(F::extract_blob(&state), lines);
-        assert!(
-            handle
-                .load_state(main_thread(), &F::embed_blob(&state, &blob))
-                .map(|loaded| loaded.expect("takes the lines"))
-                .is_ready()
+        assert_eq!(
+            block_on(handle.load_state(&F::embed_blob(&state, &blob))),
+            Some(Ok(())),
+            "takes the lines"
         );
     }
 
@@ -1184,11 +1224,7 @@ mod lines {
 
         /// Blocks the plugin has processed, as it counted them in its state.
         fn processed<F: Format>(&self) -> u64 {
-            let state = self
-                .handle
-                .save_state_on(main_thread(), StateUse::Project)
-                .expect("saves")
-                .bytes;
+            let state = saved(&self.handle).bytes;
             Transcript::parse(&F::extract_blob(&state)).calls
         }
     }

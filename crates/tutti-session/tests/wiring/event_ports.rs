@@ -1,31 +1,79 @@
-//! Event ports on typed keys (doc 013, "The session graph's surface"; doc 030
-//! step 2c): `key.event_input(0)` and `key.event_output(0)` are the main (index 0)
-//! event ports, `event_input(i)` and `event_output(i)` take an index, and
-//! the one `connect`, `disconnect`, `sources`, and `set_sources`
-//! cover an event edge as they do an audio one.
+//! Event ports on declared nodes: `Mention::event_output(i)` and
+//! `Mention::event_input(i)` are the event ports (index 0 the main one), and
+//! the wires a patch declares between them are what a node is handed at its
+//! event input.
 //!
-//! The figures are the graph's own: which edges it holds.
+//! The figures are the events a tap on a sink's event input reads: each source
+//! writes its own tag once a block.
 
-use tutti_buffers::ChannelLayout;
-use tutti_graph::{Cx, ForkByClone, Io, Node, Prepare, Shape, Status};
-use tutti_session::{ConnectError, Session};
-use tutti_units::SampleRate;
+use tutti_buffers::{ChannelLayout, InterleavedMut};
+use tutti_graph::{
+    Cx, Event, EventCapacity, EventTapOptions, ForkByClone, Io, Node, Offset, OutEvents, Prepare,
+    Shape, Status, TapAlign, TapEvent,
+};
+use tutti_session::{
+    ConnectError, Declarations, Graph, Mention, NodeDecl, PatchError, Session, WireStart as _,
+};
+use tutti_ump::Ump;
+use tutti_units::{Frame, SampleRate};
+
+/// A node with no audio that writes `tag` on its event output 0 once a block.
+#[derive(Clone, PartialEq)]
+struct Emit(u32);
+
+impl Emit {
+    const SHAPE: Shape = Shape::EMPTY.events(0, 1);
+    const OUT: OutEvents = Self::SHAPE
+        .event_output(0)
+        .expect("one event output is declared");
+}
+
+impl Node for Emit {
+    fn shape(&self) -> Shape {
+        Self::SHAPE
+    }
+    fn prepare(&mut self, _: &Prepare) {}
+    fn process(&mut self, _: &Cx<'_>, mut io: Io<'_>) -> Status {
+        let _ = io
+            .event_out(Self::OUT)
+            .push(Event::midi(Offset::ZERO, Ump([self.0, 0, 0, 0])));
+        Status::Silent
+    }
+    fn reset(&mut self) {}
+}
+
+/// A node with no audio and `IN` event inputs.
+#[derive(Clone, PartialEq)]
+struct Sink<const IN: u16>;
+
+impl<const IN: u16> Node for Sink<IN> {
+    fn shape(&self) -> Shape {
+        Shape::EMPTY.events(IN, 0)
+    }
+    fn prepare(&mut self, _: &Prepare) {}
+    fn process(&mut self, _: &Cx<'_>, _: Io<'_>) -> Status {
+        Status::Silent
+    }
+    fn reset(&mut self) {}
+}
 
 /// A node with `IN` event inputs and `OUT` event outputs and nothing else.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 struct Events<const IN: u16, const OUT: u16>;
 
 impl<const IN: u16, const OUT: u16> Node for Events<IN, OUT> {
     fn shape(&self) -> Shape {
-        Shape::source_unassigned(ChannelLayout::MONO).events(IN, OUT)
+        Shape::EMPTY.events(IN, OUT)
     }
     fn prepare(&mut self, _: &Prepare) {}
-    fn process(&mut self, _: &Cx<'_>, mut io: Io<'_>) -> Status {
-        io.output(0).fill(0.0);
-        Status::Modified
+    fn process(&mut self, _: &Cx<'_>, _: Io<'_>) -> Status {
+        Status::Silent
     }
     fn reset(&mut self) {}
 }
+
+const A: u32 = 0xA;
+const B: u32 = 0xB;
 
 fn session() -> Session {
     Session::builder()
@@ -37,151 +85,164 @@ fn session() -> Session {
         .expect("builds")
 }
 
-/// **An event edge is connected, read back and disconnected by the same calls
-/// as an audio one**: `connect` adds it (once, however often it is asked
-/// for), `sources` lists what feeds the port in the graph's order, and
-/// `disconnect` says whether it was there.
+/// The emitters `a` and `b`, a sink of `IN` event inputs, and a wire from each
+/// of `from` (`"a"` or `"b"`) into input `input` of the sink.
+fn wired<const IN: u16>(from: &[&'static str], input: u16) -> Declarations<&'static str, Graph> {
+    let mut d = Declarations::default();
+    d.extend([
+        NodeDecl::new("a", ForkByClone(Emit(A))),
+        NodeDecl::new("b", ForkByClone(Emit(B))),
+    ]);
+    d.extend([NodeDecl::new("sink", ForkByClone(Sink::<IN>))]);
+    d.extend(from.iter().map(|&source| {
+        Mention::new(source)
+            .event_output(0)
+            .connect(Mention::new("sink").event_input(input))
+    }));
+    d
+}
+
+/// One update, then one frame rendered.
+fn block(s: &mut Session) {
+    let _ = s.update();
+    s.render(&mut InterleavedMut::one_frame(&mut [0.0f32]).unwrap());
+}
+
+/// The tags the tap has read, in order.
+fn read(tap: &mut tutti_graph::EventTapReader) -> Vec<u32> {
+    let mut buf = [TapEvent {
+        frame: Frame::new(0),
+        ump: Ump::default(),
+    }; 8];
+    let n = tap.pop_into(&mut buf);
+    let mut tags: Vec<u32> = buf[..n].iter().map(|e| e.ump.0[0]).collect();
+    tags.sort_unstable();
+    tags
+}
+
+/// A block rendered, then the tags the tap read.
+fn tags(s: &mut Session, tap: &mut tutti_graph::EventTapReader) -> Vec<u32> {
+    block(s);
+    read(tap)
+}
+
+fn tap_of(s: &mut Session, input: u16) -> tutti_graph::EventTapReader {
+    s.open_event_tap(
+        Mention::new("sink").event_input(input),
+        EventTapOptions::new(EventCapacity::of(8)).align(TapAlign::Raw),
+    )
+    .expect("the port exists")
+}
+
+/// **An event input holds exactly the wires declared into it**: a wire declared
+/// twice is one wire (its source's event is handed once), events merge (a second
+/// source joins the first), and leaving a wire out, down to none, takes it out.
 #[test]
-fn an_event_edge_is_connected_read_back_and_disconnected() {
+fn an_event_input_holds_exactly_the_wires_declared_into_it() {
     let mut s = session();
-    let g = s.graph();
-    let src = g.add(ForkByClone(Events::<0, 2>));
-    let sink = g.add(ForkByClone(Events::<1, 0>));
+    s.patch(wired::<1>(&["a"], 0)).unwrap();
+    let mut tap = tap_of(&mut s, 0);
+    assert_eq!(tags(&mut s, &mut tap), [A]);
 
-    let connection = g.connect(src.event_output(0), sink.event_input(0)).unwrap();
-    assert!(
-        connection.edges().is_empty(),
-        "an event edge is no audio edge"
-    );
-    g.connect(src.event_output(0), sink.event_input(0)).unwrap();
+    s.patch(wired::<1>(&["a", "a"], 0)).unwrap();
+    assert_eq!(tags(&mut s, &mut tap), [A], "once");
+
+    s.patch(wired::<1>(&["b", "a"], 0)).unwrap();
     assert_eq!(
-        g.sources(sink.event_input(0)).unwrap(),
-        [src.event_output(0)],
-        "once"
+        tags(&mut s, &mut tap),
+        [A, B],
+        "a second source joins the first"
     );
 
-    g.connect(src.event_output(1), sink.event_input(0)).unwrap();
-    assert_eq!(
-        g.sources(sink.event_input(0)).unwrap(),
-        [src.event_output(0), src.event_output(1)],
-        "events merge: a second source joins the first"
-    );
+    s.patch(wired::<1>(&["b"], 0)).unwrap();
+    assert_eq!(tags(&mut s, &mut tap), [B], "a wire left out is gone");
 
-    assert!(
-        g.disconnect(src.event_output(0), sink.event_input(0))
-            .unwrap()
-            .was_connected()
-    );
-    assert!(
-        !g.disconnect(src.event_output(0), sink.event_input(0))
-            .unwrap()
-            .was_connected(),
-        "gone"
-    );
+    s.patch(wired::<1>(&[], 0)).unwrap();
     assert_eq!(
-        g.sources(sink.event_input(0)).unwrap(),
-        [src.event_output(1)]
+        tags(&mut s, &mut tap),
+        Vec::<u32>::new(),
+        "an empty set takes it all"
     );
 }
 
-/// **Port 0 is the main event port, and an index names another**: an edge
-/// onto input 1 is no source of input 0.
+/// **Port 0 is the main event port, and an index names another**: a wire onto
+/// input 1 hands nothing at input 0.
 #[test]
 fn event_port_zero_is_the_main_port_and_an_index_names_another() {
     let mut s = session();
-    let g = s.graph();
-    let src = g.add(ForkByClone(Events::<0, 1>));
-    let sink = g.add(ForkByClone(Events::<2, 0>));
-    assert_eq!(sink.event_input(0), sink.event_input(0));
-    assert_eq!(src.event_output(0), src.event_output(0));
-    assert_eq!(sink.event_input(0).port(), 0);
-
-    g.connect(src.event_output(0), sink.event_input(1)).unwrap();
-    assert!(
-        g.sources(sink.event_input(0)).unwrap().is_empty(),
+    s.patch(wired::<2>(&["a"], 1)).unwrap();
+    let mut main = tap_of(&mut s, 0);
+    let mut other = tap_of(&mut s, 1);
+    block(&mut s);
+    assert_eq!(
+        read(&mut main),
+        Vec::<u32>::new(),
         "the main input is unfed"
     );
-    assert_eq!(
-        g.sources(sink.event_input(1)).unwrap(),
-        [src.event_output(0)]
-    );
+    assert_eq!(read(&mut other), [A]);
 }
 
-/// **A port the node does not have, a node that is not there, and a node
-/// feeding itself are refused with the port named, and nothing is stored.**
+/// **A port the node does not have, a node that is not declared, and a node
+/// feeding itself are refused with the port named, and nothing is declared.**
 #[test]
-fn a_missing_event_port_is_refused_and_stores_nothing() {
+fn a_missing_event_port_is_refused_and_declares_nothing() {
     let mut s = session();
-    let g = s.graph();
-    let src = g.add(ForkByClone(Events::<0, 1>));
-    let sink = g.add(ForkByClone(Events::<1, 0>));
-    let both = g.add(ForkByClone(Events::<1, 1>));
-    let gone = g.add(ForkByClone(Events::<1, 1>));
-    s.remove(gone).unwrap();
     let _ = s.update();
-    let g = s.graph();
+    let nodes = || {
+        (
+            NodeDecl::new("src", ForkByClone(Events::<0, 1>)),
+            NodeDecl::new("sink", ForkByClone(Events::<1, 0>)),
+            NodeDecl::new("both", ForkByClone(Events::<1, 1>)),
+        )
+    };
+    let cause = |refused: Result<_, PatchError<&'static str>>| match refused {
+        Err(PatchError::Wire { cause, .. }) => cause,
+        other => panic!("a wire refusal, got {other:?}"),
+    };
 
-    assert_eq!(
-        g.connect(src.event_output(0), sink.event_input(1)).err(),
-        Some(ConnectError::NoSuchEventIn(sink.event_input(1)))
-    );
-    assert_eq!(
-        g.connect(src.event_output(1), sink.event_input(0)).err(),
-        Some(ConnectError::NoSuchEventOut(src.event_output(1)))
-    );
+    let wire = Mention::new("src")
+        .event_output(0)
+        .connect(Mention::new("sink").event_input(1));
+    assert!(matches!(
+        cause(s.patch((nodes(), wire))),
+        ConnectError::NoSuchEventIn(p) if p.port() == 1
+    ));
+    let wire = Mention::new("src")
+        .event_output(1)
+        .connect(Mention::new("sink").event_input(0));
+    assert!(matches!(
+        cause(s.patch((nodes(), wire))),
+        ConnectError::NoSuchEventOut(p) if p.port() == 1
+    ));
     // A sink with no event output has no output 0 either.
+    let wire = Mention::new("sink")
+        .event_output(0)
+        .connect(Mention::new("src").event_input(0));
+    assert!(matches!(
+        cause(s.patch((nodes(), wire))),
+        ConnectError::NoSuchEventOut(p) if p.port() == 0
+    ));
+    let wire = Mention::new("both")
+        .event_output(0)
+        .connect(Mention::new("both").event_input(0));
+    assert!(matches!(
+        cause(s.patch((nodes(), wire))),
+        ConnectError::Itself(_)
+    ));
+    let wire = Mention::new("src")
+        .event_output(0)
+        .connect(Mention::new("gone").event_input(0));
     assert_eq!(
-        g.connect(sink.event_output(0), src.event_input(0)).err(),
-        Some(ConnectError::NoSuchEventOut(sink.event_output(0)))
+        s.patch((nodes(), wire)).unwrap_err(),
+        PatchError::Undeclared("gone")
     );
-    assert_eq!(
-        g.connect(both.event_output(0), both.event_input(0)).err(),
-        Some(ConnectError::Itself(both.erase()))
-    );
-    assert_eq!(
-        g.connect(src.event_output(0), gone.event_input(0)).err(),
-        Some(ConnectError::NoSuchNode(gone.erase()))
-    );
+
+    assert!(s.key::<ForkByClone<Events<0, 1>>>(&"src").is_err());
+    let events = s.update();
     assert!(
-        !s.graph_ref().has_uncommitted_edits(),
-        "a refusal stores nothing"
+        !events
+            .iter()
+            .any(|e| matches!(e, tutti_session::SessionEvent::Committed)),
+        "a refusal declares nothing: {events:?}"
     );
-}
-
-/// **`set_sources` sets exactly what feeds an event input, and
-/// an empty set takes it all**: a source listed is kept, one not listed
-/// goes, an empty set clears.
-#[test]
-fn set_sources_covers_event_inputs() {
-    let mut s = session();
-    let g = s.graph();
-    let a = g.add(ForkByClone(Events::<0, 1>));
-    let b = g.add(ForkByClone(Events::<0, 1>));
-    let sink = g.add(ForkByClone(Events::<1, 0>));
-    let input = sink.event_input(0);
-
-    g.set_sources(input, [a.event_output(0), b.event_output(0)])
-        .unwrap();
-    let mut held = g.sources(input).unwrap();
-    held.sort();
-    let mut both = [a.event_output(0), b.event_output(0)];
-    both.sort();
-    assert_eq!(held, both);
-    g.set_sources(input, [b.event_output(0)]).unwrap();
-    assert_eq!(g.sources(input).unwrap(), [b.event_output(0)]);
-
-    g.set_sources(input, []).unwrap();
-    assert!(g.sources(input).unwrap().is_empty());
-
-    // The refusal names the port and changes nothing.
-    assert_eq!(
-        g.set_sources(input, [a.event_output(5)]).err(),
-        Some(ConnectError::NoSuchEventOut(a.event_output(5)))
-    );
-    assert_eq!(
-        g.set_sources(sink.event_input(3), [a.event_output(0)])
-            .err(),
-        Some(ConnectError::NoSuchEventIn(sink.event_input(3)))
-    );
-    assert!(g.sources(input).unwrap().is_empty());
 }

@@ -34,10 +34,28 @@
 //! the Song Position Pointer cannot name (before the start, or past its 14-bit
 //! field, 4096 beats) is counted refused and sends no pointer.
 //!
+//! **The master sends the map the transport plays.** What it reads is the
+//! block's segments, so while a follower steps the tempo map (a Flex tempo or a
+//! Beat Clock), the map is the app's base up to the first step and the steps
+//! after it, and a step is on the output on the frame the transport takes it:
+//! the tick spacing is `60 / (24 * bpm)` seconds at the tempo played, changing
+//! at the step's beat, and a step sends no Start, Continue or Song Position. A
+//! device downstream lags the followed source by what the transport does. A
+//! locate a follower makes is a locate of the transport, so it goes on as a Song
+//! Position, an MTC Full Message and an MMC LOCATE. The node sends one clock,
+//! the transport's: a host that also wires the followed input's clock bytes to
+//! the output puts two on the cable.
+//!
+//! **The output wired back to the input a follower reads is a loop.** The
+//! session ends such a follower (`UnfollowCause::Loop` in `tutti-session`):
+//! a Start, Continue, Stop, Song Position, MTC Full Message, Machine Control
+//! command or Flex Set Tempo this node sent and the followed input repeats within
+//! [`EchoWatch::WINDOW`](crate::EchoWatch::WINDOW) is its own.
+//!
 //! **A follower and a sender on one machine forward**: a transport that a
-//! follower moved is sent on like any other move. That is a relay, not guarded
-//! against; a device that echoes MMC back to the follower of the same machine
-//! loops.
+//! follower moved is sent on like any other move. That is a relay; a device
+//! that echoes the command back to the follower of the same machine ends it
+//! as above.
 //!
 //! A fork (a bounce) runs: its events are data, and the output node it feeds
 //! forks as a node that sends nothing.

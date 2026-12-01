@@ -15,7 +15,7 @@ static ALLOC: tutti_fixtures::RtAllocCheck = tutti_fixtures::RtAllocCheck;
 mod loading;
 
 use crate::bounced::bounced;
-use crate::loading::{LoadPlugin, Spec};
+use crate::loading::{OpenPlugin, Spec};
 use std::sync::Arc;
 use tutti_buffers::{ChannelLayout, MaxBlock};
 use tutti_fixtures::WavePlanes;
@@ -23,8 +23,8 @@ use tutti_plugin_db::Hosting;
 use tutti_plugin_types::PluginRef;
 use tutti_session::ToMemory;
 use tutti_session::{
-    Bounce, BounceLatency, BounceTail, ExportClock, MainOutput, PeerState, Range, Session, Stem,
-    StemKey,
+    Bounce, BounceLatency, BounceTail, ExportClock, MainOutput, Mention, PeerState, PluginDecl,
+    Range, Session, Stem, StemKey, WireStart,
 };
 use tutti_tempo::TempoMap;
 use tutti_timeline::{OfflineTimeline, OfflineTimelineConfig};
@@ -64,10 +64,16 @@ fn an_in_process_instrument_without_a_live_render_mode_bounces_its_clip() {
         .hosting(Hosting::InProcess)
         .restoring(PeerState::of_plugin(plugin, notes_state()));
     let main = tutti_fixtures::main_thread();
-    let node = session
-        .load_plugin_blocking(main, request)
+    let opened = session
+        .open_plugin(main, request)
         .expect("the shared plugin loads in process");
-    session.graph().connect(node, MainOutput).unwrap();
+    session
+        .patch((
+            PluginDecl::new("fx", opened),
+            Mention::new("fx").connect(MainOutput),
+        ))
+        .expect("the plugin declares");
+    let node = session.plugin_key(&"fx").expect("declared");
     let on = tutti_midi_runtime::TimedMidiEvent::new(
         Beat::new(1.0),
         Message::midi2(

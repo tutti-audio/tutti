@@ -174,6 +174,8 @@ fn a_published_tempo_map_is_taken_without_allocating() {
     use tutti_units::Bpm;
 
     let transport = Transport::new(SampleRate::SR_48K);
+    let mut collector = tutti_rt::Collector::new();
+    tutti_rt::Adopt::adopt(transport.settings(), &mut collector);
     let (mut ed, exec) = Editor::new(Prepare::new(
         SampleRate::SR_48K,
         tutti_buffers::MaxBlock::of(tutti_units::Samples::new(512)),
@@ -194,7 +196,7 @@ fn a_published_tempo_map_is_taken_without_allocating() {
             engine.process(&mut InterleavedMut::new(&mut output, ChannelLayout::STEREO).unwrap());
         }
         assert_eq!(transport.settings().current_tempo(), bpm, "round {round}");
-        transport.settings().reclaim_tempo();
+        let _ = collector.tick();
     }
 }
 
@@ -237,6 +239,8 @@ fn a_step_map_is_followed_without_allocating() {
         Arc::new(TempoMap::new(points).expect("a map"))
     };
     let transport = Transport::new(SampleRate::SR_48K);
+    let mut collector = tutti_rt::Collector::new();
+    tutti_rt::Adopt::adopt(transport.settings(), &mut collector);
     let (mut ed, exec) = Editor::new(Prepare::new(
         SampleRate::SR_48K,
         tutti_buffers::MaxBlock::of(tutti_units::Samples::new(512)),
@@ -276,7 +280,7 @@ fn a_step_map_is_followed_without_allocating() {
         // Looping over beats 0 to 0.02 keeps the tempo among the first 21.
         let tempo = transport.settings().current_tempo().get();
         assert!((120.0..=140.0).contains(&tempo), "round {round}: {tempo}");
-        transport.settings().reclaim_tempo();
+        let _ = collector.tick();
     }
 
     // The ramp case: 120 to `end` BPM over 2 beats, linear in time.
@@ -347,7 +351,7 @@ fn a_step_map_is_followed_without_allocating() {
         // chord between the ramp's tempo there and its start.
         let tempo = transport.settings().current_tempo().get();
         assert!((90.0..120.0).contains(&tempo), "round {round}: {tempo}");
-        transport.settings().reclaim_tempo();
+        let _ = collector.tick();
     }
 }
 
@@ -804,7 +808,7 @@ fn a_live_routing_and_ramping_output_gains_are_allocation_free() {
 /// A routing change crossfades over the declick length (240 frames at 48 kHz, nearly four 64-frame blocks),
 /// without allocating on the audio thread: the blocks through the fade (a
 /// second change landing in mid-fade, which cuts) and after it are guarded,
-/// each `set_routing` and `reclaim` (which free the replaced table) runs on
+/// each `set_routing` and the collector's tick (which frees the replaced table) runs on
 /// the control side between guarded calls, and the settled figure is checked.
 #[test]
 fn a_routing_crossfade_is_allocation_free() {
@@ -826,6 +830,8 @@ fn a_routing_crossfade_is_allocation_free() {
     let twelve = ChannelLayout::from(12u16);
     engine.support_output(twelve).expect("a width");
     let control = engine.output_control();
+    let mut collector = tutti_rt::Collector::new();
+    tutti_rt::Adopt::adopt(&control, &mut collector);
     let mut out = vec![0.0f32; 64 * 12];
     let mut block = |engine: &Engine| {
         engine.process(&mut InterleavedMut::new(&mut out, twelve).unwrap());
@@ -843,7 +849,8 @@ fn a_routing_crossfade_is_allocation_free() {
         .expect("the routing places the main outputs");
     for _ in 0..6 {
         block(&engine);
-        let _ = engine.reclaim();
+        control.retire();
+        let _ = collector.tick();
     }
     // A second change two blocks in, and a third one block after it.
     control
@@ -857,7 +864,8 @@ fn a_routing_crossfade_is_allocation_free() {
     block(&engine);
     for _ in 0..6 {
         block(&engine);
-        let _ = engine.reclaim();
+        control.retire();
+        let _ = collector.tick();
     }
     // Settled: heard channel `c` is output `c ^ 1`, at `(c + 1) / 16`.
     let v = |c: usize| (c + 1) as f32 / 16.0;

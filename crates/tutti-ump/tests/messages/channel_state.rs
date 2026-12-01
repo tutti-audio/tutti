@@ -163,7 +163,7 @@ fn reset_all_controllers_resets_exactly_the_rp015_states_to_their_values() {
             ControlValue::MIN
         };
         let want = reset.then(|| Voice2::control_change(CCNumber::new(n).unwrap(), value));
-        assert_eq!(state.reset_value(), want, "CC {n}");
+        assert_eq!(state.reset_value().map(Voice2::from), want, "CC {n}");
         assert_eq!(
             ChannelState::RESET_ALL_CONTROLLERS.contains(&state),
             reset,
@@ -171,11 +171,11 @@ fn reset_all_controllers_resets_exactly_the_rp015_states_to_their_values() {
         );
     }
     assert_eq!(
-        ChannelState::Bend.reset_value(),
+        ChannelState::Bend.reset_value().map(Voice2::from),
         Some(Voice2::PitchBend(BendValue::new(0x8000_0000)))
     );
     assert_eq!(
-        ChannelState::Pressure.reset_value(),
+        ChannelState::Pressure.reset_value().map(Voice2::from),
         Some(Voice2::ChannelPressure(ControlValue::new(0)))
     );
     assert_eq!(ChannelState::Program.reset_value(), None);

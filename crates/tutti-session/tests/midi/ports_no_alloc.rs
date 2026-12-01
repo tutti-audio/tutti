@@ -7,19 +7,26 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::common::OpenPorts as _;
 use crate::common::{MF, next_block, play};
+use crate::declared::node_key;
 use tutti_buffers::ChannelLayout;
 use tutti_buffers::InterleavedMut;
 use tutti_fixtures::midi;
 use tutti_graph::{Cx, ForkByClone, Io, Node, Prepare, Shape, Status};
 use tutti_midi_device::EndpointId;
 use tutti_midi_hardware::test_support::{FakeBackend, persistent_endpoint};
-use tutti_session::{MidiRouteRule, Session};
+use tutti_session::{MidiRouteRule, NodeDecl, Offline, Session};
 use tutti_ump::MidiChannel;
 
 /// A stand-in synth that counts the events it takes and keeps none (the common
 /// `Tap` logs them, which allocates).
 #[derive(Clone)]
 struct Sink(Arc<AtomicUsize>);
+
+impl PartialEq for Sink {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
 
 impl Sink {
     const SHAPE: Shape = Shape::EMPTY.events(1, 0);
@@ -54,8 +61,12 @@ fn an_input_and_an_output_port_render_without_allocating() {
         .expect("builds");
     let _ = s.update();
     let heard = Arc::new(AtomicUsize::new(0));
-    let synth = s.graph().add(ForkByClone(Sink(Arc::clone(&heard))));
-    let synth = synth.erase();
+    s.patch(NodeDecl::new(
+        "synth",
+        ForkByClone(Sink(Arc::clone(&heard))),
+    ))
+    .expect("patches");
+    let synth = node_key::<Offline, Sink>(&s, "synth");
     s.midi()
         .route(MidiRouteRule::new().to(synth))
         .expect("routes");

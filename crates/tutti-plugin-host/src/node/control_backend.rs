@@ -1,8 +1,8 @@
 //! An in-process plugin of any [`InProcess`] format, behind a handle: its
-//! [`AnyThread`] (the hop to the main thread), its [`Health`] and the
-//! [`MainThreadControl`] a handle's token-taking calls reach it by.
+//! [`InProcessCalls`] (parameter, state and main-thread calls, and the render
+//! mode) and its [`Health`].
 //!
-//! All three are over the plugin's [`Control`]
+//! Both are over the plugin's [`Control`]
 //! surface ([`Lifecycle::control`](tutti_plugin_types::Lifecycle::control),
 //! which reaches it whether the plugin is loaded or active). Holds the plugin's
 //! control side, the `Arc<Mutex<Instance<L>>>` the node's `shape` and
@@ -13,12 +13,10 @@
 //!
 //! # Threads
 //!
-//! Every [`Control`] entry is a main-thread call
-//! that takes a [`MainThreadMarker`]. [`MainThreadControl`] is lent to a caller that
-//! holds one; [`AnyThread`] takes none, because an out-of-process plugin answers those
-//! calls from any thread and the session calls them from its executor tasks. Here they
-//! work from any thread too, through `on_main`: on the main thread the call runs
-//! at once; off it the
+//! Every [`Control`] entry is a main-thread call that takes a
+//! [`MainThreadMarker`]. The calls that take none (a parameter question, a
+//! state call, the render mode) work from any thread through `on_main`: on the
+//! main thread the call runs at once; off it the
 //! work is posted to the owner's [`MainWork`](tutti_plugin_types::MainWork) and the
 //! caller waits for the answer, which costs one main-thread tick (`Session::update`
 //! runs the session's `MainWork` every tick). The wait has
@@ -38,16 +36,18 @@ use tutti_plugin_types::{
     PluginValue, StateUse,
 };
 
-use tutti_rt::Mutex;
+use tutti_rt::{Mutex, PushError};
 
 use super::instance::{Changes, Instance, Lost};
 use super::off_main_wait::{OffMainWait, await_answer};
-use crate::MainThreadControl;
 use crate::ParameterChangeSink;
 use tutti_plugin_types::{
-    Answer, AnyThread, AutomationMode, AutomationModeError, BypassWrite, Control, EditPasses,
-    Health, InProcess, InProcessParams, OwnBypass, ParamAskError, ParamWriteError, ParameterCalls,
-    StateError, Writes, is_bypassed,
+    Answer, AnswerSender, AutomationMode, AutomationModeError, BypassWrite, ContentScale, Control,
+    EditorCapabilities, EditorError, EditorOpened, EditorSize, Health, InProcess, InProcessCalls,
+    KeyEvent, KeyUse, MainThreadCalls, MidiAssignment, MidiMapApplied, OwnBypass, ParamAskError,
+    ParamWriteError, ParameterCalls, PluginError, PluginLearnError, PluginPreset, PluginWiring,
+    PresetError, PresetId, StateCalls, StateError, TrackInfo, Wakeups, WindowHandle, Writes,
+    is_bypassed,
 };
 use tutti_plugin_types::{ParameterInfo, PluginFailure, RenderMode, TerminationReason};
 use tutti_units::Normalized;
@@ -205,6 +205,36 @@ where
         answer
     }
 
+    /// `work`, a state or preset load, on the plugin's [`Writes`] on the main
+    /// thread, answered into an [`Answer`] and never waited for: at once when
+    /// this is the main thread, else by the job the main thread's next tick
+    /// runs. The values the host's writes so far were made against are replaced
+    /// by the load: those writes are made stale, and a write made while `work`
+    /// runs applies after it. A node that is draining the writes holds the
+    /// claim the load needs for the length of one drain: the job queues itself
+    /// for the next tick until it has it, or until its answer is dropped.
+    /// `lost` answers a lost plugin.
+    fn restoring<R: Send + 'static>(
+        &self,
+        lost: R,
+        work: impl FnOnce(MainThreadMarker, &mut dyn Writes) -> R + Send + 'static,
+    ) -> Answer<R> {
+        let (tx, answer) = Answer::channel();
+        let job = Restoring {
+            inner: Arc::clone(&self.inner),
+            edits: self.edits.clone(),
+            queue: self.work.clone(),
+            tx,
+            lost,
+            work: Box::new(work),
+        };
+        match MainThreadMarker::new() {
+            Some(main) => job.run(main),
+            None => self.work.defer(move |main| job.run(main)),
+        }
+        answer
+    }
+
     /// A question about a parameter, answered by the plugin's `Control`:
     /// [`ParamAskError::Lost`] for a lost plugin and
     /// [`Unsupported`](ParamAskError::Unsupported) when `ask` has no figure.
@@ -258,6 +288,43 @@ where
     }
 }
 
+/// A state or preset load waiting for the claim it needs
+/// ([`ControlBackend::restoring`]).
+struct Restoring<L: InProcess, R> {
+    inner: Arc<Mutex<Instance<L>>>,
+    edits: super::host_edits::EditPost,
+    queue: MainWorkHandle,
+    tx: AnswerSender<R>,
+    lost: R,
+    work: Box<dyn FnOnce(MainThreadMarker, &mut dyn Writes) -> R + Send>,
+}
+
+impl<L, R> Restoring<L, R>
+where
+    L: InProcess + 'static,
+    L::Processor: 'static,
+    R: Send + 'static,
+{
+    /// Runs the load on the main thread if no drain holds the claim, else
+    /// queues itself again; ends unrun when its answer was dropped.
+    fn run(self, main: MainThreadMarker) {
+        if self.tx.is_canceled() {
+            return;
+        }
+        let Poll::Ready(_held) = self.edits.restoring() else {
+            let queue = self.queue.clone();
+            queue.defer(move |main| self.run(main));
+            return;
+        };
+        let answer = match self.inner.lock().writes() {
+            Some(writes) => (self.work)(main, writes),
+            None => self.lost,
+        };
+        // A dropped answer has no one to tell.
+        drop(self.tx.send(answer));
+    }
+}
+
 /// The writes no block has applied: the plugin's own record
 /// ([`tutti_plugin_types::Writes::pending`]) under the host's, which is the newer for a parameter
 /// both hold.
@@ -299,16 +366,21 @@ where
     L: InProcess + 'static,
     L::Processor: 'static,
 {
-    /// `None` for a lost plugin, for a plugin that exposes no value to read,
-    /// for an id it does not have, and when the main thread does not answer.
-    /// The host's write to `id` that no block has applied is stated beside the
-    /// plugin's value, read first so a block between the two is not missed.
-    fn parameter_value(&self, id: ParamId) -> Answer<Option<PluginValue>> {
+    /// [`Lost`](ParamAskError::Lost) for a lost plugin,
+    /// [`Unsupported`](ParamAskError::Unsupported) for a plugin that exposes no
+    /// value to read or an id it does not have. The host's write to `id` that no
+    /// block has applied is stated beside the plugin's value, read first so a
+    /// block between the two is not missed.
+    fn parameter_value(&self, id: ParamId) -> Answer<Result<PluginValue, ParamAskError>> {
         let post = self.edits.clone();
         self.on_main_answer(move |main, instance| {
-            let pending = pending_writes(&post, instance.writes()?);
-            let plugin = instance.control()?.parameter(main, id)?;
-            Some(PluginValue {
+            let pending = pending_writes(&post, instance.writes().ok_or(ParamAskError::Lost)?);
+            let plugin = instance
+                .control()
+                .ok_or(ParamAskError::Lost)?
+                .parameter(main, id)
+                .ok_or(ParamAskError::Unsupported)?;
+            Ok(PluginValue {
                 plugin,
                 pending: pending
                     .into_iter()
@@ -317,8 +389,13 @@ where
         })
     }
 
-    fn parameter_descriptors(&self) -> Answer<Option<Vec<ParameterInfo>>> {
-        self.on_main_answer(|main, instance| Some(instance.control()?.parameters(main)))
+    fn parameter_descriptors(&self) -> Answer<Result<Vec<ParameterInfo>, ParamAskError>> {
+        self.on_main_answer(|main, instance| {
+            Ok(instance
+                .control()
+                .ok_or(ParamAskError::Lost)?
+                .parameters(main))
+        })
     }
 
     fn parameter_normalized(
@@ -396,7 +473,48 @@ where
     }
 }
 
-impl<L> InProcessParams for ControlBackend<L>
+impl<L> StateCalls for ControlBackend<L>
+where
+    L: InProcess + 'static,
+    L::Processor: 'static,
+{
+    /// The plugin's own failure, forwarded rather than dropped, so the caller
+    /// can tell "the plugin has no state" from "asking it failed". The host's
+    /// writes no block has applied are stated beside the bytes, read before
+    /// them so a block between the two is in both rather than neither; nothing
+    /// waits for a block.
+    fn save_state(&self, state_use: StateUse) -> Answer<Result<PluginState, StateError>> {
+        let post = self.edits.clone();
+        self.on_main_answer(move |main, instance| {
+            let pending =
+                pending_writes(&post, instance.writes().ok_or(StateError::PluginCrashed)?);
+            instance
+                .control()
+                .ok_or(StateError::PluginCrashed)?
+                .save_state(main, state_use)
+                .map(|bytes| PluginState { bytes, pending })
+                .map_err(StateError::from)
+        })
+    }
+
+    fn load_state(&self, state: &[u8]) -> Answer<Result<(), StateError>> {
+        let state = state.to_vec();
+        self.restoring(Err(StateError::PluginCrashed), move |main, writes| {
+            writes
+                .load_state(main, &state, StateUse::Project)
+                .map_err(StateError::from)
+        })
+    }
+
+    fn load_preset(&self, id: &PresetId) -> Answer<Result<(), PresetError>> {
+        let id = id.clone();
+        self.restoring(Err(PresetError::Lost), move |main, writes| {
+            writes.load_preset(main, &id)
+        })
+    }
+}
+
+impl<L> InProcessCalls for ControlBackend<L>
 where
     L: InProcess + 'static,
     L::Processor: 'static,
@@ -425,40 +543,6 @@ where
             .flatten()
             .unwrap_or(BypassWrite::Lost)
     }
-}
-
-impl<L> AnyThread for ControlBackend<L>
-where
-    L: InProcess + 'static,
-    L::Processor: 'static,
-{
-    /// The plugin's own failure, forwarded rather than dropped, so the caller
-    /// can tell "the plugin has no state" from "asking it failed".
-    ///
-    /// `effGetChunk` and its kin are main-thread calls, and the health snapshot
-    /// runs this on the session's executor: it is run by the main thread's
-    /// next tick, and is [`StateError::Unavailable`] if that does not come within
-    /// the deadline. On the main thread the state is saved at once. The host's
-    /// writes no block has applied are stated beside the bytes, read before them
-    /// so a block between the two is in both rather than neither; nothing waits
-    /// for a block.
-    fn save_state(&self, state_use: StateUse) -> Result<PluginState, StateError> {
-        let post = self.edits.clone();
-        match self.on_main(move |main, instance| {
-            let pending = pending_writes(&post, instance.writes()?);
-            Some(
-                instance
-                    .control()?
-                    .save_state(main, state_use)
-                    .map(|bytes| PluginState { bytes, pending })
-                    .map_err(StateError::from),
-            )
-        }) {
-            Some(Some(state)) => state,
-            Some(None) => Err(StateError::PluginCrashed),
-            None => Err(StateError::Unavailable),
-        }
-    }
 
     /// Whether the plugin runs in `mode` now: told live where its format takes
     /// it (VST2 always does: the host answers
@@ -472,27 +556,6 @@ where
     fn set_render_mode(&self, mode: RenderMode) -> bool {
         self.on_main(move |main, instance| instance.set_render_mode(main, mode, None))
             .unwrap_or(false)
-    }
-
-    /// The format's automation-state call, on the main thread
-    /// ([`Control::set_automation_state`]): [`Unsupported`](AutomationModeError::Unsupported)
-    /// for a plugin without the channel, [`PluginDead`](AutomationModeError::PluginDead)
-    /// once it is lost, and [`Dropped`](AutomationModeError::Dropped) when the
-    /// main thread does not run the call (nothing pumps it, or it did not
-    /// within the deadline); a later call may land.
-    fn set_automation_mode(&self, mode: AutomationMode) -> Result<(), AutomationModeError> {
-        match self.on_main(move |main, instance| {
-            instance
-                .control()
-                .map(|control| control.set_automation_state(main, mode))
-        }) {
-            Some(Some(true)) => Ok(()),
-            Some(Some(false)) => Err(AutomationModeError::Unsupported {
-                format: self.format.to_string(),
-            }),
-            Some(None) => Err(AutomationModeError::PluginDead),
-            None => Err(AutomationModeError::Dropped),
-        }
     }
 }
 
@@ -521,49 +584,186 @@ impl<L: InProcess> Health for ControlBackend<L> {
     /// undeclared or read-only parameter), read from the count it adds to. A
     /// write refused at the call
     /// ([`set_parameter_value`](ParameterCalls::set_parameter_value)) is not counted.
-    fn refused_edits(&self) -> u64 {
-        self.refused.get()
+    fn refused_edits(&self) -> tutti_units::Losses {
+        tutti_units::Losses::refused(self.refused.get())
     }
 
     fn terminate(&self, _reason: TerminationReason) {}
 }
 
-impl<L> MainThreadControl for ControlBackend<L>
+/// A plugin's error as the editor's.
+fn editor_error(error: PluginError) -> EditorError {
+    match error {
+        PluginError::Editor(editor) => editor,
+        other => EditorError::PluginError(other.to_string()),
+    }
+}
+
+impl<L> ControlBackend<L>
 where
     L: InProcess + 'static,
     L::Processor: 'static,
 {
-    /// Under the instance's lock; not called for a lost plugin.
-    fn lend(&self, f: &mut dyn FnMut(&mut dyn Control)) {
-        if let Some(control) = self.inner.lock().control() {
-            f(control);
+    /// `f` on the plugin's `Control` under the instance's lock; `None` when the
+    /// plugin is lost.
+    fn with_control<R>(&self, f: impl FnOnce(&mut dyn Control) -> R) -> Option<R> {
+        self.inner.lock().control().map(f)
+    }
+
+    /// An editor call on the plugin's `Control`, its failure as the editor's.
+    fn editor<R>(
+        &self,
+        f: impl FnOnce(&mut dyn Control) -> tutti_plugin_types::PluginResult<R>,
+    ) -> Result<R, EditorError> {
+        self.with_control(f)
+            .unwrap_or(Err(PluginError::Editor(EditorError::PluginCrashed)))
+            .map_err(editor_error)
+    }
+}
+
+impl<L> MainThreadCalls for ControlBackend<L>
+where
+    L: InProcess + 'static,
+    L::Processor: 'static,
+{
+    /// The format's automation-state call, on the main thread
+    /// ([`Control::set_automation_state`]): [`Unsupported`](AutomationModeError::Unsupported)
+    /// for a plugin without the channel, [`PluginDead`](AutomationModeError::PluginDead)
+    /// once it is lost, and [`Dropped`](AutomationModeError::Dropped) when the
+    /// main thread does not run the call (nothing pumps it, or it did not
+    /// within the deadline); a later call may land.
+    fn set_automation_mode(&self, mode: AutomationMode) -> Result<(), AutomationModeError> {
+        match self.on_main(move |main, instance| {
+            instance
+                .control()
+                .map(|control| control.set_automation_state(main, mode))
+        }) {
+            Some(Some(true)) => Ok(()),
+            Some(Some(false)) => Err(AutomationModeError::Unsupported {
+                format: self.format.to_string(),
+            }),
+            Some(None) => Err(AutomationModeError::PluginDead),
+            None => Err(AutomationModeError::Dropped),
         }
     }
 
-    /// Under the instance's lock; not called for a lost plugin.
-    fn lend_writes(&self, f: &mut dyn FnMut(&mut dyn Writes)) {
-        if let Some(writes) = self.inner.lock().writes() {
-            f(writes);
-        }
+    fn set_track_info(&self, main: MainThreadMarker, info: &TrackInfo) -> Result<(), PushError> {
+        self.with_control(|c| c.set_track_info(main, info))
+            .unwrap_or(Err(PushError::Disconnected))
     }
 
-    /// Under the instance's lock; not called for a lost plugin.
-    fn lend_edit_passes(&self, f: &mut dyn FnMut(&mut dyn EditPasses)) {
-        if let Some(passes) = self.inner.lock().edit_passes() {
-            f(passes);
-        }
+    fn wiring(&self, main: MainThreadMarker) -> Option<PluginWiring> {
+        self.with_control(|c| c.wiring(main))
     }
 
-    fn pending(&self) -> Vec<(ParamId, Normalized)> {
-        self.edits.pending()
+    fn set_app_midi_map(&self, main: MainThreadMarker, app: &[MidiAssignment]) -> MidiMapApplied {
+        self.with_control(|c| c.set_app_midi_map(main, app))
+            .unwrap_or(MidiMapApplied::Host)
     }
 
-    fn restoring(&self, f: &mut dyn FnMut(&mut dyn Writes)) -> Poll<()> {
-        let Poll::Ready(_held) = self.edits.restoring() else {
-            return Poll::Pending;
-        };
-        self.lend_writes(f);
-        Poll::Ready(())
+    fn arm_plugin_midi_learn(
+        &self,
+        main: MainThreadMarker,
+        armed: bool,
+    ) -> Result<(), PluginLearnError> {
+        self.with_control(|c| c.arm_plugin_midi_learn(main, armed))
+            .unwrap_or(Err(PluginLearnError::Lost))
+    }
+
+    fn presets(&self, main: MainThreadMarker) -> Result<Vec<PluginPreset>, PresetError> {
+        self.with_control(|c| c.presets(main))
+            .ok_or(PresetError::Lost)
+    }
+
+    fn current_preset(&self, main: MainThreadMarker) -> Option<PresetId> {
+        self.with_control(|c| c.current_preset(main)).flatten()
+    }
+
+    fn open_editor(
+        &self,
+        main: MainThreadMarker,
+        parent: WindowHandle,
+        scale: ContentScale,
+    ) -> Result<EditorOpened<dpi::Size>, EditorError> {
+        self.editor(|c| c.open_editor(main, parent, scale))
+    }
+
+    fn open_floating_editor(
+        &self,
+        main: MainThreadMarker,
+    ) -> Result<EditorOpened<()>, EditorError> {
+        self.editor(|c| c.open_floating_editor(main))
+    }
+
+    fn set_editor_scale(
+        &self,
+        main: MainThreadMarker,
+        scale: ContentScale,
+    ) -> Result<(), EditorError> {
+        self.editor(|c| c.set_editor_scale(main, scale))
+    }
+
+    fn editor_key(&self, main: MainThreadMarker, event: KeyEvent) -> Result<KeyUse, EditorError> {
+        self.editor(|c| c.editor_key(main, event))
+    }
+
+    fn close_editor(&self, main: MainThreadMarker) {
+        let _ = self.with_control(|c| c.close_editor(main));
+    }
+
+    fn editor_wakeups(&self, main: MainThreadMarker, out: &mut Wakeups) {
+        let _ = self.with_control(|c| c.wakeups(main, out));
+    }
+
+    fn editor_wake(
+        &self,
+        main: MainThreadMarker,
+        ready: &[tutti_plugin_ipc_ffi::Ready],
+        now: Instant,
+    ) {
+        let _ = self.with_control(|c| c.wake(main, ready, now));
+    }
+
+    fn set_editor_size(
+        &self,
+        main: MainThreadMarker,
+        requested: EditorSize,
+    ) -> Result<dpi::Size, EditorError> {
+        self.editor(|c| c.set_editor_size(main, requested.get()))
+    }
+
+    fn editor_capabilities(&self, main: MainThreadMarker) -> EditorCapabilities {
+        self.with_control(|c| c.editor_capabilities(main))
+            .unwrap_or_default()
+    }
+
+    fn poll_editor_resize_request(&self, main: MainThreadMarker) -> Option<dpi::Size> {
+        self.with_control(|c| c.poll_editor_resize_request(main))
+            .flatten()
+    }
+
+    fn dropped_parameter_events(&self) -> tutti_units::Losses {
+        tutti_units::Losses::lost(
+            self.inner
+                .lock()
+                .edit_passes()
+                .map_or(0, |passes| passes.dropped_reported_edits()),
+        )
+    }
+
+    fn refused_off_thread_calls(&self) -> tutti_units::Calls {
+        self.with_control(|c| c.refused_off_thread_calls())
+            .unwrap_or(tutti_units::Calls::ZERO)
+    }
+
+    fn panicked_callbacks(&self) -> tutti_units::Calls {
+        self.with_control(|c| c.panicked_callbacks())
+            .unwrap_or(tutti_units::Calls::ZERO)
+    }
+
+    fn log_lines_lost(&self) -> tutti_units::Losses {
+        self.with_control(|c| c.log_lines_lost())
+            .unwrap_or(tutti_units::Losses::NONE)
     }
 
     fn editor_idle(&self, main: MainThreadMarker) {
@@ -717,8 +917,8 @@ mod inform_tests {
 mod off_main_tests {
     use tutti_fixtures::main_thread;
     use tutti_plugin_types::{
-        AutomationMode, AutomationModeError, MainWork, MainWorkHandle, ParamAskError, PluginValue,
-        RenderMode, StateError, StateUse,
+        AutomationMode, AutomationModeError, MainWork, MainWorkHandle, ParamAskError, PluginState,
+        PluginValue, RenderMode, StateUse,
     };
     use tutti_units::ParamId;
     use tutti_units::{Normalized, SampleRate};
@@ -737,6 +937,13 @@ mod off_main_tests {
         let pump = tutti_fixtures::pump(collector);
         let (unit, handle) = load(&work);
         (unit, handle, pump)
+    }
+
+    /// The state the plugin saves for a project, waited for.
+    fn saved(handle: &PluginHandle) -> PluginState {
+        futures_lite::future::block_on(handle.save_state(StateUse::Project))
+            .expect("answered")
+            .expect("the probe saves")
     }
 
     /// The probe, loaded in process, with parameter 1 written to 0.75 and one
@@ -764,29 +971,27 @@ mod off_main_tests {
     #[test]
     fn a_pool_threads_calls_are_answered_by_the_main_threads_tick() {
         let (_unit, handle, _pump) = loaded();
-        let expected = handle
-            .save_state(StateUse::Project)
-            .expect("saved on the main thread");
+        let expected = saved(&handle);
         let id = ParamId::new(1);
         let job = {
             let handle = handle.clone();
             std::thread::spawn(move || {
                 (
-                    handle.save_state(StateUse::Project),
-                    futures_lite::future::block_on(handle.parameter_value(id)).flatten(),
+                    saved(&handle),
+                    futures_lite::future::block_on(handle.parameter_value(id)).and_then(Result::ok),
                 )
             })
         };
         let (state, value) = job.join().expect("the job returns");
-        assert_eq!(state.expect("saved off the main thread"), expected);
+        assert_eq!(state, expected, "saved off the main thread");
         assert_eq!(value.map(|v| v.plugin.get()), Some(0.75));
     }
 
-    /// **With a collector that has never run, an off-main call that waits for the
-    /// main thread answers "unavailable" and queues nothing, and a question is
-    /// queued and answered by the first pump.**
+    /// **With a collector that has never run, an off-main question is queued
+    /// and answered by the first pump**, a state save and a preset load as a
+    /// parameter read.
     #[test]
-    fn a_never_run_collector_refuses_the_wait_and_queues_the_question() {
+    fn a_never_run_collector_queues_the_question_for_the_first_pump() {
         let (collector, work) = MainWork::new();
         let (_unit, handle) = load(&work);
         let id = ParamId::new(1);
@@ -798,13 +1003,85 @@ mod off_main_tests {
         })
         .join()
         .expect("the job returns");
-        assert!(matches!(state, Err(StateError::Unavailable)), "{state:?}");
-        assert_eq!(collector.run(main_thread()), 1, "the question was queued");
+        assert_eq!(collector.run(main_thread()), 2, "both were queued");
+        let state = futures_lite::future::block_on(state)
+            .expect("the first pump answered")
+            .expect("saved");
+        assert!(!state.bytes.is_empty());
         assert_eq!(
             futures_lite::future::block_on(value)
-                .flatten()
+                .and_then(Result::ok)
                 .map(|v| v.plugin.get()),
             Some(0.75)
+        );
+    }
+
+    /// **A state load waits for the claim a drain holds, runs on the tick that
+    /// finds it free, and is never run once its answer is dropped.** The
+    /// host's writes are made stale by a load that runs, so a write still
+    /// pending after a tick says no load ran.
+    #[test]
+    fn a_restore_waits_for_a_drain_and_a_dropped_one_never_runs() {
+        use futures_lite::future::{block_on, poll_once};
+        let (collector, work) = MainWork::new();
+        let main = main_thread();
+        let (client, handle) = crate::load_client::<Vst2Loaded, f32>(
+            main,
+            &work,
+            &tutti_plugin_types::PluginRef::file(tutti_fixtures::vst2_probe()),
+            SampleRate::SR_48K,
+        )
+        .unwrap_or_else(|e| panic!("in-process load of the probe: {e:?}"));
+        let port = client
+            .edits
+            .clone()
+            .expect("an in-process client has host edits");
+        let id = ParamId::new(1);
+        let pending = |collector: &MainWork| {
+            let save = handle.save_state(StateUse::Project);
+            collector.run(main);
+            block_on(save).expect("answered").expect("saved").pending
+        };
+        let save = handle.save_state(StateUse::Project);
+        collector.run(main);
+        let bytes = block_on(save).expect("answered").expect("saved").bytes;
+        handle
+            .send_parameter(id, Normalized::of(0.5))
+            .expect("a declared parameter");
+
+        // A load whose answer was dropped before its tick never runs: the
+        // write it would make stale is still pending.
+        drop(handle.load_state(&bytes));
+        collector.run(main);
+        assert_eq!(
+            pending(&collector),
+            [(id, Normalized::of(0.5))],
+            "a dropped load did not run"
+        );
+
+        let mut waiting = handle.load_state(&bytes);
+        // The drain holds the claim for the length of its callback.
+        let drained = port.drain(|_, _, _| {
+            assert_eq!(
+                collector.run(main),
+                1,
+                "the job ran and found the claim held"
+            );
+            assert!(
+                block_on(poll_once(&mut waiting)).is_none(),
+                "the load is not answered while a drain holds the claim"
+            );
+        });
+        assert!(drained.is_some(), "the drain took the write");
+        assert_eq!(
+            collector.run(main),
+            1,
+            "the tick after the drain ran the load"
+        );
+        assert_eq!(block_on(waiting), Some(Ok(())));
+        assert!(
+            pending(&collector).is_empty(),
+            "the load made the host's write stale"
         );
     }
 
@@ -821,7 +1098,7 @@ mod off_main_tests {
         assert!(catalog.iter().any(|p| p.id() == ParamId::new(1)));
         assert_eq!(
             futures_lite::future::block_on(handle.parameter_value(ParamId::new(1)))
-                .flatten()
+                .and_then(Result::ok)
                 .map(|v| v.plugin.get()),
             Some(0.75)
         );
@@ -851,7 +1128,7 @@ mod off_main_tests {
         unit.block();
         assert_eq!(
             futures_lite::future::block_on(handle.parameter_value(ParamId::new(1)))
-                .flatten()
+                .and_then(Result::ok)
                 .map(|v| v.plugin.get()),
             Some(0.25)
         );
@@ -892,7 +1169,7 @@ mod off_main_tests {
         );
         unit.block();
         let read = futures_lite::future::block_on(handle.parameter_value(ParamId::new(1)))
-            .flatten()
+            .and_then(Result::ok)
             .map(|v| v.plugin.get())
             .expect("a declared parameter");
         let expected = f64::from(word) / f64::from(u32::MAX);
@@ -921,7 +1198,7 @@ mod off_main_tests {
         let _pump = tutti_fixtures::pump(collector);
         assert_eq!(
             futures_lite::future::block_on(handle.parameter_value(ParamId::new(1)))
-                .flatten()
+                .and_then(Result::ok)
                 .map(|v| v.plugin.get()),
             Some(0.25)
         );
@@ -937,7 +1214,7 @@ mod off_main_tests {
         let id = ParamId::new(1);
         let read = || {
             futures_lite::future::block_on(handle.parameter_value(id))
-                .flatten()
+                .and_then(Result::ok)
                 .expect("a declared parameter")
         };
         assert_eq!(read(), PluginValue::new(Normalized::of(0.75)));
@@ -964,7 +1241,7 @@ mod off_main_tests {
     fn a_save_after_a_write_with_no_block_states_the_write_pending() {
         let (mut unit, handle, _pump) = loaded();
         let id = ParamId::new(1);
-        let applied = handle.save_state(StateUse::Project).unwrap();
+        let applied = saved(&handle);
         assert!(
             applied.pending.is_empty(),
             "the load's block applied its write"
@@ -972,11 +1249,11 @@ mod off_main_tests {
         handle
             .send_parameter(id, Normalized::of(0.25))
             .expect("a declared parameter");
-        let saved = handle.save_state(StateUse::Project).unwrap();
-        assert_eq!(saved.pending, [(id, Normalized::of(0.25))]);
-        assert_eq!(saved.bytes, applied.bytes, "the plugin has not changed");
+        let held = saved(&handle);
+        assert_eq!(held.pending, [(id, Normalized::of(0.25))]);
+        assert_eq!(held.bytes, applied.bytes, "the plugin has not changed");
         unit.block();
-        let after = handle.save_state(StateUse::Project).unwrap();
+        let after = saved(&handle);
         assert!(after.pending.is_empty(), "the block applied the write");
     }
 
@@ -998,9 +1275,7 @@ mod off_main_tests {
     #[test]
     fn the_state_saves_on_the_main_thread() {
         let (_unit, handle, _pump) = loaded();
-        let state = handle
-            .save_state(StateUse::Project)
-            .expect("the probe saves");
+        let state = saved(&handle);
         assert!(!state.bytes.is_empty());
     }
 
@@ -1091,7 +1366,7 @@ mod off_main_tests {
         collector.run(main_thread());
         assert!(
             futures_lite::future::block_on(catalog)
-                .flatten()
+                .and_then(Result::ok)
                 .is_some_and(|list| list.iter().any(|p| p.id() == ParamId::new(1)))
         );
         assert!(matches!(

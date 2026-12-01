@@ -1,6 +1,5 @@
 //! The device edge's conversion, run through the driver's own render functions:
-//! every device format is the rule in `Sample`, an offset-binary one through the
-//! signed format of its width with the sign bit flipped.
+//! every device format is the rule in `Sample`.
 
 use tutti_graph::testing::WireDeclared;
 
@@ -30,9 +29,9 @@ fn block(level: f32) -> OutputBlock<f32> {
     )
 }
 
-fn offset_of<U: OffsetBinary>(level: f32) -> [U; 8] {
-    let mut out = [U::from_signed(<U::Native as Sample>::SILENCE); 8];
-    offset(&mut block(level), &mut out, None);
+fn rendered<S: Sample>(level: f32) -> [S; 8] {
+    let mut out = [S::SILENCE; 8];
+    native(&mut block(level), &mut out, None);
     out
 }
 
@@ -40,71 +39,53 @@ fn offset_of<U: OffsetBinary>(level: f32) -> [U; 8] {
 /// and below it.** `u16`: 0.0 is 32768, 0.5 is `32768 + 2^14`, -1.0 is 0 and
 /// +1.0 holds at `u16::MAX`; `u8` and `u32` likewise.
 #[test]
-fn an_offset_binary_device_is_the_sample_rule_with_the_sign_bit_flipped() {
-    assert!(offset_of::<u16>(0.0).iter().all(|&s| s == 32768));
-    assert!(offset_of::<u16>(0.5).iter().all(|&s| s == 49152));
-    assert!(offset_of::<u16>(-1.0).iter().all(|&s| s == 0));
-    assert!(offset_of::<u16>(1.0).iter().all(|&s| s == u16::MAX));
-    assert!(offset_of::<u8>(0.0).iter().all(|&s| s == 128));
-    assert!(offset_of::<u8>(0.5).iter().all(|&s| s == 128 + (1 << 6)));
-    assert!(offset_of::<u32>(0.0).iter().all(|&s| s == 1 << 31));
+fn an_offset_binary_device_is_mid_scale_silence_and_the_sample_rule_around_it() {
+    assert!(rendered::<u16>(0.0).iter().all(|&s| s == 32768));
+    assert!(rendered::<u16>(0.5).iter().all(|&s| s == 49152));
+    assert!(rendered::<u16>(-1.0).iter().all(|&s| s == 0));
+    assert!(rendered::<u16>(1.0).iter().all(|&s| s == u16::MAX));
+    assert!(rendered::<u8>(0.0).iter().all(|&s| s == 128));
+    assert!(rendered::<u8>(0.5).iter().all(|&s| s == 128 + (1 << 6)));
+    assert!(rendered::<u32>(0.0).iter().all(|&s| s == 1 << 31));
     assert!(
-        offset_of::<u32>(0.5)
+        rendered::<u32>(0.5)
             .iter()
             .all(|&s| s == (1 << 31) + (1 << 30))
     );
 }
 
-/// The flip is its own inverse over the whole range of each width.
+/// A callback at the ceiling writes the rule's figures and allocates nothing.
 #[test]
-fn the_sign_bit_flip_round_trips() {
-    for x in [0u8, 1, 127, 128, 255] {
-        assert_eq!(u8::from_signed(x.to_signed()), x);
-    }
-    for x in [0u16, 1, 32767, 32768, u16::MAX] {
-        assert_eq!(u16::from_signed(x.to_signed()), x);
-    }
-    for x in [0u32, 1, (1 << 31) - 1, 1 << 31, u32::MAX] {
-        assert_eq!(u32::from_signed(x.to_signed()), x);
-    }
-}
-
-/// The native path writes `Sample`'s figures and the offset one allocates
-/// nothing at the callback ceiling.
-#[test]
-fn the_offset_binary_conversion_is_allocation_free_and_carries_the_signal() {
+fn a_device_callback_is_allocation_free_and_carries_the_signal() {
     let mut b = block(0.5);
     let mut out = vec![0u16; MAX_FRAMES * 2];
-    offset(&mut b, &mut out, None);
+    native(&mut b, &mut out, None);
     assert_no_alloc::assert_no_alloc(|| {
         for _ in 0..8 {
-            offset(&mut b, &mut out, None);
+            native(&mut b, &mut out, None);
         }
     });
     assert!(out.iter().all(|&s| s == 49152));
-    let mut native_out = [0i16; 8];
-    native(&mut block(0.5), &mut native_out, None);
-    assert_eq!(native_out, [1 << 14; 8]);
+    assert_eq!(rendered::<i16>(0.5), [1 << 14; 8]);
 }
 
-/// An offset-binary device format reports the signed type of its width and is
-/// the only kind flagged offset binary; a 64-bit integer type is refused.
+/// A device format reports its own type as the spec's, and a 64-bit integer
+/// type is refused.
 #[test]
-fn a_device_format_reports_its_spec_type_and_whether_it_is_offset_binary() {
+fn a_device_format_reports_its_own_spec_type() {
     use cpal::SampleFormat as C;
-    for (device, spec, offset_binary) in [
-        (C::I8, SampleFormat::I8, false),
-        (C::U8, SampleFormat::I8, true),
-        (C::I16, SampleFormat::I16, false),
-        (C::U16, SampleFormat::I16, true),
-        (C::I32, SampleFormat::I32, false),
-        (C::U32, SampleFormat::I32, true),
-        (C::F32, SampleFormat::F32, false),
-        (C::F64, SampleFormat::F64, false),
+    for (device, spec) in [
+        (C::I8, SampleFormat::I8),
+        (C::U8, SampleFormat::U8),
+        (C::I16, SampleFormat::I16),
+        (C::U16, SampleFormat::U16),
+        (C::I32, SampleFormat::I32),
+        (C::U32, SampleFormat::U32),
+        (C::F32, SampleFormat::F32),
+        (C::F64, SampleFormat::F64),
     ] {
         let format = DeviceFormat::try_from(device).unwrap();
         assert_eq!(format.spec(), spec, "{device:?}");
-        assert_eq!(format.is_offset_binary(), offset_binary, "{device:?}");
     }
     assert!(matches!(
         DeviceFormat::try_from(C::I64),

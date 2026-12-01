@@ -138,11 +138,10 @@ fn a_removed_source_leaves_no_node_and_no_layer() {
     let mut s = offline_48k();
     s.patch(scene(true)).unwrap();
     settle(&mut s);
-    let node = s
-        .modulator_node(&"follower")
-        .unwrap()
-        .expect("the follower has a node");
-    assert!(s.graph_ref().contains(node));
+    assert!(
+        s.modulator_node(&"follower").unwrap().is_some(),
+        "the follower has a node"
+    );
     s.play().expect("room");
     let ducked = common::render(&mut s, 4, BLOCK);
     assert!(
@@ -160,7 +159,6 @@ fn a_removed_source_leaves_no_node_and_no_layer() {
         Err(KeyError::Undeclared("follower")),
         "nothing held for it"
     );
-    assert!(!s.graph_ref().contains(node), "its node is gone");
     let _ = common::render(&mut s, 4, BLOCK);
     let at = 8 * BLOCK;
     let out = common::render(&mut s, 40, BLOCK);
@@ -195,10 +193,10 @@ fn a_removed_feed_node_leaves_its_source_unfed() {
     s.patch(d).unwrap();
     settle(&mut s);
     let _ = common::render(&mut s, 8, BLOCK);
-    let node = s
-        .modulator_node(&"follower")
-        .unwrap()
-        .expect("fed and built");
+    assert!(
+        s.modulator_node(&"follower").unwrap().is_some(),
+        "fed and built"
+    );
     let kick = s.key::<BurstConfig>(&"kick").unwrap();
 
     s.remove(kick).unwrap();
@@ -218,7 +216,6 @@ fn a_removed_feed_node_leaves_its_source_unfed() {
         vec![ModProblem::Unfed { source: "follower" }]
     );
     assert_eq!(s.modulator_node(&"follower"), Ok(None), "the follower went");
-    assert!(!s.graph_ref().contains(node), "its node is gone");
     let steady = s.key::<LevelConfig>(&"steady").unwrap();
     assert!(
         (s.get(steady.cutoff().effective()).unwrap().get() - 0.6).abs() < 1e-6,
@@ -468,10 +465,6 @@ fn a_removed_event_feed_leaves_the_envelope_fed_nothing() {
             .iter()
             .any(|e| matches!(e, tutti_session::SessionEvent::Modulation(_))),
         "nothing is refused: {events:?}"
-    );
-    assert!(
-        !s.graph_ref().contains(clip.erase()),
-        "the feed node is gone"
     );
     assert_eq!(s.modulation_problems(), vec![], "unfed, not a problem");
     assert!(
@@ -747,9 +740,10 @@ fn a_node_left_out_of_the_patch_takes_its_routes_with_it() {
     let mut s = offline_48k();
     s.patch(patch(true)).unwrap();
     settle(&mut s);
-    let gone = s.key::<HalveConfig>(&"gone").unwrap();
+    assert!(s.key::<HalveConfig>(&"gone").is_ok());
 
-    s.patch(patch(false)).unwrap();
+    let patched = s.patch(patch(false)).unwrap();
+    assert_eq!(patched.removed, ["gone"], "the node went");
     for _ in 0..8 {
         let _ = s.update();
     }
@@ -758,7 +752,6 @@ fn a_node_left_out_of_the_patch_takes_its_routes_with_it() {
         s.key::<HalveConfig>(&"gone").unwrap_err(),
         KeyError::Undeclared("gone")
     );
-    assert!(!s.graph_ref().contains(gone.erase()), "the node went");
     assert_holds(&mut s, 16, 350.0, "the other lane keeps its figure");
 }
 

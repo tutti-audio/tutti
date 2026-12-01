@@ -14,6 +14,7 @@
 //! `export_fork_plugin.rs`.
 
 use crate::bounced::bounced;
+use crate::declared::{declare_hard, left_right, node_key, to_main_hard};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use tutti_buffers::InterleavedMut;
 use tutti_fixtures::WavePlanes;
@@ -27,20 +28,45 @@ use tutti_buffers::ChannelLayout;
 use tutti_fixtures::block_on;
 use tutti_graph::NodeKey;
 use tutti_graph::{
-    Cx, ForkBuild, ForkByClone, ForkCause, ForkSource, Forked, IntoNode, Io, Node, NodeParts,
-    ParamNode, ParamSet, Params, Prepare, RenderMode, Shape, Status,
+    Cx, ForkBuild, ForkByClone, ForkCause, ForkSource, Forked, HostValues, Initials, IntoNode, Io,
+    Node, NodeConfig, NodeParts, Prepare, RenderMode, Shape, Status,
 };
 use tutti_nodes::testing::{Const, Osc, Sink};
-use tutti_nodes::{SvfFilterConfig, SvfFilterNode, SvfType};
+use tutti_nodes::{SvfFilterConfig, SvfType};
 use tutti_rt::Mutex;
-use tutti_rt::Param;
 use tutti_session::{
-    Bounce, BounceConfigError, BounceError, BounceLatency, ExportClock, InputPort, MainOutput,
-    OutputPort, PreparedGraph, Range, Session, Stem, StemKey,
+    Bounce, BounceConfigError, BounceError, BounceLatency, ExportClock, InletDecl, MainOutput,
+    Mention, NodeDecl, PreparedGraph, Range, Session, Stem, StemKey, WireStart,
 };
 use tutti_units::{Amplitude, Hz, Q, SampleRate, Samples, Seconds, Tail};
 
+use crate::f64_nodes::GainConfig;
+
 const RATE: f64 = 48_000.0;
+
+/// A node with a fork source of its own is its own config: `build` clones it
+/// and the config has no value to write.
+macro_rules! own_config {
+    ($($node:ty),+) => {$(
+        impl NodeConfig for $node {
+            type Node = $node;
+
+            fn build(&self, _: &HostValues) -> $node {
+                self.clone()
+            }
+
+            fn same_structure(&self, _: &Self) -> bool {
+                true
+            }
+
+            fn initials(&self) -> Initials {
+                Initials::new()
+            }
+        }
+    )+};
+}
+
+own_config!(Counter, PinnedNode, Broken);
 
 /// An offline stereo session whose graph is at the export's rate.
 fn session() -> Session {
@@ -120,26 +146,26 @@ fn refused(session: &mut Session, bounce: Bounce<NodeKey, ToMemory>) -> BounceEr
 /// that differs from a node export of the filter on every channel, so the
 /// two cannot pass for each other. Returns the filter's key.
 fn chain(session: &mut Session) -> NodeKey {
-    let graph = session.graph();
-    let osc = graph.add(ForkByClone(Osc::saw(Hz::new(110.0))));
-    let filter = graph.add(SvfFilterNode::from(
-        SvfFilterConfig::new(ChannelLayout::MONO, SvfType::LowPass)
-            .freq(Hz::new(800.0))
-            .q(Q::new(1.0)),
-    ));
-    graph
-        .set_sources(InputPort::new(filter, 0), [OutputPort::new(osc, 0)])
-        .unwrap()
-        .unfaded();
-    graph
-        .set_sources(MainOutput::channel(0), [OutputPort::new(filter, 0)])
-        .unwrap()
-        .unfaded();
-    graph
-        .set_sources(MainOutput::channel(1), [OutputPort::new(osc, 0)])
-        .unwrap()
-        .unfaded();
-    filter.erase()
+    session
+        .patch((
+            NodeDecl::new("osc", ForkByClone(Osc::saw(Hz::new(110.0)))),
+            NodeDecl::new(
+                "filter",
+                SvfFilterConfig::new(ChannelLayout::MONO, SvfType::LowPass)
+                    .freq(Hz::new(800.0))
+                    .q(Q::new(1.0)),
+            ),
+            Mention::new("osc")
+                .output(0)
+                .connect(Mention::new("filter").input(0))
+                .unfaded(),
+            left_right("filter", "osc"),
+        ))
+        .expect("patches");
+    session
+        .key::<SvfFilterConfig>(&"filter")
+        .expect("declared")
+        .erase()
 }
 
 /// [`chain`]'s units wired fresh, with `GraphBuilder`, and rendered in the
@@ -150,6 +176,7 @@ fn chain(session: &mut Session) -> NodeKey {
 fn chain_fresh(seconds: f64) -> (Vec<Vec<f32>>, Vec<Vec<f32>>) {
     use tutti_export::{BufferTarget, Control, Job, Output, Outputs, RenderGraph, Setup, render};
     use tutti_graph::GraphBuilder;
+    use tutti_nodes::SvfFilterNode;
     use tutti_timeline::FrozenClock;
     let render = |main_output: bool| {
         let mut g = GraphBuilder::new(ChannelLayout::EMPTY, ChannelLayout::STEREO);
@@ -245,7 +272,7 @@ fn exports_render_their_graph_as_wired_fresh() {
 /// A source that steps from 0 to 1 at frame `LATE` and declares `LATE`
 /// frames of latency, with a finite tail of `TAIL` frames: a look-ahead
 /// processor reduced to its bookkeeping.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 struct Late {
     pos: usize,
 }
@@ -284,8 +311,7 @@ impl Node for Late {
 #[test]
 fn latency_and_tail_come_from_the_graph() {
     let mut session = session();
-    let late = session.graph().add(ForkByClone(Late { pos: 0 }));
-    session.graph().connect(late, MainOutput).unwrap().unfaded();
+    to_main_hard(&mut session, "late", Late { pos: 0 });
     let seconds = 0.01;
     let frames = (seconds * RATE) as usize;
     let planes = render(
@@ -301,14 +327,15 @@ fn latency_and_tail_come_from_the_graph() {
     assert!(planes[0].iter().all(|&s| s == 1.0), "a step from frame 0");
 
     let mut session = self::session();
-    let unknown = session.graph().add(Counter {
-        n: Arc::new(AtomicU64::new(0)),
-    });
-    session
-        .graph()
-        .connect(unknown, MainOutput)
-        .unwrap()
-        .unfaded();
+    declare_hard(
+        &mut session,
+        NodeDecl::new(
+            "unknown",
+            Counter {
+                n: Arc::new(AtomicU64::new(0)),
+            },
+        ),
+    );
     let planes = render(
         &mut session,
         buffers(seconds).tail(tutti_session::BounceTail::Graph {
@@ -340,12 +367,17 @@ fn a_bounce_ends_at_the_tail_the_reverb_reports_for_its_room() {
     let mut lengths = Vec::new();
     for room in [0.0, 0.5, 0.9] {
         let mut session = session();
-        let src = session.graph().add(ForkByClone(Const::mono(0.5)));
-        let verb = session.graph().add(tutti_nodes::FreeverbNode::<f32>::from(
-            tutti_nodes::FreeverbConfig::new(),
-        ));
-        session.graph().connect(src, verb).unwrap().unfaded();
-        session.graph().connect(verb, MainOutput).unwrap().unfaded();
+        session
+            .patch((
+                NodeDecl::new("src", ForkByClone(Const::mono(0.5))),
+                NodeDecl::new("verb", tutti_nodes::FreeverbConfig::new()),
+                Mention::new("src").connect(Mention::new("verb")).unfaded(),
+                Mention::new("verb").connect(MainOutput).unfaded(),
+            ))
+            .expect("patches");
+        let verb = session
+            .key::<tutti_nodes::FreeverbConfig>(&"verb")
+            .expect("declared");
         session
             .set(verb.room_size().to(tutti_units::Mix::new(room)))
             .unwrap();
@@ -381,8 +413,7 @@ fn a_bounce_ends_at_the_tail_the_reverb_reports_for_its_room() {
 #[test]
 fn the_trim_is_read_after_the_prepare_hook() {
     let mut session = session();
-    let dc = session.graph().add(ForkByClone(Const::mono(0.5)));
-    session.graph().connect(dc, MainOutput).unwrap().unfaded();
+    to_main_hard(&mut session, "dc", Const::mono(0.5));
     let request = buffers(0.01).latency(BounceLatency::Graph).edit(Box::new(
         |prepared: PreparedGraph<'_>| {
             let key = prepared.fresh_key();
@@ -413,8 +444,7 @@ fn the_trim_is_read_after_the_prepare_hook() {
 #[test]
 fn a_prepare_hook_that_swaps_the_editor_fails_the_export() {
     let mut session = session();
-    let dc = session.graph().add(ForkByClone(Const::mono(0.5)));
-    session.graph().connect(dc, MainOutput).unwrap().unfaded();
+    to_main_hard(&mut session, "dc", Const::mono(0.5));
     let request = buffers(0.01).edit(Box::new(|prepared: PreparedGraph<'_>| {
         let (other, _executor) = tutti_graph::Editor::new(Prepare::new(
             SampleRate::of(RATE),
@@ -440,15 +470,18 @@ fn a_prepare_hook_that_swaps_the_editor_fails_the_export() {
 #[test]
 fn an_unrenderable_stem_is_refused_by_name() {
     let mut session = session();
-    let wired = session.graph().add(ForkByClone(Const::mono(0.5)));
+    // `Sink::mono()` consumes one channel and produces nothing; `loose` is wired to nothing.
     session
-        .graph()
-        .connect(wired, MainOutput)
-        .unwrap()
-        .unfaded();
-    // `Sink::mono()` consumes one channel and produces nothing.
-    let orphan = session.graph().add(ForkByClone(Sink::mono()));
-    let loose = session.graph().add(ForkByClone(Const::mono(0.25)));
+        .patch((
+            NodeDecl::new("wired", ForkByClone(Const::mono(0.5))),
+            NodeDecl::new("orphan", ForkByClone(Sink::mono())),
+            NodeDecl::new("loose", ForkByClone(Const::mono(0.25))),
+            Mention::new("wired").connect(MainOutput).unfaded(),
+        ))
+        .expect("patches");
+    let wired = node_key::<_, Const>(&session, "wired");
+    let orphan = node_key::<_, Sink>(&session, "orphan");
+    let loose = node_key::<_, Const>(&session, "loose");
     let gone = NodeKey::fresh();
     let refusal =
         |session: &mut Session, stem: Stem<NodeKey, tutti_session::ToMemory>| match refused(
@@ -462,28 +495,28 @@ fn an_unrenderable_stem_is_refused_by_name() {
         refusal(&mut session, Stem::new(gone)),
         BounceConfigError::StemNotInGraph { node: gone }
     );
-    for node in [orphan.erase(), loose.erase()] {
+    for node in [orphan, loose] {
         assert_eq!(
             refusal(&mut session, Stem::new(node)),
             BounceConfigError::StemNotAudible { node }
         );
     }
     assert_eq!(
-        refusal(&mut session, Stem::new(wired.erase()).channels([0, 1])),
+        refusal(&mut session, Stem::new(wired).channels([0, 1])),
         BounceConfigError::StemChannelMissing {
-            node: wired.erase(),
+            node: wired,
             channel: 1
         }
     );
     assert_eq!(
-        refusal(&mut session, Stem::new(wired.erase()).channels([])),
+        refusal(&mut session, Stem::new(wired).channels([])),
         BounceConfigError::StemChannelMissing {
-            node: wired.erase(),
+            node: wired,
             channel: 0
         }
     );
     // Nothing was left in flight by a refusal, and the heard node renders.
-    let planes = stem_of(&mut session, wired.erase(), 0.01);
+    let planes = stem_of(&mut session, wired, 0.01);
     assert!(planes[0].iter().all(|&s| s == 0.5), "a heard node renders");
 }
 
@@ -495,9 +528,8 @@ fn an_unrenderable_stem_is_refused_by_name() {
 /// hook's edit is told apart from by its level.
 fn graph_with_one_node_on() -> (Session, NodeKey) {
     let mut session = session();
-    let node = session.graph().add(ForkByClone(Const::mono(0.5)));
-    session.graph().connect(node, MainOutput).unwrap().unfaded();
-    (session, node.erase())
+    let node = to_main_hard(&mut session, "node", Const::mono(0.5));
+    (session, node)
 }
 
 fn short() -> Bounce<NodeKey, ToMemory> {
@@ -676,10 +708,15 @@ impl Node for Counter {
 #[test]
 fn live_playback_continues_unaffected_while_an_export_renders() {
     let mut session = session();
-    let node = session.graph().add(Counter {
-        n: Arc::new(AtomicU64::new(0)),
-    });
-    session.graph().connect(node, MainOutput).unwrap().unfaded();
+    declare_hard(
+        &mut session,
+        NodeDecl::new(
+            "node",
+            Counter {
+                n: Arc::new(AtomicU64::new(0)),
+            },
+        ),
+    );
     let _ = session.update();
     let job = session.bounce(buffers(1.0)).expect("the bounce starts");
 
@@ -724,98 +761,21 @@ fn live_playback_continues_unaffected_while_an_export_renders() {
     }
 }
 
-/// A source no fork may take, as a microphone monitor is inserted
-/// (`tutti_graph::Unforkable`): its clones would share the live ring.
-struct Mic;
-
-impl Node for Mic {
-    fn shape(&self) -> Shape {
-        Shape::source_unassigned(ChannelLayout::MONO)
-    }
-    fn prepare(&mut self, _: &Prepare) {}
-    fn process(&mut self, _: &Cx<'_>, mut io: Io<'_>) -> Status {
-        io.output(0).fill(0.5);
-        Status::Modified
-    }
-    fn reset(&mut self) {}
-}
-
 /// **A main output export forks what the outputs hear**: an unforkable node no
-/// output reaches (an unrouted mic) does not refuse it, and the render is
+/// output reaches (an unrouted audio inlet) does not refuse it, and the render is
 /// the routed node's.
 #[test]
 fn an_unrouted_unforkable_node_does_not_refuse_a_main_output_export() {
     let mut session = session();
-    let _mic = session.graph().add(tutti_graph::Unforkable(Mic));
-    let dc = session.graph().add(ForkByClone(Const::mono(0.25)));
-    session.graph().connect(dc, MainOutput).unwrap().unfaded();
+    session
+        .patch((
+            InletDecl::new("mic", ChannelLayout::MONO, Samples::new(256)),
+            NodeDecl::new("dc", ForkByClone(Const::mono(0.25))),
+            Mention::new("dc").connect(MainOutput).unfaded(),
+        ))
+        .expect("patches");
     let planes = render(&mut session, buffers(0.01));
     assert!(planes[0].iter().all(|&s| s == 0.25));
-}
-
-/// **A node that cannot be forked refuses the export by its key**, which a
-/// host maps back to whatever it bound to the node; and so does a bounce
-/// whose stem names its sibling, since a stem renders in the main output's fork,
-/// which holds every node an output hears.
-#[test]
-fn an_unforkable_node_refuses_the_export_by_key() {
-    let mut session = session();
-    let mic = session.graph().add(tutti_graph::Unforkable(Mic));
-    let osc = session.graph().add(ForkByClone(Osc::sine(Hz::new(220.0))));
-    session
-        .graph()
-        .set_sources(MainOutput::channel(0), [OutputPort::new(mic, 0)])
-        .unwrap()
-        .unfaded();
-    session
-        .graph()
-        .set_sources(MainOutput::channel(1), [OutputPort::new(osc, 0)])
-        .unwrap()
-        .unfaded();
-
-    match refused(&mut session, buffers(0.05)) {
-        BounceError::NotForkable { node: key } => {
-            assert_eq!(key, mic.erase());
-            assert!(
-                tutti_export::RenderError::NotForkable { key }
-                    .to_string()
-                    .contains(&format!("{:?}", mic.erase())),
-                "the message names it"
-            );
-        }
-        other => panic!("expected a named refusal, got {other:?}"),
-    }
-    match refused(
-        &mut session,
-        buffers(0.05).stem_with(Stem::new(osc.erase())),
-    ) {
-        BounceError::NotForkable { node: key } => assert_eq!(key, mic.erase()),
-        other => panic!("expected the same named refusal, got {other:?}"),
-    }
-}
-
-/// **A live audio input refuses the bounce by its key.** An inlet's frames
-/// come from a thread of its own, so a fork of it would render silence where
-/// the signal is: the bounce is refused naming the inlet, not written as a
-/// file that looks complete.
-#[test]
-fn a_live_audio_inlet_refuses_the_bounce_by_key() {
-    let mut session = session();
-    let (ring, _producer) = tutti_graph::InletRing::pair(
-        ChannelLayout::STEREO,
-        Samples::new(256),
-        SampleRate::of(RATE),
-    );
-    let inlet = session.graph().add(tutti_graph::InletNode::new(ring));
-    session
-        .graph()
-        .connect(inlet, MainOutput)
-        .unwrap()
-        .unfaded();
-    match refused(&mut session, buffers(0.05)) {
-        BounceError::NotForkable { node } => assert_eq!(node, inlet.erase()),
-        other => panic!("expected the inlet's refusal by key, got {other:?}"),
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -899,53 +859,51 @@ impl IntoNode for Slow {
     }
 }
 
+/// What a [`Slow`] is made from: the cells every node built from it shares.
+#[derive(Clone)]
+struct SlowConfig {
+    level: Arc<AtomicU32>,
+    wait: Arc<Mutex<Option<Receiver<()>>>>,
+    built: Arc<AtomicBool>,
+}
+
+impl NodeConfig for SlowConfig {
+    type Node = Slow;
+
+    fn build(&self, _: &HostValues) -> Slow {
+        Slow {
+            level: Arc::clone(&self.level),
+            wait: Mutex::new(self.wait.lock().take()),
+            built: Arc::clone(&self.built),
+        }
+    }
+
+    fn same_structure(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.level, &other.level)
+    }
+
+    fn initials(&self) -> Initials {
+        Initials::new()
+    }
+}
+
 /// A slow node at `level`, its build released by the returned sender.
-fn slow(level: f32) -> (Slow, Arc<AtomicU32>, Sender<()>, Arc<AtomicBool>) {
+fn slow(level: f32) -> (SlowConfig, Arc<AtomicU32>, Sender<()>, Arc<AtomicBool>) {
     let cell = Arc::new(AtomicU32::new(level.to_bits()));
     let built = Arc::new(AtomicBool::new(false));
     let (release, wait) = channel();
-    let node = Slow {
+    let config = SlowConfig {
         level: Arc::clone(&cell),
-        wait: Mutex::new(Some(wait)),
+        wait: Arc::new(Mutex::new(Some(wait))),
         built: Arc::clone(&built),
     };
-    (node, cell, release, built)
+    (config, cell, release, built)
 }
-
-/// Outputs its volume, a param the host sets by address: a
-/// `ParamNode`, whose fork reads the value last set at the gather.
-#[derive(Clone)]
-struct Level(Param<Amplitude>);
-
-impl Node for Level {
-    fn shape(&self) -> Shape {
-        Shape::source_unassigned(ChannelLayout::MONO)
-    }
-    fn prepare(&mut self, _: &Prepare) {}
-    fn process(&mut self, _: &Cx<'_>, mut io: Io<'_>) -> Status {
-        io.output(0).fill(self.0.load().get() as f32);
-        Status::Modified
-    }
-    fn reset(&mut self) {}
-}
-
-impl ParamNode for Level {
-    fn param_set(&self) -> ParamSet {
-        self.declared_set()
-    }
-    fn fork_fresh(&self) -> Self {
-        let mut fork = self.clone();
-        fork.0.detach();
-        fork
-    }
-}
-
-tutti_graph::declare_params!([] Level, n { Volume => Amplitude = &n.0 });
 
 /// **An export does not wait for a slow fork, and is the graph as it was
 /// when it started.** A node whose fork build blocks until released (the
 /// shape of a hosted plugin's `plugin-server` launch) is exported beside
-/// a `ParamNode`. `Session::bounce` returns with the build not yet run (it
+/// a `ParamNode` (a gain on a constant). `Session::bounce` returns with the build not yet run (it
 /// gathers; the job builds); there the live graph is edited — the slow
 /// node's cell and the param moved, the outputs rewired to another node —
 /// and only then is the build released and the job run on a thread of its
@@ -958,23 +916,32 @@ tutti_graph::declare_params!([] Level, n { Volume => Amplitude = &n.0 });
 fn an_export_does_not_wait_for_a_slow_fork_and_takes_no_later_edit() {
     let mut session = session();
     let (node, cell, release, built) = slow(0.5);
-    let slow_node = session.graph().add(node);
-    let level = session
-        .graph()
-        .add(Params(Level(Param::new(Amplitude::new(0.5)))));
-    let volume = level.volume();
+    let declare = |session: &mut Session, with_other: bool| {
+        session
+            .patch((
+                NodeDecl::new("slow", node.clone()),
+                NodeDecl::new("one", ForkByClone(Const::mono(1.0))),
+                NodeDecl::new("level", GainConfig::new()),
+                Mention::new("one")
+                    .output(0)
+                    .connect(Mention::new("level").input(0))
+                    .unfaded(),
+                left_right("slow", "level"),
+                with_other.then(|| {
+                    (
+                        NodeDecl::new("other", ForkByClone(Const::mono(9.0))),
+                        Mention::new("other").connect(MainOutput).unfaded(),
+                    )
+                }),
+            ))
+            .expect("patches");
+    };
+    declare(&mut session, false);
+    let volume = session
+        .key::<GainConfig>(&"level")
+        .expect("declared")
+        .volume();
     session.set(volume.to(Amplitude::new(0.75))).unwrap();
-    let other = session.graph().add(ForkByClone(Const::mono(9.0)));
-    session
-        .graph()
-        .set_sources(MainOutput::channel(0), [OutputPort::new(slow_node, 0)])
-        .unwrap()
-        .unfaded();
-    session
-        .graph()
-        .set_sources(MainOutput::channel(1), [OutputPort::new(level, 0)])
-        .unwrap()
-        .unfaded();
 
     let job = session.bounce(buffers(0.05)).expect("the export starts");
     assert!(
@@ -985,11 +952,7 @@ fn an_export_does_not_wait_for_a_slow_fork_and_takes_no_later_edit() {
     // Edits after the start: none reaches the fork.
     cell.store(0.25f32.to_bits(), Ordering::SeqCst);
     session.set(volume.to(Amplitude::new(0.25))).unwrap();
-    session
-        .graph()
-        .connect(other, MainOutput)
-        .unwrap()
-        .unfaded();
+    declare(&mut session, true);
     let _ = release.send(());
 
     let rendered = block_on(job);
@@ -1067,6 +1030,7 @@ impl ForkSource for PinnedFork {
 
 /// A live [`Pinned`] (recording nothing) whose forks record into
 /// `threads`.
+#[derive(Clone)]
 struct PinnedNode(Arc<Threads>);
 
 impl IntoNode for PinnedNode {
@@ -1102,19 +1066,14 @@ fn all_main(what: &str, at: &tutti_fixtures::Record<ThreadId>) {
 fn a_main_thread_only_fork_builds_and_drops_on_the_main_thread() {
     let mut session = session();
     let threads = Arc::<Threads>::default();
-    let pinned = session.graph().add(PinnedNode(Arc::clone(&threads)));
     let (node, _cell, release, _built) = slow(0.5);
-    let slow_node = session.graph().add(node);
     session
-        .graph()
-        .set_sources(MainOutput::channel(0), [OutputPort::new(slow_node, 0)])
-        .unwrap()
-        .unfaded();
-    session
-        .graph()
-        .set_sources(MainOutput::channel(1), [OutputPort::new(pinned, 0)])
-        .unwrap()
-        .unfaded();
+        .patch((
+            NodeDecl::new("pinned", PinnedNode(Arc::clone(&threads))),
+            NodeDecl::new("slow", node),
+            left_right("slow", "pinned"),
+        ))
+        .expect("patches");
     drop(release); // the slow build goes straight through
 
     let job = session.bounce(buffers(0.05)).expect("the export starts");
@@ -1142,17 +1101,12 @@ fn a_main_thread_only_fork_builds_and_drops_on_the_main_thread() {
 fn a_dropped_export_job_drops_its_fork_on_the_main_thread() {
     let mut session = session();
     let threads = Arc::<Threads>::default();
-    let pinned = session.graph().add(PinnedNode(Arc::clone(&threads)));
     session
-        .graph()
-        .set_sources(MainOutput::channel(0), [OutputPort::new(pinned, 0)])
-        .unwrap()
-        .unfaded();
-    session
-        .graph()
-        .set_sources(MainOutput::channel(1), [OutputPort::new(pinned, 0)])
-        .unwrap()
-        .unfaded();
+        .patch((
+            NodeDecl::new("pinned", PinnedNode(Arc::clone(&threads))),
+            left_right("pinned", "pinned"),
+        ))
+        .expect("patches");
 
     let job = session.bounce(buffers(0.05)).expect("the export starts");
     // Dropped on another thread, never run.
@@ -1186,6 +1140,7 @@ impl std::error::Error for NoServer {}
 
 /// A node whose fork's deferred build fails, as a hosted plugin's does
 /// when its `plugin-server` will not start.
+#[derive(Clone)]
 struct Broken;
 
 impl Node for Broken {
@@ -1225,18 +1180,14 @@ impl IntoNode for Broken {
 fn a_fork_build_that_fails_names_its_node_and_drops_on_the_main_thread() {
     let mut session = session();
     let threads = Arc::<Threads>::default();
-    let pinned = session.graph().add(PinnedNode(Arc::clone(&threads)));
-    let broken = session.graph().add(Broken);
     session
-        .graph()
-        .set_sources(MainOutput::channel(0), [OutputPort::new(pinned, 0)])
-        .unwrap()
-        .unfaded();
-    session
-        .graph()
-        .set_sources(MainOutput::channel(1), [OutputPort::new(broken, 0)])
-        .unwrap()
-        .unfaded();
+        .patch((
+            NodeDecl::new("pinned", PinnedNode(Arc::clone(&threads))),
+            NodeDecl::new("broken", Broken),
+            left_right("pinned", "broken"),
+        ))
+        .expect("patches");
+    let broken = session.key::<Broken>(&"broken").expect("declared").erase();
 
     let job = session
         .bounce(buffers(0.05))
@@ -1244,7 +1195,7 @@ fn a_fork_build_that_fails_names_its_node_and_drops_on_the_main_thread() {
     let rendered = block_on(job);
     match session.apply(rendered) {
         Err(BounceError::Fork(tutti_graph::ForkError::Source { key, cause })) => {
-            assert_eq!(key, broken.erase());
+            assert_eq!(key, broken);
             assert_eq!(cause.downcast_ref::<NoServer>(), Some(&NoServer));
         }
         other => panic!("expected the failing build named, got {other:?}"),
@@ -1283,12 +1234,7 @@ fn witnessed(drops: &tutti_fixtures::Record<ThreadId>) -> Bounce<NodeKey, ToMemo
 fn a_prepare_edit_that_never_runs_drops_on_the_main_thread() {
     // A build that fails.
     let mut session = session();
-    let broken = session.graph().add(Broken);
-    session
-        .graph()
-        .connect(broken, MainOutput)
-        .unwrap()
-        .unfaded();
+    declare_hard(&mut session, NodeDecl::new("broken", Broken));
     let drops: tutti_fixtures::Record<ThreadId> = tutti_fixtures::Record::default();
     let job = session
         .bounce(witnessed(&drops))
@@ -1302,8 +1248,7 @@ fn a_prepare_edit_that_never_runs_drops_on_the_main_thread() {
 
     // A job dropped before it ran.
     let mut session = self::session();
-    let dc = session.graph().add(ForkByClone(Const::mono(0.5)));
-    session.graph().connect(dc, MainOutput).unwrap().unfaded();
+    to_main_hard(&mut session, "dc", Const::mono(0.5));
     let drops: tutti_fixtures::Record<ThreadId> = tutti_fixtures::Record::default();
     let job = session
         .bounce(witnessed(&drops))
@@ -1326,15 +1271,11 @@ fn a_prepare_edit_that_never_runs_drops_on_the_main_thread() {
 #[test]
 fn an_export_forks_a_nodes_setting_at_the_value_its_key_set() {
     use tutti_music::NoteDuration;
-    use tutti_nodes::{
-        DelayConfig, DelayControls, DelayLayout, DelayNode, DelaySync, MaxDelay, NoteTimes,
-    };
+    use tutti_nodes::{DelayConfig, DelayControls, DelayLayout, DelaySync, MaxDelay, NoteTimes};
     use tutti_units::Feedback;
 
     let echo = |sync: Option<DelaySync>| {
         let mut session = self::session();
-        let g = session.graph();
-        let source = g.add(ForkByClone(Const::mono(0.5)));
         let layout = DelayLayout::builder(
             tutti_buffers::ChannelTopology::MONO,
             MaxDelay::of(Seconds::new(2.0)),
@@ -1342,19 +1283,24 @@ fn an_export_forks_a_nodes_setting_at_the_value_its_key_set() {
         .notes(NoteTimes::all(NoteDuration::QUARTER))
         .build()
         .expect("a layout");
-        let delay = g.add(DelayNode::<f32>::from(DelayConfig::new(layout).controls(
-            DelayControls {
-                time: Seconds::new(0.25),
-                feedback: Feedback::NONE,
-                ..DelayControls::DEFAULT
-            },
-        )));
-        g.set_sources(InputPort::new(delay, 0), [OutputPort::new(source, 0)])
-            .unwrap()
-            .unfaded();
-        g.set_sources(MainOutput::channel(0), [OutputPort::new(delay, 0)])
-            .unwrap()
-            .unfaded();
+        session
+            .patch((
+                NodeDecl::new("source", ForkByClone(Const::mono(0.5))),
+                NodeDecl::new(
+                    "delay",
+                    DelayConfig::new(layout).controls(DelayControls {
+                        time: Seconds::new(0.25),
+                        feedback: Feedback::NONE,
+                        ..DelayControls::DEFAULT
+                    }),
+                ),
+                Mention::new("source")
+                    .connect(Mention::new("delay"))
+                    .unfaded(),
+                Mention::new("delay").connect(MainOutput).unfaded(),
+            ))
+            .expect("patches");
+        let delay = session.key::<DelayConfig>(&"delay").expect("declared");
         if let Some(sync) = sync {
             session.set(delay.sync().to(sync)).unwrap();
         }

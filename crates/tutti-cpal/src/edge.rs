@@ -4,8 +4,6 @@
 //! ([`BackendErrorKind`]) and its latency is a bare `Option<Duration>`. This
 //! module is where cpal's stream errors and callback timestamps are read into
 //! them, once, for the output driver and the capture stream alike.
-//! It also holds the offset-binary sample formats (`u8`, `u16`, `u32`), converted
-//! by the rule in `Sample` on the signed format of their width.
 //!
 //! cpal stamps each callback with two instants
 //! ([`OutputStreamTimestamp`](cpal::OutputStreamTimestamp): the callback and
@@ -19,61 +17,15 @@ use std::time::Duration;
 
 use tutti_platform::Instant;
 
+#[cfg(feature = "capture")]
 use tutti_buffers::{Float, Sample};
 use tutti_engine::{BackendErrorKind, StreamFaults};
-
-/// An offset-binary unsigned device format: the signed format of its width
-/// with the sign bit flipped, so silence is mid-scale.
-///
-/// The conversion between a graph's float and the device is `Sample`'s rule on
-/// the signed format, then the flip: one rule for every device format.
-pub(crate) trait OffsetBinary: cpal::SizedSample {
-    /// The signed format of the same width.
-    type Native: Sample;
-    /// The unsigned value of `signed`, its sign bit flipped.
-    fn from_signed(signed: Self::Native) -> Self;
-    /// The signed value of `self`, its sign bit flipped back.
-    #[cfg(any(feature = "capture", test))]
-    fn to_signed(self) -> Self::Native;
-}
-
-macro_rules! offset_binary {
-    ($($unsigned:ty => $signed:ty),+) => {$(
-        impl OffsetBinary for $unsigned {
-            type Native = $signed;
-            #[inline]
-            fn from_signed(signed: $signed) -> Self {
-                (signed as $unsigned) ^ (1 << (<$unsigned>::BITS - 1))
-            }
-            #[cfg(any(feature = "capture", test))]
-            #[inline]
-            fn to_signed(self) -> $signed {
-                (self ^ (1 << (<$unsigned>::BITS - 1))) as $signed
-            }
-        }
-    )+};
-}
-
-offset_binary!(u8 => i8, u16 => i16, u32 => i32);
-
-/// The offset-binary device sample of the graph's `x`.
-#[inline]
-pub(crate) fn to_offset<F: Float, U: OffsetBinary>(x: F) -> U {
-    U::from_signed(x.convert_to::<U::Native>())
-}
 
 /// What a native ([`Sample`]) device sample reads as in the graph's float.
 #[cfg(feature = "capture")]
 #[inline]
 pub(crate) fn from_native<S: Sample, F: Float>(sample: S) -> F {
     sample.convert_to::<F>()
-}
-
-/// What an offset-binary device sample reads as in the graph's float.
-#[cfg(feature = "capture")]
-#[inline]
-pub(crate) fn from_offset<U: OffsetBinary, F: Float>(sample: U) -> F {
-    sample.to_signed().convert_to::<F>()
 }
 
 /// How a stream's faults read cpal's `err`: `DeviceNotAvailable` is the device

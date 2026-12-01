@@ -4,12 +4,21 @@
     clippy::disallowed_methods,
     reason = "a test starts the threads it races, outside any executor"
 )]
+#![allow(
+    unreachable_pub,
+    reason = "a node declared with the cells form is the `Node` of its pub config, so it is pub"
+)]
 
 #[global_allocator]
 static ALLOC: tutti_fixtures::RtAllocCheck = tutti_fixtures::RtAllocCheck;
 
 // The offline sessions the files share.
 mod bus_strip;
+#[path = "../support/committed.rs"]
+mod committed;
+#[path = "../support/declared.rs"]
+mod declared;
+mod halve_rig;
 mod multiband_params;
 mod node_mix;
 mod node_mode;

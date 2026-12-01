@@ -7,29 +7,16 @@
 //! `s(x) = x^3 (6x^2 - 15x + 10)` at `x = (k + 1) / (n + 1)`, `n` the 240
 //! frames of 5 ms at 48 kHz.
 
+use crate::sources::fed_session;
+use tutti_buffers::ChannelLayout;
 use tutti_buffers::InterleavedMut;
-use tutti_buffers::{ChannelLayout, MaxBlock};
-use tutti_graph::ForkByClone;
-use tutti_nodes::testing::Const;
-use tutti_session::{MainOutput, OutputPort, Session};
-use tutti_units::{SampleRate, Samples};
+use tutti_session::Session;
 
 const FADE: usize = 240;
 
 /// A stereo session whose main output is fed (0.25, 0.75), the plan installed.
 fn session() -> Session {
-    let mut s = Session::builder()
-        .sample_rate(SampleRate::SR_48K)
-        .max_block(MaxBlock::of(Samples::new(64)))
-        .build()
-        .expect("builds");
-    let node = s.graph().add(ForkByClone(Const::frame(&[0.25, 0.75])));
-    for c in 0..2 {
-        s.graph()
-            .set_sources(MainOutput::channel(c), [OutputPort::new(node, c)])
-            .unwrap()
-            .unfaded();
-    }
+    let mut s = fed_session(64);
     let _ = block(&mut s);
     s
 }

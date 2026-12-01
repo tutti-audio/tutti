@@ -55,7 +55,7 @@ use tutti_units::Samples;
 use tutti_units::{SampleRate, Seconds};
 
 use crate::audio_host::AudioHost;
-use crate::driver_seam::{DeviceFormat, Fit, device_rate, fit};
+use crate::driver_seam::{DeviceFormat, device_rate, opens_as};
 use crate::edge;
 use crate::error::{DeviceError, Result};
 use crate::host::{DeviceHost, DeviceSelector, device_name};
@@ -216,8 +216,7 @@ pub struct MicConfig {
     /// The sample format to open the device at, at the graph's rate. `None`:
     /// `F32` when the device offers it, else its first format. A format the
     /// device does not offer is [`DeviceError::InputFormatUnavailable`], never
-    /// another format. An unsigned device format opens as the signed format of
-    /// its width (a `U16` device offers `I16`).
+    /// another format (an unsigned `U16` device offers `U16`, not `I16`).
     pub sample_format: Option<SampleFormat>,
     /// Where the capture callback reports the delay between a frame's capture
     /// and its callback (`None`: a cell of the mic's own,
@@ -396,7 +395,7 @@ impl<F: Float> MicIn<F> {
                     capture,
                     cb_faults,
                     cb_latency,
-                    edge::from_offset::<u8, F>,
+                    edge::from_native::<u8, F>,
                 )?,
                 DeviceFormat::U16 => build_input(
                     d,
@@ -404,7 +403,7 @@ impl<F: Float> MicIn<F> {
                     capture,
                     cb_faults,
                     cb_latency,
-                    edge::from_offset::<u16, F>,
+                    edge::from_native::<u16, F>,
                 )?,
                 DeviceFormat::U32 => build_input(
                     d,
@@ -412,7 +411,7 @@ impl<F: Float> MicIn<F> {
                     capture,
                     cb_faults,
                     cb_latency,
-                    edge::from_offset::<u32, F>,
+                    edge::from_native::<u32, F>,
                 )?,
                 DeviceFormat::F32 => build_input(
                     d,
@@ -649,7 +648,7 @@ impl<F: Float> Capture<F> {
 /// # Why the scratch is allocated before the stream runs
 ///
 /// `data: &[T]` is generic over [`cpal::SizedSample`], so the samples must be
-/// converted to the graph's float (by the rule in `Sample`, through the signed format of an offset-binary one) before the selection can see them — a per-frame convert
+/// converted to the graph's float (by the rule in `Sample`) before the selection can see them — a per-frame convert
 /// is unavoidable. **This is the RT input callback, so it must not allocate**:
 /// the device frame and the chunk are `Vec`s sized once in [`Capture::new`] to
 /// the device's width and the selection's, and never grown.
@@ -697,7 +696,7 @@ fn build_input<T: cpal::SizedSample + 'static, F: Float>(
 ///
 /// The rules, in order:
 /// 1. a supported range whose `[min, max]` contains `graph_rate` and whose
-///    format opens as `wanted` (a signed type before its offset-binary twin);
+///    format opens as `wanted`;
 ///    with no `wanted`, `F32`, the float format, which needs no integer
 ///    scaling, else the first such range;
 /// 2. otherwise the device's own default, if it matches the rate and the
@@ -714,7 +713,7 @@ pub(crate) fn choose_input_config(
 ) -> Result<cpal::SupportedStreamConfig> {
     let rate = graph_rate.get().round() as cpal::SampleRate;
 
-    let mut best: Option<(Fit, cpal::SupportedStreamConfig)> = None;
+    let mut best: Option<cpal::SupportedStreamConfig> = None;
     let mut covered = false;
     for range in supported {
         if range.min_sample_rate() > rate || range.max_sample_rate() < rate {
@@ -722,27 +721,23 @@ pub(crate) fn choose_input_config(
         }
         covered = true;
         let candidate = range.with_sample_rate(rate);
-        let Some(by) = (match wanted {
-            Some(format) => fit(candidate.sample_format(), format),
+        match wanted {
+            Some(format) if !opens_as(candidate.sample_format(), format) => continue,
             // Prefer F32: `build_input` scales every integer format per
             // sample, and this one is already a float.
             None if candidate.sample_format() == cpal::SampleFormat::F32 => {
                 return Ok(candidate);
             }
-            None => Some(Fit::Exact),
-        }) else {
-            continue;
-        };
-        if best.as_ref().is_none_or(|(held, _)| by < *held) {
-            best = Some((by, candidate));
+            _ => {}
         }
+        best.get_or_insert(candidate);
     }
-    if let Some((_, c)) = best {
+    if let Some(c) = best {
         return Ok(c);
     }
 
     if fallback.sample_rate() == rate
-        && wanted.is_none_or(|w| fit(fallback.sample_format(), w).is_some())
+        && wanted.is_none_or(|w| opens_as(fallback.sample_format(), w))
     {
         return Ok(fallback);
     }

@@ -6,7 +6,9 @@
     expect(dead_code, reason = "a device restart (feature `device`) is the user")
 )]
 
+use crate::SessionEvent;
 use std::sync::Arc;
+use tutti_graph::NodeKey;
 use tutti_platform::Instant;
 
 use tutti_buffers::Float;
@@ -16,16 +18,15 @@ use tutti_midi_hardware::Presented;
 
 use tutti_midi_runtime::MidiInputPorts;
 use tutti_platform::Task;
-use tutti_rt::Reclaim;
 use tutti_units::{SampleRate, Samples};
 
 use super::MidiNodes;
+use crate::MidiPolicy;
 use crate::builder::Parts;
 use crate::graph::Graph;
 use crate::midi::MidiState;
 use crate::midi_link::MidiLink;
 use crate::value::{Cell, SlotCell, SlotId, ValueTable};
-use crate::{MidiPolicy, SessionEvent};
 
 /// The OS MIDI layer and the identity the session presents on it.
 #[derive(Debug)]
@@ -50,6 +51,9 @@ impl Hardware {
             Some((link, task)) => (Some(task), Some(link)),
             None => (None, None),
         };
+        if let Some(link) = &io {
+            parts.adopt(&**link.lock().ports().inlets());
+        }
         let policy = crate::midi_hardware::policy_cell(io.is_some());
         let state = MidiState::with_device_events(parts.device_events.take());
         (
@@ -84,11 +88,6 @@ impl Hardware {
         );
     }
 
-    /// The hardware inlets' clock and port set, scanned.
-    pub(crate) fn reclaim(&self) -> usize {
-        self.locked().map_or(0, |io| io.ports().inlets().reclaim())
-    }
-
     /// Makes the OS MIDI layer present what the policy says, then steps the
     /// devices: a device that connected is heard from the plan that holds its
     /// inlet. Whether the graph was edited.
@@ -98,7 +97,7 @@ impl Hardware {
         nodes: Option<&MidiNodes>,
         graph: &mut Graph<F>,
         now: Instant,
-        out: &mut Vec<SessionEvent>,
+        out: &mut Vec<SessionEvent<NodeKey>>,
     ) -> bool {
         self.apply_policy(nodes);
         state.midi_input_phase(self.link(), graph, now, out)

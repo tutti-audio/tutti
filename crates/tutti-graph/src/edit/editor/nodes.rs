@@ -54,8 +54,10 @@ impl<F: Float> Editor<F> {
             fork,
             // The editor places a unit; a session reads these before it does.
             params: _,
+            cells: _,
             reclaimer: _,
             published: _,
+            adopted: _,
             settings: _,
         } = node.into_parts();
         let wake = Wake::new();
@@ -193,8 +195,10 @@ impl<F: Float> Editor<F> {
             fork,
             // The editor places a unit; a session reads these before it does.
             params: _,
+            cells: _,
             reclaimer: _,
             published: _,
+            adopted: _,
             settings: _,
         } = node.into_parts();
         let wake = Wake::new();
@@ -242,7 +246,8 @@ impl<F: Float> Editor<F> {
         spec.topology.nodes.insert(key, node);
         spec.generations.insert(key, generation);
         self.shapes_mut().insert(key, shape);
-        self.entries.stage_cells(key, shape.params, &self.values);
+        self.entries
+            .stage_cells(key, shape.params, &self.values, self.collector.get_mut());
         self.unwire(key, &shape)
     }
 

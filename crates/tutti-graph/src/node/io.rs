@@ -252,7 +252,10 @@ impl<'a, F: Float> Io<'a, F> {
             "a block of {frames} frames against a prepared maximum of {}",
             max.get()
         );
-        debug_assert!(outputs.iter().all(|o| o.len() == frames));
+        if cfg!(debug_assertions) {
+            let outputs_sized = outputs.iter().all(|o| o.len() == frames);
+            debug_assert!(outputs_sized);
+        }
         debug_assert!(
             inputs
                 .iter()

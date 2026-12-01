@@ -16,9 +16,9 @@ use tutti_graph::{ForkByClone, NodeKey};
 use tutti_nodes::testing::Const;
 use tutti_plugin_host::{PluginControls, PluginHandle, RefreshSink};
 use tutti_plugin_types::{
-    Answer, AnyThread, AutomationMode, AutomationModeError, Health, InProcessParams, LinearRange,
-    ParamAskError, ParamFlags, ParamUnit, ParameterCalls, ParameterInfo, PlainMap, PluginFailure,
-    PluginRefresh, PluginTail, RenderMode,
+    Answer, AutomationMode, AutomationModeError, Health, InProcessCalls, LinearRange,
+    MainThreadCalls, ParamAskError, ParamFlags, ParamUnit, ParameterCalls, ParameterInfo, PlainMap,
+    PluginRefresh, PluginTail, StateError,
 };
 use tutti_rt::Mutex;
 use tutti_units::Normalized;
@@ -90,11 +90,29 @@ pub(super) struct Fake {
     /// While set, a text question is held: its sender waits in `text_sender`.
     held_text: std::sync::atomic::AtomicBool,
     text_sender: Mutex<Option<tutti_plugin_types::AnswerSender<Result<String, ParamAskError>>>>,
+    /// While set, a state load is held: its sender waits in `load_sender`.
+    held_load: std::sync::atomic::AtomicBool,
+    load_sender: Mutex<Option<tutti_plugin_types::AnswerSender<Result<(), StateError>>>>,
+    /// The main-thread calls: [`NoRoute`](tutti_plugin_types::fake::NoRoute)'s unless a test
+    /// routes them ([`Fake::routed`]).
+    route: tutti_plugin_types::fake::Routed,
 }
 
 impl Fake {
     pub(super) fn new() -> Arc<Self> {
-        let fake = Arc::new(Self::default());
+        Self::declaring(Self::default())
+    }
+
+    /// The fake whose main-thread calls answer through `route`.
+    pub(super) fn routed(route: impl MainThreadCalls + 'static) -> Arc<Self> {
+        Self::declaring(Self {
+            route: tutti_plugin_types::fake::Routed::to(route),
+            ..Self::default()
+        })
+    }
+
+    fn declaring(fake: Self) -> Arc<Self> {
+        let fake = Arc::new(fake);
         *fake.infos.lock() = declared();
         for (id, value) in [
             (CUTOFF, 0.5),
@@ -144,19 +162,22 @@ impl Fake {
 }
 
 impl ParameterCalls for Fake {
-    fn parameter_descriptors(&self) -> tutti_plugin_types::Answer<Option<Vec<ParameterInfo>>> {
-        tutti_plugin_types::Answer::ready(Some(self.infos.lock().clone()))
+    fn parameter_descriptors(
+        &self,
+    ) -> tutti_plugin_types::Answer<Result<Vec<ParameterInfo>, ParamAskError>> {
+        tutti_plugin_types::Answer::ready(Ok(self.infos.lock().clone()))
     }
     fn parameter_value(
         &self,
         id: ParamId,
-    ) -> tutti_plugin_types::Answer<Option<tutti_plugin_types::PluginValue>> {
+    ) -> tutti_plugin_types::Answer<Result<tutti_plugin_types::PluginValue, ParamAskError>> {
         tutti_plugin_types::Answer::ready(
             self.values
                 .lock()
                 .get(&id)
                 .copied()
-                .map(tutti_plugin_types::PluginValue::new),
+                .map(tutti_plugin_types::PluginValue::new)
+                .ok_or(ParamAskError::Unsupported),
         )
     }
 
@@ -242,45 +263,46 @@ impl ParameterCalls for Fake {
     }
 }
 
-impl InProcessParams for Fake {
-    tutti_plugin_types::no_parameter_rows!(bypassed, property_bypass);
+impl InProcessCalls for Fake {
+    tutti_plugin_types::no_parameter_rows!(bypassed, property_bypass, render_mode);
 }
 
-impl AnyThread for Fake {
-    fn save_state(
-        &self,
-        _: tutti_plugin_types::StateUse,
-    ) -> Result<tutti_plugin_types::PluginState, tutti_plugin_types::StateError> {
-        Err(tutti_plugin_types::StateError::NoStateRoute)
+impl tutti_plugin_types::StateCalls for Fake {
+    tutti_plugin_types::no_state_rows!(save, preset);
+
+    /// A state of one byte `n` sets the cutoff to `n / 100`; a held load is in
+    /// flight until the test answers or drops it (`held_load`).
+    fn load_state(&self, state: &[u8]) -> Answer<Result<(), StateError>> {
+        if self.held_load.load(std::sync::atomic::Ordering::SeqCst) {
+            let (tx, answer) = Answer::channel();
+            *self.load_sender.lock() = Some(tx);
+            return answer;
+        }
+        let cutoff = Normalized::of(f64::from(state[0]) / 100.0);
+        self.values.lock().insert(CUTOFF, cutoff);
+        Answer::ready(Ok(()))
     }
-    fn set_render_mode(&self, _mode: RenderMode) -> bool {
-        false
-    }
+}
+
+impl MainThreadCalls for Fake {
     fn set_automation_mode(&self, _mode: AutomationMode) -> Result<(), AutomationModeError> {
         Err(AutomationModeError::Unsupported {
             format: "fake".into(),
         })
     }
+
+    tutti_plugin_types::main_calls_via!(
+        self.route;
+        set_track_info, wiring, set_app_midi_map, arm_plugin_midi_learn, presets, current_preset,
+        open_editor, open_floating_editor, set_editor_scale, editor_key, close_editor, editor_idle,
+        editor_wakeups, editor_wake, set_editor_size, editor_capabilities,
+        poll_editor_resize_request, dropped_parameter_events, refused_off_thread_calls,
+        panicked_callbacks, log_lines_lost
+    );
 }
 
 impl Health for Fake {
-    fn is_crashed(&self) -> bool {
-        false
-    }
-    fn crash_cause(&self) -> Option<PluginFailure> {
-        None
-    }
-    fn rate_refusal(&self) -> Option<tutti_plugin_types::RateRefusal> {
-        None
-    }
-    fn block_counts(&self) -> tutti_plugin_types::PipelineCounts {
-        tutti_plugin_types::PipelineCounts::default()
-    }
-    fn refused_edits(&self) -> u64 {
-        0
-    }
-
-    fn terminate(&self, _reason: tutti_plugin_types::TerminationReason) {}
+    tutti_plugin_types::healthy_rows!();
 }
 
 /// An offline session with the fake hosted at a node, its parameters not yet
@@ -295,8 +317,7 @@ fn session_keyed() -> (Session, Key<AnyPlugin>, Arc<Fake>, RefreshSink) {
     let fake = Fake::new();
     let refresh = RefreshSink::default();
     let handle = PluginHandle::in_process(
-        Arc::clone(&fake),
-        None,
+        fake.clone(),
         tutti_plugin_types::PluginDescriptor::new("", tutti_plugin_types::PluginClass::Unknown),
         Default::default(),
         Default::default(),
@@ -321,7 +342,7 @@ fn session_keyed() -> (Session, Key<AnyPlugin>, Arc<Fake>, RefreshSink) {
 }
 
 /// The plugin events among `events`.
-fn plugin_events(events: Vec<SessionEvent>) -> Vec<PluginEvent> {
+fn plugin_events(events: Vec<SessionEvent<NodeKey>>) -> Vec<PluginEvent<NodeKey>> {
     events
         .into_iter()
         .filter_map(|event| match event {
@@ -333,10 +354,10 @@ fn plugin_events(events: Vec<SessionEvent>) -> Vec<PluginEvent> {
 
 /// An update that starts a parameter read, the wait for its task to end, and an update
 /// that lands it; the plugin events both reported.
-fn update(s: &mut Session) -> Vec<PluginEvent> {
-    let mut reported = plugin_events(s.update());
+fn update(s: &mut Session) -> Vec<PluginEvent<NodeKey>> {
+    let mut reported = plugin_events(super::update_raw(s, None));
     super::await_tasks(s);
-    reported.extend(plugin_events(s.update()));
+    reported.extend(plugin_events(super::update_raw(s, None)));
     reported
 }
 
@@ -351,7 +372,7 @@ fn cutoff(s: &Session, node: NodeKey) -> crate::PluginParam<'_> {
     s.plugin_view(node).unwrap().params().get(CUTOFF).unwrap()
 }
 
-fn changes(events: Vec<PluginEvent>) -> Vec<PluginChange> {
+fn changes(events: Vec<PluginEvent<NodeKey>>) -> Vec<PluginChange> {
     events.into_iter().map(|e| e.change).collect()
 }
 
@@ -584,13 +605,13 @@ fn a_rescan_replaces_the_declarations_and_the_values_with_them() {
 
     // The notice is heard by this update, which submits the read; the old
     // declarations stand until the read lands, in the next update.
-    let mut events = plugin_events(s.update());
+    let mut events = plugin_events(super::update_raw(&mut s, None));
     assert!(
         s.plugin_view(node).unwrap().params().get(MODE).is_ok(),
         "not yet"
     );
     super::await_tasks(&s);
-    events.extend(plugin_events(s.update()));
+    events.extend(plugin_events(super::update_raw(&mut s, None)));
     assert!(
         changes(events)
             .iter()
@@ -879,8 +900,7 @@ fn a_plugin_without_automation_state_has_no_automation_mode_target() {
 /// retired and the value table is told.
 fn replace_with(s: &mut Session, node: NodeKey, fake: &Arc<Fake>, plugin: &str) {
     let handle = PluginHandle::in_process(
-        Arc::clone(fake),
-        None,
+        fake.clone(),
         tutti_plugin_types::PluginDescriptor::new("", tutti_plugin_types::PluginClass::Unknown),
         Default::default(),
         Default::default(),
@@ -1190,4 +1210,67 @@ fn a_gesture_on_an_undeclared_parameter_is_refused_at_open() {
     let refused = s.gesture(key.param(ParamId::new(999)));
     assert!(matches!(refused, Err(ref e) if e.kind == ValueErrorKind::NoSuchTarget));
     assert!(fake.edits().is_empty());
+}
+
+/// The restore of the one-byte state `byte` into the plugin at `key`.
+fn restoring(s: &Session, key: Key<AnyPlugin>, byte: u8) -> crate::RestoreState {
+    let hosted = s.graph.plugins.get(&key.erase()).unwrap();
+    let saved = crate::Saved::new(crate::PeerState::of_plugin(
+        tutti_plugin_types::PluginRef::file("fake.clap"),
+        vec![byte],
+    ));
+    s.restoring(key.erase(), hosted, saved)
+        .expect("its own state")
+}
+
+/// **A restored state moves the session's mirror at the update after the
+/// future resolves, not before**: the read that comes first is the old value,
+/// the landing note brings the plugin's parameters in at the next update.
+#[test]
+fn a_restored_state_moves_the_mirror_at_the_next_update() {
+    use tutti_fixtures::block_on;
+    let (mut s, key, _, _) = session_keyed();
+    let _ = update(&mut s);
+    assert_eq!(cutoff(&s, key.erase()).normalized(), Normalized::of(0.5));
+
+    assert_eq!(block_on(restoring(&s, key, 75)), Ok(()));
+    assert_eq!(
+        cutoff(&s, key.erase()).normalized(),
+        Normalized::of(0.5),
+        "read before the update, the mirror is the old one"
+    );
+    let _ = update(&mut s);
+    assert_eq!(
+        cutoff(&s, key.erase()).normalized(),
+        Normalized::of(0.75),
+        "the update after the future resolved read the plugin again"
+    );
+}
+
+/// **A restore in flight when its node is removed answers `Released`, never
+/// `Disconnected`, whichever of the two teardowns comes first**, as a question
+/// does.
+#[test]
+fn a_restore_in_flight_when_the_node_is_removed_is_released_in_either_order() {
+    use std::sync::atomic::Ordering::SeqCst;
+    use tutti_fixtures::block_on;
+    for plugin_drops_first in [false, true] {
+        let (mut s, key, fake, _) = session_keyed();
+        let _ = update(&mut s);
+        fake.held_load.store(true, SeqCst);
+        let asked = restoring(&s, key, 75);
+        let held = fake.load_sender.lock().take().expect("the load is held");
+        if plugin_drops_first {
+            drop(held);
+            s.remove(key.erase()).unwrap();
+        } else {
+            s.remove(key.erase()).unwrap();
+            drop(held);
+        }
+        assert_eq!(
+            block_on(asked),
+            Err(crate::PeerError::Released),
+            "the plugin dropped first: {plugin_drops_first}"
+        );
+    }
 }

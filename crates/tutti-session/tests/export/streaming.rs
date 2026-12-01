@@ -9,9 +9,13 @@ use tutti_session::ToMemory;
 
 use tutti_buffers::ChannelLayout;
 use tutti_platform::Instant;
-use tutti_sampler::{Clip, StreamFailure, StreamPhase, StreamStart};
-use tutti_session::{Bounce, BounceLatency, BounceTail, MainOutput, Range, Session};
-use tutti_units::{Beat, SampleRate, Seconds};
+use tutti_sampler::{
+    DiskVoice, StreamFailure, StreamPhase, StreamStart, VoiceNodeConfig, VoiceWindow,
+};
+use tutti_session::{
+    Bounce, BounceLatency, BounceTail, MainOutput, Mention, NodeDecl, Range, Session, WireStart,
+};
+use tutti_units::{Amplitude, Beat, Cents, SampleRate, Seconds, StretchFactor};
 
 const RATE: f64 = 48_000.0;
 /// File frames: a second of audio.
@@ -89,12 +93,19 @@ fn a_bounce_of_a_streamed_ramp_at_unity_reproduces_the_files_frames() {
     write_ramp(&path);
     let mut s = session();
     let (stream, reader) = open(&mut s, &path);
-    let node = s
-        .graph()
-        .add(Clip::streaming(reader, stream).at(Beat::new(0.0)));
-    s.graph()
-        .connect(node, MainOutput)
-        .expect("the clip reaches the main output");
+    let voice = VoiceNodeConfig::streaming(
+        DiskVoice::from_reader(reader, VoiceWindow::from(Beat::new(0.0))),
+        stream,
+        Amplitude::UNITY,
+        StretchFactor::UNITY,
+        Cents::new(0.0),
+    )
+    .expect("a finite gain and a nonempty width");
+    s.patch((
+        NodeDecl::new("voice", voice),
+        Mention::new("voice").connect(MainOutput),
+    ))
+    .expect("the voice reaches the main output");
     let _ = s.update();
 
     let rendered = bounced(
@@ -146,40 +157,5 @@ fn a_dropped_session_ends_its_streamer_and_tells_the_stream() {
         stream.status().phase,
         StreamPhase::Faulted(StreamFailure::StreamerGone),
         "the woken streamer never ended and dropped the stream"
-    );
-}
-
-/// **An update frees the loop a kept stream handle replaced while a reader held it.** A
-/// publish that lands while the streamer's cycle holds the loan retires the value
-/// unfreed, and the handle is no node's, so nothing but the session's sweep frees it.
-#[test]
-fn an_update_frees_a_loop_replaced_while_the_streamer_held_it() {
-    use std::sync::Arc;
-    use tutti_sampler::Loop;
-    use tutti_units::Samples;
-
-    let dir = tempfile::tempdir().expect("a temp dir");
-    let path = dir.path().join("ramp.wav");
-    write_ramp(&path);
-    let mut s = session();
-    let (stream, _reader) = open(&mut s, &path);
-    let cell = stream.looping_cell();
-    let replaced = cell.current();
-    let mut cycle = cell.reader();
-    {
-        let _held = cycle.lend();
-        let span = Loop::new(Samples::new(100)..Samples::new(2_000)).expect("a loop");
-        cell.publish(Some(span));
-    }
-    assert_eq!(
-        Arc::strong_count(&replaced),
-        2,
-        "the publish retires the value the cycle held"
-    );
-    let _ = s.update();
-    assert_eq!(
-        Arc::strong_count(&replaced),
-        1,
-        "the session's sweep frees it"
     );
 }

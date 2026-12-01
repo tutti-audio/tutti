@@ -1223,7 +1223,7 @@ pub(crate) struct Ports {
     /// rendered past the drop and the tap was drained.
     retiring_outputs: Vec<Retiring<OutputPort>>,
     /// The notices of leases whose port went, for the next step to report.
-    notices: Vec<SessionEvent>,
+    notices: Vec<SessionEvent<NodeKey>>,
     /// The devices whose retiring output closed, which an away port may now take
     /// ([`reopen_released`](Self::reopen_released)).
     released: Vec<MidiDeviceId>,
@@ -1253,7 +1253,7 @@ impl std::ops::BitOrAssign for Edits {
     }
 }
 
-fn changed(out: &mut Vec<SessionEvent>, id: PeerResourceId, fact: ResourceFact) {
+fn changed(out: &mut Vec<SessionEvent<NodeKey>>, id: PeerResourceId, fact: ResourceFact) {
     out.push(SessionEvent::Peer(PeerEvent::ResourceChanged { id, fact }));
 }
 
@@ -1315,7 +1315,7 @@ impl InputPort {
 
     /// Publishes the away link: the port reads [`Presence::Lost`] for its cause,
     /// saying so when that changed.
-    fn publish_away(&self, out: &mut Vec<SessionEvent>) {
+    fn publish_away(&self, out: &mut Vec<SessionEvent<NodeKey>>) {
         if let InputLink::Away { cause } = self.link
             && self.shared.away(cause)
         {
@@ -1325,7 +1325,7 @@ impl InputPort {
 
     /// Takes in what the OS layer reads of the open device, saying so when it
     /// differs from what the handles read.
-    fn refresh(&self, io: &MidiSession, out: &mut Vec<SessionEvent>) {
+    fn refresh(&self, io: &MidiSession, out: &mut Vec<SessionEvent<NodeKey>>) {
         let Some(id) = self.shared.device() else {
             return;
         };
@@ -1488,7 +1488,7 @@ impl Ports {
         graph: &mut crate::graph::Graph<F>,
         events: Vec<tutti_midi_device::DeviceEvent>,
         polled: Vec<tutti_midi_hardware::Polled>,
-        out: &mut Vec<SessionEvent>,
+        out: &mut Vec<SessionEvent<NodeKey>>,
     ) -> Edits {
         let mut edits = Edits::default();
         edits |= self.retire(io, graph);
@@ -1541,7 +1541,7 @@ impl Ports {
         io: &mut MidiSession,
         graph: &mut crate::graph::Graph<F>,
         device: &DeviceInfo,
-        out: &mut Vec<SessionEvent>,
+        out: &mut Vec<SessionEvent<NodeKey>>,
     ) -> Edits {
         let mut edits = Edits::default();
         for at in 0..self.inputs.len() {
@@ -1581,7 +1581,7 @@ impl Ports {
         io: &mut MidiSession,
         graph: &mut crate::graph::Graph<F>,
         arrived: &DeviceInfo,
-        out: &mut Vec<SessionEvent>,
+        out: &mut Vec<SessionEvent<NodeKey>>,
     ) -> Edits {
         let mut edits = Edits::default();
         // The matcher a load binds by: the device that is surely the saved one,
@@ -1632,7 +1632,7 @@ impl Ports {
         &mut self,
         io: &mut MidiSession,
         arrived: &DeviceInfo,
-        out: &mut Vec<SessionEvent>,
+        out: &mut Vec<SessionEvent<NodeKey>>,
     ) {
         let is_arrived = |io: &MidiSession, saved: &DeviceInfo| {
             matches!(
@@ -1673,7 +1673,7 @@ impl Ports {
     /// Opens the away output ports on the devices closing output ports released
     /// since the last call: the drain of an update closes them, and the poll after it
     /// in the same update opens the next port.
-    fn reopen_released(&mut self, io: &mut MidiSession, out: &mut Vec<SessionEvent>) {
+    fn reopen_released(&mut self, io: &mut MidiSession, out: &mut Vec<SessionEvent<NodeKey>>) {
         for id in std::mem::take(&mut self.released) {
             if let Some(device) = io.devices().list().into_iter().find(|d| d.id == id) {
                 self.reopen_outputs(io, &device, out);
@@ -1739,7 +1739,7 @@ impl Ports {
         io: &mut MidiSession,
         graph: &mut crate::graph::Graph<F>,
         polled: Vec<tutti_midi_hardware::Polled>,
-        out: &mut Vec<SessionEvent>,
+        out: &mut Vec<SessionEvent<NodeKey>>,
     ) -> Edits {
         let mut edits = Edits::default();
         out.append(&mut self.notices);
@@ -1964,7 +1964,7 @@ impl OutputPort {
     }
 
     /// Takes in the output's Protocol and JR Timestamps as they are now.
-    fn refresh(&self, out: &mut Vec<SessionEvent>) {
+    fn refresh(&self, out: &mut Vec<SessionEvent<NodeKey>>) {
         let Some(device) = self.link.device() else {
             return;
         };
@@ -1981,7 +1981,7 @@ impl OutputPort {
 
     /// Publishes the link: the handles read its presence, and the update says
     /// so when that changed.
-    fn publish(&self, out: &mut Vec<SessionEvent>) {
+    fn publish(&self, out: &mut Vec<SessionEvent<NodeKey>>) {
         if self.shared.publish(self.link.presence()) {
             changed(out, self.shared.id, ResourceFact::Presence);
         }

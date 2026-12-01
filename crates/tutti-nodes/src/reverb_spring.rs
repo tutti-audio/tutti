@@ -9,10 +9,11 @@ use tutti_buffers::{ChannelLayout, InputOutput, MaxBlock};
 use tutti_dsp::{
     BlockMismatch, SpringControls, SpringLayout, SpringLength, SpringReverb, SpringStages,
 };
-use tutti_graph::{MAX_NODE_TAIL, Shape};
+use tutti_graph::Shape;
 use tutti_units::{Hz, Mix, SampleRate, Seconds, Tail};
 
 use crate::kernel::{ControlSignals, Kernel, KernelNode, unassigned_bus};
+use crate::tail_clock::bounded;
 
 /// What a [`SpringReverbNode`] is made from: its width, its layout and where its controls
 /// start.
@@ -195,12 +196,9 @@ impl<F: Float> Kernel for SpringReverbKernel<F> {
     }
 
     /// The spring's ceiling, or [`Tail::Unbounded`] when that is past what a graph takes as a
-    /// finite figure ([`MAX_NODE_TAIL`] at the prepared rate).
+    /// finite figure ([`MAX_NODE_TAIL`](tutti_graph::MAX_NODE_TAIL) at the prepared rate).
     fn tail(&self) -> Tail {
-        match self.spring.tail() {
-            Tail::Finite(n) if n > MAX_NODE_TAIL.to_samples_ceil(self.rate) => Tail::Unbounded,
-            tail => tail,
-        }
+        bounded(self.spring.tail(), self.rate)
     }
 
     fn tail_of(&mut self, controls: &SpringControls) -> Tail {

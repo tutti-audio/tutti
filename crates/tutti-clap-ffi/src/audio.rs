@@ -153,7 +153,7 @@ impl<T: Width> Typed<T> {
         self.pad.clear();
         self.pad.reserve_exact(in_total + out_total);
         for _ in 0..in_total + out_total {
-            self.pad.push(vec![T::default(); max_frames]);
+            self.pad.push(vec![T::SILENCE; max_frames]);
         }
         self.input_ptrs.clear();
         self.input_ptrs.reserve_exact(in_total);
@@ -223,7 +223,7 @@ impl<T: Width> Typed<T> {
         let mut pad = self.pad.iter_mut();
         while self.input_ptrs.len() < wanted_in {
             let channel = pad.next().ok_or(ProcessError::BlockTooLarge)?;
-            channel[..frames].fill(T::default());
+            channel[..frames].fill(T::SILENCE);
             self.input_ptrs.push(channel.as_mut_ptr());
         }
         self.output_ptrs.extend(
@@ -234,7 +234,7 @@ impl<T: Width> Typed<T> {
         );
         while self.output_ptrs.len() < wanted_out {
             let channel = pad.next().ok_or(ProcessError::BlockTooLarge)?;
-            channel[..frames].fill(T::default());
+            channel[..frames].fill(T::SILENCE);
             self.output_ptrs.push(channel.as_mut_ptr());
         }
 

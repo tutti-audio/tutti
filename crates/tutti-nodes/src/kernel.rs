@@ -903,7 +903,22 @@ mod tests {
     use tutti_buffers::ChannelTopology;
     use tutti_graph::contract::{drive_input, prepared};
     use tutti_graph::{Env, PlayClock, Status, TransportChanges, TransportPosition};
-    use tutti_units::{Frame, Hz, Q};
+    use tutti_units::{Db, Frame, Hz, Q};
+
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    struct Gain {
+        gain: Db,
+    }
+    #[derive(Clone, Copy, Debug)]
+    struct GainSet;
+    control_set! {
+        GainSet(_s): Gain = Gain { gain: Db::new(0.0) };
+        live: (all);
+        GainDb => Db = gain { whole };
+        fn defaults(&self) -> Gain {
+            Gain { gain: Db::new(0.0) }
+        }
+    }
 
     /// The earliest frame wins across channels, the lowest channel on a tie, and channels of
     /// unequal length are each read to their own end.
@@ -977,22 +992,7 @@ mod tests {
         use tutti_buffers::ChannelTopology;
         use tutti_graph::contract::Direct;
         use tutti_graph::{Bus, BusRole, Buses};
-        use tutti_units::Db;
 
-        #[derive(Clone, Copy, Debug, PartialEq)]
-        struct Gain {
-            gain: Db,
-        }
-        #[derive(Clone, Copy, Debug)]
-        struct GainSet;
-        control_set! {
-            GainSet(_s): Gain = Gain { gain: Db::new(0.0) };
-            live: (all);
-            GainDb => Db = gain { whole };
-            fn defaults(&self) -> Gain {
-                Gain { gain: Db::new(0.0) }
-            }
-        }
         /// Never asked to render: the node refuses each block it is declared empty for.
         #[derive(Clone)]
         struct Keyed {
@@ -1055,22 +1055,7 @@ mod tests {
     fn a_refused_block_renders_as_silence() {
         use tutti_buffers::BlockSide;
         use tutti_graph::contract::Direct;
-        use tutti_units::Db;
 
-        #[derive(Clone, Copy, Debug, PartialEq)]
-        struct Gain {
-            gain: Db,
-        }
-        #[derive(Clone, Copy, Debug)]
-        struct GainSet;
-        control_set! {
-            GainSet(_s): Gain = Gain { gain: Db::new(0.0) };
-            live: (all);
-            GainDb => Db = gain { whole };
-            fn defaults(&self) -> Gain {
-                Gain { gain: Db::new(0.0) }
-            }
-        }
         /// Writes the first sample, then refuses the block.
         #[derive(Clone)]
         struct Refuses;

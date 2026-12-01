@@ -179,7 +179,7 @@ pub use tutti_session::Handled;
 
 // A decoded wave, and what a bounce writes.
 #[cfg(feature = "codec")]
-pub use tutti_buffers::Wave;
+pub use tutti_buffers::{AnyWave, I24, I24OutOfRange, Wave, WrongFormat};
 #[cfg(feature = "codec")]
 pub use tutti_codec::{Format, Pcm};
 
@@ -200,17 +200,6 @@ pub use tutti_plugin_types::{
 pub use tutti_session::PluginParams;
 #[cfg(all(feature = "session", feature = "analyze", feature = "sampler"))]
 pub use tutti_session::windows_from_signal;
-#[cfg(all(feature = "session", feature = "plugin"))]
-pub use tutti_session::{
-    AddPluginError, AnyPlugin, AwaitingOp, Diagnostics, InProcessOp, ListedPreset, LoadInProcess,
-    LoadOutOfProcess, LoadPlugin, LoadPreset, LoadPresetInProcess, LoadPresetOp,
-    LoadPresetOutOfProcess, LoadedPlugin, LoadedPreset, LoadingPlugin, Op, Opened, OutOfProcessOp,
-    Plugin, PluginApplyError, PluginBuses, PluginChange, PluginDecl, PluginEvent, PluginHealth,
-    PluginInfo, PluginInstance, PluginOp, PluginParamEnd, PluginPatchError, PluginPresets,
-    PortCounts, PresetStartError, RestoreState, RestoreStateInProcess, RestoreStateOp,
-    RestoreStateOutOfProcess, RestoredState, SaveState, SaveStateInProcess, SaveStateOp,
-    SaveStateOutOfProcess, Saved, StateStartError, SwapPluginError,
-};
 #[cfg(all(feature = "session", feature = "analyze"))]
 pub use tutti_session::{
     Analyze, AnalyzeError, Analyzer, AnalyzerError, Analyzing, Audio, AudioContext, AudioInput,
@@ -224,16 +213,24 @@ pub use tutti_session::{
     PolarityTarget, RangeTarget, ScalarTarget, SetRefusal, SettingTarget, Target, TargetInfo,
     TempoTarget, ValueError, ValueErrorKind, Values,
 };
+#[cfg(all(feature = "session", feature = "plugin"))]
+pub use tutti_session::{
+    AnyPlugin, Diagnostics, ListedPreset, LoadInProcess, LoadOutOfProcess, LoadPlugin, LoadPreset,
+    LoadedPlugin, LoadingPlugin, Opened, Plugin, PluginBuses, PluginChange, PluginDecl,
+    PluginEvent, PluginHealth, PluginInfo, PluginInstance, PluginParamEnd, PluginPatchError,
+    PluginPresets, PortCounts, PresetStartError, RestoreState, SaveState, Saved, StateStartError,
+    SwapPluginError,
+};
 #[cfg(feature = "session")]
 pub use tutti_session::{
-    AppKey, AudioFeed, AutomateDecl, BlockDates, Chain, ChannelEdge, ChannelEnds, Clock,
+    AppKey, AudioFeed, AutomateDecl, BlockDates, Chain, ChannelEdge, ChannelEnds, Click, Clock,
     ConnectError, Connected, Declarations, End, Ends, EventInletDecl, EventTapEnd, GainEnd,
     InletDecl, InletLeaseError, InputEnd, InputPort, IntoPatch, Key, KeyError, MainOutput, Mention,
     MixEnd, ModEnd, ModProblem, ModTargetError, Modulation, ModulatorDecl, NoSuchNode, NodeDecl,
-    NodeFacts, Offline, OfflineSession, OutputEnd, OutputPort, ParamEnd, PatchError, PatchTarget,
-    Patched, Playhead, RangeDecl, RealTime, Section, Session, SessionBuilder, SessionEvent,
-    SessionFloat, SystemClock, SystemSession, TapEndError, ToNode, ToOutput, TransportHandle,
-    WireEnd, WireEnds, WireStart, Workers,
+    NodeFacts, Offline, OfflineSession, OutputEnd, OutputPort, Owner, ParamEnd, PatchError,
+    PatchTarget, Patched, Playhead, RangeDecl, RealTime, Section, Session, SessionBuilder,
+    SessionEnd, SessionEvent, SessionFloat, SystemClock, SystemSession, TapEndError, ToNode,
+    ToOutput, TransportHandle, WireEnd, WireEnds, WireStart, Workers,
 };
 #[cfg(all(feature = "session", feature = "export"))]
 pub use tutti_session::{
@@ -444,8 +441,8 @@ pub mod types {
     };
     pub use tutti_buffers::{
         BufferError, Float, FloatWidth, Fold, FoldEnd, FoldError, FoldLevel, FoldLevels, FoldSpec,
-        NotAFloat, OverFloat, Pull, Sample, SampleFormat, Sink, SinkFailed, Source, StereoPlanes,
-        Stop,
+        NotAFloat, OverFloat, Pull, ReadsAs, Sample, SampleFormat, Sink, SinkFailed, Source,
+        StereoPlanes, Stop,
     };
     pub use tutti_curve::Breakpoint;
     pub use tutti_curve::{
@@ -462,10 +459,11 @@ pub mod types {
         StagedCommitError, StagedFile, StagedKeep, WriteTarget,
     };
     pub use tutti_rt::{
-        AtomicCell, AtomicWord, Count, Counter, CounterWriter, Drained, Gauge, GaugeWriter,
-        LevelSpan, PosFrame, Reading, Reclaim, RingFloat, RingSample, Tally, TallyWriter, Words,
+        Adopt, AtomicCell, AtomicWord, Collector, Count, Counter, CounterWriter, Drained, Gauge,
+        GaugeWriter, LevelSpan, PosFrame, Reading, Reclaim, RingFloat, RingSample, Tally,
+        TallyWriter, Words,
     };
-    pub use tutti_rt::{Mint, Param, Param64, ParamCell};
+    pub use tutti_rt::{Mint, Param, ParamCell};
     pub use tutti_units::{
         ArcDegrees, ArcRange, Azimuth, Balance, Ballistics, BarCount, BeatDuration, BeatsPerCycle,
         BeatsPerCycleOutOfRange, BipolarOutOfRange, BitDepth, BpmOutOfRange, CentsSpan,
@@ -668,7 +666,7 @@ pub mod codec {
         feature = "decode-mp3",
         feature = "decode-ogg"
     ))]
-    pub use tutti_codec::{WaveMetadata, read_wave, read_wave_metadata};
+    pub use tutti_codec::{WaveMetadata, read_any, read_wave, read_wave_metadata};
     pub use tutti_dsp::DitherShape;
 }
 
@@ -874,8 +872,8 @@ pub mod plugin {
         NoteName, ParamGroup, PluginPreset, TrackInfo, TrackKind,
     };
     pub use tutti_plugin_types::{
-        EditorError, EditorMirrorError, EditorOpened, LoadStage, NoEditorHost, RateRefusal,
-        RateRefusalCause, ServerError, TerminationReason,
+        EditorError, EditorMirrorError, EditorOpened, EditorSize, LoadStage, NoEditorHost,
+        NotAnEditorSize, RateRefusal, RateRefusalCause, ServerError, TerminationReason,
     };
     pub use tutti_plugin_types::{
         FrameTooLarge, ResultError, SlabAccessError, SlabError, SlabLayoutError,
@@ -988,10 +986,10 @@ pub mod midi {
         MdsIdentity, MessageType, Metronome, Midi1Bytes, Midi1Port, MixedDataHeader, MpeChannels,
         MpeOverlap, MpeZoneSet, MpeZoneSpan, NotChunkSize, NotManufacturerId, NoteKey,
         NoteKeyEvent, PerNoteManagement, Pitch, RegisteredData, RegisteredPerNoteController,
-        Reserved, ReservedAccents, ReservedAttribute, Rpn, SharpsFlats, Stream, SyllableError,
-        Sysex7Packet, Sysex7Packets, Sysex8Packet, Sysex8Packets, Sysex8Stream, Sysex8StreamCount,
-        Sysex8StreamId, Sysex8StreamIds, SysexError, SysexMessage, SysexPart, SysexRef,
-        SysexStatus, SysexStep, System, U4, UiHint, UmpVersion, Unknown, Utility, Voice2,
+        Reserved, ReservedAccents, ReservedAttribute, Rpn, SharpsFlats, StateValue, Stream,
+        SyllableError, Sysex7Packet, Sysex7Packets, Sysex8Packet, Sysex8Packets, Sysex8Stream,
+        Sysex8StreamCount, Sysex8StreamId, Sysex8StreamIds, SysexError, SysexMessage, SysexPart,
+        SysexRef, SysexStatus, SysexStep, System, U4, UiHint, UmpVersion, Unknown, Utility, Voice2,
     };
     pub use tutti_ump::{
         Address, CCNumber, DeviceIdentity, ExtremeValues, FunctionBlockSet, ManufacturerId,

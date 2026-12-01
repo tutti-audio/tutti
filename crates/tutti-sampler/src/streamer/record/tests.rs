@@ -12,7 +12,6 @@ use super::*;
 use crate::streamer::cache::LruCache;
 use crate::streamer::prefetch::RegionBuffer;
 use crate::streamer::prefetch::{Ring, SharedReader};
-use tutti_rt::Publisher;
 
 /// A record on a fresh ring of `capacity` frames of `channels`, with the ring
 /// and the reader's half: what a stream's open builds, minus the file.
@@ -54,15 +53,15 @@ fn record_with_cells(
     SharedReader<f32>,
     tutti_rt::PosReader,
     Arc<StatusCell>,
-    Publisher<Option<Loop>>,
-    Publisher<PlayDirection>,
+    ControlCell<Option<Loop>>,
+    ControlCell<PlayDirection>,
 ) {
     let (out, ring, pos) = RegionBuffer::with_capacity(id, path.clone(), capacity, channels);
     let cache = Arc::new(LruCache::<f32>::new(4, 1 << 20));
     let pin = cache.pin(Asset::from(path).identity().as_ref());
     let status = Arc::new(StatusCell::new());
-    let looping = Publisher::new(None);
-    let direction = Publisher::new(PlayDirection::Forward);
+    let looping = ControlCell::new(None);
+    let direction = ControlCell::new(PlayDirection::Forward);
     let record = Record::new(
         out,
         Arc::new(Cells::new()),
@@ -70,8 +69,8 @@ fn record_with_cells(
         Samples::new(1_000),
         pin,
         Arc::clone(&status),
-        looping.reader(),
-        direction.reader(),
+        &looping,
+        &direction,
     );
     (record, ring, pos, status, looping, direction)
 }
@@ -185,6 +184,41 @@ fn a_duplicate_open_does_not_shadow() {
     assert!(second.upgrade().is_none(), "the duplicate is freed");
 }
 
+/// **A stream's cells have one adopter, the streamer's collector**: the record
+/// joining the table adopts its loop cell there, so a second collector adopting
+/// it is refused by name.
+#[test]
+#[should_panic(expected = "already has an adopter")]
+fn a_stream_cell_the_streamer_adopted_refuses_a_second_adopter() {
+    let (record, _ring, _pos, _status, looping, _direction) =
+        record_with_cells(StreamId::of(1), PathBuf::from("t.wav"), 1024, 1u16);
+    let mut streams = Streams::<f32>::new();
+    let _ = step(&mut streams, Cmd::Open(Box::new(record)));
+    tutti_rt::Adopt::adopt(&looping, &mut tutti_rt::Collector::new());
+}
+
+/// **The streamer's tick frees a loop replaced while a reader held it.** A
+/// publish that lands under a loan retires the value unfreed; the collector that
+/// adopted the cell where the record joined the table frees it on the tick, once
+/// the loan is gone.
+#[test]
+fn the_tick_frees_a_loop_replaced_while_a_reader_held_it() {
+    let (record, _ring, _pos, _status, looping, _direction) =
+        record_with_cells(StreamId::of(1), PathBuf::from("t.wav"), 1024, 1u16);
+    let mut streams = Streams::<f32>::new();
+    let _ = step(&mut streams, Cmd::Open(Box::new(record)));
+    let replaced = looping.current();
+    let mut reader = looping.reader();
+    {
+        let _held = reader.lend();
+        looping.publish(ask(100, 900));
+        streams.tick();
+        assert_eq!(Arc::strong_count(&replaced), 2, "the loan keeps it");
+    }
+    streams.tick();
+    assert_eq!(Arc::strong_count(&replaced), 1, "freed once the loan ends");
+}
+
 /// **A loop or direction the control side publishes is taken once.** A stream
 /// starts asked for no loop and forwards; a published value that differs is
 /// taken on the next look, and a look at the same value (published again or
@@ -274,8 +308,8 @@ fn a_rate_event_re_derives_each_streams_own_ratio() {
                 Samples::new(1_000),
                 cache.pin(None),
                 Arc::new(StatusCell::new()),
-                Publisher::new(None).reader(),
-                Publisher::new(PlayDirection::Forward).reader(),
+                &ControlCell::new(None),
+                &ControlCell::new(PlayDirection::Forward),
             );
             let _ = step(&mut streams, Cmd::Open(Box::new(record)));
             cells

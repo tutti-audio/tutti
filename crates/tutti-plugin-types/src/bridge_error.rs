@@ -52,10 +52,6 @@ pub enum IpcError {
     #[error("the plugin-server cannot be bound to the host's end")]
     ServerNotBound(#[source] std::io::Error),
 
-    /// The bridge cannot watch its control connection, so it does not run.
-    #[error("the bridge cannot watch its control connection")]
-    ConnectionUnwatched(#[source] std::io::Error),
-
     /// The subprocess ended before the host could reach it: on Windows, before it
     /// listened on the pipe it was given.
     #[error("the plugin-server exited before the host connected to it")]
@@ -174,16 +170,6 @@ pub enum IpcError {
     /// The plugin-server failed a request it was asked.
     #[error("the plugin-server failed the request: {0}")]
     Server(#[from] crate::ServerError),
-
-    /// The plugin-server did not list the plugin's parameters: the request
-    /// could not be sent, the server answered something else, the plugin died
-    /// first, or the server did not answer within `param_wait`. A server slower
-    /// than `param_wait` fails the load, and any `Ipc::launch` relaunch, instead
-    /// of loading degraded. A plugin with no parameters lists none, which is an answer;
-    /// this is the lack of one, and the node's per-parameter delivery cannot be
-    /// sized without it.
-    #[error("the plugin-server did not list the plugin's parameters")]
-    ParametersUnlisted,
 
     /// The served plugin has no origin to load a fresh instance from.
     #[error("the served plugin has no origin")]

@@ -21,7 +21,7 @@ use tutti_units::{Beat, Bpm, Frame, Samples};
 
 use super::mock_server::{
     BEATS_PER_FRAME_120, CHUNK, PARAMS, Record, ReplyGate, SR, STEP_BEAT, STEP_FRAME, Said, at,
-    beat_at, fork_node, new_node, rig, rig_gated, rig_unlisted, served, tempo,
+    beat_at, fork_node, new_node, rig, rig_gated, tempo,
 };
 
 use tutti_ump::{Message, NoteNumber, NoteVelocity, U7, Voice2};
@@ -455,11 +455,14 @@ fn a_served_plugin_reopens_and_restores_off_the_main_thread() {
     )
     .expect("the reference plugin loads in a real server")
     .ipc;
-    let state = first
-        .bridge()
-        .audio()
-        .save_state(tutti_plugin_types::StateUse::Project)
-        .expect("the state saves");
+    let state = tutti_fixtures::block_on(
+        first
+            .bridge()
+            .audio()
+            .save_state(tutti_plugin_types::StateUse::Project),
+    )
+    .expect("answered")
+    .expect("the state saves");
     let first_pid = first.controller().server_pid();
     let reopened = std::thread::spawn(move || {
         assert!(
@@ -659,20 +662,6 @@ fn a_tempo_ramp_across_a_block_boundary_reaches_the_server_as_its_slope() {
     );
 }
 
-/// **A server that does not list the plugin's parameters fails the load**,
-/// with the error that says so, rather than loading with an empty list. (A
-/// plugin with no parameters lists none: that is an answer, not this.)
-#[test]
-fn a_server_that_does_not_list_its_parameters_fails_the_load() {
-    let _machine = machine_lock();
-    let (ipc, _record, _threads) = served(rig_unlisted());
-    let err = super::PluginClient::over(ipc).expect_err("the load has no parameter list");
-    assert!(
-        matches!(err, tutti_plugin_types::IpcError::ParametersUnlisted),
-        "got {err:?}"
-    );
-}
-
 /// **A served fork's wait is its node's prepare and nothing else.** A fork
 /// prepared realtime does not wait. The plugin told offline through the handle
 /// (its own render mode) does not make the wait arm, in a realtime graph or
@@ -690,7 +679,7 @@ fn a_served_forks_wait_is_its_nodes_prepare_and_nothing_else() {
     };
     assert!(!fork.wait.armed(), "a realtime prepare does not arm it");
 
-    assert!(fork.any_thread.set_render_mode(RenderMode::Offline));
+    assert!(fork.calls.tell_render_mode(RenderMode::Offline));
     assert!(
         !fork.wait.armed(),
         "telling the plugin offline is not the wait"

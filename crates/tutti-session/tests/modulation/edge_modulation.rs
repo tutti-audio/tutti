@@ -28,14 +28,14 @@ const A: f32 = 0.5;
 const B: f32 = 0.25;
 
 /// The two sources summed into a node that halves them, the wire of the first with its gain at
-/// unity, and `route` (a macro at `.0` of depth `.1`, over the range `.2`)
+/// `base`, and `route` (a macro at `.0` of depth `.1`, over the range `.2`)
 /// onto that gain.
-fn mixer(route: Option<(f64, f64, (f64, f64))>) -> Parts {
+fn mixer(route: Option<(f64, f64, (f64, f64))>, base: f64) -> Parts {
     let wire = Mention::new("a")
         .output(0)
         .connect(Mention::new("sum").input(0))
         .unfaded()
-        .initial_gain(Gain::UNITY);
+        .initial_gain(Gain::new(base));
     let mut d = Parts::default();
     d.extend([NodeDecl::new(
         "a",
@@ -104,21 +104,23 @@ fn figure(s: &mut Session, w: f32, what: &str) {
 #[test]
 fn a_route_onto_a_wires_gain_modulates_the_sum_by_the_analytic_amount() {
     let mut s = offline_48k();
-    s.patch(mixer(None)).unwrap();
+    s.patch(mixer(None, 1.0)).unwrap();
     settle(&mut s);
     figure(&mut s, 1.0, "unity before any route");
 
-    s.patch(mixer(Some((0.5, 0.25, (-2.0, 2.0))))).unwrap();
+    s.patch(mixer(Some((0.5, 0.25, (-2.0, 2.0))), 1.0)).unwrap();
     settle(&mut s);
     figure(&mut s, 1.5, "knob + offset");
 
-    s.patch(mixer(Some((-0.5, 0.25, (-2.0, 2.0))))).unwrap();
+    s.patch(mixer(Some((-0.5, 0.25, (-2.0, 2.0))), 1.0))
+        .unwrap();
     settle(&mut s);
     figure(&mut s, 0.5, "the macro declared at another value");
 
-    s.set(knob(&s).to(Gain::new(-0.25))).unwrap();
+    s.patch(mixer(Some((-0.5, 0.25, (-2.0, 2.0))), -0.25))
+        .unwrap();
     settle(&mut s);
-    figure(&mut s, -0.75, "the knob moved");
+    figure(&mut s, -0.75, "the base moved");
 
     let range = s.range_of(&gain_end()).unwrap();
     // The range is the route's span too: `-0.25 + 0.25 * -0.5 * 2`.
@@ -132,13 +134,13 @@ fn a_route_onto_a_wires_gain_modulates_the_sum_by_the_analytic_amount() {
     settle(&mut s);
     figure(&mut s, -0.25, "clamped to the range");
 
-    s.patch(mixer(None)).unwrap();
+    s.patch(mixer(None, -0.25)).unwrap();
     settle(&mut s);
     figure(&mut s, -0.25, "the route left out: the base the knob left");
 }
 
-/// The gain has one writer. `GainTarget` is the knob whether or not the wire is
-/// routed: a base of 0.5 stays the base when a route arrives (the lane
+/// The gain has one writer. The wire's declared gain is the base whether or not
+/// the wire is routed: a base of 0.5 stays the base when a route arrives (the lane
 /// modulates around it, it does not snap to unity), a base moved while routed
 /// moves the modulated figure, and leaving the route out returns to the base,
 /// not unity.
@@ -148,23 +150,21 @@ fn a_route_onto_a_wires_gain_modulates_the_sum_by_the_analytic_amount() {
 /// moves to 0.25; gone, the base `0.25`.
 #[test]
 fn the_base_is_the_lanes_knob_and_a_route_returns_to_it() {
+    let route = Some((0.5, 0.5, (-2.0, 2.0)));
     let mut s = offline_48k();
-    s.patch(mixer(None)).unwrap();
-    settle(&mut s);
-    s.set(knob(&s).to(Gain::new(0.5))).unwrap();
+    s.patch(mixer(None, 0.5)).unwrap();
     settle(&mut s);
     figure(&mut s, 0.5, "the base, before any route");
 
-    s.patch(mixer(Some((0.5, 0.5, (-2.0, 2.0))))).unwrap();
+    s.patch(mixer(route, 0.5)).unwrap();
     settle(&mut s);
     figure(&mut s, 1.5, "the base plus the route's offset");
 
-    s.set(knob(&s).to(Gain::new(0.25))).unwrap();
+    s.patch(mixer(route, 0.25)).unwrap();
     settle(&mut s);
     figure(&mut s, 1.25, "the base moved while routed");
-    assert_eq!(s.get(knob(&s)).unwrap(), Gain::new(0.25));
 
-    s.patch(mixer(None)).unwrap();
+    s.patch(mixer(None, 0.25)).unwrap();
     settle(&mut s);
     figure(&mut s, 0.25, "the route left out: the base, not unity");
 }
@@ -176,18 +176,18 @@ fn the_base_is_the_lanes_knob_and_a_route_returns_to_it() {
 #[test]
 fn a_gain_reads_its_effective_value_beside_its_base() {
     let mut s = offline_48k();
-    s.patch(mixer(None)).unwrap();
+    s.patch(mixer(None, 1.0)).unwrap();
     settle(&mut s);
     let _ = render(&mut s, 2, BLOCK);
     assert_eq!(s.get(knob(&s).effective()).unwrap(), Gain::UNITY);
 
-    s.patch(mixer(Some((0.5, 0.25, (-2.0, 2.0))))).unwrap();
+    s.patch(mixer(Some((0.5, 0.25, (-2.0, 2.0))), 1.0)).unwrap();
     settle(&mut s);
     let _ = render(&mut s, 12, BLOCK);
     assert_eq!(s.get(knob(&s).effective()).unwrap(), Gain::new(1.5));
     assert_eq!(s.get(knob(&s)).unwrap(), Gain::UNITY, "the base stays");
 
-    s.patch(mixer(None)).unwrap();
+    s.patch(mixer(None, 1.0)).unwrap();
     settle(&mut s);
     let _ = render(&mut s, 12, BLOCK);
     assert_eq!(s.get(knob(&s).effective()).unwrap(), Gain::UNITY);
@@ -199,11 +199,11 @@ fn a_gain_reads_its_effective_value_beside_its_base() {
 #[test]
 fn an_unrelated_node_declared_beside_a_routed_wire_sends_its_own_plan_alone() {
     let mut s = offline_48k();
-    s.patch(mixer(Some((0.5, 0.25, (-2.0, 2.0))))).unwrap();
+    s.patch(mixer(Some((0.5, 0.25, (-2.0, 2.0))), 1.0)).unwrap();
     settle(&mut s);
     figure(&mut s, 1.5, "routed");
 
-    let mut more = mixer(Some((0.5, 0.25, (-2.0, 2.0))));
+    let mut more = mixer(Some((0.5, 0.25, (-2.0, 2.0))), 1.0);
     more.extend([NodeDecl::new("c", LevelConfig::new())]);
     s.patch(more).unwrap();
     let mut plans = 0;

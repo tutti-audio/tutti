@@ -38,10 +38,9 @@
 //! - [`tally()`] — a count with many writers ([`Tally`], [`TallyWriter`]):
 //!   `Clone` writers that `fetch_add`, for owners whose writers overlap.
 //!
-//! - [`Param`] / [`Param64`] / [`ParamCell`] — a unit held in an atomic cell:
-//!   shared and cloned by handle ([`Param`], addressed without its unit as a
-//!   [`ParamCell`]) or inline ([`Param64`]); an [`AtomicCell`] carries a
-//!   `SampleRate` the same way.
+//! - [`Param`] / [`ParamCell`] — a unit held in an atomic cell, shared and cloned by
+//!   handle ([`Param`], addressed without its unit as a [`ParamCell`]); an
+//!   [`AtomicCell`] holds a unit inline.
 //! - [`Mint`] and [`id!`] — a lock-free counter of unique non-zero numbers from 1,
 //!   and the macro that writes an id type minted from one.
 //! - [`SplitMix64`] — the pseudo-random generator: a seeded stream of
@@ -79,7 +78,9 @@
 //!   still read it.
 //! - [`Publisher`] / [`Loan`] / [`Reader`] — the publish cell, re-exported from
 //!   `arc-lend`: a control thread publishes non-scalar state, the audio thread
-//!   only borrows it.
+//!   only borrows it. The owner's [`Collector`] adopts every cell where it is
+//!   built ([`Adopt`]) and frees it on the owner's control-side tick, once the
+//!   readers are gone, so a reader is never the last owner.
 //!
 //! **The parallel executor**
 //!
@@ -182,6 +183,7 @@ mod handoff;
 mod parker;
 // `id!` is `#[macro_export]`ed: the one way any crate writes an id, used as
 // `tutti_rt::id!`.
+mod adopt;
 mod atomic_cell;
 mod bells;
 mod blocking;
@@ -207,6 +209,7 @@ mod sync;
 mod task_graph;
 mod vec;
 
+pub use adopt::Adopt;
 pub use atomic_cell::{AtomicCell, AtomicWord};
 #[cfg(loom)]
 pub use bells::Ticker;
@@ -227,7 +230,7 @@ pub use job_gate::JobGate;
 pub use level_cell::{LevelReader, LevelSpan, LevelWriter, level_cell};
 pub use mint::Mint;
 pub use panic_guard::{Fuse, Fused, PanicTally};
-pub use param::{Param, Param64, ParamCell};
+pub use param::{Param, ParamCell};
 pub use parker::{Parker, Unparker, parker};
 pub use pos_ring::{
     MAX_POS_RING_FRAMES, MAX_POS_RING_POSITION, PosClaim, PosFrame, PosReader, PosRing, PosWriter,
@@ -254,7 +257,7 @@ pub use vec::RtVec;
 // thread publishes, the audio thread only borrows (`Loan`), so it never frees.
 // The external `arc-lend` crate, which names nothing of tutti's; re-exported here
 // so the engine spells it `tutti_rt::Publisher`.
-pub use arc_lend::{Loan, Publisher, Reader};
+pub use arc_lend::{Collector, Loan, Publisher, Reader};
 
 #[cfg(test)]
 mod error_bounds {

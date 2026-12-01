@@ -16,8 +16,8 @@ use crate::offline::offline;
 use tutti_buffers::ChannelLayout;
 use tutti_modulation::Macro;
 use tutti_session::{
-    End, MainOutput, Mention, ModProblem, ModulatorDecl, NodeDecl, PassError, Session, SetRefusal,
-    ValueErrorKind, WireStart,
+    End, MainOutput, Mention, ModProblem, ModulatorDecl, NodeDecl, PassError, Session,
+    SessionEvent, SetRefusal, ValueErrorKind, WireStart,
 };
 use tutti_units::{Bipolar, Hz, Mix};
 
@@ -156,19 +156,26 @@ fn a_route_onto_the_mix_of_a_node_with_no_pass_is_a_problem() {
     d.extend([Mention::new("spread").connect(MainOutput).unfaded()]);
     d.extend([spread]);
     s.patch(d).unwrap();
+    let mut events = Vec::new();
     for _ in 0..6 {
-        let _ = s.update();
+        events.extend(s.update());
     }
-    assert_eq!(
-        s.modulation_problems(),
-        vec![ModProblem::Unplaced {
-            end: End::Mix("spread"),
-            error: PassError::Unplaced {
-                inputs: 1,
-                outputs: 2
-            },
-        }]
-    );
+    let unplaced = ModProblem::Unplaced {
+        end: End::Mix("spread"),
+        error: PassError::Unplaced {
+            inputs: 1,
+            outputs: 2,
+        },
+    };
+    assert_eq!(s.modulation_problems(), vec![unplaced.clone()]);
+    let reported: Vec<_> = events
+        .iter()
+        .filter_map(|e| match e {
+            SessionEvent::Modulation(problem) => Some(problem),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(reported, [&unplaced], "reported once, by the declared key");
     let key = s.key::<SpreadConfig>(&"spread").unwrap();
     assert!(
         matches!(

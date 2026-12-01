@@ -33,6 +33,7 @@ fn decode::file_in::FileIn::total_frames
 fn decode::read::WaveDecode::open
 fn decode::read::WaveDecode::step
 fn decode::read::WaveMetadata::channels
+fn decode::read::read_any
 fn decode::read::read_wave
 fn decode::read::read_wave_metadata
 fn encoder::Encoder::clipped
