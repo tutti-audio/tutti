@@ -22,8 +22,8 @@ use tutti_fixtures::WavePlanes;
 use tutti_graph::{InletRing, TapWriter};
 use tutti_nodes::MetronomeMode;
 use tutti_session::{
-    Armed, Destination, Graph, InletDecl, Input, InputConfig, InputDecl, InputOpener, IntoPatch,
-    LiveSession, MainOutput, Mention, OpenedInput, OutputPort, PluginDecl, Punch, Record, Recorded,
+    Armed, Click, Destination, Graph, InletDecl, Input, InputConfig, InputDecl, InputOpener,
+    IntoPatch, LiveSession, MainOutput, Mention, OpenedInput, PluginDecl, Punch, Record, Recorded,
     Rolling, Session, Start, Take, TakeEnd, TakeError, ToMemory, ToSink, Trim, WireStart,
 };
 use tutti_units::{Amplitude, At, Beat, Frame, SampleRate, Samples};
@@ -287,24 +287,15 @@ fn a_beat_punch_records_exactly_the_frames_between_its_beats() {
 #[test]
 fn a_recording_only_click_sounds_from_punch_in_to_punch_out() {
     let dir = tempfile::tempdir().unwrap();
-    let mut rig = rig(InputConfig::default(), Samples::new(0));
+    let mut rig = rig_with(InputConfig::default(), Samples::new(0), |_| {
+        Click.connect(MainOutput).unfaded()
+    });
     rig.session
         .set((
             rig.session.click().mode().to(MetronomeMode::RecordingOnly),
             rig.session.click().volume().to(Amplitude::new(1.0)),
         ))
         .unwrap();
-    let click = rig
-        .session
-        .click_node()
-        .expect("the builder inserts the click");
-    for port in 0..2 {
-        rig.session
-            .graph()
-            .set_sources(MainOutput::channel(port), [OutputPort::new(click, port)])
-            .unwrap()
-            .unfaded();
-    }
     rig.session.play().expect("queued");
     let mut left: Vec<f32> = Vec::new();
     let collect = |rig: &mut Rig, left: &mut Vec<f32>, frames: usize| {

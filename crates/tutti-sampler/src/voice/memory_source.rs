@@ -15,7 +15,7 @@ use tutti_graph::{
     Cx, FadeLaw, HostValues, Initials, IntoNode, Io, Node, NodeConfig, NodeParts, ParamNode,
     ParamSet, Prepare, Shape, Status, param_parts,
 };
-use tutti_rt::{Param, Param64};
+use tutti_rt::{AtomicCell, Param};
 use tutti_units::{
     Amplitude, Beat, BeatDuration, PlaybackRate, ReadRate, SamplePosition, SampleRate, Samples,
     SrcRatio, StretchFactor, Tail,
@@ -296,7 +296,7 @@ impl<F: Float> NodeConfig<F> for MemorySourceConfig<F> {
 /// [`set_wave`](Self::set_wave), which is control-thread only.
 pub struct MemorySource<F: Float> {
     wave: MemoryWave<F>,
-    position: Param64<SamplePosition>,
+    position: AtomicCell<SamplePosition>,
 
     /// Defaults to true (auto-play).
     playing: AtomicBool,
@@ -395,7 +395,7 @@ impl<F: Float> Clone for MemorySource<F> {
     fn clone(&self) -> Self {
         Self {
             wave: self.wave.clone(),
-            position: Param64::new(self.position.load()),
+            position: AtomicCell::new(self.position.load()),
             playing: AtomicBool::new(self.playing.load(Ordering::Relaxed)),
             gain: self.gain.handle(),
             driven_gain: None,
@@ -427,7 +427,7 @@ impl<F: Float> From<MemorySourceConfig<F>> for MemorySource<F> {
         let sample_rate = config.wave.sample_rate();
         let mut source = Self {
             wave: config.wave.clone(),
-            position: Param64::new(SamplePosition::new(0.0)),
+            position: AtomicCell::new(SamplePosition::new(0.0)),
             playing: AtomicBool::new(true),
             gain: Param::new(config.gain),
             driven_gain: None,

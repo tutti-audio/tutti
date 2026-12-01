@@ -8,7 +8,10 @@
 //! runs this code.
 
 use crate::sync::{AtomicU64, Ordering};
-use tutti_units::{Beat, SampleRate};
+use tutti_units::{
+    Amplitude, Beat, Bipolar, Hz, PlaybackRate, ReadRate, SamplePosition, SampleRate, Seconds,
+    SrcRatio, Unit,
+};
 
 /// A value stored in one atomic word by its encoding.
 ///
@@ -162,6 +165,36 @@ impl AtomicWord for bool {
         }
     }
 }
+
+// Writes `AtomicWord` for `Unit<Raw = f64>` types: the word is the raw's bits, so a
+// value round-trips bit for bit at full width. A unit is listed where a cell holds it,
+// because `AtomicWord` is this crate's and the orphan rule leaves the impl here.
+//
+// An `unranged` unit decodes every word, a `NaN` payload included. A `ranged` unit
+// decodes through its own `new`, which refuses a word outside its range, so a decode
+// never clamps.
+macro_rules! word_of_unit {
+    (unranged: $($ty:ty),* ; ranged: $($rty:ty),* $(,)?) => {
+        $(word_of_unit!(@impl $ty, |raw| Some(<$ty as Unit>::from_raw(raw)));)*
+        $(word_of_unit!(@impl $rty, |raw| <$rty>::new(raw));)*
+    };
+    (@impl $ty:ty, |$raw:ident| $decode:expr) => {
+        impl AtomicWord for $ty {
+            fn to_word(self) -> u64 {
+                self.to_raw().to_bits()
+            }
+
+            fn from_word(word: u64) -> Option<Self> {
+                let $raw = f64::from_bits(word);
+                $decode
+            }
+        }
+    };
+}
+word_of_unit!(
+    unranged: Amplitude, Hz, ReadRate, SamplePosition, Seconds, SrcRatio;
+    ranged: Bipolar, PlaybackRate
+);
 
 /// The first element in the low half of the word, the second in the high half:
 /// a pair stored whole, so a load never pairs one store's first with another's

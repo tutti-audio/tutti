@@ -8,7 +8,7 @@ use crate::committed::committed;
 use tutti_buffers::{ChannelLayout, InterleavedMut, MaxBlock};
 use tutti_graph::{Cx, Io, Node, Prepare, Shape, Status, declare_params};
 use tutti_session::{
-    ConnectError, Declarations, Graph, MainOutput, Mention, NodeDecl, PatchError, Session,
+    ConnectError, Declarations, Graph, MainOutput, Mention, NodeDecl, Owner, PatchError, Session,
     WireEnds, WireStart,
 };
 use tutti_units::{Gain, Hz, Samples};
@@ -452,7 +452,7 @@ fn a_delay_shorter_than_the_block_is_refused_with_nothing_changed() {
     else {
         panic!("a feedback refusal");
     };
-    assert_eq!(ends, WireEnds::Main("pass", Some("echo")));
+    assert_eq!(ends, WireEnds::Main(Owner::App("pass"), Owner::App("echo")));
     assert_eq!(
         (delay, max_block),
         (Samples::new(BLOCK - 1), Samples::new(BLOCK))

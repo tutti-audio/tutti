@@ -16,7 +16,7 @@ use super::wire::{KeptWire, Ports, Resolved, Role, resolve_channel};
 use super::{Kept, PatchError, Planned};
 use crate::key::BusEnd;
 use crate::patch::PatchFloat;
-use crate::patch::{ChannelEnds, End, Feed, ModDecls, ModKind, Placed, WireEnds, WireId};
+use crate::patch::{ChannelEnds, End, Feed, ModDecls, ModKind, Owner, Placed, WireEnds, WireId};
 use crate::{AppKey, BusInputPort, ConnectError, Graph, OutputPort};
 
 /// Refuses what the declared nodes and wires cannot make, with nothing changed,
@@ -119,7 +119,7 @@ fn ports<K: AppKey, F: PatchFloat>(planned: &Planned<K, F>) -> Result<(), PatchE
         };
         if built.shape.event_input(0).is_none() {
             return Err(PatchError::Wire {
-                ends: WireEnds::Event(p.key.clone(), 0, p.key.clone(), 0),
+                ends: WireEnds::Event(Owner::App(p.key.clone()), 0, Owner::App(p.key.clone()), 0),
                 cause: ConnectError::NoSuchEventIn(EventInputPort::new(p.id, 0)),
             });
         }
@@ -131,9 +131,9 @@ fn ports<K: AppKey, F: PatchFloat>(planned: &Planned<K, F>) -> Result<(), PatchE
         {
             return Err(PatchError::Wire {
                 ends: WireEnds::Channel(ChannelEnds {
-                    source: p.key.clone(),
+                    source: Owner::App(p.key.clone()),
                     output: port,
-                    sink: p.key.clone(),
+                    sink: Owner::App(p.key.clone()),
                     input: 0,
                 }),
                 cause: ConnectError::NoSuchOutPort(OutputPort::new(p.id, port)),
@@ -154,7 +154,7 @@ fn wires<K: AppKey, F: PatchFloat>(
     let mut bus_ends = Vec::new();
     for id in wires.keys() {
         // An instrument takes events: its audio is its node's own.
-        let into_instrument = id.sink().filter(|to| {
+        let into_instrument = id.sink().app().filter(|to| {
             planned.strips.contains_key(*to) && !matches!(id.ends, WireEnds::Event(..))
         });
         if let Some(to) = into_instrument {
@@ -163,7 +163,7 @@ fn wires<K: AppKey, F: PatchFloat>(
                 cause: ConnectError::NotAnInput(planned.at[to]),
             });
         }
-        let resolved = Resolved::of(id, |key, role| planned.of(key, role));
+        let resolved = Resolved::of(id, planned.session, |key, role| planned.of(key, role));
         resolved
             .check(graph, pending)
             .map_err(|cause| PatchError::Wire {
@@ -197,12 +197,9 @@ fn feedback<K: AppKey, F: PatchFloat>(
     // What the patch takes out leaves its ports free for another kind.
     let mut leaving = BTreeSet::new();
     for id in kept.wires.keys().filter(|id| !wires.contains_key(*id)) {
-        let held = [Some(id.source()), id.sink()]
-            .into_iter()
-            .flatten()
-            .all(|key| kept.nodes.contains_key(key));
+        let held = id.keys().all(|key| kept.nodes.contains_key(key));
         if held {
-            let resolved = Resolved::of(id, |key, role| kept.at(key, role));
+            let resolved = Resolved::of(id, planned.session, |key, role| kept.at(key, role));
             leaving.extend(
                 Ports::of(resolved, graph, None)
                     .into_iter()
@@ -221,7 +218,7 @@ fn feedback<K: AppKey, F: PatchFloat>(
                 max_block,
             });
         }
-        let resolved = Resolved::of(id, |key, role| planned.of(key, role));
+        let resolved = Resolved::of(id, planned.session, |key, role| planned.of(key, role));
         for ports in Ports::of(resolved, graph, pending) {
             let twice = declared
                 .insert(ports, id.delay)
@@ -301,14 +298,11 @@ fn acyclic<K: AppKey, F: PatchFloat>(
     let modulation = modulation_edges(planned, wires, mods, &mut spec);
     let (mut leaving, mut leaving_buses) = graph.fading_edges();
     for id in kept.wires.keys().filter(|id| !wires.contains_key(*id)) {
-        let held = [Some(id.source()), id.sink()]
-            .into_iter()
-            .flatten()
-            .all(|key| kept.nodes.contains_key(key));
+        let held = id.keys().all(|key| kept.nodes.contains_key(key));
         if !held {
             continue;
         }
-        let resolved = Resolved::of(id, |key, role| kept.at(key, role));
+        let resolved = Resolved::of(id, planned.session, |key, role| kept.at(key, role));
         match resolved {
             // An event edge is never faded: it goes at once.
             Resolved::Event(..) => {
@@ -331,7 +325,7 @@ fn acyclic<K: AppKey, F: PatchFloat>(
     let named: Vec<_> = wires
         .keys()
         .map(|id| {
-            let resolved = Resolved::of(id, |key, role| planned.of(key, role));
+            let resolved = Resolved::of(id, planned.session, |key, role| planned.of(key, role));
             // A declared wire is not leaving, whatever the graph fades.
             for ports in Ports::of(resolved, graph, pending) {
                 if let Ports::Audio(edge) = ports
