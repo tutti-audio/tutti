@@ -224,3 +224,21 @@ fn a_clip_takes_a_decoded_wave_of_a_format_it_reads_and_refuses_the_rest() {
         );
     }
 }
+
+/// A source built over an `f32` wave reads an `i16` wave as `x / 2^15` once it is
+/// swapped to one, in a block read and from the first frame.
+#[test]
+fn a_source_swapped_from_a_float_wave_to_an_integer_wave_reads_the_integer_figures() {
+    let mut source = placed_source::<f32, _>(wave::<f32>(2, |v| v as f32), window());
+    source.set_wave(wave::<i16>(2, |v| v as i16));
+    let out = render::<f32, _>(source, 3);
+    for (c, lane) in out.iter().enumerate() {
+        for (k, &got) in lane.iter().enumerate() {
+            assert_eq!(
+                got,
+                nominal::<f32>(16, raw(16, c, k)),
+                "channel {c} frame {k}"
+            );
+        }
+    }
+}
