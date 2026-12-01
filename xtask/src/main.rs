@@ -163,6 +163,16 @@ fn execute(step: &Step, ctx: &Ctx) -> Result<(), u8> {
                 Err(1)
             }
         },
+        Step::Find(args) => match gates::find(&ctx.root, args) {
+            Ok(text) => {
+                print!("{text}");
+                Ok(())
+            }
+            Err(e) => {
+                eprintln!("xtask: find: {e}");
+                Err(2)
+            }
+        },
         Step::Package => package(ctx),
         Step::FuzzList => {
             for t in fuzz_targets(ctx)? {

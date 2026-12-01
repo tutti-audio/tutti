@@ -13,6 +13,10 @@ tests and the source gates, seconds and no build) is what CI fails fastest on: r
 before a push, or once per clone `git config core.hooksPath .githooks` to have
 `.githooks/pre-push` run it.
 
+`cargo xtask find <words..>` lists the items (types, fns, traits, macros, impls) whose
+name or doc is about those words, ranked, in seconds with no build (`--kind`, `--crate`,
+`--all`): run it before adding a type, function or macro, and reuse what it finds.
+
 `cargo xtask deslop` runs deslop-please's architectural lints (module cycles, tangles,
 field leaks, shallow modules, wide directories, long files) against `xtask/deslop.allow`,
 the findings on main. A PR adds no finding. Fix one by asking what its readers need and giving

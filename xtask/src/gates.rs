@@ -22,6 +22,8 @@ mod conformance_site;
 mod decode_boundary;
 mod errors;
 mod ffi;
+// Backs the local `find` recipe: not a gate.
+mod find;
 mod guards;
 mod hosting;
 mod junit;
@@ -655,6 +657,16 @@ pub(crate) fn affected(root: &Path, base: &str) -> Result<String, String> {
         &RealTree {
             root: root.to_path_buf(),
         },
+    )
+}
+
+/// `find <words..>`: the workspace's items about a concept (`gates/find.rs`).
+pub(crate) fn find(root: &Path, args: &[String]) -> Result<String, String> {
+    find::run(
+        &RealTree {
+            root: root.to_path_buf(),
+        },
+        args,
     )
 }
 
