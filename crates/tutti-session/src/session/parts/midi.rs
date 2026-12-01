@@ -100,14 +100,6 @@ impl MidiPart {
         );
     }
 
-    /// `node` left the graph: what the session held of it goes. A clip's
-    /// transform, or a transform's clip, is the other node of the pair, which
-    /// the caller takes out of the graph too.
-    #[must_use = "the clip's other node is still in the graph"]
-    pub(crate) fn forget_node(&mut self, node: NodeKey) -> Option<NodeKey> {
-        self.state.forget_node(node)
-    }
-
     /// Each of `gained` that is a clip player node sends its new receiver the
     /// clip's setup.
     pub(crate) fn receivers_gained<F: Float>(&self, graph: &Graph<F>, gained: &[NodeKey]) {
