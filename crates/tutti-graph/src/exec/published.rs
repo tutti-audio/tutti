@@ -4,7 +4,7 @@
 use std::any::{Any, TypeId};
 use std::sync::Arc;
 
-use tutti_rt::{Loan, Publisher, Reader, Reclaim};
+use tutti_rt::{Adopt, Collector, Loan, Publisher, Reader};
 
 /// Which published value of a node a cell is, and the type it holds: the
 /// vocabulary a session addresses a node's values by. A kind is an
@@ -25,10 +25,10 @@ pub trait PublishedKind: 'static {
 pub trait HasPublished<K: PublishedKind> {}
 
 /// A cell the control side reads and replaces one published value through,
-/// and sweeps ([`Reclaim`]): a published cell frees what it retired because it
-/// is published. Control thread only: the session calls it under its value
-/// lock.
-pub trait Published: Reclaim + Send + Sync + 'static {
+/// and hands to its owner's collector ([`Adopt`]): a published cell frees what
+/// it retired on the owner's tick. Control thread only: the session calls it
+/// under its value lock.
+pub trait Published: Adopt + Send + Sync + 'static {
     /// The value in force.
     type Value: Clone + PartialEq + Send + Sync + 'static;
 
@@ -56,12 +56,12 @@ impl<T: Clone + PartialEq + Send + Sync + 'static> Published for Publisher<T> {
 
 /// One published cell of a node as `NodeParts` carries it: its kind and the
 /// cell, an `Arc<dyn Published<Value = K::Value>>` behind `Any`, and the same
-/// cell as a [`Reclaim`], so the entry sweeps without knowing its kind.
+/// cell as an [`Adopt`], so the entry is adopted without knowing its kind.
 pub struct ErasedPublished {
     kind: TypeId,
     kind_name: &'static str,
     cell: Arc<dyn Any + Send + Sync>,
-    sweep: Arc<dyn Reclaim + Send + Sync>,
+    adopt: Arc<dyn Adopt + Send + Sync>,
 }
 
 impl ErasedPublished {
@@ -69,16 +69,9 @@ impl ErasedPublished {
         Self {
             kind: TypeId::of::<K>(),
             kind_name: std::any::type_name::<K>(),
-            sweep: cell.clone(),
+            adopt: cell.clone(),
             cell: Arc::new(cell),
         }
-    }
-
-    /// Frees what the cell retired and no reader holds; returns how many
-    /// retired values are still pinned. Control thread, from the owner's tick:
-    /// the session's reclaim phase sweeps every entry of every node.
-    pub fn reclaim(&self) -> usize {
-        self.sweep.reclaim()
     }
 
     /// The name of the kind's type.
@@ -97,6 +90,13 @@ impl ErasedPublished {
         self.cell
             .downcast_ref::<Arc<dyn Published<Value = K::Value>>>()
             .cloned()
+    }
+}
+
+impl Adopt for ErasedPublished {
+    /// Adopts the cell: the session's graph does, once, where the node enters.
+    fn adopt(&self, collector: &mut Collector) {
+        self.adopt.adopt(collector);
     }
 }
 

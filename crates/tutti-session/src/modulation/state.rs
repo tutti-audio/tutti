@@ -273,7 +273,7 @@ impl ModState {
     }
 
     /// The lanes' retired programs, freed (`Phase::Reclaim`).
-    pub(crate) fn reclaim(&self) -> usize {
+    pub(crate) fn reclaim(&mut self) -> usize {
         self.derived.reclaim()
     }
 

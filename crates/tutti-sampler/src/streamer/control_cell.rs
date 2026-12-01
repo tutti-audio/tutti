@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use tutti_rt::{Publisher, Reader};
+use tutti_rt::{Adopt, Collector, Publisher, Reader};
 
 use tutti_rt::Bell;
 
@@ -13,9 +13,9 @@ use tutti_rt::Bell;
 /// to, so the streamer takes the request on its next cycle without waiting
 /// for its backstop. A cell of a resident voice rings nothing.
 ///
-/// The control side publishes and reclaims ([`reclaim`](Self::reclaim), from a
-/// tick it already has); every reader is lent the value once per block or
-/// cycle.
+/// The control side publishes, and the owner's collector adopts the cell
+/// ([`Adopt`]) and frees what a publish retired on its tick; every reader is
+/// lent the value once per block or cycle.
 pub struct ControlCell<T> {
     cell: Publisher<T>,
     /// The streamer to wake after a publish; `None` for a resident voice's.
@@ -67,18 +67,18 @@ impl<T> ControlCell<T> {
     pub fn reader(&self) -> Reader<T> {
         self.cell.reader()
     }
-
-    /// Frees the values replaced and no reader holds. Control thread.
-    pub fn reclaim(&self) -> usize {
-        self.cell.reclaim()
-    }
 }
 
-/// The cell's own [`reclaim`](ControlCell::reclaim), as a published entry
-/// sweeps it.
-impl<T> tutti_rt::Reclaim for ControlCell<T> {
-    fn reclaim(&self) -> usize {
-        Self::reclaim(self)
+/// The cell's own adoption, as a published entry is adopted. A stream's cells
+/// follow the stream, which a session other than the one that opened it may
+/// play: the first collector to adopt the cell keeps it, and a later one only
+/// reclaims it while it lives (`Collector::add`), so no collector's adoption of
+/// it is refused.
+impl<T: Send + Sync + 'static> Adopt for ControlCell<T> {
+    fn adopt(&self, collector: &mut Collector) {
+        if collector.add(&self.cell) {
+            let _ = collector.adopt(&self.cell);
+        }
     }
 }
 

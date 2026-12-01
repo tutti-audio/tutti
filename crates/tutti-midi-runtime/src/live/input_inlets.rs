@@ -171,12 +171,11 @@ impl InputInlets {
     }
 }
 
-impl tutti_rt::Reclaim for InputInlets {
-    /// Frees the clocks the devices' threads have let go of; control side, from
-    /// the owner's tick (a session's `Reclaim` phase). Returns how many are
-    /// still held.
-    fn reclaim(&self) -> usize {
-        self.clock.reclaim()
+impl tutti_rt::Adopt for InputInlets {
+    /// Adopts the clock cell the devices' threads read; control side, where
+    /// the owner (a session's graph) takes the inlets.
+    fn adopt(&self, collector: &mut tutti_rt::Collector) {
+        self.clock.adopt(collector);
     }
 }
 

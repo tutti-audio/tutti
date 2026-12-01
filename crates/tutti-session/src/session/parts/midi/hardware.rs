@@ -18,7 +18,6 @@ use tutti_midi_hardware::Presented;
 
 use tutti_midi_runtime::MidiInputPorts;
 use tutti_platform::Task;
-use tutti_rt::Reclaim;
 use tutti_units::{SampleRate, Samples};
 
 use super::MidiNodes;
@@ -52,6 +51,9 @@ impl Hardware {
             Some((link, task)) => (Some(task), Some(link)),
             None => (None, None),
         };
+        if let Some(link) = &io {
+            parts.adopt(&**link.lock().ports().inlets());
+        }
         let policy = crate::midi_hardware::policy_cell(io.is_some());
         let state = MidiState::with_device_events(parts.device_events.take());
         (
@@ -84,11 +86,6 @@ impl Hardware {
             SlotId::MidiPolicy,
             Arc::clone(&self.policy) as SlotCell<MidiPolicy>,
         );
-    }
-
-    /// The hardware inlets' clock and port set, scanned.
-    pub(crate) fn reclaim(&self) -> usize {
-        self.locked().map_or(0, |io| io.ports().inlets().reclaim())
     }
 
     /// Makes the OS MIDI layer present what the policy says, then steps the

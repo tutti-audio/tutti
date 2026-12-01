@@ -2064,6 +2064,7 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
                     .graph
                     .add_split(NodeKey::fresh(), crate::graph::Split::of(bound));
                 let hosted = HostedPlugin::new(handle, loaded_ref, node_controls);
+                self.graph.adopt(&hosted.node.meter());
                 self.graph.plugins.insert(node.erase(), hosted);
                 self.graph.write_own_bypass(node.erase());
                 (Key::new(node.erase()), rebinder)
@@ -3960,8 +3961,9 @@ mod tests {
 
     /// **The update frees a hosted plugin's project-meter cell cleared while a
     /// block held it**: once cleared the node's meter slot follows no project
-    /// meter, so only the session's sweep of its plugins' meters reaches what the
-    /// clear retired, on the next update with nothing published again.
+    /// meter, so only the session's collector, which adopted the slot where the
+    /// plugin was hosted, frees what the clear retired, on the next update with
+    /// nothing published again.
     #[test]
     fn an_update_frees_a_plugin_meter_cleared_while_a_block_held_it() {
         let mut rig = rig(None);
@@ -3970,6 +3972,7 @@ mod tests {
         let project = rig.session.transport.settings().project_meter().clone();
         controls.set_meter(project);
         let meter = controls.meter();
+        rig.session.graph.adopt(&meter);
         rig.session
             .graph
             .plugins

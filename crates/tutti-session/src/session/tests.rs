@@ -15,7 +15,7 @@ use crate::Session;
 /// progress across the publish.
 ///
 /// The nodes' cells are the graph's table, pinned by
-/// `graph_tests::the_update_sweeps_each_nodes_reclaimer_while_it_is_in_the_graph`; the
+/// `graph_tests::the_update_frees_what_each_nodes_adopted_cells_retired`; the
 /// modulation lanes by `declared::modulation::tests`, the hardware ports by
 /// `tests/midi/midi.rs` (`midi-hardware`), a plugin's meter by `plugin.rs`.
 #[test]
@@ -31,6 +31,8 @@ fn an_update_frees_what_a_block_held_across_a_replacement() {
 
     let slot =
         TimeSignatureSlot::following_meter(Some(s.transport.settings().project_meter().clone()));
+    // A plugin's slot is adopted where the plugin is hosted.
+    s.graph.adopt(&slot);
     let meter = s.transport_handle().meter();
     let old = Arc::new(MeterMap::new([MeterChange::new(
         Beat::new(0.0),

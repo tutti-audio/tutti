@@ -62,14 +62,16 @@ pub enum Phase {
     /// The stream's faults, as [`SessionEvent::Fault`] (a real-time clock),
     /// and the device's own events (feature `device`).
     Poll,
-    /// Frees, here, what the audio thread let go of in every cell the
-    /// session publishes to (`Publisher::reclaim`): the project meter and the
-    /// plugin slots following it, the graph's param ranges, the modulation
-    /// lanes' programs, the session's clips, the session's MPE mode, the
-    /// hardware input's Profile zones and port set. A value a block still held when it was
-    /// replaced stays retired until a scan after the block ends; a cell
-    /// that is not published again gets that scan here. A lock and a
-    /// length check per cell when nothing is retired. It also closes the
+    /// Ticks the session's collectors (`Collector::tick`), which free what the
+    /// audio thread let go of in every cell the session publishes to: the
+    /// project meter and the plugin slots following it, the graph's param
+    /// ranges, the modulation lanes' programs, the session's clips, the
+    /// session's MPE mode, the hardware input's Profile zones and port set. A
+    /// value a block still held when it was replaced stays retired until a scan
+    /// after the block ends; a cell that is not published again gets that scan
+    /// here. A lock and a length check per cell when nothing is retired. It
+    /// also runs each node's upkeep beyond freeing (a pool sends the voices a
+    /// full ring held back) and closes the
     /// graph's taps whose readers were dropped
     /// ([`Taps::open_ports`](crate::Taps::open_ports),
     /// [`Taps::open_event`](crate::Taps::open_event)), closes the heard tap

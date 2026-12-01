@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use tutti_buffers::ChannelLayout;
 use tutti_graph::{ForkCause, HostValues, Initials, NodeConfig, PublishedKind, RenderMode};
+#[cfg(test)]
 use tutti_rt::Mutex;
 use tutti_units::{Cents, StretchFactor};
 
@@ -15,6 +16,7 @@ use super::node_config::{Built, Free, Placed, Streamed, VoiceDrive, VoiceNodeCon
 use super::node_controls::Steering;
 use super::pool::VoicePool;
 use super::types::{Playback, SlotId, Voice};
+#[cfg(test)]
 use crate::streamer::StreamHandle;
 use crate::{PlaceError, SamplerFloat, voice_width};
 
@@ -194,7 +196,8 @@ impl<F: SamplerFloat> Row<F> {
         }
     }
 
-    /// The stream a streamed row reads, whose cells the controls sweep.
+    /// The stream a streamed row reads (tests).
+    #[cfg(test)]
     pub(crate) fn stream(&self) -> Option<Arc<Mutex<StreamHandle<F>>>> {
         match &self.form {
             RowForm::Streamed(c) => c.stream(),

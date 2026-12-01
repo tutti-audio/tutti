@@ -97,21 +97,14 @@ pub struct StreamHandle<F: RingFloat> {
     /// ([`StreamStatus::loop_`]).
     control: Publisher<RingControl<F>>,
     /// The loop and direction asked for, which the streamer reads and applies
-    /// on its own thread: the cells the stream's node steers. Shared with the
-    /// sweep [`reclaimer`](Self::reclaimer) hands out, which ends with the handle.
-    asked: Arc<Asked>,
+    /// on its own thread: the cells the stream's node steers.
+    asked: Asked,
 }
 
 /// What a stream is asked to play: the two cells the streamer reads.
 struct Asked {
     looping: ControlCell<Option<Loop>>,
     direction: ControlCell<PlayDirection>,
-}
-
-impl tutti_rt::Reclaim for Asked {
-    fn reclaim(&self) -> usize {
-        self.looping.reclaim() + self.direction.reclaim()
-    }
 }
 
 impl<F: RingFloat> std::fmt::Debug for StreamHandle<F> {
@@ -141,7 +134,7 @@ impl<F: RingFloat> StreamHandle<F> {
             underruns: AtomicU64::new(0),
             file,
             control,
-            asked: Arc::new(Asked { looping, direction }),
+            asked: Asked { looping, direction },
         }
     }
 
@@ -217,8 +210,8 @@ impl<F: RingFloat> StreamHandle<F> {
     /// the change reads the new loop from the start of its render.
     ///
     /// The session writes it (`sampler.looping()`); a host driving a stream by
-    /// hand publishes into it, from the control thread, and reclaims it
-    /// ([`reclaim`](Self::reclaim)).
+    /// hand publishes into it, from the control thread. The owner's collector
+    /// adopts it ([`Adopt`](tutti_rt::Adopt)) and frees what a publish retires.
     #[must_use]
     pub fn looping_cell(&self) -> &ControlCell<Option<Loop>> {
         &self.asked.looping
@@ -236,22 +229,16 @@ impl<F: RingFloat> StreamHandle<F> {
     pub fn direction_cell(&self) -> &ControlCell<PlayDirection> {
         &self.asked.direction
     }
+}
 
-    /// Frees the loops and directions the control side replaced and no
-    /// streamer cycle holds. Control thread, from the owner's tick: the session
-    /// calls it for a stream it opened ([`reclaimer`](Self::reclaimer)); a caller
-    /// without a session calls it on its own tick.
-    pub fn reclaim(&self) -> usize {
-        tutti_rt::Reclaim::reclaim(&*self.asked)
-    }
-
-    /// This handle's [`reclaim`](Self::reclaim), held weakly: it upgrades for
-    /// as long as the handle lives and not after, so a holder of many keeps
-    /// no cell of a stream that ended. The session keeps one per stream it opens.
-    #[must_use]
-    pub fn reclaimer(&self) -> std::sync::Weak<dyn tutti_rt::Reclaim + Send + Sync> {
-        let asked: Arc<dyn tutti_rt::Reclaim + Send + Sync> = self.asked.clone();
-        Arc::downgrade(&asked)
+/// Adopts the loop and direction cells the stream is asked through, which the
+/// streamer and the stream's voice read: the session does where it opens the
+/// stream, and a voice node's published entries of the same cells adopt them
+/// again into the same collector, which changes nothing.
+impl<F: RingFloat> tutti_rt::Adopt for StreamHandle<F> {
+    fn adopt(&self, collector: &mut tutti_rt::Collector) {
+        self.asked.looping.adopt(collector);
+        self.asked.direction.adopt(collector);
     }
 }
 

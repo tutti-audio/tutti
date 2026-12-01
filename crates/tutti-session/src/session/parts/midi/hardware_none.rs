@@ -31,11 +31,6 @@ impl Hardware {
     /// No policy cell.
     pub(crate) fn provide_values(&self, _: &ValueTable) {}
 
-    /// No inlet to scan.
-    pub(crate) fn reclaim(&self) -> usize {
-        0
-    }
-
     /// No device to step.
     pub(crate) fn poll<F: Float>(
         &mut self,

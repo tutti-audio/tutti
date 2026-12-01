@@ -159,7 +159,8 @@ impl<F: SamplerFloat, D: VoiceDrive> VoiceNodeConfig<F, D> {
         (self.play, window, self.steering)
     }
 
-    /// A streamed config's stream, whose cells the controls sweep.
+    /// A streamed config's stream (tests).
+    #[cfg(test)]
     pub(crate) fn stream(&self) -> Option<Arc<Mutex<StreamHandle<F>>>> {
         match &self.form {
             Form::Streamed { stream, .. } => Some(Arc::clone(stream.arc())),

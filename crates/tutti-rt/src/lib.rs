@@ -79,7 +79,9 @@
 //!   still read it.
 //! - [`Publisher`] / [`Loan`] / [`Reader`] — the publish cell, re-exported from
 //!   `arc-lend`: a control thread publishes non-scalar state, the audio thread
-//!   only borrows it.
+//!   only borrows it. The owner's [`Collector`] adopts every cell where it is
+//!   built ([`Adopt`]) and frees it on the owner's control-side tick, once the
+//!   readers are gone, so a reader is never the last owner.
 //!
 //! **The parallel executor**
 //!
@@ -182,6 +184,7 @@ mod handoff;
 mod parker;
 // `id!` is `#[macro_export]`ed: the one way any crate writes an id, used as
 // `tutti_rt::id!`.
+mod adopt;
 mod atomic_cell;
 mod bells;
 mod blocking;
@@ -207,6 +210,7 @@ mod sync;
 mod task_graph;
 mod vec;
 
+pub use adopt::Adopt;
 pub use atomic_cell::{AtomicCell, AtomicWord};
 #[cfg(loom)]
 pub use bells::Ticker;
@@ -254,7 +258,7 @@ pub use vec::RtVec;
 // thread publishes, the audio thread only borrows (`Loan`), so it never frees.
 // The external `arc-lend` crate, which names nothing of tutti's; re-exported here
 // so the engine spells it `tutti_rt::Publisher`.
-pub use arc_lend::{Loan, Publisher, Reader};
+pub use arc_lend::{Collector, Loan, Publisher, Reader};
 
 #[cfg(test)]
 mod error_bounds {

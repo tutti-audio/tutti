@@ -53,6 +53,10 @@ pub struct ClapController {
     pub(crate) reported: ReportDrain,
     /// What the ring refused, counted by the Processor.
     pub(crate) reports_dropped: Arc<AtomicU64>,
+    /// Adopts the ranges' and the pool's cells where the Controller is built;
+    /// [`reclaim`](Self::reclaim) is its tick. Last, so it drops after the
+    /// plugin.
+    collector: tutti_rt::Collector,
     _not_sync: PhantomData<Cell<()>>,
 }
 
@@ -72,6 +76,9 @@ impl ClapController {
         pools: Publisher<PoolCell>,
         (reported, reports_dropped): (ReportDrain, Arc<AtomicU64>),
     ) -> Self {
+        let mut collector = tutti_rt::Collector::new();
+        tutti_rt::Adopt::adopt(&ranges, &mut collector);
+        tutti_rt::Adopt::adopt(&pools, &mut collector);
         Self {
             loaded: Some(loaded),
             edits,
@@ -79,6 +86,7 @@ impl ClapController {
             pools,
             reported,
             reports_dropped,
+            collector,
             _not_sync: PhantomData,
         }
     }
@@ -186,8 +194,7 @@ impl ClapController {
 
     /// Lets the parameter ranges' and the pool's retired values go.
     pub(crate) fn reclaim(&mut self) {
-        self.ranges.reclaim();
-        self.pools.reclaim();
+        let _ = self.collector.tick();
     }
 }
 

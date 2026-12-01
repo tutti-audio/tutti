@@ -1305,7 +1305,7 @@ fn a_range_published_while_blocks_render_is_allocation_free() {
     let transport = TransportPosition::default();
     let mut out = vec![0.0f32; 256];
     let stop = AtomicBool::new(false);
-    let ed = std::thread::scope(|scope| {
+    let mut ed = std::thread::scope(|scope| {
         let control = scope.spawn(|| {
             let mut ed = ed;
             let mut k = 0u32;

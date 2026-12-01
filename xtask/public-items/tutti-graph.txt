@@ -522,7 +522,6 @@ fn exec::pool::WorkerPoolBuilder::start_handler
 fn exec::pool::WorkerPoolBuilder::thread_name
 fn exec::published::ErasedPublished::cell
 fn exec::published::ErasedPublished::kind_name
-fn exec::published::ErasedPublished::reclaim
 fn exec::published::PublishedCell::detached
 fn exec::published::PublishedCell::lend
 fn exec::published::PublishedCell::new
@@ -621,6 +620,7 @@ fn node::Cx::transport_at
 fn node::NodeParts::new
 fn node::NodeParts::params
 fn node::NodeParts::published
+fn node::NodeParts::reclaimer
 fn node::NodeParts::settings
 fn node::Prepare::max_block
 fn node::Prepare::new

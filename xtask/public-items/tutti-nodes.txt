@@ -38,14 +38,12 @@ fn automation::control_lane::ForeignLaneConfig::knob
 fn automation::control_lane::ForeignLaneConfig::new
 fn automation::control_lane::ForeignLaneControls::lane
 fn automation::control_lane::ForeignLaneControls::publish_range
-fn automation::control_lane::ForeignLaneControls::reclaim
 fn automation::control_lane::ForeignLaneControls::store
 fn automation::control_lane::ForeignLaneControls::value
 fn automation::control_lane::LaneControls::blocks_thinned
 fn automation::control_lane::LaneControls::blocks_truncated
 fn automation::control_lane::LaneControls::program
 fn automation::control_lane::LaneControls::publish
-fn automation::control_lane::LaneControls::reclaim
 fn automation::control_lane::LaneControls::resync
 fn automation::control_lane::LaneControls::value
 fn automation::control_lane::UnitLaneConfig::knob

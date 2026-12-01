@@ -259,6 +259,11 @@ pub(super) struct Streams<F: RingFloat> {
     records: Vec<Record<F>>,
     /// What the last step asked of the driver.
     effects: Vec<Effect>,
+    /// Adopts each ring's control cell where its record joins the table, and
+    /// frees what the streamer's publishes retired once no block lends it
+    /// ([`tick`](Self::tick)); the streamer is the cell's only publisher and its
+    /// cycle the tick. Last, so it drops after the records.
+    collector: tutti_rt::Exclusive<tutti_rt::Collector>,
 }
 
 impl<F: RingFloat> Streams<F> {
@@ -266,6 +271,7 @@ impl<F: RingFloat> Streams<F> {
         Self {
             records: Vec::new(),
             effects: Vec::with_capacity(2),
+            collector: tutti_rt::Exclusive::new(tutti_rt::Collector::new()),
         }
     }
 
@@ -299,6 +305,12 @@ impl<F: RingFloat> Streams<F> {
         &mut self.records
     }
 
+    /// Frees every ring's retired controls, whether or not this cycle publishes
+    /// one. A lock and a length check per ring when nothing is retired.
+    pub(super) fn tick(&mut self) {
+        let _ = self.collector.get_mut().tick();
+    }
+
     /// Removes every stream whose work panicked: dropping its record frees its
     /// region, and its fault (already published) is what its handle reads.
     pub(super) fn reap(&mut self) {
@@ -325,6 +337,10 @@ pub(super) fn step<F: RingFloat>(streams: &mut Streams<F>, cmd: Cmd<F>) -> &[Eff
             // Minted once: a duplicate never happens, and is dropped (and
             // freed) rather than shadowing the stream already held.
             if streams.position(record.id()).is_none() {
+                tutti_rt::Adopt::adopt(
+                    &record.out.ring().control_cell(),
+                    streams.collector.get_mut(),
+                );
                 streams.records.push(*record);
             }
         }

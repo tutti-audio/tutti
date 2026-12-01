@@ -54,7 +54,7 @@ use crate::node::time::Offset;
 use crate::node::time::{Env, TransportPosition};
 use crate::node::wake::Wake;
 use tutti_buffers::Float;
-use tutti_rt::Reclaim;
+use tutti_rt::{Adopt, Reclaim};
 
 use crate::exec::published::{ErasedPublished, HasPublished, Published, PublishedKind};
 use tutti_units::PlayReading;
@@ -757,9 +757,13 @@ pub struct NodeParts<C, F: Float = f32> {
     pub fork: Option<Box<dyn ForkSource<F>>>,
     /// The node's params by address; `None` for a node with none.
     pub params: Option<ParamSet>,
-    /// What frees the values the node's own unpublished cells retired; `None`
-    /// for a node whose every cell is a published entry (the session sweeps
-    /// those itself).
+    /// The node's own unpublished cells, which the owner's collector adopts
+    /// where the node enters; `None` for a node whose every cell is a
+    /// published entry (adopted through [`published`](Self::published)).
+    pub cells: Option<Box<dyn Adopt + Send>>,
+    /// The node's control-side upkeep beyond freeing (what the session runs on
+    /// every tick for as long as the node is in); `None` for the node whose
+    /// cells are all there is.
     pub reclaimer: Option<Box<dyn Reclaim + Send>>,
     /// The node's published values, one per cell, each under its kind; empty
     /// for a node that publishes nothing.
@@ -770,15 +774,16 @@ pub struct NodeParts<C, F: Float = f32> {
 }
 
 impl<C, F: Float> NodeParts<C, F> {
-    /// The unit, its controls, its fork source and what frees what its
-    /// unpublished cells retired (`None` when every cell is published), each
-    /// stated by the caller. No params until [`params`](Self::params) says so.
+    /// The unit, its controls, its fork source and its unpublished cells
+    /// (`None` when every cell is published), each stated by the caller. No
+    /// params until [`params`](Self::params) says so.
     ///
-    /// The reclaimer is a clone of the node's controls (or of the cells they
-    /// hold) that are not published entries; the session runs it on every
-    /// update, on the control thread, for as long as the node is in, after it
-    /// has swept the node's published entries. A call that leaves it out does
-    /// not compile:
+    /// `cells` is a clone of the node's controls (or of the cells they hold)
+    /// that are not published entries; the session adopts each into its
+    /// collector once, on the control thread, where the node enters, and the
+    /// collector's tick frees what they retire for as long as the node is in.
+    /// A cell is adopted once: the node's published entries are not repeated
+    /// here. A call that leaves it out does not compile:
     ///
     /// ```compile_fail,E0061
     /// # use tutti_graph::{Node, NodeParts};
@@ -791,14 +796,15 @@ impl<C, F: Float> NodeParts<C, F> {
         node: Box<dyn Node<F>>,
         controls: C,
         fork: Option<Box<dyn ForkSource<F>>>,
-        reclaimer: Option<Box<dyn Reclaim + Send>>,
+        cells: Option<Box<dyn Adopt + Send>>,
     ) -> Self {
         Self {
             node,
             controls,
             fork,
             params: None,
-            reclaimer,
+            cells,
+            reclaimer: None,
             published: Vec::new(),
             settings: Vec::new(),
         }
@@ -812,6 +818,14 @@ impl<C, F: Float> NodeParts<C, F> {
         self
     }
 
+    /// The node's upkeep on the owner's tick, beyond what its collector
+    /// frees ([`Reclaim`]): a clone of the node's controls.
+    #[must_use]
+    pub fn reclaimer(mut self, reclaimer: Box<dyn Reclaim + Send>) -> Self {
+        self.reclaimer = Some(reclaimer);
+        self
+    }
+
     /// The node's settings: what a session's key sets and reads them through.
     #[must_use]
     pub fn settings(mut self, settings: Vec<ErasedSetting>) -> Self {
@@ -821,11 +835,10 @@ impl<C, F: Float> NodeParts<C, F> {
 
     /// The node's published value of the kind `K`, read and replaced through
     /// `cell`, whose value is `K::Value`. `N` is the node that declares the
-    /// kind ([`HasPublished`]). Whoever takes the parts sweeps the cell
-    /// ([`ErasedPublished::reclaim`]) on its control-side tick, with the
-    /// node's other entries: the session does on every update, and a caller
-    /// that inserts through an [`Editor`](crate::Editor) alone sweeps the
-    /// entries itself. It is not the reclaimer's.
+    /// kind ([`HasPublished`]). Whoever takes the parts adopts the cell
+    /// ([`ErasedPublished`] is an [`Adopt`]) into its collector, with the
+    /// node's other entries: the session does where the node enters. It is
+    /// not part of [`cells`](Self::cells).
     #[must_use]
     pub fn published<N: HasPublished<K>, K: PublishedKind>(
         mut self,

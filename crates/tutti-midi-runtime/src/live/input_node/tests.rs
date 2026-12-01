@@ -43,13 +43,15 @@ fn a_host_with_no_mode_leaves_the_default_and_a_lent_mode_starts_the_node_in_it(
 /// **A request the node held across the next `set_mpe_profile` is freed by
 /// the next `reclaim`**, with no further publish.
 #[test]
-fn reclaim_frees_a_request_a_block_held_across_the_next() {
+fn a_tick_frees_a_request_a_block_held_across_the_next() {
     let mut node = NodeConfig::<f32>::build(&MidiInputConfig::new(), &HostValues::new());
     let controls = MidiInputControls {
         request: node.mpe_request_cell.clone(),
         serial: Arc::clone(&node.request_serial),
         dropped: node.dropped_reader.clone(),
     };
+    let mut collector = tutti_rt::Collector::new();
+    tutti_rt::Adopt::adopt(&controls, &mut collector);
     {
         // A block in progress across the request.
         let _held = node.mpe_request.lend();
@@ -65,8 +67,8 @@ fn reclaim_frees_a_request_a_block_held_across_the_next() {
         );
     }
     assert_eq!(controls.request.retired_len(), 1, "pinned until a scan");
-    assert_eq!(tutti_rt::Reclaim::reclaim(&controls), 0);
-    assert_eq!(controls.request.retired_len(), 0, "freed by the reclaim");
+    assert_eq!(collector.tick().total(), 0);
+    assert_eq!(controls.request.retired_len(), 0, "freed by the tick");
 }
 
 const NODE: NodeKey = NodeKey(1);

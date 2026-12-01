@@ -50,7 +50,7 @@ use tutti_nodes::automation::{
 use tutti_nodes::{
     EnvelopeFollowerConfig, EnvelopeFollowerNode, NoteEnvelopeConfig, NoteEnvelopeNode,
 };
-use tutti_rt::ParamCell;
+use tutti_rt::{Adopt, Collector, Exclusive, ParamCell};
 use tutti_units::{At, LineRange, Normalized, ParamAddr, ParamId, ParamRange, PlayReading};
 
 use super::lower::{Drive, Feed, LanePlan, Lowered, Refusal, Resolved, SourcePlan, lower};
@@ -90,13 +90,15 @@ impl Controls {
             Self::Foreign(c) => c.lane(),
         }
     }
+}
 
-    /// Frees what the lane's cells hold retired: its programs, and a plugin
-    /// lane's ranges.
-    fn reclaim(&self) -> usize {
+impl Adopt for Controls {
+    /// Adopts what the lane's cells hold: its program, and a plugin lane's
+    /// range.
+    fn adopt(&self, collector: &mut Collector) {
         match self {
-            Self::Lane(c) => c.reclaim(),
-            Self::Foreign(c) => c.reclaim(),
+            Self::Lane(c) => c.adopt(collector),
+            Self::Foreign(c) => c.adopt(collector),
         }
     }
 }
@@ -143,6 +145,10 @@ pub(crate) struct Derived {
     /// Resyncs the editor refused for good and that were dropped.
     resyncs_dropped: u64,
     seen: Option<Seen>,
+    /// Adopts each lane's cells where [`build_lane`] makes the lane, and frees
+    /// what a publish retired on [`reclaim`](Self::reclaim)'s tick. A lane the
+    /// declarations drop leaves its cells here until its node's readers are gone.
+    collector: Exclusive<Collector>,
 }
 
 impl Derived {
@@ -183,11 +189,8 @@ impl Derived {
     /// how many are still held. A lane republished once and then left alone
     /// would otherwise keep a program a block held across that publish until
     /// the lane is published again. Control thread, once per tick.
-    pub(crate) fn reclaim(&self) -> usize {
-        self.lanes
-            .values()
-            .map(|lane| lane.controls.reclaim())
-            .sum()
+    pub(crate) fn reclaim(&mut self) -> usize {
+        self.collector.get_mut().tick().total()
     }
 
     /// Sources owed a resync.
@@ -440,7 +443,9 @@ impl Derived {
             }
             owe_resyncs(&mut self.owed, compiled, None, program);
             let key = keys.lanes[&target];
-            self.lanes.insert(target, build_lane(editor, key, plan));
+            let lane = build_lane(editor, key, plan);
+            lane.controls.adopt(self.collector.get_mut());
+            self.lanes.insert(target, lane);
             *commit = true;
         }
 

@@ -26,7 +26,7 @@
 use std::sync::{Arc, MutexGuard, Weak};
 
 use tutti_music::MeterMap;
-use tutti_rt::{Loan, Mutex, Publisher, Reader};
+use tutti_rt::{Adopt, Collector, Loan, Mutex, Publisher, Reader};
 
 /// What a following node reads: the project's meter, or none (the node then
 /// reads 4/4 from bar 0).
@@ -121,25 +121,6 @@ impl ProjectMeter {
         });
     }
 
-    /// Frees the meters the transport and every following slot have let go
-    /// of since the last publish (a meter a block still held when
-    /// [`set_meter`](Self::set_meter) replaced it), without publishing.
-    /// Returns how many are still held. Control thread: a host calls it
-    /// every tick (a session does, in its `Reclaim` phase); with nothing
-    /// retired it is a lock and a length check per cell.
-    pub fn reclaim(&self) -> usize {
-        let mut state = self.state();
-        let mut pinned = self.0.cell.reclaim();
-        state.followers.retain(|follower| match follower.upgrade() {
-            Some(slot) => {
-                pinned += slot.cell.reclaim();
-                true
-            }
-            None => false,
-        });
-        pinned
-    }
-
     /// The meter last published. Control side: the cell's own value as an
     /// owning handle ([`Publisher::current`]), never a lend.
     pub fn current(&self) -> Arc<MeterMap> {
@@ -191,6 +172,14 @@ impl ProjectMeter {
             .iter()
             .filter(|f| f.strong_count() > 0)
             .count()
+    }
+}
+
+impl Adopt for ProjectMeter {
+    /// Adopts the transport's cell. A following slot's cell is its own
+    /// ([`TimeSignatureSlot`] is an `Adopt`), adopted by the owner of its node.
+    fn adopt(&self, collector: &mut Collector) {
+        self.0.cell.adopt(collector);
     }
 }
 
@@ -278,15 +267,6 @@ impl TimeSignatureSlot {
         self.0.cell.publish(Arc::new(None));
     }
 
-    /// Frees what the slot's node has let go of since the last publish into
-    /// it, without publishing; returns how many values are still held.
-    /// Control thread. A followed slot is swept by its meter's
-    /// [`ProjectMeter::reclaim`]; this is for one that follows nothing (an
-    /// [`unfollow`](Self::unfollow) retired the meter it read).
-    pub fn reclaim(&self) -> usize {
-        self.0.cell.reclaim()
-    }
-
     /// The project meter followed, if any. Control side: a lock, never a read
     /// of the node's cell.
     pub fn following(&self) -> Option<ProjectMeter> {
@@ -312,6 +292,14 @@ impl TimeSignatureSlot {
             reader: self.0.cell.reader(),
             cell: self.0.cell.clone(),
         }
+    }
+}
+
+impl Adopt for TimeSignatureSlot {
+    /// Adopts the slot's cell, which every handle of the slot shares: the
+    /// owner of the node that follows it does, once.
+    fn adopt(&self, collector: &mut Collector) {
+        self.0.cell.adopt(collector);
     }
 }
 
@@ -443,15 +431,18 @@ mod tests {
     }
 
     /// **A meter a block still held when `set_meter` replaced it is freed by
-    /// the next `reclaim`**, with no further publish: in the metronome's cell
-    /// and in a following slot's.
+    /// the collector's next tick**, with no further publish: in the
+    /// metronome's cell and in a following slot's.
     #[test]
-    fn reclaim_frees_a_meter_a_block_held_across_its_replacement() {
+    fn a_tick_frees_a_meter_a_block_held_across_its_replacement() {
         let old = meter_of(3);
         let gone = Arc::downgrade(&old);
         let project = ProjectMeter::new(MeterMap::clone(&old));
         project.set_meter(old);
         let slot = TimeSignatureSlot::following_meter(Some(project.clone()));
+        let mut collector = Collector::new();
+        project.adopt(&mut collector);
+        slot.adopt(&mut collector);
         let (mut metronome, mut node) = (project.reader(), slot.reader());
         {
             // A block in progress on each reader across the replacement.
@@ -460,8 +451,8 @@ mod tests {
             assert_eq!(held.0.changes()[0].signature, TimeSignature::of(3, 4));
         }
         assert!(gone.upgrade().is_some(), "retired, pinned until a scan");
-        assert_eq!(project.reclaim(), 0);
-        assert!(gone.upgrade().is_none(), "freed by the reclaim");
+        assert_eq!(collector.tick().total(), 0);
+        assert!(gone.upgrade().is_none(), "freed by the tick");
 
         // A slot that stops following: `unfollow` retires what its node held.
         let old = meter_of(7);
@@ -474,7 +465,7 @@ mod tests {
         // Only the slot's retired value holds it now.
         drop((project, metronome));
         assert!(gone.upgrade().is_some());
-        assert_eq!(slot.reclaim(), 0);
-        assert!(gone.upgrade().is_none(), "freed by the slot's reclaim");
+        assert_eq!(collector.tick().total(), 0);
+        assert!(gone.upgrade().is_none(), "freed by the slot's tick");
     }
 }

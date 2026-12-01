@@ -251,7 +251,7 @@ struct GraphRender<F: Float> {
     /// What dates each call the clock publishes.
     dates: DateKeeper,
     /// The main output of the plan the last block rendered, for the control side to
-    /// retire the older main outputs' folds by ([`OutputControl::reclaim`]).
+    /// retire the older main outputs' folds by ([`OutputControl::retire`]).
     installed: Arc<AtomicU64>,
     /// The width of the device the last block rendered into
     /// ([`OutputControl::set_routing`] checks the new routing against it).
@@ -262,7 +262,7 @@ struct GraphRender<F: Float> {
     routing: RoutingRun,
     /// The newest routing generation this thread has finished fading from or
     /// cut, for the control side to drop its `previous` table by
-    /// ([`OutputControl::reclaim`]).
+    /// ([`OutputControl::retire`]).
     routing_ended: Arc<AtomicU64>,
 }
 
@@ -616,13 +616,6 @@ impl<F: Float> Engine<F> {
     /// folds this engine lends.
     pub fn output_control(&self) -> OutputControl<F> {
         self.output.clone()
-    }
-
-    /// Frees the folds [`support_output`](Self::support_output) replaced that a block
-    /// held at the time, and returns how many are still pinned. Control side;
-    /// cheap when nothing is retired.
-    pub fn reclaim(&self) -> usize {
-        self.output.reclaim()
     }
 
     /// The block capacity: the largest `MaxBlock` the editor may re-prepare
@@ -2550,7 +2543,7 @@ mod tests {
                     }
                     Err(e) => panic!("{e}"),
                 }
-                let _ = control.reclaim();
+                control.retire();
             }
             done.store(true, Ordering::Release);
             audio.join().unwrap()
@@ -2626,7 +2619,7 @@ mod tests {
         ed.declare_main_output(ed.spec().main_output, id).unwrap();
         ed.commit().unwrap();
         let _ = first_frame(&engine, 2);
-        let _ = control.reclaim();
+        control.retire();
         control
             .publish_main_output(id.next(), ChannelSet::default_for(stereo), stereo)
             .unwrap();
@@ -2645,7 +2638,7 @@ mod tests {
         let control = engine.output_control();
         let before = control.cell().current();
         for _ in 0..4 {
-            let _ = control.reclaim();
+            control.retire();
         }
         assert!(Arc::ptr_eq(&before, &control.cell().current()));
     }
@@ -3023,17 +3016,19 @@ mod tests {
         let old = ed.spec().main_output_id;
         let new = declare(&mut ed, &control, ChannelSet::default_for(stereo), stereo).unwrap();
         // Committed and published, not yet rendered: both main outputs are held.
-        let _ = control.reclaim();
+        control.retire();
         assert!(control.has_fold(old, stereo) && control.has_fold(new, stereo));
         // The new plan's first block.
         let _ = first_frame(&engine, 2);
-        let _ = control.reclaim();
+        control.retire();
         assert!(
             !control.has_fold(old, stereo),
             "the old main output is gone"
         );
         assert!(control.has_fold(new, stereo));
-        assert_eq!(control.reclaim(), 0, "nothing is left pinned");
+        let mut collector = tutti_rt::Collector::new();
+        tutti_rt::Adopt::adopt(&control, &mut collector);
+        assert_eq!(collector.tick().total(), 0, "nothing is left pinned");
     }
 
     /// One channel of constant 1.0.
@@ -3289,7 +3284,7 @@ mod tests {
                 "frame {k}: {frame:?} against {want:?}"
             );
         }
-        let _ = control.reclaim();
+        control.retire();
         assert!(
             control.cell().current().previous().is_none(),
             "the cut table is not kept"
@@ -3312,16 +3307,18 @@ mod tests {
         };
         let n = declick_frames(SampleRate::SR_48K).get();
         let _ = render_four(&engine, n / 2);
-        let _ = control.reclaim();
+        control.retire();
         assert!(
             control.cell().current().previous().is_some(),
             "held while the fade runs"
         );
         let _ = render_four(&engine, n);
-        let _ = control.reclaim();
+        control.retire();
         assert!(control.cell().current().previous().is_none());
         let _ = render_four(&engine, 8);
-        assert_eq!(control.reclaim(), 0, "nothing is left pinned");
+        let mut collector = tutti_rt::Collector::new();
+        tutti_rt::Adopt::adopt(&control, &mut collector);
+        assert_eq!(collector.tick().total(), 0, "nothing is left pinned");
         assert!(previous.upgrade().is_none(), "the replaced table is freed");
     }
 
@@ -3349,7 +3346,7 @@ mod tests {
             .expect("the routing places the main outputs");
         assert!(control.cell().current().previous().is_some());
         let _ = first_frame(&engine, 2);
-        let _ = control.reclaim();
+        control.retire();
         assert!(control.cell().current().previous().is_none(), "width 0");
         // Five buses into three outputs have no fold, and a routing that
         // cannot place them is refused; a device statement fades all the same.
@@ -3376,7 +3373,7 @@ mod tests {
         assert!(!control.has_fold(MainOutputId::GENESIS, ChannelLayout::from(3u16)));
         assert!(control.cell().current().previous().is_some());
         let _ = first_frame(&engine, 3);
-        let _ = control.reclaim();
+        control.retire();
         assert!(control.cell().current().previous().is_none(), "no fold");
     }
 
@@ -3547,20 +3544,22 @@ mod tests {
         // Frames 0..8, 8..16 and 16..24: the third ends the 20-frame fade.
         for block in 0..2 {
             let _ = block_with(&engine, 2, || {});
-            let _ = control.reclaim();
+            control.retire();
             assert!(
                 control.has_fold(old, stereo),
                 "the old main output is folded until the fade ends (block {block})"
             );
         }
         let _ = block_with(&engine, 2, || {});
-        let _ = control.reclaim();
+        control.retire();
         assert!(
             !control.has_fold(old, stereo),
             "the old main output is gone"
         );
         assert!(control.has_fold(new, stereo));
-        assert_eq!(control.reclaim(), 0, "nothing is left pinned");
+        let mut collector = tutti_rt::Collector::new();
+        tutti_rt::Adopt::adopt(&control, &mut collector);
+        assert_eq!(collector.tick().total(), 0, "nothing is left pinned");
         // The editor learns the fade is over and compiles the old channels away.
         let _ = ed.collect();
         assert!(ed.finish_fades(), "the fade's end is reported once");
@@ -3795,6 +3794,8 @@ mod tests {
         let loan_holder = &engine.folds;
         let mut reader = loan_holder.borrow_mut();
         let loan = reader.lend();
+        let mut collector = tutti_rt::Collector::new();
+        tutti_rt::Adopt::adopt(&control, &mut collector);
         control
             .publish_main_output(
                 ed.spec().main_output_id.next(),
@@ -3802,9 +3803,13 @@ mod tests {
                 ChannelLayout::from(6u16),
             )
             .unwrap();
-        assert_eq!(control.reclaim(), 1, "the set the block holds is pinned");
+        assert_eq!(
+            collector.tick().total(),
+            1,
+            "the set the block holds is pinned"
+        );
         drop(loan);
-        assert_eq!(control.reclaim(), 0);
+        assert_eq!(collector.tick().total(), 0);
     }
 
     /// A declaration the device cannot take is refused and publishes nothing:

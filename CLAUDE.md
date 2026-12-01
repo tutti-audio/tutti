@@ -195,12 +195,15 @@ std only. A rule the compiler already enforces is not a gate.
 - Non-scalar state reaches the audio thread through `tutti_rt::{Publisher, Reader, Loan}`;
   scalars use `Param<U>`. Nothing the audio thread reads is an `ArcSwap`.
 - The audio thread never holds an owning handle to published state and never frees it.
-  `publish` and `reclaim` are control-thread only.
+  `publish` and `Collector::tick` are control-thread only.
 - Register a `Reader` on the control side where the reader is built, and store it in the
   node. Lend once per block (once per segment where a commit can install mid-block),
   never per sample, and never keep a `Loan` across blocks.
-- Every cell's publisher calls `reclaim()` on a control-side tick it already has; a new
-  cell joins its owner's sweep in the same change.
+- Every cell is adopted by its owner's `tutti_rt::Collector` where it is built
+  (`Collector::adopt`, through `tutti_rt::Adopt`); the owner's control-side tick calls
+  `Collector::tick`. The collector outlives the audio thread, so a reader is never the
+  last owner of a cell (arc-lend#13 tracks making this unconditional). A cell has one
+  adopter: a second one panics, named, on the control side.
 
 ### Work off the audio thread
 

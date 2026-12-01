@@ -161,11 +161,8 @@ impl<F: RingFloat> StreamerCycle<F> {
 
         // Every ring's retired controls, whether or not this cycle publishes
         // one: the streamer is their only publisher, and its cycle is the
-        // control-side tick they get. A lock and a length check per ring
-        // when nothing is retired.
-        for record in self.local.streams.records() {
-            record.out.ring().reclaim_control();
-        }
+        // control-side tick they get.
+        self.local.streams.tick();
 
         // Idle is "no stream is live", not "no stream is open": a table
         // holding only an opening or a faulted record has nothing to refill.

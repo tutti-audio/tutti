@@ -24,8 +24,8 @@ use tutti_tempo::TempoMap;
 ///   of a node holding one clones it where the node is forked.
 ///
 /// The publisher is the session's [`TransportSettings`](super::TransportSettings)
-/// (`set_tempo_map`, `set_tempo`), whose `reclaim_tempo` sweeps the cell; a
-/// reader adds nothing to that sweep.
+/// (`set_tempo_map`, `set_tempo`), which the owner's collector adopts; a
+/// reader adds nothing to that.
 ///
 /// A reader of a *fixed* map ([`fixed`](Self::fixed)) has no session: nothing
 /// republishes it, so it reads the map it was made with for as long as it

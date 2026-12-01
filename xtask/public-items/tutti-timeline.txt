@@ -72,7 +72,6 @@ fn project_meter::ProjectMeter::current
 fn project_meter::ProjectMeter::new
 fn project_meter::ProjectMeter::ptr_eq
 fn project_meter::ProjectMeter::reader
-fn project_meter::ProjectMeter::reclaim
 fn project_meter::ProjectMeter::set_meter
 fn project_meter::TimeSignatureSlot::cell
 fn project_meter::TimeSignatureSlot::follow
@@ -80,7 +79,6 @@ fn project_meter::TimeSignatureSlot::following
 fn project_meter::TimeSignatureSlot::following_meter
 fn project_meter::TimeSignatureSlot::is_following
 fn project_meter::TimeSignatureSlot::reader
-fn project_meter::TimeSignatureSlot::reclaim
 fn project_meter::TimeSignatureSlot::unfollow
 fn project_meter::TimeSignatureSlotReader::lend
 fn render_graph
@@ -89,8 +87,6 @@ fn settings::TransportSettings::is_paused
 fn settings::TransportSettings::meter_map
 fn settings::TransportSettings::new
 fn settings::TransportSettings::project_meter
-fn settings::TransportSettings::reclaim_meter
-fn settings::TransportSettings::reclaim_tempo
 fn settings::TransportSettings::segment_generation
 fn settings::TransportSettings::set_tempo
 fn settings::TransportSettings::set_tempo_map

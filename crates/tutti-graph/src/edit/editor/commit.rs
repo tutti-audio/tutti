@@ -478,11 +478,16 @@ impl<F: Float> Editor<F> {
         let plan = Arc::new(plan);
         for &key in units.keys() {
             let declared = plan.unit(key).map_or(ParamPorts::NONE, |u| u.shape.params);
-            self.entries.stage_cells(key, declared, &self.values);
+            self.entries
+                .stage_cells(key, declared, &self.values, self.collector.get_mut());
         }
-        let gains = self
-            .gains
-            .for_plan(&plan, &self.spec, &self.values, bus_weights);
+        let gains = self.gains.for_plan(
+            &plan,
+            &self.spec,
+            &self.values,
+            bus_weights,
+            self.collector.get_mut(),
+        );
         let entries = &self.entries;
         let params = |key: NodeKey, ports: usize, max: usize| entries.param_state(key, ports, max);
         let modes = |key: NodeKey| entries.mode_state(key, &plan);

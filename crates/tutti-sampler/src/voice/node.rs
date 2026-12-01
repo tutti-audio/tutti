@@ -693,10 +693,10 @@ mod tests {
     use tutti_buffers::Mono;
     use tutti_units::{Beat, SampleRate};
 
-    /// A window the node held across the next publish is freed by the next
-    /// `reclaim`, with no further publish.
+    /// A window the node held across the next publish is freed by the
+    /// collector's next tick, with no further publish.
     #[test]
-    fn reclaim_frees_a_window_a_block_held_across_the_next() {
+    fn a_tick_frees_a_window_a_block_held_across_the_next() {
         let wave = Arc::new(tutti_buffers::Wave::from_mono(
             SampleRate::SR_48K,
             Mono::new(&[0.0; 64]),
@@ -704,6 +704,8 @@ mod tests {
         let source = placed_config(wave, VoiceWindow::from(Beat::new(0.0)));
         let (mut node, controls) = voice_node(source, Playback::default()).controlled();
         let window = controls.window_cell().expect("a placed voice has a window");
+        let mut collector = tutti_rt::Collector::new();
+        tutti_rt::Adopt::adopt(window, &mut collector);
         {
             // A block in progress across the move.
             let Driven::Placed(reader, _) = &mut node.driven else {
@@ -713,28 +715,30 @@ mod tests {
             window.publish(VoiceWindow::from(Beat::new(1.0)));
         }
         assert_eq!(window.retired_len(), 1, "pinned until a scan");
-        assert_eq!(window.reclaim(), 0);
-        assert_eq!(window.retired_len(), 0, "freed by the reclaim");
+        let _ = collector.tick();
+        assert_eq!(window.retired_len(), 0, "freed by the tick");
     }
 
-    /// A speed the node held across the next publish is freed by the next
-    /// `reclaim`, with no further publish.
+    /// A speed the node held across the next publish is freed by the
+    /// collector's next tick, with no further publish.
     #[test]
-    fn reclaim_frees_a_speed_a_block_held_across_the_next() {
+    fn a_tick_frees_a_speed_a_block_held_across_the_next() {
         let wave = Arc::new(tutti_buffers::Wave::from_mono(
             SampleRate::SR_48K,
             Mono::new(&[0.0; 64]),
         ));
         let (mut node, controls) = voice_node(free_config(wave), Playback::default()).controlled();
         let speed = controls.speed_cell();
+        let mut collector = tutti_rt::Collector::new();
+        tutti_rt::Adopt::adopt(speed, &mut collector);
         {
             // A block in progress across the move.
             let _held = node.speed.lend();
             speed.publish(PlaybackRate::of(2.0));
         }
         assert_eq!(speed.retired_len(), 1, "pinned until a scan");
-        assert_eq!(speed.reclaim(), 0);
-        assert_eq!(speed.retired_len(), 0, "freed by the reclaim");
+        let _ = collector.tick();
+        assert_eq!(speed.retired_len(), 0, "freed by the tick");
     }
 
     /// **A node's ring-out follows what can still steer it.** A placed voice

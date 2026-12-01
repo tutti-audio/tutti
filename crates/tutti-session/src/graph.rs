@@ -6,7 +6,7 @@
 //!
 //! | `Graph` | the editor |
 //! |---|---|
-//! | `add` | `Editor::insert` of the node's own [`IntoNode`] at a [`NodeKey`] minted by `NodeKey::fresh`, its controls, params and reclaimer kept |
+//! | `add` | `Editor::insert` of the node's own [`IntoNode`] at a [`NodeKey`] minted by `NodeKey::fresh`, its controls, params and upkeep kept, its cells adopted |
 //! | `set_source`, `set_sources`, `add_source`, `remove_source`, the `output` forms | written through the editor's `connect_edge` and `disconnect_edge` (a port holds a set of sources, which the graph sums) |
 //! | `replace` | `Editor::replace` with the [`Replacement`]'s [`Fade`]: a plain swap when there is nothing to fade from or the fade is zero, a refusal for a fade over another shape; parked while the graph re-prepares |
 //! | `node_latency`, `node_tail`, `node_inputs`, `node_outputs` | the editor's [`Shapes`](tutti_graph::Shapes) |
@@ -61,6 +61,7 @@ use tutti_graph::{EventTapId, MeterId, MeterSpec, MissingSource, TapId};
 use tutti_graph::{InletNode, InletRing};
 use tutti_graph::{NodeParts, ParamSet};
 use tutti_rt::Mint;
+use tutti_rt::{Adopt, Collector, Exclusive};
 #[cfg(feature = "plugin")]
 use tutti_units::Latency;
 use tutti_units::{Gain, PlayReading, SampleRate};
@@ -233,12 +234,11 @@ struct Held {
     /// The node's type: the owner its params are addressed under.
     owner: std::any::TypeId,
     params: Option<ParamSet>,
-    /// Run by [`Graph::reclaim`] after the published entries, for the node's
-    /// state that is not published.
+    /// Run by [`Graph::reclaim`] on every tick, for the node's upkeep beyond
+    /// freeing ([`NodeParts::reclaimer`]).
     reclaimer: Option<Box<dyn tutti_rt::Reclaim + Send>>,
-    /// Registered as the node's slots, each under its kind, and swept by
-    /// [`Graph::reclaim`]: an entry of a kind the session does not address has
-    /// no slot and is swept all the same.
+    /// Registered as the node's slots, each under its kind: an entry of a kind
+    /// the session does not address has no slot, and is adopted all the same.
     published: Vec<ErasedPublished>,
     /// Registered as the node's slots, each under its kind.
     settings: Vec<ErasedSetting>,
@@ -258,6 +258,8 @@ impl Held {
 pub(crate) struct Kept<C> {
     controls: C,
     params: Option<ParamSet>,
+    /// The node's unpublished cells, adopted where the node is addressed.
+    cells: Option<Box<dyn tutti_rt::Adopt + Send>>,
     reclaimer: Option<Box<dyn tutti_rt::Reclaim + Send>>,
     published: Vec<ErasedPublished>,
     settings: Vec<ErasedSetting>,
@@ -480,7 +482,7 @@ pub struct Graph<F: Float = f32> {
     /// graph with no engine has neither, and nothing folds its main output.
     output: Option<Placed<F>>,
     /// What the nodes logged on the audio thread, once an engine renders the
-    /// graph: drained by the session's reclaim sweep ([`Graph::drain_rt_log`]).
+    /// graph: drained by the session's reclaim phase ([`Graph::drain_rt_log`]).
     rt_log: Option<tutti_graph::RtLogReaders>,
     /// Why the declaration that waited for a main output crossfade, or a hard one
     /// made through [`harden_main_output`](Self::harden_main_output), could not be applied;
@@ -506,7 +508,7 @@ pub struct Graph<F: Float = f32> {
     retiring: Vec<(NodeKey, Box<dyn Any + Send>)>,
     /// The session's tempo map as a plugin reads it: each plugin inserted through the
     /// graph is bound with a clone of it. The tempo's publisher is the session's
-    /// `TransportSettings`, whose `Reclaim` sweep already covers the cell.
+    /// `TransportSettings`, which the session adopts, cell included.
     #[cfg(feature = "plugin")]
     pub(crate) tempo: tutti_timeline::TempoReader,
     /// A re-prepare resumed in the update's collect: its plan's figures are
@@ -517,6 +519,15 @@ pub struct Graph<F: Float = f32> {
     compensation: Arc<crate::PrerollTable>,
     /// The total latency of the plan sent last.
     latency: Samples,
+    /// Adopts every cell the session's control side publishes to, where its
+    /// owner takes it ([`adopt`](Self::adopt)): each node's cells and entries
+    /// as the node enters, the engine's output folds as the engine is built, the
+    /// transport's, the MIDI parts' and the modulation's cells, and each hosted
+    /// plugin's meter. The session's `Reclaim` phase ticks it
+    /// ([`reclaim`](Self::reclaim)). Last, so it drops after everything that
+    /// holds a reader: the session drops its engine (the audio thread) before
+    /// the graph, and the graph's own fields before this.
+    collector: Exclusive<Collector>,
 }
 
 /// The wiring a re-insert at one key dropped, in the session's port types.
@@ -683,7 +694,14 @@ impl<F: Float> Graph<F> {
             resumed: false,
             compensation: Arc::default(),
             latency: Samples::new(0),
+            collector: Exclusive::default(),
         }
+    }
+
+    /// Adopts `cells` into the session's collector: every cell the session
+    /// publishes to is adopted once, where its owner takes it.
+    pub(crate) fn adopt(&mut self, cells: &impl Adopt) {
+        cells.adopt(self.collector.get_mut());
     }
 
     /// What every node is prepared for: the rate, the largest block, and the
@@ -768,6 +786,7 @@ impl<F: Float> Graph<F> {
         let width = device.channels.width();
         control.support(width)?;
         control.state_device(device)?;
+        self.adopt(&control);
         self.output = Some(Placed {
             control,
             device: width,
@@ -900,9 +919,10 @@ impl<F: Float> Graph<F> {
     /// as its type says; it is prepared at the graph's rate. What the node's
     /// [`NodeParts`] say of it is kept: its params are addressed
     /// ([`NodeParts::params`], so a [`ParamTarget`](crate::ParamTarget) write and control-rate
-    /// modulation find them), its reclaimer is swept by the session's
-    /// [`Reclaim`](crate::Phase::Reclaim) phase ([`NodeParts::reclaimer`]), and its published
-    /// values are its slots ([`NodeParts::published`]). Any [`IntoNode`] whose controls are
+    /// modulation find them), its cells and published entries are adopted by the
+    /// session's collector, which the [`Reclaim`](crate::Phase::Reclaim) phase ticks
+    /// ([`NodeParts::cells`]), its upkeep runs in that phase ([`NodeParts::reclaimer`]), and
+    /// its published values are its slots ([`NodeParts::published`]). Any [`IntoNode`] whose controls are
     /// `Send + 'static` enters: a host's own is wrapped as
     /// [`ForkByClone`](tutti_graph::ForkByClone) or
     /// [`Unforkable`](tutti_graph::Unforkable), is a [`Params`](tutti_graph::Params), or
@@ -1062,6 +1082,7 @@ impl<N: IntoNode<F>, F: Float> Split<N, F> {
             controls,
             fork,
             params,
+            cells,
             reclaimer,
             published,
             settings,
@@ -1071,6 +1092,7 @@ impl<N: IntoNode<F>, F: Float> Split<N, F> {
             placed: Kept {
                 controls,
                 params,
+                cells,
                 reclaimer,
                 published,
                 settings,
@@ -1167,7 +1189,7 @@ impl<F: Float> Graph<F> {
     }
 
     /// Keeps what the node's parts said of it under `node`: its params,
-    /// reclaimer and published values.
+    /// upkeep and published values, and adopts its cells and entries.
     fn address<N: IntoNode<F, Controls: Send + 'static> + Send + 'static>(
         &mut self,
         node: NodeKey,
@@ -1177,10 +1199,18 @@ impl<F: Float> Graph<F> {
         let Kept {
             controls,
             params,
+            cells,
             reclaimer,
             published,
             settings,
         } = placed;
+        let collector = self.collector.get_mut();
+        if let Some(cells) = &cells {
+            cells.adopt(collector);
+        }
+        for entry in &published {
+            entry.adopt(collector);
+        }
         let held = Held {
             controls: Box::new(controls),
             owner: std::any::TypeId::of::<N>(),
@@ -1237,6 +1267,7 @@ impl Graph {
         let bound = client.bind(tempo);
         let rebinder = tutti_plugin::catalog::PluginRebinder::out_of_process(&bound);
         let node = self.add_split(NodeKey::fresh(), Split::of(bound)).erase();
+        self.adopt(&hosted.node.meter());
         self.plugins.insert(node, hosted);
         self.provide_plugin(node);
         self.write_own_bypass(node);
@@ -1347,10 +1378,12 @@ impl Graph {
                 // plugin's state survives (`HostedPlugin::replace`).
                 match self.plugins.get_mut(&node) {
                     Some(hosted) => {
+                        controls.meter().adopt(self.collector.get_mut());
                         let outgoing = hosted.replace(handle, controls, plugin);
                         outgoing.retire().settle(node, &mut self.graveyard);
                     }
                     None => {
+                        self.adopt(&controls.meter());
                         self.plugins.insert(
                             node,
                             crate::plugin::HostedPlugin::served(handle, plugin, controls),
@@ -1403,10 +1436,12 @@ impl Graph {
             Ok(_) => {
                 match self.plugins.get_mut(&node) {
                     Some(hosted) => {
+                        controls.meter().adopt(self.collector.get_mut());
                         let outgoing = hosted.replace_hosted(handle, controls, plugin_ref);
                         outgoing.retire().settle(node, &mut self.graveyard);
                     }
                     None => {
+                        self.adopt(&controls.meter());
                         self.plugins.insert(
                             node,
                             crate::plugin::HostedPlugin::new(handle, plugin_ref, controls),
@@ -1529,55 +1564,38 @@ impl<F: Float> Graph<F> {
         }
     }
 
-    /// Sweeps every node's published entries ([`NodeParts::published`]) and
-    /// then its reclaimer ([`NodeParts::reclaimer`], for what the node does not
-    /// publish), both kept by [`add`](Self::add) and [`replace`](Self::replace)
-    /// and dropped with the node, the editor's param range cells ([`Editor::reclaim`]) and
-    /// (`plugin`) every hosted plugin's meter cell,
-    /// so a cell that stopped publishing still has what it retired freed.
-    /// Returns how many retired values are still pinned. Control thread:
-    /// the session's [`Reclaim`](crate::Phase::Reclaim) phase.
-    pub(crate) fn reclaim(&self) -> usize {
-        let pinned: usize = self
+    /// The graph's tick: runs every node's upkeep ([`NodeParts::reclaimer`],
+    /// kept by [`add`](Self::add) and [`replace`](Self::replace) and dropped with
+    /// the node), retires the engine's superseded output folds, and ticks the
+    /// editor's collector (its range, mode and gain cells) and the session's
+    /// (everything else it adopted), so a cell that stopped publishing still has
+    /// what it retired freed. Returns how many retired values are still pinned.
+    /// Control thread: the session's [`Reclaim`](crate::Phase::Reclaim) phase.
+    pub(crate) fn reclaim(&mut self) -> usize {
+        for held in self
             .nodes
             .values()
             .filter_map(|entry| entry.controls.as_ref())
-            .map(|held| {
-                let entries: usize = held.published.iter().map(ErasedPublished::reclaim).sum();
-                entries
-                    + held
-                        .reclaimer
-                        .as_ref()
-                        .map_or(0, |reclaimer| reclaimer.reclaim())
-            })
-            .sum();
-        // The editor's range cells: a range a control moved or a commit
-        // rewrote retires the one a block may still hold.
-        let pinned = pinned + self.editor.reclaim();
-        // The engine's output folds (offline or on a device): the declaration
-        // retires a set, and a block may hold it when it does. Not observable
-        // from outside the engine (a held loan is the audio thread's); the
-        // cell's own behaviour is pinned in `tutti-engine`
-        // (`a_replaced_fold_set_is_reclaimed_after_the_block`).
-        let pinned = pinned
-            + self
-                .output
-                .as_ref()
-                .map_or(0, |placed| placed.control.reclaim());
-        #[cfg(feature = "plugin")]
-        let pinned = pinned
-            + self
-                .plugins
-                .values()
-                .map(|hosted| hosted.node.meter().reclaim())
-                .sum::<usize>();
-        pinned
+        {
+            if let Some(reclaimer) = &held.reclaimer {
+                reclaimer.reclaim();
+            }
+        }
+        // The engine's output folds (offline or on a device): a main output
+        // the audio thread has rendered past, and a crossfade it has finished,
+        // leave the published set; the collector frees what that retired once
+        // no block holds it (the cell's own behaviour is pinned in
+        // `tutti-engine`, `a_replaced_fold_set_is_reclaimed_after_the_block`).
+        if let Some(placed) = &self.output {
+            placed.control.retire();
+        }
+        self.editor.reclaim() + self.collector.get_mut().tick().total()
     }
 
     /// Swaps the node behind `node` for the replacement's under its fade, and
     /// hands back the incoming node's key. The incoming node goes in as
     /// [`add`](Self::add) puts one in: its params are addressed and its
-    /// reclaimer kept, and the outgoing node's go with it.
+    /// upkeep kept, its cells adopted, and the outgoing node's go with it.
     ///
     /// The fade is the [`Replacement`]'s: the declick unless it set one. A
     /// crossfade needs the incoming node to have the running node's shape

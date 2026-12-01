@@ -55,7 +55,6 @@ fn engine::Engine::new
 fn engine::Engine::output_control
 fn engine::Engine::process
 fn engine::Engine::process_segment
-fn engine::Engine::reclaim
 fn engine::Engine::support_output
 fn engine::Engine::take_heard_taps
 fn engine::Engine::with_capacity
@@ -91,7 +90,7 @@ fn manual::ManualStreamDriver::new
 fn output::OutputControl::device
 fn output::OutputControl::has_fold
 fn output::OutputControl::publish_main_output
-fn output::OutputControl::reclaim
+fn output::OutputControl::retire
 fn output::OutputControl::routing
 fn output::OutputControl::set_levels
 fn output::OutputControl::set_routing
