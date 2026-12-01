@@ -182,3 +182,56 @@ impl TempoWalk {
         out
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tutti_tempo::{TempoPoint, Transition};
+    use tutti_units::{Bpm, SampleRate};
+
+    /// The wrap frame of a looped ramp stays within a frame of `n` times the
+    /// exact period: the loop over beats 2 to 4 of a ramp from 97 to 120 BPM
+    /// takes `P = seconds_at(4) - seconds_at(2)` seconds, a non-whole number of
+    /// frames, and the `k`-th wrap lands on the first frame at or after `k P`.
+    #[test]
+    fn the_wrap_frame_of_a_looped_ramp_stays_within_a_frame_of_n_periods() {
+        let rate = SampleRate::SR_48K;
+        let point = |beat: f64, bpm: f64, transition| TempoPoint {
+            beat: Beat::new(beat),
+            tempo: Bpm::of(bpm),
+            transition,
+        };
+        let map = TempoMap::new([
+            point(0.0, 97.0, Transition::RampTime { end: None }),
+            point(8.0, 120.0, Transition::Step),
+        ])
+        .expect("a map");
+        let region = LoopRange::new(Beat::new(2.0), Beat::new(4.0)).expect("a loop");
+        let mut view = map.view(rate);
+        let period =
+            (view.seconds_at(region.end()) - view.seconds_at(region.start())).get() * rate.get();
+        assert!(
+            (0.1..0.9).contains(&period.fract()),
+            "the period {period} must carry a fraction of a frame"
+        );
+
+        let mut clock = FrameClock::new(region.start(), Bpm::of(97.0), rate);
+        let mut walk = TempoWalk::default();
+        walk.seek(&map, &mut clock, region.start());
+        let (mut at, mut wraps) = (0_u64, 0_u64);
+        while wraps < 8 {
+            let before = clock.beat();
+            walk.advance(&map, &mut clock, 1, Some(region), false);
+            at += 1;
+            if clock.beat() < before {
+                wraps += 1;
+                let exact = wraps as f64 * period;
+                let drift = at as f64 - exact;
+                assert!(
+                    (0.0..=1.0).contains(&drift),
+                    "wrap {wraps} fell on frame {at}, exact {exact}"
+                );
+            }
+        }
+    }
+}
