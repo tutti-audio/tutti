@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 use tutti_platform::Instant;
 
 use crate::common::OpenPorts as _;
-use crate::common::{MF, Seen, blocks, headed_clip, note, play, program, tap, volume};
+use crate::common::{MF, Seen, blocks, headed_clip, keys_into, note, play, program, tap, volume};
 use tutti_fixtures::midi;
 use tutti_graph::NodeKey;
 use tutti_midi_device::{Capabilities, DeviceInfo, Endpoint, EndpointId, PortDirection, Supports};
@@ -457,7 +457,7 @@ fn a_note_off_sent_just_before_the_last_handle_drops_reaches_the_device() {
     let synth = device(&mut s, "Synth");
     let out = output(&mut s, &synth);
     let node = out.node();
-    let mut keys = s.midi().input(node).expect("the node takes events");
+    let mut keys = keys_into(&mut s, node);
     let _ = s.update();
     let _ = fake.take_sent(EndpointId::from_raw(10));
 
@@ -491,7 +491,7 @@ fn retiring_rig() -> (
     let _ = s.update();
     let synth = device(&mut s, "Synth");
     let out = output(&mut s, &synth);
-    let keys = s.midi().input(out.node()).expect("the node takes events");
+    let keys = keys_into(&mut s, out.node());
     let _ = s.update();
     let _ = fake.take_sent(EndpointId::from_raw(10));
     (s, fake, out, keys, synth)
@@ -1212,7 +1212,7 @@ fn a_returned_output_device_hears_what_a_live_source_sent_through_the_port() {
     let _ = s.update();
     let synth = device(&mut s, "Synth");
     let out = output(&mut s, &synth);
-    let mut keys = s.midi().input(out.node()).expect("the output takes MIDI");
+    let mut keys = keys_into(&mut s, out.node());
     let _ = s.update();
     let note: Ump = Message::midi2(
         MidiChannel::FIRST,
@@ -1429,7 +1429,7 @@ fn closing_an_output_port_stops_its_active_sensing() {
 #[test]
 fn a_retiring_output_ends_a_held_note_on_a_midi1_device_with_a_midi1_off() {
     let (mut s, fake, out) = sensing_session(false);
-    let mut keys = s.midi().input(out.node()).expect("the node takes events");
+    let mut keys = keys_into(&mut s, out.node());
     let _ = s.update();
     keys.note_on(
         Stamp::NextBlock,
@@ -1963,10 +1963,7 @@ fn two_identities_for_one_arriving_device_open_the_first_and_the_second_when_it_
         assert_eq!(fake.connected_outputs().len(), 1, "update {updates}");
     }
     assert_eq!(fake.connected_outputs().len(), 1, "one connection");
-    let mut keys = s
-        .midi()
-        .input(second.node())
-        .expect("the node takes events");
+    let mut keys = keys_into(&mut s, second.node());
     let _ = s.update();
     let _ = fake.take_sent(EndpointId::from_raw(12));
     keys.note_on(

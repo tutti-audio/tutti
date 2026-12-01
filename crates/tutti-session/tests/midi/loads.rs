@@ -264,7 +264,7 @@ fn a_clip_file_loads_as_its_notes_and_its_header_tempo() {
     // note-ons land on the frames of beats 0 and 2.
     played
         .midi()
-        .play_track(target, loaded.track(0).unwrap())
+        .play_track(&target, loaded.track(0).unwrap())
         .unwrap();
     let _ = played.update();
     roll(&mut played, 49_000);

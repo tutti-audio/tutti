@@ -48,7 +48,7 @@ fn rig(capacity: u32) -> Rig {
     let instrument = s.key::<ForkByClone<Tap>>(&"instrument").expect("declared");
     let reader = s
         .midi()
-        .held(instrument, EventCapacity::of(capacity))
+        .held(&"instrument", EventCapacity::of(capacity))
         .expect("the instrument is in the graph");
     let _ = s.update();
     Rig {
@@ -139,7 +139,7 @@ fn the_pedal_and_a_bend_are_held_until_they_return() {
 #[test]
 fn two_sources_into_one_port_are_both_held() {
     let mut r = rig(64);
-    let mut keys = r.s.midi().input(r.instrument).expect("the live input");
+    let mut keys = r.s.midi().input(&"instrument").expect("the live input");
     let _ = r.s.update();
     r.send(NOTE_ON_60);
     keys.note_on(
@@ -173,12 +173,11 @@ fn a_node_not_in_the_graph_fails_at_the_open() {
     let mut s = crate::common::offline();
     s.patch(NodeDecl::new("gone", ForkByClone(Tap(Seen::new()))))
         .expect("patches");
-    let gone = s.key::<ForkByClone<Tap>>(&"gone").expect("declared");
     s.patch(Declarations::default()).expect("patches");
     let _ = s.update();
     assert!(matches!(
-        s.midi().held(gone, EventCapacity::of(8)),
-        Err(tutti_session::MidiError::Tap(_))
+        s.midi().held(&"gone", EventCapacity::of(8)),
+        Err(tutti_session::MidiError::NoEventInput("gone"))
     ));
 }
 
@@ -211,7 +210,7 @@ fn a_note_begun_in_one_protocol_ends_by_an_off_in_the_other() {
 #[test]
 fn a_note_scheduled_ahead_is_held_once_its_block_plays() {
     let mut r = rig(64);
-    let mut keys = r.s.midi().input(r.instrument).expect("the live input");
+    let mut keys = r.s.midi().input(&"instrument").expect("the live input");
     let _ = r.s.update();
     let due = tutti_units::Frame::new(512 * 20);
     keys.note_on(

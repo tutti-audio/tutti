@@ -9,11 +9,11 @@
 //! test here fails, naming that command. They must fail rather than skip.
 
 use crate::bounced::bounced;
-use crate::loading::{LoadPlugin, Spec};
+use crate::loading::{OpenPlugin, Spec};
 use crate::support;
 use tutti_fixtures::WavePlanes;
-use tutti_session::MainOutput;
 use tutti_session::ToMemory;
+use tutti_session::{MainOutput, Mention, PluginDecl, WireStart as _};
 
 use std::sync::Arc;
 
@@ -93,6 +93,9 @@ fn stem_planes(session: &mut Session, bounce: Bounce<NodeKey, ToMemory>) -> Vec<
 /// probe's server reads are set until the returned guard drops, so a later case
 /// in the process probes with none set; a switch set through the guard after
 /// the live load reaches the fork's server only.
+/// The key the probe is declared under.
+const PROBE: &str = "probe";
+
 fn session_with_probe_at(
     mode: u32,
     path: std::path::PathBuf,
@@ -123,15 +126,21 @@ fn session_with_probe_at(
         .build()
         .expect("an offline session builds");
     session.set_sample_rate(SampleRate::of(RATE)).unwrap();
-    let probe = session
-        .load_plugin_blocking(
+    let opened = session
+        .open_plugin(
             tutti_fixtures::main_thread(),
             Spec::new(PluginRef::file(path)).hosting(hosting),
         )
         .expect("the reference CLAP plugin loads");
-    session.graph().connect(probe, MainOutput).unwrap();
+    session
+        .patch((
+            PluginDecl::new(PROBE, opened),
+            Mention::new(PROBE).connect(MainOutput),
+        ))
+        .expect("the plugin declares");
     let _ = session.update();
-    (session, probe.erase(), env)
+    let probe = session.plugin_key(&PROBE).expect("declared").erase();
+    (session, probe, env)
 }
 
 /// [`session_with_probe_at`] over the reference plugin.
@@ -285,7 +294,7 @@ fn instrument_at(rate: f64, hosting: Hosting) {
     session
         .midi()
         .play_clip(
-            probe,
+            &PROBE,
             Beat::new(0.0),
             vec![note(1.0, true), note(2.0, false)],
         )

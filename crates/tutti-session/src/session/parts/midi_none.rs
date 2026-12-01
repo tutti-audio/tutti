@@ -42,11 +42,6 @@ impl MidiPart {
     /// No MIDI cell to register.
     pub(crate) fn provide_values(&self, _: &ValueTable) {}
 
-    /// The session holds nothing of `node`.
-    pub(crate) fn forget_node(&mut self, _: NodeKey) -> Option<NodeKey> {
-        None
-    }
-
     /// No clip to tell.
     pub(crate) fn receivers_gained<F: Float>(&self, _: &Graph<F>, _: &[NodeKey]) {}
 

@@ -291,7 +291,7 @@ impl<K: AppKey, C: Clock> Session<K, C> {
     /// The session's MIDI: live inputs, clips, the hardware input's routes
     /// and the outputs.
     #[cfg(feature = "midi")]
-    pub fn midi(&mut self) -> crate::Midi<'_, C::Float> {
+    pub fn midi(&mut self) -> crate::Midi<'_, K, C::Float> {
         self.midi_and_ids().0
     }
 
@@ -301,10 +301,12 @@ impl<K: AppKey, C: Clock> Session<K, C> {
     #[cfg(feature = "midi")]
     pub(crate) fn midi_and_ids(
         &mut self,
-    ) -> (crate::Midi<'_, C::Float>, &mut crate::peer::ResourceIds) {
+    ) -> (crate::Midi<'_, K, C::Float>, &mut crate::peer::ResourceIds) {
         let midi = crate::Midi {
             graph: &mut self.graph,
             state: &mut self.midi.state,
+            feeds: &mut self.midi_feeds,
+            kept: &self.declared,
             nodes: self.midi.nodes.as_ref(),
             settings: self.transport.settings(),
             meter: self.transport.settings().project_meter().clone(),

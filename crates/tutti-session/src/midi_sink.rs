@@ -141,7 +141,7 @@ pub(crate) struct Sinks {
     retiring: Vec<Retiring<SinkPort>>,
 }
 
-impl<F: tutti_buffers::Float> crate::Midi<'_, F> {
+impl<K: crate::AppKey, F: crate::patch::PatchFloat> crate::Midi<'_, K, F> {
     /// Opens the sink `sink`: its output node joins the graph, fed by the
     /// session's clock.
     pub(crate) fn open_sink(&mut self, sink: Arc<dyn MidiOut>, stamping: Stamping) -> MidiSink {

@@ -157,20 +157,75 @@ pub(crate) fn tap_key(s: &Session, name: &'static str) -> NodeKey {
     crate::declared::node_key::<Offline, Tap>(s, name)
 }
 
-/// The taps `names` declared in `s` in one patch, each node's key and what it hears.
+/// The taps `names` declared in `s` in one patch, each one's key and what it hears.
 pub(crate) fn taps<const N: usize>(
     s: &mut Session,
     names: [&'static str; N],
-) -> [(NodeKey, Seen); N] {
+) -> [(&'static str, Seen); N] {
     let (d, seen) = tap_decls(names);
     s.patch(d).expect("patches");
-    std::array::from_fn(|i| (tap_key(s, names[i]), seen[i].clone()))
+    std::array::from_fn(|i| (names[i], seen[i].clone()))
 }
 
 /// A tap in `s`, and what it hears.
-pub(crate) fn tap(s: &mut Session) -> (NodeKey, Seen) {
+pub(crate) fn tap(s: &mut Session) -> (&'static str, Seen) {
     let [one] = taps(s, ["tap"]);
     one
+}
+
+/// Passes the MIDI at its event input on to its event output.
+#[derive(Clone, PartialEq)]
+pub(crate) struct Relay;
+
+impl Relay {
+    const SHAPE: Shape = Shape::EMPTY.events(1, 1);
+    const IN: tutti_graph::InEvents = Self::SHAPE
+        .event_input(0)
+        .expect("one event input is declared");
+    const OUT: tutti_graph::OutEvents = Self::SHAPE
+        .event_output(0)
+        .expect("one event output is declared");
+}
+
+impl Node for Relay {
+    fn shape(&self) -> Shape {
+        Self::SHAPE
+    }
+    fn prepare(&mut self, _: &Prepare) {}
+    fn process(&mut self, _: &Cx<'_>, mut io: Io<'_>) -> Status {
+        // A bounded stack copy: the node allocates nothing.
+        let mut heard = [(Offset::ZERO, Ump([0; 4])); 64];
+        let mut n = 0;
+        for e in io.events(Self::IN) {
+            if let EventKind::Midi(ump) = e.kind
+                && n < heard.len()
+            {
+                heard[n] = (e.offset, ump);
+                n += 1;
+            }
+        }
+        for &(offset, ump) in &heard[..n] {
+            let _ = io.event_out(Self::OUT).push(Event::midi(offset, ump));
+        }
+        Status::Modified
+    }
+    fn reset(&mut self) {}
+}
+
+/// A [`Relay`] declared under "relay", fed into `node`'s event input 0, and the
+/// keys that play it: the way a test plays into a node the session owns (a port's
+/// or a sink's), which no app key names. A patch after it declares what it likes.
+pub(crate) fn keys_into(s: &mut Session, node: NodeKey) -> tutti_midi_runtime::MidiKeys {
+    s.patch(NodeDecl::new("relay", ForkByClone(Relay)))
+        .expect("patches");
+    let relay = crate::declared::node_key::<Offline, Relay>(s, "relay");
+    s.graph()
+        .set_sources(
+            tutti_graph::EventInputPort::new(node, 0),
+            [tutti_graph::EventOutputPort::new(relay, 0)],
+        )
+        .expect("the node takes events");
+    s.midi().input(&"relay").expect("the relay takes events")
 }
 
 /// Renders `n` 512-frame blocks.

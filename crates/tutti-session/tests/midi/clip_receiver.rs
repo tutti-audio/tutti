@@ -233,7 +233,7 @@ fn track() -> LoadedTrack {
 fn a_played_tracks_target_replaced_at_its_key_gets_the_setup() {
     let mut s = offline();
     let (target, seen) = tap(&mut s);
-    s.midi().play_track(target, &track()).expect("plays");
+    s.midi().play_track(&target, &track()).expect("plays");
     let _ = s.update();
     blocks(&mut s, 1);
     let _ = s.update();
@@ -262,14 +262,13 @@ fn a_played_tracks_target_replaced_at_its_key_gets_the_setup() {
 fn a_played_clip_retargeted_while_playing_sends_the_new_target_the_setup() {
     let mut s = offline();
     let [(first, first_seen), (second, second_seen)] = taps(&mut s, ["a", "b"]);
-    s.midi().play_track(first, &track()).expect("plays");
+    s.midi().play_track(&first, &track()).expect("plays");
     let _ = s.update();
     blocks(&mut s, 1);
     let _ = s.update();
     play(&s);
     blocks(&mut s, 2);
-    let clip = s.midi().clip(first).expect("the track's clip").erase();
-    s.midi().retarget(clip, second).expect("a target");
+    s.midi().retarget(&first, &second).expect("a target");
     let _ = s.update();
     blocks(&mut s, 1);
     assert_eq!(

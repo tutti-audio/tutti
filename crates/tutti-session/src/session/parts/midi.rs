@@ -20,7 +20,7 @@ use super::TransportPart;
 use crate::Key;
 use crate::builder::{Options, Parts};
 use crate::graph::Graph;
-use crate::midi::MidiState;
+use crate::midi::{Feeds, MidiState};
 use crate::midi_follow::{ClockAction, FollowCx, Placed};
 use crate::value::{SlotCell, SlotId, ValueTable};
 use crate::{Playhead, TransportHandle};
@@ -100,14 +100,6 @@ impl MidiPart {
         );
     }
 
-    /// `node` left the graph: what the session held of it goes. A clip's
-    /// transform, or a transform's clip, is the other node of the pair, which
-    /// the caller takes out of the graph too.
-    #[must_use = "the clip's other node is still in the graph"]
-    pub(crate) fn forget_node(&mut self, node: NodeKey) -> Option<NodeKey> {
-        self.state.forget_node(node)
-    }
-
     /// Each of `gained` that is a clip player node sends its new receiver the
     /// clip's setup.
     pub(crate) fn receivers_gained<F: Float>(&self, graph: &Graph<F>, gained: &[NodeKey]) {
@@ -125,8 +117,10 @@ impl MidiPart {
 
     /// The first of `Phase::Poll`'s MIDI: who the session is on the wire is in
     /// force, then the devices are stepped. Whether the graph was edited.
-    pub(crate) fn poll_devices<F: Float>(
+    pub(crate) fn poll_devices<K: Ord + Clone, F: Float>(
         &mut self,
+        feeds: &Feeds<K>,
+        node_of: impl Fn(&K) -> Option<NodeKey>,
         graph: &mut Graph<F>,
         now: Instant,
         out: &mut Vec<SessionEvent<NodeKey>>,
@@ -139,7 +133,8 @@ impl MidiPart {
             .poll(&mut self.state, self.nodes.as_ref(), graph, now, out);
         // The input nodes may have changed in either: the routes are compiled once.
         if networks || devices {
-            self.state.compile_feeds_for(self.nodes.as_ref(), graph);
+            self.state
+                .compile_feeds_for(feeds, node_of, self.nodes.as_ref(), graph);
         }
         networks || devices
     }

@@ -462,6 +462,7 @@ fn follow_refusals() {
         Err(MidiError::GroupNotHeard(g)) if g == MidiGroup::of(3)
     ));
     let (not_a_port, _) = tap(&mut s);
+    let not_a_port = crate::common::tap_key(&s, not_a_port);
     assert!(matches!(
         s.midi().follow_tempo(FollowTempo::new(not_a_port, MidiGroup::FIRST)),
         Err(MidiError::NotAnInput(n)) if n == not_a_port

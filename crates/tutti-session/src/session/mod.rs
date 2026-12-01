@@ -25,6 +25,8 @@ mod transport;
 mod wiring_tests;
 
 #[cfg(feature = "midi")]
+pub(crate) use declared::Kept;
+#[cfg(feature = "midi")]
 pub use declared::LeaseError;
 #[cfg(feature = "plugin")]
 pub use declared::PluginPatchError;
@@ -144,6 +146,9 @@ pub struct Session<K: AppKey = &'static str, C: Clock = Offline> {
     /// The session's MIDI declarations and the OS layer under them: it holds
     /// readers of cells the graph's collector adopted, so it drops before the graph.
     pub(crate) midi: MidiPart,
+    /// What the session feeds into the app's nodes, by key.
+    #[cfg(feature = "midi")]
+    pub(crate) midi_feeds: crate::midi::Feeds<K>,
     /// The graph, whose collector adopted every cell the session publishes to.
     /// After `running` (the audio thread has stopped and the engine's units, the
     /// readers' holders on it, are gone) and after every field above that holds a
@@ -248,6 +253,8 @@ impl<K: AppKey, C: Clock> Session<K, C> {
             output,
             reports,
             midi,
+            #[cfg(feature = "midi")]
+            midi_feeds,
             mods,
             sampler,
             devices,
@@ -269,6 +276,8 @@ impl<K: AppKey, C: Clock> Session<K, C> {
                 output,
                 reports,
                 midi,
+                #[cfg(feature = "midi")]
+                midi_feeds,
                 mods,
                 sampler,
                 devices,
@@ -469,7 +478,8 @@ impl<K: AppKey, C: Clock> Session<K, C> {
             },
             |route| patched.route_target(route),
         );
-        if let Some(pair) = self.midi.forget_node(node) {
+        #[cfg(feature = "midi")]
+        if let Some(pair) = self.midi_feeds.forget_node(node) {
             // A clip and its transform are one wiring: the other goes too
             // (it is in the graph unless the caller removed it first).
             let _ = self.graph.remove(pair);

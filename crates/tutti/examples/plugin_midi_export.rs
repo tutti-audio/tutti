@@ -115,7 +115,6 @@ fn play(
     declared.extend([Mention::new("synth").connect(MainOutput)]);
     declared.extend([PluginDecl::new("synth", loaded)]);
     s.patch(declared)?;
-    let synth = s.plugin_key(&"synth")?;
 
     // The load is a value the app awaits: it reads the file (an SMF or a Clip
     // File) and converts its tracks to clips. A file in SMPTE time or of format 2 has no
@@ -134,7 +133,7 @@ fn play(
     // A file's tempo track is the file's data, not the project's: the project
     // adopts it on import, here, by an explicit call (a shared map, no copy).
     s.set(s.transport_handle().tempo().to(tempo_map))?;
-    s.midi().play_track(synth, loaded.track(0)?)?;
+    s.midi().play_track(&"synth", loaded.track(0)?)?;
     report(s.update());
 
     // Everything else is derived: the clock is the project's tempo map from

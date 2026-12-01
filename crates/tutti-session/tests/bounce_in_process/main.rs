@@ -73,7 +73,6 @@ fn an_in_process_instrument_without_a_live_render_mode_bounces_its_clip() {
             Mention::new("fx").connect(MainOutput),
         ))
         .expect("the plugin declares");
-    let node = session.plugin_key(&"fx").expect("declared");
     let on = tutti_midi_runtime::TimedMidiEvent::new(
         Beat::new(1.0),
         Message::midi2(
@@ -84,7 +83,7 @@ fn an_in_process_instrument_without_a_live_render_mode_bounces_its_clip() {
     .unwrap();
     session
         .midi()
-        .play_clip(node, Beat::new(0.0), vec![on])
+        .play_clip(&"fx", Beat::new(0.0), vec![on])
         .expect("the plugin takes a clip");
     let _ = session.update();
     // 90 BPM: beat 1 is 2/3 s in, inside the 1.5 s bounced.
@@ -105,7 +104,9 @@ fn an_in_process_instrument_without_a_live_render_mode_bounces_its_clip() {
         .clock(ExportClock::timeline(timeline))
         .latency(BounceLatency::Keep)
         .tail(BounceTail::None)
-        .stem_with(Stem::new(node.erase()));
+        .stem_with(Stem::new(
+            session.plugin_key(&"fx").expect("declared").erase(),
+        ));
     let planes = match bounced(&mut session, bounce) {
         Ok(out) => {
             let (_, mut done, keys) = out.into_parts();

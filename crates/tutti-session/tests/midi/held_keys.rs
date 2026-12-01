@@ -37,7 +37,7 @@ fn retarget_with_a_held_clip_note() {
     let [(a, a_seen), (b, b_seen)] = taps(&mut s, ["a", "b"]);
     s.midi()
         .play_clip(
-            a,
+            &a,
             Beat::new(0.0),
             [
                 TimedMidiEvent::new(
@@ -59,12 +59,11 @@ fn retarget_with_a_held_clip_note() {
             ],
         )
         .unwrap();
-    let clip = s.midi().clip(a).expect("the clip a target has");
     let _ = s.update();
     s.play().unwrap();
     blocks(&mut s, 20); // the note starts at about frame 2,400
     assert_eq!(ons(&a_seen), 1, "A heard the note start");
-    s.midi().retarget(clip, b).unwrap();
+    s.midi().retarget(&a, &b).unwrap();
     let _ = s.update();
     blocks(&mut s, 20);
     assert_eq!(offs(&a_seen), 1, "A is told the note ended");

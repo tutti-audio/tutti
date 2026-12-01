@@ -7,14 +7,13 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::common::OpenPorts as _;
 use crate::common::{MF, next_block, play};
-use crate::declared::node_key;
 use tutti_buffers::ChannelLayout;
 use tutti_buffers::InterleavedMut;
 use tutti_fixtures::midi;
 use tutti_graph::{Cx, ForkByClone, Io, Node, Prepare, Shape, Status};
 use tutti_midi_device::EndpointId;
 use tutti_midi_hardware::test_support::{FakeBackend, persistent_endpoint};
-use tutti_session::{MidiRouteRule, NodeDecl, Offline, Session};
+use tutti_session::{MidiRouteRule, NodeDecl, Session};
 use tutti_ump::MidiChannel;
 
 /// A stand-in synth that counts the events it takes and keeps none (the common
@@ -66,9 +65,8 @@ fn an_input_and_an_output_port_render_without_allocating() {
         ForkByClone(Sink(Arc::clone(&heard))),
     ))
     .expect("patches");
-    let synth = node_key::<Offline, Sink>(&s, "synth");
     s.midi()
-        .route(MidiRouteRule::new().to(synth))
+        .route(MidiRouteRule::new().to("synth"))
         .expect("routes");
     let list = s.midi().devices();
     let input = s.open_input(list[0].clone()).expect("opens");
