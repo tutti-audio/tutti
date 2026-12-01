@@ -16,24 +16,16 @@
 //! implementations of a channel policy is how the two tiers drift apart — the
 //! same failure mode this module exists to prevent for interpolation.
 //!
-//! `MemoryWave` is the resident wave a `MemorySource` reads, in the float or an
-//! integer format, and dispatches these two readers on its format.
-//!
 //! Everything here is pure per-sample arithmetic — no allocation, no locks —
 //! so it is safe to call from `process`/`tick` hot paths.
 
-use std::any::Any;
 use std::ops::Range;
-use std::sync::Arc;
 use tutti_buffers::{ChannelLayout, ChannelSet, ChannelTopology, Speaker};
-use tutti_buffers::{
-    Float, Fold, FoldEnd, FoldError, I24, MonoMut, Planes, ReadsAs, Sample, SampleFormat, Wave,
-};
+use tutti_buffers::{Float, Fold, FoldEnd, FoldError, MonoMut, Planes, ReadsAs, Sample, Wave};
 use tutti_dsp::cubic_hermite;
 use tutti_music::{TimelineSegment, first_frame_at_or_after, snap_to_whole_frame};
 use tutti_units::{
     Beat, BeatDuration, Bpm, Frame, ReadPosition, ReadRate, SamplePosition, SampleRate, Samples,
-    Seconds,
 };
 
 use super::clock::{BlockClock, Run, Wrap};
@@ -363,7 +355,7 @@ pub(crate) fn past_window(clock: &BlockClock<'_>, range: Range<usize>, gate: Gat
 }
 
 /// [`cubic_hermite`] along time: `out[i]` is the cubic through `y[0][i]` ..
-/// `y[3][i]` at `t[i]`, for every `i` of `out`.
+/// `y[3][i]` (each read into `F`) at `t[i]`, for every `i` of `out`.
 ///
 /// The same expression per element as [`cubic_hermite`] (inlined into the
 /// loop, so the compiler vectorises it across frames; Rust never contracts a
@@ -371,11 +363,17 @@ pub(crate) fn past_window(clock: &BlockClock<'_>, range: Range<usize>, gate: Gat
 /// the scalar kernel's. The slices are cut to `out`'s length first, which
 /// keeps the bounds checks out of the loop.
 #[inline]
-pub(crate) fn hermite_lanes<F: Float>(out: &mut [F], y: [&[F]; 4], t: &[F]) {
+pub(crate) fn hermite_lanes<F: Float, S: ReadsAs<F>>(out: &mut [F], y: [&[S]; 4], t: &[F]) {
     let n = out.len();
     let (y0, y1, y2, y3, t) = (&y[0][..n], &y[1][..n], &y[2][..n], &y[3][..n], &t[..n]);
     for i in 0..n {
-        out[i] = cubic_hermite(y0[i], y1[i], y2[i], y3[i], t[i]);
+        out[i] = cubic_hermite(
+            y0[i].read_as(),
+            y1[i].read_as(),
+            y2[i].read_as(),
+            y3[i].read_as(),
+            t[i],
+        );
     }
 }
 
@@ -856,143 +854,6 @@ pub(crate) fn interpolate_taps<F: Float>(
     let tap =
         |c: usize| cubic_hermite(sample(c, 0), sample(c, 1), sample(c, 2), sample(c, 3), frac);
     place.frame(src_ch, tap, out);
-}
-
-/// A resident wave held in memory: at the voice's own float width `F`, or in
-/// an integer format (`i16`, [`I24`], `i32`) that the voice reads into `F` one
-/// value at a time, so a 16-bit file takes the memory of a 16-bit file.
-///
-/// The variants are exactly the formats [`ReadsAs<F>`](tutti_buffers::ReadsAs)
-/// names, and [`of`](Self::of) maps a wave's format to its variant. It compares
-/// by the identity of the allocation, so two configs over one wave are one
-/// structure.
-pub(crate) enum MemoryWave<F: Float> {
-    /// A wave at the voice's own width.
-    Float(Arc<Wave<F>>),
-    /// A 16-bit integer wave.
-    I16(Arc<Wave<i16>>),
-    /// A 24-bit integer wave.
-    I24(Arc<Wave<I24>>),
-    /// A 32-bit integer wave. It reads into `f32` rounded to nearest even.
-    I32(Arc<Wave<i32>>),
-}
-
-/// The wave of whichever format `$held` is, as `$w`.
-macro_rules! each {
-    ($held:expr, $w:ident => $body:expr) => {
-        match $held {
-            MemoryWave::Float($w) => $body,
-            MemoryWave::I16($w) => $body,
-            MemoryWave::I24($w) => $body,
-            MemoryWave::I32($w) => $body,
-        }
-    };
-}
-
-impl<F: Float> MemoryWave<F> {
-    /// `wave`, in the variant of its format.
-    ///
-    /// Control side: the format is matched once and the `Arc` is downcast
-    /// to the wave type that format names.
-    pub(crate) fn of<S: ReadsAs<F>>(wave: Arc<Wave<S>>) -> Self {
-        /// `wave` as the `Arc<Wave<T>>` its format names; `T` is the type of
-        /// the format the caller matched, so the downcast holds.
-        fn cast<S: Sample, T: Sample>(wave: Arc<Wave<S>>) -> Arc<Wave<T>> {
-            let any: Arc<dyn Any + Send + Sync> = wave;
-            any.downcast::<Wave<T>>()
-                .expect("the matched format names the wave's own sample type")
-        }
-        if S::FORMAT == F::FORMAT {
-            return Self::Float(cast(wave));
-        }
-        match S::FORMAT {
-            SampleFormat::I16 => Self::I16(cast(wave)),
-            SampleFormat::I24 => Self::I24(cast(wave)),
-            SampleFormat::I32 => Self::I32(cast(wave)),
-            // `S: ReadsAs<F>` admits only `F` and these three integer formats.
-            _ => unreachable!("ReadsAs<F> is implemented for F, i16, I24 and i32 only"),
-        }
-    }
-
-    /// The wave's length in frames.
-    #[inline]
-    pub(crate) fn len(&self) -> Samples {
-        each!(self, w => w.len())
-    }
-
-    /// The wave's own sample rate.
-    #[inline]
-    pub(crate) fn sample_rate(&self) -> SampleRate {
-        each!(self, w => w.sample_rate())
-    }
-
-    /// The wave's length in seconds at its own rate.
-    pub(crate) fn duration(&self) -> Seconds {
-        each!(self, w => w.duration())
-    }
-
-    /// Where the wave's channels go in a frame of `width`:
-    /// [`Place::for_wave`] of whichever format this is.
-    pub(crate) fn place(&self, width: ChannelLayout) -> Result<Place<F>, PlaceError> {
-        each!(self, w => Place::for_wave(w, width))
-    }
-
-    /// [`read_frame`] of whichever format this is.
-    #[inline]
-    pub(crate) fn read_frame(&self, place: &Place<F>, position: SamplePosition, out: &mut [F]) {
-        each!(self, w => read_frame(w, place, position, out));
-    }
-
-    /// [`read_looped_frame`] of whichever format this is.
-    #[inline]
-    pub(crate) fn read_looped_frame(
-        &self,
-        place: &Place<F>,
-        span: &LoopSpan,
-        pos: SamplePosition,
-        looped: bool,
-        out: &mut [F],
-    ) {
-        each!(self, w => read_looped_frame(w, place, span, pos, looped, out));
-    }
-}
-
-impl<F: Float> Clone for MemoryWave<F> {
-    fn clone(&self) -> Self {
-        match self {
-            Self::Float(w) => Self::Float(Arc::clone(w)),
-            Self::I16(w) => Self::I16(Arc::clone(w)),
-            Self::I24(w) => Self::I24(Arc::clone(w)),
-            Self::I32(w) => Self::I32(Arc::clone(w)),
-        }
-    }
-}
-
-impl<F: Float> PartialEq for MemoryWave<F> {
-    fn eq(&self, other: &Self) -> bool {
-        match (self, other) {
-            (Self::Float(a), Self::Float(b)) => Arc::ptr_eq(a, b),
-            (Self::I16(a), Self::I16(b)) => Arc::ptr_eq(a, b),
-            (Self::I24(a), Self::I24(b)) => Arc::ptr_eq(a, b),
-            (Self::I32(a), Self::I32(b)) => Arc::ptr_eq(a, b),
-            _ => false,
-        }
-    }
-}
-
-impl<F: Float> std::fmt::Debug for MemoryWave<F> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let format = match self {
-            Self::Float(_) => F::FORMAT,
-            Self::I16(_) => <i16 as tutti_buffers::Sample>::FORMAT,
-            Self::I24(_) => <I24 as tutti_buffers::Sample>::FORMAT,
-            Self::I32(_) => <i32 as tutti_buffers::Sample>::FORMAT,
-        };
-        f.debug_struct("MemoryWave")
-            .field("format", &format)
-            .field("frames", &self.len())
-            .finish_non_exhaustive()
-    }
 }
 
 #[cfg(test)]
