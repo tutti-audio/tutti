@@ -38,10 +38,12 @@
 //! - [`tally()`] — a count with many writers ([`Tally`], [`TallyWriter`]):
 //!   `Clone` writers that `fetch_add`, for owners whose writers overlap.
 //!
-//! - [`Param`] / [`Param64`] / [`ParamCell`] — a unit held in an atomic cell:
-//!   shared and cloned by handle ([`Param`], addressed without its unit as a
-//!   [`ParamCell`]) or inline ([`Param64`]); an [`AtomicCell`] carries a
-//!   `SampleRate` the same way.
+//! - [`Param`] / [`ParamCell`] — a unit held in an atomic cell, shared and cloned by
+//!   handle ([`Param`], addressed without its unit as a [`ParamCell`]); an
+//!   [`AtomicCell`] holds a unit inline.
+//! - [`LiveWriter`] / [`LiveReader`] — one handle family for a value the control side
+//!   writes and the audio thread reads: a word (an [`AtomicWord`]: a unit, a `bool`,
+//!   an enum), set wait-free and read by copy.
 //! - [`Mint`] and [`id!`] — a lock-free counter of unique non-zero numbers from 1,
 //!   and the macro that writes an id type minted from one.
 //! - [`SplitMix64`] — the pseudo-random generator: a seeded stream of
@@ -188,6 +190,7 @@ mod blocking;
 mod id;
 mod job_gate;
 mod level_cell;
+mod live;
 mod mint;
 mod panic_guard;
 mod param;
@@ -225,9 +228,10 @@ pub use gauge::{
 pub use handoff::{Handback, Handoff, Rt, handoff};
 pub use job_gate::JobGate;
 pub use level_cell::{LevelReader, LevelSpan, LevelWriter, level_cell};
+pub use live::{Live, LiveReader, LiveWriter};
 pub use mint::Mint;
 pub use panic_guard::{Fuse, Fused, PanicTally};
-pub use param::{Param, Param64, ParamCell};
+pub use param::{Param, ParamCell};
 pub use parker::{Parker, Unparker, parker};
 pub use pos_ring::{
     MAX_POS_RING_FRAMES, MAX_POS_RING_POSITION, PosClaim, PosFrame, PosReader, PosRing, PosWriter,

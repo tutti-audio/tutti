@@ -130,6 +130,13 @@ fn job_gate::JobGate::with_waits
 fn level_cell::LevelReader::take
 fn level_cell::LevelWriter::fold
 fn level_cell::level_cell
+fn live::LiveReader::fixed
+fn live::LiveReader::get
+fn live::LiveReader::read
+fn live::LiveWriter::get
+fn live::LiveWriter::new
+fn live::LiveWriter::reader
+fn live::LiveWriter::set
 fn mint::Mint::mint
 fn mint::Mint::new
 fn panic_guard::Fuse::is_blown
@@ -137,9 +144,6 @@ fn panic_guard::Fuse::new
 fn panic_guard::Fuse::run
 fn panic_guard::PanicTally::new
 fn panic_guard::PanicTally::run
-fn param::Param64::load
-fn param::Param64::new
-fn param::Param64::store
 fn param::Param::as_atomic
 fn param::Param::cell
 fn param::Param::detach
@@ -322,11 +326,12 @@ struct job_gate::JobGate
 struct level_cell::LevelReader
 struct level_cell::LevelSpan
 struct level_cell::LevelWriter
+struct live::LiveReader
+struct live::LiveWriter
 struct mint::Mint
 struct panic_guard::Fuse
 struct panic_guard::PanicTally
 struct param::Param
-struct param::Param64
 struct param::ParamCell
 struct parker::Parker
 struct parker::Unparker
@@ -380,6 +385,7 @@ trait gauge::Words
 trait gauge::bits::RawBits
 trait gauge::bits::Sealed
 trait gauge::words::Sealed
+trait live::Live
 trait pos_ring::RingFloat
 trait pos_ring::RingSample
 trait pos_ring::sealed::Sealed
