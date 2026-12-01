@@ -1378,6 +1378,22 @@ fn close_connection<F: tutti_buffers::Float>(
 }
 
 impl Ports {
+    /// The node of the open port `id`, an input port's or an output port's:
+    /// `None` once its handles were all dropped.
+    pub(crate) fn node_of(&self, id: PeerResourceId) -> Option<NodeKey> {
+        let input = self
+            .inputs
+            .iter()
+            .find(|port| port.shared.id == id && port.claim.is_held())
+            .map(|port| port.node);
+        input.or_else(|| {
+            self.outputs
+                .iter()
+                .find(|port| port.shared.id == id && port.claim.is_held())
+                .map(|port| port.node)
+        })
+    }
+
     /// The input nodes of the ports, and of those going, for the routes to read.
     pub(crate) fn input_nodes(&self) -> Vec<NodeKey> {
         // A node going keeps its routes until it is taken out: its release goes

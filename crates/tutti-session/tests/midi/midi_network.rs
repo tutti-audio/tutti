@@ -6,9 +6,10 @@
 use std::net::{SocketAddr, UdpSocket};
 use std::time::Duration;
 
-use crate::common::{blocks, keys_into, offline, polled, tap};
+use crate::common::{blocks, keys_into, offline, polled, tap, tap_decls};
 use futures_lite::StreamExt;
 use tutti_fixtures::{block_on_within, wait_until};
+use tutti_graph::{EventCapacity, EventTapOptions};
 use tutti_midi_device::UMP_VERSION;
 use tutti_midi_network::{
     Admission, ByeReason, Client, Command, Credentials, DatagramBuilder, EndedBy, EndpointIdentity,
@@ -17,8 +18,8 @@ use tutti_midi_network::{
 };
 use tutti_platform::{Executor, Instant};
 use tutti_session::{
-    MidiEvent, MidiNetwork, MidiRouteRule, NetworkError, NetworkEvent, OpenClient, OpenHost,
-    Session, SessionEvent, Stamp,
+    Mention, MidiEvent, MidiNetwork, MidiRouteRule, NetworkError, NetworkEvent, OpenClient,
+    OpenHost, PatchError, Session, SessionEnd, SessionEvent, Stamp, TapEndError, WireStart,
 };
 use tutti_ump::{
     Address, CCNumber, ControlValue, DiscoveryFilter, EndpointName, Form, Message, MidiChannel,
@@ -281,6 +282,46 @@ fn a_peers_ump_reaches_a_graph_node() {
     blocks(&mut s, 2);
     let heard: Vec<Ump> = seen.lock().unwrap().iter().map(|(_, ump)| *ump).collect();
     assert_eq!(heard, [note_on(60), note_on(64)], "once and in order");
+    drop(net);
+}
+
+/// **A peer's end carries what the peer sends, and names no node while the peer is not
+/// established.** A wire from `peer(identity)` made before the peer connects is refused with
+/// the peer's end, as is a tap on it; once the peer is established the same wire is taken,
+/// and the peer's note arrives once, in order.
+#[test]
+fn a_peers_end_carries_what_it_sends_once_it_is_established() {
+    let (mut s, net, port) = hosting(Admission::Open);
+    let laptop = identity("Laptop", "Laptop");
+    let from = net
+        .peer(laptop)
+        .channel(MidiGroup::FIRST, MidiChannel::FIRST);
+    let wire = from.clone().connect(Mention::new("tap").event_input(0));
+    let nodes = s.graph().node_count();
+    let absent = s.patch((tap_decls(["tap"]).0, wire.clone()));
+    assert!(
+        matches!(&absent, Err(PatchError::NoSuchEnd(SessionEnd::Peer(peer))) if peer.1 == laptop),
+        "{absent:?}"
+    );
+    assert_eq!(s.graph().node_count(), nodes, "nothing changed");
+    let tapped = s.open_event_tap(from, EventTapOptions::new(EventCapacity::of(64)));
+    assert!(matches!(
+        tapped,
+        Err(TapEndError::NoSuchEnd(SessionEnd::Peer(peer))) if peer.1 == laptop
+    ));
+
+    let mut peer = Peer::new("Laptop", port);
+    peer.join();
+    let _ = s.update();
+    let (d, [seen]) = tap_decls(["tap"]);
+    s.patch((d, wire)).expect("the peer is established");
+    let _ = s.update();
+    peer.send(&[note_on(60)]);
+    peer.barrier(2);
+    let _ = s.update();
+    blocks(&mut s, 2);
+    let heard: Vec<Ump> = seen.lock().unwrap().iter().map(|(_, ump)| *ump).collect();
+    assert_eq!(heard, [note_on(60)]);
     drop(net);
 }
 

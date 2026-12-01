@@ -12,7 +12,7 @@ use tutti_graph::{
 use tutti_units::Samples;
 
 use super::instrument::Parts;
-use super::wire::{KeptWire, Ports, Resolved, Role, resolve_channel};
+use super::wire::{KeptWire, Ports, Resolved, Role, SessionNodes, resolve_channel};
 use super::{Kept, PatchError, Planned};
 use crate::key::BusEnd;
 use crate::patch::PatchFloat;
@@ -24,6 +24,7 @@ use crate::{AppKey, BusInputPort, ConnectError, Graph, OutputPort};
 pub(super) fn check<K: AppKey, F: PatchFloat>(
     graph: &Graph<F>,
     planned: &Planned<K, F>,
+    session: &SessionNodes<'_, K>,
     wires: &BTreeMap<WireId<K>, KeptWire>,
     kept: &Kept<K, F>,
     mods: &ModDecls<K>,
@@ -31,9 +32,9 @@ pub(super) fn check<K: AppKey, F: PatchFloat>(
 ) -> Result<Cuts, PatchError<K>> {
     widths(planned)
         .and_then(|()| ports(planned))
-        .and_then(|()| self::wires(graph, planned, wires))
-        .and_then(|()| feedback(graph, planned, wires, kept))
-        .and_then(|()| acyclic(graph, planned, wires, kept, mods, derived))
+        .and_then(|()| self::wires(graph, planned, session, wires))
+        .and_then(|()| feedback(graph, planned, session, wires, kept))
+        .and_then(|()| acyclic(graph, planned, session, wires, kept, mods, derived))
 }
 
 /// The edges leaving the graph that would close a cycle with the patch's
@@ -143,10 +144,24 @@ fn ports<K: AppKey, F: PatchFloat>(planned: &Planned<K, F>) -> Result<(), PatchE
     Ok(())
 }
 
+/// The graph's wire for a wire the patch declares, its keys named by the plan.
+///
+/// # Errors
+///
+/// [`PatchError::NoSuchEnd`] for a session end that names no node.
+fn planned_wire<K: AppKey, F: PatchFloat>(
+    id: &WireId<K>,
+    planned: &Planned<K, F>,
+    session: &SessionNodes<'_, K>,
+) -> Result<Resolved, PatchError<K>> {
+    Resolved::of(id, session, |key, role| planned.of(key, role)).map_err(PatchError::NoSuchEnd)
+}
+
 /// Refuses a wire the declared nodes cannot make, with nothing changed.
 fn wires<K: AppKey, F: PatchFloat>(
     graph: &Graph<F>,
     planned: &Planned<K, F>,
+    session: &SessionNodes<'_, K>,
     wires: &BTreeMap<WireId<K>, KeptWire>,
 ) -> Result<(), PatchError<K>> {
     let pending = Some(&planned.shapes);
@@ -163,7 +178,7 @@ fn wires<K: AppKey, F: PatchFloat>(
                 cause: ConnectError::NotAnInput(planned.at[to]),
             });
         }
-        let resolved = Resolved::of(id, planned.session, |key, role| planned.of(key, role));
+        let resolved = planned_wire(id, planned, session)?;
         resolved
             .check(graph, pending)
             .map_err(|cause| PatchError::Wire {
@@ -189,6 +204,7 @@ fn wires<K: AppKey, F: PatchFloat>(
 fn feedback<K: AppKey, F: PatchFloat>(
     graph: &Graph<F>,
     planned: &Planned<K, F>,
+    session: &SessionNodes<'_, K>,
     wires: &BTreeMap<WireId<K>, KeptWire>,
     kept: &Kept<K, F>,
 ) -> Result<(), PatchError<K>> {
@@ -197,9 +213,7 @@ fn feedback<K: AppKey, F: PatchFloat>(
     // What the patch takes out leaves its ports free for another kind.
     let mut leaving = BTreeSet::new();
     for id in kept.wires.keys().filter(|id| !wires.contains_key(*id)) {
-        let held = id.keys().all(|key| kept.nodes.contains_key(key));
-        if held {
-            let resolved = Resolved::of(id, planned.session, |key, role| kept.at(key, role));
+        if let Some(resolved) = kept.resolve_old(id, session) {
             leaving.extend(
                 Ports::of(resolved, graph, None)
                     .into_iter()
@@ -218,7 +232,7 @@ fn feedback<K: AppKey, F: PatchFloat>(
                 max_block,
             });
         }
-        let resolved = Resolved::of(id, planned.session, |key, role| planned.of(key, role));
+        let resolved = planned_wire(id, planned, session)?;
         for ports in Ports::of(resolved, graph, pending) {
             let twice = declared
                 .insert(ports, id.delay)
@@ -247,6 +261,7 @@ fn feedback<K: AppKey, F: PatchFloat>(
 fn acyclic<K: AppKey, F: PatchFloat>(
     graph: &Graph<F>,
     planned: &Planned<K, F>,
+    session: &SessionNodes<'_, K>,
     wires: &BTreeMap<WireId<K>, KeptWire>,
     kept: &Kept<K, F>,
     mods: &ModDecls<K>,
@@ -298,11 +313,9 @@ fn acyclic<K: AppKey, F: PatchFloat>(
     let modulation = modulation_edges(planned, wires, mods, &mut spec);
     let (mut leaving, mut leaving_buses) = graph.fading_edges();
     for id in kept.wires.keys().filter(|id| !wires.contains_key(*id)) {
-        let held = id.keys().all(|key| kept.nodes.contains_key(key));
-        if !held {
+        let Some(resolved) = kept.resolve_old(id, session) else {
             continue;
-        }
-        let resolved = Resolved::of(id, planned.session, |key, role| kept.at(key, role));
+        };
         match resolved {
             // An event edge is never faded: it goes at once.
             Resolved::Event(..) => {
@@ -325,7 +338,7 @@ fn acyclic<K: AppKey, F: PatchFloat>(
     let named: Vec<_> = wires
         .keys()
         .map(|id| {
-            let resolved = Resolved::of(id, planned.session, |key, role| planned.of(key, role));
+            let resolved = planned_wire(id, planned, session)?;
             // A declared wire is not leaving, whatever the graph fades.
             for ports in Ports::of(resolved, graph, pending) {
                 if let Ports::Audio(edge) = ports
@@ -337,9 +350,9 @@ fn acyclic<K: AppKey, F: PatchFloat>(
             if let Resolved::Bus(from, to) = resolved {
                 leaving_buses.remove(&(from, to));
             }
-            (id, resolved.in_spec(&mut spec, graph, pending, true))
+            Ok((id, resolved.in_spec(&mut spec, graph, pending, true)))
         })
-        .collect();
+        .collect::<Result<_, PatchError<K>>>()?;
     let mut cuts = Cuts::default();
     let cycle = loop {
         let Some(cycle) = spec.cycle() else {

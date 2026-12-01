@@ -63,6 +63,7 @@ enum midi_load::TrackError
 enum midi_load::Unplayed
 enum midi_network::NetworkError
 enum midi_network::NetworkEvent
+enum midi_network_none::EndpointIdentity
 enum midi_network_none::NetworkEvent
 enum midi_port::MidiOpenError
 enum midi_port::MidiPortError
@@ -435,6 +436,7 @@ fn midi_network::MidiNetwork::inputs
 fn midi_network::MidiNetwork::local_addr
 fn midi_network::MidiNetwork::losses
 fn midi_network::MidiNetwork::output_node
+fn midi_network::MidiNetwork::peer
 fn midi_network::OpenClient::client_of
 fn midi_network::OpenClient::config
 fn midi_network::OpenClient::credentials
@@ -443,6 +445,8 @@ fn midi_network::OpenHost::admission
 fn midi_network::OpenHost::config
 fn midi_network::OpenHost::max_sessions
 fn midi_network::OpenHost::new
+fn midi_network::PeerSource::channel
+fn midi_network::PeerSource::channelless
 fn midi_port::MidiInput::losses
 fn midi_port::MidiInput::node
 fn midi_port::MidiInput::resyncs
@@ -855,6 +859,9 @@ fn wire_ends::NodeDecl::event_input
 fn wire_ends::NodeDecl::event_output
 fn wire_ends::NodeDecl::input
 fn wire_ends::NodeDecl::output
+fn wire_ends::midi::MidiInput::channel
+fn wire_ends::midi::MidiInput::channelless
+fn wire_ends::midi::MidiSync::event_output
 struct analyze::Analyze
 struct analyze::feed::Chunk
 struct analyze::live::Analyzer
@@ -945,8 +952,11 @@ struct midi_load::LoadReport
 struct midi_load::LoadedMidi
 struct midi_load::LoadedTrack
 struct midi_network::MidiNetwork
+struct midi_network::NetworkId
 struct midi_network::OpenClient
 struct midi_network::OpenHost
+struct midi_network::PeerSource
+struct midi_network_none::NetworkId
 struct midi_port::MidiInput
 struct midi_port::MidiInputInfo
 struct midi_port::MidiOutput
@@ -958,6 +968,7 @@ struct midi_port::OpeningMidiInput
 struct midi_port::OpeningMidiOutput
 struct midi_sink::MidiSink
 struct midi_sink::OpenMidiSink
+struct midi_sink::SinkId
 struct modulation::AutomationTake
 struct modulation::state::ModState
 struct node_facts::NodeFacts
@@ -1080,6 +1091,7 @@ struct wire_ends::Mention
 struct wire_ends::OutputEnd
 struct wire_ends::ToNode
 struct wire_ends::ToOutput
+struct wire_ends::midi::MidiSync
 trait analyze::feed::AudioContext
 trait analyze::feed::AudioInput
 trait analyze::feed::sealed::Sealed

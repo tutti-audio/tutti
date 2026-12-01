@@ -145,10 +145,7 @@ pub struct Session<K: AppKey = &'static str, C: Clock = Offline> {
     pub(crate) reports: Reports,
     /// The session's MIDI declarations and the OS layer under them: it holds
     /// readers of cells the graph's collector adopted, so it drops before the graph.
-    pub(crate) midi: MidiPart,
-    /// What the session feeds into the app's nodes, by key.
-    #[cfg(feature = "midi")]
-    pub(crate) midi_feeds: crate::midi::Feeds<K>,
+    pub(crate) midi: MidiPart<K>,
     /// The graph, whose collector adopted every cell the session publishes to.
     /// After `running` (the audio thread has stopped and the engine's units, the
     /// readers' holders on it, are gone) and after every field above that holds a
@@ -253,8 +250,6 @@ impl<K: AppKey, C: Clock> Session<K, C> {
             output,
             reports,
             midi,
-            #[cfg(feature = "midi")]
-            midi_feeds,
             mods,
             sampler,
             devices,
@@ -276,8 +271,6 @@ impl<K: AppKey, C: Clock> Session<K, C> {
                 output,
                 reports,
                 midi,
-                #[cfg(feature = "midi")]
-                midi_feeds,
                 mods,
                 sampler,
                 devices,
@@ -334,7 +327,6 @@ impl<K: AppKey, C: Clock> Session<K, C> {
             SlotId::OutputPolicy,
             Arc::clone(&self.output.policy) as SlotCell<OutputPolicy>,
         );
-        self.midi.provide_values(table);
         table.provide(
             SlotId::ClickMode,
             WordSlot::new::<tutti_nodes::MetronomeMode>(Arc::new(SettingSlot {
@@ -478,8 +470,7 @@ impl<K: AppKey, C: Clock> Session<K, C> {
             },
             |route| patched.route_target(route),
         );
-        #[cfg(feature = "midi")]
-        if let Some(pair) = self.midi_feeds.forget_node(node) {
+        if let Some(pair) = self.midi.forget_node(node) {
             // A clip and its transform are one wiring: the other goes too
             // (it is in the graph unless the caller removed it first).
             let _ = self.graph.remove(pair);

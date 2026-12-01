@@ -17,11 +17,13 @@ use tutti_timeline::MotionCommand;
 use tutti_units::{Losses, SampleRate, Samples};
 
 use super::TransportPart;
+use crate::AppKey;
 use crate::Key;
 use crate::builder::{Options, Parts};
 use crate::graph::Graph;
-use crate::midi::{Feeds, MidiState};
+use crate::midi::{Feeds, KeyNodes, Midi, MidiState};
 use crate::midi_follow::{ClockAction, FollowCx, Placed};
+use crate::patch::PatchFloat;
 use crate::value::{SlotCell, SlotId, ValueTable};
 use crate::{Playhead, TransportHandle};
 
@@ -51,44 +53,47 @@ pub struct MidiNodes {
 
 /// The session's MIDI: what it declared, and the OS layer under it.
 #[derive(Debug)]
-pub(crate) struct MidiPart {
+pub(crate) struct MidiPart<K> {
     /// The engine's MIDI nodes, when the builder inserted them.
     pub(crate) nodes: Option<MidiNodes>,
     /// Clips, live inputs, routes and the outputs.
     pub(crate) state: MidiState,
+    /// What the session feeds into the app's nodes, by key.
+    pub(crate) feeds: Feeds<K>,
     /// The OS MIDI layer and who the session is on the wire.
     pub(crate) hardware: Hardware,
 }
 
-/// What the followed clock and Machine Control asked of the transport in one
-/// poll, and whether following edited the graph.
-#[derive(Debug, Default)]
-pub(crate) struct Followed {
-    actions: Vec<Placed>,
-    edited: bool,
-}
-
-impl Followed {
-    /// Whether the graph was edited, which the caller commits.
-    pub(crate) fn edited(&self) -> bool {
-        self.edited
+impl<K> MidiPart<K> {
+    /// The node `end` names, `None` for one that is closed, retired or not
+    /// established, and for an end that is not the MIDI's.
+    pub(crate) fn end_node(&self, end: &crate::SessionEnd) -> Option<NodeKey> {
+        self.state.end_node(self.nodes.as_ref(), end)
     }
 }
 
-impl MidiPart {
-    pub(crate) fn new<F: Float>(parts: &mut Parts<F>, options: &Options) -> Self {
+impl<K: Ord + Clone> MidiPart<K> {
+    /// The MIDI part, its cells registered in `table`.
+    pub(crate) fn new<F: Float>(
+        parts: &mut Parts<F>,
+        options: &Options,
+        table: &ValueTable,
+    ) -> Self {
         let (hardware, state) = Hardware::new(parts);
         let state = state.with_mpe(options.mpe_mode);
         parts.adopt(state.mpe());
-        Self {
+        let part = Self {
             nodes: parts.midi.take(),
             state,
+            feeds: Feeds::default(),
             hardware,
-        }
+        };
+        part.provide_values(table);
+        part
     }
 
     /// Registers the MIDI cells in `table`.
-    pub(crate) fn provide_values(&self, table: &ValueTable) {
+    fn provide_values(&self, table: &ValueTable) {
         self.hardware.provide_values(table);
         table.provide(
             SlotId::OutputLatency,
@@ -117,9 +122,8 @@ impl MidiPart {
 
     /// The first of `Phase::Poll`'s MIDI: who the session is on the wire is in
     /// force, then the devices are stepped. Whether the graph was edited.
-    pub(crate) fn poll_devices<K: Ord + Clone, F: Float>(
+    pub(crate) fn poll_devices<F: Float>(
         &mut self,
-        feeds: &Feeds<K>,
         node_of: impl Fn(&K) -> Option<NodeKey>,
         graph: &mut Graph<F>,
         now: Instant,
@@ -134,20 +138,74 @@ impl MidiPart {
         // The input nodes may have changed in either: the routes are compiled once.
         if networks || devices {
             self.state
-                .compile_feeds_for(feeds, node_of, self.nodes.as_ref(), graph);
+                .compile_feeds_for(&self.feeds, node_of, self.nodes.as_ref(), graph);
         }
         networks || devices
     }
 
+    /// A patch was applied: every clip and live input follows the node its key
+    /// names now, and the route rules compile onto it.
+    pub(crate) fn follow_declared<F: Float>(
+        &mut self,
+        node_of: impl Fn(&K) -> Option<NodeKey>,
+        graph: &mut Graph<F>,
+    ) {
+        self.state
+            .follow_declared(&mut self.feeds, node_of, self.nodes.as_ref(), graph);
+    }
+
+    /// `node` left the graph: the clip or live input of the session's own it
+    /// was a node of is forgotten, and the clip's other node is returned for the
+    /// caller to take out of the graph.
+    #[must_use = "the clip's other node is still in the graph"]
+    pub(crate) fn forget_node(&mut self, node: NodeKey) -> Option<NodeKey> {
+        self.feeds.forget_node(node)
+    }
+
+    /// The session's MIDI calls over `graph` and the nodes `kept` declared.
+    pub(crate) fn open<'a, F: PatchFloat>(
+        &'a mut self,
+        graph: &'a mut Graph<F>,
+        kept: &'a dyn KeyNodes<K>,
+        transport: &'a TransportPart,
+        executor: tutti_platform::WeakExecutor,
+    ) -> Midi<'a, K, F>
+    where
+        K: AppKey,
+    {
+        Midi {
+            graph,
+            state: &mut self.state,
+            feeds: &mut self.feeds,
+            kept,
+            nodes: self.nodes.as_ref(),
+            settings: transport.settings(),
+            meter: transport.settings().project_meter().clone(),
+            bases: transport.bases.clone(),
+            executor,
+            #[cfg(feature = "midi-hardware")]
+            io: self.hardware.locked(),
+            #[cfg(feature = "midi-hardware")]
+            link: self.hardware.link(),
+        }
+    }
+
     /// The tempo, the MIDI clock and Machine Control the session follows, read
     /// after the devices: what a device sent in the block before is in its tap.
+    /// Sends what a followed MIDI clock and Machine Control asked of the
+    /// transport, each command at the frame it was placed on (`At::NextBlock`
+    /// for Machine Control). A command the transport's list has no room for is
+    /// dropped and logged, and counted
+    /// ([`MidiEvent::ClockCommandsRefused`](crate::MidiEvent::ClockCommandsRefused)):
+    /// the source says its position again with the next message. Whether the
+    /// graph was edited, which the caller commits.
     pub(crate) fn poll_follow<F: Float>(
         &mut self,
         transport: &TransportPart,
         playhead: Playhead,
         graph: &mut Graph<F>,
         out: &mut Vec<SessionEvent<NodeKey>>,
-    ) -> Followed {
+    ) -> bool {
         let follow = FollowCx {
             settings: transport.settings(),
             meter: transport.settings().project_meter().clone(),
@@ -158,30 +216,15 @@ impl MidiPart {
         let tempo_edited = self.state.follow_phase(&follow, graph, out);
         let (clock_actions, clock_edited) = self.state.clock_phase(&follow, graph, out);
         let (machine_actions, machine_edited) = self.state.machine_phase(&follow, graph, out);
-        Followed {
-            actions: clock_actions.into_iter().chain(machine_actions).collect(),
-            edited: tempo_edited || clock_edited || machine_edited,
-        }
-    }
-
-    /// Sends what a followed MIDI clock asked of the transport, each command at
-    /// the frame it was placed on (`At::NextBlock` for Machine Control). A command
-    /// the transport's list has no room for is dropped and logged, and counted
-    /// ([`MidiEvent::ClockCommandsRefused`](crate::MidiEvent::ClockCommandsRefused)):
-    /// the source says its position again with the next message.
-    pub(crate) fn send_follow(
-        followed: Followed,
-        handle: &TransportHandle,
-        out: &mut Vec<SessionEvent<NodeKey>>,
-    ) {
-        let refused: Losses = followed
-            .actions
+        let refused: Losses = clock_actions
             .into_iter()
-            .map(|placed| Losses::refused(u64::from(!Self::send_action(placed, handle))))
+            .chain(machine_actions)
+            .map(|placed| Losses::refused(u64::from(!Self::send_action(placed, &transport.handle))))
             .sum();
         if refused != Losses::NONE {
             out.push(crate::MidiEvent::ClockCommandsRefused(refused).into());
         }
+        tempo_edited || clock_edited || machine_edited
     }
 
     fn send_action(placed: Placed, handle: &TransportHandle) -> bool {

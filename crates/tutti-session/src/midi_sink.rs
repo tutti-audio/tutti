@@ -28,11 +28,19 @@ use crate::midi::{
 use crate::midi_network::Joined;
 use crate::midi_record::Record;
 
+tutti_rt::id! {
+    /// A sink's identity in one session: unique among the sinks the session has
+    /// opened, and never reused. A [`SessionEnd::MidiSink`](crate::SessionEnd::MidiSink)
+    /// names the sink by it.
+    pub struct SinkId;
+}
+
 // --- The shared record ---
 
 /// What the session writes and the handle reads of one sink.
 #[derive(Debug)]
 pub(crate) struct SinkShared {
+    id: SinkId,
     /// What its node's tap had no room for, and what the sink refused or was
     /// scheduled too far ahead to send.
     losses: LossReaders,
@@ -69,6 +77,11 @@ impl MidiSink {
     #[must_use]
     pub fn losses(&self) -> Losses {
         self.claim.shared.losses.get()
+    }
+
+    /// The sink's identity.
+    pub(crate) fn id(&self) -> SinkId {
+        self.claim.shared.id
     }
 }
 
@@ -123,6 +136,7 @@ impl<K: crate::AppKey, C: crate::Clock> OpenMidiSink<'_, K, C> {
 
 /// One sink as the session keeps it.
 struct SinkPort {
+    id: SinkId,
     claim: Held<SinkShared>,
     node: NodeKey,
     tap: EventTapReader,
@@ -150,9 +164,14 @@ impl<K: crate::AppKey, F: crate::patch::PatchFloat> crate::Midi<'_, K, F> {
         let (node, tap, departure) = self.add_output_node();
         let out = UmpOut::new(HostSink::new(sink, stamping), rate);
         let (losses, readers) = loss_cells();
-        let shared = Arc::new(SinkShared { losses: readers });
+        let id = SinkId::mint(&self.state.minted);
+        let shared = Arc::new(SinkShared {
+            id,
+            losses: readers,
+        });
         let (claim, held) = Held::new(Arc::clone(&shared), node);
         self.state.sinks.ports.push(SinkPort {
+            id,
             claim: held,
             node,
             tap,
@@ -166,6 +185,15 @@ impl<K: crate::AppKey, F: crate::patch::PatchFloat> crate::Midi<'_, K, F> {
 }
 
 impl Sinks {
+    /// The output node of the open sink `id`: `None` once its handles were all
+    /// dropped.
+    pub(crate) fn node_of(&self, id: SinkId) -> Option<NodeKey> {
+        self.ports
+            .iter()
+            .find(|port| port.id == id && port.claim.is_held())
+            .map(|port| port.node)
+    }
+
     /// Sends the peer that `joined` what the sink it listens to has been sent
     /// ([`Record::catch_up`]), and counts in the sink's `refused` the events the
     /// link did not take.

@@ -983,7 +983,8 @@ impl<C: Clock> SessionBuilder<C> {
         let executor = parts.executor.clone();
         let settings = parts.transport.settings().clone();
         parts.adopt(&settings);
-        let midi = crate::session::parts::MidiPart::new(&mut parts, &self.opts);
+        let table = parts.graph.value_table();
+        let midi = crate::session::parts::MidiPart::new(&mut parts, &self.opts, &table);
         let bells = parts.bells;
         parts.graph.notify_with(bells.handle());
         taps.notify_with(bells.handle());
@@ -994,7 +995,6 @@ impl<C: Clock> SessionBuilder<C> {
         )?;
         let (plugins, _early_work) =
             crate::session::parts::PluginPart::new(&self.opts.plugins, &executor);
-        let table = parts.graph.value_table();
         let click_settings = Arc::clone(&parts.click_settings);
         let session = Session {
             id: crate::apply::SessionId::new(),
@@ -1014,8 +1014,6 @@ impl<C: Clock> SessionBuilder<C> {
             ),
             reports: Default::default(),
             midi,
-            #[cfg(feature = "midi")]
-            midi_feeds: Default::default(),
             graph: parts.graph,
             declared: Default::default(),
             mods: crate::modulation::ModSession::new(

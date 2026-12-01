@@ -1029,8 +1029,8 @@ pub mod midi {
         AnyNode, ClockKind, ClockOffset, FollowClock, FollowKind, FollowMachineControl,
         FollowTempo, HeldReader, InstrumentDecl, InstrumentHandle, LeaseError, LoadMidi,
         LoadReport, LoadedMidi, LoadedTrack, LoadingMidi, Midi, MidiEvent, MidiRouteId,
-        MidiRouteRule, MidiSink, NoCommonTimelineError, NotInstrument, OpenMidiSink, Stamping,
-        TrackError, UnfollowCause, Unplayed,
+        MidiRouteRule, MidiSink, MidiSync, NoCommonTimelineError, NotInstrument, OpenMidiSink,
+        SinkId, Stamping, TrackError, UnfollowCause, Unplayed,
     };
     #[cfg(all(feature = "session", feature = "midi-hardware"))]
     pub use tutti_session::{
@@ -1082,7 +1082,9 @@ pub mod midi {
             PendingHosts, Requests, Retransmit, SessionConfig, Timer, TimerOutOfRange, Username,
         };
         #[cfg(feature = "session")]
-        pub use tutti_session::{MidiNetwork, NetworkError, NetworkEvent, OpenClient, OpenHost};
+        pub use tutti_session::{
+            MidiNetwork, NetworkError, NetworkEvent, NetworkId, OpenClient, OpenHost, PeerSource,
+        };
     }
 
     /// Universal System Exclusive messages: what `Universal` reads and `Addressed`
