@@ -102,7 +102,7 @@ impl TempoWalk {
 
     /// Take the tempo of the cell the playhead is on. `exact`: the clock's beat
     /// was just placed and stays; otherwise the playhead is on a cell's first
-    /// frame and the segment starts on the map's beat there.
+    /// frame and the segment starts on the map's beat `phase` before it.
     fn sync(&mut self, view: &mut TempoView, clock: &mut FrameClock, exact: bool) -> bool {
         let (tempo, beat) = match u64::try_from(self.frame) {
             Ok(f) => {
@@ -222,8 +222,8 @@ mod tests {
     /// The wrap frame of a looped ramp stays within a frame of `n` times the
     /// exact period: the loop over beats 2 to 4 of a ramp from 97 to 120 BPM
     /// takes `P = seconds_at(4) - seconds_at(2)` seconds, a non-whole number of
-    /// frames, and the `k`-th wrap, played from beat 0, lands on the first frame at or after
-    /// `seconds_at(4) + (k - 1) P`.
+    /// frames, and the `k`-th wrap, played from beat 0, lands on the first frame
+    /// at or after `seconds_at(4) + (k - 1) P`.
     #[test]
     fn the_wrap_frame_of_a_looped_ramp_stays_within_a_frame_of_n_periods() {
         let rate = SampleRate::SR_48K;
