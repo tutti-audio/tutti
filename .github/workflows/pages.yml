@@ -180,12 +180,8 @@ jobs:
         with:
           path: site
 
-  # The deploy is a job of its own, after the one that uploaded the site: in the
-  # uploading job, deploy-pages can list the run's artifacts before the upload
-  # shows in the list and fail with no `github-pages` artifact, and a rerun of
-  # that job uploads a second one, which deploy-pages also refuses. Here the
-  # artifact is listed before the job starts, and a rerun of this job alone
-  # finds the one the `site` job left.
+  # `deploy` runs after `site` has uploaded, so deploy-pages finds exactly one
+  # `github-pages` artifact; rerunning this job alone redeploys that artifact.
   deploy:
     name: publish
     needs: site
