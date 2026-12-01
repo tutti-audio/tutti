@@ -215,10 +215,15 @@ pub enum MidiError<K> {
     #[error("MIDI tap")]
     Tap(#[source] tutti_graph::MissingSource),
 
-    /// A follower named a node that is not the input node of an input port
-    /// (`MidiInput::node`).
-    #[error("{0:?} is not the input node of a MIDI input port")]
+    /// A route source ([`Midi::set_routes`](crate::Midi::set_routes)) that is not in
+    /// the graph or has no event output.
+    #[error("{0:?} is not in the graph or has no event output")]
     NotAnInput(tutti_graph::NodeKey),
+
+    /// A follower's input names no node of the session: the port is closed, or the
+    /// peer is not established.
+    #[error("{0:?} names no node of the session: it is closed, retired or not established")]
+    NoSuchEnd(crate::SessionEnd),
 
     /// `Midi::input` found the keys of the target's live input handed out
     /// already: they are the inlet's one producer.

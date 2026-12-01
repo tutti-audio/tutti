@@ -4,10 +4,12 @@
 //! them.
 
 use crate::common::OpenPorts as _;
-use crate::common::{Keyed, SyncLoop, blocks, play, tap};
+use crate::common::{Keyed, SyncLoop, blocks, play};
 use std::sync::Arc;
+#[cfg(feature = "export")]
 use tutti_fixtures::WavePlanes;
 use tutti_platform::Instant;
+#[cfg(feature = "export")]
 use tutti_session::ToMemory;
 
 use tutti_midi_device::EndpointId;
@@ -48,10 +50,10 @@ fn rig() -> (Keyed, FakeCounters) {
 }
 
 fn follow(s: &mut Keyed, group: MidiGroup, meter: bool) {
-    let input = s.input();
+    let input = s.port().clone();
     s.midi()
         .follow_tempo({
-            let f = FollowTempo::new(input, group);
+            let f = FollowTempo::new(&input, group);
             if meter { f.meter() } else { f }
         })
         .expect("follows");
@@ -456,16 +458,10 @@ fn a_repeated_tempo_adds_no_point() {
 #[test]
 fn follow_refusals() {
     let (mut s, _fake) = rig();
-    let node = s.input();
+    let node = s.port().clone();
     assert!(matches!(
-        s.midi().follow_tempo(FollowTempo::new(node, MidiGroup::of(3))),
+        s.midi().follow_tempo(FollowTempo::new(&node, MidiGroup::of(3))),
         Err(MidiError::GroupNotHeard(g)) if g == MidiGroup::of(3)
-    ));
-    let (not_a_port, _) = tap(&mut s);
-    let not_a_port = crate::common::tap_key(&s, not_a_port);
-    assert!(matches!(
-        s.midi().follow_tempo(FollowTempo::new(not_a_port, MidiGroup::FIRST)),
-        Err(MidiError::NotAnInput(n)) if n == not_a_port
     ));
     assert!(
         matches!(s.midi().unfollow_tempo(), Err(MidiError::NotFollowing)),
@@ -654,9 +650,8 @@ fn an_smpte_load_while_following_places_notes_by_the_base() {
 fn a_flex_tempo_wired_back_to_the_followed_input_ends_the_follower() {
     let (mut s, fake) = rig();
     follow(&mut s, MidiGroup::FIRST, false);
-    let nodes = s.midi_nodes().expect("the engine's MIDI nodes");
-    nodes
-        .sync_controls
+    s.midi()
+        .sync_controls()
         .messages()
         .store(tutti_midi_runtime::SyncMessages {
             flex: true,
@@ -701,5 +696,27 @@ fn a_flex_tempo_wired_back_to_the_followed_input_ends_the_follower() {
             .windows(2)
             .all(|w| Arc::ptr_eq(&w[0], &w[1])),
         "the map is published again after the end"
+    );
+}
+
+/// **A follower given a port that has closed fails at the call, naming the end, and
+/// changes nothing.** (A node that is no input cannot be named at all: the follow
+/// constructors take only a `&MidiInput` or a `&PeerSource`.)
+#[test]
+fn a_follower_on_a_closed_port_fails_at_the_call() {
+    let (s, _fake) = rig();
+    let follower = FollowTempo::new(s.port(), MidiGroup::FIRST);
+    let mut s = s.close_port();
+    for _ in 0..4 {
+        let _ = s.update();
+        blocks(&mut s, 1);
+    }
+    assert!(matches!(
+        s.midi().follow_tempo(follower),
+        Err(MidiError::NoSuchEnd(tutti_session::SessionEnd::MidiPort(_)))
+    ));
+    assert!(
+        matches!(s.midi().unfollow_tempo(), Err(MidiError::NotFollowing)),
+        "nothing was followed"
     );
 }
