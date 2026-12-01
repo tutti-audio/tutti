@@ -998,7 +998,7 @@ impl Core {
     /// forgets the points. No block is counted and nothing is rendered. Never
     /// allocates.
     pub fn flush(&self, dsp: &mut Dsp) {
-        self.log(7, 0, 0, 0.0);
+        self.log_flush();
         dsp.events.retain(|ev| match *ev {
             Ev::Param { id, value, .. } => {
                 self.apply(id, value);
@@ -1006,6 +1006,12 @@ impl Core {
             }
             _ => true,
         });
+    }
+
+    /// Records a parameter flush (kind 7, offset 0): a CLAP `params.flush` that carries a value or a
+    /// VST3 process call with no samples.
+    pub fn log_flush(&self) {
+        self.log(7, 0, 0, 0.0);
     }
 
     /// Records a parameter value the host set outside a block's event list, at

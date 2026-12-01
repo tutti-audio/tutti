@@ -32,6 +32,11 @@ pub fn assert_requires_process_write<F: Format>(
         .filter(|e| e.kind == Kind::Param && e.id == Param::Aux.id().get())
         .collect();
     assert_eq!(t.calls, blocks, "blocks the plugin processed");
+    assert_eq!(
+        t.of(Kind::Flush).count(),
+        0,
+        "the plugin was flushed a value it takes only in a block"
+    );
     if blocks == 0 {
         assert_eq!(
             pending,
