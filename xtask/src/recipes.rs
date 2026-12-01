@@ -363,7 +363,7 @@ pub(crate) const RECIPES: &[(&str, &str, &str)] = &[
     (
         "check-platform",
         "",
-        "`Instant` and `SystemTime::now` come from `tutti_platform`: std's panic on wasm",
+        "`Instant` is `tutti_platform`'s (std's panics on wasm) and `SystemTime::now` is never called",
     ),
     (
         "check-buffers",

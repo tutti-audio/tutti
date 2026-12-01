@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use thiserror::Error;
 
-use crate::SystemTime;
+use crate::monotonic_ns;
 
 /// A file to be written beside a target path, and put in place when whole.
 ///
@@ -56,9 +56,7 @@ impl Staged {
         let name = target
             .file_name()
             .map_or_else(|| "export".to_owned(), |n| n.to_string_lossy().into_owned());
-        let nanos = SystemTime::now()
-            .duration_since(SystemTime::UNIX_EPOCH)
-            .map_or(0, |since| since.as_nanos());
+        let nanos = monotonic_ns();
         let count = NEXT.fetch_add(1, Ordering::Relaxed);
         Self {
             temp: target.with_file_name(format!(".{name}.{nanos}.{count}.tmp")),
