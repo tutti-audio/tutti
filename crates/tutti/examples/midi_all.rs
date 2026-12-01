@@ -119,11 +119,10 @@ fn run() -> Result<Outcome, Box<dyn std::error::Error>> {
     let wire = (&synth).connect(MainOutput);
     s.patch((synth, wire))
         .map_err(|refused| refused.to_string())?;
-    let node = s.key::<SynthConfig>(&"synth")?;
     let mut keys = s.take_keys(&"synth")?;
 
     // A tap on what the instrument's keys play, read with `drain`.
-    let mut take = s.midi().tap(node, EventCapacity::of(256))?;
+    let mut take = s.midi().tap(&"synth", EventCapacity::of(256))?;
 
     // A clip from a file's timeline: the packets it holds at their beats.
     // The load is a value the app awaits: it reads the file and converts each
@@ -133,7 +132,7 @@ fn run() -> Result<Outcome, Box<dyn std::error::Error>> {
     let loaded = tutti_fixtures::block_on(s.midi().load_midi(&path));
     std::fs::remove_file(&path)?;
     let loaded = loaded?;
-    s.midi().play_track(node, loaded.track(0)?)?;
+    s.midi().play_track(&"synth", loaded.track(0)?)?;
 
     // Live notes, through the instrument's keys: a MIDI 2.0 note with its
     // 16-bit velocity, and a decoded `Message`, which `push` takes as it takes
@@ -158,7 +157,7 @@ fn run() -> Result<Outcome, Box<dyn std::error::Error>> {
     let rule = MidiRouteRule::new()
         .channel(MidiChannel::of(3))
         .in_group(MidiGroup::of(1))
-        .to(node);
+        .to("synth");
     let route = s.midi().route(rule)?;
 
     // Devices, behind a check that there are any. A saved device, a `DeviceInfo`

@@ -143,9 +143,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let message = Message::Midi1(Address::first(MidiChannel::FIRST), voice);
             TimedMidiEvent::new(Beat::new(beat), Ump::from(message)).expect("a finite beat")
         };
-        session
-            .midi()
-            .play_clip(node, Beat::new(0.0), [note(0.0, true), note(2.0, false)])?;
+        session.midi().play_clip(
+            &"plugin",
+            Beat::new(0.0),
+            [note(0.0, true), note(2.0, false)],
+        )?;
     }
 
     // 6. Set a parameter: the first one it lists, to the middle of its range.
