@@ -650,7 +650,6 @@ fn a_flex_tempo_wired_back_to_the_followed_input_ends_the_follower() {
     follow(&mut s, MidiGroup::FIRST, false);
     s.midi()
         .sync_controls()
-        .expect("the sync node")
         .messages()
         .store(tutti_midi_runtime::SyncMessages {
             flex: true,

@@ -28,7 +28,6 @@ fn the_midi_clock_reaches_the_output_on_the_timers_blocks() {
     let _ = s.update();
     s.midi()
         .sync_controls()
-        .expect("the sync node")
         .messages()
         .store(tutti_midi_runtime::SyncMessages {
             clock: true,

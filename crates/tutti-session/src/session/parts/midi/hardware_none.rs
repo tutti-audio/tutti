@@ -23,8 +23,8 @@ use crate::value::ValueTable;
 pub(crate) struct Hardware;
 
 impl Hardware {
-    pub(crate) fn new<F: Float>(_: &mut Parts<F>) -> (Self, MidiState) {
-        (Self, MidiState::default())
+    pub(crate) fn new<F: Float>(_: &mut Parts<F>, state: MidiState) -> (Self, MidiState) {
+        (Self, state)
     }
 
     /// No policy cell.

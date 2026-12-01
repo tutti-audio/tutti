@@ -45,7 +45,7 @@ pub(crate) struct Hardware {
 impl Hardware {
     /// The layer the builder opened and started, the MIDI-CI task on its own
     /// thread that drives it, and the state that receives its device events.
-    pub(crate) fn new<F: Float>(parts: &mut Parts<F>) -> (Self, MidiState) {
+    pub(crate) fn new<F: Float>(parts: &mut Parts<F>, state: MidiState) -> (Self, MidiState) {
         let (task, io) = match parts.midi_io.take() {
             Some((link, task)) => (Some(task), Some(link)),
             None => (None, None),
@@ -54,7 +54,7 @@ impl Hardware {
             parts.adopt(&**link.lock().ports().inlets());
         }
         let policy = crate::midi_hardware::policy_cell(io.is_some());
-        let state = MidiState::with_device_events(parts.device_events.take());
+        let state = state.with_device_events(parts.device_events.take());
         (
             Self {
                 _task: task,

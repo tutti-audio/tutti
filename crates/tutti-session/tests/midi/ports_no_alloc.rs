@@ -74,7 +74,6 @@ fn an_input_and_an_output_port_render_without_allocating() {
     let _ = s.update();
     s.midi()
         .sync_controls()
-        .expect("the sync node")
         .messages()
         .store(tutti_midi_runtime::SyncMessages {
             clock: true,

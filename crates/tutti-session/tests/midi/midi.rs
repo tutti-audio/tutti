@@ -726,7 +726,6 @@ fn clocked(sink: Arc<dyn tutti_midi_runtime::MidiOut>) -> (Session, tutti_sessio
     let _ = s.update(); // the sink's node, committed
     s.midi()
         .sync_controls()
-        .expect("the sync node")
         .messages()
         .store(tutti_midi_runtime::SyncMessages {
             clock: true,
@@ -2464,7 +2463,6 @@ fn an_output_port_stamps_as_the_devices_configuration_says() {
     let (input, out) = open_dev(&mut s);
     s.midi()
         .sync_controls()
-        .expect("the sync node")
         .messages()
         .store(tutti_midi_runtime::SyncMessages {
             clock: true,
@@ -2521,7 +2519,6 @@ fn a_device_that_receives_jr_has_every_message_prefixed_by_a_timestamp() {
     let (input, _out) = open_dev(&mut s);
     s.midi()
         .sync_controls()
-        .expect("the sync node")
         .messages()
         .store(tutti_midi_runtime::SyncMessages {
             clock: true,

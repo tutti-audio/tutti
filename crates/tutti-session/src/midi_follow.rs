@@ -417,7 +417,7 @@ pub(crate) struct Hearing {
     source: FollowTap,
     /// What the session's sync node sends; none when the session has no sync
     /// node, which sends nothing to hear again.
-    sent: Option<FollowTap>,
+    sent: FollowTap,
     watch: EchoWatch,
     /// Whether the source has repeated what the session sent.
     looped: bool,
@@ -426,10 +426,10 @@ pub(crate) struct Hearing {
 impl Hearing {
     /// A follower's reading of `source`, which tells it from the session's own
     /// output by what `sent` reads off the sync node.
-    pub(crate) fn new(source: FollowTap, sent: Option<EventTapReader>) -> Self {
+    pub(crate) fn new(source: FollowTap, sent: EventTapReader) -> Self {
         Self {
             source,
-            sent: sent.map(|tap| FollowTap::new(tap, "sent")),
+            sent: FollowTap::new(sent, "sent"),
             watch: EchoWatch::new(),
             looped: false,
         }
@@ -450,13 +450,13 @@ impl Hearing {
             .iter()
             .map(|event| (event.ump, event.frame.to_seconds(rate)))
             .collect();
-        let sent: Vec<(Ump, Seconds)> = self.sent.as_mut().map_or_else(Vec::new, |tap| {
-            let rate = tap.rate();
-            tap.heard()
-                .into_iter()
-                .map(|event| (event.ump, event.frame.to_seconds(rate)))
-                .collect()
-        });
+        let tap = &mut self.sent;
+        let tap_rate = tap.rate();
+        let sent: Vec<(Ump, Seconds)> = tap
+            .heard()
+            .into_iter()
+            .map(|event| (event.ump, event.frame.to_seconds(tap_rate)))
+            .collect();
         let looped = self.compare(
             &sent,
             &arrived,
@@ -498,7 +498,7 @@ impl Hearing {
     /// Re-opens the taps at another rate; whether any reopened.
     pub(crate) fn reopen<F: Float>(&mut self, graph: &mut Graph<F>) -> bool {
         let source = self.source.reopen(graph);
-        self.sent.as_mut().is_some_and(|sent| sent.reopen(graph)) || source
+        self.sent.reopen(graph) || source
     }
 }
 
@@ -547,11 +547,7 @@ pub(crate) struct FollowCx<'a> {
 impl Follow {
     /// A follower reading `tap`, which tells its source from the session's own
     /// output by what `sent` reads off the sync node.
-    pub(crate) fn new(
-        core: TempoFollower,
-        tap: EventTapReader,
-        sent: Option<EventTapReader>,
-    ) -> Self {
+    pub(crate) fn new(core: TempoFollower, tap: EventTapReader, sent: EventTapReader) -> Self {
         Self {
             core,
             hearing: Hearing::new(FollowTap::new(tap, "tempo"), sent),
@@ -983,7 +979,7 @@ pub(crate) struct ClockFollow {
 impl ClockFollow {
     /// A follower of `kind` reading `tap`, which tells its source from the
     /// session's own clock by what `sent` reads off the sync node.
-    pub(crate) fn new(kind: ClockKind, tap: EventTapReader, sent: Option<EventTapReader>) -> Self {
+    pub(crate) fn new(kind: ClockKind, tap: EventTapReader, sent: EventTapReader) -> Self {
         Self {
             core: match kind {
                 ClockKind::BeatClock => Clock::BeatClock(BeatClockFollower::new()),
@@ -1147,7 +1143,7 @@ impl MachineFollow {
     pub(crate) fn new(
         core: MachineControlFollower,
         tap: EventTapReader,
-        sent: Option<EventTapReader>,
+        sent: EventTapReader,
     ) -> Self {
         Self {
             core,

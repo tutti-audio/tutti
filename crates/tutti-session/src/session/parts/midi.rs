@@ -60,11 +60,9 @@ impl<K: Ord + Clone> MidiPart<K> {
         options: &Options,
         table: &ValueTable,
     ) -> Self {
-        let (hardware, state) = Hardware::new(parts);
         let (sync, controls) = parts.midi_sync.clone();
-        let state = state
-            .with_mpe(options.mpe_mode)
-            .with_sync(sync, controls, options.midi_ports);
+        let state = MidiState::new(sync, controls, options.midi_ports).with_mpe(options.mpe_mode);
+        let (hardware, state) = Hardware::new(parts, state);
         parts.adopt(state.mpe());
         let part = Self {
             state,

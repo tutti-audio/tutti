@@ -36,7 +36,6 @@ fn rig(wire: &Wire) -> (Session, MidiSink) {
     let _ = s.update();
     s.midi()
         .sync_controls()
-        .expect("the sync node")
         .messages()
         .store(tutti_midi_runtime::SyncMessages {
             clock: true,
@@ -204,7 +203,6 @@ fn a_clip_fed_to_a_sinks_node_arrives_on_its_frames() {
     let (mut s, out) = rig(&wire);
     s.midi()
         .sync_controls()
-        .expect("the sync node")
         .messages()
         .store(tutti_midi_runtime::SyncMessages::OFF);
     clip_into(
@@ -252,7 +250,6 @@ fn a_sink_is_open_while_a_handle_is_held() {
     );
     s.midi()
         .sync_controls()
-        .expect("the sync node")
         .messages()
         .store(tutti_midi_runtime::SyncMessages {
             clock: true,
@@ -296,7 +293,6 @@ fn dropping_the_last_handle_ends_the_sink() {
     let _ = s.update();
     s.midi()
         .sync_controls()
-        .expect("the sync node")
         .messages()
         .store(tutti_midi_runtime::SyncMessages {
             clock: true,

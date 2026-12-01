@@ -81,7 +81,6 @@ fn a_restart_re_rates_the_midi_clock() {
     let _ = s.update();
     s.midi()
         .sync_controls()
-        .expect("the sync node")
         .messages()
         .store(tutti_midi_runtime::SyncMessages {
             clock: true,

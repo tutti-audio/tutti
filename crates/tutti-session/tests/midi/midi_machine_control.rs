@@ -355,15 +355,11 @@ fn sender(wire: &Wire, to: Recipient) -> (Session, tutti_session::MidiSink) {
     let _ = s.update();
     let sink = s.open_midi_sink(Arc::new(wire.clone())).open();
     let _ = s.update();
-    s.midi()
-        .sync_controls()
-        .expect("the sync node")
-        .messages()
-        .store(SyncMessages {
-            mmc: Some(to),
-            rate: MtcRate::Fps30,
-            ..SyncMessages::OFF
-        });
+    s.midi().sync_controls().messages().store(SyncMessages {
+        mmc: Some(to),
+        rate: MtcRate::Fps30,
+        ..SyncMessages::OFF
+    });
     blocks(&mut s, 1);
     let _ = s.update();
     (s, sink)
@@ -429,13 +425,7 @@ fn a_locate_while_stopped_sends_a_locate_and_no_play() {
 fn a_locate_no_time_code_names_is_counted_and_sends_nothing() {
     let wire = Wire::default();
     let (mut s, _sink) = sender(&wire, Recipient::AllCall);
-    let refused = |s: &mut Session| {
-        s.midi()
-            .sync_controls()
-            .expect("the sync node")
-            .losses()
-            .refused
-    };
+    let refused = |s: &mut Session| s.midi().sync_controls().losses().refused;
     let before = refused(&mut s);
     s.locate(Beat::new(4_000_000.0)).unwrap();
     blocks(&mut s, 1);
@@ -453,11 +443,7 @@ fn a_locate_no_time_code_names_is_counted_and_sends_nothing() {
 fn nothing_is_sent_unless_asked_and_it_can_be_stopped() {
     let wire = Wire::default();
     let (mut s, _sink) = sender(&wire, Recipient::AllCall);
-    s.midi()
-        .sync_controls()
-        .expect("the sync node")
-        .messages()
-        .store(SyncMessages::OFF);
+    s.midi().sync_controls().messages().store(SyncMessages::OFF);
     s.play().unwrap();
     blocks(&mut s, 2);
     let _ = s.update();
@@ -474,15 +460,11 @@ fn nothing_is_sent_unless_asked_and_it_can_be_stopped() {
 fn a_machine_control_output_wired_back_to_the_followed_input_ends_the_follower() {
     let (mut s, fake) = rig();
     follow(&mut s);
-    s.midi()
-        .sync_controls()
-        .expect("the sync node")
-        .messages()
-        .store(SyncMessages {
-            mmc: Some(Recipient::AllCall),
-            rate: MtcRate::Fps30,
-            ..SyncMessages::OFF
-        });
+    s.midi().sync_controls().messages().store(SyncMessages {
+        mmc: Some(Recipient::AllCall),
+        rate: MtcRate::Fps30,
+        ..SyncMessages::OFF
+    });
     let mut wire = SyncLoop::new(&mut s, 0.005);
     // The first block after the setting only looks.
     blocks(&mut s, 1);

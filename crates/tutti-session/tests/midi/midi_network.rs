@@ -641,6 +641,38 @@ fn a_lost_peers_end_is_refused_and_its_wire_is_silent_until_it_returns() {
     );
 }
 
+/// **What a Session queued before it ended is not played as the next Session's**: a peer
+/// that leaves and returns between two updates has its input empty, so no note it
+/// never ended sounds.
+#[test]
+fn a_peer_that_returns_before_a_block_plays_nothing_its_old_session_queued() {
+    let (mut s, net, port) = hosting(Admission::Open);
+    let laptop = identity("Laptop", "Laptop");
+    let mut first = Peer::new("Laptop", port);
+    first.join();
+    let _ = s.update();
+    let from = net
+        .peer(laptop)
+        .channel(MidiGroup::FIRST, MidiChannel::FIRST);
+    let wire = from.connect(Mention::new("tap").event_input(0));
+    let (d, [seen]) = tap_decls(["tap"]);
+    s.patch((d, wire)).expect("the peer is established");
+    let _ = s.update();
+
+    first.send(&[note_on(60)]);
+    first.barrier(2);
+    first.close(ByeReason::UserTerminated);
+    first.next_event(|e| matches!(e, Event::Closed { .. }).then_some(()));
+    let mut second = Peer::new("Laptop", port);
+    second.join();
+    let _ = s.update();
+    blocks(&mut s, 4);
+    assert!(
+        seen.lock().unwrap().is_empty(),
+        "the old Session's note-on is dropped with it"
+    );
+}
+
 /// **A follower of a peer does not end while the peer is away**: it reads silence, and
 /// follows the next Session of the same peer. It ends when the network closes.
 #[test]

@@ -82,7 +82,6 @@ fn rig(wire: &Wire) -> (LiveSession, ManualStream, tutti_session::MidiSink) {
     let _ = s.update();
     s.midi()
         .sync_controls()
-        .expect("the sync node")
         .messages()
         .store(tutti_midi_runtime::SyncMessages {
             clock: true,
@@ -296,7 +295,6 @@ fn a_clips_notes_are_sent_when_their_frames_are_heard() {
     let (mut s, stream, sink) = rig(&wire);
     s.midi()
         .sync_controls()
-        .expect("the sync node")
         .messages()
         .store(tutti_midi_runtime::SyncMessages::OFF);
     let target = s.midi().output_latency();

@@ -26,7 +26,7 @@ use tutti_midi_runtime::{
 use tutti_platform::{Executor, Instant};
 use tutti_rt::Mutex;
 use tutti_ump::Ump;
-use tutti_units::Losses;
+use tutti_units::{Losses, Moment};
 
 use crate::graph::Graph;
 use crate::midi::{Claim, Departure, Held, Retiring, settle};
@@ -568,6 +568,10 @@ struct Entry {
     /// The event inlet feeding the node, and its one writer.
     inlet: NodeKey,
     writer: EventInletWriter,
+    /// The node's clock (`None` before it is prepared) at the last push to the
+    /// inlet; `None` before any: the inlet holds what the node has not read
+    /// while its clock is still that.
+    pushed_at: Option<Option<Moment>>,
     /// Moves the node's generation on when the peer leaves, and again when it
     /// returns.
     departure: Departure,
@@ -665,17 +669,7 @@ impl Entry {
                 cx.host,
             ))
             .erase();
-        let (inlet, writer) = graph.open_event_inlet(LIVE_INLET_CAPACITY);
-        let inlet = inlet.erase();
-        // Both were added a moment ago, so both are in the graph.
-        let wired = graph.set_sources(
-            EventInputPort::new(node, 0),
-            [EventOutputPort::new(inlet, 0)],
-        );
-        debug_assert!(
-            wired.is_ok(),
-            "the input node and its inlet were just added"
-        );
+        let (inlet, writer) = Self::open_inlet(graph, node);
         Self {
             standing: Standing::Established,
             addr,
@@ -684,15 +678,42 @@ impl Entry {
             node,
             inlet,
             writer,
+            pushed_at: None,
             departure,
         }
     }
 
+    /// A new event inlet feeding `node`, and its writer.
+    fn open_inlet<F: Float>(graph: &mut Graph<F>, node: NodeKey) -> (NodeKey, EventInletWriter) {
+        let (inlet, writer) = graph.open_event_inlet(LIVE_INLET_CAPACITY);
+        let inlet = inlet.erase();
+        // Both are in the graph: the inlet was just added and the node is the entry's.
+        let wired = graph.set_sources(
+            EventInputPort::new(node, 0),
+            [EventOutputPort::new(inlet, 0)],
+        );
+        debug_assert!(
+            wired.is_ok(),
+            "the input node and its inlet are in the graph"
+        );
+        (inlet, writer)
+    }
+
     /// The peer's Session ended: the node releases what the peer held and hears
-    /// nothing until the peer returns.
-    fn leave(&mut self) {
+    /// nothing until the peer returns. What the Session queued and no block has
+    /// read leaves with its inlet, which a new one replaces, so the next Session
+    /// never plays it. The edit is whether the inlet was replaced.
+    fn leave<F: Float>(&mut self, graph: &mut Graph<F>) -> bool {
         self.standing = Standing::Away;
         let _ = self.departure.depart();
+        let unread = self.pushed_at == Some(self.writer.clock());
+        if unread {
+            // A host that removed the inlet itself leaves nothing to take.
+            let _ = graph.remove(self.inlet);
+            (self.inlet, self.writer) = Self::open_inlet(graph, self.node);
+        }
+        self.pushed_at = None;
+        unread
     }
 
     /// The peer has a Session at `addr`: the node starts empty, with what an
@@ -831,9 +852,7 @@ impl Net {
                                 }
                                 .into(),
                             );
-                            if entry.identity != remote {
-                                entry.leave();
-                            }
+                            edited |= entry.leave(graph);
                         }
                     }
                     let endpoint = endpoint(&self.identity, cx.layout.groups());
@@ -881,6 +900,7 @@ impl Net {
                     if !answered {
                         // A full inlet counts the loss itself; a removed node
                         // has nowhere to send.
+                        entry.pushed_at = Some(entry.writer.clock());
                         let _ = entry.writer.push(Stamp::NextBlock, packet);
                     } else if !shared.link.send(&[peer], &replies) {
                         // Not retried: the peer asks again.
@@ -902,7 +922,7 @@ impl Net {
                         .iter_mut()
                         .find(|e| e.addr == peer && e.standing == Standing::Established)
                     {
-                        entry.leave();
+                        edited |= entry.leave(graph);
                     }
                     if let Some(known) = known {
                         out.push(

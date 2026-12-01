@@ -34,7 +34,6 @@ fn clocked() -> Session {
     let mut s = offline();
     s.midi()
         .sync_controls()
-        .expect("the sync node")
         .messages()
         .store(tutti_midi_runtime::SyncMessages {
             clock: true,

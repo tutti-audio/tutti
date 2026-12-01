@@ -923,7 +923,6 @@ impl Default for MpeCells {
     }
 }
 
-#[derive(Default)]
 pub(crate) struct MidiState {
     /// Names the session's own route rules, its sinks and its networks.
     pub(crate) minted: Mint,
@@ -936,8 +935,8 @@ pub(crate) struct MidiState {
     pub(crate) ports: crate::midi_port::Ports,
     /// The network endpoints opened by `open_network`.
     pub(crate) networks: crate::midi_network::Networks,
-    /// The sync node and its controls, when the builder inserted them.
-    sync: Option<(NodeKey, std::sync::Arc<tutti_midi_runtime::SyncOutControls>)>,
+    /// The sync node and its controls: the builder always inserts them.
+    sync: (NodeKey, std::sync::Arc<tutti_midi_runtime::SyncOutControls>),
     /// Which of an input port's event outputs carries which Group and channel
     /// ([`SessionBuilder::midi_groups`](crate::SessionBuilder::midi_groups)).
     pub(crate) input_ports: MidiInputPorts,
@@ -982,15 +981,44 @@ impl std::fmt::Debug for MidiState {
 }
 
 impl MidiState {
-    /// A state whose `Phase::Poll` reads `device_events`.
-    #[cfg(feature = "midi-hardware")]
-    pub(crate) fn with_device_events(
-        device_events: Option<tutti_midi_hardware::DeviceEvents>,
+    /// A state with the engine's sync node `sync`, controlled by `controls`, and the
+    /// layout of the input ports the builder declared.
+    pub(crate) fn new(
+        sync: NodeKey,
+        controls: std::sync::Arc<tutti_midi_runtime::SyncOutControls>,
+        input_ports: MidiInputPorts,
     ) -> Self {
         Self {
-            device_events,
-            ..Self::default()
+            minted: Mint::default(),
+            host_routes: false,
+            sinks: Default::default(),
+            ports: Default::default(),
+            networks: Default::default(),
+            sync: (sync, controls),
+            input_ports,
+            mpe: MpeCells::default(),
+            follow: None,
+            clock: None,
+            machine: None,
+            follow_events: Vec::new(),
+            output_clock: None,
+            last_now: None,
+            output_latency: LatencyCell::default(),
+            #[cfg(feature = "midi-hardware")]
+            device_events: None,
+            #[cfg(feature = "midi-hardware")]
+            watch_failure_reported: false,
         }
+    }
+
+    /// The state whose `Phase::Poll` reads `device_events`.
+    #[cfg(feature = "midi-hardware")]
+    pub(crate) fn with_device_events(
+        mut self,
+        device_events: Option<tutti_midi_hardware::DeviceEvents>,
+    ) -> Self {
+        self.device_events = device_events;
+        self
     }
 
     /// The outputs are timed by `clock` from now on (a session with an
@@ -1005,24 +1033,9 @@ impl MidiState {
         self
     }
 
-    /// The state with the engine's sync node `sync`, controlled by `controls`, and the
-    /// layout of the input ports the builder declared.
-    pub(crate) fn with_sync(
-        mut self,
-        sync: NodeKey,
-        controls: std::sync::Arc<tutti_midi_runtime::SyncOutControls>,
-        input_ports: MidiInputPorts,
-    ) -> Self {
-        self.sync = Some((sync, controls));
-        self.input_ports = input_ports;
-        self
-    }
-
-    /// The sync node's controls, `None` without the engine's MIDI nodes.
-    pub(crate) fn sync_controls(
-        &self,
-    ) -> Option<std::sync::Arc<tutti_midi_runtime::SyncOutControls>> {
-        self.sync.as_ref().map(|(_, controls)| controls.clone())
+    /// The sync node's controls.
+    pub(crate) fn sync_controls(&self) -> std::sync::Arc<tutti_midi_runtime::SyncOutControls> {
+        self.sync.1.clone()
     }
 
     /// The channelless port of `group` of the input node `node`, `None` for a
@@ -1095,7 +1108,7 @@ impl MidiState {
     /// established, and for an end that is not the MIDI's.
     pub(crate) fn end_node(&self, end: &crate::SessionEnd) -> Option<NodeKey> {
         match end {
-            crate::SessionEnd::MidiSync => self.sync.as_ref().map(|(node, _)| *node),
+            crate::SessionEnd::MidiSync => Some(self.sync.0),
             #[cfg(feature = "midi-hardware")]
             crate::SessionEnd::MidiPort(id) => self.ports.node_of(*id),
             crate::SessionEnd::MidiSink(id) => self.sinks.node_of(*id),
@@ -2037,7 +2050,7 @@ impl<K: AppKey, F: PatchFloat> Midi<'_, K, F> {
     /// Control messages with no room). `None` on a session built without the
     /// engine's MIDI nodes.
     #[must_use]
-    pub fn sync_controls(&self) -> Option<std::sync::Arc<tutti_midi_runtime::SyncOutControls>> {
+    pub fn sync_controls(&self) -> std::sync::Arc<tutti_midi_runtime::SyncOutControls> {
         self.state.sync_controls()
     }
 
@@ -2070,17 +2083,14 @@ impl<K: AppKey, F: PatchFloat> Midi<'_, K, F> {
 
     /// A tap on what the session's sync node sends, for a clock follower to tell
     /// its source from the session's own clock.
-    fn sent_tap(&mut self) -> Result<Option<EventTapReader>, K> {
-        let Some((sync, _)) = self.state.sync else {
-            return Ok(None);
-        };
+    fn sent_tap(&mut self) -> Result<EventTapReader, K> {
+        let sync = self.state.sync.0;
         self.graph
             .taps()
             .open_event(
                 EventOutputPort::new(sync, 0),
                 EventTapOptions::new(CLOCK_TAP_CAPACITY).align(tutti_graph::TapAlign::Raw),
             )
-            .map(Some)
             .map_err(MidiError::Tap)
     }
 
@@ -2403,13 +2413,12 @@ impl<K: AppKey, F: PatchFloat> Midi<'_, K, F> {
             tutti_midi_runtime::MidiOutNode::new().following(&generation),
         ));
         let node = key.erase();
-        if let Some((sync, _)) = self.state.sync {
-            // The node was just added, so it is in the graph.
-            let fed = self
-                .graph
-                .set_feed(node, Feeder::Clock, vec![EventOutputPort::new(sync, 0)]);
-            debug_assert!(fed.is_ok(), "the node just added is in the graph");
-        }
+        let sync = self.state.sync.0;
+        // The node was just added, so it is in the graph.
+        let fed = self
+            .graph
+            .set_feed(node, Feeder::Clock, vec![EventOutputPort::new(sync, 0)]);
+        debug_assert!(fed.is_ok(), "the node just added is in the graph");
         let tap = self
             .graph
             .taps()
@@ -2475,15 +2484,6 @@ mod tests {
             readers.get(),
             tutti_units::Losses::lost(3) + tutti_units::Losses::refused(3)
         );
-    }
-
-    /// **The sync end names no node on a state built without the engine's MIDI
-    /// nodes**: the builder always makes them, so the missing node is only a state
-    /// of its own, where the end names nothing.
-    #[test]
-    fn the_sync_end_names_no_node_without_a_sync_node() {
-        let state = MidiState::default();
-        assert_eq!(state.end_node(&crate::SessionEnd::MidiSync), None);
     }
 
     #[cfg(feature = "midi-hardware")]

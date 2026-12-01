@@ -490,14 +490,10 @@ fn drain_sync(
 fn a_followed_tempo_is_the_one_the_master_sends() {
     let (mut s, fake) = rig();
     follow(&mut s, ClockKind::BeatClock);
-    s.midi()
-        .sync_controls()
-        .expect("the sync node")
-        .messages()
-        .store(SyncMessages {
-            clock: true,
-            ..SyncMessages::OFF
-        });
+    s.midi().sync_controls().messages().store(SyncMessages {
+        clock: true,
+        ..SyncMessages::OFF
+    });
     let mut tap = s
         .open_event_tap(
             tutti_session::MidiSync.event_output(),
@@ -570,11 +566,7 @@ fn a_wired_back_clock_ends_the_follower(
 ) {
     let (mut s, fake) = rig();
     follow(&mut s, kind);
-    s.midi()
-        .sync_controls()
-        .expect("the sync node")
-        .messages()
-        .store(messages);
+    s.midi().sync_controls().messages().store(messages);
     let mut wire = SyncLoop::new(&mut s, 0.005);
     let _ = s.update();
     s.play().expect("room");

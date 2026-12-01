@@ -76,7 +76,6 @@ fn the_stamp_stream_is_carried_across_a_closed_output() {
         });
     s.midi()
         .sync_controls()
-        .expect("the sync node")
         .messages()
         .store(tutti_midi_runtime::SyncMessages {
             clock: true,
@@ -211,7 +210,6 @@ fn device_losses_count_from_zero_after_a_replug() {
     let _ = s.update();
     s.midi()
         .sync_controls()
-        .expect("the sync node")
         .messages()
         .store(tutti_midi_runtime::SyncMessages {
             clock: true,

@@ -442,7 +442,6 @@ fn a_dropped_output_sends_what_its_node_held() {
     let out = output(&mut s, &synth);
     s.midi()
         .sync_controls()
-        .expect("the sync node")
         .messages()
         .store(tutti_midi_runtime::SyncMessages {
             clock: true,
@@ -765,7 +764,6 @@ fn an_output_port_closes_when_its_last_handle_is_dropped() {
     let _ = s.update();
     s.midi()
         .sync_controls()
-        .expect("the sync node")
         .messages()
         .store(tutti_midi_runtime::SyncMessages {
             clock: true,
@@ -1120,7 +1118,6 @@ fn an_output_port_follows_its_device_through_an_unplug() {
     let out = output(&mut s, &synth);
     s.midi()
         .sync_controls()
-        .expect("the sync node")
         .messages()
         .store(tutti_midi_runtime::SyncMessages {
             clock: true,
@@ -1528,7 +1525,6 @@ fn an_output_port_counts_what_its_device_refused() {
     let out = output(&mut s, &synth);
     s.midi()
         .sync_controls()
-        .expect("the sync node")
         .messages()
         .store(tutti_midi_runtime::SyncMessages {
             clock: true,
@@ -1552,7 +1548,6 @@ fn an_output_port_counts_the_events_its_tap_had_no_room_for() {
     let out = output(&mut s, &synth);
     s.midi()
         .sync_controls()
-        .expect("the sync node")
         .messages()
         .store(tutti_midi_runtime::SyncMessages {
             clock: true,
