@@ -73,20 +73,27 @@ impl<K> MidiPart<K> {
 }
 
 impl<K: Ord + Clone> MidiPart<K> {
-    pub(crate) fn new<F: Float>(parts: &mut Parts<F>, options: &Options) -> Self {
+    /// The MIDI part, its cells registered in `table`.
+    pub(crate) fn new<F: Float>(
+        parts: &mut Parts<F>,
+        options: &Options,
+        table: &ValueTable,
+    ) -> Self {
         let (hardware, state) = Hardware::new(parts);
         let state = state.with_mpe(options.mpe_mode);
         parts.adopt(state.mpe());
-        Self {
+        let part = Self {
             nodes: parts.midi.take(),
             state,
             feeds: Feeds::default(),
             hardware,
-        }
+        };
+        part.provide_values(table);
+        part
     }
 
     /// Registers the MIDI cells in `table`.
-    pub(crate) fn provide_values(&self, table: &ValueTable) {
+    fn provide_values(&self, table: &ValueTable) {
         self.hardware.provide_values(table);
         table.provide(
             SlotId::OutputLatency,

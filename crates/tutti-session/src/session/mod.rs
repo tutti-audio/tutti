@@ -327,7 +327,6 @@ impl<K: AppKey, C: Clock> Session<K, C> {
             SlotId::OutputPolicy,
             Arc::clone(&self.output.policy) as SlotCell<OutputPolicy>,
         );
-        self.midi.provide_values(table);
         table.provide(
             SlotId::ClickMode,
             WordSlot::new::<tutti_nodes::MetronomeMode>(Arc::new(SettingSlot {

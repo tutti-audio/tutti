@@ -24,7 +24,7 @@ use crate::value::ValueTable;
 pub(crate) struct MidiPart<K>(std::marker::PhantomData<fn() -> K>);
 
 impl<K> MidiPart<K> {
-    pub(crate) fn new<F: Float>(_: &mut Parts<F>, _: &Options) -> Self {
+    pub(crate) fn new<F: Float>(_: &mut Parts<F>, _: &Options, _: &ValueTable) -> Self {
         Self(std::marker::PhantomData)
     }
 
@@ -32,9 +32,6 @@ impl<K> MidiPart<K> {
     pub(crate) fn end_node(&self, _: &crate::SessionEnd) -> Option<NodeKey> {
         None
     }
-
-    /// No MIDI cell to register.
-    pub(crate) fn provide_values(&self, _: &ValueTable) {}
 
     /// No clip to tell.
     pub(crate) fn receivers_gained<F: Float>(&self, _: &Graph<F>, _: &[NodeKey]) {}
