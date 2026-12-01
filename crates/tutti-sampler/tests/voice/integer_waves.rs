@@ -185,3 +185,42 @@ fn a_reversed_integer_wave_plays_from_its_last_frame() {
         }
     }
 }
+
+/// A decoded wave of a format a float reads (its own width, `i16`, `I24`, `i32`) becomes a
+/// resident clip; any other format is refused naming both formats.
+#[test]
+fn a_clip_takes_a_decoded_wave_of_a_format_it_reads_and_refuses_the_rest() {
+    use tutti_buffers::{AnyWave, SampleFormat, WrongFormat};
+    use tutti_sampler::{Clip, PlaceError};
+
+    let any = |format: SampleFormat| -> AnyWave {
+        match format {
+            SampleFormat::I16 => Wave::<i16>::new(2, RATE).into(),
+            SampleFormat::I24 => Wave::<I24>::new(2, RATE).into(),
+            SampleFormat::I32 => Wave::<i32>::new(2, RATE).into(),
+            SampleFormat::F32 => Wave::<f32>::new(2, RATE).into(),
+            SampleFormat::F64 => Wave::<f64>::new(2, RATE).into(),
+            SampleFormat::I8 => Wave::<i8>::new(2, RATE).into(),
+            other => panic!("not under test: {other:?}"),
+        }
+    };
+    for format in [
+        SampleFormat::I16,
+        SampleFormat::I24,
+        SampleFormat::I32,
+        SampleFormat::F32,
+    ] {
+        let clip = Clip::<f32>::try_from(any(format)).expect("a format a float reads");
+        assert!(!clip.is_streamed());
+    }
+    for found in [SampleFormat::F64, SampleFormat::I8] {
+        let refused = Clip::<f32>::try_from(any(found)).unwrap_err();
+        assert_eq!(
+            refused,
+            PlaceError::Format(WrongFormat {
+                expected: SampleFormat::F32,
+                found
+            })
+        );
+    }
+}

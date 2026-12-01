@@ -171,9 +171,10 @@ impl<K: AppKey, C: Clock> Session<K, C> {
             }
         }
         let declared = &self.declared;
+        let session = self.session_nodes();
         out.extend(self.graph.name_due_unwired(|unwiring| {
             let key = declared.names.of(unwiring.node)?;
-            let wires = declared.unwired(&unwiring);
+            let wires = declared.unwired(&unwiring, session);
             (!wires.is_empty()).then_some(SessionEvent::Unwired { key, wires })
         }));
         let problems = std::mem::take(&mut self.mods.reported);

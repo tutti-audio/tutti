@@ -3,7 +3,7 @@
 
 use crate::SamplerFloat;
 use std::sync::Arc;
-use tutti_buffers::{ChannelLayout, ReadsAs, Wave};
+use tutti_buffers::{AnyWave, ChannelLayout, ReadsAs, Wave, WrongFormat};
 use tutti_graph::{HasParam, HasPublished, IntoNode, NodeParts, PublishedKind};
 use tutti_units::{Amplitude, Beat, Cents, PlaybackRate, StretchFactor};
 
@@ -210,6 +210,34 @@ impl<F: SamplerFloat> Clip<F> {
                     .speed(speed);
                 VoiceNode::from(looped(config, loop_))
             }
+        }
+    }
+}
+
+/// A resident clip of a wave whose format was chosen at run time, such as a decoded file's:
+/// [`Clip::new`] of the wave in its own format.
+///
+/// The format is `F`'s own or `i16`, `I24` or `i32` ([`ReadsAs`]); a float wave of `F`'s
+/// format is moved into an `Arc` without a copy.
+///
+/// # Errors
+///
+/// [`PlaceError::Format`] for any other format (the float of the other width, `i8`, an
+/// offset-binary format), and [`Clip::new`]'s errors.
+impl<F: SamplerFloat> TryFrom<AnyWave> for Clip<F> {
+    type Error = PlaceError;
+
+    fn try_from(any: AnyWave) -> Result<Self, PlaceError> {
+        match any {
+            AnyWave::I16(w) => Self::new(Arc::new(w)),
+            AnyWave::I24(w) => Self::new(Arc::new(w)),
+            AnyWave::I32(w) => Self::new(Arc::new(w)),
+            other if other.format() == F::FORMAT => Self::new(Arc::new(other.into_wave::<F>())),
+            other => Err(WrongFormat {
+                expected: F::FORMAT,
+                found: other.format(),
+            }
+            .into()),
         }
     }
 }

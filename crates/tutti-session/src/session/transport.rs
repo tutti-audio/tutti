@@ -3,7 +3,6 @@
 
 use std::sync::Arc;
 
-use tutti_graph::NodeKey;
 use tutti_platform::monotonic_ns;
 use tutti_timeline::{FadeOut, MotionCommand, TimedError};
 use tutti_units::{At, Beat, SampleRate, Samples};
@@ -167,12 +166,6 @@ impl<K: AppKey, C: Clock> Session<K, C> {
         self.graph.latency()
     }
 
-    /// The metronome's node (unwired: the host declares where it lands),
-    /// when the builder inserted one.
-    pub fn click_node(&self) -> Option<NodeKey> {
-        self.transport.click
-    }
-
     /// The session's MPE mode as a target, written with [`set`](Self::set)
     /// and read with [`get`](Self::get).
     #[cfg(feature = "midi")]
@@ -182,7 +175,8 @@ impl<K: AppKey, C: Clock> Session<K, C> {
     }
 
     /// The metronome's targets: its level and when it sounds, written with
-    /// [`set`](Self::set) and read with [`get`](Self::get).
+    /// [`set`](Self::set) and read with [`get`](Self::get). Where it lands is a
+    /// patch's wire from [`Click`](crate::Click).
     #[must_use]
     pub const fn click(&self) -> crate::ClickTargets {
         crate::ClickTargets::new()

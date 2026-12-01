@@ -35,6 +35,10 @@ pub enum PlaceError {
     /// [`FoldError::Unnamed`](tutti_buffers::FoldError::Unnamed).
     #[error("the wave cannot be placed: {0}")]
     Fold(#[from] tutti_buffers::FoldError),
+    /// The wave's sample format is none a float reads
+    /// ([`ReadsAs`](tutti_buffers::ReadsAs)): `expected` is the voice's own float format.
+    #[error(transparent)]
+    Format(#[from] tutti_buffers::WrongFormat),
     /// A streamed clip's width is its stream's, chosen when the stream was
     /// opened ([`DiskStreamer::open_stream_into`](crate::DiskStreamer::open_stream_into));
     /// a clip cannot be placed at another.

@@ -72,6 +72,8 @@ enum patch::KeyError
 enum patch::modulation::End
 enum patch::modulation::ModProblem
 enum patch::modulation::sealed::Placed
+enum patch::wire::Owner
+enum patch::wire::SessionEnd
 enum patch::wire::WireEnds
 enum peer::PeerError
 enum peer::PeerEvent
@@ -707,7 +709,6 @@ fn session::taps::Session::take_main_output_meter
 fn session::taps::Session::take_reopened
 fn session::transport::Session::beat_now
 fn session::transport::Session::click
-fn session::transport::Session::click_node
 fn session::transport::Session::compensation
 fn session::transport::Session::latency
 fn session::transport::Session::locate
@@ -1073,6 +1074,7 @@ struct watch::DevicePolicy
 struct watch::DeviceWatch
 struct watch::Follow
 struct wire_ends::Chain
+struct wire_ends::Click
 struct wire_ends::Connected
 struct wire_ends::InputEnd
 struct wire_ends::Mention

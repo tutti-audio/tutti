@@ -8,7 +8,7 @@ use tutti_buffers::ChannelLayout;
 use tutti_buffers::InterleavedMut;
 use tutti_music::{MeterChange, MeterMap, TimeSignature};
 use tutti_nodes::MetronomeMode;
-use tutti_session::{MainOutput, OutputPort, Session, SetRefusal, ValueErrorKind};
+use tutti_session::{Click, MainOutput, Session, SetRefusal, ValueErrorKind, WireStart as _};
 use tutti_tempo::TempoMap;
 use tutti_units::{Amplitude, Beat, Bpm, SampleRate};
 
@@ -56,13 +56,7 @@ fn peaks(s: &mut Session, beats: usize) -> Vec<f32> {
         s.click().volume().to(Amplitude::new(1.0)),
     ))
     .unwrap();
-    let click = s.click_node().expect("the builder inserts the click");
-    for port in 0..2 {
-        s.graph()
-            .set_sources(MainOutput::channel(port), [OutputPort::new(click, port)])
-            .unwrap()
-            .unfaded();
-    }
+    s.patch(Click.connect(MainOutput).unfaded()).unwrap();
     let _ = s.update();
     s.transport_handle().play().expect("room");
     let frames = beats * 24_000;

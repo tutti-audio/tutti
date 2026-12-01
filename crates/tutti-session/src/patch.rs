@@ -41,7 +41,7 @@ pub use modulation::{
     ModulatorDecl, ParamEnd, RangeDecl,
 };
 pub(crate) use modulation::{Curve, Feed, Kind as ModKind, ModDecls, Placed, end_of};
-pub use wire::{ChannelEnds, WireEnds};
+pub use wire::{ChannelEnds, Owner, SessionEnd, WireEnds};
 pub(crate) use wire::{WireDecl, WireId};
 
 /// How a declaration is swapped or removed.

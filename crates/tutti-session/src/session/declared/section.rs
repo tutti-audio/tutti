@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use super::wire::Resolved;
+use super::wire::{Resolved, SessionNodes};
 use super::{Kept, PatchError, Patched};
 #[cfg(feature = "plugin")]
 use crate::patch::HoldsPlugin;
@@ -218,15 +218,22 @@ pub(super) fn kind<F: PatchFloat, K: AppKey>(
 struct Judge<'a, K, F: PatchFloat> {
     kept: &'a Kept<K, F>,
     graph: &'a Graph<F>,
+    session: SessionNodes,
 }
 
 /// Decides each section of `patch` against what the last patch kept.
 pub(super) fn decide<K: AppKey, F: PatchFloat>(
     graph: &Graph<F>,
     kept: &Kept<K, F>,
+    session: SessionNodes,
     patch: Declarations<K, Graph<F>>,
 ) -> Result<Decided<K, F>, PatchError<K>> {
-    Judge { kept, graph }.judge(patch)
+    Judge {
+        kept,
+        graph,
+        session,
+    }
+    .judge(patch)
 }
 
 impl<K: AppKey, F: PatchFloat> Judge<'_, K, F> {
@@ -320,12 +327,10 @@ impl<K: AppKey, F: PatchFloat> Judge<'_, K, F> {
                         });
                     nodes
                         && record.wires.iter().all(|id| {
-                            let known = [Some(id.source()), id.sink()]
-                                .into_iter()
-                                .flatten()
-                                .all(|key| kept.nodes.contains_key(key));
+                            let known = id.keys().all(|key| kept.nodes.contains_key(key));
                             known
-                                && Resolved::of(id, |key, role| kept.at(key, role)).held(self.graph)
+                                && Resolved::of(id, self.session, |key, role| kept.at(key, role))
+                                    .held(self.graph)
                         })
                 })
     }
@@ -341,8 +346,7 @@ impl<K: AppKey, F: PatchFloat> Judge<'_, K, F> {
         records
             .iter()
             .flat_map(|(_, record)| &record.wires)
-            .flat_map(|id| [Some(id.source()), id.sink()])
-            .flatten()
+            .flat_map(|id| id.keys())
             .filter(|key| !own.contains(key))
             .all(|key| {
                 decided.standing.contains(key)
