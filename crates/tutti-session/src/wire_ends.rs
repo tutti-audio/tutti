@@ -26,6 +26,11 @@ use crate::patch::{
 use crate::session::Role;
 use crate::{BusWire, ChannelWire, EventWire, MainBusWire, MainOutput, Weighted, Wire};
 
+#[cfg(feature = "midi")]
+pub(crate) mod midi;
+#[cfg(feature = "midi")]
+pub use midi::MidiSync;
+
 pub(crate) mod sealed {
     /// What a start hands `connect`.
     pub(crate) mod start {
@@ -53,9 +58,6 @@ pub(crate) mod sealed {
     }
 }
 
-/// What a channel or event end's owner is: the session's own ends are main buses.
-const APP_PORTS: &str = "a channel or event end names a declared node";
-
 /// Which output of a node a wire leaves from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Out {
@@ -70,7 +72,7 @@ pub(crate) enum Out {
 
 /// Which input of a node a wire arrives at.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum In {
+pub(crate) enum In {
     Main,
     Channel(usize),
     Event(u16),
@@ -95,7 +97,7 @@ pub struct InputEnd<K, W: Wire> {
 }
 
 impl<K, W: Wire> OutputEnd<K, W> {
-    fn of(owner: Owner<K>, port: Out) -> Self {
+    pub(crate) fn of(owner: Owner<K>, port: Out) -> Self {
         Self {
             owner,
             port,
@@ -105,7 +107,7 @@ impl<K, W: Wire> OutputEnd<K, W> {
 }
 
 impl<K, W: Wire> InputEnd<K, W> {
-    fn of(owner: Owner<K>, port: In) -> Self {
+    pub(crate) fn of(owner: Owner<K>, port: In) -> Self {
         Self {
             owner,
             port,
@@ -115,34 +117,33 @@ impl<K, W: Wire> InputEnd<K, W> {
 }
 
 impl<K> OutputEnd<K, ChannelWire> {
-    /// The key, the role the key's node plays at this end, and the output
+    /// The end's owner, the role its node plays at this end, and the output
     /// channel.
-    pub(crate) fn channel(&self) -> (&K, Role, usize) {
-        let key = self.owner.app().expect(APP_PORTS);
+    pub(crate) fn channel(&self) -> (&Owner<K>, Role, usize) {
         match self.port {
-            Out::Channel(i) => (key, Role::Strip, i),
+            Out::Channel(i) => (&self.owner, Role::Strip, i),
             #[cfg(feature = "midi")]
-            Out::NodeChannel(i) => (key, Role::Node, i),
+            Out::NodeChannel(i) => (&self.owner, Role::Node, i),
             _ => unreachable!("a channel end's port is a channel"),
         }
     }
 }
 
 impl<K> OutputEnd<K, EventWire> {
-    /// The key and the event output.
-    pub(crate) fn event(&self) -> (&K, u16) {
+    /// The end's owner and the event output.
+    pub(crate) fn event(&self) -> (&Owner<K>, u16) {
         match self.port {
-            Out::Event(i) => (self.owner.app().expect(APP_PORTS), i),
+            Out::Event(i) => (&self.owner, i),
             _ => unreachable!("an event end's port is an event port"),
         }
     }
 }
 
 impl<K> InputEnd<K, EventWire> {
-    /// The key and the event input.
-    pub(crate) fn event(&self) -> (&K, u16) {
-        match (self.owner.app(), self.port) {
-            (Some(key), In::Event(i)) => (key, i),
+    /// The end's owner and the event input.
+    pub(crate) fn event(&self) -> (&Owner<K>, u16) {
+        match self.port {
+            In::Event(i) => (&self.owner, i),
             _ => unreachable!("an event end names a node's event port"),
         }
     }

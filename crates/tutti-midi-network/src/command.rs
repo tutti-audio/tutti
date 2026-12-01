@@ -90,7 +90,7 @@ impl Header {
 /// record (M2-124 sections 4.4, 6.4 and 8): neither is empty. A device that is
 /// both a Host and a Client, or a Host for each of its Endpoints, builds one
 /// per UMP Endpoint and hands it to every role that represents it (section 9).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct EndpointIdentity {
     name: EndpointName,
     instance_id: ProductInstanceId,

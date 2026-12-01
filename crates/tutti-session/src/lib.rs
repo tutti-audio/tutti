@@ -187,6 +187,8 @@ mod transport_handle;
 ))]
 mod unblocked;
 mod wire_ends;
+#[cfg(feature = "midi")]
+pub use wire_ends::MidiSync;
 pub use wire_ends::{
     Chain, Click, Connected, InputEnd, Mention, OutputEnd, ToNode, ToOutput, WireEnd, WireStart,
 };
@@ -299,7 +301,7 @@ pub use midi_event::MidiEvent;
 #[cfg(feature = "midi-network")]
 pub use midi_network::*;
 #[cfg(feature = "midi")]
-pub use midi_sink::{MidiSink, OpenMidiSink};
+pub use midi_sink::{MidiSink, OpenMidiSink, SinkId};
 pub use modulation::{AutomationTake, ModState, Problem};
 pub use peer::{Peer, PeerError, PeerEvent, PeerResourceId, Presence, Resource, ResourceFact};
 #[cfg(any(feature = "plugin", feature = "midi-hardware"))]

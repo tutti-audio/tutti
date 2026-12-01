@@ -26,7 +26,7 @@ use tutti_units::{Beat, BeatDuration, SampleRate};
 const RATE: f64 = 48_000.0;
 
 /// A session over a fake OS with no devices, and the handle that plugs some.
-fn session() -> (Session, FakeCounters) {
+pub(crate) fn session() -> (Session, FakeCounters) {
     let (backend, fake) = FakeBackend::build_with(vec![], vec![], usize::MAX);
     let s = Session::builder()
         .midi_hardware_over(backend, tutti_midi_hardware::MidiHardwareConfig::new())
@@ -38,7 +38,7 @@ fn session() -> (Session, FakeCounters) {
 
 /// Plugs a device the OS tells for certain across a replug, as CoreMIDI does:
 /// what a returning device must be to be opened again unasked.
-fn plug(fake: &FakeCounters, raw: u32, name: &str, direction: PortDirection) {
+pub(crate) fn plug(fake: &FakeCounters, raw: u32, name: &str, direction: PortDirection) {
     fake.plug(persistent_endpoint(raw, name), direction);
 }
 
@@ -47,7 +47,7 @@ fn unplug(fake: &FakeCounters, raw: u32) {
 }
 
 /// The listing of the device `name`, as the session read it.
-fn device(s: &mut Session, name: &str) -> DeviceInfo {
+pub(crate) fn device(s: &mut Session, name: &str) -> DeviceInfo {
     s.midi()
         .devices()
         .into_iter()
@@ -56,14 +56,14 @@ fn device(s: &mut Session, name: &str) -> DeviceInfo {
 }
 
 /// Opens the input port of `info`, and updates: the port's nodes are committed.
-fn input(s: &mut Session, info: &DeviceInfo) -> MidiInput {
+pub(crate) fn input(s: &mut Session, info: &DeviceInfo) -> MidiInput {
     let port = s.open_input(info.clone()).expect("opens");
     let _ = s.update();
     port
 }
 
 /// Opens the output port of `info`, and updates.
-fn output(s: &mut Session, info: &DeviceInfo) -> MidiOutput {
+pub(crate) fn output(s: &mut Session, info: &DeviceInfo) -> MidiOutput {
     let port = s.open_output(info.clone()).expect("opens");
     let _ = s.update();
     port
@@ -96,7 +96,7 @@ const HANG_GUARD_BLOCKS: usize = 10 * 48_000 / 512;
 /// anything else was heard. A device's event is put on the frame its arrival's wall-clock
 /// time maps to, and blocks render faster than real time, so how many frames pass before it
 /// plays grows with the time the test spent since its last block.
-fn roll_until_heard(s: &mut Session, seen: &Seen, want: &[u8], what: &str) {
+pub(crate) fn roll_until_heard(s: &mut Session, seen: &Seen, want: &[u8], what: &str) {
     play(s);
     for _ in 0..HANG_GUARD_BLOCKS {
         if note_ons(seen) == want {
@@ -109,7 +109,7 @@ fn roll_until_heard(s: &mut Session, seen: &Seen, want: &[u8], what: &str) {
     assert_eq!(note_ons(seen), want, "{what}, once");
 }
 
-fn key(channel: u8, n: u8) -> tutti_ump::Ump {
+pub(crate) fn key(channel: u8, n: u8) -> tutti_ump::Ump {
     midi::note_on(MidiChannel::of(channel), n, MF)
 }
 

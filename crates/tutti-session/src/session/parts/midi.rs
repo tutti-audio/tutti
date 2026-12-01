@@ -17,11 +17,13 @@ use tutti_timeline::MotionCommand;
 use tutti_units::{Losses, SampleRate, Samples};
 
 use super::TransportPart;
+use crate::AppKey;
 use crate::Key;
 use crate::builder::{Options, Parts};
 use crate::graph::Graph;
-use crate::midi::{Feeds, MidiState};
+use crate::midi::{Declared, Feeds, Midi, MidiState};
 use crate::midi_follow::{ClockAction, FollowCx, Placed};
+use crate::patch::PatchFloat;
 use crate::value::{SlotCell, SlotId, ValueTable};
 use crate::{Playhead, TransportHandle};
 
@@ -51,11 +53,13 @@ pub struct MidiNodes {
 
 /// The session's MIDI: what it declared, and the OS layer under it.
 #[derive(Debug)]
-pub(crate) struct MidiPart {
+pub(crate) struct MidiPart<K> {
     /// The engine's MIDI nodes, when the builder inserted them.
     pub(crate) nodes: Option<MidiNodes>,
     /// Clips, live inputs, routes and the outputs.
     pub(crate) state: MidiState,
+    /// What the session feeds into the app's nodes, by key.
+    pub(crate) feeds: Feeds<K>,
     /// The OS MIDI layer and who the session is on the wire.
     pub(crate) hardware: Hardware,
 }
@@ -75,7 +79,15 @@ impl Followed {
     }
 }
 
-impl MidiPart {
+impl<K> MidiPart<K> {
+    /// The node `end` names, `None` for one that is closed, retired or not
+    /// established, and for an end that is not the MIDI's.
+    pub(crate) fn end_node(&self, end: &crate::SessionEnd) -> Option<NodeKey> {
+        self.state.end_node(self.nodes.as_ref(), end)
+    }
+}
+
+impl<K: Ord + Clone> MidiPart<K> {
     pub(crate) fn new<F: Float>(parts: &mut Parts<F>, options: &Options) -> Self {
         let (hardware, state) = Hardware::new(parts);
         let state = state.with_mpe(options.mpe_mode);
@@ -83,6 +95,7 @@ impl MidiPart {
         Self {
             nodes: parts.midi.take(),
             state,
+            feeds: Feeds::default(),
             hardware,
         }
     }
@@ -117,9 +130,8 @@ impl MidiPart {
 
     /// The first of `Phase::Poll`'s MIDI: who the session is on the wire is in
     /// force, then the devices are stepped. Whether the graph was edited.
-    pub(crate) fn poll_devices<K: Ord + Clone, F: Float>(
+    pub(crate) fn poll_devices<F: Float>(
         &mut self,
-        feeds: &Feeds<K>,
         node_of: impl Fn(&K) -> Option<NodeKey>,
         graph: &mut Graph<F>,
         now: Instant,
@@ -134,9 +146,56 @@ impl MidiPart {
         // The input nodes may have changed in either: the routes are compiled once.
         if networks || devices {
             self.state
-                .compile_feeds_for(feeds, node_of, self.nodes.as_ref(), graph);
+                .compile_feeds_for(&self.feeds, node_of, self.nodes.as_ref(), graph);
         }
         networks || devices
+    }
+
+    /// A patch was applied: every clip and live input follows the node its key
+    /// names now, and the route rules compile onto it.
+    pub(crate) fn follow_declared<F: Float>(
+        &mut self,
+        node_of: impl Fn(&K) -> Option<NodeKey>,
+        graph: &mut Graph<F>,
+    ) {
+        self.state
+            .follow_declared(&mut self.feeds, node_of, self.nodes.as_ref(), graph);
+    }
+
+    /// `node` left the graph: the clip or live input of the session's own it
+    /// was a node of is forgotten, and the clip's other node is returned for the
+    /// caller to take out of the graph.
+    #[must_use = "the clip's other node is still in the graph"]
+    pub(crate) fn forget_node(&mut self, node: NodeKey) -> Option<NodeKey> {
+        self.feeds.forget_node(node)
+    }
+
+    /// The session's MIDI calls over `graph` and the nodes `kept` declared.
+    pub(crate) fn open<'a, F: PatchFloat>(
+        &'a mut self,
+        graph: &'a mut Graph<F>,
+        kept: &'a dyn Declared<K>,
+        transport: &'a TransportPart,
+        executor: tutti_platform::WeakExecutor,
+    ) -> Midi<'a, K, F>
+    where
+        K: AppKey,
+    {
+        Midi {
+            graph,
+            state: &mut self.state,
+            feeds: &mut self.feeds,
+            kept,
+            nodes: self.nodes.as_ref(),
+            settings: transport.settings(),
+            meter: transport.settings().project_meter().clone(),
+            bases: transport.bases.clone(),
+            executor,
+            #[cfg(feature = "midi-hardware")]
+            io: self.hardware.locked(),
+            #[cfg(feature = "midi-hardware")]
+            link: self.hardware.link(),
+        }
     }
 
     /// The tempo, the MIDI clock and Machine Control the session follows, read

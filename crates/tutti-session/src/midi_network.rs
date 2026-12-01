@@ -15,9 +15,10 @@ use std::sync::{Arc, Weak};
 use tutti_buffers::Float;
 use tutti_graph::{EventInletWriter, HostValues, NodeConfig, NodeKey, Stamp};
 use tutti_midi_device::{Capabilities, Endpoint, EndpointReply, Supports};
+pub use tutti_midi_network::EndpointIdentity;
 use tutti_midi_network::{
-    Admission, AuthFailure, ByeReason, Client, Credentials, EndedBy, EndpointIdentity, Event,
-    FoundHost, Host, HostConfig, NetworkEndpoint, NetworkLink, SessionConfig,
+    Admission, AuthFailure, ByeReason, Client, Credentials, EndedBy, Event, FoundHost, Host,
+    HostConfig, NetworkEndpoint, NetworkLink, SessionConfig,
 };
 use tutti_midi_runtime::{
     LIVE_INLET_CAPACITY, MidiInputConfig, MidiInputPorts, MidiOut, Outgoing, Taken,
@@ -287,6 +288,13 @@ pub enum NetworkError {
     NoInvitation,
 }
 
+tutti_rt::id! {
+    /// A network's identity in one session: unique among the networks the
+    /// session has opened, and never reused. A [`SessionEnd::Peer`](crate::SessionEnd::Peer)
+    /// names the network by it.
+    pub struct NetworkId;
+}
+
 /// A peer the network knows: invited, or established.
 #[derive(Clone, Copy, Debug)]
 struct Peer {
@@ -298,6 +306,7 @@ struct Peer {
 
 /// What the session and the handles of one network share.
 struct NetShared {
+    id: NetworkId,
     link: Box<dyn Wire>,
     peers: Mutex<Vec<Peer>>,
 }
@@ -374,7 +383,63 @@ impl<R> std::fmt::Debug for MidiNetwork<R> {
     }
 }
 
+/// A peer of a network, as a start of wires: what the peer sends, by Group and
+/// channel ([`channel`](Self::channel), [`channelless`](Self::channelless)).
+/// [`MidiNetwork::peer`] makes it, for a peer established or not.
+///
+/// A wire from it carries what the peer's input node renders, and the patch
+/// refuses it with [`PatchError::NoSuchEnd`](crate::PatchError::NoSuchEnd) while
+/// the peer is not established. A peer that connects again has a new input node,
+/// which a wire declared before is not made over.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct PeerSource {
+    net: NetworkId,
+    identity: EndpointIdentity,
+}
+
+impl PeerSource {
+    /// The start of the events of `channel` in `group` this peer sends.
+    #[must_use]
+    pub fn channel<K>(
+        &self,
+        group: tutti_ump::MidiGroup,
+        channel: tutti_ump::MidiChannel,
+    ) -> crate::OutputEnd<K, crate::EventWire> {
+        crate::wire_ends::midi::heard(self.end(), group, Some(channel))
+    }
+
+    /// The start of the messages of `group` this peer sends that have no
+    /// channel.
+    #[must_use]
+    pub fn channelless<K>(
+        &self,
+        group: tutti_ump::MidiGroup,
+    ) -> crate::OutputEnd<K, crate::EventWire> {
+        crate::wire_ends::midi::heard(self.end(), group, None)
+    }
+
+    /// The session end the peer's input is.
+    fn end(&self) -> crate::SessionEnd {
+        crate::SessionEnd::Peer(Box::new((self.net, self.identity)))
+    }
+}
+
+impl<R> crate::wire_ends::midi::EventSink for MidiNetwork<R> {
+    fn end(&self) -> crate::SessionEnd {
+        crate::SessionEnd::MidiSink(self.sink.id())
+    }
+}
+
 impl<R> MidiNetwork<R> {
+    /// The peer `identity` of this network, as a start of wires.
+    #[must_use]
+    pub fn peer(&self, identity: EndpointIdentity) -> PeerSource {
+        PeerSource {
+            net: self.claim.shared.id,
+            identity,
+        }
+    }
+
     /// The output node: wire to its event input what should be sent to the peers
     /// ([`MidiSink::node`]). Each established peer is sent every event.
     #[must_use]
@@ -616,6 +681,20 @@ impl Entry {
 }
 
 impl Networks {
+    /// The input node of the established peer `identity` of the open network
+    /// `id`: `None` for a peer not established now, and for a network whose
+    /// handles were all dropped.
+    pub(crate) fn peer_node(&self, id: NetworkId, identity: &EndpointIdentity) -> Option<NodeKey> {
+        let net = self
+            .nets
+            .iter()
+            .find(|net| net.shared.id == id && net.claim.is_held())?;
+        net.entries
+            .iter()
+            .find(|entry| entry.identity == *identity)
+            .map(|entry| entry.node)
+    }
+
     /// The input nodes of the peers, and of those going, for the routes to read.
     pub(crate) fn input_nodes(&self) -> Vec<NodeKey> {
         self.nets
@@ -865,6 +944,7 @@ impl<K: crate::AppKey, F: crate::patch::PatchFloat> crate::Midi<'_, K, F> {
         identity: EndpointIdentity,
     ) -> MidiNetwork<E> {
         let shared = Arc::new(NetShared {
+            id: NetworkId::mint(&self.state.minted),
             link: Box::new(link),
             peers: Mutex::new(Vec::new()),
         });

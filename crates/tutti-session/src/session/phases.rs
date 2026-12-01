@@ -173,10 +173,10 @@ impl<K: AppKey, C: Clock> Session<K, C> {
             }
         }
         let declared = &self.declared;
-        let session = self.session_nodes();
+        let session = super::declared::SessionNodes::new(self.transport.click, &self.midi);
         out.extend(self.graph.name_due_unwired(|unwiring| {
             let key = declared.names.of(unwiring.node)?;
-            let wires = declared.unwired(&unwiring, session);
+            let wires = declared.unwired(&unwiring, &session);
             (!wires.is_empty()).then_some(SessionEvent::Unwired { key, wires })
         }));
         let problems = std::mem::take(&mut self.mods.reported);
@@ -265,16 +265,12 @@ impl<K: AppKey, C: Clock> Session<K, C> {
                 // read before the stream's own poll; a device that connected is
                 // heard from the plan that holds its inlet: committed now, not an
                 // update later.
-                #[cfg(feature = "midi")]
                 let edited = self.midi.poll_devices(
-                    &self.midi_feeds,
                     |key| self.declared.get(key, super::Role::Node),
                     &mut self.graph,
                     cx.now,
                     out,
                 );
-                #[cfg(not(feature = "midi"))]
-                let edited = self.midi.poll_devices(&mut self.graph, cx.now, out);
                 if edited {
                     self.commit();
                 }
@@ -289,7 +285,7 @@ impl<K: AppKey, C: Clock> Session<K, C> {
                 if followed.edited() {
                     self.commit();
                 }
-                MidiPart::send_follow(followed, &self.transport.handle, out);
+                MidiPart::<K>::send_follow(followed, &self.transport.handle, out);
                 self.reports.drain_carried(out);
                 let lost = self.fault_poll(out);
                 self.devices.poll(cx.now, out);

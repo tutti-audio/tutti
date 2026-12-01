@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use super::wire::{Resolved, SessionNodes};
+use super::wire::SessionNodes;
 use super::{Kept, PatchError, Patched};
 #[cfg(feature = "plugin")]
 use crate::patch::HoldsPlugin;
@@ -218,14 +218,14 @@ pub(super) fn kind<F: PatchFloat, K: AppKey>(
 struct Judge<'a, K, F: PatchFloat> {
     kept: &'a Kept<K, F>,
     graph: &'a Graph<F>,
-    session: SessionNodes,
+    session: &'a SessionNodes<'a, K>,
 }
 
 /// Decides each section of `patch` against what the last patch kept.
 pub(super) fn decide<K: AppKey, F: PatchFloat>(
     graph: &Graph<F>,
     kept: &Kept<K, F>,
-    session: SessionNodes,
+    session: &SessionNodes<'_, K>,
     patch: Declarations<K, Graph<F>>,
 ) -> Result<Decided<K, F>, PatchError<K>> {
     Judge {
@@ -327,10 +327,8 @@ impl<K: AppKey, F: PatchFloat> Judge<'_, K, F> {
                         });
                     nodes
                         && record.wires.iter().all(|id| {
-                            let known = id.keys().all(|key| kept.nodes.contains_key(key));
-                            known
-                                && Resolved::of(id, self.session, |key, role| kept.at(key, role))
-                                    .held(self.graph)
+                            kept.resolve_old(id, self.session)
+                                .is_some_and(|wire| wire.held(self.graph))
                         })
                 })
     }

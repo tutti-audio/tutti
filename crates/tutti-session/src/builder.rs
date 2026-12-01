@@ -1014,8 +1014,6 @@ impl<C: Clock> SessionBuilder<C> {
             ),
             reports: Default::default(),
             midi,
-            #[cfg(feature = "midi")]
-            midi_feeds: Default::default(),
             graph: parts.graph,
             declared: Default::default(),
             mods: crate::modulation::ModSession::new(

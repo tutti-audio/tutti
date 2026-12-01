@@ -3,6 +3,13 @@
 
 use tutti_units::{Gain, Samples};
 
+#[cfg(feature = "midi-hardware")]
+use crate::PeerResourceId;
+#[cfg(feature = "midi")]
+use crate::SinkId;
+#[cfg(feature = "midi-network")]
+use crate::{EndpointIdentity, NetworkId};
+
 /// A wire's end: a node the app declared under a key, or one the session owns.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Owner<K> {
@@ -20,17 +27,50 @@ impl<K> Owner<K> {
             Self::Session(_) => None,
         }
     }
+
+    /// The session's end, when the end is a node the session owns.
+    pub(crate) fn session(&self) -> Option<&SessionEnd> {
+        match self {
+            Self::App(_) => None,
+            Self::Session(end) => Some(end),
+        }
+    }
 }
 
 /// A node the session owns, which a wire can leave from or arrive at without
 /// a key.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+///
+/// [`MainOutput`](Self::MainOutput), [`MidiSink`](Self::MidiSink) and the
+/// output arm of [`MidiPort`](Self::MidiPort) are ends a wire arrives at;
+/// [`Click`](Self::Click), [`MidiSync`](Self::MidiSync), the input arm of
+/// `MidiPort` and [`Peer`](Self::Peer) are starts a wire leaves from.
+/// [`MainOutput`](Self::MainOutput) and [`Click`](Self::Click) are always
+/// there. A wire naming any other arm is refused with
+/// [`PatchError::NoSuchEnd`](crate::PatchError::NoSuchEnd) when the sync node
+/// was not built, the port or sink is closed, or the peer is not established,
+/// and a tap on it with [`TapEndError::NoSuchEnd`](crate::TapEndError::NoSuchEnd).
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[non_exhaustive]
 pub enum SessionEnd {
     /// The graph's main output ([`MainOutput`](crate::MainOutput)), an end.
     MainOutput,
     /// The metronome ([`Click`](crate::Click)), a start.
     Click,
+    /// The sync node ([`MidiSync`](crate::MidiSync)), a start.
+    #[cfg(feature = "midi")]
+    MidiSync,
+    /// An input or output port, by its resource id
+    /// ([`MidiInput`](crate::MidiInput), [`MidiOutput`](crate::MidiOutput)).
+    #[cfg(feature = "midi-hardware")]
+    MidiPort(PeerResourceId),
+    /// A host's sink ([`MidiSink`](crate::MidiSink)), an end.
+    #[cfg(feature = "midi")]
+    MidiSink(SinkId),
+    /// The input of the established peer of a network, by the network and the
+    /// peer's identity ([`MidiNetwork::peer`](crate::MidiNetwork::peer)), a start.
+    /// Boxed: the identity's names are inline, and every wire end carries one.
+    #[cfg(feature = "midi-network")]
+    Peer(Box<(NetworkId, EndpointIdentity)>),
 }
 
 /// One wire of a patch by its ends: the nodes it joins and which port of each,
@@ -100,6 +140,13 @@ impl<K> WireEnds<K> {
         [self.source(), self.sink()]
             .into_iter()
             .filter_map(Owner::app)
+    }
+
+    /// The session's own ends the wire names.
+    pub(crate) fn session_ends(&self) -> impl Iterator<Item = &SessionEnd> {
+        [self.source(), self.sink()]
+            .into_iter()
+            .filter_map(Owner::session)
     }
 }
 

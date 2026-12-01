@@ -4,13 +4,17 @@
 use tutti_engine::{BlockCounts, Load};
 use tutti_graph::{
     CloseError, EventTapId, EventTapOptions, EventTapReader, MeterId, MeterReader, MissingSource,
-    TapAlign, TapId, TapOptions, TapReader,
+    NodeKey, TapAlign, TapId, TapOptions, TapReader,
 };
 use tutti_rt::{Counter, Gauge};
 use tutti_units::Samples;
 
-use crate::patch::KeyError;
-use crate::{AppKey, ChannelWire, Clock, EventTapPort, EventWire, InputEnd, OutputEnd, Session};
+use crate::patch::{KeyError, Owner, SessionEnd};
+use crate::session::Role;
+use crate::{
+    AppKey, ChannelWire, Clock, EventInputPort, EventOutputPort, EventTapPort, EventWire, InputEnd,
+    OutputEnd, OutputPort, Session,
+};
 
 /// Why a tap, a meter or an analyzer was not opened on an end. Nothing is
 /// opened on either.
@@ -24,6 +28,10 @@ pub enum TapEndError<K> {
     /// The node has no such port.
     #[error(transparent)]
     Missing(#[from] MissingSource),
+    /// The end is a node of the session that is closed, retired or not
+    /// established.
+    #[error("{0:?} names no node of the session: it is closed, retired or not established")]
+    NoSuchEnd(SessionEnd),
 }
 
 /// The event port an event tap copies: an output or an input end.
@@ -112,7 +120,8 @@ impl<K: AppKey, C: Clock> Session<K, C> {
     /// # Errors
     ///
     /// [`TapEndError::Key`] for an end whose key no patch declares or whose
-    /// node was removed by hand, [`TapEndError::Missing`] for a port its node
+    /// node was removed by hand, [`TapEndError::NoSuchEnd`] for an end of the
+    /// session that names no node, [`TapEndError::Missing`] for a port its node
     /// does not have. The first end that fails is named and nothing is opened.
     pub fn open_tap(
         &mut self,
@@ -157,7 +166,8 @@ impl<K: AppKey, C: Clock> Session<K, C> {
     /// # Errors
     ///
     /// [`TapEndError::Key`] for a key no patch declares or whose node was
-    /// removed by hand, [`TapEndError::Missing`] for a port its node does not
+    /// removed by hand, [`TapEndError::NoSuchEnd`] for an end of the session
+    /// that names no node, [`TapEndError::Missing`] for a port its node does not
     /// have.
     pub fn open_event_tap(
         &mut self,
@@ -229,14 +239,60 @@ impl<K: AppKey, C: Clock> Session<K, C> {
         for<'a> <A::Meter as tutti_measure::StreamMeter>::Input<'a>:
             crate::AudioInput<'a, C::Float>,
     {
-        let ports = self.output_ports(sources).map_err(TapEndError::from)?;
+        let ports = self.output_ports(sources)?;
         self.graph.taps().analyzer_over(&ports, analysis, options)
+    }
+
+    /// The node an end names, the way a wire's end names it: under a key, an
+    /// instrument's audio leaves its strip and everything else is the node; a
+    /// session end is the node the session holds for it.
+    ///
+    /// # Errors
+    ///
+    /// [`TapEndError::Key`] as [`declared_any`](Self::declared_any) for a key,
+    /// [`TapEndError::NoSuchEnd`] for a session end that names no node.
+    fn node_of(&self, owner: &Owner<K>, role: Role) -> Result<NodeKey, TapEndError<K>> {
+        match owner {
+            Owner::App(key) => {
+                self.declared_any(key)?;
+                Ok(self.declared.at(key, role))
+            }
+            Owner::Session(SessionEnd::Click) => Ok(self.transport.click),
+            Owner::Session(end) => self
+                .midi
+                .end_node(end)
+                .ok_or_else(|| TapEndError::NoSuchEnd(end.clone())),
+        }
+    }
+
+    /// The graph's output port a channel end names.
+    fn output_port(&self, end: &OutputEnd<K, ChannelWire>) -> Result<OutputPort, TapEndError<K>> {
+        let (owner, role, channel) = end.channel();
+        Ok(OutputPort::new(self.node_of(owner, role)?, channel))
+    }
+
+    /// The graph's event output port an event end names.
+    fn event_output_port(
+        &self,
+        end: &OutputEnd<K, EventWire>,
+    ) -> Result<EventOutputPort, TapEndError<K>> {
+        let (owner, port) = end.event();
+        Ok(EventOutputPort::new(self.node_of(owner, Role::Node)?, port))
+    }
+
+    /// The graph's event input port an event end names.
+    fn event_input_port(
+        &self,
+        end: &InputEnd<K, EventWire>,
+    ) -> Result<EventInputPort, TapEndError<K>> {
+        let (owner, port) = end.event();
+        Ok(EventInputPort::new(self.node_of(owner, Role::Node)?, port))
     }
 
     fn output_ports(
         &self,
         ends: &[OutputEnd<K, ChannelWire>],
-    ) -> Result<Vec<crate::OutputPort>, KeyError<K>> {
+    ) -> Result<Vec<crate::OutputPort>, TapEndError<K>> {
         ends.iter().map(|end| self.output_port(end)).collect()
     }
 
@@ -302,21 +358,12 @@ impl<K: AppKey, C: Clock> Session<K, C> {
     pub(crate) fn midi_and_ids(
         &mut self,
     ) -> (crate::Midi<'_, K, C::Float>, &mut crate::peer::ResourceIds) {
-        let midi = crate::Midi {
-            graph: &mut self.graph,
-            state: &mut self.midi.state,
-            feeds: &mut self.midi_feeds,
-            kept: &self.declared,
-            nodes: self.midi.nodes.as_ref(),
-            settings: self.transport.settings(),
-            meter: self.transport.settings().project_meter().clone(),
-            bases: self.transport.bases.clone(),
-            executor: self.background.executor().downgrade(),
-            #[cfg(feature = "midi-hardware")]
-            io: self.midi.hardware.locked(),
-            #[cfg(feature = "midi-hardware")]
-            link: self.midi.hardware.link(),
-        };
+        let midi = self.midi.open(
+            &mut self.graph,
+            &self.declared,
+            &self.transport,
+            self.background.executor().downgrade(),
+        );
         (midi, &mut self.resource_ids)
     }
 }

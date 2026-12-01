@@ -915,8 +915,8 @@ impl Default for MpeCells {
 
 #[derive(Default)]
 pub(crate) struct MidiState {
-    /// Names the session's own route rules.
-    minted: Mint,
+    /// Names the session's own route rules, its sinks and its networks.
+    pub(crate) minted: Mint,
     /// Whether a host's last `set_routes` declared any rule or fallback:
     /// the routes are then the host's, and the session's own are refused.
     host_routes: bool,
@@ -1049,6 +1049,37 @@ impl MidiState {
     /// Whether `node` is the input node of an input port or of a network peer.
     pub(crate) fn is_input_node(&self, node: NodeKey) -> bool {
         self.ports.is_input_node(node) || self.networks.is_input_node(node)
+    }
+
+    /// The node `end` names, `None` for one that is closed, retired or not
+    /// established, and for an end that is not the MIDI's.
+    pub(crate) fn end_node(
+        &self,
+        nodes: Option<&MidiNodes>,
+        end: &crate::SessionEnd,
+    ) -> Option<NodeKey> {
+        match end {
+            crate::SessionEnd::MidiSync => nodes.map(|nodes| nodes.sync),
+            #[cfg(feature = "midi-hardware")]
+            crate::SessionEnd::MidiPort(id) => self.ports.node_of(*id),
+            crate::SessionEnd::MidiSink(id) => self.sinks.node_of(*id),
+            #[cfg(feature = "midi-network")]
+            crate::SessionEnd::Peer(peer) => self.networks.peer_node(peer.0, &peer.1),
+            _ => None,
+        }
+    }
+
+    /// A patch was applied: every clip and live input in `feeds` follows the node
+    /// its key names now, and the route rules compile onto it.
+    pub(crate) fn follow_declared<K: Ord + Clone, F: Float>(
+        &self,
+        feeds: &mut Feeds<K>,
+        node_of: impl Fn(&K) -> Option<NodeKey>,
+        nodes: Option<&MidiNodes>,
+        graph: &mut Graph<F>,
+    ) {
+        feeds.refeed(&node_of, graph);
+        self.compile_feeds_for(feeds, node_of, nodes, graph);
     }
 
     /// Compiles the session's own routes onto every input node, unless a host
@@ -1318,6 +1349,18 @@ fn compile_feeds<'r, T: Copy + Ord + 'r, F: Float>(
     }
 }
 
+/// What a key of the app names: the node the last patch declared under it.
+pub(crate) trait Declared<K>: std::fmt::Debug {
+    /// The node `key` names, `None` for a key the last patch did not declare.
+    fn node(&self, key: &K) -> Option<NodeKey>;
+}
+
+impl<K: Ord + std::fmt::Debug, F: PatchFloat> Declared<K> for Kept<K, F> {
+    fn node(&self, key: &K) -> Option<NodeKey> {
+        self.get(key, Role::Node)
+    }
+}
+
 /// The session's MIDI: live inputs, clips, the hardware
 /// input's routes and the outputs. [`Session::midi`](crate::Session::midi)
 /// hands it out; what it edits goes out with the next update's commit.
@@ -1328,7 +1371,7 @@ pub struct Midi<'a, K, F: PatchFloat = f32> {
     /// What the session feeds into the app's nodes, by key.
     pub(crate) feeds: &'a mut Feeds<K>,
     /// The nodes the last patch declared: how a key names its node.
-    pub(crate) kept: &'a Kept<K, F>,
+    pub(crate) kept: &'a dyn Declared<K>,
     pub(crate) nodes: Option<&'a MidiNodes>,
     /// The transport's settings (the tempo map a follower publishes).
     pub(crate) settings: &'a tutti_timeline::TransportSettings,
@@ -1389,7 +1432,7 @@ impl<K: AppKey, F: PatchFloat> Midi<'_, K, F> {
     /// input.
     fn takes_midi(&self, key: &K) -> Result<NodeKey, K> {
         self.kept
-            .get(key, Role::Node)
+            .node(key)
             .filter(|&node| self.graph.node_event_inputs(node).is_ok_and(|n| n > 0))
             .ok_or_else(|| MidiError::NoEventInput(key.clone()))
     }
@@ -1793,12 +1836,8 @@ impl<K: AppKey, F: PatchFloat> Midi<'_, K, F> {
             return;
         }
         let kept = self.kept;
-        self.state.compile_feeds_for(
-            self.feeds,
-            |key| kept.get(key, Role::Node),
-            self.nodes,
-            self.graph,
-        );
+        self.state
+            .compile_feeds_for(self.feeds, |key| kept.node(key), self.nodes, self.graph);
     }
 
     /// Routes `input` (a `MidiInputNode`: one event output per channel and

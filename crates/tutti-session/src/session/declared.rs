@@ -11,8 +11,8 @@ use thiserror::Error;
 #[cfg(feature = "midi")]
 use tutti_graph::InstrumentNode;
 use tutti_graph::{
-    EventInletNode, EventInletWriter, EventInputPort, EventOutputPort, HostValues, Initials,
-    InletNode, InletRing, IntoNode, NodeConfig, NodeKey, Shape, Shapes, TapWriter,
+    EventInletNode, EventInletWriter, HostValues, Initials, InletNode, InletRing, IntoNode,
+    NodeConfig, NodeKey, Shape, Shapes, TapWriter,
 };
 use tutti_units::{Amplitude, Gain, SampleRate, Samples};
 
@@ -23,14 +23,11 @@ use crate::graph::Split;
 use crate::patch::HoldsPlugin;
 use crate::patch::{
     Body, Built, Declaration, Declarations, Declared, End, EventInletDecl, EventInletSpec, Fading,
-    InletDecl, InletSpec, IntoPatch, KeyError, PatchFloat, PatchTarget, Place, Sealed, WireDecl,
-    WireEnds, WireId,
+    InletDecl, InletSpec, IntoPatch, KeyError, PatchFloat, PatchTarget, Place, Sealed, SessionEnd,
+    WireDecl, WireEnds, WireId,
 };
 use crate::value::{declared_param, declared_published, declared_setting};
-use crate::{
-    AnyAssign, AppKey, ChannelWire, Clock, ConnectError, EventWire, Graph, InputEnd, Key,
-    OutputEnd, OutputPort, ReplaceRefused, Session,
-};
+use crate::{AnyAssign, AppKey, Clock, ConnectError, Graph, Key, ReplaceRefused, Session};
 
 mod check;
 #[cfg(feature = "midi")]
@@ -53,8 +50,8 @@ use modulation::{KeptMods, check_mods};
 #[cfg(feature = "plugin")]
 pub use plugin::PluginPatchError;
 use section::{Decided, KeptSection, Kind, decide};
-pub(crate) use wire::Role;
-use wire::{KeptWire, Resolved, SessionNodes};
+use wire::{KeptWire, Resolved};
+pub(crate) use wire::{Role, SessionNodes};
 
 /// The session's graph is where declarations go: a config is built at the
 /// graph's float.
@@ -313,6 +310,12 @@ pub enum PatchError<K> {
     /// A wire names a key that no part of the patch declares.
     #[error("{0:?} is mentioned by a wire but not declared in the patch")]
     Undeclared(K),
+    /// A wire names an end of the session that names no node: a port or a sink
+    /// that is closed or has retired, or a peer that is not established. A wire
+    /// declared before the end went stays declared until the next patch, which
+    /// refuses it.
+    #[error("{0:?} names no node of the session: it is closed, retired or not established")]
+    NoSuchEnd(SessionEnd),
     /// A scaled route names a key the patch declares a signal source, as the
     /// scale's source or as the route's own: a scale takes a time source on
     /// both sides.
@@ -441,8 +444,6 @@ struct Planned<K, F: PatchFloat> {
     at: BTreeMap<K, NodeKey>,
     /// The strip of each instrument key once the patch is applied.
     strips: BTreeMap<K, NodeKey>,
-    /// The nodes the session owns, which the patch's wires may name.
-    session: SessionNodes,
 }
 
 impl<K: Ord, F: PatchFloat> Planned<K, F> {
@@ -762,7 +763,8 @@ impl<K: AppKey, C: Clock> Session<K, C> {
     /// infinite ([`PatchError::NotFiniteGain`] for a wire's), [`PatchError::UnequalToItself`] for a config whose
     /// [`same_structure`](NodeConfig::same_structure) with itself is false (it
     /// would rebuild on every patch), [`PatchError::Undeclared`] for a wire that names a
-    /// key `patch` does not declare, and [`PatchError::Wire`] for a wire the
+    /// key `patch` does not declare, [`PatchError::NoSuchEnd`] for a wire that
+    /// names an end of the session that names no node, and [`PatchError::Wire`] for a wire the
     /// declared nodes cannot make; nothing changes. The modulation it declares
     /// ([`ModulatorDecl`](crate::ModulatorDecl), [`Modulation`](crate::Modulation),
     /// [`RangeDecl`](crate::RangeDecl), [`AutomateDecl`](crate::AutomateDecl)) is
@@ -790,7 +792,7 @@ impl<K: AppKey, C: Clock> Session<K, C> {
         } = decide(
             &self.graph,
             &self.declared,
-            self.session_nodes(),
+            &self.session_nodes(),
             Declarations::of(patch),
         )?;
         let mut seen = BTreeSet::new();
@@ -844,9 +846,18 @@ impl<K: AppKey, C: Clock> Session<K, C> {
         let mut kept = std::mem::take(&mut self.declared);
         let planned = self.plan(&kept, nodes, &carried_nodes, &host);
         let derived = self.mods.state.derived_nodes();
+        let session = self.session_nodes();
         let checked = check_mods(&planned, &kept, &wires, &mods).and_then(|resolved| {
-            check(&self.graph, &planned, &wires, &kept, &mods, &derived)
-                .map(|cuts| (resolved, cuts))
+            check(
+                &self.graph,
+                &planned,
+                &session,
+                &wires,
+                &kept,
+                &mods,
+                &derived,
+            )
+            .map(|cuts| (resolved, cuts))
         });
         let (resolved, cuts) = match checked {
             Ok(checked) => checked,
@@ -915,18 +926,10 @@ impl<K: AppKey, C: Clock> Session<K, C> {
                 ),
         );
         self.declared = kept;
-        #[cfg(feature = "midi")]
-        self.midi_feeds
-            .refeed(|key| self.declared.get(key, Role::Node), &mut self.graph);
-        // The session's route rules are keyed too: each target resolves to
-        // the node its key names now.
-        #[cfg(feature = "midi")]
-        self.midi.state.compile_feeds_for(
-            &self.midi_feeds,
-            |key| self.declared.get(key, Role::Node),
-            self.midi.nodes.as_ref(),
-            &mut self.graph,
-        );
+        // The session's feeds and route rules are keyed too: each key resolves to
+        // the node it names now.
+        self.midi
+            .follow_declared(|key| self.declared.get(key, Role::Node), &mut self.graph);
         // One call, one gesture: every changed initial lands in one batch.
         self.values
             .set(writes)
@@ -995,7 +998,6 @@ impl<K: AppKey, C: Clock> Session<K, C> {
             shapes: Shapes::new(),
             at: BTreeMap::new(),
             strips: BTreeMap::new(),
-            session: self.session_nodes(),
         };
         for key in carried {
             planned.at.insert(key.clone(), kept.nodes[key].node);
@@ -1071,9 +1073,7 @@ impl<K: AppKey, C: Clock> Session<K, C> {
             // A node that is not kept took its wires with it, and a wire the
             // graph no longer has (its node was removed by hand) has nothing
             // to take out.
-            if id.keys().all(|key| kept.nodes.contains_key(key)) {
-                let resolved =
-                    Resolved::of(id, self.session_nodes(), |key, role| kept.at(key, role));
+            if let Some(resolved) = kept.resolve_old(id, &self.session_nodes()) {
                 let _ = resolved.disconnect(&mut self.graph, old.unfaded);
             }
         }
@@ -1092,7 +1092,12 @@ impl<K: AppKey, C: Clock> Session<K, C> {
     ) -> BTreeMap<WireId<K>, KeptWire> {
         let mut made = BTreeMap::new();
         for (id, options) in wires {
-            let resolved = Resolved::of(&id, self.session_nodes(), |key, role| kept.at(key, role));
+            // The plan checked every end of the wire.
+            let Ok(resolved) =
+                Resolved::of(&id, &self.session_nodes(), |key, role| kept.at(key, role))
+            else {
+                continue;
+            };
             if let Err(cause) = resolved.check(&self.graph, None) {
                 patched.dormant.push((id.ends, cause));
                 continue;
@@ -1326,11 +1331,9 @@ impl<K: AppKey, C: Clock> Session<K, C> {
     }
 
     /// The nodes the session owns, which a patch's wires name by a
-    /// [`SessionEnd`](crate::SessionEnd).
-    pub(crate) fn session_nodes(&self) -> SessionNodes {
-        SessionNodes {
-            click: self.transport.click,
-        }
+    /// [`SessionEnd`].
+    pub(crate) fn session_nodes(&self) -> SessionNodes<'_, K> {
+        SessionNodes::new(self.transport.click, &self.midi)
     }
 
     /// The node declared under `key`, of whatever kind, and still in the graph.
@@ -1342,44 +1345,6 @@ impl<K: AppKey, C: Clock> Session<K, C> {
             return Err(KeyError::Gone(key.clone()));
         }
         Ok(stored.node)
-    }
-
-    /// The node an end names under `key`, the way a wire's end names it: an
-    /// instrument's audio leaves its strip, everything else is the node.
-    ///
-    /// # Errors
-    ///
-    /// [`KeyError`] as [`declared_any`](Self::declared_any).
-    fn node_at(&self, key: &K, role: Role) -> Result<NodeKey, KeyError<K>> {
-        self.declared_any(key)?;
-        Ok(self.declared.at(key, role))
-    }
-
-    /// The graph's output port a channel end names.
-    pub(crate) fn output_port(
-        &self,
-        end: &OutputEnd<K, ChannelWire>,
-    ) -> Result<OutputPort, KeyError<K>> {
-        let (key, role, channel) = end.channel();
-        Ok(OutputPort::new(self.node_at(key, role)?, channel))
-    }
-
-    /// The graph's event output port an event end names.
-    pub(crate) fn event_output_port(
-        &self,
-        end: &OutputEnd<K, EventWire>,
-    ) -> Result<EventOutputPort, KeyError<K>> {
-        let (key, port) = end.event();
-        Ok(EventOutputPort::new(self.node_at(key, Role::Node)?, port))
-    }
-
-    /// The graph's event input port an event end names.
-    pub(crate) fn event_input_port(
-        &self,
-        end: &InputEnd<K, EventWire>,
-    ) -> Result<EventInputPort, KeyError<K>> {
-        let (key, port) = end.event();
-        Ok(EventInputPort::new(self.node_at(key, Role::Node)?, port))
     }
 
     /// The node declared under `key` by a config of type `D`.

@@ -21,7 +21,7 @@ use crate::{Playhead, TransportHandle};
 
 /// No MIDI.
 #[derive(Debug)]
-pub(crate) struct MidiPart;
+pub(crate) struct MidiPart<K>(std::marker::PhantomData<fn() -> K>);
 
 /// Nothing was followed.
 #[derive(Debug, Default)]
@@ -34,9 +34,14 @@ impl Followed {
     }
 }
 
-impl MidiPart {
+impl<K> MidiPart<K> {
     pub(crate) fn new<F: Float>(_: &mut Parts<F>, _: &Options) -> Self {
-        Self
+        Self(std::marker::PhantomData)
+    }
+
+    /// No MIDI node to name.
+    pub(crate) fn end_node(&self, _: &crate::SessionEnd) -> Option<NodeKey> {
+        None
     }
 
     /// No MIDI cell to register.
@@ -53,11 +58,25 @@ impl MidiPart {
     /// No device to step.
     pub(crate) fn poll_devices<F: Float>(
         &mut self,
+        _: impl Fn(&K) -> Option<NodeKey>,
         _: &mut Graph<F>,
         _: Instant,
         _: &mut Vec<SessionEvent<NodeKey>>,
     ) -> bool {
         false
+    }
+
+    /// No feed to follow a key.
+    pub(crate) fn follow_declared<F: Float>(
+        &mut self,
+        _: impl Fn(&K) -> Option<NodeKey>,
+        _: &mut Graph<F>,
+    ) {
+    }
+
+    /// No clip or live input to forget.
+    pub(crate) fn forget_node(&mut self, _: NodeKey) -> Option<NodeKey> {
+        None
     }
 
     /// Nothing is followed.
