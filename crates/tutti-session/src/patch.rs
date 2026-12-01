@@ -41,6 +41,8 @@ pub use modulation::{
     ModulatorDecl, ParamEnd, RangeDecl,
 };
 pub(crate) use modulation::{Curve, Feed, Kind as ModKind, ModDecls, Placed, end_of};
+#[cfg(feature = "midi-network")]
+pub use wire::PeerEnd;
 pub use wire::{ChannelEnds, Owner, SessionEnd, WireEnds};
 pub(crate) use wire::{WireDecl, WireId};
 

@@ -2,7 +2,7 @@
 //! patch's ends become nodes, and the ports they name become the ports
 //! [`Graph::connect`] takes.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use tutti_graph::{
     BusOutputPort, CycleEdge, EdgeId, EventInputPort, EventOutputPort, GraphSpec, NodeBus, NodeKey,
     PortSink,
@@ -91,15 +91,18 @@ pub(crate) struct SessionNodes<'a, K> {
     /// The nodes the ends of one patch named when it began: a handle dropped on
     /// another thread mid-patch does not change what the patch resolves, and the
     /// node stays in the graph until the sweep takes it out.
-    pinned: Option<&'a BTreeMap<SessionEnd, NodeKey>>,
+    pinned: &'a BTreeMap<SessionEnd, NodeKey>,
 }
 
+/// The pinned ends of a view of the session's nodes that pins none.
+pub(crate) static UNPINNED: BTreeMap<SessionEnd, NodeKey> = BTreeMap::new();
+
 impl<'a, K> SessionNodes<'a, K> {
-    /// The session's nodes; `pinned`, when given, answers for the ends it holds.
+    /// The session's nodes; `pinned` answers for the ends it holds.
     pub(crate) fn new(
         click: NodeKey,
         midi: &'a MidiPart<K>,
-        pinned: Option<&'a BTreeMap<SessionEnd, NodeKey>>,
+        pinned: &'a BTreeMap<SessionEnd, NodeKey>,
     ) -> Self {
         Self {
             click,
@@ -108,36 +111,25 @@ impl<'a, K> SessionNodes<'a, K> {
         }
     }
 
-    /// The nodes the session ends of `wires` name now: what a patch resolves
-    /// them to from here on, whatever handle drops meanwhile.
-    pub(crate) fn pin<'w>(
-        &self,
-        wires: impl Iterator<Item = &'w WireId<K>>,
-    ) -> BTreeMap<SessionEnd, NodeKey>
-    where
-        K: 'w,
-    {
-        let mut pinned = BTreeMap::new();
-        for end in wires.flat_map(|id| id.ends.session_ends()) {
-            if let Some(node) = self.node(end) {
-                pinned.insert(end.clone(), node);
-            }
-        }
-        pinned
-    }
-
     /// The node `end` names, `None` for the main output, which is not a node,
     /// and for a port, sink or peer that is closed, retired or not established.
     pub(crate) fn node(&self, end: &SessionEnd) -> Option<NodeKey> {
         if *end == SessionEnd::MainOutput {
-            None
-        } else if let Some(&node) = self.pinned.and_then(|pinned| pinned.get(end)) {
-            Some(node)
-        } else if *end == SessionEnd::Click {
-            Some(self.click)
-        } else {
-            self.midi.end_node(end)
+            return None;
         }
+        self.pinned.get(end).copied().or_else(|| {
+            if *end == SessionEnd::Click {
+                Some(self.click)
+            } else {
+                self.midi.end_node(end)
+            }
+        })
+    }
+
+    /// The node `end` names as [`node`](Self::node) does, and a peer's also
+    /// while it is away: the node a kept wire's edge ends at.
+    fn held_node(&self, end: &SessionEnd) -> Option<NodeKey> {
+        self.node(end).or_else(|| self.midi.held_end_node(end))
     }
 
     /// The node `owner` names: an app key through `node`, a session end through
@@ -465,11 +457,26 @@ impl Resolved {
 }
 
 impl<K: Ord + Clone, F: PatchFloat> super::Kept<K, F> {
-    /// The graph's wire for `id`, a wire the last patch made, when each of its
-    /// ends still exists: every key it names is declared, and every session end
-    /// it names names a node. `None` for a wire an end of which is gone, which
-    /// took the wire with it.
-    pub(super) fn resolve_old(
+    /// The node each session end of a kept wire holds, but for the ends in
+    /// `named`: a peer that is away keeps its node and the edges its kept
+    /// wires left, so a kept wire resolves to them while a new one is refused.
+    pub(crate) fn held_pins(
+        &self,
+        now: &SessionNodes<'_, K>,
+        named: &BTreeSet<SessionEnd>,
+    ) -> BTreeMap<SessionEnd, NodeKey> {
+        self.wires
+            .keys()
+            .flat_map(|id| id.ends.session_ends())
+            .filter(|end| !named.contains(*end))
+            .filter_map(|end| Some((end.clone(), now.held_node(end)?)))
+            .collect()
+    }
+
+    /// The graph's wire for `id` when each of its ends exists: every key it
+    /// names is declared, and every session end it names names a node. `None`
+    /// for a wire an end of which is gone, which took the wire with it.
+    pub(super) fn resolve(
         &self,
         id: &WireId<K>,
         session: &SessionNodes<'_, K>,
@@ -489,7 +496,7 @@ impl<K: Ord + Clone, F: PatchFloat> super::Kept<K, F> {
         self.wires
             .keys()
             .filter(|id| {
-                self.resolve_old(id, session)
+                self.resolve(id, session)
                     .is_some_and(|wire| wire.lost(dropped))
             })
             .map(|id| id.ends.clone())

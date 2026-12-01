@@ -6,9 +6,13 @@
 use std::net::{SocketAddr, UdpSocket};
 use std::time::Duration;
 
-use crate::common::{blocks, keys_into, offline, polled, tap, tap_decls};
+use crate::common::{
+    Seen, blocks, keys_into, offline, polled, relay_out, tap, tap_decls, tap_decls_hearing,
+};
 use futures_lite::StreamExt;
+use tutti_buffers::ChannelLayout;
 use tutti_fixtures::{block_on_within, wait_until};
+use tutti_graph::{Cx, Fade, ForkByClone, Io, Node, Prepare, Shape, Status};
 use tutti_graph::{EventCapacity, EventTapOptions};
 use tutti_midi_device::UMP_VERSION;
 use tutti_midi_network::{
@@ -18,14 +22,16 @@ use tutti_midi_network::{
 };
 use tutti_platform::{Executor, Instant};
 use tutti_session::{
-    Mention, MidiEvent, MidiNetwork, MidiRouteRule, NetworkError, NetworkEvent, OpenClient,
-    OpenHost, PatchError, Session, SessionEnd, SessionEvent, Stamp, TapEndError, WireStart,
+    FollowTempo, Mention, MidiEvent, MidiNetwork, MidiRouteRule, NetworkError, NetworkEvent,
+    NodeDecl, Offline, OpenClient, OpenHost, Owner, PatchError, Replacement, Session, SessionEnd,
+    SessionEvent, Stamp, TapEndError, UnfollowCause, WireEnds, WireStart,
 };
 use tutti_ump::{
     Address, CCNumber, ControlValue, DiscoveryFilter, EndpointName, Form, Message, MidiChannel,
     MidiGroup, NoteNumber, NoteVelocity, ProductInstanceId, Sysex7Packet, SysexStatus, U7,
 };
-use tutti_ump::{Stream, Ump, Voice2};
+use tutti_ump::{Flex, FlexTempo, Stream, Ump, Voice2};
+use tutti_units::Samples;
 
 /// A hang guard, never reached by a wait that ends.
 const HANG_GUARD: Duration = Duration::from_secs(30);
@@ -196,10 +202,10 @@ fn reports(events: Vec<SessionEvent>) -> Vec<NetworkEvent> {
         .collect()
 }
 
-/// An invitation to a confirming Host is reported and waits; an accept gives the
-/// peer an input node in the graph.
+/// An invitation to a confirming Host is reported and waits; an accept
+/// establishes the peer.
 #[test]
-fn an_invitation_is_reported_and_an_accept_gives_the_peer_an_input_node() {
+fn an_invitation_is_reported_and_an_accept_establishes_the_peer() {
     let (mut s, net, port) = hosting(Admission::Confirm);
     let mut peer = Peer::new("Laptop", port);
     let laptop = identity("Laptop", "Laptop");
@@ -214,7 +220,7 @@ fn an_invitation_is_reported_and_an_accept_gives_the_peer_an_input_node() {
         matches!(&heard[..], [NetworkEvent::Invited { identity }] if *identity == laptop),
         "{heard:?}"
     );
-    assert_eq!(net.input_node(laptop), None, "an invitation has no input");
+    assert!(net.peers().is_empty(), "an invitation is no Session");
     assert_eq!(
         net.accept(identity("Other", "Other")),
         Err(NetworkError::UnknownPeer)
@@ -227,9 +233,7 @@ fn an_invitation_is_reported_and_an_accept_gives_the_peer_an_input_node() {
         matches!(&heard[..], [NetworkEvent::Connected { identity }] if *identity == laptop),
         "{heard:?}"
     );
-    let node = net.input_node(laptop).expect("the peer has an input node");
-    assert_eq!(net.inputs(), [(laptop, node)]);
-    assert!(s.graph().contains(node));
+    assert_eq!(net.peers(), [laptop]);
     assert_eq!(net.accept(laptop), Err(NetworkError::NoInvitation));
 }
 
@@ -256,7 +260,7 @@ fn a_decline_ends_the_invitation_with_its_reason() {
         ),
         "{heard:?}"
     );
-    assert!(net.inputs().is_empty());
+    assert!(net.peers().is_empty());
 }
 
 /// UMP a peer sends reaches a node of the graph through the peer's input node and
@@ -300,14 +304,14 @@ fn a_peers_end_carries_what_it_sends_once_it_is_established() {
     let nodes = s.graph().node_count();
     let absent = s.patch((tap_decls(["tap"]).0, wire.clone()));
     assert!(
-        matches!(&absent, Err(PatchError::NoSuchEnd(SessionEnd::Peer(peer))) if peer.1 == laptop),
+        matches!(&absent, Err(PatchError::NoSuchEnd(SessionEnd::Peer(peer))) if peer.identity == laptop),
         "{absent:?}"
     );
     assert_eq!(s.graph().node_count(), nodes, "nothing changed");
     let tapped = s.open_event_tap(from, EventTapOptions::new(EventCapacity::of(64)));
     assert!(matches!(
         tapped,
-        Err(TapEndError::NoSuchEnd(SessionEnd::Peer(peer))) if peer.1 == laptop
+        Err(TapEndError::NoSuchEnd(SessionEnd::Peer(peer))) if peer.identity == laptop
     ));
 
     let mut peer = Peer::new("Laptop", port);
@@ -330,7 +334,7 @@ fn a_peers_end_carries_what_it_sends_once_it_is_established() {
 #[test]
 fn a_graph_event_reaches_the_peer() {
     let (mut s, net, port) = hosting(Admission::Open);
-    let mut keys = keys_into(&mut s, net.output_node());
+    let mut keys = keys_into(&mut s, relay_out().connect(&net));
     let _ = s.update();
     let mut peer = Peer::new("Laptop", port);
     peer.join();
@@ -360,7 +364,7 @@ fn a_graph_event_reaches_the_peer() {
 #[test]
 fn a_peer_that_joins_is_caught_up_to_what_the_output_said_and_the_others_hear_nothing() {
     let (mut s, net, port) = hosting(Admission::Open);
-    let mut keys = keys_into(&mut s, net.output_node());
+    let mut keys = keys_into(&mut s, relay_out().connect(&net));
     let _ = s.update();
     let mut a = Peer::new("Laptop", port);
     a.join();
@@ -421,7 +425,7 @@ fn a_peer_that_joins_is_caught_up_to_what_the_output_said_and_the_others_hear_no
 #[test]
 fn an_event_with_no_peer_is_counted_refused() {
     let (mut s, net, _) = hosting(Admission::Open);
-    let mut keys = keys_into(&mut s, net.output_node());
+    let mut keys = keys_into(&mut s, relay_out().connect(&net));
     let _ = s.update();
     keys.note_on(
         Stamp::NextBlock,
@@ -435,10 +439,10 @@ fn an_event_with_no_peer_is_counted_refused() {
     assert_eq!(net.losses().refused, 1);
 }
 
-/// A Host's Clients each have an input node of their own; a Bye from one ends its
-/// entry alone, reported with who ended it and why.
+/// A Host's Clients each have an input of their own; a Bye from one ends its
+/// Session alone, reported with who ended it and why.
 #[test]
-fn a_peers_bye_ends_its_input_entry_alone() {
+fn a_peers_bye_ends_its_session_alone() {
     let (mut s, net, port) = hosting(Admission::Open);
     let mut stay = Peer::new("Stays", port);
     let mut leave = Peer::new("Leaves", port);
@@ -448,9 +452,7 @@ fn a_peers_bye_ends_its_input_entry_alone() {
     let heard = reports(s.update());
     assert_eq!(heard.len(), 2, "{heard:?}");
     let (stays, leaves) = (identity("Stays", "Stays"), identity("Leaves", "Leaves"));
-    let stays_node = net.input_node(stays).unwrap();
-    let leaves_node = net.input_node(leaves).unwrap();
-    assert_ne!(stays_node, leaves_node);
+    assert_eq!(net.peers().len(), 2);
 
     leave.close(ByeReason::UserTerminated);
     leave.next_event(|e| matches!(e, Event::Closed { .. }).then_some(()));
@@ -463,13 +465,7 @@ fn a_peers_bye_ends_its_input_entry_alone() {
         ),
         "{heard:?}"
     );
-    assert_eq!(net.input_node(leaves), None);
-    assert_eq!(net.inputs(), [(stays, stays_node)]);
-    // The node stays while the graph renders what it releases, then goes.
-    blocks(&mut s, 2);
-    let _ = s.update();
-    assert!(!s.graph().contains(leaves_node));
-    assert!(s.graph().contains(stays_node));
+    assert_eq!(net.peers(), [stays]);
 }
 
 /// Dropping the handle ends the network: the next update retires the entries and
@@ -480,7 +476,15 @@ fn dropping_the_network_sends_bye_to_the_peer() {
     let mut peer = Peer::new("Laptop", port);
     peer.join();
     let _ = s.update();
-    let node = net.input_node(identity("Laptop", "Laptop")).unwrap();
+    let tapped = s
+        .open_event_tap(
+            net.peer(identity("Laptop", "Laptop"))
+                .channelless(MidiGroup::FIRST),
+            EventTapOptions::new(EventCapacity::of(64)),
+        )
+        .expect("the peer is established");
+    let _ = s.update();
+    assert!(!tapped.source_gone());
 
     drop(net);
     let _ = s.update();
@@ -488,7 +492,9 @@ fn dropping_the_network_sends_bye_to_the_peer() {
     assert_eq!((by, reason), (EndedBy::Remote, ByeReason::PowerDown));
     blocks(&mut s, 2);
     let _ = s.update();
-    assert!(!s.graph().contains(node), "the peer's input node left");
+    blocks(&mut s, 1);
+    let _ = s.update();
+    assert!(tapped.source_gone(), "the peer's input node left");
 }
 
 /// A session ends its links when it drops, whatever handles live: the peer's Bye
@@ -504,16 +510,30 @@ fn the_session_ends_its_links_when_it_drops_though_a_handle_lives() {
     drop(net);
 }
 
-/// A peer back under its identity from another address replaces its entry, reported
-/// before the new one connects, with an input node of its own.
+/// **A peer back under its identity from another address is the same input**: the
+/// old Session is reported replaced before the new one connects, and a wire from
+/// the peer's end declared before the replacement still carries what the new Session
+/// sends. The network keeps one input node per identity until it closes.
 #[test]
-fn a_peer_back_from_another_address_replaces_its_entry() {
+fn a_peer_back_from_another_address_keeps_its_wire() {
     let (mut s, net, port) = hosting(Admission::Open);
     let laptop = identity("Laptop", "Laptop");
     let mut first = Peer::new("Laptop", port);
     first.join();
     let _ = s.update();
-    let old = net.input_node(laptop).unwrap();
+    let (d, [seen]) = tap_decls(["tap"]);
+    s.patch((
+        d,
+        net.peer(laptop)
+            .channel(MidiGroup::FIRST, MidiChannel::FIRST)
+            .connect(Mention::new("tap").event_input(0)),
+    ))
+    .expect("the peer is established");
+    let _ = s.update();
+    first.send(&[note_on(60)]);
+    first.barrier(2);
+    let _ = s.update();
+    blocks(&mut s, 2);
 
     let mut second = Peer::new("Laptop", port);
     second.join();
@@ -528,12 +548,316 @@ fn a_peer_back_from_another_address_replaces_its_entry() {
         ),
         "{heard:?}"
     );
-    let new = net.input_node(laptop).unwrap();
-    assert_ne!(new, old);
-    blocks(&mut s, 2);
+    assert_eq!(net.peers(), [laptop], "one peer, as before");
+    second.send(&[note_on(64)]);
+    second.barrier(2);
     let _ = s.update();
-    assert!(!s.graph().contains(old));
-    assert!(s.graph().contains(new));
+    blocks(&mut s, 2);
+    let heard: Vec<Ump> = seen.lock().unwrap().iter().map(|(_, ump)| *ump).collect();
+    let note_off_60: Ump = Message::midi2(
+        MidiChannel::FIRST,
+        Voice2::note_off(NoteNumber::of(60), NoteVelocity::MIN),
+    )
+    .into();
+    assert_eq!(
+        heard,
+        [note_on(60), note_off_60, note_on(64)],
+        "what the old Session held is released, and the wire declared before the replacement carries the new one"
+    );
+}
+
+/// **A peer that leaves has its held notes ended at the routed target, its end names no
+/// node while it is away, and a wire declared from it carries it again when it returns.**
+/// A note the peer held gets its Note Off after the Bye, a patch that names the lost peer
+/// is refused with its end, and so is a tap on it.
+#[test]
+fn a_lost_peers_end_is_refused_and_its_wire_is_silent_until_it_returns() {
+    let (mut s, net, port) = hosting(Admission::Open);
+    let laptop = identity("Laptop", "Laptop");
+    let mut first = Peer::new("Laptop", port);
+    first.join();
+    let _ = s.update();
+    let from = net
+        .peer(laptop)
+        .channel(MidiGroup::FIRST, MidiChannel::FIRST);
+    let wire = from.clone().connect(Mention::new("tap").event_input(0));
+    let (d, [seen]) = tap_decls(["tap"]);
+    s.patch((d, wire.clone())).expect("the peer is established");
+    let _ = s.update();
+    first.send(&[note_on(60)]);
+    first.barrier(2);
+    let _ = s.update();
+    blocks(&mut s, 2);
+
+    first.close(ByeReason::UserTerminated);
+    first.next_event(|e| matches!(e, Event::Closed { .. }).then_some(()));
+    let heard = reports(s.update());
+    assert!(
+        matches!(&heard[..], [NetworkEvent::Ended { identity, .. }] if *identity == laptop),
+        "{heard:?}"
+    );
+    assert!(net.peers().is_empty(), "no peer is established");
+    blocks(&mut s, 4);
+    let _ = s.update();
+    let note_off_60: Ump = Message::midi2(
+        MidiChannel::FIRST,
+        Voice2::note_off(NoteNumber::of(60), NoteVelocity::MIN),
+    )
+    .into();
+    let heard =
+        |seen: &Seen| -> Vec<Ump> { seen.lock().unwrap().iter().map(|(_, ump)| *ump).collect() };
+    assert_eq!(
+        heard(&seen),
+        [note_on(60), note_off_60],
+        "the note the peer held is ended, and nothing follows"
+    );
+
+    let (d, _) = tap_decls(["tap"]);
+    let refused = s.patch((d, wire.clone()));
+    assert!(
+        matches!(&refused, Err(PatchError::NoSuchEnd(SessionEnd::Peer(peer))) if peer.identity == laptop),
+        "{refused:?}"
+    );
+    let tapped = s.open_event_tap(from, EventTapOptions::new(EventCapacity::of(64)));
+    assert!(matches!(
+        tapped,
+        Err(TapEndError::NoSuchEnd(SessionEnd::Peer(peer))) if peer.identity == laptop
+    ));
+    blocks(&mut s, 4);
+    assert_eq!(
+        heard(&seen).len(),
+        2,
+        "the wire reads silence while it is away"
+    );
+
+    let mut second = Peer::new("Laptop", port);
+    second.join();
+    let _ = s.update();
+    assert_eq!(net.peers(), [laptop]);
+    second.send(&[note_on(64)]);
+    second.barrier(2);
+    let _ = s.update();
+    blocks(&mut s, 2);
+    assert_eq!(
+        heard(&seen),
+        [note_on(60), note_off_60, note_on(64)],
+        "the wire declared before the peer left carries it again"
+    );
+}
+
+/// A hosting session whose peer "Laptop" has joined and whose first channel is wired to
+/// the tap "tap": the session, the network (the peer lives while it is held), the host's port, the peer and what the tap saw.
+fn laptop_wired_to_a_tap() -> (Session, MidiNetwork<Host>, u16, Peer, Seen) {
+    let (mut s, net, port) = hosting(Admission::Open);
+    let mut first = Peer::new("Laptop", port);
+    first.join();
+    let _ = s.update();
+    let from = net
+        .peer(identity("Laptop", "Laptop"))
+        .channel(MidiGroup::FIRST, MidiChannel::FIRST);
+    let wire = from.connect(Mention::new("tap").event_input(0));
+    let (d, [seen]) = tap_decls(["tap"]);
+    s.patch((d, wire)).expect("the peer is established");
+    let _ = s.update();
+    (s, net, port, first, seen)
+}
+
+/// **A wire from a peer that is away is taken out by a patch that drops it**: the peer
+/// that returns plays nothing through it.
+#[test]
+fn a_wire_dropped_while_its_peer_is_away_stays_dropped_when_the_peer_returns() {
+    let (mut s, _net, port, mut first, seen) = laptop_wired_to_a_tap();
+    first.close(ByeReason::UserTerminated);
+    first.next_event(|e| matches!(e, Event::Closed { .. }).then_some(()));
+    let _ = s.update();
+    blocks(&mut s, 2);
+
+    s.patch(tap_decls_hearing([("tap", &seen)]))
+        .expect("a patch without the wire");
+    let _ = s.update();
+
+    let mut second = Peer::new("Laptop", port);
+    second.join();
+    let _ = s.update();
+    second.send(&[note_on(64)]);
+    second.barrier(2);
+    let _ = s.update();
+    blocks(&mut s, 4);
+    assert!(
+        seen.lock().unwrap().is_empty(),
+        "the dropped wire carries nothing"
+    );
+}
+
+/// Audio silence and `IN` event inputs.
+#[derive(Clone, PartialEq)]
+struct EventInputs<const IN: u16>;
+
+impl<const IN: u16> Node for EventInputs<IN> {
+    fn shape(&self) -> Shape {
+        Shape::source_unassigned(ChannelLayout::MONO).events(IN, 0)
+    }
+    fn prepare(&mut self, _: &Prepare) {}
+    fn process(&mut self, _: &Cx<'_>, mut io: Io<'_>) -> Status {
+        io.output(0).fill(0.0);
+        Status::Modified
+    }
+    fn reset(&mut self) {}
+}
+
+/// **A kept wire from a peer that is away is still reported `Unwired`**: the sink it
+/// feeds, re-inserted without the input, takes the edge the peer's node held, and
+/// the session names the wire it lost.
+#[test]
+fn a_kept_wire_from_an_away_peer_is_reported_when_its_sink_loses_the_input() {
+    let (mut s, net, port) = hosting(Admission::Open);
+    let mut first = Peer::new("Laptop", port);
+    first.join();
+    let _ = s.update();
+    let from = net
+        .peer(identity("Laptop", "Laptop"))
+        .channel(MidiGroup::FIRST, MidiChannel::FIRST);
+    let wire = from.connect(Mention::new("sink").event_input(1));
+    s.patch((NodeDecl::new("sink", ForkByClone(EventInputs::<2>)), wire))
+        .expect("the peer is established");
+    let _ = s.update();
+    first.close(ByeReason::UserTerminated);
+    first.next_event(|e| matches!(e, Event::Closed { .. }).then_some(()));
+    let _ = s.update();
+
+    let sink = crate::declared::node_key::<Offline, EventInputs<2>>(&s, "sink");
+    s.graph()
+        .replace(
+            sink,
+            Replacement::new(ForkByClone(EventInputs::<1>)).fade(Fade::new(Samples::ZERO)),
+        )
+        .expect("replaces");
+    let mut events = Vec::new();
+    for _ in 0..8 {
+        blocks(&mut s, 1);
+        events.extend(s.update());
+    }
+    let unwired: Vec<_> = events
+        .iter()
+        .filter_map(|e| match e {
+            SessionEvent::Unwired { key, wires } => Some((*key, wires.clone())),
+            _ => None,
+        })
+        .collect();
+    let [(key, wires)] = <[_; 1]>::try_from(unwired)
+        .unwrap_or_else(|v| panic!("one Unwired for the sink, got {v:?}"));
+    assert_eq!(key, "sink");
+    assert!(
+        matches!(
+            &wires[..],
+            [WireEnds::Event(
+                Owner::Session(SessionEnd::Peer(_)),
+                _,
+                Owner::App("sink"),
+                1
+            )]
+        ),
+        "the peer's wire: {wires:?}"
+    );
+}
+
+/// **What a Session queued before it ended is not played as the next Session's**: a peer
+/// that leaves and returns between two updates has its input empty, so no note it
+/// never ended sounds.
+#[test]
+fn a_peer_that_returns_before_a_block_plays_nothing_its_old_session_queued() {
+    let (mut s, _net, port, mut first, seen) = laptop_wired_to_a_tap();
+
+    first.send(&[note_on(60)]);
+    first.barrier(2);
+    first.close(ByeReason::UserTerminated);
+    first.next_event(|e| matches!(e, Event::Closed { .. }).then_some(()));
+    let mut second = Peer::new("Laptop", port);
+    second.join();
+    let _ = s.update();
+    blocks(&mut s, 4);
+    assert!(
+        seen.lock().unwrap().is_empty(),
+        "the old Session's note-on is dropped with it"
+    );
+}
+
+/// **A follower of a peer does not end while the peer is away**: it reads silence, and
+/// follows the next Session of the same peer. It ends when the network closes.
+#[test]
+fn a_follower_of_a_peer_outlives_its_sessions_and_ends_with_the_network() {
+    let flex_tempo = |bpm: f64| -> Ump {
+        Message::Flex(
+            MidiGroup::FIRST,
+            Flex::SetTempo(FlexTempo::new((6.0e9 / bpm) as u32)),
+        )
+        .into()
+    };
+    let followed = |s: &mut Session| -> Vec<MidiEvent> {
+        let mut events = Vec::new();
+        for _ in 0..40 {
+            blocks(s, 1);
+            events.extend(s.update().into_iter().filter_map(|e| match e {
+                SessionEvent::Midi(e) => Some(e),
+                _ => None,
+            }));
+        }
+        events
+    };
+    let (mut s, net, port) = hosting(Admission::Open);
+    let laptop = identity("Laptop", "Laptop");
+    let mut first = Peer::new("Laptop", port);
+    first.join();
+    let _ = s.update();
+    s.midi()
+        .follow_tempo(FollowTempo::new(&net.peer(laptop), MidiGroup::FIRST))
+        .expect("the peer is established");
+    let _ = followed(&mut s);
+    first.send(&[flex_tempo(90.0)]);
+    first.barrier(2);
+    let events = followed(&mut s);
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(e, MidiEvent::TempoFollowed { tempo, .. } if (tempo.get() - 90.0).abs() < 0.01)),
+        "{events:?}"
+    );
+
+    first.close(ByeReason::UserTerminated);
+    first.next_event(|e| matches!(e, Event::Closed { .. }).then_some(()));
+    let events = followed(&mut s);
+    assert!(
+        !events
+            .iter()
+            .any(|e| matches!(e, MidiEvent::Unfollowed { .. })),
+        "the peer being away is not an end: {events:?}"
+    );
+
+    let mut second = Peer::new("Laptop", port);
+    second.join();
+    let _ = s.update();
+    second.send(&[flex_tempo(100.0)]);
+    second.barrier(2);
+    let events = followed(&mut s);
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(e, MidiEvent::TempoFollowed { tempo, .. } if (tempo.get() - 100.0).abs() < 0.01)),
+        "the next Session is followed: {events:?}"
+    );
+
+    drop(net);
+    let events = followed(&mut s);
+    assert!(
+        events.iter().any(|e| matches!(
+            e,
+            MidiEvent::Unfollowed {
+                cause: UnfollowCause::InputGone,
+                ..
+            }
+        )),
+        "the network's end ends it: {events:?}"
+    );
 }
 
 /// A session that is a Client of a Host hears it: the Host's UMP reaches the
@@ -573,7 +897,7 @@ fn a_client_session_hears_its_host() {
     let mut heard = Vec::new();
     wait_until("the session to connect", HANG_GUARD, || {
         heard.extend(reports(s.update()));
-        net.input_node(studio).is_some()
+        net.peers().contains(&studio)
     });
     assert!(matches!(
         heard.first(),
@@ -746,7 +1070,7 @@ fn a_clients_endpoint_notifications_equal_its_invitation() {
     let studio = identity("Studio", "HOST-1");
     wait_until("the session to connect", HANG_GUARD, || {
         let _ = s.update();
-        net.input_node(studio).is_some()
+        net.peers().contains(&studio)
     });
 
     let client = SocketAddr::from(([127, 0, 0, 1], net.local_addr().unwrap().port()));

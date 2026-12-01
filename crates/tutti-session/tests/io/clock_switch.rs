@@ -649,8 +649,8 @@ fn the_old_driver_renders_its_last_block_before_the_new_one_its_first() {
     );
 }
 
-/// What an open MIDI port is across a switch: the handle stays live, the
-/// port's input node stays the graph's, and the device stays connected.
+/// What an open MIDI port is across a switch: the handle stays live and the
+/// device stays connected.
 #[cfg(feature = "midi-hardware")]
 mod midi_ports {
     use tutti_midi_device::EndpointId;
@@ -685,14 +685,12 @@ mod midi_ports {
         Message::System(MidiGroup::FIRST, System::TimingClock).into()
     }
 
-    /// **An open input port keeps its handle, its input node and its device
-    /// across a switch in both directions**: the handle still reads `Live`, it
-    /// names the same node and the graph holds it, and the device still takes a
-    /// message.
+    /// **An open input port keeps its handle and its device across a switch in
+    /// both directions**: the handle still reads `Live`, the device stays
+    /// connected, and it still takes a message.
     #[test]
     fn an_open_input_port_survives_a_switch_to_the_card_and_back() {
         let (s, fake, port) = timer_with_port();
-        let node = port.node();
 
         let (driver, _card) = ManualStreamDriver::new();
         let mut live = s
@@ -700,7 +698,11 @@ mod midi_ports {
             .unwrap_or_else(|e| panic!("switches: {}", e.error()));
         let _ = live.update();
         assert_eq!(port.presence(), Presence::Live);
-        assert!(live.graph_ref().contains(node), "the input node stays");
+        assert_eq!(
+            fake.connected_inputs().len(),
+            1,
+            "the device stays connected"
+        );
         assert!(fake.send_input(EndpointId::from_raw(1), tick(), Instant::now()));
 
         let mut back = live
@@ -708,7 +710,7 @@ mod midi_ports {
             .unwrap_or_else(|e| panic!("switches: {}", e.error()));
         let _ = back.update();
         assert_eq!(port.presence(), Presence::Live);
-        assert!(back.graph_ref().contains(node));
+        assert_eq!(fake.connected_inputs().len(), 1);
         assert!(fake.send_input(EndpointId::from_raw(1), tick(), Instant::now()));
     }
 }

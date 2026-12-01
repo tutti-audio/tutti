@@ -12,17 +12,14 @@ use crate::common::{Keyed, blocks};
 use std::time::Duration;
 use tutti_platform::Instant;
 
-use tutti_graph::Fade;
 use tutti_midi_device::EndpointId;
 use tutti_midi_hardware::test_support::{FakeBackend, FakeCounters, endpoint};
 use tutti_midi_protocol::SysexDeviceId;
-use tutti_midi_runtime::{MidiClipConfig, MidiClipNode};
 use tutti_session::{
-    ClockKind, FollowClock, FollowMachineControl, FollowTempo, MidiEvent, Replacement, Session,
-    SessionEvent,
+    ClockKind, FollowClock, FollowMachineControl, FollowTempo, MidiEvent, Session, SessionEvent,
 };
 use tutti_ump::{Flex, FlexTempo, Message, MidiGroup, Sysex7Packets, System, Ump};
-use tutti_units::{Bpm, SampleRate, Samples};
+use tutti_units::{Bpm, SampleRate};
 
 const RATE: f64 = 48_000.0;
 const KEYS: u64 = 1;
@@ -70,9 +67,9 @@ const FOLLOWERS: [Follower; 3] = [
     Follower {
         name: "the Flex tempo follower",
         follow: |s| {
-            let input = s.input();
+            let input = s.port().clone();
             s.midi()
-                .follow_tempo(FollowTempo::new(input, G))
+                .follow_tempo(FollowTempo::new(&input, G))
                 .expect("follows");
         },
         send: |fake| {
@@ -89,9 +86,9 @@ const FOLLOWERS: [Follower; 3] = [
     Follower {
         name: "the clock follower",
         follow: |s| {
-            let input = s.input();
+            let input = s.port().clone();
             s.midi()
-                .follow_clock(FollowClock::new(input, G, ClockKind::BeatClock))
+                .follow_clock(FollowClock::new(&input, G, ClockKind::BeatClock))
                 .expect("follows");
         },
         // Timing Clocks at 90 bpm (24 to a quarter note, M1 p.30): the tempo
@@ -115,9 +112,9 @@ const FOLLOWERS: [Follower; 3] = [
     Follower {
         name: "the Machine Control follower",
         follow: |s| {
-            let input = s.input();
+            let input = s.port().clone();
             s.midi()
-                .follow_machine_control(FollowMachineControl::new(input, G, OURS))
+                .follow_machine_control(FollowMachineControl::new(&input, G, OURS))
                 .expect("follows");
         },
         send: |fake| {
@@ -174,8 +171,8 @@ fn a_follower_hears_its_source_after_a_re_rate() {
     }
 }
 
-/// **A follower whose input node is gone stops editing the graph.** Each
-/// follower follows, its input node is removed and the graph is re-rated: the
+/// **A follower whose input port is closed stops editing the graph.** Each
+/// follower follows, its input port is closed and the graph is re-rated: the
 /// tap cannot be re-opened, and once the re-rate has settled no later update
 /// commits for it.
 #[test]
@@ -184,9 +181,11 @@ fn a_follower_whose_input_is_gone_commits_nothing() {
         let (mut s, _fake) = rig();
         (follower.follow)(&mut s);
         let _ = s.update();
-        let input = s.input();
-        let _ = s.remove(input);
-        let _ = s.update();
+        let mut s = s.close_port();
+        for _ in 0..4 {
+            let _ = s.update();
+            blocks(&mut s, 1);
+        }
         s.set_sample_rate(SampleRate::SR_44K1).unwrap();
         for _ in 0..4 {
             let _ = s.update();
@@ -200,37 +199,6 @@ fn a_follower_whose_input_is_gone_commits_nothing() {
         assert_eq!(
             commits, 0,
             "{} edited the graph after its input went",
-            follower.name
-        );
-    }
-}
-
-/// **A follower whose input node is replaced at its key does not end.** The
-/// replacement is not a removal: the tap stays on the key, and no
-/// `Unfollowed` is raised.
-#[test]
-fn a_follower_whose_input_is_replaced_does_not_end() {
-    for follower in FOLLOWERS {
-        let (mut s, _fake) = rig();
-        (follower.follow)(&mut s);
-        let _ = s.update();
-        let input = s.input();
-        s.graph()
-            .replace(
-                input,
-                Replacement::new(MidiClipNode::from(MidiClipConfig::default()))
-                    .fade(Fade::new(Samples::new(0))),
-            )
-            .expect("the input is there");
-        let mut all = update_events(&mut s);
-        for _ in 0..4 {
-            blocks(&mut s, 1);
-            all.extend(update_events(&mut s));
-        }
-        assert!(
-            !all.iter()
-                .any(|e| matches!(e, MidiEvent::Unfollowed { .. })),
-            "{} ended when its input was replaced; got {all:?}",
             follower.name
         );
     }

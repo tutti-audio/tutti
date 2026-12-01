@@ -172,7 +172,17 @@ impl<K: AppKey, C: Clock> Session<K, C> {
             }
         }
         let declared = &self.declared;
-        let session = super::declared::SessionNodes::new(self.transport.click, &self.midi, None);
+        // A kept wire of a peer that is away still holds its edge: the unwired
+        // report resolves it to the node it held, as the patch does.
+        let held = declared.held_pins(
+            &super::declared::SessionNodes::new(
+                self.transport.click,
+                &self.midi,
+                &super::declared::UNPINNED,
+            ),
+            &std::collections::BTreeSet::new(),
+        );
+        let session = super::declared::SessionNodes::new(self.transport.click, &self.midi, &held);
         out.extend(self.graph.name_due_unwired(|unwiring| {
             let key = declared.names.of(unwiring.node)?;
             let wires = declared.unwired(&unwiring, &session);
