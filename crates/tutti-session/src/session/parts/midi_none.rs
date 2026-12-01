@@ -33,6 +33,11 @@ impl<K> MidiPart<K> {
         None
     }
 
+    /// No MIDI node to name.
+    pub(crate) fn held_end_node(&self, _: &crate::SessionEnd) -> Option<NodeKey> {
+        None
+    }
+
     /// No clip to tell.
     pub(crate) fn receivers_gained<F: Float>(&self, _: &Graph<F>, _: &[NodeKey]) {}
 

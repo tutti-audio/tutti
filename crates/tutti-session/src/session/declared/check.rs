@@ -213,7 +213,7 @@ fn feedback<K: AppKey, F: PatchFloat>(
     // What the patch takes out leaves its ports free for another kind.
     let mut leaving = BTreeSet::new();
     for id in kept.wires.keys().filter(|id| !wires.contains_key(*id)) {
-        if let Some(resolved) = kept.resolve_old(id, session) {
+        if let Some(resolved) = kept.resolve(id, session) {
             leaving.extend(
                 Ports::of(resolved, graph, None)
                     .into_iter()
@@ -313,7 +313,7 @@ fn acyclic<K: AppKey, F: PatchFloat>(
     let modulation = modulation_edges(planned, wires, mods, &mut spec);
     let (mut leaving, mut leaving_buses) = graph.fading_edges();
     for id in kept.wires.keys().filter(|id| !wires.contains_key(*id)) {
-        let Some(resolved) = kept.resolve_old(id, session) else {
+        let Some(resolved) = kept.resolve(id, session) else {
             continue;
         };
         match resolved {

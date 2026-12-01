@@ -78,6 +78,13 @@ impl<K, T: EventSink> sealed::end::Sealed<K, EventWire> for &T {
 impl<K, T: EventSink> WireEnd<K, EventWire> for &T {}
 
 #[cfg(feature = "midi-hardware")]
+impl crate::midi_follow::sealed::FollowedInput for crate::MidiInput {
+    fn end(&self) -> SessionEnd {
+        SessionEnd::MidiPort(crate::Resource::id(self))
+    }
+}
+
+#[cfg(feature = "midi-hardware")]
 impl crate::MidiInput {
     /// The start of the events of `channel` in `group` this input port hears.
     /// A Group the session's input layout
@@ -86,7 +93,7 @@ impl crate::MidiInput {
     #[must_use]
     pub fn channel<K>(&self, group: MidiGroup, channel: MidiChannel) -> OutputEnd<K, EventWire> {
         heard(
-            SessionEnd::MidiPort(crate::Resource::id(self)),
+            crate::midi_follow::sealed::FollowedInput::end(self),
             group,
             Some(channel),
         )
@@ -96,6 +103,10 @@ impl crate::MidiInput {
     /// channel (System, SysEx, Flex).
     #[must_use]
     pub fn channelless<K>(&self, group: MidiGroup) -> OutputEnd<K, EventWire> {
-        heard(SessionEnd::MidiPort(crate::Resource::id(self)), group, None)
+        heard(
+            crate::midi_follow::sealed::FollowedInput::end(self),
+            group,
+            None,
+        )
     }
 }

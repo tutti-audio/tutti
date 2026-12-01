@@ -74,9 +74,8 @@ fn the_stamp_stream_is_carried_across_a_closed_output() {
             rx_jr: true,
             tx_jr: false,
         });
-    s.midi_nodes()
-        .unwrap()
-        .sync_controls
+    s.midi()
+        .sync_controls()
         .messages()
         .store(tutti_midi_runtime::SyncMessages {
             clock: true,
@@ -209,9 +208,8 @@ fn device_losses_count_from_zero_after_a_replug() {
     let opened = ready(s.open_midi_output(synth).expect("begins"));
     let _out = s.apply(opened).expect("opens");
     let _ = s.update();
-    s.midi_nodes()
-        .unwrap()
-        .sync_controls
+    s.midi()
+        .sync_controls()
         .messages()
         .store(tutti_midi_runtime::SyncMessages {
             clock: true,
@@ -317,11 +315,30 @@ fn a_host_removed_input_node_does_not_keep_its_retiring_entry() {
     let opened = ready(s.open_midi_input(keys).expect("begins"));
     let port = s.apply(opened).expect("opens");
     let _ = s.update();
-    s.graph().remove(port.node()).expect("the node is there");
+    s.graph()
+        .remove(port.claim.node)
+        .expect("the node is there");
     drop(port);
     let _ = s.update();
     let _ = s.update();
     assert!(s.midi.state.ports.retiring.is_empty());
+}
+
+/// **An output node the host removed itself is not kept waiting**: the node
+/// never runs its release block, so the retiring output ends at once and its
+/// device closes.
+#[test]
+fn a_host_removed_output_node_ends_its_retiring_entry() {
+    let (mut s, fake, _ids, mut handles) = two_outputs();
+    let out = handles.remove(0);
+    let node = out.node();
+    drop(out);
+    let _ = s.update();
+    assert_eq!(fake.connected_outputs().len(), 2, "it is retiring");
+    s.graph().remove(node).expect("the node is there");
+    let _ = s.update();
+    let _ = s.update();
+    assert_eq!(fake.connected_outputs().len(), 1, "the device closed");
 }
 
 /// A session with output ports on `Synth` (device 10) and `Pad` (device 11), their
