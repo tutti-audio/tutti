@@ -1,5 +1,6 @@
 //! The project meter a plugin node reads its time signature and bar with.
 
+use tutti_rt::{Adopt, Collector};
 use tutti_timeline::{ProjectMeter, TimeSignatureSlot, TimeSignatureSlotReader};
 
 /// A plugin node's meter: the project meter it reads once per block for the
@@ -48,17 +49,6 @@ impl PluginTimeSignature {
         self.0.unfollow();
     }
 
-    /// Frees what the node has let go of since the last publish into its
-    /// cell, without publishing; returns how many values are still held.
-    /// Control thread. A [`clear_meter`](Self::clear_meter) during a block
-    /// retires the meter the block reads, and the slot then follows no
-    /// [`ProjectMeter`] whose [`reclaim`](ProjectMeter::reclaim) would reach
-    /// it: the host's control tick calls this (a session's reclaim phase
-    /// does, for every plugin it hosts). Cheap when nothing is retired.
-    pub fn reclaim(&self) -> usize {
-        self.0.reclaim()
-    }
-
     /// Whether a meter is installed. Control side: reads the slot's own
     /// record, never the node's cell.
     #[must_use]
@@ -102,6 +92,15 @@ impl PluginTimeSignature {
     }
 }
 
+impl Adopt for PluginTimeSignature {
+    /// Adopts the node's cell, which every handle shares: the owner of the
+    /// node does, once. A [`clear_meter`](Self::clear_meter) during a block
+    /// retires the meter the block reads, and the owner's tick frees it.
+    fn adopt(&self, collector: &mut Collector) {
+        self.0.adopt(collector);
+    }
+}
+
 impl std::fmt::Debug for PluginTimeSignature {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("PluginTimeSignature")
@@ -125,12 +124,13 @@ mod tests {
         )]))
     }
 
-    /// **A meter cleared while a block held it is freed by `reclaim`**,
-    /// with nothing published again: once cleared, the slot follows no
-    /// project meter whose own `reclaim` would reach it.
+    /// **A meter cleared while a block held it is freed by the collector's
+    /// tick**, with nothing published again.
     #[test]
-    fn reclaim_frees_a_meter_cleared_while_a_block_held_it() {
+    fn a_tick_frees_a_meter_cleared_while_a_block_held_it() {
         let slot = PluginTimeSignature::default();
+        let mut collector = Collector::new();
+        slot.adopt(&mut collector);
         let mut node = slot.reader();
         slot.set_meter(meter_of(3));
         {
@@ -139,8 +139,8 @@ mod tests {
             slot.clear_meter();
         }
         assert_eq!(slot.retired_len(), 1, "retired, pinned until a scan");
-        assert_eq!(slot.reclaim(), 0, "nothing is still held");
-        assert_eq!(slot.retired_len(), 0, "freed by the reclaim");
+        assert_eq!(collector.tick().total(), 0, "nothing is still held");
+        assert_eq!(slot.retired_len(), 0, "freed by the tick");
     }
 
     /// Installing or clearing the meter while the node reads it frees nothing

@@ -459,8 +459,9 @@ pub mod types {
         StagedCommitError, StagedFile, StagedKeep, WriteTarget,
     };
     pub use tutti_rt::{
-        AtomicCell, AtomicWord, Count, Counter, CounterWriter, Drained, Gauge, GaugeWriter,
-        LevelSpan, PosFrame, Reading, Reclaim, RingFloat, RingSample, Tally, TallyWriter, Words,
+        Adopt, AtomicCell, AtomicWord, Collector, Count, Counter, CounterWriter, Drained, Gauge,
+        GaugeWriter, LevelSpan, PosFrame, Reading, Reclaim, RingFloat, RingSample, Tally,
+        TallyWriter, Words,
     };
     pub use tutti_rt::{Mint, Param, ParamCell};
     pub use tutti_units::{

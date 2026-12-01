@@ -291,6 +291,9 @@ where
             }
         }
         fork.transport = self.transport.forked(offline);
+        // The fork's meter cell is its own: its instance's pump frees what a
+        // meter edit retires there.
+        fork.inner.lock().adopt_cell(&fork.transport.meter());
         Ok(fork.bind(self.tempo.clone()))
     }
 }

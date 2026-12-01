@@ -241,8 +241,8 @@ pub(super) fn build_stream<F: RingFloat>(
         Samples::new(file_length as usize),
         pin,
         Arc::clone(&status),
-        looping.reader(),
-        direction.reader(),
+        &looping,
+        &direction,
     );
     Ok((
         record,

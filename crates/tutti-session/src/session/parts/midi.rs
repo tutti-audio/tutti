@@ -78,9 +78,11 @@ impl Followed {
 impl MidiPart {
     pub(crate) fn new<F: Float>(parts: &mut Parts<F>, options: &Options) -> Self {
         let (hardware, state) = Hardware::new(parts);
+        let state = state.with_mpe(options.mpe_mode);
+        parts.adopt(state.mpe());
         Self {
             nodes: parts.midi.take(),
-            state: state.with_mpe(options.mpe_mode),
+            state,
             hardware,
         }
     }
@@ -98,10 +100,12 @@ impl MidiPart {
         );
     }
 
-    /// The cells the audio thread published to, scanned and what no block holds
-    /// freed: how many retired values are still held.
-    pub(crate) fn reclaim(&self) -> usize {
-        self.hardware.reclaim() + self.state.mpe().reclaim()
+    /// `node` left the graph: what the session held of it goes. A clip's
+    /// transform, or a transform's clip, is the other node of the pair, which
+    /// the caller takes out of the graph too.
+    #[must_use = "the clip's other node is still in the graph"]
+    pub(crate) fn forget_node(&mut self, node: NodeKey) -> Option<NodeKey> {
+        self.state.forget_node(node)
     }
 
     /// Each of `gained` that is a clip player node sends its new receiver the

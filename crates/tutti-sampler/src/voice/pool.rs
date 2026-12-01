@@ -549,6 +549,7 @@ impl<F: SamplerFloat> IntoNode<F> for VoicePool<F> {
             table: controls.table().clone(),
         };
         NodeParts::new(Box::new(self), controls.clone(), Some(Box::new(fork)), None)
+            .reclaimer(Box::new(controls.clone()))
             .published::<Self, VoiceTableKind<F>>(Arc::new(controls))
     }
 }

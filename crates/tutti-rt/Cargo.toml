@@ -28,7 +28,7 @@ atomic_float = { version = "1.1", default-features = false, features = ["atomic_
 # `Publisher`/`Loan`/`Reader`, re-exported at the root: the cell non-scalar state
 # reaches the audio thread through. A general-purpose crate that names no tutti
 # crate; it comes from crates.io.
-arc-lend = "0.2.1"
+arc-lend = "0.2.4"
 # The byte views behind `SeqWriter<T>`: a `NoUninit +
 # AnyBitPattern` value to and from its bytes with no `unsafe`.
 bytemuck = { version = "1.16", features = ["derive"] }

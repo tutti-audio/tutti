@@ -254,6 +254,14 @@ pub(crate) struct Parts<F: Float> {
     pub(crate) device_events: Option<tutti_midi_hardware::DeviceEvents>,
 }
 
+impl<F: Float> Parts<F> {
+    /// Hands `cells` to the session's collector (the graph's), where the part
+    /// that makes them takes them.
+    pub(crate) fn adopt(&mut self, cells: &impl tutti_rt::Adopt) {
+        self.graph.adopt(cells);
+    }
+}
+
 impl<F: SessionFloat> SessionBuilder<Offline<F>> {
     /// The defaults: [`Session::builder`] is the way in.
     pub(crate) fn new() -> Self {
@@ -973,6 +981,8 @@ impl<C: Clock> SessionBuilder<C> {
         ),
     ) -> Result<Session<&'static str, N>> {
         let executor = parts.executor.clone();
+        let settings = parts.transport.settings().clone();
+        parts.adopt(&settings);
         let midi = crate::session::parts::MidiPart::new(&mut parts, &self.opts);
         let bells = parts.bells;
         parts.graph.notify_with(bells.handle());

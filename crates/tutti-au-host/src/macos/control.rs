@@ -787,7 +787,7 @@ impl Wraps for AuController {
     /// reclaim: a retired table is let go on this tick even when the parameters
     /// go quiet and nothing republishes.
     fn tick(&mut self, _main: MainThreadMarker) {
-        self.ranges.reclaim();
+        AuController::free_retired_ranges(self);
         self.apply_deferred();
     }
 

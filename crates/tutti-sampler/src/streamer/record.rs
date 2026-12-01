@@ -23,6 +23,7 @@ use std::sync::Arc;
 use super::cache::StreamPin;
 use super::cells::Cells;
 use super::command::StreamId;
+use super::control_cell::ControlCell;
 use super::decode::panic_message;
 use super::io::refill::Refilled;
 use super::prefetch::RegionOut;
@@ -78,6 +79,10 @@ pub(crate) struct Record<F: RingFloat> {
     /// keeps the streamer `Sync` (a reader is `Send`, not `Sync`): only the
     /// streamer's thread reaches it.
     looping: Exclusive<Reader<Option<Loop>>>,
+    /// The cells those readers lend from, which the control side publishes to:
+    /// kept until the record joins the table, where the streamer's collector
+    /// adopts them ([`Adopt`](tutti_rt::Adopt)).
+    asked: (ControlCell<Option<Loop>>, ControlCell<PlayDirection>),
     /// The loop the stream was last asked for, so a cycle applies a request
     /// once, when it changes. A stream starts asked for no loop, the value its
     /// cell opens holding.
@@ -98,6 +103,17 @@ impl<F: RingFloat> std::fmt::Debug for Record<F> {
     }
 }
 
+/// What the control side publishes to for this stream: the ring's control (the
+/// streamer is its publisher) and the loop and direction asked for. Adopted
+/// once, where the record joins the table: every cell is built with the stream.
+impl<F: RingFloat> tutti_rt::Adopt for Record<F> {
+    fn adopt(&self, collector: &mut tutti_rt::Collector) {
+        self.out.ring().control_cell().adopt(collector);
+        self.asked.0.adopt(collector);
+        self.asked.1.adopt(collector);
+    }
+}
+
 impl<F: RingFloat> Record<F> {
     pub(super) fn new(
         out: RegionOut<F>,
@@ -106,8 +122,8 @@ impl<F: RingFloat> Record<F> {
         file_frames: Samples,
         pin: StreamPin,
         status: Arc<StatusCell>,
-        looping: Reader<Option<Loop>>,
-        direction: Reader<PlayDirection>,
+        looping: &ControlCell<Option<Loop>>,
+        direction: &ControlCell<PlayDirection>,
     ) -> Self {
         Self {
             phase: Phase::Opening,
@@ -119,9 +135,10 @@ impl<F: RingFloat> Record<F> {
             status,
             fill: 0.0,
             dead: false,
-            looping: Exclusive::new(looping),
+            looping: Exclusive::new(looping.reader()),
+            asked: (looping.clone(), direction.clone()),
             asked_loop: None,
-            direction: Exclusive::new(direction),
+            direction: Exclusive::new(direction.reader()),
             asked_direction: PlayDirection::Forward,
         }
     }
@@ -259,6 +276,15 @@ pub(super) struct Streams<F: RingFloat> {
     records: Vec<Record<F>>,
     /// What the last step asked of the driver.
     effects: Vec<Effect>,
+    /// Adopts each stream's cells (its ring's control and the loop and direction
+    /// asked for) where its record joins the table, and frees what their
+    /// publishes retired once no block or cycle lends it ([`tick`](Self::tick)):
+    /// the streamer's cycle is the tick. Last, so it drops after the records,
+    /// whose readers it outlives; a voice's reader and the stream's handle, which
+    /// the session drops before the streamer, are gone by then, and a cell
+    /// either still held goes back to being freed by its last handle, on the
+    /// control side.
+    collector: tutti_rt::Exclusive<tutti_rt::Collector>,
 }
 
 impl<F: RingFloat> Streams<F> {
@@ -266,6 +292,7 @@ impl<F: RingFloat> Streams<F> {
         Self {
             records: Vec::new(),
             effects: Vec::with_capacity(2),
+            collector: tutti_rt::Exclusive::new(tutti_rt::Collector::new()),
         }
     }
 
@@ -299,6 +326,12 @@ impl<F: RingFloat> Streams<F> {
         &mut self.records
     }
 
+    /// Frees every stream's retired cells, whether or not this cycle publishes
+    /// one. A lock and a length check per ring when nothing is retired.
+    pub(super) fn tick(&mut self) {
+        let _ = self.collector.get_mut().tick();
+    }
+
     /// Removes every stream whose work panicked: dropping its record frees its
     /// region, and its fault (already published) is what its handle reads.
     pub(super) fn reap(&mut self) {
@@ -325,6 +358,7 @@ pub(super) fn step<F: RingFloat>(streams: &mut Streams<F>, cmd: Cmd<F>) -> &[Eff
             // Minted once: a duplicate never happens, and is dropped (and
             // freed) rather than shadowing the stream already held.
             if streams.position(record.id()).is_none() {
+                tutti_rt::Adopt::adopt(&*record, streams.collector.get_mut());
                 streams.records.push(*record);
             }
         }

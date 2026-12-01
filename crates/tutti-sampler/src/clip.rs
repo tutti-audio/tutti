@@ -143,7 +143,7 @@ impl<F: SamplerFloat> Clip<F> {
         let Tier::Resident { config } = &mut self.tier else {
             return Err(PlaceError::Streamed);
         };
-        **config = MemorySourceConfig::over(config.wave.clone(), channels)?;
+        **config = config.at_width(channels)?;
         Ok(self)
     }
 

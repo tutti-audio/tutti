@@ -80,9 +80,9 @@ dependencies = [
 
 [[package]]
 name = "arc-lend"
-version = "0.2.1"
+version = "0.2.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b94dbb4c0028396379c0f3cc9bcf0d5bea204746b7ba52f7fa7fbcd261f14646"
+checksum = "29b424be1c3dd45ff9de9d7597f564c4342dd6f2dfb01bdc7c78805b61632e26"
 dependencies = [
  "loom",
 ]

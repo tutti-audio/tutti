@@ -159,13 +159,10 @@ impl<F: RingFloat> StreamerCycle<F> {
         // the refill below writes the new mapping this cycle.
         follow_steering(&self.config, &mut self.local);
 
-        // Every ring's retired controls, whether or not this cycle publishes
-        // one: the streamer is their only publisher, and its cycle is the
-        // control-side tick they get. A lock and a length check per ring
-        // when nothing is retired.
-        for record in self.local.streams.records() {
-            record.out.ring().reclaim_control();
-        }
+        // Every stream's retired cells, whether or not this cycle publishes
+        // one: the ring's controls are the streamer's to publish, the loop and
+        // direction the control side's, and its cycle is the tick they all get.
+        self.local.streams.tick();
 
         // Idle is "no stream is live", not "no stream is open": a table
         // holding only an opening or a faulted record has nothing to refill.

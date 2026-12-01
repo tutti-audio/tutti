@@ -1031,11 +1031,11 @@ impl<F: Float> ForkSource<F> for ClipFork {
     }
 }
 
-/// Frees what the control side retired and no block holds, without publishing
-/// (the clips a replacement left behind); control thread, from the owner's tick.
-impl tutti_rt::Reclaim for MidiClipControls {
-    fn reclaim(&self) -> usize {
-        self.cell.reclaim()
+/// Adopts the clip's cell, whose replaced clips a collector's tick frees once
+/// no block holds them; control thread, where the owner takes the node.
+impl tutti_rt::Adopt for MidiClipControls {
+    fn adopt(&self, collector: &mut tutti_rt::Collector) {
+        self.cell.adopt(collector);
     }
 }
 

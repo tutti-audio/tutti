@@ -17,7 +17,7 @@ use tutti_modulation::{
     ProgramTime, SourceId, Waveform,
 };
 use tutti_rt::ParamCell;
-use tutti_rt::{Publisher, Reader};
+use tutti_rt::{Adopt, Collector, Publisher, Reader};
 use tutti_units::{
     Frame, LineRange, Normalized, ParamAddr, ParamId, SamplePosition, SampleSpan, Samples, Tail,
     UnitAddr, UnitParam,
@@ -65,9 +65,9 @@ pub trait LaneKind: sealed::Sealed + Send + Sync + 'static {
     /// The range now, in a cell of its own. Control side: it locks.
     fn frozen(source: &Self::Source) -> Self::Source;
 
-    /// Frees the ranges `source` has retired and no block holds; returns how
-    /// many are still held. Control thread, from the lane's reclaimer.
-    fn reclaim(source: &Self::Source) -> usize;
+    /// Adopts the cells `source` owns into `collector`. Control thread, where
+    /// the lane's owner takes it.
+    fn adopt(source: &Self::Source, collector: &mut Collector);
 
     /// The range this block.
     fn load(range: &mut Self::Range) -> Self::View;
@@ -134,11 +134,9 @@ impl LaneKind for PortLane {
         source.as_ref().map(ParamRangeCell::detached)
     }
 
-    /// The port's range cell is the port's: the graph sweeps it with the
-    /// port's other cells.
-    fn reclaim(_: &Self::Source) -> usize {
-        0
-    }
+    /// The port's range cell is the port's: the editor's collector adopted it
+    /// with the port's other cells.
+    fn adopt(_: &Self::Source, _: &mut Collector) {}
 
     #[inline]
     fn load(range: &mut Self::Range) -> RangeView {
@@ -187,8 +185,8 @@ impl LaneKind for ForeignLane {
         Arc::new(Publisher::new(*source.current()))
     }
 
-    fn reclaim(source: &Self::Source) -> usize {
-        source.reclaim()
+    fn adopt(source: &Self::Source, collector: &mut Collector) {
+        source.adopt(collector);
     }
 
     #[inline]
@@ -258,16 +256,6 @@ impl LaneControls {
     /// [`publish`](Self::publish) of a program already behind an `Arc`.
     fn publish_arc(&self, program: Arc<ControlProgram>) {
         self.0.program.publish(program);
-    }
-
-    /// Frees the programs the lane has let go of since its last publish (one
-    /// a block still held when [`publish`](Self::publish) replaced it),
-    /// without publishing; returns how many are still held. Control thread,
-    /// every tick of its owner; with nothing retired it is a lock and a
-    /// length check. A foreign lane's owner sweeps through
-    /// [`ForeignLaneControls::reclaim`] instead, which frees its ranges too.
-    pub fn reclaim(&self) -> usize {
-        self.0.program.reclaim()
     }
 
     /// The program last published (or built with).
@@ -463,7 +451,7 @@ impl ForeignLaneControls {
 
     /// Sets the lane's range, the span its offsets scale by and the clamp,
     /// from the next block. Control thread; the value it replaces is freed
-    /// by [`reclaim`](Self::reclaim).
+    /// by the tick of the collector that adopted the lane ([`Adopt`]).
     pub fn publish_range(&self, range: LineRange<Normalized>) {
         self.range.publish(range);
     }
@@ -485,13 +473,22 @@ impl ForeignLaneControls {
     pub fn value(&self) -> Option<Normalized> {
         self.lane.value().map(Normalized::clamped)
     }
+}
 
-    /// Frees the programs and the ranges the lane has let go of since their
-    /// last publish (one a block still held when a publish replaced it),
-    /// without publishing; returns how many are still held. Control thread,
-    /// every tick of its owner.
-    pub fn reclaim(&self) -> usize {
-        self.lane.reclaim() + ForeignLane::reclaim(&self.range)
+impl Adopt for ForeignLaneControls {
+    /// Adopts the lane's program and its range, which a collector's tick frees
+    /// once a block lets go of what a publish replaced.
+    fn adopt(&self, collector: &mut Collector) {
+        self.lane.adopt(collector);
+        self.range.adopt(collector);
+    }
+}
+
+impl Adopt for LaneControls {
+    /// Adopts the lane's program, which a collector's tick frees once a block
+    /// lets go of what a publish replaced.
+    fn adopt(&self, collector: &mut Collector) {
+        self.0.program.adopt(collector);
     }
 }
 
@@ -1354,9 +1351,9 @@ impl<F: Float, K: LaneKind> IntoNode<F> for ControlLaneNode<K> {
             addr: self.addr,
             source: self.source.clone(),
         };
-        // The lane's cells, so a lane added to a session graph is swept like
+        // The lane's cells, so a lane added to a session graph is adopted like
         // any node's; the session inserts its lanes through an `Editor`, which
-        // discards the reclaimer, and sweeps them itself.
+        // discards them, and adopts them itself.
         let cells = LaneCells::<K> {
             program: self.shared.program.clone(),
             source: self.source.clone(),
@@ -1370,16 +1367,17 @@ impl<F: Float, K: LaneKind> IntoNode<F> for ControlLaneNode<K> {
     }
 }
 
-/// What a lane's reclaimer sweeps: its program cell and its range cell when
-/// the lane owns one ([`LaneKind::reclaim`]).
+/// What a lane hands its owner's collector: its program cell and its range
+/// cell when the lane owns one ([`LaneKind::adopt`]).
 struct LaneCells<K: LaneKind> {
     program: Publisher<ControlProgram>,
     source: K::Source,
 }
 
-impl<K: LaneKind> tutti_rt::Reclaim for LaneCells<K> {
-    fn reclaim(&self) -> usize {
-        self.program.reclaim() + K::reclaim(&self.source)
+impl<K: LaneKind> Adopt for LaneCells<K> {
+    fn adopt(&self, collector: &mut Collector) {
+        self.program.adopt(collector);
+        K::adopt(&self.source, collector);
     }
 }
 
@@ -1427,11 +1425,13 @@ mod tests {
     }
 
     /// **A program a block still held when the lane was republished is freed
-    /// by the next `reclaim`**, with no further publish.
+    /// by the collector's next tick**, with no further publish.
     #[test]
-    fn reclaim_frees_a_program_a_block_held_across_its_replacement() {
+    fn a_tick_frees_a_program_a_block_held_across_its_replacement() {
         let (mut node, foreign) = foreign(unit_line(0.0, 1.0));
         let controls = foreign.lane();
+        let mut collector = Collector::new();
+        controls.adopt(&mut collector);
         let first = program();
         let gone = Arc::downgrade(&first);
         controls.publish_arc(first);
@@ -1441,39 +1441,43 @@ mod tests {
             controls.publish_arc(program());
         }
         assert!(gone.upgrade().is_some(), "retired, pinned until a scan");
-        assert_eq!(controls.reclaim(), 0);
-        assert!(gone.upgrade().is_none(), "freed by the reclaim");
+        assert_eq!(collector.tick().total(), 0);
+        assert!(gone.upgrade().is_none(), "freed by the tick");
     }
 
     /// **A foreign lane's range a block still held when it was set anew is
-    /// freed by its controls' next `reclaim`, and by the node's reclaimer**
-    /// (what a session runs for a lane added by hand), with no further set;
-    /// the program-only `LaneControls::reclaim` leaves it.
+    /// freed by the next tick of the collector that adopted the controls or
+    /// the node's cells** (what a session runs for a
+    /// lane added by hand), with no further set.
     #[test]
-    fn reclaim_and_the_reclaimer_free_a_range_a_block_held_across_its_replacement() {
+    fn a_tick_frees_a_range_a_block_held_across_its_replacement() {
         let (mut node, controls) = foreign(unit_line(0.0, 1.0));
+        let mut collector = Collector::new();
+        controls.adopt(&mut collector);
         {
             // A block in progress across the range change.
             let _held = node.range.lend();
             controls.publish_range(unit_line(0.25, 0.75));
         }
-        assert_eq!(controls.lane().reclaim(), 0);
         assert_eq!(
             controls.range.retired_len(),
             1,
             "retired, pinned until its owner's scan"
         );
-        assert_eq!(controls.reclaim(), 0);
+        assert_eq!(collector.tick().total(), 0);
         assert_eq!(
             controls.range.retired_len(),
             0,
-            "freed by the foreign controls' reclaim"
+            "freed by the controls' collector"
         );
 
-        // The same through the node's reclaimer, the node now in its parts.
-        let reclaimer = IntoNode::<f32>::into_parts(node)
-            .reclaimer
-            .expect("a lane hands a reclaimer");
+        // The same through the node's cells, the node now in its parts.
+        let (node, controls) = foreign(unit_line(0.0, 1.0));
+        let cells = IntoNode::<f32>::into_parts(node)
+            .cells
+            .expect("a lane hands its cells");
+        let mut collector = Collector::new();
+        cells.adopt(&mut collector);
         // A reader on the cell, as the node's own is, stands in for a block.
         let mut block = controls.range.reader();
         {
@@ -1481,11 +1485,11 @@ mod tests {
             controls.publish_range(unit_line(0.5, 0.75));
         }
         assert_eq!(controls.range.retired_len(), 1, "retired, pinned");
-        assert_eq!(reclaimer.reclaim(), 0);
+        assert_eq!(collector.tick().total(), 0);
         assert_eq!(
             controls.range.retired_len(),
             0,
-            "freed by the node's reclaimer"
+            "freed by the node's cells' collector"
         );
     }
 
