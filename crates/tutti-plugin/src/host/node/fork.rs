@@ -108,9 +108,12 @@
 //! `PendingFork::build`) the steps divide where the slow part starts. The
 //! **gather**, on the control thread at the moment of the fork, queues step 1's
 //! two asks and reads the live node's rate, meter, delivery and sources:
-//! everything the fork takes of the live node, so a parameter set or a meter
-//! installed after it does not reach the fork. The gather never waits for a
-//! reply. The **deferred build** (`ForkBuild::deferred`) reads nothing live and
+//! everything the fork takes of the live node, so a meter installed after it
+//! does not reach the fork. A parameter the host sets after the gather may
+//! reach the saved state, since the save runs on the live bridge after the
+//! gather returns; the writes pending at the gather are re-sent after the
+//! state loads, so those end as the gather read them. The gather never waits
+//! for a reply. The **deferred build** (`ForkBuild::deferred`) reads nothing live and
 //! may run on any thread (a compute pool, say), so the frame the export starts
 //! in does not wait for it: it awaits the two answers (up to
 //! `Timeouts::state` for the save), then runs steps 2 to 5 (the `plugin-server`
@@ -308,8 +311,8 @@ impl ServedFork {
 /// What a plugin fork's gather read of the live node: the two asks it queued
 /// (the live plugin's preset and saved state), its rate and sources at that
 /// moment, and what to load. The build awaits the asks and builds the fork from
-/// this alone, on any thread, so nothing the host does to the live node after
-/// the gather reaches the fork.
+/// this alone, on any thread, so it reads nothing of the live node itself; the
+/// queued save may still state a write made after the gather.
 struct Capture {
     /// The live plugin's current-preset ask, queued first; `None` for a plugin
     /// with no preset loading.

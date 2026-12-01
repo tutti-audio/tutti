@@ -1373,9 +1373,9 @@ impl AudioBridge {
 
     /// Which preset the plugin considers current, if it will say (`None`: it
     /// has no query, or declined), or why the bridge has no answer
-    /// ([`PresetError::Lost`], `Busy`, `Stalled`): filled and bounded as
-    /// [`load_preset`](Self::load_preset) is, at [`Timeouts::param`]. A plugin
-    /// that is gone is no current preset.
+    /// ([`PresetError::Lost`] for a plugin that is gone, `Busy`, `Stalled`):
+    /// filled and bounded as [`load_preset`](Self::load_preset) is, at
+    /// [`Timeouts::param`]. A lane that ends unanswered cancels the answer.
     pub fn current_preset(&self) -> Answer<std::result::Result<Option<PresetId>, PresetError>> {
         self.call_answer(GetCurrentPreset, Deadline::Query, None, |answer| {
             Some(
