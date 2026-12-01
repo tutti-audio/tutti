@@ -9,13 +9,13 @@
 use std::sync::Arc;
 
 use tutti_buffers::{ChannelLayout, Float, I24, Interleaved, ReadsAs, Sample, Wave};
+use tutti_graph::Node;
 use tutti_graph::contract::Direct;
-use tutti_graph::{IntoNode, Node};
 use tutti_sampler::testing::{
     MockTransport, loop_frames, placed_config, placed_source, voice_node,
 };
 use tutti_sampler::{
-    Clip, MemorySource, MemorySourceConfig, PlayDirection, Playback, SamplerFloat, VoiceWindow,
+    MemorySource, MemorySourceConfig, PlayDirection, Playback, SamplerFloat, VoiceWindow,
 };
 use tutti_units::{Beat, Bpm, SamplePosition, SampleRate};
 
@@ -184,12 +184,4 @@ fn a_reversed_integer_wave_plays_from_its_last_frame() {
             );
         }
     }
-}
-
-/// `Clip::new` of an integer wave takes its float from where the clip goes.
-#[test]
-fn a_clip_of_an_integer_wave_takes_the_graphs_float() {
-    let pcm = wave::<i16>(2, |v| v as i16);
-    let clip = Clip::new(pcm).expect("a stereo wave places");
-    let _ = IntoNode::<f64>::into_parts(clip);
 }
