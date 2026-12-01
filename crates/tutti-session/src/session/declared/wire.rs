@@ -2,7 +2,7 @@
 //! patch's ends become nodes, and the ports they name become the ports
 //! [`Graph::connect`] takes.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use tutti_graph::{
     BusOutputPort, CycleEdge, EdgeId, EventInputPort, EventOutputPort, GraphSpec, NodeBus, NodeKey,
     PortSink,
@@ -128,7 +128,7 @@ impl<'a, K> SessionNodes<'a, K> {
 
     /// The node `end` names as [`node`](Self::node) does, and a peer's also
     /// while it is away: the node a kept wire's edge ends at.
-    pub(crate) fn held_node(&self, end: &SessionEnd) -> Option<NodeKey> {
+    fn held_node(&self, end: &SessionEnd) -> Option<NodeKey> {
         self.node(end).or_else(|| self.midi.held_end_node(end))
     }
 
@@ -457,6 +457,22 @@ impl Resolved {
 }
 
 impl<K: Ord + Clone, F: PatchFloat> super::Kept<K, F> {
+    /// The node each session end of a kept wire holds, but for the ends in
+    /// `named`: a peer that is away keeps its node and the edges its kept
+    /// wires left, so a kept wire resolves to them while a new one is refused.
+    pub(crate) fn held_pins(
+        &self,
+        now: &SessionNodes<'_, K>,
+        named: &BTreeSet<SessionEnd>,
+    ) -> BTreeMap<SessionEnd, NodeKey> {
+        self.wires
+            .keys()
+            .flat_map(|id| id.ends.session_ends())
+            .filter(|end| !named.contains(*end))
+            .filter_map(|end| Some((end.clone(), now.held_node(end)?)))
+            .collect()
+    }
+
     /// The graph's wire for `id` when each of its ends exists: every key it
     /// names is declared, and every session end it names names a node. `None`
     /// for a wire an end of which is gone, which took the wire with it.

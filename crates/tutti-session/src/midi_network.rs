@@ -725,12 +725,15 @@ impl Entry {
         // its events off it as it starts, so a push after that start is still
         // there. A count read mid-take is low, and the inlet is then replaced.
         let unread = self.writer.vacant() < self.empty;
-        if unread {
+        // An inlet a host removed is replaced too, or the peer is deaf when it
+        // returns.
+        let replace = unread || !graph.contains(self.inlet);
+        if replace {
             // A host that removed the inlet itself leaves nothing to take.
             let _ = graph.remove(self.inlet);
             (self.inlet, self.writer, self.empty) = Self::open_inlet(graph, self.node);
         }
-        unread
+        replace
     }
 
     /// The peer has a Session at `addr`: the node starts empty, with what an

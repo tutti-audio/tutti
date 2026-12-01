@@ -863,13 +863,7 @@ impl<K: AppKey, C: Clock> Session<K, C> {
             .flat_map(|id| id.ends.session_ends())
             .cloned()
             .collect();
-        for end in kept.wires.keys().flat_map(|id| id.ends.session_ends()) {
-            if !named.contains(end)
-                && let Some(node) = now.held_node(end)
-            {
-                pinned.insert(end.clone(), node);
-            }
-        }
+        pinned.extend(kept.held_pins(&now, &named));
         let session = SessionNodes::new(self.transport.click, &self.midi, &pinned);
         let checked = check_mods(&planned, &kept, &wires, &mods).and_then(|resolved| {
             check(
