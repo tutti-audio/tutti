@@ -850,12 +850,26 @@ impl<K: AppKey, C: Clock> Session<K, C> {
         // name now: what the patch resolves them to from here on, whatever
         // handle drops meanwhile.
         let now = self.session_nodes();
-        let pinned: BTreeMap<SessionEnd, NodeKey> = wires
+        // A kept wire's end that no wire of this patch names resolves to its
+        // node while its peer is away, so the wire is taken out with the edge
+        // it left; a wire this patch makes to an away peer is refused.
+        let mut pinned: BTreeMap<SessionEnd, NodeKey> = wires
             .keys()
-            .chain(kept.wires.keys())
             .flat_map(|id| id.ends.session_ends())
             .filter_map(|end| Some((end.clone(), now.node(end)?)))
             .collect();
+        let named: BTreeSet<SessionEnd> = wires
+            .keys()
+            .flat_map(|id| id.ends.session_ends())
+            .cloned()
+            .collect();
+        for end in kept.wires.keys().flat_map(|id| id.ends.session_ends()) {
+            if !named.contains(end)
+                && let Some(node) = now.held_node(end)
+            {
+                pinned.insert(end.clone(), node);
+            }
+        }
         let session = SessionNodes::new(self.transport.click, &self.midi, &pinned);
         let checked = check_mods(&planned, &kept, &wires, &mods).and_then(|resolved| {
             check(

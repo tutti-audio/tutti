@@ -641,6 +641,44 @@ fn a_lost_peers_end_is_refused_and_its_wire_is_silent_until_it_returns() {
     );
 }
 
+/// **A wire from a peer that is away is taken out by a patch that drops it**: the peer
+/// that returns plays nothing through it.
+#[test]
+fn a_wire_dropped_while_its_peer_is_away_stays_dropped_when_the_peer_returns() {
+    let (mut s, net, port) = hosting(Admission::Open);
+    let laptop = identity("Laptop", "Laptop");
+    let mut first = Peer::new("Laptop", port);
+    first.join();
+    let _ = s.update();
+    let from = net
+        .peer(laptop)
+        .channel(MidiGroup::FIRST, MidiChannel::FIRST);
+    let wire = from.connect(Mention::new("tap").event_input(0));
+    let (d, [seen]) = tap_decls(["tap"]);
+    s.patch((d, wire)).expect("the peer is established");
+    let _ = s.update();
+    first.close(ByeReason::UserTerminated);
+    first.next_event(|e| matches!(e, Event::Closed { .. }).then_some(()));
+    let _ = s.update();
+    blocks(&mut s, 2);
+
+    let (d, _) = tap_decls(["tap"]);
+    s.patch(d).expect("a patch without the wire");
+    let _ = s.update();
+
+    let mut second = Peer::new("Laptop", port);
+    second.join();
+    let _ = s.update();
+    second.send(&[note_on(64)]);
+    second.barrier(2);
+    let _ = s.update();
+    blocks(&mut s, 4);
+    assert!(
+        seen.lock().unwrap().is_empty(),
+        "the dropped wire carries nothing"
+    );
+}
+
 /// **What a Session queued before it ended is not played as the next Session's**: a peer
 /// that leaves and returns between two updates has its input empty, so no note it
 /// never ended sounds.

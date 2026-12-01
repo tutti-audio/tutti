@@ -51,6 +51,11 @@ impl<K> MidiPart<K> {
     pub(crate) fn end_node(&self, end: &crate::SessionEnd) -> Option<NodeKey> {
         self.state.end_node(end)
     }
+
+    /// The node `end` names, a peer's also while it is away.
+    pub(crate) fn held_end_node(&self, end: &crate::SessionEnd) -> Option<NodeKey> {
+        self.state.held_end_node(end)
+    }
 }
 
 impl<K: Ord + Clone> MidiPart<K> {

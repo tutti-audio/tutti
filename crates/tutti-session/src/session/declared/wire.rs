@@ -126,6 +126,12 @@ impl<'a, K> SessionNodes<'a, K> {
         })
     }
 
+    /// The node `end` names as [`node`](Self::node) does, and a peer's also
+    /// while it is away: the node a kept wire's edge ends at.
+    pub(crate) fn held_node(&self, end: &SessionEnd) -> Option<NodeKey> {
+        self.node(end).or_else(|| self.midi.held_end_node(end))
+    }
+
     /// The node `owner` names: an app key through `node`, a session end through
     /// the session; the end when it names no node.
     fn resolve(

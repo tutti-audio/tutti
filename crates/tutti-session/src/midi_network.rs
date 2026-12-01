@@ -742,13 +742,25 @@ impl Networks {
     /// `id`: `None` for a peer not established now, and for a network whose
     /// handles were all dropped.
     pub(crate) fn peer_node(&self, id: NetworkId, identity: &EndpointIdentity) -> Option<NodeKey> {
+        self.held_peer_node(id, identity).filter(|_| {
+            self.nets
+                .iter()
+                .find(|net| net.shared.id == id)
+                .is_some_and(|net| net.shared.is_established(identity))
+        })
+    }
+
+    /// The input node of the peer `identity` of the open network `id`, away or
+    /// not: the node the wires already made to it end at.
+    pub(crate) fn held_peer_node(
+        &self,
+        id: NetworkId,
+        identity: &EndpointIdentity,
+    ) -> Option<NodeKey> {
         let net = self
             .nets
             .iter()
             .find(|net| net.shared.id == id && net.claim.is_held())?;
-        if !net.shared.is_established(identity) {
-            return None;
-        }
         net.entries
             .iter()
             .find(|entry| entry.identity == *identity)
@@ -914,8 +926,11 @@ impl Net {
                     if !answered {
                         // A full inlet counts the loss itself; a removed node
                         // has nowhere to send.
-                        entry.pushed_at = Some(entry.writer.clock());
+                        // The clock is read after the push: a block that ran
+                        // between the two reads as having read the packet, and
+                        // the inlet is then replaced, never kept with it.
                         let _ = entry.writer.push(Stamp::NextBlock, packet);
+                        entry.pushed_at = Some(entry.writer.clock());
                     } else if !shared.link.send(&[peer], &replies) {
                         // Not retried: the peer asks again.
                         self.refused += replies.len() as u64;

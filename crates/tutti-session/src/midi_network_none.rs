@@ -72,6 +72,18 @@ impl Networks {
         None
     }
 
+    /// No network has a peer.
+    #[cfg_attr(
+        not(feature = "midi-network"),
+        expect(
+            dead_code,
+            reason = "named by `SessionEnd::Peer`, a feature `midi-network` variant"
+        )
+    )]
+    pub(crate) fn held_peer_node(&self, _: NetworkId, _: &EndpointIdentity) -> Option<NodeKey> {
+        None
+    }
+
     /// No network has an input node.
     pub(crate) fn input_nodes(&self) -> Vec<NodeKey> {
         Vec::new()

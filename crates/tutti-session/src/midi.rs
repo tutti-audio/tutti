@@ -1118,6 +1118,18 @@ impl MidiState {
         }
     }
 
+    /// The node `end` names as [`end_node`](Self::end_node) does, and a peer's
+    /// node also while the peer is away: what a kept wire's edge ends at.
+    pub(crate) fn held_end_node(&self, end: &crate::SessionEnd) -> Option<NodeKey> {
+        match end {
+            #[cfg(feature = "midi-network")]
+            crate::SessionEnd::Peer(peer) => {
+                self.networks.held_peer_node(peer.network, &peer.identity)
+            }
+            _ => self.end_node(end),
+        }
+    }
+
     /// A patch was applied: every clip and live input in `feeds` follows the node
     /// its key names now, and the route rules compile onto it.
     pub(crate) fn follow_declared<K: Ord + Clone, F: Float>(
@@ -2047,8 +2059,7 @@ impl<K: AppKey, F: PatchFloat> Midi<'_, K, F> {
     /// set) and to read what it could not send
     /// ([`losses`](tutti_midi_runtime::SyncOutControls::losses): events past the
     /// node's port, positions no time code or Song Position names, Machine
-    /// Control messages with no room). `None` on a session built without the
-    /// engine's MIDI nodes.
+    /// Control messages with no room).
     #[must_use]
     pub fn sync_controls(&self) -> std::sync::Arc<tutti_midi_runtime::SyncOutControls> {
         self.state.sync_controls()
