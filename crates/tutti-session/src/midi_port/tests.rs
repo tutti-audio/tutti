@@ -324,6 +324,23 @@ fn a_host_removed_input_node_does_not_keep_its_retiring_entry() {
     assert!(s.midi.state.ports.retiring.is_empty());
 }
 
+/// **An output node the host removed itself is not kept waiting**: the node
+/// never runs its release block, so the retiring output ends at once and its
+/// device closes.
+#[test]
+fn a_host_removed_output_node_ends_its_retiring_entry() {
+    let (mut s, fake, _ids, mut handles) = two_outputs();
+    let out = handles.remove(0);
+    let node = out.node();
+    drop(out);
+    let _ = s.update();
+    assert_eq!(fake.connected_outputs().len(), 2, "it is retiring");
+    s.graph().remove(node).expect("the node is there");
+    let _ = s.update();
+    let _ = s.update();
+    assert_eq!(fake.connected_outputs().len(), 1, "the device closed");
+}
+
 /// A session with output ports on `Synth` (device 10) and `Pad` (device 11), their
 /// handles, and the device ids.
 fn two_outputs() -> (

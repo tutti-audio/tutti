@@ -34,9 +34,6 @@ pub(crate) use declared::Role;
 pub use declared::{InletLeaseError, ModTargetError, PatchError, Patched};
 pub use event::SessionEvent;
 pub use main_output::MainOutputTopologyStatus;
-/// The pinned ends of a view of the session's nodes that pins none.
-pub(crate) static UNPINNED: std::collections::BTreeMap<crate::SessionEnd, tutti_graph::NodeKey> =
-    std::collections::BTreeMap::new();
 
 pub use phases::{PHASES, Phase, PhaseCx};
 pub use taps::{EventTapEnd, TapEndError};

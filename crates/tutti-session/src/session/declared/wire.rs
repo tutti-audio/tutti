@@ -94,6 +94,9 @@ pub(crate) struct SessionNodes<'a, K> {
     pinned: &'a BTreeMap<SessionEnd, NodeKey>,
 }
 
+/// The pinned ends of a view of the session's nodes that pins none.
+pub(crate) static UNPINNED: BTreeMap<SessionEnd, NodeKey> = BTreeMap::new();
+
 impl<'a, K> SessionNodes<'a, K> {
     /// The session's nodes; `pinned` answers for the ends it holds.
     pub(crate) fn new(

@@ -60,8 +60,19 @@ impl<K: Ord + Clone> MidiPart<K> {
         options: &Options,
         table: &ValueTable,
     ) -> Self {
-        let (sync, controls) = parts.midi_sync.clone();
-        let state = MidiState::new(sync, controls, options.midi_ports).with_mpe(options.mpe_mode);
+        // The engine's MIDI as graph nodes: the sync node sends nothing until a
+        // host sets its messages. An input port's input node and an output's node
+        // are made when their ports open, and the sync node feeds each output.
+        let sync = parts.graph.add(tutti_midi_runtime::SyncOut::from(
+            tutti_midi_runtime::SyncOutConfig::new(tutti_ump::MidiGroup::FIRST),
+        ));
+        let controls = parts
+            .graph
+            .controls(&sync)
+            .cloned()
+            .expect("the sync node was added a moment ago");
+        let state =
+            MidiState::new(sync.erase(), controls, options.midi_ports).with_mpe(options.mpe_mode);
         let (hardware, state) = Hardware::new(parts, state);
         parts.adopt(state.mpe());
         let part = Self {

@@ -299,7 +299,8 @@ tutti_rt::id! {
 struct Peer {
     addr: SocketAddr,
     identity: EndpointIdentity,
-    /// Whether its Session is established; a peer only invited is not.
+    /// Whether its Session is established; a peer only invited is not. The one
+    /// reading of a peer's standing: an [`Entry`] asks the shared list, it keeps none.
     established: bool,
 }
 
@@ -326,6 +327,23 @@ impl NetShared {
             .filter(|peer| peer.established)
             .map(|peer| peer.addr)
             .collect()
+    }
+
+    /// Whether the peer `identity` has a Session now.
+    fn is_established(&self, identity: &EndpointIdentity) -> bool {
+        self.peers
+            .lock()
+            .iter()
+            .any(|peer| peer.established && peer.identity == *identity)
+    }
+
+    /// The identity of the peer whose Session at `addr` is established.
+    fn established_at(&self, addr: SocketAddr) -> Option<EndpointIdentity> {
+        self.peers
+            .lock()
+            .iter()
+            .find(|peer| peer.established && peer.addr == addr)
+            .map(|peer| peer.identity)
     }
 }
 
@@ -393,6 +411,10 @@ impl<R> std::fmt::Debug for MidiNetwork<R> {
 /// with [`PatchError::NoSuchEnd`](crate::PatchError::NoSuchEnd) while the peer is
 /// not established, and a tap on it with
 /// [`TapEndError::NoSuchEnd`](crate::TapEndError::NoSuchEnd).
+///
+/// A patch that still declares a wire from a peer that is away is refused whole
+/// with [`PatchError::NoSuchEnd`](crate::PatchError::NoSuchEnd), so the app drops
+/// that wire or waits for the peer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct PeerSource {
     net: NetworkId,
@@ -546,18 +568,10 @@ fn endpoint(identity: &EndpointIdentity, groups: tutti_ump::GroupSpan) -> Endpoi
         .instanced(*identity.instance_id())
 }
 
-/// Whether the peer of an entry has a Session now.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Standing {
-    Established,
-    /// The Session ended; the input stays for the peer's next one.
-    Away,
-}
-
 /// One peer's input as the session keeps it: made at the peer's first Session and
-/// kept until the network closes.
+/// kept until the network closes, with or without a Session: whether it has one
+/// is the shared peer list's.
 struct Entry {
-    standing: Standing,
     addr: SocketAddr,
     identity: EndpointIdentity,
     /// What the peer's Endpoint Discovery, Function Block Discovery and Stream
@@ -671,7 +685,6 @@ impl Entry {
             .erase();
         let (inlet, writer) = Self::open_inlet(graph, node);
         Self {
-            standing: Standing::Established,
             addr,
             identity,
             endpoint,
@@ -704,7 +717,6 @@ impl Entry {
     /// read leaves with its inlet, which a new one replaces, so the next Session
     /// never plays it. The edit is whether the inlet was replaced.
     fn leave<F: Float>(&mut self, graph: &mut Graph<F>) -> bool {
-        self.standing = Standing::Away;
         let _ = self.departure.depart();
         let unread = self.pushed_at == Some(self.writer.clock());
         if unread {
@@ -719,7 +731,6 @@ impl Entry {
     /// The peer has a Session at `addr`: the node starts empty, with what an
     /// earlier Session held released.
     fn rejoin(&mut self, addr: SocketAddr, endpoint: Endpoint) {
-        self.standing = Standing::Established;
         self.addr = addr;
         self.endpoint = endpoint;
         self.departure.arrive();
@@ -735,9 +746,12 @@ impl Networks {
             .nets
             .iter()
             .find(|net| net.shared.id == id && net.claim.is_held())?;
+        if !net.shared.is_established(identity) {
+            return None;
+        }
         net.entries
             .iter()
-            .find(|entry| entry.identity == *identity && entry.standing == Standing::Established)
+            .find(|entry| entry.identity == *identity)
             .map(|entry| entry.node)
     }
 
@@ -844,7 +858,7 @@ impl Net {
                     // or another that takes its address, replaces the old Session,
                     // which ends first; the peer's input is the one it had.
                     for entry in &mut self.entries {
-                        let standing = entry.standing == Standing::Established;
+                        let standing = shared.is_established(&entry.identity);
                         if standing && (entry.identity == remote || entry.addr == peer) {
                             out.push(
                                 NetworkEvent::Replaced {
@@ -880,10 +894,10 @@ impl Net {
                 }
                 Event::Ump { peer, packet } => {
                     // A peer with no Session has no input: its UMP goes nowhere.
-                    let Some(entry) = self
-                        .entries
-                        .iter_mut()
-                        .find(|e| e.addr == peer && e.standing == Standing::Established)
+                    let Some(identity) = shared.established_at(peer) else {
+                        continue;
+                    };
+                    let Some(entry) = self.entries.iter_mut().find(|e| e.identity == identity)
                     else {
                         continue;
                     };
@@ -917,11 +931,11 @@ impl Net {
                         let at = peers.iter().position(|known| known.addr == peer);
                         at.map(|at| peers.remove(at))
                     };
-                    if let Some(entry) = self
-                        .entries
-                        .iter_mut()
-                        .find(|e| e.addr == peer && e.standing == Standing::Established)
-                    {
+                    if let Some(entry) = known.filter(|known| known.established).and_then(|known| {
+                        self.entries
+                            .iter_mut()
+                            .find(|e| e.identity == known.identity)
+                    }) {
                         edited |= entry.leave(graph);
                     }
                     if let Some(known) = known {

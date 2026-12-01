@@ -6,8 +6,10 @@
 use crate::common::OpenPorts as _;
 use crate::common::{Keyed, SyncLoop, blocks, play};
 use std::sync::Arc;
+#[cfg(feature = "export")]
 use tutti_fixtures::WavePlanes;
 use tutti_platform::Instant;
+#[cfg(feature = "export")]
 use tutti_session::ToMemory;
 
 use tutti_midi_device::EndpointId;
