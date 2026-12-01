@@ -90,7 +90,7 @@ impl TempoWalk {
             (view.frames_between(Beat::new(0.0), beat), Seconds::ZERO)
         } else {
             let frame = view.frame_at_or_after(beat);
-            let to_frame = Seconds::new(frame.get() as f64 / rate.get()) - view.seconds_at(beat);
+            let to_frame = frame.to_seconds(rate) - view.seconds_at(beat);
             let on_frame = !carry || to_frame.get() * rate.get() < FRAME_TOLERANCE;
             (
                 frame.get() as i64,
@@ -110,7 +110,7 @@ impl TempoWalk {
                 let beat = if self.phase == Seconds::ZERO {
                     cell.beat
                 } else {
-                    let at = Seconds::new(f as f64 / view.rate().get());
+                    let at = Frame::new(f).to_seconds(view.rate());
                     view.beat_at_seconds(at - self.phase)
                 };
                 (cell.tempo, Some(beat))
