@@ -485,6 +485,28 @@ fn commits_queue_up_to_capacity_then_backpressure_without_advancing() {
     assert_eq!(render(&mut exec, 8, 1)[0][0], 99.0);
 }
 
+/// With the editor dropped, the return ring is refused on every applied
+/// commit; the executor still applies the queue, and the boxes are leaked, not
+/// freed on the audio thread (a render is inside an `RtScope`, so a free
+/// aborts the test).
+#[test]
+fn commits_applied_after_the_editor_is_gone_render_and_free_nothing() {
+    let (mut ed, mut exec) = Editor::new(prepare(8));
+    ed.insert(SRC, "c", Unforkable(const_node(0.0)));
+    ed.wire_declared_outputs(vec![PortSource::Node(OutputPort::new(SRC, 0))])
+        .unwrap();
+    for i in 0..QUEUE_CAPACITY {
+        ed.insert(SRC, "c", Unforkable(const_node(i as f32 + 1.0)));
+        ed.commit().expect("room in the queue");
+    }
+    drop(ed);
+    assert_eq!(
+        render(&mut exec, 8, 1)[0][0],
+        QUEUE_CAPACITY as f32,
+        "the last commit sent is the one applied"
+    );
+}
+
 /// Commits apply in the order they were sent, each on top of the last — a
 /// linear chain — even when several are queued before a block runs.
 #[test]
