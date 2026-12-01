@@ -43,6 +43,9 @@ fn executor::Executor::spawn_dedicated_local
 fn executor::Executor::tick
 fn executor::Executor::timer
 fn executor::Executor::unblock
+fn executor::Task::detach
+fn executor::Task::fallible
+fn executor::Task::is_finished
 fn executor::Unjoined::into_task
 fn executor::WeakExecutor::is_alive
 fn executor::WeakExecutor::upgrade
@@ -79,6 +82,7 @@ struct asset::staged::StagedFile
 struct asset::staged::StagedKeep
 struct executor::Executor
 struct executor::PageDriver
+struct executor::Task
 struct executor::Threads
 struct executor::WeakExecutor
 struct executor::timers::Shutdown

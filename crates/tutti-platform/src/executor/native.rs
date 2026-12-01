@@ -84,7 +84,7 @@ pub(super) fn unblock<T: Send + 'static>(
     handle: &Handle,
     f: impl FnOnce() -> T + Send + 'static,
 ) -> io::Result<Task<T>> {
-    handle.own.blocking.unblock(f)
+    handle.own.blocking.unblock(f).map(Task::new)
 }
 
 thread_local! {
@@ -394,7 +394,7 @@ pub(super) fn spawn_dedicated<T: Send + 'static>(
             drive(&*queue, &shared.timers, stopped);
         },
     )?;
-    Ok(task)
+    Ok(Task::new(task))
 }
 
 /// Starts a thread named `name` that builds `make`'s future on itself and drives only
@@ -432,6 +432,7 @@ where
     // The thread sends the task before it drives: a thread that ends before sending has
     // panicked, which the dedicated set already records.
     task.recv()
+        .map(Task::new)
         .map_err(|_| io::Error::other("the dedicated thread ended before its task"))
 }
 

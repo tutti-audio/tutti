@@ -12,7 +12,9 @@ use std::fmt;
 use std::future::Future;
 use std::io;
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::task::{Context, Poll};
 use std::time::Duration;
 
 use crate::Instant;
@@ -20,14 +22,62 @@ use crate::priority::PriorityRequest;
 
 mod timers;
 
-pub use async_task::Task;
-
 use timers::Timers;
 pub use timers::{Shutdown, Sleep, Timer};
 
 #[cfg_attr(not(target_arch = "wasm32"), path = "executor/native.rs")]
 #[cfg_attr(target_arch = "wasm32", path = "executor/wasm.rs")]
 mod os;
+
+/// The handle of a spawned future: a future of its output, which cancels the future when
+/// dropped.
+///
+/// Nothing runs until something drives the executor. [`detach`](Self::detach) lets the
+/// future run to completion unobserved; dropping the `Task` before that cancels it, and
+/// a future that already started is dropped at its next await point. Awaiting a task
+/// whose future panicked, or that its executor dropped unfinished at shutdown, panics.
+#[must_use = "dropping a `Task` cancels its future; `detach` lets it run on"]
+pub struct Task<T>(async_task::Task<T>);
+
+impl<T> Task<T> {
+    /// Lets the future run to completion with nobody observing its output.
+    pub fn detach(self) {
+        self.0.detach();
+    }
+
+    /// Whether the future has ended: it returned, panicked, or was dropped by its
+    /// executor.
+    pub fn is_finished(&self) -> bool {
+        self.0.is_finished()
+    }
+
+    /// A future of the output that resolves to `None` where awaiting the task itself
+    /// panics: the future was dropped without ending, as its executor does at shutdown.
+    /// A future that panicked still panics the poll.
+    pub fn fallible(self) -> impl Future<Output = Option<T>> {
+        self.0.fallible()
+    }
+}
+
+impl<T> fmt::Debug for Task<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+impl<T> Task<T> {
+    pub(crate) fn new(task: async_task::Task<T>) -> Self {
+        Self(task)
+    }
+}
+
+impl<T> Future for Task<T> {
+    type Output = T;
+
+    fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<T> {
+        Pin::new(&mut self.0).poll(cx)
+    }
+}
 
 /// Waits on the calling thread until `task` ends, and returns its output: `None` when the
 /// executor dropped the task instead (its future panicked, or the executor shut down
@@ -194,8 +244,7 @@ fn lock<T: ?Sized>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 ///
 /// A task that panics is dropped, and a [`Task`] awaited after that panics; the driving
 /// thread carries on. So does a `Task` awaited after its executor dropped it at shutdown:
-/// a caller that may outlive the executor awaits the task's fallible form from
-/// async-task, which resolves `None` instead.
+/// a caller that may outlive the executor awaits [`Task::fallible`], which resolves `None` instead.
 ///
 /// ```
 /// use tutti_platform::Executor;
@@ -304,7 +353,7 @@ impl Executor {
         &self,
         future: impl Future<Output = T> + Send + 'static,
     ) -> Task<T> {
-        self.handle.shared.queue.spawn(future)
+        Task::new(self.handle.shared.queue.spawn(future))
     }
 
     /// Runs `f`, a blocking call (a decode, a disk read, an IPC round trip), and returns
