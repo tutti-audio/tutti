@@ -34,8 +34,7 @@ pub(crate) use declared::Role;
 pub use declared::{InletLeaseError, ModTargetError, PatchError, Patched};
 pub use event::SessionEvent;
 pub use main_output::MainOutputTopologyStatus;
-#[cfg(feature = "midi")]
-pub use parts::MidiNodes;
+
 pub use phases::{PHASES, Phase, PhaseCx};
 pub use taps::{EventTapEnd, TapEndError};
 

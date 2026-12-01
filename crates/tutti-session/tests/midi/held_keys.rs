@@ -171,10 +171,7 @@ fn a_group_route_cut_with_keys_held_ends_them_at_the_next_block_then_nothing() {
         .midi_groups(MidiGroup::of(1))
         .build()
         .expect("builds");
-    let ports = s
-        .midi_nodes()
-        .expect("the builder's MIDI nodes")
-        .input_ports;
+    let ports = tutti_midi_runtime::MidiInputPorts::through(MidiGroup::of(1));
     let mail = Mail::default();
     let (mut d, [a_seen]) = tap_decls(["a"]);
     d.extend([NodeDecl::new(

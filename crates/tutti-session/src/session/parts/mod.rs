@@ -43,8 +43,6 @@ pub(crate) use bounce::BouncePart;
 #[cfg(not(feature = "capture"))]
 pub(crate) use capture::Inputs;
 pub(crate) use device::DevicePart;
-#[cfg(feature = "midi")]
-pub use midi::MidiNodes;
 pub(crate) use midi::MidiPart;
 pub(crate) use output::OutputPart;
 #[cfg(feature = "plugin")]

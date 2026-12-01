@@ -334,12 +334,6 @@ impl<K: AppKey, C: Clock> Session<K, C> {
     pub fn blocks(&self) -> Counter<BlockCounts> {
         self.output.readings.1.clone()
     }
-
-    /// The engine's MIDI nodes, when the builder inserted them.
-    #[cfg(feature = "midi")]
-    pub fn midi_nodes(&self) -> Option<&crate::MidiNodes> {
-        self.midi.nodes.as_ref()
-    }
 }
 
 impl<K: AppKey, C: Clock> Session<K, C> {

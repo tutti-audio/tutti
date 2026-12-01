@@ -66,11 +66,22 @@ pub enum SessionEnd {
     /// A host's sink ([`MidiSink`](crate::MidiSink)), an end.
     #[cfg(feature = "midi")]
     MidiSink(SinkId),
-    /// The input of the established peer of a network, by the network and the
-    /// peer's identity ([`MidiNetwork::peer`](crate::MidiNetwork::peer)), a start.
-    /// Boxed: the identity's names are inline, and every wire end carries one.
+    /// The input of the established peer of a network
+    /// ([`MidiNetwork::peer`](crate::MidiNetwork::peer)), a start. Boxed: the
+    /// identity's names are inline, and every wire end carries one.
     #[cfg(feature = "midi-network")]
-    Peer(Box<(NetworkId, EndpointIdentity)>),
+    Peer(Box<PeerEnd>),
+}
+
+/// A network's peer, as [`SessionEnd::Peer`] names it: the network and the peer's
+/// identity in it.
+#[cfg(feature = "midi-network")]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct PeerEnd {
+    /// The network the peer connects to.
+    pub network: NetworkId,
+    /// Who the peer is in it.
+    pub identity: EndpointIdentity,
 }
 
 /// One wire of a patch by its ends: the nodes it joins and which port of each,
