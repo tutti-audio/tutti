@@ -65,8 +65,8 @@ impl<T> fmt::Debug for Task<T> {
     }
 }
 
-impl<T> From<async_task::Task<T>> for Task<T> {
-    fn from(task: async_task::Task<T>) -> Self {
+impl<T> Task<T> {
+    pub(crate) fn new(task: async_task::Task<T>) -> Self {
         Self(task)
     }
 }
@@ -244,8 +244,7 @@ fn lock<T: ?Sized>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 ///
 /// A task that panics is dropped, and a [`Task`] awaited after that panics; the driving
 /// thread carries on. So does a `Task` awaited after its executor dropped it at shutdown:
-/// a caller that may outlive the executor awaits the task's fallible form from
-/// async-task, which resolves `None` instead.
+/// a caller that may outlive the executor awaits [`Task::fallible`], which resolves `None` instead.
 ///
 /// ```
 /// use tutti_platform::Executor;
@@ -354,7 +353,7 @@ impl Executor {
         &self,
         future: impl Future<Output = T> + Send + 'static,
     ) -> Task<T> {
-        self.handle.shared.queue.spawn(future).into()
+        Task::new(self.handle.shared.queue.spawn(future))
     }
 
     /// Runs `f`, a blocking call (a decode, a disk read, an IPC round trip), and returns
