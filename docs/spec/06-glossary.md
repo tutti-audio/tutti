@@ -115,8 +115,8 @@ Value types:
 | `tail-reading` | `variant tail-reading { none, finite(frames), unbounded, unknown }`: what the plugin says of its tail; `unknown` is the answer of a format or plugin that does not say (`timing.model#2`) |
 | `rollback` | `variant rollback { inactive, rolled-back(processor), rollback-declined }`: what a declined activation left (`fund.lifecycle#11`); `rolled-back` hands the processor of the instance now `active & idle` |
 | `option<T>` | a value or none. A fact a description or load did not read is none: none means *not read*, never a default |
-| `absent` | `variant absent { declined, not-expressible, unknown }`: why a facet is not offered (`fund.capability#12`); the values are the capability answers of `fund.capability#5` |
-| `unreached` | `variant unreached { unavailable, stalled, lost }` (`fund.error#5`) |
+| `absent` | `variant absent { declined, not-expressible }`: why a facet is not offered (`fund.capability#12`); the values are two of the capability answers of `fund.capability#5`: an `unknown` answer offers the facet |
+| `unreached` | `variant unreached { unavailable(unavailable-kind), stalled, lost }` (`fund.error#5`); `enum unavailable-kind { missing-file, load-failure, wrong-architecture, spawn-failure, connect-failure, write-failure }`, the causes `fund.error#5` lists |
 
 ## Errors
 
@@ -127,36 +127,36 @@ names are these; a chapter adds none without adding the cause here.
 
 | error | operations | refused | declined | failed |
 |---|---|---|---|---|
-| `activate-error` | `life.activate` | not `loaded`; lost | the part: rate, block size, width, mode, layout, start (`activation-part`), with the `rollback` it left | the plugin's answer was invalid, or the format returned an error (`activate-failed`), with the `rollback` it left |
-| `deactivate-error` | `life.deactivate` | not active; lost | the plugin declined the deactivation; the processor comes back with the error and the instance stays `active & idle` (`fund.lifecycle#13`) | none |
-| `reset-error` | `timing.reset` | not active; lost | none | none |
-| `write-error` | `params.set` | undeclared parameter; read-only parameter; lost | none | none |
-| `ask-error` | `params.to-text`, `parse`, `to-plain`, `from-plain`, `set-from-text` | undeclared parameter; read-only (`set-from-text`); capability absent (`parse`); lost | the plugin said no | an invalid reply |
-| `layout-error` | `ports.propose` | a proposal the format cannot be given (topology, bus that does not exist); not `loaded`; lost | none (a counter-proposal is an answer) | the read-back was invalid |
-| `state-error` | `state.save`, `state.load` | state of another plugin (`state.model#3`); past the size limit (`state.model#4`); lost | the plugin refused the bytes; the plugin has no state (`state.model#5`) | the bytes fail the host's checks |
-| `duplicate-error` | `state.duplicate` | lost | the plugin refused the capture | the answer was invalid |
-| `preset-error` | the presets facet | another instance's listing (`state.presets#1`); capability absent; lost | the plugin refused | an invalid reply |
-| `editor-error` | `editor.open` | no such window API; already open (`editor.model#5`); lost | the plugin refused | none |
-| `map-error` | `midimap.set` | undeclared parameter; two assignments of one (channel, source); lost | none | none |
-| `learn-error` | `midimap.learn` | undeclared parameter; lost | none | none |
+| `activate-error` | `life.activate` | not `loaded`; instance lost | the part: rate, block size, width, layout, or the setting as a whole (`activation-part`), with the `rollback` it left | the plugin's answer was invalid, or the format returned an error (`activate-failed`), with the `rollback` it left |
+| `deactivate-error` | `life.deactivate` | not active; instance lost | the plugin declined the deactivation; the processor comes back with the error and the instance stays `active & idle` (`fund.lifecycle#13`) | none |
+| `reset-error` | `timing.reset` | not active; instance lost | none | none |
+| `write-error` | `params.set` | undeclared parameter; read-only parameter; instance lost | none | none |
+| `ask-error` | `params.to-text`, `parse`, `to-plain`, `from-plain`, `set-from-text` | undeclared parameter; read-only (`set-from-text`); capability absent (`parse`); instance lost | the plugin said no | an invalid reply |
+| `layout-error` | `ports.propose` | a proposal the format cannot be given (topology, bus that does not exist); not `loaded`; instance lost | none (a counter-proposal is an answer) | the read-back was invalid |
+| `state-error` | `state.save`, `state.load` | state of another plugin (`state.model#3`); past the size limit (`state.model#4`); instance lost | the plugin refused the bytes; the plugin has no state (`state.model#5`) | the bytes fail the host's checks |
+| `duplicate-error` | `state.duplicate` | instance lost | the plugin refused the capture | the answer was invalid |
+| `preset-error` | the presets facet | another instance's listing (`state.presets#1`); capability absent; instance lost | the plugin refused | an invalid reply |
+| `editor-error` | `editor.open` | no such window API; already open (`editor.model#5`); instance lost | the plugin refused | none |
+| `map-error` | `midimap.set` | undeclared parameter; two assignments of one (channel, source); instance lost | none | none |
+| `learn-error` | `midimap.learn` | undeclared parameter; instance lost | none | none |
 | `load-error` | `load.load` | blacklisted or excluded file; unknown id; hosting the format cannot have | the plugin's no at entry, create or init | a null or empty factory |
-| `diagnostics-error` | `cpu-load` of `au-diagnostics` (`extensions/au-diagnostics.md`) | not active; lost | the unit lacks the property | none |
-| `presentation-error` | `au-presentation` (`extensions/au-presentation.md`) | lost | the unit said no | none |
-| `quality-error` | `au-render-quality` (`extensions/au-render-quality.md`) | lost | the unit refused | none |
-| `info-error` | `au-parameter-info` (`extensions/au-parameter-info.md`) | undeclared parameter; lost | the unit said no | none |
-| `buffers-error` | `au-buffers` (`extensions/au-buffer-allocation.md`) | no such bus; not loaded; lost | the unit refused | none |
-| `latency-error` | `presentation-latency` (`chapters/latency-tail.md`, `timing.presentation`) | no such bus; bus not active; lost | the plugin said no | none |
-| `mapping-error` | `add`, `remove` of `au-parameter-midi-mapping` (`extensions/au-parameter-midi-mapping.md`) | undeclared parameter; lost | the unit returned an error | none |
+| `diagnostics-error` | `cpu-load` of `au-diagnostics` (`extensions/au-diagnostics.md`) | not active; instance lost | the unit lacks the property | none |
+| `presentation-error` | `au-presentation` (`extensions/au-presentation.md`) | instance lost | the unit said no | none |
+| `quality-error` | `au-render-quality` (`extensions/au-render-quality.md`) | instance lost | the unit refused | none |
+| `info-error` | `au-parameter-info` (`extensions/au-parameter-info.md`) | undeclared parameter; instance lost | the unit said no | none |
+| `buffers-error` | `au-buffers` (`extensions/au-buffer-allocation.md`) | no such bus; not loaded; instance lost | the unit refused | none |
+| `latency-error` | `presentation-latency` (`chapters/latency-tail.md`, `timing.presentation`) | no such bus; bus not active; instance lost | the plugin said no | none |
+| `mapping-error` | `add`, `remove` of `au-parameter-midi-mapping` (`extensions/au-parameter-midi-mapping.md`) | undeclared parameter; instance lost | the unit returned an error | none |
 | `invalidation-error` | `refresh` of `plugin-invalidation` (`extensions/clap-plugin-invalidation.md`) | module not open | none | none |
 | `converter-error` | `create`, `state`, `normalized`, `plain` of `state-converters` (`extensions/clap-plugin-state-converter.md`) | no such converter; module not open; state past the limit | the plugin's no, with its error text for `state` | none |
-| `resource-error` | `collect`, `shared-files` of `resource-directory` (`extensions/clap-resource-directory.md`) | not `loaded` or `active`; lost | the file names no cause | a path that is not relative |
-| `location-error` | `set` of `project-location` (`extensions/clap-project-location.md`) | a path that breaks `model#3`; wrong stage; lost | none | none |
-| `curve-error` | `render` of `mini-curve-display` (`extensions/clap-mini-curve-display.md`) | not observed; lost | the file names no cause | more curves than room |
-| `menu-error` | `context-menu` (`extensions/clap-context-menu.md`) | wrong stage; undeclared parameter; lost | the plugin returned false | an unbalanced submenu |
-| `trigger-error` | `fire` of `triggers` (`extensions/clap-triggers.md`) | undeclared trigger; a scope part the flags do not allow; lost | none | none |
-| `undo-error` | `undo`, `redo` of `undo` (`extensions/clap-undo.md`) | a change open; a delta past the state limit (`state.model#4`); lost | the plugin answered false, or cannot use the delta's format version | none |
-| `webview-error` | `resource`, `post` of `webview` (`extensions/clap-webview.md`) | not open; carrier full; lost | the file names no cause | a resource streamed in part |
+| `resource-error` | `collect`, `shared-files` of `resource-directory` (`extensions/clap-resource-directory.md`) | not `loaded` or `active`; instance lost | the file names no cause | a path that is not relative |
+| `location-error` | `set` of `project-location` (`extensions/clap-project-location.md`) | a path that breaks `model#3`; wrong stage; instance lost | none | none |
+| `curve-error` | `render` of `mini-curve-display` (`extensions/clap-mini-curve-display.md`) | not observed; instance lost | the file names no cause | more curves than room |
+| `menu-error` | `context-menu` (`extensions/clap-context-menu.md`) | wrong stage; undeclared parameter; instance lost | the plugin returned false | an unbalanced submenu |
+| `trigger-error` | `fire` of `triggers` (`extensions/clap-triggers.md`) | undeclared trigger; a scope part the flags do not allow; instance lost | none | none |
+| `undo-error` | `undo`, `redo` of `undo` (`extensions/clap-undo.md`) | a change open; a delta past the state limit (`state.model#4`); instance lost | the plugin answered false, or cannot use the delta's format version | none |
+| `webview-error` | `resource`, `post` of `webview` (`extensions/clap-webview.md`) | not open; carrier full; instance lost | the file names no cause | a resource streamed in part |
 
-Every `*-error` also has the refused cause `in-request`: a call on an instance made from inside the handler of a request that instance's plugin made (`ext-vst2-file-selector.deliver#8`). `unreached` in each is `fund.error#5`; `load-error`'s *unavailable* causes are in
+The refused cause `instance lost` is a call on a `lost` instance (`fund.lifecycle#7`); it is not the *unreached* kind `lost`, which is an instance or server that ended after the request was handed (`fund.error#5`). Every `*-error` also has the refused cause `in-request`: a call on an instance made from inside the handler of a request that instance's plugin made (`ext-vst2-file-selector.deliver#8`). `unreached` in each is `fund.error#5`; `load-error`'s *unavailable* causes are in
 `load.load#4`. A learn replaced by a newer one completes with none
 (`midimap.learn#3`): a cancelled learn is not an error.

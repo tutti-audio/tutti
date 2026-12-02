@@ -213,7 +213,7 @@ statement binds the host's mapping of that format only (`00-conventions.md` §0.
 - CLAP: a plugin's size request is always answered true (`editor.request#2`).
 - VST3: the size is applied later on `main`, not in the request's call stack
   (`editor.request#3`).
-- VST2: the size request answers 1 at once and is honoured later (unverified).
+- VST2: a size request is stored and answered 1 at once; the app applies it when it next polls (`editor.request#3`).
 - Out of process, CLAP/VST3/AU editors are an editor-only second instance in the app
   (mirror, baseline, forwarding, deliberate leak): replaced by `editor.hosting#1`.
 - Opening blocks the main thread (`block_on`, deadline-bounded served open).

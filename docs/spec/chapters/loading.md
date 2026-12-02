@@ -161,12 +161,19 @@ statement binds the host's mapping of that format only (`00-conventions.md` §0.
   unverified (`load.clap#5`).
 - VST2: the answers during the entry call and `effOpen` are unverified (`load.amb#1`).
 - VST3 describe creates each component and hides one that fails.
+- The scan's probe loads every plugin of every format to read its widths
+  (`PluginDescriptor.widths`), which `load.describe#2` forbids; a scan cannot show widths before a
+  load. VST2 describe is a load of the effect. AU describe leaves out a unit the system
+  has not registered (`load.describe#3`). A file the scan could not read is listed by name with no id.
 - No standard locations; `CLAP_PATH` unread.
 - Load causes are text; classes are mixed.
 - A user's exclusion and a crash's blacklisting are one state.
 - AU: an entry that requires asynchronous instantiation is refused by name at load, where
   the spec says at describe (`tutti.ext.au.async-instantiation`); the statement stands.
-- Replacement is unused; recovery numbers are fixed in the session's policy defaults.
+- Replacement is absent: the description has no `replaces` field and no resolution goes through a
+  replaced id (`load.replace#1`). The recovery numbers are the app's:
+  `SessionBuilder::plugin_recovery(RecoveryPolicy)`, `no_plugin_recovery` and `plugin_hang` set them,
+  and every field of `RecoveryPolicy` is public.
 
 ## 10. Hosting
 

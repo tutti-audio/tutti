@@ -15,7 +15,7 @@ variant activate-error { refused(activate-refused), unreached(unreached),
                          declined(activate-declined), failed(activate-failure) }  // causes: glossary
 record activate-declined { part: activation-part, left: rollback }
 record activate-failure { cause: activate-failed, left: rollback }
-enum activation-part { rate, block-size, width, mode, layout, start }
+enum activation-part { rate, block-size, width, layout, setting }  // `setting`: the activation as a whole
 variant deactivate-error { refused(deactivate-refused), unreached(unreached),
                            declined(deactivate-declined) }  // causes: glossary
 record deactivate-declined { processor: processor }          // the instance stays `active & idle`
@@ -42,14 +42,21 @@ signature: activate(plugin: borrow<plugin>, with: activation) -> future<result<p
    the applied layout wants, the rest not: `ports.active#1`), then activation;
    for the others the wanted layout, bus activation, the rate, block sizes and width,
    the render mode. `life.activate#1`
-2. A part the plugin does not take is `declined`, naming the part, and the host goes on as
-   `fund.lifecycle#11` says; the error carries the outcome (`rollback`): *inactive* (the
+2. A part the plugin does not take is `declined`, naming the part (`setting` where the
+   format refuses in one call that names no part: CLAP `activate`, VST2 `effMainsChanged`),
+   and the host goes on as `fund.lifecycle#11` says; the error carries the outcome (`rollback`): *inactive* (the
    host did not activate again; the instance is `loaded` and carries the declined
    activation, `fund.lifecycle#10`), *rolled-back* (the instance is `active & idle` with
    the setting the plugin last accepted, and the error hands its processor), or
    *rollback-declined* (the plugin declined the setting it had last accepted too; the instance is `loaded`, carrying the declined activation).
    Where the format cannot hand the instance back, the instance is `lost` and the
    answer is `unreached(lost)` (`fund.lifecycle#7`). `life.activate#2`
+
+   *Retired: the activation parts `mode` and `start`.* A plugin that declines the render
+   mode keeps processing and the activation stands (`timing.mode#3`); processing starts
+   at the first block, not in the activation, and a start the format declines leaves the
+   instance `active & idle` (`process.block#2`, `fund.lifecycle#9`). Neither can decline
+   an activation; their ids in `activation-part` are not reused.
 3. On success the instance is `active & idle`; latency and tail are read
    (`timing.read#1`), then pending values are flushed (`fund.wanted#8`).
    `life.activate#3`
@@ -242,8 +249,12 @@ statement binds the host's mapping of that format only (`00-conventions.md` §0.
 - VST3: `kIoTitlesChanged`, `kRoutingInfoChanged` and `kKeyswitchChanged` raise nothing
   (`life.vst3#9`, `#10`, `#8`).
 - AU: no handling of an instance-invalidation notification was found (`life.au#1`).
-- Who holds the processor and flushes while no render runs is not traced (the code must
-  be checked against `life.model#2`).
+- While no render runs, out of process the server's render lane holds the processor and
+  flushes on its own thread; in process no thread of the host's own exists: `main` holds
+  the processor, a CLAP stop waits for the next deactivation, and a reset is owed
+  (`life.model#2`).
+- VST3: an idle flush calls `process` without `setProcessing(true)` before it
+  (`life.vst3#17`).
 
 ## 9. Hosting
 

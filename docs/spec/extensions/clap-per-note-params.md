@@ -123,7 +123,9 @@ This extension raises no notice; `changed` is a wake, not a notice.
 
 ## 6. Differences from the code today
 
-- The eight flags are read, and sit in the neutral parameter type (`params` §11). The
-  events the host builds have wildcard parts and a null cookie: no write carries a note
-  address. Whether a plugin's output `PARAM_VALUE` with a note address is kept apart from
-  the global one is unverified. The facet and the scoped path are **Missing**.
+- The eight flags are read into four neutral bits (`PER_NOTE_ID`, `PER_KEY`,
+  `PER_CHANNEL`, `PER_PORT`): automatable and modulatable are not told apart. The events
+  the host builds have wildcard parts and a null cookie: no write carries a note address.
+  A plugin's output `PARAM_VALUE` with a note address is not kept apart from the global
+  one: it is merged by id and reaches the app as the parameter's value (`model#4`,
+  `model#5`). The facet and the scoped path are **Missing**.

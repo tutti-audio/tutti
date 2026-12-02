@@ -107,7 +107,9 @@ This extension has no counter of its own.
 - Wired to the format host's queue only: `IUnitHandler` and `IUnitHandler2` are implemented
   on the component handler, each call queued as a `UnitEvent` with the plugin's edits and
   progress (capacity 512, the newest dropped and counted). Nothing above the format host
-  reads one, so no notice reaches the app.
+  reads one: every reader of the queue (`take_reported_edits`, the editor's drain, the
+  server's `discard_notifications`) drops unit news after popping it, so no notice reaches
+  the app.
 - Bound, unused: `selected_unit`, `select_unit`, `unit_by_bus` are in the format crate and
   the format host (`select_unit` and `unit_by_bus` on `Vst3Loaded`).
 - Absent: `IProgramListData`, `IUnitData` and `setUnitProgramData`.

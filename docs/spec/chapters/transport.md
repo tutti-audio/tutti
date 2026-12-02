@@ -126,8 +126,9 @@ then. SMPTE offset and frame rate need a timecode the app owns (frame rate, offs
 model gains `timecode: option<timecode>` when it exists.
 
 *Note.* The model gains the field
-when the session has the concept; **Missing** until then. Pre-roll needs a host concept of
-pre-roll (a count-in before the punch); the model gains `pre-roll: bool` when it exists.
+when the session has the concept; **Missing** until then. Pre-roll: the graph's
+`TransportPosition` carries `count_in`; no producer sets it and the plugin node does not
+forward it, so the model's `pre-roll: bool` is **Missing** until a producer exists.
 *Note.* The model gains the field when the session has the concept; **Missing** until
 then. The model has no armed state (record-enabled while not capturing). Until it has, AU
 is told capturing only: a stated narrowing of its recording flag, which means
@@ -205,4 +206,4 @@ This chapter raises no notice.
 - AU: a host callback outside a render is unverified (`transport.au#1`).
 - VST3, VST2 and AU get one transport per chunk; `transport.deliver#4` (split) is new work.
 - `TransportInfo` carries `bar.number` 1-based; the model's `bar-index` is 0-based.
-- CLAP pre-roll, VST3/VST2 SMPTE and VST3 chord field are unfilled.
+- CLAP pre-roll (`IS_WITHIN_PRE_ROLL`): the graph's `count_in` exists and is never set or forwarded; VST3/VST2 SMPTE and the VST3 chord field are unfilled.
