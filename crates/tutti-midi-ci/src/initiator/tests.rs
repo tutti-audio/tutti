@@ -232,7 +232,7 @@ fn a_nak_of_the_inquiry_ends_it() {
     let refusal = Decoded::Message(CiMessage::Nak {
         header: header_from(PEER, CiDeviceId::FunctionBlock),
         to: Muid::of(OURS),
-        nak: Nak::new(U7::of(0x20), NakStatus::MessageNotSupported),
+        nak: StatusMessage::new(U7::of(0x20), NakStatus::MessageNotSupported),
     });
     let actions = i.on_message(&refusal, Instant::now());
     assert!(
@@ -607,8 +607,8 @@ fn a_nak_from_another_muid_resolves_nothing() {
     let foreign = Decoded::Message(CiMessage::Nak {
         header: header_from(OTHER, CiDeviceId::Group),
         to: Muid::of(OURS),
-        nak: Nak::new(U7::of(0x22), NakStatus::ProfileNotSupported)
-            .with_details(profile(1).to_bytes().map(U7::of)),
+        nak: StatusMessage::new(U7::of(0x22), NakStatus::ProfileNotSupported)
+            .details(profile(1).to_bytes().map(U7::of)),
     });
     assert!(i.on_message(&foreign, now).is_empty());
 }
@@ -748,7 +748,7 @@ fn details_is_refused_by_a_nak_0x04_and_times_out() {
 #[test]
 fn profile_specific_data_from_the_peer_is_handed_out_whole() {
     let (mut i, _, _) = start();
-    let data = SpecificData::new(vec![1, 2, 3]).unwrap();
+    let data = SevenBitData::<U28>::try_from(vec![1, 2, 3]).unwrap();
     for to in [Destination::Broadcast, Destination::Muid(Muid::of(OURS))] {
         let message = Decoded::Message(CiMessage::ProfileSpecificData(
             ProfileSpecific::new(header_from(PEER, channel(9)), to, profile(1), data.clone())
@@ -774,7 +774,7 @@ fn profile_specific_data_for_another_muid_or_from_another_source_is_not_ours() {
                 header_from(source, channel(0)),
                 Destination::Muid(Muid::of(to)),
                 profile(1),
-                SpecificData::default(),
+                SevenBitData::<U28>::default(),
             )
             .unwrap(),
         ));
@@ -870,14 +870,14 @@ fn a_timeout_wait_that_is_not_for_the_set_extends_nothing() {
         Decoded::Message(CiMessage::Ack {
             header: header_from(OTHER, CiDeviceId::Group),
             to: Muid::of(OURS),
-            ack: Ack::new(U7::of(0x22), AckStatus::TimeoutWait(TimeoutWait::of(100)))
-                .with_details(profile(1).to_bytes().map(U7::of)),
+            ack: StatusMessage::new(U7::of(0x22), AckStatus::TimeoutWait(TimeoutWait::of(100)))
+                .details(profile(1).to_bytes().map(U7::of)),
         }),
         Decoded::Message(CiMessage::Ack {
             header: header_from(PEER, CiDeviceId::Group),
             to: Muid::of(OTHER),
-            ack: Ack::new(U7::of(0x22), AckStatus::TimeoutWait(TimeoutWait::of(100)))
-                .with_details(profile(1).to_bytes().map(U7::of)),
+            ack: StatusMessage::new(U7::of(0x22), AckStatus::TimeoutWait(TimeoutWait::of(100)))
+                .details(profile(1).to_bytes().map(U7::of)),
         }),
     ] {
         assert!(i.on_message(&ack, now).is_empty());
@@ -914,7 +914,8 @@ fn a_success_ack_does_not_end_a_set() {
     let ack = Decoded::Message(CiMessage::Ack {
         header: header_from(PEER, CiDeviceId::Group),
         to: Muid::of(OURS),
-        ack: Ack::new(U7::of(0x22), AckStatus::Ack).with_details(profile(1).to_bytes().map(U7::of)),
+        ack: StatusMessage::new(U7::of(0x22), AckStatus::Ack)
+            .details(profile(1).to_bytes().map(U7::of)),
     });
     assert!(i.on_message(&ack, now).is_empty());
     assert_eq!(i.deadline(), Some(now + PEER_REPLY_TIMEOUT));

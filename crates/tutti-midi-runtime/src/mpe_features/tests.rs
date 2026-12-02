@@ -1,8 +1,8 @@
 use tutti_platform::Instant;
 
 use tutti_midi_ci::{
-    CiDeviceId, CiHeader, CiMessage, Decoded, DetailsData, Initiator, Muid, Nak, NakStatus,
-    ProfileAction, ProfileId,
+    CiDeviceId, CiHeader, CiMessage, Decoded, Initiator, Muid, NakStatus, ProfileAction, ProfileId,
+    SevenBitData, StatusMessage,
 };
 use tutti_midi_protocol::{ControllerSupport, PitchBendSupport};
 
@@ -35,7 +35,7 @@ fn reply(data: &[u8]) -> Decoded {
         to: Muid::of(OURS),
         profile: ProfileId::MPE,
         target: features_target(),
-        data: DetailsData::new(data.to_vec()).unwrap(),
+        data: SevenBitData::<U14>::try_from(data.to_vec()).unwrap(),
     })
 }
 
@@ -94,13 +94,13 @@ fn an_unreadable_refused_or_unanswered_reply_is_a_typed_error() {
         &[0x00, 0x02, 0x00, 0x00],
         &[0x00, 0x00, 0x03, 0x00],
     ] {
-        let data = DetailsData::new(bad.to_vec()).unwrap();
+        let data = SevenBitData::<U14>::try_from(bad.to_vec()).unwrap();
         assert_eq!(
             mpe_features(&ProfileOutcome::Details(data.clone())),
             Err(MpeFeaturesError::Unreadable(data))
         );
     }
-    let nak = Nak::new(tutti_ump::U7::of(0x28), NakStatus::ProfileNotSupported);
+    let nak = StatusMessage::new(tutti_ump::U7::of(0x28), NakStatus::ProfileNotSupported);
     assert_eq!(
         mpe_features(&ProfileOutcome::Refused(nak.clone())),
         Err(MpeFeaturesError::Refused(nak))

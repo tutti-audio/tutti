@@ -12,7 +12,7 @@ use tutti_midi_ci::{
 };
 use tutti_midi_device::INQUIRY_TIMEOUT;
 use tutti_ump::{
-    CiVersion, MidiGroup, MpeChannels, MpeOverlap, MpeZoneSpan, Sysex8StreamCount, U7,
+    CiVersion, MidiGroup, MpeChannels, MpeOverlap, MpeZoneSpan, Sysex8StreamCount, U7, U14, U28,
 };
 
 pub(super) const GROUP_0: MidiGroup = MidiGroup::of(0);
@@ -1381,7 +1381,7 @@ fn features_reply(
         to: ours,
         profile: ProfileId::MPE,
         target: tutti_midi_ci::InquiryTarget::new(U7::of(0x01)),
-        data: tutti_midi_ci::DetailsData::new(features.to_data().to_vec()).unwrap(),
+        data: tutti_midi_ci::SevenBitData::<U14>::try_from(features.to_data().to_vec()).unwrap(),
     }
 }
 
@@ -1565,7 +1565,7 @@ fn an_mpe_zone_sharing_channels_with_a_lower_one_is_reported_refused() {
 /// data of another Profile, or one that is not a notification, is not one.
 #[test]
 fn a_channel_response_notification_is_read_off_the_specific_data() {
-    use tutti_midi_ci::{Destination, ProfileSpecific, SpecificData};
+    use tutti_midi_ci::{Destination, ProfileSpecific, SevenBitData};
     use tutti_midi_protocol::ChannelResponse;
     let (mut wire, ours) = peer_declaring(CiCategories::PROFILE_CONFIGURATION);
     known_profiles(&mut wire, ours, vec![ProfileId::MPE], vec![], vec![]);
@@ -1578,7 +1578,7 @@ fn a_channel_response_notification_is_read_off_the_specific_data() {
                 },
                 Destination::Muid(ours),
                 profile,
-                SpecificData::new(bytes.to_vec()).unwrap(),
+                SevenBitData::<U28>::try_from(bytes.to_vec()).unwrap(),
             )
             .unwrap(),
         )
@@ -1888,8 +1888,8 @@ fn a_channel_count_is_at_least_one_and_fits_fourteen_bits() {
 
 use crate::{PeerRequestError, ProcessChange};
 use tutti_midi_ci::{
-    ChannelControllers, DataControl, Nak, NoteData, ProcessFeatures, ReportRequest, ReportScope,
-    SUB_ID2_MESSAGE_REPORT_INQUIRY, SystemMessages,
+    ChannelControllers, DataControl, NoteData, ProcessFeatures, ReportRequest, ReportScope,
+    SUB_ID2_MESSAGE_REPORT_INQUIRY, StatusMessage, SystemMessages,
 };
 
 fn process_events(polled: &[Polled]) -> Vec<&ProcessChange> {
@@ -2033,7 +2033,7 @@ fn a_nak_of_a_report_ends_it_and_is_reported() {
         .report(handle.ask(function_block_request()))
         .unwrap();
     let _ = polled(&mut wire, 110);
-    let nak = Nak::new(
+    let nak = StatusMessage::new(
         U7::of(SUB_ID2_MESSAGE_REPORT_INQUIRY),
         tutti_midi_ci::NakStatus::Terminate(tutti_midi_ci::PeTerminator::Responder),
     );
@@ -2909,7 +2909,7 @@ fn an_inquiry_of_a_peer_that_declared_no_property_exchange_is_nakked() {
         panic!("one NAK: {sent:?}");
     };
     assert_eq!(*to, peer());
-    assert_eq!(nak.nak_sub_id2.get(), 0x30);
+    assert_eq!(nak.original_sub_id2.get(), 0x30);
     assert_eq!(nak.status, tutti_midi_ci::NakStatus::MessageNotSupported);
 }
 
@@ -3106,8 +3106,8 @@ fn endings(polled: &[Polled], category: CiCategories) -> Vec<Ending> {
 #[test]
 fn a_nak_a_silence_and_a_lost_peer_are_three_endings_of_every_first_inquiry() {
     use tutti_midi_ci::{
-        Nak, NakStatus, SUB_ID2_PE_CAPABILITIES_INQUIRY, SUB_ID2_PROCESS_CAPABILITIES_INQUIRY,
-        SUB_ID2_PROFILE_INQUIRY,
+        NakStatus, SUB_ID2_PE_CAPABILITIES_INQUIRY, SUB_ID2_PROCESS_CAPABILITIES_INQUIRY,
+        SUB_ID2_PROFILE_INQUIRY, StatusMessage,
     };
     let silence = PEER_REPLY_TIMEOUT.max(PE_TIMEOUT).as_millis() as u64 + 100;
     for (category, inquiry) in [
@@ -3131,7 +3131,7 @@ fn a_nak_a_silence_and_a_lost_peer_are_three_endings_of_every_first_inquiry() {
                     ..CiHeader::new(peer())
                 },
                 to: ours,
-                nak: Nak::new(U7::of(inquiry), NakStatus::MessageNotSupported),
+                nak: StatusMessage::new(U7::of(inquiry), NakStatus::MessageNotSupported),
             },
             60,
         );

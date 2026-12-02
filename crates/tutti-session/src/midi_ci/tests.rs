@@ -1,8 +1,8 @@
 //! How the Initiator's outcome of a Property Exchange call reaches the app.
 
 use tutti_midi_ci::{
-    BodyLimit, PaginationFault, PeOutcome, PeReply, PeRequestId, PeResponse, PeSignal, PeStatus,
-    PeTerminator, PeUnreadable, ResourceFailure,
+    BodyLimit, NakStatus, PaginationFault, PeOutcome, PeReply, PeRequestId, PeResponse, PeSignal,
+    PeStatus, PeTerminator, PeUnreadable, ResourceFailure,
 };
 
 use std::sync::Arc;
@@ -256,7 +256,7 @@ fn a_request_on_a_gone_port_ends_by_why_it_is_gone() {
     let ask = |session: std::sync::Weak<()>| {
         let link = PortLink::new(std::sync::Weak::new(), session);
         polled(
-            link.reply::<tutti_midi_ci::ProfileState, tutti_midi_ci::Nak, _>(
+            link.reply::<tutti_midi_ci::ProfileState, tutti_midi_ci::StatusMessage<NakStatus>, _>(
                 (),
                 |_, ()| Ok(()),
                 |(), _| unreachable!("the port is gone: nothing is queued"),

@@ -7,6 +7,7 @@ use super::fields::{
     PeMidiMode, PeText, integer, list, narrowed, required_text, text,
 };
 use super::link::PeLink;
+use super::list::ListEntry;
 
 /// A Cluster of Channels, described by the Channel it starts on (M2-105 Table 10).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -34,7 +35,7 @@ impl PeCluster {
     }
 }
 
-/// One Channel, or the Channel of a Cluster, of the ChannelList (M2-105 Table 10).
+/// One Channel, or the Channel of a Cluster, of the ChannelList (M2-105 §4.3, Table 10).
 #[derive(Clone, Debug, PartialEq)]
 pub struct PeChannelEntry {
     /// The name of the Channel.
@@ -68,7 +69,9 @@ impl PeChannelEntry {
             extensions: PeExtensions::default(),
         }
     }
+}
 
+impl ListEntry for PeChannelEntry {
     fn to_json(&self) -> PeJson {
         let mut o = PeObject::new();
         o.insert("title", self.title.as_str().into());
@@ -159,53 +162,4 @@ pub(super) fn channel(
     f.optional(name, "an integer", integer)?
         .map(|n| narrowed::<u16, PeChannel>(n).map_err(|e| f.invalid(name, e)))
         .transpose()
-}
-
-macro_rules! list_type {
-    ($(#[$meta:meta])* $name:ident of $item:ty) => {
-        $(#[$meta])*
-        #[derive(Clone, Debug, Default, PartialEq)]
-        pub struct $name(Vec<$item>);
-
-        impl $name {
-            /// A list of `entries`.
-            #[must_use]
-            pub fn new(entries: Vec<$item>) -> Self {
-                Self(entries)
-            }
-
-            /// The entries, in order.
-            #[must_use]
-            pub fn entries(&self) -> &[$item] {
-                &self.0
-            }
-
-            /// Takes the entries.
-            #[must_use]
-            pub fn into_entries(self) -> Vec<$item> {
-                self.0
-            }
-        }
-    };
-}
-
-pub(super) use list_type;
-
-list_type! {
-    /// The Property Data of ChannelList (M2-105 §4.3).
-    PeChannelList of PeChannelEntry
-}
-
-impl PeChannelList {
-    pub(super) fn to_json(&self) -> PeJson {
-        PeJson::Array(self.0.iter().map(PeChannelEntry::to_json).collect())
-    }
-
-    pub(super) fn from_items(items: &[PeJson]) -> Result<Self, PeDataError> {
-        items
-            .iter()
-            .map(PeChannelEntry::from_json)
-            .collect::<Result<_, _>>()
-            .map(Self)
-    }
 }

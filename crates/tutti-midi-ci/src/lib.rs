@@ -36,7 +36,7 @@
 use std::vec::Vec;
 
 use tutti_ump::{
-    CiVersion, MidiChannel, MidiGroup, ProductInstanceId, Sysex7Packets, SysexError, U7, U28,
+    CiVersion, MidiChannel, MidiGroup, ProductInstanceId, Sysex7Packets, SysexError, U7, U14, U28,
     UNIVERSAL_NON_REAL_TIME, Ump,
 };
 
@@ -64,6 +64,7 @@ mod profile_details;
 mod profile_responder;
 mod read;
 mod rotary;
+mod seven_bit;
 mod status;
 mod text;
 mod two_state;
@@ -104,28 +105,27 @@ pub use pe::{
     ActionError, Arrival, BodyLimit, BufferLimit, CallError, CallId, CanSet, CcIndex, ChunkNo,
     ChunkPosition, ChunkTotal, ClusterKind, ColumnSource, CommonState, ConfirmIcon, ConfirmType,
     Confirmation, ControllerIndexError, CtrlControl, CtrlKind, CtrlRange, CtrlValueKind,
-    CustomResource, EntryError, ExtensionError, GetStateError, InvalidValue, JsonPointer, LinkRole,
-    ListedTwice, MAX_LIST_ENTRIES, MediaType, ModeId, NotABodyLimit, NotABufferLimit, NotAChunkNo,
-    NotAPeChannel, NotAPeMidiMode, NotAPriority, NotARequestId, NotASimultaneousRequests,
-    NotAStateSize, NotAStepCount, NotAStreamLimit, NotSignificantBits, NotUnixSeconds, OpaqueBody,
-    PE_JSON_MAX_DEPTH, PE_MAX_CHUNK_DATA_LEN, PE_MAX_HEADER_LEN, PE_TIMEOUT, PaginationFault,
-    ParamPath, ParamPathError, PartialError, PartialUpdate, PartialValue, PeAction, PeAllCtrlEntry,
-    PeAllCtrlList, PeAnswer, PeBankProgram, PeBasicChannelRx, PeBasicChannelTx, PeBinary,
-    PeBodyError, PeBuffered, PeCacheScope, PeCacheTime, PeCall, PeCapabilities,
-    PeCapabilitiesFailure, PeChCtrlEntry, PeChCtrlList, PeChange, PeChannel, PeChannelEntry,
-    PeChannelList, PeChannelMode, PeChunk, PeChunkError, PeCiMessage, PeCluster, PeColumn,
-    PeController, PeCtrl, PeCtrlMapEntry, PeCtrlMapList, PeCurrentMode, PeData, PeDataError,
-    PeDataFault, PeDecimal, PeDeviceInfo, PeEncoding, PeEndedBy, PeError, PeExpired, PeExtensions,
-    PeExternalSync, PeExtra, PeExtraError, PeFlowControl, PeGet, PeHeader, PeHeaderError,
-    PeHeaderTooLong, PeHeld, PeInitiator, PeJson, PeJsonError, PeJsonSchema, PeLink, PeLocalOn,
-    PeMessage, PeMessageKind, PeMidiMode, PeModeEntry, PeModeList, PeNotification, PeObject,
-    PeOpaque, PeOutcome, PePage, PeProgramEntry, PeProgramList, PeReassembler, PeReassemblyError,
-    PeReassemblyLimits, PeReceived, PeRefused, PeReply, PeRequest, PeRequestId, PeResource,
-    PeResourceList, PeResponse, PeSet, PeSetScope, PeSettings, PeSignal, PeState, PeStateEntry,
-    PeStateList, PeStatus, PeStatusClass, PeStep, PeSubscribed, PeSubscription, PeTerminator,
-    PeText, PeTextError, PeTransaction, PeUnreadable, PeUpdateCommand, PeVersion, Place, Priority,
-    PropertyName, PropertyNameError, PublishError, RefusedAt, RequestRefused, ResIdUse,
-    ResourceAction, ResourceDefaults, ResourceEntry, ResourceEntryBuilder, ResourceEvent,
+    CustomResource, EntryError, EntryList, ExtensionError, GetStateError, InvalidValue,
+    JsonPointer, LinkRole, ListedTwice, MAX_LIST_ENTRIES, MediaType, ModeId, NotABodyLimit,
+    NotABufferLimit, NotAChunkNo, NotAPeChannel, NotAPeMidiMode, NotAPriority, NotARequestId,
+    NotASimultaneousRequests, NotAStateSize, NotAStepCount, NotAStreamLimit, NotSignificantBits,
+    NotUnixSeconds, OpaqueBody, PE_JSON_MAX_DEPTH, PE_MAX_CHUNK_DATA_LEN, PE_MAX_HEADER_LEN,
+    PE_TIMEOUT, PaginationFault, ParamPath, ParamPathError, PartialError, PartialUpdate,
+    PartialValue, PeAction, PeAllCtrlEntry, PeAnswer, PeBankProgram, PeBasicChannelRx,
+    PeBasicChannelTx, PeBinary, PeBodyError, PeBuffered, PeCacheScope, PeCacheTime, PeCall,
+    PeCapabilities, PeCapabilitiesFailure, PeChCtrlEntry, PeChange, PeChannel, PeChannelEntry,
+    PeChannelMode, PeChunk, PeChunkError, PeCiMessage, PeCluster, PeColumn, PeController, PeCtrl,
+    PeCtrlMapEntry, PeCurrentMode, PeData, PeDataError, PeDataFault, PeDecimal, PeDeviceInfo,
+    PeEncoding, PeEndedBy, PeError, PeExpired, PeExtensions, PeExternalSync, PeExtra, PeExtraError,
+    PeFlowControl, PeGet, PeHeader, PeHeaderError, PeHeaderTooLong, PeHeld, PeInitiator, PeJson,
+    PeJsonError, PeJsonSchema, PeLink, PeLocalOn, PeMessage, PeMessageKind, PeMidiMode,
+    PeModeEntry, PeNotification, PeObject, PeOpaque, PeOutcome, PePage, PeProgramEntry,
+    PeReassembler, PeReassemblyError, PeReassemblyLimits, PeReceived, PeRefused, PeReply,
+    PeRequest, PeRequestId, PeResource, PeResourceList, PeResponse, PeSet, PeSetScope, PeSettings,
+    PeSignal, PeState, PeStateEntry, PeStatus, PeStatusClass, PeStep, PeSubscribed, PeSubscription,
+    PeTerminator, PeText, PeTextError, PeTransaction, PeUnreadable, PeUpdateCommand, PeVersion,
+    Place, Priority, PropertyName, PropertyNameError, PublishError, RefusedAt, RequestRefused,
+    ResIdUse, ResourceAction, ResourceDefaults, ResourceEntry, ResourceEntryBuilder, ResourceEvent,
     ResourceFailure, ResourceGet, ResourceId, ResourceInitiator, ResourceName, ResourceResponder,
     ResourceSet, ResourceStore, ResourceTarget, ResponderAction, ResponderEvent, ResponderSettings,
     RestoreError, RoleName, SUB_ID2_PE_CAPABILITIES_INQUIRY, SUB_ID2_PE_CAPABILITIES_REPLY,
@@ -142,19 +142,20 @@ pub use process::{
 };
 pub use process_initiator::{ProcessAction, ProcessError, ProcessInitiator, ReportRequest};
 pub use profile::{
-    ChannelsDetail, CountedVersion, DetailsData, InquiryTarget, ListTooLong, ManufacturerProfile,
-    NotCountedVersion, NotProfileChannels, NotSetProfileOn, ProfileChannels, ProfileDataError,
-    ProfileFormat, ProfileId, ProfileList, ProfileLists, ProfileOnRequest, ProfileSpecific,
-    ProfileState, ProfileTarget, SUB_ID2_PROFILE_ADDED, SUB_ID2_PROFILE_DETAILS_INQUIRY,
+    ChannelsDetail, CountedVersion, InquiryTarget, ListTooLong, ManufacturerProfile,
+    NotCountedVersion, NotProfileChannels, NotSetProfileOn, ProfileChannels, ProfileFormat,
+    ProfileId, ProfileList, ProfileLists, ProfileOnRequest, ProfileSpecific, ProfileState,
+    ProfileTarget, SUB_ID2_PROFILE_ADDED, SUB_ID2_PROFILE_DETAILS_INQUIRY,
     SUB_ID2_PROFILE_DETAILS_REPLY, SUB_ID2_PROFILE_DISABLED, SUB_ID2_PROFILE_ENABLED,
     SUB_ID2_PROFILE_INQUIRY, SUB_ID2_PROFILE_REMOVED, SUB_ID2_PROFILE_REPLY,
-    SUB_ID2_PROFILE_SPECIFIC_DATA, SUB_ID2_SET_PROFILE_OFF, SUB_ID2_SET_PROFILE_ON, SpecificData,
+    SUB_ID2_PROFILE_SPECIFIC_DATA, SUB_ID2_SET_PROFILE_OFF, SUB_ID2_SET_PROFILE_ON,
     StandardProfile,
 };
 pub use profile_details::ProfileDetails;
 pub use profile_responder::{OfferError, ProfileOffer, ProfileOfferEntry};
 pub use rotary::{RotaryControl, RotarySpeaker, RotaryValue};
-pub use status::{Ack, AckStatus, Nak, NakStatus};
+pub use seven_bit::{LengthField, ProfileDataError, SevenBitData};
+pub use status::{AckStatus, NakStatus, StatusCode, StatusMessage};
 pub use text::MessageText;
 pub use two_state::{SwitchMeaning, TwoState};
 pub use wait::{NotATimeoutWait, PEER_REPLY_TIMEOUT, TimeoutWait};
@@ -508,7 +509,7 @@ pub enum CiMessage {
         /// The device being answered.
         to: Muid,
         /// What it says.
-        ack: Ack,
+        ack: StatusMessage<AckStatus>,
     },
     /// NAK: a device rejects a CI message it cannot handle (M2-101 §5.11).
     Nak {
@@ -517,7 +518,7 @@ pub enum CiMessage {
         /// The device being answered.
         to: Muid,
         /// Which message was rejected, and why.
-        nak: Nak,
+        nak: StatusMessage<NakStatus>,
     },
     /// Inquiry: Process Inquiry Capabilities (§9.2): asks which Process Inquiry
     /// features a device supports. To one device, on the Function Block: its Device
@@ -679,7 +680,7 @@ pub enum CiMessage {
         /// The target answered, as it was in the Profile Details Inquiry.
         target: InquiryTarget,
         /// The data of that target.
-        data: DetailsData,
+        data: SevenBitData<U14>,
     },
     /// A Property Exchange message (M2-101 §8): the Capabilities pair, or a chunk
     /// of Get, Set or Subscription or of its reply. To one device.
@@ -1152,12 +1153,10 @@ impl CiMessage {
                     message,
                 })
             }
-            (SUB_ID2_ACK, Some(to)) => {
-                Ack::decode_body(body).map(|ack| CiMessage::Ack { header, to, ack })
-            }
-            (SUB_ID2_NAK, Some(to)) => {
-                Nak::decode_body(body).map(|nak| CiMessage::Nak { header, to, nak })
-            }
+            (SUB_ID2_ACK, Some(to)) => StatusMessage::<AckStatus>::decode_body(body)
+                .map(|ack| CiMessage::Ack { header, to, ack }),
+            (SUB_ID2_NAK, Some(to)) => StatusMessage::<NakStatus>::decode_body(body)
+                .map(|nak| CiMessage::Nak { header, to, nak }),
             // A message sent to the one kind of destination it is not defined
             // with: Broadcast where it must not be, a device where it must be
             // Broadcast.
@@ -1312,7 +1311,7 @@ impl Unread {
                 source: own,
             },
             to: self.source?,
-            nak: Nak::new(U7::new(self.sub_id2)?, self.reason.nak_status()),
+            nak: StatusMessage::new(U7::new(self.sub_id2)?, self.reason.nak_status()),
         })
     }
 }
@@ -1328,12 +1327,12 @@ pub(crate) fn nak_message(
     profile: Option<ProfileId>,
 ) -> CiMessage {
     // A sub-ID#2 is seven bits wherever it was read from.
-    let nak = Nak::new(U7::new(original).unwrap_or_default(), status);
+    let nak = StatusMessage::new(U7::new(original).unwrap_or_default(), status);
     CiMessage::Nak {
         header: from,
         to,
         nak: match profile {
-            Some(profile) => nak.with_details(profile.to_bytes().map(U7::masked)),
+            Some(profile) => nak.details(profile.to_bytes().map(U7::masked)),
             None => nak,
         },
     }

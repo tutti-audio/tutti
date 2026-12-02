@@ -1495,9 +1495,9 @@ impl MpePeer {
     ) {
         use tutti_midi_ci::{
             CI_VERSION, CiCategories, CiDeviceId, CiHeader, CiMessage, Decoded, DeviceBody,
-            MaxSysexSize, Nak, NakStatus, PeTerminator, ProfileFormat, ProfileId, ProfileList,
+            MaxSysexSize, NakStatus, PeTerminator, ProfileFormat, ProfileId, ProfileList,
             ProfileLists, ProfileTarget, ReplyData, SUB_ID2_MESSAGE_REPORT_INQUIRY,
-            SUB_ID2_SET_PROFILE_OFF, SUB_ID2_SET_PROFILE_ON,
+            SUB_ID2_SET_PROFILE_OFF, SUB_ID2_SET_PROFILE_ON, StatusMessage,
         };
         use tutti_ump::{DeviceIdentity, ManufacturerId, SysexStep, U7};
         let at = |device_id| CiHeader {
@@ -1611,7 +1611,7 @@ impl MpePeer {
                             CiMessage::Nak {
                                 header: at(format.address()),
                                 to: source,
-                                nak: Nak::new(
+                                nak: StatusMessage::new(
                                     U7::of(SUB_ID2_SET_PROFILE_ON),
                                     NakStatus::ProfileNotSupported,
                                 ),
@@ -1643,7 +1643,7 @@ impl MpePeer {
                         CiMessage::Nak {
                             header: at(header.device_id),
                             to: header.source,
-                            nak: Nak::new(
+                            nak: StatusMessage::new(
                                 U7::of(SUB_ID2_SET_PROFILE_OFF),
                                 NakStatus::ProfileNotSupported,
                             ),
@@ -1696,7 +1696,7 @@ impl MpePeer {
                             CiMessage::Nak {
                                 header: at(header.device_id),
                                 to: header.source,
-                                nak: Nak::new(
+                                nak: StatusMessage::new(
                                     U7::of(SUB_ID2_MESSAGE_REPORT_INQUIRY),
                                     NakStatus::Terminate(PeTerminator::Responder),
                                 ),

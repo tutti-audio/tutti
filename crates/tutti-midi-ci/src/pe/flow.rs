@@ -3,14 +3,14 @@
 //! notices that end a transaction (M2-101 §5.10, §5.11; M2-103 §12 and §15).
 //!
 //! A [`PeSignal`] is the value of one of them. It is built by the reassembler
-//! and turned into an [`Ack`] or a [`Nak`] with [`PeSignal::answer`]; nothing
+//! and turned into an ACK or a NAK ([`StatusMessage`]) with [`PeSignal::answer`]; nothing
 //! here sends.
 
 use std::time::Duration;
-use tutti_ump::{U7, U14};
+use tutti_ump::U7;
 
 use super::chunk::{ChunkNo, PeRequestId};
-use crate::{Ack, AckStatus, Nak, NakStatus, TimeoutWait};
+use crate::{AckStatus, NakStatus, StatusMessage, TimeoutWait};
 
 /// The time that may pass between the chunks of a message, and before a reply to
 /// an inquiry: under 3 seconds (M2-103 §12.2).
@@ -178,9 +178,9 @@ pub enum PeSignal {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PeAnswer {
     /// An ACK.
-    Ack(Ack),
+    Ack(StatusMessage<AckStatus>),
     /// A NAK.
-    Nak(Nak),
+    Nak(StatusMessage<NakStatus>),
 }
 
 fn u7(raw: u8) -> U7 {
@@ -211,10 +211,10 @@ impl PeSignal {
             [self.request_id().get(), lo, hi, 0, 0].map(u7)
         };
         let ack = |status: AckStatus, chunk| {
-            PeAnswer::Ack(Ack::new(sub_id2, status).with_details(detail(chunk)))
+            PeAnswer::Ack(StatusMessage::new(sub_id2, status).details(detail(chunk)))
         };
         let nak = |status: NakStatus, chunk| {
-            PeAnswer::Nak(Nak::new(sub_id2, status).with_details(detail(chunk)))
+            PeAnswer::Nak(StatusMessage::new(sub_id2, status).details(detail(chunk)))
         };
         match self {
             Self::TimeoutWait { wait, chunk, .. } => ack(AckStatus::TimeoutWait(wait), chunk),
@@ -230,9 +230,9 @@ impl PeSignal {
     /// The signal an ACK carries and the transaction it names, or `None` for an
     /// ACK that is not one of Property Exchange's.
     #[must_use]
-    pub fn from_ack(ack: &Ack) -> Option<(PeTransaction, Self)> {
-        let transaction = PeTransaction::from_inquiry_sub_id2(ack.ack_sub_id2.get())?;
-        let (request_id, chunk) = details(&ack.details)?;
+    pub fn from_ack(ack: &StatusMessage<AckStatus>) -> Option<(PeTransaction, Self)> {
+        let transaction = PeTransaction::from_inquiry_sub_id2(ack.original_sub_id2.get())?;
+        let (request_id, chunk) = ack.pe_request()?;
         let signal = match ack.status {
             AckStatus::TimeoutWait(wait) => Self::TimeoutWait {
                 request_id,
@@ -251,9 +251,9 @@ impl PeSignal {
     /// The signal a NAK carries and the transaction it names, or `None` for a
     /// NAK that is not one of Property Exchange's.
     #[must_use]
-    pub fn from_nak(nak: &Nak) -> Option<(PeTransaction, Self)> {
-        let transaction = PeTransaction::from_inquiry_sub_id2(nak.nak_sub_id2.get())?;
-        let (request_id, chunk) = details(&nak.details)?;
+    pub fn from_nak(nak: &StatusMessage<NakStatus>) -> Option<(PeTransaction, Self)> {
+        let transaction = PeTransaction::from_inquiry_sub_id2(nak.original_sub_id2.get())?;
+        let (request_id, chunk) = nak.pe_request()?;
         let signal = match nak.status {
             NakStatus::ResendLastChunk => Self::Resend {
                 request_id,
@@ -267,13 +267,6 @@ impl PeSignal {
         };
         Some((transaction, signal))
     }
-}
-
-/// The Request ID and chunk number of the 5 details bytes.
-fn details(bytes: &[U7; 5]) -> Option<(PeRequestId, Option<ChunkNo>)> {
-    let request_id = PeRequestId::new(bytes[0].get())?;
-    let chunk = U14::from_le7([bytes[1].get(), bytes[2].get()])?;
-    Some((request_id, ChunkNo::new(chunk.get())))
 }
 
 #[cfg(test)]

@@ -35,10 +35,10 @@ use std::sync::Weak;
 use tutti_graph::NodeKey;
 
 use tutti_midi_ci::{
-    BodyLimit, CallError, CiDeviceId, Nak, PartialUpdate, PeData, PeEncoding, PeOutcome, PePage,
-    PeReply, PeResource, PeSignal, PeStatus, PeTerminator, ProfileId, ProfileOutcome,
+    BodyLimit, CallError, CiDeviceId, NakStatus, PartialUpdate, PeData, PeEncoding, PeOutcome,
+    PePage, PeReply, PeResource, PeSignal, PeStatus, PeTerminator, ProfileId, ProfileOutcome,
     ProfileRequest, ProfileState, ReportRequest, RequestRefused, ResourceEntry, ResourceFailure,
-    ResourceGet, ResourceId, ResourceSet, ResourceTarget,
+    ResourceGet, ResourceId, ResourceSet, ResourceTarget, StatusMessage,
 };
 use tutti_midi_device::SavedDevice;
 use tutti_midi_hardware::{
@@ -78,7 +78,7 @@ peer_future!(
 pub enum SwitchRefusal {
     /// The peer NAKed the request.
     #[error("the peer NAKed the switch: {0:?}")]
-    Nak(Nak),
+    Nak(StatusMessage<NakStatus>),
     /// The switch asks for more Channels than the peer declared.
     #[error("{} Channels asked for, past the declared maximum {}", .requested.get(), .max.get())]
     OverMaximum {
@@ -93,7 +93,7 @@ peer_future!(
     /// A MIDI Message Report the peer sent, in flight: it resolves at the peer's
     /// End of Report, and its messages reached the graph as the input's MIDI
     /// before it.
-    RequestReport => (), Nak, "a report is answered only when it is awaited"
+    RequestReport => (), StatusMessage<NakStatus>, "a report is answered only when it is awaited"
 );
 
 peer_future!(
@@ -804,7 +804,7 @@ struct Slot<R, T, E> {
 /// one that follows a different request queues its own.
 pub(crate) struct Pending {
     switches: Vec<Slot<ProfileSwitch, ProfileState, SwitchRefusal>>,
-    reports: Vec<Slot<ReportAsk, (), Nak>>,
+    reports: Vec<Slot<ReportAsk, (), StatusMessage<NakStatus>>>,
     properties: Vec<PropertySlot>,
     /// The peers whose last call found them out of requests to take: their
     /// unsent calls wait for an answer or an event of the peer to make room. A
@@ -951,7 +951,7 @@ impl Pending {
         &mut self,
         io: &mut tutti_midi_hardware::MidiSession,
         ask: ReportAsk,
-        reply: ReplySender<(), Nak>,
+        reply: ReplySender<(), StatusMessage<NakStatus>>,
     ) {
         let last = self
             .reports
@@ -1329,7 +1329,11 @@ impl Pending {
         self.subs.bodies(peer)
     }
 
-    fn end_report(&mut self, peer: PeerId, result: &Result<(), PeerError<Nak>>) {
+    fn end_report(
+        &mut self,
+        peer: PeerId,
+        result: &Result<(), PeerError<StatusMessage<NakStatus>>>,
+    ) {
         if let Some(at) = self.reports.iter().position(|s| s.sent && s.peer == peer) {
             end_slot(self.reports.remove(at), || result.clone());
         }
@@ -1424,7 +1428,7 @@ fn refused(error: ProfileError) -> PeerError<SwitchRefusal> {
     }
 }
 
-fn reported(end: &ReportEnd) -> Result<(), PeerError<Nak>> {
+fn reported(end: &ReportEnd) -> Result<(), PeerError<StatusMessage<NakStatus>>> {
     match end {
         ReportEnd::Ended => Ok(()),
         ReportEnd::Refused(nak) => Err(PeerError::Refused(nak.clone())),

@@ -12,7 +12,7 @@ use super::super::*;
 use super::RequestIds;
 use crate::MaxSysexSize;
 use crate::testing::{OTHER, OURS, PEER};
-use crate::{Ack, CiHeader, CiMessage, Decoded, Muid, Nak, NakStatus, TimeoutWait};
+use crate::{AckStatus, CiHeader, CiMessage, Decoded, Muid, NakStatus, StatusMessage, TimeoutWait};
 
 const SECOND: Duration = Duration::from_secs(1);
 const MAX: u32 = 128;
@@ -106,7 +106,7 @@ fn one_finished(actions: &[PeAction]) -> (PeRequestId, PeOutcome) {
     all.remove(0)
 }
 
-fn naks(actions: &[PeAction]) -> Vec<&Nak> {
+fn naks(actions: &[PeAction]) -> Vec<&StatusMessage<NakStatus>> {
     sent(actions)
         .into_iter()
         .filter_map(|m| match m {
@@ -116,7 +116,7 @@ fn naks(actions: &[PeAction]) -> Vec<&Nak> {
         .collect()
 }
 
-fn acks(actions: &[PeAction]) -> Vec<&Ack> {
+fn acks(actions: &[PeAction]) -> Vec<&StatusMessage<AckStatus>> {
     sent(actions)
         .into_iter()
         .filter_map(|m| match m {
@@ -279,7 +279,7 @@ fn the_capabilities_inquiry_times_out_at_three_seconds_and_a_nak_refuses_it() {
     assert_eq!(i.deadline(), None);
 
     let (mut i, _) = PeInitiator::new(Muid::of(OURS), Muid::of(PEER), settings(), now);
-    let nak = Nak::new(U7::of(0x30), NakStatus::MessageNotSupported);
+    let nak = StatusMessage::new(U7::of(0x30), NakStatus::MessageNotSupported);
     let refusal = Decoded::Message(CiMessage::Nak {
         header: CiHeader::new(Muid::of(PEER)),
         to: Muid::of(OURS),
@@ -480,7 +480,7 @@ fn a_get_under_flow_control_acknowledges_every_chunk_including_the_last() {
         let [ack] = acks(&actions)[..] else {
             panic!("chunk {}: one ACK, got {actions:?}", n + 1);
         };
-        assert_eq!(ack.ack_sub_id2.get(), 0x34);
+        assert_eq!(ack.original_sub_id2.get(), 0x34);
         assert_eq!(ack.status.code().get(), 0x11);
         assert_eq!(raw(&ack.details), [request.get(), (n + 1) as u8, 0, 0, 0]);
         assert_eq!(finished(&actions).len(), usize::from(n + 1 == count));
@@ -504,7 +504,7 @@ fn a_request_times_out_at_three_seconds_and_its_id_is_free() {
     let [nak] = naks(&actions)[..] else {
         panic!("one NAK");
     };
-    assert_eq!(nak.nak_sub_id2.get(), 0x34);
+    assert_eq!(nak.original_sub_id2.get(), 0x34);
     assert_eq!(nak.status, NakStatus::Timeout);
     assert_eq!(raw(&nak.details)[0], request.get());
     assert_eq!(one_finished(&actions), (request, PeOutcome::TimedOut));
@@ -865,7 +865,7 @@ fn a_resend_nak_sends_the_chunk_again_and_the_fourth_ends_the_transaction() {
         panic!("one NAK, got {actions:?}");
     };
     assert_eq!(nak.status, NakStatus::Terminate(PeTerminator::Initiator));
-    assert_eq!(nak.nak_sub_id2.get(), 0x36);
+    assert_eq!(nak.original_sub_id2.get(), 0x36);
     assert_eq!(
         one_finished(&actions).1,
         PeOutcome::Terminated(PeTerminator::Initiator)

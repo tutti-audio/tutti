@@ -140,7 +140,7 @@ pub(super) fn store() -> ResourceStore {
     store
         .put(
             None,
-            PeData::ChannelList(PeChannelList::new(vec![
+            PeData::ChannelList(EntryList::new(vec![
                 channel(1, "Lead"),
                 channel(10, "Drums"),
             ])),
@@ -154,7 +154,7 @@ pub(super) fn store() -> ResourceStore {
     store
         .put(
             Some(id("general")),
-            PeData::ProgramList(PeProgramList::new((0..7).map(program).collect())),
+            PeData::ProgramList(EntryList::new((0..7).map(program).collect())),
         )
         .unwrap();
     store.declare(
@@ -1006,7 +1006,7 @@ pub(super) fn paginating_list() -> PeResourceList {
 }
 
 pub(super) fn program_page(from: u8, to: u8) -> PeJson {
-    PeData::ProgramList(PeProgramList::new((from..to).map(program).collect()))
+    PeData::ProgramList(EntryList::new((from..to).map(program).collect()))
         .to_json()
         .unwrap()
 }
@@ -1227,7 +1227,7 @@ fn a_full_update_replaces_the_data_of_a_subscription() {
     assert_eq!(updates[0].2, UpdateKind::Seeded);
     assert_eq!(link.resp.subscriptions().count(), 1);
 
-    let channels = PeData::ChannelList(PeChannelList::new(vec![channel(3, "Strings")]));
+    let channels = PeData::ChannelList(EntryList::new(vec![channel(3, "Strings")]));
     let actions = link
         .resp
         .publish(
@@ -1336,7 +1336,7 @@ fn an_update_too_big_for_a_chunk_is_a_notify_and_a_get() {
     let big: Vec<PeChannelEntry> = (1..=12)
         .map(|n| channel(n, &format!("Channel number {n}")))
         .collect();
-    let data = PeData::ChannelList(PeChannelList::new(big));
+    let data = PeData::ChannelList(EntryList::new(big));
     let actions = link
         .resp
         .publish(
@@ -1405,7 +1405,7 @@ fn the_initiator_ends_a_subscription() {
         .publish(
             &mut link.store,
             &target(StandardResource::ChannelList),
-            PeData::ChannelList(PeChannelList::default()),
+            PeData::ChannelList(EntryList::default()),
             link.now,
         )
         .unwrap();
@@ -1704,7 +1704,7 @@ fn a_failed_reply_to_an_update_ends_the_subscription() {
         .init
         .subscribe(&get(StandardResource::ChannelList), link.now);
     link.call(made);
-    let data = PeData::ChannelList(PeChannelList::new(vec![channel(2, "Next")]));
+    let data = PeData::ChannelList(EntryList::new(vec![channel(2, "Next")]));
     let actions = link
         .resp
         .publish(
@@ -1946,7 +1946,7 @@ fn the_reply_is_in_the_mutual_encoding_the_get_asked_for() {
     use super::super::body::decode_body;
     use super::super::mcoded7;
     let mut link = Link::new(store(), 4096);
-    let expected = PeData::ChannelList(PeChannelList::new(vec![
+    let expected = PeData::ChannelList(EntryList::new(vec![
         channel(1, "Lead"),
         channel(10, "Drums"),
     ]))

@@ -914,13 +914,13 @@ pub mod midi {
     #[cfg(feature = "midi-hardware")]
     pub use tutti_midi_ci::{
         ChannelControllers, ChannelsDetail, CiCategories, CiDeviceId, CiPeer, DataControl,
-        DetailsData, DeviceBody, DiscoveryData, EnabledMpeZones, InquiryTarget,
-        ManufacturerProfile, MaxSysexSize, MessageText, Nak, NakStatus, NotADataControl,
-        NotADeviceId, NotASysexSize, NotProfileChannels, NoteData, OfferError, ProcessError,
-        ProcessFeatures, ProfileChange, ProfileDataError, ProfileEntry, ProfileOffer,
-        ProfileOfferEntry, ProfileOutcome, ProfileRequest, ProfileRequestError, ProfileState,
-        ProfileTable, ReplyData, ReplyVersion2, ReportRequest, ReportScope, SpecificData,
-        StandardProfile, SystemMessages,
+        DeviceBody, DiscoveryData, EnabledMpeZones, InquiryTarget, LengthField,
+        ManufacturerProfile, MaxSysexSize, MessageText, NakStatus, NotADataControl, NotADeviceId,
+        NotASysexSize, NotProfileChannels, NoteData, OfferError, ProcessError, ProcessFeatures,
+        ProfileChange, ProfileDataError, ProfileEntry, ProfileOffer, ProfileOfferEntry,
+        ProfileOutcome, ProfileRequest, ProfileRequestError, ProfileState, ProfileTable, ReplyData,
+        ReplyVersion2, ReportRequest, ReportScope, SevenBitData, StandardProfile, StatusCode,
+        StatusMessage, SystemMessages,
     };
     pub use tutti_midi_ci::{
         CountedVersion, NotCountedVersion, NotSetProfileOn, ProfileChannels, ProfileFormat,
@@ -992,8 +992,8 @@ pub mod midi {
     pub use tutti_ump::{
         Address, CCNumber, DeviceIdentity, ExtremeValues, FunctionBlockSet, ManufacturerId,
         Message, Midi1Parser, MidiChannel, MidiChannelSet, MidiGroup, MidiGroupSet, NoteNumber,
-        NoteVelocity, Protocol, StreamConfig, SysexAssembler, TicksPerQuarterNote, U7, U14, Ump,
-        Voice1,
+        NoteVelocity, Protocol, StreamConfig, SysexAssembler, TicksPerQuarterNote, U7, U14, U28,
+        Ump, Voice1,
     };
     pub use tutti_ump::{
         Articulation, ArticulationError, Classification, ColorSound, CoreSound,
@@ -1007,7 +1007,7 @@ pub mod midi {
         FunctionBlockCountOutOfRange, FunctionBlockIdOutOfRange, GroupChannelIndexOutOfRange,
         GroupSpanOutOfRange, MidiChannelOutOfRange, MidiGroupOutOfRange, MpeChannelsOutOfRange,
         NotOnMidiScale, NoteNumberOutOfRange, SharpsFlatsOutOfRange, TicksPerQuarterNoteOutOfRange,
-        U4OutOfRange, U7OutOfRange, U14OutOfRange,
+        U4OutOfRange, U7OutOfRange, U14OutOfRange, U28OutOfRange,
     };
     pub use tutti_ump::{CiVersion, FlexTempo, JrTicks, NotAVersion};
     pub use tutti_ump::{
@@ -1128,8 +1128,7 @@ pub mod midi {
 
     /// The typed data of the MIDI-CI Profiles: the Profile definitions an app
     /// reads from a peer's Profile Details reply and the controllers a Profile
-    /// enables. `DetailsData::decode` reads a reply by its Profile Id and Inquiry
-    /// Target.
+    /// enables. `SevenBitData::as_channels` reads a Number of MIDI Channels reply.
     pub mod profile {
         pub use tutti_midi_ci::{
             ArticulationDetails, ArticulationDetailsError, ArticulationFeatures, ArticulationLevel,
@@ -1153,25 +1152,24 @@ pub mod midi {
         pub use tutti_midi_ci::mcoded7::Mcoded7Error;
         #[cfg(feature = "midi-hardware")]
         pub use tutti_midi_ci::{
-            Ack, AckStatus, ActionError, BodyLimit, BufferLimit, CallError, CallId, CanSet,
-            CcIndex, ChunkNo, ClusterKind, ColumnSource, ConfirmIcon, ConfirmType, Confirmation,
+            AckStatus, ActionError, BodyLimit, BufferLimit, CallError, CallId, CanSet, CcIndex,
+            ChunkNo, ClusterKind, ColumnSource, ConfirmIcon, ConfirmType, Confirmation,
             ControllerIndexError, CtrlControl, CtrlKind, CtrlRange, CtrlValueKind, CustomResource,
-            EntryError, ExtensionError, InvalidValue, JsonPointer, LinkRole, ListedTwice, ModeId,
-            NotABodyLimit, NotABufferLimit, NotAChunkNo, NotAPeChannel, NotAPeMidiMode,
-            NotAPriority, NotARequestId, NotASimultaneousRequests, NotAStateSize, NotAStepCount,
-            NotAStreamLimit, NotATimeoutWait, NotSignificantBits, NotUnixSeconds, OpaqueBody,
-            PaginationFault, ParamPath, ParamPathError, PartialError, PartialUpdate, PartialValue,
-            PeAllCtrlEntry, PeAllCtrlList, PeAnswer, PeBankProgram, PeBasicChannelRx,
+            EntryError, EntryList, ExtensionError, InvalidValue, JsonPointer, LinkRole,
+            ListedTwice, ModeId, NotABodyLimit, NotABufferLimit, NotAChunkNo, NotAPeChannel,
+            NotAPeMidiMode, NotAPriority, NotARequestId, NotASimultaneousRequests, NotAStateSize,
+            NotAStepCount, NotAStreamLimit, NotATimeoutWait, NotSignificantBits, NotUnixSeconds,
+            OpaqueBody, PaginationFault, ParamPath, ParamPathError, PartialError, PartialUpdate,
+            PartialValue, PeAllCtrlEntry, PeAnswer, PeBankProgram, PeBasicChannelRx,
             PeBasicChannelTx, PeBinary, PeBodyError, PeCacheTime, PeCapabilities,
-            PeCapabilitiesFailure, PeChCtrlEntry, PeChCtrlList, PeChannel, PeChannelEntry,
-            PeChannelList, PeChannelMode, PeChunkError, PeCluster, PeColumn, PeController, PeCtrl,
-            PeCtrlMapEntry, PeCtrlMapList, PeCurrentMode, PeData, PeDataError, PeDataFault,
-            PeDecimal, PeDeviceInfo, PeEncoding, PeEndedBy, PeError, PeExtensions, PeExternalSync,
-            PeExtra, PeExtraError, PeFlowControl, PeHeaderError, PeHeaderTooLong, PeJson,
-            PeJsonError, PeJsonSchema, PeLink, PeLocalOn, PeMessage, PeMidiMode, PeModeEntry,
-            PeModeList, PeObject, PeOpaque, PeOutcome, PePage, PeProgramEntry, PeProgramList,
-            PeReassemblyError, PeReply, PeRequestId, PeResource, PeResourceList, PeResponse,
-            PeSetScope, PeSignal, PeState, PeStateEntry, PeStateList, PeStatus, PeStatusClass,
+            PeCapabilitiesFailure, PeChCtrlEntry, PeChannel, PeChannelEntry, PeChannelMode,
+            PeChunkError, PeCluster, PeColumn, PeController, PeCtrl, PeCtrlMapEntry, PeCurrentMode,
+            PeData, PeDataError, PeDataFault, PeDecimal, PeDeviceInfo, PeEncoding, PeEndedBy,
+            PeError, PeExtensions, PeExternalSync, PeExtra, PeExtraError, PeFlowControl,
+            PeHeaderError, PeHeaderTooLong, PeJson, PeJsonError, PeJsonSchema, PeLink, PeLocalOn,
+            PeMessage, PeMidiMode, PeModeEntry, PeObject, PeOpaque, PeOutcome, PePage,
+            PeProgramEntry, PeReassemblyError, PeReply, PeRequestId, PeResource, PeResourceList,
+            PeResponse, PeSetScope, PeSignal, PeState, PeStateEntry, PeStatus, PeStatusClass,
             PeTerminator, PeText, PeTextError, PeTransaction, PeUnreadable, PeVersion, Place,
             Priority, PropertyName, PropertyNameError, RefusedAt, RequestRefused, ResIdUse,
             ResourceDefaults, ResourceEntry, ResourceEntryBuilder, ResourceEvent, ResourceFailure,

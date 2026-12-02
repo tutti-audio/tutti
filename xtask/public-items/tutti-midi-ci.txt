@@ -94,6 +94,7 @@ const profile::StandardProfile::GM2_SINGLE_CHANNEL
 const profile::StandardProfile::MPE
 const profile::StandardProfile::ROTARY_SPEAKER
 const rotary::RotaryControl::ALL
+const seven_bit::SevenBitData::MAX_LEN
 const wait::PEER_REPLY_TIMEOUT
 enum CiDeviceId
 enum CiMessage
@@ -210,7 +211,6 @@ enum process::ReportScope
 enum process_initiator::ProcessAction
 enum process_initiator::ProcessError
 enum profile::NotSetProfileOn
-enum profile::ProfileDataError
 enum profile::ProfileFormat
 enum profile::ProfileId
 enum profile::ProfileState
@@ -220,6 +220,7 @@ enum profile_responder::OfferError
 enum rotary::RotaryControl
 enum rotary::RotarySpeaker
 enum rotary::RotaryValue
+enum seven_bit::ProfileDataError
 enum status::AckStatus
 enum status::NakStatus
 enum two_state::SwitchMeaning
@@ -544,6 +545,9 @@ fn pe::resource::kind::UntypedResource::name
 fn pe::resource::link::PeLink::entry
 fn pe::resource::link::PeLink::new
 fn pe::resource::link::SelectorAction::selection
+fn pe::resource::list::EntryList::entries
+fn pe::resource::list::EntryList::into_entries
+fn pe::resource::list::EntryList::new
 fn pe::resource::programs::PeModeEntry::new
 fn pe::resource::programs::PeProgramEntry::new
 fn pe::resource::request::ResourceGet::check_get
@@ -587,6 +591,7 @@ fn pe::resource::server::ResourceResponder::subscriptions
 fn pe::resource::server::ResponderEvent::peer
 fn pe::resource::state::CommonState::as_str
 fn pe::resource::state::CommonState::new
+fn pe::resource::state::EntryList::entry
 fn pe::resource::state::PeState::binary
 fn pe::resource::state::PeState::body
 fn pe::resource::state::PeState::from_wire
@@ -598,7 +603,6 @@ fn pe::resource::state::PeState::stamped
 fn pe::resource::state::PeState::timestamp
 fn pe::resource::state::PeState::to_wire
 fn pe::resource::state::PeStateEntry::new
-fn pe::resource::state::PeStateList::entry
 fn pe::resource::state::ResourceInitiator::get_state
 fn pe::resource::state::ResourceInitiator::list_states
 fn pe::resource::state::ResourceInitiator::restore_state
@@ -657,7 +661,6 @@ fn process_initiator::ProcessInitiator::peer
 fn process_initiator::ProcessInitiator::report
 fn process_initiator::ReportRequest::new
 fn profile::ChannelsDetail::to_data
-fn profile::DetailsData::as_channels
 fn profile::InquiryTarget::get
 fn profile::InquiryTarget::is_registered
 fn profile::InquiryTarget::new
@@ -686,12 +689,13 @@ fn profile::ProfileSpecific::profile
 fn profile::ProfileSpecific::to
 fn profile::ProfileTarget::address
 fn profile::ProfileTarget::channels
+fn profile::SevenBitData::as_channels
 fn profile::StandardProfile::bank
 fn profile::StandardProfile::level
 fn profile::StandardProfile::new
 fn profile::StandardProfile::number
 fn profile::StandardProfile::version
-fn profile_details::DetailsData::decode
+fn profile_details::SevenBitData::decode
 fn profile_responder::ProfileOffer::is_empty
 fn profile_responder::ProfileOfferEntry::enabled
 fn profile_responder::ProfileOfferEntry::fixed
@@ -703,12 +707,15 @@ fn rotary::RotaryControl::of_controller
 fn rotary::RotaryControl::switch_meaning
 fn rotary::RotaryControl::value_kind
 fn rotary::RotarySpeaker::enabled_on
+fn seven_bit::SevenBitData::as_bytes
+fn seven_bit::SevenBitData::into_bytes
 fn status::AckStatus::code
 fn status::AckStatus::data
-fn status::AckStatus::from_wire
 fn status::NakStatus::code
 fn status::NakStatus::data
-fn status::NakStatus::from_wire
+fn status::StatusMessage::details
+fn status::StatusMessage::message
+fn status::StatusMessage::new
 fn text::MessageText::as_str
 fn text::MessageText::is_empty
 fn text::MessageText::new
@@ -800,6 +807,7 @@ struct pe::resource::link::PeColumn
 struct pe::resource::link::PeLink
 struct pe::resource::link::SelectorAction
 struct pe::resource::link::SimpleAction
+struct pe::resource::list::EntryList
 struct pe::resource::programs::PeModeEntry
 struct pe::resource::programs::PeProgramEntry
 struct pe::resource::request::ResourceGet
@@ -842,6 +850,12 @@ struct profile::ProfileSpecific
 struct profile::StandardProfile
 struct profile_responder::ProfileOffer
 struct profile_responder::ProfileOfferEntry
+struct seven_bit::SevenBitData
+struct status::StatusMessage
 struct text::MessageText
 trait initiate::Initiator
 trait pe::resource::state::StateDevice
+trait seven_bit::LengthField
+trait seven_bit::sealed::Sealed
+trait status::StatusCode
+trait status::sealed::Sealed

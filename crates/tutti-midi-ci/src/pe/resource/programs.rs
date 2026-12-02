@@ -1,14 +1,14 @@
 //! ProgramList (M2-107 §2) and ModeList (M2-106 §2).
 
 use super::super::tree::{PeJson, PeObject};
-use super::channels::list_type;
 use super::fields::{
     Fields, ModeId, PeBankProgram, PeDataError, PeDataFault, PeExtensions, PeText, list,
     required_text, text,
 };
 use super::link::PeLink;
+use super::list::ListEntry;
 
-/// A Program of a Program Collection (M2-107 §2.2).
+/// A Program of a Program Collection, an entry of ProgramList (M2-107 §2.2).
 #[derive(Clone, Debug, PartialEq)]
 pub struct PeProgramEntry {
     /// The name of the Program.
@@ -39,7 +39,9 @@ impl PeProgramEntry {
             extensions: PeExtensions::default(),
         }
     }
+}
 
+impl ListEntry for PeProgramEntry {
     fn to_json(&self) -> PeJson {
         let mut o = PeObject::new();
         o.insert("title", self.title.as_str().into());
@@ -94,27 +96,7 @@ fn string_item(json: &PeJson) -> Result<String, PeDataFault> {
         .ok_or(PeDataFault::WrongType("a string"))
 }
 
-list_type! {
-    /// The Property Data of ProgramList: the Programs of one Program Collection
-    /// (M2-107 §2.2).
-    PeProgramList of PeProgramEntry
-}
-
-impl PeProgramList {
-    pub(super) fn to_json(&self) -> PeJson {
-        PeJson::Array(self.0.iter().map(PeProgramEntry::to_json).collect())
-    }
-
-    pub(super) fn from_items(items: &[PeJson]) -> Result<Self, PeDataError> {
-        items
-            .iter()
-            .map(PeProgramEntry::from_json)
-            .collect::<Result<_, _>>()
-            .map(Self)
-    }
-}
-
-/// A Mode of the device (M2-106 §2.2).
+/// A Mode of the device, an entry of ModeList (M2-106 §2.2).
 #[derive(Clone, Debug, PartialEq)]
 pub struct PeModeEntry {
     /// The id `CurrentMode` carries.
@@ -138,7 +120,9 @@ impl PeModeEntry {
             extensions: PeExtensions::default(),
         }
     }
+}
 
+impl ListEntry for PeModeEntry {
     fn to_json(&self) -> PeJson {
         let mut o = PeObject::new();
         o.insert("modeId", self.mode_id.as_str().into());
@@ -162,24 +146,5 @@ impl PeModeEntry {
             description,
             extensions: f.finish()?,
         })
-    }
-}
-
-list_type! {
-    /// The Property Data of ModeList (M2-106 §2.2).
-    PeModeList of PeModeEntry
-}
-
-impl PeModeList {
-    pub(super) fn to_json(&self) -> PeJson {
-        PeJson::Array(self.0.iter().map(PeModeEntry::to_json).collect())
-    }
-
-    pub(super) fn from_items(items: &[PeJson]) -> Result<Self, PeDataError> {
-        items
-            .iter()
-            .map(PeModeEntry::from_json)
-            .collect::<Result<_, _>>()
-            .map(Self)
     }
 }

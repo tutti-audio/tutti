@@ -49,10 +49,10 @@ use tutti_ump::{
 };
 
 use super::{
-    CI_SUB_ID_1, CiCategories, CiDeviceId, CiHeader, DataControl, Destination, DetailsData,
-    DeviceBody, DiscoveryData, InquiryTarget, MaxSysexSize, MessageText, Muid, ProcessFeatures,
+    CI_SUB_ID_1, CiCategories, CiDeviceId, CiHeader, DataControl, Destination, DeviceBody,
+    DiscoveryData, InquiryTarget, MaxSysexSize, MessageText, Muid, ProcessFeatures,
     ProfileChannels, ProfileFormat, ProfileId, ProfileList, ProfileLists, ReplyData, ReplyVersion2,
-    ReportScope, SpecificData,
+    ReportScope, SevenBitData,
 };
 
 type Res<T> = winnow::ModalResult<T, ContextError>;
@@ -361,12 +361,12 @@ pub(super) fn details_inquiry_body(mut body: &[u8]) -> Option<(ProfileId, Inquir
 /// The Profile Id, target and data of a Reply to Profile Details Inquiry.
 pub(super) fn details_reply_body(
     mut body: &[u8],
-) -> Option<(ProfileId, InquiryTarget, DetailsData)> {
+) -> Option<(ProfileId, InquiryTarget, SevenBitData<U14>)> {
     (
         profile_id,
         u7.map(InquiryTarget::new),
         u14.flat_map(|len| take(usize::from(len.get())))
-            .verify_map(|data: &[u8]| DetailsData::new(data.to_vec()).ok()),
+            .verify_map(|data: &[u8]| SevenBitData::<U14>::try_from(data.to_vec()).ok()),
     )
         .map(|(profile, target, data)| (profile, target, data))
         .parse_next(&mut body)
@@ -375,13 +375,13 @@ pub(super) fn details_reply_body(
 
 /// The Profile Id and data of Profile Specific Data: a 28-bit length, four 7-bit
 /// bytes, least significant first.
-pub(super) fn specific_data_body(mut body: &[u8]) -> Option<(ProfileId, SpecificData)> {
+pub(super) fn specific_data_body(mut body: &[u8]) -> Option<(ProfileId, SevenBitData<U28>)> {
     (
         profile_id,
         wire4
             .verify_map(|b| usize::try_from(U28::from_le7(b)?.get()).ok())
             .flat_map(take)
-            .verify_map(|data: &[u8]| SpecificData::new(data.to_vec()).ok()),
+            .verify_map(|data: &[u8]| SevenBitData::<U28>::try_from(data.to_vec()).ok()),
     )
         .parse_next(&mut body)
         .ok()

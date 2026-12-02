@@ -83,7 +83,9 @@ use super::request_ids::RequestIds;
 use crate::deadline::Deadline;
 use crate::handshake::Handshake;
 use crate::link::Link;
-use crate::{CiHeader, CiMessage, Decoded, MaxSysexSize, Muid, Nak, TimeoutWait};
+use crate::{
+    CiHeader, CiMessage, Decoded, MaxSysexSize, Muid, NakStatus, StatusMessage, TimeoutWait,
+};
 
 /// The most times a chunk is sent again, whether for a NAK or for the lack of an
 /// ACK, before the transaction ends (M2-103 §15.5: it fails after three).
@@ -367,7 +369,7 @@ pub enum PeCapabilitiesFailure {
     /// No Reply within [`PE_TIMEOUT`].
     TimedOut,
     /// The peer sent a NAK of the Inquiry.
-    Refused(Nak),
+    Refused(StatusMessage<NakStatus>),
 }
 
 /// What the driver does next.
@@ -726,7 +728,7 @@ impl PeInitiator {
                 }
             }
             CiMessage::Nak { nak, .. } => {
-                if nak.nak_sub_id2.get() == SUB_ID2_PE_CAPABILITIES_INQUIRY {
+                if nak.original_sub_id2.get() == SUB_ID2_PE_CAPABILITIES_INQUIRY {
                     if self.phase.refuse() {
                         actions.push(PeAction::CapabilitiesFailed(
                             PeCapabilitiesFailure::Refused(nak.clone()),

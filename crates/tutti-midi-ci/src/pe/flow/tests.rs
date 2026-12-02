@@ -2,19 +2,20 @@
 //! §12 and §15). Each test names the property of the spec it holds.
 
 use super::*;
+use crate::{AckStatus, NakStatus, StatusMessage};
 
 fn id() -> PeRequestId {
     PeRequestId::of(0x2A)
 }
 
-fn ack(signal: PeSignal) -> Ack {
+fn ack(signal: PeSignal) -> StatusMessage<AckStatus> {
     match signal.answer(PeTransaction::Get) {
         PeAnswer::Ack(ack) => ack,
         other => panic!("not an ACK: {other:?}"),
     }
 }
 
-fn nak(signal: PeSignal, transaction: PeTransaction) -> Nak {
+fn nak(signal: PeSignal, transaction: PeTransaction) -> StatusMessage<NakStatus> {
     match signal.answer(transaction) {
         PeAnswer::Nak(nak) => nak,
         other => panic!("not a NAK: {other:?}"),
@@ -36,7 +37,7 @@ fn a_timeout_wait_ack_lays_out_table_61() {
         wait: TimeoutWait::of(0x1E),
         chunk: Some(ChunkNo::of(0x81)),
     });
-    assert_eq!(wait.ack_sub_id2.get(), 0x34);
+    assert_eq!(wait.original_sub_id2.get(), 0x34);
     assert_eq!(wait.status.code().get(), 0x10);
     assert_eq!(wait.status.data().get(), 0x1E);
     assert_eq!(raw(&wait.details), [0x2A, 0x01, 0x01, 0, 0]);
@@ -85,7 +86,7 @@ fn a_resend_nak_lays_out_table_97() {
         },
         PeTransaction::Set,
     );
-    assert_eq!(resend.nak_sub_id2.get(), 0x36);
+    assert_eq!(resend.original_sub_id2.get(), 0x36);
     assert_eq!(resend.status.code().get(), 0x12);
     assert_eq!(raw(&resend.details), [0x2A, 7, 0, 0, 0]);
 }
@@ -120,7 +121,7 @@ fn the_failure_naks_carry_their_codes() {
         (PeSignal::TimedOut { request_id: id() }, 0x42),
     ] {
         let n = nak(signal, PeTransaction::Subscription);
-        assert_eq!(n.nak_sub_id2.get(), 0x38);
+        assert_eq!(n.original_sub_id2.get(), 0x38);
         assert_eq!(n.status.code().get(), code);
         assert_eq!(n.status.data().get(), 0);
         assert_eq!(raw(&n.details)[0], 0x2A);
@@ -170,11 +171,11 @@ fn every_signal_reads_back_from_its_message() {
 // another branch, are not read as a signal.
 #[test]
 fn other_acks_and_naks_are_not_signals() {
-    let plain = Ack::new(U7::of(0x34), AckStatus::Ack);
+    let plain = StatusMessage::new(U7::of(0x34), AckStatus::Ack);
     assert_eq!(PeSignal::from_ack(&plain), None);
-    let profile = Ack::new(U7::of(0x20), AckStatus::TimeoutWait(TimeoutWait::of(5)));
+    let profile = StatusMessage::new(U7::of(0x20), AckStatus::TimeoutWait(TimeoutWait::of(5)));
     assert_eq!(PeSignal::from_ack(&profile), None);
-    let busy = Nak::new(U7::of(0x34), NakStatus::Busy(TimeoutWait::of(5)));
+    let busy = StatusMessage::new(U7::of(0x34), NakStatus::Busy(TimeoutWait::of(5)));
     assert_eq!(PeSignal::from_nak(&busy), None);
 }
 

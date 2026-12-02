@@ -86,7 +86,7 @@ fn a_reply_keeps_the_device_it_goes_to() {
     let msg = CiMessage::Nak {
         header: header(),
         to: Muid::of(0x0042_4242),
-        nak: Nak::new(U7::of(0x20), NakStatus::MessageNotSupported),
+        nak: StatusMessage::new(U7::of(0x20), NakStatus::MessageNotSupported),
     };
     let bytes = msg.encode();
     assert_eq!(&bytes[9..13], Muid::of(0x0042_4242).to_bytes());
@@ -138,7 +138,7 @@ fn a_message_that_is_not_read_keeps_its_header() {
                 source: Muid::of(0x77),
             },
             to: Muid::of(SRC),
-            nak: Nak::new(U7::of(0x3E), NakStatus::MessageNotSupported),
+            nak: StatusMessage::new(U7::of(0x3E), NakStatus::MessageNotSupported),
         }
     );
     assert_eq!(decoded(&reply.encode()), reply);
@@ -277,12 +277,12 @@ fn the_broadcast_rule_is_held_in_both_directions() {
         CiMessage::Ack {
             header: header(),
             to: Muid::of(7),
-            ack: Ack::new(U7::of(0x34), AckStatus::Ack),
+            ack: StatusMessage::new(U7::of(0x34), AckStatus::Ack),
         },
         CiMessage::Nak {
             header: header(),
             to: Muid::of(7),
-            nak: Nak::new(U7::of(0x34), NakStatus::Nak),
+            nak: StatusMessage::new(U7::of(0x34), NakStatus::Nak),
         },
     ] {
         let mut bytes = msg.encode();
@@ -344,49 +344,83 @@ fn the_device_id_is_a_range_checked_value() {
 #[test]
 fn the_ci_ranged_values_keep_the_range_contract() {
     use tutti_fixtures::{RangeContract, check_range_contract};
-    macro_rules! contract {
-        ($ty:ty, $raw:ty, $valid:expr, $invalid:expr) => {{
-            let c = RangeContract {
-                new: <$ty>::new,
-                get: <$ty>::get,
-                of: Some(<$ty>::of),
-                valid: &$valid,
-                invalid: &$invalid,
-            };
-            check_range_contract(&c);
-        }};
-    }
-    contract!(
-        Muid,
-        u32,
-        [0, 1, 0x0FFF_FEFF],
-        [0x0FFF_FF00, 0x0FFF_FFFF, 0x1000_0000, u32::MAX]
-    );
-    contract!(
-        MaxSysexSize,
-        u32,
-        [128, 512, 0x0FFF_FFFF],
-        [0, 127, 0x1000_0000]
-    );
-    contract!(TimeoutWait, u8, [0, 1, 127], [128, 255]);
-    contract!(PeRequestId, u8, [0, 127], [128, 255]);
-    contract!(ChunkNo, u16, [1, 0x3FFF], [0, 0x4000]);
-    contract!(PeChannel, u16, [1, 256], [0, 257, u16::MAX]);
-    contract!(Priority, u8, [1, 5], [0, 6]);
-    contract!(SignificantBits, u8, [1, 32], [0, 33]);
-    contract!(StepCount, u32, [1, u32::MAX], [0]);
-    contract!(
-        UnixSeconds,
-        u64,
-        [0, 0x7FFF_FFFF_FFFF_FFFF],
-        [0x8000_0000_0000_0000, u64::MAX]
-    );
-    contract!(
-        StateSize,
-        u64,
-        [0, 0x7FFF_FFFF_FFFF_FFFF],
-        [0x8000_0000_0000_0000, u64::MAX]
-    );
+    check_range_contract(&RangeContract {
+        new: Muid::new,
+        get: Muid::get,
+        of: Some(Muid::of),
+        valid: &[0, 1, 0x0FFF_FEFF],
+        invalid: &[0x0FFF_FF00, 0x0FFF_FFFF, 0x1000_0000, u32::MAX],
+    });
+    check_range_contract(&RangeContract {
+        new: MaxSysexSize::new,
+        get: MaxSysexSize::get,
+        of: Some(MaxSysexSize::of),
+        valid: &[128, 512, 0x0FFF_FFFF],
+        invalid: &[0, 127, 0x1000_0000],
+    });
+    check_range_contract(&RangeContract {
+        new: TimeoutWait::new,
+        get: TimeoutWait::get,
+        of: Some(TimeoutWait::of),
+        valid: &[0, 1, 127],
+        invalid: &[128, 255],
+    });
+    check_range_contract(&RangeContract {
+        new: PeRequestId::new,
+        get: PeRequestId::get,
+        of: Some(PeRequestId::of),
+        valid: &[0, 127],
+        invalid: &[128, 255],
+    });
+    check_range_contract(&RangeContract {
+        new: ChunkNo::new,
+        get: ChunkNo::get,
+        of: Some(ChunkNo::of),
+        valid: &[1, 0x3FFF],
+        invalid: &[0, 0x4000],
+    });
+    check_range_contract(&RangeContract {
+        new: PeChannel::new,
+        get: PeChannel::get,
+        of: Some(PeChannel::of),
+        valid: &[1, 256],
+        invalid: &[0, 257, u16::MAX],
+    });
+    check_range_contract(&RangeContract {
+        new: Priority::new,
+        get: Priority::get,
+        of: Some(Priority::of),
+        valid: &[1, 5],
+        invalid: &[0, 6],
+    });
+    check_range_contract(&RangeContract {
+        new: SignificantBits::new,
+        get: SignificantBits::get,
+        of: Some(SignificantBits::of),
+        valid: &[1, 32],
+        invalid: &[0, 33],
+    });
+    check_range_contract(&RangeContract {
+        new: StepCount::new,
+        get: StepCount::get,
+        of: Some(StepCount::of),
+        valid: &[1, u32::MAX],
+        invalid: &[0],
+    });
+    check_range_contract(&RangeContract {
+        new: UnixSeconds::new,
+        get: UnixSeconds::get,
+        of: Some(UnixSeconds::of),
+        valid: &[0, 0x7FFF_FFFF_FFFF_FFFF],
+        invalid: &[0x8000_0000_0000_0000, u64::MAX],
+    });
+    check_range_contract(&RangeContract {
+        new: StateSize::new,
+        get: StateSize::get,
+        of: Some(StateSize::of),
+        valid: &[0, 0x7FFF_FFFF_FFFF_FFFF],
+        invalid: &[0x8000_0000_0000_0000, u64::MAX],
+    });
     check_range_contract(&RangeContract {
         new: ProfileChannels::new,
         get: ProfileChannels::get,
