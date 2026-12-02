@@ -27,6 +27,11 @@ use tutti_fixtures::midi;
 
 use tutti_ump::U7;
 
+mod requires_process;
+pub use requires_process::{
+    a_requires_process_write_is_stated_pending_until_a_block, assert_requires_process_write,
+};
+
 fn read<C: Control + ?Sized>(c: &C, param: Param) -> Option<f64> {
     c.parameter(main_thread(), param.id()).map(Normalized::get)
 }

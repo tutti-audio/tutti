@@ -21,7 +21,7 @@ use tutti_dsp::{Lfo, LfoWave};
 use tutti_graph::{
     Continuity, Cx, Env, Io, Node, Offset, Prepare, Shape, Status, TransportPosition,
 };
-use tutti_rt::atomic_word;
+use tutti_rt::AtomicWord;
 use tutti_units::{BeatsPerCycle, Bipolar, Hz, PhaseIncrement, SampleRate, Samples, Seconds};
 use tutti_units::{Latency, SyncSetting, Tail};
 
@@ -42,7 +42,7 @@ pub const LFO_SYNC_RAMP: Seconds = Seconds::new(0.05);
 ///
 /// A setting, not a param: it has no port and is not modulated. The node reads the word
 /// once per block, so a store lands at the next block's first frame, never mid-block.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default, AtomicWord)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[repr(u8)]
 pub enum LfoSync {
@@ -61,8 +61,6 @@ pub enum LfoSync {
     /// [`beats_per_cycle`]: LfoNode::beats_per_cycle
     Synced,
 }
-
-atomic_word!(LfoSync { Free, Synced });
 
 /// The sync's name (`Free Running` or `Beat Synced`), for a UI's selector: display text,
 /// not a stable identifier, so do not parse or persist it.

@@ -4,8 +4,8 @@
 //!
 //! The structures the engine's audio callback touches, allocation-free on the
 //! audio path (`tests/no_alloc/rt_no_alloc.rs` gates it), and the home of the
-//! engine's lock-free and `unsafe` runtime structures. It names three tutti
-//! crates, `tutti-units` (the units a [`Gauge`] and a [`Param`] hold, and [`RequestFlag`]'s range),
+//! engine's lock-free and `unsafe` runtime structures. It names four tutti
+//! crates, `tutti-derive` (the `AtomicWord` derive it re-exports), `tutti-units` (the units a [`Gauge`] and a [`Param`] hold, and [`RequestFlag`]'s range),
 //! `tutti-buffers` (the `ChannelLayout` a [`PosRing`] is written in and the
 //! `Sample` formats it is generic over) and `tutti-platform` (the `Instant` its
 //! waits read; the clock, threads, priority and OS calls are that crate's);
@@ -23,7 +23,7 @@
 //!   [`CappedVec`] is the same with a cap chosen at construction, for a count
 //!   known only at run time.
 //! - [`AtomicCell`] / [`AtomicWord`] — a value in one atomic word, stored by its
-//!   encoding (a fieldless enum by [`atomic_word!`], an integer, a pair of
+//!   encoding (a fieldless enum by [`derive@AtomicWord`], an integer, a pair of
 //!   `u32`s), so a reader never pairs one write's field with another's.
 //! - [`SeqWriter`] / [`SeqReader`] — a sequence lock for a `Pod` value one
 //!   writer overwrites in place and any thread copies whole.
@@ -170,6 +170,9 @@
     )
 )]
 
+// The derive writes `::tutti_rt::AtomicWord`; this crate's own unit tests derive it too.
+extern crate self as tutti_rt;
+
 mod backoff;
 mod capped_vec;
 mod cell;
@@ -251,6 +254,7 @@ pub use spin::BlockWaits;
 pub use split::{ClaimConflict, ClaimTable, Claimed, ClaimedRun, Held, RwView, SplitMut, SplitRw};
 pub use splitmix::SplitMix64;
 pub use task_graph::{Participant, TaskGraph};
+pub use tutti_derive::AtomicWord;
 pub use vec::RtVec;
 
 // The cell non-scalar state reaches the audio thread through: a control

@@ -46,6 +46,8 @@
 //!   all in the root unit, and the X pan position is `aux` in the `Filter` unit
 //!   (`FUNCTION_NAMES`). No other format declares one.
 //! - **Overview** (AU's `ParametersForOverview`): `level` and `tone`.
+//! - **Process.** CLAP declares `aux` `REQUIRES_PROCESS`: a host's write of it
+//!   takes effect in a block, never at a `params.flush`. No other format has the flag.
 //! - **Shape.** `mode` is a five-position selector: VST3 `stepCount` 4, CLAP
 //!   stepped over `0..=4`, AU indexed over `0..=4`, VST2 says nothing. The
 //!   others are continuous.
@@ -996,7 +998,7 @@ impl Core {
     /// forgets the points. No block is counted and nothing is rendered. Never
     /// allocates.
     pub fn flush(&self, dsp: &mut Dsp) {
-        self.log(7, 0, 0, 0.0);
+        self.log_flush();
         dsp.events.retain(|ev| match *ev {
             Ev::Param { id, value, .. } => {
                 self.apply(id, value);
@@ -1004,6 +1006,12 @@ impl Core {
             }
             _ => true,
         });
+    }
+
+    /// Records a parameter flush (kind 7, offset 0): a CLAP `params.flush` that carries a value or a
+    /// VST3 process call with no samples.
+    pub fn log_flush(&self) {
+        self.log(7, 0, 0, 0.0);
     }
 
     /// Records a parameter value the host set outside a block's event list, at

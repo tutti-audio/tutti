@@ -41,12 +41,12 @@ use tutti_graph::{
     NodeParts, Prepare, RenderMode, Shape, Shared, Status, declare_params,
 };
 use tutti_music::MeterMap;
-use tutti_rt::{AtomicCell, atomic_word};
+use tutti_rt::{AtomicCell, AtomicWord};
 use tutti_units::Amplitude;
 use tutti_units::Tail;
 
 /// Metronome operating mode.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, AtomicWord)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[repr(u8)]
 pub enum MetronomeMode {
@@ -60,13 +60,6 @@ pub enum MetronomeMode {
     /// Always play when transport is running.
     Always,
 }
-
-atomic_word!(MetronomeMode {
-    Off,
-    PrerollOnly,
-    RecordingOnly,
-    Always
-});
 
 impl core::fmt::Display for MetronomeMode {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {

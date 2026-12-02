@@ -32,7 +32,7 @@ use clap_sys::ext::param_indication::{
 };
 use clap_sys::ext::params::{
     CLAP_EXT_PARAMS, CLAP_PARAM_IS_AUTOMATABLE, CLAP_PARAM_IS_BYPASS, CLAP_PARAM_IS_READONLY,
-    CLAP_PARAM_IS_STEPPED, clap_param_info, clap_plugin_params,
+    CLAP_PARAM_IS_STEPPED, CLAP_PARAM_REQUIRES_PROCESS, clap_param_info, clap_plugin_params,
 };
 use clap_sys::ext::state::{CLAP_EXT_STATE, clap_plugin_state};
 use clap_sys::ext::tail::{CLAP_EXT_TAIL, clap_plugin_tail};
@@ -331,9 +331,11 @@ unsafe extern "C" fn params_info(
     // SAFETY, for this function's `unsafe` blocks: `info` is an out-pointer the host owns for the call (checked non-null above).
     let info = unsafe { &mut *info };
     info.id = index;
-    // The meter is the one parameter the host may not write.
+    // The meter is the one parameter the host may not write; `aux` takes a value
+    // only inside a block (`CLAP_PARAM_REQUIRES_PROCESS`), not at a `params.flush`.
     info.flags = match index {
         core::METER => CLAP_PARAM_IS_READONLY,
+        core::AUX => CLAP_PARAM_IS_AUTOMATABLE | CLAP_PARAM_REQUIRES_PROCESS,
         core::MODE => CLAP_PARAM_IS_AUTOMATABLE | CLAP_PARAM_IS_STEPPED,
         core::BYPASS => CLAP_PARAM_IS_AUTOMATABLE | CLAP_PARAM_IS_STEPPED | CLAP_PARAM_IS_BYPASS,
         _ => CLAP_PARAM_IS_AUTOMATABLE,
@@ -557,8 +559,9 @@ unsafe extern "C" fn params_flush(
     };
     for i in 0..unsafe { size(input) } {
         if let Some(Ev::Param { id, value, .. }) = unsafe { decode(get(input, i)) } {
-            // Recorded as a block's is: what the host sent, before anything is
-            // done with it.
+            // Recorded as a block's is, after a flush marker: what the host sent,
+            // before anything is done with it.
+            me.core.log_flush();
             me.core.log_set_param(id, value);
             me.core.set_param(id, value);
         }
