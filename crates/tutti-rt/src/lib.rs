@@ -257,6 +257,9 @@ pub use task_graph::{Participant, TaskGraph};
 pub use tutti_derive::AtomicWord;
 pub use vec::RtVec;
 
+// A value a seq cell or slot carries is `bytemuck::Pod`, `NoUninit` or `AnyBitPattern`.
+pub use bytemuck;
+
 // The cell non-scalar state reaches the audio thread through: a control
 // thread publishes, the audio thread only borrows (`Loan`), so it never frees.
 // The external `arc-lend` crate, which names nothing of tutti's; re-exported here

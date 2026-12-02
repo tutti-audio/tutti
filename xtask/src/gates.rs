@@ -21,6 +21,7 @@ mod conformance;
 mod conformance_site;
 mod decode_boundary;
 mod errors;
+mod external_types;
 mod ffi;
 // Backs the local `find` recipe: not a gate.
 mod find;
@@ -213,6 +214,9 @@ pub(crate) const GATES: &[GateDef] = &[
         report.out.extend(loops.out);
         report.findings.extend(loops.findings);
         report
+    }),
+    gate("check-external-types", true, |r| {
+        external_types::check(&r.tree, external_types::MIN_FILES)
     }),
     gate("check-building", true, |r| {
         building::check(&r.tree, building::ALLOW, building::MIN_SITES)
@@ -860,6 +864,11 @@ mod tests {
                 test_time::BASELINE,
             ),
             ("check-buffers", |t| buffers::check(t, 0), buffers::LIST),
+            (
+                "check-external-types",
+                |t| external_types::check(t, 0),
+                external_types::LIST,
+            ),
             (
                 "check-buffers",
                 |t| buffers_loops::check(t, 0),

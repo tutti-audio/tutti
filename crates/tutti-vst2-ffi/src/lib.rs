@@ -109,6 +109,8 @@ pub use interfaces::{copy_string, read_string};
 pub use midi::{MidiIo, MidiSendBuffer, from_midi, to_midi};
 pub use plugin::{CanDo, Category, EffectOpCode, Info};
 pub use primitive_enum::UnknownPrimitive;
+// A VST2 buffer's sample type is `num_traits::Float`.
+pub use num_traits;
 pub use scratch::RenderScratch;
 pub use speaker::{ArrangementRead, MAX_ARRANGEMENT_CHANNELS, Speaker, SpeakerArrangement};
 

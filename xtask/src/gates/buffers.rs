@@ -287,7 +287,7 @@ pub(super) fn item_end(code: &str, from: usize) -> usize {
 }
 
 /// The end of a struct or enum header: the first `{`, `(` or `;` outside `<>`.
-fn header_end(code: &str, from: usize) -> usize {
+pub(super) fn header_end(code: &str, from: usize) -> usize {
     let b = code.as_bytes();
     let mut depth = 0i32;
     for i in from..b.len() {

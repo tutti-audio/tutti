@@ -467,8 +467,12 @@ touched.
   say: an impl repeated over a closed type list the orphan rule blocks, variadic tuples,
   items named from its input, one `extern "C" fn` per signature, one `#[test]` per case.
   A generator written over a user's struct or enum is a derive.
-- A public signature names only std's, tutti's and the crate's own types; a wrapped
-  library's types stay private to the crate that wraps it.
+- A public signature names std's, tutti's and the crate's own types; an external
+  crate's type is a row of `xtask/external-types.txt` (`cargo xtask check-external-types`).
+  An implementation library's type is a ratchet row that only shrinks (wrap it). A public
+  dependency is a permanent row with a reason (a trait the user implements, an
+  interchange type, a plugin format's ABI in its FFI crate), and its crate re-exports the
+  dependency from its root. A tutti type implementing an external trait is no row.
 - Where data flow is complex (the graph's compile and edit, reconcilers, converters), write
   pure value-to-value functions, iterator chains, `Result` propagation and typed ids, with
   no placeholder patched afterwards and no `as usize` indexing. DSP and render stay
