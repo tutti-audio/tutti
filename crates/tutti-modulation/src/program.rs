@@ -363,7 +363,7 @@ pub enum ProgramError {
 /// value(t) = (automation(t) where it has a value, else knob) + Σ offsets(t)
 /// ```
 ///
-/// The clamp to the target's range is the target's (a native param port
+/// The two summands are [`Parts`]. The clamp to the target's range is the target's (a native param port
 /// clamps per frame) or the plugin lane's, never the program's. Values are
 /// the target's raw `f64` (Hz, linear gain, a plugin's normalised 0..1): the
 /// program is erased over the unit, as the lane's `ParamSegment`s are.
@@ -677,7 +677,7 @@ impl ControlProgram {
     /// `span` is the target's `max − min`, which every offset scales by. A
     /// span that is not finite leaves the base alone (an unranged target
     /// takes no modulation). `None` only with no automation value and no
-    /// knob.
+    /// knob. The summands are [`parts_at_in`](Self::parts_at_in)'s.
     ///
     /// Pure and allocation-free. Offsets are summed in `f64` from `-0.0`, in
     /// id order (layers, then inputs): the value is the sum at `f64`, so a
@@ -710,7 +710,8 @@ impl ControlProgram {
         inputs: &[Option<f64>],
         depths: &DepthSnapshot,
     ) -> Option<f64> {
-        self.evaluate(param, knob, at, span, inputs, depths, Limit::At)
+        let parts = self.parts_at_in(param, at, span, inputs, depths);
+        Self::combine(parts, param, knob, span)
     }
 
     /// The left limit at `at`: [`value_at`](Self::value_at) just before it,
@@ -738,42 +739,85 @@ impl ControlProgram {
         inputs: &[Option<f64>],
         depths: &DepthSnapshot,
     ) -> Option<f64> {
-        self.evaluate(param, knob, at, span, inputs, depths, Limit::Before)
+        let parts = self.parts_before_in(param, at, span, inputs, depths);
+        Self::combine(parts, param, knob, span)
     }
 
-    fn evaluate(
+    /// The two parts of the value at `at` that [`value_at_in`](Self::value_at_in)
+    /// sums, at the depths of `depths`: see [`Parts`].
+    pub fn parts_at_in(
         &self,
         param: Option<UnitParam>,
-        knob: Option<f64>,
+        at: &ProgramTime,
+        span: f64,
+        inputs: &[Option<f64>],
+        depths: &DepthSnapshot,
+    ) -> Parts {
+        self.parts(param, at, span, inputs, depths, Limit::At)
+    }
+
+    /// The two parts of [`value_before_in`](Self::value_before_in).
+    pub fn parts_before_in(
+        &self,
+        param: Option<UnitParam>,
+        at: &ProgramTime,
+        span: f64,
+        inputs: &[Option<f64>],
+        depths: &DepthSnapshot,
+    ) -> Parts {
+        self.parts(param, at, span, inputs, depths, Limit::Before)
+    }
+
+    fn parts(
+        &self,
+        param: Option<UnitParam>,
         at: &ProgramTime,
         span: f64,
         inputs: &[Option<f64>],
         depths: &DepthSnapshot,
         limit: Limit,
-    ) -> Option<f64> {
+    ) -> Parts {
         let circular = param.filter(|p| p.is_circular());
-        let base = self
+        let automation = self
             .automation
             .as_ref()
             .and_then(|c| automation_at(c.as_ref(), at.beat.get(), limit, circular))
-            .filter(|v| v.is_finite())
-            .or(knob)?;
+            .filter(|v| v.is_finite());
+        let mut offset = -0.0f64;
+        if span.is_finite() {
+            for l in self.layers.iter() {
+                if let Some(o) = l.offset(at, span, limit, self.amount_of(l.id, l.amount, depths)) {
+                    offset += o;
+                }
+            }
+            for (k, l) in self.inputs.iter().enumerate() {
+                if let Some(x) = inputs.get(k).copied().flatten() {
+                    offset += self.amount_of(l.id, l.amount, depths).offset(x, span);
+                }
+            }
+        }
+        Parts { automation, offset }
+    }
+
+    /// The value of `parts`: the automation where it has one, else `knob`,
+    /// plus the offset; `None` with neither. A span that is not finite leaves
+    /// the base alone, unwrapped; a circular `param` wraps the sum.
+    fn combine(
+        parts: Parts,
+        param: Option<UnitParam>,
+        knob: Option<f64>,
+        span: f64,
+    ) -> Option<f64> {
+        let base = parts.automation.or(knob)?;
         if !span.is_finite() {
             return Some(base);
         }
-        let mut acc = -0.0f64;
-        for l in self.layers.iter() {
-            if let Some(o) = l.offset(at, span, limit, self.amount_of(l.id, l.amount, depths)) {
-                acc += o;
-            }
-        }
-        for (k, l) in self.inputs.iter().enumerate() {
-            if let Some(x) = inputs.get(k).copied().flatten() {
-                acc += self.amount_of(l.id, l.amount, depths).offset(x, span);
-            }
-        }
-        let sum = base + acc;
-        Some(circular.map_or(sum, |_| Azimuth::new(sum).wrap().get()))
+        let sum = base + parts.offset;
+        Some(
+            param
+                .filter(|p| p.is_circular())
+                .map_or(sum, |_| Azimuth::new(sum).wrap().get()),
+        )
     }
 
     /// The next corner strictly after `at` on each clock: the earliest of
@@ -821,6 +865,22 @@ impl ControlProgram {
         }
         out
     }
+}
+
+/// The two parts a [`ControlProgram`]'s value sums at one time, in the
+/// target's own units (a span-scaled offset is in the target's range, not
+/// [`Normalized`]).
+///
+/// The value is `automation.or(knob)? + offset`, wrapped for a circular
+/// param; a lane that carries the base itself adds `offset` to it.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Parts {
+    /// The automation curve's value at the time, `None` with no curve or a
+    /// curve that has no finite value there.
+    pub automation: Option<f64>,
+    /// Every layer's offset then every input's, scaled by the span and summed
+    /// in `f64` from `-0.0` in id order; `-0.0` when the span is not finite.
+    pub offset: f64,
 }
 
 /// Which side of a time a value is read from.

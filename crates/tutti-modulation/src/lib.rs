@@ -115,8 +115,8 @@ pub use compile::{
 pub use curve::{Curve, CurveSegment};
 pub use program::{
     Amount, ControlProgram, ControlProgramBuilder, Corners, DepthBy, DepthSnapshot, InputLayer,
-    Layer, LayerClock, LayerId, MAX_LANE_DEPTHS, MAX_LANE_INPUTS, MAX_LANE_LAYERS, PeriodPoint,
-    ProgramError, ProgramTime, RateAnchor, SourceId, Waveform,
+    Layer, LayerClock, LayerId, MAX_LANE_DEPTHS, MAX_LANE_INPUTS, MAX_LANE_LAYERS, Parts,
+    PeriodPoint, ProgramError, ProgramTime, RateAnchor, SourceId, Waveform,
 };
 pub use shape::{LfoShape, Polarity, shape};
 pub use source::{CONTROL_GRID, ControlSource, Leg, LevelFollower, NoteAdsr, PlayGrid};
