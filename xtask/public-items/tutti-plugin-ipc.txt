@@ -23,6 +23,7 @@ fn client::audio::AudioBridge::block_counts
 fn client::audio::AudioBridge::current_preset
 fn client::audio::AudioBridge::dropped_midi_cell
 fn client::audio::AudioBridge::dropped_parameter_events
+fn client::audio::AudioBridge::duplicate_asks
 fn client::audio::AudioBridge::is_crashed
 fn client::audio::AudioBridge::load_preset
 fn client::audio::AudioBridge::load_state
@@ -139,6 +140,7 @@ fn transport::shm::slab::SlabWriter::write
 fn transport::sys::unix::broker_pair
 fn transport::sys::windows::broker_pair
 struct client::audio::AudioBridge
+struct client::audio::DuplicateAsks
 struct client::audio::channels::Replies
 struct client::audio::payload_pool::PayloadPool
 struct client::audio::thread::IpcThread

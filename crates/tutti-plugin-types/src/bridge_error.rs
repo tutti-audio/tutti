@@ -15,7 +15,7 @@ use thiserror::Error;
 use tutti_buffers::FloatWidth;
 
 use crate::{
-    EditorError, FrameTooLarge, LoadStage, PluginError, PluginFailure, ResultError,
+    EditorError, FrameTooLarge, LoadStage, PluginError, PluginFailure, PresetError, ResultError,
     SlabAccessError, SlabLayoutError, StateError,
 };
 
@@ -406,6 +406,12 @@ pub enum PluginForkError {
     #[error("the live instance did not hand over its state")]
     SaveState(#[source] StateError),
 
+    /// The live instance did not say which preset it has current — the bridge
+    /// has no answer ([`PresetError::Lost`], `Busy`, `Stalled`), not "no
+    /// preset". Asked before anything is loaded, so this costs no subprocess.
+    #[error("the live instance did not say which preset it has")]
+    CurrentPreset(#[source] PresetError),
+
     /// A fresh instance of the same plugin did not load.
     #[error("a fresh instance at {} did not load", path.display())]
     Load {
@@ -708,6 +714,10 @@ mod tests {
             (
                 Box::new(PluginForkError::SaveState(StateError::Busy)),
                 "bridge is busy",
+            ),
+            (
+                Box::new(PluginForkError::CurrentPreset(PresetError::Busy)),
+                "the request was not sent",
             ),
             (
                 Box::new(PluginForkError::Load {
