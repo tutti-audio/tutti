@@ -252,7 +252,7 @@ where
     /// the host's writes, unless one is queued: the controller hears each
     /// parameter's newest value when the main thread runs, the way the
     /// Processor heard it through a block. A collector that has never run has no
-    /// main thread to tell it: the writes wait for a read, a save or a pump.
+    /// main thread to tell it: the writes wait for the next `editor_idle`.
     fn inform_controller_later(&self) {
         if !self.edits.claim_job() {
             return;
@@ -778,10 +778,12 @@ where
             let param_changes = match instance.control() {
                 Some(control) => {
                     control.editor_idle(main);
-                    // The values the graph drove, which no host write told the
-                    // controller of: the plugin's editor shows what it runs.
+                    // The host writes no job told the controller of (made before
+                    // the collector first ran), then the values the graph drove:
+                    // the plugin's editor shows what it runs.
                     if let Some(writes) = instance.writes() {
-                        for (id, value) in self.edits.take_driven() {
+                        let told = self.edits.take_inform();
+                        for (id, value) in told.into_iter().chain(self.edits.take_driven()) {
                             writes.inform_controller(main, id, value);
                         }
                     }
@@ -907,6 +909,64 @@ mod inform_tests {
         drop(held);
         collector.run(main_thread());
         assert_eq!(informs(&fake), [(one, 0.25)]);
+    }
+
+    /// **A write made before the main thread has ever run is told to the
+    /// controller by the first tick that runs after it**, not left until
+    /// another write comes.
+    #[test]
+    fn a_write_made_before_the_first_pump_reaches_the_controller_at_the_next_tick() {
+        let (collector, work) = MainWork::new();
+        let (fake, loaded) = FakePlugin::new();
+        let id = ParamId::new(1);
+        fake.declare(&[(id, false)]);
+        let main = main_thread();
+        let wiring = tutti_plugin_types::Driven::wiring(&loaded, main);
+        let descriptor = loaded.info().clone();
+        let prepare = Prepare::new(
+            tutti_units::SampleRate::SR_48K,
+            MaxBlock::new(tutti_plugin_types::Samples::new(64)).expect("a block"),
+        );
+        let Ok(activation) = loaded.activate(main, prepare) else {
+            panic!("the fake activates");
+        };
+        let client = crate::client_over::<tutti_plugin_types::fake::FakeLoaded, f32>(
+            activation,
+            prepare,
+            descriptor.clone(),
+            &wiring,
+            [id],
+            0,
+            None,
+        )
+        .expect("the fake is narrow");
+        let inner = Arc::clone(&client.inner);
+        let (post, _port) = super::super::host_edits::host_edits([id]);
+        let lost = inner.lock().lost_latch();
+        let backend = ControlBackend {
+            lost,
+            refused: tutti_rt::tally(),
+            host_edits: None,
+            inner,
+            param_sink: ParameterChangeSink::new(),
+            edits: post,
+            reporting: Reporting {
+                invalidate: crate::InvalidateSink::new(),
+                transport: crate::TransportSink::new(),
+                settings_only: false,
+            },
+            format: descriptor.class.format_name(),
+            class: descriptor.class,
+            work,
+        };
+
+        backend
+            .set_parameter_value(id, Normalized::of(0.25))
+            .expect("declared");
+        collector.run(main);
+        assert!(informs(&fake).is_empty(), "no job was queued unpumped");
+        backend.editor_idle(main);
+        assert_eq!(informs(&fake), [(id, 0.25)]);
     }
 }
 

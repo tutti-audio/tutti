@@ -292,25 +292,24 @@ fn send_object<A: Attached>(
         .map_err(send_failed)
 }
 
-/// Writes `state` as the answer to request `id`: its `StateReady` frame and the
-/// object that follows it, for the mock servers of the tests that serve over
-/// this transport.
+/// Writes `frame` to `stream` and then `object`, which it announces, for the
+/// mock servers of the tests that serve over this transport (the server's own
+/// writer is its transport's). A frame with no object is written alone.
 ///
 /// # Errors
 ///
-/// The object cannot be made, or a write to the stream fails.
-#[cfg(feature = "testing")]
-pub fn send_state_reply(stream: &ControlStream, id: ReqId, state: &[u8]) -> IpcResult<()> {
-    let object = Blob::create(state)?;
-    let reply = crate::ControlReply::StateReady {
-        len: state.len() as u64,
-        blob: object.wire(),
-        pending: Vec::new(),
-    };
-    write_frame(&mut &*stream, &crate::ControlFrame::Reply { id, reply })?;
-    let _lease = object
-        .send(super::sys::connection(stream))
-        .map_err(send_failed)?;
+/// A write to the stream fails.
+#[cfg(any(test, feature = "testing"))]
+pub fn send_reply(
+    stream: &ControlStream,
+    (frame, object): (crate::ControlFrame, Option<Blob>),
+) -> IpcResult<()> {
+    write_frame(&mut &*stream, &frame)?;
+    if let Some(object) = object {
+        let _lease = object
+            .send(super::sys::connection(stream))
+            .map_err(send_failed)?;
+    }
     Ok(())
 }
 

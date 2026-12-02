@@ -432,19 +432,15 @@ fn mock_listing(
                     reply_control(&served, id, &ControlReply::StateLoaded { error: None })
                 }
                 ControlRequest::SaveState { .. } => match saving.lock().clone() {
-                    Some(bytes) => {
-                        let object = tutti_plugin_ipc_ffi::Blob::create(&bytes).unwrap();
-                        reply_control(
-                            &served,
-                            id,
-                            &ControlReply::StateReady {
-                                len: bytes.len() as u64,
-                                blob: object.wire(),
-                                pending: Vec::new(),
-                            },
-                        );
-                        let _lease = object.send(crate::transport::connection(&served)).unwrap();
-                    }
+                    Some(bytes) => crate::transport::control::send_reply(
+                        &served,
+                        crate::SavedState {
+                            bytes,
+                            pending: Vec::new(),
+                        }
+                        .into_reply(id),
+                    )
+                    .unwrap(),
                     None => reply_control(
                         &served,
                         id,

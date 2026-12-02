@@ -116,6 +116,7 @@ fn protocol::frame::read_frame
 fn protocol::frame::write_frame
 fn protocol::message::Handling::interim
 fn protocol::message::Handling::new
+fn protocol::message::SavedState::into_reply
 fn protocol::process::ProcessAudioData::empty
 fn protocol::shm::SlabLayout::input_channels
 fn protocol::shm::SlabLayout::output_channels
@@ -124,7 +125,7 @@ fn server_watch::ServerWatch::declare
 fn server_watch::ServerWatch::is_dead
 fn server_watch::ServerWatch::new
 fn server_watch::ServerWatch::wait_dead
-fn transport::control::send_state_reply
+fn transport::control::send_reply
 fn transport::shm::slab::AudioSlab::create
 fn transport::shm::slab::AudioSlab::has_input
 fn transport::shm::slab::AudioSlab::has_output

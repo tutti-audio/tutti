@@ -5,7 +5,9 @@
 //! [`ControlReply`] enums over them, and each request's [`Message`] impl. The
 //! table is `envelope.rs`'s, and its row order is the wire's.
 
-use super::envelope::{ControlReply, ControlRequest, Working};
+use super::ReqId;
+use super::envelope::{ControlFrame, ControlReply, ControlRequest, Working};
+use tutti_plugin_ipc_ffi::Blob;
 use tutti_plugin_types::{MainThreadMarker, ServerError, StateError};
 use tutti_units::{Normalized, ParamId};
 
@@ -73,6 +75,33 @@ pub struct SavedState {
     /// The writes the plugin's control holds that no block has applied, read
     /// before the bytes.
     pub pending: Vec<(ParamId, Normalized)>,
+}
+
+impl SavedState {
+    /// The answer to request `id`: a `StateReady` frame stating the writes
+    /// pending, and the object that holds the bytes, which follows it on the
+    /// stream. An object that cannot be made is answered as
+    /// [`ServerError::StateNotShared`], with no object.
+    #[must_use]
+    pub fn into_reply(self, id: ReqId) -> (ControlFrame, Option<Blob>) {
+        match Blob::create(&self.bytes) {
+            Ok(object) => {
+                let reply = ControlReply::StateReady {
+                    len: self.bytes.len() as u64,
+                    blob: object.wire(),
+                    pending: self.pending,
+                };
+                (ControlFrame::Reply { id, reply }, Some(object))
+            }
+            Err(e) => {
+                let error = ServerError::StateNotShared {
+                    reason: e.to_string(),
+                };
+                let reply = ControlReply::Error { error };
+                (ControlFrame::Reply { id, reply }, None)
+            }
+        }
+    }
 }
 
 impl From<SavedState> for Reaction {

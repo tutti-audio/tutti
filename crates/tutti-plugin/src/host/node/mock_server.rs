@@ -242,7 +242,16 @@ fn serve_control(
                 seen.lock().push(Said::Control(ControlRequest::SaveState {
                     state_use: tutti_plugin_types::StateUse::Duplicate,
                 }));
-                if tutti_plugin_ipc::send_state_reply(stream, id, &bytes).is_err() {
+                if tutti_plugin_ipc::send_reply(
+                    stream,
+                    tutti_plugin_ipc::SavedState {
+                        bytes,
+                        pending: Vec::new(),
+                    }
+                    .into_reply(id),
+                )
+                .is_err()
+                {
                     break;
                 }
                 continue;
@@ -259,7 +268,16 @@ fn serve_control(
                 id: Some(PresetId::Number(PRESET)),
             }),
             ControlRequest::SaveState { .. } => {
-                if tutti_plugin_ipc::send_state_reply(stream, id, &STATE).is_err() {
+                if tutti_plugin_ipc::send_reply(
+                    stream,
+                    tutti_plugin_ipc::SavedState {
+                        bytes: STATE.to_vec(),
+                        pending: Vec::new(),
+                    }
+                    .into_reply(id),
+                )
+                .is_err()
+                {
                     break;
                 }
                 None

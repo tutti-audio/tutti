@@ -30,6 +30,11 @@ use tutti_buffers::{Float, Planes, PlanesMut, Sample};
 /// without allocating on the audio thread.
 pub const MAX_BLOCK_CHANNELS: usize = 16;
 
+// A width `check_width` admits has a topology (`ChannelTopology::unassigned` is
+// `None` only above `MAX_CHANNELS`), so a host's bus list never stops at a bus
+// with no topology.
+const _: () = assert!(MAX_BLOCK_CHANNELS <= tutti_buffers::MAX_CHANNELS);
+
 /// A plugin with more than [`MAX_BLOCK_CHANNELS`] channels in a direction.
 ///
 /// A width is refused, never narrowed: a node over a plugin that is handed
