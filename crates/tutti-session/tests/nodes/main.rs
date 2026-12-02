@@ -31,9 +31,9 @@ mod silenced_event;
 // A sampler node the graph adds reads the session's tempo map (doc 020, stage 5).
 #[cfg(feature = "sampler")]
 mod sampler_tempo;
-// A clip is a placed sample that is a graph node (the sampler builder).
+// A placed voice declared in a patch starts on its beat and is as wide as its config says.
 #[cfg(feature = "sampler")]
-mod clip_node;
+mod placed_voice;
 // A stream or a clip opened on the spawner lands in `update()` (doc 030, A5 and A6).
 #[cfg(feature = "sampler")]
 mod sampler_loads;

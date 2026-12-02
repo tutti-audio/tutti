@@ -486,12 +486,12 @@ fn a_gain_that_is_not_finite_is_refused_and_the_voice_keeps_its_gain() {
 
 /// **No public setter or constructor takes a gain that is not finite.** The
 /// source's, the disk voice's and its controls' setters, a
-/// node's constructor and a clip's builder each name `GainError::NotFinite`,
+/// node's and a streamed node's constructors each name `GainError::NotFinite`,
 /// and the one that holds a gain keeps the one it had.
 #[test]
 fn every_gain_entry_refuses_a_gain_that_is_not_finite() {
     use tutti_graph::{IntoNode, NodeParts};
-    use tutti_sampler::{Clip, GainError, VoiceNodeError};
+    use tutti_sampler::{GainError, VoiceNodeError};
     let bad = [f64::NAN, f64::INFINITY, f64::NEG_INFINITY].map(Amplitude::new);
     let half = Amplitude::new(0.5);
 
@@ -515,9 +515,17 @@ fn every_gain_entry_refuses_a_gain_that_is_not_finite() {
             VoiceNodeConfig::free(free_config(ramp()).gain(gain)).err(),
             Some(VoiceNodeError::Gain(GainError::NotFinite))
         );
+        let (_streamer, stream, reader) = streaming(dir.path());
         assert_eq!(
-            Clip::new(ramp()).expect("a clip").gain(gain).err(),
-            Some(GainError::NotFinite)
+            VoiceNodeConfig::streaming(
+                DiskVoice::from_reader(reader, window()),
+                stream,
+                gain,
+                StretchFactor::UNITY,
+                Cents::new(0.0)
+            )
+            .err(),
+            Some(VoiceNodeError::Gain(GainError::NotFinite))
         );
     }
     assert_eq!(source.gain(), half, "the source kept its gain");

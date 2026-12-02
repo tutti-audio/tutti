@@ -118,6 +118,46 @@ pub(super) enum ControlCommand {
 pub(super) struct Asked {
     pub(super) carriage: Carriage,
     pub(super) call: Call,
+    /// An answered request the lane runs straight after this one, before it
+    /// takes another command: the two are one fact on the queue, with nothing
+    /// another producer pushed handled between them.
+    pub(super) then: Option<Box<Asked>>,
+}
+
+impl Asked {
+    /// A request that is one frame each way, answered into `call`.
+    pub(super) fn alone(msg: impl Alone, call: Call) -> Self {
+        Self {
+            carriage: Carriage::Alone(msg.into()),
+            call,
+            then: None,
+        }
+    }
+
+    /// A request whose reply a state's object follows, answered into `call`.
+    pub(super) fn returning_state(msg: impl ReturnsState, call: Call) -> Self {
+        Self {
+            carriage: Carriage::ReturningState(msg.into()),
+            call,
+            then: None,
+        }
+    }
+
+    /// This request, then `next`, run in a row by the lane.
+    pub(super) fn then(self, next: Self) -> Self {
+        Self {
+            then: Some(Box::new(next)),
+            ..self
+        }
+    }
+
+    /// Answers the request and the ones chained after it [`Lost::Busy`].
+    fn refuse(self) {
+        (self.call.done)(Err(Lost::Busy));
+        if let Some(next) = self.then {
+            next.refuse();
+        }
+    }
 }
 
 /// A request with what travels with it or comes with its reply, bound when the
@@ -243,7 +283,7 @@ impl ControlCommand {
 
     /// A request that is one frame each way, answered into `call`.
     pub(super) fn ask(msg: impl Alone, call: Call) -> Self {
-        Self::asked(Carriage::Alone(msg.into()), call)
+        Self::Ask(Box::new(Asked::alone(msg, call)))
     }
 
     /// A request that announces an object, sent with it, answered into `call`.
@@ -260,11 +300,15 @@ impl ControlCommand {
 
     /// A request whose reply a state's object follows, answered into `call`.
     pub(super) fn ask_state(msg: impl ReturnsState, call: Call) -> Self {
-        Self::asked(Carriage::ReturningState(msg.into()), call)
+        Self::Ask(Box::new(Asked::returning_state(msg, call)))
     }
 
     fn asked(carriage: Carriage, call: Call) -> Self {
-        Self::Ask(Box::new(Asked { carriage, call }))
+        Self::Ask(Box::new(Asked {
+            carriage,
+            call,
+            then: None,
+        }))
     }
 
     /// Whether the command has no reply: its caller learns nothing of its fate
@@ -277,7 +321,7 @@ impl ControlCommand {
     /// caller is told it was not sent and not that the plugin died.
     pub(super) fn refuse(self) {
         if let Self::Ask(asked) = self {
-            (asked.call.done)(Err(Lost::Busy));
+            asked.refuse();
         }
     }
 }
