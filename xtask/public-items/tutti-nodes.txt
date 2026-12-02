@@ -188,6 +188,10 @@ fn hysteresis::HysteresisConfig::drive
 fn hysteresis::HysteresisConfig::new
 fn hysteresis::HysteresisConfig::oversampling
 fn hysteresis::HysteresisConfig::saturation
+fn inlet_follow::InletFollowControls::fill
+fn inlet_follow::InletFollowControls::ratio
+fn inlet_follow::InletFollowControls::underruns
+fn inlet_follow::InletFollowNode::bandwidth
 fn karplus_strong::KarplusStrongConfig::decay
 fn karplus_strong::KarplusStrongConfig::frequency
 fn karplus_strong::KarplusStrongConfig::lowest
@@ -405,6 +409,8 @@ struct granular::GranularSource
 struct hysteresis::HysteresisConfig
 struct hysteresis::HysteresisKernel
 struct hysteresis::HysteresisSet
+struct inlet_follow::InletFollowControls
+struct inlet_follow::InletFollowNode
 struct karplus_strong::KarplusStrongConfig
 struct karplus_strong::KarplusStrongKernel
 struct karplus_strong::KarplusStrongSet

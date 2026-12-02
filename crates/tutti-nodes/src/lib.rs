@@ -338,7 +338,9 @@ mod wavetable;
 pub use wavetable::{WavetableConfig, WavetableNode};
 
 mod delay;
+mod inlet_follow;
 pub use delay::{DelayConfig, DelayKernel, DelayNode, DelaySet};
+pub use inlet_follow::{InletFollowControls, InletFollowNode};
 // `InterpolationMode`, the routing, the channel times and the controls are in `DelayConfig`'s
 // signatures, and a refusal is a `DelayLayoutError`; the ring itself (`DelayLine`) is
 // `tutti-dsp`'s only.
