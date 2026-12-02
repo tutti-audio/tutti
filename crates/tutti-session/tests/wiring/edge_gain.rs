@@ -114,8 +114,9 @@ fn all_are(block: &[f32], want: f32) -> bool {
     block.iter().all(|x| x.to_bits() == want.to_bits())
 }
 
-/// A wire's gain is its weight in the sum, wherever the wire ends (a sink, the main bus, one main channel): a plain
-/// wire is the plain sum; declaring a gain is structural (one plan) and gives
+/// A wire's gain is its weight in the sum, wherever the wire ends (a sink, the
+/// main bus, one main channel): a plain wire is the plain sum; declaring a
+/// gain is structural (one plan) and gives
 /// the weighted fold; changing the declared gain is a control (no plan) and the
 /// render follows; declaring the wire plain again is structural and gives the
 /// plain sum.
