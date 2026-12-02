@@ -10,7 +10,7 @@ use std::ops::Range;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tutti_buffers::ChannelLayout;
-use tutti_buffers::{Float, ReadsAs, Wave};
+use tutti_buffers::{AnyWave, Float, ReadsAs, Wave, WrongFormat};
 use tutti_graph::{
     Cx, FadeLaw, HostValues, Initials, IntoNode, Io, Node, NodeConfig, NodeParts, ParamNode,
     ParamSet, Prepare, Shape, Status, param_parts,
@@ -223,24 +223,24 @@ impl<F: Float> MemorySourceConfig<F> {
     /// [`PlaceError`] for a wave with a channel no speaker names (a second LFE, a wide
     /// or high speaker), or one the frame has no place for, and for a width the
     /// sampler cannot run a voice at ([`voice_width`](crate::voice_width)).
+    ///
+    /// A float wave of another width is the caller's to state, with
+    /// `Wave::<f64>::from(&wave)` to widen or `wave.map(|x| x as f32)` to narrow:
+    ///
+    /// ```compile_fail
+    /// use std::sync::Arc;
+    /// use tutti_buffers::{ChannelLayout, Wave};
+    /// use tutti_sampler::MemorySourceConfig;
+    /// use tutti_units::SampleRate;
+    ///
+    /// let wide = Arc::new(Wave::<f64>::new(1, SampleRate::SR_48K));
+    /// let _config = MemorySourceConfig::<f32>::new(wide, ChannelLayout::MONO);
+    /// ```
     pub fn new<S: ReadsAs<F>>(
         wave: Arc<Wave<S>>,
         channels: impl Into<ChannelLayout>,
     ) -> Result<Self, PlaceError> {
-        Self::over(wave, channels)
-    }
-
-    /// This config's wave placed into `channels` wide: [`new`](Self::new) over
-    /// the same wave, with the default values.
-    pub(crate) fn at_width(&self, channels: impl Into<ChannelLayout>) -> Result<Self, PlaceError> {
-        Self::over(Arc::clone(&self.wave), channels)
-    }
-
-    /// [`new`](Self::new) over a wave already held as a [`ResidentWave`].
-    fn over(
-        wave: Arc<dyn ResidentWave<F>>,
-        channels: impl Into<ChannelLayout>,
-    ) -> Result<Self, PlaceError> {
+        let wave: Arc<dyn ResidentWave<F>> = wave;
         let channels = crate::voice_width(channels.into())?;
         let place = wave.place(channels)?;
         Ok(Self {
@@ -282,6 +282,51 @@ impl<F: Float> MemorySourceConfig<F> {
     pub fn window(mut self, window: VoiceWindow) -> Self {
         self.window = Some(window);
         self
+    }
+}
+
+/// A config over a whole wave at the wave's own width: [`MemorySourceConfig::new`] with
+/// the width the wave has (as the sampler runs it, [`voice_width`](crate::voice_width)).
+///
+/// # Errors
+///
+/// [`PlaceError`] as [`new`](MemorySourceConfig::new) gives it.
+impl<F: Float, S: ReadsAs<F>> TryFrom<Arc<Wave<S>>> for MemorySourceConfig<F> {
+    type Error = PlaceError;
+
+    fn try_from(wave: Arc<Wave<S>>) -> Result<Self, PlaceError> {
+        let width = crate::voice_width(ChannelLayout::clamped(wave.channels()))?;
+        Self::new(wave, width)
+    }
+}
+
+/// A config over a wave whose format was chosen at run time, such as a decoded file's:
+/// the wave in its own format, at its own width.
+///
+/// The format is `F`'s own or `i16`, `I24` or `i32` ([`ReadsAs`]); a float wave of `F`'s
+/// format is moved into an `Arc` without a copy.
+///
+/// # Errors
+///
+/// [`PlaceError::Format`] for any other format (the float of the other width, `i8`, an
+/// offset-binary format), and the [`Arc`] conversion's errors.
+impl<F: crate::SamplerFloat> TryFrom<AnyWave> for MemorySourceConfig<F> {
+    type Error = PlaceError;
+
+    fn try_from(any: AnyWave) -> Result<Self, PlaceError> {
+        match any {
+            AnyWave::I16(w) => Self::try_from(Arc::new(w)),
+            AnyWave::I24(w) => Self::try_from(Arc::new(w)),
+            AnyWave::I32(w) => Self::try_from(Arc::new(w)),
+            other if other.format() == F::FORMAT => {
+                Self::try_from(Arc::new(other.into_wave::<F>()))
+            }
+            other => Err(WrongFormat {
+                expected: F::FORMAT,
+                found: other.format(),
+            }
+            .into()),
+        }
     }
 }
 

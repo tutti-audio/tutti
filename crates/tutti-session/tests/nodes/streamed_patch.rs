@@ -4,12 +4,44 @@
 use crate::offline::offline_48k;
 use tutti_buffers::{ChannelLayout, InterleavedMut};
 use tutti_platform::Instant;
-use tutti_sampler::{DiskVoice, StreamPhase, StreamStart, VoiceNodeConfig, VoiceWindow};
-use tutti_session::{ConnectError, MainOutput, Mention, NodeDecl, PatchError, Session, WireStart};
+use tutti_sampler::{
+    DiskVoice, StreamHandle, StreamPhase, StreamReader, StreamStart, VoiceDrive, VoiceNode,
+    VoiceNodeConfig, VoiceWindow,
+};
+use tutti_session::{
+    ConnectError, Key, MainOutput, Mention, NodeDecl, PatchError, Session, WireStart,
+};
 use tutti_units::{Amplitude, Beat, Cents, StretchFactor};
 
 /// Every frame of the file the voice streams.
 const LEVEL: f32 = 0.25;
+
+/// The streamed voice's config over a `stream` the session applied and its `reader`, at unit
+/// gain, playing from `window`.
+pub(crate) fn streamed_config<F: tutti_sampler::SamplerFloat>(
+    reader: StreamReader<F>,
+    stream: StreamHandle<F>,
+    window: VoiceWindow,
+) -> VoiceNodeConfig<F, tutti_sampler::Streamed> {
+    VoiceNodeConfig::streaming(
+        DiskVoice::from_reader(reader, window),
+        stream,
+        Amplitude::new(1.0),
+        StretchFactor::UNITY,
+        Cents::new(0.0),
+    )
+    .expect("a finite gain and a width the sampler runs")
+}
+
+/// `config` declared in `s` as a node of its own, and the node's key.
+pub(crate) fn declared<D: VoiceDrive>(
+    s: &mut Session,
+    config: VoiceNodeConfig<f32, D>,
+) -> Key<VoiceNode<f32>> {
+    s.patch(NodeDecl::new("voice", config)).expect("declares");
+    s.key::<VoiceNodeConfig<f32, D>>(&"voice")
+        .expect("declared")
+}
 
 /// The streamed voice's config over a file of constant `LEVEL`, with its stream
 /// primed.
@@ -30,14 +62,7 @@ fn voice(s: &mut Session, dir: &std::path::Path) -> VoiceNodeConfig<f32, tutti_s
         StreamPhase::Opening,
         "the ring primes"
     );
-    VoiceNodeConfig::streaming(
-        DiskVoice::from_reader(reader, VoiceWindow::from(Beat::new(0.0))),
-        stream,
-        Amplitude::new(1.0),
-        StretchFactor::UNITY,
-        Cents::new(0.0),
-    )
-    .expect("a finite gain and a width the sampler runs")
+    streamed_config(reader, stream, VoiceWindow::from(Beat::new(0.0)))
 }
 
 /// The loudest sample of `frames` stereo frames the session renders.

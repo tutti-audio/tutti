@@ -98,8 +98,8 @@
 //! ## Sample format
 //!
 //! Every voice type is generic over the graph's float format, `f32` by default
-//! (`MemorySource<F>`, `DiskVoice<F>`, `Voice<F>`, `VoicePool<F>`, `VoiceNode<F>`,
-//! `Clip<F>`), and plays in a graph of that format; a disk voice's stream is
+//! (`MemorySource<F>`, `DiskVoice<F>`, `Voice<F>`, `VoicePool<F>`, `VoiceNode<F>`),
+//! and plays in a graph of that format; a disk voice's stream is
 //! opened by a [`DiskStreamer`] of the same format. Playback controls (speed,
 //! stretch factor, gain) are `f64` units whatever the format; a stretched
 //! voice's vocoder runs in the graph's format too.
@@ -139,7 +139,6 @@
 //!   [`VoiceNodeControls`]: the graph nodes that play voices, and their
 //!   control-thread handles (a pool's controls are the table's published entry; a
 //!   node's controls own the disk stream that feeds it).
-//! - [`Clip`]: one sample placed on the timeline, resident or streamed.
 //! - [`Loop`]: the one checked loop every tier takes.
 //! - `probe`: the header probe that informs a caller's tier choice (the
 //!   sampler never decides the tier on its own).
@@ -155,8 +154,6 @@
     )
 )]
 
-mod clip;
-pub use clip::Clip;
 mod error;
 pub use error::{PlaceError, StreamerStartError};
 
