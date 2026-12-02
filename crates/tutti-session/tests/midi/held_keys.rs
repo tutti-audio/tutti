@@ -1,13 +1,11 @@
-//! A held key and a rewire through the session: `Midi::retarget` and
-//! `Midi::set_routes` (whose compile `unroute` shares) change a sink's feed in
-//! a commit, and the sink that loses the feed hears the note end. The one that
+//! A held key and a rewire through the session: `Midi::retarget` and a patch's
+//! `MidiRoutes` change a sink's feed in a commit, and the sink that loses the feed hears the note end. The one that
 //! gains it hears the later off of a note it never started, which ends nothing.
 
-use crate::common::{Mail, Seen, Src, blocks, offline, tap_decls, tap_key, taps};
-use crate::declared::node_key;
-use tutti_graph::{Cx, Event, ForkByClone, Io, Node, Offset, Prepare, Shape, Status};
-use tutti_midi_runtime::{MidiInputPorts, TimedMidiEvent};
-use tutti_session::{MidiRouteRule, NodeDecl, Offline, Session};
+use crate::common::{GroupSrc, Mail, Seen, Src, blocks, offline, tap_decls_hearing, taps};
+use tutti_graph::ForkByClone;
+use tutti_midi_runtime::TimedMidiEvent;
+use tutti_session::{Graph, Mention, MidiRouteRule, MidiRoutes, NodeDecl, Session};
 use tutti_ump::{Message, MidiChannel, MidiGroup, NoteNumber, NoteVelocity, Ump, Voice2};
 use tutti_units::{Beat, BeatDuration};
 
@@ -78,29 +76,37 @@ fn retarget_with_a_held_clip_note() {
     );
 }
 
-/// The host's routes move a held key from one sink to another, then to none.
+/// Declares the taps "a" and "b" over what they heard, and "src" mailing `mail`,
+/// with `routes`: a patch declares the whole graph.
+fn declare(
+    s: &mut Session,
+    src: impl tutti_session::IntoPatch<&'static str, Graph>,
+    [a, b]: [&Seen; 2],
+    routes: impl tutti_session::IntoPatch<&'static str, Graph>,
+) {
+    let d = tap_decls_hearing([("a", a), ("b", b)]);
+    s.patch((d, src, routes)).expect("patches");
+}
+
+/// The routes of the node "src": every rule of `to` goes to the target it names.
+fn from_src(to: &'static str) -> MidiRoutes<&'static str> {
+    MidiRoutes::from(Mention::new("src")).rule(MidiRouteRule::new().to(to))
+}
+
+/// A patch's routes move a held key from one sink to another, then to none.
 #[test]
-fn set_routes_with_a_held_key() {
+fn a_patch_that_moves_the_routes_moves_a_held_key() {
     let mut s = offline();
     let mail = Mail::default();
-    let (mut d, [a_seen, b_seen]) = tap_decls(["a", "b"]);
-    d.extend([NodeDecl::new("src", ForkByClone(Src(mail.clone())))]);
-    s.patch(d).expect("patches");
-    let src = node_key::<Offline, Src>(&s, "src");
-    let [a, b] = ["a", "b"].map(|name| tap_key(&s, name));
-    let resolve = |k: u8| match k {
-        1 => Some(a),
-        2 => Some(b),
-        _ => None,
-    };
-    let to = |k: u8| [MidiRouteRule::<u8>::new().to(k)];
-    s.midi().set_routes(src, &to(1), None, resolve).unwrap();
+    let src = || NodeDecl::new("src", ForkByClone(Src(mail.clone())));
+    let (a_seen, b_seen) = (Seen::new(), Seen::new());
+    declare(&mut s, src(), [&a_seen, &b_seen], from_src("a"));
     let _ = s.update();
     mail.lock().unwrap().push([0x2090_3c64, 0, 0, 0]);
     blocks(&mut s, 2);
     assert_eq!(ons(&a_seen), 1);
 
-    s.midi().set_routes(src, &to(2), None, resolve).unwrap();
+    declare(&mut s, src(), [&a_seen, &b_seen], from_src("b"));
     let _ = s.update();
     blocks(&mut s, 2);
     assert_eq!(offs(&a_seen), 1, "A is told the note ended");
@@ -113,51 +119,12 @@ fn set_routes_with_a_held_key() {
     mail.lock().unwrap().push([0x2090_3d64, 0, 0, 0]);
     blocks(&mut s, 2);
     assert_eq!(ons(&b_seen), 1);
-    s.midi()
-        .set_routes(src, &[] as &[MidiRouteRule<u8>], None, resolve)
-        .unwrap();
+    declare(&mut s, src(), [&a_seen, &b_seen], None::<MidiRoutes<_>>);
     let _ = s.update();
     blocks(&mut s, 2);
     assert_eq!(offs(&b_seen), 2, "B is told when the routes go");
 }
 
-/// Stands in for a hardware input that hears Groups 1 and 2: sends each packet
-/// it is mailed out of the port its address names.
-#[derive(Clone)]
-struct GroupSrc(Mail, MidiInputPorts);
-
-impl PartialEq for GroupSrc {
-    fn eq(&self, other: &Self) -> bool {
-        self.0.ptr_eq(&other.0) && self.1 == other.1
-    }
-}
-
-impl GroupSrc {
-    fn new(mail: Mail, ports: MidiInputPorts) -> Self {
-        Self(mail, ports)
-    }
-    fn declared(ports: MidiInputPorts) -> Shape {
-        Shape::EMPTY.events(0, ports.count())
-    }
-}
-impl Node for GroupSrc {
-    fn shape(&self) -> Shape {
-        Self::declared(self.1)
-    }
-    fn prepare(&mut self, _: &Prepare) {}
-    fn process(&mut self, _: &Cx<'_>, mut io: Io<'_>) -> Status {
-        for w in self.0.lock().unwrap().drain(..) {
-            let ump = Ump(w);
-            let port = self
-                .1
-                .output_of(&Self::declared(self.1), &ump)
-                .expect("a Group the node hears");
-            let _ = io.event_out(port).push(Event::midi(Offset::ZERO, ump));
-        }
-        Status::Modified
-    }
-    fn reset(&mut self) {}
-}
 /// **A route by Group, cut with two notes held across it, hears one Note Off for
 /// each at offset 0 of the next block, and then nothing.** Group 2's channel 0
 /// reaches `A`; Group 1's reaches nobody (a note of Group 1 is not heard).
@@ -173,19 +140,11 @@ fn a_group_route_cut_with_keys_held_ends_them_at_the_next_block_then_nothing() {
         .expect("builds");
     let ports = tutti_midi_runtime::MidiInputPorts::through(MidiGroup::of(1));
     let mail = Mail::default();
-    let (mut d, [a_seen]) = tap_decls(["a"]);
-    d.extend([NodeDecl::new(
-        "src",
-        ForkByClone(GroupSrc::new(mail.clone(), ports)),
-    )]);
-    s.patch(d).expect("patches");
-    let src = node_key::<Offline, GroupSrc>(&s, "src");
-    let a = tap_key(&s, "a");
-    let resolve = |k: u8| (k == 1).then_some(a);
-    let by_group_2 = [MidiRouteRule::<u8>::new().in_group(MidiGroup::of(1)).to(1)];
-    s.midi()
-        .set_routes(src, &by_group_2, None, resolve)
-        .unwrap();
+    let src = || NodeDecl::new("src", ForkByClone(GroupSrc::new(mail.clone(), ports)));
+    let (a_seen, b_seen) = (Seen::new(), Seen::new());
+    let by_group_2 = MidiRoutes::from(Mention::new("src"))
+        .rule(MidiRouteRule::new().in_group(MidiGroup::of(1)).to("a"));
+    declare(&mut s, src(), [&a_seen, &b_seen], by_group_2);
     let _ = s.update();
     {
         let mut mail = mail.lock().unwrap();
@@ -200,9 +159,7 @@ fn a_group_route_cut_with_keys_held_ends_them_at_the_next_block_then_nothing() {
         "Group 2's two keys went down, Group 1's did not"
     );
 
-    s.midi()
-        .set_routes(src, &[] as &[MidiRouteRule<u8>], None, resolve)
-        .unwrap();
+    declare(&mut s, src(), [&a_seen, &b_seen], None::<MidiRoutes<_>>);
     let _ = s.update();
     blocks(&mut s, 4);
     let offs_seen: Vec<u64> = a_seen

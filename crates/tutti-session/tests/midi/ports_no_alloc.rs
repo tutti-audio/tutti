@@ -13,7 +13,7 @@ use tutti_fixtures::midi;
 use tutti_graph::{Cx, ForkByClone, Io, Node, Prepare, Shape, Status};
 use tutti_midi_device::EndpointId;
 use tutti_midi_hardware::test_support::{FakeBackend, persistent_endpoint};
-use tutti_session::{MidiRouteRule, NodeDecl, Session};
+use tutti_session::{MidiRouteRule, MidiRoutes, NodeDecl, Session};
 use tutti_ump::MidiChannel;
 
 /// A stand-in synth that counts the events it takes and keeps none (the common
@@ -60,14 +60,11 @@ fn an_input_and_an_output_port_render_without_allocating() {
         .expect("builds");
     let _ = s.update();
     let heard = Arc::new(AtomicUsize::new(0));
-    s.patch(NodeDecl::new(
-        "synth",
-        ForkByClone(Sink(Arc::clone(&heard))),
+    s.patch((
+        NodeDecl::new("synth", ForkByClone(Sink(Arc::clone(&heard)))),
+        MidiRoutes::every_input().rule(MidiRouteRule::new().to("synth")),
     ))
     .expect("patches");
-    s.midi()
-        .route(MidiRouteRule::new().to("synth"))
-        .expect("routes");
     let list = s.midi().devices();
     let _input = s.open_input(list[0].clone()).expect("opens");
     let _output = s.open_output(list[1].clone()).expect("opens");

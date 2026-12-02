@@ -18,12 +18,12 @@ use tutti_midi_hardware::{ChannelCount, InputFault};
 use tutti_session::Peer as _;
 use tutti_session::Resource as _;
 use tutti_session::{
-    ChannelProfile, ListedProfile, MidiInput, MidiRouteRule, PeerError, PeerEvent, ReportPeer,
-    ResourceFact, Session, SessionEvent, SwitchRefusal,
+    ChannelProfile, ListedProfile, MidiInput, PeerError, PeerEvent, ReportPeer, ResourceFact,
+    Session, SessionEvent, SwitchRefusal,
 };
 use tutti_ump::{DeviceIdentity, ManufacturerId, Message, MidiGroup, U7, Voice2};
 
-use crate::common::{Seen, blocks, play, tap};
+use crate::common::{Seen, blocks, play, routed_tap};
 use crate::midi::{Asked, MpePeer, Reply, connect, hot_plug_session_ci, plug, polled, update_at};
 
 /// A session over a fake OS with one MIDI-CI peer on the input `"wire"`, whose
@@ -57,10 +57,7 @@ impl Wire {
             model: [U7::of(2); 2],
             revision: tutti_ump::SoftwareRevision::from([U7::of(3); 4]),
         });
-        let (synth, seen) = tap(&mut s);
-        s.midi()
-            .route(MidiRouteRule::new().to(synth))
-            .expect("routes");
+        let seen = routed_tap(&mut s);
         plug(&fake, MpePeer::RAW, "Wire", PortDirection::Duplex);
         let _ = s.update();
         let port = connect(&mut s, &["wire"]).remove(0);

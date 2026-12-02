@@ -307,10 +307,15 @@ pub enum PatchError<K> {
     #[cfg(feature = "capture")]
     #[error("{0:?} declares a capture filled at another rate than the graph's")]
     CaptureRate(K),
-    /// A wire names a key that no part of the patch declares.
-    #[error("{0:?} is mentioned by a wire but not declared in the patch")]
+    /// A wire or a MIDI route names a key that no part of the patch declares.
+    #[error("{0:?} is mentioned by a wire or a route but not declared in the patch")]
     Undeclared(K),
-    /// A wire names an end of the session that names no node: a port or a sink
+    /// A source of MIDI routes has two fallbacks, the second named: its
+    /// [`MidiRoutes`](crate::MidiRoutes) hand an unrouted port to two nodes.
+    #[cfg(feature = "midi")]
+    #[error("a route source has two fallbacks, the second {0:?}")]
+    TwoFallbacks(K),
+    /// A wire or a route names an end of the session that names no node: a port or a sink
     /// that is closed or has retired, or a peer that is not established. A wire
     /// declared before the end went stays declared until the next patch, which
     /// refuses it.
@@ -763,9 +768,11 @@ impl<K: AppKey, C: Clock> Session<K, C> {
     /// infinite ([`PatchError::NotFiniteGain`] for a wire's), [`PatchError::UnequalToItself`] for a config whose
     /// [`same_structure`](NodeConfig::same_structure) with itself is false (it
     /// would rebuild on every patch), [`PatchError::Undeclared`] for a wire that names a
-    /// key `patch` does not declare, [`PatchError::NoSuchEnd`] for a wire that
-    /// names an end of the session that names no node, and [`PatchError::Wire`] for a wire the
-    /// declared nodes cannot make; nothing changes. The modulation it declares
+    /// key `patch` does not declare (a MIDI route's target or source too),
+    /// [`PatchError::NoSuchEnd`] for a wire or a route that names an end of the
+    /// session that names no node, [`PatchError::TwoFallbacks`] for a route source
+    /// with two fallbacks, and [`PatchError::Wire`] for a wire the declared nodes
+    /// cannot make (a route's target without an event input included); nothing changes. The modulation it declares
     /// ([`ModulatorDecl`](crate::ModulatorDecl), [`Modulation`](crate::Modulation),
     /// [`RangeDecl`](crate::RangeDecl), [`AutomateDecl`](crate::AutomateDecl)) is
     /// refused the same way: a key no part declares, a second route, range or
@@ -788,6 +795,7 @@ impl<K: AppKey, C: Clock> Session<K, C> {
             carried_wires,
             evaluated,
             mods,
+            routes,
             ..
         } = decide(
             &self.graph,
@@ -856,11 +864,13 @@ impl<K: AppKey, C: Clock> Session<K, C> {
         let mut pinned: BTreeMap<SessionEnd, NodeKey> = wires
             .keys()
             .flat_map(|id| id.ends.session_ends())
+            .chain(routes.session_ends())
             .filter_map(|end| Some((end.clone(), now.node(end)?)))
             .collect();
         let named: BTreeSet<SessionEnd> = wires
             .keys()
             .flat_map(|id| id.ends.session_ends())
+            .chain(routes.session_ends())
             .cloned()
             .collect();
         pinned.extend(kept.held_pins(&now, &named));
@@ -873,6 +883,7 @@ impl<K: AppKey, C: Clock> Session<K, C> {
                 &wires,
                 &kept,
                 &mods,
+                &routes,
                 &derived,
             )
             .map(|cuts| (resolved, cuts))
@@ -954,8 +965,12 @@ impl<K: AppKey, C: Clock> Session<K, C> {
         self.declared = kept;
         // The session's feeds and route rules are keyed too: each key resolves to
         // the node it names now.
-        self.midi
-            .follow_declared(|key| self.declared.get(key, Role::Node), &mut self.graph);
+        self.midi.follow_declared(
+            |key| self.declared.get(key, Role::Node),
+            |end| pinned.get(end).copied(),
+            routes,
+            &mut self.graph,
+        );
         // One call, one gesture: every changed initial lands in one batch.
         self.values
             .set(writes)

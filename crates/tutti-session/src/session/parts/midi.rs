@@ -22,7 +22,7 @@ use crate::builder::{Options, Parts};
 use crate::graph::Graph;
 use crate::midi::{Feeds, KeyNodes, Midi, MidiState};
 use crate::midi_follow::{ClockAction, FollowCx, Placed};
-use crate::patch::PatchFloat;
+use crate::patch::{PatchFloat, RouteDecls};
 use crate::value::{SlotCell, SlotId, ValueTable};
 use crate::{Playhead, TransportHandle};
 
@@ -135,14 +135,19 @@ impl<K: Ord + Clone> MidiPart<K> {
         networks || devices
     }
 
-    /// A patch was applied: every clip and live input follows the node its key
-    /// names now, and the route rules compile onto it.
+    /// A patch was applied: `routes` are the session's route sets, and every
+    /// clip and live input follows the node its key names now, the routes
+    /// compiling onto them with a session end read through `end_of`.
     pub(crate) fn follow_declared<F: Float>(
         &mut self,
         node_of: impl Fn(&K) -> Option<NodeKey>,
+        end_of: impl Fn(&crate::SessionEnd) -> Option<NodeKey>,
+        routes: RouteDecls<K>,
         graph: &mut Graph<F>,
     ) {
-        self.state.follow_declared(&mut self.feeds, node_of, graph);
+        self.feeds.declare_routes(routes.into_sets());
+        self.state
+            .follow_declared(&mut self.feeds, node_of, end_of, graph);
     }
 
     /// `node` left the graph: the clip or live input of the session's own it

@@ -10,7 +10,7 @@ use crate::exec::command::{CommandId, CommandTx, ScheduleError, Scheduled, comma
 use crate::exec::loss::{EventLoss, RING_CAPACITY};
 use crate::exec::{
     Commit, CommitSeq, Crossfade, EDGE_FADE_CAPACITY, ExecLink, FADE_CAPACITY, Participants,
-    QUEUE_CAPACITY, Rendered, Stager,
+    QUEUE_CAPACITY, RETURN_CAPACITY, Rendered, Stager,
 };
 use crate::model::gain::EdgeFade;
 use crate::model::spec::EventInputPort;
@@ -75,7 +75,7 @@ pub(crate) struct EditLink<F: Float> {
 /// and the executor's.
 pub(crate) fn link<F: Float>() -> (EditLink<F>, ExecLink<F>) {
     let (to_executor, queue) = ring::<Box<Commit<F>>>(QUEUE_CAPACITY, Overflow::Refuse);
-    let (back, returned) = ring::<Box<Commit<F>>>(QUEUE_CAPACITY + 1, Overflow::Refuse);
+    let (back, returned) = ring::<Box<Commit<F>>>(RETURN_CAPACITY, Overflow::Refuse);
     let (fade_back, faded) = ring::<Box<Crossfade<F>>>(FADE_CAPACITY, Overflow::Refuse);
     let (losses_tx, losses) = ring::<EventLoss>(RING_CAPACITY, Overflow::Refuse);
     let (edge_fades_tx, edge_fades) =

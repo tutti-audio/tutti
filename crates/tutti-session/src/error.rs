@@ -200,25 +200,14 @@ pub enum ConnectError {
 #[derive(Error, Debug)]
 #[non_exhaustive]
 pub enum MidiError<K> {
-    /// There is no route rule with this id ([`Midi::unroute`](crate::Midi::unroute)):
-    /// removed already, or never added.
-    #[error("no MIDI route {0:?}")]
-    NoSuchRoute(crate::MidiRouteId),
-
     /// A MIDI call named a key that is not declared, or whose node takes no
-    /// MIDI (it has no event input): any `Midi` call that names a target,
-    /// a route rule's or the fallback's included.
+    /// MIDI (it has no event input): any `Midi` call that names a target.
     #[error("{0:?} takes no MIDI: it is not declared, or has no event input")]
     NoEventInput(K),
 
     /// A tap on a MIDI port could not be opened: the port is not in the graph.
     #[error("MIDI tap")]
     Tap(#[source] tutti_graph::MissingSource),
-
-    /// A route source ([`Midi::set_routes`](crate::Midi::set_routes)) that is not in
-    /// the graph or has no event output.
-    #[error("{0:?} is not in the graph or has no event output")]
-    NotAnInput(tutti_graph::NodeKey),
 
     /// A follower's input names no node of the session: the port is closed, or the
     /// peer is not established.
@@ -290,36 +279,6 @@ pub enum MidiError<K> {
     #[cfg(feature = "midi-network")]
     #[error("the network socket")]
     NetworkSocket(#[from] std::io::Error),
-
-    /// The hardware input's routes have one declarer: the session's own
-    /// (`Midi::route`, `Midi::set_route_fallback`) or a host's
-    /// (`Midi::set_routes`), not both at once.
-    #[error(
-        "the MIDI routes are declared by {0}; clear those before declaring \
-         them the other way"
-    )]
-    TwoRouteDeclarers(RouteDeclarer),
-}
-
-/// Who holds the hardware input's routes when the other declarer is refused
-/// ([`MidiError::TwoRouteDeclarers`]).
-#[cfg(feature = "midi")]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum RouteDeclarer {
-    /// The session's own rules: `Midi::route` and `Midi::set_route_fallback`.
-    Session,
-    /// A host's whole table: `Midi::set_routes`.
-    Host,
-}
-
-#[cfg(feature = "midi")]
-impl std::fmt::Display for RouteDeclarer {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(match self {
-            Self::Session => "the session's own `route`",
-            Self::Host => "a host's `set_routes`",
-        })
-    }
 }
 
 /// The work tutti keeps pace with on its own thread, which a target that starts none
