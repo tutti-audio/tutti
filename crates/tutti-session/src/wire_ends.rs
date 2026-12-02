@@ -289,7 +289,7 @@ impl<K: Clone> sealed::start::Sealed<K> for &PluginDecl<K> {
     fn start(self) -> (Chain<K>, OutputEnd<K, MainBusWire>) {
         (
             Chain::empty(),
-            OutputEnd::of(Owner::App(self.key().clone()), Out::Main),
+            OutputEnd::of(Owner::App(self.key().clone()), ()),
         )
     }
 }
