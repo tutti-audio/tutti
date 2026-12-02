@@ -293,24 +293,15 @@ fn send_object<A: Attached>(
 }
 
 /// Writes `frame` to `stream` and then `object`, which it announces, for the
-/// mock servers of the tests that serve over this transport (the server's own
-/// writer is its transport's). A frame with no object is written alone.
+/// mock servers of the tests that serve over this transport: the server writes
+/// through its transport's writer hold, and this is the raw-stream write of a
+/// mock that has no transport. A frame with no object is written alone.
 ///
 /// # Errors
 ///
 /// A write to the stream fails.
-#[cfg(feature = "testing")]
-pub fn send_reply(
-    stream: &ControlStream,
-    reply: (crate::ControlFrame, Option<Blob>),
-) -> IpcResult<()> {
-    write_reply(stream, reply)
-}
-
-/// [`send_reply`]'s body, which this crate's own tests call without the
-/// `testing` feature.
 #[cfg(any(test, feature = "testing"))]
-pub(crate) fn write_reply(
+pub fn send_reply(
     stream: &ControlStream,
     (frame, object): (crate::ControlFrame, Option<Blob>),
 ) -> IpcResult<()> {

@@ -432,7 +432,7 @@ fn mock_listing(
                     reply_control(&served, id, &ControlReply::StateLoaded { error: None })
                 }
                 ControlRequest::SaveState { .. } => match saving.lock().clone() {
-                    Some(bytes) => crate::transport::control::write_reply(
+                    Some(bytes) => crate::send_reply(
                         &served,
                         crate::SavedState {
                             bytes,
