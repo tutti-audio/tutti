@@ -293,6 +293,11 @@ impl ServedFork {
         // strong reference, and a live node torn down before this call is
         // `LiveGone`.
         let live = self.bridge.upgrade().ok_or(PluginForkError::LiveGone)?;
+        // A plugin known dead at the call refuses here, by name, so no bounce
+        // starts over it; one that dies after the gather fails at the build.
+        if live.audio().is_crashed() {
+            return Err(PluginForkError::SaveState(StateError::PluginCrashed));
+        }
         // What the live node has delivered, read *before* the save is queued.
         // Each value the record shows was stored (`Release`) after its chunk's
         // `Process` command was pushed, and is read here with `Acquire`, so
@@ -837,6 +842,24 @@ mod tests {
         assert!(matches!(
             lost_build(Features::empty()),
             PluginForkError::SaveState(StateError::PluginCrashed)
+        ));
+    }
+
+    /// A gather over a bridge that has already crashed is refused at the gather
+    /// with the named error: no ask is queued and no bounce starts.
+    #[test]
+    fn a_gather_on_a_crashed_bridge_is_refused_at_the_gather() {
+        let wired = wired_over(rig());
+        tutti_plugin_types::Health::terminate(
+            &wired.controller,
+            tutti_plugin_types::TerminationReason::Hung {
+                blocks: 1,
+                held: Duration::from_secs(1),
+            },
+        );
+        assert!(matches!(
+            wired.source.capture(RenderMode::Realtime),
+            Err(PluginForkError::SaveState(StateError::PluginCrashed))
         ));
     }
 
