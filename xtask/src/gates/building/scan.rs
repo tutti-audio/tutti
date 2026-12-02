@@ -1,10 +1,10 @@
 //! The scan: one file read into its violations.
 
 use super::super::Tree;
-use super::super::buffers::{blocks, item_end, split_top, squash};
 use super::super::lex::{
     blank, find_word_from, ident_at, matching, skipped_library, strip_attrs, test_ranges,
 };
+use super::super::public_scan::{blocks, item_end, split_top, squash};
 use super::Rule;
 use super::crate_of;
 use std::collections::{BTreeMap, BTreeSet};

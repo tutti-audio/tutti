@@ -41,6 +41,7 @@ mod prose;
 mod prose_names;
 mod public_api_counts;
 mod public_items;
+mod public_scan;
 mod range_types;
 mod ratchet;
 mod recipe_lists;

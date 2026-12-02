@@ -56,8 +56,8 @@
 //! named constant, or a coefficient computed in `F` after `F::from_unit` narrowed the
 //! unit (review holds that one).
 
-use super::buffers::{scan_with, squash};
 use super::lex::{blank, find_word_from, line_of, matching, skipped_library, test_ranges, word};
+use super::public_scan::{scan_with, squash};
 use super::ratchet;
 use super::{Report, Tree};
 use std::collections::BTreeMap;
