@@ -2331,7 +2331,6 @@ impl<K: AppKey, F: PatchFloat> Midi<'_, K, F> {
 mod tests {
     use super::*;
     use std::sync::Arc;
-    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Duration;
     use tutti_fixtures::midi;
     use tutti_ump::MessageType;
@@ -2364,21 +2363,17 @@ mod tests {
         assert!(u128::from(MIDI_INPUT_INLET_CAPACITY.get()) >= in_a_second);
     }
 
-    /// Counts what reached the wire. Stands in for a real OS endpoint so
-    /// these tests run on every platform.
-    struct CountingSink(Arc<AtomicUsize>);
-    impl tutti_midi_runtime::MidiOut for CountingSink {
-        fn queue_timed(&self, batch: &[tutti_midi_runtime::Outgoing]) -> tutti_midi_runtime::Taken {
-            let events: Vec<tutti_graph::UmpAt> = batch.iter().map(|e| (e.at, e.ump)).collect();
-            self.0.fetch_add(events.len(), Ordering::SeqCst);
-            tutti_midi_runtime::Taken::within(batch, batch.len())
-        }
+    fn out_with_counter(
+        stamping: Stamping,
+    ) -> (UmpOut<HostSink>, Arc<tutti_rt::Mutex<Vec<Vec<UmpAt>>>>) {
+        let log = Arc::new(tutti_rt::Mutex::new(Vec::new()));
+        let sink = HostSink::new(Arc::new(Recording(log.clone())), stamping);
+        (UmpOut::new(sink, SampleRate::SR_48K), log)
     }
 
-    fn out_with_counter(stamping: Stamping) -> (UmpOut<HostSink>, Arc<AtomicUsize>) {
-        let count = Arc::new(AtomicUsize::new(0));
-        let sink = HostSink::new(Arc::new(CountingSink(count.clone())), stamping);
-        (UmpOut::new(sink, SampleRate::SR_48K), count)
+    /// How many events reached the sink, across its batches.
+    fn reached(log: &tutti_rt::Mutex<Vec<Vec<UmpAt>>>) -> usize {
+        log.lock().iter().map(Vec::len).sum()
     }
 
     fn note(offset: usize) -> UmpAt {
@@ -2413,7 +2408,7 @@ mod tests {
         let (mut out, count) = out_with_counter(Stamping::Off);
         out.send_batch(&[note(0), note(1)]);
         assert_eq!(
-            count.load(Ordering::SeqCst),
+            reached(&count),
             2,
             "events must reach the sink with stamping off"
         );
@@ -2431,9 +2426,9 @@ mod tests {
         let (mut out, count) = out_with_counter(Stamping::Jr);
         out.send_batch(&[note(0)]);
         assert!(
-            count.load(Ordering::SeqCst) > 1,
+            reached(&count) > 1,
             "a stamped send carries its JR Timestamp prefix too, got {}",
-            count.load(Ordering::SeqCst)
+            reached(&count)
         );
     }
 
@@ -2443,7 +2438,7 @@ mod tests {
     fn sending_to_an_open_output_refuses_nothing() {
         let (mut out, count) = out_with_counter(Stamping::Off);
         let refused = out.send_frames(&[at(0), at(1)], None);
-        assert_eq!(count.load(Ordering::SeqCst), 2, "both reached the sink");
+        assert_eq!(reached(&count), 2, "both reached the sink");
         assert_eq!(refused, 0, "nothing was dropped");
     }
 

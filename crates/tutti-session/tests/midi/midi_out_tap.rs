@@ -150,7 +150,7 @@ fn a_full_tap_counts_what_it_drops() {
 }
 
 /// **Reopening one tap supersedes that tap's reader and no other's.** Two taps
-/// of a caller's on the clock; after the graph is re-rated, `reopen_event_tap`
+/// of a caller's on the clock; after the graph is re-rated, `reopen_event`
 /// of the first gives a reader on the new rate, and the second's reader is
 /// still fed (`reopen_event_taps` would have replaced it).
 #[test]
@@ -171,7 +171,11 @@ fn reopening_one_tap_leaves_the_others_fed() {
         .unwrap();
     let _ = s.update();
     s.set_sample_rate(SampleRate::SR_44K1).unwrap();
-    let reopened = s.reopen_event_tap(first.id()).expect("the tap is open");
+    let reopened = s
+        .graph()
+        .taps()
+        .reopen_event(first.id())
+        .expect("the tap is open");
     assert_eq!(reopened.rate(), SampleRate::SR_44K1);
     assert_eq!(reopened.id(), first.id());
     first = reopened;

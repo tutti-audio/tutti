@@ -414,3 +414,19 @@ fn a_route_from_a_port_is_its_events_and_a_closed_port_fails_the_patch() {
         "{refused:?}"
     );
 }
+
+/// **`every_input` and a `from` of one input are a union**: a port both name
+/// delivers its event to the target once.
+#[test]
+fn every_input_and_a_from_of_one_input_deliver_once() {
+    let (mut s, fake) = with_device();
+    let seen = Seen::new();
+    let port = open_keys(&mut s);
+    let routes = (
+        MidiRoutes::every_input().rule(MidiRouteRule::new().to("tap")),
+        MidiRoutes::from(&port).rule(MidiRouteRule::new().to("tap")),
+    );
+    patch_tap(&mut s, &seen, routes).unwrap();
+    play_device(&mut s, &fake, &seen);
+    assert_eq!(heard(&seen).len(), 1, "one note, delivered once");
+}

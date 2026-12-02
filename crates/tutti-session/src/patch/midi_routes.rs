@@ -68,7 +68,8 @@ impl<K> sealed::RouteSource<K> for Mention<K> {
 /// `MidiRoutes` of one source are one: their rules are the union, and only one
 /// of them may have a fallback ([`PatchError::TwoFallbacks`]).
 /// [`every_input`](Self::every_input) and a [`from`](Self::from) of one input
-/// are two sources whose feeds add.
+/// name that input twice: their feeds are a union, and an event reaches a
+/// target once.
 ///
 /// A source that closes after the patch reads silence, and a rule whose
 /// target key a later patch drops takes nothing until a patch declares the

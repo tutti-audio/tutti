@@ -702,7 +702,6 @@ fn session::taps::Session::open_heard_tap
 fn session::taps::Session::open_main_output_tap
 fn session::taps::Session::open_meter
 fn session::taps::Session::open_tap
-fn session::taps::Session::reopen_event_tap
 fn session::taps::Session::take_main_output_meter
 fn session::taps::Session::take_reopened
 fn session::transport::Session::beat_now
