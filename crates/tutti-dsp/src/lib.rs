@@ -428,8 +428,6 @@ pub use tremolo::{AutoPan, AutoPanControls, Tremolo, TremoloControls};
 pub use tube_stage::{TubeDrive, TubeDriveError, TubeStage, TubeStageControls};
 pub use viterbi::{BandedTransition, StickyTransition, Transition, sticky_viterbi, viterbi};
 pub use waveguide::{WaveguideBank, WaveguideControls, WaveguidePositions, WaveguideString};
-// `FftFloat` requires `rustfft::FftNum`, and the FFT exchanges `rustfft::num_complex` numbers.
-pub use rustfft;
 pub use waveshape::{
     Antialiasing, SecondOrderShape, ShapeKind, Waveshape, WaveshaperBank, WaveshaperControls,
 };

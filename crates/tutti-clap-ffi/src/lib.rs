@@ -106,8 +106,6 @@ pub use library::{Bundle, DescriptorInfo, LoadError, Stage};
 pub use plugin::PortConfigRequest;
 pub use plugin::{ActivateError, AudioPortInfo, CallError, Plugin, PortKind};
 pub use pool::{GraphPool, PoolHandle, TaskPool};
-// The CLAP ABI types the events and streams carry.
-pub use clap_sys;
 pub use roles::ThreadRoles;
 pub use stream::{InputStream, OutputStream};
 pub use types::{

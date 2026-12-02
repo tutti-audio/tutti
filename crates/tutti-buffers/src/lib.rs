@@ -107,8 +107,6 @@ pub use reads_as::ReadsAs;
 pub use sample::{ByWidth, Float, FloatWidth, NotAFloat, OverFloat, Sample, SampleFormat};
 pub use stereo::StereoPlanes;
 pub use topology::{ChannelTopology, Placement, Speaker, Speakers, TopologyError};
-// `Float` requires `bytemuck::Pod`, so a user's float type names it.
-pub use bytemuck;
 pub use wave::Wave;
 
 #[cfg(test)]

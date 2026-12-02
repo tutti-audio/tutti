@@ -149,10 +149,8 @@ until it is un-parked. `vendor/` is third-party and never restyled.
 - **T15. No leaked foreign types** (`M-DONT-LEAK-TYPES`, `M-FOREIGN-REEXPORTS`):
   a dependency's type in a public signature, field or error ties the crate's
   API to that dependency's versions; tutti's own type stands in (`DecodeError`
-  over symphonia, `CLAUDE.md`), except a public dependency the crate re-exports
-  from its root (`xtask/external-types.txt`, `cargo xtask check-external-types`).
-  An item is re-exported from the crate that defines it, never re-exported from
-  a third party as if it were tutti's.
+  over symphonia, `CLAUDE.md`). An item is re-exported from the crate that
+  defines it, never re-exported from a third party as if it were tutti's.
 - **T16. No glob re-exports, no preludes** (`M-NO-GLOB-REEXPORTS`,
   `M-NO-PRELUDE`; owner, 2026-11-13): a crate root names what it re-exports,
   so the surface is reviewable in one file, and no crate defines a `prelude`.
