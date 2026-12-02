@@ -52,7 +52,7 @@
 //! file instead, turn on `export` and bounce the session: a `Bounce` names a
 //! range and a main output, and optionally stems, and `Session::bounce` renders it
 //! (`examples/headless_export.rs`). `examples/song_bounce.rs` is the whole common
-//! path from one `use tutti::{..}`: a sampler `Clip` into a filter into a
+//! path from one `use tutti::{..}`: a placed sample into a filter into a
 //! reverb, an LFO on the cutoff, `Session::play`, and eight beats bounced to a
 //! WAV, with `?` through the one `tutti::Error`.
 //!
@@ -168,10 +168,6 @@ pub use tutti_units::{
 // The device handle and a device's identity.
 #[cfg(feature = "device")]
 pub use tutti_cpal::{AudioHost, DeviceId};
-
-// The sampler's clip.
-#[cfg(feature = "sampler")]
-pub use tutti_sampler::Clip;
 
 // The sampler nodes `Graph::handle` reaches by key.
 #[cfg(feature = "sampler")]
@@ -669,8 +665,7 @@ pub mod codec {
 }
 
 /// Sample playback (`tutti-sampler`): voices and their loops, the placement
-/// and send errors. The `Clip` an application loads is at the root. Feature
-/// `sampler`.
+/// and send errors. Feature `sampler`.
 #[cfg(feature = "sampler")]
 pub mod sampler {
     pub use tutti_sampler::{

@@ -704,11 +704,11 @@ fn what_cannot_be_armed_is_refused_where_it_is_made() {
     assert!(matches!(wide, TakeError::Width { .. }), "{wide:?}");
 }
 
-/// A take written to a file makes a clip from it. A take into memory or a sink has no file
-/// to make one from: `Recorded::clip` is not there (the doctests of `Recorded`).
+/// A take written to a file makes a placed voice from it. A take into memory or a sink has no file
+/// to make one from: `Recorded::voice` is not there (the doctests of `Recorded`).
 #[cfg(feature = "sampler")]
 #[test]
-fn a_file_take_makes_a_clip() {
+fn a_file_take_makes_a_voice() {
     let dir = tempfile::tempdir().unwrap();
     let mut rig = rig(InputConfig::default(), Samples::new(0));
     rig.step(256);
@@ -722,7 +722,7 @@ fn a_file_take_makes_a_clip() {
             ),
         )
         .expect("armed");
-    let from_file = rig.resolve(take).expect("recorded").clip::<f32>();
+    let from_file = rig.resolve(take).expect("recorded").voice::<f32>();
     assert!(from_file.is_ok(), "{:?}", from_file.err());
 }
 

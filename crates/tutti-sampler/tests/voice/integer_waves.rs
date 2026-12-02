@@ -187,11 +187,11 @@ fn a_reversed_integer_wave_plays_from_its_last_frame() {
 }
 
 /// A decoded wave of a format a float reads (its own width, `i16`, `I24`, `i32`) becomes a
-/// resident clip; any other format is refused naming both formats.
+/// resident source's config; any other format is refused naming both formats.
 #[test]
-fn a_clip_takes_a_decoded_wave_of_a_format_it_reads_and_refuses_the_rest() {
+fn a_config_takes_a_decoded_wave_of_a_format_it_reads_and_refuses_the_rest() {
     use tutti_buffers::{AnyWave, SampleFormat, WrongFormat};
-    use tutti_sampler::{Clip, PlaceError};
+    use tutti_sampler::{MemorySourceConfig, PlaceError};
 
     let any = |format: SampleFormat| -> AnyWave {
         match format {
@@ -210,11 +210,12 @@ fn a_clip_takes_a_decoded_wave_of_a_format_it_reads_and_refuses_the_rest() {
         SampleFormat::I32,
         SampleFormat::F32,
     ] {
-        let clip = Clip::<f32>::try_from(any(format)).expect("a format a float reads");
-        assert!(!clip.is_streamed());
+        MemorySourceConfig::<f32>::try_from(any(format)).expect("a format a float reads");
     }
     for found in [SampleFormat::F64, SampleFormat::I8] {
-        let refused = Clip::<f32>::try_from(any(found)).unwrap_err();
+        let refused = MemorySourceConfig::<f32>::try_from(any(found))
+            .map(|_| ())
+            .unwrap_err();
         assert_eq!(
             refused,
             PlaceError::Format(WrongFormat {
@@ -223,6 +224,35 @@ fn a_clip_takes_a_decoded_wave_of_a_format_it_reads_and_refuses_the_rest() {
             })
         );
     }
+}
+
+/// A config over a wave alone is as wide as the wave: a 5.1 wave is six channels wide, and a
+/// wave with a channel no speaker names is refused with that channel.
+#[test]
+fn a_config_over_a_wave_alone_is_as_wide_as_the_wave_and_refuses_an_unnamed_channel() {
+    use tutti_buffers::{Bed, ChannelTopology, FoldEnd, FoldError, Speaker::*};
+    use tutti_sampler::PlaceError;
+
+    let surround = Wave::<f32>::with_topology(Bed::Surround51.topology(), RATE);
+    let config = MemorySourceConfig::<f32>::try_from(Arc::new(surround)).expect("5.1 places");
+    assert_eq!(
+        MemorySource::from(config).channels(),
+        ChannelLayout::from(6u16)
+    );
+
+    let lfe2 = ChannelTopology::new([FrontLeft, FrontRight, FrontCenter, LowFrequency, Unknown(5)])
+        .expect("a topology");
+    let refused =
+        MemorySourceConfig::<f32>::try_from(Arc::new(Wave::<f32>::with_topology(lfe2, RATE)))
+            .map(|_| ())
+            .unwrap_err();
+    assert_eq!(
+        refused,
+        PlaceError::Fold(FoldError::Unnamed {
+            end: FoldEnd::Source,
+            channel: 4
+        })
+    );
 }
 
 /// A source built over an `f32` wave reads an `i16` wave as `x / 2^15` once it is

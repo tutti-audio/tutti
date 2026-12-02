@@ -382,13 +382,13 @@ struct Shared {
 /// [`ToFile`](tutti_codec::ToFile), the [`Wave`](tutti_buffers::Wave) for a [`ToMemory`](crate::ToMemory),
 /// and `()` for a [`ToSink`](crate::ToSink), which has what it was given.
 ///
-/// Only a take written to a file is a clip: a take into memory or a sink has no file to
+/// Only a take written to a file is a voice: a take into memory or a sink has no file to
 /// read back.
 ///
 /// ```compile_fail,E0599
 /// # use tutti_session::{Recorded, ToMemory};
 /// fn f(done: Recorded<ToMemory>) {
-///     let _ = done.clip::<f32>();
+///     let _ = done.voice::<f32>();
 /// }
 /// ```
 ///
@@ -399,7 +399,7 @@ struct Shared {
 /// where
 ///     S::Error: Send + Sync + 'static,
 /// {
-///     let _ = done.clip::<f32>();
+///     let _ = done.voice::<f32>();
 /// }
 /// ```
 pub struct Recorded<D: Destination<F>, F: FftFloat = f32> {
@@ -487,11 +487,10 @@ impl<D: Destination<F>, F: FftFloat> Recorded<D, F> {
 
 #[cfg(all(feature = "sampler", codec))]
 impl<F: FftFloat> Recorded<tutti_codec::ToFile, F> {
-    /// The take as a clip, in the session's float, that starts where it
-    /// belongs ([`TakePlacement::start_beat`]): add it to the graph, in place of
-    /// the input if you like (`graph.replace(input.node(), done.clip()?)`), and
-    /// a bounce can fork it. Present with the `sampler` feature and a
-    /// `tutti-codec` `decode-*` feature on.
+    /// The take as a placed voice's config, in the session's float, at the wave's
+    /// own width, starting where the take belongs ([`TakePlacement::start_beat`]):
+    /// declare it as a node in a patch, and a bounce can fork it. Present with
+    /// the `sampler` feature and a `tutti-codec` `decode-*` feature on.
     ///
     /// # Errors
     ///
@@ -499,9 +498,18 @@ impl<F: FftFloat> Recorded<tutti_codec::ToFile, F> {
     /// back (a format whose decoder is not built in);
     /// [`Error::Place`](crate::Error::Place) for a wave the sampler cannot
     /// place.
-    pub fn clip<G: tutti_sampler::SamplerFloat>(&self) -> crate::Result<tutti_sampler::Clip<G>> {
+    ///
+    /// # Panics
+    ///
+    /// Never: the source has a window and unity gain, which `VoiceNodeConfig::placed` takes.
+    pub fn voice<G: tutti_sampler::SamplerFloat>(
+        &self,
+    ) -> crate::Result<tutti_sampler::VoiceNodeConfig<G, tutti_sampler::Placed>> {
         let wave = tutti_codec::read_wave::<G>(&self.output.path)?;
-        Ok(tutti_sampler::Clip::new(std::sync::Arc::new(wave))?.at(self.placement.start_beat))
+        let source = tutti_sampler::MemorySourceConfig::try_from(std::sync::Arc::new(wave))?
+            .window(tutti_sampler::VoiceWindow::from(self.placement.start_beat));
+        Ok(tutti_sampler::VoiceNodeConfig::placed(source)
+            .expect("a source with a window and unity gain is placeable"))
     }
 }
 

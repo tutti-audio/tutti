@@ -731,7 +731,6 @@ fn take::Punch::start
 fn take::Punch::until
 fn take::Record::new
 fn take::Record::punch
-fn take::Recorded::clip
 fn take::Recorded::end
 fn take::Recorded::frames
 fn take::Recorded::into_output
@@ -740,6 +739,7 @@ fn take::Recorded::lost
 fn take::Recorded::output
 fn take::Recorded::placement
 fn take::Recorded::start
+fn take::Recorded::voice
 fn take::Session::record
 fn take::Take::finish
 fn take::Take::id
