@@ -1,7 +1,9 @@
-//! The parts an [`InstrumentDecl`](crate::InstrumentDecl) owns beside its node,
-//! which have no app key: the event queue its keys fill, wired to the node's
-//! event input, and the strip after its main pair. The session keeps them by
-//! the instrument's key and lends the keys once ([`Session::take_keys`]).
+//! The parts a played key owns beside its node, which have no app key: the
+//! event queue its keys fill, wired to the node's event input, and the strip
+//! after its main pair. A key is played when its declaration says so
+//! ([`InstrumentDecl`](crate::InstrumentDecl), or
+//! [`PluginDecl::instrument`](crate::PluginDecl::instrument)). The session keeps
+//! the parts by the key and lends the keys once ([`Session::take_keys`]).
 
 use thiserror::Error;
 use tutti_buffers::ChannelTopology;
@@ -15,7 +17,7 @@ use super::Kept;
 use super::wire::Resolved;
 use crate::Graph;
 use crate::patch::PatchFloat;
-use crate::patch::{Built, Fading, Place};
+use crate::patch::{Built, Declaration, Fading, Place};
 use crate::{AnyAssign, AppKey, Clock, Feeder, Key, OutputPort, ReplaceRefused, Session};
 
 /// Who plays an instrument: its keys wait in the session until taken, and a
@@ -126,12 +128,23 @@ impl<K: AppKey, C: Clock> Session<K, C> {
     /// call lends a new pair.
     ///
     /// The keys' life is the instrument's: once a patch no longer declares the
-    /// key, or declares it as another kind of node, a push through them reports
+    /// key, declares it as another kind of node or no longer plays it, a push
+    /// through them reports
     /// [`PushError::Disconnected`](tutti_rt::PushError::Disconnected). A swap of the instrument's own node (another structure) keeps
     /// them, and they play the new node.
     ///
-    /// Live keys are a performance and are not part of a bounce (see
-    /// [`MidiKeys`]).
+    /// Live keys are a performance: a note sent through them plays in the live
+    /// graph and reaches the device output, and **it is not in a bounce**. The
+    /// keys are an event inlet's producer, and an inlet's fork is silent, so a
+    /// bounce of the project renders the instrument with nothing played. Notes
+    /// that belong in an export go through
+    /// [`Midi::play_clip`](crate::Midi::play_clip), a clip on the timeline, which
+    /// a fork plays with its target.
+    ///
+    /// A stamp is a position on the engine's frame clock, which a rate change
+    /// moves to the same wall-clock time: read it with
+    /// [`EventInletWriter::clock`](tutti_graph::EventInletWriter::clock) and send
+    /// for the [`Moment`](tutti_units::Moment) it returns.
     ///
     /// # Errors
     ///
@@ -178,8 +191,8 @@ impl<K: AppKey, C: Clock> Session<K, C> {
         let (queue, writer) = self.graph.open_event_inlet(LIVE_INLET_CAPACITY);
         let writer_view = writer.counts();
         <Graph<C::Float> as Place<BusStripConfig>>::add(&mut self.graph, strip, built);
-        // The queue is the node's instrument feed, as `Session::instrument`'s is:
-        // a live input is refused for the node, and a tap reads the queue.
+        // The queue is the node's instrument feed: a live input is refused for
+        // the node, and a tap reads the queue.
         self.graph
             .set_feed(node, Feeder::Instrument, vec![queue.event_output(0)])
             .expect("an instrument's event input was checked in the plan");
@@ -214,6 +227,43 @@ impl<K: AppKey, C: Clock> Session<K, C> {
         }
         parts.main = main;
         self.join_audio(parts, node);
+    }
+
+    /// Makes the queue and strip of `key`, whose node `node` stays, match
+    /// `declaration`: added when it is played now and was not (`new` is what the
+    /// plan made, `main` the pair the strip reads), taken out when it is not, and
+    /// otherwise joined to `main` when that changed and written the strip's gain
+    /// when it differs from `was`, the played value of the declaration it
+    /// replaces. One entry for a node and a plugin alike.
+    pub(super) fn keep_parts(
+        &mut self,
+        kept: &mut Kept<K, C::Float>,
+        key: &K,
+        node: NodeKey,
+        main: Option<[u16; 2]>,
+        new: Option<NewParts>,
+        was: Option<Amplitude>,
+        declaration: &Declaration<Graph<C::Float>>,
+        writes: &mut Vec<AnyAssign>,
+    ) {
+        match (kept.instruments.remove(key), declaration.played) {
+            (Some(mut parts), Some(gain)) => {
+                if let Some(main) = main {
+                    self.rejoin(&mut parts, node, main);
+                }
+                if was != Some(gain) {
+                    writes.push(parts.set_gain(gain));
+                }
+                kept.instruments.insert(key.clone(), parts);
+            }
+            (Some(parts), None) => self.take_out_parts(&parts, declaration.fading),
+            (None, Some(_)) => {
+                let main = main.expect("a key played now has the main pair its check read");
+                let new = new.expect("a key played now with no parts has the parts its plan made");
+                self.add_parts(kept, key.clone(), node, main, new);
+            }
+            (None, None) => {}
+        }
     }
 
     /// Takes the queue and the strip out of the session over the fade the

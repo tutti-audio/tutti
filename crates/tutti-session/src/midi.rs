@@ -23,16 +23,15 @@ use std::sync::{Arc, Weak};
 use tutti_graph::{EventTapOptions, EventTapReader, HostValues, NodeConfig, NodeKey, Offset};
 use tutti_midi_protocol::MpeMode;
 use tutti_midi_runtime::{
-    ClipEvents, ClockMap, DeviceGeneration, GenerationWriter, MidiClipConfig, MidiClipNode,
-    MidiInputPorts, MidiKeys, MpeTransformConfig, Outgoing, OutputLatency, OutputPlan, OutputTerms,
-    Placement, RouteRule, SendAt, TimedMidiEvent, compile_routes,
+    ClipEvents, ClockMap, DeviceGeneration, GenerationWriter, LIVE_INLET_CAPACITY, MidiClipConfig,
+    MidiClipNode, MidiInputPorts, MidiKeys, MpeTransformConfig, Outgoing, OutputLatency,
+    OutputPlan, OutputTerms, Placement, RouteRule, SendAt, TimedMidiEvent, compile_routes,
 };
 use tutti_rt::Mint;
 use tutti_ump::{MidiChannel, MidiGroup, Ump};
 use tutti_units::{Beat, BeatDuration, Frame, Moment, SampleRate, Samples};
 
 use crate::graph::{Feeder, Graph};
-use crate::instrument::open_keys;
 use crate::midi_follow::{
     CLOCK_TAP_CAPACITY, ClockAction, ClockFollow, FOLLOW_TAP_CAPACITY, Follow, FollowCx, Following,
     MACHINE_TAP_CAPACITY, MachineFollow, Placed,
@@ -801,6 +800,12 @@ impl<K: std::fmt::Debug> std::fmt::Debug for Feeds<K> {
 }
 
 impl<K: Ord + Clone> Feeds<K> {
+    /// Whether `target` has a live input, whose keys play it.
+    #[cfg(feature = "plugin")]
+    pub(crate) fn has_live(&self, target: &K) -> bool {
+        self.live.contains_key(target)
+    }
+
     /// `node` left the graph: the clip or live input of the session's own it
     /// was a node of is forgotten (the graph took it out of every feed). A clip
     /// and its transform go together: the other node of the pair, which the
@@ -1492,13 +1497,15 @@ impl<K: AppKey, F: PatchFloat> Midi<'_, K, F> {
     /// the engine's clock.
     ///
     /// **An instrument has its keys already**: one declared as an
-    /// [`InstrumentDecl`](crate::InstrumentDecl) or made by
-    /// [`Session::instrument`](crate::Session::instrument) is played through
-    /// [`InstrumentHandle::keys_mut`](crate::InstrumentHandle::keys_mut), and
-    /// asking for its input here is refused, so an instrument never has two
-    /// live inlets.
+    /// [`InstrumentDecl`](crate::InstrumentDecl) or a played `PluginDecl`
+    /// (feature `plugin`) is played through the keys
+    /// [`Session::take_keys`](crate::Session::take_keys) lends, and asking for
+    /// its input here is refused, so an instrument never has two live inlets. A
+    /// plugin with a live input is refused as a played `PluginDecl` the other
+    /// way (`PluginPatchError::LiveInput`): the app drops the live input, then
+    /// declares the plugin played.
     ///
-    /// Like the handle's, these keys are a performance: they play in the live
+    /// Like an instrument's, these keys are a performance: they play in the live
     /// graph and reach the device output, and a bounce does not contain them
     /// (an event inlet's fork is silent). Notes an export must hold are a
     /// clip ([`play_clip`](Self::play_clip)).
@@ -1544,7 +1551,8 @@ impl<K: AppKey, F: PatchFloat> Midi<'_, K, F> {
         if self.instrument_queue(node).is_some() {
             return Err(MidiError::InstrumentKeys(target.clone()));
         }
-        let (inlet, keys) = open_keys(self.graph);
+        let (inlet, writer) = self.graph.open_event_inlet(LIVE_INLET_CAPACITY);
+        let keys = MidiKeys::new(writer, MidiGroup::FIRST);
         let inlet = inlet.erase();
         self.graph
             .set_feed(
@@ -1811,11 +1819,10 @@ impl<K: AppKey, F: PatchFloat> Midi<'_, K, F> {
 
     /// Taps what is played into `target`: an event tap on the event output
     /// of the inlet that feeds it, which every note sent through its keys
-    /// passes. For an instrument with a handle
-    /// ([`InstrumentDecl`](crate::InstrumentDecl),
-    /// [`Session::instrument`](crate::Session::instrument)) that inlet is the
-    /// handle's own queue, so **what the handle's
-    /// [`keys`](crate::InstrumentHandle::keys_mut) play is recorded**; any
+    /// passes. For a declared instrument
+    /// ([`InstrumentDecl`](crate::InstrumentDecl), a played `PluginDecl`) that inlet is its own queue, so
+    /// **what the keys [`Session::take_keys`](crate::Session::take_keys) lends
+    /// play is recorded**; any
     /// other target is tapped on the live input [`input`](Self::input)
     /// opened for it. A reader of
     /// `capacity` events (a non-note-off is refused once that many are held, a

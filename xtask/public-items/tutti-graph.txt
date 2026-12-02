@@ -648,6 +648,7 @@ fn node::bus::Buses::iter
 fn node::bus::Buses::len
 fn node::bus::Buses::main
 fn node::bus::Buses::main_bus
+fn node::bus::Buses::main_span
 fn node::bus::Buses::new
 fn node::bus::Buses::unassigned
 fn node::bus::Buses::width

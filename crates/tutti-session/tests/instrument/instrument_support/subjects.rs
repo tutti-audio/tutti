@@ -1,6 +1,6 @@
 //! The three instruments, as subjects.
 
-use crate::loading::{LoadKeyed, Perform, Spec};
+use crate::loading::{OpenPlugin, Perform, Spec};
 use tutti_music::Adsr;
 use tutti_polysynth::{FilterType, OscillatorType, SynthConfig};
 use tutti_sf2::SoundFont;
@@ -66,26 +66,23 @@ impl Subject for Soundfont {
 pub(crate) struct Plugin;
 
 impl Plugin {
-    /// A session and the plugin it loaded, in the graph.
-    pub(crate) fn load(
+    /// The plugin at `path` opened in `session`, restored from `state` when
+    /// given, in no node: a patch declares it.
+    fn load(
+        session: &tutti_session::Session,
         path: std::path::PathBuf,
         state: Option<Vec<u8>>,
-    ) -> (
-        tutti_session::Session,
-        tutti_session::Key<tutti_session::AnyPlugin>,
-    ) {
+    ) -> tutti_session::LoadedPlugin {
         tutti_fixtures::set_env("TUTTI_PLUGIN_SERVER", tutti_fixtures::plugin_server());
-        let mut session = offline_session();
         let plugin = tutti_plugin_types::PluginRef::file(path);
         let request = match state {
             Some(bytes) => Spec::new(plugin.clone())
                 .restoring(tutti_session::PeerState::of_plugin(plugin, bytes)),
             None => Spec::new(plugin),
         };
-        let (_, node) = session
-            .load_plugin_keyed(tutti_fixtures::main_thread(), request, "fx")
-            .expect("the plugin loads");
-        (session, node)
+        session
+            .open_plugin(tutti_fixtures::main_thread(), request)
+            .expect("the plugin opens")
     }
 
     /// The state that puts the shared plugin in `Notes` mode: its mode
@@ -96,25 +93,33 @@ impl Plugin {
         core.save()
     }
 
-    /// The shared plugin, state in `Notes` mode.
-    pub(crate) fn notes() -> (
-        tutti_session::Session,
-        tutti_session::Key<tutti_session::AnyPlugin>,
-    ) {
+    /// The shared plugin, state in `Notes` mode, opened in `session`.
+    pub(crate) fn notes_in(session: &tutti_session::Session) -> tutti_session::LoadedPlugin {
         let real = tutti_fixtures::cdylib("tutti_shared_plugin", "tutti-shared-plugin");
         Self::load(
+            session,
             tutti_fixtures::publish_with_extension(&real, "clap"),
             Some(Self::notes_state()),
         )
     }
 
+    /// A session and the shared plugin in `Notes` mode, opened in it.
+    pub(crate) fn notes() -> (tutti_session::Session, tutti_session::LoadedPlugin) {
+        let session = offline_session();
+        let loaded = Self::notes_in(&session);
+        (session, loaded)
+    }
+
     /// The reference probe, which declares itself an effect.
-    pub(crate) fn effect() -> (
-        tutti_session::Session,
-        tutti_session::Key<tutti_session::AnyPlugin>,
-    ) {
+    pub(crate) fn effect() -> (tutti_session::Session, tutti_session::LoadedPlugin) {
+        let session = offline_session();
         let real = tutti_fixtures::cdylib("tutti_clap_test_plugin", "tutti-clap-test-plugin");
-        Self::load(tutti_fixtures::publish_with_extension(&real, "clap"), None)
+        let loaded = Self::load(
+            &session,
+            tutti_fixtures::publish_with_extension(&real, "clap"),
+            None,
+        );
+        (session, loaded)
     }
 }
 
@@ -131,7 +136,7 @@ impl Subject for Plugin {
         rig.plugin?;
         let state = rig
             .session
-            .save_state(&"fx", tutti_plugin_types::StateUse::Project)
+            .save_state(&rig.key, tutti_plugin_types::StateUse::Project)
             .expect("the plugin is hosted")
             .perform()
             .expect("the plugin saves its state");
@@ -158,10 +163,7 @@ impl Subject for Plugin {
     }
 
     fn rig() -> Rig {
-        let (session, node) = Self::notes();
-        let mut rig =
-            Rig::new(session, "fx", node.into()).expect("the plugin declares itself an instrument");
-        rig.plugin = Some(node);
-        rig
+        let (session, loaded) = Self::notes();
+        Rig::plugin(session, loaded, tutti_units::Amplitude::UNITY)
     }
 }
