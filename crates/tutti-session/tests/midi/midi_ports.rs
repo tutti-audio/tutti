@@ -865,14 +865,15 @@ fn centred_bends(seen: &Seen) -> usize {
         .count()
 }
 
-/// **What a device holds is released when its port goes**: a key, the sustain
-/// pedal and a bend off centre on the device sound on the synth the route feeds,
-/// and dropping the port ends them with a note off, a pedal up and a centred
-/// bend, before the input node is taken out. (The executor's close of the
-/// inlet's edge ends the keys and the pedal; the bend is the input node's own
-/// release alone.)
-#[test]
-fn held_notes_are_released_when_the_port_is_dropped() {
+/// A session with the device "Keys" plugged and its input port open, every
+/// input routed to a tap that reads raw events, and the port's node tapped.
+fn keys_port_tapped() -> (
+    Session,
+    FakeCounters,
+    Seen,
+    MidiInput,
+    tutti_graph::EventTapReader,
+) {
     let (mut s, fake) = session();
     plug(&fake, 1, "Keys", PortDirection::Input);
     let _ = s.update();
@@ -883,6 +884,18 @@ fn held_notes_are_released_when_the_port_is_dropped() {
         .open_event_tap(port.channelless(MidiGroup::FIRST), raw_tap())
         .expect("the port's node is in the graph");
     roll(&mut s, 1_024);
+    (s, fake, seen, port, tapped)
+}
+
+/// **What a device holds is released when its port goes**: a key, the sustain
+/// pedal and a bend off centre on the device sound on the synth the route feeds,
+/// and dropping the port ends them with a note off, a pedal up and a centred
+/// bend, before the input node is taken out. (The executor's close of the
+/// inlet's edge ends the keys and the pedal; the bend is the input node's own
+/// release alone.)
+#[test]
+fn held_notes_are_released_when_the_port_is_dropped() {
+    let (mut s, fake, seen, port, tapped) = keys_port_tapped();
     assert!(fake.send_input(EndpointId::from_raw(1), key(2, 60), Instant::now()));
     let pedal = midi::m1_cc(MidiChannel::of(2), CCNumber::SUSTAIN, U7::of(127));
     assert!(fake.send_input(EndpointId::from_raw(1), pedal, Instant::now()));
@@ -922,16 +935,7 @@ fn held_notes_are_released_when_the_port_is_dropped() {
 /// the replug; and the replug does not bring them back.
 #[test]
 fn held_notes_are_released_when_the_device_is_unplugged() {
-    let (mut s, fake) = session();
-    plug(&fake, 1, "Keys", PortDirection::Input);
-    let _ = s.update();
-    let seen = routed_tap(&mut s);
-    let keys = device(&mut s, "Keys");
-    let port = input(&mut s, &keys);
-    let tapped = s
-        .open_event_tap(port.channelless(MidiGroup::FIRST), raw_tap())
-        .expect("the port's node is in the graph");
-    roll(&mut s, 1_024);
+    let (mut s, fake, seen, port, tapped) = keys_port_tapped();
     hold(&fake, 1, 0, 64);
     roll(&mut s, 8_192);
     assert_eq!(note_ons(&seen), [64]);
