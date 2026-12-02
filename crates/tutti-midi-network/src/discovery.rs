@@ -156,6 +156,11 @@ fn local_hostname(hostname: &str) -> Result<String, DiscoveryError> {
     Ok(format!("{bare}.local."))
 }
 
+/// The TTL of every record a Host publishes, in seconds: M2-124 section 4.6
+/// recommends a service TTL of one minute or less. A bare `u32` because a DNS
+/// TTL is `u32` seconds on the `mdns-sd` and wire boundary.
+const SERVICE_TTL_SECONDS: u32 = 60;
+
 /// The service record of the Host `identity`: the PTR, SRV and TXT records,
 /// and the A and AAAA records of `addresses`, or of every address of the
 /// machine when none is given.
@@ -167,7 +172,7 @@ fn service_info(
 ) -> Result<ServiceInfo, DiscoveryError> {
     let host = local_hostname(hostname)?;
     let instance = instance_name(identity)?;
-    let info = ServiceInfo::new(
+    let mut info = ServiceInfo::new(
         SERVICE_TYPE,
         instance.as_str(),
         &host,
@@ -175,6 +180,8 @@ fn service_info(
         port,
         &txt_properties(identity)[..],
     )?;
+    info.set_host_ttl(SERVICE_TTL_SECONDS)?;
+    info.set_other_ttl(SERVICE_TTL_SECONDS)?;
     Ok(if addresses.is_empty() {
         info.enable_addr_auto()
     } else {
@@ -186,10 +193,9 @@ fn service_info(
 ///
 /// The records follow M2-124 section 4: the PTR and SRV under
 /// [`SERVICE_TYPE`], the TXT keys of [`txt_properties`] and the A and AAAA
-/// records of the addresses given. The `mdns-sd` crate fixes the record
-/// lifetimes at its own defaults, longer than the minute the specification
-/// recommends, so a Host that vanishes without unpublishing is forgotten
-/// by its neighbours later than that.
+/// records of the addresses given. Every record carries a TTL of one minute,
+/// so a Host that vanishes without unpublishing is forgotten by its
+/// neighbours within it.
 pub struct Advertisement {
     daemon: ServiceDaemon,
     fullname: String,
@@ -534,6 +540,14 @@ mod tests {
             local_hostname("syn\u{e9}th"),
             Err(DiscoveryError::Hostname)
         ));
+    }
+
+    /// Spec: m2-124/4.6#1
+    #[test]
+    fn a_hosts_service_ttl_is_at_most_one_minute() {
+        let info = service_info(&identity("Keys", "DEV-1"), "keys", &[], 5004).unwrap();
+        assert!(info.get_host_ttl() <= 60);
+        assert!(info.get_other_ttl() <= 60);
     }
 
     /// Spec: m2-124/4.4#1
