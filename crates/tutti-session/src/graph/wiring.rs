@@ -284,13 +284,7 @@ impl<F: Float> Graph<F> {
         to: MainSink,
     ) -> Result<Vec<(OutputPort, InputPort)>, ConnectError> {
         let (_, out_buses) = self.node_buses_in(pending, from)?;
-        let main = |buses: &Buses, node| {
-            let (index, bus) = buses.main_bus().ok_or(ConnectError::NoMainBus(node))?;
-            let first = buses
-                .first_port(index)
-                .ok_or(ConnectError::NoMainBus(node))?;
-            Ok::<_, ConnectError>((first, bus.width()))
-        };
+        let main = |buses: &Buses, node| buses.main_span().ok_or(ConnectError::NoMainBus(node));
         let (out_first, out_width) = main(&out_buses, from)?;
         let out_topology = out_buses
             .main_bus()

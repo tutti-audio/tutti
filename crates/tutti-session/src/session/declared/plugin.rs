@@ -128,12 +128,11 @@ impl PluginHeld {
 /// reads, `None` for a shape with no main output bus or one narrower than two
 /// channels.
 fn main_pair(shape: &Shape) -> Option<[u16; 2]> {
-    let buses = shape.buses_out();
-    let (index, bus) = buses.main_bus()?;
-    if bus.width() < 2 {
+    let (first, width) = shape.buses_out().main_span()?;
+    if width < 2 {
         return None;
     }
-    let first = u16::try_from(buses.first_port(index)?).ok()?;
+    let first = u16::try_from(first).ok()?;
     Some([first, first.checked_add(1)?])
 }
 

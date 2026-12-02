@@ -1984,12 +1984,9 @@ impl<F: Float> Graph<F> {
         edge: ChannelEdge,
     ) -> bool {
         let shape = |n: NodeKey| if n == node { before } else { self.shape(n) };
-        let range = |buses: &tutti_graph::Buses| {
-            let (index, bus) = buses.main_bus()?;
-            Some((buses.first_port(index)?, bus.width()))
-        };
         let (from, to) = (edge.source(), edge.sink());
-        let Some((out_first, width)) = shape(from.node()).and_then(|s| range(s.buses_out())) else {
+        let Some((out_first, width)) = shape(from.node()).and_then(|s| s.buses_out().main_span())
+        else {
             return false;
         };
         let Some(out) = from.index().checked_sub(out_first).filter(|c| *c < width) else {
@@ -1998,7 +1995,7 @@ impl<F: Float> Graph<F> {
         match to.node() {
             None => true,
             Some(sink) => shape(sink)
-                .and_then(|s| range(s.buses_in()))
+                .and_then(|s| s.buses_in().main_span())
                 .is_some_and(|(first, w)| w == width && to.index() == first + out),
         }
     }
