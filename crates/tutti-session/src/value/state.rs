@@ -24,7 +24,7 @@ use super::edit_log::EditLog;
 use super::error::{ValueError, ValueErrorKind};
 use super::gesture::{Deferred, Ending, Gesture};
 use super::saved::SavedValues;
-use super::slot::{self, SlotCell, SlotId};
+use super::slot::{self, Redeclared, SlotCell, SlotId};
 use super::target::{AnyAssign, AnyTarget};
 use super::watcher::{Feed, Grouping, IntoTargets, IntoWatched, Watcher};
 use crate::AppKey;
@@ -364,14 +364,14 @@ impl ValueTable {
     /// Registers the published values and settings of `node`, from what its
     /// parts said of it, each seeded from the `outgoing` node's slot of the
     /// same id as its params are ([`address`](Self::address)): the outgoing
-    /// value carries over unless the declaration's initial changed. Control
-    /// thread.
+    /// value carries over unless `redeclared` names the slot. Control thread.
     pub(crate) fn provide_node(
         &self,
         node: NodeKey,
         published: &[ErasedPublished],
         settings: &[ErasedSetting],
         outgoing: &Outgoing,
+        redeclared: &Redeclared,
     ) {
         let mut params = self.params.lock();
         let slots = published
@@ -379,7 +379,9 @@ impl ValueTable {
             .filter_map(|entry| slot::slot_of(node, entry))
             .chain(settings.iter().map(|entry| slot::setting_of(node, entry)));
         for (id, slot) in slots {
-            if let Some(old) = outgoing.slots.get(&id) {
+            if let Some(old) = outgoing.slots.get(&id)
+                && !redeclared.holds(id)
+            {
                 slot.seed_from(old);
             }
             params.slots.insert(id, slot);

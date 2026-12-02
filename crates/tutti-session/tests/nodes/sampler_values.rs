@@ -937,13 +937,13 @@ fn speed_clip(speed: f64) -> Clip<f32> {
         .speed(rate(speed))
 }
 
-/// **A replace keeps a published value the app set, unless its declared initial
-/// changed**: a speed of 2 set on a clip declared at 1.5 survives a replace by
-/// a clip declared at 1.5 (the read answers it, and the update publishes it to
-/// the incoming node's cell), and a replace by a clip declared at 0.5 takes
-/// the new initial.
+/// **A replace keeps a published value the app set**: a speed of 2 set on a
+/// clip declared at 1.5 survives a replace by a clip declared at 1.5, and by
+/// one declared at 0.5 (the read answers it, and the update publishes it to
+/// the incoming node's cell). Only a patch, which holds both declarations,
+/// takes a declaration that changed (`patch_published`).
 #[test]
-fn a_replace_keeps_a_set_published_value_unless_its_initial_changed() {
+fn a_replace_keeps_a_set_published_value() {
     let mut s = offline_48k();
     let clip = s.graph().add(speed_clip(1.5));
     s.set(clip.speed().to(rate(2.0))).unwrap();
@@ -960,7 +960,7 @@ fn a_replace_keeps_a_set_published_value_unless_its_initial_changed() {
         .graph()
         .replace(clip, Replacement::new(speed_clip(0.5)))
         .unwrap_or_else(|_| panic!("an offline graph swaps at once"));
-    assert_eq!(s.get(clip.speed()).unwrap(), rate(0.5), "changed");
+    assert_eq!(s.get(clip.speed()).unwrap(), rate(2.0), "kept again");
     let _ = s.update();
-    assert_eq!(*handle_of(&s, &clip).speed_cell().current(), rate(0.5));
+    assert_eq!(*handle_of(&s, &clip).speed_cell().current(), rate(2.0));
 }
