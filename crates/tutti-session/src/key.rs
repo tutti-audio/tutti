@@ -35,23 +35,26 @@ mod sealed {
         Node(usize),
     }
 
-    /// The ends of a declared wire of one kind, crate-internal.
-    pub trait WireJoin: Sealed {
-        /// Where a declared wire of this kind leaves from, at its start's node.
-        type Start: Copy + std::fmt::Debug;
-        /// Where a declared wire of this kind arrives, at its end's node.
-        type End: Copy + std::fmt::Debug;
-        /// The declared wire between a start and an end.
-        fn join<K>(
-            source: crate::patch::Owner<K>,
-            from: Self::Start,
-            sink: crate::patch::Owner<K>,
-            to: Self::End,
-        ) -> crate::patch::WireEnds<K>;
+    pub(super) mod wire {
+        /// The ends of a declared wire of one kind, crate-internal.
+        pub trait Sealed: super::Sealed {
+            /// Where a declared wire of this kind leaves from, at its start's node.
+            type Start: Copy + std::fmt::Debug;
+            /// Where a declared wire of this kind arrives, at its end's node.
+            type End: Copy + std::fmt::Debug;
+            /// The declared wire between a start and an end.
+            fn join<K>(
+                source: crate::patch::Owner<K>,
+                from: Self::Start,
+                sink: crate::patch::Owner<K>,
+                to: Self::End,
+            ) -> crate::patch::WireEnds<K>;
+        }
     }
 }
+pub(crate) use sealed::ChannelStart;
 use sealed::Sealed;
-pub(crate) use sealed::{ChannelStart, WireJoin};
+pub(crate) use sealed::wire::Sealed as WireJoin;
 
 /// A node's key, with the node's type: the handle [`Graph::add`] returns.
 ///
@@ -350,7 +353,7 @@ impl ChannelEdge {
 
 /// The kinds of wire [`Graph::connect`] makes. Sealed: a source and a sink
 /// connect when they are the same kind.
-pub trait Wire: Sealed + sealed::WireJoin {
+pub trait Wire: sealed::wire::Sealed {
     #[doc(hidden)]
     type Out: Copy;
     #[doc(hidden)]
@@ -468,7 +471,7 @@ impl Sealed for EventWire {}
 impl Sealed for EventOutputPort {}
 impl Sealed for EventInputPort {}
 
-impl sealed::WireJoin for ChannelWire {
+impl sealed::wire::Sealed for ChannelWire {
     type Start = ChannelStart;
     type End = usize;
     fn join<K>(source: Owner<K>, from: ChannelStart, sink: Owner<K>, input: usize) -> WireEnds<K> {
@@ -516,7 +519,7 @@ impl Wire for ChannelWire {
     }
 }
 
-impl sealed::WireJoin for MainBusWire {
+impl sealed::wire::Sealed for MainBusWire {
     type Start = ();
     type End = ();
     fn join<K>(source: Owner<K>, (): (), sink: Owner<K>, (): ()) -> WireEnds<K> {
@@ -565,7 +568,7 @@ impl Wire for MainBusWire {
     }
 }
 
-impl sealed::WireJoin for BusWire {
+impl sealed::wire::Sealed for BusWire {
     type Start = u8;
     type End = u8;
     fn join<K>(source: Owner<K>, output: u8, sink: Owner<K>, input: u8) -> WireEnds<K> {
@@ -603,7 +606,7 @@ impl Wire for BusWire {
     }
 }
 
-impl sealed::WireJoin for EventWire {
+impl sealed::wire::Sealed for EventWire {
     type Start = u16;
     type End = u16;
     fn join<K>(source: Owner<K>, output: u16, sink: Owner<K>, input: u16) -> WireEnds<K> {
