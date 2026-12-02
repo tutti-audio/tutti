@@ -254,6 +254,30 @@ impl GenerationWatch {
     }
 }
 
+/// A count of holds on a slot array's writes, shared by the thread that begins
+/// and ends holds and the one that drains: [`SeqSlotsReader::drain_held`] says
+/// whether any hold is in force once the drain's reads are done.
+#[derive(Clone, Debug, Default)]
+pub struct WriteHolds(Arc<AtomicU32>);
+
+impl WriteHolds {
+    /// Begins a hold. Call it before the writes it must cover are made, with
+    /// the writer ordered after it (under a lock, say): the release makes the
+    /// count visible to a drain that yields any of those writes.
+    pub fn begin(&self) {
+        self.0.fetch_add(1, Ordering::AcqRel);
+    }
+
+    /// Ends a hold [`begin`](Self::begin) began.
+    pub fn end(&self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
+
+    fn in_force(&self) -> bool {
+        self.0.load(Ordering::Acquire) != 0
+    }
+}
+
 /// The one reader of an array of sequence slots.
 pub struct SeqSlotsReader<T: Pod> {
     cells: Vec<SeqReader<Stamped<T>>>,
@@ -280,6 +304,16 @@ impl<T: Pod> SeqSlotsReader<T> {
     pub fn drain_in_epoch(&mut self, apply: impl FnMut(usize, T, u32)) {
         self.collect();
         self.finish(apply);
+    }
+
+    /// [`drain_in_epoch`](Self::drain_in_epoch), then whether a hold of `holds`
+    /// is in force **after** the drain's reads: a write the drain yields that
+    /// was made after a hold began ([`WriteHolds::begin`], then the write) finds
+    /// the hold in force here, so the caller keeps it rather than sending it
+    /// past the hold.
+    pub fn drain_held(&mut self, holds: &WriteHolds, apply: impl FnMut(usize, T, u32)) -> bool {
+        self.drain_in_epoch(apply);
+        holds.in_force()
     }
 
     /// The generation of the last drain no write overlapped. Once it

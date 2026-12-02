@@ -360,19 +360,19 @@ struct Capture {
     mode: RenderMode,
 }
 
-/// What a capture's asks answered: the state to load into the fork and the
-/// writes it may not hold.
-#[derive(Debug)]
-struct Snapshot {
-    state: ForkState,
-    pending: Vec<(tutti_units::ParamId, tutti_units::Normalized)>,
-}
-
 impl Capture {
     /// Awaits the two asks, preset then state: the live plugin's preset and
-    /// saved state, and the writes the state may not hold. Blocks the calling
+    /// saved state as a [`ForkState`], and the writes the state may not hold. Blocks the calling
     /// thread, which is the build's, never the control thread.
-    fn snapshot(&mut self) -> Result<Snapshot, PluginForkError> {
+    fn snapshot(
+        &mut self,
+    ) -> Result<
+        (
+            ForkState,
+            Vec<(tutti_units::ParamId, tutti_units::Normalized)>,
+        ),
+        PluginForkError,
+    > {
         // A request cancelled before the plugin answered is a plugin that is
         // gone.
         let preset = match self.preset.take() {
@@ -387,20 +387,17 @@ impl Capture {
         // The writes the state may not hold (the host's no block has applied and
         // the server's own control's), stated beside it: the fork is written
         // them after it loads.
-        Ok(Snapshot {
-            state: ForkState::new(preset, state.bytes, self.live_mode),
-            pending: state.pending,
-        })
+        Ok((
+            ForkState::new(preset, state.bytes, self.live_mode),
+            state.pending,
+        ))
     }
 
     /// Awaits the asks, then steps 2 to 5 of the module docs: the slow part (a
     /// `plugin-server` launch and a state load), free to run off the control
     /// thread.
     fn build(mut self) -> Result<PluginClient<Bound>, PluginForkError> {
-        let Snapshot {
-            state: snapshot,
-            pending,
-        } = self.snapshot()?;
+        let (snapshot, pending) = self.snapshot()?;
         let path = self.origin.origin.path().to_path_buf();
         // The state goes in with the launch: the server restores it and then
         // activates the plugin, so a plugin may take its mode from the state
@@ -720,7 +717,7 @@ mod tests {
     /// What a capture's build restores a fresh plugin with, once the asks are
     /// answered.
     fn restored_with(capture: &mut Capture) -> (Option<PresetId>, Vec<u8>) {
-        restored_from(capture.snapshot().expect("the asks are answered").state)
+        restored_from(capture.snapshot().expect("the asks are answered").0)
     }
 
     /// Whether an answer has no value yet.
@@ -730,7 +727,7 @@ mod tests {
 
     /// Whether a capture's build tells the fork's plugin offline.
     fn builds_offline(mut capture: Capture) -> bool {
-        let snapshot = capture.snapshot().expect("the asks are answered").state;
+        let snapshot = capture.snapshot().expect("the asks are answered").0;
         snapshot.offline(capture.mode)
     }
 
@@ -963,13 +960,13 @@ mod tests {
             .send(())
             .expect("the server waits for the preset ask");
         release.send(()).expect("the server waits for the save");
-        let snapshot = capture.snapshot().expect("the asks are answered");
+        let (snapshot, pending) = capture.snapshot().expect("the asks are answered");
         assert_eq!(
-            snapshot.pending,
+            pending,
             [(p1, tutti_units::Normalized::of(0.25))],
             "W1, the write pending at the gather"
         );
-        let (preset, state) = restored_from(snapshot.state);
+        let (preset, state) = restored_from(snapshot);
         assert_eq!(preset, Some(PresetId::Number(PRESET)), "preset P1");
         assert!(
             decode_held(&state).is_empty(),

@@ -1323,6 +1323,10 @@ impl AudioBridge {
     /// sees it**. The lane does not wait for the writes to apply; what is
     /// pending is read before the request, so a write applied between the two is
     /// in both rather than in neither.
+    fn settled(&self) -> (Vec<(ParamId, Normalized)>, Option<Ask<bool>>) {
+        (self.pending_edits(), self.request_flush())
+    }
+
     /// The writes no block has applied, read and the hold on later ones begun at
     /// one moment, under the lock every write is made under: a write is either in
     /// the pending list or made after the hold began.
@@ -1343,10 +1347,6 @@ impl AudioBridge {
         });
         drop(table);
         (pending, hold)
-    }
-
-    fn settled(&self) -> (Vec<(ParamId, Normalized)>, Option<Ask<bool>>) {
-        (self.pending_edits(), self.request_flush())
     }
 
     /// One question about a parameter, answered at the server's reply or at the

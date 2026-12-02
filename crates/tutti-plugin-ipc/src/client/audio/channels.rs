@@ -21,15 +21,15 @@ use super::messages::{AudioCommand, AudioResponse, ControlCommand, Setting};
 use crate::transport::control::{ControlUnparker, ControlWait, control_unparker};
 use crossbeam_queue::ArrayQueue;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 use tutti_plugin_types::EditReader;
 use tutti_plugin_types::PipelineCounts;
-use tutti_rt::AudioThreadCell;
 use tutti_rt::{
     AtomicCell, Counter, Generation, Mutex, Overflow, Parker, PushError, RingReader, RingWriter,
     Tally, TallyWriter, Unparker, parker, ring, tally,
 };
+use tutti_rt::{AudioThreadCell, WriteHolds};
 use tutti_units::{Chunks, Normalized, ParamId, SampleRate};
 
 /// How many commands each lane's queue holds before a push fails. The block
@@ -118,7 +118,7 @@ pub(super) struct Channels {
     /// keeps every write it drains owed and sends none
     /// ([`Drain::held`]). One count for any number of forks gathered close
     /// together, so the hold lasts until the last of their saves ends.
-    save_holds: Arc<AtomicU32>,
+    save_holds: WriteHolds,
     /// How many chunks the bridge thread abandoned on a missed budget, ever:
     /// a loss, and with [`replies`](Self::replies) the hang verdict's input.
     abandoned: TallyWriter<Chunks>,
@@ -306,17 +306,18 @@ struct HostSlots {
 }
 
 impl HostSlots {
-    /// Where the drain that just ended stood. `holds` is read here, after the
-    /// drain's reads of the cells: a write made after a hold began was made
-    /// after its increment (the writer takes the lock the increment was made
-    /// under), and the drain that read it loads a count that includes that
-    /// increment, so the write is never sent past a hold it followed.
-    fn drain(&self, holds: &AtomicU32) -> Drain {
+    /// Drains the slots into `apply` and says where the drain stood. The holds
+    /// are read after the drain's reads ([`EditReader::drain_held`]): a write
+    /// made after a hold began was made after its begin (the writer takes the
+    /// lock the begin was made under), and the drain that read it sees the
+    /// hold, so the write is never sent past a hold it followed.
+    fn drain(&mut self, holds: &WriteHolds, apply: impl FnMut(ParamId, Normalized, u32)) -> Drain {
+        let held = self.reader.drain_held(holds, apply);
         Drain {
             table: self.table,
             epoch: self.reader.epoch(),
             swept: self.reader.swept(),
-            held: holds.load(Ordering::Acquire) != 0,
+            held,
         }
     }
 }
@@ -349,16 +350,16 @@ pub(super) struct Drain {
 /// owed, the ones made before the save was asked for included (those are stated
 /// beside the state as pending and are sent after it).
 pub(super) struct SaveHold {
-    holds: Arc<AtomicU32>,
+    holds: WriteHolds,
     /// Told on release that writes wait for a flush no block may carry.
     release: Box<dyn Fn() + Send + Sync>,
 }
 
 impl SaveHold {
-    pub(super) fn new(holds: Arc<AtomicU32>, release: impl Fn() + Send + Sync + 'static) -> Self {
+    pub(super) fn new(holds: WriteHolds, release: impl Fn() + Send + Sync + 'static) -> Self {
         // Under the lock the writes are made under, so a write after it is
-        // after this increment.
-        holds.fetch_add(1, Ordering::AcqRel);
+        // after this begin.
+        holds.begin();
         Self {
             holds,
             release: Box::new(release),
@@ -368,7 +369,7 @@ impl SaveHold {
 
 impl Drop for SaveHold {
     fn drop(&mut self) {
-        self.holds.fetch_sub(1, Ordering::AcqRel);
+        self.holds.end();
         (self.release)();
     }
 }
@@ -405,7 +406,7 @@ impl Channels {
             reply_wait_ns: Arc::new(AtomicU64::new(0)),
             host_edits: Arc::new(AudioThreadCell::new(None)),
             idle_flush_queued: Arc::new(AtomicBool::new(false)),
-            save_holds: Arc::new(AtomicU32::new(0)),
+            save_holds: WriteHolds::default(),
             abandoned: abandoned.writer(),
             late: late.writer(),
             commands_refused: commands_refused.writer(),
@@ -443,7 +444,7 @@ impl Channels {
     /// lock the writes are made under, so every write after it follows the
     /// count.
     pub(super) fn hold_writes(&self, release: impl Fn() + Send + Sync + 'static) -> SaveHold {
-        SaveHold::new(Arc::clone(&self.save_holds), release)
+        SaveHold::new(self.save_holds.clone(), release)
     }
 
     /// Claims the right to queue the idle flush: `false` when one is queued
@@ -478,8 +479,7 @@ impl Channels {
     ) -> Option<Drain> {
         let mut cell = self.host_edits.try_borrow_mut()?;
         let slots = cell.as_mut()?;
-        slots.reader.drain_in_epoch(apply);
-        Some(slots.drain(&self.save_holds))
+        Some(slots.drain(&self.save_holds, apply))
     }
 
     /// What no block has taken, claiming the cell, and the [`Drain`] that took
@@ -488,10 +488,10 @@ impl Channels {
         let mut cell = self.claim_host_edits();
         let slots = cell.as_mut()?;
         let mut taken = Vec::new();
-        slots
-            .reader
-            .drain_in_epoch(|id, value, epoch| taken.push((id, value, epoch)));
-        Some((taken, slots.drain(&self.save_holds)))
+        let drain = slots.drain(&self.save_holds, |id, value, epoch| {
+            taken.push((id, value, epoch));
+        });
+        Some((taken, drain))
     }
 
     /// Tells the host's writer the server applied the writes of `table` up to

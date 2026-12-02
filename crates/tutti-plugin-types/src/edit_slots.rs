@@ -181,6 +181,20 @@ impl EditReader {
         });
     }
 
+    /// [`drain_in_epoch`](Self::drain_in_epoch), then whether a hold of `holds`
+    /// is in force after the drain's reads ([`tutti_rt::SeqSlotsReader::drain_held`]): a
+    /// write the drain yields that was made after a hold began finds it in force.
+    pub fn drain_held(
+        &mut self,
+        holds: &tutti_rt::WriteHolds,
+        mut apply: impl FnMut(ParamId, Normalized, u32),
+    ) -> bool {
+        let ids = &self.ids;
+        self.slots.drain_held(holds, |slot, value, epoch| {
+            apply(ids[slot], Normalized::clamped(value), epoch);
+        })
+    }
+
     /// Publishes that the target applied the writes up to `through`, a
     /// [`swept`](Self::swept) the holder took at the drain that collected them:
     /// [`EditWriter::has_applied`] then holds for each. Called by the holder
