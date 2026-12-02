@@ -201,6 +201,8 @@ fn a_redeclared_table_is_the_nodes_after_the_tick() {
 /// (an AU), the app's (any channel, CC74) to `OTHER`: on channel 0 the node takes
 /// nothing and the message reaches the unit, on channel 1 it drives `OTHER`; with
 /// the declared table host-applied, channel 0 drives `LEVEL`.
+///
+/// Spec: tutti.midimap.model#3
 #[test]
 fn a_declared_winner_the_unit_applies_reaches_the_unit_and_the_apps_entry_takes_the_rest() {
     let any_channel_cc74 = MidiAssignment {

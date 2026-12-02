@@ -871,6 +871,8 @@ mod node_midi_map {
     /// both hostings, and the same map gives the same points in process and
     /// served.** CC 21 on channel 2 reaches the plugin as an `aux` point of the
     /// word over the full 32-bit scale, whatever the format's own table.
+    ///
+    /// Spec: tutti.midimap.translate#4
     fn the_apps_map_is_translated_the_same_in_process_and_served<F: Format>(path: PathBuf)
     where
         F::L: tutti_plugin_types::InProcess + 'static,

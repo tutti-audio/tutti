@@ -575,7 +575,7 @@ fn set_replaces_the_whole_table() {
 }
 
 /// The unit's own table is the plugin's declared table, and `wiring` says the
-/// unit applies it: the node translates none of it, whatever the app maps.
+/// unit applies it.
 #[test]
 fn the_units_own_table_is_the_declared_table_and_the_unit_applies_it() {
     use tutti_plugin_types::{Driven, MidiAssignment, MidiMapApplied, MidiSource};

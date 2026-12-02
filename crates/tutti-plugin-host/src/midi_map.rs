@@ -590,6 +590,8 @@ mod tests {
     /// app's (any channel, CC74) to p2: on channel 0 the host takes nothing and
     /// the message reaches the unit, on channel 1 the host drives p2; with the
     /// declared table host-applied, channel 0 drives p1.
+    ///
+    /// Spec: tutti.midimap.model#3
     #[test]
     fn a_declared_winner_the_unit_applies_is_left_to_the_unit() {
         let declared = [assign(Some(0), cc(74), 1)];
@@ -609,9 +611,8 @@ mod tests {
         assert_eq!(points(&d, 1).len(), 1);
     }
 
-    /// **A declared entry the unit applies is not counted untranslatable, an app
-    /// entry is counted by its own translatability even when that entry is
-    /// shadowed.**
+    /// **A declared entry the unit applies is not counted untranslatable; an app
+    /// entry is counted by its own translatability.**
     #[test]
     fn untranslatable_leaves_out_the_declared_entries_the_unit_applies() {
         let declared = [assign(None, MidiSource::ProgramChange, 1)];

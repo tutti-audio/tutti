@@ -86,9 +86,9 @@ pub struct PluginControls {
 }
 
 /// What every plugin node's controls hold, whichever hosting runs it: the
-/// node's meter cell, its delivery counters and its MIDI translation. The in-process node's
-/// controls are this;
-/// the out-of-process node's [`PluginControls`] hold one and deref to it.
+/// node's meter cell, its delivery counters and its MIDI translation. The
+/// in-process node's controls are this; the out-of-process node's
+/// [`PluginControls`] hold one and deref to it.
 /// A clone is another handle on the same cells.
 #[derive(Clone, Debug)]
 pub struct NodeControls {
@@ -119,8 +119,10 @@ impl NodeControls {
     }
 
     /// The control side of the node's controller map: the app's entries
-    /// written to it ([`MidiTranslation::write_app`](crate::MidiTranslation::write_app)) are translated from the
-    /// node's next block. Every handle on the node's controls is the same map.
+    /// written to it
+    /// ([`MidiTranslation::write_app`](crate::MidiTranslation::write_app)) are
+    /// translated from the node's next block. Every handle on the node's
+    /// controls is the same map.
     #[must_use]
     pub fn midi_translation(&self) -> &crate::MidiTranslation {
         &self.translation
