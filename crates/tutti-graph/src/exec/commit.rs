@@ -446,10 +446,14 @@ pub(super) fn send_back<F: Float>(back: &mut RingWriter<Box<Commit<F>>>, commit:
 
 /// Send a crossfade that ended, or was cut, superseded or never started,
 /// back to the editor on the fade-return ring, with the units it carries.
-/// The editor reserved this crossfade's slot before sending the commit that
-/// built it (module docs), so the push is refused only when the editor is
-/// gone, and the crossfade is then leaked rather than freed on the audio
-/// thread.
+/// A crossfade is built only for a non-cut fade of a commit's delta, and the
+/// editor takes one of [`FADE_CAPACITY`](crate::FADE_CAPACITY) slots for each
+/// of those before sending the commit, freeing it only when the crossfade
+/// comes back; it is retired at most once, by value. So the in-flight
+/// crossfades never exceed the ring's capacity, whichever way one retires
+/// (ended, cut, superseded, never started), and the push is refused only when
+/// the editor is gone: the crossfade is then leaked rather than freed on the
+/// audio thread.
 pub(super) fn retire_fade<F: Float>(
     fade_back: &mut RingWriter<Box<Crossfade<F>>>,
     x: Box<Crossfade<F>>,
