@@ -19,12 +19,12 @@ use std::marker::PhantomData;
 
 use tutti_units::{Gain, Samples};
 
-use crate::key::ChannelStart;
+use crate::key::{ChannelStart, WireJoin};
 #[cfg(feature = "midi")]
 use crate::patch::InstrumentDecl;
 use crate::patch::{
     ChannelEnds, Declarations, GainEnd, IntoPatch, NodeDecl, Owner, PatchTarget, SessionEnd,
-    WireDecl, WireEnds,
+    WireDecl,
 };
 use crate::session::Role;
 use crate::{BusWire, ChannelWire, EventWire, MainBusWire, MainOutput, Weighted, Wire};
@@ -226,11 +226,6 @@ impl<K: Clone, C> InstrumentDecl<K, C> {
     }
 }
 
-/// The wire between two ends of one kind.
-fn join<K, W: Wire>(from: OutputEnd<K, W>, to: InputEnd<K, W>) -> WireEnds<K> {
-    W::join(from.owner, from.port, to.owner, to.port)
-}
-
 /// A value a wire can leave from: a [`Mention`], a `&`[`NodeDecl`] (a main
 /// bus), an [`OutputEnd`] or a [`Chain`]. Sealed.
 pub trait WireStart<K>: sealed::start::Sealed<K> + Sized {
@@ -240,8 +235,9 @@ pub trait WireStart<K>: sealed::start::Sealed<K> + Sized {
         E: WireEnd<K, Self::Wire>,
     {
         let (mut chain, from) = self.start();
+        let to = to.end();
         chain.wires.push(WireDecl {
-            ends: join(from, to.end()),
+            ends: <Self::Wire as WireJoin>::join(from.owner, from.port, to.owner, to.port),
             unfaded: false,
             initial: None,
             delay: None,

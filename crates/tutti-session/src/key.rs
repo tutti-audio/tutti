@@ -34,9 +34,24 @@ mod sealed {
         Strip(usize),
         Node(usize),
     }
+
+    /// The ends of a declared wire of one kind, crate-internal.
+    pub trait WireJoin: Sealed {
+        /// Where a declared wire of this kind leaves from, at its start's node.
+        type Start: Copy + std::fmt::Debug;
+        /// Where a declared wire of this kind arrives, at its end's node.
+        type End: Copy + std::fmt::Debug;
+        /// The declared wire between a start and an end.
+        fn join<K>(
+            source: crate::patch::Owner<K>,
+            from: Self::Start,
+            sink: crate::patch::Owner<K>,
+            to: Self::End,
+        ) -> crate::patch::WireEnds<K>;
+    }
 }
-pub(crate) use sealed::ChannelStart;
 use sealed::Sealed;
+pub(crate) use sealed::{ChannelStart, WireJoin};
 
 /// A node's key, with the node's type: the handle [`Graph::add`] returns.
 ///
@@ -335,20 +350,11 @@ impl ChannelEdge {
 
 /// The kinds of wire [`Graph::connect`] makes. Sealed: a source and a sink
 /// connect when they are the same kind.
-pub trait Wire: Sealed {
+pub trait Wire: Sealed + sealed::WireJoin {
     #[doc(hidden)]
     type Out: Copy;
     #[doc(hidden)]
     type In: Copy;
-    /// Where a declared wire of this kind leaves from, at its start's node.
-    #[doc(hidden)]
-    type Start: Copy + fmt::Debug;
-    /// Where a declared wire of this kind arrives, at its end's node.
-    #[doc(hidden)]
-    type End: Copy + fmt::Debug;
-    /// The declared wire between a start and an end.
-    #[doc(hidden)]
-    fn join<K>(source: Owner<K>, from: Self::Start, sink: Owner<K>, to: Self::End) -> WireEnds<K>;
     #[doc(hidden)]
     fn connect<F: Float>(
         graph: &mut Graph<F>,
@@ -462,9 +468,7 @@ impl Sealed for EventWire {}
 impl Sealed for EventOutputPort {}
 impl Sealed for EventInputPort {}
 
-impl Wire for ChannelWire {
-    type Out = OutputPort;
-    type In = InputPort;
+impl sealed::WireJoin for ChannelWire {
     type Start = ChannelStart;
     type End = usize;
     fn join<K>(source: Owner<K>, from: ChannelStart, sink: Owner<K>, input: usize) -> WireEnds<K> {
@@ -479,6 +483,11 @@ impl Wire for ChannelWire {
             ChannelStart::Node(output) => WireEnds::InstrumentNode(ends(output)),
         }
     }
+}
+
+impl Wire for ChannelWire {
+    type Out = OutputPort;
+    type In = InputPort;
     fn connect<F: Float>(
         graph: &mut Graph<F>,
         from: OutputPort,
@@ -507,14 +516,17 @@ impl Wire for ChannelWire {
     }
 }
 
-impl Wire for MainBusWire {
-    type Out = NodeKey;
-    type In = MainSink;
+impl sealed::WireJoin for MainBusWire {
     type Start = ();
     type End = ();
     fn join<K>(source: Owner<K>, (): (), sink: Owner<K>, (): ()) -> WireEnds<K> {
         WireEnds::Main(source, sink)
     }
+}
+
+impl Wire for MainBusWire {
+    type Out = NodeKey;
+    type In = MainSink;
     fn connect<F: Float>(
         graph: &mut Graph<F>,
         from: NodeKey,
@@ -553,14 +565,17 @@ impl Wire for MainBusWire {
     }
 }
 
-impl Wire for BusWire {
-    type Out = BusOutputPort;
-    type In = BusInputPort;
+impl sealed::WireJoin for BusWire {
     type Start = u8;
     type End = u8;
     fn join<K>(source: Owner<K>, output: u8, sink: Owner<K>, input: u8) -> WireEnds<K> {
         WireEnds::Bus(source, output, sink, input)
     }
+}
+
+impl Wire for BusWire {
+    type Out = BusOutputPort;
+    type In = BusInputPort;
     fn connect<F: Float>(
         graph: &mut Graph<F>,
         from: BusOutputPort,
@@ -588,14 +603,17 @@ impl Wire for BusWire {
     }
 }
 
-impl Wire for EventWire {
-    type Out = EventOutputPort;
-    type In = EventInputPort;
+impl sealed::WireJoin for EventWire {
     type Start = u16;
     type End = u16;
     fn join<K>(source: Owner<K>, output: u16, sink: Owner<K>, input: u16) -> WireEnds<K> {
         WireEnds::Event(source, output, sink, input)
     }
+}
+
+impl Wire for EventWire {
+    type Out = EventOutputPort;
+    type In = EventInputPort;
     fn connect<F: Float>(
         graph: &mut Graph<F>,
         from: EventOutputPort,
