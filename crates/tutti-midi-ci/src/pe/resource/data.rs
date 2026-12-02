@@ -431,7 +431,7 @@ impl PeData {
 }
 
 macro_rules! convert {
-    ($($variant:ident($ty:ty)),+ $(,)?) => {
+    ($($variant:ident => $ty:ty),+ $(,)?) => {
         $(
             impl From<$ty> for PeData {
                 fn from(value: $ty) -> Self {
@@ -454,22 +454,22 @@ macro_rules! convert {
 }
 
 convert! {
-    ResourceList(PeResourceList),
-    DeviceInfo(PeDeviceInfo),
-    ChannelList(EntryList<PeChannelEntry>),
-    JsonSchema(PeJsonSchema),
-    ModeList(EntryList<PeModeEntry>),
-    CurrentMode(PeCurrentMode),
-    ChannelMode(PeChannelMode),
-    BasicChannelRx(PeBasicChannelRx),
-    BasicChannelTx(PeBasicChannelTx),
-    ProgramList(EntryList<PeProgramEntry>),
-    LocalOn(PeLocalOn),
-    ExternalSync(PeExternalSync),
-    AllCtrlList(EntryList<PeAllCtrlEntry>),
-    ChCtrlList(EntryList<PeChCtrlEntry>),
-    CtrlMapList(EntryList<PeCtrlMapEntry>),
-    StateList(EntryList<PeStateEntry>),
-    State(PeState),
-    Opaque(PeOpaque),
+    ResourceList => PeResourceList,
+    DeviceInfo => PeDeviceInfo,
+    ChannelList => EntryList<PeChannelEntry>,
+    JsonSchema => PeJsonSchema,
+    ModeList => EntryList<PeModeEntry>,
+    CurrentMode => PeCurrentMode,
+    ChannelMode => PeChannelMode,
+    BasicChannelRx => PeBasicChannelRx,
+    BasicChannelTx => PeBasicChannelTx,
+    ProgramList => EntryList<PeProgramEntry>,
+    LocalOn => PeLocalOn,
+    ExternalSync => PeExternalSync,
+    AllCtrlList => EntryList<PeAllCtrlEntry>,
+    ChCtrlList => EntryList<PeChCtrlEntry>,
+    CtrlMapList => EntryList<PeCtrlMapEntry>,
+    StateList => EntryList<PeStateEntry>,
+    State => PeState,
+    Opaque => PeOpaque,
 }
