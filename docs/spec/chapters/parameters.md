@@ -26,10 +26,13 @@ enum automation-state { none, present, playing, recording, overriding }
 ```
 
 1. A parameter's value is normalized, 0 to 1, in the host's own precision. A plain value
-   or a text for display is the plugin's conversion, asked of the plugin; no party
-   computes one. Where a format takes plain values, the mapping converts with the
-   declared range, rounds a stepped parameter to its nearest step and holds the value to
-   the range. `params.model#1`
+   or a text for display is the plugin's conversion, asked of the plugin. Where the
+   format takes plain values and leaves normalization to the host (CLAP, AU, VST2 with an
+   integer range), the declared range is the one map: it rounds a stepped parameter to
+   its nearest step and holds the value to the range, and the delivery mapping and a
+   typed read or write use it; no other party computes a plain value. A format whose
+   normalization is the plugin's (VST3) has no such map, and a typed target of it is
+   refused at the call. `params.model#1`
 2. A parameter has a **base** and an **offset**. The base is the value every rule of
    wanted and applied, reading, reporting and saving speaks of. The offset is zero when
    nothing modulates. `params.model#2`
@@ -95,7 +98,11 @@ tags: [host -> plugin, audio & processing]
    automation source) and its offset (timed, from a modulation source). The sources hand
    them over separately. `params.deliver#1`
 2. A modulatable parameter is given the base as its value and the offset as modulation.
-   Any other parameter is given the sum, held to 0..1, as its value. `params.deliver#2`
+   Any other parameter is given the sum as its value. A declared range on a modulated
+   parameter bounds the played value: delivery holds the sum to that range (0..1 where
+   none is declared), and for a parameter the plugin sums itself (base plus offset)
+   delivery bounds the offset to [lo - base, hi - base] around the base.
+   `params.deliver#2`
 3. Only changes are sent, compared with what was last delivered, never with the plugin's
    own value. `params.deliver#3`
 4. Points are in frame order with the block's other events; points past the block's
@@ -320,7 +327,8 @@ statement binds the host's mapping of that format only (`00-conventions.md` §0.
   value (`params.edit#7`, `ext-clap-per-note-params.model#4`).
 - VST2: an automate call with no begin and end is unverified (`params.edit#4`).
 - This chapter assumes the target sums base and offset and a lane supplies only the
-  offset.
+  offset; today the lane clamps the sum to the declared range (`ForeignLane` clamp), and
+  delivery does not hold the sum or the offset.
 
 - The lane sums base and offset and sends the sum in every format; CLAP `PARAM_MOD` is
   never produced.
