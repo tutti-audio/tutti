@@ -1106,6 +1106,7 @@ trait key::Outlet
 trait key::Weighted
 trait key::Wire
 trait key::sealed::Sealed
+trait key::sealed::WireJoin
 trait midi_follow::FollowedInput
 trait midi_follow::sealed::FollowedInput
 trait patch::HoldsPlugin
