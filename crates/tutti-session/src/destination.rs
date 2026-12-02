@@ -94,7 +94,7 @@ impl ToMemory {
 /// ([`TakeError::Width`](crate::TakeError::Width) for a take,
 /// [`tutti_export::TargetError::SinkWidth`] for a bounce). The sink is finalized once, after
 /// the last frame; one that fails ends the bounce or the take with its error. A sink has no
-/// path, so no [`Recorded::clip`](crate::Recorded::clip), and cannot be normalized.
+/// path, so no [`Recorded::voice`](crate::Recorded::voice), and cannot be normalized.
 #[must_use = "a destination does nothing until a bounce or a take takes it"]
 pub struct ToSink<S>(pub(crate) S);
 

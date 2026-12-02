@@ -8,12 +8,12 @@ use tutti::ToMemory;
 use tutti::codec::{Encoding, encode, read_wave};
 use tutti::measure::PeakConfig;
 use tutti::midi::MidiFile;
-use tutti::sampler::StreamStart;
+use tutti::sampler::{MemorySourceConfig, StreamStart, VoiceNodeConfig, VoiceWindow};
 use tutti::session::{BackgroundWork, SamplerError};
 use tutti::types::FloatWidth;
 use tutti::{
-    Bounce, ChannelLayout, Clip, Format, Interleaved, MainOutput, MaxBlock, Pcm, Range, SampleRate,
-    Samples, Seconds, Session, Wave,
+    Bounce, ChannelLayout, Format, Interleaved, MainOutput, MaxBlock, Mention, NodeDecl, Pcm,
+    Range, SampleRate, Samples, Seconds, Session, Wave, WireStart as _,
 };
 use wasm_bindgen_test::wasm_bindgen_test;
 
@@ -47,17 +47,23 @@ fn square(frames: usize) -> Wave {
     wave_of((0..frames).map(|i| if i % 4 < 2 { 0.5 } else { -0.5 }))
 }
 
-/// **A session built offline with no thread of tutti's bounces a clip of a constant to memory as
+/// **A session built offline with no thread of tutti's bounces a placed voice of a constant to memory as
 /// the range's frames, each at the constant.** One second at the session's rate holds exactly the
-/// second's frames, and the clip's level is the
+/// second's frames, and the voice's level is the
 /// main output's level on every frame.
 #[wasm_bindgen_test]
-async fn a_bounce_of_a_clip_to_memory_is_the_ranges_frames_at_the_clips_level() {
+async fn a_bounce_of_a_voice_to_memory_is_the_ranges_frames_at_the_voices_level() {
     let mut session = session();
-    let clip = session
-        .graph()
-        .add(Clip::new(Arc::new(wave_of(vec![0.25; 2 * 48_000]))).expect("a placeable wave"));
-    session.graph().connect(clip, MainOutput).unwrap().unfaded();
+    let source = MemorySourceConfig::try_from(Arc::new(wave_of(vec![0.25; 2 * 48_000])))
+        .expect("a placeable wave")
+        .window(VoiceWindow::default());
+    let voice = NodeDecl::new(
+        "clip",
+        VoiceNodeConfig::placed(source).expect("a windowed source"),
+    );
+    session
+        .patch((voice, Mention::new("clip").connect(MainOutput).unfaded()))
+        .expect("patches");
     let bounce = Bounce::new()
         .main_output(ToMemory::new())
         .range(Range::Seconds(Seconds::new(0.0), Seconds::new(1.0)))
@@ -70,7 +76,7 @@ async fn a_bounce_of_a_clip_to_memory_is_the_ranges_frames_at_the_clips_level() 
     assert_eq!(wave.len().get(), 48_000);
     assert!(
         wave.channel(0).samples().iter().all(|&s| s == 0.25),
-        "a constant clip stays constant"
+        "a constant voice stays constant"
     );
 }
 

@@ -135,6 +135,5 @@ units! {
     the_samplers_params_are_in_their_declared_unit #[cfg(feature = "sampler")] {
         tutti_sampler::VoiceNode<f32> { Volume => Amplitude }
         tutti_sampler::MemorySource<f32> { Volume => Amplitude }
-        tutti_sampler::Clip<f32> { Volume => Amplitude }
     }
 }

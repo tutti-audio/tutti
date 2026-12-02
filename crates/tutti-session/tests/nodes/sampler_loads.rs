@@ -7,10 +7,16 @@ use crate::offline::offline_48k;
 use std::path::Path;
 use std::sync::Arc;
 
+use crate::streamed_patch::{declared, streamed_config};
 use tutti_buffers::ChannelLayout;
 use tutti_buffers::InterleavedMut;
-use tutti_sampler::{OpenError, StreamPhase, StreamStart};
-use tutti_session::{AudioData, LoadError, MainOutput, OpenStreamError, OutputPort, Session, Tier};
+use tutti_sampler::{
+    MemorySourceConfig, OpenError, StreamPhase, StreamStart, VoiceNode, VoiceNodeConfig,
+    VoiceWindow,
+};
+use tutti_session::{
+    AudioData, Key, LoadError, MainOutput, OpenStreamError, OutputPort, Session, Tier,
+};
 use tutti_units::{Beat, SampleRate};
 
 const RATE: f64 = 48_000.0;
@@ -109,11 +115,14 @@ fn a_file_read_for_another_session_is_stale() {
     ));
 }
 
-/// The clip over the file's `load_audio` handle, loaded in the tier `streamed`
-/// names: the wave of a resident load, the stream a streamed load's path opens.
-/// The session is returned with the clip: it owns the streamer that feeds a
-/// streamed clip's ring, which ends with it.
-fn clip_of(path: &Path, streamed: bool) -> (Session, tutti_sampler::Clip<f32>) {
+/// A voice declared in a session, and the node's key.
+type Declare = Box<dyn FnOnce(&mut Session) -> Key<VoiceNode<f32>>>;
+
+/// The voice over the file's `load_audio` handle at beat 0, loaded in the tier
+/// `streamed` names: the wave of a resident load, the stream a streamed load's
+/// path opens. The session is returned with it: it owns the streamer that feeds
+/// a streamed voice's ring, which ends with it.
+fn voice_of(path: &Path, streamed: bool) -> (Session, Declare) {
     let mut s = offline_48k();
     let audio = tutti_fixtures::block_on(s.load_audio(path).tier(if streamed {
         Tier::Streamed
@@ -121,9 +130,14 @@ fn clip_of(path: &Path, streamed: bool) -> (Session, tutti_sampler::Clip<f32>) {
         Tier::Resident
     }))
     .expect("loads");
-    let clip = match audio.data() {
+    let window = VoiceWindow::from(Beat::new(0.0));
+    let voice: Declare = match audio.data() {
         AudioData::Resident(wave) => {
-            tutti_sampler::Clip::new(Arc::clone(wave)).expect("a placeable wave")
+            let source = MemorySourceConfig::try_from(Arc::clone(wave))
+                .expect("a placeable wave")
+                .window(window);
+            let config = VoiceNodeConfig::placed(source).expect("a windowed source");
+            Box::new(move |s| declared(s, config))
         }
         AudioData::Streamed(_) => {
             let opened = tutti_fixtures::block_on(
@@ -132,25 +146,26 @@ fn clip_of(path: &Path, streamed: bool) -> (Session, tutti_sampler::Clip<f32>) {
             )
             .expect("the file reads");
             let (stream, reader) = s.apply(opened).expect("the session serves it");
-            tutti_sampler::Clip::streaming(reader, stream)
+            let config = streamed_config(reader, stream, window);
+            Box::new(move |s| declared(s, config))
         }
         other => panic!("unexpected load {other:?}"),
     };
-    (s, clip)
+    (s, voice)
 }
 
-/// Renders `clip` at beat 0 on a rolling session for `frames` frames,
-/// waiting first for a streamed clip's ring to prime.
-fn play(clip: tutti_sampler::Clip<f32>, frames: usize) -> Vec<f32> {
-    play_in(&mut offline_48k(), clip, frames)
+/// Renders `voice` on a rolling session for `frames` frames,
+/// waiting first for a streamed voice's ring to prime.
+fn play(voice: Declare, frames: usize) -> Vec<f32> {
+    play_in(&mut offline_48k(), voice, frames)
 }
 
 /// [`play`] in `s`.
-fn play_in(s: &mut Session, clip: tutti_sampler::Clip<f32>, frames: usize) -> Vec<f32> {
-    let key = s.graph().add(clip);
+fn play_in(s: &mut Session, voice: Declare, frames: usize) -> Vec<f32> {
+    let key = voice(s);
     s.graph()
         .set_sources(MainOutput::channel(0), [OutputPort::new(key, 0)])
-        .expect("the clip's channel into the main output's");
+        .expect("the voice's channel into the main output's");
     let _ = s.update();
     // A streamed clip's ring is filled on the streamer's thread, and an
     // offline render does not wait for it: wait for the stream to say it is
@@ -185,9 +200,8 @@ fn a_clip_of_either_tier_plays_the_files_samples() {
     let path = dir.path().join("ramp.wav");
     write_ramp(&path);
     for residency in [false, true] {
-        let (_origin, clip) = clip_of(&path, residency);
-        assert_eq!(clip.is_streamed(), residency);
-        let heard = play(clip.at(Beat::new(0.0)), 3_000);
+        let (_origin, voice) = voice_of(&path, residency);
+        let heard = play(voice, 3_000);
         // The transport starts on the render's next block, so the file begins
         // a block or so in, under the engine's start fade: over
         // `n = declick_frames(rate)` frames, frame `k` scales the output by the
@@ -242,11 +256,11 @@ fn a_stream_plays_on_at_its_pitch_after_a_rerate() {
     let dir = tempfile::tempdir().expect("a temp dir");
     let path = dir.path().join("ramp.wav");
     write_ramp(&path);
-    let (mut s, clip) = clip_of(&path, true);
-    let key = s.graph().add(clip.at(Beat::new(0.0)));
+    let (mut s, voice) = voice_of(&path, true);
+    let key = voice(&mut s);
     s.graph()
         .set_sources(MainOutput::channel(0), [OutputPort::new(key, 0)])
-        .expect("the clip's channel into the main output's");
+        .expect("the voice's channel into the main output's");
     let _ = s.update();
     // A streamed clip's ring is filled on the streamer's thread: wait for it.
     tutti_fixtures::wait_until(

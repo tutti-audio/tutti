@@ -164,8 +164,6 @@ tutti-plugin-types  option-arg  crates/tutti-plugin-types/src/parameters.rs::Par
 
 # tutti-sampler
 tutti-sampler  with-prefix  crates/tutti-sampler/src/voice/loop_span.rs::Loop::with_crossfade
-tutti-sampler  chain-result  crates/tutti-sampler/src/clip.rs::Clip::channels
-tutti-sampler  chain-result  crates/tutti-sampler/src/clip.rs::Clip::gain
 tutti-sampler  chain-result  crates/tutti-sampler/src/voice/loop_span.rs::Loop::with_crossfade
 tutti-sampler  setter  crates/tutti-sampler/src/streamer/mod.rs::DiskStreamer::set_sample_rate
 tutti-sampler  setter  crates/tutti-sampler/src/voice/node_controls.rs::VoiceNodeControls::set_gain
@@ -181,7 +179,6 @@ tutti-sampler  setter  crates/tutti-sampler/src/voice/memory_source.rs::MemorySo
 tutti-sampler  setter  crates/tutti-sampler/src/voice/memory_source.rs::MemorySource::set_speed
 tutti-sampler  setter  crates/tutti-sampler/src/voice/memory_source.rs::MemorySource::set_wave
 tutti-sampler  setter  crates/tutti-sampler/src/voice/memory_source.rs::MemorySource::set_window
-tutti-sampler  ctor-result  crates/tutti-sampler/src/clip.rs::Clip::new
 tutti-sampler  ctor-result  crates/tutti-sampler/src/voice/loop_span.rs::Loop::new
 
 # tutti-session

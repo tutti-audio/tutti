@@ -6,7 +6,7 @@
 //! cargo run -p tutti --features "export,sampler,decode-wav" --example song_bounce -- <outdir>
 //! ```
 //!
-//! `tutti`'s root carries the session, the units, the sampler's `Clip`,
+//! `tutti`'s root carries the session, the units,
 //! `Bounce` and `Format`; the `Lfo` is `tutti::modulation::Lfo`; the nodes are `tutti::nodes`; the two bus names a fold
 //! needs are `tutti::session::` paths. Every fallible call returns the one
 //! `Error`, so `?` runs the whole program.
@@ -16,8 +16,9 @@ use std::future::IntoFuture as _;
 use tutti::codec::Encoding;
 use tutti::modulation::Lfo;
 use tutti::nodes::{FreeverbConfig, FreeverbNode, SvfFilterConfig, SvfType};
+use tutti::sampler::{MemorySourceConfig, VoiceNodeConfig, VoiceWindow};
 use tutti::{
-    Amplitude, Beat, Bipolar, Bounce, Bpm, ChannelLayout, Clip, Declarations, Error, Format, Hz,
+    Amplitude, Beat, Bipolar, Bounce, Bpm, ChannelLayout, Declarations, Error, Format, Hz,
     MainOutput, MaxBlock, ModulatorDecl, NodeDecl, Pcm, Q, RangeDecl, SampleRate, Samples, Session,
     SessionEvent, Wave, Written,
 };
@@ -72,21 +73,15 @@ fn song(dir: &std::path::Path) -> Result<Written, Error> {
     )
     .expect("not following");
 
-    // The sampler: the same mono wave on beats 0 and 4, each a node as it
-    // stands, placed at stereo to join the stereo chain.
+    // The sampler: the same mono wave on beats 0 and 4, each a placed voice
+    // declared in the patch, at stereo to join the stereo chain.
     let wave = std::sync::Arc::new(saw());
-    let first = s.graph().add(
-        Clip::new(wave.clone())?
-            .channels(ChannelLayout::STEREO)?
-            .at(Beat::new(0.0)),
-    );
-    let second = s.graph().add(
-        Clip::new(wave)?
-            .channels(ChannelLayout::STEREO)?
-            .at(Beat::new(4.0))
-            .gain(Amplitude::new(0.8))
-            .expect("a finite gain"),
-    );
+    let voice = |start: f64, gain: f64| -> Result<_, Error> {
+        let source = MemorySourceConfig::new(wave.clone(), ChannelLayout::STEREO)?
+            .window(VoiceWindow::from(Beat::new(start)))
+            .gain(Amplitude::new(gain));
+        Ok(VoiceNodeConfig::placed(source).expect("a finite gain and a windowed source"))
+    };
 
     // A stereo low-pass, then a reverb whose input is mono: that width change
     // is a bus edge, never a truncation (`connect` would refuse it).
@@ -107,10 +102,20 @@ fn song(dir: &std::path::Path) -> Result<Written, Error> {
     patch.extend([wobble.modulate(filter.ends().cutoff(), Bipolar::of(0.5))]);
     patch.extend([wobble]);
     patch.extend([filter]);
+    patch.extend([
+        NodeDecl::new("first", voice(0.0, 1.0)?),
+        NodeDecl::new("second", voice(4.0, 0.8)?),
+    ]);
     s.patch(patch)
         .expect("the patch is checked: every key it names is declared in it");
     let filter = s
         .key::<SvfFilterConfig>(&"filter")
+        .expect("the patch declared it");
+    let first = s
+        .key::<VoiceNodeConfig<f32, tutti::sampler::Placed>>(&"first")
+        .expect("the patch declared it");
+    let second = s
+        .key::<VoiceNodeConfig<f32, tutti::sampler::Placed>>(&"second")
         .expect("the patch declared it");
     let reverb = s.graph().add(FreeverbNode::from(FreeverbConfig::new()));
     s.graph().connect(first, filter)?;

@@ -39,11 +39,6 @@ pub enum PlaceError {
     /// ([`ReadsAs`](tutti_buffers::ReadsAs)): `expected` is the voice's own float format.
     #[error(transparent)]
     Format(#[from] tutti_buffers::WrongFormat),
-    /// A streamed clip's width is its stream's, chosen when the stream was
-    /// opened ([`DiskStreamer::open_stream_into`](crate::DiskStreamer::open_stream_into));
-    /// a clip cannot be placed at another.
-    #[error("a streamed clip is as wide as its stream, which was opened at that width")]
-    Streamed,
     /// The voice's width is zero: a node that reports no outputs is one
     /// nothing can be wired to.
     #[error("a voice needs at least one channel")]

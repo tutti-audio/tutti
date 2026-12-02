@@ -57,7 +57,7 @@ impl InputOpener<f32> for Opener {
     }
 }
 
-/// **A take of `f64` frames reads back as a `Clip<f64>` holding `FINE`.** The
+/// **A take of `f64` frames reads back as a placed voice holding `FINE`.** The
 /// inlet is fed `[FINE, -FINE]` every frame; the take is written as 64-bit
 /// float and read back unrounded, and the clip, added to the graph and played,
 /// renders `FINE` to the stream.
