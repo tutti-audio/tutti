@@ -191,7 +191,7 @@ fn a_gain_reads_its_effective_value_beside_its_base() {
 /// **The gain door answers by the wire's ends.** A wire declared without an
 /// initial gain has no lane, and a wire the last patch left out is not
 /// declared: each is `NoGain` naming the end. A wire the patch declares again
-/// resolves again, and a write through the new door lands (`w = -0.25`).
+/// resolves again, and a write through the new door lands.
 #[test]
 fn the_gain_door_answers_by_the_wires_ends() {
     let mut s = offline_48k();
