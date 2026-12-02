@@ -24,8 +24,8 @@
 //! step reads `bins` and the last writes `real`, so neither is touched in
 //! between. A step allocates nothing.
 
-use super::real::{Complex, RealFft, forward_post_pass, inverse_pre_pass, pass_twiddles, twiddle};
-use crate::FftFloat;
+use super::real::{RealFft, forward_post_pass, inverse_pre_pass, pass_twiddles, twiddle};
+use crate::{Complex, FftFloat};
 use rustfft::{Fft as InnerFft, FftDirection, FftPlannerScalar};
 use std::f64::consts::PI;
 use std::sync::Arc;

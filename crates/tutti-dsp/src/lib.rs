@@ -313,7 +313,7 @@ pub use envelope::{
     Envelope, EnvelopeCurve, EnvelopeDesign, EnvelopeLeg, EnvelopePace, EnvelopeStage,
     EnvelopeStages, EnvelopeStep,
 };
-pub use fft::{Complex, Complex32, Complex64, Correlator, FftFloat, FftScratch, RealFft};
+pub use fft::{Correlator, FftFloat, FftScratch, RealFft};
 pub use filter::{
     Biquad, CrossoverBands, CrossoverBandsError, CrossoverBank, CrossoverBlend, CrossoverControls,
     CrossoverError, CrossoverModel, EnvelopeFilterBank, EnvelopeFilterControls, LadderBank,
@@ -428,6 +428,12 @@ pub use tremolo::{AutoPan, AutoPanControls, Tremolo, TremoloControls};
 pub use tube_stage::{TubeDrive, TubeDriveError, TubeStage, TubeStageControls};
 pub use viterbi::{BandedTransition, StickyTransition, Transition, sticky_viterbi, viterbi};
 pub use waveguide::{WaveguideBank, WaveguideControls, WaveguidePositions, WaveguideString};
+// `FftFloat` requires `rustfft::FftNum`. A spectrum bin is rustfft's num-complex 0.4 number, so
+// `Complex`, `Complex32` and `Complex64` follow rustfft's semver.
+pub use rustfft::{
+    FftNum,
+    num_complex::{Complex, Complex32, Complex64},
+};
 pub use waveshape::{
     Antialiasing, SecondOrderShape, ShapeKind, Waveshape, WaveshaperBank, WaveshaperControls,
 };

@@ -19,6 +19,7 @@ pub struct Player {
 
 declare_params!([] Player, PlayerConfig, PlayerCells {
     params { Cutoff => cutoff: Hz = Hz::new(1_000.0) }
+    options { seed: u64 = 0 }
     published { events: ClipEventsKind = Arc::new(ClipEvents::default()) }
 });
 
@@ -94,6 +95,63 @@ fn a_changed_published_initial_is_written_and_an_equal_one_is_not() {
     assert_eq!(change.by, ChangedBy::App);
     assert_eq!(change.value.len(), 3);
     assert_eq!(s.get(key.events()).unwrap().len(), 3);
+}
+
+/// A session with "p" declared at `first`, then patched to `second` (a values
+/// change: the same structure), and the clip `app` set on it.
+fn rewritten(first: u8, second: u8, app: u8) -> (Session, tutti_session::Key<Player>) {
+    let mut s = session();
+    s.patch(NodeDecl::new("p", PlayerConfig::new().events(clip(first))))
+        .unwrap();
+    s.patch(NodeDecl::new("p", PlayerConfig::new().events(clip(second))))
+        .unwrap();
+    let key = s.key::<PlayerConfig>(&"p").unwrap();
+    s.set(key.events().to(clip(app))).unwrap();
+    (s, key)
+}
+
+/// **A swap keeps a published value set since its declaration last changed, and
+/// takes one the swap declares anew**: declared at one clip and patched to
+/// another (a values change), the node is set to a third; a swap declaring the
+/// second keeps the third, and a swap declaring a fourth takes it.
+#[test]
+fn a_swap_compares_against_the_declaration_the_last_patch_gave() {
+    let (mut s, key) = rewritten(1, 2, 3);
+    s.patch(NodeDecl::new(
+        "p",
+        PlayerConfig::new().events(clip(2)).seed(1),
+    ))
+    .unwrap();
+    assert_eq!(
+        s.get(key.events()).unwrap().len(),
+        3,
+        "the declaration held"
+    );
+
+    s.patch(NodeDecl::new(
+        "p",
+        PlayerConfig::new().events(clip(4)).seed(2),
+    ))
+    .unwrap();
+    assert_eq!(
+        s.get(key.events()).unwrap().len(),
+        4,
+        "the declaration moved"
+    );
+}
+
+/// **A swap back to the first declaration takes it once a values patch moved
+/// the declaration away**: declared at one clip, patched to another, a swap
+/// declaring the first clip again reads the first.
+#[test]
+fn a_swap_back_to_the_first_declaration_takes_it() {
+    let (mut s, key) = rewritten(1, 2, 3);
+    s.patch(NodeDecl::new(
+        "p",
+        PlayerConfig::new().events(clip(1)).seed(1),
+    ))
+    .unwrap();
+    assert_eq!(s.get(key.events()).unwrap().len(), 1);
 }
 
 /// **The hand-written `MidiClipConfig` lists its clip as an initial**: a

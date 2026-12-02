@@ -34,3 +34,8 @@ listener fires. `ext-au-hot-map#5`
 
 The binding is announced by the chapter's notice `midimap.changed` (`midimap.notice#1`);
 this extension raises none of its own and has no counter.
+
+## Differences from the code today
+
+- Bound on the AU instance (`hot_map_parameter` in tutti-au-host), with no app door and no
+  listener on property 44 (`ext-au-hot-map#3`); the facet is **Missing**.

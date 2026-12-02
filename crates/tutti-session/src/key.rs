@@ -886,7 +886,8 @@ impl<W: Weighted, F: Float> Connection<'_, W, F> {
     /// structural (the next [`update`](crate::Session::update) commits a
     /// weighted sum, as adding a source does), and it comes only from here:
     /// later changes to the weight are writes to the edge's
-    /// [`GainTarget`](crate::GainTarget). An edge the graph already held
+    /// [`GainTarget`](crate::GainTarget), which a declared wire's
+    /// [`Session::gain`](crate::Session::gain) names. An edge the graph already held
     /// keeps its lane at `gain`.
     ///
     /// # Errors

@@ -27,10 +27,10 @@
 //! today's violations that a later change removes; the gate fails on a violation with no
 //! row and on a row with no violation, so the list only shrinks.
 
-use super::buffers::{blocks, item_end, split_top, squash};
 use super::lex::{
     blank, find_word_from, ident_at, matching, skipped_library, strip_attrs, test_ranges,
 };
+use super::public_scan::{blocks, item_end, split_top, squash};
 use super::ratchet;
 use super::{Report, Tree};
 use std::collections::{BTreeMap, BTreeSet};

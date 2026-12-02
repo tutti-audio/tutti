@@ -14,6 +14,7 @@ The host side only: the plugin calls it from the background thread of one task.
 
 ```wit
 record task-progress { fraction: normalized, message: option<string> }
+progress: func() -> option<task-progress>  // [app -> host, control] the latest progress of the running task
 cancel: func()    // [app -> host, control] a command to the instance's running background task
 // notice of the instance, while a background task runs
 // ext-clap-background-progress.progress(task-progress)
@@ -27,8 +28,9 @@ cancel: func()    // [app -> host, control] a command to the instance's running 
    no effect, `is_canceled` false) and is counted in `fund.off-context-calls`.
    `ext-clap-background-progress.model#2`
 3. A progress is a level: latest wins, coalesced; it may go backward when a sub-task is
-   retried. It reaches the app as the notice `ext-clap-background-progress.progress`,
-   carrying the fraction in [0, 1] and the message if any. A fraction outside [0, 1] or
+   retried. It reaches the app as the notice `ext-clap-background-progress.progress`, a
+   level raised when the progress changes; the app reads the latest fraction in [0, 1]
+   and message (if any) with `progress` of the instance's running task. A fraction outside [0, 1] or
    not finite is held to the range and counted in `ext-clap-background-progress.invalid`.
    `ext-clap-background-progress.model#3`
 4. The message is text in UTF-8; the host keeps it as given up to a limit fixed at load and
@@ -81,7 +83,7 @@ tags: [plugin -> host, control]       (is_canceled, progress; CLAP: [background-
 
 | id | notice | raised when | coalesced or ordered |
 |---|---|---|---|
-| `ext-clap-background-progress.notice#1` | `ext-clap-background-progress.progress` | a task reported progress (`model#3`) | coalesced level |
+| `ext-clap-background-progress.notice#1` | `ext-clap-background-progress.progress` | a task reported progress (`model#3`); the value is read with `progress` | coalesced level |
 
 | id | counter | counts |
 |---|---|---|

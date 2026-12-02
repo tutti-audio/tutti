@@ -33,6 +33,8 @@ use tutti_units::{Amplitude, SampleRate, Samples};
 #[cfg(feature = "plugin")]
 use tutti_units::{Normalized, ParamId};
 
+use crate::value::Redeclared;
+
 #[cfg(feature = "midi")]
 mod midi_routes;
 #[cfg(not(feature = "midi"))]
@@ -478,9 +480,15 @@ pub(crate) trait Place<C>: PatchTarget {
     /// holds.
     fn add(&mut self, id: NodeKey, built: Built);
     /// The node at `key`, swapped for `built` over `fade` (`None` is the
-    /// target's default declick).
-    fn swap(&mut self, key: NodeKey, built: Built, fade: Option<Fade>)
-    -> Result<(), Self::Refused>;
+    /// target's default declick), its slots but those `redeclared` names
+    /// seeded from the outgoing node's.
+    fn swap(
+        &mut self,
+        key: NodeKey,
+        built: Built,
+        fade: Option<Fade>,
+        redeclared: &Redeclared,
+    ) -> Result<(), Self::Refused>;
 }
 
 /// A config held erased: what a reconcile asks of it, over its target.
@@ -500,13 +508,15 @@ pub(crate) trait Declared<G: PatchTarget>: Send {
     fn build(&self, host: &HostValues, rate: SampleRate) -> Built;
     /// `built`, this config's node, placed in `target` under `id`.
     fn add(&self, target: &mut G, id: NodeKey, built: Built);
-    /// The node at `node`, swapped for `built`, this config's node.
+    /// The node at `node`, swapped for `built`, this config's node, its slots
+    /// but those `redeclared` names seeded from the outgoing node's.
     fn replace(
         &self,
         target: &mut G,
         built: Built,
         node: NodeKey,
         fading: Fading,
+        redeclared: &Redeclared,
     ) -> Result<(), G::Refused>;
 }
 
@@ -580,8 +590,9 @@ where
         built: Built,
         node: NodeKey,
         fading: Fading,
+        redeclared: &Redeclared,
     ) -> Result<(), G::Refused> {
-        target.swap(node, built, fading.fade())
+        target.swap(node, built, fading.fade(), redeclared)
     }
 }
 
