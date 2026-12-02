@@ -77,8 +77,7 @@ signature: block(processor: borrow<processor>, input: block-input, output: borro
    never takes an error path of its own. `process.block#9`
 10. A block that starts while an operation holds the processor's claim (`life.model#2`)
     renders silence and is counted in `process.claim-busy-blocks`; the audio thread never
-    waits for the claim, and no fact that the graph is running is added for it.
-    `process.block#10`
+    waits for the claim. `process.block#10`
 
 ## 3. Notices and counters
 

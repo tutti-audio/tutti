@@ -87,7 +87,7 @@ is an answer the app awaits from any thread (`fund.hosting#5`).
 
 | concept | CLAP | VST3 | AU | VST2 |
 |---|---|---|---|---|
-| describe reads | factory descriptors (entry `init` runs) | factory and class info | registry, `Info.plist` | Mapped by loading the effect and closing it (`load.vst2#1`) |
+| describe reads | factory descriptors (entry `init` runs) | factory and class info | registry, `Info.plist` | Mapped by loading the effect and closing it (`load.vst2#1`; aeffect.h defines no call before the effect exists) |
 | stale sources | file; **Missing** `tutti.ext.clap.plugin-invalidation` (draft) | file; **Missing** `kClassesDiscardable`, `moduleinfo.json` | file; **Missing** registrations-changed | file |
 | locations | **Missing** `entry.h` paths, `CLAP_PATH` | **Missing** SDK paths | **Missing** component folders | N/A (aeffect.h and aeffectx.h name no plugin location) |
 | entry | `clap_entry.init`, version check | `ModuleEntry`/`bundleEntry`/`InitDll` | N/A (AudioComponent.h has no module entry: a component is found and instantiated through the registry) | `VSTPluginMain`, magic |
