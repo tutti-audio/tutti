@@ -307,7 +307,7 @@ impl<K: AppKey, C: Clock> Session<K, C> {
             ),
         };
         instrument_pair(key, role, &shape).map_err(PatchError::Plugin)?;
-        if kind == Kind::Values
+        if matches!(kind, Kind::Values | Kind::Swap)
             && !self.declared.instruments.contains_key(key)
             && self.midi.feeds.has_live(key)
         {

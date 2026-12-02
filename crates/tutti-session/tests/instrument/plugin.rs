@@ -255,3 +255,25 @@ fn a_plugin_with_a_live_input_is_refused_as_an_instrument_and_keeps_its_keys() {
     )
     .expect("the live keys still play");
 }
+
+/// **A swap to a played plugin is refused while the key has a live input**: the
+/// swapped node would hold a live inlet and an instrument queue.
+#[test]
+fn a_swap_to_a_played_plugin_is_refused_while_the_key_has_a_live_input() {
+    let (mut session, loaded) = Plugin::notes();
+    let second = Plugin::notes_in(&session);
+    session
+        .patch(plugin_patch(&loaded, false))
+        .expect("a plain plugin declares");
+    let _keys = session.midi().input(&KEY).expect("the live input's keys");
+    let refused = session
+        .patch(plugin_patch(&second, true))
+        .expect_err("the live input survives a swap");
+    assert!(
+        matches!(
+            refused,
+            PatchError::Plugin(PluginPatchError::LiveInput { key: KEY })
+        ),
+        "{refused:?}"
+    );
+}
