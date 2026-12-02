@@ -423,7 +423,7 @@ mod process {
             .write(true)
             .open(&module)
             .unwrap();
-        file.set_modified(tutti_platform::SystemTime::now() + Duration::from_secs(3600))
+        file.set_modified(std::time::SystemTime::UNIX_EPOCH + Duration::from_secs(4_000_000_000))
             .unwrap();
         assert!(plugin.changed(), "the module was rewritten");
     }

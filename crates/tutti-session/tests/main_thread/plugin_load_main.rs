@@ -115,7 +115,7 @@ fn an_in_process_load_stamps_its_module() {
         .write(true)
         .open(&module)
         .unwrap()
-        .set_modified(tutti_platform::SystemTime::now() + Duration::from_secs(3600))
+        .set_modified(std::time::SystemTime::UNIX_EPOCH + Duration::from_secs(4_000_000_000))
         .unwrap();
     assert!(handle.changed(), "the module was rewritten");
     drop(opened);

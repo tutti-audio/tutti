@@ -16,9 +16,6 @@ workspace = true
 [dependencies]
 # `Staged`: the warning for a leftover that cannot be removed.
 tracing.workspace = true
-# `Instant` and `SystemTime`, re-exported at the root: std's types on a native
-# target, `performance.now()` and `Date.now()` on the web.
-web-time = "1.1.0"
 # The `Error` derive of `Panicked`.
 thiserror = { workspace = true, features = ["std"] }
 
@@ -42,6 +39,8 @@ thread-priority = "3.1"
 # that clears it when dropped (the wait for the next sleep's deadline, and the yield to the
 # page between batches of tasks).
 [target.'cfg(target_arch = "wasm32")'.dependencies]
+# `Instant`'s inner type (`performance.now()`); a native target uses std's.
+web-time = "1.1.0"
 wasm-bindgen-futures = "0.4.80"
 gloo-timers = { version = "0.4.1", features = ["futures"] }
 

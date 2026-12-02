@@ -1,11 +1,10 @@
 //! `check-platform`: time comes from `tutti_platform`, so one `Instant` reads the clock
 //! on every target.
 //!
-//! std's `Instant::now` and `SystemTime::now` panic on `wasm32-unknown-unknown`;
-//! `tutti_platform::{Instant, SystemTime}` are std's types on a native target and read
-//! the browser's clock on the web. The compiler cannot hold the rule (on a native target
-//! the two are one type, so a lint on std's would flag the platform's too), so the gate
-//! reads the source.
+//! std's `Instant::now` and `SystemTime::now` panic on `wasm32-unknown-unknown`.
+//! `tutti_platform::Instant` is a tutti type that reads the browser's clock on the web,
+//! and tutti has no wall clock. The gate reads the source and refuses std's `Instant`
+//! (name `tutti_platform::Instant`) and `SystemTime::now` (never call it).
 //!
 //! In every `.rs` file under `crates/` and `testing/` except `crates/tutti-platform/`, with
 //! comments and string literals blanked, it refuses:
@@ -18,7 +17,7 @@
 //!   alias, when it has one).
 //!
 //! `SystemTime` as a type stays std's: `fs::Metadata::modified` returns it, so a file
-//! stamp keeps it. `Duration` is plain arithmetic and stays `std::time::Duration`. `xtask`
+//! stamp keeps it; a fixed value built from `UNIX_EPOCH` is no clock read. `Duration` is plain arithmetic and stays `std::time::Duration`. `xtask`
 //! is exempt: it is std only.
 
 use std::collections::BTreeSet;
@@ -103,6 +102,15 @@ fn hits(text: &str) -> Vec<(usize, &'static str)> {
     found.into_iter().collect()
 }
 
+/// What to do instead of the std clock `what` names.
+fn advice(what: &str) -> &'static str {
+    if what.contains("SystemTime") {
+        "never call `SystemTime::now`: std's panics on wasm and tutti has no wall clock"
+    } else {
+        "name `tutti_platform::Instant`, a tutti type whose clock runs on wasm"
+    }
+}
+
 pub(super) fn check(tree: &dyn Tree, min_files: usize) -> Report {
     let mut bad: Vec<String> = Vec::new();
     let mut files = 0;
@@ -116,9 +124,7 @@ pub(super) fn check(tree: &dyn Tree, min_files: usize) -> Report {
             };
             files += 1;
             for (line, what) in hits(&text) {
-                bad.push(format!(
-                    "{path}:{line}: `{what}`; name `Instant` and `SystemTime::now` through `tutti_platform`, whose clock runs on wasm"
-                ));
+                bad.push(format!("{path}:{line}: `{what}`; {}", advice(what)));
             }
         }
     }
@@ -233,7 +239,7 @@ mod tests {
 
     #[test]
     fn the_platform_crate_is_exempt() {
-        let src = "pub use std::time::Instant;\nfn f() { std::time::SystemTime::now(); }\n";
+        let src = "use std::time::Instant;\nfn f() { std::time::SystemTime::now(); }\n";
         assert!(!fails("crates/tutti-platform/src/clock.rs", src));
         assert!(fails("crates/tutti-platform-extras/src/lib.rs", src));
     }
@@ -284,11 +290,15 @@ mod tests {
     }
 
     #[test]
-    fn the_platform_system_time_now_passes() {
-        assert!(!fails(
-            LIB,
-            "use tutti_platform::SystemTime;\nfn f() { SystemTime::now(); tutti_platform::SystemTime::now(); }\n"
-        ));
+    fn a_finding_says_what_to_name_instead() {
+        let say = |src: &str| run_gate(|t| check(t, 0), &[(LIB, src)]).findings.join("\n");
+        let instant = say("use std::time::Instant;\n");
+        assert!(
+            instant.contains("name `tutti_platform::Instant`"),
+            "{instant}"
+        );
+        let now = say("fn f() { std::time::SystemTime::now(); }\n");
+        assert!(now.contains("never call `SystemTime::now`"), "{now}");
     }
 
     #[test]
