@@ -288,3 +288,13 @@ fn a_constant_keeps_its_level_at_every_phase() {
     }
     assert_eq!(r.table.len(), PHASES * 2 * TAPS);
 }
+
+#[test]
+fn a_ratio_round_trips_through_a_gauge() {
+    for raw in [0.95, 0.999_95, 1.0, 1.000_05, 1.05] {
+        let ratio = VariableRate::new(raw).expect("in range");
+        let (mut writer, reading) = tutti_rt::gauge(VariableRate::UNITY);
+        writer.set(ratio);
+        assert_eq!(reading.get(), ratio);
+    }
+}
