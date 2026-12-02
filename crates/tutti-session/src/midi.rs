@@ -20,9 +20,7 @@ use tutti_graph::UmpAt;
 use tutti_platform::Instant;
 
 use std::sync::{Arc, Weak};
-use tutti_graph::{
-    EventTapOptions, EventTapReader, HostValues, NodeConfig, NodeKey, Offset, TapEvent,
-};
+use tutti_graph::{EventTapOptions, EventTapReader, HostValues, NodeConfig, NodeKey, Offset};
 use tutti_midi_protocol::MpeMode;
 use tutti_midi_runtime::{
     ClipEvents, ClockMap, DeviceGeneration, GenerationWriter, MidiClipConfig, MidiClipNode,
@@ -31,7 +29,7 @@ use tutti_midi_runtime::{
 };
 use tutti_rt::Mint;
 use tutti_ump::{MidiChannel, MidiGroup, Ump};
-use tutti_units::{Beat, BeatDuration, Frame, Samples};
+use tutti_units::{Beat, BeatDuration, Frame, Moment, SampleRate, Samples};
 
 use crate::graph::{Feeder, Graph};
 use crate::instrument::open_keys;
@@ -52,14 +50,10 @@ use crate::{EventOutputPort, Key, MidiError, MidiEvent};
 /// What a [`Midi`] call returns: the area's one error.
 type Result<T, K> = std::result::Result<T, MidiError<K>>;
 
-/// Max events drained per chunk into the stack buffer: one frame of clock at
-/// any sane tempo is a handful of events, so this is generous headroom.
-const DRAIN_CHUNK: usize = 256;
-
 /// Events one input port's inlet holds: the ring its thread pushes into,
 /// and as many waiting for their frame. It is the one ring of the hardware
-/// input path (`DRAIN_CHUNK` above is the clock's drain, and the 256 of
-/// `SessionEvent::EventsDropped` a log of losses, neither a MIDI input ring).
+/// input path (the 256 of `SessionEvent::EventsDropped` is a log of losses, not a
+/// MIDI input ring).
 ///
 /// **The figure is one second of a saturated MIDI 1.0 cable.** The hardware
 /// interface sends a byte every 320 microseconds (MIDI 1.0 Detailed
@@ -174,6 +168,17 @@ pub(crate) struct OutputTiming {
     pub(crate) terms: OutputTerms,
 }
 
+impl OutputTiming {
+    /// The frame `at` is placed by: its frame on the rate of the map, converted
+    /// once from the moment's own rate. With no map nothing reads a frame (every
+    /// event is sent at once), and this is `Frame::ZERO`.
+    fn placement_frame(&self, at: Moment) -> Frame {
+        self.map.as_ref().map_or(Frame::ZERO, |map| {
+            at.frame().rescaled(at.rate(), map.rate())
+        })
+    }
+}
+
 /// An output node's tap, in events: the ring its output is copied into between
 /// two updates (a note-off is kept up to
 /// [`note_off_room`](tutti_graph::note_off_room) of it).
@@ -267,7 +272,7 @@ pub(crate) struct UmpOut<D: Destination> {
     outgoing: Vec<Outgoing>,
     /// Scratch a drain collects its whole run of events into
     /// ([`route_drain`]), so one drain is one batch.
-    drained: Vec<(Frame, Ump)>,
+    drained: Vec<(Moment, Ump)>,
 }
 
 impl<D: Destination> core::fmt::Debug for UmpOut<D> {
@@ -319,16 +324,19 @@ impl<D: Destination> UmpOut<D> {
         self.stream = self.stream.at_rate(rate);
     }
 
-    /// Sends a batch of events, each on its frame on the graph's clock. The
-    /// batch is one block: its first frame (the earliest) is its start, and
-    /// its span runs to the last frame inclusive, so what the stamper reads
-    /// is the events' spacing and the JR Clock advances by the span. An empty
-    /// batch sends nothing.
+    /// Sends a batch of events, each at its own [`Moment`]. The batch is one
+    /// block: its first frame (the earliest) is its start, and its span runs to
+    /// the last frame inclusive, so what the stamper reads is the events'
+    /// spacing and the JR Clock advances by the span. An empty batch sends
+    /// nothing.
     ///
-    /// With `timing`, each event is sent at the time its frame has on the OS
-    /// clock ([`OutputPlan`]: the frame's instant, plus the audio output's
-    /// latency, less the device's, plus the offset), and the destination schedules it;
-    /// without, every event goes at once. An event whose time is more than
+    /// Each moment is converted once per figure, never one from the other: to
+    /// the stream's rate for the JR offsets and the span, and, with `timing`,
+    /// to the rate of its map for the placement. With `timing`, each event is
+    /// sent at the time its frame has on the OS clock ([`OutputPlan`]: the
+    /// frame's instant, plus the audio output's latency, less the device's,
+    /// plus the offset), and the destination schedules it; without, every event
+    /// goes at once. An event whose time is more than
     /// [`MAX_OUTPUT_AHEAD`](tutti_midi_runtime::MAX_OUTPUT_AHEAD) ahead is not
     /// sent, and the call returns how many events were refused, those a host's
     /// sink refused with them; a batch whose span no block on this target can
@@ -336,12 +344,14 @@ impl<D: Destination> UmpOut<D> {
     /// not they are scheduled.
     pub(crate) fn send_frames(
         &mut self,
-        events: &[(Frame, Ump)],
+        events: &[(Moment, Ump)],
         timing: Option<&OutputTiming>,
     ) -> usize {
+        let stream_rate = self.stream.rate();
+        let on_stream = |at: Moment| at.frame().rescaled(at.rate(), stream_rate);
         let (Some(first), Some(last)) = (
-            events.iter().map(|e| e.0).min(),
-            events.iter().map(|e| e.0).max(),
+            events.iter().map(|e| on_stream(e.0)).min(),
+            events.iter().map(|e| on_stream(e.0)).max(),
         ) else {
             return 0;
         };
@@ -355,21 +365,26 @@ impl<D: Destination> UmpOut<D> {
         batch.clear();
         sends.clear();
         let mut refused = 0;
-        for &(frame, ump) in events {
+        for &(at, ump) in events {
             let send = match (plan.as_ref(), timing) {
-                (Some(plan), Some(t)) => match plan.place(frame, t.map.as_ref(), t.now) {
-                    Placement::Send(send) => send,
-                    Placement::TooFar => {
-                        refused += 1;
-                        continue;
+                (Some(plan), Some(t)) => {
+                    match plan.place(t.placement_frame(at), t.map.as_ref(), t.now) {
+                        Placement::Send(send) => send,
+                        Placement::TooFar => {
+                            refused += 1;
+                            continue;
+                        }
                     }
-                },
+                }
                 _ => SendAt::Now,
             };
             // Always `Some`: every rebased frame is below the span.
-            if let Some(at) = frame.since(first).and_then(|d| Offset::new(d, span)) {
-                batch.push((at, ump));
-                sends.push((at, send));
+            if let Some(offset) = on_stream(at)
+                .since(first)
+                .and_then(|d| Offset::new(d, span))
+            {
+                batch.push((offset, ump));
+                sends.push((offset, send));
             }
         }
         sends.sort_unstable_by_key(|&(at, _)| at);
@@ -400,9 +415,11 @@ impl<D: Destination> UmpOut<D> {
         let mut out = core::mem::take(&mut self.outgoing);
         out.clear();
         // A JR stamp is at its event's offset, so it is sent with it. An offset
-        // is its frame less the batch's first and a send time is a function of
-        // the frame, so events on one offset share one send time and any
-        // match of the search is the right one.
+        // is the event's frame on the stream's rate less the batch's first, and
+        // a send time comes from its frame on the map's rate: events on one
+        // offset are less than one stream frame apart, so any match of the
+        // search is within that of the event's own send time (the same time
+        // when the two rates agree).
         out.extend(events.iter().map(|&(at, ump)| {
             Outgoing::new(
                 at,
@@ -479,15 +496,15 @@ fn route_drain<D: Destination>(
     record: &mut Record,
     losses: &mut LossWriters,
     timing: Option<&OutputTiming>,
-    fill: impl FnOnce(&mut dyn FnMut(Frame, Ump)),
+    fill: impl FnOnce(&mut dyn FnMut(Moment, Ump)),
 ) -> u64 {
     let refused = match out {
         Some(out) => {
             let mut batch = core::mem::take(&mut out.drained);
             batch.clear();
-            fill(&mut |frame, ump| {
+            fill(&mut |at, ump| {
                 record.observe(ump);
-                batch.push((frame, ump));
+                batch.push((at, ump));
             });
             let refused = out.send_frames(&batch, timing) as u64;
             out.drained = batch;
@@ -1228,16 +1245,14 @@ impl MidiState {
     }
 
     /// Ends the follower in `slot` if its source was the session's own output
-    /// or its input node is gone, else reopens its taps at the graph's rate.
-    /// Whether the graph was edited.
-    fn settle<T: Following, F: Float>(
+    /// or its input node is gone.
+    fn settle<T: Following>(
         slot: &mut Option<T>,
         cx: &FollowCx<'_>,
-        graph: &mut Graph<F>,
         out: &mut Vec<crate::SessionEvent<tutti_graph::NodeKey>>,
-    ) -> bool {
+    ) {
         let Some(follower) = slot.as_mut() else {
-            return false;
+            return;
         };
         let kind = follower.kind();
         let hearing = follower.hearing();
@@ -1249,83 +1264,71 @@ impl MidiState {
             None
         };
         let Some(cause) = cause else {
-            return hearing.reopen(graph);
+            return;
         };
         *slot = None;
         cx.end(kind, cause, out);
-        false
     }
 
     /// `Phase::Poll`, for the MIDI clock the session follows: reads its tap,
     /// publishes the tempo it fit and reports its lock into `out`. What it asks
-    /// of the transport, in order, for the caller to send; and whether the graph
-    /// was edited, which the caller commits.
-    pub(crate) fn clock_phase<F: Float>(
+    /// of the transport, in order, for the caller to send.
+    pub(crate) fn clock_phase(
         &mut self,
         cx: &FollowCx<'_>,
-        graph: &mut Graph<F>,
         out: &mut Vec<crate::SessionEvent<tutti_graph::NodeKey>>,
-    ) -> (Vec<Placed>, bool) {
+    ) -> Vec<Placed> {
         let Some(clock) = self.clock.as_mut() else {
-            return (Vec::new(), false);
+            return Vec::new();
         };
         let actions = clock.heard(cx, out);
-        (actions, Self::settle(&mut self.clock, cx, graph, out))
+        Self::settle(&mut self.clock, cx, out);
+        actions
     }
 
     /// `Phase::Poll`, for the Machine Control the session follows: reads its
     /// tap, reports what it did not act on into `out`. What it asks of the
-    /// transport, in order, for the caller to send; and whether the graph was
-    /// edited, which the caller commits.
-    pub(crate) fn machine_phase<F: Float>(
+    /// transport, in order, for the caller to send.
+    pub(crate) fn machine_phase(
         &mut self,
         cx: &FollowCx<'_>,
-        graph: &mut Graph<F>,
         out: &mut Vec<crate::SessionEvent<tutti_graph::NodeKey>>,
-    ) -> (Vec<Placed>, bool) {
+    ) -> Vec<Placed> {
         let Some(machine) = self.machine.as_mut() else {
-            return (Vec::new(), false);
+            return Vec::new();
         };
         let actions = machine
             .heard(cx, out)
             .into_iter()
             .map(ClockAction::at_next_block)
             .collect();
-        (actions, Self::settle(&mut self.machine, cx, graph, out))
+        Self::settle(&mut self.machine, cx, out);
+        actions
     }
 
     /// `Phase::Poll`, for the tempo the session follows: reports what
     /// `unfollow_tempo` queued, reads the follower's tap and applies what it
     /// heard (the project's tempo map and meter, overlaid at the next block
-    /// start; see `midi_follow`). Whether the graph was edited, which the
-    /// caller commits.
-    pub(crate) fn follow_phase<F: Float>(
+    /// start; see `midi_follow`).
+    pub(crate) fn follow_phase(
         &mut self,
         cx: &FollowCx<'_>,
-        graph: &mut Graph<F>,
         out: &mut Vec<crate::SessionEvent<tutti_graph::NodeKey>>,
-    ) -> bool {
+    ) {
         out.extend(self.follow_events.drain(..).map(Into::into));
         let Some(follow) = self.follow.as_mut() else {
-            return false;
+            return;
         };
-        // What the tap holds is read at the scale it was opened at, then the
-        // tap is reopened if the graph has been re-prepared at another rate.
         let heard = follow.heard(cx);
         cx.apply(&heard, out);
-        Self::settle(&mut self.follow, cx, graph, out)
+        Self::settle(&mut self.follow, cx, out);
     }
 
-    /// The outputs' taps are on one scale of frames, the rate they were opened
-    /// at: when the graph has been re-prepared at another, drains the old
-    /// readers and reopens those taps (and no other: a caller's own are the
-    /// caller's). Whether any reopened; the graph is then edited and the next
-    /// commit compiles the new taps.
-    pub(crate) fn follow_rate<F: Float>(&mut self, graph: &mut Graph<F>, now: Instant) -> bool {
-        let timing = self.output_timing(now);
-        let sinks = self.sinks.reopen(graph, timing.as_ref());
-        let ports = self.ports.reopen(graph, timing.as_ref());
-        sinks || ports
+    /// The outputs' JR Timestamp streams carry on at `rate`, the graph's after
+    /// a re-prepare: the frames they stamp are converted to it.
+    pub(crate) fn follow_rate(&mut self, rate: SampleRate) {
+        self.sinks.set_rate(rate);
+        self.ports.set_rate(rate);
     }
 
     /// How a sweep outside an update times what it sends: by the `now` of the
@@ -1347,10 +1350,11 @@ impl MidiState {
 }
 
 /// Reads `tap` dry and routes what it held to `out` (with none, the events are
-/// counted as refused), each event on its frame. The events the tap had no room
-/// for ([`EventTapReader::take_lost`]) are counted lost, and those that did not
-/// go refused, in `losses`. Every event is folded into `record` first
-/// ([`route_drain`]).
+/// counted as refused), each event at its own [`Moment`]: [`UmpOut::send_frames`]
+/// converts it once for the placement and once for the JR spacing. The events
+/// the tap had no room for ([`EventTapReader::take_lost`]) are counted lost, and
+/// those that did not go refused, in `losses`. Every event is folded into
+/// `record` first ([`route_drain`]).
 pub(crate) fn drain_events<D: Destination>(
     tap: &mut EventTapReader,
     out: Option<&mut UmpOut<D>>,
@@ -1358,19 +1362,9 @@ pub(crate) fn drain_events<D: Destination>(
     losses: &mut LossWriters,
     timing: Option<&OutputTiming>,
 ) {
-    let mut events = [TapEvent {
-        frame: Frame::ZERO,
-        ump: Ump([0; 4]),
-    }; DRAIN_CHUNK];
     route_drain(out, record, losses, timing, |push| {
-        loop {
-            let n = tap.pop_into(&mut events);
-            for e in &events[..n] {
-                push(e.frame, e.ump);
-            }
-            if n < DRAIN_CHUNK {
-                break;
-            }
+        for e in tap.drain() {
+            push(e.at, e.ump);
         }
     });
     losses.lost(tap.take_lost());
@@ -1829,11 +1823,13 @@ impl<K: AppKey, F: PatchFloat> Midi<'_, K, F> {
     /// it; both counted by [`EventTapReader::take_lost`]).
     ///
     /// Read it with [`EventTapReader::drain`] from a thread of your own. Each
-    /// event's [`frame`](TapEvent::frame) is the frame of the graph's clock it
-    /// was due on, as it left the inlet and before the target heard it; where
-    /// a take places it on the timeline is
-    /// [`TakeLatency::place`](crate::TakeLatency::place) (the frame minus the input and
-    /// output latency and the inlet's lead, plus the user's trim).
+    /// event's [`at`](tutti_graph::TapEvent::at) is the moment of the graph's clock it
+    /// was due at, as it left the inlet and before the target heard it. A
+    /// take places it on the timeline with
+    /// [`TakeLatency::place`](crate::TakeLatency::place), which takes a
+    /// [`Frame`] (the frame minus the input and output latency and the inlet's
+    /// lead, plus the user's trim): convert the event's moment to the graph's
+    /// current rate ([`Frame::rescaled`]) first.
     ///
     /// The tap is on **the keys' inlet only**: a clip ([`play_clip`](Self::play_clip))
     /// is already on the timeline, and notes a hardware input routes straight to
@@ -1843,9 +1839,8 @@ impl<K: AppKey, F: PatchFloat> Midi<'_, K, F> {
     ///
     /// The tap is closed when its reader is dropped (the next
     /// [`Reclaim`](crate::Phase::Reclaim) phase) or with
-    /// `Graph::taps().close_event`. A re-prepare at another rate reopens the
-    /// session's own taps only (the outputs'); reopen this one with
-    /// `Graph::taps().reopen_event`.
+    /// `Graph::taps().close_event`. A re-prepare at another rate changes
+    /// nothing for the reader: each event names its own rate.
     ///
     /// # Errors
     ///
@@ -2442,9 +2437,12 @@ mod tests {
         assert_eq!(refused, 0, "nothing was dropped");
     }
 
-    /// An event on a frame of the graph's clock.
-    fn at(frame: u64) -> (Frame, Ump) {
-        (Frame::new(frame), note(0).1)
+    /// An event on a frame of the graph's clock at 48 kHz.
+    fn at(frame: u64) -> (Moment, Ump) {
+        (
+            Moment::new(Frame::new(frame), SampleRate::SR_48K),
+            note(0).1,
+        )
     }
 
     /// Keeps every batch it is handed.
@@ -2632,6 +2630,98 @@ mod tests {
         let refused = out.send_frames(&[at(1_000), at(beyond)], Some(&timing));
         assert_eq!(refused, 1);
         assert_eq!(log.lock().len(), 1, "only the one within the cap");
+    }
+
+    /// The stream's JR Timestamp times, in the order sent.
+    fn jr_times(sent: &[Outgoing]) -> Vec<u16> {
+        sent.iter()
+            .filter(|e| e.ump.0[0] >> 20 == 0x002)
+            .map(|e| (e.ump.0[0] & 0xFFFF) as u16)
+            .collect()
+    }
+
+    /// Sends `moments` through a JR-stamping output whose stream runs at
+    /// `stream` over a map at `map` that puts the tenth second at `t0`, `now`
+    /// 10 ms before it; returns the notes' send times and the JR Timestamps.
+    fn sent_over(
+        stream: SampleRate,
+        map: SampleRate,
+        moments: [Moment; 2],
+    ) -> (ClockMap, Vec<SendAt>, Vec<u16>) {
+        let t0 = Instant::now() + Duration::from_secs(60);
+        let log = Arc::new(tutti_rt::Mutex::new(Vec::new()));
+        let mut out = UmpOut::new(
+            HostSink::new(Arc::new(Timed(log.clone())), Stamping::Jr),
+            stream,
+        );
+        let tenth_second = Frame::new((10.0 * map.get()) as u64);
+        let clock = ClockMap::new(map, tutti_midi_runtime::ClockReading::new(t0, tenth_second));
+        let timing = OutputTiming {
+            map: Some(clock),
+            now: t0 - Duration::from_millis(10),
+            terms: OutputTerms::default(),
+        };
+        let note = note(0).1;
+        out.send_frames(&moments.map(|at| (at, note)), Some(&timing));
+        let sent = taken(&log);
+        let sends = sent
+            .iter()
+            .filter(|e| e.ump == note)
+            .map(|e| e.send)
+            .collect();
+        (clock, sends, jr_times(&sent))
+    }
+
+    /// Two events 10 ms apart, as moments at `rate`, the first at the tenth second.
+    fn ten_ms_apart(rate: SampleRate) -> [Moment; 2] {
+        let first = Frame::new((10.0 * rate.get()) as u64);
+        let gap = Samples::new((0.01 * rate.get()) as usize);
+        [Moment::new(first, rate), Moment::new(first + gap, rate)]
+    }
+
+    /// **A moment is placed on the map's rate and spaced on the stream's, each
+    /// converted once from its own rate.** With the graph (and so the stream) at
+    /// 96 kHz and the engine's clock map at 48 kHz, two events a 48 kHz tap named
+    /// 10 ms apart are sent at the map's instants for their own frames, and their
+    /// JR Timestamps are 10 ms apart: 312.5 ticks of 1/31 250 s (M2-104-UM
+    /// 7.2.3.1), so 312 or 313.
+    #[test]
+    fn a_48k_event_is_placed_by_a_48k_map_and_spaced_on_a_96k_stream() {
+        let moments = ten_ms_apart(SampleRate::SR_48K);
+        let (map, sends, jr) = sent_over(SampleRate::SR_96K, SampleRate::SR_48K, moments);
+        let at = |m: Moment| SendAt::At(map.os_at(m.frame()).unwrap());
+        assert_eq!(sends, [at(moments[0]), at(moments[1])]);
+        assert!(matches!(jr[1] - jr[0], 312 | 313), "{jr:?}");
+    }
+
+    /// The mirror: the stream and the graph at 48 kHz, the map at 96 kHz, the
+    /// events named at 96 kHz.
+    #[test]
+    fn a_96k_event_is_placed_by_a_96k_map_and_spaced_on_a_48k_stream() {
+        let moments = ten_ms_apart(SampleRate::SR_96K);
+        let (map, sends, jr) = sent_over(SampleRate::SR_48K, SampleRate::SR_96K, moments);
+        let at = |m: Moment| SendAt::At(map.os_at(m.frame()).unwrap());
+        assert_eq!(sends, [at(moments[0]), at(moments[1])]);
+        assert!(matches!(jr[1] - jr[0], 312 | 313), "{jr:?}");
+    }
+
+    /// **A batch of two rates is placed and spaced by the instants its moments
+    /// name.** A 48 kHz event at 10 s and a 96 kHz event 10 ms later, over a 48
+    /// kHz map and a 96 kHz stream, go out 10 ms apart, each at its own instant.
+    #[test]
+    fn a_batch_of_two_rates_keeps_each_events_instant() {
+        let moments = [
+            Moment::new(Frame::new(480_000), SampleRate::SR_48K),
+            Moment::new(Frame::new(960_960), SampleRate::SR_96K),
+        ];
+        let (map, sends, jr) = sent_over(SampleRate::SR_96K, SampleRate::SR_48K, moments);
+        let first = map.os_at(Frame::new(480_000)).unwrap();
+        let SendAt::At(second) = sends[1] else {
+            panic!("not scheduled: {sends:?}")
+        };
+        assert_eq!(sends[0], SendAt::At(first));
+        assert_eq!(second, map.os_at(Frame::new(480_480)).unwrap());
+        assert!(matches!(jr[1] - jr[0], 312 | 313), "{jr:?}");
     }
 
     /// With no timing, every event is sent at once, as before.

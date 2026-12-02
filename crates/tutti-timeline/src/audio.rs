@@ -114,7 +114,7 @@ impl TransportAudio {
         settings: &TransportSettings,
         rate: SampleRate,
     ) -> Result<Self, AudioTaken> {
-        let motion = machine.audio().ok_or(AudioTaken)?;
+        let mut motion = machine.audio().ok_or(AudioTaken)?;
         let settings = settings.clone();
         let loop_region = motion.loop_region();
         // The count first, then the tempo: a publish between the two is taken
@@ -165,7 +165,7 @@ impl TransportAudio {
     /// Returns `(k, index, late)`, the index
     /// [`apply_command`](Self::apply_command) takes.
     pub fn earliest_due(
-        &self,
+        &mut self,
         due: impl FnMut(&Scheduled) -> Option<(usize, bool)>,
     ) -> Option<(usize, usize, bool)> {
         self.schedule.earliest(due)
@@ -173,13 +173,16 @@ impl TransportAudio {
 
     /// The least of what `read` makes of each pending command that it reads
     /// one off, as of the last [`drain_commands`](Self::drain_commands).
-    pub fn least_pending<T: Ord>(&self, read: impl FnMut(&Scheduled) -> Option<T>) -> Option<T> {
+    pub fn least_pending<T: Ord>(
+        &mut self,
+        read: impl FnMut(&Scheduled) -> Option<T>,
+    ) -> Option<T> {
         self.schedule.least(read)
     }
 
     /// The scheduled commands sent and not yet applied.
     #[cfg(test)]
-    pub(crate) fn pending(&self) -> &[Scheduled] {
+    pub(crate) fn pending(&mut self) -> &[Scheduled] {
         self.schedule.pending()
     }
 

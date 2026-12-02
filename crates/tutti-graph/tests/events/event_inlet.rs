@@ -624,7 +624,7 @@ fn the_parallel_render_equals_the_one_participant_one_and_allocates_nothing() {
         let mut tap = tap.expect("opened");
         let mut got = Vec::new();
         let mut buf = [TapEvent {
-            frame: Frame::new(0),
+            at: Moment::new(Frame::new(0), common::RATE),
             ump: Ump::default(),
         }; 64];
         loop {
@@ -653,7 +653,7 @@ fn the_parallel_render_equals_the_one_participant_one_and_allocates_nothing() {
     let want: Vec<TapEvent> = want
         .into_iter()
         .map(|(f, ump)| TapEvent {
-            frame: Frame::new(f),
+            at: Moment::new(Frame::new(f), common::RATE),
             ump,
         })
         .collect();

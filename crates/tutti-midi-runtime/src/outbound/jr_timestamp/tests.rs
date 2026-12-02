@@ -308,3 +308,13 @@ fn a_re_rated_clock_keeps_its_cadence_at_the_new_rate() {
     let due = clock.due(Frame::new(8_820)).expect("one interval on");
     assert_eq!(jr_clock_value(&due), Some(6_250));
 }
+
+#[test]
+fn a_stream_reads_the_rate_it_stamps_at() {
+    let stream = JrStream::new(SampleRate::SR_48K).clock(SampleRate::SR_48K);
+    assert_eq!(stream.rate(), SampleRate::SR_48K);
+    assert_eq!(
+        stream.at_rate(SampleRate::SR_96K).rate(),
+        SampleRate::SR_96K
+    );
+}

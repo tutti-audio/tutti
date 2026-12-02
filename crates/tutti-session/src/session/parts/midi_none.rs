@@ -73,22 +73,18 @@ impl<K> MidiPart<K> {
         None
     }
 
-    /// Nothing is followed: the graph is not edited.
-    pub(crate) fn poll_follow<F: Float>(
+    /// Nothing is followed.
+    pub(crate) fn poll_follow(
         &mut self,
         _: &TransportPart,
         _: Playhead,
-        _: &mut Graph<F>,
         _: &mut Vec<SessionEvent<NodeKey>>,
-    ) -> bool {
-        false
+    ) {
     }
 
     /// No inlet to place.
     pub(crate) fn set_block(&self, _: Samples, _: SampleRate) {}
 
-    /// No tap to reopen.
-    pub(crate) fn follow_rate<F: Float>(&mut self, _: &mut Graph<F>, _: Instant) -> bool {
-        false
-    }
+    /// No output stream to carry on.
+    pub(crate) fn follow_rate(&mut self, _: SampleRate) {}
 }

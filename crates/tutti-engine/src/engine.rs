@@ -1163,7 +1163,7 @@ fn declicks(command: &TransportCommand) -> bool {
 /// if playback reaches it within `env`'s block plus one fade: where a
 /// fade-out has to end. Timed commands only (`At::Frame`, `At::Beat`); one
 /// due on the first frame itself has no lead left.
-fn lead_target(transport: &TransportAudio, env: &Env, fade: usize) -> Option<Frame> {
+fn lead_target(transport: &mut TransportAudio, env: &Env, fade: usize) -> Option<Frame> {
     if !env.transport.playing {
         return None;
     }

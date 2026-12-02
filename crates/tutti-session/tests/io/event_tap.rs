@@ -4,8 +4,8 @@
 //! The graph's own suite (`tutti-graph/tests/event_tap.rs`) holds the op: frames
 //! across block sizes, alignment, loss, a missing port, the parallel render.
 //! This is the session's half: the open marks the graph edited, a close stops
-//! the copy, a reader dropped first is closed by the `Reclaim` phase, and the
-//! taps are opened again at the graph's new rate.
+//! the copy, a reader dropped first is closed by the `Reclaim` phase, and a
+//! tap keeps its reader across a re-rate, each event naming its own rate.
 
 use crate::committed::committed;
 use tutti_buffers::ChannelLayout;
@@ -96,7 +96,7 @@ fn frames(n: usize, s: &mut Session) {
 
 fn drain(tap: &mut tutti_graph::EventTapReader) -> Vec<u64> {
     let mut buf = [TapEvent {
-        frame: Frame::new(0),
+        at: tutti_units::Moment::new(Frame::new(0), tutti_units::SampleRate::SR_48K),
         ump: Ump::default(),
     }; 64];
     let n = tap.pop_into(&mut buf);
@@ -105,10 +105,10 @@ fn drain(tap: &mut tutti_graph::EventTapReader) -> Vec<u64> {
         .map(|e| {
             assert_eq!(
                 u64::from(e.ump.0[0]),
-                e.frame.get(),
+                e.at.frame().get(),
                 "the packet is its own frame"
             );
-            e.frame.get()
+            e.at.frame().get()
         })
         .collect()
 }
@@ -123,7 +123,6 @@ fn opening_a_tap_yields_the_events_rendered_since_the_open() {
     let mut tap = s
         .open_event_tap(source(), raw_events())
         .expect("the port exists");
-    assert_eq!(tap.rate(), SampleRate::SR_48K);
     let _ = s.update();
     frames(15, &mut s);
     assert_eq!(drain(&mut tap), vec![4, 8, 12]);
@@ -183,13 +182,13 @@ impl Node for Hears {
     fn reset(&mut self) {}
 }
 
-/// After the graph is re-prepared at another rate the taps are opened again:
-/// each new reader replaces the tap of its id, is on the new rate, and the
-/// reader it supersedes is fed no more.
+/// After the graph is re-prepared at another rate the reader the app already
+/// holds keeps receiving, with no call by the app: the events before the change
+/// name 48 kHz, those after it 44.1 kHz, and the tap does not end.
 #[test]
-fn reopening_replaces_the_tap_at_the_new_rate() {
+fn a_tap_keeps_receiving_across_a_re_rate_with_each_event_naming_its_rate() {
     let (mut s, source) = raw_session();
-    let mut old = s
+    let mut tap = s
         .graph()
         .taps()
         .open_event(
@@ -199,33 +198,22 @@ fn reopening_replaces_the_tap_at_the_new_rate() {
         .expect("the port exists");
     let _ = s.update();
     frames(5, &mut s);
-    assert_eq!(drain(&mut old), vec![0, 4]);
+    let before: Vec<SampleRate> = tap.drain().map(|e| e.at.rate()).collect();
+    assert_eq!(before, vec![SampleRate::SR_48K; 2]);
     s.set_sample_rate(SampleRate::SR_44K1).unwrap();
     resumed(&mut s);
-    // What the old reader heard while the graph re-prepared is not the point.
-    let _ = drain(&mut old);
-    let mut new = s
-        .graph()
-        .taps()
-        .reopen_event(old.id())
-        .expect("the tap is open");
-    let _ = s.update();
-    assert_eq!(new.id(), old.id());
-    assert_eq!(old.rate(), SampleRate::SR_48K);
-    assert_eq!(new.rate(), SampleRate::SR_44K1);
+    // What the reader heard while the graph re-prepared is not the point.
+    let _ = drain(&mut tap);
     frames(16, &mut s);
-    assert_eq!(
-        drain(&mut old),
-        Vec::<u64>::new(),
-        "the superseded reader is fed no more"
-    );
-    assert!(!drain(&mut new).is_empty(), "the new reader is");
+    let after: Vec<SampleRate> = tap.drain().map(|e| e.at.rate()).collect();
+    assert_eq!(after, vec![SampleRate::SR_44K1; 4]);
+    assert!(!tap.source_gone());
+    assert_eq!(tap.take_lost(), 0);
 }
 
 /// A tap opened on an event input (`key.event_input(0)`) copies what the node
 /// hears there: the events its source wrote, on their frames, and the tap
-/// survives a re-rate through `reopen_event`. A port past the node's inputs
-/// is refused as an input.
+/// survives a re-rate. A port past the node's inputs is refused as an input.
 #[test]
 fn a_tap_of_an_event_input_hears_what_the_node_hears() {
     let (mut s, source) = raw_session();
@@ -260,17 +248,10 @@ fn a_tap_of_an_event_input_hears_what_the_node_hears() {
     assert_eq!(drain(&mut tap), vec![0, 4, 8, 12]);
     s.set_sample_rate(SampleRate::SR_44K1).unwrap();
     resumed(&mut s);
-    let mut new = s
-        .graph()
-        .taps()
-        .reopen_event(tap.id())
-        .expect("the tap is open");
-    let _ = s.update();
-    assert_eq!(new.rate(), SampleRate::SR_44K1);
     frames(8, &mut s);
     assert!(
-        !drain(&mut new).is_empty(),
-        "the reopened tap still hears it"
+        !drain(&mut tap).is_empty(),
+        "the same reader still hears it"
     );
 }
 
