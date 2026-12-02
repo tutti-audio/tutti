@@ -363,7 +363,9 @@ pub enum ProgramError {
 /// value(t) = (automation(t) where it has a value, else knob) + Σ offsets(t)
 /// ```
 ///
-/// The two summands are [`Parts`]. The clamp to the target's range is the target's (a native param port
+/// The two summands are [`Parts`].
+///
+/// The clamp to the target's range is the target's (a native param port
 /// clamps per frame) or the plugin lane's, never the program's. Values are
 /// the target's raw `f64` (Hz, linear gain, a plugin's normalised 0..1): the
 /// program is erased over the unit, as the lane's `ParamSegment`s are.

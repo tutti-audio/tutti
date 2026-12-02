@@ -1011,7 +1011,7 @@ fn a_raw_value_keeps_f64_precision() {
 }
 
 /// Programs covering each source of a part: automation alone, layers alone,
-/// inputs alone, and all three, each with a line param.
+/// inputs alone, and all three.
 fn part_cases() -> Vec<ControlProgram> {
     let square = || layer(1, beats(2.0), LfoShape::Square, amount(0.25));
     let input = || InputLayer {
