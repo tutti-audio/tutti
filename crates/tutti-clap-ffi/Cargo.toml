@@ -24,7 +24,7 @@ testing = []
 dpi.workspace = true
 thiserror = { workspace = true, features = ["std"] }
 tracing.workspace = true
-clap-sys = "0.5"
+clap-sys = "0.6"
 libloading.workspace = true
 bitflags = "2"
 # `WindowHandle`, the one value whose unsafe constructor carries the claim that
@@ -37,7 +37,9 @@ tutti-graph = { version = "0.0.1", path = "../tutti-graph" }
 # `with_no_denormals`: the guard around a plugin's process call.
 tutti-platform = { version = "0.0.1", path = "../tutti-platform" }
 tutti-rt = { version = "0.0.1", path = "../tutti-rt" }
-# `Beat` and `BeatDuration`: what a `transport-control` request carries.
+# `TimeSignature`: what a `transport-control` time-signature request carries.
+tutti-music = { version = "0.0.1", path = "../tutti-music" }
+# `Beat`, `BeatDuration` and `Bpm`: what a `transport-control` request carries.
 tutti-units = { version = "0.0.1", path = "../tutti-units" }
 
 [dev-dependencies]

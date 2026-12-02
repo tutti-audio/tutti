@@ -19,13 +19,14 @@ use tutti_clap_host::{ClapLoaded, ClapProcessContext, LoadOptions};
 use tutti_clap_test_plugin::{
     HOSTEXT_CMD_CONTINUE, HOSTEXT_CMD_ENABLE_LOOP, HOSTEXT_CMD_JUMP, HOSTEXT_CMD_LOOP_REGION,
     HOSTEXT_CMD_PAUSE, HOSTEXT_CMD_RECORD, HOSTEXT_CMD_START, HOSTEXT_CMD_START_BURST,
-    HOSTEXT_CMD_STOP, HOSTEXT_CMD_TOGGLE_LOOP, HOSTEXT_CMD_TOGGLE_PLAY, HOSTEXT_CMD_TOGGLE_RECORD,
-    HOSTEXT_CMD_TRACK_GET, HostExtCapture,
+    HOSTEXT_CMD_STOP, HOSTEXT_CMD_TEMPO, HOSTEXT_CMD_TIME_SIGNATURE, HOSTEXT_CMD_TOGGLE_LOOP,
+    HOSTEXT_CMD_TOGGLE_PLAY, HOSTEXT_CMD_TOGGLE_RECORD, HOSTEXT_CMD_TRACK_GET, HostExtCapture,
 };
+use tutti_music::TimeSignature;
 use tutti_plugin_types::{
     ChannelLayout, Control, Driven, Request, TrackInfo, TrackKind, TransportRequest,
 };
-use tutti_units::{Beat, BeatDuration};
+use tutti_units::{Beat, BeatDuration, Bpm};
 
 /// `clap_beattime` is 2^31 units to the beat (`fixedpoint.h`); pinned here so a
 /// failure names the wire value the plugin sent.
@@ -91,10 +92,10 @@ impl Probe {
         inst.on_main_thread(main_thread());
     }
 
-    fn process_command(&self, cmd: u32) {
+    fn process_command(&self, cmd: u32, a: i64, b: i64) {
         call::<unsafe extern "C" fn(u32, i64, i64)>(
             b"tutti_test_plugin_hostext_process_command\0",
-            |f| unsafe { f(cmd, 0, 0) },
+            |f| unsafe { f(cmd, a, b) },
         );
     }
 }
@@ -434,6 +435,72 @@ fn request_toggle_record_reaches_the_host_as_a_toggle_record_request() {
 
 /// Requests arrive once, in the order the plugin made them: a second take finds
 /// none.
+/// Spec: clap.ext.transport_control.host.request_tempo
+#[test]
+fn request_tempo_reaches_the_host_as_a_tempo_request() {
+    assert_eq!(
+        asked(HOSTEXT_CMD_TEMPO, 140.0_f64.to_bits() as i64, 0),
+        transport(TransportRequest::Tempo(Bpm::of(140.0)))
+    );
+}
+
+/// Spec: clap.ext.transport_control.host.request_time_signature
+#[test]
+fn request_time_signature_reaches_the_host_as_a_time_signature_request() {
+    assert_eq!(
+        asked(HOSTEXT_CMD_TIME_SIGNATURE, 7, 8),
+        transport(TransportRequest::TimeSignature(TimeSignature::of(7, 8)))
+    );
+}
+
+/// The host answers the header's `clap.transport-control/2`: a plugin built
+/// against CLAP 1.2.10 gets the extension (`asked` asserts it is offered).
+/// Spec: clap.ext.transport_control.host.request_start
+#[test]
+fn the_host_offers_transport_control_version_2() {
+    assert_eq!(
+        clap_sys::ext::draft::transport_control::CLAP_EXT_TRANSPORT_CONTROL.to_bytes(),
+        b"clap.transport-control/2"
+    );
+    assert_eq!(
+        asked(HOSTEXT_CMD_START, 0, 0),
+        transport(TransportRequest::Start)
+    );
+}
+
+/// A value that is not a tempo or a meter is not delivered; each is logged as
+/// the plugin misbehaving, and a valid request after it still arrives.
+/// Spec: clap.ext.transport_control.host.request_tempo, clap.ext.transport_control.host.request_time_signature
+#[test]
+fn an_invalid_tempo_or_time_signature_is_logged_and_not_delivered() {
+    let probe = Probe::acquire();
+    let mut inst = probe.load();
+    let _ = requests(&mut inst);
+    let tempos = [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 0.0, -90.0];
+    let meters = [(0, 4), (4, 0), (4, 3), (65, 4), (4, 128)];
+
+    let mut delivered = Vec::new();
+    let logged = plugin_events(|| {
+        for tempo in tempos {
+            probe.command(&mut inst, HOSTEXT_CMD_TEMPO, tempo.to_bits() as i64, 0);
+        }
+        for (num, denom) in meters {
+            probe.command(&mut inst, HOSTEXT_CMD_TIME_SIGNATURE, num, denom);
+        }
+        probe.command(&mut inst, HOSTEXT_CMD_START, 0, 0);
+        delivered = requests(&mut inst);
+    });
+
+    assert_eq!(delivered, transport(TransportRequest::Start));
+    let refused = logged
+        .iter()
+        .filter(|e| {
+            e.level == tracing::Level::ERROR && e.message.starts_with("transport request refused")
+        })
+        .count();
+    assert_eq!(refused, tempos.len() + meters.len());
+}
+
 /// Spec: clap.ext.transport_control.host.request_start
 #[test]
 fn transport_requests_are_taken_once_and_in_order() {
@@ -463,8 +530,15 @@ fn a_transport_request_from_the_audio_thread_is_refused() {
     let mut inst = probe.activate();
     let _ = requests(inst.loaded_mut());
 
-    probe.process_command(HOSTEXT_CMD_START);
-    drive_block(&mut inst, 128, &ClapProcessContext::default());
+    let valid_tempo = 140.0_f64.to_bits() as i64;
+    for (cmd, a, b) in [
+        (HOSTEXT_CMD_START, 0, 0),
+        (HOSTEXT_CMD_TEMPO, valid_tempo, 0),
+        (HOSTEXT_CMD_TIME_SIGNATURE, 7, 8),
+    ] {
+        probe.process_command(cmd, a, b);
+        drive_block(&mut inst, 128, &ClapProcessContext::default());
+    }
 
     assert!(probe.capture().transport_offered, "the plugin did ask");
     assert!(
