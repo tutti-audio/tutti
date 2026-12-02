@@ -35,6 +35,7 @@ mod filters;
 mod gesture;
 mod graph;
 mod loop_region;
+mod main_channel;
 mod main_output_crossfade;
 mod main_output_defer;
 mod main_output_reopen;

@@ -148,21 +148,23 @@ impl<'a, K> SessionNodes<'a, K> {
 }
 
 /// The ports the channel wire `ends` joins, its keys named by `node`: the
-/// output leaves from `source`, the strip of an instrument or its node.
+/// output leaves from `source`, the strip of an instrument or its node, and
+/// arrives at a node's input or a channel of the main output.
 pub(super) fn resolve_channel<K>(
     ends: &ChannelEnds<K>,
     source: Role,
     node: impl Fn(&K, Role) -> NodeKey,
 ) -> (OutputPort, InputPort) {
-    fn app<K>(owner: &Owner<K>) -> &K {
-        owner
-            .app()
-            .expect("a channel wire joins nodes the app declared")
-    }
-    (
-        OutputPort::new(node(app(&ends.source), source), ends.output),
-        InputPort::new(node(app(&ends.sink), Role::Node), ends.input),
-    )
+    let start = ends
+        .source
+        .app()
+        .expect("a channel wire leaves a node the app declared");
+    let sink = match &ends.sink {
+        Owner::App(key) => InputPort::new(node(key, Role::Node), ends.input),
+        Owner::Session(SessionEnd::MainOutput) => MainOutput::channel(ends.input),
+        Owner::Session(_) => unreachable!("a channel wire arrives at a node or the main output"),
+    };
+    (OutputPort::new(node(start, source), ends.output), sink)
 }
 
 /// A wire as the graph names it, with its feedback delay (`None` for a direct
@@ -183,7 +185,8 @@ impl Resolved {
     /// # Errors
     ///
     /// The session end the wire names that names no node: a port or sink
-    /// closed, a peer not established. A channel wire names none.
+    /// closed, a peer not established. A channel wire names none but the main
+    /// output, which is no node.
     pub(super) fn of<K>(
         id: &WireId<K>,
         session: &SessionNodes<'_, K>,
@@ -205,7 +208,11 @@ impl Resolved {
                 delay,
             ),
             WireEnds::Channel(ends) | WireEnds::InstrumentNode(ends) => {
-                if let Some(end) = id.ends.session_ends().next() {
+                if let Some(end) = id
+                    .ends
+                    .session_ends()
+                    .find(|end| **end != SessionEnd::MainOutput)
+                {
                     return Err(end.clone());
                 }
                 let source = match id.ends {

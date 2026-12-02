@@ -241,7 +241,8 @@ impl InputPort {
 pub struct MainOutput;
 
 impl MainOutput {
-    /// Main output channel `index`, as a sink.
+    /// Main output channel `index`, as a sink of the graph's own wires. A
+    /// declared wire ends at [`input`](Self::input).
     #[must_use]
     pub const fn channel(index: usize) -> InputPort {
         InputPort(InEnd::Output(index))

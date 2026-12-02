@@ -190,7 +190,8 @@ mod wire_ends;
 #[cfg(feature = "midi")]
 pub use wire_ends::MidiSync;
 pub use wire_ends::{
-    Chain, Click, Connected, InputEnd, Mention, OutputEnd, ToNode, ToOutput, WireEnd, WireStart,
+    Chain, Click, Connected, InputEnd, MainChannel, Mention, OutputEnd, ToNode, ToOutput, WireEnd,
+    WireStart,
 };
 mod value;
 #[cfg(feature = "device")]
