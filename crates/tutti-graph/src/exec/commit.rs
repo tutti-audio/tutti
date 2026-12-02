@@ -432,8 +432,9 @@ impl<F: Float> Commit<F> {
 }
 
 /// Send an applied box back to the editor. The credit count keeps at most
-/// `QUEUE_CAPACITY` boxes out and the return ring holds that many (module
-/// docs), so the push is refused only when the editor is gone.
+/// `QUEUE_CAPACITY` boxes out and the return ring holds one more
+/// (`RETURN_CAPACITY`, module docs), so the push is refused only when the
+/// editor is gone.
 pub(super) fn send_back<F: Float>(back: &mut RingWriter<Box<Commit<F>>>, commit: Box<Commit<F>>) {
     if let Err(refused) = back.push(commit) {
         let editor_gone = refused.error == PushError::Disconnected;
