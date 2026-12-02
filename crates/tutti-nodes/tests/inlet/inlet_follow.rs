@@ -3,11 +3,11 @@
 //!
 //! A producer's clock is a count of frames pushed per block, so no test reads a clock.
 
-use tutti_buffers::{ChannelLayout, Interleaved};
-use tutti_dsp::{LoopBandwidth, VariableResampler};
-use tutti_graph::contract::BlockRig;
-use tutti_graph::{InletRing, Node, TapWriter};
-use tutti_nodes::{InletFollowControls, InletFollowNode};
+use tutti_buffers::{ChannelLayout, Interleaved, Wave};
+use tutti_dsp::{LoopBandwidth, VariableRate, VariableResampler};
+use tutti_graph::contract::{BlockRig, Direct};
+use tutti_graph::{InletRing, IntoNode, Node, TapWriter};
+use tutti_nodes::{InletFollowConfig, InletFollowControls, InletFollowNode};
 use tutti_units::{Losses, SampleRate, Samples};
 
 const RATE: SampleRate = SampleRate::SR_48K;
@@ -23,8 +23,8 @@ struct Rig {
 impl Rig {
     fn new(target: usize, bandwidth: LoopBandwidth) -> Self {
         let (ring, producer) = InletRing::pair(ChannelLayout::MONO, Samples::new(4096), RATE);
-        let node = InletFollowNode::from((ring, Samples::new(target))).bandwidth(bandwidth);
-        let (rig, controls) = BlockRig::new(node, RATE, BLOCK);
+        let config = InletFollowConfig::new(ring, Samples::new(target)).bandwidth(bandwidth);
+        let (rig, controls) = BlockRig::new(config, RATE, BLOCK);
         Self {
             rig,
             controls,
@@ -33,12 +33,20 @@ impl Rig {
     }
 
     fn push(&mut self, level: f32, frames: usize) {
-        let block = vec![level; frames];
-        let view = Interleaved::new(&block, ChannelLayout::MONO).expect("one channel");
-        self.producer
-            .push_interleaved(view)
-            .expect("the node holds the ring");
+        push_level(&mut self.producer, level, frames);
     }
+}
+
+fn push_level(producer: &mut TapWriter, level: f32, frames: usize) {
+    let block = vec![level; frames];
+    let view = Interleaved::new(&block, ChannelLayout::MONO).expect("one channel");
+    producer
+        .push_interleaved(view)
+        .expect("the node holds the ring");
+}
+
+fn push(producer: &mut TapWriter, frames: usize) {
+    push_level(producer, 0.0, frames);
 }
 
 /// A producer running `ppm` parts per million off the graph's clock, pushed one block
@@ -133,6 +141,94 @@ fn a_short_ring_counts_exactly_the_frames_it_lacked() {
 #[test]
 fn the_reported_latency_is_the_resamplers() {
     let (ring, _producer) = InletRing::<f32>::pair(ChannelLayout::MONO, Samples::new(64), RATE);
-    let node = InletFollowNode::from((ring, Samples::new(0)));
+    let node = InletFollowNode::from(InletFollowConfig::new(ring, Samples::new(0)));
     assert_eq!(node.shape().latency.samples(), Samples::new(32));
+}
+
+#[test]
+fn reset_returns_the_ratio_to_unity_and_drops_the_carry() {
+    // A ring holding half its target of 400 reads at the slowest ratio (0.95, 5% under
+    // unity), so the head is fractional and some block reads a frame it does not consume. A mirror
+    // resampler fed the ratios the node publishes gives, block by block, the input each
+    // block needs and consumes, so the frames the node carries are known. After a reset
+    // the carried frames are gone and the controller is cleared: with the ring topped up
+    // to exactly the target, the next block reads at unity and reports the target as its
+    // fill (a carried frame would add to it).
+    const WANT: usize = 400;
+    let (ring, mut producer) =
+        InletRing::<f32>::pair(ChannelLayout::MONO, Samples::new(4096), RATE);
+    let config = InletFollowConfig::new(ring, Samples::new(WANT)).bandwidth(LoopBandwidth::MAX);
+    let (node, controls) = config.into_node();
+    let mut direct = Direct::boxed(node, RATE, BLOCK);
+    let mut pushed = WANT / 2;
+    push(&mut producer, pushed);
+    let mut mirror = VariableResampler::<f32>::new(ChannelLayout::MONO);
+    let (mut consumed_total, mut carry) = (0, 0);
+    for _ in 0..40 {
+        push(&mut producer, 60);
+        pushed += 60;
+        direct.block();
+        let ratio = controls.ratio();
+        assert!(ratio.get() < 1.0, "the ring holds less than its target");
+        let need = mirror.input_needed(Samples::new(BLOCK), ratio);
+        let input = Wave::<f32>::zero(1, RATE, need.to_seconds(RATE));
+        let mut out = Wave::<f32>::zero(1, RATE, Samples::new(BLOCK).to_seconds(RATE));
+        let consumed = mirror
+            .process(input.planes(), out.planes_mut(), ratio)
+            .expect("the input holds what was needed")
+            .get();
+        consumed_total += consumed;
+        carry = need.get() - consumed;
+        if carry > 0 {
+            break;
+        }
+    }
+    assert!(carry > 0, "a block leaves a frame unconsumed");
+    let in_ring = pushed - consumed_total - carry;
+    push(&mut producer, WANT - in_ring);
+    direct.node.reset();
+    direct.block();
+    assert_eq!(controls.ratio(), VariableRate::UNITY);
+    assert_eq!(controls.fill(), Samples::new(WANT));
+}
+
+#[test]
+fn each_channel_of_a_stereo_ring_stays_its_own() {
+    let (ring, mut producer) =
+        InletRing::<f32>::pair(ChannelLayout::STEREO, Samples::new(4096), RATE);
+    let (mut rig, controls) = BlockRig::new(
+        InletFollowConfig::new(ring, Samples::new(TARGET)),
+        RATE,
+        BLOCK,
+    );
+    let frames: Vec<f32> = (0..TARGET).flat_map(|_| [0.25, -0.5]).collect();
+    let view = Interleaved::new(&frames, ChannelLayout::STEREO).expect("two channels");
+    producer
+        .push_interleaved(view)
+        .expect("the node holds the ring");
+    rig.block();
+    let out = rig.output();
+    let from = VariableResampler::<f32>::LATENCY.get();
+    for (channel, level) in [0.25_f32, -0.5].into_iter().enumerate() {
+        for &y in &out.plane(channel).samples()[from..] {
+            assert!((y - level).abs() < 1e-6, "channel {channel}: {y}");
+        }
+    }
+    assert_eq!(controls.underruns(), Losses::NONE);
+}
+
+#[test]
+fn padding_is_never_counted_as_ring_fill() {
+    // A ring that holds 16 frames and no more, against a target of 100: the ratio sits below
+    // unity so the head is fractional and a block reads a frame it does not consume. Every
+    // real frame is consumed in the first block, so the fill each later block starts with
+    // is zero; a padded frame carried as fill would show as one.
+    let mut rig = Rig::new(100, LoopBandwidth::MAX);
+    rig.push(0.5, 16);
+    rig.rig.block();
+    for block in 1..200 {
+        rig.rig.block();
+        assert_eq!(rig.controls.fill(), Samples::ZERO, "block {block}");
+    }
+    assert!(rig.controls.ratio().get() < 1.0);
 }

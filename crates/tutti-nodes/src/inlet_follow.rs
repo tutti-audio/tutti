@@ -5,8 +5,23 @@ use tutti_dsp::{FillController, LoopBandwidth, VariableRate, VariableResampler};
 use tutti_graph::{
     Cx, InletRing, IntoNode, Io, Node, NodeParts, Prepare, SampleRates, Shape, Status, TapReader,
 };
-use tutti_rt::{Counter, CounterWriter, Gauge, GaugeWriter, counter, gauge};
-use tutti_units::{Latency, Losses, SampleRate, Samples, Seconds, Tail};
+use tutti_rt::{Counter, CounterWriter, Gauge, GaugeWriter, Reading, counter, gauge};
+use tutti_units::{Latency, Losses, SampleRate, Samples, Tail};
+
+/// The frames a ring holds, as a gauge reads them. `Samples` itself is no `Reading`:
+/// `tutti-units` cannot name the trait, and an impl in `tutti-rt` overlaps its blanket impl
+/// over every `Unit`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Fill(Samples);
+
+impl Reading for Fill {
+    fn to_bits(self) -> u64 {
+        self.0.get() as u64
+    }
+    fn from_bits(bits: u64) -> Self {
+        Self(Samples::new(usize::try_from(bits).unwrap_or(usize::MAX)))
+    }
+}
 
 /// The readings of an [`InletFollowNode`] once inserted. Clones share the cells.
 ///
@@ -15,9 +30,7 @@ use tutti_units::{Latency, Losses, SampleRate, Samples, Seconds, Tail};
 #[derive(Clone, Debug)]
 pub struct InletFollowControls {
     ratio: Gauge<VariableRate>,
-    /// The fill as the time it spans: a frame count is not a `Reading`, a duration is.
-    fill: Gauge<Seconds>,
-    rate: SampleRate,
+    fill: Gauge<Fill>,
     underruns: Counter<Losses>,
 }
 
@@ -33,7 +46,7 @@ impl InletFollowControls {
     /// block before included.
     #[must_use]
     pub fn fill(&self) -> Samples {
-        self.fill.get().to_samples(self.rate)
+        self.fill.get().0
     }
 
     /// The input frames the node had to pad with silence because the ring ran dry:
@@ -41,6 +54,35 @@ impl InletFollowControls {
     #[must_use]
     pub fn underruns(&self) -> Losses {
         self.underruns.get()
+    }
+}
+
+/// What an [`InletFollowNode`] is made from: its ring, the fill to hold and, optionally,
+/// how fast the ratio follows the fill.
+///
+/// The width is the ring's, fixed when the ring was opened.
+#[derive(Debug)]
+pub struct InletFollowConfig<F: Float> {
+    ring: InletRing<F>,
+    target: Samples,
+    bandwidth: LoopBandwidth,
+}
+
+impl<F: Float> InletFollowConfig<F> {
+    /// A node over `ring` holding `target` frames in it, at the default [`LoopBandwidth`].
+    #[must_use]
+    pub fn new(ring: InletRing<F>, target: Samples) -> Self {
+        Self {
+            ring,
+            target,
+            bandwidth: LoopBandwidth::DEFAULT,
+        }
+    }
+
+    /// The loop bandwidth: how fast the ratio follows the fill.
+    #[must_use]
+    pub fn bandwidth(self, bandwidth: LoopBandwidth) -> Self {
+        Self { bandwidth, ..self }
     }
 }
 
@@ -60,45 +102,51 @@ impl InletFollowControls {
 /// reports is the resampler's, [`VariableResampler::LATENCY`] frames, only: the fill the
 /// controller holds is extra buffering in the ring, not reported latency.
 ///
-/// Made on the control side from its ring and the fill to hold (`InletFollowNode::from((ring, target))`); `process`
-/// allocates and locks nothing. Not `Clone`, and inserted **unforkable**, as the plain
-/// inlet is: the ring has one consumer.
+/// Made on the control side from an [`InletFollowConfig`] (`InletFollowNode::from`);
+/// `process` allocates and locks nothing. Not `Clone`, and inserted **unforkable**, as the
+/// plain inlet is: the ring has one consumer.
+///
+/// A frame the resampler did not consume is carried to the next block only if it came from
+/// the ring; padding is never carried, so it never counts as fill.
 #[derive(Debug)]
 pub struct InletFollowNode<F: Float> {
     reader: TapReader<F>,
     rate: SampleRate,
     controller: FillController,
     resampler: VariableResampler<F>,
-    /// The input a block reads: the frame carried from the block before, then what the
+    /// The input a block reads: the frames carried from the block before, then what the
     /// ring gave. Sized in `prepare`.
     scratch: Wave<F>,
-    /// The frames at the front of `scratch` the last block did not consume.
+    /// The ring frames at the front of `scratch` the last block did not consume.
     carry: usize,
     readings: InletFollowControls,
     ratio: GaugeWriter<VariableRate>,
-    fill: GaugeWriter<Seconds>,
+    fill: GaugeWriter<Fill>,
     underruns: CounterWriter<Losses>,
 }
 
-/// A node over a ring and the fill to hold, at the default [`LoopBandwidth`].
-impl<F: Float> From<(InletRing<F>, Samples)> for InletFollowNode<F> {
-    fn from((ring, target): (InletRing<F>, Samples)) -> Self {
+impl<F: Float> From<InletFollowConfig<F>> for InletFollowNode<F> {
+    fn from(config: InletFollowConfig<F>) -> Self {
+        let InletFollowConfig {
+            ring,
+            target,
+            bandwidth,
+        } = config;
         let rate = ring.rate();
         let layout = ring.layout();
         let (ratio, ratio_reading) = gauge(VariableRate::UNITY);
-        let (fill, fill_reading) = gauge(Seconds::new(0.0));
+        let (fill, fill_reading) = gauge(Fill(Samples::ZERO));
         let (underruns, underrun_reading) = counter::<Losses>();
         Self {
             reader: ring.into_reader(),
             rate,
-            controller: FillController::new(target, rate),
+            controller: FillController::new(target, rate).bandwidth(bandwidth),
             resampler: VariableResampler::new(layout),
             scratch: Wave::new(usize::from(layout.count()), rate),
             carry: 0,
             readings: InletFollowControls {
                 ratio: ratio_reading,
                 fill: fill_reading,
-                rate,
                 underruns: underrun_reading,
             },
             ratio,
@@ -109,11 +157,9 @@ impl<F: Float> From<(InletRing<F>, Samples)> for InletFollowNode<F> {
 }
 
 impl<F: Float> InletFollowNode<F> {
-    /// The loop bandwidth: how fast the ratio follows the fill.
-    #[must_use]
-    pub fn bandwidth(mut self, bandwidth: LoopBandwidth) -> Self {
-        self.controller = self.controller.bandwidth(bandwidth);
-        self
+    fn publish(&mut self, ratio: VariableRate, fill: Samples) {
+        self.ratio.set(ratio);
+        self.fill.set(Fill(fill));
     }
 }
 
@@ -145,19 +191,21 @@ impl<F: Float> Node<F> for InletFollowNode<F> {
     fn process(&mut self, _cx: &Cx<'_>, mut io: Io<'_, F>) -> Status {
         let width = self.resampler.channels();
         let (_, mut outputs) = io.split();
+        let fill = self.reader.available() + Samples::new(self.carry);
         // Nothing is popped unless the block can be written: a popped frame is gone.
-        let planes = if outputs.len() == width {
-            outputs.planes_mut().ok()
-        } else {
-            None
-        };
-        let Some(mut out) = planes else {
+        let Ok(mut out) = outputs.planes_mut() else {
             outputs.iter_mut().for_each(|plane| plane.fill(F::ZERO));
+            self.publish(VariableRate::UNITY, fill);
             return Status::Modified;
         };
+        if out.channels() != width {
+            out.silence();
+            self.publish(VariableRate::UNITY, fill);
+            return Status::Modified;
+        }
         let block = out.frames();
-        let fill = self.reader.available() + Samples::new(self.carry);
         let ratio = self.controller.observe(fill, block);
+        self.publish(ratio, fill);
         let need = self.resampler.input_needed(block, ratio).get();
         // A block the input was not sized for (or an empty one) is silence, the ring untouched.
         if need > self.scratch.len().get() || need < self.carry {
@@ -174,26 +222,29 @@ impl<F: Float> Node<F> for InletFollowNode<F> {
         input
             .slice_mut(Samples::new(filled)..Samples::new(need))
             .silence();
-        let consumed = self
-            .resampler
-            .process(
-                input.slice(Samples::ZERO..Samples::new(need)),
-                out.reborrow(),
-                ratio,
-            )
-            .map_or(need, Samples::get);
-        // The frames not consumed are offered again first next block.
+        let Ok(consumed) = self.resampler.process(
+            input.slice(Samples::ZERO..Samples::new(need)),
+            out.reborrow(),
+            ratio,
+        ) else {
+            // Nothing was read or written: the ring frames wait for the next block.
+            out.silence();
+            self.carry = filled;
+            return Status::Modified;
+        };
+        let consumed = consumed.get();
+        // The ring frames not consumed are offered again first next block; padding is not.
+        let kept = filled.saturating_sub(consumed);
         for channel in 0..width {
             self.scratch
                 .channel_mut(channel)
                 .samples_mut()
-                .copy_within(consumed..need, 0);
+                .copy_within(consumed..consumed + kept, 0);
         }
-        self.carry = need - consumed;
-        self.ratio.set(ratio);
-        self.fill.set(fill.to_seconds(self.rate));
-        if need > filled {
-            self.underruns.add(Losses::lost((need - filled) as u64));
+        self.carry = kept;
+        let padded = consumed.saturating_sub(filled);
+        if padded > 0 {
+            self.underruns.add(Losses::lost(padded as u64));
         }
         Status::Modified
     }
@@ -213,5 +264,14 @@ impl<F: Float> IntoNode<F> for InletFollowNode<F> {
     fn into_parts(self) -> NodeParts<InletFollowControls, F> {
         let controls = self.readings.clone();
         NodeParts::new(Box::new(self), controls, None, None)
+    }
+}
+
+/// As the node it makes.
+impl<F: Float> IntoNode<F> for InletFollowConfig<F> {
+    type Controls = InletFollowControls;
+
+    fn into_parts(self) -> NodeParts<InletFollowControls, F> {
+        InletFollowNode::from(self).into_parts()
     }
 }
