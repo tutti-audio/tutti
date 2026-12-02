@@ -6,9 +6,9 @@ use super::fields::{
     required_text, text,
 };
 use super::link::PeLink;
-use super::list::EntryList;
+use super::list::ListEntry;
 
-/// A Program of a Program Collection (M2-107 §2.2).
+/// A Program of a Program Collection, an entry of ProgramList (M2-107 §2.2).
 #[derive(Clone, Debug, PartialEq)]
 pub struct PeProgramEntry {
     /// The name of the Program.
@@ -39,7 +39,9 @@ impl PeProgramEntry {
             extensions: PeExtensions::default(),
         }
     }
+}
 
+impl ListEntry for PeProgramEntry {
     fn to_json(&self) -> PeJson {
         let mut o = PeObject::new();
         o.insert("title", self.title.as_str().into());
@@ -94,23 +96,7 @@ fn string_item(json: &PeJson) -> Result<String, PeDataFault> {
         .ok_or(PeDataFault::WrongType("a string"))
 }
 
-/// The Property Data of ProgramList: the Programs of one Program Collection
-/// (M2-107 §2.2).
-impl EntryList<PeProgramEntry> {
-    pub(super) fn to_json(&self) -> PeJson {
-        PeJson::Array(self.entries().iter().map(PeProgramEntry::to_json).collect())
-    }
-
-    pub(super) fn from_items(items: &[PeJson]) -> Result<Self, PeDataError> {
-        items
-            .iter()
-            .map(PeProgramEntry::from_json)
-            .collect::<Result<_, _>>()
-            .map(Self::new)
-    }
-}
-
-/// A Mode of the device (M2-106 §2.2).
+/// A Mode of the device, an entry of ModeList (M2-106 §2.2).
 #[derive(Clone, Debug, PartialEq)]
 pub struct PeModeEntry {
     /// The id `CurrentMode` carries.
@@ -134,7 +120,9 @@ impl PeModeEntry {
             extensions: PeExtensions::default(),
         }
     }
+}
 
+impl ListEntry for PeModeEntry {
     fn to_json(&self) -> PeJson {
         let mut o = PeObject::new();
         o.insert("modeId", self.mode_id.as_str().into());
@@ -158,20 +146,5 @@ impl PeModeEntry {
             description,
             extensions: f.finish()?,
         })
-    }
-}
-
-/// The Property Data of ModeList (M2-106 §2.2).
-impl EntryList<PeModeEntry> {
-    pub(super) fn to_json(&self) -> PeJson {
-        PeJson::Array(self.entries().iter().map(PeModeEntry::to_json).collect())
-    }
-
-    pub(super) fn from_items(items: &[PeJson]) -> Result<Self, PeDataError> {
-        items
-            .iter()
-            .map(PeModeEntry::from_json)
-            .collect::<Result<_, _>>()
-            .map(Self::new)
     }
 }

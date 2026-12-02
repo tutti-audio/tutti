@@ -623,8 +623,7 @@ fn a_controller_is_listed_twice_only_for_transmit_and_recognize() {
         panic!("not AllCtrlList");
     };
     let first = pair_list.entries()[0].clone();
-    let repeated =
-        EntryList::<PeAllCtrlEntry>::try_from(vec![first.clone(), first.clone()]).unwrap_err();
+    let repeated = EntryList::try_from(vec![first.clone(), first.clone()]).unwrap_err();
     assert_eq!(
         repeated,
         ListedTwice {
@@ -1705,10 +1704,7 @@ fn a_store_refuses_a_link_to_an_undeclared_action_resource() {
     let mut entries = list.into_entries();
     entries[0].links[0].resource = custom("X-Options");
     assert_eq!(
-        store.put(
-            None,
-            PeData::ChannelList(EntryList::<PeChannelEntry>::new(entries))
-        ),
+        store.put(None, PeData::ChannelList(EntryList::new(entries))),
         Err(StoreError::OptionsNotAList(custom("X-Options")))
     );
     assert_eq!(
@@ -1718,9 +1714,7 @@ fn a_store_refuses_a_link_to_an_undeclared_action_resource() {
 }
 
 fn programs(n: u8) -> PeData {
-    PeData::ProgramList(EntryList::<PeProgramEntry>::new(vec![
-        super::exchange::program(n),
-    ]))
+    PeData::ProgramList(EntryList::new(vec![super::exchange::program(n)]))
 }
 
 // M2-103 §8.5: a Resource with entries has one entry for each `resId`: data put under

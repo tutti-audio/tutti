@@ -2,7 +2,7 @@
 //! §12 and §15). Each test names the property of the spec it holds.
 
 use super::*;
-use crate::{AckStatus, NakStatus, StatusCode, StatusMessage};
+use crate::{AckStatus, NakStatus, StatusMessage};
 
 fn id() -> PeRequestId {
     PeRequestId::of(0x2A)

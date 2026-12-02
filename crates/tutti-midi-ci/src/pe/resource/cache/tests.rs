@@ -2,7 +2,6 @@
 //! a reply is reused for its `cacheTime` (M2-103 §7.4.3), request by request, or
 //! Resource by Resource.
 
-use crate::PeProgramEntry;
 use std::num::NonZeroU32;
 use std::time::Duration;
 
@@ -76,9 +75,7 @@ fn a_get_within_the_cache_time_is_answered_from_the_cache() {
     script.events.clear();
     let before = Duration::from_millis(29_999);
     assert!(!get_at(&mut script, &page(0), before, Some(30)));
-    let want = PeData::ProgramList(EntryList::<PeProgramEntry>::new(
-        (0..3).map(program).collect(),
-    ));
+    let want = PeData::ProgramList(EntryList::new((0..3).map(program).collect()));
     assert!(
         matches!(script.events.as_slice(), [ResourceEvent::Got { result: Ok(data), .. }] if *data == want),
         "{:?}",
@@ -240,9 +237,7 @@ fn walk_at(script: &mut Script, at: Duration, asked: &[(u8, Option<u32>)]) -> bo
         answer_page(script, *offset, *time);
     }
     assert_eq!(sent_gets(script) - sent, asked.len(), "{:?}", script.events);
-    let want = PeData::ProgramList(EntryList::<PeProgramEntry>::new(
-        (0..6).map(program).collect(),
-    ));
+    let want = PeData::ProgramList(EntryList::new((0..6).map(program).collect()));
     matches!(script.events.as_slice(), [ResourceEvent::Got { result: Ok(data), .. }] if *data == want)
 }
 

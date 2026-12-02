@@ -12,10 +12,7 @@ use super::super::*;
 use super::RequestIds;
 use crate::MaxSysexSize;
 use crate::testing::{OTHER, OURS, PEER};
-use crate::{
-    AckStatus, CiHeader, CiMessage, Decoded, Muid, NakStatus, StatusCode, StatusMessage,
-    TimeoutWait,
-};
+use crate::{AckStatus, CiHeader, CiMessage, Decoded, Muid, NakStatus, StatusMessage, TimeoutWait};
 
 const SECOND: Duration = Duration::from_secs(1);
 const MAX: u32 = 128;

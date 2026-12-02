@@ -709,6 +709,10 @@ fn rotary::RotaryControl::value_kind
 fn rotary::RotarySpeaker::enabled_on
 fn seven_bit::SevenBitData::as_bytes
 fn seven_bit::SevenBitData::into_bytes
+fn status::AckStatus::code
+fn status::AckStatus::data
+fn status::NakStatus::code
+fn status::NakStatus::data
 fn status::StatusMessage::details
 fn status::StatusMessage::message
 fn status::StatusMessage::new

@@ -136,9 +136,7 @@ fn updates_of(actions: &[ResponderAction]) -> Vec<(PeSubscription, Vec<u8>)> {
 }
 
 fn channels(n: u16) -> PeData {
-    PeData::ChannelList(EntryList::<PeChannelEntry>::new(vec![channel(
-        n, "Changing",
-    )]))
+    PeData::ChannelList(EntryList::new(vec![channel(n, "Changing")]))
 }
 
 fn subscribed_link(
@@ -454,7 +452,7 @@ fn long_channel_link() -> Link {
         .publish(
             &mut link.store,
             &super::exchange::target(StandardResource::ChannelList),
-            PeData::ChannelList(EntryList::<PeChannelEntry>::new(many)),
+            PeData::ChannelList(EntryList::new(many)),
             link.now,
         )
         .unwrap();

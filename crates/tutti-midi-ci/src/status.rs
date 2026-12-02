@@ -13,8 +13,8 @@ mod sealed {
     pub trait Sealed {}
 }
 
-/// The status code and status data of a [`StatusMessage`]: [`AckStatus`] for an
-/// ACK (Table 14) and [`NakStatus`] for a NAK (Table 16).
+/// The status of a [`StatusMessage`]: [`AckStatus`] for an ACK (Table 14), or
+/// [`NakStatus`] for a NAK (Table 16).
 pub trait StatusCode: sealed::Sealed + Copy + Default {
     /// What the message is called: `"Ack"` or `"Nak"`.
     const NAME: &'static str;
@@ -167,6 +167,29 @@ pub enum AckStatus {
 
 impl sealed::Sealed for AckStatus {}
 
+impl AckStatus {
+    /// The status code.
+    #[must_use]
+    pub const fn code(self) -> U7 {
+        match self {
+            Self::Ack => U7::of(0x00),
+            Self::TimeoutWait(_) => U7::of(0x10),
+            Self::FlowControlNextChunks => U7::of(0x11),
+            Self::Other { code, .. } => code,
+        }
+    }
+
+    /// The status data.
+    #[must_use]
+    pub const fn data(self) -> U7 {
+        match self {
+            Self::TimeoutWait(wait) => U7::of(wait.tenths()),
+            Self::Ack | Self::FlowControlNextChunks => U7::of(0x00),
+            Self::Other { data, .. } => data,
+        }
+    }
+}
+
 impl StatusCode for AckStatus {
     const NAME: &'static str = "Ack";
 
@@ -182,20 +205,11 @@ impl StatusCode for AckStatus {
     }
 
     fn code(self) -> U7 {
-        match self {
-            Self::Ack => U7::of(0x00),
-            Self::TimeoutWait(_) => U7::of(0x10),
-            Self::FlowControlNextChunks => U7::of(0x11),
-            Self::Other { code, .. } => code,
-        }
+        Self::code(self)
     }
 
     fn data(self) -> U7 {
-        match self {
-            Self::TimeoutWait(wait) => U7::of(wait.tenths()),
-            Self::Ack | Self::FlowControlNextChunks => U7::of(0x00),
-            Self::Other { data, .. } => data,
-        }
+        Self::data(self)
     }
 }
 
@@ -246,6 +260,39 @@ pub enum NakStatus {
 
 impl sealed::Sealed for NakStatus {}
 
+impl NakStatus {
+    /// The status code.
+    #[must_use]
+    pub const fn code(self) -> U7 {
+        match self {
+            Self::Nak => U7::of(0x00),
+            Self::MessageNotSupported => U7::of(0x01),
+            Self::VersionNotSupported => U7::of(0x02),
+            Self::NotInUse => U7::of(0x03),
+            Self::ProfileNotSupported => U7::of(0x04),
+            Self::ResendLastChunk => U7::of(0x12),
+            Self::Terminate(_) => U7::of(0x20),
+            Self::ChunksOutOfSequence => U7::of(0x21),
+            Self::Retry => U7::of(0x40),
+            Self::Malformed => U7::of(0x41),
+            Self::Timeout => U7::of(0x42),
+            Self::Busy(_) => U7::of(0x43),
+            Self::Other { code, .. } => code,
+        }
+    }
+
+    /// The status data.
+    #[must_use]
+    pub const fn data(self) -> U7 {
+        match self {
+            Self::Terminate(PeTerminator::Initiator) => U7::of(0x01),
+            Self::Busy(wait) => U7::of(wait.tenths()),
+            Self::Other { data, .. } => data,
+            _ => U7::of(0x00),
+        }
+    }
+}
+
 impl StatusCode for NakStatus {
     const NAME: &'static str = "Nak";
 
@@ -270,30 +317,11 @@ impl StatusCode for NakStatus {
     }
 
     fn code(self) -> U7 {
-        match self {
-            Self::Nak => U7::of(0x00),
-            Self::MessageNotSupported => U7::of(0x01),
-            Self::VersionNotSupported => U7::of(0x02),
-            Self::NotInUse => U7::of(0x03),
-            Self::ProfileNotSupported => U7::of(0x04),
-            Self::ResendLastChunk => U7::of(0x12),
-            Self::Terminate(_) => U7::of(0x20),
-            Self::ChunksOutOfSequence => U7::of(0x21),
-            Self::Retry => U7::of(0x40),
-            Self::Malformed => U7::of(0x41),
-            Self::Timeout => U7::of(0x42),
-            Self::Busy(_) => U7::of(0x43),
-            Self::Other { code, .. } => code,
-        }
+        Self::code(self)
     }
 
     fn data(self) -> U7 {
-        match self {
-            Self::Terminate(PeTerminator::Initiator) => U7::of(0x01),
-            Self::Busy(wait) => U7::of(wait.tenths()),
-            Self::Other { data, .. } => data,
-            _ => U7::of(0x00),
-        }
+        Self::data(self)
     }
 }
 

@@ -1,7 +1,7 @@
 //! StateList and State (M2-111): the states of a device that an Initiator
 //! saves and restores, and the calls and records around them.
 
-use super::list::EntryList;
+use super::list::{EntryList, ListEntry};
 use std::fmt;
 use std::num::NonZeroU32;
 use tutti_platform::Instant;
@@ -199,7 +199,9 @@ impl PeStateEntry {
             extensions: PeExtensions::default(),
         }
     }
+}
 
+impl ListEntry for PeStateEntry {
     fn to_json(&self) -> PeJson {
         let mut o = PeObject::new();
         o.insert("title", self.title.as_str().into());
@@ -254,18 +256,6 @@ fn unix_seconds(json: &PeJson) -> Option<UnixSeconds> {
 
 /// The Property Data of StateList: the states a device has (M2-111 §2.3).
 impl EntryList<PeStateEntry> {
-    pub(super) fn to_json(&self) -> PeJson {
-        PeJson::Array(self.entries().iter().map(PeStateEntry::to_json).collect())
-    }
-
-    pub(super) fn from_items(items: &[PeJson]) -> Result<Self, PeDataError> {
-        items
-            .iter()
-            .map(PeStateEntry::from_json)
-            .collect::<Result<_, _>>()
-            .map(Self::new)
-    }
-
     /// The entry of the state `id`.
     #[must_use]
     pub fn entry(&self, id: &StateId) -> Option<&PeStateEntry> {
@@ -538,10 +528,7 @@ impl ResourceStore {
                 entries.push(entry);
             }
         }
-        self.put(
-            None,
-            PeData::StateList(EntryList::<PeStateEntry>::new(entries)),
-        )
+        self.put(None, PeData::StateList(EntryList::new(entries)))
     }
 }
 
@@ -551,10 +538,7 @@ impl ResourceStore {
         self.declare(ResourceEntry::state_list());
         self.declare(ResourceEntry::device_state());
         // An empty list answers a Get before any state is put.
-        let _ = self.put(
-            None,
-            PeData::StateList(EntryList::<PeStateEntry>::default()),
-        );
+        let _ = self.put(None, PeData::StateList(EntryList::default()));
     }
 
     /// Puts a state and lists it: the State under `entry.state_id` and `entry` in
@@ -584,10 +568,7 @@ impl ResourceStore {
             None => entries.push(entry),
         }
         self.put(Some(id), PeData::State(state))?;
-        self.put(
-            None,
-            PeData::StateList(EntryList::<PeStateEntry>::new(entries)),
-        )
+        self.put(None, PeData::StateList(EntryList::new(entries)))
     }
 }
 

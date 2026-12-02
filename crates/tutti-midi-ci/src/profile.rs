@@ -28,8 +28,8 @@ use std::vec::Vec;
 use tutti_ump::{ManufacturerId, MidiChannel, MidiGroup, U7, U14, U28, Ump};
 
 use super::{
-    CI_VERSION, CiDeviceId, CiHeader, CiVersion, Destination, ProfileDataError, SevenBitData,
-    Whole, encode_preamble, read, sysex7_packets,
+    CI_VERSION, CiDeviceId, CiHeader, CiVersion, Destination, SevenBitData, Whole, encode_preamble,
+    read, sysex7_packets,
 };
 
 /// Profile Inquiry, Sub-ID#2 `0x20` (§7.2).
@@ -481,12 +481,7 @@ impl ChannelsDetail {
     pub fn to_data(self) -> SevenBitData<U14> {
         let [a, b] = self.in_use.to_le7();
         let [c, d] = self.max.to_le7();
-        match SevenBitData::try_from(vec![a, b, c, d]) {
-            Ok(data) => data,
-            Err(ProfileDataError::NotSevenBit | ProfileDataError::TooLong) => {
-                unreachable!("four 7-bit halves fit a 14-bit length")
-            }
-        }
+        SevenBitData::of_four([a, b, c, d].map(U7::masked))
     }
 }
 

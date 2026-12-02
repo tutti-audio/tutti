@@ -1130,8 +1130,7 @@ pub mod midi {
 
     /// The typed data of the MIDI-CI Profiles: the Profile definitions an app
     /// reads from a peer's Profile Details reply and the controllers a Profile
-    /// enables. `SevenBitData::<U14>::decode` reads a reply by its Profile Id and Inquiry
-    /// Target.
+    /// enables. `SevenBitData::as_channels` reads a Number of MIDI Channels reply.
     pub mod profile {
         pub use tutti_midi_ci::{
             ArticulationDetails, ArticulationDetailsError, ArticulationFeatures, ArticulationLevel,

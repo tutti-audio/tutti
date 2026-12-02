@@ -3,7 +3,7 @@
 
 use std::vec::Vec;
 
-use tutti_ump::{U14, U28, first_non_seven_bit};
+use tutti_ump::{U7, U14, U28, first_non_seven_bit};
 
 /// Why bytes are not Profile data.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, thiserror::Error)]
@@ -93,5 +93,12 @@ impl<L: LengthField> SevenBitData<L> {
     #[must_use]
     pub fn into_bytes(self) -> Vec<u8> {
         self.0
+    }
+}
+
+impl SevenBitData<U14> {
+    /// The four bytes as data: they are 7-bit and fit the length field by type.
+    pub(crate) fn of_four(bytes: [U7; 4]) -> Self {
+        Self(bytes.map(U7::get).to_vec(), U14::masked(4))
     }
 }

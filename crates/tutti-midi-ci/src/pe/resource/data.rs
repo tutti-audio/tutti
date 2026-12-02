@@ -320,13 +320,13 @@ impl PeData {
                 Self::ResourceList(PeResourceList::from_items(items(resource, json)?)?)
             }
             StandardResource::DeviceInfo => Self::DeviceInfo(PeDeviceInfo::from_json(json)?),
-            StandardResource::ChannelList => Self::ChannelList(
-                EntryList::<PeChannelEntry>::from_items(items(resource, json)?)?,
-            ),
+            StandardResource::ChannelList => {
+                Self::ChannelList(EntryList::from_items(items(resource, json)?)?)
+            }
             StandardResource::JsonSchema => Self::JsonSchema(PeJsonSchema::from_json(json)?),
-            StandardResource::ModeList => Self::ModeList(EntryList::<PeModeEntry>::from_items(
-                items(resource, json)?,
-            )?),
+            StandardResource::ModeList => {
+                Self::ModeList(EntryList::from_items(items(resource, json)?)?)
+            }
             StandardResource::CurrentMode => Self::CurrentMode(PeCurrentMode::from_json(json)?),
             StandardResource::ChannelMode => Self::ChannelMode(PeChannelMode::from_json(json)?),
             StandardResource::BasicChannelRx => {
@@ -335,23 +335,23 @@ impl PeData {
             StandardResource::BasicChannelTx => {
                 Self::BasicChannelTx(PeBasicChannelTx::from_json(json)?)
             }
-            StandardResource::ProgramList => Self::ProgramList(
-                EntryList::<PeProgramEntry>::from_items(items(resource, json)?)?,
-            ),
+            StandardResource::ProgramList => {
+                Self::ProgramList(EntryList::from_items(items(resource, json)?)?)
+            }
             StandardResource::LocalOn => Self::LocalOn(PeLocalOn::from_json(json)?),
             StandardResource::ExternalSync => Self::ExternalSync(PeExternalSync::from_json(json)?),
-            StandardResource::AllCtrlList => Self::AllCtrlList(
-                EntryList::<PeAllCtrlEntry>::from_items(items(resource, json)?)?,
-            ),
-            StandardResource::ChCtrlList => Self::ChCtrlList(
-                EntryList::<PeChCtrlEntry>::from_items(items(resource, json)?)?,
-            ),
-            StandardResource::CtrlMapList => Self::CtrlMapList(
-                EntryList::<PeCtrlMapEntry>::from_items(items(resource, json)?)?,
-            ),
-            StandardResource::StateList => Self::StateList(EntryList::<PeStateEntry>::from_items(
-                items(resource, json)?,
-            )?),
+            StandardResource::AllCtrlList => {
+                Self::AllCtrlList(EntryList::from_items(items(resource, json)?)?)
+            }
+            StandardResource::ChCtrlList => {
+                Self::ChCtrlList(EntryList::from_items(items(resource, json)?)?)
+            }
+            StandardResource::CtrlMapList => {
+                Self::CtrlMapList(EntryList::from_items(items(resource, json)?)?)
+            }
+            StandardResource::StateList => {
+                Self::StateList(EntryList::from_items(items(resource, json)?)?)
+            }
             StandardResource::State => Self::State(PeState::json(json.clone())),
         })
     }
