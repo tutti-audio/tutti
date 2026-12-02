@@ -699,7 +699,7 @@ impl<F: Float> Editor<F> {
     }
     /// Delivers `payload` into event input `to` at time `at` on its exact
     /// frame: an [`EventKind`](crate::EventKind) (a note, a chord) into the port's events, or a
-    /// [`ParamKind`](crate::ParamKind) (a ramp or a segment) into its param
+    /// [`ParamKind`](crate::ParamKind) (a ramp, segment, offset or release) into its param
     /// events ([`SortedEvents::params`](crate::SortedEvents::params)), both
     /// through [`Scheduled`]. Control thread; the command crosses to the
     /// executor over a preallocated ring of plain values, so nothing is freed
@@ -713,7 +713,7 @@ impl<F: Float> Editor<F> {
     ///   that block and is counted
     ///   ([`Executor::late_command_count`](crate::Executor::late_command_count)) —
     ///   never dropped. Beats follow a different rule; see below.
-    /// - A param ramp or segment goes only to a node that declares
+    /// - A param event goes only to a node that declares
     ///   [`Shape::param_events`](crate::Shape::param_events); any other is
     ///   refused ([`ScheduleError::NoParamEvents`]). It is merged into the
     ///   port's param events by the order rules of the events: after the
@@ -741,7 +741,7 @@ impl<F: Float> Editor<F> {
     ///
     /// Nothing is sent on [`ScheduleError::NoPlan`] (nothing committed yet),
     /// [`ScheduleError::NoSuchPort`] (`to` is not an event input of the plan
-    /// sent last), [`ScheduleError::NoParamEvents`] (a ramp or segment to a
+    /// sent last), [`ScheduleError::NoParamEvents`] (a param event to a
     /// node that does not declare param events),
     /// [`ScheduleError::Backpressure`] or [`ScheduleError::Poisoned`].
     pub fn schedule(
