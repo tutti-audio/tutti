@@ -30,12 +30,12 @@ tutti-clap-ffi clap_sys::*  c: the CLAP ABI
 tutti-vst3-ffi vst3::*  c: the VST3 ABI
 
 [owed-reexport]
+tutti-au-ffi coreaudio_sys::*  c: the Audio Unit ABI, read by source scan on this host
 tutti-plugin-types dpi::*  b: the editor size every hosting exchanges
 tutti-plugin-types keyboard_types::*  b: the key event an editor receives
 tutti-plugin-types raw_window_handle::*  b: the window an editor embeds in
 
 [ratchet]
-tutti-au-ffi coreaudio_sys::*  c: the CoreAudio ABI in an FFI crate, unmeasured on this machine
 tutti-au-ffi dpi::LogicalSize  name it through tutti-plugin-types once it re-exports it (owed under [owed-reexport])
 tutti-au-host coreaudio_sys::AudioUnitRenderActionFlags  keep the FFI type in tutti-au-ffi
 tutti-clap-ffi dpi::Size  name it through tutti-plugin-types once it re-exports it (owed under [owed-reexport])
