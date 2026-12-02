@@ -3,7 +3,8 @@
 use crate::FftFloat;
 use tutti_buffers::{Float, Mono, MonoMut};
 
-use super::{Complex, FftScratch};
+use super::FftScratch;
+use crate::Complex;
 
 /// The buffers of an FFT cross-correlation, reused from call to call.
 ///

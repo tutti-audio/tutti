@@ -1,5 +1,19 @@
 //! Readings of spec prose shared by the extractors that read spec text
-//! (`midi_spec`, `sf2_spec`).
+//! (`midi_spec`, `webmidi_spec`, `tutti_spec`, `sf2_spec`).
+
+/// One extracted spec item. `text` is the sentence behind a keyword row (for
+/// the person writing its paraphrase) and is empty for a table row; it is
+/// never committed. `maturity` is `stable`, `draft` or empty: empty where the
+/// source states none.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Item {
+    pub(super) id: String,
+    pub(super) maturity: &'static str,
+    pub(super) kind: &'static str,
+    pub(super) section: String,
+    pub(super) facts: String,
+    pub(super) text: String,
+}
 
 /// A spec's conformance words and the `kind` each gives, strongest first.
 pub(super) type Words = [(&'static str, &'static str)];

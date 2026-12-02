@@ -11,7 +11,7 @@ use super::state::{Gone, Inject, State, Unit};
 use super::{Executor, Suspension, place, place_all};
 use crate::compile::carry::Carry;
 use crate::compile::ids::{Generation, PlanUnitId, TableSlice};
-use crate::compile::plan::{Placement, Plan, UnitIdx};
+use crate::compile::plan::{EventDelayKey, Placement, Plan, UnitIdx};
 use crate::event::types::Event;
 use crate::exec::rings::EventFifo;
 use crate::model::gain::SumLane;
@@ -22,7 +22,7 @@ impl<F: Float> Executor<F> {
     /// public so a caller can install a commit without rendering.
     ///
     /// Delay rings, feedback state and units carry over by key (see
-    /// [`AudioDelayKey`](crate::AudioDelayKey), [`EventDelayKey`](crate::EventDelayKey),
+    /// [`AudioDelayKey`](crate::AudioDelayKey), [`EventDelayKey`],
     /// [`AudioFeedbackKey`](crate::AudioFeedbackKey) and
     /// [`EventFeedbackKey`](crate::EventFeedbackKey)). An event delay or event feedback
     /// whose key disappears flushes its pending events to its sink when the
@@ -468,6 +468,32 @@ impl<F: Float> Executor<F> {
         for (n, from) in carry.taps.iter_enumerated() {
             if let (Some(o), None) = (*from, &new.taps[n.index()]) {
                 new.taps[n.index()] = old.taps.get_mut(o.index()).and_then(Option::take);
+            }
+        }
+        // The events an aligned tap's old delay still held, which the new plan
+        // does not carry (the rate changed, or the delay or its source is gone),
+        // are lost to the reader of the old plan's writer: counted there, before
+        // the carry below moves the writer, and never on a newer reader that
+        // replaced it under the same id.
+        if let Some(old_plan) = old_plan {
+            for (o, delay) in old_plan.program.event_delays.iter_enumerated() {
+                let EventDelayKey::EventTap { tap, .. } = delay.key else {
+                    continue;
+                };
+                if carry.event_rings.iter().any(|from| *from == Some(o)) {
+                    continue;
+                }
+                let queued = old.event_delays.get(o.index()).and_then(Option::as_ref);
+                let writer = old_plan
+                    .program
+                    .event_taps
+                    .iter_enumerated()
+                    .find(|(_, id)| **id == tap)
+                    .and_then(|(w, _)| old.event_taps.get_mut(w.index()))
+                    .and_then(Option::as_mut);
+                if let (Some(fifo), Some(writer)) = (queued, writer) {
+                    writer.count_lost(fifo.queued() as u64);
+                }
             }
         }
         for (n, from) in carry.event_taps.iter_enumerated() {

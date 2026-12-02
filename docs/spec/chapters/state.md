@@ -227,7 +227,15 @@ statement binds the host's mapping of that format only (`00-conventions.md` §0.
 - VST2: the state is the current program only; the bank state is missing
   (`state.model#6`).
 - Replay waits for the app's next update; the answer completes before it.
-- VST3 envelope v2 carries pending writes beside `PluginState.pending`.
+- VST3: the container no longer carries pending writes (`state.model#2`); the reader still
+  accepts a version 2 container and replays its pending table.
+- The periodic capture (`state.last#1`) is on by default (8 s) and the last state is read
+  without its time.
+- AU: a preset file is read and written by path (`save_preset_file`, `load_preset_file`),
+  not as bytes (`state.presets#4`); a save reads `ClassInfo`, not `ClassInfoFromDocument`
+  (`state.au#2`'s save side).
 - `current_preset` blocks; its `None` joins three causes.
 - Preset list read once, no change notice; `PresetSupport` from feature bits.
-- Fork capture blocks (q5-4 fixes); fork is not phrased as a duplicate operation.
+- A served fork's capture is queued at the gather and never waits; the build blocks its own
+  thread on the answers. A fork is not phrased as a duplicate operation
+  (`state.duplicate#1`).

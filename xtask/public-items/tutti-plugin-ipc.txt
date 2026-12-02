@@ -23,6 +23,7 @@ fn client::audio::AudioBridge::block_counts
 fn client::audio::AudioBridge::current_preset
 fn client::audio::AudioBridge::dropped_midi_cell
 fn client::audio::AudioBridge::dropped_parameter_events
+fn client::audio::AudioBridge::duplicate_asks
 fn client::audio::AudioBridge::is_crashed
 fn client::audio::AudioBridge::load_preset
 fn client::audio::AudioBridge::load_state
@@ -115,6 +116,7 @@ fn protocol::frame::read_frame
 fn protocol::frame::write_frame
 fn protocol::message::Handling::interim
 fn protocol::message::Handling::new
+fn protocol::message::SavedState::into_reply
 fn protocol::process::ProcessAudioData::empty
 fn protocol::shm::SlabLayout::input_channels
 fn protocol::shm::SlabLayout::output_channels
@@ -123,7 +125,7 @@ fn server_watch::ServerWatch::declare
 fn server_watch::ServerWatch::is_dead
 fn server_watch::ServerWatch::new
 fn server_watch::ServerWatch::wait_dead
-fn transport::control::send_state_reply
+fn transport::control::send_reply
 fn transport::shm::slab::AudioSlab::create
 fn transport::shm::slab::AudioSlab::has_input
 fn transport::shm::slab::AudioSlab::has_output
@@ -139,6 +141,7 @@ fn transport::shm::slab::SlabWriter::write
 fn transport::sys::unix::broker_pair
 fn transport::sys::windows::broker_pair
 struct client::audio::AudioBridge
+struct client::audio::DuplicateAsks
 struct client::audio::channels::Replies
 struct client::audio::payload_pool::PayloadPool
 struct client::audio::thread::IpcThread

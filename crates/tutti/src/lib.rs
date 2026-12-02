@@ -52,7 +52,7 @@
 //! file instead, turn on `export` and bounce the session: a `Bounce` names a
 //! range and a main output, and optionally stems, and `Session::bounce` renders it
 //! (`examples/headless_export.rs`). `examples/song_bounce.rs` is the whole common
-//! path from one `use tutti::{..}`: a sampler `Clip` into a filter into a
+//! path from one `use tutti::{..}`: a placed sample into a filter into a
 //! reverb, an LFO on the cutoff, `Session::play`, and eight beats bounced to a
 //! WAV, with `?` through the one `tutti::Error`.
 //!
@@ -168,10 +168,6 @@ pub use tutti_units::{
 // The device handle and a device's identity.
 #[cfg(feature = "device")]
 pub use tutti_cpal::{AudioHost, DeviceId};
-
-// The sampler's clip.
-#[cfg(feature = "sampler")]
-pub use tutti_sampler::Clip;
 
 // The sampler nodes `Graph::handle` reaches by key.
 #[cfg(feature = "sampler")]
@@ -669,8 +665,7 @@ pub mod codec {
 }
 
 /// Sample playback (`tutti-sampler`): voices and their loops, the placement
-/// and send errors. The `Clip` an application loads is at the root. Feature
-/// `sampler`.
+/// and send errors. Feature `sampler`.
 #[cfg(feature = "sampler")]
 pub mod sampler {
     pub use tutti_sampler::{
@@ -782,7 +777,8 @@ pub mod modulation {
         TargetDecl, TimeSource,
     };
     pub use tutti_modulation::{
-        ControlProgram, InputLayer, Layer, LfoShape, PeriodPoint, SignalSource, SourceId, Waveform,
+        ControlProgram, InputLayer, Layer, LfoShape, Parts, PeriodPoint, SignalSource, SourceId,
+        Waveform,
     };
     pub use tutti_modulation::{
         DepthSnapshot, LayerClock, LayerId, Leg, PlayGrid, ProgramTime, RateAnchor, RouteKey,
@@ -898,7 +894,7 @@ pub mod plugin {
 /// a file (`MidiFile`, which is a `StandardMidiFile` or a `ClipFile`; `Track`, `Tick`), a message (`Message`, `Ump`,
 /// `MidiChannel`, `MidiGroup`, `NoteNumber`, `NoteVelocity`, `Voice1`, `SysexAssembler`, `Midi1Parser`), a timed event, the keys
 /// that play an instrument or a live input (`MidiKeys`),
-/// the session's MIDI (`Midi`, `InstrumentHandle`, `InstrumentDecl` and its `LeaseError`), its route rule, events and
+/// the session's MIDI (`Midi`, `InstrumentDecl` and its `LeaseError`), its route rule, events and
 /// errors (`MidiRoutes`, `MidiRouteRule`, `MidiEvent`, `MidiError`), its
 /// followers (`FollowTempo`, `FollowClock`, `FollowMachineControl`), the
 /// sync node that sends the transport (`SyncOut`, `SyncMessages`), a host's own output (`MidiSink`, `OpenMidiSink`, `Stamping`), and under `midi-hardware` a device (`MidiDeviceId`,
@@ -1022,11 +1018,11 @@ pub mod midi {
     pub use tutti_session::MidiError;
     #[cfg(feature = "session")]
     pub use tutti_session::{
-        AnyNode, ClockKind, ClockOffset, FollowClock, FollowKind, FollowMachineControl,
-        FollowTempo, FollowedInput, HeldReader, InstrumentDecl, InstrumentHandle, LeaseError,
-        LoadMidi, LoadReport, LoadedMidi, LoadedTrack, LoadingMidi, Midi, MidiEvent, MidiRouteRule,
-        MidiRoutes, MidiSink, MidiSync, NoCommonTimelineError, NotInstrument, OpenMidiSink,
-        RouteSource, SinkId, Stamping, TrackError, UnfollowCause, Unplayed,
+        ClockKind, ClockOffset, FollowClock, FollowKind, FollowMachineControl, FollowTempo,
+        FollowedInput, HeldReader, InstrumentDecl, LeaseError, LoadMidi, LoadReport, LoadedMidi,
+        LoadedTrack, LoadingMidi, Midi, MidiEvent, MidiRouteRule, MidiRoutes, MidiSink, MidiSync,
+        NoCommonTimelineError, OpenMidiSink, RouteSource, SinkId, Stamping, TrackError,
+        UnfollowCause, Unplayed,
     };
     #[cfg(all(feature = "session", feature = "midi-hardware"))]
     pub use tutti_session::{

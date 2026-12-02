@@ -65,7 +65,7 @@ record track-info { name: option<string>, color: option<rgba>, kind: option<trac
 
 | service | CLAP | VST3 | AU | VST2 |
 |---|---|---|---|---|
-| main callback | Mapped `request_callback` | N/A (`ivsthostapplication.h` has no main-thread request) | N/A (`AudioUnitProperties.h` has no such call) | N/A (`audioMasterIdle` has "no arguments" in `aeffect.h` and is ignored) |
+| main callback | Mapped `request_callback` | N/A (`ivsthostapplication.h` has no main-thread request) | N/A (`AudioUnitProperties.h` has no such call) | **Missing** `audioMasterIdle` (`aeffect.h`: "no arguments"): a plugin's request for main-thread service |
 | timers | Mapped `timer-support` | Mapped `IRunLoop` (Linux) | N/A (`AudioUnitProperties.h` has no timer call) | N/A (`aeffectx.h` has no timer opcode) |
 | descriptors | Mapped `posix-fd-support` (unix) | Mapped `IRunLoop` (Linux) | N/A (`AudioUnitProperties.h` has no descriptor call) | N/A (`aeffectx.h` has no descriptor opcode) |
 | thread check | Mapped `thread-check` | N/A (`ivstcomponent.h` tags threads in comments and offers no query) | N/A (`AudioUnitProperties.h` has no such call) | Mapped `audioMasterGetCurrentProcessLevel` (`services.vst2#3`) |
@@ -147,8 +147,15 @@ statement binds the host's mapping of that format only (`00-conventions.md` §0.
    named as unknown. (practice, not in the header) `services.amb#1`
 2. *VST2.* Which strings the host answers yes to `audioMasterCanDo`: neither header lists
    them. The host answers the strings of the table below and every other string 0, "don't
-   know" (`services.vst2#4`, `services.cando#1`-`#6`). (practice, not in the header)
+   know" (`services.vst2#4`, `services.cando#1`-`#14`). (practice, not in the header)
    `services.amb#2`
+3. *VST2.* Which side the strings `sendVstEvents`, `sendVstMidiEvent`, `receiveVstEvents`
+   and `receiveVstMidiEvent` name when the host answers them: `aeffectx.h` holds no
+   `canDo` string table, and its only mention (`audioMasterProcessEvents`, "@see
+   AudioEffectX::sendVstEventsToHost") does not say whether `sendVst*` is the plugin sending
+   to the host or the host sending to the plugin. The table answers 1 to both pairs, so
+   the direction does not change an answer; it is unverified. (practice, not in the
+   header) `services.amb#3`
 
 The strings the host answers to `audioMasterCanDo`. The header lists none; each row is
 practice, not in the header, and is tied to the statement that implements it. The answer is
@@ -157,12 +164,20 @@ practice, not in the header, and is tied to the statement that implements it. Th
 
 | id | string | answer | implemented by |
 |---|---|---|---|
-| `services.cando#1` | `sendVstEvents` | 1 | the plugin's note output (`notes.output#1`) |
-| `services.cando#2` | `sendVstMidiEvent` | 1 | the plugin's note output (`notes.output#1`) |
+| `services.cando#1` | `sendVstEvents` | 1 | the host's MIDI exchange with the plugin (`notes.deliver#1`, `notes.output#1`; `services.amb#3`) |
+| `services.cando#2` | `sendVstMidiEvent` | 1 | the same |
 | `services.cando#3` | `sendVstTimeInfo` | 1 | the time info the host fills (`transport.vst2#1`) |
 | `services.cando#4` | `sizeWindow` | 1 | the size request (`editor.request#1`) |
 | `services.cando#5` | `openFileSelector` | -1 with no handler set | `ext-vst2-file-selector.deliver#7` |
 | `services.cando#6` | `closeFileSelector` | -1 with no handler set | `ext-vst2-file-selector.deliver#7` |
+| `services.cando#7` | `receiveVstEvents` | 1 | the same exchange (`services.amb#3`) |
+| `services.cando#8` | `receiveVstMidiEvent` | 1 | the same |
+| `services.cando#9` | `receiveVstSysexEvent` | 1 | a system-exclusive event the plugin emits (`notes.output#1`) |
+| `services.cando#10` | `supportShell` | 1 | shell sub-plugins (`loading.md` §6, row "several per file") |
+| `services.cando#11` | `shellCategory` | 1 | the current id (`load.id#1`) |
+| `services.cando#12` | `acceptIOChanges` | 1 | `audioMasterIOChanged` (`ports.change#1`) |
+| `services.cando#13` | `startStopProcess` | 1 | `effStartProcess`, `effStopProcess` (`life.activate#3`, `fund.lifecycle#9`) |
+| `services.cando#14` | `supplyIdle` | -1 | `audioMasterIdle` is not served (Appendix C) |
 
 ## 8. Notices and counters
 
@@ -184,5 +199,8 @@ counted in `fund.off-context-calls` (`fund.counter#3`).
   the newest dropped), so a `started` or a `finished` can be lost against
   `ext-vst3-progress.model#4`.
 - The thread pool is the server's own sleeping pool; in process there is none.
+- VST2: `audioMasterIdle` is answered and ignored.
 - Host identity cannot be set. Deferred main work is unbounded.
-- Whether an in-process instance with no editor is pumped is unverified.
+- In process, `request_callback` is served for every instance; timers and descriptors are
+  served only while an editor is open, so a plugin that uses a timer with no editor is not
+  serviced (`services.pump#2`).

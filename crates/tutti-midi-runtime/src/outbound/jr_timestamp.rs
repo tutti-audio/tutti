@@ -303,6 +303,11 @@ impl JrStream {
         }
     }
 
+    /// The sample rate the stream stamps at: the one its frames are counted in.
+    pub fn rate(&self) -> SampleRate {
+        self.stamper.clock.sample_rate
+    }
+
     /// The absolute frame the next [`stamp`](Self::stamp) will start from.
     /// Exposed for tests and diagnostics.
     pub fn origin(&self) -> Frame {

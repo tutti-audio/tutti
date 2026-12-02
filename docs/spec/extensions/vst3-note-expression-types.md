@@ -99,5 +99,6 @@ tags: [app -> host, main]          // list, to-text, parse
 - Bound, unused above the format host: the format crate reads the count and info
   (`note_expression_count`, `note_expression_info`), the format host exposes them, and the
   conformance suite checks them; `to-text` and `parse` are not bound. No app surface.
-- `kNoteExpressionChanged` raises a request (`NoteExpressionChanged`); the list is not
-  re-read for the app. No counter.
+- `kNoteExpressionChanged` raises `Request::NoteExpressionChanged`, which both consumers
+  drop (the plugin node's instance and the server's served instance): the list is never
+  re-read. No counter.

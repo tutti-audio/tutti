@@ -46,9 +46,12 @@ retired.
 ## Mapping tables
 
 A row of a mapping table is one concept and each cell is one format's answer. Mapped means
-the format carries it, with the header's own name for it. **Missing** means the format has
-it and the host does not carry it yet: work to do. N/A means the format's own header rules
-it out, with the citation. No cell is empty and no feature is declined by choice.
+the format carries it, with the header's own name for it, and the spec's model covers it
+(a mapping row or a statement names it). **Missing** means the format has it and the
+spec's model does not cover it yet: work to do in the spec first. Neither word speaks of
+the code: what the code issues, reads or answers is in the chapter's "Differences from the
+code today". N/A means the format's own header rules it out, with the citation. No cell is
+empty and no feature is declined by choice.
 
 ## Differences from the code today
 

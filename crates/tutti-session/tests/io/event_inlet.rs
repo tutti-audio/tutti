@@ -51,13 +51,13 @@ fn frames(n: usize, s: &mut Session) {
 
 fn drain(tap: &mut EventTapReader) -> Vec<(u64, u8)> {
     let mut buf = [TapEvent {
-        frame: Frame::new(0),
+        at: tutti_units::Moment::new(Frame::new(0), tutti_units::SampleRate::SR_48K),
         ump: Ump::default(),
     }; 64];
     let n = tap.pop_into(&mut buf);
     buf[..n]
         .iter()
-        .map(|e| (e.frame.get(), key_of(&e.ump).expect("a note").1.get()))
+        .map(|e| (e.at.frame().get(), key_of(&e.ump).expect("a note").1.get()))
         .collect()
 }
 

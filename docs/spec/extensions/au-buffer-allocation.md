@@ -109,6 +109,5 @@ declines is `fund.level-declined` (`fund.notice#5`).
 - `ShouldAllocateBuffer`: **absent** (no property type in tutti-au-ffi, no use).
 - `InPlaceProcessing`: bound in tutti-au-ffi and read by tutti-au-host's
   `supports_in_place_processing`; nothing above tutti-au-host and nothing in the render
-  path calls it (bound but unused). `ports` §5's cell "Mapped `InPlaceProcessing`" is
-  therefore not what the code does.
+  path calls it (bound but unused). `ports` §5's cell for it is **Missing** likewise.
 - The facet is **Missing**.

@@ -21,6 +21,7 @@ mod conformance;
 mod conformance_site;
 mod decode_boundary;
 mod errors;
+mod external_types;
 mod ffi;
 // Backs the local `find` recipe: not a gate.
 mod find;
@@ -40,6 +41,7 @@ mod prose;
 mod prose_names;
 mod public_api_counts;
 mod public_items;
+mod public_scan;
 mod range_types;
 mod ratchet;
 mod recipe_lists;
@@ -51,6 +53,7 @@ mod submodule_pins;
 mod test_paths;
 mod test_time;
 mod toml;
+mod tutti_spec;
 mod umbrella;
 // Backs the local `umbrella-api` recipe (it needs the docs nightly): not a gate.
 mod umbrella_api;
@@ -213,6 +216,9 @@ pub(crate) const GATES: &[GateDef] = &[
         report.out.extend(loops.out);
         report.findings.extend(loops.findings);
         report
+    }),
+    gate("check-external-types", true, |r| {
+        external_types::check(&r.tree, external_types::MIN_FILES)
     }),
     gate("check-building", true, |r| {
         building::check(&r.tree, building::ALLOW, building::MIN_SITES)
@@ -455,8 +461,9 @@ pub(crate) fn conformance_inventory(root: &Path, format: &str) -> Result<(), Str
         "sf2" => sf2_inventory(root),
         "vst3" => vst3_inventory(root),
         "webmidi" => webmidi_inventory(root),
+        "tutti" => tutti_inventory(root),
         _ => Err(format!(
-            "no inventory extractor for `{format}` (`clap`, `vst3`, `midi`, `sf2` or `webmidi`)"
+            "no inventory extractor for `{format}` (`clap`, `vst3`, `midi`, `sf2`, `webmidi` or `tutti`)"
         )),
     }
 }
@@ -491,6 +498,31 @@ fn webmidi_inventory(root: &Path) -> Result<(), String> {
     let regen = conformance::Regen::webmidi(repo.read(path).as_deref(), &items)?;
     let texts = items.iter().map(|i| (i.id.as_str(), i.text.as_str()));
     regen.write(root, path, texts, items.len())
+}
+
+fn tutti_inventory(root: &Path) -> Result<(), String> {
+    let repo = RealTree {
+        root: root.to_path_buf(),
+    };
+    let failures: Vec<String> = tutti_spec::extract(&repo)?
+        .iter()
+        .filter_map(|source| {
+            let path = format!("testing/conformance/{}", source.file);
+            let regen = conformance::Regen::tutti(repo.read(&path).as_deref(), source);
+            let texts = source
+                .items
+                .iter()
+                .map(|i| (i.id.as_str(), i.text.as_str()));
+            regen
+                .and_then(|r| r.write(root, &path, texts, source.items.len()))
+                .err()
+        })
+        .collect();
+    if failures.is_empty() {
+        Ok(())
+    } else {
+        Err(failures.join("\n"))
+    }
 }
 
 fn sf2_inventory(root: &Path) -> Result<(), String> {
@@ -860,6 +892,11 @@ mod tests {
                 test_time::BASELINE,
             ),
             ("check-buffers", |t| buffers::check(t, 0), buffers::LIST),
+            (
+                "check-external-types",
+                |t| external_types::check(t, 0),
+                external_types::LIST,
+            ),
             (
                 "check-buffers",
                 |t| buffers_loops::check(t, 0),

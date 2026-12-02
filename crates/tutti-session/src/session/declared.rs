@@ -14,7 +14,7 @@ use tutti_graph::{
     EventInletNode, EventInletWriter, HostValues, Initials, InletNode, InletRing, IntoNode,
     NodeConfig, NodeKey, Shape, Shapes, TapWriter,
 };
-use tutti_units::{Amplitude, Gain, SampleRate, Samples};
+use tutti_units::{Gain, SampleRate, Samples};
 
 #[cfg(feature = "capture")]
 use crate::Capture;
@@ -26,7 +26,7 @@ use crate::patch::{
     InletDecl, InletSpec, IntoPatch, KeyError, PatchFloat, PatchTarget, Place, Sealed, SessionEnd,
     WireDecl, WireEnds, WireId,
 };
-use crate::value::{declared_param, declared_published, declared_setting};
+use crate::value::{Redeclared, declared_param, declared_published, declared_setting};
 use crate::{AnyAssign, AppKey, Clock, ConnectError, Graph, Key, ReplaceRefused, Session};
 
 mod check;
@@ -91,8 +91,9 @@ where
         key: NodeKey,
         built: Built,
         fade: Option<tutti_graph::Fade>,
+        redeclared: &Redeclared,
     ) -> Result<(), ReplaceRefused> {
-        self.replace_split(key, split_of::<C::Node, F>(built), fade)
+        self.replace_split(key, split_of::<C::Node, F>(built), fade, redeclared)
             .map(drop)
     }
 }
@@ -153,10 +154,6 @@ impl<F: PatchFloat, S: Lends<F>> Declared<Graph<F>> for Lent<S> {
         Initials::default()
     }
 
-    fn played(&self) -> Option<Amplitude> {
-        None
-    }
-
     fn build(&self, _: &HostValues, rate: SampleRate) -> Built {
         let (node, writer) = self.0.make(rate);
         built(Split::<S::Node, F>::of(node), Some(writer))
@@ -172,9 +169,15 @@ impl<F: PatchFloat, S: Lends<F>> Declared<Graph<F>> for Lent<S> {
         built: Built,
         node: NodeKey,
         fading: Fading,
+        redeclared: &Redeclared,
     ) -> Result<(), ReplaceRefused> {
         target
-            .replace_split(node, split_of::<S::Node, F>(built), fading.fade())
+            .replace_split(
+                node,
+                split_of::<S::Node, F>(built),
+                fading.fade(),
+                redeclared,
+            )
             .map(drop)
     }
 }
@@ -184,6 +187,7 @@ fn lent<K, F: PatchFloat, S: Lends<F>>(key: K, spec: S) -> (K, Declaration<Graph
     let declaration = Declaration {
         body: Body::Node(Box::new(Lent(spec))),
         fading: Fading::default(),
+        played: None,
     };
     (key, declaration)
 }
@@ -685,6 +689,36 @@ impl Fate<Made> {
     }
 }
 
+/// Accepts the end of a wire's take-out: whatever a disconnect refuses, the
+/// wire it names is already gone, which is what the take-out wants.
+///
+/// A port or node a swap dropped is no longer there. A main bus wire whose
+/// bus a swap removed, resized or refolded is reported as not wired by the
+/// graph itself (`NoMainBus`, `Width`, `MainOutputNarrow`, `MainOutputFold`,
+/// `MainOutputWeighted`), and the variants that say so are named in case that
+/// changes. A wire that exists passed the checks of its connect (`Itself`,
+/// `NotAnInput`), and a disconnect builds no bus edge (`Bus`).
+fn settled(result: Result<(), ConnectError>) {
+    match result {
+        Ok(())
+        | Err(
+            ConnectError::NoSuchNode(_)
+            | ConnectError::NoSuchOutPort(_)
+            | ConnectError::NoSuchInPort(_)
+            | ConnectError::NoSuchEventOut(_)
+            | ConnectError::NoSuchEventIn(_)
+            | ConnectError::NoMainBus(_)
+            | ConnectError::Width { .. }
+            | ConnectError::MainOutputNarrow { .. }
+            | ConnectError::MainOutputFold { .. }
+            | ConnectError::MainOutputWeighted { .. }
+            | ConnectError::Itself(_)
+            | ConnectError::NotAnInput(_)
+            | ConnectError::Bus(_),
+        ) => {}
+    }
+}
+
 impl<K: fmt::Debug, F: PatchFloat> fmt::Debug for Kept<K, F> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_map()
@@ -749,10 +783,11 @@ impl<K: AppKey, C: Clock> Session<K, C> {
     /// outside it that the patch no longer declares, or declares with another
     /// structure or config type, runs.
     ///
-    /// An [`InstrumentDecl`](crate::InstrumentDecl) also makes the instrument's
-    /// event queue and bus strip, which have no app key: they go with the
-    /// node, and [`take_keys`](Self::take_keys) lends the keys that fill the
-    /// queue.
+    /// An [`InstrumentDecl`](crate::InstrumentDecl), or a
+    /// `PluginDecl` (feature `plugin`) declared with `instrument`, also makes
+    /// the instrument's event queue and bus strip, which have no app key: they
+    /// go with the node, and [`take_keys`](Self::take_keys) lends the keys that
+    /// fill the queue.
     ///
     /// A node or an edge that [`Graph::add`](crate::Graph::add) or
     /// [`Graph::connect`](crate::Graph::connect) made is not declared: a patch
@@ -902,7 +937,7 @@ impl<K: AppKey, C: Clock> Session<K, C> {
             readded: Vec::new(),
             dormant: Vec::new(),
         };
-        self.unwire(&kept, &wires, &pinned);
+        self.unwire(&kept, &wires, &pinned, &planned.strips);
         // What would close a cycle beside the new wiring goes at once, not
         // over a fade.
         self.graph.cut_edges(&cuts.edges);
@@ -1056,22 +1091,22 @@ impl<K: AppKey, C: Clock> Session<K, C> {
             if let Some(shape) = plan.shape() {
                 planned.shapes.insert(id, shape);
             }
-            let new_parts = plan
-                .is_new()
-                .then(|| {
-                    let config = declaration.body.node()?;
-                    config
-                        .played()
-                        .map(|gain| NewParts::new::<C::Float>(gain, rate))
-                })
-                .flatten();
-            // A kept key's node keeps its queue and strip.
-            let kept_strip = plan
+            // A played key gets a queue and strip with a new node, or beside a
+            // node it keeps that has none; a kept node keeps the ones it has
+            // while it is played, and a key that is no longer played loses them.
+            let kept_parts = plan
                 .keeps_node()
                 .then(|| kept.instruments.get(&key))
-                .flatten()
-                .map(Parts::strip);
-            let strip = new_parts.as_ref().map(NewParts::strip).or(kept_strip);
+                .flatten();
+            let new_parts = declaration
+                .played
+                .filter(|_| plan.is_new() || (plan.keeps_node() && kept_parts.is_none()))
+                .map(|gain| NewParts::new::<C::Float>(gain, rate));
+            let strip = new_parts.as_ref().map(NewParts::strip).or_else(|| {
+                kept_parts
+                    .filter(|_| declaration.played.is_some())
+                    .map(Parts::strip)
+            });
             if let Some(parts) = &new_parts {
                 planned.shapes.insert(parts.strip(), parts.shape());
             }
@@ -1111,9 +1146,23 @@ impl<K: AppKey, C: Clock> Session<K, C> {
         kept: &Kept<K, C::Float>,
         wires: &BTreeMap<WireId<K>, KeptWire>,
         pinned: &BTreeMap<SessionEnd, NodeKey>,
+        strips: &BTreeMap<K, NodeKey>,
     ) {
         for (id, old) in &kept.wires {
             if wires.contains_key(id) {
+                // A key played for the first time: the wires that leave it leave
+                // from its strip now, so the edge from its node goes.
+                let played_now = id.ends.strip_source().is_some_and(|key| {
+                    strips.contains_key(key) && !kept.instruments.contains_key(key)
+                });
+                if played_now
+                    && let Some(resolved) = kept.resolve(
+                        id,
+                        &SessionNodes::new(self.transport.click, &self.midi, pinned),
+                    )
+                {
+                    settled(resolved.disconnect(&mut self.graph, old.unfaded));
+                }
                 continue;
             }
             // A node that is not kept took its wires with it, and a wire the
@@ -1123,7 +1172,7 @@ impl<K: AppKey, C: Clock> Session<K, C> {
                 id,
                 &SessionNodes::new(self.transport.click, &self.midi, pinned),
             ) {
-                let _ = resolved.disconnect(&mut self.graph, old.unfaded);
+                settled(resolved.disconnect(&mut self.graph, old.unfaded));
             }
         }
     }
@@ -1303,18 +1352,32 @@ impl<K: AppKey, C: Clock> Session<K, C> {
                 let main = built.main;
                 let writer = built.lend.take();
                 // A replace seeds each param from the outgoing node only where
-                // both declared one initial (`ValueTable::address`), so an
-                // initial this patch changed is already the incoming node's.
-                match new.replace(&mut self.graph, built, old.node, declaration.fading) {
+                // both declared one initial (`ValueTable::address`), and each
+                // slot but those this patch redeclares.
+                let redeclared = Redeclared::between(
+                    old.node,
+                    &old.declaration
+                        .body
+                        .node()
+                        .expect("a swapped value-built node is declared by a value")
+                        .initials(),
+                    &new.initials(),
+                );
+                match new.replace(
+                    &mut self.graph,
+                    built,
+                    old.node,
+                    declaration.fading,
+                    &redeclared,
+                ) {
                     Ok(()) => {
-                        self.hold(new, old.node);
-                        if let (Some(parts), Some(main)) = (kept.instruments.get_mut(&key), main) {
-                            self.rejoin(parts, old.node, main);
-                        }
+                        let (node, was) = (old.node, old.declaration.played);
+                        self.hold(new, node);
+                        self.keep_parts(kept, &key, node, main, parts, was, &declaration, writes);
                         if let Some(writer) = writer {
                             kept.lends.insert(key.clone(), Lend::of(writer));
                         }
-                        let waits = self.graph.is_parked(old.node);
+                        let waits = self.graph.is_parked(node);
                         kept.swapped(&key, declaration, waits);
                         patched.rebuilt.push(key);
                     }
@@ -1336,12 +1399,12 @@ impl<K: AppKey, C: Clock> Session<K, C> {
                     &new.initials(),
                     writes,
                 );
-                if let (Some(parts), Some(gain)) = (kept.instruments.get(&key), new.played())
-                    && old_node.played() != Some(gain)
-                {
-                    writes.push(parts.set_gain(gain));
-                }
-                old.declaration = declaration;
+                let (node, was) = (old.node, old.declaration.played);
+                self.keep_parts(kept, &key, node, None, parts, was, &declaration, writes);
+                kept.nodes
+                    .get_mut(&key)
+                    .expect("a kept key has its node")
+                    .declaration = declaration;
             }
         }
     }
@@ -1481,7 +1544,13 @@ impl<K: AppKey, C: Clock> Session<K, C> {
             .take()
             .expect("an inlet's build lends its writer");
         config
-            .replace(&mut self.graph, built, stored.node, Fading::Declick)
+            .replace(
+                &mut self.graph,
+                built,
+                stored.node,
+                Fading::Declick,
+                &Redeclared::default(),
+            )
             .map_err(|refused| InletLeaseError::Refused {
                 key: key.clone(),
                 refused,

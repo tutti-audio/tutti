@@ -6,11 +6,14 @@ headers `aeffect.h` and `aeffectx.h`, listed by script from the enums `AEffectOp
 to host), deprecated ones included. The number is the enumerator's value; an opcode in a
 section guarded by `VST_2_1_EXTENSIONS`, `VST_2_3_EXTENSIONS` or `VST_2_4_EXTENSIONS` says
 so. The last column is one of: the statement id or the chapter section whose mapping row
-carries it (**Mapped**); **Missing**, with the chapter it belongs to (work to do); N/A,
-with the header's own marking. No opcode is declined by choice. A **Missing** row not in a
+carries it (**Mapped**: the format carries it and the spec's model covers it);
+**Missing**, with the chapter it belongs to (the format has it and the spec's model does
+not cover it yet: work to do in the spec first); N/A, with the header's own marking. None
+of the three words speaks of the code: what the code issues, reads or answers is in a
+chapter's "Differences from the code today". No opcode is declined by choice. A **Missing** row not in a
 chapter's mapping is also listed in `appendix-b-unplaced.md` where Appendix B names it.
 
-Counts: 129 opcodes: Mapped 53, **Missing** 38, N/A 38.
+Counts: 129 opcodes: Mapped 55, **Missing** 37, N/A 37.
 
 
 ## C.1 Host to plugin (`eff*`)
@@ -22,7 +25,7 @@ Counts: 129 opcodes: Mapped 53, **Missing** 38, N/A 38.
 | 2 | `effSetProgram` | `AEffectOpcodes` (aeffect.h) | Mapped | `chapters/state.md` §6, row "load" |
 | 3 | `effGetProgram` | `AEffectOpcodes` (aeffect.h) | Mapped | `chapters/state.md` §6, row "current" |
 | 4 | `effSetProgramName` | `AEffectOpcodes` (aeffect.h) | **Missing** | **Missing**, chapter `state` (renaming a program; no row) |
-| 5 | `effGetProgramName` | `AEffectOpcodes` (aeffect.h) | Mapped | `chapters/state.md` §6, row "preset list" (programs) |
+| 5 | `effGetProgramName` | `AEffectOpcodes` (aeffect.h) | **Missing** | **Missing**, chapter `state` (the current program's name; no row: the preset list is the indexed `effGetProgramNameIndexed`) |
 | 6 | `effGetParamLabel` | `AEffectOpcodes` (aeffect.h) | Mapped | `params.vst2#1`; `chapters/parameters.md` §6, row "text, parse" |
 | 7 | `effGetParamDisplay` | `AEffectOpcodes` (aeffect.h) | Mapped | `params.vst2#1`; `chapters/parameters.md` §6, row "text, parse" |
 | 8 | `effGetParamName` | `AEffectOpcodes` (aeffect.h) | Mapped | `params.vst2#1`; `chapters/parameters.md` §6, rows "short name", "text, parse" |
@@ -105,7 +108,7 @@ Counts: 129 opcodes: Mapped 53, **Missing** 38, N/A 38.
 | 0 | `audioMasterAutomate` | `AudioMasterOpcodes` (aeffect.h) | Mapped | `chapters/parameters.md` §6, row "plugin edits" |
 | 1 | `audioMasterVersion` | `AudioMasterOpcodes` (aeffect.h) | Mapped | `load.amb#1` |
 | 2 | `audioMasterCurrentId` | `AudioMasterOpcodes` (aeffect.h) | Mapped | `chapters/loading.md` §6, row "create" (shell by current id) |
-| 3 | `audioMasterIdle` | `AudioMasterOpcodes` (aeffect.h) | N/A | N/A: the header gives it "no arguments", and the host ignores it (`chapters/host-services.md` §6, row "main callback") |
+| 3 | `audioMasterIdle` | `AudioMasterOpcodes` (aeffect.h) | **Missing** | **Missing**, chapter `services` (`chapters/host-services.md` §5, row "main callback": a request for main-thread service; the header gives it "no arguments") |
 | 4 | `audioMasterPinConnected` | `AudioMasterOpcodes` (aeffect.h) | N/A | N/A: the header marks it `DECLARE_VST_DEPRECATED`, "deprecated in VST 2.4" (aeffect.h) |
 | 6 | `audioMasterWantMidi` | `AudioMasterOpcodesX` (aeffectx.h) | N/A | N/A: the header marks it `DECLARE_VST_DEPRECATED`, "deprecated in VST 2.4" (aeffectx.h) |
 | 7 | `audioMasterGetTime` | `AudioMasterOpcodesX` (aeffectx.h) | Mapped | `transport.deliver#8`; `chapters/transport.md` §6 |
@@ -133,9 +136,9 @@ Counts: 129 opcodes: Mapped 53, **Missing** 38, N/A 38.
 | 29 | `audioMasterOfflineGetCurrentMetaPass` | `AudioMasterOpcodesX` (aeffectx.h) | **Missing** | **Missing**, chapter `services` (offline tasks: no row) |
 | 30 | `audioMasterSetOutputSampleRate` | `AudioMasterOpcodesX` (aeffectx.h) | N/A | N/A: the header marks it `DECLARE_VST_DEPRECATED`, "deprecated in VST 2.4" (aeffectx.h) |
 | 31 | `audioMasterGetOutputSpeakerArrangement` | `AudioMasterOpcodesX` (aeffectx.h) | N/A | N/A: the header marks it `DECLARE_VST_DEPRECATED`, "deprecated in VST 2.4" (aeffectx.h) |
-| 32 | `audioMasterGetVendorString` | `AudioMasterOpcodesX` (aeffectx.h) | **Missing** | **Missing**, chapter `services` (the host's identity: no row) |
-| 33 | `audioMasterGetProductString` | `AudioMasterOpcodesX` (aeffectx.h) | **Missing** | **Missing**, chapter `services` (as `audioMasterGetVendorString`) |
-| 34 | `audioMasterGetVendorVersion` | `AudioMasterOpcodesX` (aeffectx.h) | **Missing** | **Missing**, chapter `services` (as `audioMasterGetVendorString`) |
+| 32 | `audioMasterGetVendorString` | `AudioMasterOpcodesX` (aeffectx.h) | Mapped | `chapters/host-services.md` §5, row "identity" (`services.identity#1`); the app's setting of it is **Missing** |
+| 33 | `audioMasterGetProductString` | `AudioMasterOpcodesX` (aeffectx.h) | Mapped | `chapters/host-services.md` §5, row "identity" (as `audioMasterGetVendorString`) |
+| 34 | `audioMasterGetVendorVersion` | `AudioMasterOpcodesX` (aeffectx.h) | Mapped | `chapters/host-services.md` §5, row "identity" (as `audioMasterGetVendorString`) |
 | 35 | `audioMasterVendorSpecific` | `AudioMasterOpcodesX` (aeffectx.h) | **Missing** | **Missing**, chapter `services` ("no definition, vendor specific handling": no row) |
 | 36 | `audioMasterSetIcon` | `AudioMasterOpcodesX` (aeffectx.h) | N/A | N/A: the header marks it `DECLARE_VST_DEPRECATED`, "deprecated in VST 2.4" (aeffectx.h) |
 | 37 | `audioMasterCanDo` | `AudioMasterOpcodesX` (aeffectx.h) | Mapped | `services.vst2#1` |

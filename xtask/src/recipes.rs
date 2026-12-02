@@ -371,6 +371,11 @@ pub(crate) const RECIPES: &[(&str, &str, &str)] = &[
         "a public item names audio with a fixed sample format only as a row of xtask/buffers-fixed.txt, and a hand interleave loop or frame-times-width length in src only as a row of xtask/buffers-loops.txt",
     ),
     (
+        "check-external-types",
+        "",
+        "a public signature names an external crate's type only as a row of xtask/external-types.txt: a ratchet row, or a permanent public dependency the crate root re-exports",
+    ),
+    (
         "check-width",
         "",
         "a quantity has one width and data is generic over the graph's float: a crossing is a named place, bar the rows of xtask/width-baseline.txt",
@@ -422,8 +427,8 @@ pub(crate) const RECIPES: &[(&str, &str, &str)] = &[
     ),
     (
         "conformance-inventory",
-        "[clap|vst3|midi|sf2|webmidi]",
-        "regenerate an inventory's generated columns from the spec source (vst3: the vendored SDK; midi: TUTTI_MIDI_SPECS; sf2: TUTTI_SF2_SPEC; webmidi: TUTTI_WEBMIDI_SPEC)",
+        "[clap|vst3|midi|sf2|webmidi|tutti]",
+        "regenerate an inventory's generated columns from the spec source (vst3: the vendored SDK; midi: TUTTI_MIDI_SPECS; sf2: TUTTI_SF2_SPEC; webmidi: TUTTI_WEBMIDI_SPEC; tutti: docs/spec)",
     ),
     (
         "prune-building",

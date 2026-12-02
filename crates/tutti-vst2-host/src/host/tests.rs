@@ -2,6 +2,8 @@
 
 use super::*;
 use crate::transport_cell::TransportWriter;
+use std::sync::Arc;
+use tutti_rt::{Overflow, RingReader, ring};
 use vst::PluginEvents;
 
 /// The note-on a plugin emits, at frame 0.
@@ -14,16 +16,35 @@ fn a_note_on() -> WireMidi {
 
 use vst::Host;
 
-fn make_host(time_info: TransportReader, default_sample_rate: SampleRate) -> HostState {
-    HostState::new(
+/// A host and the reading end of its MIDI-out ring, which the processor holds in production.
+struct Rig {
+    host: HostState,
+    midi_out: RingReader<WireMidi>,
+}
+
+impl std::ops::Deref for Rig {
+    type Target = HostState;
+    fn deref(&self) -> &HostState {
+        &self.host
+    }
+}
+
+fn rig(time_info: TransportReader, default_sample_rate: SampleRate, current_id: i32) -> Rig {
+    let (midi_out_tx, midi_out) = ring(MIDI_OUT_QUEUE_CAPACITY, Overflow::Refuse);
+    let host = HostState::new(
         tutti_fixtures::main_thread(),
-        Arc::new(ArrayQueue::new(PARAM_QUEUE_CAPACITY)),
-        Arc::new(ArrayQueue::new(MIDI_OUT_QUEUE_CAPACITY)),
+        Queue::new(PARAM_QUEUE_CAPACITY),
+        midi_out_tx,
         time_info,
         512,
         default_sample_rate,
-        0,
-    )
+        current_id,
+    );
+    Rig { host, midi_out }
+}
+
+fn make_host(time_info: TransportReader, default_sample_rate: SampleRate) -> Rig {
+    rig(time_info, default_sample_rate, 0)
 }
 
 /// The rate answers what the plugin was last told, not the block's
@@ -176,12 +197,8 @@ fn can_do_claims_what_the_host_supports() {
 fn current_id_is_the_chosen_sub_plugin_and_zero_when_none() {
     let none = make_host(TransportWriter::new().reader(), SampleRate::SR_48K);
     assert_eq!(none.get_plugin_id(), 0);
-    let chosen = HostState::new(
-        tutti_fixtures::main_thread(),
-        Arc::new(ArrayQueue::new(PARAM_QUEUE_CAPACITY)),
-        Arc::new(ArrayQueue::new(MIDI_OUT_QUEUE_CAPACITY)),
+    let chosen = rig(
         TransportWriter::new().reader(),
-        512,
         SampleRate::SR_48K,
         0x5348_414C,
     );
@@ -211,10 +228,7 @@ fn process_level_inside_process_follows_the_render_mode() {
 /// `User`, another thread is `Unknown`, and the process scope ending ends `Realtime`.
 #[test]
 fn process_level_outside_process_is_user_on_main_and_unknown_elsewhere() {
-    let host = Arc::new(make_host(
-        TransportWriter::new().reader(),
-        SampleRate::SR_48K,
-    ));
+    let host = Arc::new(make_host(TransportWriter::new().reader(), SampleRate::SR_48K).host);
     let _main = tutti_fixtures::main_thread();
 
     assert_eq!(host.get_process_level(), ProcessLevel::User);
@@ -244,10 +258,7 @@ fn process_level_outside_process_is_user_on_main_and_unknown_elsewhere() {
 /// mode, and after the scope it is `Unknown`.
 #[test]
 fn process_level_on_a_process_thread_that_is_not_main() {
-    let host = Arc::new(make_host(
-        TransportWriter::new().reader(),
-        SampleRate::SR_48K,
-    ));
+    let host = Arc::new(make_host(TransportWriter::new().reader(), SampleRate::SR_48K).host);
     let _main = tutti_fixtures::main_thread();
     host.set_offline(true);
     let answers = {
@@ -442,7 +453,7 @@ fn midi_out_drops_are_counted_apart_from_param_drops() {
     let ev = a_note_on();
 
     for _ in 0..MIDI_OUT_QUEUE_CAPACITY {
-        assert!(host.midi_out_tx.push(ev).is_ok());
+        assert!(host.midi_out_tx.borrow_mut().push(ev).is_ok());
     }
     assert_eq!(host.dropped_midi_out().get(), 0);
 
@@ -498,7 +509,7 @@ fn deliver(host: &HostState, event: &mut vst::SysExEvent) {
 #[test]
 fn a_sysex_from_the_plugin_reaches_the_host_whole() {
     for len in [1usize, 6, 7, 40, 200] {
-        let host = make_host(TransportWriter::new().reader(), SampleRate::SR_48K);
+        let mut host = make_host(TransportWriter::new().reader(), SampleRate::SR_48K);
         let body: Vec<u8> = (0..len).map(|i| (i % 0x7F) as u8).collect();
         let message: Vec<u8> = tutti_ump::frame(&body).collect();
         // The plugin's own buffer, alive for the callback only.
@@ -508,7 +519,7 @@ fn a_sysex_from_the_plugin_reaches_the_host_whole() {
 
         let mut asm = tutti_plugin_types::sysex_assembler();
         let mut done = Vec::new();
-        while let Some(e) = host.midi_out_tx.pop() {
+        while let Some(e) = host.midi_out.pop() {
             assert_eq!(e.offset, 13);
             if let tutti_ump::SysexStep::Complete(r) = asm.push(e.ump) {
                 done.push(asm.message(r).bytes().to_vec());
@@ -517,6 +528,29 @@ fn a_sysex_from_the_plugin_reaches_the_host_whole() {
         assert_eq!(done, vec![message], "{len} bytes");
         assert_eq!(host.dropped_midi_out().get(), 0);
     }
+}
+
+/// A push the ring cannot take for a reason other than room is still a loss
+/// counted: the writer held by another call, and a reader that is gone.
+#[test]
+fn a_refused_or_disconnected_midi_out_push_is_counted() {
+    let ev = a_note_on();
+    let mut api_ev = vst::from_midi(&ev).expect("note-on has a MIDI-1 form");
+    let events = vst::Events {
+        num_events: 1,
+        _reserved: 0,
+        events: [&raw mut api_ev as *mut vst::Event, std::ptr::null_mut()],
+    };
+
+    let held = make_host(TransportWriter::new().reader(), SampleRate::SR_48K);
+    let _writer = held.midi_out_tx.borrow_mut();
+    held.process_plugin_events(PluginEvents::for_test(&events));
+    assert_eq!(held.dropped_midi_out().get(), 1, "writer held");
+
+    let Rig { host, midi_out } = make_host(TransportWriter::new().reader(), SampleRate::SR_48K);
+    drop(midi_out);
+    host.process_plugin_events(PluginEvents::for_test(&events));
+    assert_eq!(host.dropped_midi_out().get(), 1, "reader gone");
 }
 
 /// **An event whose `byte_size` is shorter than its struct is ignored**,
@@ -538,12 +572,12 @@ fn an_event_shorter_than_its_struct_is_ignored() {
         events: [&raw mut midi as *mut vst::Event, std::ptr::null_mut()],
     };
     host.process_plugin_events(PluginEvents::for_test(&events));
-    assert!(host.midi_out_tx.is_empty());
+    assert!(host.midi_out.is_empty());
 
     // The same events with their true sizes are delivered.
     sysex.byte_size = std::mem::size_of::<vst::SysExEvent>() as i32;
     deliver(&host, &mut sysex);
-    assert!(!host.midi_out_tx.is_empty());
+    assert!(!host.midi_out.is_empty());
 }
 
 /// **A malformed event list from the plugin is ignored, not followed.** A
@@ -605,7 +639,7 @@ fn a_malformed_event_list_is_ignored() {
     };
     host.process_plugin_events(PluginEvents::for_test(&events));
 
-    assert!(host.midi_out_tx.is_empty());
+    assert!(host.midi_out.is_empty());
     assert_eq!(host.dropped_midi_out().get(), 0);
 }
 
@@ -617,7 +651,7 @@ fn a_sysex_past_the_queue_is_dropped_whole_and_counted() {
     let mut payload = vec![1u8; MIDI_OUT_QUEUE_CAPACITY * 6 + 1];
     let mut event = sysex_event(0, &mut payload);
     deliver(&host, &mut event);
-    assert!(host.midi_out_tx.is_empty());
+    assert!(host.midi_out.is_empty());
     assert_eq!(host.dropped_midi_out().get(), 1);
 }
 
@@ -626,7 +660,7 @@ fn a_sysex_past_the_queue_is_dropped_whole_and_counted() {
 /// until the queue refuses one, then it is drained again.
 #[test]
 fn the_sysex_path_is_allocation_free() {
-    let host = make_host(TransportWriter::new().reader(), SampleRate::SR_48K);
+    let mut host = make_host(TransportWriter::new().reader(), SampleRate::SR_48K);
     let mut payload: Vec<u8> = (0..200).map(|i| (i % 0x7F) as u8).collect();
     let mut event = sysex_event(3, &mut payload);
     // 200 payload bytes, six to a packet (M2-104 section 7.7): 34 packets.
@@ -635,7 +669,7 @@ fn the_sysex_path_is_allocation_free() {
     assert_no_alloc::assert_no_alloc(|| {
         deliver(&host, &mut event);
         let mut drained = 0;
-        while host.midi_out_tx.pop().is_some() {
+        while host.midi_out.pop().is_some() {
             drained += 1;
         }
         assert_eq!(drained, packets);
@@ -644,7 +678,7 @@ fn the_sysex_path_is_allocation_free() {
         for _ in 0..MIDI_OUT_QUEUE_CAPACITY / packets + 2 {
             deliver(&host, &mut event);
         }
-        while host.midi_out_tx.pop().is_some() {}
+        while host.midi_out.pop().is_some() {}
     });
     assert!(host.dropped_midi_out().get() > 0, "the refusing branch ran");
 }
@@ -682,15 +716,12 @@ fn a_stray_status_from_a_plugin_allocates_nothing() {
             api_ev.midi_data = hostile;
             host.process_plugin_events(PluginEvents::for_test(&events(&mut api_ev)));
         }
-        assert!(
-            host.midi_out_tx.is_empty(),
-            "a malformed message was queued"
-        );
+        assert!(host.midi_out.is_empty(), "a malformed message was queued");
         assert_eq!(host.dropped_midi_out().get(), 0);
 
         api_ev.midi_data = good;
         host.process_plugin_events(PluginEvents::for_test(&events(&mut api_ev)));
-        assert_eq!(host.midi_out_tx.len(), 1);
+        assert_eq!(host.midi_out.len(), 1);
     });
 }
 

@@ -95,8 +95,6 @@ mod graph;
 mod hang;
 #[cfg(feature = "capture")]
 mod input;
-#[cfg(feature = "midi")]
-mod instrument;
 mod key;
 #[cfg(any(feature = "capture", feature = "midi"))]
 mod latency;
@@ -239,8 +237,6 @@ pub use graph::{
 };
 #[cfg(feature = "capture")]
 pub use input::{Capture, Input, InputConfig, InputDecl, InputOpener, OpenedInput};
-#[cfg(feature = "midi")]
-pub use instrument::{AnyNode, InstrumentHandle, NotInstrument};
 pub use key::{
     BusInputPort, BusWire, ChannelEdge, ChannelWire, Connection, Disconnection, EventEdge,
     EventWire, Fanin, Inlet, InputPort, Key, MainBusWire, MainOutput, MainOutputDeclaration,

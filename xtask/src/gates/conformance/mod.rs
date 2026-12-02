@@ -69,6 +69,16 @@
 //! with it absent the comparison is skipped and said so, and only
 //! `TUTTI_CONFORMANCE=require-all` makes the absence a finding.
 //!
+//! The rows whose id starts `tutti.` (`tutti-<chapter>.txt`, `tutti-ext.txt`) are
+//! the numbered statements of `docs/spec` ([`super::tutti_spec`]): the committed
+//! `(id, kind, section, facts)` quadruples equal the extracted ones, and each
+//! row's digest is its sentence's. The spec is in the repo, so the comparison is
+//! read through the tree and is never skipped. A new statement is a row on the
+//! side its id gives (`host`, or `format` for a format obligation) with its
+//! sentence as its paraphrase; a statement reworded under hand columns is a
+//! `changed` row the gate refuses. A test claims a statement with `/// Spec:
+//! tutti.<id>`, `<id>` as the spec file writes it (`tutti.ext-clap-tuning.model#1`).
+//!
 //! `sf2.txt` (SoundFont 2.04) mixes the two kinds. The rows in the families
 //! [`super::sf2_spec`] extracts (`sf2.gen.`, `sf2.mod.default.`, the modulator
 //! enumerations, the INFO and pdta sub-chunks, `sf2.sampletype.`) are held to
@@ -84,6 +94,8 @@ mod parse;
 mod regen;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tutti_tests;
 
 pub(super) use check::{Require, check, tags};
 pub(super) use parse::{load, pinned_clap_sys};

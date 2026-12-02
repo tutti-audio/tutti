@@ -12,13 +12,11 @@ use std::time::Duration;
 use tutti_platform::Instant;
 use tutti_plugin_ipc::{
     AUDIO_REPLY_FRAME_BYTES, AUDIO_REQUEST_FRAME_BYTES, AttachedRequest, AudioReply, AudioRequest,
-    BlobWire, ControlFrame, ControlReply, FrameBuf, Framed, Lane, LoadState, ReqId, Request,
-    SavedState, SetupSharedMemory, SlabHandle, StageState, StateReady, read_frame, write_frame,
+    BlobWire, ControlFrame, FrameBuf, Framed, Lane, LoadState, ReqId, Request, SavedState,
+    SetupSharedMemory, SlabHandle, StageState, read_frame, write_frame,
 };
 use tutti_plugin_ipc_ffi::{Blob, Lease};
-use tutti_plugin_types::{
-    Deadline, IpcError, IpcResult, MAX_STATE_BYTES, ServerError, SlabError, StateError,
-};
+use tutti_plugin_types::{Deadline, IpcError, IpcResult, MAX_STATE_BYTES, SlabError, StateError};
 use tutti_rt::Mutex;
 
 use crate::main_loop::Bell;
@@ -231,29 +229,9 @@ pub(crate) fn send_state(
     id: ReqId,
     state: SavedState,
 ) -> IpcResult<()> {
-    match Blob::create(&state.bytes) {
-        Ok(object) => {
-            let reply = StateReady {
-                len: state.bytes.len() as u64,
-                blob: object.wire(),
-                pending: state.pending,
-            };
-            transport.send_attached(
-                &ControlFrame::Reply {
-                    id,
-                    reply: reply.into(),
-                },
-                object,
-            )
-        }
-        Err(e) => transport.send(&ControlFrame::Reply {
-            id,
-            reply: ControlReply::Error {
-                error: ServerError::StateNotShared {
-                    reason: e.to_string(),
-                },
-            },
-        }),
+    match state.into_reply(id) {
+        (frame, Some(object)) => transport.send_attached(&frame, object),
+        (frame, None) => transport.send(&frame),
     }
 }
 
@@ -655,7 +633,7 @@ mod state_object_tests {
     use super::*;
     use std::os::fd::{AsFd, OwnedFd};
     use std::os::unix::net::UnixStream;
-    use tutti_plugin_ipc::ControlRequest;
+    use tutti_plugin_ipc::{ControlReply, ControlRequest};
     use tutti_plugin_types::StateUse;
 
     const CAP_PLUS: u64 = MAX_STATE_BYTES as u64 + 1;

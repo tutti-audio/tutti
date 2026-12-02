@@ -56,9 +56,9 @@ use tutti_graph::{
 use tutti_graph::{ErasedPublished, ErasedSetting};
 #[cfg(feature = "midi")]
 use tutti_graph::{EventCapacity, EventInletNode, EventInletWriter};
-use tutti_graph::{EventTapId, MeterId, MeterSpec, MissingSource, TapId};
 #[cfg(feature = "capture")]
 use tutti_graph::{InletNode, InletRing};
+use tutti_graph::{MeterId, MeterSpec, MissingSource, TapId};
 use tutti_graph::{NodeParts, ParamSet};
 use tutti_rt::Mint;
 use tutti_rt::{Adopt, Collector, Exclusive};
@@ -80,7 +80,7 @@ use crate::key::{
     BusEnd, BusInputPort, BusWire, Disconnection, Fanin, InEnd, Inlet, MainSink, Outlet, Removal,
     SetSources, Wire,
 };
-use crate::value::{GainTarget, GainTargetError, Outgoing, ValueTable, Write};
+use crate::value::{GainTarget, GainTargetError, Outgoing, Redeclared, ValueTable, Write};
 use crate::{
     ChannelEdge, ConnectError, Connection, DeclarationError, InputPort, Key, NoSuchNode,
     OutputPort, RemoveError, SetRateError,
@@ -245,12 +245,19 @@ struct Held {
 }
 
 impl Held {
-    /// Registers the params and the slots under `node`, each seeded from `outgoing`.
-    fn provide(&self, values: &ValueTable, node: NodeKey, outgoing: &Outgoing) {
+    /// Registers the params and the slots under `node`, each seeded from
+    /// `outgoing`, the slots but those `redeclared` names.
+    fn provide(
+        &self,
+        values: &ValueTable,
+        node: NodeKey,
+        outgoing: &Outgoing,
+        redeclared: &Redeclared,
+    ) {
         if let Some(set) = &self.params {
             values.address(node, self.owner, set.clone(), outgoing);
         }
-        values.provide_node(node, &self.published, &self.settings, outgoing);
+        values.provide_node(node, &self.published, &self.settings, outgoing, redeclared);
     }
 }
 
@@ -438,10 +445,6 @@ pub struct Graph<F: Float = f32> {
     fed_edges: BTreeMap<NodeKey, Vec<EventOutputPort>>,
     /// Names every tap, event tap and meter of this graph.
     ids: Mint,
-    /// Each open event tap as it was opened (its port, alignment and
-    /// capacity), so [`Taps::reopen_event`] can open it
-    /// again.
-    event_taps: BTreeMap<EventTapId, (tutti_graph::EventTapPort, tutti_graph::EventTapOptions)>,
     /// The main output meter's reader until a host takes it.
     main_output_meter: Option<MeterReader>,
     /// The main output meter's id: the one meter that reads the main output.
@@ -669,7 +672,6 @@ impl<F: Float> Graph<F> {
             feeds: BTreeMap::new(),
             fed_edges: BTreeMap::new(),
             ids,
-            event_taps: BTreeMap::new(),
             main_output_meter: Some(main_output_meter),
             main_output_meter_id,
             output_taps: BTreeMap::new(),
@@ -958,7 +960,12 @@ impl<F: Float> Graph<F> {
         split: Split<N, F>,
     ) -> Key<N> {
         let (key, placed) = self.place(id, split);
-        self.address::<N>(key.erase(), placed, &Outgoing::default());
+        self.address::<N>(
+            key.erase(),
+            placed,
+            &Outgoing::default(),
+            &Redeclared::default(),
+        );
         key
     }
 
@@ -1199,6 +1206,7 @@ impl<F: Float> Graph<F> {
         node: NodeKey,
         placed: Kept<N::Controls>,
         outgoing: &Outgoing,
+        redeclared: &Redeclared,
     ) {
         let Kept {
             controls,
@@ -1225,7 +1233,7 @@ impl<F: Float> Graph<F> {
             settings,
         };
         if let Some(entry) = self.nodes.get_mut(&node) {
-            held.provide(&self.values, node, outgoing);
+            held.provide(&self.values, node, outgoing, redeclared);
             entry.controls = Some(held);
         }
         self.values.bind_lanes(node, |param| {
@@ -1639,9 +1647,9 @@ impl<F: Float> Graph<F> {
     /// declaration keeps its new initial. A kinded setting and a published
     /// value (a clip's window, loop, direction and speed, a MIDI clip's events
     /// and harmony) of the same kind take the outgoing node's value, the
-    /// session's base for a published one, under the same rule: unless the
-    /// declared initial (a setting's word, a published value's own equality)
-    /// changed. An address the incoming node lacks is
+    /// session's base for a published one, whatever either was declared at
+    /// (a patch, which holds both declarations, takes one that changed). An
+    /// address the incoming node lacks is
     /// dropped (a call on it is `NoSuchTarget`). The seeding is no app write:
     /// no watcher sees it and no edit-log mark is made.
     ///
@@ -1663,15 +1671,22 @@ impl<F: Float> Graph<F> {
         N: IntoNode<F, Controls: Send + 'static> + Send + 'static,
     {
         let Replacement { incoming, fade } = replacement;
-        self.replace_split(node.into(), Split::of(incoming), fade)
+        self.replace_split(
+            node.into(),
+            Split::of(incoming),
+            fade,
+            &Redeclared::default(),
+        )
     }
 
-    /// [`replace`](Self::replace) of a node already split.
+    /// [`replace`](Self::replace) of a node already split, its slots but
+    /// those `redeclared` names seeded from the outgoing node's.
     pub(crate) fn replace_split<N>(
         &mut self,
         node: NodeKey,
         split: Split<N, F>,
         fade: Option<Fade>,
+        redeclared: &Redeclared,
     ) -> Result<Key<N>, ReplaceRefused>
     where
         N: IntoNode<F, Controls: Send + 'static> + Send + 'static,
@@ -1688,16 +1703,18 @@ impl<F: Float> Graph<F> {
             node: std::marker::PhantomData,
         };
         if self.parked.iter().any(|p| p.node == node) {
-            self.park_typed::<N>(node, unit, placed, fade);
+            self.park_typed::<N>(node, unit, placed, fade, redeclared);
             return Ok(Key::new(node));
         }
         match self.place_unit(node, unit, fade, OnShape::Refuse) {
             Ok(()) => {
                 let outgoing = self.retire_outgoing(node);
                 self.drop_plugin_record(node);
-                self.address::<N>(node, placed, &outgoing);
+                self.address::<N>(node, placed, &outgoing, redeclared);
             }
-            Err(SwapRefused::Busy(unit)) => self.park_typed::<N>(node, unit, placed, fade),
+            Err(SwapRefused::Busy(unit)) => {
+                self.park_typed::<N>(node, unit, placed, fade, redeclared);
+            }
             Err(SwapRefused::Failed(refused)) => return Err(refused),
         }
         Ok(Key::new(node))
@@ -1712,10 +1729,11 @@ impl<F: Float> Graph<F> {
         unit: Unit<N, F>,
         placed: Kept<N::Controls>,
         fade: Option<Fade>,
+        redeclared: &Redeclared,
     ) {
         let stash = self.nodes.get_mut(&node).and_then(|e| e.controls.take());
         let outgoing = self.values.retire_keeping(node);
-        self.address::<N>(node, placed, &outgoing);
+        self.address::<N>(node, placed, &outgoing, redeclared);
         let stash = Stash {
             controls: stash,
             params: outgoing,
@@ -1961,12 +1979,9 @@ impl<F: Float> Graph<F> {
         edge: ChannelEdge,
     ) -> bool {
         let shape = |n: NodeKey| if n == node { before } else { self.shape(n) };
-        let range = |buses: &tutti_graph::Buses| {
-            let (index, bus) = buses.main_bus()?;
-            Some((buses.first_port(index)?, bus.width()))
-        };
         let (from, to) = (edge.source(), edge.sink());
-        let Some((out_first, width)) = shape(from.node()).and_then(|s| range(s.buses_out())) else {
+        let Some((out_first, width)) = shape(from.node()).and_then(|s| s.buses_out().main_span())
+        else {
             return false;
         };
         let Some(out) = from.index().checked_sub(out_first).filter(|c| *c < width) else {
@@ -1975,7 +1990,7 @@ impl<F: Float> Graph<F> {
         match to.node() {
             None => true,
             Some(sink) => shape(sink)
-                .and_then(|s| range(s.buses_in()))
+                .and_then(|s| s.buses_in().main_span())
                 .is_some_and(|(first, w)| w == width && to.index() == first + out),
         }
     }
@@ -3523,12 +3538,7 @@ impl<F: Float> Graph<F> {
     /// Closes the event taps whose readers were dropped, and returns how many.
     /// The session's [`Reclaim`](crate::Phase::Reclaim) phase runs it.
     pub(crate) fn prune_event_taps(&mut self) -> usize {
-        let pruned = self.editor.prune_event_taps();
-        if pruned > 0 {
-            let open = &self.editor.spec().topology.event_taps;
-            self.event_taps.retain(|id, _| open.contains_key(id));
-        }
-        pruned
+        self.editor.prune_event_taps()
     }
 
     /// Closes the meters whose readers were dropped, and returns how many.

@@ -419,6 +419,26 @@ fn ring_is_allocation_free() {
     }
 }
 
+/// A `Queue` push (queued and refused) and pop (taken and empty), `len` and
+/// `capacity`, neither allocate nor free: construction is the one allocation.
+#[test]
+fn queue_is_allocation_free() {
+    let queue = tutti_rt::Queue::<[u32; 3]>::new(4);
+    let other = queue.clone();
+    assert_no_alloc::assert_no_alloc(|| {
+        for round in 0..1_000u32 {
+            for n in 0..6 {
+                let _ = queue.push([round, n, 0]);
+            }
+            assert_eq!((queue.len(), other.capacity()), (4, 4));
+            while let Some(item) = other.pop() {
+                core::hint::black_box(item);
+            }
+            assert!(queue.pop().is_none());
+        }
+    });
+}
+
 /// `RenderGate::enter` (admitted and refused) and `Claim::try_claim` (granted,
 /// with a deref of its value, and refused) neither allocate nor free, with their
 /// guards' drops.

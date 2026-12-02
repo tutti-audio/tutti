@@ -3981,7 +3981,7 @@ mod tests {
             .node = (*controls).clone();
         assert!(meter.has_meter(), "the project's meter is followed");
 
-        let mut block = meter.probe_reader();
+        let mut block = meter.reader();
         {
             let _held = block.lend();
             meter.clear_meter();

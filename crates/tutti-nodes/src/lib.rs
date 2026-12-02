@@ -337,6 +337,9 @@ pub use noise::{NoiseConfig, NoiseNode};
 mod wavetable;
 pub use wavetable::{WavetableConfig, WavetableNode};
 
+mod inlet_follow;
+pub use inlet_follow::{InletFollowConfig, InletFollowControls, InletFollowNode};
+
 mod delay;
 pub use delay::{DelayConfig, DelayKernel, DelayNode, DelaySet};
 // `InterpolationMode`, the routing, the channel times and the controls are in `DelayConfig`'s

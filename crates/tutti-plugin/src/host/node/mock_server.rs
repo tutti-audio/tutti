@@ -68,6 +68,9 @@ pub(super) struct Rig {
     pub(super) slab: SlabWriter,
     pub(super) replies: tutti_plugin_ipc::Replies,
     pub(super) record: Record,
+    /// What the hold tests read: the flushes, saves, preset loads and render
+    /// modes the server was sent, which `record`'s readers do not expect.
+    pub(super) seen: Record,
     pub(super) descriptor: PluginDescriptor,
     pub(super) loaded: PluginWiring,
     pub(super) threads: Threads,
@@ -118,18 +121,68 @@ fn send<T: Framed>(stream: &interprocess::local_socket::Stream, message: &T) -> 
     tutti_plugin_ipc::write_frame(&mut stream, message).is_ok()
 }
 
+/// The values the mock plugin holds, by parameter: what blocks and flushes
+/// have set. The state it saves is these, read when the save is handled.
+pub(super) type Held = Arc<Mutex<Vec<(ParamId, f64)>>>;
+
+/// Sets what `changes` move in `held`, the latest point of each.
+fn take_changes(held: &Held, changes: &ParameterChanges) {
+    let mut held = held.lock();
+    for queue in &changes.queues {
+        let Some(last) = queue.points.last() else {
+            continue;
+        };
+        match held.iter_mut().find(|(id, _)| *id == queue.param_id) {
+            Some(slot) => slot.1 = last.value.get(),
+            None => held.push((queue.param_id, last.value.get())),
+        }
+    }
+}
+
+/// The state the mock saves: each held parameter, id then value bits.
+pub(super) fn encode_held(held: &[(ParamId, f64)]) -> Vec<u8> {
+    let mut sorted = held.to_vec();
+    sorted.sort_by_key(|(id, _)| *id);
+    sorted
+        .iter()
+        .flat_map(|(id, value)| {
+            id.get()
+                .to_le_bytes()
+                .into_iter()
+                .chain(value.to_bits().to_le_bytes())
+        })
+        .collect()
+}
+
+/// The parameters a state the mock saved holds.
+pub(super) fn decode_held(bytes: &[u8]) -> Vec<(ParamId, f64)> {
+    bytes
+        .as_chunks::<12>()
+        .0
+        .iter()
+        .map(|chunk| {
+            let id = u32::from_le_bytes(chunk[..4].try_into().expect("four bytes"));
+            let bits = u64::from_le_bytes(chunk[4..].try_into().expect("eight bytes"));
+            (ParamId::new(id), f64::from_bits(bits))
+        })
+        .collect()
+}
+
 /// The audio connection: a block is answered from the slab and logged, as is a
-/// reset.
+/// reset; the parameter changes a block or a flush carries are `held`.
 fn serve_audio(
     stream: &interprocess::local_socket::Stream,
     mut slab: SlabWriter,
     log: &Record,
+    seen: &Record,
+    held: &Held,
     gate: Option<ReplyGate>,
 ) {
     let mut scratch = vec![0.0f32; CHUNK];
     while let Some(message) = read_frame::<AudioRequest>(stream) {
         let reply = match message {
             AudioRequest::ProcessAudio(data) => {
+                take_changes(held, &data.param_changes);
                 log.lock()
                     .push(Said::Audio(AudioRequest::ProcessAudio(data.clone())));
                 let reply = answer(&mut slab, &mut scratch, data);
@@ -143,10 +196,17 @@ fn serve_audio(
                 log.lock().push(Said::Audio(AudioRequest::Reset));
                 None
             }
-            AudioRequest::ApplyParameters { id, .. } => Some(AudioReply::ParametersApplied {
-                id,
-                outcome: tutti_plugin_ipc::ApplyOutcome::Applied,
-            }),
+            AudioRequest::ApplyParameters { id, param_changes } => {
+                take_changes(held, &param_changes);
+                seen.lock().push(Said::Audio(AudioRequest::ApplyParameters {
+                    id,
+                    param_changes,
+                }));
+                Some(AudioReply::ParametersApplied {
+                    id,
+                    outcome: tutti_plugin_ipc::ApplyOutcome::Applied,
+                })
+            }
         };
         if let Some(reply) = reply
             && !send(stream, &reply)
@@ -157,8 +217,46 @@ fn serve_audio(
 }
 
 /// The control connection: the queries a node makes at load and a rate change.
-fn serve_control(stream: &interprocess::local_socket::Stream, log: &Record) {
+fn serve_control(
+    stream: &interprocess::local_socket::Stream,
+    log: &Record,
+    seen: &Record,
+    held: &Held,
+    hold: Option<std::sync::mpsc::Receiver<()>>,
+) {
     while let Some(Request { id, body }) = read_frame::<Request>(stream) {
+        if let Some(hold) = &hold
+            && matches!(
+                body,
+                ControlRequest::GetCurrentPreset | ControlRequest::SaveState { .. }
+            )
+        {
+            // Unanswered until the test sends a release, which answers it from
+            // what the plugin holds now; the link closing unreleased is the
+            // request's loss.
+            if hold.recv_timeout(Duration::from_secs(60)).is_err() {
+                break;
+            }
+            if matches!(body, ControlRequest::SaveState { .. }) {
+                let bytes = encode_held(&held.lock());
+                seen.lock().push(Said::Control(ControlRequest::SaveState {
+                    state_use: tutti_plugin_types::StateUse::Duplicate,
+                }));
+                if tutti_plugin_ipc::send_reply(
+                    stream,
+                    tutti_plugin_ipc::SavedState {
+                        bytes,
+                        pending: Vec::new(),
+                    }
+                    .into_reply(id),
+                )
+                .is_err()
+                {
+                    break;
+                }
+                continue;
+            }
+        }
         let reply = match body {
             ControlRequest::GetParameterList => Some(ControlReply::ParameterList {
                 parameters: listed(),
@@ -170,10 +268,24 @@ fn serve_control(stream: &interprocess::local_socket::Stream, log: &Record) {
                 id: Some(PresetId::Number(PRESET)),
             }),
             ControlRequest::SaveState { .. } => {
-                if tutti_plugin_ipc::send_state_reply(stream, id, &STATE).is_err() {
+                if tutti_plugin_ipc::send_reply(
+                    stream,
+                    tutti_plugin_ipc::SavedState {
+                        bytes: STATE.to_vec(),
+                        pending: Vec::new(),
+                    }
+                    .into_reply(id),
+                )
+                .is_err()
+                {
                     break;
                 }
                 None
+            }
+            ControlRequest::LoadPreset { id: preset } => {
+                seen.lock()
+                    .push(Said::Control(ControlRequest::LoadPreset { id: preset }));
+                Some(ControlReply::PresetLoaded { result: Ok(()) })
             }
             ControlRequest::SetSampleRate { rate } => {
                 log.lock()
@@ -183,10 +295,14 @@ fn serve_control(stream: &interprocess::local_socket::Stream, log: &Record) {
                     refusal: None,
                 })
             }
-            ControlRequest::SetRenderMode { mode } => Some(ControlReply::RenderModeSet {
-                mode,
-                outcome: tutti_plugin_ipc::ModeOutcome::Took,
-            }),
+            ControlRequest::SetRenderMode { mode } => {
+                seen.lock()
+                    .push(Said::Control(ControlRequest::SetRenderMode { mode }));
+                Some(ControlReply::RenderModeSet {
+                    mode,
+                    outcome: tutti_plugin_ipc::ModeOutcome::Took,
+                })
+            }
             _ => None,
         };
         if let Some(reply) = reply
@@ -199,6 +315,24 @@ fn serve_control(stream: &interprocess::local_socket::Stream, log: &Record) {
 
 pub(super) fn rig() -> Rig {
     rig_gated(None)
+}
+
+/// [`rig_control_held`] whose bridge gives up on a request the server has not
+/// answered after a few tens of milliseconds, so a held save ends stalled with
+/// the link standing.
+pub(super) fn rig_control_stalling(release: std::sync::mpsc::Receiver<()>) -> Rig {
+    let mut timeouts = tutti_plugin_types::Timeouts::default();
+    timeouts.param = Duration::from_millis(50);
+    timeouts.state = Duration::from_millis(50);
+    build(None, Some(release), timeouts)
+}
+
+/// [`rig`] whose control server answers neither the current-preset nor the
+/// state request: it holds each until `release` gets a message, which answers
+/// it (a save is the parameters the plugin holds then, [`decode_held`]); a
+/// `release` that is dropped instead closes the link, losing them.
+pub(super) fn rig_control_held(release: std::sync::mpsc::Receiver<()>) -> Rig {
+    build(None, Some(release), tutti_plugin_types::Timeouts::default())
 }
 
 /// The parameters the mock plugin lists.
@@ -219,10 +353,14 @@ pub(super) struct ReplyGate {
 
 /// [`rig`] whose server holds each block's reply behind `gate`, if given.
 pub(super) fn rig_gated(gate: Option<ReplyGate>) -> Rig {
-    build(gate)
+    build(gate, None, tutti_plugin_types::Timeouts::default())
 }
 
-fn build(gate: Option<ReplyGate>) -> Rig {
+fn build(
+    gate: Option<ReplyGate>,
+    hold: Option<std::sync::mpsc::Receiver<()>>,
+    timeouts: tutti_plugin_types::Timeouts,
+) -> Rig {
     let ((audio_stream, audio), (control_stream, control)) = (
         tutti_plugin_ipc::broker_pair(),
         tutti_plugin_ipc::broker_pair(),
@@ -242,22 +380,27 @@ fn build(gate: Option<ReplyGate>) -> Rig {
         )),
         SR,
         Arc::new(tutti_plugin_ipc::ServerWatch::new()),
-        tutti_plugin_types::Timeouts::default(),
+        timeouts,
     )
     .unwrap();
     let record: Record = Arc::default();
     let log = Arc::clone(&record);
+    let seen: Record = Arc::default();
+    let held: Held = Arc::default();
     std::thread::Builder::new()
         .name("mock-differential-control".into())
         .spawn({
             let log = Arc::clone(&record);
-            move || serve_control(&control, &log)
+            let seen = Arc::clone(&seen);
+            let held = Arc::clone(&held);
+            move || serve_control(&control, &log, &seen, &held, hold)
         })
         .unwrap();
+    let audio_seen = Arc::clone(&seen);
     let server = std::thread::Builder::new()
         .name("mock-differential-server".into())
         .spawn(move || {
-            serve_audio(&audio, server_slab, &log, gate);
+            serve_audio(&audio, server_slab, &log, &audio_seen, &held, gate);
         })
         .unwrap();
     Rig {
@@ -265,6 +408,7 @@ fn build(gate: Option<ReplyGate>) -> Rig {
         slab,
         replies,
         record,
+        seen,
         descriptor: PluginDescriptor {
             name: "Test Plugin".into(),
             vendor: String::new(),

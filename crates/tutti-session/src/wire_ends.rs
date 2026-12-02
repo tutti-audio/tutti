@@ -22,6 +22,8 @@ use tutti_units::{Gain, Samples};
 use crate::key::{ChannelStart, WireJoin};
 #[cfg(feature = "midi")]
 use crate::patch::InstrumentDecl;
+#[cfg(feature = "plugin")]
+use crate::patch::PluginDecl;
 use crate::patch::{
     ChannelEnds, Declarations, GainEnd, IntoPatch, NodeDecl, Owner, PatchTarget, SessionEnd,
     WireDecl,
@@ -279,6 +281,19 @@ impl<K: Clone, C> sealed::start::Sealed<K> for &InstrumentDecl<K, C> {
     }
 }
 
+/// A plugin's main bus as a start: it leaves from the strip when the plugin is
+/// played ([`PluginDecl::instrument`]), and from the node when it is not.
+#[cfg(feature = "plugin")]
+impl<K: Clone> sealed::start::Sealed<K> for &PluginDecl<K> {
+    type Wire = MainBusWire;
+    fn start(self) -> (Chain<K>, OutputEnd<K, MainBusWire>) {
+        (
+            Chain::empty(),
+            OutputEnd::of(Owner::App(self.key().clone()), Out::Main),
+        )
+    }
+}
+
 impl<K, W: Wire> sealed::start::Sealed<K> for OutputEnd<K, W> {
     type Wire = W;
     fn start(self) -> (Chain<K>, OutputEnd<K, W>) {
@@ -318,6 +333,8 @@ impl<K> WireStart<K> for Click {}
 impl<K: Clone, C> WireStart<K> for &NodeDecl<K, C> {}
 #[cfg(feature = "midi")]
 impl<K: Clone, C> WireStart<K> for &InstrumentDecl<K, C> {}
+#[cfg(feature = "plugin")]
+impl<K: Clone> WireStart<K> for &PluginDecl<K> {}
 impl<K, W: Wire> WireStart<K> for OutputEnd<K, W> {}
 impl<K: Clone> WireStart<K> for Chain<K> {}
 
@@ -517,7 +534,8 @@ feedback_option!([K] Connected<K, EventWire, ToNode>);
 impl<K> Chain<K> {
     /// Gives the last wire a gain lane at `gain`: an initial, as a config's
     /// is. A patch that changes it writes the new value, and a `set` on the
-    /// wire's [`GainTarget`](crate::GainTarget) wins until then.
+    /// wire's [`GainTarget`](crate::GainTarget) ([`Session::gain`](crate::Session::gain))
+    /// wins until then.
     pub fn initial_gain(mut self, gain: Gain) -> Self {
         self.last().initial = Some(gain);
         self
@@ -543,7 +561,8 @@ impl<K: Clone, E> Connected<K, ChannelWire, E> {
 impl<K, W: Weighted, E> Connected<K, W, E> {
     /// Gives the last wire a gain lane at `gain`: an initial, as a config's
     /// is. A patch that changes it writes the new value, and a `set` on the
-    /// wire's [`GainTarget`](crate::GainTarget) wins until then.
+    /// wire's [`GainTarget`](crate::GainTarget) ([`Session::gain`](crate::Session::gain))
+    /// wins until then.
     pub fn initial_gain(mut self, gain: Gain) -> Self {
         self.last().initial = Some(gain);
         self

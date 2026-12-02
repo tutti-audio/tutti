@@ -289,7 +289,7 @@ impl<K: Clone> ModEnd<K> for MixEnd<K> {
 /// declares it. A gain has no range of its own: a route into it needs a
 /// [`RangeDecl`].
 #[derive(Clone, Debug)]
-pub struct GainEnd<K>(ChannelEnds<K>);
+pub struct GainEnd<K>(pub(crate) ChannelEnds<K>);
 
 impl<K: Clone> sealed::Sealed<K> for GainEnd<K> {
     fn placed(&self) -> Placed<K> {

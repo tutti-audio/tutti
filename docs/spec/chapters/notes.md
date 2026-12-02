@@ -245,9 +245,11 @@ Chunks that never arrived out of process are counted in `process.late-chunks`
 ## 9. Differences from the code today
 
 - CLAP: the time and order of a plugin's pushed events are unverified (`notes.amb#4`).
-- CLAP: the note id is a function of channel and key, and the overlap flag is read and
-  unused (`notes.model#5`, `notes.deliver#9`). VST3: the same id, which can be -1
-  (`notes.vst3#2`).
+- CLAP and VST3: a note-on's id is minted per note (`notes.model#5`); a note-off is sent
+  with the unspecified id -1, which CLAP allows, and an id past `i32::MAX` is sent as -1. The
+  overlap flag is read and unused (`notes.deliver#9`).
+- AU: `HostMIDIProtocol` is not written (the output is taken through the legacy MIDI 1.0
+  callback); the unit's own protocol is read as it stands (`notes.au#2`).
 - VST2: detune and note-off velocity are zero (`notes.vst2#1`, `#2`); event memory and
   order are unverified (`process.amb#4`).
 - CLAP clamps a late event to the last frame.

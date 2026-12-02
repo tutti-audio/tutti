@@ -2691,12 +2691,16 @@ fn a_clap_tail_change_reaches_the_event_list() {
 /// one, in the order made.** The lifecycle passes it on as a notice and the
 /// server sends it; a latency would be merged, a request to start and then
 /// stop must not be.
-/// Spec: clap.ext.transport_control.host.request_start, clap.ext.transport_control.host.request_stop
+/// Spec: clap.ext.transport_control.host.request_start, clap.ext.transport_control.host.request_stop, clap.ext.transport_control.host.request_tempo, clap.ext.transport_control.host.request_time_signature
 #[test]
 fn a_transport_request_is_sent_to_the_host_in_the_order_made() {
-    use tutti_clap_test_plugin::{HOSTEXT_CMD_JUMP, HOSTEXT_CMD_START, HOSTEXT_CMD_STOP};
+    use tutti_clap_test_plugin::{
+        HOSTEXT_CMD_JUMP, HOSTEXT_CMD_START, HOSTEXT_CMD_STOP, HOSTEXT_CMD_TEMPO,
+        HOSTEXT_CMD_TIME_SIGNATURE,
+    };
+    use tutti_music::TimeSignature;
     use tutti_plugin_types::TransportRequest;
-    use tutti_units::Beat;
+    use tutti_units::{Beat, Bpm};
 
     let _lock = crate::test_utils::PLUGIN_LOAD_LOCK.lock();
     let path = Path::new(clap_plugin());
@@ -2710,8 +2714,18 @@ fn a_transport_request_is_sent_to_the_host_in_the_order_made() {
         (HOSTEXT_CMD_START, 0),
         (HOSTEXT_CMD_JUMP, 1 << 32),
         (HOSTEXT_CMD_STOP, 0),
+        (HOSTEXT_CMD_TEMPO, 140.0_f64.to_bits() as i64),
+        (HOSTEXT_CMD_TIME_SIGNATURE, 7),
     ] {
-        probe.hostext_command(cmd, a, 0);
+        probe.hostext_command(
+            cmd,
+            a,
+            if cmd == HOSTEXT_CMD_TIME_SIGNATURE {
+                8
+            } else {
+                0
+            },
+        );
         instance
             .loaded_mut_unwrapped()
             .on_main_thread(main_thread());
@@ -2732,6 +2746,8 @@ fn a_transport_request_is_sent_to_the_host_in_the_order_made() {
             TransportRequest::Start,
             TransportRequest::Jump(Beat::new(2.0)),
             TransportRequest::Stop,
+            TransportRequest::Tempo(Bpm::of(140.0)),
+            TransportRequest::TimeSignature(TimeSignature::of(7, 8)),
         ]
     );
 }

@@ -180,6 +180,12 @@ fn pos_ring::PosWriter::set_play
 fn pos_ring::PosWriter::watch
 fn pos_ring::PosWriter::window
 fn pos_ring::RingWindow::holds
+fn queue::Queue::capacity
+fn queue::Queue::is_empty
+fn queue::Queue::len
+fn queue::Queue::new
+fn queue::Queue::pop
+fn queue::Queue::push
 fn render_count::RenderCount::enter
 fn render_count::RenderCount::new
 fn render_count::RenderCount::quiescent
@@ -233,6 +239,7 @@ fn seq_slots::Generation::has_reached
 fn seq_slots::Generation::new
 fn seq_slots::GenerationPublisher::publish
 fn seq_slots::GenerationWatch::get
+fn seq_slots::SeqSlotsReader::drain_held
 fn seq_slots::SeqSlotsReader::drain_in_epoch
 fn seq_slots::SeqSlotsReader::epoch
 fn seq_slots::SeqSlotsReader::epoch_watch
@@ -240,6 +247,7 @@ fn seq_slots::SeqSlotsReader::swept
 fn seq_slots::SeqSlotsWriter::new_epoch
 fn seq_slots::SeqSlotsWriter::write
 fn seq_slots::SeqSlotsWriter::written
+fn seq_slots::WriteHolds::begin
 fn seq_slots::generation_watch
 fn seq_slots::seq_slots
 fn split::ClaimTable::new
@@ -331,6 +339,7 @@ struct pos_ring::PosReader
 struct pos_ring::PosRing
 struct pos_ring::PosWriter
 struct pos_ring::RingWindow
+struct queue::Queue
 struct render_count::RenderCount
 struct render_count::RenderGuard
 struct render_gate::GateGuard
@@ -355,6 +364,8 @@ struct seq_slots::GenerationPublisher
 struct seq_slots::GenerationWatch
 struct seq_slots::SeqSlotsReader
 struct seq_slots::SeqSlotsWriter
+struct seq_slots::WriteHold
+struct seq_slots::WriteHolds
 struct spin::BlockWaits
 struct split::ClaimConflict
 struct split::ClaimTable

@@ -2,7 +2,9 @@ use super::parse::{load, pinned_clap_sys};
 use super::{DIR, Row, TAG, VST3_PREFIX};
 use crate::gates::clap_sys::{self, Item};
 use crate::gates::lex::{self, blank_keeping_docs, skipped};
-use crate::gates::{Report, Tree, carry, midi_spec, sf2_spec, vst3_sdk, webmidi_spec};
+use crate::gates::{
+    Report, Tree, carry, midi_spec, sf2_spec, spec_text, tutti_spec, vst3_sdk, webmidi_spec,
+};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// One `/// Spec:` tag: its line, the ids it claims, and the name of the `fn`
@@ -127,7 +129,7 @@ fn generated(rows: &[(String, Row)], prefix: &str) -> BTreeSet<[String; 4]> {
         .collect()
 }
 
-fn quads(items: &[midi_spec::Item]) -> BTreeSet<[String; 4]> {
+fn quads(items: &[spec_text::Item]) -> BTreeSet<[String; 4]> {
     items
         .iter()
         .map(|i| {
@@ -153,7 +155,7 @@ struct Text<'a> {
 
 /// The rows of `text.prefix` equal the `items` the document's text gives
 /// (`(id, kind, section, facts)`), and each stores its sentence's digest.
-fn check_text(r: &mut Report, rows: &[(String, Row)], text: &Text, items: &[midi_spec::Item]) {
+fn check_text(r: &mut Report, rows: &[(String, Row)], text: &Text, items: &[spec_text::Item]) {
     let (label, recipe) = (text.label, text.recipe);
     let want = quads(items);
     let have = generated(rows, text.prefix);
@@ -328,6 +330,19 @@ pub(in crate::gates) fn check(
         ),
         Err(why) if require.webmidi => r.fail(format!("Web MIDI inventory not checked: {why}")),
         Err(why) => r.say(format!("Web MIDI inventory not checked: {why}")),
+    }
+    // The tutti spec is in the repo: it is read through the tree and never skipped.
+    match tutti_spec::extract(tree) {
+        Ok(sources) => {
+            let items: Vec<spec_text::Item> = sources.into_iter().flat_map(|s| s.items).collect();
+            let text = Text {
+                label: "tutti spec",
+                recipe: "tutti",
+                prefix: tutti_spec::PREFIX,
+            };
+            check_text(&mut r, &rows, &text, &items);
+        }
+        Err(why) => r.fail(why),
     }
     // A hand-written SF2 row names its section as `SF2 §<n>[.<n>]*`, checked with or
     // without the text; that the section exists is checked below, against the text.

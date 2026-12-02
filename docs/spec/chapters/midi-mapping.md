@@ -93,13 +93,15 @@ capability:  none (the host captures; every format)
 
 | id | notice | raised when | coalesced or ordered |
 |---|---|---|---|
-| `midimap.notice#1` | `midimap.changed` | the declared table changed (VST3 `kMidiCCAssignmentChanged`, AU property listener); carries the new table | coalesced level (`fund.notice#3`) |
+| `midimap.notice#1` | `midimap.changed` | the declared table changed (VST3 `kMidiCCAssignmentChanged`, AU property listener); the app reads the new table with `midimap.declared` | coalesced level (`fund.notice#3`) |
 
 ## 4. Hosting
 
-1. The map, translation and learn run where the processor runs; out of process the app's
-   map crosses as a level and the learn capture as an answer. No operation needs a
-   round-trip to the plugin. `midimap.hosting#1`
+1. The map and the translation run in the plugin's node, on the app's side, in both
+   hostings: the app's map does not cross the process edge. A translated message reaches
+   the processor, in or out of process, as a parameter point with the block's other
+   points. A learn capture completes where the node runs. No operation needs a round-trip
+   to the plugin. `midimap.hosting#1`
 
 ## 5. Format mapping
 
@@ -108,7 +110,7 @@ capability:  none (the host captures; every format)
 | declared table (#model1) | N/A (no MIDI mapping call in `clap/`) | Mapped `IMidiMapping::getMidiControllerAssignment` | Mapped `kAudioUnitProperty_AllParameterMIDIMappings` | N/A (no mapping call in aeffect.h, aeffectx.h) |
 | who applies a declared table | N/A (no declared table, row above) | host (`IMidiMapping`: "the host will transform incoming MIDI controller data") | the unit (a MIDI unit); for an effect unit the table is a recommendation the host applies (AudioUnitProperties.h) | N/A (no declared table, row above) |
 | app's map translated by the host | Mapped | Mapped | Mapped (not written into the unit) | Mapped |
-| change notice | N/A (no declared table, row above) | Mapped `kMidiCCAssignmentChanged` | Mapped listener on `AllParameterMIDIMappings` (property 41) for an added or removed mapping; a hot mapping is announced on `HotMapParameterMIDIMapping` (property 44) only: the host reads it, raises `midimap.changed`, then writes NULL to it (`ext-au-hot-map#3`) | N/A (no declared table, row above) |
+| change notice | N/A (no declared table, row above) | Mapped `kMidiCCAssignmentChanged` | **Missing** listener on `AllParameterMIDIMappings` (property 41) for an added or removed mapping; a hot mapping is announced on `HotMapParameterMIDIMapping` (property 44) only: the host reads it, raises `midimap.changed`, then writes NULL to it (`ext-au-hot-map#3`) | N/A (no declared table, row above) |
 | write entries into the unit's own table | N/A (no declared table, row above) | N/A (`IMidiMapping` has a read call only, ivsteditcontroller.h) | **Missing** `tutti.ext.au.parameter-midi-mapping` (`AddParameterMIDIMapping`, `RemoveParameterMIDIMapping`); the app's map above stays the host's | N/A (no table of the plugin's own to write into, rows above) |
 | MIDI 2.0 mapping | N/A (no mapping call in `clap/`) | **Missing** `IMidiMapping2` | N/A (`AUParameterMIDIMapping` carries a MIDI 1.0 status byte, AudioUnitProperties.h) | N/A (no mapping call in aeffect.h, aeffectx.h) |
 
@@ -129,6 +131,11 @@ No format text is ambiguous or silent on a point this chapter decides.
 ## 9. Differences from the code today
 
 - AU: app entries are written into the unit (`MidiMapApplied::Plugin`, `AppMap`); goes.
+- AU: no listener is installed on `AllParameterMIDIMappings` (41) or
+  `HotMapParameterMIDIMapping` (44), so `midimap.changed` is never raised for an AU
+  (`midimap.notice#1`, `ext-au-hot-map#3`).
+- VST3: the plugin's own learn forwards only while the app has armed it
+  (`ext-vst3-midi-learn#2`).
 - `set_app_midi_map` and `arm_plugin_midi_learn` block; out-of-process errors collapse to
   `Host`/`Lost`. Both become non-blocking with causes kept.
 - App-side learn does not exist.

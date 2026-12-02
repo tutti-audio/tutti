@@ -26,12 +26,13 @@ use tutti_engine::StreamLatency;
 use tutti_graph::{HostValues, Initials, InletNode, InletRing, NodeKey, Shape};
 use tutti_platform::Executor;
 use tutti_rt::Mutex;
-use tutti_units::{Amplitude, SampleRate, Samples, Seconds};
+use tutti_units::{SampleRate, Samples, Seconds};
 
 use crate::graph::{ReplaceRefused, Replacement, Split};
 use crate::patch::{
     Built, Declarations, Declared, Fading, IntoPatch, KeyError, PatchFloat, Sealed,
 };
+use crate::value::Redeclared;
 use crate::{
     AppKey, Clock, DeviceEvent, Error, Graph, Key, Result, Session, SessionEvent, SessionFloat,
     Trim,
@@ -533,10 +534,6 @@ impl<F: PatchFloat> Declared<Graph<F>> for Capture<F> {
         Initials::default()
     }
 
-    fn played(&self) -> Option<Amplitude> {
-        None
-    }
-
     fn build(&self, _: &HostValues, _: SampleRate) -> Built {
         Built {
             node: Box::new(()),
@@ -563,6 +560,7 @@ impl<F: PatchFloat> Declared<Graph<F>> for Capture<F> {
         _: Built,
         node: NodeKey,
         fading: Fading,
+        redeclared: &Redeclared,
     ) -> std::result::Result<(), ReplaceRefused> {
         let split = self
             .shared
@@ -571,7 +569,9 @@ impl<F: PatchFloat> Declared<Graph<F>> for Capture<F> {
             .split
             .take()
             .expect("a patch refuses a spent capture");
-        target.replace_split(node, split, fading.fade()).map(drop)
+        target
+            .replace_split(node, split, fading.fade(), redeclared)
+            .map(drop)
     }
 }
 
@@ -606,6 +606,7 @@ impl<K, F: PatchFloat> IntoPatch<K, Graph<F>> for InputDecl<K, F> {
             crate::patch::Declaration {
                 body: crate::patch::Body::Node(Box::new(self.capture)),
                 fading: Fading::default(),
+                played: None,
             },
         ));
     }

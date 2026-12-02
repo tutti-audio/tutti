@@ -7,7 +7,8 @@
 use tutti_buffers::Float;
 use tutti_units::Radians;
 
-use crate::fft::{Complex, FftFloat};
+use crate::Complex;
+use crate::fft::FftFloat;
 
 /// How far under the channels' summed power the sum's power may fall before the reference
 /// follows the loudest channel instead: a sum 30 dB down (the channels within about 2.6 degrees

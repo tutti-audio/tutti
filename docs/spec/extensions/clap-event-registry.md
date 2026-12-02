@@ -84,5 +84,5 @@ This extension raises no notice. An off-context query is counted in
 
 - Offered and wired, with an empty table: every query answers false and writes
   `UINT16_MAX` (`amb#1`). The extension is **Missing** as a registry until a space exists.
-- Whether a plugin's output event of an unknown space is dropped and counted as `model#6`
-  says is unverified.
+- An output event of an unknown space is dropped and counted with the malformed events, not
+  in a counter of its own (`model#6` differs).

@@ -70,10 +70,14 @@ signature: block(processor: borrow<processor>, input: block-input, output: borro
    `process.late-chunks` (`fund.hosting#6`). `process.block#7`
 8. A count of "blocks" in this spec counts calls of this operation, not pieces.
    `process.block#8`
-9. `refused`: the block's `frames` is outside the activation's range
-   (`process.block#1`); the plugin is not called, the output is silence, and the block is
+9. `refused`: the block does not fit the activation: its `frames` is outside the
+   activation's range (`process.block#1`), or its channel table or width differs from
+   the activation's; the plugin is not called, the output is silence, and the block is
    counted in `process.refused-blocks`. The operation returns no error: the render
    never takes an error path of its own. `process.block#9`
+10. A block that starts while an operation holds the processor's claim (`life.model#2`)
+    renders silence and is counted in `process.claim-busy-blocks`; the audio thread never
+    waits for the claim. `process.block#10`
 
 ## 3. Notices and counters
 
@@ -83,7 +87,8 @@ This chapter raises no notice.
 |---|---|---|
 | `process.counter#2` | `process.late-chunks` | chunks not answered in time |
 | `process.counter#3` | `process.deferred-blocks` | blocks the format said it could not render now (`process.au#7`) |
-| `process.counter#4` | `process.refused-blocks` | blocks refused for a `frames` outside the activation's range (`process.block#9`) |
+| `process.counter#4` | `process.refused-blocks` | blocks refused for not fitting the activation: frames, channel table or width (`process.block#9`) |
+| `process.counter#5` | `process.claim-busy-blocks` | blocks rendered silent because an operation held the processor's claim as the block started (`process.block#10`) |
 
 `process.counter#1` (`process.non-finite`) is *Retired*: the one counter of non-finite
 output is `fund.non-finite-blocks` (`fund.counter#9`).
@@ -191,10 +196,13 @@ statement binds the host's mapping of that format only (`00-conventions.md` §0.
 
 ## 8. Differences from the code today
 
-- CLAP: the shortest block is passed to `activate` as 1 and ignored, so a block shorter
-  than the activation's shortest is not refused (`process.block#1`).
+- CLAP: the shortest block is passed to `activate` as 1, which is `process.block#1`'s
+  allowance for a render that cannot keep a shortest block. A block outside the
+  activation's range, shorter or longer (CLAP `BlockTooSmall`, `BlockTooLarge`; AU
+  `BlockTooLarge`), is counted as a failed block and not as a refused one
+  (`process.block#9`).
 - CLAP: the steady time restarts at zero at a stop (`process.amb#2`).
 - AU: the pull callback ignores the bus and the time stamp and serves the staged block
   from its start; chunked or repeated pulls are unverified (`process.au#1`, `#2`).
 - AU: the 16-byte alignment of host buffers is unverified (`process.au#5`).
-- AU: the sample time across a skipped block is unverified (`process.au#6`).
+- AU: the sample time does not advance across a skipped block and restarts at 0 at every reset (`process.au#6`).

@@ -99,7 +99,7 @@ split stays within each format's contract.
 
 | field | CLAP | VST3 | AU (pulled) | VST2 (pulled) |
 |---|---|---|---|---|
-| playing, recording | Mapped `clap.event.transport` flags | Mapped `kPlaying`, `kRecording` | Mapped transport state 2 (recording: v2 proc only); its recording flag means "record-enabled" (v2 `outIsRecording`) or "recording, or prepared to record" (v3 `AUHostTransportStateRecording`), told capturing only; **Missing** the armed state, which the model will gain as `armed: bool` (transport-T4); **Missing** v3 blocks `AUHostMusicalContextBlock` and `AUHostTransportStateBlock`, named beside the v2 callbacks | Mapped `kVstTransportPlaying`, `kVstTransportRecording` |
+| playing, recording | Mapped `clap.event.transport` flags | Mapped `kPlaying`, `kRecording` | Mapped transport state 2 (recording: v2 proc only); its recording flag means "record-enabled" (v2 `outIsRecording`) or "recording, or prepared to record" (v3 `AUHostTransportStateRecording`), told capturing only; **Missing** the armed state (`armed`, the pending record start: record-enabled and not yet capturing), until its producer exists; **Missing** v3 blocks `AUHostMusicalContextBlock` and `AUHostTransportStateBlock`, named beside the v2 callbacks | Mapped `kVstTransportPlaying`, `kVstTransportRecording` |
 | tempo | Mapped `tempo` | Mapped `tempo` | Mapped beat-and-tempo proc | Mapped `tempo` |
 | tempo-slope | Mapped `tempo_inc` | N/A (`ProcessContext` has `tempo` only, ivstprocesscontext.h) | N/A (the beat-and-tempo callback gives `outCurrentTempo` only, AudioUnitProperties.h) | N/A (`VstTimeInfo` has `tempo` only, aeffectx.h) |
 | signature | Mapped `tsig_num/denom` | Mapped `timeSigNumerator/Denominator` | Mapped musical-time-location proc | Mapped `timeSigNumerator/Denominator` |
@@ -113,7 +113,7 @@ split stays within each format's contract.
 | system-time | N/A (no field of `clap_event_transport`, events.h) | Mapped `systemTime` | N/A (no host time in the transport callbacks, AudioUnitProperties.h) | Mapped `nanoSeconds` |
 | MIDI clock grid (derived) | N/A (no field of `clap_event_transport`, events.h) | Mapped `samplesToNextClock` | Mapped next-beat offset (different meaning) | Mapped `samplesToNextClock` |
 | SMPTE offset + frame rate | N/A (no field of `clap_event_transport`, events.h) | **Missing** `smpteOffsetSubframes`, `frameRate` (the model will gain `timecode: option<timecode>`) | N/A (no output of the transport callbacks, AudioUnitProperties.h) | **Missing** `smpteOffset`, `smpteFrameRate` (the same field) |
-| pre-roll | **Missing** `IS_WITHIN_PRE_ROLL` (the model will gain `pre-roll: bool`) | N/A (no flag of `ProcessContext`, ivstprocesscontext.h) | N/A (no output of the transport callbacks, AudioUnitProperties.h) | N/A (no flag of `VstTimeInfo`, aeffectx.h) |
+| pre-roll | **Missing** `IS_WITHIN_PRE_ROLL` (`pre-roll`, true while the configured lead before a pending record start runs), until its producer exists | N/A (no flag of `ProcessContext`, ivstprocesscontext.h) | N/A (no output of the transport callbacks, AudioUnitProperties.h) | N/A (no flag of `VstTimeInfo`, aeffectx.h) |
 | chord (VST3 context field) | N/A (no field of `clap_event_transport`, events.h) | **Missing** `ProcessContext.chord` | N/A (no output of the transport callbacks, AudioUnitProperties.h) | N/A (no field of `VstTimeInfo`, aeffectx.h) |
 | in-block changes | Mapped transport events | split (`transport.deliver#4`) | split | split |
 | transport state changed since the last look (start, stop, seek, loop wrap) | N/A (each change is a transport event at its offset, `transport.deliver#3`; events.h) | N/A (each piece carries its own context, `transport.deliver#4`; ivstprocesscontext.h) | Mapped `outTransportStateChanged` (`transport.au#3`); **Missing** v3 `AUHostTransportStateChanged` with its block | Mapped `kVstTransportChanged` (`transport.vst2#2`) |
@@ -125,13 +125,14 @@ split stays within each format's contract.
 then. SMPTE offset and frame rate need a timecode the app owns (frame rate, offset); the
 model gains `timecode: option<timecode>` when it exists.
 
-*Note.* The model gains the field
-when the session has the concept; **Missing** until then. Pre-roll needs a host concept of
-pre-roll (a count-in before the punch); the model gains `pre-roll: bool` when it exists.
-*Note.* The model gains the field when the session has the concept; **Missing** until
-then. The model has no armed state (record-enabled while not capturing). Until it has, AU
-is told capturing only: a stated narrowing of its recording flag, which means
-record-enabled or prepared to record.
+*Note.* Pre-roll is a configured lead before a pending record start (a transport setting;
+`count_in` is produced from it), not the whole approach to the start. `armed` is the
+pending record start, a reading of it and not a second copy. Both fields are **Missing**
+until their producers exist: the graph's `TransportPosition` carries `count_in` and
+nothing sets it, and the plugin node forwards neither.
+
+*Note.* Until the `armed` producer exists AU is told capturing only: a stated narrowing of
+its recording flag, which means record-enabled or prepared to record.
 
 *Note.* The chord field is a rendering of the one
 harmony source, `ext-vst3-harmony.deliver#2`.
@@ -205,4 +206,4 @@ This chapter raises no notice.
 - AU: a host callback outside a render is unverified (`transport.au#1`).
 - VST3, VST2 and AU get one transport per chunk; `transport.deliver#4` (split) is new work.
 - `TransportInfo` carries `bar.number` 1-based; the model's `bar-index` is 0-based.
-- CLAP pre-roll, VST3/VST2 SMPTE and VST3 chord field are unfilled.
+- CLAP pre-roll (`IS_WITHIN_PRE_ROLL`) and the armed state: the graph's `count_in` exists and is never set or forwarded, and no producer reads the pending record start; VST3/VST2 SMPTE and the VST3 chord field are unfilled.

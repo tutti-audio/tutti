@@ -105,9 +105,9 @@ counter; a call made off its context is counted in `fund.off-context-calls`.
 
 ## 6. Differences from the code today
 
-- Bound, unused. The plugin side is wired: both entries are read and called, and a call
-  while processing is refused unless the plugin allows it. Nothing above calls them, so
-  `ports.set-active` does not exist for CLAP (**Missing**).
+- Bound and wrapped in tutti-clap-ffi (both entries; the call refuses while processing
+  unless the plugin allows it); no caller outside that crate's tests, so `ports.set-active`
+  does not exist for CLAP (**Missing**).
 - The code allows the call to an `active & idle` instance whatever the plugin answers
   (`amb#1` and `deliver#2` restart instead).
 - The stable and compatibility ids are both answered.

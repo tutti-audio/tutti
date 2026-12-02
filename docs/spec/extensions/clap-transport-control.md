@@ -90,7 +90,6 @@ This extension raises no notice.
 
 - `TransportRequest` is a neutral type in tutti-plugin-types reached through a neutral
   sink; it becomes this facet's request type, reached only on a CLAP instance.
-- `tempo` and `time-signature` are not wired (clap-sys 0.5 vtable has 11 entries).
 - Overflow: in process the newest is refused and only logged; out of process the oldest
   is dropped; neither is counted. Both become `deliver#2`.
 - The session drops every request (`change_of` returns none): violates `deliver#3`.

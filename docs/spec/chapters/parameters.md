@@ -26,10 +26,13 @@ enum automation-state { none, present, playing, recording, overriding }
 ```
 
 1. A parameter's value is normalized, 0 to 1, in the host's own precision. A plain value
-   or a text for display is the plugin's conversion, asked of the plugin; no party
-   computes one. Where a format takes plain values, the mapping converts with the
-   declared range, rounds a stepped parameter to its nearest step and holds the value to
-   the range. `params.model#1`
+   or a text for display is the plugin's conversion, asked of the plugin. Where the
+   format takes plain values and leaves normalization to the host (CLAP, AU, VST2 with an
+   integer range), the declared range is the one map: it rounds a stepped parameter to
+   its nearest step and holds the value to the range, and the delivery mapping and a
+   typed read or write use it; no other party computes a plain value. A format whose
+   normalization is the plugin's (VST3) has no such map, and a typed target of it is
+   refused at the call. `params.model#1`
 2. A parameter has a **base** and an **offset**. The base is the value every rule of
    wanted and applied, reading, reporting and saving speaks of. The offset is zero when
    nothing modulates. `params.model#2`
@@ -95,7 +98,11 @@ tags: [host -> plugin, audio & processing]
    automation source) and its offset (timed, from a modulation source). The sources hand
    them over separately. `params.deliver#1`
 2. A modulatable parameter is given the base as its value and the offset as modulation.
-   Any other parameter is given the sum, held to 0..1, as its value. `params.deliver#2`
+   Any other parameter is given the sum as its value. A declared range on a modulated
+   parameter bounds the played value: delivery holds the sum to that range (0..1 where
+   none is declared), and for a parameter the plugin sums itself (base plus offset)
+   delivery bounds the offset to [lo - base, hi - base] around the base.
+   `params.deliver#2`
 3. Only changes are sent, compared with what was last delivered, never with the plugin's
    own value. `params.deliver#3`
 4. Points are in frame order with the block's other events; points past the block's
@@ -112,12 +119,16 @@ tags: [host -> plugin, audio & processing]
 ## 4. Plugin edits
 
 1. A plugin's edits reach the app as one stream. A change is a level, latest per
-   parameter; `begin` and `end` are commands, never dropped or merged, and a change
-   between them belongs to the gesture. `params.edit#1`
+   parameter; `begin` and `end` are commands, kept in order and never merged, and a change
+   between them belongs to the gesture. The stream is bounded by a size fixed at load, with
+   a reserve for `begin` and `end` that changes cannot use. A `begin` or `end` the reserve
+   refuses is counted in `fund.notices-dropped` and repaired: the host supplies the `end`
+   (or `begin`) that makes the app's view of the open gestures agree with the plugin's.
+   `params.edit#1`
 2. A reported change becomes the base. `recorded: false` marks a change the plugin asks
    not to be recorded. `params.edit#2`
-3. Changes lost at a full carrier are counted in `params.edits-lost`; the latest value is
-   still delivered. `params.edit#3`
+3. Changes lost at a full carrier are counted in `params.edits-lost`; each parameter's
+   latest value is still delivered. `params.edit#3`
 4. An edit with no gesture is a change outside any gesture, not wrapped by the host.
    `params.edit#4`
 5. When an instance leaves `active`, or is lost, the host ends every open gesture toward
@@ -302,15 +313,22 @@ statement binds the host's mapping of that format only (`00-conventions.md` §0.
 
 - CLAP: an inactive plugin's flush output is dropped (`params.edit#6`); the end of open
   gestures when an instance leaves `active` is unverified (`params.edit#5`).
-- VST3: whether the old-value point of a jump is always written is unverified
+- VST3: the old-value point of a jump is not written: one point is emitted
   (`params.vst3#1`); only the last output point of a queue is read, and note-expression
   output is not read back (`params.edit#8`); a parameter-id remap is folded into an info
-  rescan (`params.vst3#5`); the automation state mapping is unverified
-  (`params.automation#3`, `#4`); an echo of a host-set value is unverified (`params.vst3#4`).
-- AU: the ramp scheduling and the `CanRamp` check are unverified (`params.au#3`, `#4`).
+  rescan (`params.vst3#5`); an echo of a host-set value is unverified (`params.vst3#4`).
+- VST2: the neutral automation mode has four states, not the model's five, and read-write
+  is passed to the plugin as read-write (`params.automation#3`, `#4`).
+- AU: ramps are scheduled each render (`params.au#3`); `CanRamp` is read and never
+  consulted (`params.au#4`).
+- The plugin's edits ride a ring that drops the newest when full (`Overflow::DropNewest`):
+  a `begin` or `end` can be lost (`params.edit#1`, `#3`).
+- CLAP: a plugin's `PARAM_VALUE` with a note address reaches the app as the parameter's own
+  value (`params.edit#7`, `ext-clap-per-note-params.model#4`).
 - VST2: an automate call with no begin and end is unverified (`params.edit#4`).
 - This chapter assumes the target sums base and offset and a lane supplies only the
-  offset.
+  offset; today the lane clamps the sum to the declared range (`ForeignLane` clamp), and
+  delivery does not hold the sum or the offset.
 
 - The lane sums base and offset and sends the sum in every format; CLAP `PARAM_MOD` is
   never produced.

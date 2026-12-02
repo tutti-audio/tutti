@@ -193,15 +193,13 @@ impl<K: Ord + Clone> MidiPart<K> {
     /// for Machine Control). A command the transport's list has no room for is
     /// dropped and logged, and counted
     /// ([`MidiEvent::ClockCommandsRefused`](crate::MidiEvent::ClockCommandsRefused)):
-    /// the source says its position again with the next message. Whether the
-    /// graph was edited, which the caller commits.
-    pub(crate) fn poll_follow<F: Float>(
+    /// the source says its position again with the next message.
+    pub(crate) fn poll_follow(
         &mut self,
         transport: &TransportPart,
         playhead: Playhead,
-        graph: &mut Graph<F>,
         out: &mut Vec<SessionEvent<NodeKey>>,
-    ) -> bool {
+    ) {
         let follow = FollowCx {
             settings: transport.settings(),
             meter: transport.settings().project_meter().clone(),
@@ -209,9 +207,9 @@ impl<K: Ord + Clone> MidiPart<K> {
             playhead,
             output_delay: self.state.output_delay(),
         };
-        let tempo_edited = self.state.follow_phase(&follow, graph, out);
-        let (clock_actions, clock_edited) = self.state.clock_phase(&follow, graph, out);
-        let (machine_actions, machine_edited) = self.state.machine_phase(&follow, graph, out);
+        self.state.follow_phase(&follow, out);
+        let clock_actions = self.state.clock_phase(&follow, out);
+        let machine_actions = self.state.machine_phase(&follow, out);
         let refused: Losses = clock_actions
             .into_iter()
             .chain(machine_actions)
@@ -220,7 +218,6 @@ impl<K: Ord + Clone> MidiPart<K> {
         if refused != Losses::NONE {
             out.push(crate::MidiEvent::ClockCommandsRefused(refused).into());
         }
-        tempo_edited || clock_edited || machine_edited
     }
 
     fn send_action(placed: Placed, handle: &TransportHandle) -> bool {
@@ -245,10 +242,9 @@ impl<K: Ord + Clone> MidiPart<K> {
         self.hardware.set_block(block, rate);
     }
 
-    /// The outputs' taps are on one scale of frames, the rate they were opened
-    /// at: reopens those of a graph re-prepared at another rate. Whether the
-    /// graph was edited.
-    pub(crate) fn follow_rate<F: Float>(&mut self, graph: &mut Graph<F>, now: Instant) -> bool {
-        self.state.follow_rate(graph, now)
+    /// The outputs' JR Timestamp streams carry on at `rate`, the graph's after
+    /// a re-prepare.
+    pub(crate) fn follow_rate(&mut self, rate: SampleRate) {
+        self.state.follow_rate(rate);
     }
 }

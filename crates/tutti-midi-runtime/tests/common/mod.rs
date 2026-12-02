@@ -107,7 +107,7 @@ impl Sink {
     pub(crate) fn poll_into(&mut self, out: &mut [(u32, Ump)]) -> usize {
         let mut n = 0;
         let mut chunk = [TapEvent {
-            frame: tutti_units::Frame::ZERO,
+            at: tutti_units::Moment::new(tutti_units::Frame::ZERO, tutti_units::SampleRate::SR_48K),
             ump: Ump([0; 4]),
         }; 64];
         for tap in &mut self.taps {
@@ -115,7 +115,7 @@ impl Sink {
                 let want = chunk.len().min(out.len() - n);
                 let got = tap.pop_into(&mut chunk[..want]);
                 for e in &chunk[..got] {
-                    out[n] = (e.frame.get() as u32, e.ump);
+                    out[n] = (e.at.frame().get() as u32, e.ump);
                     n += 1;
                 }
                 if got < want {

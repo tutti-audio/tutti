@@ -565,6 +565,13 @@ impl LoadedPlugin {
         tutti_plugin_host::declared_shape(handle.as_ref()?.loaded()).ok()
     }
 
+    /// What the plugin's format declares it is for, `None` once a node took the
+    /// plugin, whose record then answers.
+    pub(crate) fn role(&self) -> Option<tutti_plugin_types::PluginRole> {
+        let handle = self.standing().handle.lock();
+        Some(handle.as_ref()?.descriptor().class.role())
+    }
+
     /// The ports the plugin gives a node over it.
     pub(crate) fn ports(&self) -> &PluginPorts {
         self.owners.instance.ports()

@@ -25,14 +25,6 @@ enum voice::table::TableError
 enum voice::table::VoiceTableKind
 enum voice::types::PlayDirection
 enum voice::types::VoiceSource
-fn clip::Clip::at
-fn clip::Clip::channels
-fn clip::Clip::gain
-fn clip::Clip::is_streamed
-fn clip::Clip::looped
-fn clip::Clip::new
-fn clip::Clip::speed
-fn clip::Clip::streaming
 fn probe::probe
 fn streamer::DiskStreamer::adopt
 fn streamer::DiskStreamer::manual
@@ -190,7 +182,6 @@ fn voice::table::VoicePoolConfig::voices
 fn voice::table::VoiceTable::rows
 fn voice::types::PlayDirection::is_reverse
 mod testing
-struct clip::Clip
 struct probe::SampleFacts
 struct streamer::DiskStreamer
 struct streamer::DiskStreamerConfig
