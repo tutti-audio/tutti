@@ -195,10 +195,9 @@ pub struct Vst2Loaded {
     pub(crate) panicked_callbacks: tutti_rt::Tally<tutti_units::Calls>,
     /// Inbox for `audioMasterAutomate` parameter changes (editor knob moves).
     ///
-    /// The same queue [`HostState`] pushes into — an `ArrayQueue` is MPMC, so
-    /// both ends share one `Arc` rather than splitting into sender/receiver
-    /// halves.
-    pub(crate) param_rx: Arc<crossbeam_queue::ArrayQueue<ParameterChange>>,
+    /// A handle to the queue [`HostState`] pushes into: the plugin reports from its UI and
+    /// audio threads, and the main thread drains.
+    pub(crate) param_rx: tutti_rt::Queue<ParameterChange>,
     /// The audio side's state, which a Processor owns while the plugin is
     /// active and which a rejoin gives back. `None` while a Processor holds it.
     pub(crate) audio: Option<AudioSide>,
@@ -365,21 +364,22 @@ impl Vst2Loaded {
         // Bounded, allocated once here. `automate` and `process_events` push
         // into these from inside the plugin's `processReplacing`, so neither
         // may allocate or grow — see `host.rs`'s *Why the queues are bounded*.
-        // MPMC, so each queue is one `Arc` shared by both ends rather than a
-        // sender/receiver pair.
-        let param_q = Arc::new(crossbeam_queue::ArrayQueue::new(PARAM_QUEUE_CAPACITY));
-        let midi_out_q = Arc::new(crossbeam_queue::ArrayQueue::new(MIDI_OUT_QUEUE_CAPACITY));
+        // The parameter reports come from several plugin threads, so they ride a
+        // `Queue`; the MIDI out has one producer and one consumer, so it is a ring.
+        let param_q = tutti_rt::Queue::new(PARAM_QUEUE_CAPACITY);
+        let (midi_out_tx, midi_out_rx) =
+            tutti_rt::ring(MIDI_OUT_QUEUE_CAPACITY, tutti_rt::Overflow::Refuse);
         let time_info = TransportWriter::new();
         // A bare `Arc`, not `Arc<Mutex<_>>`: the plugin calls
         // `audioMasterGetTime` from inside `processReplacing` on the audio
         // thread and `audioMasterSizeWindow` / `audioMasterUpdateDisplay` from
         // the GUI thread, so a shared lock here is a priority inversion.
-        // `HostState`'s fields are already lock-free (a seqlock, a set of request flags
-        // and two `ArrayQueue`s), so the lock bought nothing.
+        // `HostState`'s fields are already lock-free (a seqlock, a set of request flags,
+        // a `Queue` and a ring's writer), so the lock bought nothing.
         let host = Arc::new(HostState::new(
             main,
-            Arc::clone(&param_q),
-            Arc::clone(&midi_out_q),
+            param_q.clone(),
+            midi_out_tx,
             time_info.reader(),
             UNACTIVATED_BLOCK,
             UNACTIVATED_RATE,
@@ -514,7 +514,7 @@ impl Vst2Loaded {
             param_rx: param_q,
             audio: Some(AudioSide {
                 time_info,
-                midi: MidiIo::new(midi_out_q, &midi_out_dropped),
+                midi: MidiIo::new(midi_out_rx, &midi_out_dropped),
                 told: LossesTold::default(),
             }),
             kept: None,

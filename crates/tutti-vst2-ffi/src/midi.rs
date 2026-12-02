@@ -17,8 +17,6 @@
 //! [`SYSEX_MESSAGE_CAPACITY`](tutti_plugin_types::SYSEX_MESSAGE_CAPACITY) is
 //! dropped whole and counted.
 
-use crossbeam_queue::ArrayQueue;
-use std::sync::Arc;
 use tutti_graph::Offset;
 use tutti_graph::UmpAt;
 use tutti_midi_protocol::{Midi1Translator, Midi2Translator};
@@ -26,7 +24,7 @@ use tutti_ump::{Message, MessageType, MidiGroup, Ump, parse_exact};
 
 use crate::host::RenderHandle;
 use tutti_plugin_types::{MIDI_STACK_CAPACITY, MidiEventVec, WireMidi, sysex_assembler};
-use tutti_rt::{Counter, CounterWriter, RtVec, Tally, TallyWriter, counter};
+use tutti_rt::{Counter, CounterWriter, RingReader, RtVec, Tally, TallyWriter, counter};
 use tutti_ump::{SysexAssembler, SysexRef, SysexStep};
 
 /// A count of lost items: the audio-side writer, stored, and the reader the control side
@@ -58,7 +56,7 @@ pub struct MidiIo {
     /// Bounded: the callback runs on the audio thread, so the push must
     /// neither allocate nor grow. See `host.rs`'s *Why the queues are
     /// bounded* for the drop policy and the counter that reports it.
-    pub out_rx: Arc<ArrayQueue<WireMidi>>,
+    pub out_rx: RingReader<WireMidi>,
     /// Pooled drain of `out_rx`, refilled and borrowed back each block. A block's pieces all
     /// drain into it, so a split block could ask for more than it holds: the rest is counted
     /// as overflow.
@@ -86,7 +84,7 @@ impl MidiIo {
     /// the audio thread never allocates.
     ///
     /// `out_overflow` is the tally the events refused for want of room are added to.
-    pub fn new(out_rx: Arc<ArrayQueue<WireMidi>>, out_overflow: &Tally<u64>) -> Self {
+    pub fn new(out_rx: RingReader<WireMidi>, out_overflow: &Tally<u64>) -> Self {
         Self {
             send: MidiSendBuffer::new(),
             out_rx,
@@ -643,8 +641,8 @@ mod tests {
     /// rebuilt, between blocks.
     #[test]
     fn draining_a_full_inbox_does_not_allocate() {
-        let inbox = Arc::new(ArrayQueue::new(256));
-        let mut io = MidiIo::new(Arc::clone(&inbox), &tutti_rt::tally());
+        let (mut inbox, out_rx) = tutti_rt::ring(256, tutti_rt::Overflow::Refuse);
+        let mut io = MidiIo::new(out_rx, &tutti_rt::tally());
         for _ in 0..3 {
             io.out.clear();
             for i in 0..inbox.capacity() as u32 {
@@ -665,9 +663,9 @@ mod tests {
     fn a_run_through_a_full_list_still_assembles() {
         let cc =
             |controller: u32, value: u32| Ump([0x20B0_0000 | controller << 8 | value, 0, 0, 0]);
-        let inbox = Arc::new(ArrayQueue::new(MIDI_STACK_CAPACITY));
+        let (mut inbox, out_rx) = tutti_rt::ring(MIDI_STACK_CAPACITY, tutti_rt::Overflow::Refuse);
         let overflow = tutti_rt::tally();
-        let mut io = MidiIo::new(Arc::clone(&inbox), &overflow);
+        let mut io = MidiIo::new(out_rx, &overflow);
         // The list is full of notes, then the run (select, MSB, LSB) arrives.
         for i in 0..MIDI_STACK_CAPACITY as u32 {
             inbox
@@ -711,9 +709,9 @@ mod tests {
     /// fit is counted, not pushed. Inside the no-alloc gate.
     #[test]
     fn a_split_block_with_full_inboxes_does_not_grow_the_out_list() {
-        let inbox = Arc::new(ArrayQueue::new(256));
+        let (mut inbox, out_rx) = tutti_rt::ring(256, tutti_rt::Overflow::Refuse);
         let overflow = tutti_rt::tally();
-        let mut io = MidiIo::new(Arc::clone(&inbox), &overflow);
+        let mut io = MidiIo::new(out_rx, &overflow);
         for _ in 0..2 {
             io.out.clear();
             for piece in 0..2usize {

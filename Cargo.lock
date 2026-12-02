@@ -3434,6 +3434,7 @@ dependencies = [
  "atomic_float",
  "bytemuck",
  "criterion",
+ "crossbeam-queue",
  "futures-lite",
  "libc",
  "loom",
@@ -3701,7 +3702,6 @@ version = "0.0.1"
 dependencies = [
  "assert_no_alloc",
  "bitflags 2.13.2",
- "crossbeam-queue",
  "libloading 0.9.1",
  "num-traits",
  "thiserror 2.0.21",
@@ -3722,7 +3722,6 @@ version = "0.0.1"
 dependencies = [
  "assert_no_alloc",
  "bytemuck",
- "crossbeam-queue",
  "dpi",
  "keyboard-types",
  "libloading 0.9.1",

@@ -18,12 +18,6 @@ workspace = true
 dpi.workspace = true
 # `Pod` for the plain-bytes mirror of `TimeInfo` the transport cell holds.
 bytemuck = { version = "1.16", features = ["derive"] }
-# The two plugin→host callback queues. `ArrayQueue`, not `crossbeam-channel`:
-# `automate` and `process_events` are invoked from inside the plugin's
-# `processReplacing`, so their push runs on the audio thread. An unbounded
-# channel allocates a list node there per event and can never report
-# back-pressure; a bounded lock-free queue does neither.
-crossbeam-queue = { version = "0.3", default-features = false, features = ["alloc"] }
 thiserror = "2"
 # The editor key vocabulary a `KeyEvent` is written in.
 keyboard-types.workspace = true

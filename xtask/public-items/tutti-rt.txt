@@ -180,6 +180,12 @@ fn pos_ring::PosWriter::set_play
 fn pos_ring::PosWriter::watch
 fn pos_ring::PosWriter::window
 fn pos_ring::RingWindow::holds
+fn queue::Queue::capacity
+fn queue::Queue::is_empty
+fn queue::Queue::len
+fn queue::Queue::new
+fn queue::Queue::pop
+fn queue::Queue::push
 fn render_count::RenderCount::enter
 fn render_count::RenderCount::new
 fn render_count::RenderCount::quiescent
@@ -333,6 +339,7 @@ struct pos_ring::PosReader
 struct pos_ring::PosRing
 struct pos_ring::PosWriter
 struct pos_ring::RingWindow
+struct queue::Queue
 struct render_count::RenderCount
 struct render_count::RenderGuard
 struct render_gate::GateGuard

@@ -48,6 +48,8 @@
 //!
 //! **Queues and signals**
 //!
+//! - [`Queue`] — a bounded multi-producer multi-consumer queue over crossbeam's
+//!   `ArrayQueue`; a refused push hands the value back and the caller counts the loss.
 //! - [`ring()`] — a bounded single-producer single-consumer queue of any `Send`
 //!   value, its full-ring policy ([`Overflow`]) chosen at construction and its
 //!   losses counted by the ring; values can be borrowed in place and a run of
@@ -197,6 +199,7 @@ mod mint;
 mod panic_guard;
 mod param;
 mod pos_ring;
+mod queue;
 mod reclaim;
 mod render_count;
 mod render_gate;
@@ -239,6 +242,7 @@ pub use pos_ring::{
     MAX_POS_RING_FRAMES, MAX_POS_RING_POSITION, PosClaim, PosFrame, PosReader, PosRing, PosWriter,
     RingFloat, RingSample, RingWindow,
 };
+pub use queue::Queue;
 pub use reclaim::Reclaim;
 pub use render_count::{RenderCount, RenderGuard};
 pub use render_gate::{GateGuard, GateState, RenderGate, Transition};
