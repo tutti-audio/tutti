@@ -1111,3 +1111,32 @@ fn an_inputs_offset_is_in_the_parts() {
     );
     assert_eq!(p.parts_at_in(None, &at, 64.0, &[None], &depths).offset, 0.0);
 }
+
+/// A circular param's value wraps the sum of its parts: 170 degrees of
+/// automation plus a constant layer of 0.1 of a 360 arc (36) is 206, which
+/// is -154; the parts themselves stay unwrapped.
+#[test]
+fn a_circular_params_value_wraps_the_sum_of_its_parts() {
+    let l = Layer {
+        wave: Waveform::Const(1.0),
+        ..layer(1, beats(4.0), LfoShape::Square, amount(0.1))
+    };
+    let p = ControlProgramBuilder::new()
+        .layers([l])
+        .build()
+        .expect("valid");
+    let az = Some(UnitParam::Azimuth);
+    let depths = p.depth_snapshot();
+    let t = at_beat(1.0);
+    let parts = p.parts_at_in(az, &t, 360.0, &[], &depths);
+    assert_eq!(parts.automation, None);
+    assert!((parts.offset - 36.0).abs() < 1e-9, "{}", parts.offset);
+    let value = p
+        .value_at_in(az, Some(170.0), &t, 360.0, &[], &depths)
+        .expect("a value");
+    assert!((value + 154.0).abs() < 1e-9, "{value}");
+    assert!(
+        170.0 + parts.offset > 180.0,
+        "the plain sum is past the seam"
+    );
+}
