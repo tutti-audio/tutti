@@ -1,7 +1,7 @@
 use super::*;
+use crate::Complex64;
 use crate::CosineWindow;
 use crate::Window;
-use crate::fft::Complex64;
 use core::f64::consts::TAU;
 use tutti_units::{Hz, SampleRate};
 

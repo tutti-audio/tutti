@@ -22,6 +22,7 @@ use tutti_graph::testing as common;
 
 use common::{Kind, TestNode, prepare};
 
+use tutti_buffers::MaxBlock;
 use tutti_fixtures::{cycle_blocks, midi};
 use tutti_graph::{CloseError, EventCapacity, EventTapId, EventTapOptions, EventTapReader};
 use tutti_graph::{
@@ -32,7 +33,7 @@ use tutti_graph::{
 };
 use tutti_graph::{NodeMode, Scheduled};
 use tutti_ump::{CCNumber, Message, MidiChannel, U7, U14, Ump, Voice1};
-use tutti_units::{At, Frame, Latency, Samples};
+use tutti_units::{At, Frame, Latency, Moment, SampleRate, Samples, Seconds};
 
 const MAX_BLOCK: usize = 512;
 
@@ -212,7 +213,7 @@ fn render(r: &mut Rig, sizes: &[usize], total: usize) {
 fn drain(tap: &mut EventTapReader) -> Vec<TapEvent> {
     let mut all = Vec::new();
     let mut buf = [TapEvent {
-        frame: Frame::new(0),
+        at: Moment::new(Frame::new(0), common::RATE),
         ump: Ump::default(),
     }; 64];
     loop {
@@ -226,9 +227,19 @@ fn drain(tap: &mut EventTapReader) -> Vec<TapEvent> {
 
 fn at(frame: u64, ump: Ump) -> TapEvent {
     TapEvent {
-        frame: Frame::new(frame),
+        at: Moment::new(Frame::new(frame), common::RATE),
         ump,
     }
+}
+
+/// A raw tap of event port 0 of the script at key 1, `capacity` events deep.
+fn open_raw(r: &mut Rig, capacity: u32) -> EventTapReader {
+    r.ed.open_event_tap(
+        EventTapId::of(1),
+        port(1, 0),
+        EventTapOptions::new(EventCapacity::of(capacity)).align(TapAlign::Raw),
+    )
+    .expect("the port exists")
 }
 
 fn tap_ops(r: &Rig) -> usize {
@@ -280,14 +291,7 @@ fn every_event_lands_at_its_frame_across_block_sizes() {
     ] {
         let mut r = rig(1, false, 0);
         script(&mut r, 1, Script::new(edges()));
-        let mut tap =
-            r.ed.open_event_tap(
-                EventTapId::of(1),
-                port(1, 0),
-                EventTapOptions::new(EventCapacity::of(256)).align(TapAlign::Raw),
-            )
-            .expect("the port exists");
-        assert_eq!(tap.rate(), common::RATE, "frames are on the graph's rate");
+        let mut tap = open_raw(&mut r, 256);
         commit(&mut r);
         render(&mut r, sizes, 2000);
         assert_eq!(drain(&mut tap), want, "block sizes {sizes:?}");
@@ -309,13 +313,7 @@ fn a_slow_reader_loses_events_counted_and_a_note_off_is_kept() {
     let offs = (0..20u32).map(|k| (20 + u64::from(k), off(k)));
     let mut r = rig(1, false, 0);
     script(&mut r, 1, Script::new(ons.chain(offs).collect()));
-    let mut tap =
-        r.ed.open_event_tap(
-            EventTapId::of(1),
-            port(1, 0),
-            EventTapOptions::new(EventCapacity::of(8)).align(TapAlign::Raw),
-        )
-        .expect("the port exists");
+    let mut tap = open_raw(&mut r, 8);
     commit(&mut r);
     render(&mut r, &[64], 64);
     assert_eq!(tap.available(), 17);
@@ -344,13 +342,7 @@ fn drain_yields_what_was_written_in_order_and_leaves_nothing() {
         .collect();
     let mut r = rig(1, false, 0);
     script(&mut r, 1, Script::new(edges()));
-    let mut tap =
-        r.ed.open_event_tap(
-            EventTapId::of(1),
-            port(1, 0),
-            EventTapOptions::new(EventCapacity::of(256)).align(TapAlign::Raw),
-        )
-        .expect("the port exists");
+    let mut tap = open_raw(&mut r, 256);
     commit(&mut r);
     render(&mut r, &[64], 2000);
     assert_eq!(tap.available(), want.len());
@@ -376,13 +368,7 @@ fn drain_leaves_the_loss_count_to_take_lost() {
     let offs = (0..20u32).map(|k| (20 + u64::from(k), off(k)));
     let mut r = rig(1, false, 0);
     script(&mut r, 1, Script::new(ons.chain(offs).collect()));
-    let mut tap =
-        r.ed.open_event_tap(
-            EventTapId::of(1),
-            port(1, 0),
-            EventTapOptions::new(EventCapacity::of(8)).align(TapAlign::Raw),
-        )
-        .expect("the port exists");
+    let mut tap = open_raw(&mut r, 8);
     commit(&mut r);
     render(&mut r, &[64], 64);
     assert_eq!(tap.drain().count(), 17, "what the ring held");
@@ -400,13 +386,7 @@ fn drain_leaves_the_loss_count_to_take_lost() {
 fn a_drain_dropped_early_leaves_the_rest() {
     let mut r = rig(1, false, 0);
     script(&mut r, 1, Script::new(edges()));
-    let mut tap =
-        r.ed.open_event_tap(
-            EventTapId::of(1),
-            port(1, 0),
-            EventTapOptions::new(EventCapacity::of(256)).align(TapAlign::Raw),
-        )
-        .expect("the port exists");
+    let mut tap = open_raw(&mut r, 256);
     commit(&mut r);
     render(&mut r, &[64], 2000);
     let first: Vec<TapEvent> = tap.drain().take(3).collect();
@@ -470,13 +450,7 @@ fn a_narrowed_port_reads_nothing_and_the_stream_resumes() {
 fn a_removed_node_reads_nothing_and_a_reused_key_is_not_read() {
     let mut r = rig(1, false, 0);
     script(&mut r, 1, Script::new(vec![(10, on(1))]));
-    let mut tap =
-        r.ed.open_event_tap(
-            EventTapId::of(1),
-            port(1, 0),
-            EventTapOptions::new(EventCapacity::of(64)).align(TapAlign::Raw),
-        )
-        .expect("the port exists");
+    let mut tap = open_raw(&mut r, 64);
     commit(&mut r);
     render(&mut r, &[100], 100);
     assert_eq!(drain(&mut tap).len(), 1);
@@ -604,6 +578,173 @@ fn a_closed_event_tap_ends_its_reader() {
     commit(&mut r);
     render(&mut r, &[100], 100);
     assert!(reader.source_gone());
+}
+
+/// Re-prepares the rig at `rate` as the engine does: the suspend commit, the
+/// units re-prepared, the resume commit.
+fn reprepare(r: &mut Rig, rate: SampleRate) {
+    r.ed.reprepare(Prepare::new(rate, MaxBlock::of(Samples::new(MAX_BLOCK))))
+        .expect("reprepares");
+    r.exec.apply_pending();
+    r.ed.collect();
+    r.exec.apply_pending();
+    r.ed.collect();
+}
+
+fn moment(frame: u64, rate: SampleRate) -> Moment {
+    Moment::new(Frame::new(frame), rate)
+}
+
+/// An event due at frame 480 of a 48 kHz graph reads `(480, 48 kHz)`, which
+/// is 0.01 s; after a re-prepare to 96 kHz the clock is the same wall time
+/// on the new scale (512 frames are 1024) and an event one block later reads
+/// the new rate, at a time no earlier than the first. The reader is the one
+/// opened before, still not ended, and nothing is lost.
+#[test]
+fn an_event_names_its_rate_and_the_reader_survives_a_re_prepare() {
+    let mut r = rig(1, false, 0);
+    script(&mut r, 1, Script::new(vec![(480, on(1)), (1100, on(2))]));
+    let mut tap = open_raw(&mut r, 64);
+    commit(&mut r);
+    render(&mut r, &[512], 512);
+    let first = drain(&mut tap);
+    assert_eq!(
+        first,
+        vec![TapEvent {
+            at: moment(480, SampleRate::SR_48K),
+            ump: on_port(on(1), 0)
+        }]
+    );
+    assert_eq!(
+        first[0].at.frame().to_seconds(first[0].at.rate()),
+        Seconds::new(0.01)
+    );
+
+    reprepare(&mut r, SampleRate::SR_96K);
+    assert_eq!(
+        r.exec.frame(),
+        Frame::new(1024),
+        "512 frames at 48 kHz are 1024 at 96 kHz"
+    );
+    render(&mut r, &[512], 512);
+    let second = drain(&mut tap);
+    assert_eq!(
+        second,
+        vec![TapEvent {
+            at: moment(1100, SampleRate::SR_96K),
+            ump: on_port(on(2), 0)
+        }]
+    );
+    let seconds = |e: &TapEvent| e.at.frame().to_seconds(e.at.rate());
+    assert!(seconds(&second[0]) >= seconds(&first[0]));
+    assert!(!tap.source_gone(), "a rate change does not end a tap");
+    assert_eq!(tap.take_lost(), 0);
+}
+
+/// Two rate changes before one drain: the ring holds events of three rates,
+/// each carrying its own, in the order they were pushed.
+#[test]
+fn two_rate_changes_before_one_drain_pop_three_rates_in_push_order() {
+    let mut r = rig(1, false, 0);
+    // 48 kHz frame 100; 44.1 kHz frame 600 (clock 470 at the change); 96 kHz
+    // frame 2200 (clock 982 at 44.1 kHz is 2138 at 96 kHz).
+    let events = vec![(100, on(1)), (600, on(2)), (2200, on(3))];
+    script(&mut r, 1, Script::new(events));
+    let mut tap = open_raw(&mut r, 64);
+    commit(&mut r);
+    render(&mut r, &[512], 512);
+    reprepare(&mut r, SampleRate::SR_44K1);
+    render(&mut r, &[512], 512);
+    reprepare(&mut r, SampleRate::SR_96K);
+    assert_eq!(r.exec.frame(), Frame::new(2138));
+    render(&mut r, &[512], 512);
+    let got = drain(&mut tap);
+    assert_eq!(
+        got.iter().map(|e| e.at).collect::<Vec<_>>(),
+        vec![
+            moment(100, SampleRate::SR_48K),
+            moment(600, SampleRate::SR_44K1),
+            moment(2200, SampleRate::SR_96K),
+        ]
+    );
+    assert_eq!(tap.take_lost(), 0);
+}
+
+/// Refusals across a rate change are counted once each, as within one rate:
+/// capacity 4, ten note-ons before the change and ten after, nothing drained,
+/// so 12 are refused and the four held are the first four.
+#[test]
+fn the_loss_count_across_a_rate_change_is_the_events_refused() {
+    let mut r = rig(1, false, 0);
+    let ons: Vec<(u64, Ump)> = (0..10).map(|k| (k, on(k as u32))).collect();
+    let later: Vec<(u64, Ump)> = (0..10).map(|k| (600 + k, on(10 + k as u32))).collect();
+    script(
+        &mut r,
+        1,
+        Script::new(ons.into_iter().chain(later).collect()),
+    );
+    let mut tap = open_raw(&mut r, 4);
+    commit(&mut r);
+    render(&mut r, &[512], 512);
+    reprepare(&mut r, SampleRate::SR_44K1);
+    render(&mut r, &[512], 512);
+    assert_eq!(tap.take_lost(), 16, "six before the change, ten after");
+    let got = drain(&mut tap);
+    assert_eq!(got.len(), 4);
+    assert!(got.iter().all(|e| e.at.rate() == SampleRate::SR_48K));
+}
+
+/// The events an aligned tap's delay held at a rate change are not carried (the
+/// delay is built for the new rate): they are counted in the tap's lost count,
+/// once each, and the events delivered before the change are read as written.
+/// With the output 40 frames late, the event at frame 10 is delivered at 50 and
+/// the one at 500 is still held when the 512-frame block ends.
+#[test]
+fn an_aligned_taps_delayed_events_are_counted_lost_at_a_rate_change() {
+    let mut r = rig(1, false, 40);
+    script(&mut r, 1, Script::new(vec![(10, on(1)), (500, on(2))]));
+    let mut tap =
+        r.ed.open_event_tap(
+            EventTapId::of(1),
+            port(1, 0),
+            EventTapOptions::new(EventCapacity::of(64)).align(TapAlign::ToOutput),
+        )
+        .expect("the port exists");
+    commit(&mut r);
+    render(&mut r, &[512], 512);
+    assert_eq!(drain(&mut tap), vec![at(50, on_port(on(1), 0))]);
+    assert_eq!(tap.take_lost(), 0);
+    reprepare(&mut r, SampleRate::SR_96K);
+    render(&mut r, &[512], 512);
+    assert!(drain(&mut tap).is_empty());
+    assert_eq!(tap.take_lost(), 1, "the one the delay still held");
+}
+
+/// The events a replaced tap's delay held are lost to the reader that could have
+/// had them: a tap opened again under the same id and a rate change in one
+/// update leave the new reader's count at zero, the old one's at the one event
+/// the old delay still held (the event at 500 of a 512-frame block, 40 late).
+#[test]
+fn a_delayed_event_is_counted_lost_to_the_reader_it_was_for_not_one_that_replaced_it() {
+    let mut r = rig(1, false, 40);
+    script(&mut r, 1, Script::new(vec![(10, on(1)), (500, on(2))]));
+    let open = |r: &mut Rig| {
+        r.ed.open_event_tap(
+            EventTapId::of(1),
+            port(1, 0),
+            EventTapOptions::new(EventCapacity::of(64)).align(TapAlign::ToOutput),
+        )
+        .expect("the port exists")
+    };
+    let mut old = open(&mut r);
+    commit(&mut r);
+    render(&mut r, &[512], 512);
+    assert_eq!(drain(&mut old), vec![at(50, on_port(on(1), 0))]);
+    let new = open(&mut r);
+    reprepare(&mut r, SampleRate::SR_96K);
+    render(&mut r, &[512], 512);
+    assert_eq!(new.take_lost(), 0, "the new reader had none of them");
+    assert_eq!(old.take_lost(), 1, "the one the old delay still held");
 }
 
 /// A source behind a node of declared latency L = 15, beside an output path of
@@ -753,13 +894,7 @@ fn only_midi_is_copied() {
         1,
         Script::new(vec![(10, on(1)), (70, on(2))]).resync(),
     );
-    let mut tap =
-        r.ed.open_event_tap(
-            EventTapId::of(1),
-            port(1, 0),
-            EventTapOptions::new(EventCapacity::of(2)).align(TapAlign::Raw),
-        )
-        .expect("the port exists");
+    let mut tap = open_raw(&mut r, 2);
     commit(&mut r);
     render(&mut r, &[64], 128);
     assert_eq!(
@@ -846,7 +981,7 @@ impl Node for Probe {
         for e in io.events(Self::IN) {
             if let EventKind::Midi(ump) = e.kind {
                 heard.push(TapEvent {
-                    frame: cx.env.frame_at(e.offset),
+                    at: Moment::new(cx.env.frame_at(e.offset), cx.env.sample_rate),
                     ump,
                 });
             }
@@ -928,7 +1063,7 @@ fn an_input_tap_reads_what_the_node_heard() {
         assert_eq!(drain(&mut raw), node_heard, "{sizes:?}");
         let later: Vec<TapEvent> = node_heard
             .iter()
-            .map(|e| at(e.frame.get() + 25, e.ump))
+            .map(|e| at(e.at.frame().get() + 25, e.ump))
             .collect();
         assert_eq!(drain(&mut aligned), later, "{sizes:?}");
         assert_eq!(raw.take_lost(), 0);
@@ -1013,7 +1148,7 @@ fn an_aligned_input_tap_is_sized_for_every_source_of_the_input() {
     assert_eq!(node_heard.len(), 32);
     let later: Vec<TapEvent> = node_heard
         .iter()
-        .map(|e| at(e.frame.get() + 40, e.ump))
+        .map(|e| at(e.at.frame().get() + 40, e.ump))
         .collect();
     assert_eq!(drain(&mut tap), later);
     assert_eq!(tap.take_lost(), 0);
@@ -1219,7 +1354,7 @@ fn the_closes_of_a_cut_edge_reach_every_input_tap_on_any_number_of_workers() {
     ];
     let later: Vec<TapEvent> = expect
         .iter()
-        .map(|e| at(e.frame.get() + 40, e.ump))
+        .map(|e| at(e.at.frame().get() + 40, e.ump))
         .collect();
     for workers in [1, 2, 3] {
         for cut in cut_edges(workers, 4) {
@@ -1323,7 +1458,10 @@ fn a_bypassed_nodes_input_tap_carries_its_closes() {
         let by = if align == TapAlign::Raw { 0 } else { 40 };
         let node = vec![at(3, on_port(on(60), 0)), at(64, close(60))];
         assert_eq!(heard.lock().unwrap().to_vec(), node, "{align:?}");
-        let tapped: Vec<TapEvent> = node.iter().map(|e| at(e.frame.get() + by, e.ump)).collect();
+        let tapped: Vec<TapEvent> = node
+            .iter()
+            .map(|e| at(e.at.frame().get() + by, e.ump))
+            .collect();
         assert_eq!(drain(&mut tap), tapped, "{align:?}");
     }
 }
@@ -1429,7 +1567,7 @@ fn an_input_tap_carries_the_events_the_input_bound_leaves_on_any_number_of_worke
     ];
     let later: Vec<TapEvent> = expect
         .iter()
-        .map(|e| at(e.frame.get() + 40, e.ump))
+        .map(|e| at(e.at.frame().get() + 40, e.ump))
         .collect();
     for workers in [1, 2, 3] {
         for cut in bounded(workers, 4) {
@@ -1546,7 +1684,7 @@ fn an_aligned_input_tap_holds_a_blocks_commands_and_counts_the_rest() {
         carried
             .iter()
             .take(tutti_graph::COMMAND_CAPACITY)
-            .all(|e| e.frame.get() == 210),
+            .all(|e| e.at.frame().get() == 210),
         "the first block's commands all arrive, 200 frames later"
     );
     assert_eq!(tap.take_lost(), 0, "the reader's own ring lost none");
@@ -1602,7 +1740,10 @@ fn a_parked_nodes_input_tap_carries_nothing() {
             .collect();
         node.extend((0..120u32).map(|k| at(64 * (120 + u64::from(k)), close(k))));
         assert_eq!(heard.lock().unwrap().to_vec(), node, "{align:?}");
-        let tapped: Vec<TapEvent> = node.iter().map(|e| at(e.frame.get() + by, e.ump)).collect();
+        let tapped: Vec<TapEvent> = node
+            .iter()
+            .map(|e| at(e.at.frame().get() + by, e.ump))
+            .collect();
         assert_eq!(
             drain(&mut tap),
             tapped,
@@ -1628,7 +1769,7 @@ impl Node for Idle {
         for e in io.events(Probe::IN) {
             if let EventKind::Midi(ump) = e.kind {
                 heard.push(TapEvent {
-                    frame: cx.env.frame_at(e.offset),
+                    at: Moment::new(cx.env.frame_at(e.offset), cx.env.sample_rate),
                     ump,
                 });
             }
@@ -1708,7 +1849,10 @@ fn an_aligned_tap_of_a_feedback_fed_input_is_delayed() {
     let node = heard.lock().unwrap().to_vec();
     assert_eq!(node.len(), 2, "both events came round");
     assert_eq!(drain(&mut raw), node);
-    let later: Vec<TapEvent> = node.iter().map(|e| at(e.frame.get() + 40, e.ump)).collect();
+    let later: Vec<TapEvent> = node
+        .iter()
+        .map(|e| at(e.at.frame().get() + 40, e.ump))
+        .collect();
     assert_eq!(drain(&mut aligned), later);
 }
 
@@ -1849,7 +1993,7 @@ fn a_bypassed_node_is_sent_a_blocks_worth_of_closes() {
     assert!(
         closes
             .iter()
-            .all(|e| e.frame.get() == 64 && e.ump.is_note_off())
+            .all(|e| e.at.frame().get() == 64 && e.ump.is_note_off())
     );
     let tapped = drain(&mut tap);
     assert_eq!(tapped.len(), 2000, "1000 note-ons, then 1000 note-offs");
@@ -1937,7 +2081,7 @@ impl Node for TwoIn {
             for e in io.events(Self::IN[p]) {
                 if let EventKind::Midi(ump) = e.kind {
                     heard.push(TapEvent {
-                        frame: cx.env.frame_at(e.offset),
+                        at: Moment::new(cx.env.frame_at(e.offset), cx.env.sample_rate),
                         ump,
                     });
                 }

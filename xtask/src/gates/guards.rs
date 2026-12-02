@@ -71,6 +71,8 @@ const MAIN_THREAD: &[&str] = &[
     "host_transport_record",
     "host_transport_start",
     "host_transport_stop",
+    "host_transport_tempo",
+    "host_transport_time_signature",
     "host_transport_toggle_loop",
     "host_transport_toggle_play",
     "host_transport_toggle_record",

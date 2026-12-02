@@ -52,10 +52,11 @@
 //! with no row, on a row with no hit (delete it), on an unknown reason and on
 //! a key listed twice.
 
-use super::buffers::{blocks, item_end, reason_error};
+use super::buffers::reason_error;
 use super::lex::{
     blank, find_word_from, ident_at, is_test_file, matching, skipped_library, test_ranges, word,
 };
+use super::public_scan::{blocks, item_end};
 use super::ratchet;
 use super::test_time::cfg_test_files;
 use super::{Report, Tree};

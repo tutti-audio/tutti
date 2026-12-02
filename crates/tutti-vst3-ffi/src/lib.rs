@@ -125,6 +125,8 @@ pub use view::EditorError;
 pub use view::{
     detach_view, platform_type_refused, send_key_down, send_key_up, send_wheel, set_view_focus,
 };
+// The VST3 ABI types the host calls take.
+pub use vst3;
 
 // Test-only global allocator for the allocation-free regression tests. Panics
 // on any heap allocation inside `assert_no_alloc::assert_no_alloc(..)` scopes.

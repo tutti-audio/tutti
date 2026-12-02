@@ -8,6 +8,7 @@ enum events::EventRef
 enum events::PluginEvent
 enum gui::EditorKind
 enum gui::GuiError
+enum host::TransportRefusal
 enum library::LoadError
 enum library::Stage
 enum plugin::ActivateError

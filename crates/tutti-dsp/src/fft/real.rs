@@ -26,23 +26,11 @@
 //! immutable and cheap to clone (the plans are shared); the scratch is the
 //! caller's, one per thread that transforms. A transform allocates nothing.
 
+use rustfft::num_complex::Complex;
 use rustfft::{Fft as InnerFft, FftDirection, FftNum, FftPlannerScalar};
 use std::f64::consts::PI;
 use std::sync::Arc;
 use tutti_buffers::{Float, Mono, MonoMut};
-
-/// num-complex 0.4's complex number, re-exported from rustfft beside
-/// [`Complex32`]: a spectrum bin over the float the transform runs in.
-/// [`Complex`] and [`Complex32`] follow rustfft's semver: a rustfft bump that
-/// changes num-complex changes both.
-pub use rustfft::num_complex::Complex;
-
-/// num-complex 0.4's `Complex<f32>`, re-exported from rustfft beside [`Complex`].
-pub use rustfft::num_complex::Complex32;
-
-/// num-complex 0.4's complex number over `f64`, re-exported from rustfft beside
-/// [`Complex32`]: the type the control-side frequency responses are computed in.
-pub use rustfft::num_complex::Complex64;
 
 /// The float formats tutti-dsp's FFT code runs in: the [`Float`] formats rustfft
 /// transforms, which are exactly `f32` and `f64`.
