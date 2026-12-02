@@ -8,6 +8,8 @@
 //!   [`WireStart`](crate::WireStart); [`WireEnds`] names one.
 //! - [`ModulatorDecl`], [`Modulation`], [`RangeDecl`] and [`AutomateDecl`]
 //!   declare modulation beside the nodes, by the same keys.
+//! - [`MidiRoutes`] declare which MIDI a source gives which nodes (feature
+//!   `midi`).
 //! - [`Section`] names a subtree of the patch by an app key and the value it is
 //!   computed from; a patch whose value is equal to the last one's carries what
 //!   the session made of it without evaluating it.
@@ -31,9 +33,19 @@ use tutti_units::{Amplitude, SampleRate, Samples};
 #[cfg(feature = "plugin")]
 use tutti_units::{Normalized, ParamId};
 
+#[cfg(feature = "midi")]
+mod midi_routes;
+#[cfg(not(feature = "midi"))]
+#[path = "patch/midi_routes_none.rs"]
+mod midi_routes;
 mod modulation;
 mod wire;
 
+pub(crate) use midi_routes::RouteDecls;
+#[cfg(feature = "midi")]
+pub use midi_routes::{MidiRoutes, RouteSource};
+#[cfg(feature = "midi")]
+pub(crate) use midi_routes::{RouteFrom, RouteSet};
 #[cfg(feature = "plugin")]
 pub use modulation::PluginParamEnd;
 pub use modulation::{
@@ -727,6 +739,7 @@ pub struct Declarations<K, G: PatchTarget> {
     pub(crate) wires: Vec<WireDecl<K>>,
     pub(crate) sections: Vec<PendingSection<K, G>>,
     pub(crate) mods: ModDecls<K>,
+    pub(crate) routes: RouteDecls<K>,
 }
 
 impl<K, G: PatchTarget> Default for Declarations<K, G> {
@@ -736,6 +749,7 @@ impl<K, G: PatchTarget> Default for Declarations<K, G> {
             wires: Vec::new(),
             sections: Vec::new(),
             mods: ModDecls::default(),
+            routes: RouteDecls::default(),
         }
     }
 }
@@ -819,6 +833,7 @@ impl<K, G: PatchTarget> IntoPatch<K, G> for Declarations<K, G> {
         patch.wires.extend(self.wires);
         patch.sections.extend(self.sections);
         patch.mods.extend(self.mods);
+        patch.routes.extend(self.routes);
     }
 }
 

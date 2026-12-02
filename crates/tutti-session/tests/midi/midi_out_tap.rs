@@ -150,7 +150,7 @@ fn a_full_tap_counts_what_it_drops() {
 }
 
 /// **Reopening one tap supersedes that tap's reader and no other's.** Two taps
-/// of a caller's on the clock; after the graph is re-rated, `reopen_event_tap`
+/// of a caller's on the clock; after the graph is re-rated, `reopen_event`
 /// of the first gives a reader on the new rate, and the second's reader is
 /// still fed (`reopen_event_taps` would have replaced it).
 #[test]

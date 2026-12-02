@@ -17,6 +17,7 @@ use super::TransportPart;
 use crate::Playhead;
 use crate::builder::{Options, Parts};
 use crate::graph::Graph;
+use crate::patch::RouteDecls;
 use crate::value::ValueTable;
 
 /// No MIDI.
@@ -61,6 +62,8 @@ impl<K> MidiPart<K> {
     pub(crate) fn follow_declared<F: Float>(
         &mut self,
         _: impl Fn(&K) -> Option<NodeKey>,
+        _: impl Fn(&crate::SessionEnd) -> Option<NodeKey>,
+        _: RouteDecls<K>,
         _: &mut Graph<F>,
     ) {
     }

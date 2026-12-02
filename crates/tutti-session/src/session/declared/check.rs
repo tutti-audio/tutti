@@ -16,7 +16,9 @@ use super::wire::{KeptWire, Ports, Resolved, Role, SessionNodes, resolve_channel
 use super::{Kept, PatchError, Planned};
 use crate::key::BusEnd;
 use crate::patch::PatchFloat;
-use crate::patch::{ChannelEnds, End, Feed, ModDecls, ModKind, Owner, Placed, WireEnds, WireId};
+use crate::patch::{
+    ChannelEnds, End, Feed, ModDecls, ModKind, Owner, Placed, RouteDecls, WireEnds, WireId,
+};
 use crate::{AppKey, BusInputPort, ConnectError, Graph, OutputPort};
 
 /// Refuses what the declared nodes and wires cannot make, with nothing changed,
@@ -28,11 +30,20 @@ pub(super) fn check<K: AppKey, F: PatchFloat>(
     wires: &BTreeMap<WireId<K>, KeptWire>,
     kept: &Kept<K, F>,
     mods: &ModDecls<K>,
+    routes: &RouteDecls<K>,
     derived: &BTreeSet<NodeKey>,
 ) -> Result<Cuts, PatchError<K>> {
     widths(planned)
         .and_then(|()| ports(planned))
         .and_then(|()| self::wires(graph, planned, session, wires))
+        .and_then(|()| {
+            routes.check(
+                graph,
+                Some(&planned.shapes),
+                |key| planned.at.get(key).copied(),
+                |end| session.node(end),
+            )
+        })
         .and_then(|()| feedback(graph, planned, session, wires, kept))
         .and_then(|()| acyclic(graph, planned, session, wires, kept, mods, derived))
 }

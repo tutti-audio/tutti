@@ -224,12 +224,12 @@ pub use device::{
 };
 #[cfg(feature = "plugin")]
 pub use editor::{Editor, EditorCallError, Opened};
+#[cfg(feature = "midi")]
+pub use error::MidiError;
 pub use error::{
     BackgroundWork, ConnectError, DeclarationError, Error, InletError, NoSuchNode, RemoveError,
     Result, SetRateError,
 };
-#[cfg(feature = "midi")]
-pub use error::{MidiError, RouteDeclarer};
 #[cfg(feature = "soundfont")]
 pub use general_midi::GeneralMidi;
 pub use graph::{
@@ -259,7 +259,7 @@ pub use load_soundfont::{LoadSoundFont, LoadedSoundFont, LoadingSoundFont};
 ))]
 pub use loaded::LoadError;
 #[cfg(feature = "midi")]
-pub use midi::{Midi, MidiRouteId, MidiRouteRule, Stamping};
+pub use midi::{Midi, MidiRouteRule, Stamping};
 #[cfg(feature = "midi-hardware")]
 pub use midi_ci::{
     ChannelProfile, GetProperty, ListedPeer, ListedProfile, ListedResource, PeFailure, ProfilePeer,
@@ -321,8 +321,6 @@ pub use hang::HangPolicy;
 #[cfg(feature = "midi-hardware")]
 pub use midi_hardware::{MidiPolicy, MidiPolicyError};
 pub use node_facts::NodeFacts;
-#[cfg(feature = "midi")]
-pub use patch::InstrumentDecl;
 #[cfg(feature = "midi-network")]
 pub use patch::PeerEnd;
 pub use patch::{
@@ -330,6 +328,8 @@ pub use patch::{
     InletDecl, IntoPatch, KeyError, MixEnd, ModEnd, ModProblem, Modulation, ModulatorDecl,
     NodeDecl, Owner, ParamEnd, PatchTarget, RangeDecl, Section, SessionEnd, WireEnds,
 };
+#[cfg(feature = "midi")]
+pub use patch::{InstrumentDecl, MidiRoutes, RouteSource};
 #[cfg(feature = "plugin")]
 pub use patch::{PluginDecl, PluginParamEnd};
 #[cfg(feature = "plugin")]
