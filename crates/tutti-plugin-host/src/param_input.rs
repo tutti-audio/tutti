@@ -310,56 +310,72 @@ mod tests {
         }
     }
 
-    /// **An offset and a release deliver nothing:** at frames 4 and 6 of a
-    /// segment on the same parameter, they add no point and leave the
-    /// segment's own points as it alone makes them.
+    /// **An offset and a release deliver nothing:** a segment 0 to 1 over 10
+    /// samples from frame 2 has every delivered point on the line
+    /// `(f - 1) / 10` (a segment's value is the one after its sample), held
+    /// to 0..=1, from (2, 0.1) to (11, 1). An offset at
+    /// frame 4 and a release at frame 6 on the same parameter add no point
+    /// and restart no line.
     #[test]
     fn an_offset_and_a_release_leave_a_segment_in_flight_untouched() {
         let address = ParamId::new(7);
-        let run = |with: bool| {
-            let counters = Arc::new(DeliveryCounters::default());
-            let mut params = ParamDelivery::new([address], Arc::clone(&counters));
-            params.prepare(16);
-            let mut segments = SegmentPoints::default();
-            segments.prepare(params.room());
-            params.begin();
-            segments.begin(16);
-            let len = 16;
-            let env = env(len, 0);
-            let cx = Cx {
-                env: &env,
-                arrival: Latency::ZERO,
-                history: TransportHistory::none(),
-                meter: None,
-                tempo: None,
-            };
-            let at = |i: usize| Offset::of(Samples::new(i), Samples::new(len));
-            let seg = ParamSegment::by_id(address, 0.0, 1.0, Samples::new(10));
-            let mut events = vec![ParamEvent::segment(at(2), seg)];
-            if with {
-                events.push(ParamEvent::offset(at(4), seg));
-                events.push(ParamEvent::release(at(6), address));
-            }
-            take(
-                &[],
-                &events,
-                0,
-                len,
-                0,
-                &cx,
-                &mut segments,
-                &mut params,
-                |_, _, _| {},
-            );
-            params.changes().queues[0]
-                .points
-                .iter()
-                .map(|p| (p.sample_offset.get(), p.value.get()))
-                .collect::<Vec<_>>()
+        let counters = Arc::new(DeliveryCounters::default());
+        let mut params = ParamDelivery::new([address], Arc::clone(&counters));
+        params.prepare(16);
+        let mut segments = SegmentPoints::default();
+        segments.prepare(params.room());
+        params.begin();
+        segments.begin(16);
+        let len = 16;
+        let env = env(len, 0);
+        let cx = Cx {
+            env: &env,
+            arrival: Latency::ZERO,
+            history: TransportHistory::none(),
+            meter: None,
+            tempo: None,
         };
-        let alone = run(false);
-        assert!(!alone.is_empty());
-        assert_eq!(run(true), alone);
+        let at = |i: usize| Offset::of(Samples::new(i), Samples::new(len));
+        let seg = ParamSegment::by_id(address, 0.0, 1.0, Samples::new(10));
+        let events = [
+            ParamEvent::segment(at(2), seg),
+            ParamEvent::offset(at(4), seg),
+            ParamEvent::release(at(6), address),
+        ];
+        take(
+            &[],
+            &events,
+            0,
+            len,
+            0,
+            &cx,
+            &mut segments,
+            &mut params,
+            |_, _, _| {},
+        );
+        let points = params.changes().queues[0]
+            .points
+            .iter()
+            .map(|p| (p.sample_offset.get(), p.value.get()))
+            .collect::<Vec<_>>();
+        for &(frame, value) in &points {
+            let line = (frame as f64 - 1.0) / 10.0;
+            assert!(
+                (value - line.clamp(0.0, 1.0)).abs() < 1e-9,
+                "({frame}, {value}) is off the line"
+            );
+        }
+        assert!(
+            points
+                .iter()
+                .any(|&(f, v)| f == 2 && (v - 0.1).abs() < 1e-9)
+        );
+        assert!(
+            points
+                .iter()
+                .any(|&(f, v)| f == 11 && (v - 1.0).abs() < 1e-9)
+        );
+        assert!(points.iter().all(|&(f, _)| f != 4 && f != 6));
     }
 
     /// **A ramp starts from where its parameter stood before its frame,**

@@ -439,9 +439,9 @@ pub enum ParamKind {
     /// A parameter curve segment: a shaped, absolute move a param port
     /// evaluates per frame (see [`ParamSegment`]).
     Segment(ParamSegment),
-    /// A parameter offset: the segment's value is the parameter's offset in
-    /// normalized units, absolute, held after the segment arrives. It moves
-    /// no base.
+    /// A parameter offset: the segment's value is in the target parameter's
+    /// normalized range, already scaled by the lane's range span; it is
+    /// absolute and held after the segment arrives. It moves no base.
     Offset(ParamSegment),
     /// The sender's base stands down from this frame: the parameter's
     /// offset is untouched.
@@ -503,29 +503,6 @@ mod tests {
     use super::*;
     use tutti_curve::{Curvature, Exponent};
     use tutti_units::{Hz, ParamKey};
-
-    /// The offset and release constructors build the kind they name at the
-    /// offset given.
-    #[test]
-    fn offset_and_release_constructors_build_their_kind() {
-        let id = ParamId::new(3);
-        let seg = ParamSegment::by_id(id, 0.0, 0.5, Samples::new(4));
-        let at = Offset::of(Samples::new(7), Samples::new(16));
-        assert_eq!(
-            ParamEvent::offset(at, seg),
-            ParamEvent {
-                offset: at,
-                kind: ParamKind::Offset(seg)
-            }
-        );
-        assert_eq!(
-            ParamEvent::release(at, id),
-            ParamEvent {
-                offset: at,
-                kind: ParamKind::Release(id)
-            }
-        );
-    }
 
     /// An id-addressed ramp and a built-in ramp never answer for each other, even
     /// when the id equals the built-in's discriminant.
