@@ -5,8 +5,8 @@
 //! Audio never travels through here; this is the off-RT half.
 
 use crate::{
-    InvalidateSink, MidiMapSlot, ParameterChangeSink, PluginSignal, RefreshSink, Subscription,
-    TransportSink, service_now,
+    InvalidateSink, ParameterChangeSink, PluginSignal, RefreshSink, Subscription, TransportSink,
+    service_now,
 };
 use dpi::Size;
 use std::sync::Arc;
@@ -25,9 +25,7 @@ use tutti_plugin_types::{
     LayoutSupport, PluginBus, PluginDescriptor, PluginPreset, PluginWiring, PresetError, PresetId,
     PresetSupport,
 };
-use tutti_plugin_types::{
-    MainThreadMarker, MidiAssignment, MidiMapApplied, PluginLearnError, StateUse,
-};
+use tutti_plugin_types::{MainThreadMarker, PluginLearnError, StateUse};
 #[cfg(doc)]
 use tutti_plugin_types::{PluginInvalidation, PluginRefresh, TransportRequest};
 use tutti_rt::PushError;
@@ -222,7 +220,7 @@ impl Hosting {
 ///
 /// **Blocking round-trips.** [`presets`](Self::presets),
 /// [`current_preset`](Self::current_preset),
-/// [`wiring`](Self::wiring), [`set_app_midi_map`](Self::set_app_midi_map),
+/// [`wiring`](Self::wiring),
 /// [`arm_plugin_midi_learn`](Self::arm_plugin_midi_learn) and
 /// [`announce_render_mode`](Self::announce_render_mode) wait for the reply. An
 /// out-of-process plugin's answer is bounded by five seconds, a wedged plugin
@@ -248,9 +246,6 @@ pub struct PluginHandle {
     refresh_sink: RefreshSink,
     invalidate_sink: InvalidateSink,
     transport_sink: TransportSink,
-    /// The controller map the node translates by, when this handle's plugin has a
-    /// node over it.
-    midi_map: Option<MidiMapSlot>,
     server_pid: Option<u32>,
     /// Whether an editor this handle opened is open: shared by every clone, set
     /// by a successful open and cleared by `close_editor`.
@@ -325,7 +320,6 @@ impl PluginHandle {
             invalidate_sink: InvalidateSink::default(),
             transport_sink: TransportSink::default(),
             // No subprocess to name unless `with_server_pid` says so.
-            midi_map: None,
             server_pid: None,
             editor_open: Arc::new(AtomicBool::new(false)),
             instance: Arc::new(()),
@@ -358,16 +352,6 @@ impl PluginHandle {
     /// Public for `tutti-plugin`'s out-of-process-plugin handle, which hears refreshes over its wire.
     pub fn refresh_sink(mut self, sink: RefreshSink) -> Self {
         self.refresh_sink = sink;
-        self
-    }
-
-    /// This handle with `slot` as the controller map
-    /// [`set_app_midi_map`](Self::set_app_midi_map) publishes the app's entries to: the
-    /// node's ([`InProcessClient::midi_map`](crate::InProcessClient::midi_map)).
-    ///
-    /// Public for `tutti-plugin`'s out-of-process-plugin handle, whose node is built apart.
-    pub fn midi_map(mut self, slot: MidiMapSlot) -> Self {
-        self.midi_map = Some(slot);
         self
     }
 
@@ -1039,24 +1023,6 @@ impl PluginHandle {
             .unwrap_or_else(|| self.loaded.clone())
     }
 
-    /// Hands the plugin the app's controller entries, replacing the last set,
-    /// and says who applies them ([`MainThreadCalls::set_app_midi_map`]). On
-    /// [`Host`](MidiMapApplied::Host) the node translates them with the plugin's
-    /// declared table, from its next block. A lost plugin answers `Host`.
-    pub fn set_app_midi_map(
-        &self,
-        main: MainThreadMarker,
-        app: &[MidiAssignment],
-    ) -> MidiMapApplied {
-        let ask = |app: &[MidiAssignment]| self.hosting.main().set_app_midi_map(main, app);
-        // The node translates what the plugin did not take: published for its
-        // next block.
-        match &self.midi_map {
-            Some(slot) => slot.hand_app(app, ask),
-            None => ask(app),
-        }
-    }
-
     /// Arms or disarms the plugin's own MIDI learn
     /// ([`MainThreadCalls::arm_plugin_midi_learn`]).
     ///
@@ -1136,7 +1102,7 @@ mod tests {
 
         tutti_plugin_types::main_calls_via!(
             none;
-            set_automation_mode, wiring, set_app_midi_map, arm_plugin_midi_learn, current_preset,
+            set_automation_mode, wiring, arm_plugin_midi_learn, current_preset,
             open_editor, open_floating_editor, set_editor_scale, editor_key, close_editor,
             editor_idle, editor_wakeups, editor_wake, set_editor_size, editor_capabilities,
             poll_editor_resize_request, dropped_parameter_events, refused_off_thread_calls,

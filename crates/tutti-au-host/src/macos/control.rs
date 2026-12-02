@@ -17,12 +17,12 @@ use tutti_au_ffi::{AuEditor, Scope};
 use tutti_plugin_types::features::probed;
 use tutti_plugin_types::{
     AuComponentType, BypassWrite, ContentScale, Control, Driven, EditPasses, EditorCapabilities,
-    EditorError, EditorPresence, EditorWindow, Features, FourCc, MainThreadMarker, MidiAssignment,
-    MidiMapApplied, OwnBypass, ParamEdit, ParamFlags, ParamGroup, ParamMapping, ParamSteps,
-    ParamWriteError, ParameterInfo, PluginBus, PluginBuses, PluginClass, PluginDescriptor,
-    PluginError, PluginId, PluginParamRange, PluginPreset, PluginResult, PluginTail, PluginVersion,
-    PluginWiring, PresetError, PresetId, RenderModeSupport, Request, RescanScope, StateUse,
-    WindowHandle, Wraps, Writes, taken,
+    EditorError, EditorPresence, EditorWindow, Features, FourCc, MainThreadMarker, MidiMapApplied,
+    OwnBypass, ParamEdit, ParamFlags, ParamGroup, ParamMapping, ParamSteps, ParamWriteError,
+    ParameterInfo, PluginBus, PluginBuses, PluginClass, PluginDescriptor, PluginError, PluginId,
+    PluginParamRange, PluginPreset, PluginResult, PluginTail, PluginVersion, PluginWiring,
+    PresetError, PresetId, RenderModeSupport, Request, RescanScope, StateUse, WindowHandle, Wraps,
+    Writes, taken,
 };
 use tutti_units::Normalized;
 use tutti_units::ParamId;
@@ -359,10 +359,10 @@ impl Driven for AuLoaded {
             own_bypass: self.is_bypassed().is_ok().then_some(OwnBypass::Property),
             // A unit that does not implement the mapping family (most effects)
             // refuses the read and declares none.
-            // The plugin's own table: the unit's, less what the app wrote.
+            // The plugin's own table, which the unit applies.
             assignments: self
                 .parameter_midi_mappings()
-                .map(|table| crate::midi_map::declared(&self.app_midi_map.plugins_own(&table)))
+                .map(|table| crate::midi_map::declared(&table))
                 .unwrap_or_default(),
             // The unit routes its own table during render.
             assignments_applied: MidiMapApplied::Plugin,
@@ -496,24 +496,6 @@ impl Control for AuLoaded {
 
     fn info(&self) -> &PluginDescriptor {
         self.descriptor()
-    }
-
-    /// Writes the app's entries into the unit's own mapping table, which routes
-    /// them during render: [`Plugin`](MidiMapApplied::Plugin) when the unit takes
-    /// them, [`Host`](MidiMapApplied::Host) for a unit without the mapping family
-    /// (most effects), or when it refuses a write partway: its table is then put
-    /// back as it was, so no entry is applied twice. The plugin's declared entries
-    /// stay, and [`wiring`](Self::wiring) lists only them.
-    fn set_app_midi_map(
-        &mut self,
-        _main: MainThreadMarker,
-        app: &[MidiAssignment],
-    ) -> MidiMapApplied {
-        if self.write_app_midi_map(app) {
-            MidiMapApplied::Plugin
-        } else {
-            MidiMapApplied::Host
-        }
     }
 
     /// Every parameter the AU declares.

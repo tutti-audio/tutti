@@ -18,7 +18,7 @@ use tutti_units::{Bpm, ParamId, SampleRate, Samples};
 
 use super::client::PluginNode;
 use super::instance::Instance;
-use crate::{MidiMapSlot, client_over};
+use crate::{MidiTranslation, client_over};
 use tutti_rt::Mutex;
 
 const SR: SampleRate = SampleRate::SR_48K;
@@ -49,12 +49,12 @@ fn rig(
     FakePlugin,
     Direct<PluginNode<FakeLoaded>>,
     Arc<Mutex<Instance<FakeLoaded>>>,
-    MidiMapSlot,
+    MidiTranslation,
 ) {
     rig_answering(declared, MidiMapApplied::Host)
 }
 
-/// [`rig`], the plugin answering `applied` to the app's entries.
+/// [`rig`], the plugin's wiring saying `applied` applies its declared table.
 fn rig_answering(
     declared: &[MidiAssignment],
     applied: MidiMapApplied,
@@ -62,7 +62,7 @@ fn rig_answering(
     FakePlugin,
     Direct<PluginNode<FakeLoaded>>,
     Arc<Mutex<Instance<FakeLoaded>>>,
-    MidiMapSlot,
+    MidiTranslation,
 ) {
     let (fake, loaded) = FakePlugin::new();
     fake.declare(&[(LEVEL, false), (OTHER, false)]);
@@ -86,7 +86,7 @@ fn rig_answering(
     )
     .expect("the fake is narrow");
     let inner = Arc::clone(&client.inner);
-    let slot = client.midi_map();
+    let slot = client.midi_translation();
     let unit = Direct::new(client.bind(tempo()), SR, BLOCK);
     (fake, unit, inner, slot)
 }
@@ -149,26 +149,21 @@ fn a_declared_controller_moves_its_parameter_and_leaves_the_plugins_midi() {
     assert_eq!(midi_seen(&fake), 2, "the mod wheel and the note remain");
 }
 
-/// **An app entry from the handle's path replaces the declared one for its
-/// channel and message and the node follows from its next block**, and an entry
-/// answered by the plugin (an AU) is not translated by the node.
+/// **An app entry written to the translation replaces the declared one for its
+/// channel and message and the node follows from its next block**, and the
+/// declared one is the node's again once the app's entries are emptied.
 #[test]
-fn the_apps_entry_replaces_the_declared_one_unless_the_plugin_applies_it() {
+fn the_apps_entry_replaces_the_declared_one_from_the_next_block() {
     let (fake, mut unit, _inner, slot) = rig(&[cc74(LEVEL)]);
-    slot.hand_app(&[cc74(OTHER)], |_| MidiMapApplied::Host);
+    slot.write_app(&[cc74(OTHER)]);
     let word = u32::MAX;
     block(&mut unit, &[(0, cc(0, CCNumber::BRIGHTNESS, word))]);
     assert_eq!(params(&fake), [(OTHER, 1.0)]);
 
     fake.clear_calls();
-    slot.hand_app(&[cc74(OTHER)], |_| MidiMapApplied::Plugin);
+    slot.write_app(&[]);
     block(&mut unit, &[(0, cc(0, CCNumber::BRIGHTNESS, word))]);
-    assert_eq!(
-        params(&fake),
-        [(LEVEL, 1.0)],
-        "the app's entry is the plugin's, the declared one is still the host's"
-    );
-    assert_eq!(midi_seen(&fake), 0);
+    assert_eq!(params(&fake), [(LEVEL, 1.0)]);
 }
 
 /// **A plugin whose wiring says it applies its own declared table has it left to
@@ -201,30 +196,32 @@ fn a_redeclared_table_is_the_nodes_after_the_tick() {
     assert_eq!(params(&fake), [(OTHER, 1.0)]);
 }
 
-/// **The entries are handed to the plugin that is asked, and its answer is the one
-/// published**: through the plugin's own `Control`, as a fork does for its own
-/// instance, a plugin answering `Plugin` (an AU) is handed the entries and the
-/// node leaves them out of its table.
+/// **tutti.midimap.model#3 through the node: the unit's declared winner is left
+/// to the unit.** Declared (channel 0, CC74) to `LEVEL` and applied by the plugin
+/// (an AU), the app's (any channel, CC74) to `OTHER`: on channel 0 the node takes
+/// nothing and the message reaches the unit, on channel 1 it drives `OTHER`; with
+/// the declared table host-applied, channel 0 drives `LEVEL`.
+///
+/// Spec: tutti.midimap.model#3
 #[test]
-fn the_entries_are_handed_to_the_plugin_and_its_answer_is_published() {
-    let (fake, mut unit, inner, slot) = rig_answering(&[], MidiMapApplied::Plugin);
-    let main = main_thread();
-    let app = [cc74(OTHER)];
-    let answer = {
-        let mut instance = inner.lock();
-        let control = instance.control().expect("alive");
-        slot.hand_app(&app, |app| control.set_app_midi_map(main, app))
+fn a_declared_winner_the_unit_applies_reaches_the_unit_and_the_apps_entry_takes_the_rest() {
+    let any_channel_cc74 = MidiAssignment {
+        channel: None,
+        ..cc74(OTHER)
     };
-    assert_eq!(answer, MidiMapApplied::Plugin);
-    assert_eq!(
-        fake.app_midi_maps(),
-        [app.to_vec()],
-        "the plugin was handed them"
-    );
+    let (fake, mut unit, _inner, slot) = rig_answering(&[cc74(LEVEL)], MidiMapApplied::Plugin);
+    slot.write_app(&[any_channel_cc74]);
     block(&mut unit, &[(0, cc(0, CCNumber::BRIGHTNESS, u32::MAX))]);
-    assert!(
-        params(&fake).is_empty(),
-        "the unit applies them, not the node"
-    );
-    assert_eq!(midi_seen(&fake), 1);
+    assert!(params(&fake).is_empty(), "the unit's own row on channel 0");
+    assert_eq!(midi_seen(&fake), 1, "the message reaches the unit");
+
+    fake.clear_calls();
+    block(&mut unit, &[(0, cc(1, CCNumber::BRIGHTNESS, u32::MAX))]);
+    assert_eq!(params(&fake), [(OTHER, 1.0)]);
+    assert_eq!(midi_seen(&fake), 0);
+
+    let (fake, mut unit, _inner, slot) = rig(&[cc74(LEVEL)]);
+    slot.write_app(&[any_channel_cc74]);
+    block(&mut unit, &[(0, cc(0, CCNumber::BRIGHTNESS, u32::MAX))]);
+    assert_eq!(params(&fake), [(LEVEL, 1.0)], "a host-applied table wins");
 }

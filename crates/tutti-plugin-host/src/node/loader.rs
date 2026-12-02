@@ -11,6 +11,7 @@ use super::client::{Declared, InProcessClient, Reload};
 use super::control_backend::{ControlBackend, Reporting};
 use super::instance::Instance;
 use super::width_error::WidthError;
+use crate::MidiTranslation;
 use crate::PluginHandle;
 use crate::{ParameterChangeSink, PluginControls};
 use tutti_plugin_types::{
@@ -192,7 +193,7 @@ where
     };
     // A pump the node's rebinder runs reports through the handle's listeners too.
     client.reporting = Some(reporting.clone());
-    let (lost, midi_map, refused, host_edits) = {
+    let (lost, refused, host_edits) = {
         let mut instance = inner.lock();
         let refused = instance
             .control()
@@ -200,12 +201,7 @@ where
         let host_edits = instance
             .control()
             .and_then(|control| control.host_edits().cloned());
-        (
-            instance.lost_latch(),
-            instance.midi_map(),
-            refused,
-            host_edits,
-        )
+        (instance.lost_latch(), refused, host_edits)
     };
     let backend = Arc::new(ControlBackend {
         inner: Arc::clone(&inner),
@@ -224,8 +220,7 @@ where
     // reaches the very instance the node renders.
     let handle = PluginHandle::in_process(backend, descriptor, loaded, param_sink)
         .invalidate_sink(invalidate_sink)
-        .transport_sink(transport_sink)
-        .midi_map(midi_map);
+        .transport_sink(transport_sink);
 
     Ok((client, handle))
 }
@@ -381,7 +376,11 @@ where
         });
     }
     let declared = Declared::of(wiring)?;
-    let (inner, rt) = Instance::<L>::adopt(activation, prepare, wiring);
+    let midi_map = controls.as_ref().map_or_else(
+        || MidiTranslation::new(wiring),
+        |controls| controls.midi_translation().clone(),
+    );
+    let (inner, rt) = Instance::<L>::adopt(activation, prepare, wiring, midi_map);
     let client = InProcessClient::new(
         Arc::new(Mutex::new(inner)),
         rt,

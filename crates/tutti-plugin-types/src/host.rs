@@ -34,8 +34,8 @@ use crate::{
     PresetError, PresetId, ProcessContext, ProcessOutput, ProcessWake, SampleRate, Samples,
 };
 use crate::{
-    HostEdits, MidiAssignment, MidiMapApplied, ParamEdit, ParameterChanges, PluginLearnError,
-    bypass_parameter, bypass_value, is_bypassed,
+    HostEdits, ParamEdit, ParameterChanges, PluginLearnError, bypass_parameter, bypass_value,
+    is_bypassed,
 };
 use crate::{
     MainThreadMarker, ModeAnswer, ModeTold, Prepare, RenderMode, RenderModeSupport, Request,
@@ -495,26 +495,6 @@ pub trait Control: Driven + EditPasses + Writes + EditorWindow {
     ) -> Result<(), PushError> {
         let _ = (main, info);
         Ok(())
-    }
-
-    /// Hands the plugin the app's controller entries, replacing the set given
-    /// last (an empty `app` removes them), and says who applies them.
-    ///
-    /// The default keeps nothing and answers [`Host`](MidiMapApplied::Host): the
-    /// host's node translates each mapped message. A format whose plugin routes
-    /// MIDI to its own parameters (AU) writes the entries into its table, never
-    /// touching the entries the plugin declares, and answers
-    /// [`Plugin`](MidiMapApplied::Plugin). A unit that refuses a write partway
-    /// answers `Host` after putting its table back; if that fails too it still
-    /// answers `Host`, holds part of the set until the next call converges it,
-    /// and a mapped message can be applied twice in between.
-    fn set_app_midi_map(
-        &mut self,
-        main: MainThreadMarker,
-        app: &[MidiAssignment],
-    ) -> MidiMapApplied {
-        let _ = (main, app);
-        MidiMapApplied::Host
     }
 
     /// Arms (`true`) or disarms the plugin's own MIDI learn, where the plugin

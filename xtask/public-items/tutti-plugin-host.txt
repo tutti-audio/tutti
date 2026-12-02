@@ -35,7 +35,6 @@ fn control_handle::PluginHandle::load_preset
 fn control_handle::PluginHandle::load_state
 fn control_handle::PluginHandle::loaded
 fn control_handle::PluginHandle::log_lines_lost
-fn control_handle::PluginHandle::midi_map
 fn control_handle::PluginHandle::mirror_state
 fn control_handle::PluginHandle::name
 fn control_handle::PluginHandle::open_editor
@@ -56,7 +55,6 @@ fn control_handle::PluginHandle::refused_off_thread_calls
 fn control_handle::PluginHandle::save_state
 fn control_handle::PluginHandle::send_parameter
 fn control_handle::PluginHandle::server_pid
-fn control_handle::PluginHandle::set_app_midi_map
 fn control_handle::PluginHandle::set_automation_mode
 fn control_handle::PluginHandle::set_bypassed
 fn control_handle::PluginHandle::set_editor_scale
@@ -80,6 +78,7 @@ fn controls::NodeControls::harmony_dropped
 fn controls::NodeControls::has_meter
 fn controls::NodeControls::meter
 fn controls::NodeControls::midi_out_dropped
+fn controls::NodeControls::midi_translation
 fn controls::NodeControls::param_delivery
 fn controls::NodeControls::refused_settings
 fn controls::NodeControls::set_meter
@@ -124,15 +123,15 @@ fn liveness::Liveness::observe
 fn liveness::Liveness::verdict
 fn liveness::Liveness::window
 fn liveness::Liveness::with_window
-fn midi_map::MidiMapSlot::app
-fn midi_map::MidiMapSlot::hand_app
-fn midi_map::MidiMapSlot::new
-fn midi_map::MidiMapSlot::untranslatable
+fn midi_map::MidiTranslation::app
+fn midi_map::MidiTranslation::new
+fn midi_map::MidiTranslation::untranslatable
+fn midi_map::MidiTranslation::write_app
 fn node::client::InProcessClient::adopt_wait_switch
 fn node::client::InProcessClient::bind
 fn node::client::InProcessClient::go_offline
 fn node::client::InProcessClient::live_view
-fn node::client::InProcessClient::midi_map
+fn node::client::InProcessClient::midi_translation
 fn node::client::InProcessClient::report_settings_to
 fn node::client::InProcessClient::seed_delivery
 fn node::client::InProcessClient::set_render_mode
@@ -205,7 +204,7 @@ struct in_process_erased::InProcessRebuilt
 struct listeners::Listener
 struct listeners::Subscription
 struct liveness::Liveness
-struct midi_map::MidiMapSlot
+struct midi_map::MidiTranslation
 struct node::client::InProcessClient
 struct node::client::LiveView
 struct node::client::PluginNode

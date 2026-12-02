@@ -266,13 +266,13 @@ fn process_with_a_mapped_controller_does_not_allocate() {
         SampleRate::SR_48K,
     )
     .expect("load failed");
-    let main = main_thread();
     let entry = |param: u32| MidiAssignment {
         channel: None,
         source: MidiSource::ControlChange(U7::of(1)),
         param: ParamId::new(param),
     };
-    handle.set_app_midi_map(main, &[entry(1)]);
+    let translation = unit.midi_translation();
+    translation.write_app(&[entry(1)]);
     let mut unit = Direct::new(unit.bind(tutti_fixtures::tempo()), SampleRate::SR_48K, 64);
     let unit_in = unit
         .node
@@ -297,7 +297,7 @@ fn process_with_a_mapped_controller_does_not_allocate() {
     for i in 0..256 {
         if i % 64 == 0 {
             // A control-side publish between blocks: allocates there, not in a block.
-            handle.set_app_midi_map(main, &[entry(1)]);
+            translation.write_app(&[entry(1)]);
         }
         unit.events(unit_in, &[controller(i)]);
         unit.block();

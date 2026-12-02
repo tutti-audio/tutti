@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use tutti_graph::NodeKey;
-use tutti_plugin_host::{ParamReporter, PluginHandle, PluginParamValues};
+use tutti_plugin_host::{MidiTranslation, ParamReporter, PluginHandle, PluginParamValues};
 use tutti_plugin_types::{
     AutomationMode, MainThreadMarker, MidiAssignment, ParamAccess, ParamEdit, ParamMapping,
     ParamRole, ParamUnit, ParamWriteError, ParameterInfo, PlainMap, PlainUnit, TrackInfo,
@@ -894,46 +894,45 @@ impl From<MidiMap> for Vec<MidiAssignment> {
 }
 
 /// The app's MIDI map of a hosted plugin: the [`Slot`] of its
-/// [`PluginMidiMapTarget`].
+/// [`PluginMidiMapTarget`], the one wanted record.
 ///
-/// A write is held and owed to the plugin: the main thread's next
-/// [`Phase::Plugins`](crate::Phase::Plugins) delivers it, because only that
-/// thread may.
+/// A write is held and handed to the node's [`MidiTranslation`] at the call,
+/// which compiles and publishes it on the writing thread: the node translates it
+/// from its next block, with no update between.
 pub(crate) struct MidiMapSlot {
-    map: Mutex<MidiMap>,
-    owed: AtomicBool,
+    held: Mutex<Held>,
+}
+
+/// The map the app wants and the translation of the node that applies it.
+struct Held {
+    map: MidiMap,
+    translation: MidiTranslation,
 }
 
 impl MidiMapSlot {
-    /// A slot holding the empty map, which nothing is owed for.
-    pub(crate) fn new() -> Arc<Self> {
+    /// A slot holding the empty map, which `translation` (a plugin's node's, which
+    /// starts with no app entries) applies.
+    pub(crate) fn new(translation: MidiTranslation) -> Arc<Self> {
         Arc::new(Self {
-            map: Mutex::new(MidiMap::default()),
-            owed: AtomicBool::new(false),
+            held: Mutex::new(Held {
+                map: MidiMap::default(),
+                translation,
+            }),
         })
     }
 
-    /// Owes the held map to a plugin that has not been given it: an empty map
-    /// is what a new plugin starts with.
-    pub(crate) fn resend(&self) {
-        let owed = !self.map.lock().assignments.is_empty();
-        self.owed.store(owed, Ordering::Release);
-    }
-
-    /// Hands the plugin of `handle` the held map if it is owed, once.
-    pub(crate) fn deliver(&self, handle: &PluginHandle, main: MainThreadMarker) {
-        if self.owed.swap(false, Ordering::AcqRel) {
-            let map = self.map.lock().clone();
-            // Who applies the entries is the plugin host's node, which acts on
-            // the answer where the plugin's control gave it.
-            let _ = handle.set_app_midi_map(main, map.assignments());
-        }
+    /// Points the slot at `translation`, the node of an incoming plugin, and
+    /// writes it the held map once.
+    pub(crate) fn link(&self, translation: MidiTranslation) {
+        let mut held = self.held.lock();
+        translation.write_app(held.map.assignments());
+        held.translation = translation;
     }
 }
 
 impl Slot<MidiMap> for MidiMapSlot {
     fn load(&self) -> MidiMap {
-        self.map.lock().clone()
+        self.held.lock().map.clone()
     }
 
     fn check(&self, value: &MidiMap) -> Result<(), SetRefusal> {
@@ -941,8 +940,9 @@ impl Slot<MidiMap> for MidiMapSlot {
     }
 
     fn store(&self, value: &MidiMap) {
-        *self.map.lock() = value.clone();
-        self.owed.store(true, Ordering::Release);
+        let mut held = self.held.lock();
+        held.map = value.clone();
+        held.translation.write_app(value.assignments());
     }
 }
 
@@ -955,9 +955,10 @@ impl Slot<MidiMap> for MidiMapSlot {
 /// ([`PluginParamRefusal::UnknownParam`]; [`NotRead`](PluginParamRefusal::NotRead)
 /// before the listing is read) or two entries share a channel and source
 /// ([`PluginParamRefusal::DuplicateMidiEntry`]). The map is delivered to the
-/// plugin on the main thread by the next [`Session::update`](crate::Session::update)
-/// made there, once per write; a new plugin at the node is given the held map.
-/// The map is saved with the project's values.
+/// node's translation at the call and the node applies it from its next block, with
+/// no [`Session::update`](crate::Session::update) between, for every plugin format;
+/// a new plugin at the node is given the held map. The map is saved with the
+/// project's values.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct PluginMidiMapTarget(NodeKey);
 

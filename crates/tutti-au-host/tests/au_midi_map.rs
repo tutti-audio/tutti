@@ -574,52 +574,27 @@ fn set_replaces_the_whole_table() {
     );
 }
 
-/// `Control::set_app_midi_map` writes the app's entries into the unit's own
-/// table (`kAudioUnitProperty_AllParameterMIDIMappings`) beside the plugin's,
-/// and the plugin's own table, as `wiring` reads it, never lists them. An entry
-/// for a parameter the plugin maps replaces the plugin's for as long as it is
-/// there, and an empty set brings the plugin's back.
+/// The unit's own table is the plugin's declared table, and `wiring` says the
+/// unit applies it.
 #[test]
-fn the_apps_entries_are_written_into_the_units_table_beside_the_plugins() {
-    use tutti_plugin_types::{Control, Driven, MidiAssignment, MidiMapApplied, MidiSource};
+fn the_units_own_table_is_the_declared_table_and_the_unit_applies_it() {
+    use tutti_plugin_types::{Driven, MidiAssignment, MidiMapApplied, MidiSource};
     let _g = AU_LOCK.lock();
     let (unit, param) = IMPLEMENTERS[0];
     let mut au = unit.open(RATE, BLOCK);
     clear(&mut au);
-
-    let own = AuMidiMapping::control_change(param, 0, 74);
-    au.add_parameter_midi_mapping(&[own]).expect("seed");
-    let entry = |channel: u8, cc: u8, param: u32| MidiAssignment {
-        channel: MidiChannel::new(channel),
-        source: MidiSource::ControlChange(U7::of(cc)),
-        param: tutti_units::ParamId::new(param),
-    };
-    let extra = entry(2, 21, param + 1);
-    let over = entry(0, 22, param);
-    let table = |au: &Au| au.parameter_midi_mappings().expect("read the unit's table");
-    let same = |got: Vec<AuMidiMapping>, want: &[AuMidiMapping]| {
-        got.len() == want.len() && want.iter().all(|w| got.contains(w))
-    };
-    let extra_raw = AuMidiMapping::control_change(param + 1, 2, 21);
-    let over_raw = AuMidiMapping::control_change(param, 0, 22);
-    let declared = [entry(0, 74, param)];
-    let steps: [(&[MidiAssignment], Vec<AuMidiMapping>); 3] = [
-        (&[extra], vec![own, extra_raw]),
-        (&[extra, over], vec![extra_raw, over_raw]),
-        (&[], vec![own]),
-    ];
-    for (app, in_unit) in steps {
-        assert_eq!(
-            Control::set_app_midi_map(&mut *au, main_thread(), app),
-            MidiMapApplied::Plugin
-        );
-        assert!(same(table(&au), &in_unit), "{app:?}: the unit's table");
-        assert_eq!(
-            Driven::wiring(&*au, main_thread()).assignments,
-            declared,
-            "{app:?}: the plugin's own table"
-        );
-    }
+    au.add_parameter_midi_mapping(&[AuMidiMapping::control_change(param, 0, 74)])
+        .expect("seed");
+    let wiring = Driven::wiring(&*au, main_thread());
+    assert_eq!(
+        wiring.assignments,
+        [MidiAssignment {
+            channel: MidiChannel::new(0),
+            source: MidiSource::ControlChange(U7::of(74)),
+            param: tutti_units::ParamId::new(param),
+        }]
+    );
+    assert_eq!(wiring.assignments_applied, MidiMapApplied::Plugin);
 }
 
 /// Clearing the table works, and works *despite* the AU refusing an empty write.
