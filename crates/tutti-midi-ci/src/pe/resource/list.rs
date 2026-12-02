@@ -6,8 +6,8 @@ use super::fields::PeDataError;
 /// The Property Data of a Resource that is a list of entries: ChannelList
 /// (M2-105 §4.3), AllCtrlList (M2-117 §2), ChCtrlList (M2-117 §3), CtrlMapList
 /// (M2-117 §4), ProgramList (M2-107 §2.2), ModeList (M2-106 §2.2) and StateList
-/// (M2-111 §2.3). An entry type implements [`ListEntry`] for its element
-/// JSON.
+/// (M2-111 §2.3). The entry types of this crate decode and encode their
+/// element JSON for the list.
 #[derive(Clone, Debug, PartialEq)]
 pub struct EntryList<T>(Vec<T>);
 
