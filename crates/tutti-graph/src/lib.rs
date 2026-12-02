@@ -625,7 +625,7 @@
 //! once per block or segment ([`ramp_in`], [`fade_gains`],
 //! [`fade_in`]), so a param lane ([`ParamInput::frames`]), an edge weight's
 //! ramp, a mix and a crossfade all run in the graph's float. A param event's
-//! ramp, segment or offset is rendered in `f64`, from the unit's quantity and `u32`
+//! ramp or segment is rendered in `f64`, from the unit's quantity and `u32`
 //! frame counts, and crosses to `F` once per frame ([`control_in`]): a
 //! segment ten minutes long advances one frame per frame at its end in an
 //! `f32` graph as in an `f64` one, and a circular param (`Azimuth`) turns the
