@@ -331,6 +331,7 @@ fn buses_of(plugin: &[PluginBus]) -> Buses {
     let mut buses = Buses::NONE;
     for bus in plugin {
         let placed = bus.placement().copied();
+        // Never `None` for a width the plugin passed `check_width` with.
         let Some(topology) = placed.or_else(|| ChannelTopology::unassigned(bus.channels)) else {
             break;
         };

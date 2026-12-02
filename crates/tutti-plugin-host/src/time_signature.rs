@@ -64,17 +64,8 @@ impl PluginTimeSignature {
         self.0.reader()
     }
 
-    /// A reader registered on the node's cell, as the node's own is, so a
-    /// test of a host's sweep can hold a block's borrow across a clear.
-    /// Control thread: registering may allocate. Not API.
-    #[doc(hidden)]
-    pub fn probe_reader(&self) -> TimeSignatureSlotReader {
-        self.0.reader()
-    }
-
-    /// How many values the node's cell holds retired and not yet freed.
-    /// Control side. For a test of a host's sweep; not API.
-    #[doc(hidden)]
+    /// How many values the node's cell holds retired and not yet freed: the
+    /// reading of the publish cell's `retired_len`. Control side.
     pub fn retired_len(&self) -> usize {
         self.0.cell().retired_len()
     }
