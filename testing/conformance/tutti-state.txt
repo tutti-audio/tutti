@@ -1,0 +1,71 @@
+# tutti spec inventory: the numbered statements of docs/spec (01-fundamentals.md,
+# chapters/*.md, extensions/*.md), one row each. `cargo xtask
+# conformance-inventory tutti` regenerates the id, kind, section and facts
+# columns, the digest, and the maturity from the spec in the repo, and keeps
+# the hand columns by digest; a new row takes the side its id gives and the
+# statement's sentence as its paraphrase. `cargo xtask check-conformance` holds
+# the generated columns to the spec text. The grammar is docs/spec/appendix-a.md.
+#
+# Columns: id | side | maturity | kind | section | paraphrase | facts | na-kind | cite | digest
+# digest is the FNV-1a 64 of the row's sentence, whitespace normalised: the hand
+# columns follow it when the spec is edited. side `changed` is a row whose
+# sentence changed under hand columns: reread it and rewrite them.
+#
+# Ids: tutti.<id as the spec file writes it>, e.g. tutti.state.model#1 and
+# tutti.ext-clap-tuning.model#1 (the prose spelling tutti.ext.<format>.<name>
+# is not an id). side: host (the default), app, or format for a format
+# obligation (<chapter>.<format>#<n>, ext-<format>-..), which only that
+# format's contract run covers. facts: neg=1 for MUST NOT and SHOULD NOT,
+# hosting=1 or hosting=2 for a statement an operation block's tags put in
+# process or out of process only. A statement without hosting holds in both
+# hostings (fund.hosting#1). A retired statement has no row.
+tutti.state.model#1 | host | draft | required | 1. Model | A plugin's state is bytes the plugin owns, inside an envelope the host versions (`fund.state#1`, `#2`). Where a format has several state streams (VST3 component and controller), the envelope holds all of them; the spec sees one state. |  |  |  | 3cc84775f9060356
+tutti.state.model#2 | host | draft | required | 1. Model | Unapplied host writes have one reading, `pending`, beside the bytes; no envelope carries a second copy. |  |  |  | 4a6c714bc960eee9
+tutti.state.model#3 | host | draft | required | 1. Model | A state names the plugin it came from; loading it into another plugin is refused by name. A version is not part of that identity. |  |  |  | bae4f001d622c43b
+tutti.state.model#4 | host | draft | required | 1. Model | A state the host would carry past its size limit is refused before it is read, as a host limit (`fund.error#11`). |  |  |  | f30adcd05e1180ff
+tutti.state.model#5 | host | draft | required | 1. Model | A plugin with no state in its format has no state: `save` answers *declined*, and the host builds none from the parameters. |  |  |  | 21356a0f1307f9c7
+tutti.state.model#6 | host | draft | required | 1. Model | In VST2 a state is one program: its chunk where the plugin has chunks, else the values of the program, which a plugin without chunks keeps in every program. The bank state is **Missing**. |  |  |  | 70488919a7dae35e
+tutti.state.save#1 | host | draft | required | state.save | Never waits for a block; `pending` states what no block has applied (`fund.wanted#7`). |  |  |  | b3bd64907d0957de
+tutti.state.save#2 | host | draft | required | state.save | The context reaches the instance where the format has one; elsewhere the instance's one state is saved. |  |  |  | ac35720fa745ebf0
+tutti.state.save#3 | host | draft | required | state.save | Releasing the answer changes nothing in the instance. |  |  |  | b41ddacaa7841a7b
+tutti.state.save#4 | host | draft | required | state.save | The optional `meta` is the extension's `stream-meta` (`tutti.ext.vst3.stream-attributes`, `extensions/vst3-stream-attributes.md`, `ext-vst3-stream-attributes.model#4`); it names the preset a state is for, per call. It reaches the instance where the format has the extension; elsewhere it is not used. |  |  |  | ab1d7ca79fa4dd0c
+tutti.state.load#1 | host | draft | required | state.load | Ends the epoch: writes made before it are stale (`fund.wanted#6`). |  |  |  | fb45a0cb5b20c5e1
+tutti.state.load#2 | host | draft | required | state.load | After the instance takes the bytes, the host replays `pending` and re-reads the instance's parameter values, then completes the answer; a read after the answer sees the loaded epoch. |  |  |  | 0b2c2484198e22ea
+tutti.state.load#3 | host | draft | required | state.load | Releasing the answer does not stop the load. |  |  |  | 5cfd27f9121e068d
+tutti.state.load#4 | host | draft | required | state.load | The optional `meta` is the extension's `stream-meta`, as in `state.save#4`; it reaches the instance where the format has the extension; elsewhere it is not used. (`ext-vst3-stream-attributes.model#4`) |  |  |  | b20136e689aef127
+tutti.state.initial#1 | host | draft | required | state.initial | A load may carry an initial state; it is given to the instance before activation. An instance whose plugin refuses it loads at its defaults, and the load's result says so; nothing is replayed then. |  |  |  | 40dcd4a555472ef8
+tutti.state.duplicate#1 | host | draft | required | state.duplicate | Captures what a new instance needs to continue as this one: the state in the `duplicate` context, the current preset, the render mode, and the unapplied writes. |  |  |  | d7a5c6a21cfd3cfe
+tutti.state.duplicate#2 | host | draft | required | state.duplicate | From the capture's start until the state answers, host writes made after the start are held: they reach neither the captured state nor the plugin, and are delivered after. A write applied before the start is in the state; one made before it but not applied is in `pending`. |  |  |  | 86c814e4ca6e4473
+tutti.state.duplicate#3 | host | draft | required | state.duplicate | Never blocks; a failure says whether the plugin answered or could not be reached. |  |  |  | 273adb069846d719
+tutti.state.duplicate#4 | host | draft | required | state.duplicate | A duplicate carries no live DSP state (voices, tails) and no live MIDI. |  |  |  | 0a69d3d2cfd4e275
+tutti.state.duplicate#5 | host | draft | required | state.duplicate | Releasing the answer ends the hold; the writes held since the start are delivered. |  |  |  | 5ba93183a938657a
+tutti.state.last#1 | host | draft | required | state.last | The host keeps the last state an instance saved (by the app's save, or by the host's own capture at a period the app sets, off by default) and answers it for a lost instance, with the time it was taken; the read is allowed when the instance is `lost` (`life.lost#1`). A reload may be given it (`load.reload#2`). |  |  |  | 61a15b96df9f1797
+tutti.state.presets#1 | host | draft | required | 3. Presets facet | A listed preset loads only into the instance that listed it; another instance's listing is refused by name. |  |  |  | 73d13ccd068de965
+tutti.state.presets#2 | host | draft | required | 3. Presets facet | A preset load ends the epoch and replays as `state.load#1`-`#2`. |  |  |  | c1bb4a94e76a9323
+tutti.state.presets#3 | host | draft | required | 3. Presets facet | `current` answers a preset, none selected, or that the plugin cannot say; a lost instance is the error, not an absent preset. |  |  |  | cb9c451b7c198b6c
+tutti.state.presets#4 | host | draft | required | 3. Presets facet | Format preset files are converted by the host from and to bytes; the app reads and writes the files. `from-file-bytes` and `to-file-bytes` are facets where the format defines a preset file. |  |  |  | 12e3a1d3d04ccd1f
+tutti.state.presets#5 | host | draft | required | 3. Presets facet | Load by location is offered where the format loads presets from a location (CLAP). |  |  |  | 3d2298e34f4a5645
+tutti.state.presets#6 | host | draft | required | 3. Presets facet | Releasing the answer of any presets call changes nothing in the instance beyond what the call had already done. |  |  |  | 1a26778daea43db5
+tutti.state.notice#1 | host | draft |  | 4. Notices and counters | `state.dirty` / the plugin's state changed and should be saved / coalesced level |  |  |  | 13f13ba6c9d61162
+tutti.state.notice#2 | host | draft |  | 4. Notices and counters | `state.preset-changed` / the plugin loaded a preset by itself / ordered |  |  |  | 76ccdd224071366a
+tutti.state.notice#3 | host | draft |  | 4. Notices and counters | `state.presets-changed` / the preset list changed / coalesced level |  |  |  | a02e9ed8f22aea90
+tutti.state.notice#4 | host | draft | required | 4. Notices and counters | The host raises `state.dirty` when the format tells it the state changed and should be saved, `state.preset-changed` once it has re-read the current preset after the plugin loaded a preset by itself, and `state.presets-changed` after it has re-read the preset list the plugin said changed; a format row marked **Missing** or N/A in §6 raises none. |  |  |  | 4aadacc4559c8b40
+tutti.state.hosting#1 | host | draft | required | 5. Hosting | Out of process, state crosses beside its message in a shared memory region the receiver checks before reading, never in a message; its length is checked before it is read. |  |  |  | 778ce09e75de08fe
+tutti.state.clap#1 | format | draft | required | CLAP | The host's stream answers the number of bytes it actually read or wrote, which may be fewer than asked. (stream.h) |  |  |  | 8d55c428c797596d
+tutti.state.clap#2 | format | draft | required | CLAP | A read at the end of the state answers 0, and a failed read or write answers -1. (stream.h) |  |  |  | 379df9785d5ce7a8
+tutti.state.vst3#1 | format | draft | required | VST3 | The component's stream goes to the component. (ivstcomponent.h) |  |  |  | b637749cb53978ae
+tutti.state.vst3#2 | format | draft | required | VST3 | The component's state is given to the controller as component state. (ivsteditcontroller.h) |  |  |  | 49390fec7d48efc8
+tutti.state.vst3#3 | format | draft | required | VST3 | The controller's own stream goes to the controller. (ivsteditcontroller.h) |  |  |  | d3490758e28f8321
+tutti.state.vst3#4 | format | draft | required | VST3 | The component's save and load are legal in every stage from initialized to processing. (ivstcomponent.h) |  |  |  | 650546fcfd9cf670
+tutti.state.vst3#5 | format | draft | required | VST3 | A state stream has one position for reading and writing. (ibstream.h) |  |  |  | ae130edd53da6b32
+tutti.state.vst3#6 | format | draft | required | VST3 | A read answers in `numBytesRead` and a write in `numBytesWritten` how many bytes moved; `seek` takes `kIBSeekSet`, `kIBSeekCur` or `kIBSeekEnd` and answers the new position; `tell` answers the current position. (ibstream.h) |  |  |  | 69ddf7d64b66288f
+tutti.state.au#1 | format | draft | required | AU | After the host sets the class info it notifies the parameter listeners. (AudioUnitProperties.h) |  |  |  | 6def959b9d019d87
+tutti.state.au#2 | format | draft | required | AU | A document state is tried first; where the unit has none or refuses it, the plain class info is used. (AudioUnitProperties.h) |  |  |  | b49812e2ab578856
+tutti.state.vst2#1 | format | draft | required | VST2 | A chunk is addressed by index: 0 is the bank and 1 is the program. (aeffect.h) |  |  |  | 3db03e9a8ecfb14e
+tutti.state.amb#1 | host | draft | required | 8. Format text is ambiguous or silent | *CLAP.* Which state context equals a plain `state.save`: the header names the contexts and none as the plain one. The host's plain save is the project context. |  |  |  | 9dc823dfa013cd7e
+tutti.state.amb#2 | host | draft | required | 8. Format text is ambiguous or silent | *VST3.* Whether the controller is given the component's stream from its start: the header says only that the controller "receives the component state". The host gives it a fresh stream of the same bytes from the start. (practice, not in the header) |  |  |  | 2ecc992871108de8
+tutti.state.amb#3 | host | draft | required | 8. Format text is ambiguous or silent | *AU.* What the host re-reads after a state load: the header names the parameter listeners only. The host also re-reads latency, tail and the parameter list. (practice, not in the header) |  |  |  | 2da8fafe893353f4
+tutti.state.amb#4 | host | draft | required | 8. Format text is ambiguous or silent | *VST2.* Chunk pointer validity: the header does not say how long the pointer `effGetChunk` returns stays valid. The host copies it before the next call. (practice, not in the header) |  |  |  | d1a1cd2b41cd8940
+tutti.state.amb#5 | host | draft | required | 8. Format text is ambiguous or silent | *VST3.* A read of fewer bytes than asked, and a read at the end: the header gives the result fields and no result code. The host's stream answers `kResultOk` with `numBytesRead` the bytes moved, 0 at the end, as CLAP's stream does (`state.clap#2`). (practice, not in the header) |  |  |  | 17c547c7ab1f7315
+tutti.state.amb#6 | host | draft | required | 8. Format text is ambiguous or silent | *VST3.* A write past the end of a state stream: the header gives no result code. The host's stream extends and answers `kResultOk` with `numBytesWritten` the bytes written. (practice, not in the header) |  |  |  | 09c785f7a26976a2
+tutti.state.amb#7 | host | draft | required | 8. Format text is ambiguous or silent | *VST3.* The position of a fresh state stream: the header does not say. The stream of each of the two halves (`state.vst3#1`, `#3`) is its own and starts at position 0. (practice, not in the header) |  |  |  | 16db9b7a2470fea5

@@ -1,0 +1,72 @@
+# tutti spec inventory: the numbered statements of docs/spec (01-fundamentals.md,
+# chapters/*.md, extensions/*.md), one row each. `cargo xtask
+# conformance-inventory tutti` regenerates the id, kind, section and facts
+# columns, the digest, and the maturity from the spec in the repo, and keeps
+# the hand columns by digest; a new row takes the side its id gives and the
+# statement's sentence as its paraphrase. `cargo xtask check-conformance` holds
+# the generated columns to the spec text. The grammar is docs/spec/appendix-a.md.
+#
+# Columns: id | side | maturity | kind | section | paraphrase | facts | na-kind | cite | digest
+# digest is the FNV-1a 64 of the row's sentence, whitespace normalised: the hand
+# columns follow it when the spec is edited. side `changed` is a row whose
+# sentence changed under hand columns: reread it and rewrite them.
+#
+# Ids: tutti.<id as the spec file writes it>, e.g. tutti.state.model#1 and
+# tutti.ext-clap-tuning.model#1 (the prose spelling tutti.ext.<format>.<name>
+# is not an id). side: host (the default), app, or format for a format
+# obligation (<chapter>.<format>#<n>, ext-<format>-..), which only that
+# format's contract run covers. facts: neg=1 for MUST NOT and SHOULD NOT,
+# hosting=1 or hosting=2 for a statement an operation block's tags put in
+# process or out of process only. A statement without hosting holds in both
+# hostings (fund.hosting#1). A retired statement has no row.
+tutti.services.pump#1 | host | draft | required | 1. The main pump | A plugin's request for main-thread service (a callback, a timer, a watched descriptor, idle) is recorded without waiting, from any thread it may come from, and served on `main` by the host's pump. |  |  |  | 152c3931a638d6da
+tutti.services.pump#2 | host | draft | required | 1. The main pump | Every instance is serviced, with or without an open editor, in both hostings. |  |  |  | d1dab0c90d545e50
+tutti.services.pump#3 | host | draft | required | 1. The main pump | Requests of one kind coalesce. A timer fires once when at least one period has elapsed, not once per missed period; a descriptor is level-triggered. |  |  |  | dd48ce22c3942740
+tutti.services.pump#4 | host | draft | required | 1. The main pump | In process, the app runs the pump; out of process, the server runs it. The host serves a request as soon as practicable, usually in the next main-thread slice. A figure in a format header (CLAP's `request_callback`: "typically within 33ms / 30hz") is typical and not a bound a plugin may rely on: under load the wait may be much longer. (host.h) |  |  |  | 7f18eabb04501c5b
+tutti.services.pump#5 | host | draft | required | 1. The main pump | Work the host itself defers to `main` is held in a capacity fixed at load and counted in `services.deferred-dropped` when refused; an app that never pumps cannot grow it without limit. |  |  |  | 4ad11cef1d007a3c
+tutti.services.pump#6 | host | draft | required | 1. The main pump | A timer whose period is 33 ms or longer is never lengthened; a shorter one may be. (timer-support.h) |  |  |  | ec970c8aae601289
+tutti.services.thread#1 | host | draft | required | 2. Fixed answers | Thread identification: a thread holding an instance's audio claim is the audio thread and not the main thread, whatever the OS calls it. |  |  |  | 91b969e053859581
+tutti.services.log#1 | host | draft | required | 2. Fixed answers | Log lines are kept in a capacity fixed at load and counted in `services.log-lost` when lost; none is written from `audio`. |  |  |  | 719936c3934bf4b0
+tutti.services.absent#1 | host | draft | required | 2. Fixed answers | A service the host does not provide answers the format's "not available"; it is never a stub that pretends. |  |  |  | 88cde6bc8ed392e9
+tutti.services.identity#1 | host | draft | required | 3. Values from the app | Host identity is given when the host is created and never blank; unset, it is the host implementation's own. Each format is given the fields it carries. |  |  |  | fadbc0e9e252681f
+tutti.services.track#1 | host | draft | required | 3. Values from the app | Track info is a per-instance level with wanted and applied; absent fields are told as unknown. |  |  |  | e5e32eb797b7888b
+tutti.services.track#2 | host | draft | required | 3. Values from the app | Track info is applied after the format's call, made on `main`, returns. |  |  |  | 17df1330470018fd
+tutti.services.pool#1 | host | draft | required | 4. Thread pool (`tutti.ext.clap.thread-pool`) | A plugin's tasks run on the render's own helpers with the caller taking part; the request returns when no participant is inside the job. |  |  |  | a64406bc29ce72e8
+tutti.services.pool#2 | host | draft | required | 4. Thread pool (`tutti.ext.clap.thread-pool`) | Refused, with nothing run: outside the instance's `process`, for another instance, or when no helper is free. Never queued, never waited for. |  |  |  | 306be7023f7f60da
+tutti.services.pool#3 | host | draft | required | 4. Thread pool (`tutti.ext.clap.thread-pool`) | The same in both hostings. |  |  |  | c0029af2ff1497ab
+tutti.services.pool#4 | host | draft | required | 4. Thread pool (`tutti.ext.clap.thread-pool`) | A request is also refused, with nothing run, while another request of the instance is running (the header: it "can't be called concurrently"). |  |  |  | 7139471b171c01be
+tutti.services.pool#5 | host | draft | required | 4. Thread pool (`tutti.ext.clap.thread-pool`) | A request is also refused, with nothing run, when it is made from inside a task of the pool (the header: it can't be called "from the thread pool"). |  |  |  | 0cea5f477098bffe
+tutti.services.hosting#1 | host | draft | required | 5a. Hosting | The services are the same in both hostings (`fund.hosting#2`); what differs is who runs the pump (`services.pump#4`) and where the plugin's tasks run (`services.pool#1`). Out of process the server answers a plugin's service call itself, in its own contexts (`fund.context#5`). |  |  |  | 9a274833b3bb53f7
+tutti.services.clap#1 | format | draft | required | CLAP | The host answers an extension by its stable id and by its compatibility id alike. (audio-ports-activation.h) |  |  |  | 553d5409710a26b0
+tutti.services.clap#2 | format | draft | required | CLAP | The host's answer to whether a rescan flag is supported is true only for a flag it handles when a plugin asks for that rescan. (audio-ports.h) |  |  |  | de59041a8f485da9
+tutti.services.clap#3 | format | draft | required | CLAP | The dialects the host reports for note ports are the dialects it speaks. (note-ports.h) |  |  |  | ef88054a9cd9e9a6
+tutti.services.clap#4 | format | draft | required | CLAP | A host callback a CLAP plugin makes is allowed in the context its header tags it with (`fund.context#9`): `get_extension`, `request_restart`, `request_process`, `request_callback`, `log`, `is_main_thread` and `is_audio_thread` from any thread (`[thread-safe]`); the timer, file-descriptor and track-info calls on `main`; and `request_exec` of the thread pool on `audio`. (host.h, log.h, thread-check.h, timer-support.h, posix-fd-support.h, track-info.h, thread-pool.h) |  |  |  | 5b5e8cfb06c6f9fc
+tutti.services.vst3#1 | format | draft | required | VST3 | The host's answer to whether an interface is supported is truthful: it says yes for an interface it supports or uses. (ivstpluginterfacesupport.h) |  |  |  | 7293e90cec0f030a
+tutti.services.vst3#2 | format | draft | required | VST3 | The host's instance factory creates messages, and a message gives its attribute list. (ivsthostapplication.h, ivstmessage.h) |  |  |  | e3ec3f43e050f81b
+tutti.services.vst3#3 | format | draft | required | VST3 | The run loop is available to a plugin before any editor exists. (iplugview.h) |  |  |  | b4ed62d0b4d4653e
+tutti.services.vst3#4 | format | draft | required | VST3 | The context the host passes to a component's and to a controller's `initialize` is not null and implements `IHostApplication`; the same context answers `IPlugInterfaceSupport` as `services.vst3#1` says; on Linux the context given to `IPluginFactory3::setHostContext` provides the run loop. (ipluginbase.h, ivstpluginterfacesupport.h, iplugview.h) |  |  |  | 8afd3948bfa88bca
+tutti.services.vst3#5 | format | draft | required | VST3 | A host object answers `queryInterface` with `kResultOk` and a counted reference for an interface it implements, and `kNoInterface` for one it does not. (funknown.h) |  |  |  | e5195968f4a2dd5d
+tutti.services.vst2#1 | format | draft | required | VST2 | A host `canDo` answer of yes is given only for a behaviour the host implements. (aeffectx.h) |  |  |  | e559cae1677f6e73
+tutti.services.vst2#2 | format | draft | required | VST2 | The host's input and output latency answers are in audio samples. (aeffectx.h) |  |  |  | dc59ad948ba6b370
+tutti.services.vst2#3 | format | draft | required | VST2 | The answer to `audioMasterGetCurrentProcessLevel` follows the thread that asks: user (1) for a call from `main`, realtime (2) for a call from the thread holding the audio claim in a realtime render, offline (4) for that thread in an offline render; sequencer (3) is **Missing**. (aeffectx.h) |  |  |  | 2e15f2435c55af5f
+tutti.services.vst2#4 | format | draft | required | VST2 | A string asked with `audioMasterCanDo` that has no row `services.cando` is answered 0, "don't know". (aeffectx.h) |  |  |  | fadd42555b00c3e2
+tutti.services.amb#1 | host | draft | required | 7. Format text is ambiguous or silent | *VST2.* What figure the host answers to a latency question: the header gives the unit, audio samples, and no figure. The host's answer is the stream's latency, or 0 named as unknown. (practice, not in the header) |  |  |  | 46735b07258f819a
+tutti.services.amb#2 | host | draft | required | 7. Format text is ambiguous or silent | *VST2.* Which strings the host answers yes to `audioMasterCanDo`: neither header lists them. The host answers the strings of the table below and every other string 0, "don't know" (`services.vst2#4`, `services.cando#1`-`#14`). (practice, not in the header) |  |  |  | ef0ffd025e85247e
+tutti.services.amb#3 | host | draft | required | 7. Format text is ambiguous or silent | *VST2.* Which side the strings `sendVstEvents`, `sendVstMidiEvent`, `receiveVstEvents` and `receiveVstMidiEvent` name when the host answers them: `aeffectx.h` holds no `canDo` string table, and its only mention (`audioMasterProcessEvents`, "@see AudioEffectX::sendVstEventsToHost") does not say whether `sendVst*` is the plugin sending to the host or the host sending to the plugin. The table answers 1 to both pairs, so the direction does not change an answer; it is unverified. (practice, not in the header) |  |  |  | 38ae5fd9f74b6149
+tutti.services.cando#1 | host | draft |  | 7. Format text is ambiguous or silent | `sendVstEvents` / 1 / the host's MIDI exchange with the plugin (`notes.deliver#1`, `notes.output#1`; `services.amb#3`) |  |  |  | ebc4327862ff1767
+tutti.services.cando#2 | host | draft |  | 7. Format text is ambiguous or silent | `sendVstMidiEvent` / 1 / the same |  |  |  | d46d09e7821784cf
+tutti.services.cando#3 | host | draft |  | 7. Format text is ambiguous or silent | `sendVstTimeInfo` / 1 / the time info the host fills (`transport.vst2#1`) |  |  |  | b8383c6496be7c76
+tutti.services.cando#4 | host | draft |  | 7. Format text is ambiguous or silent | `sizeWindow` / 1 / the size request (`editor.request#1`) |  |  |  | 35cc53da3cd9b17b
+tutti.services.cando#5 | host | draft |  | 7. Format text is ambiguous or silent | `openFileSelector` / -1 with no handler set / `ext-vst2-file-selector.deliver#7` |  |  |  | 8ecb60baabf4aca2
+tutti.services.cando#6 | host | draft |  | 7. Format text is ambiguous or silent | `closeFileSelector` / -1 with no handler set / `ext-vst2-file-selector.deliver#7` |  |  |  | 0e0d24898f9cba18
+tutti.services.cando#7 | host | draft |  | 7. Format text is ambiguous or silent | `receiveVstEvents` / 1 / the same exchange (`services.amb#3`) |  |  |  | f57a2a22907b817e
+tutti.services.cando#8 | host | draft |  | 7. Format text is ambiguous or silent | `receiveVstMidiEvent` / 1 / the same |  |  |  | 2d40d313dc5a0716
+tutti.services.cando#9 | host | draft |  | 7. Format text is ambiguous or silent | `receiveVstSysexEvent` / 1 / a system-exclusive event the plugin emits (`notes.output#1`) |  |  |  | cbd261e981d53954
+tutti.services.cando#10 | host | draft |  | 7. Format text is ambiguous or silent | `supportShell` / 1 / shell sub-plugins (`loading.md` §6, row "several per file") |  |  |  | 313bc5ddddeb3f4c
+tutti.services.cando#11 | host | draft |  | 7. Format text is ambiguous or silent | `shellCategory` / 1 / the current id (`load.id#1`) |  |  |  | 0ba006b842432775
+tutti.services.cando#12 | host | draft |  | 7. Format text is ambiguous or silent | `acceptIOChanges` / 1 / `audioMasterIOChanged` (`ports.change#1`) |  |  |  | dac6141860fe3b4a
+tutti.services.cando#13 | host | draft |  | 7. Format text is ambiguous or silent | `startStopProcess` / 1 / `effStartProcess`, `effStopProcess` (`life.activate#3`, `fund.lifecycle#9`) |  |  |  | a0963e6f5adb2b4a
+tutti.services.cando#14 | host | draft |  | 7. Format text is ambiguous or silent | `supplyIdle` / -1 / `audioMasterIdle` is not served (Appendix C) |  |  |  | 231dcd410ca10113
+tutti.services.counter#1 | host | draft |  | 8. Notices and counters | `services.deferred-dropped` / host work deferred to `main` and refused at the bound (`services.pump#5`) |  |  |  | d9ad79aa9190810d
+tutti.services.counter#2 | host | draft |  | 8. Notices and counters | `services.log-lost` / log lines lost (`services.log#1`) |  |  |  | 1c5118fd97e42b94
+tutti.services.counter#3 | host | draft |  | 8. Notices and counters | `services.pool-refused` / thread-pool requests refused (`services.pool#2`, `#4`, `#5`) |  |  |  | f8d6f1eca3afd588

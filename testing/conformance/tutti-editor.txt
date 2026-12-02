@@ -1,0 +1,64 @@
+# tutti spec inventory: the numbered statements of docs/spec (01-fundamentals.md,
+# chapters/*.md, extensions/*.md), one row each. `cargo xtask
+# conformance-inventory tutti` regenerates the id, kind, section and facts
+# columns, the digest, and the maturity from the spec in the repo, and keeps
+# the hand columns by digest; a new row takes the side its id gives and the
+# statement's sentence as its paraphrase. `cargo xtask check-conformance` holds
+# the generated columns to the spec text. The grammar is docs/spec/appendix-a.md.
+#
+# Columns: id | side | maturity | kind | section | paraphrase | facts | na-kind | cite | digest
+# digest is the FNV-1a 64 of the row's sentence, whitespace normalised: the hand
+# columns follow it when the spec is edited. side `changed` is a row whose
+# sentence changed under hand columns: reread it and rewrite them.
+#
+# Ids: tutti.<id as the spec file writes it>, e.g. tutti.state.model#1 and
+# tutti.ext-clap-tuning.model#1 (the prose spelling tutti.ext.<format>.<name>
+# is not an id). side: host (the default), app, or format for a format
+# obligation (<chapter>.<format>#<n>, ext-<format>-..), which only that
+# format's contract run covers. facts: neg=1 for MUST NOT and SHOULD NOT,
+# hosting=1 or hosting=2 for a statement an operation block's tags put in
+# process or out of process only. A statement without hosting holds in both
+# hostings (fund.hosting#1). A retired statement has no row.
+tutti.editor.model#1 | host | draft | required | 1. Model | Embedded and floating are two presence facets of the plugin and two window APIs of the one `editor.open`; an instance may offer either, both or none, and the app chooses when both exist. |  |  |  | 22bc34f869819fb5
+tutti.editor.model#2 | host | draft | required | 1. Model | Presence at description is advisory (`unknown` where the catalog did not instantiate); at load the host learns it authoritatively and keeps it. |  |  |  | ecc0fe09c0d0254f
+tutti.editor.model#3 | host | draft | required | 1. Model | Scale, resize and keys are facets of an opened embedded editor (`fund.capability#14`). |  |  |  | c05d53156258b426
+tutti.editor.model#4 | host | draft | required | 1. Model | Every editor operation runs on `main`. |  |  |  | 2056d63f6d1a21a8
+tutti.editor.model#5 | host | draft | required | 1. Model | At most one editor of an instance is open at a time; opening another is refused by name. |  |  |  | a0fd89fb73ac1684
+tutti.editor.open#1 | host | draft | required | editor.open | The open is an answer; the calling thread never waits (`fund.wait#1`). |  |  |  | e445a8069ef61d1e
+tutti.editor.open#2 | host | draft | required | editor.open | An embedded open attaches the plugin's view to `parent`; a floating open asks the plugin to show its own window, owned by `owner` where the OS and format allow. |  |  |  | 3d28c6c24d6c3fdf
+tutti.editor.open#3 | host | draft | required | editor.open | The editor is always the instance that processes the audio: no copy is made. |  |  |  | 178808139d63b9d8
+tutti.editor.open#4 | host | draft | required | editor.open | A refusal names its cause (no such window API, the plugin refused, the instance lost, already open); no catch-all. |  |  |  | 40347cae82ad40ab
+tutti.editor.open#5 | host | draft | required | editor.open | Releasing the answer before it completes closes the editor if it opened. |  |  |  | dfcae28a23cb8296
+tutti.editor.open#6 | host | draft | required | editor.open | `editor.open` takes one window API choice (`open-api`). For a CLAP instance whose plugin declares the window API `webview` (`editor` §6, row "window APIs"), `webview` is one arm: it takes no window handle and its result is the `webview` facet of `tutti.ext.clap.webview` (`extensions/clap-webview.md`, `ext-clap-webview.model#7`) instead of an editor window. For any other instance or window API the arm is absent and the open is refused by name (`editor.open#4`). |  |  |  | f831479216b6c800
+tutti.editor.close#1 | host | draft | required | editor.close | Closing detaches and destroys the plugin's view; completing the answer means it is gone. Releasing an opened editor closes it. |  |  |  | 091f454dc6dc6ed5
+tutti.editor.close#2 | host | draft | required | editor.close | The app closes an embedded editor before it destroys the parent window; the host cannot check this. |  |  |  | a2e3ec7e02ed5f89
+tutti.editor.close#3 | host | draft | required | editor.close | A close by release is carried out on `main`. |  |  |  | 8a7b6f6197392a94
+tutti.editor.request#1 | host | draft | required | editor.request | A plugin's size request is answered at the call, without waiting for the app. |  |  |  | f72f7847175d67a4
+tutti.editor.request#2 | host | draft | required | editor.request | The answer is *accepted* when the app's parent can take the size, and otherwise *rejected* with the size that stands. The app states at open whether its parent follows requests, and its limits (`follows`: none, or `size-limits`). |  |  |  | 8f6ce1586abc52e8
+tutti.editor.request#3 | host | draft | required | editor.request | After accepting, the host applies the size before the request returns where the format requires it; the mapping row says where. |  |  |  | c3ccc8816d96c7cd
+tutti.editor.request#4 | host | draft | required | editor.request | The app is told afterwards by the notice `editor.requested-size`, with the size asked and the answer given. |  |  |  | 1ad273c7e3058805
+tutti.editor.resize#1 | host | draft | required | editor.resize, editor.scale, editor.keys | `resize` offers the plugin's hints (resizable per axis, aspect) and a host-initiated size the plugin may adjust; the answer is the size it took. |  |  |  | ac8d88d2de6f90d7
+tutti.editor.scale#1 | host | draft | required | editor.resize, editor.scale, editor.keys | `scale` tells the content scale of the parent window. |  |  |  | 4d6e0258c5ae791d
+tutti.editor.keys#1 | host | draft | required | editor.resize, editor.scale, editor.keys | `keys` forwards a key event and answers whether the plugin used it. |  |  |  | 55a6b78c184e4d8c
+tutti.editor.notice#1 | host | draft |  | 3. Notices and counters | `editor.requested-size` / the plugin asked to be resized and the host answered (`editor.request#1`); carries the size asked and the answer / coalesced level (latest wins) |  |  |  | 075a0d742524944e
+tutti.editor.notice#2 | host | draft |  | 3. Notices and counters | `editor.closed` / the plugin closed its own window, or the host closed the editor because the instance was lost; carries the reason / ordered |  |  |  | c5f1cfa06cb81e55
+tutti.editor.notice#3 | host | draft | required | 3. Notices and counters | The host raises `editor.closed` when the plugin closes its own window (CLAP `closed` from the plugin) or when the instance is lost, carrying the reason. |  |  |  | d371e3656c107281
+tutti.editor.service#1 | host | draft | required | 4. Servicing | The host services an open editor's timers, file descriptors and idle calls on `main` within the main pump; the app calls nothing per editor (a VST2 editor's idle call is `editor.amb#4`). |  |  |  | 95bdf70a604d3400
+tutti.editor.hosting#1 | host | draft | required | 5. Hosting | Out of process, the server shows the real instance's editor in a window it owns, or the plugin's own floating window. |  |  |  | f9d27c75a21e6f1f
+tutti.editor.hosting#2 | host | draft | required | 5. Hosting | Embedded out of process is offered only where the OS embeds a window of another process (X11; Windows child windows); elsewhere `embedded-editor` is absent in that hosting as `not-expressible` and the editor opens as a server-owned top-level window, owned by the app's window where the OS allows. This is a stated hosting difference (`fund.hosting#2`). |  |  |  | 579b5eb36df8db10
+tutti.editor.hosting#3 | host | draft | required | 5. Hosting | Where the OS cannot embed across processes, an out-of-process instance has the `floating-editor` facet for every format: the window is the server's own, holding the plugin's view. The app may give it a position and an owner window where the OS allows. This is a hosting difference in which facets exist (`fund.hosting#2`). |  |  |  | 6277027336fbf38b
+tutti.editor.clap#1 | format | draft | required | CLAP | A request made from a thread other than `main` is answered as acknowledged; where it cannot be satisfied the host calls `set_size` to revert it. (gui.h) |  |  |  | d1cf61e2d1cf3b75
+tutti.editor.clap#2 | format | draft | required | CLAP | An embedded editor is shown in the header's order: `is_api_supported`, `create`, `set_scale` (physical-pixel APIs), `can_resize`, `set_size` where the plugin is resizable and a size is known, else `get_size`, `set_parent`, `show`; a floating editor calls `set_transient` and `suggest_title` after `create` instead; `get_size` is asked only after `create`; `destroy` ends it. (gui.h) |  |  |  | 8b9aa553613c922a
+tutti.editor.clap#3 | format | draft | required | CLAP | When the plugin reports `closed` with `was_destroyed` true, the host calls `destroy` on `main`; the report may arrive from any thread. (gui.h) |  |  |  | e266298c5b22cceb
+tutti.editor.clap#4 | format | draft | required | CLAP | A size is physical pixels for `win32`, `x11` and `wayland` and logical for `cocoa` and `uikit`; for a logical API the host does not call `set_scale`. (gui.h) |  |  |  | b981a22a223ece0d
+tutti.editor.clap#5 | format | draft | required | CLAP | An X11 parent is a window that supports XEmbed. (gui.h) |  |  |  | 88276b9c28102a77
+tutti.editor.vst3#1 | format | draft | required | VST3 | The content scale factor may be set before or after the view is attached, and again whenever the scale changes while it is attached. (iplugviewcontentscalesupport.h) |  |  |  | bdfec65361db1ed0
+tutti.editor.vst3#2 | format | draft | required | VST3 | When a plugin that takes a scale factor requests its new size, the host calls `onSize`. (iplugviewcontentscalesupport.h) |  |  |  | 6c8b7090e6d04ed4
+tutti.editor.vst3#3 | format | draft | required | VST3 | A view's size is in logical points on macOS and in pixels on Windows and Linux. (iplugview.h) |  |  |  | c9d4e20301124220
+tutti.editor.vst3#4 | format | draft | required | VST3 | An X11 parent given to `attached` is a window that supports XEmbed. (iplugview.h) |  |  |  | 43ddf7194131a34e
+tutti.editor.au#1 | format | draft | required | AU | The host reads the size of the `CocoaUI` property to learn how many view factories the unit publishes. (AudioUnitProperties.h) |  |  |  | 33ff311d7e23a13a
+tutti.editor.au#2 | format | draft | required | AU | Each open asks the factory for its own view, passing the preferred size; the view comes back retained once and the host releases it when the editor closes, and never reuses one view for two opens. (AUCocoaUIView.h) |  |  |  | 550d17e2c558b4bd
+tutti.editor.amb#1 | host | draft | required | 8. Format text is ambiguous or silent | *CLAP.* Who resizes the parent after an accepted `request_resize`: the header says the host "doesn't have to call set_size()". The app resizes its parent, and the host does not call `set_size`. |  |  |  | c269e89e6dad6ee7
+tutti.editor.amb#2 | host | draft | required | 8. Format text is ambiguous or silent | *VST3.* Whether the frame is set before the view is attached: the header allows a scale factor before the frame is set and gives no order of the two. The host sets the frame before it attaches. (practice, not in the header) |  |  |  | 611f5d1973fa5f1b
+tutti.editor.amb#3 | host | draft | required | 8. Format text is ambiguous or silent | *VST2.* When the editor rectangle is read: the header gives `effEditGetRect` and no stage. The host reads it after the editor opens as well as before. (practice, not in the header) |  |  |  | 83d5178b856cd4fd
+tutti.editor.amb#4 | host | draft | required | 8. Format text is ambiguous or silent | *VST2.* When `effEditIdle` is called: the header gives the opcode with no arguments and no rule. The host calls it from its main pump while an editor is open and never otherwise. (practice, not in the header) |  |  |  | 229d227ccb2759ac

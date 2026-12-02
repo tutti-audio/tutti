@@ -2,7 +2,7 @@ use super::parse::{parse_file, parse_row};
 use super::{Row, Side};
 use crate::gates::carry::{self, Fate};
 use crate::gates::clap_sys::Item;
-use crate::gates::{midi_spec, sf2_spec, vst3_sdk};
+use crate::gates::{midi_spec, sf2_spec, spec_text, tutti_spec, vst3_sdk};
 use std::collections::BTreeMap;
 
 /// The comment lines that open `clap.txt`: its columns and id grammar.
@@ -259,6 +259,31 @@ const WEBMIDI_HEADER: &str = "\
 # applicable: na-kind other-side with its cite.
 ";
 
+/// The comment lines that open each `tutti-*.txt`: its source, columns and id grammar.
+const TUTTI_HEADER: &str = "\
+# tutti spec inventory: the numbered statements of docs/spec (01-fundamentals.md,
+# chapters/*.md, extensions/*.md), one row each. `cargo xtask
+# conformance-inventory tutti` regenerates the id, kind, section and facts
+# columns, the digest, and the maturity from the spec in the repo, and keeps
+# the hand columns by digest; a new row takes the side its id gives and the
+# statement's sentence as its paraphrase. `cargo xtask check-conformance` holds
+# the generated columns to the spec text. The grammar is docs/spec/appendix-a.md.
+#
+# Columns: id | side | maturity | kind | section | paraphrase | facts | na-kind | cite | digest
+# digest is the FNV-1a 64 of the row's sentence, whitespace normalised: the hand
+# columns follow it when the spec is edited. side `changed` is a row whose
+# sentence changed under hand columns: reread it and rewrite them.
+#
+# Ids: tutti.<id as the spec file writes it>, e.g. tutti.state.model#1 and
+# tutti.ext-clap-tuning.model#1 (the prose spelling tutti.ext.<format>.<name>
+# is not an id). side: host (the default), app, or format for a format
+# obligation (<chapter>.<format>#<n>, ext-<format>-..), which only that
+# format's contract run covers. facts: neg=1 for MUST NOT and SHOULD NOT,
+# hosting=1 or hosting=2 for a statement an operation block's tags put in
+# process or out of process only. A statement without hosting holds in both
+# hostings (fund.hosting#1). A retired statement has no row.
+";
+
 /// What a regeneration of an inventory with sentence rows did.
 #[derive(Debug)]
 pub(in crate::gates) struct Regen {
@@ -307,25 +332,48 @@ impl Regen {
     pub(in crate::gates) fn midi(
         doc: &midi_spec::Doc,
         existing: Option<&str>,
-        items: &[midi_spec::Item],
+        items: &[spec_text::Item],
     ) -> Result<Self, String> {
-        Self::sentences(midi_header(doc), doc.file, existing, items)
+        Self::sentences(midi_header(doc), doc.file, existing, items, Fresh::Todo)
     }
 
     /// The text of the Web MIDI inventory for the extracted `items`, as
     /// [`Regen::midi`] makes a MIDI file's.
     pub(in crate::gates) fn webmidi(
         existing: Option<&str>,
-        items: &[midi_spec::Item],
+        items: &[spec_text::Item],
     ) -> Result<Self, String> {
-        Self::sentences(WEBMIDI_HEADER.to_owned(), "webmidi.txt", existing, items)
+        Self::sentences(
+            WEBMIDI_HEADER.to_owned(),
+            "webmidi.txt",
+            existing,
+            items,
+            Fresh::Todo,
+        )
+    }
+
+    /// The text of one tutti spec inventory file for the extracted `source`, as
+    /// [`Regen::midi`] makes a MIDI file's; a new statement is a row of the side
+    /// its id gives with the sentence as its paraphrase.
+    pub(in crate::gates) fn tutti(
+        existing: Option<&str>,
+        source: &tutti_spec::Source,
+    ) -> Result<Self, String> {
+        Self::sentences(
+            TUTTI_HEADER.to_owned(),
+            &source.file,
+            existing,
+            &source.items,
+            Fresh::Sentence,
+        )
     }
 
     fn sentences(
         header: String,
         file: &str,
         existing: Option<&str>,
-        items: &[midi_spec::Item],
+        items: &[spec_text::Item],
+        fresh: Fresh,
     ) -> Result<Self, String> {
         let old = parsed(file, existing)?;
         let keys: Vec<(&str, &str)> = items
@@ -338,16 +386,7 @@ impl Regen {
             if fate == Fate::New {
                 out.added.push(it.id.clone());
             }
-            let (row, lost) = apply(
-                fate,
-                &Extracted {
-                    id: &it.id,
-                    kind: it.kind,
-                    section: &it.section,
-                    facts: &it.facts,
-                    text: &it.text,
-                },
-            );
+            let (row, lost) = apply(fate, &Extracted::of(it), fresh);
             if let Some(old) = lost {
                 out.changed.push((it.id.clone(), old));
             }
@@ -398,11 +437,13 @@ impl Regen {
                 fate,
                 &Extracted {
                     id: &it.id,
+                    maturity: "",
                     kind: it.kind,
                     section: &it.section,
                     facts: &it.facts,
                     text: &it.text,
                 },
+                Fresh::Todo,
             );
             if let Some(old) = lost {
                 out.changed.push((it.id.clone(), old));
@@ -438,17 +479,41 @@ impl Regen {
     }
 }
 
-/// An extracted item's id, kind, section, facts and text.
+/// What a sentence with no old row becomes.
+#[derive(Clone, Copy)]
+enum Fresh {
+    /// A `todo` row with no paraphrase, which the gate refuses until one is written.
+    Todo,
+    /// A row on the side [`tutti_spec::side_of`] gives its id, with the sentence
+    /// as its paraphrase.
+    Sentence,
+}
+
+/// An extracted item's id, maturity, kind, section, facts and text.
 struct Extracted<'a> {
     id: &'a str,
+    maturity: &'a str,
     kind: &'a str,
     section: &'a str,
     facts: &'a str,
     text: &'a str,
 }
 
+impl<'a> Extracted<'a> {
+    fn of(it: &'a spec_text::Item) -> Self {
+        Extracted {
+            id: &it.id,
+            maturity: it.maturity,
+            kind: it.kind,
+            section: &it.section,
+            facts: &it.facts,
+            text: &it.text,
+        }
+    }
+}
+
 /// The row an item becomes: its generated columns over what `fate` keeps.
-fn apply(fate: Fate, it: &Extracted) -> (Row, Option<Row>) {
+fn apply(fate: Fate, it: &Extracted, fresh: Fresh) -> (Row, Option<Row>) {
     let blank = |side: Side| Row {
         id: it.id.to_owned(),
         side,
@@ -466,8 +531,23 @@ fn apply(fate: Fate, it: &Extracted) -> (Row, Option<Row>) {
             (r, None)
         }
         Fate::Changed(old) => (blank(Side::Changed), Some(old)),
-        Fate::New => (blank(Side::Spec("todo".to_owned())), None),
+        Fate::New => match fresh {
+            Fresh::Todo => (blank(Side::Spec("todo".to_owned())), None),
+            Fresh::Sentence => {
+                let mut row = blank(Side::Spec(tutti_spec::side_of(it.id).to_owned()));
+                row.paraphrase = it
+                    .text
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" ")
+                    .replace('|', "/");
+                (row, None)
+            }
+        },
     };
+    if !it.maturity.is_empty() {
+        row.maturity = it.maturity.to_owned();
+    }
     row.kind = it.kind.to_owned();
     row.section = it.section.to_owned();
     row.facts = it.facts.to_owned();

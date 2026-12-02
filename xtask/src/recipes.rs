@@ -427,8 +427,8 @@ pub(crate) const RECIPES: &[(&str, &str, &str)] = &[
     ),
     (
         "conformance-inventory",
-        "[clap|vst3|midi|sf2|webmidi]",
-        "regenerate an inventory's generated columns from the spec source (vst3: the vendored SDK; midi: TUTTI_MIDI_SPECS; sf2: TUTTI_SF2_SPEC; webmidi: TUTTI_WEBMIDI_SPEC)",
+        "[clap|vst3|midi|sf2|webmidi|tutti]",
+        "regenerate an inventory's generated columns from the spec source (vst3: the vendored SDK; midi: TUTTI_MIDI_SPECS; sf2: TUTTI_SF2_SPEC; webmidi: TUTTI_WEBMIDI_SPEC; tutti: docs/spec)",
     ),
     (
         "prune-building",

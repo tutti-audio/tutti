@@ -5,7 +5,7 @@ use super::{Row, Side};
 use crate::gates::Report;
 use crate::gates::clap_sys::Item;
 use crate::gates::fake::Mem;
-use crate::gates::{carry, midi_spec, sf2_spec, vst3_sdk, webmidi_spec};
+use crate::gates::{carry, midi_spec, sf2_spec, spec_text, vst3_sdk, webmidi_spec};
 
 const ROW: &str = "clap.ext.params.flush | plugin | stable | | | flush parameter changes without processing | | |";
 const LOCK: &str = "[[package]]\nname = \"clap-sys\"\nversion = \"0.5.0\"\n";
@@ -659,8 +659,9 @@ fn each_document_is_held_to_its_own_text() {
     assert!(has(&go(other), "the M2-116 text gives `m2-116/hdr/8`"));
 }
 
-fn sentence(n: u32, text: &str) -> midi_spec::Item {
-    midi_spec::Item {
+fn sentence(n: u32, text: &str) -> spec_text::Item {
+    spec_text::Item {
+        maturity: "",
         id: format!("m2-104/1#{n}"),
         kind: "required",
         section: "M2-104 \u{a7}1".to_owned(),
@@ -854,7 +855,7 @@ fn a_digest_that_disagrees_with_the_text_fails_the_gate() {
     ));
 }
 
-fn sentence_in(section: u32, n: u32, text: &str) -> midi_spec::Item {
+fn sentence_in(section: u32, n: u32, text: &str) -> spec_text::Item {
     let mut i = sentence(n, text);
     i.id = format!("m2-104/{section}#{n}");
     i
@@ -919,7 +920,8 @@ fn a_sentence_moved_between_sections_is_an_orphan_and_a_todo_row_and_fails() {
 
 #[test]
 fn a_row_without_a_sentence_carries_by_id_beside_digest_rows() {
-    let table = midi_spec::Item {
+    let table = spec_text::Item {
+        maturity: "",
         id: "m2-104/mt/0".to_owned(),
         kind: "",
         section: "M2-104 Table 4".to_owned(),

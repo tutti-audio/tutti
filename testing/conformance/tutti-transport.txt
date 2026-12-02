@@ -1,0 +1,51 @@
+# tutti spec inventory: the numbered statements of docs/spec (01-fundamentals.md,
+# chapters/*.md, extensions/*.md), one row each. `cargo xtask
+# conformance-inventory tutti` regenerates the id, kind, section and facts
+# columns, the digest, and the maturity from the spec in the repo, and keeps
+# the hand columns by digest; a new row takes the side its id gives and the
+# statement's sentence as its paraphrase. `cargo xtask check-conformance` holds
+# the generated columns to the spec text. The grammar is docs/spec/appendix-a.md.
+#
+# Columns: id | side | maturity | kind | section | paraphrase | facts | na-kind | cite | digest
+# digest is the FNV-1a 64 of the row's sentence, whitespace normalised: the hand
+# columns follow it when the spec is edited. side `changed` is a row whose
+# sentence changed under hand columns: reread it and rewrite them.
+#
+# Ids: tutti.<id as the spec file writes it>, e.g. tutti.state.model#1 and
+# tutti.ext-clap-tuning.model#1 (the prose spelling tutti.ext.<format>.<name>
+# is not an id). side: host (the default), app, or format for a format
+# obligation (<chapter>.<format>#<n>, ext-<format>-..), which only that
+# format's contract run covers. facts: neg=1 for MUST NOT and SHOULD NOT,
+# hosting=1 or hosting=2 for a statement an operation block's tags put in
+# process or out of process only. A statement without hosting holds in both
+# hostings (fund.hosting#1). A retired statement has no row.
+tutti.transport.model#1 | host | draft | required | 1. Model | A block's transport describes its first frame. |  |  |  | c5826a02baec8761
+tutti.transport.model#2 | host | draft | required | 1. Model | A block may have no transport (a free-running host, a block outside any timeline); that is a stated state, not a default transport. |  |  |  | 45257c21be8b3137
+tutti.transport.model#3 | host | draft | required | 1. Model | Positions are in quarter notes, seconds and frames, each as named; the bar index is 0-based; a 1-based bar number is the app's display. |  |  |  | c2da3de654530955
+tutti.transport.model#4 | host | draft | required | 1. Model | A loop is active exactly when `loop-range` is present. |  |  |  | 862d419566bc0a21
+tutti.transport.model#5 | host | draft | required | 1. Model | `continuous` advances by the block's length every block and never jumps while the instance is active; `position` jumps at a seek or a loop wrap. |  |  |  | 63b0867b2454331c
+tutti.transport.model#6 | host | draft | required | 1. Model | A plugin's transport wants (which fields it reads) gate what the host computes and sends; they are not a capability the app reads (`fund.capability#17`). |  |  |  | 2f27605bef5e1481
+tutti.transport.model#7 | host | draft | required | 1. Model | The tempo, the signature, the quarter-note position and the seconds position are each optional. A format's validity flag for a field is set only for a present field, and the host never invents a tempo or a meter. |  |  |  | bb5ddb49aa77196b
+tutti.transport.deliver#1 | host | draft | required | transport.deliver — give a block its transport and in-block changes | Let T be the transport at the block's first frame, and C the changes inside the block (jumps, starts and stops, loop wraps, tempo and meter map points), in frame order, at most the change capacity set before rendering. |  |  |  | f8176f421fdd6487
+tutti.transport.deliver#2 | host | draft | required | transport.deliver — give a block its transport and in-block changes | If C has more changes than the capacity, the rest are delivered at the next block's first frame, and each is counted in `transport.dropped-changes`. |  |  |  | 1dc9ee84d96c013f
+tutti.transport.deliver#3 | host | draft | required | transport.deliver — give a block its transport and in-block changes | If the format carries in-block changes (CLAP): hand T with the block and each change as a transport event at its offset, ordered with the block's other events. |  |  |  | 41796467e8648477
+tutti.transport.deliver#4 | host | draft | required | transport.deliver — give a block its transport and in-block changes | Otherwise (VST3, VST2, AU): split the block at each change's offset; each piece is processed with the transport at its first frame. Events and parameter changes go to the piece their frame falls in, with offsets relative to that piece. |  |  |  | ca5144426b98acf2
+tutti.transport.deliver#5 | host | draft | required | transport.deliver — give a block its transport and in-block changes | Where the format can express a ramp (CLAP), the tempo slope is sent; otherwise each piece carries the tempo at its first frame. |  |  |  | 45d5a453f2e2baec
+tutti.transport.deliver#6 | host | draft | required | transport.deliver — give a block its transport and in-block changes | A format whose plugin pulls the transport (AU host callbacks; VST2 `audioMasterGetTime` with a request mask) answers from the value published for the piece being rendered, and answers "not available" for a block with no transport. |  |  |  | ee792d903fb0bb3c
+tutti.transport.deliver#7 | host | draft | required | transport.deliver — give a block its transport and in-block changes | No step allocates, locks or waits (`fund.rt#1`); the capacity bounds the pieces (`fund.rt#3`). |  |  |  | 5819549b57fd6adc
+tutti.transport.deliver#8 | host | draft | required | transport.deliver — give a block its transport and in-block changes | A block with no transport (`transport.model#2`) is given to the format as: CLAP a null transport pointer; VST3 a process context with no valid flag set, and not a null pointer, for the header calls the process-context pointer "optional, but most welcome" and gives a plugin nothing to read through a null one; VST2 a null answer to `audioMasterGetTime`; AU "not available". |  |  |  | a35d552a3e4393ef
+tutti.transport.deliver#9 | host | draft | required | transport.deliver — give a block its transport and in-block changes | In that VST3 context `sampleRate` is the activation's sample rate and `projectTimeSamples` is 0: the header calls the two fields "always valid", so they hold a value though no flag is set. (ivstprocesscontext.h) |  |  |  | b7936f1c0128c3e5
+tutti.transport.hosting#1 | host | draft | required | 3. Hosting | Out of process, the changes travel with the chunk, and the server splits or sends events exactly as in process; a chunk carries at most the change capacity, and the rest reach the next chunk's first frame, counted in `transport.dropped-changes`. |  |  |  | fe2cecc6693e29f2
+tutti.transport.vst3#1 | format | draft | required | VST3 | A plugin's process-context requirements are read once, in the stage the header calls Setup Done (after `setupProcessing`, before `setActive`), and never again. (ivstaudioprocessor.h) |  |  |  | e76f750d9b248613
+tutti.transport.vst3#2 | format | draft | required | VST3 | Every field the host fills has its valid bit set (`kTempoValid`, `kProjectTimeMusicValid`, `kBarPositionValid`, `kCycleValid`, `kContTimeValid`, `kSystemTimeValid`, `kTimeSigValid`, `kClockValid`); a field the host does not fill has none. `sampleRate` and `projectTimeSamples` are always valid, so a context the host gives always fills them. (ivstprocesscontext.h) |  |  |  | 1515b20e848119d6
+tutti.transport.au#1 | format | draft | required | AU | A host callback made outside a render answers that it cannot be done in this context. (AudioUnitProperties.h) |  |  |  | 93b9e7014c28b6dd
+tutti.transport.au#2 | format | draft | required | AU | Any out pointer of a host callback may be null, and the host writes through none unchecked. (AudioUnitProperties.h) |  |  |  | 08edadcfccea6457
+tutti.transport.au#3 | format | draft | required | AU | The changed flag a unit reads (`outTransportStateChanged`) answers true when, since that instance's previous call, the transport started, stopped or jumped (a seek, a loop wrap), and false otherwise; it is kept per instance. (AudioUnitProperties.h, AUAudioUnit.h) |  |  |  | 3cde3034251a37a8
+tutti.transport.vst2#1 | format | draft | required | VST2 | A valid bit is set only for a field filled for this block. (aeffectx.h) |  |  |  | f8c1e20236cd40e2
+tutti.transport.vst2#2 | format | draft | required | VST2 | `kVstTransportChanged` is set for the first block after a play, cycle or record transition. (aeffectx.h) |  |  |  | 1ee2c0035879434c
+tutti.transport.vst2#3 | format | draft | required | VST2 | `samplePos` and `sampleRate` are filled in every time info the host gives, and `samplePos` keeps its value while the transport is stopped. (aeffectx.h) |  |  |  | 3ce2407f1008df85
+tutti.transport.amb#1 | host | draft | required | 6. Format text is ambiguous or silent | *VST3.* What a plugin that states no requirements is given: the header says it "may not get any information at all of the process function", and that a plugin built with an earlier SDK still gets the old information. The host gives such a plugin every field the model has. (practice, not in the header) |  |  |  | b1396c4b502dd039
+tutti.transport.amb#2 | host | draft | required | 6. Format text is ambiguous or silent | *AU.* The unit of "beat": the header says "the current beat" and names the denominator by "4 is a quarter note". The host's beat is a quarter note. |  |  |  | 5b843141c059a981
+tutti.transport.amb#3 | host | draft | required | 6. Format text is ambiguous or silent | *VST3.* What `continousTimeSamples` is across a seek or a stop: the header says only "project time, without loop (optional)". The host writes the model's `continuous` (`transport.model#5`), which advances by each block's length, does not wrap at a loop and does not follow a seek. (practice, not in the header) |  |  |  | b047e120c2dcf271
+tutti.transport.amb#4 | host | draft | required | 6. Format text is ambiguous or silent | *AU.* The first changed-flag read of an activation: the header says only "generally since the callback was last called". The host answers true. (practice, not in the header) |  |  |  | ab361155fc21c92c
+tutti.transport.counter#1 | host | draft |  | 7. Notices and counters | `transport.dropped-changes` / in-block changes past the capacity, delivered late |  |  |  | c850db9bced0349f
