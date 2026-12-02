@@ -689,6 +689,23 @@ impl Fate<Made> {
     }
 }
 
+/// Accepts the end of a wire's take-out: the wire's port is gone from the graph
+/// (a swap dropped it), so it has nothing to take out. A disconnect names no
+/// other refusal.
+fn settled(result: Result<(), ConnectError>) {
+    match result {
+        Ok(())
+        | Err(
+            ConnectError::NoSuchNode(_)
+            | ConnectError::NoSuchOutPort(_)
+            | ConnectError::NoSuchInPort(_)
+            | ConnectError::NoSuchEventOut(_)
+            | ConnectError::NoSuchEventIn(_),
+        ) => {}
+        Err(other) => unreachable!("a disconnect refuses only a port that is gone: {other:?}"),
+    }
+}
+
 impl<K: fmt::Debug, F: PatchFloat> fmt::Debug for Kept<K, F> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_map()
@@ -1131,7 +1148,7 @@ impl<K: AppKey, C: Clock> Session<K, C> {
                         &SessionNodes::new(self.transport.click, &self.midi, pinned),
                     )
                 {
-                    let _ = resolved.disconnect(&mut self.graph, old.unfaded);
+                    settled(resolved.disconnect(&mut self.graph, old.unfaded));
                 }
                 continue;
             }
@@ -1142,7 +1159,7 @@ impl<K: AppKey, C: Clock> Session<K, C> {
                 id,
                 &SessionNodes::new(self.transport.click, &self.midi, pinned),
             ) {
-                let _ = resolved.disconnect(&mut self.graph, old.unfaded);
+                settled(resolved.disconnect(&mut self.graph, old.unfaded));
             }
         }
     }

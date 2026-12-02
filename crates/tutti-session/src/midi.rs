@@ -800,6 +800,12 @@ impl<K: std::fmt::Debug> std::fmt::Debug for Feeds<K> {
 }
 
 impl<K: Ord + Clone> Feeds<K> {
+    /// Whether `target` has a live input, whose keys play it.
+    #[cfg(feature = "plugin")]
+    pub(crate) fn has_live(&self, target: &K) -> bool {
+        self.live.contains_key(target)
+    }
+
     /// `node` left the graph: the clip or live input of the session's own it
     /// was a node of is forgotten (the graph took it out of every feed). A clip
     /// and its transform go together: the other node of the pair, which the
@@ -1494,7 +1500,11 @@ impl<K: AppKey, F: PatchFloat> Midi<'_, K, F> {
     /// [`InstrumentDecl`](crate::InstrumentDecl) or a played
     /// [`PluginDecl`](crate::PluginDecl) is played through the keys
     /// [`Session::take_keys`](crate::Session::take_keys) lends, and asking for
-    /// its input here is refused, so an instrument never has two live inlets.
+    /// its input here is refused, so an instrument never has two live inlets. A
+    /// plugin with a live input is refused as a played
+    /// [`PluginDecl`](crate::PluginDecl) the other way
+    /// ([`PluginPatchError::LiveInput`](crate::PluginPatchError::LiveInput)):
+    /// the app drops the live input, then declares the plugin played.
     ///
     /// Like an instrument's, these keys are a performance: they play in the live
     /// graph and reach the device output, and a bounce does not contain them

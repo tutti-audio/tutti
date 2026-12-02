@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use tutti_buffers::ChannelLayout;
 use tutti_graph::{
     BusOutputPort, CycleEdge, Edge, EdgeId, EventEdge, EventInputPort, EventOutputPort, GraphSpec,
-    MAX_PORTS, NodeKey, NodeMix, NodeSpec, ParamIn, PortSink, PortSource,
+    MAX_PORTS, NodeKey, NodeMix, NodeSpec, ParamIn, PortSink, PortSource, Shape,
 };
 use tutti_units::Samples;
 
@@ -34,7 +34,7 @@ pub(super) fn check<K: AppKey, F: PatchFloat>(
     derived: &BTreeSet<NodeKey>,
 ) -> Result<Cuts, PatchError<K>> {
     widths(planned)
-        .and_then(|()| ports(planned))
+        .and_then(|()| ports(graph, planned))
         .and_then(|()| self::wires(graph, planned, session, wires))
         .and_then(|()| {
             routes.check(
@@ -119,23 +119,50 @@ fn widths<K: AppKey, F: PatchFloat>(planned: &Planned<K, F>) -> Result<(), Patch
     Ok(())
 }
 
-/// Refuses an instrument whose node lacks the ports the session wires: an
-/// event input for its queue and the two outputs of its main pair.
-fn ports<K: AppKey, F: PatchFloat>(planned: &Planned<K, F>) -> Result<(), PatchError<K>> {
+/// Refuses a played key whose node has no event input for its queue, whatever
+/// the node is made of: one judge over a shape, which a plugin's check calls
+/// too.
+///
+/// # Errors
+///
+/// [`PatchError::Wire`] with [`ConnectError::NoSuchEventIn`] for a shape with no
+/// event input.
+pub(super) fn event_input_of<K: AppKey>(
+    key: &K,
+    node: NodeKey,
+    shape: &Shape,
+) -> Result<(), PatchError<K>> {
+    if shape.event_input(0).is_some() {
+        return Ok(());
+    }
+    Err(PatchError::Wire {
+        ends: WireEnds::Event(Owner::App(key.clone()), 0, Owner::App(key.clone()), 0),
+        cause: ConnectError::NoSuchEventIn(EventInputPort::new(node, 0)),
+    })
+}
+
+/// Refuses a played key whose node lacks the ports the session wires: an event
+/// input for its queue and, for a node built from a config, the two outputs of
+/// its main pair (a plugin's pair is judged by its own check). A kept node is
+/// judged by the shape the graph holds.
+fn ports<K: AppKey, F: PatchFloat>(
+    graph: &Graph<F>,
+    planned: &Planned<K, F>,
+) -> Result<(), PatchError<K>> {
     for p in &planned.nodes {
-        let Some(built) = p.plan.built() else {
+        if p.declaration.played.is_none() {
             continue;
-        };
-        let Some(main) = built.main else {
-            continue;
-        };
-        if built.shape.event_input(0).is_none() {
-            return Err(PatchError::Wire {
-                ends: WireEnds::Event(Owner::App(p.key.clone()), 0, Owner::App(p.key.clone()), 0),
-                cause: ConnectError::NoSuchEventIn(EventInputPort::new(p.id, 0)),
-            });
         }
-        let outputs = usize::from(built.shape.audio_out().count());
+        let shape = p
+            .plan
+            .shape()
+            .or_else(|| graph.shape(p.id))
+            .expect("a played key's node has a shape: planned, or the one a kept node holds");
+        event_input_of(&p.key, p.id, &shape)?;
+        let Some(main) = p.plan.built().and_then(|built| built.main) else {
+            continue;
+        };
+        let outputs = usize::from(shape.audio_out().count());
         if let Some(port) = main
             .map(usize::from)
             .into_iter()

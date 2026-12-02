@@ -16,7 +16,7 @@ pub(crate) mod midi;
 pub(crate) mod rig;
 pub(crate) mod subjects;
 
-pub(crate) use cases::{Gap, Subject};
+pub(crate) use cases::{Gap, STAMP, Subject};
 pub(crate) use rig::{BLOCK, RATE, Rig};
 
 /// Declares one `#[test]` per case for the subject `$subject`, and the

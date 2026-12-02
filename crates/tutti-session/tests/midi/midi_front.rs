@@ -147,9 +147,7 @@ fn a_take_of_an_instrument_records_what_its_handle_plays() {
 }
 
 /// **An instrument has one set of keys, its queue's**: asking `Midi::input` for
-/// a second is refused by name, and nothing is opened. (A node whose live input
-/// has handed out its keys is not played as an instrument: a declaration that
-/// plays it is another node.)
+/// a second is refused by name, and nothing is opened.
 #[test]
 fn an_instrument_has_its_queues_keys_and_no_second_live_input() {
     let mut s = offline();

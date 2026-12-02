@@ -202,7 +202,8 @@ fn judgeable<S: Subject>(what: &str, mut attempt: impl FnMut() -> Judged) {
     );
 }
 
-const STAMP: usize = 1_037;
+/// A stamp off the block grid, which a case plays its note on.
+pub(crate) const STAMP: usize = 1_037;
 const OFF: usize = 6_011;
 
 /// **A note-on sounds on the frame it is stamped** (plus the node's declared

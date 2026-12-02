@@ -258,9 +258,9 @@ impl<K: AppKey, C: Clock> Session<K, C> {
             }
             (Some(parts), None) => self.take_out_parts(&parts, declaration.fading),
             (None, Some(_)) => {
-                if let (Some(main), Some(new)) = (main, new) {
-                    self.add_parts(kept, key.clone(), node, main, new);
-                }
+                let main = main.expect("a key played now has the main pair its check read");
+                let new = new.expect("a key played now with no parts has the parts its plan made");
+                self.add_parts(kept, key.clone(), node, main, new);
             }
             (None, None) => {}
         }

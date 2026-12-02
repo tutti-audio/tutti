@@ -93,6 +93,15 @@ pub enum PluginPatchError<K> {
         /// The key the plugin is declared under.
         key: K,
     },
+    /// The plugin has a live input, whose keys play it beside an instrument's
+    /// queue: the app drops the live input, then declares the plugin played.
+    #[error(
+        "the plugin declared under {key:?} has a live input and cannot be played as an instrument"
+    )]
+    LiveInput {
+        /// The key the plugin is declared under.
+        key: K,
+    },
 }
 
 /// A declared plugin is part of a patch over an `f32` graph: a plugin format is
@@ -274,30 +283,39 @@ impl<K: AppKey, C: Clock> Session<K, C> {
         Ok(())
     }
 
-    /// Refuses a plugin played as an instrument that is not one or has no main
-    /// pair. A plugin a node already holds is read from its record, one still to
-    /// be installed or swapped in from its load.
+    /// Refuses a plugin played as an instrument that is not one, has no main
+    /// pair or has no event input, and a kept plugin that has a live input and is
+    /// played now. A plugin a node already holds is read from its record, one
+    /// still to be installed or swapped in from its load; a taken load was
+    /// refused as spent before, so its shape and role are there.
     fn check_played(&self, key: &K, held: &PluginHeld, kind: Kind) -> Result<(), PatchError<K>> {
-        let hosted = match kind {
-            Kind::Values => self
-                .declared
-                .nodes
-                .get(key)
-                .and_then(|stored| Some((stored.node, self.graph.plugins.get(&stored.node)?)))
-                .and_then(|(node, hosted)| {
-                    Some((
-                        self.graph.shape(node)?,
-                        hosted.handle.descriptor().class.role(),
-                    ))
-                }),
-            Kind::Add | Kind::Readd | Kind::Swap => held.loaded.shape().zip(held.loaded.role()),
+        let (shape, role) = match kind {
+            Kind::Values => {
+                let node = self.declared.nodes[key].node;
+                let hosted = &self.graph.plugins[&node];
+                let shape = self
+                    .graph
+                    .shape(node)
+                    .expect("a kept plugin's node is in the graph");
+                (shape, hosted.handle.descriptor().class.role())
+            }
+            Kind::Add | Kind::Readd | Kind::Swap => (
+                held.shape(),
+                held.loaded
+                    .role()
+                    .expect("a plugin a patch adds is in its slot: the check refused a spent one"),
+            ),
         };
-        match hosted {
-            Some((shape, role)) => instrument_pair(key, role, &shape)
-                .map(drop)
-                .map_err(PatchError::Plugin),
-            None => Ok(()),
+        instrument_pair(key, role, &shape).map_err(PatchError::Plugin)?;
+        if kind == Kind::Values
+            && !self.declared.instruments.contains_key(key)
+            && self.midi.feeds.has_live(key)
+        {
+            return Err(PatchError::Plugin(PluginPatchError::LiveInput {
+                key: key.clone(),
+            }));
         }
+        Ok(())
     }
 
     /// Makes `key`'s node over a plugin match its declaration: installs the
@@ -407,9 +425,11 @@ impl<K: AppKey, C: Clock> Session<K, C> {
 #[cfg(test)]
 mod tests {
     use tutti_buffers::{ChannelLayout, ChannelTopology};
-    use tutti_graph::{Bus, BusRole, Buses};
+    use tutti_graph::{Bus, BusRole, Buses, EventInputPort};
 
+    use super::super::check::event_input_of;
     use super::*;
+    use crate::ConnectError;
 
     fn outputs(list: &[Bus]) -> Shape {
         Shape::buses(Buses::NONE, Buses::new(list).expect("few buses"))
@@ -459,5 +479,25 @@ mod tests {
                 role: PluginRole::Effect
             })
         );
+    }
+
+    /// A played key whose shape has no event input is refused by name, the same
+    /// error whichever body the key has: one judge over the shape.
+    #[test]
+    fn a_shape_with_no_event_input_is_refused_by_name_for_any_body() {
+        let node = NodeKey::fresh();
+        let shape = outputs(&[bus(2, BusRole::Main)]);
+        assert_eq!(shape.event_in, 0, "the constructed shape takes no events");
+        let refused = event_input_of(&"synth", node, &shape).expect_err("no event input");
+        assert!(matches!(
+            refused,
+            PatchError::Wire {
+                cause: ConnectError::NoSuchEventIn(port),
+                ..
+            } if port == EventInputPort::new(node, 0)
+        ));
+        let mut taking = shape;
+        taking.event_in = 1;
+        assert!(event_input_of(&"synth", node, &taking).is_ok());
     }
 }

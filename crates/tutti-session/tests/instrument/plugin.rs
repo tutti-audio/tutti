@@ -14,12 +14,12 @@
 use crate::instrument_support::midi::note_on;
 use crate::instrument_support::rig::KEY;
 use crate::instrument_support::subjects::Plugin;
-use crate::instrument_support::{BLOCK, Rig};
+use crate::instrument_support::{BLOCK, Rig, STAMP};
 use tutti_graph::{ForkByClone, NodeKey};
 use tutti_nodes::testing::Const;
 use tutti_session::{
-    ConnectError, Graph, IntoPatch, LeaseError, LoadedPlugin, MainOutput, Mention, NodeDecl,
-    OutputPort, PatchError, PluginDecl, WireStart,
+    ConnectError, Feeder, Graph, IntoPatch, LeaseError, LoadedPlugin, MainOutput, Mention,
+    NodeDecl, OutputPort, PatchError, PluginDecl, PluginPatchError, WireStart,
 };
 use tutti_units::Amplitude;
 
@@ -27,7 +27,6 @@ contract!(crate::instrument_support::subjects::Plugin, gaps = 0);
 
 /// The right channel of note 60 at unity.
 const RIGHT: f64 = 1060.0;
-const STAMP: usize = 1_037;
 
 /// The plugin under `KEY`, played when `played`, wired to the main output.
 fn plugin_patch(loaded: &LoadedPlugin, played: bool) -> impl IntoPatch<&'static str, Graph<f32>> {
@@ -201,4 +200,58 @@ fn a_swap_to_another_plugin_keeps_the_key_played() {
     rig.settle();
     let peak = heard(&mut rig);
     assert!((peak - RIGHT).abs() < 1e-3, "{peak}");
+}
+
+/// **A plugin with a live input is not played in place**: the patch is refused
+/// by name, no queue is opened, and the live keys still reach the plugin. The
+/// app drops the live input first, which the refusal's text says.
+#[test]
+fn a_plugin_with_a_live_input_is_refused_as_an_instrument_and_keeps_its_keys() {
+    let (mut session, loaded) = Plugin::notes();
+    session
+        .patch(plugin_patch(&loaded, false))
+        .expect("a plain plugin declares");
+    let key = session.plugin_key(&KEY).expect("declared");
+    let mut keys = session.midi().input(&KEY).expect("the live input's keys");
+    let nodes = session.graph_ref().node_count();
+    let refused = session
+        .patch(plugin_patch(&loaded, true))
+        .expect_err("the live input has the plugin's keys");
+    assert!(
+        matches!(
+            refused,
+            PatchError::Plugin(PluginPatchError::LiveInput { key: KEY })
+        ),
+        "{refused:?}"
+    );
+    assert_eq!(session.graph_ref().node_count(), nodes, "nothing was added");
+    assert_eq!(
+        session.take_keys(&KEY).map(drop),
+        Err(LeaseError::NotInstrument(KEY))
+    );
+    let node = NodeKey::from(key);
+    assert!(
+        session
+            .graph_ref()
+            .feed(node, Feeder::Instrument)
+            .unwrap()
+            .is_empty(),
+        "no instrument queue was opened"
+    );
+    assert_eq!(
+        session
+            .graph_ref()
+            .feed(node, Feeder::LiveInput)
+            .unwrap()
+            .len(),
+        1,
+        "the live input still feeds the plugin"
+    );
+    keys.note_on(
+        tutti_units::Frame::new(0),
+        tutti_ump::MidiChannel::of(0),
+        tutti_ump::NoteNumber::of(60),
+        tutti_ump::NoteVelocity::CENTER,
+    )
+    .expect("the live keys still play");
 }
