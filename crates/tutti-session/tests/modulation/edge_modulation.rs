@@ -17,8 +17,8 @@ use crate::offline::offline_48k;
 use tutti_buffers::ChannelLayout;
 use tutti_modulation::Macro;
 use tutti_session::{
-    ChannelEdge, GainEnd, GainTarget, InputPort, MainOutput, Mention, ModulatorDecl, NodeDecl,
-    OutputPort, RangeDecl, Session, WireStart,
+    End, GainEnd, GainTarget, MainOutput, Mention, ModTargetError, ModulatorDecl, NodeDecl,
+    RangeDecl, Session, WireStart,
 };
 use tutti_units::LineRange;
 use tutti_units::{Bipolar, Gain, Hz, Samples};
@@ -74,12 +74,7 @@ fn gain_end() -> GainEnd<&'static str> {
 
 /// The gain knob of the first source's wire.
 fn knob(s: &Session) -> GainTarget {
-    let a = s.key::<LevelConfig>(&"a").expect("declared").erase();
-    let sum = s.key::<HalveConfig>(&"sum").expect("declared").erase();
-    let edge = ChannelEdge::new(OutputPort::new(a, 0), InputPort::new(sum, 0));
-    s.graph_ref()
-        .gain_target(edge.source(), edge.sink())
-        .expect("a lane")
+    s.gain(&gain_end()).expect("a lane")
 }
 
 /// Every frame past the lane's first block and the connect's declick is the
@@ -191,6 +186,48 @@ fn a_gain_reads_its_effective_value_beside_its_base() {
     settle(&mut s);
     let _ = render(&mut s, 12, BLOCK);
     assert_eq!(s.get(knob(&s).effective()).unwrap(), Gain::UNITY);
+}
+
+/// **The gain door answers by the wire's ends.** A wire declared without an
+/// initial gain has no lane, and a wire the last patch left out is not
+/// declared: each is `NoGain` naming the end. A wire the patch declares again
+/// resolves again, and a write through the new door lands (`w = -0.25`).
+#[test]
+fn the_gain_door_answers_by_the_wires_ends() {
+    let mut s = offline_48k();
+    s.patch(mixer(None, 1.0)).unwrap();
+    settle(&mut s);
+    let end = gain_end();
+    s.set(s.gain(&end).unwrap().to(Gain::new(0.5))).unwrap();
+    settle(&mut s);
+    figure(&mut s, 0.5, "written through the door");
+
+    s.patch(mixer(None, 1.0)).unwrap();
+    settle(&mut s);
+    s.set(s.gain(&end).unwrap().to(Gain::new(-0.25))).unwrap();
+    settle(&mut s);
+    figure(&mut s, -0.25, "the door of a wire declared again");
+
+    let mut without = Parts::default();
+    without.extend([NodeDecl::new("a", LevelConfig::new())]);
+    without.extend([NodeDecl::new("sum", HalveConfig::new(ChannelLayout::MONO))]);
+    without.extend([Mention::new("a")
+        .output(0)
+        .connect(Mention::new("sum").input(0))
+        .unfaded()]);
+    s.patch(without).unwrap();
+    settle(&mut s);
+    assert!(matches!(
+        s.gain(&end),
+        Err(ModTargetError::NoGain(End::Gain(_)))
+    ));
+
+    s.patch(Parts::default()).unwrap();
+    settle(&mut s);
+    assert!(matches!(
+        s.gain(&end),
+        Err(ModTargetError::NoGain(End::Gain(_)))
+    ));
 }
 
 /// **A node declared after a route on a wire sends its own plan alone**: the
