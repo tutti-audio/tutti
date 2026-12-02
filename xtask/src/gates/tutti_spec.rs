@@ -1,7 +1,7 @@
 //! The statements of tutti's own spec read from `docs/spec`: the numbered
 //! statements of `01-fundamentals.md`, `chapters/*.md` and `extensions/*.md`.
 //! The extraction is a pure function from the files, read through [`Tree`], to
-//! [`Source`]s, so a test feeds it small in-memory trees ([`super::fake::Mem`]).
+//! [`Source`]s, so a test feeds it small in-memory trees.
 //! The grammar it reads is `docs/spec/appendix-a.md`.
 //!
 //! A statement is a numbered list item whose last line ends with its id in
