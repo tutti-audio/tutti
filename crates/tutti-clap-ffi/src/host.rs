@@ -50,8 +50,9 @@ use clap_sys::ext::voice_info::{CLAP_EXT_VOICE_INFO, clap_host_voice_info};
 use clap_sys::fixedpoint::{CLAP_BEATTIME_FACTOR, clap_beattime};
 use clap_sys::host::clap_host;
 use clap_sys::version::CLAP_VERSION;
+use tutti_music::{BeatsPerBar, NoteValue, TimeSignature};
 use tutti_plugin_types::{TrackInfo, TrackKind, TransportRequest};
-use tutti_units::{Beat, BeatDuration};
+use tutti_units::{Beat, BeatDuration, Bpm};
 
 use crate::guard::{bounded, lossy};
 use crate::plugin::Plain;
@@ -174,8 +175,9 @@ pub trait HostCallbacks: Send + Sync + 'static {
         None
     }
     /// `clap.transport-control`: the plugin asked the transport to do
-    /// something. The host may do nothing.
-    fn transport_request(&self, request: TransportRequest) {
+    /// something, or asked for a value that is not valid
+    /// ([`TransportRefusal`]). The host may do nothing.
+    fn transport_request(&self, request: Result<TransportRequest, TransportRefusal>) {
         let _ = request;
     }
     /// `clap.posix-fd-support` `register_fd`.
@@ -698,49 +700,97 @@ static HOST_TRANSPORT_CONTROL: clap_host_transport_control = clap_host_transport
     request_enable_loop: Some(host_transport_enable_loop),
     request_record: Some(host_transport_record),
     request_toggle_record: Some(host_transport_toggle_record),
+    request_tempo: Some(host_transport_tempo),
+    request_time_signature: Some(host_transport_time_signature),
 };
 
 trampoline!(host_transport_start(), main_only, (), |cb| cb
-    .transport_request(TransportRequest::Start));
+    .transport_request(Ok(TransportRequest::Start)));
 trampoline!(host_transport_stop(), main_only, (), |cb| cb
-    .transport_request(TransportRequest::Stop));
+    .transport_request(Ok(TransportRequest::Stop)));
 trampoline!(host_transport_continue(), main_only, (), |cb| cb
-    .transport_request(TransportRequest::Continue));
+    .transport_request(Ok(TransportRequest::Continue)));
 trampoline!(host_transport_pause(), main_only, (), |cb| cb
-    .transport_request(TransportRequest::Pause));
+    .transport_request(Ok(TransportRequest::Pause)));
 trampoline!(host_transport_toggle_play(), main_only, (), |cb| cb
-    .transport_request(TransportRequest::TogglePlay));
+    .transport_request(Ok(TransportRequest::TogglePlay)));
 trampoline!(
     host_transport_jump(position: clap_beattime),
     main_only,
     (),
-    |cb| cb.transport_request(TransportRequest::Jump(beats(position)))
+    |cb| cb.transport_request(Ok(TransportRequest::Jump(beats(position))))
 );
 trampoline!(
     host_transport_loop_region(start: clap_beattime, duration: clap_beattime),
     main_only,
     (),
-    |cb| cb.transport_request(TransportRequest::LoopRegion {
+    |cb| cb.transport_request(Ok(TransportRequest::LoopRegion {
         start: beats(start),
         duration: span(duration),
-    })
+    }))
 );
 trampoline!(host_transport_toggle_loop(), main_only, (), |cb| cb
-    .transport_request(TransportRequest::ToggleLoop));
+    .transport_request(Ok(TransportRequest::ToggleLoop)));
 trampoline!(
     host_transport_enable_loop(enabled: bool),
     main_only,
     (),
-    |cb| cb.transport_request(TransportRequest::EnableLoop(enabled))
+    |cb| cb.transport_request(Ok(TransportRequest::EnableLoop(enabled)))
 );
 trampoline!(
     host_transport_record(recording: bool),
     main_only,
     (),
-    |cb| cb.transport_request(TransportRequest::Record(recording))
+    |cb| cb.transport_request(Ok(TransportRequest::Record(recording)))
 );
 trampoline!(host_transport_toggle_record(), main_only, (), |cb| cb
-    .transport_request(TransportRequest::ToggleRecord));
+    .transport_request(Ok(TransportRequest::ToggleRecord)));
+// The plugin's numbers are decoded to units here, where the C ABI ends.
+trampoline!(host_transport_tempo(tempo: f64), main_only, (), |cb| cb
+    .transport_request(tempo_request(tempo)));
+trampoline!(
+    host_transport_time_signature(numerator: u16, denominator: u16),
+    main_only,
+    (),
+    |cb| cb.transport_request(time_signature_request(numerator, denominator))
+);
+
+/// A `request_tempo` value that is not a tempo (not finite, or not above
+/// zero) or a `request_time_signature` that is not a meter (a numerator
+/// outside `1..=64`, a denominator that is not a power of two in `1..=64`).
+#[derive(Debug, Clone, Copy, PartialEq, thiserror::Error)]
+pub enum TransportRefusal {
+    /// `request_tempo` asked for a tempo that is not finite or not above zero.
+    #[error("tempo {0} is not a finite tempo above zero")]
+    Tempo(f64),
+    /// `request_time_signature` asked for a meter outside the ranges.
+    #[error("time signature {numerator}/{denominator} is not a meter")]
+    TimeSignature {
+        /// The numerator the plugin sent.
+        numerator: u16,
+        /// The denominator the plugin sent.
+        denominator: u16,
+    },
+}
+
+fn tempo_request(tempo: f64) -> Result<TransportRequest, TransportRefusal> {
+    Bpm::new(tempo)
+        .map(TransportRequest::Tempo)
+        .ok_or(TransportRefusal::Tempo(tempo))
+}
+
+fn time_signature_request(
+    numerator: u16,
+    denominator: u16,
+) -> Result<TransportRequest, TransportRefusal> {
+    BeatsPerBar::new(u32::from(numerator))
+        .zip(NoteValue::new(u32::from(denominator)))
+        .map(|(beats, note)| TransportRequest::TimeSignature(TimeSignature::new(beats, note)))
+        .ok_or(TransportRefusal::TimeSignature {
+            numerator,
+            denominator,
+        })
+}
 
 /// A CLAP fixed-point beat time (`CLAP_BEATTIME_FACTOR` units to the beat) as
 /// beats. The wire value is an integer count of 2^-31 beats, which an `f64`
