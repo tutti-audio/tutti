@@ -992,8 +992,8 @@ pub mod midi {
     pub use tutti_ump::{
         Address, CCNumber, DeviceIdentity, ExtremeValues, FunctionBlockSet, ManufacturerId,
         Message, Midi1Parser, MidiChannel, MidiChannelSet, MidiGroup, MidiGroupSet, NoteNumber,
-        NoteVelocity, Protocol, StreamConfig, SysexAssembler, TicksPerQuarterNote, U7, U14, Ump,
-        Voice1,
+        NoteVelocity, Protocol, StreamConfig, SysexAssembler, TicksPerQuarterNote, U7, U14, U28,
+        Ump, Voice1,
     };
     pub use tutti_ump::{
         Articulation, ArticulationError, Classification, ColorSound, CoreSound,
@@ -1007,7 +1007,7 @@ pub mod midi {
         FunctionBlockCountOutOfRange, FunctionBlockIdOutOfRange, GroupChannelIndexOutOfRange,
         GroupSpanOutOfRange, MidiChannelOutOfRange, MidiGroupOutOfRange, MpeChannelsOutOfRange,
         NotOnMidiScale, NoteNumberOutOfRange, SharpsFlatsOutOfRange, TicksPerQuarterNoteOutOfRange,
-        U4OutOfRange, U7OutOfRange, U14OutOfRange,
+        U4OutOfRange, U7OutOfRange, U14OutOfRange, U28OutOfRange,
     };
     pub use tutti_ump::{CiVersion, FlexTempo, JrTicks, NotAVersion};
     pub use tutti_ump::{
