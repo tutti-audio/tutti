@@ -56,9 +56,9 @@ impl InletFollowControls {
 /// prepared at another rate is refused.
 ///
 /// A ring that holds less than a block needs is padded with silence, and the frames
-/// padded are counted in [`InletFollowControls::underruns`]. Its latency is the
-/// resampler's, [`VariableResampler::LATENCY`] frames, plus the fill the controller
-/// holds, which is the ring's and not the node's.
+/// padded are counted in [`InletFollowControls::underruns`]. The latency it
+/// reports is the resampler's, [`VariableResampler::LATENCY`] frames, only: the fill the
+/// controller holds is extra buffering in the ring, not reported latency.
 ///
 /// Made on the control side from its ring and the fill to hold (`InletFollowNode::from((ring, target))`); `process`
 /// allocates and locks nothing. Not `Clone`, and inserted **unforkable**, as the plain
