@@ -26,7 +26,7 @@
 //! draft, a missing heading of the sections above, or two units with one id
 //! are errors.
 
-use super::midi_spec::Item;
+use super::spec_text::Item;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The directory variable that points at the spec HTML.
@@ -320,6 +320,7 @@ impl Reader {
             facts.push("neg=1");
         }
         self.items.push(Item {
+            maturity: "",
             id: format!("{PREFIX}{section}{scope}#{n}"),
             kind: kind.map_or("", |(k, _)| k),
             section: format!("WebMIDI \u{a7}{section}"),

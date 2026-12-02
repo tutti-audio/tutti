@@ -62,23 +62,11 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::spec_text;
+use super::spec_text::{self, Item};
 
 pub(super) use docs::DOCS;
 #[cfg(test)]
 pub(super) use docs::{M2_104, M2_116};
-
-/// One extracted spec item. `text` is the sentence behind a keyword row (for
-/// the person writing its paraphrase) and is empty for a table row; it is
-/// never committed.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct Item {
-    pub(super) id: String,
-    pub(super) kind: &'static str,
-    pub(super) section: String,
-    pub(super) facts: String,
-    pub(super) text: String,
-}
 
 /// What a document has besides its keyword sentences.
 #[derive(Clone, Copy)]
@@ -626,6 +614,7 @@ fn keyword_items(lines: &[Line], doc: &Doc) -> Vec<Item> {
                 .map(|(_, f)| *f)
                 .collect();
             out.push(Item {
+                maturity: "",
                 id: format!("{}/{}#{n}", doc.prefix, unit.section),
                 kind,
                 section: format!("{} \u{a7}{section}", doc.label),
@@ -811,6 +800,7 @@ fn cell_items(lines: &[Line], doc: &Doc, taken: &[Item]) -> Vec<Item> {
             *extra += 1;
             let n = count.get(key.as_str()).copied().unwrap_or(0) + *extra;
             out.push(Item {
+                maturity: "",
                 id: format!("{key}#{n}"),
                 kind: "required",
                 section: format!("{} \u{a7}{}", doc.label, section.to_ascii_uppercase()),
@@ -928,6 +918,7 @@ fn message_item(
         ),
     };
     Item {
+        maturity: "",
         id: format!("{}/msg/{mt:x}/{id_status}", doc.prefix),
         kind: "",
         section: format!("{} Table {table}", doc.label),
@@ -947,6 +938,7 @@ fn message_items(
     let mut out: Vec<Item> = sizes
         .iter()
         .map(|(mt, bytes)| Item {
+            maturity: "",
             id: format!("{}/mt/{mt:x}", doc.prefix),
             kind: "",
             section: format!("{} Table {mt_table}", doc.label),
@@ -1003,6 +995,7 @@ fn header_items(lines: &[Line], doc: &Doc, table: u32) -> Result<Vec<Item>, Stri
         .iter()
         .enumerate()
         .map(|(i, v)| Item {
+            maturity: "",
             id: format!("{}/hdr/{}", doc.prefix, i + 1),
             kind: "",
             section: format!("{} Table {table}", doc.label),
