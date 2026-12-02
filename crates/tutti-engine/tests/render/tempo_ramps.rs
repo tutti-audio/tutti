@@ -559,13 +559,13 @@ fn a_loop_wrap_inside_a_ramp_takes_the_cell_where_it_lands() {
         assert!(((w[1] - w[0]) as i64 - pass).abs() <= 2, "{:?}", wraps);
     }
     let f1 = first_frame_at_or_after(frame_of(1.0)) as u64;
-    // The wrap keeps the overshoot past the loop end (under a frame of beats
-    // at the loop end's 1.32 beats/s), as `FrameClock::advance_to_wrap` does.
-    let frame_of_end = 1.4 / SR;
+    // The wrap keeps the overshoot past the loop end as a time (under a frame),
+    // which is under a frame of beats at the loop start's 1.80 beats/s.
+    let frame_of_start = 1.80 / SR;
     for &w in &wraps {
         let over = seen.beats[w] - 1.0;
         assert!(
-            (0.0..frame_of_end).contains(&over),
+            (0.0..frame_of_start).contains(&over),
             "wrap {w}: {over} past 1.0"
         );
         let rate_after = (seen.beats[w + 100] - seen.beats[w]) * SR / 100.0;
