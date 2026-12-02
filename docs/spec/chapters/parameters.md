@@ -112,12 +112,16 @@ tags: [host -> plugin, audio & processing]
 ## 4. Plugin edits
 
 1. A plugin's edits reach the app as one stream. A change is a level, latest per
-   parameter; `begin` and `end` are commands, never dropped or merged, and a change
-   between them belongs to the gesture. `params.edit#1`
+   parameter; `begin` and `end` are commands, kept in order and never merged, and a change
+   between them belongs to the gesture. The stream is bounded by a size fixed at load, with
+   a reserve for `begin` and `end` that changes cannot use. A `begin` or `end` the reserve
+   refuses is counted in `fund.notices-dropped` and repaired: the host supplies the `end`
+   (or `begin`) that makes the app's view of the open gestures agree with the plugin's.
+   `params.edit#1`
 2. A reported change becomes the base. `recorded: false` marks a change the plugin asks
    not to be recorded. `params.edit#2`
-3. Changes lost at a full carrier are counted in `params.edits-lost`; the latest value is
-   still delivered. `params.edit#3`
+3. Changes lost at a full carrier are counted in `params.edits-lost`; each parameter's
+   latest value is still delivered. `params.edit#3`
 4. An edit with no gesture is a change outside any gesture, not wrapped by the host.
    `params.edit#4`
 5. When an instance leaves `active`, or is lost, the host ends every open gesture toward
@@ -302,12 +306,18 @@ statement binds the host's mapping of that format only (`00-conventions.md` §0.
 
 - CLAP: an inactive plugin's flush output is dropped (`params.edit#6`); the end of open
   gestures when an instance leaves `active` is unverified (`params.edit#5`).
-- VST3: whether the old-value point of a jump is always written is unverified
+- VST3: the old-value point of a jump is not written: one point is emitted
   (`params.vst3#1`); only the last output point of a queue is read, and note-expression
   output is not read back (`params.edit#8`); a parameter-id remap is folded into an info
-  rescan (`params.vst3#5`); the automation state mapping is unverified
-  (`params.automation#3`, `#4`); an echo of a host-set value is unverified (`params.vst3#4`).
-- AU: the ramp scheduling and the `CanRamp` check are unverified (`params.au#3`, `#4`).
+  rescan (`params.vst3#5`); an echo of a host-set value is unverified (`params.vst3#4`).
+- VST2: the neutral automation mode has four states, not the model's five, and read-write
+  is passed to the plugin as read-write (`params.automation#3`, `#4`).
+- AU: ramps are scheduled each render (`params.au#3`); `CanRamp` is read and never
+  consulted (`params.au#4`).
+- The plugin's edits ride a ring that drops the newest when full (`Overflow::DropNewest`):
+  a `begin` or `end` can be lost (`params.edit#1`, `#3`).
+- CLAP: a plugin's `PARAM_VALUE` with a note address reaches the app as the parameter's own
+  value (`params.edit#7`, `ext-clap-per-note-params.model#4`).
 - VST2: an automate call with no begin and end is unverified (`params.edit#4`).
 - This chapter assumes the target sums base and offset and a lane supplies only the
   offset.

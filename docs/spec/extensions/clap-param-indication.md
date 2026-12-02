@@ -103,6 +103,6 @@ This extension raises no notice of its own and has no counter.
   to every automatable parameter on an instance whose plugin implements the extension;
   the result is dropped. It is a mode for the instance, not a level per parameter, and is
   not a wanted record (`params` §11).
-- Mapping half, bound and unused: the vtable entry is in the plugin handle and nothing
-  calls it. **Missing** from the app.
+- Mapping half: `set_mapping` is bound nowhere; the plugin handle wraps `set_automation`
+  only. **Missing** from the app.
 - The plugin is asked for the extension by its stable id and its compatibility id.

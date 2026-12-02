@@ -100,6 +100,6 @@ tags: [app -> host, main]          // at, set-knob-mode, has-*, open-*
 
 - `IParameterFinder`: absent. The format crate documents it as a plugin-side interface the
   host would call and does not call it; the host application object does not claim it.
-- `requestOpenEditor`: wired to the format host's queue as `RequestOpenEditor`, popped with
-  the plugin's edits; whether anything above reads it is unverified. The `name` is ignored.
+- `requestOpenEditor`: wired to the format host's queue as `RequestOpenEditor`; every reader
+  of the queue drops it; the `name` is ignored.
 - `IEditController2`: absent (no call to `setKnobMode`, `openHelp` or `openAboutBox`).

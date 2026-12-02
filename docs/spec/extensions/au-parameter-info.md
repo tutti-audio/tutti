@@ -110,9 +110,9 @@ This extension raises no notice of its own; a dependent's change is `params.noti
 
 ## 6. Differences from the code today
 
-- `ParametersForOverview`: bound in tutti-au-ffi and read by tutti-au-host
-  (`parameters_for_overview`); nothing above tutti-au-host calls it: bound but unused.
-  The facet is **Missing**.
+- `ParametersForOverview`: read by tutti-au-host and carried as `ParameterInfo.overview`
+  (a flag of the neutral parameter, `params` §11); the facet that lists the overview is
+  **Missing**.
 - `DependentParameters`: bound; tutti-au-host has `dependent_parameters`; the meta flag is
   read in the declaration. Unused above tutti-au-host, and no re-read follows a meta write:
   **Missing**.

@@ -416,7 +416,9 @@ against `life.model#2`.
    `audio`; the app reads them at its own pace. `fund.notice#2`
 3. A slow app never blocks a plugin or `audio`: notices are bounded, and what overflows
    is counted in `fund.notices-dropped`; a level notice (a latency, a declaration change)
-   is coalesced to its latest, never lost. `fund.notice#3`
+   is coalesced to its latest, never lost. A command notice is never dropped within its
+   bound: where the stream gives commands a reserve (`params.edit#1`), a command refused
+   past it is counted and repaired. `fund.notice#3`
 
 Notices this chapter's statements raise. Each chapter lists its own in its Notices table.
 
