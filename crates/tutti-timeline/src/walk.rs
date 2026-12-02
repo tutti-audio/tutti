@@ -155,13 +155,21 @@ impl TempoWalk {
         while advanced < frames {
             let edge = self.frames_to_edge(&mut view);
             let chunk = (frames - advanced).min(edge);
+            let tempo = clock.tempo();
             match clock.advance_to_wrap(Samples::new(chunk), looping) {
                 Some(wrapped) => {
                     let w = wrapped.get();
                     advanced += w;
                     self.frame += w as i64;
-                    // A wrap lands a fraction of a frame past the loop start: the
-                    // walk carries it.
+                    // A wrap lands a fraction of a frame past the loop start. The
+                    // clock counted it in beats at the tempo the pass ended on; the
+                    // overshoot is a time, so the map puts it at the start's tempo,
+                    // and the walk carries it.
+                    if let Some(region) = looping {
+                        let over = (clock.beat() - region.start()).to_seconds(tempo);
+                        let at = view.seconds_at(region.start()) + over;
+                        clock.seat(view.beat_at_seconds(at));
+                    }
                     changed |= self.place(map, clock, true);
                 }
                 None => {
@@ -219,13 +227,13 @@ mod tests {
     use tutti_tempo::{TempoPoint, Transition};
     use tutti_units::{Bpm, SampleRate};
 
-    /// The wrap frame of a looped ramp stays within a frame of `n` times the
-    /// exact period: the loop over beats 2 to 4 of a ramp from 97 to 120 BPM
-    /// takes `P = seconds_at(4) - seconds_at(2)` seconds, a non-whole number of
-    /// frames, and the `k`-th wrap, played from beat 0, lands on the first frame
-    /// at or after `seconds_at(4) + (k - 1) P`.
+    /// Every wrap of a looped ramp is on the first frame at or after its exact
+    /// time, at any block length. The loop `[start, end)` over the 60 to 240 BPM
+    /// ramp takes `P = s(end) - s(start)` frames, a non-whole number, and the
+    /// `n`-th wrap, played from a seek to `from`, is the first frame at or
+    /// after `s(end) + (n - 1) P` (`s`: the ramp's frames of a beat).
     #[test]
-    fn the_wrap_frame_of_a_looped_ramp_stays_within_a_frame_of_n_periods() {
+    fn every_wrap_of_a_looped_ramp_is_the_first_frame_at_or_after_its_exact_time() {
         let rate = SampleRate::SR_48K;
         let point = |beat: f64, bpm: f64, transition| TempoPoint {
             beat: Beat::new(beat),
@@ -233,36 +241,50 @@ mod tests {
             transition,
         };
         let map = TempoMap::new([
-            point(0.0, 97.0, Transition::RampTime { end: None }),
-            point(8.0, 120.0, Transition::Step),
+            point(0.0, 60.0, Transition::RampTime { end: None }),
+            point(8.0, 240.0, Transition::Step),
         ])
         .expect("a map");
-        let region = LoopRange::new(Beat::new(2.0), Beat::new(4.0)).expect("a loop");
-        let mut view = map.view(rate);
-        let period =
-            (view.seconds_at(region.end()) - view.seconds_at(region.start())).get() * rate.get();
-        assert!(
-            (0.1..0.9).contains(&period.fract()),
-            "the period {period} must carry a fraction of a frame"
-        );
-
-        let mut clock = FrameClock::new(Beat::new(0.0), Bpm::of(97.0), rate);
-        let mut walk = TempoWalk::default();
-        walk.seek(&map, &mut clock, Beat::new(0.0));
-        let first = view.seconds_at(region.end()).get() * rate.get();
-        let (mut at, mut wraps) = (0_u64, 0_u64);
-        while wraps < 8 {
-            let before = clock.beat();
-            walk.advance(&map, &mut clock, 1, Some(region), false);
-            at += 1;
-            if clock.beat() < before {
-                wraps += 1;
-                let exact = first + (wraps - 1) as f64 * period;
-                let drift = at as f64 - exact;
-                assert!(
-                    (0.0..=1.0).contains(&drift),
-                    "wrap {wraps} fell on frame {at}, exact {exact}"
-                );
+        for (start, end, from) in [(2.0, 4.0, 0.0), (2.0, 4.0, 2.0), (2.01, 4.01, 2.01)] {
+            let region = LoopRange::new(Beat::new(start), Beat::new(end)).expect("a loop");
+            let mut view = map.view(rate);
+            let mut frames = |beat: f64| view.seconds_at(Beat::new(beat)).get() * rate.get();
+            let (first, period) = (frames(end), frames(end) - frames(start));
+            assert!(
+                (0.05..0.95).contains(&period.fract()),
+                "the period {period} must carry a fraction of a frame"
+            );
+            for block in [1, 64, 100, 512] {
+                let mut clock = FrameClock::new(Beat::new(0.0), map.tempo_at(Beat::new(0.0)), rate);
+                let mut walk = TempoWalk::default();
+                walk.seek(&map, &mut clock, Beat::new(from));
+                let (mut at, mut wraps) = (walk.frame, 0_u32);
+                while wraps < 8 {
+                    let (before, walk_before) = (clock, walk);
+                    walk.advance(&map, &mut clock, block, Some(region), false);
+                    if clock.beat() < before.beat() {
+                        // The wrap's frame: replay the block a frame at a time.
+                        let (mut replay, mut replay_walk) = (before, walk_before);
+                        let mut wrap = at;
+                        loop {
+                            let beat = replay.beat();
+                            replay_walk.advance(&map, &mut replay, 1, Some(region), false);
+                            wrap += 1;
+                            if replay.beat() < beat {
+                                break;
+                            }
+                        }
+                        wraps += 1;
+                        let exact = first + f64::from(wraps - 1) * period;
+                        let drift = wrap as f64 - exact;
+                        assert!(
+                            (-FRAME_TOLERANCE..1.0).contains(&drift),
+                            "block {block}, from {from}: wrap {wraps} fell on frame {wrap}, \
+                             exact {exact}"
+                        );
+                    }
+                    at += block as i64;
+                }
             }
         }
     }
