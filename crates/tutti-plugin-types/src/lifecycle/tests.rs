@@ -11,7 +11,9 @@ use proptest::prelude::*;
 
 use super::*;
 use crate::{ChannelLayout, PluginBus};
+use tutti_music::TimeSignature;
 use tutti_plugin_ipc_ffi::FdId;
+use tutti_units::Bpm;
 
 // ---------------------------------------------------------------- vocabulary
 
@@ -443,6 +445,10 @@ fn request() -> impl Strategy<Value = Request> {
         Just(Request::MidiCcAssignmentChanged),
         Just(Request::NoteExpressionChanged),
         Just(Request::Transport(TransportRequest::TogglePlay)),
+        Just(Request::Transport(TransportRequest::Tempo(Bpm::of(120.0)))),
+        Just(Request::Transport(TransportRequest::TimeSignature(
+            TimeSignature::of(7, 8)
+        ))),
         (0u32..6).prop_map(|i| Request::Timer(TimerId(i))),
         (0i32..6).prop_map(|i| Request::Fd(FdId::new(i).unwrap())),
     ]

@@ -84,6 +84,13 @@ use crate::node::{Cx, IntoNode, Node, NodeParts, Prepare, Status};
 /// producer.push_interleaved(Interleaved::new(&[0.5, -0.5], ChannelLayout::STEREO)?).expect("the ring is read");
 /// assert_eq!(ring.rate(), SampleRate::SR_48K);
 /// assert_eq!(ring.layout(), ChannelLayout::STEREO);
+///
+/// let mut reader = ring.into_reader();
+/// assert_eq!(reader.available(), Samples::new(1));
+/// let (mut left, mut right) = ([0.0f32], [0.0f32]);
+/// let mut planes = [&mut left[..], &mut right[..]];
+/// reader.pop_planes(tutti_buffers::PlanesMut::new(&mut planes)?)?;
+/// assert_eq!((left, right), ([0.5], [-0.5]));
 /// # Ok::<(), tutti_buffers::BufferError>(())
 /// ```
 #[derive(Debug)]
@@ -112,6 +119,14 @@ impl<F: Float> InletRing<F> {
     #[must_use]
     pub fn layout(&self) -> ChannelLayout {
         self.reader.layout()
+    }
+
+    /// The ring's reader, for a node of another crate that pops it itself
+    /// ([`InletNode`] is the plain one). The ring has one consumer, so the reader is
+    /// taken whole: the ring is gone, and its [`rate`](Self::rate) with it.
+    #[must_use]
+    pub fn into_reader(self) -> TapReader<F> {
+        self.reader
     }
 }
 

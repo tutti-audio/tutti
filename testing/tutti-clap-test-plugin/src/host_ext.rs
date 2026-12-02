@@ -51,6 +51,10 @@ pub const HOSTEXT_CMD_RECORD: u32 = 19;
 pub const HOSTEXT_CMD_TOGGLE_RECORD: u32 = 20;
 /// Command: `request_start`, `a` times in a row.
 pub const HOSTEXT_CMD_START_BURST: u32 = 21;
+/// Command: `request_tempo`, `a` the bits of the `f64` tempo.
+pub const HOSTEXT_CMD_TEMPO: u32 = 22;
+/// Command: `request_time_signature(a, b)`, the numerator and the denominator.
+pub const HOSTEXT_CMD_TIME_SIGNATURE: u32 = 23;
 
 /// A `clap_track_info` as the host filled it.
 #[repr(C)]
@@ -312,6 +316,10 @@ unsafe fn run(cmd: u32, a: i64, b: i64, host: *const clap_host) {
             HOSTEXT_CMD_ENABLE_LOOP => call_if(ext.request_enable_loop, |f| f(host, a != 0)),
             HOSTEXT_CMD_RECORD => call_if(ext.request_record, |f| f(host, a != 0)),
             HOSTEXT_CMD_TOGGLE_RECORD => call_if(ext.request_toggle_record, |f| f(host)),
+            HOSTEXT_CMD_TEMPO => call_if(ext.request_tempo, |f| f(host, f64::from_bits(a as u64))),
+            HOSTEXT_CMD_TIME_SIGNATURE => {
+                call_if(ext.request_time_signature, |f| f(host, a as u16, b as u16));
+            }
             HOSTEXT_CMD_START_BURST => call_if(ext.request_start, |f| {
                 for _ in 0..a {
                     f(host);

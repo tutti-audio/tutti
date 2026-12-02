@@ -26,7 +26,7 @@ enum load-stage { opening, entry, factory, instantiation, initialization }
 ## 2. Describe
 
 1. Describing a file reads what its format lets a host read without creating an
-   instance, and creates none. `load.describe#2`
+   instance, and creates none, except as `load.vst2#1` states. `load.describe#2`
 2. Every plugin the file lists is described; whether one instantiates is learned at
    load. `load.describe#3`
 3. A description is stale when its file changed, when the plugin says its list is not
@@ -38,8 +38,9 @@ enum load-stage { opening, entry, factory, instantiation, initialization }
 
 1. A saved id resolves to exactly one entry, to several (the app chooses), or to none;
    only an exact resolution loads. `load.resolve#1`
-2. A file a crash blacklisted is not offered until it changes; a file the user excluded
-   is not offered until the user lifts it. The two are told apart. `load.resolve#2`
+2. A crash's blacklisting of a file is lifted by the file changing; a user's exclusion
+   is kept across a changed file and lifted only by the user. The two are told apart.
+   `load.resolve#2`
 3. An id with no entry resolves through a plugin that declares it replaces that id only
    when the app asks; the replacement converts the old state. `load.replace#1`
 
@@ -86,7 +87,7 @@ is an answer the app awaits from any thread (`fund.hosting#5`).
 
 | concept | CLAP | VST3 | AU | VST2 |
 |---|---|---|---|---|
-| describe reads | factory descriptors (entry `init` runs) | factory and class info | registry, `Info.plist` | N/A (aeffect.h defines no call before the effect exists) |
+| describe reads | factory descriptors (entry `init` runs) | factory and class info | registry, `Info.plist` | Mapped by loading the effect and closing it (`load.vst2#1`; aeffect.h defines no call before the effect exists) |
 | stale sources | file; **Missing** `tutti.ext.clap.plugin-invalidation` (draft) | file; **Missing** `kClassesDiscardable`, `moduleinfo.json` | file; **Missing** registrations-changed | file |
 | locations | **Missing** `entry.h` paths, `CLAP_PATH` | **Missing** SDK paths | **Missing** component folders | N/A (aeffect.h and aeffectx.h name no plugin location) |
 | entry | `clap_entry.init`, version check | `ModuleEntry`/`bundleEntry`/`InitDll` | N/A (AudioComponent.h has no module entry: a component is found and instantiated through the registry) | `VSTPluginMain`, magic |
@@ -141,6 +142,12 @@ statement binds the host's mapping of that format only (`00-conventions.md` §0.
    in-process request may fall back to it; the load result names the placement the unit
    got (**Missing**). (AudioComponent.h, AUAudioUnit.h) `load.au#1`
 
+### VST2
+
+1. Describing a VST2 file loads the effect and closes it again: the one format whose
+   describe creates an instance, because the format has no call before the effect exists.
+   The load enumerates a shell plugin's sub-plugins. (aeffect.h) `load.vst2#1`
+
 ## 8. Format text is ambiguous or silent
 
 1. *VST2.* The host answers the plugin's `audioMasterVersion` during the entry call,
@@ -163,11 +170,12 @@ statement binds the host's mapping of that format only (`00-conventions.md` §0.
 - VST3 describe creates each component and hides one that fails.
 - The scan's probe loads every plugin of every format to read its widths
   (`PluginDescriptor.widths`), which `load.describe#2` forbids; a scan cannot show widths before a
-  load. VST2 describe is a load of the effect. AU describe leaves out a unit the system
+  load. AU describe leaves out a unit the system
   has not registered (`load.describe#3`). A file the scan could not read is listed by name with no id.
 - No standard locations; `CLAP_PATH` unread.
 - Load causes are text; classes are mixed.
-- A user's exclusion and a crash's blacklisting are one state.
+- The code keeps one state for a user's exclusion and a crash's blacklisting, so a changed
+  file lifts an exclusion (`load.resolve#2`).
 - AU: an entry that requires asynchronous instantiation is refused by name at load, where
   the spec says at describe (`tutti.ext.au.async-instantiation`); the statement stands.
 - Replacement is absent: the description has no `replaces` field and no resolution goes through a

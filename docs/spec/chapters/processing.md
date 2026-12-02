@@ -75,6 +75,9 @@ signature: block(processor: borrow<processor>, input: block-input, output: borro
    the activation's; the plugin is not called, the output is silence, and the block is
    counted in `process.refused-blocks`. The operation returns no error: the render
    never takes an error path of its own. `process.block#9`
+10. A block that starts while an operation holds the processor's claim (`life.model#2`)
+    renders silence and is counted in `process.claim-busy-blocks`; the audio thread never
+    waits for the claim. `process.block#10`
 
 ## 3. Notices and counters
 
@@ -85,6 +88,7 @@ This chapter raises no notice.
 | `process.counter#2` | `process.late-chunks` | chunks not answered in time |
 | `process.counter#3` | `process.deferred-blocks` | blocks the format said it could not render now (`process.au#7`) |
 | `process.counter#4` | `process.refused-blocks` | blocks refused for not fitting the activation: frames, channel table or width (`process.block#9`) |
+| `process.counter#5` | `process.claim-busy-blocks` | blocks rendered silent because an operation held the processor's claim as the block started (`process.block#10`) |
 
 `process.counter#1` (`process.non-finite`) is *Retired*: the one counter of non-finite
 output is `fund.non-finite-blocks` (`fund.counter#9`).
