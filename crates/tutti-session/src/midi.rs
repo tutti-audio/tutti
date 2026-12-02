@@ -1814,7 +1814,7 @@ impl<K: AppKey, F: PatchFloat> Midi<'_, K, F> {
     /// it; both counted by [`EventTapReader::take_lost`]).
     ///
     /// Read it with [`EventTapReader::drain`] from a thread of your own. Each
-    /// event's [`at`](TapEvent::at) is the moment of the graph's clock it
+    /// event's [`at`](tutti_graph::TapEvent::at) is the moment of the graph's clock it
     /// was due at, as it left the inlet and before the target heard it. A
     /// take places it on the timeline with
     /// [`TakeLatency::place`](crate::TakeLatency::place), which takes a

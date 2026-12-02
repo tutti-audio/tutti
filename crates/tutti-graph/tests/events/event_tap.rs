@@ -740,7 +740,7 @@ fn a_delayed_event_is_counted_lost_to_the_reader_it_was_for_not_one_that_replace
     commit(&mut r);
     render(&mut r, &[512], 512);
     assert_eq!(drain(&mut old), vec![at(50, on_port(on(1), 0))]);
-    let mut new = open(&mut r);
+    let new = open(&mut r);
     reprepare(&mut r, SampleRate::SR_96K);
     render(&mut r, &[512], 512);
     assert_eq!(new.take_lost(), 0, "the new reader had none of them");
