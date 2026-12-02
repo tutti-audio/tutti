@@ -48,7 +48,8 @@ use std::sync::Arc;
 use tutti_buffers::{Float, Mono, MonoMut};
 use tutti_units::{Hz, Normalized, PhaseIncrement, PhaseStep, RunningPhase, SampleRate};
 
-use crate::fft::{Complex, RealFft};
+use crate::Complex;
+use crate::fft::RealFft;
 use crate::{cubic_hermite, lerp};
 
 tutti_units::ranged! {

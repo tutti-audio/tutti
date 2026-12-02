@@ -1,9 +1,9 @@
 //! The scan: the source files of each crate read into their public items.
 
 use super::super::Tree;
-use super::super::buffers::blocks;
 use super::super::building::{macro_bodies, source_files};
 use super::super::lex::{blank, find_word_from, ident_at, line_of, matching, test_ranges};
+use super::super::public_scan::blocks;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// A public item: its key, and where it is declared.
