@@ -106,6 +106,47 @@ impl Node for Src {
     fn reset(&mut self) {}
 }
 
+/// Stands in for an input that hears the Groups `ports` lays out: sends each
+/// packet it is mailed out of the port its address names, as an input node's
+/// ports are.
+#[derive(Clone)]
+pub(crate) struct GroupSrc(Mail, tutti_midi_runtime::MidiInputPorts);
+
+impl PartialEq for GroupSrc {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.ptr_eq(&other.0) && self.1 == other.1
+    }
+}
+
+impl GroupSrc {
+    pub(crate) fn new(mail: Mail, ports: tutti_midi_runtime::MidiInputPorts) -> Self {
+        Self(mail, ports)
+    }
+
+    fn declared(ports: tutti_midi_runtime::MidiInputPorts) -> Shape {
+        Shape::EMPTY.events(0, ports.count())
+    }
+}
+
+impl Node for GroupSrc {
+    fn shape(&self) -> Shape {
+        Self::declared(self.1)
+    }
+    fn prepare(&mut self, _: &Prepare) {}
+    fn process(&mut self, _: &Cx<'_>, mut io: Io<'_>) -> Status {
+        for w in self.0.lock().unwrap().drain(..) {
+            let ump = Ump(w);
+            let port = self
+                .1
+                .output_of(&Self::declared(self.1), &ump)
+                .expect("a Group the node hears");
+            let _ = io.event_out(port).push(Event::midi(Offset::ZERO, ump));
+        }
+        Status::Modified
+    }
+    fn reset(&mut self) {}
+}
+
 /// An offline session at 48 kHz, stereo: the builder's MIDI nodes in.
 pub(crate) fn offline() -> Session {
     Session::builder().build().expect("builds")
@@ -171,6 +212,16 @@ pub(crate) fn taps<const N: usize>(
     let (d, seen) = tap_decls(names);
     s.patch(d).expect("patches");
     std::array::from_fn(|i| (names[i], seen[i].clone()))
+}
+
+/// A tap in `s` that every input routes to, and what it hears.
+#[cfg(any(feature = "midi-hardware", feature = "midi-network"))]
+pub(crate) fn routed_tap(s: &mut Session) -> Seen {
+    use tutti_session::{MidiRouteRule, MidiRoutes};
+    let (mut d, [seen]) = tap_decls(["tap"]);
+    d.extend([MidiRoutes::every_input().rule(MidiRouteRule::new().to("tap"))]);
+    s.patch(d).expect("patches");
+    seen
 }
 
 /// A tap in `s`, and what it hears.
@@ -341,73 +392,6 @@ impl std::ops::DerefMut for Keyed {
     fn deref_mut(&mut self) -> &mut Session {
         &mut self.session
     }
-}
-
-/// The ports of `layout`'s input `input` that carry `channels` of `group`, and
-/// the Group's channelless port.
-#[cfg(feature = "midi-hardware")]
-pub(crate) fn input_ports(
-    layout: tutti_midi_runtime::MidiInputPorts,
-    input: NodeKey,
-    group: u8,
-    channels: &[u8],
-) -> std::collections::BTreeSet<tutti_graph::EventOutputPort> {
-    use tutti_ump::{MidiChannel, MidiGroup};
-    let group = MidiGroup::of(group);
-    channels
-        .iter()
-        .map(|&c| layout.channel(input, group, MidiChannel::of(c)).unwrap())
-        .chain(layout.channelless(input, group))
-        .collect()
-}
-
-/// Every port of `layout`'s input `input`.
-#[cfg(feature = "midi-hardware")]
-pub(crate) fn every_input_port(
-    layout: tutti_midi_runtime::MidiInputPorts,
-    input: NodeKey,
-) -> std::collections::BTreeSet<tutti_graph::EventOutputPort> {
-    layout.listening(input, None, None).collect()
-}
-
-/// The input node of the session's one input port, read from what a route rule
-/// feeds: a probe target is routed to the port and unrouted again.
-#[cfg(feature = "midi-hardware")]
-fn input_node(s: &mut Session) -> NodeKey {
-    let [(probe, _)] = taps(s, ["probe"]);
-    let id = s
-        .midi()
-        .route(tutti_session::MidiRouteRule::new().to(probe))
-        .expect("the session declares its routes");
-    let node = tap_key(s, probe);
-    let fed = s
-        .graph_ref()
-        .feed(node, tutti_session::Feeder::Routes)
-        .expect("the probe is in the graph");
-    let input = fed.first().expect("the route reaches the input").node();
-    s.midi().unroute(id).expect("the route is there");
-    input
-}
-
-/// A session over a fake OS with one device, `Keys`, opened as an input port
-/// (hearing Groups up to `groups`, the first alone with `None`): the port's
-/// input node, which route rules wire from.
-#[cfg(feature = "midi-hardware")]
-pub(crate) fn with_input(groups: Option<tutti_ump::MidiGroup>) -> (Keyed, NodeKey) {
-    use tutti_midi_hardware::test_support::{FakeBackend, persistent_endpoint};
-    let (backend, _fake) =
-        FakeBackend::build_with(vec![persistent_endpoint(1, "Keys")], vec![], usize::MAX);
-    let mut builder = Session::builder()
-        .midi_hardware_over(backend, tutti_midi_hardware::MidiHardwareConfig::new());
-    if let Some(last) = groups {
-        builder = builder.midi_groups(last);
-    }
-    let mut s = builder.build().expect("builds");
-    let _ = s.update();
-    let keys = s.midi().devices().remove(0);
-    let port = s.open_input(keys).expect("opens");
-    let node = input_node(&mut s);
-    (Keyed::new(s, port), node)
 }
 
 /// Opening a port the way an app does, over a fake OS whose start is ready at

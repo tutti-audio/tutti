@@ -20,6 +20,27 @@ fn render(s: &mut Session, blocks: usize) {
     }
 }
 
+/// A session over a fake backend with one device, "Synth" (endpoint 10), whose
+/// output is open; the backend's handle and the output's handle come with it.
+fn synth_output_open() -> (
+    Session,
+    tutti_midi_hardware::test_support::FakeCounters,
+    impl Sized,
+) {
+    let (backend, fake) =
+        FakeBackend::build_with(vec![], vec![persistent_endpoint(10, "Synth")], usize::MAX);
+    let mut s = Session::builder()
+        .midi_hardware_over(backend, tutti_midi_hardware::MidiHardwareConfig::new())
+        .build()
+        .expect("builds");
+    let _ = s.update();
+    let synth = s.midi().devices().remove(0);
+    let opened = ready(s.open_midi_output(synth).expect("begins"));
+    let out = s.apply(opened).expect("opens");
+    let _ = s.update();
+    (s, fake, out)
+}
+
 impl Ports {
     /// Where the first output port's stamp stream stands: the open output's, or
     /// the parked one's while the device is away.
@@ -52,17 +73,7 @@ impl Ports {
 /// zero, so the stamps the device is sent stay monotonic.
 #[test]
 fn the_stamp_stream_is_carried_across_a_closed_output() {
-    let (backend, fake) =
-        FakeBackend::build_with(vec![], vec![persistent_endpoint(10, "Synth")], usize::MAX);
-    let mut s = Session::builder()
-        .midi_hardware_over(backend, tutti_midi_hardware::MidiHardwareConfig::new())
-        .build()
-        .expect("builds");
-    let _ = s.update();
-    let synth = s.midi().devices().remove(0);
-    let opened = ready(s.open_midi_output(synth).expect("begins"));
-    let _out = s.apply(opened).expect("opens");
-    let _ = s.update();
+    let (mut s, fake, _out) = synth_output_open();
     // The device receives JR Timestamps, so the output stamps and its stream moves.
     s.midi
         .state
@@ -252,17 +263,7 @@ fn device_losses_count_from_zero_after_a_replug() {
 #[test]
 fn an_output_stamps_iff_its_configuration_receives_jr_timestamps() {
     let sent = |rx_jr: bool| {
-        let (backend, fake) =
-            FakeBackend::build_with(vec![], vec![persistent_endpoint(10, "Synth")], usize::MAX);
-        let mut s = Session::builder()
-            .midi_hardware_over(backend, tutti_midi_hardware::MidiHardwareConfig::new())
-            .build()
-            .expect("builds");
-        let _ = s.update();
-        let synth = s.midi().devices().remove(0);
-        let opened = ready(s.open_midi_output(synth).expect("begins"));
-        let _out = s.apply(opened).expect("opens");
-        let _ = s.update();
+        let (mut s, fake, _out) = synth_output_open();
         let out = s.midi.state.ports.open_output();
         out.destination_mut().set_config(tutti_ump::StreamConfig {
             protocol: tutti_ump::Protocol::Midi2,

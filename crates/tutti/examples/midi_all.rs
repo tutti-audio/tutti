@@ -19,9 +19,9 @@
 
 use tutti::midi::{
     InstrumentDecl, Layout, LeadTrack, MemberCount, Message, MidiChannel, MidiGroup,
-    MidiHardwareConfig, MidiRouteRule, Mpe11Zone, Mpe11Zones, MpeMode, NoteNumber, NoteVelocity,
-    PitchBendSensitivity, SmfDivision, SmfEvent, StandardMidiFile, Tick, TicksPerQuarterNote,
-    Track, U7, Voice1,
+    MidiHardwareConfig, MidiRouteRule, MidiRoutes, Mpe11Zone, Mpe11Zones, MpeMode, NoteNumber,
+    NoteVelocity, PitchBendSensitivity, SmfDivision, SmfEvent, StandardMidiFile, Tick,
+    TicksPerQuarterNote, Track, U7, Voice1,
 };
 use tutti::polysynth::SynthConfig;
 use tutti::session::{Start, TakeLatency, Trim};
@@ -114,10 +114,18 @@ fn run() -> Result<Outcome, Box<dyn std::error::Error>> {
     ));
     s.set(s.mpe().to(MpeMode::Zones(zone)))?;
 
-    // A synth as an instrument: its strip is wired to the main output.
+    // A synth as an instrument: its strip is wired to the main output. The
+    // hardware inputs are routed by Group, in the same patch: Group 2's
+    // channel 3 to the synth. Nothing arrives with no device.
     let synth = InstrumentDecl::new("synth", SynthConfig::new());
     let wire = (&synth).connect(MainOutput);
-    s.patch((synth, wire))
+    let routes = MidiRoutes::every_input().rule(
+        MidiRouteRule::new()
+            .channel(MidiChannel::of(3))
+            .in_group(MidiGroup::of(1))
+            .to("synth"),
+    );
+    s.patch((synth, wire, routes))
         .map_err(|refused| refused.to_string())?;
     let mut keys = s.take_keys(&"synth")?;
 
@@ -151,15 +159,6 @@ fn run() -> Result<Outcome, Box<dyn std::error::Error>> {
         ),
     )?;
 
-    // The hardware input, routed by Group: Group 2's channel 3 to the synth. A
-    // rule is an id for `unroute`; nothing arrives with no device, and the
-    // call refuses only on a session built with no input node.
-    let rule = MidiRouteRule::new()
-        .channel(MidiChannel::of(3))
-        .in_group(MidiGroup::of(1))
-        .to("synth");
-    let route = s.midi().route(rule)?;
-
     // Devices, behind a check that there are any. A saved device, a `DeviceInfo`
     // listed or kept from an earlier run, is opened as an input port: it opens
     // with the port reading `Lost` if the device is away, reopens when it arrives
@@ -184,7 +183,6 @@ fn run() -> Result<Outcome, Box<dyn std::error::Error>> {
         None => None,
     };
     let opened = keys.is_some();
-    s.midi().unroute(route)?;
 
     // Play, render, and read what the session reports.
     s.play()?;

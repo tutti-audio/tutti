@@ -5,9 +5,11 @@
 
 #[cfg(feature = "midi-hardware")]
 use crate::common::OpenPorts as _;
-use crate::common::{MF, Seen, Tap, blocks, note, offline, play, tap, tap_key, taps};
 #[cfg(feature = "midi-hardware")]
-use crate::common::{every_input_port, input_ports, next_block, with_input};
+use crate::common::next_block;
+#[cfg(feature = "midi-hardware")]
+use crate::common::routed_tap;
+use crate::common::{MF, Seen, Tap, blocks, note, offline, play, tap, tap_key, taps};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use tutti_graph::ForkByClone;
@@ -16,11 +18,7 @@ use tutti_session::Stamp;
 #[cfg(feature = "midi-hardware")]
 use std::time::Duration;
 #[cfg(feature = "midi-hardware")]
-use tutti_graph::NodeKey;
-#[cfg(feature = "midi-hardware")]
 use tutti_midi_device::{EndpointId, PortDirection};
-#[cfg(feature = "midi-hardware")]
-use tutti_midi_runtime::MidiInputPorts;
 use tutti_midi_runtime::{LIVE_INLET_CAPACITY, TimedMidiEvent};
 #[cfg(feature = "midi-hardware")]
 use tutti_platform::Instant;
@@ -41,8 +39,6 @@ use tutti_fixtures::midi;
 use tutti_session::{
     Declarations, Mention, MidiError, NodeDecl, Offline, Session, SessionEvent, WireStart as _,
 };
-#[cfg(feature = "midi-hardware")]
-use tutti_session::{Feeder, MidiRouteRule, RouteDeclarer};
 #[cfg(feature = "midi-hardware")]
 use tutti_session::{MidiEvent, PHASES, PeerEvent, PhaseCx};
 #[cfg(feature = "midi-hardware")]
@@ -512,193 +508,6 @@ fn a_live_inputs_keys_send_in_order_and_are_handed_out_once() {
     );
 }
 
-/// **A route follows its key through a patch**: a rule to "a", then "a"
-/// declared as another node, feeds the new node (the old one left the graph
-/// with its type).
-#[cfg(feature = "midi-hardware")]
-#[test]
-fn a_route_follows_its_key_when_the_node_is_redeclared() {
-    let (mut s, input) = with_input(None);
-    let [(a, _)] = taps(&mut s, ["a"]);
-    s.midi().route(MidiRouteRule::new().to(a)).unwrap();
-    s.patch(NodeDecl::new("a", ForkByClone(crate::common::Relay)))
-        .expect("patches");
-    let relay = crate::declared::node_key::<tutti_session::Offline, crate::common::Relay>(&s, "a");
-    let fed = s.graph_ref().feed(relay, Feeder::Routes).unwrap();
-    assert!(
-        !fed.is_empty() && fed.iter().all(|e| e.node() == input),
-        "the new node hears the input"
-    );
-}
-
-/// **A route rule feeds its targets the hardware input's ports**: an
-/// any-channel rule all of them, a channel rule its channel's and the
-/// channelless one; the fallback the ports no rule covers; unrouting
-/// unwires.
-#[cfg(feature = "midi-hardware")]
-#[test]
-fn route_rules_wire_the_hardware_input() {
-    let (mut s, input) = with_input(None);
-    let [(a, _), (b, _)] = taps(&mut s, ["a", "b"]);
-    let ports = |s: &Session, n: NodeKey| -> Vec<tutti_graph::EventOutputPort> {
-        let mut p: Vec<_> = s
-            .graph_ref()
-            .feed(n, Feeder::Routes)
-            .unwrap()
-            .iter()
-            .map(|e| {
-                assert_eq!(e.node(), input);
-                *e
-            })
-            .collect();
-        p.sort();
-        p
-    };
-
-    let all = s.midi().route(MidiRouteRule::new().to(a)).unwrap();
-    let first = MidiInputPorts::FIRST_GROUP;
-    let sorted = |set: std::collections::BTreeSet<_>| set.into_iter().collect::<Vec<_>>();
-    assert_eq!(
-        ports(&s, tap_key(&s, a)),
-        sorted(every_input_port(first, input))
-    );
-
-    let ch2 = MidiChannel::of(2);
-    s.midi()
-        .route(MidiRouteRule::new().channel(ch2).to(b))
-        .unwrap();
-    assert_eq!(
-        ports(&s, tap_key(&s, b)),
-        sorted(input_ports(first, input, 0, &[2]))
-    );
-
-    s.midi().unroute(all).unwrap();
-    assert!(
-        matches!(
-            s.midi().unroute(all),
-            Err(MidiError::NoSuchRoute(id)) if id == all
-        ),
-        "a removed rule is not there"
-    );
-    assert!(ports(&s, tap_key(&s, a)).is_empty(), "unrouted");
-
-    s.midi().set_route_fallback(Some(&a)).unwrap();
-    let taken = input_ports(first, input, 0, &[2]);
-    let rest: Vec<_> = every_input_port(first, input)
-        .into_iter()
-        .filter(|p| !taken.contains(p))
-        .collect();
-    assert_eq!(
-        ports(&s, tap_key(&s, a)),
-        rest,
-        "the fallback takes what no rule covers"
-    );
-}
-
-/// **A route rule names a Group, and the engine's input hears the Groups the
-/// builder asks for** (M2-104 Appendix B.1): channel 2 of Group 2 reaches its
-/// own listener through Group 2's ports, not Group 1's channel 2, and a rule
-/// for a Group the input does not hear wires nothing.
-#[cfg(feature = "midi-hardware")]
-#[test]
-fn a_route_rule_names_a_group() {
-    let (mut s, input) = with_input(Some(MidiGroup::of(1)));
-    let [(a, _), (b, _), (c, _)] = taps(&mut s, ["a", "b", "c"]);
-    let ports = |s: &Session, n: NodeKey| -> Vec<tutti_graph::EventOutputPort> {
-        let mut p: Vec<_> = s
-            .graph_ref()
-            .feed(n, Feeder::Routes)
-            .unwrap()
-            .iter()
-            .map(|e| {
-                assert_eq!(e.node(), input);
-                *e
-            })
-            .collect();
-        p.sort();
-        p
-    };
-    let ch2 = MidiChannel::of(2);
-    let two = MidiInputPorts::through(MidiGroup::of(1));
-    let sorted = |set: std::collections::BTreeSet<_>| set.into_iter().collect::<Vec<_>>();
-    s.midi()
-        .route(
-            MidiRouteRule::new()
-                .channel(ch2)
-                .in_group(MidiGroup::of(1))
-                .to(a),
-        )
-        .unwrap();
-    assert_eq!(
-        ports(&s, tap_key(&s, a)),
-        sorted(input_ports(two, input, 1, &[2]))
-    );
-    s.midi()
-        .route(MidiRouteRule::new().channel(ch2).to(b))
-        .unwrap();
-    assert_eq!(
-        ports(&s, tap_key(&s, b)),
-        sorted(input_ports(two, input, 0, &[2]))
-    );
-    s.midi()
-        .route(
-            MidiRouteRule::new()
-                .channel(ch2)
-                .in_group(MidiGroup::of(2))
-                .to(c),
-        )
-        .unwrap();
-    assert!(ports(&s, tap_key(&s, c)).is_empty(), "a Group not heard");
-}
-
-/// **The routes have one declarer.** While the session's own rules are
-/// declared, a host's `set_routes` is refused and changes nothing; once
-/// they are unrouted it applies, and then the session's own `route` and
-/// `set_route_fallback` are refused, until a `set_routes` with no rule and
-/// no fallback hands the routes back.
-#[cfg(feature = "midi-hardware")]
-#[test]
-fn the_routes_have_one_declarer() {
-    let (mut s, input) = with_input(None);
-    let [(a, _), (b, _)] = taps(&mut s, ["a", "b"]);
-    let fed = |s: &Session, n: &'static str| {
-        !s.graph_ref()
-            .feed(tap_key(s, n), Feeder::Routes)
-            .unwrap()
-            .is_empty()
-    };
-
-    let own = s.midi().route(MidiRouteRule::new().to(a)).unwrap();
-    let host = [MidiRouteRule::<u8>::new().to(1)];
-    let b_node = tap_key(&s, b);
-    let resolve = |k: u8| (k == 1).then_some(b_node);
-    assert!(matches!(
-        s.midi().set_routes(input, &host, None, resolve),
-        Err(MidiError::TwoRouteDeclarers(RouteDeclarer::Session))
-    ));
-    assert!(fed(&s, a) && !fed(&s, b), "the refusal changed nothing");
-
-    s.midi().unroute(own).unwrap();
-    s.midi().set_routes(input, &host, None, resolve).unwrap();
-    assert!(fed(&s, b), "the host's routes apply");
-    assert!(matches!(
-        s.midi().route(MidiRouteRule::new().to(a)),
-        Err(MidiError::TwoRouteDeclarers(RouteDeclarer::Host))
-    ));
-    assert!(matches!(
-        s.midi().set_route_fallback(Some(&a)),
-        Err(MidiError::TwoRouteDeclarers(RouteDeclarer::Host))
-    ));
-    assert!(!fed(&s, a) && fed(&s, b), "the refusals changed nothing");
-
-    s.midi()
-        .set_routes(input, &[] as &[MidiRouteRule<u8>], None, resolve)
-        .unwrap();
-    assert!(!fed(&s, b), "handed back: nothing routed");
-    s.midi().route(MidiRouteRule::new().to(a)).unwrap();
-    assert!(fed(&s, a), "the session declares again");
-}
-
 /// Counts what reached the wire.
 struct CountingSink(Arc<AtomicUsize>);
 impl tutti_midi_runtime::MidiOut for CountingSink {
@@ -866,10 +675,7 @@ fn keyboards() -> (
         .sample_rate(SampleRate::of(RATE))
         .build()
         .expect("builds");
-    let (synth, seen) = tap(&mut s);
-    s.midi()
-        .route(MidiRouteRule::new().to(synth))
-        .expect("routes");
+    let seen = routed_tap(&mut s);
     let _ = s.update();
     (s, fake, seen)
 }
@@ -1934,10 +1740,7 @@ fn a_devices_enabling_the_mpe_profile_switches_its_inputs_rules() {
         model: [tutti_ump::U7::of(2); 2],
         revision: tutti_ump::SoftwareRevision::from([tutti_ump::U7::of(3); 4]),
     });
-    let (synth, seen) = tap(&mut s);
-    s.midi()
-        .route(MidiRouteRule::new().to(synth))
-        .expect("routes");
+    let seen = routed_tap(&mut s);
     plug(&fake, MpePeer::RAW, "Wire", PortDirection::Duplex);
     let _ = s.update();
     let port = connect(&mut s, &["wire"]).remove(0);
@@ -2091,10 +1894,7 @@ fn an_mpe_profile_the_app_offers_and_withdraws_switches_its_inputs_rules() {
         revision: tutti_ump::SoftwareRevision::from([tutti_ump::U7::of(3); 4]),
     };
     let (mut s, fake) = hot_plug_session_ci(identity);
-    let (synth, seen) = tap(&mut s);
-    s.midi()
-        .route(MidiRouteRule::new().to(synth))
-        .expect("routes");
+    let seen = routed_tap(&mut s);
     plug(&fake, MpePeer::RAW, "Wire", PortDirection::Duplex);
     let _ = s.update();
     let _port = connect(&mut s, &["wire"]).remove(0);
