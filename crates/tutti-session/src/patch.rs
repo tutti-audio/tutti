@@ -684,8 +684,15 @@ impl<K> PluginDecl<K> {
     /// declare it an instrument, or whose main output bus is narrower than two
     /// channels, refuses the patch
     /// ([`PluginPatchError::NotInstrument`](crate::PluginPatchError::NotInstrument),
-    /// [`NoMainPair`](crate::PluginPatchError::NoMainPair)). The keys play in
-    /// the live graph and are not part of a bounce, as
+    /// [`NoMainPair`](crate::PluginPatchError::NoMainPair)). So does a plugin
+    /// with no event input
+    /// ([`PatchError::Wire`](crate::PatchError::Wire) over
+    /// [`ConnectError::NoSuchEventIn`](crate::ConnectError::NoSuchEventIn)),
+    /// and a kept plugin whose key has a live
+    /// [`Midi::input`](crate::Midi::input)
+    /// ([`PluginPatchError::LiveInput`](crate::PluginPatchError::LiveInput)):
+    /// the app drops the live input, then declares the plugin played. The keys
+    /// play in the live graph and are not part of a bounce, as
     /// [`InstrumentDecl`]'s are not.
     #[cfg(feature = "midi")]
     pub fn instrument(mut self) -> Self {

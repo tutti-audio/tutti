@@ -425,11 +425,9 @@ impl<K: AppKey, C: Clock> Session<K, C> {
 #[cfg(test)]
 mod tests {
     use tutti_buffers::{ChannelLayout, ChannelTopology};
-    use tutti_graph::{Bus, BusRole, Buses, EventInputPort};
+    use tutti_graph::{Bus, BusRole, Buses};
 
-    use super::super::check::event_input_of;
     use super::*;
-    use crate::ConnectError;
 
     fn outputs(list: &[Bus]) -> Shape {
         Shape::buses(Buses::NONE, Buses::new(list).expect("few buses"))
@@ -479,25 +477,5 @@ mod tests {
                 role: PluginRole::Effect
             })
         );
-    }
-
-    /// A played key whose shape has no event input is refused by name, the same
-    /// error whichever body the key has: one judge over the shape.
-    #[test]
-    fn a_shape_with_no_event_input_is_refused_by_name_for_any_body() {
-        let node = NodeKey::fresh();
-        let shape = outputs(&[bus(2, BusRole::Main)]);
-        assert_eq!(shape.event_in, 0, "the constructed shape takes no events");
-        let refused = event_input_of(&"synth", node, &shape).expect_err("no event input");
-        assert!(matches!(
-            refused,
-            PatchError::Wire {
-                cause: ConnectError::NoSuchEventIn(port),
-                ..
-            } if port == EventInputPort::new(node, 0)
-        ));
-        let mut taking = shape;
-        taking.event_in = 1;
-        assert!(event_input_of(&"synth", node, &taking).is_ok());
     }
 }

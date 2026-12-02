@@ -689,9 +689,15 @@ impl Fate<Made> {
     }
 }
 
-/// Accepts the end of a wire's take-out: the wire's port is gone from the graph
-/// (a swap dropped it), so it has nothing to take out. A disconnect names no
-/// other refusal.
+/// Accepts the end of a wire's take-out: whatever a disconnect refuses, the
+/// wire it names is already gone, which is what the take-out wants.
+///
+/// A port or node a swap dropped is no longer there. A main bus wire whose
+/// bus a swap removed, resized or refolded is reported as not wired by the
+/// graph itself (`NoMainBus`, `Width`, `MainOutputNarrow`, `MainOutputFold`,
+/// `MainOutputWeighted`), and the variants that say so are named in case that
+/// changes. A wire that exists passed the checks of its connect (`Itself`,
+/// `NotAnInput`), and a disconnect builds no bus edge (`Bus`).
 fn settled(result: Result<(), ConnectError>) {
     match result {
         Ok(())
@@ -700,9 +706,16 @@ fn settled(result: Result<(), ConnectError>) {
             | ConnectError::NoSuchOutPort(_)
             | ConnectError::NoSuchInPort(_)
             | ConnectError::NoSuchEventOut(_)
-            | ConnectError::NoSuchEventIn(_),
+            | ConnectError::NoSuchEventIn(_)
+            | ConnectError::NoMainBus(_)
+            | ConnectError::Width { .. }
+            | ConnectError::MainOutputNarrow { .. }
+            | ConnectError::MainOutputFold { .. }
+            | ConnectError::MainOutputWeighted { .. }
+            | ConnectError::Itself(_)
+            | ConnectError::NotAnInput(_)
+            | ConnectError::Bus(_),
         ) => {}
-        Err(other) => unreachable!("a disconnect refuses only a port that is gone: {other:?}"),
     }
 }
 
@@ -771,7 +784,7 @@ impl<K: AppKey, C: Clock> Session<K, C> {
     /// structure or config type, runs.
     ///
     /// An [`InstrumentDecl`](crate::InstrumentDecl), or a
-    /// [`PluginDecl`](crate::PluginDecl) declared with `instrument`, also makes
+    /// `PluginDecl` (feature `plugin`) declared with `instrument`, also makes
     /// the instrument's event queue and bus strip, which have no app key: they
     /// go with the node, and [`take_keys`](Self::take_keys) lends the keys that
     /// fill the queue.

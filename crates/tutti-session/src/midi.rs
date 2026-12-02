@@ -1497,14 +1497,13 @@ impl<K: AppKey, F: PatchFloat> Midi<'_, K, F> {
     /// the engine's clock.
     ///
     /// **An instrument has its keys already**: one declared as an
-    /// [`InstrumentDecl`](crate::InstrumentDecl) or a played
-    /// [`PluginDecl`](crate::PluginDecl) is played through the keys
+    /// [`InstrumentDecl`](crate::InstrumentDecl) or a played `PluginDecl`
+    /// (feature `plugin`) is played through the keys
     /// [`Session::take_keys`](crate::Session::take_keys) lends, and asking for
     /// its input here is refused, so an instrument never has two live inlets. A
-    /// plugin with a live input is refused as a played
-    /// [`PluginDecl`](crate::PluginDecl) the other way
-    /// ([`PluginPatchError::LiveInput`](crate::PluginPatchError::LiveInput)):
-    /// the app drops the live input, then declares the plugin played.
+    /// plugin with a live input is refused as a played `PluginDecl` the other
+    /// way (`PluginPatchError::LiveInput`): the app drops the live input, then
+    /// declares the plugin played.
     ///
     /// Like an instrument's, these keys are a performance: they play in the live
     /// graph and reach the device output, and a bounce does not contain them
@@ -1821,8 +1820,7 @@ impl<K: AppKey, F: PatchFloat> Midi<'_, K, F> {
     /// Taps what is played into `target`: an event tap on the event output
     /// of the inlet that feeds it, which every note sent through its keys
     /// passes. For a declared instrument
-    /// ([`InstrumentDecl`](crate::InstrumentDecl), a played
-    /// [`PluginDecl`](crate::PluginDecl)) that inlet is its own queue, so
+    /// ([`InstrumentDecl`](crate::InstrumentDecl), a played `PluginDecl`) that inlet is its own queue, so
     /// **what the keys [`Session::take_keys`](crate::Session::take_keys) lends
     /// play is recorded**; any
     /// other target is tapped on the live input [`input`](Self::input)

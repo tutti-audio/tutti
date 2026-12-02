@@ -119,19 +119,15 @@ fn widths<K: AppKey, F: PatchFloat>(planned: &Planned<K, F>) -> Result<(), Patch
     Ok(())
 }
 
-/// Refuses a played key whose node has no event input for its queue, whatever
-/// the node is made of: one judge over a shape, which a plugin's check calls
-/// too.
+/// Refuses a played key whose node has no event input for its queue: the one
+/// judge of a played key's event input over a shape, which `ports` calls for
+/// every played node, a plugin or a config-built one.
 ///
 /// # Errors
 ///
 /// [`PatchError::Wire`] with [`ConnectError::NoSuchEventIn`] for a shape with no
 /// event input.
-pub(super) fn event_input_of<K: AppKey>(
-    key: &K,
-    node: NodeKey,
-    shape: &Shape,
-) -> Result<(), PatchError<K>> {
+fn event_input_of<K: AppKey>(key: &K, node: NodeKey, shape: &Shape) -> Result<(), PatchError<K>> {
     if shape.event_input(0).is_some() {
         return Ok(());
     }
