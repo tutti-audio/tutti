@@ -445,7 +445,7 @@ Counters this chapter's statements name. Each chapter lists its own in its Count
 |---|---|---|
 | `fund.counter#3` | `fund.off-context-calls` | callbacks that arrived off their allowed context, by instance (`fund.context#9`) |
 | `fund.counter#4` | `fund.callback-panics` | panics caught in a callback a plugin made (`fund.failure#1`) |
-| `fund.counter#5` | `fund.silent-blocks` | blocks that rendered silence for want of a processor or after a loss, except a block silenced by a restart, which only `life.restart-silent-blocks` counts (`fund.rt#4`, `fund.failure#3`) |
+| `fund.counter#5` | `fund.silent-blocks` | blocks that rendered silence for want of a processor or after a loss, except a block silenced by a restart, which only `life.restart-silent-blocks` counts, and a block silenced by a held claim, which only `process.claim-busy-blocks` counts (`fund.rt#4`, `fund.failure#3`) |
 | `fund.counter#6` | `fund.failed-blocks` | blocks the plugin failed (`fund.rt#4`) |
 | `fund.counter#7` | `fund.rt-refused-pushes` | pushes refused past a capacity fixed before rendering, where no chapter counter applies (`fund.rt#2`) |
 | `fund.counter#8` | *Retired: `fund.rt-cut-events`* | events cut from a full buffer are counted in the counter of the chapter that owns the buffer (`fund.rt#6`, `notes.deliver#5`) |
@@ -496,7 +496,8 @@ runs today.
 3. Every loop on `audio` has a bound fixed before rendering. `fund.rt#3`
 4. A block with no processor in hand renders silence and is counted in
    `fund.silent-blocks`, except a block silenced by a restart, which is counted once, in
-   `life.restart-silent-blocks` (`life.restart#2`); a block the plugin failed is counted in `fund.failed-blocks`.
+   `life.restart-silent-blocks` (`life.restart#2`), and a block silenced by a held claim,
+   counted once, in `process.claim-busy-blocks` (`process.block#10`); a block the plugin failed is counted in `fund.failed-blocks`.
    `fund.rt#4`
 5. Non-finite samples in a plugin's output are replaced by silence, and the block is
    counted once in `fund.non-finite-blocks`. `fund.rt#5`
