@@ -779,7 +779,9 @@ fn node::param::RangeView::constrain
 fn node::param::RangeView::contains
 fn node::param::RangeView::span
 fn node::param::RangeView::unbounded
+fn node::param_event::ParamEvent::offset
 fn node::param_event::ParamEvent::ramp
+fn node::param_event::ParamEvent::release
 fn node::param_event::ParamEvent::segment
 fn node::param_event::ParamRamp::addr
 fn node::param_event::ParamRamp::by_id

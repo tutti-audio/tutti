@@ -270,6 +270,43 @@ fn corners_are_where_the_trajectory_changes_piece() {
     assert_eq!(corners(&[ParamEvent::ramp(at(20), ramp)]), [20, 22]);
 }
 
+/// An offset or a release addressed to a port's own parameter moves no base:
+/// the port renders its base on every frame, marks no corner and starts no
+/// piece, and a segment on a later frame still moves it.
+#[test]
+fn an_offset_and_a_release_leave_the_base_alone_and_a_segment_still_moves_it() {
+    use crate::node::param_event::ParamSegment;
+    use tutti_units::ParamId;
+    let key = ParamKey::<Hz>::CUTOFF;
+    let id = ParamId::new(u32::from(key.addr().to_u16()));
+    let at = |i: usize| Offset::of(Samples::new(i), Samples::new(16));
+    let offset = ParamSegment::new(key, Hz::new(1.0), Hz::new(50.0), Samples::new(0));
+    let step = ParamSegment::new(key, Hz::new(9.0), Hz::new(9.0), Samples::new(0));
+    let events = [
+        ParamEvent::offset(at(2), offset),
+        ParamEvent::release(at(4), id),
+        ParamEvent::segment(at(10), step),
+    ];
+    assert!(!speaks_for(&events[0], UnitParam::Cutoff.into()));
+    assert!(!speaks_for(&events[1], UnitParam::Cutoff.into()));
+    let mut ramp = Ramp::default();
+    let mut out = [0.0f64; 16];
+    let mut buf = [0u32; 16];
+    let mut corners = Corners::new(&mut buf);
+    render_ramps(
+        &mut ramp,
+        &events,
+        UnitParam::Cutoff.into(),
+        &mut out,
+        |_| 3.0,
+        &mut corners,
+    );
+    let n = corners.len();
+    assert_eq!(&out[..10], &[3.0; 10], "the base, whatever came before");
+    assert_eq!(&out[10..], &[9.0; 6], "a segment still moves it");
+    assert_eq!(&buf[..n], [10], "only the segment marks a corner");
+}
+
 /// **A range's two bounds are one publish's.** While another thread
 /// publishes `-k..k` as fast as it can, a reader that lends once per
 /// block never reads a `min` that is not the negation of its `max` (a

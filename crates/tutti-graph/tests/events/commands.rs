@@ -63,6 +63,8 @@ impl Node for Probe {
                 let target = match p.kind {
                     ParamKind::Ramp(r) => r.target_by_id(ID),
                     ParamKind::Segment(s) => s.target_by_id(ID),
+                    // This node reads base moves only.
+                    ParamKind::Offset(_) | ParamKind::Release(_) => None,
                 }
                 .expect("this test addresses its one id");
                 self.level = (target / 100.0) as f32;

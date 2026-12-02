@@ -745,6 +745,8 @@ fn speaks_for(event: &ParamEvent, param: UnitAddr) -> bool {
     match event.kind {
         ParamKind::Ramp(r) => r.addr() == want,
         ParamKind::Segment(s) => s.is_for(want),
+        // A native port is summed by the graph: its cell is the base.
+        ParamKind::Offset(_) | ParamKind::Release(_) => false,
     }
 }
 
@@ -796,6 +798,9 @@ pub(crate) fn render_ramps(
                 }
                 // Another param's: a port re-sends nothing.
                 ParamKind::Ramp(_) | ParamKind::Segment(_) => {}
+                // An offset or a release moves no base, so it starts no
+                // piece and marks no corner.
+                ParamKind::Offset(_) | ParamKind::Release(_) => {}
             }
         }
         *o = if ramp.started {

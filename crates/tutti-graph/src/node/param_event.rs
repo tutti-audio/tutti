@@ -1,4 +1,4 @@
-//! Param events: the ramps and curve segments a param port reads.
+//! Param events: the ramps, curve segments, offsets and releases a param port reads.
 //!
 //! A param event is not an [`Event`](crate::Event). Its payload is the unit's
 //! quantity, an `f64`, so it is larger than the 32 bytes every MIDI event is
@@ -439,10 +439,17 @@ pub enum ParamKind {
     /// A parameter curve segment: a shaped, absolute move a param port
     /// evaluates per frame (see [`ParamSegment`]).
     Segment(ParamSegment),
+    /// A parameter offset: the segment's value is in the target parameter's
+    /// normalized range, already scaled by the lane's range span; it is
+    /// absolute and held after the segment arrives. It moves no base.
+    Offset(ParamSegment),
+    /// The sender's base stands down from this frame: the parameter's
+    /// offset is untouched.
+    Release(ParamId),
 }
 
 /// One param event on an event port: an offset into the current block, and
-/// the ramp or segment that starts there.
+/// the ramp, segment, offset or release that starts there.
 ///
 /// It travels in its own buffer beside the port's [`Event`](crate::Event)s
 /// (see the module docs): a node reads them with
@@ -471,6 +478,22 @@ impl ParamEvent {
         Self {
             offset,
             kind: ParamKind::Segment(segment),
+        }
+    }
+
+    /// A parameter offset, its segment's event frame at `offset`.
+    pub const fn offset(offset: Offset, segment: ParamSegment) -> Self {
+        Self {
+            offset,
+            kind: ParamKind::Offset(segment),
+        }
+    }
+
+    /// The sender's base for parameter `id` standing down from `offset`.
+    pub const fn release(offset: Offset, id: ParamId) -> Self {
+        Self {
+            offset,
+            kind: ParamKind::Release(id),
         }
     }
 }
