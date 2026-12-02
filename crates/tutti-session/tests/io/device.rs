@@ -12,7 +12,10 @@ use crate::declared::{left_only, to_main_hard};
 use tutti_buffers::{ChannelLayout, ChannelTopology, MaxBlock};
 use tutti_cpal::{DeviceDirection, DeviceId, DeviceSelector, Snapshot, SnapshotSource};
 use tutti_engine::{BackendErrorKind, ManualStreamDriver, OutputQuantum, OutputSpec};
-use tutti_graph::{Cx, ForkByClone, Io, Node, Prepare, Shape, Status};
+use tutti_graph::{
+    Cx, EventCapacity, EventTapOptions, ForkByClone, Io, Node, Prepare, Shape, Status, TapAlign,
+    Unforkable,
+};
 use tutti_session::{
     Backoff, DeviceEvent, DevicePolicy, DeviceRestart, DeviceWatch, LiveSession, NodeDecl, Phase,
     PhaseCx, RestartOutcome, Session, SessionEvent, Workers,
@@ -725,6 +728,65 @@ fn the_heard_tap_reopens_at_the_width_of_the_device_after_a_restart() {
     new.render_block(Samples::new(64)).expect("open");
     assert_eq!(after.available(), Samples::new(64));
     assert_eq!(after.take_lost(), Samples::new(0));
+}
+
+/// A note-on at the start of every block.
+struct BlockStart;
+
+impl BlockStart {
+    const SHAPE: Shape = Shape::EMPTY.events(0, 1);
+    const OUT: tutti_graph::OutEvents = Self::SHAPE
+        .event_output(0)
+        .expect("one event output is declared");
+}
+
+impl Node for BlockStart {
+    fn shape(&self) -> Shape {
+        Self::SHAPE
+    }
+    fn prepare(&mut self, _: &Prepare) {}
+    fn process(&mut self, _: &Cx<'_>, mut io: Io<'_>) -> Status {
+        let note_on = tutti_ump::Ump([0x2090_3C64, 0, 0, 0]);
+        let _ = io
+            .event_out(Self::OUT)
+            .push(tutti_graph::Event::midi(tutti_graph::Offset::ZERO, note_on));
+        Status::Silent
+    }
+    fn reset(&mut self) {}
+}
+
+/// **An event tap the app holds keeps receiving across a restart onto another
+/// rate**, with no call by the app: the events before the restart name 48 kHz,
+/// those after it 44.1 kHz, and the reader does not end.
+#[test]
+fn an_event_tap_keeps_receiving_across_a_restart_at_another_rate() {
+    let (driver, old) = ManualStreamDriver::new();
+    let mut s = Session::builder()
+        .device(tutti_cpal::DeviceSelector::Default)
+        .build_device_on(spec_at(48_000.0), driver)
+        .expect("builds with no device");
+    let key = s.graph().add(Unforkable(BlockStart));
+    let mut tap = s
+        .graph()
+        .taps()
+        .open_event(
+            key.event_output(0),
+            EventTapOptions::new(EventCapacity::of(64)).align(TapAlign::Raw),
+        )
+        .expect("the port exists");
+    let _ = s.update();
+    old.render_block(Samples::new(64)).expect("open");
+    let before: Vec<SampleRate> = tap.drain().map(|e| e.at.rate()).collect();
+    assert_eq!(before, vec![SampleRate::SR_48K]);
+
+    let (driver, new) = ManualStreamDriver::new();
+    s.restart_on(spec_at(44_100.0), driver, None, None)
+        .expect("restarts");
+    let _ = s.update();
+    new.render_block(Samples::new(64)).expect("open");
+    let after: Vec<SampleRate> = tap.drain().map(|e| e.at.rate()).collect();
+    assert_eq!(after, vec![SampleRate::SR_44K1]);
+    assert!(!tap.source_gone());
 }
 
 /// **A restart before the first update has no plan to resume**: the hook

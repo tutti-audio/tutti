@@ -1872,13 +1872,14 @@ impl Sweepable for OutputPort {
 
 impl OutputPort {
     /// Reads the tap dry to the device, and counts what did not go.
-    fn drain(&mut self, timing: Option<&crate::midi::OutputTiming>) {
+    fn drain(&mut self, timing: Option<&crate::midi::OutputTiming>, rate: tutti_units::SampleRate) {
         crate::midi::drain_events(
             &mut self.tap,
             self.link.open_mut(),
             &mut self.record,
             &mut self.losses,
             timing,
+            rate,
         );
         self.link.fold_losses(&mut self.losses);
     }
@@ -2184,36 +2185,16 @@ impl<K: crate::AppKey, F: crate::patch::PatchFloat> crate::Midi<'_, K, F> {
 // --- Draining the outputs ---
 
 impl Ports {
-    /// Each output port's tap on one scale of frames, the rate it was opened
-    /// at: where the graph has been re-prepared at another, drains the old
-    /// reader and reopens that one tap. Whether any reopened.
-    pub(crate) fn reopen<F: tutti_buffers::Float>(
-        &mut self,
-        graph: &mut crate::graph::Graph<F>,
-        timing: Option<&crate::midi::OutputTiming>,
-    ) -> bool {
-        let mut edited = false;
+    /// Every output port's stamp stream carries on at `rate`, the graph's
+    /// after a re-prepare.
+    pub(crate) fn set_rate(&mut self, rate: tutti_units::SampleRate) {
         let going = self
             .retiring_outputs
             .iter_mut()
             .map(|going| &mut going.going);
         for port in self.outputs.iter_mut().chain(going) {
-            if port.tap.rate() != graph.prepared().sample_rate() {
-                crate::midi::drain_events(
-                    &mut port.tap,
-                    port.link.open_mut(),
-                    &mut port.record,
-                    &mut port.losses,
-                    timing,
-                );
-                if let Some(tap) = graph.taps().reopen_event(port.tap.id()) {
-                    port.tap = tap;
-                    port.link.set_rate(graph.prepared().sample_rate());
-                    edited = true;
-                }
-            }
+            port.link.set_rate(rate);
         }
-        edited
     }
 
     /// Each held output port's tap, read dry and routed to its device, and the
@@ -2223,8 +2204,9 @@ impl Ports {
         graph: &mut crate::graph::Graph<F>,
         timing: Option<&crate::midi::OutputTiming>,
     ) -> bool {
+        let rate = graph.prepared().sample_rate();
         for port in self.outputs.iter_mut().filter(|port| port.claim.is_held()) {
-            port.drain(timing);
+            port.drain(timing, rate);
         }
         self.close_dropped_outputs(graph, timing)
     }
@@ -2258,10 +2240,11 @@ impl Ports {
                 .collect()
         };
         let before = open(&self.retiring_outputs);
+        let rate = graph.prepared().sample_rate();
         let edited = crate::midi::settle(
             &mut self.retiring_outputs,
             graph,
-            |port| port.drain(timing),
+            |port| port.drain(timing, rate),
             force,
         );
         let after = open(&self.retiring_outputs);

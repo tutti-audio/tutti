@@ -11,7 +11,7 @@ use super::state::{Gone, Inject, State, Unit};
 use super::{Executor, Suspension, place, place_all};
 use crate::compile::carry::Carry;
 use crate::compile::ids::{Generation, PlanUnitId, TableSlice};
-use crate::compile::plan::{Placement, Plan, UnitIdx};
+use crate::compile::plan::{EventDelayKey, Placement, Plan, UnitIdx};
 use crate::event::types::Event;
 use crate::exec::rings::EventFifo;
 use crate::model::gain::SumLane;
@@ -22,7 +22,7 @@ impl<F: Float> Executor<F> {
     /// public so a caller can install a commit without rendering.
     ///
     /// Delay rings, feedback state and units carry over by key (see
-    /// [`AudioDelayKey`](crate::AudioDelayKey), [`EventDelayKey`](crate::EventDelayKey),
+    /// [`AudioDelayKey`](crate::AudioDelayKey), [`EventDelayKey`],
     /// [`AudioFeedbackKey`](crate::AudioFeedbackKey) and
     /// [`EventFeedbackKey`](crate::EventFeedbackKey)). An event delay or event feedback
     /// whose key disappears flushes its pending events to its sink when the
@@ -474,6 +474,28 @@ impl<F: Float> Executor<F> {
             if let (Some(o), None) = (*from, &new.event_taps[n.index()]) {
                 new.event_taps[n.index()] =
                     old.event_taps.get_mut(o.index()).and_then(Option::take);
+            }
+        }
+        // The events an aligned tap's old delay still held, which a rate
+        // change does not carry, are lost to the tap's reader: counted there.
+        if let Some(old_plan) = old_plan {
+            for (o, delay) in old_plan.program.event_delays.iter_enumerated() {
+                let EventDelayKey::EventTap { tap, .. } = delay.key else {
+                    continue;
+                };
+                if carry.event_rings.iter().any(|from| *from == Some(o)) {
+                    continue;
+                }
+                let queued = old.event_delays.get(o.index()).and_then(Option::as_ref);
+                let writer = plan
+                    .program
+                    .event_taps
+                    .iter_enumerated()
+                    .find(|(_, id)| **id == tap)
+                    .and_then(|(n, _)| new.event_taps[n.index()].as_mut());
+                if let (Some(fifo), Some(writer)) = (queued, writer) {
+                    writer.count_lost(fifo.queued() as u64);
+                }
             }
         }
         for (n, from) in carry.meters.iter_enumerated() {

@@ -31,7 +31,7 @@ use tutti_midi_runtime::{
 };
 use tutti_rt::Mint;
 use tutti_ump::{MidiChannel, MidiGroup, Ump};
-use tutti_units::{Beat, BeatDuration, Frame, Samples};
+use tutti_units::{Beat, BeatDuration, Frame, Moment, SampleRate, Samples};
 
 use crate::graph::{Feeder, Graph};
 use crate::instrument::open_keys;
@@ -1228,16 +1228,14 @@ impl MidiState {
     }
 
     /// Ends the follower in `slot` if its source was the session's own output
-    /// or its input node is gone, else reopens its taps at the graph's rate.
-    /// Whether the graph was edited.
-    fn settle<T: Following, F: Float>(
+    /// or its input node is gone.
+    fn settle<T: Following>(
         slot: &mut Option<T>,
         cx: &FollowCx<'_>,
-        graph: &mut Graph<F>,
         out: &mut Vec<crate::SessionEvent<tutti_graph::NodeKey>>,
-    ) -> bool {
+    ) {
         let Some(follower) = slot.as_mut() else {
-            return false;
+            return;
         };
         let kind = follower.kind();
         let hearing = follower.hearing();
@@ -1249,83 +1247,71 @@ impl MidiState {
             None
         };
         let Some(cause) = cause else {
-            return hearing.reopen(graph);
+            return;
         };
         *slot = None;
         cx.end(kind, cause, out);
-        false
     }
 
     /// `Phase::Poll`, for the MIDI clock the session follows: reads its tap,
     /// publishes the tempo it fit and reports its lock into `out`. What it asks
-    /// of the transport, in order, for the caller to send; and whether the graph
-    /// was edited, which the caller commits.
-    pub(crate) fn clock_phase<F: Float>(
+    /// of the transport, in order, for the caller to send.
+    pub(crate) fn clock_phase(
         &mut self,
         cx: &FollowCx<'_>,
-        graph: &mut Graph<F>,
         out: &mut Vec<crate::SessionEvent<tutti_graph::NodeKey>>,
-    ) -> (Vec<Placed>, bool) {
+    ) -> Vec<Placed> {
         let Some(clock) = self.clock.as_mut() else {
-            return (Vec::new(), false);
+            return Vec::new();
         };
         let actions = clock.heard(cx, out);
-        (actions, Self::settle(&mut self.clock, cx, graph, out))
+        Self::settle(&mut self.clock, cx, out);
+        actions
     }
 
     /// `Phase::Poll`, for the Machine Control the session follows: reads its
     /// tap, reports what it did not act on into `out`. What it asks of the
-    /// transport, in order, for the caller to send; and whether the graph was
-    /// edited, which the caller commits.
-    pub(crate) fn machine_phase<F: Float>(
+    /// transport, in order, for the caller to send.
+    pub(crate) fn machine_phase(
         &mut self,
         cx: &FollowCx<'_>,
-        graph: &mut Graph<F>,
         out: &mut Vec<crate::SessionEvent<tutti_graph::NodeKey>>,
-    ) -> (Vec<Placed>, bool) {
+    ) -> Vec<Placed> {
         let Some(machine) = self.machine.as_mut() else {
-            return (Vec::new(), false);
+            return Vec::new();
         };
         let actions = machine
             .heard(cx, out)
             .into_iter()
             .map(ClockAction::at_next_block)
             .collect();
-        (actions, Self::settle(&mut self.machine, cx, graph, out))
+        Self::settle(&mut self.machine, cx, out);
+        actions
     }
 
     /// `Phase::Poll`, for the tempo the session follows: reports what
     /// `unfollow_tempo` queued, reads the follower's tap and applies what it
     /// heard (the project's tempo map and meter, overlaid at the next block
-    /// start; see `midi_follow`). Whether the graph was edited, which the
-    /// caller commits.
-    pub(crate) fn follow_phase<F: Float>(
+    /// start; see `midi_follow`).
+    pub(crate) fn follow_phase(
         &mut self,
         cx: &FollowCx<'_>,
-        graph: &mut Graph<F>,
         out: &mut Vec<crate::SessionEvent<tutti_graph::NodeKey>>,
-    ) -> bool {
+    ) {
         out.extend(self.follow_events.drain(..).map(Into::into));
         let Some(follow) = self.follow.as_mut() else {
-            return false;
+            return;
         };
-        // What the tap holds is read at the scale it was opened at, then the
-        // tap is reopened if the graph has been re-prepared at another rate.
         let heard = follow.heard(cx);
         cx.apply(&heard, out);
-        Self::settle(&mut self.follow, cx, graph, out)
+        Self::settle(&mut self.follow, cx, out);
     }
 
-    /// The outputs' taps are on one scale of frames, the rate they were opened
-    /// at: when the graph has been re-prepared at another, drains the old
-    /// readers and reopens those taps (and no other: a caller's own are the
-    /// caller's). Whether any reopened; the graph is then edited and the next
-    /// commit compiles the new taps.
-    pub(crate) fn follow_rate<F: Float>(&mut self, graph: &mut Graph<F>, now: Instant) -> bool {
-        let timing = self.output_timing(now);
-        let sinks = self.sinks.reopen(graph, timing.as_ref());
-        let ports = self.ports.reopen(graph, timing.as_ref());
-        sinks || ports
+    /// The outputs' JR Timestamp streams carry on at `rate`, the graph's after
+    /// a re-prepare: the frames they stamp are converted to it.
+    pub(crate) fn follow_rate(&mut self, rate: SampleRate) {
+        self.sinks.set_rate(rate);
+        self.ports.set_rate(rate);
     }
 
     /// How a sweep outside an update times what it sends: by the `now` of the
@@ -1347,7 +1333,8 @@ impl MidiState {
 }
 
 /// Reads `tap` dry and routes what it held to `out` (with none, the events are
-/// counted as refused), each event on its frame. The events the tap had no room
+/// counted as refused), each event on its frame at `rate`, the graph's now: an
+/// event a tap named at another rate is converted once, here. The events the tap had no room
 /// for ([`EventTapReader::take_lost`]) are counted lost, and those that did not
 /// go refused, in `losses`. Every event is folded into `record` first
 /// ([`route_drain`]).
@@ -1357,16 +1344,17 @@ pub(crate) fn drain_events<D: Destination>(
     record: &mut Record,
     losses: &mut LossWriters,
     timing: Option<&OutputTiming>,
+    rate: SampleRate,
 ) {
     let mut events = [TapEvent {
-        frame: Frame::ZERO,
+        at: Moment::new(Frame::ZERO, rate),
         ump: Ump([0; 4]),
     }; DRAIN_CHUNK];
     route_drain(out, record, losses, timing, |push| {
         loop {
             let n = tap.pop_into(&mut events);
             for e in &events[..n] {
-                push(e.frame, e.ump);
+                push(e.at.frame().rescaled(e.at.rate(), rate), e.ump);
             }
             if n < DRAIN_CHUNK {
                 break;
@@ -1829,8 +1817,8 @@ impl<K: AppKey, F: PatchFloat> Midi<'_, K, F> {
     /// it; both counted by [`EventTapReader::take_lost`]).
     ///
     /// Read it with [`EventTapReader::drain`] from a thread of your own. Each
-    /// event's [`frame`](TapEvent::frame) is the frame of the graph's clock it
-    /// was due on, as it left the inlet and before the target heard it; where
+    /// event's [`at`](TapEvent::at) is the moment of the graph's clock it
+    /// was due at, as it left the inlet and before the target heard it; where
     /// a take places it on the timeline is
     /// [`TakeLatency::place`](crate::TakeLatency::place) (the frame minus the input and
     /// output latency and the inlet's lead, plus the user's trim).
@@ -1843,9 +1831,8 @@ impl<K: AppKey, F: PatchFloat> Midi<'_, K, F> {
     ///
     /// The tap is closed when its reader is dropped (the next
     /// [`Reclaim`](crate::Phase::Reclaim) phase) or with
-    /// `Graph::taps().close_event`. A re-prepare at another rate reopens the
-    /// session's own taps only (the outputs'); reopen this one with
-    /// `Graph::taps().reopen_event`.
+    /// `Graph::taps().close_event`. A re-prepare at another rate changes
+    /// nothing for the reader: each event names its own rate.
     ///
     /// # Errors
     ///

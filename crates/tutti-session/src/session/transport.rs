@@ -13,7 +13,8 @@ impl<K: AppKey, F: SessionFloat> Session<K, Offline<F>> {
     /// Re-prepares the graph for `rate`, and the rest of the session with it:
     /// the transport converts frame-timed commands in the new rate's frames,
     /// MIDI's outputs and every open sampler stream follow, and the figures of
-    /// the plan sent are published. The re-prepare's second half lands once
+    /// the plan sent are published. An open event tap needs nothing: each of
+    /// its events names the rate it was due at. The re-prepare's second half lands once
     /// a block has rendered and an update has collected, and that update
     /// publishes the resumed plan's figures at its commit (until then they are
     /// the old plan's, and a commit is [`Retry`](crate::Committed::Retry)). A
@@ -35,20 +36,13 @@ impl<K: AppKey, F: SessionFloat> Session<K, Offline<F>> {
 
 impl<K: AppKey, C: Clock> Session<K, C> {
     /// What the session follows once the graph has re-prepared for `rate` and
-    /// the transport was moved to it: MIDI's outputs reopen at it and commit,
-    /// then `resume` runs (a restart's reattempt and the executor's adoption of
+    /// the transport was moved to it: MIDI's outputs' JR streams carry on at
+    /// it, then `resume` runs (a restart's reattempt and the executor's adoption of
     /// the plan), then the figures of the plan sent are published and every
     /// open sampler stream's ratio is re-derived. The one routine behind
     /// [`set_sample_rate`](Session::set_sample_rate) and a device restart.
     pub(crate) fn follow_rerate(&mut self, rate: SampleRate, resume: impl FnOnce(&mut Self)) {
-        // The outputs' taps read frames of one rate: reopened at the new one,
-        // committed with the rest.
-        if self
-            .midi
-            .follow_rate(&mut self.graph, tutti_platform::Instant::now())
-        {
-            self.commit();
-        }
+        self.midi.follow_rate(rate);
         resume(self);
         // The figures the first block runs at, published before it.
         self.graph.publish_sent();

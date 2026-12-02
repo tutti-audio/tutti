@@ -1,5 +1,5 @@
 //! A follower keeps hearing its source after the graph is re-rated: the tap it
-//! reads is re-opened at the new rate, and what the source sends next is still
+//! reads names each event's rate, and what the source sends next is still
 //! followed.
 //!
 //! The oracles are the specification's: a Flex Set Tempo of 90 bpm is 6.0e9 / 90
@@ -127,14 +127,10 @@ const FOLLOWERS: [Follower; 3] = [
     },
 ];
 
-/// **A follower still hears its source after the graph is re-rated.** The
-/// re-open itself is pinned by the unit test
-/// `reopen_answers_unchanged_opened_and_gone`; this is the product property,
-/// with the clock case as its rate-sensitive witness. Each
-/// follower follows, the graph moves from 48 kHz to 44.1 kHz so its tap must be
-/// re-opened, and the source's next message (a Set Tempo of 90 bpm, Timing Clocks at
-/// 90 bpm, a PLAY) is followed. A tap that was not re-opened is superseded and hears
-/// nothing.
+/// **A follower still hears its source after the graph is re-rated.** Each
+/// follower follows, the graph moves from 48 kHz to 44.1 kHz, and the source's
+/// next message (a Set Tempo of 90 bpm, Timing Clocks at 90 bpm, a PLAY) is
+/// followed: its tap names each event's rate, so nothing is reopened.
 #[test]
 fn a_follower_hears_its_source_after_a_re_rate() {
     for follower in FOLLOWERS {
@@ -143,7 +139,6 @@ fn a_follower_hears_its_source_after_a_re_rate() {
         let _ = s.update();
         s.set_sample_rate(SampleRate::SR_44K1).unwrap();
         // The re-prepare's second half lands on a render, then the commit.
-        // The old reader ends when its tap is re-opened; the follower does not.
         let mut all = update_events(&mut s);
         blocks(&mut s, 8);
         all.extend(update_events(&mut s));
@@ -172,9 +167,8 @@ fn a_follower_hears_its_source_after_a_re_rate() {
 }
 
 /// **A follower whose input port is closed stops editing the graph.** Each
-/// follower follows, its input port is closed and the graph is re-rated: the
-/// tap cannot be re-opened, and once the re-rate has settled no later update
-/// commits for it.
+/// follower follows, its input port is closed and the graph is re-rated: once
+/// the re-rate has settled no later update commits for it.
 #[test]
 fn a_follower_whose_input_is_gone_commits_nothing() {
     for follower in FOLLOWERS {

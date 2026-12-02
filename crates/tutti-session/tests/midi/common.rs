@@ -537,14 +537,14 @@ impl SyncLoop {
             s.playhead().frame().get() as f64,
         );
         let mut chunk = [tutti_graph::TapEvent {
-            frame: tutti_units::Frame::ZERO,
+            at: tutti_units::Moment::new(tutti_units::Frame::ZERO, tutti_units::SampleRate::SR_48K),
             ump: Ump([0; 4]),
         }; 256];
         let mut carried = Vec::new();
         loop {
             let n = self.tap.pop_into(&mut chunk);
             for e in &chunk[..n] {
-                let ahead = (e.frame.get() as f64 + self.latency * rate - here) / rate;
+                let ahead = (e.at.frame().get() as f64 + self.latency * rate - here) / rate;
                 let at = if ahead >= 0.0 {
                     now + std::time::Duration::from_secs_f64(ahead)
                 } else {

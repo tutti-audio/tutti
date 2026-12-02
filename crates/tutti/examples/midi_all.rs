@@ -208,13 +208,13 @@ fn run() -> Result<Outcome, Box<dyn std::error::Error>> {
     let take = take
         .drain()
         .map(|e| {
-            let placed = match latency.place(e.frame) {
+            let placed = match latency.place(e.at.frame()) {
                 Start::At(frame) => frame,
                 // `place` never clamps; a start before the clock's origin
                 // is clamped to the first frame here.
                 Start::BeforeOrigin(_) => Frame::new(0),
             };
-            (e.frame, placed)
+            (e.at.frame(), placed)
         })
         .collect();
     Ok(Outcome {

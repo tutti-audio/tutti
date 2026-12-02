@@ -96,7 +96,7 @@ fn the_sync_end_carries_the_clock_a_tick_every_thousand_frames() {
     assert!(wired.len() >= 24, "half a second of ticks: {wired:?}");
     assert!(wired.windows(2).all(|w| w[1] - w[0] == 1_000), "{wired:?}");
     let mut buf = [tutti_graph::TapEvent {
-        frame: Frame::ZERO,
+        at: tutti_units::Moment::new(Frame::ZERO, tutti_units::SampleRate::SR_48K),
         ump: Ump([0; 4]),
     }; 256];
     let n = tapped.pop_into(&mut buf);
@@ -104,7 +104,7 @@ fn the_sync_end_carries_the_clock_a_tick_every_thousand_frames() {
     let tapped: Vec<u64> = buf[..n]
         .iter()
         .filter(|e| e.ump == tick)
-        .map(|e| e.frame.get())
+        .map(|e| e.at.frame().get())
         .collect();
     assert!(tapped.len() >= 24, "the tap heard the ticks: {tapped:?}");
     assert!(

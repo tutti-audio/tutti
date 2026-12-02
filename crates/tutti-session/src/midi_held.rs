@@ -2,7 +2,7 @@
 
 use tutti_graph::{EventTapId, EventTapReader, TapEvent};
 use tutti_ump::{Held, Ump};
-use tutti_units::{Frame, Losses};
+use tutti_units::{Frame, Losses, Moment, SampleRate};
 
 /// Events read from the tap per pop.
 const POP_CHUNK: usize = 64;
@@ -45,7 +45,7 @@ impl HeldReader {
     /// [`Losses::lost`]; a reading with none is exact.
     pub fn update(&mut self) -> (&Held, Losses) {
         let mut events = [TapEvent {
-            frame: Frame::ZERO,
+            at: Moment::new(Frame::ZERO, SampleRate::DEFAULT),
             ump: Ump([0; 4]),
         }; POP_CHUNK];
         loop {

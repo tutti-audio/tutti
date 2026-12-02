@@ -218,28 +218,13 @@ impl Sinks {
             .find(|port| port.node == node)
     }
 
-    /// Each sink's tap on one scale of frames, the rate it was opened at: where
-    /// the graph has been re-prepared at another, drains the old reader and
-    /// reopens that one tap. Whether any reopened; the graph is then edited and
-    /// the next commit compiles the new tap.
-    pub(crate) fn reopen<F: tutti_buffers::Float>(
-        &mut self,
-        graph: &mut crate::graph::Graph<F>,
-        timing: Option<&OutputTiming>,
-    ) -> bool {
-        let mut edited = false;
+    /// Every sink's stamp stream carries on at `rate`, the graph's after a
+    /// re-prepare.
+    pub(crate) fn set_rate(&mut self, rate: tutti_units::SampleRate) {
         let going = self.retiring.iter_mut().map(|going| &mut going.going);
         for port in self.ports.iter_mut().chain(going) {
-            if port.tap.rate() != graph.prepared().sample_rate() {
-                port.drain(timing);
-                if let Some(tap) = graph.taps().reopen_event(port.tap.id()) {
-                    port.tap = tap;
-                    port.out.set_rate(graph.prepared().sample_rate());
-                    edited = true;
-                }
-            }
+            port.out.set_rate(rate);
         }
-        edited
     }
 
     /// Each held sink's tap, read dry and sent to its sink, and the sinks
@@ -249,8 +234,9 @@ impl Sinks {
         graph: &mut crate::graph::Graph<F>,
         timing: Option<&OutputTiming>,
     ) -> bool {
+        let rate = graph.prepared().sample_rate();
         for port in self.ports.iter_mut().filter(|port| port.claim.is_held()) {
-            port.drain(timing);
+            port.drain(timing, rate);
         }
         self.close_dropped(graph, timing)
     }
@@ -264,10 +250,11 @@ impl Sinks {
         timing: Option<&OutputTiming>,
     ) -> bool {
         sweep_dropped(&mut self.ports, &mut self.retiring, |_| {});
+        let rate = graph.prepared().sample_rate();
         settle(
             &mut self.retiring,
             graph,
-            |port| port.drain(timing),
+            |port| port.drain(timing, rate),
             |_| false,
         )
     }
@@ -289,13 +276,14 @@ impl Sweepable for SinkPort {
 
 impl SinkPort {
     /// Reads the tap dry to the sink, and counts what did not go.
-    fn drain(&mut self, timing: Option<&OutputTiming>) {
+    fn drain(&mut self, timing: Option<&OutputTiming>, rate: tutti_units::SampleRate) {
         drain_events(
             &mut self.tap,
             Some(&mut self.out),
             &mut self.record,
             &mut self.losses,
             timing,
+            rate,
         );
     }
 }
