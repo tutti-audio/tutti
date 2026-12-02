@@ -65,9 +65,9 @@ impl PluginTimeSignature {
     }
 
     /// How many values the node's cell holds retired and not yet freed.
-    /// Control side. For a test of a host's sweep; not API.
-    #[doc(hidden)]
-    pub fn retired_len(&self) -> usize {
+    /// Control side.
+    #[cfg(test)]
+    pub(crate) fn retired_len(&self) -> usize {
         self.0.cell().retired_len()
     }
 
