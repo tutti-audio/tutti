@@ -21,9 +21,10 @@
 //! `LICENSE-rubato`, beside this file.
 
 use super::{ResampleError, WindowedSinc};
+use crate::Complex;
 use crate::CosineWindow;
 use crate::FftFloat;
-use crate::fft::{Complex, RealFft};
+use crate::fft::RealFft;
 use tutti_buffers::{Mono, MonoMut, Planes, PlanesMut};
 use tutti_units::Normalized;
 

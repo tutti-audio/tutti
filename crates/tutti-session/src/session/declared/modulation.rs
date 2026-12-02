@@ -30,8 +30,8 @@ use crate::value::{
     SlotId, SourceRef, ValueTable,
 };
 use crate::{
-    AppKey, AutomationTarget, ChannelEdge, CurveTarget, DepthTarget, PolarityTarget, RangeTarget,
-    Session,
+    AppKey, AutomationTarget, ChannelEdge, CurveTarget, DepthTarget, GainEnd, GainTarget,
+    PolarityTarget, RangeTarget, Session,
 };
 
 /// What the last patch declared of one source: the key its derived node and
@@ -243,7 +243,7 @@ pub(super) fn check_mods<K: AppKey, F: PatchFloat>(
             }
             // A patch keeps one edge, direct or feedback, on a pair of ports
             // (`Graph::held_edge_id_in`), so the ends name the wire.
-            Placed::Gain(ends) if !wires.keys().any(|id| id.is_channel(ends)) => {
+            Placed::Gain(ends) if !declares_channel(wires, ends) => {
                 Err(PatchError::NoSuchWire(at.end()))
             }
             #[cfg(feature = "plugin")]
@@ -705,6 +705,33 @@ pub enum ModTargetError<K> {
     /// The end has no declared automation.
     #[error("{0:?} has no declared automation")]
     NoAutomation(End<K>),
+    /// The last patch declared no weighted wire on the end: no such wire, or
+    /// one declared without an initial gain.
+    #[error("the last patch declared no weighted wire on {0:?}")]
+    NoGain(End<K>),
+}
+
+/// Whether `wires` holds the channel wire `ends`, of any delay.
+fn declares_channel<K: PartialEq>(
+    wires: &BTreeMap<WireId<K>, KeptWire>,
+    ends: &ChannelEnds<K>,
+) -> bool {
+    wires.keys().any(|id| id.is_channel(ends))
+}
+
+/// The edge of the channel wire `ends` the last patch declared, `None` when
+/// it declared none. A lane of a bus edge is no wire an app declared, so the
+/// graph refuses it as it refuses a missing lane.
+fn declared_edge<K: AppKey, F: PatchFloat>(
+    kept: &Kept<K, F>,
+    ends: &ChannelEnds<K>,
+) -> Option<ChannelEdge> {
+    if !declares_channel(&kept.wires, ends) {
+        return None;
+    }
+    // A kept wire's keys are declared in the last patch.
+    let (from, to) = resolve_channel(ends, Role::Strip, |key, role| kept.at(key, role));
+    Some(ChannelEdge::new(from, to))
 }
 
 /// A declared route as its values are named: its source, itself, and the
@@ -835,6 +862,20 @@ impl<K: AppKey, C: crate::Clock> Session<K, C> {
         target
             .map(RangeTarget::new)
             .ok_or(ModTargetError::NoRange(end))
+    }
+
+    /// The gain of the wire the last patch declared on `end`, the weight its
+    /// edge sums at. A write stands until a patch declares another initial
+    /// gain than the last patch did.
+    ///
+    /// # Errors
+    ///
+    /// [`ModTargetError::NoGain`] when the last patch declared no such wire,
+    /// or declared it without an initial gain.
+    pub fn gain(&self, end: &GainEnd<K>) -> Result<GainTarget, ModTargetError<K>> {
+        declared_edge(&self.declared, &end.0)
+            .and_then(|edge| self.graph.gain_target(edge.source(), edge.sink()).ok())
+            .ok_or_else(|| ModTargetError::NoGain(end_of(end)))
     }
 
     /// The automation the last patch declared on `end`, whose value a finished

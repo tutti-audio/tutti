@@ -128,5 +128,5 @@ This extension raises no notice; `changed` is a wake for `next`.
 ## 6. Differences from the code today
 
 - Absent. The window API `webview` is not offered by the editor and the extension is not
-  queried; the editor handles the four native window APIs only (`editor` §6).
+  queried; the editor handles one native window API per target (`win32`, `cocoa` or `x11`; `wayland` and `uikit` are not bound; `editor` §6).
   **Missing**.

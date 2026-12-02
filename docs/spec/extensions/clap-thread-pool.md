@@ -94,5 +94,5 @@ This extension raises no notice. Refusals are counted in `services.pool-refused`
 - In process there is no pool, so the request is always refused: **Missing** until the
   render's helpers are reachable from the processor (`services` §9).
 - The server's pool is a sleeping pool of its own, not the render's helpers
-  (`context#3` differs). Whether a refusal is counted in `services.pool-refused` is unverified.
+  (`context#3` differs). A refusal is not counted: `services.pool-refused` has no source.
 - A panic in `exec` follows the process-wide guard; `amb#3` is unverified.

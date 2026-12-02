@@ -78,5 +78,6 @@ This extension raises no notice and has no counter.
 - Bound, unused above the format host: the format crate calls
   `getXmlRepresentationStream`, the format host exposes `xml_representation(vendor, name,
   version, host)` returning the XML text or none, and the conformance suite reads it. No app
-  surface and no answer form. The identifying strings are cut to 63 bytes where `amb#2`
-  refuses; whether the stream has a limit (`op#2`) was not traced.
+  surface and no answer form: the answer is an optional string through `from_utf8_lossy`,
+  which joins declined, failed and empty. The identifying strings are cut to 63 bytes where
+  `amb#2` refuses; the stream is bounded by `MAX_STREAM_BYTES` (= `MAX_STATE_BYTES`).

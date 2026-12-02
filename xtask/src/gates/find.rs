@@ -20,9 +20,9 @@
 //! fns share is listed once.
 
 use super::Tree;
-use super::buffers::impl_owner;
 use super::lex::{blank_keeping_docs, is_test_file, line_of, matching, skipped, test_ranges, word};
 use super::public_items::scan::{in_test_module, module_home, test_modules};
+use super::public_scan::impl_owner;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 

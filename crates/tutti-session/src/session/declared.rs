@@ -26,7 +26,7 @@ use crate::patch::{
     InletDecl, InletSpec, IntoPatch, KeyError, PatchFloat, PatchTarget, Place, Sealed, SessionEnd,
     WireDecl, WireEnds, WireId,
 };
-use crate::value::{declared_param, declared_published, declared_setting};
+use crate::value::{Redeclared, declared_param, declared_published, declared_setting};
 use crate::{AnyAssign, AppKey, Clock, ConnectError, Graph, Key, ReplaceRefused, Session};
 
 mod check;
@@ -91,8 +91,9 @@ where
         key: NodeKey,
         built: Built,
         fade: Option<tutti_graph::Fade>,
+        redeclared: &Redeclared,
     ) -> Result<(), ReplaceRefused> {
-        self.replace_split(key, split_of::<C::Node, F>(built), fade)
+        self.replace_split(key, split_of::<C::Node, F>(built), fade, redeclared)
             .map(drop)
     }
 }
@@ -172,9 +173,15 @@ impl<F: PatchFloat, S: Lends<F>> Declared<Graph<F>> for Lent<S> {
         built: Built,
         node: NodeKey,
         fading: Fading,
+        redeclared: &Redeclared,
     ) -> Result<(), ReplaceRefused> {
         target
-            .replace_split(node, split_of::<S::Node, F>(built), fading.fade())
+            .replace_split(
+                node,
+                split_of::<S::Node, F>(built),
+                fading.fade(),
+                redeclared,
+            )
             .map(drop)
     }
 }
@@ -1303,9 +1310,24 @@ impl<K: AppKey, C: Clock> Session<K, C> {
                 let main = built.main;
                 let writer = built.lend.take();
                 // A replace seeds each param from the outgoing node only where
-                // both declared one initial (`ValueTable::address`), so an
-                // initial this patch changed is already the incoming node's.
-                match new.replace(&mut self.graph, built, old.node, declaration.fading) {
+                // both declared one initial (`ValueTable::address`), and each
+                // slot but those this patch redeclares.
+                let redeclared = Redeclared::between(
+                    old.node,
+                    &old.declaration
+                        .body
+                        .node()
+                        .expect("a swapped value-built node is declared by a value")
+                        .initials(),
+                    &new.initials(),
+                );
+                match new.replace(
+                    &mut self.graph,
+                    built,
+                    old.node,
+                    declaration.fading,
+                    &redeclared,
+                ) {
                     Ok(()) => {
                         self.hold(new, old.node);
                         if let (Some(parts), Some(main)) = (kept.instruments.get_mut(&key), main) {
@@ -1481,7 +1503,13 @@ impl<K: AppKey, C: Clock> Session<K, C> {
             .take()
             .expect("an inlet's build lends its writer");
         config
-            .replace(&mut self.graph, built, stored.node, Fading::Declick)
+            .replace(
+                &mut self.graph,
+                built,
+                stored.node,
+                Fading::Declick,
+                &Redeclared::default(),
+            )
             .map_err(|refused| InletLeaseError::Refused {
                 key: key.clone(),
                 refused,

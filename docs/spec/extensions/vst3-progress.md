@@ -94,7 +94,10 @@ This extension raises no notice of its own (every event is read from `next`).
   handler with host-minted ids; each call is queued with the plugin's edits and unit news
   (`PluginNotification::Progress`, capacity 512, the newest dropped and counted as one
   `dropped_notifications`), and the description is held inline and cut.
-- Nothing above the format host reads a progress: no app surface, no `finish` at deactivation
-  or loss (`deliver#4`), and an unknown id is not refused.
+- Nothing above the format host reads a progress: every reader of the queue
+  (`take_reported_edits`, the editor's drain, the server's `discard_notifications`) drops
+  progress after popping it, so a `started` popped by the edit pass is gone. There is no
+  app surface, no `finish` at deactivation or loss (`deliver#4`), and an unknown id is not
+  refused.
 - The queue shares its bound with edits, so a full queue can lose a `started` or `finished`,
   which `model#4` forbids.

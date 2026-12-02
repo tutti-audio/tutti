@@ -672,6 +672,7 @@ fn session::declared::modulation::Session::automation_of
 fn session::declared::modulation::Session::automation_take_mut
 fn session::declared::modulation::Session::curve_of
 fn session::declared::modulation::Session::depth_of
+fn session::declared::modulation::Session::gain
 fn session::declared::modulation::Session::modulation_problems
 fn session::declared::modulation::Session::modulator_node
 fn session::declared::modulation::Session::polarity_of
