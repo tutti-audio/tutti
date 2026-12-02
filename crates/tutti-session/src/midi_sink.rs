@@ -234,9 +234,8 @@ impl Sinks {
         graph: &mut crate::graph::Graph<F>,
         timing: Option<&OutputTiming>,
     ) -> bool {
-        let rate = graph.prepared().sample_rate();
         for port in self.ports.iter_mut().filter(|port| port.claim.is_held()) {
-            port.drain(timing, rate);
+            port.drain(timing);
         }
         self.close_dropped(graph, timing)
     }
@@ -250,11 +249,10 @@ impl Sinks {
         timing: Option<&OutputTiming>,
     ) -> bool {
         sweep_dropped(&mut self.ports, &mut self.retiring, |_| {});
-        let rate = graph.prepared().sample_rate();
         settle(
             &mut self.retiring,
             graph,
-            |port| port.drain(timing, rate),
+            |port| port.drain(timing),
             |_| false,
         )
     }
@@ -276,14 +274,13 @@ impl Sweepable for SinkPort {
 
 impl SinkPort {
     /// Reads the tap dry to the sink, and counts what did not go.
-    fn drain(&mut self, timing: Option<&OutputTiming>, rate: tutti_units::SampleRate) {
+    fn drain(&mut self, timing: Option<&OutputTiming>) {
         drain_events(
             &mut self.tap,
             Some(&mut self.out),
             &mut self.record,
             &mut self.losses,
             timing,
-            rate,
         );
     }
 }

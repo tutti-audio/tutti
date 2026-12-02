@@ -49,7 +49,7 @@ use tutti_midi_runtime::{
 };
 use tutti_rt::{Bell, Counter, Gauge, Mutex};
 use tutti_ump::{MidiGroup, StreamConfig};
-use tutti_units::{Frame, Losses};
+use tutti_units::{Frame, Losses, Moment};
 use tutti_units::{Resyncs, Seconds};
 
 use crate::apply::{Cut, Sealed};
@@ -1872,14 +1872,13 @@ impl Sweepable for OutputPort {
 
 impl OutputPort {
     /// Reads the tap dry to the device, and counts what did not go.
-    fn drain(&mut self, timing: Option<&crate::midi::OutputTiming>, rate: tutti_units::SampleRate) {
+    fn drain(&mut self, timing: Option<&crate::midi::OutputTiming>) {
         crate::midi::drain_events(
             &mut self.tap,
             self.link.open_mut(),
             &mut self.record,
             &mut self.losses,
             timing,
-            rate,
         );
         self.link.fold_losses(&mut self.losses);
     }
@@ -1891,11 +1890,12 @@ impl OutputPort {
         let Some(out) = self.link.open_mut() else {
             return;
         };
+        let at = Moment::new(Frame::ZERO, out.stream.rate());
         let events: Vec<_> = self
             .record
             .catch_up()
             .into_iter()
-            .map(|ump| (Frame::ZERO, ump))
+            .map(|ump| (at, ump))
             .collect();
         let refused = out.send_frames(&events, None) as u64;
         self.losses.refused(refused);
@@ -1917,15 +1917,16 @@ impl OutputPort {
         let report = self.record.report(ask.control(), &ask.scope(), groups);
         // A Reply and an End encode: their fields are range-checked types, so no
         // byte is past 7 bits (`CiMessage::packets` fails only for one that is).
-        let frames = |message: tutti_midi_ci::CiMessage| -> Vec<(Frame, tutti_ump::Ump)> {
+        let at = Moment::new(Frame::ZERO, out.stream.rate());
+        let frames = |message: tutti_midi_ci::CiMessage| -> Vec<(Moment, tutti_ump::Ump)> {
             message
                 .packets(ask.group())
                 .expect("a MIDI-CI message of range-checked fields is 7-bit")
-                .map(|ump| (Frame::ZERO, ump))
+                .map(|ump| (at, ump))
                 .collect()
         };
         let mut events = frames(ask.reply(report.declared));
-        events.extend(report.messages.into_iter().map(|ump| (Frame::ZERO, ump)));
+        events.extend(report.messages.into_iter().map(|ump| (at, ump)));
         events.extend(frames(ask.end()));
         let refused = out.send_frames(&events, None) as u64;
         self.losses.refused(refused);
@@ -2204,9 +2205,8 @@ impl Ports {
         graph: &mut crate::graph::Graph<F>,
         timing: Option<&crate::midi::OutputTiming>,
     ) -> bool {
-        let rate = graph.prepared().sample_rate();
         for port in self.outputs.iter_mut().filter(|port| port.claim.is_held()) {
-            port.drain(timing, rate);
+            port.drain(timing);
         }
         self.close_dropped_outputs(graph, timing)
     }
@@ -2240,11 +2240,10 @@ impl Ports {
                 .collect()
         };
         let before = open(&self.retiring_outputs);
-        let rate = graph.prepared().sample_rate();
         let edited = crate::midi::settle(
             &mut self.retiring_outputs,
             graph,
-            |port| port.drain(timing, rate),
+            |port| port.drain(timing),
             force,
         );
         let after = open(&self.retiring_outputs);

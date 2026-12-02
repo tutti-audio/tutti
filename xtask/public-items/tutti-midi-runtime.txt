@@ -120,6 +120,7 @@ fn outbound::jr_timestamp::JrStream::at_rate
 fn outbound::jr_timestamp::JrStream::clock
 fn outbound::jr_timestamp::JrStream::new
 fn outbound::jr_timestamp::JrStream::origin
+fn outbound::jr_timestamp::JrStream::rate
 fn outbound::jr_timestamp::JrStream::stamp
 fn outbound::jr_timestamp::JrStream::stamp_span
 fn outbound::machine_control_out::MachineControlSender::new

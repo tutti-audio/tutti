@@ -720,6 +720,33 @@ fn an_aligned_taps_delayed_events_are_counted_lost_at_a_rate_change() {
     assert_eq!(tap.take_lost(), 1, "the one the delay still held");
 }
 
+/// The events a replaced tap's delay held are lost to the reader that could have
+/// had them: a tap opened again under the same id and a rate change in one
+/// update leave the new reader's count at zero, the old one's at the one event
+/// the old delay still held (the event at 500 of a 512-frame block, 40 late).
+#[test]
+fn a_delayed_event_is_counted_lost_to_the_reader_it_was_for_not_one_that_replaced_it() {
+    let mut r = rig(1, false, 40);
+    script(&mut r, 1, Script::new(vec![(10, on(1)), (500, on(2))]));
+    let open = |r: &mut Rig| {
+        r.ed.open_event_tap(
+            EventTapId::of(1),
+            port(1, 0),
+            EventTapOptions::new(EventCapacity::of(64)).align(TapAlign::ToOutput),
+        )
+        .expect("the port exists")
+    };
+    let mut old = open(&mut r);
+    commit(&mut r);
+    render(&mut r, &[512], 512);
+    assert_eq!(drain(&mut old), vec![at(50, on_port(on(1), 0))]);
+    let mut new = open(&mut r);
+    reprepare(&mut r, SampleRate::SR_96K);
+    render(&mut r, &[512], 512);
+    assert_eq!(new.take_lost(), 0, "the new reader had none of them");
+    assert_eq!(old.take_lost(), 1, "the one the old delay still held");
+}
+
 /// A source behind a node of declared latency L = 15, beside an output path of
 /// latency M = 40: the raw tap reads the script's own frames, the aligned one
 /// the script's plus the compiler's gap (M - L = 25, an analytic figure); a

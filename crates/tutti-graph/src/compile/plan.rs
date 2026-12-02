@@ -237,8 +237,9 @@ pub enum AudioDelayKey {
 /// the start of its next block if the sink survives (a dropped note-off would
 /// be a stuck note), and dropped with it otherwise; a
 /// [`ParamEvent`](Self::ParamEvent), an [`EdgeGain`](Self::EdgeGain) and an
-/// [`EventTap`](Self::EventTap) are not flushed (a tap's are counted in its
-/// reader's lost count when a rate change leaves them behind).
+/// [`EventTap`](Self::EventTap) are not flushed: the events a tap's delay holds
+/// when the next plan does not carry it (the rate changed, or the delay or its
+/// source is gone) are counted in the lost count of the reader that tap had.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum EventDelayKey {
     /// One source of an event input port. Each source of a fan-in port can

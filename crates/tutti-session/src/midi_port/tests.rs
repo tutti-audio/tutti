@@ -3,7 +3,7 @@ use tutti_buffers::ChannelLayout;
 use tutti_buffers::InterleavedMut;
 use tutti_midi_device::{EndpointId, PortDirection};
 use tutti_midi_hardware::test_support::{FakeBackend, persistent_endpoint};
-use tutti_units::{Frame, SampleRate};
+use tutti_units::{Frame, Moment, SampleRate};
 
 /// What `wait` resolved to on its first poll: a fake backend has nothing to start.
 fn ready<T, E: std::fmt::Debug>(wait: impl Future<Output = Result<T, E>>) -> T {
@@ -144,7 +144,13 @@ fn a_never_opened_output_stamps_from_zero() {
     });
     let note = tutti_fixtures::midi::note_on(tutti_ump::MidiChannel::FIRST, 60, 0x8000);
     let _ = fake.take_sent(EndpointId::from_raw(10));
-    out.send_frames(&[(Frame::new(0), note), (Frame::new(960), note)], None);
+    out.send_frames(
+        &[
+            (Moment::new(Frame::new(0), SampleRate::SR_48K), note),
+            (Moment::new(Frame::new(960), SampleRate::SR_48K), note),
+        ],
+        None,
+    );
     let stamps: Vec<u32> = fake
         .take_sent(EndpointId::from_raw(10))
         .iter()
@@ -192,7 +198,16 @@ fn a_never_opened_output_re_rated_before_its_open_stamps_at_the_new_rate() {
     });
     let note = tutti_fixtures::midi::note_on(tutti_ump::MidiChannel::FIRST, 60, 0x8000);
     let _ = fake.take_sent(EndpointId::from_raw(10));
-    out.send_frames(&[(Frame::new(0), note), (Frame::new(1_000), note)], None);
+    out.send_frames(
+        &[
+            (Moment::new(Frame::new(0), SampleRate::of(31_250.0)), note),
+            (
+                Moment::new(Frame::new(1_000), SampleRate::of(31_250.0)),
+                note,
+            ),
+        ],
+        None,
+    );
     let stamps: Vec<u32> = fake
         .take_sent(EndpointId::from_raw(10))
         .iter()
@@ -272,7 +287,13 @@ fn an_output_stamps_iff_its_configuration_receives_jr_timestamps() {
         });
         let note = tutti_fixtures::midi::note_on(tutti_ump::MidiChannel::FIRST, 60, 0x8000);
         let _ = fake.take_sent(EndpointId::from_raw(10));
-        out.send_frames(&[(Frame::new(0), note), (Frame::new(960), note)], None);
+        out.send_frames(
+            &[
+                (Moment::new(Frame::new(0), SampleRate::SR_48K), note),
+                (Moment::new(Frame::new(960), SampleRate::SR_48K), note),
+            ],
+            None,
+        );
         let sent = fake.take_sent(EndpointId::from_raw(10));
         // The JR Timestamp messages: utility status 0x2, a 20-bit time.
         let stamps: Vec<u32> = sent

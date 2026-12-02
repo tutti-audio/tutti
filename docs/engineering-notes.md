@@ -825,7 +825,10 @@ while anything else can go (a note that began does not hang), and a due event is
 never held up by later ones.
 An event tap's events carry their `Moment` the same way (`TapEvent::at`): the
 reader has no rate, so a re-prepare at another rate changes nothing for it and
-a consumer converts at its use.
+a consumer converts at its use: the MIDI output path converts each event's
+moment once for its placement (to the rate of the clock map, the engine's block
+clock) and once for its JR spacing (to the rate of the stream), never one from
+the other.
 `a_rate_change_keeps_the_note_on_its_frame` and the two cases after it pin it.
 
 ## The plugin process: isolation, and how a server ends
