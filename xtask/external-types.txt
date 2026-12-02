@@ -60,7 +60,6 @@ tutti-plugin-types rgb::RGBA8  take a tutti colour
 tutti-rt atomic_float::AtomicF64  keep the atomic private
 tutti-session dpi::Size  name it through tutti-plugin-types once it re-exports it (owed under [owed-reexport])
 tutti-session raw_window_handle::HasWindowHandle  name it through tutti-plugin-types once it re-exports it (owed under [owed-reexport])
-tutti-vst2-ffi crossbeam_queue::ArrayQueue  keep the queue private
 tutti-vst2-ffi libloading::Error  wrap in a LoadError cause
 tutti-vst3-ffi libloading::Error  wrap in a LoadError cause
 tutti-vst3-host dpi::Size  name it through tutti-plugin-types once it re-exports it (owed under [owed-reexport])

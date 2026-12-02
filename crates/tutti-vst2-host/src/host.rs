@@ -17,8 +17,10 @@
 //! open with no `drain_param_changes` caller, a plugin emitting MIDI into a
 //! session with no consumer — grows the queue for the lifetime of the instance.
 //!
-//! [`ArrayQueue`] answers both: fixed storage allocated once at load, and a
-//! `push` that refuses rather than growing. Refusing loses events, so each
+//! A [`Queue`] (the parameter reports, which the plugin sends from its UI and
+//! audio threads) and a [`ring()`](tutti_rt::ring) (the MIDI out, one producer and one consumer
+//! on the audio thread) answer both: fixed storage allocated once at load, and a
+//! push that refuses rather than growing. Refusing loses events, so each
 //! queue pairs with a counter ([`HostState::dropped_param_changes`],
 //! [`HostState::dropped_midi_out`]) — a lost knob move and a plugin that never
 //! moved one must not look the same.
@@ -48,14 +50,13 @@
 //!   would need (see each method's note).
 
 use crate::transport_cell::TransportReader;
-use crossbeam_queue::ArrayQueue;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, AtomicU64, AtomicUsize, Ordering};
 use tutti_plugin_types::{
     AutomationMode, MainThreadMarker, Request, RescanScope, WireMidi, WrittenValues, sysex_packets,
 };
-use tutti_rt::AtomicCell;
-use tutti_rt::{AtomicRequestFlags, Tally, TallyWriter, tally};
+use tutti_rt::{
+    AtomicCell, AtomicRequestFlags, AudioThreadCell, Queue, RingWriter, Tally, TallyWriter, tally,
+};
 use tutti_ump::MidiGroup;
 use tutti_units::{Normalized, SampleRate};
 use vst::Host;
@@ -129,8 +130,11 @@ impl Drop for ProcessScope<'_> {
 /// Implements `vst::Host`. Owns the producer end of the queues the
 /// plugin writes into.
 pub(crate) struct HostState {
-    param_tx: Arc<ArrayQueue<ParameterChange>>,
-    midi_out_tx: Arc<ArrayQueue<WireMidi>>,
+    param_tx: Queue<ParameterChange>,
+    /// The writer of the MIDI-out ring, reached through `&self` by the one
+    /// thread `audioMasterProcessEvents` runs on; a call that finds it held
+    /// counts a loss.
+    midi_out_tx: AudioThreadCell<RingWriter<WireMidi>>,
     /// Parameter changes refused because [`param_tx`](Self::param_tx) was
     /// full. Monotonic for the instance's life.
     ///
@@ -273,8 +277,8 @@ impl HostState {
 
     pub(crate) fn new(
         _main: MainThreadMarker,
-        param_tx: Arc<ArrayQueue<ParameterChange>>,
-        midi_out_tx: Arc<ArrayQueue<WireMidi>>,
+        param_tx: Queue<ParameterChange>,
+        midi_out_tx: RingWriter<WireMidi>,
         time_info: TransportReader,
         block_size: usize,
         default_sample_rate: SampleRate,
@@ -285,7 +289,7 @@ impl HostState {
         let refused_callbacks = tally();
         Self {
             param_tx,
-            midi_out_tx,
+            midi_out_tx: AudioThreadCell::new(midi_out_tx),
             dropped_param_changes_writer: dropped_param_changes.writer(),
             dropped_param_changes,
             dropped_midi_out_writer: dropped_midi_out.writer(),
@@ -386,10 +390,10 @@ impl HostState {
     /// without its `END` would corrupt what follows.
     ///
     /// That holds for the one producer VST2 allows: `audioMasterProcessEvents`
-    /// is an audio-thread callback, so nothing else fills the queue between
-    /// the room check and the pushes. The queue cannot reserve several slots
-    /// at once or take a push back, so a second producer racing this check
-    /// could leave a `START` without its `END`.
+    /// is an audio-thread callback, and the ring's one writer is held for the
+    /// whole call, so the room seen is the room the pushes take. A call that
+    /// finds the writer held (a second thread) drops its message whole and
+    /// counts it.
     pub(crate) fn push_sysex_out(&self, delta_frames: i32, bytes: &[u8]) {
         if bytes.is_empty() {
             return;
@@ -399,15 +403,27 @@ impl HostState {
             self.dropped_midi_out_writer.add(1);
             return;
         };
-        // The queue's only other end pops, so room seen now can only grow.
-        let room = self.midi_out_tx.capacity() - self.midi_out_tx.len();
-        if packets.len() > room {
-            self.dropped_midi_out_writer.add(1);
-            return;
-        }
         let frame = delta_frames.max(0) as u32;
-        for ump in packets {
-            let _ = self.midi_out_tx.push(WireMidi { offset: frame, ump });
+        // The reader only takes, so room seen now can only grow.
+        let count = packets.len();
+        let queued = self.midi_out_tx.try_borrow_mut().is_some_and(|mut tx| {
+            tx.vacant() >= count
+                && tx.push_iter(packets.map(|ump| WireMidi { offset: frame, ump })) == count
+        });
+        if !queued {
+            self.dropped_midi_out_writer.add(1);
+        }
+    }
+
+    /// Queues one MIDI event the plugin emitted; a full ring, a gone reader or a
+    /// writer held by another thread drops it and counts it.
+    fn push_midi_out(&self, event: WireMidi) {
+        let queued = self
+            .midi_out_tx
+            .try_borrow_mut()
+            .is_some_and(|mut tx| tx.push(event).is_ok());
+        if !queued {
+            self.dropped_midi_out_writer.add(1);
         }
     }
 
@@ -495,10 +511,8 @@ impl Host for HostState {
         for event in events.iter() {
             match event {
                 PluginEvent::Midi(midi_event) => {
-                    if let Some(converted) = to_midi(&midi_event)
-                        && self.midi_out_tx.push(converted).is_err()
-                    {
-                        self.dropped_midi_out_writer.add(1);
+                    if let Some(converted) = to_midi(&midi_event) {
+                        self.push_midi_out(converted);
                     }
                 }
                 PluginEvent::SysEx(sysex) => {
