@@ -433,8 +433,6 @@ fn request_toggle_record_reaches_the_host_as_a_toggle_record_request() {
     );
 }
 
-/// Requests arrive once, in the order the plugin made them: a second take finds
-/// none.
 /// Spec: clap.ext.transport_control.host.request_tempo
 #[test]
 fn request_tempo_reaches_the_host_as_a_tempo_request() {
@@ -501,6 +499,8 @@ fn an_invalid_tempo_or_time_signature_is_logged_and_not_delivered() {
     assert_eq!(refused, tempos.len() + meters.len());
 }
 
+/// Requests arrive once, in the order the plugin made them: a second take finds
+/// none.
 /// Spec: clap.ext.transport_control.host.request_start
 #[test]
 fn transport_requests_are_taken_once_and_in_order() {
