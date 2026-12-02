@@ -56,9 +56,9 @@ use tutti_graph::{
 use tutti_graph::{ErasedPublished, ErasedSetting};
 #[cfg(feature = "midi")]
 use tutti_graph::{EventCapacity, EventInletNode, EventInletWriter};
-use tutti_graph::{EventTapId, MeterId, MeterSpec, MissingSource, TapId};
 #[cfg(feature = "capture")]
 use tutti_graph::{InletNode, InletRing};
+use tutti_graph::{MeterId, MeterSpec, MissingSource, TapId};
 use tutti_graph::{NodeParts, ParamSet};
 use tutti_rt::Mint;
 use tutti_rt::{Adopt, Collector, Exclusive};
@@ -445,10 +445,6 @@ pub struct Graph<F: Float = f32> {
     fed_edges: BTreeMap<NodeKey, Vec<EventOutputPort>>,
     /// Names every tap, event tap and meter of this graph.
     ids: Mint,
-    /// Each open event tap as it was opened (its port, alignment and
-    /// capacity), so [`Taps::reopen_event`] can open it
-    /// again.
-    event_taps: BTreeMap<EventTapId, (tutti_graph::EventTapPort, tutti_graph::EventTapOptions)>,
     /// The main output meter's reader until a host takes it.
     main_output_meter: Option<MeterReader>,
     /// The main output meter's id: the one meter that reads the main output.
@@ -676,7 +672,6 @@ impl<F: Float> Graph<F> {
             feeds: BTreeMap::new(),
             fed_edges: BTreeMap::new(),
             ids,
-            event_taps: BTreeMap::new(),
             main_output_meter: Some(main_output_meter),
             main_output_meter_id,
             output_taps: BTreeMap::new(),
@@ -3546,12 +3541,7 @@ impl<F: Float> Graph<F> {
     /// Closes the event taps whose readers were dropped, and returns how many.
     /// The session's [`Reclaim`](crate::Phase::Reclaim) phase runs it.
     pub(crate) fn prune_event_taps(&mut self) -> usize {
-        let pruned = self.editor.prune_event_taps();
-        if pruned > 0 {
-            let open = &self.editor.spec().topology.event_taps;
-            self.event_taps.retain(|id, _| open.contains_key(id));
-        }
-        pruned
+        self.editor.prune_event_taps()
     }
 
     /// Closes the meters whose readers were dropped, and returns how many.

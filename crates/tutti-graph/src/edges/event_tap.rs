@@ -17,17 +17,14 @@
 //! ([`EventTapReader::source_gone`]).
 //!
 //! What crosses is [`EventKind::Midi`](crate::EventKind) only, each as a
-//! [`TapEvent`]: the packet and the absolute [`Frame`] it was due on (the
-//! block's frame plus its offset, after any alignment delay). Ramps, segments,
-//! harmony and resync are the graph's own control, and are neither copied nor
-//! counted.
+//! [`TapEvent`]: the packet and the [`Moment`] it was due at (the block's frame
+//! plus its offset, after any alignment delay, with the rate that frame is
+//! counted at). Ramps, segments, harmony and resync are the graph's own
+//! control, and are neither copied nor counted.
 //!
-//! **The frames are on the clock of the rate the reader was opened at**
-//! ([`EventTapReader::rate`]). A re-prepare at another rate moves the graph's
-//! clock to the same wall time on a new scale; the reader of a tap opened
-//! before it keeps the old figure, so whoever re-prepares reopens the tap
-//! (`tutti-session` does on its own re-prepare), and one reader's frames are
-//! always on one scale.
+//! **Every event names its own instant.** A reader has no rate: a re-prepare
+//! at another rate changes nothing about an open tap, and one ring may hold
+//! events of several rates, each read at the rate it carries.
 //!
 //! The ring is `tutti_rt::ring`, the one single-producer, single-consumer
 //! queue, as the editor-to-executor queue is. The producer is owned by the
@@ -50,7 +47,7 @@ use tutti_rt::{
     ControlDrop, Counter, CounterWriter, Overflow, RingReader, RingWriter, counter, ring,
 };
 use tutti_ump::Ump;
-use tutti_units::{Frame, SampleRate};
+use tutti_units::Moment;
 
 use super::alive::Alive;
 use super::tap::TapEnd;
@@ -92,24 +89,24 @@ impl EventTapOptions {
     }
 }
 
-/// One event a tap copied out: the packet, and the frame of the graph's clock
-/// it was due on.
+/// One event a tap copied out: the packet, and the instant it was due at.
 ///
-/// The frame is `Env::frame_at(offset)` of the block the tap's op ran in, so
-/// it keeps the spacing between events whatever the block sizes were, orders
-/// events across taps and against the transport's `At::Frame`, and is a
-/// `u64`: it does not wrap.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// The instant is `Env::frame_at(offset)` of the block the tap's op ran in,
+/// counted at the graph's rate then, so it keeps the spacing between events
+/// whatever the block sizes were, and its frame is a `u64`: it does not wrap.
+/// A consumer converts at its use (`Frame::rescaled`, `Frame::to_seconds`).
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TapEvent {
-    /// The frame it was due on, on the clock of [`EventTapReader::rate`].
-    pub frame: Frame,
+    /// The instant it was due at, on the clock of the rate it carries.
+    pub at: Moment,
     /// The MIDI packet.
     pub ump: Ump,
 }
 
-// An event tap's element is what the ring holds by value: a frame and a
-// packet, 24 bytes. Asserted here rather than discovered in a ring's size.
-const _: () = assert!(std::mem::size_of::<TapEvent>() == 24);
+// An event tap's element is what the ring holds by value: a moment (a frame and
+// a rate, 16 bytes) and a packet (16 bytes), 32 bytes. Asserted here rather
+// than discovered in a ring's size.
+const _: () = assert!(std::mem::size_of::<TapEvent>() == 32);
 
 /// The executor's end of an event tap: the ring producer.
 ///
@@ -135,9 +132,19 @@ impl std::fmt::Debug for EventTapWriter {
     }
 }
 
+impl EventTapWriter {
+    /// Counts `events` the tap lost outside its own push: those an aligned
+    /// tap's delay held when the next plan did not carry it.
+    pub(crate) fn count_lost(&mut self, events: u64) {
+        if events > 0 {
+            self.lost.add(events);
+        }
+    }
+}
+
 /// [`Op::EventTap`](crate::Op::EventTap): every MIDI event of event slot `src`
 /// (an output port's, or the merge a node reads at an input)
-/// into the tap's ring, stamped with its frame in the block `env` describes.
+/// into the tap's ring, stamped with its moment in the block `env` describes.
 ///
 /// A non-note-off is refused once `capacity` events are held, a note-off once
 /// the ring (`note_off_room(capacity)`) is full, and each refusal is counted
@@ -164,7 +171,7 @@ pub(crate) fn event_tap_op<E: EventSlots + ?Sized>(
             continue;
         }
         let pushed = tap.ring.push(TapEvent {
-            frame: env.frame_at(event.offset),
+            at: Moment::new(env.frame_at(event.offset), env.sample_rate),
             ump,
         });
         if pushed.is_err() {
@@ -177,7 +184,7 @@ pub(crate) fn event_tap_op<E: EventSlots + ?Sized>(
 }
 
 /// The caller's end of an event tap: the MIDI events one port carried, each
-/// with the frame it was due on.
+/// with the moment it was due at.
 ///
 /// One consumer: not `Clone`, and it reads through `&mut self`; a second
 /// consumer opens a second tap.
@@ -197,7 +204,6 @@ pub struct EventTapReader {
     lost: Counter<u64>,
     /// What `lost` read at the last [`take_lost`](Self::take_lost).
     lost_seen: Cell<u64>,
-    rate: SampleRate,
     /// The editor watches this: when it dies, the reader is gone.
     alive: Alive,
     /// Raised by the editor when the node the tap is on was removed.
@@ -208,7 +214,6 @@ impl std::fmt::Debug for EventTapReader {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("EventTapReader")
             .field("id", &self.id)
-            .field("rate", &self.rate)
             .finish_non_exhaustive()
     }
 }
@@ -216,13 +221,8 @@ impl std::fmt::Debug for EventTapReader {
 impl EventTapReader {
     /// A reader and the writer the executor will fill it with: a ring that
     /// holds [`note_off_room`] of `capacity` events,
-    /// of which a non-note-off may take `capacity`; its frames are on the
-    /// clock of `rate`.
-    pub(crate) fn pair(
-        id: EventTapId,
-        capacity: EventCapacity,
-        rate: SampleRate,
-    ) -> (Self, EventTapWriter) {
+    /// of which a non-note-off may take `capacity`.
+    pub(crate) fn pair(id: EventTapId, capacity: EventCapacity) -> (Self, EventTapWriter) {
         let capacity = capacity.slots();
         let (lost, lost_reader) = counter::<u64>();
         let (prod, cons) = ring::<TapEvent>(note_off_room(capacity), Overflow::Refuse);
@@ -232,7 +232,6 @@ impl EventTapReader {
             ring: cons,
             lost: lost_reader,
             lost_seen: Cell::new(0),
-            rate,
             alive: Alive::default(),
             end: Arc::new(TapEnd::new(None)),
         };
@@ -286,14 +285,6 @@ impl EventTapReader {
     #[must_use]
     pub fn id(&self) -> EventTapId {
         self.id
-    }
-
-    /// The sample rate of the clock every popped frame is on: the graph's
-    /// rate when the tap was opened. A re-prepare at another rate does not
-    /// change it; the tap is reopened instead.
-    #[must_use]
-    pub fn rate(&self) -> SampleRate {
-        self.rate
     }
 
     /// The latch the editor raises when the tap leaves the plan because the

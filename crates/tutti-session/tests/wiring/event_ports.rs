@@ -111,7 +111,7 @@ fn block(s: &mut Session) {
 /// The tags the tap has read, in order.
 fn read(tap: &mut tutti_graph::EventTapReader) -> Vec<u32> {
     let mut buf = [TapEvent {
-        frame: Frame::new(0),
+        at: tutti_units::Moment::new(Frame::new(0), tutti_units::SampleRate::SR_48K),
         ump: Ump::default(),
     }; 8];
     let n = tap.pop_into(&mut buf);

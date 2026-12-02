@@ -109,7 +109,7 @@ fn a_full_tap_counts_what_it_drops() {
     render(&mut s, 1_100_000);
     let mut total = 0;
     let mut chunk = [tutti_graph::TapEvent {
-        frame: tutti_units::Frame::ZERO,
+        at: tutti_units::Moment::new(tutti_units::Frame::ZERO, tutti_units::SampleRate::SR_48K),
         ump: Ump([0; 4]),
     }; 256];
     loop {
@@ -149,12 +149,11 @@ fn a_full_tap_counts_what_it_drops() {
     );
 }
 
-/// **Reopening one tap supersedes that tap's reader and no other's.** Two taps
-/// of a caller's on the clock; after the graph is re-rated, `reopen_event`
-/// of the first gives a reader on the new rate, and the second's reader is
-/// still fed (`reopen_event_taps` would have replaced it).
+/// **A re-rate leaves every tap of a caller's fed, each event on the new
+/// rate.** Two taps of a caller's on the clock; after the graph is re-rated
+/// both readers receive what rendered after it, naming 44.1 kHz.
 #[test]
-fn reopening_one_tap_leaves_the_others_fed() {
+fn a_re_rate_leaves_every_callers_tap_fed_at_the_new_rate() {
     let wire = Wire::default();
     let (mut s, _sink) = rig(&wire);
     let mut first = s
@@ -171,26 +170,24 @@ fn reopening_one_tap_leaves_the_others_fed() {
         .unwrap();
     let _ = s.update();
     s.set_sample_rate(SampleRate::SR_44K1).unwrap();
-    let reopened = s
-        .graph()
-        .taps()
-        .reopen_event(first.id())
-        .expect("the tap is open");
-    assert_eq!(reopened.rate(), SampleRate::SR_44K1);
-    assert_eq!(reopened.id(), first.id());
-    first = reopened;
     // The re-prepare's second half lands on a render, then the commit.
     let _ = s.update();
     render(&mut s, 4_096);
     let _ = s.update();
     render(&mut s, 4_096);
     let mut chunk = [tutti_graph::TapEvent {
-        frame: tutti_units::Frame::ZERO,
+        at: tutti_units::Moment::new(tutti_units::Frame::ZERO, tutti_units::SampleRate::SR_48K),
         ump: Ump([0; 4]),
     }; 64];
-    assert!(first.pop_into(&mut chunk) > 0, "the reopened tap is fed");
-    assert!(second.pop_into(&mut chunk) > 0, "the other is still fed");
-    assert_eq!(second.rate(), SampleRate::of(RATE), "and on its own rate");
+    for tap in [&mut first, &mut second] {
+        let n = tap.pop_into(&mut chunk);
+        assert!(n > 0, "the tap is fed");
+        assert_eq!(
+            chunk[n - 1].at.rate(),
+            SampleRate::SR_44K1,
+            "an event after the re-rate names the new rate"
+        );
+    }
 }
 
 /// **A clip fed to a sink's node arrives at the sink as its notes, on their

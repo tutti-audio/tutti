@@ -253,13 +253,13 @@ impl<F: Float> Editor<F> {
     /// ([`Executor::dropped_event_count`](crate::Executor::dropped_event_count)).
     ///
     /// What the reader gets is the MIDI events the port carries, each with the
-    /// frame it was due on ([`TapEvent`](crate::TapEvent)); ramps, segments,
+    /// moment it was due at ([`TapEvent`](crate::TapEvent)); ramps, segments,
     /// harmony and resync are not copied. `options`' alignment is as for
     /// [`open_tap`](Self::open_tap): [`TapAlign::ToOutput`](crate::TapAlign::ToOutput) delays the port by
     /// the compensation an output of the same node gets (the frames are then
     /// the output's time), [`TapAlign::Raw`](crate::TapAlign::Raw) reads it as it leaves its node.
-    /// The frames are on the clock of [`EventTapReader::rate`], the rate the
-    /// graph is prepared at now.
+    /// Each event names its own rate, so a re-prepare at another rate changes
+    /// nothing for the reader.
     ///
     /// Opening an id again ends the reader it replaces
     /// ([`EventTapReader::source_gone`]). A tap the topology does not name
@@ -307,7 +307,7 @@ impl<F: Float> Editor<F> {
             }
         }
         self.end_event_tap(id);
-        let (reader, writer) = EventTapReader::pair(id, capacity, self.prepare.sample_rate());
+        let (reader, writer) = EventTapReader::pair(id, capacity);
         self.event_taps
             .open(id, writer, reader.end_latch(), reader.watch());
         self.spec_mut().topology.event_taps.insert(

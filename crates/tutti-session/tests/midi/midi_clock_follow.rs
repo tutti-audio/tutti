@@ -461,14 +461,14 @@ fn drain_sync(
     others: &mut Vec<System>,
 ) {
     let mut chunk = [TapEvent {
-        frame: Frame::ZERO,
+        at: tutti_units::Moment::new(Frame::ZERO, tutti_units::SampleRate::SR_48K),
         ump: Ump([0; 4]),
     }; 256];
     loop {
         let n = tap.pop_into(&mut chunk);
         for e in &chunk[..n] {
             match e.ump.decode() {
-                Ok(Message::System(_, System::TimingClock)) => ticks.push(e.frame.get()),
+                Ok(Message::System(_, System::TimingClock)) => ticks.push(e.at.frame().get()),
                 Ok(Message::System(_, other)) => others.push(other),
                 _ => {}
             }
