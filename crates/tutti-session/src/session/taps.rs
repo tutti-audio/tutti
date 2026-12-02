@@ -275,7 +275,7 @@ impl<K: AppKey, C: Clock> Session<K, C> {
         &self,
         end: &OutputEnd<K, EventWire>,
     ) -> Result<EventOutputPort, TapEndError<K>> {
-        let (owner, port) = end.event();
+        let (owner, port) = (&end.owner, end.port);
         Ok(EventOutputPort::new(self.node_of(owner, Role::Node)?, port))
     }
 
@@ -284,7 +284,7 @@ impl<K: AppKey, C: Clock> Session<K, C> {
         &self,
         end: &InputEnd<K, EventWire>,
     ) -> Result<EventInputPort, TapEndError<K>> {
-        let (owner, port) = end.event();
+        let (owner, port) = (&end.owner, end.port);
         Ok(EventInputPort::new(self.node_of(owner, Role::Node)?, port))
     }
 

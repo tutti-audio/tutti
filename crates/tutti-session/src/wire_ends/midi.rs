@@ -10,7 +10,7 @@ use tutti_midi_runtime::MidiInputPorts;
 #[cfg(any(feature = "midi-hardware", feature = "midi-network"))]
 use tutti_ump::{MidiChannel, MidiGroup};
 
-use super::{Chain, Connected, EventWire, In, InputEnd, Out, OutputEnd, ToNode, WireEnd, sealed};
+use super::{Chain, Connected, EventWire, InputEnd, OutputEnd, ToNode, WireEnd, sealed};
 use crate::{MidiSink, Owner, SessionEnd};
 
 /// The session's sync node (Beat Clock, MTC and Machine Control), as a start:
@@ -23,7 +23,7 @@ impl MidiSync {
     /// The sync node's event output, as a start.
     #[must_use]
     pub fn event_output<K>(self) -> OutputEnd<K, EventWire> {
-        OutputEnd::of(Owner::Session(SessionEnd::MidiSync), Out::Event(0))
+        OutputEnd::of(Owner::Session(SessionEnd::MidiSync), 0)
     }
 }
 
@@ -43,7 +43,7 @@ pub(crate) fn heard<K>(
         None => layout.channelless(node, group),
     };
     let port = port.expect("a layout through the last Group hears every Group");
-    OutputEnd::of(Owner::Session(end), Out::Event(port.port()))
+    OutputEnd::of(Owner::Session(end), port.port())
 }
 
 /// A node of the session that takes events at its one event input.
@@ -68,7 +68,7 @@ impl EventSink for crate::MidiOutput {
 impl<K, T: EventSink> sealed::end::Sealed<K, EventWire> for &T {
     type Joined = Connected<K, EventWire, ToNode>;
     fn end(self) -> InputEnd<K, EventWire> {
-        InputEnd::of(Owner::Session(EventSink::end(self)), In::Event(0))
+        InputEnd::of(Owner::Session(EventSink::end(self)), 0)
     }
     fn joined(chain: Chain<K>) -> Self::Joined {
         chain.ended()

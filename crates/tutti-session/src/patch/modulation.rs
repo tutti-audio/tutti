@@ -38,7 +38,6 @@ use crate::value::{
     Automation, AutomationCell, AutomationField, Bounds, Edited, PublishedSlot, RangeSlot, SlotId,
     ValueTable,
 };
-use crate::wire_ends::Out;
 use crate::{EventWire, Mention, OutputEnd, Scalar};
 
 /// What a route, a range or an automation names: an end of a declared node,
@@ -498,13 +497,13 @@ impl<K> ModulatorDecl<K, SignalKind> {
     /// A note envelope on an event output of a declared node (a clip node, a
     /// live input): `node.event_output(0)`.
     pub fn note_envelope(key: K, envelope: NoteEnvelope, midi: OutputEnd<K, EventWire>) -> Self {
-        let Out::Event(port) = midi.port else {
-            unreachable!("an event end's port is an event output")
-        };
         let Owner::App(node) = midi.owner else {
             unreachable!("a note envelope follows a node the app declared")
         };
-        Self::of(key, Kind::Signal(envelope.into(), Feed::Events(node, port)))
+        Self::of(
+            key,
+            Kind::Signal(envelope.into(), Feed::Events(node, midi.port)),
+        )
     }
 }
 
