@@ -1,5 +1,5 @@
 //! MIDI in the session (feature `midi`): a live
-//! input per target, one clip per target, the hardware input's route rules,
+//! input per target, one clip per target, the route sets a patch declares,
 //! and the outputs, each a [`MidiOutNode`](tutti_midi_runtime::MidiOutNode)
 //! whose event tap [`Phase::MidiOut`] drains to a device's output
 //! (`MidiOutput`, feature `midi-hardware`) or a host's own sink ([`MidiSink`](crate::MidiSink)).
@@ -7,7 +7,7 @@
 //! Every piece is wiring. A clip is a `MidiClipNode`, a live input a
 //! an event inlet, each the session's own node fed into its target's event
 //! input through the session's feeds ([`Graph::set_feed`]); a route rule
-//! gives a target ports of the hardware input node. A target is named by the
+//! gives a target ports of an input node. A target is named by the
 //! app's key: a clip or a live input follows its key when a patch declares it
 //! as another node, goes with it when a patch drops it, and moves between two
 //! keys with [`Midi::retarget`] and [`Midi::retarget_input`].
@@ -33,7 +33,6 @@ use tutti_rt::Mint;
 use tutti_ump::{MidiChannel, MidiGroup, Ump};
 use tutti_units::{Beat, BeatDuration, Frame, Samples};
 
-use crate::RouteDeclarer;
 use crate::graph::{Feeder, Graph};
 use crate::instrument::open_keys;
 use crate::midi_follow::{
@@ -41,7 +40,7 @@ use crate::midi_follow::{
     MACHINE_TAP_CAPACITY, MachineFollow, Placed,
 };
 use crate::midi_record::Record;
-use crate::patch::PatchFloat;
+use crate::patch::{Owner, PatchFloat, RouteFrom, RouteSet};
 use crate::session::AppKey;
 use crate::session::{Kept, Role};
 use crate::{
@@ -644,14 +643,10 @@ impl<S> Held<S> {
     }
 }
 
-tutti_rt::id! {
-    /// An id [`Midi::route`] returns, for [`Midi::unroute`].
-    pub struct MidiRouteId;
-}
-
-/// One inbound routing rule: which Group and channel of the hardware input
-/// reach which targets, keyed by `T` (the session's own rules name nodes, a
-/// host's its own keys: [`Midi::set_routes`]).
+/// One inbound routing rule: which Group and channel of a MIDI source reach
+/// which targets, keyed by the app's `K` ([`MidiRoutes`](crate::MidiRoutes)
+/// declares it in a patch). With `K: Serialize` (feature `serde`) a rule
+/// persists as it is.
 ///
 /// A channel is the channel of one Group (M2-104 Appendix B.1): the rules
 /// below match the first Group unless told otherwise
@@ -660,16 +655,9 @@ tutti_rt::id! {
 ///
 /// Several rules may name the same channel; every matching rule's targets
 /// receive the event.
-///
-/// **Persisting a rule** (feature `serde`): a [`NodeKey`] names a node of one
-/// session and means nothing in the next, so a rule that is saved is keyed by
-/// the app's own stable id, `MidiRouteRule<AppId>` (`AppId: Serialize`), and
-/// the app maps it to a key when it loads: [`set_routes`](Midi::set_routes)
-/// takes the rules keyed by `T` and a `resolve` from `T` to a node, which is
-/// where the app's table lives. `MidiRouteRule<NodeKey>` itself has no serde.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub struct MidiRouteRule<T = NodeKey> {
+pub struct MidiRouteRule<T> {
     /// Group filter: `None` matches every Group the input hears, `Some(g)`
     /// only Group `g`.
     group: Option<MidiGroup>,
@@ -723,9 +711,7 @@ impl<T> MidiRouteRule<T> {
         self
     }
 
-    /// Adds a destination: a `T`, or anything that converts into one (a
-    /// session's own rule takes a graph [`Key`] as it takes a
-    /// [`NodeKey`]).
+    /// Adds a destination: a `T`, or anything that converts into one.
     #[must_use]
     pub fn to(mut self, target: impl Into<T>) -> Self {
         self.targets.push(target.into());
@@ -737,6 +723,11 @@ impl<T> MidiRouteRule<T> {
     pub fn disabled(mut self) -> Self {
         self.enabled = false;
         self
+    }
+
+    /// The targets this rule feeds.
+    pub(crate) fn targets(&self) -> &[T] {
+        &self.targets
     }
 }
 
@@ -759,18 +750,17 @@ struct Live {
 }
 
 /// What the session feeds into the nodes the app declared, by the key each is
-/// declared under: a clip, a live input and the session's own route rules.
+/// declared under: a clip, a live input and the patch's route sets.
 /// [`refeed`](Self::refeed) resolves each clip's and live input's key to its
 /// node through the patch's declarations, so it follows a key that was declared
 /// again as another node, and goes with a key the patch dropped. The route
-/// rules resolve their keys each time they compile, which a patch does after
+/// sets resolve their keys each time they compile, which a patch does after
 /// `refeed`; a rule whose key no node answers takes nothing until it does.
 pub(crate) struct Feeds<K> {
     clips: BTreeMap<K, Clip>,
     live: BTreeMap<K, Live>,
-    /// The session's own route rules.
-    rules: BTreeMap<MidiRouteId, MidiRouteRule<K>>,
-    fallback: Option<K>,
+    /// The route sets the last patch declared, by source.
+    routes: BTreeMap<RouteFrom<K>, RouteSet<K>>,
 }
 
 impl<K> Default for Feeds<K> {
@@ -778,8 +768,7 @@ impl<K> Default for Feeds<K> {
         Self {
             clips: BTreeMap::new(),
             live: BTreeMap::new(),
-            rules: BTreeMap::new(),
-            fallback: None,
+            routes: BTreeMap::new(),
         }
     }
 }
@@ -789,8 +778,7 @@ impl<K: std::fmt::Debug> std::fmt::Debug for Feeds<K> {
         f.debug_struct("Feeds")
             .field("clips", &self.clips)
             .field("live", &self.live)
-            .field("rules", &self.rules)
-            .field("fallback", &self.fallback)
+            .field("routes", &self.routes)
             .finish_non_exhaustive()
     }
 }
@@ -857,35 +845,60 @@ impl<K: Ord + Clone> Feeds<K> {
         });
     }
 
-    /// Compiles the session's own route rules onto `inputs`, each target
-    /// resolved by `node_of`.
-    pub(crate) fn compile_session_feeds<F: Float>(
+    /// Replaces the declared route sets with `routes` (a patch declares them
+    /// whole).
+    pub(crate) fn declare_routes(&mut self, routes: BTreeMap<RouteFrom<K>, RouteSet<K>>) {
+        self.routes = routes;
+    }
+
+    /// Compiles the route sets onto the nodes their sources name, `inputs`
+    /// being every input node of the session, each target resolved by
+    /// `node_of` and each session end by `end_of`.
+    pub(crate) fn compile_routes<F: Float>(
         &self,
         node_of: impl Fn(&K) -> Option<NodeKey>,
+        end_of: impl Fn(&crate::SessionEnd) -> Option<NodeKey>,
         graph: &mut Graph<F>,
         layout: MidiInputPorts,
         inputs: &[NodeKey],
     ) {
-        // A key that names no node takes nothing and still covers its rule's
-        // ports.
-        let rules: Vec<MidiRouteRule<&K>> = self
-            .rules
-            .values()
-            .map(|rule| MidiRouteRule {
-                group: rule.group,
-                channel: rule.channel,
-                targets: rule.targets.iter().collect(),
-                enabled: rule.enabled,
-            })
-            .collect();
-        compile_feeds(
-            graph,
-            layout,
-            inputs,
-            &rules,
-            self.fallback.as_ref(),
-            node_of,
-        );
+        let mut wanted: BTreeMap<NodeKey, Vec<EventOutputPort>> = BTreeMap::new();
+        for (from, set) in &self.routes {
+            let sources: Vec<NodeKey> = match from {
+                RouteFrom::EveryInput => inputs.to_vec(),
+                RouteFrom::Node(Owner::App(key)) => node_of(key).into_iter().collect(),
+                RouteFrom::Node(Owner::Session(end)) => end_of(end).into_iter().collect(),
+            };
+            // A key that names no node takes nothing and still covers its
+            // rule's ports.
+            let rules: Vec<MidiRouteRule<&K>> = set
+                .rules
+                .iter()
+                .map(|rule| MidiRouteRule {
+                    group: rule.group,
+                    channel: rule.channel,
+                    targets: rule.targets.iter().collect(),
+                    enabled: rule.enabled,
+                })
+                .collect();
+            let ports = compile_routes(
+                layout,
+                &sources,
+                rules.iter().filter(|r| r.enabled).map(|r| RouteRule {
+                    group: r.group,
+                    channel: r.channel,
+                    targets: &r.targets,
+                }),
+                set.fallback.as_ref(),
+            );
+            for (target, ports) in ports {
+                let Some(sink) = node_of(target).filter(|&n| graph.contains(n)) else {
+                    continue;
+                };
+                wanted.entry(sink).or_default().extend(ports);
+            }
+        }
+        feed_routes(graph, wanted);
     }
 }
 
@@ -924,11 +937,8 @@ impl Default for MpeCells {
 }
 
 pub(crate) struct MidiState {
-    /// Names the session's own route rules, its sinks and its networks.
+    /// Names the session's sinks and its networks.
     pub(crate) minted: Mint,
-    /// Whether a host's last `set_routes` declared any rule or fallback:
-    /// the routes are then the host's, and the session's own are refused.
-    host_routes: bool,
     /// The sinks opened by `open_midi_sink`.
     pub(crate) sinks: crate::midi_sink::Sinks,
     /// The ports begun by `open_midi_input` and `open_midi_output` and installed by `apply`.
@@ -975,7 +985,6 @@ impl std::fmt::Debug for MidiState {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("MidiState")
             .field("minted", &self.minted)
-            .field("host_routes", &self.host_routes)
             .finish_non_exhaustive()
     }
 }
@@ -990,7 +999,6 @@ impl MidiState {
     ) -> Self {
         Self {
             minted: Mint::default(),
-            host_routes: false,
             sinks: Default::default(),
             ports: Default::default(),
             networks: Default::default(),
@@ -1131,28 +1139,40 @@ impl MidiState {
     }
 
     /// A patch was applied: every clip and live input in `feeds` follows the node
-    /// its key names now, and the route rules compile onto it.
+    /// its key names now, and the route sets compile onto them, a session end
+    /// resolved by `end_of`.
     pub(crate) fn follow_declared<K: Ord + Clone, F: Float>(
         &self,
         feeds: &mut Feeds<K>,
         node_of: impl Fn(&K) -> Option<NodeKey>,
+        end_of: impl Fn(&crate::SessionEnd) -> Option<NodeKey>,
         graph: &mut Graph<F>,
     ) {
         feeds.refeed(&node_of, graph);
-        self.compile_feeds_for(feeds, node_of, graph);
+        feeds.compile_routes(
+            node_of,
+            end_of,
+            graph,
+            self.input_ports,
+            &self.input_nodes(),
+        );
     }
 
-    /// Compiles the session's own routes onto every input node, unless a host
-    /// declares them.
+    /// Compiles the declared route sets again, the session ends read as they
+    /// stand: a port or a peer that opened or closed.
     pub(crate) fn compile_feeds_for<K: Ord + Clone, F: Float>(
         &self,
         feeds: &Feeds<K>,
         node_of: impl Fn(&K) -> Option<NodeKey>,
         graph: &mut Graph<F>,
     ) {
-        if !self.host_routes {
-            feeds.compile_session_feeds(node_of, graph, self.input_ports, &self.input_nodes());
-        }
+        feeds.compile_routes(
+            node_of,
+            |end| self.end_node(end),
+            graph,
+            self.input_ports,
+            &self.input_nodes(),
+        );
     }
 
     /// `Phase::Poll`, for the network endpoints: reads what their links queued and
@@ -1356,39 +1376,11 @@ pub(crate) fn drain_events<D: Destination>(
     losses.lost(tap.take_lost());
 }
 
-/// Wires `inputs`' ports as `rules` route them (`tutti_midi_runtime::compile_routes`)
-/// to the sinks `resolve` names, replacing every route before: the ports of
-/// every input node feed each sink their rule gives ports, so devices merge in
-/// the sink's event fan-in. A target `resolve` maps to no node, or to one not in
-/// the graph, takes nothing (and still covers its rule's ports): a host's table
-/// may name a target it has not made yet or has removed, so this is the one
-/// place a missing target is skipped, not refused. A sink fed
-/// before and not now is unwired.
-fn compile_feeds<'r, T: Copy + Ord + 'r, F: Float>(
-    graph: &mut Graph<F>,
-    layout: MidiInputPorts,
-    inputs: &[NodeKey],
-    rules: impl IntoIterator<Item = &'r MidiRouteRule<T>>,
-    fallback: Option<T>,
-    resolve: impl Fn(T) -> Option<NodeKey>,
-) {
-    let ports = compile_routes(
-        layout,
-        inputs,
-        rules.into_iter().filter(|r| r.enabled).map(|r| RouteRule {
-            group: r.group,
-            channel: r.channel,
-            targets: &r.targets,
-        }),
-        fallback,
-    );
-    let mut wanted: BTreeMap<NodeKey, Vec<EventOutputPort>> = BTreeMap::new();
-    for (target, ports) in ports {
-        let Some(sink) = resolve(target).filter(|&n| graph.contains(n)) else {
-            continue;
-        };
-        wanted.entry(sink).or_default().extend(ports);
-    }
+/// Wires each sink of `wanted` to the ports it takes (`tutti_midi_runtime::compile_routes`),
+/// replacing every route before: the ports of every input node feed each sink
+/// their rule gives ports, so devices merge in the sink's event fan-in. A sink
+/// fed before and not now is unwired.
+fn feed_routes<F: Float>(graph: &mut Graph<F>, wanted: BTreeMap<NodeKey, Vec<EventOutputPort>>) {
     let stale: Vec<NodeKey> = graph
         .feed_sinks(Feeder::Routes)
         .map(|(sink, _)| sink)
@@ -1421,8 +1413,7 @@ impl<K: Ord + std::fmt::Debug, F: PatchFloat> KeyNodes<K> for Kept<K, F> {
     }
 }
 
-/// The session's MIDI: live inputs, clips, the hardware
-/// input's routes and the outputs. [`Session::midi`](crate::Session::midi)
+/// The session's MIDI: live inputs, clips and the outputs. [`Session::midi`](crate::Session::midi)
 /// hands it out; what it edits goes out with the next update's commit.
 #[derive(Debug)]
 pub struct Midi<'a, K, F: PatchFloat = f32> {
@@ -1814,145 +1805,12 @@ impl<K: AppKey, F: PatchFloat> Midi<'_, K, F> {
 
     // --- Routes ---
 
-    /// Adds a rule routing the hardware input to its targets. Returns its
-    /// id, for [`unroute`](Self::unroute).
-    ///
-    /// The routes have one declarer: these rules and
-    /// [`set_route_fallback`](Self::set_route_fallback), or a host's
-    /// [`set_routes`](Self::set_routes).
-    ///
-    /// A target is a key: the rule feeds whatever node a patch declares under
-    /// it. A rule whose target key a later patch drops takes nothing until a
-    /// patch declares the key again.
-    ///
-    /// # Errors
-    ///
-    /// [`MidiError::TwoRouteDeclarers`] while a host's `set_routes` declares
-    /// the routes, and [`MidiError::NoEventInput`] naming a target that is not
-    /// declared or takes no MIDI. Nothing changes.
-    pub fn route(&mut self, rule: MidiRouteRule<K>) -> Result<MidiRouteId, K> {
-        self.own_may_declare()?;
-        for target in &rule.targets {
-            self.takes_midi(target)?;
-        }
-        let id = MidiRouteId::mint(&self.state.minted);
-        self.feeds.rules.insert(id, rule);
-        self.compile_session_routes();
-        Ok(id)
-    }
-
-    /// Removes a rule [`route`](Self::route) added.
-    ///
-    /// # Errors
-    ///
-    /// [`MidiError::NoSuchRoute`] when there is no rule `id` (removed already, or
-    /// never added); nothing changes.
-    pub fn unroute(&mut self, id: MidiRouteId) -> Result<(), K> {
-        if self.feeds.rules.remove(&id).is_none() {
-            return Err(MidiError::NoSuchRoute(id));
-        }
-        self.compile_session_routes();
-        Ok(())
-    }
-
-    /// Where an event matching no rule goes, if anywhere: every port no
-    /// rule covers. `None` (the default) drops unmatched events.
-    ///
-    /// # Errors
-    ///
-    /// [`MidiError::TwoRouteDeclarers`] while a host's
-    /// [`set_routes`](Self::set_routes) declares the routes, and
-    /// [`MidiError::NoEventInput`] naming a fallback that is not in the graph
-    /// or takes no MIDI. Nothing changes.
-    pub fn set_route_fallback(&mut self, fallback: Option<&K>) -> Result<(), K> {
-        self.own_may_declare()?;
-        if let Some(target) = fallback {
-            self.takes_midi(target)?;
-        }
-        self.feeds.fallback = fallback.cloned();
-        self.compile_session_routes();
-        Ok(())
-    }
-
-    fn own_may_declare(&self) -> Result<(), K> {
-        if self.state.host_routes {
-            Err(MidiError::TwoRouteDeclarers(RouteDeclarer::Host))
-        } else {
-            Ok(())
-        }
-    }
-
-    /// Compiles the session's own rules onto every input port.
+    /// Compiles the declared route sets onto every input.
+    #[cfg(feature = "midi-hardware")]
     pub(crate) fn compile_session_routes(&mut self) {
-        if self.state.host_routes {
-            return;
-        }
         let kept = self.kept;
         self.state
             .compile_feeds_for(self.feeds, |key| kept.node(key), self.graph);
-    }
-
-    /// Routes `input` (a `MidiInputNode`: one event output per channel and
-    /// one for channelless messages, in each Group it hears) by `rules`, keyed by the host's own
-    /// `T` and resolved to nodes through `resolve`, replacing every route
-    /// before (the session's own rules included).
-    ///
-    /// A channel rule gives its targets that channel's port in its Group and
-    /// the Group's channelless one, an any-channel rule all of them, several rules the
-    /// union (`tutti_midi_runtime::compile_routes`); the fallback takes
-    /// every port no armed rule covers. A target `resolve` maps to no node,
-    /// or to one not in the graph, takes nothing (and still covers its
-    /// rule's ports); one fed before and not now is unwired.
-    ///
-    /// The routes have one declarer: while this declares any rule or a
-    /// fallback, the session's own [`route`](Self::route) and
-    /// [`set_route_fallback`](Self::set_route_fallback) are refused; a call
-    /// with neither hands the routes back.
-    ///
-    /// # Errors
-    ///
-    /// [`MidiError::TwoRouteDeclarers`] while the session's own rules or
-    /// fallback are declared ([`unroute`](Self::unroute) them first), and
-    /// [`MidiError::NotAnInput`] when `input` is not in the graph or has no event
-    /// output. Nothing is changed. Those are the only refusals: any node with event
-    /// outputs may be the source (a host's own `MidiInputNode`, or a stand-in
-    /// that sends on the input layout's ports), because a host routes from
-    /// sources the session did not make, so a port's input node is not required.
-    pub fn set_routes<'r, T: Copy + Ord + 'r>(
-        &mut self,
-        input: impl Into<NodeKey>,
-        rules: impl IntoIterator<Item = &'r MidiRouteRule<T>>,
-        fallback: Option<T>,
-        resolve: impl Fn(T) -> Option<NodeKey>,
-    ) -> Result<(), K> {
-        let input = input.into();
-        if !self
-            .graph
-            .shape(input)
-            .is_some_and(|shape| shape.event_out > 0)
-        {
-            return Err(MidiError::NotAnInput(input));
-        }
-        if !self.feeds.rules.is_empty() || self.feeds.fallback.is_some() {
-            return Err(MidiError::TwoRouteDeclarers(RouteDeclarer::Session));
-        }
-        let rules: Vec<&MidiRouteRule<T>> = rules.into_iter().collect();
-        self.state.host_routes = !rules.is_empty() || fallback.is_some();
-        self.compile_routes(input, rules, fallback, resolve);
-        Ok(())
-    }
-
-    /// `rules` onto `input`'s ports, replacing every route before (the
-    /// session's own rules included).
-    fn compile_routes<'r, T: Copy + Ord + 'r>(
-        &mut self,
-        input: NodeKey,
-        rules: impl IntoIterator<Item = &'r MidiRouteRule<T>>,
-        fallback: Option<T>,
-        resolve: impl Fn(T) -> Option<NodeKey>,
-    ) {
-        let layout = self.state.input_ports;
-        compile_feeds(self.graph, layout, &[input], rules, fallback, resolve);
     }
 
     // --- Tapping what is played ---
@@ -1979,7 +1837,7 @@ impl<K: AppKey, F: PatchFloat> Midi<'_, K, F> {
     ///
     /// The tap is on **the keys' inlet only**: a clip ([`play_clip`](Self::play_clip))
     /// is already on the timeline, and notes a hardware input routes straight to
-    /// `target` ([`route`](Self::route)) do not pass it. To record a
+    /// `target` ([`MidiRoutes`](crate::MidiRoutes)) do not pass it. To record a
     /// hardware player, tap the input node's port with `Graph::taps`, or
     /// send what its device pushes through the keys.
     ///

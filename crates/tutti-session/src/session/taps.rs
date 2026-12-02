@@ -181,6 +181,14 @@ impl<K: AppKey, C: Clock> Session<K, C> {
         Ok(self.graph.taps().open_event(port, options)?)
     }
 
+    /// Opens the event tap `id` again, as
+    /// [`Taps::reopen_event`](crate::Taps::reopen_event) does: the reader on
+    /// the graph's rate now, after [`Session::set_sample_rate`](crate::Session::set_sample_rate)
+    /// re-rated it. `None` for an id that is not open.
+    pub fn reopen_event_tap(&mut self, id: EventTapId) -> Option<EventTapReader> {
+        self.graph.taps().reopen_event(id)
+    }
+
     /// Closes the event tap `id` ([`EventTapReader::id`]) now, as
     /// [`Taps::close_event`](crate::Taps::close_event) does.
     ///

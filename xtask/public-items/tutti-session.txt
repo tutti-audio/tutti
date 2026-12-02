@@ -32,7 +32,6 @@ enum error::Error
 enum error::InletError
 enum error::MidiError
 enum error::RemoveError
-enum error::RouteDeclarer
 enum error::SetRateError
 enum graph::Committed
 enum graph::Feeder
@@ -361,16 +360,12 @@ fn midi::Midi::play_clip
 fn midi::Midi::play_track
 fn midi::Midi::retarget
 fn midi::Midi::retarget_input
-fn midi::Midi::route
-fn midi::Midi::set_route_fallback
-fn midi::Midi::set_routes
 fn midi::Midi::stop_clip
 fn midi::Midi::sync_controls
 fn midi::Midi::tap
 fn midi::Midi::unfollow_clock
 fn midi::Midi::unfollow_machine_control
 fn midi::Midi::unfollow_tempo
-fn midi::Midi::unroute
 fn midi::MidiRouteRule::channel
 fn midi::MidiRouteRule::disabled
 fn midi::MidiRouteRule::in_any_group
@@ -502,6 +497,10 @@ fn patch::PluginDecl::initial
 fn patch::PluginDecl::new
 fn patch::PluginDecl::param
 fn patch::Section::new
+fn patch::midi_routes::MidiRoutes::every_input
+fn patch::midi_routes::MidiRoutes::fallback
+fn patch::midi_routes::MidiRoutes::from
+fn patch::midi_routes::MidiRoutes::rule
 fn patch::modulation::AutomateDecl::new
 fn patch::modulation::Mention::ends
 fn patch::modulation::Mention::mix
@@ -703,6 +702,7 @@ fn session::taps::Session::open_heard_tap
 fn session::taps::Session::open_main_output_tap
 fn session::taps::Session::open_meter
 fn session::taps::Session::open_tap
+fn session::taps::Session::reopen_event_tap
 fn session::taps::Session::take_main_output_meter
 fn session::taps::Session::take_reopened
 fn session::transport::Session::beat_now
@@ -925,7 +925,6 @@ struct load_audio::LoadedAudio
 struct load_soundfont::LoadSoundFont
 struct load_soundfont::LoadedSoundFont
 struct midi::Midi
-struct midi::MidiRouteId
 struct midi::MidiRouteRule
 struct midi_ci::ChannelProfile
 struct midi_ci::ListedPeer
@@ -976,6 +975,7 @@ struct patch::PluginDecl
 struct patch::PluginHeld
 struct patch::Sealed
 struct patch::Section
+struct patch::midi_routes::MidiRoutes
 struct patch::modulation::AudioFeed
 struct patch::modulation::AutomateDecl
 struct patch::modulation::Ends
@@ -1119,6 +1119,8 @@ trait patch::HoldsPlugin
 trait patch::IntoPatch
 trait patch::PatchFloat
 trait patch::PatchTarget
+trait patch::midi_routes::RouteSource
+trait patch::midi_routes::sealed::RouteSource
 trait patch::modulation::ModEnd
 trait patch::modulation::sealed::Sealed
 trait peer::Peer

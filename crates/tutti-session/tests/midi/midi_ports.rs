@@ -7,7 +7,7 @@ use tutti_platform::Instant;
 use crate::common::OpenPorts as _;
 use crate::common::{
     MF, Seen, blocks, clip_into, clip_out, headed_clip, keys_into, next_block, note, play, program,
-    raw_tap, relay_out, tap, volume,
+    raw_tap, relay_out, routed_tap, volume,
 };
 use tutti_fixtures::midi;
 use tutti_midi_device::{Capabilities, DeviceInfo, Endpoint, EndpointId, PortDirection, Supports};
@@ -16,8 +16,8 @@ use tutti_midi_hardware::test_support::{FakeBackend, FakeCounters, endpoint, per
 use tutti_midi_runtime::{ClipEvents, MidiClipConfig};
 use tutti_session::WireStart as _;
 use tutti_session::{
-    MidiInput, MidiOutput, MidiPortError, MidiRouteRule, NodeDecl, Peer, PeerEvent, PortCause,
-    Presence, Resource, ResourceFact, Session, SessionEvent, Stamp,
+    MidiInput, MidiOutput, MidiPortError, NodeDecl, Peer, PeerEvent, PortCause, Presence, Resource,
+    ResourceFact, Session, SessionEvent, Stamp,
 };
 use tutti_ump::{
     Address, CCNumber, Message, MidiChannel, MidiGroup, NoteKeyEvent, NoteNumber, NoteVelocity, U7,
@@ -804,10 +804,7 @@ fn the_same_handle_hears_a_device_that_returns() {
     let (mut s, fake) = session();
     plug(&fake, 1, "Keys", PortDirection::Input);
     let _ = s.update();
-    let (synth, seen) = tap(&mut s);
-    s.midi()
-        .route(MidiRouteRule::new().to(synth))
-        .expect("routes");
+    let seen = routed_tap(&mut s);
     let keys = device(&mut s, "Keys");
     let port = input(&mut s, &keys);
     roll(&mut s, 1_024);
@@ -879,10 +876,7 @@ fn held_notes_are_released_when_the_port_is_dropped() {
     let (mut s, fake) = session();
     plug(&fake, 1, "Keys", PortDirection::Input);
     let _ = s.update();
-    let (synth, seen) = tap(&mut s);
-    s.midi()
-        .route(MidiRouteRule::new().to(synth))
-        .expect("routes");
+    let seen = routed_tap(&mut s);
     let keys = device(&mut s, "Keys");
     let port = input(&mut s, &keys);
     let tapped = s
@@ -931,10 +925,7 @@ fn held_notes_are_released_when_the_device_is_unplugged() {
     let (mut s, fake) = session();
     plug(&fake, 1, "Keys", PortDirection::Input);
     let _ = s.update();
-    let (synth, seen) = tap(&mut s);
-    s.midi()
-        .route(MidiRouteRule::new().to(synth))
-        .expect("routes");
+    let seen = routed_tap(&mut s);
     let keys = device(&mut s, "Keys");
     let port = input(&mut s, &keys);
     let tapped = s
@@ -973,10 +964,7 @@ fn every_input_port_has_its_own_input_node() {
         plug(&fake, n as u32 + 1, name, PortDirection::Input);
     }
     let _ = s.update();
-    let (synth, seen) = tap(&mut s);
-    s.midi()
-        .route(MidiRouteRule::new().to(synth))
-        .expect("routes");
+    let seen = routed_tap(&mut s);
     let devices: Vec<DeviceInfo> = names.iter().map(|name| device(&mut s, name)).collect();
     let ports: Vec<_> = devices
         .iter()
@@ -1577,10 +1565,7 @@ fn the_sessions_mpe_mode_reaches_a_ports_input_node() {
     let (mut s, fake) = session();
     plug(&fake, 1, "Keys", PortDirection::Input);
     let _ = s.update();
-    let (synth, seen) = tap(&mut s);
-    s.midi()
-        .route(MidiRouteRule::new().to(synth))
-        .expect("routes");
+    let seen = routed_tap(&mut s);
     let keys = device(&mut s, "Keys");
     let _port = input(&mut s, &keys);
     roll(&mut s, 1_024);
@@ -1613,10 +1598,7 @@ fn a_session_with_keys_and_synth() -> (Session, FakeCounters) {
 #[test]
 fn an_open_is_ready_on_the_first_poll_and_its_apply_installs_a_live_input() {
     let (mut s, fake) = a_session_with_keys_and_synth();
-    let (synth, seen) = tap(&mut s);
-    s.midi()
-        .route(MidiRouteRule::new().to(synth))
-        .expect("routes");
+    let seen = routed_tap(&mut s);
     let keys = device(&mut s, "Keys");
 
     let opening = s.open_midi_input(keys).expect("the device binds");

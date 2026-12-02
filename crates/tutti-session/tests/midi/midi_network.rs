@@ -7,7 +7,7 @@ use std::net::{SocketAddr, UdpSocket};
 use std::time::Duration;
 
 use crate::common::{
-    Seen, blocks, keys_into, offline, polled, relay_out, tap, tap_decls, tap_decls_hearing,
+    Seen, blocks, keys_into, offline, polled, relay_out, routed_tap, tap_decls, tap_decls_hearing,
 };
 use futures_lite::StreamExt;
 use tutti_buffers::ChannelLayout;
@@ -22,9 +22,9 @@ use tutti_midi_network::{
 };
 use tutti_platform::{Executor, Instant};
 use tutti_session::{
-    FollowTempo, Mention, MidiEvent, MidiNetwork, MidiRouteRule, NetworkError, NetworkEvent,
-    NodeDecl, Offline, OpenClient, OpenHost, Owner, PatchError, Replacement, Session, SessionEnd,
-    SessionEvent, Stamp, TapEndError, UnfollowCause, WireEnds, WireStart,
+    FollowTempo, Mention, MidiEvent, MidiNetwork, NetworkError, NetworkEvent, NodeDecl, Offline,
+    OpenClient, OpenHost, Owner, PatchError, Replacement, Session, SessionEnd, SessionEvent, Stamp,
+    TapEndError, UnfollowCause, WireEnds, WireStart,
 };
 use tutti_ump::{
     Address, CCNumber, ControlValue, DiscoveryFilter, EndpointName, Form, Message, MidiChannel,
@@ -268,10 +268,7 @@ fn a_decline_ends_the_invitation_with_its_reason() {
 #[test]
 fn a_peers_ump_reaches_a_graph_node() {
     let (mut s, net, port) = hosting(Admission::Open);
-    let (target, seen) = tap(&mut s);
-    s.midi()
-        .route(MidiRouteRule::new().to(target))
-        .expect("the tap takes MIDI");
+    let seen = routed_tap(&mut s);
     let mut peer = Peer::new("Laptop", port);
     peer.join();
     let heard = reports(s.update());
@@ -873,8 +870,7 @@ fn a_client_session_hears_its_host() {
     .unwrap();
     let addr = host.local_addr().unwrap();
     let mut s = offline();
-    let (target, seen) = tap(&mut s);
-    s.midi().route(MidiRouteRule::new().to(target)).unwrap();
+    let seen = routed_tap(&mut s);
     let net = s
         .midi()
         .open_network_client(OpenClient::new(
@@ -1100,10 +1096,7 @@ fn a_clients_endpoint_notifications_equal_its_invitation() {
 #[test]
 fn a_stream_request_does_not_reach_the_input_and_a_notification_and_a_note_do() {
     let (mut s, net, port) = hosting(Admission::Open);
-    let (target, seen) = tap(&mut s);
-    s.midi()
-        .route(MidiRouteRule::new().to(target))
-        .expect("the tap takes MIDI");
+    let seen = routed_tap(&mut s);
     let mut peer = Peer::new("Laptop", port);
     peer.join();
     let _ = s.update();

@@ -22,10 +22,10 @@ use crate::common::{note, play};
 use tutti_buffers::ChannelLayout;
 use tutti_buffers::InterleavedMut;
 use tutti_fixtures::midi;
-use tutti_graph::{EventCapacity, HostValues, NodeConfig};
-use tutti_midi_runtime::MidiInputConfig;
-use tutti_session::Stamp;
-use tutti_session::{MainOutput, Mention, MidiRouteRule, NodeDecl, Session, WireStart as _};
+use tutti_session::{
+    Graph, IntoPatch, MainOutput, Mention, MidiRouteRule, MidiRoutes, NodeDecl, Session,
+    SessionBuilder, Stamp, WireStart as _,
+};
 use tutti_sf2::SoundFont;
 use tutti_soundfont::SoundFontConfig;
 use tutti_ump::MidiChannel;
@@ -45,28 +45,40 @@ fn soundfont() -> Arc<SoundFont> {
 
 /// An offline stereo session with a SoundFont synth on the outputs.
 fn rig() -> (Session, &'static str) {
-    let mut s = Session::builder()
+    rig_over(Session::builder(), None::<MidiRoutes<&'static str>>)
+}
+
+/// A session built from `builder` with a SoundFont synth on the outputs, and
+/// `routes` declared with it.
+fn rig_over(
+    builder: SessionBuilder,
+    routes: impl IntoPatch<&'static str, Graph>,
+) -> (Session, &'static str) {
+    let mut s = builder
         .sample_rate(RATE)
         .max_block(MaxBlock::of(Samples::new(128)))
         .build()
         .expect("builds");
     // The dry pair; the unit's other outputs are sends.
     s.patch((
-        NodeDecl::new(
-            "synth",
-            SoundFontConfig::new(soundfont()).expect("a font with a playable preset"),
+        routes,
+        (
+            NodeDecl::new(
+                "synth",
+                SoundFontConfig::new(soundfont()).expect("a font with a playable preset"),
+            ),
+            NodeDecl::new(
+                "ears",
+                tutti_graph::ForkByClone(tutti_nodes::testing::Through::new(ChannelLayout::STEREO)),
+            ),
+            Mention::new("synth")
+                .output(0)
+                .connect(Mention::new("ears").input(0)),
+            Mention::new("synth")
+                .output(1)
+                .connect(Mention::new("ears").input(1)),
+            Mention::new("ears").connect(MainOutput).unfaded(),
         ),
-        NodeDecl::new(
-            "ears",
-            tutti_graph::ForkByClone(tutti_nodes::testing::Through::new(ChannelLayout::STEREO)),
-        ),
-        Mention::new("synth")
-            .output(0)
-            .connect(Mention::new("ears").input(0)),
-        Mention::new("synth")
-            .output(1)
-            .connect(Mention::new("ears").input(1)),
-        Mention::new("ears").connect(MainOutput).unfaded(),
     ))
     .expect("patches");
     let _ = s.update();
@@ -187,40 +199,36 @@ fn preview_still_sounds_under_an_installed_clip() {
     );
 }
 
-/// How loud a note on channel 2 through a hardware device's inlet comes out,
-/// with a rule routing `channel` to the synth: the input node's channel port
-/// is wired to the synth's event input (`Midi::set_routes` → the session's feeds
-/// → an event edge), rendered through the graph.
+/// How loud a note on channel 2 of a hardware device sounds, with a rule
+/// routing `channel` of every input to the synth: the input port's node feeds
+/// the synth's event input, rendered through the graph.
+#[cfg(feature = "midi-hardware")]
 fn routed_level(channel: MidiChannel) -> f64 {
-    let (mut s, synth) = rig();
-    // The device's inlet, wired to the input node's one event input.
-    let (node, mut device) = tutti_graph::EventInletNode::pair(EventCapacity::of(64));
-    let inlet = s.graph().add(node);
-    let input = s.graph().add(NodeConfig::<f32>::build(
-        &MidiInputConfig::new(),
-        &HostValues::new(),
-    ));
-    s.graph()
-        .connect(inlet.event_output(0), input.event_input(0))
-        .unwrap();
-    let rule = MidiRouteRule::new().channel(channel).to(synth);
-    let synth_node = s.key::<SoundFontConfig>(&synth).expect("declared").erase();
-    s.midi()
-        .set_routes(input, [&rule], None, |_: &'static str| Some(synth_node))
-        .expect("one declarer");
+    use crate::common::{OpenPorts as _, next_block};
+    use tutti_midi_device::EndpointId;
+    use tutti_midi_hardware::test_support::{FakeBackend, persistent_endpoint};
+    let (backend, fake) =
+        FakeBackend::build_with(vec![persistent_endpoint(1, "Keys")], vec![], usize::MAX);
+    let builder = Session::builder()
+        .midi_hardware_over(backend, tutti_midi_hardware::MidiHardwareConfig::new());
+    let routes = MidiRoutes::every_input().rule(MidiRouteRule::new().channel(channel).to("synth"));
+    let (mut s, _) = rig_over(builder, routes);
+    let keys = s.midi().devices().remove(0);
+    let _port = s.open_input(keys).expect("opens");
     let _ = s.update();
-
-    device
-        .push(
-            Stamp::NextBlock,
-            midi::note_on(MidiChannel::of(1), 60, u16::MAX),
-        )
-        .expect("room");
+    // The first blocks publish the clock the device's thread places arrivals by.
+    render(&mut s, 512);
+    assert!(fake.send_input(
+        EndpointId::from_raw(1),
+        midi::note_on(MidiChannel::of(1), 60, u16::MAX),
+        next_block()
+    ));
     rms(&render(&mut s, 12_000))
 }
 
 /// **A note from the hardware MIDI input, routed by a rule, sounds**, and one
 /// on a channel no rule routes does not.
+#[cfg(feature = "midi-hardware")]
 #[test]
 fn a_routed_hardware_note_sounds() {
     let level = routed_level(MidiChannel::of(1));

@@ -171,11 +171,7 @@ fn reopening_one_tap_leaves_the_others_fed() {
         .unwrap();
     let _ = s.update();
     s.set_sample_rate(SampleRate::SR_44K1).unwrap();
-    let reopened = s
-        .graph()
-        .taps()
-        .reopen_event(first.id())
-        .expect("the tap is open");
+    let reopened = s.reopen_event_tap(first.id()).expect("the tap is open");
     assert_eq!(reopened.rate(), SampleRate::SR_44K1);
     assert_eq!(reopened.id(), first.id());
     first = reopened;
