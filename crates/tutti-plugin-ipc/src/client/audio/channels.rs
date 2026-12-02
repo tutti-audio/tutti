@@ -29,7 +29,7 @@ use tutti_rt::{
     AtomicCell, Counter, Generation, Mutex, Overflow, Parker, PushError, RingReader, RingWriter,
     Tally, TallyWriter, Unparker, parker, ring, tally,
 };
-use tutti_rt::{AudioThreadCell, WriteHolds};
+use tutti_rt::{AudioThreadCell, WriteHold, WriteHolds};
 use tutti_units::{Chunks, Normalized, ParamId, SampleRate};
 
 /// How many commands each lane's queue holds before a push fails. The block
@@ -350,18 +350,18 @@ pub(super) struct Drain {
 /// owed, the ones made before the save was asked for included (those are stated
 /// beside the state as pending and are sent after it).
 pub(super) struct SaveHold {
-    holds: WriteHolds,
+    /// Taken on drop, so the hold ends before `release` is told.
+    hold: Option<WriteHold>,
     /// Told on release that writes wait for a flush no block may carry.
     release: Box<dyn Fn() + Send + Sync>,
 }
 
 impl SaveHold {
-    pub(super) fn new(holds: WriteHolds, release: impl Fn() + Send + Sync + 'static) -> Self {
+    pub(super) fn new(holds: &WriteHolds, release: impl Fn() + Send + Sync + 'static) -> Self {
         // Under the lock the writes are made under, so a write after it is
         // after this begin.
-        holds.begin();
         Self {
-            holds,
+            hold: Some(holds.begin()),
             release: Box::new(release),
         }
     }
@@ -369,7 +369,7 @@ impl SaveHold {
 
 impl Drop for SaveHold {
     fn drop(&mut self) {
-        self.holds.end();
+        drop(self.hold.take());
         (self.release)();
     }
 }
@@ -444,7 +444,7 @@ impl Channels {
     /// lock the writes are made under, so every write after it follows the
     /// count.
     pub(super) fn hold_writes(&self, release: impl Fn() + Send + Sync + 'static) -> SaveHold {
-        SaveHold::new(self.save_holds.clone(), release)
+        SaveHold::new(&self.save_holds, release)
     }
 
     /// Claims the right to queue the idle flush: `false` when one is queued

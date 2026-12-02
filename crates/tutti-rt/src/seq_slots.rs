@@ -261,20 +261,29 @@ impl GenerationWatch {
 pub struct WriteHolds(Arc<AtomicU32>);
 
 impl WriteHolds {
-    /// Begins a hold. Call it before the writes it must cover are made, with
-    /// the writer ordered after it (under a lock, say): the release makes the
-    /// count visible to a drain that yields any of those writes.
-    pub fn begin(&self) {
+    /// Begins a hold, which lasts until the returned guard is dropped. Call it
+    /// before the writes it must cover are made, with the writer ordered after
+    /// it (under a lock, say): the release makes the count visible to a drain
+    /// that yields any of those writes.
+    pub fn begin(&self) -> WriteHold {
         self.0.fetch_add(1, Ordering::AcqRel);
-    }
-
-    /// Ends a hold [`begin`](Self::begin) began.
-    pub fn end(&self) {
-        self.0.fetch_sub(1, Ordering::AcqRel);
+        WriteHold(Arc::clone(&self.0))
     }
 
     fn in_force(&self) -> bool {
         self.0.load(Ordering::Acquire) != 0
+    }
+}
+
+/// A hold [`WriteHolds::begin`] began: it ends when this is dropped, so a hold
+/// never outlives its owner.
+#[derive(Debug)]
+#[must_use = "a hold ends when its guard is dropped"]
+pub struct WriteHold(Arc<AtomicU32>);
+
+impl Drop for WriteHold {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
     }
 }
 

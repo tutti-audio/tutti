@@ -114,8 +114,9 @@ fn a_drained_write_made_after_a_hold_is_seen_under_the_hold() {
         let holds = WriteHolds::default();
         let control_holds = holds.clone();
         let control = thread::spawn(move || {
-            control_holds.begin();
+            let hold = control_holds.begin();
             writer.write(0, 7);
+            hold
         });
 
         let mut yielded = Vec::new();
@@ -123,6 +124,7 @@ fn a_drained_write_made_after_a_hold_is_seen_under_the_hold() {
         if yielded.contains(&7) {
             assert!(held, "a write after the hold was sent past it");
         }
-        control.join().unwrap();
+        // The hold ends only once the drain is done.
+        drop(control.join().unwrap());
     });
 }

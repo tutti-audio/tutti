@@ -94,6 +94,27 @@ fn a_fork_save_holds_the_writes_made_after_it_until_its_request_ends() {
     );
 }
 
+/// **A fork save whose ask is dropped before the lane reaches it releases its
+/// hold**: the build that awaited the answer is dropped, then the lane's queue
+/// drops the request unanswered; the writes the hold kept reach the plugin.
+#[test]
+fn a_dropped_fork_ask_releases_the_held_writes() {
+    let bridge = bridge_without_a_lane();
+    let id = ParamId::new(1);
+    bridge.declare_host_edits([id]);
+    let mut lane = lane_state();
+    let answer = bridge.save_state(StateUse::Duplicate);
+    assert_eq!(bridge.write_parameter(id, Normalized::of(0.5)), Ok(()));
+    drop(answer);
+    drop(bridge.channels.pop_control());
+    bridge.flush_idle_writes();
+    assert_eq!(
+        flushed(&bridge, &mut lane),
+        [(id, 0.5)],
+        "released with the dropped ask"
+    );
+}
+
 /// **Overlapping fork saves hold until the last of them ends.**
 #[test]
 fn overlapping_fork_saves_hold_until_the_last_ends() {

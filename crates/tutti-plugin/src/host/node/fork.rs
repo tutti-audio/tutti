@@ -45,17 +45,21 @@
 //!    gather returns; an in-process fork saves at the gather.
 //!
 //!    **Whether a parameter set before the gather is in the state depends
-//!    on the write reaching the plugin, not on the fork.** The save goes down
-//!    the same command queue as `set_parameter`, after it, so the ordering is
-//!    right; and for CLAP (the reference probe; verified by `clap_fork.rs`)
-//!    a delivered write is in the next save. Not in general:
+//!    on the write reaching the plugin, not on the fork.** A write already
+//!    delivered to the plugin before the gather is in the save (for CLAP, the
+//!    reference probe, verified by `clap_fork.rs`). A write made before the
+//!    gather and not yet applied is not in the state: the save states it as
+//!    pending beside the state and it is re-sent to the fork after the state
+//!    loads, so the fork ends with the value the gather read. The save's hold
+//!    keeps the lane's flush from sending writes. A write is undelivered, and
+//!    so stated pending, when:
 //!    - `set_parameter` is fire-and-forget, and a write refused by a full
-//!      command queue is dropped — neither the live plugin nor the state
+//!      command queue is dropped: neither the live plugin nor the state
 //!      ever has it;
 //!    - CLAP never flushes a `REQUIRES_PROCESS` parameter while the plugin is
 //!      active (it can only arrive through a process call, so a flush keeps
 //!      it for the next block), so until a block delivers it the state is the
-//!      old value, and the save states the write pending;
+//!      old value;
 //!    - VST3's host write goes to the edit controller, and a component whose
 //!      `getState` does not reflect controller-side values saves without it
 //!      until the processor has seen the change.
@@ -301,10 +305,11 @@ impl ServedFork {
         // The current-preset ask (a plugin with no presets has none to carry,
         // and would refuse the current one's id) and the save are one command on
         // the control lane, so nothing another thread queues is handled between
-        // them. The save follows the writes flushed above it on the bridge's
-        // FIFO, states the ones no block has applied, and holds every host write
-        // made after this call out of the plugin until its answer arrives or is
-        // lost.
+        // them. The hold begins before the flush is requested, so the lane
+        // sends no writes for this save. The save states, as pending beside the
+        // state, the writes no block had applied at the gather. It holds every
+        // host write made after this call out of the plugin until its answer
+        // arrives or is lost.
         let DuplicateAsks { preset, state } = live
             .audio()
             .duplicate_asks(self.features.contains(Features::PRESET_LOAD));
@@ -328,8 +333,10 @@ impl ServedFork {
 /// What a plugin fork's gather read of the live node: the two asks it queued
 /// (the live plugin's preset and saved state), its rate and sources at that
 /// moment, and what to load. The build awaits the asks and builds the fork from
-/// this alone, on any thread, so it reads nothing of the live node itself; the
-/// queued save may still state a write made after the gather.
+/// this alone, on any thread, so it reads nothing of the live node itself. No
+/// host write made after the gather reaches the saved state (the hold); the
+/// writes pending at the gather are stated beside the state, and only the
+/// plugin's own changes can reach it after the gather.
 struct Capture {
     /// The live plugin's current-preset ask, queued first; `None` for a plugin
     /// with no preset loading.
@@ -858,7 +865,8 @@ mod tests {
         sent
     }
 
-    /// How many flushes of the host's writes the mock server was sent.
+    /// How many flush requests (`ApplyParameters`) the mock server was sent,
+    /// whether or not they carried writes.
     fn flushes(record: &super::super::mock_server::Record) -> usize {
         record
             .lock()
@@ -911,10 +919,11 @@ mod tests {
             .source
             .capture(RenderMode::Realtime)
             .expect("captures");
-        // The flush the gather queued ahead of the save is dequeued (and sent) before
-        // the later writes are made, so the tick's flush is a second one.
+        // The gather's flush request is dequeued by the lane while the hold is in
+        // force and sends no writes; it is dequeued before the later writes are
+        // made, so the tick's flush request is a second one.
         tutti_fixtures::wait_until(
-            "the lane to send the gather's flush",
+            "the lane to dequeue the gather's flush",
             Duration::from_secs(60),
             || flushes(&wired.record) >= 1,
         );
