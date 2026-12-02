@@ -86,7 +86,7 @@ pub struct PluginControls {
 }
 
 /// What every plugin node's controls hold, whichever hosting runs it: the
-/// node's meter cell and its delivery counters. The in-process node's
+/// node's meter cell, its delivery counters and its MIDI translation. The in-process node's
 /// controls are this;
 /// the out-of-process node's [`PluginControls`] hold one and deref to it.
 /// A clone is another handle on the same cells.
@@ -99,15 +99,31 @@ pub struct NodeControls {
     meter: crate::PluginTimeSignature,
     /// What the node's parameter and MIDI delivery has done.
     delivery: Arc<crate::DeliveryCounters>,
+    /// The control side of the node's controller map, which the node reads.
+    translation: crate::MidiTranslation,
 }
 
 impl NodeControls {
-    /// Handles on `meter` and `delivery`, the cells the node reads and writes.
+    /// Handles on `meter`, `delivery` and `translation`, the cells the node reads
+    /// and writes.
     pub(crate) fn new(
         meter: crate::PluginTimeSignature,
         delivery: Arc<crate::DeliveryCounters>,
+        translation: crate::MidiTranslation,
     ) -> Self {
-        Self { meter, delivery }
+        Self {
+            meter,
+            delivery,
+            translation,
+        }
+    }
+
+    /// The control side of the node's controller map: the app's entries
+    /// written to it ([`MidiTranslation::write_app`](crate::MidiTranslation::write_app)) are translated from the
+    /// node's next block. Every handle on the node's controls is the same map.
+    #[must_use]
+    pub fn midi_translation(&self) -> &crate::MidiTranslation {
+        &self.translation
     }
 
     /// What the node has done with the parameter changes on its event input
@@ -297,7 +313,11 @@ impl PluginControls {
             latency,
             tail,
             pipeline: Arc::new(AtomicUsize::new(MAX_CHUNK)),
-            node: NodeControls::new(crate::PluginTimeSignature::default(), Arc::default()),
+            node: NodeControls::new(
+                crate::PluginTimeSignature::default(),
+                Arc::default(),
+                crate::MidiTranslation::new(&tutti_plugin_types::PluginWiring::default()),
+            ),
             sample_rate: Arc::new(AtomicCell::new(sample_rate)),
             chunks,
         };

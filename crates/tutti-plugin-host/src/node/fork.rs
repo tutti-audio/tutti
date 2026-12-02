@@ -114,7 +114,7 @@ use tutti_rt::Mutex;
 use super::client::{PluginNode, TransportFeed};
 use super::instance::Instance;
 use super::loader::load_client_restoring;
-use crate::{DeliveryCounters, ForkState, MidiMapSlot};
+use crate::{DeliveryCounters, ForkState, MidiTranslation};
 use tutti_plugin_types::PluginForkError;
 use tutti_plugin_types::StateError;
 
@@ -126,7 +126,7 @@ pub(super) struct Fork<L: InProcess, F: Float> {
     /// [`PluginForkError::LiveGone`].
     live: Weak<Mutex<Instance<L>>>,
     /// The live node's controller map, whose app entries the fork carries.
-    midi_map: MidiMapSlot,
+    midi_map: MidiTranslation,
     /// Where the live instance came from: the file and the plugin in it, which
     /// the second instance loads again.
     origin: PluginRef,
@@ -168,7 +168,7 @@ where
         Some(Self {
             tempo: bound.tempo.clone(),
             live: Arc::downgrade(&client.inner),
-            midi_map: client.midi_map(),
+            midi_map: client.midi_translation(),
             origin: reload.origin.clone(),
             work: reload.work.clone(),
             sample_rate: client.sample_rate,
@@ -268,15 +268,9 @@ where
             Some(&mut fork.rt),
         );
 
-        // The app's controller entries, which the fork's plugin and node take
-        // as the live ones did.
-        if let Some(app) = self.midi_map.app() {
-            let mut instance = fork.inner.lock();
-            let slot = instance.midi_map();
-            if let Some(control) = instance.control() {
-                slot.hand_app(&app, |app| control.set_app_midi_map(main, app));
-            }
-        }
+        // The app's controller entries, which the fork's node translates as the
+        // live one's does.
+        fork.midi_translation().write_app(&self.midi_map.app());
 
         fork.params.seed(&delivered);
         // The writes the live plugin had not applied are the fork's wanted

@@ -367,6 +367,7 @@ pub use wire_error::{FrameTooLarge, ResultError, SlabAccessError, SlabLayoutErro
 pub use bypass::{BypassWrite, OwnBypass, bypass_parameter, bypass_value, is_bypassed};
 pub use control_role::{
     Axis, ControlRole, MidiAssignment, MidiMapApplied, MidiSource, effective_midi_map,
+    unshadowed_declared,
 };
 pub use fault::{Faults, MAX_FAULTS, PluginFault};
 pub use host_edits::{EditOutcome, HostEdits};

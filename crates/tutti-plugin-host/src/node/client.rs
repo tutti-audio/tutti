@@ -19,7 +19,7 @@
 //! block. A block is allocation-free in steady state (verified by the
 //! `assert_no_alloc` test in `tests/`).
 
-use crate::MidiMapSlot;
+use crate::MidiTranslation;
 use crate::midi_map::MidiTranslator;
 use crate::node_losses::LossCounts;
 use crate::param_delivery::chunk_offset;
@@ -674,10 +674,10 @@ impl<L: Loaded, F: Float> InProcessClient<L, F> {
     }
 
     /// The control side of this node's controller map: what the plugin declares
-    /// and the app entered, shared by every node over the instance and by the
-    /// handle ([`PluginHandle::midi_map`](crate::PluginHandle::midi_map)).
+    /// and the app entered, shared by every node over the instance and carried
+    /// by its [`NodeControls`](crate::NodeControls).
     #[must_use]
-    pub fn midi_map(&self) -> MidiMapSlot {
+    pub fn midi_translation(&self) -> MidiTranslation {
         self.inner.lock().midi_map()
     }
 

@@ -36,8 +36,8 @@ use crate::{
     Alone, Answered, ArmPluginMidiLearn, CloseEditor, CurrentPreset, GetCurrentPreset,
     GetParameter, GetParameterList, GetParameterNormalized, GetParameterPlain, GetParameterText,
     GetParameterValueFromText, GetWiring, HostEdit, LoadPreset, LoadState, OpenEditor,
-    PresetLoaded, SaveState, SetAppMidiMap, SetAutomationState, SetEditorSize, SetSampleRate,
-    SetTrackInfo, SetupSharedMemory, StateLoaded, StateReady, Unanswered,
+    PresetLoaded, SaveState, SetAutomationState, SetEditorSize, SetSampleRate, SetTrackInfo,
+    SetupSharedMemory, StateLoaded, StateReady, Unanswered,
 };
 use dpi::Size;
 use tutti_platform::Executor;
@@ -1472,20 +1472,6 @@ impl AudioBridge {
     /// [`Timeouts::param`]. A lane that ends unanswered cancels the answer.
     pub fn current_preset(&self) -> Answer<std::result::Result<Option<PresetId>, PresetError>> {
         self.call_answer(GetCurrentPreset, Deadline::Query, None, current_preset_read)
-    }
-
-    /// Hands the server's plugin the app's controller entries and returns who
-    /// applies them. [`Host`](tutti_plugin_types::MidiMapApplied::Host) when the
-    /// plugin is gone or does not answer in time: nothing was applied by it.
-    pub(crate) fn set_app_midi_map(
-        &self,
-        app: &[tutti_plugin_types::MidiAssignment],
-    ) -> tutti_plugin_types::MidiMapApplied {
-        let msg = SetAppMidiMap { app: app.to_vec() };
-        match self.call(msg, Deadline::Query) {
-            Ok(answer) => answer.applied,
-            Err(_) => tutti_plugin_types::MidiMapApplied::Host,
-        }
     }
 
     /// The server plugin's wiring as it reads now, or `None` when it is gone or

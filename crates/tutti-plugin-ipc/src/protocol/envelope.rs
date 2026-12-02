@@ -579,19 +579,6 @@ messages! {
             /// reads from it.
             info: tutti_plugin_types::TrackInfo,
         };
-        /// The app's controller entries, replacing the last set
-        /// ([`Control::set_app_midi_map`](tutti_plugin_types::Control::set_app_midi_map)).
-        /// Answered by [`ControlReply::AppMidiMapApplied`].
-        SetAppMidiMap {
-            /// The entries.
-            app: Vec<tutti_plugin_types::MidiAssignment>,
-        }
-        ->
-        /// Who applies the entries of a [`ControlRequest::SetAppMidiMap`].
-        AppMidiMapApplied {
-            /// The plugin's answer.
-            applied: tutti_plugin_types::MidiMapApplied,
-        };
         /// Arms or disarms the plugin's own MIDI learn
         /// ([`Control::arm_plugin_midi_learn`](tutti_plugin_types::Control::arm_plugin_midi_learn)).
         /// Answered by [`ControlReply::PluginMidiLearn`].

@@ -8,10 +8,10 @@ use tutti_buffers::InputOutput;
 use tutti_graph::Offset;
 use tutti_graph::UmpAt;
 use tutti_plugin_types::{
-    Activation, BusRole, BypassWrite, Control, Driven, EditPasses, Loaded, MidiAssignment,
-    OwnBypass, ParamFlags, ParamWriteError, ParameterChanges, PluginBus, PluginIo,
-    PluginLearnError, PluginPreset, PluginTail, PluginWiring, PresetId, ProcessContext,
-    ProcessOutput, Processor, Reopen, Samples, TransportChange, TransportInfo, Wraps, Writes,
+    Activation, BusRole, BypassWrite, Control, Driven, EditPasses, Loaded, OwnBypass, ParamFlags,
+    ParamWriteError, ParameterChanges, PluginBus, PluginIo, PluginLearnError, PluginPreset,
+    PluginTail, PluginWiring, PresetId, ProcessContext, ProcessOutput, Processor, Reopen, Samples,
+    TransportChange, TransportInfo, Wraps, Writes,
 };
 use tutti_plugin_types::{ParamEdit, ParamMapping, PlainMap, Request};
 use tutti_ump::{CCNumber, MidiChannel, MidiGroup, NoteVelocity};
@@ -713,49 +713,6 @@ pub fn assert_tables<F: Format>(wiring: &PluginWiring, when: &str) {
         .map(|g| (g.path.as_str(), g.parent.as_deref()))
         .collect();
     assert_eq!(groups, spec.groups, "{}: groups, {when}", F::NAME);
-}
-
-/// The app's controller entries are applied by who the format says
-/// ([`spec::Surface::app_map`]) and never change the table the plugin declares:
-/// the wiring lists the plugin's entries before, during and after each set (an
-/// AU holds the app's entries in its own table, and an entry for a parameter the
-/// plugin maps replaces the plugin's there only for as long as it is set; the
-/// unit's own table is read back in tutti-au-host's tests).
-///
-/// # Panics
-///
-/// Panics when an assertion of the case fails.
-///
-/// Spec: au.prop.AllParameterMIDIMappings, au.prop.AddParameterMIDIMapping, au.prop.RemoveParameterMIDIMapping
-pub fn an_app_midi_map_is_applied_by_who_the_format_says<F: Format>() {
-    fn check<F: Format, C: Control + ?Sized>(c: &mut C, when: &str) {
-        let main = main_thread();
-        let spec = F::SURFACE;
-        let sets: [&[MidiAssignment]; 4] = [
-            &[],
-            &[spec::APP_ENTRY],
-            &[spec::APP_ENTRY, spec::APP_OVERRIDE],
-            &[],
-        ];
-        for app in sets {
-            assert_eq!(
-                c.set_app_midi_map(main, app),
-                spec.app_map,
-                "{}: who applies {app:?}, {when}",
-                F::NAME
-            );
-            assert_eq!(
-                c.wiring(main).assignments,
-                spec.assignments,
-                "{}: the declared table after {app:?}, {when}",
-                F::NAME
-            );
-        }
-    }
-    let mut loaded = F::load();
-    check::<F, _>(&mut loaded, "loaded");
-    let mut active = activate(loaded, BLOCK);
-    check::<F, _>(active.controller_mut().plugin_mut(), "active");
 }
 
 /// The plugin's own MIDI learn is armed where the plugin has one and refused as

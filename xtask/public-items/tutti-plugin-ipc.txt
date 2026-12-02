@@ -87,7 +87,6 @@ fn ipc::Ipc::rate
 fn ipc::Ipc::reopen_restoring
 fn ipc::Ipc::watch
 fn ipc::IpcController::bridge
-fn ipc::IpcController::hand_app_midi_map
 fn ipc::IpcController::layout
 fn ipc::IpcController::server_pid
 fn ipc::LaunchSpec::reopen

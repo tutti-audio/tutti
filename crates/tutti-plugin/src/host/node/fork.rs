@@ -254,8 +254,6 @@ pub(crate) struct ServedFork {
     /// this one at the gather, on the control thread, where a registration
     /// may allocate.
     tempo: tutti_timeline::TempoReader,
-    /// The live node's controller map, whose app entries the fork carries.
-    midi_map: tutti_plugin_host::MidiMapSlot,
     /// The live plugin's lifecycle, which the render mode it runs in is read
     /// from.
     live: tutti_plugin_host::LiveView<tutti_plugin_ipc::Ipc>,
@@ -274,7 +272,6 @@ impl ServedFork {
             origin: client.origin.clone(),
             features: client.loaded.features,
             controls: client.controls.clone(),
-            midi_map: client.midi_map.clone(),
             live: client.live.clone(),
         }
     }
@@ -329,7 +326,7 @@ impl ServedFork {
             sample_rate: self.controls.sample_rate(),
             sources: self.controls.sources_now(),
             tempo: self.tempo.clone(),
-            midi_map: self.midi_map.app(),
+            midi_map: self.controls.midi_translation().app(),
             mode,
         })
     }
@@ -365,8 +362,8 @@ struct Capture {
     /// the gather.
     tempo: tutti_timeline::TempoReader,
     /// The live node's app controller entries at the gather, which the fork's own
-    /// plugin is handed and answers for.
-    midi_map: Option<Vec<tutti_plugin_types::MidiAssignment>>,
+    /// translation takes.
+    midi_map: Vec<tutti_plugin_types::MidiAssignment>,
     /// The render mode the fork's graph is built for (`ForkSource::fork`'s):
     /// an offline graph's fork is told offline at build.
     mode: RenderMode,
@@ -463,14 +460,8 @@ impl Capture {
             let _ =
                 tutti_plugin_types::ParameterCalls::set_parameter_value(&fork.served, id, value);
         }
-        // Handed to the fork's own plugin, which answers for itself.
-        if let Some(app) = &self.midi_map {
-            let served = fork.served.clone();
-            fork.state
-                .client
-                .midi_map()
-                .hand_app(app, |app| served.hand_app_midi_map(app));
-        }
+        // The fork's node translates the live one's app entries.
+        fork.controls.midi_translation().write_app(&self.midi_map);
         fork.state.client.adopt_wait_switch(switch);
         if snapshot.offline(self.mode) {
             // Advisory: a plugin without the concept keeps rendering as it
@@ -694,7 +685,6 @@ mod tests {
             features: Features::PRESET_LOAD,
             controls,
             tempo: tempo(4.0),
-            midi_map: tutti_plugin_host::MidiMapSlot::new(&Default::default()),
             live: client.live_view(),
         };
         Wired {

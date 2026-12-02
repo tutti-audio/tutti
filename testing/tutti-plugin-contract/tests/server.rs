@@ -136,15 +136,9 @@ fn through_server<F: Format>(path: PathBuf) {
         F::NAME
     );
 
-    // The app's controller entries and the plugin's own learn are asked of the
-    // served plugin, which answers as the format does.
+    // The plugin's own learn is asked of the served plugin, which answers as
+    // the format does.
     let main = main_thread();
-    assert_eq!(
-        handle.set_app_midi_map(main, &[spec::APP_ENTRY]),
-        F::SURFACE.app_map,
-        "{}: who applies an app entry, across the boundary",
-        F::NAME
-    );
     let learn = handle.arm_plugin_midi_learn(main, true);
     match F::SURFACE.plugin_learn {
         spec::PluginLearn::Refused => {
@@ -765,30 +759,163 @@ mod node_midi_map {
         );
     }
 
-    /// **A served fork is handed the app's entries by its own plugin**: an entry
-    /// the app set on the live node (CC 21 on channel 2 to `level`) moves the
-    /// fork's `level`, a table only the fork's own answer publishes.
-    #[test]
-    fn a_served_fork_hands_the_app_entries_to_its_own_plugin() {
+    /// A client over `path` served by a plugin server.
+    fn served_client<F: Format>(path: PathBuf) -> PluginClient<tutti_plugin::Unbound> {
         // SAFETY: set before any thread of this test reads it.
         unsafe { std::env::set_var("TUTTI_PLUGIN_SERVER", tutti_fixtures::plugin_server()) };
-        let client = PluginClient::new(
+        PluginClient::new(
             IpcConfig::new(),
             tutti_fixtures::executor(),
             &tutti_fixtures::detached_work(),
-            &tutti_plugin_db::Loadable::uncatalogued(tutti_plugin_types::PluginRef::file(
-                bundle_of(&vst3_module()),
-            )),
+            &tutti_plugin_db::Loadable::uncatalogued(tutti_plugin_types::PluginRef::file(path)),
             SampleRate::SR_48K,
         )
-        .expect("the server loads the plugin");
+        .unwrap_or_else(|e| panic!("{}: the server loads the plugin: {e:?}", F::NAME))
+    }
+
+    /// What the plugin recorded of `aux`: the points it was handed.
+    fn aux_points<F: Format>(handle: &PluginHandle) -> Vec<f64> {
+        let state = saved(handle).bytes;
+        let t = Transcript::parse(&F::extract_blob(&state));
+        t.of(Kind::Param)
+            .filter(|e| e.id == Param::Aux.id().get())
+            .map(|e| e.value)
+            .collect()
+    }
+
+    /// The controller of [`spec::APP_ENTRY`], on its channel.
+    fn app_controller() -> tutti_ump::Ump {
+        tutti_fixtures::midi::cc(
+            tutti_ump::MidiChannel::of(2),
+            tutti_ump::CCNumber::new(21).expect("a controller"),
+            WORD,
+        )
+    }
+
+    /// The distinct `aux` points the plugin recorded once the host translated the
+    /// app's entry, served: the app's map written to the node's translation, the
+    /// controller driven through a graph.
+    fn served_app_points<F: Format>(path: PathBuf) -> Vec<f64> {
+        let client = served_client::<F>(path);
         let handle = client.handle();
+        client
+            .controls()
+            .midi_translation()
+            .write_app(&[spec::APP_ENTRY]);
+        let (mut renderer, mut writer, inputs) = graph(client.bind(tutti_fixtures::tempo()));
+        writer
+            .push(Stamp::NextBlock, app_controller())
+            .expect("room");
+        let guard = HangGuard::new();
+        loop {
+            guard.check("the app's entry never reached the served plugin as a parameter");
+            render(&mut renderer, inputs);
+            let points = aux_points::<F>(&handle);
+            if !points.is_empty() {
+                return distinct(points);
+            }
+        }
+    }
+
+    /// [`served_app_points`], in process: the same map written to the same
+    /// translation, the controller driven through the node.
+    fn in_process_app_points<F: Format>(path: PathBuf) -> Vec<f64>
+    where
+        F::L: tutti_plugin_types::InProcess + 'static,
+        <F::L as tutti_plugin_types::Loaded>::Processor: 'static,
+    {
+        let (client, handle) = tutti_plugin_host::load_client::<F::L, f32>(
+            main_thread(),
+            &tutti_fixtures::pumped_work(),
+            &tutti_plugin_types::PluginRef::file(path),
+            SampleRate::SR_48K,
+        )
+        .unwrap_or_else(|_| panic!("{}: loads", F::NAME));
+        client.midi_translation().write_app(&[spec::APP_ENTRY]);
+        one_block_with(client, app_controller());
+        distinct(aux_points::<F>(&handle))
+    }
+
+    /// One block of the node over `client`, with `ump` at frame 3 of its event
+    /// input.
+    fn one_block_with<L>(client: tutti_plugin_host::InProcessClient<L>, ump: tutti_ump::Ump)
+    where
+        L: tutti_plugin_types::InProcess + 'static,
+        L::Processor: 'static,
+    {
+        use tutti_graph::contract::Direct;
+        let mut unit = Direct::new(
+            client.bind(tutti_fixtures::tempo()),
+            SampleRate::SR_48K,
+            BLOCK,
+        );
+        let port = tutti_graph::Node::shape(&*unit.node)
+            .event_input(0)
+            .expect("an event input");
+        unit.events(
+            port,
+            &[tutti_graph::Event::midi(
+                tutti_graph::Offset::of(Samples::new(3), Samples::new(BLOCK)),
+                ump,
+            )],
+        );
+        unit.block();
+    }
+
+    fn distinct(mut points: Vec<f64>) -> Vec<f64> {
+        points.dedup_by(|a, b| a == b);
+        points
+    }
+
+    /// **tutti.midimap.translate#4: the app's map is translated by the host, in
+    /// both hostings, and the same map gives the same points in process and
+    /// served.** CC 21 on channel 2 reaches the plugin as an `aux` point of the
+    /// word over the full 32-bit scale, whatever the format's own table.
+    fn the_apps_map_is_translated_the_same_in_process_and_served<F: Format>(path: PathBuf)
+    where
+        F::L: tutti_plugin_types::InProcess + 'static,
+        <F::L as tutti_plugin_types::Loaded>::Processor: 'static,
+    {
+        let in_process = in_process_app_points::<F>(path.clone());
+        let served = served_app_points::<F>(path);
+        assert_eq!(
+            in_process.len(),
+            1,
+            "{}: in process: {in_process:?}",
+            F::NAME
+        );
+        assert!(
+            (in_process[0] - expected()).abs() < 1e-6,
+            "{}: in process: {in_process:?}",
+            F::NAME
+        );
+        assert_eq!(in_process, served, "{}: the same points served", F::NAME);
+    }
+
+    #[test]
+    fn the_apps_map_is_translated_the_same_in_process_and_served_for_vst3() {
+        the_apps_map_is_translated_the_same_in_process_and_served::<Vst3>(
+            bundle_of(&vst3_module()),
+        );
+    }
+
+    #[test]
+    fn the_apps_map_is_translated_the_same_in_process_and_served_for_clap() {
+        the_apps_map_is_translated_the_same_in_process_and_served::<Clap>(clap_path());
+    }
+
+    /// **A served fork's node translates the app's entries**: an entry the app set
+    /// on the live node (CC 21 on channel 2 to `level`) moves the fork's `level`
+    /// through the fork's own translation.
+    #[test]
+    fn a_served_fork_translates_the_app_entries_on_its_own_node() {
+        let client = served_client::<Vst3>(bundle_of(&vst3_module()));
         let entry = tutti_plugin_types::MidiAssignment {
             channel: Some(tutti_ump::MidiChannel::of(2)),
             source: tutti_plugin_types::MidiSource::ControlChange(tutti_ump::U7::of(21)),
             param: Param::Level.id(),
         };
-        handle.set_app_midi_map(main_thread(), &[entry]);
+        client.controls().midi_translation().write_app(&[entry]);
         let fork = client
             .fork_instance(tutti_fixtures::tempo())
             .expect("forks");
@@ -829,31 +956,14 @@ mod node_midi_map {
     /// In process, through `load_client`: the same figure.
     #[test]
     fn an_in_process_vst3_node_translates_its_declared_controller() {
-        use tutti_graph::contract::Direct;
-        let main = main_thread();
         let (client, handle) = tutti_plugin_host::load_client::<tutti_vst3_host::Vst3Loaded, f32>(
-            main,
+            main_thread(),
             &tutti_fixtures::pumped_work(),
             &tutti_plugin_types::PluginRef::file(bundle_of(&vst3_module())),
             SampleRate::SR_48K,
         )
         .expect("loads");
-        let mut unit = Direct::new(
-            client.bind(tutti_fixtures::tempo()),
-            SampleRate::SR_48K,
-            BLOCK,
-        );
-        let port = tutti_graph::Node::shape(&*unit.node)
-            .event_input(0)
-            .expect("an event input");
-        unit.events(
-            port,
-            &[tutti_graph::Event::midi(
-                tutti_graph::Offset::of(Samples::new(3), Samples::new(BLOCK)),
-                cc74(),
-            )],
-        );
-        unit.block();
+        one_block_with(client, cc74());
         let (points, level) = level_points::<Vst3>(&handle);
         assert_eq!(points.len(), 1, "one point: {points:?}");
         assert!((points[0] - expected()).abs() < 1e-6);

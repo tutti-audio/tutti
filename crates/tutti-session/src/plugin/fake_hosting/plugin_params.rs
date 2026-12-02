@@ -293,7 +293,7 @@ impl MainThreadCalls for Fake {
 
     tutti_plugin_types::main_calls_via!(
         self.route;
-        set_track_info, wiring, set_app_midi_map, arm_plugin_midi_learn, presets, current_preset,
+        set_track_info, wiring, arm_plugin_midi_learn, presets, current_preset,
         open_editor, open_floating_editor, set_editor_scale, editor_key, close_editor, editor_idle,
         editor_wakeups, editor_wake, set_editor_size, editor_capabilities,
         poll_editor_resize_request, dropped_parameter_events, refused_off_thread_calls,

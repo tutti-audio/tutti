@@ -57,7 +57,7 @@ pub use listeners::{
     TransportSink,
 };
 pub use liveness::{Liveness, LivenessVerdict};
-pub use midi_map::MidiMapSlot;
+pub use midi_map::MidiTranslation;
 pub use node::{
     ClientOverError, InProcessClient, LiveView, LoadClientError, Pending, PluginNode, RebindError,
     Rebinder, Settlement, WidthError, client_over, declared_shape, load_client,
