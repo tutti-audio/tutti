@@ -25,11 +25,11 @@
 
 use std::vec::Vec;
 
-use tutti_ump::{ManufacturerId, MidiChannel, MidiGroup, U7, U14, U28, Ump, first_non_seven_bit};
+use tutti_ump::{ManufacturerId, MidiChannel, MidiGroup, U7, U14, U28, Ump};
 
 use super::{
-    CI_VERSION, CiDeviceId, CiHeader, CiVersion, Destination, Whole, encode_preamble, read,
-    sysex7_packets,
+    CI_VERSION, CiDeviceId, CiHeader, CiVersion, Destination, ProfileDataError, SevenBitData,
+    Whole, encode_preamble, read, sysex7_packets,
 };
 
 /// Profile Inquiry, Sub-ID#2 `0x20` (§7.2).
@@ -387,76 +387,6 @@ impl InquiryTarget {
     }
 }
 
-/// Why bytes are not Profile data.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, thiserror::Error)]
-pub enum ProfileDataError {
-    /// A byte has its top bit set: System Exclusive carries 7-bit data.
-    #[error("a data byte has its top bit set")]
-    NotSevenBit,
-    /// More bytes than the message's length field holds.
-    #[error("more data than the length field holds")]
-    TooLong,
-}
-
-macro_rules! seven_bit_data {
-    ($(#[$doc:meta])* $name:ident, $len:ty) => {
-        $(#[$doc])*
-        #[derive(Clone, Debug, Default, PartialEq, Eq)]
-        pub struct $name(Vec<u8>, $len);
-
-        impl $name {
-            /// The most bytes the length field holds.
-            pub const MAX_LEN: usize = <$len>::MAX.get() as usize;
-
-            /// The data, or why it cannot be carried.
-            ///
-            /// # Errors
-            ///
-            /// [`ProfileDataError`] for a byte with its top bit set, or more than
-            /// [`MAX_LEN`](Self::MAX_LEN) bytes.
-            pub fn new(bytes: Vec<u8>) -> Result<Self, ProfileDataError> {
-                let len = <$len>::from_len(bytes.len()).ok_or(ProfileDataError::TooLong)?;
-                if first_non_seven_bit(&bytes).is_some() {
-                    return Err(ProfileDataError::NotSevenBit);
-                }
-                Ok(Self(bytes, len))
-            }
-
-            /// The bytes.
-            #[must_use]
-            pub fn as_bytes(&self) -> &[u8] {
-                &self.0
-            }
-
-            /// The length as the wire field that carries it.
-            pub(crate) fn wire_len(&self) -> $len {
-                self.1
-            }
-
-            /// The bytes, by value.
-            #[must_use]
-            pub fn into_bytes(self) -> Vec<u8> {
-                self.0
-            }
-        }
-    };
-}
-
-seven_bit_data!(
-    /// The Inquiry Target Data of a Reply to Profile Details Inquiry (§7.7.3): at
-    /// most 16383 bytes (the length is 14 bits), 7-bit. Its format is the target's.
-    DetailsData,
-    U14
-);
-
-seven_bit_data!(
-    /// The data of a Profile Specific Data message (§7.12): 7-bit bytes, at most
-    /// 2^28 - 1 of them (the length is four 7-bit bytes). Their meaning is the
-    /// Profile's.
-    SpecificData,
-    U28
-);
-
 /// A Profile Specific Data message (§7.12, Table 28): the addressing, the
 /// Profile and the data the Profile's specification defines.
 ///
@@ -471,7 +401,7 @@ pub struct ProfileSpecific {
     header: CiHeader,
     to: Destination,
     profile: ProfileId,
-    data: SpecificData,
+    data: SevenBitData<U28>,
 }
 
 impl ProfileSpecific {
@@ -487,7 +417,7 @@ impl ProfileSpecific {
         header: CiHeader,
         to: Destination,
         profile: ProfileId,
-        data: SpecificData,
+        data: SevenBitData<U28>,
     ) -> Option<Self> {
         if to == Destination::Broadcast && data.as_bytes().len() > Self::BROADCAST_MAX_DATA {
             return None;
@@ -500,7 +430,7 @@ impl ProfileSpecific {
         header: CiHeader,
         to: Destination,
         profile: ProfileId,
-        data: SpecificData,
+        data: SevenBitData<U28>,
     ) -> Self {
         Self {
             header,
@@ -530,7 +460,7 @@ impl ProfileSpecific {
 
     /// The data.
     #[must_use]
-    pub fn data(&self) -> &SpecificData {
+    pub fn data(&self) -> &SevenBitData<U28> {
         &self.data
     }
 }
@@ -548,22 +478,27 @@ pub struct ChannelsDetail {
 impl ChannelsDetail {
     /// The data of a reply to [`InquiryTarget::NUMBER_OF_CHANNELS`]: length 4.
     #[must_use]
-    pub fn to_data(self) -> DetailsData {
+    pub fn to_data(self) -> SevenBitData<U14> {
         let [a, b] = self.in_use.to_le7();
         let [c, d] = self.max.to_le7();
-        DetailsData(vec![a, b, c, d], U14::of(4))
+        match SevenBitData::try_from(vec![a, b, c, d]) {
+            Ok(data) => data,
+            Err(ProfileDataError::NotSevenBit | ProfileDataError::TooLong) => {
+                unreachable!("four 7-bit halves fit a 14-bit length")
+            }
+        }
     }
 }
 
-impl DetailsData {
+impl SevenBitData<U14> {
     /// The data read as [`ChannelsDetail`], or `None` when it is not four bytes.
     /// It means that only for a reply to [`InquiryTarget::NUMBER_OF_CHANNELS`].
     #[must_use]
     pub fn as_channels(&self) -> Option<ChannelsDetail> {
-        let [a, b, c, d] = self.0[..] else {
+        let [a, b, c, d] = self.as_bytes()[..] else {
             return None;
         };
-        // The bytes are 7-bit: `DetailsData::new` refused any other.
+        // The bytes are 7-bit: `SevenBitData::<U14>::try_from` refused any other.
         let count = |lsb: u8, msb: u8| {
             ProfileChannels::from_wire(U14::from_halves(U7::masked(msb), U7::masked(lsb)))
         };

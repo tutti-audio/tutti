@@ -1,5 +1,5 @@
 use proptest::prelude::*;
-use tutti_ump::{ManufacturerId, MidiChannel, U7, U28};
+use tutti_ump::{ManufacturerId, MidiChannel, U7, U14, U28};
 
 use super::super::testing::{DST, SRC, channel, decoded, header_on, preamble, to_dst, unread};
 use super::super::*;
@@ -395,7 +395,7 @@ fn the_details_inquiry_is_table_22_and_the_reply_table_23() {
 /// Spec: m2-101/7.12#1
 #[test]
 fn profile_specific_data_is_table_28_with_a_four_byte_length() {
-    let data = SpecificData::new(vec![1, 2, 3]).unwrap();
+    let data = SevenBitData::<U28>::try_from(vec![1, 2, 3]).unwrap();
     for (to, wire) in [
         (Destination::Muid(Muid::of(DST)), to_dst()),
         (Destination::Broadcast, BROADCAST),
@@ -417,7 +417,7 @@ fn profile_specific_data_is_table_28_with_a_four_byte_length() {
             header_on(channel(0)),
             Destination::Muid(Muid::of(DST)),
             piano(),
-            SpecificData::new(vec![9; 128]).unwrap(),
+            SevenBitData::<U28>::try_from(vec![9; 128]).unwrap(),
         )
         .unwrap(),
     );
@@ -433,7 +433,7 @@ fn profile_specific_data_to_the_broadcast_muid_is_at_most_512_bytes_with_its_del
             header_on(channel(0)),
             to,
             vendor(),
-            SpecificData::new(vec![5; len]).unwrap(),
+            SevenBitData::<U28>::try_from(vec![5; len]).unwrap(),
         )
     };
     let most = ProfileSpecific::BROADCAST_MAX_DATA;
@@ -495,14 +495,16 @@ fn a_length_that_runs_past_the_message_or_holds_a_non_data_byte_is_malformed() {
 #[test]
 fn data_that_cannot_be_carried_is_refused_at_construction() {
     assert_eq!(
-        SpecificData::new(vec![0x80]),
+        SevenBitData::<U28>::try_from(vec![0x80]),
         Err(ProfileDataError::NotSevenBit)
     );
     assert_eq!(
-        DetailsData::new(vec![0; 0x4000]),
+        SevenBitData::<U14>::try_from(vec![0; 0x4000]),
         Err(ProfileDataError::TooLong)
     );
-    assert!(DetailsData::new(vec![0x7F; 0x3FFF]).is_ok());
+    assert!(SevenBitData::<U14>::try_from(vec![0x7F; 0x3FFF]).is_ok());
+    assert_eq!(SevenBitData::<U14>::MAX_LEN, 0x3FFF);
+    assert_eq!(SevenBitData::<U28>::MAX_LEN, 0x0FFF_FFFF);
 }
 
 #[test]
@@ -548,15 +550,15 @@ fn a_malformed_profile_message_is_unread_and_nakked_0x41_on_its_address() {
         panic!("a NAK")
     };
     assert_eq!(header.device_id, channel(5));
-    assert_eq!(nak.nak_sub_id2, U7::of(0x22));
+    assert_eq!(nak.original_sub_id2, U7::of(0x22));
     assert_eq!(nak.status, NakStatus::Malformed);
 }
 
 #[test]
 fn a_nak_for_an_unsupported_profile_carries_status_04_and_the_profile_id() {
     // §5.11.3: for Profile Configuration the 5 detail bytes are the Profile Id.
-    let nak = Nak::new(U7::of(0x22), NakStatus::ProfileNotSupported)
-        .with_details(piano().to_bytes().map(U7::of));
+    let nak = StatusMessage::new(U7::of(0x22), NakStatus::ProfileNotSupported)
+        .details(piano().to_bytes().map(U7::of));
     let message = CiMessage::Nak {
         header: header_on(channel(1)),
         to: Muid::of(DST),
@@ -716,7 +718,7 @@ fn any_message() -> impl Strategy<Value = CiMessage> {
                     to,
                     profile,
                     target: InquiryTarget::new(U7::of(target)),
-                    data: DetailsData::new(data).unwrap(),
+                    data: SevenBitData::<U14>::try_from(data).unwrap(),
                 }
             }
         ),
@@ -731,7 +733,7 @@ fn any_message() -> impl Strategy<Value = CiMessage> {
                             Destination::Muid(Muid::of(DST))
                         },
                         profile,
-                        SpecificData::new(data).unwrap(),
+                        SevenBitData::<U28>::try_from(data).unwrap(),
                     )
                     .unwrap(),
                 )

@@ -23,8 +23,8 @@
 //! received, from every peer, into a [`PeReceived`] each. What the spec has a
 //! receiver send around chunks, the Timeout Wait, the Flow Control acknowledgement,
 //! the resend request and the ends of a transaction, is a [`PeSignal`] the
-//! reassembler returns and the caller sends as an [`Ack`](crate::Ack) or a
-//! [`Nak`](crate::Nak). Nothing reads a clock: time is an argument.
+//! reassembler returns and the caller sends as an ACK or a
+//! NAK ([`StatusMessage`](crate::StatusMessage)). Nothing reads a clock: time is an argument.
 //!
 //! [`PeInitiator`] is the Initiator's side over all of it with one peer: the
 //! Capabilities exchange (M2-101 §8.5), then Get, Set and Subscribe as a
@@ -139,16 +139,15 @@ pub use resource::SavedStateError;
 pub use resource::{
     ActionError, Arrival, CallError, CallId, CanSet, CcIndex, ClusterKind, ColumnSource,
     CommonState, ConfirmIcon, ConfirmType, Confirmation, ControllerIndexError, CtrlControl,
-    CtrlKind, CtrlRange, CtrlValueKind, CustomResource, EntryError, ExtensionError, GetStateError,
-    InvalidValue, LinkRole, ListedTwice, MAX_LIST_ENTRIES, ModeId, NotAPeChannel, NotAPeMidiMode,
-    NotAPriority, NotAStateSize, NotAStepCount, NotSignificantBits, NotUnixSeconds, OpaqueBody,
-    PaginationFault, ParamPath, ParamPathError, PeAllCtrlEntry, PeAllCtrlList, PeBankProgram,
-    PeBasicChannelRx, PeBasicChannelTx, PeBinary, PeCacheScope, PeChCtrlEntry, PeChCtrlList,
-    PeChannel, PeChannelEntry, PeChannelList, PeChannelMode, PeCluster, PeColumn, PeController,
-    PeCtrl, PeCtrlMapEntry, PeCtrlMapList, PeCurrentMode, PeData, PeDataError, PeDataFault,
-    PeDeviceInfo, PeExtensions, PeExternalSync, PeJsonSchema, PeLink, PeLocalOn, PeMidiMode,
-    PeModeEntry, PeModeList, PeOpaque, PeProgramEntry, PeProgramList, PeResource, PeResourceList,
-    PeState, PeStateEntry, PeStateList, PeText, Place, Priority, PublishError, RefusedAt,
+    CtrlKind, CtrlRange, CtrlValueKind, CustomResource, EntryError, EntryList, ExtensionError,
+    GetStateError, InvalidValue, LinkRole, ListedTwice, MAX_LIST_ENTRIES, ModeId, NotAPeChannel,
+    NotAPeMidiMode, NotAPriority, NotAStateSize, NotAStepCount, NotSignificantBits, NotUnixSeconds,
+    OpaqueBody, PaginationFault, ParamPath, ParamPathError, PeAllCtrlEntry, PeBankProgram,
+    PeBasicChannelRx, PeBasicChannelTx, PeBinary, PeCacheScope, PeChCtrlEntry, PeChannel,
+    PeChannelEntry, PeChannelMode, PeCluster, PeColumn, PeController, PeCtrl, PeCtrlMapEntry,
+    PeCurrentMode, PeData, PeDataError, PeDataFault, PeDeviceInfo, PeExtensions, PeExternalSync,
+    PeJsonSchema, PeLink, PeLocalOn, PeMidiMode, PeModeEntry, PeOpaque, PeProgramEntry, PeResource,
+    PeResourceList, PeState, PeStateEntry, PeText, Place, Priority, PublishError, RefusedAt,
     RequestRefused, ResIdUse, ResourceAction, ResourceDefaults, ResourceEntry,
     ResourceEntryBuilder, ResourceEvent, ResourceFailure, ResourceGet, ResourceInitiator,
     ResourceResponder, ResourceSet, ResourceStore, ResourceTarget, ResponderAction, ResponderEvent,

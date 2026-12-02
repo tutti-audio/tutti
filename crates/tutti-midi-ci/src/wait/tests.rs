@@ -17,10 +17,13 @@ fn the_wait_is_a_range_checked_value() {
 
 #[test]
 fn only_a_timeout_wait_ack_is_a_wait() {
-    let wait = Ack::new(U7::of(0x34), AckStatus::TimeoutWait(TimeoutWait::of(30)));
+    let wait = StatusMessage::new(U7::of(0x34), AckStatus::TimeoutWait(TimeoutWait::of(30)));
     assert_eq!(TimeoutWait::from_ack(&wait), Some(TimeoutWait::of(30)));
     assert_eq!(
-        TimeoutWait::from_ack(&Ack::new(U7::of(0x34), AckStatus::FlowControlNextChunks)),
+        TimeoutWait::from_ack(&StatusMessage::new(
+            U7::of(0x34),
+            AckStatus::FlowControlNextChunks
+        )),
         None
     );
 }

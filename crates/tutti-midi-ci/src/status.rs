@@ -6,127 +6,140 @@ use std::vec::Vec;
 
 use tutti_ump::{U7, U14};
 
-use super::{MessageText, PeTerminator, TimeoutWait};
+use super::pe::{ChunkNo, PeRequestId};
+use super::{MessageText, PeTerminator, ProfileId, TimeoutWait};
 
-/// Fixes the two bodies as one shape: the spec lays out Table 13 and Table 15
-/// field for field alike, and what differs is the codes and the sub-ID#2.
-macro_rules! status_message {
-    (
-        $(#[$doc:meta])*
-        $name:ident, $status:ident, $sub:ident, $table:literal, $classification:literal
-    ) => {
-        $(#[$doc])*
-        #[derive(Clone, Debug, Default, PartialEq, Eq)]
-        pub struct $name {
-            #[doc = $classification]
-            pub $sub: U7,
-            /// The status code and its data: why.
-            pub status: $status,
-            /// The details for each Sub ID Classification: 5 bytes whose meaning
-            /// depends on the original sub-ID#2 (the Profile ID, or a Property
-            /// Exchange stream id and chunk number; reserved for Process
-            /// Inquiry). Zero when a transaction has no detail to add.
-            pub details: [U7; 5],
-            /// The human-readable reason (Message Length and Message Text).
-            pub message: MessageText,
-        }
-
-        impl ::std::fmt::Display for $name {
-            fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
-                write!(
-                    f,
-                    concat!(stringify!($name), " with status {:#04x}"),
-                    self.status.code().get()
-                )
-            }
-        }
-
-        impl $name {
-            /// A message for the original sub-ID#2 `sub_id2` with a status,
-            /// no details and no text.
-            #[must_use]
-            pub fn new(sub_id2: U7, status: $status) -> Self {
-                Self {
-                    $sub: sub_id2,
-                    status,
-                    ..Self::default()
-                }
-            }
-
-            /// With the 5-byte detail block.
-            #[must_use]
-            pub fn with_details(mut self, details: [U7; 5]) -> Self {
-                self.details = details;
-                self
-            }
-
-            /// With a text.
-            #[must_use]
-            pub fn with_message(mut self, message: MessageText) -> Self {
-                self.message = message;
-                self
-            }
-
-            #[doc = concat!("The body of ", $table, ".")]
-            pub(crate) fn encode_body(&self, out: &mut impl Extend<u8>) {
-                out.extend([
-                    self.$sub.get(),
-                    self.status.code().get(),
-                    self.status.data().get(),
-                ]);
-                out.extend(self.details.iter().map(|d| d.get()));
-                let mut text = Vec::new();
-                self.message.encode(&mut text);
-                // The length is a 14-bit field; the text of a message we hold
-                // is at most 103 bytes, and one read from a peer fits it.
-                let len = U14::saturating_from_len(text.len());
-                out.extend(len.to_le7());
-                out.extend(text.into_iter().take(usize::from(len.get())));
-            }
-
-            /// Reads the body, or `None` when it is malformed: a byte with its
-            /// top bit set, or a Message Length that runs past the message.
-            ///
-            /// Everything past the first byte was added in Message Format
-            /// Version 2, and an older device sent a NAK with no body at all, so
-            /// a body that stops before a field defaults it, as §5.3
-            /// has a receiver read only the fields of the received version.
-            pub(crate) fn decode_body(b: &[u8]) -> Option<Self> {
-                let status = super::read::status_body(b)?;
-                Some(Self {
-                    $sub: status.sub_id2,
-                    status: $status::from_wire(status.status_code, status.status_data),
-                    details: status.details,
-                    message: status.message,
-                })
-            }
-        }
-    };
+mod sealed {
+    pub trait Sealed {}
 }
 
-status_message!(
-    /// An ACK (M2-101 §5.10, Table 13): the positive answer or the notice of
-    /// an activity under way, such as a Timeout Wait. The message is
-    /// defined for mechanisms published elsewhere, whose own specifications
-    /// explain its use.
-    Ack,
-    AckStatus,
-    ack_sub_id2,
-    "Table 13",
-    "`Original Transaction Sub-ID#2 Classification`: the sub-ID#2 of the message this answers (§5.10.1)."
-);
+/// The status code and status data of a [`StatusMessage`]: [`AckStatus`] for an
+/// ACK (Table 14) and [`NakStatus`] for a NAK (Table 16).
+pub trait StatusCode: sealed::Sealed + Copy + Default {
+    /// What the message is called: `"Ack"` or `"Nak"`.
+    const NAME: &'static str;
 
-status_message!(
-    /// A NAK (M2-101 §5.11, Table 15): the answer to a message a device does not
-    /// understand. Everything past the first byte was added in Message Format
-    /// Version 2; an older device sent an empty NAK, and each absent field reads
-    /// as zero or empty.
-    Nak,
-    NakStatus,
-    nak_sub_id2,
-    "Table 15",
-    "`Original Transaction Sub-ID#2 Classification`: the sub-ID#2 of the message being NAK'd (0 if unknown); with the other fields it links the NAK to the original Transaction (§5.11.1)."
-);
+    /// The status a status code and data on the wire say.
+    fn from_wire(code: U7, data: U7) -> Self;
+
+    /// The status code.
+    fn code(self) -> U7;
+
+    /// The status data.
+    fn data(self) -> U7;
+}
+
+/// An ACK or a NAK (M2-101 §5.10 and §5.11, Tables 13 to 16): the spec lays the
+/// two bodies out field for field alike, and what differs is the codes and the
+/// sub-ID#2. [`StatusMessage<AckStatus>`] is the positive answer or the notice
+/// of an activity under way, such as a Timeout Wait, and its message is defined
+/// for mechanisms published elsewhere, whose own specifications explain its use.
+/// [`StatusMessage<NakStatus>`] is the answer to a message a device does not
+/// understand: everything past its first byte was added in Message Format
+/// Version 2, an older device sent an empty NAK, and each absent field reads as
+/// zero or empty.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct StatusMessage<S: StatusCode> {
+    /// `Original Transaction Sub-ID#2 Classification`: the sub-ID#2 of the
+    /// message this answers (ACK, §5.10.1), or of the message being NAK'd, 0 if
+    /// unknown, which with the other fields links the NAK to the original
+    /// Transaction (NAK, §5.11.1).
+    pub original_sub_id2: U7,
+    /// The status code and its data: why.
+    pub status: S,
+    /// The details for each Sub ID Classification: 5 bytes whose meaning
+    /// depends on the original sub-ID#2 (the Profile ID, or a Property
+    /// Exchange stream id and chunk number; reserved for Process
+    /// Inquiry). Zero when a transaction has no detail to add.
+    pub details: [U7; 5],
+    /// The human-readable reason (Message Length and Message Text).
+    pub message: MessageText,
+}
+
+impl<S: StatusCode> ::std::fmt::Display for StatusMessage<S> {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        write!(
+            f,
+            "{} with status {:#04x}",
+            S::NAME,
+            self.status.code().get()
+        )
+    }
+}
+
+impl<S: StatusCode> StatusMessage<S> {
+    /// A message for the original sub-ID#2 `sub_id2` with a status,
+    /// no details and no text.
+    #[must_use]
+    pub fn new(sub_id2: U7, status: S) -> Self {
+        Self {
+            original_sub_id2: sub_id2,
+            status,
+            ..Self::default()
+        }
+    }
+
+    /// With the 5-byte detail block.
+    #[must_use]
+    pub fn details(mut self, details: [U7; 5]) -> Self {
+        self.details = details;
+        self
+    }
+
+    /// With a text.
+    #[must_use]
+    pub fn message(mut self, message: MessageText) -> Self {
+        self.message = message;
+        self
+    }
+
+    /// Whether the five details name `profile` (§5.10.3, §5.11.3) or are zeroes,
+    /// which a peer with nothing to name sends.
+    pub(crate) fn names_profile(&self, profile: ProfileId) -> bool {
+        let bytes = self.details.map(U7::get);
+        bytes == profile.to_bytes() || bytes == [0; 5]
+    }
+
+    /// The Request ID and chunk number the five details carry for Property
+    /// Exchange, or `None` when they are not a Request ID and a chunk number.
+    pub(crate) fn pe_request(&self) -> Option<(PeRequestId, Option<ChunkNo>)> {
+        let request_id = PeRequestId::new(self.details[0].get())?;
+        let chunk = U14::from_le7([self.details[1].get(), self.details[2].get()])?;
+        Some((request_id, ChunkNo::new(chunk.get())))
+    }
+
+    /// The body of Table 13 or Table 15.
+    pub(crate) fn encode_body(&self, out: &mut impl Extend<u8>) {
+        out.extend([
+            self.original_sub_id2.get(),
+            self.status.code().get(),
+            self.status.data().get(),
+        ]);
+        out.extend(self.details.iter().map(|d| d.get()));
+        let mut text = Vec::new();
+        self.message.encode(&mut text);
+        // The length is a 14-bit field; the text of a message we hold
+        // is at most 103 bytes, and one read from a peer fits it.
+        let len = U14::saturating_from_len(text.len());
+        out.extend(len.to_le7());
+        out.extend(text.into_iter().take(usize::from(len.get())));
+    }
+
+    /// Reads the body, or `None` when it is malformed: a byte with its
+    /// top bit set, or a Message Length that runs past the message.
+    ///
+    /// A body that stops before a field defaults it, as §5.3 has a receiver
+    /// read only the fields of the received version.
+    pub(crate) fn decode_body(b: &[u8]) -> Option<Self> {
+        let status = super::read::status_body(b)?;
+        Some(Self {
+            original_sub_id2: status.sub_id2,
+            status: S::from_wire(status.status_code, status.status_data),
+            details: status.details,
+            message: status.message,
+        })
+    }
+}
 
 /// An ACK's status code and status data (M2-101 §5.10.2, Table 14).
 ///
@@ -152,10 +165,12 @@ pub enum AckStatus {
     },
 }
 
-impl AckStatus {
-    /// The status a status code and data on the wire say.
-    #[must_use]
-    pub fn from_wire(code: U7, data: U7) -> Self {
+impl sealed::Sealed for AckStatus {}
+
+impl StatusCode for AckStatus {
+    const NAME: &'static str = "Ack";
+
+    fn from_wire(code: U7, data: U7) -> Self {
         match (code.get(), data.get()) {
             (0x00, 0x00) => Self::Ack,
             (0x10, wait) => {
@@ -166,9 +181,7 @@ impl AckStatus {
         }
     }
 
-    /// The status code.
-    #[must_use]
-    pub const fn code(self) -> U7 {
+    fn code(self) -> U7 {
         match self {
             Self::Ack => U7::of(0x00),
             Self::TimeoutWait(_) => U7::of(0x10),
@@ -177,9 +190,7 @@ impl AckStatus {
         }
     }
 
-    /// The status data.
-    #[must_use]
-    pub const fn data(self) -> U7 {
+    fn data(self) -> U7 {
         match self {
             Self::TimeoutWait(wait) => U7::of(wait.tenths()),
             Self::Ack | Self::FlowControlNextChunks => U7::of(0x00),
@@ -233,10 +244,12 @@ pub enum NakStatus {
     },
 }
 
-impl NakStatus {
-    /// The status a status code and data on the wire say.
-    #[must_use]
-    pub fn from_wire(code: U7, data: U7) -> Self {
+impl sealed::Sealed for NakStatus {}
+
+impl StatusCode for NakStatus {
+    const NAME: &'static str = "Nak";
+
+    fn from_wire(code: U7, data: U7) -> Self {
         let other = Self::Other { code, data };
         match (code.get(), data.get()) {
             (0x00, 0x00) => Self::Nak,
@@ -256,9 +269,7 @@ impl NakStatus {
         }
     }
 
-    /// The status code.
-    #[must_use]
-    pub const fn code(self) -> U7 {
+    fn code(self) -> U7 {
         match self {
             Self::Nak => U7::of(0x00),
             Self::MessageNotSupported => U7::of(0x01),
@@ -276,9 +287,7 @@ impl NakStatus {
         }
     }
 
-    /// The status data.
-    #[must_use]
-    pub const fn data(self) -> U7 {
+    fn data(self) -> U7 {
         match self {
             Self::Terminate(PeTerminator::Initiator) => U7::of(0x01),
             Self::Busy(wait) => U7::of(wait.tenths()),

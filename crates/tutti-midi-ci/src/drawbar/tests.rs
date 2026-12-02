@@ -1,5 +1,5 @@
 use tutti_fixtures::{RangeContract, check_range_contract};
-use tutti_ump::{ControlValue, MidiChannel, Rpn, U7};
+use tutti_ump::{ControlValue, MidiChannel, Rpn, U7, U14};
 
 use super::super::testing::{channel, profile_table};
 use super::super::*;
@@ -270,7 +270,7 @@ fn the_details_reply_carries_the_one_byte_bitmap_of_table_5() {
         to: Muid::of(DST),
         profile: OrganLevel::Extended.profile(),
         target: OrganFeatures::INQUIRY_TARGET,
-        data: DetailsData::new(features.to_data().to_vec()).unwrap(),
+        data: SevenBitData::<U14>::try_from(features.to_data().to_vec()).unwrap(),
     };
     let mut want = preamble(0x00, 0x29, to_dst());
     want.extend([0x7E, 0x20, 0x01, 0x01, 0x02, 0x01, 0x01, 0x00, 0b1_0101]);

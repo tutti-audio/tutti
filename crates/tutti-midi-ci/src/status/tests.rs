@@ -1,5 +1,6 @@
 use super::super::testing::{DST, header};
 use super::super::*;
+use crate::{NakStatus, StatusMessage};
 
 fn text(s: &str) -> MessageText {
     MessageText::new(s).expect("a text within the bound")
@@ -16,7 +17,7 @@ fn unescaped(bytes: &[u8]) -> String {
     MessageText::decode(bytes).as_str().to_owned()
 }
 
-fn nak_of(bytes: &[u8]) -> Nak {
+fn nak_of(bytes: &[u8]) -> StatusMessage<NakStatus> {
     match CiMessage::decode(bytes) {
         Decoded::Message(CiMessage::Nak { nak, .. }) => nak,
         other => panic!("expected a NAK, got {other:?}"),
@@ -28,7 +29,7 @@ fn nak_round_trips() {
     let msg = CiMessage::Nak {
         header: header(),
         to: Muid::of(DST),
-        nak: Nak::new(U7::of(SUB_ID2_DISCOVERY), NakStatus::VersionNotSupported),
+        nak: StatusMessage::new(U7::of(SUB_ID2_DISCOVERY), NakStatus::VersionNotSupported),
     };
     assert_eq!(CiMessage::decode(&msg.encode()), Decoded::Message(msg));
 }
@@ -37,12 +38,12 @@ fn nak_round_trips() {
 fn nak_carries_its_version_2_details_and_text() {
     // Table 15's Version-2 trailer: 5 detail bytes, a 2-byte LSB-first
     // length, then that many text bytes. All of it must survive.
-    let nak = Nak::new(
+    let nak = StatusMessage::new(
         U7::of(SUB_ID2_DISCOVERY),
         NakStatus::Busy(TimeoutWait::of(9)),
     )
-    .with_details([1, 2, 3, 4, 5].map(U7::of))
-    .with_message(text("body one byte short"));
+    .details([1, 2, 3, 4, 5].map(U7::of))
+    .message(text("body one byte short"));
     let msg = CiMessage::Nak {
         header: header(),
         to: Muid::of(DST),
@@ -57,7 +58,7 @@ fn nak_carries_its_version_2_details_and_text() {
     let mut body = vec![0x34, NakStatus::Retry.code().get(), 0, 0, 0, 0, 0, 0];
     body.extend_from_slice(&[(300 & 0x7F) as u8, (300 >> 7) as u8]);
     body.extend_from_slice(long.as_bytes());
-    let nak = Nak::decode_body(&body).expect("decodes");
+    let nak = StatusMessage::<NakStatus>::decode_body(&body).expect("decodes");
     assert_eq!(nak.message.as_str(), long);
     let mut again = Vec::new();
     nak.encode_body(&mut again);
@@ -68,14 +69,15 @@ fn nak_carries_its_version_2_details_and_text() {
 fn an_empty_pre_1_2_nak_still_decodes() {
     // Older devices sent a NAK with no body at all; every Version-2 field
     // defaults rather than the message being rejected.
-    let nak = Nak::decode_body(&[]).expect("empty NAK decodes");
-    assert_eq!(nak.nak_sub_id2, U7::of(0));
+    let nak = StatusMessage::<NakStatus>::decode_body(&[]).expect("empty NAK decodes");
+    assert_eq!(nak.original_sub_id2, U7::of(0));
     assert_eq!(nak.status, NakStatus::Nak);
     assert_eq!(nak.details, [U7::of(0); 5]);
     assert!(nak.message.is_empty());
 
     // ...and a v1-length NAK (the three original bytes) too.
-    let nak = Nak::decode_body(&[SUB_ID2_DISCOVERY, 0x04, 0x00]).expect("v1 NAK decodes");
+    let nak = StatusMessage::<NakStatus>::decode_body(&[SUB_ID2_DISCOVERY, 0x04, 0x00])
+        .expect("v1 NAK decodes");
     assert_eq!(nak.status, NakStatus::ProfileNotSupported);
     assert!(nak.message.is_empty());
 }
@@ -144,9 +146,9 @@ fn a_terminate_nak_with_other_data_is_not_a_terminate() {
 // §5.10, Table 13: sub-ID#2 0x7D, then the body NAK has.
 #[test]
 fn an_ack_round_trips_with_its_sub_id_and_body() {
-    let ack = Ack::new(U7::of(0x34), AckStatus::TimeoutWait(TimeoutWait::of(25))) // 2.5 s
-        .with_details([7, 0, 3, 0, 0].map(U7::of))
-        .with_message(text("Accepted Beat"));
+    let ack = StatusMessage::new(U7::of(0x34), AckStatus::TimeoutWait(TimeoutWait::of(25))) // 2.5 s
+        .details([7, 0, 3, 0, 0].map(U7::of))
+        .message(text("Accepted Beat"));
     let msg = CiMessage::Ack {
         header: header(),
         to: Muid::of(DST),
@@ -163,12 +165,12 @@ fn an_ack_round_trips_with_its_sub_id_and_body() {
 #[test]
 fn a_text_that_runs_past_the_message_is_malformed() {
     let mut body = Vec::new();
-    Nak::new(U7::of(1), NakStatus::Nak)
-        .with_message(text("abc"))
+    StatusMessage::new(U7::of(1), NakStatus::Nak)
+        .message(text("abc"))
         .encode_body(&mut body);
-    assert!(Nak::decode_body(&body).is_some());
+    assert!(StatusMessage::<NakStatus>::decode_body(&body).is_some());
     body.pop();
-    assert_eq!(Nak::decode_body(&body), None);
+    assert_eq!(StatusMessage::<NakStatus>::decode_body(&body), None);
 }
 
 // §5.10.4, rule 2, with its two examples, "Accepted Beat ♪" and
@@ -256,7 +258,7 @@ fn a_text_is_held_to_103_escaped_bytes() {
 #[test]
 fn a_text_round_trips_through_a_nak() {
     for s in ["", "plain", "Pièce ♪ 5\n\\ \u{1F600} \t", "/\\u0041"] {
-        let nak = Nak::new(U7::of(1), NakStatus::Nak).with_message(text(s));
+        let nak = StatusMessage::new(U7::of(1), NakStatus::Nak).message(text(s));
         let msg = CiMessage::Nak {
             header: header(),
             to: Muid::of(DST),
@@ -264,4 +266,22 @@ fn a_text_round_trips_through_a_nak() {
         };
         assert_eq!(nak_of(&msg.encode()).message.as_str(), s);
     }
+}
+
+#[test]
+fn an_ack_body_is_table_13_and_both_kinds_display_their_status() {
+    // Sub-ID#2, status code, status data, 5 details, 14-bit length LSB first, text.
+    let ack = StatusMessage::new(U7::of(0x34), AckStatus::TimeoutWait(TimeoutWait::of(25)))
+        .details([1, 2, 3, 4, 5].map(U7::of))
+        .message(text("hi"));
+    let mut body = Vec::new();
+    ack.encode_body(&mut body);
+    assert_eq!(body, [0x34, 0x10, 25, 1, 2, 3, 4, 5, 2, 0, b'h', b'i']);
+    assert_eq!(
+        StatusMessage::<AckStatus>::decode_body(&body),
+        Some(ack.clone())
+    );
+    assert_eq!(ack.to_string(), "Ack with status 0x10");
+    let nak = StatusMessage::new(U7::of(1), NakStatus::Malformed);
+    assert_eq!(nak.to_string(), "Nak with status 0x41");
 }

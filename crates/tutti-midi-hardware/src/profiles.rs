@@ -27,12 +27,12 @@ use std::sync::Arc;
 
 use tutti_midi_ci::{
     CiDeviceId, ProfileChange, ProfileChannels, ProfileEntry, ProfileId, ProfileRequest,
-    ProfileState, ProfileTable, ProfileTarget, SpecificData, Whole,
+    ProfileState, ProfileTable, ProfileTarget, SevenBitData, Whole,
 };
 use tutti_midi_protocol::{
     ChannelResponse, MpeFeatures, PitchBendSensitivity, ProfileZone, ProfileZones,
 };
-use tutti_ump::{MidiChannel, MpeOverlap, MpeZoneSpan};
+use tutti_ump::{MidiChannel, MpeOverlap, MpeZoneSpan, U28};
 
 use crate::peer::{PeerRef, PeerRequestError};
 
@@ -440,7 +440,7 @@ pub enum ProfilesChange {
         /// The Profile it belongs to.
         profile: ProfileId,
         /// The data, uninterpreted.
-        data: SpecificData,
+        data: SevenBitData<U28>,
     },
     /// The peer switched a Profile this session offers
     /// ([`MidiSession::offer_profiles`](crate::MidiSession::offer_profiles)): the

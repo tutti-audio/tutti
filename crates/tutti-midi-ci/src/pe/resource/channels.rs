@@ -7,6 +7,7 @@ use super::fields::{
     PeMidiMode, PeText, integer, list, narrowed, required_text, text,
 };
 use super::link::PeLink;
+use super::list::EntryList;
 
 /// A Cluster of Channels, described by the Channel it starts on (M2-105 Table 10).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -161,44 +162,10 @@ pub(super) fn channel(
         .transpose()
 }
 
-macro_rules! list_type {
-    ($(#[$meta:meta])* $name:ident of $item:ty) => {
-        $(#[$meta])*
-        #[derive(Clone, Debug, Default, PartialEq)]
-        pub struct $name(Vec<$item>);
-
-        impl $name {
-            /// A list of `entries`.
-            #[must_use]
-            pub fn new(entries: Vec<$item>) -> Self {
-                Self(entries)
-            }
-
-            /// The entries, in order.
-            #[must_use]
-            pub fn entries(&self) -> &[$item] {
-                &self.0
-            }
-
-            /// Takes the entries.
-            #[must_use]
-            pub fn into_entries(self) -> Vec<$item> {
-                self.0
-            }
-        }
-    };
-}
-
-pub(super) use list_type;
-
-list_type! {
-    /// The Property Data of ChannelList (M2-105 §4.3).
-    PeChannelList of PeChannelEntry
-}
-
-impl PeChannelList {
+/// The Property Data of ChannelList (M2-105 §4.3).
+impl EntryList<PeChannelEntry> {
     pub(super) fn to_json(&self) -> PeJson {
-        PeJson::Array(self.0.iter().map(PeChannelEntry::to_json).collect())
+        PeJson::Array(self.entries().iter().map(PeChannelEntry::to_json).collect())
     }
 
     pub(super) fn from_items(items: &[PeJson]) -> Result<Self, PeDataError> {
@@ -206,6 +173,6 @@ impl PeChannelList {
             .iter()
             .map(PeChannelEntry::from_json)
             .collect::<Result<_, _>>()
-            .map(Self)
+            .map(Self::new)
     }
 }

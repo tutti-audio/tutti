@@ -64,6 +64,7 @@
 //!
 //! An inquiry waits [`PEER_REPLY_TIMEOUT`] for its reply.
 
+use crate::{AckStatus, NakStatus};
 use std::collections::{BTreeMap, BTreeSet};
 use std::vec::Vec;
 use tutti_platform::Instant;
@@ -74,20 +75,14 @@ use super::handshake::Handshake;
 use super::link::Link;
 use crate::deadline::Deadline;
 
-use tutti_ump::{MpeChannels, MpeOverlap, MpeZoneSet, MpeZoneSpan, U7};
+use tutti_ump::{MpeChannels, MpeOverlap, MpeZoneSet, MpeZoneSpan, U14, U28};
 
 use super::{
-    Ack, CiDeviceId, CiHeader, CiMessage, Decoded, Destination, DetailsData, InquiryTarget, Muid,
-    Nak, PEER_REPLY_TIMEOUT, ProfileChannels, ProfileFormat, ProfileId, ProfileLists, ProfileState,
-    ProfileTarget, SUB_ID2_PROFILE_DETAILS_INQUIRY, SUB_ID2_PROFILE_INQUIRY,
-    SUB_ID2_SET_PROFILE_OFF, SUB_ID2_SET_PROFILE_ON, SpecificData,
+    CiDeviceId, CiHeader, CiMessage, Decoded, Destination, InquiryTarget, Muid, PEER_REPLY_TIMEOUT,
+    ProfileChannels, ProfileFormat, ProfileId, ProfileLists, ProfileState, ProfileTarget,
+    SUB_ID2_PROFILE_DETAILS_INQUIRY, SUB_ID2_PROFILE_INQUIRY, SUB_ID2_SET_PROFILE_OFF,
+    SUB_ID2_SET_PROFILE_ON, SevenBitData, StatusMessage,
 };
-
-/// Whether the five detail bytes of an ACK or a NAK name `profile` (§5.10.3, §5.11.3), or
-/// are zeroes, which a peer with nothing to name sends.
-fn details_name(details: [u8; 5], profile: ProfileId) -> bool {
-    details == profile.to_bytes() || details == [0; 5]
-}
 
 /// A request in flight: what [`ProfileAction::Resolved`] names.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -162,10 +157,10 @@ pub enum ProfileOutcome {
         channels: Option<ProfileChannels>,
     },
     /// A Details Inquiry was answered with this data.
-    Details(DetailsData),
-    /// The peer sent a NAK: [`Nak::status`] says why ([`NakStatus::ProfileNotSupported`](super::NakStatus::ProfileNotSupported)
+    Details(SevenBitData<U14>),
+    /// The peer sent a NAK: [`StatusMessage::status`] says why ([`NakStatus::ProfileNotSupported`]
     /// for a Profile it does not have at that address).
-    Refused(Nak),
+    Refused(StatusMessage<NakStatus>),
     /// [`PEER_REPLY_TIMEOUT`] passed with no answer.
     TimedOut,
 }
@@ -200,7 +195,7 @@ pub enum ProfileAction {
     /// heard.
     InquiryTimedOut,
     /// The peer NAKed the Profile Inquiry.
-    InquiryRefused(Nak),
+    InquiryRefused(StatusMessage<NakStatus>),
     /// A Report changed the table.
     Changed {
         /// Where.
@@ -224,7 +219,7 @@ pub enum ProfileAction {
         /// The Profile it belongs to.
         profile: ProfileId,
         /// The data.
-        data: SpecificData,
+        data: SevenBitData<U28>,
     },
 }
 
@@ -697,8 +692,8 @@ impl ProfileInitiator {
 
     /// A Timeout Wait: the time asked is added to the deadline of the transaction it
     /// names.
-    fn on_wait(&mut self, address: CiDeviceId, ack: &Ack, wait: TimeoutWait) {
-        let original = ack.ack_sub_id2.get();
+    fn on_wait(&mut self, address: CiDeviceId, ack: &StatusMessage<AckStatus>, wait: TimeoutWait) {
+        let original = ack.original_sub_id2.get();
         if original == SUB_ID2_PROFILE_INQUIRY {
             if address == CiDeviceId::FunctionBlock
                 && let Some(pending) = self.inquiry.wait_mut()
@@ -707,18 +702,22 @@ impl ProfileInitiator {
             }
             return;
         }
-        let details = ack.details.map(U7::get);
         if let Some(pending) = self.pending.iter_mut().find(|p| {
             p.request.sub_id2() == original
                 && p.request.address() == address
-                && details_name(details, p.request.profile())
+                && ack.names_profile(p.request.profile())
         }) {
             wait.extend(&mut pending.wait);
         }
     }
 
-    fn on_nak(&mut self, address: CiDeviceId, nak: &Nak, actions: &mut Vec<ProfileAction>) {
-        let original = nak.nak_sub_id2.get();
+    fn on_nak(
+        &mut self,
+        address: CiDeviceId,
+        nak: &StatusMessage<NakStatus>,
+        actions: &mut Vec<ProfileAction>,
+    ) {
+        let original = nak.original_sub_id2.get();
         if original == SUB_ID2_PROFILE_INQUIRY {
             if self.inquiry.refuse() {
                 actions.push(ProfileAction::InquiryRefused(nak.clone()));
@@ -727,11 +726,10 @@ impl ProfileInitiator {
         }
         // The details are the Profile Id (§5.11.3); a peer with none to give sends
         // zeroes.
-        let details = nak.details.map(U7::get);
         let at = self.pending.iter().position(|p| {
             p.request.sub_id2() == original
                 && p.request.address() == address
-                && details_name(details, p.request.profile())
+                && nak.names_profile(p.request.profile())
         });
         if let Some(at) = at {
             let pending = self.pending.remove(at);

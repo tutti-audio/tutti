@@ -37,7 +37,7 @@ use std::sync::Arc;
 use std::task::{Context, Poll};
 
 use tutti_graph::{EventTapReader, NodeConfig, NodeKey};
-use tutti_midi_ci::{Nak, PeData, PeStatus, ProfileState, ReportScope};
+use tutti_midi_ci::{NakStatus, PeData, PeStatus, ProfileState, ReportScope, StatusMessage};
 use tutti_midi_device::{DeviceInfo, Learned, Match, MidiDeviceId, Resolved, SavedDevice};
 use tutti_midi_hardware::{
     Answer, CiPeerInfo, DeviceStream, InputFault, MidiSession, OpenOutput, PeerProfiles,
@@ -285,7 +285,7 @@ pub(crate) struct InputShared {
 /// Subscription asks for no answer.
 pub(crate) enum InputRequest {
     Profile(ProfileSwitch, ReplySender<ProfileState, SwitchRefusal>),
-    Report(ReportAsk, ReplySender<(), Nak>),
+    Report(ReportAsk, ReplySender<(), StatusMessage<NakStatus>>),
     Get(PropertyAsk, ReplySender<PeData>),
     Set(PropertyAsk, ReplySender<PeStatus>),
     Subscribe(PropertyAsk, ReplySender<Subscription>),

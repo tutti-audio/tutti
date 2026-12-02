@@ -107,7 +107,7 @@ fn a_reserved_status_is_unread_in_both_messages_and_nakked_generic() {
             panic!("a NAK");
         };
         assert_eq!(nak.status, NakStatus::Nak);
-        assert_eq!(nak.nak_sub_id2.get(), message.sub_id2());
+        assert_eq!(nak.original_sub_id2.get(), message.sub_id2());
     }
 }
 

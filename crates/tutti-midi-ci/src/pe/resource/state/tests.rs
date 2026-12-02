@@ -399,7 +399,7 @@ fn a_set_of_the_state_list_is_refused() {
     let mut link = Link::new(store_with(&[("buffer", stored(10))]), 256);
     let set = ResourceSet::full(
         target(StandardResource::StateList),
-        PeData::StateList(PeStateList::default()),
+        PeData::StateList(EntryList::<PeStateEntry>::default()),
     )
     .unwrap();
     let error = link.init.set(&set, link.now).unwrap_err();

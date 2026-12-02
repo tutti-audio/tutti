@@ -1,12 +1,12 @@
 //! ProgramList (M2-107 §2) and ModeList (M2-106 §2).
 
 use super::super::tree::{PeJson, PeObject};
-use super::channels::list_type;
 use super::fields::{
     Fields, ModeId, PeBankProgram, PeDataError, PeDataFault, PeExtensions, PeText, list,
     required_text, text,
 };
 use super::link::PeLink;
+use super::list::EntryList;
 
 /// A Program of a Program Collection (M2-107 §2.2).
 #[derive(Clone, Debug, PartialEq)]
@@ -94,15 +94,11 @@ fn string_item(json: &PeJson) -> Result<String, PeDataFault> {
         .ok_or(PeDataFault::WrongType("a string"))
 }
 
-list_type! {
-    /// The Property Data of ProgramList: the Programs of one Program Collection
-    /// (M2-107 §2.2).
-    PeProgramList of PeProgramEntry
-}
-
-impl PeProgramList {
+/// The Property Data of ProgramList: the Programs of one Program Collection
+/// (M2-107 §2.2).
+impl EntryList<PeProgramEntry> {
     pub(super) fn to_json(&self) -> PeJson {
-        PeJson::Array(self.0.iter().map(PeProgramEntry::to_json).collect())
+        PeJson::Array(self.entries().iter().map(PeProgramEntry::to_json).collect())
     }
 
     pub(super) fn from_items(items: &[PeJson]) -> Result<Self, PeDataError> {
@@ -110,7 +106,7 @@ impl PeProgramList {
             .iter()
             .map(PeProgramEntry::from_json)
             .collect::<Result<_, _>>()
-            .map(Self)
+            .map(Self::new)
     }
 }
 
@@ -165,14 +161,10 @@ impl PeModeEntry {
     }
 }
 
-list_type! {
-    /// The Property Data of ModeList (M2-106 §2.2).
-    PeModeList of PeModeEntry
-}
-
-impl PeModeList {
+/// The Property Data of ModeList (M2-106 §2.2).
+impl EntryList<PeModeEntry> {
     pub(super) fn to_json(&self) -> PeJson {
-        PeJson::Array(self.0.iter().map(PeModeEntry::to_json).collect())
+        PeJson::Array(self.entries().iter().map(PeModeEntry::to_json).collect())
     }
 
     pub(super) fn from_items(items: &[PeJson]) -> Result<Self, PeDataError> {
@@ -180,6 +172,6 @@ impl PeModeList {
             .iter()
             .map(PeModeEntry::from_json)
             .collect::<Result<_, _>>()
-            .map(Self)
+            .map(Self::new)
     }
 }
