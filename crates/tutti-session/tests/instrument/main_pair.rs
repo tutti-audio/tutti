@@ -14,11 +14,11 @@ use tutti_units::Losses;
 
 /// Output `c` is the constant `c + 1`, whatever it is played.
 #[derive(Clone)]
-struct Five;
+struct Five(u16);
 
 impl Node for Five {
     fn shape(&self) -> Shape {
-        Shape::source_unassigned(ChannelLayout::from_count(5)).events(1, 0)
+        Shape::source_unassigned(ChannelLayout::from_count(5)).events(self.0, 0)
     }
     fn prepare(&mut self, _: &Prepare) {}
     fn process(&mut self, _: &Cx<'_>, mut io: Io<'_>) -> Status {
@@ -34,9 +34,9 @@ impl Node for Five {
 #[derive(Clone)]
 struct DressedConfig(Main);
 
-/// Which pair of the five outputs is played.
+/// Which pair of the five outputs is played, and how many event inputs the node has.
 #[derive(Clone, Copy)]
-struct Main([u16; 2]);
+struct Main([u16; 2], u16);
 
 struct Dressed(ForkByClone<Five>, [u16; 2]);
 
@@ -54,7 +54,7 @@ impl InstrumentNode<f32> for Dressed {
 impl NodeConfig<f32> for DressedConfig {
     type Node = Dressed;
     fn build(&self, _: &HostValues) -> Dressed {
-        Dressed(ForkByClone(Five), self.0.0)
+        Dressed(ForkByClone(Five(self.0.1)), self.0.0)
     }
     fn same_structure(&self, other: &Self) -> bool {
         self.0.0 == other.0.0
@@ -66,7 +66,7 @@ impl NodeConfig<f32> for DressedConfig {
 
 /// The config of the node the tests play: its main pair is outputs 2 and 3.
 fn dressed() -> DressedConfig {
-    DressedConfig(Main([2, 3]))
+    DressedConfig(Main([2, 3], 1))
 }
 
 #[test]
@@ -111,7 +111,7 @@ fn a_declared_instrument_reaches_the_main_output_only_by_its_wire() {
 fn a_pair_past_the_outputs_is_refused() {
     let mut session = crate::instrument_support::rig::offline_session();
     let refused = session
-        .patch(InstrumentDecl::new("i", DressedConfig(Main([4, 5]))))
+        .patch(InstrumentDecl::new("i", DressedConfig(Main([4, 5], 1))))
         .expect_err("output 5 does not exist");
     match refused {
         PatchError::Wire {
@@ -120,6 +120,26 @@ fn a_pair_past_the_outputs_is_refused() {
         } => assert_eq!((ends.output, port.index()), (5, 5)),
         other => panic!("{other}"),
     }
+}
+
+/// A played node with no event input has no queue to take: the patch is
+/// refused naming the missing input, and the same node with one is accepted.
+#[test]
+fn a_played_node_with_no_event_input_is_refused_by_name() {
+    let mut session = crate::instrument_support::rig::offline_session();
+    let refused = session
+        .patch(InstrumentDecl::new("i", DressedConfig(Main([2, 3], 0))))
+        .expect_err("no event input to play");
+    match refused {
+        PatchError::Wire {
+            ends: WireEnds::Event(Owner::App("i"), 0, Owner::App("i"), 0),
+            cause: tutti_session::ConnectError::NoSuchEventIn(_),
+        } => {}
+        other => panic!("{other}"),
+    }
+    session
+        .patch(InstrumentDecl::new("i", dressed()))
+        .expect("one event input takes the queue");
 }
 
 /// The keys count what their queue dropped: with a ring's worth of messages

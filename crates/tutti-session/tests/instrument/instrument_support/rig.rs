@@ -6,7 +6,9 @@ use tutti_buffers::MaxBlock;
 use tutti_graph::{NodeConfig, NodeKey};
 use tutti_midi_runtime::MidiKeys;
 use tutti_session::WireStart;
-use tutti_session::{Graph, InstrumentDecl, InstrumentHandle, IntoPatch, MainOutput, Session};
+use tutti_session::{
+    Graph, InstrumentDecl, IntoPatch, LoadedPlugin, MainOutput, PluginDecl, Session,
+};
 use tutti_ump::Ump;
 use tutti_units::Moment;
 use tutti_units::{Amplitude, SampleRate, Samples};
@@ -16,18 +18,7 @@ pub(crate) const RATE: SampleRate = SampleRate::SR_48K;
 pub(crate) const BLOCK: usize = 128;
 
 /// The key an instrument is declared under.
-const KEY: &str = "instrument";
-
-/// What plays the instrument and sets its strip's gain: a declaration the rig
-/// patches again to move the gain, or the handle of a hosted plugin (a plugin
-/// is made an instrument by `Session::instrument`, not declared).
-pub(crate) enum Played {
-    Declared {
-        keys: MidiKeys,
-        regain: Box<dyn Fn(&mut Session, Amplitude)>,
-    },
-    Handle(InstrumentHandle),
-}
+pub(crate) const KEY: &str = "instrument";
 
 pub(crate) struct Rig {
     pub session: Session,
@@ -36,7 +27,10 @@ pub(crate) struct Rig {
     pub node: NodeKey,
     /// The key of the hosted plugin the instrument is, when it is one.
     pub plugin: Option<tutti_session::Key<tutti_session::AnyPlugin>>,
-    pub played: Played,
+    /// The keys that play the instrument.
+    keys: MidiKeys,
+    /// Declares the instrument again with another strip gain.
+    regain: Box<dyn Fn(&mut Session, Amplitude)>,
     /// Left channel of everything rendered, from frame 0.
     pub left: Vec<f32>,
     /// Right channel.
@@ -69,37 +63,52 @@ impl Rig {
         session
             .patch(patch(Amplitude::UNITY))
             .expect("an instrument declares");
-        let keys = session.take_keys(&KEY).expect("an instrument has keys");
         let node = session.key::<C>(&KEY).expect("declared").erase();
-        let regain = Box::new(move |session: &mut Session, gain| {
+        Self::played(session, node, move |session, gain| {
             session.patch(patch(gain)).expect("the gain is a value");
-        });
-        Self::played(session, KEY, node, Played::Declared { keys, regain })
+        })
     }
 
-    /// A rig over the plugin `node` of `session`, made an instrument with its
-    /// strip wired to the outputs.
-    pub(crate) fn new(
-        mut session: Session,
-        key: &'static str,
-        node: NodeKey,
-    ) -> Result<Self, tutti_session::Error> {
-        let handle = session.instrument(node)?;
+    /// A rig over the plugin `loaded`, declared as an instrument under one key
+    /// with its strip at `gain`, wired to the main output. A re-declaration of
+    /// the same plugin (a clone of the load) moves the gain.
+    pub(crate) fn plugin(mut session: Session, loaded: LoadedPlugin, gain: Amplitude) -> Self {
+        let patch = move |gain: Amplitude| {
+            let plugin = PluginDecl::new(KEY, loaded.clone()).initial_gain(gain);
+            let wire = (&plugin).connect(MainOutput);
+            (plugin, wire)
+        };
         session
-            .graph()
-            .connect(handle.output(), MainOutput)
-            .unwrap();
-        Ok(Self::played(session, key, node, Played::Handle(handle)))
+            .patch(patch(gain))
+            .expect("a plugin declares as an instrument");
+        let node = session.plugin_key(&KEY).expect("declared");
+        let mut rig = Self::played(session, node.into(), move |session, gain| {
+            let patched = session.patch(patch(gain)).expect("the gain is a value");
+            assert!(
+                patched.rebuilt.is_empty() && patched.readded.is_empty(),
+                "a gain is written to the strip, the plugin's node stays: {patched:?}"
+            );
+        });
+        rig.plugin = Some(node);
+        rig
     }
 
-    fn played(mut session: Session, key: &'static str, node: NodeKey, played: Played) -> Self {
+    /// A rig over the instrument declared under `KEY`, whose node is `node`:
+    /// takes its keys, and `regain` declares it again with another strip gain.
+    pub(crate) fn played(
+        mut session: Session,
+        node: NodeKey,
+        regain: impl Fn(&mut Session, Amplitude) + 'static,
+    ) -> Self {
+        let keys = session.take_keys(&KEY).expect("an instrument has keys");
         let _ = session.update();
         Self {
             session,
-            key,
+            key: KEY,
             node,
             plugin: None,
-            played,
+            keys,
+            regain: Box::new(regain),
             left: Vec::new(),
             right: Vec::new(),
             origin: 0,
@@ -108,29 +117,17 @@ impl Rig {
 
     /// The keys that play the instrument.
     pub(crate) fn keys(&self) -> &MidiKeys {
-        match &self.played {
-            Played::Declared { keys, .. } => keys,
-            Played::Handle(handle) => handle.keys(),
-        }
+        &self.keys
     }
 
     /// The keys, to send with.
     pub(crate) fn keys_mut(&mut self) -> &mut MidiKeys {
-        match &mut self.played {
-            Played::Declared { keys, .. } => keys,
-            Played::Handle(handle) => handle.keys_mut(),
-        }
+        &mut self.keys
     }
 
     /// Sets the strip's gain.
     pub(crate) fn set_gain(&mut self, gain: Amplitude) {
-        match &self.played {
-            Played::Declared { regain, .. } => regain(&mut self.session, gain),
-            Played::Handle(handle) => self
-                .session
-                .set(handle.gain().to(gain))
-                .expect("the strip is in the graph"),
-        }
+        (self.regain)(&mut self.session, gain);
     }
 
     /// Frames rendered so far: the position of the next block in this rig's

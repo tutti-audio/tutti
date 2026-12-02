@@ -314,6 +314,14 @@ impl Buses {
             .find(|(_, b)| b.role == BusRole::Main)
     }
 
+    /// The first port and the width of the [`Main`](BusRole::Main) bus: where
+    /// the main channels start on the side these buses describe.
+    #[must_use]
+    pub fn main_span(&self) -> Option<(usize, usize)> {
+        let (index, bus) = self.main_bus()?;
+        Some((self.first_port(index)?, bus.width()))
+    }
+
     /// The channels the buses hold between them: the ports they cover.
     #[must_use]
     pub const fn width(&self) -> usize {

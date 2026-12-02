@@ -194,11 +194,13 @@ pub(super) fn kind<F: PatchFloat, K: AppKey>(
     };
     // What the two declarations are, and whether the old node is still the
     // declared one: a plugin whose record retired is spent, so its key gets a
-    // new node.
+    // new node. A node played by a queue is another node than one that is not,
+    // so a toggle re-adds it; a plugin cannot be added twice, so its toggle
+    // keeps the node and the parts are added or taken out beside it.
+    let toggled = old.declaration.played.is_some() != declaration.played.is_some();
     let (same_type, same_structure, standing) = match (&old.declaration.body, &declaration.body) {
         (Body::Node(old), Body::Node(new)) => (
-            old.config_type() == new.config_type()
-                && old.played().is_some() == new.played().is_some(),
+            old.config_type() == new.config_type() && !toggled,
             old.same_structure(&**new),
             true,
         ),

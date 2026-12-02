@@ -9,8 +9,9 @@ use tutti_units::{Amplitude, SampleRate};
 
 use super::Kept;
 use super::wire::Resolved;
-use crate::patch::Fading;
+use crate::Graph;
 use crate::patch::PatchFloat;
+use crate::patch::{Declaration, Fading};
 use crate::{AnyAssign, AppKey, Clock, Session};
 
 /// No instrument has parts.
@@ -22,10 +23,6 @@ impl Parts {
     }
 
     pub(super) fn nodes(&self) -> [NodeKey; 2] {
-        match *self {}
-    }
-
-    pub(super) fn set_gain(&self, _: Amplitude) -> AnyAssign {
         match *self {}
     }
 }
@@ -67,8 +64,18 @@ impl<K: AppKey, C: Clock> Session<K, C> {
         match new.0 {}
     }
 
-    pub(super) fn rejoin(&mut self, parts: &mut Parts, _: NodeKey, _: [u16; 2]) {
-        match *parts {}
+    /// A declaration is never played, so a key has no parts to keep.
+    pub(super) fn keep_parts(
+        &mut self,
+        _: &mut Kept<K, C::Float>,
+        _: &K,
+        _: NodeKey,
+        _: Option<[u16; 2]>,
+        _: Option<NewParts>,
+        _: Option<Amplitude>,
+        _: &Declaration<Graph<C::Float>>,
+        _: &mut Vec<AnyAssign>,
+    ) {
     }
 
     pub(super) fn take_out_parts(&mut self, parts: &Parts, _: Fading) {
