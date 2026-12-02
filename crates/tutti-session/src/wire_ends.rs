@@ -5,7 +5,9 @@
 //! ([`MainBusWire`]), `output(i)` and `input(i)` are one channel
 //! ([`ChannelWire`]), `bus_output(b)` and `bus_input(b)` a bus
 //! ([`BusWire`]), `event_output(i)` and `event_input(i)` an event port
-//! ([`EventWire`]). [`MainOutput`] ends the wires it does as an [`Inlet`](crate::Inlet).
+//! ([`EventWire`]). [`MainOutput`] ends the wires it does as an
+//! [`Inlet`](crate::Inlet), and `MainOutput::input(i)` ends a channel wire at one
+//! of its channels.
 //!
 //! `a.connect(b)` is one wire. Toward a node it is a [`Chain`], which goes on
 //! from that node's main bus: `a.connect(&b).connect(&c)` is `a` into `b` and
@@ -426,7 +428,7 @@ impl<K, W: Wire> sealed::end::Sealed<K, W> for InputEnd<K, W> {
     }
 }
 
-/// What ends the wires the main output is an [`Inlet`](crate::Inlet)(crate::Inlet) of (a
+/// What ends the wires the main output is an [`Inlet`](crate::Inlet) of (a
 /// main bus and a bus edge). A trait of its own so that the main output names
 /// nothing of the wire ends, only the blanket impls below do.
 trait MainEnd {}
@@ -451,6 +453,48 @@ macro_rules! main_end {
 
 main_end!(MainBusWire, BusWire);
 
+/// One channel of the main output, as an end: `MainOutput::input(i)`. A wire
+/// from an output channel ends here as a [`Connected`] toward [`ToOutput`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct MainChannel(pub(crate) usize);
+
+impl MainOutput {
+    /// Main output channel `index`, as the end of a declared channel wire:
+    /// `Mention::new(a).output(0).connect(MainOutput::input(1))`. As
+    /// [`Mention::input`](crate::Mention::input), it names the channel by index.
+    #[must_use]
+    pub const fn input(index: usize) -> MainChannel {
+        MainChannel(index)
+    }
+}
+
+/// What ends a channel wire at a channel of the main output. A trait of its own
+/// for the reason [`MainEnd`] is one.
+trait MainChannelEnd {
+    /// The main output channel the wire arrives at.
+    fn channel(&self) -> usize;
+}
+
+impl MainChannelEnd for MainChannel {
+    fn channel(&self) -> usize {
+        self.0
+    }
+}
+
+impl<K, T: MainChannelEnd> sealed::end::Sealed<K, ChannelWire> for T {
+    type Joined = Connected<K, ChannelWire, ToOutput>;
+    fn end(self) -> InputEnd<K, ChannelWire> {
+        InputEnd::of(
+            Owner::Session(SessionEnd::MainOutput),
+            In::Channel(self.channel()),
+        )
+    }
+    fn joined(chain: Chain<K>) -> Connected<K, ChannelWire, ToOutput> {
+        chain.ended()
+    }
+}
+
+impl<K, T: MainChannelEnd> WireEnd<K, ChannelWire> for T {}
 impl<K> WireEnd<K, MainBusWire> for Mention<K> {}
 impl<K: Clone, C> WireEnd<K, MainBusWire> for &NodeDecl<K, C> {}
 impl<K, W: Wire> WireEnd<K, W> for InputEnd<K, W> {}

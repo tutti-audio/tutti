@@ -840,6 +840,7 @@ fn wire_ends::InstrumentDecl::bus_output
 fn wire_ends::InstrumentDecl::event_input
 fn wire_ends::InstrumentDecl::node_output
 fn wire_ends::InstrumentDecl::output
+fn wire_ends::MainOutput::input
 fn wire_ends::Mention::bus_input
 fn wire_ends::Mention::bus_output
 fn wire_ends::Mention::event_input
@@ -1081,6 +1082,7 @@ struct wire_ends::Chain
 struct wire_ends::Click
 struct wire_ends::Connected
 struct wire_ends::InputEnd
+struct wire_ends::MainChannel
 struct wire_ends::Mention
 struct wire_ends::OutputEnd
 struct wire_ends::ToNode
