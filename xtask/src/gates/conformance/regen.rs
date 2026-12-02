@@ -535,12 +535,7 @@ fn apply(fate: Fate, it: &Extracted, fresh: Fresh) -> (Row, Option<Row>) {
             Fresh::Todo => (blank(Side::Spec("todo".to_owned())), None),
             Fresh::Sentence => {
                 let mut row = blank(Side::Spec(tutti_spec::side_of(it.id).to_owned()));
-                row.paraphrase = it
-                    .text
-                    .split_whitespace()
-                    .collect::<Vec<_>>()
-                    .join(" ")
-                    .replace('|', "/");
+                row.paraphrase = tutti_spec::column(it.text);
                 (row, None)
             }
         },

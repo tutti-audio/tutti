@@ -53,7 +53,10 @@ out-of-process one. Text after the closing bracket is a comment. The tags of a b
 to the statements below them until the next heading of level three or less. When the tags
 of a block name exactly one hosting, each of its statements carries the fact `hosting=1`
 (in process) or `hosting=2` (out of process): it holds in that hosting only. Otherwise it
-carries no hosting fact and holds in both (`fund.hosting#1`).
+carries no hosting fact and the tool takes it to hold in both (`fund.hosting#1`). The tool
+does not read a format's mapping rows (A.7), so a statement of a format whose mapping
+marks a hosting N/A (`fund.hosting#3`) is still asked for both, and is reported as passing
+in one hosting only.
 
 ## A.5 Section, maturity and side
 

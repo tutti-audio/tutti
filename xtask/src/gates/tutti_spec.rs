@@ -206,13 +206,18 @@ fn capitals_only(text: &str) -> String {
     out
 }
 
-/// A heading's text without its `[marker]`, on one line, safe in a column.
-fn section_of(heading: &str) -> String {
-    let name = heading.split('[').next().unwrap_or(heading);
-    name.split_whitespace()
+/// `text` as one inventory column holds it: on one line, single spaces, and
+/// no column separator.
+pub(super) fn column(text: &str) -> String {
+    text.split_whitespace()
         .collect::<Vec<_>>()
         .join(" ")
         .replace('|', "/")
+}
+
+/// A heading's text without its `[marker]`, as a column.
+fn section_of(heading: &str) -> String {
+    column(heading.split('[').next().unwrap_or(heading))
 }
 
 /// The reading state across the files: the ids used so far, and the errors.

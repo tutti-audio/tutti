@@ -21,8 +21,8 @@
 //! A plugin-contract case runs once per format and its tag lists every format's
 //! ids, so a result of the binary `tutti-plugin-contract::<format>` covers only
 //! that format's ids and the `tutti.` ids of a row on the host or app side; a
-//! `tutti.` row on the `format` side is covered only by its own format's run. A case the format declares a `Gap` for passes by failing
-//! the way the gap says, and the contract prints [`GAP_MARKER`] and the case's
+//! `tutti.` row on the `format` side is covered only by its own format's run.
+//! A case the format declares a `Gap` for passes by failing the way the gap says, and the contract prints [`GAP_MARKER`] and the case's
 //! name before it runs: a case whose output carries the line covers nothing.
 //! Nothing here is declined: a row is covered, failing, missing, or not
 //! applicable by the spec's own text.
