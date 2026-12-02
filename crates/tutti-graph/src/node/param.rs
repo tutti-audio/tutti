@@ -554,7 +554,7 @@ impl<'a, F: Float> ParamInput<'a, F> {
     ///   the same `from`, `to` and law, bit for bit, arriving on the same
     ///   frame (a source's resumed re-send, a resync), which is no corner, so
     ///   corners do not depend on where blocks or commits fell;
-    /// - the frame a ramp or segment in flight arrives on (from there it
+    /// - the frame a ramp, segment or offset in flight arrives on (from there it
     ///   holds its end).
     ///
     /// Read after the port's delay, as the values are. A base's ramp, a

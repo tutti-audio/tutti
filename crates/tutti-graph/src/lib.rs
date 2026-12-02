@@ -571,8 +571,9 @@
 //!   commands bring, and the executor counts the rest as it counts a refused
 //!   write ([`Executor::dropped_event_count`]). The bound holds however the
 //!   edges change at a commit.
-//! - [`Editor::schedule`] delivers an event, or a param ramp or segment to a
-//!   node that declares [`Shape::param_events`], on an exact frame or beat
+//! - [`Editor::schedule`] delivers an event, or a param ramp, segment, offset
+//!   or release to a node that declares [`Shape::param_events`], on an exact
+//!   frame or beat
 //!   ([`At`](tutti_units::At)). A late command lands at the start of the next
 //!   block and is counted ([`Executor::late_command_count`]), never dropped.
 //! - Each node declares how finely it honours event offsets
@@ -624,7 +625,7 @@
 //! once per block or segment ([`ramp_in`], [`fade_gains`],
 //! [`fade_in`]), so a param lane ([`ParamInput::frames`]), an edge weight's
 //! ramp, a mix and a crossfade all run in the graph's float. A param event's
-//! ramp or segment is rendered in `f64`, from the unit's quantity and `u32`
+//! ramp, segment or offset is rendered in `f64`, from the unit's quantity and `u32`
 //! frame counts, and crosses to `F` once per frame ([`control_in`]): a
 //! segment ten minutes long advances one frame per frame at its end in an
 //! `f32` graph as in an `f64` one, and a circular param (`Azimuth`) turns the
