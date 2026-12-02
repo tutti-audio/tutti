@@ -51,6 +51,12 @@ clap.ext.audio_ports_config.host.rescan | host | stable |  | ext/audio_ports_con
 clap.ext.audio_ports_config.info.current_config | plugin | stable |  | ext/audio_ports_config.h | id of the active configuration |  |  |
 clap.ext.audio_ports_config.info.get | plugin | stable |  | ext/audio_ports_config.h | audio port info under a given configuration |  |  |
 clap.ext.audio_ports_config.select | plugin | stable |  | ext/audio_ports_config.h | choose a port configuration |  |  |
+clap.ext.background_activation.activate_from_background_thread | plugin | draft |  | ext/draft/background_activation.h | host activates the plugin from a background thread |  |  |
+clap.ext.background_activation.deactivate_from_background_thread | plugin | draft |  | ext/draft/background_activation.h | host deactivates the plugin from a background thread |  |  |
+clap.ext.background_progress.host.is_canceled | host | draft |  | ext/draft/background_progress.h | plugin asks whether the host canceled the background work |  |  |
+clap.ext.background_progress.host.progress | host | draft |  | ext/draft/background_progress.h | plugin reports the progress of background work |  |  |
+clap.ext.background_state_context.load_from_background_thread | plugin | draft |  | ext/draft/background_state_context.h | host loads plugin state from a background thread |  |  |
+clap.ext.background_state_context.save_from_background_thread | plugin | draft |  | ext/draft/background_state_context.h | host saves plugin state from a background thread |  |  |
 clap.ext.configurable_audio_ports.apply_configuration | plugin | stable |  | ext/configurable_audio_ports.h | apply a requested port layout |  |  |
 clap.ext.configurable_audio_ports.can_apply_configuration | plugin | stable |  | ext/configurable_audio_ports.h | test a requested port layout without applying |  |  |
 clap.ext.context_menu.builder.add_item | host | stable |  | ext/context_menu.h | menu builder takes one entry |  |  |
@@ -64,6 +70,9 @@ clap.ext.context_menu.populate | plugin | stable |  | ext/context_menu.h | plugi
 clap.ext.event_registry.host.query | host | stable |  | ext/event_registry.h | plugin looks up the id of a custom event space |  |  |
 clap.ext.extensible_audio_ports.add_port | plugin | draft |  | ext/draft/extensible_audio_ports.h | host adds an audio port to the plugin |  |  |
 clap.ext.extensible_audio_ports.remove_port | plugin | draft |  | ext/draft/extensible_audio_ports.h | host removes an audio port from the plugin |  |  |
+clap.ext.flush_events.flush | plugin | draft |  | ext/draft/flush_events.h | host asks the plugin to flush its pending events |  |  |
+clap.ext.flush_events.host.request_flush | host | draft |  | ext/draft/flush_events.h | plugin asks the host to call flush |  |  |
+clap.ext.gain_adjustment_metering.get | plugin | draft |  | ext/draft/gain_adjustment_metering.h | plugin reports its current gain adjustment |  |  |
 clap.ext.gui.adjust_size | plugin | stable |  | ext/gui.h | plugin rounds a proposed size |  |  |
 clap.ext.gui.can_resize | plugin | stable |  | ext/gui.h | whether the editor can be resized |  |  |
 clap.ext.gui.create | plugin | stable |  | ext/gui.h | make the editor for an API |  |  |
@@ -87,6 +96,13 @@ clap.ext.gui.suggest_title | plugin | stable |  | ext/gui.h | host proposes a fl
 clap.ext.latency.get | plugin | stable |  | ext/latency.h | plugin's latency in samples |  |  |
 clap.ext.latency.host.changed | host | stable |  | ext/latency.h | plugin says its latency changed |  |  |
 clap.ext.log.host.log | host | stable |  | ext/log.h | plugin writes a message to the host log |  |  |
+clap.ext.mini_curve_display.get_axis_name | plugin | draft |  | ext/draft/mini_curve_display.h | name of an axis of a curve |  |  |
+clap.ext.mini_curve_display.get_curve_count | plugin | draft |  | ext/draft/mini_curve_display.h | number of curves the plugin shows |  |  |
+clap.ext.mini_curve_display.host.changed | host | draft |  | ext/draft/mini_curve_display.h | plugin says its curves changed |  |  |
+clap.ext.mini_curve_display.host.get_hints | host | draft |  | ext/draft/mini_curve_display.h | plugin asks for the host drawing hints |  |  |
+clap.ext.mini_curve_display.host.set_dynamic | host | draft |  | ext/draft/mini_curve_display.h | plugin says its curves change while it runs |  |  |
+clap.ext.mini_curve_display.render | plugin | draft |  | ext/draft/mini_curve_display.h | plugin draws a curve into a buffer |  |  |
+clap.ext.mini_curve_display.set_observed | plugin | draft |  | ext/draft/mini_curve_display.h | host says whether it observes the curves |  |  |
 clap.ext.note_name.count | plugin | stable |  | ext/note_name.h | number of named notes |  |  |
 clap.ext.note_name.get | plugin | stable |  | ext/note_name.h | name of one note |  |  |
 clap.ext.note_name.host.changed | host | stable |  | ext/note_name.h | plugin says note names changed |  |  |
@@ -94,6 +110,8 @@ clap.ext.note_ports.count | plugin | stable |  | ext/note_ports.h | number of no
 clap.ext.note_ports.get | plugin | stable |  | ext/note_ports.h | info for one note port |  |  |
 clap.ext.note_ports.host.rescan | host | stable |  | ext/note_ports.h | plugin asks the host to re-read its note ports |  |  |
 clap.ext.note_ports.host.supported_dialects | host | stable |  | ext/note_ports.h | note dialects the host speaks |  |  |
+clap.ext.octave_number.set_note60_octave | plugin | draft |  | ext/draft/octave_number.h | host says which octave number note 60 is |  |  |
+clap.ext.param_hovered.host.update | host | draft |  | ext/draft/param_hovered.h | host says which parameter the pointer is over |  |  |
 clap.ext.param_indication.set_automation | plugin | stable |  | ext/param_indication.h | host shows automation state on a parameter |  |  |
 clap.ext.param_indication.set_mapping | plugin | stable |  | ext/param_indication.h | host shows a controller mapping on a parameter |  |  |
 clap.ext.params.count | plugin | stable |  | ext/params.h | number of parameters |  |  |
@@ -105,6 +123,8 @@ clap.ext.params.host.request_flush | host | stable |  | ext/params.h | plugin as
 clap.ext.params.host.rescan | host | stable |  | ext/params.h | plugin asks the host to re-read parameters |  |  |
 clap.ext.params.text_to_value | plugin | stable |  | ext/params.h | parse text into a value |  |  |
 clap.ext.params.value_to_text | plugin | stable |  | ext/params.h | format a value as text |  |  |
+clap.ext.params_origin.get | plugin | draft |  | ext/draft/params_origin.h | where a parameter value came from |  |  |
+clap.ext.params_origin.host.changed | host | draft |  | ext/draft/params_origin.h | plugin says its parameter origins changed |  |  |
 clap.ext.posix_fd_support.host.modify_fd | host | stable |  | ext/posix_fd_support.h | plugin changes the events it watches |  |  |
 clap.ext.posix_fd_support.host.register_fd | host | stable |  | ext/posix_fd_support.h | plugin watches a file descriptor |  |  |
 clap.ext.posix_fd_support.host.unregister_fd | host | stable |  | ext/posix_fd_support.h | plugin stops watching a descriptor |  |  |
@@ -112,6 +132,7 @@ clap.ext.posix_fd_support.on_fd | plugin | stable |  | ext/posix_fd_support.h | 
 clap.ext.preset_load.from_location | plugin | stable |  | ext/preset_load.h | load a preset from a location |  |  |
 clap.ext.preset_load.host.loaded | host | stable |  | ext/preset_load.h | plugin reports a preset loaded |  |  |
 clap.ext.preset_load.host.on_error | host | stable |  | ext/preset_load.h | plugin reports a preset load failure |  |  |
+clap.ext.project_location.set | plugin | draft |  | ext/draft/project_location.h | host tells the plugin where it is in the project |  |  |
 clap.ext.remote_controls.count | plugin | stable |  | ext/remote_controls.h | number of control pages |  |  |
 clap.ext.remote_controls.get | plugin | stable |  | ext/remote_controls.h | one page of remote controls |  |  |
 clap.ext.remote_controls.host.changed | host | stable |  | ext/remote_controls.h | plugin says its pages changed |  |  |
@@ -124,6 +145,8 @@ clap.ext.resource_directory.get_files_count | plugin | draft |  | ext/draft/reso
 clap.ext.resource_directory.host.release_directory | host | draft |  | ext/draft/resource_directory.h | plugin gives its resource directory back |  |  |
 clap.ext.resource_directory.host.request_directory | host | draft |  | ext/draft/resource_directory.h | plugin asks for a resource directory |  |  |
 clap.ext.resource_directory.set_directory | plugin | draft |  | ext/draft/resource_directory.h | host gives the plugin a directory to use |  |  |
+clap.ext.scratch_memory.host.access | host | draft |  | ext/draft/scratch_memory.h | plugin takes the reserved scratch memory in a call |  |  |
+clap.ext.scratch_memory.host.reserve | host | draft |  | ext/draft/scratch_memory.h | plugin reserves scratch memory in the host |  |  |
 clap.ext.state.host.mark_dirty | host | stable |  | ext/state.h | plugin says its state changed since the last save |  |  |
 clap.ext.state.load | plugin | stable |  | ext/state.h | read plugin state from a stream |  |  |
 clap.ext.state.save | plugin | stable |  | ext/state.h | write plugin state to a stream |  |  |
@@ -151,6 +174,8 @@ clap.ext.transport_control.host.request_pause | host | draft |  | ext/draft/tran
 clap.ext.transport_control.host.request_record | host | draft |  | ext/draft/transport_control.h | plugin asks to switch recording |  |  |
 clap.ext.transport_control.host.request_start | host | draft |  | ext/draft/transport_control.h | plugin asks to start playback |  |  |
 clap.ext.transport_control.host.request_stop | host | draft |  | ext/draft/transport_control.h | plugin asks to stop playback |  |  |
+clap.ext.transport_control.host.request_tempo | host | draft |  | ext/draft/transport_control.h | plugin asks to set the tempo |  |  |
+clap.ext.transport_control.host.request_time_signature | host | draft |  | ext/draft/transport_control.h | plugin asks to set the time signature |  |  |
 clap.ext.transport_control.host.request_toggle_loop | host | draft |  | ext/draft/transport_control.h | plugin asks to toggle looping |  |  |
 clap.ext.transport_control.host.request_toggle_play | host | draft |  | ext/draft/transport_control.h | plugin asks to toggle playback |  |  |
 clap.ext.transport_control.host.request_toggle_record | host | draft |  | ext/draft/transport_control.h | plugin asks to toggle recording |  |  |
@@ -158,11 +183,11 @@ clap.ext.triggers.count | plugin | draft |  | ext/draft/triggers.h | number of t
 clap.ext.triggers.get_info | plugin | draft |  | ext/draft/triggers.h | info for one trigger |  |  |
 clap.ext.triggers.host.clear | host | draft |  | ext/draft/triggers.h | plugin asks the host to clear trigger automation |  |  |
 clap.ext.triggers.host.rescan | host | draft |  | ext/draft/triggers.h | plugin asks the host to re-read triggers |  |  |
+clap.ext.tuning.changed | plugin | draft |  | ext/draft/tuning.h | the tuning table changed |  |  |
 clap.ext.tuning.host.get_info | host | draft |  | ext/draft/tuning.h | info for one tuning |  |  |
 clap.ext.tuning.host.get_relative | host | draft |  | ext/draft/tuning.h | host gives the pitch offset of a key under a tuning |  |  |
 clap.ext.tuning.host.get_tuning_count | host | draft |  | ext/draft/tuning.h | number of tunings the host holds |  |  |
 clap.ext.tuning.host.should_play | host | draft |  | ext/draft/tuning.h | host says whether a key sounds under a tuning |  |  |
-clap.ext.tuning.t.changed | plugin | draft |  | ext/draft/tuning.h | the tuning table changed |  |  |
 clap.ext.undo.context.set_can_redo | plugin | draft |  | ext/draft/undo.h | host says whether redo is possible |  |  |
 clap.ext.undo.context.set_can_undo | plugin | draft |  | ext/draft/undo.h | host says whether undo is possible |  |  |
 clap.ext.undo.context.set_redo_name | plugin | draft |  | ext/draft/undo.h | host gives the next redo step's name |  |  |
@@ -179,6 +204,10 @@ clap.ext.undo.host.request_undo | host | draft |  | ext/draft/undo.h | plugin as
 clap.ext.undo.host.set_wants_context_updates | host | draft |  | ext/draft/undo.h | plugin asks for undo context updates |  |  |
 clap.ext.voice_info.get | plugin | stable |  | ext/voice_info.h | voice count and capacity |  |  |
 clap.ext.voice_info.host.changed | host | stable |  | ext/voice_info.h | plugin says its voice info changed |  |  |
+clap.ext.webview.get_resource | plugin | draft |  | ext/draft/webview.h | plugin serves one resource of its web view |  |  |
+clap.ext.webview.get_uri | plugin | draft |  | ext/draft/webview.h | plugin gives the address of its web view |  |  |
+clap.ext.webview.host.send | host | draft |  | ext/draft/webview.h | plugin sends a message to the open web view |  |  |
+clap.ext.webview.receive | plugin | draft |  | ext/draft/webview.h | host delivers a web view message to the plugin |  |  |
 clap.factory.plugin.create_plugin | core | stable |  | factory/plugin-factory.h | make a plugin instance by id |  |  |
 clap.factory.plugin.get_plugin_count | core | stable |  | factory/plugin-factory.h | number of plugins in the bundle |  |  |
 clap.factory.plugin.get_plugin_descriptor | core | stable |  | factory/plugin-factory.h | descriptor of the plugin at an index |  |  |

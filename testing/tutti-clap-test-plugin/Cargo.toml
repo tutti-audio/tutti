@@ -23,7 +23,7 @@ publish = false
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-clap-sys = "0.5"
+clap-sys = "0.6"
 # `probe`: the typed doors into this plugin's exported probe symbols
 # (`probe.rs`), opened on its cdylib through `libloading`, for the suites that
 # load it. Off in the plugin itself.

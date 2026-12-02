@@ -101,7 +101,6 @@
 
 use std::sync::Arc;
 
-use tutti_buffers::Float;
 use tutti_engine::Playhead;
 use tutti_graph::{EventTapReader, TapEvent};
 use tutti_midi_protocol::SysexDeviceId;
@@ -112,10 +111,9 @@ use tutti_midi_runtime::{
 use tutti_tempo::TempoMap;
 use tutti_timeline::{ProjectMeter, TransportSettings};
 use tutti_ump::{MidiGroup, Ump};
-use tutti_units::{At, Beat, Bpm, Frame, SampleRate, Seconds};
+use tutti_units::{At, Beat, Bpm, Frame, Seconds};
 
 use crate::MidiEvent;
-use crate::graph::Graph;
 use crate::value::{Bases, Steps};
 
 /// Which of the session's followers an event is about.
@@ -345,8 +343,8 @@ impl FollowMachineControl {
     }
 }
 
-/// A follower's reader of one input's channelless port. Its frames are on the
-/// rate it was opened at, so it is re-opened when the graph is re-rated.
+/// A follower's reader of one input's channelless port. Each event names its
+/// own rate, so a re-rate of the graph changes nothing for it.
 pub(crate) struct FollowTap {
     reader: EventTapReader,
     /// The follower's name in the warning of what the tap lost.
@@ -366,11 +364,6 @@ impl FollowTap {
         }
     }
 
-    /// The rate its frames are on.
-    pub(crate) fn rate(&self) -> SampleRate {
-        self.reader.rate()
-    }
-
     /// What the tap held, in order; warns of what it lost. Asks whether the
     /// source is gone before it drains, so [`source_gone`](Self::source_gone)
     /// is true only once the last drain had everything the ring would hold.
@@ -388,25 +381,6 @@ impl FollowTap {
     /// [`heard`](Self::heard): that drain was the last, and the follower ends.
     pub(crate) fn source_gone(&self) -> bool {
         self.gone
-    }
-
-    /// Re-opens the tap when the graph is prepared at another rate than its
-    /// frames are on, and whether it did: the reader it replaces ends, and is
-    /// dropped here, never asked. The graph marks itself edited when it tries to
-    /// open a tap it holds. A tap the graph has dropped (its node was removed)
-    /// stays as it is: its reader says its source is gone once the removal is
-    /// applied ([`source_gone`](Self::source_gone)).
-    pub(crate) fn reopen<F: Float>(&mut self, graph: &mut Graph<F>) -> bool {
-        if self.rate() == graph.prepared().sample_rate() {
-            return false;
-        }
-        match graph.taps().reopen_event(self.reader.id()) {
-            Some(reader) => {
-                self.reader = reader;
-                true
-            }
-            None => false,
-        }
     }
 }
 
@@ -434,35 +408,26 @@ impl Hearing {
         }
     }
 
-    /// The rate the source's frames are on.
-    pub(crate) fn rate(&self) -> SampleRate {
-        self.source.rate()
-    }
-
-    /// What the source said since the last call, in order; `None` when it
+    /// What the source said since the last call, each message with the time
+    /// it arrived (its frame over its own rate), in order; `None` when it
     /// repeated what the session sent, which makes `looped` true for good:
     /// nothing it said is to be applied.
-    pub(crate) fn heard(&mut self, cx: &FollowCx<'_>) -> Option<Vec<TapEvent>> {
-        let events = self.source.heard();
-        let rate = self.source.rate();
-        let arrived: Vec<(Ump, Seconds)> = events
-            .iter()
-            .map(|event| (event.ump, event.frame.to_seconds(rate)))
-            .collect();
-        let tap = &mut self.sent;
-        let tap_rate = tap.rate();
-        let sent: Vec<(Ump, Seconds)> = tap
-            .heard()
-            .into_iter()
-            .map(|event| (event.ump, event.frame.to_seconds(tap_rate)))
-            .collect();
+    pub(crate) fn heard(&mut self, cx: &FollowCx<'_>) -> Option<Vec<(Ump, Seconds)>> {
+        let instants = |tap: &mut FollowTap| -> Vec<(Ump, Seconds)> {
+            tap.heard()
+                .into_iter()
+                .map(|e| (e.ump, e.at.frame().to_seconds(e.at.rate())))
+                .collect()
+        };
+        let arrived = instants(&mut self.source);
+        let sent = instants(&mut self.sent);
         let looped = self.compare(
             &sent,
             &arrived,
             cx.output_delay,
             Stand::of(&cx.playhead).block(),
         );
-        (!looped).then_some(events)
+        (!looped).then_some(arrived)
     }
 
     /// `heard` over what was sent (each with the time its frame renders) and
@@ -492,12 +457,6 @@ impl Hearing {
     /// Whether the source's node was removed before the last read.
     pub(crate) fn source_gone(&self) -> bool {
         self.source.source_gone()
-    }
-
-    /// Re-opens the taps at another rate; whether any reopened.
-    pub(crate) fn reopen<F: Float>(&mut self, graph: &mut Graph<F>) -> bool {
-        let source = self.source.reopen(graph);
-        self.sent.reopen(graph) || source
     }
 }
 
@@ -559,7 +518,10 @@ impl Follow {
     pub(crate) fn heard(&mut self, cx: &FollowCx<'_>) -> Vec<Followed> {
         let core = self.core;
         self.hearing.heard(cx).map_or_else(Vec::new, |events| {
-            events.iter().filter_map(|e| core.step(e.ump)).collect()
+            events
+                .iter()
+                .filter_map(|&(ump, _)| core.step(ump))
+                .collect()
         })
     }
 }
@@ -1021,22 +983,16 @@ impl ClockFollow {
         cx: &FollowCx<'_>,
         out: &mut Vec<crate::SessionEvent<tutti_graph::NodeKey>>,
     ) -> Vec<Placed> {
-        let rate = self.hearing.rate();
-        let instant = |frame: Frame| frame.to_seconds(rate);
-        let Some(events) = self.hearing.heard(cx) else {
+        let Some(arrived) = self.hearing.heard(cx) else {
             return Vec::new();
         };
-        let arrived: Vec<(Ump, Seconds)> = events
-            .into_iter()
-            .map(|event| (event.ump, instant(event.frame)))
-            .collect();
         let stand = Stand::of(&cx.playhead);
         let map = cx.settings.tempo_map();
         let poll = Poll {
             stand: &stand,
             tempo: cx.settings.current_tempo(),
             map: &map,
-            now: instant(cx.playhead.frame()),
+            now: cx.playhead.frame().to_seconds(cx.playhead.rate()),
         };
         let was_rolling = self.rolling;
         let placed = |at: Seconds| placed_frame(at, stand.rate, stand.next());
@@ -1166,8 +1122,8 @@ impl MachineFollow {
             return Vec::new();
         };
         let mut events = Vec::new();
-        for event in heard {
-            self.core.step(event.ump, &mut |e| events.push(e));
+        for (ump, _) in heard {
+            self.core.step(ump, &mut |e| events.push(e));
         }
         let map = cx.settings.tempo_map();
         let mut actions = Vec::new();

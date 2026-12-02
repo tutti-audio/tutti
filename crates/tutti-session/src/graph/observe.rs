@@ -266,10 +266,9 @@ impl<F: Float> Taps<'_, F> {
     /// Opens a tap on one event port of a node, an output
     /// ([`Key::event_output`](crate::Key::event_output)) or an input
     /// ([`Key::event_input`](crate::Key::event_input)), and returns its reader: the
-    /// MIDI events the port carries, each with the frame it was due on
-    /// ([`TapEvent`](tutti_graph::TapEvent)), on the clock of the rate the
-    /// graph is prepared at now ([`EventTapReader::rate`]). The tap is
-    /// compiled by the next commit and fed by every block that renders after
+    /// MIDI events the port carries, each with the moment it was due at
+    /// ([`TapEvent`](tutti_graph::TapEvent): a frame and the rate it is counted
+    /// at). The tap is compiled by the next commit and fed by every block that renders after
     /// it; a copy of events, the event sibling of [`open_ports`](Self::open_ports).
     ///
     /// `options` carry the ring's capacity, a count of events
@@ -298,10 +297,8 @@ impl<F: Float> Taps<'_, F> {
     /// [`close_event`](Self::close_event) or the session's next
     /// [`Reclaim`](crate::Phase::Reclaim) phase, which closes it.
     ///
-    /// **A re-prepare at another rate moves the graph's clock to a new scale,**
-    /// so a reader's frames stay on the rate it was opened at only until then;
-    /// the caller that re-rates the graph reopens its taps
-    /// ([`reopen_event`](Self::reopen_event)).
+    /// A re-prepare at another rate changes nothing for the reader: the
+    /// events after it carry the new rate.
     ///
     /// # Errors
     ///
@@ -313,9 +310,7 @@ impl<F: Float> Taps<'_, F> {
     ) -> Result<EventTapReader, MissingSource> {
         let id = EventTapId::mint(&self.graph.ids);
         let source = source.into();
-        let reader = self.graph.editor.open_event_tap(id, source, options)?;
-        self.graph.event_taps.insert(id, (source, options));
-        Ok(reader)
+        self.graph.editor.open_event_tap(id, source, options)
     }
 
     /// Closes an event tap: its op leaves the plan at the next commit and the
@@ -328,36 +323,7 @@ impl<F: Float> Taps<'_, F> {
     /// [`CloseError::EventTap`] when no event tap `id` is open; nothing
     /// changes.
     pub fn close_event(&mut self, id: EventTapId) -> Result<(), CloseError> {
-        self.graph.editor.close_event_tap(id)?;
-        self.graph.event_taps.remove(&id);
-        Ok(())
-    }
-
-    /// Opens the event tap `id` again, at the rate the graph is prepared at
-    /// now, and returns the new reader: it replaces the tap of the same
-    /// [`id`](EventTapReader::id), so the reader it supersedes is fed no more.
-    /// What the owner of a tap does after a re-prepare at another rate
-    /// ([`Session::set_sample_rate`](crate::Session::set_sample_rate); a device session's restart
-    /// re-rates the graph too), so that one reader's frames are always on one
-    /// scale. Each owner reopens its own tap and no other (the session's
-    /// hardware MIDI out reopens its own), so another owner's reader is not
-    /// superseded and left dead. `None` for an id that is not open, and for a
-    /// tap whose node was removed since, which is dropped from the graph's
-    /// list.
-    ///
-    /// The graph cannot do this by itself: a reader belongs to the thread that
-    /// drains it, and the new one has to reach that thread.
-    pub fn reopen_event(&mut self, id: EventTapId) -> Option<EventTapReader> {
-        let &(port, options) = self.graph.event_taps.get(&id)?;
-        match self.graph.editor.open_event_tap(id, port, options) {
-            Ok(reader) => Some(reader),
-            Err(_) => {
-                self.graph.event_taps.remove(&id);
-                // Open a moment ago, so there is a tap to close.
-                let _ = self.graph.editor.close_event_tap(id);
-                None
-            }
-        }
+        self.graph.editor.close_event_tap(id)
     }
 }
 

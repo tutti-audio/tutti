@@ -11,7 +11,9 @@
 
 use super::state::{HostState, PosixFdEntry, TRANSPORT_QUEUE, TimerEntry};
 use std::sync::atomic::Ordering;
-use tutti_clap_ffi::{AudioPortsRescanFlags, HostCallbacks, LogSeverity, ParamsRescanFlags};
+use tutti_clap_ffi::{
+    AudioPortsRescanFlags, HostCallbacks, LogSeverity, ParamsRescanFlags, TransportRefusal,
+};
 use tutti_graph::{RtLevel, RtRecord, RtTarget};
 use tutti_plugin_ipc_ffi::FdId;
 use tutti_plugin_types::{Request, RescanScope, TrackInfo, TransportRequest};
@@ -209,14 +211,24 @@ impl HostCallbacks for HostState {
         self.track.info.lock().clone()
     }
 
-    fn transport_request(&self, request: TransportRequest) {
-        // A refused request is the plugin's flood, so it is logged as the
-        // plugin misbehaving.
-        if !self.transport.push(request) {
-            self.log(
+    fn transport_request(&self, request: Result<TransportRequest, TransportRefusal>) {
+        // A refused request is the plugin's flood or its invalid value, so it
+        // is logged as the plugin misbehaving.
+        match request {
+            Ok(request) => {
+                if !self.transport.push(request) {
+                    self.log(
+                        LogSeverity::PluginMisbehaving,
+                        &format!(
+                            "transport request {request:?} refused: {TRANSPORT_QUEUE} already wait"
+                        ),
+                    );
+                }
+            }
+            Err(refusal) => self.log(
                 LogSeverity::PluginMisbehaving,
-                &format!("transport request {request:?} refused: {TRANSPORT_QUEUE} already wait"),
-            );
+                &format!("transport request refused: {refusal}"),
+            ),
         }
     }
 

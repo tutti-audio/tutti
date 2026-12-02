@@ -284,7 +284,6 @@ fn graph::observe::Taps::open_analyzer
 fn graph::observe::Taps::open_event
 fn graph::observe::Taps::open_main_output
 fn graph::observe::Taps::open_ports
-fn graph::observe::Taps::reopen_event
 fn input::Input::node
 fn input::InputConfig::capacity
 fn input::InputConfig::channels

@@ -101,11 +101,13 @@ pub use events::{EventRef, EventSink, EventSource, PluginEvent, header_size};
 #[doc(hidden)]
 pub use events::{input_raw_for_test, output_raw_for_test};
 pub use gui::{EditorKind, EmbedOutcome, GuiError, gui_size};
-pub use host::{Host, HostCallbacks};
+pub use host::{Host, HostCallbacks, TransportRefusal};
 pub use library::{Bundle, DescriptorInfo, LoadError, Stage};
 pub use plugin::PortConfigRequest;
 pub use plugin::{ActivateError, AudioPortInfo, CallError, Plugin, PortKind};
 pub use pool::{GraphPool, PoolHandle, TaskPool};
+// The CLAP ABI types the events and streams carry.
+pub use clap_sys;
 pub use roles::ThreadRoles;
 pub use stream::{InputStream, OutputStream};
 pub use types::{

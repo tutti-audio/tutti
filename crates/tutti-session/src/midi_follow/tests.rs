@@ -279,40 +279,6 @@ fn tapped() -> (crate::Graph, tutti_graph::NodeKey, FollowTap) {
     (graph, node, FollowTap::new(reader, "test"))
 }
 
-/// **`reopen` answers whether it opened a reader.** At the graph's own rate
-/// it does not and the graph is not edited; after a re-rate it does, on the new
-/// rate, then does not again; once its node is gone it opens nothing and edits
-/// nothing on the second ask.
-#[test]
-fn reopen_answers_whether_it_opened_a_reader() {
-    let (mut graph, node, mut tap) = tapped();
-    assert!(!tap.reopen(&mut graph));
-    assert!(
-        !graph.has_uncommitted_edits(),
-        "nothing was asked of the graph"
-    );
-
-    graph
-        .set_sample_rate(SampleRate::SR_44K1)
-        .expect("re-rates");
-    let _ = graph.commit();
-    assert!(tap.reopen(&mut graph));
-    assert_eq!(tap.rate(), SampleRate::SR_44K1);
-    let _ = graph.commit();
-    assert!(!tap.reopen(&mut graph));
-
-    let _ = graph.remove(node).expect("the node is in the graph");
-    graph.set_sample_rate(SampleRate::SR_48K).expect("re-rates");
-    let _ = graph.commit();
-    assert!(!tap.reopen(&mut graph));
-    let _ = graph.commit();
-    assert!(!tap.reopen(&mut graph));
-    assert!(
-        !graph.has_uncommitted_edits(),
-        "a gone tap edits nothing on the second ask"
-    );
-}
-
 /// **The watch is told when a message leaves, not when it renders.** A Start
 /// rendered at 1.000 s on an output that sends 80 ms after its frame leaves at
 /// 1.080; heard again at 1.085 it is an echo. With the output's delay left out

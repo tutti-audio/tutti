@@ -777,7 +777,8 @@ pub mod modulation {
         TargetDecl, TimeSource,
     };
     pub use tutti_modulation::{
-        ControlProgram, InputLayer, Layer, LfoShape, PeriodPoint, SignalSource, SourceId, Waveform,
+        ControlProgram, InputLayer, Layer, LfoShape, Parts, PeriodPoint, SignalSource, SourceId,
+        Waveform,
     };
     pub use tutti_modulation::{
         DepthSnapshot, LayerClock, LayerId, Leg, PlayGrid, ProgramTime, RateAnchor, RouteKey,

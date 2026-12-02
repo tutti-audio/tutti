@@ -40,7 +40,8 @@ mod tests;
 use tutti_buffers::{ChannelLayout, Mono, MonoMut, Planes, PlanesMut};
 use tutti_units::{Cents, ReadRate, SamplePosition, Samples, StretchFactor};
 
-use crate::fft::{Complex, FftFloat, RealFft};
+use crate::Complex;
+use crate::fft::{FftFloat, RealFft};
 use crate::interp::cubic_hermite;
 use crate::stft::geometry::{ColaGeometry, StftGeometry};
 
