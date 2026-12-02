@@ -327,7 +327,7 @@ impl<K: AppKey, F: PatchFloat> Judge<'_, K, F> {
                         });
                     nodes
                         && record.wires.iter().all(|id| {
-                            kept.resolve_old(id, self.session)
+                            kept.resolve(id, self.session)
                                 .is_some_and(|wire| wire.held(self.graph))
                         })
                 })

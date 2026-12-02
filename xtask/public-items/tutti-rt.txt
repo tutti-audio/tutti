@@ -285,7 +285,6 @@ fn vec::RtVec::new
 fn vec::RtVec::pop
 fn vec::RtVec::push
 fn vec::RtVec::remaining
-macro atomic_cell::atomic_word
 macro id::id
 struct atomic_cell::AtomicCell
 struct bells::Bell

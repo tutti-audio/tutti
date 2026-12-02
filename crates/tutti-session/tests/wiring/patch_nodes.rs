@@ -6,20 +6,19 @@
 
 use tutti_buffers::ChannelLayout;
 use tutti_graph::{Cx, Fade, Io, Node, Prepare, Shape, Status, declare_params};
-use tutti_rt::atomic_word;
+use tutti_rt::AtomicWord;
 use tutti_session::{
     ChangedBy, Declarations, Graph, KeyError, NodeDecl, PatchError, ReplaceRefused, Session,
     ValueErrorKind,
 };
 use tutti_units::{Hz, SampleRate, Samples, SyncSetting};
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, AtomicWord)]
 #[repr(u8)]
 pub enum Mode {
     Off,
     On,
 }
-atomic_word!(Mode { Off, On });
 
 /// A silent source with a cutoff, a kinded setting, and an option and a width
 /// that are structure.

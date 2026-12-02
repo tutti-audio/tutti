@@ -365,15 +365,9 @@ fn the_mpe_mode_reaches_a_clip_already_in_the_graph() {
 fn a_clips_transform_follows_a_retarget_and_goes_with_a_stop() {
     let mut s = crate::common::offline();
     let [(first, first_seen), (second, second_seen)] = taps(&mut s, ["a", "b"]);
-    let before = s.graph().node_count();
     s.midi()
         .play_clip(&first, Beat::new(0.0), mpe_clip())
         .unwrap();
-    assert_eq!(
-        s.graph().node_count(),
-        before + 2,
-        "the clip and its transform"
-    );
     s.midi().retarget(&first, &second).unwrap();
     s.set(s.mpe().to(midi::lower_zone(3))).unwrap();
     play_for(&mut s, 40);
@@ -387,11 +381,6 @@ fn a_clips_transform_follows_a_retarget_and_goes_with_a_stop() {
     );
 
     s.midi().stop_clip(&second).unwrap();
-    assert_eq!(
-        s.graph().node_count(),
-        before + 2,
-        "the clip and its transform stay"
-    );
     let stopped = voices(&second_seen).len();
     s.locate(Beat::new(0.0)).unwrap();
     play_for(&mut s, 40);
@@ -489,7 +478,11 @@ mod hardware {
         let out = s.open_output(all[1].clone()).expect("opens");
         assert_eq!(fake.connected_inputs(), [EndpointId::from_raw(1)], "Keys");
         assert_eq!(out.presence(), Presence::Live);
-        assert!(s.graph_ref().contains(out.node()), "the output's node");
+        assert_eq!(
+            fake.connected_outputs(),
+            [EndpointId::from_raw(10)],
+            "Synth"
+        );
         assert_eq!(out.info().device(), &all[1]);
 
         drop(keys);

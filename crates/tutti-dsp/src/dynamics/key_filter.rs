@@ -4,7 +4,7 @@ use core::ops::Range;
 
 use tutti_buffers::{ChannelLayout, MAX_CHANNELS};
 use tutti_buffers::{Float, Planes, PlanesMut};
-use tutti_rt::atomic_word;
+use tutti_rt::AtomicWord;
 use tutti_units::{Hz, Q, SampleRate};
 
 use super::gain_pass::{CHUNK, key_levels, level};
@@ -26,7 +26,7 @@ use crate::{
 /// A switch from [`Off`](Self::Off) to a response starts the filter from silence, at the
 /// cutoff and Q the controls hold; a switch between the two responses keeps the filter's
 /// state, which both read.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, AtomicWord)]
 #[repr(u8)]
 pub enum KeyFilter {
     /// The detector hears the key as it is, and the filter is not run.
@@ -56,12 +56,6 @@ impl KeyFilter {
         }
     }
 }
-
-atomic_word!(KeyFilter {
-    Off,
-    HighPass,
-    BandPass
-});
 
 /// A detector's key filter at a rate: an [`SvfBank`] over the key's channels and the
 /// coefficients it ramps to, one grid period ([`COEFF_INTERVAL`]) a design.

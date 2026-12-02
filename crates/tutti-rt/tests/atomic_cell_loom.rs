@@ -24,20 +24,15 @@ use std::sync::Arc;
 
 use loom::sync::atomic::{AtomicUsize, Ordering};
 use loom::thread;
-use tutti_rt::{AtomicCell, atomic_word};
+use tutti_rt::{AtomicCell, AtomicWord};
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, AtomicWord)]
 #[repr(u8)]
 enum Mode {
     Off,
     Preroll,
     Always,
 }
-atomic_word!(Mode {
-    Off,
-    Preroll,
-    Always
-});
 
 const HISTORY: [Mode; 3] = [Mode::Off, Mode::Preroll, Mode::Always];
 

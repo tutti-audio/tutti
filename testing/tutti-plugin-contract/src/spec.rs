@@ -33,7 +33,7 @@ impl Param {
     /// Every parameter the plugin lists, with its default.
     pub const ALL: [(Param, f64); 5] = [
         (Param::Level, 0.5),
-        (Param::Aux, 0.25),
+        (Param::Aux, AUX_DEFAULT),
         (Param::Mode, 0.0),
         (Param::Tone, 0.5),
         (Param::Meter, 0.0),
@@ -196,6 +196,9 @@ pub enum PluginLearn {
 /// The normalized value the write cases send: `level` takes it where a write is
 /// allowed, and the meter is refused it.
 pub const WRITE: f64 = 0.75;
+
+/// `aux`'s default.
+pub const AUX_DEFAULT: f64 = 0.25;
 
 /// The normalized values the conversion cases ask about.
 pub const TONE_AT: [f64; 4] = [0.0, 0.25, 0.5, 1.0];

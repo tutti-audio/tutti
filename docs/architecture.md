@@ -31,7 +31,8 @@ Dependencies point strictly down the list in `CLAUDE.md`'s Workspace section
 
 0. `tutti-platform`: everything that differs by OS or target: clock, named threads and
    priority, the task `Executor`, `MainThreadMarker`, denormal control, `Asset` and
-   `Staged` byte edges.
+   `Staged` byte edges; `tutti-derive`: the proc-macro crate (`#[derive(AtomicWord)]`,
+   re-exported by `tutti-rt`), which names no workspace crate.
 1. `tutti-units`, `tutti-plugin-ipc-ffi`: the unit and range-checked vocabulary
    (`ranged!`, `Samples`, `ParamId`); the process edge's `unsafe` (mapping, spawn, waits).
 2. `tutti-music`, `tutti-buffers`: meter and the frame clock; sample formats, borrowed

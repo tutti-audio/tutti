@@ -57,7 +57,7 @@ use tutti_curve::FadeLaw;
 
 use atomic_float::AtomicF64;
 
-use tutti_rt::{AtomicCell, CappedVec, Collector, ParamCell, atomic_word};
+use tutti_rt::{AtomicCell, AtomicWord, CappedVec, Collector, ParamCell};
 use tutti_units::{Gain, LineRange, Samples, UnitAddr, UnitParam};
 
 use crate::exec::lane::{Progress, declick_between, fade_in, ramp_in};
@@ -83,7 +83,7 @@ use crate::node::param_event::ParamEvent;
 ///
 /// A lane a modulation drives has the param port's own frames, which a fade
 /// does not scale: its fade is over at its first block (a hard step).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, AtomicWord)]
 pub enum EdgeFade {
     /// No fade: the lane's weight moves by its ordinary ramp across a block.
     #[default]
@@ -94,8 +94,6 @@ pub enum EdgeFade {
     /// `0.0`, and the edge leaves the spec once it has.
     Out,
 }
-
-atomic_word!(EdgeFade { None, In, Out });
 
 /// What the spec holds of an edge's gain lane: the `source` that drives it.
 ///

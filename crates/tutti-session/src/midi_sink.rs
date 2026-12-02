@@ -58,16 +58,6 @@ pub struct MidiSink {
 }
 
 impl MidiSink {
-    /// The sink's output node: the node to wire to. What is wired to its event
-    /// input (`Graph::set_sources`) is sent to the sink each update, beside the
-    /// session's MIDI clock, which feeds it as a feed of its own
-    /// ([`Feeder::Clock`](crate::Feeder::Clock)) that a host's `set_sources` does
-    /// not replace. The node is in the graph while a handle of the sink lives.
-    #[must_use]
-    pub fn node(&self) -> NodeKey {
-        self.claim.node
-    }
-
     /// What this sink did not get, cumulative: [`lost`](Losses::lost) are events
     /// its node's tap had no room for (1 024 between two updates), and
     /// [`refused`](Losses::refused) those the sink refused or that were
@@ -87,7 +77,7 @@ impl MidiSink {
 
 impl<K: crate::AppKey, C: crate::Clock> Session<K, C> {
     /// A request to open `sink` as an output: wire what it should receive to
-    /// its [`node`](MidiSink::node). Nothing opens until
+    /// the sink (`&sink` ends a wire). Nothing opens until
     /// [`open`](OpenMidiSink::open) is called, and the sink
     /// ends when every clone of the handle is dropped, once the graph has
     /// rendered past the drop ([`update`](Self::update) ends it).
@@ -128,7 +118,7 @@ impl<K: crate::AppKey, C: crate::Clock> OpenMidiSink<'_, K, C> {
     /// Opens the sink: its output node joins the graph (the next
     /// [`update`](Session::update) commits it).
     pub fn open(self) -> MidiSink {
-        self.session.midi().open_sink(self.sink, self.stamping)
+        self.session.midi().open_sink(self.sink, self.stamping).0
     }
 }
 
@@ -157,8 +147,12 @@ pub(crate) struct Sinks {
 
 impl<K: crate::AppKey, F: crate::patch::PatchFloat> crate::Midi<'_, K, F> {
     /// Opens the sink `sink`: its output node joins the graph, fed by the
-    /// session's clock.
-    pub(crate) fn open_sink(&mut self, sink: Arc<dyn MidiOut>, stamping: Stamping) -> MidiSink {
+    /// session's clock. The handle and the node.
+    pub(crate) fn open_sink(
+        &mut self,
+        sink: Arc<dyn MidiOut>,
+        stamping: Stamping,
+    ) -> (MidiSink, NodeKey) {
         self.close_dropped();
         let rate = self.graph.prepared().sample_rate();
         let (node, tap, departure) = self.add_output_node();
@@ -180,7 +174,7 @@ impl<K: crate::AppKey, F: crate::patch::PatchFloat> crate::Midi<'_, K, F> {
             record: Record::default(),
             losses,
         });
-        MidiSink { claim }
+        (MidiSink { claim }, node)
     }
 }
 
@@ -303,5 +297,57 @@ impl SinkPort {
             &mut self.losses,
             timing,
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use tutti_graph::{EventCapacity, EventTapOptions};
+    use tutti_midi_runtime::{MidiOut, Outgoing, Taken};
+
+    use crate::wire_ends::sealed;
+    use crate::{EventWire, InputEnd, Session, SessionEnd, TapEndError};
+
+    struct Nowhere;
+
+    impl MidiOut for Nowhere {
+        fn queue_timed(&self, events: &[Outgoing]) -> Taken {
+            Taken::within(events, events.len())
+        }
+    }
+
+    /// **A tap on a sink's end names the sink while it is open, and fails with the end
+    /// once it has closed.**
+    #[test]
+    fn a_tap_on_a_closed_sink_fails_with_its_end() {
+        let mut s = Session::builder().build().expect("builds");
+        let sink = s.open_midi_sink(Arc::new(Nowhere)).open();
+        let _ = s.update();
+        let end = |sink: &super::MidiSink| -> InputEnd<&'static str, EventWire> {
+            sealed::end::Sealed::end(sink)
+        };
+        let options = || EventTapOptions::new(EventCapacity::of(8));
+        assert!(s.open_event_tap(end(&sink), options()).is_ok());
+
+        let closed = end(&sink);
+        drop(sink);
+        let _ = s.update();
+        let mut block = vec![0.0f32; 1024];
+        for _ in 0..3 {
+            s.render(
+                &mut tutti_buffers::InterleavedMut::new(
+                    &mut block,
+                    tutti_buffers::ChannelLayout::STEREO,
+                )
+                .unwrap(),
+            );
+        }
+        let _ = s.update();
+        assert!(matches!(
+            s.open_event_tap(closed, options()),
+            Err(TapEndError::NoSuchEnd(SessionEnd::MidiSink(_)))
+        ));
     }
 }

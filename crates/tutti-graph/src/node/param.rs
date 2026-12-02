@@ -58,7 +58,7 @@ use crate::model::mode::NodeMix;
 use atomic_float::AtomicF64;
 use std::sync::atomic::Ordering;
 use tutti_buffers::Float;
-use tutti_rt::{Adopt, AtomicCell, Collector, Publisher, Reader, RtScope, atomic_word};
+use tutti_rt::{Adopt, AtomicCell, AtomicWord, Collector, Publisher, Reader, RtScope};
 use tutti_units::{
     ArcDegrees, Azimuth, LineRange, Normalized, ParamAddr, ParamRange, Quantity, Samples, UnitAddr,
     UnitParam,
@@ -910,7 +910,7 @@ impl ParamRanges {
 
 /// Whether a port's lane delivered frames at the end of the last block that
 /// ran it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, AtomicWord)]
 #[repr(u8)]
 enum LaneState {
     /// No lane drives the port and none is fading: its value is the base.
@@ -919,7 +919,6 @@ enum LaneState {
     /// holds the lane's last frame.
     Driven,
 }
-atomic_word!(LaneState { Idle, Driven });
 
 /// A port's lane state and the value it last delivered. "No lane" is the
 /// `Idle` state, never a value, so no value stands for it.

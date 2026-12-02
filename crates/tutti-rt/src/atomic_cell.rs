@@ -1,6 +1,6 @@
 //! [`AtomicCell`]: a value that is one word by its encoding (a mode, a switch
 //! set, a pair of counts), stored whole in one atomic, and
-//! [`atomic_word!`](crate::atomic_word), the encoding of a fieldless enum.
+//! `#[derive(AtomicWord)]`, the encoding of a fieldless enum.
 //!
 //! A cell is stored by its encoding: [`AtomicWord::to_word`] writes the word and
 //! [`AtomicWord::from_word`] reads it back, so a load returns a value one store
@@ -18,7 +18,36 @@ use tutti_units::{
 /// `to_word` and `from_word` are pure and deterministic, so `from_word(to_word(v))`
 /// is `Some(v)` every time, for every `v`. A word no value encodes
 /// reads `None`; an [`AtomicCell`] never holds one, because only `to_word` writes
-/// it. [`atomic_word!`](crate::atomic_word) writes this for a fieldless enum.
+/// it. `#[derive(AtomicWord)]` writes this for a fieldless enum: the word is the
+/// variant's discriminant (explicit discriminants are kept), and a word that is no
+/// variant's discriminant decodes to `None`.
+///
+/// ```
+/// use tutti_rt::AtomicWord;
+///
+/// #[derive(Clone, Copy, Debug, PartialEq, AtomicWord)]
+/// enum Rate { Slow = 1, Fast = 4 }
+///
+/// assert_eq!(Rate::Fast.to_word(), 4);
+/// assert_eq!(Rate::from_word(1), Some(Rate::Slow));
+/// assert_eq!(Rate::from_word(2), None);
+/// ```
+///
+/// A type that is not a fieldless enum does not derive it:
+///
+/// ```compile_fail
+/// use tutti_rt::AtomicWord;
+///
+/// #[derive(Clone, Copy, AtomicWord)]
+/// struct Pair { a: u8 }
+/// ```
+///
+/// ```compile_fail
+/// use tutti_rt::AtomicWord;
+///
+/// #[derive(Clone, Copy, AtomicWord)]
+/// enum Mode { Off, On(u8) }
+/// ```
 pub trait AtomicWord: Copy {
     /// The word that encodes `self`.
     fn to_word(self) -> u64;
@@ -41,12 +70,10 @@ pub trait AtomicWord: Copy {
 /// refuses and `load` has no failing path to handle on the audio thread.
 ///
 /// ```
-/// use tutti_rt::{AtomicCell, atomic_word};
+/// use tutti_rt::{AtomicCell, AtomicWord};
 ///
-/// #[derive(Clone, Copy, Debug, PartialEq)]
-/// #[repr(u8)]
+/// #[derive(Clone, Copy, Debug, PartialEq, AtomicWord)]
 /// enum Mode { Off, On }
-/// atomic_word!(Mode { Off, On });
 ///
 /// let mode = AtomicCell::new(Mode::Off);
 /// mode.store(Mode::On);
@@ -261,47 +288,6 @@ impl<T: AtomicWord + std::fmt::Debug> std::fmt::Debug for AtomicCell<T> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_tuple("AtomicCell").field(&self.load()).finish()
     }
-}
-
-/// Writes [`AtomicWord`] for a fieldless enum: the word is the variant's
-/// discriminant, and a word that is no listed variant's discriminant decodes
-/// to `None`.
-///
-/// Every variant is listed once; the match that encodes is exhaustive, so a
-/// variant left out does not compile.
-///
-/// ```
-/// use tutti_rt::{AtomicWord, atomic_word};
-///
-/// #[derive(Clone, Copy, Debug, PartialEq)]
-/// #[repr(u8)]
-/// enum Rate { Slow = 1, Fast = 4 }
-/// atomic_word!(Rate { Slow, Fast });
-///
-/// assert_eq!(Rate::Fast.to_word(), 4);
-/// assert_eq!(Rate::from_word(1), Some(Rate::Slow));
-/// assert_eq!(Rate::from_word(2), None);
-/// ```
-#[macro_export]
-macro_rules! atomic_word {
-    ($ty:ty { $($variant:ident),+ $(,)? }) => {
-        impl $crate::AtomicWord for $ty {
-            fn to_word(self) -> u64 {
-                match self {
-                    $(<$ty>::$variant => <$ty>::$variant as u64,)+
-                }
-            }
-
-            fn from_word(word: u64) -> Option<Self> {
-                $(
-                    if word == <$ty>::$variant as u64 {
-                        return Some(<$ty>::$variant);
-                    }
-                )+
-                None
-            }
-        }
-    };
 }
 
 #[cfg(all(test, not(loom)))]

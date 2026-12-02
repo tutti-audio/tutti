@@ -130,7 +130,7 @@ pub(crate) struct Options {
     #[cfg(feature = "midi")]
     pub(crate) mpe_mode: tutti_midi_protocol::MpeMode,
     #[cfg(feature = "midi")]
-    midi_ports: tutti_midi_runtime::MidiInputPorts,
+    pub(crate) midi_ports: tutti_midi_runtime::MidiInputPorts,
     unresolved_warning: std::time::Duration,
     pub(crate) plugins: crate::session::parts::PluginOptions,
 }
@@ -241,12 +241,10 @@ pub(crate) struct Parts<F: Float> {
     pub(crate) bells: tutti_rt::Bells,
     /// The thread that drives `executor`; the session's background work takes it over in `session()`.
     background: crate::background::Running,
-    graph: Graph<F>,
+    pub(crate) graph: Graph<F>,
     transport: Transport,
     click: NodeKey,
     click_settings: Arc<ClickSettings>,
-    #[cfg(feature = "midi")]
-    pub(crate) midi: Option<crate::MidiNodes>,
     #[cfg(feature = "midi-hardware")]
     /// The OS MIDI layer, shared with the MIDI-CI task that drives it.
     pub(crate) midi_io: Option<(Arc<crate::midi_link::MidiLink>, tutti_platform::Task<()>)>,
@@ -923,26 +921,6 @@ impl<C: Clock> SessionBuilder<C> {
             &click_settings,
         ))));
 
-        // The engine's MIDI as graph nodes: the sync node (sends nothing until a
-        // host sets its messages). An input port's input node and an output's
-        // node are made when their ports open, and the sync node feeds
-        // each output.
-        #[cfg(feature = "midi")]
-        let midi = {
-            let sync = graph.add(tutti_midi_runtime::SyncOut::from(
-                tutti_midi_runtime::SyncOutConfig::new(tutti_ump::MidiGroup::FIRST),
-            ));
-            let sync_controls = graph
-                .controls(&sync)
-                .cloned()
-                .expect("the sync node was added a moment ago");
-            Some(crate::MidiNodes {
-                input_ports: self.opts.midi_ports,
-                sync: sync.erase(),
-                sync_controls,
-            })
-        };
-
         Ok(Parts {
             executor,
             bells,
@@ -951,8 +929,6 @@ impl<C: Clock> SessionBuilder<C> {
             transport,
             click: click.erase(),
             click_settings,
-            #[cfg(feature = "midi")]
-            midi,
             #[cfg(feature = "midi-hardware")]
             midi_io,
             #[cfg(feature = "midi-hardware")]
