@@ -1,8 +1,9 @@
 //! The compensation figures a session publishes (the pre-roll table and the
 //! total latency): a graph where nothing reports latency has none. The figures
-//! of main output channels fed by hand (what a commit sends is what is
-//! published, a re-prepare republishes once it resumes, removing the latent
-//! node shrinks them) are pinned in `session::wiring_tests`.
+//! of main output channels fed by hand are pinned by the unit tests of
+//! `session::graph_tests` (a latent branch's total and table, published before
+//! the first block) and `session::hand_wired_tests` (a re-rate republishes
+//! them with the plan).
 
 use tutti_buffers::ChannelLayout;
 use tutti_graph::ForkByClone;
