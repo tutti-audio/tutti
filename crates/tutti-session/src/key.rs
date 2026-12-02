@@ -21,11 +21,21 @@ use tutti_buffers::Float;
 use tutti_graph::{BusOutputPort, EdgeId, EventInputPort, EventOutputPort, NodeBus, NodeKey};
 use tutti_units::Gain;
 
+use crate::patch::{ChannelEnds, Owner, WireEnds};
 use crate::{ConnectError, DeclarationError, Graph};
 
 mod sealed {
     pub trait Sealed {}
+
+    /// Where a channel wire leaves from: a channel of a node's strip, or of
+    /// an instrument's own node (its sends, which have no strip).
+    #[derive(Clone, Copy, Debug)]
+    pub enum ChannelStart {
+        Strip(usize),
+        Node(usize),
+    }
 }
+pub(crate) use sealed::ChannelStart;
 use sealed::Sealed;
 
 /// A node's key, with the node's type: the handle [`Graph::add`] returns.
@@ -330,6 +340,15 @@ pub trait Wire: Sealed {
     type Out: Copy;
     #[doc(hidden)]
     type In: Copy;
+    /// Where a declared wire of this kind leaves from, at its start's node.
+    #[doc(hidden)]
+    type Start: Copy + fmt::Debug;
+    /// Where a declared wire of this kind arrives, at its end's node.
+    #[doc(hidden)]
+    type End: Copy + fmt::Debug;
+    /// The declared wire between a start and an end.
+    #[doc(hidden)]
+    fn join<K>(source: Owner<K>, from: Self::Start, sink: Owner<K>, to: Self::End) -> WireEnds<K>;
     #[doc(hidden)]
     fn connect<F: Float>(
         graph: &mut Graph<F>,
@@ -446,6 +465,20 @@ impl Sealed for EventInputPort {}
 impl Wire for ChannelWire {
     type Out = OutputPort;
     type In = InputPort;
+    type Start = ChannelStart;
+    type End = usize;
+    fn join<K>(source: Owner<K>, from: ChannelStart, sink: Owner<K>, input: usize) -> WireEnds<K> {
+        let ends = |output| ChannelEnds {
+            source,
+            output,
+            sink,
+            input,
+        };
+        match from {
+            ChannelStart::Strip(output) => WireEnds::Channel(ends(output)),
+            ChannelStart::Node(output) => WireEnds::InstrumentNode(ends(output)),
+        }
+    }
     fn connect<F: Float>(
         graph: &mut Graph<F>,
         from: OutputPort,
@@ -477,6 +510,11 @@ impl Wire for ChannelWire {
 impl Wire for MainBusWire {
     type Out = NodeKey;
     type In = MainSink;
+    type Start = ();
+    type End = ();
+    fn join<K>(source: Owner<K>, (): (), sink: Owner<K>, (): ()) -> WireEnds<K> {
+        WireEnds::Main(source, sink)
+    }
     fn connect<F: Float>(
         graph: &mut Graph<F>,
         from: NodeKey,
@@ -518,6 +556,11 @@ impl Wire for MainBusWire {
 impl Wire for BusWire {
     type Out = BusOutputPort;
     type In = BusInputPort;
+    type Start = u8;
+    type End = u8;
+    fn join<K>(source: Owner<K>, output: u8, sink: Owner<K>, input: u8) -> WireEnds<K> {
+        WireEnds::Bus(source, output, sink, input)
+    }
     fn connect<F: Float>(
         graph: &mut Graph<F>,
         from: BusOutputPort,
@@ -548,6 +591,11 @@ impl Wire for BusWire {
 impl Wire for EventWire {
     type Out = EventOutputPort;
     type In = EventInputPort;
+    type Start = u16;
+    type End = u16;
+    fn join<K>(source: Owner<K>, output: u16, sink: Owner<K>, input: u16) -> WireEnds<K> {
+        WireEnds::Event(source, output, sink, input)
+    }
     fn connect<F: Float>(
         graph: &mut Graph<F>,
         from: EventOutputPort,
