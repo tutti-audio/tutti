@@ -4,11 +4,12 @@
 //! the session's verbs like a node's param.
 
 use std::any::{Any, TypeId};
+use std::collections::BTreeSet;
 use std::marker::PhantomData;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
-use tutti_graph::{ErasedPublished, ErasedSetting, NodeKey, SettingCell};
+use tutti_graph::{ErasedPublished, ErasedSetting, Initials, NodeKey, SettingCell};
 use tutti_music::MeterMap;
 use tutti_nodes::{ClickLevel, ClickSettings, MetronomeMode};
 use tutti_rt::{AtomicCell, AtomicWord, Mutex};
@@ -17,7 +18,7 @@ use tutti_timeline::{LoopEdit, LoopRegion, ProjectMeter, Transport, TransportSet
 use tutti_units::{Amplitude, At, SettingKind};
 
 use super::error::SetRefusal;
-use super::saved::capture;
+use super::saved::{capture, published_slot};
 use super::state::Params;
 use super::target::{AnyAssign, Modulatable, Target, TargetId, sealed, target_builders};
 use tutti_modulation::{RouteKey, SignalKey, TargetKey, TimeKey};
@@ -230,21 +231,60 @@ pub(crate) struct Erased {
     stage: Option<Arc<dyn Stage>>,
     /// The assignment of the value now, made from the cell's value type.
     capture: fn(SlotId, &(dyn Any + Send + Sync)) -> AnyAssign,
-    /// The value the slot held when it was registered: its declaration's
-    /// initial, which a replace compares ([`Erased::seed_from`]).
-    initial: Box<dyn Any + Send + Sync>,
     /// [`Erased::seed_from`], made from the cell's value type.
-    carry: fn(Parts<'_>, Parts<'_>),
+    carry: fn(&(dyn Any + Send + Sync), &(dyn Any + Send + Sync)),
+}
+
+/// The slots of a node whose declaration a replace changed: each takes the
+/// incoming node's declared value, where every other slot of the node keeps
+/// what the outgoing node was set to ([`Erased::seed_from`]). The default
+/// changes none.
+#[derive(Debug, Default)]
+pub(crate) struct Redeclared(BTreeSet<SlotId>);
+
+impl FromIterator<SlotId> for Redeclared {
+    fn from_iter<I: IntoIterator<Item = SlotId>>(ids: I) -> Self {
+        Self(ids.into_iter().collect())
+    }
+}
+
+impl Redeclared {
+    /// The slots of the node at `node` whose declaration `new` changes from
+    /// `old`'s: a setting or a published value that one lists and the other
+    /// does not, or lists at another value. A slot neither lists is as the
+    /// node made it and is not redeclared.
+    pub(crate) fn between(node: NodeKey, old: &Initials, new: &Initials) -> Self {
+        let settings = old
+            .settings()
+            .iter()
+            .chain(new.settings())
+            .filter(|given| !old.settings().contains(given) || !new.settings().contains(given))
+            .map(|&(kind, _)| SlotId::Setting(node, kind));
+        let published = old
+            .published_values()
+            .iter()
+            .chain(new.published_values())
+            .filter(|given| {
+                !old.published_values().contains(given) || !new.published_values().contains(given)
+            })
+            .filter_map(|initial| published_slot(node, initial));
+        settings.chain(published).collect()
+    }
+
+    /// Whether the replace changed `id`'s declaration.
+    pub(super) fn holds(&self, id: SlotId) -> bool {
+        self.0.contains(&id)
+    }
 }
 
 impl Erased {
     /// Carries `old`'s value into this slot, when both hold the same value
-    /// type, both were registered at one initial value and this slot accepts
-    /// it: the node a replace puts in keeps what the outgoing node was set
-    /// to, and takes a declaration that changed. Control side, under the
-    /// value lock; a published value is staged, as a write is.
+    /// type and this slot accepts it: the node a replace puts in keeps what
+    /// the outgoing node was set to. The caller leaves out a slot whose
+    /// declaration changed ([`Redeclared`]). Control side, under the value
+    /// lock; a published value is staged, as a write is.
     pub(super) fn seed_from(&self, old: &Self) {
-        (self.carry)((&*self.cell, &*self.initial), (&*old.cell, &*old.initial));
+        (self.carry)(&*self.cell, &*old.cell);
     }
 
     /// The assignment of the value `id` holds now.
@@ -264,7 +304,6 @@ impl std::fmt::Debug for Erased {
 /// An atomic slot: its writes land at once.
 pub(crate) fn erase<V: Clone + PartialEq + Send + Sync + 'static>(slot: SlotCell<V>) -> Erased {
     Erased {
-        initial: Box::new(slot.load()),
         cell: Box::new(slot),
         stage: None,
         capture: capture::<V>,
@@ -272,24 +311,19 @@ pub(crate) fn erase<V: Clone + PartialEq + Send + Sync + 'static>(slot: SlotCell
     }
 }
 
-/// A slot's cell and its initial value, each behind `Any`: what
-/// [`Erased::seed_from`] compares and carries.
-type Parts<'a> = (&'a (dyn Any + Send + Sync), &'a (dyn Any + Send + Sync));
-
 /// [`Erased::seed_from`] for the value type `V`.
-fn carry<V: Clone + PartialEq + Send + Sync + 'static>(new: Parts<'_>, old: Parts<'_>) {
+fn carry<V: Clone + Send + Sync + 'static>(
+    new: &(dyn Any + Send + Sync),
+    old: &(dyn Any + Send + Sync),
+) {
     let (Some(to), Some(from)) = (
-        new.0.downcast_ref::<SlotCell<V>>(),
-        old.0.downcast_ref::<SlotCell<V>>(),
+        new.downcast_ref::<SlotCell<V>>(),
+        old.downcast_ref::<SlotCell<V>>(),
     ) else {
         return;
     };
-    let same_declaration = matches!(
-        (new.1.downcast_ref::<V>(), old.1.downcast_ref::<V>()),
-        (Some(a), Some(b)) if a == b
-    );
     let live = from.load();
-    if same_declaration && to.check(&live).is_ok() {
+    if to.check(&live).is_ok() {
         to.store(&live);
     }
 }
@@ -300,7 +334,6 @@ pub(crate) fn erase_staged<V: Clone + PartialEq + Send + Sync + 'static, S: Slot
     slot: Arc<S>,
 ) -> Erased {
     Erased {
-        initial: Box::new(slot.load()),
         cell: Box::new(Arc::clone(&slot) as SlotCell<V>),
         stage: Some(slot),
         capture: capture::<V>,

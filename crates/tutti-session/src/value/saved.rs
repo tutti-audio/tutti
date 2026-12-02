@@ -334,6 +334,22 @@ pub(crate) fn declared_setting(
     .erase()
 }
 
+/// The slot of the published value of `node` of `initial`'s kind: `None` when
+/// the session addresses no such kind.
+#[cfg_attr(
+    not(any(feature = "midi", feature = "sampler")),
+    allow(unused_variables, reason = "no kind is addressed without a feature")
+)]
+pub(crate) fn published_slot(
+    node: NodeKey,
+    initial: &tutti_graph::PublishedInitial,
+) -> Option<SlotId> {
+    published_kinds!(K, id => {
+        initial.value::<K>()?;
+        Some(id(node))
+    })
+}
+
 /// The assignment of `initial` to the published value of `node` of its kind:
 /// `None` when the session addresses no such kind.
 #[cfg_attr(

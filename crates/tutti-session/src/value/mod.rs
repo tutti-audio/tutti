@@ -89,6 +89,7 @@ pub(crate) use saved::{declared_param, declared_published, declared_setting};
 pub use slot::MidiPolicyTarget;
 #[cfg(feature = "midi-hardware")]
 pub use slot::Mpe11Target;
+pub(crate) use slot::Redeclared;
 pub(crate) use slot::{
     Cell, ClickVolumeSlot, DepthKey, LoopCell, PublishedSlot, SettingSlot, SettingWord, ShapeKey,
     SlotCell, SlotId, SourceRef, TempoCell, WordSlot,

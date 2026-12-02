@@ -784,6 +784,41 @@ fn the_update_frees_the_slots_a_graph_pool_retired() {
     );
 }
 
+/// **A pool declared with a row frees its table once a patch declares it
+/// empty**: the first declaration's table is the node's own and nothing else
+/// keeps it, so after the update that publishes the empty table and the
+/// sweeps that follow, the row's wave is back to the test's own count.
+#[cfg(feature = "sampler")]
+#[test]
+fn a_pool_declared_with_a_row_frees_its_table_once_declared_empty() {
+    use tutti_session::{Mention, NodeDecl, WireStart};
+    let mut s = session(2);
+    let wave = ramp_wave(4096);
+    let declare = |config| {
+        (
+            NodeDecl::new("pool", config),
+            Mention::new("pool").connect(MainOutput).unfaded(),
+        )
+    };
+    s.patch(declare(ramp_pool(&wave, tutti_units::Amplitude::new(0.5))))
+        .expect("the patch applies");
+    let _ = s.update();
+    s.play().expect("room");
+    let _ = left_block(&mut s, 64);
+    assert!(Arc::strong_count(&wave) > 1, "the table holds the wave");
+
+    s.patch(declare(empty_pool())).expect("the patch applies");
+    for _ in 0..6 {
+        let _ = s.update();
+        let _ = left_block(&mut s, 64);
+    }
+    assert_eq!(
+        Arc::strong_count(&wave),
+        1,
+        "no slot keeps the first declaration's table"
+    );
+}
+
 /// **A pool the graph holds hears the table a patch declares**: a pool of one
 /// placed row of the ramp `(k + 1) / 4096` at gain 0.5 renders `0.5 * ramp`;
 /// the patch that declares the same row at gain 0.25 is written as the pool's
