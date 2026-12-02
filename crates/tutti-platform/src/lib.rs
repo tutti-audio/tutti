@@ -4,13 +4,14 @@
 //!
 //! The code that differs by operating system or architecture, in one crate at the
 //! bottom of tutti, so that every crate above it builds on every target. It names no
-//! tutti crate; its dependencies are `std`, `async-executor`, `async-task`, `web-time` and the OS
+//! tutti crate; its dependencies are `std`, `async-executor`, `async-task` and the OS
 //! bindings (`libc` on Unix, `windows` on Windows, `thread-priority` everywhere but the
-//! web, `wasm-bindgen-futures` and `gloo-timers` on it).
+//! web, `web-time`, `wasm-bindgen-futures` and `gloo-timers` on it).
 //!
-//! - [`Instant`] and [`SystemTime`] — std's types on a native target (the same
-//!   type, so an app's own `Instant` keeps working), `performance.now()` and
-//!   `Date.now()` on the web. `Duration` stays `std::time::Duration`.
+//! - [`Instant`] — a point on the monotonic clock, std's on a native target and
+//!   `performance.now()` on the web, where std's `Instant::now` panics. It is a tutti
+//!   type with std's arithmetic and no conversion to or from std's. `Duration` stays
+//!   `std::time::Duration`; tutti has no wall clock.
 //! - [`monotonic_ns`] / [`sleep_until_ns`] / [`instant_of_monotonic_ns`] /
 //!   [`monotonic_ns_of`] — the OS monotonic clock, in nanoseconds, a sleep until an
 //!   absolute deadline on it (it returns at once on the web, which cannot block),
@@ -95,6 +96,7 @@ mod denormals;
 // A loom build leaves the executor out (see the manifest).
 #[cfg(not(loom))]
 mod executor;
+mod instant;
 mod main_thread;
 mod priority;
 mod sleep;
@@ -108,8 +110,8 @@ pub use clock::{instant_of_monotonic_ns, monotonic_ns, monotonic_ns_of};
 pub use denormals::with_no_denormals;
 #[cfg(not(loom))]
 pub use executor::*;
+pub use instant::Instant;
 pub use main_thread::MainThreadMarker;
 pub use priority::{PriorityOutcome, PriorityRequest, Scheduling, request_priority};
 pub use sleep::sleep_until_ns;
 pub use thread::{Panicked, StopToken, ThreadHandle, panic_message, spawn_named};
-pub use web_time::{Instant, SystemTime};
