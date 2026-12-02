@@ -77,12 +77,12 @@ yet placed.
 | `audioMasterUpdateDisplay` | `services` | | **Missing** (`aeffectx.h`: "no arguments") |
 | `effGetMidiProgramName`, `effGetMidiProgramCategory`, `effGetCurrentMidiProgram`, `effHasMidiProgramsChanged` | `notes` | | **Missing** (`aeffectx.h`: "number of used programs, 0 if unsupported"); `effGetMidiKeyName` is **Missing** in `notes` §5 |
 | `effClose`, `effEditClose` | `life`, `editor` | | **Missing** (`aeffect.h`: "no arguments"); no mapping row names the VST2 call (`appendix-c-vst2-opcodes.md`) |
-| `effGetProgramName`, `effSetProgramName` | `state` | | **Missing** (`aeffect.h`: "[ptr]: char* with new program name, limited to #kVstMaxProgNameLen") |
+| `effGetProgramName`, `effSetProgramName` | `state` | | **Missing** (`aeffect.h`: "[ptr]: char buffer for current program name, limited to #kVstMaxProgNameLen" and "[ptr]: char* with new program name, limited to #kVstMaxProgNameLen") |
 | `effGetEffectName`, `effGetVendorString`, `effGetProductString`, `effGetVendorVersion`, `effVendorSpecific` | `load` | | **Missing** (`aeffectx.h`: "buffer for effect name, limited to #kVstMaxEffectNameLen" and the like); `effVendorSpecific`: "no definition, vendor specific handling" |
 | `effSetEditKnobMode` | `editor` | | **Missing** (`aeffectx.h`: "knob mode 0: circular, 1: circular relativ, 2: linear") |
 | `effOfflineNotify`, `effOfflinePrepare`, `effOfflineRun`, `audioMasterOfflineStart`, `audioMasterOfflineRead`, `audioMasterOfflineWrite`, `audioMasterOfflineGetCurrentPass`, `audioMasterOfflineGetCurrentMetaPass` | `services` | | **Missing** (`aeffectx.h`: `VstOfflineTask`, `VstAudioFile`) |
 | `effProcessVarIo` | `processing` | | **Missing** (`aeffectx.h`: "[ptr]: #VstVariableIo*") |
-| `audioMasterVendorSpecific` | `services` | | **Missing** (`aeffectx.h`: "char buffer for vendor string, limited to #kVstMaxVendorStrLen" and the like) |
+| `audioMasterVendorSpecific` | `services` | | **Missing** (`aeffectx.h`: "no definition, vendor specific handling") |
 
 ## Steinberg base interfaces and tests
 
