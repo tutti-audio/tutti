@@ -416,8 +416,8 @@ impl CommandQueueAudio {
     }
 
     /// Hands the pending list back to the schedule, commands and credits
-    /// together, for the next audio side. Idempotent; moves nothing and
-    /// allocates nothing.
+    /// together, for the next audio side. Idempotent; the list moves, so no
+    /// allocation.
     pub(crate) fn hand_back(&mut self) {
         self.pending.hand_back();
     }
