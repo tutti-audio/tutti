@@ -72,16 +72,8 @@ fn a_placed_voice_starts_on_its_beat_at_its_gain() {
     assert!(after > 0.0, "audible from the beat");
     let first = out.iter().position(|&x| x != 0.0).expect("it plays") / 2;
     assert_eq!(first, 24_000, "on the frame of beat 1");
-    // The gain is a scalar on the wave's level: half of the unscaled.
-    let mut full = offline_48k();
-    let whole = declare(&mut full, 1.0, 1.0, ChannelLayout::STEREO);
-    wire(&mut full, whole);
-    let _ = full.update();
-    let unscaled = run(&mut full, 40_000)[2 * 24_000 + 2];
-    assert!(
-        (after - unscaled * 0.5).abs() < 1e-6,
-        "{after} vs {unscaled}"
-    );
+    // The gain is a scalar on the wave's constant level of 0.5.
+    assert!((after - 0.25).abs() < 1e-6, "{after}");
 }
 
 /// **A placed voice is as wide as its config's width**: a mono wave placed at mono is a
