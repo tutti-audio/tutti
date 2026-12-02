@@ -70,8 +70,8 @@ impl TempoWalk {
     }
 
     /// Find `clock`'s current beat on `map`'s timeline and take the tempo in
-    /// force there, leaving the clock's beat as it is: after a seek, a loop
-    /// wrap, a rate change or a map swap. `true` when the tempo moved.
+    /// force there, leaving the clock's beat as it is: after a seek, a rate
+    /// change or a map swap. `true` when the tempo moved.
     ///
     /// The playhead snaps to the map's frame grid: the next cell boundary seats
     /// the clock on the map's beat there.
