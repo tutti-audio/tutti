@@ -26,7 +26,7 @@ use tutti_engine::StreamLatency;
 use tutti_graph::{HostValues, Initials, InletNode, InletRing, NodeKey, Shape};
 use tutti_platform::Executor;
 use tutti_rt::Mutex;
-use tutti_units::{Amplitude, SampleRate, Samples, Seconds};
+use tutti_units::{SampleRate, Samples, Seconds};
 
 use crate::graph::{ReplaceRefused, Replacement, Split};
 use crate::patch::{
@@ -534,10 +534,6 @@ impl<F: PatchFloat> Declared<Graph<F>> for Capture<F> {
         Initials::default()
     }
 
-    fn played(&self) -> Option<Amplitude> {
-        None
-    }
-
     fn build(&self, _: &HostValues, _: SampleRate) -> Built {
         Built {
             node: Box::new(()),
@@ -610,6 +606,7 @@ impl<K, F: PatchFloat> IntoPatch<K, Graph<F>> for InputDecl<K, F> {
             crate::patch::Declaration {
                 body: crate::patch::Body::Node(Box::new(self.capture)),
                 fading: Fading::default(),
+                played: None,
             },
         ));
     }

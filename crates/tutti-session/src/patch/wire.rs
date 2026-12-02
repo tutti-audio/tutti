@@ -130,6 +130,17 @@ impl<K> WireEnds<K> {
         }
     }
 
+    /// The key whose strip the wire leaves from when that key is played: the
+    /// source of a main, channel or bus wire. An instrument's own node
+    /// (`InstrumentNode`) and an event output leave from the node.
+    pub(crate) fn strip_source(&self) -> Option<&K> {
+        match self {
+            Self::Main(from, _) | Self::Bus(from, ..) => from.app(),
+            Self::Channel(ends) => ends.source.app(),
+            Self::InstrumentNode(_) | Self::Event(..) => None,
+        }
+    }
+
     /// The channel ends, when the wire joins channels.
     pub(crate) fn channel(&self) -> Option<&ChannelEnds<K>> {
         match self {

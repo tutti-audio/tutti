@@ -219,10 +219,10 @@ pub enum MidiError<K> {
     #[error("the live input of {0:?} has been taken")]
     InputTaken(K),
 
-    /// `Midi::input` was asked for the live input of an instrument made by
-    /// `Session::instrument`: it is played through its
-    /// [`InstrumentHandle`](crate::InstrumentHandle)'s keys.
-    #[error("{0:?} is an instrument: play it through its handle's keys")]
+    /// `Midi::input` was asked for the live input of a declared instrument: it is
+    /// played through the keys [`Session::take_keys`](crate::Session::take_keys)
+    /// lends.
+    #[error("{0:?} is an instrument: play it through its keys")]
     InstrumentKeys(K),
 
     /// `Midi::stop_clip` or `Midi::retarget` named a target with no clip.
@@ -423,17 +423,6 @@ pub enum Error {
     #[cfg(feature = "midi-hardware")]
     #[error("MIDI hardware: {0}")]
     MidiHardware(tutti_midi_hardware::MidiHardwareError),
-
-    /// [`Session::instrument`](crate::Session::instrument) was given a node that
-    /// cannot be played as an instrument.
-    #[cfg(feature = "midi")]
-    #[error("{node:?} is not an instrument: {why}")]
-    NotInstrument {
-        /// The node.
-        node: tutti_graph::NodeKey,
-        /// Why not.
-        why: crate::NotInstrument,
-    },
 
     /// A sampler call or open did not go through ([`SamplerError`](crate::SamplerError)).
     #[cfg(feature = "sampler")]

@@ -186,9 +186,9 @@ impl<K, C> InstrumentDecl<K, C> {
         &self.key
     }
 
-    /// The declaration this makes: the node's config held with the strip's
-    /// volume and `build`, the target's way to build the node with its main
-    /// pair.
+    /// The declaration this makes: the node's config held with `build`, the
+    /// target's way to build the node with its main pair, and the strip's volume
+    /// as the declaration's played value.
     pub(crate) fn declaration<G>(self, build: fn(&C, &HostValues) -> Built) -> (K, Declaration<G>)
     where
         G: Place<C>,
@@ -196,14 +196,12 @@ impl<K, C> InstrumentDecl<K, C> {
     {
         let held = Held {
             config: self.config,
-            played: Some(Played {
-                gain: self.gain,
-                build,
-            }),
+            build: Some(build),
         };
         let declaration = Declaration {
             body: Body::Node(Box::new(held)),
             fading: self.fading,
+            played: Some(self.gain),
         };
         (self.key, declaration)
     }
@@ -502,8 +500,6 @@ pub(crate) trait Declared<G: PatchTarget>: Send {
     /// for its values. `false` for a config of another type.
     fn same_structure(&self, other: &dyn Declared<G>) -> bool;
     fn initials(&self) -> Initials;
-    /// The strip volume of an instrument declaration; `None` for a plain node.
-    fn played(&self) -> Option<Amplitude>;
     /// The node this config makes at the graph's `rate`, built once.
     fn build(&self, host: &HostValues, rate: SampleRate) -> Built;
     /// `built`, this config's node, placed in `target` under `id`.
@@ -520,25 +516,12 @@ pub(crate) trait Declared<G: PatchTarget>: Send {
     ) -> Result<(), G::Refused>;
 }
 
-/// A config held as declared: a plain node's, or an instrument's with what
-/// makes it one.
+/// A config held as declared: a plain node's, or an instrument's with the
+/// target's way to build the node with its main pair (the played value itself
+/// is the declaration's).
 struct Held<C> {
     config: C,
-    played: Option<Played<C>>,
-}
-
-/// An instrument declaration's part of a held config: its strip's volume, and
-/// the target's way to build the node with its main pair.
-#[cfg_attr(
-    not(feature = "midi"),
-    allow(
-        dead_code,
-        reason = "only an instrument declaration, behind `midi`, makes one"
-    )
-)]
-struct Played<C> {
-    gain: Amplitude,
-    build: fn(&C, &HostValues) -> Built,
+    build: Option<fn(&C, &HostValues) -> Built>,
 }
 
 impl<G, C> Declared<G> for Held<C>
@@ -569,13 +552,9 @@ where
         G::initials(&self.config)
     }
 
-    fn played(&self) -> Option<Amplitude> {
-        self.played.as_ref().map(|played| played.gain)
-    }
-
     fn build(&self, host: &HostValues, rate: SampleRate) -> Built {
-        match &self.played {
-            Some(played) => (played.build)(&self.config, host),
+        match self.build {
+            Some(build) => build(&self.config, host),
             None => G::build(&self.config, host, rate),
         }
     }
@@ -600,6 +579,9 @@ where
 pub(crate) struct Declaration<G: PatchTarget> {
     pub(crate) body: Body<G>,
     pub(crate) fading: Fading,
+    /// The strip volume of a key played by an event queue and heard through a
+    /// strip, whatever its body is; `None` for a key no queue plays.
+    pub(crate) played: Option<Amplitude>,
 }
 
 /// What a declaration is a node of. A `match` over it sits in the plan and the
@@ -674,6 +656,7 @@ pub struct PluginDecl<K> {
     key: K,
     loaded: crate::LoadedPlugin,
     initials: Vec<(ParamId, Normalized)>,
+    played: Option<Amplitude>,
 }
 
 #[cfg(feature = "plugin")]
@@ -684,7 +667,44 @@ impl<K> PluginDecl<K> {
             key,
             loaded,
             initials: Vec::new(),
+            played: None,
         }
+    }
+
+    /// Plays the plugin as an instrument: the session makes an event queue
+    /// wired to its event input, whose keys
+    /// [`Session::take_keys`](crate::Session::take_keys) lends, and a bus strip
+    /// after its main output bus (its first two channels), at unity unless
+    /// [`initial_gain`](Self::initial_gain) says otherwise. A wire that names
+    /// the key leaves from the strip, as an [`InstrumentDecl`]'s does.
+    ///
+    /// A patch that declares the same plugin again with or without this adds or
+    /// takes out the queue and the strip and leaves the plugin's node as it is;
+    /// a take-out runs over the graph's declick. A plugin whose format does not
+    /// declare it an instrument, or whose main output bus is narrower than two
+    /// channels, refuses the patch
+    /// ([`PluginPatchError::NotInstrument`](crate::PluginPatchError::NotInstrument),
+    /// [`NoMainPair`](crate::PluginPatchError::NoMainPair)). The keys play in
+    /// the live graph and are not part of a bounce, as
+    /// [`InstrumentDecl`]'s are not.
+    #[cfg(feature = "midi")]
+    pub fn instrument(mut self) -> Self {
+        self.played.get_or_insert(Amplitude::UNITY);
+        self
+    }
+
+    /// Plays the plugin as an instrument ([`instrument`](Self::instrument)) with
+    /// its strip's volume at `gain`: a value, so a patch that declares another
+    /// writes it to the running strip.
+    #[cfg(feature = "midi")]
+    pub fn initial_gain(mut self, gain: Amplitude) -> Self {
+        self.played = Some(gain);
+        self
+    }
+
+    /// The key the plugin is declared under.
+    pub(crate) fn key(&self) -> &K {
+        &self.key
     }
 
     /// Declares the parameter `id` at `value`: written to the plugin when the
@@ -724,6 +744,7 @@ impl<K> PluginDecl<K> {
         let declaration = Declaration {
             body: Body::Plugin(held),
             fading: Fading::Declick,
+            played: self.played,
         };
         (self.key, declaration)
     }
@@ -735,6 +756,7 @@ impl<K: fmt::Debug> fmt::Debug for PluginDecl<K> {
         f.debug_struct("PluginDecl")
             .field("key", &self.key)
             .field("initials", &self.initials)
+            .field("played", &self.played)
             .finish_non_exhaustive()
     }
 }
@@ -830,9 +852,10 @@ where
             Declaration {
                 body: Body::Node(Box::new(Held {
                     config: self.config,
-                    played: None,
+                    build: None,
                 })),
                 fading: self.fading,
+                played: None,
             },
         ));
     }

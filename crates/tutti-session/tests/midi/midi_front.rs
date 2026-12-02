@@ -146,10 +146,12 @@ fn a_take_of_an_instrument_records_what_its_handle_plays() {
     );
 }
 
-/// **An instrument has one live input, its handle's**: asking `Midi::input`
-/// for a second is refused by name, and nothing is opened.
+/// **An instrument has one set of keys, its queue's**: asking `Midi::input` for
+/// a second is refused by name, and nothing is opened. (A node whose live input
+/// has handed out its keys is not played as an instrument: a declaration that
+/// plays it is another node.)
 #[test]
-fn an_instrument_has_its_handles_keys_and_no_second_live_input() {
+fn an_instrument_has_its_queues_keys_and_no_second_live_input() {
     let mut s = offline();
     s.patch(InstrumentDecl::new("synth", ProbeConfig))
         .expect("an instrument");
@@ -164,33 +166,6 @@ fn an_instrument_has_its_handles_keys_and_no_second_live_input() {
             .unwrap()
             .is_empty(),
         "no second inlet was opened"
-    );
-}
-
-/// **A node's keys have one owner, whichever was asked first**: a node whose
-/// live input handed out its keys ([`Midi::input`](tutti_session::Midi::input))
-/// is not made an instrument with a second pair, and an instrument's node
-/// hands out no live keys (the test above). Nothing is opened by the refusal.
-#[test]
-fn a_node_whose_live_input_has_its_keys_is_not_made_an_instrument() {
-    let mut s = offline();
-    s.patch(NodeDecl::new("probe", ProbeConfig))
-        .expect("patches");
-    let key = s.key::<ProbeConfig>(&"probe").expect("declared").erase();
-    let _keys = s.midi().input(&"probe").expect("the live input's keys");
-    assert!(matches!(
-        s.instrument(key),
-        Err(tutti_session::Error::NotInstrument {
-            why: tutti_session::NotInstrument::LiveInput,
-            ..
-        })
-    ));
-    assert!(
-        s.graph_ref()
-            .feed(key, tutti_session::Feeder::Instrument)
-            .unwrap()
-            .is_empty(),
-        "no instrument queue was opened"
     );
 }
 

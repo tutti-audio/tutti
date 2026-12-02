@@ -38,8 +38,6 @@ enum graph::Feeder
 enum graph::ReplaceRefused
 enum graph::observe::MainOutputReader
 enum graph::observe::Reopened
-enum instrument::AnyNode
-enum instrument::NotInstrument
 enum key::MainSink
 enum latency::Start
 enum latency::Trim
@@ -296,14 +294,6 @@ fn input::InputConfig::sample_format
 fn input::InputDecl::new
 fn input::Session::input
 fn input::Session::open_input
-fn instrument::InstrumentHandle::gain
-fn instrument::InstrumentHandle::keys
-fn instrument::InstrumentHandle::keys_mut
-fn instrument::InstrumentHandle::main_outputs
-fn instrument::InstrumentHandle::node
-fn instrument::InstrumentHandle::output
-fn instrument::InstrumentHandle::queue
-fn instrument::Session::instrument
 fn key::BusInputPort::new
 fn key::ChannelEdge::clear_gain
 fn key::ChannelEdge::new
@@ -494,6 +484,8 @@ fn patch::NodeDecl::key
 fn patch::NodeDecl::new
 fn patch::NodeDecl::unfaded
 fn patch::PluginDecl::initial
+fn patch::PluginDecl::initial_gain
+fn patch::PluginDecl::instrument
 fn patch::PluginDecl::new
 fn patch::PluginDecl::param
 fn patch::Section::new
@@ -903,7 +895,6 @@ struct input::Input
 struct input::InputConfig
 struct input::InputDecl
 struct input::OpenedInput
-struct instrument::InstrumentHandle
 struct key::BusInputPort
 struct key::BusWire
 struct key::ChannelEdge

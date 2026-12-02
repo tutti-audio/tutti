@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 
 use thiserror::Error;
 use tutti_graph::{NodeKey, Shape};
-use tutti_plugin_types::{ParamAccess, ParameterInfo};
+use tutti_plugin_types::{ParamAccess, ParameterInfo, PluginRole};
 use tutti_units::{Normalized, ParamId};
 
 use super::section::Kind;
@@ -73,6 +73,26 @@ pub enum PluginPatchError<K> {
         /// The declared parameter.
         id: ParamId,
     },
+    /// The plugin is declared an instrument and its format says it is something
+    /// else.
+    #[error(
+        "the plugin declared under {key:?} is played as an instrument but declares itself {role:?}"
+    )]
+    NotInstrument {
+        /// The key the plugin is declared under.
+        key: K,
+        /// What the plugin's format says it is.
+        role: PluginRole,
+    },
+    /// The plugin is declared an instrument and has no main output bus of two
+    /// channels for a strip to read.
+    #[error(
+        "the plugin declared under {key:?} is played as an instrument but has no main output bus of two channels"
+    )]
+    NoMainPair {
+        /// The key the plugin is declared under.
+        key: K,
+    },
 }
 
 /// A declared plugin is part of a patch over an `f32` graph: a plugin format is
@@ -102,6 +122,40 @@ impl PluginHeld {
     pub(crate) fn is_closed(&self) -> bool {
         self.loaded.is_closed()
     }
+}
+
+/// The first two ports of the main output bus of `shape`: the pair a strip
+/// reads, `None` for a shape with no main output bus or one narrower than two
+/// channels.
+fn main_pair(shape: &Shape) -> Option<[u16; 2]> {
+    let buses = shape.buses_out();
+    let (index, bus) = buses.main_bus()?;
+    if bus.width() < 2 {
+        return None;
+    }
+    let first = u16::try_from(buses.first_port(index)?).ok()?;
+    Some([first, first.checked_add(1)?])
+}
+
+/// The pair a strip reads from a plugin played as an instrument: its main
+/// output bus's first two ports.
+///
+/// # Errors
+///
+/// [`PluginPatchError::NotInstrument`] for a plugin whose format says it is not
+/// one, [`PluginPatchError::NoMainPair`] for a shape with no such bus.
+fn instrument_pair<K: Clone>(
+    key: &K,
+    role: PluginRole,
+    shape: &Shape,
+) -> Result<[u16; 2], PluginPatchError<K>> {
+    if role != PluginRole::Instrument {
+        return Err(PluginPatchError::NotInstrument {
+            key: key.clone(),
+            role,
+        });
+    }
+    main_pair(shape).ok_or_else(|| PluginPatchError::NoMainPair { key: key.clone() })
 }
 
 /// Refuses a declared parameter (an initial, or an end of a route, a range or an
@@ -206,6 +260,9 @@ impl<K: AppKey, C: Clock> Session<K, C> {
                     held.loaded.listed()
                 }
             };
+            if declaration.played.is_some() {
+                self.check_played(key, held, *kind)?;
+            }
             if let Some(listed) = listed {
                 let ids = held
                     .initials
@@ -216,6 +273,32 @@ impl<K: AppKey, C: Clock> Session<K, C> {
             }
         }
         Ok(())
+    }
+
+    /// Refuses a plugin played as an instrument that is not one or has no main
+    /// pair. A plugin a node already holds is read from its record, one still to
+    /// be installed or swapped in from its load.
+    fn check_played(&self, key: &K, held: &PluginHeld, kind: Kind) -> Result<(), PatchError<K>> {
+        let hosted = match kind {
+            Kind::Values => self
+                .declared
+                .nodes
+                .get(key)
+                .and_then(|stored| Some((stored.node, self.graph.plugins.get(&stored.node)?)))
+                .and_then(|(node, hosted)| {
+                    Some((
+                        self.graph.shape(node)?,
+                        hosted.handle.descriptor().class.role(),
+                    ))
+                }),
+            Kind::Add | Kind::Readd | Kind::Swap => held.loaded.shape().zip(held.loaded.role()),
+        };
+        match hosted {
+            Some((shape, role)) => instrument_pair(key, role, &shape)
+                .map(drop)
+                .map_err(PatchError::Plugin),
+            None => Ok(()),
+        }
     }
 
     /// Makes `key`'s node over a plugin match its declaration: installs the
@@ -232,6 +315,7 @@ impl<K: AppKey, C: Clock> Session<K, C> {
             key,
             declaration,
             plan: fate,
+            parts,
             ..
         } = planned;
         let Body::Plugin(declared) = &declaration.body else {
@@ -239,12 +323,15 @@ impl<K: AppKey, C: Clock> Session<K, C> {
         };
         let held = declared.held();
         match fate {
-            Fate::Add(_) => {
+            Fate::Add(shape) => {
                 let node = <C::Float as Sealed>::install_declared(self, declared).erase();
                 self.write_initials(node, &held.initials, writes);
+                if let (Some(parts), Some(main)) = (parts, main_pair(&shape)) {
+                    self.add_parts(kept, key.clone(), node, main, parts);
+                }
                 kept.nodes.insert(key, Stored::new(node, declaration));
             }
-            Fate::Readd(_) => {
+            Fate::Readd(shape) => {
                 // Taking out a node that is gone finds nothing.
                 if let Some(old) = kept.nodes.get(&key) {
                     if let Some(parts) = kept.instruments.remove(&key) {
@@ -254,15 +341,21 @@ impl<K: AppKey, C: Clock> Session<K, C> {
                 }
                 let node = <C::Float as Sealed>::install_declared(self, declared).erase();
                 self.write_initials(node, &held.initials, writes);
+                if let (Some(parts), Some(main)) = (parts, main_pair(&shape)) {
+                    self.add_parts(kept, key.clone(), node, main, parts);
+                }
                 patched.readded.push(key.clone());
                 kept.nodes.insert(key, Stored::new(node, declaration));
             }
-            Fate::Swap(_) => {
+            Fate::Swap(shape) => {
                 let old = kept.nodes.get_mut(&key).expect("a swap has its old node");
                 match <C::Float as Sealed>::swap_declared(self, old.node, declared) {
                     Ok(()) => {
-                        self.write_initials(old.node, &held.initials, writes);
-                        let waits = self.graph.is_parked(old.node);
+                        let (node, was) = (old.node, old.declaration.played);
+                        self.write_initials(node, &held.initials, writes);
+                        let main = main_pair(&shape);
+                        self.keep_parts(kept, &key, node, main, parts, was, &declaration, writes);
+                        let waits = self.graph.is_parked(node);
                         kept.swapped(&key, declaration, waits);
                         patched.rebuilt.push(key);
                     }
@@ -287,7 +380,13 @@ impl<K: AppKey, C: Clock> Session<K, C> {
                     .filter(|(id, value)| before.get(id) != Some(value))
                     .collect();
                 self.write_initials(old.node, &changed, writes);
-                old.declaration = declaration;
+                let (node, was) = (old.node, old.declaration.played);
+                let main = self.graph.shape(node).and_then(|shape| main_pair(&shape));
+                self.keep_parts(kept, &key, node, main, parts, was, &declaration, writes);
+                kept.nodes
+                    .get_mut(&key)
+                    .expect("a kept key has its node")
+                    .declaration = declaration;
             }
         }
     }
@@ -303,5 +402,63 @@ impl<K: AppKey, C: Clock> Session<K, C> {
         if let Some(hosted) = self.graph.plugins.get(&node) {
             hosted.write_initials(node, initials, writes);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use tutti_buffers::{ChannelLayout, ChannelTopology};
+    use tutti_graph::{Bus, BusRole, Buses};
+
+    use super::*;
+
+    fn outputs(list: &[Bus]) -> Shape {
+        Shape::buses(Buses::NONE, Buses::new(list).expect("few buses"))
+    }
+
+    fn bus(channels: u16, role: BusRole) -> Bus {
+        let topology = ChannelTopology::unassigned(ChannelLayout::from(channels)).expect("a width");
+        Bus::new(topology, role)
+    }
+
+    /// The pair is the first two ports of the main output bus, wherever it sits.
+    #[test]
+    fn the_pair_is_the_main_output_buss_first_two_ports() {
+        let main = bus(2, BusRole::Main);
+        let aux = bus(3, BusRole::Aux);
+        assert_eq!(main_pair(&outputs(&[main])), Some([0, 1]));
+        assert_eq!(main_pair(&outputs(&[aux, main])), Some([3, 4]));
+        assert_eq!(
+            main_pair(&outputs(&[aux, bus(6, BusRole::Main)])),
+            Some([3, 4])
+        );
+    }
+
+    /// A main bus narrower than two channels, or no main bus, has no pair.
+    #[test]
+    fn a_main_bus_narrower_than_two_or_missing_is_refused_by_name() {
+        for shape in [
+            outputs(&[bus(1, BusRole::Main)]),
+            outputs(&[bus(2, BusRole::Aux)]),
+            outputs(&[]),
+        ] {
+            assert_eq!(
+                instrument_pair(&"fx", PluginRole::Instrument, &shape),
+                Err(PluginPatchError::NoMainPair { key: "fx" })
+            );
+        }
+    }
+
+    /// A plugin that is not an instrument is refused for its role, before its
+    /// buses are read.
+    #[test]
+    fn a_plugin_that_is_not_an_instrument_is_refused_for_its_role() {
+        assert_eq!(
+            instrument_pair(&"fx", PluginRole::Effect, &outputs(&[])),
+            Err(PluginPatchError::NotInstrument {
+                key: "fx",
+                role: PluginRole::Effect
+            })
+        );
     }
 }

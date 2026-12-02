@@ -893,7 +893,7 @@ pub mod plugin {
 /// a file (`MidiFile`, which is a `StandardMidiFile` or a `ClipFile`; `Track`, `Tick`), a message (`Message`, `Ump`,
 /// `MidiChannel`, `MidiGroup`, `NoteNumber`, `NoteVelocity`, `Voice1`, `SysexAssembler`, `Midi1Parser`), a timed event, the keys
 /// that play an instrument or a live input (`MidiKeys`),
-/// the session's MIDI (`Midi`, `InstrumentHandle`, `InstrumentDecl` and its `LeaseError`), its route rule, events and
+/// the session's MIDI (`Midi`, `InstrumentDecl` and its `LeaseError`), its route rule, events and
 /// errors (`MidiRoutes`, `MidiRouteRule`, `MidiEvent`, `MidiError`), its
 /// followers (`FollowTempo`, `FollowClock`, `FollowMachineControl`), the
 /// sync node that sends the transport (`SyncOut`, `SyncMessages`), a host's own output (`MidiSink`, `OpenMidiSink`, `Stamping`), and under `midi-hardware` a device (`MidiDeviceId`,
@@ -1017,11 +1017,11 @@ pub mod midi {
     pub use tutti_session::MidiError;
     #[cfg(feature = "session")]
     pub use tutti_session::{
-        AnyNode, ClockKind, ClockOffset, FollowClock, FollowKind, FollowMachineControl,
-        FollowTempo, FollowedInput, HeldReader, InstrumentDecl, InstrumentHandle, LeaseError,
-        LoadMidi, LoadReport, LoadedMidi, LoadedTrack, LoadingMidi, Midi, MidiEvent, MidiRouteRule,
-        MidiRoutes, MidiSink, MidiSync, NoCommonTimelineError, NotInstrument, OpenMidiSink,
-        RouteSource, SinkId, Stamping, TrackError, UnfollowCause, Unplayed,
+        ClockKind, ClockOffset, FollowClock, FollowKind, FollowMachineControl, FollowTempo,
+        FollowedInput, HeldReader, InstrumentDecl, LeaseError, LoadMidi, LoadReport, LoadedMidi,
+        LoadedTrack, LoadingMidi, Midi, MidiEvent, MidiRouteRule, MidiRoutes, MidiSink, MidiSync,
+        NoCommonTimelineError, OpenMidiSink, RouteSource, SinkId, Stamping, TrackError,
+        UnfollowCause, Unplayed,
     };
     #[cfg(all(feature = "session", feature = "midi-hardware"))]
     pub use tutti_session::{

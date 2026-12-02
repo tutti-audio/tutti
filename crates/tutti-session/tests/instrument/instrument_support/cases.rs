@@ -15,7 +15,7 @@ use tutti_timeline::{OfflineTimeline, OfflineTimelineConfig};
 use tutti_units::{Amplitude, At, Frame, SampleRate, Tail};
 
 use super::midi::*;
-use super::rig::{BLOCK, Played, Rig};
+use super::rig::{BLOCK, Rig};
 use crate::bounced::{bounced, first_frames};
 use tutti_ump::{Message, NoteNumber, NoteVelocity, Ump, Voice2};
 
@@ -204,38 +204,6 @@ fn judgeable<S: Subject>(what: &str, mut attempt: impl FnMut() -> Judged) {
 
 const STAMP: usize = 1_037;
 const OFF: usize = 6_011;
-
-/// **Only an instrument is one**: a node with no event input, and one with
-/// no stereo pair, are refused with the reason. (A hosted plugin that declares
-/// itself an effect is refused in `tests/plugin/plugin.rs`: it needs a plugin.)
-pub(crate) fn only_an_instrument_is_one<S: Subject>() {
-    let mut rig = S::rig();
-    rig.session
-        .patch(NodeDecl::new(
-            "dc",
-            tutti_graph::ForkByClone(tutti_nodes::testing::Const::mono(0.5)),
-        ))
-        .expect("a source declares");
-    let dc = rig
-        .session
-        .key::<tutti_graph::ForkByClone<tutti_nodes::testing::Const>>(&"dc")
-        .expect("declared")
-        .erase();
-    let err = rig
-        .session
-        .instrument(dc)
-        .expect_err("a source with no event input");
-    assert!(
-        matches!(
-            err,
-            tutti_session::Error::NotInstrument {
-                why: tutti_session::NotInstrument::NoEventInput,
-                ..
-            }
-        ),
-        "{err}"
-    );
-}
 
 /// **A note-on sounds on the frame it is stamped** (plus the node's declared
 /// latency and its lead): the first nonzero sample is in the subject's window.
@@ -521,47 +489,6 @@ fn rate_change_instant_once<S: Subject>(send_after_the_change: bool) -> Judged {
     let outcome = first_sound_in_window::<S>(&rig, from, at);
     let chunks = chunks_over_the_case::<S>(&mut rig, before);
     Judged { outcome, chunks }
-}
-
-/// **An instrument has one queue**: making a node that is an instrument an
-/// instrument again is refused, naming why, and the first keeps playing. A
-/// node made one by [`Session::instrument`](tutti_session::Session::instrument)
-/// can be made one again once its queue and strip are removed; the node stays.
-pub(crate) fn an_instrument_has_one_queue<S: Subject>() {
-    let mut rig = S::rig();
-    let err = rig
-        .session
-        .instrument(rig.node)
-        .expect_err("a second queue");
-    assert!(
-        matches!(
-            err,
-            tutti_session::Error::NotInstrument {
-                why: tutti_session::NotInstrument::AlreadyInstrument,
-                ..
-            }
-        ),
-        "{err}"
-    );
-    rig.at(rig.t(STAMP), note_on(0, 60, 100));
-    rig.render_to(rig.t(STAMP) + 2_000);
-    assert!(
-        rig.peak(rig.t(STAMP)..rig.t(STAMP) + 2_000) > 1e-4,
-        "the first queue plays"
-    );
-    if let Played::Handle(handle) = &rig.played {
-        let (queue, strip) = (handle.queue().erase(), handle.output().erase());
-        rig.session
-            .remove(queue)
-            .expect("the queue is in the graph");
-        rig.session
-            .remove(strip)
-            .expect("the strip is in the graph");
-        assert!(rig.session.node(&rig.key).is_ok(), "the instrument stays");
-        rig.session
-            .instrument(rig.node)
-            .expect("a node can be made an instrument again");
-    }
 }
 
 /// **A fork starts silent, and plays what it is given**: the graph forked
