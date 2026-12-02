@@ -98,3 +98,32 @@ fn a_watch_that_reached_a_write_shows_it_applied() {
         drainer.join().unwrap();
     });
 }
+
+/// **A drain that yields a write made after a hold began sees the hold.** The
+/// plugin bridge keeps the host's writes owed while a fork's save is in flight:
+/// the control side raises a count (release) and then writes; the audio lane
+/// drains and only then reads the count (acquire). Whatever the drain yields of
+/// the write, the count it reads afterwards includes the raise, so the write is
+/// kept and never sent past the save. A count read before the drain (a flag
+/// checked ahead of a drain already running) would miss it: the model fails
+/// with the load moved ahead of the drain.
+#[test]
+fn a_drained_write_made_after_a_hold_is_seen_under_the_hold() {
+    loom::model(|| {
+        let (mut writer, mut reader) = seq_slots::<u32>(1);
+        let holds = Arc::new(loom::sync::atomic::AtomicU32::new(0));
+        let raiser = Arc::clone(&holds);
+        let control = thread::spawn(move || {
+            raiser.fetch_add(1, Ordering::AcqRel);
+            writer.write(0, 7);
+        });
+
+        let mut yielded = Vec::new();
+        reader.drain_in_epoch(|_, value, _| yielded.push(value));
+        let held = holds.load(Ordering::Acquire) != 0;
+        if yielded.contains(&7) {
+            assert!(held, "a write after the hold was sent past it");
+        }
+        control.join().unwrap();
+    });
+}

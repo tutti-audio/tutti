@@ -56,9 +56,8 @@ pub trait ForkSource<F: Float = f32>: Send {
     /// Called on the control thread at the moment of the fork. Whatever the
     /// unit depends on that the host can still change afterwards (a shared
     /// cell's value, a param's value, a plugin's state) is read
-    /// here, or asked for here (a request queued, never waited for, whose
-    /// answer the build awaits), so a later edit does not reach the fork
-    /// however long the build waits.
+    /// here, so a later edit does not reach the fork however long the build
+    /// waits.
     ///
     /// The default builds the whole unit here with [`fork`](Self::fork) and
     /// returns it [`pinned`](ForkBuild::pinned): built and prepared on this

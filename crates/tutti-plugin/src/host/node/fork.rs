@@ -31,7 +31,20 @@
 //!    applies them: an undriven live graph forks the same, and nothing waits
 //!    for a block.
 //!
-//!    **Whether a parameter set just before the fork is in the state depends
+//!    **Every change the host makes after the gather stays out of the fork.**
+//!    The host's parameter writes travel the audio lane, which is not ordered
+//!    against the control lane's save, so from the gather until the save's answer
+//!    arrives (or is lost) the bridge holds them: the lane sends none, they stay
+//!    owed in their slots, and the first block or flush after the hold ends sends
+//!    them to the live plugin (`AudioBridge::save_state`). A preset or state load
+//!    queued after the gather is behind the save on the control lane. The writes
+//!    made before the gather are stated beside the state as pending. What
+//!    **the plugin changes itself** (its own editor, an internal timer) between the
+//!    gather and the server's save can be in the state of a served fork: the
+//!    process boundary forces it, since the save runs in the server after the
+//!    gather returns; an in-process fork saves at the gather.
+//!
+//!    **Whether a parameter set before the gather is in the state depends
 //!    on the write reaching the plugin, not on the fork.** The save goes down
 //!    the same command queue as `set_parameter`, after it, so the ordering is
 //!    right; and for CLAP (the reference probe; verified by `clap_fork.rs`)
@@ -107,12 +120,13 @@
 //! Through the graph's split fork (`Editor::fork_gather`, then
 //! `PendingFork::build`) the steps divide where the slow part starts. The
 //! **gather**, on the control thread at the moment of the fork, queues step 1's
-//! two asks and reads the live node's rate, meter, delivery and sources:
+//! two asks (one command on the control lane, so nothing is handled between
+//! them) and reads the live node's rate, meter, delivery and sources:
 //! everything the fork takes of the live node, so a meter installed after it
-//! does not reach the fork. A parameter the host sets after the gather may
-//! reach the saved state, since the save runs on the live bridge after the
-//! gather returns; the writes pending at the gather are re-sent after the
-//! state loads, so those end as the gather read them. The gather never waits
+//! does not reach the fork. No host change made after the gather reaches the
+//! saved state (the hold in step 1); the writes pending at the gather are
+//! re-sent after the state loads, so those end as the gather read them. The
+//! gather never waits
 //! for a reply. The **deferred build** (`ForkBuild::deferred`) reads nothing live and
 //! may run on any thread (a compute pool, say), so the frame the export starts
 //! in does not wait for it: it awaits the two answers (up to
@@ -155,7 +169,9 @@ use tutti_units::{Latency, SampleRate};
 
 use super::{Bound, PluginClient, Unbound};
 use tutti_plugin_host::{ForkState, ForkedSources, PluginControls};
-use tutti_plugin_ipc::{LaunchSpec, Launched, OfflineWait, PluginBridge, PluginRenderFault};
+use tutti_plugin_ipc::{
+    DuplicateAsks, LaunchSpec, Launched, OfflineWait, PluginBridge, PluginRenderFault,
+};
 use tutti_plugin_types::{Answer, Features, PluginState, PresetError, PresetId, RenderMode};
 use tutti_plugin_types::{PluginFailure, PluginForkError, StateError, StateUse};
 
@@ -269,8 +285,9 @@ impl ServedFork {
     /// node: what the gather takes on the control thread ("Threads" in the
     /// module docs). Never waits for a reply.
     fn capture(&self, mode: RenderMode) -> Result<Capture, PluginForkError> {
-        // First, so a plugin that cannot save costs no subprocess. The `Arc`
-        // is dropped straight after: the fork holds no strong reference.
+        // Upgraded for the asks and dropped straight after: the fork holds no
+        // strong reference, and a live node torn down before this call is
+        // `LiveGone`.
         let live = self.bridge.upgrade().ok_or(PluginForkError::LiveGone)?;
         // What the live node has delivered, read *before* the save is queued.
         // Each value the record shows was stored (`Release`) after its chunk's
@@ -281,16 +298,16 @@ impl ServedFork {
         // the fork once, harmlessly. Read after, a value delivered in between
         // would be recorded as the fork's though its state predates it.
         let delivered = self.controls.delivered();
-        // A plugin with no presets has none to carry (and would refuse the
-        // current one's id).
-        let preset = self
-            .features
-            .contains(Features::PRESET_LOAD)
-            .then(|| live.audio().current_preset());
-        // The state follows the writes flushed above it on the bridge's FIFO
-        // and states the ones no block has applied (`save_state` reads them at
-        // this call).
-        let state = live.audio().save_state(StateUse::Duplicate);
+        // The current-preset ask (a plugin with no presets has none to carry,
+        // and would refuse the current one's id) and the save are one command on
+        // the control lane, so nothing another thread queues is handled between
+        // them. The save follows the writes flushed above it on the bridge's
+        // FIFO, states the ones no block has applied, and holds every host write
+        // made after this call out of the plugin until its answer arrives or is
+        // lost.
+        let DuplicateAsks { preset, state } = live
+            .audio()
+            .duplicate_asks(self.features.contains(Features::PRESET_LOAD));
         let live_mode = self.live.render_mode().ok_or(PluginForkError::LiveGone)?;
         drop(live);
         Ok(Capture {
@@ -343,19 +360,19 @@ struct Capture {
     mode: RenderMode,
 }
 
+/// What a capture's asks answered: the state to load into the fork and the
+/// writes it may not hold.
+#[derive(Debug)]
+struct Snapshot {
+    state: ForkState,
+    pending: Vec<(tutti_units::ParamId, tutti_units::Normalized)>,
+}
+
 impl Capture {
-    /// Awaits the two asks, preset then state: the live plugin's preset, its
-    /// saved state and the writes the state may not hold. Blocks the calling
+    /// Awaits the two asks, preset then state: the live plugin's preset and
+    /// saved state, and the writes the state may not hold. Blocks the calling
     /// thread, which is the build's, never the control thread.
-    fn snapshot(
-        &mut self,
-    ) -> Result<
-        (
-            ForkState,
-            Vec<(tutti_units::ParamId, tutti_units::Normalized)>,
-        ),
-        PluginForkError,
-    > {
+    fn snapshot(&mut self) -> Result<Snapshot, PluginForkError> {
         // A request cancelled before the plugin answered is a plugin that is
         // gone.
         let preset = match self.preset.take() {
@@ -370,15 +387,20 @@ impl Capture {
         // The writes the state may not hold (the host's no block has applied and
         // the server's own control's), stated beside it: the fork is written
         // them after it loads.
-        let pending = state.pending;
-        Ok((ForkState::new(preset, state.bytes, self.live_mode), pending))
+        Ok(Snapshot {
+            state: ForkState::new(preset, state.bytes, self.live_mode),
+            pending: state.pending,
+        })
     }
 
     /// Awaits the asks, then steps 2 to 5 of the module docs: the slow part (a
     /// `plugin-server` launch and a state load), free to run off the control
     /// thread.
     fn build(mut self) -> Result<PluginClient<Bound>, PluginForkError> {
-        let (snapshot, pending) = self.snapshot()?;
+        let Snapshot {
+            state: snapshot,
+            pending,
+        } = self.snapshot()?;
         let path = self.origin.origin.path().to_path_buf();
         // The state goes in with the launch: the server restores it and then
         // activates the plugin, so a plugin may take its mode from the state
@@ -553,12 +575,17 @@ impl PluginClient<Bound> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::mock_server::{PRESET, STATE, rig, rig_control_held, tempo};
+    use super::super::mock_server::PARAMS;
+    use super::super::mock_server::{
+        PRESET, STATE, Said, decode_held, rig, rig_control_held, rig_control_stalling, tempo,
+    };
     use super::*;
     use std::time::Duration;
+    use tutti_plugin_ipc::ControlRequest;
     use tutti_plugin_ipc::{IpcConfig, ServerWatch};
     use tutti_plugin_types::PluginTail;
     use tutti_plugin_types::{PluginFormat, PluginRef, PresetId};
+    use tutti_units::ParamId;
     use tutti_units::{SampleRate, Samples};
 
     /// A fork's health reports a latency that moved after its graph was
@@ -603,6 +630,21 @@ mod tests {
         tutti_plugin_host::InProcessClient<tutti_plugin_ipc::Ipc>,
         super::super::mock_server::Threads,
     ) {
+        let wired = wired_over(rig);
+        (wired.source, wired.client, wired.threads)
+    }
+
+    /// A [`source_over`] with what the hold's test reads: what the server was
+    /// sent, and the controller that ticks the host's writes out.
+    struct Wired {
+        source: ServedFork,
+        client: tutti_plugin_host::InProcessClient<tutti_plugin_ipc::Ipc>,
+        threads: super::super::mock_server::Threads,
+        record: super::super::mock_server::Record,
+        controller: tutti_plugin_ipc::IpcController,
+    }
+
+    fn wired_over(rig: super::super::mock_server::Rig) -> Wired {
         let origin = LaunchSpec {
             config: IpcConfig::new(),
             origin: PluginRef::file("test.vst3"),
@@ -612,7 +654,9 @@ mod tests {
         };
         let (controls, _) =
             PluginControls::new(Samples::new(0), PluginTail::default(), SampleRate::SR_48K);
+        let seen = Arc::clone(&rig.seen);
         let (ipc, _record, threads) = super::super::mock_server::served(rig);
+        let controller = ipc.controller();
         let (bridge, descriptor, loaded) = (
             Arc::clone(ipc.bridge()),
             ipc.descriptor().clone(),
@@ -644,13 +688,18 @@ mod tests {
             midi_map: tutti_plugin_host::MidiMapSlot::new(&Default::default()),
             live: client.live_view(),
         };
-        (source, client, threads)
+        Wired {
+            source,
+            client,
+            threads,
+            record: seen,
+            controller,
+        }
     }
 
-    /// What a capture's build restores a fresh plugin with: its preset id (when
-    /// it loads one) and its state bytes, once the asks are answered.
-    fn restored_with(capture: &mut Capture) -> (Option<PresetId>, Vec<u8>) {
-        let (snapshot, _pending) = capture.snapshot().expect("the asks are answered");
+    /// What a fork's build restores a fresh plugin with: its preset id (when it
+    /// loads one) and its state bytes.
+    fn restored_from(snapshot: ForkState) -> (Option<PresetId>, Vec<u8>) {
         let mut seen = (None, Vec::new());
         snapshot
             .restore(
@@ -668,6 +717,12 @@ mod tests {
         seen
     }
 
+    /// What a capture's build restores a fresh plugin with, once the asks are
+    /// answered.
+    fn restored_with(capture: &mut Capture) -> (Option<PresetId>, Vec<u8>) {
+        restored_from(capture.snapshot().expect("the asks are answered").state)
+    }
+
     /// Whether an answer has no value yet.
     fn is_pending<T>(answer: &mut Answer<T>) -> bool {
         futures_lite::future::block_on(futures_lite::future::poll_once(answer)).is_none()
@@ -675,7 +730,7 @@ mod tests {
 
     /// Whether a capture's build tells the fork's plugin offline.
     fn builds_offline(mut capture: Capture) -> bool {
-        let (snapshot, _pending) = capture.snapshot().expect("the asks are answered");
+        let snapshot = capture.snapshot().expect("the asks are answered").state;
         snapshot.offline(capture.mode)
     }
 
@@ -779,5 +834,201 @@ mod tests {
             lost_build(Features::empty()),
             PluginForkError::SaveState(StateError::PluginCrashed)
         ));
+    }
+
+    /// The writes the live mock plugin was last sent in a flush, by parameter.
+    fn flushed_writes(record: &super::super::mock_server::Record) -> Vec<(ParamId, f64)> {
+        let record = record.lock();
+        let Some(super::super::mock_server::Said::Audio(
+            tutti_plugin_ipc::AudioRequest::ApplyParameters { param_changes, .. },
+        )) = record.iter().rev().find(|said| {
+            matches!(
+                said,
+                super::super::mock_server::Said::Audio(
+                    tutti_plugin_ipc::AudioRequest::ApplyParameters { .. }
+                )
+            )
+        })
+        else {
+            return Vec::new();
+        };
+        let mut sent: Vec<_> = param_changes
+            .queues
+            .iter()
+            .filter_map(|queue| Some((queue.param_id, queue.points.last()?.value.get())))
+            .collect();
+        sent.sort_by_key(|(id, _)| *id);
+        sent
+    }
+
+    /// How many flushes of the host's writes the mock server was sent.
+    fn flushes(record: &super::super::mock_server::Record) -> usize {
+        record
+            .lock()
+            .iter()
+            .filter(|said| {
+                matches!(
+                    said,
+                    super::super::mock_server::Said::Audio(
+                        tutti_plugin_ipc::AudioRequest::ApplyParameters { .. }
+                    )
+                )
+            })
+            .count()
+    }
+
+    /// Sets up the hold's scenario over `rig`, whose server holds the current
+    /// preset and the save: the host wrote `p1` (W1) before the gather; after
+    /// it the host loads preset P2 and then writes `p1` again (W2 over W1) and
+    /// `p2`, which it never wrote, and ticks the flush out. Returns once the
+    /// lane has had the chance to send them: the server has been sent the
+    /// flush of the tick, whose writes the hold keeps back. (A preset load
+    /// voids the writes made before it, so the writes follow it.)
+    struct Held {
+        wired: Wired,
+        capture: Capture,
+    }
+
+    fn held_scenario(rig: super::super::mock_server::Rig) -> Held {
+        let mut wired = wired_over(rig);
+        // The activation's render mode is applied by the control lane on its own
+        // time; once the server has it, the lane answers it before reading
+        // anything the held server would not answer.
+        tutti_fixtures::wait_until(
+            "the server to be sent the activation's render mode",
+            Duration::from_secs(60),
+            || {
+                wired
+                    .record
+                    .lock()
+                    .iter()
+                    .any(|said| matches!(said, Said::Control(ControlRequest::SetRenderMode { .. })))
+            },
+        );
+        let bridge = wired.source.bridge.upgrade().expect("the bridge lives");
+        let (p1, p2) = (ParamId::new(PARAMS[0]), ParamId::new(PARAMS[1]));
+        bridge
+            .set_parameter_value(p1, tutti_units::Normalized::of(0.25))
+            .expect("W1");
+        let capture = wired
+            .source
+            .capture(RenderMode::Realtime)
+            .expect("captures");
+        // The flush the gather queued ahead of the save is dequeued (and sent) before
+        // the later writes are made, so the tick's flush is a second one.
+        tutti_fixtures::wait_until(
+            "the lane to send the gather's flush",
+            Duration::from_secs(60),
+            || flushes(&wired.record) >= 1,
+        );
+        let _loaded = bridge.audio().load_preset(PresetId::Number(2));
+        bridge
+            .set_parameter_value(p1, tutti_units::Normalized::of(0.5))
+            .expect("W2 over W1");
+        bridge
+            .set_parameter_value(p2, tutti_units::Normalized::of(0.75))
+            .expect("a parameter never written");
+        tutti_plugin_types::EditPasses::flush_edits(
+            &mut wired.controller,
+            tutti_fixtures::main_thread(),
+        );
+        tutti_fixtures::wait_until(
+            "the lane to send the tick's flush, which the server was sent holding the save",
+            Duration::from_secs(60),
+            || flushes(&wired.record) >= 2,
+        );
+        Held { wired, capture }
+    }
+
+    /// **A host write made after the gather stays out of the fork and reaches
+    /// the live plugin after the save.** The server holds the save while the
+    /// host writes W2 over W1, writes a parameter it never wrote and loads P2;
+    /// the lane sends the flushes meanwhile. The fork carries preset P1, the
+    /// state the plugin held at the save (no write), and W1 stated pending; the
+    /// live plugin gets W2 and the new parameter's value, owed and not lost,
+    /// with the next flush after the save, and the preset load behind the save.
+    #[test]
+    fn a_host_write_after_the_gather_is_held_out_of_the_fork_and_sent_after_the_save() {
+        let (release, held) = std::sync::mpsc::channel();
+        let Held {
+            mut wired,
+            mut capture,
+        } = held_scenario(rig_control_held(held));
+        let (p1, p2) = (ParamId::new(PARAMS[0]), ParamId::new(PARAMS[1]));
+        assert!(
+            flushed_writes(&wired.record).is_empty(),
+            "the lane held every write back while the save was out"
+        );
+        release
+            .send(())
+            .expect("the server waits for the preset ask");
+        release.send(()).expect("the server waits for the save");
+        let snapshot = capture.snapshot().expect("the asks are answered");
+        assert_eq!(
+            snapshot.pending,
+            [(p1, tutti_units::Normalized::of(0.25))],
+            "W1, the write pending at the gather"
+        );
+        let (preset, state) = restored_from(snapshot.state);
+        assert_eq!(preset, Some(PresetId::Number(PRESET)), "preset P1");
+        assert!(
+            decode_held(&state).is_empty(),
+            "the state holds no write made after the gather: {:?}",
+            decode_held(&state)
+        );
+
+        // The hold ended with the answer: the next flush sends what it kept.
+        tutti_plugin_types::EditPasses::flush_edits(
+            &mut wired.controller,
+            tutti_fixtures::main_thread(),
+        );
+        tutti_fixtures::wait_until(
+            "the owed writes to reach the live plugin",
+            Duration::from_secs(60),
+            || !flushed_writes(&wired.record).is_empty(),
+        );
+        assert_eq!(flushed_writes(&wired.record), [(p1, 0.5), (p2, 0.75)]);
+        tutti_fixtures::wait_until(
+            "the preset load, queued behind the save",
+            Duration::from_secs(60),
+            || {
+                wired.record.lock().iter().any(|said| {
+                    matches!(said, Said::Control(ControlRequest::LoadPreset { id })
+                        if *id == PresetId::Number(2))
+                })
+            },
+        );
+    }
+
+    /// **A save that is lost releases the hold**: the server never answers, the
+    /// request stalls at its deadline with the link standing, the fork fails by
+    /// name and the writes the hold kept reach the live plugin.
+    #[test]
+    fn a_lost_save_releases_the_hold_and_the_writes_reach_the_live_plugin() {
+        let (release, held) = std::sync::mpsc::channel();
+        let Held {
+            mut wired,
+            mut capture,
+        } = held_scenario(rig_control_stalling(held));
+        let (p1, p2) = (ParamId::new(PARAMS[0]), ParamId::new(PARAMS[1]));
+        // The server answers neither ask: the preset ask stalls, then the save.
+        let error = capture.snapshot().expect_err("the server never answered");
+        assert!(
+            matches!(error, PluginForkError::CurrentPreset(_)),
+            "{error:?}"
+        );
+        tutti_fixtures::wait_until(
+            "the stalled save to end its hold and the owed writes to be sent",
+            Duration::from_secs(60),
+            || {
+                tutti_plugin_types::EditPasses::flush_edits(
+                    &mut wired.controller,
+                    tutti_fixtures::main_thread(),
+                );
+                !flushed_writes(&wired.record).is_empty()
+            },
+        );
+        assert_eq!(flushed_writes(&wired.record), [(p1, 0.5), (p2, 0.75)]);
+        drop(release);
     }
 }
