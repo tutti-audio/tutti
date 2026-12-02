@@ -3,7 +3,8 @@
 How tutti fits together: where code runs, how a block and a control action flow, how
 plugins, MIDI and files attach, and, in section 8, which type owns each concept. The
 rules are in [`CLAUDE.md`](../CLAUDE.md); each item's behaviour is in its rustdoc.
-A backticked type is defined in section 8.
+A backticked type is defined in section 8. The contract between an app and a plugin host
+is in [`spec/`](spec/README.md).
 
 ## 1. What tutti is
 
