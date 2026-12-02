@@ -823,13 +823,14 @@ block's first frame. When more events wait than the list holds the latest that
 may be lost are dropped and counted, never a note-off or a panic (CC 120, 123)
 while anything else can go (a note that began does not hang), and a due event is
 never held up by later ones.
+`a_rate_change_keeps_the_note_on_its_frame` and the two cases after it pin it.
 An event tap's events carry their `Moment` the same way (`TapEvent::at`): the
 reader has no rate, so a re-prepare at another rate changes nothing for it and
 a consumer converts at its use: the MIDI output path converts each event's
 moment once for its placement (to the rate of the clock map, the engine's block
 clock) and once for its JR spacing (to the rate of the stream), never one from
-the other.
-`a_rate_change_keeps_the_note_on_its_frame` and the two cases after it pin it.
+the other (`a_48k_event_is_placed_by_a_48k_map_and_spaced_on_a_96k_stream` and
+its mirror).
 
 ## The plugin process: isolation, and how a server ends
 

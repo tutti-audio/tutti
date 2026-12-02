@@ -1,11 +1,8 @@
 //! What an instrument is holding: a fold of the MIDI its event input hears.
 
-use tutti_graph::{EventTapId, EventTapReader, TapEvent};
-use tutti_ump::{Held, Ump};
-use tutti_units::{Frame, Losses, Moment, SampleRate};
-
-/// Events read from the tap per pop.
-const POP_CHUNK: usize = 64;
+use tutti_graph::{EventTapId, EventTapReader};
+use tutti_ump::Held;
+use tutti_units::Losses;
 
 /// The keys and controllers held at an instrument's event input
 /// ([`Midi::held`](crate::Midi::held)): the notes down, and the hold pedals and
@@ -44,18 +41,8 @@ impl HeldReader {
     /// overflows loses starts before it loses ends. The count is
     /// [`Losses::lost`]; a reading with none is exact.
     pub fn update(&mut self) -> (&Held, Losses) {
-        let mut events = [TapEvent {
-            at: Moment::new(Frame::ZERO, SampleRate::DEFAULT),
-            ump: Ump([0; 4]),
-        }; POP_CHUNK];
-        loop {
-            let n = self.tap.pop_into(&mut events);
-            for e in &events[..n] {
-                self.held.observe(e.ump);
-            }
-            if n < POP_CHUNK {
-                break;
-            }
+        for e in self.tap.drain() {
+            self.held.observe(e.ump);
         }
         (&self.held, Losses::lost(self.tap.take_lost()))
     }

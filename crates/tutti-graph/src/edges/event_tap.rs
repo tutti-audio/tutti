@@ -134,7 +134,7 @@ impl std::fmt::Debug for EventTapWriter {
 
 impl EventTapWriter {
     /// Counts `events` the tap lost outside its own push: those an aligned
-    /// tap's delay held when a rate change left it behind.
+    /// tap's delay held when the next plan did not carry it.
     pub(crate) fn count_lost(&mut self, events: u64) {
         if events > 0 {
             self.lost.add(events);

@@ -168,6 +168,17 @@ pub(crate) struct OutputTiming {
     pub(crate) terms: OutputTerms,
 }
 
+impl OutputTiming {
+    /// The frame `at` is placed by: its frame on the rate of the map, converted
+    /// once from the moment's own rate. With no map nothing reads a frame (every
+    /// event is sent at once), and this is `Frame::ZERO`.
+    fn placement_frame(&self, at: Moment) -> Frame {
+        self.map.as_ref().map_or(Frame::ZERO, |map| {
+            at.frame().rescaled(at.rate(), map.rate())
+        })
+    }
+}
+
 /// An output node's tap, in events: the ring its output is copied into between
 /// two updates (a note-off is kept up to
 /// [`note_off_room`](tutti_graph::note_off_room) of it).
@@ -357,11 +368,7 @@ impl<D: Destination> UmpOut<D> {
         for &(at, ump) in events {
             let send = match (plan.as_ref(), timing) {
                 (Some(plan), Some(t)) => {
-                    // With no map the frame is never read: the event goes now.
-                    let placed = t.map.as_ref().map_or(Frame::ZERO, |map| {
-                        at.frame().rescaled(at.rate(), map.rate())
-                    });
-                    match plan.place(placed, t.map.as_ref(), t.now) {
+                    match plan.place(t.placement_frame(at), t.map.as_ref(), t.now) {
                         Placement::Send(send) => send,
                         Placement::TooFar => {
                             refused += 1;
@@ -408,9 +415,11 @@ impl<D: Destination> UmpOut<D> {
         let mut out = core::mem::take(&mut self.outgoing);
         out.clear();
         // A JR stamp is at its event's offset, so it is sent with it. An offset
-        // is its frame less the batch's first and a send time is a function of
-        // the frame, so events on one offset share one send time and any
-        // match of the search is the right one.
+        // is the event's frame on the stream's rate less the batch's first, and
+        // a send time comes from its frame on the map's rate: events on one
+        // offset are less than one stream frame apart, so any match of the
+        // search is within that of the event's own send time (the same time
+        // when the two rates agree).
         out.extend(events.iter().map(|&(at, ump)| {
             Outgoing::new(
                 at,
