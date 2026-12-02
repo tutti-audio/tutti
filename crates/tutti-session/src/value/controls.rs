@@ -294,7 +294,7 @@ impl MixTarget {
 
 keyed_slot_target!(
     /// The gain of one audio edge, a weight of the sum its sink holds, as
-    /// [`Graph::gain_target`](crate::Graph::gain_target) names it: `1.0` is the plain sum, `0.0` mutes the
+    /// [`Session::gain`](crate::Session::gain) names it: `1.0` is the plain sum, `0.0` mutes the
     /// edge and a negative gain inverts it. A route onto the edge
     /// ([`ChannelEdge`]) moves the gain around this value.
     ///
