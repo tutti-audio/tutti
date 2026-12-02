@@ -1172,8 +1172,9 @@ impl AudioBridge {
     /// [`StateError::Stalled`] into the answer, so no caller waits and none
     /// polls. A lane that ends drops the request unanswered, which cancels the
     /// answer. The request takes no slot (`ControlSlot`) and queues behind one
-    /// in flight; a project save is preceded by a flush of the writes no block
-    /// has carried, and a fork's save by none (its hold keeps writes back).
+    /// in flight; a save is preceded by a flush of the writes no block has
+    /// carried. A fork's flush begins after its hold, so the hold keeps later
+    /// writes back.
     ///
     /// The writes no block has applied are not in the bytes: they are stated
     /// beside them, read before the request. A refusal to answer is not an
