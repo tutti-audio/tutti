@@ -1,17 +1,32 @@
 use super::*;
+use crate::AtomicWord;
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, AtomicWord)]
 #[repr(u8)]
 enum Mode {
     Off,
     Preroll,
     Always = 7,
 }
-atomic_word!(Mode {
-    Off,
-    Preroll,
-    Always
-});
+
+#[derive(Clone, Copy, Debug, PartialEq, AtomicWord)]
+enum Rate {
+    Slow = 1,
+    Fast = 4,
+}
+
+/// With explicit non-contiguous discriminants the word is still the discriminant, and
+/// every other word, small or `u64::MAX`, decodes to nothing.
+#[test]
+fn explicit_discriminants_are_the_words_and_every_other_word_is_refused() {
+    for (rate, word) in [(Rate::Slow, 1), (Rate::Fast, 4)] {
+        assert_eq!(rate.to_word(), word);
+        assert_eq!(Rate::from_word(word), Some(rate));
+    }
+    for word in (0..16).chain([u64::MAX]).filter(|w| *w != 1 && *w != 4) {
+        assert_eq!(Rate::from_word(word), None, "word {word}");
+    }
+}
 
 /// A word is the variant's discriminant, and every variant decodes back.
 #[test]

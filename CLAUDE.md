@@ -284,8 +284,8 @@ stated where the value is declared:
   `tutti-platform`. Everything above them forbids `unsafe`. Test-only `unsafe` is `tutti-fixtures`'.
 - Time, threads, thread priority, the main thread and denormal control come from
   `tutti-platform`; it names no tutti crate and holds only what needs a platform `cfg`.
-- Name `Instant` and `SystemTime::now` through `tutti_platform`; std's panic on wasm
-  (`cargo xtask check-platform`).
+- Name `Instant` through `tutti_platform` (a tutti type; std's panics on wasm) and never call
+  `SystemTime::now` (`cargo xtask check-platform`).
 - New lock-free or `unsafe` runtime structure goes in `tutti-rt`, with a loom model that
   runs the shipped code; a third-party lock-free structure is wrapped there too, and no
   other crate names it. The publish cell is the `arc-lend` crate from its own repository
@@ -322,7 +322,7 @@ touched.
   construction, refusing past it, never growing. A value of more than one field read as
   one word is an `AtomicCell`; an atomic float is `atomic_float::AtomicF32`/`AtomicF64`.
 - A value the audio thread reads whole is a `tutti_rt::AtomicCell<T>` over an `AtomicWord`
-  (`atomic_word!`); a node declares it in `declare_params!`'s `settings` block.
+  (`#[derive(AtomicWord)]`); a node declares it in `declare_params!`'s `settings` block.
 - An id type is written with `tutti_rt::id!` and minted from a `tutti_rt::Mint`, never a
   bare atomic counter.
 - A parameter's id is a `tutti_units::ParamId`; a channel's index is a
@@ -543,7 +543,7 @@ adapter is [tutti-audio/bevy-tutti](https://github.com/tutti-audio/bevy-tutti).
 **Layering.** Normal and build dependencies point strictly down this list
 (dev-dependencies may go anywhere); `cargo xtask check-layout` holds it:
 
-0. `tutti-platform`
+0. `tutti-platform`, `tutti-derive`
 1. `tutti-units`, `tutti-plugin-ipc-ffi`
 2. `tutti-music`, `tutti-buffers`
 3. `tutti-ump`, `tutti-tempo`

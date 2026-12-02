@@ -36,9 +36,9 @@ use tutti_graph::Offset;
 use tutti_units::Normalized;
 use tutti_units::ParamId;
 
-/// What the rows of `main_calls_via!` name, so a crate that expands them needs no
-/// dependency of its own on the crates they come from.
-pub use tutti_platform::Instant;
+/// What the rows of `main_calls_via!` name from `tutti-plugin-ipc-ffi` and `tutti-rt`, so a
+/// crate that expands them needs no dependency of its own on those two. The rows name
+/// `tutti_units` and `tutti_platform` (its `Instant`) by their own paths.
 pub use tutti_plugin_ipc_ffi::Ready;
 pub use tutti_rt::PushError;
 pub use tutti_units::{Calls, Losses};
@@ -1571,7 +1571,7 @@ macro_rules! main_calls_via {
         }
     };
     (@row $self:ident ($route:expr) editor_wake) => {
-        fn editor_wake(&$self, main: $crate::MainThreadMarker, ready: &[$crate::fake::Ready], now: $crate::fake::Instant) -> () {
+        fn editor_wake(&$self, main: $crate::MainThreadMarker, ready: &[$crate::fake::Ready], now: ::tutti_platform::Instant) -> () {
             $crate::MainThreadCalls::editor_wake($route, main, ready, now)
         }
     };

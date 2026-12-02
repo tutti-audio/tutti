@@ -55,6 +55,13 @@ fn executor::native::Executor::spawn_threads
 fn executor::timers::Timer::sleep
 fn executor::timers::Timer::sleep_until
 fn executor::wasm::Executor::drive_on_page
+fn instant::Instant::checked_add
+fn instant::Instant::checked_duration_since
+fn instant::Instant::checked_sub
+fn instant::Instant::duration_since
+fn instant::Instant::elapsed
+fn instant::Instant::now
+fn instant::Instant::saturating_duration_since
 fn main_thread::MainThreadMarker::new
 fn main_thread::MainThreadMarker::new_unchecked
 fn priority::PriorityOutcome::is_granted
@@ -88,6 +95,7 @@ struct executor::WeakExecutor
 struct executor::timers::Shutdown
 struct executor::timers::Sleep
 struct executor::timers::Timer
+struct instant::Instant
 struct main_thread::MainThreadMarker
 struct thread::Panicked
 struct thread::StopToken

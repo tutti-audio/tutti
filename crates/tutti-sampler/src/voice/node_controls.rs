@@ -26,7 +26,7 @@ use super::command::GainError;
 /// A config's stream has one reader. A node built while another holds it waits
 /// ([`Waiting`](Self::Waiting)), renders silence, and takes the reader between
 /// blocks once the holder is gone ([`Holding`](Self::Holding)).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, tutti_rt::AtomicWord)]
 #[repr(u8)]
 pub enum StreamHold {
     /// The node renders silence until the reader comes to it.
@@ -34,7 +34,6 @@ pub enum StreamHold {
     /// The node has the reader and plays the stream.
     Holding,
 }
-tutti_rt::atomic_word!(StreamHold { Waiting, Holding });
 
 /// What a free-running voice's steering publishes: the play state.
 ///

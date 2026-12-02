@@ -603,8 +603,8 @@ pub fn input<'a, F: Float>(
 ///
 /// # Settings
 ///
-/// A value that is one word by its encoding (a mode: a fieldless enum written
-/// with [`atomic_word!`](tutti_rt::atomic_word)) is not a param: it has no
+/// A value that is one word by its encoding (a mode: a fieldless enum derived
+/// with `#[derive(AtomicWord)]`) is not a param: it has no
 /// address and no port, and cannot be modulated. It is a
 /// [`AtomicCell<T>`](tutti_rt::AtomicCell) field of the type that owns the cells (the
 /// node, or the `Arc`-shared controls a node reads), declared after the rows:
@@ -630,12 +630,10 @@ pub fn input<'a, F: Float>(
 ///
 /// ```
 /// use tutti_graph::declare_params;
-/// use tutti_rt::{AtomicCell, atomic_word};
+/// use tutti_rt::{AtomicCell, AtomicWord};
 ///
-/// #[derive(Clone, Copy, Debug, PartialEq)]
-/// #[repr(u8)]
+/// #[derive(Clone, Copy, Debug, PartialEq, AtomicWord)]
 /// enum Mode { Off, On }
-/// atomic_word!(Mode { Off, On });
 ///
 /// #[derive(Debug)]
 /// struct Controls {
@@ -660,12 +658,10 @@ pub fn input<'a, F: Float>(
 ///
 /// ```compile_fail
 /// use tutti_graph::declare_params;
-/// use tutti_rt::{AtomicCell, atomic_word};
+/// use tutti_rt::{AtomicCell, AtomicWord};
 ///
-/// #[derive(Clone, Copy, Debug)]
-/// #[repr(u8)]
+/// #[derive(Clone, Copy, Debug, AtomicWord)]
 /// enum Mode { Off }
-/// atomic_word!(Mode { Off });
 ///
 /// struct Controls {
 ///     mode: u8,
