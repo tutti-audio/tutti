@@ -2,8 +2,9 @@
 //! file and the whole text of every `.md` file.
 //!
 //! The prose is read from `crates/`, `testing/`, `xtask/`, `docs/` (not
-//! `docs/design/` or `docs/archive/`, which are their own record) and the
-//! root's [`ROOT_FILES`]. Each
+//! `docs/design/` or `docs/archive/`, which are their own record, nor
+//! `docs/spec/`, which names the plugin formats' identifiers and its own
+//! statement ids, not the workspace's items) and the root's [`ROOT_FILES`]. Each
 //! text keeps its file's offsets, so a byte offset gives the file's line.
 
 use super::Tree;
@@ -15,9 +16,12 @@ const ROOTS: [&str; 4] = ["crates", "testing", "xtask", "docs"];
 const ROOT_FILES: [&str; 4] = ["README.md", "CLAUDE.md", "CONTRIBUTING.md", "SECURITY.md"];
 
 /// Directories never entered, wherever they sit.
-/// Files under `docs/` that are a record rather than prose about the code.
+/// Files under `docs/` that are not prose about the code: a record, or the
+/// plugin-hosting spec, whose names are the formats' and its own.
 fn record(path: &str) -> bool {
-    path.starts_with("docs/design/") || path.starts_with("docs/archive/")
+    ["docs/design/", "docs/archive/", "docs/spec/"]
+        .iter()
+        .any(|dir| path.starts_with(dir))
 }
 
 /// One file's prose.
@@ -67,6 +71,7 @@ mod tests {
             ("crates/a/README.md", "readme\n"),
             ("crates/a/Cargo.toml", "# toml\n"),
             ("docs/design/013-x.md", "record\n"),
+            ("docs/spec/chapters/notes.md", "`IComponentHandler3`\n"),
             ("docs/style-guide.md", "guide\n"),
             ("README.md", "root\n"),
             ("CHANGELOG.md", "history\n"),
