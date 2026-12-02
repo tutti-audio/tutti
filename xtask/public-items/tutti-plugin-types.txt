@@ -241,6 +241,7 @@ fn driver::Lifecycle::processor
 fn driver::Lifecycle::writes
 fn driver::Successor::new
 fn edit_slots::EditReader::drain
+fn edit_slots::EditReader::drain_held
 fn edit_slots::EditReader::drain_in_epoch
 fn edit_slots::EditReader::epoch
 fn edit_slots::EditReader::epoch_watch

@@ -283,7 +283,9 @@ impl AudioState {
     /// Opens the next request's flight: the writes `drained` holds (the slots'
     /// newest of each parameter, from [`Channels::drain_host_edits`] or
     /// [`Channels::take_host_edits`]) laid over the ones owed, less what a reset
-    /// made stale. Returns the request's number; the writes are the flight's.
+    /// made stale. Returns the request's number; the writes are the flight's,
+    /// unless the drain is [held](Drain::held): then the flight carries none and
+    /// they all stay owed.
     /// Bridge thread: may allocate.
     fn begin_flight(&mut self, drained: Option<(Vec<Taken>, Drain)>) -> u64 {
         self.last_ord += 1;
@@ -311,6 +313,14 @@ impl AudioState {
                 }
             }
             swept = Some((drain.table, drain.swept));
+            if drain.held {
+                // A fork's save is in flight: the writes stay owed (the first
+                // flight after the hold sends them), `newest` already names
+                // this request so a lost older flight re-owes nothing over
+                // them, and no mark is published for what was taken.
+                self.owed = std::mem::take(&mut writes);
+                swept = None;
+            }
         }
         self.flights.push_back(Flight { ord, swept, writes });
         ord
@@ -1110,57 +1120,64 @@ pub(super) fn handle_control(
     inbox: &mut Unsolicited,
     lifecycle: &Lifecycle,
 ) -> IpcResult<()> {
-    let asked = match cmd {
+    let mut next = match cmd {
         ControlCommand::Tell(request) => return tell(&mut lane.stream, &mut lane.state, request),
-        ControlCommand::Ask(asked) => *asked,
+        ControlCommand::Ask(asked) => Some(*asked),
     };
-    let Asked {
-        carriage,
-        call: Call {
-            flush,
-            deadline,
-            done,
-        },
-    } = asked;
-    // The host's writes no block carried are applied first, so what is asked
-    // holds them: this lane waits for the audio lane, not the asker.
-    if let Some(applied) = flush {
-        // The audio lane counts a flush that did not deliver; this waits for it
-        // to end.
-        let _ = super::await_reply(applied, lifecycle.timeouts().param_wait());
+    // A request and the ones chained after it run in a row: no other command is
+    // taken between them. A failure ends the lane and drops the rest unanswered.
+    while let Some(asked) = next.take() {
+        let Asked {
+            carriage,
+            call:
+                Call {
+                    flush,
+                    deadline,
+                    done,
+                },
+            then,
+        } = asked;
+        // The host's writes no block carried are applied first, so what is asked
+        // holds them: this lane waits for the audio lane, not the asker.
+        if let Some(applied) = flush {
+            // The audio lane counts a flush that did not deliver; this waits for it
+            // to end.
+            let _ = super::await_reply(applied, lifecycle.timeouts().param_wait());
+        }
+        let (window, ceiling) = deadline.window(lifecycle.timeouts());
+        let Lane { stream, state } = &mut *lane;
+        let id = state.open(Abandoned::Discard, window, ceiling);
+        // Held until the answer: where the object is read by name, it stays until
+        // then.
+        let (receives, _held) = match carriage {
+            Carriage::Alone(request) => {
+                ipc::send(stream, &Request { id, body: request })?;
+                (false, None)
+            }
+            Carriage::Announcing(request, object) => {
+                (false, ipc::send_detached(stream, id, request, object)?)
+            }
+            Carriage::ReturningState(request) => {
+                ipc::send(stream, &Request { id, body: request })?;
+                (true, None)
+            }
+        };
+        // A timeout here is **not** connection-level: the socket is synchronised and
+        // the session is healthy, the plugin simply has not answered yet. Propagating
+        // would `crash()` it, and the caller would be told the session is fine
+        // against one that had just been torn down. The answer is late when it
+        // comes, and recognised by its id.
+        let outcome = match wait_for(stream, inbox, state, id, None)? {
+            Waited::Reply(reply) if receives => read_state(state, reply),
+            Waited::Reply(reply) => Ok(Received {
+                reply,
+                object: Vec::new(),
+            }),
+            Waited::Pending | Waited::GaveUp => Err(Lost::NoAnswer { after: window }),
+        };
+        done(outcome);
+        next = then.map(|then| *then);
     }
-    let (window, ceiling) = deadline.window(lifecycle.timeouts());
-    let Lane { stream, state } = lane;
-    let id = state.open(Abandoned::Discard, window, ceiling);
-    // Held until the answer: where the object is read by name, it stays until
-    // then.
-    let (receives, _held) = match carriage {
-        Carriage::Alone(request) => {
-            ipc::send(stream, &Request { id, body: request })?;
-            (false, None)
-        }
-        Carriage::Announcing(request, object) => {
-            (false, ipc::send_detached(stream, id, request, object)?)
-        }
-        Carriage::ReturningState(request) => {
-            ipc::send(stream, &Request { id, body: request })?;
-            (true, None)
-        }
-    };
-    // A timeout here is **not** connection-level: the socket is synchronised and
-    // the session is healthy, the plugin simply has not answered yet. Propagating
-    // would `crash()` it, and the caller would be told the session is fine
-    // against one that had just been torn down. The answer is late when it
-    // comes, and recognised by its id.
-    let outcome = match wait_for(stream, inbox, state, id, None)? {
-        Waited::Reply(reply) if receives => read_state(state, reply),
-        Waited::Reply(reply) => Ok(Received {
-            reply,
-            object: Vec::new(),
-        }),
-        Waited::Pending | Waited::GaveUp => Err(Lost::NoAnswer { after: window }),
-    };
-    done(outcome);
     Ok(())
 }
 
