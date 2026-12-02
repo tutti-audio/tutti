@@ -26,15 +26,13 @@
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
-use crossbeam_queue::ArrayQueue;
-
 use super::command::MotionCommand;
 use super::fsm::{DeclickOutcome, Settled, TransitionResult, TransportFsm};
 use super::loop_region::{LoopOwner, LoopReader, LoopRegion};
 use super::settings::TransportSettings;
 use super::state::PendingSeek;
 use super::timed::{
-    CommandQueue, CommandQueueAudio, RECORDING_CAPACITY, Recording, TakeId, TimedError,
+    CommandQueue, CommandQueueAudio, Half, Lent, RECORDING_CAPACITY, Recording, TakeId, TimedError,
     TransportCommand,
 };
 use std::sync::atomic::AtomicU8;
@@ -63,11 +61,10 @@ pub struct MotionFsm {
     /// Every command, applied by the engine on its frame. See
     /// [`schedule`](Self::schedule).
     timed: CommandQueue,
-    /// The one FSM and loop region, while no [`MotionAudio`] holds them. A
-    /// capacity-one queue: [`audio`](Self::audio) pops it, the audio half's
-    /// drop pushes it back, so their state outlives the engine that ran
-    /// them.
-    home: Arc<ArrayQueue<Home>>,
+    /// The one FSM and loop region, lent to the [`MotionAudio`] that holds
+    /// them: [`audio`](Self::audio) borrows it, the audio half's drop returns
+    /// it, so their state outlives the engine that ran them.
+    home: Arc<Lent<Home>>,
     /// The read side of the loop region the engine publishes.
     loop_region: LoopReader,
     /// Numbers the takes recording on this transport, shared by every clone.
@@ -133,14 +130,12 @@ impl MotionFsm {
     /// Creates a stopped machine publishing into `settings`, with an empty queue.
     #[must_use]
     pub fn new(settings: TransportSettings) -> Self {
-        let home = Arc::new(ArrayQueue::new(1));
         let (owner, loop_region) = LoopOwner::new();
-        // A fresh capacity-one queue has room.
-        let _ = home.push(Home {
+        let home = Arc::new(Lent::new(Home {
             fsm: TransportFsm::Stopped,
             owner,
             recording: Recordings::default(),
-        });
+        }));
         Self {
             motion: Arc::new(AtomicU8::new(MotionState::Stopped.into())),
             seek: PendingSeek::new(),
@@ -176,19 +171,11 @@ impl MotionFsm {
     /// returned value is dropped. `None` while another holds it (on this
     /// handle or a clone), so there is one FSM per transport.
     pub(crate) fn audio(&self) -> Option<MotionAudio> {
-        let Home {
-            fsm,
-            owner,
-            recording,
-        } = self.home.pop()?;
         Some(MotionAudio {
-            fsm,
-            owner: Some(owner),
-            recording,
+            home: self.home.borrow()?,
             motion: Arc::clone(&self.motion),
             seek: self.seek.clone(),
             settings: self.settings.clone(),
-            home: Some(Arc::clone(&self.home)),
         })
     }
 
@@ -369,22 +356,11 @@ impl MotionFsm {
 /// Dropping it hands the FSM back to its [`MotionFsm`], so an engine built
 /// later over the same transport resumes the same machine.
 pub(crate) struct MotionAudio {
-    fsm: TransportFsm,
-    /// The loop region. `None` only once handed back.
-    owner: Option<LoopOwner>,
-    /// The takes recording: the transport records while any is.
-    recording: Recordings,
+    /// The FSM, loop region and takes recording, until handed back.
+    home: Half<Home>,
     motion: Arc<AtomicU8>,
     seek: PendingSeek,
     settings: TransportSettings,
-    /// Where the FSM goes back to; `None` once it has.
-    home: Option<Arc<ArrayQueue<Home>>>,
-}
-
-impl Drop for MotionAudio {
-    fn drop(&mut self) {
-        self.hand_back();
-    }
 }
 
 impl std::fmt::Debug for MotionAudio {
@@ -399,17 +375,7 @@ impl MotionAudio {
     /// before something else it owns is released (the engine, before its
     /// clock's playhead claim). Idempotent.
     pub(crate) fn hand_back(&mut self) {
-        if let (Some(home), Some(owner)) = (self.home.take(), self.owner.take()) {
-            // Lock-free, so a drop on the audio thread is safe. Never full:
-            // the FSM was popped from it, and only this value puts one back.
-            let fsm = std::mem::take(&mut self.fsm);
-            let recording = self.recording;
-            let _ = home.push(Home {
-                fsm,
-                owner,
-                recording,
-            });
-        }
+        self.home.hand_back();
     }
 
     /// Apply one scheduled command now: a motion change goes through the
@@ -419,32 +385,36 @@ impl MotionAudio {
         match command {
             TransportCommand::Motion(event) => self.step(event),
             TransportCommand::Loop(edit) => {
-                if let Some(owner) = self.owner.as_mut() {
-                    owner.apply(edit);
+                if let Some(home) = self.home.get() {
+                    home.owner.apply(edit);
                 }
             }
             TransportCommand::Recording(Recording::Start(id)) => {
-                let room = self.recording.insert(id);
+                let room = self.home.get().is_none_or(|home| home.recording.insert(id));
                 debug_assert!(room, "the control side admits at most RECORDING_CAPACITY");
             }
-            TransportCommand::Recording(Recording::Stop(id)) => self.recording.remove(id),
+            TransportCommand::Recording(Recording::Stop(id)) => {
+                if let Some(home) = self.home.get() {
+                    home.recording.remove(id);
+                }
+            }
         }
     }
 
     /// Whether any take is recording.
-    pub(crate) fn recording(&self) -> bool {
-        self.recording.any()
+    pub(crate) fn recording(&mut self) -> bool {
+        self.home.get().is_some_and(|home| home.recording.any())
     }
 
     /// The loop region the engine renders under.
-    pub(crate) fn loop_region(&self) -> LoopRegion {
-        self.owner
-            .as_ref()
-            .map_or_else(LoopRegion::default, LoopOwner::region)
+    pub(crate) fn loop_region(&mut self) -> LoopRegion {
+        self.home
+            .get()
+            .map_or_else(LoopRegion::default, |home| home.owner.region())
     }
 
     fn step(&mut self, event: MotionCommand) {
-        if let Some(result) = self.fsm.transition(event) {
+        if let Some(result) = self.home.get().and_then(|home| home.fsm.transition(event)) {
             self.publish(result);
         }
     }
@@ -508,7 +478,7 @@ impl MotionAudio {
     /// The transport itself already stopped or jumped when the command was
     /// applied (see `publish`); what is left is the mirror.
     pub(crate) fn complete_declick(&mut self) -> bool {
-        let Some(outcome) = self.fsm.complete_declick() else {
+        let Some(outcome) = self.home.get().and_then(|home| home.fsm.complete_declick()) else {
             return false;
         };
         self.set_motion(outcome.landing().into());
@@ -567,7 +537,9 @@ pub(crate) mod harness {
 mod tests {
     use super::harness::Audio;
     use super::*;
+    use crate::loop_region::LoopEdit;
     use crate::timed::{IMMEDIATE_RESERVE, SCHEDULE_CAPACITY};
+    use tutti_music::LoopRange;
     use tutti_units::Beat;
 
     /// The control handle and the audio half the engine would own.
@@ -853,5 +825,28 @@ mod tests {
         let _ = m.send(MotionCommand::EndScrub);
         a.drain();
         assert!(m.is_playing(), "EndScrub restores what was playing before");
+    }
+
+    /// The loop region and the machine's motion come back with the audio half,
+    /// whether it hands back by hand, by drop, or both.
+    #[test]
+    fn the_loop_region_and_motion_return_once_however_the_half_goes() {
+        let (m, mut a) = fsm();
+        let bounds = LoopRange::new(Beat::new(2.0), Beat::new(6.0)).expect("ordered");
+        m.schedule(At::NextBlock, LoopEdit::over(bounds))
+            .expect("room");
+        let _ = m.send(MotionCommand::Play);
+        a.drain();
+        let region = a.loop_region();
+        assert_eq!(region.bounds(), bounds);
+
+        a.hand_back();
+        a.hand_back();
+        drop(a);
+        let mut again = Audio::of(&m);
+        assert_eq!(again.loop_region(), region, "the region as it was");
+        let _ = m.send(MotionCommand::stop_unfaded());
+        again.drain();
+        assert_eq!(m.motion(), MotionState::Stopped, "knew it was rolling");
     }
 }
