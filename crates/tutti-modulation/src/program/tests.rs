@@ -1009,3 +1009,134 @@ fn a_raw_value_keeps_f64_precision() {
         "a step has bits below 2^-23"
     );
 }
+
+/// Programs covering each source of a part: automation alone, layers alone,
+/// inputs alone, and all three.
+fn part_cases() -> Vec<ControlProgram> {
+    let square = || layer(1, beats(2.0), LfoShape::Square, amount(0.25));
+    let input = || InputLayer {
+        id: LayerId(2),
+        source: SourceId::new(ParamId::new(40)),
+        amount: amount(0.5),
+    };
+    let build = |b: ControlProgramBuilder| b.build().expect("valid");
+    vec![
+        ControlProgram::from_curve(ramp()),
+        program(vec![square()]),
+        build(ControlProgramBuilder::new().inputs([input()])),
+        build(
+            ControlProgramBuilder::new()
+                .automation(ramp())
+                .layers([square()])
+                .inputs([input()]),
+        ),
+    ]
+}
+
+/// The value is the base plus the offset, to the bit, on both limits, for a
+/// span that is finite; a span that is not finite is the base alone; no base
+/// is no value.
+#[test]
+fn a_value_is_the_automation_or_the_knob_plus_the_offset_to_the_bit() {
+    for p in part_cases() {
+        let depths = p.depth_snapshot();
+        for beat in [0.0, 0.5, 1.0, 2.0, 3.0, 4.5] {
+            let t = at_beat(beat);
+            for knob in [None, Some(1000.0)] {
+                for span in [800.0, f64::INFINITY] {
+                    let inputs = [Some(0.75)];
+                    let reads = [
+                        (
+                            p.parts_at_in(None, &t, span, &inputs, &depths),
+                            p.value_at_in(None, knob, &t, span, &inputs, &depths),
+                        ),
+                        (
+                            p.parts_before_in(None, &t, span, &inputs, &depths),
+                            p.value_before_in(None, knob, &t, span, &inputs, &depths),
+                        ),
+                    ];
+                    for (parts, value) in reads {
+                        let want = parts.automation.or(knob).map(|b| {
+                            if span.is_finite() {
+                                b + parts.offset
+                            } else {
+                                b
+                            }
+                        });
+                        assert_eq!(value.map(f64::to_bits), want.map(f64::to_bits));
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// An automation-only program has the curve's value and an offset of `-0.0`.
+#[test]
+fn an_automation_only_program_has_no_offset() {
+    let p = ControlProgram::from_curve(ramp());
+    let parts = p.parts_at_in(None, &at_beat(2.0), 100.0, &[], &p.depth_snapshot());
+    assert_eq!(parts.automation, Some(250.0));
+    assert_eq!(parts.offset.to_bits(), (-0.0f64).to_bits());
+}
+
+/// A layers-only program has no automation and the layer's offset, `depth x
+/// span`: a +1 square at depth 0.25 on a span of 800 is +200 at beat 0.5.
+#[test]
+fn a_layers_only_program_has_no_automation_and_the_layers_offset() {
+    let p = program(vec![layer(1, beats(2.0), LfoShape::Square, amount(0.25))]);
+    let parts = p.parts_at_in(None, &at_beat(0.5), 800.0, &[], &p.depth_snapshot());
+    assert_eq!(parts.automation, None);
+    assert_eq!(parts.offset, 200.0);
+}
+
+/// An input adds `depth x span x x` to the offset: 0.5 x 64 x 0.75 = 24; a
+/// silent input adds nothing.
+#[test]
+fn an_inputs_offset_is_in_the_parts() {
+    let p = ControlProgramBuilder::new()
+        .inputs([InputLayer {
+            id: LayerId(1),
+            source: SourceId::new(ParamId::new(40)),
+            amount: amount(0.5),
+        }])
+        .build()
+        .expect("valid");
+    let depths = p.depth_snapshot();
+    let at = at_beat(0.0);
+    assert_eq!(
+        p.parts_at_in(None, &at, 64.0, &[Some(0.75)], &depths)
+            .offset,
+        24.0
+    );
+    assert_eq!(p.parts_at_in(None, &at, 64.0, &[None], &depths).offset, 0.0);
+}
+
+/// A circular param's value wraps the sum of its parts: 170 degrees of
+/// automation plus a constant layer of 0.1 of a 360 arc (36) is 206, which
+/// is -154; the parts themselves stay unwrapped.
+#[test]
+fn a_circular_params_value_wraps_the_sum_of_its_parts() {
+    let l = Layer {
+        wave: Waveform::Const(1.0),
+        ..layer(1, beats(4.0), LfoShape::Square, amount(0.1))
+    };
+    let p = ControlProgramBuilder::new()
+        .layers([l])
+        .build()
+        .expect("valid");
+    let az = Some(UnitParam::Azimuth);
+    let depths = p.depth_snapshot();
+    let t = at_beat(1.0);
+    let parts = p.parts_at_in(az, &t, 360.0, &[], &depths);
+    assert_eq!(parts.automation, None);
+    assert!((parts.offset - 36.0).abs() < 1e-9, "{}", parts.offset);
+    let value = p
+        .value_at_in(az, Some(170.0), &t, 360.0, &[], &depths)
+        .expect("a value");
+    assert!((value + 154.0).abs() < 1e-9, "{value}");
+    assert!(
+        170.0 + parts.offset > 180.0,
+        "the plain sum is past the seam"
+    );
+}

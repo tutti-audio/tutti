@@ -61,6 +61,8 @@ const MONO_IN_STEREO_OUT: &str = "a reverb with a fixed shape, mono in and stere
     is not a choice and the config takes none";
 const OVER_A_LAYOUT: &str = "a node over a checked dsp layout: the layout's bus is the width, \
     and the config takes the layout";
+const THE_RINGS_WIDTH: &str = "the width is the ring's, fixed when the ring was opened: the config \
+    takes the ring";
 const TEST_SUPPORT: &str =
     "test support behind the `testing` or `contract` feature, not an app's type";
 
@@ -602,6 +604,12 @@ pub(in crate::gates) const ALLOW: &[Allow] = &[
         MONO_IN_STEREO_OUT,
     ),
     ty("crates/tutti-nodes/", "DelayConfig", WIDTH, OVER_A_LAYOUT),
+    ty(
+        "crates/tutti-nodes/",
+        "InletFollowConfig",
+        WIDTH,
+        THE_RINGS_WIDTH,
+    ),
     ty(
         "crates/tutti-nodes/",
         "ModDelayConfig",

@@ -41,6 +41,8 @@ fn program::ControlProgram::inputs
 fn program::ControlProgram::is_pure_automation
 fn program::ControlProgram::layers
 fn program::ControlProgram::next_corner
+fn program::ControlProgram::parts_at_in
+fn program::ControlProgram::parts_before_in
 fn program::ControlProgram::value_at
 fn program::ControlProgram::value_at_in
 fn program::ControlProgram::value_before
@@ -94,6 +96,7 @@ struct program::DepthSnapshot
 struct program::InputLayer
 struct program::Layer
 struct program::LayerId
+struct program::Parts
 struct program::PeriodPoint
 struct program::ProgramTime
 struct program::RateAnchor
