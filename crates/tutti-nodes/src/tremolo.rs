@@ -168,7 +168,7 @@ mod tests {
     #[test]
     fn the_depth_is_settable_and_the_trough_is_silent() {
         let mut n = node(1, 100.0, 0.0);
-        assert!(n.param_set().set(UnitParam::Depth, 1.0));
+        assert_eq!(n.param_set().set(UnitParam::Depth, 1.0), Ok(()));
         let ones = [1.0f32; 64];
         let mut out = Vec::new();
         for _ in 0..8 {

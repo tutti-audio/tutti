@@ -198,7 +198,10 @@ fn vbap_every_bed_under_hostile_cells_and_signals_is_allocation_free_finite_and_
                     rig.feed(k, Some(&signal));
                 } else {
                     rig.feed(k, None);
-                    controls.set(param, f64::from(pick(k)));
+                    controls
+                        .cell(param)
+                        .expect("addressed")
+                        .store(f64::from(pick(k)), std::sync::atomic::Ordering::Release);
                 }
             }
             let len = BLOCKS[step % BLOCKS.len()];
@@ -220,7 +223,10 @@ fn vbap_every_bed_under_hostile_cells_and_signals_is_allocation_free_finite_and_
         // The fork, moved by cells, under the same window.
         for step in 0..200usize {
             for (k, &param) in params.iter().enumerate() {
-                fork_controls.set(param, f64::from(HOSTILE[(step + k * 5) % HOSTILE.len()]));
+                fork_controls.cell(param).expect("addressed").store(
+                    f64::from(HOSTILE[(step + k * 5) % HOSTILE.len()]),
+                    std::sync::atomic::Ordering::Release,
+                );
             }
             let len = BLOCKS[step % BLOCKS.len()];
             forked.set_block_len(len);
@@ -237,10 +243,10 @@ fn vbap_every_bed_under_hostile_cells_and_signals_is_allocation_free_finite_and_
         for k in 0..4 {
             rig.feed(k, None);
         }
-        controls.set(UnitParam::Azimuth, 20.0);
-        controls.set(UnitParam::Elevation, 10.0);
-        controls.set(UnitParam::Spread, 0.0);
-        controls.set(UnitParam::StereoWidth, 0.0);
+        assert_eq!(controls.set(UnitParam::Azimuth, 20.0), Ok(()));
+        assert_eq!(controls.set(UnitParam::Elevation, 10.0), Ok(()));
+        assert_eq!(controls.set(UnitParam::Spread, 0.0), Ok(()));
+        assert_eq!(controls.set(UnitParam::StereoWidth, 0.0), Ok(()));
         let mut least = f32::MAX;
         for step in 0..400usize {
             let len = BLOCKS[step % BLOCKS.len()];
@@ -431,13 +437,19 @@ fn check_moving<N: IntoNode<Controls = tutti_graph::ParamSet>>(node: N) {
         .any_of(usize::MAX)
         .warm_moves()
         .run("moving panner", node, |controls, i| {
-            controls.set(
-                UnitParam::Azimuth,
-                if i.is_multiple_of(2) { -150.0 } else { 120.0 },
+            assert_eq!(
+                controls.set(
+                    UnitParam::Azimuth,
+                    if i.is_multiple_of(2) { -150.0 } else { 120.0 },
+                ),
+                Ok(())
             );
-            controls.set(
-                UnitParam::Elevation,
-                if i.is_multiple_of(3) { 60.0 } else { -20.0 },
+            assert_eq!(
+                controls.set(
+                    UnitParam::Elevation,
+                    if i.is_multiple_of(3) { 60.0 } else { -20.0 },
+                ),
+                Ok(())
             );
         });
 }

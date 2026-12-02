@@ -1211,7 +1211,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(node.param_set().params().count(), 1);
-        assert!(node.param_set().set(UnitParam::Volume, 0.7));
+        assert_eq!(node.param_set().set(UnitParam::Volume, 0.7), Ok(()));
         assert_eq!(node.gain().load(), Amplitude::new(0.7));
         node.gain().store(Amplitude::new(0.3));
         let fork = node.fork_fresh();

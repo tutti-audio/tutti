@@ -64,7 +64,7 @@ fn svf_cutoff_moving() {
         SvfFilterNode::<f32>::from(config),
         move |c, _| {
             hz = if hz > 4_000.0 { 500.0 } else { hz + 1.0 };
-            c.set(UnitParam::Cutoff, f64::from(hz));
+            assert_eq!(c.set(UnitParam::Cutoff, f64::from(hz)), Ok(()));
         },
     );
 }
@@ -75,8 +75,11 @@ fn ladder_cutoff_and_drive_moving() {
     let mut hz = 500.0f32;
     Gate::new(feeds::slow_square(0.5)).run("ladder moving", ladder(6u16), move |c, i| {
         hz = if hz > 4_000.0 { 500.0 } else { hz + 7.0 };
-        c.set(UnitParam::Cutoff, f64::from(hz));
-        c.set(UnitParam::Drive, f64::from(1.0 + (i % 7) as f32));
+        assert_eq!(c.set(UnitParam::Cutoff, f64::from(hz)), Ok(()));
+        assert_eq!(
+            c.set(UnitParam::Drive, f64::from(1.0 + (i % 7) as f32)),
+            Ok(())
+        );
     });
 }
 

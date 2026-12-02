@@ -349,7 +349,7 @@ mod tests {
                 "NaN ratio compresses nothing"
             );
         }
-        assert!(node.param_set().set(UnitParam::Ratio, 4.0));
+        assert_eq!(node.param_set().set(UnitParam::Ratio, 4.0), Ok(()));
         let mut last = 0.5;
         for _ in 0..16 {
             let out = drive(
@@ -498,7 +498,7 @@ mod tests {
     #[test]
     fn a_ratio_below_one_reads_as_one() {
         let mut node = prepared_at(comp(-20.0, 4.0, 0.0001, 0.1), RATE_44K);
-        assert!(node.param_set().set(UnitParam::Ratio, 0.5));
+        assert_eq!(node.param_set().set(UnitParam::Ratio, 0.5), Ok(()));
         let mut output = [0.0f32];
         for _ in 0..100 {
             tick(&mut node, &[0.5, 0.9], &mut output);
@@ -709,7 +709,7 @@ mod tests {
             tick(&mut node, &[0.5, 0.5], &mut out);
         }
         let before = out[0];
-        assert!(node.param_set().set(UnitParam::Ratio, 8.0));
+        assert_eq!(node.param_set().set(UnitParam::Ratio, 8.0), Ok(()));
         for _ in 0..16 {
             tick(&mut node, &[0.5, 0.5], &mut out);
         }
@@ -734,7 +734,7 @@ mod tests {
         for _ in 0..4 {
             drive(&mut node, rate, Planes::new(&[&audio, &key]).unwrap(), &[]);
         }
-        assert!(node.param_set().set(UnitParam::GainDb, 6.0));
+        assert_eq!(node.param_set().set(UnitParam::GainDb, 6.0), Ok(()));
         let mut out = Vec::new();
         for _ in 0..8 {
             out.extend(

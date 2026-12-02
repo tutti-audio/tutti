@@ -439,9 +439,10 @@ fn a_non_finite_master_volume_write_leaves_the_synth_at_its_volume() {
         let before = render(&mut synth, 40);
         // A host writes the cell through the synth's `ParamSet`, which stores
         // what it is given.
-        assert!(
-            tutti_graph::ParamNode::param_set(&*synth).set(tutti_units::UnitParam::Volume, bad)
-        );
+        tutti_graph::ParamNode::param_set(&*synth)
+            .cell(tutti_units::UnitParam::Volume)
+            .expect("addressed")
+            .store(bad, std::sync::atomic::Ordering::Release);
         let held = render(&mut synth, 40);
         assert!(
             held.iter().all(|s| s.is_finite()),
@@ -452,8 +453,9 @@ fn a_non_finite_master_volume_write_leaves_the_synth_at_its_volume() {
             (ratio - 1.0).abs() < 0.05,
             "volume = {bad} moved the level by {ratio}"
         );
-        assert!(
-            tutti_graph::ParamNode::param_set(&*synth).set(tutti_units::UnitParam::Volume, 0.25)
+        assert_eq!(
+            tutti_graph::ParamNode::param_set(&*synth).set(tutti_units::UnitParam::Volume, 0.25),
+            Ok(())
         );
         let after = render(&mut synth, 40);
         assert!(

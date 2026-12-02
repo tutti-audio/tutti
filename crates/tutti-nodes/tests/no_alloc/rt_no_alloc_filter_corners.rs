@@ -158,9 +158,18 @@ fn the_ladder_corners_are_allocation_free_with_every_control_moving() {
                         rig.feed(1, Some(&signal(shape, 0.0, 1.0, 9.0)));
                         rig.feed(2, Some(&signal(shape, 0.0, 1e30, 1e30)));
                         let peak = walk(&mut rig, SR, 240, usize::from(width), |i| {
-                            set.set(UnitParam::Cutoff, f64::from(CUTOFFS[i % CUTOFFS.len()]));
-                            set.set(UnitParam::Q, f64::from(RESONANCES[i % RESONANCES.len()]));
-                            set.set(UnitParam::Drive, f64::from(DRIVES[i % DRIVES.len()]));
+                            set.cell(UnitParam::Cutoff).expect("addressed").store(
+                                f64::from(CUTOFFS[i % CUTOFFS.len()]),
+                                std::sync::atomic::Ordering::Release,
+                            );
+                            set.cell(UnitParam::Q).expect("addressed").store(
+                                f64::from(RESONANCES[i % RESONANCES.len()]),
+                                std::sync::atomic::Ordering::Release,
+                            );
+                            set.cell(UnitParam::Drive).expect("addressed").store(
+                                f64::from(DRIVES[i % DRIVES.len()]),
+                                std::sync::atomic::Ordering::Release,
+                            );
                         });
                         let peak = peak.unwrap_or_else(|| {
                             panic!("{ty:?} width {width} signals {shape}: not finite")
@@ -203,8 +212,14 @@ fn the_ladder_at_a_held_extreme_cutoff_is_allocation_free_and_bounded() {
                 rig.feed(1, Some(&signal(shape, 0.0, 1.0, 9.0)));
                 rig.feed(2, Some(&signal(shape, 0.0, 1e30, 1e30)));
                 let peak = walk(&mut rig, SR, 240, 2, |i| {
-                    set.set(UnitParam::Q, if i % 2 == 0 { 0.0 } else { 1.0 });
-                    set.set(UnitParam::Drive, if i % 3 == 0 { 1e30 } else { 0.01 });
+                    assert_eq!(
+                        set.set(UnitParam::Q, if i % 2 == 0 { 0.0 } else { 1.0 }),
+                        Ok(())
+                    );
+                    assert_eq!(
+                        set.set(UnitParam::Drive, if i % 3 == 0 { 1e30 } else { 0.01 }),
+                        Ok(())
+                    );
                 })
                 .unwrap_or_else(|| panic!("{ty:?} at {cutoff} Hz signals {shape}: not finite"));
                 assert!(
@@ -263,11 +278,14 @@ fn the_ladder_with_the_cutoff_anywhere_is_finite_and_within_the_stage_bound() {
                 rig.feed(1, Some(&signal(shape, 0.0, 1.0, 9.0)));
                 rig.feed(2, Some(&signal(shape, 0.0, 1e30, 1e30)));
                 let peak = walk(&mut rig, rate, 240, 2, |i| {
-                    set.set(
-                        UnitParam::Cutoff,
+                    set.cell(UnitParam::Cutoff).expect("addressed").store(
                         f64::from(hz(FRACTIONS[i % FRACTIONS.len()])),
+                        std::sync::atomic::Ordering::Release,
                     );
-                    set.set(UnitParam::Q, if i % 2 == 0 { 1.0 } else { 0.0 });
+                    assert_eq!(
+                        set.set(UnitParam::Q, if i % 2 == 0 { 1.0 } else { 0.0 }),
+                        Ok(())
+                    );
                 });
                 let peak = peak
                     .unwrap_or_else(|| panic!("{ty:?} at {rate:?} signals {shape}: not finite"));
@@ -294,9 +312,12 @@ fn a_forked_ladder_and_crossover_are_allocation_free() {
     let mut rig = Direct::new(fork, SR, FRAMES);
     fill(&mut rig);
     let peak = walk(&mut rig, SR, 200, 1, |i| {
-        set.set(
-            UnitParam::Cutoff,
-            f64::from(100.0 + 50.0 * (i % 200) as f32),
+        assert_eq!(
+            set.set(
+                UnitParam::Cutoff,
+                f64::from(100.0 + 50.0 * (i % 200) as f32),
+            ),
+            Ok(())
         );
     });
     assert!(peak.is_some_and(|p| p <= 16.0 * 1.001), "{peak:?}");
@@ -312,9 +333,12 @@ fn a_forked_ladder_and_crossover_are_allocation_free() {
     let mut rig = Direct::new(fork, SR, FRAMES);
     fill(&mut rig);
     let peak = walk(&mut rig, SR, 200, 6, |i| {
-        set.set(
-            UnitAddr::new(UnitParam::Cutoff, 0),
-            f64::from(100.0 + 5.0 * (i % 200) as f32),
+        assert_eq!(
+            set.set(
+                UnitAddr::new(UnitParam::Cutoff, 0),
+                f64::from(100.0 + 5.0 * (i % 200) as f32),
+            ),
+            Ok(())
         );
     });
     assert!(peak.is_some(), "finite");
@@ -384,7 +408,9 @@ fn the_crossover_corners_are_allocation_free_with_every_split_moving() {
                 let peak = walk(&mut rig, SR, 240, outs, |i| {
                     for k in 0..bands - 1 {
                         let hz = SPLITS[(i + 3 * k) % SPLITS.len()];
-                        set.set(UnitAddr::new(UnitParam::Cutoff, k as u8), f64::from(hz));
+                        set.cell(UnitAddr::new(UnitParam::Cutoff, k as u8))
+                            .expect("addressed")
+                            .store(f64::from(hz), std::sync::atomic::Ordering::Release);
                     }
                 })
                 .unwrap_or_else(|| {
@@ -438,15 +464,18 @@ fn the_crossover_at_held_extreme_splits_stays_within_the_models_l1_bound() {
             let peak = walk(&mut rig, SR, 240, 6, |i| {
                 // A write the node holds at the last good value, or one that lands on the
                 // same clamp: the design does not move.
-                cells.set(
-                    UnitAddr::new(UnitParam::Cutoff, 0),
-                    // A param word is an `f32`.
-                    if i % 2 == 0 {
-                        f64::from(NAN)
-                    } else {
-                        f64::from(set[0] as f32)
-                    },
-                );
+                cells
+                    .cell(UnitAddr::new(UnitParam::Cutoff, 0))
+                    .expect("addressed")
+                    .store(
+                        // A param word is an `f32`.
+                        if i % 2 == 0 {
+                            f64::from(NAN)
+                        } else {
+                            f64::from(set[0] as f32)
+                        },
+                        std::sync::atomic::Ordering::Release,
+                    );
             })
             .unwrap_or_else(|| panic!("{set:?} signals {shape}: not finite"));
             assert!(

@@ -1234,7 +1234,7 @@ mod tests {
 
         let (l, r) = ([1.0f32; 64], [-1.0f32; 64]);
         let set = |n: &StereoWidthNode<f32>, w: f64| {
-            assert!(n.param_set().set(UnitParam::StereoWidth, w))
+            assert_eq!(n.param_set().set(UnitParam::StereoWidth, w), Ok(()))
         };
         let lands = |n: &mut dyn Node, what: &str| {
             let out = drive_block(n, &[&l, &r]);

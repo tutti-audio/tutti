@@ -83,7 +83,7 @@ fn the_probe_can_tell_active_from_bypassed() {
 fn a_param_set_through_the_controls_reaches_the_running_node() {
     let (mut s, _, controls) = solo(band(0.0));
     let flat = energy(&mut s);
-    assert!(controls.set(UnitParam::GainDb, 24.0));
+    assert_eq!(controls.set(UnitParam::GainDb, 24.0), Ok(()));
     let boosted = energy(&mut s);
     assert!(
         boosted > 10.0 * flat,

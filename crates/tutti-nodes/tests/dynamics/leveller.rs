@@ -66,9 +66,10 @@ fn the_threshold_param_at_index_0_is_the_target() {
             .unwrap()
             .max_boost(Db::new(20.0)),
     );
-    assert!(
+    assert_eq!(
         n.param_set()
-            .set(UnitAddr::new(UnitParam::Threshold, 0), -17.0)
+            .set(UnitAddr::new(UnitParam::Threshold, 0), -17.0),
+        Ok(())
     );
     let x = tone(-29.0, 30);
     let y = run(&mut n, &[x.clone(), x]);

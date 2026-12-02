@@ -201,7 +201,7 @@ mod tests {
             RATE_44K,
         );
         let set = bw.param_set();
-        assert!(set.set(UnitParam::Ceiling, -6.0));
+        assert_eq!(set.set(UnitParam::Ceiling, -6.0), Ok(()));
         let mut out = [0.0f32; 2];
         tick(&mut bw, &[1.0, -1.0], &mut out);
         let ceiling = sample_gain(Db::new(-6.0));
@@ -279,11 +279,13 @@ mod tests {
         );
         let set = bw.param_set();
         let mut out = [0.0f32; 2];
-        assert!(set.set(UnitParam::Ceiling, f64::NAN));
+        set.cell(UnitParam::Ceiling)
+            .expect("addressed")
+            .store(f64::NAN, std::sync::atomic::Ordering::Release);
         tick(&mut bw, &[1.0, -1.0], &mut out);
         let held = sample_gain(Db::new(-6.0));
         assert_eq!(out, [held, -held]);
-        assert!(set.set(UnitParam::Ceiling, -12.0));
+        assert_eq!(set.set(UnitParam::Ceiling, -12.0), Ok(()));
         // The move lands on the next grid point, 16 frames from the last reset.
         for _ in 0..16 {
             tick(&mut bw, &[1.0, -1.0], &mut out);
@@ -300,7 +302,11 @@ mod tests {
         );
         tick(&mut born_nan, &[2.0, -2.0], &mut out);
         assert_eq!(out, [1.0, -1.0], "a NaN-built brickwall clamps at 0 dB");
-        assert!(born_nan.param_set().set(UnitParam::Ceiling, f64::NAN));
+        born_nan
+            .param_set()
+            .cell(UnitParam::Ceiling)
+            .expect("addressed")
+            .store(f64::NAN, std::sync::atomic::Ordering::Release);
         tick(&mut born_nan, &[2.0, -2.0], &mut out);
         assert_eq!(out, [1.0, -1.0], "a NaN write keeps the ceiling");
     }

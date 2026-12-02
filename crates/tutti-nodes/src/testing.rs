@@ -46,6 +46,7 @@
 mod vbap_mix;
 pub use vbap_mix::{bass_send, vbap_mix};
 
+use std::sync::atomic::Ordering;
 use tutti_buffers::{Float, Sample};
 use tutti_dsp::OscillatorWave;
 
@@ -59,11 +60,21 @@ use tutti_units::{
 };
 
 /// Aims a panner at `azimuth` and `elevation` through its [`ParamSet`]: the
-/// two writes a test makes together. The panner wraps the bearing and clamps
-/// the height when it reads them.
+/// two writes a test makes together, straight into the two cells (a bearing
+/// `ParamSet::set` refuses, NaN, can still arrive there). The panner wraps the
+/// bearing and clamps the height when it reads them.
+///
+/// # Panics
+///
+/// If `params` has no `Azimuth` or `Elevation` cell.
 pub fn aim(params: &ParamSet, azimuth: Azimuth, elevation: Elevation) {
-    params.set(UnitParam::Azimuth, azimuth.get());
-    params.set(UnitParam::Elevation, elevation.get());
+    for (param, value) in [
+        (UnitParam::Azimuth, azimuth.get()),
+        (UnitParam::Elevation, elevation.get()),
+    ] {
+        let cell = params.cell(param).expect("a panner addresses its bearing");
+        cell.store(value, Ordering::Release);
+    }
 }
 
 /// Each stimulus node is its own [`IntoNode`]: forkable by clone, as none

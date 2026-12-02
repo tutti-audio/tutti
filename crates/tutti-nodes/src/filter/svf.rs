@@ -46,7 +46,7 @@ use crate::kernel::{ControlSignals, Kernel, KernelNode};
 /// assert_eq!(out.len(), 1);
 ///
 /// // Move the cutoff on the running node; it ramps over the next block.
-/// assert!(controls.set(UnitParam::Cutoff, 2_000.0));
+/// assert_eq!(controls.set(UnitParam::Cutoff, 2_000.0), Ok(()));
 /// ```
 ///
 /// Cutoff ([`Hz`]), [`Q`] and gain ([`Db`]) are live [`Params`](crate::Params) shared across
@@ -316,11 +316,14 @@ mod tests {
                 .q(Q::new(0.707)),
         );
         let params = node.param_set();
-        assert!(params.set(UnitParam::Cutoff, 5000.0));
-        assert!(params.set(UnitParam::Q, 2.5));
+        assert_eq!(params.set(UnitParam::Cutoff, 5000.0), Ok(()));
+        assert_eq!(params.set(UnitParam::Q, 2.5), Ok(()));
         assert_eq!(node.param_base(0), Some(5000.0));
         assert_eq!(node.param_base(1), Some(2.5));
-        assert!(!params.set(UnitParam::Wet, 0.5));
+        assert_eq!(
+            params.set(UnitParam::Wet, 0.5),
+            Err(tutti_graph::SetError::NoSuchParam(UnitParam::Wet.into()))
+        );
     }
 
     #[test]
@@ -477,7 +480,7 @@ mod tests {
             )
         };
         let change = |n: &SvfFilterNode<f32>| {
-            assert!(n.param_set().set(UnitParam::Cutoff, 6_000.0));
+            assert_eq!(n.param_set().set(UnitParam::Cutoff, 6_000.0), Ok(()));
         };
         let (before, after) = ([&x[..64], &x[..64]], [&x[64..], &x[64..]]);
         let mut node = assert_block_free(make, change, &before, &after, "svf cutoff");
@@ -528,7 +531,7 @@ mod tests {
         }
         let level = rms(&last);
         assert!((level - 0.5).abs() < 0.05, "RMS {level}");
-        assert!(f.param_set().set(UnitParam::Q, 2.0));
+        assert_eq!(f.param_set().set(UnitParam::Q, 2.0), Ok(()));
         for block in x.chunks(1024) {
             last = drive_block(&mut f, &[block]).remove(0);
             assert!(last.iter().all(|s| s.is_finite()), "after a Q write");
@@ -565,7 +568,7 @@ mod tests {
             .store(f64::NAN, std::sync::atomic::Ordering::Release);
         let held = next(&mut f);
         assert!(held.iter().all(|s| s.is_finite()), "a NaN alone");
-        assert!(f.param_set().set(UnitParam::Q, 3.0));
+        assert_eq!(f.param_set().set(UnitParam::Q, 3.0), Ok(()));
         let moved = next(&mut f);
         assert!(
             moved.iter().all(|s| s.is_finite()),
@@ -585,7 +588,7 @@ mod tests {
             (at_cutoff - want).abs() < 0.01 * want,
             "held at the last good cutoff: {at_cutoff} vs {want}"
         );
-        assert!(f.param_set().set(UnitParam::Cutoff, 2_000.0));
+        assert_eq!(f.param_set().set(UnitParam::Cutoff, 2_000.0), Ok(()));
         let moved_on = level(&mut f);
         let want = lp_rms(800.0, 2_000.0, 3.0);
         assert!(

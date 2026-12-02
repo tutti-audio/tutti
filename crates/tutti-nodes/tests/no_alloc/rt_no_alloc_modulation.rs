@@ -1219,9 +1219,18 @@ fn the_delay_corners_are_allocation_free() {
                 DelayLayout::new(bus(width), max).interpolation(interpolation),
             ));
             let write = |cells: &ParamSet, i: usize| {
-                assert!(cells.set(UnitParam::DelayTime, if i & 1 == 1 { 1e9 } else { 0.0 }));
-                assert!(cells.set(UnitParam::Feedback, if i & 2 == 2 { 1.0 } else { 0.0 }));
-                assert!(cells.set(UnitParam::CrossFeedback, if i & 4 == 4 { 1.0 } else { 0.0 }));
+                assert_eq!(
+                    cells.set(UnitParam::DelayTime, if i & 1 == 1 { 1e9 } else { 0.0 }),
+                    Ok(())
+                );
+                assert_eq!(
+                    cells.set(UnitParam::Feedback, if i & 2 == 2 { 1.0 } else { 0.0 }),
+                    Ok(())
+                );
+                assert_eq!(
+                    cells.set(UnitParam::CrossFeedback, if i & 4 == 4 { 1.0 } else { 0.0 }),
+                    Ok(())
+                );
             };
             corner(node.clone(), rate, &[], loop_bound(), write);
             corner(
@@ -1247,8 +1256,14 @@ fn the_delay_corners_are_allocation_free() {
         &[Some(&time[..]), Some(&feedback[..]), Some(&cross[..])],
         loop_bound(),
         |cells, i| {
-            assert!(cells.set(UnitParam::Feedback, if i & 1 == 1 { 1.0 } else { 0.0 }));
-            assert!(cells.set(UnitParam::CrossFeedback, if i & 2 == 2 { 1.0 } else { 0.0 }));
+            assert_eq!(
+                cells.set(UnitParam::Feedback, if i & 1 == 1 { 1.0 } else { 0.0 }),
+                Ok(())
+            );
+            assert_eq!(
+                cells.set(UnitParam::CrossFeedback, if i & 2 == 2 { 1.0 } else { 0.0 }),
+                Ok(())
+            );
         },
     );
 }
@@ -1354,9 +1369,18 @@ fn the_phaser_corners_are_allocation_free() {
         );
         let rate = SampleRate::of(sample_rate);
         let write = |cells: &ParamSet, i: usize| {
-            assert!(cells.set(UnitParam::Rate, if i & 1 == 1 { 400.0 } else { 0.01 }));
-            assert!(cells.set(UnitParam::Depth, if i & 2 == 2 { 1.0 } else { -1.0 }));
-            assert!(cells.set(UnitParam::Feedback, if i & 4 == 4 { 0.99 } else { 0.0 }));
+            assert_eq!(
+                cells.set(UnitParam::Rate, if i & 1 == 1 { 400.0 } else { 0.01 }),
+                Ok(())
+            );
+            assert_eq!(
+                cells.set(UnitParam::Depth, if i & 2 == 2 { 1.0 } else { -1.0 }),
+                Ok(())
+            );
+            assert_eq!(
+                cells.set(UnitParam::Feedback, if i & 4 == 4 { 0.99 } else { 0.0 }),
+                Ok(())
+            );
         };
         corner(node.clone(), rate, &[], phaser_bound(), write);
         corner(

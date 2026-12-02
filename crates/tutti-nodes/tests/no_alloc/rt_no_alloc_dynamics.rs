@@ -57,11 +57,17 @@ fn compressor_fed_threshold_and_moving_cells_are_allocation_free() {
     }
     for b in 0..256 {
         let k = (b % 40) as f32;
-        assert!(set.set(UnitParam::Ratio, f64::from(2.0 + 0.2 * k)));
-        assert!(set.set(UnitParam::Attack, f64::from(0.0005 + 0.0002 * k)));
-        assert!(set.set(UnitParam::Release, f64::from(0.01 + 0.005 * k)));
-        assert!(set.set(UnitParam::Knee, f64::from(0.3 * k)));
-        assert!(set.set(UnitParam::GainDb, f64::from(k - 20.0)));
+        assert_eq!(set.set(UnitParam::Ratio, f64::from(2.0 + 0.2 * k)), Ok(()));
+        assert_eq!(
+            set.set(UnitParam::Attack, f64::from(0.0005 + 0.0002 * k)),
+            Ok(())
+        );
+        assert_eq!(
+            set.set(UnitParam::Release, f64::from(0.01 + 0.005 * k)),
+            Ok(())
+        );
+        assert_eq!(set.set(UnitParam::Knee, f64::from(0.3 * k)), Ok(()));
+        assert_eq!(set.set(UnitParam::GainDb, f64::from(k - 20.0)), Ok(()));
         node.block();
     }
 }
@@ -178,10 +184,10 @@ fn brickwall_limiter_moving_cell_and_hostile_signal_are_allocation_free() {
     node.block();
     for b in 0..256 {
         let db = -20.0 + (b % 40) as f32 * 0.5;
-        assert!(set.set(
-            UnitParam::Ceiling,
-            if b % 7 == 0 { f64::NAN } else { f64::from(db) }
-        ));
+        set.cell(UnitParam::Ceiling).expect("addressed").store(
+            if b % 7 == 0 { f64::NAN } else { f64::from(db) },
+            std::sync::atomic::Ordering::Release,
+        );
         node.block();
     }
 }
@@ -363,7 +369,13 @@ pub(crate) fn sweep<N: tutti_graph::Node + tutti_graph::ParamNode>(
                             1 => true,
                             _ => b % 2 == 1,
                         };
-                        set.set(addr, if high { f64::from(hi) } else { f64::from(lo) });
+                        // The corner is written into the row's cell: `ParamSet::set`
+                        // refuses a non-finite value, a cell can still hold one. A
+                        // node without the row has no cell to write.
+                        if let Some(cell) = set.cell(addr) {
+                            let value = if high { f64::from(hi) } else { f64::from(lo) };
+                            cell.store(value, std::sync::atomic::Ordering::Release);
+                        }
                     }
                     if b == blocks * 90 / 100 || b == blocks * 99 / 100 {
                         assert_no_alloc::assert_no_alloc(|| d.node.reset());

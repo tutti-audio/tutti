@@ -196,7 +196,7 @@ fn a_frozen_node_reports_an_unbounded_tail_to_the_graph() {
         finite(&rig.block(&impulse(), &[])),
         tail_of(&plain(), &FdnControls::DEFAULT)
     );
-    assert!(cells.set(UnitParam::Freeze, 1.0));
+    assert_eq!(cells.set(UnitParam::Freeze, 1.0), Ok(()));
     assert_eq!(
         rig.block(&vec![0.0; BLOCK], &[]).reported_tail,
         Some(Tail::Unbounded)
@@ -237,7 +237,10 @@ fn the_node_reports_a_raised_decay_as_the_larger_of_what_is_owed_and_the_new_tai
         assert_eq!(finite(&rig.silent()), owed, "silence does not reduce it");
     }
     for index in 0..3u8 {
-        assert!(cells.set(UnitAddr::new(UnitParam::Decay, index), 2.0));
+        assert_eq!(
+            cells.set(UnitAddr::new(UnitParam::Decay, index), 2.0),
+            Ok(())
+        );
     }
     let after: Vec<usize> = (0..8).map(|_| finite(&rig.silent())).collect();
     assert_eq!(
@@ -257,7 +260,7 @@ fn a_freeze_holds_and_a_thaw_lets_go() {
     for chunk in noise(1, 20_000).chunks(BLOCK) {
         rig.block(chunk, &[]);
     }
-    assert!(cells.set(UnitParam::Freeze, 1.0));
+    assert_eq!(cells.set(UnitParam::Freeze, 1.0), Ok(()));
     let run = |rig: &mut Rig, seconds: f64| -> Vec<Driven> {
         (0..(seconds * SR.get()) as usize / BLOCK)
             .map(|_| rig.silent())
@@ -279,7 +282,7 @@ fn a_freeze_holds_and_a_thaw_lets_go() {
         "never parked"
     );
 
-    assert!(cells.set(UnitParam::Freeze, 0.0));
+    assert_eq!(cells.set(UnitParam::Freeze, 0.0), Ok(()));
     let thawed = run(&mut rig, 0.1);
     assert!(thawed.last().unwrap().reported_tail != Some(Tail::Unbounded));
     let fall = run(&mut rig, 12.0);
@@ -575,7 +578,9 @@ fn a_non_finite_write_is_ignored() {
     for (i, chunk) in noise(4, 8_192).chunks(BLOCK).enumerate() {
         if i == 3 {
             for addr in set.params().collect::<Vec<_>>() {
-                set.set(addr, f64::NAN);
+                set.cell(addr)
+                    .expect("addressed")
+                    .store(f64::NAN, std::sync::atomic::Ordering::Release);
             }
         }
         assert_eq!(
@@ -611,9 +616,9 @@ fn a_moved_cell_lands_on_the_grid_whatever_the_blocks() {
         let mut out = vec![Vec::new(), Vec::new()];
         for (i, chunk) in x.chunks(block).enumerate() {
             if moved && i * block == 1_024 {
-                assert!(set.set(UnitAddr::new(UnitParam::Decay, 0), 5.0));
-                assert!(set.set(UnitParam::RoomSize, 0.9));
-                assert!(set.set(UnitParam::Diffusion, 0.2));
+                assert_eq!(set.set(UnitAddr::new(UnitParam::Decay, 0), 5.0), Ok(()));
+                assert_eq!(set.set(UnitParam::RoomSize, 0.9), Ok(()));
+                assert_eq!(set.set(UnitParam::Diffusion, 0.2), Ok(()));
             }
             for (o, y) in out
                 .iter_mut()
@@ -748,7 +753,7 @@ fn a_clone_starts_silent_and_shares_the_cells() {
         assert_eq!(a, b);
     }
     assert!(heard);
-    assert!(used.param_set().set(UnitParam::RoomSize, 0.9));
+    assert_eq!(used.param_set().set(UnitParam::RoomSize, 0.9), Ok(()));
     assert_eq!(clone.param_set().get(UnitParam::RoomSize), Some(0.9));
 }
 
@@ -781,7 +786,7 @@ fn a_size_on_the_move_is_not_parked_while_it_still_rings() {
     }
     let reference = burst[burst.len() - 8..].iter().sum::<f64>() / 8.0;
     assert!(reference > 0.0);
-    assert!(cells.set(UnitParam::RoomSize, 0.0));
+    assert_eq!(cells.set(UnitParam::RoomSize, 0.0), Ok(()));
     let mut levels = Vec::new();
     let mut parked = false;
     for _ in 0..(20.0 * SR.get() / BLOCK as f64) as usize {
@@ -817,7 +822,7 @@ fn a_node_frozen_without_input_wakes_fresh_after_the_thaw_parks() {
             "frozen: never parked"
         );
     }
-    assert!(cells.set(UnitParam::Freeze, 0.0));
+    assert_eq!(cells.set(UnitParam::Freeze, 0.0), Ok(()));
     let mut parked = false;
     for _ in 0..(20.0 * SR.get() / BLOCK as f64) as usize {
         if rig.silent().status == Some(Status::Idle) {

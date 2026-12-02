@@ -179,8 +179,8 @@ mod tests {
         let mut node = assert_block_free(
             make,
             |n: &BellFilterNode<f32>| {
-                assert!(n.param_set().set(UnitParam::Cutoff, 4_000.0));
-                assert!(n.param_set().set(UnitParam::GainDb, 12.0));
+                assert_eq!(n.param_set().set(UnitParam::Cutoff, 4_000.0), Ok(()));
+                assert_eq!(n.param_set().set(UnitParam::GainDb, 12.0), Ok(()));
             },
             &[&sine[..2_048]],
             &[&sine],
@@ -192,15 +192,15 @@ mod tests {
             (60.0, 8.0, 18.0),
             (20_000.0, 3.0, -12.0),
         ] {
-            assert!(node.param_set().set(UnitParam::Cutoff, hz));
-            assert!(node.param_set().set(UnitParam::Q, q));
-            assert!(node.param_set().set(UnitParam::GainDb, db));
+            assert_eq!(node.param_set().set(UnitParam::Cutoff, hz), Ok(()));
+            assert_eq!(node.param_set().set(UnitParam::Q, q), Ok(()));
+            assert_eq!(node.param_set().set(UnitParam::GainDb, db), Ok(()));
             let out = render(&mut node, &sine);
             assert!(out.iter().all(|v| v.is_finite() && v.abs() < 40.0));
         }
-        assert!(node.param_set().set(UnitParam::Cutoff, 4_000.0));
-        assert!(node.param_set().set(UnitParam::Q, 2.0));
-        assert!(node.param_set().set(UnitParam::GainDb, 12.0));
+        assert_eq!(node.param_set().set(UnitParam::Cutoff, 4_000.0), Ok(()));
+        assert_eq!(node.param_set().set(UnitParam::Q, 2.0), Ok(()));
+        assert_eq!(node.param_set().set(UnitParam::GainDb, 12.0), Ok(()));
         let settled = render(&mut node, &generate_sine(bin(256), 48_000.0, 24_576));
         let want = designed(Hz::new(4_000.0), Q::new(2.0), Db::new(12.0), bin(256));
         assert!((level(&settled[16_384..]) - want).abs() < 1e-4 * want);

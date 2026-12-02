@@ -36,8 +36,8 @@ fn run(node: &mut TransientShaperNode<f32>, x: &[f32]) -> Vec<f32> {
 fn the_gain_params_at_index_0_and_1_are_the_attack_and_sustain_amounts() {
     let mut n = prepared(node(ChannelLayout::MONO), SR, 100);
     let set = n.param_set();
-    assert!(set.set(UnitAddr::new(UnitParam::GainDb, 0), 12.0));
-    assert!(set.set(UnitAddr::new(UnitParam::GainDb, 1), 6.0));
+    assert_eq!(set.set(UnitAddr::new(UnitParam::GainDb, 0), 12.0), Ok(()));
+    assert_eq!(set.set(UnitAddr::new(UnitParam::GainDb, 1), 6.0), Ok(()));
     let (high, low) = (LEVEL, LEVEL / 4.0);
     let mut x = vec![high as f32; 48_000];
     x.extend(std::iter::repeat_n(low as f32, 1_000));

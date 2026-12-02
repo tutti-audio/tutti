@@ -366,13 +366,16 @@ pub fn assert_param_fork<N: ParamNode + Clone>(node: N) {
     let live = fork.params().clone();
     let params: Vec<UnitAddr> = live.params().collect();
     assert!(!params.is_empty(), "a ParamNode with no params");
-    // A distinct value per param, away from anything a constructor picks, and
-    // inside every range-checked unit's range (a `Bipolar` holds `-1..=1`).
-    // Each is an `f32` figure, which an `f32` unit's cell holds whole.
-    let set = |i: usize| f64::from(0.37f32 + i as f32 * 0.11);
-    let moved = |i: usize| f64::from(0.37f32 + i as f32 * 0.11 + 7.0);
+    // Three distinct values per param, away from anything a constructor
+    // picks, inside `0..1` so every unit accepts them (a `Normalized` holds
+    // `0..=1`, a `Bipolar` `-1..=1`). Each is an `f32` figure, which an `f32`
+    // unit's cell holds whole.
+    let slots = params.len() as f32 + 1.0;
+    let set = |i: usize| f64::from((i as f32 + 1.0) / slots);
+    let moved = |i: usize| f64::from((i as f32 + 1.0) / (2.0 * slots));
+    let written_to_fork = |i: usize| f64::from((i as f32 + 1.0) / (4.0 * slots));
     for (i, &p) in params.iter().enumerate() {
-        live.set(p, set(i));
+        assert_eq!(live.set(p, set(i)), Ok(()));
     }
     let forked = fork.fork_node();
     let fresh = forked.param_set();
@@ -384,13 +387,13 @@ pub fn assert_param_fork<N: ParamNode + Clone>(node: N) {
         );
     }
     for (i, &p) in params.iter().enumerate() {
-        live.set(p, moved(i));
+        assert_eq!(live.set(p, moved(i)), Ok(()));
         assert_eq!(
             fresh.get(p),
             Some(set(i)),
             "{p:?}: a live write reached the fork (a cell fork_fresh did not detach)"
         );
-        fresh.set(p, -1.0);
+        assert_eq!(fresh.set(p, written_to_fork(i)), Ok(()));
         assert_eq!(
             live.get(p),
             Some(moved(i)),

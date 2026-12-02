@@ -215,7 +215,7 @@ fn the_cutoff_param_moves_the_key_filter() {
     let mut node = prepared(node, SR, 1_024);
     let key = tone(f, a, 48_000);
     let before = run(&mut node, &key[..24_000]);
-    assert!(set.set(UnitParam::Cutoff, 4_000.0));
+    assert_eq!(set.set(UnitParam::Cutoff, 4_000.0), Ok(()));
     let after = run(&mut node, &key[24_000..]);
     for (out, cutoff) in [(before, 100.0), (after, 4_000.0)] {
         let want = curve_db(
@@ -243,7 +243,7 @@ fn the_q_param_moves_the_key_filter() {
     let mut node = prepared(node, SR, 1_024);
     let key = tone(fc, a, 48_000);
     let before = run(&mut node, &key[..24_000]);
-    assert!(set.set(UnitParam::Q, 4.0));
+    assert_eq!(set.set(UnitParam::Q, 4.0), Ok(()));
     let after = run(&mut node, &key[24_000..]);
     for (out, q) in [(before, 1.0), (after, 4.0)] {
         let want = curve_db(
@@ -375,7 +375,7 @@ fn the_gates_cutoff_param_moves_the_key_filter() {
     let mut node = prepared(node, SR, 1_024);
     let key = tone(f, a, 48_000);
     let before = run(&mut node, &key[..24_000]);
-    assert!(set.set(UnitParam::Cutoff, 4_000.0));
+    assert_eq!(set.set(UnitParam::Cutoff, 4_000.0), Ok(()));
     let after = run(&mut node, &key[24_000..]);
     assert!(highest_gain(&before) > 0.999, "open at 100 Hz");
     assert!(highest_gain(&after) < 1e-3, "closed at 4 kHz");
@@ -479,7 +479,7 @@ fn a_running_compressor_follows_its_key_filter_word_and_keeps_the_cutoff_set_whi
     assert!(on < off - 5.0, "the moved cutoff attenuates the key");
     let tolerance = sampled_peak_tolerance_db(f);
     assert!((deepest_reduction_db(&run(&mut node, &key)) - off).abs() < tolerance);
-    assert!(set.set(UnitParam::Cutoff, moved));
+    assert_eq!(set.set(UnitParam::Cutoff, moved), Ok(()));
     assert!((deepest_reduction_db(&run(&mut node, &key)) - off).abs() < tolerance);
     for (filter, want) in [(KeyFilter::HighPass, on), (KeyFilter::Off, off)] {
         assert!(word.store(filter));

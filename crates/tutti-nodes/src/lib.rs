@@ -157,7 +157,7 @@
 //!
 //! // Sweeping the cutoff on the *running* node: the set writes the `Param`
 //! // cell the node reads, at the start of its next block.
-//! assert!(controls.set(UnitParam::Cutoff, 2_000.0));
+//! assert_eq!(controls.set(UnitParam::Cutoff, 2_000.0), Ok(()));
 //! let out = renderer.render_input(Planes::new(&[&[1.0; 64]]).unwrap());
 //! ```
 //!

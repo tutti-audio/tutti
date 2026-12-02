@@ -310,7 +310,7 @@ fn a_shorter_decay_keeps_the_longer_tail_until_heard_out() {
     assert!(short < long);
     assert_eq!(reported(&rig.block(&impulse(), &[])), long);
     let cell = rig.node.param_set();
-    assert!(cell.set(UnitParam::RoomSize, 0.1));
+    assert_eq!(cell.set(UnitParam::RoomSize, 0.1), Ok(()));
     for _ in 0..8 {
         assert_eq!(
             reported(&rig.silent()),
@@ -481,8 +481,12 @@ fn a_non_finite_cell_write_is_ignored() {
     let set = hostile.node.param_set();
     for (i, chunk) in x.chunks(BLOCK).enumerate() {
         if i == 1 {
-            set.set(UnitParam::RoomSize, f64::NAN);
-            set.set(UnitParam::Damping, f64::INFINITY);
+            set.cell(UnitParam::RoomSize)
+                .expect("addressed")
+                .store(f64::NAN, std::sync::atomic::Ordering::Release);
+            set.cell(UnitParam::Damping)
+                .expect("addressed")
+                .store(f64::INFINITY, std::sync::atomic::Ordering::Release);
         }
         assert_eq!(
             hostile.block(chunk, &[]).audio,
@@ -521,7 +525,7 @@ fn a_fork_starts_silent_with_the_values_set() {
 
     let mut rig = Rig::new(live(controls(0.9, 0.5)));
     rig.block(&noise(5, BLOCK), &[]);
-    rig.node.param_set().set(UnitParam::RoomSize, 0.3);
+    assert_eq!(rig.node.param_set().set(UnitParam::RoomSize, 0.3), Ok(()));
     let template = ParamFork::new(&rig.node);
     let mut fork = Rig::new(prepared(template.fork_node(), SR, BLOCK));
     // Silent input: the fork has nothing to ring, though the live room does.
@@ -598,10 +602,11 @@ fn a_lane_driving_the_room_changes_how_long_it_rings() {
 #[test]
 fn it_is_inserted_with_a_param_set() {
     let (_, set) = FreeverbNode::<f32>::from(FreeverbConfig::new().controls(gm())).into_node();
-    assert!(set.set(UnitParam::RoomSize, 0.7));
+    assert_eq!(set.set(UnitParam::RoomSize, 0.7), Ok(()));
     assert_eq!(set.get(UnitParam::RoomSize), Some(0.7));
-    assert!(
-        !set.set(UnitParam::Wet, 0.25),
+    assert_eq!(
+        set.set(UnitParam::Wet, 0.25),
+        Err(tutti_graph::SetError::NoSuchParam(UnitParam::Wet.into())),
         "no mix port: the graph blends"
     );
 }
@@ -640,8 +645,8 @@ fn a_moved_cell_lands_on_the_grid_whatever_the_blocks() {
         let mut out = vec![Vec::new(), Vec::new()];
         for (i, chunk) in x.chunks(block).enumerate() {
             if moved && i * block == 1_024 {
-                assert!(set.set(UnitParam::RoomSize, 0.9));
-                assert!(set.set(UnitParam::Damping, 0.2));
+                assert_eq!(set.set(UnitParam::RoomSize, 0.9), Ok(()));
+                assert_eq!(set.set(UnitParam::Damping, 0.2), Ok(()));
             }
             for (all, more) in out.iter_mut().zip(rig.block(chunk, &[]).audio) {
                 all.extend(more);
@@ -670,8 +675,8 @@ fn a_move_between_grid_points_starts_at_the_next_one() {
         let mut out = vec![Vec::new(), Vec::new()];
         for (chunk, from) in [(&x[..at], 0), (&x[at..], at)] {
             if from == at {
-                assert!(set.set(UnitParam::RoomSize, 0.95));
-                assert!(set.set(UnitParam::Damping, 0.05));
+                assert_eq!(set.set(UnitParam::RoomSize, 0.95), Ok(()));
+                assert_eq!(set.set(UnitParam::Damping, 0.05), Ok(()));
             }
             for (all, more) in out.iter_mut().zip(rig.block(chunk, &[]).audio) {
                 all.extend(more);
@@ -692,8 +697,8 @@ fn a_cell_moved_before_a_reset_lands_at_once_as_on_a_fresh_node() {
     let x = noise(21, 4_096);
     let moved = |node: &FreeverbNode<f32>| {
         let set = node.param_set();
-        assert!(set.set(UnitParam::RoomSize, 0.95));
-        assert!(set.set(UnitParam::Damping, 0.05));
+        assert_eq!(set.set(UnitParam::RoomSize, 0.95), Ok(()));
+        assert_eq!(set.set(UnitParam::Damping, 0.05), Ok(()));
     };
     let blocks = |rig: &mut Rig<FreeverbNode<f32>>| -> Vec<Vec<f32>> {
         let mut out = vec![Vec::new(), Vec::new()];

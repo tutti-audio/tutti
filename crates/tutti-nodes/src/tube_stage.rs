@@ -242,6 +242,9 @@ mod tests {
         let mut n = node(0.0);
         let (a, b, _) = drive_step_amplitudes(&mut n, Db::new(20.0));
         assert!(b > a && b < 10.0 * a, "{a} -> {b}");
-        assert!(!n.param_set().set(UnitParam::Cutoff, 2.0));
+        assert_eq!(
+            n.param_set().set(UnitParam::Cutoff, 2.0),
+            Err(tutti_graph::SetError::NoSuchParam(UnitParam::Cutoff.into()))
+        );
     }
 }

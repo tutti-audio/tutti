@@ -457,7 +457,7 @@ mod tests {
                     .controls(controls),
             );
             if let Some(v) = cell {
-                assert!(node.param_set().set(UnitParam::Rate, f64::from(v)));
+                assert_eq!(node.param_set().set(UnitParam::Rate, f64::from(v)), Ok(()));
             }
             let mut node = prepared(node, RATE, 64);
             let mut y = Vec::new();
@@ -572,9 +572,9 @@ mod tests {
             let mut out = Vec::new();
             for (n, chunk) in x.chunks(block).enumerate() {
                 if moved && n * block == 1_024 {
-                    assert!(set.set(UnitParam::Rate, 8.0));
-                    assert!(set.set(UnitParam::Depth, 0.2));
-                    assert!(set.set(UnitParam::Feedback, 0.1));
+                    assert_eq!(set.set(UnitParam::Rate, 8.0), Ok(()));
+                    assert_eq!(set.set(UnitParam::Depth, 0.2), Ok(()));
+                    assert_eq!(set.set(UnitParam::Feedback, 0.1), Ok(()));
                 }
                 out.extend(drive(&mut node, RATE, Planes::new(&[chunk]).unwrap(), &[]).remove(0));
             }
@@ -959,9 +959,9 @@ mod tests {
             let mut out = Vec::new();
             for (chunk, from) in [(&x[..at], 0), (&x[at..], at)] {
                 if from == at {
-                    assert!(set.set(UnitParam::Rate, 8.0));
-                    assert!(set.set(UnitParam::Depth, 0.2));
-                    assert!(set.set(UnitParam::Feedback, 0.1));
+                    assert_eq!(set.set(UnitParam::Rate, 8.0), Ok(()));
+                    assert_eq!(set.set(UnitParam::Depth, 0.2), Ok(()));
+                    assert_eq!(set.set(UnitParam::Feedback, 0.1), Ok(()));
                 }
                 out.extend(drive(&mut node, RATE, Planes::new(&[chunk]).unwrap(), &[]).remove(0));
             }
@@ -982,8 +982,8 @@ mod tests {
             .collect();
         let moved = |node: &PhaserNode<f32>| {
             let set = node.param_set();
-            assert!(set.set(UnitParam::Depth, 0.9));
-            assert!(set.set(UnitParam::Feedback, 0.8));
+            assert_eq!(set.set(UnitParam::Depth, 0.9), Ok(()));
+            assert_eq!(set.set(UnitParam::Feedback, 0.8), Ok(()));
         };
         let blocks = |node: &mut PhaserNode<f32>| -> Vec<f32> {
             x.chunks(64)

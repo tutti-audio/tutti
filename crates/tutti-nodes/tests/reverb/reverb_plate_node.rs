@@ -222,9 +222,9 @@ fn a_moved_cell_lands_on_the_grid_whatever_the_blocks() {
         let mut out = vec![Vec::new(), Vec::new()];
         for (i, chunk) in x.chunks(block).enumerate() {
             if moved && i * block == 1_024 {
-                assert!(set.set(UnitParam::Decay, 5.0));
-                assert!(set.set(UnitParam::Damping, 0.6));
-                assert!(set.set(UnitParam::Diffusion, Mix::new(0.2).get()));
+                assert_eq!(set.set(UnitParam::Decay, 5.0), Ok(()));
+                assert_eq!(set.set(UnitParam::Damping, 0.6), Ok(()));
+                assert_eq!(set.set(UnitParam::Diffusion, Mix::new(0.2).get()), Ok(()));
             }
             for (o, y) in out.iter_mut().zip(drive(
                 &mut n,

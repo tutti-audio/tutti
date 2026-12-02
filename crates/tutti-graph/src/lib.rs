@@ -322,7 +322,7 @@
 //! assert_eq!(r.render_input(Planes::new(&[&[1.0; 4]]).unwrap())[0], [1.0; 4]);
 //! // A host sets it by address; the graph ramps the base to it over the
 //! // declick (5 ms), and the node then reads the cell again.
-//! assert!(controls.set(UnitParam::Volume, 0.25));
+//! assert_eq!(controls.set(UnitParam::Volume, 0.25), Ok(()));
 //! for _ in 0..5 {
 //!     r.render_input(Planes::new(&[&[1.0; 64]]).unwrap());
 //! }
@@ -708,7 +708,7 @@ pub use exec::{DEFAULT_EVENT_CAPACITY, Executor, FADE_CAPACITY, MainOutputFade, 
 pub use model::fade::Fade;
 pub use node::config::{HostValues, Initials, NodeConfig, PublishedInitial, Shared};
 pub use node::controls::{
-    DeclaredUnit, ParamFork, ParamNode, ParamSet, ParamSetBuilder, Params, param_parts,
+    DeclaredUnit, ParamFork, ParamNode, ParamSet, ParamSetBuilder, Params, SetError, param_parts,
 };
 pub use node::cost::Cost;
 pub use node::declare::{HasParam, HasParams, ParamValue, Scalar};
@@ -814,6 +814,7 @@ mod error_bounds {
         err::<crate::ForkFault>();
         err::<crate::ParamPortsError>();
         err::<crate::ParamRangeError>();
+        err::<crate::SetError>();
         err::<crate::EdgeGainError>();
         err::<crate::TransportChangeRejected>();
         err::<crate::VerifyError>();
