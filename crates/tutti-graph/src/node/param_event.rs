@@ -1,4 +1,4 @@
-//! Param events: the ramps and curve segments a param port reads.
+//! Param events: the ramps, curve segments, offsets and releases a param port reads.
 //!
 //! A param event is not an [`Event`](crate::Event). Its payload is the unit's
 //! quantity, an `f64`, so it is larger than the 32 bytes every MIDI event is
@@ -439,10 +439,17 @@ pub enum ParamKind {
     /// A parameter curve segment: a shaped, absolute move a param port
     /// evaluates per frame (see [`ParamSegment`]).
     Segment(ParamSegment),
+    /// A parameter offset: the segment's value is the parameter's offset in
+    /// normalized units, absolute, held after the segment arrives. It moves
+    /// no base.
+    Offset(ParamSegment),
+    /// The sender's base stands down from this frame: the parameter's
+    /// offset is untouched.
+    Release(ParamId),
 }
 
 /// One param event on an event port: an offset into the current block, and
-/// the ramp or segment that starts there.
+/// the ramp, segment, offset or release that starts there.
 ///
 /// It travels in its own buffer beside the port's [`Event`](crate::Event)s
 /// (see the module docs): a node reads them with
@@ -473,6 +480,22 @@ impl ParamEvent {
             kind: ParamKind::Segment(segment),
         }
     }
+
+    /// A parameter offset, its segment's event frame at `offset`.
+    pub const fn offset(offset: Offset, segment: ParamSegment) -> Self {
+        Self {
+            offset,
+            kind: ParamKind::Offset(segment),
+        }
+    }
+
+    /// The sender's base for parameter `id` standing down from `offset`.
+    pub const fn release(offset: Offset, id: ParamId) -> Self {
+        Self {
+            offset,
+            kind: ParamKind::Release(id),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -480,6 +503,29 @@ mod tests {
     use super::*;
     use tutti_curve::{Curvature, Exponent};
     use tutti_units::{Hz, ParamKey};
+
+    /// The offset and release constructors build the kind they name at the
+    /// offset given.
+    #[test]
+    fn offset_and_release_constructors_build_their_kind() {
+        let id = ParamId::new(3);
+        let seg = ParamSegment::by_id(id, 0.0, 0.5, Samples::new(4));
+        let at = Offset::of(Samples::new(7), Samples::new(16));
+        assert_eq!(
+            ParamEvent::offset(at, seg),
+            ParamEvent {
+                offset: at,
+                kind: ParamKind::Offset(seg)
+            }
+        );
+        assert_eq!(
+            ParamEvent::release(at, id),
+            ParamEvent {
+                offset: at,
+                kind: ParamKind::Release(id)
+            }
+        );
+    }
 
     /// An id-addressed ramp and a built-in ramp never answer for each other, even
     /// when the id equals the built-in's discriminant.

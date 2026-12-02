@@ -153,6 +153,12 @@ pub(crate) fn take(
                 stood(segments, params, id, o, abs(o));
                 segments.start(params, id, *seg, abs(o), frame, grid(abs(o)));
             }
+            // The node delivers a base only: an offset or a release is for
+            // a delivery that sums, and moves no parameter here.
+            Next::Param(ParamEvent {
+                kind: ParamKind::Offset(_) | ParamKind::Release(_),
+                ..
+            }) => {}
             Next::Event(e) => match e.kind {
                 EventKind::Midi(_) | EventKind::Harmony(_) => other(e, frame, params),
                 // A plugin is no source a lane reads: nothing to re-send.
@@ -302,6 +308,58 @@ mod tests {
             assert_eq!(*o, wo, "{points:?}");
             assert!((v - wv).abs() <= TOL, "frame {o}: {v} vs {wv}");
         }
+    }
+
+    /// **An offset and a release deliver nothing:** at frames 4 and 6 of a
+    /// segment on the same parameter, they add no point and leave the
+    /// segment's own points as it alone makes them.
+    #[test]
+    fn an_offset_and_a_release_leave_a_segment_in_flight_untouched() {
+        let address = ParamId::new(7);
+        let run = |with: bool| {
+            let counters = Arc::new(DeliveryCounters::default());
+            let mut params = ParamDelivery::new([address], Arc::clone(&counters));
+            params.prepare(16);
+            let mut segments = SegmentPoints::default();
+            segments.prepare(params.room());
+            params.begin();
+            segments.begin(16);
+            let len = 16;
+            let env = env(len, 0);
+            let cx = Cx {
+                env: &env,
+                arrival: Latency::ZERO,
+                history: TransportHistory::none(),
+                meter: None,
+                tempo: None,
+            };
+            let at = |i: usize| Offset::of(Samples::new(i), Samples::new(len));
+            let seg = ParamSegment::by_id(address, 0.0, 1.0, Samples::new(10));
+            let mut events = vec![ParamEvent::segment(at(2), seg)];
+            if with {
+                events.push(ParamEvent::offset(at(4), seg));
+                events.push(ParamEvent::release(at(6), address));
+            }
+            take(
+                &[],
+                &events,
+                0,
+                len,
+                0,
+                &cx,
+                &mut segments,
+                &mut params,
+                |_, _, _| {},
+            );
+            params.changes().queues[0]
+                .points
+                .iter()
+                .map(|p| (p.sample_offset.get(), p.value.get()))
+                .collect::<Vec<_>>()
+        };
+        let alone = run(false);
+        assert!(!alone.is_empty());
+        assert_eq!(run(true), alone);
     }
 
     /// **A ramp starts from where its parameter stood before its frame,**
