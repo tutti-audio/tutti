@@ -277,6 +277,19 @@ impl GraphSpec {
         self.topology.disconnect_output(channel, source)
     }
 
+    /// Removes audio edge `id`, whichever kind, and its gain entry with it.
+    /// Returns whether the edge was there.
+    ///
+    /// # Panics
+    ///
+    /// For an output edge, if its channel is past [`Topology::outputs`].
+    pub(crate) fn disconnect_edge(&mut self, id: EdgeId) -> bool {
+        match id {
+            EdgeId::Port { at, from } => self.disconnect(at, from),
+            EdgeId::Output { channel, from } => self.disconnect_output(usize::from(channel), from),
+        }
+    }
+
     /// Gives edge `id` the entry `gain`, replacing one it had: the edge
     /// becomes (or stays) a weighted lane. Adding an entry is structural; see
     /// [`gains`](Self::gains). The edge must exist

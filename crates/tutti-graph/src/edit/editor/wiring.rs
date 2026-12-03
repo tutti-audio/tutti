@@ -58,11 +58,7 @@ impl<F: Float> Editor<F> {
         if !self.spec.has_edge(id) {
             return false;
         }
-        let spec = self.spec_mut();
-        match id {
-            EdgeId::Port { at, from } => spec.disconnect(at, from),
-            EdgeId::Output { channel, from } => spec.disconnect_output(usize::from(channel), from),
-        }
+        self.spec_mut().disconnect_edge(id)
     }
 
     /// Adds the event edge `edge` into event input `at`; a port holds the set

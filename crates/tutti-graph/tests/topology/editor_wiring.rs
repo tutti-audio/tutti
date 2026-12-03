@@ -124,6 +124,8 @@ fn connect_and_disconnect_edge_are_heard_at_the_outputs() {
         !ed.disconnect_edge(into_output(9, out(1))),
         "no such channel"
     );
+    assert!(ed.disconnect_edge(into_port(2, out(1))));
+    assert!(!ed.disconnect_edge(into_port(2, out(1))));
     let [left, _] = render(&mut ed, &mut exec);
     assert!(left.iter().all(|&s| s == 0.0), "left is silent");
 }

@@ -310,12 +310,7 @@ impl<F: Float> Editor<F> {
                 return false;
             };
             return match kind {
-                EdgeFade::Out => match id {
-                    EdgeId::Port { at, from } => self.spec_mut().disconnect(at, from),
-                    EdgeId::Output { channel, from } => self
-                        .spec_mut()
-                        .disconnect_output(usize::from(channel), from),
-                },
+                EdgeFade::Out => self.spec_mut().disconnect_edge(id),
                 EdgeFade::In => {
                     let plain = g.source.is_none()
                         && self.values.base(id) == Gain::UNITY
