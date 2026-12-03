@@ -322,8 +322,8 @@ impl<F: SamplerFloat> VoiceNodeControls<F> {
     ///
     /// # Panics
     ///
-    /// Never: the voice node declares `Volume`, and the checked gain is a
-    /// finite `Amplitude`, which the declared unit accepts.
+    /// If the voice node stops declaring `Volume` or the declared unit stops
+    /// accepting a finite `Amplitude`.
     pub fn set_gain(&self, gain: Amplitude) -> Result<(), GainError> {
         GainError::check(gain)?;
         self.params
