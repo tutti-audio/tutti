@@ -4,7 +4,7 @@
 //!
 //! - a unit with no range of its own refuses NaN and the infinities only;
 //! - a range-checked unit refuses by its own `new`, never by a copy of its range;
-//! - a switch (`bool`) refuses NaN and the infinities only;
+//! - a stepped switch (`bool`) refuses what is not one of its steps;
 //! - an address the node lacks, at any index, is `NoSuchParam`.
 
 use std::sync::atomic::Ordering;
@@ -65,16 +65,24 @@ fn a_ranged_unit_refuses_what_its_own_constructor_refuses() {
     }
 }
 
-/// A switch takes any finite number (at or above one half is on) and refuses
-/// NaN and the infinities.
+/// A switch takes its two steps, 0 and 1, and refuses every other number, NaN
+/// and the infinities, keeping its value.
 #[test]
-fn a_switch_refuses_nan_and_infinity_and_keeps_its_value() {
+fn a_switch_refuses_what_is_not_a_step_and_keeps_its_value() {
     let (set, cell) = one::<bool>(UnitParam::Bypass, 1.0);
-    for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+    for bad in [
+        f64::NAN,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        0.49,
+        1.5,
+        2.0,
+        -1.0,
+    ] {
         assert_refused(&set, &cell, UnitParam::Bypass, bad, 1.0);
     }
-    assert_eq!(set.set(UnitParam::Bypass, 0.49), Ok(()));
-    assert_eq!(set.get(UnitParam::Bypass), Some(0.49));
+    assert_eq!(set.set(UnitParam::Bypass, 0.0), Ok(()));
+    assert_eq!(set.get(UnitParam::Bypass), Some(0.0));
 }
 
 /// An address the set lacks is `NoSuchParam`: another kind, and the declared

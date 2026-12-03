@@ -929,7 +929,7 @@ impl<F: Float> Graph<F> {
     /// its published values are its slots ([`NodeParts::published`]). Any [`IntoNode`] whose controls are
     /// `Send + 'static` enters: a host's own is wrapped as
     /// [`ForkByClone`](tutti_graph::ForkByClone) or
-    /// [`Unforkable`](tutti_graph::Unforkable), is a [`Params`](tutti_graph::Params), or
+    /// [`Unforkable`](tutti_graph::Unforkable), is a [`Params`](struct@tutti_graph::Params), or
     /// is its own `IntoNode`, with nothing implemented for the session. Writing the node
     /// is `tutti_graph`'s crate guide ("Writing a node").
     ///

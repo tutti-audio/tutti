@@ -32,8 +32,9 @@ Dependencies point strictly down the list in `CLAUDE.md`'s Workspace section
 
 0. `tutti-platform`: everything that differs by OS or target: clock, named threads and
    priority, the task `Executor`, `MainThreadMarker`, denormal control, `Asset` and
-   `Staged` byte edges; `tutti-derive`: the proc-macro crate (`#[derive(AtomicWord)]`,
-   re-exported by `tutti-rt`), which names no workspace crate.
+   `Staged` byte edges; `tutti-derive`: the proc-macro crate (`#[derive(AtomicWord)]`, re-exported by
+   `tutti-rt`; `#[derive(Params)]` and `#[derive(Stepped)]`, re-exported by `tutti-graph`),
+   which depends on no workspace crate.
 1. `tutti-units`, `tutti-plugin-ipc-ffi`: the unit and range-checked vocabulary
    (`ranged!`, `Samples`, `ParamId`); the process edge's `unsafe` (mapping, spawn, waits).
 2. `tutti-music`, `tutti-buffers`: meter and the frame clock; sample formats, borrowed
@@ -69,7 +70,8 @@ What the audio thread may not do is in `CLAUDE.md`'s "The audio thread". Debug b
 mark the block with `RtScope`, so a `tutti_rt` lock taken inside it panics, and a
 `ControlDrop` dropped inside it panics.
 
-State reaches the audio thread as a scalar `Param<U>`, a small `AtomicCell`, a
+State reaches the audio thread as a scalar `Param<U>` (a switch's step index is the same
+cell, typed by `LiveWriter<T>`), a small `AtomicCell`, a
 `Publisher` lend for non-scalar state, an ordered `ring()`, a `SeqWriter` or
 `seq_slots` latest value, a `Handoff` for one owned value, or a pool lend (`JobGate`,
 `TaskGraph`, `SplitMut`). A copy in is a `tutti-graph` inlet. Which one fits is the
@@ -118,8 +120,10 @@ or manual driver otherwise) calls one `OutputBlock::render` per callback. In cod
 `Reclaim`. Some actions land in a phase and some do not:
 
 - **Set a value.** `Session::set` over a `Target` is the one write route (see "The
-  value system" below). A node's `Param<U>` is stored at once and the node reads it at
-  its next block; no phase is involved. A node's mode and mix are stored at once and
+  value system" below). A node's `Param<U>` (or a stepped param's `LiveWriter<T>`) is
+  stored at once and the node reads it at its next block; no phase is involved. A
+  by-address write (`ParamSet::set`) refuses a value the row's unit refuses, a stepped row
+  one that is not a whole step. A node's mode and mix are stored at once and
   reach the editor at the next update. The values staged for the update (the tempo
   map, the meter, the loop, a clip's events, a modulation route's polarity and curve)
   are published together in `Phase::Modulation`, which then applies the patch's
@@ -289,6 +293,7 @@ second owner of a listed concept is a duplicate.
 | Concept | Owner | Crate |
 | --- | --- | --- |
 | Scalar control value | `Param<U>` | `tutti-rt` |
+| Stepped control value (switch, mode) | `Stepped`, `LiveWriter` | `tutti-graph` |
 | Multi-field value read whole | `AtomicCell` | `tutti-rt` |
 | Non-scalar published state | `Publisher`, `Reader`, `Loan` | `tutti-rt` |
 | Retired-value sweep | `Reclaim` | `tutti-rt` |
