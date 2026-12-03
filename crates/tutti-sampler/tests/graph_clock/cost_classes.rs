@@ -4,7 +4,7 @@
 //! fewer tasks than undeclared ones, and the render on a pool is bit for bit
 //! the one-participant one.
 
-use tutti_graph::testing::WireDeclared;
+use tutti_graph::testing::{WireDeclared, declare_outputs};
 use tutti_sampler::testing::{free_source, placed_config, placed_source, voice_node};
 
 use tutti_buffers::Interleaved;
@@ -97,7 +97,7 @@ fn graph(wave: &Arc<Wave>, workers: usize, declared: bool, bus: bool) -> Executo
     }
     let sources = READS + STRETCHED;
     // Two silent main outputs, which the fan-in below fills.
-    ed.wire_declared_outputs([PortSource::Zero; 2]).unwrap();
+    declare_outputs(&mut ed, tutti_buffers::ChannelLayout::clamped(2));
     let mut outputs = Vec::new();
     for k in 0..sources {
         let key = NodeKey(k + 1);

@@ -124,11 +124,11 @@ fn graph_tap(capacity: usize) -> (Graph, TapReader) {
         ed.spec().main_output_id.next(),
     )
     .unwrap();
-    ed.wire_outputs(vec![port(0), port(1)]).unwrap();
+    ed.wire_outputs(vec![Some(port(0)), Some(port(1))]).unwrap();
     let reader = ed
         .open_tap(
             TapId::of(1),
-            vec![port(0), port(1)],
+            vec![Some(port(0)), Some(port(1))],
             TapOptions::new(Samples::new(capacity)),
         )
         .expect("the sources exist");

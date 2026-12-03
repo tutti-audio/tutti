@@ -12,7 +12,7 @@ use std::sync::Arc;
 use tutti_units::{Gain, SampleRate};
 
 use crate::NodeKey;
-use crate::{Edge, FeedbackFrom, InputPort, OutputPort, PortSink, PortSource, Topology};
+use crate::{Edge, EdgeId, FeedbackFrom, InputPort, OutputPort, PortSource, Topology};
 use crate::{HostValues, Initials, NodeConfig};
 
 use crate::CompileError;
@@ -643,7 +643,7 @@ impl Error for ForkError {
 ///     )
 ///     .expect("a new id declares anything");
 /// editor
-///     .wire_outputs([tutti_graph::PortSource::Node(tutti_graph::OutputPort::new(NodeKey(1), 0))])
+///     .wire_outputs([Some(tutti_graph::PortSource::Node(tutti_graph::OutputPort::new(NodeKey(1), 0)))])
 ///     .expect("the node exists");
 /// assert!(editor.fork(ForkTarget::Node(NodeKey(1)), prepare).is_ok());
 /// ```
@@ -749,7 +749,7 @@ impl<F: Float, N: Node<F> + Clone + PartialEq + Send + 'static> NodeConfig<F> fo
 ///     )
 ///     .expect("a new id declares anything");
 /// editor
-///     .wire_outputs([tutti_graph::PortSource::Node(tutti_graph::OutputPort::new(NodeKey(1), 0))])
+///     .wire_outputs([Some(tutti_graph::PortSource::Node(tutti_graph::OutputPort::new(NodeKey(1), 0)))])
 ///     .expect("the node exists");
 /// assert_eq!(
 ///     editor.fork(ForkTarget::MainOutput, prepare).err(),
@@ -1199,7 +1199,7 @@ impl<F: Float> Editor<F> {
                     // heard through it: roots too.
                     live.gains
                         .iter()
-                        .filter(|(id, _)| matches!(id.sink, PortSink::Output(_)))
+                        .filter(|(id, _)| matches!(id, EdgeId::Output { .. }))
                         .filter_map(|(_, g)| g.source.map(|s| s.node)),
                 ),
         )
@@ -1257,7 +1257,7 @@ impl<F: Float> Editor<F> {
             let gains = spec
                 .gains
                 .iter()
-                .filter(|(id, _)| matches!(id.sink, PortSink::Port(at) if at.node == node))
+                .filter(|(id, _)| matches!(id, EdgeId::Port { at, .. } if at.node == node))
                 .filter_map(|(_, g)| g.source.map(|s| s.node));
             for from in audio
                 .chain(events)

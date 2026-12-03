@@ -65,11 +65,11 @@ impl<F: Float> Editor<F> {
     pub fn open_tap(
         &mut self,
         id: TapId,
-        sources: Vec<PortSource>,
+        sources: Vec<Option<PortSource>>,
         options: TapOptions,
     ) -> Result<TapReader<F>, MissingSource> {
         let (capacity, align) = options.into_parts();
-        self.check_sources(&sources)?;
+        self.check_sources(sources.iter().flatten().copied())?;
         self.end_replaced_tap(id);
         let bell = self.new_bell();
         let (reader, writer) = TapReader::named(id, sources.len(), capacity, bell);
@@ -111,7 +111,7 @@ impl<F: Float> Editor<F> {
             .flatten()
             .copied()
             .collect();
-        self.check_sources(&named)?;
+        self.check_sources(named)?;
         Ok(self.replace_heard_tap(id, width, capacity))
     }
 
@@ -167,9 +167,12 @@ impl<F: Float> Editor<F> {
     /// Refuses a source that is not in the spec now, uncommitted edits
     /// included: a typo'd key or a port past a node's width would otherwise
     /// record silence for good.
-    pub(super) fn check_sources(&self, sources: &[PortSource]) -> Result<(), MissingSource> {
+    pub(super) fn check_sources(
+        &self,
+        sources: impl IntoIterator<Item = PortSource>,
+    ) -> Result<(), MissingSource> {
         let t = &self.spec.topology;
-        for &source in sources {
+        for source in sources {
             match source {
                 PortSource::Node(p) => {
                     let node = t
@@ -190,7 +193,7 @@ impl<F: Float> Editor<F> {
                         width: t.inputs.count() as usize,
                     });
                 }
-                PortSource::MainInput(_) | PortSource::Zero => {}
+                PortSource::MainInput(_) => {}
             }
         }
         Ok(())
@@ -395,7 +398,7 @@ impl<F: Float> Editor<F> {
         spec: MeterSpec,
     ) -> Result<MeterReader, MissingSource> {
         if let MeterSpec::Ports { sources, .. } = &spec {
-            self.check_sources(sources)?;
+            self.check_sources(sources.iter().flatten().copied())?;
         }
         let (lanes, width) = match &spec {
             MeterSpec::Outputs => (MAX_CHANNELS, 0),

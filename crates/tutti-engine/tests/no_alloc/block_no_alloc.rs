@@ -94,7 +94,7 @@ fn rolling_state_with(
             .collect();
         ed.open_tap(
             TapId::of(1),
-            sources,
+            sources.into_iter().map(Some).collect(),
             TapOptions::new(Samples::new(MAX_FRAMES)),
         )
         .expect("the sources exist")

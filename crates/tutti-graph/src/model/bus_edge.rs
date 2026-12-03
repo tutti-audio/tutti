@@ -39,7 +39,7 @@ use tutti_units::Gain;
 
 use crate::model::gain::{EdgeFade, EdgeGain};
 use crate::model::spec::GraphSpec;
-use crate::{Edge, EdgeId, InputPort, NodeKey, OutputPort, PortSink, PortSource, Shapes};
+use crate::{Edge, EdgeId, InputPort, NodeKey, OutputPort, PortSource, Shapes};
 
 /// One bus of one node: bus `bus` of `node`'s declared
 /// [`Shape::buses_in`](crate::Shape::buses_in) (as a sink) or
@@ -388,9 +388,18 @@ impl GraphSpec {
             side: BusSide::Input,
         };
         let (sink_topology, sink_first) = to.resolve(sink_shape.buses_in()).ok_or(no_sink)?;
-        self.fold_lanes(shapes, from, ChannelSet::from(sink_topology), fold, |c| {
-            PortSink::Port(InputPort::new(to.node, (sink_first + c) as u16))
-        })
+        self.fold_lanes(
+            shapes,
+            from,
+            ChannelSet::from(sink_topology),
+            fold,
+            |c, source| {
+                EdgeId::into_port(
+                    InputPort::new(to.node, (sink_first + c) as u16),
+                    Edge::Direct(source),
+                )
+            },
+        )
         .map_err(|error| match error {
             LaneError::Bus(e) => e,
             LaneError::Fold(error) => BusError::Fold { from, to, error },
@@ -405,8 +414,8 @@ impl GraphSpec {
         from: BusOutputPort,
         fold: BusFold,
     ) -> Result<Vec<(EdgeId, Gain)>, BusError> {
-        self.fold_lanes(shapes, from, self.main_output, fold, |c| {
-            PortSink::Output(c as u16)
+        self.fold_lanes(shapes, from, self.main_output, fold, |c, source| {
+            EdgeId::into_output(c as u16, source)
         })
         .map_err(|error| match error {
             LaneError::Bus(e) => e,
@@ -414,7 +423,8 @@ impl GraphSpec {
         })
     }
 
-    /// The lanes of `from` folded to `sink`, each channel `c` at `at(c)`. A
+    /// The lanes of `from` folded to `sink`, each source into channel `c` the
+    /// edge `edge(c, source)`. A
     /// `sink` with no topology (wider than a bus) takes the bus by index.
     fn fold_lanes(
         &self,
@@ -422,7 +432,7 @@ impl GraphSpec {
         from: BusOutputPort,
         sink: ChannelSet,
         by: BusFold,
-        at: impl Fn(usize) -> PortSink,
+        edge: impl Fn(usize, PortSource) -> EdgeId,
     ) -> Result<Vec<(EdgeId, Gain)>, LaneError> {
         let (source_topology, source_first, source_node) = match from {
             BusOutputPort::Node(bus) => {
@@ -461,13 +471,7 @@ impl GraphSpec {
                     }
                     None => PortSource::MainInput(k as u16),
                 };
-                lanes.push((
-                    EdgeId {
-                        sink: at(c),
-                        from: Edge::Direct(source),
-                    },
-                    Gain::new(gain),
-                ));
+                lanes.push((edge(c, source), Gain::new(gain)));
             }
         }
         Ok(lanes)
@@ -537,19 +541,16 @@ impl GraphSpec {
             // Against the spec as lowered so far, so two bus edges that make
             // the same lane are caught too.
             spec.check_lane(id)?;
-            match (id.sink, id.from) {
-                (PortSink::Port(at), from) => {
+            match id {
+                EdgeId::Port { at, from } => {
                     spec.topology.connect(at, from);
                 }
-                (PortSink::Output(c), Edge::Direct(source)) => {
+                EdgeId::Output { channel, from } => {
                     // A lane past the list is a spec whose output list is not
                     // as wide as its main output: `validate` reports it.
-                    if usize::from(c) < spec.topology.outputs.len() {
-                        spec.topology.connect_output(usize::from(c), source);
+                    if usize::from(channel) < spec.topology.outputs.len() {
+                        spec.topology.connect_output(usize::from(channel), from);
                     }
-                }
-                (PortSink::Output(_), Edge::Feedback(_)) => {
-                    unreachable!("a bus lane is a direct edge");
                 }
             }
             if weight != Gain::UNITY || fade != EdgeFade::None {

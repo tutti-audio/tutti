@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use tutti_buffers::ChannelLayout;
 use tutti_graph::{
     BusOutputPort, CycleEdge, Edge, EdgeId, EventEdge, EventInputPort, EventOutputPort, GraphSpec,
-    MAX_PORTS, NodeKey, NodeMix, NodeSpec, ParamIn, PortSink, PortSource, Shape,
+    MAX_PORTS, NodeKey, NodeMix, NodeSpec, ParamIn, PortSource, Shape,
 };
 use tutti_units::Samples;
 
@@ -81,9 +81,9 @@ fn forget_nodes(spec: &mut GraphSpec, gone: &BTreeSet<NodeKey>) {
     });
     spec.params
         .retain(|at, from| !gone.contains(&at.node) && !gone.contains(&from.node()));
-    spec.gains.retain(|id, _| {
-        let sink = matches!(id.sink, PortSink::Port(at) if gone.contains(&at.node()));
-        !sink && !edge_gone(&id.from)
+    spec.gains.retain(|id, _| match id {
+        EdgeId::Port { at, from } => !gone.contains(&at.node()) && !edge_gone(from),
+        EdgeId::Output { from, .. } => !edge_gone(&Edge::Direct(*from)),
     });
     let bus_gone = |source: &BusOutputPort| matches!(source, BusOutputPort::Node(bus) if gone.contains(&bus.node()));
     spec.bus_edges.retain(|at, feeds| {
@@ -395,14 +395,14 @@ fn acyclic<K: AppKey, F: PatchFloat>(
         let audio = cycle.iter().find_map(|edge| match edge {
             CycleEdge::Audio(at) => leaving
                 .iter()
-                .find(|id| id.sink == PortSink::Port(*at))
+                .find(|id| matches!(id, EdgeId::Port { at: held, .. } if held == at))
                 .copied(),
             _ => None,
         });
         if let Some(id) = audio {
             leaving.remove(&id);
-            if let PortSink::Port(at) = id.sink {
-                spec.disconnect(at, id.from);
+            if let EdgeId::Port { at, from } = id {
+                spec.disconnect(at, from);
             }
             cuts.edges.push(id);
             continue;

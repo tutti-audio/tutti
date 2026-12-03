@@ -373,13 +373,6 @@ pub enum WireError {
         /// The id both declarations carry.
         id: crate::MainOutputId,
     },
-    /// A main output channel takes direct sources only: there is no feedback
-    /// edge into one.
-    #[error("main output {channel} takes no feedback edge")]
-    FeedbackIntoOutput {
-        /// The channel asked for.
-        channel: u16,
-    },
     /// No event edge from `from` into `at` exists to mark.
     #[error("no event edge from node {} into node {}", .from.node().0, .at.node().0)]
     NoSuchEventEdge {

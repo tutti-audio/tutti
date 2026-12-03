@@ -3,15 +3,15 @@
 //! node, port or channel that does not exist fails at the call, the graph
 //! as it was.
 
-use tutti_graph::testing::{WireDeclared, declare_outputs};
+use tutti_graph::testing::{WireDeclared, declare_outputs, feed_output};
 
 use tutti_buffers::{ChannelLayout, ChannelSet, MaxBlock};
+use tutti_graph::PortSource;
 use tutti_graph::{
     Cx, Edge, EdgeGainError, EdgeId, Editor, EventEdge, EventInputPort, EventOutputPort, Executor,
-    FeedbackFrom, InputPort, Io, MissingSource, Node, NodeKey, OutputPort, ParamIn, Prepare,
-    Resolution, Shape, Status, TransportPosition, Unforkable, WireError,
+    InputPort, Io, MissingSource, Node, NodeKey, OutputPort, ParamIn, Prepare, Resolution, Shape,
+    Status, TransportPosition, Unforkable, WireError,
 };
-use tutti_graph::{PortSink, PortSource};
 use tutti_units::{Beat, Bpm, SampleRate, Samples, UnitParam};
 
 /// A mono source holding one level.
@@ -109,6 +109,7 @@ fn connect_and_disconnect_edge_are_heard_at_the_outputs() {
     assert_eq!(ed.connect_edge(into_output(0, out(1))), Ok(true));
     assert_eq!(ed.connect_edge(into_output(0, out(1))), Ok(false));
     assert_eq!(ed.connect_edge(into_port(2, out(1))), Ok(true));
+    assert_eq!(ed.connect_edge(into_port(2, out(1))), Ok(false));
     assert_eq!(ed.connect_edge(into_output(1, out(2))), Ok(true));
     let [left, right] = render(&mut ed, &mut exec);
     assert!(left.iter().all(|&s| s == 0.25), "left is the level");
@@ -176,17 +177,6 @@ fn connect_edge_refuses_what_does_not_exist() {
             width: 1,
         }),
     );
-    let feedback = EdgeId {
-        sink: PortSink::Output(0),
-        from: Edge::Feedback(FeedbackFrom::new(
-            OutputPort::new(key(1), 0),
-            Samples::new(128),
-        )),
-    };
-    assert_eq!(
-        ed.connect_edge(feedback),
-        Err(WireError::FeedbackIntoOutput { channel: 0 }),
-    );
     assert_eq!(*ed.spec(), before, "a refused call writes nothing");
 }
 
@@ -249,7 +239,7 @@ fn wire_outputs_takes_no_more_sources_than_the_declared_width() {
     declare_outputs(&mut ed, ChannelLayout::from_count(2));
     let before = ed.spec().clone();
     assert_eq!(
-        ed.wire_outputs([out(1), out(1), out(1)]),
+        ed.wire_outputs([Some(out(1)), Some(out(1)), Some(out(1))]),
         Err(WireError::OutputPastWidth {
             sources: 3,
             width: 2,
@@ -257,7 +247,7 @@ fn wire_outputs_takes_no_more_sources_than_the_declared_width() {
     );
     assert_eq!(*ed.spec(), before, "a refused call writes nothing");
 
-    ed.wire_outputs([out(1)])
+    ed.wire_outputs([Some(out(1))])
         .expect("fewer sources than channels");
     assert_eq!(ed.spec().topology.outputs, vec![vec![out(1)], vec![]]);
 }
@@ -506,8 +496,8 @@ fn wire_outputs_wires_one_source_per_channel() {
     let (mut ed, mut exec) = editor();
     ed.insert(key(1), "level", Unforkable(Level(0.25)));
     ed.insert(key(2), "level", Unforkable(Level(0.5)));
-    ed.wire_declared_outputs([out(1), PortSource::Zero])
-        .expect("wires");
+    declare_outputs(&mut ed, ChannelLayout::STEREO);
+    feed_output(&mut ed, 0, [out(1)]);
     ed.wire_declared_outputs([out(2), out(1)])
         .expect("replaces");
     let [left, right] = render(&mut ed, &mut exec);

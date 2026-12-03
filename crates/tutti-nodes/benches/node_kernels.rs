@@ -19,7 +19,7 @@
 //! cargo bench -p tutti-nodes --bench node_kernels
 //! ```
 
-use tutti_graph::testing::WireDeclared;
+use tutti_graph::testing::declare_outputs;
 
 use std::hint::black_box;
 use tutti_buffers::{ChannelLayout, ChannelTopology, Float, MaxBlock};
@@ -117,8 +117,10 @@ fn channel_sum(c: &mut Criterion) {
             let (mut ed, mut exec) =
                 Editor::new(Prepare::new(SR, MaxBlock::of(Samples::new(block))));
             ed.resize_inputs(ChannelLayout::from(sources * width));
-            ed.wire_declared_outputs(vec![PortSource::Zero; width as usize])
-                .unwrap();
+            declare_outputs(
+                &mut ed,
+                tutti_buffers::ChannelLayout::clamped(width as usize),
+            );
             for channel in 0..width {
                 for k in 0..sources {
                     ed.connect_edge(EdgeId::into_output(

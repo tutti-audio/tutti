@@ -347,7 +347,7 @@ fn a_re_prepare_keeps_the_declared_main_output_id() {
     ed.set_main_output_fade(None);
     ed.declare_main_output(ed.spec().main_output, ed.spec().main_output_id.next())
         .unwrap();
-    ed.wire_outputs(vec![source(2)]).unwrap();
+    ed.wire_outputs(vec![Some(source(2))]).unwrap();
     ed.commit().expect("commits");
     let declared = r.editor().spec().main_output_id;
     assert_ne!(declared, tutti_graph::MainOutputId::GENESIS);

@@ -172,7 +172,7 @@ fn scenario(workers: usize) -> Vec<(Vec<Rewired>, Read)> {
     let tap = ed
         .open_tap(
             TapId::of(1),
-            vec![PortSource::Node(out(PROBE, 1))],
+            vec![Some(PortSource::Node(out(PROBE, 1)))],
             TapOptions::new(Samples::new(64)).align(TapAlign::Raw),
         )
         .expect("the port exists");
@@ -390,7 +390,7 @@ fn a_shape_with_64_ports_reads_bit_63() {
     let _tap = ed
         .open_tap(
             TapId::of(1),
-            vec![PortSource::Node(out(PROBE, 63))],
+            vec![Some(PortSource::Node(out(PROBE, 63)))],
             TapOptions::new(Samples::new(64)).align(TapAlign::Raw),
         )
         .expect("the port exists");

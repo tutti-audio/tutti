@@ -8,13 +8,13 @@ use tutti_rt::ParamCell;
 use tutti_units::{Gain, LineRange, Mix, ParamRange};
 
 use super::{CommitError, Editor, write};
+use crate::EdgeId;
 use crate::NodeKey;
 use crate::model::bus_edge::{BusOutputPort, NodeBus};
 use crate::model::gain::{EdgeFade, EdgeGain, EdgeGainError, GainCell};
 use crate::model::mode::{MixError, ModeCell, ModeError, NodeMix, NodeMode};
 use crate::model::pass::Pass;
 use crate::node::param::{EffectiveCell, ParamIn, ParamRangeCell, ParamRangeError, RangeView};
-use crate::{Edge, EdgeId, PortSink};
 
 impl<F: Float> Editor<F> {
     /// Sets param port `at`'s range — what its driven value is clamped
@@ -310,12 +310,11 @@ impl<F: Float> Editor<F> {
                 return false;
             };
             return match kind {
-                EdgeFade::Out => match (id.sink, id.from) {
-                    (PortSink::Port(at), from) => self.spec_mut().disconnect(at, from),
-                    (PortSink::Output(c), Edge::Direct(s)) => {
-                        self.spec_mut().disconnect_output(usize::from(c), s)
-                    }
-                    (PortSink::Output(_), Edge::Feedback(_)) => false,
+                EdgeFade::Out => match id {
+                    EdgeId::Port { at, from } => self.spec_mut().disconnect(at, from),
+                    EdgeId::Output { channel, from } => self
+                        .spec_mut()
+                        .disconnect_output(usize::from(channel), from),
                 },
                 EdgeFade::In => {
                     let plain = g.source.is_none()

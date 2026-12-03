@@ -973,13 +973,13 @@ fn a_rate_change(workers: usize) {
         .editor
         .open_tap(
             TapId::of(1),
-            vec![audio(GAIN_NODE)],
+            vec![Some(audio(GAIN_NODE))],
             TapOptions::new(Samples::new(1 << 14)).align(TapAlign::Raw),
         )
         .expect("the source exists");
     let mut meter = harness
         .editor
-        .open_meter(MeterId::of(1), MeterSpec::raw(vec![audio(GAIN_NODE)]))
+        .open_meter(MeterId::of(1), MeterSpec::raw(vec![Some(audio(GAIN_NODE))]))
         .expect("the source exists");
     meter.enable();
     land(&mut harness);

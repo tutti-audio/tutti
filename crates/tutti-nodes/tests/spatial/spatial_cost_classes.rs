@@ -2,7 +2,7 @@
 //! class changes only the parallel schedule: sibling panners pack into fewer tasks than
 //! undeclared ones, and the render on a pool is bit for bit the one-participant one.
 
-use tutti_graph::testing::WireDeclared;
+use tutti_graph::testing::declare_outputs;
 
 use std::sync::Arc;
 use tutti_buffers::{ChannelLayout, MaxBlock};
@@ -85,7 +85,7 @@ fn graph(workers: usize, declared: bool) -> Executor {
     ed.resize_inputs(ChannelLayout::STEREO);
     let sources = PANNERS + HEAVY;
     // Two silent main outputs, which the fan-in below fills.
-    ed.wire_declared_outputs([PortSource::Zero; 2]).unwrap();
+    declare_outputs(&mut ed, tutti_buffers::ChannelLayout::clamped(2));
     for k in 0..sources {
         let key = NodeKey(k + 1);
         if declared && k < PANNERS {

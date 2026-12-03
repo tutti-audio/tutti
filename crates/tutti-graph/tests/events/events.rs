@@ -623,7 +623,7 @@ fn feedback_delays_by_its_declared_delay_at_any_max_block() {
                 Samples::new(DELAY),
             ))],
         );
-        t.set_outputs(vec![PortSource::Node(OutputPort::new(tap, 0))]);
+        t.set_outputs(vec![Some(PortSource::Node(OutputPort::new(tap, 0)))]);
         let mut g = GraphSpec::new(t);
         g.connect_events(
             EventInputPort::new(tap, 0),

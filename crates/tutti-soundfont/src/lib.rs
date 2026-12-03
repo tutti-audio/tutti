@@ -57,7 +57,7 @@
 //!     editor.spec().main_output_id.next(),
 //! )?;
 //! editor
-//!     .wire_outputs((0..2).map(|port| PortSource::Node(OutputPort::new(key, port))))?;
+//!     .wire_outputs((0..2).map(|port| Some(PortSource::Node(OutputPort::new(key, port)))))?;
 //! editor.commit()?;
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```

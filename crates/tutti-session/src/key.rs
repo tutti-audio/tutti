@@ -197,11 +197,11 @@ impl OutputPort {
         self.index
     }
 
-    /// The port the graph's `source` names, `None` for explicit silence.
+    /// The port the graph's `source` names, `None` for a main input.
     pub(crate) fn of_source(source: tutti_graph::PortSource) -> Option<Self> {
         match source {
             tutti_graph::PortSource::Node(p) => Some(Self::new(p.node(), usize::from(p.port()))),
-            tutti_graph::PortSource::MainInput(_) | tutti_graph::PortSource::Zero => None,
+            tutti_graph::PortSource::MainInput(_) => None,
         }
     }
 }
@@ -249,11 +249,13 @@ impl InputPort {
         self.0
     }
 
-    /// The port the graph's `sink` names.
-    pub(crate) fn of_sink(sink: tutti_graph::PortSink) -> Self {
-        match sink {
-            tutti_graph::PortSink::Port(p) => Self::new(p.node(), usize::from(p.port())),
-            tutti_graph::PortSink::Output(c) => MainOutput::channel(usize::from(c)),
+    /// The port the graph's edge `id` arrives at.
+    pub(crate) fn of_edge(id: tutti_graph::EdgeId) -> Self {
+        match id {
+            tutti_graph::EdgeId::Port { at, .. } => Self::new(at.node(), usize::from(at.port())),
+            tutti_graph::EdgeId::Output { channel, .. } => {
+                MainOutput::channel(usize::from(channel))
+            }
         }
     }
 }

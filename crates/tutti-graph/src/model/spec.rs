@@ -18,7 +18,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::model::bus_edge::{BusFeed, NodeBus};
 use crate::model::gain::{EdgeFade, EdgeGain};
 use crate::{ChannelFeed, LatencyGraph, PortFeed};
-use crate::{Edge, EdgeId, InputPort, PortSink, PortSource};
+use crate::{Edge, EdgeId, InputPort, PortSource};
 use crate::{Invalid, Valid};
 use crate::{NodeKey, Topology};
 use tutti_buffers::{ChannelLayout, ChannelSet};
@@ -261,10 +261,7 @@ impl GraphSpec {
     /// entry with it (a stale entry would fail every later
     /// [`validate`](Self::validate)). Returns whether the edge was there.
     pub fn disconnect(&mut self, at: InputPort, edge: Edge) -> bool {
-        self.gains.remove(&EdgeId {
-            sink: PortSink::Port(at),
-            from: edge,
-        });
+        self.gains.remove(&EdgeId::into_port(at, edge));
         self.topology.disconnect(at, edge)
     }
 
@@ -275,10 +272,8 @@ impl GraphSpec {
     ///
     /// If `channel` is past [`Topology::outputs`].
     pub fn disconnect_output(&mut self, channel: usize, source: PortSource) -> bool {
-        self.gains.remove(&EdgeId {
-            sink: PortSink::Output(channel as u16),
-            from: Edge::Direct(source),
-        });
+        self.gains
+            .remove(&EdgeId::into_output(channel as u16, source));
         self.topology.disconnect_output(channel, source)
     }
 
@@ -358,14 +353,13 @@ impl GraphSpec {
         }
         let mut spec = self.clone();
         for id in leaving {
-            match (id.sink, id.from) {
-                (PortSink::Port(at), from) => {
+            match id {
+                EdgeId::Port { at, from } => {
                     spec.disconnect(at, from);
                 }
-                (PortSink::Output(c), Edge::Direct(s)) => {
-                    spec.disconnect_output(usize::from(c), s);
+                EdgeId::Output { channel, from } => {
+                    spec.disconnect_output(usize::from(channel), from);
                 }
-                (PortSink::Output(_), Edge::Feedback(_)) => {}
             }
         }
         Some(spec)
@@ -375,20 +369,17 @@ impl GraphSpec {
     /// input port, or a source of a main output channel.
     #[must_use]
     pub fn has_edge(&self, id: EdgeId) -> bool {
-        match id.sink {
-            PortSink::Port(at) => self
+        match id {
+            EdgeId::Port { at, from } => self
                 .topology
                 .edges
                 .get(&at)
-                .is_some_and(|e| e.contains(&id.from)),
-            PortSink::Output(ch) => match id.from {
-                Edge::Direct(s) => self
-                    .topology
-                    .outputs
-                    .get(usize::from(ch))
-                    .is_some_and(|v| v.contains(&s)),
-                Edge::Feedback(_) => false,
-            },
+                .is_some_and(|e| e.contains(&from)),
+            EdgeId::Output { channel, from } => self
+                .topology
+                .outputs
+                .get(usize::from(channel))
+                .is_some_and(|v| v.contains(&from)),
         }
     }
 
@@ -961,7 +952,7 @@ fn driving_nodes<'a>(
     // is aligned to the node's arrival, as a param's source is.
     let gain_sources = gains
         .iter()
-        .filter(move |(id, _)| matches!(id.sink, PortSink::Port(at) if at.node == node))
+        .filter(move |(id, _)| matches!(id, EdgeId::Port { at, .. } if at.node == node))
         .filter_map(|(_, g)| g.source.map(|s| s.node));
     event_sources.chain(param_sources).chain(gain_sources)
 }
@@ -971,6 +962,6 @@ fn driving_nodes<'a>(
 fn output_gain_sources(gains: &BTreeMap<EdgeId, EdgeGain>) -> impl Iterator<Item = NodeKey> + '_ {
     gains
         .iter()
-        .filter(|(id, _)| matches!(id.sink, PortSink::Output(_)))
+        .filter(|(id, _)| matches!(id, EdgeId::Output { .. }))
         .filter_map(|(_, g)| g.source.map(|s| s.node))
 }

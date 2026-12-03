@@ -508,8 +508,8 @@ pub mod graph {
         ForkBuild, ForkCause, ForkFaultKind, ForkHealth, ForkSource, Forked, GraphInvalid, Harmony,
         HarmonyKind, InPlaceMask, NodeParts, Offset, ParamEvent, ParamInput, ParamKind, ParamPorts,
         ParamPortsError, ParamRamp, ParamRangeCell, ParamRangeReader, ParamSegment, Pass,
-        PlayClock, PortSink, PortSource, RenderMode, Resolution, SilenceMask, SortedEvents,
-        SubBlocks, TransportChange, TransportChangeRejected, TransportChanges, TransportHistory,
+        PlayClock, PortSource, RenderMode, Resolution, SilenceMask, SortedEvents, SubBlocks,
+        TransportChange, TransportChangeRejected, TransportChanges, TransportHistory,
         TransportPosition, UmpAt, VerifyError, Wake, WiredMask,
     };
     pub use tutti_graph::{EdgeGain, FeedbackFrom, Invalid, NodeMix, RangeView};
