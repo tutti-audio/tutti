@@ -335,6 +335,35 @@ pub(super) fn rig_control_held(release: std::sync::mpsc::Receiver<()>) -> Rig {
     build(None, Some(release), tutti_plugin_types::Timeouts::default())
 }
 
+/// The writes the live mock plugin was last sent in a flush, by parameter.
+pub(super) fn flushed_writes(record: &Record) -> Vec<(ParamId, f64)> {
+    let record = record.lock();
+    let Some(Said::Audio(AudioRequest::ApplyParameters { param_changes, .. })) = record
+        .iter()
+        .rev()
+        .find(|said| matches!(said, Said::Audio(AudioRequest::ApplyParameters { .. })))
+    else {
+        return Vec::new();
+    };
+    let mut sent: Vec<_> = param_changes
+        .queues
+        .iter()
+        .filter_map(|queue| Some((queue.param_id, queue.points.last()?.value.get())))
+        .collect();
+    sent.sort_by_key(|(id, _)| *id);
+    sent
+}
+
+/// How many flush requests (`ApplyParameters`) the mock server was sent,
+/// whether or not they carried writes.
+pub(super) fn flushes(record: &Record) -> usize {
+    record
+        .lock()
+        .iter()
+        .filter(|said| matches!(said, Said::Audio(AudioRequest::ApplyParameters { .. })))
+        .count()
+}
+
 /// The parameters the mock plugin lists.
 fn listed() -> Vec<ParameterInfo> {
     PARAMS

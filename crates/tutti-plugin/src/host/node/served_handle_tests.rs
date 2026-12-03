@@ -9,7 +9,7 @@ mod param_reads;
 use param_reads::ParamReads as _;
 #[path = "../../../tests/support/param_list.rs"]
 mod param_list;
-use super::mock_server::{no_editor, read_frame};
+use super::mock_server::{PARAMS, flushed_writes, flushes, no_editor, read_frame, rig, served};
 use param_list::ParamList as _;
 use std::sync::Arc;
 use tutti_buffers::FloatWidth;
@@ -576,5 +576,44 @@ fn an_out_of_process_bypass_is_the_parameter_write_and_never_a_property() {
             handle_with_mock_server_over(loaded, |_| None);
         assert_eq!(handle.set_bypassed(true), written, "{site:?}");
         assert_eq!(handle.bypassed(), None, "{site:?}");
+    }
+}
+
+/// **A served plugin's parameter bypass is the parameter write: the handle sends
+/// the bypass parameter's value, 1.0 on and 0.0 off, which the plugin is sent
+/// at the next flush.**
+#[test]
+fn an_out_of_process_parameter_bypass_sends_the_write_to_the_plugin() {
+    use tutti_plugin_types::{BypassWrite, EditPasses as _, OwnBypass};
+    let bypass = ParamId::new(PARAMS[1]);
+    let mut rig = rig();
+    rig.loaded.own_bypass = Some(OwnBypass::Parameter(bypass));
+    let record = Arc::clone(&rig.seen);
+    let (ipc, _record, _threads) = served(rig);
+    let mut controller = ipc.controller();
+    let handle = PluginHandle::out_of_process(
+        ipc.controller(),
+        Arc::new(NoLifecycle),
+        ipc.descriptor().clone(),
+        ipc.loaded().clone(),
+        Default::default(),
+    );
+    // The activated lane is what sends a flush.
+    let prepare = tutti_plugin_types::Prepare::new(
+        SampleRate::SR_48K,
+        tutti_plugin_types::MaxBlock::of(Samples::new(ipc.ceiling())),
+    );
+    let _activation = ipc
+        .activate_anywhere(prepare)
+        .unwrap_or_else(|_| panic!("the mock activates"));
+    for (bypassed, value, flush) in [(true, 1.0, 1), (false, 0.0, 2)] {
+        assert_eq!(handle.set_bypassed(bypassed), BypassWrite::Sent);
+        controller.flush_edits(main_thread());
+        tutti_fixtures::wait_until(
+            "the server to be sent the bypass write",
+            std::time::Duration::from_secs(60),
+            || flushes(&record) >= flush,
+        );
+        assert_eq!(flushed_writes(&record), [(bypass, value)]);
     }
 }
