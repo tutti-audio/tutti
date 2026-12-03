@@ -39,12 +39,11 @@ impl Ctl {
         Bd(self, b as u8)
     }
 
-    /// Writes `v` to `kind` at `index`; the node must have it.
+    /// Writes `v` to `kind` at `index`; the node must have it. The write goes
+    /// straight into the row's cell, the way a value `ParamSet::set` refuses
+    /// (NaN, an infinity) can still arrive.
     fn put(&self, kind: UnitParam, index: u8, v: f32) {
-        assert!(
-            self.set.set(UnitAddr::new(kind, index), f64::from(v)),
-            "{kind:?} {index}"
-        );
+        crate::testing::write_cell(&self.set, UnitAddr::new(kind, index), f64::from(v));
     }
 
     fn set_crossover(&self, i: usize, hz: Hz) {
@@ -772,7 +771,7 @@ fn each_port_reads_the_cell_of_its_address() {
         let ports = n.shape().params;
         for (k, &addr) in ports.as_slice().iter().enumerate() {
             let v = 100.0 + k as f32;
-            assert!(set.set(addr, f64::from(v)));
+            assert_eq!(set.set(addr, f64::from(v)), Ok(()));
             assert_eq!(
                 n.param_base(k),
                 Some(f64::from(v)),

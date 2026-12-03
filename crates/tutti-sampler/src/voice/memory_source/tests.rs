@@ -1248,7 +1248,7 @@ fn a_gain_change_reaches_the_rendering_node() {
         MemorySource::from(MemorySourceConfig::new(wave, 1u16).expect("a placeable wave")),
         Prepare::new(SampleRate::of(SR), MaxBlock::of(Samples::new(64))),
     );
-    assert!(controls.set(UnitParam::Volume, 0.25));
+    assert_eq!(controls.set(UnitParam::Volume, 0.25), Ok(()));
     let out = solo.render(1);
     // The ramp's first frame is 1.0, so the rendered value *is* the gain.
     assert!(

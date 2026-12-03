@@ -9,7 +9,9 @@ use tutti_buffers::ChannelLayout;
 use tutti_buffers::ChannelTopology;
 use tutti_buffers::Planes;
 use tutti_graph::contract::{drive, drive_input, prepared};
-use tutti_graph::{Env, Node, ParamNode, PlayClock, Status, TransportChanges, TransportPosition};
+use tutti_graph::{
+    Env, Node, ParamNode, PlayClock, SetError, Status, TransportChanges, TransportPosition,
+};
 use tutti_nodes::{
     CrossoverConfig, CrossoverControls, CrossoverNode, LadderFilterConfig, LadderFilterNode,
     LadderType,
@@ -30,7 +32,7 @@ fn noise(seed: u32, frames: usize) -> Vec<f32> {
 trait Cutoff: Node + ParamNode + Clone + 'static {
     const NAME: &'static str;
     fn build() -> Self;
-    fn set_cutoff(&self, hz: f64) -> bool;
+    fn set_cutoff(&self, hz: f64) -> Result<(), SetError>;
     fn cutoff(&self) -> Option<f64>;
 }
 
@@ -43,7 +45,7 @@ impl Cutoff for LadderFilterNode<f32> {
                 .res(Resonance::new(0.7)),
         )
     }
-    fn set_cutoff(&self, hz: f64) -> bool {
+    fn set_cutoff(&self, hz: f64) -> Result<(), SetError> {
         self.param_set().set(UnitParam::Cutoff, hz)
     }
     fn cutoff(&self) -> Option<f64> {
@@ -62,7 +64,7 @@ impl Cutoff for CrossoverNode<f32> {
             .unwrap(),
         )
     }
-    fn set_cutoff(&self, hz: f64) -> bool {
+    fn set_cutoff(&self, hz: f64) -> Result<(), SetError> {
         self.param_set()
             .set(UnitAddr::new(UnitParam::Cutoff, 0), hz)
     }
@@ -94,11 +96,11 @@ fn render(
 fn check_a_reset_node_renders_as_a_fresh_one<N: Cutoff>() {
     let x = noise(3, 1_024);
     let mut used = prepared(N::build(), SR, 64);
-    assert!(used.set_cutoff(2_500.0));
+    assert_eq!(used.set_cutoff(2_500.0), Ok(()));
     render(&mut used, &noise(9, 3_000), 64, |_| {});
     used.reset();
     let fresh = N::build();
-    assert!(fresh.set_cutoff(2_500.0));
+    assert_eq!(fresh.set_cutoff(2_500.0), Ok(()));
     let mut fresh = prepared(fresh, SR, 64);
     let (a, b) = (
         render(&mut used, &x, 64, |_| {}),
@@ -126,10 +128,10 @@ fn a_reset_after_a_move_renders_as_a_fresh_node_with_the_moved_controls() {
     let x = noise(4, 1_024);
     let mut used = prepared(CrossoverNode::build(), SR, 64);
     render(&mut used, &noise(8, 2_048), 64, |_| {});
-    assert!(used.set_cutoff(2_500.0));
+    assert_eq!(used.set_cutoff(2_500.0), Ok(()));
     used.reset();
     let fresh = CrossoverNode::build();
-    assert!(fresh.set_cutoff(2_500.0));
+    assert_eq!(fresh.set_cutoff(2_500.0), Ok(()));
     let mut fresh = prepared(fresh, SR, 64);
     let (a, b) = (
         render(&mut used, &x, 64, |_| {}),
@@ -147,7 +149,7 @@ fn check_a_move_between_grid_points_starts_at_the_next_one<N: Cutoff>() {
         let writer = node.clone();
         render(&mut node, &x, 8, |at| {
             if write && at == 40 {
-                assert!(writer.set_cutoff(6_000.0));
+                assert_eq!(writer.set_cutoff(6_000.0), Ok(()));
             }
         })
     };
@@ -182,7 +184,7 @@ fn check_a_clone_starts_silent_and_shares_the_cells<N: Cutoff>() {
         "{}: silent",
         N::NAME
     );
-    assert!(node.set_cutoff(1_234.0));
+    assert_eq!(node.set_cutoff(1_234.0), Ok(()));
     assert_eq!(clone.cutoff(), Some(1_234.0), "{}: shared cell", N::NAME);
 }
 
@@ -197,7 +199,7 @@ fn a_clone_starts_silent_and_shares_the_cells() {
 
 fn check_a_fork_starts_silent_and_shares_nothing<N: Cutoff>() {
     let mut node = prepared(N::build(), SR, 64);
-    assert!(node.set_cutoff(777.0));
+    assert_eq!(node.set_cutoff(777.0), Ok(()));
     render(&mut node, &noise(2, 512), 64, |_| {});
     let mut fork = node.fork_fresh();
     assert_eq!(fork.cutoff(), Some(777.0), "{}: the values set", N::NAME);
@@ -207,7 +209,7 @@ fn check_a_fork_starts_silent_and_shares_nothing<N: Cutoff>() {
         "{}: silent",
         N::NAME
     );
-    assert!(node.set_cutoff(4_000.0));
+    assert_eq!(node.set_cutoff(4_000.0), Ok(()));
     assert_eq!(fork.cutoff(), Some(777.0), "{}: no shared cell", N::NAME);
 }
 

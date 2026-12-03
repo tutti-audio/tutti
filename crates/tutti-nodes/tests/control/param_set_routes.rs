@@ -18,11 +18,11 @@ use tutti_buffers::{ChannelLayout, ChannelTopology, MaxBlock, Mono, Planes};
 use tutti_fixtures::signal::peak;
 
 use tutti_curve::Law;
-use tutti_graph::NodeKey;
 use tutti_graph::{
     Cx, Editor, EventOutputPort, GraphBuilder, Io, Node, ParamIn, ParamNode, ParamSet, Prepare,
     Renderer, Shape, Status, Unforkable,
 };
+use tutti_graph::{NodeKey, SetError};
 use tutti_graph::{OutputPort, PortSource};
 use tutti_modulation::{
     Amount, ControlProgramBuilder, Layer, LayerClock, LayerId, LfoShape, Polarity, Waveform,
@@ -40,9 +40,9 @@ use tutti_units::{
     BeatsPerCycle, Bipolar, Db, Hz, PhaseIncrement, Q, Resonance, SampleRate, Samples,
 };
 
-/// Writes `value` to `p` through `node`'s set, as a host does; `false` for
+/// Writes `value` to `p` through `node`'s set, as a host does; an error for
 /// a param the set lacks.
-fn set<N: ParamNode>(node: &N, p: UnitParam, value: f64) -> bool {
+fn set<N: ParamNode>(node: &N, p: UnitParam, value: f64) -> Result<(), SetError> {
     node.param_set().set(p, value)
 }
 
@@ -64,7 +64,11 @@ fn filter_cutoff_write_moves_the_nodes_own_cell() {
     let node = svf();
     // The cell a lane takes as its knob is the one the node reads per block.
     let cell = node.param_set().cell(UnitParam::Cutoff).expect("addressed");
-    assert!(set(&node, UnitParam::Cutoff, 1500.0), "cutoff is addressed");
+    assert_eq!(
+        set(&node, UnitParam::Cutoff, 1500.0),
+        Ok(()),
+        "cutoff is addressed"
+    );
     assert_eq!(cell.load(Ordering::Acquire), 1500.0);
     assert_eq!(node.param_set().get(UnitParam::Cutoff), Some(1500.0));
 }
@@ -73,7 +77,10 @@ fn filter_cutoff_write_moves_the_nodes_own_cell() {
 fn a_param_the_set_lacks_has_no_address() {
     // The SVF has no Drive param.
     assert!(!addresses(&svf(), UnitParam::Drive));
-    assert!(!set(&svf(), UnitParam::Drive, 1.0));
+    assert_eq!(
+        set(&svf(), UnitParam::Drive, 1.0),
+        Err(SetError::NoSuchParam(UnitParam::Drive.into()))
+    );
 }
 
 #[test]
@@ -191,7 +198,7 @@ fn an_lfo_lane_sweeps_around_a_real_filters_cutoff_cell() {
         "sweeps both ways: {min}..{max}"
     );
 
-    assert!(set(&filter, UnitParam::Cutoff, 1200.0));
+    assert_eq!(set(&filter, UnitParam::Cutoff, 1200.0), Ok(()));
     let second = sweep();
     let max = second.iter().copied().fold(f32::MIN, f32::max);
     assert!(
@@ -283,7 +290,7 @@ fn delay_at(out: &[f32], n: usize) -> f32 {
 /// the sweep alone.
 fn dry_chorus(input: ChannelTopology) -> ModDelayNode<f32> {
     let n = ModDelayNode::<f32>::from(ModDelayConfig::chorus(input));
-    assert!(set(&n, UnitParam::Feedback, 0.0));
+    assert_eq!(set(&n, UnitParam::Feedback, 0.0), Ok(()));
     n
 }
 
@@ -332,8 +339,9 @@ fn chorus_rate_write_moves_the_nodes_own_cell() {
     let node = ModDelayNode::<f32>::from(ModDelayConfig::chorus(ChannelTopology::STEREO));
     let cell = node.param_set().cell(UnitParam::Rate).expect("addressed");
     let base = cell.load(Ordering::Acquire);
-    assert!(
+    assert_eq!(
         set(&node, UnitParam::Rate, base + 2.0),
+        Ok(()),
         "chorus rate is addressed"
     );
     assert_eq!(cell.load(Ordering::Acquire), base + 2.0);
@@ -361,7 +369,11 @@ fn compressor_makeup_is_addressed_as_gain_db() {
         .param_set()
         .cell(UnitParam::GainDb)
         .expect("makeup is GainDb");
-    assert!(set(&node, UnitParam::GainDb, 6.0), "makeup is GainDb");
+    assert_eq!(
+        set(&node, UnitParam::GainDb, 6.0),
+        Ok(()),
+        "makeup is GainDb"
+    );
     assert_eq!(makeup.load(Ordering::Acquire), 6.0);
     assert!(!addresses(&node, UnitParam::Makeup));
 }
@@ -649,7 +661,7 @@ fn a_chorus_depth_lane_past_its_range_is_held_at_the_sweeps_bound() {
     let sr = 48_000.0_f64;
     let n = dry_chorus(ChannelTopology::MONO);
     // 10 Hz, so the sweep turns twice in the render.
-    assert!(set(&n, UnitParam::Rate, f64::from(RATE as f32)));
+    assert_eq!(set(&n, UnitParam::Rate, f64::from(RATE as f32)), Ok(()));
     // Knob 5 ms plus 0.495 of a 1 s range: 0.5 s.
     let out = render_driven(
         n,

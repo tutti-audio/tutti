@@ -74,7 +74,7 @@ fn ramp_steps(rate: SampleRate) -> u32 {
 ///
 /// let quad = BedLayout::try_from(Bed::Quad).unwrap();
 /// let panner = VbapPannerNode::<f32>::from(VbapPannerConfig::new(quad));
-/// panner.param_set().set(UnitParam::Azimuth, 45.0); // front-left
+/// assert_eq!(panner.param_set().set(UnitParam::Azimuth, 45.0), Ok(())); // front-left
 ///
 /// let (mut renderer, ..) = Renderer::alone(panner, Prepare::new(SampleRate::SR_48K, MaxBlock::of(Samples::new(64))));
 /// let out = renderer.render_input(Planes::new(&[&[1.0; 64], &[1.0; 64]]).unwrap());

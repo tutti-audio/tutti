@@ -44,7 +44,7 @@ fn stream<F: FftFloat>(
     let blocks = source[0].len().div_ceil(block);
     let mut out = vec![Vec::new(); source.len()];
     for i in 0..blocks {
-        controls.set(UnitParam::Pitch, pitch(i));
+        assert_eq!(controls.set(UnitParam::Pitch, pitch(i)), Ok(()));
         for (c, mut plane) in rig.inputs_mut().iter_mut().enumerate() {
             let slot = plane.samples_mut();
             slot.fill(F::ZERO);

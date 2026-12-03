@@ -73,8 +73,8 @@ fn the_encoder_scales_the_source_by_the_harmonics_of_its_direction() {
         HarmonicNormalization::Sn3d,
     ));
     let moved = run(node, &[0.5], 3, |controls| {
-        assert!(controls.set(UnitParam::Azimuth, -120.0));
-        assert!(controls.set(UnitParam::Elevation, 35.0));
+        assert_eq!(controls.set(UnitParam::Azimuth, -120.0), Ok(()));
+        assert_eq!(controls.set(UnitParam::Elevation, 35.0), Ok(()));
     });
     for (g, h) in moved.iter().zip(harmonics(
         order,
@@ -112,8 +112,8 @@ fn the_rotator_carries_a_source_ahead_to_the_front_it_is_set_to() {
         HarmonicNormalization::Sn3d,
     ));
     let got = run(node, &ahead, 3, |controls| {
-        assert!(controls.set(UnitParam::Azimuth, 90.0));
-        assert!(controls.set(UnitParam::Elevation, 20.0));
+        assert_eq!(controls.set(UnitParam::Azimuth, 90.0), Ok(()));
+        assert_eq!(controls.set(UnitParam::Elevation, 20.0), Ok(()));
     });
     let expected = harmonics(order, HarmonicNormalization::Sn3d, aim(90.0, 20.0));
     for (g, e) in got.iter().zip(&expected) {

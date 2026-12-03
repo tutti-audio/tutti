@@ -108,13 +108,15 @@ fn the_attack_and_release_params_set_the_rise_and_the_fall() {
         SR,
         480,
     );
-    assert!(
+    assert_eq!(
         node.param_set()
-            .set(UnitParam::Attack, f64::from(attack as f32))
+            .set(UnitParam::Attack, f64::from(attack as f32)),
+        Ok(())
     );
-    assert!(
+    assert_eq!(
         node.param_set()
-            .set(UnitParam::Release, f64::from(release as f32))
+            .set(UnitParam::Release, f64::from(release as f32)),
+        Ok(())
     );
     let x: Vec<f32> = (0..rise + fall)
         .map(|n| {

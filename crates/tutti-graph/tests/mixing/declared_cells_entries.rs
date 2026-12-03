@@ -216,9 +216,12 @@ fn a_set_only_entry_is_addressable_and_no_port() {
 
     let set = node.param_set();
     assert_eq!(set.get(UnitParam::Wet), Some(0.0));
-    assert!(set.set(UnitParam::Wet, 1.0));
+    assert_eq!(set.set(UnitParam::Wet, 1.0), Ok(()));
     assert_eq!(node.cells.wet.load(), Mix::WET, "the node's own cell");
-    assert!(set.set(UnitAddr::new(UnitParam::Threshold, 1), -33.0));
+    assert_eq!(
+        set.set(UnitAddr::new(UnitParam::Threshold, 1), -33.0),
+        Ok(())
+    );
     assert_eq!(node.cells.bands[1].load(), Db::new(-33.0));
     assert_eq!(set.get(UnitAddr::new(UnitParam::Threshold, 0)), Some(-10.0));
     assert_eq!(set.params().count(), 5, "q, cutoff, mix and two bands");

@@ -499,8 +499,8 @@ pub mod graph {
         Initials, Inputs, IntoNode, Io, Node, NodeConfig, OutBus, OutEvents, Outputs, ParamFork,
         ParamNode, ParamSet, ParamSetBuilder, ParamValue, Params, Prepare, Published,
         PublishedCell, PublishedInitial, PublishedKind, RtLevel, RtRecord, RtTarget, RtValue,
-        SampleRates, Scalar, SettingCell, Shape, Shared, Status, Unforkable, declare_params,
-        param_parts,
+        SampleRates, Scalar, SetError, SettingCell, Shape, Shared, Status, Unforkable,
+        declare_params, param_parts,
     };
     pub use tutti_graph::{
         BusInput, BusOutput, Channel, Chase, CompileError, ConstantMask, Continuity, CycleEdge,

@@ -113,21 +113,33 @@ fn controls_moving() {
     // A cross-fed stereo delay whose time and both feedbacks move, the ramps in flight on
     // every block.
     gate.run("delay moving", delay(2, 0.01, 0.4, 0.3), |c, i| {
-        assert!(c.set(UnitParam::DelayTime, f64::from(0.005 + 0.03 * t(i))));
-        assert!(c.set(UnitParam::Feedback, f64::from(0.2 + 0.5 * t(i))));
-        assert!(c.set(UnitParam::CrossFeedback, f64::from(0.4 * (1.0 - t(i)))));
+        assert_eq!(
+            c.set(UnitParam::DelayTime, f64::from(0.005 + 0.03 * t(i))),
+            Ok(())
+        );
+        assert_eq!(
+            c.set(UnitParam::Feedback, f64::from(0.2 + 0.5 * t(i))),
+            Ok(())
+        );
+        assert_eq!(
+            c.set(UnitParam::CrossFeedback, f64::from(0.4 * (1.0 - t(i)))),
+            Ok(())
+        );
     });
     // A 6-wide chorus: depth and feedback ramps in flight, the rate landing whole at the grid.
     let chorus = ModDelayNode::<f32>::from(ModDelayConfig::chorus(bus(6)));
     gate.run("chorus moving", chorus, |c, i| {
-        assert!(c.set(UnitParam::Depth, f64::from(0.002 + 0.01 * t(i))));
-        assert!(c.set(UnitParam::Rate, f64::from(0.5 + 4.0 * t(i))));
-        assert!(c.set(UnitParam::Feedback, f64::from(0.6 * t(i))));
+        assert_eq!(
+            c.set(UnitParam::Depth, f64::from(0.002 + 0.01 * t(i))),
+            Ok(())
+        );
+        assert_eq!(c.set(UnitParam::Rate, f64::from(0.5 + 4.0 * t(i))), Ok(()));
+        assert_eq!(c.set(UnitParam::Feedback, f64::from(0.6 * t(i))), Ok(()));
     });
     gate.run("phaser moving", phaser(6, 8, 0.2), |c, i| {
-        assert!(c.set(UnitParam::Rate, f64::from(0.5 + 4.0 * t(i))));
-        assert!(c.set(UnitParam::Depth, f64::from(t(i))));
-        assert!(c.set(UnitParam::Feedback, f64::from(0.9 * t(i))));
+        assert_eq!(c.set(UnitParam::Rate, f64::from(0.5 + 4.0 * t(i))), Ok(()));
+        assert_eq!(c.set(UnitParam::Depth, f64::from(t(i))), Ok(()));
+        assert_eq!(c.set(UnitParam::Feedback, f64::from(0.9 * t(i))), Ok(()));
     });
 }
 

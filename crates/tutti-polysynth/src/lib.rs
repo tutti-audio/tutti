@@ -71,7 +71,7 @@
 //! editor.commit().expect("a one-node graph commits");
 //!
 //! // Its controls: the live params, by address.
-//! assert!(params.set(UnitParam::Volume, 0.8));
+//! assert_eq!(params.set(UnitParam::Volume, 0.8), Ok(()));
 //! ```
 //!
 //! ## What is fixed at construction

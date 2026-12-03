@@ -32,4 +32,5 @@ mod mix;
 mod mix_driven;
 mod mode;
 mod param_mod;
+mod param_set_refusal;
 mod rendezvous;

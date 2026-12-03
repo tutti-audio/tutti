@@ -178,7 +178,7 @@ mod tests {
     #[test]
     fn the_corner_is_settable_by_cutoff() {
         let mut n = node(1, 10.0);
-        assert!(n.param_set().set(UnitParam::Cutoff, 100.0));
+        assert_eq!(n.param_set().set(UnitParam::Cutoff, 100.0), Ok(()));
         let out = drive_block(&mut n, &[&[1.0; 512]]);
         let r = (-std::f64::consts::TAU * 100.0 / RATE.get()).exp();
         assert!((f64::from(out[0][511]) - r.powi(511)).abs() < 1e-6);
