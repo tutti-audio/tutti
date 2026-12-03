@@ -392,8 +392,7 @@ impl ListedProfile {
     /// Asks the peer to disable the Profile at its address.
     ///
     /// The future resolves to the state the peer's Enabled or Disabled Report
-    /// says the Profile is in; a Profile the peer could not enable resolves to
-    /// [`ProfileState::Disabled`], not to an error.
+    /// says the Profile is in.
     pub fn disable(&self) -> PeerReply<ProfileState, SwitchRefusal> {
         match self {
             Self::Channel(p) => p.disable(),
@@ -431,8 +430,7 @@ impl ChannelProfile {
     /// meaningless, and the peer answers with its Disabled Report.
     ///
     /// The future resolves to the state the peer's Enabled or Disabled Report
-    /// says the Profile is in; a Profile the peer could not enable resolves to
-    /// [`ProfileState::Disabled`], not to an error.
+    /// says the Profile is in.
     pub fn disable(&self) -> PeerReply<ProfileState, SwitchRefusal> {
         self.switch(self.inner.disable())
     }
@@ -471,8 +469,7 @@ impl WholeProfile {
     /// Asks the peer to disable the Profile on the whole Group or Function Block.
     ///
     /// The future resolves to the state the peer's Enabled or Disabled Report
-    /// says the Profile is in; a Profile the peer could not enable resolves to
-    /// [`ProfileState::Disabled`], not to an error.
+    /// says the Profile is in.
     pub fn disable(&self) -> PeerReply<ProfileState, SwitchRefusal> {
         send_switch(&self.link, self.inner.disable())
     }
@@ -523,10 +520,8 @@ impl ReportPeer {
     }
 
     /// Asks the peer for the report `what` names. The report's messages reach
-    /// the graph as the input's MIDI, and the future resolves at the peer's End.
-    ///
-    /// The future resolves at the peer's End of Report; the report's messages reach
-    /// the graph as the input's MIDI before it.
+    /// the graph as the input's MIDI before the future resolves, at the peer's End
+    /// of Report.
     pub fn request(&self, what: ReportRequest) -> PeerReply<(), StatusMessage<NakStatus>> {
         self.link.reply(
             self.peer.ask(what),
