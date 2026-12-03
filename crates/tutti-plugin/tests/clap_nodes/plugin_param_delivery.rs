@@ -231,7 +231,7 @@ fn amplitude(db: f64) -> f32 {
 /// The graph is then forked offline (an export): the fork is loaded with
 /// the live state (-15 dB) and its delivery is seeded with what the live
 /// node had delivered (-6 dB), so the fork's fresh lane, which sends its
-/// -6 dB on its first block (doc 014 §10's fork requirement), is not
+/// -6 dB on its first block, is not
 /// passed on, and the export plays -15 dB too.
 #[test]
 fn an_export_renders_an_edit_made_in_the_plugin_as_live_does() {

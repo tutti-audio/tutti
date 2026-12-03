@@ -1496,7 +1496,7 @@ fn a_served_restore_loads_the_preset_and_the_state_into_a_fresh_served_instance(
 }
 
 /// **An export renders a graph of plugins the same on a worker pool as
-/// alone** (doc 013, "The parallel executor"): two out-of-process probes side by side, each
+/// alone**: two out-of-process probes side by side, each
 /// at its own gain, forked offline twice — once rendered on the export's
 /// thread, once on a four-participant `WorkerPool`, where the two plugins'
 /// blocks go to their servers from different threads at once — and the two

@@ -75,7 +75,7 @@ const PASSES: usize = QUANTUM / BLOCK;
 /// play clock's 32-frame grid across it.
 ///
 /// Transport changes inside every chunk (a map point and a seek in each
-/// pass, doc 020 stage 5b) are walked in the render too.
+/// pass) are walked in the render too.
 ///
 /// The LFO is a lane's LFO layer around its knob.
 #[test]
