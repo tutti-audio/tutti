@@ -7,11 +7,12 @@
 //! ```
 //!
 //! A ring of two slots, each a `BlockSeq` and three sample words. Block `n`
-//! lives in slot `n % 2` and stores `n` in every word. The writer copies the
-//! whole slot; the reader copies a shorter run that starts inside it, so the two
-//! copies overlap on some words and not others. Every access is a whole sample
-//! at the sample's width, so the model asks only what the sequence word decides:
-//! whether the samples an accepted read returns are one block's.
+//! lives in slot `n % 2` and stores `n` in every word. The writer laps the
+//! reader: it copies the whole slot while the reader copies a shorter run that
+//! starts inside it, so the copies are of different lengths and overlap on some
+//! words and not others. Every access is a whole sample cell at the sample's
+//! width; the model asks what the sequence word decides: whether the samples an
+//! accepted read returns are one block's.
 
 #![cfg(loom)]
 

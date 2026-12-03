@@ -243,6 +243,9 @@ mod tests {
         }
         // The host's mapping still reads what it holds.
         let mut back = [0.0f32; 2];
-        host.mapping().read(SLAB_HEADER_BYTES, &mut back).unwrap();
+        host.mapping()
+            .region::<f32>(SLAB_HEADER_BYTES, 2)
+            .unwrap()
+            .read(0, &mut back);
     }
 }

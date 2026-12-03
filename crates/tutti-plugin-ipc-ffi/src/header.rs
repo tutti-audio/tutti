@@ -4,10 +4,14 @@
 //! freshly-mapped region of zeros and one the peer just filled are byte-identical
 //! to the reader. The evidence goes *in the shared region*, beside the data it
 //! describes: a per-slot sequence number the writer stamps after the last sample
-//! and the reader checks before the first. That Release/Acquire pair is what
-//! justifies [`SharedMapping`]'s `unsafe impl Sync`.
+//! and the reader checks before the first. [`BlockSeq`]'s fences, the release
+//! fence before the busy mark and the publish, and the acquire fence before the
+//! recheck, are what make a copy between two matching loads one block.
 //!
-//! [`SharedMapping`]: crate::SharedMapping
+//! The header's atomics each have one size on both sides: the sequences and the
+//! setup word `u64`, the version and the slot count `u32`. The sample regions
+//! below it are disjoint from it and have their own width (the mapping module's
+//! soundness condition).
 //!
 //! # The ordering
 //!
@@ -112,8 +116,9 @@ pub struct SlabHeader {
 // Each writer's sequence array must sit on its own cache line.
 //
 // This is a *performance* property, not a correctness one — false sharing makes
-// the atomics slower, never wrong; correctness rests entirely on the
-// Release/Acquire pair. But the cost is real and lands in the worst possible
+// the atomics slower, never wrong; correctness rests entirely on `BlockSeq`'s
+// fences (the release fence before `begin`'s mark and the publish, the acquire
+// fence before `recheck`). But the cost is real and lands in the worst possible
 // place: the host stores `input_seq` and the server stores `output_seq` every
 // block, every block, from different processes on different cores.
 // Sharing a line would ping-pong it between caches on the audio thread's
@@ -127,6 +132,8 @@ pub struct SlabHeader {
 // The assertions check *properties* (each region is line-aligned) rather than an
 // absolute `size_of`: they state the invariant instead of a number that happens
 // to satisfy it today.
+const _: () = assert!(size_of::<BlockSeq>() == size_of::<u64>());
+const _: () = assert!(size_of::<OneShot>() == size_of::<u64>());
 const _: () = assert!(align_of::<CachePadded<[BlockSeq; RING_SLOTS]>>() >= 64);
 const _: () = assert!(
     offset_of!(SlabHeader, input_seq) % align_of::<CachePadded<[BlockSeq; RING_SLOTS]>>() == 0
@@ -163,7 +170,15 @@ impl SlabHeader {
     /// The magic is published **last**, so it doubles as the publication point
     /// for the rest of the header: a peer that gets the magic (see
     /// [`validate`](Self::validate)) sees the version and slot count that were
-    /// written before it. The sequences are zero, as in any fresh mapping.
+    /// written before it.
+    ///
+    /// This does not write the sequences: a freshly created mapping reads zero,
+    /// so every slot starts as "nothing published". On Linux the memory is a new
+    /// `memfd` the kernel zero-fills; on macOS a POSIX shared memory object
+    /// sized by `ftruncate`, whose new pages read zero; on Windows a new file the
+    /// system extends with zeros. The creator is the only caller and runs it
+    /// before the peer holds the handle; a re-attached mapping (an opener) never
+    /// calls it and reads what the creator left, sequences included.
     pub(crate) fn initialize(&self) {
         self.control
             .header_version

@@ -10,8 +10,10 @@
 //!   unlinked POSIX shared memory object on macOS, a temp file on Windows), its
 //!   descriptor sent over the control socket, the mapping, the header both
 //!   processes map (its layout is the ABI between them), and the only copies in
-//!   and out. A mapping exists only with its one writer, which is what makes the
-//!   copies safe to call. What the data region holds, and where, is
+//!   and out, whole samples of a region checked once. A mapping exists only with
+//!   its one writer, and every byte the peer touches is touched at one size by
+//!   both sides (the mapping's module docs), which is what makes the copies safe
+//!   to call. What the data region holds, and where, is
 //!   `tutti-plugin-ipc`'s.
 //! - **The audio lane's wire** ([`LaneWire`], and on unix [`send_lane`],
 //!   [`receive_lane`]): the lane's socket end travels over the
@@ -87,25 +89,14 @@ pub use lane::*;
 pub(crate) use lifetime::has_ended;
 pub use lifetime::kill_group;
 pub use mapping::{
-    Blob, BlobWire, Connection, Lease, MappingWriter, Received, SharedMapping, SlabHandle, SlabWire,
+    Blob, BlobWire, Connection, Lease, MappingWriter, Received, SampleRegion, SampleWriter,
+    SharedMapping, SlabHandle, SlabWire,
 };
 pub use os::*;
 pub use process::Process;
 pub use reaped::Reaped;
 pub use spawn::{Spawn, SpawnError, spawn};
 pub use wakeups::{FdId, Interest, Ready, Watch};
-
-/// Why a copy of samples into or out of a slab's data region was refused.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, thiserror::Error)]
-pub enum SampleRangeError {
-    /// The offset is not a multiple of the sample's size: a sample there would
-    /// straddle two cells of the peer's.
-    #[error("the offset is not on the sample grid")]
-    Misaligned,
-    /// The range reaches into the header or past the end of the mapping.
-    #[error("the range is not inside the slab's data region")]
-    OutsideData,
-}
 
 /// Why a slab or a blob could not be made, opened or trusted.
 #[derive(Debug, thiserror::Error)]
@@ -207,6 +198,27 @@ pub enum SlabError {
         found: u32,
         /// The version this build speaks.
         expected: u32,
+    },
+    /// A sample region starts off the sample grid: a sample there would straddle two
+    /// cells of the peer's.
+    #[error("sample region at byte {start} is not on the {sample_bytes}-byte sample grid")]
+    RegionOffGrid {
+        /// The region's first byte.
+        start: usize,
+        /// The bytes of one sample.
+        sample_bytes: usize,
+    },
+    /// A sample region starts in the header or ends past the mapping.
+    #[error(
+        "{len} samples at byte {start} are not inside the {mapping_len}-byte mapping's data region"
+    )]
+    RegionOutsideData {
+        /// The region's first byte.
+        start: usize,
+        /// The region's length in samples.
+        len: usize,
+        /// The mapping's length in bytes.
+        mapping_len: usize,
     },
     /// The slab's ring has another depth than this build's.
     #[error("slab has {found} ring slots, this build expects {expected}")]

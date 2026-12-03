@@ -9,7 +9,6 @@ const wakeups::Interest::ERROR
 const wakeups::Interest::NONE
 const wakeups::Interest::READ
 const wakeups::Interest::WRITE
-enum SampleRangeError
 enum SlabError
 enum exit::host_watch::Host
 enum header::Direction
@@ -39,9 +38,11 @@ fn lifetime::windows::kill_group
 fn mapping::MappingWriter::create
 fn mapping::MappingWriter::mapping
 fn mapping::MappingWriter::open
-fn mapping::MappingWriter::write
+fn mapping::MappingWriter::write_region
+fn mapping::SampleRegion::read
+fn mapping::SampleWriter::write
 fn mapping::SharedMapping::header
-fn mapping::SharedMapping::read
+fn mapping::SharedMapping::region
 fn mapping::SlabHandle::receive
 fn mapping::SlabHandle::send
 fn mapping::SlabHandle::wire
@@ -94,6 +95,8 @@ struct header::SlabHeader
 struct lane::unix::LaneWire
 struct lane::windows::LaneWire
 struct mapping::MappingWriter
+struct mapping::SampleRegion
+struct mapping::SampleWriter
 struct mapping::SharedMapping
 struct mapping::SlabHandle
 struct mapping::blob::Blob

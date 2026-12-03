@@ -157,7 +157,7 @@ mod tests {
     #[test]
     fn a_sent_slab_is_the_same_memory_and_the_stream_stays_in_step() {
         let (mut a, mut b) = UnixStream::pair().unwrap();
-        let (mut host, handle) = MappingWriter::create(SIZE).unwrap();
+        let (host, handle) = MappingWriter::create(SIZE).unwrap();
         a.write_all(b"before").unwrap();
         handle.send(a.as_fd()).unwrap();
         a.write_all(b"after").unwrap();
@@ -169,10 +169,15 @@ mod tests {
         b.read_exact(&mut tail).unwrap();
         assert_eq!(&tail, b"after");
 
-        host.write(SLAB_HEADER_BYTES, &[9.0f32; 4]).unwrap();
+        host.write_region::<f32>(SLAB_HEADER_BYTES, 4)
+            .unwrap()
+            .write(0, &[9.0f32; 4]);
         let peer = MappingWriter::open(&got, SIZE).unwrap();
         let mut back = [0.0f32; 4];
-        peer.mapping().read(SLAB_HEADER_BYTES, &mut back).unwrap();
+        peer.mapping()
+            .region::<f32>(SLAB_HEADER_BYTES, 4)
+            .unwrap()
+            .read(0, &mut back);
         assert_eq!(back, [9.0f32; 4]);
     }
 

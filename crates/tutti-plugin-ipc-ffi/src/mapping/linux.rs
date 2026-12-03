@@ -138,8 +138,11 @@ mod tests {
     /// the host's mapping goes on reading what it wrote.
     #[test]
     fn the_peer_cannot_shrink_grow_or_reseal_the_memory() {
-        let (mut host, handle) = MappingWriter::create(SIZE).unwrap();
-        host.write(SLAB_HEADER_BYTES, &[5.0f32; 2]).unwrap();
+        let (host, handle) = MappingWriter::create(SIZE).unwrap();
+        let mapping = host.mapping().clone();
+        host.write_region::<f32>(SLAB_HEADER_BYTES, 2)
+            .unwrap()
+            .write(0, &[5.0f32; 2]);
         let peer = handle.0.try_clone().unwrap();
         assert!(ftruncate(&peer, 0).is_err(), "the memory shrank");
         assert!(
@@ -151,7 +154,10 @@ mod tests {
             "a sealed memory took another seal"
         );
         let mut back = [0.0f32; 2];
-        host.mapping().read(SLAB_HEADER_BYTES, &mut back).unwrap();
+        mapping
+            .region::<f32>(SLAB_HEADER_BYTES, 2)
+            .unwrap()
+            .read(0, &mut back);
         assert_eq!(back, [5.0f32; 2]);
         assert_eq!(fstat(&peer).unwrap().st_size, SIZE as i64);
     }

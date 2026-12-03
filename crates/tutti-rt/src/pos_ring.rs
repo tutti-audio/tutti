@@ -93,9 +93,14 @@ mod sealed {
     pub trait Sealed {}
 }
 
-/// A [`Sample`] format a [`PosRing`] can hold: one with an atomic word of its
-/// width, so a slot is a run of atomics and a slip in the protocol is a wrong
-/// sample, never undefined behaviour.
+/// A [`Sample`] format whose every value is one atomic word of its own width: the
+/// width bound of a [`PosRing`] and of a shared slab's sample copy
+/// ([`load_samples`](crate::load_samples), [`store_samples`](crate::store_samples)).
+///
+/// A run of samples is a run of such words, each loaded and stored whole and at
+/// that width, so a slip in a protocol is a wrong sample, never undefined
+/// behaviour, and two processes that name the same cell at the same width never
+/// race.
 ///
 /// Implemented for every [`Sample`] format (`i8`, `i16`, [`I24`], `i32`,
 /// `f32`, `f64`) and sealed.
@@ -113,7 +118,8 @@ pub trait RingSample: Sample + sealed::Sealed {
     fn store(word: &Self::Atom, v: Self);
 }
 
-/// A [`Float`] format a [`PosRing`] holds: `f32` or `f64`.
+/// A [`Float`] [`RingSample`]: `f32` or `f64`, the formats a [`PosRing`] and a
+/// shared slab hold.
 pub trait RingFloat: Float + RingSample {}
 
 impl<F: Float + RingSample> RingFloat for F {}
