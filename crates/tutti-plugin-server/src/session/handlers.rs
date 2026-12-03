@@ -8,19 +8,19 @@ use crate::audio_pipeline::Clock;
 use crate::render::ToRender;
 use crate::served::{AnyServer, lost};
 use tutti_plugin_ipc::{
-    AppMidiMapApplied, ArmPluginMidiLearn, AudioSlab, CloseEditor, CurrentPreset, EditorOpened,
-    EditorSized, GetCurrentPreset, GetParameter, GetParameterList, GetParameterNormalized,
-    GetParameterPlain, GetParameterText, GetParameterValueFromText, GetPresetList, GetWiring,
-    Handle, HandleAttached, Handling, HostEdit, LoadPlugin, LoadPreset, LoadState, ModeOutcome,
-    OpenEditor, ParameterList, ParameterNormalized, ParameterPlain, ParameterText, ParameterValue,
-    ParameterValueFromText, PluginLoaded, PluginMidiLearn, PresetList, PresetLoaded, RenderModeSet,
-    SampleRateSet, SaveState, SavedState, SetAppMidiMap, SetAutomationState, SetEditorSize,
-    SetRenderMode, SetSampleRate, SetTrackInfo, SetupSharedMemory, SharedMemoryReady, Shutdown,
-    SlabHandle, StageState, StateLoaded, StateStaged, Stop, Wiring, Working,
+    ArmPluginMidiLearn, AudioSlab, CloseEditor, CurrentPreset, EditorOpened, EditorSized,
+    GetCurrentPreset, GetParameter, GetParameterList, GetParameterNormalized, GetParameterPlain,
+    GetParameterText, GetParameterValueFromText, GetPresetList, GetWiring, Handle, HandleAttached,
+    Handling, HostEdit, LoadPlugin, LoadPreset, LoadState, ModeOutcome, OpenEditor, ParameterList,
+    ParameterNormalized, ParameterPlain, ParameterText, ParameterValue, ParameterValueFromText,
+    PluginLoaded, PluginMidiLearn, PresetList, PresetLoaded, RenderModeSet, SampleRateSet,
+    SaveState, SavedState, SetAutomationState, SetEditorSize, SetRenderMode, SetSampleRate,
+    SetTrackInfo, SetupSharedMemory, SharedMemoryReady, Shutdown, SlabHandle, StageState,
+    StateLoaded, StateStaged, Stop, Wiring, Working,
 };
 use tutti_plugin_types::{
-    MAX_STATE_BYTES, MainThreadMarker, MidiMapApplied, ParameterQueue, PluginLearnError, PluginRef,
-    PresetError, ServerError, StateError,
+    MAX_STATE_BYTES, MainThreadMarker, ParameterQueue, PluginLearnError, PluginRef, PresetError,
+    ServerError, StateError,
 };
 
 impl Handle<LoadPlugin> for Session {
@@ -205,19 +205,6 @@ impl Handle<SetTrackInfo> for Session {
             .edits_refused
             .writer()
             .add(u64::from(delivered.is_err()));
-    }
-}
-
-impl Handle<SetAppMidiMap> for Session {
-    fn handle(
-        &mut self,
-        cx: &mut Handling<'_>,
-        SetAppMidiMap { app }: SetAppMidiMap,
-    ) -> Result<AppMidiMapApplied, ServerError> {
-        let applied = self.control().map_or(MidiMapApplied::Host, |control| {
-            control.set_app_midi_map(cx.main, &app)
-        });
-        Ok(AppMidiMapApplied { applied })
     }
 }
 

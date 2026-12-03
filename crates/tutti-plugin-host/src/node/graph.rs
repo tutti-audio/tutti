@@ -759,7 +759,11 @@ impl<L: InProcess, F: Float> InProcessClient<L, F> {
     /// the plugin did not run (no Processor in hand, or one that failed it;
     /// see [`BlockLosses`](crate::BlockLosses)) loses its MIDI, counted.
     pub fn controls(&self) -> NodeControls {
-        NodeControls::new(self.transport.meter(), self.params.counters())
+        NodeControls::new(
+            self.transport.meter(),
+            self.params.counters(),
+            self.midi_translation(),
+        )
     }
 }
 

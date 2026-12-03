@@ -8,9 +8,8 @@ use tutti_units::{Calls, Losses};
 
 use crate::{
     AutomationMode, AutomationModeError, ContentScale, EditorCapabilities, EditorError,
-    EditorOpened, EditorSize, KeyEvent, KeyUse, MainThreadMarker, MidiAssignment, MidiMapApplied,
-    PluginLearnError, PluginPreset, PluginWiring, PresetError, PresetId, TrackInfo, Wakeups,
-    WindowHandle,
+    EditorOpened, EditorSize, KeyEvent, KeyUse, MainThreadMarker, PluginLearnError, PluginPreset,
+    PluginWiring, PresetError, PresetId, TrackInfo, Wakeups, WindowHandle,
 };
 
 /// The calls a plugin's handle makes on its main thread that both hostings
@@ -44,11 +43,6 @@ pub trait MainThreadCalls: Send + Sync {
     /// The plugin's wiring read now, so a controller table it re-declared
     /// shows; `None` when the plugin is lost.
     fn wiring(&self, main: MainThreadMarker) -> Option<PluginWiring>;
-
-    /// Hands the plugin the app's controller entries, replacing the last set,
-    /// and says who applies them. [`Host`](MidiMapApplied::Host) when the plugin
-    /// is lost: the host translates what no plugin took.
-    fn set_app_midi_map(&self, main: MainThreadMarker, app: &[MidiAssignment]) -> MidiMapApplied;
 
     /// Arms or disarms the plugin's own MIDI learn.
     ///

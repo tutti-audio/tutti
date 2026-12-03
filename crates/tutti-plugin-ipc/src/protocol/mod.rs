@@ -20,7 +20,7 @@ pub(crate) mod wire;
 /// self-describing, a struct is positional and an enum is a varint over declaration
 /// order. Any change to a serialized type's shape, an appended field and an
 /// appended variant included, moves this.
-pub const PROTOCOL_VERSION: u32 = 83;
+pub const PROTOCOL_VERSION: u32 = 84;
 
 /// Largest frame body the control connection carries, either way, in bytes.
 ///
@@ -83,17 +83,16 @@ pub(crate) fn check_protocol_version(got: u32) -> tutti_plugin_types::IpcResult<
 
 pub(crate) use envelope::default_format;
 pub use envelope::{
-    AppMidiMapApplied, ApplyOutcome, ArmPluginMidiLearn, AttachedRequest, AudioReply, AudioRequest,
-    BlockWrites, CloseEditor, ControlFrame, ControlReply, ControlRequest, CurrentPreset,
-    EditorOpened, EditorSized, GetCurrentPreset, GetParameter, GetParameterList,
-    GetParameterNormalized, GetParameterPlain, GetParameterText, GetParameterValueFromText,
-    GetPresetList, GetWiring, HostEdit, Lane, LaneOpened, LoadPlugin, LoadPreset, LoadState,
-    ModeOutcome, News, OpenEditor, OpenLane, ParameterList, ParameterNormalized, ParameterPlain,
-    ParameterText, ParameterValue, ParameterValueFromText, PluginLoaded, PluginMidiLearn,
-    PresetList, PresetLoaded, Refusals, RenderModeSet, ReqId, Request, SampleRateSet, SaveState,
-    SetAppMidiMap, SetAutomationState, SetEditorSize, SetRenderMode, SetSampleRate, SetTrackInfo,
-    SetupSharedMemory, SharedMemoryReady, Shutdown, StageState, StagedState, StateLoaded,
-    StateReady, StateStaged, Wiring, Working, serve,
+    ApplyOutcome, ArmPluginMidiLearn, AttachedRequest, AudioReply, AudioRequest, BlockWrites,
+    CloseEditor, ControlFrame, ControlReply, ControlRequest, CurrentPreset, EditorOpened,
+    EditorSized, GetCurrentPreset, GetParameter, GetParameterList, GetParameterNormalized,
+    GetParameterPlain, GetParameterText, GetParameterValueFromText, GetPresetList, GetWiring,
+    HostEdit, Lane, LaneOpened, LoadPlugin, LoadPreset, LoadState, ModeOutcome, News, OpenEditor,
+    OpenLane, ParameterList, ParameterNormalized, ParameterPlain, ParameterText, ParameterValue,
+    ParameterValueFromText, PluginLoaded, PluginMidiLearn, PresetList, PresetLoaded, Refusals,
+    RenderModeSet, ReqId, Request, SampleRateSet, SaveState, SetAutomationState, SetEditorSize,
+    SetRenderMode, SetSampleRate, SetTrackInfo, SetupSharedMemory, SharedMemoryReady, Shutdown,
+    StageState, StagedState, StateLoaded, StateReady, StateStaged, Wiring, Working, serve,
 };
 pub use frame::Framed;
 pub(crate) use message::{Alone, ReturnsState};
@@ -557,10 +556,6 @@ mod tests {
                 },
             ),
             (
-                "SetAppMidiMap",
-                ControlRequest::SetAppMidiMap { app: vec![] },
-            ),
-            (
                 "ArmPluginMidiLearn",
                 ControlRequest::ArmPluginMidiLearn { armed: true },
             ),
@@ -614,9 +609,7 @@ mod tests {
     fn control_replies() -> Vec<(&'static str, ControlReply)> {
         use dpi::{LogicalSize, Size};
         use tutti_plugin_ipc_ffi::Blob;
-        use tutti_plugin_types::{
-            MidiMapApplied, PluginClass, PluginDescriptor, PluginWiring, ServerError,
-        };
+        use tutti_plugin_types::{PluginClass, PluginDescriptor, PluginWiring, ServerError};
 
         let value = Some(Normalized::of(0.5));
         vec![
@@ -680,12 +673,6 @@ mod tests {
                 "SetEditorSize",
                 ControlReply::EditorSized {
                     result: Ok(Size::Logical(LogicalSize::new(1.0, 1.0))),
-                },
-            ),
-            (
-                "SetAppMidiMap",
-                ControlReply::AppMidiMapApplied {
-                    applied: MidiMapApplied::Host,
                 },
             ),
             (
@@ -812,10 +799,10 @@ mod tests {
         );
         assert_eq!(
             bytes(ControlRequest::ArmPluginMidiLearn { armed: true }),
-            [19, 1],
-            "row 19: `armed`"
+            [18, 1],
+            "row 18: `armed`"
         );
-        assert_eq!(bytes(ControlRequest::GetWiring), [20], "row 20: no fields");
+        assert_eq!(bytes(ControlRequest::GetWiring), [19], "row 19: no fields");
     }
 
     fn is_note_on(ev: &WireMidi) -> bool {

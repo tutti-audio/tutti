@@ -1,8 +1,8 @@
 //! The app's controller map of a hosted plugin as a value: `Plugin::midi_map`
-//! names the target, a set is checked at the call, held and delivered to the
-//! plugin's control on the main thread's update, and a get reads it back. The
-//! plugin is `tutti_plugin_types::fake`'s, which records the entries it is
-//! handed.
+//! names the target, a set is checked at the call, held and written to the
+//! node's translation at the call (no update between), and a get reads it back.
+//! The plugin is `tutti_plugin_types::fake`'s; the translation is the node's
+//! control side, which the fake's controls carry.
 
 use super::plugin_params::Fake;
 use super::{await_tasks, host};
@@ -10,7 +10,7 @@ use super::{await_tasks, host};
 use crate::{MidiMap, PluginParamRefusal, Session, SetRefusal, ValueError, ValueErrorKind};
 use tutti_graph::{ForkByClone, NodeKey};
 use tutti_nodes::testing::Const;
-use tutti_plugin_host::PluginHandle;
+use tutti_plugin_host::{MidiTranslation, PluginHandle};
 use tutti_plugin_types::fake::FakePlugin;
 use tutti_plugin_types::{MidiAssignment, MidiSource};
 use tutti_ump::{MidiChannel, U7};
@@ -75,6 +75,12 @@ fn hosting_reporting() -> (
     (s, node, fake, invalidate)
 }
 
+/// The control side of the node's translation at `node`, whose app entries are
+/// what the node translates.
+fn translation(s: &Session, node: NodeKey) -> MidiTranslation {
+    s.graph.plugins[&node].node.midi_translation().clone()
+}
+
 fn update(s: &mut Session) {
     let _ = s.update_on(tutti_fixtures::main_thread());
 }
@@ -93,32 +99,25 @@ fn refused(error: ValueError<&'static str>) -> SetRefusal {
     }
 }
 
-/// **A set reaches the plugin's control once, with exactly the app's entries,
-/// on the main thread's update, and a get reads it back.** Nothing is sent
-/// before the update and a second update has nothing owed.
+/// **A set reaches the node's translation at the call, with exactly the app's
+/// entries and no update between, and a get reads it back.**
 #[test]
-fn a_set_midi_map_reaches_the_plugins_control_once_and_reads_back() {
-    let (mut s, node, fake) = hosting();
+fn a_set_midi_map_is_written_to_the_translation_at_the_call_and_reads_back() {
+    let (s, node, _fake) = hosting();
     let target = s.plugin_view(node).unwrap().midi_map();
     assert_eq!(s.get(target).unwrap(), MidiMap::default());
+    assert!(translation(&s, node).app().is_empty());
 
     s.set(target.to(MidiMap::new(app_map()))).unwrap();
-    assert!(
-        fake.app_midi_maps().is_empty(),
-        "held until the main thread"
-    );
+    assert_eq!(translation(&s, node).app(), app_map(), "no update was made");
     assert_eq!(s.get(target).unwrap().assignments(), app_map());
-
-    update(&mut s);
-    update(&mut s);
-    assert_eq!(fake.app_midi_maps(), [app_map()]);
 }
 
 /// **A map naming a parameter the plugin does not list is refused at the call
-/// with that id, and nothing reaches the control.**
+/// with that id, and nothing reaches the translation.**
 #[test]
 fn a_map_naming_an_unlisted_parameter_is_refused_with_its_id() {
-    let (mut s, node, fake) = hosting();
+    let (s, node, _fake) = hosting();
     let target = s.plugin_view(node).unwrap().midi_map();
     let map = MidiMap::new([entry(None, cc(1), LEVEL), entry(None, cc(2), ABSENT)]);
     let error = s.set(target.to(map)).unwrap_err();
@@ -126,17 +125,16 @@ fn a_map_naming_an_unlisted_parameter_is_refused_with_its_id() {
         refused(error),
         SetRefusal::Plugin(PluginParamRefusal::UnknownParam(ABSENT))
     );
-    update(&mut s);
-    assert!(fake.app_midi_maps().is_empty());
+    assert!(translation(&s, node).app().is_empty());
     assert_eq!(s.get(target).unwrap(), MidiMap::default());
 }
 
 /// **Two app entries for one channel and source are refused at the call, and
-/// nothing reaches the control**; the same source on another channel, or on
+/// nothing reaches the translation**; the same source on another channel, or on
 /// any channel, is a different key.
 #[test]
 fn a_duplicate_channel_and_source_is_refused() {
-    let (mut s, node, fake) = hosting();
+    let (s, node, _fake) = hosting();
     let target = s.plugin_view(node).unwrap().midi_map();
     let channel = Some(MidiChannel::of(3));
     let twice = MidiMap::new([entry(channel, cc(7), LEVEL), entry(channel, cc(7), CUTOFF)]);
@@ -148,8 +146,7 @@ fn a_duplicate_channel_and_source_is_refused() {
             message: cc(7)
         })
     );
-    update(&mut s);
-    assert!(fake.app_midi_maps().is_empty());
+    assert!(translation(&s, node).app().is_empty());
 
     let distinct = MidiMap::new([
         entry(channel, cc(7), LEVEL),
@@ -160,13 +157,12 @@ fn a_duplicate_channel_and_source_is_refused() {
 }
 
 /// **The map is a saved value: `saved_values()` holds it and `set(&saved)`
-/// after a change puts it back and delivers it again.**
+/// after a change puts it back, and the translation takes it at the call.**
 #[test]
-fn the_midi_map_is_saved_and_restored_and_delivered_again() {
-    let (mut s, node, fake) = hosting();
+fn the_midi_map_is_saved_and_restored_into_the_translation() {
+    let (s, node, _fake) = hosting();
     let target = s.plugin_view(node).unwrap().midi_map();
     s.set(target.to(MidiMap::new(app_map()))).unwrap();
-    update(&mut s);
     let saved = s.saved_values().unwrap();
     assert!(
         saved.iter().any(|(held, _)| held.is(target)),
@@ -174,13 +170,52 @@ fn the_midi_map_is_saved_and_restored_and_delivered_again() {
     );
 
     s.set(target.to(MidiMap::default())).unwrap();
-    update(&mut s);
-    assert_eq!(fake.app_midi_maps(), [app_map(), vec![]]);
+    assert!(translation(&s, node).app().is_empty());
 
     s.set(&saved).unwrap();
     assert_eq!(s.get(target).unwrap().assignments(), app_map());
-    update(&mut s);
-    assert_eq!(fake.app_midi_maps(), [app_map(), vec![], app_map()]);
+    assert_eq!(translation(&s, node).app(), app_map());
+}
+
+/// **A swap writes the incoming plugin's translation the held app map, once, and
+/// the app's later writes follow the incoming node**; the outgoing node's
+/// translation is no longer written.
+#[test]
+fn a_swap_gives_the_incoming_translation_the_held_map_once() {
+    let (mut s, node, _fake) = hosting();
+    let target = s.plugin_view(node).unwrap().midi_map();
+    s.set(target.to(MidiMap::new(app_map()))).unwrap();
+    let outgoing = translation(&s, node);
+
+    let (_incoming_fake, loaded) = FakePlugin::new();
+    let incoming_handle = PluginHandle::in_process(
+        Fake::routed(loaded),
+        tutti_plugin_types::PluginDescriptor::new("", tutti_plugin_types::PluginClass::Unknown),
+        Default::default(),
+        Default::default(),
+    );
+    let (controls, _) = tutti_plugin_host::PluginControls::new(
+        tutti_units::Samples::new(0),
+        tutti_plugin_types::PluginTail::default(),
+        SampleRate::DEFAULT,
+    );
+    let incoming = (*controls).clone();
+    assert!(incoming.midi_translation().app().is_empty());
+    let _ = s.graph.plugins.get_mut(&node).unwrap().replace_hosted(
+        incoming_handle,
+        incoming.clone(),
+        tutti_plugin_types::PluginRef::file("other.clap"),
+    );
+    assert_eq!(incoming.midi_translation().app(), app_map());
+
+    let later = vec![entry(None, cc(7), LEVEL)];
+    s.set(target.to(MidiMap::new(later.clone()))).unwrap();
+    assert_eq!(incoming.midi_translation().app(), later);
+    assert_eq!(
+        outgoing.app(),
+        app_map(),
+        "the outgoing node is not written"
+    );
 }
 
 /// **A watcher sees the set**, with the map as its new base.

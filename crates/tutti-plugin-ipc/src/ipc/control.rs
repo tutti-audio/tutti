@@ -12,12 +12,11 @@ use tutti_plugin_ipc_ffi::Ready;
 use tutti_plugin_types::{
     Answer, AutomationMode, AutomationModeError, ContentScale, Driven, EditOutcome, EditPasses,
     EditorCapabilities, EditorError, EditorOpened, EditorSize, Features, Health, KeyEvent, KeyUse,
-    MainThreadCalls, MainThreadMarker, MidiAssignment, MidiMapApplied, ModeAnswer, ModeTold,
-    OutOfProcessCalls, ParamAskError, ParamEdit, ParamRole, ParamWriteError, ParameterCalls,
-    ParameterInfo, PipelineCounts, PluginFailure, PluginLearnError, PluginPreset, PluginTail,
-    PluginWiring, PresetError, PresetId, ProcessWake, RateRefusal, RenderMode, RenderModeSupport,
-    Request, Samples, StateCalls, StateError, StateUse, TerminationReason, Told, TrackInfo,
-    Wakeups, WindowHandle,
+    MainThreadCalls, MainThreadMarker, ModeAnswer, ModeTold, OutOfProcessCalls, ParamAskError,
+    ParamEdit, ParamRole, ParamWriteError, ParameterCalls, ParameterInfo, PipelineCounts,
+    PluginFailure, PluginLearnError, PluginPreset, PluginTail, PluginWiring, PresetError, PresetId,
+    ProcessWake, RateRefusal, RenderMode, RenderModeSupport, Request, Samples, StateCalls,
+    StateError, StateUse, TerminationReason, Told, TrackInfo, Wakeups, WindowHandle,
 };
 use tutti_rt::PushError;
 use tutti_units::Normalized;
@@ -263,12 +262,6 @@ impl MainThreadCalls for IpcController {
 
     fn wiring(&self, main: MainThreadMarker) -> Option<PluginWiring> {
         Some(Driven::wiring(self, main))
-    }
-
-    /// Sent to the server's plugin, which answers who applies the
-    /// entries.
-    fn set_app_midi_map(&self, _main: MainThreadMarker, app: &[MidiAssignment]) -> MidiMapApplied {
-        self.link.bridge.audio().set_app_midi_map(app)
     }
 
     fn arm_plugin_midi_learn(

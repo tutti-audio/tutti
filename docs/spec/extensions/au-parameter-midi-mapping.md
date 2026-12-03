@@ -77,8 +77,7 @@ extension raises none of its own and has no counter.
 
 ## Differences from the code today
 
-- tutti-au-host binds `add`, `remove` and `set_all` for the property family, and writes
-  the app's map into the unit through them (`MidiMapApplied::Plugin`); that path goes
-  (`midimap` §9). No call reaches them from the app. **Missing**.
+- tutti-au-host binds `add`, `remove` and `set_all` for the property family. No call
+  reaches them from the app. **Missing**.
 - The unit validates nothing: an entry naming an unknown parameter is accepted and read
   back; the table comes back unordered. The host's check (`#4`) is **Missing**.

@@ -25,7 +25,7 @@ use tutti_rt::Mutex;
 use tutti_rt::Rt;
 
 use super::rebind::{RebindError, Settlement};
-use crate::MidiMapSlot;
+use crate::MidiTranslation;
 
 use tutti_plugin_types::ParamEdit;
 use tutti_plugin_types::PluginTail;
@@ -291,7 +291,7 @@ pub(super) struct Instance<L: Loaded> {
     figures: Arc<Figures>,
     /// The controller map the node translates by: the plugin's declared table
     /// and the app's entries, published to every node over this instance.
-    midi_map: MidiMapSlot,
+    midi_map: MidiTranslation,
     /// The plugin re-read its declared table (or was rebuilt) since the map
     /// last took it.
     midi_map_stale: bool,
@@ -396,7 +396,7 @@ impl<L: Loaded> Instance<L> {
             committed: false,
             lost: Arc::default(),
             figures: Arc::default(),
-            midi_map: MidiMapSlot::new(&wiring),
+            midi_map: MidiTranslation::new(&wiring),
             midi_map_stale: false,
             collector: tutti_rt::Collector::new(),
             refused: None,
@@ -415,7 +415,9 @@ impl<L: Loaded> Instance<L> {
 
     /// A plugin its shell activated itself, on any thread, at `prepare`
     /// (`Lifecycle::adopt`): the Processor is lent to the realtime end this
-    /// returns. For a hosting whose activation needs no main thread.
+    /// returns. For a hosting whose activation needs no main thread. `midi_map`
+    /// is the translation the node's controls already carry, which takes the
+    /// table `wiring` declares.
     ///
     /// The [`widths`](Self::widths) of an adopted instance are the width it
     /// runs at, not the plugin's capability: an out-of-process plugin's capability is
@@ -424,7 +426,9 @@ impl<L: Loaded> Instance<L> {
         activation: Activation<L>,
         prepare: Prepare,
         wiring: &tutti_plugin_types::PluginWiring,
+        midi_map: MidiTranslation,
     ) -> (Self, Rt<L::Processor>) {
+        midi_map.declare(wiring);
         let (mut hand, rt) = Hand::threaded();
         let (lifecycle, state) = Lifecycle::adopt(activation, prepare, wiring, &mut hand);
         let mut this = Self {
@@ -444,7 +448,7 @@ impl<L: Loaded> Instance<L> {
             committed: false,
             lost: Arc::default(),
             figures: Arc::default(),
-            midi_map: MidiMapSlot::new(wiring),
+            midi_map,
             midi_map_stale: false,
             collector: tutti_rt::Collector::new(),
             refused: None,
@@ -606,7 +610,7 @@ impl<L: Loaded> Instance<L> {
     }
 
     /// The controller map the nodes over this instance translate by.
-    pub(super) fn midi_map(&self) -> MidiMapSlot {
+    pub(super) fn midi_map(&self) -> MidiTranslation {
         self.midi_map.clone()
     }
 
@@ -1438,7 +1442,8 @@ mod tests {
         let Ok(activation) = loaded.activate(main, prepare) else {
             panic!("the fake activates");
         };
-        let (instance, rt) = Instance::adopt(activation, prepare, &wiring);
+        let (instance, rt) =
+            Instance::adopt(activation, prepare, &wiring, MidiTranslation::new(&wiring));
         fake.clear_calls();
         (instance, rt, fake)
     }

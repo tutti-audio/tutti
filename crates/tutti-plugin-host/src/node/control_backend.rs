@@ -44,10 +44,9 @@ use crate::ParameterChangeSink;
 use tutti_plugin_types::{
     Answer, AnswerSender, AutomationMode, AutomationModeError, BypassWrite, ContentScale, Control,
     EditorCapabilities, EditorError, EditorOpened, EditorSize, Health, InProcess, InProcessCalls,
-    KeyEvent, KeyUse, MainThreadCalls, MidiAssignment, MidiMapApplied, OwnBypass, ParamAskError,
-    ParamWriteError, ParameterCalls, PluginError, PluginLearnError, PluginPreset, PluginWiring,
-    PresetError, PresetId, StateCalls, StateError, TrackInfo, Wakeups, WindowHandle, Writes,
-    is_bypassed,
+    KeyEvent, KeyUse, MainThreadCalls, OwnBypass, ParamAskError, ParamWriteError, ParameterCalls,
+    PluginError, PluginLearnError, PluginPreset, PluginWiring, PresetError, PresetId, StateCalls,
+    StateError, TrackInfo, Wakeups, WindowHandle, Writes, is_bypassed,
 };
 use tutti_plugin_types::{ParameterInfo, PluginFailure, RenderMode, TerminationReason};
 use tutti_units::Normalized;
@@ -656,11 +655,6 @@ where
         self.with_control(|c| c.wiring(main))
     }
 
-    fn set_app_midi_map(&self, main: MainThreadMarker, app: &[MidiAssignment]) -> MidiMapApplied {
-        self.with_control(|c| c.set_app_midi_map(main, app))
-            .unwrap_or(MidiMapApplied::Host)
-    }
-
     fn arm_plugin_midi_learn(
         &self,
         main: MainThreadMarker,
@@ -1194,22 +1188,21 @@ mod off_main_tests {
         );
     }
 
-    /// **An app entry set through the handle moves its parameter at the next
-    /// block**: a Control Change on any channel lands on parameter 1 by the
-    /// word over the full 32-bit scale, and the answer is the host's.
+    /// **An app entry written to the node's translation moves its parameter at
+    /// the next block**: a Control Change on any channel lands on parameter 1 by
+    /// the word over the full 32-bit scale.
     #[test]
-    fn an_app_midi_entry_set_through_the_handle_moves_its_parameter() {
+    fn an_app_midi_entry_written_to_the_translation_moves_its_parameter() {
         let (mut unit, handle, _pump) = loaded();
         let word = 0x4000_0000_u32;
-        let applied = handle.set_app_midi_map(
-            main_thread(),
-            &[tutti_plugin_types::MidiAssignment {
+        unit.node
+            .client
+            .midi_translation()
+            .write_app(&[tutti_plugin_types::MidiAssignment {
                 channel: None,
                 source: tutti_plugin_types::MidiSource::ControlChange(tutti_ump::U7::of(1)),
                 param: ParamId::new(1),
-            }],
-        );
-        assert_eq!(applied, tutti_plugin_types::MidiMapApplied::Host);
+            }]);
         let port = tutti_graph::Node::shape(&*unit.node)
             .event_input(0)
             .expect("an event input");

@@ -315,10 +315,8 @@ struct Shared {
     /// (`FakePlugin::answer_track_info`).
     track_infos: Mutex<Vec<crate::TrackInfo>>,
     track_answer: Mutex<Result<(), tutti_rt::PushError>>,
-    /// What `set_app_midi_map` was handed, in order.
-    app_midi_maps: Mutex<Vec<Vec<crate::MidiAssignment>>>,
-    /// The controller table the fake declares and who applies it and the app's
-    /// entries (`FakePlugin::declare_midi_map`).
+    /// The controller table the fake declares and who applies it
+    /// (`FakePlugin::declare_midi_map`).
     midi_map: Mutex<FakeMidiMap>,
 }
 
@@ -417,7 +415,6 @@ impl FakePlugin {
             declared: Mutex::new(Vec::new()),
             mirror_failure: Mutex::new(None),
             track_infos: Mutex::new(Vec::new()),
-            app_midi_maps: Mutex::new(Vec::new()),
             track_answer: Mutex::new(Ok(())),
             midi_map: Mutex::new(FakeMidiMap {
                 declared: Vec::new(),
@@ -444,8 +441,7 @@ impl FakePlugin {
     }
 
     /// Makes the fake say `applied` applies its declared table
-    /// ([`PluginWiring::assignments_applied`]) and answer it to
-    /// `Control::set_app_midi_map`, as an AU does with `Plugin`.
+    /// ([`PluginWiring::assignments_applied`]), as an AU does with `Plugin`.
     pub fn apply_midi_map(&self, applied: MidiMapApplied) {
         self.0.midi_map.lock().applied = applied;
     }
@@ -667,13 +663,6 @@ impl FakePlugin {
         self.0.track_infos.lock().clone()
     }
 
-    /// Every set of the app's controller entries the plugin was handed, in
-    /// order.
-    #[must_use]
-    pub fn app_midi_maps(&self) -> Vec<Vec<crate::MidiAssignment>> {
-        self.0.app_midi_maps.lock().clone()
-    }
-
     /// Makes `set_track_info` answer `answer`; the default is `Ok`.
     pub fn answer_track_info(&self, answer: Result<(), tutti_rt::PushError>) {
         *self.0.track_answer.lock() = answer;
@@ -887,15 +876,6 @@ impl Control for FakeLoaded {
     ) -> Result<(), tutti_rt::PushError> {
         self.shared.track_infos.lock().push(info.clone());
         *self.shared.track_answer.lock()
-    }
-
-    fn set_app_midi_map(
-        &mut self,
-        _main: MainThreadMarker,
-        app: &[crate::MidiAssignment],
-    ) -> crate::MidiMapApplied {
-        self.shared.app_midi_maps.lock().push(app.to_vec());
-        self.shared.midi_map.lock().applied
     }
 
     fn parameters(&self, _main: MainThreadMarker) -> Vec<ParameterInfo> {
@@ -1495,7 +1475,7 @@ macro_rules! main_calls_via {
         $( $crate::main_calls_via!(@row $self (&*$self.$field) $row); )*
     };
     (@all $self:ident ($route:expr)) => {
-        $crate::main_calls_via!(@rows $self ($route); set_automation_mode, set_track_info, wiring, set_app_midi_map, arm_plugin_midi_learn, presets, current_preset, open_editor, open_floating_editor, set_editor_scale, editor_key, close_editor, editor_idle, editor_wakeups, editor_wake, set_editor_size, editor_capabilities, poll_editor_resize_request, dropped_parameter_events, refused_off_thread_calls, panicked_callbacks, log_lines_lost);
+        $crate::main_calls_via!(@rows $self ($route); set_automation_mode, set_track_info, wiring, arm_plugin_midi_learn, presets, current_preset, open_editor, open_floating_editor, set_editor_scale, editor_key, close_editor, editor_idle, editor_wakeups, editor_wake, set_editor_size, editor_capabilities, poll_editor_resize_request, dropped_parameter_events, refused_off_thread_calls, panicked_callbacks, log_lines_lost);
     };
     (@rows $self:ident ($route:expr); $($row:ident),*) => {
         $( $crate::main_calls_via!(@row $self ($route) $row); )*
@@ -1513,11 +1493,6 @@ macro_rules! main_calls_via {
     (@row $self:ident ($route:expr) wiring) => {
         fn wiring(&$self, main: $crate::MainThreadMarker) -> Option<$crate::PluginWiring> {
             $crate::MainThreadCalls::wiring($route, main)
-        }
-    };
-    (@row $self:ident ($route:expr) set_app_midi_map) => {
-        fn set_app_midi_map(&$self, main: $crate::MainThreadMarker, app: &[$crate::MidiAssignment]) -> $crate::MidiMapApplied {
-            $crate::MainThreadCalls::set_app_midi_map($route, main, app)
         }
     };
     (@row $self:ident ($route:expr) arm_plugin_midi_learn) => {
@@ -1667,9 +1642,6 @@ impl crate::MainThreadCalls for NoRoute {
     fn wiring(&self, _main: MainThreadMarker) -> Option<PluginWiring> {
         None
     }
-    fn set_app_midi_map(&self, _main: MainThreadMarker, _app: &[MidiAssignment]) -> MidiMapApplied {
-        MidiMapApplied::Host
-    }
     fn arm_plugin_midi_learn(
         &self,
         _main: MainThreadMarker,
@@ -1779,9 +1751,6 @@ impl crate::MainThreadCalls for FakeLoaded {
     }
     fn wiring(&self, main: MainThreadMarker) -> Option<PluginWiring> {
         Some(Driven::wiring(self, main))
-    }
-    fn set_app_midi_map(&self, main: MainThreadMarker, app: &[MidiAssignment]) -> MidiMapApplied {
-        Control::set_app_midi_map(&mut self.clone(), main, app)
     }
     fn arm_plugin_midi_learn(
         &self,

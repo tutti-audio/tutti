@@ -21,12 +21,40 @@ use tutti_buffers::Float;
 use tutti_graph::{BusOutputPort, EdgeId, EventInputPort, EventOutputPort, NodeBus, NodeKey};
 use tutti_units::Gain;
 
+use crate::patch::{ChannelEnds, Owner, WireEnds};
 use crate::{ConnectError, DeclarationError, Graph};
 
 mod sealed {
     pub trait Sealed {}
+
+    /// Where a channel wire leaves from: a channel of a node's strip, or of
+    /// an instrument's own node (its sends, which have no strip).
+    #[derive(Clone, Copy, Debug)]
+    pub enum ChannelStart {
+        Strip(usize),
+        Node(usize),
+    }
+
+    pub(super) mod wire {
+        /// The ends of a declared wire of one kind, crate-internal.
+        pub trait Sealed: super::Sealed {
+            /// Where a declared wire of this kind leaves from, at its start's node.
+            type Start: Copy + std::fmt::Debug;
+            /// Where a declared wire of this kind arrives, at its end's node.
+            type End: Copy + std::fmt::Debug;
+            /// The declared wire between a start and an end.
+            fn join<K>(
+                source: crate::patch::Owner<K>,
+                from: Self::Start,
+                sink: crate::patch::Owner<K>,
+                to: Self::End,
+            ) -> crate::patch::WireEnds<K>;
+        }
+    }
 }
+pub(crate) use sealed::ChannelStart;
 use sealed::Sealed;
+pub(crate) use sealed::wire::Sealed as WireJoin;
 
 /// A node's key, with the node's type: the handle [`Graph::add`] returns.
 ///
@@ -325,7 +353,7 @@ impl ChannelEdge {
 
 /// The kinds of wire [`Graph::connect`] makes. Sealed: a source and a sink
 /// connect when they are the same kind.
-pub trait Wire: Sealed {
+pub trait Wire: sealed::wire::Sealed {
     #[doc(hidden)]
     type Out: Copy;
     #[doc(hidden)]
@@ -443,6 +471,23 @@ impl Sealed for EventWire {}
 impl Sealed for EventOutputPort {}
 impl Sealed for EventInputPort {}
 
+impl sealed::wire::Sealed for ChannelWire {
+    type Start = ChannelStart;
+    type End = usize;
+    fn join<K>(source: Owner<K>, from: ChannelStart, sink: Owner<K>, input: usize) -> WireEnds<K> {
+        let ends = |output| ChannelEnds {
+            source,
+            output,
+            sink,
+            input,
+        };
+        match from {
+            ChannelStart::Strip(output) => WireEnds::Channel(ends(output)),
+            ChannelStart::Node(output) => WireEnds::InstrumentNode(ends(output)),
+        }
+    }
+}
+
 impl Wire for ChannelWire {
     type Out = OutputPort;
     type In = InputPort;
@@ -471,6 +516,14 @@ impl Wire for ChannelWire {
         for (edge, _) in edges {
             graph.harden_edge(*edge);
         }
+    }
+}
+
+impl sealed::wire::Sealed for MainBusWire {
+    type Start = ();
+    type End = ();
+    fn join<K>(source: Owner<K>, (): (), sink: Owner<K>, (): ()) -> WireEnds<K> {
+        WireEnds::Main(source, sink)
     }
 }
 
@@ -515,6 +568,14 @@ impl Wire for MainBusWire {
     }
 }
 
+impl sealed::wire::Sealed for BusWire {
+    type Start = u8;
+    type End = u8;
+    fn join<K>(source: Owner<K>, output: u8, sink: Owner<K>, input: u8) -> WireEnds<K> {
+        WireEnds::Bus(source, output, sink, input)
+    }
+}
+
 impl Wire for BusWire {
     type Out = BusOutputPort;
     type In = BusInputPort;
@@ -542,6 +603,14 @@ impl Wire for BusWire {
         _: &[(ChannelEdge, bool)],
     ) {
         graph.harden_bus_edge(from, to);
+    }
+}
+
+impl sealed::wire::Sealed for EventWire {
+    type Start = u16;
+    type End = u16;
+    fn join<K>(source: Owner<K>, output: u16, sink: Owner<K>, input: u16) -> WireEnds<K> {
+        WireEnds::Event(source, output, sink, input)
     }
 }
 

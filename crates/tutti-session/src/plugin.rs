@@ -946,7 +946,7 @@ pub(crate) struct HostedPlugin {
     /// What the host says of the plugin's track, which the main thread's
     /// `Phase::Plugins` delivers.
     track: Arc<crate::value::TrackInfoSlot>,
-    /// The app's MIDI map, which the main thread's `Phase::Plugins` delivers.
+    /// The app's MIDI map, the wanted record the node's translation applies.
     midi_map: Arc<crate::value::MidiMapSlot>,
     /// The controller table the plugin declares: read at the load, and again
     /// when the plugin re-declares it ([`PluginChange::MidiMapChanged`]).
@@ -1233,6 +1233,7 @@ impl HostedPlugin {
         let (notices, hearing) = hear(&handle);
         let (mirror, read) = tutti_plugin_host::PluginParamValues::start(&handle);
         let assignments = handle.loaded().assignments.clone();
+        let midi_map = crate::value::MidiMapSlot::new(node.midi_translation().clone());
         Self {
             placement,
             plugin,
@@ -1240,7 +1241,7 @@ impl HostedPlugin {
             controls: None,
             node,
             track: crate::value::TrackInfoSlot::new(),
-            midi_map: crate::value::MidiMapSlot::new(),
+            midi_map,
             assignments,
             banked: tutti_units::Losses::NONE,
             banked_blocks: tutti_plugin_host::BlockLosses::default(),
@@ -1345,8 +1346,7 @@ impl HostedPlugin {
     ) -> Outgoing {
         self.carry_declaration(&plugin);
         self.plugin = plugin;
-        let outgoing = self.adopt(handle, Placement::Served);
-        self.set_node((*controls).clone());
+        let outgoing = self.adopt(handle, (*controls).clone(), Placement::Served);
         self.controls = Some(controls);
         outgoing
     }
@@ -1362,11 +1362,10 @@ impl HostedPlugin {
     ) -> Outgoing {
         self.carry_declaration(&plugin);
         self.plugin = plugin;
-        let outgoing = self.adopt(handle, Placement::InProcess);
+        let outgoing = self.adopt(handle, node, Placement::InProcess);
         // A plugin in process is not reloaded: nothing of an out-of-process
         // outgoing plugin's way back carries over.
         self.reloadable = None;
-        self.set_node(node);
         self.controls = None;
         outgoing
     }
@@ -1507,9 +1506,15 @@ impl HostedPlugin {
         self.carried = held.or_else(|| self.carried.take());
     }
 
-    /// [`replace`](Self::replace)'s handle half: everything but the
-    /// controls.
-    fn adopt(&mut self, handle: PluginHandle, placement: Placement) -> Outgoing {
+    /// [`replace`](Self::replace)'s handle half: everything but the plugin
+    /// controls. The one place the handle is replaced, so the incoming plugin's
+    /// node (`node`) is given the app's MIDI map here, once.
+    fn adopt(
+        &mut self,
+        handle: PluginHandle,
+        node: NodeControls,
+        placement: Placement,
+    ) -> Outgoing {
         self.banked += self.handle.dropped_parameter_events() + self.handle.refused_edits();
         self.banked_off_thread += self.handle.refused_off_thread_calls();
         self.banked_panicked += self.handle.panicked_callbacks();
@@ -1536,7 +1541,8 @@ impl HostedPlugin {
         self.told = false;
         // The incoming plugin has been told nothing of its track.
         self.track.resend();
-        self.midi_map.resend();
+        self.midi_map.link(node.midi_translation().clone());
+        self.set_node(node);
         // The writes owed or untold were the outgoing plugin's.
         self.writes.end_epoch();
         self.snapshot = None;
@@ -2793,7 +2799,6 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
             }
             if let Some(main) = cx.main {
                 hosted.track.deliver(&hosted.handle, main);
-                hosted.midi_map.deliver(&hosted.handle, main);
             }
             // The writes the plugin could not answer for are sent again, and the
             // ones it refused by name are told.
@@ -3285,12 +3290,11 @@ mod tests {
         let param = ParamId::new(3);
         let mut rig = rig(None);
         let (incoming, _) = fake_handle(None, vec![(param, 0.75)]);
-        rig.session
-            .graph
-            .plugins
-            .get_mut(&rig.node)
-            .unwrap()
-            .adopt(incoming, Placement::InProcess);
+        rig.session.graph.plugins.get_mut(&rig.node).unwrap().adopt(
+            incoming,
+            node_controls(),
+            Placement::InProcess,
+        );
         let live = rig.session.plugins.executor.clone();
         rig.session.plugins.executor = Executor::new().downgrade();
         let _ = rig.events_at(0);
@@ -3318,12 +3322,11 @@ mod tests {
     fn a_parameter_read_whose_answer_was_dropped_is_asked_again() {
         let mut rig = rig(None);
         let (incoming, release) = held_handle(vec![(ParamId::new(3), 0.5)]);
-        rig.session
-            .graph
-            .plugins
-            .get_mut(&rig.node)
-            .unwrap()
-            .adopt(incoming, Placement::InProcess);
+        rig.session.graph.plugins.get_mut(&rig.node).unwrap().adopt(
+            incoming,
+            node_controls(),
+            Placement::InProcess,
+        );
         let _ = rig.events_at(0);
         drop(release);
         rig.settle();
@@ -3361,12 +3364,11 @@ mod tests {
             Default::default(),
             Default::default(),
         );
-        rig.session
-            .graph
-            .plugins
-            .get_mut(&rig.node)
-            .unwrap()
-            .adopt(incoming, Placement::InProcess);
+        rig.session.graph.plugins.get_mut(&rig.node).unwrap().adopt(
+            incoming,
+            node_controls(),
+            Placement::InProcess,
+        );
         let _ = rig.events_at(0);
         rig.settle();
         assert!(
@@ -3412,20 +3414,18 @@ mod tests {
         let param = ParamId::new(3);
         let mut rig = rig(None);
         let (first, release_first) = held_handle(vec![(param, 0.25)]);
-        rig.session
-            .graph
-            .plugins
-            .get_mut(&rig.node)
-            .unwrap()
-            .adopt(first, Placement::InProcess);
+        rig.session.graph.plugins.get_mut(&rig.node).unwrap().adopt(
+            first,
+            node_controls(),
+            Placement::InProcess,
+        );
         let _ = rig.events_at(0);
         let (second, release_second) = held_handle(vec![(param, 0.75)]);
-        rig.session
-            .graph
-            .plugins
-            .get_mut(&rig.node)
-            .unwrap()
-            .adopt(second, Placement::InProcess);
+        rig.session.graph.plugins.get_mut(&rig.node).unwrap().adopt(
+            second,
+            node_controls(),
+            Placement::InProcess,
+        );
         let _ = rig.events_at(10);
         assert_eq!(rig.session.plugin_tasks(), 2, "both reads are in flight");
 
@@ -4112,7 +4112,7 @@ mod tests {
             }
             let (incoming, _) = fake_handle(None, Vec::new());
             record
-                .adopt(incoming, Placement::InProcess)
+                .adopt(incoming, node_controls(), Placement::InProcess)
                 .retire()
                 .settle(node, &mut yard);
             assert!(
@@ -4162,12 +4162,11 @@ mod tests {
         );
 
         let (incoming, _) = fake_handle(Some(vec![9]), Vec::new());
-        rig.session
-            .graph
-            .plugins
-            .get_mut(&rig.node)
-            .unwrap()
-            .adopt(incoming, Placement::InProcess);
+        rig.session.graph.plugins.get_mut(&rig.node).unwrap().adopt(
+            incoming,
+            node_controls(),
+            Placement::InProcess,
+        );
         // The incoming plugin's parameter read is not what this counts.
         rig.session
             .graph
@@ -4265,7 +4264,7 @@ mod tests {
         );
 
         let (incoming, _) = fake_handle(None, vec![(param, 0.75)]);
-        hosted.adopt(incoming, Placement::InProcess);
+        hosted.adopt(incoming, node_controls(), Placement::InProcess);
         assert_eq!(
             hosted.param_value(ParamId::new(3)),
             None,
@@ -4295,11 +4294,11 @@ mod tests {
         // A read asked for, then a second crossfade: the first lands nowhere.
         let (second, _) = fake_handle(None, vec![(param, 0.5)]);
         let hosted = rig.session.graph.plugins.get_mut(&rig.node).unwrap();
-        hosted.adopt(second, Placement::InProcess);
+        hosted.adopt(second, node_controls(), Placement::InProcess);
         let _ = rig.events_at(20);
         let (third, _) = fake_handle(None, vec![(param, 0.125)]);
         let hosted = rig.session.graph.plugins.get_mut(&rig.node).unwrap();
-        hosted.adopt(third, Placement::InProcess);
+        hosted.adopt(third, node_controls(), Placement::InProcess);
         rig.settle();
         let _ = rig.land();
         assert_eq!(
@@ -4351,7 +4350,7 @@ mod tests {
             Default::default(),
             Default::default(),
         );
-        hosted.adopt(incoming, Placement::InProcess);
+        hosted.adopt(incoming, node_controls(), Placement::InProcess);
 
         let _ = rig.events_at(0);
         rig.settle();
@@ -4577,12 +4576,11 @@ mod tests {
             "the record is recovering"
         );
         let (incoming, _) = fake_handle(None, Vec::new());
-        rig.session
-            .graph
-            .plugins
-            .get_mut(&rig.node)
-            .unwrap()
-            .adopt(incoming, Placement::InProcess);
+        rig.session.graph.plugins.get_mut(&rig.node).unwrap().adopt(
+            incoming,
+            node_controls(),
+            Placement::InProcess,
+        );
         assert!(matches!(
             rig.session.plugin_view(rig.node).unwrap().health(),
             PluginHealth::Running
@@ -4663,7 +4661,7 @@ mod tests {
 
         let (incoming, plugin_b, _) = rig(false);
         plugin_b.accepts.store(false, SeqCst);
-        let _ = hosted.adopt(incoming.clone(), Placement::InProcess);
+        let _ = hosted.adopt(incoming.clone(), node_controls(), Placement::InProcess);
         assert_eq!(hosted.bypass.unapplied(), 0, "nothing carries over");
         hosted
             .bypass
@@ -4695,7 +4693,7 @@ mod tests {
 
         let (incoming, plugin_b, _) = rig(false);
         plugin_b.refuses.store(true, SeqCst);
-        let _ = hosted.adopt(incoming.clone(), Placement::InProcess);
+        let _ = hosted.adopt(incoming.clone(), node_controls(), Placement::InProcess);
         assert_eq!(hosted.bypass.unapplied(), 0, "nothing carries over");
         hosted
             .bypass
