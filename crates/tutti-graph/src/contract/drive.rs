@@ -12,7 +12,7 @@ use crate::event::sorted::SortedEvents;
 use crate::event::types::Event;
 use crate::event::writer::EventWriter;
 use crate::exec::history::TransportHistory;
-use crate::node::controls::{ParamFork, ParamNode};
+use crate::node::controls::{ParamFork, ParamNode, ParamSet};
 use crate::node::io::Io;
 use crate::node::param::ParamInput;
 use crate::node::param_event::ParamEvent;
@@ -349,7 +349,7 @@ pub fn prepared<N: Node>(mut node: N, rate: SampleRate, max_block: usize) -> N {
 
 /// Checks a [`ParamNode`]'s fork, the promise [`param_parts`](crate::param_parts)
 /// relies on: a fork of `node` starts from the values last **set** through
-/// its [`ParamSet`](crate::ParamSet) (the cells hold them: a modulation lane
+/// its [`ParamSet`] (the cells hold them: a modulation lane
 /// sends to the port and never writes a cell), and shares no
 /// cell with the live node in either direction.
 ///
@@ -375,6 +375,11 @@ pub fn assert_param_fork<N: ParamNode + Clone>(node: N) {
     // holds `0..=1`), the nearest figure the unit accepts goes through `set`
     // and the figure itself through the cell. The moved value and the fork's
     // value always go through the cell, whatever the unit holds.
+    let store = |set: &ParamSet, p: UnitAddr, v: f64| {
+        set.cell(p)
+            .expect("a param of the set has a cell")
+            .store(v, Ordering::Release);
+    };
     let first = |i: usize| f64::from(0.37f32 + i as f32 * 0.11);
     let moved = |i: usize| f64::from(0.37f32 + i as f32 * 0.11 + 7.0);
     let nearest = |p: UnitAddr, target: f64| {
@@ -390,9 +395,7 @@ pub fn assert_param_fork<N: ParamNode + Clone>(node: N) {
             assert_eq!(live.set(p, first(i)), Ok(()));
         } else {
             assert_eq!(live.set(p, nearest(p, first(i))), Ok(()));
-            live.cell(p)
-                .expect("a param of the set has a cell")
-                .store(first(i), Ordering::Release);
+            store(&live, p, first(i));
         }
     }
     let forked = fork.fork_node();
@@ -406,18 +409,13 @@ pub fn assert_param_fork<N: ParamNode + Clone>(node: N) {
     }
     for (i, &p) in params.iter().enumerate() {
         assert_eq!(live.set(p, nearest(p, 0.5)), Ok(()));
-        live.cell(p)
-            .expect("a param of the set has a cell")
-            .store(moved(i), Ordering::Release);
+        store(&live, p, moved(i));
         assert_eq!(
             fresh.get(p),
             Some(first(i)),
             "{p:?}: a live write reached the fork (a cell fork_fresh did not detach)"
         );
-        fresh
-            .cell(p)
-            .expect("a param of the set has a cell")
-            .store(-1.0, Ordering::Release);
+        store(&fresh, p, -1.0);
         assert_eq!(
             live.get(p),
             Some(moved(i)),

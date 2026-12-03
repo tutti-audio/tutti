@@ -802,6 +802,8 @@ fn the_multiband_corners_are_allocation_free_and_finite() {
                         a.index < have
                     })
                     .collect();
+                // `Corners` holds `&'static` rows (the shared tables are statics), so the
+                // filtered rows are leaked for the test process's life.
                 let corners = Corners {
                     cells: Vec::leak(cells),
                     signals: corners.signals,
