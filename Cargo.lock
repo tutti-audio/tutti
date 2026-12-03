@@ -2887,6 +2887,7 @@ dependencies = [
  "tracing",
  "tutti-buffers",
  "tutti-curve",
+ "tutti-derive",
  "tutti-fixtures",
  "tutti-graph",
  "tutti-music",
