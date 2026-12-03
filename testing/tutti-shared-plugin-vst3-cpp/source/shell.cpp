@@ -247,11 +247,13 @@ public:
 		return EditControllerEx1::setParamNormalized (id, v);
 	}
 
-	// Event bus 0, channel 0: controller 74 drives `level`; nothing else is mapped (core.rs).
+	// Event bus 0, channel 0: the selected table's one controller drives its parameter (74 to `level`, or 71 to
+	// `aux`); nothing else is mapped (core.rs, "Controller tables").
 	tresult PLUGIN_API getMidiControllerAssignment (int32 bus, int16 channel, CtrlNumber controller, ParamID& id) SMTG_OVERRIDE
 	{
-		if (bus != 0 || channel != 0 || controller != 74) return kResultFalse;
-		id = shared::kLevel;
+		bool second = table.load () != 0;
+		if (bus != 0 || channel != 0 || controller != (second ? 71 : 74)) return kResultFalse;
+		id = second ? shared::kAux : shared::kLevel;
 		return kResultTrue;
 	}
 
@@ -404,10 +406,14 @@ public:
 				for (double v : shared::kGestureValues) performEdit (shared::kAux, v);
 			endEdit (shared::kAux);
 		}
+		// A changed table is told to the host once (core.rs, "Controller tables").
+		if (table.exchange (tmp.table) != tmp.table && componentHandler)
+			componentHandler->restartComponent (kMidiCCAssignmentChanged);
 		return kResultOk;
 	}
 
 private:
+	std::atomic<uint32_t> table {0};
 	std::thread::id mainThread;
 };
 

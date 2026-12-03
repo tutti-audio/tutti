@@ -96,14 +96,26 @@ struct Plugin {
     handler: Mutex<Option<ComPtr<IComponentHandler>>>,
 }
 
-/// The controller `IMidiMapping` maps to `level`, on event bus 0, channel 0
-/// (core, "VST3 controllers and flushes").
-const MAPPED_CONTROLLER: i16 = 74;
-
 /// The channel whose note ons are reported through `outputParameterChanges`.
 const REPORTING_CHANNEL: i16 = 15;
 
 impl Plugin {
+    /// What a state load that changed the selected controller table says (core,
+    /// "Controller tables"): `restartComponent(kMidiCCAssignmentChanged)` through
+    /// the host's component handler.
+    fn table_notice(&self) {
+        if !self.core.take_table_change() {
+            return;
+        }
+        let handler = self.handler.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(h) = handler.as_ref() {
+            // SAFETY: `h` is the host's handler, held since `setComponentHandler`.
+            unsafe {
+                h.restartComponent(sdk(RestartFlags_::kMidiCCAssignmentChanged));
+            }
+        }
+    }
+
     /// What `core::NOTICE_ON_LOAD` and `core::NOTICE_GESTURE_ON_LOAD` say a VST3
     /// plugin does on a state load: a gesture on `aux` through the host's
     /// component handler, with the one value 0.75 or the two of the spec.
@@ -282,6 +294,7 @@ impl IComponentTrait for Plugin {
             Some(b) if self.core.load(&b).is_ok() => {
                 // One object is both halves, so the load is also the controller's.
                 self.notice();
+                self.table_notice();
                 kResultOk
             }
             _ => kResultFalse,
@@ -550,9 +563,10 @@ impl IMidiMappingTrait for Plugin {
         controller: CtrlNumber,
         id: *mut ParamID,
     ) -> tresult {
-        if bus == 0 && channel == 0 && controller == MAPPED_CONTROLLER {
+        let (mapped, param) = self.core.midi_table();
+        if bus == 0 && channel == 0 && controller == i16::from(mapped) {
             // SAFETY: `id` is an out-pointer the host owns for the call.
-            unsafe { *id = core::LEVEL };
+            unsafe { *id = param };
             kResultTrue
         } else {
             kResultFalse

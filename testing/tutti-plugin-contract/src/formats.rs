@@ -167,6 +167,15 @@ impl Format for Au {
             },
         ),
         (
+            "a_changed_controller_table_reaches_the_app_unasked",
+            Gap {
+                why: "the host registers no listener of `AllParameterMIDIMappings`, so a table \
+                      the unit changes raises no notice (docs/spec/chapters/midi-mapping.md, the \
+                      AU change notice is Missing)",
+                fails_with: "the app is told the map changed by the restore that changed the table",
+            },
+        ),
+        (
             "widths_report_the_declared_precision",
             Gap {
                 why: "an AUv2 unit has no 64-bit render: it reports 32-bit only",
