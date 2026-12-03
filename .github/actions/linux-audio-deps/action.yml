@@ -100,8 +100,10 @@ runs:
         DIR: ${{ steps.pkgs.outputs.dir }}
         PKGS: ${{ steps.pkgs.outputs.list }}
       run: |
-        # Local files only: no apt index, no network.
-        sudo dpkg -i "$DIR"/*.deb
+        # One apt transaction over the cached .debs, so apt orders the upgrade of
+        # installed packages they replace (libasound2-data Breaks an older
+        # libasound2t64). Local files only: no apt index, no network.
+        sudo apt-get install -y --no-install-recommends --no-download "$DIR"/*.deb
         # The list must be installed now, whatever the cache held: a cache saved
         # without one of them fails here, naming it, not later at a link.
         missing=$(for p in $PKGS; do dpkg -s "$p" >/dev/null 2>&1 || echo "$p"; done)
