@@ -26,7 +26,6 @@ fn header::SlabHeader::begin
 fn header::SlabHeader::publish
 fn header::SlabHeader::recheck
 fn header::SlabHeader::sequence
-fn header::SlabHeader::zeroed
 fn header::slot_for
 fn lane::unix::LaneWire::fresh
 fn lane::unix::receive_lane
@@ -39,9 +38,11 @@ fn lifetime::windows::kill_group
 fn mapping::MappingWriter::create
 fn mapping::MappingWriter::mapping
 fn mapping::MappingWriter::open
-fn mapping::MappingWriter::write
+fn mapping::MappingWriter::write_region
+fn mapping::SampleRegion::cells
+fn mapping::SampleWriter::cells
 fn mapping::SharedMapping::header
-fn mapping::SharedMapping::read
+fn mapping::SharedMapping::region
 fn mapping::SlabHandle::receive
 fn mapping::SlabHandle::send
 fn mapping::SlabHandle::wire
@@ -88,12 +89,15 @@ fn wakeups::Interest::contains
 fn wakeups::Interest::intersection
 fn wakeups::Interest::is_empty
 fn wakeups::Interest::union
+struct SampleWidthMismatch
 struct descriptor::SlabWire
 struct exit::ExitWait
 struct header::SlabHeader
 struct lane::unix::LaneWire
 struct lane::windows::LaneWire
 struct mapping::MappingWriter
+struct mapping::SampleRegion
+struct mapping::SampleWriter
 struct mapping::SharedMapping
 struct mapping::SlabHandle
 struct mapping::blob::Blob

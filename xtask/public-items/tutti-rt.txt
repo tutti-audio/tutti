@@ -139,6 +139,9 @@ fn level_cell::LevelWriter::fold
 fn level_cell::level_cell
 fn mint::Mint::mint
 fn mint::Mint::new
+fn one_shot::OneShot::get
+fn one_shot::OneShot::new
+fn one_shot::OneShot::publish
 fn panic_guard::Fuse::is_blown
 fn panic_guard::Fuse::new
 fn panic_guard::Fuse::run
@@ -230,6 +233,8 @@ fn ring::plain::RingWriter::push_iter
 fn ring::plain::RingWriter::push_slice
 fn ring::plain::RingWriter::vacant
 fn ring::plain::ring
+fn sample_copy::load_samples
+fn sample_copy::store_samples
 fn scope::ControlDrop::new
 fn scope::RtScope::check_outside
 fn scope::RtScope::enter
@@ -335,6 +340,7 @@ struct level_cell::LevelReader
 struct level_cell::LevelSpan
 struct level_cell::LevelWriter
 struct mint::Mint
+struct one_shot::OneShot
 struct panic_guard::Fuse
 struct panic_guard::PanicTally
 struct param::Param
@@ -395,7 +401,7 @@ trait gauge::Words
 trait gauge::bits::RawBits
 trait gauge::bits::Sealed
 trait gauge::words::Sealed
-trait pos_ring::RingFloat
-trait pos_ring::RingSample
-trait pos_ring::sealed::Sealed
 trait reclaim::Reclaim
+trait sample_copy::RingFloat
+trait sample_copy::RingSample
+trait sample_copy::sealed::Sealed

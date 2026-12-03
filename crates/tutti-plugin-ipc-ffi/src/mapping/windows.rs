@@ -234,11 +234,13 @@ mod tests {
     fn opening_a_foreign_file_is_refused() {
         use super::super::SlabHandle;
         use crate::MappingWriter;
+        use tutti_buffers::FloatWidth;
         let size = crate::SLAB_HEADER_BYTES + 64;
         let name = format!("ffi_foreign_{}", std::process::id());
         std::fs::write(path(&name), vec![0xABu8; size]).unwrap();
         let handle = SlabHandle(Slab { name: name.clone() });
-        let err = MappingWriter::open(&handle, size).expect_err("a foreign file must not open");
+        let err = MappingWriter::open(&handle, size, FloatWidth::F32)
+            .expect_err("a foreign file must not open");
         std::fs::remove_file(path(&name)).unwrap();
         assert!(matches!(err, SlabError::BadMagic { .. }), "{err}");
     }

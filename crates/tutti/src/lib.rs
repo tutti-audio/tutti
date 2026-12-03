@@ -871,7 +871,8 @@ pub mod plugin {
         NotAnEditorSize, RateRefusal, RateRefusalCause, ServerError, TerminationReason,
     };
     pub use tutti_plugin_types::{
-        FrameTooLarge, ResultError, SlabAccessError, SlabError, SlabLayoutError,
+        FrameTooLarge, ResultError, SampleWidthMismatch, SlabAccessError, SlabError,
+        SlabLayoutError,
     };
     // What a `ProbeFailure` holds.
     pub use tutti_plugin_types::{MeasureFailure, ProbeDeath, ProbeError, ProbeExit, ProbeRefusal};

@@ -1148,7 +1148,7 @@ const NO_STD_CRATES: &[(&str, &[&str])] = &[
 ];
 
 const CHECK_LOOM: &[&str] = &[
-    r#"RUSTFLAGS="--cfg loom" cargo clippy --locked -p tutti-rt -p tutti-plugin-ipc-ffi -p tutti-winmm-ffi --all-targets -- -D warnings"#,
+    r#"RUSTFLAGS="--cfg loom" cargo clippy --locked -p tutti-rt -p tutti-winmm-ffi --all-targets -- -D warnings"#,
 ];
 
 const CHECK_WASM: &[&str] = &[
@@ -1199,7 +1199,8 @@ const LOOM: &[&str] = &[
     r#"LOOM_MAX_PREEMPTIONS=4 RUSTFLAGS="--cfg loom" cargo test --locked -p tutti-rt --release --test block_seq_loom"#,
     r#"RUSTFLAGS="--cfg loom" cargo test --locked -p tutti-rt --release --test cell_loom"#,
     r#"RUSTFLAGS="--cfg loom" cargo test --locked -p tutti-rt --release --test handoff_loom -- --nocapture"#,
-    r#"RUSTFLAGS="--cfg loom" cargo test --locked -p tutti-plugin-ipc-ffi --release --lib loom_model"#,
+    r#"RUSTFLAGS="--cfg loom" cargo test --locked -p tutti-rt --release --test one_shot_loom"#,
+    r#"RUSTFLAGS="--cfg loom" cargo test --locked -p tutti-rt --release --test block_seq_run_loom"#,
     // `LOOM_MAX_PREEMPTIONS=3` bounds this to under a second; unbounded it ran past 60 s.
     r#"LOOM_MAX_PREEMPTIONS=3 RUSTFLAGS="--cfg loom" cargo test --locked -p tutti-winmm-ffi --release --lib loom_model"#,
     r#"LOOM_MAX_PREEMPTIONS=3 RUSTFLAGS="--cfg loom" cargo test --locked -p tutti-rt --release --test split_loom"#,

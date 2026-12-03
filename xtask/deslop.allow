@@ -308,7 +308,6 @@ field-leak tutti_plugin_ipc::process_guard::ProcessGuard::watch
 field-leak tutti_plugin_ipc::server_watch::ServerWatch::wake
 field-leak tutti_plugin_ipc::transport::shm::slab::AudioSlab::layout
 field-leak tutti_plugin_ipc::transport::shm::slab::SlabWriter::slab
-field-leak tutti_plugin_ipc_ffi::mapping::SharedMapping::map
 field-leak tutti_plugin_probe::hosted::measure::Render::ins
 field-leak tutti_plugin_probe::hosted::measure::Render::processor
 field-leak tutti_plugin_server::audio_pipeline::AudioPipeline::plugin_output
@@ -445,7 +444,6 @@ shallow-module tutti_plugin_types
 shallow-module tutti_plugin_types::parameters
 shallow-module tutti_rt
 shallow-module tutti_rt::gauge
-shallow-module tutti_rt::pos_ring
 shallow-module tutti_rt::ring
 shallow-module tutti_session::graph
 shallow-module tutti_session::patch::modulation
@@ -490,7 +488,6 @@ wide-directory crates/tutti-nodes/tests/no_alloc/
 wide-directory crates/tutti-platform/src/
 wide-directory crates/tutti-plugin-host/src/
 wide-directory crates/tutti-plugin-ipc-ffi/src/
-wide-directory crates/tutti-plugin-ipc/src/
 wide-directory crates/tutti-plugin-types/src/
 wide-directory crates/tutti-plugin/tests/clap_nodes/
 wide-directory crates/tutti-polysynth/src/

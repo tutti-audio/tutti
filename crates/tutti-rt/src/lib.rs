@@ -27,6 +27,11 @@
 //!   `u32`s), so a reader never pairs one write's field with another's.
 //! - [`BlockSeq`] — the sequence word of a block one side writes in place and
 //!   another copies whole: a busy mark and the two fences of a sequence lock.
+//! - [`OneShot`] — a word a setup publishes once, after the stores it vouches for
+//!   (a shared header's magic).
+//! - [`load_samples`] / [`store_samples`] — a run of samples copied through a
+//!   [`RingSample`]'s atomic words (a shared slab's data, which the peer writes
+//!   while this side reads).
 //! - [`SeqWriter`] / [`SeqReader`] — a sequence lock for a `Pod` value one
 //!   writer overwrites in place and any thread copies whole.
 //! - [`seq_slots()`] — an array of those, one slot per index, that one reader
@@ -199,6 +204,7 @@ mod id;
 mod job_gate;
 mod level_cell;
 mod mint;
+mod one_shot;
 mod panic_guard;
 mod param;
 mod pos_ring;
@@ -208,6 +214,7 @@ mod render_count;
 mod render_gate;
 mod request_flags;
 mod ring;
+mod sample_copy;
 mod scope;
 mod seq_cell;
 mod seq_slots;
@@ -239,12 +246,13 @@ pub use handoff::{Handback, Handoff, Rt, handoff};
 pub use job_gate::JobGate;
 pub use level_cell::{LevelReader, LevelSpan, LevelWriter, level_cell};
 pub use mint::Mint;
+pub use one_shot::OneShot;
 pub use panic_guard::{Fuse, Fused, PanicTally};
 pub use param::{Param, ParamCell};
 pub use parker::{Parker, Unparker, parker};
 pub use pos_ring::{
     MAX_POS_RING_FRAMES, MAX_POS_RING_POSITION, PosClaim, PosFrame, PosReader, PosRing, PosWriter,
-    RingFloat, RingSample, RingWindow,
+    RingWindow,
 };
 pub use queue::Queue;
 pub use reclaim::Reclaim;
@@ -252,6 +260,7 @@ pub use render_count::{RenderCount, RenderGuard};
 pub use render_gate::{GateGuard, GateState, RenderGate, Transition};
 pub use request_flags::{AtomicRequestFlags, RequestFlag, RequestFlagOutOfRange, RequestFlags};
 pub use ring::{Drain, Iter, Overflow, PushError, Returned, RingReader, RingWriter, ring};
+pub use sample_copy::{RingFloat, RingSample, load_samples, store_samples};
 pub use scope::{ControlDrop, RtScope, RtScopeGuard};
 pub use seq_cell::{Attempt, Contended, SeqReader, SeqWriter};
 pub use seq_slots::{
