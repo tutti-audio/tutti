@@ -46,7 +46,7 @@ use super::causes::Causes;
 use super::control_backend::Reporting;
 use super::host_edits::EditPort;
 use super::instance::{Figures, Instance, Lost, ProcessRequest, Silenced, WakeSlot};
-use crate::{BlockTransport, Call, Snapshot, TransportSource, TransportWalk, transport_info};
+use crate::{BlockTransport, TransportSource, TransportWalk};
 use crate::{ParamDelivery, PluginControls, PluginTimeSignature, SegmentPoints};
 use tutti_plugin_types::MidiIntake;
 use tutti_plugin_types::{
@@ -451,27 +451,17 @@ impl TransportFeed {
             self.source.advance(frames);
             return (TransportInfo::new(cx.env.sample_rate), 0);
         }
-        let Some(at) = Offset::new(Samples::new(0), Samples::new(frames)) else {
+        if frames == 0 {
             let last = self
                 .last
                 .unwrap_or_else(|| TransportInfo::new(cx.env.sample_rate));
             return (last, 0);
-        };
+        }
         let mut block = self.source.block(features);
-        let (meter, steady, project, block_ns) = block.parts();
-        let mut s = Snapshot::at(cx, at, steady.at(0), project, block_ns);
-        let settled = s.settle(tempo);
-        walk.begin(&s, settled);
-        let mut info = transport_info(&s, meter);
-        let call = Call {
-            cx,
-            frames,
-            steady,
-            block_ns,
-            meter,
-        };
-        let over = walk.scan(&call, tempo, project, &mut info, changes, 0, frames, 0);
-        walk.finish(tempo, frames, &mut info, changes);
+        let mut info = TransportInfo::new(cx.env.sample_rate);
+        let over = walk.piece(
+            cx, &mut block, tempo, &mut info, changes, frames, 0, frames, 0, frames,
+        );
         drop(block);
         self.source.advance(frames);
         self.last = Some(info);

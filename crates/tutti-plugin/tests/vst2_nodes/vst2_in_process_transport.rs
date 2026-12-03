@@ -208,6 +208,8 @@ struct Told {
     recording: bool,
     cycling: bool,
     numerator: i32,
+    /// Render calls since load: a block cut at a change is more than one.
+    calls: u32,
 }
 
 impl Told {
@@ -220,6 +222,7 @@ impl Told {
             recording: cap.time_flags & RECORDING != 0,
             cycling: cap.time_flags & CYCLE_ACTIVE != 0,
             numerator: cap.time_sig_numerator,
+            calls: cap.process_calls,
         }
     }
 
@@ -303,6 +306,23 @@ fn a_live_node_behind_a_latent_path_is_told_its_inputs_transport() {
     let wrapped = said_at(&seen, Some(4 * BLOCK as u64 - ARRIVAL as u64));
     assert!(wrapped.looping.is_some());
     assert!((wrapped.beat().get() - (7.0 + 8.0 / 24_000.0)).abs() < 1e-12);
+    // The seek at block 1's first frame reaches the plugin's input 40 frames
+    // in, inside block 1, and is no change of block 1's `Env`: block 1 is one
+    // call told the pre-seek beat, and block 2's first frame, which hears the
+    // seek, is a call of its own before the tempo change cuts the block.
+    let (block1, block2) = (&seen[1].1, &seen[2].1);
+    assert!(block1.ppq < 64.0, "block 1 is told {}", block1.ppq);
+    assert_eq!(block1.calls - seen[0].1.calls, 1, "block 1 is one call");
+    assert_eq!(
+        block2.calls - block1.calls,
+        2,
+        "block 2 is cut at its change"
+    );
+    let heard = said_at(&seen, Some(2 * BLOCK as u64 - ARRIVAL as u64));
+    assert!(
+        heard.beat().get() > 64.0,
+        "block 2's first frame hears the seek"
+    );
     drop(handle);
 }
 
