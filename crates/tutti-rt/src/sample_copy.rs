@@ -31,7 +31,7 @@ mod sealed {
 
 /// A [`Sample`] format whose every value is one atomic word of its own width: the
 /// width bound of a [`PosRing`](crate::PosRing) and of a shared slab's sample copy
-/// ([`load_samples`](crate::load_samples), [`store_samples`](crate::store_samples)).
+/// ([`load_samples`], [`store_samples`]).
 ///
 /// A run of samples is a run of such words, each loaded and stored whole and at
 /// that width, so a slip in a protocol is a wrong sample, never undefined
