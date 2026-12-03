@@ -17,11 +17,12 @@ use tutti_plugin_contract::spec::{self, Mode, Param};
 use tutti_plugin_contract::{
     Active, BLOCK, Clap, Format, RATE, Render, Shell, Transcript, Vst3, Vst3Cpp,
     assert_requires_process_write, bundle_of, clap_path, gesture_edits, patch_mode, prepare,
-    select, vst3_cpp_module, vst3_module,
+    select, select_table, table_changes_reach_the_app, vst3_cpp_module, vst3_module,
 };
 use tutti_plugin_ipc::{Ipc, IpcConfig, IpcEvent, Launched};
 use tutti_plugin_types::{
-    Editor, IpcError, IpcResult, LoadStage, MainThreadMarker, ParamEdit, ParameterCalls, SampleRate,
+    Editor, IpcError, IpcResult, Lifecycle, LoadStage, MainThreadMarker, ParamEdit, ParameterCalls,
+    SampleRate,
 };
 use tutti_units::Normalized;
 use tutti_units::ParamId;
@@ -131,7 +132,7 @@ fn through_server<F: Format>(path: PathBuf) {
     // server pushes another: the format's own declared table.
     assert_eq!(
         handle.wiring(main_thread()).assignments,
-        F::SURFACE.assignments,
+        F::SURFACE.midi_tables.first(),
         "{}: the declared table, seeded by the load reply",
         F::NAME
     );
@@ -223,11 +224,8 @@ fn no_editor(
     })
 }
 
-/// A served plugin, active: its parameter edits are heard through the bridge's
-/// listener (`Ipc::forward_events`), as the plugin node hears them.
-fn served<F: Format>(
-    path: PathBuf,
-) -> (Active<Ipc>, std::sync::Arc<tutti_rt::Mutex<Vec<ParamEdit>>>) {
+/// A served plugin, loaded and not yet active.
+fn launched<F: Format>(path: PathBuf) -> Ipc {
     // SAFETY: set before any thread of this test reads it.
     unsafe { std::env::set_var("TUTTI_PLUGIN_SERVER", tutti_fixtures::plugin_server()) };
     let Launched { ipc, .. } = Ipc::launch(
@@ -245,6 +243,15 @@ fn served<F: Format>(
         tutti_fixtures::executor(),
     )
     .unwrap_or_else(|e| panic!("{}: the server loads the plugin: {e:?}", F::NAME));
+    ipc
+}
+
+/// A served plugin, active: its parameter edits are heard through the bridge's
+/// listener (`Ipc::forward_events`), as the plugin node hears them.
+fn served<F: Format>(
+    path: PathBuf,
+) -> (Active<Ipc>, std::sync::Arc<tutti_rt::Mutex<Vec<ParamEdit>>>) {
+    let ipc = launched::<F>(path);
     let heard = std::sync::Arc::new(tutti_rt::Mutex::new(Vec::new()));
     let sink = std::sync::Arc::clone(&heard);
     ipc.forward_events(Some(std::sync::Arc::new(move |event| {
@@ -484,6 +491,36 @@ fn clap_requires_process_write_is_stated_pending_until_a_block_across_the_proces
         observed(&a).1.pending.is_empty()
     });
     check(&a, 1);
+}
+
+/// **A served plugin's changed controller table reaches the app unasked**: the
+/// in-process case's body, over the production driver, from the process the plugin
+/// lives in. The server's news pushes the table and the client raises the request
+/// the driver's step turns into the notice; the wait is for that notice and only
+/// guards a hang.
+///
+/// Spec: vst3.IMidiMapping.getMidiControllerAssignment, vst3.IComponentHandler.restartComponent, tutti.midimap.notice#1
+fn a_served_changed_table_reaches_the_app_unasked<F: Format>(path: PathBuf) {
+    table_changes_reach_the_app::<F, _>(launched::<F>(path), |lifecycle, table| {
+        let Lifecycle::Active { controller, .. } = lifecycle else {
+            panic!("{}: the served plugin is active", F::NAME);
+        };
+        let mut served = Served(controller);
+        select_table::<F, _>(&mut served, table);
+        // The control connection is one ordered stream: what the server sent
+        // before this answer has arrived.
+        served.save_project().expect("saves");
+    });
+}
+
+#[test]
+fn vst3_changed_table_reaches_the_app_unasked_across_the_process_boundary() {
+    a_served_changed_table_reaches_the_app_unasked::<Vst3>(bundle_of(&vst3_module()));
+}
+
+#[test]
+fn vst3_cpp_changed_table_reaches_the_app_unasked_across_the_process_boundary() {
+    a_served_changed_table_reaches_the_app_unasked::<Vst3Cpp>(bundle_of(&vst3_cpp_module()));
 }
 
 /// A parameter value keeps its width across the wire: 0.3, which an `f32`
