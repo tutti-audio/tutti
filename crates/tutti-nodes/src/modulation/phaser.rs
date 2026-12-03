@@ -552,6 +552,13 @@ mod tests {
         }
     }
 
+    /// Moves the rate, the depth and the feedback through the node's `ParamSet`.
+    fn move_the_three(set: &tutti_graph::ParamSet) {
+        assert_eq!(set.set(UnitParam::Rate, 8.0), Ok(()));
+        assert_eq!(set.set(UnitParam::Depth, 0.2), Ok(()));
+        assert_eq!(set.set(UnitParam::Feedback, 0.1), Ok(()));
+    }
+
     /// A cell that moves lands on the stream's grid, whatever the blocks: the rate, the depth
     /// and the feedback written between two blocks at frame 1024 (a multiple of every block
     /// below) give the same render in blocks of 1, 16, 64, 128 and 1024 (the node against
@@ -572,9 +579,7 @@ mod tests {
             let mut out = Vec::new();
             for (n, chunk) in x.chunks(block).enumerate() {
                 if moved && n * block == 1_024 {
-                    assert_eq!(set.set(UnitParam::Rate, 8.0), Ok(()));
-                    assert_eq!(set.set(UnitParam::Depth, 0.2), Ok(()));
-                    assert_eq!(set.set(UnitParam::Feedback, 0.1), Ok(()));
+                    move_the_three(&set);
                 }
                 out.extend(drive(&mut node, RATE, Planes::new(&[chunk]).unwrap(), &[]).remove(0));
             }
@@ -959,9 +964,7 @@ mod tests {
             let mut out = Vec::new();
             for (chunk, from) in [(&x[..at], 0), (&x[at..], at)] {
                 if from == at {
-                    assert_eq!(set.set(UnitParam::Rate, 8.0), Ok(()));
-                    assert_eq!(set.set(UnitParam::Depth, 0.2), Ok(()));
-                    assert_eq!(set.set(UnitParam::Feedback, 0.1), Ok(()));
+                    move_the_three(&set);
                 }
                 out.extend(drive(&mut node, RATE, Planes::new(&[chunk]).unwrap(), &[]).remove(0));
             }

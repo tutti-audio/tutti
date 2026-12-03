@@ -482,7 +482,7 @@ mod tests {
 
     /// Set a param the way a host does — by address, through the node's
     /// `ParamSet` — rather than by calling the setter, so the test covers the
-    /// path `AudioParam<U, P>` uses. It returns the `SetError` the strip refused
+    /// path `AudioParam<U, P>` uses. `Err` is the `SetError` the strip refused
     /// with.
     fn set_param(
         strip: &BusStripNode,
