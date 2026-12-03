@@ -18,6 +18,8 @@
 //
 // Each ability below is one `(@ability Name ..)` arm, with the traits or
 // methods it gives. `Affine(Dur)` is the only one that takes an argument.
+// `Counted` and `Saturating` are for integer raws: a count's `ZERO`, `new`
+// and `get`, and its saturating `+`, `+=` and `Sum`. A count has no `-` or `*`.
 
 macro_rules! unit {
     // Float quantities.
@@ -128,6 +130,55 @@ macro_rules! unit {
             #[inline]
             fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
                 core::fmt::Display::fmt(&self.0, f)
+            }
+        }
+    };
+
+    // `Counted`: `ZERO`, `new` and `get` of an integer count.
+    (@ability Counted $name:ident, $raw:ty) => {
+        impl $name {
+            /// No count at all.
+            pub const ZERO: $name = $name(0);
+
+            /// Wraps a raw count.
+            #[inline]
+            #[must_use]
+            pub const fn new(v: $raw) -> Self {
+                Self(v)
+            }
+
+            /// Returns the raw count.
+            #[inline]
+            #[must_use]
+            pub const fn get(self) -> $raw {
+                self.0
+            }
+        }
+    };
+
+    // `Saturating`: counts sum, clamped at the raw's maximum. Needs `Counted`.
+    (@ability Saturating $name:ident, $raw:ty) => {
+        /// Counts sum. Saturating: a count overflows only on a corrupt input,
+        /// and a clamped total beats a wrapped one near zero.
+        impl core::ops::Add for $name {
+            type Output = Self;
+            #[inline]
+            fn add(self, rhs: Self) -> Self {
+                Self(self.0.saturating_add(rhs.0))
+            }
+        }
+
+        impl core::ops::AddAssign for $name {
+            #[inline]
+            fn add_assign(&mut self, rhs: Self) {
+                self.0 = self.0.saturating_add(rhs.0);
+            }
+        }
+
+        /// The total of several counts, saturating as `+` does.
+        impl core::iter::Sum for $name {
+            fn sum<I: Iterator<Item = Self>>(iter: I) -> Self {
+                iter.fold(Self::ZERO, |a, b| a + b)
             }
         }
     };
