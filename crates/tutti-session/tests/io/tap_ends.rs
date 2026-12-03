@@ -52,8 +52,9 @@ fn a_tap_on_an_end_reads_its_nodes_output() {
         s.render(&mut InterleavedMut::one_frame(&mut out).unwrap());
     }
     let mut got = [f32::NAN; 8];
+    let layout = tap.layout();
     assert_eq!(
-        tap.pop_into(InterleavedMut::new(&mut got, tap.layout()).unwrap())
+        tap.pop_into(InterleavedMut::new(&mut got, layout).unwrap())
             .unwrap(),
         Samples::new(3)
     );

@@ -281,7 +281,6 @@ fn graph::observe::Meters::close
 fn graph::observe::Meters::open
 fn graph::observe::Taps::close
 fn graph::observe::Taps::close_event
-fn graph::observe::Taps::open_analyzer
 fn graph::observe::Taps::open_event
 fn graph::observe::Taps::open_main_output
 fn graph::observe::Taps::open_ports

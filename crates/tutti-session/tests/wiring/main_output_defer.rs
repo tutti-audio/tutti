@@ -7,14 +7,14 @@
 //! `s(x) = x^3 (6x^2 - 15x + 10)` at `x = (k + 1) / (n + 1)`, `n` the 240
 //! frames of 5 ms at 48 kHz.
 
+use super::main_output_reopen::{claim_tap, drain};
 use crate::sources::{Src, fed_session};
+use tutti_buffers::InterleavedMut;
 use tutti_buffers::Speaker;
 use tutti_buffers::{ChannelLayout, ChannelTopology, MaxBlock};
-use tutti_buffers::{InterleavedMut, Pull, Source};
 use tutti_graph::ForkByClone;
 use tutti_session::{
-    MainOutput, MainOutputReader, Mention, NodeDecl, Reopened, Session, SessionEvent,
-    WireStart as _,
+    MainOutput, MainOutputReader, Mention, NodeDecl, Session, SessionEvent, WireStart as _,
 };
 use tutti_units::{SampleRate, Samples};
 
@@ -60,28 +60,6 @@ fn reopened(events: &[SessionEvent]) -> Vec<(MainOutputReader, ChannelTopology)>
         .collect()
 }
 
-fn claim_tap(s: &mut Session, id: MainOutputReader) -> tutti_graph::TapReader {
-    match s.take_reopened(id).expect("held") {
-        Reopened::Tap(tap) => tap,
-        other => panic!("a tap, not {other:?}"),
-    }
-}
-
-/// Everything `tap` holds, interleaved, and whether it ended.
-fn drain(tap: &mut tutti_graph::TapReader) -> (Vec<f32>, bool) {
-    let width = tap.width();
-    let mut all = Vec::new();
-    loop {
-        let mut chunk = vec![0.0f32; width * 16];
-        let layout = tap.layout();
-        match tap.pull(InterleavedMut::new(&mut chunk, layout).unwrap()) {
-            Pull::Frames(n) => all.extend_from_slice(&chunk[..n.get() * width]),
-            Pull::Ended => return (all, true),
-            _ => return (all, false),
-        }
-    }
-}
-
 /// The fade a mono declaration starts: the right is `0.75 (1 - s) + 0.25 s`.
 fn mono_fade_right(k: usize) -> f32 {
     let (o, n) = gains(k);
@@ -90,7 +68,7 @@ fn mono_fade_right(k: usize) -> f32 {
 
 /// Declares mono, takes the reopened tap, and renders one block: the fade is
 /// running, 64 frames of it done.
-fn start_fade(s: &mut Session) -> tutti_graph::TapReader {
+fn start_fade(s: &mut Session) -> tutti_graph::PlanTap {
     let mut tap = s.open_main_output_tap(Samples::new(8192)).expect("opens");
     assert_eq!(tap.width(), 2);
     s.declare_main_output_topology(mono()).expect("mono");

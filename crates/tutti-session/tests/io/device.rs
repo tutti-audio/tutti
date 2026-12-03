@@ -59,8 +59,9 @@ fn the_session_publishes_the_meter_and_taps_its_callback_feeds() {
         .expect("the stream is open");
     let mut frames = 0;
     let mut one = [0.0f32; 2];
+    let layout = tap.layout();
     while tap
-        .pop_into(InterleavedMut::new(&mut one, tap.layout()).unwrap())
+        .pop_into(InterleavedMut::new(&mut one, layout).unwrap())
         .unwrap()
         .get()
         == 1

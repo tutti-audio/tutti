@@ -46,8 +46,8 @@ use tutti_fixtures::machine_lock;
 
 use tutti_buffers::ChannelLayout;
 use tutti_graph::NodeKey;
+use tutti_graph::PortSource;
 use tutti_graph::{GraphBuilder, Prepare, Renderer};
-use tutti_graph::{OutputPort, PortSource};
 use tutti_nodes::testing::Through;
 use tutti_plugin::{Bound, PluginClient};
 use tutti_plugin_host::PluginControls;
@@ -172,7 +172,7 @@ struct Rig {
 /// summed into output channel 0. The compiler's PDC pass aligns the two, as it
 /// does for every graph.
 ///
-/// **`set_source` per edge, never `connect`/`pipe`.** The latter walk *every*
+/// **`set_sources` per edge, never `connect`/`pipe`.** The latter walk *every*
 /// port of a node, so a later wiring call silently clobbers an earlier one.
 fn two_paths(plugin: PluginClient<Bound>) -> Rig {
     // The probe is a stereo effect (2 in, 2 out). Both of its ports are fed
@@ -191,11 +191,11 @@ fn two_paths(plugin: PluginClient<Bound>) -> Rig {
     // alone cannot produce.
 
     for port in 0..plugin_inputs {
-        g.set_source(key, port, Some(PortSource::MainInput(0)));
+        g.set_sources(key, port, &[PortSource::MainInput(0)]);
     }
-    g.set_source(dry, 0, Some(PortSource::MainInput(0)));
-    g.add_output(0, PortSource::Node(OutputPort::new(key, 0)));
-    g.add_output(0, PortSource::Node(OutputPort::new(dry, 0)));
+    g.set_sources(dry, 0, &[PortSource::MainInput(0)]);
+    g.connect_output(key, 0, 0);
+    g.connect_output(dry, 0, 0);
     finish(g, key, controls)
 }
 
@@ -207,9 +207,9 @@ fn plugin_alone(plugin: PluginClient<Bound>) -> Rig {
     let mut g = GraphBuilder::new(ChannelLayout::MONO, ChannelLayout::MONO);
     let (key, controls) = g.add_with_controls(plugin);
     for port in 0..plugin_inputs {
-        g.set_source(key, port, Some(PortSource::MainInput(0)));
+        g.set_sources(key, port, &[PortSource::MainInput(0)]);
     }
-    g.set_output(0, Some(PortSource::Node(OutputPort::new(key, 0))));
+    g.connect_output(key, 0, 0);
     finish(g, key, controls)
 }
 

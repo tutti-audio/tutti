@@ -256,7 +256,7 @@ fn builder_builds_what_a_hand_written_spec_builds() {
     g.connect_input(0, mix, 0)
         .feedback(lp, 0, mix, 1, fb_delay)
         .connect(mix, 0, lp, 0)
-        .set_output(0, Some(PortSource::Node(OutputPort::new(lp, 0))))
+        .connect_output(lp, 0, 0)
         .connect_output(fold, 0, 1)
         .connect_events(emit, 0, fold, 0);
     assert_eq!(
@@ -592,15 +592,12 @@ fn every_writer_normalises_silence_to_the_empty_set() {
     let (g, a) = fresh();
     assert_eq!(wiring(g).topology.outputs, vec![vec![], vec![]]);
     let (mut g, _) = fresh();
-    g.set_source(a, 0, Some(PortSource::MainInput(0)));
+    g.set_sources(a, 0, &[PortSource::MainInput(0)]);
     assert_eq!(wiring(g).topology.edges.len(), 1);
     let (mut g, _) = fresh();
-    g.set_source(a, 0, Some(PortSource::MainInput(0)));
+    g.set_sources(a, 0, &[PortSource::MainInput(0)]);
     g.disconnect(a, 0);
     assert!(wiring(g).topology.edges.is_empty(), "cleared port: no key");
-    let (mut g, _) = fresh();
-    g.set_output(1, None);
-    assert_eq!(wiring(g).topology.outputs[1], Vec::<PortSource>::new());
 
     // `Topology`'s writers.
     let mut t = tutti_graph::Topology::default();
@@ -688,40 +685,20 @@ fn connect_adds_and_set_source_replaces() {
 
     let replaced = |g: &mut GraphBuilder| {
         wire_both(g);
-        g.set_source(sink, 0, Some(from_one));
+        g.set_sources(sink, 0, &[from_one]);
     };
     assert_eq!(
         held(&replaced),
         vec![Edge::Direct(from_one)],
-        "set_source replaces"
+        "set_sources replaces"
     );
     let set_both = |g: &mut GraphBuilder| {
         replaced(g);
         g.set_sources(sink, 0, &[from_two, from_one]);
     };
     assert_eq!(held(&set_both), both(), "set_sources: exactly these");
-    let removed = |g: &mut GraphBuilder| {
-        set_both(g);
-        g.disconnect_from(sink, 0, from_two);
-    };
-    assert_eq!(
-        held(&removed),
-        vec![Edge::Direct(from_one)],
-        "the others stay"
-    );
-    assert_eq!(
-        held(&|g| {
-            removed(g);
-            g.disconnect_from(sink, 0, from_two);
-        })
-        .len(),
-        1,
-        "removing what is not there is a no-op"
-    );
-
     let (mut g, ..) = scene();
-    removed(&mut g);
-    g.disconnect_from(sink, 0, from_two);
+    replaced(&mut g);
     // Output channels sum too: `sink` (2) and `one` (1) into channel 0.
     g.connect_output(sink, 0, 0).connect_output(one, 0, 0);
     let mut r = g.renderer(prepare(64)).expect("builds");

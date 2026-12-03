@@ -39,7 +39,7 @@ fn reopened(events: Vec<SessionEvent>) -> Vec<(MainOutputReader, ChannelTopology
 }
 
 /// The tap `s` holds under `id`.
-fn claim_tap(s: &mut Session, id: MainOutputReader) -> tutti_graph::TapReader {
+pub(super) fn claim_tap(s: &mut Session, id: MainOutputReader) -> tutti_graph::PlanTap {
     match s.take_reopened(id).expect("held") {
         Reopened::Tap(tap) => tap,
         other => panic!("a tap, not {other:?}"),
@@ -48,7 +48,7 @@ fn claim_tap(s: &mut Session, id: MainOutputReader) -> tutti_graph::TapReader {
 
 /// Everything `tap` reads until it starves or ends, interleaved, and whether
 /// it ended.
-fn drain(tap: &mut tutti_graph::TapReader) -> (Vec<f32>, bool) {
+pub(super) fn drain(tap: &mut tutti_graph::TapReader) -> (Vec<f32>, bool) {
     let width = tap.width();
     let mut all = Vec::new();
     loop {
@@ -85,7 +85,7 @@ fn a_main_output_width_change_reopens_the_main_output_tap_and_closes_the_old_rea
     assert_eq!(events.len(), 1, "one reopen for the one tap");
     let (id, topology) = events.remove(0);
     assert_eq!(topology, mono(), "carries the new topology");
-    assert_eq!(Some(id), old.id().map(MainOutputReader::Tap));
+    assert_eq!(id, MainOutputReader::Tap(old.id()));
     let mut new = claim_tap(&mut s, id);
     assert_eq!(new.width(), 1);
     assert_eq!(new.id(), old.id(), "the new reader takes the old one's id");
@@ -296,7 +296,7 @@ fn a_tap_that_has_the_main_outputs_width_is_not_reopened_by_a_declaration() {
     events.retain(|(id, _)| matches!(id, MainOutputReader::Tap(_)));
     assert_eq!(events.len(), 1);
     assert_eq!(events[0].1, four);
-    assert_eq!(Some(events[0].0), old.id().map(MainOutputReader::Tap));
+    assert_eq!(events[0].0, MainOutputReader::Tap(old.id()));
     assert_eq!(claim_tap(&mut s, events[0].0).width(), 4);
 
     s.declare_main_output_topology(four)
@@ -316,7 +316,7 @@ fn a_tap_that_has_the_main_outputs_width_is_not_reopened_by_a_declaration() {
 fn closing_a_tap_drops_the_reader_held_for_it() {
     let mut s = fed_session(BLOCK);
     let mut old = s.open_main_output_tap(Samples::new(4096)).expect("opens");
-    let id = old.id().expect("named");
+    let id = old.id();
     let _ = block(&mut s);
     s.declare_main_output_topology(mono())
         .expect("mono")

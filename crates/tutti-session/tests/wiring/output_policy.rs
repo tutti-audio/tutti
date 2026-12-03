@@ -69,8 +69,9 @@ fn monitoring_changes_what_is_heard_and_never_the_main_output() {
     // The main output is as fed, every frame the tap holds.
     let mut frame = [0.0f32; 6];
     let mut seen = 0;
+    let layout = tap.layout();
     while tap
-        .pop_into(InterleavedMut::new(&mut frame, tap.layout()).unwrap())
+        .pop_into(InterleavedMut::new(&mut frame, layout).unwrap())
         .unwrap()
         .get()
         == 1

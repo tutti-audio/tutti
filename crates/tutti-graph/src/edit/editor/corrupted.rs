@@ -16,9 +16,9 @@ use tutti_units::{SampleRate, Samples};
 use super::{CommitError, Editor, MainOutputGate};
 use crate::testing::{Kind, TestNode};
 use crate::{
-    EdgeGain, EdgeId, Fade, ForkByClone, ForkError, ForkTarget, MainOutputBank, MainOutputId,
-    MeterId, MeterSpec, NodeKey, OutputPort, PortSource, Prepare, QUEUE_CAPACITY, Unforkable,
-    compile,
+    EdgeGain, EdgeId, Fade, ForkByClone, ForkError, ForkTarget, LaneSources, MainOutputBank,
+    MainOutputId, MeterId, MeterSpec, NodeKey, OutputPort, PortSource, Prepare, QUEUE_CAPACITY,
+    Unforkable, compile,
 };
 
 /// A mono source of 0.5 a fork can clone.
@@ -68,7 +68,7 @@ fn a_meter_cannot_change_its_width_under_its_cells() {
         )
         .expect("the sources exist");
     ed.commit().expect("commits");
-    let Some(MeterSpec::Ports { sources, .. }) =
+    let Some(MeterSpec::Ports(LaneSources { sources, .. })) =
         ed.spec_mut().topology.meters.get_mut(&MeterId::of(1))
     else {
         panic!("open");

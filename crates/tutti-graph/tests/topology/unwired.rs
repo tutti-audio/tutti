@@ -500,8 +500,9 @@ fn a_tap_lane_on_a_lost_port_reads_silence() {
     let mut out0 = vec![0.0f32; 64];
     exec.process(64, &TransportPosition::default(), &[], &mut [&mut out0[..]]);
     let mut buf = vec![f32::NAN; 2 * 64];
+    let layout = tap.layout();
     assert_eq!(
-        tap.pop_into(InterleavedMut::new(&mut buf, tap.layout()).unwrap())
+        tap.pop_into(InterleavedMut::new(&mut buf, layout).unwrap())
             .unwrap()
             .get(),
         64

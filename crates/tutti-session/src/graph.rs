@@ -7,7 +7,7 @@
 //! | `Graph` | the editor |
 //! |---|---|
 //! | `add` | `Editor::insert` of the node's own [`IntoNode`] at a [`NodeKey`] minted by `NodeKey::fresh`, its controls, params and upkeep kept, its cells adopted |
-//! | `set_source`, `set_sources`, `add_source`, `remove_source`, the `output` forms | written through the editor's `connect_edge` and `disconnect_edge` (a port holds a set of sources, which the graph sums) |
+//! | `set_sources`, `add_source`, `remove_source`, the `output` forms | written through the editor's `connect_edge` and `disconnect_edge` (a port holds a set of sources, which the graph sums) |
 //! | `replace` | `Editor::replace` with the [`Replacement`]'s [`Fade`]: a plain swap when there is nothing to fade from or the fade is zero, a refusal for a fade over another shape; parked while the graph re-prepares |
 //! | `node_latency`, `node_tail`, `node_inputs`, `node_outputs` | the editor's [`Shapes`](tutti_graph::Shapes) |
 //! | `set_feed`, `move_feeds` | the union of every feeder's sources, written as a sink's event edges beside the host's own |

@@ -81,7 +81,7 @@ fn tap_with_ring(frames: &[(f32, f32)], ring: usize) -> TapReader {
         let mut outs: [&mut [f32]; 2] = [&mut left[..block.len()], &mut right[..block.len()]];
         exec.process(block.len(), &t, &[], &mut outs);
     }
-    reader
+    reader.into_reader()
 }
 
 /// A stereo view of `buf`, the tap's width.
@@ -178,7 +178,8 @@ fn the_layout_follows_the_taps_width() {
                 vec![None; width],
                 TapOptions::new(Samples::new(8)).align(TapAlign::Raw),
             )
-            .expect("the sources exist");
+            .expect("the sources exist")
+            .into_reader();
         assert_eq!(
             Source::layout(&reader),
             ChannelLayout::try_from(width).expect("a test width is small")

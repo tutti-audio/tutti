@@ -352,6 +352,72 @@ tutti_rt::id! {
     pub struct MeterId: named;
 }
 
+/// Sources copied out lane by lane: what a [`TapSpec::Ports`] tap and a
+/// [`MeterSpec::Ports`] meter read.
+///
+/// A tap's rings are fixed when it is opened (its reader is as wide as it was
+/// opened), so an outputs tap keeps its own width ([`TapSpec::Outputs`]); a
+/// meter's cells are preallocated to the channel limit, so an outputs meter
+/// follows [`Topology::outputs`] ([`MeterSpec::Outputs`]). The sources are the
+/// one shape both share.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct LaneSources {
+    /// One per lane; `None` is a lane nothing feeds, silence. A lane naming a
+    /// port that does not exist (a node replaced by one with fewer outputs, a
+    /// removed node, a main input past the declared width) reads silence; it
+    /// does not fail a commit. Opening a tap or meter refuses a source that
+    /// does not exist at that moment.
+    pub sources: Vec<Option<PortSource>>,
+    /// Where the reading sits in time: as the sources leave their nodes
+    /// ([`TapAlign::Raw`]) or delayed by the compiler to the output time
+    /// ([`TapAlign::ToOutput`], with a ring per lane).
+    pub align: TapAlign,
+}
+
+impl LaneSources {
+    /// `sources` as they leave their nodes: a track's level.
+    #[must_use]
+    pub fn raw(sources: Vec<Option<PortSource>>) -> Self {
+        Self {
+            sources,
+            align: TapAlign::Raw,
+        }
+    }
+
+    /// `sources` aligned to the output time, as an output of the same sources
+    /// would carry them.
+    #[must_use]
+    pub fn aligned(sources: Vec<Option<PortSource>>) -> Self {
+        Self {
+            sources,
+            align: TapAlign::ToOutput,
+        }
+    }
+
+    /// The number of lanes.
+    #[must_use]
+    pub fn lanes(&self) -> usize {
+        self.sources.len()
+    }
+
+    /// Silences every lane that reads a port of `node`; whether any did.
+    pub(crate) fn silence_node(&mut self, node: NodeKey) -> bool {
+        let mut rewrote = false;
+        for s in &mut self.sources {
+            if matches!(s, Some(PortSource::Node(p)) if p.node == node) {
+                *s = None;
+                rewrote = true;
+            }
+        }
+        rewrote
+    }
+
+    /// Whether no lane reads anything.
+    pub(crate) fn is_silent(&self) -> bool {
+        self.sources.iter().all(Option::is_none)
+    }
+}
+
 /// What a level meter measures: one lane per source.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum MeterSpec {
@@ -361,37 +427,21 @@ pub enum MeterSpec {
     /// engine's fold and declick).
     Outputs,
     /// These sources, any ports, any number.
-    Ports {
-        /// One per lane; `None` is a lane nothing feeds, silence. A lane
-        /// naming a port that does not exist (a node replaced by one with
-        /// fewer outputs, a removed node) reads silence; it does not fail a
-        /// commit.
-        sources: Vec<Option<PortSource>>,
-        /// Where the reading sits in time: as the sources leave their nodes
-        /// ([`TapAlign::Raw`]) or delayed by the compiler to the output time
-        /// ([`TapAlign::ToOutput`], with a ring per lane).
-        align: TapAlign,
-    },
+    Ports(LaneSources),
 }
 
 impl MeterSpec {
     /// A meter on `sources` as they leave their nodes: a track's level.
     #[must_use]
     pub fn raw(sources: Vec<Option<PortSource>>) -> Self {
-        Self::Ports {
-            sources,
-            align: TapAlign::Raw,
-        }
+        Self::Ports(LaneSources::raw(sources))
     }
 
     /// A meter on `sources` aligned to the output time, as an output of the
     /// same sources would carry them.
     #[must_use]
     pub fn aligned(sources: Vec<Option<PortSource>>) -> Self {
-        Self::Ports {
-            sources,
-            align: TapAlign::ToOutput,
-        }
+        Self::Ports(LaneSources::aligned(sources))
     }
 
     /// The number of lanes; `outputs` is the topology's main output count
@@ -400,7 +450,7 @@ impl MeterSpec {
     pub fn lanes(&self, outputs: usize) -> usize {
         match self {
             Self::Outputs => outputs,
-            Self::Ports { sources, .. } => sources.len(),
+            Self::Ports(lanes) => lanes.lanes(),
         }
     }
 }
@@ -499,16 +549,7 @@ pub enum TapSpec {
         width: usize,
     },
     /// These sources, one lane each, any ports, any number.
-    Ports {
-        /// One per lane; `None` is a lane nothing feeds, silence. A lane
-        /// naming a port that does not exist (a node replaced by one with
-        /// fewer outputs, a removed node, a main input past the declared
-        /// width) reads silence; it does not fail a commit. Opening a tap
-        /// refuses a source that does not exist at that moment.
-        sources: Vec<Option<PortSource>>,
-        /// Where the copy sits in time.
-        align: TapAlign,
-    },
+    Ports(LaneSources),
 }
 
 impl TapSpec {
@@ -516,10 +557,7 @@ impl TapSpec {
     /// same sources would carry them.
     #[must_use]
     pub fn aligned(sources: Vec<Option<PortSource>>) -> Self {
-        Self::Ports {
-            sources,
-            align: TapAlign::ToOutput,
-        }
+        Self::Ports(LaneSources::aligned(sources))
     }
 
     /// The number of lanes the tap writes.
@@ -527,7 +565,7 @@ impl TapSpec {
     pub fn lanes(&self) -> usize {
         match self {
             Self::Outputs { width } => *width,
-            Self::Ports { sources, .. } => sources.len(),
+            Self::Ports(lanes) => lanes.lanes(),
         }
     }
 }

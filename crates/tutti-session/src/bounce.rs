@@ -73,7 +73,9 @@ use tutti_export::{
     FileTarget, GRAPH_MAX_BLOCK, Gain, Job, JobError, Normalize, Outcome, Output, Outputs,
     Progress, SinkTarget, TailPolicy, Written,
 };
-use tutti_graph::{CommitError, Editor, MissingSource, NodeKey, OutputPort, TapId, TapOptions};
+use tutti_graph::{
+    CommitError, Editor, MissingSource, NodeKey, OutputPort, PlanTap, TapId, TapOptions,
+};
 use tutti_rt::Mutex;
 use tutti_tempo::TempoMap;
 use tutti_timeline::{OfflineTimeline, OfflineTimelineConfig, OfflineTransport, RenderClock};
@@ -2030,6 +2032,7 @@ fn open_stem_taps<F: Float>(
             next += 1;
             editor
                 .open_tap(id, sources, TapOptions::new(capacity))
+                .map(PlanTap::into_reader)
                 .map_err(|missing| match missing {
                     MissingSource::Port { node, port, .. } => {
                         BounceConfigError::StemChannelMissing {

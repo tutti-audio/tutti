@@ -50,8 +50,9 @@ fn pushed_frames_reach_the_outputs_in_order() {
     s.render(&mut InterleavedMut::new(&mut block, ChannelLayout::STEREO).unwrap());
 
     let mut got = vec![f32::NAN; 8 * 2];
+    let layout = tap.layout();
     assert_eq!(
-        tap.pop_into(InterleavedMut::new(&mut got, tap.layout()).unwrap())
+        tap.pop_into(InterleavedMut::new(&mut got, layout).unwrap())
             .unwrap(),
         Samples::new(8)
     );
@@ -82,7 +83,8 @@ fn a_writer_takes_a_block_in_another_sample_format() {
     let mut block = vec![0.0f32; 2];
     s.render(&mut InterleavedMut::new(&mut block, ChannelLayout::STEREO).unwrap());
     let mut got = vec![f32::NAN; 2];
-    tap.pop_into(InterleavedMut::new(&mut got, tap.layout()).unwrap())
+    let layout = tap.layout();
+    tap.pop_into(InterleavedMut::new(&mut got, layout).unwrap())
         .unwrap();
     assert_eq!(got, [0.5, -0.5]);
 }

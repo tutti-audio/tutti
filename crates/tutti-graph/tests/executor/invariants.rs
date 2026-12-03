@@ -346,13 +346,15 @@ proptest! {
             for n in schedule(which, seed, 700) {
                 let out = harness.block(n, &input_signal(frame, n));
                 let mut got = vec![0.0f32; n * width];
-                prop_assert_eq!(tap.pop_into(InterleavedMut::new(&mut got, tap.layout()).unwrap()).unwrap().get(), n);
+                let layout = tap.layout();
+                prop_assert_eq!(tap.pop_into(InterleavedMut::new(&mut got, layout).unwrap()).unwrap().get(), n);
                 for (c, channel) in out.iter().enumerate().filter(|(c, _)| !summed[*c]) {
                     let lane: Vec<f32> = got.iter().skip(c).step_by(width).copied().collect();
                     prop_assert_eq!(bits(&[lane]), bits(std::slice::from_ref(channel)), "tap lane {} at frame {}", c, frame);
                 }
                 let mut got = vec![0.0f32; n * channels];
-                prop_assert_eq!(heard.pop_into(InterleavedMut::new(&mut got, heard.layout()).unwrap()).unwrap().get(), n);
+                let layout = heard.layout();
+                prop_assert_eq!(heard.pop_into(InterleavedMut::new(&mut got, layout).unwrap()).unwrap().get(), n);
                 for (c, channel) in out.iter().enumerate() {
                     let lane: Vec<f32> = got.iter().skip(c).step_by(channels).copied().collect();
                     prop_assert_eq!(bits(&[lane]), bits(std::slice::from_ref(channel)), "outputs tap lane {} at frame {}", c, frame);

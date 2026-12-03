@@ -331,8 +331,7 @@ fn a_closed_tap_leaves_no_op() {
         "a raw tap is one op, whatever its width"
     );
 
-    r.ed.close_tap(tap.id().expect("the editor named it"))
-        .unwrap();
+    r.ed.close_tap(tap.id()).unwrap();
     commit(&mut r);
     assert_eq!(
         ops(&r),
@@ -377,8 +376,7 @@ fn a_full_ring_counts_what_it_lost_and_a_closed_tap_receives_nothing() {
     assert_eq!(tap.take_lost().get(), 150);
     assert_eq!(tap.available().get(), 150);
     assert_eq!(tap.take_lost().get(), 0, "reading clears");
-    r.ed.close_tap(tap.id().expect("the editor named it"))
-        .unwrap();
+    r.ed.close_tap(tap.id()).unwrap();
     commit(&mut r);
     block(&mut r, 100, 300);
     assert_eq!(
@@ -409,8 +407,9 @@ fn next_frame_is_the_graph_frame_of_the_next_frame_read() {
     }
     assert_eq!(tap.next_frame(), Frame::new(0), "nothing was read yet");
     let mut buf = vec![0.0f32; 2 * 150];
+    let layout = tap.layout();
     assert_eq!(
-        tap.pop_into(InterleavedMut::new(&mut buf, tap.layout()).unwrap())
+        tap.pop_into(InterleavedMut::new(&mut buf, layout).unwrap())
             .unwrap()
             .get(),
         150
@@ -422,8 +421,9 @@ fn next_frame_is_the_graph_frame_of_the_next_frame_read() {
     );
     assert_eq!(tap.contiguous().get(), 150, "no gap in the rest");
     let mut buf = vec![0.0f32; 2 * 1000];
+    let layout = tap.layout();
     assert_eq!(
-        tap.pop_into(InterleavedMut::new(&mut buf, tap.layout()).unwrap())
+        tap.pop_into(InterleavedMut::new(&mut buf, layout).unwrap())
             .unwrap()
             .get(),
         150
@@ -456,12 +456,12 @@ fn a_lost_block_advances_next_frame_and_a_contiguous_read_stops_at_it() {
     );
     let mut buf = vec![0.0f32; 2 * 1000];
     assert_eq!(tap.contiguous().get(), 150);
+    let layout = tap.layout();
+    let contiguous = tap.contiguous().get();
     assert_eq!(
-        tap.pop_into(
-            InterleavedMut::new(&mut buf[..2 * tap.contiguous().get()], tap.layout()).unwrap()
-        )
-        .unwrap()
-        .get(),
+        tap.pop_into(InterleavedMut::new(&mut buf[..2 * contiguous], layout).unwrap())
+            .unwrap()
+            .get(),
         150
     );
     // The ring is empty again: the fourth block (frames 300..400) is whole.
@@ -472,8 +472,9 @@ fn a_lost_block_advances_next_frame_and_a_contiguous_read_stops_at_it() {
         "the gap 150..300 is skipped over"
     );
     assert_eq!(tap.contiguous().get(), 100);
+    let layout = tap.layout();
     assert_eq!(
-        tap.pop_into(InterleavedMut::new(&mut buf, tap.layout()).unwrap())
+        tap.pop_into(InterleavedMut::new(&mut buf, layout).unwrap())
             .unwrap()
             .get(),
         100
@@ -745,11 +746,10 @@ fn closing_a_tap_twice_is_refused_by_name() {
         )
         .expect("the sources exist");
     commit(&mut r);
-    r.ed.close_tap(tap.id().expect("the editor named it"))
-        .unwrap();
+    r.ed.close_tap(tap.id()).unwrap();
     assert_eq!(
-        r.ed.close_tap(tap.id().expect("the editor named it")),
-        Err(CloseError::Tap(tap.id().expect("the editor named it"))),
+        r.ed.close_tap(tap.id()),
+        Err(CloseError::Tap(tap.id())),
         "a closed tap is not open"
     );
     assert_eq!(
@@ -813,8 +813,9 @@ fn concurrent_drain(workers: usize, width: usize, align: TapAlign) {
             let mut got = Vec::new();
             let mut buf = vec![0.0f32; width * 5];
             loop {
+                let layout = tap.layout();
                 let n = tap
-                    .pop_into(InterleavedMut::new(&mut buf, tap.layout()).unwrap())
+                    .pop_into(InterleavedMut::new(&mut buf, layout).unwrap())
                     .unwrap()
                     .get();
                 got.extend_from_slice(&buf[..n * width]);
@@ -949,9 +950,10 @@ fn reopening_a_tap_at_another_width_replaces_it() {
     block(&mut r, 100, 0);
     assert_eq!(narrow.width(), 1);
     let mut got = vec![f32::NAN; 100];
+    let layout = narrow.layout();
     assert_eq!(
         narrow
-            .pop_into(InterleavedMut::new(&mut got, narrow.layout()).unwrap())
+            .pop_into(InterleavedMut::new(&mut got, layout).unwrap())
             .unwrap()
             .get(),
         100

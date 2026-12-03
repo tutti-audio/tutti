@@ -110,8 +110,9 @@ fn the_output_tap_hears_the_sum() {
     assert!(left(&mut s).0.iter().all(|&x| x == A + B + C));
 
     let mut got = vec![f32::NAN; 128 * 2];
+    let layout = tap.layout();
     assert_eq!(
-        tap.pop_into(InterleavedMut::new(&mut got, tap.layout()).unwrap())
+        tap.pop_into(InterleavedMut::new(&mut got, layout).unwrap())
             .unwrap(),
         Samples::new(128)
     );

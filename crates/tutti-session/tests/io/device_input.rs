@@ -253,8 +253,9 @@ fn a_tap_on_a_monitored_input_reads_the_captured_frames() {
         .expect("the stream is open");
 
     let mut got = vec![f32::NAN; 16 * 2];
+    let layout = tap.layout();
     assert_eq!(
-        tap.pop_into(InterleavedMut::new(&mut got, tap.layout()).unwrap())
+        tap.pop_into(InterleavedMut::new(&mut got, layout).unwrap())
             .unwrap(),
         Samples::new(16)
     );

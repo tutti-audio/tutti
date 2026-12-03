@@ -48,9 +48,10 @@ fn opening_a_tap_yields_a_reader_that_sees_the_rendered_frames() {
     }
 
     let mut got = [f32::NAN; 8];
+    let layout = reader.layout();
     assert_eq!(
         reader
-            .pop_into(InterleavedMut::new(&mut got, reader.layout()).unwrap())
+            .pop_into(InterleavedMut::new(&mut got, layout).unwrap())
             .unwrap(),
         Samples::new(3),
         "three frames rendered since the open"
@@ -69,7 +70,7 @@ fn closing_the_tap_stops_the_copy() {
     let _ = s.update();
     let mut out = [0.0f32];
     s.render(&mut InterleavedMut::one_frame(&mut out).unwrap());
-    let id = reader.id().expect("the session named it");
+    let id = reader.id();
     s.close_tap(id).unwrap();
     assert_eq!(
         s.close_tap(id),
@@ -81,9 +82,10 @@ fn closing_the_tap_stops_the_copy() {
     s.render(&mut InterleavedMut::one_frame(&mut out).unwrap());
 
     let mut got = [f32::NAN; 8];
+    let layout = reader.layout();
     assert_eq!(
         reader
-            .pop_into(InterleavedMut::new(&mut got, reader.layout()).unwrap())
+            .pop_into(InterleavedMut::new(&mut got, layout).unwrap())
             .unwrap(),
         Samples::new(1),
         "only the frame rendered while open"

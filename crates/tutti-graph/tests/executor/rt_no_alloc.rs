@@ -3210,16 +3210,18 @@ fn an_output_tap_opened_again_at_another_width_swaps_without_allocating() {
         "what was written before the commit"
     );
     let mut frames = vec![0.0f32; 4 * 64 * 3];
+    let layout = wide.layout();
     assert_eq!(
-        wide.pop_into(InterleavedMut::new(&mut frames, wide.layout()).unwrap())
+        wide.pop_into(InterleavedMut::new(&mut frames, layout).unwrap())
             .unwrap()
             .get(),
         4 * 64
     );
     assert!(frames.iter().all(|&x| x == 0.25));
     let mut empty = vec![0.0f32; 3];
+    let layout = wide.layout();
     assert!(matches!(
-        wide.pull(InterleavedMut::new(&mut empty, wide.layout()).unwrap()),
+        wide.pull(InterleavedMut::new(&mut empty, layout).unwrap()),
         Pull::Ended
     ));
     assert_eq!(
@@ -3228,9 +3230,10 @@ fn an_output_tap_opened_again_at_another_width_swaps_without_allocating() {
         "the new tap is fed from the commit's block"
     );
     let mut one = vec![0.0f32; 4 * 64];
+    let layout = narrow.layout();
     assert_eq!(
         narrow
-            .pop_into(InterleavedMut::new(&mut one, narrow.layout()).unwrap())
+            .pop_into(InterleavedMut::new(&mut one, layout).unwrap())
             .unwrap()
             .get(),
         4 * 64
