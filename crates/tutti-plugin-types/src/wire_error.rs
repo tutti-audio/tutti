@@ -2,6 +2,7 @@
 //! with a frame, an audio slab's layout, or a slab access.
 
 use thiserror::Error;
+use tutti_plugin_ipc_ffi::SampleWidthMismatch;
 
 use crate::MAX_BLOCK_CHANNELS;
 
@@ -62,8 +63,8 @@ pub enum SlabLayoutError {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Error)]
 pub enum SlabAccessError {
     /// The sample type is not the width the slab was laid out at.
-    #[error("sample type does not match the slab's sample format")]
-    SampleWidth,
+    #[error("sample type does not match the slab's sample format: {0}")]
+    SampleWidth(#[from] SampleWidthMismatch),
     /// The slab has no such channel in that direction.
     #[error("channel index out of bounds")]
     Channel,

@@ -1,9 +1,5 @@
 #![doc = include_str!("../README.md")]
 #![deny(clippy::undocumented_unsafe_blocks, clippy::missing_safety_doc)]
-#![allow(
-    clippy::disallowed_types,
-    reason = "layer 0, below tutti-rt: the process edge's watchers lock with std"
-)]
 //! The `unsafe` of Tutti's plugin process edge, each piece behind a safe call,
 //! so `tutti-plugin-ipc` and `tutti-plugin-server` forbid `unsafe`: it lives in
 //! one self-contained place behind a safe wrapper, as in the per-format `-ffi`
@@ -14,8 +10,10 @@
 //!   unlinked POSIX shared memory object on macOS, a temp file on Windows), its
 //!   descriptor sent over the control socket, the mapping, the header both
 //!   processes map (its layout is the ABI between them), and the only copies in
-//!   and out. A mapping exists only with its one writer, which is what makes the
-//!   copies safe to call. What the data region holds, and where, is
+//!   and out, whole samples of a region checked once. A mapping exists only with
+//!   its one writer, and every byte the peer touches is touched at one size by
+//!   both sides (the mapping's module docs), which is what makes the copies safe
+//!   to call. What the data region holds, and where, is
 //!   `tutti-plugin-ipc`'s.
 //! - **The audio lane's wire** ([`LaneWire`], and on unix [`send_lane`],
 //!   [`receive_lane`]): the lane's socket end travels over the
@@ -52,7 +50,8 @@
 //!   [`Watch`], [`Ready`]): the typed values `poll_wait` and `poll_now` take and
 //!   return, on every platform.
 //!
-//! It names no tutti crate.
+//! It names only `tutti-platform` (the clock, the executor), `tutti-rt` (the header's
+//! atomic words) and `tutti-buffers` (the sample width a mapping is made for).
 #![cfg_attr(
     test,
     allow(
@@ -83,8 +82,6 @@ mod spawn;
 mod wakeups;
 
 pub use exit::ExitWait;
-// A loom build leaves the executor out (see `tutti-platform`), and the host watch with it.
-#[cfg(not(loom))]
 pub use exit::{HOST_PID_ENV, Host, host_pid, watch_host, watch_spawner};
 pub use harden::protect_host_memory;
 pub use header::{Direction, RING_SLOTS, SLAB_HEADER_BYTES, SlabHeader, slot_for};
@@ -92,13 +89,26 @@ pub use lane::*;
 pub(crate) use lifetime::has_ended;
 pub use lifetime::kill_group;
 pub use mapping::{
-    Blob, BlobWire, Connection, Lease, MappingWriter, Received, SharedMapping, SlabHandle, SlabWire,
+    Blob, BlobWire, Connection, Lease, MappingWriter, Received, SampleRegion, SampleWriter,
+    SharedMapping, SlabHandle, SlabWire,
 };
 pub use os::*;
 pub use process::Process;
 pub use reaped::Reaped;
 pub use spawn::{Spawn, SpawnError, spawn};
 pub use wakeups::{FdId, Interest, Ready, Watch};
+
+/// A copy named a sample type that is not the width of the mapping's samples.
+///
+/// `Copy` and free of text, so the audio thread can meet it without allocating.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, thiserror::Error)]
+#[error("a {sample:?} copy of a mapping of {mapping:?} samples")]
+pub struct SampleWidthMismatch {
+    /// The width the mapping's samples have.
+    pub mapping: tutti_buffers::FloatWidth,
+    /// The width of the sample type the copy named.
+    pub sample: tutti_buffers::FloatWidth,
+}
 
 /// Why a slab or a blob could not be made, opened or trusted.
 #[derive(Debug, thiserror::Error)]
@@ -200,6 +210,27 @@ pub enum SlabError {
         found: u32,
         /// The version this build speaks.
         expected: u32,
+    },
+    /// A sample region starts off the sample grid: a sample there would straddle two
+    /// cells of the peer's.
+    #[error("sample region at byte {start} is not on the {sample_bytes}-byte sample grid")]
+    RegionOffGrid {
+        /// The region's first byte.
+        start: usize,
+        /// The bytes of one sample.
+        sample_bytes: usize,
+    },
+    /// A sample region starts in the header or ends past the mapping.
+    #[error(
+        "{len} samples at byte {start} are not inside the {mapping_len}-byte mapping's data region"
+    )]
+    RegionOutsideData {
+        /// The region's first byte.
+        start: usize,
+        /// The region's length in samples.
+        len: usize,
+        /// The mapping's length in bytes.
+        mapping_len: usize,
     },
     /// The slab's ring has another depth than this build's.
     #[error("slab has {found} ring slots, this build expects {expected}")]

@@ -1472,7 +1472,7 @@ mod tests {
     #[cfg(feature = "clap")]
     fn clap_round_trip<T>(mask: u32, format: FloatWidth, input: T) -> RoundTrip<T>
     where
-        T: tutti_buffers::Float,
+        T: tutti_rt::RingFloat,
     {
         const SEQ: u64 = 1;
         let _ports = crate::test_utils::clap_probe_ports_64bit(mask);

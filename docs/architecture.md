@@ -35,8 +35,7 @@ Dependencies point strictly down the list in `CLAUDE.md`'s Workspace section
    `Staged` byte edges; `tutti-derive`: the proc-macro crate (`#[derive(AtomicWord)]`, re-exported by
    `tutti-rt`; `#[derive(Params)]` and `#[derive(Stepped)]`, re-exported by `tutti-graph`),
    which depends on no workspace crate.
-1. `tutti-units`, `tutti-plugin-ipc-ffi`: the unit and range-checked vocabulary
-   (`ranged!`, `Samples`, `ParamId`); the process edge's `unsafe` (mapping, spawn, waits).
+1. `tutti-units`: the unit and range-checked vocabulary (`ranged!`, `Samples`, `ParamId`).
 2. `tutti-music`, `tutti-buffers`: meter and the frame clock; sample formats, borrowed
    views, `Source`/`Sink`.
 3. `tutti-ump`, `tutti-tempo`: the Universal MIDI Packet; the immutable `TempoMap`.
@@ -46,7 +45,8 @@ Dependencies point strictly down the list in `CLAUDE.md`'s Workspace section
 5. `tutti-rt`, `tutti-midi-device`: every lock-free structure the runtime shares; the
    pure device table.
 6. `tutti-graph` and the pure engines over it: `tutti-dsp`, `tutti-modulation`,
-   `tutti-voicing`, `tutti-sf2`, `tutti-midi-network`.
+   `tutti-voicing`, `tutti-sf2`, `tutti-midi-network`; `tutti-plugin-ipc-ffi`, the process
+   edge's `unsafe` (mapping, spawn, waits).
 7. `tutti-timeline`, `tutti-plugin-types`, `tutti-measure`, `tutti-codec`: the transport,
    the plugin vocabulary, analysis, audio file codecs.
 8. `tutti-engine` (the block renderer), `tutti-nodes`, `tutti-midi-runtime`,

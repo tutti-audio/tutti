@@ -262,8 +262,8 @@ mod tests {
     #[test]
     fn a_failed_os_wait_is_not_the_end_of_the_host() {
         let executor = Executor::new();
-        let child = Arc::new(std::sync::Mutex::new(running()));
-        let pid = child.lock().unwrap().id();
+        let child = Arc::new(tutti_rt::Mutex::new(running()));
+        let pid = child.lock().id();
         let asks = Arc::new(AtomicUsize::new(0));
         let (gone, ended) = mpsc::channel();
         let task = watch(
@@ -275,7 +275,7 @@ mod tests {
                 move |_| {
                     Some(move |_| {
                         if asks.fetch_add(1, Ordering::SeqCst) == 2 {
-                            let mut child = child.lock().unwrap();
+                            let mut child = child.lock();
                             child.kill().expect("kill");
                             child.wait().expect("reaped");
                         }
@@ -290,7 +290,7 @@ mod tests {
         drop(task);
         assert_eq!(runs_after(executor, &ended), 0);
         assert_eq!(asks.load(Ordering::SeqCst), 3, "asked until the host ended");
-        child.lock().unwrap().wait().expect("reaped");
+        child.lock().wait().expect("reaped");
     }
 
     /// **A dropped task ends the watch without running the function**, even
