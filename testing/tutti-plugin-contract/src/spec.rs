@@ -471,6 +471,45 @@ pub enum ChangeDelivery {
     PerPiece,
 }
 
+/// The frame of the contract's block a transport change falls on.
+pub const CHANGE_AT: usize = 32;
+
+/// A block's transport and the one change inside it (`transport.deliver#1`):
+/// the `(tempo, beat)` the block starts on and the change's, both rolling,
+/// and the cycle each is inside, if any. The beats are exact in every format's
+/// encoding.
+#[derive(Clone, Copy, Debug)]
+pub struct Scene {
+    /// The block's transport at its first frame.
+    pub head: (f64, f64),
+    /// The transport from [`CHANGE_AT`] on.
+    pub change: (f64, f64),
+    /// The cycle's `(start, end)` in quarter notes in both, or none.
+    pub cycle: Option<(f64, f64)>,
+}
+
+/// A tempo change: 120 BPM at beat 4, then 140 BPM at beat 10.
+pub const TEMPO_CHANGE: Scene = Scene {
+    head: (120.0, 4.0),
+    change: (140.0, 10.0),
+    cycle: None,
+};
+
+/// A seek: 120 BPM at beat 4, then beat 64 at the same tempo.
+pub const SEEK: Scene = Scene {
+    head: (120.0, 4.0),
+    change: (120.0, 64.0),
+    cycle: None,
+};
+
+/// A loop wrap: 120 BPM at beat 7.5 of the cycle over beats 4 to 8, then beat
+/// 4 at the same tempo, still cycling.
+pub const LOOP_WRAP: Scene = Scene {
+    head: (120.0, 7.5),
+    change: (120.0, 4.0),
+    cycle: Some((4.0, 8.0)),
+};
+
 /// What a format's control surface answers for the shared plugin, the same in
 /// a loaded plugin and an active one. One row per format ([`Surface`]).
 #[derive(Clone, Debug)]

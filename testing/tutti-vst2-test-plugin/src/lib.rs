@@ -51,8 +51,9 @@ use vst::plugin::{CanDo, HostCallback, Info, Plugin, PluginParameters};
 use vst::speaker::{Speaker, SpeakerArrangement};
 
 pub use capture::{
-    CapturedArrangement, CapturedEvent, CapturedKey, MAX_CAPTURED_EVENTS, MAX_CAPTURED_SPEAKERS,
-    ProcessCapture, ProcessEntry, tutti_vst2_probe_capture, tutti_vst2_probe_reset_capture,
+    CapturedArrangement, CapturedCall, CapturedEvent, CapturedKey, MAX_CAPTURED_CALLS,
+    MAX_CAPTURED_EVENTS, MAX_CAPTURED_SPEAKERS, ProcessCapture, ProcessEntry,
+    tutti_vst2_probe_capture, tutti_vst2_probe_reset_capture,
 };
 pub use config::{ProbeConfig, channel_tag};
 pub use switches::CanDoAnswer;
@@ -338,23 +339,39 @@ impl ProbePlugin {
     /// Asked with every validity flag set, so the capture records which ones
     /// the host *returns* — otherwise a host that fills only what it was
     /// asked for is indistinguishable from one that fills nothing.
-    fn capture_time_info(&self) {
+    fn capture_time_info(&self, samples: usize) {
         let mask = api::TimeInfoFlags::all().bits();
         let info = self.host.get_time_info(mask);
-        capture::with_capture(|cap| match info {
-            Some(t) => {
-                cap.time_info_present = true;
-                cap.time_sample_pos = t.sample_pos;
-                cap.time_tempo = t.tempo;
-                cap.time_ppq_pos = t.ppq_pos;
-                cap.time_bar_start_pos = t.bar_start_pos;
-                cap.time_sig_numerator = t.time_sig_numerator;
-                cap.time_sig_denominator = t.time_sig_denominator;
-                cap.time_flags = t.flags;
-                cap.time_nanoseconds = t.nanoseconds;
-                cap.time_samples_to_next_clock = t.samples_to_next_clock;
+        capture::with_capture(|cap| {
+            let mut call = capture::CapturedCall {
+                frames: samples as i32,
+                ..capture::CapturedCall::default()
+            };
+            match info {
+                Some(t) => {
+                    cap.time_info_present = true;
+                    cap.time_sample_pos = t.sample_pos;
+                    cap.time_tempo = t.tempo;
+                    cap.time_ppq_pos = t.ppq_pos;
+                    cap.time_bar_start_pos = t.bar_start_pos;
+                    cap.time_sig_numerator = t.time_sig_numerator;
+                    cap.time_sig_denominator = t.time_sig_denominator;
+                    cap.time_flags = t.flags;
+                    cap.time_nanoseconds = t.nanoseconds;
+                    cap.time_samples_to_next_clock = t.samples_to_next_clock;
+                    call.flags = t.flags;
+                    call.samples_to_next_clock = t.samples_to_next_clock;
+                    call.ppq_pos = t.ppq_pos;
+                    call.tempo = t.tempo;
+                    call.sample_pos = t.sample_pos;
+                    call.nanoseconds = t.nanoseconds;
+                }
+                None => cap.time_info_present = false,
             }
-            None => cap.time_info_present = false,
+            if let Some(slot) = cap.call_log.get_mut(cap.calls_recorded as usize) {
+                *slot = call;
+            }
+            cap.calls_recorded = cap.calls_recorded.saturating_add(1);
         });
     }
 
@@ -383,7 +400,7 @@ impl ProbePlugin {
             cap.output_count = self.config.outputs;
             cap.entry = entry;
         });
-        self.capture_time_info();
+        self.capture_time_info(samples);
         self.capture_process_level();
         let automation = self.host.get_automation_state() as i32;
         capture::with_capture(|cap| cap.automation_state = automation);

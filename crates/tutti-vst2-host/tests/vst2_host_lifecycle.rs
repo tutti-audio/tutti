@@ -1145,16 +1145,20 @@ fn a_later_piece_sees_the_transport_advanced() {
         .time_signature(TimeSignature::default());
     render_f32(&mut instance, 200, &[], Some(&transport), 0.0);
 
-    // The capture is the last piece's, which starts 192 frames in.
+    // Each piece starts the frames before it on: 0, 64, 128 and 192.
     let cap = read_capture();
     assert!(cap.time_info_present);
-    assert_eq!(cap.time_sample_pos, 1_000.0 + 192.0);
-    let expected_ppq = 4.0 + 192.0 / SAMPLE_RATE * 120.0 / 60.0;
-    assert!(
-        (cap.time_ppq_pos - expected_ppq).abs() < 1e-9,
-        "ppq {} expected {expected_ppq}",
-        cap.time_ppq_pos
-    );
+    let calls = cap.calls();
+    assert_eq!(calls.len(), 4, "64 + 64 + 64 + 8");
+    for (call, start) in calls.iter().zip([0.0, 64.0, 128.0, 192.0]) {
+        assert_eq!(call.sample_pos, 1_000.0 + start);
+        let expected_ppq = 4.0 + start / SAMPLE_RATE * 120.0 / 60.0;
+        assert!(
+            (call.ppq_pos - expected_ppq).abs() < 1e-9,
+            "ppq {} expected {expected_ppq}",
+            call.ppq_pos
+        );
+    }
 }
 
 /// **A transport change cuts the block, and a piece after it advances from the
@@ -1191,9 +1195,22 @@ fn a_change_cuts_the_block_and_later_pieces_advance_from_it() {
     instance.process_f32(&in_refs, &mut out_refs, 200, &ctx);
 
     let cap = read_capture();
-    assert_eq!(cap.process_calls, 5, "64 + 6, then 64 + 64 + 2");
-    assert_eq!(cap.block_size, 2, "the last piece");
-    assert_eq!(cap.time_sample_pos, 5_000.0 + 128.0);
+    let told: Vec<(i32, f64)> = cap
+        .calls()
+        .iter()
+        .map(|c| (c.frames, c.sample_pos))
+        .collect();
+    assert_eq!(
+        told,
+        [
+            (64, 1_000.0),
+            (6, 1_064.0),
+            (64, 5_000.0),
+            (64, 5_064.0),
+            (2, 5_128.0)
+        ],
+        "64 + 6 from the head, then 64 + 64 + 2 from the change"
+    );
 }
 
 /// A bar line inside a later piece moves the bar start.

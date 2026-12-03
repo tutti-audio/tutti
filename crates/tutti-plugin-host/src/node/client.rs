@@ -349,7 +349,7 @@ fn buses_of(plugin: &[PluginBus]) -> Buses {
 /// One path for the live node and its fork: the transport the block's input
 /// was rendered at ([`Cx::transport_at`] at its first frame, the node's
 /// compiled arrival latency earlier), mapped the way the out-of-process
-/// plugin node maps it (`from_cx`), with the project
+/// plugin node maps it (`TransportSource`), with the project
 /// meter for the signature and bar. For an offline fork the `Cx` is the
 /// render's. The snapshot is built in `process` before the plugin is
 /// entered: the Processor publishes it where the plugin reads it (VST2:
@@ -1107,7 +1107,7 @@ mod transport_tests {
     /// from its `Cx`: the only thing that gives `audioMasterGetTime`
     /// something to read. With no meter installed it is 4/4.
     #[test]
-    fn the_block_context_carries_the_transport_from_cx() {
+    fn the_block_context_carries_the_blocks_transport_and_the_4_4_default_meter() {
         let e = env();
         let mut feed = feed();
         let snapshot = feed

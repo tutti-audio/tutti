@@ -346,9 +346,10 @@ impl Vst2Processor {
     /// builder:
     /// `kVstTransportChanged` is an *edge*, so the only way to know whether the
     /// transport state moved is to compare against what this plugin was last
-    /// told. A block with no transport (`ctx.transport` of `None`) is told a stopped
-    /// transport at the origin ([`TransportInfo::new`]), so a plugin never reads a
-    /// rolling transport that the host stopped reporting.
+    /// told. `process_planes` calls it for a block's first piece and for each
+    /// piece a transport change starts; a block given no transport reaches it with
+    /// the stopped transport at the origin ([`TransportInfo::new`]) that
+    /// `process_planes` stands in, so this function only publishes what it is given.
     ///
     /// Runs on the audio thread, so it must not allocate — hence
     /// [`TransportWriter`], which overwrites
