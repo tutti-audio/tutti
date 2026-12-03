@@ -41,7 +41,7 @@
 //!
 //! A mapping exists only together with its one [`MappingWriter`] (not `Clone`);
 //! the writer turns into the one [`SampleWriter`] ([`MappingWriter::write_region`]),
-//! whose `write` takes `&mut self`, so within this process every store into the
+//! whose [`cells`](SampleWriter::cells) takes `&mut self`, so within this process every store into the
 //! sample regions is ordered by the borrow checker. That, and the memory being made
 //! here and never resized (sealed against it on Linux, a file in the temp
 //! directory's ACL on Windows), is what lets every call in this module be safe.

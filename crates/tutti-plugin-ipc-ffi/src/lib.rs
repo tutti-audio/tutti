@@ -50,8 +50,8 @@
 //!   [`Watch`], [`Ready`]): the typed values `poll_wait` and `poll_now` take and
 //!   return, on every platform.
 //!
-//! It names only `tutti-platform` (the clock, the executor) and `tutti-rt` (the header's
-//! atomic words).
+//! It names only `tutti-platform` (the clock, the executor), `tutti-rt` (the header's
+//! atomic words) and `tutti-buffers` (the sample width a mapping is made for).
 #![cfg_attr(
     test,
     allow(
