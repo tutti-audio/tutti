@@ -323,7 +323,8 @@ impl<F: SamplerFloat> VoiceNodeControls<F> {
         GainError::check(gain)?;
         self.params
             .set(UnitParam::Volume, gain.get())
-            .map_err(|_| GainError::NotFinite)
+            .expect("the voice node declares Volume and takes a finite Amplitude");
+        Ok(())
     }
 
     /// The voice's gain, as last set.
