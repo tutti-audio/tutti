@@ -34,9 +34,9 @@
 //! and `tests.rs` files; `check-no-std` refuses `alloc` but not
 //! `core::sync::atomic`).
 //!
-//! A rule the layers already state is not stated twice: `tutti-units`,
-//! every layer-0 crate depends on no workspace crate because nothing sits below
-//! layer 0.
+//! A rule the layers already state is not stated twice: the layer-0 crates
+//! (`tutti-platform`, `tutti-derive`) depend on no workspace crate because
+//! nothing sits below layer 0.
 
 use super::lex::{blank, ident_at, is_test_file, line_of, skipped, test_ranges};
 use super::toml::{Kind, Toml, strings};

@@ -70,6 +70,12 @@ pub enum SlabAccessError {
     /// The data is longer than a channel holds.
     #[error("data length exceeds buffer capacity")]
     Length,
+    /// The channel's offset is not a multiple of the sample's size.
+    #[error("channel offset is not on the sample grid")]
+    Misaligned,
+    /// The channel's range is not inside the slab's data region.
+    #[error("channel range is outside the slab's data region")]
+    Range,
 }
 
 /// Why a result file could not be read.

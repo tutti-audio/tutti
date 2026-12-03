@@ -169,11 +169,11 @@ mod tests {
         b.read_exact(&mut tail).unwrap();
         assert_eq!(&tail, b"after");
 
-        host.write(SLAB_HEADER_BYTES, &[9u8; 16]);
+        host.write(SLAB_HEADER_BYTES, &[9.0f32; 4]).unwrap();
         let peer = MappingWriter::open(&got, SIZE).unwrap();
-        let mut back = [0u8; 16];
-        peer.mapping().read(SLAB_HEADER_BYTES, &mut back);
-        assert_eq!(back, [9u8; 16]);
+        let mut back = [0.0f32; 4];
+        peer.mapping().read(SLAB_HEADER_BYTES, &mut back).unwrap();
+        assert_eq!(back, [9.0f32; 4]);
     }
 
     /// A byte that is not the descriptor's mark is refused by name, with its

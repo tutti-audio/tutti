@@ -9,6 +9,7 @@ const wakeups::Interest::ERROR
 const wakeups::Interest::NONE
 const wakeups::Interest::READ
 const wakeups::Interest::WRITE
+enum SampleRangeError
 enum SlabError
 enum exit::host_watch::Host
 enum header::Direction

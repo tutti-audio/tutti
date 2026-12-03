@@ -3282,7 +3282,6 @@ name = "tutti-plugin-ipc"
 version = "0.0.1"
 dependencies = [
  "assert_no_alloc",
- "bytemuck",
  "crossbeam-queue",
  "dpi",
  "futures-lite",

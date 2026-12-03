@@ -29,6 +29,9 @@
 //!   another copies whole: a busy mark and the two fences of a sequence lock.
 //! - [`OneShot`] — a word a setup publishes once, after the stores it vouches for
 //!   (a shared header's magic).
+//! - [`SampleWord`] — a float format's atomic word, with [`load_samples`] and
+//!   [`store_samples`] copying a run of samples through them (a shared slab's
+//!   data, which the peer writes while this side reads).
 //! - [`SeqWriter`] / [`SeqReader`] — a sequence lock for a `Pod` value one
 //!   writer overwrites in place and any thread copies whole.
 //! - [`seq_slots()`] — an array of those, one slot per index, that one reader
@@ -211,6 +214,7 @@ mod render_count;
 mod render_gate;
 mod request_flags;
 mod ring;
+mod sample_word;
 mod scope;
 mod seq_cell;
 mod seq_slots;
@@ -256,6 +260,7 @@ pub use render_count::{RenderCount, RenderGuard};
 pub use render_gate::{GateGuard, GateState, RenderGate, Transition};
 pub use request_flags::{AtomicRequestFlags, RequestFlag, RequestFlagOutOfRange, RequestFlags};
 pub use ring::{Drain, Iter, Overflow, PushError, Returned, RingReader, RingWriter, ring};
+pub use sample_word::{SampleWord, load_samples, store_samples};
 pub use scope::{ControlDrop, RtScope, RtScopeGuard};
 pub use seq_cell::{Attempt, Contended, SeqReader, SeqWriter};
 pub use seq_slots::{

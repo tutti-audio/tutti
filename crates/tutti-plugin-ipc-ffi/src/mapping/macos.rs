@@ -242,7 +242,7 @@ mod tests {
             }
         }
         // The host's mapping still reads what it holds.
-        let mut back = [0u8; 8];
-        host.mapping().read(SLAB_HEADER_BYTES, &mut back);
+        let mut back = [0.0f32; 2];
+        host.mapping().read(SLAB_HEADER_BYTES, &mut back).unwrap();
     }
 }

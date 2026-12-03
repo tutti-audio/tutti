@@ -768,6 +768,8 @@ jobs:
         run: cargo test --locked -p tutti-rt --release --test parker_loom
       - if: matrix.group == 'rest'
         run: cargo test --locked -p tutti-rt --release --test one_shot_loom
+      - if: matrix.group == 'rest'
+        run: cargo test --locked -p tutti-rt --release --test sample_word_loom
       # `LOOM_MAX_PREEMPTIONS=3` bounds the run to under a second; unbounded, the two-callback model ran past 60 s.
       - if: matrix.group == 'rest'
         run: cargo test --locked -p tutti-winmm-ffi --release --lib loom_model

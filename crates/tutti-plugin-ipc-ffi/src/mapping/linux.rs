@@ -139,7 +139,7 @@ mod tests {
     #[test]
     fn the_peer_cannot_shrink_grow_or_reseal_the_memory() {
         let (mut host, handle) = MappingWriter::create(SIZE).unwrap();
-        host.write(SLAB_HEADER_BYTES, &[5u8; 8]);
+        host.write(SLAB_HEADER_BYTES, &[5.0f32; 2]).unwrap();
         let peer = handle.0.try_clone().unwrap();
         assert!(ftruncate(&peer, 0).is_err(), "the memory shrank");
         assert!(
@@ -150,9 +150,9 @@ mod tests {
             fcntl_add_seals(&peer, SealFlags::WRITE).is_err(),
             "a sealed memory took another seal"
         );
-        let mut back = [0u8; 8];
-        host.mapping().read(SLAB_HEADER_BYTES, &mut back);
-        assert_eq!(back, [5u8; 8]);
+        let mut back = [0.0f32; 2];
+        host.mapping().read(SLAB_HEADER_BYTES, &mut back).unwrap();
+        assert_eq!(back, [5.0f32; 2]);
         assert_eq!(fstat(&peer).unwrap().st_size, SIZE as i64);
     }
 

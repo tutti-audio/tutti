@@ -95,6 +95,18 @@ pub use reaped::Reaped;
 pub use spawn::{Spawn, SpawnError, spawn};
 pub use wakeups::{FdId, Interest, Ready, Watch};
 
+/// Why a copy of samples into or out of a slab's data region was refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, thiserror::Error)]
+pub enum SampleRangeError {
+    /// The offset is not a multiple of the sample's size: a sample there would
+    /// straddle two cells of the peer's.
+    #[error("the offset is not on the sample grid")]
+    Misaligned,
+    /// The range reaches into the header or past the end of the mapping.
+    #[error("the range is not inside the slab's data region")]
+    OutsideData,
+}
+
 /// Why a slab or a blob could not be made, opened or trusted.
 #[derive(Debug, thiserror::Error)]
 pub enum SlabError {
