@@ -1,6 +1,5 @@
-//! The multiband compressor's indexed params through the session (doc 013,
-//! "Param addresses"): `Session::set`, a modulation route and a fork of
-//! the graph reach one band's address and leave the others alone.
+//! The multiband compressor's indexed params through the session:
+//! `Session::set`, a modulation route and a fork of the graph reach one band's address and leave the others alone.
 //!
 //! The rig is a stereo node at unity ratio with a 100 Hz tone in the left
 //! channel and a 6 kHz tone in the right, across a 1 kHz crossover. Each

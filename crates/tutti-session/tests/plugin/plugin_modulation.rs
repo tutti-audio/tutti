@@ -1,5 +1,5 @@
-//! Modulation lanes on a hosted plugin's parameters, through the session
-//! (doc 014 §8.2, §12.5): a plugin target is a lane on the plugin's event
+//! Modulation lanes on a hosted plugin's parameters, through the session:
+//! a plugin target is a lane on the plugin's event
 //! input, its knob its own and started at the plugin's value, and a lane
 //! outlives the plugin behind it being replaced (a crash's recovery, a
 //! crossfade) and an export is the live render.

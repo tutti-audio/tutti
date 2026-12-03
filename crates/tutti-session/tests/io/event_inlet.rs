@@ -217,8 +217,8 @@ fn an_export_fork_is_accepted_and_silent() {
     assert!(live > 0.0, "the live graph hears the push");
 }
 
-/// **An event edge is never faded**: a note-off is a message, not a level
-/// (doc 030, section 4). An audio edge that is cut stays in the plan as a
+/// **An event edge is never faded**: a note-off is a message, not a level.
+/// An audio edge that is cut stays in the plan as a
 /// fading edge and is dropped by a commit of its own when the fade has ended;
 /// an event edge that is cut leaves the plan with the one commit that cuts it,
 /// so nothing is pending after it, and what is pushed afterwards is heard by

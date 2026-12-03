@@ -1,4 +1,4 @@
-//! The one failure rule (doc 013, "The session graph's surface"): a call that
+//! The one failure rule: a call that
 //! names a key or port that does not exist fails at the call with a named
 //! error, never later at the commit and never as silence.
 
