@@ -490,6 +490,7 @@ wide-directory crates/tutti-nodes/tests/no_alloc/
 wide-directory crates/tutti-platform/src/
 wide-directory crates/tutti-plugin-host/src/
 wide-directory crates/tutti-plugin-ipc-ffi/src/
+wide-directory crates/tutti-plugin-ipc/src/
 wide-directory crates/tutti-plugin-types/src/
 wide-directory crates/tutti-plugin/tests/clap_nodes/
 wide-directory crates/tutti-polysynth/src/
