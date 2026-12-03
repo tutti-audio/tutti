@@ -31,9 +31,7 @@ fn held_gain(gain: Db) -> Db {
 
 /// A one-section closed-form design read from controls.
 ///
-/// [`BellFilterControls`] and [`TiltFilterControls`] implement it. The equalizer kernel that
-/// runs a design stays closed to other controls: it also requires a trait only its crate
-/// can implement.
+/// [`BellFilterControls`] and [`TiltFilterControls`] implement it.
 pub trait SectionDesign: Sized {
     /// These controls held within the ranges they are read in at `rate`.
     #[must_use]
