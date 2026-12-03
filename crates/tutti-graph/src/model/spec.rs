@@ -366,14 +366,7 @@ impl GraphSpec {
         }
         let mut spec = self.clone();
         for id in leaving {
-            match id {
-                EdgeId::Port { at, from } => {
-                    spec.disconnect(at, from);
-                }
-                EdgeId::Output { channel, from } => {
-                    spec.disconnect_output(usize::from(channel), from);
-                }
-            }
+            spec.disconnect_edge(id);
         }
         Some(spec)
     }
