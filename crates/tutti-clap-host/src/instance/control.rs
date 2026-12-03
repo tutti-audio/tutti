@@ -794,8 +794,7 @@ impl Wraps for ClapController {
     }
 
     fn lost_reports(&self) -> u64 {
-        self.reports_dropped
-            .load(std::sync::atomic::Ordering::Relaxed)
+        self.reported.lost().dropped()
     }
 
     /// An `INFO` or `ALL` rescan changed what the parameters are, so the ranges

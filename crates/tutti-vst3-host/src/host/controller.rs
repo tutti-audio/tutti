@@ -6,13 +6,13 @@ use std::marker::PhantomData;
 use std::sync::Arc;
 use tutti_plugin_types::MainThreadMarker;
 
-use tutti_rt::{Generation, Tally};
+use tutti_rt::Generation;
 
 use tutti_buffers::FloatWidth;
 use tutti_plugin_types::{
-    Control, Controller, Driven, EditWriter, Loaded, ModeAnswer, ParamAccess, ParamEdit,
+    Control, Controller, Driven, EditDrain, EditWriter, Loaded, ModeAnswer, ParamAccess, ParamEdit,
     ParamWriteError, PluginError, Prepare, PresetError, PresetId, Processor, Rebuilt, Refused,
-    ReportDrain, Request, RestartRules, Stuck, Widths, Wraps, Writes,
+    Request, RestartRules, Stuck, Widths, Wraps, Writes,
 };
 use tutti_units::Normalized;
 use tutti_units::ParamId;
@@ -66,14 +66,12 @@ pub struct Vst3Controller {
     /// The plugin's `outputParameterChanges`, the last value of each parameter
     /// per block, applied to the controller on a tick
     /// ([`flush_edits`](tutti_plugin_types::EditPasses::flush_edits)).
-    reports: ReportDrain,
+    reports: EditDrain,
     /// What `apply_reports` applied, for `take_reported_edits`.
     processor_edits: Vec<ParamEdit>,
     /// The processor's reports that were dropped for want of room in
     /// `processor_edits`.
     processor_edits_dropped: u64,
-    /// The reports the Processor's ring refused for want of room.
-    reports_lost: Tally<u64>,
     _not_sync: PhantomData<Cell<()>>,
 }
 
@@ -100,8 +98,7 @@ impl Vst3Controller {
         shell: Arc<Shell>,
         edits: EditWriter,
         handed: Vec<Handed>,
-        reports: ReportDrain,
-        reports_lost: Tally<u64>,
+        reports: EditDrain,
     ) -> Self {
         Self {
             loaded: Some(loaded),
@@ -111,7 +108,6 @@ impl Vst3Controller {
             reports,
             processor_edits: Vec::new(),
             processor_edits_dropped: 0,
-            reports_lost,
             _not_sync: PhantomData,
         }
     }
@@ -315,7 +311,7 @@ impl Wraps for Vst3Controller {
     }
 
     fn lost_reports(&self) -> u64 {
-        self.processor_edits_dropped + self.reports_lost.get()
+        self.processor_edits_dropped + self.reports.lost().dropped()
     }
 
     /// Applies what the plugin's `outputParameterChanges` reported to the edit
@@ -434,8 +430,7 @@ impl Vst3Loaded {
         // One slot per declared parameter: the list changes only across a
         // reactivation, so the table cannot go stale while this activation lasts.
         let (mut sink, drain) = tutti_plugin_types::edit_slots(declared.iter().map(|&(id, _)| id));
-        let (reports_in, reports_out) = tutti_plugin_types::reports(REPORT_CAPACITY);
-        let reports_lost = tutti_rt::tally();
+        let (reports_in, reports_out) = tutti_plugin_types::edit_lane(sink.ids(), REPORT_CAPACITY);
         // The carried writes the plugin declares go through the slots like any
         // write, so the first block takes them and the Controller's record of
         // them is told apart by generation; the rest are refused and counted.
@@ -459,12 +454,11 @@ impl Vst3Loaded {
             context_requirements,
             drain,
             reports: reports_in,
-            reports_lost: reports_lost.writer(),
             declared: Arc::clone(&declared),
         });
         Ok((
             processor,
-            Vst3Controller::new(loaded, shell, sink, handed, reports_out, reports_lost),
+            Vst3Controller::new(loaded, shell, sink, handed, reports_out),
         ))
     }
 

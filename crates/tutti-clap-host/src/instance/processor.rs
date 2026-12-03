@@ -1,15 +1,12 @@
 //! The realtime half of an activation: [`ClapProcessor`], whose sample format
 //! is a value chosen at activation, and the trait's `Processor` impl on it.
 
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
-
 use tutti_buffers::FloatWidth;
 use tutti_buffers::{Float, InputOutput};
 use tutti_graph::RtRecord;
 use tutti_plugin_types::{
-    EditReader, Flushed, NoteExpressionChanges, PluginError, PluginIo, PluginResult, Processor,
-    ReportSink,
+    EditReader, EditSink, Flushed, NoteExpressionChanges, PluginError, PluginFault, PluginIo,
+    PluginResult, Processor,
 };
 use tutti_rt::{Reader, RingReader};
 use tutti_units::Normalized;
@@ -34,8 +31,7 @@ pub(crate) struct ProcessorParts {
     pub scratch: Box<AudioScratch>,
     pub ranges: Reader<RangeTable>,
     pub drain: EditReader,
-    pub reports: ReportSink,
-    pub reports_dropped: Arc<AtomicU64>,
+    pub reports: EditSink,
     pub lines: RingReader<RtRecord>,
 }
 
@@ -62,10 +58,9 @@ pub struct ClapProcessor {
     /// plugin is active.
     pub(crate) held: HeldWrites,
     /// The plugin's own parameter edits (its output `PARAM_VALUE` and gesture
-    /// events), on their way to the Controller's `take_reported_edits`.
-    pub(crate) reports: ReportSink,
-    /// What `reports` refused for want of room, which the Controller counts.
-    pub(crate) reports_dropped: Arc<AtomicU64>,
+    /// events), on their way to the Controller's `take_reported_edits`. It counts
+    /// the changes it refused for want of room, which the Controller reads.
+    pub(crate) reports: EditSink,
     /// The plugin's own log lines, queued by `clap.log` from the threads that
     /// hold the audio claim, on their way to the block's `ProcessOutput`.
     pub(crate) lines: RingReader<RtRecord>,
@@ -109,7 +104,6 @@ impl ClapProcessor {
             mut ranges,
             drain,
             reports,
-            reports_dropped,
             lines,
         } = parts;
         let held = HeldWrites::with_room(ranges.lend().ranges.len());
@@ -119,7 +113,6 @@ impl ClapProcessor {
             drain,
             held,
             reports,
-            reports_dropped,
             lines,
             audio_side,
             pool,
@@ -278,6 +271,9 @@ impl ClapProcessor {
         if result.is_ok() {
             self.count_refusals(out);
             self.report_edits();
+            // The edits of parameters the activation never declared: the ones a
+            // flush refused since the last block are reported with this one's.
+            out.fault(PluginFault::UndeclaredParam, self.reports.take_undeclared());
             // The plugin's own word on the block. CLAP's
             // *continue* and *continue if not quiet* say nothing the graph can
             // use; *tail* and *sleep* are the two it narrows on.
@@ -328,16 +324,16 @@ impl ClapProcessor {
     /// `CLAP_EVENT_DONT_RECORD` is reported, since a host that shows the value
     /// follows it, with the flag, since one that records automation must not
     /// (events.h: "should not be recorded"; the example is a value moved by a
-    /// MIDI CC that is itself recorded). Nothing here allocates.
+    /// MIDI CC that is itself recorded). An edit of an undeclared parameter is
+    /// refused by the lane and tallied there; the next block's `process` reports
+    /// it (a flush has no output to carry it). Nothing here allocates.
     pub(super) fn report_edits(&mut self) {
         let table = self.ranges.lend();
         for event in self.scratch.output_events.events() {
             let Some(heard) = event.heard(&table.ranges) else {
                 continue;
             };
-            if self.reports.send(heard).is_err() {
-                self.reports_dropped.fetch_add(1, Ordering::Relaxed);
-            }
+            let _ = self.reports.send(heard);
         }
     }
 }

@@ -332,7 +332,8 @@ impl ClapEvent {
     /// `CLAP_EVENT_PARAM_VALUE` is a change, in the plugin's own units, so it is
     /// normalized against `ranges` (a parameter absent from it passes through
     /// unconverted: nothing was declared to convert against, and inventing
-    /// `0..=1` would rescale it); `CLAP_EVENT_PARAM_GESTURE_BEGIN` and `_END`
+    /// `0..=1` would rescale it, and the edit lane then refuses the undeclared
+    /// id); `CLAP_EVENT_PARAM_GESTURE_BEGIN` and `_END`
     /// are a gesture's ends and carry no value. A value flagged
     /// `CLAP_EVENT_DONT_RECORD` is still the parameter's value, so it is
     /// reported, flagged ([`ParamEdit::unrecorded`]): events.h says only that such an

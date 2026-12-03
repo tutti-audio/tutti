@@ -10,8 +10,8 @@ use vst3::Steinberg::Vst::ProcessSetup;
 use tutti_buffers::ChannelLayout;
 use tutti_buffers::{ByWidth, Float, InputOutput};
 use tutti_plugin_types::{
-    ChannelTable, EditReader, ParamAccess, ParamEdit, ParamWriteError, PluginError, PluginIo,
-    PluginResult, Processor, ReportSink, RtMidiEvents,
+    ChannelTable, EditReader, EditSink, ParamAccess, ParamEdit, ParamWriteError, PluginError,
+    PluginIo, PluginResult, Processor, RtMidiEvents,
 };
 use tutti_rt::{Generation, TallyWriter, tally};
 use tutti_units::Normalized;
@@ -222,10 +222,9 @@ pub struct Vst3Processor<T: Vst3Sample> {
     context_requirements: Option<ProcessContextRequirements>,
     drain: EditReader,
     /// The plugin's `outputParameterChanges` on their way to the Controller:
-    /// the last point of each emitted parameter, per block.
-    reports: ReportSink,
-    /// The reports `reports` refused for want of room.
-    reports_lost: TallyWriter<u64>,
+    /// the last point of each emitted parameter, per block. It counts the changes
+    /// it refused for want of room, which the Controller reads.
+    reports: EditSink,
     /// The writes taken for the block in hand, latest per parameter, and what
     /// a rejoin carried over from the last activation before the first block.
     /// Holds one write per declared parameter and no more: it is reserved at
@@ -270,10 +269,7 @@ pub(super) struct ProcessorParts {
     pub audio_side: AudioSide,
     pub context_requirements: Option<ProcessContextRequirements>,
     pub drain: EditReader,
-    pub reports: ReportSink,
-    /// The reports a full ring dropped, which the Controller adds to its own
-    /// count of lost reports.
-    pub reports_lost: TallyWriter<u64>,
+    pub reports: EditSink,
     pub declared: Arc<[(ParamId, ParamAccess)]>,
 }
 
@@ -286,7 +282,6 @@ impl<T: Vst3Sample> Vst3Processor<T> {
             context_requirements,
             drain,
             reports,
-            reports_lost,
             declared,
         } = parts;
         let pending = Vec::with_capacity(declared.len());
@@ -299,7 +294,6 @@ impl<T: Vst3Sample> Vst3Processor<T> {
             context_requirements,
             drain,
             reports,
-            reports_lost,
             pending,
             refused_writes: 0,
             input_lost_told: 0,
@@ -581,14 +575,10 @@ impl<T: Vst3Sample> Vst3Processor<T> {
     /// ([`flush_edits`](tutti_plugin_types::EditPasses::flush_edits)). The portal's
     /// "Processor and Controller" section has the host transmit them; a meter,
     /// a processor-driven parameter or a program change reaches the controller
-    /// no other way. A full ring drops the value, counted
-    /// in the plugin's lost reports; the next block's value for the parameter replaces it. Never allocates.
+    /// no other way. A full lane counts the change in the plugin's lost reports
+    /// and delivers the parameter's latest value at the next drain. Never allocates.
     fn report_emitted(&mut self) {
-        report_points(
-            &self.audio.output.emitted_param_changes,
-            &mut self.reports,
-            &self.reports_lost,
-        );
+        report_points(&self.audio.output.emitted_param_changes, &mut self.reports);
     }
 
     /// Delivers parameter changes to a plugin that is active but not
@@ -1113,6 +1103,12 @@ impl<T: Vst3Sample> Vst3Processor<T> {
                     tutti_plugin_types::PluginFault::OutputListBusy,
                     self.audio.output.emitted_busy,
                 );
+                // Changes of parameters the activation never declared, which
+                // the lane refused (a flush's too, which has no output).
+                out.fault(
+                    tutti_plugin_types::PluginFault::UndeclaredParam,
+                    self.reports.take_undeclared(),
+                );
                 self.count_refusals(out);
                 Ok(())
             }
@@ -1175,21 +1171,15 @@ fn copy_process_output(output: ProcessOutputRef<'_>, out: &mut tutti_plugin_type
 }
 
 /// Sends the last point of each queue of `changes` into `reports`, in queue
-/// order; a send the ring refuses is counted on `lost`.
-fn report_points(
-    changes: &tutti_plugin_types::ParameterChanges,
-    reports: &mut ReportSink,
-    lost: &TallyWriter<u64>,
-) {
+/// order. The lane counts a change it has no room for and tallies one of an
+/// undeclared parameter, so nothing is counted here.
+fn report_points(changes: &tutti_plugin_types::ParameterChanges, reports: &mut EditSink) {
     for queue in &changes.queues {
         if let Some(point) = queue.points.last() {
-            let sent = reports.send(ParamEdit::change(
+            let _ = reports.send(ParamEdit::change(
                 queue.param_id,
                 Normalized::clamped(point.value.get()),
             ));
-            if sent.is_err() {
-                lost.add(1);
-            }
         }
     }
 }
@@ -1205,29 +1195,62 @@ const _: () = assert!(size_of::<super::instance::Staged<f32>>() <= 4096);
 mod tests {
     use super::*;
     use tutti_graph::Offset;
-    use tutti_plugin_types::{ParameterChanges, reports};
+    use tutti_plugin_types::{ParamIds, ParameterChanges, PluginFault, edit_lane};
 
-    /// **A block that reports more parameters than the ring holds loses the
-    /// newest, counts each, and delivers the rest in order**: with the ring at
-    /// `REPORT_CAPACITY` and `REPORT_CAPACITY + 44` ids reported in one block
-    /// before a drain, the 256 first are delivered in id order and 44 are lost.
-    #[test]
-    fn a_full_report_ring_counts_what_it_drops_and_keeps_order() {
-        let total = super::super::controller::REPORT_CAPACITY + 44;
-        let mut changes = ParameterChanges::reserved(total, 2);
-        for n in 0..total as u32 {
-            let id = ParamId::new(n);
-            assert!(changes.open_queue(id));
+    fn changes_of(ids: impl IntoIterator<Item = u32>) -> ParameterChanges {
+        let ids: Vec<u32> = ids.into_iter().collect();
+        let mut changes = ParameterChanges::reserved(ids.len(), 2);
+        for n in ids {
+            assert!(changes.open_queue(ParamId::new(n)));
             let queue = changes.queues.len() - 1;
             assert!(changes.push_point(queue, Offset::ZERO, Normalized::of(0.5)));
         }
-        let (mut sink, mut drain) = reports(super::super::controller::REPORT_CAPACITY);
-        let lost = tally();
-        report_points(&changes, &mut sink, &lost.writer());
+        changes
+    }
+
+    /// **A block that reports more parameters than the lane has room for counts
+    /// each change it refused and still delivers every parameter**: with the
+    /// change room at `REPORT_CAPACITY` and `REPORT_CAPACITY + 44` ids reported
+    /// in one block before a drain, the first 256 arrive in id order from the
+    /// queue, the 44 refused are counted and arrive after them, newest value
+    /// each.
+    ///
+    /// Spec: tutti.params.edit#3
+    #[test]
+    fn a_full_lane_counts_what_it_refuses_and_still_delivers_in_order() {
+        let capacity = super::super::controller::REPORT_CAPACITY;
+        let total = capacity + 44;
+        let changes = changes_of(0..total as u32);
+        let ids = ParamIds::new((0..total as u32).map(ParamId::new));
+        let (mut sink, mut drain) = edit_lane(&ids, capacity);
+        report_points(&changes, &mut sink);
         let mut delivered = Vec::new();
         drain.drain(|edit| delivered.push(edit.id().get()));
-        let want: Vec<u32> = (0..super::super::controller::REPORT_CAPACITY as u32).collect();
-        assert_eq!(delivered, want, "the ring is ordered and drops the newest");
-        assert_eq!(lost.get(), 44, "each refused send is counted");
+        let want: Vec<u32> = (0..total as u32).collect();
+        assert_eq!(delivered, want, "queued in order, then the parked ones");
+        assert_eq!(drain.lost().dropped(), 44, "each refused change is counted");
+    }
+
+    /// **A change of a parameter the activation did not declare is refused and
+    /// tallied for the block's `UndeclaredParam` fault**, never queued or counted
+    /// as lost.
+    ///
+    /// Spec: tutti.params.edit#1
+    #[test]
+    fn an_undeclared_change_is_refused_and_tallied_for_the_block() {
+        let ids = ParamIds::new([ParamId::new(1)]);
+        let (mut sink, mut drain) = edit_lane(&ids, 4);
+        report_points(&changes_of([1, 77, 78]), &mut sink);
+        let mut delivered = Vec::new();
+        drain.drain(|edit| delivered.push(edit.id().get()));
+        assert_eq!(delivered, [1]);
+        assert_eq!(drain.lost().dropped(), 0);
+        let mut out = tutti_plugin_types::ProcessOutput::default();
+        out.fault(PluginFault::UndeclaredParam, sink.take_undeclared());
+        assert_eq!(
+            out.faults().iter().collect::<Vec<_>>(),
+            [(PluginFault::UndeclaredParam, 2)]
+        );
+        assert_eq!(sink.take_undeclared(), 0, "handed over once");
     }
 }
