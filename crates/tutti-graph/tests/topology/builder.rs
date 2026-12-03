@@ -569,9 +569,6 @@ fn renderer_drives_blocks_and_interleaves() {
     assert_eq!(r.executor().frame(), Frame::new(280));
 }
 
-/// Silence is the empty set: every writer normalises, so two topologies built
-/// the old ways (a port wired and cleared, an absent key) compare and hash
-/// equal.
 /// A refused source leaves the port as it was: the builder's spec after a
 /// panicking `set_sources` equals the spec without the call.
 #[test]
@@ -592,6 +589,9 @@ fn set_sources_refusing_a_source_leaves_the_builder_unchanged() {
     assert_eq!(wiring(g), expected);
 }
 
+/// Silence is the empty set: every writer normalises, so two topologies built
+/// the old ways (a port wired and cleared, an absent key) compare and hash
+/// equal.
 #[test]
 fn every_writer_normalises_silence_to_the_empty_set() {
     use std::collections::hash_map::DefaultHasher;
