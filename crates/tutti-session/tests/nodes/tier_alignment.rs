@@ -1,5 +1,5 @@
 //! A voice of either tier arrives where the compiler puts it, and nowhere
-//! else: doc 025 stage 5 cut 2 (the preroll left the streamer, §2.9).
+//! else.
 //!
 //! The graph is one `QUAD` main output. Outputs 0 and 1 are a stereo voice (the same
 //! file, as a disk stream or in memory) placed at beat 1; output 2 is a

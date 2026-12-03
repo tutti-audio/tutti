@@ -1,4 +1,4 @@
-//! Hosted plugins and exports in the session (design 015 §4.3, §9.6),
+//! Hosted plugins and exports in the session,
 //! end to end over the reference CLAP plugin in a real `plugin-server`.
 //!
 //! The render mode a plugin was told is read back through its latency: with
@@ -214,7 +214,7 @@ fn an_export_announces_offline_before_its_first_block_and_realtime_after() {
 }
 
 /// **A dropped job, or a dropped return, restores Realtime on the next
-/// update** (§4.3: the render mode is a level). Neither reaches
+/// update** (the render mode is a level). Neither reaches
 /// `apply`; each drops the export's token, and the update after
 /// finds none alive. Until that update the session still says Offline:
 /// nothing is announced from a drop (it may be a worker's).

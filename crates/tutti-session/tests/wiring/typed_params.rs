@@ -1,4 +1,4 @@
-//! Typed params on keys (doc 030, T2, T3, N2, N3): `lp.cutoff()` is a
+//! Typed params on keys: `lp.cutoff()` is a
 //! reference whose value is in the unit the node declares, `Session::set`
 //! takes it with a value of that unit and says why it refused, and a host's
 //! own node is declared with a cells config.

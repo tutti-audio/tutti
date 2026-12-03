@@ -26,7 +26,7 @@ mod loading;
 // plugin in a real `plugin-server`: fails without the server, by design.
 #[cfg(all(feature = "clap", feature = "export"))]
 mod plugin;
-// A hosted plugin's bypass is the graph's `NodeMode` (doc 013 M2's host half):
+// A hosted plugin's bypass is the graph's `NodeMode`:
 // the reference CLAP plugin in a real `plugin-server`.
 #[cfg(feature = "clap")]
 mod plugin_bypass;

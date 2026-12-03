@@ -1,4 +1,4 @@
-//! A declared wire's gain (doc 013, "Edge gain", G3): the lane a wire carries
+//! A declared wire's gain: the lane a wire carries
 //! with its `initial_gain`, what changing it does, and what leaving a wire out
 //! does to its weight.
 //!
