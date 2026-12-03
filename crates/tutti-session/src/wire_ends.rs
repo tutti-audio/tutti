@@ -19,13 +19,14 @@ use std::marker::PhantomData;
 
 use tutti_units::{Gain, Samples};
 
+use crate::key::{ChannelStart, WireJoin};
 #[cfg(feature = "midi")]
 use crate::patch::InstrumentDecl;
 #[cfg(feature = "plugin")]
 use crate::patch::PluginDecl;
 use crate::patch::{
     ChannelEnds, Declarations, GainEnd, IntoPatch, NodeDecl, Owner, PatchTarget, SessionEnd,
-    WireDecl, WireEnds,
+    WireDecl,
 };
 use crate::session::Role;
 use crate::{BusWire, ChannelWire, EventWire, MainBusWire, MainOutput, Weighted, Wire};
@@ -62,61 +63,30 @@ pub(crate) mod sealed {
     }
 }
 
-/// Which output of a node a wire leaves from.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Out {
-    Main,
-    Channel(usize),
-    /// A channel of an instrument's own node, not its strip.
-    #[cfg(feature = "midi")]
-    NodeChannel(usize),
-    Event(u16),
-    Bus(u8),
-}
-
-/// Which input of a node a wire arrives at.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum In {
-    Main,
-    Channel(usize),
-    Event(u16),
-    Bus(u8),
-}
-
 /// Where a wire of kind `W` leaves from: a node and one of its outputs.
 #[derive(Clone, Debug)]
 pub struct OutputEnd<K, W: Wire> {
     pub(crate) owner: Owner<K>,
-    pub(crate) port: Out,
-    kind: PhantomData<fn() -> W>,
+    pub(crate) port: W::Start,
 }
 
 /// Where a wire of kind `W` arrives: a node and one of its inputs, or the
 /// graph's main output.
 #[derive(Clone, Debug)]
 pub struct InputEnd<K, W: Wire> {
-    owner: Owner<K>,
-    port: In,
-    kind: PhantomData<fn() -> W>,
+    pub(crate) owner: Owner<K>,
+    pub(crate) port: W::End,
 }
 
 impl<K, W: Wire> OutputEnd<K, W> {
-    pub(crate) fn of(owner: Owner<K>, port: Out) -> Self {
-        Self {
-            owner,
-            port,
-            kind: PhantomData,
-        }
+    pub(crate) fn of(owner: Owner<K>, port: W::Start) -> Self {
+        Self { owner, port }
     }
 }
 
 impl<K, W: Wire> InputEnd<K, W> {
-    pub(crate) fn of(owner: Owner<K>, port: In) -> Self {
-        Self {
-            owner,
-            port,
-            kind: PhantomData,
-        }
+    pub(crate) fn of(owner: Owner<K>, port: W::End) -> Self {
+        Self { owner, port }
     }
 }
 
@@ -125,30 +95,8 @@ impl<K> OutputEnd<K, ChannelWire> {
     /// channel.
     pub(crate) fn channel(&self) -> (&Owner<K>, Role, usize) {
         match self.port {
-            Out::Channel(i) => (&self.owner, Role::Strip, i),
-            #[cfg(feature = "midi")]
-            Out::NodeChannel(i) => (&self.owner, Role::Node, i),
-            _ => unreachable!("a channel end's port is a channel"),
-        }
-    }
-}
-
-impl<K> OutputEnd<K, EventWire> {
-    /// The end's owner and the event output.
-    pub(crate) fn event(&self) -> (&Owner<K>, u16) {
-        match self.port {
-            Out::Event(i) => (&self.owner, i),
-            _ => unreachable!("an event end's port is an event port"),
-        }
-    }
-}
-
-impl<K> InputEnd<K, EventWire> {
-    /// The end's owner and the event input.
-    pub(crate) fn event(&self) -> (&Owner<K>, u16) {
-        match self.port {
-            In::Event(i) => (&self.owner, i),
-            _ => unreachable!("an event end names a node's event port"),
+            ChannelStart::Strip(i) => (&self.owner, Role::Strip, i),
+            ChannelStart::Node(i) => (&self.owner, Role::Node, i),
         }
     }
 }
@@ -169,37 +117,37 @@ impl<K: Clone> Mention<K> {
     /// Output channel `i`, as a start.
     #[must_use]
     pub fn output(&self, i: usize) -> OutputEnd<K, ChannelWire> {
-        OutputEnd::of(Owner::App(self.0.clone()), Out::Channel(i))
+        OutputEnd::of(Owner::App(self.0.clone()), ChannelStart::Strip(i))
     }
 
     /// Event output `i`, as a start.
     #[must_use]
     pub fn event_output(&self, i: u16) -> OutputEnd<K, EventWire> {
-        OutputEnd::of(Owner::App(self.0.clone()), Out::Event(i))
+        OutputEnd::of(Owner::App(self.0.clone()), i)
     }
 
     /// Output bus `bus`, as a start.
     #[must_use]
     pub fn bus_output(&self, bus: u8) -> OutputEnd<K, BusWire> {
-        OutputEnd::of(Owner::App(self.0.clone()), Out::Bus(bus))
+        OutputEnd::of(Owner::App(self.0.clone()), bus)
     }
 
     /// Input channel `i`, as an end.
     #[must_use]
     pub fn input(&self, i: usize) -> InputEnd<K, ChannelWire> {
-        InputEnd::of(Owner::App(self.0.clone()), In::Channel(i))
+        InputEnd::of(Owner::App(self.0.clone()), i)
     }
 
     /// Event input `i`, as an end.
     #[must_use]
     pub fn event_input(&self, i: u16) -> InputEnd<K, EventWire> {
-        InputEnd::of(Owner::App(self.0.clone()), In::Event(i))
+        InputEnd::of(Owner::App(self.0.clone()), i)
     }
 
     /// Input bus `bus`, as an end (a sidechain).
     #[must_use]
     pub fn bus_input(&self, bus: u8) -> InputEnd<K, BusWire> {
-        InputEnd::of(Owner::App(self.0.clone()), In::Bus(bus))
+        InputEnd::of(Owner::App(self.0.clone()), bus)
     }
 }
 
@@ -270,39 +218,13 @@ impl<K: Clone, C> InstrumentDecl<K, C> {
     /// wire from it has no gain end.
     #[must_use]
     pub fn node_output(&self, i: usize) -> OutputEnd<K, ChannelWire> {
-        OutputEnd::of(Owner::App(self.key().clone()), Out::NodeChannel(i))
+        OutputEnd::of(Owner::App(self.key().clone()), ChannelStart::Node(i))
     }
 
     /// Event input `i` of the instrument's node, as an end.
     #[must_use]
     pub fn event_input(&self, i: u16) -> InputEnd<K, EventWire> {
         self.mention().event_input(i)
-    }
-}
-
-/// The wire between two ends of one kind.
-fn join<K, W: Wire>(from: OutputEnd<K, W>, to: InputEnd<K, W>) -> WireEnds<K> {
-    let (source, sink) = (from.owner, to.owner);
-    match (from.port, to.port) {
-        (Out::Main, In::Main) => WireEnds::Main(source, sink),
-        (Out::Channel(output), In::Channel(input)) => WireEnds::Channel(ChannelEnds {
-            source,
-            output,
-            sink,
-            input,
-        }),
-        #[cfg(feature = "midi")]
-        (Out::NodeChannel(output), In::Channel(input)) => WireEnds::InstrumentNode(ChannelEnds {
-            source,
-            output,
-            sink,
-            input,
-        }),
-        (Out::Event(i), In::Event(j)) => WireEnds::Event(source, i, sink, j),
-        (Out::Bus(b), In::Bus(c)) => WireEnds::Bus(source, b, sink, c),
-        // The main output's one bus.
-        (Out::Bus(b), In::Main) => WireEnds::Bus(source, b, sink, 0),
-        _ => unreachable!("an end's port is made for its kind, and both ends are of one"),
     }
 }
 
@@ -315,8 +237,9 @@ pub trait WireStart<K>: sealed::start::Sealed<K> + Sized {
         E: WireEnd<K, Self::Wire>,
     {
         let (mut chain, from) = self.start();
+        let to = to.end();
         chain.wires.push(WireDecl {
-            ends: join(from, to.end()),
+            ends: <Self::Wire as WireJoin>::join(from.owner, from.port, to.owner, to.port),
             unfaded: false,
             initial: None,
             delay: None,
@@ -333,7 +256,7 @@ pub trait WireEnd<K, W: Wire>: sealed::end::Sealed<K, W> {}
 impl<K> sealed::start::Sealed<K> for Mention<K> {
     type Wire = MainBusWire;
     fn start(self) -> (Chain<K>, OutputEnd<K, MainBusWire>) {
-        (Chain::empty(), OutputEnd::of(Owner::App(self.0), Out::Main))
+        (Chain::empty(), OutputEnd::of(Owner::App(self.0), ()))
     }
 }
 
@@ -342,7 +265,7 @@ impl<K: Clone, C> sealed::start::Sealed<K> for &NodeDecl<K, C> {
     fn start(self) -> (Chain<K>, OutputEnd<K, MainBusWire>) {
         (
             Chain::empty(),
-            OutputEnd::of(Owner::App(self.key().clone()), Out::Main),
+            OutputEnd::of(Owner::App(self.key().clone()), ()),
         )
     }
 }
@@ -353,7 +276,7 @@ impl<K: Clone, C> sealed::start::Sealed<K> for &InstrumentDecl<K, C> {
     fn start(self) -> (Chain<K>, OutputEnd<K, MainBusWire>) {
         (
             Chain::empty(),
-            OutputEnd::of(Owner::App(self.key().clone()), Out::Main),
+            OutputEnd::of(Owner::App(self.key().clone()), ()),
         )
     }
 }
@@ -366,7 +289,7 @@ impl<K: Clone> sealed::start::Sealed<K> for &PluginDecl<K> {
     fn start(self) -> (Chain<K>, OutputEnd<K, MainBusWire>) {
         (
             Chain::empty(),
-            OutputEnd::of(Owner::App(self.key().clone()), Out::Main),
+            OutputEnd::of(Owner::App(self.key().clone()), ()),
         )
     }
 }
@@ -386,7 +309,7 @@ impl<K: Clone> sealed::start::Sealed<K> for Chain<K> {
             .last()
             .map(|last| last.ends.sink().clone())
             .expect("a chain's last wire arrives at a node");
-        (self, OutputEnd::of(tail, Out::Main))
+        (self, OutputEnd::of(tail, ()))
     }
 }
 
@@ -400,7 +323,7 @@ impl<K> sealed::start::Sealed<K> for Click {
     fn start(self) -> (Chain<K>, OutputEnd<K, MainBusWire>) {
         (
             Chain::empty(),
-            OutputEnd::of(Owner::Session(SessionEnd::Click), Out::Main),
+            OutputEnd::of(Owner::Session(SessionEnd::Click), ()),
         )
     }
 }
@@ -418,7 +341,7 @@ impl<K: Clone> WireStart<K> for Chain<K> {}
 impl<K> sealed::end::Sealed<K, MainBusWire> for Mention<K> {
     type Joined = Chain<K>;
     fn end(self) -> InputEnd<K, MainBusWire> {
-        InputEnd::of(Owner::App(self.0), In::Main)
+        InputEnd::of(Owner::App(self.0), ())
     }
     fn joined(chain: Chain<K>) -> Chain<K> {
         chain
@@ -428,7 +351,7 @@ impl<K> sealed::end::Sealed<K, MainBusWire> for Mention<K> {
 impl<K: Clone, C> sealed::end::Sealed<K, MainBusWire> for &NodeDecl<K, C> {
     type Joined = Chain<K>;
     fn end(self) -> InputEnd<K, MainBusWire> {
-        InputEnd::of(Owner::App(self.key().clone()), In::Main)
+        InputEnd::of(Owner::App(self.key().clone()), ())
     }
     fn joined(chain: Chain<K>) -> Chain<K> {
         chain
@@ -452,23 +375,31 @@ trait MainEnd {}
 
 impl MainEnd for MainOutput {}
 
-macro_rules! main_end {
-    ($($wire:ty),+) => {$(
-        impl<K, T: MainEnd> sealed::end::Sealed<K, $wire> for T {
-            type Joined = Connected<K, $wire, ToOutput>;
-            fn end(self) -> InputEnd<K, $wire> {
-                InputEnd::of(Owner::Session(SessionEnd::MainOutput), In::Main)
-            }
-            fn joined(chain: Chain<K>) -> Connected<K, $wire, ToOutput> {
-                chain.ended()
-            }
-        }
-
-        impl<K, T: MainEnd> WireEnd<K, $wire> for T {}
-    )+};
+/// A kind of wire the main output ends: its end at the main output.
+trait MainWire: Wire {
+    /// The main output's port for this kind: the main bus, or its one bus 0.
+    const END: Self::End;
 }
 
-main_end!(MainBusWire, BusWire);
+impl MainWire for MainBusWire {
+    const END: () = ();
+}
+
+impl MainWire for BusWire {
+    const END: u8 = 0;
+}
+
+impl<K, W: MainWire, T: MainEnd> sealed::end::Sealed<K, W> for T {
+    type Joined = Connected<K, W, ToOutput>;
+    fn end(self) -> InputEnd<K, W> {
+        InputEnd::of(Owner::Session(SessionEnd::MainOutput), W::END)
+    }
+    fn joined(chain: Chain<K>) -> Connected<K, W, ToOutput> {
+        chain.ended()
+    }
+}
+
+impl<K, W: MainWire, T: MainEnd> WireEnd<K, W> for T {}
 
 /// One channel of the main output, as an end: `MainOutput::input(i)`. A wire
 /// from an output channel ends here as a [`Connected`] toward [`ToOutput`].
@@ -501,10 +432,7 @@ impl MainChannelEnd for MainChannel {
 impl<K, T: MainChannelEnd> sealed::end::Sealed<K, ChannelWire> for T {
     type Joined = Connected<K, ChannelWire, ToOutput>;
     fn end(self) -> InputEnd<K, ChannelWire> {
-        InputEnd::of(
-            Owner::Session(SessionEnd::MainOutput),
-            In::Channel(self.channel()),
-        )
+        InputEnd::of(Owner::Session(SessionEnd::MainOutput), self.channel())
     }
     fn joined(chain: Chain<K>) -> Connected<K, ChannelWire, ToOutput> {
         chain.ended()

@@ -39,6 +39,7 @@ enum graph::ReplaceRefused
 enum graph::observe::MainOutputReader
 enum graph::observe::Reopened
 enum key::MainSink
+enum key::sealed::ChannelStart
 enum latency::Start
 enum latency::Trim
 enum load_audio::AudioData
@@ -1105,6 +1106,7 @@ trait key::Outlet
 trait key::Weighted
 trait key::Wire
 trait key::sealed::Sealed
+trait key::sealed::wire::Sealed
 trait midi_follow::FollowedInput
 trait midi_follow::sealed::FollowedInput
 trait patch::HoldsPlugin
