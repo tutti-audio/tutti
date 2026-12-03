@@ -756,6 +756,10 @@ jobs:
       - if: matrix.group == 'rest'
         run: cargo test --locked -p tutti-rt --release --test seq_cell_loom
       - if: matrix.group == 'rest'
+        run: cargo test --locked -p tutti-rt --release --test block_seq_loom
+        env:
+          LOOM_MAX_PREEMPTIONS: 4
+      - if: matrix.group == 'rest'
         run: cargo test --locked -p tutti-rt --release --test cell_loom
       - if: matrix.group == 'rest'
         run: cargo test --locked -p tutti-rt --release --test handoff_loom -- --nocapture

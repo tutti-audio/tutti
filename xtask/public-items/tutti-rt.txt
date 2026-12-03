@@ -6,6 +6,7 @@ const pos_ring::MAX_POS_RING_FRAMES
 const pos_ring::MAX_POS_RING_POSITION
 const request_flags::RequestFlags::NONE
 const spin::BlockWaits::DEFAULT
+enum block_seq::SeqState
 enum fault_latch::Drained
 enum handoff::Handback
 enum panic_guard::Fused
@@ -28,6 +29,12 @@ fn bells::Bells::tick
 fn bells::BellsHandle::bell
 fn bells::Listener::rung
 fn bells::Ticker::tick_once
+fn block_seq::BlockSeq::begin
+fn block_seq::BlockSeq::new
+fn block_seq::BlockSeq::publish
+fn block_seq::BlockSeq::recheck
+fn block_seq::BlockSeq::sequence
+fn block_seq::BlockSeq::state
 fn blocking::Condvar::new
 fn blocking::Condvar::notify_all
 fn blocking::Condvar::notify_one
@@ -300,6 +307,7 @@ struct bells::Bells
 struct bells::BellsHandle
 struct bells::Listener
 struct bells::Ticker
+struct block_seq::BlockSeq
 struct blocking::Condvar
 struct blocking::Mutex
 struct blocking::RwLock
