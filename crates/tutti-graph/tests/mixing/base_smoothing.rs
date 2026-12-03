@@ -11,8 +11,7 @@ use tutti_buffers::{ChannelLayout, Float};
 use tutti_graph::testing as common;
 use tutti_graph::{
     Cx, Editor, EventOutputPort, Executor, ForkByClone, ForkTarget, Io, Node, NodeKey, OutputPort,
-    ParamEvent, ParamIn, ParamInput, ParamNode, ParamRamp, ParamSet, Params, PortSource, Prepare,
-    Shape, Status, declare_params,
+    ParamEvent, ParamIn, ParamInput, ParamRamp, PortSource, Prepare, Shape, Status,
 };
 use tutti_rt::Param;
 use tutti_units::{Hz, ParamKey, Samples, UnitParam};
@@ -28,14 +27,28 @@ const OUT_N: usize = OUTPUTS as usize;
 /// A node with a smoothed `Cutoff` and a `Frequency` that lands whole.
 #[derive(Clone)]
 struct Knob {
-    smooth: Param<Hz>,
-    whole: Param<Hz>,
+    cells: KnobCells,
 }
 
-declare_params!([] Knob, n {
-    Cutoff => Hz = &n.smooth,
-    Frequency => Hz { whole } = &n.whole,
-});
+#[derive(Clone, Debug, tutti_graph::Params)]
+#[params(node = Knob, cells = KnobCells)]
+struct KnobConfig {
+    #[param(Cutoff, default = Hz::new(0.0))]
+    smooth: Hz,
+    #[param(Frequency, whole, default = Hz::new(0.0))]
+    whole: Hz,
+}
+
+impl Knob {
+    fn new(smooth: f64, whole: f64) -> Self {
+        let config = KnobConfig::new()
+            .smooth(Hz::new(smooth))
+            .whole(Hz::new(whole));
+        Self {
+            cells: KnobCells::from_config(&config),
+        }
+    }
+}
 
 impl<F: Float> Node<F> for Knob {
     fn shape(&self) -> Shape {
@@ -51,7 +64,10 @@ impl<F: Float> Node<F> for Knob {
             ParamInput::Smoothing { .. } => 1.0,
             ParamInput::Frames { .. } => 2.0,
         };
-        let (base_smooth, base_whole) = (self.smooth.load().get(), self.whole.load().get());
+        let (base_smooth, base_whole) = (
+            self.cells.smooth.load().get(),
+            self.cells.whole.load().get(),
+        );
         for (k, (p, base)) in [(smooth, base_smooth), (whole, base_whole)]
             .into_iter()
             .enumerate()
@@ -74,18 +90,6 @@ impl<F: Float> Node<F> for Knob {
     fn reset(&mut self) {}
     fn param_base(&self, k: usize) -> Option<f64> {
         self.declared_base(k)
-    }
-}
-
-impl<F: Float> ParamNode<F> for Knob {
-    fn param_set(&self) -> ParamSet {
-        self.declared_set()
-    }
-    fn fork_fresh(&self) -> Self {
-        let mut fork = self.clone();
-        fork.smooth.detach();
-        fork.whole.detach();
-        fork
     }
 }
 
@@ -150,16 +154,9 @@ impl<F: Float> Rig<F> {
     /// A knob at `smooth` and `whole`, a block of `block` frames.
     fn new(block: usize, smooth: f64, whole: f64) -> Self {
         let (mut ed, mut exec) = Editor::<F>::with_format(prepare(block));
-        let (s, w) = (Param::new(Hz::new(smooth)), Param::new(Hz::new(whole)));
-        let (smooth, whole) = (s.handle(), w.handle());
-        ed.insert(
-            KNOB,
-            "knob",
-            Params(Knob {
-                smooth: s,
-                whole: w,
-            }),
-        );
+        let knob = Knob::new(smooth, whole);
+        let (smooth, whole) = (knob.cells.smooth.handle(), knob.cells.whole.handle());
+        ed.insert(KNOB, "knob", knob);
         ed.wire_declared_outputs((0..OUTPUTS).map(|c| PortSource::Node(OutputPort::new(KNOB, c))))
             .unwrap();
         ed.commit().expect("commits");
@@ -448,10 +445,7 @@ fn a_crossfade_block_steps_its_params_once() {
     rig.ed
         .replace(
             KNOB,
-            Params(Knob {
-                smooth: Param::new(Hz::new(1.0)),
-                whole: Param::new(Hz::new(3.0)),
-            }),
+            Knob::new(1.0, 3.0),
             tutti_graph::Fade::new(Samples::new(n * 2)),
         )
         .expect("replaces");

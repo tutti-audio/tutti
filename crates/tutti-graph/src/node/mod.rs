@@ -25,6 +25,7 @@ pub(crate) mod declare;
 pub(crate) mod fork;
 pub(crate) mod instrument;
 pub(crate) mod io;
+pub(crate) mod live;
 pub(crate) mod param;
 pub(crate) mod param_event;
 pub(crate) mod play;
