@@ -35,8 +35,7 @@ pub(crate) fn has_ended(leader: u32) -> bool {
     )
 }
 
-// A loom build leaves the executor out (see `tutti-platform`), and this test with it.
-#[cfg(all(test, not(loom)))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::process::Stdio;

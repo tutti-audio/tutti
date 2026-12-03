@@ -1,9 +1,5 @@
 #![doc = include_str!("../README.md")]
 #![deny(clippy::undocumented_unsafe_blocks, clippy::missing_safety_doc)]
-#![allow(
-    clippy::disallowed_types,
-    reason = "layer 0, below tutti-rt: the process edge's watchers lock with std"
-)]
 //! The `unsafe` of Tutti's plugin process edge, each piece behind a safe call,
 //! so `tutti-plugin-ipc` and `tutti-plugin-server` forbid `unsafe`: it lives in
 //! one self-contained place behind a safe wrapper, as in the per-format `-ffi`
@@ -52,7 +48,8 @@
 //!   [`Watch`], [`Ready`]): the typed values `poll_wait` and `poll_now` take and
 //!   return, on every platform.
 //!
-//! It names no tutti crate.
+//! It names only `tutti-platform` (the clock, the executor) and `tutti-rt` (the header's
+//! atomic words).
 #![cfg_attr(
     test,
     allow(
@@ -83,8 +80,6 @@ mod spawn;
 mod wakeups;
 
 pub use exit::ExitWait;
-// A loom build leaves the executor out (see `tutti-platform`), and the host watch with it.
-#[cfg(not(loom))]
 pub use exit::{HOST_PID_ENV, Host, host_pid, watch_host, watch_spawner};
 pub use harden::protect_host_memory;
 pub use header::{Direction, RING_SLOTS, SLAB_HEADER_BYTES, SlabHeader, slot_for};

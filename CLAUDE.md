@@ -548,14 +548,14 @@ adapter is [tutti-audio/bevy-tutti](https://github.com/tutti-audio/bevy-tutti).
 (dev-dependencies may go anywhere); `cargo xtask check-layout` holds it:
 
 0. `tutti-platform`, `tutti-derive`
-1. `tutti-units`, `tutti-plugin-ipc-ffi`
+1. `tutti-units`
 2. `tutti-music`, `tutti-buffers`
 3. `tutti-ump`, `tutti-tempo`
 4. `tutti-alsa-ffi`, `tutti-coremidi-ffi`, `tutti-winmm-ffi`, `tutti-winmidi2-ffi`,
    `tutti-midi-protocol`, `tutti-midi-ci`, `tutti-curve`
 5. `tutti-rt`, `tutti-midi-device`
-6. `tutti-midi-network`, `tutti-graph`, `tutti-dsp`, `tutti-modulation`, `tutti-voicing`,
-   `tutti-sf2`
+6. `tutti-midi-network`, `tutti-plugin-ipc-ffi`, `tutti-graph`, `tutti-dsp`, `tutti-modulation`,
+   `tutti-voicing`, `tutti-sf2`
 7. `tutti-timeline`, `tutti-plugin-types`, `tutti-measure`, `tutti-codec`
 8. `tutti-engine`, `tutti-nodes`, `tutti-midi-runtime`, `tutti-midi-file`, `tutti-clap-ffi`,
    `tutti-vst3-ffi`, `tutti-au-ffi`, `tutti-vst2-ffi`, `tutti-plugin-db`, `tutti-plugin-ipc`

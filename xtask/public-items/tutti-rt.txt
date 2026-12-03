@@ -139,6 +139,9 @@ fn level_cell::LevelWriter::fold
 fn level_cell::level_cell
 fn mint::Mint::mint
 fn mint::Mint::new
+fn one_shot::OneShot::get
+fn one_shot::OneShot::new
+fn one_shot::OneShot::publish
 fn panic_guard::Fuse::is_blown
 fn panic_guard::Fuse::new
 fn panic_guard::Fuse::run
@@ -335,6 +338,7 @@ struct level_cell::LevelReader
 struct level_cell::LevelSpan
 struct level_cell::LevelWriter
 struct mint::Mint
+struct one_shot::OneShot
 struct panic_guard::Fuse
 struct panic_guard::PanicTally
 struct param::Param

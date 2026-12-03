@@ -3314,12 +3314,12 @@ dependencies = [
  "futures-lite",
  "getrandom",
  "libc",
- "loom",
  "memmap2",
  "rustix",
  "serde",
  "thiserror 2.0.21",
  "tutti-platform",
+ "tutti-rt",
  "windows-sys",
 ]
 

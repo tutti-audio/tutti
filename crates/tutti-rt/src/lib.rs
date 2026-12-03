@@ -27,6 +27,8 @@
 //!   `u32`s), so a reader never pairs one write's field with another's.
 //! - [`BlockSeq`] — the sequence word of a block one side writes in place and
 //!   another copies whole: a busy mark and the two fences of a sequence lock.
+//! - [`OneShot`] — a word a setup publishes once, after the stores it vouches for
+//!   (a shared header's magic).
 //! - [`SeqWriter`] / [`SeqReader`] — a sequence lock for a `Pod` value one
 //!   writer overwrites in place and any thread copies whole.
 //! - [`seq_slots()`] — an array of those, one slot per index, that one reader
@@ -199,6 +201,7 @@ mod id;
 mod job_gate;
 mod level_cell;
 mod mint;
+mod one_shot;
 mod panic_guard;
 mod param;
 mod pos_ring;
@@ -239,6 +242,7 @@ pub use handoff::{Handback, Handoff, Rt, handoff};
 pub use job_gate::JobGate;
 pub use level_cell::{LevelReader, LevelSpan, LevelWriter, level_cell};
 pub use mint::Mint;
+pub use one_shot::OneShot;
 pub use panic_guard::{Fuse, Fused, PanicTally};
 pub use param::{Param, ParamCell};
 pub use parker::{Parker, Unparker, parker};

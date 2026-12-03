@@ -3,7 +3,7 @@
 //!
 //! Layout is **mono-planar** — one contiguous region per channel, addressed by
 //! index — not interleaved, because the plugin ABIs it feeds are deinterleaved
-//! and the memcpy must stay a straight per-channel copy with no transpose. It is
+//! and the copy must stay a straight per-channel one with no transpose. It is
 //! a transport, not an edge (`tutti_buffers`' `Source`/`Sink`).
 //!
 //! # Why shared memory
@@ -15,7 +15,7 @@
 //!
 //! Instead both processes `mmap` the *same* RAM-backed file (`/dev/shm`
 //! on Linux, a temp file elsewhere), so the kernel maps the same physical pages
-//! into both and transfer is a plain `memcpy`.
+//! into both and transfer is a copy through relaxed atomics.
 //!
 //! # Synchronization lives here, not above
 //!
@@ -160,7 +160,7 @@ impl AudioSlab {
 
     // ---- Per-block reads: the hot path ----
     //
-    // Each is a bounds check plus a `memcpy` out of the mapped region, between
+    // Each is a bounds check plus a relaxed atomic copy out of the mapped region, between
     // two sequence loads: no syscall, no allocation, safe on the audio thread.
     // Writing is `SlabWriter`'s.
 
