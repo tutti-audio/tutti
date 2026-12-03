@@ -86,6 +86,9 @@ mod param_delivery_tests;
 mod fork_late_rate_tests;
 #[cfg(all(test, feature = "clap"))]
 mod real_stall_tests;
+// The plugin handle over a served plugin, against a hand-written mock server.
+#[cfg(test)]
+mod served_handle_tests;
 // `IpcController`'s two surfaces against the real plugin, which answers every
 // call (`tutti-plugin-ipc`'s mock server answers a few).
 #[cfg(all(test, feature = "clap"))]
@@ -619,7 +622,7 @@ impl<S> PluginClient<S> {
     /// subprocess's lifetime with the client, and the subprocess backend
     /// honors every capability, including the editor.
     pub fn handle(&self) -> PluginHandle {
-        let served = Arc::new(self.served.clone());
+        let served = self.served.clone();
         let pid = served.server_pid();
         let handle = PluginHandle::out_of_process(
             served,

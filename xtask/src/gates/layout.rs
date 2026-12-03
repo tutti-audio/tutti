@@ -235,6 +235,7 @@ const ONLY: &[(&str, &[&str])] = &[
         "tutti-plugin-host",
         &[
             "tutti-plugin-types",
+            "tutti-plugin-ipc",
             "tutti-buffers",
             "tutti-graph",
             "tutti-timeline",
@@ -791,10 +792,12 @@ pub(super) fn check(tree: &dyn Tree) -> Report {
     }
     // The process edge knows the wire's vocabulary and no plugin format, and no
     // format host knows it: a format is served through it, never built on it.
+    // `tutti-plugin-host` is the hosting handle, not a format host: its row names it.
     if by_name.contains_key("tutti-plugin-ipc") {
         for p in &pkgs {
             if p.name.starts_with("tutti-")
                 && p.name.ends_with("-host")
+                && p.name != "tutti-plugin-host"
                 && deps_of(&p.name, &all).contains("tutti-plugin-ipc")
             {
                 bad.push(format!(
@@ -1552,5 +1555,19 @@ mod tests {
         assert!(run(&v).findings.iter().any(|l| l.contains(
             "tutti-clap-host depends on tutti-plugin-ipc; a format host knows no hosting"
         )));
+        let mut v = base();
+        v.push(("crates/tutti-plugin-ipc", "tutti-plugin-ipc", ""));
+        v.push((
+            "crates/tutti-plugin-host",
+            "tutti-plugin-host",
+            "[dependencies]\ntutti-plugin-ipc = { path = \"x\" }\n",
+        ));
+        assert!(
+            !run(&v)
+                .findings
+                .iter()
+                .any(|l| l.contains("a format host knows no hosting")),
+            "the hosting handle is no format host"
+        );
     }
 }

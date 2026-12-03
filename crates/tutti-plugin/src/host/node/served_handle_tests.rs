@@ -1,25 +1,24 @@
 //! The plugin handle over a served plugin, against a hand-written mock
 //! `plugin-server` on the wire: what the handle's round-trips carry and how it
 //! answers a server that is silent, late or unsolicited. They live here because
-//! the wire is this crate's, and `tutti-plugin-host`, which holds the handle,
-//! names no hosting.
+//! the handle is `tutti-plugin-host`'s and the wire `tutti-plugin-ipc`'s, and
+//! this crate holds both.
 
-#[path = "../../tutti-plugin-host/tests/support/param_reads.rs"]
+#[path = "../../../tests/support/param_reads.rs"]
 mod param_reads;
 use param_reads::ParamReads as _;
-#[path = "../../tutti-plugin-host/tests/support/param_list.rs"]
+#[path = "../../../tests/support/param_list.rs"]
 mod param_list;
-use crate::AudioSlab;
-use crate::PluginBridge;
-use crate::SlabLayout;
-use crate::transport::broker_pair;
-use crate::{AudioRequest, ControlFrame, ControlReply, ControlRequest, Framed, News, Request};
-use crate::{IpcEvent, IpcThread};
+use super::mock_server::{no_editor, read_frame};
 use param_list::ParamList as _;
 use std::sync::Arc;
 use tutti_buffers::FloatWidth;
 use tutti_fixtures::main_thread;
 use tutti_plugin_host::PluginHandle;
+use tutti_plugin_ipc::{
+    AudioRequest, AudioSlab, ControlFrame, ControlReply, ControlRequest, IpcEvent, IpcThread, News,
+    PluginBridge, Request, SlabLayout, broker_pair,
+};
 use tutti_plugin_types::{
     ChannelLayout, Features, ParameterInfo, PluginBus, PluginDescriptor, PluginTail, PluginWiring,
     Samples,
@@ -30,31 +29,17 @@ use tutti_units::Normalized;
 use tutti_units::ParamId;
 use tutti_units::SampleRate;
 
-/// The editor loader of a plugin that has none to load: every load fails by name.
-fn no_editor(
-    _: tutti_plugin_types::MainThreadMarker,
-    _: &tutti_plugin_types::MainWorkHandle,
-    plugin: &tutti_plugin_types::PluginRef,
-    _: tutti_plugin_types::PluginFormat,
-) -> tutti_plugin_types::IpcResult<Box<dyn tutti_plugin_types::Editor>> {
-    Err(tutti_plugin_types::IpcError::LoadFailed {
-        path: Some(plugin.path().to_path_buf()),
-        stage: tutti_plugin_types::LoadStage::Opening,
-        reason: "no editor in these tests".into(),
-    })
-}
-
 /// A handle over `bridge` as a served plugin's control serves it, with a guard
 /// that owns no subprocess.
 fn handle_over(
     bridge: Arc<PluginBridge>,
-    slab: crate::SlabWriter,
-    replies: crate::Replies,
+    slab: tutti_plugin_ipc::SlabWriter,
+    replies: tutti_plugin_ipc::Replies,
     descriptor: PluginDescriptor,
     loaded: PluginWiring,
 ) -> PluginHandle {
-    let guard = Arc::new(crate::ProcessGuard::for_test());
-    let ipc = crate::Ipc::new(crate::IpcParts {
+    let guard = Arc::new(tutti_plugin_ipc::ProcessGuard::for_test());
+    let ipc = tutti_plugin_ipc::Ipc::new(tutti_plugin_ipc::IpcParts {
         bridge,
         guard,
         descriptor: descriptor.clone(),
@@ -70,7 +55,7 @@ fn handle_over(
         origin: None,
     });
     PluginHandle::out_of_process(
-        Arc::new(ipc.controller()),
+        ipc.controller(),
         Arc::new(NoLifecycle),
         descriptor,
         loaded,
@@ -101,24 +86,6 @@ fn eventually(what: &str, mut seen: impl FnMut() -> bool) {
         );
         std::thread::yield_now();
     }
-}
-
-/// Read a request from an interprocess socket (blocking).
-fn recv_host_msg<T: Framed>(stream: &interprocess::local_socket::Stream) -> T {
-    use std::io::Read;
-    let mut stream = stream;
-    let mut len_buf = [0u8; 4];
-    stream.read_exact(&mut len_buf).unwrap();
-    let len = u32::from_be_bytes(len_buf) as usize;
-    let mut buf = vec![0u8; len];
-    stream.read_exact(&mut buf).unwrap();
-    postcard::from_bytes(&buf).unwrap()
-}
-
-/// Send a reply to an interprocess socket (blocking).
-fn send_bridge_msg<T: Framed>(stream: &interprocess::local_socket::Stream, msg: &T) {
-    let mut stream = stream;
-    crate::write_frame(&mut stream, msg).unwrap();
 }
 
 /// What a scripted server says for a request: its answer, or news.
@@ -155,13 +122,11 @@ fn serve_lanes(
         .unwrap();
     std::thread::Builder::new()
         .name("mock-plugin-server".to_string())
-        .spawn(move || {
-            while std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                recv_host_msg::<AudioRequest>(&audio)
-            }))
-            .is_ok()
-            {}
-        })
+        .spawn(
+            move || {
+                while read_frame::<AudioRequest>(&audio).is_some() {}
+            },
+        )
         .unwrap()
 }
 
@@ -171,65 +136,12 @@ fn serve_lanes(
 fn handle_with_mock_server(
     respond: impl Fn(ControlRequest) -> Option<ControlReply> + Send + 'static,
 ) -> (PluginHandle, IpcThread, std::thread::JoinHandle<()>) {
-    let ((audio_stream, audio), (control_stream, control)) = (broker_pair(), broker_pair());
+    handle_with_mock_server_over(editor_wiring(), respond)
+}
 
-    // The test writes no audio: the slab is kept for the served plugin it builds.
-    let (slab, _handle) = AudioSlab::create(SlabLayout {
-        slots: crate::RING_SLOTS as u32,
-        samples_per_channel: 512,
-        format: FloatWidth::F32,
-        inputs: vec![ChannelLayout::STEREO],
-        outputs: vec![ChannelLayout::STEREO],
-    })
-    .unwrap();
-    let (bridge, bridge_thread, replies) = PluginBridge::new(
-        tutti_fixtures::executor(),
-        audio_stream,
-        control_stream,
-        tutti_plugin_types::PluginRef::file("test.vst3"),
-        tutti_plugin_types::PluginFormat::Vst3,
-        false,
-        Some(crate::EditorLoader::new(
-            no_editor,
-            tutti_fixtures::detached_work(),
-        )),
-        SampleRate::SR_48K,
-        Arc::new(crate::ServerWatch::new()),
-        tutti_plugin_types::Timeouts::default(),
-    )
-    .unwrap();
-
-    let respond = Mutex::new(respond);
-    let server_thread = serve_lanes(audio, control, move |stream| {
-        loop {
-            let msg = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                recv_host_msg::<Request>(stream)
-            })) {
-                Ok(msg) => msg,
-                Err(_) => break,
-            };
-            let response = (respond.lock())(msg.body);
-            if let Some(reply) = response
-                && std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    send_bridge_msg(stream, &ControlFrame::Reply { id: msg.id, reply })
-                }))
-                .is_err()
-            {
-                break;
-            }
-        }
-    });
-
-    let descriptor = PluginDescriptor {
-        name: "Test Plugin".into(),
-        vendor: String::new(),
-        version: tutti_plugin_types::PluginVersion::Absent,
-        class: PluginClass::Unknown,
-        editor: EditorPresence::Present,
-        measured: None,
-        widths: None,
-    };
-    let loaded = PluginWiring {
+/// The wiring the mock plugin loads with: stereo, an editor, no bypass of its own.
+fn editor_wiring() -> PluginWiring {
+    PluginWiring {
         inputs: vec![PluginBus::main(ChannelLayout::STEREO)],
         outputs: vec![PluginBus::main(ChannelLayout::STEREO)],
         latency_samples: Samples::ZERO,
@@ -237,16 +149,26 @@ fn handle_with_mock_server(
         features: Features::EDITOR,
         probed: Features::EDITOR,
         ..PluginWiring::default()
-    };
-    let plugin_handle = handle_over(bridge, slab, replies, descriptor, loaded);
+    }
+}
 
-    (plugin_handle, bridge_thread, server_thread)
+/// [`handle_with_mock_server`] for a plugin loaded as `loaded`.
+fn handle_with_mock_server_over(
+    loaded: PluginWiring,
+    respond: impl Fn(ControlRequest) -> Option<ControlReply> + Send + 'static,
+) -> (PluginHandle, IpcThread, std::thread::JoinHandle<()>) {
+    let (handle, _bridge, bridge_thread, server_thread) =
+        handle_with_scripted_server(loaded, move |request| {
+            respond(request).map(Say::from).into_iter().collect()
+        });
+    (handle, bridge_thread, server_thread)
 }
 
 /// Variant that (1) returns the `PluginBridge` so tests can install a
 /// listener, and (2) lets `respond` emit zero-or-more messages per
 /// request — which is what allows scripting trailing unsolicited events.
-fn handle_with_multi_reply_server(
+fn handle_with_scripted_server(
+    loaded: PluginWiring,
     respond: impl Fn(ControlRequest) -> Vec<Say> + Send + 'static,
 ) -> (
     PluginHandle,
@@ -258,7 +180,7 @@ fn handle_with_multi_reply_server(
 
     // The test writes no audio: the slab is kept for the served plugin it builds.
     let (slab, _handle) = AudioSlab::create(SlabLayout {
-        slots: crate::RING_SLOTS as u32,
+        slots: tutti_plugin_ipc::RING_SLOTS as u32,
         samples_per_channel: 512,
         format: FloatWidth::F32,
         inputs: vec![ChannelLayout::STEREO],
@@ -272,48 +194,31 @@ fn handle_with_multi_reply_server(
         tutti_plugin_types::PluginRef::file("test.vst3"),
         tutti_plugin_types::PluginFormat::Vst3,
         false,
-        Some(crate::EditorLoader::new(
+        Some(tutti_plugin_ipc::EditorLoader::new(
             no_editor,
             tutti_fixtures::detached_work(),
         )),
         SampleRate::SR_48K,
-        Arc::new(crate::ServerWatch::new()),
+        Arc::new(tutti_plugin_ipc::ServerWatch::new()),
         tutti_plugin_types::Timeouts::default(),
     )
     .unwrap();
 
     let respond = Mutex::new(respond);
     let server_thread = serve_lanes(audio, control, move |stream| {
-        loop {
-            let msg = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                recv_host_msg::<Request>(stream)
-            })) {
-                Ok(msg) => msg,
-                Err(_) => break,
-            };
+        while let Some(msg) = read_frame::<Request>(stream) {
             let replies = (respond.lock())(msg.body);
             for said in replies {
                 let (frame, object) = match said {
                     Say::Reply(reply) => (ControlFrame::Reply { id: msg.id, reply }, None),
                     Say::News(news) => (ControlFrame::News(news), None),
-                    Say::State(bytes) => {
-                        let object = tutti_plugin_ipc_ffi::Blob::create(&bytes).unwrap();
-                        let reply = ControlReply::StateReady {
-                            len: bytes.len() as u64,
-                            blob: object.wire(),
-                            pending: Vec::new(),
-                        };
-                        (ControlFrame::Reply { id: msg.id, reply }, Some(object))
+                    Say::State(bytes) => tutti_plugin_ipc::SavedState {
+                        bytes,
+                        pending: Vec::new(),
                     }
+                    .into_reply(msg.id),
                 };
-                if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    send_bridge_msg(stream, &frame);
-                    if let Some(object) = object {
-                        let _lease = object.send(crate::transport::connection(stream)).unwrap();
-                    }
-                }))
-                .is_err()
-                {
+                if tutti_plugin_ipc::send_reply(stream, (frame, object)).is_err() {
                     return;
                 }
             }
@@ -328,15 +233,6 @@ fn handle_with_multi_reply_server(
         editor: EditorPresence::Present,
         measured: None,
         widths: None,
-    };
-    let loaded = PluginWiring {
-        inputs: vec![PluginBus::main(ChannelLayout::STEREO)],
-        outputs: vec![PluginBus::main(ChannelLayout::STEREO)],
-        latency_samples: Samples::ZERO,
-        tail: PluginTail::Unknown,
-        features: Features::EDITOR,
-        probed: Features::EDITOR,
-        ..PluginWiring::default()
     };
     let plugin_handle = handle_over(Arc::clone(&bridge), slab, replies, descriptor, loaded);
 
@@ -355,7 +251,7 @@ fn trailing_unsolicited_events_dont_poison_next_reply() {
     let events_for_server = Arc::clone(&event_count);
 
     let (handle, bridge, _bridge_thread, _server_thread) =
-        handle_with_multi_reply_server(move |msg| match msg {
+        handle_with_scripted_server(editor_wiring(), move |msg| match msg {
             ControlRequest::GetParameterList => vec![
                 Say::from(ControlReply::ParameterList {
                     parameters: vec![ParameterInfo::new(ParamId::new(0), "Vol".to_string())],
@@ -452,7 +348,7 @@ fn trailing_unsolicited_events_dont_poison_next_reply() {
 #[test]
 fn a_tail_change_reaches_the_listener() {
     let (handle, bridge, _bridge_thread, _server_thread) =
-        handle_with_multi_reply_server(move |msg| match msg {
+        handle_with_scripted_server(editor_wiring(), move |msg| match msg {
             ControlRequest::GetParameterList => vec![
                 Say::from(ControlReply::ParameterList {
                     parameters: vec![ParameterInfo::new(ParamId::new(0), "Vol".to_string())],
@@ -500,14 +396,14 @@ fn a_tail_change_reaches_the_listener() {
 #[test]
 fn handle_save_state_roundtrip() {
     let (handle, _bridge, _bridge_handle, _server_thread) =
-        handle_with_multi_reply_server(|msg| match msg {
+        handle_with_scripted_server(editor_wiring(), |msg| match msg {
             ControlRequest::SaveState { .. } => vec![Say::State(vec![0xDE, 0xAD, 0xBE, 0xEF])],
             _ => Vec::new(),
         });
 
-    let state = crate::client::audio::waited_state(
-        handle.save_state(tutti_plugin_types::StateUse::Project),
-    );
+    let state =
+        futures_lite::future::block_on(handle.save_state(tutti_plugin_types::StateUse::Project))
+            .expect("the mock answered");
     assert_eq!(
         state.expect("mock answered").bytes,
         vec![0xDE, 0xAD, 0xBE, 0xEF]
@@ -660,4 +556,25 @@ fn handle_open_editor_errors_for_missing_plugin() {
             )
             .is_err()
     );
+}
+
+/// **A served plugin claims no property bypass: that write is lost and the read
+/// is `None`.** A bypass that is a parameter is the parameter write, which a
+/// plugin that listed no such parameter refuses.
+#[test]
+fn an_out_of_process_bypass_is_the_parameter_write_and_never_a_property() {
+    use tutti_plugin_types::{BypassWrite, OwnBypass};
+    for (site, written) in [
+        (OwnBypass::Parameter(ParamId::new(9)), BypassWrite::Refused),
+        (OwnBypass::Property, BypassWrite::Lost),
+    ] {
+        let loaded = PluginWiring {
+            own_bypass: Some(site),
+            ..editor_wiring()
+        };
+        let (handle, _bridge_handle, _server_thread) =
+            handle_with_mock_server_over(loaded, |_| None);
+        assert_eq!(handle.set_bypassed(true), written, "{site:?}");
+        assert_eq!(handle.bypassed(), None, "{site:?}");
+    }
 }

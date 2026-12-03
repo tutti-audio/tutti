@@ -12,9 +12,10 @@
 //! in-process node ([`PluginNode`], [`load_client`]) over any
 //! [`InProcess`](tutti_plugin_types::InProcess) format.
 //!
-//! It names no format host, no wire and no server: the process edge is
-//! `tutti-plugin-ipc`'s, and `tutti-plugin` puts an out-of-process plugin behind these
-//! types. Nothing here is a dependency of either.
+//! It names no format host and no server. It names the wire's controller
+//! (`tutti-plugin-ipc`'s `IpcController`) as the out-of-process arm of
+//! [`PluginHandle`], and `tutti-plugin` puts an out-of-process plugin behind
+//! these types.
 
 #![forbid(unsafe_code)]
 #![cfg_attr(

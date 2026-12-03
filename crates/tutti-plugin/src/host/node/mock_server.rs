@@ -92,7 +92,7 @@ fn layout() -> SlabLayout {
     }
 }
 
-fn no_editor(
+pub(super) fn no_editor(
     _: tutti_plugin_types::MainThreadMarker,
     _: &tutti_plugin_types::MainWorkHandle,
     plugin: &tutti_plugin_types::PluginRef,
@@ -106,7 +106,7 @@ fn no_editor(
 }
 
 /// A frame off the socket, whole, with its decoding. `None` at EOF.
-fn read_frame<T: Framed>(stream: &interprocess::local_socket::Stream) -> Option<T> {
+pub(super) fn read_frame<T: Framed>(stream: &interprocess::local_socket::Stream) -> Option<T> {
     use std::io::Read;
     let mut stream = stream;
     let mut len = [0u8; 4];
@@ -495,7 +495,7 @@ pub(super) struct ForkNode {
     /// What the pipeline waits on: armed while the node's graph is offline.
     pub(super) wait: Arc<tutti_plugin_ipc::OfflineWait>,
     /// The surface the app tells the plugin its render mode through.
-    pub(super) calls: Arc<dyn tutti_plugin_types::OutOfProcessCalls>,
+    pub(super) calls: tutti_plugin_ipc::IpcController,
 }
 
 pub(super) fn fork_node(rig: Rig, tempo: TempoReader, mode: tutti_graph::RenderMode) -> ForkNode {
@@ -504,7 +504,7 @@ pub(super) fn fork_node(rig: Rig, tempo: TempoReader, mode: tutti_graph::RenderM
     let prepare = Prepare::new(SR, MaxBlock::new(Samples::new(CHUNK)).expect("a block"));
     let descriptor = ipc.descriptor().clone();
     let wiring = ipc.loaded().clone();
-    let calls: Arc<dyn tutti_plugin_types::OutOfProcessCalls> = Arc::new(ipc.controller());
+    let calls = ipc.controller();
     let activation = ipc
         .activate_anywhere(prepare)
         .unwrap_or_else(|_| panic!("the served plugin activates"));

@@ -18,9 +18,10 @@ workspace = true
 [dependencies]
 # The editor's sizes, which name their unit (`dpi::Size`).
 dpi.workspace = true
-# The vocabulary, the graph, the transport and the value types. No `tutti-plugin-ipc`, no format
-# host, no `tutti-plugin`.
+# The vocabulary, the graph, the transport and the value types. No format host, no `tutti-plugin`.
 tutti-plugin-types = { version = "0.0.1", path = "../tutti-plugin-types" }
+# The served plugin's controller, which the handle's out-of-process arm calls.
+tutti-plugin-ipc = { version = "0.0.1", path = "../tutti-plugin-ipc" }
 tutti-graph = { version = "0.0.1", path = "../tutti-graph" }
 tutti-timeline = { version = "0.0.1", path = "../tutti-timeline" }
 tutti-tempo = { version = "0.0.1", path = "../tutti-tempo" }
