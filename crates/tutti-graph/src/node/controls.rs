@@ -27,10 +27,10 @@
 //!
 //! Each param is one cell: the knob. The node reads it once per block, and
 //! the host's [`set`](ParamSet::set) is its one writer, and it refuses a value
-//! the param's unit refuses. A modulation lane
-//! does not write it (it sends `knob + Σ offsets` into the param's event
-//! port instead), so the cell holds what the user set, and a fork of the
-//! node starts from it ([`ParamFork`]) without a second, "authored" copy.
+//! the param's unit refuses. A modulation lane does not write it (it sends
+//! `knob + Σ offsets` into the param's event port instead), so the cell holds
+//! what the user set, and a fork of the node starts from it ([`ParamFork`])
+//! without a second, "authored" copy.
 
 use std::any::{Any, TypeId};
 use std::sync::Arc;
@@ -87,7 +87,7 @@ impl DeclaredUnit {
     }
 
     /// Whether the unit accepts `cell` as a write: what [`ParamSet::set`] asks.
-    fn accepts(self, cell: f64) -> bool {
+    pub(crate) fn accepts(self, cell: f64) -> bool {
         (self.accepts)(cell)
     }
 }

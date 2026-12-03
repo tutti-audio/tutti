@@ -562,10 +562,7 @@ mod tests {
             drive_block(f, &[blocks.next().expect("a block of the tone")]).remove(0)
         };
         next(&mut f);
-        f.param_set()
-            .cell(UnitParam::Cutoff)
-            .unwrap()
-            .store(f64::NAN, std::sync::atomic::Ordering::Release);
+        crate::testing::write_cell(&f.param_set(), UnitParam::Cutoff, f64::NAN);
         let held = next(&mut f);
         assert!(held.iter().all(|s| s.is_finite()), "a NaN alone");
         assert_eq!(f.param_set().set(UnitParam::Q, 3.0), Ok(()));

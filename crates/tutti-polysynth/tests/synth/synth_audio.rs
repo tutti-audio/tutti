@@ -439,10 +439,11 @@ fn a_non_finite_master_volume_write_leaves_the_synth_at_its_volume() {
         let before = render(&mut synth, 40);
         // A host writes the cell through the synth's `ParamSet`, which stores
         // what it is given.
-        tutti_graph::ParamNode::param_set(&*synth)
-            .cell(tutti_units::UnitParam::Volume)
-            .expect("addressed")
-            .store(bad, std::sync::atomic::Ordering::Release);
+        tutti_nodes::testing::write_cell(
+            &tutti_graph::ParamNode::param_set(&*synth),
+            tutti_units::UnitParam::Volume,
+            bad,
+        );
         let held = render(&mut synth, 40);
         assert!(
             held.iter().all(|s| s.is_finite()),

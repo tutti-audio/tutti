@@ -799,12 +799,8 @@ mod tests {
             RATE_44K,
         );
         let set = lim.param_set();
-        set.cell(UnitParam::Ceiling)
-            .expect("addressed")
-            .store(f64::NAN, std::sync::atomic::Ordering::Release);
-        set.cell(UnitParam::Threshold)
-            .expect("addressed")
-            .store(f64::NAN, std::sync::atomic::Ordering::Release);
+        crate::testing::write_cell(&set, UnitParam::Ceiling, f64::NAN);
+        crate::testing::write_cell(&set, UnitParam::Threshold, f64::NAN);
         let limit = sample_gain(Db::new(-6.0));
         let mut out = [0.0f32; 2];
         // 5 ms is 220 frames: 6 000 is 27 time constants, the envelope has settled.

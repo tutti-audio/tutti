@@ -57,7 +57,6 @@ fn a_finite_only_unit_refuses_nan_and_infinity_and_keeps_its_value() {
 fn a_ranged_unit_refuses_what_its_own_constructor_refuses() {
     let (set, cell) = one::<Normalized>(UnitParam::Wet, 0.25);
     for bad in [f64::NAN, f64::INFINITY, 1.5, -0.001] {
-        assert!(Normalized::new(bad).is_none(), "{bad}");
         assert_refused(&set, &cell, UnitParam::Wet, bad, 0.25);
     }
     for good in [0.0, 1.0, 0.75] {

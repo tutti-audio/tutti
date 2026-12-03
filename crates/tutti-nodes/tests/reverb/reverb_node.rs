@@ -481,12 +481,8 @@ fn a_non_finite_cell_write_is_ignored() {
     let set = hostile.node.param_set();
     for (i, chunk) in x.chunks(BLOCK).enumerate() {
         if i == 1 {
-            set.cell(UnitParam::RoomSize)
-                .expect("addressed")
-                .store(f64::NAN, std::sync::atomic::Ordering::Release);
-            set.cell(UnitParam::Damping)
-                .expect("addressed")
-                .store(f64::INFINITY, std::sync::atomic::Ordering::Release);
+            tutti_nodes::testing::write_cell(&set, UnitParam::RoomSize, f64::NAN);
+            tutti_nodes::testing::write_cell(&set, UnitParam::Damping, f64::INFINITY);
         }
         assert_eq!(
             hostile.block(chunk, &[]).audio,

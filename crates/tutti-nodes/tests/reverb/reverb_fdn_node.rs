@@ -578,9 +578,7 @@ fn a_non_finite_write_is_ignored() {
     for (i, chunk) in noise(4, 8_192).chunks(BLOCK).enumerate() {
         if i == 3 {
             for addr in set.params().collect::<Vec<_>>() {
-                set.cell(addr)
-                    .expect("addressed")
-                    .store(f64::NAN, std::sync::atomic::Ordering::Release);
+                tutti_nodes::testing::write_cell(&set, addr, f64::NAN);
             }
         }
         assert_eq!(

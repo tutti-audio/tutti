@@ -198,10 +198,7 @@ fn vbap_every_bed_under_hostile_cells_and_signals_is_allocation_free_finite_and_
                     rig.feed(k, Some(&signal));
                 } else {
                     rig.feed(k, None);
-                    controls
-                        .cell(param)
-                        .expect("addressed")
-                        .store(f64::from(pick(k)), std::sync::atomic::Ordering::Release);
+                    tutti_nodes::testing::write_cell(&controls, param, f64::from(pick(k)));
                 }
             }
             let len = BLOCKS[step % BLOCKS.len()];
@@ -223,9 +220,10 @@ fn vbap_every_bed_under_hostile_cells_and_signals_is_allocation_free_finite_and_
         // The fork, moved by cells, under the same window.
         for step in 0..200usize {
             for (k, &param) in params.iter().enumerate() {
-                fork_controls.cell(param).expect("addressed").store(
+                tutti_nodes::testing::write_cell(
+                    &fork_controls,
+                    param,
                     f64::from(HOSTILE[(step + k * 5) % HOSTILE.len()]),
-                    std::sync::atomic::Ordering::Release,
                 );
             }
             let len = BLOCKS[step % BLOCKS.len()];

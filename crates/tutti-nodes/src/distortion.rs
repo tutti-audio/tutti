@@ -407,10 +407,7 @@ mod tests {
         let mut n = hard_clip(1, 2.0);
         let x = vec![0.25f32; 64];
         for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
-            n.param_set()
-                .cell(UnitParam::Drive)
-                .expect("addressed")
-                .store(f64::from(bad), std::sync::atomic::Ordering::Release);
+            crate::testing::write_cell(&n.param_set(), UnitParam::Drive, f64::from(bad));
             let out = drive_block(&mut n, &[&x]);
             assert!(out[0].iter().all(|&y| y == 0.5), "written {bad}");
             let fed = vec![bad; 64];

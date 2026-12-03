@@ -1,7 +1,6 @@
 use super::*;
 use crate::test_support::{RATE, mean, prepared, render_chunked, render_f64, sine};
 use core::f64::consts::PI;
-use std::sync::atomic::Ordering;
 use tutti_fixtures::signal::amplitude_at;
 use tutti_graph::contract::{Direct, drive};
 use tutti_units::UnitAddr;
@@ -44,9 +43,7 @@ impl Ctl {
     /// straight into the row's cell, the way a value `ParamSet::set` refuses
     /// (NaN, an infinity) can still arrive.
     fn put(&self, kind: UnitParam, index: u8, v: f32) {
-        let cell = self.set.cell(UnitAddr::new(kind, index));
-        let cell = cell.unwrap_or_else(|| panic!("{kind:?} {index}"));
-        cell.store(f64::from(v), Ordering::Release);
+        crate::testing::write_cell(&self.set, UnitAddr::new(kind, index), f64::from(v));
     }
 
     fn set_crossover(&self, i: usize, hz: Hz) {

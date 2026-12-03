@@ -158,17 +158,20 @@ fn the_ladder_corners_are_allocation_free_with_every_control_moving() {
                         rig.feed(1, Some(&signal(shape, 0.0, 1.0, 9.0)));
                         rig.feed(2, Some(&signal(shape, 0.0, 1e30, 1e30)));
                         let peak = walk(&mut rig, SR, 240, usize::from(width), |i| {
-                            set.cell(UnitParam::Cutoff).expect("addressed").store(
+                            tutti_nodes::testing::write_cell(
+                                &set,
+                                UnitParam::Cutoff,
                                 f64::from(CUTOFFS[i % CUTOFFS.len()]),
-                                std::sync::atomic::Ordering::Release,
                             );
-                            set.cell(UnitParam::Q).expect("addressed").store(
+                            tutti_nodes::testing::write_cell(
+                                &set,
+                                UnitParam::Q,
                                 f64::from(RESONANCES[i % RESONANCES.len()]),
-                                std::sync::atomic::Ordering::Release,
                             );
-                            set.cell(UnitParam::Drive).expect("addressed").store(
+                            tutti_nodes::testing::write_cell(
+                                &set,
+                                UnitParam::Drive,
                                 f64::from(DRIVES[i % DRIVES.len()]),
-                                std::sync::atomic::Ordering::Release,
                             );
                         });
                         let peak = peak.unwrap_or_else(|| {
@@ -278,9 +281,10 @@ fn the_ladder_with_the_cutoff_anywhere_is_finite_and_within_the_stage_bound() {
                 rig.feed(1, Some(&signal(shape, 0.0, 1.0, 9.0)));
                 rig.feed(2, Some(&signal(shape, 0.0, 1e30, 1e30)));
                 let peak = walk(&mut rig, rate, 240, 2, |i| {
-                    set.cell(UnitParam::Cutoff).expect("addressed").store(
+                    tutti_nodes::testing::write_cell(
+                        &set,
+                        UnitParam::Cutoff,
                         f64::from(hz(FRACTIONS[i % FRACTIONS.len()])),
-                        std::sync::atomic::Ordering::Release,
                     );
                     assert_eq!(
                         set.set(UnitParam::Q, if i % 2 == 0 { 1.0 } else { 0.0 }),
@@ -408,9 +412,11 @@ fn the_crossover_corners_are_allocation_free_with_every_split_moving() {
                 let peak = walk(&mut rig, SR, 240, outs, |i| {
                     for k in 0..bands - 1 {
                         let hz = SPLITS[(i + 3 * k) % SPLITS.len()];
-                        set.cell(UnitAddr::new(UnitParam::Cutoff, k as u8))
-                            .expect("addressed")
-                            .store(f64::from(hz), std::sync::atomic::Ordering::Release);
+                        tutti_nodes::testing::write_cell(
+                            &set,
+                            UnitAddr::new(UnitParam::Cutoff, k as u8),
+                            f64::from(hz),
+                        );
                     }
                 })
                 .unwrap_or_else(|| {
@@ -464,18 +470,16 @@ fn the_crossover_at_held_extreme_splits_stays_within_the_models_l1_bound() {
             let peak = walk(&mut rig, SR, 240, 6, |i| {
                 // A write the node holds at the last good value, or one that lands on the
                 // same clamp: the design does not move.
-                cells
-                    .cell(UnitAddr::new(UnitParam::Cutoff, 0))
-                    .expect("addressed")
-                    .store(
-                        // A param word is an `f32`.
-                        if i % 2 == 0 {
-                            f64::from(NAN)
-                        } else {
-                            f64::from(set[0] as f32)
-                        },
-                        std::sync::atomic::Ordering::Release,
-                    );
+                tutti_nodes::testing::write_cell(
+                    &cells,
+                    UnitAddr::new(UnitParam::Cutoff, 0),
+                    // A param word is an `f32`.
+                    if i % 2 == 0 {
+                        f64::from(NAN)
+                    } else {
+                        f64::from(set[0] as f32)
+                    },
+                );
             })
             .unwrap_or_else(|| panic!("{set:?} signals {shape}: not finite"));
             assert!(

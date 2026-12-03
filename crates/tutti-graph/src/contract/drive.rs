@@ -1,5 +1,7 @@
 //! A node called by hand, one block at a time, with no graph around it.
 
+use std::sync::atomic::Ordering;
+
 use tutti_buffers::MaxBlock;
 use tutti_buffers::{Float, Planes};
 use tutti_rt::CappedVec;
@@ -366,34 +368,56 @@ pub fn assert_param_fork<N: ParamNode + Clone>(node: N) {
     let live = fork.params().clone();
     let params: Vec<UnitAddr> = live.params().collect();
     assert!(!params.is_empty(), "a ParamNode with no params");
-    // Three distinct values per param, away from anything a constructor
-    // picks, inside `0..1` so every unit accepts them (a `Normalized` holds
-    // `0..=1`, a `Bipolar` `-1..=1`). Each is an `f32` figure, which an `f32`
-    // unit's cell holds whole.
-    let slots = params.len() as f32 + 1.0;
-    let set = |i: usize| f64::from((i as f32 + 1.0) / slots);
-    let moved = |i: usize| f64::from((i as f32 + 1.0) / (2.0 * slots));
-    let written_to_fork = |i: usize| f64::from((i as f32 + 1.0) / (4.0 * slots));
+    // A distinct value per param, away from anything a constructor picks.
+    // Each is an `f32` figure, which an `f32` unit's cell holds whole.
+    // `set` refuses what the param's unit refuses, so the figure goes through
+    // `set` where the unit accepts it. Where it does not (a `Normalized`
+    // holds `0..=1`), the nearest figure the unit accepts goes through `set`
+    // and the figure itself through the cell. The moved value and the fork's
+    // value always go through the cell, whatever the unit holds.
+    let first = |i: usize| f64::from(0.37f32 + i as f32 * 0.11);
+    let moved = |i: usize| f64::from(0.37f32 + i as f32 * 0.11 + 7.0);
+    let nearest = |p: UnitAddr, target: f64| {
+        let unit = live.unit(p).expect("a param of the set has a unit");
+        [-1.0, 0.0, 0.5, 1.0]
+            .into_iter()
+            .filter(|&v| unit.accepts(v))
+            .min_by(|a: &f64, b: &f64| (a - target).abs().total_cmp(&(b - target).abs()))
+            .unwrap_or_else(|| panic!("{p:?}: a unit that accepts none of -1, 0, 0.5, 1"))
+    };
     for (i, &p) in params.iter().enumerate() {
-        assert_eq!(live.set(p, set(i)), Ok(()));
+        if live.unit(p).is_some_and(|u| u.accepts(first(i))) {
+            assert_eq!(live.set(p, first(i)), Ok(()));
+        } else {
+            assert_eq!(live.set(p, nearest(p, first(i))), Ok(()));
+            live.cell(p)
+                .expect("a param of the set has a cell")
+                .store(first(i), Ordering::Release);
+        }
     }
     let forked = fork.fork_node();
     let fresh = forked.param_set();
     for (i, &p) in params.iter().enumerate() {
         assert_eq!(
             fresh.get(p),
-            Some(set(i)),
+            Some(first(i)),
             "{p:?}: a fork starts from the value set, not the constructor's"
         );
     }
     for (i, &p) in params.iter().enumerate() {
-        assert_eq!(live.set(p, moved(i)), Ok(()));
+        assert_eq!(live.set(p, nearest(p, 0.5)), Ok(()));
+        live.cell(p)
+            .expect("a param of the set has a cell")
+            .store(moved(i), Ordering::Release);
         assert_eq!(
             fresh.get(p),
-            Some(set(i)),
+            Some(first(i)),
             "{p:?}: a live write reached the fork (a cell fork_fresh did not detach)"
         );
-        assert_eq!(fresh.set(p, written_to_fork(i)), Ok(()));
+        fresh
+            .cell(p)
+            .expect("a param of the set has a cell")
+            .store(-1.0, Ordering::Release);
         assert_eq!(
             live.get(p),
             Some(moved(i)),

@@ -445,10 +445,7 @@ mod tests {
         let mut out = [0.0f32];
         let key = 10f32.powf(-32.0 / 20.0);
         for (ratio, want_db) in [(f64::INFINITY, -60.0f32), (2.0, -12.0), (4.0, -36.0)] {
-            node.param_set()
-                .cell(UnitParam::Ratio)
-                .expect("addressed")
-                .store(ratio, std::sync::atomic::Ordering::Release);
+            crate::testing::write_cell(&node.param_set(), UnitParam::Ratio, ratio);
             for _ in 0..2000 {
                 tick(&mut node, &[0.5, key], &mut out);
             }
@@ -759,10 +756,7 @@ mod tests {
     #[test]
     fn a_nan_write_keeps_the_last_threshold() {
         let mut node = prepared_at(gate(-20.0, 0.0, 0.0, 0.0), RATE_44K);
-        node.param_set()
-            .cell(UnitParam::Threshold)
-            .expect("addressed")
-            .store(f64::NAN, std::sync::atomic::Ordering::Release);
+        crate::testing::write_cell(&node.param_set(), UnitParam::Threshold, f64::NAN);
         let mut out = [0.0f32];
         for _ in 0..40 {
             tick(&mut node, &[1.0, 0.5], &mut out);

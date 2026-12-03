@@ -322,8 +322,8 @@ impl<F: SamplerFloat> VoiceNodeControls<F> {
     ///
     /// # Panics
     ///
-    /// Never for a voice's own controls: the node declares `Volume`, and a
-    /// finite gain is a value its unit accepts.
+    /// Never for a voice's own controls (`clippy::missing_panics_doc` asks
+    /// for the section over the `expect`).
     pub fn set_gain(&self, gain: Amplitude) -> Result<(), GainError> {
         GainError::check(gain)?;
         self.params

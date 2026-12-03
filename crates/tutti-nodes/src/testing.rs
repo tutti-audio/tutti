@@ -56,7 +56,7 @@ use tutti_graph::{
 };
 use tutti_units::{
     Amplitude, Azimuth, Elevation, Hz, Phase, PhaseIncrement, PhaseStep, RunningPhase, SampleRate,
-    UnitParam,
+    UnitAddr, UnitParam,
 };
 
 /// Aims a panner at `azimuth` and `elevation` through its [`ParamSet`]: the
@@ -75,6 +75,21 @@ pub fn aim(params: &ParamSet, azimuth: Azimuth, elevation: Elevation) {
         let cell = params.cell(param).expect("a panner addresses its bearing");
         cell.store(value, Ordering::Release);
     }
+}
+
+/// Writes `value` into `param`'s cell, where `ParamSet::set` would refuse it
+/// (NaN, an infinity, a figure its unit's range excludes): the cell is how a
+/// modulation lane or a plugin host delivers a hostile value to a node.
+///
+/// # Panics
+///
+/// If `params` has no cell at `param`.
+pub fn write_cell(params: &ParamSet, param: impl Into<UnitAddr>, value: f64) {
+    let param = param.into();
+    let cell = params
+        .cell(param)
+        .unwrap_or_else(|| panic!("the node addresses {param:?}"));
+    cell.store(value, Ordering::Release);
 }
 
 /// Each stimulus node is its own [`IntoNode`]: forkable by clone, as none
