@@ -158,7 +158,7 @@ pub enum ScheduleError {
     #[error("{} commands outstanding", COMMAND_CAPACITY)]
     Backpressure,
     /// The editor is poisoned (see
-    /// [`CommitError::Poisoned`](crate::CommitError::Poisoned)).
+    /// [`NotEditable::Poisoned`](crate::NotEditable::Poisoned)).
     #[error("the editor is poisoned; build a new pair")]
     Poisoned,
     /// A cancel named a command this editor never issued: one from another

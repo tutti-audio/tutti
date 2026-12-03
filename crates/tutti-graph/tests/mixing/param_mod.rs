@@ -913,7 +913,7 @@ fn a_fade_keeps_the_params_it_declares() {
     assert!(
         matches!(
             ed.replace(NodeKey(PROBE), Unforkable(CutoffOnly), fade),
-            Err(tutti_graph::CommitError::FadeShape { .. })
+            Err(tutti_graph::ReplaceError::FadeShape { .. })
         ),
         "a unit declaring other params cannot fade in"
     );
