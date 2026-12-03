@@ -1,4 +1,4 @@
-//! Takes (design 030 section 5), rendered with no device: a session on a
+//! Takes, rendered with no device: a session on a
 //! `ManualStreamDriver`, its input fed by the test's own capture in lockstep
 //! with the blocks it renders, so the sample the graph plays at frame `F` is
 //! the one the test pushed at index `F`.

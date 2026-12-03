@@ -400,7 +400,7 @@ pub struct BusWire;
 
 /// An event edge: an [`EventOutputPort`] into an [`EventInputPort`]. Events merge by
 /// offset at the sink, the graph ordering ties by source, and an event edge is
-/// **never faded**: a note-off is a message, not a level (doc 030, section 4),
+/// **never faded**: a note-off is a message, not a level,
 /// so [`Connection::unfaded`] and [`Disconnection::unfaded`] change nothing here.
 #[derive(Clone, Copy, Debug)]
 pub struct EventWire;

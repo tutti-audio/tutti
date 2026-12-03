@@ -1,4 +1,4 @@
-//! Declicked wiring (doc 030 section 4): a wire a patch declares fades in over
+//! Declicked wiring: a wire a patch declares fades in over
 //! `DECLICK`, and a wire it leaves out and the edges of a removed node fade out
 //! over the same span, leaving the plan when the fade has ended. A wire
 //! declared `.unfaded()` opts out, in and out.

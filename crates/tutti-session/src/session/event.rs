@@ -183,7 +183,7 @@ pub enum SessionEvent<K = &'static str> {
     /// 4 s by default) of [`crate::PhaseCx::now`], likely a key no node is ever bound to,
     /// once per stretch it stays unresolved.
     Modulation(crate::ModProblem<K>),
-    /// A MIDI event of the session's, by area (design 030, convention 1):
+    /// A MIDI event of the session's, by area:
     /// a device came or went, a held input or the output was lost, a
     /// negotiation settled, the device watch ended, or events were dropped.
     /// See [`MidiEvent`](crate::MidiEvent).

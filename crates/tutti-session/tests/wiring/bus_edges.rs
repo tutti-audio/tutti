@@ -1,5 +1,4 @@
-//! The session's bus edges (doc 013, "Buses and coercion between declared
-//! layouts", B2): the bus wires a patch declares, and what a bus edge does to
+//! The session's bus edges: the bus wires a patch declares, and what a bus edge does to
 //! the sum its sink holds.
 //!
 //! Every figure is analytic: constants of exactly representable values, so
@@ -139,7 +138,7 @@ fn declaring_and_leaving_out_a_bus_wire_round_trips() {
     );
 }
 
-/// **A bus edge fades per lane** (doc 030 section 4): both lanes of the fold
+/// **A bus edge fades per lane**: both lanes of the fold
 /// rise from 0 to their weight along the smootherstep over `DECLICK`, 240 frames
 /// (the fifth 64-frame block is at the weight), and leaving the wire out fades
 /// them out again.
@@ -268,7 +267,7 @@ fn a_removed_node_takes_its_bus_edges() {
 }
 
 // ---------------------------------------------------------------------------
-// The main output as a bus sink (doc 013, "Buses", B4).
+// The main output as a bus sink.
 // ---------------------------------------------------------------------------
 
 fn smpte(n: u16) -> ChannelTopology {
