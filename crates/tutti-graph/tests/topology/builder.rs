@@ -239,7 +239,7 @@ mod net_rule {
 /// `Editor::insert` and the wiring calls — gives equal specs, equal plans and a
 /// bit-identical render. It covers every kind of wiring the builder writes:
 /// a main input, a node-to-node edge, a feedback edge, a main output
-/// fed by `set_output` and one by `connect_output`, and an event edge.
+/// fed by `connect_output`, and an event edge.
 #[test]
 fn builder_builds_what_a_hand_written_spec_builds() {
     let pre = prepare(64);
@@ -624,12 +624,11 @@ fn every_writer_normalises_silence_to_the_empty_set() {
 }
 
 /// `connect`, `connect_input`, `connect_output` and `feedback` **add** a source
-/// to a port's set (the graph sums it) and `set_source`, `set_sources` and
-/// `set_output` replace it; `disconnect_from` removes one. Figures: a `Width`
+/// to a port's set (the graph sums it) and `set_sources` replaces it. Figures: a `Width`
 /// node's output `c` is `c + 1` plus its inputs, so `one` is 1, `two`'s port 1
 /// is 2, and `sink` reads `1 + (sum of what feeds it)`.
 #[test]
-fn connect_adds_and_set_source_replaces() {
+fn connect_adds_and_set_sources_replaces() {
     // A fresh graph per check: `one` (key 0), `two` (1), `sink` (2).
     let scene = || {
         let mut g = GraphBuilder::new(ChannelLayout::EMPTY, ChannelLayout::MONO);
