@@ -1,5 +1,5 @@
-//! Modulation lanes on an in-process VST2 plugin's parameters: a plugin target is a lane on the plugin's event input, its knob
-//! its own, started at the plugin's value and moved by the plugin's GUI.
+//! Modulation lanes on an in-process VST2 plugin's parameters: a plugin
+//! target is a lane on the plugin's event input, its knob its own, started at the plugin's value and moved by the plugin's GUI.
 //!
 //! The plugin is the reference VST2 probe, in process.
 

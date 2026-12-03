@@ -106,8 +106,8 @@ fn a_removed_node_and_a_bad_mix_are_refused() {
 }
 
 /// **A swap the commit refuses leaves the last plan sounding, and setting the
-/// node's mix or mode back lets the next commit through**. A node at a mix of one half, or bypassed, redeclared
-/// as one with no pass: the commit is refused (`CommitError::Unplaced`), so the
+/// node's mix or mode back lets the next commit through**. A node at a mix
+/// of one half, or bypassed, redeclared as one with no pass: the commit is refused (`CommitError::Unplaced`), so the
 /// old node's figure goes on (`A/2 * 0.5 + A * 0.5`, or `A`), and once the host sets the mix to WET or the mode to Active the next
 /// update commits and the new node is heard alone (`A / 4`).
 #[test]
