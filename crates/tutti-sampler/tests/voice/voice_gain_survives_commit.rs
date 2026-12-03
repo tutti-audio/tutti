@@ -154,11 +154,7 @@ fn a_non_finite_gain_write_leaves_the_voice_at_its_gain() {
         let (mut s, _, voice) = solo_voice();
         assert_eq!(voice.params().set(UnitParam::Volume, 0.25), Ok(()));
         assert!(all_at(&block(&mut s), 0.25));
-        voice
-            .params()
-            .cell(UnitParam::Volume)
-            .expect("addressed")
-            .store(f64::from(bad), std::sync::atomic::Ordering::Release);
+        tutti_nodes::testing::write_cell(voice.params(), UnitParam::Volume, f64::from(bad));
         let held = block(&mut s);
         assert!(all_at(&held, 0.25), "gain = {bad}: got {:?}", &held[..4]);
         assert_eq!(voice.params().set(UnitParam::Volume, 0.5), Ok(()));

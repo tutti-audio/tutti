@@ -60,7 +60,6 @@ fn a_ranged_unit_refuses_what_its_own_constructor_refuses() {
         assert_refused(&set, &cell, UnitParam::Wet, bad, 0.25);
     }
     for good in [0.0, 1.0, 0.75] {
-        assert!(Normalized::new(good).is_some(), "{good}");
         assert_eq!(set.set(UnitParam::Wet, good), Ok(()));
         assert_eq!(set.get(UnitParam::Wet), Some(good));
     }

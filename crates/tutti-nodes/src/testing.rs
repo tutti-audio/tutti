@@ -68,13 +68,8 @@ use tutti_units::{
 ///
 /// If `params` has no `Azimuth` or `Elevation` cell.
 pub fn aim(params: &ParamSet, azimuth: Azimuth, elevation: Elevation) {
-    for (param, value) in [
-        (UnitParam::Azimuth, azimuth.get()),
-        (UnitParam::Elevation, elevation.get()),
-    ] {
-        let cell = params.cell(param).expect("a panner addresses its bearing");
-        cell.store(value, Ordering::Release);
-    }
+    write_cell(params, UnitParam::Azimuth, azimuth.get());
+    write_cell(params, UnitParam::Elevation, elevation.get());
 }
 
 /// Writes `value` into `param`'s cell, where `ParamSet::set` would refuse it

@@ -319,17 +319,11 @@ impl<F: SamplerFloat> VoiceNodeControls<F> {
     ///
     /// [`GainError::NotFinite`] for a NaN or infinite gain; the voice keeps the
     /// gain it had.
-    ///
-    /// # Panics
-    ///
-    /// Never for a voice's own controls (`clippy::missing_panics_doc` asks
-    /// for the section over the `expect`).
     pub fn set_gain(&self, gain: Amplitude) -> Result<(), GainError> {
         GainError::check(gain)?;
         self.params
             .set(UnitParam::Volume, gain.get())
-            .expect("a finite gain is accepted by the node's declared Volume");
-        Ok(())
+            .map_err(|_| GainError::NotFinite)
     }
 
     /// The voice's gain, as last set.
