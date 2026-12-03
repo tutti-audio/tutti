@@ -575,7 +575,7 @@ impl PluginClient<Bound> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::mock_server::PARAMS;
+    use super::super::mock_server::{PARAMS, flushed_writes, flushes};
     use super::super::mock_server::{
         PRESET, STATE, Said, decode_held, rig, rig_control_held, rig_control_stalling, tempo,
     };
@@ -851,48 +851,6 @@ mod tests {
             wired.source.capture(RenderMode::Realtime),
             Err(PluginForkError::SaveState(StateError::PluginCrashed))
         ));
-    }
-
-    /// The writes the live mock plugin was last sent in a flush, by parameter.
-    fn flushed_writes(record: &super::super::mock_server::Record) -> Vec<(ParamId, f64)> {
-        let record = record.lock();
-        let Some(super::super::mock_server::Said::Audio(
-            tutti_plugin_ipc::AudioRequest::ApplyParameters { param_changes, .. },
-        )) = record.iter().rev().find(|said| {
-            matches!(
-                said,
-                super::super::mock_server::Said::Audio(
-                    tutti_plugin_ipc::AudioRequest::ApplyParameters { .. }
-                )
-            )
-        })
-        else {
-            return Vec::new();
-        };
-        let mut sent: Vec<_> = param_changes
-            .queues
-            .iter()
-            .filter_map(|queue| Some((queue.param_id, queue.points.last()?.value.get())))
-            .collect();
-        sent.sort_by_key(|(id, _)| *id);
-        sent
-    }
-
-    /// How many flush requests (`ApplyParameters`) the mock server was sent,
-    /// whether or not they carried writes.
-    fn flushes(record: &super::super::mock_server::Record) -> usize {
-        record
-            .lock()
-            .iter()
-            .filter(|said| {
-                matches!(
-                    said,
-                    super::super::mock_server::Said::Audio(
-                        tutti_plugin_ipc::AudioRequest::ApplyParameters { .. }
-                    )
-                )
-            })
-            .count()
     }
 
     /// Sets up the hold's scenario over `rig`, whose server holds the current

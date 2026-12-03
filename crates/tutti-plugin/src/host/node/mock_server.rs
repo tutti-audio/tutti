@@ -92,7 +92,7 @@ fn layout() -> SlabLayout {
     }
 }
 
-fn no_editor(
+pub(super) fn no_editor(
     _: tutti_plugin_types::MainThreadMarker,
     _: &tutti_plugin_types::MainWorkHandle,
     plugin: &tutti_plugin_types::PluginRef,
@@ -106,7 +106,7 @@ fn no_editor(
 }
 
 /// A frame off the socket, whole, with its decoding. `None` at EOF.
-fn read_frame<T: Framed>(stream: &interprocess::local_socket::Stream) -> Option<T> {
+pub(super) fn read_frame<T: Framed>(stream: &interprocess::local_socket::Stream) -> Option<T> {
     use std::io::Read;
     let mut stream = stream;
     let mut len = [0u8; 4];
@@ -335,6 +335,35 @@ pub(super) fn rig_control_held(release: std::sync::mpsc::Receiver<()>) -> Rig {
     build(None, Some(release), tutti_plugin_types::Timeouts::default())
 }
 
+/// The writes the live mock plugin was last sent in a flush, by parameter.
+pub(super) fn flushed_writes(record: &Record) -> Vec<(ParamId, f64)> {
+    let record = record.lock();
+    let Some(Said::Audio(AudioRequest::ApplyParameters { param_changes, .. })) = record
+        .iter()
+        .rev()
+        .find(|said| matches!(said, Said::Audio(AudioRequest::ApplyParameters { .. })))
+    else {
+        return Vec::new();
+    };
+    let mut sent: Vec<_> = param_changes
+        .queues
+        .iter()
+        .filter_map(|queue| Some((queue.param_id, queue.points.last()?.value.get())))
+        .collect();
+    sent.sort_by_key(|(id, _)| *id);
+    sent
+}
+
+/// How many flush requests (`ApplyParameters`) the mock server was sent,
+/// whether or not they carried writes.
+pub(super) fn flushes(record: &Record) -> usize {
+    record
+        .lock()
+        .iter()
+        .filter(|said| matches!(said, Said::Audio(AudioRequest::ApplyParameters { .. })))
+        .count()
+}
+
 /// The parameters the mock plugin lists.
 fn listed() -> Vec<ParameterInfo> {
     PARAMS
@@ -495,7 +524,7 @@ pub(super) struct ForkNode {
     /// What the pipeline waits on: armed while the node's graph is offline.
     pub(super) wait: Arc<tutti_plugin_ipc::OfflineWait>,
     /// The surface the app tells the plugin its render mode through.
-    pub(super) calls: Arc<dyn tutti_plugin_types::OutOfProcessCalls>,
+    pub(super) calls: tutti_plugin_ipc::IpcController,
 }
 
 pub(super) fn fork_node(rig: Rig, tempo: TempoReader, mode: tutti_graph::RenderMode) -> ForkNode {
@@ -504,7 +533,7 @@ pub(super) fn fork_node(rig: Rig, tempo: TempoReader, mode: tutti_graph::RenderM
     let prepare = Prepare::new(SR, MaxBlock::new(Samples::new(CHUNK)).expect("a block"));
     let descriptor = ipc.descriptor().clone();
     let wiring = ipc.loaded().clone();
-    let calls: Arc<dyn tutti_plugin_types::OutOfProcessCalls> = Arc::new(ipc.controller());
+    let calls = ipc.controller();
     let activation = ipc
         .activate_anywhere(prepare)
         .unwrap_or_else(|_| panic!("the served plugin activates"));

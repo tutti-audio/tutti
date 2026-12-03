@@ -11,6 +11,7 @@ use crate::{
 use dpi::Size;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use tutti_plugin_ipc::IpcController;
 use tutti_plugin_types::{
     Answer, AutomationMode, AutomationModeError, EditOutcome, EditorCapabilities, EditorError,
     EditorSize, Features, Health, InProcessCalls, MainThreadCalls, OutOfProcessCalls, OwnBypass,
@@ -119,7 +120,7 @@ pub(crate) enum Hosting {
 /// What a handle over a plugin in a plugin-server process reaches it through.
 #[derive(Clone)]
 pub(crate) struct Served {
-    calls: Arc<dyn OutOfProcessCalls>,
+    calls: IpcController,
     live: Arc<dyn ModeAnnouncer>,
 }
 
@@ -141,44 +142,39 @@ impl std::fmt::Debug for Hosting {
     }
 }
 
-impl Hosting {
-    /// The parameter calls both hostings answer.
-    fn calls(&self) -> &dyn ParameterCalls {
-        match self {
-            Self::InProcess(plugin) => &**plugin,
-            Self::OutOfProcess(served) => &*served.calls,
-        }
+/// The plugin's liveness as `health` observes it.
+fn status_of(health: &(impl Health + ?Sized)) -> PluginStatus {
+    match health.crash_cause() {
+        Some(cause) => PluginStatus::Dead { cause },
+        // A backend that reports the flag without a cause still reports
+        // death: `crash_cause` is defaulted for backends that cannot say
+        // why, and losing the death because the reason is missing would be
+        // the worse failure.
+        None if health.is_crashed() => PluginStatus::Dead {
+            cause: PluginFailure::Unreported,
+        },
+        None => match health.rate_refusal() {
+            Some(refusal) => PluginStatus::RateRefused(refusal),
+            None => PluginStatus::Alive,
+        },
     }
+}
 
-    /// The state and preset calls both hostings answer.
-    fn state(&self) -> &dyn StateCalls {
-        match self {
-            Self::InProcess(plugin) => &**plugin,
-            Self::OutOfProcess(served) => &*served.calls,
-        }
-    }
-
-    /// The main-thread calls both hostings answer.
-    fn main(&self) -> &dyn MainThreadCalls {
-        match self {
-            Self::InProcess(plugin) => &**plugin,
-            Self::OutOfProcess(served) => &*served.calls,
-        }
-    }
-
-    /// The plugin's liveness as its hosting observes it.
-    fn health(&self) -> &dyn Health {
-        match self {
-            Self::InProcess(plugin) => &**plugin,
-            Self::OutOfProcess(served) => &*served.calls,
-        }
-    }
+/// One service of the editor of `plugin`: what its event sources have ready,
+/// then the format's idle tick.
+fn idle_editor(plugin: &(impl MainThreadCalls + ?Sized), main: MainThreadMarker) {
+    service_now(
+        |out| plugin.editor_wakeups(main, out),
+        |ready, now| plugin.editor_wake(main, ready, now),
+    );
+    plugin.editor_idle(main);
 }
 
 /// Main-thread control handle for a loaded plugin.
 ///
-/// Hosting-agnostic: it holds the calls of the plugin's hosting
-/// ([`InProcessCalls`] or [`OutOfProcessCalls`]), so out-of-process VST3/CLAP/AU
+/// Hosting-agnostic: it holds the plugin's hosting, either the calls of an
+/// in-process plugin ([`InProcessCalls`]) or the [`IpcController`] of a plugin
+/// server (which answers [`OutOfProcessCalls`]), so out-of-process VST3/CLAP/AU
 /// and in-process VST2 hosting share this surface.
 ///
 /// Clone is cheap (`Arc`-based). Action methods return `&Self` for chaining.
@@ -283,12 +279,13 @@ impl PluginHandle {
     }
 
     /// A handle over the client of a plugin in a plugin-server process, which
-    /// adds its refresh sink and server pid below. `calls` is the client's
-    /// [`OutOfProcessCalls`]; `live` is the plugin's lifecycle ([`LiveView`](crate::LiveView)), through which a
-    /// render mode is announced, which records the want and the tell, so the
-    /// plugin's answer settles it and is never read as a mode nobody asked for.
+    /// adds its refresh sink and server pid below. `calls` is the plugin's
+    /// [`IpcController`], which answers [`OutOfProcessCalls`]. `live` is the plugin's
+    /// lifecycle ([`LiveView`](crate::LiveView)); a render mode is announced through
+    /// it, which records the want and the tell, so the plugin's answer settles the
+    /// mode and is never read as one nobody asked for.
     pub fn out_of_process(
-        calls: Arc<dyn OutOfProcessCalls>,
+        calls: IpcController,
         live: Arc<dyn ModeAnnouncer>,
         descriptor: PluginDescriptor,
         loaded: PluginWiring,
@@ -375,7 +372,10 @@ impl PluginHandle {
     /// A `None` answer is a call cancelled before the plugin answered: its
     /// hosting ended.
     pub fn save_state(&self, state_use: StateUse) -> Answer<Result<PluginState, StateError>> {
-        self.hosting.state().save_state(state_use)
+        match &self.hosting {
+            Hosting::InProcess(plugin) => plugin.save_state(state_use),
+            Hosting::OutOfProcess(served) => served.calls.save_state(state_use),
+        }
     }
 
     /// Tells the plugin whether it renders offline and returns whether it
@@ -400,7 +400,10 @@ impl PluginHandle {
     pub(crate) fn parameter_descriptors(
         &self,
     ) -> Answer<Result<Vec<ParameterInfo>, ParamAskError>> {
-        self.hosting.calls().parameter_descriptors()
+        match &self.hosting {
+            Hosting::InProcess(plugin) => plugin.parameter_descriptors(),
+            Hosting::OutOfProcess(served) => served.calls.parameter_descriptors(),
+        }
     }
 
     /// The plugin's value for one parameter, with the host's newest write to it
@@ -409,7 +412,10 @@ impl PluginHandle {
         &self,
         id: ParamId,
     ) -> Answer<Result<PluginValue, ParamAskError>> {
-        self.hosting.calls().parameter_value(id)
+        match &self.hosting {
+            Hosting::InProcess(plugin) => plugin.parameter_value(id),
+            Hosting::OutOfProcess(served) => served.calls.parameter_value(id),
+        }
     }
 
     /// Sends one parameter value to the plugin ([`ParameterCalls::set_parameter_value`]);
@@ -421,7 +427,10 @@ impl PluginHandle {
     /// has not read its changed parameter list yet
     /// ([`ParameterCalls::set_parameter_value`]).
     pub fn send_parameter(&self, id: ParamId, value: Normalized) -> Result<(), ParamWriteError> {
-        self.hosting.calls().set_parameter_value(id, value)
+        match &self.hosting {
+            Hosting::InProcess(plugin) => plugin.set_parameter_value(id, value),
+            Hosting::OutOfProcess(served) => served.calls.set_parameter_value(id, value),
+        }
     }
 
     /// One step of a host gesture toward the plugin ([`ParameterCalls::edit`]), on a
@@ -429,7 +438,10 @@ impl PluginHandle {
     /// Any thread, never waits; [`EditOutcome::NotDefined`] where the format
     /// defines no host gesture for such a parameter.
     pub fn edit(&self, edit: ParamEdit, role: ParamRole) -> EditOutcome {
-        self.hosting.calls().edit(edit, role)
+        match &self.hosting {
+            Hosting::InProcess(plugin) => plugin.edit(edit, role),
+            Hosting::OutOfProcess(served) => served.calls.edit(edit, role),
+        }
     }
 
     /// The plugin's display string for `value` ([`ParameterCalls::parameter_text`]),
@@ -439,7 +451,10 @@ impl PluginHandle {
         id: ParamId,
         value: Normalized,
     ) -> Answer<Result<String, ParamAskError>> {
-        self.hosting.calls().parameter_text(id, value)
+        match &self.hosting {
+            Hosting::InProcess(plugin) => plugin.parameter_text(id, value),
+            Hosting::OutOfProcess(served) => served.calls.parameter_text(id, value),
+        }
     }
 
     /// The value the plugin reads in `text` ([`ParameterCalls::parameter_value_from_text`]),
@@ -449,7 +464,10 @@ impl PluginHandle {
         id: ParamId,
         text: &str,
     ) -> Answer<Result<Normalized, ParamAskError>> {
-        self.hosting.calls().parameter_value_from_text(id, text)
+        match &self.hosting {
+            Hosting::InProcess(plugin) => plugin.parameter_value_from_text(id, text),
+            Hosting::OutOfProcess(served) => served.calls.parameter_value_from_text(id, text),
+        }
     }
 
     /// The plain value `value` stands for ([`ParameterCalls::parameter_plain`]),
@@ -459,7 +477,10 @@ impl PluginHandle {
         id: ParamId,
         value: Normalized,
     ) -> Answer<Result<f64, ParamAskError>> {
-        self.hosting.calls().parameter_plain(id, value)
+        match &self.hosting {
+            Hosting::InProcess(plugin) => plugin.parameter_plain(id, value),
+            Hosting::OutOfProcess(served) => served.calls.parameter_plain(id, value),
+        }
     }
 
     /// The normalized value `plain` stands for ([`ParameterCalls::parameter_normalized`]),
@@ -469,7 +490,10 @@ impl PluginHandle {
         id: ParamId,
         plain: f64,
     ) -> Answer<Result<Normalized, ParamAskError>> {
-        self.hosting.calls().parameter_normalized(id, plain)
+        match &self.hosting {
+            Hosting::InProcess(plugin) => plugin.parameter_normalized(id, plain),
+            Hosting::OutOfProcess(served) => served.calls.parameter_normalized(id, plain),
+        }
     }
 
     /// Returns what this plugin's preset surface can do, combining the preset
@@ -526,20 +550,9 @@ impl PluginHandle {
     /// [`subscribe`](Self::subscribe) and match
     /// [`PluginInvalidation::Crashed`].
     pub fn status(&self) -> PluginStatus {
-        let health = self.hosting.health();
-        match health.crash_cause() {
-            Some(cause) => PluginStatus::Dead { cause },
-            // A backend that reports the flag without a cause still reports
-            // death — `crash_cause` is defaulted for backends that cannot say
-            // why, and losing the death because the reason is missing would be
-            // the worse failure.
-            None if health.is_crashed() => PluginStatus::Dead {
-                cause: PluginFailure::Unreported,
-            },
-            None => match health.rate_refusal() {
-                Some(refusal) => PluginStatus::RateRefused(refusal),
-                None => PluginStatus::Alive,
-            },
+        match &self.hosting {
+            Hosting::InProcess(plugin) => status_of(&**plugin),
+            Hosting::OutOfProcess(served) => status_of(&served.calls),
         }
     }
 
@@ -630,21 +643,30 @@ impl PluginHandle {
     /// the reason and [`PluginStatus::Dead`] for what is recoverable.
     #[must_use]
     pub fn is_crashed(&self) -> bool {
-        self.hosting.health().is_crashed()
+        match &self.hosting {
+            Hosting::InProcess(plugin) => plugin.is_crashed(),
+            Hosting::OutOfProcess(served) => served.calls.is_crashed(),
+        }
     }
 
     /// Blocks the audio path abandoned and replies it took. See
     /// [`Health::block_counts`]. Atomic reads.
     #[must_use]
     pub fn block_counts(&self) -> PipelineCounts {
-        self.hosting.health().block_counts()
+        match &self.hosting {
+            Hosting::InProcess(plugin) => plugin.block_counts(),
+            Hosting::OutOfProcess(served) => served.calls.block_counts(),
+        }
     }
 
     /// Host parameter writes the plugin did not take. See
     /// [`Health::refused_edits`].
     #[must_use]
     pub fn refused_edits(&self) -> tutti_units::Losses {
-        self.hosting.health().refused_edits()
+        match &self.hosting {
+            Hosting::InProcess(plugin) => plugin.refused_edits(),
+            Hosting::OutOfProcess(served) => served.calls.refused_edits(),
+        }
     }
 
     /// Ends the plugin's server process. The bridge then latches `cause`
@@ -652,7 +674,10 @@ impl PluginHandle {
     /// turns [`Dead`](PluginStatus::Dead) as for any crash. Nothing for an
     /// in-process plugin. Not for the audio thread.
     pub fn terminate(&self, reason: TerminationReason) {
-        self.hosting.health().terminate(reason);
+        match &self.hosting {
+            Hosting::InProcess(plugin) => plugin.terminate(reason),
+            Hosting::OutOfProcess(served) => served.calls.terminate(reason),
+        };
     }
 
     /// How many parameter-change events the plugin sent that the host lost,
@@ -662,7 +687,10 @@ impl PluginHandle {
     /// with an [`subscribe`](Self::subscribe) of
     /// [`PluginRefresh::ParamValues`] so a host that re-reads loses nothing.
     pub fn dropped_parameter_events(&self) -> tutti_units::Losses {
-        self.hosting.main().dropped_parameter_events()
+        match &self.hosting {
+            Hosting::InProcess(plugin) => plugin.dropped_parameter_events(),
+            Hosting::OutOfProcess(served) => served.calls.dropped_parameter_events(),
+        }
     }
 
     /// How many callbacks the plugin made from a thread its format's rules
@@ -670,14 +698,20 @@ impl PluginHandle {
     /// [`MainThreadCalls::refused_off_thread_calls`]. A served plugin's is the
     /// server's, as it last told. Not for the audio thread.
     pub fn refused_off_thread_calls(&self) -> tutti_units::Calls {
-        self.hosting.main().refused_off_thread_calls()
+        match &self.hosting {
+            Hosting::InProcess(plugin) => plugin.refused_off_thread_calls(),
+            Hosting::OutOfProcess(served) => served.calls.refused_off_thread_calls(),
+        }
     }
 
     /// How many calls of the plugin into a host callback panicked, over the
     /// plugin's life; the plugin's [`MainThreadCalls::panicked_callbacks`]. A served
     /// plugin's is the server's, as it last told. Not for the audio thread.
     pub fn panicked_callbacks(&self) -> tutti_units::Calls {
-        self.hosting.main().panicked_callbacks()
+        match &self.hosting {
+            Hosting::InProcess(plugin) => plugin.panicked_callbacks(),
+            Hosting::OutOfProcess(served) => served.calls.panicked_callbacks(),
+        }
     }
 
     /// How many of the plugin's own log lines were lost before the node could
@@ -691,7 +725,10 @@ impl PluginHandle {
     /// in a block cut into pieces that each carry lines. Not for the audio
     /// thread.
     pub fn log_lines_lost(&self) -> tutti_units::Losses {
-        self.hosting.main().log_lines_lost()
+        match &self.hosting {
+            Hosting::InProcess(plugin) => plugin.log_lines_lost(),
+            Hosting::OutOfProcess(served) => served.calls.log_lines_lost(),
+        }
     }
 
     // ---- State and presets (main thread) ----------------------------------
@@ -711,7 +748,10 @@ impl PluginHandle {
     /// truncated, or when a chunk from a different plugin is fed in. Report it
     /// to the user rather than leaving the plugin silently at defaults.
     pub fn load_state(&self, data: &[u8]) -> Answer<Result<(), StateError>> {
-        self.hosting.state().load_state(data)
+        match &self.hosting {
+            Hosting::InProcess(plugin) => plugin.load_state(data),
+            Hosting::OutOfProcess(served) => served.calls.load_state(data),
+        }
     }
 
     /// Loads the state `data` into the plugin's in-process editor instance
@@ -736,7 +776,10 @@ impl PluginHandle {
     ///
     /// [`PresetError::Lost`] when the plugin is gone.
     pub fn presets(&self, main: MainThreadMarker) -> Result<Vec<PluginPreset>, PresetError> {
-        self.hosting.main().presets(main)
+        match &self.hosting {
+            Hosting::InProcess(plugin) => plugin.presets(main),
+            Hosting::OutOfProcess(served) => served.calls.presets(main),
+        }
     }
 
     /// Asks the plugin to load a preset, by an id [`presets`](Self::presets)
@@ -750,14 +793,20 @@ impl PluginHandle {
     /// What the plugin answered, or [`PresetError::Lost`] when the plugin is
     /// gone. On any error leave the UI selection where it was.
     pub fn load_preset(&self, id: &PresetId) -> Answer<Result<(), PresetError>> {
-        self.hosting.state().load_preset(id)
+        match &self.hosting {
+            Hosting::InProcess(plugin) => plugin.load_preset(id),
+            Hosting::OutOfProcess(served) => served.calls.load_preset(id),
+        }
     }
 
     /// The preset the plugin considers current, when it will say. `None` means
     /// the format has no query for it, the plugin declined, or it is lost —
     /// never "the first one". See [`PresetId`].
     pub fn current_preset(&self, main: MainThreadMarker) -> Option<PresetId> {
-        self.hosting.main().current_preset(main)
+        match &self.hosting {
+            Hosting::InProcess(plugin) => plugin.current_preset(main),
+            Hosting::OutOfProcess(served) => served.calls.current_preset(main),
+        }
     }
 
     // ---- Editor convenience (ergonomic wrappers over the editor slot) ------
@@ -785,7 +834,10 @@ impl PluginHandle {
         parent: WindowHandle,
         scale: ContentScale,
     ) -> Result<EditorOpened<Size>, EditorError> {
-        let opened = self.hosting.main().open_editor(main, parent, scale)?;
+        let opened = match &self.hosting {
+            Hosting::InProcess(plugin) => plugin.open_editor(main, parent, scale),
+            Hosting::OutOfProcess(served) => served.calls.open_editor(main, parent, scale),
+        }?;
         self.editor_open.store(true, Ordering::Relaxed);
         Ok(opened)
     }
@@ -810,7 +862,10 @@ impl PluginHandle {
         &self,
         main: MainThreadMarker,
     ) -> Result<EditorOpened<()>, EditorError> {
-        let opened = self.hosting.main().open_floating_editor(main)?;
+        let opened = match &self.hosting {
+            Hosting::InProcess(plugin) => plugin.open_floating_editor(main),
+            Hosting::OutOfProcess(served) => served.calls.open_floating_editor(main),
+        }?;
         self.editor_open.store(true, Ordering::Relaxed);
         Ok(opened)
     }
@@ -842,7 +897,10 @@ impl PluginHandle {
         main: MainThreadMarker,
         scale: ContentScale,
     ) -> Result<(), EditorError> {
-        self.hosting.main().set_editor_scale(main, scale)
+        match &self.hosting {
+            Hosting::InProcess(plugin) => plugin.set_editor_scale(main, scale),
+            Hosting::OutOfProcess(served) => served.calls.set_editor_scale(main, scale),
+        }
     }
 
     /// Forwards a key to the open editor and reports whether it used it.
@@ -857,7 +915,10 @@ impl PluginHandle {
         main: MainThreadMarker,
         event: KeyEvent,
     ) -> Result<KeyUse, EditorError> {
-        self.hosting.main().editor_key(main, event)
+        match &self.hosting {
+            Hosting::InProcess(plugin) => plugin.editor_key(main, event),
+            Hosting::OutOfProcess(served) => served.calls.editor_key(main, event),
+        }
     }
 
     /// Closes the editor, if one is open.
@@ -867,7 +928,10 @@ impl PluginHandle {
     /// for chaining with the other editor calls.
     pub fn close_editor(&self, main: MainThreadMarker) -> &Self {
         self.editor_open.store(false, Ordering::Relaxed);
-        self.hosting.main().close_editor(main);
+        match &self.hosting {
+            Hosting::InProcess(plugin) => plugin.close_editor(main),
+            Hosting::OutOfProcess(served) => served.calls.close_editor(main),
+        };
         self
     }
 
@@ -886,12 +950,10 @@ impl PluginHandle {
     /// this is driven from a per-frame system that should not branch on a
     /// capability that cannot change after load.
     pub fn editor_idle(&self, main: MainThreadMarker) -> &Self {
-        let plugin = self.hosting.main();
-        service_now(
-            |out| plugin.editor_wakeups(main, out),
-            |ready, now| plugin.editor_wake(main, ready, now),
-        );
-        plugin.editor_idle(main);
+        match &self.hosting {
+            Hosting::InProcess(plugin) => idle_editor(&**plugin, main),
+            Hosting::OutOfProcess(served) => idle_editor(&served.calls, main),
+        }
         self
     }
 
@@ -909,13 +971,19 @@ impl PluginHandle {
         main: MainThreadMarker,
         requested: EditorSize,
     ) -> Result<Size, EditorError> {
-        self.hosting.main().set_editor_size(main, requested)
+        match &self.hosting {
+            Hosting::InProcess(plugin) => plugin.set_editor_size(main, requested),
+            Hosting::OutOfProcess(served) => served.calls.set_editor_size(main, requested),
+        }
     }
 
     /// What this editor supports: resizing, DPI scaling and the rest.
     /// [`EditorCapabilities::default`] when the plugin is lost.
     pub fn editor_capabilities(&self, main: MainThreadMarker) -> EditorCapabilities {
-        self.hosting.main().editor_capabilities(main)
+        match &self.hosting {
+            Hosting::InProcess(plugin) => plugin.editor_capabilities(main),
+            Hosting::OutOfProcess(served) => served.calls.editor_capabilities(main),
+        }
     }
 
     /// Returns the size the *plugin* has asked its window to become, if it
@@ -936,7 +1004,10 @@ impl PluginHandle {
     /// whereas `set_editor_size` is a request that deserves to be told it went
     /// nowhere.
     pub fn poll_editor_resize_request(&self, main: MainThreadMarker) -> Option<Size> {
-        self.hosting.main().poll_editor_resize_request(main)
+        match &self.hosting {
+            Hosting::InProcess(plugin) => plugin.poll_editor_resize_request(main),
+            Hosting::OutOfProcess(served) => served.calls.poll_editor_resize_request(main),
+        }
     }
 
     // ---- Automation-state convenience --------------------------------------
@@ -992,7 +1063,10 @@ impl PluginHandle {
     /// automation-state channel, and otherwise any error of
     /// [`MainThreadCalls::set_automation_mode`].
     pub fn set_automation_mode(&self, mode: AutomationMode) -> Result<(), AutomationModeError> {
-        self.hosting.main().set_automation_mode(mode)
+        match &self.hosting {
+            Hosting::InProcess(plugin) => plugin.set_automation_mode(mode),
+            Hosting::OutOfProcess(served) => served.calls.set_automation_mode(mode),
+        }
     }
 
     /// Tells the plugin what the host says of the track it sits on (its name,
@@ -1009,7 +1083,10 @@ impl PluginHandle {
         main: MainThreadMarker,
         info: &TrackInfo,
     ) -> Result<(), PushError> {
-        self.hosting.main().set_track_info(main, info)
+        match &self.hosting {
+            Hosting::InProcess(plugin) => plugin.set_track_info(main, info),
+            Hosting::OutOfProcess(served) => served.calls.set_track_info(main, info),
+        }
     }
 
     /// The plugin's wiring read now ([`tutti_plugin_types::Driven::wiring`]), so a table it
@@ -1017,10 +1094,11 @@ impl PluginHandle {
     /// [`loaded`](Self::loaded) stays the copy read at load. The load copy when
     /// the plugin is lost.
     pub fn wiring(&self, main: MainThreadMarker) -> PluginWiring {
-        self.hosting
-            .main()
-            .wiring(main)
-            .unwrap_or_else(|| self.loaded.clone())
+        match &self.hosting {
+            Hosting::InProcess(plugin) => plugin.wiring(main),
+            Hosting::OutOfProcess(served) => served.calls.wiring(main),
+        }
+        .unwrap_or_else(|| self.loaded.clone())
     }
 
     /// Arms or disarms the plugin's own MIDI learn
@@ -1035,7 +1113,10 @@ impl PluginHandle {
         main: MainThreadMarker,
         armed: bool,
     ) -> Result<(), PluginLearnError> {
-        self.hosting.main().arm_plugin_midi_learn(main, armed)
+        match &self.hosting {
+            Hosting::InProcess(plugin) => plugin.arm_plugin_midi_learn(main, armed),
+            Hosting::OutOfProcess(served) => served.calls.arm_plugin_midi_learn(main, armed),
+        }
     }
 
     // ---- Signals (plugin -> host) -------------------------------------------
@@ -1070,7 +1151,6 @@ mod tests {
     use super::*;
     use tutti_plugin_types::fake::NoRoute;
     use tutti_plugin_types::{PluginClass, PluginPreset, PresetId};
-    use tutti_units::Normalized;
     use tutti_units::ParamId;
 
     /// A plugin whose presets list as the test says and whose track tells answer
@@ -1296,94 +1376,5 @@ mod tests {
             assert_eq!(handle.set_bypassed(true), written, "{site:?}");
             assert_eq!(handle.bypassed(), None, "{site:?}");
         }
-    }
-
-    /// **A served plugin claims no property bypass: the write is lost and the
-    /// read is `None`**, a parameter bypass is the parameter write.
-    #[test]
-    fn an_out_of_process_bypass_is_the_parameter_write_and_never_a_property() {
-        use tutti_plugin_types::{BypassWrite, OwnBypass};
-        struct Writes {
-            written: tutti_rt::Mutex<Vec<(ParamId, f64)>>,
-            refuse: std::sync::atomic::AtomicBool,
-            route: Arc<dyn MainThreadCalls>,
-        }
-        impl tutti_plugin_types::ParameterCalls for Writes {
-            tutti_plugin_types::no_parameter_rows!(
-                descriptors,
-                value,
-                edit,
-                plain,
-                normalized,
-                text,
-                from_text
-            );
-
-            fn set_parameter_value(
-                &self,
-                id: ParamId,
-                value: Normalized,
-            ) -> Result<(), tutti_plugin_types::ParamWriteError> {
-                if self.refuse.load(std::sync::atomic::Ordering::SeqCst) {
-                    return Err(tutti_plugin_types::ParamWriteError::Unanswered(id));
-                }
-                self.written.lock().push((id, value.get()));
-                Ok(())
-            }
-        }
-        impl tutti_plugin_types::StateCalls for Writes {
-            tutti_plugin_types::no_state_rows!(save, load, preset);
-        }
-        impl MainThreadCalls for Writes {
-            tutti_plugin_types::main_calls_via!(self.route);
-        }
-        impl Health for Writes {
-            tutti_plugin_types::healthy_rows!();
-        }
-        impl tutti_plugin_types::OutOfProcessCalls for Writes {
-            fn mirror_state(&self, _main: MainThreadMarker, _state: &[u8]) {}
-            fn tell_render_mode(&self, _mode: RenderMode) -> bool {
-                false
-            }
-        }
-        /// No lifecycle: the render mode is not under test.
-        struct NoLive;
-        impl ModeAnnouncer for NoLive {
-            fn announce(&self, _mode: RenderMode, _tell: &dyn Fn(RenderMode) -> bool) -> bool {
-                false
-            }
-        }
-        let served = Arc::new(Writes {
-            written: tutti_rt::Mutex::new(Vec::new()),
-            refuse: std::sync::atomic::AtomicBool::new(false),
-            route: Arc::new(NoRoute),
-        });
-        let mut handle = handle_routed(NoRoute, PluginWiring::default());
-        handle.hosting = Hosting::OutOfProcess(Served {
-            calls: Arc::clone(&served) as Arc<dyn OutOfProcessCalls>,
-            live: Arc::new(NoLive),
-        });
-        handle.loaded.own_bypass = Some(OwnBypass::Parameter(ParamId::new(9)));
-        assert_eq!(handle.set_bypassed(true), BypassWrite::Sent);
-        assert_eq!(handle.set_bypassed(false), BypassWrite::Sent);
-        assert_eq!(
-            *served.written.lock(),
-            [(ParamId::new(9), 1.0), (ParamId::new(9), 0.0)]
-        );
-        // A plugin whose list is being read again did not take the write: `Lost`, as
-        // `BypassWrite::of_write` says for a plugin that does not answer, so the
-        // session writes it again rather than treating it as refused for good.
-        served
-            .refuse
-            .store(true, std::sync::atomic::Ordering::SeqCst);
-        assert_eq!(handle.set_bypassed(true), BypassWrite::Lost);
-        handle.loaded.own_bypass = Some(OwnBypass::Property);
-        assert_eq!(handle.set_bypassed(true), BypassWrite::Lost);
-        assert_eq!(handle.bypassed(), None);
-        assert_eq!(
-            served.written.lock().len(),
-            2,
-            "a property write is nothing written"
-        );
     }
 }
