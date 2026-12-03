@@ -134,8 +134,11 @@ fn a_constant_reads_exactly_per_channel() {
         r.ed.open_meter(MeterId::of(1), MeterSpec::Outputs)
             .expect("the sources exist");
     let mut track =
-        r.ed.open_meter(MeterId::of(2), MeterSpec::raw(vec![out(3), out(1)]))
-            .expect("the sources exist");
+        r.ed.open_meter(
+            MeterId::of(2),
+            MeterSpec::raw(vec![Some(out(3)), Some(out(1))]),
+        )
+        .expect("the sources exist");
     main_output.enable();
     track.enable();
     commit(&mut r);
@@ -332,8 +335,11 @@ fn a_closed_meter_leaves_no_op() {
         r.ed.open_meter(MeterId::of(1), MeterSpec::Outputs)
             .expect("the sources exist");
     let _b =
-        r.ed.open_meter(MeterId::of(2), MeterSpec::raw(vec![out(1), out(2), out(3)]))
-            .expect("the sources exist");
+        r.ed.open_meter(
+            MeterId::of(2),
+            MeterSpec::raw(vec![Some(out(1)), Some(out(2)), Some(out(3))]),
+        )
+        .expect("the sources exist");
     commit(&mut r);
     assert_eq!(meter_ops(&r), (never + 2, 2), "one op a meter, any width");
 
@@ -383,7 +389,7 @@ fn a_reader_dropped_is_pruned_and_its_cells_freed_off_the_audio_thread() {
 fn a_reader_dropped_on_the_audio_thread_panics() {
     let mut r = rig(1, false);
     let m =
-        r.ed.open_meter(MeterId::of(1), MeterSpec::raw(vec![PortSource::Zero]))
+        r.ed.open_meter(MeterId::of(1), MeterSpec::raw(vec![None]))
             .expect("the sources exist");
     let _inside = tutti_rt::RtScope::enter();
     drop(m);
@@ -396,8 +402,11 @@ fn removing_a_metered_node_silences_its_lane() {
     let mut r = rig(1, false);
     constants(&mut r, &[0.5, 0.25]);
     let mut m =
-        r.ed.open_meter(MeterId::of(1), MeterSpec::raw(vec![out(1), out(2)]))
-            .expect("the sources exist");
+        r.ed.open_meter(
+            MeterId::of(1),
+            MeterSpec::raw(vec![Some(out(1)), Some(out(2))]),
+        )
+        .expect("the sources exist");
     m.enable();
     commit(&mut r);
     block(&mut r, 32);
@@ -416,7 +425,7 @@ fn a_reused_key_is_not_read_by_the_old_meter() {
     let mut r = rig(1, false);
     constants(&mut r, &[0.5, 0.25]);
     let mut m =
-        r.ed.open_meter(MeterId::of(1), MeterSpec::raw(vec![out(2)]))
+        r.ed.open_meter(MeterId::of(1), MeterSpec::raw(vec![Some(out(2))]))
             .expect("the sources exist");
     m.enable();
     commit(&mut r);
@@ -482,8 +491,11 @@ fn output_bits(workers: usize, main_output: bool, track: bool) -> Vec<u32> {
     }
     if track {
         readers.push(
-            r.ed.open_meter(MeterId::of(2), MeterSpec::aligned(outputs))
-                .expect("the sources exist"),
+            r.ed.open_meter(
+                MeterId::of(2),
+                MeterSpec::aligned(outputs.into_iter().map(Some).collect()),
+            )
+            .expect("the sources exist"),
         );
     }
     for m in &readers {
@@ -555,8 +567,11 @@ fn a_narrowed_node_silences_the_lanes_past_its_width_and_commits() {
     let port = |p| PortSource::Node(OutputPort::new(NodeKey(1), p));
     r.ed.wire_declared_outputs(vec![port(0)]).unwrap();
     let mut m =
-        r.ed.open_meter(MeterId::of(1), MeterSpec::raw(vec![port(0), port(1)]))
-            .expect("the sources exist");
+        r.ed.open_meter(
+            MeterId::of(1),
+            MeterSpec::raw(vec![Some(port(0)), Some(port(1))]),
+        )
+        .expect("the sources exist");
     m.enable();
     commit(&mut r);
     block(&mut r, 32);
@@ -625,10 +640,10 @@ fn the_main_output_reads_at_the_outputs_time() {
         r.ed.open_meter(MeterId::of(1), MeterSpec::Outputs)
             .expect("the sources exist");
     let mut raw =
-        r.ed.open_meter(MeterId::of(2), MeterSpec::raw(vec![out(1)]))
+        r.ed.open_meter(MeterId::of(2), MeterSpec::raw(vec![Some(out(1))]))
             .expect("the sources exist");
     let mut aligned =
-        r.ed.open_meter(MeterId::of(3), MeterSpec::aligned(vec![out(1)]))
+        r.ed.open_meter(MeterId::of(3), MeterSpec::aligned(vec![Some(out(1))]))
             .expect("the sources exist");
     for m in [&main_output, &raw, &aligned] {
         m.enable();
@@ -694,7 +709,7 @@ fn a_meter_can_be_redeclared() {
     r.ed.close_meter(MeterId::of(1)).unwrap();
     commit(&mut r);
     let mut third =
-        r.ed.open_meter(MeterId::of(1), MeterSpec::raw(vec![out(1)]))
+        r.ed.open_meter(MeterId::of(1), MeterSpec::raw(vec![Some(out(1))]))
             .expect("the sources exist");
     third.enable();
     commit(&mut r);
@@ -712,8 +727,10 @@ fn a_main_output_meter_cannot_outgrow_its_cells() {
     let _main_output =
         r.ed.open_meter(MeterId::of(2), MeterSpec::Outputs)
             .expect("the sources exist");
-    r.ed.wire_declared_outputs(vec![PortSource::Zero; tutti_buffers::MAX_CHANNELS + 1])
-        .unwrap();
+    declare_outputs(
+        &mut r.ed,
+        tutti_buffers::ChannelLayout::clamped(tutti_buffers::MAX_CHANNELS + 1),
+    );
     assert!(matches!(
         r.ed.commit(),
         Err(CommitError::MeterWidth { meter, .. }) if meter == MeterId::of(2)
@@ -786,8 +803,11 @@ fn run(r: &mut Rig, blocks: usize) -> Vec<Vec<Level>> {
         r.ed.open_meter(MeterId::of(1), MeterSpec::Outputs)
             .expect("the sources exist");
     let mut track =
-        r.ed.open_meter(MeterId::of(2), MeterSpec::raw(vec![out(2), out(20)]))
-            .expect("the sources exist");
+        r.ed.open_meter(
+            MeterId::of(2),
+            MeterSpec::raw(vec![Some(out(2)), Some(out(20))]),
+        )
+        .expect("the sources exist");
     main_output.enable();
     track.enable();
     commit(r);

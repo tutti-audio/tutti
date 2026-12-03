@@ -5,7 +5,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use tutti_graph::{
     BusOutputPort, CycleEdge, EdgeId, EventInputPort, EventOutputPort, GraphSpec, NodeBus, NodeKey,
-    PortSink,
 };
 use tutti_units::{Gain, Samples};
 
@@ -295,10 +294,7 @@ impl Resolved {
         match self {
             Self::Channel(..) | Self::Main(..) => {
                 for edge in self.edges(graph, pending) {
-                    let Some(EdgeId {
-                        sink: PortSink::Port(at),
-                        from,
-                    }) = Graph::<F>::edge_id(edge, self.delay())
+                    let Some(EdgeId::Port { at, from }) = Graph::<F>::edge_id(edge, self.delay())
                     else {
                         continue;
                     };

@@ -278,8 +278,8 @@ pub(crate) struct BlockPayload {
     pub harmony: HarmonyInputs,
     /// The transport at the chunk's first frame.
     pub transport: TransportInfo,
-    /// The transport changes after it, each at its chunk frame (doc 020
-    /// stage 5b; `transport_walk`). Inline: nothing allocates.
+    /// The transport changes after it, each at its chunk frame
+    /// (`transport_walk`). Inline: nothing allocates.
     pub changes: TransportChanges,
 }
 

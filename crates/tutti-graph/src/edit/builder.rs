@@ -367,33 +367,36 @@ impl<F: Float> GraphBuilder<F> {
                 );
                 source
             }
-            PortSource::Zero => source,
         }
     }
 
     /// Feeds `node`'s input `port` from `source` and nothing else: it
-    /// **replaces** the port's set with that one source (`PortSource::Zero`
-    /// clears it). [`connect`](Self::connect) adds.
+    /// **replaces** the port's set with that one source (`None` clears it).
+    /// [`connect`](Self::connect) adds.
     ///
     /// # Panics
     ///
     /// If the port or the source is out of range, or `source` is an output
     /// of `node` itself (a self-loop is a cycle; see
     /// [`feedback`](Self::feedback)).
-    pub fn set_source(&mut self, node: NodeKey, port: usize, source: PortSource) -> &mut Self {
+    pub fn set_source(
+        &mut self,
+        node: NodeKey,
+        port: usize,
+        source: Option<PortSource>,
+    ) -> &mut Self {
         assert!(
-            !matches!(source, PortSource::Node(p) if p.node == node),
+            !matches!(source, Some(PortSource::Node(p)) if p.node == node),
             "{node:?} cannot feed itself directly; use `feedback`"
         );
         let at = self.check_in(node, port);
-        let source = self.check_source(source);
-        // Silence is the empty set: no key, never a stored `Zero`.
+        let source = source.map(|s| self.check_source(s));
+        // Silence is the empty set: no key.
         let edges = &mut self.spec.topology.edges;
-        if source == PortSource::Zero {
-            edges.remove(&at);
-        } else {
-            edges.insert(at, vec![Edge::Direct(source)]);
-        }
+        match source {
+            None => edges.remove(&at),
+            Some(source) => edges.insert(at, vec![Edge::Direct(source)]),
+        };
         self
     }
 
@@ -414,7 +417,7 @@ impl<F: Float> GraphBuilder<F> {
     }
 
     /// Adds `source` to the sources of `node`'s input `port`, beside what it
-    /// holds. `PortSource::Zero` adds nothing: silence is the empty set.
+    /// holds.
     ///
     /// # Panics
     ///
@@ -431,8 +434,7 @@ impl<F: Float> GraphBuilder<F> {
     }
 
     /// Feeds `node`'s input `port` from exactly `sources`, replacing whatever
-    /// it held (the empty slice clears it, and so does a `PortSource::Zero`,
-    /// which is never stored).
+    /// it held (the empty slice clears it).
     ///
     /// # Panics
     ///
@@ -482,7 +484,7 @@ impl<F: Float> GraphBuilder<F> {
     /// source, not one: see [`disconnect_from`](Self::disconnect_from)),
     /// which is the same value as one never wired.
     pub fn disconnect(&mut self, node: NodeKey, port: usize) -> &mut Self {
-        self.set_source(node, port, PortSource::Zero)
+        self.set_source(node, port, None)
     }
 
     /// Adds main input `channel` to the sources of `to`'s input `to_port`,
@@ -500,8 +502,7 @@ impl<F: Float> GraphBuilder<F> {
         self.add_output(channel, source)
     }
 
-    /// Adds `source` to the sources of main output `channel`. `PortSource::Zero`
-    /// adds nothing.
+    /// Adds `source` to the sources of main output `channel`.
     ///
     /// # Panics
     ///
@@ -521,17 +522,15 @@ impl<F: Float> GraphBuilder<F> {
         );
     }
 
-    /// Feeds main output `channel` from `source`.
+    /// Feeds main output `channel` from `source` (`None` clears it).
     ///
     /// # Panics
     ///
     /// If `channel` or `source` is out of range.
-    pub fn set_output(&mut self, channel: usize, source: PortSource) -> &mut Self {
+    pub fn set_output(&mut self, channel: usize, source: Option<PortSource>) -> &mut Self {
         self.check_channel(channel);
-        self.spec.topology.outputs[channel] = match self.check_source(source) {
-            PortSource::Zero => Vec::new(),
-            source => vec![source],
-        };
+        self.spec.topology.outputs[channel] =
+            source.map(|s| self.check_source(s)).into_iter().collect();
         self
     }
 
@@ -543,11 +542,8 @@ impl<F: Float> GraphBuilder<F> {
     pub fn pipe(&mut self, from: NodeKey, to: NodeKey) -> &mut Self {
         let outs = self.output_count(from);
         for c in 0..self.input_count(to) {
-            let source = if outs > 0 {
-                PortSource::Node(OutputPort::new(from, (c % outs) as u16))
-            } else {
-                PortSource::Zero
-            };
+            let source =
+                (outs > 0).then(|| PortSource::Node(OutputPort::new(from, (c % outs) as u16)));
             self.set_source(to, c, source);
         }
         self
@@ -560,11 +556,7 @@ impl<F: Float> GraphBuilder<F> {
     pub fn pipe_input(&mut self, node: NodeKey) -> &mut Self {
         let main_inputs = self.inputs();
         for c in 0..self.input_count(node) {
-            let source = if main_inputs > 0 {
-                PortSource::MainInput((c % main_inputs) as u16)
-            } else {
-                PortSource::Zero
-            };
+            let source = (main_inputs > 0).then(|| PortSource::MainInput((c % main_inputs) as u16));
             self.set_source(node, c, source);
         }
         self
@@ -579,11 +571,8 @@ impl<F: Float> GraphBuilder<F> {
     pub fn pipe_output(&mut self, node: NodeKey) -> &mut Self {
         let outs = self.output_count(node);
         for c in 0..self.outputs() {
-            let source = if outs > 0 {
-                PortSource::Node(OutputPort::new(node, (c % outs) as u16))
-            } else {
-                PortSource::Zero
-            };
+            let source =
+                (outs > 0).then(|| PortSource::Node(OutputPort::new(node, (c % outs) as u16)));
             self.set_output(c, source);
         }
         self
@@ -610,14 +599,9 @@ impl<F: Float> GraphBuilder<F> {
             let outputs = self.spec.topology.outputs.clone();
             for c in 0..self.input_count(key) {
                 // The builder wires one source per output channel.
-                let source = if outputs.is_empty() {
-                    PortSource::Zero
-                } else {
-                    outputs[c % outputs.len()]
-                        .first()
-                        .copied()
-                        .unwrap_or(PortSource::Zero)
-                };
+                let source = outputs
+                    .get(c % outputs.len().max(1))
+                    .and_then(|sources| sources.first().copied());
                 self.set_source(key, c, source);
             }
         }

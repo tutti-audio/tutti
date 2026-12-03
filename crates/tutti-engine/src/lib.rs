@@ -98,7 +98,7 @@
 //!     )
 //!     .expect("a new id declares anything");
 //! editor
-//!     .wire_outputs((0..2).map(|port| PortSource::Node(OutputPort::new(beats, port))))
+//!     .wire_outputs((0..2).map(|port| Some(PortSource::Node(OutputPort::new(beats, port)))))
 //!     .expect("the ports exist");
 //! editor.commit().expect("the graph compiles");
 //!

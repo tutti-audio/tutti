@@ -133,7 +133,7 @@ fn wave(f: u64) -> f32 {
 /// One chain of `kinds[0]` fed by main input 0, one output.
 fn chain(t: &mut Topology) {
     t.connect(at(1, 0), Edge::Direct(PortSource::MainInput(0)));
-    t.set_outputs(vec![out(1, 0)]);
+    t.set_outputs(vec![Some(out(1, 0))]);
 }
 
 // ---------------------------------------------------------------------------
@@ -179,7 +179,7 @@ fn a_steady_bypass_is_the_input_bit_for_bit() {
                 |t| {
                     t.connect(at(1, 0), Edge::Direct(PortSource::MainInput(0)));
                     t.connect(at(2, 0), Edge::Direct(PortSource::MainInput(0)));
-                    t.set_outputs(vec![out(1, 0), out(2, 0)]);
+                    t.set_outputs(vec![Some(out(1, 0)), Some(out(2, 0))]);
                 },
                 &[(1, NodeMode::Bypassed), (2, NodeMode::Bypassed)],
             );
@@ -217,7 +217,7 @@ fn a_latent_bypass_is_the_input_delayed_by_the_declared_latency() {
                 |t| {
                     t.connect(at(1, 0), Edge::Direct(PortSource::MainInput(0)));
                     t.connect(at(2, 0), direct(1));
-                    t.set_outputs(vec![out(2, 0)]);
+                    t.set_outputs(vec![Some(out(2, 0))]);
                 },
                 &[(2, NodeMode::Bypassed)],
             );
@@ -274,7 +274,7 @@ fn a_bypassed_latent_node_stays_aligned_with_an_active_one() {
     let wire = |t: &mut Topology| {
         t.connect(at(1, 0), Edge::Direct(PortSource::MainInput(0)));
         t.connect(at(2, 0), Edge::Direct(PortSource::MainInput(0)));
-        t.set_outputs(vec![out(1, 0), out(2, 0)]);
+        t.set_outputs(vec![Some(out(1, 0)), Some(out(2, 0))]);
     };
     for workers in WORKERS {
         let active = Rig::new(workers, &kinds, 1, wire, &[]).frames_owned(1280, &wave);
@@ -324,7 +324,7 @@ fn a_bypass_is_by_index_at_one_width_and_by_speaker_across() {
                 1,
                 |t| {
                     t.connect(at(1, 0), Edge::Direct(PortSource::MainInput(0)));
-                    t.set_outputs(vec![out(1, 0), out(1, 1)]);
+                    t.set_outputs(vec![Some(out(1, 0)), Some(out(1, 1))]);
                 },
                 &[(1, NodeMode::Bypassed)],
             );
@@ -343,7 +343,7 @@ fn a_bypass_is_by_index_at_one_width_and_by_speaker_across() {
                 |t| {
                     t.connect(at(1, 0), Edge::Direct(PortSource::MainInput(0)));
                     t.connect(at(1, 1), Edge::Direct(PortSource::MainInput(1)));
-                    t.set_outputs(vec![out(1, 0), out(1, 1)]);
+                    t.set_outputs(vec![Some(out(1, 0)), Some(out(1, 1))]);
                 },
                 &[(1, NodeMode::Bypassed)],
             );
@@ -410,7 +410,7 @@ fn a_bypass_is_the_fold_between_the_main_buses() {
                     for c in 0..6 {
                         t.connect(at(1, c), Edge::Direct(PortSource::MainInput(c)));
                     }
-                    t.set_outputs(vec![out(1, 0), out(1, 1)]);
+                    t.set_outputs(vec![Some(out(1, 0)), Some(out(1, 1))]);
                 },
                 if parked { &modes } else { &[] },
             );
@@ -538,7 +538,7 @@ fn a_muted_node_is_positive_zero() {
             1,
             |t| {
                 t.connect(at(1, 0), Edge::Direct(PortSource::MainInput(0)));
-                t.set_outputs(vec![out(1, 0), out(2, 0), out(2, 1)]);
+                t.set_outputs(vec![Some(out(1, 0)), Some(out(2, 0)), Some(out(2, 1))]);
             },
             &[(1, NodeMode::Muted), (2, NodeMode::Muted)],
         );
@@ -723,7 +723,7 @@ fn a_bypassed_output_carries_its_inputs_flags() {
         s.wire(|t| {
             t.connect(at(2, 0), direct(1));
             t.connect(at(3, 0), direct(2));
-            t.set_outputs(vec![out(3, 0)]);
+            t.set_outputs(vec![Some(out(3, 0))]);
         });
         s.mode(2, NodeMode::Bypassed);
         s.commit();
@@ -959,10 +959,10 @@ fn probe_chain(first: Probe, second: Option<Probe>) -> Solo {
             s.add(2, q);
             s.wire(|t| {
                 t.connect(at(2, 0), direct(1));
-                t.set_outputs(vec![out(2, 0)]);
+                t.set_outputs(vec![Some(out(2, 0))]);
             });
         }
-        None => s.wire(|t| t.set_outputs(vec![out(1, 0)])),
+        None => s.wire(|t| t.set_outputs(vec![Some(out(1, 0))])),
     }
     s.commit();
     s
@@ -1049,7 +1049,7 @@ fn a_bypassed_node_is_not_called_after_the_fade() {
         s.wire(|t| {
             t.connect(at(2, 0), direct(1));
             t.connect(at(3, 0), direct(2));
-            t.set_outputs(vec![out(3, 0)]);
+            t.set_outputs(vec![Some(out(3, 0))]);
         });
         s.commit();
         s.run(5, len, &|_| 0.0);
@@ -1158,7 +1158,7 @@ fn a_held_input_note_is_closed_on_bypass() {
     s.add(2, p.clone());
     s.wire(|t| {
         t.connect(at(2, 0), Edge::Direct(PortSource::MainInput(0)));
-        t.set_outputs(vec![out(2, 0)]);
+        t.set_outputs(vec![Some(out(2, 0))]);
     });
     s.ed.connect_events(ev_in(2), EventEdge::Direct(ev_out(1)))
         .unwrap();
@@ -1200,7 +1200,7 @@ fn a_held_input_note_is_closed_on_an_idle_node() {
     s.add(3, p.clone());
     s.wire(|t| {
         t.connect(at(3, 0), direct(2));
-        t.set_outputs(vec![out(3, 0)]);
+        t.set_outputs(vec![Some(out(3, 0))]);
     });
     s.ed.connect_events(ev_in(3), EventEdge::Direct(ev_out(1)))
         .unwrap();
@@ -1238,7 +1238,7 @@ fn a_bypassed_source_closes_its_notes() {
     s.add(2, sink.clone());
     s.wire(|t| {
         t.connect(at(2, 0), Edge::Direct(PortSource::MainInput(0)));
-        t.set_outputs(vec![out(2, 0)]);
+        t.set_outputs(vec![Some(out(2, 0))]);
     });
     s.ed.connect_events(ev_in(2), EventEdge::Direct(ev_out(1)))
         .unwrap();

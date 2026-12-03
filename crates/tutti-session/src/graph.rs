@@ -50,8 +50,7 @@ use tutti_graph::{
     IntoNode, MeterReader, Prepare, RenderMode,
 };
 use tutti_graph::{
-    Edge as RawEdge, EdgeId, InputPort as RawIn, NodeKey, OutputPort as RawOut, PortSink,
-    PortSource,
+    Edge as RawEdge, EdgeId, InputPort as RawIn, NodeKey, OutputPort as RawOut, PortSource,
 };
 use tutti_graph::{ErasedPublished, ErasedSetting};
 #[cfg(feature = "midi")]
@@ -1902,17 +1901,17 @@ impl<F: Float> Graph<F> {
             return;
         }
         let mut edges: Vec<ChannelEdge> = Vec::new();
-        for id in &unwired.edges {
+        for &id in &unwired.edges {
             // A feedback edge is reported as the pair of ports it joins.
-            let source = match id.from {
+            let source = match Self::raw_edge(id) {
                 RawEdge::Direct(source) => source,
                 RawEdge::Feedback(f) => PortSource::Node(f.from),
             };
-            // Explicit silence is no wire an app made: nothing to report.
+            // A main input is no port of a node: nothing to report.
             let Some(from) = OutputPort::of_source(source) else {
                 continue;
             };
-            let edge = ChannelEdge::new(from, InputPort::of_sink(id.sink));
+            let edge = ChannelEdge::new(from, InputPort::of_edge(id));
             if !edges.contains(&edge) {
                 edges.push(edge);
             }
@@ -2722,19 +2721,21 @@ impl<F: Float> Graph<F> {
         )))
     }
 
-    /// The graph's raw sources for `ports`: a port whose index no `u16` holds is
-    /// a source that does not exist, named, never dropped.
-    fn raw_sources(&self, ports: &[OutputPort]) -> Result<Vec<PortSource>, MissingSource> {
+    /// The graph's raw sources for `ports`, one fed lane each: a port whose
+    /// index no `u16` holds is a source that does not exist, named, never dropped.
+    fn raw_sources(&self, ports: &[OutputPort]) -> Result<Vec<Option<PortSource>>, MissingSource> {
         ports
             .iter()
             .map(|&port| {
-                Self::raw_source(port).ok_or_else(|| MissingSource::Port {
-                    node: port.node(),
-                    port: u16::MAX,
-                    width: self
-                        .shape(port.node())
-                        .map_or(0, |s| s.audio_out().count() as usize),
-                })
+                Self::raw_source(port)
+                    .map(Some)
+                    .ok_or_else(|| MissingSource::Port {
+                        node: port.node(),
+                        port: u16::MAX,
+                        width: self
+                            .shape(port.node())
+                            .map_or(0, |s| s.audio_out().count() as usize),
+                    })
             })
             .collect()
     }
@@ -2752,19 +2753,34 @@ impl<F: Float> Graph<F> {
     /// `delay`. `None` for an index no port has, and for a feedback edge into
     /// a main output channel, which the graph has none of.
     pub(crate) fn edge_id(edge: ChannelEdge, delay: Option<Samples>) -> Option<EdgeId> {
-        let sink = match edge.sink().end() {
-            InEnd::Node(..) => PortSink::Port(Self::raw_in(edge.sink())?),
-            InEnd::Output(channel) => PortSink::Output(u16::try_from(channel).ok()?),
-        };
         let source = Self::raw_source(edge.source())?;
-        let from = match (delay, source) {
-            (None, source) => RawEdge::Direct(source),
-            (Some(delay), PortSource::Node(from)) if matches!(sink, PortSink::Port(_)) => {
-                RawEdge::Feedback(FeedbackFrom::new(from, delay))
+        match edge.sink().end() {
+            InEnd::Node(..) => {
+                let at = Self::raw_in(edge.sink())?;
+                let from = match (delay, source) {
+                    (None, source) => RawEdge::Direct(source),
+                    (Some(delay), PortSource::Node(from)) => {
+                        RawEdge::Feedback(FeedbackFrom::new(from, delay))
+                    }
+                    (Some(_), _) => return None,
+                };
+                Some(EdgeId::into_port(at, from))
             }
-            (Some(_), _) => return None,
-        };
-        Some(EdgeId { sink, from })
+            InEnd::Output(channel) => delay
+                .is_none()
+                .then(|| u16::try_from(channel).ok())
+                .flatten()
+                .map(|channel| EdgeId::into_output(channel, source)),
+        }
+    }
+
+    /// The edge `id` names, as the graph stores it: an output channel's source
+    /// is a direct edge.
+    fn raw_edge(id: EdgeId) -> RawEdge {
+        match id {
+            EdgeId::Port { from, .. } => from,
+            EdgeId::Output { from, .. } => RawEdge::Direct(from),
+        }
     }
 
     /// The graph's name for the edge of `edge`'s ports it holds: the one not
@@ -2779,10 +2795,11 @@ impl<F: Float> Graph<F> {
     /// resolve an edge by.
     pub(crate) fn held_edge_id_in(editor: &Editor<F>, edge: ChannelEdge) -> Option<EdgeId> {
         let direct = Self::edge_id(edge, None)?;
-        let PortSink::Port(at) = direct.sink else {
-            return Some(direct);
-        };
-        let RawEdge::Direct(source) = direct.from else {
+        let EdgeId::Port {
+            at,
+            from: RawEdge::Direct(source),
+        } = direct
+        else {
             return Some(direct);
         };
         let held: Vec<EdgeId> = editor
@@ -2793,7 +2810,7 @@ impl<F: Float> Graph<F> {
             .into_iter()
             .flatten()
             .filter(|e| {
-                *e == &direct.from
+                **e == RawEdge::Direct(source)
                     || matches!(e, RawEdge::Feedback(f) if PortSource::Node(f.from) == source)
             })
             .map(|&e| EdgeId::into_port(at, e))
@@ -2811,21 +2828,23 @@ impl<F: Float> Graph<F> {
     /// fading out: `None` for no edge, `Some(None)` for a direct one.
     pub(crate) fn held_delay(&self, edge: ChannelEdge) -> Option<Option<Samples>> {
         let id = self.held_edge_id(edge)?;
-        (self.editor.spec().has_edge(id) && !self.fading_out(id)).then_some(match id.from {
-            RawEdge::Direct(_) => None,
-            RawEdge::Feedback(f) => Some(f.delay),
-        })
+        (self.editor.spec().has_edge(id) && !self.fading_out(id)).then_some(
+            match Self::raw_edge(id) {
+                RawEdge::Direct(_) => None,
+                RawEdge::Feedback(f) => Some(f.delay),
+            },
+        )
     }
 
     /// The source a raw [`PortSource`] names, `None` for a node the session did
-    /// not insert (a lane) or silence.
+    /// not insert (a lane) or a main input.
     fn lift(&self, source: PortSource) -> Option<OutputPort> {
         match source {
             PortSource::Node(p) => self
                 .nodes
                 .contains_key(&p.node())
                 .then(|| OutputPort::new(p.node(), usize::from(p.port()))),
-            PortSource::MainInput(_) | PortSource::Zero => None,
+            PortSource::MainInput(_) => None,
         }
     }
 
@@ -2962,10 +2981,7 @@ impl<F: Float> Graph<F> {
                 .get(channel)
                 .into_iter()
                 .flatten()
-                .map(|&s| EdgeId {
-                    sink: PortSink::Output(channel as u16),
-                    from: RawEdge::Direct(s),
-                })
+                .map(|&s| EdgeId::into_output(channel as u16, s))
                 .collect(),
         };
         all.into_iter().filter(|id| !self.fading_out(*id)).collect()
@@ -2990,7 +3006,7 @@ impl<F: Float> Graph<F> {
         // the old wiring, until its fade ends.
         self.live_edges(to)
             .into_iter()
-            .filter_map(|id| match id.from {
+            .filter_map(|id| match Self::raw_edge(id) {
                 RawEdge::Direct(source) => self.lift(source),
                 RawEdge::Feedback(f) => self.lift(PortSource::Node(f.from)),
             })
@@ -3048,7 +3064,7 @@ impl<F: Float> Graph<F> {
         let mut cut = Vec::new();
         for id in self.live_edges(to) {
             // A feedback edge is a patch's: a set of sources leaves it.
-            let RawEdge::Direct(held) = id.from else {
+            let RawEdge::Direct(held) = Self::raw_edge(id) else {
                 continue;
             };
             let keep = want.iter().any(|(w, _)| *w == held);
@@ -4237,7 +4253,7 @@ mod main_output_fade_tests {
         let node = g.add(ForkByClone(Const::mono(1.0)));
         let node = NodeKey::from(node);
         g.editor
-            .wire_outputs([PortSource::Node(OutputPort::new(node, 0)), PortSource::Zero])
+            .wire_outputs([Some(PortSource::Node(OutputPort::new(node, 0))), None])
             .unwrap();
         g.commit();
         (g, node)

@@ -62,7 +62,10 @@ fn a_meter_cannot_change_its_width_under_its_cells() {
         })),
     );
     let _ports = ed
-        .open_meter(MeterId::of(1), MeterSpec::raw(vec![out(1, 0), out(1, 1)]))
+        .open_meter(
+            MeterId::of(1),
+            MeterSpec::raw(vec![Some(out(1, 0)), Some(out(1, 1))]),
+        )
         .expect("the sources exist");
     ed.commit().expect("commits");
     let Some(MeterSpec::Ports { sources, .. }) =
@@ -70,7 +73,7 @@ fn a_meter_cannot_change_its_width_under_its_cells() {
     else {
         panic!("open");
     };
-    sources.push(PortSource::Zero);
+    sources.push(None);
     assert_eq!(
         ed.commit(),
         Err(CommitError::MeterWidth {

@@ -161,7 +161,7 @@ fn every_structural_write_moves_the_structure_and_the_commit_compiles() {
                 let _reader = e
                     .open_tap(
                         TapId::of(1),
-                        vec![out(1)],
+                        vec![Some(out(1))],
                         TapOptions::new(Samples::new(64)).align(TapAlign::Raw),
                     )
                     .expect("the source exists");

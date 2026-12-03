@@ -422,9 +422,9 @@ fn the_trim_is_read_after_the_prepare_hook() {
             let width = editor.spec().topology.outputs.len();
             editor
                 .wire_outputs(vec![
-                    tutti_graph::PortSource::Node(
+                    Some(tutti_graph::PortSource::Node(
                         tutti_graph::OutputPort::new(key, 0)
-                    );
+                    ));
                     width
                 ])
                 .unwrap();
@@ -555,9 +555,9 @@ fn a_prepare_hook_reaches_the_graph_that_gets_rendered() {
         let width = editor.spec().topology.outputs.len();
         editor
             .wire_outputs(vec![
-                tutti_graph::PortSource::Node(
+                Some(tutti_graph::PortSource::Node(
                     tutti_graph::OutputPort::new(key, 0)
-                );
+                ));
                 width
             ])
             .unwrap();

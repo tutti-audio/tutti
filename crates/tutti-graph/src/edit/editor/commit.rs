@@ -14,7 +14,7 @@ use crate::model::gain::{EdgeFade, EdgeGain};
 use crate::model::spec::{GraphSpec, ValidGraph};
 use crate::node::Node;
 use crate::node::param::{ParamPorts, ParamState};
-use crate::{Edge, EdgeId, PortSink, PortSource};
+use crate::{EdgeId, PortSource};
 use crate::{Fade, MainOutputBank, NodeKey};
 use tutti_units::Gain;
 
@@ -351,23 +351,16 @@ impl<F: Float> Editor<F> {
                 .get(&p.node)
                 .is_some_and(|shape| usize::from(p.port) < usize::from(shape.audio_out().count())),
             PortSource::MainInput(ch) => ch < now.spec.topology.inputs.count(),
-            PortSource::Zero => false,
         };
         let mut kept = false;
         for (c, sources) in before.spec.topology.outputs.iter().enumerate() {
             let mut bank_sources = Vec::new();
             for &source in sources.iter().filter(|&&s| alive(s)) {
-                let was_id = EdgeId {
-                    sink: PortSink::Output(c as u16),
-                    from: Edge::Direct(source),
-                };
+                let was_id = EdgeId::into_output(c as u16, source);
                 if fades.get(&was_id) == Some(&EdgeFade::Out) {
                     continue;
                 }
-                let id = EdgeId {
-                    sink: PortSink::Output((base + c) as u16),
-                    from: Edge::Direct(source),
-                };
+                let id = EdgeId::into_output((base + c) as u16, source);
                 let weight = before
                     .lanes
                     .get(&was_id)
@@ -385,11 +378,9 @@ impl<F: Float> Editor<F> {
         }
         if !kept {
             now.spec.topology.outputs.truncate(base);
-            now.lanes
-                .retain(|id, _| !matches!(id.sink, PortSink::Output(c) if usize::from(c) >= base));
-            now.spec
-                .gains
-                .retain(|id, _| !matches!(id.sink, PortSink::Output(c) if usize::from(c) >= base));
+            let past_base = |id: &EdgeId| matches!(id, EdgeId::Output { channel, .. } if usize::from(*channel) >= base);
+            now.lanes.retain(|id, _| !past_base(id));
+            now.spec.gains.retain(|id, _| !past_base(id));
         }
         let bank_width = if kept { old_width } else { 0 };
         let valid = now

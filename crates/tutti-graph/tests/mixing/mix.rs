@@ -104,7 +104,7 @@ impl Rig {
         t.nodes.insert(key(1), spec_of(kind));
         t.inputs = ChannelLayout::MONO;
         t.connect(at(1, 0), Edge::Direct(PortSource::MainInput(0)));
-        t.set_outputs(vec![out(1, 0)]);
+        t.set_outputs(vec![Some(out(1, 0))]);
         let spec = GraphSpec::new(t);
         let mut harness = Harness::with_workers(MAX_BLOCK, workers);
         if let Some(m) = mix {

@@ -67,7 +67,7 @@ fn tap_with_ring(frames: &[(f32, f32)], ring: usize) -> TapReader {
     let reader = ed
         .open_tap(
             TapId::of(1),
-            vec![port(0), port(1)],
+            vec![Some(port(0)), Some(port(1))],
             TapOptions::new(Samples::new(ring)),
         )
         .expect("the sources exist");
@@ -175,7 +175,7 @@ fn the_layout_follows_the_taps_width() {
         let reader = ed
             .open_tap(
                 TapId::of(width as u64),
-                vec![PortSource::Zero; width],
+                vec![None; width],
                 TapOptions::new(Samples::new(8)).align(TapAlign::Raw),
             )
             .expect("the sources exist");

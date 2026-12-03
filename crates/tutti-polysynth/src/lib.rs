@@ -66,7 +66,7 @@
 //!     )
 //!     .expect("a new id declares anything");
 //! editor
-//!     .wire_outputs((0..2).map(|port| PortSource::Node(OutputPort::new(synth_key, port))))
+//!     .wire_outputs((0..2).map(|port| Some(PortSource::Node(OutputPort::new(synth_key, port)))))
 //!     .expect("the ports exist");
 //! editor.commit().expect("a one-node graph commits");
 //!

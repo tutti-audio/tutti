@@ -1033,8 +1033,7 @@ impl Node for OutOfBand {
     fn reset(&mut self) {}
 }
 
-/// `node` at key 1, its inputs wired to silence (`PortSource::Zero`, which the
-/// executor knows is silent), its first output (if any) the graph's.
+/// `node` at key 1, its inputs left unwired (an unwired port reads silence), its first output (if any) the graph's.
 fn out_of_band_graph(node: OutOfBand) -> Executor {
     let (mut ed, mut exec) = Editor::new(prepare(64));
     let key = NodeKey(1);

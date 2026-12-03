@@ -11,8 +11,8 @@ use std::hash::{Hash, Hasher};
 
 use tutti_buffers::ChannelLayout;
 use tutti_graph::{
-    Edge, Feed, FeedbackFrom, InputPort, Invalid, LatencyGraph, NodeKey, NodeSpec, OutputPort,
-    PortFeed, PortSink, PortSource, TapAlign, TapId, TapSpec, Topology, graph_tail, latency_plan,
+    Edge, EdgeId, Feed, FeedbackFrom, InputPort, Invalid, LatencyGraph, NodeKey, NodeSpec,
+    OutputPort, PortFeed, PortSource, TapAlign, TapId, TapSpec, Topology, graph_tail, latency_plan,
 };
 use tutti_units::{SampleRate, Samples, Tail};
 
@@ -44,7 +44,7 @@ fn chain() -> Topology {
     t.nodes.insert(B, spec("gain", 1, 1));
     t.edges
         .insert(at(B, 0), vec![Edge::Direct(PortSource::Node(out(A, 0)))]);
-    t.set_outputs(vec![PortSource::Node(out(B, 0))]);
+    t.set_outputs(vec![Some(PortSource::Node(out(B, 0)))]);
     t
 }
 
@@ -67,7 +67,7 @@ fn unequal_latency_diamond() -> Topology {
         .insert(at(C, 0), vec![Edge::Direct(PortSource::Node(out(B, 0)))]);
     t.edges
         .insert(at(C, 1), vec![Edge::Direct(PortSource::Node(out(D, 0)))]);
-    t.set_outputs(vec![PortSource::Node(out(C, 0))]);
+    t.set_outputs(vec![Some(PortSource::Node(out(C, 0)))]);
     t
 }
 
@@ -156,7 +156,7 @@ fn validate_reports_every_fault_at_once() {
     t.edges
         .insert(at(B, 1), vec![Edge::Direct(PortSource::MainInput(5))]);
     // (5) an output channel from a port that does not exist
-    t.set_outputs(vec![PortSource::Node(out(B, 3))]);
+    t.set_outputs(vec![Some(PortSource::Node(out(B, 3)))]);
 
     let errs = t.validate().expect_err("five faults");
 
@@ -215,8 +215,7 @@ fn validate_refuses_a_duplicate_edge_in_one_set() {
     assert_eq!(
         errs,
         vec![Invalid::DuplicateEdge {
-            at: PortSink::Port(at(C, 0)),
-            edge: from_a
+            edge: EdgeId::into_port(at(C, 0), from_a)
         }]
     );
 
@@ -230,61 +229,9 @@ fn validate_refuses_a_duplicate_edge_in_one_set() {
     assert_eq!(
         errs,
         vec![Invalid::DuplicateEdge {
-            at: PortSink::Output(0),
-            edge: Edge::Direct(PortSource::Node(out(C, 0)))
+            edge: EdgeId::into_output(0, PortSource::Node(out(C, 0)))
         }]
     );
-}
-
-/// Silence has one representation, the empty set, so `validate` refuses a
-/// stored `PortSource::Zero`: alone, beside another source, at an input port or at
-/// an output channel. The empty set (and an absent key) is fine.
-#[test]
-fn validate_refuses_a_stored_zero_alone_and_beside_others() {
-    let mut t = Topology::default();
-    t.nodes.insert(A, spec("dc", 0, 1));
-    t.nodes.insert(C, spec("mix", 1, 1));
-    let zero = Edge::Direct(PortSource::Zero);
-    let from_a = Edge::Direct(PortSource::Node(out(A, 0)));
-    let fb = Edge::Feedback(FeedbackFrom::new(out(C, 0), Samples::new(64)));
-
-    t.edges.insert(at(C, 0), vec![]);
-    t.outputs = vec![vec![]];
-    t.validate().expect("the empty set is silence");
-
-    for set in [
-        vec![zero],
-        vec![zero, from_a],
-        vec![from_a, zero],
-        vec![fb, zero],
-    ] {
-        t.edges.insert(at(C, 0), set.clone());
-        let errs = t.validate().expect_err("a stored Zero");
-        assert_eq!(
-            errs,
-            vec![Invalid::StoredSilence {
-                at: PortSink::Port(at(C, 0))
-            }],
-            "{set:?}"
-        );
-    }
-
-    t.edges.remove(&at(C, 0));
-    for set in [
-        vec![PortSource::Zero],
-        vec![PortSource::Node(out(C, 0)), PortSource::Zero],
-    ] {
-        t.outputs = vec![set.clone()];
-        let mut errs = t.validate().expect_err("a stored Zero");
-        errs.retain(Invalid::is_fatal); // C's port 0 is unwired here
-        assert_eq!(
-            errs,
-            vec![Invalid::StoredSilence {
-                at: PortSink::Output(0)
-            }],
-            "{set:?}"
-        );
-    }
 }
 
 /// `connect` keeps each list sorted and free of duplicates, so two wirings of
@@ -323,11 +270,11 @@ fn a_tap_lane_naming_a_missing_source_is_not_a_fault() {
         TapId::of(7),
         TapSpec::Ports {
             sources: vec![
-                PortSource::Node(out(B, 0)),
-                PortSource::Zero,
-                PortSource::Node(out(B, 3)),
-                PortSource::Node(out(C, 0)),
-                PortSource::MainInput(5),
+                Some(PortSource::Node(out(B, 0))),
+                None,
+                Some(PortSource::Node(out(B, 3))),
+                Some(PortSource::Node(out(C, 0))),
+                Some(PortSource::MainInput(5)),
             ],
             align: TapAlign::ToOutput,
         },
@@ -347,7 +294,7 @@ fn a_cycle_is_rejected_unless_feedback_breaks_it() {
         .insert(at(B, 0), vec![Edge::Direct(PortSource::Node(out(A, 0)))]);
     t.edges
         .insert(at(A, 0), vec![Edge::Direct(PortSource::Node(out(B, 0)))]);
-    t.set_outputs(vec![PortSource::Node(out(B, 0))]);
+    t.set_outputs(vec![Some(PortSource::Node(out(B, 0)))]);
 
     let errs = t.validate().expect_err("a -> b -> a");
     let cycle = errs

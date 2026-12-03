@@ -847,9 +847,8 @@ fn param_output_burst_does_not_allocate() {
 ///   point past the room replaced the last one); 4 × 9 points a block are
 ///   counted. (Reworded with the one layout: a queue kept its room, 273.)
 ///
-/// Changed in doc 014 §12.2: the room per queue is `ceil(512 / 32) + 1 +
-/// 256` = 273 (it was 20; with the carried slot 274, it was 21), so the second burst is 283 points a parameter
-/// (it was 30); the property is the same.
+/// The room per queue is `ceil(512 / 32) + 1 + 256` = 273 (274 with the
+/// carried slot), so the second burst is 283 points a parameter.
 #[test]
 fn param_output_past_the_room_is_counted_not_grown() {
     let _lock = PROBE_LOCK.lock();
@@ -916,9 +915,7 @@ fn param_output_past_the_room_is_counted_not_grown() {
 /// (`ClapProcessor::output_events_refused`) instead of growing its list in the
 /// plugin's `try_push` on the audio thread.
 ///
-/// Changed in doc 014 §12.2: the parameter room is 4384 (it was 336), so
-/// the plugin pushes 120 points a parameter (it was 20); the property is
-/// the same.
+/// The parameter room is 4384, so the plugin pushes 120 points a parameter.
 #[test]
 fn output_events_past_the_room_are_refused_not_grown() {
     let _lock = PROBE_LOCK.lock();
@@ -978,10 +975,8 @@ fn set_param_output_own(points: u32) {
 /// queue's last point (1 more), and the fifth parameter, table-only like the
 /// third and fourth, overwrites 2199 more. 10449.
 ///
-/// Changed in doc 014 §12.2: the parameter room is 4384 and a queue's 274
-/// (they were 336 and 21), so the flood is 2200 points a parameter (it was
-/// 200) and the count 8250 a block (it was 756): as before, two parameters
-/// are table-only.
+/// The parameter room is 4384 and a queue's 274, so the flood is 2200 points
+/// a parameter and the count 8250 a block; two parameters are table-only.
 #[test]
 fn a_param_flood_keeps_note_offs_and_final_values() {
     let _lock = PROBE_LOCK.lock();

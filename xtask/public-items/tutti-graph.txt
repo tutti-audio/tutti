@@ -87,10 +87,10 @@ enum model::bus_edge::BusSide
 enum model::gain::EdgeFade
 enum model::gain::EdgeGainError
 enum model::graph::Edge
+enum model::graph::EdgeId
 enum model::graph::EventTapPort
 enum model::graph::Invalid
 enum model::graph::MeterSpec
-enum model::graph::PortSink
 enum model::graph::PortSource
 enum model::graph::TapAlign
 enum model::graph::TapSpec
@@ -1069,7 +1069,6 @@ struct model::bus_edge::Lowering
 struct model::bus_edge::NodeBus
 struct model::fade::Fade
 struct model::gain::EdgeGain
-struct model::graph::EdgeId
 struct model::graph::EventTapId
 struct model::graph::EventTapSpec
 struct model::graph::FeedbackFrom

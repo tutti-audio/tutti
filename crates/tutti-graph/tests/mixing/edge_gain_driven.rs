@@ -19,8 +19,8 @@ use common::{Harness, Kind, SpecBehaviour, TestNode, driver_value, input_signal,
 use tutti_buffers::MaxBlock;
 use tutti_graph::{
     CompileError, Edge, EdgeId, Editor, EventOutputPort, ForkCause, ForkSource, Forked,
-    GraphInvalid, GraphSpec, InputPort, IntoNode, Node, NodeKey, NodeParts, OutputPort, PortSink,
-    PortSource, Prepare, RangeView, RenderMode, Topology, Unforkable, ValidGraph, compile,
+    GraphInvalid, GraphSpec, InputPort, IntoNode, Node, NodeKey, NodeParts, OutputPort, PortSource,
+    Prepare, RangeView, RenderMode, Topology, Unforkable, ValidGraph, compile,
 };
 use tutti_units::{Gain, LineRange, SampleRate, Samples, Tail};
 
@@ -105,7 +105,7 @@ impl Rig {
                 for &s in sources {
                     t.connect(at_port(sink), Edge::Direct(out(s)));
                 }
-                t.set_outputs(vec![out(sink)]);
+                t.set_outputs(vec![Some(out(sink))]);
             }
             Where::Output => {
                 t.outputs = vec![sources.iter().map(|&s| out(s)).collect()];
@@ -121,12 +121,9 @@ impl Rig {
     }
 
     fn edge(&self, from: u64) -> EdgeId {
-        EdgeId {
-            sink: match self.at {
-                Where::Port => PortSink::Port(at_port(self.sink)),
-                Where::Output => PortSink::Output(0),
-            },
-            from: Edge::Direct(out(from)),
+        match self.at {
+            Where::Port => EdgeId::into_port(at_port(self.sink), Edge::Direct(out(from))),
+            Where::Output => EdgeId::into_output(0, out(from)),
         }
     }
 
