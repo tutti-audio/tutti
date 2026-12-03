@@ -220,6 +220,8 @@ impl Events {
             }
             // The table the news carries is stored before the request, so the
             // pump that takes it reads the new one through `Driven::wiring`.
+            // The event moves on to `forward` afterwards, so the stored table
+            // is the one copy this makes.
             IpcEvent::MidiMapChanged {
                 assignments,
                 applied,

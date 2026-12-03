@@ -270,7 +270,8 @@ impl EventRoute {
             // The wake it raises is bound through `Driven::bind_wake` and
             // raised by `Ipc` before this listener runs.
             IpcEvent::ProcessRequested => {}
-            // Asked for again by the node's pump (`Request::MidiCcAssignmentChanged`).
+            // The table arrived in the news: `Ipc` already stored it and raised
+            // `Request::MidiCcAssignmentChanged`.
             IpcEvent::MidiMapChanged { .. } => {}
             // Fired above.
             IpcEvent::StateNotRestored { .. }

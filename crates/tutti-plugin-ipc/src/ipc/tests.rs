@@ -1609,6 +1609,8 @@ fn news_of_a_re_declared_table_is_the_wiring_the_controller_answers() {
     let (ipc, server) = mock();
     let arrived: Arc<Log<()>> = Arc::default();
     let heard = Arc::clone(&arrived);
+    // The listener forwards after `Ipc` stored the table and raised the request,
+    // so the event heard is the one the store precedes.
     ipc.forward_events(Some(Arc::new(move |event| {
         if matches!(event, IpcEvent::MidiMapChanged { .. }) {
             heard.push(());

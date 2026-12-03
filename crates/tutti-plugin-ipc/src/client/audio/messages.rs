@@ -506,8 +506,11 @@ impl<T> Latest<T> {
 ///
 /// **Delivery order** ([`drain`](Self::drain)), per command:
 ///
+/// 0. `MidiMapChanged`, ahead of every resync: the pump's re-read of the
+///    wiring after a `Reloaded` or `Io` resync finds the pushed table
+///    already stored and its request raised.
 /// 1. `Resync(Reloaded)`, then `Resync(Io)`, then `StateNotRestored`:
-///    structural changes first. A
+///    structural changes next. A
 ///    plugin that rebuilds itself or its buses and then reports parameters
 ///    reports them against the new table, so the host must rebuild before
 ///    it applies them.
@@ -551,7 +554,8 @@ pub(super) struct Unsolicited {
     param_titles: bool,
     param_values: bool,
     /// The controller table the last `PluginMidiMapChanged` carried, until
-    /// drained: a level, so a later one replaces an earlier one.
+    /// drained: a level, so a later one replaces an earlier one. Drained
+    /// before the structural resyncs.
     midi_map: Option<(Vec<MidiAssignment>, MidiMapApplied)>,
     process_requested: bool,
     /// Transport requests, oldest first. Every one counts, so none is merged:
@@ -715,8 +719,8 @@ impl Unsolicited {
     }
 
     /// The held events, leaving the buffer empty, in the order the type
-    /// documents: structural resyncs, parameters, latency, tail, refresh
-    /// resyncs.
+    /// documents: the controller table, structural resyncs, parameters,
+    /// latency, tail, refresh resyncs.
     pub(super) fn drain(&mut self) -> impl Iterator<Item = IpcEvent> + '_ {
         let raised = |flag: &mut bool, kind| std::mem::take(flag).then_some(IpcEvent::Resync(kind));
         let layout = self.io_layout.take().map(IpcEvent::IoLayout);
@@ -765,6 +769,7 @@ impl Unsolicited {
         let losses = self.server_losses.take().map(IpcEvent::ServerLosses);
         layout
             .into_iter()
+            .chain(midi_map)
             .chain(structural.into_iter().flatten())
             .chain(unrestored)
             .chain(stuck)
@@ -776,7 +781,6 @@ impl Unsolicited {
             .chain(rate)
             .chain(modes)
             .chain(refresh.into_iter().flatten())
-            .chain(midi_map)
             .chain(process)
     }
 
@@ -827,6 +831,31 @@ mod tests {
                 heard.as_slice(),
                 [IpcEvent::MidiMapChanged { assignments, applied: MidiMapApplied::Plugin }]
                     if assignments.is_empty()
+            ),
+            "{heard:?}"
+        );
+    }
+
+    /// **A pushed controller table is delivered before the structural
+    /// resyncs**: a resync makes the pump re-read the wiring, which must find
+    /// the table already stored.
+    ///
+    /// Spec: tutti.midimap.notice#1
+    #[test]
+    fn the_controller_table_drains_before_the_structural_resyncs() {
+        let mut inbox = Unsolicited::new();
+        inbox.resync(ResyncKind::Io);
+        inbox.resync(ResyncKind::Reloaded);
+        inbox.midi_map_changed(Vec::new(), MidiMapApplied::Plugin);
+        let heard: Vec<_> = inbox.drain().collect();
+        assert!(
+            matches!(
+                heard.as_slice(),
+                [
+                    IpcEvent::MidiMapChanged { .. },
+                    IpcEvent::Resync(ResyncKind::Reloaded),
+                    IpcEvent::Resync(ResyncKind::Io)
+                ]
             ),
             "{heard:?}"
         );
