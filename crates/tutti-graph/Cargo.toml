@@ -39,6 +39,8 @@ atomic_float = "1.1"
 # `with_no_denormals`, `Scheduling`: the render guard and the pool's helpers' priority.
 tutti-platform = { version = "0.0.1", path = "../tutti-platform" }
 tutti-rt = { version = "0.0.1", path = "../tutti-rt" }
+# `#[derive(Params)]` and `#[derive(Stepped)]`, re-exported from the root.
+tutti-derive = { version = "0.0.1", path = "../tutti-derive" }
 # `Law`, the closed set of easings a param segment and a ramp move along.
 tutti-curve = { version = "0.0.1", path = "../tutti-curve" }
 # `Ump`, the packet an event carries, and its note-off test. No other tutti

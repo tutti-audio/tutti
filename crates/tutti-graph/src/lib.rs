@@ -247,39 +247,44 @@
 //! ## A node with params
 //!
 //! A param is a `Param<U>` cell in the node, in a unit (never a bare float).
-//! [`declare_params!`] states the node's params once, next to the cells: what a
-//! host reaches by address, what the graph may modulate (the shape's ports)
-//! and the unit each is in. `process` reads a driven param **through the
-//! declaration** (`declared_param`), never by a port index, so reordering the
-//! rows cannot swap which param a node reads. A lane on the port overrides the
+//! `#[derive(Params)]` on the node's config struct states the node's params once, with
+//! their cells: what a host reaches by address, what the graph may modulate (the
+//! shape's ports) and the unit each is in. `process` reads a driven param **through
+//! the declaration** (`declared_param`), never by a port index, so reordering the
+//! fields cannot swap which param a node reads. A lane on the port overrides the
 //! cell for the block (`last_frame` for a block-rate control, `frames` for
 //! per-sample); undriven, the node reads its own cell.
 //!
-//! The node is inserted as [`Params`]`(node)`, never `ForkByClone`: its fork
-//! must start from the values set through its [`ParamSet`], not share the
-//! live cell. (`ForkByClone(param_node)` still compiles, Rust having no way
-//! to refuse the type; see [`Params`].) In a session it is
-//! `graph.add(Params(node))`, which returns the key and gives it its typed param
-//! methods from the declaration.
+//! The derive writes the node's `ParamNode` and [`IntoNode`], so the node is added
+//! bare and its fork starts from the values set through its [`ParamSet`], not the
+//! live cell. In a session it is `graph.add(node)`, which returns the key and gives
+//! it its typed param methods from the declaration. A switch or a mode is a
+//! [`Stepped`] field (`#[param(Bypass, stepped, ..)]`): one cell holding the step
+//! index, read and written as the type through [`LiveWriter`].
 //!
 //! ```
 //! # use tutti_buffers::Planes;
-//! use tutti_graph::{
-//!     Cx, GraphBuilder, Io, Node, ParamNode, ParamSet, Params, Prepare, Shape, Status,
-//!     declare_params,
-//! };
+//! use tutti_graph::{Cx, GraphBuilder, Io, Node, Params, Prepare, Shape, Status};
 //! use tutti_units::{Amplitude, Real, SampleRate, Samples, UnitParam};
-//! use tutti_rt::Param;
 //! use tutti_buffers::{ChannelLayout, MaxBlock};
 //!
 //! #[derive(Clone)]
 //! struct Volume {
-//!     level: Param<Amplitude>,
+//!     cells: VolumeCells,
 //! }
 //!
-//! declare_params!([] Volume, n {
-//!     Volume => Amplitude = &n.level,
-//! });
+//! #[derive(Clone, Debug, Params)]
+//! #[params(node = Volume, cells = VolumeCells)]
+//! struct VolumeConfig {
+//!     #[param(Volume, default = Amplitude::UNITY)]
+//!     level: Amplitude,
+//! }
+//!
+//! impl From<VolumeConfig> for Volume {
+//!     fn from(config: VolumeConfig) -> Self {
+//!         Self { cells: VolumeCells::from_config(&config) }
+//!     }
+//! }
 //!
 //! impl Node for Volume {
 //!     fn shape(&self) -> Shape {
@@ -292,7 +297,7 @@
 //!             .declared_param::<{ UnitParam::Volume as u16 }, _>(&io)
 //!             .narrowed()
 //!             .and_then(|v| v.last().copied())
-//!             .unwrap_or_else(|| f32::from_unit(self.level.load()));
+//!             .unwrap_or_else(|| f32::from_unit(self.cells.level.load()));
 //!         io.channel(0).map(|x| x * level);
 //!         Status::Modified
 //!     }
@@ -302,19 +307,8 @@
 //!     }
 //! }
 //!
-//! impl ParamNode for Volume {
-//!     fn param_set(&self) -> ParamSet {
-//!         self.declared_set()
-//!     }
-//!     fn fork_fresh(&self) -> Self {
-//!         let mut fork = self.clone();
-//!         fork.level.detach();
-//!         fork
-//!     }
-//! }
-//!
 //! let mut g = GraphBuilder::new(ChannelLayout::MONO, ChannelLayout::MONO);
-//! let (volume, controls) = g.add_with_controls(Params(Volume { level: Param::new(Amplitude::new(1.0)) }));
+//! let (volume, controls) = g.add_with_controls(Volume::from(VolumeConfig::new()));
 //! g.pipe_input(volume).pipe_output(volume);
 //! let mut r = g
 //!     .renderer(Prepare::new(SampleRate::SR_48K, MaxBlock::of(Samples::new(64))))
@@ -331,11 +325,11 @@
 //!
 //! ## Its config
 //!
-//! A node written with the cells form of [`declare_params!`] is made from a
+//! A node written with `#[derive(Params)]` is made from a
 //! config, and the config implements [`NodeConfig`]: `build` makes the node
 //! (from the config and the host's [`HostValues`]), `same_structure` says whether
 //! another config makes the same node but for its param values, and `initials`
-//! lists those values by address. The `required` and `options` fields, and a
+//! lists those values by address. The `#[required]` and `#[option]` fields, and a
 //! setting with no kind, are structure and must be `PartialEq`; a shared resource in
 //! one is a [`Shared`], equal only to itself. A config with a field that is not
 //! `PartialEq` has no `NodeConfig`.
@@ -711,13 +705,15 @@ pub use node::controls::{
     DeclaredUnit, ParamFork, ParamNode, ParamSet, ParamSetBuilder, Params, SetError, param_parts,
 };
 pub use node::cost::Cost;
-pub use node::declare::{HasParam, HasParams, ParamValue, Scalar};
+pub use node::declare::{HasParam, HasParams, ParamValue, Scalar, Stepped};
 pub use node::fork::{
     ForkBuild, ForkByClone, ForkCause, ForkError, ForkFault, ForkFaultKind, ForkHealth,
     ForkRemains, ForkSource, ForkTarget, Forked, PendingFork, Unforkable,
 };
+pub use node::live::LiveWriter;
 pub use node::setting::{ErasedSetting, HasSetting, SettingCell};
 pub use tutti_curve::{Curvature, DECLICK, Exponent, FadeLaw, Law, declick_frames};
+pub use tutti_derive::{Params, Stepped};
 // The audio graph as a value, and the two passes over it. `plan` is the
 // latency pass and is exported as `latency_plan`.
 pub use compile::ids::{

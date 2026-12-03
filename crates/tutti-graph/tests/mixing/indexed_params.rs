@@ -25,12 +25,12 @@ use tutti_buffers::ChannelLayout;
 use tutti_graph::NodeKey;
 use tutti_graph::{
     Cx, Editor, EventOutputPort, ForkTarget, IntoNode, Io, MAX_PARAM_PORTS, Node, NodeParts,
-    ParamEvent, ParamIn, ParamInput, ParamNode, ParamPorts, ParamPortsError, ParamSegment,
-    ParamSet, Prepare, SetError, Shape, Status, param_parts,
+    ParamIn, ParamInput, ParamNode, ParamPorts, ParamPortsError, ParamSet, Prepare, SetError,
+    Shape, Status, param_parts,
 };
 use tutti_graph::{OutputPort, PortSource};
 use tutti_rt::Param;
-use tutti_units::{Db, Samples, UnitAddr, UnitParam};
+use tutti_units::{Db, UnitAddr, UnitParam};
 
 /// `Threshold` of band 0 and of band 1: the same kind, two indices.
 const BAND0: UnitAddr = UnitAddr::new(UnitParam::Threshold, 0);
@@ -109,38 +109,7 @@ impl IntoNode for Bands {
     }
 }
 
-/// An event source that, at the first frame of every block, steps the
-/// threshold of each address in `to` to its value.
-#[derive(Clone)]
-struct Steps {
-    to: Vec<(UnitAddr, f64)>,
-}
-
-impl Steps {
-    const SHAPE: Shape = Shape::EMPTY
-        .events(0, 1)
-        .param_events()
-        .event_capacity(tutti_graph::testing::cap_of(8));
-    const OUT: tutti_graph::OutEvents = Self::SHAPE.event_output(0).expect("declared");
-}
-
-impl Node for Steps {
-    fn shape(&self) -> Shape {
-        Self::SHAPE
-    }
-    fn prepare(&mut self, _: &Prepare) {}
-    fn process(&mut self, _: &Cx<'_>, mut io: Io<'_>) -> Status {
-        let at = io.offset(0).expect("a block has a frame");
-        for &(addr, v) in &self.to {
-            let seg = ParamSegment::unit(addr, v, v, Samples::new(0));
-            let _ = io
-                .event_out(Self::OUT)
-                .push_param(ParamEvent::segment(at, seg));
-        }
-        Status::Silent
-    }
-    fn reset(&mut self) {}
-}
+use crate::steps::Steps;
 
 fn out(node: NodeKey, port: u16) -> PortSource {
     PortSource::Node(OutputPort::new(node, port))

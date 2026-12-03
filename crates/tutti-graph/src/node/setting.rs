@@ -15,7 +15,7 @@ pub trait HasSetting<S: Setting> {
     type Word: AtomicWord + 'static;
 }
 
-/// A [`Params`](crate::Params) node has the settings its node does.
+/// A [`Params`](struct@crate::Params) node has the settings its node does.
 impl<N: HasSetting<S>, S: Setting> HasSetting<S> for crate::Params<N> {
     type Word = N::Word;
 }
