@@ -8,7 +8,7 @@ use crate::compile::{CompileError, CycleEdge};
 use crate::model::spec::{EventEdge, ValidGraph};
 use crate::{
     BusFeed, BusOutputPort, Edge, EdgeGain, EdgeId, EventInputPort, EventOutputPort, InputPort,
-    NodeBus, NodeKey, ParamIn, PortSink, PortSource,
+    NodeBus, NodeKey, ParamIn, PortSource,
 };
 use std::collections::BTreeMap;
 
@@ -78,7 +78,7 @@ pub(crate) fn dependencies(
     // the sum at that port, so before the node. (One into an output channel
     // feeds nothing a node reads.)
     for (&id, gain) in wiring.gains {
-        if let (PortSink::Port(at), Some(from)) = (id.sink, gain.source) {
+        if let (EdgeId::Port { at, .. }, Some(from)) = (id, gain.source) {
             depend(from.node, at.node, CycleEdge::Gain { at, from });
         }
     }

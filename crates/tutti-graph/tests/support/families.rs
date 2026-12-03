@@ -14,7 +14,7 @@ use tutti_buffers::{ChannelLayout, ChannelSet, ChannelTopology, Float};
 use tutti_graph::testing::{self as common, Harness, Kind};
 use tutti_graph::{
     Bus, BusOutputPort, BusRole, Buses, Edge, EdgeGain, EdgeId, EventOutputPort, GraphSpec,
-    InputPort, NodeBus, NodeKey, OutputPort, PortSink, PortSource, Topology,
+    InputPort, NodeBus, NodeKey, OutputPort, PortSource, Topology,
 };
 use tutti_units::{Gain, Samples};
 
@@ -177,15 +177,12 @@ pub(crate) const WEIGHTS: [f64; 9] = [1.0, 0.5, -0.75, 0.0, 1.5, 0.3, 0.1, -1.0,
 
 /// Whether `id` names an edge of `t`.
 pub(crate) fn has_edge(t: &Topology, id: EdgeId) -> bool {
-    match id.sink {
-        PortSink::Port(at) => t.edges.get(&at).is_some_and(|e| e.contains(&id.from)),
-        PortSink::Output(ch) => match id.from {
-            Edge::Direct(s) => t
-                .outputs
-                .get(usize::from(ch))
-                .is_some_and(|v| v.contains(&s)),
-            Edge::Feedback(_) => false,
-        },
+    match id {
+        EdgeId::Port { at, from } => t.edges.get(&at).is_some_and(|e| e.contains(&from)),
+        EdgeId::Output { channel, from } => t
+            .outputs
+            .get(usize::from(channel))
+            .is_some_and(|v| v.contains(&from)),
     }
 }
 
@@ -449,7 +446,7 @@ fn bus_graph_from(rng: &mut Rng) -> BusGraph {
     let &(last, width) = widths.last().expect("a node");
     spec.topology.set_outputs(
         (0..width as u16)
-            .map(|port| PortSource::Node(OutputPort::new(last, port)))
+            .map(|port| Some(PortSource::Node(OutputPort::new(last, port))))
             .collect::<Vec<_>>(),
     );
     common::declare_spec_outputs(&mut spec);
@@ -663,7 +660,7 @@ impl BusGraph {
             lowering
                 .lanes
                 .iter()
-                .filter(|(id, _)| matches!(id.sink, PortSink::Output(_)))
+                .filter(|(id, _)| matches!(id, EdgeId::Output { .. }))
         };
         f.note("bus edges", !self.spec.bus_edges.is_empty());
         f.note("weighted bus lanes", !lowering.weights().is_empty());
@@ -672,18 +669,18 @@ impl BusGraph {
             lowering
                 .lanes
                 .iter()
-                .any(|(id, w)| matches!(id.sink, PortSink::Port(_)) && w.get() == 1.0),
+                .any(|(id, w)| matches!(id, EdgeId::Port { .. }) && w.get() == 1.0),
         );
         f.note(
             "bus lanes beside ordinary edges",
-            lowering.lanes.keys().any(|id| match id.sink {
-                PortSink::Port(at) => self
+            lowering.lanes.keys().any(|id| match id {
+                EdgeId::Port { at, .. } => self
                     .spec
                     .topology
                     .edges
-                    .get(&at)
+                    .get(at)
                     .is_some_and(|edges| !edges.is_empty()),
-                PortSink::Output(_) => false,
+                EdgeId::Output { .. } => false,
             }),
         );
         f.note(
@@ -700,14 +697,14 @@ impl BusGraph {
         );
         f.note(
             "main output lanes beside ordinary sources",
-            outputs().any(|(id, _)| match id.sink {
-                PortSink::Output(c) => self
+            outputs().any(|(id, _)| match id {
+                EdgeId::Output { channel, .. } => self
                     .spec
                     .topology
                     .outputs
-                    .get(usize::from(c))
+                    .get(usize::from(*channel))
                     .is_some_and(|o| !o.is_empty()),
-                PortSink::Port(_) => false,
+                EdgeId::Port { .. } => false,
             }),
         );
         f

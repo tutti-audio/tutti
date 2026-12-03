@@ -268,9 +268,9 @@ pub(crate) fn wire_outputs(desc: &mut Desc, rng: &mut Rng) {
     desc.spec
         .topology
         .set_outputs((0..1 + rng.below(4)).map(|_| match rng.below(10) {
-            0 => PortSource::Zero,
-            1 => PortSource::MainInput(rng.below(width) as u16),
-            _ => rng.pick(&outs).map_or(PortSource::Zero, PortSource::Node),
+            0 => None,
+            1 => Some(PortSource::MainInput(rng.below(width) as u16)),
+            _ => rng.pick(&outs).map(PortSource::Node),
         }));
     common::declare_spec_outputs(&mut desc.spec);
     // A channel now and then sums several sources, aligned to the output time
@@ -281,11 +281,13 @@ pub(crate) fn wire_outputs(desc: &mut Desc, rng: &mut Rng) {
         }
         for _ in 0..1 + rng.below(3) {
             let extra = match rng.below(8) {
-                0 => PortSource::MainInput(rng.below(width) as u16),
-                _ => rng.pick(&outs).map_or(PortSource::Zero, PortSource::Node),
+                0 => Some(PortSource::MainInput(rng.below(width) as u16)),
+                _ => rng.pick(&outs).map(PortSource::Node),
             };
             let set = &mut desc.spec.topology.outputs[ch];
-            if extra != PortSource::Zero && !set.contains(&extra) {
+            if let Some(extra) = extra
+                && !set.contains(&extra)
+            {
                 set.push(extra);
             }
         }

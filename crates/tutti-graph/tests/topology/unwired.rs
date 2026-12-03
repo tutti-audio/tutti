@@ -15,7 +15,7 @@ use tutti_buffers::{ChannelLayout, ChannelSet, ChannelTopology, Speaker};
 use tutti_graph::{
     Bus, BusOutputPort, BusRole, Buses, Cx, Edge, EdgeFade, EdgeId, Editor, EventEdge,
     EventInputPort, EventOutputPort, Executor, FeedbackFrom, InputPort, Io, Node, NodeBus, NodeKey,
-    OutputPort, PortSink, PortSource, Prepare, Shape, Status, TapAlign, TapId, TapOptions, TapSpec,
+    OutputPort, PortSource, Prepare, Shape, Status, TapAlign, TapId, TapOptions, TapSpec,
     TransportPosition, Unforkable, Unwired,
 };
 use tutti_units::{Gain, Samples, UnitAddr, UnitParam};
@@ -52,6 +52,10 @@ fn out(node: NodeKey, port: u16) -> OutputPort {
 
 fn inp(node: NodeKey, port: u16) -> InputPort {
     InputPort::new(node, port)
+}
+
+fn source(node: NodeKey, port: u16) -> PortSource {
+    PortSource::Node(out(node, port))
 }
 
 fn direct(node: NodeKey, port: u16) -> Edge {
@@ -150,10 +154,7 @@ fn a_narrower_shape_drops_exactly_the_edges_to_missing_ports() {
             inp(A, 2),
             Edge::Feedback(FeedbackFrom::new(out(X, 2), DELAY)),
         ),
-        EdgeId {
-            sink: PortSink::Output(1),
-            from: direct(X, 1),
-        },
+        EdgeId::into_output(1, source(X, 1)),
     ]
     .into();
     assert_eq!(dropped, expected);
@@ -357,8 +358,7 @@ fn a_feedback_self_loop_on_a_lost_port_is_listed_once() {
         inp(X, 2),
         Edge::Feedback(FeedbackFrom::new(out(X, 2), DELAY)),
     );
-    ed.connect_edge(EdgeId::into_port(inp(X, 2), looped.from))
-        .unwrap();
+    ed.connect_edge(looped).unwrap();
     let placed = ed.insert(X, "ported", Unforkable(narrow()));
     assert_eq!(
         placed
@@ -478,7 +478,10 @@ fn a_tap_lane_on_a_lost_port_reads_silence() {
     let mut tap = ed
         .open_tap(
             TapId::of(1),
-            vec![PortSource::Node(out(X, 0)), PortSource::Node(out(X, 1))],
+            vec![
+                Some(PortSource::Node(out(X, 0))),
+                Some(PortSource::Node(out(X, 1))),
+            ],
             TapOptions::new(Samples::new(256)).align(TapAlign::Raw),
         )
         .expect("the sources exist");
@@ -517,17 +520,14 @@ fn a_narrower_reinsert_during_a_main_output_fade_prunes_the_spec_and_not_the_ban
     ed.declare_main_output(ed.spec().main_output, ed.spec().main_output_id.next())
         .unwrap();
     let placed = ed.insert(X, "ported", Unforkable(narrow()));
-    let lost = EdgeId {
-        sink: PortSink::Output(1),
-        from: direct(X, 1),
-    };
+    let lost = EdgeId::into_output(1, source(X, 1));
     assert!(placed.unwired.edges.contains(&lost));
     assert_eq!(
         placed
             .unwired
             .edges
             .iter()
-            .filter(|e| matches!(e.sink, PortSink::Output(_)))
+            .filter(|e| matches!(e, EdgeId::Output { .. }))
             .count(),
         1,
         "only the new main output's own output edge: nothing of the bank is in the spec"

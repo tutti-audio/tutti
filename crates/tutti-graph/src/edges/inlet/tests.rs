@@ -151,7 +151,7 @@ fn the_inlet_refuses_to_fork() {
     editor
         .spec_mut()
         .topology
-        .set_outputs((0..2).map(|port| PortSource::Node(OutputPort::new(NodeKey(7), port))));
+        .set_outputs((0..2).map(|port| Some(PortSource::Node(OutputPort::new(NodeKey(7), port)))));
     let err = editor
         .fork(ForkTarget::MainOutput, prepare)
         .expect_err("a fork through the live inlet is refused");

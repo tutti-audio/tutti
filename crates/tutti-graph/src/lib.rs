@@ -746,8 +746,8 @@ pub use model::bus_edge::{BusError, BusFeed, BusFold, BusOutputPort, BusSide, Lo
 pub use model::gain::{EdgeFade, EdgeGain, EdgeGainError};
 pub use model::graph::{
     Edge, EdgeId, EventTapId, EventTapPort, EventTapSpec, FeedbackFrom, InputPort, Invalid,
-    MeterId, MeterSpec, NodeKey, NodeSpec, OutputPort, PortSink, PortSource, TapAlign, TapId,
-    TapSpec, Topology, Valid,
+    MeterId, MeterSpec, NodeKey, NodeSpec, OutputPort, PortSource, TapAlign, TapId, TapSpec,
+    Topology, Valid,
 };
 pub use model::mode::{MixError, ModeError, NodeMix, NodeMode};
 pub use model::pass::{Pass, PassError};

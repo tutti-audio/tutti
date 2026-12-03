@@ -124,10 +124,7 @@ pub(super) fn check(
         if let Some(from) = gain.source
             && from.port >= units.shape_of(from.node).event_out
         {
-            return Err(CompileError::GainSourceOutOfRange {
-                sink: id.sink,
-                from,
-            });
+            return Err(CompileError::GainSourceOutOfRange { edge: id, from });
         }
     }
 

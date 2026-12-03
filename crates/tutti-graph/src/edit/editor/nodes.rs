@@ -17,7 +17,7 @@ use crate::node::fork::ForkSource;
 use crate::node::shape::Shape;
 use crate::node::wake::Wake;
 use crate::node::{IntoNode, Node, NodeParts};
-use crate::{Edge, EdgeId, FeedbackFrom, NodeSpec, PortSink, PortSource};
+use crate::{Edge, EdgeId, FeedbackFrom, NodeSpec, PortSource};
 use crate::{MAX_NODE_LATENCY, MAX_NODE_TAIL};
 use crate::{MeterSpec, NodeKey, TapSpec};
 
@@ -419,10 +419,7 @@ impl<F: Float> Editor<F> {
         for (&at, list) in &t.edges {
             for &e in list {
                 if matches!(e, Edge::Direct(PortSource::Node(p)) if p.node == key) {
-                    let id = EdgeId {
-                        sink: PortSink::Port(at),
-                        from: e,
-                    };
+                    let id = EdgeId::into_port(at, e);
                     if at.node != key && self.edge_is_live(id) {
                         edges.insert(id);
                     }
@@ -432,10 +429,7 @@ impl<F: Float> Editor<F> {
         for (c, list) in t.outputs.iter().enumerate() {
             for &s in list {
                 if matches!(s, PortSource::Node(p) if p.node == key) {
-                    let id = EdgeId {
-                        sink: PortSink::Output(c as u16),
-                        from: Edge::Direct(s),
-                    };
+                    let id = EdgeId::into_output(c as u16, s);
                     if self.edge_is_live(id) {
                         edges.insert(id);
                     }
@@ -542,11 +536,7 @@ impl<F: Float> Editor<F> {
                     | Edge::Feedback(FeedbackFrom { from: p, .. }) => Some(p.node),
                     Edge::Direct(_) => None,
                 };
-                from != Some(key)
-                    || kept_edges.contains(&EdgeId {
-                        sink: PortSink::Port(*at),
-                        from: *e,
-                    })
+                from != Some(key) || kept_edges.contains(&EdgeId::into_port(*at, *e))
             });
             // A port left with no edge is an unfed port: no key.
             !edges.is_empty()
@@ -555,10 +545,7 @@ impl<F: Float> Editor<F> {
             // A channel that lost its only source is empty: silence.
             sources.retain(|s| {
                 !matches!(s, PortSource::Node(p) if p.node == key)
-                    || kept_edges.contains(&EdgeId {
-                        sink: PortSink::Output(c as u16),
-                        from: Edge::Direct(*s),
-                    })
+                    || kept_edges.contains(&EdgeId::into_output(c as u16, *s))
             });
         }
         if !leaving {
@@ -569,12 +556,12 @@ impl<F: Float> Editor<F> {
                 if let TapSpec::Ports { sources, .. } = spec {
                     let mut rewrote = false;
                     for s in sources.iter_mut() {
-                        if matches!(s, PortSource::Node(p) if p.node == key) {
-                            *s = PortSource::Zero;
+                        if matches!(s, Some(PortSource::Node(p)) if p.node == key) {
+                            *s = None;
                             rewrote = true;
                         }
                     }
-                    if rewrote && sources.iter().all(|s| matches!(s, PortSource::Zero)) {
+                    if rewrote && sources.iter().all(Option::is_none) {
                         over.push(id);
                     }
                 }
@@ -609,8 +596,8 @@ impl<F: Float> Editor<F> {
             for spec in t.meters.values_mut() {
                 if let MeterSpec::Ports { sources, .. } = spec {
                     for s in sources {
-                        if matches!(s, PortSource::Node(p) if p.node == key) {
-                            *s = PortSource::Zero;
+                        if matches!(s, Some(PortSource::Node(p)) if p.node == key) {
+                            *s = None;
                         }
                     }
                 }

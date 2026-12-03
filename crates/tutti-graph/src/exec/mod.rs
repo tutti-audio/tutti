@@ -970,7 +970,7 @@ mod tests {
                 NodeSpec::new("node", shape.audio_in(), shape.audio_out()).tail(shape.tail),
             );
         }
-        topology.set_outputs(vec![PortSource::Node(OutputPort::new(g, 0))]);
+        topology.set_outputs(vec![Some(PortSource::Node(OutputPort::new(g, 0)))]);
         let mut spec = GraphSpec::new(topology);
         for from in [a, b] {
             let edge = Edge::Direct(PortSource::Node(OutputPort::new(from, 0)));

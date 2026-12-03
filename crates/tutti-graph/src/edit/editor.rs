@@ -215,7 +215,7 @@ impl Limits {
 ///     )
 ///     .expect("a new id declares anything");
 /// editor
-///     .wire_outputs([PortSource::Node(OutputPort::new(half, 0))])
+///     .wire_outputs([Some(PortSource::Node(OutputPort::new(half, 0)))])
 ///     .expect("the node exists");
 /// editor.commit().expect("compiles");
 ///

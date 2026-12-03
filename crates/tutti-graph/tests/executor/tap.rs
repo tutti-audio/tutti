@@ -53,6 +53,11 @@ fn out(node: u64) -> PortSource {
     PortSource::Node(OutputPort::new(NodeKey(node), 0))
 }
 
+/// The lane list of a tap on `sources`, each lane fed.
+fn lanes(sources: &[PortSource]) -> Vec<Option<PortSource>> {
+    sources.iter().copied().map(Some).collect()
+}
+
 /// `CHAINS` independent chains `MainInput(0) -> Lag(5 * k) -> Gain`, each its own
 /// output channel: different latencies, so the compiler aligns the outputs.
 /// Returns the sources of the six gains.
@@ -177,7 +182,7 @@ struct Read {
     raw: Vec<f32>,
     /// Chain 2, aligned.
     single: Vec<f32>,
-    /// `MainInput(0)` and a `Zero` lane, aligned.
+    /// `MainInput(0)` and a `None` lane, aligned.
     edges: Vec<f32>,
     lost: usize,
 }
@@ -190,22 +195,22 @@ const BLOCK: usize = 100;
 fn run(r: &mut Rig, blocks: usize) -> Read {
     let cap = Samples::new(1 << 16);
     let mut aligned =
-        r.ed.open_tap(TapId::of(1), r.gains.clone(), TapOptions::new(cap))
+        r.ed.open_tap(TapId::of(1), lanes(&r.gains), TapOptions::new(cap))
             .expect("the sources exist");
     let mut raw =
         r.ed.open_tap(
             TapId::of(2),
-            vec![r.gains[0], r.gains[5]],
+            vec![Some(r.gains[0]), Some(r.gains[5])],
             TapOptions::new(cap).align(TapAlign::Raw),
         )
         .expect("the sources exist");
     let mut single =
-        r.ed.open_tap(TapId::of(3), vec![r.gains[2]], TapOptions::new(cap))
+        r.ed.open_tap(TapId::of(3), vec![Some(r.gains[2])], TapOptions::new(cap))
             .expect("the sources exist");
     let mut edges =
         r.ed.open_tap(
             TapId::of(4),
-            vec![PortSource::MainInput(0), PortSource::Zero],
+            vec![Some(PortSource::MainInput(0)), None],
             TapOptions::new(cap),
         )
         .expect("the sources exist");
@@ -270,7 +275,7 @@ fn a_tap_is_aligned_by_the_compiler_and_any_width() {
     assert_eq!(lane(&read.raw, 2, 1), raw5);
     // The main input is a source like any other: aligned, it is delayed by
     // the whole compensation, as an output wired straight to it would be. A
-    // `Zero` lane is silence.
+    // `None` lane is silence.
     let input: Vec<f32> = frames(8)
         .map(|t| t.checked_sub(LATENCY).map_or(0.0, input_at))
         .collect();
@@ -315,7 +320,7 @@ fn a_closed_tap_leaves_no_op() {
     let tap =
         r.ed.open_tap(
             TapId::of(1),
-            vec![r.gains[0], r.gains[5]],
+            vec![Some(r.gains[0]), Some(r.gains[5])],
             TapOptions::new(Samples::new(64)).align(TapAlign::Raw),
         )
         .expect("the sources exist");
@@ -340,7 +345,7 @@ fn a_closed_tap_leaves_no_op() {
     let _aligned =
         r.ed.open_tap(
             TapId::of(2),
-            vec![r.gains[0]],
+            vec![Some(r.gains[0])],
             TapOptions::new(Samples::new(64)),
         )
         .expect("the sources exist");
@@ -360,7 +365,7 @@ fn a_full_ring_counts_what_it_lost_and_a_closed_tap_receives_nothing() {
     let tap =
         r.ed.open_tap(
             TapId::of(1),
-            r.gains.clone(),
+            lanes(&r.gains),
             TapOptions::new(Samples::new(150)).align(TapAlign::Raw),
         )
         .expect("the sources exist");
@@ -393,7 +398,7 @@ fn next_frame_is_the_graph_frame_of_the_next_frame_read() {
     let mut tap =
         r.ed.open_tap(
             TapId::of(1),
-            r.gains[..2].to_vec(),
+            lanes(&r.gains[..2]),
             TapOptions::new(Samples::new(1 << 12)).align(TapAlign::Raw),
         )
         .expect("the sources exist");
@@ -435,7 +440,7 @@ fn a_lost_block_advances_next_frame_and_a_contiguous_read_stops_at_it() {
     let mut tap =
         r.ed.open_tap(
             TapId::of(1),
-            r.gains[..2].to_vec(),
+            lanes(&r.gains[..2]),
             TapOptions::new(Samples::new(150)).align(TapAlign::Raw),
         )
         .expect("the sources exist");
@@ -484,7 +489,7 @@ fn a_read_is_whole_frames() {
     let mut tap =
         r.ed.open_tap(
             TapId::of(1),
-            r.gains[..3].to_vec(),
+            lanes(&r.gains[..3]),
             TapOptions::new(Samples::new(256)).align(TapAlign::Raw),
         )
         .expect("the sources exist");
@@ -516,7 +521,7 @@ fn a_reader_dropped_first_is_pruned_and_freed_on_the_control_side() {
     let tap =
         r.ed.open_tap(
             TapId::of(1),
-            r.gains.clone(),
+            lanes(&r.gains),
             TapOptions::new(Samples::new(64)),
         )
         .expect("the sources exist");
@@ -553,7 +558,7 @@ fn a_reader_dropped_on_the_audio_thread_panics() {
     let tap =
         r.ed.open_tap(
             TapId::of(1),
-            vec![r.gains[0]],
+            vec![Some(r.gains[0])],
             TapOptions::new(Samples::new(8)).align(TapAlign::Raw),
         )
         .expect("the sources exist");
@@ -574,7 +579,7 @@ fn a_fork_carries_no_tap_and_an_export_reads_its_own_losslessly() {
     let live =
         r.ed.open_tap(
             TapId::of(1),
-            r.gains.clone(),
+            lanes(&r.gains),
             TapOptions::new(Samples::new(1024)),
         )
         .expect("the sources exist");
@@ -593,7 +598,7 @@ fn a_fork_carries_no_tap_and_an_export_reads_its_own_losslessly() {
     let mut mine = fed
         .open_tap(
             TapId::of(1),
-            r.gains.clone(),
+            lanes(&r.gains),
             TapOptions::new(Samples::new(MAX_BLOCK)),
         )
         .expect("the sources exist");
@@ -628,7 +633,7 @@ fn a_fork_carries_no_tap_and_an_export_reads_its_own_losslessly() {
 /// Removing a node a tap reads leaves the tap on silence in that lane, as an
 /// output wired to it would be, and the graph still commits.
 ///
-/// Two layers hold this: `Editor::remove` turns the lane to `Zero`, and the
+/// Two layers hold this: `Editor::remove` turns the lane to `None`, and the
 /// compiler reads a missing node as silence.
 #[test]
 fn removing_a_tapped_node_silences_its_lane() {
@@ -636,7 +641,7 @@ fn removing_a_tapped_node_silences_its_lane() {
     let mut tap =
         r.ed.open_tap(
             TapId::of(1),
-            vec![r.gains[0], r.gains[1]],
+            vec![Some(r.gains[0]), Some(r.gains[1])],
             TapOptions::new(Samples::new(1024)).align(TapAlign::Raw),
         )
         .expect("the sources exist");
@@ -679,7 +684,7 @@ fn a_tap_whose_every_source_was_removed_drains_then_ends() {
     let mut tap =
         r.ed.open_tap(
             TapId::of(1),
-            vec![r.gains[0]],
+            vec![Some(r.gains[0])],
             TapOptions::new(Samples::new(1024)).align(TapAlign::Raw),
         )
         .expect("the sources exist");
@@ -714,7 +719,7 @@ fn a_tap_with_a_source_left_does_not_end() {
     let mut tap =
         r.ed.open_tap(
             TapId::of(1),
-            vec![r.gains[0], r.gains[1]],
+            vec![Some(r.gains[0]), Some(r.gains[1])],
             TapOptions::new(Samples::new(1024)).align(TapAlign::Raw),
         )
         .expect("the sources exist");
@@ -735,7 +740,7 @@ fn closing_a_tap_twice_is_refused_by_name() {
     let tap =
         r.ed.open_tap(
             TapId::of(1),
-            vec![r.gains[0]],
+            vec![Some(r.gains[0])],
             TapOptions::new(Samples::new(8)).align(TapAlign::Raw),
         )
         .expect("the sources exist");
@@ -783,7 +788,9 @@ impl Drop for Raise<'_> {
 fn concurrent_drain(workers: usize, width: usize, align: TapAlign) {
     const BLOCKS: usize = 130;
     let mut r = rig(workers, workers > 1);
-    let sources: Vec<PortSource> = (0..width).map(|k| r.gains[k * 5 / (width - 1)]).collect();
+    let sources: Vec<Option<PortSource>> = (0..width)
+        .map(|k| Some(r.gains[k * 5 / (width - 1)]))
+        .collect();
     let chains: Vec<u64> = (0..width as u64)
         .map(|k| k * 5 / (width as u64 - 1))
         .collect();
@@ -889,7 +896,7 @@ fn opening_an_id_again_replaces_the_tap() {
     let first =
         r.ed.open_tap(
             TapId::of(1),
-            vec![r.gains[0]],
+            vec![Some(r.gains[0])],
             TapOptions::new(Samples::new(1024)).align(TapAlign::Raw),
         )
         .expect("the sources exist");
@@ -898,7 +905,7 @@ fn opening_an_id_again_replaces_the_tap() {
     let second =
         r.ed.open_tap(
             TapId::of(1),
-            vec![r.gains[0]],
+            vec![Some(r.gains[0])],
             TapOptions::new(Samples::new(1024)).align(TapAlign::Raw),
         )
         .expect("the sources exist");
@@ -925,7 +932,7 @@ fn reopening_a_tap_at_another_width_replaces_it() {
     let _wide =
         r.ed.open_tap(
             TapId::of(1),
-            r.gains[..3].to_vec(),
+            lanes(&r.gains[..3]),
             TapOptions::new(Samples::new(64)).align(TapAlign::Raw),
         )
         .expect("the sources exist");
@@ -934,7 +941,7 @@ fn reopening_a_tap_at_another_width_replaces_it() {
     let mut narrow =
         r.ed.open_tap(
             TapId::of(1),
-            vec![r.gains[2]],
+            vec![Some(r.gains[2])],
             TapOptions::new(Samples::new(256)).align(TapAlign::Raw),
         )
         .expect("the sources exist");
@@ -1010,7 +1017,7 @@ fn a_narrowed_node_silences_the_tap_lanes_past_its_width_and_commits() {
         let mut tap =
             r.ed.open_tap(
                 TapId::of(1),
-                vec![port(1, 0), port(1, 1)],
+                vec![Some(port(1, 0)), Some(port(1, 1))],
                 TapOptions::new(Samples::new(4096)).align(TapAlign::Raw),
             )
             .expect("the sources exist");
@@ -1042,7 +1049,10 @@ fn a_tap_on_a_main_input_that_goes_missing_reads_silence() {
     let mut tap =
         r.ed.open_tap(
             TapId::of(1),
-            vec![PortSource::MainInput(0), PortSource::MainInput(1)],
+            vec![
+                Some(PortSource::MainInput(0)),
+                Some(PortSource::MainInput(1)),
+            ],
             TapOptions::new(Samples::new(1024)).align(TapAlign::Raw),
         )
         .expect("both inputs exist when it opens");
@@ -1067,7 +1077,7 @@ fn opening_refuses_a_source_that_does_not_exist_now() {
     let mut r = rig(1, false);
     wide(&mut r, 0.5, 2);
     let cap = Samples::new(1024);
-    let tap = |r: &mut Rig, sources: Vec<PortSource>| {
+    let tap = |r: &mut Rig, sources: Vec<Option<PortSource>>| {
         r.ed.open_tap(
             TapId::of(9),
             sources,
@@ -1075,7 +1085,7 @@ fn opening_refuses_a_source_that_does_not_exist_now() {
         )
     };
     assert_eq!(
-        tap(&mut r, vec![port(1, 0), port(1, 5)]).err(),
+        tap(&mut r, vec![Some(port(1, 0)), Some(port(1, 5))]).err(),
         Some(MissingSource::Port {
             node: NodeKey(1),
             port: 5,
@@ -1084,24 +1094,24 @@ fn opening_refuses_a_source_that_does_not_exist_now() {
         "a port past the node's width"
     );
     assert_eq!(
-        tap(&mut r, vec![port(77, 0)]).err(),
+        tap(&mut r, vec![Some(port(77, 0))]).err(),
         Some(MissingSource::Node { node: NodeKey(77) }),
         "a typo'd key"
     );
     assert_eq!(
-        tap(&mut r, vec![PortSource::MainInput(3)]).err(),
+        tap(&mut r, vec![Some(PortSource::MainInput(3))]).err(),
         Some(MissingSource::MainInput {
             channel: 3,
             width: 1
         }),
         "a main input past the graph's width"
     );
-    let meter = |r: &mut Rig, sources: Vec<PortSource>| {
+    let meter = |r: &mut Rig, sources: Vec<Option<PortSource>>| {
         r.ed.open_meter(MeterId::of(9), MeterSpec::raw(sources))
             .err()
     };
     assert_eq!(
-        meter(&mut r, vec![port(1, 2)]),
+        meter(&mut r, vec![Some(port(1, 2))]),
         Some(MissingSource::Port {
             node: NodeKey(1),
             port: 2,
@@ -1109,12 +1119,12 @@ fn opening_refuses_a_source_that_does_not_exist_now() {
         }),
     );
     assert_eq!(
-        meter(&mut r, vec![port(77, 0)]),
+        meter(&mut r, vec![Some(port(77, 0))]),
         Some(MissingSource::Node { node: NodeKey(77) }),
         "a meter on a missing node"
     );
     assert_eq!(
-        meter(&mut r, vec![PortSource::MainInput(1)]),
+        meter(&mut r, vec![Some(PortSource::MainInput(1))]),
         Some(MissingSource::MainInput {
             channel: 1,
             width: 1
@@ -1128,11 +1138,11 @@ fn opening_refuses_a_source_that_does_not_exist_now() {
     // spec, and that is what is checked.
     tap(
         &mut r,
-        vec![port(1, 1), PortSource::MainInput(0), PortSource::Zero],
+        vec![Some(port(1, 1)), Some(PortSource::MainInput(0)), None],
     )
     .expect("all exist");
     assert_eq!(
-        meter(&mut r, vec![port(1, 1)]),
+        meter(&mut r, vec![Some(port(1, 1))]),
         None,
         "it exists, uncommitted"
     );
@@ -1147,7 +1157,7 @@ fn a_reused_key_is_not_read_by_the_old_tap() {
     let mut tap =
         r.ed.open_tap(
             TapId::of(1),
-            vec![port(1, 0)],
+            vec![Some(port(1, 0))],
             TapOptions::new(Samples::new(1024)).align(TapAlign::Raw),
         )
         .expect("the sources exist");
@@ -1180,7 +1190,7 @@ fn an_aligned_tap_across_a_narrowing_keeps_the_other_lanes_level() {
     let mut tap =
         r.ed.open_tap(
             TapId::of(1),
-            vec![port(1, 0), port(1, 1), r.gains[3]],
+            vec![Some(port(1, 0)), Some(port(1, 1)), Some(r.gains[3])],
             TapOptions::new(Samples::new(4096)),
         )
         .expect("the sources exist");

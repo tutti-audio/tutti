@@ -603,8 +603,7 @@ fn a_node_fork_fans_out_as_clone_isolated_does() {
             let (mut ed, _exec) = Editor::new(prepare(64));
             let key = NodeKey(7);
             ed.insert(key, "consts", ForkByClone(unit));
-            ed.wire_declared_outputs(vec![PortSource::Zero; graph_outs])
-                .unwrap();
+            declare_outputs(&mut ed, tutti_buffers::ChannelLayout::clamped(graph_outs));
             let (fe, fx) = ed.fork(ForkTarget::Node(key), prepare(64)).expect("forks");
             let got = render(fe, fx, 64);
             assert_eq!(bits(&got), bits(&want), "{node_outs} into {graph_outs}");
