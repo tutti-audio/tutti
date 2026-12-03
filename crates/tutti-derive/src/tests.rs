@@ -95,7 +95,10 @@ fn a_stepped_enum_numbers_its_variants_in_declaration_order() {
     assert!(out.contains("const COUNT : u32 = 3u32"), "{out}");
     let slow = out.find("Rate :: Slow => 0u32").expect("slow is step 0");
     let fast = out.find("Rate :: Fast => 1u32").expect("fast is step 1");
-    let off = out.find("Rate :: Off => 2u32").expect("off is step 2");
+    assert!(!out.contains("Option"), "the decode is total: {out}");
+    let off = out
+        .find("_ => Rate :: Off")
+        .expect("the last variant holds");
     assert!(slow < fast && fast < off, "{out}");
 }
 
@@ -176,53 +179,92 @@ fn a_params_derive_names_the_graph_crate_only_as_the_one_path() {
     assert!(!out.replace(&graph, "").contains("tutti_"), "{out}");
 }
 
-/// Each way a config is not a declaration is refused naming the type and field.
+/// Each way a config is not a declaration is refused with one message that names
+/// the type and the field.
 #[test]
 fn a_params_derive_refuses_what_it_cannot_declare() {
-    for (input, why) in [
+    for (input, expected) in [
         (
             quote! { enum Mode { Off } },
-            "only a struct with named fields",
+            "`Mode` cannot derive Params: only a struct with named fields states params",
         ),
         (
             quote! { struct Pair(u8); },
-            "only a struct with named fields",
+            "`Pair` cannot derive Params: only a struct with named fields states params",
         ),
         (
             quote! { #[params(node = N, cells = C)] struct Pair<'a> { #[option(default = 0)] a: &'a u8 } },
-            "types only",
+            "`Pair` cannot derive Params: a config is generic over types only",
         ),
         (
             quote! { struct Pair { #[option(default = 0)] a: u8 } },
-            "needs `#[params(",
+            "`Pair` cannot derive Params: it needs `#[params(node = Node, cells = Cells)]`",
         ),
         (
             quote! { #[params(node = N, cells = C)] struct Pair { a: u8 } },
-            "field `a` is none of",
+            "`Pair` cannot derive Params: field `a` is none of `#[required]`, `#[option(..)]` and `#[param(..)]`",
         ),
         (
             quote! { #[params(node = N, cells = C)] struct Pair { #[param(Cutoff)] a: Hz } },
-            "param `a` has no `default",
+            "`Pair` cannot derive Params: param `a` has no `default = ..`",
         ),
         (
             quote! { #[params(node = N, cells = C)] struct Pair { #[param(stepped, default = 0)] a: u8 } },
-            "param `a` names no kind",
+            "`Pair` cannot derive Params: param `a` names no kind",
         ),
         (
             quote! { #[params(node = N, cells = C)] struct Pair { #[param(Mode, stepped, set, default = 0)] a: u8 } },
-            "stepped param `a`",
+            "`Pair` cannot derive Params: stepped param `a` is one value that is set by address and lands whole",
         ),
         (
             quote! { #[params(node = N, cells = C)] struct Pair { #[param(Mode, stepped, default = 0)] a: [u8; 2] } },
-            "stepped param `a`",
+            "`Pair` cannot derive Params: stepped param `a` is one value that is set by address and lands whole",
         ),
         (
             quote! { #[params(node = N)] struct Pair { #[option(default = 0)] a: u8 } },
-            "names the node and its cells",
+            "`Pair` cannot derive Params: `#[params(node = Node, cells = Cells)]` names the node and its cells",
+        ),
+        (
+            quote! { #[params(node = N, cells = C)] struct Pair { #[required] #[option(default = 0)] a: u8 } },
+            "`Pair` cannot derive Params: field `a` states more than one of `#[required]`, `#[option(..)]` and `#[param(..)]`",
+        ),
+        (
+            quote! { #[params(node = N, cells = C)] struct Pair { #[param(Cutoff, default = Hz::new(1.0))] #[param(Mode, default = 0)] a: Hz } },
+            "`Pair` cannot derive Params: field `a` states more than one of `#[required]`, `#[option(..)]` and `#[param(..)]`",
         ),
     ] {
-        let msg = params_refusal(input);
-        assert!(msg.contains("`Pair`") || msg.contains("`Mode`"), "{msg}");
-        assert!(msg.contains(why), "{why}: {msg}");
+        assert_eq!(params_refusal(input), expected);
     }
+}
+
+/// A default is one expression: a comma inside its generic arguments is part of it.
+#[test]
+fn a_default_expression_keeps_the_commas_inside_it() {
+    let out = params::expand(quote! {
+        #[params(node = N, cells = C)]
+        struct Cfg {
+            #[param(Cutoff, default = Foo::<A, B>::new(1, 2), set)] cutoff: Hz,
+            #[option(default = Bar::<C, D>::new())] bar: Bar,
+        }
+    })
+    .expect("expands")
+    .to_string();
+    assert!(
+        out.contains("cutoff : Foo :: < A , B > :: new (1 , 2)"),
+        "{out}"
+    );
+    assert!(out.contains("bar : Bar :: < C , D > :: new ()"), "{out}");
+}
+
+/// A counted param's length is checked against the address's `u8` index at compile
+/// time, so the index cast never aliases.
+#[test]
+fn a_counted_param_asserts_its_length_fits_the_address_index() {
+    let out = params::expand(quote! {
+        #[params(node = N, cells = C)]
+        struct Cfg { #[param(Threshold, default = Db::new(0.0))] bands: [Db; 300] }
+    })
+    .expect("expands")
+    .to_string();
+    assert!(out.contains("const { assert ! (300 <= 256"), "{out}");
 }

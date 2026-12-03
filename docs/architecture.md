@@ -71,7 +71,7 @@ mark the block with `RtScope`, so a `tutti_rt` lock taken inside it panics, and 
 `ControlDrop` dropped inside it panics.
 
 State reaches the audio thread as a scalar `Param<U>` (a switch's step index is the same
-cell, typed by `LiveWriter<T>` and `LiveReader<T>`), a small `AtomicCell`, a
+cell, typed by `LiveWriter<T>`), a small `AtomicCell`, a
 `Publisher` lend for non-scalar state, an ordered `ring()`, a `SeqWriter` or
 `seq_slots` latest value, a `Handoff` for one owned value, or a pool lend (`JobGate`,
 `TaskGraph`, `SplitMut`). A copy in is a `tutti-graph` inlet. Which one fits is the
@@ -293,7 +293,7 @@ second owner of a listed concept is a duplicate.
 | Concept | Owner | Crate |
 | --- | --- | --- |
 | Scalar control value | `Param<U>` | `tutti-rt` |
-| Stepped control value (switch, mode) | `Stepped`, `LiveWriter`, `LiveReader` | `tutti-graph` |
+| Stepped control value (switch, mode) | `Stepped`, `LiveWriter` | `tutti-graph` |
 | Multi-field value read whole | `AtomicCell` | `tutti-rt` |
 | Non-scalar published state | `Publisher`, `Reader`, `Loan` | `tutti-rt` |
 | Retired-value sweep | `Reclaim` | `tutti-rt` |

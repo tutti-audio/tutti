@@ -260,7 +260,7 @@
 //! live cell. In a session it is `graph.add(node)`, which returns the key and gives
 //! it its typed param methods from the declaration. A switch or a mode is a
 //! [`Stepped`] field (`#[param(Bypass, stepped, ..)]`): one cell holding the step
-//! index, read and written as the type through [`LiveWriter`] and [`LiveReader`].
+//! index, read and written as the type through [`LiveWriter`].
 //!
 //! ```
 //! # use tutti_buffers::Planes;
@@ -710,7 +710,7 @@ pub use node::fork::{
     ForkBuild, ForkByClone, ForkCause, ForkError, ForkFault, ForkFaultKind, ForkHealth,
     ForkRemains, ForkSource, ForkTarget, Forked, PendingFork, Unforkable,
 };
-pub use node::live::{LiveReader, LiveWriter};
+pub use node::live::LiveWriter;
 pub use node::setting::{ErasedSetting, HasSetting, SettingCell};
 pub use tutti_curve::{Curvature, DECLICK, Exponent, FadeLaw, Law, declick_frames};
 pub use tutti_derive::{Params, Stepped};

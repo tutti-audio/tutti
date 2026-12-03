@@ -213,10 +213,12 @@ mod sealed {
     pub trait Sealed {}
 }
 
-/// What a param's value is: a unit tutti defines ([`Scalar`]), or a [`Stepped`]
-/// value for a switch or a mode (`Bypass`, `Solo`, a filter's type: the cell
-/// holds the step index). Sealed: the engine's units are listed, and a new kind
-/// of value joins them as a `Stepped` type.
+/// What a param's value is: one of the units tutti defines ([`Scalar`], a
+/// listed set), or a [`Stepped`] value for a switch or a mode (`Bypass`,
+/// `Solo`, a filter's type: the cell holds the step index). `Stepped` is the
+/// open way a type becomes a param value; the private supertrait closes every
+/// other way, so a type that is neither a listed unit nor `Stepped` is no
+/// param value.
 pub trait ParamValue: Copy + PartialEq + Send + Sync + 'static + sealed::Sealed {
     /// The value as the `f64` the param's cell carries: the unit's raw.
     fn to_cell(self) -> f64;
@@ -348,9 +350,10 @@ pub trait Stepped: Copy + PartialEq + Send + Sync + 'static {
     /// This value's step, below [`COUNT`](Self::COUNT).
     fn step(self) -> u32;
 
-    /// The value at `index`: `Some` for every index below [`COUNT`](Self::COUNT),
-    /// `None` from there on.
-    fn from_step(index: u32) -> Option<Self>;
+    /// The value at `index`, holding at the last step for any index at or
+    /// past [`COUNT`](Self::COUNT): a total decode, so an audio-thread read
+    /// cannot fail.
+    fn from_step(index: u32) -> Self;
 }
 
 impl Stepped for bool {
@@ -360,12 +363,8 @@ impl Stepped for bool {
         u32::from(self)
     }
 
-    fn from_step(index: u32) -> Option<Self> {
-        match index {
-            0 => Some(false),
-            1 => Some(true),
-            _ => None,
-        }
+    fn from_step(index: u32) -> Self {
+        index != 0
     }
 }
 
@@ -378,8 +377,8 @@ macro_rules! stepped_words {
                 u32::from(self)
             }
 
-            fn from_step(index: u32) -> Option<Self> {
-                <$word>::try_from(index).ok()
+            fn from_step(index: u32) -> Self {
+                <$word>::try_from(index).unwrap_or(<$word>::MAX)
             }
         }
     )+};
@@ -394,16 +393,17 @@ impl<T: Stepped> ParamValue for T {
     }
 
     fn from_cell(cell: f64) -> Self {
-        let last = f64::from(T::COUNT - 1);
-        // `as` saturates: a NaN is step 0.
-        let step = cell.round().clamp(0.0, last) as u32;
-        T::from_step(step).expect("`Stepped::from_step` is `Some` below `COUNT`")
+        const { assert!(T::COUNT >= 1) };
+        // `as` saturates: a NaN is step 0, and `from_step` holds at the last step.
+        T::from_step(cell.round() as u32)
     }
 
     fn from_cell_checked(cell: f64) -> Option<Self> {
-        let whole = cell.is_finite() && cell.fract() == 0.0 && cell >= 0.0;
+        const { assert!(T::COUNT >= 1) };
+        let step =
+            cell.is_finite() && cell.fract() == 0.0 && cell >= 0.0 && cell < f64::from(T::COUNT);
         // A whole number below `COUNT` is exactly a `u32`.
-        whole.then(|| T::from_step(cell as u32)).flatten()
+        step.then(|| T::from_step(cell as u32))
     }
 }
 

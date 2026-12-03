@@ -6,8 +6,8 @@
 //! cells struct, the config's `new` and chained options, the node's declared rows, and the
 //! traits the graph needs of a node with params.
 
-use proc_macro2::{TokenStream as TokenStream2, TokenTree};
-use quote::quote;
+use proc_macro2::TokenStream as TokenStream2;
+use quote::{ToTokens, quote};
 use syn::parse::ParseStream;
 use syn::punctuated::Punctuated;
 use syn::{
@@ -60,13 +60,10 @@ fn refusal(span: impl Spanned, ty: &Ident, why: &str) -> syn::Error {
     syn::Error::new(span.span(), format!("`{ty}` cannot derive Params: {why}"))
 }
 
-/// The tokens of `default = <expr>`, up to the next comma.
+/// The tokens of `default = <expr>`: one expression, so a comma inside it
+/// (`Foo::<A, B>::new()`) belongs to it.
 fn default_expr(input: ParseStream) -> syn::Result<TokenStream2> {
-    let mut tokens = TokenStream2::new();
-    while !input.is_empty() && !input.peek(Token![,]) {
-        tokens.extend([input.parse::<TokenTree>()?]);
-    }
-    Ok(tokens)
+    Ok(input.parse::<Expr>()?.into_token_stream())
 }
 
 fn node_of(input: &DeriveInput) -> syn::Result<Node> {
@@ -130,6 +127,18 @@ fn entry_of<'a>(cfg: &Ident, field: &'a Field) -> syn::Result<Entry<'a>> {
     let name = field.ident.as_ref().expect("a named field");
     let mut entry = None;
     for attr in &field.attrs {
+        let states = ["required", "option", "param"]
+            .iter()
+            .any(|word| attr.path().is_ident(word));
+        if states && entry.is_some() {
+            return Err(refusal(
+                attr,
+                cfg,
+                &format!(
+                    "field `{name}` states more than one of `#[required]`, `#[option(..)]` and `#[param(..)]`"
+                ),
+            ));
+        }
         if attr.path().is_ident("required") {
             entry = Some(Entry::Required);
         } else if attr.path().is_ident("option") {
@@ -428,7 +437,12 @@ impl<'a> Written<'a> {
                 Shape::One(unit) | Shape::Optional(unit) | Shape::Counted(unit, _) => unit,
             };
             match &row.shape {
-                Shape::Counted(_, len) => quote! {
+                Shape::Counted(_, len) => {
+                    let why = format!(
+                        "counted param `{name}` has more indices than the address's `u8` index holds"
+                    );
+                    quote! {
+                    const { assert!(#len <= 256, #why) }
                     for i in 0..#len {
                         if !#private::row::<#unit, _>(
                             &mut *visit,
@@ -440,7 +454,8 @@ impl<'a> Written<'a> {
                             return false;
                         }
                     }
-                },
+                    }
+                }
                 _ => quote! {
                     if !#private::row::<#unit, _>(
                         &mut *visit,

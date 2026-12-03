@@ -1,5 +1,4 @@
-//! The two typed ends of one param's cell: [`LiveWriter`] on the control side,
-//! [`LiveReader`] in the node.
+//! The typed control end of one param's cell: [`LiveWriter`].
 
 use std::marker::PhantomData;
 use std::sync::Arc;
@@ -43,15 +42,6 @@ impl<T: ParamValue> LiveWriter<T> {
         T::from_cell(self.cell.load(Ordering::Acquire))
     }
 
-    /// The node's end of this cell. Clones the `Arc`: control thread.
-    #[must_use]
-    pub fn reader(&self) -> LiveReader<T> {
-        LiveReader {
-            cell: self.cell.clone(),
-            value: PhantomData,
-        }
-    }
-
     /// The untyped cell, shared: what a [`ParamSet`](crate::ParamSet) row
     /// holds. Clones the `Arc`: control thread.
     #[must_use]
@@ -93,34 +83,5 @@ impl<T: ParamValue> Clone for LiveWriter<T> {
 impl<T: ParamValue + std::fmt::Debug> std::fmt::Debug for LiveWriter<T> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_tuple("LiveWriter").field(&self.get()).finish()
-    }
-}
-
-/// The node's end of a param's cell: [`get`](Self::get) is a wait-free load.
-pub struct LiveReader<T: ParamValue> {
-    cell: ParamCell,
-    value: PhantomData<fn() -> T>,
-}
-
-impl<T: ParamValue> LiveReader<T> {
-    /// The value the cell holds now: one atomic load, no allocation.
-    #[must_use]
-    pub fn get(&self) -> T {
-        T::from_cell(self.cell.load(Ordering::Acquire))
-    }
-}
-
-impl<T: ParamValue> Clone for LiveReader<T> {
-    fn clone(&self) -> Self {
-        Self {
-            cell: self.cell.clone(),
-            value: PhantomData,
-        }
-    }
-}
-
-impl<T: ParamValue + std::fmt::Debug> std::fmt::Debug for LiveReader<T> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_tuple("LiveReader").field(&self.get()).finish()
     }
 }

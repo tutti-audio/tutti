@@ -1,6 +1,6 @@
 //! A stepped param: the codec every `Stepped` type has as a `ParamValue`, a
 //! stepped row of a `#[derive(Params)]` node reached through its `ParamSet`, and
-//! the two typed ends of its cell.
+//! the typed end of its cell.
 
 use tutti_buffers::ChannelLayout;
 use tutti_graph::{
@@ -17,19 +17,17 @@ pub enum Wave {
     Square,
 }
 
-/// What every stepped type holds to: its steps round-trip, there is no step at
-/// `COUNT`, and the cell reads saturate.
+/// What every stepped type holds to: its steps round-trip, the decode holds at the
+/// last step from `COUNT` on, and the cell reads saturate.
 fn assert_codec<T: Stepped + std::fmt::Debug>(values: &[T]) {
     for &v in values {
-        assert_eq!(T::from_step(v.step()), Some(v));
+        assert_eq!(T::from_step(v.step()), v);
         assert_eq!(T::from_cell(v.to_cell()), v);
         assert_eq!(T::from_cell_checked(v.to_cell()), Some(v));
     }
-    assert_eq!(T::from_step(T::COUNT), None);
-    let (first, last) = (
-        T::from_step(0).unwrap(),
-        T::from_step(T::COUNT - 1).unwrap(),
-    );
+    let (first, last) = (T::from_step(0), T::from_step(T::COUNT - 1));
+    assert_eq!(T::from_step(T::COUNT), last);
+    assert_eq!(T::from_step(u32::MAX), last);
     assert_eq!(
         T::from_cell(-3.0),
         first,
@@ -159,7 +157,7 @@ fn set_stores_a_whole_step_and_refuses_any_other_value() {
     assert_eq!(set.set(UnitParam::Index, 2.0), Ok(()));
     assert_eq!(voice.cells.wave.get(), Wave::Square);
     assert_eq!(set.get(UnitParam::Index), Some(2.0));
-    for bad in [1.5, -1.0, 3.0, f64::NAN, f64::INFINITY] {
+    for bad in [-1.0, f64::NAN, f64::INFINITY] {
         match set.set(UnitParam::Index, bad) {
             Err(SetError::Refused { param, value }) => {
                 assert_eq!(param, addr(UnitParam::Index));
@@ -172,6 +170,29 @@ fn set_stores_a_whole_step_and_refuses_any_other_value() {
     assert_eq!(set.set(UnitParam::Detune, 255.0), Ok(()));
     assert!(set.set(UnitParam::Detune, 256.0).is_err());
     assert_eq!(voice.cells.voices.get(), 255);
+}
+
+/// `set` refuses the step count and a fractional index by name, before any
+/// decode, and leaves the cell as it was.
+#[test]
+fn set_refuses_the_step_count_and_a_fractional_index_leaving_the_cell() {
+    let voice = Voice::from(VoiceConfig::new());
+    let set = voice.param_set();
+    for value in [f64::from(Wave::COUNT), 1.5] {
+        assert_eq!(
+            set.set(UnitParam::Index, value),
+            Err(SetError::Refused {
+                param: addr(UnitParam::Index),
+                value
+            })
+        );
+        assert_eq!(
+            set.get(UnitParam::Index),
+            Some(1.0),
+            "{value} wrote nothing"
+        );
+        assert_eq!(voice.cells.wave.get(), Wave::Saw);
+    }
 }
 
 /// The cell is the unchecked door: a raw 7.0 is stored and reads back as the last step.
@@ -228,35 +249,33 @@ fn a_fork_starts_from_the_current_step_and_owns_its_cell() {
     );
 }
 
-/// The writer and its readers are one cell: a write is seen by every end, a
-/// clone shares and a detached writer does not.
+/// A clone of the writer shares its cell, a detached writer does not, and the cell
+/// a `ParamSet` row holds is the writer's.
 #[test]
-fn a_writer_and_its_readers_share_one_cell() {
+fn a_writer_clone_shares_one_cell_and_a_detached_writer_does_not() {
     let writer = LiveWriter::new(Wave::Sine);
-    let reader = writer.reader();
     let clone = writer.clone();
     writer.set(Wave::Saw);
-    assert_eq!((reader.get(), clone.get()), (Wave::Saw, Wave::Saw));
+    assert_eq!(clone.get(), Wave::Saw);
     clone.set(Wave::Square);
     assert_eq!(writer.get(), Wave::Square);
     let apart = writer.detached();
     writer.set(Wave::Sine);
-    assert_eq!((apart.get(), reader.get()), (Wave::Square, Wave::Sine));
+    assert_eq!((apart.get(), clone.get()), (Wave::Square, Wave::Sine));
     // The cell a `ParamSet` row holds is this one.
     let set = ParamSet::builder()
         .param(DeclaredUnit::of::<Wave>(), UnitParam::Index, writer.cell())
         .build();
     assert_eq!(set.set(UnitParam::Index, 1.0), Ok(()));
-    assert_eq!(reader.get(), Wave::Saw);
+    assert_eq!(writer.get(), Wave::Saw);
 }
 
-/// A read through a `LiveReader` allocates and frees nothing inside a render's
-/// scope (the area's allocator aborts the test otherwise).
+/// A read through the writer allocates and frees nothing inside a render's scope
+/// (the area's allocator aborts the test otherwise).
 #[test]
-fn a_reader_read_allocates_nothing_in_a_render_scope() {
+fn a_writer_read_allocates_nothing_in_a_render_scope() {
     let writer = LiveWriter::new(7_u8);
-    let reader = writer.reader();
     let _inside = RtScope::enter();
-    let sum: u32 = (0..1_000).map(|_| u32::from(reader.get())).sum();
+    let sum: u32 = (0..1_000).map(|_| u32::from(writer.get())).sum();
     assert_eq!(sum, 7_000);
 }

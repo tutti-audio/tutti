@@ -12,6 +12,11 @@ pub(crate) fn expand(input: TokenStream2) -> syn::Result<TokenStream2> {
     let names = fieldless_variants(&input, "Stepped", "step index")?;
     let count = u32::try_from(names.len()).expect("an enum has fewer than 2^32 variants");
     let steps: Vec<u32> = (0..count).collect();
+    // The last variant is the catch-all: an index past the count holds at the last step.
+    let (last, rest) = names
+        .split_last()
+        .expect("`fieldless_variants` refuses an empty enum");
+    let rest_steps = &steps[..rest.len()];
     let graph = graph_crate();
     Ok(quote! {
         impl #graph::Stepped for #ty {
@@ -23,10 +28,10 @@ pub(crate) fn expand(input: TokenStream2) -> syn::Result<TokenStream2> {
                 }
             }
 
-            fn from_step(index: u32) -> ::core::option::Option<Self> {
+            fn from_step(index: u32) -> Self {
                 match index {
-                    #(#steps => ::core::option::Option::Some(#ty::#names),)*
-                    _ => ::core::option::Option::None,
+                    #(#rest_steps => #ty::#rest,)*
+                    _ => #ty::#last,
                 }
             }
         }

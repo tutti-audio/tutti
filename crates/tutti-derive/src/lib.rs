@@ -1,9 +1,9 @@
 //! Derive macros for tutti's runtime types.
 //!
 //! A proc-macro crate holds only what a `macro_rules!` cannot say: a generator written
-//! over a user's enum or struct. It names no tutti crate; the code it writes names `::tutti_rt`
-//! (`AtomicWord`) or `::tutti_graph` (one function, `graph_crate`), which the deriving crate
-//! depends on.
+//! over a user's enum or struct. It depends on no tutti crate; the code it writes names
+//! `::tutti_rt` (`AtomicWord`) or the graph crate (`Params`, `Stepped`: spelled once, in
+//! `graph_crate`), which the deriving crate depends on.
 #![forbid(unsafe_code)]
 
 use proc_macro::TokenStream;
