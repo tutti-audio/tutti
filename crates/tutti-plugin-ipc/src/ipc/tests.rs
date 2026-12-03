@@ -1646,6 +1646,52 @@ fn news_of_a_re_declared_table_is_the_wiring_the_controller_answers() {
     );
 }
 
+/// **A reload's table replaces the one pushed before it**: the server pushes
+/// the new instance's table ahead of the reload news, so the wiring the
+/// controller answers is the new instance's, never the old push.
+///
+/// Spec: tutti.midimap.notice#1
+#[test]
+fn a_reloads_pushed_table_replaces_the_earlier_one() {
+    let _machine = machine_lock();
+    let (ipc, server) = mock();
+    let reloaded: Arc<Log<()>> = Arc::default();
+    let heard = Arc::clone(&reloaded);
+    ipc.forward_events(Some(Arc::new(move |event| {
+        if matches!(
+            event,
+            IpcEvent::Resync(tutti_plugin_types::ResyncKind::Reloaded)
+        ) {
+            heard.push(());
+        }
+    })));
+    let (_processor, controller) = activate(ipc, 32);
+    let entry = |param| tutti_plugin_types::MidiAssignment {
+        channel: tutti_ump::MidiChannel::new(3),
+        source: tutti_plugin_types::MidiSource::PitchBend,
+        param: ParamId::new(param),
+    };
+    server.say(News::PluginMidiMapChanged {
+        assignments: vec![entry(9)],
+        applied: tutti_plugin_types::MidiMapApplied::Plugin,
+    });
+    server.say(News::PluginMidiMapChanged {
+        assignments: vec![entry(4)],
+        applied: tutti_plugin_types::MidiMapApplied::Host,
+    });
+    server.say(News::PluginReloaded);
+    assert!(
+        reloaded.wait_for(|log| !log.is_empty()),
+        "the news never arrived"
+    );
+    let wiring = controller.wiring(main_thread());
+    assert_eq!(wiring.assignments, vec![entry(4)]);
+    assert_eq!(
+        wiring.assignments_applied,
+        tutti_plugin_types::MidiMapApplied::Host
+    );
+}
+
 /// The parameters the server lists now, asked of it and answered in order with
 /// everything the bridge sent before.
 fn listed_count(ipc: &Ipc) -> usize {

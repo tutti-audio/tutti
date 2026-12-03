@@ -2464,6 +2464,36 @@ mod tests {
         );
     }
 
+    /// **A reload pushes the table the new instance declares, before it says it
+    /// reloaded**: the host holds no stale table, and asks nothing to learn it.
+    /// The probe declares no table: the push carries the empty one.
+    ///
+    /// Spec: tutti.midimap.notice#1
+    #[test]
+    #[cfg(feature = "vst3")]
+    fn a_reload_pushes_the_new_instances_table_before_the_reload_news() {
+        // `RestartFlags_::kReloadComponent` (`ivsteditcontroller.h`).
+        const K_RELOAD_COMPONENT: i32 = 1 << 0;
+        let _lock = crate::test_utils::PLUGIN_LOAD_LOCK.lock();
+        let (mut s, _slab) = load_vst3_probe();
+        match s.plugin.as_ref().unwrap() {
+            AnyServer::Vst3(p) => p.plugin_restart_component(K_RELOAD_COMPONENT),
+            #[allow(unreachable_patterns)]
+            _ => unreachable!("the probe is a VST3"),
+        }
+        let messages = s.drain_async_events(main_thread());
+        let table = messages
+            .iter()
+            .position(|m| matches!(m, News::PluginMidiMapChanged { .. }));
+        let reloaded = messages
+            .iter()
+            .position(|m| matches!(m, News::PluginReloaded));
+        assert!(
+            table.is_some() && table < reloaded,
+            "the table precedes the reload news: {messages:?}"
+        );
+    }
+
     /// A plugin that says its parameter list changed gets its parameter
     /// output re-reserved by `drain_async_events`, at the plugin's count.
     ///
