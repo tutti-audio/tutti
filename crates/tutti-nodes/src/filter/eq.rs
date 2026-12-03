@@ -3,9 +3,9 @@
 
 use tutti_buffers::Float;
 use tutti_buffers::{ChannelTopology, InputOutput, MaxBlock};
-use tutti_dsp::{BlockMismatch, DecayTime, SimdLanes, Sos, SosError, TAIL_FLOOR};
+use tutti_dsp::{BlockMismatch, DecayTime, SectionDesign, SimdLanes, TAIL_FLOOR};
 use tutti_graph::{Cost, Shape};
-use tutti_units::{Db, SampleRate, Samples, Tail};
+use tutti_units::{SampleRate, Samples, Tail};
 
 use super::ramped::{RAMP_STEPS, RampedSos};
 use crate::kernel::{ControlSignals, Kernel};
@@ -15,46 +15,21 @@ use crate::params::ControlSet;
 pub(super) mod sealed {
     use super::*;
 
-    /// A one-section closed-form design read from controls.
+    /// The controls' control set and starting value.
     pub trait Sealed {
         /// The control set that reads and writes these controls.
         type Set: ControlSet<Controls = Self>;
 
         /// The controls a kernel starts from.
         const DEFAULT: Self;
-
-        /// These controls held within the ranges they are read in at `rate`.
-        #[must_use]
-        fn held(&self, rate: SampleRate) -> Self;
-
-        /// The design at these held controls, into `into`: no allocation.
-        ///
-        /// # Errors
-        ///
-        /// The design's refusal of the controls.
-        fn design_into(&self, rate: SampleRate, into: &mut Sos) -> Result<(), SosError>;
-
-        /// The ring-out of the design at these held controls.
-        ///
-        /// # Errors
-        ///
-        /// The design's refusal of the controls.
-        fn decay_time(&self, rate: SampleRate, floor: Db) -> Result<DecayTime, SosError>;
-
-        /// The ring-out of every held controls at `rate`: a bound on `decay_time` over the
-        /// ranges, proven from the designs or [`DecayTime::Unbounded`].
-        ///
-        /// # Errors
-        ///
-        /// The design's refusal of the ranges.
-        fn decay_ceiling(rate: SampleRate, floor: Db) -> Result<DecayTime, SosError>;
     }
 }
 
 /// The controls of a one-section equalizer that [`EqKernel`] designs from: the bell's and
-/// the tilt's, which are the only implementations.
+/// the tilt's, which are the only implementations. Other crates cannot implement it: it
+/// requires a trait private to this crate beside [`SectionDesign`].
 pub trait EqControls:
-    sealed::Sealed + Copy + core::fmt::Debug + PartialEq + Send + 'static
+    SectionDesign + sealed::Sealed + Copy + core::fmt::Debug + PartialEq + Send + 'static
 {
 }
 
