@@ -403,9 +403,9 @@ pub enum IpcEvent {
     /// and who applies it, as the server read them at the notice.
     MidiMapChanged {
         /// The declared entries.
-        assignments: Vec<tutti_plugin_types::MidiAssignment>,
+        assignments: Vec<MidiAssignment>,
         /// Who applies them.
-        applied: tutti_plugin_types::MidiMapApplied,
+        applied: MidiMapApplied,
     },
     /// The plugin asked to be processed again (CLAP's `request_process`, after
     /// it slept). Carries no payload: the host wakes the node it parked.
