@@ -282,7 +282,7 @@ impl<F: Float> GraphBuilder<F> {
     /// # Panics
     ///
     /// If `node` was not added by this builder.
-    pub fn shape(&self, node: NodeKey) -> Shape {
+    fn shape(&self, node: NodeKey) -> Shape {
         *usize::try_from(node.0)
             .ok()
             .and_then(|i| self.shapes.get(i))
@@ -290,27 +290,27 @@ impl<F: Float> GraphBuilder<F> {
     }
 
     /// Audio inputs of `node`.
-    pub fn input_count(&self, node: NodeKey) -> usize {
+    fn input_count(&self, node: NodeKey) -> usize {
         self.shape(node).audio_in().count() as usize
     }
 
     /// Audio outputs of `node`.
-    pub fn output_count(&self, node: NodeKey) -> usize {
+    fn output_count(&self, node: NodeKey) -> usize {
         self.shape(node).audio_out().count() as usize
     }
 
     /// Main input channels.
-    pub fn inputs(&self) -> usize {
+    fn inputs(&self) -> usize {
         self.spec.topology.inputs.count() as usize
     }
 
     /// Main output channels.
-    pub fn outputs(&self) -> usize {
+    fn outputs(&self) -> usize {
         self.spec.topology.outputs.len()
     }
 
     /// How many nodes were added.
-    pub fn size(&self) -> usize {
+    fn size(&self) -> usize {
         self.units.len()
     }
 
@@ -389,14 +389,20 @@ impl<F: Float> GraphBuilder<F> {
     /// Adds `source` to the sources of `node`'s input `port`, beside what it
     /// holds. Panics as [`set_sources`](Self::set_sources).
     fn add_source(&mut self, node: NodeKey, port: usize, source: PortSource) -> &mut Self {
+        let at = self.check_in(node, port);
+        let source = self.check_feed(node, source);
+        self.spec.topology.connect(at, Edge::Direct(source));
+        self
+    }
+
+    /// `source` as a direct source of `node`'s input; panics as
+    /// [`set_sources`](Self::set_sources).
+    fn check_feed(&self, node: NodeKey, source: PortSource) -> PortSource {
         assert!(
             !matches!(source, PortSource::Node(p) if p.node == node),
             "{node:?} cannot feed itself directly; use `feedback`"
         );
-        let at = self.check_in(node, port);
-        let source = self.check_source(source);
-        self.spec.topology.connect(at, Edge::Direct(source));
-        self
+        self.check_source(source)
     }
 
     /// Feeds `node`'s input `port` from exactly `sources`, replacing whatever
@@ -407,11 +413,14 @@ impl<F: Float> GraphBuilder<F> {
     ///
     /// If the port or a source is out of range, or a source is an output of
     /// `node` itself (a self-loop is a cycle; see [`feedback`](Self::feedback)).
+    /// Every source is checked before the port is touched, so a refused call
+    /// leaves the builder as it was.
     pub fn set_sources(&mut self, node: NodeKey, port: usize, sources: &[PortSource]) -> &mut Self {
         let at = self.check_in(node, port);
+        let sources: Vec<_> = sources.iter().map(|&s| self.check_feed(node, s)).collect();
         self.spec.topology.edges.remove(&at);
-        for &source in sources {
-            self.add_source(node, port, source);
+        for source in sources {
+            self.spec.topology.connect(at, Edge::Direct(source));
         }
         self
     }

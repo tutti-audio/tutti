@@ -11,8 +11,8 @@ use std::hash::{Hash, Hasher};
 
 use tutti_buffers::ChannelLayout;
 use tutti_graph::{
-    Edge, EdgeId, Feed, FeedbackFrom, InputPort, Invalid, LatencyGraph, NodeKey, NodeSpec,
-    OutputPort, PortFeed, PortSource, TapId, TapSpec, Topology, graph_tail, latency_plan,
+    Edge, EdgeId, Feed, FeedbackFrom, InputPort, Invalid, LaneSources, LatencyGraph, NodeKey,
+    NodeSpec, OutputPort, PortFeed, PortSource, TapId, TapSpec, Topology, graph_tail, latency_plan,
 };
 use tutti_units::{SampleRate, Samples, Tail};
 
@@ -268,13 +268,13 @@ fn a_tap_lane_naming_a_missing_source_is_not_a_fault() {
     let mut t = chain();
     t.taps.insert(
         TapId::of(7),
-        TapSpec::aligned(vec![
+        TapSpec::Ports(LaneSources::aligned(vec![
             Some(PortSource::Node(out(B, 0))),
             None,
             Some(PortSource::Node(out(B, 3))),
             Some(PortSource::Node(out(C, 0))),
             Some(PortSource::MainInput(5)),
-        ]),
+        ])),
     );
     assert!(t.validate().is_ok(), "{:?}", t.validate());
 }

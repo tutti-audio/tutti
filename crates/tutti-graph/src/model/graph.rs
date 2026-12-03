@@ -419,6 +419,11 @@ impl LaneSources {
 }
 
 /// What a level meter measures: one lane per source.
+///
+/// A meter's [`Outputs`](Self::Outputs) is every output channel and follows
+/// [`Topology::outputs`], so it names no width. A [`TapSpec`] names one,
+/// because a tap's writer is built at the open with that many rings and the
+/// plan's tap op depends on it.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum MeterSpec {
     /// The graph's main outputs, one lane per output channel, following
@@ -431,19 +436,6 @@ pub enum MeterSpec {
 }
 
 impl MeterSpec {
-    /// A meter on `sources` as they leave their nodes: a track's level.
-    #[must_use]
-    pub fn raw(sources: Vec<Option<PortSource>>) -> Self {
-        Self::Ports(LaneSources::raw(sources))
-    }
-
-    /// A meter on `sources` aligned to the output time, as an output of the
-    /// same sources would carry them.
-    #[must_use]
-    pub fn aligned(sources: Vec<Option<PortSource>>) -> Self {
-        Self::Ports(LaneSources::aligned(sources))
-    }
-
     /// The number of lanes; `outputs` is the topology's main output count
     /// (one lane per channel, whatever feeds it).
     #[must_use]
@@ -534,6 +526,12 @@ pub struct EventTapSpec {
 }
 
 /// What a tap copies out: the graph's output channels, or any sources.
+///
+/// A tap's [`Outputs { width }`](Self::Outputs) is the first `width` output
+/// channels, fixed at the open, and its [`Ports`](Self::Ports) arm is fixed
+/// at the open too, by its length. Unlike a [`MeterSpec`] the width is part of
+/// the spec: it changes the plan's tap op, and a commit recompiles only when
+/// the specs differ.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum TapSpec {
     /// The graph's main outputs, one lane per output channel, following
@@ -553,13 +551,6 @@ pub enum TapSpec {
 }
 
 impl TapSpec {
-    /// A tap on `sources` aligned to the output time, as an output of the
-    /// same sources would carry them.
-    #[must_use]
-    pub fn aligned(sources: Vec<Option<PortSource>>) -> Self {
-        Self::Ports(LaneSources::aligned(sources))
-    }
-
     /// The number of lanes the tap writes.
     #[must_use]
     pub fn lanes(&self) -> usize {

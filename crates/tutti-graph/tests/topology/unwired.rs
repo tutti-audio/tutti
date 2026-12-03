@@ -492,7 +492,7 @@ fn a_tap_lane_on_a_lost_port_reads_silence() {
     assert!(placed.unwired.is_empty(), "a tap is no edge");
     assert!(matches!(
         ed.spec().topology.taps[&TapId::of(1)],
-        TapSpec::Ports { .. }
+        TapSpec::Ports(..)
     ));
     ed.commit().expect("a tap on a lost port does not refuse");
     exec.apply_pending();

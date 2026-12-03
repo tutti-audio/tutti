@@ -81,7 +81,7 @@ fn tap_with_ring(frames: &[(f32, f32)], ring: usize) -> TapReader {
         let mut outs: [&mut [f32]; 2] = [&mut left[..block.len()], &mut right[..block.len()]];
         exec.process(block.len(), &t, &[], &mut outs);
     }
-    reader.into_reader()
+    reader.into()
 }
 
 /// A stereo view of `buf`, the tap's width.
@@ -172,14 +172,14 @@ fn the_layout_follows_the_taps_width() {
         MaxBlock::of(Samples::new(BLOCK)),
     ));
     for width in [1usize, 2, 6] {
-        let reader = ed
+        let reader: tutti_graph::TapReader = ed
             .open_tap(
                 TapId::of(width as u64),
                 vec![None; width],
                 TapOptions::new(Samples::new(8)).align(TapAlign::Raw),
             )
             .expect("the sources exist")
-            .into_reader();
+            .into();
         assert_eq!(
             Source::layout(&reader),
             ChannelLayout::try_from(width).expect("a test width is small")

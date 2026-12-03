@@ -452,9 +452,10 @@ impl<F: Float> TapReader<F> {
 
     /// As [`pair`](Self::pair), with the writer ringing `bell` and the reader
     /// awaiting it ([`notified`](Self::notified)): the bell and its listener
-    /// come from one [`Bells`](tutti_rt::Bells) set. The engine's heard tap is
-    /// its one caller; no app names a bell, so the umbrella exports neither
-    /// half of one.
+    /// come from one [`Bells`](tutti_rt::Bells) set. Hidden: the engine's heard
+    /// tap is its one caller, and no app names a bell, so the umbrella exports
+    /// neither half of one.
+    #[doc(hidden)]
     #[must_use]
     pub fn pair_notified(
         width: usize,
@@ -676,8 +677,7 @@ impl<F: Float> TapReader<F> {
 /// and its heard-tap doors; a [`TapReader::pair`] reader has no id. The id is
 /// the [`TapId`] key of [`Topology::taps`](crate::Topology::taps), not a
 /// compile-table id. It derefs to the [`TapReader`], so it drains as one;
-/// [`into_reader`](Self::into_reader) hands the reader to a consumer that
-/// names no id.
+/// `TapReader::from` hands the reader to a consumer that names no id.
 #[derive(Debug)]
 pub struct PlanTap<F: Float = f32> {
     id: TapId,
@@ -695,12 +695,6 @@ impl<F: Float> PlanTap<F> {
     pub fn id(&self) -> TapId {
         self.id
     }
-
-    /// The reader, with the id dropped.
-    #[must_use]
-    pub fn into_reader(self) -> TapReader<F> {
-        self.reader
-    }
 }
 
 impl<F: Float> std::ops::Deref for PlanTap<F> {
@@ -714,6 +708,13 @@ impl<F: Float> std::ops::Deref for PlanTap<F> {
 impl<F: Float> std::ops::DerefMut for PlanTap<F> {
     fn deref_mut(&mut self) -> &mut TapReader<F> {
         &mut self.reader
+    }
+}
+
+impl<F: Float> From<PlanTap<F>> for TapReader<F> {
+    /// The reader, with the id dropped.
+    fn from(tap: PlanTap<F>) -> Self {
+        tap.reader
     }
 }
 

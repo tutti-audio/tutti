@@ -64,7 +64,7 @@ fn a_meter_cannot_change_its_width_under_its_cells() {
     let _ports = ed
         .open_meter(
             MeterId::of(1),
-            MeterSpec::raw(vec![Some(out(1, 0)), Some(out(1, 1))]),
+            MeterSpec::Ports(LaneSources::raw(vec![Some(out(1, 0)), Some(out(1, 1))])),
         )
         .expect("the sources exist");
     ed.commit().expect("commits");

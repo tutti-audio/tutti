@@ -12,7 +12,7 @@ use tutti_graph::testing as common;
 use common::{Kind, TestNode, prepare};
 use tutti_buffers::ChannelLayout;
 use tutti_buffers::{InterleavedMut, Pull, Source as _};
-use tutti_graph::{CloseError, Edge, InputPort, OutputPort, PortSource};
+use tutti_graph::{CloseError, Edge, InputPort, LaneSources, OutputPort, PortSource};
 use tutti_graph::{
     Editor, Executor, ForkCause, ForkSource, ForkTarget, Forked, IntoNode, MissingSource, Node,
     NodeParts, Op, RenderMode, TapReader, TransportPosition,
@@ -1109,7 +1109,7 @@ fn opening_refuses_a_source_that_does_not_exist_now() {
         "a main input past the graph's width"
     );
     let meter = |r: &mut Rig, sources: Vec<Option<PortSource>>| {
-        r.ed.open_meter(MeterId::of(9), MeterSpec::raw(sources))
+        r.ed.open_meter(MeterId::of(9), MeterSpec::Ports(LaneSources::raw(sources)))
             .err()
     };
     assert_eq!(

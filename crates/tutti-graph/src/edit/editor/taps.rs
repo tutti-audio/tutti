@@ -444,9 +444,7 @@ impl<F: Float> Editor<F> {
                         capacity,
                     });
                 }
-                Some(capacity)
-                    if matches!(spec, MeterSpec::Ports { .. }) && sources != capacity =>
-                {
+                Some(capacity) if matches!(spec, MeterSpec::Ports(..)) && sources != capacity => {
                     return Err(CommitError::MeterWidth {
                         meter,
                         sources,

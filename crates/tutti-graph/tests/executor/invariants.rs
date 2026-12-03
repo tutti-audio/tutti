@@ -24,8 +24,8 @@ use proptest::prelude::*;
 use tutti_buffers::{Float, InterleavedMut};
 use tutti_graph::testing::{self as common, Harness, Word, bits, input_signal};
 use tutti_graph::{
-    Edge, EventEdge, EventInputPort, NodeKey, PortSource, ScheduleError, TapId, TapOptions,
-    TapSpec, TransportChanges, Unforkable, compile, graph_tail,
+    Edge, EventEdge, EventInputPort, LaneSources, NodeKey, PortSource, ScheduleError, TapId,
+    TapOptions, TapSpec, TransportChanges, Unforkable, compile, graph_tail,
 };
 use tutti_units::{At, Beat, Frame, SampleRate, Samples, Tail};
 
@@ -325,7 +325,7 @@ proptest! {
             let summed: Vec<bool> = desc.spec.topology.outputs.iter().map(|s| s.len() > 1).collect();
             let channels = outputs.len();
             let mut spec = desc.spec.clone();
-            spec.topology.taps.insert(TapId::of(1), TapSpec::aligned(outputs.clone()));
+            spec.topology.taps.insert(TapId::of(1), TapSpec::Ports(LaneSources::aligned(outputs.clone())));
             spec.topology.taps.insert(TapId::of(2), TapSpec::Outputs { width: channels });
             let valid = spec.validate().expect("generated graphs are valid");
             let mut harness = Harness::with_workers(MAX_BLOCK, workers);

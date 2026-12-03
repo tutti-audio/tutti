@@ -572,6 +572,26 @@ fn renderer_drives_blocks_and_interleaves() {
 /// Silence is the empty set: every writer normalises, so two topologies built
 /// the old ways (a port wired and cleared, an absent key) compare and hash
 /// equal.
+/// A refused source leaves the port as it was: the builder's spec after a
+/// panicking `set_sources` equals the spec without the call.
+#[test]
+fn set_sources_refusing_a_source_leaves_the_builder_unchanged() {
+    let wired = || {
+        let mut g = GraphBuilder::new(ChannelLayout::MONO, ChannelLayout::STEREO);
+        let a = g.add(node(1, 1));
+        g.set_sources(a, 0, &[PortSource::MainInput(0)]);
+        (g, a)
+    };
+    let (untouched, _) = wired();
+    let expected = wiring(untouched);
+    let (mut g, a) = wired();
+    let refused = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        g.set_sources(a, 0, &[PortSource::MainInput(0), PortSource::MainInput(9)]);
+    }));
+    assert!(refused.is_err(), "main input 9 does not exist");
+    assert_eq!(wiring(g), expected);
+}
+
 #[test]
 fn every_writer_normalises_silence_to_the_empty_set() {
     use std::collections::hash_map::DefaultHasher;
