@@ -237,14 +237,6 @@ impl From<u16> for ChannelLayout {
     }
 }
 
-/// Build a layout from a width an upstream API reports in a wider integer:
-/// `u32` (CoreAudio's `mChannelsPerFrame`) and `usize` (`Vec::len`, VST3's bus
-/// counts). A count above `u16::MAX` is refused rather than truncated, so a
-/// plugin that reports 65 538 channels is an error, not a stereo bus.
-///
-/// There is deliberately **no reverse `From`**: `ChannelLayout -> u8` would
-/// truncate above 255 channels. Read the width with
-/// [`count`](ChannelLayout::count).
 impl ChannelLayout {
     /// A layout of `n` channels, or [`LayoutError::TooWide`] above `u16::MAX`.
     fn from_wide(n: u64) -> Result<Self, LayoutError> {
@@ -254,6 +246,14 @@ impl ChannelLayout {
     }
 }
 
+/// Build a layout from a width an upstream API reports in a wider integer:
+/// `u32` (CoreAudio's `mChannelsPerFrame`) and `usize` (`Vec::len`, VST3's bus
+/// counts). A count above `u16::MAX` is refused rather than truncated, so a
+/// plugin that reports 65 538 channels is an error, not a stereo bus.
+///
+/// There is deliberately **no reverse `From`**: `ChannelLayout -> u8` would
+/// truncate above 255 channels. Read the width with
+/// [`count`](ChannelLayout::count).
 impl TryFrom<u32> for ChannelLayout {
     type Error = LayoutError;
 
