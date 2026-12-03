@@ -21,61 +21,17 @@ pub(crate) fn resolve<T, E>(reply: ReplySender<T, E>, result: Result<T, PeerErro
     drop(reply.send(result));
 }
 
-/// Declares the public future of one kind of request: a [`PeerReply`] that
-/// resolves with the request's answer.
-macro_rules! peer_future {
-    (
-        $(#[$meta:meta])*
-        $name:ident => $output:ty, $error:ty, $must:literal
-    ) => {
-        /// Resolves when the device answers, on the session's MIDI-CI task, with no
-        /// [`update`](crate::Session::update); the session's view of the peer (the
-        /// port's info, [`MidiEvent`](crate::MidiEvent)) changes at the next
-        /// `update`, so the future may resolve before it.
-        ///
-        $(#[$meta])*
-        ///
-        /// Dropping it drops the answer; a device or session that goes away
-        /// resolves it to [`PeerError::Disconnected`](crate::PeerError::Disconnected).
-        #[derive(Debug)]
-        #[must_use = $must]
-        pub struct $name {
-            reply: $crate::midi_ci::reply::PeerReply<$output, $error>,
-        }
-
-        impl $name {
-            pub(crate) const fn new(
-                reply: $crate::midi_ci::reply::PeerReply<$output, $error>,
-            ) -> Self {
-                Self { reply }
-            }
-        }
-
-        impl ::std::future::Future for $name {
-            type Output = Result<$output, $crate::PeerError<$error>>;
-
-            fn poll(
-                mut self: ::std::pin::Pin<&mut Self>,
-                cx: &mut ::std::task::Context<'_>,
-            ) -> ::std::task::Poll<Self::Output> {
-                ::std::future::Future::poll(::std::pin::Pin::new(&mut self.reply), cx)
-            }
-        }
-    };
-}
-pub(crate) use peer_future;
-
-/// Resolves when the device answers, on the session's MIDI-CI task, with no
-/// [`update`](crate::Session::update); the session's view of the peer changes at
-/// the next `update`, so the future may resolve before it.
+/// A peer's answer to a request, as a future: it resolves to `T` when the peer
+/// answers, or to the [`PeerError`] that says why it could not.
 ///
-/// A peer's reply to a request, as a future: it resolves with what the peer
-/// answered, or with the [`PeerError`] that says why it could not. The session's
-/// MIDI-CI task sends the request and reads the reply. Dropping it is harmless: the reply, when it
-/// comes, is discarded. A request whose session or device goes away unanswered
-/// resolves to [`PeerError::Disconnected`]; it never waits for ever.
-#[must_use = "a reply is read only when the future is awaited"]
-pub(crate) struct PeerReply<T, E = PeFailure> {
+/// It resolves on the session's MIDI-CI task, which sends the request and reads the
+/// reply, with no [`update`](crate::Session::update); the session's view of the
+/// peer (the port's info, [`MidiEvent`](crate::MidiEvent)) changes at the next
+/// `update`, so the future may resolve before it. Dropping it is harmless: the
+/// answer, when it comes, is discarded. A request whose session or device goes away
+/// unanswered resolves to [`PeerError::Disconnected`]; it never waits for ever.
+#[must_use = "a reply is read only when it is awaited"]
+pub struct PeerReply<T, E = PeFailure> {
     reply: Receiver<Result<T, PeerError<E>>>,
 }
 

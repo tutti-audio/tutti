@@ -14,11 +14,12 @@
 //! [`ListedPeer::save_state`], a [`SavePeerState`], and
 //! [`ListedPeer::restore_state`], a [`RestorePeerState`].
 //! [`ChannelProfile::enable`], [`WholeProfile::enable`] and `disable` return a
-//! [`SwitchProfile`], [`ReportPeer::request`] a [`RequestReport`], and for a
+//! [`PeerReply`] of the [`ProfileState`] the peer reports, [`ReportPeer::request`] a
+//! [`PeerReply`] that ends with the report, and for a
 //! peer's Property Exchange Resources ([`ListedPeer::resources`])
-//! [`ListedResource::fetch`] returns a [`GetProperty`], [`ListedResource::write`]
-//! a [`SetProperty`] and [`ListedResource::subscribe`] a [`Subscribe`] resolving
-//! to a [`Subscription`] lease. While the lease is live the session keeps the
+//! [`ListedResource::fetch`] returns a [`PeerReply`] of the Property Data,
+//! [`ListedResource::write`] one of the status, and [`ListedResource::subscribe`] one
+//! resolving to a [`Subscription`] lease. While the lease is live the session keeps the
 //! Resource's Property Data current ([`ResourcePeer::property`]); dropping the
 //! lease ends the Subscription with the peer.
 //!
@@ -52,7 +53,7 @@ use tutti_ump::MidiChannel;
 use crate::PeerError;
 use crate::midi_port::{InputRequest, InputShared, Shut};
 use crate::peer::{PeerResourceId, ResourceIds};
-use reply::{PeerReply, peer_future};
+pub use reply::PeerReply;
 pub(crate) use reply::{ReplySender, resolve};
 
 mod state;
@@ -61,14 +62,7 @@ mod reply;
 mod subscription;
 
 pub(crate) use subscription::Subscriptions;
-pub use subscription::{Subscribe, Subscription, SubscriptionCause};
-
-peer_future!(
-    /// A peer's Profile switch in flight: it resolves to the state the peer's
-    /// Enabled or Disabled Report says the Profile is in. A Profile the peer could
-    /// not enable resolves to [`ProfileState::Disabled`], not to an error.
-    SwitchProfile => ProfileState, SwitchRefusal, "a switch is answered only when it is awaited"
-);
+pub use subscription::{Subscription, SubscriptionCause};
 
 /// Why a Profile switch was refused: by the peer's NAK, or by the session for asking
 /// more Channels than the peer declared as the Profile's maximum (M2-102 §2.5.1),
@@ -88,25 +82,6 @@ pub enum SwitchRefusal {
         max: tutti_midi_ci::ProfileChannels,
     },
 }
-
-peer_future!(
-    /// A MIDI Message Report the peer sent, in flight: it resolves at the peer's
-    /// End of Report, and its messages reached the graph as the input's MIDI
-    /// before it.
-    RequestReport => (), StatusMessage<NakStatus>, "a report is answered only when it is awaited"
-);
-
-peer_future!(
-    /// A Get of a peer's Resource in flight: it resolves to the Property Data the
-    /// peer sent.
-    GetProperty => PeData, PeFailure, "a Get is answered only when it is awaited"
-);
-
-peer_future!(
-    /// A Set of a peer's Resource in flight: it resolves to the status of the
-    /// peer's reply, 200 or 201 (M2-103 §7.4.1).
-    SetProperty => PeStatus, PeFailure, "a Set is answered only when it is awaited"
-);
 
 /// Why a peer's Property Exchange call was not a success, as it answered or as
 /// the Initiator found it: a status other than success is not a NAK.
@@ -415,7 +390,10 @@ impl ListedProfile {
     }
 
     /// Asks the peer to disable the Profile at its address.
-    pub fn disable(&self) -> SwitchProfile {
+    ///
+    /// The future resolves to the state the peer's Enabled or Disabled Report
+    /// says the Profile is in.
+    pub fn disable(&self) -> PeerReply<ProfileState, SwitchRefusal> {
         match self {
             Self::Channel(p) => p.disable(),
             Self::Whole(p) => p.disable(),
@@ -439,14 +417,21 @@ impl ChannelProfile {
     /// limit of a Profile Details reply is never inquired. A peer that cannot
     /// comply answers with its Disabled Report, which resolves as
     /// [`ProfileState::Disabled`].
-    pub fn enable(&self, channels: ChannelCount) -> SwitchProfile {
+    ///
+    /// The future resolves to the state the peer's Enabled or Disabled Report
+    /// says the Profile is in; a Profile the peer could not enable resolves to
+    /// [`ProfileState::Disabled`], not to an error.
+    pub fn enable(&self, channels: ChannelCount) -> PeerReply<ProfileState, SwitchRefusal> {
         self.switch(self.inner.enable(channels))
     }
 
     /// Asks the peer to disable the Profile on this Channel. A Profile the peer
     /// lists as disabled is asked all the same: the spec does not make it
     /// meaningless, and the peer answers with its Disabled Report.
-    pub fn disable(&self) -> SwitchProfile {
+    ///
+    /// The future resolves to the state the peer's Enabled or Disabled Report
+    /// says the Profile is in.
+    pub fn disable(&self) -> PeerReply<ProfileState, SwitchRefusal> {
         self.switch(self.inner.disable())
     }
 
@@ -456,7 +441,10 @@ impl ChannelProfile {
         self.inner.channel()
     }
 
-    fn switch(&self, switch: tutti_midi_hardware::ProfileSwitch) -> SwitchProfile {
+    fn switch(
+        &self,
+        switch: tutti_midi_hardware::ProfileSwitch,
+    ) -> PeerReply<ProfileState, SwitchRefusal> {
         send_switch(&self.link, switch)
     }
 }
@@ -470,12 +458,19 @@ pub struct WholeProfile {
 
 impl WholeProfile {
     /// Asks the peer to enable the Profile on the whole Group or Function Block.
-    pub fn enable(&self) -> SwitchProfile {
+    ///
+    /// The future resolves to the state the peer's Enabled or Disabled Report
+    /// says the Profile is in; a Profile the peer could not enable resolves to
+    /// [`ProfileState::Disabled`], not to an error.
+    pub fn enable(&self) -> PeerReply<ProfileState, SwitchRefusal> {
         send_switch(&self.link, self.inner.enable())
     }
 
     /// Asks the peer to disable the Profile on the whole Group or Function Block.
-    pub fn disable(&self) -> SwitchProfile {
+    ///
+    /// The future resolves to the state the peer's Enabled or Disabled Report
+    /// says the Profile is in.
+    pub fn disable(&self) -> PeerReply<ProfileState, SwitchRefusal> {
         send_switch(&self.link, self.inner.disable())
     }
 
@@ -486,8 +481,11 @@ impl WholeProfile {
     }
 }
 
-fn send_switch(link: &PortLink, switch: tutti_midi_hardware::ProfileSwitch) -> SwitchProfile {
-    SwitchProfile::new(link.reply(
+fn send_switch(
+    link: &PortLink,
+    switch: tutti_midi_hardware::ProfileSwitch,
+) -> PeerReply<ProfileState, SwitchRefusal> {
+    link.reply(
         switch,
         // A switch for more Channels than the peer declared is refused for that reason, as
         // the driver refuses one the declaration overtook; any other failure is a Profile
@@ -498,7 +496,7 @@ fn send_switch(link: &PortLink, switch: tutti_midi_hardware::ProfileSwitch) -> S
             Err(_) => Err(Shut::Away.into()),
         },
         InputRequest::Profile,
-    ))
+    )
 }
 
 /// A peer that declared Process Inquiry and supports MIDI Message Report
@@ -522,13 +520,14 @@ impl ReportPeer {
     }
 
     /// Asks the peer for the report `what` names. The report's messages reach
-    /// the graph as the input's MIDI, and the future resolves at the peer's End.
-    pub fn request(&self, what: ReportRequest) -> RequestReport {
-        RequestReport::new(self.link.reply(
+    /// the graph as the input's MIDI before the future resolves, at the peer's End
+    /// of Report.
+    pub fn request(&self, what: ReportRequest) -> PeerReply<(), StatusMessage<NakStatus>> {
+        self.link.reply(
             self.peer.ask(what),
             listed(|info, ask: &ReportAsk| ask.check(info.reporters()).is_ok()),
             InputRequest::Report,
-        ))
+        )
     }
 }
 
@@ -635,14 +634,18 @@ impl ListedResource {
     /// A Resource whose entries are named by a `resId`, called without
     /// [`with_res_id`](Self::with_res_id), one the entry says cannot be got, and
     /// any other call the ResourceList refuses resolve to [`PeFailure::NotSent`].
-    pub fn fetch(&self) -> GetProperty {
+    ///
+    /// The future resolves to the Property Data the peer sent.
+    pub fn fetch(&self) -> PeerReply<PeData> {
         self.get(ResourceGet::new)
     }
 
     /// Asks the peer for one page of a List Resource (M2-103 §8.6.2). A Resource
     /// that is no List Resource, and one whose entry does not declare
     /// `canPaginate`, resolve to [`PeFailure::NotSent`].
-    pub fn fetch_page(&self, page: PePage) -> GetProperty {
+    ///
+    /// The future resolves to the Property Data the peer sent.
+    pub fn fetch_page(&self, page: PePage) -> PeerReply<PeData> {
         self.get(|target| ResourceGet::new(target).paged(page))
     }
 
@@ -657,8 +660,8 @@ impl ListedResource {
         }
     }
 
-    fn get(&self, get: impl FnOnce(ResourceTarget) -> ResourceGet) -> GetProperty {
-        GetProperty::new(match self.target() {
+    fn get(&self, get: impl FnOnce(ResourceTarget) -> ResourceGet) -> PeerReply<PeData> {
+        match self.target() {
             Ok(target) => self.link.reply(
                 self.peer
                     .ask(PropertyCall::Get(get(target).encoded(self.encoding()))),
@@ -666,15 +669,18 @@ impl ListedResource {
                 InputRequest::Get,
             ),
             Err(refused) => not_sent(refused),
-        })
+        }
     }
 
     /// Asks the peer to send the Resource's updates (M2-103 §11): the future
     /// resolves to a [`Subscription`] once the peer accepts. A Resource the entry
     /// does not let be subscribed to resolves to [`PeFailure::NotSent`]. Two calls
     /// make two Subscriptions: none is shared.
-    pub fn subscribe(&self) -> Subscribe {
-        Subscribe::new(match self.target() {
+    ///
+    /// The first Property Data follows the lease into
+    /// [`ResourcePeer::property`].
+    pub fn subscribe(&self) -> PeerReply<Subscription> {
+        match self.target() {
             Ok(target) => self.link.reply(
                 self.peer.ask(PropertyCall::Subscribe(
                     ResourceGet::new(target).encoded(self.encoding()),
@@ -683,27 +689,31 @@ impl ListedResource {
                 InputRequest::Subscribe,
             ),
             Err(refused) => not_sent(refused),
-        })
+        }
     }
 
     /// Sends the peer `data` as the Resource's whole Property Data. `data` that is
     /// another Resource's resolves to [`PeFailure::NotSent`], as the
     /// ResourceList's refusal of a Set does.
-    pub fn write(&self, data: PeData) -> SetProperty {
+    ///
+    /// The future resolves to the status of the peer's reply, 200 or 201 (M2-103 §7.4.1).
+    pub fn write(&self, data: PeData) -> PeerReply<PeStatus> {
         self.set(|target| ResourceSet::full(target, data))
     }
 
     /// Sends the peer `update` as a Partial Set (M2-103 §10). An entry that
     /// does not declare `canSet` `partial` resolves to [`PeFailure::NotSent`].
-    pub fn write_partial(&self, update: PartialUpdate) -> SetProperty {
+    ///
+    /// The future resolves to the status of the peer's reply, 200 or 201 (M2-103 §7.4.1).
+    pub fn write_partial(&self, update: PartialUpdate) -> PeerReply<PeStatus> {
         self.set(|target| Ok(ResourceSet::partial(target, update)))
     }
 
     fn set(
         &self,
         set: impl FnOnce(ResourceTarget) -> Result<ResourceSet, RequestRefused>,
-    ) -> SetProperty {
-        SetProperty::new(match self.target().and_then(set) {
+    ) -> PeerReply<PeStatus> {
+        match self.target().and_then(set) {
             Ok(set) => self.link.reply(
                 self.peer
                     .ask(PropertyCall::Set(set.encoded(self.encoding()))),
@@ -711,7 +721,7 @@ impl ListedResource {
                 InputRequest::Set,
             ),
             Err(refused) => not_sent(refused),
-        })
+        }
     }
 }
 

@@ -84,8 +84,7 @@ pub enum UnitParam {
     /// Distinct from [`StereoSpread`](Self::StereoSpread), which widens a source
     /// about its centre; this moves the centre.
     Pan = 20,
-    // 21 was `Mute`, deleted with the strip's mute (doc 013, "Bypass and mute
-    // are graph state"): a node-wide mute is `NodeMode::Muted`. The id is
+    // 21 was `Mute`: a node-wide mute is `NodeMode::Muted`. The id is
     // retired, not reused, and decodes as unknown.
     /// Compressor knee width (dB, `>= 0`): the span about the threshold over
     /// which the ratio eases in. `0` is a hard knee.
@@ -980,7 +979,7 @@ mod tests {
     fn appended_params_keep_their_ids() {
         assert_eq!(u16::from(UnitParam::Pan), 20);
         assert_eq!(UnitParam::try_from(20), Ok(UnitParam::Pan));
-        // 21 was `Mute` (deleted, doc 013): retired, so it decodes as nothing
+        // 21 was `Mute`: retired, so it decodes as nothing
         // and nothing after it moved.
         assert_eq!(UnitParam::try_from(21), Err(UnitParamOutOfRange(21)));
         assert_eq!(u16::from(UnitParam::Knee), 22);

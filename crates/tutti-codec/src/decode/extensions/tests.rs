@@ -92,5 +92,5 @@ fn aiff_is_decodable_exactly_with_its_feature() {
 
 // No test for the codec-free build: this crate's test targets always have
 // every codec on (its dev-dependency on itself), so such a test could never
-// run here. The property holds by construction instead: every `add!` above is gated on
+// run here. The property holds by construction instead: every `add` call above is gated on
 // its feature, and `cargo check -p tutti-codec` builds that configuration.

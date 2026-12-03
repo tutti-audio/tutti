@@ -259,9 +259,9 @@ pub use loaded::LoadError;
 pub use midi::{Midi, MidiRouteRule, Stamping};
 #[cfg(feature = "midi-hardware")]
 pub use midi_ci::{
-    ChannelProfile, GetProperty, ListedPeer, ListedProfile, ListedResource, PeFailure, ProfilePeer,
-    ReportPeer, RequestReport, ResourcePeer, RestorePeerState, SavePeerState, SetProperty,
-    Subscribe, Subscription, SubscriptionCause, SwitchProfile, SwitchRefusal, WholeProfile,
+    ChannelProfile, ListedPeer, ListedProfile, ListedResource, PeFailure, PeerReply, ProfilePeer,
+    ReportPeer, ResourcePeer, RestorePeerState, SavePeerState, Subscription, SubscriptionCause,
+    SwitchRefusal, WholeProfile,
 };
 #[cfg(feature = "midi")]
 pub use midi_follow::{

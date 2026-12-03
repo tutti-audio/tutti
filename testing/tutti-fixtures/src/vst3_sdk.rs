@@ -13,14 +13,10 @@ mod sealed {
 /// Sealed: only the records listed here implement it.
 pub trait SdkRecord: sealed::Sealed + Sized {}
 
-macro_rules! sdk_record {
-    ($($ty:ty),+ $(,)?) => {$(
-        impl sealed::Sealed for $ty {}
-        impl SdkRecord for $ty {}
-    )+};
-}
-
-sdk_record!(Event, ProcessContext);
+impl sealed::Sealed for Event {}
+impl SdkRecord for Event {}
+impl sealed::Sealed for ProcessContext {}
+impl SdkRecord for ProcessContext {}
 
 /// The all-zero value of an SDK record.
 #[must_use]

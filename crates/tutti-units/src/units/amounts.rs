@@ -26,7 +26,7 @@ unit! {
     ///
     /// What the graph holds per node is this blend of the node's output with
     /// its own input delayed by the node's declared latency
-    /// (`Editor::set_mix` of `tutti-graph`, doc 013).
+    /// (`Editor::set_mix` of `tutti-graph`).
     ///
     /// A *position on a scale*, not a magnitude — which is why it does not
     /// scale: half of a 50% blend is not a meaningful quantity, and

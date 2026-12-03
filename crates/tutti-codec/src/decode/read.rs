@@ -11,6 +11,7 @@ use tutti_platform::Asset;
 use tutti_rt::Exclusive;
 use tutti_units::{SampleRate, Samples};
 
+use symphonia::core::audio::conv::ConvertibleSample;
 use symphonia::core::audio::sample::{SampleFormat as FileFormat, i24};
 use symphonia::core::audio::{AudioSpec, GenericAudioBufferRef};
 use symphonia::core::codecs::CodecParameters;
@@ -178,19 +179,33 @@ impl<S: Sample> PacketDecoder<S> {
     }
 }
 
+/// Copies `decoded` into `planes` when that is a `Vec<Vec<S>>`, and says whether it was.
+fn direct<S: ConvertibleSample + 'static>(
+    decoded: &GenericAudioBufferRef<'_>,
+    planes: &mut dyn Any,
+) -> bool {
+    let Some(p) = planes.downcast_mut::<Vec<Vec<S>>>() else {
+        return false;
+    };
+    decoded.copy_to_vecs_planar::<S>(p);
+    true
+}
+
 /// Copies `decoded` into `planes`, a `Vec<Vec<S>>` for a sample format `S`: the decoder converts from the codec's
 /// own format, which is no conversion when they agree. `wide` is the 24-bit
 /// staging for `S = I24`.
 fn lift(decoded: &GenericAudioBufferRef<'_>, planes: &mut dyn Any, wide: &mut Vec<Vec<i24>>) {
-    macro_rules! direct {
-        ($($t:ty),*) => {$(
-            if let Some(p) = planes.downcast_mut::<Vec<Vec<$t>>>() {
-                decoded.copy_to_vecs_planar::<$t>(p);
-                return;
-            }
-        )*};
+    if direct::<i8>(decoded, planes)
+        || direct::<i16>(decoded, planes)
+        || direct::<i32>(decoded, planes)
+        || direct::<u8>(decoded, planes)
+        || direct::<u16>(decoded, planes)
+        || direct::<u32>(decoded, planes)
+        || direct::<f32>(decoded, planes)
+        || direct::<f64>(decoded, planes)
+    {
+        return;
     }
-    direct!(i8, i16, i32, u8, u16, u32, f32, f64);
     // `Sample` is sealed to those eight and `I24`.
     let Some(out) = planes.downcast_mut::<Vec<Vec<I24>>>() else {
         unreachable!("a Sample is i8, i16, I24, i32, u8, u16, u32, f32 or f64")

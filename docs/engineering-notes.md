@@ -97,7 +97,7 @@ crates/             everything shipped, directory name = package name
   bevy-tutti        # THE BEVY UMBRELLA. Adapter + engine re-exports; the only
                     #   Bevy-mandatory member.
   tutti-session     # Bevy-free API layer: the cross-crate composition both
-                    #   umbrellas use (design 015). Not an umbrella itself.
+                    #   umbrellas use. Not an umbrella itself.
   tutti-units       # The unit newtypes (`Hz`, `Seconds`, `Beat`, ...), `Samples`,
                     #   `Latency`, `Tail`. `no_std`, no alloc, no atomics; no
                     #   workspace dependency; forbids `unsafe`.
@@ -107,7 +107,7 @@ crates/             everything shipped, directory name = package name
                     #   `unsafe` runtime structure, every loom model, `Publisher`;
                     #   `Param<U>` and the ids.
   tutti-graph       # The graph: `Node` contract, Topology->Plan compiler (PDC),
-                    #   executor. Design doc 013.
+                    #   executor.
   tutti-timeline   # Transport: tempo, loop, motion state machine, timed commands
   tutti-engine      # Engine: the per-block graph render over a transport
   tutti-cpal        # Device layer: CPAL stream, RT callback, driver lifecycle
@@ -331,8 +331,7 @@ The engine has **two** buffer interfaces, and which to use is decided by *what
 the buffer is for*, not by whether the width is known at compile time. Nothing in
 the engine fixes a channel count in a type any more.
 
-- **`Source` / `Sink`** (`tutti-buffers`, which replaced `AudioIn` / `AudioOut`
-  at doc 025 stage 3) — engine **edges**: mic in (`MicIn`), file out (`EncoderSink`),
+- **`Source` / `Sink`** (`tutti-buffers`, which replaced `AudioIn` / `AudioOut`) — engine **edges**: mic in (`MicIn`), file out (`EncoderSink`),
   a `TapReader`, `FileIn`. Both take a checked **interleaved view** of their
   `Sample` format and report their width as a runtime `ChannelLayout` from `layout()`. **Every count on this
   boundary is denominated in FRAMES** — `Source::pull` answers
@@ -428,10 +427,10 @@ feeds each of its input ports; the `MasterSources` resource names what feeds eac
 main output channel. The rebuild resolves entities → `AudioNode` each frame (a
 stored handle goes stale on a rebind), builds a `Topology` value from the
 declarations, and writes the declared ports that differ into the editor's spec;
-the frame's commit compiles it (doc 013).
+the frame's commit compiles it.
 
-Keying on the *sink port* once made fan-in unrepresentable. It no longer does
-(doc 013, "Audio fan-in sums"): a `Topology` holds a set of sources per input
+Keying on the *sink port* once made fan-in unrepresentable. It no longer does:
+a `Topology` holds a set of sources per input
 port and per output channel, and the graph sums them. The parked adapter's
 declaration still names one source per port, and a list per port is the
 un-parking migration's job. The old `AudioFeedsTo` edge component is deleted; it
@@ -446,7 +445,7 @@ edit, and `graph_ref()` a guard over it, to read; there is no way to the
 `Editor` inside and no `Deref` to the session, so the mutate/commit boundary
 stays visible), and `AudioConfig` the sample-rate / channel config. Every edit
 through it sets the session graph's edit flag (`Graph::has_uncommitted_edits`), which is
-what coalesces a frame's edits into one commit (design 015). Node removal is an `On<Remove, AudioNode>` observer, not a
+what coalesces a frame's edits into one commit. Node removal is an `On<Remove, AudioNode>` observer, not a
 despawn system.
 
 Params are `AudioParam<U, const P: u16>` — one generic component per scalar,
@@ -455,7 +454,7 @@ phase through the node's `ParamSet` (`NodeParts::params`); a node without the
 param takes nothing. `P` is a packed `UnitAddr` (index in the high byte, the
 `UnitParam` discriminant in the low), so a node's only param of a kind is the
 plain `{ UnitParam::X as u16 }` and a node with several names the others with
-`{ UnitAddr::new(UnitParam::X, i).to_u16() }` (doc 013, "Param addresses").
+`{ UnitAddr::new(UnitParam::X, i).to_u16() }`.
 `AudioNode`, the component wrapping a `NodeKey`, is `bevy-tutti`'s; the engine
 and `tutti-session` key a node by `NodeKey`, and `tutti-timeline` and
 `tutti-engine` have no `bevy` feature.
@@ -466,7 +465,7 @@ from that array: `Collect` before `Spawn`, `Commit` inside `Commit`, the rest
 between or after. The order is therefore declared once, in the session, and
 the adapter's schedule test reads it from there rather than restating it.
 
-**A headless host declares too, without the ECS layer** (design 015 §4.5).
+**A headless host declares too, without the ECS layer**.
 The declaration is the session graph's spec: `Graph::set_source` writes one
 port of its `Topology` value, a port never written keeps its value, and
 `Session::update()` compiles it iff the graph was edited, so a frame's edits
@@ -744,7 +743,7 @@ comments and docs, and treat it as a bug when you find it:
   something wants to live there and has one owner, it belongs in that
   crate; if it composes several, it belongs in `tutti-session` (below).
   (This note used to say "device bootstrap in `tutti-cpal`, graph logic in
-  `tutti-core`". Design 015 §3(c) showed the bootstrap needs the sampler's
+  `tutti-core`". The bootstrap needs the sampler's
   streamer, MIDI hardware, the click and plugins, so putting it in
   `tutti-cpal` would make the device layer depend on all of them and pull a
   device into the recorder and the offline path.)
@@ -764,7 +763,7 @@ comments and docs, and treat it as a bug when you find it:
   and it would recreate the double edges. Making it safe would mean `tutti`
   stops being an umbrella and a new facade goes on top, which is (a) with
   the names swapped. Option (c), spreading the API over the owning crates,
-  is right for every single-owner piece (design 015 §9.1–§9.3 moved those),
+  is right for every single-owner piece,
   but cannot hold the composition without inverting an edge. The crate is
   bounded by one sentence: it holds only code that names two or more engine
   crates, or the order they run in. These checks keep it so:
