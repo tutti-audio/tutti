@@ -2,8 +2,8 @@
 
 use tutti_buffers::ChannelLayout;
 use tutti_buffers::Float;
-use tutti_dsp::{BellFilterControls, DecayTime, SimdLanes, Sos, SosError};
-use tutti_units::{Db, Hz, Q, SampleRate};
+use tutti_dsp::{BellFilterControls, SimdLanes};
+use tutti_units::{Db, Hz, Q};
 
 use super::eq::sealed::Sealed;
 use super::eq::{EqControls, EqKernel};
@@ -85,22 +85,6 @@ impl EqControls for BellFilterControls {}
 impl Sealed for BellFilterControls {
     type Set = BellFilterSet;
     const DEFAULT: Self = Self::DEFAULT;
-
-    fn held(&self, rate: SampleRate) -> Self {
-        self.held(rate)
-    }
-
-    fn design_into(&self, rate: SampleRate, into: &mut Sos) -> Result<(), SosError> {
-        self.design_into(rate, into)
-    }
-
-    fn decay_time(&self, rate: SampleRate, floor: Db) -> Result<DecayTime, SosError> {
-        self.decay_time(rate, floor)
-    }
-
-    fn decay_ceiling(rate: SampleRate, floor: Db) -> Result<DecayTime, SosError> {
-        Self::decay_ceiling(rate, floor)
-    }
 }
 
 #[cfg(test)]

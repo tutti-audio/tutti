@@ -2,8 +2,8 @@
 
 use tutti_buffers::ChannelLayout;
 use tutti_buffers::Float;
-use tutti_dsp::{DecayTime, SimdLanes, Sos, SosError, TiltFilterControls};
-use tutti_units::{Db, Hz, SampleRate};
+use tutti_dsp::{SimdLanes, TiltFilterControls};
+use tutti_units::{Db, Hz};
 
 use super::eq::sealed::Sealed;
 use super::eq::{EqControls, EqKernel};
@@ -81,22 +81,6 @@ impl EqControls for TiltFilterControls {}
 impl Sealed for TiltFilterControls {
     type Set = TiltFilterSet;
     const DEFAULT: Self = Self::DEFAULT;
-
-    fn held(&self, rate: SampleRate) -> Self {
-        self.held(rate)
-    }
-
-    fn design_into(&self, rate: SampleRate, into: &mut Sos) -> Result<(), SosError> {
-        self.design_into(rate, into)
-    }
-
-    fn decay_time(&self, rate: SampleRate, floor: Db) -> Result<DecayTime, SosError> {
-        self.decay_time(rate, floor)
-    }
-
-    fn decay_ceiling(rate: SampleRate, floor: Db) -> Result<DecayTime, SosError> {
-        Self::decay_ceiling(rate, floor)
-    }
 }
 
 #[cfg(test)]
