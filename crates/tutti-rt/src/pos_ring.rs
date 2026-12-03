@@ -80,82 +80,13 @@
 
 use std::fmt::Debug;
 
-use crate::sync::{Arc, AtomicU8, AtomicU16, AtomicU32, AtomicU64, Ordering, fence};
+// The atomics: `std`'s in a real build, `loom`'s under `--cfg loom`, so the
+// model in `tests/pos_ring_loom.rs` checks this code rather than a replica.
+use crate::sync::{Arc, AtomicU64, Ordering, fence};
+use crate::{RingSample, store_samples};
 use tutti_buffers::ChannelLayout;
-use tutti_buffers::{BufferError, Float, I24, Interleaved, Sample};
+use tutti_buffers::{BufferError, Interleaved};
 use tutti_units::Samples;
-
-/// The atomics: `std`'s in a real build, `loom`'s under `--cfg loom`, so the
-/// model in `tests/pos_ring_loom.rs` checks this code rather than a replica.
-mod sealed {
-    /// Keeps [`RingSample`](super::RingSample) to the formats this crate maps
-    /// to an atomic word.
-    pub trait Sealed {}
-}
-
-/// A [`Sample`] format whose every value is one atomic word of its own width: the
-/// width bound of a [`PosRing`] and of a shared slab's sample copy
-/// ([`load_samples`](crate::load_samples), [`store_samples`](crate::store_samples)).
-///
-/// A run of samples is a run of such words, each loaded and stored whole and at
-/// that width, so a slip in a protocol is a wrong sample, never undefined
-/// behaviour, and two processes that name the same cell at the same width never
-/// race.
-///
-/// Implemented for every [`Sample`] format (`i8`, `i16`, [`I24`], `i32`,
-/// `f32`, `f64`) and sealed.
-pub trait RingSample: Sample + sealed::Sealed {
-    /// The atomic word one sample occupies.
-    type Atom: Debug + Send + Sync;
-
-    /// A word holding `v`.
-    fn atom(v: Self) -> Self::Atom;
-
-    /// The sample the word holds, a `Relaxed` load.
-    fn load(word: &Self::Atom) -> Self;
-
-    /// Stores `v` in the word, a `Relaxed` store.
-    fn store(word: &Self::Atom, v: Self);
-}
-
-/// A [`Float`] [`RingSample`]: `f32` or `f64`, the formats a [`PosRing`] and a
-/// shared slab hold.
-pub trait RingFloat: Float + RingSample {}
-
-impl<F: Float + RingSample> RingFloat for F {}
-
-macro_rules! ring_sample {
-    ($t:ty, $atom:ident, $to:expr, $from:expr) => {
-        impl sealed::Sealed for $t {}
-
-        impl RingSample for $t {
-            type Atom = $atom;
-            #[inline]
-            fn atom(v: Self) -> $atom {
-                $atom::new($to(v))
-            }
-            #[inline]
-            fn load(word: &$atom) -> Self {
-                $from(word.load(Ordering::Relaxed))
-            }
-            #[inline]
-            fn store(word: &$atom, v: Self) {
-                word.store($to(v), Ordering::Relaxed);
-            }
-        }
-    };
-}
-
-ring_sample!(i8, AtomicU8, |v: i8| v as u8, |r: u8| r as i8);
-ring_sample!(i16, AtomicU16, |v: i16| v as u16, |r: u16| r as i16);
-ring_sample!(i32, AtomicU32, |v: i32| v as u32, |r: u32| r as i32);
-// A word only ever holds a value stored from a valid `I24` (or the initial
-// silence), so the range check cannot fail on a load.
-ring_sample!(I24, AtomicU32, |v: I24| v.get() as u32, |r: u32| {
-    I24::new(r as i32).expect("a slot holds only values stored from an I24")
-});
-ring_sample!(f32, AtomicU32, f32::to_bits, f32::from_bits);
-ring_sample!(f64, AtomicU64, f64::to_bits, f64::from_bits);
 
 /// Bits of the packed window word that hold its length; the rest its end.
 const LEN_BITS: u32 = 24;
@@ -591,9 +522,7 @@ impl<S: RingSample> PosWriter<S> {
             let at = ring
                 .layout
                 .interleaved_len(Samples::new(ring.slot(to + i as u64)));
-            for (word, &s) in ring.slots[at..at + frame.len()].iter().zip(frame) {
-                S::store(word, s);
-            }
+            store_samples(&ring.slots[at..at + frame.len()], frame);
         }
         ring.window.store(
             RingWindow {

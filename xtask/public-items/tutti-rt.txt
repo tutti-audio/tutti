@@ -401,7 +401,7 @@ trait gauge::Words
 trait gauge::bits::RawBits
 trait gauge::bits::Sealed
 trait gauge::words::Sealed
-trait pos_ring::RingFloat
-trait pos_ring::RingSample
-trait pos_ring::sealed::Sealed
 trait reclaim::Reclaim
+trait sample_copy::RingFloat
+trait sample_copy::RingSample
+trait sample_copy::sealed::Sealed

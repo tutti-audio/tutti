@@ -252,7 +252,7 @@ pub use param::{Param, ParamCell};
 pub use parker::{Parker, Unparker, parker};
 pub use pos_ring::{
     MAX_POS_RING_FRAMES, MAX_POS_RING_POSITION, PosClaim, PosFrame, PosReader, PosRing, PosWriter,
-    RingFloat, RingSample, RingWindow,
+    RingWindow,
 };
 pub use queue::Queue;
 pub use reclaim::Reclaim;
@@ -260,7 +260,7 @@ pub use render_count::{RenderCount, RenderGuard};
 pub use render_gate::{GateGuard, GateState, RenderGate, Transition};
 pub use request_flags::{AtomicRequestFlags, RequestFlag, RequestFlagOutOfRange, RequestFlags};
 pub use ring::{Drain, Iter, Overflow, PushError, Returned, RingReader, RingWriter, ring};
-pub use sample_copy::{load_samples, store_samples};
+pub use sample_copy::{RingFloat, RingSample, load_samples, store_samples};
 pub use scope::{ControlDrop, RtScope, RtScopeGuard};
 pub use seq_cell::{Attempt, Contended, SeqReader, SeqWriter};
 pub use seq_slots::{
