@@ -154,8 +154,9 @@ a session. The module is `tutti-session`'s `value`.
 `Plan`. `Plan::verify` checks a plan, and `Plan::verify_fades` checks it against the
 previous one. `Editor::commit` runs the chain and sends the result to the graph
 `Executor`, which installs it. A commit that cannot go returns a `CommitError`, for
-example `Invalid`, `Compile`, `MissingUnit`, `Backpressure`, `Repreparing`, `Poisoned`,
-`Unplaced` or `TooManyOutputs`.
+example `Invalid`, `Compile`, `MissingUnit`, `Backpressure`, `NotEditable` (a re-prepare in flight, or a poisoned
+editor, which `replace`, `set_latency` and `set_tail` refuse for too, each with its own
+error), `Unplaced` or `TooManyOutputs`.
 
 **Offline and realtime.** `RenderMode` rides in `Prepare` and is fixed for a node until
 the next prepare. The session prepares `Realtime` for a live graph and `Offline` for an

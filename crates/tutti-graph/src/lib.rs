@@ -687,8 +687,8 @@ pub use edges::event_inlet::{
 pub use edges::event_tap::{EventTapOptions, EventTapReader, EventTapWriter, TapEvent};
 pub use edit::builder::{GraphBuilder, Renderer};
 pub use edit::editor::{
-    CloseError, CommitError, Editor, Inserted, Limits, MainOutputGate, MissingSource, Unwired,
-    WireError,
+    CloseError, CommitError, Editor, Inserted, LatencyError, Limits, MainOutputGate, MissingSource,
+    NotEditable, ReplaceError, TailError, Unwired, WireError,
 };
 pub use event::sorted::{EventOrderError, SortedEvents, SubBlocks};
 pub use event::types::{Event, EventKind, Harmony, HarmonyKind, UmpAt};

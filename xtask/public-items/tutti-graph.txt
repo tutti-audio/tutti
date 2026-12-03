@@ -68,7 +68,11 @@ enum edges::rtlog::RtTarget
 enum edges::rtlog::RtValue
 enum edit::editor::errors::CloseError
 enum edit::editor::errors::CommitError
+enum edit::editor::errors::LatencyError
 enum edit::editor::errors::MissingSource
+enum edit::editor::errors::NotEditable
+enum edit::editor::errors::ReplaceError
+enum edit::editor::errors::TailError
 enum edit::editor::errors::WireError
 enum event::sorted::EventOrderError
 enum event::types::EventKind

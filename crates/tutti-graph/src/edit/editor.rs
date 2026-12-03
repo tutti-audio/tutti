@@ -92,7 +92,10 @@ mod unwired;
 mod wiring;
 use cells::GainCells;
 use entries::Entries;
-pub use errors::{CloseError, CommitError, MissingSource, WireError};
+pub use errors::{
+    CloseError, CommitError, LatencyError, MissingSource, NotEditable, ReplaceError, TailError,
+    WireError,
+};
 use lifecycle::Lifecycle;
 use link::{EditLink, link};
 use main_output::MainOutput;
@@ -658,13 +661,13 @@ impl<F: Float> Editor<F> {
     /// Whether a [`reprepare`](Self::reprepare) is between its two commits:
     /// until the next [`collect`](Self::collect) after the executor hands the
     /// units back, `commit`, `replace`, `set_latency` and `reprepare` refuse
-    /// with [`CommitError::Repreparing`]. A host that must not lose what it
+    /// with [`NotEditable::Repreparing`]. A host that must not lose what it
     /// would pass to one of them (a `replace` consumes its node) asks first.
     pub fn is_repreparing(&self) -> bool {
         matches!(self.life, Lifecycle::Repreparing { .. })
     }
 
-    /// The cause the editor was poisoned by, if it is ([`CommitError::Poisoned`]).
+    /// The cause the editor was poisoned by, if it is ([`NotEditable::Poisoned`]).
     pub fn poison_cause(&self) -> Option<&str> {
         match &self.life {
             Lifecycle::Poisoned { cause, .. } => Some(cause),

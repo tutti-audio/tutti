@@ -5,7 +5,7 @@ use std::sync::Arc;
 use tutti_buffers::Float;
 
 use super::main_output::Fading;
-use super::{BusLanes, CommitError, Committed, Editor, starting};
+use super::{BusLanes, CommitError, Committed, Editor, NotEditable, starting};
 use crate::compile::plan::{Delta, Plan, Rewired};
 use crate::compile::{CompileError, Shapes, compile};
 use crate::exec::Commit;
@@ -19,14 +19,18 @@ use crate::{Fade, MainOutputBank, NodeKey};
 use tutti_units::Gain;
 
 impl<F: Float> Editor<F> {
-    /// `Err(Poisoned)` once a re-prepare has failed with its units out.
-    pub(super) fn check_poisoned(&self) -> Result<(), CommitError> {
-        match self.poison_cause() {
-            Some(cause) => Err(CommitError::Poisoned {
+    /// `Err(Poisoned)` once a re-prepare has failed with its units out, and
+    /// `Err(Repreparing)` between its two halves: what every edit asks first.
+    pub(super) fn check_editable(&self) -> Result<(), NotEditable> {
+        if let Some(cause) = self.poison_cause() {
+            return Err(NotEditable::Poisoned {
                 cause: cause.to_owned(),
-            }),
-            None => Ok(()),
+            });
         }
+        if self.is_repreparing() {
+            return Err(NotEditable::Repreparing);
+        }
+        Ok(())
     }
 
     /// Drains the boxes the executor sent back and frees what they retired,
@@ -92,10 +96,7 @@ impl<F: Float> Editor<F> {
     /// the editor open to a send, and room on the queue.
     pub(super) fn ready(&mut self) -> Result<(), CommitError> {
         self.collect();
-        self.check_poisoned()?;
-        if self.is_repreparing() {
-            return Err(CommitError::Repreparing);
-        }
+        self.check_editable()?;
         self.link.check_room()
     }
 
@@ -145,7 +146,7 @@ impl<F: Float> Editor<F> {
     /// [`CommitError::Invalid`] (the spec is malformed),
     /// [`CommitError::Compile`], [`CommitError::MissingUnit`] (a node with no
     /// unit to place), [`CommitError::Backpressure`],
-    /// [`CommitError::Repreparing`], [`CommitError::Poisoned`] or a
+    /// [`CommitError::NotEditable`] or a
     /// [`Limits`](crate::Limits) refusal ([`CommitError::TooManyOutputs`]).
     #[must_use = "the nodes this commit rewired"]
     #[allow(
@@ -425,8 +426,8 @@ impl<F: Float> Editor<F> {
     ///
     /// # Errors
     ///
-    /// Nothing is sent on [`CommitError::Poisoned`],
-    /// [`CommitError::Repreparing`], [`CommitError::Backpressure`],
+    /// Nothing is sent on [`CommitError::NotEditable`],
+    /// [`CommitError::Backpressure`],
     /// [`CommitError::TooManyOutputs`], [`CommitError::StaleDelta`] when the
     /// delta was compiled against another plan than [`base`](Self::base), or
     /// [`CommitError::Fade`] when the delta's crossfades fail
