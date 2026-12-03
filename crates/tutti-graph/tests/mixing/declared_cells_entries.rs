@@ -126,9 +126,7 @@ fn present() -> Sparse {
 
 /// An `Option` entry that is `None` is no port and no param, so a driven
 /// `Cutoff` reaches the read of `Cutoff` and no other, whatever position its
-/// row is in. (The cells form of `declared_reads`'
-/// `a_read_follows_its_row_not_its_position`, whose first row is an absent
-/// `Option` cell.)
+/// row is in, even when the first row is an absent `Option` cell.
 #[test]
 fn an_absent_option_entry_is_no_port_and_a_read_follows_its_row() {
     let node = sparse();
