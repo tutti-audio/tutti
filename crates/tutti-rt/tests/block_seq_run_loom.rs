@@ -3,7 +3,7 @@
 //! fences are loom's under the flag (see `src/sync.rs`).
 //!
 //! ```text
-//! cargo xtask loom sample_word_loom
+//! cargo xtask loom block_seq_run_loom
 //! ```
 //!
 //! A ring of two slots, each a `BlockSeq` and three sample words. Block `n`

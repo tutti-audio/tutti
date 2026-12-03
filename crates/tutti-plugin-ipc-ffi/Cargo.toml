@@ -24,6 +24,8 @@ getrandom = { workspace = true }
 tutti-platform = { version = "0.0.1", path = "../tutti-platform" }
 # `BlockSeq` and `OneShot`: the header's sequence words and its magic.
 tutti-rt = { version = "0.0.1", path = "../tutti-rt" }
+# `FloatWidth`: the width of the slab's samples.
+tutti-buffers = { version = "0.0.1", path = "../tutti-buffers" }
 # The host watch yields to its drive between looks.
 futures-lite.workspace = true
 

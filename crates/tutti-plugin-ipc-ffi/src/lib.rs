@@ -98,6 +98,18 @@ pub use reaped::Reaped;
 pub use spawn::{Spawn, SpawnError, spawn};
 pub use wakeups::{FdId, Interest, Ready, Watch};
 
+/// A copy named a sample type that is not the width of the mapping's samples.
+///
+/// `Copy` and free of text, so the audio thread can meet it without allocating.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, thiserror::Error)]
+#[error("a {sample:?} copy of a mapping of {mapping:?} samples")]
+pub struct SampleWidthMismatch {
+    /// The width the mapping's samples have.
+    pub mapping: tutti_buffers::FloatWidth,
+    /// The width of the sample type the copy named.
+    pub sample: tutti_buffers::FloatWidth,
+}
+
 /// Why a slab or a blob could not be made, opened or trusted.
 #[derive(Debug, thiserror::Error)]
 pub enum SlabError {

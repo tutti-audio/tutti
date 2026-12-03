@@ -5,6 +5,12 @@
 //! [`SharedMapping::header`] (a shared reference to the atomics at offset 0) and
 //! the [`SampleRegion`] and [`SampleWriter`] the mapping hands out.
 //!
+//! The mapping owns the sample width: [`MappingWriter::create`] and
+//! [`open`](MappingWriter::open) take it, and every region is cut in it. A copy is
+//! generic over the sample type and checks it against the mapping's width, once,
+//! when its cells are taken ([`SampleRegion::cells`], [`SampleWriter::cells`]); the
+//! copy itself is [`tutti_rt::load_samples`] or [`tutti_rt::store_samples`] over them.
+//!
 //! # Soundness: the same cell, at the same size, on both sides
 //!
 //! Memory the peer writes while this side reads is accessed only through atomics,
@@ -24,9 +30,12 @@
 //! A sample region is checked once, when it is made ([`SharedMapping::region`]):
 //! its start is on the sample grid and inside the data region (past the header)
 //! and its end is inside the mapping. A copy then addresses it by sample index and
-//! count. There is no byte-range entry into the sample region: two copies of
-//! different lengths over the same bytes would be accesses of different sizes to
-//! one location, which is undefined, and the type leaves that unwritable.
+//! count. There is no byte-range entry into the sample region, and no cell of
+//! another width: every access to the data region is a whole cell of the
+//! mapping's one width, so regions that overlap, and copies of different lengths
+//! over the same cells, are accesses of one size to one location and are sound.
+//! The mapping holds that width, and a copy of another sample type is refused
+//! ([`SampleWidthMismatch`]).
 //!
 //! The blob copies ([`Blob`]) are of memory no peer touches while they run.
 //!
@@ -71,14 +80,15 @@ mod platform;
 
 mod blob;
 
-use crate::SlabError;
 use crate::header::{SLAB_HEADER_BYTES, SlabHeader};
+use crate::{SampleWidthMismatch, SlabError};
 pub use blob::{Blob, BlobWire, Lease, Received};
 use memmap2::{MmapOptions, MmapRaw};
 pub use platform::{Connection, SlabWire};
 use std::fs::File;
 use std::sync::Arc;
-use tutti_rt::{RingFloat, load_samples, store_samples};
+use tutti_buffers::FloatWidth;
+use tutti_rt::RingFloat;
 
 /// A mapped slab: a [`SlabHeader`] at offset 0, then the data region.
 ///
@@ -89,6 +99,9 @@ pub struct SharedMapping {
     /// The mapping, page-aligned and at least [`SLAB_HEADER_BYTES`] long;
     /// unmapped on drop.
     map: MmapRaw,
+    /// The width of every sample cell in the data region, fixed when the
+    /// mapping is created or opened.
+    width: FloatWidth,
     /// What the platform keeps open beside the mapping.
     _backing: platform::Backing,
 }
@@ -150,8 +163,9 @@ impl SlabHandle {
 }
 
 impl MappingWriter {
-    /// Creates a slab `size` bytes long, maps it and stamps its header, before
-    /// any peer holds its [`SlabHandle`], which is returned beside the writer.
+    /// Creates a slab `size` bytes long whose samples are of `width`, maps it and
+    /// stamps its header, before any peer holds its [`SlabHandle`], which is
+    /// returned beside the writer.
     ///
     /// On Linux the memory is a sealed `memfd`: it has no name and neither end
     /// can shrink or grow it. On macOS it is a POSIX shared memory object,
@@ -170,9 +184,9 @@ impl MappingWriter {
     ///
     /// If `size` is smaller than [`SLAB_HEADER_BYTES`]: the caller sizes the
     /// slab from a layout that always includes the header.
-    pub fn create(size: usize) -> Result<(Self, SlabHandle), SlabError> {
+    pub fn create(size: usize, width: FloatWidth) -> Result<(Self, SlabHandle), SlabError> {
         let (file, backing, slab) = platform::create(size)?;
-        let writer = Self::map(file, backing, size)?;
+        let writer = Self::map(file, backing, size, width)?;
         // Stamp before anyone can open it: the peer gets the handle only
         // after this returns, and `initialize` releases the magic last so an
         // opener that sees the magic sees a fully written header.
@@ -180,9 +194,10 @@ impl MappingWriter {
         Ok((writer, SlabHandle(slab)))
     }
 
-    /// Opens the peer's slab that `handle` is, checking that it is exactly
-    /// `size` bytes (at least, on macOS and Windows), sealed against resizing
-    /// where the platform has seals, and a tutti slab of this build's header.
+    /// Opens the peer's slab that `handle` is, whose samples are of `width`,
+    /// checking that it is exactly `size` bytes (at least, on macOS and Windows),
+    /// sealed against resizing where the platform has seals, and a tutti slab of
+    /// this build's header.
     ///
     /// # Errors
     ///
@@ -196,7 +211,7 @@ impl MappingWriter {
     /// # Panics
     ///
     /// As for [`create`](Self::create).
-    pub fn open(handle: &SlabHandle, size: usize) -> Result<Self, SlabError> {
+    pub fn open(handle: &SlabHandle, size: usize, width: FloatWidth) -> Result<Self, SlabError> {
         let (file, backing) = platform::open(&handle.0)?;
         platform::verify(&file, size)?;
         let actual = file
@@ -214,12 +229,17 @@ impl MappingWriter {
                 expected: size,
             });
         }
-        let writer = Self::map(file, backing, size)?;
+        let writer = Self::map(file, backing, size, width)?;
         writer.mapping.header().validate()?;
         Ok(writer)
     }
 
-    fn map(file: File, backing: platform::Backing, size: usize) -> Result<Self, SlabError> {
+    fn map(
+        file: File,
+        backing: platform::Backing,
+        size: usize,
+        width: FloatWidth,
+    ) -> Result<Self, SlabError> {
         // The memory is sized once, in `create`, before any peer holds it. On
         // Linux a received descriptor is checked sealed against shrinking
         // before it is mapped (`verify`), so no process can fault this mapping
@@ -234,7 +254,7 @@ impl MappingWriter {
             .map_raw(&file)
             .map_err(|source| SlabError::File { op: "map", source })?;
         Ok(Self {
-            mapping: Arc::new(SharedMapping::new(map, backing)),
+            mapping: Arc::new(SharedMapping::new(map, backing, width)),
         })
     }
 
@@ -244,19 +264,16 @@ impl MappingWriter {
         &self.mapping
     }
 
-    /// Turns the writer into the one [`SampleWriter`] of `len` samples of `T`
-    /// from byte `start`, checking the region once.
+    /// Turns the writer into the one [`SampleWriter`] of `len` samples from byte
+    /// `start`, checking the region once.
     ///
     /// # Errors
     ///
     /// As for [`SharedMapping::region`].
-    pub fn write_region<T: RingFloat>(
-        self,
-        start: usize,
-        len: usize,
-    ) -> Result<SampleWriter, SlabError> {
-        let region = Box::new(self.mapping.region::<T>(start, len)?);
-        Ok(SampleWriter { region })
+    pub fn write_region(self, start: usize, len: usize) -> Result<SampleWriter, SlabError> {
+        Ok(SampleWriter {
+            region: Box::new(self.mapping.region(start, len)?),
+        })
     }
 }
 
@@ -265,25 +282,25 @@ impl MappingWriter {
 #[derive(Debug)]
 pub struct SampleWriter {
     /// Boxed so the writer is one pointer: the slab's writer sits inline in a
-    /// loaded plugin, whose refusal is returned by value.
+    /// loaded plugin, whose refusal is returned by value, and the plugin crosses
+    /// the large-error threshold with the region inline.
     region: Box<SampleRegion>,
 }
 
 impl SampleWriter {
-    /// Copies `src` into the region from sample `at`, one sample at a time.
+    /// The region's cells to store through, if `T` is the mapping's sample type.
     ///
-    /// # Panics
+    /// # Errors
     ///
-    /// If `T` is not the sample type the region was made for, or `at` plus
-    /// `src.len()` is past the region's end: the caller's layout bounds both.
+    /// [`SampleWidthMismatch`] if `T` is not the mapping's sample type.
     #[inline]
-    pub fn write<T: RingFloat>(&mut self, at: usize, src: &[T]) {
-        store_samples(&self.region.cells::<T>()[at..][..src.len()], src);
+    pub fn cells<T: RingFloat>(&mut self) -> Result<&[T::Atom], SampleWidthMismatch> {
+        self.region.cells::<T>()
     }
 }
 
-/// A run of samples of one width inside a mapping's data region, checked when it
-/// was made by [`SharedMapping::region`].
+/// A run of samples inside a mapping's data region, in the mapping's width,
+/// checked when it was made by [`SharedMapping::region`]. It holds the mapping.
 #[derive(Debug)]
 pub struct SampleRegion {
     mapping: Arc<SharedMapping>,
@@ -291,40 +308,31 @@ pub struct SampleRegion {
     first: usize,
     /// The number of samples.
     len: usize,
-    /// The bytes of one sample: the width the region was checked at.
-    sample_bytes: usize,
 }
 
 impl SampleRegion {
-    /// Copies `dst.len()` samples out of the region from sample `at`.
-    ///
+    /// The region's cells to load through, if `T` is the mapping's sample type.
     /// The samples may be mid-rewrite by the peer: a caller decides whether they
     /// are a published block by the slot's sequence, before and after.
     ///
-    /// # Panics
+    /// # Errors
     ///
-    /// As for [`SampleWriter::write`].
+    /// [`SampleWidthMismatch`] if `T` is not the mapping's sample type.
     #[inline]
-    pub fn read<T: RingFloat>(&self, at: usize, dst: &mut [T]) {
-        load_samples(&self.cells::<T>()[at..][..dst.len()], dst);
-    }
-
-    /// The region's sample cells.
-    fn cells<T: RingFloat>(&self) -> &[T::Atom] {
+    pub fn cells<T: RingFloat>(&self) -> Result<&[T::Atom], SampleWidthMismatch> {
         const {
             assert!(
                 size_of::<T::Atom>() == size_of::<T>() && align_of::<T::Atom>() == size_of::<T>()
             );
         }
-        assert_eq!(
-            size_of::<T>(),
-            self.sample_bytes,
-            "the sample type is not the region's width"
-        );
-        #[allow(
-            clippy::cast_ptr_alignment,
-            reason = "page-aligned mmap base plus a start that `region` checked is a multiple of the sample size, which is the word's alignment (the const above)"
-        )]
+        if T::WIDTH != self.mapping.width {
+            return Err(SampleWidthMismatch {
+                mapping: self.mapping.width,
+                sample: T::WIDTH,
+            });
+        }
+        // The cast is of a generic word, so the alignment lint does not apply:
+        // the base is page-aligned and `first` a multiple of the word's size.
         let cells = self
             .mapping
             .map
@@ -333,9 +341,9 @@ impl SampleRegion {
             .cast::<T::Atom>();
         // SAFETY:
         // - *Alignment*: the base is page-aligned and `first` is a multiple of
-        //   the word's alignment.
-        // - *Bounds*: `region` checked that `first + len * sample_bytes` is inside
-        //   the mapping and `first` is past the header.
+        //   the mapping's sample size, which `T` has (the width check).
+        // - *Bounds*: `region` checked that `first + len` samples of the
+        //   mapping's width are inside the mapping and `first` is past the header.
         // - *Validity*: the word has the sample's size and any bit pattern is a
         //   valid atomic integer.
         // - *Aliasing*: every access to these bytes, here and in the peer, is an
@@ -343,7 +351,7 @@ impl SampleRegion {
         //   (typed atomics of their own) are outside the range; the only
         //   references to them are shared references to atomics.
         // - *Lifetime*: the region holds the mapping.
-        unsafe { std::slice::from_raw_parts(cells, self.len) }
+        Ok(unsafe { std::slice::from_raw_parts(cells, self.len) })
     }
 }
 
@@ -353,13 +361,14 @@ impl SharedMapping {
     /// # Panics
     ///
     /// If the mapping is smaller than the header.
-    fn new(map: MmapRaw, backing: platform::Backing) -> Self {
+    fn new(map: MmapRaw, backing: platform::Backing, width: FloatWidth) -> Self {
         assert!(
             map.len() >= SLAB_HEADER_BYTES,
             "slab mapping is smaller than its own header"
         );
         Self {
             map,
+            width,
             _backing: backing,
         }
     }
@@ -372,7 +381,7 @@ impl SharedMapping {
     #[inline]
     #[must_use]
     pub fn header(&self) -> &SlabHeader {
-        #[allow(
+        #[expect(
             clippy::cast_ptr_alignment,
             reason = "page-aligned mmap base; the alignment argument is below"
         )]
@@ -392,19 +401,15 @@ impl SharedMapping {
         unsafe { &*header }
     }
 
-    /// The `len` samples of `T` from byte `start` of the mapping, checked once.
+    /// The `len` samples, in the mapping's width, from byte `start`, checked once.
     ///
     /// # Errors
     ///
     /// [`SlabError::RegionOffGrid`] if `start` is not a multiple of the sample's
     /// size, and [`SlabError::RegionOutsideData`] if the region starts inside the
     /// header or ends past the mapping.
-    pub fn region<T: RingFloat>(
-        self: &Arc<Self>,
-        start: usize,
-        len: usize,
-    ) -> Result<SampleRegion, SlabError> {
-        let sample_bytes = size_of::<T>();
+    pub fn region(self: &Arc<Self>, start: usize, len: usize) -> Result<SampleRegion, SlabError> {
+        let sample_bytes = self.width.bytes();
         if !start.is_multiple_of(sample_bytes) {
             return Err(SlabError::RegionOffGrid {
                 start,
@@ -424,7 +429,6 @@ impl SharedMapping {
             mapping: Arc::clone(self),
             first: start,
             len,
-            sample_bytes,
         })
     }
 }
@@ -432,16 +436,25 @@ impl SharedMapping {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tutti_rt::{load_samples, store_samples};
 
     const GRID: usize = 16;
+
+    fn put<T: RingFloat>(cells: &[T::Atom], at: usize, src: &[T]) {
+        store_samples(&cells[at..][..src.len()], src);
+    }
+
+    fn get<T: RingFloat>(cells: &[T::Atom], at: usize, dst: &mut [T]) {
+        load_samples(&cells[at..][..dst.len()], dst);
+    }
 
     /// A slab of the header and `GRID` samples of `T`, its one writer over every
     /// sample, and a reader of the same region.
     fn rig<T: RingFloat>() -> (SampleWriter, SampleRegion, SlabHandle) {
         let size = SLAB_HEADER_BYTES + GRID * size_of::<T>();
-        let (w, handle) = MappingWriter::create(size).unwrap();
-        let reader = w.mapping().region::<T>(SLAB_HEADER_BYTES, GRID).unwrap();
-        let writer = w.write_region::<T>(SLAB_HEADER_BYTES, GRID).unwrap();
+        let (w, handle) = MappingWriter::create(size, T::WIDTH).unwrap();
+        let reader = w.mapping().region(SLAB_HEADER_BYTES, GRID).unwrap();
+        let writer = w.write_region(SLAB_HEADER_BYTES, GRID).unwrap();
         (writer, reader, handle)
     }
 
@@ -449,6 +462,7 @@ mod tests {
     /// and every length, ending exactly at the region's end for the longest.
     fn round_trips_at_every_start_and_length<T: RingFloat>(nan: T) {
         let (mut w, r, _handle) = rig::<T>();
+        let (w, r) = (w.cells::<T>().unwrap(), r.cells::<T>().unwrap());
         for start in 0..GRID {
             for len in 0..=GRID - start {
                 let src: Vec<T> = (0..len)
@@ -458,9 +472,9 @@ mod tests {
                         _ => -T::default(),
                     })
                     .collect();
-                w.write(start, &src);
+                put(w, start, &src);
                 let mut back = vec![T::default(); len];
-                r.read(start, &mut back);
+                get(r, start, &mut back);
                 for (a, b) in src.iter().zip(&back) {
                     assert_eq!(
                         a.to_f64().to_bits(),
@@ -468,7 +482,7 @@ mod tests {
                         "start {start} len {len}"
                     );
                 }
-                w.write(start, &vec![T::default(); len]);
+                put(w, start, &vec![T::default(); len]);
             }
         }
     }
@@ -486,12 +500,13 @@ mod tests {
     /// A copy writes only its own samples: the neighbours at every start stay.
     fn leaves_its_neighbours_alone<T: RingFloat>() {
         let (mut w, r, _handle) = rig::<T>();
+        let (w, r) = (w.cells::<T>().unwrap(), r.cells::<T>().unwrap());
         let (outer, inner) = (T::from_f32(2.0), T::from_f32(3.0));
         for start in 1..GRID - 4 {
-            w.write(0, &[outer; GRID]);
-            w.write(start, &[inner; 4]);
+            put(w, 0, &[outer; GRID]);
+            put(w, start, &[inner; 4]);
             let mut all = [T::default(); GRID];
-            r.read(0, &mut all);
+            get(r, 0, &mut all);
             for (i, v) in all.iter().enumerate() {
                 let want = if (start..start + 4).contains(&i) {
                     inner
@@ -513,20 +528,51 @@ mod tests {
         leaves_its_neighbours_alone::<f64>();
     }
 
-    /// A region starting off the sample grid is refused when it is made.
+    /// A copy of the other sample type is refused on both sides, with the two
+    /// widths, and the region keeps what it held.
+    fn refuses_a_copy_of_another_width<T: RingFloat, U: RingFloat>() {
+        let (mut w, r, _handle) = rig::<T>();
+        put(w.cells::<T>().unwrap(), 0, &[T::from_f32(5.0); GRID]);
+        let mismatch = SampleWidthMismatch {
+            mapping: T::WIDTH,
+            sample: U::WIDTH,
+        };
+        assert_eq!(r.cells::<U>().expect_err("read"), mismatch);
+        assert_eq!(w.cells::<U>().expect_err("write"), mismatch);
+        let mut back = [T::default(); GRID];
+        get(r.cells::<T>().unwrap(), 0, &mut back);
+        assert_eq!(back, [T::from_f32(5.0); GRID]);
+    }
+
+    #[test]
+    fn an_f64_copy_of_an_f32_mapping_is_refused() {
+        refuses_a_copy_of_another_width::<f32, f64>();
+    }
+
+    #[test]
+    fn an_f32_copy_of_an_f64_mapping_is_refused() {
+        refuses_a_copy_of_another_width::<f64, f32>();
+    }
+
+    /// A region starting off the sample grid is refused when it is made, with the
+    /// start and the mapping's sample size.
     fn refuses_a_start_off_the_sample_grid<T: RingFloat>() {
         let size = SLAB_HEADER_BYTES + GRID * size_of::<T>();
-        let (w, _handle) = MappingWriter::create(size).unwrap();
+        let (w, _handle) = MappingWriter::create(size, T::WIDTH).unwrap();
         let start = SLAB_HEADER_BYTES + 1;
-        let off_grid = SlabError::RegionOffGrid {
-            start,
-            sample_bytes: size_of::<T>(),
-        };
-        let err = w.mapping().region::<T>(start, 1).expect_err("off the grid");
-        assert_eq!(err.to_string(), off_grid.to_string());
-        assert!(matches!(err, SlabError::RegionOffGrid { .. }), "got {err}");
-        let err = w.write_region::<T>(start, 1).expect_err("off the grid");
-        assert!(matches!(err, SlabError::RegionOffGrid { .. }), "got {err}");
+        for err in [
+            w.mapping().region(start, 1).expect_err("off the grid"),
+            w.write_region(start, 1).expect_err("off the grid"),
+        ] {
+            let SlabError::RegionOffGrid {
+                start: found,
+                sample_bytes,
+            } = err
+            else {
+                panic!("got {err}");
+            };
+            assert_eq!((found, sample_bytes), (start, size_of::<T>()));
+        }
     }
 
     #[test]
@@ -545,14 +591,19 @@ mod tests {
     fn refuses_a_region_outside_the_data_region<T: RingFloat>() {
         let n = size_of::<T>();
         let size = SLAB_HEADER_BYTES + GRID * n;
-        let (w, _handle) = MappingWriter::create(size).unwrap();
+        let (w, _handle) = MappingWriter::create(size, T::WIDTH).unwrap();
         let map = w.mapping();
         let outside = |start: usize, len: usize| {
-            let err = map.region::<T>(start, len).expect_err("outside the data");
-            assert!(
-                matches!(err, SlabError::RegionOutsideData { .. }),
-                "got {err}"
-            );
+            let err = map.region(start, len).expect_err("outside the data");
+            let SlabError::RegionOutsideData {
+                start: found,
+                len: found_len,
+                mapping_len,
+            } = err
+            else {
+                panic!("got {err}");
+            };
+            assert_eq!((found, found_len, mapping_len), (start, len, size));
         };
         outside(0, 1);
         outside(SLAB_HEADER_BYTES - n, 1);
@@ -560,11 +611,8 @@ mod tests {
         outside(size, 1);
         outside(SLAB_HEADER_BYTES, usize::MAX);
         outside(usize::MAX - (n - 1), 1);
-        assert!(map.region::<T>(SLAB_HEADER_BYTES, GRID).is_ok());
-        assert!(
-            map.region::<T>(size, 0).is_ok(),
-            "an empty region at the end"
-        );
+        assert!(map.region(SLAB_HEADER_BYTES, GRID).is_ok());
+        assert!(map.region(size, 0).is_ok(), "an empty region at the end");
     }
 
     #[test]
@@ -582,18 +630,23 @@ mod tests {
     #[test]
     fn open_sees_the_creators_samples_and_refuses_a_short_slab() {
         let size = SLAB_HEADER_BYTES + 16;
-        let (w, handle) = MappingWriter::create(size).unwrap();
-        let mut w = w.write_region::<f32>(SLAB_HEADER_BYTES, 4).unwrap();
-        w.write(0, &[7.0f32; 4]);
-        let peer = MappingWriter::open(&handle, size).unwrap();
+        let (w, handle) = MappingWriter::create(size, FloatWidth::F32).unwrap();
+        let mut w = w.write_region(SLAB_HEADER_BYTES, 4).unwrap();
+        store_samples(w.cells::<f32>().unwrap(), &[7.0f32; 4]);
+        let peer = MappingWriter::open(&handle, size, FloatWidth::F32).unwrap();
         let mut back = [0.0f32; 4];
-        peer.mapping()
-            .region::<f32>(SLAB_HEADER_BYTES, 4)
-            .unwrap()
-            .read(0, &mut back);
+        load_samples(
+            peer.mapping()
+                .region(SLAB_HEADER_BYTES, 4)
+                .unwrap()
+                .cells::<f32>()
+                .unwrap(),
+            &mut back,
+        );
         assert_eq!(back, [7.0; 4]);
         // More than the slab holds by far: past a page the platform may round it up to.
-        let err = MappingWriter::open(&handle, size + (1 << 20)).expect_err("a short slab");
+        let err = MappingWriter::open(&handle, size + (1 << 20), FloatWidth::F32)
+            .expect_err("a short slab");
         assert!(matches!(err, SlabError::Short { .. }), "got {err}");
     }
 
@@ -602,17 +655,25 @@ mod tests {
     #[test]
     fn two_creates_make_two_slabs() {
         let size = SLAB_HEADER_BYTES + 16;
-        let (a, _ha) = MappingWriter::create(size).unwrap();
-        let (_b, hb) = MappingWriter::create(size).unwrap();
-        a.write_region::<f32>(SLAB_HEADER_BYTES, 4)
-            .unwrap()
-            .write(0, &[1.0f32; 4]);
-        let peer = MappingWriter::open(&hb, size).unwrap();
+        let (a, _ha) = MappingWriter::create(size, FloatWidth::F32).unwrap();
+        let (_b, hb) = MappingWriter::create(size, FloatWidth::F32).unwrap();
+        store_samples(
+            a.write_region(SLAB_HEADER_BYTES, 4)
+                .unwrap()
+                .cells::<f32>()
+                .unwrap(),
+            &[1.0f32; 4],
+        );
+        let peer = MappingWriter::open(&hb, size, FloatWidth::F32).unwrap();
         let mut back = [9.0f32; 4];
-        peer.mapping()
-            .region::<f32>(SLAB_HEADER_BYTES, 4)
-            .unwrap()
-            .read(0, &mut back);
+        load_samples(
+            peer.mapping()
+                .region(SLAB_HEADER_BYTES, 4)
+                .unwrap()
+                .cells::<f32>()
+                .unwrap(),
+            &mut back,
+        );
         assert_eq!(back, [0.0; 4], "the second slab holds the first's samples");
     }
 }

@@ -109,6 +109,8 @@ mod tests {
     use crate::header::{SLAB_HEADER_BYTES, SLAB_MAGIC};
     use crate::{MappingWriter, SlabError};
     use rustix::fs::fstat;
+    use tutti_buffers::FloatWidth;
+    use tutti_rt::{load_samples, store_samples};
 
     const SIZE: usize = SLAB_HEADER_BYTES + 64;
 
@@ -118,7 +120,7 @@ mod tests {
     /// header type.
     #[test]
     fn the_magic_sits_at_offset_zero() {
-        let (_w, handle) = MappingWriter::create(SIZE).unwrap();
+        let (_w, handle) = MappingWriter::create(SIZE, FloatWidth::F32).unwrap();
         let mut bytes = [0u8; 8];
         rustix::io::pread(&handle.0, &mut bytes, 0).unwrap();
         assert_eq!(u64::from_le_bytes(bytes), SLAB_MAGIC);
@@ -129,7 +131,7 @@ mod tests {
     /// left behind when the holders go.
     #[test]
     fn the_slab_has_no_filesystem_name() {
-        let (_w, handle) = MappingWriter::create(SIZE).unwrap();
+        let (_w, handle) = MappingWriter::create(SIZE, FloatWidth::F32).unwrap();
         assert_eq!(fstat(&handle.0).unwrap().st_nlink, 0);
     }
 
@@ -138,11 +140,15 @@ mod tests {
     /// the host's mapping goes on reading what it wrote.
     #[test]
     fn the_peer_cannot_shrink_grow_or_reseal_the_memory() {
-        let (host, handle) = MappingWriter::create(SIZE).unwrap();
+        let (host, handle) = MappingWriter::create(SIZE, FloatWidth::F32).unwrap();
         let mapping = host.mapping().clone();
-        host.write_region::<f32>(SLAB_HEADER_BYTES, 2)
-            .unwrap()
-            .write(0, &[5.0f32; 2]);
+        store_samples(
+            host.write_region(SLAB_HEADER_BYTES, 2)
+                .unwrap()
+                .cells::<f32>()
+                .unwrap(),
+            &[5.0f32; 2],
+        );
         let peer = handle.0.try_clone().unwrap();
         assert!(ftruncate(&peer, 0).is_err(), "the memory shrank");
         assert!(
@@ -154,10 +160,14 @@ mod tests {
             "a sealed memory took another seal"
         );
         let mut back = [0.0f32; 2];
-        mapping
-            .region::<f32>(SLAB_HEADER_BYTES, 2)
-            .unwrap()
-            .read(0, &mut back);
+        load_samples(
+            mapping
+                .region(SLAB_HEADER_BYTES, 2)
+                .unwrap()
+                .cells::<f32>()
+                .unwrap(),
+            &mut back,
+        );
         assert_eq!(back, [5.0f32; 2]);
         assert_eq!(fstat(&peer).unwrap().st_size, SIZE as i64);
     }
@@ -167,7 +177,8 @@ mod tests {
     #[test]
     fn an_ordinary_file_is_refused_as_not_sealed() {
         let file = File::open("/proc/self/exe").unwrap();
-        let err = MappingWriter::open(&SlabHandle(file.into()), SIZE).expect_err("opened");
+        let err = MappingWriter::open(&SlabHandle(file.into()), SIZE, FloatWidth::F32)
+            .expect_err("opened");
         assert!(matches!(err, SlabError::NotSealed), "{err}");
     }
 
@@ -177,7 +188,8 @@ mod tests {
     fn an_unsealed_memfd_is_refused() {
         let fd = memfd_create("t", MemfdFlags::ALLOW_SEALING).unwrap();
         ftruncate(&fd, SIZE as u64).unwrap();
-        let err = MappingWriter::open(&SlabHandle(fd), SIZE).expect_err("unsealed");
+        let err =
+            MappingWriter::open(&SlabHandle(fd), SIZE, FloatWidth::F32).expect_err("unsealed");
         assert!(matches!(err, SlabError::NotSealed), "{err}");
     }
 
@@ -185,8 +197,8 @@ mod tests {
     /// the layout, not a slab with room to spare.
     #[test]
     fn a_sealed_memory_longer_than_the_layout_is_refused() {
-        let (_w, handle) = MappingWriter::create(SIZE).unwrap();
-        let err = MappingWriter::open(&handle, SIZE - 1).expect_err("a long slab");
+        let (_w, handle) = MappingWriter::create(SIZE, FloatWidth::F32).unwrap();
+        let err = MappingWriter::open(&handle, SIZE - 1, FloatWidth::F32).expect_err("a long slab");
         assert!(matches!(err, SlabError::Long { .. }), "{err}");
     }
 }

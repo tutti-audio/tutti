@@ -3317,6 +3317,7 @@ dependencies = [
  "rustix",
  "serde",
  "thiserror 2.0.21",
+ "tutti-buffers",
  "tutti-platform",
  "tutti-rt",
  "windows-sys",

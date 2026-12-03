@@ -39,8 +39,8 @@ fn mapping::MappingWriter::create
 fn mapping::MappingWriter::mapping
 fn mapping::MappingWriter::open
 fn mapping::MappingWriter::write_region
-fn mapping::SampleRegion::read
-fn mapping::SampleWriter::write
+fn mapping::SampleRegion::cells
+fn mapping::SampleWriter::cells
 fn mapping::SharedMapping::header
 fn mapping::SharedMapping::region
 fn mapping::SlabHandle::receive
@@ -89,6 +89,7 @@ fn wakeups::Interest::contains
 fn wakeups::Interest::intersection
 fn wakeups::Interest::is_empty
 fn wakeups::Interest::union
+struct SampleWidthMismatch
 struct descriptor::SlabWire
 struct exit::ExitWait
 struct header::SlabHeader
