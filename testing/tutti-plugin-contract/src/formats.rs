@@ -172,7 +172,7 @@ impl Format for Au {
                 why: "the host registers no listener of `AllParameterMIDIMappings`, so a table \
                       the unit changes raises no notice (docs/spec/chapters/midi-mapping.md, the \
                       AU change notice is Missing)",
-                fails_with: "the app is told the map changed by the restore that changed the table",
+                fails_with: "waiting for the table's change notice",
             },
         ),
         (
