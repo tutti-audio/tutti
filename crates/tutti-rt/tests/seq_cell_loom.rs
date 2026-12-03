@@ -17,7 +17,7 @@
 //!   write after a newer one, nor "never written" after a write;
 //! - **the last write is read**, on the first copy, once the writer is done;
 //! - **a `try_read` is one whole write or not stable**, and its sequence is the
-//!   write's own: write `i` is sequence `2 * i`.
+//!   write's own: write `i` is sequence `i`.
 
 #![cfg(loom)]
 
@@ -132,7 +132,7 @@ fn a_try_read_is_unstable_or_one_whole_write_with_its_own_sequence() {
                 Attempt::Stable(seq, [a, b, c]) => {
                     assert!(a == b && b == c, "a mixed copy: {:?}", [a, b, c]);
                     assert!(WRITES.contains(&a), "a value no write stored: {a}");
-                    assert_eq!(seq, 2 * u64::from(a), "the sequence is the write's own");
+                    assert_eq!(seq, u64::from(a), "the sequence is the write's own");
                 }
             })
         };
@@ -142,7 +142,7 @@ fn a_try_read_is_unstable_or_one_whole_write_with_its_own_sequence() {
         handle.join().unwrap();
         assert_eq!(
             reader.try_read(),
-            Attempt::Stable(4, [2; 3]),
+            Attempt::Stable(2, [2; 3]),
             "the last write is read"
         );
     });

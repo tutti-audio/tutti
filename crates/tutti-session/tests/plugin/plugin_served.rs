@@ -14,7 +14,7 @@ use tutti_platform::Instant;
 use crate::loading::Perform as _;
 use tutti_buffers::InterleavedMut;
 use tutti_buffers::{ChannelLayout, MaxBlock};
-use tutti_graph::{CommitError, Cx, Io, Node, Prepare, Shape, Status, Unforkable};
+use tutti_graph::{CommitError, Cx, Io, Node, NotEditable, Prepare, Shape, Status, Unforkable};
 use tutti_plugin_db::Catalog;
 use tutti_plugin_types::StateUse;
 use tutti_plugin_types::{PluginFailure, TerminationReason};
@@ -830,7 +830,9 @@ fn a_graph_that_refuses_the_swap_is_named_and_the_node_keeps_its_plugin() {
     assert!(
         matches!(
             poisoned,
-            Err(SetRateError::Commit(CommitError::Poisoned { .. }))
+            Err(SetRateError::Commit(CommitError::NotEditable(
+                NotEditable::Poisoned { .. }
+            )))
         ),
         "{poisoned:?}"
     );

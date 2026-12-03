@@ -13,10 +13,8 @@ use common::prepare;
 use tutti_buffers::ChannelLayout;
 use tutti_graph::{
     Cx, Editor, EventOutputPort, Executor, ForkByClone, Io, Node, NodeKey, OutputPort, ParamEvent,
-    ParamIn, ParamNode, ParamRamp, ParamSegment, ParamSet, Params, PortSource, Prepare, Shape,
-    Status, declare_params,
+    ParamIn, ParamRamp, ParamSegment, PortSource, Prepare, Shape, Status,
 };
-use tutti_rt::Param;
 use tutti_units::ParamRange;
 use tutti_units::{Azimuth, Hz, ParamKey, Samples, UnitParam};
 
@@ -29,9 +27,24 @@ const BASE: f64 = 0.25;
 /// Writes its `Cutoff` lane (its base where nothing drives it) to its one
 /// output, in the graph's float.
 #[derive(Clone)]
-struct Lane(Param<Hz>);
+struct Lane {
+    cells: LaneCells,
+}
 
-declare_params!([] Lane, n { Cutoff => Hz = &n.0 });
+#[derive(Clone, Debug, tutti_graph::Params)]
+#[params(node = Lane, cells = LaneCells)]
+struct LaneConfig {
+    #[param(Cutoff, default = Hz::new(BASE))]
+    cutoff: Hz,
+}
+
+impl From<LaneConfig> for Lane {
+    fn from(config: LaneConfig) -> Self {
+        Self {
+            cells: LaneCells::from_config(&config),
+        }
+    }
+}
 
 impl<F: Float> Node<F> for Lane {
     fn shape(&self) -> Shape {
@@ -40,7 +53,7 @@ impl<F: Float> Node<F> for Lane {
     fn prepare(&mut self, _: &Prepare) {}
     fn process(&mut self, _: &Cx<'_>, mut io: Io<'_, F>) -> Status {
         let lane = self.declared_param::<{ UnitParam::Cutoff as u16 }, _>(&io);
-        let base = F::from_f64(self.0.load().get());
+        let base = F::from_f64(self.cells.cutoff.load().get());
         match lane.narrowed() {
             Some(values) => io.output(0).copy_from_slice(values),
             None => io.output(0).fill(base),
@@ -50,17 +63,6 @@ impl<F: Float> Node<F> for Lane {
     fn reset(&mut self) {}
     fn param_base(&self, k: usize) -> Option<f64> {
         self.declared_base(k)
-    }
-}
-
-impl<F: Float> ParamNode<F> for Lane {
-    fn param_set(&self) -> ParamSet {
-        self.declared_set()
-    }
-    fn fork_fresh(&self) -> Self {
-        let mut fork = self.clone();
-        fork.0.detach();
-        fork
     }
 }
 
@@ -111,7 +113,7 @@ const FRAMES: usize = 16;
 /// driven by `ramp` and held to `range`.
 fn render(ramp: Ramp, range: Option<ParamRange>) -> Vec<f64> {
     let (mut ed, mut exec): (Editor<f64>, Executor<f64>) = Editor::with_format(prepare(FRAMES));
-    ed.insert(LANE, "lane", Params(Lane(Param::new(Hz::new(BASE)))));
+    ed.insert(LANE, "lane", Lane::from(LaneConfig::new()));
     ed.insert(SRC, "ramp", ForkByClone(ramp));
     let at = ParamIn {
         node: LANE,
@@ -226,7 +228,7 @@ fn a_range_bound_f32_cannot_hold_clamps_exactly() {
 #[test]
 fn a_range_change_lands_on_the_next_block() {
     let (mut ed, mut exec): (Editor<f64>, Executor<f64>) = Editor::with_format(prepare(FRAMES));
-    ed.insert(LANE, "lane", Params(Lane(Param::new(Hz::new(BASE)))));
+    ed.insert(LANE, "lane", Lane::from(LaneConfig::new()));
     ed.insert(
         SRC,
         "ramp",
@@ -453,11 +455,7 @@ fn a_segment_f32_cannot_hold_renders_exactly_in_f64() {
         Hz::new(to),
         Samples::new(4),
     );
-    let out = render_segment(
-        Params(Lane(Param::new(Hz::new(BASE)))),
-        UnitParam::Cutoff,
-        seg,
-    );
+    let out = render_segment(Lane::from(LaneConfig::new()), UnitParam::Cutoff, seg);
     for k in 1..4 {
         assert_eq!(
             out[k - 1],
@@ -486,11 +484,7 @@ fn a_ten_minute_segment_steps_one_frame_per_frame_at_its_end() {
         Samples::new(LEN),
     )
     .resumed(Samples::new(LEN - 16), Samples::new(LEN));
-    let out = render_segment(
-        Params(Lane(Param::new(Hz::new(BASE)))),
-        UnitParam::Cutoff,
-        seg,
-    );
+    let out = render_segment(Lane::from(LaneConfig::new()), UnitParam::Cutoff, seg);
     for (j, pair) in out.windows(2).enumerate() {
         assert!(
             (pair[1] - pair[0] - 1.0).abs() < 1e-7,

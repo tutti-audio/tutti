@@ -14,7 +14,7 @@ use tutti_buffers::{ChannelLayout, MaxBlock};
 use tutti_graph::MAX_NODE_LATENCY;
 use tutti_graph::NodeKey;
 use tutti_graph::{
-    CommitError, Cx, Editor, Executor, Io, Node, Prepare, Shape, Status, TransportPosition,
+    Cx, Editor, Executor, Io, LatencyError, Node, Prepare, Shape, Status, TransportPosition,
     Unforkable,
 };
 use tutti_graph::{Edge, InputPort, OutputPort, PortSource};
@@ -210,8 +210,8 @@ fn a_latency_change_moves_the_other_paths_compensation() {
     );
 }
 
-/// Refusals: a key with no node, a latency past what PDC compensates, and
-/// between a re-prepare's two commits. What PDC compensates is ten seconds at
+/// Refusals: a key with no node and a latency past what PDC compensates
+/// (`reprepare.rs` holds the re-prepare's). What PDC compensates is ten seconds at
 /// the editor's rate: 480 000 frames at 48 kHz, 960 000 at 96 kHz.
 #[test]
 fn set_latency_refuses_what_it_cannot_honour() {
@@ -224,7 +224,7 @@ fn set_latency_refuses_what_it_cannot_honour() {
         assert_eq!(MAX_NODE_LATENCY.to_samples_ceil(rate), Samples::new(frames));
         assert_eq!(
             ed.set_latency(NodeKey(99), Latency::new(Samples::new(4))),
-            Err(CommitError::NoSuchNode { node: NodeKey(99) })
+            Err(LatencyError::NoSuchNode { node: NodeKey(99) })
         );
         // At the limit is fine; one past it is refused, not clamped, and
         // nothing is written.
@@ -233,7 +233,7 @@ fn set_latency_refuses_what_it_cannot_honour() {
         let past = Latency::new(Samples::new(frames + 1));
         assert_eq!(
             ed.set_latency(PLUGIN, past),
-            Err(CommitError::LatencyTooLong {
+            Err(LatencyError::TooLong {
                 node: PLUGIN,
                 latency: past,
                 limit
@@ -246,11 +246,4 @@ fn set_latency_refuses_what_it_cannot_honour() {
             "{rate:?}"
         );
     }
-    let (mut ed, _exec) = graph(Plugin::new());
-    ed.commit().expect("commits");
-    ed.reprepare(prepare(128)).expect("re-prepares");
-    assert_eq!(
-        ed.set_latency(PLUGIN, Latency::new(Samples::new(4))),
-        Err(CommitError::Repreparing)
-    );
 }

@@ -25,6 +25,8 @@
 //! - [`AtomicCell`] / [`AtomicWord`] — a value in one atomic word, stored by its
 //!   encoding (a fieldless enum by [`derive@AtomicWord`], an integer, a pair of
 //!   `u32`s), so a reader never pairs one write's field with another's.
+//! - [`BlockSeq`] — the sequence word of a block one side writes in place and
+//!   another copies whole: a busy mark and the two fences of a sequence lock.
 //! - [`SeqWriter`] / [`SeqReader`] — a sequence lock for a `Pod` value one
 //!   writer overwrites in place and any thread copies whole.
 //! - [`seq_slots()`] — an array of those, one slot per index, that one reader
@@ -176,6 +178,7 @@
 extern crate self as tutti_rt;
 
 mod backoff;
+mod block_seq;
 mod capped_vec;
 mod cell;
 mod claim;
@@ -220,6 +223,7 @@ pub use atomic_cell::{AtomicCell, AtomicWord};
 #[cfg(loom)]
 pub use bells::Ticker;
 pub use bells::{Bell, Bells, BellsHandle, Listener};
+pub use block_seq::{BlockSeq, SeqState};
 pub use blocking::{Condvar, Mutex, RwLock};
 pub use capped_vec::CappedVec;
 pub use cell::{AudioThreadCell, BorrowGuard, BorrowRef};

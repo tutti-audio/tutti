@@ -383,7 +383,8 @@ pub fn param_parts<F: Float, N: ParamNode<F> + Clone>(node: N) -> NodeParts<Para
 /// param'd node as a running example.
 ///
 /// Its params are declared once, next to its cells, with
-/// [`declare_params!`](crate::declare_params): the macro writes the
+/// [`declare_params!`](crate::declare_params) (or `#[derive(Params)]`, which also
+/// writes the node's own `IntoNode`, so a derived node is added bare): the macro writes the
 /// [`ParamSet`], the shape's ports and the typed [`HasParam`](crate::HasParam)
 /// impls a session key's methods come from.
 ///

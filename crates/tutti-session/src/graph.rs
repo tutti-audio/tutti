@@ -58,7 +58,9 @@ use tutti_graph::{ErasedPublished, ErasedSetting};
 use tutti_graph::{EventCapacity, EventInletNode, EventInletWriter};
 #[cfg(feature = "capture")]
 use tutti_graph::{InletNode, InletRing};
-use tutti_graph::{MeterId, MeterSpec, MissingSource, TapId};
+#[cfg(feature = "plugin")]
+use tutti_graph::{LatencyError, TailError};
+use tutti_graph::{MeterId, MeterSpec, MissingSource, NotEditable, TapId};
 use tutti_graph::{NodeParts, ParamSet};
 use tutti_rt::Mint;
 use tutti_rt::{Adopt, Collector, Exclusive};
@@ -141,9 +143,6 @@ pub enum ReplaceRefused {
     /// the next patch, which tries again.
     #[error("the graph is re-preparing; swap again after an update")]
     Busy,
-    /// The editor refused the swap.
-    #[error("the graph refused the swap: {0}")]
-    Editor(tutti_graph::CommitError),
     /// The incoming node's shape differs from the running node's, and the
     /// [`Replacement`] asked for a fade: a crossfade needs the same ports,
     /// buses and latency. Nothing changed and the incoming node was dropped.
@@ -162,10 +161,12 @@ pub enum ReplaceRefused {
     },
 }
 
-impl From<tutti_graph::CommitError> for ReplaceRefused {
-    fn from(error: tutti_graph::CommitError) -> Self {
+impl From<tutti_graph::ReplaceError> for ReplaceRefused {
+    fn from(error: tutti_graph::ReplaceError) -> Self {
+        use tutti_graph::ReplaceError;
         match error {
-            tutti_graph::CommitError::FadeShape {
+            ReplaceError::NoSuchNode { node } => Self::NoSuchNode(node),
+            ReplaceError::FadeShape {
                 node,
                 running,
                 incoming,
@@ -174,7 +175,8 @@ impl From<tutti_graph::CommitError> for ReplaceRefused {
                 running,
                 incoming,
             },
-            other => Self::Editor(other),
+            ReplaceError::NotEditable(NotEditable::Poisoned { cause }) => Self::Poisoned(cause),
+            ReplaceError::NotEditable(NotEditable::Repreparing) => Self::Busy,
         }
     }
 }
@@ -848,12 +850,13 @@ impl<F: Float> Graph<F> {
     #[cfg(feature = "device")]
     pub(crate) fn check_reprepare(&self, max_block: Option<MaxBlock>) -> Result<(), CommitError> {
         if let Some(cause) = self.editor.poison_cause() {
-            return Err(CommitError::Poisoned {
+            return Err(NotEditable::Poisoned {
                 cause: cause.to_owned(),
-            });
+            }
+            .into());
         }
         if self.editor.is_repreparing() {
-            return Err(CommitError::Repreparing);
+            return Err(NotEditable::Repreparing.into());
         }
         let limit = self.editor.limits().max_block;
         let Some(block) = max_block else {
@@ -929,7 +932,7 @@ impl<F: Float> Graph<F> {
     /// its published values are its slots ([`NodeParts::published`]). Any [`IntoNode`] whose controls are
     /// `Send + 'static` enters: a host's own is wrapped as
     /// [`ForkByClone`](tutti_graph::ForkByClone) or
-    /// [`Unforkable`](tutti_graph::Unforkable), is a [`Params`](tutti_graph::Params), or
+    /// [`Unforkable`](tutti_graph::Unforkable), is a [`Params`](struct@tutti_graph::Params), or
     /// is its own `IntoNode`, with nothing implemented for the session. Writing the node
     /// is `tutti_graph`'s crate guide ("Writing a node").
     ///
@@ -3932,7 +3935,7 @@ impl<F: Float> Graph<F> {
         }
         match self.editor.set_latency(node, latency) {
             Ok(()) => true,
-            Err(CommitError::Repreparing) => false,
+            Err(LatencyError::NotEditable(NotEditable::Repreparing)) => false,
             Err(e) => {
                 tracing::error!("graph: latency of {node:?} refused: {e}");
                 false
@@ -3967,7 +3970,7 @@ impl<F: Float> Graph<F> {
         }
         match self.editor.set_tail(node, tail) {
             Ok(()) => true,
-            Err(CommitError::Repreparing) => false,
+            Err(TailError::NotEditable(NotEditable::Repreparing)) => false,
             Err(e) => {
                 tracing::error!("graph: tail of {node:?} refused: {e}");
                 false
@@ -4037,7 +4040,9 @@ impl<F: Float> Graph<F> {
                 self.pump_local();
                 Committed::Sent
             }
-            Err(CommitError::Backpressure | CommitError::Repreparing) => Committed::Retry,
+            Err(CommitError::Backpressure | CommitError::NotEditable(NotEditable::Repreparing)) => {
+                Committed::Retry
+            }
             // Kept edited: an edit the flag does not see (a mix, a mode) can
             // make the same spec compile.
             Err(e) => Committed::Refused(e),

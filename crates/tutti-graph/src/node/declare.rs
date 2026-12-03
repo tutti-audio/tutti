@@ -1,12 +1,194 @@
-//! A node's params, declared once ([`declare_params!`](crate::declare_params)),
-//! and the typed vocabulary they are declared in: [`ParamValue`], [`HasParam`].
+//! A node's params, declared once (`#[derive(Params)]`, or
+//! [`declare_params!`](crate::declare_params) for `settings` and `published`
+//! values), and the typed vocabulary they are declared in: [`ParamValue`],
+//! [`Stepped`], [`HasParam`].
 //!
 //! A node with params says three things about them: which the graph may
 //! modulate (its [`Shape`](crate::Shape)'s ports), which a host reaches by
 //! address (its [`ParamSet`]), and what unit each is in (what a typed key
 //! hands a caller). The declaration states them once, next to the node's
-//! `Param<U>` cells, and generates all three, so they cannot drift and the
-//! unit is checked against the cell's own type.
+//! cells, and generates all three, so they cannot drift and the unit is
+//! checked against the cell's own type.
+//!
+//! # `#[derive(Params)]`
+//!
+//! The derive is written on the node's config struct, whose fields are the
+//! config's values, and `#[params(node = Node, cells = Cells)]` names the node
+//! it builds and the cells struct it writes (`node_generics(F: Float)` gives the
+//! node's own generics when they are not the config's). Each field takes one
+//! attribute:
+//!
+//! - `#[param(Kind, default = ..)]`: a param addressed by the
+//!   [`UnitParam`] `Kind`, whose value the field's type is: a unit, an
+//!   `Option<unit>` (a param the node has only when the config gives a value; no
+//!   `default`), or `[unit; N]` (`N` indices, each at `default`). A param is a port
+//!   the graph may modulate; `set` makes it reachable by address only, and `whole`
+//!   keeps the graph from smoothing its base (a node that smooths its own params,
+//!   or one whose value cannot be interpolated).
+//! - `#[param(Kind, stepped, default = ..)]`: a [`Stepped`] value (a `bool`, a
+//!   `#[derive(Stepped)]` enum or an integer word) held as its step index in a
+//!   [`LiveWriter`](crate::LiveWriter). It is reached by address and is no port.
+//! - `#[required]`: a constructor argument, structure of the config.
+//! - `#[option(default = ..)]`: a plain value with a default, structure of the
+//!   config, no cell.
+//!
+//! It writes the cells struct (`from_config`, `detached`), the config's `new` and
+//! one chained option per param and option, the node's `declared_*` methods, its
+//! [`HasParam`] impls and those of the config, [`ParamNode`](crate::ParamNode),
+//! [`IntoNode`] and [`NodeConfig`](crate::NodeConfig). The node holds a field `cells`
+//! of the cells type and derives `Clone`; the config derives `Clone`.
+//!
+//! ```
+//! use tutti_buffers::{ChannelLayout, Float};
+//! use tutti_graph::{Cx, Io, Node, ParamNode, Params, Prepare, Shape, Status, Stepped};
+//! use tutti_units::{Amplitude, Hz, UnitParam};
+//!
+//! #[derive(Clone, Copy, Debug, PartialEq, Stepped)]
+//! pub enum Wave { Sine, Saw }
+//!
+//! #[derive(Clone)]
+//! pub struct Tone<F: Float> {
+//!     cells: ToneCells,
+//!     float: std::marker::PhantomData<fn() -> F>,
+//! }
+//!
+//! #[derive(Clone, Debug, Params)]
+//! #[params(node = Tone<F>, cells = ToneCells, node_generics(F: Float))]
+//! pub struct ToneConfig {
+//!     #[param(Cutoff, default = Hz::new(440.0))]
+//!     freq: Hz,
+//!     #[param(Volume, default = Amplitude::UNITY)]
+//!     level: Amplitude,
+//!     #[param(Index, stepped, default = Wave::Sine)]
+//!     wave: Wave,
+//! }
+//!
+//! impl<F: Float> From<ToneConfig> for Tone<F> {
+//!     fn from(config: ToneConfig) -> Self {
+//!         Self { cells: ToneCells::from_config(&config), float: std::marker::PhantomData }
+//!     }
+//! }
+//!
+//! impl<F: Float> Node<F> for Tone<F> {
+//!     fn shape(&self) -> Shape {
+//!         Shape::source_unassigned(ChannelLayout::MONO)
+//!             .param_ports(self.declared_ports())
+//!     }
+//!     fn prepare(&mut self, _: &Prepare) {}
+//!     fn process(&mut self, _: &Cx<'_>, mut io: Io<'_, F>) -> Status {
+//!         io.output(0).fill(F::from_unit(self.cells.level.load()));
+//!         Status::Modified
+//!     }
+//!     fn reset(&mut self) {}
+//!     fn param_base(&self, port: usize) -> Option<f64> {
+//!         self.declared_base(port)
+//!     }
+//! }
+//!
+//! let tone = Tone::<f32>::from(ToneConfig::new().freq(Hz::new(880.0)));
+//! let set = tone.param_set();
+//! assert_eq!(set.get(UnitParam::Cutoff), Some(880.0));
+//! assert_eq!(set.get(UnitParam::Volume), Some(1.0));
+//! // A switch is its step index, and `set` refuses what is not a step.
+//! assert_eq!(set.set(UnitParam::Index, 1.0), Ok(()));
+//! assert_eq!(tone.cells.wave.get(), Wave::Saw);
+//! assert!(set.set(UnitParam::Index, 0.5).is_err());
+//! ```
+//!
+//! A config generic over the graph float, with a `required` value and an option:
+//!
+//! ```
+//! use std::sync::Arc;
+//! use tutti_buffers::{ChannelLayout, Float};
+//! use tutti_graph::{Cx, Io, Node, ParamNode, Params, Prepare, Shape, Status};
+//! use tutti_units::{Hz, UnitParam};
+//!
+//! #[derive(Clone)]
+//! pub struct Table<F: Float> {
+//!     table: Arc<[F]>,
+//!     seed: u64,
+//!     cells: TableCells<F>,
+//! }
+//!
+//! #[derive(Clone, Debug, PartialEq, Params)]
+//! #[params(node = Table<F>, cells = TableCells)]
+//! pub struct TableConfig<F: Float> {
+//!     #[required]
+//!     table: Arc<[F]>,
+//!     #[param(Cutoff, default = Hz::new(1_000.0))]
+//!     cutoff: Hz,
+//!     #[option(default = 0)]
+//!     seed: u64,
+//! }
+//!
+//! impl<F: Float> From<TableConfig<F>> for Table<F> {
+//!     fn from(config: TableConfig<F>) -> Self {
+//!         Self {
+//!             cells: TableCells::from_config(&config),
+//!             table: config.table,
+//!             seed: config.seed,
+//!         }
+//!     }
+//! }
+//!
+//! impl<F: Float> Node<F> for Table<F> {
+//!     fn shape(&self) -> Shape {
+//!         Shape::source_unassigned(ChannelLayout::MONO)
+//!             .param_ports(self.declared_ports())
+//!     }
+//!     fn prepare(&mut self, _: &Prepare) {}
+//!     fn process(&mut self, _: &Cx<'_>, _: Io<'_, F>) -> Status {
+//!         Status::Modified
+//!     }
+//!     fn reset(&mut self) {}
+//! }
+//!
+//! let table: Arc<[f64]> = Arc::from([0.5, 1.0]);
+//! let config = TableConfig::new(Arc::clone(&table)).seed(7);
+//! assert!(config == TableConfig::new(Arc::clone(&table)).seed(7));
+//! assert!(config != TableConfig::new(table));
+//! let node = Table::<f64>::from(config);
+//! assert_eq!(node.seed, 7);
+//! assert_eq!(node.param_set().get(UnitParam::Cutoff), Some(1_000.0));
+//! ```
+//!
+//! A counted param is never an `Option`: `[Option<Db>; 2]` does not compile.
+//!
+//! ```compile_fail
+//! use tutti_graph::Params;
+//! use tutti_units::Db;
+//!
+//! #[derive(Clone, Debug, Params)]
+//! #[params(node = Bands, cells = BandsCells)]
+//! struct BandsConfig {
+//!     #[param(Threshold, default = None)]
+//!     bands: [Option<Db>; 2],
+//! }
+//!
+//! #[derive(Clone)]
+//! struct Bands {
+//!     cells: BandsCells,
+//! }
+//! ```
+//!
+//! The unit a field states is checked against the cell: a cutoff in a unit the
+//! cell is not does not compile, and a stepped field must be [`Stepped`].
+//!
+//! ```compile_fail
+//! use tutti_graph::Params;
+//!
+//! #[derive(Clone, Debug, Params)]
+//! #[params(node = Gate, cells = GateCells)]
+//! struct GateConfig {
+//!     #[param(Index, stepped, default = 0.5)]
+//!     mode: f64,
+//! }
+//!
+//! #[derive(Clone)]
+//! struct Gate {
+//!     cells: GateCells,
+//! }
+//! ```
 
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -31,9 +213,12 @@ mod sealed {
     pub trait Sealed {}
 }
 
-/// What a param's value is: a unit tutti defines ([`Scalar`]), or a `bool` for
-/// a switch (`Bypass`, `Solo`, `Freeze`: a cell at or above 0.5 is on). Sealed:
-/// the engine's units are listed, and a new one joins them.
+/// What a param's value is: one of the units tutti defines ([`Scalar`], a
+/// listed set), or a [`Stepped`] value for a switch or a mode (`Bypass`,
+/// `Solo`, a filter's type: the cell holds the step index). `Stepped` is the
+/// open way a type becomes a param value; the private supertrait closes every
+/// other way, so a type that is neither a listed unit nor `Stepped` is no
+/// param value.
 pub trait ParamValue: Copy + PartialEq + Send + Sync + 'static + sealed::Sealed {
     /// The value as the `f64` the param's cell carries: the unit's raw.
     fn to_cell(self) -> f64;
@@ -150,18 +335,75 @@ scalar_units!(
     StereoWidth,
 );
 
-impl sealed::Sealed for bool {}
-impl ParamValue for bool {
+/// A value that is one of a fixed number of steps: what a switch or a mode is,
+/// stored as its step index in the same cell as every other param.
+///
+/// A `bool` has two steps, an enum its variants in declaration order
+/// (`#[derive(Stepped)]`), a `u8` or `u16` its values. Every `Stepped` type is a
+/// [`ParamValue`] whose cell holds the step index: [`from_cell`](ParamValue::from_cell)
+/// rounds to the nearest step and holds at the last, and
+/// [`from_cell_checked`](ParamValue::from_cell_checked) accepts a whole step only.
+pub trait Stepped: Copy + PartialEq + Send + Sync + 'static {
+    /// How many steps there are: at least one.
+    const COUNT: u32;
+
+    /// This value's step, below [`COUNT`](Self::COUNT).
+    fn step(self) -> u32;
+
+    /// The value at `index`, holding at the last step for any index at or
+    /// past [`COUNT`](Self::COUNT): a total decode, so an audio-thread read
+    /// cannot fail.
+    fn from_step(index: u32) -> Self;
+}
+
+impl Stepped for bool {
+    const COUNT: u32 = 2;
+
+    fn step(self) -> u32 {
+        u32::from(self)
+    }
+
+    fn from_step(index: u32) -> Self {
+        index != 0
+    }
+}
+
+macro_rules! stepped_words {
+    ($($word:ty),+) => {$(
+        impl Stepped for $word {
+            const COUNT: u32 = <$word>::MAX as u32 + 1;
+
+            fn step(self) -> u32 {
+                u32::from(self)
+            }
+
+            fn from_step(index: u32) -> Self {
+                <$word>::try_from(index).unwrap_or(<$word>::MAX)
+            }
+        }
+    )+};
+}
+
+stepped_words!(u8, u16);
+
+impl<T: Stepped> sealed::Sealed for T {}
+impl<T: Stepped> ParamValue for T {
     fn to_cell(self) -> f64 {
-        f64::from(u8::from(self))
+        f64::from(self.step())
     }
 
     fn from_cell(cell: f64) -> Self {
-        cell >= 0.5
+        const { assert!(T::COUNT >= 1) };
+        // `as` saturates: a NaN is step 0, and `from_step` holds at the last step.
+        T::from_step(cell.round() as u32)
     }
 
     fn from_cell_checked(cell: f64) -> Option<Self> {
-        cell.is_finite().then(|| Self::from_cell(cell))
+        const { assert!(T::COUNT >= 1) };
+        let step =
+            cell.is_finite() && cell.fract() == 0.0 && cell >= 0.0 && cell < f64::from(T::COUNT);
+        // A whole number below `COUNT` is exactly a `u32`.
+        step.then(|| T::from_step(cell as u32))
     }
 }
 
@@ -180,7 +422,7 @@ pub trait HasParam<const P: u16> {
 /// exists is the graph's to say when it is used.
 pub trait HasParams<const P: u16>: HasParam<P> {}
 
-/// A [`Params`] node has the params its node does.
+/// A [`Params`](struct@crate::Params) node has the params its node does.
 impl<N: HasParam<P>, const P: u16> HasParam<P> for Params<N> {
     type Unit = N::Unit;
 }
@@ -264,6 +506,10 @@ impl<U: Scalar> ParamEntry for U {
 
 impl<U: Scalar> ParamEntry for Option<U> {
     type Cell = Option<Param<U>>;
+}
+
+impl<U: Scalar, const N: usize> ParamEntry for [U; N] {
+    type Cell = [Param<U>; N];
 }
 
 /// What `NodeConfig::initials` and `same_structure` read of one `params` entry
@@ -788,143 +1034,9 @@ pub fn input<'a, F: Float>(
 /// are private to the declaring module, where the node's `From<Config>` builds
 /// its cells with `Cells::from_config`.
 ///
-/// ```
-/// use tutti_buffers::{ChannelLayout, Float};
-/// use tutti_graph::{declare_params, Cx, Io, Node, ParamNode, Prepare, Shape, Status};
-/// use tutti_units::{Amplitude, Hz, UnitParam};
-///
-/// #[derive(Clone)]
-/// pub struct Tone<F: Float> {
-///     cells: ToneCells,
-///     float: std::marker::PhantomData<fn() -> F>,
-/// }
-///
-/// declare_params!([F: Float] Tone<F>, ToneConfig, ToneCells {
-///     params {
-///         Cutoff => freq: Hz = Hz::new(440.0),
-///         Volume => level: Amplitude = Amplitude::UNITY,
-///     }
-/// });
-///
-/// impl<F: Float> From<ToneConfig> for Tone<F> {
-///     fn from(config: ToneConfig) -> Self {
-///         Self { cells: ToneCells::from_config(&config), float: std::marker::PhantomData }
-///     }
-/// }
-///
-/// impl<F: Float> Node<F> for Tone<F> {
-///     fn shape(&self) -> Shape {
-///         Shape::source_unassigned(ChannelLayout::MONO)
-///             .param_ports(self.declared_ports())
-///     }
-///     fn prepare(&mut self, _: &Prepare) {}
-///     fn process(&mut self, _: &Cx<'_>, mut io: Io<'_, F>) -> Status {
-///         io.output(0).fill(F::from_unit(self.cells.level.load()));
-///         Status::Modified
-///     }
-///     fn reset(&mut self) {}
-///     fn param_base(&self, port: usize) -> Option<f64> {
-///         self.declared_base(port)
-///     }
-/// }
-///
-/// let tone = Tone::<f32>::from(ToneConfig::new().freq(Hz::new(880.0)));
-/// let set = tone.param_set();
-/// assert_eq!(set.get(UnitParam::Cutoff), Some(880.0));
-/// assert_eq!(set.get(UnitParam::Volume), Some(1.0));
-/// ```
-///
-/// A config generic over the graph float, an option with a default, and a derive
-/// on the config:
-///
-/// ```
-/// use std::sync::Arc;
-/// use tutti_buffers::{ChannelLayout, Float};
-/// use tutti_graph::{declare_params, Cx, Io, Node, ParamNode, Prepare, Shape, Status};
-/// use tutti_units::{Hz, UnitParam};
-///
-/// #[derive(Clone)]
-/// pub struct Table<F: Float> {
-///     table: Arc<[F]>,
-///     seed: u64,
-///     cells: TableCells<F>,
-/// }
-///
-/// declare_params!([F: Float] Table<F>, #[derive(PartialEq)] TableConfig<F: Float>,
-///     TableCells<F: Float> {
-///     required { table: Arc<[F]> }
-///     params { Cutoff => cutoff: Hz = Hz::new(1_000.0) }
-///     options { seed: u64 = 0 }
-/// });
-///
-/// impl<F: Float> From<TableConfig<F>> for Table<F> {
-///     fn from(config: TableConfig<F>) -> Self {
-///         Self {
-///             cells: TableCells::from_config(&config),
-///             table: config.table,
-///             seed: config.seed,
-///         }
-///     }
-/// }
-///
-/// impl<F: Float> Node<F> for Table<F> {
-///     fn shape(&self) -> Shape {
-///         Shape::source_unassigned(ChannelLayout::MONO)
-///             .param_ports(self.declared_ports())
-///     }
-///     fn prepare(&mut self, _: &Prepare) {}
-///     fn process(&mut self, _: &Cx<'_>, _: Io<'_, F>) -> Status {
-///         Status::Modified
-///     }
-///     fn reset(&mut self) {}
-/// }
-///
-/// let table: Arc<[f64]> = Arc::from([0.5, 1.0]);
-/// let config = TableConfig::new(Arc::clone(&table)).seed(7);
-/// // The derive written on the config compares two of them.
-/// assert!(config == TableConfig::new(Arc::clone(&table)).seed(7));
-/// assert!(config != TableConfig::new(table));
-/// let node = Table::<f64>::from(config);
-/// assert_eq!(node.seed, 7);
-/// assert_eq!(node.param_set().get(UnitParam::Cutoff), Some(1_000.0));
-/// ```
-///
-/// A counted entry is never an `Option`: a node has all `N` indices or none of
-/// the kind, so `field[N]: Option<U>` does not compile.
-///
-/// ```compile_fail
-/// use tutti_buffers::{ChannelLayout, Float};
-/// use tutti_graph::{declare_params, Cx, Io, Node, Prepare, Shape, Status};
-/// use tutti_units::Db;
-///
-/// #[derive(Clone)]
-/// struct Bands<F: Float> {
-///     cells: BandsCells,
-///     float: std::marker::PhantomData<fn() -> F>,
-/// }
-///
-/// declare_params!([F: Float] Bands<F>, BandsConfig, BandsCells {
-///     params { Threshold => bands[2]: Option<Db> = None }
-/// });
-///
-/// impl<F: Float> From<BandsConfig> for Bands<F> {
-///     fn from(config: BandsConfig) -> Self {
-///         Self { cells: BandsCells::from_config(&config), float: std::marker::PhantomData }
-///     }
-/// }
-///
-/// impl<F: Float> Node<F> for Bands<F> {
-///     fn shape(&self) -> Shape {
-///         Shape::source_unassigned(ChannelLayout::MONO)
-///             .param_ports(self.declared_ports())
-///     }
-///     fn prepare(&mut self, _: &Prepare) {}
-///     fn process(&mut self, _: &Cx<'_>, _: Io<'_, F>) -> Status {
-///         Status::Modified
-///     }
-///     fn reset(&mut self) {}
-/// }
-/// ```
+/// `#[derive(Params)]` (the module docs) writes the same items for a config of
+/// `params`, `required` and `options`; it has no `settings` or `published` entry,
+/// which only this form declares.
 ///
 /// # Reading a driven param
 ///

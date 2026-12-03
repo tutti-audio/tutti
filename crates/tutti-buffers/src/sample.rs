@@ -558,7 +558,9 @@ pub trait Float: Real + Sample + Default + bytemuck::Pod {
     /// assert_eq!(f64::from_phase(half), 0.5);
     /// ```
     #[must_use]
-    fn from_phase(p: RunningPhase) -> Self;
+    fn from_phase(p: RunningPhase) -> Self {
+        Self::from_fraction_bits(p.get())
+    }
 
     /// A 64-bit word read as a `0.64` fixed-point fraction, as data of this width in `[0, 1)`:
     /// the top [`MANTISSA_DIGITS`](Real::MANTISSA_DIGITS) bits kept and truncated, so the value
@@ -572,7 +574,13 @@ pub trait Float: Real + Sample + Default + bytemuck::Pod {
     /// assert_eq!(f64::from_fraction_bits(u64::MAX), 1.0 - 2f64.powi(-53));
     /// ```
     #[must_use]
-    fn from_fraction_bits(bits: u64) -> Self;
+    fn from_fraction_bits(bits: u64) -> Self {
+        let digits = Self::MANTISSA_DIGITS;
+        let top = bits >> (u64::BITS - digits);
+        // `top` has at most `MANTISSA_DIGITS` bits and the scale is a power of two, so the `f64`
+        // product is exact and so is the narrowing to `Self`.
+        Self::from_design(top as f64 * (1.0 / (1_u64 << digits) as f64))
+    }
 
     /// A read position as its whole frames and a fraction of this width in `[0, 1)`:
     /// the top bits of the position's fraction (the width's mantissa, capped at the
@@ -593,7 +601,14 @@ pub trait Float: Real + Sample + Default + bytemuck::Pod {
     /// assert_eq!(f64::split_position(p), (Samples::new(7), 0.5));
     /// ```
     #[must_use]
-    fn split_position(p: ReadPosition) -> (Samples, Self);
+    fn split_position(p: ReadPosition) -> (Samples, Self) {
+        let bits = Self::MANTISSA_DIGITS.min(ReadPosition::FRACTION_BITS);
+        let fraction = (p.get() & ((1 << ReadPosition::FRACTION_BITS) - 1))
+            >> (ReadPosition::FRACTION_BITS - bits);
+        // At most `bits` wide and scaled by a power of two: the product and narrowing are exact.
+        let scaled = fraction as f64 * (1.0 / (1_u64 << bits) as f64);
+        (p.frames(), Self::from_design(scaled))
+    }
 
     /// The position `by` frames on from `p`, `by` data of a modulation: the one
     /// spelling of data to position. The offset is widened to `f64` (exact), scaled
@@ -642,35 +657,9 @@ pub trait Float: Real + Sample + Default + bytemuck::Pod {
     fn by_width<T: OverFloat>(x: T::At<Self>) -> ByWidth<T>;
 }
 
-/// The phase and position crossings, written once for both widths. Each
-/// converts an integer of at most the width's mantissa bits and scales it by a
-/// power of two, so both `as` conversions and the product are exact.
-macro_rules! position_crossings {
-    ($t:ty) => {
-        #[inline]
-        fn from_fraction_bits(bits: u64) -> Self {
-            let digits = <$t as Real>::MANTISSA_DIGITS;
-            let top = bits >> (u64::BITS - digits);
-            top as $t * (1.0 / (1_u64 << digits) as $t)
-        }
-        #[inline]
-        fn from_phase(p: RunningPhase) -> Self {
-            Self::from_fraction_bits(p.get())
-        }
-        #[inline]
-        fn split_position(p: ReadPosition) -> (Samples, Self) {
-            let bits = <$t as Real>::MANTISSA_DIGITS.min(ReadPosition::FRACTION_BITS);
-            let fraction = (p.get() & ((1 << ReadPosition::FRACTION_BITS) - 1))
-                >> (ReadPosition::FRACTION_BITS - bits);
-            (p.frames(), fraction as $t * (1.0 / (1_u64 << bits) as $t))
-        }
-    };
-}
-
 impl Float for f32 {
     const MINUS_3_DB: Self = core::f32::consts::FRAC_1_SQRT_2;
     const WIDTH: FloatWidth = FloatWidth::F32;
-    position_crossings!(f32);
     #[inline]
     fn from_f32(x: f32) -> Self {
         x
@@ -688,7 +677,6 @@ impl Float for f32 {
 impl Float for f64 {
     const MINUS_3_DB: Self = core::f64::consts::FRAC_1_SQRT_2;
     const WIDTH: FloatWidth = FloatWidth::F64;
-    position_crossings!(f64);
     #[inline]
     fn from_f32(x: f32) -> Self {
         f64::from(x)

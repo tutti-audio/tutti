@@ -14,7 +14,7 @@ use common::{Kind, TestNode, prepare};
 use tutti_buffers::{ChannelLayout, MaxBlock};
 use tutti_graph::NodeKey;
 use tutti_graph::{
-    CommitError, Cx, Editor, Executor, Fade, Io, MAX_NODE_TAIL, Node, Prepare, Shape, Status,
+    Cx, Editor, Executor, Fade, Io, MAX_NODE_TAIL, Node, Prepare, Shape, Status, TailError,
     TransportPosition, Unforkable,
 };
 use tutti_graph::{Edge, InputPort, OutputPort, PortSource};
@@ -152,7 +152,7 @@ fn a_shorter_tail_parks_sooner() {
 }
 
 /// **A refusal changes nothing, and nothing is clamped.** An unknown key is
-/// `NoSuchNode`; a finite tail past `MAX_NODE_TAIL` is `TailTooLong` and the
+/// `NoSuchNode`; a finite tail past `MAX_NODE_TAIL` is `TooLong` and the
 /// spec keeps the old figure; `Unbounded` and `Unknown` are declarable. The
 /// limit is sixty seconds at the editor's rate: 2 880 000 frames at 48 kHz,
 /// 5 760 000 at 96 kHz.
@@ -169,13 +169,13 @@ fn set_tail_refuses_and_never_clamps() {
         assert_eq!(MAX_NODE_TAIL.to_samples_ceil(rate), Samples::new(frames));
         assert!(matches!(
             ed.set_tail(NodeKey(99), Tail::None),
-            Err(CommitError::NoSuchNode { node }) if node == NodeKey(99)
+            Err(TailError::NoSuchNode { node }) if node == NodeKey(99)
         ));
         let (limit, over) = (Samples::new(frames), Samples::new(frames + 1));
         assert!(
             matches!(
                 ed.set_tail(NODE, Tail::Finite(over)),
-                Err(CommitError::TailTooLong { node, tail, limit: l })
+                Err(TailError::TooLong { node, tail, limit: l })
                     if node == NODE && tail == over && l == limit
             ),
             "{rate:?}"
