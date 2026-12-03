@@ -35,9 +35,9 @@ use crate::transport::control::{Announced, Announces, Detached};
 use crate::{
     Alone, Answered, ArmPluginMidiLearn, CloseEditor, CurrentPreset, GetCurrentPreset,
     GetParameter, GetParameterList, GetParameterNormalized, GetParameterPlain, GetParameterText,
-    GetParameterValueFromText, GetWiring, HostEdit, LoadPreset, LoadState, OpenEditor,
-    PresetLoaded, SaveState, SetAutomationState, SetEditorSize, SetSampleRate, SetTrackInfo,
-    SetupSharedMemory, StateLoaded, StateReady, Unanswered,
+    GetParameterValueFromText, HostEdit, LoadPreset, LoadState, OpenEditor, PresetLoaded,
+    SaveState, SetAutomationState, SetEditorSize, SetSampleRate, SetTrackInfo, SetupSharedMemory,
+    StateLoaded, StateReady, Unanswered,
 };
 use dpi::Size;
 use tutti_platform::Executor;
@@ -1472,13 +1472,6 @@ impl AudioBridge {
     /// [`Timeouts::param`]. A lane that ends unanswered cancels the answer.
     pub fn current_preset(&self) -> Answer<std::result::Result<Option<PresetId>, PresetError>> {
         self.call_answer(GetCurrentPreset, Deadline::Query, None, current_preset_read)
-    }
-
-    /// The server plugin's wiring as it reads now, or `None` when it is gone or
-    /// does not answer in time.
-    pub(crate) fn wiring(&self) -> Option<tutti_plugin_types::PluginWiring> {
-        let read = self.call(GetWiring, Deadline::Query);
-        read.ok().map(|read| read.wiring)
     }
 
     /// Arms or disarms the server plugin's own MIDI learn; the plugin's refusal,

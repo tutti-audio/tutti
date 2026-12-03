@@ -10,13 +10,13 @@ use crate::served::{AnyServer, lost};
 use tutti_plugin_ipc::{
     ArmPluginMidiLearn, AudioSlab, CloseEditor, CurrentPreset, EditorOpened, EditorSized,
     GetCurrentPreset, GetParameter, GetParameterList, GetParameterNormalized, GetParameterPlain,
-    GetParameterText, GetParameterValueFromText, GetPresetList, GetWiring, Handle, HandleAttached,
-    Handling, HostEdit, LoadPlugin, LoadPreset, LoadState, ModeOutcome, OpenEditor, ParameterList,
+    GetParameterText, GetParameterValueFromText, GetPresetList, Handle, HandleAttached, Handling,
+    HostEdit, LoadPlugin, LoadPreset, LoadState, ModeOutcome, OpenEditor, ParameterList,
     ParameterNormalized, ParameterPlain, ParameterText, ParameterValue, ParameterValueFromText,
     PluginLoaded, PluginMidiLearn, PresetList, PresetLoaded, RenderModeSet, SampleRateSet,
     SaveState, SavedState, SetAutomationState, SetEditorSize, SetRenderMode, SetSampleRate,
     SetTrackInfo, SetupSharedMemory, SharedMemoryReady, Shutdown, SlabHandle, StageState,
-    StateLoaded, StateStaged, Stop, Wiring, Working,
+    StateLoaded, StateStaged, Stop, Working,
 };
 use tutti_plugin_types::{
     MAX_STATE_BYTES, MainThreadMarker, ParameterQueue, PluginLearnError, PluginRef, PresetError,
@@ -205,28 +205,6 @@ impl Handle<SetTrackInfo> for Session {
             .edits_refused
             .writer()
             .add(u64::from(delivered.is_err()));
-    }
-}
-
-impl Handle<GetWiring> for Session {
-    fn handle(
-        &mut self,
-        cx: &mut Handling<'_>,
-        GetWiring: GetWiring,
-    ) -> Result<Wiring, ServerError> {
-        // With no plugin the answer is the refusal, which the host reads as
-        // "no wiring" and keeps the one it has.
-        let plugin = self
-            .plugin
-            .as_mut()
-            .map(AnyServer::plugin_mut)
-            .ok_or(ServerError::NoPlugin)?;
-        // A plugin with no control (lost) answers the wiring it last had.
-        let wiring = match plugin.control_mut() {
-            Some(control) => control.wiring(cx.main),
-            None => plugin.loaded().clone(),
-        };
-        Ok(Wiring { wiring })
     }
 }
 

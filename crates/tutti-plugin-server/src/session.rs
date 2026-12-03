@@ -920,26 +920,6 @@ mod tests {
         }
     }
 
-    /// **A wiring asked of a server with no plugin is refused, not answered with
-    /// an empty wiring**: the host reads the refusal as "no wiring" and keeps the
-    /// one it has.
-    #[test]
-    fn a_wiring_ask_with_no_plugin_is_refused() {
-        let mut s = Rig::new();
-        let reply = s
-            .handle(main_thread(), ControlRequest::GetWiring)
-            .into_reply();
-        assert!(
-            matches!(
-                reply,
-                ControlReply::Error {
-                    error: tutti_plugin_types::ServerError::NoPlugin
-                }
-            ),
-            "{reply:?}"
-        );
-    }
-
     /// **A block with no plugin loaded is answered, refused**: the host reads
     /// silence for it. A reset has no answer and no plugin to reach, and is
     /// not an error.
@@ -2454,6 +2434,66 @@ mod tests {
         });
     }
 
+    /// **A plugin's re-declared controller table is pushed with the news**: the
+    /// probe's `restartComponent(kMidiCCAssignmentChanged)` reaches the host as
+    /// one `PluginMidiMapChanged` carrying the table and who applies it, so the
+    /// host asks nothing. The probe declares no table: the news carries the
+    /// empty one, applied by the host.
+    ///
+    /// Spec: tutti.midimap.notice#1
+    #[test]
+    #[cfg(feature = "vst3")]
+    fn a_re_declared_table_is_pushed_with_the_news() {
+        // `RestartFlags_::kMidiCCAssignmentChanged` (`ivsteditcontroller.h`).
+        const K_MIDI_CC_ASSIGNMENT_CHANGED: i32 = 1 << 5;
+        let _lock = crate::test_utils::PLUGIN_LOAD_LOCK.lock();
+        let (mut s, _slab) = load_vst3_probe();
+        match s.plugin.as_ref().unwrap() {
+            AnyServer::Vst3(p) => p.plugin_restart_component(K_MIDI_CC_ASSIGNMENT_CHANGED),
+            #[allow(unreachable_patterns)]
+            _ => unreachable!("the probe is a VST3"),
+        }
+        let messages = s.drain_async_events(main_thread());
+        assert!(
+            messages.iter().any(|m| matches!(
+                m,
+                News::PluginMidiMapChanged { assignments, applied: tutti_plugin_types::MidiMapApplied::Host }
+                    if assignments.is_empty()
+            )),
+            "{messages:?}"
+        );
+    }
+
+    /// **A reload pushes the table the new instance declares, before it says it
+    /// reloaded**: the host holds no stale table, and asks nothing to learn it.
+    /// The probe declares no table: the push carries the empty one.
+    ///
+    /// Spec: tutti.midimap.notice#1
+    #[test]
+    #[cfg(feature = "vst3")]
+    fn a_reload_pushes_the_new_instances_table_before_the_reload_news() {
+        // `RestartFlags_::kReloadComponent` (`ivsteditcontroller.h`).
+        const K_RELOAD_COMPONENT: i32 = 1 << 0;
+        let _lock = crate::test_utils::PLUGIN_LOAD_LOCK.lock();
+        let (mut s, _slab) = load_vst3_probe();
+        match s.plugin.as_ref().unwrap() {
+            AnyServer::Vst3(p) => p.plugin_restart_component(K_RELOAD_COMPONENT),
+            #[allow(unreachable_patterns)]
+            _ => unreachable!("the probe is a VST3"),
+        }
+        let messages = s.drain_async_events(main_thread());
+        let table = messages
+            .iter()
+            .position(|m| matches!(m, News::PluginMidiMapChanged { .. }));
+        let reloaded = messages
+            .iter()
+            .position(|m| matches!(m, News::PluginReloaded));
+        assert!(
+            table.is_some() && table < reloaded,
+            "the table precedes the reload news: {messages:?}"
+        );
+    }
+
     /// A plugin that says its parameter list changed gets its parameter
     /// output re-reserved by `drain_async_events`, at the plugin's count.
     ///
@@ -2468,27 +2508,7 @@ mod tests {
         // `PluginParamTitlesChanged` assertion below pins that this is the bit.
         const K_PARAM_TITLES_CHANGED: i32 = 1 << 4;
         let _lock = crate::test_utils::PLUGIN_LOAD_LOCK.lock();
-        // The load names the `.vst3` bundle, not the module inside it that
-        // `vst3_probe_path` names.
-        let bundle = tutti_plugin_types::bundle::bundle_dir_of(
-            std::path::Path::new(crate::test_utils::vst3_probe_path()),
-            tutti_plugin_types::bundle::ModuleKind::Vst3,
-        )
-        .expect("the probe module is inside its bundle")
-        .to_path_buf();
-        let mut s = Rig::new();
-        s.handle(
-            main_thread(),
-            ControlRequest::LoadPlugin {
-                path: bundle,
-                format: tutti_plugin_types::PluginFormat::Vst3,
-                plugin: None,
-                sample_rate: tutti_plugin_types::SampleRate::SR_48K,
-                block_size: 512,
-                preferred_format: FloatWidth::F32,
-                state: None,
-            },
-        );
+        let (mut s, _slab) = load_vst3_probe();
         let params = s.control().unwrap().parameter_count(main_thread());
         assert!(params > 1, "the probe has parameters to refit to");
         assert_eq!(

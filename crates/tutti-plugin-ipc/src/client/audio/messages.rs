@@ -14,7 +14,7 @@ use tutti_plugin_types::{
     NoteExpressionTextChanges, ParamEdit, ParameterChanges, PluginTail, Samples, ScaleChanges,
     TransportChanges, TransportInfo,
 };
-use tutti_plugin_types::{RateRefusalCause, Told};
+use tutti_plugin_types::{MidiAssignment, MidiMapApplied, RateRefusalCause, Told};
 use tutti_units::SampleRate;
 
 /// Audio-thread bulk payload for one `Process` command. Heap-boxed and
@@ -399,9 +399,14 @@ pub enum IpcEvent {
     /// (preset load, param-title change, IO change, full reload). Carries no
     /// payload — the host re-reads from the plugin in response.
     Resync(ResyncKind),
-    /// The plugin re-declared its controller table: the host asks for the wiring
-    /// again. Carries no payload.
-    MidiMapChanged,
+    /// The plugin re-declared its controller table: the table it declares now
+    /// and who applies it, as the server read them at the notice.
+    MidiMapChanged {
+        /// The declared entries.
+        assignments: Vec<MidiAssignment>,
+        /// Who applies them.
+        applied: MidiMapApplied,
+    },
     /// The plugin asked to be processed again (CLAP's `request_process`, after
     /// it slept). Carries no payload: the host wakes the node it parked.
     ProcessRequested,
@@ -501,8 +506,11 @@ impl<T> Latest<T> {
 ///
 /// **Delivery order** ([`drain`](Self::drain)), per command:
 ///
+/// 0. `MidiMapChanged`, ahead of every resync: the pump's re-read of the
+///    wiring after a `Reloaded` or `Io` resync finds the pushed table
+///    already stored and its request raised.
 /// 1. `Resync(Reloaded)`, then `Resync(Io)`, then `StateNotRestored`:
-///    structural changes first. A
+///    structural changes next. A
 ///    plugin that rebuilds itself or its buses and then reports parameters
 ///    reports them against the new table, so the host must rebuild before
 ///    it applies them.
@@ -545,7 +553,10 @@ pub(super) struct Unsolicited {
     io_layout: Option<tutti_plugin_types::Layout>,
     param_titles: bool,
     param_values: bool,
-    midi_map: bool,
+    /// The controller table the last `PluginMidiMapChanged` carried, until
+    /// drained: a level, so a later one replaces an earlier one. Drained
+    /// before the structural resyncs.
+    midi_map: Option<(Vec<MidiAssignment>, MidiMapApplied)>,
     process_requested: bool,
     /// Transport requests, oldest first. Every one counts, so none is merged:
     /// past [`UNSOLICITED_TRANSPORT`] the oldest is dropped.
@@ -572,7 +583,7 @@ impl Unsolicited {
             io_layout: None,
             param_titles: false,
             param_values: false,
-            midi_map: false,
+            midi_map: None,
             process_requested: false,
             transport: std::collections::VecDeque::with_capacity(UNSOLICITED_TRANSPORT),
             dropped: 0,
@@ -687,9 +698,14 @@ impl Unsolicited {
         self.server_losses = Some(losses);
     }
 
-    /// The plugin re-declared its controller table; a second adds nothing.
-    pub(super) fn midi_map_changed(&mut self) {
-        self.midi_map = true;
+    /// The plugin re-declared its controller table: the latest table replaces
+    /// one not yet drained.
+    pub(super) fn midi_map_changed(
+        &mut self,
+        assignments: Vec<MidiAssignment>,
+        applied: MidiMapApplied,
+    ) {
+        self.midi_map = Some((assignments, applied));
     }
 
     /// A resync request; a second of the same kind adds nothing.
@@ -703,8 +719,8 @@ impl Unsolicited {
     }
 
     /// The held events, leaving the buffer empty, in the order the type
-    /// documents: structural resyncs, parameters, latency, tail, refresh
-    /// resyncs.
+    /// documents: the controller table, structural resyncs, parameters,
+    /// latency, tail, refresh resyncs.
     pub(super) fn drain(&mut self) -> impl Iterator<Item = IpcEvent> + '_ {
         let raised = |flag: &mut bool, kind| std::mem::take(flag).then_some(IpcEvent::Resync(kind));
         let layout = self.io_layout.take().map(IpcEvent::IoLayout);
@@ -735,7 +751,13 @@ impl Unsolicited {
             .map(IpcEvent::Told);
         let process =
             std::mem::take(&mut self.process_requested).then_some(IpcEvent::ProcessRequested);
-        let midi_map = std::mem::take(&mut self.midi_map).then_some(IpcEvent::MidiMapChanged);
+        let midi_map =
+            self.midi_map
+                .take()
+                .map(|(assignments, applied)| IpcEvent::MidiMapChanged {
+                    assignments,
+                    applied,
+                });
         let unrestored = self
             .state_not_restored
             .take()
@@ -747,6 +769,7 @@ impl Unsolicited {
         let losses = self.server_losses.take().map(IpcEvent::ServerLosses);
         layout
             .into_iter()
+            .chain(midi_map)
             .chain(structural.into_iter().flatten())
             .chain(unrestored)
             .chain(stuck)
@@ -758,7 +781,6 @@ impl Unsolicited {
             .chain(rate)
             .chain(modes)
             .chain(refresh.into_iter().flatten())
-            .chain(midi_map)
             .chain(process)
     }
 
@@ -785,6 +807,56 @@ mod tests {
         let heard: Vec<_> = inbox.drain().collect();
         assert!(
             matches!(heard.as_slice(), [IpcEvent::StateNotRestored { reason }] if reason == "second"),
+            "{heard:?}"
+        );
+    }
+
+    /// **A controller table is a level**: a second push before the drain
+    /// replaces the first, and the drain delivers the later table only.
+    ///
+    /// Spec: tutti.midimap.notice#1
+    #[test]
+    fn a_later_controller_table_replaces_one_not_yet_drained() {
+        let entry = MidiAssignment {
+            channel: None,
+            source: tutti_plugin_types::MidiSource::PitchBend,
+            param: ParamId::new(1),
+        };
+        let mut inbox = Unsolicited::new();
+        inbox.midi_map_changed(vec![entry], MidiMapApplied::Host);
+        inbox.midi_map_changed(Vec::new(), MidiMapApplied::Plugin);
+        let heard: Vec<_> = inbox.drain().collect();
+        assert!(
+            matches!(
+                heard.as_slice(),
+                [IpcEvent::MidiMapChanged { assignments, applied: MidiMapApplied::Plugin }]
+                    if assignments.is_empty()
+            ),
+            "{heard:?}"
+        );
+    }
+
+    /// **A pushed controller table is delivered before the structural
+    /// resyncs**: a resync makes the pump re-read the wiring, which must find
+    /// the table already stored.
+    ///
+    /// Spec: tutti.midimap.notice#1
+    #[test]
+    fn the_controller_table_drains_before_the_structural_resyncs() {
+        let mut inbox = Unsolicited::new();
+        inbox.resync(ResyncKind::Io);
+        inbox.resync(ResyncKind::Reloaded);
+        inbox.midi_map_changed(Vec::new(), MidiMapApplied::Plugin);
+        let heard: Vec<_> = inbox.drain().collect();
+        assert!(
+            matches!(
+                heard.as_slice(),
+                [
+                    IpcEvent::MidiMapChanged { .. },
+                    IpcEvent::Resync(ResyncKind::Reloaded),
+                    IpcEvent::Resync(ResyncKind::Io)
+                ]
+            ),
             "{heard:?}"
         );
     }

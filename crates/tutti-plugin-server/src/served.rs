@@ -382,6 +382,14 @@ impl<L: ServerSide> Server<L> {
         refusal
     }
 
+    /// Pushes the controller table the cached wiring holds.
+    fn push_midi_map(&mut self) {
+        self.events.push(News::PluginMidiMapChanged {
+            assignments: self.wiring.assignments.clone(),
+            applied: self.wiring.assignments_applied,
+        });
+    }
+
     /// Turns a notice into what the host hears, keeping the cached wiring in
     /// step. Returns the reason when the notice is a refusal.
     fn absorb(&mut self, main: MainThreadMarker, notice: Notice) -> Option<Failure> {
@@ -406,7 +414,10 @@ impl<L: ServerSide> Server<L> {
                 self.events.push(News::PluginParamTitlesChanged);
             }
             Notice::MidiMapChanged => {
-                self.events.push(News::PluginMidiMapChanged);
+                // The lifecycle rebuilt the mapping before this notice, so the
+                // wiring read now carries the table the plugin declares.
+                self.refresh_wiring(main);
+                self.push_midi_map();
             }
             Notice::Reloaded => {
                 // A reload may change the buses: the host is told them first,
@@ -416,6 +427,9 @@ impl<L: ServerSide> Server<L> {
                 if matches!(io, News::PluginIoChanged { layout: Some(_) }) {
                     self.events.push(io);
                 }
+                // The new instance declares its own table: it replaces the one
+                // the host holds, as the in-process host re-reads it on a reload.
+                self.push_midi_map();
                 self.events.push(News::PluginReloaded);
             }
             Notice::Transport(request) => {

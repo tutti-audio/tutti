@@ -20,7 +20,7 @@ pub(crate) mod wire;
 /// self-describing, a struct is positional and an enum is a varint over declaration
 /// order. Any change to a serialized type's shape, an appended field and an
 /// appended variant included, moves this.
-pub const PROTOCOL_VERSION: u32 = 84;
+pub const PROTOCOL_VERSION: u32 = 85;
 
 /// Largest frame body the control connection carries, either way, in bytes.
 ///
@@ -86,13 +86,13 @@ pub use envelope::{
     ApplyOutcome, ArmPluginMidiLearn, AttachedRequest, AudioReply, AudioRequest, BlockWrites,
     CloseEditor, ControlFrame, ControlReply, ControlRequest, CurrentPreset, EditorOpened,
     EditorSized, GetCurrentPreset, GetParameter, GetParameterList, GetParameterNormalized,
-    GetParameterPlain, GetParameterText, GetParameterValueFromText, GetPresetList, GetWiring,
-    HostEdit, Lane, LaneOpened, LoadPlugin, LoadPreset, LoadState, ModeOutcome, News, OpenEditor,
-    OpenLane, ParameterList, ParameterNormalized, ParameterPlain, ParameterText, ParameterValue,
+    GetParameterPlain, GetParameterText, GetParameterValueFromText, GetPresetList, HostEdit, Lane,
+    LaneOpened, LoadPlugin, LoadPreset, LoadState, ModeOutcome, News, OpenEditor, OpenLane,
+    ParameterList, ParameterNormalized, ParameterPlain, ParameterText, ParameterValue,
     ParameterValueFromText, PluginLoaded, PluginMidiLearn, PresetList, PresetLoaded, Refusals,
     RenderModeSet, ReqId, Request, SampleRateSet, SaveState, SetAutomationState, SetEditorSize,
     SetRenderMode, SetSampleRate, SetTrackInfo, SetupSharedMemory, SharedMemoryReady, Shutdown,
-    StageState, StagedState, StateLoaded, StateReady, StateStaged, Wiring, Working, serve,
+    StageState, StagedState, StateLoaded, StateReady, StateStaged, Working, serve,
 };
 pub use frame::Framed;
 pub(crate) use message::{Alone, ReturnsState};
@@ -422,6 +422,15 @@ mod tests {
             13
         );
         assert_eq!(news(News::ProcessRequested), 9);
+        assert_eq!(
+            postcard::to_allocvec(&News::PluginMidiMapChanged {
+                assignments: Vec::new(),
+                applied: tutti_plugin_types::MidiMapApplied::Host,
+            })
+            .unwrap(),
+            [14, 0, 1],
+            "row 14: the entries' count, then who applies them (`Host` is variant 1)"
+        );
 
         let frame = |m: ControlFrame| tag(postcard::to_allocvec(&m).unwrap());
         assert_eq!(
@@ -559,7 +568,6 @@ mod tests {
                 "ArmPluginMidiLearn",
                 ControlRequest::ArmPluginMidiLearn { armed: true },
             ),
-            ("GetWiring", ControlRequest::GetWiring),
             (
                 "SetRenderMode",
                 ControlRequest::SetRenderMode {
@@ -609,7 +617,7 @@ mod tests {
     fn control_replies() -> Vec<(&'static str, ControlReply)> {
         use dpi::{LogicalSize, Size};
         use tutti_plugin_ipc_ffi::Blob;
-        use tutti_plugin_types::{PluginClass, PluginDescriptor, PluginWiring, ServerError};
+        use tutti_plugin_types::{PluginClass, PluginDescriptor, ServerError};
 
         let value = Some(Normalized::of(0.5));
         vec![
@@ -678,12 +686,6 @@ mod tests {
             (
                 "ArmPluginMidiLearn",
                 ControlReply::PluginMidiLearn { result: Ok(()) },
-            ),
-            (
-                "GetWiring",
-                ControlReply::Wiring {
-                    wiring: PluginWiring::default(),
-                },
             ),
             (
                 "SetRenderMode",
@@ -802,7 +804,6 @@ mod tests {
             [18, 1],
             "row 18: `armed`"
         );
-        assert_eq!(bytes(ControlRequest::GetWiring), [19], "row 19: no fields");
     }
 
     fn is_note_on(ev: &WireMidi) -> bool {

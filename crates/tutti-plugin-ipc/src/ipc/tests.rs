@@ -458,13 +458,6 @@ fn mock_listing(
                 ControlRequest::GetCurrentPreset => {
                     reply_control(&served, id, &ControlReply::CurrentPreset { id: None })
                 }
-                ControlRequest::GetWiring => reply_control(
-                    &served,
-                    id,
-                    &ControlReply::Wiring {
-                        wiring: tutti_plugin_types::PluginWiring::default(),
-                    },
-                ),
                 ControlRequest::GetParameterList
                     if !listing.load(std::sync::atomic::Ordering::Relaxed) =>
                 {
@@ -1605,23 +1598,38 @@ fn param(id: u32, read_only: bool) -> ParameterInfo {
         .with_flags(tutti_plugin_types::ParamFlags::READ_ONLY, flags)
 }
 
-/// **A re-declared controller table is a request for the host to read the
-/// wiring again**: the server's news reaches the listener and raises the request
-/// the node's pump turns into a re-read, and the wiring a controller answers
-/// carries the table the server reports now.
+/// **A re-declared controller table arrives with the news**: the table is
+/// stored before the request the node's pump turns into a re-read is raised, so
+/// the wiring a controller answers carries it with no ask of the server.
+///
+/// Spec: tutti.midimap.notice#1
 #[test]
-fn news_of_a_re_declared_table_is_a_request_to_read_the_wiring_again() {
+fn news_of_a_re_declared_table_is_the_wiring_the_controller_answers() {
     let _machine = machine_lock();
     let (ipc, server) = mock();
     let arrived: Arc<Log<()>> = Arc::default();
     let heard = Arc::clone(&arrived);
+    // The listener forwards after `Ipc` stored the table and raised the request,
+    // so the event heard is the one the store precedes.
     ipc.forward_events(Some(Arc::new(move |event| {
-        if matches!(event, IpcEvent::MidiMapChanged) {
+        if matches!(event, IpcEvent::MidiMapChanged { .. }) {
             heard.push(());
         }
     })));
     let (_processor, mut controller) = activate(ipc, 32);
-    server.say(News::PluginMidiMapChanged);
+    assert!(
+        controller.wiring(main_thread()).assignments.is_empty(),
+        "the load reply's table stands until news"
+    );
+    let entry = tutti_plugin_types::MidiAssignment {
+        channel: tutti_ump::MidiChannel::new(3),
+        source: tutti_plugin_types::MidiSource::PitchBend,
+        param: ParamId::new(9),
+    };
+    server.say(News::PluginMidiMapChanged {
+        assignments: vec![entry],
+        applied: tutti_plugin_types::MidiMapApplied::Plugin,
+    });
     assert!(
         arrived.wait_for(|log| !log.is_empty()),
         "the news never arrived"
@@ -1631,6 +1639,58 @@ fn news_of_a_re_declared_table_is_a_request_to_read_the_wiring_again() {
     assert!(
         asked.contains(&Request::MidiCcAssignmentChanged),
         "{asked:?}"
+    );
+    let wiring = controller.wiring(main_thread());
+    assert_eq!(wiring.assignments, vec![entry]);
+    assert_eq!(
+        wiring.assignments_applied,
+        tutti_plugin_types::MidiMapApplied::Plugin
+    );
+}
+
+/// **A reload's table replaces the one pushed before it**: the server pushes
+/// the new instance's table ahead of the reload news, so the wiring the
+/// controller answers is the new instance's, never the old push.
+///
+/// Spec: tutti.midimap.notice#1
+#[test]
+fn a_reloads_pushed_table_replaces_the_earlier_one() {
+    let _machine = machine_lock();
+    let (ipc, server) = mock();
+    let reloaded: Arc<Log<()>> = Arc::default();
+    let heard = Arc::clone(&reloaded);
+    ipc.forward_events(Some(Arc::new(move |event| {
+        if matches!(
+            event,
+            IpcEvent::Resync(tutti_plugin_types::ResyncKind::Reloaded)
+        ) {
+            heard.push(());
+        }
+    })));
+    let (_processor, controller) = activate(ipc, 32);
+    let entry = |param| tutti_plugin_types::MidiAssignment {
+        channel: tutti_ump::MidiChannel::new(3),
+        source: tutti_plugin_types::MidiSource::PitchBend,
+        param: ParamId::new(param),
+    };
+    server.say(News::PluginMidiMapChanged {
+        assignments: vec![entry(9)],
+        applied: tutti_plugin_types::MidiMapApplied::Plugin,
+    });
+    server.say(News::PluginMidiMapChanged {
+        assignments: vec![entry(4)],
+        applied: tutti_plugin_types::MidiMapApplied::Host,
+    });
+    server.say(News::PluginReloaded);
+    assert!(
+        reloaded.wait_for(|log| !log.is_empty()),
+        "the news never arrived"
+    );
+    let wiring = controller.wiring(main_thread());
+    assert_eq!(wiring.assignments, vec![entry(4)]);
+    assert_eq!(
+        wiring.assignments_applied,
+        tutti_plugin_types::MidiMapApplied::Host
     );
 }
 

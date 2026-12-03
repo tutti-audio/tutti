@@ -592,16 +592,6 @@ messages! {
             /// Armed, or why not.
             result: Result<(), tutti_plugin_types::PluginLearnError>,
         };
-        /// The plugin's wiring read now
-        /// ([`Driven::wiring`](tutti_plugin_types::Driven::wiring)), not the
-        /// one announced at load. Answered by [`ControlReply::Wiring`].
-        GetWiring
-        ->
-        /// Answers a [`ControlRequest::GetWiring`].
-        Wiring {
-            /// The plugin's wiring as it reads now.
-            wiring: tutti_plugin_types::PluginWiring,
-        };
         /// Tell the plugin whether it is rendering under realtime pressure.
         ///
         /// A sibling of [`SetSampleRate`](ControlRequest::SetSampleRate) rather than a field
@@ -855,9 +845,16 @@ pub enum News {
         /// boundary).
         log_lines_lost: u64,
     },
-    /// Plugin re-declared its controller table (VST3 `kMidiCCAssignmentChanged`).
-    /// The host asks for the wiring again ([`ControlRequest::GetWiring`]).
-    PluginMidiMapChanged,
+    /// Plugin re-declared its controller table (VST3 `kMidiCCAssignmentChanged`):
+    /// the table it declares now, so the host reads it with no ask.
+    PluginMidiMapChanged {
+        /// The declared entries, as
+        /// [`PluginWiring::assignments`](tutti_plugin_types::PluginWiring::assignments).
+        assignments: Vec<tutti_plugin_types::MidiAssignment>,
+        /// Who applies them, as
+        /// [`PluginWiring::assignments_applied`](tutti_plugin_types::PluginWiring::assignments_applied).
+        applied: tutti_plugin_types::MidiMapApplied,
+    },
 }
 
 /// One frame the server sends on the control connection: an answer, a sign of
