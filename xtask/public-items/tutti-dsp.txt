@@ -914,15 +914,7 @@ fn sos::elliptic::Elliptic::stopband_edge
 fn sos::elliptic::EllipticTolerances::attenuation
 fn sos::elliptic::EllipticTolerances::new
 fn sos::elliptic::EllipticTolerances::ripple
-fn sos::eq_controls::BellFilterControls::decay_ceiling
-fn sos::eq_controls::BellFilterControls::decay_time
-fn sos::eq_controls::BellFilterControls::design_into
-fn sos::eq_controls::BellFilterControls::held
 fn sos::eq_controls::GraphicEqControls::held
-fn sos::eq_controls::TiltFilterControls::decay_ceiling
-fn sos::eq_controls::TiltFilterControls::decay_time
-fn sos::eq_controls::TiltFilterControls::design_into
-fn sos::eq_controls::TiltFilterControls::held
 fn sos::graphic::GraphicBands::centers
 fn sos::graphic::GraphicBands::count
 fn sos::graphic::GraphicBands::decay_ceiling
@@ -1352,6 +1344,7 @@ trait reverb::fdn::kind::FdnKind
 trait reverb::fdn::kind::sealed::Sealed
 trait reverb::fdn::kind::sealed::ShiftRamps
 trait reverb::fdn::kind::sealed::Shifter
+trait sos::eq_controls::SectionDesign
 trait stft::window::Window
 trait viterbi::Transition
 type reverb::network::Gains

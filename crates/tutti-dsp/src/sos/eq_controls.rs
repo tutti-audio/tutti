@@ -29,6 +29,40 @@ fn held_gain(gain: Db) -> Db {
     Db::new(gain.get().clamp(-MAX_EQ_GAIN.get(), MAX_EQ_GAIN.get()))
 }
 
+/// A one-section closed-form design read from controls.
+///
+/// [`BellFilterControls`] and [`TiltFilterControls`] implement it. The equalizer kernel that
+/// runs a design stays closed to other controls: it also requires a trait only its crate
+/// can implement.
+pub trait SectionDesign: Sized {
+    /// These controls held within the ranges they are read in at `rate`.
+    #[must_use]
+    fn held(&self, rate: SampleRate) -> Self;
+
+    /// The design of these controls as they stand (see [`held`](Self::held)) into `into`: no
+    /// allocation.
+    ///
+    /// # Errors
+    ///
+    /// The design's refusal of the controls.
+    fn design_into(&self, rate: SampleRate, into: &mut Sos) -> Result<(), SosError>;
+
+    /// The ring-out of the design at these controls.
+    ///
+    /// # Errors
+    ///
+    /// The design's refusal of the controls.
+    fn decay_time(&self, rate: SampleRate, floor: Db) -> Result<DecayTime, SosError>;
+
+    /// The ring-out over every control at `rate`: a bound on [`decay_time`](Self::decay_time)
+    /// over the ranges, proven from the designs or [`DecayTime::Unbounded`].
+    ///
+    /// # Errors
+    ///
+    /// The design's refusal of the ranges.
+    fn decay_ceiling(rate: SampleRate, floor: Db) -> Result<DecayTime, SosError>;
+}
+
 /// The controls of a [`MatchedBell`] equalizer.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BellFilterControls {
@@ -47,10 +81,11 @@ impl BellFilterControls {
         q: Q::BUTTERWORTH,
         gain: Db::UNITY,
     };
+}
 
+impl SectionDesign for BellFilterControls {
     /// These controls held within the ranges they are read in at `rate`.
-    #[must_use]
-    pub fn held(&self, rate: SampleRate) -> Self {
+    fn held(&self, rate: SampleRate) -> Self {
         Self {
             frequency: held_center(self.frequency, rate),
             q: self.q.clamp(BELL_Q_RANGE.0, BELL_Q_RANGE.1),
@@ -64,7 +99,7 @@ impl BellFilterControls {
     /// # Errors
     ///
     /// [`MatchedBell::design_into`]'s refusal of the controls.
-    pub fn design_into(&self, rate: SampleRate, into: &mut Sos) -> Result<(), SosError> {
+    fn design_into(&self, rate: SampleRate, into: &mut Sos) -> Result<(), SosError> {
         MatchedBell::new(self.q, self.gain).design_into(self.frequency, rate, into)
     }
 
@@ -73,7 +108,7 @@ impl BellFilterControls {
     /// # Errors
     ///
     /// As [`MatchedBell::decay_time`].
-    pub fn decay_time(&self, rate: SampleRate, floor: Db) -> Result<DecayTime, SosError> {
+    fn decay_time(&self, rate: SampleRate, floor: Db) -> Result<DecayTime, SosError> {
         MatchedBell::new(self.q, self.gain).decay_time(self.frequency, rate, floor)
     }
 
@@ -87,7 +122,7 @@ impl BellFilterControls {
     /// # Errors
     ///
     /// Never.
-    pub fn decay_ceiling(_: SampleRate, _: Db) -> Result<DecayTime, SosError> {
+    fn decay_ceiling(_: SampleRate, _: Db) -> Result<DecayTime, SosError> {
         Ok(DecayTime::Unbounded)
     }
 }
@@ -108,10 +143,11 @@ impl TiltFilterControls {
         frequency: Hz::new(1_000.0),
         gain: Db::UNITY,
     };
+}
 
+impl SectionDesign for TiltFilterControls {
     /// These controls held within the ranges they are read in at `rate`.
-    #[must_use]
-    pub fn held(&self, rate: SampleRate) -> Self {
+    fn held(&self, rate: SampleRate) -> Self {
         Self {
             frequency: held_center(self.frequency, rate),
             gain: held_gain(self.gain),
@@ -124,7 +160,7 @@ impl TiltFilterControls {
     /// # Errors
     ///
     /// [`Tilt::design_into`]'s refusal of the controls.
-    pub fn design_into(&self, rate: SampleRate, into: &mut Sos) -> Result<(), SosError> {
+    fn design_into(&self, rate: SampleRate, into: &mut Sos) -> Result<(), SosError> {
         Tilt::new(self.gain).design_into(self.frequency, rate, into)
     }
 
@@ -133,7 +169,7 @@ impl TiltFilterControls {
     /// # Errors
     ///
     /// As [`Tilt::decay_time`].
-    pub fn decay_time(&self, rate: SampleRate, floor: Db) -> Result<DecayTime, SosError> {
+    fn decay_time(&self, rate: SampleRate, floor: Db) -> Result<DecayTime, SosError> {
         Tilt::new(self.gain).decay_time(self.frequency, rate, floor)
     }
 
@@ -143,7 +179,7 @@ impl TiltFilterControls {
     /// # Errors
     ///
     /// As [`Tilt::decay_time_over`].
-    pub fn decay_ceiling(rate: SampleRate, floor: Db) -> Result<DecayTime, SosError> {
+    fn decay_ceiling(rate: SampleRate, floor: Db) -> Result<DecayTime, SosError> {
         let top = held_center(rate.nyquist_scaled(0.99), rate);
         Tilt::decay_time_over(MIN_EQ_CENTER, top, MAX_EQ_GAIN, rate, floor)
     }
