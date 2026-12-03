@@ -53,14 +53,14 @@ fn out(node: u64) -> PortSource {
     PortSource::Node(OutputPort::new(NodeKey(node), 0))
 }
 
-/// `CHAINS` independent chains `MainInput(0) -> Lag(5 * k) -> Gain`, each its own
-/// output channel: different latencies, so the compiler aligns the outputs.
-/// Returns the sources of the six gains.
 /// The lane list of a tap on `sources`, each lane fed.
 fn lanes(sources: &[PortSource]) -> Vec<Option<PortSource>> {
     sources.iter().copied().map(Some).collect()
 }
 
+/// `CHAINS` independent chains `MainInput(0) -> Lag(5 * k) -> Gain`, each its own
+/// output channel: different latencies, so the compiler aligns the outputs.
+/// Returns the sources of the six gains.
 fn build(ed: &mut Editor) -> Vec<PortSource> {
     ed.resize_inputs(ChannelLayout::MONO);
     let mut gains = Vec::new();
