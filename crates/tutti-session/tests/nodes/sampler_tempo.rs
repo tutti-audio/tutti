@@ -1,5 +1,5 @@
-//! A sampler node a patch declares reads the session's tempo map
-//! (doc 020, stage 5), through the builder's engine. Needs the `sampler`
+//! A sampler node a patch declares reads the session's tempo map,
+//! through the builder's engine. Needs the `sampler`
 //! feature.
 
 use crate::offline::offline_48k;

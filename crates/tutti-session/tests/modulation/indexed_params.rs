@@ -1,4 +1,4 @@
-//! Indexed param addresses through the session (doc 013, "Param addresses"):
+//! Indexed param addresses through the session:
 //! `Session::set` reaches a node's second param of a kind (`Threshold` at the
 //! second index) without touching its first. A modulation route to an index is
 //! pinned on the multiband compressor (`tests/nodes/multiband_params.rs`).
