@@ -13,14 +13,10 @@ mod sealed {
 /// Sealed: only the records listed here implement it.
 pub trait SdkRecord: sealed::Sealed + Sized {}
 
-macro_rules! sdk_record {
-    ($($ty:ty),+ $(,)?) => {$(
-        impl sealed::Sealed for $ty {}
-        impl SdkRecord for $ty {}
-    )+};
-}
-
-sdk_record!(Event, ProcessContext);
+impl sealed::Sealed for Event {}
+impl SdkRecord for Event {}
+impl sealed::Sealed for ProcessContext {}
+impl SdkRecord for ProcessContext {}
 
 /// The all-zero value of an SDK record.
 #[must_use]
@@ -33,4 +29,28 @@ pub fn sdk_zeroed<T: SdkRecord>() -> T {
     // of integers, floats, arrays of them, raw pointers and unions of those, for
     // which all-zero bytes is a valid value.
     unsafe { std::mem::zeroed() }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[allow(
+        unsafe_code,
+        reason = "reads the bytes of a record `mem::zeroed` just built"
+    )]
+    fn all_zero<T: SdkRecord>() -> bool {
+        let record = sdk_zeroed::<T>();
+        // SAFETY: reads the record's own bytes; `T` is an SDK record of plain data.
+        let bytes =
+            unsafe { std::slice::from_raw_parts((&raw const record).cast::<u8>(), size_of::<T>()) };
+        bytes.iter().all(|b| *b == 0)
+    }
+
+    /// `SdkRecord`'s invariant: the value `sdk_zeroed` returns is all-zero bytes.
+    #[test]
+    fn a_zeroed_sdk_record_is_all_zero_bytes() {
+        assert!(all_zero::<Event>());
+        assert!(all_zero::<ProcessContext>());
+    }
 }
