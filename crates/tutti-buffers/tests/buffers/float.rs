@@ -1,7 +1,7 @@
 //! `Float` is zero, one and the analytic values of its math.
 
 use tutti_buffers::Float;
-use tutti_units::Real;
+use tutti_units::{PhaseStep, ReadPosition, Real, RunningPhase};
 
 fn laws<F: Float>(tol: F) {
     let near = |a: F, b: F| (a - b).abs() <= tol;
@@ -192,70 +192,124 @@ fn float_bounds_sum_rem_div_assign_and_display() {
 /// the even one (IEEE 754 `roundToIntegralTiesToEven`); both keep the sign of a zero, leave a
 /// whole value (`2^p` and `2^p + 1`, `p` the significand's width, and a large negative), NaN and
 /// the infinities as they are.
-macro_rules! rounding_pins {
-    ($name:ident, $t:ty, $two_p:expr) => {
-        #[test]
-        fn $name() {
-            let (round, even) = (<$t as Real>::round, <$t as Real>::round_ties_even);
-            for (x, away, ties) in [
-                (0.5, 1.0, 0.0),
-                (-0.5, -1.0, -0.0),
-                (1.5, 2.0, 2.0),
-                (2.5, 3.0, 2.0),
-                (-2.5, -3.0, -2.0),
-                (0.3, 0.0, 0.0),
-                (-0.3, -0.0, -0.0),
-                // The value just under a half rounds down: `floor(x + 0.5)` would carry it to 1.
-                (0.5 - <$t>::EPSILON / 4.0, 0.0, 0.0),
-            ] {
-                assert_eq!(round(x).to_bits(), <$t>::to_bits(away), "round {x}");
-                assert_eq!(even(x).to_bits(), <$t>::to_bits(ties), "ties to even {x}");
-            }
-            let two_p: $t = $two_p;
-            for x in [
-                0.0,
-                -0.0,
-                two_p,
-                two_p + 1.0,
-                -two_p,
-                -(two_p + 1.0),
-                -1e30,
-                1e30,
-            ] {
-                assert_eq!(round(x).to_bits(), x.to_bits(), "round {x}");
-                assert_eq!(even(x).to_bits(), x.to_bits(), "ties to even {x}");
-            }
-            for f in [round, even] {
-                assert!(f(<$t>::NAN).is_nan());
-                assert_eq!(f(<$t>::INFINITY), <$t>::INFINITY);
-                assert_eq!(f(<$t>::NEG_INFINITY), <$t>::NEG_INFINITY);
-            }
-        }
-    };
+fn rounding_pins<F: Float>() {
+    let (round, even) = (F::round, F::round_ties_even);
+    let bits = |x: F| Into::<f64>::into(x).to_bits();
+    for (x, away, ties) in [
+        (0.5, 1.0, 0.0),
+        (-0.5, -1.0, -0.0),
+        (1.5, 2.0, 2.0),
+        (2.5, 3.0, 2.0),
+        (-2.5, -3.0, -2.0),
+        (0.3, 0.0, 0.0),
+        (-0.3, -0.0, -0.0),
+        // The value just under a half rounds down: `floor(x + 0.5)` would carry it to 1.
+        (0.5 - F::EPSILON.into() / 4.0, 0.0, 0.0),
+    ] {
+        let x = F::lit(x);
+        assert_eq!(bits(round(x)), bits(F::lit(away)), "round {x:?}");
+        assert_eq!(bits(even(x)), bits(F::lit(ties)), "ties to even {x:?}");
+    }
+    let two_p = F::lit(2f64.powi(F::MANTISSA_DIGITS as i32 - 1));
+    for x in [
+        F::lit(0.0),
+        F::lit(-0.0),
+        two_p,
+        two_p + F::ONE,
+        -two_p,
+        -(two_p + F::ONE),
+        F::lit(-1e30),
+        F::lit(1e30),
+    ] {
+        assert_eq!(bits(round(x)), bits(x), "round {x:?}");
+        assert_eq!(bits(even(x)), bits(x), "ties to even {x:?}");
+    }
+    for f in [round, even] {
+        assert!(f(F::NAN).is_nan());
+        assert_eq!(f(F::INFINITY), F::INFINITY);
+        assert_eq!(f(-F::INFINITY), -F::INFINITY);
+    }
 }
 
-rounding_pins!(f32_rounds_by_ieee_754, f32, 8_388_608.0);
-rounding_pins!(f64_rounds_by_ieee_754, f64, 4_503_599_627_370_496.0);
+#[test]
+fn f32_rounds_by_ieee_754() {
+    rounding_pins::<f32>();
+}
+
+#[test]
+fn f64_rounds_by_ieee_754() {
+    rounding_pins::<f64>();
+}
 
 /// `atan` keeps the sign of a zero, is `π/4` at 1 and `±π/2` at the infinities, is NaN for
 /// NaN, and `atan(1/√3) = π/6`, within an ulp.
-macro_rules! atan_pins {
-    ($name:ident, $t:ty, $pi:expr) => {
-        #[test]
-        fn $name() {
-            let atan = <$t as Real>::atan;
-            let pi: $t = $pi;
-            assert_eq!(atan(0.0).to_bits(), (0.0 as $t).to_bits());
-            assert_eq!(atan(-0.0).to_bits(), (-0.0 as $t).to_bits());
-            assert!((atan(1.0) - pi / 4.0).abs() <= <$t>::EPSILON);
-            assert!((atan(<$t>::INFINITY) - pi / 2.0).abs() <= <$t>::EPSILON);
-            assert!((atan(<$t>::NEG_INFINITY) + pi / 2.0).abs() <= <$t>::EPSILON);
-            assert!(atan(<$t>::NAN).is_nan());
-            let third = 1.0 / (3.0 as $t).sqrt();
-            assert!((atan(third) - pi / 6.0).abs() <= <$t>::EPSILON);
-        }
-    };
+fn atan_pins<F: Float>() {
+    let bits = |x: F| Into::<f64>::into(x).to_bits();
+    let pi = F::lit(core::f64::consts::PI);
+    let eps = F::EPSILON;
+    assert_eq!(bits(F::lit(0.0).atan()), bits(F::lit(0.0)));
+    assert_eq!(bits(F::lit(-0.0).atan()), bits(F::lit(-0.0)));
+    assert!((F::ONE.atan() - pi / F::lit(4.0)).abs() <= eps);
+    assert!((F::INFINITY.atan() - pi / F::lit(2.0)).abs() <= eps);
+    assert!(((-F::INFINITY).atan() + pi / F::lit(2.0)).abs() <= eps);
+    assert!(F::NAN.atan().is_nan());
+    let third = F::ONE / F::lit(3.0).sqrt();
+    assert!((third.atan() - pi / F::lit(6.0)).abs() <= eps);
 }
 
-atan_pins!(f32_atan_meets_its_closed_forms, f32, core::f32::consts::PI);
-atan_pins!(f64_atan_meets_its_closed_forms, f64, core::f64::consts::PI);
+#[test]
+fn f32_atan_meets_its_closed_forms() {
+    atan_pins::<f32>();
+}
+
+#[test]
+fn f64_atan_meets_its_closed_forms() {
+    atan_pins::<f64>();
+}
+
+/// The top `MANTISSA_DIGITS` bits (at most `cap`) as an integer over a power of two, exactly,
+/// and below 1.
+fn fraction_oracle<F: Float>(bits: u64, width: u32, cap: u32) -> (F, f64) {
+    let digits = F::MANTISSA_DIGITS.min(cap);
+    let want = (bits >> (width - digits)) as f64 / 2f64.powi(digits as i32);
+    (F::lit(want), want)
+}
+
+fn fraction_pins<F: Float>() {
+    let mut words = vec![0, 1, 1 << 63, u64::MAX];
+    words.extend((0..64).map(|b| 1u64 << b));
+    words.extend((0..4096u64).map(|i| i.wrapping_mul(0x9E37_79B9_7F4A_7C15)));
+    for bits in words {
+        let (want, exact) = fraction_oracle::<F>(bits, 64, 64);
+        let got = F::from_fraction_bits(bits);
+        assert_eq!(got, want, "from_fraction_bits {bits:#x}");
+        assert_eq!(Into::<f64>::into(got), exact);
+        assert!(got < F::ONE);
+        assert_eq!(
+            F::from_phase(RunningPhase::START.advance(PhaseStep::from_count(bits))),
+            got
+        );
+
+        let pos = ReadPosition::from_count(bits);
+        let frac = bits & ((1 << ReadPosition::FRACTION_BITS) - 1);
+        let (want, _) = fraction_oracle::<F>(
+            frac,
+            ReadPosition::FRACTION_BITS,
+            ReadPosition::FRACTION_BITS,
+        );
+        let (frames, got) = F::split_position(pos);
+        assert_eq!(frames, pos.frames());
+        assert_eq!(got, want, "split_position {bits:#x}");
+        assert!(got < F::ONE);
+    }
+}
+
+#[test]
+fn f32_fraction_crossings_truncate_exactly_below_one() {
+    fraction_pins::<f32>();
+}
+
+#[test]
+fn f64_fraction_crossings_truncate_exactly_below_one() {
+    fraction_pins::<f64>();
+}
