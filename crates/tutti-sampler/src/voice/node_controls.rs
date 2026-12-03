@@ -319,6 +319,11 @@ impl<F: SamplerFloat> VoiceNodeControls<F> {
     ///
     /// [`GainError::NotFinite`] for a NaN or infinite gain; the voice keeps the
     /// gain it had.
+    ///
+    /// # Panics
+    ///
+    /// Never: the voice node declares `Volume`, and the checked gain is a
+    /// finite `Amplitude`, which the declared unit accepts.
     pub fn set_gain(&self, gain: Amplitude) -> Result<(), GainError> {
         GainError::check(gain)?;
         self.params
