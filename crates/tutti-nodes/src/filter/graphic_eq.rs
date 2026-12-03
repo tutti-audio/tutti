@@ -223,7 +223,7 @@ mod tests {
     fn node_with(bands: GraphicBands, gains: &[(usize, f64)]) -> GraphicEqNode<f32> {
         let node = GraphicEqNode::from(GraphicEqConfig::new(mono(), bands));
         for &(i, db) in gains {
-            assert!(node.param_set().set(band(i), db));
+            assert_eq!(node.param_set().set(band(i), db), Ok(()));
         }
         node
     }
@@ -374,7 +374,7 @@ mod tests {
         let make = || node_with(GraphicBands::Octave, &[]);
         let mut node = assert_block_free(
             make,
-            |n: &GraphicEqNode<f32>| assert!(n.param_set().set(band(5), 12.0)),
+            |n: &GraphicEqNode<f32>| assert_eq!(n.param_set().set(band(5), 12.0), Ok(())),
             &[&sine[..2_048]],
             &[&sine],
             "a band's gain",

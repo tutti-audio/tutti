@@ -248,14 +248,17 @@ fn set_and_get_address_each_index_independently() {
     let node = bank();
     let set = node.param_set();
     assert_eq!(set.get(UnitAddr::new(UnitParam::Threshold, 1)), Some(-20.0));
-    assert!(set.set(UnitAddr::new(UnitParam::Threshold, 1), -33.0));
+    assert_eq!(
+        set.set(UnitAddr::new(UnitParam::Threshold, 1), -33.0),
+        Ok(())
+    );
     assert_eq!(set.get(UnitAddr::new(UnitParam::Threshold, 0)), Some(-10.0));
     assert_eq!(
         node.cells.bands[1].load(),
         Db::new(-33.0),
         "the node's own cell"
     );
-    assert!(set.set(UnitParam::Threshold, -6.0));
+    assert_eq!(set.set(UnitParam::Threshold, -6.0), Ok(()));
     assert_eq!(node.cells.bands[0].load(), Db::new(-6.0));
     assert_eq!(set.params().count(), 4);
 }
@@ -316,9 +319,9 @@ fn a_fork_starts_from_each_indexs_value() {
     ed.commit().expect("commits");
     exec.apply_pending();
     let band1 = UnitAddr::new(UnitParam::Threshold, 1);
-    assert!(controls.set(band1, -33.0));
+    assert_eq!(controls.set(band1, -33.0), Ok(()));
     let (mut fork_ed, mut fork_exec) = ed.fork(ForkTarget::MainOutput, prepare(64)).expect("forks");
-    assert!(controls.set(band1, -1.0), "a write after the fork");
+    assert_eq!(controls.set(band1, -1.0), Ok(()), "a write after the fork");
     let [_, _, f1, f0] = <[_; 4]>::try_from(render_block(&mut fork_exec, 4)).unwrap();
     assert!(f1.iter().all(|&x| x == -33.0), "band 1 as it was set");
     assert!(f0.iter().all(|&x| x == -10.0), "band 0 as it was");

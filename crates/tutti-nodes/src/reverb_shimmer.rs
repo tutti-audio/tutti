@@ -275,9 +275,9 @@ mod tests {
             64,
         );
         let cells = node.param_set();
-        assert!(cells.set(UnitParam::Pitch, 700.0));
-        assert!(cells.set(UnitParam::Feedback, 0.25));
-        assert!(cells.set(UnitAddr::new(UnitParam::Decay, 1), 3.0));
+        assert_eq!(cells.set(UnitParam::Pitch, 700.0), Ok(()));
+        assert_eq!(cells.set(UnitParam::Feedback, 0.25), Ok(()));
+        assert_eq!(cells.set(UnitAddr::new(UnitParam::Decay, 1), 3.0), Ok(()));
         let input = vec![0.25f32; 64];
         for _ in 0..2 {
             tutti_graph::contract::drive(
@@ -353,9 +353,9 @@ mod tests {
         ));
         let cells = n.param_set();
         landed(&mut n, "fresh");
-        assert!(cells.set(UnitParam::Feedback, 0.9));
+        assert_eq!(cells.set(UnitParam::Feedback, 0.9), Ok(()));
         render_chunked(&mut n, &[vec![0.25f32; 2_048]], 1024);
-        assert!(cells.set(UnitParam::Feedback, k));
+        assert_eq!(cells.set(UnitParam::Feedback, k), Ok(()));
         n.reset();
         landed(&mut n, "reset");
         render_chunked(&mut n, &[vec![0.25f32; 2_048]], 1024);

@@ -135,14 +135,17 @@ fn the_fdn_corners_are_allocation_free_with_every_control_moving() {
         // One control moving between its ends, the rest at the default.
         for c in &all {
             gate(layout, 200, |set, i| {
-                assert!(set.set(
-                    c.addr,
-                    if i % 2 == 0 {
-                        f64::from(c.lo)
-                    } else {
-                        f64::from(c.hi)
-                    }
-                ));
+                assert_eq!(
+                    set.set(
+                        c.addr,
+                        if i % 2 == 0 {
+                            f64::from(c.lo)
+                        } else {
+                            f64::from(c.hi)
+                        }
+                    ),
+                    Ok(())
+                );
             });
         }
         // Every control at once: to the low corner, to the high corner, and alternating.
@@ -154,14 +157,17 @@ fn the_fdn_corners_are_allocation_free_with_every_control_moving() {
                         1 => true,
                         _ => i % 2 == 1,
                     };
-                    assert!(set.set(
-                        c.addr,
-                        if high {
-                            f64::from(c.hi)
-                        } else {
-                            f64::from(c.lo)
-                        }
-                    ));
+                    assert_eq!(
+                        set.set(
+                            c.addr,
+                            if high {
+                                f64::from(c.hi)
+                            } else {
+                                f64::from(c.lo)
+                            }
+                        ),
+                        Ok(())
+                    );
                 }
             });
         }
@@ -330,7 +336,7 @@ fn the_plate_node_process_is_allocation_free_with_every_control_moving() {
         |set, i| {
             for &(param, lo, hi) in &ends {
                 let at = if i.is_multiple_of(2) { lo } else { hi };
-                assert!(set.set(UnitAddr::first(param), at));
+                assert_eq!(set.set(UnitAddr::first(param), at), Ok(()));
             }
         },
     );
@@ -349,7 +355,7 @@ fn the_spring_node_process_is_allocation_free_with_every_control_moving() {
         |set, i| {
             for &(param, lo, hi) in &ends {
                 let at = if i.is_multiple_of(2) { lo } else { hi };
-                assert!(set.set(UnitAddr::first(param), at));
+                assert_eq!(set.set(UnitAddr::first(param), at), Ok(()));
             }
         },
     );

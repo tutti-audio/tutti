@@ -41,6 +41,12 @@ pub trait ParamValue: Copy + PartialEq + Send + Sync + 'static + sealed::Sealed 
     /// The value a cell's `f64` stands for: the inverse of
     /// [`to_cell`](Self::to_cell).
     fn from_cell(cell: f64) -> Self;
+
+    /// The value a cell's `f64` stands for when the unit accepts it, `None`
+    /// when it refuses: a ranged unit by its own `new`, every other unit and
+    /// `bool` by being finite. [`from_cell`](Self::from_cell) is the saturating
+    /// read of a cell already written; this is the judgement of a write.
+    fn from_cell_checked(cell: f64) -> Option<Self>;
 }
 
 /// A [`ParamValue`] that is a number in a unit (not a switch): what a declared
@@ -56,7 +62,7 @@ pub trait Scalar: ParamValue + Unit<Raw = f64> {
 }
 
 macro_rules! scalar_unit {
-    ($unit:ty, $range:ty, $from:expr) => {
+    ($unit:ty, $range:ty, $from:expr, $checked:expr) => {
         impl sealed::Sealed for $unit {}
         impl ParamValue for $unit {
             fn to_cell(self) -> f64 {
@@ -64,6 +70,10 @@ macro_rules! scalar_unit {
             }
             fn from_cell(cell: f64) -> Self {
                 <$unit as Unit>::from_raw(cell)
+            }
+            fn from_cell_checked(cell: f64) -> Option<Self> {
+                let checked: fn(f64) -> Option<$unit> = $checked;
+                checked(cell)
             }
         }
         impl Scalar for $unit {
@@ -77,47 +87,63 @@ macro_rules! scalar_unit {
     };
 }
 
-/// The units whose range is a line.
+/// The units whose range is a line. `ranged` units judge a write by their own
+/// `new`; `finite` units accept any finite number.
 macro_rules! scalar_units {
-    ($($unit:ty),+ $(,)?) => {$(
+    (ranged $($unit:ty),+ $(,)?) => {$(
+        scalar_units!(@one $unit, <$unit>::new);
+    )+};
+    (finite $($unit:ty),+ $(,)?) => {$(
+        scalar_units!(@one $unit, |cell| cell.is_finite().then(|| <$unit as Unit>::from_raw(cell)));
+    )+};
+    (@one $unit:ty, $checked:expr) => {
         scalar_unit!($unit, LineRange<$unit>, |range| match range {
             ParamRange::Line(line) => LineRange::new(
                 <$unit as ParamValue>::from_cell(line.lo()),
                 <$unit as ParamValue>::from_cell(line.hi()),
             ),
             ParamRange::Circular(_) => None,
-        });
-    )+};
+        }, $checked);
+    };
 }
 
-scalar_unit!(Azimuth, ArcRange, |range| match range {
-    ParamRange::Circular(arc) => Some(arc),
-    ParamRange::Line(_) => None,
-});
+scalar_unit!(
+    Azimuth,
+    ArcRange,
+    |range| match range {
+        ParamRange::Circular(arc) => Some(arc),
+        ParamRange::Line(_) => None,
+    },
+    |cell| cell.is_finite().then(|| Azimuth::from_raw(cell))
+);
 
 scalar_units!(
+    ranged CentsSpan,
+    Bipolar,
+    Metres,
+    ModulationIndex,
+    Normalized,
+    SampleSpan,
+);
+
+scalar_units!(
+    finite
     Amplitude,
     Balance,
     BitDepth,
     Cents,
-    CentsSpan,
     CompressionRatio,
     Db,
-    Bipolar,
     Drive,
     Elevation,
     Feedback,
     Gain,
     HoldFactor,
     Hz,
-    Metres,
     Mix,
-    ModulationIndex,
-    Normalized,
     Pan,
     Q,
     Resonance,
-    SampleSpan,
     Seconds,
     Semitones,
     Spread,
@@ -132,6 +158,10 @@ impl ParamValue for bool {
 
     fn from_cell(cell: f64) -> Self {
         cell >= 0.5
+    }
+
+    fn from_cell_checked(cell: f64) -> Option<Self> {
+        cell.is_finite().then(|| Self::from_cell(cell))
     }
 }
 
@@ -542,7 +572,7 @@ pub fn input<'a, F: Float>(
 /// let filter = Filter { cutoff: Param::new(Hz::new(1_000.0)), q: Param::new(Q::new(0.7)) };
 /// // The shape's ports, the node's `ParamSet` and the base of port 1:
 /// assert_eq!(filter.declared_ports().as_slice().len(), 2);
-/// assert!(filter.declared_set().set(tutti_units::UnitParam::Cutoff, 2_000.0));
+/// assert_eq!(filter.declared_set().set(tutti_units::UnitParam::Cutoff, 2_000.0), Ok(()));
 /// assert_eq!(filter.declared_base(0), Some(2_000.0));
 /// ```
 ///

@@ -452,7 +452,7 @@ mod tests {
             )
         };
         let change = |n: &LadderFilterNode<f32>| {
-            assert!(n.param_set().set(UnitParam::Cutoff, 1_400.0));
+            assert_eq!(n.param_set().set(UnitParam::Cutoff, 1_400.0), Ok(()));
         };
         // 1e-3 keeps the saturator linear (`tanh x = x - x^3/3`: 3e-7 of the signal).
         let (low, blocks) = block_levels(make, change, HZ, 1e-3);

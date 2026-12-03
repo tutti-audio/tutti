@@ -26,7 +26,7 @@ use tutti_graph::NodeKey;
 use tutti_graph::{
     Cx, Editor, EventOutputPort, ForkTarget, IntoNode, Io, MAX_PARAM_PORTS, Node, NodeParts,
     ParamEvent, ParamIn, ParamInput, ParamNode, ParamPorts, ParamPortsError, ParamSegment,
-    ParamSet, Prepare, Shape, Status, param_parts,
+    ParamSet, Prepare, SetError, Shape, Status, param_parts,
 };
 use tutti_graph::{OutputPort, PortSource};
 use tutti_rt::Param;
@@ -191,21 +191,21 @@ fn set_and_get_address_each_index_independently() {
     assert_eq!(set.get(BAND0), Some(-10.0));
     assert_eq!(set.get(BAND1), Some(-20.0));
 
-    assert!(set.set(BAND1, -33.0));
+    assert_eq!(set.set(BAND1, -33.0), Ok(()));
     assert_eq!(set.get(BAND1), Some(-33.0));
     assert_eq!(set.get(BAND0), Some(-10.0), "index 0 did not move");
     assert_eq!(b.thr[1].load(), Db::new(-33.0), "the node's own cell");
     assert_eq!(b.thr[0].load(), Db::new(-10.0));
 
     // A bare `UnitParam` is index 0.
-    assert!(set.set(UnitParam::Threshold, -6.0));
+    assert_eq!(set.set(UnitParam::Threshold, -6.0), Ok(()));
     assert_eq!(set.get(BAND0), Some(-6.0));
     assert_eq!(set.get(UnitParam::Threshold), Some(-6.0));
     assert_eq!(set.get(BAND1), Some(-33.0));
 
     // `cell` is the very cell `set` writes.
     let cell = set.cell(BAND1).expect("index 1 has a cell");
-    assert!(set.set(BAND1, -40.0));
+    assert_eq!(set.set(BAND1, -40.0), Ok(()));
     assert_eq!(cell.load(std::sync::atomic::Ordering::Acquire), -40.0);
     assert!(!cell.ptr_eq(&set.cell(BAND0).unwrap()));
 
@@ -220,7 +220,7 @@ fn an_index_the_node_lacks_is_refused() {
     let b = Bands::new(-10.0, -20.0);
     let set = b.param_set();
     let band2 = UnitAddr::new(UnitParam::Threshold, 2);
-    assert!(!set.set(band2, 0.0));
+    assert_eq!(set.set(band2, 0.0), Err(SetError::NoSuchParam(band2)));
     assert_eq!(set.get(band2), None);
     assert!(set.cell(band2).is_none());
     assert_eq!(
@@ -228,7 +228,8 @@ fn an_index_the_node_lacks_is_refused() {
         (Db::new(-10.0), Db::new(-20.0))
     );
     // Another kind at an index the node has for `Threshold`.
-    assert!(!set.set(UnitAddr::new(UnitParam::Ratio, 1), 0.0));
+    let ratio1 = UnitAddr::new(UnitParam::Ratio, 1);
+    assert_eq!(set.set(ratio1, 0.0), Err(SetError::NoSuchParam(ratio1)));
 }
 
 /// The same kind at another index is accepted by the builder.
@@ -371,7 +372,7 @@ fn each_index_reads_its_own_base_and_its_own_source_value() {
 
     // Disconnect band 1: it reads its base again (declicked), and the base
     // is its own cell's.
-    assert!(controls.set(BAND1, -44.0));
+    assert_eq!(controls.set(BAND1, -44.0), Ok(()));
     assert!(ed.disconnect_param(param(BAND1), src_out()));
     ed.commit().expect("commits");
     exec.apply_pending();
@@ -389,10 +390,10 @@ fn a_fork_starts_from_each_indexs_value() {
     let (mut ed, mut exec, controls) = graph(&[]);
     ed.commit().expect("commits");
     exec.apply_pending();
-    assert!(controls.set(BAND1, -33.0));
+    assert_eq!(controls.set(BAND1, -33.0), Ok(()));
     let (mut fork_ed, mut fork_exec) = ed.fork(ForkTarget::MainOutput, prepare(64)).expect("forks");
-    assert!(controls.set(BAND1, -1.0), "a write after the fork");
-    assert!(controls.set(BAND0, -2.0));
+    assert_eq!(controls.set(BAND1, -1.0), Ok(()), "a write after the fork");
+    assert_eq!(controls.set(BAND0, -2.0), Ok(()));
     let [f0, f1] = render(&mut fork_ed, &mut fork_exec, 64);
     assert!(f0.iter().all(|&x| x == -10.0), "band 0 as it was");
     assert!(f1.iter().all(|&x| x == -33.0), "band 1 as it was set");

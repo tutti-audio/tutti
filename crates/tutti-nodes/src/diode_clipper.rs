@@ -280,7 +280,7 @@ mod tests {
     #[test]
     fn the_cutoff_is_settable_by_unit_param_and_lands_on_the_new_corner() {
         let mut n = node(4_000.0, 0.0);
-        assert!(n.param_set().set(UnitParam::Cutoff, 500.0));
+        assert_eq!(n.param_set().set(UnitParam::Cutoff, 500.0), Ok(()));
         let f = 2_000.0;
         let x: Vec<f32> = sine::<f32>(f, RATE, 9_600)
             .iter()
@@ -290,7 +290,10 @@ mod tests {
         let gain = amplitude_at(&y[4_800..], Hz::new(f), SampleRate::of(RATE)) / 1e-4;
         let analog = 1.0 / (1.0 + (f / 500.0f64).powi(2)).sqrt();
         assert!((gain - analog).abs() <= 1e-3, "{gain} vs {analog}");
-        assert!(!n.param_set().set(UnitParam::Drive, 2.0));
+        assert_eq!(
+            n.param_set().set(UnitParam::Drive, 2.0),
+            Err(tutti_graph::SetError::NoSuchParam(UnitParam::Drive.into()))
+        );
     }
 
     /// A drive step of +20 dB raises a clipped output by less than the 10 times it raises the

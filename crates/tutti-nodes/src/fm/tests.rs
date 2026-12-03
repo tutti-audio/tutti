@@ -107,7 +107,10 @@ fn the_second_index_is_the_feedback() {
         RATE,
         2 * WINDOW,
     );
-    assert!(controls.set(UnitAddr::new(UnitParam::Index, 1), beta));
+    assert_eq!(
+        controls.set(UnitAddr::new(UnitParam::Index, 1), beta),
+        Ok(())
+    );
     rig.block();
     let out = rig.output();
     let window = &out.plane(0).samples()[WINDOW..];
@@ -119,7 +122,7 @@ fn the_second_index_is_the_feedback() {
     );
     // The index of modulation moves nothing on a patch whose operator has no modulator.
     let before = window.to_vec();
-    assert!(controls.set(UnitParam::Index, 3.0));
+    assert_eq!(controls.set(UnitParam::Index, 3.0), Ok(()));
     rig.block();
     let after = rig.output().plane(0).samples()[WINDOW..].to_vec();
     assert!(

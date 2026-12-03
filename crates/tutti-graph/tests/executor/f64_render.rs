@@ -211,7 +211,7 @@ fn gain_graph(lanes: usize) -> (GraphBuilder<f64>, Vec<ParamSet>) {
 fn an_f64_graph_hosts_a_param_node_and_forks_it_from_its_value() {
     let (g, sets) = gain_graph(1);
     let mut r = g.renderer(prepare()).expect("builds at f64");
-    assert!(sets[0].set(UnitParam::Volume, 0.75));
+    assert_eq!(sets[0].set(UnitParam::Volume, 0.75), Ok(()));
     let out = r.render(40);
     assert!(
         out[0].iter().all(|&x| x == 0.75 * FINE),
@@ -223,7 +223,7 @@ fn an_f64_graph_hosts_a_param_node_and_forks_it_from_its_value() {
         .editor()
         .fork(ForkTarget::MainOutput, prepare())
         .expect("forks at f64");
-    assert!(sets[0].set(UnitParam::Volume, 0.5));
+    assert_eq!(sets[0].set(UnitParam::Volume, 0.5), Ok(()));
     let mut forked = Renderer::new(fork_ed, fork_exec);
     let out = forked.render(40);
     assert!(
@@ -250,7 +250,7 @@ fn the_parallel_f64_render_of_param_nodes_is_bit_identical_to_the_one_participan
             assert!(r.executor_mut().is_parallel(), "the plan runs on the pool");
         }
         for (k, set) in sets.iter().enumerate() {
-            assert!(set.set(UnitParam::Volume, 0.125 * (k + 1) as f64));
+            assert_eq!(set.set(UnitParam::Volume, 0.125 * (k + 1) as f64), Ok(()));
         }
         r.render(64)
     };

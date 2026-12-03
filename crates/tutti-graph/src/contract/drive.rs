@@ -1,5 +1,7 @@
 //! A node called by hand, one block at a time, with no graph around it.
 
+use std::sync::atomic::Ordering;
+
 use tutti_buffers::MaxBlock;
 use tutti_buffers::{Float, Planes};
 use tutti_rt::CappedVec;
@@ -10,7 +12,7 @@ use crate::event::sorted::SortedEvents;
 use crate::event::types::Event;
 use crate::event::writer::EventWriter;
 use crate::exec::history::TransportHistory;
-use crate::node::controls::{ParamFork, ParamNode};
+use crate::node::controls::{ParamFork, ParamNode, ParamSet};
 use crate::node::io::Io;
 use crate::node::param::ParamInput;
 use crate::node::param_event::ParamEvent;
@@ -347,7 +349,7 @@ pub fn prepared<N: Node>(mut node: N, rate: SampleRate, max_block: usize) -> N {
 
 /// Checks a [`ParamNode`]'s fork, the promise [`param_parts`](crate::param_parts)
 /// relies on: a fork of `node` starts from the values last **set** through
-/// its [`ParamSet`](crate::ParamSet) (the cells hold them: a modulation lane
+/// its [`ParamSet`] (the cells hold them: a modulation lane
 /// sends to the port and never writes a cell), and shares no
 /// cell with the live node in either direction.
 ///
@@ -366,31 +368,54 @@ pub fn assert_param_fork<N: ParamNode + Clone>(node: N) {
     let live = fork.params().clone();
     let params: Vec<UnitAddr> = live.params().collect();
     assert!(!params.is_empty(), "a ParamNode with no params");
-    // A distinct value per param, away from anything a constructor picks, and
-    // inside every range-checked unit's range (a `Bipolar` holds `-1..=1`).
+    // A distinct value per param, away from anything a constructor picks.
     // Each is an `f32` figure, which an `f32` unit's cell holds whole.
-    let set = |i: usize| f64::from(0.37f32 + i as f32 * 0.11);
+    // `set` refuses what the param's unit refuses, so the figure goes through
+    // `set` where the unit accepts it. Where it does not (a `Normalized`
+    // holds `0..=1`), the nearest figure the unit accepts goes through `set`
+    // and the figure itself through the cell. The moved value and the fork's
+    // value always go through the cell, whatever the unit holds.
+    let store = |set: &ParamSet, p: UnitAddr, v: f64| {
+        set.cell(p)
+            .expect("a param of the set has a cell")
+            .store(v, Ordering::Release);
+    };
+    let first = |i: usize| f64::from(0.37f32 + i as f32 * 0.11);
     let moved = |i: usize| f64::from(0.37f32 + i as f32 * 0.11 + 7.0);
+    let nearest = |p: UnitAddr, target: f64| {
+        let unit = live.unit(p).expect("a param of the set has a unit");
+        [-1.0, 0.0, 0.5, 1.0]
+            .into_iter()
+            .filter(|&v| unit.accepts(v))
+            .min_by(|a: &f64, b: &f64| (a - target).abs().total_cmp(&(b - target).abs()))
+            .unwrap_or_else(|| panic!("{p:?}: a unit that accepts none of -1, 0, 0.5, 1"))
+    };
     for (i, &p) in params.iter().enumerate() {
-        live.set(p, set(i));
+        if live.unit(p).is_some_and(|u| u.accepts(first(i))) {
+            assert_eq!(live.set(p, first(i)), Ok(()));
+        } else {
+            assert_eq!(live.set(p, nearest(p, first(i))), Ok(()));
+            store(&live, p, first(i));
+        }
     }
     let forked = fork.fork_node();
     let fresh = forked.param_set();
     for (i, &p) in params.iter().enumerate() {
         assert_eq!(
             fresh.get(p),
-            Some(set(i)),
+            Some(first(i)),
             "{p:?}: a fork starts from the value set, not the constructor's"
         );
     }
     for (i, &p) in params.iter().enumerate() {
-        live.set(p, moved(i));
+        assert_eq!(live.set(p, nearest(p, 0.5)), Ok(()));
+        store(&live, p, moved(i));
         assert_eq!(
             fresh.get(p),
-            Some(set(i)),
+            Some(first(i)),
             "{p:?}: a live write reached the fork (a cell fork_fresh did not detach)"
         );
-        fresh.set(p, -1.0);
+        store(&fresh, p, -1.0);
         assert_eq!(
             live.get(p),
             Some(moved(i)),

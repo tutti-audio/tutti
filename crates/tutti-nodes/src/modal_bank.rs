@@ -198,7 +198,7 @@ mod tests {
         let impulse = tutti_fixtures::signal::impulse::<f32>(tutti_units::Samples::new(64));
         let reported = |hz: f64| {
             let n = node();
-            assert!(n.param_set().set(UnitParam::Frequency, hz));
+            assert_eq!(n.param_set().set(UnitParam::Frequency, hz), Ok(()));
             let mut n = prepared(n, RATE, 64);
             reported_tail(&mut n, &[&impulse, &impulse])
         };

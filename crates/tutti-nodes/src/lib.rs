@@ -157,7 +157,7 @@
 //!
 //! // Sweeping the cutoff on the *running* node: the set writes the `Param`
 //! // cell the node reads, at the start of its next block.
-//! assert!(controls.set(UnitParam::Cutoff, 2_000.0));
+//! assert_eq!(controls.set(UnitParam::Cutoff, 2_000.0), Ok(()));
 //! let out = renderer.render_input(Planes::new(&[&[1.0; 64]]).unwrap());
 //! ```
 //!
@@ -171,10 +171,12 @@
 //! before insertion (or for a replacement node). Clones of a node share its
 //! cells, so a control handle stays valid for the node it came from.
 //!
-//! `ParamSet::set` returns `false` for a param the node was not inserted with,
-//! so a write to the wrong address is visible at the call site. A host pushing
-//! one value to many nodes can ignore the `false` from the ones that do not own
-//! it.
+//! `ParamSet::set` answers `Result<(), SetError>`. `SetError::NoSuchParam` is
+//! a param the node was not inserted with, so a write to the wrong address is
+//! visible at the call site; `SetError::Refused` is a value the param's unit
+//! refuses, and nothing is written. The `Result` is must-use, so nothing is
+//! silently ignored: a host pushing one value to many nodes handles or matches
+//! the `NoSuchParam` from the nodes that do not own it.
 //!
 //! ### Writing your own node's controls
 //!

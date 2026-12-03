@@ -73,6 +73,22 @@ fn run<N: Node>(node: &mut N, key: &[f32]) -> Vec<f32> {
     out
 }
 
+/// Renders the first half of `key`, sets `param` to `value` through the node's `ParamSet`,
+/// and renders the second half: the two halves, in order.
+fn run_around_a_set<N: ParamNode>(
+    node: N,
+    key: &[f32],
+    param: UnitParam,
+    value: f64,
+) -> (Vec<f32>, Vec<f32>) {
+    let set = node.param_set();
+    let mut node = prepared(node, SR, 1_024);
+    let (first, second) = key.split_at(key.len() / 2);
+    let before = run(&mut node, first);
+    assert_eq!(set.set(param, value), Ok(()));
+    (before, run(&mut node, second))
+}
+
 /// The deepest reduction over the last [`WINDOW`] frames of `out`, in dB.
 fn deepest_reduction_db(out: &[f32]) -> f64 {
     let lowest = out[out.len() - WINDOW..]
@@ -211,12 +227,7 @@ fn a_non_finite_key_sample_does_not_latch_the_key_filter() {
 fn the_cutoff_param_moves_the_key_filter() {
     let (f, q, a) = (1_000.0, BUTTERWORTH, 0.5);
     let node = compressor(KeyFilter::HighPass, 100.0, q);
-    let set = node.param_set();
-    let mut node = prepared(node, SR, 1_024);
-    let key = tone(f, a, 48_000);
-    let before = run(&mut node, &key[..24_000]);
-    assert!(set.set(UnitParam::Cutoff, 4_000.0));
-    let after = run(&mut node, &key[24_000..]);
+    let (before, after) = run_around_a_set(node, &tone(f, a, 48_000), UnitParam::Cutoff, 4_000.0);
     for (out, cutoff) in [(before, 100.0), (after, 4_000.0)] {
         let want = curve_db(
             amplitude_db(a) + response_db(KeyFilter::HighPass, f, cutoff, q),
@@ -239,12 +250,7 @@ fn the_cutoff_param_moves_the_key_filter() {
 fn the_q_param_moves_the_key_filter() {
     let (fc, a) = (1_000.0, 0.05);
     let node = compressor(KeyFilter::BandPass, fc, 1.0);
-    let set = node.param_set();
-    let mut node = prepared(node, SR, 1_024);
-    let key = tone(fc, a, 48_000);
-    let before = run(&mut node, &key[..24_000]);
-    assert!(set.set(UnitParam::Q, 4.0));
-    let after = run(&mut node, &key[24_000..]);
+    let (before, after) = run_around_a_set(node, &tone(fc, a, 48_000), UnitParam::Q, 4.0);
     for (out, q) in [(before, 1.0), (after, 4.0)] {
         let want = curve_db(
             amplitude_db(a) + response_db(KeyFilter::BandPass, fc, fc, q),
@@ -371,12 +377,7 @@ fn the_gates_cutoff_param_moves_the_key_filter() {
     let threshold = amplitude_db(a) - 10.0;
     assert!(response_db(KeyFilter::HighPass, f, 4_000.0, q) < -20.0);
     let node = gate(KeyFilter::HighPass, threshold, 100.0, q);
-    let set = node.param_set();
-    let mut node = prepared(node, SR, 1_024);
-    let key = tone(f, a, 48_000);
-    let before = run(&mut node, &key[..24_000]);
-    assert!(set.set(UnitParam::Cutoff, 4_000.0));
-    let after = run(&mut node, &key[24_000..]);
+    let (before, after) = run_around_a_set(node, &tone(f, a, 48_000), UnitParam::Cutoff, 4_000.0);
     assert!(highest_gain(&before) > 0.999, "open at 100 Hz");
     assert!(highest_gain(&after) < 1e-3, "closed at 4 kHz");
 }
@@ -479,7 +480,7 @@ fn a_running_compressor_follows_its_key_filter_word_and_keeps_the_cutoff_set_whi
     assert!(on < off - 5.0, "the moved cutoff attenuates the key");
     let tolerance = sampled_peak_tolerance_db(f);
     assert!((deepest_reduction_db(&run(&mut node, &key)) - off).abs() < tolerance);
-    assert!(set.set(UnitParam::Cutoff, moved));
+    assert_eq!(set.set(UnitParam::Cutoff, moved), Ok(()));
     assert!((deepest_reduction_db(&run(&mut node, &key)) - off).abs() < tolerance);
     for (filter, want) in [(KeyFilter::HighPass, on), (KeyFilter::Off, off)] {
         assert!(word.store(filter));

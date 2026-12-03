@@ -46,6 +46,7 @@
 mod vbap_mix;
 pub use vbap_mix::{bass_send, vbap_mix};
 
+use std::sync::atomic::Ordering;
 use tutti_buffers::{Float, Sample};
 use tutti_dsp::OscillatorWave;
 
@@ -55,15 +56,35 @@ use tutti_graph::{
 };
 use tutti_units::{
     Amplitude, Azimuth, Elevation, Hz, Phase, PhaseIncrement, PhaseStep, RunningPhase, SampleRate,
-    UnitParam,
+    UnitAddr, UnitParam,
 };
 
 /// Aims a panner at `azimuth` and `elevation` through its [`ParamSet`]: the
-/// two writes a test makes together. The panner wraps the bearing and clamps
-/// the height when it reads them.
+/// two writes a test makes together, straight into the two cells (a bearing
+/// `ParamSet::set` refuses, NaN, can still arrive there). The panner wraps the
+/// bearing and clamps the height when it reads them.
+///
+/// # Panics
+///
+/// If `params` has no `Azimuth` or `Elevation` cell.
 pub fn aim(params: &ParamSet, azimuth: Azimuth, elevation: Elevation) {
-    params.set(UnitParam::Azimuth, azimuth.get());
-    params.set(UnitParam::Elevation, elevation.get());
+    write_cell(params, UnitParam::Azimuth, azimuth.get());
+    write_cell(params, UnitParam::Elevation, elevation.get());
+}
+
+/// Writes `value` into `param`'s cell, where `ParamSet::set` would refuse it
+/// (NaN, an infinity, a figure its unit's range excludes): the cell is how a
+/// modulation lane or a plugin host delivers a hostile value to a node.
+///
+/// # Panics
+///
+/// If `params` has no cell at `param`.
+pub fn write_cell(params: &ParamSet, param: impl Into<UnitAddr>, value: f64) {
+    let param = param.into();
+    let cell = params
+        .cell(param)
+        .unwrap_or_else(|| panic!("the node addresses {param:?}"));
+    cell.store(value, Ordering::Release);
 }
 
 /// Each stimulus node is its own [`IntoNode`]: forkable by clone, as none

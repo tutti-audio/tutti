@@ -795,7 +795,7 @@ mod tests {
         let x = vec![1.0f32; 32];
         drive(&mut node, RATE, Planes::new(&[&x]).unwrap(), &[]);
         node.reset();
-        assert!(set.set(UnitParam::Feedback, 0.5));
+        assert_eq!(set.set(UnitParam::Feedback, 0.5), Ok(()));
         let out = drive(&mut node, RATE, Planes::new(&[&x]).unwrap(), &[]).remove(0);
         assert_eq!(out[0], 0.0);
         for (n, &y) in out.iter().enumerate().skip(1) {
@@ -823,7 +823,7 @@ mod tests {
             let mut out = Vec::new();
             for (chunk, from) in [(&x[..at], 0), (&x[at..], at)] {
                 if from == at {
-                    assert!(set.set(UnitParam::CrossFeedback, 0.6));
+                    assert_eq!(set.set(UnitParam::CrossFeedback, 0.6), Ok(()));
                 }
                 out.extend(
                     drive(&mut node, RATE, Planes::new(&[chunk, chunk]).unwrap(), &[]).remove(0),

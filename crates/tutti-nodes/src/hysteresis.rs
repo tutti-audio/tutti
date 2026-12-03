@@ -257,6 +257,9 @@ mod tests {
             after.iter().all(|v| v.abs() < 1.1),
             "the output stays within the saturation"
         );
-        assert!(!n.param_set().set(UnitParam::Cutoff, 2.0));
+        assert_eq!(
+            n.param_set().set(UnitParam::Cutoff, 2.0),
+            Err(tutti_graph::SetError::NoSuchParam(UnitParam::Cutoff.into()))
+        );
     }
 }

@@ -407,7 +407,7 @@ pub(crate) fn drive_step_amplitudes<N: Node + ParamNode>(
         .map(|v| v * 0.5)
         .collect();
     let before = render_chunked(node, std::slice::from_ref(&x), 256).remove(0);
-    assert!(node.param_set().set(UnitParam::GainDb, to.get()));
+    assert_eq!(node.param_set().set(UnitParam::GainDb, to.get()), Ok(()));
     let _ = drive_block(node, &[&x[..64]]);
     let after = render_chunked(node, &[x], 256).remove(0);
     let at = |y: &[f32]| amplitude_at(&y[2_400..], Hz::new(1_000.0), RATE);
