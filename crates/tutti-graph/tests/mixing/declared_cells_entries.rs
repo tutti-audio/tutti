@@ -14,11 +14,11 @@ use common::prepare;
 use tutti_buffers::ChannelLayout;
 use tutti_graph::contract::assert_param_fork;
 use tutti_graph::{
-    Cx, Editor, EventOutputPort, Executor, HasParam, Io, Node, OutputPort, ParamEvent, ParamIn,
-    ParamInput, ParamNode, ParamSegment, PortSource, Prepare, Shape, Status, declare_params,
+    Cx, Editor, EventOutputPort, Executor, HasParam, Io, Node, OutputPort, ParamIn, ParamInput,
+    ParamNode, PortSource, Prepare, Shape, Status, declare_params,
 };
 use tutti_rt::AtomicWord;
-use tutti_units::{Amplitude, Db, Hz, Mix, Q, Samples, UnitAddr, UnitParam};
+use tutti_units::{Amplitude, Db, Hz, Mix, Q, UnitAddr, UnitParam};
 
 /// Three outputs: the reads of `Cutoff`, `Q` and `Volume`.
 #[derive(Clone)]
@@ -26,15 +26,20 @@ pub struct Sparse {
     cells: SparseCells,
 }
 
-declare_params!([] Sparse, SparseConfig, SparseCells {
-    params {
-        Volume => volume: Option<Amplitude> = None,
-        Q => q: Q = Q::new(0.5),
-        Cutoff => cutoff: Hz = Hz::new(1_000.0);
-        Wet => wet: Mix = Mix::DRY,
-        Threshold => bands[2]: Db = Db::new(-10.0),
-    }
-});
+#[derive(Clone, Debug, tutti_graph::Params)]
+#[params(node = Sparse, cells = SparseCells)]
+pub struct SparseConfig {
+    #[param(Volume)]
+    volume: Option<Amplitude>,
+    #[param(Q, default = Q::new(0.5))]
+    q: Q,
+    #[param(Cutoff, default = Hz::new(1_000.0))]
+    cutoff: Hz,
+    #[param(Wet, set, default = Mix::DRY)]
+    wet: Mix,
+    #[param(Threshold, set, default = Db::new(-10.0))]
+    bands: [Db; 2],
+}
 
 impl From<SparseConfig> for Sparse {
     fn from(config: SparseConfig) -> Self {
@@ -74,37 +79,7 @@ impl Node for Sparse {
     }
 }
 
-/// At the first frame of every block, steps each address in `to`.
-#[derive(Clone)]
-struct Steps {
-    to: Vec<(UnitAddr, f64)>,
-}
-
-impl Steps {
-    const SHAPE: Shape = Shape::EMPTY
-        .events(0, 1)
-        .param_events()
-        .event_capacity(tutti_graph::testing::cap_of(8));
-    const OUT: tutti_graph::OutEvents = Self::SHAPE.event_output(0).expect("declared");
-}
-
-impl Node for Steps {
-    fn shape(&self) -> Shape {
-        Self::SHAPE
-    }
-    fn prepare(&mut self, _: &Prepare) {}
-    fn process(&mut self, _: &Cx<'_>, mut io: Io<'_>) -> Status {
-        let at = io.offset(0).expect("a block has a frame");
-        for &(addr, v) in &self.to {
-            let seg = ParamSegment::unit(addr, v, v, Samples::new(0));
-            let _ = io
-                .event_out(Self::OUT)
-                .push_param(ParamEvent::segment(at, seg));
-        }
-        Status::Silent
-    }
-    fn reset(&mut self) {}
-}
+use crate::steps::Steps;
 
 const NODE: tutti_graph::NodeKey = tutti_graph::NodeKey(1);
 const SRC: tutti_graph::NodeKey = tutti_graph::NodeKey(2);
@@ -433,10 +408,12 @@ pub struct Lonely {
     cells: LonelyCells,
 }
 
-declare_params!([] Lonely, LonelyConfig, LonelyCells {
-    required { layout: ChannelLayout }
-    params {}
-});
+#[derive(Clone, Debug, tutti_graph::Params)]
+#[params(node = Lonely, cells = LonelyCells)]
+pub struct LonelyConfig {
+    #[required]
+    layout: ChannelLayout,
+}
 
 impl From<LonelyConfig> for Lonely {
     fn from(config: LonelyConfig) -> Self {

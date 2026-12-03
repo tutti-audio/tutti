@@ -1,6 +1,7 @@
 use quote::quote;
 
 use super::expand;
+use crate::{params, stepped};
 
 fn refusal(input: proc_macro2::TokenStream) -> String {
     expand(input).expect_err("the input is refused").to_string()
@@ -69,4 +70,159 @@ fn an_empty_enum_is_refused_naming_the_type() {
         msg.contains("`Never`") && msg.contains("no variant"),
         "{msg}"
     );
+}
+
+fn stepped_refusal(input: proc_macro2::TokenStream) -> String {
+    stepped::expand(input)
+        .expect_err("the input is refused")
+        .to_string()
+}
+
+fn params_refusal(input: proc_macro2::TokenStream) -> String {
+    params::expand(input)
+        .expect_err("the input is refused")
+        .to_string()
+}
+
+/// A fieldless enum's steps are its variants in declaration order, whatever
+/// their discriminants.
+#[test]
+fn a_stepped_enum_numbers_its_variants_in_declaration_order() {
+    let out = stepped::expand(quote! { enum Rate { Slow = 9, Fast = 4, Off } })
+        .expect("expands")
+        .to_string();
+    assert!(out.contains("Stepped for Rate"), "{out}");
+    assert!(out.contains("const COUNT : u32 = 3u32"), "{out}");
+    let slow = out.find("Rate :: Slow => 0u32").expect("slow is step 0");
+    let fast = out.find("Rate :: Fast => 1u32").expect("fast is step 1");
+    let off = out.find("Rate :: Off => 2u32").expect("off is step 2");
+    assert!(slow < fast && fast < off, "{out}");
+}
+
+/// Each way a type has no step index is refused naming the type.
+#[test]
+fn a_stepped_derive_refuses_what_is_not_a_fieldless_enum() {
+    for (input, why) in [
+        (quote! { struct Pair { a: u8 } }, "only a fieldless enum"),
+        (quote! { enum Mode<T> { Off, On } }, "generic"),
+        (
+            quote! { enum Mode { Off, On(u8) } },
+            "variant `On` has fields",
+        ),
+        (quote! { enum Never {} }, "no variant"),
+    ] {
+        let msg = stepped_refusal(input);
+        assert!(
+            msg.contains("cannot derive Stepped") && msg.contains(why),
+            "{msg}"
+        );
+    }
+}
+
+/// A config with a float param, a stepped one, an option and a counted group
+/// declares each, in field order, with the unit its field states.
+#[test]
+fn a_params_derive_declares_each_field_in_order_with_its_unit() {
+    let out = params::expand(quote! {
+        #[params(node = Voice, cells = VoiceCells)]
+        struct VoiceConfig {
+            #[required] layout: Layout,
+            #[param(Cutoff, default = Hz::new(440.0))] cutoff: Hz,
+            #[param(Mode, stepped, default = Wave::Sine)] wave: Wave,
+            #[param(Threshold, default = Db::new(-6.0))] bands: [Db; 2],
+            #[option(default = 0)] seed: u64,
+        }
+    })
+    .expect("expands")
+    .to_string();
+    let at = |needle: &str| {
+        out.find(needle)
+            .unwrap_or_else(|| panic!("{needle}: {out}"))
+    };
+    // The visits are in field order: cutoff, wave, then the counted group.
+    assert!(at("UnitParam :: Cutoff") < at("UnitParam :: Mode"));
+    assert!(at("UnitParam :: Mode") < at("UnitParam :: Threshold"));
+    assert!(out.contains("row :: < Hz , _ >"), "{out}");
+    assert!(out.contains("row :: < Wave , _ >"), "{out}");
+    assert!(out.contains("row :: < Db , _ >"), "{out}");
+    assert!(out.contains("LiveWriter < Wave >"), "{out}");
+    assert!(
+        out.contains(
+            "HasParam < { :: tutti_graph :: __private :: UnitParam :: Mode as u16 } > for Voice"
+        ),
+        "{out}"
+    );
+    assert!(
+        out.contains("HasParams <"),
+        "the counted kind is indexed: {out}"
+    );
+    assert!(
+        out.contains("layout : impl :: core :: convert :: Into < Layout >"),
+        "{out}"
+    );
+}
+
+/// Everything the derive writes names the graph crate through the one function.
+#[test]
+fn a_params_derive_names_the_graph_crate_only_as_the_one_path() {
+    let out = params::expand(quote! {
+        #[params(node = Voice, cells = VoiceCells)]
+        struct VoiceConfig { #[param(Cutoff, default = Hz::new(440.0))] cutoff: Hz }
+    })
+    .expect("expands")
+    .to_string();
+    let graph = crate::graph_crate().to_string();
+    assert!(out.contains(&graph), "{out}");
+    assert!(!out.replace(&graph, "").contains("tutti_"), "{out}");
+}
+
+/// Each way a config is not a declaration is refused naming the type and field.
+#[test]
+fn a_params_derive_refuses_what_it_cannot_declare() {
+    for (input, why) in [
+        (
+            quote! { enum Mode { Off } },
+            "only a struct with named fields",
+        ),
+        (
+            quote! { struct Pair(u8); },
+            "only a struct with named fields",
+        ),
+        (
+            quote! { #[params(node = N, cells = C)] struct Pair<'a> { #[option(default = 0)] a: &'a u8 } },
+            "types only",
+        ),
+        (
+            quote! { struct Pair { #[option(default = 0)] a: u8 } },
+            "needs `#[params(",
+        ),
+        (
+            quote! { #[params(node = N, cells = C)] struct Pair { a: u8 } },
+            "field `a` is none of",
+        ),
+        (
+            quote! { #[params(node = N, cells = C)] struct Pair { #[param(Cutoff)] a: Hz } },
+            "param `a` has no `default",
+        ),
+        (
+            quote! { #[params(node = N, cells = C)] struct Pair { #[param(stepped, default = 0)] a: u8 } },
+            "param `a` names no kind",
+        ),
+        (
+            quote! { #[params(node = N, cells = C)] struct Pair { #[param(Mode, stepped, set, default = 0)] a: u8 } },
+            "stepped param `a`",
+        ),
+        (
+            quote! { #[params(node = N, cells = C)] struct Pair { #[param(Mode, stepped, default = 0)] a: [u8; 2] } },
+            "stepped param `a`",
+        ),
+        (
+            quote! { #[params(node = N)] struct Pair { #[option(default = 0)] a: u8 } },
+            "names the node and its cells",
+        ),
+    ] {
+        let msg = params_refusal(input);
+        assert!(msg.contains("`Pair`") || msg.contains("`Mode`"), "{msg}");
+        assert!(msg.contains(why), "{why}: {msg}");
+    }
 }

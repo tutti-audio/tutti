@@ -723,7 +723,7 @@ impl Shape {
 
     /// This shape, letting the graph modulate the ports `params` lists, with
     /// the ports it marks [whole](ParamPorts::whole): the list a
-    /// [`declare_params!`](crate::declare_params) node builds
+    /// [`derive(Params)`](derive@crate::Params) node builds
     /// (`declared_ports`), or [`ParamPorts::of`] for a node with several params
     /// of one kind (a threshold per band).
     #[must_use]

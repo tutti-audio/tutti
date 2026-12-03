@@ -755,6 +755,13 @@ fn node::io::Outputs::is_empty
 fn node::io::Outputs::iter_mut
 fn node::io::Outputs::len
 fn node::io::Outputs::planes_mut
+fn node::live::LiveReader::get
+fn node::live::LiveWriter::cell
+fn node::live::LiveWriter::detached
+fn node::live::LiveWriter::get
+fn node::live::LiveWriter::new
+fn node::live::LiveWriter::reader
+fn node::live::LiveWriter::set
 fn node::param::EffectiveCell::current
 fn node::param::EffectiveCell::same_cell
 fn node::param::ParamInput::corners
@@ -1112,6 +1119,8 @@ struct node::io::BusOutput
 struct node::io::Inputs
 struct node::io::Io
 struct node::io::Outputs
+struct node::live::LiveReader
+struct node::live::LiveWriter
 struct node::param::EffectiveCell
 struct node::param::ParamIn
 struct node::param::ParamPorts
@@ -1158,6 +1167,7 @@ trait node::declare::ParamEntry
 trait node::declare::ParamValue
 trait node::declare::Scalar
 trait node::declare::SettingStructure
+trait node::declare::Stepped
 trait node::declare::sealed::Sealed
 trait node::fork::ForkHealth
 trait node::fork::ForkSource
