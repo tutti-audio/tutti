@@ -41,10 +41,12 @@
 //!
 //! A mapping exists only together with its one [`MappingWriter`] (not `Clone`);
 //! the writer turns into the one [`SampleWriter`] ([`MappingWriter::write_region`]),
-//! whose [`cells`](SampleWriter::cells) takes `&mut self`, so within this process every store into the
-//! sample regions is ordered by the borrow checker. That, and the memory being made
-//! here and never resized (sealed against it on Linux, a file in the temp
-//! directory's ACL on Windows), is what lets every call in this module be safe.
+//! whose [`cells`](SampleWriter::cells) takes `&mut self`. The cells are atomics,
+//! so no call here rests on that for memory safety: it names the side that stores
+//! a direction's samples, which the slot's sequence protocol needs to be one. What
+//! lets every call in this module be safe is the one width above, and the memory
+//! being made here and never resized (sealed against it on Linux, a file in the
+//! temp directory's ACL on Windows).
 //!
 //! The other side writes the other direction's region (disjoint offsets, decided
 //! by `tutti-plugin-ipc`'s layout), and a reader of a region the peer writes
@@ -52,9 +54,10 @@
 //! it wants. A copy that overlapped the peer's rewrite of the slot is discarded,
 //! never used.
 //!
-//! The samples are `f32`/`f64` slices, not `tutti_buffers` views: a channel here
-//! is a raw strided run in shared memory with no layout of its own, and the byte
-//! offsets and counts are the ABI the two processes agree on.
+//! The samples are cells of raw `f32`/`f64` bits, not `tutti_buffers` views: a
+//! channel here is a run of a region in shared memory with no layout of its own.
+//! A region's byte start and sample count are the ABI the two processes agree on;
+//! a copy addresses it by sample index.
 //!
 //! A slab is made with [`MappingWriter::create`], which returns the
 //! [`SlabHandle`] the peer opens it with; no caller names, spells or builds

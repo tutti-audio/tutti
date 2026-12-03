@@ -59,8 +59,7 @@ impl<T: RingFloat> Region<T> {
 
 /// The writer laps slot 1 (blocks 1, then 3) while a reader copies a run of
 /// block 1: an accepted read is block 1's samples, never one of each block. Needs
-/// `begin`'s `Release` fence and `recheck`'s `Acquire` fence; and, if the copy
-/// split a sample across two accesses, a sample could be half of each.
+/// `begin`'s `Release` fence and `recheck`'s `Acquire` fence.
 fn a_lapped_reader_never_accepts_a_torn_run<T: RingFloat>(word: fn() -> T::Atom) {
     loom::model(move || {
         let region = Region::<T>::new(word);
