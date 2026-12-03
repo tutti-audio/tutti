@@ -107,7 +107,24 @@ pub fn derive_stepped(input: TokenStream) -> TokenStream {
 /// constructor and chained options, the node's rows and ports, and its `ParamNode`, `IntoNode`
 /// and `NodeConfig` impls.
 ///
-/// See `tutti_graph::Params` for the attribute grammar.
+/// It is written on the node's config struct, whose fields are the config's values.
+/// `#[params(node = Node, cells = Cells)]` names the node it builds and the cells struct it
+/// writes; `node_generics(F: Float)` gives the node's own generics when they are not the
+/// config's. Each field takes one attribute:
+///
+/// - `#[param(Kind, default = ..)]`: a param addressed by the `UnitParam` `Kind`, whose value
+///   the field's type is: a unit, an `Option<unit>` (a param the node has only when the config
+///   gives a value; no `default`), or `[unit; N]` (`N` indices, each at `default`). A param is
+///   a port the graph may modulate; `set` makes it reachable by address only, and `whole`
+///   keeps the graph from smoothing its base.
+/// - `#[param(Kind, stepped, default = ..)]`: a `tutti_graph::Stepped` value held as its step
+///   index, reached by address and no port.
+/// - `#[required]`: a constructor argument, structure of the config.
+/// - `#[option(default = ..)]`: a plain value with a default, structure of the config, no
+///   cell.
+///
+/// The node holds a field `cells` of the cells type and derives `Clone`; the config derives
+/// `Clone`.
 #[proc_macro_derive(Params, attributes(params, param, required, option))]
 pub fn derive_params(input: TokenStream) -> TokenStream {
     params::expand(input.into())
