@@ -35,28 +35,10 @@ unit! {
     /// Integer by construction. Distinct from `SamplePosition`, which is an `f64`
     /// *position* within a wave that may be fractional so interpolating readers can
     /// address between two integer sample indices.
-    pub struct Samples(usize): Display;
+    pub struct Samples(usize): Display, Counted, Saturating;
 }
 
 impl Samples {
-    /// No frames at all.
-    pub const ZERO: Samples = Samples(0);
-
-    /// Wraps a raw count already denominated in **frames**.
-    #[inline]
-    #[must_use]
-    pub const fn new(v: usize) -> Self {
-        Self(v)
-    }
-
-    /// Returns the raw **frame** count. Multiply by the channel width to reach
-    /// a sample index into an interleaved buffer.
-    #[inline]
-    #[must_use]
-    pub const fn get(self) -> usize {
-        self.0
-    }
-
     /// Returns the delay needed so a signal arriving at `self` lines up with
     /// one arriving at `target`.
     ///
@@ -123,29 +105,10 @@ impl Samples {
 
 // ── Operators ───────────────────────────────────────────────────────────────
 //
-// Written out rather than named as `unit!` abilities: a count adds, scales and
-// divides by saturating or truncating integer rules, which the float
-// abilities do not state.
+// `Counted` and `Saturating` give `ZERO`, `new`, `get` and the saturating `+`;
+// scaling and dividing by truncating integer rules are written out below.
 //
 // Deliberately absent: `Sub`. See the ledger in the tests below.
-
-/// Frame counts sum. Saturating: the only way to overflow a `usize` count is a
-/// corrupt input, and this runs during graph rebuild — clamping beats a panic
-/// next to the audio thread.
-impl core::ops::Add for Samples {
-    type Output = Self;
-    #[inline]
-    fn add(self, rhs: Self) -> Self {
-        Samples(self.0.saturating_add(rhs.0))
-    }
-}
-
-impl core::ops::AddAssign for Samples {
-    #[inline]
-    fn add_assign(&mut self, rhs: Self) {
-        self.0 = self.0.saturating_add(rhs.0);
-    }
-}
 
 /// A count scaled by a bare integer is a count — mip levels, channel strides.
 impl core::ops::Mul<usize> for Samples {
