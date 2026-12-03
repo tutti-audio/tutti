@@ -679,7 +679,10 @@ fn a_served_forks_wait_is_its_nodes_prepare_and_nothing_else() {
     };
     assert!(!fork.wait.armed(), "a realtime prepare does not arm it");
 
-    assert!(fork.calls.tell_render_mode(RenderMode::Offline));
+    assert!(tutti_plugin_types::OutOfProcessCalls::tell_render_mode(
+        &fork.calls,
+        RenderMode::Offline
+    ));
     assert!(
         !fork.wait.armed(),
         "telling the plugin offline is not the wait"
