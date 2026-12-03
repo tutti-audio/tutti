@@ -154,6 +154,27 @@ pub fn select<F: Format, S: Shell + ?Sized>(c: &mut S, editor: u32, notice: u32)
         .expect("the plugin takes its configuration");
 }
 
+/// Selects the plugin's controller table (the high nibble of the third byte of
+/// the mode word, bits 20 to 23), keeping the rest of the word, through the
+/// state like [`set_mode`]. A load that changes the selection raises the
+/// format's change notice.
+///
+/// # Panics
+///
+/// Panics when an assertion of the case fails.
+pub fn select_table<F: Format, S: Shell + ?Sized>(c: &mut S, table: u32) {
+    let state = c.save_project().expect("the plugin saves");
+    let mut blob = F::extract_blob(&state);
+    let at = MAGIC.len();
+    let mut word = [0u8; 4];
+    word.copy_from_slice(&blob[at..at + 4]);
+    let kept = u32::from_le_bytes(word) & !(0xF << 20);
+    blob[at..at + 4].copy_from_slice(&(kept | table << 20).to_le_bytes());
+    let patched = F::embed_blob(&state, &blob);
+    c.load_project(&patched)
+        .expect("the plugin takes its configuration");
+}
+
 /// Selects the plugin's tail behaviour (the fourth byte of the mode word),
 /// keeping the rest of the word, through the state like [`set_mode`].
 pub(crate) fn select_tail<F: Format, S: Shell + ?Sized>(c: &mut S, tail: u32) {

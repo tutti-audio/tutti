@@ -161,6 +161,37 @@ pub enum Bypass {
 /// 74 on channel 0 drives `level`.
 pub const MAPPED_CONTROLLER: u8 = 74;
 
+/// The controller the second table maps to `aux`, which a state selecting
+/// [`SECOND_TABLE_SELECTED`] makes the plugin declare in place of
+/// [`MAPPED_CONTROLLER`]'s entry.
+pub const SECOND_CONTROLLER: u8 = 71;
+
+/// What a format declares as a controller table.
+#[derive(Clone, Copy, Debug)]
+pub enum MidiTables {
+    /// None: CLAP and VST2 have no controller table.
+    Undeclared,
+    /// Two, which the plugin's state selects between: the first is what a
+    /// fresh plugin declares.
+    Declared {
+        /// The table of a fresh plugin.
+        first: &'static [MidiAssignment],
+        /// The table the state's table nibble selects.
+        second: &'static [MidiAssignment],
+    },
+}
+
+impl MidiTables {
+    /// The table a fresh plugin declares: empty where none is declared.
+    #[must_use]
+    pub const fn first(self) -> &'static [MidiAssignment] {
+        match self {
+            Self::Undeclared => &[],
+            Self::Declared { first, .. } => first,
+        }
+    }
+}
+
 /// The entry an app adds beside the plugin's own table, which the host's node
 /// translates for every format: Control Change 21 on channel 2 drives `aux`.
 pub const APP_ENTRY: MidiAssignment = MidiAssignment {
@@ -322,6 +353,9 @@ pub const NOTICE_ON_LOAD: u32 = 1;
 /// The notice behaviour that reports one gesture on `aux` per state load
 /// (`NOTICE_GESTURE_ON_LOAD`, third byte).
 pub const NOTICE_GESTURE_ON_LOAD: u32 = 2;
+/// The table nibble that selects the second controller table (the high nibble of
+/// the notice byte, bits 20 to 23 of the mode word).
+pub const SECOND_TABLE_SELECTED: u32 = 1;
 /// The tail behaviour that reports the formats' infinite marker (`TAIL_INFINITE`,
 /// fourth byte).
 pub const TAIL_INFINITE: u32 = 1;
@@ -494,9 +528,8 @@ pub struct Surface {
     /// The step information of `level`, `aux` and `tone`, which are continuous
     /// where the format says so at all (VST2 does not).
     pub continuous_steps: ParamSteps,
-    /// The controller table the plugin declares. Empty where the format has no
-    /// such table: CLAP and VST2.
-    pub assignments: &'static [MidiAssignment],
+    /// The controller tables the plugin declares.
+    pub midi_tables: MidiTables,
     /// What arming the plugin's own learn does.
     pub plugin_learn: PluginLearn,
     /// The names the plugin gives to MIDI keys, `(key, channel, name)`: the
@@ -599,14 +632,23 @@ const MODULE_GROUPS: [(&str, Option<&str>); 3] = [
     ("Voices/Oscillator/Filter", Some("Voices/Oscillator")),
 ];
 
-/// CC 74 on channel 0 drives `level`, on the channel the table says.
-const fn assignment(channel: Option<MidiChannel>) -> MidiAssignment {
+/// Control Change `controller` on channel 0 drives `param`.
+const fn assignment(controller: u8, param: Param) -> MidiAssignment {
     MidiAssignment {
-        channel,
-        source: MidiSource::ControlChange(U7::of(MAPPED_CONTROLLER)),
-        param: Param::Level.id(),
+        channel: Some(MidiChannel::of(0)),
+        source: MidiSource::ControlChange(U7::of(controller)),
+        param: param.id(),
     }
 }
+
+const FIRST_TABLE: [MidiAssignment; 1] = [assignment(MAPPED_CONTROLLER, Param::Level)];
+const SECOND_TABLE: [MidiAssignment; 1] = [assignment(SECOND_CONTROLLER, Param::Aux)];
+
+/// The two tables VST3 and AU declare.
+const DECLARED_TABLES: MidiTables = MidiTables::Declared {
+    first: &FIRST_TABLE,
+    second: &SECOND_TABLE,
+};
 
 /// CLAP: no editor in the plugin, no `clap.render` (so no render mode), a
 /// callback request.
@@ -627,7 +669,7 @@ pub const CLAP: Surface = Surface {
     overview: &[],
     mode_steps: ParamSteps::Enumerated(5),
     continuous_steps: ParamSteps::Continuous,
-    assignments: &[],
+    midi_tables: MidiTables::Undeclared,
     plugin_learn: PluginLearn::Refused,
     note_names: &DRUM_KEYS,
     groups: &MODULE_GROUPS,
@@ -659,7 +701,7 @@ pub const VST2: Surface = Surface {
     overview: &[],
     mode_steps: ParamSteps::Unknown,
     continuous_steps: ParamSteps::Unknown,
-    assignments: &[],
+    midi_tables: MidiTables::Undeclared,
     plugin_learn: PluginLearn::Refused,
     note_names: &DRUM_KEYS,
     groups: &[],
@@ -692,7 +734,7 @@ pub const VST3: Surface = Surface {
     overview: &[],
     mode_steps: ParamSteps::Enumerated(5),
     continuous_steps: ParamSteps::Continuous,
-    assignments: &[assignment(Some(MidiChannel::of(0)))],
+    midi_tables: DECLARED_TABLES,
     plugin_learn: PluginLearn::Refused,
     note_names: &DRUM_KEYS,
     groups: &UNIT_GROUPS,
@@ -725,7 +767,7 @@ pub const VST3_CPP: Surface = Surface {
     overview: &[],
     mode_steps: ParamSteps::Enumerated(5),
     continuous_steps: ParamSteps::Continuous,
-    assignments: &[assignment(Some(MidiChannel::of(0)))],
+    midi_tables: DECLARED_TABLES,
     plugin_learn: PluginLearn::MovesAux,
     note_names: &CPP_KEYS,
     groups: &UNIT_GROUPS,
@@ -761,7 +803,7 @@ pub const AU: Surface = Surface {
     overview: &[Param::Level, Param::Tone],
     mode_steps: ParamSteps::Enumerated(5),
     continuous_steps: ParamSteps::Continuous,
-    assignments: &[assignment(Some(MidiChannel::of(0)))],
+    midi_tables: DECLARED_TABLES,
     plugin_learn: PluginLearn::Refused,
     note_names: &[],
     groups: &[("Filter", None)],

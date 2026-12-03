@@ -40,7 +40,9 @@
 //!   `kAudioUnitProperty_PresentPreset` reads and selects one.
 //! - **No notice, no gesture, no editor**: the shell does not read the notice
 //!   byte as a report (AudioToolbox coalesces the changes of a gesture), and
-//!   offers no Cocoa view.
+//!   offers no Cocoa view. A `ClassInfo` load that changes the selected controller
+//!   table (core, "Controller tables") replaces the mapping table and calls every
+//!   listener of `kAudioUnitProperty_AllParameterMIDIMappings`.
 //!
 //! Every `extern "C"` entry runs under [`guard`]: a panic must not unwind into
 //! AudioToolbox.
@@ -77,10 +79,6 @@ pub const AU_ID: &str = "au.aumf.Tshp.Tutt";
 /// The parameters of `ParametersForOverview`: the unit's headline controls.
 const OVERVIEW: [u32; 2] = [core::LEVEL, core::TONE];
 
-/// The controller the unit's mapping table maps to `level`, Control Change on
-/// channel 0 (core, "VST3 controllers and flushes", as the VST3 shells map it).
-const MAPPED_CONTROLLER: u8 = 74;
-
 /// `kAudioUnitProperty_AllParameterMIDIMappings`, which `coreaudio-sys` does not
 /// export.
 const PROPERTY_ALL_PARAMETER_MIDI_MAPPINGS: u32 = 41;
@@ -108,18 +106,20 @@ struct MidiMapping {
 const _: () = assert!(std::mem::size_of::<MidiMapping>() == 32);
 
 impl MidiMapping {
-    /// The entry the unit declares: Control Change [`MAPPED_CONTROLLER`] on
-    /// channel 0 drives `level`.
-    fn declared() -> Self {
+    /// The entry the unit declares for the controller table the state selected
+    /// (core, "Controller tables"): Control Change on channel 0 drives the
+    /// table's parameter.
+    fn declared(core: &Core) -> Self {
+        let (controller, parameter_id) = core.midi_table();
         Self {
             scope: sys::kAudioUnitScope_Global,
             element: 0,
-            parameter_id: core::LEVEL,
+            parameter_id,
             flags: 0,
             sub_range_min: 0.0,
             sub_range_max: 0.0,
             status: 0xB0,
-            data1: MAPPED_CONTROLLER,
+            data1: controller,
             reserved: [0; 6],
         }
     }
@@ -299,6 +299,8 @@ struct Ctl {
     host: Option<HostCallbacks>,
     notify: [Option<(RenderProc, *mut c_void)>; MAX_NOTIFY],
     listeners: Vec<(u32, ListenerProc, *mut c_void)>,
+    /// The component instance the listeners are told of.
+    unit: sys::AudioUnit,
     buffers: Option<Buffers>,
     /// `kAudioUnitProperty_OfflineRender`: kept and read back, never acted on.
     offline: u32,
@@ -691,7 +693,7 @@ fn class_info(core: &Core) -> sys::CFPropertyListRef {
 
 /// Restores the core from a `ClassInfo` dictionary: its `data` entry is the
 /// blob, and an identity it carries must be ours.
-unsafe fn set_class_info(core: &Core, plist: sys::CFPropertyListRef) -> sys::OSStatus {
+unsafe fn set_class_info(i: &Instance, plist: sys::CFPropertyListRef) -> sys::OSStatus {
     if plist.is_null() {
         return ERR_INVALID_PROPERTY_VALUE;
     }
@@ -723,10 +725,28 @@ unsafe fn set_class_info(core: &Core, plist: sys::CFPropertyListRef) -> sys::OSS
             return ERR_INVALID_PROPERTY_VALUE;
         }
         let data = CFData::wrap_under_get_rule(data.cast());
-        match core.load(data.bytes()) {
-            Ok(()) => 0,
-            Err(core::BadState) => ERR_INVALID_PROPERTY_VALUE,
+        if i.core.load(data.bytes()).is_err() {
+            return ERR_INVALID_PROPERTY_VALUE;
         }
+        if i.core.take_table_change() {
+            let (unit, listeners) = {
+                let mut ctl = lock(&i.ctl);
+                ctl.mappings = vec![MidiMapping::declared(&i.core)];
+                let heard: Vec<_> = ctl
+                    .listeners
+                    .iter()
+                    .filter(|l| l.0 == PROPERTY_ALL_PARAMETER_MIDI_MAPPINGS)
+                    .copied()
+                    .collect();
+                (ctl.unit, heard)
+            };
+            for (id, proc_, ud) in listeners {
+                // SAFETY: a property listener the host registered, called as an
+                // AU calls one; no lock is held.
+                proc_(ud, unit, id, sys::kAudioUnitScope_Global, 0);
+            }
+        }
+        0
     }
 }
 
@@ -979,7 +999,7 @@ unsafe extern "C" fn set_property(
                         return ERR_INVALID_PROPERTY_VALUE;
                     };
                     drop(ctl);
-                    set_class_info(&i.core, plist)
+                    set_class_info(i, plist)
                 }
                 x if x == sys::kAudioUnitProperty_SetRenderCallback => {
                     let Some(cb) = read_property::<sys::AURenderCallbackStruct>(data, size) else {
@@ -1113,9 +1133,12 @@ unsafe extern "C" fn remove_listener_ud(
 // ------------------------------------------------------------ lifecycle
 
 unsafe extern "C" fn open(
-    _self: *mut c_void,
-    _instance: sys::AudioComponentInstance,
+    self_: *mut c_void,
+    instance: sys::AudioComponentInstance,
 ) -> sys::OSStatus {
+    // SAFETY: AudioToolbox's own `self`.
+    let i = unsafe { inst(self_) };
+    lock(&i.ctl).unit = instance;
     0
 }
 
@@ -1827,6 +1850,7 @@ unsafe extern "C" fn lookup(selector: i16) -> Method {
 pub unsafe extern "C" fn TuttiSharedAuFactory(
     _desc: *const sys::AudioComponentDescription,
 ) -> *mut PlugInInterface {
+    let core = Arc::new(Core::new());
     let instance = Box::new(Instance {
         interface: PlugInInterface {
             open: Some(open),
@@ -1834,7 +1858,7 @@ pub unsafe extern "C" fn TuttiSharedAuFactory(
             lookup: Some(lookup),
             reserved: std::ptr::null_mut(),
         },
-        core: Arc::new(Core::new()),
+        core: Arc::clone(&core),
         dsp: Mutex::new(Dsp::default()),
         ctl: Mutex::new(Ctl {
             // What AudioToolbox's own units start at; the host writes both
@@ -1846,9 +1870,10 @@ pub unsafe extern "C" fn TuttiSharedAuFactory(
             host: None,
             notify: [None; MAX_NOTIFY],
             listeners: Vec::new(),
+            unit: std::ptr::null_mut(),
             buffers: None,
             offline: 0,
-            mappings: vec![MidiMapping::declared()],
+            mappings: vec![MidiMapping::declared(&core)],
         }),
         names: [
             CFString::new("Shared Plugin Main Input"),

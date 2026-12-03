@@ -28,8 +28,12 @@ use tutti_fixtures::midi;
 use tutti_ump::U7;
 
 mod requires_process;
+mod table_change;
 pub use requires_process::{
     a_requires_process_write_is_stated_pending_until_a_block, assert_requires_process_write,
+};
+pub use table_change::{
+    a_changed_controller_table_reaches_the_app_unasked, table_changes_reach_the_app,
 };
 
 fn read<C: Control + ?Sized>(c: &C, param: Param) -> Option<f64> {
@@ -694,7 +698,12 @@ pub fn the_plugins_declared_tables_are_listed<F: Format>() {
 /// Panics when a table differs.
 pub fn assert_tables<F: Format>(wiring: &PluginWiring, when: &str) {
     let spec = F::SURFACE;
-    assert_eq!(wiring.assignments, spec.assignments, "{}: {when}", F::NAME);
+    assert_eq!(
+        wiring.assignments,
+        spec.midi_tables.first(),
+        "{}: {when}",
+        F::NAME
+    );
     let keys: Vec<_> = wiring
         .note_names
         .iter()
