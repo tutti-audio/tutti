@@ -77,7 +77,7 @@ use tutti_buffers::FloatWidth;
 use tutti_plugin_types::MAX_BLOCK_CHANNELS;
 use tutti_plugin_types::{BusChannels, ChannelLayout};
 use tutti_plugin_types::{IpcError, IpcResult, SlabAccessError, SlabLayoutError};
-use tutti_rt::SampleWord;
+use tutti_rt::RingFloat;
 
 use tutti_plugin_ipc_ffi::{
     Direction, MappingWriter, RING_SLOTS, SLAB_HEADER_BYTES, SampleRangeError, SharedMapping,
@@ -189,7 +189,7 @@ impl AudioSlab {
     /// # Errors
     ///
     /// Returns an error if `channel` is out of range.
-    pub fn read_input_into<T: SampleWord>(
+    pub fn read_input_into<T: RingFloat>(
         &self,
         seq: u64,
         channel: usize,
@@ -208,7 +208,7 @@ impl AudioSlab {
     /// # Errors
     ///
     /// Returns an error if `channel` is out of range.
-    pub fn read_output_into<T: SampleWord>(
+    pub fn read_output_into<T: RingFloat>(
         &self,
         seq: u64,
         channel: usize,
@@ -253,7 +253,7 @@ impl AudioSlab {
     // ---- Internal helpers ----
 
     /// Only [`SlabWriter`] calls this, with the mapping's one writer.
-    fn write_region<T: SampleWord>(
+    fn write_region<T: RingFloat>(
         &self,
         writer: &mut MappingWriter,
         open: &mut Option<u64>,
@@ -279,7 +279,7 @@ impl AudioSlab {
     /// that still does. The writer marks a slot busy before it rewrites it, so
     /// a copy overtaken by a later block, whether the peer finished it or is
     /// still mid-write, fails the recheck.
-    fn read_region<T: SampleWord>(
+    fn read_region<T: RingFloat>(
         &self,
         direction: Direction,
         seq: u64,
@@ -307,7 +307,7 @@ impl AudioSlab {
     /// The sample type a caller names must be the width the slab was laid out
     /// at: the layout's stride is in that width's bytes, so a wider type would
     /// write past its channel and a narrower one would read the wrong samples.
-    fn check_width<T: SampleWord>(&self) -> Result<(), SlabAccessError> {
+    fn check_width<T: RingFloat>(&self) -> Result<(), SlabAccessError> {
         if T::WIDTH != self.layout.format {
             return Err(SlabAccessError::SampleWidth);
         }
@@ -405,7 +405,7 @@ impl SlabWriter {
     ///
     /// Returns an error if `channel` is out of range, `data` is longer than the
     /// channel's capacity, or `T` is not the slab's sample width.
-    pub fn write<T: SampleWord>(
+    pub fn write<T: RingFloat>(
         &mut self,
         seq: u64,
         channel: usize,

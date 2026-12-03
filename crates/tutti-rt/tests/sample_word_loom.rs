@@ -17,18 +17,18 @@
 
 use loom::sync::Arc;
 use loom::thread;
-use tutti_rt::{BlockSeq, SampleWord, load_samples, store_samples};
+use tutti_rt::{BlockSeq, RingFloat, load_samples, store_samples};
 
 const SLOTS: usize = 2;
 const WORDS: usize = 3;
 
-struct Region<T: SampleWord> {
+struct Region<T: RingFloat> {
     seq: [BlockSeq; SLOTS],
-    cells: [[T::Word; WORDS]; SLOTS],
+    cells: [[T::Atom; WORDS]; SLOTS],
 }
 
-impl<T: SampleWord> Region<T> {
-    fn new(word: fn() -> T::Word) -> Arc<Self> {
+impl<T: RingFloat> Region<T> {
+    fn new(word: fn() -> T::Atom) -> Arc<Self> {
         Arc::new(Self {
             seq: std::array::from_fn(|_| BlockSeq::new()),
             cells: std::array::from_fn(|_| std::array::from_fn(|_| word())),
@@ -60,7 +60,7 @@ impl<T: SampleWord> Region<T> {
 /// block 1: an accepted read is block 1's samples, never one of each block. Needs
 /// `begin`'s `Release` fence and `recheck`'s `Acquire` fence; and, if the copy
 /// split a sample across two accesses, a sample could be half of each.
-fn a_lapped_reader_never_accepts_a_torn_run<T: SampleWord>(word: fn() -> T::Word) {
+fn a_lapped_reader_never_accepts_a_torn_run<T: RingFloat>(word: fn() -> T::Atom) {
     loom::model(move || {
         let region = Region::<T>::new(word);
         let writer = {

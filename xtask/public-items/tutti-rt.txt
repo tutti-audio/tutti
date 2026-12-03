@@ -233,8 +233,8 @@ fn ring::plain::RingWriter::push_iter
 fn ring::plain::RingWriter::push_slice
 fn ring::plain::RingWriter::vacant
 fn ring::plain::ring
-fn sample_word::load_samples
-fn sample_word::store_samples
+fn sample_copy::load_samples
+fn sample_copy::store_samples
 fn scope::ControlDrop::new
 fn scope::RtScope::check_outside
 fn scope::RtScope::enter
@@ -405,5 +405,3 @@ trait pos_ring::RingFloat
 trait pos_ring::RingSample
 trait pos_ring::sealed::Sealed
 trait reclaim::Reclaim
-trait sample_word::SampleWord
-trait sample_word::sealed::Sealed
