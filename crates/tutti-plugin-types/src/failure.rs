@@ -1,7 +1,7 @@
 //! [`PluginFailure`], why a hosted plugin is dead or is being replaced.
 //!
 //! The bridge latches one at the site that notices a death, and the same value
-//! reaches every reader: `Health::crash_cause`, `PluginInvalidation::Crashed`,
+//! reaches every reader: the handle's `crash_cause`, `PluginInvalidation::Crashed`,
 //! the host's `PluginStatus::Dead`, and the session's `PluginChange::Died`
 //! and (inside its `ReloadCause`) `Reloading` and `GaveUp`. It holds only what a
 //! backend or the host latches; why a *replacement* failed is the session's

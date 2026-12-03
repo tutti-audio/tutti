@@ -4,13 +4,13 @@
 //! The plugin is `tutti_plugin_types::fake`'s; the translation is the node's
 //! control side, which the fake's controls carry.
 
-use super::plugin_params::Fake;
-use super::{await_tasks, host};
+use super::plugin_params::declaring;
+use super::{await_tasks, host, load_fake};
 
 use crate::{MidiMap, PluginParamRefusal, Session, SetRefusal, ValueError, ValueErrorKind};
 use tutti_graph::{ForkByClone, NodeKey};
 use tutti_nodes::testing::Const;
-use tutti_plugin_host::{MidiTranslation, PluginHandle};
+use tutti_plugin_host::MidiTranslation;
 use tutti_plugin_types::fake::FakePlugin;
 use tutti_plugin_types::{MidiAssignment, MidiSource};
 use tutti_ump::{MidiChannel, U7};
@@ -47,19 +47,13 @@ fn hosting_reporting() -> (
     tutti_plugin_host::InvalidateSink,
 ) {
     let invalidate = tutti_plugin_host::InvalidateSink::new();
-    let (fake, loaded) = FakePlugin::new();
-    let handle = PluginHandle::in_process(
-        Fake::routed(loaded),
-        tutti_plugin_types::PluginDescriptor::new("", tutti_plugin_types::PluginClass::Unknown),
-        Default::default(),
-        Default::default(),
-    )
-    .invalidate_sink(invalidate.clone());
+    let (fake, loaded) = declaring();
     let mut s = Session::builder()
         .sample_rate(SampleRate::DEFAULT)
         .block_dates(crate::BlockDates::Frames)
         .build()
         .expect("an offline session builds");
+    let handle = load_fake(&s, &loaded).invalidate_sink(invalidate.clone());
     let node = s.graph().add(ForkByClone(Const::mono(0.0)));
     host(
         &mut s,
@@ -187,13 +181,8 @@ fn a_swap_gives_the_incoming_translation_the_held_map_once() {
     s.set(target.to(MidiMap::new(app_map()))).unwrap();
     let outgoing = translation(&s, node);
 
-    let (_incoming_fake, loaded) = FakePlugin::new();
-    let incoming_handle = PluginHandle::in_process(
-        Fake::routed(loaded),
-        tutti_plugin_types::PluginDescriptor::new("", tutti_plugin_types::PluginClass::Unknown),
-        Default::default(),
-        Default::default(),
-    );
+    let (_incoming_fake, loaded) = declaring();
+    let incoming_handle = load_fake(&s, &loaded);
     let (controls, _) = tutti_plugin_host::PluginControls::new(
         tutti_units::Samples::new(0),
         tutti_plugin_types::PluginTail::default(),

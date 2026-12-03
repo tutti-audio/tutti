@@ -21,7 +21,7 @@ use tutti_units::{Blocks, Calls, Chunks};
 pub const MAX_CHUNK: usize = 4096;
 
 /// What the audio path has made of the chunks it sent a plugin, ever
-/// (`Health::block_counts`).
+/// (the handle's `block_counts`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct PipelineCounts {
     /// Chunks it gave up waiting for.

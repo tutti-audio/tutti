@@ -221,146 +221,140 @@ fn mirrored(site: OwnBypass, mirror: &PluginParamValues) -> Option<bool> {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use std::sync::Arc;
-    use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::SeqCst};
-
-    use tutti_plugin_host::{ParameterChangeSink, PluginHandle, PluginParamValues};
-    use tutti_plugin_types::{
-        Health, InProcessCalls, MainThreadCalls, OwnBypass, ParamAskError, ParamFlags,
-        ParamWriteError, ParameterCalls, ParameterInfo, PluginWiring, bypass_value, is_bypassed,
-    };
-    use tutti_units::Normalized;
-    use tutti_units::ParamId;
-
     use tutti_graph::NodeMode;
+    use tutti_plugin::testing::{Knobs, Threads, rig as mock_rig, served, served_handle};
+    use tutti_plugin_host::{PluginHandle, PluginParamValues};
+    use tutti_plugin_ipc::Ipc;
+    use tutti_plugin_types::{OwnBypass, ParamFlags, ParamWriteError, ParameterInfo, bypass_value};
+    use tutti_units::{Normalized, ParamId};
 
-    use super::{BypassSync, Setting};
+    use super::{BypassSync, Setting, Standing};
 
     pub(crate) const ID: ParamId = ParamId::new(5);
+    /// A parameter of the plugin that is not its bypass: what a test writes to
+    /// find out whether the host's table of the plugin's parameters is there.
+    const PROBE: ParamId = ParamId::new(9);
 
-    /// A plugin that holds a bypass; it takes a write only if it `accepts`, and
-    /// the write reaches it only if the link `delivers`.
-    pub(crate) struct Plugin {
-        pub(crate) held: AtomicBool,
-        pub(crate) accepts: AtomicBool,
-        pub(crate) delivers: AtomicBool,
-        /// The write policy refuses the bypass parameter.
-        pub(crate) refuses: AtomicBool,
-        /// The plugin answers a read of its bypass.
-        pub(crate) readable: AtomicBool,
-        /// Writes of the bypass the session attempted, refused or not.
-        pub(crate) attempts: AtomicU32,
-        pub(crate) writes: AtomicU32,
+    /// A plugin served by the mock `plugin-server` that lists a bypass
+    /// parameter, with the knobs of its server. The server's threads live as
+    /// long as this does.
+    pub(crate) struct Plug {
+        pub(crate) knobs: Knobs,
+        _ipc: Ipc,
+        _threads: Threads,
     }
 
-    impl Plugin {
-        /// The plugin's bypass value, `None` when it answers no read.
-        fn read(&self) -> Option<Normalized> {
-            self.readable
-                .load(SeqCst)
-                .then(|| bypass_value(self.held.load(SeqCst)))
+    fn bypass_info() -> ParameterInfo {
+        ParameterInfo::new(ID, "bypass").with_flags(ParamFlags::BYPASS, ParamFlags::BYPASS)
+    }
+
+    fn probe_info() -> ParameterInfo {
+        ParameterInfo::new(PROBE, "probe")
+    }
+
+    /// Polls until `seen`: a hang guard of a minute, not a speed claim.
+    fn until(what: &str, mut seen: impl FnMut() -> bool) {
+        let guard = tutti_platform::Instant::now() + std::time::Duration::from_secs(60);
+        while !seen() {
+            assert!(
+                tutti_platform::Instant::now() < guard,
+                "never happened: {what}"
+            );
+            std::thread::yield_now();
         }
     }
 
-    impl ParameterCalls for Plugin {
-        tutti_plugin_types::no_parameter_rows!(edit, plain, normalized, text, from_text);
-
-        fn parameter_descriptors(
-            &self,
-        ) -> tutti_plugin_types::Answer<Result<Vec<ParameterInfo>, ParamAskError>> {
-            tutti_plugin_types::Answer::ready(Ok(vec![
-                ParameterInfo::new(ID, "bypass").with_flags(ParamFlags::BYPASS, ParamFlags::BYPASS),
-            ]))
-        }
-        fn parameter_value(
-            &self,
-            _id: ParamId,
-        ) -> tutti_plugin_types::Answer<Result<tutti_plugin_types::PluginValue, ParamAskError>>
-        {
-            tutti_plugin_types::Answer::ready(
-                self.read()
-                    .map(tutti_plugin_types::PluginValue::new)
-                    .ok_or(ParamAskError::Unsupported),
-            )
+    impl Plug {
+        /// The plugin's own bypass moved behind the host's back: what a read of
+        /// it answers from now on.
+        pub(crate) fn hold(&self, bypassed: bool) {
+            let mut held = self.knobs.held.lock();
+            held.retain(|(id, _)| *id != ID);
+            held.push((ID, bypass_value(bypassed).get()));
         }
 
-        /// Every write of the bypass is an attempt, and is refused by the write
-        /// policy, lost on the link, or taken.
-        fn set_parameter_value(
-            &self,
-            id: ParamId,
-            value: Normalized,
-        ) -> Result<(), ParamWriteError> {
-            self.attempts.fetch_add(1, SeqCst);
-            if self.refuses.load(SeqCst) {
-                return Err(ParamWriteError::ReadOnly(id));
-            }
-            if !self.delivers.load(SeqCst) {
-                return Err(ParamWriteError::Lost(id));
-            }
-            self.writes.fetch_add(1, SeqCst);
-            if self.accepts.load(SeqCst) {
-                self.held.store(is_bypassed(value), SeqCst);
-            }
-            Ok(())
+        /// The link stops delivering: the server says its parameters changed and
+        /// does not answer for the list, so a write is unanswered until it does.
+        pub(crate) fn drop_link(&self, handle: &PluginHandle) {
+            self.knobs
+                .answering_list
+                .store(false, std::sync::atomic::Ordering::SeqCst);
+            self.knobs.announce_titles();
+            until("the host's table of the parameters is read again", || {
+                matches!(
+                    handle.send_parameter(PROBE, Normalized::of(0.5)),
+                    Err(ParamWriteError::Unanswered(_))
+                )
+            });
+        }
+
+        /// The link delivers again: the server answers for the list.
+        pub(crate) fn restore_link(&self, handle: &PluginHandle) {
+            self.knobs
+                .answering_list
+                .store(true, std::sync::atomic::Ordering::SeqCst);
+            until("the host has its table of the parameters again", || {
+                handle.send_parameter(PROBE, Normalized::of(0.5)).is_ok()
+            });
+        }
+
+        /// The plugin stops listing its bypass: the write of it is refused by
+        /// name from now on.
+        pub(crate) fn refuse(&self, handle: &PluginHandle) {
+            *self.knobs.listed.lock() = vec![probe_info()];
+            self.knobs.announce_titles();
+            until("the host's table no longer holds the bypass", || {
+                matches!(
+                    handle.send_parameter(ID, Normalized::of(0.5)),
+                    Err(ParamWriteError::Undeclared(_))
+                )
+            });
+        }
+
+        /// The plugin lists its bypass again: a write of it is taken.
+        pub(crate) fn accept(&self, handle: &PluginHandle) {
+            *self.knobs.listed.lock() = vec![bypass_info(), probe_info()];
+            self.knobs.announce_titles();
+            until("the host's table holds the bypass again", || {
+                handle.send_parameter(ID, Normalized::of(0.5)).is_ok()
+            });
         }
     }
 
-    impl InProcessCalls for Plugin {
-        tutti_plugin_types::no_parameter_rows!(property_bypass, render_mode);
-
-        /// The way an in-process backend reads it: the plugin's own value, at
-        /// once.
-        fn bypassed(&self, _site: OwnBypass) -> Option<bool> {
-            self.read().map(is_bypassed)
-        }
+    /// A handle over a served plugin that holds a bypass parameter and takes a
+    /// write of it, with the mirror of its parameters read.
+    pub(crate) fn rig() -> (PluginHandle, Plug, PluginParamValues) {
+        build(false)
     }
 
-    impl tutti_plugin_types::StateCalls for Plugin {
-        tutti_plugin_types::no_state_rows!(save, load, preset);
+    /// [`rig`] whose plugin then stops listing its bypass, so the write of it is
+    /// refused by name, with the mirror read before it did.
+    pub(crate) fn refusing_rig() -> (PluginHandle, Plug, PluginParamValues) {
+        build(true)
     }
 
-    impl MainThreadCalls for Plugin {
-        tutti_plugin_types::main_calls_via!(none);
-    }
-
-    impl Health for Plugin {
-        tutti_plugin_types::healthy_rows!();
-    }
-
-    /// A handle over a plugin that holds a bypass, in process or out of process, with the
-    /// mirror of its parameters read.
-    pub(crate) fn rig(served: bool) -> (PluginHandle, Arc<Plugin>, PluginParamValues) {
-        let plugin = Arc::new(Plugin {
-            held: false.into(),
-            accepts: true.into(),
-            delivers: true.into(),
-            refuses: false.into(),
-            readable: true.into(),
-            attempts: 0.into(),
-            writes: 0.into(),
-        });
-        let loaded = PluginWiring {
-            own_bypass: Some(OwnBypass::Parameter(ID)),
-            ..PluginWiring::default()
+    fn build(refusing: bool) -> (PluginHandle, Plug, PluginParamValues) {
+        let mut mock = mock_rig();
+        mock.loaded.own_bypass = Some(OwnBypass::Parameter(ID));
+        *mock.knobs.listed.lock() = vec![bypass_info(), probe_info()];
+        let knobs = mock.knobs.clone();
+        let (ipc, _record, threads) = served(mock);
+        let handle = served_handle(&ipc);
+        let plug = Plug {
+            knobs,
+            _ipc: ipc,
+            _threads: threads,
         };
-        let handle = PluginHandle::in_process(
-            plugin.clone(),
-            tutti_plugin_types::PluginDescriptor::new("", tutti_plugin_types::PluginClass::Unknown),
-            loaded,
-            ParameterChangeSink::default(),
-        );
-        let handle = if served {
-            handle.with_server_pid(1234)
-        } else {
-            handle
-        };
+        plug.hold(false);
         let (mut mirror, read) = PluginParamValues::start(&handle);
         mirror.land(
             futures_lite::future::block_on(std::future::IntoFuture::into_future(read))
-                .expect("the fake answers"),
+                .expect("the mock answers"),
         );
-        (handle, plugin, mirror)
+        if refusing {
+            plug.refuse(&handle);
+        }
+        (handle, plug, mirror)
     }
 
     /// **A served plugin's bypass is read from its mirrored parameter**: a plugin
@@ -368,124 +362,158 @@ pub(crate) mod tests {
     /// read of the plugin.
     #[test]
     fn a_served_plugins_bypass_is_read_from_its_mirror() {
-        let (handle, plugin, _) = rig(true);
+        let (handle, plug, _) = rig();
         for bypassed in [true, false] {
-            plugin.held.store(bypassed, SeqCst);
+            plug.hold(bypassed);
             // A mirror started after the plugin changed reads its value.
             let (mut mirror, read) = PluginParamValues::start(&handle);
             mirror.land(
                 futures_lite::future::block_on(std::future::IntoFuture::into_future(read))
-                    .expect("the fake answers"),
+                    .expect("the mock answers"),
             );
             assert_eq!(super::held(&handle, &mirror), Some(bypassed));
         }
     }
 
-    /// **A write the plugin ignores is retried with a growing wait and counted
-    /// once; the count starts again after it takes.** Ticks 0, 2 and 5 write
-    /// (1, 2, then 4 ticks of wait), the count stays 1; then the plugin accepts,
-    /// a write confirms, and a bypass moved off afterwards is a second episode.
+    /// **A write the link drops is written again, backing off, and counted
+    /// once; the count stays one after the write gets through.** The link
+    /// delivers nothing: the retries back off and one episode counts for all
+    /// of them. Once it delivers, the write goes through and the mirror holds the
+    /// node's mode.
     #[test]
-    fn an_ignored_write_is_retried_with_backoff_and_counted_once() {
-        let (handle, plugin, mirror) = rig(false);
-        plugin.accepts.store(false, SeqCst);
-        let mut sync = BypassSync::default();
-        let mut written_at = Vec::new();
-        for tick in 0..8 {
-            let before = plugin.writes.load(SeqCst);
-            sync.reconcile(&handle, &mirror, NodeMode::Bypassed);
-            if plugin.writes.load(SeqCst) > before {
-                written_at.push(tick);
-            }
-        }
-        assert_eq!(written_at, [0, 2, 5]);
-        assert_eq!(sync.unapplied(), 1, "one episode");
-
-        plugin.accepts.store(true, SeqCst);
-        for _ in 0..40 {
-            sync.reconcile(&handle, &mirror, NodeMode::Bypassed);
-        }
-        assert_eq!(handle.bypassed(), Some(true), "the plugin took the write");
-        assert_eq!(sync.unapplied(), 1, "still the one episode");
-
-        plugin.held.store(false, SeqCst);
-        for _ in 0..40 {
-            sync.reconcile(&handle, &mirror, NodeMode::Bypassed);
-        }
-        assert_eq!(handle.bypassed(), Some(true), "moved off, written again");
-        assert_eq!(sync.unapplied(), 2, "a second episode");
-    }
-
-    /// **A write the write policy refuses is attempted once, however many ticks
-    /// follow, and again only when the mode changes.** The plugin holds
-    /// processing and refuses to be bypassed: one attempt after 80 ticks, one
-    /// episode, nothing written; the next mode is attempted at once.
-    #[test]
-    fn a_refused_write_is_attempted_once_until_the_mode_changes() {
-        let (handle, plugin, mirror) = rig(false);
-        plugin.refuses.store(true, SeqCst);
+    fn a_dropped_served_write_is_retried_and_counted_once() {
+        let (handle, plug, mirror) = rig();
+        plug.drop_link(&handle);
         let mut sync = BypassSync::default();
         sync.assert_mode(&handle, &mirror, NodeMode::Bypassed);
+        assert_eq!(sync.standing, Standing::Lost, "the write was dropped");
+        assert_eq!(sync.unapplied(), 0, "nothing is counted before a tick");
+        for _ in 0..12 {
+            sync.reconcile(&handle, &mirror, NodeMode::Bypassed);
+        }
+        assert_eq!(sync.unapplied(), 1, "one episode for all the retries");
+        assert_eq!(sync.standing, Standing::Lost, "still nothing arrived");
+
+        plug.restore_link(&handle);
+        for _ in 0..40 {
+            sync.reconcile(&handle, &mirror, NodeMode::Bypassed);
+        }
+        assert_eq!(sync.standing, Standing::Open, "the retry arrived");
+        assert_eq!(super::held(&handle, &mirror), Some(true));
+        assert_eq!(sync.unapplied(), 1);
+    }
+
+    /// **A write the plugin refuses by name is not retried, however many ticks
+    /// follow, and is attempted again only when the mode changes.** The plugin
+    /// holds processing and lists no bypass: after 80 ticks the refusal still
+    /// stands for the mode it was made for, with one episode; the mode it already
+    /// holds needs no write; and once the plugin takes the write, the next mode
+    /// is attempted at once.
+    #[test]
+    fn a_refused_write_is_not_retried_until_the_mode_changes() {
+        let (handle, plug, mirror) = refusing_rig();
+        let mut sync = BypassSync::default();
+        sync.assert_mode(&handle, &mirror, NodeMode::Bypassed);
+        let refused = Standing::Refused {
+            setting: Setting::Bypassed,
+        };
+        assert_eq!(sync.standing, refused);
         for _ in 0..80 {
             sync.reconcile(&handle, &mirror, NodeMode::Bypassed);
         }
-        assert_eq!(plugin.attempts.load(SeqCst), 1, "no retry");
+        assert_eq!(sync.standing, refused, "no retry");
         assert_eq!(sync.unapplied(), 1, "one episode");
-        assert_eq!(plugin.writes.load(SeqCst), 0, "nothing arrived");
 
         sync.reconcile(&handle, &mirror, NodeMode::Active);
         assert_eq!(
-            plugin.attempts.load(SeqCst),
-            1,
+            sync.standing,
+            Standing::Open,
             "the plugin holds processing: the new mode needs no write"
         );
-        plugin.refuses.store(false, SeqCst);
+        plug.accept(&handle);
         sync.assert_mode(&handle, &mirror, NodeMode::Bypassed);
-        assert_eq!(plugin.attempts.load(SeqCst), 2, "a mode asked for again");
-        assert!(plugin.held.load(SeqCst), "and taken");
+        assert_eq!(
+            sync.standing,
+            Standing::Open,
+            "a mode asked for again, and taken"
+        );
+        assert_eq!(super::held(&handle, &mirror), Some(true));
     }
 
     /// **A refusal counts when the plugin's bypass cannot be read.** The
-    /// plugin answers no read, so the refusal is not known to be harmless.
+    /// plugin lists no bypass parameter, so its bypass reads nothing and the
+    /// refusal is not known to be harmless.
     #[test]
     fn a_refusal_of_an_unreadable_bypass_counts_one_episode() {
-        let (handle, plugin, mirror) = rig(false);
-        plugin.refuses.store(true, SeqCst);
-        plugin.readable.store(false, SeqCst);
+        let (handle, _plug, mirror) = {
+            let mut mock = mock_rig();
+            mock.loaded.own_bypass = Some(OwnBypass::Parameter(ID));
+            *mock.knobs.listed.lock() = vec![probe_info()];
+            let knobs = mock.knobs.clone();
+            let (ipc, _record, threads) = served(mock);
+            let handle = served_handle(&ipc);
+            let (mut mirror, read) = PluginParamValues::start(&handle);
+            mirror.land(
+                futures_lite::future::block_on(std::future::IntoFuture::into_future(read))
+                    .expect("the mock answers"),
+            );
+            (
+                handle,
+                Plug {
+                    knobs,
+                    _ipc: ipc,
+                    _threads: threads,
+                },
+                mirror,
+            )
+        };
         let mut sync = BypassSync::default();
         sync.assert_mode(&handle, &mirror, NodeMode::Active);
         for _ in 0..10 {
             sync.reconcile(&handle, &mirror, NodeMode::Active);
         }
-        assert_eq!(plugin.attempts.load(SeqCst), 1);
         assert_eq!(sync.unapplied(), 1, "it cannot be read, so it is counted");
     }
 
     /// **Lifting a refusal that `reconcile` itself met compares on that tick.**
-    /// The ignored writes back the retries off; the refusal then arrives from
+    /// The link's drops back the retries off; the refusal then arrives from
     /// `reconcile`'s own send and leaves a long wait, and the node's next mode
     /// is attempted on the same tick instead of after it.
     #[test]
     fn a_lifted_refusal_from_reconcile_is_compared_on_the_same_tick() {
-        let (handle, plugin, mirror) = rig(false);
-        plugin.accepts.store(false, SeqCst);
+        let (handle, plug, mirror) = rig();
+        plug.drop_link(&handle);
         let mut sync = BypassSync::default();
-        while plugin.writes.load(SeqCst) < 3 {
+        for _ in 0..12 {
             sync.reconcile(&handle, &mirror, NodeMode::Bypassed);
         }
-        plugin.refuses.store(true, SeqCst);
-        let before = plugin.attempts.load(SeqCst);
-        while plugin.attempts.load(SeqCst) == before {
+        assert_eq!(sync.standing, Standing::Lost);
+        // The plugin stops listing its bypass while the link is down, and the
+        // link returns: the next send is refused by name.
+        *plug.knobs.listed.lock() = vec![probe_info()];
+        plug.restore_link(&handle);
+        let refused = Standing::Refused {
+            setting: Setting::Bypassed,
+        };
+        for _ in 0..40 {
+            if sync.standing == refused {
+                break;
+            }
             sync.reconcile(&handle, &mirror, NodeMode::Bypassed);
         }
-        let refused_at = plugin.attempts.load(SeqCst);
+        assert_eq!(
+            sync.standing, refused,
+            "the refusal came from reconcile's send"
+        );
         // The plugin's bypass is moved on behind the host's back: processing
         // now differs from what it holds.
-        plugin.held.store(true, SeqCst);
+        mirror.report(ID, bypass_value(true));
         sync.reconcile(&handle, &mirror, NodeMode::Active);
         assert_eq!(
-            plugin.attempts.load(SeqCst),
-            refused_at + 1,
+            sync.standing,
+            Standing::Refused {
+                setting: Setting::Processing
+            },
             "attempted on the tick that lifted the refusal"
         );
     }
@@ -493,13 +521,16 @@ pub(crate) mod tests {
     /// **Muted lets the plugin process: after Bypassed, it writes processing.**
     #[test]
     fn muted_writes_the_plugin_processing() {
-        let (handle, plugin, mirror) = rig(false);
+        let (handle, _plug, mirror) = rig();
         let mut sync = BypassSync::default();
         sync.assert_mode(&handle, &mirror, NodeMode::Bypassed);
-        assert_eq!(handle.bypassed(), Some(true));
+        assert_eq!(super::held(&handle, &mirror), Some(true));
         sync.assert_mode(&handle, &mirror, NodeMode::Muted);
-        assert_eq!(handle.bypassed(), Some(false), "a muted node's plugin runs");
-        assert_eq!(plugin.writes.load(SeqCst), 2);
+        assert_eq!(
+            super::held(&handle, &mirror),
+            Some(false),
+            "a muted node's plugin runs"
+        );
     }
 
     /// **Only a bypassed node bypasses its plugin.**
@@ -514,67 +545,36 @@ pub(crate) mod tests {
     /// enters holding processing and refuses to be written processing.
     #[test]
     fn a_refusal_at_the_held_value_counts_no_episode() {
-        let (handle, plugin, mirror) = rig(false);
-        plugin.refuses.store(true, SeqCst);
+        let (handle, _plug, mirror) = refusing_rig();
         let mut sync = BypassSync::default();
         sync.assert_mode(&handle, &mirror, NodeMode::Active);
         for _ in 0..10 {
             sync.reconcile(&handle, &mirror, NodeMode::Active);
         }
-        assert_eq!(plugin.attempts.load(SeqCst), 1);
         assert_eq!(sync.unapplied(), 0, "it holds what the node wants");
     }
 
     /// **A refusal counts once per refused mode.** Bypassed is refused; the
-    /// plugin's bypass is then moved to on behind the host's back, so Active is
-    /// refused while it holds the other value and counts again; moved off again,
-    /// Bypassed is refused and counts a third time.
+    /// plugin's bypass is then reported moved to on, so Active is refused while
+    /// it holds the other value and counts again; reported off again, Bypassed is
+    /// refused and counts a third time.
     #[test]
     fn a_refusal_of_a_later_mode_counts_again() {
-        let (handle, plugin, mirror) = rig(false);
-        plugin.refuses.store(true, SeqCst);
+        let (handle, _plug, mirror) = refusing_rig();
         let mut sync = BypassSync::default();
         sync.assert_mode(&handle, &mirror, NodeMode::Bypassed);
         assert_eq!(sync.unapplied(), 1);
-        // The plugin is moved to bypassed behind the host's back; Active is now
-        // refused while it holds the other value.
-        plugin.held.store(true, SeqCst);
+        // The plugin reports its bypass on; Active is now refused while it
+        // holds the other value.
+        mirror.report(ID, bypass_value(true));
         sync.assert_mode(&handle, &mirror, NodeMode::Active);
         assert_eq!(sync.unapplied(), 2, "the second refused mode");
-        plugin.held.store(false, SeqCst);
+        mirror.report(ID, bypass_value(false));
         sync.assert_mode(&handle, &mirror, NodeMode::Bypassed);
         for _ in 0..40 {
             sync.reconcile(&handle, &mirror, NodeMode::Bypassed);
         }
         assert_eq!(sync.unapplied(), 3, "and the third");
-        assert_eq!(plugin.attempts.load(SeqCst), 3, "one attempt each");
-    }
-
-    /// **An out-of-process write the link drops is written again and counted once, with
-    /// no read to tell.** The mirror is not told of a write that was not
-    /// delivered, so it cannot claim the node's mode; the retries back off, and
-    /// the write that gets through is the last.
-    #[test]
-    fn a_dropped_served_write_is_retried_and_counted_once() {
-        let (handle, plugin, mirror) = rig(true);
-        plugin.delivers.store(false, SeqCst);
-        let mut sync = BypassSync::default();
-        sync.assert_mode(&handle, &mirror, NodeMode::Bypassed);
-        assert_eq!(plugin.writes.load(SeqCst), 0, "the write was dropped");
-        assert_eq!(sync.unapplied(), 0, "nothing is counted before a tick");
-        for _ in 0..12 {
-            sync.reconcile(&handle, &mirror, NodeMode::Bypassed);
-        }
-        assert_eq!(sync.unapplied(), 1, "one episode for all the retries");
-        assert_eq!(plugin.writes.load(SeqCst), 0, "still nothing arrived");
-
-        plugin.delivers.store(true, SeqCst);
-        for _ in 0..40 {
-            sync.reconcile(&handle, &mirror, NodeMode::Bypassed);
-        }
-        assert!(plugin.held.load(SeqCst), "the retry arrived");
-        assert_eq!(sync.unapplied(), 1);
-        assert_eq!(plugin.writes.load(SeqCst), 1, "written once it could be");
     }
 
     /// **A bypass the plugin reports moved is written back, from the mirror.** A
@@ -582,18 +582,23 @@ pub(crate) mod tests {
     /// differs from the node's mode.
     #[test]
     fn a_served_plugins_own_report_that_differs_is_written_back() {
-        let (handle, plugin, mirror) = rig(true);
-        plugin.held.store(true, SeqCst);
+        let (handle, plug, mirror) = rig();
+        plug.hold(true);
         let mut sync = BypassSync::default();
         sync.reconcile(&handle, &mirror, NodeMode::Active);
         assert_eq!(
-            plugin.writes.load(SeqCst),
-            0,
+            super::held(&handle, &mirror),
+            Some(false),
             "the mirror holds the mode and a read would have said otherwise"
         );
+        assert_eq!(sync.unapplied(), 0);
         mirror.report(ID, bypass_value(true));
         sync.reconcile(&handle, &mirror, NodeMode::Active);
-        assert_eq!(plugin.writes.load(SeqCst), 1, "the report differs: written");
+        assert_eq!(
+            super::held(&handle, &mirror),
+            Some(false),
+            "the report differs: written"
+        );
         assert_eq!(sync.unapplied(), 1);
     }
 
@@ -604,8 +609,8 @@ pub(crate) mod tests {
     /// the next tick.
     #[test]
     fn a_change_of_mode_is_never_held_back() {
-        let (handle, plugin, mirror) = rig(true);
-        plugin.delivers.store(false, SeqCst);
+        let (handle, plug, mirror) = rig();
+        plug.drop_link(&handle);
         let mut sync = BypassSync::default();
         sync.assert_mode(&handle, &mirror, NodeMode::Bypassed);
         for _ in 0..40 {
@@ -613,33 +618,34 @@ pub(crate) mod tests {
         }
         // The backoff is at its longest now. The mode changes, and the link is
         // back: the write goes at once.
-        plugin.delivers.store(true, SeqCst);
+        plug.restore_link(&handle);
         sync.assert_mode(&handle, &mirror, NodeMode::Active);
-        assert_eq!(plugin.writes.load(SeqCst), 1, "written at once");
+        assert_eq!(sync.standing, Standing::Open, "written at once");
 
         // The same change lost: the retry is on the next tick, not 32 ticks on.
-        let (handle, plugin, mirror) = rig(true);
-        plugin.delivers.store(false, SeqCst);
+        let (handle, plug, mirror) = rig();
+        plug.drop_link(&handle);
         let mut sync = BypassSync::default();
         sync.assert_mode(&handle, &mirror, NodeMode::Bypassed);
         for _ in 0..40 {
             sync.reconcile(&handle, &mirror, NodeMode::Bypassed);
         }
         sync.assert_mode(&handle, &mirror, NodeMode::Active);
-        plugin.delivers.store(true, SeqCst);
+        assert_eq!(sync.standing, Standing::Lost);
+        plug.restore_link(&handle);
         sync.reconcile(&handle, &mirror, NodeMode::Active);
-        assert_eq!(plugin.writes.load(SeqCst), 1, "retried on the next tick");
+        assert_eq!(sync.standing, Standing::Open, "retried on the next tick");
     }
 
     /// A plugin that holds the mode is left alone.
     #[test]
     fn a_plugin_in_the_nodes_mode_is_not_written() {
-        let (handle, plugin, mirror) = rig(false);
+        let (handle, _plug, mirror) = rig();
         let mut sync = BypassSync::default();
         for _ in 0..4 {
             sync.reconcile(&handle, &mirror, NodeMode::Active);
         }
-        assert_eq!(plugin.writes.load(SeqCst), 0);
+        assert_eq!(sync.standing, Standing::Open);
         assert_eq!(sync.unapplied(), 0);
     }
 }

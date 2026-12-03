@@ -32,6 +32,7 @@ mod rebind;
 mod width_error;
 
 pub use client::{InProcessClient, LiveView, PluginNode, declared_shape};
+pub(crate) use control_backend::ControlBackend;
 pub use loader::{
     ClientOverError, LoadClientError, client_over, load_client, load_client_restoring,
 };

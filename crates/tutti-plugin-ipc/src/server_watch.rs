@@ -8,7 +8,7 @@
 //! - **the process** ended (`ProcessGuard`'s exit thread, woken by the OS, so a
 //!   server killed while another process still holds its socket open is seen
 //!   at once and not when a timeout expires);
-//! - **the host** ended it (`Health::terminate`, the session's verdict from its
+//! - **the host** ended it (`IpcController::terminate`, the session's verdict from its
 //!   `Liveness` debounce).
 //!
 //! The first signal wins and keeps its cause: a stream's death cascades into

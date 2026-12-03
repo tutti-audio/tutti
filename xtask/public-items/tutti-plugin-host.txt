@@ -24,7 +24,6 @@ fn control_handle::PluginHandle::editor_capabilities
 fn control_handle::PluginHandle::editor_idle
 fn control_handle::PluginHandle::editor_key
 fn control_handle::PluginHandle::has_editor
-fn control_handle::PluginHandle::in_process
 fn control_handle::PluginHandle::input_buses
 fn control_handle::PluginHandle::instance
 fn control_handle::PluginHandle::invalidate_sink

@@ -712,7 +712,7 @@ impl Ipc {
 
     /// Another view of this plugin's control side, for a handle: it shares the
     /// link, so it answers from the same bridge and ends the same server
-    /// ([`Health::terminate`](tutti_plugin_types::Health::terminate)).
+    /// ([`IpcController::terminate`]).
     pub fn controller(&self) -> IpcController {
         IpcController {
             link: Arc::clone(&self.link),

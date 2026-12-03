@@ -21,8 +21,7 @@ use tutti_plugin_contract::{
 };
 use tutti_plugin_ipc::{Ipc, IpcConfig, IpcEvent, Launched};
 use tutti_plugin_types::{
-    Editor, IpcError, IpcResult, Lifecycle, LoadStage, MainThreadMarker, ParamEdit, ParameterCalls,
-    SampleRate,
+    Editor, IpcError, IpcResult, Lifecycle, LoadStage, MainThreadMarker, ParamEdit, SampleRate,
 };
 use tutti_units::Normalized;
 use tutti_units::ParamId;
@@ -47,17 +46,14 @@ impl Shell for Served<'_> {
     }
 
     fn save_project(&mut self) -> tutti_plugin_types::PluginResult<Vec<u8>> {
-        block_on(tutti_plugin_types::StateCalls::save_state(
-            &*self.0,
-            tutti_plugin_types::StateUse::Project,
-        ))
-        .unwrap_or(Err(tutti_plugin_types::StateError::PluginCrashed))
-        .map(|state| state.bytes)
-        .map_err(tutti_plugin_types::PluginError::StateFailed)
+        block_on((*self.0).save_state(tutti_plugin_types::StateUse::Project))
+            .unwrap_or(Err(tutti_plugin_types::StateError::PluginCrashed))
+            .map(|state| state.bytes)
+            .map_err(tutti_plugin_types::PluginError::StateFailed)
     }
 
     fn load_project(&mut self, bytes: &[u8]) -> tutti_plugin_types::PluginResult<()> {
-        block_on(tutti_plugin_types::StateCalls::load_state(&*self.0, bytes))
+        block_on((*self.0).load_state(bytes))
             .unwrap_or(Err(tutti_plugin_types::StateError::PluginCrashed))
             .map_err(tutti_plugin_types::PluginError::StateFailed)
     }
@@ -72,12 +68,9 @@ impl Shell for Served<'_> {
 /// The plugin's own value of `level`, asked of the server: the figure the plugin
 /// holds, with the host's write the server has not answered for beside it.
 fn level_of(controller: &tutti_plugin_ipc::IpcController) -> Option<Normalized> {
-    block_on(tutti_plugin_types::ParameterCalls::parameter_value(
-        controller,
-        Param::Level.id(),
-    ))
-    .and_then(Result::ok)
-    .map(|value| value.plugin)
+    block_on(controller.parameter_value(Param::Level.id()))
+        .and_then(Result::ok)
+        .map(|value| value.plugin)
 }
 
 /// The state the plugin saves for a project, waited for.
@@ -322,13 +315,13 @@ fn a_served_gesture_arrives_in_order<F: Format>(path: PathBuf) {
 /// reaches one in process**: begin, the latest value, end on a helper parameter,
 /// nothing for an automatable one, and `NotDefined` at the call for it.
 fn a_served_host_gesture_reaches_the_plugin_in_order<F: Format>(path: PathBuf) {
-    use tutti_plugin_types::{EditOutcome, ParamRole, ParameterCalls};
+    use tutti_plugin_types::{EditOutcome, ParamRole};
     let (mut a, _heard) = served::<F>(path);
     let helper = spec::HELPER_ID;
     let level = Param::Level.id();
     let c = a.controller();
     assert_eq!(
-        ParameterCalls::edit(c, ParamEdit::Begin(level), ParamRole::Other),
+        c.edit(ParamEdit::Begin(level), ParamRole::Other),
         EditOutcome::NotDefined,
         "{}: an automatable parameter has no host gesture, said at the call",
         F::NAME
@@ -339,10 +332,7 @@ fn a_served_host_gesture_reaches_the_plugin_in_order<F: Format>(path: PathBuf) {
         ParamEdit::change(helper, Normalized::of(0.75)),
         ParamEdit::End(helper),
     ] {
-        assert_eq!(
-            ParameterCalls::edit(c, edit, ParamRole::Helper),
-            EditOutcome::Queued
-        );
+        assert_eq!(c.edit(edit, ParamRole::Helper), EditOutcome::Queued);
     }
     // The control connection is one ordered stream: the server has posted the
     // steps before it answers the save, and drains them on its main loop.
@@ -406,14 +396,11 @@ fn vst3_cpp_host_gesture_reaches_the_served_plugin_in_order() {
 
 #[test]
 fn clap_host_gesture_is_not_defined_for_a_served_plugin() {
-    use tutti_plugin_types::{EditOutcome, ParamRole, ParameterCalls};
+    use tutti_plugin_types::{EditOutcome, ParamRole};
     let (a, _heard) = served::<Clap>(clap_path());
     assert_eq!(
-        ParameterCalls::edit(
-            a.controller(),
-            ParamEdit::Begin(Param::Level.id()),
-            ParamRole::Other
-        ),
+        a.controller()
+            .edit(ParamEdit::Begin(Param::Level.id()), ParamRole::Other),
         EditOutcome::NotDefined,
         "CLAP defines no host gesture (ext/params.h, scenario II)"
     );
@@ -425,20 +412,17 @@ fn clap_host_gesture_is_not_defined_for_a_served_plugin() {
 /// send the write as a flush; the gesture it raises arrives in order.
 #[test]
 fn clap_gesture_from_a_flush_crosses_the_process_boundary_in_order() {
-    use tutti_plugin_types::ParameterCalls;
     let (mut a, heard) = served::<Clap>(clap_path());
     select::<Clap, _>(
         &mut Served(a.controller_mut()),
         0,
         spec::NOTICE_GESTURE_ON_LOAD,
     );
-    ParameterCalls::set_parameter_value(a.controller(), Param::Level.id(), Normalized::of(0.5))
+    a.controller()
+        .send_parameter(Param::Level.id(), Normalized::of(0.5))
         .expect("a declared parameter");
     // The read, asked as an answer, sends the write ahead of itself, as a flush.
-    drop(ParameterCalls::parameter_value(
-        a.controller(),
-        Param::Level.id(),
-    ));
+    drop(a.controller().parameter_value(Param::Level.id()));
     tutti_fixtures::wait_until(
         "the gesture the flush raised to arrive",
         HangGuard::LIMIT,
@@ -452,14 +436,14 @@ fn clap_gesture_from_a_flush_crosses_the_process_boundary_in_order() {
 /// the in-process case's figures and oracle, from the process the plugin lives in.
 #[test]
 fn clap_requires_process_write_is_stated_pending_until_a_block_across_the_process_boundary() {
-    use tutti_plugin_types::{ParameterCalls, StateCalls, StateUse};
+    use tutti_plugin_types::StateUse;
     let (mut a, _) = served::<Clap>(clap_path());
     let observed = |a: &Active<Ipc>| {
         let c = a.controller();
-        let value = block_on(ParameterCalls::parameter_value(c, Param::Aux.id()))
+        let value = block_on(c.parameter_value(Param::Aux.id()))
             .expect("answered")
             .expect("a declared parameter");
-        let state = block_on(StateCalls::save_state(c, StateUse::Project))
+        let state = block_on(c.save_state(StateUse::Project))
             .expect("answered")
             .expect("saves");
         (value.wanted().get(), state)
@@ -469,19 +453,16 @@ fn clap_requires_process_write_is_stated_pending_until_a_block_across_the_proces
         assert_requires_process_write::<Clap>(Some(wanted), &state.bytes, &state.pending, blocks);
         state
     };
-    ParameterCalls::set_parameter_value(
-        a.controller(),
-        Param::Aux.id(),
-        Normalized::of(spec::WRITE),
-    )
-    .expect("a declared, writable parameter");
+    a.controller()
+        .send_parameter(Param::Aux.id(), Normalized::of(spec::WRITE))
+        .expect("a declared, writable parameter");
     let state = check(&a, 0);
     let c = a.controller();
-    block_on(StateCalls::load_state(c, &state.bytes))
+    block_on(c.load_state(&state.bytes))
         .expect("answered")
         .expect("loads");
     for &(id, value) in &state.pending {
-        ParameterCalls::set_parameter_value(c, id, value).expect("replays");
+        c.send_parameter(id, value).expect("replays");
     }
     check(&a, 0);
     a.silent(BLOCK);
@@ -541,7 +522,8 @@ fn a_served_value_keeps_its_f64_width<F: Format>(path: PathBuf) {
         "{}: a write to see",
         F::NAME
     );
-    ParameterCalls::set_parameter_value(a.controller(), Param::Level.id(), Normalized::of(SENT))
+    a.controller()
+        .send_parameter(Param::Level.id(), Normalized::of(SENT))
         .expect("a declared, writable parameter");
     // A control-side write reaches the plugin at the head of a block after the
     // server's main thread has read it, not in step with a particular block:
@@ -565,27 +547,20 @@ fn a_served_value_keeps_its_f64_width<F: Format>(path: PathBuf) {
 }
 
 /// **A write to the read-only parameter on the realtime route is not applied by
-/// the server**: `ParameterCalls::set_parameter_value` sends it with the next block
+/// the server**: `IpcController::set_parameter_value` sends it with the next block
 /// (the client checks only that the plugin declares it), and the server's own
 /// `Writes::set_parameter` refuses it. The plugin's record of what the host sent has an event for `level`, the
 /// writable write sent the same way, and none for the meter.
 fn a_read_only_write_on_the_realtime_route_is_not_applied<F: Format>(path: PathBuf) {
     use tutti_plugin_contract::Kind;
-    use tutti_plugin_types::ParameterCalls;
 
     let (mut a, _) = served::<F>(path);
-    ParameterCalls::set_parameter_value(
-        a.controller(),
-        Param::Meter.id(),
-        Normalized::of(spec::WRITE),
-    )
-    .expect("a declared parameter");
-    ParameterCalls::set_parameter_value(
-        a.controller(),
-        Param::Level.id(),
-        Normalized::of(spec::WRITE),
-    )
-    .expect("a declared parameter");
+    a.controller()
+        .send_parameter(Param::Meter.id(), Normalized::of(spec::WRITE))
+        .expect("a declared parameter");
+    a.controller()
+        .send_parameter(Param::Level.id(), Normalized::of(spec::WRITE))
+        .expect("a declared parameter");
     // The writes ride the next block, or a read's flush on the audio
     // connection: blocks run until the writable one has landed.
     let guard = HangGuard::new();

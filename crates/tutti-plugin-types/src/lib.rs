@@ -46,7 +46,7 @@
 //! [`step_count`], [`flag`]) — the variants exist for the host that
 //! must produce them, not as the reading path. A range is data for display: the
 //! plain value of a normalized one is the format's answer
-//! ([`ParameterCalls::parameter_plain`]: each format's own [`ParamMapping`], held to its
+//! ([`Control::parameter_plain`]: each format's own [`ParamMapping`], held to its
 //! laws by `contract::mapping_contract!` under the `contract` feature), never a
 //! formula over `bounds`.
 //!
@@ -83,7 +83,7 @@
 //! assert_eq!(mix.id().get(), 3);
 //!
 //! // The seam speaks normalized `0..=1`; what a value is in the plugin's own unit
-//! // is asked of the format (`ParameterCalls::parameter_plain`), not computed here.
+//! // is asked of the format (`Control::parameter_plain`), not computed here.
 //! assert_eq!(cutoff.default_value(), 440.0);
 //! ```
 //!
@@ -162,7 +162,7 @@
 //! [`default_value`]: crate::ParameterInfo::default_value
 //! [`step_count`]: crate::ParameterInfo::step_count
 //! [`flag`]: crate::ParameterInfo::flag
-//! [`ParameterCalls::parameter_plain`]: crate::ParameterCalls::parameter_plain
+//! [`Control::parameter_plain`]: crate::Control::parameter_plain
 //! [`ParamMapping`]: crate::ParamMapping
 #![cfg_attr(docsrs, feature(doc_cfg))]
 // One `unsafe` item: `WindowHandle::from_u64`, the constructor whose caller
@@ -202,7 +202,6 @@ mod fault;
 pub mod features;
 mod format;
 mod harmony;
-mod health;
 mod host;
 mod host_edits;
 mod hosting;
@@ -219,13 +218,14 @@ mod note_expression;
 mod note_id;
 mod note_name;
 mod order;
-mod param_calls;
+mod param_answer;
 mod param_edit;
 mod param_mapping;
 mod param_unit;
 mod parameters;
 mod pipeline;
 mod plugin_ref;
+mod plugin_state;
 mod points;
 mod presets;
 #[cfg(feature = "probe-wire")]
@@ -241,7 +241,6 @@ mod render_mode;
 mod reports;
 mod requests;
 mod server_error;
-mod state_calls;
 mod state_frame;
 mod state_use;
 mod sysex;
@@ -271,9 +270,7 @@ pub use tutti_rt::{AtomicRequestFlags, RequestFlag, RequestFlags};
 pub use tutti_units::{SampleRate, Samples};
 
 mod layout_support;
-mod main_calls;
 pub use layout_support::LayoutSupport;
-pub use main_calls::MainThreadCalls;
 // Musical vocabulary carried on `TransportInfo`. Re-exported for the same reason
 // as `ChannelLayout`: format hosts speak these at their ABI boundary and should
 // not need a `tutti-music` dependency of their own to name them.
@@ -302,7 +299,6 @@ pub use editor::{
 };
 pub use failure::{PluginFailure, TerminationReason};
 pub use format::{FourCc, PluginFormat, PluginId, PluginIdError, Uid, UnknownExtension};
-pub use health::Health;
 pub use host::{
     Activation, Control, Controller, Driven, EditPasses, Flushed, Loaded, PluginIo, Processor,
     Rebuilt, Refused, Stuck, Wraps, Writes, process_block, write_bypass_parameter,
@@ -310,17 +306,15 @@ pub use host::{
 pub use hosting::{Describe, Editor, EditorWindow, InProcess, OutOfProcess, Reopen};
 pub use invalidation::{PluginInvalidation, PluginRefresh, ResyncClass, ResyncKind};
 pub use order::{StableOrder, insertion_sort_by_key};
-pub use param_calls::{
-    InProcessCalls, OutOfProcessCalls, ParamAskError, ParameterCalls, PluginValue,
-};
+pub use param_answer::{ParamAskError, PluginValue};
 pub use plugin_ref::{PluginRef, canonical_path};
+pub use plugin_state::PluginState;
 pub use points::{PointBuf, PointPool};
 pub use process_wake::ProcessWake;
 pub use rate_refusal::{RateRefusal, RateRefusalCause};
 pub use reports::{ReportDrain, ReportSink, reports};
 pub use requests::taken;
 pub use server_error::ServerError;
-pub use state_calls::{PluginState, StateCalls};
 pub use state_frame::{
     BareFrame, FrameReader, MAX_STATE_BYTES, Opened, StateFrame, StateFrameError,
 };

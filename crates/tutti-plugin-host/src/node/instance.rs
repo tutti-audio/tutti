@@ -203,7 +203,7 @@ impl Silenced {
 
 /// Whether the plugin is lost, and why: set once, by the instance, when its
 /// lifecycle poisons, and readable with no lock by the nodes over the
-/// instance and the handle's [`Health`](tutti_plugin_types::Health). A latch:
+/// instance and the handle's liveness. A latch:
 /// nothing else is published through it, so a node dropped while the control
 /// side holds the instance reads it directly.
 #[derive(Debug, Default)]

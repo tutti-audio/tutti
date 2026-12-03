@@ -3176,6 +3176,7 @@ dependencies = [
  "tutti-music",
  "tutti-nodes",
  "tutti-platform",
+ "tutti-plugin",
  "tutti-plugin-db",
  "tutti-plugin-host",
  "tutti-plugin-ipc",

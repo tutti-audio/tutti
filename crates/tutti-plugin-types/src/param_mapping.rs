@@ -150,7 +150,7 @@ impl ParamMapping for LinearRange {
 /// (every VST3 parameter, a VST2 parameter with no integer range) has no
 /// `PlainMap`: [`ParameterInfo::plain_map`] is `None`, and the plain value is
 /// asked of the plugin
-/// ([`ParameterCalls::parameter_plain`](crate::ParameterCalls::parameter_plain)).
+/// ([`Control::parameter_plain`](crate::Control::parameter_plain)).
 ///
 /// [`ParameterInfo::plain_map`]: crate::ParameterInfo::plain_map
 #[derive(Debug, Clone, Copy, PartialEq)]

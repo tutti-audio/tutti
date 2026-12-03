@@ -1,16 +1,13 @@
 //! A served plugin's calls, against the real CLAP probe in a real
 //! `plugin-server`.
 //!
-//! [`IpcController`] answers a handle's calls ([`ParameterCalls`], [`StateCalls`],
-//! [`MainThreadCalls`], [`Health`]) with a request on the bridge, and the
-//! lifecycle's ([`Driven`]) with the figures the bridge keeps.
+//! [`IpcController`] answers a handle's calls (parameters, state, the main-thread
+//! calls and its liveness) with a request on the bridge, and the lifecycle's
+//! ([`Driven`]) with the figures the bridge keeps.
 
 use tutti_fixtures::{machine_lock, main_thread};
 use tutti_plugin_ipc::{Ipc, IpcConfig, Launched};
-use tutti_plugin_types::{
-    Driven, Health, MainThreadCalls, OutOfProcessCalls, ParameterCalls, RenderMode, SampleRate,
-    StateCalls, StateUse,
-};
+use tutti_plugin_types::{Driven, RenderMode, SampleRate, StateUse};
 use tutti_units::ParamId;
 
 use super::real_stall_tests::plugin_server_path;
@@ -45,48 +42,44 @@ fn the_served_calls_are_answered_by_the_real_plugin() {
     let mut control = ipc.controller();
     let any = ipc.controller();
 
-    let catalog = futures_lite::future::block_on(ParameterCalls::parameter_descriptors(&any))
+    let catalog = futures_lite::future::block_on(any.parameter_descriptors())
         .expect("answered")
         .expect("the probe lists its parameters");
     assert!(!catalog.is_empty());
 
-    let value = futures_lite::future::block_on(ParameterCalls::parameter_value(&any, GAIN))
+    let value = futures_lite::future::block_on(any.parameter_value(GAIN))
         .expect("answered")
         .expect("the probe answers a value")
         .plugin;
 
-    let text = futures_lite::future::block_on(ParameterCalls::parameter_text(&any, GAIN, value))
+    let text = futures_lite::future::block_on(any.parameter_text(GAIN, value))
         .expect("answered")
         .expect("the probe gives a text");
 
-    let parsed = futures_lite::future::block_on(ParameterCalls::parameter_value_from_text(
-        &any, GAIN, &text,
-    ))
-    .expect("answered")
-    .expect("the probe parses its own text");
+    let parsed = futures_lite::future::block_on(any.parameter_value_from_text(GAIN, &text))
+        .expect("answered")
+        .expect("the probe parses its own text");
     assert!(
         (parsed.get() - value.get()).abs() < 1e-3,
         "the text round-trips"
     );
 
-    let state = futures_lite::future::block_on(StateCalls::save_state(&any, StateUse::Project))
+    let state = futures_lite::future::block_on(any.save_state(StateUse::Project))
         .expect("answered")
         .expect("the probe saves");
     assert!(!state.bytes.is_empty());
 
-    assert!(OutOfProcessCalls::tell_render_mode(
-        &any,
-        RenderMode::Offline
-    ));
+    assert!(any.tell_render_mode(RenderMode::Offline));
     assert_eq!(
         Driven::set_render_mode(&mut control, main, RenderMode::Realtime),
         tutti_plugin_types::ModeTold::Asked
     );
     assert!(
-        MainThreadCalls::set_automation_mode(&any, tutti_plugin_types::AutomationMode::Off).is_ok(),
+        any.tell_automation_mode(tutti_plugin_types::AutomationMode::Off)
+            .is_ok(),
         "the advisory is delivered"
     );
-    assert!(!Health::is_crashed(&any));
+    assert!(!any.is_crashed());
 }
 
 /// **A live served load carries what the state is for**: the probe takes a
@@ -115,13 +108,10 @@ fn a_live_served_load_reaches_the_plugin_in_the_context_it_names() {
     )
     .expect("the probe launches in a real plugin-server");
     let audio = ipc.bridge().audio();
-    let copy = futures_lite::future::block_on(StateCalls::save_state(
-        &ipc.controller(),
-        StateUse::Duplicate,
-    ))
-    .expect("answered")
-    .expect("the probe saves for a duplicate")
-    .bytes;
+    let copy = futures_lite::future::block_on(ipc.controller().save_state(StateUse::Duplicate))
+        .expect("answered")
+        .expect("the probe saves for a duplicate")
+        .bytes;
     futures_lite::future::block_on(audio.load_state(&copy, StateUse::Duplicate))
         .expect("answered")
         .expect("a duplicate's state loads in the duplicate context");
@@ -171,7 +161,7 @@ fn a_client_with_no_editor_loader_asks_the_real_server_for_its_editor() {
     );
     // The server's answer was an answer, not a crash: the plugin is still served.
     assert!(
-        futures_lite::future::block_on(ParameterCalls::parameter_descriptors(&ipc.controller()))
+        futures_lite::future::block_on(ipc.controller().parameter_descriptors())
             .is_some_and(|listed| listed.is_ok()),
         "the refused open left the server serving"
     );
@@ -209,25 +199,20 @@ fn a_served_bypass_write_is_lost_when_the_link_is_dead() {
     .expect("the probe launches in a real plugin-server");
     let any = ipc.controller();
     let bypass = || {
-        tutti_plugin_types::BypassWrite::of_write(ParameterCalls::set_parameter_value(
-            &any,
-            GAIN,
-            tutti_plugin_types::bypass_value(true),
-        ))
+        tutti_plugin_types::BypassWrite::of_write(
+            any.send_parameter(GAIN, tutti_plugin_types::bypass_value(true)),
+        )
     };
     assert_eq!(
         bypass(),
         tutti_plugin_types::BypassWrite::Sent,
         "a live link takes the write"
     );
-    Health::terminate(
-        &any,
-        tutti_plugin_types::TerminationReason::Hung {
-            blocks: 1,
-            held: std::time::Duration::from_secs(1),
-        },
-    );
-    assert!(Health::is_crashed(&any), "the server is ended");
+    any.terminate(tutti_plugin_types::TerminationReason::Hung {
+        blocks: 1,
+        held: std::time::Duration::from_secs(1),
+    });
+    assert!(any.is_crashed(), "the server is ended");
     assert_eq!(
         bypass(),
         tutti_plugin_types::BypassWrite::Lost,
@@ -294,17 +279,14 @@ fn a_served_read_and_save_after_a_write_state_it_pending() {
     .expect("the probe launches in a real plugin-server");
     let any = ipc.controller();
 
-    let own = futures_lite::future::block_on(ParameterCalls::parameter_value(&any, GAIN))
+    let own = futures_lite::future::block_on(any.parameter_value(GAIN))
         .and_then(Result::ok)
         .expect("the probe answers a value");
     assert_eq!(own.pending, None, "nothing was written");
 
     let wanted = Normalized::of(if own.plugin.get() > 0.3 { 0.125 } else { 0.875 });
-    assert_eq!(
-        ParameterCalls::set_parameter_value(&any, GAIN, wanted),
-        Ok(())
-    );
-    let read = futures_lite::future::block_on(ParameterCalls::parameter_value(&any, GAIN))
+    assert_eq!(any.send_parameter(GAIN, wanted), Ok(()));
+    let read = futures_lite::future::block_on(any.parameter_value(GAIN))
         .and_then(Result::ok)
         .expect("the probe answers a value");
     assert_eq!(read.pending, Some(wanted), "no block has applied the write");
@@ -312,11 +294,8 @@ fn a_served_read_and_save_after_a_write_state_it_pending() {
     // The read asked the audio lane to flush its write, which the answer may
     // have applied: a later write is pending when the save is asked.
     let later = Normalized::of(0.5);
-    assert_eq!(
-        ParameterCalls::set_parameter_value(&any, GAIN, later),
-        Ok(())
-    );
-    let state = futures_lite::future::block_on(StateCalls::save_state(&any, StateUse::Project))
+    assert_eq!(any.send_parameter(GAIN, later), Ok(()));
+    let state = futures_lite::future::block_on(any.save_state(StateUse::Project))
         .expect("answered")
         .expect("the probe saves");
     assert_eq!(state.pending, [(GAIN, later)], "the save states it too");

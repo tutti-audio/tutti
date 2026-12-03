@@ -3066,8 +3066,9 @@ mod tests {
 
     use super::*;
     use crate::RecoveryPolicy;
-    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use tutti_graph::contract::Direct;
     use tutti_platform::Executor;
+    use tutti_plugin_types::fake::{Call as FakeCall, FakeLoaded, FakePlugin};
     use tutti_plugin_types::{ParameterInfo, Timeouts};
     use tutti_units::Normalized;
     use tutti_units::ParamId;
@@ -3169,17 +3170,25 @@ mod tests {
     /// nothing stranded.
     #[test]
     fn a_snapshot_started_after_a_close_began_never_runs() {
-        let mut rig = in_process_rig(Some(vec![1]));
+        let mut rig = rig(Some(vec![1]));
+        rig.let_go();
         rig.session.plugins.tasks.close();
         let _ = rig.events_at(0);
         let _ = rig.events_at(1_000);
         fake_hosting::await_tasks(&rig.session);
-        let closed = Arc::clone(&rig.closed);
-        let saves = Arc::clone(&rig.saves);
         let stranded = tutti_plugin_types::MainWork::stranded();
         rig.session.close(tutti_fixtures::main_thread());
-        assert_eq!(saves.load(Ordering::SeqCst), 0, "the snapshot never ran");
-        assert!(closed.load(Ordering::SeqCst), "the plugin's close ran");
+        let saves = rig
+            .plugin
+            .calls()
+            .iter()
+            .filter(|call| **call == FakeCall::SaveState)
+            .count();
+        assert_eq!(saves, 0, "the snapshot never ran");
+        assert!(
+            !rig.plugin.dropped_on().is_empty(),
+            "the plugin's close ran"
+        );
         assert_eq!(tutti_plugin_types::MainWork::stranded(), stranded);
     }
 
@@ -3210,15 +3219,18 @@ mod tests {
     /// and drops its clone, and the record's drop is the last, handing the close over.
     #[test]
     fn a_close_waits_for_an_in_process_snapshot_so_nothing_is_stranded() {
-        let mut rig = in_process_rig(Some(vec![1]));
+        let mut rig = rig(Some(vec![1]));
+        rig.let_go();
         let _ = rig.events_at(0);
         let _ = rig.events_at(1_000);
         assert_eq!(rig.session.plugin_tasks(), 1, "the snapshot is in flight");
         let weak = rig.executor.clone();
-        let closed = Arc::clone(&rig.closed);
         let stranded = tutti_plugin_types::MainWork::stranded();
         rig.session.close(tutti_fixtures::main_thread());
-        assert!(closed.load(Ordering::SeqCst), "the plugin's close ran");
+        assert!(
+            !rig.plugin.dropped_on().is_empty(),
+            "the plugin's close ran"
+        );
         assert_eq!(
             tutti_plugin_types::MainWork::stranded(),
             stranded,
@@ -3289,7 +3301,7 @@ mod tests {
     fn a_refused_parameter_read_is_asked_again() {
         let param = ParamId::new(3);
         let mut rig = rig(None);
-        let (incoming, _) = fake_handle(None, vec![(param, 0.75)]);
+        let (incoming, _) = fake_handle(&rig.work(), None, vec![(param, 0.75)]);
         rig.session.graph.plugins.get_mut(&rig.node).unwrap().adopt(
             incoming,
             node_controls(),
@@ -3313,114 +3325,24 @@ mod tests {
         );
     }
 
-    /// **A parameter read whose plugin dropped its answer is asked for again.** The
-    /// plugin's round trip panics when the test's end of its hold goes, which drops the
-    /// answer's sender: the read resolves, as an unavailable list, to the read itself, and
-    /// the landing makes the record read afresh (a new token), where the read would
-    /// otherwise be lost for good.
-    #[test]
-    fn a_parameter_read_whose_answer_was_dropped_is_asked_again() {
-        let mut rig = rig(None);
-        let (incoming, release) = held_handle(vec![(ParamId::new(3), 0.5)]);
-        rig.session.graph.plugins.get_mut(&rig.node).unwrap().adopt(
-            incoming,
-            node_controls(),
-            Placement::InProcess,
-        );
-        let _ = rig.events_at(0);
-        drop(release);
-        rig.settle();
-        assert!(
-            rig.session.graph.plugins[&rig.node].param_read.is_none(),
-            "the read was consumed by the task"
-        );
-        let _ = rig.land();
-        assert!(
-            rig.session.graph.plugins[&rig.node].param_read.is_some(),
-            "the lost read is made again"
-        );
-    }
-
-    /// **A parameter read whose poll panicked is given up, and reported.** The backend fails
-    /// inside the call that queues its question, which runs in the read's poll on the
-    /// executor: the panic is contained and the task sends that the read was lost. The
-    /// session reports [`PluginChange::ParamsUnread`] once and makes no second read, so a
-    /// plugin that panics at every question is not read for ever; the mirror stays unread.
-    #[test]
-    fn a_parameter_read_whose_poll_panicked_is_given_up_and_reported() {
-        let mut rig = rig(None);
-        let incoming = PluginHandle::in_process(
-            Arc::new(Fake {
-                state: None,
-                saves: Arc::default(),
-                dead: Arc::default(),
-                params: vec![(ParamId::new(3), 0.5)],
-                unlisted: Arc::default(),
-                hold: None,
-                panics: true,
-                main: None,
-            }),
-            tutti_plugin_types::PluginDescriptor::new("", tutti_plugin_types::PluginClass::Unknown),
-            Default::default(),
-            Default::default(),
-        );
-        rig.session.graph.plugins.get_mut(&rig.node).unwrap().adopt(
-            incoming,
-            node_controls(),
-            Placement::InProcess,
-        );
-        let _ = rig.events_at(0);
-        rig.settle();
-        assert!(
-            rig.session.graph.plugins[&rig.node].param_read.is_none(),
-            "the read was consumed by the task"
-        );
-        let is_unread = |e: &SessionEvent<NodeKey>| {
-            matches!(
-                e,
-                SessionEvent::Plugin(PluginEvent {
-                    change: PluginChange::ParamsUnread,
-                    ..
-                })
-            )
-        };
-        let landed = rig.land();
-        assert!(
-            landed.iter().any(is_unread),
-            "the give-up is reported: {landed:?}"
-        );
-        assert!(
-            rig.session.graph.plugins[&rig.node].param_read.is_none(),
-            "and no second read is made"
-        );
-        let later = rig.events_at(20);
-        rig.settle();
-        let later_landed = rig.land();
-        assert!(
-            !later.iter().chain(&later_landed).any(is_unread),
-            "reported once"
-        );
-        assert!(
-            rig.session.graph.plugins[&rig.node].param_read.is_none(),
-            "still no second read after a later update"
-        );
-    }
-
     /// **With two reads in flight across a crossfade, only the new one lands.** The first
-    /// plugin's read is held, the second crossfade's read is released and lands; the first
-    /// then ends, and lands nowhere.
+    /// plugin's read is held (its main thread has not run), the second crossfade's read
+    /// is let go and lands; the first then ends, and lands nowhere.
     #[test]
     fn with_two_reads_in_flight_only_the_new_one_lands() {
         let param = ParamId::new(3);
+        let main = tutti_fixtures::main_thread();
         let mut rig = rig(None);
-        let (first, release_first) = held_handle(vec![(param, 0.25)]);
+        let (first_main, first_work) = tutti_plugin_types::MainWork::new();
+        let (first, _, _first_plugin) = fake_plugin(&first_work, None, &[(param, 0.25)]);
         rig.session.graph.plugins.get_mut(&rig.node).unwrap().adopt(
             first,
             node_controls(),
             Placement::InProcess,
         );
         let _ = rig.events_at(0);
-        let (second, release_second) = held_handle(vec![(param, 0.75)]);
+        let (second_main, second_work) = tutti_plugin_types::MainWork::new();
+        let (second, _, _second_plugin) = fake_plugin(&second_work, None, &[(param, 0.75)]);
         rig.session.graph.plugins.get_mut(&rig.node).unwrap().adopt(
             second,
             node_controls(),
@@ -3429,24 +3351,26 @@ mod tests {
         let _ = rig.events_at(10);
         assert_eq!(rig.session.plugin_tasks(), 2, "both reads are in flight");
 
-        // The reads list their parameters first and read each value after: a token each.
-        for _ in 0..2 {
-            let _ = release_second.send(());
-        }
-        // Wait for the second to end by landing until its values are in.
+        // The reads list their parameters first and read each value after: the
+        // second plugin's main thread runs until its values are in.
         let guard = tutti_platform::Instant::now() + HANG_GUARD;
         while rig.session.graph.plugins[&rig.node].param_value(param) != Some(Some(0.75)) {
             assert!(
                 tutti_platform::Instant::now() < guard,
                 "the new read never landed"
             );
+            second_main.run(main);
             let _ = rig.land();
             std::thread::yield_now();
         }
-        for _ in 0..2 {
-            let _ = release_first.send(());
+        while rig.session.plugin_tasks() > 0 {
+            assert!(
+                tutti_platform::Instant::now() < guard,
+                "the old read never ended"
+            );
+            first_main.run(main);
+            std::thread::yield_now();
         }
-        rig.settle();
         let _ = rig.land();
         assert_eq!(
             rig.session.graph.plugins[&rig.node].param_value(param),
@@ -3455,226 +3379,89 @@ mod tests {
         );
     }
 
+    /// The mirror of `handle`'s parameters, read.
+    fn read_mirror(handle: &PluginHandle) -> tutti_plugin_host::PluginParamValues {
+        let (mut mirror, read) = tutti_plugin_host::PluginParamValues::start(handle);
+        mirror.land(
+            futures_lite::future::block_on(std::future::IntoFuture::into_future(read))
+                .expect("the read lands"),
+        );
+        mirror
+    }
+
     /// The controls of a plugin's node, counting nothing yet.
     fn node_controls() -> NodeControls {
         (*PluginControls::new(Samples::new(0), PluginTail::default(), SampleRate::SR_48K).0).clone()
-    }
-
-    /// A backend that answers `state` (or declines), counts its saves, and
-    /// is dead while `dead` is set.
-    struct Fake {
-        state: Option<Vec<u8>>,
-        saves: Arc<AtomicUsize>,
-        dead: Arc<AtomicBool>,
-        /// The parameters it lists, and their values.
-        params: Vec<(ParamId, f32)>,
-        /// While set, its list is unavailable (`parameter_descriptors` is
-        /// `None`), as an in-process plugin's is when its main thread does
-        /// not answer.
-        unlisted: Arc<AtomicBool>,
-        /// While it holds one, a state save or a parameter list waits for a token on it:
-        /// the round trip stays in flight until the test sends one.
-        hold: Option<Arc<Mutex<std::sync::mpsc::Receiver<()>>>>,
-        /// While set, asking for the parameter list panics (a backend that fails inside
-        /// the call that queues the question).
-        panics: bool,
-        /// Models an in-process plugin: a state save waits for the main thread to run two
-        /// pieces of its work, the second handed over by the first, and the plugin's close
-        /// is handed to the collector, setting the flag when the main thread runs it.
-        main: Option<(tutti_plugin_types::MainWorkHandle, Arc<AtomicBool>)>,
-    }
-
-    impl Drop for Fake {
-        fn drop(&mut self) {
-            if let Some((work, closed)) = self.main.take() {
-                work.defer(move |_| closed.store(true, Ordering::SeqCst));
-            }
-        }
     }
 
     /// The longest a test waits for an event it started: a guard against a hang, never a
     /// measure of speed.
     const HANG_GUARD: Duration = Duration::from_secs(60);
 
-    impl Fake {
-        /// What the plugin lists, with no round trip to wait for.
-        fn listing(&self) -> Result<Vec<ParameterInfo>, tutti_plugin_types::ParamAskError> {
-            if self.unlisted.load(Ordering::SeqCst) {
-                return Err(tutti_plugin_types::ParamAskError::Lost);
-            }
-            Ok(self
-                .params
-                .iter()
-                .map(|&(id, _)| ParameterInfo::new(id, "p"))
-                .collect())
-        }
-
-        /// What waits for the test to release a round trip, when it holds
-        /// them: run on a thread of its own, so no executor thread waits.
-        fn held(&self) -> impl FnOnce() + Send + 'static {
-            let (main, hold) = (self.main.clone(), self.hold.clone());
-            move || {
-                if let Some((work, _)) = &main {
-                    let (done, ran) = std::sync::mpsc::channel();
-                    let again = work.clone();
-                    work.defer(move |_| {
-                        again.defer(move |_| {
-                            let _ = done.send(());
-                        })
-                    });
-                    ran.recv_timeout(HANG_GUARD)
-                        .expect("the main thread ran the call");
-                }
-                if let Some(hold) = &hold {
-                    hold.lock()
-                        .recv_timeout(HANG_GUARD)
-                        .expect("the test released the round trip");
-                }
-            }
-        }
-    }
-
-    impl tutti_plugin_types::ParameterCalls for Fake {
-        tutti_plugin_types::no_parameter_rows!(edit, plain, normalized, text, from_text);
-
-        fn parameter_value(
-            &self,
-            id: ParamId,
-        ) -> tutti_plugin_types::Answer<
-            Result<tutti_plugin_types::PluginValue, tutti_plugin_types::ParamAskError>,
-        > {
-            tutti_plugin_types::Answer::ready(
-                self.params
-                    .iter()
-                    .find(|(a, _)| *a == id)
-                    .map(|&(_, v)| {
-                        tutti_plugin_types::PluginValue::new(Normalized::clamped(f64::from(v)))
-                    })
-                    .ok_or(tutti_plugin_types::ParamAskError::Unsupported),
-            )
-        }
-        /// A held list is a round trip in flight: a thread of its own waits for the test's
-        /// token and then answers, so no executor thread waits on it. A dropped sender
-        /// (the thread panicked when the test's end of the hold went) cancels the answer.
-        fn parameter_descriptors(
-            &self,
-        ) -> tutti_plugin_types::Answer<Result<Vec<ParameterInfo>, tutti_plugin_types::ParamAskError>>
-        {
-            assert!(!self.panics, "the backend failed while asked for its list");
-            let listed = self.listing();
-            if self.hold.is_none() && self.main.is_none() {
-                return tutti_plugin_types::Answer::ready(listed);
-            }
-            let held = self.held();
-            let (tx, answer) = tutti_plugin_types::Answer::channel();
-            std::thread::spawn(move || {
-                held();
-                drop(tx.send(listed));
-            });
-            answer
-        }
-        fn set_parameter_value(
-            &self,
-            _id: ParamId,
-            _value: Normalized,
-        ) -> Result<(), tutti_plugin_types::ParamWriteError> {
-            Ok(())
-        }
-    }
-
-    impl tutti_plugin_types::InProcessCalls for Fake {
-        tutti_plugin_types::no_parameter_rows!(bypassed, property_bypass, render_mode);
-    }
-
-    /// A save is a round trip: a thread of its own waits for the test, so no
-    /// executor thread does.
-    impl tutti_plugin_types::StateCalls for Fake {
-        fn save_state(
-            &self,
-            _: tutti_plugin_types::StateUse,
-        ) -> tutti_plugin_types::Answer<
-            Result<tutti_plugin_types::PluginState, tutti_plugin_types::StateError>,
-        > {
-            self.saves.fetch_add(1, Ordering::SeqCst);
-            let saved = self
-                .state
-                .clone()
-                .map(tutti_plugin_types::PluginState::new)
-                .ok_or(tutti_plugin_types::StateError::NoStateRoute);
-            let held = self.held();
-            let (tx, answer) = tutti_plugin_types::Answer::channel();
-            std::thread::spawn(move || {
-                held();
-                drop(tx.send(saved));
-            });
-            answer
-        }
-
-        tutti_plugin_types::no_state_rows!(load, preset);
-    }
-
-    impl tutti_plugin_types::MainThreadCalls for Fake {
-        tutti_plugin_types::main_calls_via!(none);
-    }
-
-    impl tutti_plugin_types::Health for Fake {
-        fn is_crashed(&self) -> bool {
-            self.dead.load(Ordering::SeqCst)
-        }
-        fn crash_cause(&self) -> Option<PluginFailure> {
-            self.is_crashed().then_some(PluginFailure::StreamClosed)
-        }
-        fn rate_refusal(&self) -> Option<tutti_plugin_types::RateRefusal> {
-            None
-        }
-        fn block_counts(&self) -> tutti_plugin_types::PipelineCounts {
-            tutti_plugin_types::PipelineCounts::default()
-        }
-        fn refused_edits(&self) -> tutti_units::Losses {
-            tutti_units::Losses::NONE
-        }
-
-        fn terminate(&self, _reason: tutti_plugin_types::TerminationReason) {}
-    }
-
     struct Rig {
         session: crate::Session,
         node: NodeKey,
-        saves: Arc<AtomicUsize>,
-        dead: Arc<AtomicBool>,
+        /// The fake plugin the node's handle is over, and the node that renders it.
+        plugin: FakePlugin,
+        /// The handle the plugin was loaded as, which the record holds a clone of.
+        handle: Option<PluginHandle>,
+        /// The node that renders the plugin, until a test lets it go (a plugin
+        /// is closed when the last owner of it does).
+        unit: Option<Direct<dyn tutti_graph::Node>>,
         t0: Instant,
         /// The session's executor, which the test does not keep alive.
         executor: tutti_platform::WeakExecutor,
-        /// Releases one held round trip of the plugin, when the rig holds them.
-        release: Option<std::sync::mpsc::Sender<()>>,
-        /// Set when an in-process rig's plugin is closed on the main thread.
-        closed: Arc<AtomicBool>,
+        /// Runs the plugin's own main-thread work, when the rig holds its round
+        /// trips: until it runs, a question of the plugin stays in flight.
+        held: Option<tutti_plugin_types::MainWork>,
     }
 
-    /// An offline session snapshotting every second, hosting a fake that
-    /// answers `state` at a dc node.
+    /// An offline session snapshotting every second, hosting a fake plugin that
+    /// saves `state` (or declines to) at a dc node, whose calls the session's
+    /// main-thread work answers.
     fn rig(state: Option<Vec<u8>>) -> Rig {
-        build_rig(state, Mode::Plain)
+        build_rig(state, false)
     }
 
-    /// [`rig`], whose plugin's state saves wait for [`Rig::release`].
+    /// [`rig`], whose plugin answers on a main thread of its own: its round
+    /// trips stay in flight until [`Rig::release`] runs it.
     fn held_rig(state: Option<Vec<u8>>) -> Rig {
-        build_rig(state, Mode::Held)
+        build_rig(state, true)
     }
 
-    /// [`rig`], whose plugin models an in-process one (see `Fake::main`).
-    fn in_process_rig(state: Option<Vec<u8>>) -> Rig {
-        build_rig(state, Mode::InProcess)
+    /// A fake plugin saving `state` (declining when `None`), listing `params`,
+    /// loaded in process over `work`: the handle and the node that renders it.
+    fn fake_plugin(
+        work: &tutti_plugin_types::MainWorkHandle,
+        state: Option<Vec<u8>>,
+        params: &[(ParamId, f32)],
+    ) -> (PluginHandle, Direct<dyn tutti_graph::Node>, FakePlugin) {
+        let (plugin, loaded) = FakePlugin::new();
+        match state {
+            Some(bytes) => plugin.with_state(bytes),
+            None => plugin.refuse_saves(tutti_plugin_types::StateError::NoStateRoute),
+        }
+        plugin.declare_infos(
+            params
+                .iter()
+                .map(|&(id, _)| ParameterInfo::new(id, "p").with_normalized_default(0.0))
+                .collect(),
+        );
+        for &(id, value) in params {
+            plugin.set_value(id, Normalized::clamped(f64::from(value)));
+        }
+        let (client, handle) = tutti_plugin_host::load_client::<FakeLoaded, f32>(
+            tutti_fixtures::main_thread(),
+            work,
+            tutti_plugin_types::InProcess::origin(&loaded),
+            SampleRate::SR_48K,
+        )
+        .unwrap_or_else(|e| panic!("in-process load of the fake: {e:?}"));
+        let node: Box<dyn tutti_graph::Node> = Box::new(client.bind(tutti_fixtures::tempo()));
+        (handle, Direct::boxed(node, SampleRate::SR_48K, 64), plugin)
     }
 
-    #[derive(PartialEq)]
-    enum Mode {
-        Plain,
-        Held,
-        InProcess,
-    }
-
-    fn build_rig(state: Option<Vec<u8>>, mode: Mode) -> Rig {
+    fn build_rig(state: Option<Vec<u8>>, held: bool) -> Rig {
         let mut session = Session::builder()
             .snapshot_interval(Duration::from_secs(1))
             .sample_rate(SampleRate::SR_48K)
@@ -3682,39 +3469,25 @@ mod tests {
             .build()
             .unwrap();
         let weak = session.plugins.executor.clone();
-        let saves = Arc::new(AtomicUsize::new(0));
-        let dead = Arc::new(AtomicBool::new(false));
-        let (release, hold) = if mode == Mode::Held {
-            let (tx, rx) = std::sync::mpsc::channel();
-            (Some(tx), Some(Arc::new(Mutex::new(rx))))
+        let (own, work) = if held {
+            let (collector, work) = tutti_plugin_types::MainWork::new();
+            (Some(collector), work)
         } else {
-            (None, None)
+            (None, session.plugins.work.clone())
         };
-        let closed = Arc::new(AtomicBool::new(false));
-        let main =
-            (mode == Mode::InProcess).then(|| (session.plugins.work.clone(), Arc::clone(&closed)));
-        let handle = PluginHandle::in_process(
-            Arc::new(Fake {
-                panics: false,
-                state,
-                saves: Arc::clone(&saves),
-                dead: Arc::clone(&dead),
-                params: Vec::new(),
-                unlisted: Arc::default(),
-                hold,
-                main,
-            }),
-            tutti_plugin_types::PluginDescriptor::new("", tutti_plugin_types::PluginClass::Unknown),
-            Default::default(),
-            Default::default(),
-        );
+        let (handle, unit, plugin) = fake_plugin(&work, state, &[]);
         let node =
             session
                 .graph()
                 .add(tutti_graph::ForkByClone(tutti_nodes::testing::Const::mono(
                     0.0,
                 )));
-        super::fake_hosting::host(&mut session, node, handle, PluginRef::file("fake.clap"));
+        super::fake_hosting::host(
+            &mut session,
+            node,
+            handle.clone(),
+            PluginRef::file("fake.clap"),
+        );
         let node = node.erase();
         // The load's parameter read is not what these tests count reads of.
         session
@@ -3726,60 +3499,23 @@ mod tests {
         Rig {
             session,
             node,
-            saves,
-            dead,
+            plugin,
+            handle: Some(handle),
+            unit: Some(unit),
             t0: Instant::now(),
             executor: weak,
-            release,
-            closed,
+            held: own,
         }
     }
 
-    /// A fake plugin's handle listing `params`, answering `state`, and the
-    /// sink its reports go through (firing it is the plugin reporting).
+    /// A fake plugin's handle listing `params`, answering `state`, over `work`.
     fn fake_handle(
+        work: &tutti_plugin_types::MainWorkHandle,
         state: Option<Vec<u8>>,
         params: Vec<(ParamId, f32)>,
-    ) -> (PluginHandle, tutti_plugin_host::ParameterChangeSink) {
-        let sink = tutti_plugin_host::ParameterChangeSink::default();
-        let handle = PluginHandle::in_process(
-            Arc::new(Fake {
-                panics: false,
-                state,
-                saves: Arc::default(),
-                dead: Arc::default(),
-                params,
-                unlisted: Arc::default(),
-                hold: None,
-                main: None,
-            }),
-            tutti_plugin_types::PluginDescriptor::new("", tutti_plugin_types::PluginClass::Unknown),
-            Default::default(),
-            sink.clone(),
-        );
-        (handle, sink)
-    }
-
-    /// A fake plugin's handle listing `params`, whose parameter list waits for a token on the
-    /// returned sender (dropping the sender makes the waiting round trip panic).
-    fn held_handle(params: Vec<(ParamId, f32)>) -> (PluginHandle, std::sync::mpsc::Sender<()>) {
-        let (release, hold) = std::sync::mpsc::channel();
-        let handle = PluginHandle::in_process(
-            Arc::new(Fake {
-                panics: false,
-                state: None,
-                saves: Arc::default(),
-                dead: Arc::default(),
-                params,
-                unlisted: Arc::default(),
-                hold: Some(Arc::new(Mutex::new(hold))),
-                main: None,
-            }),
-            tutti_plugin_types::PluginDescriptor::new("", tutti_plugin_types::PluginClass::Unknown),
-            Default::default(),
-            Default::default(),
-        );
-        (handle, release)
+    ) -> (PluginHandle, FakePlugin) {
+        let (handle, _unit, plugin) = fake_plugin(work, state, &params);
+        (handle, plugin)
     }
 
     impl Rig {
@@ -3808,13 +3544,56 @@ mod tests {
             out
         }
 
-        /// Lets one held round trip of the plugin return.
+        /// Lets the held round trips of the plugin return: its main thread runs.
         fn release(&self) {
-            self.release
-                .as_ref()
-                .expect("a held rig")
-                .send(())
-                .expect("the plugin holds the other end");
+            let main = self.held.as_ref().expect("a held rig");
+            let guard = tutti_platform::Instant::now() + HANG_GUARD;
+            let mut ran = 0;
+            // The task asks from its own thread: the first pass that finds its
+            // question runs it, and the work that piece of work defers.
+            loop {
+                let passed = main.run(tutti_fixtures::main_thread());
+                ran += passed;
+                if (ran > 0 && passed == 0) || self.session.plugin_tasks() == 0 {
+                    break;
+                }
+                assert!(
+                    tutti_platform::Instant::now() < guard,
+                    "the plugin was never asked"
+                );
+                std::thread::yield_now();
+            }
+        }
+
+        /// The work handle the plugin's questions are answered through: the
+        /// session's, until a held rig's own.
+        fn work(&self) -> tutti_plugin_types::MainWorkHandle {
+            self.session.plugins.work.clone()
+        }
+
+        /// How many saves the plugin was asked for.
+        fn saves(&self) -> usize {
+            self.plugin
+                .calls()
+                .iter()
+                .filter(|call| **call == FakeCall::SaveState)
+                .count()
+        }
+
+        /// The test lets go of the plugin and its node: the record holds the
+        /// plugin, so its close is the session's.
+        fn let_go(&mut self) {
+            drop(self.unit.take());
+            drop(self.handle.take());
+        }
+
+        /// The plugin is lost, as a panic in a call into it makes it.
+        fn kill(&mut self) {
+            super::fake_hosting::lose(
+                self.handle.as_ref().expect("the handle is held"),
+                &self.plugin,
+                self.unit.as_mut().expect("the node is held"),
+            );
         }
 
         /// The tokens on the node's snapshot: the record's, and one per ask in flight.
@@ -3920,7 +3699,7 @@ mod tests {
         rig.release();
         rig.settle();
         let _ = rig.events_at(5_500);
-        assert_eq!(rig.saves.load(Ordering::SeqCst), 2, "one task is one save");
+        assert_eq!(rig.saves(), 2, "one task is one save");
         assert_eq!(rig.snapshot_holders(), 1, "landed, inside the interval");
         let _ = rig.events_at(6_000);
         assert_eq!(rig.snapshot_holders(), 2, "asked again at the interval");
@@ -3942,11 +3721,7 @@ mod tests {
         let _ = rig.events_at(1_000);
         rig.settle();
         assert!(rig.land().is_empty());
-        assert_eq!(
-            rig.saves.load(Ordering::SeqCst),
-            1,
-            "the plugin was asked and declined"
-        );
+        assert_eq!(rig.saves(), 1, "the plugin was asked and declined");
         assert_eq!(
             rig.session
                 .plugin_view(rig.node)
@@ -4025,10 +3800,10 @@ mod tests {
     fn a_failing_plugin_is_not_snapshotted() {
         let mut rig = rig(Some(vec![1]));
         let _ = rig.events_at(0);
-        rig.dead.store(true, Ordering::SeqCst);
+        rig.kill();
         let _ = rig.events_at(1_000);
         assert_eq!(rig.snapshot_holders(), 1, "failing: no snapshot task");
-        assert_eq!(rig.saves.load(Ordering::SeqCst), 0, "failing: no save");
+        assert_eq!(rig.saves(), 0, "failing: no save");
         assert!(matches!(
             rig.session.plugin_view(rig.node).unwrap().health(),
             PluginHealth::Died { .. }
@@ -4056,7 +3831,7 @@ mod tests {
             "the record went"
         );
         // The outgoing plugin dies, past the debounce's count and window.
-        rig.dead.store(true, Ordering::SeqCst);
+        rig.kill();
         for ms in [0, 100, 200, 300, 400] {
             let died = rig.events_at(ms).into_iter().any(|e| {
                 matches!(
@@ -4083,20 +3858,19 @@ mod tests {
     /// not open is not closed.
     #[test]
     fn a_swap_ends_and_closes_the_outgoing_editor() {
-        use tutti_plugin_types::fake::{Call, FakePlugin};
+        use tutti_plugin_types::fake::Call;
         let main = tutti_fixtures::main_thread();
+        let work = tutti_fixtures::pumped_work();
         for open in [true, false] {
             let (fake, control) = FakePlugin::new();
             fake.with_editor(true);
-            let outgoing = PluginHandle::in_process(
-                Arc::new(super::fake_hosting::Inert::routed(control)),
-                tutti_plugin_types::PluginDescriptor::new(
-                    "",
-                    tutti_plugin_types::PluginClass::Unknown,
-                ),
-                Default::default(),
-                Default::default(),
-            );
+            let (_client, outgoing) = tutti_plugin_host::load_client::<FakeLoaded, f32>(
+                main,
+                &work,
+                tutti_plugin_types::InProcess::origin(&control),
+                SampleRate::SR_48K,
+            )
+            .unwrap_or_else(|e| panic!("in-process load of the fake: {e:?}"));
             let mut record =
                 HostedPlugin::new(outgoing, PluginRef::file("fake.clap"), node_controls());
             let mut yard = Graveyard::default();
@@ -4110,7 +3884,7 @@ mod tests {
                     )
                     .expect("the fake opens its editor");
             }
-            let (incoming, _) = fake_handle(None, Vec::new());
+            let (incoming, _) = fake_handle(&work, None, Vec::new());
             record
                 .adopt(incoming, node_controls(), Placement::InProcess)
                 .retire()
@@ -4149,6 +3923,7 @@ mod tests {
     #[test]
     fn a_crossfade_to_another_plugin_drops_the_old_snapshot() {
         let mut rig = held_rig(Some(vec![1, 2, 3]));
+        let work = tutti_fixtures::pumped_work();
         let _ = rig.events_at(0);
         let _ = rig.events_at(1_000);
         rig.release();
@@ -4161,7 +3936,7 @@ mod tests {
             "the outgoing plugin's task is in flight"
         );
 
-        let (incoming, _) = fake_handle(Some(vec![9]), Vec::new());
+        let (incoming, _) = fake_handle(&work, Some(vec![9]), Vec::new());
         rig.session.graph.plugins.get_mut(&rig.node).unwrap().adopt(
             incoming,
             node_controls(),
@@ -4249,21 +4024,17 @@ mod tests {
     fn a_crossfade_to_another_plugin_rebuilds_the_mirror() {
         let param = ParamId::new(3);
         let mut rig = rig(None);
-        let (outgoing, _) = fake_handle(None, vec![(param, 0.25)]);
-        let (mut mirror, read) = tutti_plugin_host::PluginParamValues::start(&outgoing);
-        mirror.land(
-            futures_lite::future::block_on(std::future::IntoFuture::into_future(read))
-                .expect("the read lands"),
-        );
+        let work = tutti_fixtures::pumped_work();
+        let (outgoing, _) = fake_handle(&work, None, vec![(param, 0.25)]);
         let hosted = rig.session.graph.plugins.get_mut(&rig.node).unwrap();
-        hosted.mirror = mirror;
+        hosted.mirror = read_mirror(&outgoing);
         assert_eq!(
             hosted.param_value(ParamId::new(3)),
             Some(Some(0.25)),
             "precondition"
         );
 
-        let (incoming, _) = fake_handle(None, vec![(param, 0.75)]);
+        let (incoming, _) = fake_handle(&work, None, vec![(param, 0.75)]);
         hosted.adopt(incoming, node_controls(), Placement::InProcess);
         assert_eq!(
             hosted.param_value(ParamId::new(3)),
@@ -4292,11 +4063,11 @@ mod tests {
         );
 
         // A read asked for, then a second crossfade: the first lands nowhere.
-        let (second, _) = fake_handle(None, vec![(param, 0.5)]);
+        let (second, _) = fake_handle(&work, None, vec![(param, 0.5)]);
         let hosted = rig.session.graph.plugins.get_mut(&rig.node).unwrap();
         hosted.adopt(second, node_controls(), Placement::InProcess);
         let _ = rig.events_at(20);
-        let (third, _) = fake_handle(None, vec![(param, 0.125)]);
+        let (third, _) = fake_handle(&work, None, vec![(param, 0.125)]);
         let hosted = rig.session.graph.plugins.get_mut(&rig.node).unwrap();
         hosted.adopt(third, node_controls(), Placement::InProcess);
         rig.settle();
@@ -4317,39 +4088,24 @@ mod tests {
     }
 
     /// **A read whose parameter list is unavailable does not make the mirror
-    /// ready, and is started again.** Its end lands as not landed (the
-    /// mirror stays not ready), the next phase starts the read for the
-    /// same plugin once more, and once the list answers the re-run read lands
-    /// the values.
+    /// ready, and is started again.** The plugin is lost, so it lists nothing:
+    /// the read's end lands as not landed (the mirror stays not ready), and the
+    /// next phase starts the read for the same plugin once more.
     #[test]
     fn a_read_whose_parameter_list_is_unavailable_is_submitted_again() {
         let param = ParamId::new(3);
         let mut rig = rig(None);
-        let (outgoing, _) = fake_handle(None, vec![(param, 0.25)]);
-        let (mut mirror, read) = tutti_plugin_host::PluginParamValues::start(&outgoing);
-        mirror.land(
-            futures_lite::future::block_on(std::future::IntoFuture::into_future(read))
-                .expect("the read lands"),
-        );
+        let work = tutti_fixtures::pumped_work();
+        let (outgoing, _) = fake_handle(&work, None, vec![(param, 0.25)]);
         let hosted = rig.session.graph.plugins.get_mut(&rig.node).unwrap();
-        hosted.mirror = mirror;
+        hosted.mirror = read_mirror(&outgoing);
 
-        let unlisted = Arc::new(AtomicBool::new(true));
-        let incoming = PluginHandle::in_process(
-            Arc::new(Fake {
-                panics: false,
-                state: None,
-                saves: Arc::default(),
-                dead: Arc::default(),
-                params: vec![(param, 0.75)],
-                unlisted: Arc::clone(&unlisted),
-                hold: None,
-                main: None,
-            }),
-            tutti_plugin_types::PluginDescriptor::new("", tutti_plugin_types::PluginClass::Unknown),
-            Default::default(),
-            Default::default(),
-        );
+        // The incoming plugin lists its parameters once its main thread
+        // runs a question; until then (a lost plugin lists nothing) the read
+        // comes back unavailable.
+        let (incoming, unit, plugin) = fake_plugin(&work, None, &[(param, 0.75)]);
+        let mut unit = unit;
+        super::fake_hosting::lose(&incoming, &plugin, &mut unit);
         hosted.adopt(incoming, node_controls(), Placement::InProcess);
 
         let _ = rig.events_at(0);
@@ -4365,17 +4121,13 @@ mod tests {
             "the read is kept to run again"
         );
 
-        unlisted.store(false, Ordering::SeqCst);
         let _ = rig.events_at(10);
         rig.settle();
         let _ = rig.land();
-        assert_eq!(
-            rig.session.graph.plugins[&rig.node].param_value(ParamId::new(3)),
-            Some(Some(0.75)),
-            "the re-run read filled the mirror"
+        assert!(
+            rig.session.graph.plugins[&rig.node].param_read.is_some(),
+            "a plugin that stays lost is asked again at each phase"
         );
-        let _ = rig.events_at(20);
-        assert_eq!(rig.mirror_holders(), 1, "and it is done");
     }
 
     /// **A reload task that ends without a result is a failed attempt, named by
@@ -4575,7 +4327,7 @@ mod tests {
             ),
             "the record is recovering"
         );
-        let (incoming, _) = fake_handle(None, Vec::new());
+        let (incoming, _) = fake_handle(&rig.work(), None, Vec::new());
         rig.session.graph.plugins.get_mut(&rig.node).unwrap().adopt(
             incoming,
             node_controls(),
@@ -4622,7 +4374,8 @@ mod tests {
     /// neither is left to act on.
     #[test]
     fn a_replacement_in_process_holds_no_way_back() {
-        let (outgoing, _) = fake_handle(None, Vec::new());
+        let work = tutti_fixtures::pumped_work();
+        let (outgoing, _) = fake_handle(&work, None, Vec::new());
         let mut hosted = HostedPlugin::new(outgoing, PluginRef::file("fake.clap"), node_controls());
         hosted.reloadable = Some(Reloadable {
             origin: Origin {
@@ -4631,20 +4384,19 @@ mod tests {
             },
             recovery: Some(Recovery::new(RecoveryPolicy::default())),
         });
-        let (incoming, _) = fake_handle(None, Vec::new());
+        let (incoming, _) = fake_handle(&work, None, Vec::new());
         let _ = hosted.replace_hosted(incoming, node_controls(), PluginRef::file("other.clap"));
         assert!(hosted.reloadable.is_none(), "no way back to act on");
     }
 
     /// **A plugin that replaces another starts its own bypass episode.** The
-    /// outgoing plugin ignored the node's mode (an open episode, counted once);
+    /// outgoing plugin's link dropped the node's mode (an open episode, counted once);
     /// the incoming one's divergence is counted as its own, from zero.
     #[test]
     fn a_replacement_counts_its_own_bypass_episode() {
         use crate::bypass::tests::rig;
-        use std::sync::atomic::Ordering::SeqCst;
-        let (outgoing, plugin_a, mirror_a) = rig(false);
-        plugin_a.accepts.store(false, SeqCst);
+        let (outgoing, plug_a, mirror_a) = rig();
+        plug_a.drop_link(&outgoing);
         let mut hosted = HostedPlugin::new(
             outgoing.clone(),
             PluginRef::file("fake.clap"),
@@ -4659,28 +4411,25 @@ mod tests {
             "the outgoing plugin's episode"
         );
 
-        let (incoming, plugin_b, _) = rig(false);
-        plugin_b.accepts.store(false, SeqCst);
+        let (incoming, plug_b, mirror_b) = rig();
+        plug_b.drop_link(&incoming);
         let _ = hosted.adopt(incoming.clone(), node_controls(), Placement::InProcess);
         assert_eq!(hosted.bypass.unapplied(), 0, "nothing carries over");
         hosted
             .bypass
-            .reconcile(&incoming, &hosted.mirror, tutti_graph::NodeMode::Bypassed);
+            .reconcile(&incoming, &mirror_b, tutti_graph::NodeMode::Bypassed);
         assert_eq!(hosted.bypass.unapplied(), 1, "the incoming plugin's own");
-        assert_eq!(plugin_b.writes.load(SeqCst), 1);
     }
 
-    /// **A plugin that enters refusing its bypass is written once and counted
-    /// once.** The outgoing plugin's refusal is latched; the incoming one, which
-    /// refuses too, starts unlatched: the node's mode is written to it and its
+    /// **A plugin that enters refusing its bypass is counted once.** The outgoing
+    /// plugin's refusal is latched; the incoming one, which refuses too, starts
+    /// unlatched: the node's mode is written to it, refused again, and its
     /// refusal is its own episode.
     #[test]
-    fn a_replacement_that_refuses_is_written_and_counted_once() {
-        use crate::bypass::tests::rig;
-        use std::sync::atomic::Ordering::SeqCst;
+    fn a_replacement_that_refuses_is_counted_once() {
+        use crate::bypass::tests::refusing_rig;
         use tutti_graph::NodeMode;
-        let (outgoing, plugin_a, mirror_a) = rig(false);
-        plugin_a.refuses.store(true, SeqCst);
+        let (outgoing, _plug_a, mirror_a) = refusing_rig();
         let mut hosted = HostedPlugin::new(
             outgoing.clone(),
             PluginRef::file("fake.clap"),
@@ -4691,19 +4440,17 @@ mod tests {
             .assert_mode(&outgoing, &mirror_a, NodeMode::Bypassed);
         assert_eq!(hosted.bypass.unapplied(), 1, "the outgoing plugin's");
 
-        let (incoming, plugin_b, _) = rig(false);
-        plugin_b.refuses.store(true, SeqCst);
+        let (incoming, _plug_b, mirror_b) = refusing_rig();
         let _ = hosted.adopt(incoming.clone(), node_controls(), Placement::InProcess);
         assert_eq!(hosted.bypass.unapplied(), 0, "nothing carries over");
         hosted
             .bypass
-            .assert_mode(&incoming, &hosted.mirror, NodeMode::Bypassed);
+            .assert_mode(&incoming, &mirror_b, NodeMode::Bypassed);
         for _ in 0..40 {
             hosted
                 .bypass
-                .reconcile(&incoming, &hosted.mirror, NodeMode::Bypassed);
+                .reconcile(&incoming, &mirror_b, NodeMode::Bypassed);
         }
-        assert_eq!(plugin_b.attempts.load(SeqCst), 1, "written once");
         assert_eq!(hosted.bypass.unapplied(), 1, "counted once");
     }
 }

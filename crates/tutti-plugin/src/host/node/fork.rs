@@ -457,8 +457,7 @@ impl Capture {
         // its own plugin with its own counts, and a refusal here is the
         // `ParamWriteError` the live plugin's write already answered its app.
         for &(id, value) in &pending {
-            let _ =
-                tutti_plugin_types::ParameterCalls::set_parameter_value(&fork.served, id, value);
+            let _ = fork.served.send_parameter(id, value);
         }
         // The fork's node translates the live one's app entries.
         fork.controls.midi_translation().write_app(&self.midi_map);
@@ -467,9 +466,9 @@ impl Capture {
             // Advisory: a plugin without the concept keeps rendering as it
             // would live, which is not an error (`Features::RENDER_MODE`).
             let served = fork.served.clone();
-            let _ = fork.live.announce_render_mode(RenderMode::Offline, |mode| {
-                tutti_plugin_types::OutOfProcessCalls::tell_render_mode(&served, mode)
-            });
+            let _ = fork
+                .live
+                .announce_render_mode(RenderMode::Offline, |mode| served.tell_render_mode(mode));
             // Not pinned end to end here: the out-of-process reference
             // plugin is CLAP, which has no system-time field. The in-process
             // VST2 fork drops its clock the same way, and
@@ -575,11 +574,12 @@ impl PluginClient<Bound> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::mock_server::{PARAMS, flushed_writes, flushes};
-    use super::super::mock_server::{
-        PRESET, STATE, Said, decode_held, rig, rig_control_held, rig_control_stalling, tempo,
-    };
+    use super::super::ipc_node_tests::tempo;
     use super::*;
+    use crate::testing::{PARAMS, flushed_writes, flushes};
+    use crate::testing::{
+        PRESET, STATE, Said, decode_held, rig, rig_control_held, rig_control_stalling,
+    };
     use std::time::Duration;
     use tutti_plugin_ipc::ControlRequest;
     use tutti_plugin_ipc::{IpcConfig, ServerWatch};
@@ -624,11 +624,11 @@ mod tests {
     /// lifecycle a node holds; the client and the server's threads live as long
     /// as the source is used.
     fn source_over(
-        rig: super::super::mock_server::Rig,
+        rig: crate::testing::Rig,
     ) -> (
         ServedFork,
         tutti_plugin_host::InProcessClient<tutti_plugin_ipc::Ipc>,
-        super::super::mock_server::Threads,
+        crate::testing::Threads,
     ) {
         let wired = wired_over(rig);
         (wired.source, wired.client, wired.threads)
@@ -639,12 +639,12 @@ mod tests {
     struct Wired {
         source: ServedFork,
         client: tutti_plugin_host::InProcessClient<tutti_plugin_ipc::Ipc>,
-        threads: super::super::mock_server::Threads,
-        record: super::super::mock_server::Record,
+        threads: crate::testing::Threads,
+        record: crate::testing::Record,
         controller: tutti_plugin_ipc::IpcController,
     }
 
-    fn wired_over(rig: super::super::mock_server::Rig) -> Wired {
+    fn wired_over(rig: crate::testing::Rig) -> Wired {
         let origin = LaunchSpec {
             config: IpcConfig::new(),
             origin: PluginRef::file("test.vst3"),
@@ -655,7 +655,7 @@ mod tests {
         let (controls, _) =
             PluginControls::new(Samples::new(0), PluginTail::default(), SampleRate::SR_48K);
         let seen = Arc::clone(&rig.seen);
-        let (ipc, _record, threads) = super::super::mock_server::served(rig);
+        let (ipc, _record, threads) = crate::testing::served(rig);
         let controller = ipc.controller();
         let (bridge, descriptor, loaded) = (
             Arc::clone(ipc.bridge()),
@@ -840,13 +840,12 @@ mod tests {
     #[test]
     fn a_gather_on_a_crashed_bridge_is_refused_at_the_gather() {
         let wired = wired_over(rig());
-        tutti_plugin_types::Health::terminate(
-            &wired.controller,
-            tutti_plugin_types::TerminationReason::Hung {
+        wired
+            .controller
+            .terminate(tutti_plugin_types::TerminationReason::Hung {
                 blocks: 1,
                 held: Duration::from_secs(1),
-            },
-        );
+            });
         assert!(matches!(
             wired.source.capture(RenderMode::Realtime),
             Err(PluginForkError::SaveState(StateError::PluginCrashed))
@@ -865,7 +864,7 @@ mod tests {
         capture: Capture,
     }
 
-    fn held_scenario(rig: super::super::mock_server::Rig) -> Held {
+    fn held_scenario(rig: crate::testing::Rig) -> Held {
         let mut wired = wired_over(rig);
         // The activation's render mode is applied by the control lane on its own
         // time; once the server has it, the lane answers it before reading

@@ -11,9 +11,9 @@ use tutti_rt::Mutex;
 use tutti_buffers::FloatWidth;
 use tutti_fixtures::{machine_lock, main_thread};
 use tutti_plugin_types::{
-    Activation, ChannelLayout, Driven, EditorError, Loaded, MaxBlock, OutOfProcessCalls,
-    ParameterCalls, ParameterInfo, PluginBus, PluginClass, PluginDescriptor, PluginWiring, Prepare,
-    Processor, RenderMode, Reopen, Request, SampleRate, Samples, StateCalls,
+    Activation, ChannelLayout, Driven, EditorError, Loaded, MaxBlock, ParameterInfo, PluginBus,
+    PluginClass, PluginDescriptor, PluginWiring, Prepare, Processor, RenderMode, Reopen, Request,
+    SampleRate, Samples,
 };
 use tutti_units::{Chunks, ParamId};
 
@@ -1403,7 +1403,7 @@ fn a_realtime_reprepare_with_the_processor_away_stops_the_wait() {
 /// **Telling the plugin it renders offline never arms the wait.** The render
 /// mode is the plugin's own setting (an app sets it through the handle); the
 /// wait is the node's, armed only by an offline prepare. A fork whose graph is
-/// prepared for realtime, told `Offline` through the handle's `OutOfProcessCalls` and
+/// prepared for realtime, told `Offline` through the handle's `tell_render_mode` and
 /// through `Control`, still renders inside the audio thread's scope without
 /// waiting and never gives up, while the server hears the mode.
 #[test]
@@ -1412,10 +1412,7 @@ fn telling_a_fork_offline_does_not_make_its_realtime_graph_wait() {
     let (mut ipc, server) = mock();
     let (wait, _switch) = ipc.watch();
     let (mut processor, mut controller) = activate(ipc, 32);
-    assert!(OutOfProcessCalls::tell_render_mode(
-        &controller,
-        RenderMode::Offline
-    ));
+    assert!(controller.tell_render_mode(RenderMode::Offline));
     assert_eq!(
         Driven::set_render_mode(&mut controller, main_thread(), RenderMode::Offline),
         tutti_plugin_types::ModeTold::Asked
@@ -1451,16 +1448,12 @@ fn a_plugin_without_a_render_mode_is_not_asked_for_one() {
         tutti_plugin_types::Features::empty(),
     );
     let (_processor, controller) = activate(ipc, 32);
-    assert!(!OutOfProcessCalls::tell_render_mode(
-        &controller,
-        RenderMode::Offline
-    ));
+    assert!(!controller.tell_render_mode(RenderMode::Offline));
     // A round trip after it: the control lane has sent all it was given.
     assert!(
-        crate::client::audio::waited_state(StateCalls::save_state(
-            &controller,
-            tutti_plugin_types::StateUse::Project
-        ))
+        crate::client::audio::waited_state(
+            controller.save_state(tutti_plugin_types::StateUse::Project)
+        )
         .is_ok()
     );
     assert!(
@@ -1507,10 +1500,10 @@ fn a_served_activation_tells_its_mode_and_answers_asked_or_unsupported() {
     };
     assert_eq!(none.mode, Ok(tutti_plugin_types::ModeAnswer::Unsupported));
     assert!(
-        crate::client::audio::waited_state(StateCalls::save_state(
-            &none.controller,
-            tutti_plugin_types::StateUse::Project
-        ))
+        crate::client::audio::waited_state(
+            none.controller
+                .save_state(tutti_plugin_types::StateUse::Project)
+        )
         .is_ok()
     );
     assert!(

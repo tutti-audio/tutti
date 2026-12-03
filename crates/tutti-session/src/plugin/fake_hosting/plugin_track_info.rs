@@ -3,14 +3,12 @@
 //! thread's update, and a get reads back what was set. The plugin is
 //! `tutti_plugin_types::fake`'s, which records the `TrackInfo` it is handed.
 
-use super::{Inert, host};
-use std::sync::Arc;
+use super::{host, load_fake};
 
 use crate::Session;
 use tutti_buffers::ChannelLayout;
 use tutti_graph::{ForkByClone, NodeKey};
 use tutti_nodes::testing::Const;
-use tutti_plugin_host::PluginHandle;
 use tutti_plugin_types::fake::FakePlugin;
 use tutti_plugin_types::{TrackInfo, TrackKind};
 use tutti_rt::PushError;
@@ -19,17 +17,12 @@ use tutti_units::SampleRate;
 /// An offline session with a fake plugin at a node.
 fn hosting() -> (Session, NodeKey, FakePlugin) {
     let (fake, loaded) = FakePlugin::new();
-    let handle = PluginHandle::in_process(
-        Arc::new(Inert::routed(loaded)),
-        tutti_plugin_types::PluginDescriptor::new("", tutti_plugin_types::PluginClass::Unknown),
-        Default::default(),
-        Default::default(),
-    );
     let mut s = Session::builder()
         .sample_rate(SampleRate::DEFAULT)
         .block_dates(crate::BlockDates::Frames)
         .build()
         .expect("an offline session builds");
+    let handle = load_fake(&s, &loaded);
     let node = s.graph().add(ForkByClone(Const::mono(0.0)));
     host(
         &mut s,

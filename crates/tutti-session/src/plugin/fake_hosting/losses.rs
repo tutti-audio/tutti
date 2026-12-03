@@ -4,8 +4,6 @@
 //! handle drive them: the delivery's queue, the bridge's MIDI cell and the
 //! control's dropped edits.
 
-use std::sync::Arc;
-
 use tutti_buffers::ChannelLayout;
 use tutti_graph::{ForkByClone, NodeKey, Offset};
 use tutti_nodes::testing::Const;
@@ -16,20 +14,13 @@ use tutti_units::Losses;
 use tutti_units::ParamId;
 use tutti_units::{SampleRate, Samples};
 
-use super::{Inert, host};
+use super::{host, load_fake};
 use crate::Session;
 
-/// A plugin over the fake backend, and the control whose dropped edits a test
-/// sets.
-fn handle() -> (PluginHandle, FakePlugin) {
-    let (fake, control) = FakePlugin::new();
-    let handle = PluginHandle::in_process(
-        Arc::new(Inert::routed(control)),
-        tutti_plugin_types::PluginDescriptor::new("", tutti_plugin_types::PluginClass::Unknown),
-        Default::default(),
-        Default::default(),
-    );
-    (handle, fake)
+/// A fake plugin loaded in process for `s`, and the knobs of its control.
+fn handle(s: &Session) -> (PluginHandle, FakePlugin) {
+    let (fake, loaded) = FakePlugin::new();
+    (load_fake(s, &loaded), fake)
 }
 
 fn plugin() -> tutti_plugin_types::PluginRef {
@@ -100,7 +91,6 @@ impl Counters {
 
 /// An offline session with the fake plugin at a node, given a node's counters.
 fn hosted() -> (Session, NodeKey, Counters, FakePlugin) {
-    let (handle, fake) = handle();
     let mut s = Session::builder()
         .outputs_floor(ChannelLayout::STEREO)
         .outputs(ChannelLayout::STEREO)
@@ -108,6 +98,7 @@ fn hosted() -> (Session, NodeKey, Counters, FakePlugin) {
         .block_dates(crate::BlockDates::Frames)
         .build()
         .expect("an offline session builds");
+    let (handle, fake) = handle(&s);
     let node = s.graph().add(ForkByClone(Const::mono(0.0)));
     host(&mut s, node, handle, plugin());
     s.commit();
@@ -194,34 +185,10 @@ fn chords_the_node_had_no_room_for_land_in_the_plugins_losses() {
     use tutti_graph::Node as _;
     use tutti_graph::contract::Direct;
     use tutti_graph::{Event, Harmony, Offset};
-    use tutti_plugin_types::fake::FakeLoaded;
-    use tutti_plugin_types::{
-        Control, Driven, Features, HARMONY_CAPACITY, Loaded, MaxBlock, Prepare,
-    };
+    use tutti_plugin_types::{Features, HARMONY_CAPACITY};
 
     let (s, node, counters, _fake) = hosted();
-    let (_plugin, loaded) = FakePlugin::new();
-    let main = tutti_fixtures::main_thread();
-    let mut wiring = loaded.wiring(main);
-    wiring.features.insert(Features::SEQUENCER_CONTEXT);
-    let descriptor = loaded.info().clone();
-    let prepare = Prepare::new(
-        SampleRate::SR_48K,
-        MaxBlock::new(Samples::new(64)).expect("a block"),
-    );
-    let Ok(activation) = loaded.activate(main, prepare) else {
-        panic!("the fake activates");
-    };
-    let client = tutti_plugin_host::client_over::<FakeLoaded, f32>(
-        activation,
-        prepare,
-        descriptor,
-        &wiring,
-        [],
-        0,
-        Some(counters.controls.clone()),
-    )
-    .expect("the fake is narrow");
+    let client = client_sharing(&counters.controls, Features::SEQUENCER_CONTEXT);
     let mut unit = Direct::new(client.bind(tutti_fixtures::tempo()), SampleRate::SR_48K, 64);
     let unit_in = unit
         .node
@@ -243,16 +210,19 @@ fn chords_the_node_had_no_room_for_land_in_the_plugins_losses() {
     assert_eq!(losses(&s, node), Losses::refused(over as u64));
 }
 
-/// `blocks` blocks a node over the fake plugin did not render, counted in
-/// `controls`: a node built for new ports and not yet given the Processor.
-fn leave_unlent(controls: &PluginControls, blocks: usize) {
-    use tutti_graph::contract::Direct;
+/// A client over a new fake plugin that also claims `features`, sharing
+/// `controls` with the node the session hosts.
+fn client_sharing(
+    controls: &PluginControls,
+    features: tutti_plugin_types::Features,
+) -> tutti_plugin_host::InProcessClient<tutti_plugin_types::fake::FakeLoaded, f32> {
     use tutti_plugin_types::fake::FakeLoaded;
     use tutti_plugin_types::{Control, Driven, Loaded, MaxBlock, Prepare};
 
     let (_plugin, loaded) = FakePlugin::new();
     let main = tutti_fixtures::main_thread();
-    let wiring = loaded.wiring(main);
+    let mut wiring = loaded.wiring(main);
+    wiring.features.insert(features);
     let descriptor = loaded.info().clone();
     let prepare = Prepare::new(
         SampleRate::SR_48K,
@@ -261,7 +231,7 @@ fn leave_unlent(controls: &PluginControls, blocks: usize) {
     let Ok(activation) = loaded.activate(main, prepare) else {
         panic!("the fake activates");
     };
-    let client = tutti_plugin_host::client_over::<FakeLoaded, f32>(
+    tutti_plugin_host::client_over::<FakeLoaded, f32>(
         activation,
         prepare,
         descriptor,
@@ -270,7 +240,15 @@ fn leave_unlent(controls: &PluginControls, blocks: usize) {
         0,
         Some(controls.clone()),
     )
-    .expect("the fake is narrow");
+    .expect("the fake is narrow")
+}
+
+/// `blocks` blocks a node over the fake plugin did not render, counted in
+/// `controls`: a node built for new ports and not yet given the Processor.
+fn leave_unlent(controls: &PluginControls, blocks: usize) {
+    use tutti_graph::contract::Direct;
+
+    let client = client_sharing(controls, tutti_plugin_types::Features::empty());
     let rebinder = client.rebinder(tutti_fixtures::tempo());
     let (successor, _pending) = rebinder.prepare().expect("a successor");
     let mut unit = Direct::new(successor, SampleRate::SR_48K, 64);
@@ -315,7 +293,7 @@ fn block_losses_keep_what_a_rebuilt_node_and_a_swapped_plugin_did_not_render() {
     leave_unlent(&rebuilt.controls, 2);
     assert_eq!(block_losses(&s, node).unlent, tutti_units::Blocks::new(5));
 
-    let (incoming, _incoming_fake) = handle();
+    let (incoming, _incoming_fake) = handle(&s);
     let swapped = Counters::new();
     let outgoing = s.graph.plugins.get_mut(&node).unwrap().replace(
         incoming,
@@ -360,7 +338,7 @@ fn losses_keep_what_a_rebuilt_node_and_a_swapped_plugin_lost() {
     assert_eq!(losses(&s, node), before + Losses::lost(2));
 
     // The plugin is swapped: a new handle and new controls.
-    let (incoming, incoming_fake) = handle();
+    let (incoming, incoming_fake) = handle(&s);
     let swapped = Counters::new();
     let outgoing = s.graph.plugins.get_mut(&node).unwrap().replace(
         incoming,
@@ -404,7 +382,7 @@ fn refused_off_thread_calls_are_counted_per_plugin() {
         "another plugin's count is not this one's"
     );
 
-    let (incoming, incoming_fake) = handle();
+    let (incoming, incoming_fake) = handle(&s);
     let swapped = Counters::new();
     let outgoing = s.graph.plugins.get_mut(&node).unwrap().replace(
         incoming,
@@ -455,7 +433,7 @@ fn panicked_callbacks_are_counted_per_plugin() {
         "the session's own round trips are another count"
     );
 
-    let (incoming, incoming_fake) = handle();
+    let (incoming, incoming_fake) = handle(&s);
     let swapped = Counters::new();
     let outgoing = s.graph.plugins.get_mut(&node).unwrap().replace(
         incoming,

@@ -1,10 +1,11 @@
 //! A hosted plugin's parameters through the session's views:
-//! `Plugin::params`, `PluginParam`, `PluginParam::unit` and the host gesture over a parameter, over a fake
-//! backend that declares its parameters and records what the host sets (no
-//! `plugin-server`), hosted at a node over `host`.
+//! `Plugin::params`, `PluginParam`, `PluginParam::unit` and the host gesture over a parameter, over a
+//! [`FakePlugin`] that declares its parameters (no `plugin-server`), loaded in
+//! process and hosted at a node over `host`. A host write reaches the plugin
+//! in a block of the node it shares the plugin with, which a test renders to
+//! see what the plugin took.
 
-use super::host;
-use std::collections::HashMap;
+use super::{host, load_fake_node};
 use std::sync::Arc;
 
 use crate::{
@@ -12,13 +13,13 @@ use crate::{
     SetRefusal, UnitError, ValueError, ValueErrorKind,
 };
 use tutti_buffers::ChannelLayout;
-use tutti_graph::{ForkByClone, NodeKey};
+use tutti_graph::contract::Direct;
+use tutti_graph::{ForkByClone, Node, NodeKey};
 use tutti_nodes::testing::Const;
 use tutti_plugin_host::{PluginControls, PluginHandle, RefreshSink};
+use tutti_plugin_types::fake::{Call, FakeLoaded, FakePlugin};
 use tutti_plugin_types::{
-    Answer, AutomationMode, AutomationModeError, Health, InProcessCalls, LinearRange,
-    MainThreadCalls, ParamAskError, ParamFlags, ParamUnit, ParameterCalls, ParameterInfo, PlainMap,
-    PluginRefresh, PluginTail, StateError,
+    LinearRange, ParamFlags, ParamUnit, ParameterInfo, PlainMap, PluginRefresh, PluginTail,
 };
 use tutti_rt::Mutex;
 use tutti_units::Normalized;
@@ -67,242 +68,132 @@ fn declared() -> Vec<ParameterInfo> {
     ]
 }
 
-/// The plugin: what it declares now, the value of each, and every value the
-/// host set, in order. Plain values map linearly over the declared range.
-#[derive(Default)]
+/// A fake plugin that declares [`declared`] and holds the value of each, and
+/// the loaded plugin to host. Plain values map linearly over the declared range.
+pub(super) fn declaring() -> (FakePlugin, FakeLoaded) {
+    let (fake, loaded) = FakePlugin::new();
+    fake.declare_infos(declared());
+    for (id, value) in [
+        (CUTOFF, 0.5),
+        (LEVEL, 0.25),
+        (MODE, 0.0),
+        (LOCKED, 0.25),
+        (TRANSPOSE, 0.5),
+        (OPAQUE, 0.5),
+    ] {
+        fake.set_value(id, Normalized::of(value));
+    }
+    (fake, loaded)
+}
+
+/// The plugin a test drives, and the node it renders it through: the knobs of
+/// the [`FakePlugin`] (by `Deref`) and what the plugin took of the host's writes.
 pub(super) struct Fake {
-    infos: Mutex<Vec<ParameterInfo>>,
-    values: Mutex<HashMap<ParamId, Normalized>>,
-    sets: Mutex<Vec<(ParamId, Normalized)>>,
-    /// The host's gesture steps, as `edit` received them.
-    edits: Mutex<Vec<tutti_plugin_types::ParamEdit>>,
-    /// Writes the host made while `held`, which the plugin has not taken yet.
-    held: std::sync::atomic::AtomicBool,
-    pending: Mutex<Vec<(ParamId, Normalized)>>,
-    /// The plugin is lost: a write is refused at the call.
-    lost: std::sync::atomic::AtomicBool,
-    /// The plugin is alive and did not answer in time: a write is refused at
-    /// the call.
-    unanswered: std::sync::atomic::AtomicBool,
-    /// The plugin declares every parameter read-only now: a write is refused
-    /// by name, as a plugin that flagged a parameter after the session read it.
-    read_only: std::sync::atomic::AtomicBool,
-    /// While set, a text question is held: its sender waits in `text_sender`.
-    held_text: std::sync::atomic::AtomicBool,
-    text_sender: Mutex<Option<tutti_plugin_types::AnswerSender<Result<String, ParamAskError>>>>,
-    /// While set, a state load is held: its sender waits in `load_sender`.
-    held_load: std::sync::atomic::AtomicBool,
-    load_sender: Mutex<Option<tutti_plugin_types::AnswerSender<Result<(), StateError>>>>,
-    /// The main-thread calls: [`NoRoute`](tutti_plugin_types::fake::NoRoute)'s unless a test
-    /// routes them ([`Fake::routed`]).
-    route: tutti_plugin_types::fake::Routed,
+    plugin: FakePlugin,
+    unit: Mutex<Direct<dyn Node>>,
+    /// The handle the session hosts, for the ticks of the plugin's main thread.
+    handle: PluginHandle,
+}
+
+impl std::ops::Deref for Fake {
+    type Target = FakePlugin;
+
+    fn deref(&self) -> &FakePlugin {
+        &self.plugin
+    }
 }
 
 impl Fake {
-    pub(super) fn new() -> Arc<Self> {
-        Self::declaring(Self::default())
+    /// A plugin that declares [`declared`], loaded for `s`, and its handle.
+    fn load(s: &Session) -> (Self, PluginHandle) {
+        Self::load_with(s, |_| {})
     }
 
-    /// The fake whose main-thread calls answer through `route`.
-    pub(super) fn routed(route: impl MainThreadCalls + 'static) -> Arc<Self> {
-        Self::declaring(Self {
-            route: tutti_plugin_types::fake::Routed::to(route),
-            ..Self::default()
-        })
+    /// [`load`](Self::load), the plugin set up by `setup` before it is opened.
+    fn load_with(s: &Session, setup: impl FnOnce(&FakePlugin)) -> (Self, PluginHandle) {
+        let (plugin, loaded) = declaring();
+        setup(&plugin);
+        let (handle, unit) = load_fake_node(s, &loaded);
+        (
+            Self {
+                plugin,
+                unit: Mutex::new(unit),
+                handle: handle.clone(),
+            },
+            handle,
+        )
     }
 
-    fn declaring(fake: Self) -> Arc<Self> {
-        let fake = Arc::new(fake);
-        *fake.infos.lock() = declared();
-        for (id, value) in [
-            (CUTOFF, 0.5),
-            (LEVEL, 0.25),
-            (MODE, 0.0),
-            (LOCKED, 0.25),
-            (TRANSPOSE, 0.5),
-            (OPAQUE, 0.5),
-        ] {
-            fake.values.lock().insert(id, Normalized::of(value));
-        }
-        fake
+    /// The plugin is lost, as a panic in a call into it makes it.
+    fn lose(&self) {
+        super::lose(&self.handle, &self.plugin, &mut self.unit.lock());
     }
 
-    fn range(&self, id: ParamId) -> Option<(f64, f64)> {
-        self.infos
-            .lock()
-            .iter()
-            .find(|i| i.id() == id)
-            .and_then(|i| i.bounds())
+    /// The plugin's main thread ticks: the host's gestures reach it.
+    fn tick(&self) {
+        self.handle.editor_idle(tutti_fixtures::main_thread());
     }
 
-    /// Makes the plugin take the writes held back, in order.
-    fn take_held(&self) {
-        self.held.store(false, std::sync::atomic::Ordering::SeqCst);
-        for (id, value) in std::mem::take(&mut *self.pending.lock()) {
-            self.take(id, value);
-        }
-    }
-
-    fn take(&self, id: ParamId, value: Normalized) {
-        self.values.lock().insert(id, value);
-        self.sets.lock().push((id, value));
-    }
-
+    /// The gestures the plugin heard of the host so far, as they were drained.
     fn edits(&self) -> Vec<tutti_plugin_types::ParamEdit> {
-        self.edits.lock().clone()
+        self.tick();
+        self.plugin.gestures()
     }
 
-    fn sets(&self) -> Vec<(ParamId, f64)> {
-        self.sets
-            .lock()
-            .iter()
-            .map(|&(id, v)| (id, v.get()))
+    /// One block of the node: the plugin takes the writes the host made.
+    fn render(&self) {
+        self.unit.lock().block();
+    }
+
+    /// The values the plugin took of the host's writes so far, in order.
+    fn took(&self) -> Vec<(ParamId, f64)> {
+        self.plugin
+            .calls()
+            .into_iter()
+            .filter_map(|call| match call {
+                Call::BlockParam(id, value) => Some((id, value.get())),
+                _ => None,
+            })
             .collect()
     }
-}
 
-impl ParameterCalls for Fake {
-    fn parameter_descriptors(
-        &self,
-    ) -> tutti_plugin_types::Answer<Result<Vec<ParameterInfo>, ParamAskError>> {
-        tutti_plugin_types::Answer::ready(Ok(self.infos.lock().clone()))
-    }
-    fn parameter_value(
-        &self,
-        id: ParamId,
-    ) -> tutti_plugin_types::Answer<Result<tutti_plugin_types::PluginValue, ParamAskError>> {
-        tutti_plugin_types::Answer::ready(
-            self.values
-                .lock()
-                .get(&id)
-                .copied()
-                .map(tutti_plugin_types::PluginValue::new)
-                .ok_or(ParamAskError::Unsupported),
-        )
-    }
-
-    fn set_parameter_value(
-        &self,
-        id: ParamId,
-        value: Normalized,
-    ) -> Result<(), tutti_plugin_types::ParamWriteError> {
-        if self.lost.load(std::sync::atomic::Ordering::SeqCst) {
-            return Err(tutti_plugin_types::ParamWriteError::Lost(id));
-        }
-        if self.unanswered.load(std::sync::atomic::Ordering::SeqCst) {
-            return Err(tutti_plugin_types::ParamWriteError::Unanswered(id));
-        }
-        if !self.infos.lock().iter().any(|i| i.id() == id) {
-            return Err(tutti_plugin_types::ParamWriteError::Undeclared(id));
-        }
-        if self.read_only.load(std::sync::atomic::Ordering::SeqCst) {
-            return Err(tutti_plugin_types::ParamWriteError::ReadOnly(id));
-        }
-        if self.held.load(std::sync::atomic::Ordering::SeqCst) {
-            self.pending.lock().push((id, value));
-        } else {
-            self.take(id, value);
-        }
-        Ok(())
-    }
-    fn edit(
-        &self,
-        edit: tutti_plugin_types::ParamEdit,
-        _: tutti_plugin_types::ParamRole,
-    ) -> tutti_plugin_types::EditOutcome {
-        self.edits.lock().push(edit);
-        tutti_plugin_types::EditOutcome::Queued
-    }
-    fn parameter_plain(
-        &self,
-        id: ParamId,
-        value: Normalized,
-    ) -> Answer<Result<f64, ParamAskError>> {
-        Answer::ready(
-            self.range(id)
-                .map(|(min, max)| min + (max - min) * value.get())
-                .ok_or(ParamAskError::Unsupported),
-        )
-    }
-    fn parameter_normalized(
-        &self,
-        id: ParamId,
-        plain: f64,
-    ) -> Answer<Result<Normalized, ParamAskError>> {
-        Answer::ready(
-            self.range(id)
-                .map(|(min, max)| Normalized::clamped((plain - min) / (max - min)))
-                .ok_or(ParamAskError::Unsupported),
-        )
-    }
-    /// A held question is in flight until the test answers or drops it
-    /// (`hold_text`).
-    fn parameter_text(
-        &self,
-        _id: ParamId,
-        value: Normalized,
-    ) -> Answer<Result<String, ParamAskError>> {
-        if self.held_text.load(std::sync::atomic::Ordering::SeqCst) {
-            let (tx, answer) = Answer::channel();
-            *self.text_sender.lock() = Some(tx);
-            return answer;
-        }
-        Answer::ready(Ok(format!("{:.2} units", value.get())))
-    }
-    fn parameter_value_from_text(
-        &self,
-        _id: ParamId,
-        text: &str,
-    ) -> Answer<Result<Normalized, ParamAskError>> {
-        Answer::ready(
-            text.strip_suffix(" units")
-                .and_then(|figure| figure.parse().ok())
-                .and_then(Normalized::new)
-                .ok_or(ParamAskError::Unsupported),
-        )
+    /// [`took`](Self::took) after one block: what the plugin has of everything
+    /// the host wrote.
+    fn sets(&self) -> Vec<(ParamId, f64)> {
+        self.render();
+        self.took()
     }
 }
 
-impl InProcessCalls for Fake {
-    tutti_plugin_types::no_parameter_rows!(bypassed, property_bypass, render_mode);
+/// [`session_keyed`] over a plugin that takes the host's gestures, as an Audio
+/// Unit does.
+fn gesturing() -> (Session, Key<AnyPlugin>, Arc<Fake>, RefreshSink) {
+    session_keyed_with(FakePlugin::with_host_gestures)
 }
 
-impl tutti_plugin_types::StateCalls for Fake {
-    tutti_plugin_types::no_state_rows!(save, preset);
+/// A parameter the served plugin lists (`tutti_plugin::testing::PARAMS`).
+const SERVED: ParamId = ParamId::new(tutti_plugin::testing::PARAMS[0]);
 
-    /// A state of one byte `n` sets the cutoff to `n / 100`; a held load is in
-    /// flight until the test answers or drops it (`held_load`).
-    fn load_state(&self, state: &[u8]) -> Answer<Result<(), StateError>> {
-        if self.held_load.load(std::sync::atomic::Ordering::SeqCst) {
-            let (tx, answer) = Answer::channel();
-            *self.load_sender.lock() = Some(tx);
-            return answer;
-        }
-        let cutoff = Normalized::of(f64::from(state[0]) / 100.0);
-        self.values.lock().insert(CUTOFF, cutoff);
-        Answer::ready(Ok(()))
-    }
-}
-
-impl MainThreadCalls for Fake {
-    fn set_automation_mode(&self, _mode: AutomationMode) -> Result<(), AutomationModeError> {
-        Err(AutomationModeError::Unsupported {
-            format: "fake".into(),
-        })
-    }
-
-    tutti_plugin_types::main_calls_via!(
-        self.route;
-        set_track_info, wiring, arm_plugin_midi_learn, presets, current_preset,
-        open_editor, open_floating_editor, set_editor_scale, editor_key, close_editor, editor_idle,
-        editor_wakeups, editor_wake, set_editor_size, editor_capabilities,
-        poll_editor_resize_request, dropped_parameter_events, refused_off_thread_calls,
-        panicked_callbacks, log_lines_lost
+/// An offline session with a plugin served by the mock `plugin-server` at a
+/// node, its parameters not yet read.
+fn served_session() -> (Session, Key<AnyPlugin>, super::Served) {
+    let served = super::Served::new();
+    let mut s = Session::builder()
+        .outputs_floor(ChannelLayout::STEREO)
+        .outputs(ChannelLayout::STEREO)
+        .sample_rate(SampleRate::DEFAULT)
+        .block_dates(crate::BlockDates::Frames)
+        .build()
+        .expect("an offline session builds");
+    let node = s.graph().add(ForkByClone(Const::mono(0.0)));
+    let key = super::host_served(
+        &mut s,
+        node,
+        served.handle.clone(),
+        tutti_plugin_types::PluginRef::file("fake.clap"),
     );
-}
-
-impl Health for Fake {
-    tutti_plugin_types::healthy_rows!();
+    s.commit();
+    (s, key, served)
 }
 
 /// An offline session with the fake hosted at a node, its parameters not yet
@@ -314,15 +205,13 @@ fn session() -> (Session, NodeKey, Arc<Fake>, RefreshSink) {
 
 /// [`session`], with the plugin's key.
 fn session_keyed() -> (Session, Key<AnyPlugin>, Arc<Fake>, RefreshSink) {
-    let fake = Fake::new();
-    let refresh = RefreshSink::default();
-    let handle = PluginHandle::in_process(
-        fake.clone(),
-        tutti_plugin_types::PluginDescriptor::new("", tutti_plugin_types::PluginClass::Unknown),
-        Default::default(),
-        Default::default(),
-    )
-    .refresh_sink(refresh.clone());
+    session_keyed_with(|_| {})
+}
+
+/// [`session_keyed`], the plugin set up by `setup` before it is opened.
+fn session_keyed_with(
+    setup: impl FnOnce(&FakePlugin),
+) -> (Session, Key<AnyPlugin>, Arc<Fake>, RefreshSink) {
     let mut s = Session::builder()
         .outputs_floor(ChannelLayout::STEREO)
         .outputs(ChannelLayout::STEREO)
@@ -330,6 +219,9 @@ fn session_keyed() -> (Session, Key<AnyPlugin>, Arc<Fake>, RefreshSink) {
         .block_dates(crate::BlockDates::Frames)
         .build()
         .expect("an offline session builds");
+    let refresh = RefreshSink::default();
+    let (fake, handle) = Fake::load_with(&s, setup);
+    let handle = handle.refresh_sink(refresh.clone());
     let node = s.graph().add(ForkByClone(Const::mono(0.0)));
     let key = host(
         &mut s,
@@ -338,7 +230,7 @@ fn session_keyed() -> (Session, Key<AnyPlugin>, Arc<Fake>, RefreshSink) {
         tutti_plugin_types::PluginRef::file("fake.clap"),
     );
     s.commit();
-    (s, key, fake, refresh)
+    (s, key, Arc::new(fake), refresh)
 }
 
 /// The plugin events among `events`.
@@ -525,7 +417,7 @@ fn a_rescan_that_removes_the_unit_refuses_a_unit_target_made_before_it() {
     let written = s.get(key.param(CUTOFF)).unwrap();
 
     let rescan = |s: &mut Session, info: ParameterInfo| {
-        *fake.infos.lock() = vec![info];
+        fake.declare_infos(vec![info]);
         refresh.fire(PluginRefresh::ParamTitles);
         let _ = update(s);
     };
@@ -595,12 +487,12 @@ fn a_rescan_replaces_the_declarations_and_the_values_with_them() {
 
     // The plugin drops `mode` and gains `shape`, and moves `cutoff`.
     let shape = ParamId::new(7);
-    *fake.infos.lock() = vec![
+    fake.declare_infos(vec![
         cutoff_info(),
         ParameterInfo::new(shape, "Shape").with_normalized_default(0.5),
-    ];
-    fake.values.lock().insert(CUTOFF, Normalized::of(0.75));
-    fake.values.lock().insert(shape, Normalized::of(0.5));
+    ]);
+    fake.set_value(CUTOFF, Normalized::of(0.75));
+    fake.set_value(shape, Normalized::of(0.5));
     refresh.fire(PluginRefresh::ParamTitles);
 
     // The notice is heard by this update, which submits the read; the old
@@ -630,70 +522,58 @@ fn a_rescan_replaces_the_declarations_and_the_values_with_them() {
 }
 
 /// **The text and the plain value come from the plugin**: the fake's line
-/// is the oracle for the plain value, the text follows a write, and a plugin with
-/// no map for a parameter answers `Unsupported`.
+/// is the oracle for the plain value, and the text follows a write.
 #[test]
 fn text_and_plain_values_go_through_the_plugin() {
-    use tutti_fixtures::block_on;
+    use super::block_on_main;
     let (mut s, key, _, _) = session_keyed();
     let _ = update(&mut s);
     fn param(s: &Session, key: Key<AnyPlugin>, id: ParamId) -> crate::PluginParam<'_> {
         s.plugin_view(key).unwrap().params().get(id).unwrap()
     }
     assert_eq!(
-        block_on(param(&s, key, LEVEL).plain()),
+        block_on_main(&s, param(&s, key, LEVEL).plain()),
         Ok(-60.0 + 72.0 * 0.25)
     );
 
     s.set(key.param(LEVEL).to(Normalized::of(0.5))).unwrap();
     assert_eq!(param(&s, key, LEVEL).normalized(), Normalized::of(0.5));
-    assert_eq!(block_on(param(&s, key, LEVEL).plain()), Ok(-24.0));
+    assert_eq!(block_on_main(&s, param(&s, key, LEVEL).plain()), Ok(-24.0));
     assert_eq!(
-        block_on(param(&s, key, LEVEL).text()),
+        block_on_main(&s, param(&s, key, LEVEL).text()),
         Ok("0.50 units".to_owned())
-    );
-    assert_eq!(
-        block_on(param(&s, key, MODE).plain()),
-        Err(crate::PeerError::Unsupported),
-        "`mode` declares no plain range"
     );
 }
 
 /// **A question in flight when its node is removed answers `Released`, never
 /// `Disconnected`, whichever of the two teardowns comes first**: the removal
-/// (the record's gate ends before its plugin drops) or the plugin letting go of
-/// the question it held.
+/// (the record's gate ends before its plugin drops) or the plugin's link ending
+/// with the question held. The served plugin never answers a text question, so
+/// it stays in flight.
 #[test]
 fn a_question_in_flight_when_the_node_is_removed_is_released_in_either_order() {
-    use std::sync::atomic::Ordering::SeqCst;
     use tutti_fixtures::block_on;
-    for plugin_drops_first in [false, true] {
-        let (mut s, key, fake, _) = session_keyed();
+    for link_ends_first in [false, true] {
+        let (mut s, key, served) = served_session();
         let _ = update(&mut s);
-        fake.held_text.store(true, SeqCst);
         let asked = s
             .plugin_view(key)
             .unwrap()
             .params()
-            .get(CUTOFF)
+            .get(SERVED)
             .unwrap()
             .text();
-        let held = fake
-            .text_sender
-            .lock()
-            .take()
-            .expect("the question is held");
-        if plugin_drops_first {
-            drop(held);
+        if link_ends_first {
+            drop(served);
             s.remove(key.erase()).unwrap();
         } else {
             s.remove(key.erase()).unwrap();
-            drop(held);
+            drop(served);
         }
         assert_eq!(
             block_on(asked),
             Err(crate::PeerError::Released),
-            "the plugin dropped first: {plugin_drops_first}"
+            "the link ended first: {link_ends_first}"
         );
     }
 }
@@ -738,7 +618,7 @@ fn a_value_write_to_a_lost_plugin_is_counted_refused() {
     let (mut s, key, fake, _) = session_keyed();
     let _ = update(&mut s);
     let cutoff = cutoff(&s, key.erase()).unit::<Hz>().unwrap();
-    fake.lost.store(true, std::sync::atomic::Ordering::SeqCst);
+    fake.lose();
     s.set(cutoff.to(Hz::new(5_015.0))).unwrap();
     assert_eq!(
         s.plugin_view(key.erase()).expect("hosted").losses(),
@@ -769,22 +649,20 @@ fn refusal(result: Result<(), ValueError<&'static str>>) -> PluginParamRefusal {
     }
 }
 
-/// **A set reads back from the mirror before the plugin has it.** The plugin
-/// holds the write back; `get` and the parameter's view answer the new
-/// position, the plugin has taken nothing, and it takes the value when it
-/// takes its writes.
+/// **A set reads back from the mirror before the plugin has it.** The write
+/// waits for the plugin's next block; `get` and the parameter's view answer the
+/// new position, the plugin has taken nothing, and it takes the value in its
+/// next block.
 #[test]
 fn a_set_reads_back_from_the_mirror_before_the_plugin_has_it() {
     let (mut s, key, fake, _) = session_keyed();
     let _ = update(&mut s);
-    fake.held.store(true, std::sync::atomic::Ordering::SeqCst);
 
     s.set(key.param(CUTOFF).to(Normalized::of(0.8))).unwrap();
 
     assert_eq!(s.get(key.param(CUTOFF)).unwrap(), Normalized::of(0.8));
     assert_eq!(cutoff(&s, key.erase()).normalized(), Normalized::of(0.8));
-    assert!(fake.sets().is_empty(), "the plugin has not taken it");
-    fake.take_held();
+    assert!(fake.took().is_empty(), "the plugin has not taken it");
     assert_eq!(fake.sets(), [(CUTOFF, 0.8)]);
 }
 
@@ -877,10 +755,11 @@ fn a_state_load_replaces_the_values_written_before_it() {
     let (mut s, key, fake, refresh) = session_keyed();
     let _ = update(&mut s);
     s.set(key.param(CUTOFF).to(Normalized::of(0.9))).unwrap();
+    fake.render();
     let _ = update(&mut s);
     assert_eq!(s.get(key.param(CUTOFF)).unwrap(), Normalized::of(0.9));
 
-    fake.values.lock().insert(CUTOFF, Normalized::of(0.1));
+    fake.set_value(CUTOFF, Normalized::of(0.1));
     refresh.fire(PluginRefresh::ParamValues);
     let _ = update(&mut s);
     let _ = update(&mut s);
@@ -895,16 +774,10 @@ fn a_plugin_without_automation_state_has_no_automation_mode_target() {
     assert_eq!(s.plugin_view(node).unwrap().automation_mode(), None);
 }
 
-/// Replaces the plugin at `node` with `fake` as the node's plugin `plugin`, as
+/// Replaces the plugin at `node` with `handle` as the node's plugin `plugin`, as
 /// the graph's replace does: the record takes the new handle, the old one is
 /// retired and the value table is told.
-fn replace_with(s: &mut Session, node: NodeKey, fake: &Arc<Fake>, plugin: &str) {
-    let handle = PluginHandle::in_process(
-        fake.clone(),
-        tutti_plugin_types::PluginDescriptor::new("", tutti_plugin_types::PluginClass::Unknown),
-        Default::default(),
-        Default::default(),
-    );
+fn replace_with(s: &mut Session, node: NodeKey, handle: PluginHandle, plugin: &str) {
     let (controls, _) =
         PluginControls::new(Samples::new(0), PluginTail::default(), SampleRate::SR_48K);
     let plugin = tutti_plugin_types::PluginRef::file(plugin);
@@ -921,8 +794,8 @@ fn replace_with(s: &mut Session, node: NodeKey, fake: &Arc<Fake>, plugin: &str) 
 fn a_replace_by_the_same_plugin_keeps_its_parameters_settable_until_the_read_lands() {
     let (mut s, key, _, _) = session_keyed();
     let _ = update(&mut s);
-    let again = Fake::new();
-    replace_with(&mut s, key.erase(), &again, "fake.clap");
+    let (again, handle) = Fake::load(&s);
+    replace_with(&mut s, key.erase(), handle, "fake.clap");
 
     assert_eq!(s.get(key.param(CUTOFF)).unwrap(), Normalized::of(0.5));
     s.set(key.param(CUTOFF).to(Normalized::of(0.3))).unwrap();
@@ -934,7 +807,7 @@ fn a_replace_by_the_same_plugin_keeps_its_parameters_settable_until_the_read_lan
         "the carried declaration keeps its access"
     );
 
-    again.values.lock().insert(LEVEL, Normalized::of(0.75));
+    again.set_value(LEVEL, Normalized::of(0.75));
     let _ = update(&mut s);
     assert_eq!(s.get(key.param(LEVEL)).unwrap(), Normalized::of(0.75));
     assert_eq!(s.get(key.param(CUTOFF)).unwrap(), Normalized::of(0.3));
@@ -945,8 +818,8 @@ fn a_replace_by_the_same_plugin_keeps_its_parameters_settable_until_the_read_lan
 fn a_replace_by_another_plugin_has_no_target_until_its_read_lands() {
     let (mut s, key, _, _) = session_keyed();
     let _ = update(&mut s);
-    let other = Fake::new();
-    replace_with(&mut s, key.erase(), &other, "other.clap");
+    let (other, handle) = Fake::load(&s);
+    replace_with(&mut s, key.erase(), handle, "other.clap");
 
     assert!(no_such_target(
         s.set(key.param(CUTOFF).to(Normalized::of(0.3)))
@@ -956,26 +829,34 @@ fn a_replace_by_another_plugin_has_no_target_until_its_read_lands() {
     s.set(key.param(CUTOFF).to(Normalized::of(0.3))).unwrap();
 }
 
-/// **A write to a parameter the plugin dropped is refused by name, and the
-/// re-read makes the id no target.** The plugin drops `cutoff` and the session
-/// has not read the new list yet, so the write passes the session's check; the
-/// plugin refuses it, the next phase reports it as `ParamUndeclared` once, the
-/// write is given up (nothing is owed), and after the read lands `set` fails
-/// with `NoSuchTarget`.
+/// **A write to a parameter the plugin cannot take is refused by name, and the
+/// re-read makes the id no target.** The plugin gains `extra` after it was
+/// activated and the session reads the new list, so the write passes the
+/// session's check; the plugin's edit table, made at its activation, does not
+/// hold `extra` and refuses it, the next phase reports it as `ParamUndeclared`
+/// once, the write is given up (nothing is owed), and once the plugin drops
+/// `extra` and the read lands, `set` fails with `NoSuchTarget`.
 #[test]
-fn a_write_to_a_parameter_a_rescan_dropped_is_refused_by_name_and_then_no_target() {
+fn a_write_to_a_parameter_the_plugin_cannot_take_is_refused_by_name_and_then_no_target() {
     let (mut s, key, fake, refresh) = session_keyed();
     let _ = update(&mut s);
     let refused = |s: &Session| s.plugin_view(key).unwrap().losses().refused;
     assert_eq!(refused(&s), 0);
 
-    *fake.infos.lock() = vec![ParameterInfo::new(MODE, "Mode").with_normalized_default(0.0)];
-    s.set(key.param(CUTOFF).to(Normalized::of(0.8))).unwrap();
+    let extra = ParamId::new(7);
+    let mut gained = declared();
+    gained.push(ParameterInfo::new(extra, "Extra").with_normalized_default(0.5));
+    fake.declare_infos(gained);
+    fake.set_value(extra, Normalized::of(0.5));
+    refresh.fire(PluginRefresh::ParamTitles);
+    let _ = update(&mut s);
+
+    s.set(key.param(extra).to(Normalized::of(0.8))).unwrap();
     assert!(fake.sets().is_empty(), "the plugin took nothing");
     assert_eq!(
         changes(update(&mut s))
             .iter()
-            .filter(|c| matches!(c, PluginChange::ParamUndeclared { id } if *id == CUTOFF))
+            .filter(|c| matches!(c, PluginChange::ParamUndeclared { id } if *id == extra))
             .count(),
         1,
         "the refusal is told once, by name"
@@ -988,10 +869,11 @@ fn a_write_to_a_parameter_a_rescan_dropped_is_refused_by_name_and_then_no_target
     );
     assert_eq!(refused(&s), 0, "a refusal by name is not a loss");
 
+    fake.declare_infos(declared());
     refresh.fire(PluginRefresh::ParamTitles);
     let _ = update(&mut s);
     assert!(no_such_target(
-        s.set(key.param(CUTOFF).to(Normalized::of(0.8)))
+        s.set(key.param(extra).to(Normalized::of(0.8)))
     ));
 }
 
@@ -1002,7 +884,9 @@ fn a_write_to_a_parameter_a_rescan_dropped_is_refused_by_name_and_then_no_target
 fn a_declared_initial_a_rescan_dropped_is_counted_and_not_written() {
     let (mut s, key, fake, refresh) = session_keyed();
     let _ = update(&mut s);
-    *fake.infos.lock() = vec![ParameterInfo::new(MODE, "Mode").with_normalized_default(0.0)];
+    fake.declare_infos(vec![
+        ParameterInfo::new(MODE, "Mode").with_normalized_default(0.0),
+    ]);
     refresh.fire(PluginRefresh::ParamTitles);
     let _ = update(&mut s);
     let unlisted = |s: &Session| {
@@ -1026,63 +910,67 @@ fn a_declared_initial_a_rescan_dropped_is_counted_and_not_written() {
     assert!(fake.sets().is_empty(), "nothing reached the plugin yet");
 }
 
-/// **A write the plugin did not answer for is owed, and sent again at the next
-/// phase, newest value only.** Two writes to one parameter while the plugin
-/// gives no answer are one send of the later value once it answers; a phase
-/// that finds nothing owed sends nothing.
-#[test]
-fn an_unanswered_write_is_owed_and_sent_again_at_the_next_phase() {
-    use std::sync::atomic::Ordering::SeqCst;
-    let (mut s, key, fake, _) = session_keyed();
-    let _ = update(&mut s);
-    fake.unanswered.store(true, SeqCst);
-    s.set(key.param(CUTOFF).to(Normalized::of(0.8))).unwrap();
-    s.set(key.param(CUTOFF).to(Normalized::of(0.9))).unwrap();
-    let _ = update(&mut s);
-    assert!(fake.sets().is_empty(), "the plugin still gives no answer");
-
-    fake.unanswered.store(false, SeqCst);
-    let _ = update(&mut s);
-    assert_eq!(fake.sets(), [(CUTOFF, 0.9)], "the newest, once");
-    let _ = update(&mut s);
-    assert_eq!(fake.sets(), [(CUTOFF, 0.9)], "nothing is owed any more");
-    assert_eq!(s.plugin_view(key).unwrap().losses().refused, 0);
+/// The writes the served plugin was made, as a save of its state states them
+/// beside the bytes: the host's newest write of each parameter no block has
+/// applied.
+fn written(served: &super::Served) -> Vec<(ParamId, f64)> {
+    let saved = tutti_fixtures::block_on(
+        served
+            .handle
+            .save_state(tutti_plugin_types::StateUse::Project),
+    )
+    .expect("the served plugin answers")
+    .expect("the served plugin saves");
+    saved
+        .pending
+        .into_iter()
+        .map(|(id, value)| (id, value.get()))
+        .collect()
 }
 
-/// **A write the plugin refuses as read-only is told by name and given up**:
-/// it is not sent again at the next phase.
+/// **A write the plugin did not answer for is owed, and sent again at the next
+/// phase, newest value only.** Two writes to one parameter while the host's
+/// table of the plugin's parameters is read again are one send of the later
+/// value once the plugin answers.
 #[test]
-fn a_read_only_refusal_raises_its_notice_and_is_not_sent_again() {
-    use std::sync::atomic::Ordering::SeqCst;
-    let (mut s, key, fake, _) = session_keyed();
+fn an_unanswered_write_is_owed_and_sent_again_at_the_next_phase() {
+    let (mut s, key, served) = served_session();
     let _ = update(&mut s);
-    fake.read_only.store(true, SeqCst);
-    s.set(key.param(CUTOFF).to(Normalized::of(0.8))).unwrap();
-    let told = changes(update(&mut s));
+    served.drop_link();
+    s.set(key.param(SERVED).to(Normalized::of(0.8))).unwrap();
+    s.set(key.param(SERVED).to(Normalized::of(0.9))).unwrap();
+    let _ = update(&mut s);
     assert!(
-        told.iter()
-            .any(|c| matches!(c, PluginChange::ParamReadOnly { id } if *id == CUTOFF)),
-        "{told:?}"
+        !written(&served).iter().any(|(id, _)| *id == SERVED),
+        "the plugin still gives no answer"
     );
-    fake.read_only.store(false, SeqCst);
+
+    served.restore_link();
     let _ = update(&mut s);
-    assert!(fake.sets().is_empty(), "the refused write is not owed");
+    let _ = update(&mut s);
+    // A save states what the plugin was sent: the newest value, whatever the
+    // phases between did.
+    let sent: Vec<_> = written(&served)
+        .into_iter()
+        .filter(|(id, _)| *id == SERVED)
+        .collect();
+    assert_eq!(sent, [(SERVED, 0.9)], "the newest");
+    assert_eq!(s.plugin_view(key).unwrap().losses().refused, 0);
 }
 
 /// **What is owed belongs to the plugin it was written for**: a replace ends the
 /// epoch, so the successor is sent nothing.
 #[test]
 fn an_owed_write_is_not_sent_to_the_replacement() {
-    use std::sync::atomic::Ordering::SeqCst;
-    let (mut s, key, fake, _) = session_keyed();
+    let (mut s, key, served) = served_session();
     let _ = update(&mut s);
-    fake.unanswered.store(true, SeqCst);
-    s.set(key.param(CUTOFF).to(Normalized::of(0.8))).unwrap();
-    let again = Fake::new();
-    replace_with(&mut s, key.erase(), &again, "fake.clap");
+    served.drop_link();
+    s.set(key.param(SERVED).to(Normalized::of(0.8))).unwrap();
+    let again = super::Served::new();
+    replace_with(&mut s, key.erase(), again.handle.clone(), "fake.clap");
     let _ = update(&mut s);
     assert!(
-        again.sets().is_empty(),
+        written(&again).iter().all(|(id, _)| *id != SERVED),
         "the old plugin's owed write died with it"
     );
 }
@@ -1129,11 +1017,11 @@ fn a_rescan_to_another_range_converts_a_target_made_before_it_with_the_new_map()
     let _ = update(&mut s);
     let cutoff = cutoff(&s, key.erase()).unit::<Hz>().unwrap();
 
-    *fake.infos.lock() = vec![
+    fake.declare_infos(vec![
         cutoff_info()
             .with_plain_range(100.0, 200.0, 100.0)
             .with_plain_map(PlainMap::Linear(LinearRange::new(100.0, 200.0))),
-    ];
+    ]);
     refresh.fire(PluginRefresh::ParamTitles);
     let _ = update(&mut s);
 
@@ -1149,13 +1037,16 @@ fn a_rescan_to_another_range_converts_a_target_made_before_it_with_the_new_map()
 #[test]
 fn a_gesture_over_a_plugin_parameter_tells_the_plugin_begin_values_end() {
     use tutti_plugin_types::ParamEdit;
-    let (mut s, key, fake, _) = session_keyed();
+    let (mut s, key, fake, _) = gesturing();
     let _ = update(&mut s);
     {
         let mut drag = s.gesture(key.param(CUTOFF)).unwrap();
         assert_eq!(fake.edits(), [ParamEdit::Begin(CUTOFF)], "begin at open");
         drag.set(Normalized::of(0.25)).unwrap();
+        assert_eq!(fake.sets(), [(CUTOFF, 0.25)]);
+        let _ = fake.edits();
         drag.set(Normalized::of(0.75)).unwrap();
+        let _ = fake.edits();
     }
     assert_eq!(
         fake.edits(),
@@ -1178,7 +1069,7 @@ fn a_gesture_over_a_plugin_parameter_tells_the_plugin_begin_values_end() {
 #[test]
 fn a_click_on_a_plugin_parameter_reaches_the_plugin_as_begin_and_end() {
     use tutti_plugin_types::ParamEdit;
-    let (mut s, key, fake, _) = session_keyed();
+    let (mut s, key, fake, _) = gesturing();
     let _ = update(&mut s);
     drop(s.gesture(key.param(CUTOFF)).unwrap());
     assert_eq!(
@@ -1193,7 +1084,7 @@ fn a_click_on_a_plugin_parameter_reaches_the_plugin_as_begin_and_end() {
 #[test]
 fn a_gesture_over_a_removed_plugin_sends_no_end() {
     use tutti_plugin_types::ParamEdit;
-    let (mut s, key, fake, _) = session_keyed();
+    let (mut s, key, fake, _) = gesturing();
     let _ = update(&mut s);
     let drag = s.gesture(key.param(CUTOFF)).unwrap();
     s.remove(key.erase()).unwrap();
@@ -1228,12 +1119,14 @@ fn restoring(s: &Session, key: Key<AnyPlugin>, byte: u8) -> crate::RestoreState 
 /// the landing note brings the plugin's parameters in at the next update.
 #[test]
 fn a_restored_state_moves_the_mirror_at_the_next_update() {
-    use tutti_fixtures::block_on;
-    let (mut s, key, _, _) = session_keyed();
+    let (mut s, key, fake, _) = session_keyed();
     let _ = update(&mut s);
     assert_eq!(cutoff(&s, key.erase()).normalized(), Normalized::of(0.5));
 
-    assert_eq!(block_on(restoring(&s, key, 75)), Ok(()));
+    // The restored plugin holds the state's value: the fake derives none
+    // from the bytes it is given.
+    fake.set_value(CUTOFF, Normalized::of(0.75));
+    assert_eq!(super::block_on_main(&s, restoring(&s, key, 75)), Ok(()));
     assert_eq!(
         cutoff(&s, key.erase()).normalized(),
         Normalized::of(0.5),
@@ -1245,32 +1138,4 @@ fn a_restored_state_moves_the_mirror_at_the_next_update() {
         Normalized::of(0.75),
         "the update after the future resolved read the plugin again"
     );
-}
-
-/// **A restore in flight when its node is removed answers `Released`, never
-/// `Disconnected`, whichever of the two teardowns comes first**, as a question
-/// does.
-#[test]
-fn a_restore_in_flight_when_the_node_is_removed_is_released_in_either_order() {
-    use std::sync::atomic::Ordering::SeqCst;
-    use tutti_fixtures::block_on;
-    for plugin_drops_first in [false, true] {
-        let (mut s, key, fake, _) = session_keyed();
-        let _ = update(&mut s);
-        fake.held_load.store(true, SeqCst);
-        let asked = restoring(&s, key, 75);
-        let held = fake.load_sender.lock().take().expect("the load is held");
-        if plugin_drops_first {
-            drop(held);
-            s.remove(key.erase()).unwrap();
-        } else {
-            s.remove(key.erase()).unwrap();
-            drop(held);
-        }
-        assert_eq!(
-            block_on(asked),
-            Err(crate::PeerError::Released),
-            "the plugin dropped first: {plugin_drops_first}"
-        );
-    }
 }

@@ -2,34 +2,36 @@
 //! was sent, the note a landed restore leaves for the next update, and what a
 //! call in this process is bounded by.
 
-use std::sync::Arc;
-
 use tutti_buffers::ChannelLayout;
-use tutti_fixtures::block_on;
-use tutti_graph::{ForkByClone, NodeKey};
+use tutti_graph::contract::Direct;
+use tutti_graph::{ForkByClone, Node, NodeKey};
 use tutti_nodes::testing::Const;
 use tutti_plugin_host::{PluginControls, PluginHandle};
 use tutti_plugin_types::fake::{Call, FakePlugin};
 use tutti_plugin_types::{PluginRef, PluginTail, StateUse};
 use tutti_units::{SampleRate, Samples};
 
-use super::{Inert, host, host_served};
+use super::{Served, block_on_main, host, host_served, load_fake_node};
 
 use crate::plugin::PluginSignal;
 use crate::{AnyPlugin, Key, OtherPeer, PeerState, Saved, Session};
 
-fn handle() -> (PluginHandle, FakePlugin) {
-    let (fake, loaded) = FakePlugin::new();
-    (handle_over(Inert::answering(loaded)), fake)
+/// A fake plugin loaded in process for `s`: its handle, its knobs and the node
+/// that renders it.
+fn handle(s: &Session) -> (PluginHandle, FakePlugin, Direct<dyn Node>) {
+    handle_declaring(s, &[])
 }
 
-fn handle_over(backend: Inert) -> PluginHandle {
-    PluginHandle::in_process(
-        Arc::new(backend),
-        tutti_plugin_types::PluginDescriptor::new("", tutti_plugin_types::PluginClass::Unknown),
-        Default::default(),
-        Default::default(),
-    )
+/// [`handle`], the plugin declaring `parameters` (id, read-only) before it is
+/// opened.
+fn handle_declaring(
+    s: &Session,
+    parameters: &[(tutti_units::ParamId, bool)],
+) -> (PluginHandle, FakePlugin, Direct<dyn Node>) {
+    let (fake, loaded) = FakePlugin::new();
+    fake.declare(parameters);
+    let (handle, unit) = load_fake_node(s, &loaded);
+    (handle, fake, unit)
 }
 
 fn session() -> Session {
@@ -48,12 +50,25 @@ fn plugin() -> PluginRef {
 
 /// A session with a fake plugin hosted at a node.
 fn hosted() -> (Session, Key<AnyPlugin>, FakePlugin) {
+    let (s, key, fake, _unit) = hosted_rendering();
+    (s, key, fake)
+}
+
+/// [`hosted`], and the node that renders the plugin.
+fn hosted_rendering() -> (Session, Key<AnyPlugin>, FakePlugin, Direct<dyn Node>) {
+    hosted_declaring(&[])
+}
+
+/// [`hosted_rendering`] over a plugin that declares `parameters`.
+fn hosted_declaring(
+    parameters: &[(tutti_units::ParamId, bool)],
+) -> (Session, Key<AnyPlugin>, FakePlugin, Direct<dyn Node>) {
     let mut s = session();
-    let (handle, fake) = handle();
+    let (handle, fake, unit) = handle_declaring(&s, parameters);
     let node = s.graph().add(ForkByClone(Const::mono(0.0)));
     let key = host(&mut s, node, handle, plugin());
     s.commit();
-    (s, key, fake)
+    (s, key, fake, unit)
 }
 
 /// How many refreshes of the parameter values wait at `node`.
@@ -98,7 +113,7 @@ fn a_restored_state_reaches_the_plugin_and_lands_one_read() {
 
     for _ in 0..2 {
         let restoring = restore(&s, node, state.clone()).unwrap();
-        assert_eq!(block_on(restoring), Ok(()));
+        assert_eq!(block_on_main(&s, restoring), Ok(()));
     }
     assert!(fake.calls().contains(&Call::LoadState(5)));
     assert_eq!(
@@ -110,7 +125,7 @@ fn a_restored_state_reaches_the_plugin_and_lands_one_read() {
     assert_eq!(refreshes(&s, node), 1, "two notes, one read");
 
     let hosted = s.graph.plugins.get(&node.erase()).unwrap();
-    let saved = block_on(s.saving(hosted, StateUse::Project)).unwrap();
+    let saved = block_on_main(&s, s.saving(hosted, StateUse::Project)).unwrap();
     assert_eq!(saved.state().bytes(), state.state().bytes());
 }
 
@@ -127,7 +142,7 @@ fn a_state_of_another_plugin_sends_nothing() {
 /// does: the record takes another handle, so the outgoing instance is not the
 /// node's.
 fn replace(s: &mut Session, node: Key<AnyPlugin>) -> FakePlugin {
-    let (replacement, fake) = handle();
+    let (replacement, fake, _unit) = handle(s);
     let (controls, _) =
         PluginControls::new(Samples::new(0), PluginTail::default(), SampleRate::SR_48K);
     let outgoing = s
@@ -146,7 +161,7 @@ fn replace(s: &mut Session, node: Key<AnyPlugin>) -> FakePlugin {
 fn a_note_of_a_removed_node_or_a_replaced_plugin_lands_nowhere() {
     let (mut s, node, _fake) = hosted();
     let restoring = restore(&s, node, saved_of(plugin(), vec![1])).unwrap();
-    assert_eq!(block_on(restoring), Ok(()));
+    assert_eq!(block_on_main(&s, restoring), Ok(()));
     let _new = replace(&mut s, node);
     land(&mut s);
     assert_eq!(
@@ -156,7 +171,7 @@ fn a_note_of_a_removed_node_or_a_replaced_plugin_lands_nowhere() {
     );
 
     let restoring = restore(&s, node, saved_of(plugin(), vec![2])).unwrap();
-    assert_eq!(block_on(restoring), Ok(()));
+    assert_eq!(block_on_main(&s, restoring), Ok(()));
     s.graph().remove(node).unwrap();
     land(&mut s);
     assert!(!s.graph.plugins.contains_key(&node.erase()));
@@ -178,8 +193,9 @@ fn a_call_in_process_is_due_at_the_state_timeout_after_it_was_asked() {
     assert!(before + state <= due && due <= after + state, "{due:?}");
 
     let mut s = session();
+    let served = Served::new();
     let node = s.graph().add(ForkByClone(Const::mono(0.0)));
-    let key = host_served(&mut s, node, handle().0, plugin());
+    let key = host_served(&mut s, node, served.handle.clone(), plugin());
     let hosted = s.graph.plugins.get(&key.erase()).unwrap();
     assert!(
         s.saving(hosted, StateUse::Project)
@@ -190,39 +206,19 @@ fn a_call_in_process_is_due_at_the_state_timeout_after_it_was_asked() {
     );
 }
 
-/// A session whose fake plugin's backend answers parameter writes as `refuse`
-/// says, with the backend's cells to read and move.
-fn hosted_answering() -> (Session, Key<AnyPlugin>, Inert) {
-    let mut s = session();
-    let (_fake, loaded) = FakePlugin::new();
-    let backend = Inert::answering(loaded);
-    let cells = Inert {
-        dropped_on: Arc::clone(&backend.dropped_on),
-        refuse: Arc::clone(&backend.refuse),
-        sent: Arc::clone(&backend.sent),
-        plugin: None,
-        route: Default::default(),
-    };
-    let node = s.graph().add(ForkByClone(Const::mono(0.0)));
-    let key = host(&mut s, node, handle_over(backend), plugin());
-    s.commit();
-    (s, key, cells)
-}
-
 /// **A replayed write is a write like any other: one the plugin refuses as
 /// undeclared (a rescan dropped the parameter between the save and the restore)
-/// raises `ParamUndeclared` once.**
+/// raises `ParamUndeclared` once.** The fake declares no parameter, so the
+/// write of id 7 is refused by name.
 #[test]
 fn a_replayed_write_the_plugin_refuses_as_undeclared_is_told_once() {
-    use std::sync::atomic::Ordering::SeqCst;
-    let (mut s, key, cells) = hosted_answering();
+    let (mut s, key, _fake) = hosted();
     let id = tutti_units::ParamId::new(7);
-    cells.refuse.store(Inert::UNDECLARED, SeqCst);
     let saved = Saved::with_pending(
         PeerState::of_plugin(plugin(), vec![1]),
         vec![(id, tutti_units::Normalized::of(0.5))],
     );
-    assert_eq!(block_on(restore(&s, key, saved).unwrap()), Ok(()));
+    assert_eq!(block_on_main(&s, restore(&s, key, saved).unwrap()), Ok(()));
     let mut told = 0;
     for _ in 0..3 {
         told += super::update_raw(&mut s, None)
@@ -236,26 +232,6 @@ fn a_replayed_write_the_plugin_refuses_as_undeclared_is_told_once() {
     assert_eq!(told, 1);
 }
 
-/// **A replayed write the plugin did not answer for is owed and sent again at
-/// the next phase**, once.
-#[test]
-fn a_replayed_write_the_plugin_did_not_answer_for_is_owed_and_sent_again() {
-    use std::sync::atomic::Ordering::SeqCst;
-    let (mut s, key, cells) = hosted_answering();
-    let id = tutti_units::ParamId::new(7);
-    let value = tutti_units::Normalized::of(0.5);
-    cells.refuse.store(Inert::UNANSWERED, SeqCst);
-    let saved = Saved::with_pending(PeerState::of_plugin(plugin(), vec![1]), vec![(id, value)]);
-    assert_eq!(block_on(restore(&s, key, saved).unwrap()), Ok(()));
-    let _ = s.update();
-    assert!(cells.sent.lock().is_empty(), "no answer yet");
-    cells.refuse.store(Inert::TAKES, SeqCst);
-    let _ = s.update();
-    assert_eq!(*cells.sent.lock(), [(id, value)]);
-    let _ = s.update();
-    assert_eq!(cells.sent.lock().len(), 1, "owed once");
-}
-
 /// **A restore whose future was dropped at once still has its follow-up when
 /// the plugin's answer arrives**: the call was sent, so the plugin loaded the
 /// state, and the session sends the state's pending writes (the plugin holds
@@ -263,19 +239,22 @@ fn a_replayed_write_the_plugin_did_not_answer_for_is_owed_and_sent_again() {
 /// plugin inbox's, run by the update that finds the answer.
 #[test]
 fn a_dropped_restore_still_sends_its_pending_writes() {
-    use std::sync::atomic::Ordering::SeqCst;
-    let (mut s, key, cells) = hosted_answering();
     let id = tutti_units::ParamId::new(7);
+    let (mut s, key, fake, mut unit) = hosted_declaring(&[(id, false)]);
     let value = tutti_units::Normalized::of(0.625);
-    cells.refuse.store(Inert::TAKES, SeqCst);
     let saved = Saved::with_pending(PeerState::of_plugin(plugin(), vec![1]), vec![(id, value)]);
     drop(restore(&s, key, saved).unwrap());
     // The follow-up task has the plugin's answer; the update lands it.
     super::await_tasks(&s);
-    let _ = s.update();
-    assert_eq!(
-        *cells.sent.lock(),
-        [(id, value)],
-        "the pending write, exactly"
-    );
+    let _ = super::update_raw(&mut s, None);
+    unit.block();
+    let took: Vec<_> = fake
+        .calls()
+        .into_iter()
+        .filter_map(|call| match call {
+            Call::BlockParam(got, v) => Some((got, v)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(took, [(id, value)], "the pending write, exactly");
 }

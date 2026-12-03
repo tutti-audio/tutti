@@ -4,7 +4,7 @@
 //! What a loaded plugin's host side needs whatever process the plugin runs in,
 //! and whatever its format: the main-thread control surface
 //! ([`PluginHandle`], over a plugin's hosting: an in-process plugin's
-//! [`InProcessCalls`](tutti_plugin_types::InProcessCalls) or a served plugin's
+//! control side or a served plugin's
 //! [`IpcController`](tutti_plugin_ipc::IpcController)), the
 //! node's controls and meter, the transport it tells the plugin and the
 //! parameter changes it delivers, the host policy written once over a handle

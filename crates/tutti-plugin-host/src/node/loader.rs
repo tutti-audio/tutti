@@ -204,7 +204,7 @@ where
         (instance.lost_latch(), refused, host_edits)
     };
     let backend = Arc::new(ControlBackend {
-        inner: Arc::clone(&inner),
+        inner: Arc::<Mutex<Instance<L>>>::clone(&inner),
         param_sink: param_sink.clone(),
         edits: post,
         reporting,
