@@ -460,6 +460,17 @@ const AUTOMATION_VST3: [(AutomationMode, u32); 4] = [
     (AutomationMode::ReadWriting, 3),
 ];
 
+/// How a format is told a transport change inside a block.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ChangeDelivery {
+    /// An event at the change's frame, inside the block's one call (CLAP's
+    /// `CLAP_EVENT_TRANSPORT`).
+    Event,
+    /// One call per piece of the block, each told its own transport
+    /// (`transport.hosting#1`): the formats that read one transport per call.
+    PerPiece,
+}
+
 /// What a format's control surface answers for the shared plugin, the same in
 /// a loaded plugin and an active one. One row per format ([`Surface`]).
 #[derive(Clone, Debug)]
@@ -501,6 +512,8 @@ pub struct Surface {
     pub automation: &'static [(tutti_plugin_types::AutomationMode, u32)],
     /// What the format's conversion answers for [`Param::Tone`].
     pub tone: Tone,
+    /// How the format is told a transport change inside a block.
+    pub change_delivery: ChangeDelivery,
     /// Whether the shell reads the state's tail byte (fourth byte of the mode
     /// word): every shell of ours.
     pub selects_tail: bool,
@@ -653,6 +666,7 @@ const DECLARED_TABLES: MidiTables = MidiTables::Declared {
 /// CLAP: no editor in the plugin, no `clap.render` (so no render mode), a
 /// callback request.
 pub const CLAP: Surface = Surface {
+    change_delivery: ChangeDelivery::Event,
     automation: &AUTOMATION_CLAP,
     selects_editor: false,
     has_editor: false,
@@ -685,6 +699,7 @@ pub const CLAP: Surface = Surface {
 
 /// VST2: no editor in the plugin, a live render mode, an automate report.
 pub const VST2: Surface = Surface {
+    change_delivery: ChangeDelivery::PerPiece,
     automation: &AUTOMATION_VST2,
     selects_editor: false,
     has_editor: false,
@@ -718,6 +733,7 @@ pub const VST2: Surface = Surface {
 /// VST3 from the Rust plugin: an editor once selected, the mode read at activation, an edit of `aux` to 0.75 on each state
 /// load.
 pub const VST3: Surface = Surface {
+    change_delivery: ChangeDelivery::PerPiece,
     automation: &AUTOMATION_VST3,
     selects_editor: true,
     has_editor: true,
@@ -751,6 +767,7 @@ pub const VST3: Surface = Surface {
 /// VST3 from the C++ plugin: no editor, an edit of `aux` to 0.75 on each state
 /// load.
 pub const VST3_CPP: Surface = Surface {
+    change_delivery: ChangeDelivery::PerPiece,
     automation: &AUTOMATION_VST3,
     selects_editor: false,
     has_editor: false,
@@ -787,6 +804,7 @@ pub const VST3_CPP: Surface = Surface {
 /// byte read, and the host's own linear map over the declared range for `tone`
 /// (an AU has no normalized value). The infinite marker is `+inf` seconds.
 pub const AU: Surface = Surface {
+    change_delivery: ChangeDelivery::PerPiece,
     automation: &[],
     selects_editor: false,
     has_editor: false,

@@ -14,6 +14,7 @@
 
 #![cfg(feature = "vst2")]
 
+use crate::said_at::said_at;
 use std::sync::MutexGuard;
 use tutti_buffers::MaxBlock;
 use tutti_fixtures::main_thread;
@@ -32,7 +33,7 @@ use tutti_plugin_host::PluginHandle;
 use tutti_plugin_host::{PluginNode, load_client};
 use tutti_timeline::ProjectMeter;
 use tutti_units::Latency;
-use tutti_units::{Beat, Bpm, Frame, SampleRate, Samples};
+use tutti_units::{Beat, Bpm, SampleRate, Samples};
 use tutti_vst2_test_plugin::ProcessCapture;
 
 const SAMPLE_RATE: f64 = 48_000.0;
@@ -255,24 +256,11 @@ fn render_scenes(r: &mut Renderer, blocks: usize) -> Vec<(Env, Told)> {
     seen
 }
 
-/// What the blocks in `seen` said for timeline frame `f`: `Env::transport_at`
-/// in the block that held it, or, for a frame before the first block, the
-/// first block's transport, unmoved (`TransportHistory`'s rule).
-fn said_at(seen: &[(Env, Told)], f: Option<u64>) -> TransportPosition {
-    let Some(f) = f else {
-        return seen[0].0.transport;
-    };
-    let (env, _) = seen
-        .iter()
-        .find(|(e, _)| e.offset_of(Frame::new(f)).is_some())
-        .expect("a block held the frame");
-    env.transport_at(env.offset_of(Frame::new(f)).expect("inside"))
-}
-
 /// **Behind a latent path**, each block the plugin is told the transport 40
 /// frames before its first frame: the previous block's, 24 frames into it,
 /// across a seek at the boundary, a tempo change, a loop that wrapped before
-/// that frame, a record toggle and a stop — not the block's own.
+/// that frame, a record toggle and a stop — not the block's own. A change
+/// inside the block cuts it, and the probe's record is its last piece's.
 #[test]
 fn a_live_node_behind_a_latent_path_is_told_its_inputs_transport() {
     let _lock = lock_probe();
@@ -285,7 +273,23 @@ fn a_live_node_behind_a_latent_path_is_told_its_inputs_transport() {
 
     let mut differs = 0;
     for (b, (env, told)) in seen.iter().enumerate() {
-        let heard = (b * BLOCK).checked_sub(ARRIVAL).map(|f| f as u64);
+        // The probe records the block's last call: the one that starts at the
+        // last transport change the node's input saw in the block. Scene 2's
+        // tempo change reaches it `ARRIVAL` frames after it was rendered; the
+        // 16-frame loop of scene 3 wraps every 16 frames, so the block after
+        // it hears the wraps at its frames 32 and 48, the last 24 frames into
+        // the input. The seek and the loop's start are at the engine's block
+        // boundary, no change of the input's.
+        let last = env
+            .changes
+            .as_slice()
+            .iter()
+            .map(|c| (b * BLOCK + c.at.index()) as u64)
+            .max();
+        let heard = match b % 6 {
+            4 => Some(((b - 1) * BLOCK + 48) as u64),
+            _ => last.or_else(|| (b * BLOCK).checked_sub(ARRIVAL).map(|f| f as u64)),
+        };
         let want = said_at(&seen, heard);
         assert!(told.is(&want), "block {b}: told {told:?}, heard {want:?}");
         if !told.is(&env.transport) {
@@ -294,13 +298,11 @@ fn a_live_node_behind_a_latent_path_is_told_its_inputs_transport() {
     }
     // The previous block's transport is not this one's: the test can tell.
     assert!(differs >= BLOCKS - 1, "{differs} blocks could tell");
-    // The loop scene's wrap and the seek after it are inside the window:
-    // block 4 hears block 3's loop wrapped (8 frames past its start), and
-    // block 2 hears block 1's seek.
+    // The loop scene's wrap is inside the window: block 4 hears block 3's
+    // loop wrapped (8 frames past its start).
     let wrapped = said_at(&seen, Some(4 * BLOCK as u64 - ARRIVAL as u64));
     assert!(wrapped.looping.is_some());
     assert!((wrapped.beat().get() - (7.0 + 8.0 / 24_000.0)).abs() < 1e-12);
-    assert!(seen[2].1.ppq > 64.0, "block 2 hears block 1's seek");
     drop(handle);
 }
 
@@ -315,10 +317,16 @@ fn a_live_node_with_no_latency_is_told_the_blocks_own_time() {
 
     let seen = render_scenes(&mut r, 12);
     for (b, (env, told)) in seen.iter().enumerate() {
+        // The probe records the block's last call, which a change inside the
+        // block starts.
+        let last = env
+            .changes
+            .as_slice()
+            .last()
+            .map_or(env.transport, |c| c.to);
         assert!(
-            told.is(&env.transport),
-            "block {b}: told {told:?}, the block says {:?}",
-            env.transport
+            told.is(&last),
+            "block {b}: told {told:?}, the block says {last:?}"
         );
     }
     drop(handle);
@@ -408,7 +416,10 @@ fn a_live_node_is_told_project_time_the_midi_clock_and_the_host_clock() {
         r.executor_mut()
             .process_with_changes(BLOCK, &transport, &changes, &[], &mut outs);
         let cap = read_capture();
-        let (beat, tempo) = (transport.beat().get(), transport.tempo.get());
+        // The probe records the block's last call, which a change inside the
+        // block starts: told that change's transport.
+        let told = changes.as_slice().last().map_or(transport, |c| c.to);
+        let (beat, tempo) = (told.beat().get(), told.tempo.get());
 
         let frames_per_quarter = 60.0 / tempo * SAMPLE_RATE;
         let want_pos = (beat * frames_per_quarter).round();
@@ -432,11 +443,12 @@ fn a_live_node_is_told_project_time_the_midi_clock_and_the_host_clock() {
             0,
             "block {b}: host clock flagged"
         );
-        assert!(
-            cap.time_nanoseconds >= last_ns,
-            "block {b}: the clock ran back"
-        );
-        last_ns = cap.time_nanoseconds;
+        // The clock is the call's first frame's: the block's own, plus the
+        // frames before the call (a change's).
+        let start = changes.as_slice().last().map_or(0, |c| c.at.index());
+        let block_ns = cap.time_nanoseconds - start as f64 / SAMPLE_RATE * 1e9;
+        assert!(block_ns >= last_ns, "block {b}: the clock ran back");
+        last_ns = block_ns;
     }
     drop(handle);
 }

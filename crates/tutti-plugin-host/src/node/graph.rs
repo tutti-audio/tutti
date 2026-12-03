@@ -500,7 +500,15 @@ where
         io.count_lost(midi_dropped);
         // Built before the plugin is entered: the Processor publishes it to the
         // cell `audioMasterGetTime` reads, then calls `process`.
-        let transport = this.transport.block(cx, size, features, &mut view);
+        let (transport, over) = this.transport.block(
+            cx,
+            size,
+            features,
+            &mut view,
+            &mut this.walk,
+            &mut this.changes,
+        );
+        this.params.count_transport_dropped(over);
         // The graph's buffers go to the plugin as they are: the Processor
         // reads them through the channel tables below. Scoped so the tables
         // release `io` before the event output is taken.
@@ -527,7 +535,7 @@ where
                 &mut this.out,
                 Inputs {
                     transport: &transport,
-                    changes: &[],
+                    changes: this.changes.as_slice(),
                     expressive: expressive(features, &this.chords, &this.scales),
                 },
                 &ins,

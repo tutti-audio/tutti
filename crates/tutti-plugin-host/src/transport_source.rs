@@ -5,7 +5,7 @@
 //! block's [`Env`](tutti_graph::Env), whose
 //! transport is the engine's own playhead at the block's first frame, with
 //! every start, stop, seek, tempo or loop edit inside the block in
-//! [`Env::changes`](tutti_graph::Env::changes). [`from_cx`] reads it at a frame with
+//! [`Env::changes`](tutti_graph::Env::changes). [`Snapshot::at`] reads it at a frame with
 //! [`Cx::transport_at`]: the transport the node's **input** was rendered at,
 //! its compiled arrival latency earlier, reaching before the block through
 //! the executor's transport history. Behind a latent path the plugin is told
@@ -15,8 +15,7 @@
 //! is told is what the engine played — live, and offline, where the forked
 //! node's `Env` is the render's.
 //!
-//! The mapping onto the plugin ABIs' snapshot is [`transport_info`]. The
-//! in-process VST2 node, live and forked, reads [`from_cx`] too, so every
+//! The mapping onto the plugin ABIs' snapshot is [`transport_info`]; every
 //! hosted plugin is told its transport by this one path.
 //!
 //! Three clocks ride beside the transport, each the node's own: the
@@ -49,7 +48,7 @@ pub(crate) struct Snapshot {
     pub(crate) recording: bool,
     pub(crate) tempo: Bpm,
     /// How the tempo moves across the chunk this snapshot opens, in BPM per
-    /// sample ([`follow`](Snapshot::follow)): `0.0` until a map says
+    /// sample ([`slope`]): `0.0` until a map says
     /// otherwise. A raw `f64`: no unit covers a tempo's slope.
     pub(crate) tempo_inc: f64,
     /// The playhead, in quarter notes.
@@ -415,21 +414,6 @@ impl Snapshot {
         beat
     }
 
-    /// [`settle`](Self::settle), and the slope over a stretch of `chunk`
-    /// frames from there ([`slope`]). What a reader that sends one transport
-    /// per chunk (the in-process VST2 node) is told; the plugin node walks the
-    /// chunk's stretches itself (`transport_walk`).
-    pub(crate) fn follow(&mut self, view: &mut TempoView<'_>, chunk: usize) {
-        let beat = self.settle(view);
-        self.tempo_inc = slope(
-            view,
-            beat,
-            self.playing,
-            self.looping.map(|l| l.end()),
-            chunk,
-        );
-    }
-
     /// The transport the node's input at frame `offset` was rendered at
     /// ([`Cx::transport_at`]: the node's arrival latency earlier, through
     /// changes, loop wraps and earlier blocks), with `continuous` as the
@@ -460,32 +444,6 @@ impl Snapshot {
             sample_rate: cx.env.sample_rate,
         }
     }
-}
-
-/// What a block reads of the project besides its transport: the meter (the
-/// signature and bar) and the tempo map (the tempo and its slope), each lent
-/// once for the block, the tempo map as a view at the block's rate. Built per
-/// block from the node's two readers; nothing here allocates.
-pub(crate) struct ProjectMaps<'a, 'm> {
-    pub(crate) meter: &'a MeterMap,
-    pub(crate) tempo: &'a mut TempoView<'m>,
-}
-
-/// [`Snapshot::at`] for a chunk of `chunk` frames, as the plugin ABIs carry
-/// it: the tempo and slope from `maps`' tempo map ([`Snapshot::follow`]) and
-/// the signature and bar from its meter at the playhead.
-pub(crate) fn from_cx(
-    cx: &Cx<'_>,
-    offset: Offset,
-    chunk: usize,
-    continuous: i64,
-    project: &mut ProjectTime,
-    block_ns: Option<i64>,
-    maps: &mut ProjectMaps<'_, '_>,
-) -> TransportInfo {
-    let mut s = Snapshot::at(cx, offset, continuous, project, block_ns);
-    s.follow(maps.tempo, chunk);
-    transport_info(&s, maps.meter)
 }
 
 /// Map `s` onto the snapshot the plugin ABIs read, with `meter`'s signature
@@ -620,27 +578,6 @@ impl BlockTransport<'_> {
         let meter = self.meter.as_deref().unwrap_or(self.default_meter);
         (meter, self.steady, self.project, self.block_ns)
     }
-
-    /// The transport at `offset` for a chunk of `chunk` frames, as the plugin
-    /// ABIs carry it ([`from_cx`]): the tempo and slope from `tempo`.
-    pub(crate) fn at(
-        &mut self,
-        cx: &Cx<'_>,
-        offset: Offset,
-        chunk: usize,
-        tempo: &mut TempoView<'_>,
-    ) -> TransportInfo {
-        let (meter, steady, project, block_ns) = self.parts();
-        from_cx(
-            cx,
-            offset,
-            chunk,
-            steady.at(offset.index()),
-            project,
-            block_ns,
-            &mut ProjectMaps { meter, tempo },
-        )
-    }
 }
 
 #[cfg(test)]
@@ -666,6 +603,36 @@ mod tests {
             changes,
             play: tutti_graph::PlayClock::ZERO,
         }
+    }
+
+    /// What a block reads of the project besides its transport.
+    struct ProjectMaps<'a, 'm> {
+        meter: &'a MeterMap,
+        tempo: &'a mut TempoView<'m>,
+    }
+
+    /// The transport at `offset` for a chunk of `chunk` frames, as the plugin
+    /// ABIs carry it: the tempo settled at the playhead and the slope over the
+    /// chunk from `maps`' tempo map, the signature and bar from its meter.
+    fn from_cx(
+        cx: &Cx<'_>,
+        offset: Offset,
+        chunk: usize,
+        continuous: i64,
+        project: &mut ProjectTime,
+        block_ns: Option<i64>,
+        maps: &mut ProjectMaps<'_, '_>,
+    ) -> TransportInfo {
+        let mut s = Snapshot::at(cx, offset, continuous, project, block_ns);
+        let beat = s.settle(maps.tempo);
+        s.tempo_inc = slope(
+            maps.tempo,
+            beat,
+            s.playing,
+            s.looping.map(|l| l.end()),
+            chunk,
+        );
+        transport_info(&s, maps.meter)
     }
 
     /// `from_cx` for a chunk of one frame over `map`.

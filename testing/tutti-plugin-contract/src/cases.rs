@@ -1396,8 +1396,12 @@ pub fn the_automation_mode_reaches_the_plugin<F: Format>() {
 }
 
 /// A transport change inside a block is told at its frame, after the block's
-/// own: CLAP has an event for it (`CLAP_EVENT_TRANSPORT`); VST3 and VST2 have
-/// none, and are gaps.
+/// own, by the format's own means ([`spec::ChangeDelivery`]): CLAP has an event
+/// for it (`CLAP_EVENT_TRANSPORT`) inside the block's one call; a format that
+/// reads one transport per call is told one per piece of the block, cut at the
+/// change, so the pieces' frames sum to the block's (the neutral spec's
+/// `transport.deliver#1`, `#4` and `transport.hosting#1`, which the
+/// conformance inventory has no rows for yet).
 ///
 /// # Panics
 ///
@@ -1422,14 +1426,28 @@ pub fn transport_change_is_told_at_its_frame<F: Format>() {
         .map(|x| (x.call, x.offset, x.playing, x.tempo, x.beat))
         .collect();
     assert!(
-        told.iter().any(|&(_, offset, ..)| offset == 32),
+        told.iter().any(|&(.., tempo, _)| tempo == 140.0),
         "no transport at frame 32: {told:?}"
     );
-    assert_eq!(
-        told,
-        [(0, 0, true, 120.0, 4.0), (0, 32, true, 140.0, 10.0)],
-        "the block's transport, then the change at its frame"
-    );
+    match F::SURFACE.change_delivery {
+        spec::ChangeDelivery::Event => assert_eq!(
+            told,
+            [(0, 0, true, 120.0, 4.0), (0, 32, true, 140.0, 10.0)],
+            "the block's transport, then the change at its frame"
+        ),
+        spec::ChangeDelivery::PerPiece => {
+            let calls: Vec<_> = told
+                .iter()
+                .map(|&(call, _, playing, tempo, beat)| (call, playing, tempo, beat))
+                .collect();
+            assert_eq!(
+                calls,
+                [(0, true, 120.0, 4.0), (1, true, 140.0, 10.0)],
+                "one transport per piece: the block's, then the change's"
+            );
+            assert_eq!(t.frames, BLOCK as u64, "the pieces tile the block");
+        }
+    }
 }
 
 /// What a plugin's control surface answers, read through `&mut dyn Control`.

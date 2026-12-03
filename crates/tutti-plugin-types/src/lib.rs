@@ -224,6 +224,7 @@ mod param_edit;
 mod param_mapping;
 mod param_unit;
 mod parameters;
+mod pieces;
 mod pipeline;
 mod plugin_ref;
 mod points;
@@ -385,6 +386,7 @@ pub use parameters::{
     ParamAccess, ParamFlags, ParamRole, ParamSteps, ParamWriteError, ParameterInfo,
     PluginParamRange,
 };
+pub use pieces::{Piece, Pieces};
 pub use pipeline::{
     BridgeLosses, ChunkCounters, ChunkOutcomes, MAX_CHUNK, PipelineCounts, ServerLosses,
 };

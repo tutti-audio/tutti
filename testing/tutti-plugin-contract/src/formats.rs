@@ -26,13 +26,14 @@ impl Format for Clap {
     }
 }
 
-/// The format has no event that moves the transport inside a block: a
-/// plugin reads one transport per block, at its first frame.
+/// The host tells the format one transport per call and does not yet cut the
+/// block at a change inside it, so the change is never told.
 const NO_TRANSPORT_EVENT: (&str, Gap) = (
     "transport_change_is_told_at_its_frame",
     Gap {
-        why: "the format carries one transport per block (VST3's ProcessContext, \
-              VST2's audioMasterGetTime, AU's host callbacks) and has no event for a change inside it",
+        why: "the format carries one transport per call (VST3's ProcessContext, \
+              AU's host callbacks), has no event for a change inside a block, and the host \
+              does not yet cut the block there",
         fails_with: "no transport at frame 32",
     },
 );
@@ -73,7 +74,7 @@ impl Format for Vst2 {
     /// VST2 has no sample offset on a parameter: the host's changes land at the
     /// block head.
     const PARAM_TIMING: ParamTiming = ParamTiming::BlockHead;
-    const GAPS: &'static [(&'static str, Gap)] = &[NO_TRANSPORT_EVENT, VST2_NO_BYPASS];
+    const GAPS: &'static [(&'static str, Gap)] = &[VST2_NO_BYPASS];
 
     fn load_with(work: &tutti_plugin_types::MainWorkHandle) -> Self::L {
         tutti_vst2_host::Vst2Loaded::load(main_thread(), work, plugin::library())
