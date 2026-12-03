@@ -18,9 +18,12 @@
 //! - **A `Begin` or `End` the queue refused** (the reserve was exhausted too) is
 //!   repaired: the sink keeps an open flag per parameter, the drain keeps its
 //!   own view of which gestures it has delivered, and a drain that finds the two
-//!   differ delivers the `Begin` or `End` that makes them agree. Nothing counts
-//!   it. The repair stands in for the entry, so one that raced the drain can be
-//!   followed by the entry itself.
+//!   differ delivers the `Begin` or `End` that makes them agree. From the first
+//!   refusal until the drain takes the repair the sink queues none of that
+//!   parameter's gesture edits, so none overtakes the refused one; a repair that
+//!   stands for two or more edits ending where the drain stands delivers the
+//!   gesture they made whole. Nothing counts it. The repair stands in for the
+//!   entry, so one that raced the drain can be followed by the entry itself.
 //! - **An id the activation did not declare** is refused at the send
 //!   ([`UnknownParam`]) for a change, a begin and an end alike: it is never
 //!   queued, parked or counted as lost. The sink tallies it for the block's
@@ -101,6 +104,11 @@ struct Lane {
     open: Box<[AtomicCell<bool>]>,
     /// The parameters whose `Begin` or `End` the queue refused.
     repairs: DirtySet,
+    /// Per parameter, the `Begin`s and `End`s the sink has kept out of the
+    /// queue since the drain last took the repair: 0 none, 1 one (the queue
+    /// refused it), 2 two or more. While it is not 0 the sink queues none of the
+    /// parameter's gesture edits, so none can overtake a refused one.
+    owed: Box<[AtomicCell<u8>]>,
 }
 
 fn mark(set: &DirtySet, position: usize) {
@@ -127,6 +135,7 @@ pub fn edit_lane(ids: &ParamIds, change_room: usize) -> (EditSink, EditDrain) {
         parked: DirtySet::new(n),
         open: (0..n).map(|_| AtomicCell::new(false)).collect(),
         repairs: DirtySet::new(n),
+        owed: (0..n).map(|_| AtomicCell::new(0)).collect(),
     });
     let (lost_writer, lost) = counter();
     (
@@ -137,6 +146,8 @@ pub fn edit_lane(ids: &ParamIds, change_room: usize) -> (EditSink, EditDrain) {
         },
         EditDrain {
             seen_open: vec![false; n].into(),
+            due_repairs: vec![false; n].into(),
+            due_parked: vec![false; n].into(),
             lane,
             lost,
             undecodable: 0,
@@ -172,7 +183,18 @@ impl EditSink {
         match edit {
             ParamEdit::Begin(_) | ParamEdit::End(_) => {
                 lane.open[position].store(matches!(edit, ParamEdit::Begin(_)));
-                if lane.queue.push(encode(edit)).is_err() {
+                let owed = lane.owed[position].load();
+                let kept_out = if owed == 0 {
+                    let refused = lane.queue.push(encode(edit)).is_err();
+                    if refused {
+                        lane.owed[position].store(1);
+                    }
+                    refused
+                } else {
+                    lane.owed[position].store(2);
+                    true
+                };
+                if kept_out {
                     mark(&lane.repairs, position);
                 }
             }
@@ -208,6 +230,9 @@ pub struct EditDrain {
     lane: Arc<Lane>,
     /// Which gestures the drain has delivered as open, by table position.
     seen_open: Box<[bool]>,
+    /// The repairs and parked values taken at the start of the current drain.
+    due_repairs: Box<[bool]>,
+    due_parked: Box<[bool]>,
     lost: Counter<Losses>,
     undecodable: u64,
 }
@@ -215,14 +240,24 @@ pub struct EditDrain {
 impl EditDrain {
     /// Hands each edit queued when the call began to `apply`, oldest first;
     /// what the producer pushes meanwhile waits for the next call, so a hot
-    /// producer cannot extend it. Then the `Begin` or `End` a refused one left
+    /// producer cannot extend it. Then the `Begin` and `End` a refused one left
     /// missing, then the latest value of each parameter whose change was refused.
+    ///
+    /// The repairs and parked values are taken before the queue's length is
+    /// read, so every entry queued ahead of a refusal is in what the call
+    /// applies and none waits behind the value or repair that stands after it.
     ///
     /// An entry that decodes to no known [`ParamEdit`] is dropped and counted in
     /// [`undecodable`](Self::undecodable): only a producer of another version
     /// could write one.
     pub fn drain(&mut self, mut apply: impl FnMut(ParamEdit)) {
         let lane = &*self.lane;
+        for index in lane.repairs.take() {
+            self.due_repairs[index.get()] = true;
+        }
+        for index in lane.parked.take() {
+            self.due_parked[index.get()] = true;
+        }
         for _ in 0..lane.queue.len() {
             let Some(raw) = lane.queue.pop() else {
                 break;
@@ -241,23 +276,38 @@ impl EditDrain {
                 None => self.undecodable = self.undecodable.saturating_add(1),
             }
         }
-        for index in lane.repairs.take() {
-            let position = index.get();
+        for position in 0..self.due_repairs.len() {
+            if !std::mem::take(&mut self.due_repairs[position]) {
+                continue;
+            }
+            let owed = lane.owed[position].swap(0);
             let open = lane.open[position].load();
-            if open != self.seen_open[position] {
-                self.seen_open[position] = open;
-                let id = lane.ids.at(position);
-                apply(if open {
+            let seen = self.seen_open[position];
+            let id = lane.ids.at(position);
+            let edge = |begin: bool| {
+                if begin {
                     ParamEdit::Begin(id)
                 } else {
                     ParamEdit::End(id)
-                });
+                }
+            };
+            // Two or more kept-out edits that end where the drain stands left a
+            // whole gesture undelivered: deliver its other edge, then its own.
+            if owed >= 2 && open == seen {
+                apply(edge(!seen));
+                apply(edge(seen));
+            } else if open != seen {
+                apply(edge(open));
             }
+            self.seen_open[position] = open;
         }
-        for index in lane.parked.take() {
-            let bits = lane.latest[index.get()].load();
+        for position in 0..self.due_parked.len() {
+            if !std::mem::take(&mut self.due_parked[position]) {
+                continue;
+            }
+            let bits = lane.latest[position].load();
             let change = ParamEdit::change(
-                lane.ids.at(index.get()),
+                lane.ids.at(position),
                 Normalized::clamped(f64::from_bits(bits & !PARKED_UNRECORDED)),
             );
             apply(if bits & PARKED_UNRECORDED == 0 {
@@ -461,6 +511,51 @@ mod tests {
             "the ends the queue refused arrive"
         );
         assert_eq!(drain.lost(), Losses::NONE, "the repair is counted nowhere");
+    }
+
+    /// A refused `End` followed by a `Begin` of the same parameter delivers both,
+    /// in order: the gesture end is not lost to the sink's final open state.
+    ///
+    /// Spec: tutti.params.edit#1
+    #[test]
+    fn a_refused_end_then_a_begin_delivers_both() {
+        let (mut sink, mut drain) = edit_lane(&table(2), 1);
+        sink.send(ParamEdit::Begin(id(0))).unwrap();
+        assert_eq!(drained(&mut drain), [ParamEdit::Begin(id(0))]);
+        for _ in 0..drain.lane.queue.capacity() {
+            sink.send(ParamEdit::Begin(id(1))).unwrap();
+        }
+        sink.send(ParamEdit::End(id(0))).unwrap();
+        sink.send(ParamEdit::Begin(id(0))).unwrap();
+        let got = drained(&mut drain);
+        assert_eq!(
+            &got[got.len() - 2..],
+            [ParamEdit::End(id(0)), ParamEdit::Begin(id(0))]
+        );
+    }
+
+    /// A value parked while the drain runs is delivered after every change
+    /// queued before it, so the newest value is the last applied.
+    ///
+    /// Spec: tutti.params.edit#3
+    #[test]
+    fn a_parked_value_is_never_followed_by_an_older_queued_change() {
+        let (mut sink, mut drain) = edit_lane(&table(1), 2);
+        let value = |v: f64| ParamEdit::change(id(0), Normalized::of(v));
+        sink.send(value(0.1)).unwrap();
+        sink.send(value(0.2)).unwrap();
+        sink.send(value(0.3)).unwrap();
+        let mut got = Vec::new();
+        let mut sent = false;
+        drain.drain(|e| {
+            got.push(e);
+            if !std::mem::replace(&mut sent, true) {
+                sink.send(value(0.4)).unwrap();
+                sink.send(value(0.5)).unwrap();
+            }
+        });
+        got.extend(drained(&mut drain));
+        assert_eq!(got.last(), Some(&value(0.5)));
     }
 
     /// An undeclared id is refused for a change, a begin and an end: named,
