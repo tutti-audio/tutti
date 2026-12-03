@@ -114,8 +114,8 @@ impl ListEntry for PeChannelEntry {
             "an array of 3 data bytes",
             PeBankProgram::from_json,
         )?;
-        let start = channel_prop(&mut f, "clusterChannelStart")?;
-        let length = channel_prop(&mut f, "clusterLength")?;
+        let start = self::channel(&mut f, "clusterChannelStart")?;
+        let length = self::channel(&mut f, "clusterLength")?;
         let mode = f
             .optional("clusterMidiMode", "an integer", integer)?
             .map(|n| PeMidiMode::try_from(n).map_err(|e| f.invalid("clusterMidiMode", e)))
@@ -148,10 +148,6 @@ impl ListEntry for PeChannelEntry {
             extensions: f.finish()?,
         })
     }
-}
-
-fn channel_prop(f: &mut Fields<'_>, name: &'static str) -> Result<Option<PeChannel>, PeDataError> {
-    channel(f, name)
 }
 
 /// A Channel number property: 1 to 256.
