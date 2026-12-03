@@ -901,7 +901,7 @@ pub mod plugin {
 /// `DeviceInfo`), the ports a session opens for them
 /// (`MidiInput`, `MidiOutput`) and what an open one said of itself (`Learned`, `SavedDevice`, `Match`), and the Profiles
 /// its MIDI-CI peers support and how to switch one (`PeerProfiles`,
-/// `ListedProfile`, `SwitchProfile`, `ProfilesChange`). The translation layer
+/// `ListedProfile`, `SwitchRefusal`, `ProfilesChange`). The translation layer
 /// (`Midi2Translator`, `Midi1Translator`), the runtime's clock sync and the MIDI-CI codec
 /// belong to `tutti-midi-protocol`, `tutti-midi-runtime` and `tutti-midi-device`.
 /// Feature `midi`.
@@ -1045,8 +1045,8 @@ pub mod midi {
     #[cfg(all(feature = "session", feature = "midi-hardware"))]
     pub use tutti_session::{
         ChannelProfile, ListedPeer, ListedProfile, MidiInputInfo, MidiOutputInfo, MidiPolicy,
-        MidiPolicyError, MidiPortError, NoHardware, PortCause, ProfilePeer, ReportPeer,
-        RequestReport, RestorePeerState, SavePeerState, SwitchProfile, SwitchRefusal, WholeProfile,
+        MidiPolicyError, MidiPortError, NoHardware, PeerReply, PortCause, ProfilePeer, ReportPeer,
+        RestorePeerState, SavePeerState, SwitchRefusal, WholeProfile,
     };
     #[cfg(any(feature = "midi-hardware", feature = "midi-network"))]
     pub use tutti_ump::{EndpointName, InstanceIdError, Name, NameError, ProductInstanceId};
@@ -1179,8 +1179,7 @@ pub mod midi {
         pub use tutti_midi_hardware::{PropertyAsk, PropertyCall, PropertyChange, PropertyPeer};
         #[cfg(all(feature = "session", feature = "midi-hardware"))]
         pub use tutti_session::{
-            GetProperty, ListedResource, PeFailure, ResourcePeer, SetProperty, Subscribe,
-            Subscription, SubscriptionCause,
+            ListedResource, PeFailure, ResourcePeer, Subscription, SubscriptionCause,
         };
     }
 }

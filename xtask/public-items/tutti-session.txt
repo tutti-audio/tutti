@@ -925,6 +925,7 @@ struct midi_ci::ProfilePeer
 struct midi_ci::ReportPeer
 struct midi_ci::ResourcePeer
 struct midi_ci::WholeProfile
+struct midi_ci::reply::PeerReply
 struct midi_ci::state::RestorePeerState
 struct midi_ci::state::SavePeerState
 struct midi_ci::subscription::Subscription
