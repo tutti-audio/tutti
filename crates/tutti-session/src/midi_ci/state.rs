@@ -10,12 +10,12 @@ use std::pin::Pin;
 use std::task::{Context, Poll};
 
 use tutti_midi_ci::{
-    MediaType, PeData, PeDataError, PeDataFault, PeState, Place, RequestRefused, ResourceFailure,
-    StandardResource, StateId,
+    MediaType, PeData, PeDataError, PeDataFault, PeState, PeStatus, Place, RequestRefused,
+    ResourceFailure, StandardResource, StateId,
 };
 use tutti_midi_device::SavedDevice;
 
-use super::{GetProperty, ListedPeer, ListedResource, PeFailure, PeerReply, SetProperty, refusal};
+use super::{ListedPeer, ListedResource, PeFailure, PeerReply, refusal};
 use crate::{OtherPeer, PeerError, PeerState, SavedPeer};
 
 /// Resolves when the device answers, on the session's MIDI-CI task, with no
@@ -29,7 +29,7 @@ use crate::{OtherPeer, PeerError, PeerState, SavedPeer};
 #[derive(Debug)]
 #[must_use = "a save is answered only when it is awaited"]
 pub struct SavePeerState {
-    reply: GetProperty,
+    reply: PeerReply<PeData>,
     /// The device the state is of: taken when the future resolves.
     device: Option<SavedDevice>,
 }
@@ -72,7 +72,7 @@ impl Future for SavePeerState {
 #[derive(Debug)]
 #[must_use = "a restore is answered only when it is awaited"]
 pub struct RestorePeerState {
-    reply: SetProperty,
+    reply: PeerReply<PeStatus>,
 }
 
 impl Future for RestorePeerState {
@@ -107,14 +107,13 @@ impl ListedPeer {
     /// one that is no longer listed to [`PeerError::Disconnected`].
     #[must_use = "a save is answered only when it is awaited"]
     pub fn save_state(&self) -> SavePeerState {
-        let reply = self.state_resource().map_or_else(
-            |refused| GetProperty::new(PeerReply::failed(refused)),
-            |resource| {
+        let reply = self
+            .state_resource()
+            .map_or_else(PeerReply::failed, |resource| {
                 resource
                     .with_res_id(StateId::FULL_STATE.resource_id())
                     .fetch()
-            },
-        );
+            });
         SavePeerState {
             reply,
             device: Some(self.device.clone()),
@@ -144,7 +143,7 @@ impl ListedPeer {
                     .with_res_id(StateId::FULL_STATE.resource_id())
                     .write(PeData::State(body)))
             })
-            .unwrap_or_else(|failed| SetProperty::new(PeerReply::failed(failed)));
+            .unwrap_or_else(PeerReply::failed);
         Ok(RestorePeerState { reply })
     }
 }
