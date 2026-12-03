@@ -245,22 +245,30 @@ impl From<u16> for ChannelLayout {
 /// There is deliberately **no reverse `From`**: `ChannelLayout -> u8` would
 /// truncate above 255 channels. Read the width with
 /// [`count`](ChannelLayout::count).
-macro_rules! count_try_from {
-    ($($t:ty),*) => {$(
-        impl TryFrom<$t> for ChannelLayout {
-            type Error = LayoutError;
-
-            fn try_from(n: $t) -> Result<Self, Self::Error> {
-                u16::try_from(n).map(Self::from_count).map_err(|_| {
-                    // `u64` holds every `u32` and `usize` here.
-                    LayoutError::TooWide(u64::try_from(n).unwrap_or(u64::MAX))
-                })
-            }
-        }
-    )*};
+impl ChannelLayout {
+    /// A layout of `n` channels, or [`LayoutError::TooWide`] above `u16::MAX`.
+    fn from_wide(n: u64) -> Result<Self, LayoutError> {
+        u16::try_from(n)
+            .map(Self::from_count)
+            .map_err(|_| LayoutError::TooWide(n))
+    }
 }
 
-count_try_from!(u32, usize);
+impl TryFrom<u32> for ChannelLayout {
+    type Error = LayoutError;
+
+    fn try_from(n: u32) -> Result<Self, Self::Error> {
+        Self::from_wide(u64::from(n))
+    }
+}
+
+impl TryFrom<usize> for ChannelLayout {
+    type Error = LayoutError;
+
+    fn try_from(n: usize) -> Result<Self, Self::Error> {
+        Self::from_wide(u64::try_from(n).unwrap_or(u64::MAX))
+    }
+}
 
 #[cfg(test)]
 mod tests {
