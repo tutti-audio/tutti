@@ -337,8 +337,8 @@ proptest! {
                     .insert(k, "test", Unforkable(common::TestNode::new(kind.clone())));
             }
             harness.editor.resize_inputs(spec.topology.inputs);
-            let mut tap = harness.editor.open_tap(TapId::of(1), outputs, TapOptions::new(Samples::new(1 << 16))).expect("the sources exist");
-            let mut heard = harness.editor.open_heard_tap(TapId::of(2), channels, Samples::new(1 << 16)).expect("the sources exist");
+            let mut tap = harness.editor.open_tap(TapId::of(1), outputs, TapOptions::new(Samples::new(1 << 16))).expect("the sources exist").into_reader();
+            let mut heard = harness.editor.open_heard_tap(TapId::of(2), channels, Samples::new(1 << 16)).expect("the sources exist").into_reader();
             harness.switch(&valid, &desc.kinds);
             let width = tap.width();
             prop_assert_eq!(heard.width(), channels);

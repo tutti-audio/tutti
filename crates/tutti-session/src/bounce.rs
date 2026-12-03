@@ -2030,7 +2030,7 @@ fn open_stem_taps<F: Float>(
             next += 1;
             editor
                 .open_tap(id, sources, TapOptions::new(capacity))
-                .map(tutti_graph::TapReader::from)
+                .map(tutti_graph::PlanTap::into_reader)
                 .map_err(|missing| match missing {
                     MissingSource::Port { node, port, .. } => {
                         BounceConfigError::StemChannelMissing {

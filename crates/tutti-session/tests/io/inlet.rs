@@ -38,7 +38,8 @@ fn pushed_frames_reach_the_outputs_in_order() {
     let mut producer = s.inlet_writer(&"in").expect("declared as an inlet");
     let mut tap = s
         .open_main_output_tap(Samples::new(1_024))
-        .expect("the sources exist");
+        .expect("the sources exist")
+        .into_reader();
     let _ = s.update();
 
     producer
@@ -75,7 +76,8 @@ fn a_writer_takes_a_block_in_another_sample_format() {
     let mut producer = s.inlet_writer(&"in").expect("declared as an inlet");
     let mut tap = s
         .open_main_output_tap(Samples::new(64))
-        .expect("the sources exist");
+        .expect("the sources exist")
+        .into_reader();
     let _ = s.update();
     producer
         .push_interleaved(Interleaved::new(&[16384i16, -16384], producer.layout()).unwrap())

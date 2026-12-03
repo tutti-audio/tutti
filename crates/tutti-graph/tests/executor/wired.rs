@@ -175,7 +175,8 @@ fn scenario(workers: usize) -> Vec<(Vec<Rewired>, Read)> {
             vec![Some(PortSource::Node(out(PROBE, 1)))],
             TapOptions::new(Samples::new(64)).align(TapAlign::Raw),
         )
-        .expect("the port exists");
+        .expect("the port exists")
+        .into_reader();
     steps.push(step(&mut ed, &mut exec, &seen, 0));
     ed.wire_declared_outputs(vec![PortSource::Node(out(PROBE, 2))])
         .unwrap();
@@ -393,7 +394,8 @@ fn a_shape_with_64_ports_reads_bit_63() {
             vec![Some(PortSource::Node(out(PROBE, 63)))],
             TapOptions::new(Samples::new(64)).align(TapAlign::Raw),
         )
-        .expect("the port exists");
+        .expect("the port exists")
+        .into_reader();
     let _ = ed.commit().expect("commits");
     render(&mut exec, 0);
     assert_eq!(seen.main_in.load(Ordering::Relaxed), 1 << 63);

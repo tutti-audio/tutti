@@ -300,6 +300,7 @@ fn edges::rtlog::RtRecord::source
 fn edges::rtlog::RtRecord::target
 fn edges::rtlog::RtRecord::text
 fn edges::tap::PlanTap::id
+fn edges::tap::PlanTap::into_reader
 fn edges::tap::TapOptions::align
 fn edges::tap::TapOptions::new
 fn edges::tap::TapReader::available

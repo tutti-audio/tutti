@@ -233,7 +233,8 @@ fn a_tap_on_a_monitored_input_reads_the_captured_frames() {
             &ends,
             TapOptions::new(Samples::new(256)).align(TapAlign::Raw),
         )
-        .expect("the input's node exists");
+        .expect("the input's node exists")
+        .into_reader();
 
     // Ten distinct stereo frames, pushed in two pieces.
     let pushed: Vec<f32> = (0..10)

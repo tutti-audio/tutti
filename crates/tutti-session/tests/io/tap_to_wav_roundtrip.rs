@@ -132,7 +132,7 @@ fn graph_tap(capacity: usize) -> (Graph, TapReader) {
             TapOptions::new(Samples::new(capacity)),
         )
         .expect("the sources exist")
-        .into();
+        .into_reader();
     ed.commit().expect("compiles");
     exec.apply_pending();
     ed.collect();

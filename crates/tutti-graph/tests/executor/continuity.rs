@@ -976,7 +976,8 @@ fn a_rate_change(workers: usize) {
             vec![Some(audio(GAIN_NODE))],
             TapOptions::new(Samples::new(1 << 14)).align(TapAlign::Raw),
         )
-        .expect("the source exists");
+        .expect("the source exists")
+        .into_reader();
     let mut meter = harness
         .editor
         .open_meter(

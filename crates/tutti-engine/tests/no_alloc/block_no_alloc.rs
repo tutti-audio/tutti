@@ -187,7 +187,10 @@ fn a_metered_and_tapped_callback_is_allocation_free() {
         }
     });
     assert!(meter.read()[0].peak.get() > 0.0, "the meter read nothing");
-    assert!(tap.available().get() > 0, "the tap read nothing");
+    assert!(
+        tap.into_reader().available().get() > 0,
+        "the tap read nothing"
+    );
 }
 
 /// A delayed render (the timer's per-block call, with the zero latency it

@@ -676,8 +676,8 @@ impl<F: Float> TapReader<F> {
 /// The editor returns one from [`Editor::open_tap`](crate::Editor::open_tap)
 /// and its heard-tap doors; a [`TapReader::pair`] reader has no id. The id is
 /// the [`TapId`] key of [`Topology::taps`](crate::Topology::taps), not a
-/// compile-table id. It derefs to the [`TapReader`], so it drains as one;
-/// `TapReader::from` hands the reader to a consumer that names no id.
+/// compile-table id. [`into_reader`](Self::into_reader) is the one door to
+/// the reader.
 #[derive(Debug)]
 pub struct PlanTap<F: Float = f32> {
     id: TapId,
@@ -695,26 +695,12 @@ impl<F: Float> PlanTap<F> {
     pub fn id(&self) -> TapId {
         self.id
     }
-}
 
-impl<F: Float> std::ops::Deref for PlanTap<F> {
-    type Target = TapReader<F>;
-
-    fn deref(&self) -> &TapReader<F> {
-        &self.reader
-    }
-}
-
-impl<F: Float> std::ops::DerefMut for PlanTap<F> {
-    fn deref_mut(&mut self) -> &mut TapReader<F> {
-        &mut self.reader
-    }
-}
-
-impl<F: Float> From<PlanTap<F>> for TapReader<F> {
-    /// The reader, with the id dropped.
-    fn from(tap: PlanTap<F>) -> Self {
-        tap.reader
+    /// The reader, with the id dropped: what a consumer that names no id
+    /// drains or hands on as a `Source`.
+    #[must_use]
+    pub fn into_reader(self) -> TapReader<F> {
+        self.reader
     }
 }
 

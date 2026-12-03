@@ -484,7 +484,8 @@ fn a_tap_lane_on_a_lost_port_reads_silence() {
             ],
             TapOptions::new(Samples::new(256)).align(TapAlign::Raw),
         )
-        .expect("the sources exist");
+        .expect("the sources exist")
+        .into_reader();
     ed.commit().expect("commits");
     exec.apply_pending();
     ed.collect();

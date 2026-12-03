@@ -68,14 +68,17 @@ fn mono_fade_right(k: usize) -> f32 {
 
 /// Declares mono, takes the reopened tap, and renders one block: the fade is
 /// running, 64 frames of it done.
-fn start_fade(s: &mut Session) -> tutti_graph::PlanTap {
-    let mut tap = s.open_main_output_tap(Samples::new(8192)).expect("opens");
+fn start_fade(s: &mut Session) -> tutti_graph::TapReader {
+    let mut tap = s
+        .open_main_output_tap(Samples::new(8192))
+        .expect("opens")
+        .into_reader();
     assert_eq!(tap.width(), 2);
     s.declare_main_output_topology(mono()).expect("mono");
     let (events, frames) = block(s);
     let mut opened = reopened(&events);
     assert_eq!(opened.len(), 1, "the mono main output reopens the tap");
-    let new = claim_tap(s, opened.remove(0).0);
+    let new = claim_tap(s, opened.remove(0).0).into_reader();
     assert_eq!(new.width(), 1);
     assert!(drain(&mut tap).1, "the stereo reader reads closed");
     for (k, f) in frames.iter().enumerate() {
@@ -133,7 +136,7 @@ fn a_redeclare_of_another_width_mid_fade_applies_with_everything_that_reads_the_
     let (id, topology) = opened.remove(0);
     assert_eq!(topology, main_output(4));
     assert_eq!(s.main_output_topology(), &main_output(4));
-    let mut quad_tap = claim_tap(&mut s, id);
+    let mut quad_tap = claim_tap(&mut s, id).into_reader();
     assert_eq!(quad_tap.width(), 4);
     // The quad fade renders from this block: frame k of it.
     for (k, f) in frames.iter().enumerate() {

@@ -2483,7 +2483,8 @@ fn applying_a_commit_allocates_nothing_on(workers: usize) {
             vec![Some(out_of(first))],
             TapOptions::new(cap),
         )
-        .expect("the source exists");
+        .expect("the source exists")
+        .into_reader();
     let meter = ed
         .open_meter(MeterId::of(1), MeterSpec::Outputs)
         .expect("opens");
@@ -2578,7 +2579,8 @@ fn applying_a_commit_allocates_nothing_on(workers: usize) {
             vec![Some(out_of(first))],
             TapOptions::new(cap),
         )
-        .expect("the source exists");
+        .expect("the source exists")
+        .into_reader();
     drop(std::mem::replace(&mut tap, reopened));
     ed.commit().expect("commits");
     applied(&mut exec);
@@ -3173,7 +3175,8 @@ fn an_output_tap_opened_again_at_another_width_swaps_without_allocating() {
         .unwrap();
     let mut wide = ed
         .open_heard_tap(TapId::of(1), 3, Samples::new(1024))
-        .expect("the outputs exist");
+        .expect("the outputs exist")
+        .into_reader();
     ed.commit().expect("commits");
     exec.apply_pending();
     ed.collect();
@@ -3194,7 +3197,8 @@ fn an_output_tap_opened_again_at_another_width_swaps_without_allocating() {
     ed.wire_declared_outputs(vec![port(0)]).unwrap();
     let mut narrow = ed
         .open_heard_tap(TapId::of(1), 1, Samples::new(1024))
-        .expect("the outputs exist");
+        .expect("the outputs exist")
+        .into_reader();
     ed.commit().expect("commits");
     exec.apply_pending();
     run(&mut exec, 4);

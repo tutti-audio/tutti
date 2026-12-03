@@ -167,7 +167,7 @@ impl<F: Float> Taps<'_, F> {
         let rate = self.graph.editor.prepare().sample_rate();
         let width = u16::try_from(sources.len()).unwrap_or(u16::MAX);
         Analyzer::open(rate, width, &analysis, || {
-            Ok(self.open_ports(sources, options)?.into())
+            Ok(self.open_ports(sources, options)?.into_reader())
         })
     }
 
