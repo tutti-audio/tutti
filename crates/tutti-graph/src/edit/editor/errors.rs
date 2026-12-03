@@ -29,23 +29,10 @@ pub enum CommitError {
     /// the plan did not advance; retry once the executor has run a block.
     #[error("{} commits in flight", QUEUE_CAPACITY)]
     Backpressure,
-    /// A [`reprepare`](crate::Editor::reprepare) is waiting for the executor to
-    /// hand its units back. Nothing was compiled or sent; retry once the
-    /// executor has run a block (the next [`collect`](crate::Editor::collect) or
-    /// `commit` finishes the re-prepare first).
-    #[error("a re-prepare is waiting for its units")]
-    Repreparing,
-    /// A re-prepare failed after the units had left the executor — a node
-    /// panicked in [`Node::prepare`](crate::Node::prepare), or the re-prepared shapes no longer
-    /// compile (a unit's event resolution coarsened under a marked edge,
-    /// say). The units are gone and the executor is suspended: it renders
-    /// silence, forever, and never panics. Every later call on this editor
-    /// returns this error. **Recovery: build a new editor/executor pair.**
-    #[error("the editor is poisoned ({cause}); build a new pair")]
-    Poisoned {
-        /// What went wrong.
-        cause: String,
-    },
+    /// The editor is not open to an edit: a re-prepare is between its halves,
+    /// or it is poisoned. Nothing was compiled or sent.
+    #[error(transparent)]
+    NotEditable(#[from] NotEditable),
     /// The graph bypasses, mixes or drives the mix of a node with no pass
     /// ([`Editor::check_pass`](crate::Editor::check_pass)): its input would go where a guess put it.
     /// Nothing was compiled or sent, and the last plan goes on sounding.
@@ -112,19 +99,6 @@ pub enum CommitError {
         /// The host's limit.
         limit: usize,
     },
-    /// [`Editor::replace`](crate::Editor::replace) was handed a unit whose shape differs from the
-    /// running one's in more than its tail — ports, latency, in-place
-    /// acceptance, event resolution or event capacity — with a fade of non-zero
-    /// length. Nothing changed; a zero-length fade swaps it instead.
-    #[error("node {} cannot crossfade to a unit of another shape", .node.0)]
-    FadeShape {
-        /// The node.
-        node: NodeKey,
-        /// The running unit's shape.
-        running: Box<crate::Shape>,
-        /// The incoming unit's shape.
-        incoming: Box<crate::Shape>,
-    },
     /// A delta handed to [`Editor::package`](crate::Editor::package) was
     /// compiled against another plan than the one sent last: what it says
     /// carries over from the plan before it is not what the executor holds.
@@ -158,8 +132,68 @@ pub enum CommitError {
         /// The lanes its cells hold.
         capacity: usize,
     },
-    /// No node at this key ([`Editor::replace`](crate::Editor::replace),
-    /// [`Editor::set_latency`](crate::Editor::set_latency)).
+}
+
+/// Why an editor is not open to an edit: [`Editor::commit`](crate::Editor::commit),
+/// [`Editor::replace`](crate::Editor::replace),
+/// [`Editor::set_latency`](crate::Editor::set_latency) and
+/// [`Editor::set_tail`](crate::Editor::set_tail) refuse for these two reasons.
+/// Nothing changed.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum NotEditable {
+    /// A [`reprepare`](crate::Editor::reprepare) is waiting for the executor to
+    /// hand its units back. Retry once the executor has run a block (the next
+    /// [`collect`](crate::Editor::collect) or `commit` finishes the re-prepare
+    /// first).
+    #[error("a re-prepare is waiting for its units")]
+    Repreparing,
+    /// A re-prepare failed after the units had left the executor: a node
+    /// panicked in [`Node::prepare`](crate::Node::prepare), or the re-prepared shapes no longer
+    /// compile (a unit's event resolution coarsened under a marked edge,
+    /// say). The units are gone and the executor is suspended: it renders
+    /// silence, forever, and never panics. Every later call on this editor
+    /// returns this error. **Recovery: build a new editor/executor pair.**
+    #[error("the editor is poisoned ({cause}); build a new pair")]
+    Poisoned {
+        /// What went wrong.
+        cause: String,
+    },
+}
+
+/// Why [`Editor::replace`](crate::Editor::replace) refused. Nothing changed and
+/// the node is dropped.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum ReplaceError {
+    /// No node at this key.
+    #[error("no node {}", .node.0)]
+    NoSuchNode {
+        /// The key.
+        node: NodeKey,
+    },
+    /// The unit's shape differs from the running one's in more than its tail
+    /// (ports, latency, in-place acceptance, event resolution or event
+    /// capacity), with a fade of non-zero length. A zero-length fade swaps it
+    /// instead.
+    #[error("node {} cannot crossfade to a unit of another shape", .node.0)]
+    FadeShape {
+        /// The node.
+        node: NodeKey,
+        /// The running unit's shape.
+        running: Box<crate::Shape>,
+        /// The incoming unit's shape.
+        incoming: Box<crate::Shape>,
+    },
+    /// The editor is not open to an edit.
+    #[error(transparent)]
+    NotEditable(#[from] NotEditable),
+}
+
+/// Why [`Editor::set_latency`](crate::Editor::set_latency) refused. Nothing
+/// changed.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum LatencyError {
+    /// No node at this key.
     #[error("no node {}", .node.0)]
     NoSuchNode {
         /// The key.
@@ -167,9 +201,9 @@ pub enum CommitError {
     },
     /// A latency past what PDC compensates
     /// (`crate::MAX_NODE_LATENCY` at the editor's rate), refused rather than
-    /// silently clamped ([`Editor::set_latency`](crate::Editor::set_latency)).
+    /// silently clamped.
     #[error("node {}: latency {} frames; PDC compensates at most {}", .node.0, .latency.samples().get(), .limit.samples().get())]
-    LatencyTooLong {
+    TooLong {
         /// The node.
         node: NodeKey,
         /// The latency asked for.
@@ -177,11 +211,26 @@ pub enum CommitError {
         /// The most PDC compensates.
         limit: Latency,
     },
+    /// The editor is not open to an edit.
+    #[error(transparent)]
+    NotEditable(#[from] NotEditable),
+}
+
+/// Why [`Editor::set_tail`](crate::Editor::set_tail) refused. Nothing changed.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum TailError {
+    /// No node at this key.
+    #[error("no node {}", .node.0)]
+    NoSuchNode {
+        /// The key.
+        node: NodeKey,
+    },
     /// A finite tail past what the graph's tail figures bound
     /// (`crate::MAX_NODE_TAIL` at the editor's rate), refused rather than
-    /// silently clamped ([`Editor::set_tail`](crate::Editor::set_tail)).
+    /// silently clamped.
     #[error("node {}: tail {} frames; a finite tail is at most {}", .node.0, .tail.get(), .limit.get())]
-    TailTooLong {
+    TooLong {
         /// The node.
         node: NodeKey,
         /// The tail asked for, in frames.
@@ -189,6 +238,9 @@ pub enum CommitError {
         /// The longest finite tail a node may declare.
         limit: Samples,
     },
+    /// The editor is not open to an edit.
+    #[error(transparent)]
+    NotEditable(#[from] NotEditable),
 }
 
 /// What [`Editor::close_tap`](crate::Editor::close_tap), [`Editor::close_event_tap`](crate::Editor::close_event_tap) and

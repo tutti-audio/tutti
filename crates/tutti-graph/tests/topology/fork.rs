@@ -782,7 +782,7 @@ fn a_replace_moves_forking_to_the_new_unit() {
     ed.replace(key, consts(1, 0.9), fade).expect("same shape");
     assert!(matches!(
         ed.replace(key, consts(2, 0.1), fade),
-        Err(tutti_graph::CommitError::FadeShape { .. })
+        Err(tutti_graph::ReplaceError::FadeShape { .. })
     ));
     let (fe, fx) = ed.fork(ForkTarget::MainOutput, prepare(64)).expect("forks");
     let forked = render(fe, fx, 64);
