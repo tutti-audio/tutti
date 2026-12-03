@@ -172,10 +172,10 @@ fn idle_editor(plugin: &(impl MainThreadCalls + ?Sized), main: MainThreadMarker)
 
 /// Main-thread control handle for a loaded plugin.
 ///
-/// Hosting-agnostic: it holds the calls of the plugin's hosting
-/// ([`InProcessCalls`], or the [`IpcController`] of a plugin server, which answers
-/// [`OutOfProcessCalls`]), so out-of-process VST3/CLAP/AU and in-process VST2
-/// hosting share this surface.
+/// Hosting-agnostic: it holds the plugin's hosting, either the calls of an
+/// in-process plugin ([`InProcessCalls`]) or the [`IpcController`] of a plugin
+/// server (which answers [`OutOfProcessCalls`]), so out-of-process VST3/CLAP/AU
+/// and in-process VST2 hosting share this surface.
 ///
 /// Clone is cheap (`Arc`-based). Action methods return `&Self` for chaining.
 ///
@@ -280,9 +280,10 @@ impl PluginHandle {
 
     /// A handle over the client of a plugin in a plugin-server process, which
     /// adds its refresh sink and server pid below. `calls` is the plugin's
-    /// [`IpcController`], which answers [`OutOfProcessCalls`]; `live` is the plugin's lifecycle ([`LiveView`](crate::LiveView)), through which a
-    /// render mode is announced, which records the want and the tell, so the
-    /// plugin's answer settles it and is never read as a mode nobody asked for.
+    /// [`IpcController`], which answers [`OutOfProcessCalls`]. `live` is the plugin's
+    /// lifecycle ([`LiveView`](crate::LiveView)); a render mode is announced through
+    /// it, which records the want and the tell, so the plugin's answer settles the
+    /// mode and is never read as one nobody asked for.
     pub fn out_of_process(
         calls: IpcController,
         live: Arc<dyn ModeAnnouncer>,

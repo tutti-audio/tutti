@@ -324,6 +324,14 @@ const ONLY: &[(&str, &[&str])] = &[
     ),
 ];
 
+/// The format hosts: each serves one plugin format and names no hosting.
+const FORMAT_HOSTS: &[&str] = &[
+    "tutti-clap-host",
+    "tutti-vst3-host",
+    "tutti-vst2-host",
+    "tutti-au-host",
+];
+
 const CODEC_LIBS: &[&str] = &["symphonia", "flacenc", "aifc"];
 /// The platform libraries `tutti-platform` alone names, in either spelling.
 const PLATFORM_LIBS: &[&str] = &["web-time", "web_time", "thread-priority", "thread_priority"];
@@ -792,17 +800,11 @@ pub(super) fn check(tree: &dyn Tree) -> Report {
     }
     // The process edge knows the wire's vocabulary and no plugin format, and no
     // format host knows it: a format is served through it, never built on it.
-    // `tutti-plugin-host` is the hosting handle, not a format host: its row names it.
     if by_name.contains_key("tutti-plugin-ipc") {
-        for p in &pkgs {
-            if p.name.starts_with("tutti-")
-                && p.name.ends_with("-host")
-                && p.name != "tutti-plugin-host"
-                && deps_of(&p.name, &all).contains("tutti-plugin-ipc")
-            {
+        for host in FORMAT_HOSTS.iter().filter(|h| by_name.contains_key(*h)) {
+            if deps_of(host, &all).contains("tutti-plugin-ipc") {
                 bad.push(format!(
-                    "{} depends on tutti-plugin-ipc; a format host knows no hosting",
-                    p.name
+                    "{host} depends on tutti-plugin-ipc; a format host knows no hosting"
                 ));
             }
         }
@@ -1545,16 +1547,22 @@ mod tests {
                 .any(|l| { l.contains("tutti-graph depends on tutti-session; only tutti does") })
         );
         let _ = r;
-        let mut v = base();
-        v.push(("crates/tutti-plugin-ipc", "tutti-plugin-ipc", ""));
-        v.push((
-            "crates/tutti-clap-host",
-            "tutti-clap-host",
-            "[dev-dependencies]\ntutti-plugin-ipc = { path = \"x\" }\n",
-        ));
-        assert!(run(&v).findings.iter().any(|l| l.contains(
-            "tutti-clap-host depends on tutti-plugin-ipc; a format host knows no hosting"
-        )));
+        for host in FORMAT_HOSTS {
+            let mut v = base();
+            v.retain(|m| m.1 != *host);
+            v.push(("crates/tutti-plugin-ipc", "tutti-plugin-ipc", ""));
+            v.push((
+                "crates/format-host",
+                host,
+                "[dev-dependencies]\ntutti-plugin-ipc = { path = \"x\" }\n",
+            ));
+            assert!(
+                run(&v).findings.iter().any(|l| l.contains(&format!(
+                    "{host} depends on tutti-plugin-ipc; a format host knows no hosting"
+                ))),
+                "{host}"
+            );
+        }
         let mut v = base();
         v.push(("crates/tutti-plugin-ipc", "tutti-plugin-ipc", ""));
         v.push((
