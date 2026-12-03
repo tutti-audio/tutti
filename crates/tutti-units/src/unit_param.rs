@@ -217,23 +217,20 @@ pub trait Setting: sealed::Sealed + 'static {
     const KIND: SettingKind;
 }
 
-macro_rules! setting_markers {
-    ($($(#[$doc:meta])* $marker:ident => $kind:ident;)+) => {$(
-        $(#[$doc])*
-        #[derive(Debug, Clone, Copy)]
-        pub enum $marker {}
-        impl sealed::Sealed for $marker {}
-        impl Setting for $marker {
-            const KIND: SettingKind = SettingKind::$kind;
-        }
-    )+};
+/// [`SettingKind::Sync`] as a type.
+#[derive(Debug, Clone, Copy)]
+pub enum SyncSetting {}
+impl sealed::Sealed for SyncSetting {}
+impl Setting for SyncSetting {
+    const KIND: SettingKind = SettingKind::Sync;
 }
 
-setting_markers! {
-    /// [`SettingKind::Sync`] as a type.
-    SyncSetting => Sync;
-    /// [`SettingKind::KeyFilter`] as a type.
-    KeyFilterSetting => KeyFilter;
+/// [`SettingKind::KeyFilter`] as a type.
+#[derive(Debug, Clone, Copy)]
+pub enum KeyFilterSetting {}
+impl sealed::Sealed for KeyFilterSetting {}
+impl Setting for KeyFilterSetting {
+    const KIND: SettingKind = SettingKind::KeyFilter;
 }
 
 /// The error converting a `u16` that is not a known [`UnitParam`]
@@ -857,6 +854,12 @@ impl ParamKey<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_setting_marker_stands_for_its_kind() {
+        assert_eq!(SyncSetting::KIND, SettingKind::Sync);
+        assert_eq!(KeyFilterSetting::KIND, SettingKind::KeyFilter);
+    }
 
     /// Each typed key names the param its unit belongs to — a key is only as
     /// good as the pairing, and a swapped pair still compiles.
