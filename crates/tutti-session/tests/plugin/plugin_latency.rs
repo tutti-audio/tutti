@@ -1,5 +1,5 @@
 //! A hosted plugin's latency is the session's, and a restart onto another
-//! callback size re-declares it (design 015 §4.3), over the reference CLAP
+//! callback size re-declares it, over the reference CLAP
 //! plugin in a real `plugin-server`.
 //!
 //! `Graph::replace_plugin` installs no meter on a replacement's incoming
