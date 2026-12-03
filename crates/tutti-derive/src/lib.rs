@@ -95,7 +95,8 @@ fn fieldless_variants<'a>(
 ///
 /// A struct, a union, a generic enum, an empty enum and a variant with fields are compile
 /// errors that name the type and the reason. The enum must be `Copy`, `PartialEq`, `Send` and
-/// `Sync`, which `Stepped` requires.
+/// `Sync`, which `Stepped` requires, and `Debug` where it is a `#[derive(Params)]` field: the
+/// cells struct that derive writes is `Debug`.
 #[proc_macro_derive(Stepped)]
 pub fn derive_stepped(input: TokenStream) -> TokenStream {
     stepped::expand(input.into())
@@ -132,7 +133,8 @@ pub fn derive_params(input: TokenStream) -> TokenStream {
         .into()
 }
 
-/// The path the code a derive writes names the crate that owns the traits it implements by.
+/// The graph crate's path as derived code names it: the one place a derive spells the crate
+/// that owns `Params`' and `Stepped`'s traits and support items.
 fn graph_crate() -> TokenStream2 {
     quote!(::tutti_graph)
 }

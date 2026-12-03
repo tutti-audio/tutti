@@ -378,12 +378,7 @@ impl<'a> Written<'a> {
                 Entry::Param(row) => {
                     let default = match (&row.shape, &row.default) {
                         (Shape::Optional(_), None) => quote!(::core::option::Option::None),
-                        (Shape::Counted(..), Some(d)) => {
-                            let Shape::Counted(_, len) = &row.shape else {
-                                unreachable!("matched above")
-                            };
-                            quote!([#d; #len])
-                        }
+                        (Shape::Counted(_, len), Some(d)) => quote!([#d; #len]),
                         (_, Some(d)) => d.clone(),
                         (_, None) => unreachable!("a default is checked when the field is read"),
                     };

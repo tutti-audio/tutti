@@ -218,8 +218,8 @@ fn the_cell_answers_for_a_stepped_row_and_its_read_saturates() {
 #[test]
 fn a_stepped_initial_is_a_value_in_the_config() {
     let base = VoiceConfig::new();
-    let louder = VoiceConfig::new().wave(Wave::Square).bypass(true);
-    assert!(NodeConfig::<f32>::same_structure(&base, &louder));
+    let other = VoiceConfig::new().wave(Wave::Square).bypass(true);
+    assert!(NodeConfig::<f32>::same_structure(&base, &other));
     let initial = |config: &VoiceConfig, param: UnitParam| {
         NodeConfig::<f32>::initials(config)
             .params()
@@ -228,9 +228,9 @@ fn a_stepped_initial_is_a_value_in_the_config() {
             .map(|&(_, v)| v)
     };
     assert_eq!(initial(&base, UnitParam::Index), Some(1.0));
-    assert_eq!(initial(&louder, UnitParam::Index), Some(2.0));
-    assert_eq!(initial(&louder, UnitParam::Bypass), Some(1.0));
-    let voice = Voice::from(louder);
+    assert_eq!(initial(&other, UnitParam::Index), Some(2.0));
+    assert_eq!(initial(&other, UnitParam::Bypass), Some(1.0));
+    let voice = Voice::from(other);
     assert!(voice.cells.bypass.get());
 }
 

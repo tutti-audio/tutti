@@ -1034,9 +1034,9 @@ pub fn input<'a, F: Float>(
 /// are private to the declaring module, where the node's `From<Config>` builds
 /// its cells with `Cells::from_config`.
 ///
-/// The `params`, `required` and `options` of the cells form are written by
-/// `#[derive(Params)]` (the module docs); this form stays for the `settings` and
-/// `published` entries.
+/// `#[derive(Params)]` (the module docs) writes the same items for a config of
+/// `params`, `required` and `options`; it has no `settings` or `published` entry,
+/// which only this form declares.
 ///
 /// # Reading a driven param
 ///
