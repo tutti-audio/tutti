@@ -40,8 +40,9 @@ pub trait MainThreadCalls: Send + Sync {
     /// when a plugin server's queue was full.
     fn set_track_info(&self, main: MainThreadMarker, info: &TrackInfo) -> Result<(), PushError>;
 
-    /// The plugin's wiring read now, so a controller table it re-declared
-    /// shows; `None` when the plugin is lost.
+    /// The plugin's wiring as it reads now, so a controller table it re-declared
+    /// shows (a served plugin's is the one its server last pushed); `None` when
+    /// the plugin is lost.
     fn wiring(&self, main: MainThreadMarker) -> Option<PluginWiring>;
 
     /// Arms or disarms the plugin's own MIDI learn.

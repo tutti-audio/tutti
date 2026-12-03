@@ -54,11 +54,11 @@ use tutti_buffers::FloatWidth;
 use tutti_platform::{Executor, WeakExecutor};
 use tutti_plugin_types::{
     Activation, ChunkCounters, Controller, Driven, Features, IpcError, IpcResult, Loaded,
-    MainThreadMarker, ModeAnswer, ParameterChanges, ParameterInfo, ParameterQueue,
-    PluginDescriptor, PluginError, PluginFormat, PluginPreset, PluginRef, PluginResult, PluginTail,
-    PluginWiring, Prepare, PresetId, ProcessWake, Refused, RenderMode, Reopen, Request,
-    RestartRules, ResyncKind, SampleRate, Samples, StateError, StateUse, Stuck, Told, WaitSwitch,
-    Widths,
+    MainThreadMarker, MidiAssignment, MidiMapApplied, ModeAnswer, ParameterChanges, ParameterInfo,
+    ParameterQueue, PluginDescriptor, PluginError, PluginFormat, PluginPreset, PluginRef,
+    PluginResult, PluginTail, PluginWiring, Prepare, PresetId, ProcessWake, Refused, RenderMode,
+    Reopen, Request, RestartRules, ResyncKind, SampleRate, Samples, StateError, StateUse, Stuck,
+    Told, WaitSwitch, Widths,
 };
 use tutti_rt::AtomicCell;
 
@@ -188,6 +188,10 @@ struct Events {
     /// The buses the plugin last announced (`PluginIoChanged`); `None` until it
     /// announces any, when the buses it had at load stand.
     layout: Mutex<Option<tutti_plugin_types::Layout>>,
+    /// The controller table the plugin last declared (`PluginMidiMapChanged`)
+    /// and who applies it; `None` until it declares one, when the table it had
+    /// at load stands.
+    midi_map: Mutex<Option<(Vec<MidiAssignment>, MidiMapApplied)>>,
 }
 
 impl Events {
@@ -214,9 +218,15 @@ impl Events {
                 self.audio.refresh_host_edits();
                 self.ask(Request::IoChanged);
             }
-            // The declared controller table is read again, through the request
-            // the plugin raises for it in process: the pump re-reads the wiring.
-            IpcEvent::MidiMapChanged => self.ask(Request::MidiCcAssignmentChanged),
+            // The table the news carries is stored before the request, so the
+            // pump that takes it reads the new one through `Driven::wiring`.
+            IpcEvent::MidiMapChanged {
+                assignments,
+                applied,
+            } => {
+                *self.midi_map.lock() = Some((assignments.clone(), *applied));
+                self.ask(Request::MidiCcAssignmentChanged);
+            }
             IpcEvent::ProcessRequested => {
                 if let Some(wake) = self.wake.get() {
                     wake.raise();
@@ -275,15 +285,26 @@ pub(crate) struct Link {
 
 impl Link {
     /// The plugin as the host knows it now: what it reported at load, with the
-    /// buses it announced since. An activation reads it once and lays out the
-    /// slab, the pipeline and the node's ports from that one value.
+    /// buses and the controller table it announced since. An activation reads
+    /// it once and lays out the slab, the pipeline and the node's ports from
+    /// that one value.
     pub(crate) fn current(&self) -> PluginWiring {
         let mut loaded = self.loaded.clone();
         if let Some(layout) = self.layout() {
             loaded.inputs = layout.inputs;
             loaded.outputs = layout.outputs;
         }
+        self.declared_table(&mut loaded);
         loaded
+    }
+
+    /// Lays the controller table the plugin last declared over `wiring`'s: the
+    /// one table's single reading, which the load reply seeds.
+    pub(crate) fn declared_table(&self, wiring: &mut PluginWiring) {
+        if let Some((assignments, applied)) = self.events.midi_map.lock().clone() {
+            wiring.assignments = assignments;
+            wiring.assignments_applied = applied;
+        }
     }
 
     /// The buses the plugin last announced, if it announced any.
@@ -443,6 +464,7 @@ impl Ipc {
             wake: OnceLock::new(),
             audio: bridge.audio().clone(),
             layout: Mutex::new(None),
+            midi_map: Mutex::new(None),
         });
         let listening = Arc::clone(&events);
         bridge
@@ -725,7 +747,7 @@ impl std::fmt::Debug for IpcController {
 }
 
 impl Ipc {
-    /// What `Driven::wiring` answers: the buses announced last.
+    /// What `Driven::wiring` answers: the buses and the table announced last.
     pub(crate) fn wiring_now(&self) -> PluginWiring {
         self.link.current()
     }
@@ -733,12 +755,17 @@ impl Ipc {
 
 impl IpcController {
     /// What `Driven::wiring` answers: the buses of the activation this
-    /// controller belongs to, or the ones announced last for a view of none.
+    /// controller belongs to, or the ones announced last for a view of none,
+    /// with the table announced last.
     pub(crate) fn wiring_now(&self) -> PluginWiring {
-        self.activated
-            .as_deref()
-            .cloned()
-            .unwrap_or_else(|| self.link.current())
+        match self.activated.as_deref() {
+            Some(activated) => {
+                let mut wiring = activated.clone();
+                self.link.declared_table(&mut wiring);
+                wiring
+            }
+            None => self.link.current(),
+        }
     }
 
     /// The buses the plugin has now: those it last announced

@@ -14,7 +14,7 @@ use tutti_plugin_types::{
     NoteExpressionTextChanges, ParamEdit, ParameterChanges, PluginTail, Samples, ScaleChanges,
     TransportChanges, TransportInfo,
 };
-use tutti_plugin_types::{RateRefusalCause, Told};
+use tutti_plugin_types::{MidiAssignment, MidiMapApplied, RateRefusalCause, Told};
 use tutti_units::SampleRate;
 
 /// Audio-thread bulk payload for one `Process` command. Heap-boxed and
@@ -399,9 +399,14 @@ pub enum IpcEvent {
     /// (preset load, param-title change, IO change, full reload). Carries no
     /// payload — the host re-reads from the plugin in response.
     Resync(ResyncKind),
-    /// The plugin re-declared its controller table: the host asks for the wiring
-    /// again. Carries no payload.
-    MidiMapChanged,
+    /// The plugin re-declared its controller table: the table it declares now
+    /// and who applies it, as the server read them at the notice.
+    MidiMapChanged {
+        /// The declared entries.
+        assignments: Vec<tutti_plugin_types::MidiAssignment>,
+        /// Who applies them.
+        applied: tutti_plugin_types::MidiMapApplied,
+    },
     /// The plugin asked to be processed again (CLAP's `request_process`, after
     /// it slept). Carries no payload: the host wakes the node it parked.
     ProcessRequested,
@@ -545,7 +550,9 @@ pub(super) struct Unsolicited {
     io_layout: Option<tutti_plugin_types::Layout>,
     param_titles: bool,
     param_values: bool,
-    midi_map: bool,
+    /// The controller table the last `PluginMidiMapChanged` carried, until
+    /// drained: a level, so a later one replaces an earlier one.
+    midi_map: Option<(Vec<MidiAssignment>, MidiMapApplied)>,
     process_requested: bool,
     /// Transport requests, oldest first. Every one counts, so none is merged:
     /// past [`UNSOLICITED_TRANSPORT`] the oldest is dropped.
@@ -572,7 +579,7 @@ impl Unsolicited {
             io_layout: None,
             param_titles: false,
             param_values: false,
-            midi_map: false,
+            midi_map: None,
             process_requested: false,
             transport: std::collections::VecDeque::with_capacity(UNSOLICITED_TRANSPORT),
             dropped: 0,
@@ -687,9 +694,14 @@ impl Unsolicited {
         self.server_losses = Some(losses);
     }
 
-    /// The plugin re-declared its controller table; a second adds nothing.
-    pub(super) fn midi_map_changed(&mut self) {
-        self.midi_map = true;
+    /// The plugin re-declared its controller table: the latest table replaces
+    /// one not yet drained.
+    pub(super) fn midi_map_changed(
+        &mut self,
+        assignments: Vec<MidiAssignment>,
+        applied: MidiMapApplied,
+    ) {
+        self.midi_map = Some((assignments, applied));
     }
 
     /// A resync request; a second of the same kind adds nothing.
@@ -735,7 +747,13 @@ impl Unsolicited {
             .map(IpcEvent::Told);
         let process =
             std::mem::take(&mut self.process_requested).then_some(IpcEvent::ProcessRequested);
-        let midi_map = std::mem::take(&mut self.midi_map).then_some(IpcEvent::MidiMapChanged);
+        let midi_map =
+            self.midi_map
+                .take()
+                .map(|(assignments, applied)| IpcEvent::MidiMapChanged {
+                    assignments,
+                    applied,
+                });
         let unrestored = self
             .state_not_restored
             .take()
@@ -785,6 +803,31 @@ mod tests {
         let heard: Vec<_> = inbox.drain().collect();
         assert!(
             matches!(heard.as_slice(), [IpcEvent::StateNotRestored { reason }] if reason == "second"),
+            "{heard:?}"
+        );
+    }
+
+    /// **A controller table is a level**: a second push before the drain
+    /// replaces the first, and the drain delivers the later table only.
+    ///
+    /// Spec: tutti.midimap.notice#1
+    #[test]
+    fn a_later_controller_table_replaces_one_not_yet_drained() {
+        let entry = MidiAssignment {
+            channel: None,
+            source: tutti_plugin_types::MidiSource::PitchBend,
+            param: ParamId::new(1),
+        };
+        let mut inbox = Unsolicited::new();
+        inbox.midi_map_changed(vec![entry], MidiMapApplied::Host);
+        inbox.midi_map_changed(Vec::new(), MidiMapApplied::Plugin);
+        let heard: Vec<_> = inbox.drain().collect();
+        assert!(
+            matches!(
+                heard.as_slice(),
+                [IpcEvent::MidiMapChanged { assignments, applied: MidiMapApplied::Plugin }]
+                    if assignments.is_empty()
+            ),
             "{heard:?}"
         );
     }

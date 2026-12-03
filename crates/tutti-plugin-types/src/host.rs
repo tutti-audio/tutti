@@ -85,8 +85,8 @@ pub trait Driven {
 
     /// Rebuilds the host's MIDI controller-to-parameter mapping from the plugin
     /// (VST3 `kMidiCCAssignmentChanged`); [`wiring`](Self::wiring) answers the
-    /// table it read from then on. A served plugin's wiring is asked of its
-    /// server (`GetWiring`), so a caller of one sees the refresh.
+    /// table it read from then on. A served plugin's table is the one its server
+    /// pushed with its news, so a caller of one sees the refresh with no ask.
     fn rebuild_midi_mapping(&mut self, main: MainThreadMarker) {
         let _ = main;
     }

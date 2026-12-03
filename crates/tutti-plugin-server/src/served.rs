@@ -406,7 +406,13 @@ impl<L: ServerSide> Server<L> {
                 self.events.push(News::PluginParamTitlesChanged);
             }
             Notice::MidiMapChanged => {
-                self.events.push(News::PluginMidiMapChanged);
+                // The lifecycle rebuilt the mapping before this notice, so the
+                // wiring read now carries the table the plugin declares.
+                self.refresh_wiring(main);
+                self.events.push(News::PluginMidiMapChanged {
+                    assignments: self.wiring.assignments.clone(),
+                    applied: self.wiring.assignments_applied,
+                });
             }
             Notice::Reloaded => {
                 // A reload may change the buses: the host is told them first,

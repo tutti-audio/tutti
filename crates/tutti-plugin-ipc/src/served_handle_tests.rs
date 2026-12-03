@@ -408,7 +408,7 @@ fn trailing_unsolicited_events_dont_poison_next_reply() {
                 | IpcEvent::IoLayout(_)
                 | IpcEvent::Told(_)
                 | IpcEvent::ProcessRequested
-                | IpcEvent::MidiMapChanged
+                | IpcEvent::MidiMapChanged { .. }
                 | IpcEvent::Transport { .. }
                 | IpcEvent::Crashed { .. } => {}
             })));

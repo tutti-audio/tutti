@@ -31,13 +31,8 @@ macro_rules! served_driver {
         impl Driven for $ty {
             fn wiring(&self, _main: MainThreadMarker) -> PluginWiring {
                 // The buses are the activation's; the declared controller table is
-                // the server's, read now.
-                let mut wiring = self.wiring_now();
-                if let Some(live) = self.link.bridge.audio().wiring() {
-                    wiring.assignments = live.assignments;
-                    wiring.assignments_applied = live.assignments_applied;
-                }
-                wiring
+                // the one the server last pushed.
+                self.wiring_now()
             }
 
             /// What the plugin re-reported since the last call (a latency or

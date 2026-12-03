@@ -271,7 +271,7 @@ impl EventRoute {
             // raised by `Ipc` before this listener runs.
             IpcEvent::ProcessRequested => {}
             // Asked for again by the node's pump (`Request::MidiCcAssignmentChanged`).
-            IpcEvent::MidiMapChanged => {}
+            IpcEvent::MidiMapChanged { .. } => {}
             // Fired above.
             IpcEvent::StateNotRestored { .. }
             | IpcEvent::WouldNotStop { .. }
