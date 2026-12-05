@@ -13,7 +13,9 @@ use crate::loading::{OpenPlugin, Spec};
 use crate::support;
 use tutti_fixtures::WavePlanes;
 use tutti_session::ToMemory;
-use tutti_session::{MainOutput, Mention, PluginDecl, WireStart as _};
+use tutti_session::{
+    Declarations, Graph, IntoPatch, MainOutput, Mention, NodeDecl, PluginDecl, WireStart as _,
+};
 
 use std::sync::Arc;
 
@@ -29,8 +31,7 @@ use tutti_plugin_db::Hosting;
 use tutti_plugin_types::PluginForkError;
 use tutti_plugin_types::PluginRef;
 use tutti_session::{
-    Bounce, BounceError, BounceLatency, BounceTail, ExportClock, InputPort, OutputPort, Range,
-    Session, Stem, StemKey,
+    Bounce, BounceError, BounceLatency, BounceTail, ExportClock, Range, Session, Stem, StemKey,
 };
 use tutti_timeline::{OfflineTimeline, OfflineTimelineConfig};
 use tutti_ump::MidiChannel;
@@ -100,6 +101,7 @@ fn session_with_probe_at(
     mode: u32,
     path: std::path::PathBuf,
     hosting: Hosting,
+    also: impl IntoPatch<&'static str, Graph>,
 ) -> (Session, NodeKey, ScopedEnv) {
     // The plugin's file is probed before its variables are set.
     crate::loading::prime(&PluginRef::file(&path));
@@ -136,6 +138,7 @@ fn session_with_probe_at(
         .patch((
             PluginDecl::new(PROBE, opened),
             Mention::new(PROBE).connect(MainOutput),
+            also,
         ))
         .expect("the plugin declares");
     let _ = session.update();
@@ -143,37 +146,34 @@ fn session_with_probe_at(
     (session, probe, env)
 }
 
-/// [`session_with_probe_at`] over the reference plugin.
-fn session_with_probe(mode: u32) -> (Session, NodeKey, ScopedEnv) {
-    session_with_probe_hosted(mode, Hosting::OutOfProcess)
+/// [`session_with_probe_hosted`] with a node declared from `config` feeding both
+/// main inputs of the probe.
+fn session_with_feed<C>(mode: u32, config: C) -> (Session, NodeKey, ScopedEnv)
+where
+    NodeDecl<&'static str, C>: IntoPatch<&'static str, Graph>,
+{
+    let feed = (
+        NodeDecl::new("feed", config),
+        Mention::new("feed")
+            .output(0)
+            .connect(Mention::new(PROBE).input(0))
+            .unfaded(),
+        Mention::new("feed")
+            .output(0)
+            .connect(Mention::new(PROBE).input(1))
+            .unfaded(),
+    );
+    session_with_probe_at(mode, clap_probe(), Hosting::OutOfProcess, feed)
 }
 
-/// [`session_with_probe`], the plugin hosted as `hosting` says.
+/// [`session_with_probe_at`] over the reference plugin, hosted as `hosting` says.
 fn session_with_probe_hosted(mode: u32, hosting: Hosting) -> (Session, NodeKey, ScopedEnv) {
-    session_with_probe_at(mode, clap_probe(), hosting)
-}
-
-/// Feed the probe's two main inputs `node`'s output.
-fn feed_with(
-    session: &mut Session,
-    probe: NodeKey,
-    node: impl tutti_graph::IntoNode<f32, Controls = ()> + Send + 'static,
-) {
-    let source = session.graph().add(node);
-    session
-        .graph()
-        .set_sources(InputPort::new(probe, 0), [OutputPort::new(source, 0)])
-        .unwrap();
-    session
-        .graph()
-        .set_sources(InputPort::new(probe, 1), [OutputPort::new(source, 0)])
-        .unwrap();
-    let _ = session.update();
+    session_with_probe_at(mode, clap_probe(), hosting, Declarations::default())
 }
 
 /// A ramp: frame `n` is `n / 1024`, exact in `f32` over a render, so
 /// a render one frame off reads a different value at every frame.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 struct Ramp {
     n: u32,
 }
@@ -204,8 +204,7 @@ impl Node for Ramp {
 /// neighbouring frame's value everywhere. (A constant input could not
 /// tell a trim of 64 from one of 201.)
 fn a_plugin_effect_exports_through_its_fork() {
-    let (mut session, probe, _env) = session_with_probe(LATENCY);
-    feed_with(&mut session, probe, ForkByClone(Ramp { n: 0 }));
+    let (mut session, _, _env) = session_with_feed(LATENCY, ForkByClone(Ramp { n: 0 }));
     let planes = planes(&mut session, buffers(0.1).latency(BounceLatency::Graph));
     for (c, plane) in planes.iter().enumerate().take(2) {
         for (i, &got) in plane.iter().enumerate() {
@@ -228,8 +227,12 @@ fn a_plugin_fork_that_cannot_be_built_is_a_named_failure() {
     let _ = std::fs::remove_file(&own);
     let real = std::fs::canonicalize(&shared).expect("the reference plugin");
     std::fs::copy(&real, &own).expect("copy the plugin");
-    let (mut session, probe, _env) =
-        session_with_probe_at(TAG_PASSTHROUGH, own.clone(), Hosting::OutOfProcess);
+    let (mut session, probe, _env) = session_with_probe_at(
+        TAG_PASSTHROUGH,
+        own.clone(),
+        Hosting::OutOfProcess,
+        Declarations::default(),
+    );
     std::fs::remove_file(&own).expect("remove the plugin's file");
     match bounced(&mut session, buffers(0.05)) {
         Err(BounceError::Fork(tutti_graph::ForkError::Source { key, cause })) => {
@@ -344,8 +347,8 @@ fn instrument_at(rate: f64, hosting: Hosting) {
 /// crash. The crash switch is set after the live instance loaded, so only
 /// the fork's server reads it; it aborts on its 8th block.
 fn a_plugin_fork_that_crashes_mid_export_is_a_named_failure() {
-    let (mut session, probe, mut env) = session_with_probe(TAG_PASSTHROUGH);
-    feed_with(&mut session, probe, ForkByClone(Const::mono(0.25)));
+    let (mut session, probe, mut env) =
+        session_with_feed(TAG_PASSTHROUGH, ForkByClone(Const::mono(0.25)));
     env.set("TUTTI_CLAP_PROBE_CRASH_ON_BLOCK", "8");
     match bounced(&mut session, buffers(2.0)) {
         Err(BounceError::Export(tutti_export::RenderError::ForkFailed { key, kind, .. })) => {

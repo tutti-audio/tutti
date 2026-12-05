@@ -15,12 +15,12 @@ use futures_lite::future::block_on;
 use std::future::IntoFuture as _;
 use tutti::codec::Encoding;
 use tutti::modulation::Lfo;
-use tutti::nodes::{FreeverbConfig, FreeverbNode, SvfFilterConfig, SvfType};
+use tutti::nodes::{FreeverbConfig, SvfFilterConfig, SvfType};
 use tutti::sampler::{MemorySourceConfig, VoiceNodeConfig, VoiceWindow};
 use tutti::{
     Amplitude, Beat, Bipolar, Bounce, Bpm, ChannelLayout, Declarations, Error, Format, Hz,
-    MainOutput, MaxBlock, ModulatorDecl, NodeDecl, Pcm, Q, RangeDecl, SampleRate, Samples, Session,
-    SessionEvent, Wave, Written,
+    MainOutput, MaxBlock, Mention, ModulatorDecl, NodeDecl, Pcm, Q, RangeDecl, SampleRate, Samples,
+    Session, SessionEvent, Wave, WireStart as _, Written,
 };
 use tutti_buffers::Interleaved;
 use tutti_codec::IntDepth;
@@ -85,8 +85,8 @@ fn song(dir: &std::path::Path) -> Result<Written, Error> {
 
     // A stereo low-pass, then a reverb whose input is mono: that width change
     // is a bus edge, never a truncation (`connect` would refuse it).
-    // The filter and the LFO on its cutoff (1 Hz across 200 Hz to 3 kHz) are
-    // declared in a patch; the clips and the reverb join it by key.
+    // The filter, the LFO on its cutoff (1 Hz across 200 Hz to 3 kHz), the
+    // clips, the reverb and every wire between them are declared in one patch.
     let filter = NodeDecl::new(
         "filter",
         SvfFilterConfig::new(ChannelLayout::STEREO, SvfType::LowPass)
@@ -106,28 +106,27 @@ fn song(dir: &std::path::Path) -> Result<Written, Error> {
         NodeDecl::new("first", voice(0.0, 1.0)?),
         NodeDecl::new("second", voice(4.0, 0.8)?),
     ]);
+    patch.extend([NodeDecl::new("reverb", FreeverbConfig::new())]);
+    // Both clips sum into the filter.
+    patch.extend([
+        Mention::new("first").connect(Mention::new("filter")),
+        Mention::new("second").connect(Mention::new("filter")),
+    ]);
+    patch.extend([Mention::new("filter")
+        .bus_output(0)
+        .connect(Mention::new("reverb").bus_input(0))]);
+    for c in 0..2 {
+        patch.extend([
+            Mention::new("filter")
+                .output(c)
+                .connect(MainOutput::input(c)),
+            Mention::new("reverb")
+                .output(c)
+                .connect(MainOutput::input(c)),
+        ]);
+    }
     s.patch(patch)
         .expect("the patch is checked: every key it names is declared in it");
-    let filter = s
-        .key::<SvfFilterConfig>(&"filter")
-        .expect("the patch declared it");
-    let first = s
-        .key::<VoiceNodeConfig<f32, tutti::sampler::Placed>>(&"first")
-        .expect("the patch declared it");
-    let second = s
-        .key::<VoiceNodeConfig<f32, tutti::sampler::Placed>>(&"second")
-        .expect("the patch declared it");
-    let reverb = s.graph().add(FreeverbNode::from(FreeverbConfig::new()));
-    s.graph().connect(first, filter)?;
-    s.graph().connect(second, filter)?; // adds: both clips sum into the filter
-    s.graph()
-        .connect(filter.bus_output(0), reverb.bus_input(0))?;
-    for c in 0..2 {
-        s.graph()
-            .connect(filter.output(c), MainOutput::channel(c))?;
-        s.graph()
-            .connect(reverb.output(c), MainOutput::channel(c))?;
-    }
 
     // Commit the graph and the lanes, then roll the transport.
     report(s.update());

@@ -5,6 +5,7 @@
 
 use std::sync::Arc;
 
+use crate::committed::committed;
 use crate::common::{Mail, Relay, Seen, Src, Wire, blocks, offline, play, tap_decls};
 use tutti_graph::{EventCapacity, EventTapOptions, ForkByClone, TapAlign};
 use tutti_session::{
@@ -53,19 +54,19 @@ fn tick_frames(seen: &Seen) -> Vec<u64> {
         .collect()
 }
 
-/// The end `s` refuses the patch of `wire` with, and that nothing changed: its graph has the
-/// nodes it had.
+/// The end `s` refuses the patch of `wire` with, and that nothing changed: the refused patch
+/// stored no plan.
 fn refused_with(
     s: &mut Session,
     mail: &Mail,
     wire: impl tutti_session::IntoPatch<&'static str, Graph>,
 ) -> SessionEnd {
-    let nodes = s.graph_ref().node_count();
+    let _ = s.update();
     let (d, _) = rig(mail, []);
     let Err(PatchError::NoSuchEnd(end)) = s.patch((d, wire)) else {
         panic!("the wire names an end that is gone");
     };
-    assert_eq!(s.graph_ref().node_count(), nodes, "nothing changed");
+    assert_eq!(committed(&s.update()), 0, "nothing changed");
     end
 }
 

@@ -15,7 +15,7 @@ use tutti_buffers::MAX_CHANNELS;
 use tutti_graph::{Cx, Fade, ForkByClone, Io, Node, Prepare, Shape, Status};
 use tutti_nodes::testing::{Const, Osc};
 use tutti_session::{
-    MainOutput, Mention, NodeDecl, ReplaceRefused, Session, SessionEvent, WireStart as _,
+    KeyError, MainOutput, Mention, NodeDecl, ReplaceRefused, Session, SessionEvent, WireStart as _,
     main_output_width,
 };
 use tutti_units::{Drive, Hz, Real, SampleRate, Samples};
@@ -425,18 +425,18 @@ fn the_readers_of_a_parked_swaps_key_answer_for_the_incoming_node() {
         )
     };
     s.patch(band(2)).unwrap();
-    let key = s
-        .key::<MultibandCompressorConfig>(&"comp")
-        .expect("declared");
-    assert!(s.graph_ref().gain_reduction(&key, 2).is_none());
+    assert!(
+        s.gain_reduction::<MultibandCompressorConfig>(&"comp", 2)
+            .unwrap()
+            .is_none()
+    );
     s.set_sample_rate(SampleRate::SR_44K1).unwrap();
     let patched = s.patch(band(3)).expect("accepted");
     assert_eq!(patched.rebuilt, ["comp"]);
-    let key = s
-        .key::<MultibandCompressorConfig>(&"comp")
-        .expect("declared");
     assert!(
-        s.graph_ref().gain_reduction(&key, 2).is_some(),
+        s.gain_reduction::<MultibandCompressorConfig>(&"comp", 2)
+            .unwrap()
+            .is_some(),
         "the key names the incoming node's controls"
     );
     assert!(s.update().is_empty(), "parked: the swap has not landed");
@@ -920,7 +920,7 @@ fn a_streamed_voice_keeps_sounding_after_the_host_drops_its_handle() {
     assert_eq!(block[1_022], 0.25, "the voice is still sounding");
 }
 
-/// **The graph reads whether a streamed row holds its reader, with no controls**: a pool
+/// **The session reads whether a streamed row holds its reader, with no controls**: a pool
 /// of a streamed row and a resident row reads `Holding` for the streamed row once its
 /// voice is installed, and nothing for the resident row, for a key with no row, and for
 /// any key once the node is removed.
@@ -965,18 +965,18 @@ fn the_graph_reads_whether_a_streamed_row_holds_its_reader() {
         .expect("another row");
     s.patch(NodeDecl::new("pool", config)).unwrap();
     let _ = s.update();
-    let pool = s.key::<VoicePoolConfig<f32>>(&"pool").expect("declared");
-    let graph = s.graph_ref();
+    let hold = |s: &Session, row| s.stream_hold::<VoicePoolConfig<f32>>(&"pool", SlotId(row));
     assert_eq!(
-        graph.stream_hold(&pool, SlotId(1)),
-        Some(StreamHold::Holding),
+        hold(&s, 1),
+        Ok(Some(StreamHold::Holding)),
         "the streamed row holds its reader"
     );
-    assert_eq!(graph.stream_hold(&pool, SlotId(2)), None, "a resident row");
-    assert_eq!(graph.stream_hold(&pool, SlotId(3)), None, "no such row");
+    assert_eq!(hold(&s, 2), Ok(None), "a resident row");
+    assert_eq!(hold(&s, 3), Ok(None), "no such row");
     assert_eq!(
-        graph.pool_drops(&pool).map(|drops| drops.leaked),
-        Some(0),
+        s.pool_drops::<VoicePoolConfig<f32>>(&"pool")
+            .map(|drops| drops.leaked),
+        Ok(0),
         "nothing leaked"
     );
     let removed = s
@@ -986,6 +986,10 @@ fn the_graph_reads_whether_a_streamed_row_holds_its_reader() {
         >::default())
         .unwrap();
     assert_eq!(removed.removed, ["pool"]);
-    assert_eq!(s.graph_ref().stream_hold(&pool, SlotId(1)), None, "removed");
-    assert_eq!(s.graph_ref().pool_drops(&pool), None, "removed");
+    assert_eq!(hold(&s, 1), Err(KeyError::Undeclared("pool")), "removed");
+    assert_eq!(
+        s.pool_drops::<VoicePoolConfig<f32>>(&"pool").err(),
+        Some(KeyError::Undeclared("pool")),
+        "removed"
+    );
 }

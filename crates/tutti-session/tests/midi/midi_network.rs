@@ -6,6 +6,7 @@
 use std::net::{SocketAddr, UdpSocket};
 use std::time::Duration;
 
+use crate::committed::committed;
 use crate::common::{
     Seen, blocks, keys_into, offline, polled, relay_out, routed_tap, tap_decls, tap_decls_hearing,
 };
@@ -298,13 +299,13 @@ fn a_peers_end_carries_what_it_sends_once_it_is_established() {
         .peer(laptop)
         .channel(MidiGroup::FIRST, MidiChannel::FIRST);
     let wire = from.clone().connect(Mention::new("tap").event_input(0));
-    let nodes = s.graph().node_count();
+    let _ = s.update();
     let absent = s.patch((tap_decls(["tap"]).0, wire.clone()));
     assert!(
         matches!(&absent, Err(PatchError::NoSuchEnd(SessionEnd::Peer(peer))) if peer.identity == laptop),
         "{absent:?}"
     );
-    assert_eq!(s.graph().node_count(), nodes, "nothing changed");
+    assert_eq!(committed(&s.update()), 0, "nothing changed");
     let tapped = s.open_event_tap(from, EventTapOptions::new(EventCapacity::of(64)));
     assert!(matches!(
         tapped,
