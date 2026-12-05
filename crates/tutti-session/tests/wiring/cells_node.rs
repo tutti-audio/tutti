@@ -1,10 +1,9 @@
-//! A node declared with `#[derive(Params)]` (or `declare_params!`, for its
-//! `published` value) enters the session
-//! through its `NodeParts`: its params are addressed from the parts, a write
-//! through its key reaches the cell the node reads, and a fork starts from the
-//! values set. The node implements nothing for the session: a patch declares it
-//! by its config. A `published` value of such a node is written through its key and lands
-//! at the update.
+//! A node declared with `#[derive(Params)]` enters the session through its
+//! `NodeParts`: its params are addressed from the parts, a write through its
+//! key reaches the cell the node reads, and a fork starts from the values set.
+//! The node implements nothing for the session: a patch declares it by its
+//! config. A `published` value, which a node declares with `declare_params!`,
+//! is written through its key and lands at the update.
 
 #[cfg(feature = "export")]
 use crate::bounced::first_frames;
