@@ -38,7 +38,7 @@ mod clap {
     use tutti_graph::{BusError, ForkByClone};
     use tutti_nodes::testing::Const;
     use tutti_session::{AnyPlugin, Key, LoadedPlugin, NodeDecl};
-    use tutti_session::{ConnectError, PatchError};
+    use tutti_session::{ConnectError, PatchError, SessionEvent};
 
     /// The reference plugin loaded in a session, declared nowhere.
     fn open(layout: Option<&str>) -> (Session, LoadedPlugin) {
@@ -107,7 +107,14 @@ mod clap {
         );
         s.patch(kick_into(1))
             .expect("a mono source feeds the mono aux input");
-        let _ = s.update();
+        let events = s.update();
+        assert!(
+            events.iter().any(|e| matches!(e, SessionEvent::Committed))
+                && !events
+                    .iter()
+                    .any(|e| matches!(e, SessionEvent::CommitRefused(_))),
+            "the aux wire commits: {events:?}"
+        );
         let key = s.plugin_key(&"plugin").expect("declared");
         let node = key;
         let buses = s.plugin_view(node).unwrap().buses();

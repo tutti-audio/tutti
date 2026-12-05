@@ -231,7 +231,7 @@ fn a_latency_the_plugin_reports_reaches_the_graph() {
 
 /// **A plugin swapped in is the one the latency phase reads.** The outgoing
 /// plugin announces a longer latency than the incoming one's, so the figure says
-/// which plugin the session's record follows: after `replace_plugin` the graph
+/// which plugin the session's record follows: after `swap_plugin` the graph
 /// plans against the incoming plugin's figure plus the chunk, and a later change
 /// of the incoming plugin's latency is the one the phase hands the graph (its
 /// record moved to the incoming plugin). The node keeps its key.

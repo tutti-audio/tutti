@@ -581,6 +581,7 @@ fn a_swap_replaces_the_plugin_at_the_node() {
 
 /// A node that cannot run above 90 kHz: its `prepare` panics there, which
 /// poisons the graph's editor.
+#[derive(Clone, PartialEq)]
 struct Grenade;
 
 impl Node for Grenade {
@@ -595,19 +596,6 @@ impl Node for Grenade {
         Status::Modified
     }
     fn reset(&mut self) {}
-}
-
-impl Clone for Grenade {
-    fn clone(&self) -> Self {
-        Self
-    }
-}
-
-/// Every grenade is the one declared node.
-impl PartialEq for Grenade {
-    fn eq(&self, _: &Self) -> bool {
-        true
-    }
 }
 
 /// One session with the first plugin loaded and in a node.

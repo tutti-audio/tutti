@@ -2,7 +2,7 @@
 //! a plugin target is a lane on the plugin's event
 //! input, its knob its own and started at the plugin's value, and a lane
 //! outlives the plugin behind it being replaced (a crash's recovery, a
-//! swap) and an export is the live render.
+//! crossfade) and an export is the live render.
 //!
 //! The reference plugin is the CLAP probe through a real `plugin-server`.
 //! **Build `plugin-server` first** (`cargo build -p tutti-plugin-server`):
@@ -299,15 +299,15 @@ fn a_modulation_lane_on_the_plugin_survives_its_replacement() {
     }
 }
 
-/// **A swapped plugin keeps its gain's lane, and the lane follows the
+/// **A crossfaded plugin keeps its gain's lane, and the lane follows the
 /// plugin out.** A lane on the probe's gain (a macro of -0.25) feeds its event
 /// input. The incoming plugin's parameter mirror is read by a job (a job on the
 /// session's spawner, landed by a later update), and until it lands a lane on
 /// the plugin would wait; then the lane lowers the incoming plugin's gain from
-/// its default, the plugin the node holds now (a swap keeps the key and
+/// its default, the plugin the node holds now (a crossfade keeps the key and
 /// its edges). When the node goes, the lane's target no longer resolves.
 #[test]
-fn a_swapped_plugin_keeps_its_lane_and_a_removed_one_drops_it() {
+fn a_crossfaded_plugin_keeps_its_lane_and_a_removed_one_drops_it() {
     let mut s = session();
     let mut drive = Drive::new();
     let (loaded, node) = declared_probe(&mut s, &mut drive);

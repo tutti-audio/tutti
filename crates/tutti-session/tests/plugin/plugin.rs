@@ -408,10 +408,10 @@ impl Drop for DropWitness {
     }
 }
 
-/// A witness is one declared node: two compare equal whatever log they hold.
+/// Two witnesses are the one declared node while they share a log.
 impl PartialEq for DropWitness {
-    fn eq(&self, _: &Self) -> bool {
-        true
+    fn eq(&self, other: &Self) -> bool {
+        self.0.ptr_eq(&other.0)
     }
 }
 
