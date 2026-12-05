@@ -5,6 +5,6 @@ mod spec;
 
 tutti_plugin_contract::contract!(
     tutti_plugin_contract::Vst3,
-    gaps = 4,
+    gaps = 0,
     hostings = [InProcess, OutOfProcess]
 );

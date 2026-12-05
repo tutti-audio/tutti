@@ -254,7 +254,7 @@ impl<T: Vst3Sample> ActiveExt<T> for Active<T> {
         transport: &TransportInfo,
     ) -> Result<ProcessOutputRef<'_>, ProcessFailed> {
         self.processor()
-            .process(buffer, events, param_changes, transport)
+            .process(buffer, events, param_changes, transport, &[])
     }
 
     fn set_prefetch(&mut self, prefetch: bool) -> bool {

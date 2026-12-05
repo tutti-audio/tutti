@@ -387,7 +387,7 @@ pub use parameters::{
     ParamAccess, ParamFlags, ParamRole, ParamSteps, ParamWriteError, ParameterInfo,
     PluginParamRange,
 };
-pub use pieces::{Piece, Pieces};
+pub use pieces::{Piece, Pieces, Window};
 pub use pipeline::{
     BridgeLosses, ChunkCounters, ChunkOutcomes, MAX_CHUNK, PipelineCounts, ServerLosses,
 };

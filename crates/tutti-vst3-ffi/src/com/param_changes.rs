@@ -29,9 +29,10 @@ use vst3::{Class, ComWrapper};
 use super::param_queue::ParamValueQueueImpl;
 use tutti_graph::Offset;
 use tutti_plugin_types::PointPool;
-use tutti_plugin_types::{ParameterChanges, ParameterPoint};
-use tutti_units::Normalized;
+use tutti_plugin_types::Window;
+use tutti_plugin_types::{ParameterChanges, ParameterPoint, ParameterQueue};
 use tutti_units::ParamId;
+use tutti_units::{Normalized, Samples};
 
 use tutti_rt::{AudioThreadCell, BorrowGuard};
 
@@ -203,38 +204,63 @@ impl ParameterChangesImpl {
         all
     }
 
-    /// Drains the plugin's emitted parameter changes into a caller-supplied
-    /// pooled [`ParameterChanges`]. Clears `out` first with
-    /// [`ParameterChanges::clear`], which hands its queues back to its spares
-    /// with their point storage kept, so for an `out` built
-    /// [`ParameterChanges::reserved`] this never allocates: past a queue's
-    /// room with `out`'s pool spent, the queue keeps the parameter's latest
-    /// value, counted in [`ParameterChanges::points_overflowed`].
+    /// Appends the plugin's emitted parameter changes to a caller-supplied
+    /// pooled [`ParameterChanges`], each point `start` frames later: the
+    /// frames of the block that precede the call's own. The caller clears `out`
+    /// ([`ParameterChanges::clear`], which hands its queues back to its spares
+    /// with their point storage kept) once per block, so a block rendered in
+    /// several calls collects every call's points in order, and for an `out`
+    /// built [`ParameterChanges::reserved`] this never allocates: past a
+    /// queue's room with `out`'s pool spent, the queue keeps the parameter's
+    /// latest value, counted in [`ParameterChanges::points_overflowed`].
     ///
-    /// `false`, counted in [`busy`](Self::busy), while a plugin thread is
-    /// inside the list or one of its queues: `out` then holds what was read
-    /// before, which the caller discards.
-    #[must_use = "a refused read leaves `out` partial"]
-    pub fn fill_changes(&self, out: &mut ParameterChanges) -> bool {
-        out.clear();
-
-        let Some(inner) = self.inner.try_borrow() else {
-            self.count_busy();
-            return false;
-        };
-        for queue in self.queues.iter().take(inner.live) {
-            let Some(state) = queue.try_stage() else {
+    /// `false`, counted in [`busy`](Self::busy) (which also counts the refused
+    /// [`try_begin`](Self::try_begin)s, so a caller reports a refused read from
+    /// this answer, not from `busy`'s change), while a plugin thread is
+    /// inside the list or one of its queues: the read yields nothing, and `out`
+    /// keeps what it held before the call ([`ParameterChanges::append_all_or_none`]),
+    /// the points of the calls before this one.
+    #[must_use = "a refused read yields nothing"]
+    pub fn fill_changes(&self, out: &mut ParameterChanges, start: Samples) -> bool {
+        let start = u32::try_from(start.get()).unwrap_or(u32::MAX);
+        let read = out.append_all_or_none(|out| {
+            let Some(inner) = self.inner.try_borrow() else {
                 self.count_busy();
-                out.clear();
-                return false;
+                return None;
             };
-            // The plugin answered with a bare `ParamID`, and VST3 ids are opaque: tag it.
-            let param_id = state.param_id();
-            state.for_each_point(|point| {
-                out.add_change(param_id, point.sample_offset, point.value);
-            });
-        }
-        true
+            for queue in self.queues.iter().take(inner.live) {
+                let Some(state) = queue.try_stage() else {
+                    self.count_busy();
+                    return None;
+                };
+                // The plugin answered with a bare `ParamID`, and VST3 ids are opaque: tag it.
+                let param_id = state.param_id();
+                state.for_each_point(|point| {
+                    // The block is not known here, as in `addPoint`: any frame is in range.
+                    let at = Offset::clamped(
+                        point.sample_offset.get().saturating_add(start),
+                        Samples::new(i32::MAX as usize),
+                    );
+                    out.add_change(param_id, at, point.value);
+                });
+            }
+            Some(())
+        });
+        read.is_some()
+    }
+
+    /// Counts the points of `changes` that `block` holds none of (a frame past
+    /// its end) as dropped ([`points_dropped`](Self::points_dropped)): the
+    /// block's pieces are windows of it, so no call is handed such a point.
+    /// Once per block, however many calls it takes.
+    pub fn count_unheld(&self, changes: &ParameterChanges, block: Window) {
+        let unheld = changes
+            .queues
+            .iter()
+            .flat_map(|q| q.points.iter())
+            .filter(|p| block.offset(p.sample_offset).is_none())
+            .count();
+        self.count_dropped(unheld as u64);
     }
 
     #[cfg(test)]
@@ -272,7 +298,15 @@ pub struct ParamStaging<'a> {
 }
 
 impl ParamStaging<'_> {
-    /// Refills the list from `changes` in place, reusing the queues.
+    /// Refills the list from `changes` in place, reusing the queues: the points
+    /// `window` holds, each at its frame counted from the window's start.
+    ///
+    /// A point outside the window is another call's, so it is neither staged nor
+    /// counted here ([`count_unheld`](ParameterChangesImpl::count_unheld) counts
+    /// the ones no call has), and a queue with no point in the window is not staged. A ramp
+    /// that crosses the window's edge is two runs of points, one per window: the
+    /// plugin holds the last value of the first until the second begins, as it
+    /// holds a queue's last value past its end.
     ///
     /// Allocation-free. The queues past the list's are dropped, their points
     /// counted ([`points_dropped`](ParameterChangesImpl::points_dropped)). No queue's points
@@ -284,8 +318,8 @@ impl ParamStaging<'_> {
     ///
     /// [`Busy`] if a plugin thread holds one of the queues; the list is left
     /// empty.
-    pub fn refill(&mut self, changes: &ParameterChanges) -> Result<(), Busy> {
-        self.refill_where(changes, |_| true)
+    pub fn refill(&mut self, changes: &ParameterChanges, window: Window) -> Result<(), Busy> {
+        self.refill_where(changes, window, |_| true)
     }
 
     /// [`refill`](Self::refill) with only the queues of the parameters `keep`
@@ -298,18 +332,28 @@ impl ParamStaging<'_> {
     pub fn refill_where(
         &mut self,
         changes: &ParameterChanges,
+        window: Window,
         keep: impl Fn(ParamId) -> bool,
     ) -> Result<(), Busy> {
         let Self { list, inner } = self;
         let Inner { live, pool } = &mut **inner;
+        let held = |q: &ParameterQueue| {
+            q.points
+                .iter()
+                .filter(|p| window.offset(p.sample_offset).is_some())
+                .count()
+        };
         // The points of the queues `keep` refuses never reach the list.
         let left_out: u64 = changes
             .queues
             .iter()
             .filter(|q| !keep(q.param_id))
-            .map(|q| q.points.len() as u64)
+            .map(|q| held(q) as u64)
             .sum();
-        let mut kept = changes.queues.iter().filter(|q| keep(q.param_id));
+        let mut kept = changes
+            .queues
+            .iter()
+            .filter(|q| keep(q.param_id) && held(q) > 0);
         let mut lost = left_out;
         let mut admitted = 0;
         for (i, slot) in list.queues.iter().enumerate() {
@@ -318,21 +362,21 @@ impl ParamStaging<'_> {
             };
             let Some(mut state) = slot.try_stage() else {
                 *live = 0;
-                let waiting: u64 = kept.map(|q| q.points.len() as u64).sum();
-                list.count_dropped(lost + waiting + q.points.len() as u64);
+                let waiting: u64 = kept.map(|q| held(q) as u64).sum();
+                list.count_dropped(lost + waiting + held(q) as u64);
                 list.count_busy();
                 return Err(Busy);
             };
-            if q.points.len() > state.capacity() {
+            if held(q) > state.capacity() {
                 // A block for the block, when the pool has one left; the queue's own
                 // storage (refilled below anyway) is kept to swap back.
                 let _ = state.lend_from(pool, i);
             }
-            lost += state.refill(q);
+            lost += state.refill(q, window);
             admitted += 1;
         }
         // The kept queues past the list's own.
-        let past: u64 = kept.map(|q| q.points.len() as u64).sum();
+        let past: u64 = kept.map(|q| held(q) as u64).sum();
         *live = admitted;
         list.count_dropped(lost + past);
         Ok(())

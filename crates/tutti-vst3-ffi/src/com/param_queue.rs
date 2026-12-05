@@ -29,6 +29,7 @@ use vst3::Steinberg::{
 use vst3::{Class, ComWrapper};
 
 use tutti_graph::Offset;
+use tutti_plugin_types::Window;
 #[cfg(test)]
 use tutti_plugin_types::fake::{at_frame, unit_value};
 use tutti_plugin_types::{ParameterPoint, ParameterQueue};
@@ -89,8 +90,9 @@ impl QueueState {
         core::mem::swap(&mut self.points, other);
     }
 
-    /// Replaces this queue's contents with `queue`'s points in place, within
-    /// the room it has: never allocates. Past the room the queue keeps its
+    /// Replaces this queue's contents with the points of `queue` that `window`
+    /// holds, each at its frame counted from the window's start, in place and
+    /// within the room it has: never allocates. Past the room the queue keeps its
     /// latest value ([`PointBuf::push_or_replace_last`], so the parameter
     /// still ends the block on it), and the points left out are returned,
     /// for the caller to count.
@@ -98,17 +100,24 @@ impl QueueState {
     /// VST3 `IParamValueQueue` values are **normalized `0..1`** (the plugin
     /// reads them via `getPoint` and un-normalizes internally), which matches
     /// the host's authoring convention; `Normalized` carries that guard.
-    pub(crate) fn refill(&mut self, queue: &ParameterQueue) -> u64 {
+    pub(crate) fn refill(&mut self, queue: &ParameterQueue, window: Window) -> u64 {
         // Same boundary as `from_queue`: unwrap the opaque handle for the ABI.
         self.param_id = queue.param_id;
         let points = &mut self.points;
         points.clear();
         let mut left_out = 0;
         for p in &queue.points {
-            // Copied verbatim: `Normalized` carries the unit-interval guard
+            let Some(sample_offset) = window.offset(p.sample_offset) else {
+                continue;
+            };
+            // The value is copied verbatim: `Normalized` carries the unit-interval guard
             // at construction. A `clamp(0.0, 1.0)` here would be redundant,
             // and unsafe besides: `f64::clamp` returns NaN for a NaN input.
-            if !points.push_or_replace_last(*p) {
+            let point = ParameterPoint {
+                sample_offset,
+                ..*p
+            };
+            if !points.push_or_replace_last(point) {
                 left_out += 1;
             }
         }
@@ -317,7 +326,9 @@ mod tests {
             MIN_POINT_ROOM,
             tutti_fixtures::panic_tally(),
         );
-        queue.stage().refill(&queue_with_points(2));
+        queue
+            .stage()
+            .refill(&queue_with_points(2), Window::default());
         let (taken, done) = (Barrier::new(2), Barrier::new(2));
         std::thread::scope(|scope| {
             scope.spawn(|| {
@@ -350,7 +361,9 @@ mod tests {
             MIN_POINT_ROOM,
             tutti_fixtures::panic_tally(),
         );
-        queue.stage().refill(&queue_with_points(2));
+        queue
+            .stage()
+            .refill(&queue_with_points(2), Window::default());
         let ptr = queue.to_com_ptr::<IParamValueQueue>().unwrap();
         let (mut offset, mut value) = (0, 0.0);
         {
@@ -405,7 +418,7 @@ mod tests {
             MIN_POINT_ROOM,
             tutti_fixtures::panic_tally(),
         );
-        queue.stage().refill(&source);
+        queue.stage().refill(&source, Window::default());
 
         let mut got = Vec::new();
         queue
@@ -437,7 +450,8 @@ mod tests {
             2 * RUN as usize,
             tutti_fixtures::panic_tally(),
         );
-        let left_out = assert_no_alloc::assert_no_alloc(|| queue.stage().refill(&source));
+        let left_out =
+            assert_no_alloc::assert_no_alloc(|| queue.stage().refill(&source, Window::default()));
         assert_eq!(left_out, 0);
         let mut got = Vec::new();
         queue
@@ -460,7 +474,7 @@ mod tests {
             MIN_POINT_ROOM,
             tutti_fixtures::panic_tally(),
         );
-        queue.stage().refill(&source);
+        queue.stage().refill(&source, Window::default());
 
         let mut got = Vec::new();
         queue.stage().for_each_point(|p| got.push(p.value.get()));
@@ -486,11 +500,11 @@ mod tests {
             MIN_POINT_ROOM,
             tutti_fixtures::panic_tally(),
         );
-        queue.stage().refill(&source); // warm up capacity
+        queue.stage().refill(&source, Window::default()); // warm up capacity
 
         assert_no_alloc::assert_no_alloc(|| {
             for _ in 0..1_000 {
-                queue.stage().refill(&source);
+                queue.stage().refill(&source, Window::default());
             }
         });
         assert_eq!(queue.stage().len(), 16);
@@ -509,11 +523,11 @@ mod tests {
         let source = queue_with_points(8);
 
         // Warm up.
-        queue.stage().refill(&source);
+        queue.stage().refill(&source, Window::default());
 
         assert_no_alloc::assert_no_alloc(|| {
             for _ in 0..10_000 {
-                queue.stage().refill(&source);
+                queue.stage().refill(&source, Window::default());
             }
         });
         assert_eq!(queue.stage().len(), 8);
@@ -531,9 +545,9 @@ mod tests {
         let over = queue_with_points(33);
         let left_out = assert_no_alloc::assert_no_alloc(|| {
             for _ in 0..1_000 {
-                assert_eq!(queue.stage().refill(&big), 0);
+                assert_eq!(queue.stage().refill(&big, Window::default()), 0);
             }
-            queue.stage().refill(&over)
+            queue.stage().refill(&over, Window::default())
         });
         assert_eq!(left_out, 1);
         assert_eq!(queue.stage().len(), 32);
