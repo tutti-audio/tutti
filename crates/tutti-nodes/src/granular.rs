@@ -8,7 +8,7 @@ use std::sync::Arc;
 use crate::last_good::LastGood;
 use tutti_buffers::{ChannelLayout, Float, Wave};
 use tutti_dsp::{GrainSettings, Granular, MaxGrains};
-use tutti_graph::{Cx, Io, Node, ParamInput, Prepare, Shape, Shared, Status};
+use tutti_graph::{Cx, Io, Node, ParamInput, Params, Prepare, Shape, Shared, Status};
 use tutti_rt::Param;
 use tutti_units::{Cents, Hz, Normalized, Samples, Seconds, Tail, Unit, UnitParam};
 
@@ -75,21 +75,36 @@ pub struct GranularNode<F: Float> {
     cloud: Option<Granular<F>>,
 }
 
-// The params a [`GranularNode`] lets the graph modulate, in port order, and the
-// [`GranularConfig`] it is made from: the source and the starting values of its
-// params. The jitter is two cells: the position's at 0 and the timing's at 1.
-tutti_graph::declare_params!([F: Float] GranularNode<F>, GranularConfig<F: Float>,
-    GranularCells<F: Float> {
-    required { source: GranularSource<F> }
-    params {
-        Rate => density: Hz = Hz::new(10.0),
-        Pitch => rate: Cents = Cents::new(0.0),
-        GrainLength => length: Seconds = Seconds::new(0.1),
-        Jitter => jitter[2]: Normalized = Normalized::of(0.0),
-        Position => position: Normalized = Normalized::of(0.0),
-    }
-    options { max_grains: MaxGrains = MaxGrains::of(32), seed: u64 = 0 }
-});
+/// What a [`GranularNode`] is made from: the source and the starting values of its params,
+/// in port order. The jitter is two cells: the position's at 0 and the timing's at 1.
+#[derive(Clone, Debug, Params)]
+#[params(node = GranularNode<F>, cells = GranularCells)]
+pub struct GranularConfig<F: Float> {
+    /// The wave the grains read, and the layout they feed.
+    #[required]
+    source: GranularSource<F>,
+    /// Grains started per second.
+    #[param(Rate, default = Hz::new(10.0))]
+    density: Hz,
+    /// The pitch of each grain against the source.
+    #[param(Pitch, default = Cents::new(0.0))]
+    rate: Cents,
+    /// The length of each grain.
+    #[param(GrainLength, default = Seconds::new(0.1))]
+    length: Seconds,
+    /// The position's jitter at 0 and the timing's at 1.
+    #[param(Jitter, default = Normalized::of(0.0))]
+    jitter: [Normalized; 2],
+    /// Where in the source grains start.
+    #[param(Position, default = Normalized::of(0.0))]
+    position: Normalized,
+    /// The most grains sounding at once.
+    #[option(default = MaxGrains::of(32))]
+    max_grains: MaxGrains,
+    /// The seed of the grain placement.
+    #[option(default = 0)]
+    seed: u64,
+}
 
 /// What a [`GranularSource`] cannot be made of.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
