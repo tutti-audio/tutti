@@ -273,8 +273,9 @@ impl Vst2Processor {
     ///
     /// The block is also cut at each of `ctx`'s transport changes
     /// ([`Pieces`]): the call that starts at a change publishes that change's
-    /// transport, and a call cut only by the maximum publishes the one before
-    /// it advanced by that call's frames.
+    /// transport, and a call cut only by the maximum publishes the piece's
+    /// transport advanced to that call's first frame
+    /// ([`TransportInfo::advanced`]).
     ///
     /// The returned events live in a buffer owned by the Processor and are
     /// replaced on the next call; copy out what you need to keep.
@@ -316,7 +317,8 @@ impl Vst2Processor {
             while start < end {
                 let len = (end - start).min(self.block_size.max(1));
                 let refused = self.refusals.total();
-                // The piece's transport as of this sub-piece's first frame;
+                // The piece's transport as of this sub-piece's first frame (the
+                // first sub-piece's offset is zero, which is the snapshot itself);
                 // `kVstTransportChanged` does not repeat, the transport bits
                 // being those the plugin was last told.
                 let offset = Samples::new(start - piece.window.start.get());
@@ -343,8 +345,9 @@ impl Vst2Processor {
     /// builder:
     /// `kVstTransportChanged` is an *edge*, so the only way to know whether the
     /// transport state moved is to compare against what this plugin was last
-    /// told. `process_planes` calls it for a block's first piece and for each
-    /// piece a transport change starts; a block given no transport reaches it with
+    /// told. `process_planes` calls it once per sub-piece (a piece cut at the
+    /// maximum block size), with the piece's snapshot advanced to the sub-piece's
+    /// first frame; a block given no transport reaches it with
     /// the stopped transport at the origin ([`TransportInfo::new`]) that
     /// `process_planes` stands in, so this function only publishes what it is given.
     ///

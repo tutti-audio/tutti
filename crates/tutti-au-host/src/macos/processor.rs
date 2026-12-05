@@ -273,17 +273,25 @@ struct MidiDelivery {
     list: EventList,
     /// The SysEx messages the block's packets completed on the legacy path, each
     /// with the frame of its last packet, in order: `sent` of them have gone to
-    /// the unit. Empty on a unit that is sent UMP. A block carries at most
-    /// `MIDI_STACK_CAPACITY` events and each message ends on one, so it never fills.
+    /// the unit. Empty on a unit that is sent UMP. It holds `MIDI_STACK_CAPACITY`
+    /// messages; one completed past that is counted in `sysex_refused`.
     sysex_done: Box<RtVec<(usize, SysexRef), MIDI_STACK_CAPACITY>>,
+    /// How many of `sysex_done` have been handed to the unit: the cursor
+    /// `send_sysex_through` reads from.
     sysex_sent: usize,
+    /// SysEx messages completed with `sysex_done` already full: dropped whole,
+    /// never sent.
+    sysex_refused: u64,
+    /// Messages of a block at or past its last frame, which no stretch holds:
+    /// never sent, counted once per block.
+    past_end: u64,
     groups_dropped: u64,
     unsendable_dropped: u64,
     /// Calls the unit answered with a status (`MusicDeviceMIDIEvent`,
     /// `MusicDeviceMIDIEventList`, `MusicDeviceSysEx`): one per call, since
     /// activation.
     calls_refused: u64,
-    /// What `groups_dropped`, `unsendable_dropped`, `calls_refused` and the
+    /// What `groups_dropped`, `unsendable_dropped`, `calls_refused`, `past_end` and the
     /// SysEx drops had added up to as of the last block: a block reports what
     /// it added.
     told: u64,
@@ -348,6 +356,8 @@ impl MidiDelivery {
             }),
             sysex_done: RtVec::boxed(),
             sysex_sent: 0,
+            sysex_refused: 0,
+            past_end: 0,
             groups_dropped: 0,
             unsendable_dropped: 0,
             calls_refused: 0,
@@ -571,12 +581,36 @@ impl AuProcessor {
             // System, stream and utility messages have no AUv2 delivery; the
             // assembler passes them by.
             if let SysexStep::Complete(message) = self.sysex.push(ev) {
-                // A message ends on one input event and a block holds at most
-                // MIDI_STACK_CAPACITY of them, so the list has room.
-                let pushed = self.midi.sysex_done.push((at.index(), message));
-                debug_assert!(pushed, "more SysEx messages than input events");
+                // A message past the list's room is dropped whole and counted.
+                if !self.midi.sysex_done.push((at.index(), message)) {
+                    self.midi.sysex_refused += 1;
+                }
             }
         }
+    }
+
+    /// Counts the messages of a block of `frames` frames that no stretch holds,
+    /// once per block: the events at or past its end that would be sent (every
+    /// one for a unit that takes UMP, the channel voice messages on the legacy
+    /// path) and the SysEx messages that complete there. They are never sent.
+    fn count_past_end(&mut self, events: &[UmpAt], frames: usize) {
+        use tutti_ump::Message;
+
+        let umped = self.midi.wire == Some(Wire::Midi2);
+        let sysex = self
+            .midi
+            .sysex_done
+            .as_slice()
+            .iter()
+            .filter(|&&(frame, _)| frame >= frames)
+            .count();
+        let sent_kind =
+            |ev: &Ump| umped || matches!(ev.decode(), Ok(Message::Midi1(..) | Message::Midi2(..)));
+        let channel = events
+            .iter()
+            .filter(|(at, ev)| at.index() >= frames && sent_kind(ev))
+            .count();
+        self.midi.past_end += (sysex + channel) as u64;
     }
 
     /// The end of the stretch that starts at frame `from` and may run to `end`:
@@ -686,10 +720,11 @@ impl AuProcessor {
         self.midi.unsendable_dropped
     }
 
-    /// How many SysEx messages were dropped whole for want of room, or because
-    /// the packets that completed them never arrived.
+    /// How many SysEx messages were dropped whole for want of room (in the
+    /// assembler or in a block's list of completed messages), or because the
+    /// packets that completed them never arrived.
     pub fn sysex_dropped(&self) -> u64 {
-        self.sysex.dropped()
+        self.sysex.dropped() + self.midi.sysex_refused
     }
 
     /// Renders `io.frames()` through the AU: the input planes staged into the
@@ -820,6 +855,8 @@ impl AuProcessor {
         while next < end {
             let cut = self.next_cut(next, end);
             if let Some(transport) = transport {
+                // The first stretch's offset is zero, which is the piece's
+                // snapshot itself.
                 let at = transport.advanced(Samples::new(next - start));
                 self.publish_transport(&at, cut - next);
             }
@@ -913,6 +950,7 @@ impl AuProcessor {
             &[]
         };
         self.assemble_sysex(midi);
+        self.count_past_end(midi, buffer.frames().get());
         let mut events = midi;
         let rendered = match ctx.transport {
             Some(head) => {
@@ -945,7 +983,8 @@ impl AuProcessor {
         let lost = self.midi.groups_dropped
             + self.midi.unsendable_dropped
             + self.midi.calls_refused
-            + self.sysex.dropped();
+            + self.midi.past_end
+            + self.sysex_dropped();
         out.count_input_refused(
             usize::try_from(lost.saturating_sub(self.midi.told)).unwrap_or(usize::MAX),
         );
@@ -1183,8 +1222,13 @@ mod tests {
         assert_eq!(notify.deliveries(), 2, "one pre and one post per render");
     }
 
-    /// Renders `frames` frames of silence through `processor` as a stereo block.
-    fn render_silence(processor: &mut AuProcessor, ctx: &ProcessContext<'_>, frames: usize) {
+    /// Renders `frames` frames of silence through `processor` as a stereo block
+    /// and returns what the block reported.
+    fn render_silence(
+        processor: &mut AuProcessor,
+        ctx: &ProcessContext<'_>,
+        frames: usize,
+    ) -> ProcessOutput {
         let input = [vec![0.0f32; frames], vec![0.0f32; frames]];
         let mut output = [vec![0.0f32; frames], vec![0.0f32; frames]];
         let [left, right] = &mut output;
@@ -1198,6 +1242,7 @@ mod tests {
         .expect("equal lengths");
         let mut out = ProcessOutput::default();
         processor.render(&mut buffer, ctx, &mut out).unwrap();
+        out
     }
 
     /// A SysEx7 message of two data bytes in one packet, completing at `frame`.
@@ -1205,14 +1250,31 @@ mod tests {
         (at_frame(frame), tutti_ump::Ump([0x3002_0102, 0, 0, 0]))
     }
 
+    /// A MIDI 1.0 note on (Group 0, channel 0, key 60) at `frame`.
+    fn note_at(frame: usize) -> UmpAt {
+        (at_frame(frame), tutti_ump::Ump([0x2090_3C40, 0, 0, 0]))
+    }
+
+    /// AUDelay is an effect: `MusicDeviceSysEx` and `MusicDeviceMIDIEvent` answer
+    /// it with a status, which the host counts per call in `calls_refused`. That
+    /// count is what a test reads of the unit's side: one refusal per call made.
+    fn assert_unit_refuses_sysex(processor: &AuProcessor) {
+        assert!(
+            processor.unit.sysex(&[0xF0, 1, 2, 0xF7]).is_err(),
+            "an effect answers a SysEx with a status"
+        );
+    }
+
     /// **A legacy block is cut where a SysEx message completes, and the message
     /// goes out at the cut**: `MusicDeviceSysEx` has no frame argument
     /// (`notes.au#3`), so the stretch before frame 16 is rendered first, the
-    /// message is sent as the stretch from 16 begins, and nothing is cut after.
-    /// A unit that takes UMP is sent the packet at its frame and is not cut.
+    /// message is sent as the stretch from 16 begins (the unit is called once),
+    /// and nothing is cut after. A unit that takes UMP is sent the packet at its
+    /// frame and is not cut.
     #[test]
     fn a_legacy_block_is_cut_where_a_sysex_completes() {
         let (mut processor, _controller) = delay();
+        assert_unit_refuses_sysex(&processor);
         let events = [sysex_at(16)];
         processor.assemble_sysex(&events);
         assert_eq!(processor.next_cut(0, 64), 16);
@@ -1220,9 +1282,12 @@ mod tests {
 
         let mut rest: &[UmpAt] = &events;
         processor.send_due(&mut rest, 0, 16);
-        assert_eq!(processor.midi.sysex_sent, 0, "not sent before its frame");
+        assert_eq!(processor.midi.calls_refused, 0, "not sent before its frame");
         processor.send_due(&mut rest, 16, 64);
-        assert_eq!(processor.midi.sysex_sent, 1, "sent as its stretch begins");
+        assert_eq!(
+            processor.midi.calls_refused, 1,
+            "the unit was called as its stretch began"
+        );
         assert_eq!(processor.next_cut(16, 64), 64);
 
         processor.midi.wire = Some(Wire::Midi2);
@@ -1230,14 +1295,37 @@ mod tests {
         assert_eq!(processor.next_cut(0, 64), 64, "UMP is not cut");
     }
 
-    /// **`send_midi` sends each completed SysEx message once, in order**: the
-    /// message completing at frame 0 and the one at frame 10 are both handed to
-    /// the unit by a single call, and a second call does not send them again.
+    /// **`send_midi` hands the unit each completed SysEx message once**: the
+    /// message completing at frame 0 and the one at frame 10 are both sent by a
+    /// single call (the unit refuses each, once), and a block with none calls it
+    /// no more.
     #[test]
-    fn send_midi_sends_each_sysex_once_in_order() {
+    fn send_midi_sends_each_sysex_once() {
         let (mut processor, _controller) = delay();
-        let events = [sysex_at(0), sysex_at(10)];
+        assert_unit_refuses_sysex(&processor);
+        processor.send_midi(&[sysex_at(0), sysex_at(10)]);
+        assert_eq!(processor.midi.calls_refused, 2);
+
+        processor.send_midi(&[]);
+        assert_eq!(
+            processor.midi.calls_refused, 2,
+            "a block with none sends none"
+        );
+        assert!(processor.midi.sysex_done.as_slice().is_empty());
+    }
+
+    /// **A SysEx message past the list's room is dropped whole and counted, the
+    /// rest are sent in order**: `MIDI_STACK_CAPACITY` + 3 messages complete in
+    /// one block, the first `MIDI_STACK_CAPACITY` are kept in frame order and the
+    /// last 3 are dropped.
+    #[test]
+    fn a_sysex_past_the_list_is_dropped_whole_and_counted() {
+        let (mut processor, _controller) = delay();
+        assert_unit_refuses_sysex(&processor);
+        let events: Vec<UmpAt> = (0..MIDI_STACK_CAPACITY + 3).map(sysex_at).collect();
         processor.send_midi(&events);
+
+        assert_eq!(processor.sysex_dropped(), 3);
         let frames: Vec<usize> = processor
             .midi
             .sysex_done
@@ -1245,22 +1333,44 @@ mod tests {
             .iter()
             .map(|&(frame, _)| frame)
             .collect();
-        assert_eq!(frames, [0, 10]);
-        assert_eq!(processor.midi.sysex_sent, 2);
+        assert_eq!(frames, (0..MIDI_STACK_CAPACITY).collect::<Vec<_>>());
+        assert_eq!(
+            processor.midi.calls_refused, MIDI_STACK_CAPACITY as u64,
+            "every kept message was sent, none of the dropped"
+        );
+    }
 
-        processor.send_midi(&[]);
-        assert_eq!(processor.midi.sysex_sent, 0, "a block with none sends none");
-        assert!(processor.midi.sysex_done.as_slice().is_empty());
+    /// **A message at or past the block's end is counted once and never sent**
+    /// (`notes.deliver#4`): a note on at frame 64 and one at 100 of a 64 frame
+    /// block, and a SysEx completing at 64, are 3 refused inputs for the block and
+    /// none for the next. No call reached the unit, which would have refused each
+    /// and been counted again.
+    #[test]
+    fn events_at_or_past_the_block_end_are_counted_once_and_never_sent() {
+        let (mut processor, _controller) = delay();
+        assert_unit_refuses_sysex(&processor);
+        processor.receives_midi = true;
+        let events = [note_at(64), note_at(100), sysex_at(64)];
+        let ctx = ProcessContext::new().midi(&events);
+
+        let out = render_silence(&mut processor, &ctx, 64);
+        assert_eq!(out.input_refused(), 3);
+        assert_eq!(processor.midi.calls_refused, 0, "none was sent");
+
+        let out = render_silence(&mut processor, &ProcessContext::new(), 64);
+        assert_eq!(out.input_refused(), 0, "counted in its own block only");
     }
 
     /// **Each stretch of a cut block is told the transport advanced to its first
-    /// frame**: a SysEx completing at frame 16 of a 64 frame block at 120 BPM and
-    /// 48 kHz (24 000 frames a beat) leaves the second stretch published at beat
-    /// 4 plus 16 frames, not the block's.
+    /// frame, and the playhead is not located by the cut**: a SysEx completing at
+    /// frame 16 of a 64 frame block at 120 BPM and 48 kHz (24 000 frames a beat)
+    /// leaves the second stretch published at beat 4 plus 16 frames, not the
+    /// block's, and the unit was sent the message as that stretch began.
     #[test]
     fn the_stretch_after_a_cut_is_told_its_advanced_transport() {
         use tutti_units::{Beat, Bpm};
         let (mut processor, _controller) = delay();
+        assert_unit_refuses_sysex(&processor);
         processor.receives_midi = true;
         let events = [sysex_at(16)];
         let transport = TransportInfo::new(SampleRate::SR_48K)
@@ -1269,12 +1379,12 @@ mod tests {
             .beat(Beat::new(4.0));
         let ctx = ProcessContext::new().midi(&events).transport(&transport);
 
-        render_silence(&mut processor, &ctx, 64);
+        let out = render_silence(&mut processor, &ctx, 64);
 
         let state = processor.transport.as_ref().expect("host callbacks");
         let expected = 4.0 + 16.0 / 24_000.0;
         assert!((state.beat().get() - expected).abs() < 1e-9);
-        assert_eq!(processor.midi.sysex_sent, 1);
+        assert_eq!(out.input_refused(), 1, "the unit was sent the message once");
     }
 }
 

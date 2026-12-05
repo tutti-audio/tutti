@@ -438,7 +438,8 @@ impl TransportInfo {
     /// position, as does one whose tempo has no finite frames per beat. The cycle
     /// does not move.
     ///
-    /// The motion is linear, so `advanced(a).advanced(b)` is `advanced(a + b)` (the
+    /// No frames is the snapshot itself, whatever its bar start. The motion is
+    /// linear, so `advanced(a).advanced(b)` is `advanced(a + b)` (the
     /// clock to a nanosecond, the ABI's unit).
     /// That is exact inside a piece ([`Pieces`](crate::Pieces)): a loop wrap or a
     /// seek is a transport change, which starts a piece of its own.
@@ -458,6 +459,9 @@ impl TransportInfo {
     /// ```
     #[must_use]
     pub fn advanced(&self, frames: Samples) -> Self {
+        if frames == Samples::ZERO {
+            return *self;
+        }
         let mut next = *self;
         let count = i64::try_from(frames.get()).unwrap_or(i64::MAX);
         next.position.samples = self.position.samples.map(|at| at.saturating_add(count));
@@ -704,13 +708,29 @@ mod tests {
 
         let seven_eight = t
             .time_signature(TimeSignature::of(7, 8))
-            .advanced(Samples::new(0));
+            .advanced(Samples::new(1));
         assert_eq!(
             seven_eight.bar.number,
             BarNumber::new(2),
             "3.5 is bar 2's start in 7/8"
         );
         assert_eq!(seven_eight.bar.start, Beat::new(3.5));
+    }
+
+    /// **No frames is the snapshot itself**, including a bar start that is not at
+    /// a bar line of its signature (beat 3.5 in 7/8 over a bar that starts at 0
+    /// is a whole bar late): the bar moves only with the beat.
+    #[test]
+    fn advanced_by_no_frames_is_the_snapshot() {
+        let odd = rolling()
+            .time_signature(TimeSignature::of(7, 8))
+            .bar(Beat::new(0.0), BarNumber::FIRST);
+        let same = odd.advanced(Samples::new(0));
+        assert_eq!(format!("{same:?}"), format!("{odd:?}"));
+        assert_eq!(
+            (same.bar.start, same.bar.number),
+            (Beat::new(0.0), BarNumber::FIRST)
+        );
     }
 
     /// **A stopped snapshot holds its musical position and moves its counts.**
