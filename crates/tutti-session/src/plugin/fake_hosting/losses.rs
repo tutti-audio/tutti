@@ -360,22 +360,20 @@ fn losses_keep_what_a_rebuilt_node_and_a_swapped_plugin_lost() {
     );
 }
 
-/// **A plugin's refused off-thread callbacks are read per plugin, and a swap
-/// keeps the outgoing plugin's count.** Two hosted plugins count apart; the
-/// count a replaced plugin made stays in the record.
-#[test]
-fn refused_off_thread_calls_are_counted_per_plugin() {
+/// A count a plugin makes is read per plugin, and a swap keeps the outgoing
+/// plugin's count: two hosted plugins count apart, and the count a replaced
+/// plugin made stays in the record.
+fn assert_counted_per_plugin(
+    read: impl Fn(&crate::Diagnostics<'_>) -> tutti_units::Calls,
+    count: impl Fn(&FakePlugin, u64),
+) {
     let (mut s, node, _counters, fake) = hosted();
     let (_other, _, _, other_fake) = hosted();
-    let read = |s: &Session, node: NodeKey| {
-        s.plugin_view(node)
-            .expect("hosted")
-            .diagnostics()
-            .refused_off_thread_calls()
-    };
+    let read =
+        |s: &Session, node: NodeKey| read(&s.plugin_view(node).expect("hosted").diagnostics());
     assert_eq!(read(&s, node), tutti_units::Calls::ZERO);
-    fake.refuse_off_thread_calls(2);
-    other_fake.refuse_off_thread_calls(7);
+    count(&fake, 2);
+    count(&other_fake, 7);
     assert_eq!(
         read(&s, node),
         tutti_units::Calls::new(2),
@@ -395,7 +393,7 @@ fn refused_off_thread_calls_are_counted_per_plugin() {
         tutti_units::Calls::new(2),
         "the outgoing plugin's count stays"
     );
-    incoming_fake.refuse_off_thread_calls(3);
+    count(&incoming_fake, 3);
     assert_eq!(
         read(&s, node),
         tutti_units::Calls::new(5),
@@ -403,53 +401,20 @@ fn refused_off_thread_calls_are_counted_per_plugin() {
     );
 }
 
-/// **A plugin's panicked host callbacks are read per plugin, apart from the
-/// session's own panicked round trips, and a swap keeps the outgoing plugin's
-/// count.**
+/// **A plugin's refused off-thread callbacks are counted per plugin.**
+#[test]
+fn refused_off_thread_calls_are_counted_per_plugin() {
+    assert_counted_per_plugin(
+        |d| d.refused_off_thread_calls(),
+        |fake, n| fake.refuse_off_thread_calls(n),
+    );
+}
+
+/// **A plugin's panicked host callbacks are counted per plugin.**
 #[test]
 fn panicked_callbacks_are_counted_per_plugin() {
-    let (mut s, node, _counters, fake) = hosted();
-    let (_other, _, _, other_fake) = hosted();
-    let read = |s: &Session, node: NodeKey| {
-        s.plugin_view(node)
-            .expect("hosted")
-            .diagnostics()
-            .panicked_callbacks()
-    };
-    assert_eq!(read(&s, node), tutti_units::Calls::ZERO);
-    fake.panic_callbacks(2);
-    other_fake.panic_callbacks(7);
-    assert_eq!(
-        read(&s, node),
-        tutti_units::Calls::new(2),
-        "another plugin's count is not this one's"
-    );
-    assert_eq!(
-        s.plugin_view(node)
-            .expect("hosted")
-            .diagnostics()
-            .panicked_round_trips(),
-        tutti_units::Calls::ZERO,
-        "the session's own round trips are another count"
-    );
-
-    let (incoming, incoming_fake) = handle(&s);
-    let swapped = Counters::new();
-    let outgoing = s.graph.plugins.get_mut(&node).unwrap().replace(
-        incoming,
-        swapped.controls.clone(),
-        plugin(),
-    );
-    drop(outgoing);
-    assert_eq!(
-        read(&s, node),
-        tutti_units::Calls::new(2),
-        "the outgoing plugin's count stays"
-    );
-    incoming_fake.panic_callbacks(3);
-    assert_eq!(
-        read(&s, node),
-        tutti_units::Calls::new(5),
-        "the incoming plugin's adds"
+    assert_counted_per_plugin(
+        |d| d.panicked_callbacks(),
+        |fake, n| fake.panic_callbacks(n),
     );
 }

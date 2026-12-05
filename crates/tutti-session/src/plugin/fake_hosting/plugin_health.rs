@@ -500,27 +500,3 @@ fn a_failed_periodic_snapshot_is_counted() {
     ));
     assert_eq!(diagnostics(&s), Calls::new(1));
 }
-
-/// **A round trip that panicked is counted for the app**
-/// ([`Diagnostics::panicked_round_trips`](crate::Diagnostics::panicked_round_trips)),
-/// and the round trip that did not panic is not.
-#[test]
-fn a_panicked_round_trip_is_counted() {
-    let (s, node, _fake, _unit) = session_in_process();
-    let panics = s.graph.plugins[&node].panicked_round_trips.writer();
-    let count = |s: &Session| {
-        s.plugin_view(node)
-            .expect("hosted")
-            .diagnostics()
-            .panicked_round_trips()
-    };
-    assert_eq!(
-        super::super::contained("fine", node, &panics, || 7),
-        Some(7)
-    );
-    assert_eq!(count(&s), Calls::ZERO);
-    let lost: Option<()> =
-        super::super::contained("state snapshot", node, &panics, || panic!("a plugin panic"));
-    assert!(lost.is_none());
-    assert_eq!(count(&s), Calls::new(1));
-}

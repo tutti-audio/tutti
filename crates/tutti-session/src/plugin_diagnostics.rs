@@ -112,14 +112,6 @@ impl<'a> Diagnostics<'a> {
             .map_or_else(ServerLosses::default, PluginControls::server_losses)
     }
 
-    /// Round trips of the session's tasks for this plugin (a parameter read, a
-    /// periodic state snapshot) that panicked, over the life of the node. A
-    /// panicked read is asked again; a panicked snapshot leaves the last good
-    /// one as the recovery point.
-    pub fn panicked_round_trips(&self) -> tutti_units::Calls {
-        self.hosted.panicked_round_trips.get()
-    }
-
     /// Periodic state snapshots the plugin failed (it refused or did not
     /// answer the save), over the life of the node. The last good snapshot
     /// stays the recovery point.
@@ -146,10 +138,8 @@ impl<'a> Diagnostics<'a> {
 
     /// The plugin's calls into a host callback that panicked over the life of
     /// the node, each contained and answered with the callback's fallback: a
-    /// nonzero count is a bug in the host. Not
-    /// [`panicked_round_trips`](Self::panicked_round_trips), which are the
-    /// session's own tasks for the plugin. A served plugin's is the server's,
-    /// as it last told.
+    /// nonzero count is a bug in the host. A served
+    /// plugin's is the server's, as it last told.
     pub fn panicked_callbacks(&self) -> tutti_units::Calls {
         self.hosted.panicked_callbacks()
     }

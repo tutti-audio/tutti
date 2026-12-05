@@ -199,8 +199,8 @@ use crate::{
     Recovery, RecoveryAction, RecoveryEvent, RecoveryFailure, ReloadCause, ReplaceRefused, Session,
     SessionEvent,
 };
+use inbox::Arrival;
 pub(crate) use inbox::Inbox;
-use inbox::{Arrival, contained};
 
 /// How often a healthy plugin's state is captured, by default: 8 s.
 /// [`SessionBuilder::snapshot_interval`](crate::SessionBuilder::snapshot_interval)
@@ -945,10 +945,6 @@ pub(crate) struct HostedPlugin {
     /// What the nodes before the held one did not render, or the plugin did
     /// not take ([`Diagnostics::block_losses`]): banked with `banked`.
     banked_blocks: tutti_plugin_host::BlockLosses,
-    /// Round trips of the plugin's session tasks (a parameter read, a state
-    /// snapshot) that panicked: [`Diagnostics::panicked_round_trips`]. Added to
-    /// from the pool's threads.
-    pub(crate) panicked_round_trips: tutti_rt::Tally<tutti_units::Calls>,
     /// Periodic state snapshots the plugin failed:
     /// [`Diagnostics::failed_snapshots`].
     pub(crate) failed_snapshots: tutti_rt::TallyWriter<tutti_units::Calls>,
@@ -1232,7 +1228,6 @@ impl HostedPlugin {
             assignments,
             banked: tutti_units::Losses::NONE,
             banked_blocks: tutti_plugin_host::BlockLosses::default(),
-            panicked_round_trips: tutti_rt::tally(),
             failed_snapshots: tutti_rt::tally().writer(),
             unlisted_initials: tutti_rt::tally().writer(),
             banked_off_thread: tutti_units::Calls::ZERO,
@@ -2892,7 +2887,6 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
                     hosted.handle.clone(),
                     Arc::clone(&hosted.snapshot_token),
                     hosted.timeouts(),
-                    hosted.panicked_round_trips.writer(),
                     Race::of(hosted, &self.plugins.timer, now, hosted.timeouts().state),
                 )
             });
@@ -2937,7 +2931,7 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
                     },
                 ));
             }
-            if let Some((handle, token, timeouts, panics, race)) = snapshot {
+            if let Some((handle, token, timeouts, race)) = snapshot {
                 let asked = now;
                 let post = self.plugins.inbox.post();
                 // The save is awaited on the executor: the plugin's answer wakes it, and no
@@ -2946,11 +2940,7 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
                 let _ = self
                     .plugins
                     .spawn_future(Loop::Snapshot, &timeouts, async move {
-                        let Some(asking) = contained("state snapshot", node, &panics, move || {
-                            handle.save_state(StateUse::Project)
-                        }) else {
-                            return;
-                        };
+                        let asking = handle.save_state(StateUse::Project);
                         // Bounded as every call is: a plugin that never answers ends the
                         // snapshot at its deadline, freeing the token.
                         let state =
