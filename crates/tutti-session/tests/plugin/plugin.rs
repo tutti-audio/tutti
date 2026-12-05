@@ -15,6 +15,7 @@
 
 use crate::bounced::bounced;
 use crate::loading::{Block as _, OpenFrom as _, OpenPlugin as _, Spec};
+use crate::probe::{PROBE, declare_probe, probe_on_main};
 use crate::support;
 use tutti_fixtures::block_on;
 use tutti_plugin_db::Hosting;
@@ -78,32 +79,6 @@ fn session_built(
         .max_block(MaxBlock::of(Samples::new(BLOCK)))
         .build()
         .expect("an offline session builds")
-}
-
-/// The key the probe is declared under.
-const PROBE: &str = "probe";
-
-/// Loads the probe into `s` (blocking) and declares it under [`PROBE`] in one
-/// patch with `beside` (a patch declares every key it keeps): the probe's node
-/// and its load, to declare it again. Its events name that key.
-fn declare_probe(
-    s: &mut Session,
-    beside: impl IntoPatch<&'static str, Graph>,
-) -> (Key<AnyPlugin>, LoadedPlugin) {
-    let loaded = s
-        .open_plugin(
-            tutti_fixtures::main_thread(),
-            Spec::new(PluginRef::file(clap_probe())),
-        )
-        .expect("the reference CLAP plugin loads");
-    s.patch((PluginDecl::new(PROBE, loaded.clone()), beside))
-        .expect("declares");
-    (s.plugin_key(&PROBE).expect("declared"), loaded)
-}
-
-/// The probe's wire to the main output.
-fn probe_on_main() -> impl IntoPatch<&'static str, Graph> {
-    Mention::new(PROBE).connect(MainOutput)
 }
 
 /// A constant silence declared under `"dc"` and wired to the main output.

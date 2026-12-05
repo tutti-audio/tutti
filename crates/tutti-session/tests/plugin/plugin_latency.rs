@@ -7,7 +7,7 @@
 //! every test here fails, naming that command. They must fail rather than
 //! skip.
 
-use crate::loading::{OpenPlugin as _, Spec};
+use crate::probe::{PROBE, declare_probe, open_probe, probe_on_main};
 use crate::support;
 use tutti_session::ToMemory;
 
@@ -19,8 +19,7 @@ use tutti_buffers::ChannelLayout;
 use tutti_engine::{ManualStreamDriver, OutputSpec};
 use tutti_plugin_types::PluginRef;
 use tutti_session::{
-    Bounce, BounceLatency, BounceTail, ExportClock, MainOutput, Mention, PHASES, PhaseCx,
-    PluginDecl, Range, Session, SessionEvent, WireStart,
+    Bounce, BounceLatency, BounceTail, ExportClock, PHASES, PhaseCx, Range, Session, SessionEvent,
 };
 use tutti_session::{PluginChange, PluginEvent};
 use tutti_units::{SampleRate, Samples};
@@ -44,38 +43,10 @@ fn offline() -> Session {
         .expect("an offline session builds")
 }
 
-/// The key the probe is declared under.
-const PROBE: &str = "probe";
-
-/// A load of the reference plugin, left for the caller to declare.
-fn load_probe<C: tutti_session::Clock<Float = f32>>(
-    s: &Session<&'static str, C>,
-) -> tutti_session::LoadedPlugin {
-    s.open_plugin(
-        tutti_fixtures::main_thread(),
-        Spec::new(PluginRef::file(clap_probe())),
-    )
-    .expect("the reference CLAP plugin loads")
-}
-
-/// `loaded` declared under [`PROBE`] and wired to the main output: its key.
-fn declare_on_outputs<C: tutti_session::Clock<Float = f32>>(
-    s: &mut Session<&'static str, C>,
-    loaded: tutti_session::LoadedPlugin,
-) -> tutti_session::Key<tutti_session::AnyPlugin> {
-    s.patch((
-        PluginDecl::new(PROBE, loaded),
-        Mention::new(PROBE).connect(MainOutput),
-    ))
-    .expect("declares");
-    let node = s.plugin_key(&PROBE).expect("declared");
+fn add_probe_on_outputs(s: &mut Session) -> tutti_session::Key<tutti_session::AnyPlugin> {
+    let (node, _) = declare_probe(s, probe_on_main());
     let _ = s.update();
     node
-}
-
-fn add_probe_on_outputs(s: &mut Session) -> tutti_session::Key<tutti_session::AnyPlugin> {
-    let loaded = load_probe(s);
-    declare_on_outputs(s, loaded)
 }
 
 /// The latency the session's node facts read for the node declared under [`PROBE`].
@@ -269,8 +240,8 @@ fn a_swapped_in_plugins_latency_is_the_incoming_ones() {
             .expect("the plugin announced its latency");
     }
     let mut s = offline();
-    let loaded = load_probe(&s);
-    let node = declare_on_outputs(&mut s, loaded);
+    let (node, _) = declare_probe(&mut s, probe_on_main());
+    let _ = s.update();
     // The plugin's controls are read off the node's view.
     told(
         s.plugin_view(node).expect("hosted").handle(),
@@ -280,7 +251,7 @@ fn a_swapped_in_plugins_latency_is_the_incoming_ones() {
     let outgoing_latency = node_latency(&s);
     assert_eq!(outgoing_latency, Samples::new(OWN + OFFLINE_EXTRA + BLOCK));
 
-    let incoming = load_probe(&s);
+    let incoming = open_probe(&s);
     s.swap_plugin(node, incoming, tutti_fixtures::main_thread())
         .expect("the swap is accepted");
     let _ = s.update();
@@ -332,8 +303,8 @@ fn a_restart_to_another_callback_size_re_declares_a_plugins_latency() {
         .build_device_on(spec(512), driver)
         .expect("builds with no device");
 
-    let loaded = load_probe(&s);
-    declare_on_outputs(&mut s, loaded);
+    let _ = declare_probe(&mut s, probe_on_main());
+    let _ = s.update();
     let _ = stream
         .render_block(Samples::new(512))
         .expect("the stream is open");
@@ -374,8 +345,8 @@ fn a_clock_switch_re_declares_a_plugins_latency_and_keeps_its_handle() {
         .system_clock()
         .build()
         .expect("builds");
-    let loaded = load_probe(&s);
-    let node = declare_on_outputs(&mut s, loaded);
+    let (node, _) = declare_probe(&mut s, probe_on_main());
+    let _ = s.update();
     tutti_fixtures::wait_until(
         "the node's latency to be the plugin's and one timer block",
         tutti_fixtures::HANG_GUARD,
