@@ -15,7 +15,7 @@ use tutti_buffers::MAX_CHANNELS;
 use tutti_graph::{Cx, Fade, ForkByClone, Io, Node, Prepare, Shape, Status};
 use tutti_nodes::testing::{Const, Osc};
 use tutti_session::{
-    KeyError, MainOutput, Mention, NodeDecl, ReplaceRefused, Session, SessionEvent, WireStart as _,
+    MainOutput, Mention, NodeDecl, ReplaceRefused, Session, SessionEvent, WireStart as _,
     main_output_width,
 };
 use tutti_units::{Drive, Hz, Real, SampleRate, Samples};
@@ -986,10 +986,14 @@ fn the_graph_reads_whether_a_streamed_row_holds_its_reader() {
         >::default())
         .unwrap();
     assert_eq!(removed.removed, ["pool"]);
-    assert_eq!(hold(&s, 1), Err(KeyError::Undeclared("pool")), "removed");
+    assert_eq!(
+        hold(&s, 1),
+        Err(tutti_session::KeyError::Undeclared("pool")),
+        "removed"
+    );
     assert_eq!(
         s.pool_drops::<VoicePoolConfig<f32>>(&"pool").err(),
-        Some(KeyError::Undeclared("pool")),
+        Some(tutti_session::KeyError::Undeclared("pool")),
         "removed"
     );
 }

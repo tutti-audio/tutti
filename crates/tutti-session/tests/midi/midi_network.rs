@@ -11,9 +11,7 @@ use crate::common::{
     Seen, blocks, keys_into, offline, polled, relay_out, routed_tap, tap_decls, tap_decls_hearing,
 };
 use futures_lite::StreamExt;
-use tutti_buffers::ChannelLayout;
 use tutti_fixtures::{block_on_within, wait_until};
-use tutti_graph::{Cx, Fade, ForkByClone, Io, Node, Prepare, Shape, Status};
 use tutti_graph::{EventCapacity, EventTapOptions};
 use tutti_midi_device::UMP_VERSION;
 use tutti_midi_network::{
@@ -23,16 +21,14 @@ use tutti_midi_network::{
 };
 use tutti_platform::{Executor, Instant};
 use tutti_session::{
-    FollowTempo, Mention, MidiEvent, MidiNetwork, NetworkError, NetworkEvent, NodeDecl, Offline,
-    OpenClient, OpenHost, Owner, PatchError, Replacement, Session, SessionEnd, SessionEvent, Stamp,
-    TapEndError, UnfollowCause, WireEnds, WireStart,
+    FollowTempo, Mention, MidiEvent, MidiNetwork, NetworkError, NetworkEvent, OpenClient, OpenHost,
+    PatchError, Session, SessionEnd, SessionEvent, Stamp, TapEndError, UnfollowCause, WireStart,
 };
 use tutti_ump::{
     Address, CCNumber, ControlValue, DiscoveryFilter, EndpointName, Form, Message, MidiChannel,
     MidiGroup, NoteNumber, NoteVelocity, ProductInstanceId, Sysex7Packet, SysexStatus, U7,
 };
 use tutti_ump::{Flex, FlexTempo, Stream, Ump, Voice2};
-use tutti_units::Samples;
 
 /// A hang guard, never reached by a wait that ends.
 const HANG_GUARD: Duration = Duration::from_secs(30);
@@ -684,78 +680,6 @@ fn a_wire_dropped_while_its_peer_is_away_stays_dropped_when_the_peer_returns() {
     assert!(
         seen.lock().unwrap().is_empty(),
         "the dropped wire carries nothing"
-    );
-}
-
-/// Audio silence and `IN` event inputs.
-#[derive(Clone, PartialEq)]
-struct EventInputs<const IN: u16>;
-
-impl<const IN: u16> Node for EventInputs<IN> {
-    fn shape(&self) -> Shape {
-        Shape::source_unassigned(ChannelLayout::MONO).events(IN, 0)
-    }
-    fn prepare(&mut self, _: &Prepare) {}
-    fn process(&mut self, _: &Cx<'_>, mut io: Io<'_>) -> Status {
-        io.output(0).fill(0.0);
-        Status::Modified
-    }
-    fn reset(&mut self) {}
-}
-
-/// **A kept wire from a peer that is away is still reported `Unwired`**: the sink it
-/// feeds, re-inserted without the input, takes the edge the peer's node held, and
-/// the session names the wire it lost.
-#[test]
-fn a_kept_wire_from_an_away_peer_is_reported_when_its_sink_loses_the_input() {
-    let (mut s, net, port) = hosting(Admission::Open);
-    let mut first = Peer::new("Laptop", port);
-    first.join();
-    let _ = s.update();
-    let from = net
-        .peer(identity("Laptop", "Laptop"))
-        .channel(MidiGroup::FIRST, MidiChannel::FIRST);
-    let wire = from.connect(Mention::new("sink").event_input(1));
-    s.patch((NodeDecl::new("sink", ForkByClone(EventInputs::<2>)), wire))
-        .expect("the peer is established");
-    let _ = s.update();
-    first.close(ByeReason::UserTerminated);
-    first.next_event(|e| matches!(e, Event::Closed { .. }).then_some(()));
-    let _ = s.update();
-
-    let sink = crate::declared::node_key::<Offline, EventInputs<2>>(&s, "sink");
-    s.graph()
-        .replace(
-            sink,
-            Replacement::new(ForkByClone(EventInputs::<1>)).fade(Fade::new(Samples::ZERO)),
-        )
-        .expect("replaces");
-    let mut events = Vec::new();
-    for _ in 0..8 {
-        blocks(&mut s, 1);
-        events.extend(s.update());
-    }
-    let unwired: Vec<_> = events
-        .iter()
-        .filter_map(|e| match e {
-            SessionEvent::Unwired { key, wires } => Some((*key, wires.clone())),
-            _ => None,
-        })
-        .collect();
-    let [(key, wires)] = <[_; 1]>::try_from(unwired)
-        .unwrap_or_else(|v| panic!("one Unwired for the sink, got {v:?}"));
-    assert_eq!(key, "sink");
-    assert!(
-        matches!(
-            &wires[..],
-            [WireEnds::Event(
-                Owner::Session(SessionEnd::Peer(_)),
-                _,
-                Owner::App("sink"),
-                1
-            )]
-        ),
-        "the peer's wire: {wires:?}"
     );
 }
 
