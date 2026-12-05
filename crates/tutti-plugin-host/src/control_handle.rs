@@ -17,6 +17,7 @@ use dpi::Size;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tutti_plugin_ipc::IpcController;
+use tutti_plugin_types::InstanceId;
 use tutti_plugin_types::{
     Answer, AutomationMode, AutomationModeError, EditOutcome, EditorCapabilities, EditorError,
     EditorSize, Features, OwnBypass, ParamAskError, ParamEdit, ParamRole, ParamWriteError,
@@ -36,23 +37,6 @@ use tutti_plugin_types::{PluginInvalidation, PluginRefresh, TransportRequest};
 use tutti_rt::PushError;
 use tutti_units::Normalized;
 use tutti_units::ParamId;
-
-/// Which plugin instance a [`PluginHandle`] reaches ([`PluginHandle::instance`]):
-/// one created plugin. A handle and its clones share it; a crash recovery, a
-/// reload or a replace loads the plugin again and gets a handle of a new
-/// instance, so ids from before differ from ids after.
-///
-/// It keeps nothing of the plugin alive, so any thread may hold and drop it.
-#[derive(Clone, Debug)]
-pub struct InstanceId(std::sync::Weak<()>);
-
-impl PartialEq for InstanceId {
-    fn eq(&self, other: &Self) -> bool {
-        std::sync::Weak::ptr_eq(&self.0, &other.0)
-    }
-}
-
-impl Eq for InstanceId {}
 
 /// Whether a plugin is still answering — [`PluginHandle::status`].
 ///
@@ -234,7 +218,7 @@ pub struct PluginHandle {
     editor_open: Arc<AtomicBool>,
     /// The plugin instance this handle reaches: made with the handle, shared by
     /// every clone.
-    instance: Arc<()>,
+    instance: InstanceId,
 }
 
 impl std::fmt::Debug for PluginHandle {
@@ -304,7 +288,7 @@ impl PluginHandle {
             // No subprocess to name unless `with_server_pid` says so.
             server_pid: None,
             editor_open: Arc::new(AtomicBool::new(false)),
-            instance: Arc::new(()),
+            instance: InstanceId::next(),
         }
     }
 
@@ -869,7 +853,7 @@ impl PluginHandle {
     /// again.
     #[must_use]
     pub fn instance(&self) -> InstanceId {
-        InstanceId(Arc::downgrade(&self.instance))
+        self.instance
     }
 
     /// Whether an editor opened through this handle (or a clone of it) is open:
