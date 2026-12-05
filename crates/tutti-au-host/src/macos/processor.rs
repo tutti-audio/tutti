@@ -273,7 +273,8 @@ struct MidiDelivery {
     list: EventList,
     /// The SysEx messages the block's packets completed on the legacy path, each
     /// with the frame of its last packet, in order: `sent` of them have gone to
-    /// the unit. Empty on a unit that is sent UMP.
+    /// the unit. Empty on a unit that is sent UMP. A block carries at most
+    /// `MIDI_STACK_CAPACITY` events and each message ends on one, so it never fills.
     sysex_done: Box<RtVec<(usize, SysexRef), MIDI_STACK_CAPACITY>>,
     sysex_sent: usize,
     groups_dropped: u64,
@@ -569,11 +570,10 @@ impl AuProcessor {
             // System, stream and utility messages have no AUv2 delivery; the
             // assembler passes them by.
             if let SysexStep::Complete(message) = self.sysex.push(ev) {
-                // Past the list (a block with more messages than events the
-                // node's intake holds): sent at once, never lost.
-                if !self.midi.sysex_done.push((at.index(), message)) {
-                    self.send_sysex(message);
-                }
+                // A message ends on one input event and a block holds at most
+                // MIDI_STACK_CAPACITY of them, so the list has room.
+                let pushed = self.midi.sysex_done.push((at.index(), message));
+                debug_assert!(pushed, "more SysEx messages than input events");
             }
         }
     }
@@ -1227,6 +1227,29 @@ mod tests {
         processor.midi.wire = Some(Wire::Midi2);
         processor.assemble_sysex(&events);
         assert_eq!(processor.next_cut(0, 64), 64, "UMP is not cut");
+    }
+
+    /// **`send_midi` sends each completed SysEx message once, in order**: the
+    /// message completing at frame 0 and the one at frame 10 are both handed to
+    /// the unit by a single call, and a second call does not send them again.
+    #[test]
+    fn send_midi_sends_each_sysex_once_in_order() {
+        let (mut processor, _controller) = delay();
+        let events = [sysex_at(0), sysex_at(10)];
+        processor.send_midi(&events);
+        let frames: Vec<usize> = processor
+            .midi
+            .sysex_done
+            .as_slice()
+            .iter()
+            .map(|&(frame, _)| frame)
+            .collect();
+        assert_eq!(frames, [0, 10]);
+        assert_eq!(processor.midi.sysex_sent, 2);
+
+        processor.send_midi(&[]);
+        assert_eq!(processor.midi.sysex_sent, 0, "a block with none sends none");
+        assert!(processor.midi.sysex_done.as_slice().is_empty());
     }
 
     /// **Each stretch of a cut block is told the transport advanced to its first
