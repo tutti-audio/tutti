@@ -2209,6 +2209,10 @@ where
     /// has no events waiting. A `VoicePool` forks
     /// with the voices of its table.
     ///
+    /// **The bounce renders the base tempo and meter**, the maps the app set, so
+    /// the live steps of a follow mode ([`Midi::follow_tempo`](crate::Midi::follow_tempo))
+    /// are not in it.
+    ///
     /// **No `update` is needed first.** The fork is the graph's spec as it
     /// stands at this call, so an insert, a wire or a mode set since the last
     /// [`update`](Self::update) is in it, committed or not (the live executor
