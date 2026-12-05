@@ -703,6 +703,7 @@ fn a_plugin_with_no_event_bus_takes_no_events_and_counts_them() {
     let note = [(Offset::ZERO, midi::note_on(MidiChannel::FIRST, 60, 0x8000))];
 
     let mut bare = Stager::without_buses();
+    bare.count_unheld(&midi_only(&note), Window::default());
     assert!(bare.stage(&list, &midi_only(&note), Window::default()));
     assert_eq!(len(&list), 0);
     assert_eq!(bare.groups_dropped(), 1);
@@ -885,9 +886,8 @@ fn a_negative_or_late_note_expression_is_counted_once_and_staged_by_no_piece() {
     assert_eq!(stager.groups_dropped(), 2);
 }
 
-/// **A plugin with no event bus counts each event once**: the pieces count what
-/// they hold as unrouted and the block what none holds, so an event is never
-/// counted by both.
+/// **A plugin with no event bus counts each event once**: the block counts
+/// every event, and no piece counts again.
 #[test]
 fn a_busless_stager_counts_an_event_once_whatever_the_cut() {
     let src = InputEvents {
@@ -900,11 +900,10 @@ fn a_busless_stager_counts_an_event_once_whatever_the_cut() {
     assert_eq!(stager.groups_dropped(), 4);
 }
 
-/// **A plugin with no event bus counts what no piece holds once per block,
-/// whether or not the pieces after a failing one run**: piece 0's list is held
-/// by a plugin thread, so it stages nothing and the block fails before piece 1;
-/// the two events at frames the block does not have are counted by the block,
-/// once, and the event piece 1 would have held is not counted.
+/// **A plugin with no event bus counts every event once per block, whether or
+/// not the pieces after a failing one run**: piece 0's list is held by a plugin
+/// thread, so it stages nothing and the block fails before piece 1; the block
+/// has counted all four events, including the one piece 1 would have held.
 #[test]
 fn a_busless_stager_counts_the_unheld_once_when_a_piece_fails() {
     let src = InputEvents {
@@ -916,5 +915,5 @@ fn a_busless_stager_counts_the_unheld_once_when_a_piece_fails() {
     let list = EventList::input(tutti_fixtures::panic_tally());
     let _plugin_reading = list.hold_as_plugin();
     assert!(!stager.stage(&list, &src, piece(0, 32)));
-    assert_eq!(stager.groups_dropped(), 2);
+    assert_eq!(stager.groups_dropped(), 4);
 }

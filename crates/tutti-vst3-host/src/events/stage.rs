@@ -161,12 +161,18 @@ impl Stager {
         }
     }
 
-    /// Counts the events of `src` that `block` holds none of (a frame past its
-    /// end, or before its start) as dropped, once per block however many calls
-    /// it takes: the block's pieces are windows of it, so no call is handed
-    /// them (see [`groups_dropped`](Self::groups_dropped)).
+    /// Counts the events of `src` no call is handed as dropped, once per block
+    /// however many calls it takes or whether they all run: for a plugin with
+    /// no event input bus every event, otherwise those `block` holds none of (a
+    /// frame past its end, or before its start); the block's pieces are
+    /// windows of it (see [`groups_dropped`](Self::groups_dropped)).
     pub(crate) fn count_unheld(&mut self, src: &InputEvents<'_>, block: Window) {
-        self.unrouted += (src.len() - src.count_in(block)) as u64;
+        let held = if self.encoder.is_some() {
+            src.count_in(block)
+        } else {
+            0
+        };
+        self.unrouted += (src.len() - held) as u64;
     }
 
     /// Stages the events of `src` that `window` holds into `list`, replacing the
@@ -198,7 +204,6 @@ impl Stager {
             return false;
         };
         if self.encoder.is_none() {
-            self.unrouted += src.count_in(window) as u64;
             stage.finish();
             return true;
         }
