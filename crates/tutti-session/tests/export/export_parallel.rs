@@ -1,5 +1,5 @@
 //! An export on a worker pool renders bit for bit what the one-participant export
-//! does (doc 013, "The parallel executor").
+//! does.
 //!
 //! The graph is a fan-out: eight independent branches (each a sine of its own
 //! frequency with its own phase, Heavy because they declare no cost) summed in

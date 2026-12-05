@@ -4,28 +4,26 @@
 //! freshly-mapped region of zeros and one the peer just filled are byte-identical
 //! to the reader. The evidence goes *in the shared region*, beside the data it
 //! describes: a per-slot sequence number the writer stamps after the last sample
-//! and the reader checks before the first. That Release/Acquire pair is what
-//! justifies [`SharedMapping`]'s `unsafe impl Sync`.
+//! and the reader checks before the first. [`BlockSeq`]'s fences, the release
+//! fence before the busy mark and the publish, and the acquire fence before the
+//! recheck, are what make a copy between two matching loads one block.
 //!
-//! [`SharedMapping`]: crate::SharedMapping
+//! The header's atomics each have one size on both sides: the sequences and the
+//! setup word `u64`, the version and the slot count `u32`. The sample regions
+//! below it are disjoint from it and have their own width (the mapping module's
+//! soundness condition).
 //!
 //! # The ordering
 //!
-//! A slot is a seqlock. The writer [`begin`](SlabHeader::begin)s it (stores
-//! `BUSY`, then a [`Release`](Ordering::Release) fence), `memcpy`s every
-//! channel, then [`publish`](SlabHeader::publish)es `seq` with
-//! [`Release`](Ordering::Release). The reader loads `seq` with
-//! [`Acquire`](Ordering::Acquire), `memcpy`s out only if it matches, then
-//! [`recheck`](SlabHeader::recheck)s: an [`Acquire`](Ordering::Acquire) fence
-//! and a second load, which must still name `seq`. Without the busy mark a
-//! reader that started on block N accepts half of N and half of N+2 when the
-//! writer reuses the slot; without the fence the copy's loads may be satisfied
-//! after the recheck on a weakly ordered CPU. The header's atomics are `loom`'s
-//! under `--cfg loom`, and the `loom_model` module below runs `begin`,
-//! `publish`, `sequence`, `recheck`, `initialize` and `validate` under every
-//! interleaving and reordering the memory model permits between threads; it
-//! does not cover a reader in another process or a creator that crashed
-//! mid-initialize.
+//! A slot is a sequence lock, [`BlockSeq`]'s: the writer [`begin`](SlabHeader::begin)s
+//! it, copies every channel into the data region with relaxed atomic stores, then
+//! [`publish`](SlabHeader::publish)es `seq`. The reader loads `seq`
+//! ([`sequence`](SlabHeader::sequence)), copies out with relaxed atomic loads only if
+//! it matches, then [`recheck`](SlabHeader::recheck)s that it still names `seq`.
+//! `BlockSeq` states the ordering and its loom models fail when a fence is weakened.
+//! The setup word, the magic, is a [`OneShot`] the creator publishes after the
+//! version and slot count: a peer that gets it sees both. Neither model covers a
+//! reader in another process or a creator that crashed mid-initialize.
 //!
 //! # Sequence numbers, not a "newest" index
 //!
@@ -38,6 +36,7 @@
 use crate::SlabError;
 use std::mem::{align_of, offset_of, size_of};
 use std::ops::{Deref, DerefMut};
+use tutti_rt::{BlockSeq, OneShot};
 
 /// A value on its own cache line: aligned to 128 bytes, the larger of the line
 /// sizes the targets use (64 on x86-64, whose adjacent-line prefetcher pulls
@@ -59,16 +58,7 @@ impl<T> DerefMut for CachePadded<T> {
     }
 }
 
-/// The header's atomics: `std`'s, and `loom`'s under `--cfg loom`, so the model
-/// in `loom_model` runs this code. The mapped layout is the `std` one.
-mod sync {
-    #[cfg(loom)]
-    pub(super) use loom::sync::atomic::{AtomicU32, AtomicU64, Ordering, fence};
-    #[cfg(not(loom))]
-    pub(super) use std::sync::atomic::{AtomicU32, AtomicU64, Ordering, fence};
-}
-
-use sync::{AtomicU32, AtomicU64, Ordering, fence};
+use std::sync::atomic::{AtomicU32, Ordering};
 
 /// Identifies a tutti audio slab. Checked by the opening side before it trusts
 /// a single byte of the mapping.
@@ -81,10 +71,6 @@ pub(crate) const SLAB_MAGIC: u64 = u64::from_le_bytes(*b"TTI_SLAB");
 /// check is nearly free and the failure it prevents (mapping a wrong-shaped
 /// region and reading it as audio) is not.
 pub(crate) const HEADER_VERSION: u32 = 2;
-
-/// The sequence a slot carries while its writer is rewriting it. Real
-/// sequences start at 1 and never reach it, so no reader asks for it.
-pub(crate) const BUSY: u64 = u64::MAX;
 
 /// The number of blocks the shared-memory ring holds.
 ///
@@ -104,7 +90,7 @@ pub const RING_SLOTS: usize = 2;
 #[derive(Debug)]
 #[repr(C)]
 struct Control {
-    magic: AtomicU64,
+    magic: OneShot,
     header_version: AtomicU32,
     slots: AtomicU32,
 }
@@ -122,16 +108,17 @@ struct Control {
 pub struct SlabHeader {
     control: CachePadded<Control>,
     /// Written by the host, read by the server.
-    input_seq: CachePadded<[AtomicU64; RING_SLOTS]>,
+    input_seq: CachePadded<[BlockSeq; RING_SLOTS]>,
     /// Written by the server, read by the host.
-    output_seq: CachePadded<[AtomicU64; RING_SLOTS]>,
+    output_seq: CachePadded<[BlockSeq; RING_SLOTS]>,
 }
 
 // Each writer's sequence array must sit on its own cache line.
 //
 // This is a *performance* property, not a correctness one — false sharing makes
-// the atomics slower, never wrong; correctness rests entirely on the
-// Release/Acquire pair. But the cost is real and lands in the worst possible
+// the atomics slower, never wrong; correctness rests entirely on `BlockSeq`'s
+// fences (the release fence before `begin`'s mark and the publish, the acquire
+// fence before `recheck`). But the cost is real and lands in the worst possible
 // place: the host stores `input_seq` and the server stores `output_seq` every
 // block, every block, from different processes on different cores.
 // Sharing a line would ping-pong it between caches on the audio thread's
@@ -145,18 +132,20 @@ pub struct SlabHeader {
 // The assertions check *properties* (each region is line-aligned) rather than an
 // absolute `size_of`: they state the invariant instead of a number that happens
 // to satisfy it today.
-const _: () = assert!(align_of::<CachePadded<[AtomicU64; RING_SLOTS]>>() >= 64);
+const _: () = assert!(size_of::<BlockSeq>() == size_of::<u64>());
+const _: () = assert!(size_of::<OneShot>() == size_of::<u64>());
+const _: () = assert!(align_of::<CachePadded<[BlockSeq; RING_SLOTS]>>() >= 64);
 const _: () = assert!(
-    offset_of!(SlabHeader, input_seq) % align_of::<CachePadded<[AtomicU64; RING_SLOTS]>>() == 0
+    offset_of!(SlabHeader, input_seq) % align_of::<CachePadded<[BlockSeq; RING_SLOTS]>>() == 0
 );
 const _: () = assert!(
-    offset_of!(SlabHeader, output_seq) % align_of::<CachePadded<[AtomicU64; RING_SLOTS]>>() == 0
+    offset_of!(SlabHeader, output_seq) % align_of::<CachePadded<[BlockSeq; RING_SLOTS]>>() == 0
 );
 // The two arrays must not land on the same line even if the padding were
 // misconfigured — this is the invariant the whole block above exists to secure.
 const _: () = assert!(
     offset_of!(SlabHeader, output_seq) - offset_of!(SlabHeader, input_seq)
-        >= align_of::<CachePadded<[AtomicU64; RING_SLOTS]>>()
+        >= align_of::<CachePadded<[BlockSeq; RING_SLOTS]>>()
 );
 
 /// Bytes reserved for the header at the start of every slab. The audio regions
@@ -175,28 +164,21 @@ pub enum Direction {
 }
 
 impl SlabHeader {
-    /// A header of zeros in ordinary memory: the state a fresh mapping is in. A
-    /// `loom` atomic is not a bit pattern, so a model builds its header here.
-    #[cfg(loom)]
-    pub fn zeroed() -> Self {
-        Self {
-            control: CachePadded(Control {
-                magic: AtomicU64::new(0),
-                header_version: AtomicU32::new(0),
-                slots: AtomicU32::new(0),
-            }),
-            input_seq: CachePadded(std::array::from_fn(|_| AtomicU64::new(0))),
-            output_seq: CachePadded(std::array::from_fn(|_| AtomicU64::new(0))),
-        }
-    }
-
     /// Stamp a newly created slab. Called only by the creating side, before the
     /// peer has been told the slab exists.
     ///
-    /// The magic is stored **last**, with `Release`, so it doubles as the
-    /// publication point for the rest of the header: a peer that observes the
-    /// magic with `Acquire` (see [`validate`](Self::validate)) is guaranteed to
-    /// see the version and slot count that were written before it.
+    /// The magic is published **last**, so it doubles as the publication point
+    /// for the rest of the header: a peer that gets the magic (see
+    /// [`validate`](Self::validate)) sees the version and slot count that were
+    /// written before it.
+    ///
+    /// This does not write the sequences: a freshly created mapping reads zero,
+    /// so every slot starts as "nothing published". On Linux the memory is a new
+    /// `memfd` the kernel zero-fills; on macOS a POSIX shared memory object
+    /// sized by `ftruncate`, whose new pages read zero; on Windows a new file the
+    /// system extends with zeros. The creator is the only caller and runs it
+    /// before the peer holds the handle; a re-attached mapping (an opener) never
+    /// calls it and reads what the creator left, sequences included.
     pub(crate) fn initialize(&self) {
         self.control
             .header_version
@@ -204,19 +186,14 @@ impl SlabHeader {
         self.control
             .slots
             .store(RING_SLOTS as u32, Ordering::Relaxed);
-        for seq in self.input_seq.iter().chain(self.output_seq.iter()) {
-            seq.store(0, Ordering::Relaxed);
-        }
-        self.control.magic.store(SLAB_MAGIC, Ordering::Release);
+        self.control.magic.publish(SLAB_MAGIC);
     }
 
     /// Check that this mapping is a tutti slab of a recognized shape.
     ///
-    /// `Acquire` on the magic pairs with the `Release` in
+    /// The magic's [`OneShot::get`] pairs with the publish in
     /// [`initialize`](Self::initialize); the two `Relaxed` loads after it are
-    /// correct precisely *because* of that pairing — the acquire already
-    /// establishes happens-before with everything the creator wrote first, so
-    /// re-synchronizing on each field would be redundant.
+    /// correct precisely *because* of that pairing.
     ///
     /// # Errors
     ///
@@ -224,7 +201,7 @@ impl SlabHeader {
     /// [`SlabError::BadSlots`] when the magic, the header version or the slot
     /// count is not this build's.
     pub(crate) fn validate(&self) -> Result<(), SlabError> {
-        let magic = self.control.magic.load(Ordering::Acquire);
+        let magic = self.control.magic.get().unwrap_or(0);
         if magic != SLAB_MAGIC {
             return Err(SlabError::BadMagic {
                 found: magic,
@@ -248,28 +225,26 @@ impl SlabHeader {
         Ok(())
     }
 
-    fn array(&self, direction: Direction) -> &[AtomicU64; RING_SLOTS] {
+    fn block(&self, direction: Direction, slot: usize) -> &BlockSeq {
         match direction {
-            Direction::Input => &self.input_seq,
-            Direction::Output => &self.output_seq,
+            Direction::Input => &self.input_seq[slot],
+            Direction::Output => &self.output_seq[slot],
         }
     }
 
     /// Marks `slot` as being rewritten, in `direction`: until the next
-    /// [`publish`](Self::publish) no reader accepts it.
+    /// [`publish`](Self::publish) no reader accepts it. [`BlockSeq::begin`].
     ///
     /// Call before the first sample write of a block. A block is published once
     /// per slot, ever: republishing the same sequence into a slot is an ABA,
-    /// and a reader that copied the first would accept the second's samples. The `Release` fence
-    /// keeps the sample writes after the mark, so a reader that copies any of
-    /// them sees `BUSY` (or a later block) at its [`recheck`](Self::recheck).
+    /// and a reader that copied the first would accept the second's samples.
     #[inline]
     pub fn begin(&self, direction: Direction, slot: usize) {
-        self.array(direction)[slot].store(BUSY, Ordering::Relaxed);
-        fence(Ordering::Release);
+        self.block(direction, slot).begin();
     }
 
     /// Announce that `slot` now holds block `seq`, in `direction`.
+    /// [`BlockSeq::publish`].
     ///
     /// **Call this exactly once, after [`begin`](Self::begin) and the last
     /// channel's samples are in place.** Publishing per-channel would let a reader observe a slot marked
@@ -277,37 +252,30 @@ impl SlabHeader {
     /// half this block and half the previous one, which is worse than silence
     /// because it sounds almost right.
     ///
-    /// `Release` is what makes the preceding sample writes visible to a reader
-    /// that acquires this same location. It is the entire safety argument for
-    /// the region below; see the module docs.
+    /// # Panics
+    ///
+    /// When `seq` is 0 or `u64::MAX`, which no block carries.
     #[inline]
     pub fn publish(&self, direction: Direction, slot: usize, seq: u64) {
-        self.array(direction)[slot].store(seq, Ordering::Release);
+        self.block(direction, slot).publish(seq);
     }
 
     /// The block currently published in `slot`, or 0 if nothing is: nothing
-    /// ever was, or the writer is rewriting it (`BUSY` reads as 0, so a
-    /// peer-supplied sequence of `u64::MAX` cannot match a slot mid-write).
+    /// ever was, or the writer is rewriting it (so a peer-supplied sequence of
+    /// `u64::MAX` cannot match a slot mid-write). [`BlockSeq::sequence`].
     ///
-    /// `Acquire` pairs with [`publish`](Self::publish)'s `Release`: once this
-    /// returns the expected sequence, every sample write that preceded that
-    /// publish is visible to this thread. Reading the samples before this load,
-    /// or loading `Relaxed`, would defeat the ordering entirely.
+    /// Once this returns the expected sequence, every sample write that
+    /// preceded that publish is visible to this thread.
     #[inline]
     pub fn sequence(&self, direction: Direction, slot: usize) -> u64 {
-        match self.array(direction)[slot].load(Ordering::Acquire) {
-            BUSY => 0,
-            seq => seq,
-        }
+        self.block(direction, slot).sequence()
     }
 
     /// Whether `slot` still holds block `seq` after the reader copied its
-    /// samples: an `Acquire` fence, so the copy's loads are ordered before the
-    /// second load of the sequence, then that load.
+    /// samples. [`BlockSeq::recheck`].
     #[inline]
     pub fn recheck(&self, direction: Direction, slot: usize, seq: u64) -> bool {
-        fence(Ordering::Acquire);
-        self.array(direction)[slot].load(Ordering::Relaxed) == seq
+        self.block(direction, slot).recheck(seq)
     }
 }
 
@@ -322,9 +290,10 @@ pub fn slot_for(seq: u64) -> usize {
     (seq % RING_SLOTS as u64) as usize
 }
 
-#[cfg(all(test, not(loom)))]
+#[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::AtomicU64;
 
     /// Build a zeroed header in ordinary memory. Real slabs live in an mmap, but
     /// the header's logic is address-agnostic and a `Box` exercises it without a
@@ -377,7 +346,7 @@ mod tests {
     fn corrupt_magic_is_rejected() {
         let h = header();
         h.initialize();
-        h.control.magic.store(0xDEAD_BEEF, Ordering::Release);
+        h.control.magic.publish(0xDEAD_BEEF);
         let err = h.validate().unwrap_err();
         assert!(
             matches!(
@@ -479,21 +448,20 @@ mod tests {
     /// Two threads run the real seqlock against a real header: the writer laps
     /// the two slots freely, the reader takes whatever block a slot holds, and
     /// every accepted read has both of its words from one block. The ordering
-    /// itself is `loom_model`'s; this catches a protocol that tears under real
+    /// itself is `BlockSeq`'s loom models; this catches a protocol that tears under real
     /// preemption.
     #[test]
     fn a_free_running_writer_never_shows_a_reader_a_torn_block() {
         use std::sync::Arc;
-        use std::sync::atomic::AtomicU64 as StdAtomicU64;
 
         const BLOCKS: u64 = 1_000_000;
         struct Region {
             header: Box<SlabHeader>,
-            data: [[StdAtomicU64; 2]; RING_SLOTS],
+            data: [[AtomicU64; 2]; RING_SLOTS],
         }
         let region = Arc::new(Region {
             header: header(),
-            data: [const { [const { StdAtomicU64::new(0) }; 2] }; RING_SLOTS],
+            data: [const { [const { AtomicU64::new(0) }; 2] }; RING_SLOTS],
         });
         region.header.initialize();
 
@@ -540,142 +508,5 @@ mod tests {
             0,
             "audio regions start right after the header and must stay aligned"
         );
-    }
-}
-
-/// Loom models of the block ring's Release/Acquire pair and the setup magic's,
-/// run against this file's code under `--cfg loom`.
-#[cfg(all(test, loom))]
-mod loom_model {
-    use super::{Direction, RING_SLOTS, SlabHeader, slot_for};
-    use loom::sync::Arc;
-    use loom::sync::atomic::{AtomicU64, Ordering};
-    use loom::thread;
-
-    /// A header and the words standing for the samples it guards: two per slot,
-    /// written `Relaxed` between `begin` and `publish` and read `Relaxed`
-    /// between the sequence check and the recheck, so all the ordering is the
-    /// header's. Two words, so a read that spans two blocks shows two values.
-    struct Region {
-        header: SlabHeader,
-        data: [[AtomicU64; 2]; RING_SLOTS],
-    }
-
-    impl Region {
-        fn new() -> Arc<Self> {
-            Arc::new(Self {
-                header: SlabHeader::zeroed(),
-                data: std::array::from_fn(|_| [AtomicU64::new(0), AtomicU64::new(0)]),
-            })
-        }
-
-        fn publish(&self, direction: Direction, seq: u64) {
-            let slot = slot_for(seq);
-            self.header.begin(direction, slot);
-            self.data[slot][0].store(seq, Ordering::Relaxed);
-            self.data[slot][1].store(seq, Ordering::Relaxed);
-            self.header.publish(direction, slot, seq);
-        }
-
-        /// The slot's two words when its sequence is `want` before and after
-        /// the copy, `None` when it is not.
-        fn read(&self, direction: Direction, want: u64) -> Option<(u64, u64)> {
-            let slot = slot_for(want);
-            if self.header.sequence(direction, slot) != want {
-                return None;
-            }
-            let words = (
-                self.data[slot][0].load(Ordering::Relaxed),
-                self.data[slot][1].load(Ordering::Relaxed),
-            );
-            self.header.recheck(direction, slot, want).then_some(words)
-        }
-    }
-
-    /// A reader that observes a published sequence number observes the samples
-    /// published before it, in both directions.
-    #[test]
-    fn a_matched_sequence_implies_its_data_is_visible() {
-        for direction in [Direction::Input, Direction::Output] {
-            loom::model(move || {
-                let region = Region::new();
-                let writer = {
-                    let region = Arc::clone(&region);
-                    thread::spawn(move || region.publish(direction, 1))
-                };
-                if let Some(data) = region.read(direction, 1) {
-                    assert_eq!(data, (1, 1), "the sequence was visible without its samples");
-                }
-                writer.join().expect("writer thread");
-            });
-        }
-    }
-
-    /// Two blocks in the two slots: a reader asking for block N is never satisfied
-    /// by another block's samples, and a block is never seen before the previous
-    /// one's publish landed in its own slot.
-    #[test]
-    fn a_slot_reused_by_a_later_block_is_not_mistaken_for_an_earlier_one() {
-        loom::model(|| {
-            let region = Region::new();
-            let writer = {
-                let region = Arc::clone(&region);
-                thread::spawn(move || {
-                    region.publish(Direction::Output, 1);
-                    region.publish(Direction::Output, 2);
-                })
-            };
-            for want in 1..=2u64 {
-                if let Some(data) = region.read(Direction::Output, want) {
-                    assert_eq!(data, (want, want), "a read of block {want} got {data:?}");
-                }
-            }
-            writer.join().expect("writer thread");
-        });
-    }
-
-    /// The writer laps slot 1 (blocks 1 then 3) while a reader copies block 1:
-    /// an accepted read is block 1's two words, never one word of each. Without
-    /// `begin`'s mark or `recheck`'s fence the model finds the torn pair.
-    #[test]
-    fn a_reader_overtaken_by_a_lapping_writer_never_accepts_a_torn_block() {
-        loom::model(|| {
-            let region = Region::new();
-            let writer = {
-                let region = Arc::clone(&region);
-                thread::spawn(move || {
-                    for seq in 1..=3u64 {
-                        region.publish(Direction::Output, seq);
-                    }
-                })
-            };
-            if let Some(words) = region.read(Direction::Output, 1) {
-                assert_eq!(words, (1, 1), "an accepted read of block 1 was torn");
-            }
-            writer.join().expect("writer thread");
-        });
-    }
-
-    /// A peer that acquires the magic sees the rest of the header: `validate` on
-    /// a header being initialized fails only on the magic, never on the version or
-    /// the slot count that `initialize` wrote before it.
-    #[test]
-    fn a_validated_magic_implies_the_rest_of_the_header_is_visible() {
-        loom::model(|| {
-            let header = Arc::new(SlabHeader::zeroed());
-            let creator = {
-                let header = Arc::clone(&header);
-                thread::spawn(move || header.initialize())
-            };
-            if let Err(error) = header.validate() {
-                let error = error.to_string();
-                assert!(
-                    error.contains("not a tutti audio slab"),
-                    "the magic was visible without the header it publishes: {error}"
-                );
-            }
-            creator.join().expect("creator thread");
-            header.validate().expect("an initialized header validates");
-        });
     }
 }

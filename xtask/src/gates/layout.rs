@@ -34,9 +34,9 @@
 //! and `tests.rs` files; `check-no-std` refuses `alloc` but not
 //! `core::sync::atomic`).
 //!
-//! A rule the layers already state is not stated twice: `tutti-units`,
-//! `tutti-plugin-ipc-ffi` and every other layer-0 crate depend on no workspace
-//! crate because nothing sits below layer 0.
+//! A rule the layers already state is not stated twice: the layer-0 crates
+//! (`tutti-platform`, `tutti-derive`) depend on no workspace crate because
+//! nothing sits below layer 0.
 
 use super::lex::{blank, ident_at, is_test_file, line_of, skipped, test_ranges};
 use super::toml::{Kind, Toml, strings};
@@ -50,7 +50,7 @@ const DATA_DIRS: &[&str] = &["testing/conformance"];
 /// Lowest first. A normal or build dependency must land in a strictly lower layer.
 pub(super) const LAYERS: &[&[&str]] = &[
     &["tutti-platform", "tutti-derive"],
-    &["tutti-units", "tutti-plugin-ipc-ffi"],
+    &["tutti-units"],
     &["tutti-music", "tutti-buffers"],
     &["tutti-ump", "tutti-tempo"],
     &[
@@ -65,6 +65,7 @@ pub(super) const LAYERS: &[&[&str]] = &[
     &["tutti-rt", "tutti-midi-device"],
     &[
         "tutti-midi-network",
+        "tutti-plugin-ipc-ffi",
         "tutti-graph",
         "tutti-dsp",
         "tutti-modulation",
@@ -320,6 +321,7 @@ const ONLY: &[(&str, &[&str])] = &[
             "tutti-curve",
             "tutti-tempo",
             "tutti-platform",
+            "tutti-derive",
         ],
     ),
 ];

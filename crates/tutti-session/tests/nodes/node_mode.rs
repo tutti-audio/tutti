@@ -1,5 +1,4 @@
-//! The session's node modes (doc 013, "Bypass and mute are graph state", M2's
-//! session half): `ModeTarget`, `key.mode()`, over the executor's
+//! The session's node modes: `ModeTarget`, `key.mode()`, over the executor's
 //! `NodeMode` (M1, `tutti-graph/tests/mixing/mode.rs`, pins the fades, the bypass
 //! line and the parking; this suite pins what the session adds: the write
 //! reaches the running unit, is a control and not an edit, reads back through

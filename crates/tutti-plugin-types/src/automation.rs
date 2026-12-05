@@ -97,8 +97,7 @@ impl ParameterQueue {
 
     /// The points one parameter can carry in a chunk of `chunk` frames:
     /// one per [`POINT_SPACING`](Self::POINT_SPACING) frames, one for the
-    /// chunk's last frame, and [`CORNER_POINTS`](Self::CORNER_POINTS) more
-    /// (design doc 014 §9 requirement 6). This is each queue's **logical**
+    /// chunk's last frame, and [`CORNER_POINTS`](Self::CORNER_POINTS) more. This is each queue's **logical**
     /// room: the host's plugin node reserves its chunk with it
     /// ([`ParameterChanges::reserved_bridged`]), and a format host that hands
     /// the points on reserves for it at activation with its largest block, so
@@ -308,7 +307,7 @@ impl ParameterChanges {
     /// of its own, whether or not it draws on the pool, besides the carried
     /// value's: a parameter can always take a step (or a value owed from an
     /// earlier chunk and a new one) in any chunk, so every listed parameter
-    /// can move in every chunk (design doc 014 §9, requirement 1).
+    /// can move in every chunk.
     pub const FLOOR_POINTS: usize = 2;
 
     /// The queues of a [`reserved`](Self::reserved) set that can carry their

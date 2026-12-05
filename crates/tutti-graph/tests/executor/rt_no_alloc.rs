@@ -65,8 +65,12 @@ fn at(node: u64, port: u16) -> InputPort {
     InputPort::new(NodeKey(node), port)
 }
 
+fn source(node: u64, port: u16) -> PortSource {
+    PortSource::Node(OutputPort::new(NodeKey(node), port))
+}
+
 fn from(node: u64, port: u16) -> Edge {
-    Edge::Direct(PortSource::Node(OutputPort::new(NodeKey(node), port)))
+    Edge::Direct(source(node, port))
 }
 
 fn process_is_allocation_free_in_steady_state_on(workers: usize) {
@@ -1573,7 +1577,7 @@ on_workers! {
 /// lane runs the param port's step, with its clamp and its values, per block.
 fn weighted_fan_in_is_allocation_free_on(workers: usize, driven: bool) {
     use common::Burst;
-    use tutti_graph::{EdgeId, PortSink};
+    use tutti_graph::EdgeId;
     use tutti_units::Gain;
     for n in [64u64, 100] {
         for at_port in [false, true] {
@@ -1598,13 +1602,12 @@ fn weighted_fan_in_is_allocation_free_on(workers: usize, driven: bool) {
                 }
             }
             let sink = NodeKey(n + 1);
-            let edge_of = |k: u64| EdgeId {
-                sink: if at_port {
-                    PortSink::Port(at(sink.0, 0))
+            let edge_of = |k: u64| {
+                if at_port {
+                    EdgeId::into_port(at(sink.0, 0), from(k, 0))
                 } else {
-                    PortSink::Output(0)
-                },
-                from: from(k, 0),
+                    EdgeId::into_output(0, source(k, 0))
+                }
             };
             if at_port {
                 ed.insert(
@@ -2072,7 +2075,7 @@ on_workers! {
 /// the ring (a push of a plain value), then a block rendered after the editor
 /// settled them (outside the gate: settling edits the spec) and recommitted.
 fn fading_edges_are_allocation_free_on(workers: usize) {
-    use tutti_graph::{EdgeFade, EdgeId, PortSink};
+    use tutti_graph::{EdgeFade, EdgeId};
     let (mut ed, mut exec) = Editor::new(prepare(64));
     common::pooled_fresh(&mut exec, workers);
     for k in 1..=8u64 {
@@ -2085,10 +2088,7 @@ fn fading_edges_are_allocation_free_on(workers: usize) {
             })),
         );
     }
-    let edge = |k: u64| EdgeId {
-        sink: PortSink::Output(0),
-        from: from(k, 0),
-    };
+    let edge = |k: u64| EdgeId::into_output(0, source(k, 0));
     declare_outputs(&mut ed, ChannelLayout::from_count(1));
     feed_output(
         &mut ed,
@@ -2465,7 +2465,7 @@ fn event_pdc(ed: &mut Editor, base: u64) {
 fn applying_a_commit_allocates_nothing_on(workers: usize) {
     use tutti_buffers::MaxBlock;
     use tutti_graph::{
-        EdgeId, EventCapacity, EventTapId, MeterId, MeterSpec, PortKind, PortSink, TapAlign, TapId,
+        EdgeId, EventCapacity, EventTapId, MeterId, MeterSpec, PortKind, TapAlign, TapId,
         TapOptions,
     };
     use tutti_units::{Gain, SampleRate};
@@ -2478,7 +2478,11 @@ fn applying_a_commit_allocates_nothing_on(workers: usize) {
     ed.wire_declared_outputs(vec![out_of(first)]).unwrap();
     let cap = Samples::new(1 << 16);
     let mut tap = ed
-        .open_tap(TapId::of(1), vec![out_of(first)], TapOptions::new(cap))
+        .open_tap(
+            TapId::of(1),
+            vec![Some(out_of(first))],
+            TapOptions::new(cap),
+        )
         .expect("the source exists");
     let meter = ed
         .open_meter(MeterId::of(1), MeterSpec::Outputs)
@@ -2569,7 +2573,11 @@ fn applying_a_commit_allocates_nothing_on(workers: usize) {
     ed.set_latency(lag, Latency::new(Samples::new(400)))
         .expect("fits");
     let reopened = ed
-        .open_tap(TapId::of(1), vec![out_of(first)], TapOptions::new(cap))
+        .open_tap(
+            TapId::of(1),
+            vec![Some(out_of(first))],
+            TapOptions::new(cap),
+        )
         .expect("the source exists");
     drop(std::mem::replace(&mut tap, reopened));
     ed.commit().expect("commits");
@@ -2661,10 +2669,7 @@ fn applying_a_commit_allocates_nothing_on(workers: usize) {
     ed.collect();
 
     // Weighted lanes on the output edges, then one a source drives.
-    let edge = |node: NodeKey| EdgeId {
-        sink: PortSink::Output(0),
-        from: from(node.0, 0),
-    };
+    let edge = |node: NodeKey| EdgeId::into_output(0, source(node.0, 0));
     ed.set_edge_gain(edge(first), Gain::new(0.5))
         .expect("the edge exists");
     ed.commit().expect("commits");

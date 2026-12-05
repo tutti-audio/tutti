@@ -52,6 +52,7 @@ fn state(outputs: usize, tap_open: bool) -> (Arc<AudioCallbackState>, Option<Tap
             .iter()
             .flatten()
             .copied()
+            .map(Some)
             .collect();
         ed.open_tap(TapId::of(1), sources, TapOptions::new(Samples::new(8192)))
             .expect("the sources exist")

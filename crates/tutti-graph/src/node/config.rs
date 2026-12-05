@@ -17,11 +17,12 @@ use crate::node::IntoNode;
 /// A node's config: plain data from which the node is built, and by whose
 /// difference a session decides whether a running node is kept.
 ///
-/// [`declare_params!`](crate::declare_params)'s cells form writes it for its
-/// config; a hand-written config states the same three items.
+/// `#[derive(Params)]` writes it for its config (and so does the cells form of
+/// [`declare_params!`](crate::declare_params)); a hand-written config states the
+/// same three items.
 ///
 /// A config is compared by its structure, not its values. A field that decides
-/// what the node is (the `required` and `options` of the cells form, each
+/// what the node is (the `#[required]` and `#[option]` fields, each
 /// `PartialEq`) is structure: a change builds a new node. A setting with no
 /// [`SettingKind`] has no address, so nothing can write a changed initial to a
 /// running node: it is structure too. A declared param, a kinded setting and a

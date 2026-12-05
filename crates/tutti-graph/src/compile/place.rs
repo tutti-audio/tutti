@@ -143,30 +143,29 @@ fn consumed_outputs(topology: &crate::Topology) -> BTreeSet<OutputPort> {
     let edges = topology.edges.values().flatten().filter_map(|e| match *e {
         Edge::Direct(PortSource::Node(p)) => Some(p),
         Edge::Feedback(f) => Some(f.from),
-        Edge::Direct(_) => None,
+        Edge::Direct(PortSource::MainInput(_)) => None,
     });
-    let lanes = topology
-        .taps
-        .values()
-        .filter_map(|t| match t {
-            crate::TapSpec::Ports { sources, .. } => Some(sources),
-            crate::TapSpec::Outputs { .. } => None,
-        })
-        .chain(topology.meters.values().filter_map(|m| match m {
-            crate::MeterSpec::Ports { sources, .. } => Some(sources),
-            crate::MeterSpec::Outputs => None,
-        }))
-        .chain(&topology.outputs)
+    let tap_lanes = topology.taps.values().flat_map(|t| match t {
+        crate::TapSpec::Ports { sources, .. } => sources.as_slice(),
+        crate::TapSpec::Outputs { .. } => &[],
+    });
+    let meter_lanes = topology.meters.values().flat_map(|m| match m {
+        crate::MeterSpec::Ports { sources, .. } => sources.as_slice(),
+        crate::MeterSpec::Outputs => &[],
+    });
+    let lanes = tap_lanes
+        .chain(meter_lanes)
         .flatten()
-        .filter_map(|s| match *s {
-            PortSource::Node(p) => Some(p),
-            _ => None,
+        .chain(topology.outputs.iter().flatten())
+        .filter_map(|s| match s {
+            PortSource::Node(p) => Some(*p),
+            PortSource::MainInput(_) => None,
         });
     edges.chain(lanes).collect()
 }
 
 /// The audio ports of `key` with a source (an edge, direct or feedback) or a
-/// consumer among `consumed`. A validated graph stores no silence edge.
+/// consumer among `consumed`.
 fn wired_ports(
     topology: &crate::Topology,
     key: NodeKey,

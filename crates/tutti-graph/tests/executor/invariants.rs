@@ -312,14 +312,14 @@ proptest! {
         let mut traces = Vec::new();
         for workers in [1, workers] {
             let desc = random_graph(seed);
-            let outputs: Vec<PortSource> = desc
+            let outputs: Vec<Option<PortSource>> = desc
                 .spec
                 .topology
                 .outputs
                 .iter()
                 .map(|s| match s[..] {
-                    [one] => one,
-                    _ => PortSource::Zero,
+                    [one] => Some(one),
+                    _ => None,
                 })
                 .collect();
             let summed: Vec<bool> = desc.spec.topology.outputs.iter().map(|s| s.len() > 1).collect();

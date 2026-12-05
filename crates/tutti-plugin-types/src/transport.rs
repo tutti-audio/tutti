@@ -28,8 +28,9 @@ use tutti_units::{BarNumber, Beat, BeatDuration, Bpm, SampleRate, Seconds};
 /// A chunk's own transport ([`TransportInfo`], sent beside it) is the one at
 /// its first frame; a change is never at frame 0. A format with an
 /// inter-block transport event (CLAP's `CLAP_EVENT_TRANSPORT`) sends one
-/// event per change, at its frame. VST3, VST2 and AU read a chunk's first
-/// transport alone: none has such an event.
+/// event per change, at its frame. A format with none (VST2) is told one
+/// transport per [`Pieces`](crate::Pieces) of the block, cut at each change;
+/// VST3 and AU read a chunk's first transport alone.
 #[derive(Debug, Clone, Copy)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct TransportChange {

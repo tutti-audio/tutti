@@ -70,7 +70,7 @@ use crate::node::param::ParamIn;
 use crate::node::shape::Shape;
 use crate::node::{InPlaceMask, Prepare, Wired};
 
-/// The audio slot every unconnected or `PortSource::Zero` input reads.
+/// The audio slot every unconnected input reads.
 pub(crate) const ZERO_SLOT: AudioSlotId = AudioSlotId::ZERO;
 /// The event slot every unconnected event input reads.
 pub(crate) const EMPTY_SLOT: EventSlotId = EventSlotId::EMPTY;
@@ -1983,7 +1983,7 @@ mod tests {
             [3, 5, 7, 7, 9, 9, 9]
                 .into_iter()
                 .zip([0, 0, 0, 1, 0, 1, 2])
-                .map(|(k, p)| PortSource::Node(OutputPort::new(NodeKey(k), p)))
+                .map(|(k, p)| Some(PortSource::Node(OutputPort::new(NodeKey(k), p))))
                 .collect::<Vec<_>>(),
         );
         let mut g = GraphSpec::new(t);

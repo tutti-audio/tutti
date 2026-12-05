@@ -23,12 +23,12 @@ fn a_value_short_of_a_whole_word_round_trips() {
     let value: [u8; 13] = std::array::from_fn(|i| 0xA0 | i as u8);
     let mut writer = SeqWriter::<[u8; 13]>::new();
     let reader = writer.reader();
-    assert_eq!(reader.cell.len(), 1 + 2, "the sequence and two words");
+    assert_eq!(reader.cell.words.len(), 2, "two words");
     writer.write(value);
     assert_eq!(reader.read(0), Ok(Some(value)));
     // The padding is zero: the last word holds bytes 8..13 and nothing
     // else, so a stale tail never leaks between writes.
-    let tail = reader.cell[2].load(Ordering::Relaxed).to_ne_bytes();
+    let tail = reader.cell.words[1].load(Ordering::Relaxed).to_ne_bytes();
     assert_eq!(tail[..5], value[8..]);
     assert_eq!(tail[5..], [0; 3]);
 
@@ -52,11 +52,11 @@ fn a_read_tells_never_written_from_contended() {
     assert_eq!(reader.read(0), Ok(None));
     assert_eq!(reader.read(5), Ok(None));
     writer.write(7);
-    // What a write leaves between its odd mark and its closing store.
-    reader.cell[0].store(3, Ordering::Relaxed);
+    // What a write leaves between its busy mark and its closing store.
+    reader.cell.seq.begin();
     assert_eq!(reader.read(0), Err(Contended));
     assert_eq!(reader.read(5), Err(Contended));
-    reader.cell[0].store(2, Ordering::Relaxed);
+    reader.cell.seq.publish(1);
     assert_eq!(reader.read(0), Ok(Some(7)), "settled again");
 }
 
@@ -118,10 +118,10 @@ fn a_try_read_returns_a_sequence_unique_per_write() {
         second > first,
         "a rewrite of the same value is a new sequence"
     );
-    // What a write leaves between its odd mark and its closing store.
-    reader.cell[0].store(second + 1, Ordering::Relaxed);
+    // What a write leaves between its busy mark and its closing store.
+    reader.cell.seq.begin();
     assert_eq!(reader.try_read(), Attempt::Torn, "a write in progress");
-    reader.cell[0].store(second, Ordering::Relaxed);
+    reader.cell.seq.publish(second);
     assert_eq!(
         reader.try_read(),
         Attempt::Stable(second, 7),

@@ -118,7 +118,7 @@ fn fan_in(values: &[f32], at_port: bool) -> (Topology, BTreeMap<NodeKey, Kind>) 
         for k in 1..=n {
             t.connect(at(n + 1, 0), direct(k));
         }
-        t.set_outputs(vec![out(n + 1)]);
+        t.set_outputs(vec![Some(out(n + 1))]);
     } else {
         t.outputs = vec![(1..=n).map(out).collect()];
     }
@@ -309,7 +309,7 @@ fn a_feedback_addend_sums_last() {
             direct(1),
         ],
     );
-    t.set_outputs(vec![out(4)]);
+    t.set_outputs(vec![Some(out(4))]);
     let got = render_both(&t, &kinds, 3);
     assert!(
         got[0][..BLOCK].iter().all(|&x| x == 2.0),
@@ -368,7 +368,7 @@ fn each_source_is_aligned_before_the_sum() {
         if at_port {
             t.connect(at(4, 0), direct(2));
             t.connect(at(4, 0), direct(3));
-            t.set_outputs(vec![out(4)]);
+            t.set_outputs(vec![Some(out(4))]);
         } else {
             t.outputs = vec![vec![out(2), out(3)]];
             t.nodes.remove(&key(4));
@@ -404,7 +404,7 @@ fn adding_and_removing_a_source_keeps_the_others_rings() {
     t.connect(at(2, 0), direct(1));
     t.connect(at(4, 0), direct(1));
     t.connect(at(4, 0), direct(2));
-    t.set_outputs(vec![out(4)]);
+    t.set_outputs(vec![Some(out(4))]);
     let with_third = {
         let mut t = t.clone();
         t.connect(at(4, 0), direct(3));

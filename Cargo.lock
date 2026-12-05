@@ -2887,6 +2887,7 @@ dependencies = [
  "tracing",
  "tutti-buffers",
  "tutti-curve",
+ "tutti-derive",
  "tutti-fixtures",
  "tutti-graph",
  "tutti-music",
@@ -3206,6 +3207,7 @@ dependencies = [
  "tutti-fixtures",
  "tutti-graph",
  "tutti-midi-protocol",
+ "tutti-music",
  "tutti-platform",
  "tutti-plugin",
  "tutti-plugin-db",
@@ -3282,7 +3284,6 @@ name = "tutti-plugin-ipc"
 version = "0.0.1"
 dependencies = [
  "assert_no_alloc",
- "bytemuck",
  "crossbeam-queue",
  "dpi",
  "futures-lite",
@@ -3314,12 +3315,13 @@ dependencies = [
  "futures-lite",
  "getrandom",
  "libc",
- "loom",
  "memmap2",
  "rustix",
  "serde",
  "thiserror 2.0.21",
+ "tutti-buffers",
  "tutti-platform",
+ "tutti-rt",
  "windows-sys",
 ]
 

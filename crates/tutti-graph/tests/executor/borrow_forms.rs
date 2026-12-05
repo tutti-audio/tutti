@@ -278,20 +278,20 @@ fn every_borrow_form_is_reached_and_renders_alike_on_any_participant_count() {
         wire(w3, c, PortSource::MainInput(c % 2));
     }
     t.set_outputs(vec![
-        out(sum, 0),
-        out(inplace, 0),
-        out(twenty, 19),
-        out(mix6, 5),
-        out(mixwide, 19),
-        out(manyev, 0),
-        out(mix2, 1),
-        out(st_src, 1),
-        out(sum2, 0),
-        out(sum2dup, 0),
-        out(st_in, 1),
-        out(half, 0),
-        out(half, 1),
-        out(w3, 2),
+        Some(out(sum, 0)),
+        Some(out(inplace, 0)),
+        Some(out(twenty, 19)),
+        Some(out(mix6, 5)),
+        Some(out(mixwide, 19)),
+        Some(out(manyev, 0)),
+        Some(out(mix2, 1)),
+        Some(out(st_src, 1)),
+        Some(out(sum2, 0)),
+        Some(out(sum2dup, 0)),
+        Some(out(st_in, 1)),
+        Some(out(half, 0)),
+        Some(out(half, 1)),
+        Some(out(w3, 2)),
     ]);
     let mut g = GraphSpec::new(t);
     let ev = |node, port| EventOutputPort::new(node, port);

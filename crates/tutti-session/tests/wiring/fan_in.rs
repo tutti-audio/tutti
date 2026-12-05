@@ -1,6 +1,5 @@
-//! A port holds a set of sources and the graph sums it (doc 013, "Audio
-//! fan-in sums", point 7): the wires a patch declares into one port, and the
-//! output tap that hears a summed channel whole.
+//! A port holds a set of sources and the graph sums it: the wires a patch
+//! declares into one port, and the output tap that hears a summed channel whole.
 //!
 //! Every figure is analytic: constants of exactly representable values, whose
 //! sum is exact in `f32`.

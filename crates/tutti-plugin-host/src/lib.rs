@@ -70,8 +70,7 @@ pub use param_values::{ParamRead, ParamReporter, ParamSnapshot, PluginParamValue
 pub use render_mode::needs_notify;
 pub(crate) use segment_points::SegmentPoints;
 pub use time_signature::PluginTimeSignature;
+pub(crate) use transport_source::BlockTransport;
 pub(crate) use transport_source::TransportSource;
-pub(crate) use transport_source::{BlockTransport, Snapshot, transport_info};
-pub(crate) use transport_walk::Call;
 pub(crate) use transport_walk::TransportWalk;
 pub use wakeups::service_now;

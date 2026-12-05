@@ -525,7 +525,7 @@ mod tests {
         );
     }
 
-    /// A transport event reaches the plugin as itself (doc 020 stage 5b), and
+    /// A transport event reaches the plugin as itself, and
     /// one with another type in its header does not.
     #[test]
     fn a_transport_event_is_lent_as_itself() {

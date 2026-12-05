@@ -32,7 +32,7 @@ use tutti_buffers::ChannelLayout;
 use tutti_graph::testing::{self as common, Harness, Kind, TestNode, Word, input_signal};
 use tutti_graph::{
     Edge, EdgeGain, EdgeId, FeedbackFrom, GraphSpec, InputPort, NodeKey, NodeMode, OutputPort,
-    PortSink, PortSource, Topology, Unforkable,
+    PortSource, Topology, Unforkable,
 };
 use tutti_units::{Gain, Samples};
 
@@ -359,7 +359,7 @@ impl Builder {
             .unwrap_or(0);
         let mut outputs = Vec::new();
         self.topology
-            .set_outputs(chosen.iter().map(|c| self.signals[c[0]].from));
+            .set_outputs(chosen.iter().map(|c| Some(self.signals[c[0]].from)));
         for (ch, one) in chosen.iter().enumerate() {
             let mut sources: Vec<(PortSource, usize)> =
                 one.iter().map(|&i| (self.signals[i].from, i)).collect();
@@ -657,7 +657,7 @@ fn the_grammar_builds_compensation_loops_fan_in_weights_and_modes() {
             built
                 .weights
                 .iter()
-                .any(|(id, _)| matches!(id.sink, PortSink::Output(_))),
+                .any(|(id, _)| matches!(id, EdgeId::Output { .. })),
         );
         muted += usize::from(built.modes.iter().any(|&(_, m)| m == NodeMode::Muted));
         bypassed += usize::from(built.modes.iter().any(|&(_, m)| m == NodeMode::Bypassed));

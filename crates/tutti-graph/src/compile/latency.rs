@@ -70,7 +70,7 @@
 //! g.connect(InputPort::new(limiter, 0), out(a));
 //! g.connect(InputPort::new(mixer, 0), out(limiter));
 //! g.connect(InputPort::new(mixer, 1), out(b));
-//! g.set_outputs([PortSource::Node(OutputPort::new(mixer, 0))]);
+//! g.set_outputs([Some(PortSource::Node(OutputPort::new(mixer, 0)))]);
 //!
 //! let d = delays(&g, SampleRate::SR_48K);
 //! // The mixer arrives with the limiter, so `b` waits 512 frames.

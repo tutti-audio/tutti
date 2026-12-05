@@ -83,6 +83,7 @@ use tutti_plugin_types::{
     BlockStatus, ChunkCounters, MidiEventVec, NoteExpressionChanges, ParameterChanges, PluginFault,
     TransportChanges, TransportInfo, WireMidi,
 };
+use tutti_rt::RingFloat;
 use tutti_units::{SampleRate, Samples};
 
 /// The FIFO and the ring in one wire format `T`, each row `ceiling` frames
@@ -97,7 +98,7 @@ struct Rows<T> {
     ring: Vec<Vec<T>>,
 }
 
-impl<T: Float> Rows<T> {
+impl<T: RingFloat> Rows<T> {
     fn new(inputs: usize, outputs: usize, ceiling: usize) -> Self {
         Self {
             fifo: vec![vec![T::SILENCE; ceiling]; inputs],
@@ -277,8 +278,8 @@ pub(crate) struct BlockPayload {
     pub harmony: HarmonyInputs,
     /// The transport at the chunk's first frame.
     pub transport: TransportInfo,
-    /// The transport changes after it, each at its chunk frame (doc 020
-    /// stage 5b; `transport_walk`). Inline: nothing allocates.
+    /// The transport changes after it, each at its chunk frame
+    /// (`transport_walk`). Inline: nothing allocates.
     pub changes: TransportChanges,
 }
 

@@ -34,7 +34,7 @@ fn session(outputs: usize) -> Session {
 }
 
 /// The session is `Send`: a host may build it on one thread and hand it to
-/// its main thread (design 015 §4.2). The `Device`'s `!Send` is its own
+/// its main thread. The `Device`'s `!Send` is its own
 /// `compile_fail` doctest.
 #[test]
 fn a_session_is_send() {

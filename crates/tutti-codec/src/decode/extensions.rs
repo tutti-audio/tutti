@@ -51,6 +51,20 @@ pub fn decodable_extensions() -> &'static [&'static str] {
     &EXTENSIONS
 }
 
+/// Appends every extension reader `R` declares to `exts`, skipping repeats. Two
+/// containers claiming one extension is possible in principle, and a duplicate
+/// would make the list unusable for building a display string.
+#[cfg(decode)]
+fn add<R: symphonia::core::formats::probe::ProbeableFormat<'static>>(exts: &mut Vec<&'static str>) {
+    for d in R::probe_data() {
+        for e in d.spec.extensions {
+            if !exts.contains(e) {
+                exts.push(e);
+            }
+        }
+    }
+}
+
 /// The extensions, derived once from the readers this build registers.
 ///
 /// # Derived, not written down
@@ -69,43 +83,24 @@ pub fn decodable_extensions() -> &'static [&'static str] {
 /// reachable through a trait method. The work is a few slice copies, once per
 /// process.
 static EXTENSIONS: std::sync::LazyLock<Vec<&'static str>> = std::sync::LazyLock::new(|| {
-    #[cfg(decode)]
-    use symphonia::core::formats::probe::ProbeableFormat;
-
     #[allow(
         unused_mut,
-        reason = "mutated only by the feature-gated `add!` expansions; with every codec feature off the list stays empty"
+        reason = "mutated only by the feature-gated `add` calls; with every codec feature off the list stays empty"
     )]
     let mut exts: Vec<&'static str> = Vec::new();
-
-    // Append every extension a reader declares, skipping repeats. Two containers
-    // claiming one extension is possible in principle, and a duplicate would
-    // make this list unusable for building a display string.
-    #[cfg(decode)]
-    macro_rules! add {
-        ($reader:ty) => {
-            for d in <$reader as ProbeableFormat<'static>>::probe_data() {
-                for e in d.spec.extensions {
-                    if !exts.contains(e) {
-                        exts.push(e);
-                    }
-                }
-            }
-        };
-    }
 
     // One arm per *feature*: `decode-wav` is `WavReader` alone, and AIFF, which
     // shares its crate, is listed only with `decode-aiff`.
     #[cfg(feature = "decode-wav")]
-    add!(symphonia::default::formats::WavReader<'static>);
+    add::<symphonia::default::formats::WavReader<'static>>(&mut exts);
     #[cfg(feature = "decode-aiff")]
-    add!(symphonia::default::formats::AiffReader<'static>);
+    add::<symphonia::default::formats::AiffReader<'static>>(&mut exts);
     #[cfg(feature = "decode-flac")]
-    add!(symphonia::default::formats::FlacReader<'static>);
+    add::<symphonia::default::formats::FlacReader<'static>>(&mut exts);
     #[cfg(feature = "decode-mp3")]
-    add!(symphonia::default::formats::MpaReader<'static>);
+    add::<symphonia::default::formats::MpaReader<'static>>(&mut exts);
     #[cfg(feature = "decode-ogg")]
-    add!(symphonia::default::formats::OggReader<'static>);
+    add::<symphonia::default::formats::OggReader<'static>>(&mut exts);
 
     // The descriptors are upstream data, so the case guarantee this module's
     // docs make is asserted rather than assumed. symphonia documents them as

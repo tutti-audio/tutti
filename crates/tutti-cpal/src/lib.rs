@@ -60,7 +60,7 @@
 //!     tutti_buffers::ChannelSet::default_for(tutti_buffers::ChannelLayout::STEREO),
 //!     editor.spec().main_output_id.next(),
 //! )?;
-//! editor.wire_outputs(vec![PortSource::Node(OutputPort::new(tone, 0)); 2])?;
+//! editor.wire_outputs(vec![Some(PortSource::Node(OutputPort::new(tone, 0))); 2])?;
 //! editor.commit()?;
 //!
 //! // The engine owns the executor and the transport's clock; the editor stays

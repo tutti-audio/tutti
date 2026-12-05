@@ -148,6 +148,8 @@ mod tests {
     use std::io::{Read, Write};
     use std::os::fd::AsFd;
     use std::os::unix::net::UnixStream;
+    use tutti_buffers::FloatWidth;
+    use tutti_rt::{load_samples, store_samples};
 
     const SIZE: usize = SLAB_HEADER_BYTES + 64;
 
@@ -157,7 +159,7 @@ mod tests {
     #[test]
     fn a_sent_slab_is_the_same_memory_and_the_stream_stays_in_step() {
         let (mut a, mut b) = UnixStream::pair().unwrap();
-        let (mut host, handle) = MappingWriter::create(SIZE).unwrap();
+        let (host, handle) = MappingWriter::create(SIZE, FloatWidth::F32).unwrap();
         a.write_all(b"before").unwrap();
         handle.send(a.as_fd()).unwrap();
         a.write_all(b"after").unwrap();
@@ -169,11 +171,24 @@ mod tests {
         b.read_exact(&mut tail).unwrap();
         assert_eq!(&tail, b"after");
 
-        host.write(SLAB_HEADER_BYTES, &[9u8; 16]);
-        let peer = MappingWriter::open(&got, SIZE).unwrap();
-        let mut back = [0u8; 16];
-        peer.mapping().read(SLAB_HEADER_BYTES, &mut back);
-        assert_eq!(back, [9u8; 16]);
+        store_samples(
+            host.write_region(SLAB_HEADER_BYTES, 4)
+                .unwrap()
+                .cells::<f32>()
+                .unwrap(),
+            &[9.0f32; 4],
+        );
+        let peer = MappingWriter::open(&got, SIZE, FloatWidth::F32).unwrap();
+        let mut back = [0.0f32; 4];
+        load_samples(
+            peer.mapping()
+                .region(SLAB_HEADER_BYTES, 4)
+                .unwrap()
+                .cells::<f32>()
+                .unwrap(),
+            &mut back,
+        );
+        assert_eq!(back, [9.0f32; 4]);
     }
 
     /// A byte that is not the descriptor's mark is refused by name, with its
@@ -263,10 +278,10 @@ mod tests {
         let (a, b) = UnixStream::pair().unwrap();
         let before = open_fds();
         for _ in 0..64 {
-            let (host, handle) = MappingWriter::create(SIZE).unwrap();
+            let (host, handle) = MappingWriter::create(SIZE, FloatWidth::F32).unwrap();
             handle.send(a.as_fd()).unwrap();
             let got = SlabHandle::receive(b.as_fd(), handle.wire()).unwrap();
-            let peer = MappingWriter::open(&got, SIZE).unwrap();
+            let peer = MappingWriter::open(&got, SIZE, FloatWidth::F32).unwrap();
             drop((host, handle, got, peer));
         }
         assert_eq!(open_fds(), before);

@@ -1,6 +1,5 @@
-//! Modulation lanes on an in-process VST2 plugin's parameters (doc 014 §8.2,
-//! §12.5): a plugin target is a lane on the plugin's event input, its knob
-//! its own, started at the plugin's value and moved by the plugin's GUI.
+//! Modulation lanes on an in-process VST2 plugin's parameters: a plugin
+//! target is a lane on the plugin's event input, its knob its own, started at the plugin's value and moved by the plugin's GUI.
 //!
 //! The plugin is the reference VST2 probe, in process.
 
@@ -137,7 +136,7 @@ fn probe_switch<T>(name: &[u8], arg: T) {
     std::mem::forget(lib);
 }
 
-/// **An edit in a plugin's GUI becomes its lane's knob** (doc 014 §8.2, one
+/// **An edit in a plugin's GUI becomes its lane's knob** (one
 /// writer per knob). The reference VST2 plugin, in process, reports
 /// `audioMasterAutomate(0, 0.5)` from inside `process` (as a GUI drag does);
 /// the host's drain (`editor_idle`) hands it to the parameter callback, and

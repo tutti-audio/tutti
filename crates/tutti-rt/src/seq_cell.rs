@@ -26,45 +26,46 @@
 //!
 //! # The protocol
 //!
-//! The sequence is even when the words are stable and odd while a write is
-//! copying them; it starts at zero, "never written". The words are atomics,
-//! each stored and loaded `Relaxed`, so a read racing a write copies stale
-//! or mixed words, and the sequence check discards them: there is no data
-//! race to make undefined.
+//! The sequence is a [`BlockSeq`], its own word beside the value words: zero is
+//! "never written", the busy mark is "a write is copying", and the writes
+//! number `1, 2, 3, ...`. The words are atomics, each stored and loaded
+//! `Relaxed`, so a read racing a write copies stale or mixed words, and the
+//! sequence check discards them: there is no data race to make undefined.
 //!
-//! - **Write:** mark the sequence odd, `Release` fence, store the words,
-//!   store the even sequence with `Release`. The fence keeps every word store
-//!   after the odd mark for any reader that sees one of them.
-//! - **Read:** load the sequence with `Acquire` (odd → retry), load the
-//!   words, `Acquire` fence, load the sequence again; the copy stands only if
-//!   it is unchanged. A reader that loaded a word of a later write is
-//!   synchronised by the two fences with that write's odd mark, so its second
-//!   load cannot return the first.
+//! - **Write:** [`begin`](BlockSeq::begin), store the words,
+//!   [`publish`](BlockSeq::publish) the next number.
+//! - **Read:** [`state`](BlockSeq::state) (busy → retry), load the words,
+//!   [`recheck`](BlockSeq::recheck); the copy stands only if the sequence is
+//!   unchanged.
 //!
-//! Plain `Release`/`Acquire` fences, not `SeqCst`: the protocol has no
-//! store-then-load pair on either side (the writer stores then stores, the
-//! reader loads then loads), which is the pattern CLAUDE.md's `SeqCst`-fence
-//! rule covers. The loom model shows each fence is needed.
+//! The fences and their pairing are `BlockSeq`'s. The cell is two allocations,
+//! the sequence and the words, made once in [`SeqWriter::new`]; a write loads
+//! through two pointers.
 
 use std::sync::Arc;
 
-use crate::sync::{AtomicU64, Ordering, fence};
+use crate::sync::{AtomicU64, Ordering};
+use crate::{BlockSeq, SeqState};
 use bytemuck::{AnyBitPattern, NoUninit};
 
 /// Bytes per storage word.
 const WORD: usize = std::mem::size_of::<u64>();
 
-/// The shared state: the sequence, then `T`'s bytes in whole words.
-///
-/// One allocation, the sequence first, so it shares a line with the first
-/// words. Zero until the first write; then even when stable, odd mid-write.
-type Cell = Arc<[AtomicU64]>;
+/// The shared state: the sequence, and `T`'s bytes in whole words. The sequence
+/// is unwritten until the first write, then the number of the last write, busy
+/// mid-write.
+struct Cell {
+    seq: Arc<BlockSeq>,
+    words: Arc<[AtomicU64]>,
+}
 
-/// The sequence word and the value words of a cell.
-#[inline]
-fn split(cell: &Cell) -> (&AtomicU64, &[AtomicU64]) {
-    let (seq, words) = cell.split_first().expect("a cell holds its sequence");
-    (seq, words)
+impl Clone for Cell {
+    fn clone(&self) -> Self {
+        Self {
+            seq: Arc::clone(&self.seq),
+            words: Arc::clone(&self.words),
+        }
+    }
 }
 
 /// A chunk of at most [`WORD`] bytes as one word, its tail zero.
@@ -112,7 +113,7 @@ fn word_of(chunk: &[u8]) -> u64 {
 /// ```
 pub struct SeqWriter<T: NoUninit + AnyBitPattern> {
     cell: Cell,
-    /// The sequence of the last completed write: the writer's own copy, so a
+    /// The number of the last completed write: the writer's own copy, so a
     /// write never loads it.
     seq: u64,
     /// What the last write stored, for [`last`](Self::last).
@@ -121,13 +122,16 @@ pub struct SeqWriter<T: NoUninit + AnyBitPattern> {
 
 impl<T: NoUninit + AnyBitPattern> SeqWriter<T> {
     /// A cell nothing has been written to, and its writer. Allocates the
-    /// shared cell once: one word for the sequence and
+    /// shared cell once: a sequence word and
     /// `size_of::<T>()` rounded up to whole words for the value.
     #[must_use]
     pub fn new() -> Self {
         let words = std::mem::size_of::<T>().div_ceil(WORD);
         Self {
-            cell: (0..=words).map(|_| AtomicU64::new(0)).collect(),
+            cell: Cell {
+                seq: Arc::new(BlockSeq::new()),
+                words: (0..words).map(|_| AtomicU64::new(0)).collect(),
+            },
             seq: 0,
             last: None,
         }
@@ -136,7 +140,7 @@ impl<T: NoUninit + AnyBitPattern> SeqWriter<T> {
     /// A read side of this cell. Clone it for more readers.
     pub fn reader(&self) -> SeqReader<T> {
         SeqReader {
-            cell: Arc::clone(&self.cell),
+            cell: self.cell.clone(),
             _value: std::marker::PhantomData,
         }
     }
@@ -146,18 +150,19 @@ impl<T: NoUninit + AnyBitPattern> SeqWriter<T> {
     /// A reader on the writer's own thread, after this returns, reads
     /// `value` on its first copy.
     pub fn write(&mut self, value: T) {
-        let (seq, words) = split(&self.cell);
-        seq.store(self.seq.wrapping_add(1), Ordering::Relaxed);
-        // Orders the odd mark before the word stores, for a reader that sees
-        // any of them (its `Acquire` fence in `read` pairs with this).
-        fence(Ordering::Release);
-        for (word, chunk) in words.iter().zip(bytemuck::bytes_of(&value).chunks(WORD)) {
+        self.cell.seq.begin();
+        for (word, chunk) in self
+            .cell
+            .words
+            .iter()
+            .zip(bytemuck::bytes_of(&value).chunks(WORD))
+        {
             word.store(word_of(chunk), Ordering::Relaxed);
         }
-        // Wraps to 0 ("never written") after 2^63 writes: unreachable (a
-        // write per microsecond takes ~290,000 years).
-        self.seq = self.seq.wrapping_add(2);
-        seq.store(self.seq, Ordering::Release);
+        // Reaches the busy mark after 2^64 writes: unreachable (a write per
+        // nanosecond takes ~585 years), and `publish` refuses it.
+        self.seq += 1;
+        self.cell.seq.publish(self.seq);
         self.last = Some(value);
     }
 
@@ -232,33 +237,27 @@ impl<T: NoUninit + AnyBitPattern> SeqReader<T> {
     /// block to finish loses nothing by [`Attempt::Torn`]: it tries again next
     /// block.
     ///
-    /// The sequence is even and nonzero, and unique to the write: it grows by
-    /// two with every write. A caller that keeps the sequence of the last
+    /// The sequence is nonzero, never the busy mark, and unique to the write: it
+    /// grows by one with every write. A caller that keeps the sequence of the last
     /// value it applied tells "already seen" by comparing, and applies a value
     /// only when the sequence differs.
     ///
     /// [`read`](Self::read) is this attempt repeated.
     pub fn try_read(&self) -> Attempt<T> {
-        let (seq, words) = split(&self.cell);
-        let before = seq.load(Ordering::Acquire);
-        if before == 0 {
-            return Attempt::Never;
-        }
-        if !before.is_multiple_of(2) {
-            return Attempt::Torn;
-        }
+        let before = match self.cell.seq.state() {
+            SeqState::Unwritten => return Attempt::Never,
+            SeqState::Busy => return Attempt::Torn,
+            SeqState::Published(before) => before,
+        };
         let mut copy = T::zeroed();
         for (chunk, word) in bytemuck::bytes_of_mut(&mut copy)
             .chunks_mut(WORD)
-            .zip(words)
+            .zip(&*self.cell.words)
         {
             let bytes = word.load(Ordering::Relaxed).to_ne_bytes();
             chunk.copy_from_slice(&bytes[..chunk.len()]);
         }
-        // Orders the word loads before the re-check: a word from a later
-        // write makes that write's odd mark visible to the load below.
-        fence(Ordering::Acquire);
-        if seq.load(Ordering::Relaxed) == before {
+        if self.cell.seq.recheck(before) {
             Attempt::Stable(before, copy)
         } else {
             Attempt::Torn
@@ -269,7 +268,7 @@ impl<T: NoUninit + AnyBitPattern> SeqReader<T> {
 /// What one [`SeqReader::try_read`] found.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Attempt<T> {
-    /// The sequence was zero: nothing written.
+    /// Nothing written.
     Never,
     /// A write was in progress or overlapped the copy.
     Torn,
@@ -280,7 +279,7 @@ pub enum Attempt<T> {
 impl<T> Clone for SeqReader<T> {
     fn clone(&self) -> Self {
         Self {
-            cell: Arc::clone(&self.cell),
+            cell: self.cell.clone(),
             _value: std::marker::PhantomData,
         }
     }
@@ -289,7 +288,7 @@ impl<T> Clone for SeqReader<T> {
 impl<T> std::fmt::Debug for SeqReader<T> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("SeqReader")
-            .field("words", &(self.cell.len() - 1))
+            .field("words", &self.cell.words.len())
             .finish()
     }
 }

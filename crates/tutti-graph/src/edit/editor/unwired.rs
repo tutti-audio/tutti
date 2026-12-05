@@ -9,7 +9,7 @@ use crate::model::spec::{EventEdge, EventInputPort, EventOutputPort};
 use crate::model::values::GraphValues;
 use crate::node::param::ParamIn;
 use crate::node::shape::Shape;
-use crate::{Edge, EdgeId, FeedbackFrom, NodeKey, PortSink, PortSource};
+use crate::{Edge, EdgeId, FeedbackFrom, NodeKey, PortSource};
 use tutti_buffers::Float;
 
 /// A unit placed at a key, and what the placement left unwired.
@@ -38,7 +38,7 @@ pub struct Inserted<C> {
 pub struct Unwired {
     /// Audio edges, direct and feedback, into an input port or out of an
     /// output port the shape lacks. A main output channel an edge fed is
-    /// its [`PortSink::Output`].
+    /// its [`EdgeId::Output`].
     pub edges: Vec<EdgeId>,
     /// Event edges, direct and feedback, into an event input or out of an
     /// event output the shape lacks, by the sink port they fed.
@@ -93,10 +93,7 @@ impl<F: Float> Editor<F> {
                 };
                 let gone = (at.node == key && at.port >= ain) || from_gone;
                 if gone {
-                    dropped.push(EdgeId {
-                        sink: PortSink::Port(at),
-                        from: *e,
-                    });
+                    dropped.push(EdgeId::into_port(at, *e));
                 }
                 !gone
             });
@@ -107,10 +104,7 @@ impl<F: Float> Editor<F> {
             list.retain(|s| {
                 let gone = gone_source(s);
                 if gone {
-                    dropped.push(EdgeId {
-                        sink: PortSink::Output(c as u16),
-                        from: Edge::Direct(*s),
-                    });
+                    dropped.push(EdgeId::into_output(c as u16, *s));
                 }
                 !gone
             });

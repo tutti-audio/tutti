@@ -88,7 +88,7 @@ fn each_source_of_a_fan_in_port_is_delayed_to_the_arrival() {
         t.connect(at(SINK, 0), direct(from));
     }
     t.connect(at(SINK, 1), direct(MID));
-    t.set_outputs([PortSource::Node(out(SINK, 0))]);
+    t.set_outputs([Some(PortSource::Node(out(SINK, 0)))]);
 
     let d = delays(&t, SampleRate::SR_48K);
     assert_eq!(
@@ -115,7 +115,7 @@ fn a_main_input_source_of_a_fan_in_waits_for_the_slowest() {
     t.inputs = ChannelLayout::MONO;
     t.connect(at(SINK, 0), direct(MID));
     t.connect(at(SINK, 0), Edge::Direct(PortSource::MainInput(0)));
-    t.set_outputs([PortSource::Node(out(SINK, 0))]);
+    t.set_outputs([Some(PortSource::Node(out(SINK, 0)))]);
 
     let d = delays(&t, SampleRate::SR_48K);
     // The main input departs at zero.
@@ -145,8 +145,8 @@ fn a_feedback_addend_is_not_aligned_and_does_not_delay() {
 fn each_source_of_a_fan_in_output_is_delayed_to_the_output_time() {
     let mut t = sources();
     t.set_outputs([
-        PortSource::Node(out(SLOW, 0)),
-        PortSource::Node(out(MID, 0)),
+        Some(PortSource::Node(out(SLOW, 0))),
+        Some(PortSource::Node(out(MID, 0))),
     ]);
     t.outputs[0].push(PortSource::Node(out(DRY, 0)));
 
@@ -169,14 +169,14 @@ fn the_tail_of_a_sum_is_the_longest_of_its_sources() {
     node(&mut t, SINK, 1, 0, 100);
     t.connect(at(SINK, 0), direct(key(1)));
     t.connect(at(SINK, 0), direct(key(2)));
-    t.set_outputs([PortSource::Node(out(SINK, 0))]);
+    t.set_outputs([Some(PortSource::Node(out(SINK, 0)))]);
     assert_eq!(
         graph_tail(&t, SampleRate::SR_48K).samples(),
         Some(Samples::new(3100))
     );
 
     // The same two into one output channel.
-    t.set_outputs([PortSource::Node(out(key(1), 0))]);
+    t.set_outputs([Some(PortSource::Node(out(key(1), 0)))]);
     t.outputs[0].push(PortSource::Node(out(key(2), 0)));
     assert_eq!(
         graph_tail(&t, SampleRate::SR_48K).samples(),
