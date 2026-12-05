@@ -17,6 +17,7 @@ use tutti_graph::{
     Prepare, Shape, Status, declare_params,
 };
 use tutti_nodes::testing::Const;
+use tutti_nodes::{CompressorConfig, KeySource};
 use tutti_nodes::{LimiterConfig, LimiterControls, LimiterNode};
 use tutti_rt::Param;
 use tutti_ump::Ump;
@@ -633,4 +634,49 @@ fn an_update_frees_the_value_of_an_unaddressed_entry_a_block_held() {
     }
     let _ = s.update();
     assert_eq!(publisher.retired_len(), 0, "the sweep freed it");
+}
+
+/// **A bus wire is the bus edge of its sink**: a source's output bus declared into
+/// a side-chain compressor's key bus is what `bus_sources` of that bus lists, and a
+/// wire into a bus the node lacks (a compressor that listens to its own signal has
+/// one input bus) is refused by name.
+#[test]
+fn a_bus_wire_is_the_bus_edge_of_its_sink() {
+    let mut s = session();
+    let wired = |key: KeySource, bus: u8| {
+        (
+            NodeDecl::new(
+                "comp",
+                CompressorConfig::new(ChannelTopology::MONO).key(key),
+            ),
+            NodeDecl::new("kick", ForkByClone(Const::mono(0.5))),
+            Mention::new("kick")
+                .bus_output(0)
+                .connect(Mention::new("comp").bus_input(bus)),
+        )
+    };
+    let refused = s.patch(wired(KeySource::Own, 1)).unwrap_err();
+    assert!(
+        matches!(
+            refused,
+            crate::PatchError::Wire {
+                cause: crate::ConnectError::Bus(tutti_graph::BusError::NoSuchBus { .. }),
+                ..
+            }
+        ),
+        "a bus the node lacks is no input: {refused:?}"
+    );
+    s.patch(wired(KeySource::Sidechain, 1)).expect("declares");
+    let _ = s.update();
+    let comp = s.key::<CompressorConfig>(&"comp").expect("declared");
+    let kick = s.key::<ForkByClone<Const>>(&"kick").expect("declared");
+    assert_eq!(
+        s.graph.bus_sources(comp.bus_input(1)).unwrap(),
+        [kick.bus_output(0)]
+    );
+    assert_eq!(
+        s.graph.bus_sources(comp.bus_input(0)).unwrap(),
+        [],
+        "the main bus has no bus source"
+    );
 }

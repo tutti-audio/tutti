@@ -22,6 +22,11 @@ mod param_reads;
 #[path = "../support/loading.rs"]
 mod loading;
 
+// The reference plugin declared under one key.
+#[cfg(all(feature = "clap", feature = "export"))]
+#[path = "../support/probe.rs"]
+mod probe;
+
 // Hosted plugins, their render mode and exports, over the reference CLAP
 // plugin in a real `plugin-server`: fails without the server, by design.
 #[cfg(all(feature = "clap", feature = "export"))]

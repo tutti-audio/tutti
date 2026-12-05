@@ -5,7 +5,7 @@
 //!
 //! **Build `plugin-server` first** (`cargo build -p tutti-plugin-server`).
 
-use crate::loading::{LoadPlugin, Spec};
+use crate::loading::{OpenPlugin, Spec};
 use crate::support::clap_probe;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -14,7 +14,7 @@ use std::time::Duration;
 use tutti_buffers::ChannelLayout;
 use tutti_engine::{ManualStreamDriver, OutputSpec};
 use tutti_plugin_types::PluginRef;
-use tutti_session::{MainOutput, OutputPort, Session};
+use tutti_session::{MainOutput, Mention, PluginDecl, Session, WireStart};
 use tutti_units::{SampleRate, Samples};
 
 /// A hang guard: far past anything a drop takes, asserting completion and never speed.
@@ -47,16 +47,20 @@ fn a_session_drop_ends_the_lanes_of_a_plugin_a_render_feeds() {
                     driver,
                 )
                 .expect("builds with no device");
-            let node = session
-                .load_plugin_blocking(
+            let loaded = session
+                .open_plugin(
                     tutti_fixtures::main_thread(),
                     Spec::new(PluginRef::file(clap_probe())),
                 )
                 .expect("the reference CLAP plugin loads");
             session
-                .graph()
-                .set_sources(MainOutput::channel(0), [OutputPort::new(node, 0)])
-                .unwrap();
+                .patch((
+                    PluginDecl::new("plugin", loaded),
+                    Mention::new("plugin")
+                        .output(0)
+                        .connect(MainOutput::input(0)),
+                ))
+                .expect("patches");
             let _ = session.update();
 
             let rendered = Arc::new(AtomicU64::new(0));

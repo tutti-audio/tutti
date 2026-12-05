@@ -10,13 +10,11 @@
 use crate::param_reads::ParamReads as _;
 
 use crate::loading::Perform as _;
-use crate::loading::{LoadKeyed, Spec};
+use crate::loading::{LoadKeyed, OpenPlugin as _, Spec};
 use tutti_buffers::InterleavedMut;
 use tutti_buffers::{ChannelLayout, MaxBlock};
-use tutti_plugin::PluginClient;
-use tutti_plugin_db::Loadable;
 use tutti_plugin_types::PluginRef;
-use tutti_session::{ModeTarget, NodeMode, Replacement, Session};
+use tutti_session::{ModeTarget, NodeMode, Session};
 use tutti_units::Normalized;
 use tutti_units::ParamId;
 use tutti_units::{SampleRate, Samples};
@@ -102,16 +100,13 @@ fn a_plugin_replacing_another_under_a_bypassed_node_is_bypassed_as_it_enters() {
         .expect("hosted")
         .diagnostics()
         .server_pid();
-    let incoming = PluginClient::new(
-        tutti_plugin_ipc::IpcConfig::new(),
-        tutti_fixtures::executor(),
-        &tutti_fixtures::detached_work(),
-        &Loadable::uncatalogued(PluginRef::file(plugin_file())),
-        SampleRate::SR_48K,
-    )
-    .expect("a second instance loads");
-    s.graph()
-        .replace_plugin(node, Replacement::new(Box::new(incoming)))
+    let incoming = s
+        .open_plugin(
+            tutti_fixtures::main_thread(),
+            Spec::new(PluginRef::file(plugin_file())),
+        )
+        .expect("a second instance loads");
+    s.swap_plugin(key, incoming, tutti_fixtures::main_thread())
         .expect("the crossfade is accepted");
     // The record now holds the incoming plugin's handle, which is what is read.
     let incoming_pid = s

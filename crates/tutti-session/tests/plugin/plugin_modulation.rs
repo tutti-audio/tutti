@@ -11,7 +11,7 @@
 
 use crate::bounced::bounced;
 use crate::loading::Perform as _;
-use crate::loading::{OpenPlugin as _, Spec};
+use crate::probe::open_probe;
 use crate::support;
 use tutti_buffers::InterleavedMut;
 use tutti_fixtures::WavePlanes;
@@ -21,7 +21,7 @@ use tutti_session::{
     Declarations, End, Graph, LoadedPlugin, Mention, ModProblem, ModulatorDecl, PluginDecl,
     RangeDecl, WireStart,
 };
-use tutti_session::{PluginChange, PluginEvent, Replacement};
+use tutti_session::{PluginChange, PluginEvent};
 
 use std::time::Duration;
 
@@ -31,10 +31,8 @@ use support::clap_probe;
 use tutti_buffers::ChannelLayout;
 use tutti_graph::NodeKey;
 use tutti_modulation::{Lfo, Macro, TimeSource};
-use tutti_plugin::PluginClient;
-use tutti_plugin_db::Loadable;
 use tutti_plugin_types::PluginRef;
-use tutti_session::{EventInputPort, EventOutputPort, PHASES, PhaseCx, Session, SessionEvent};
+use tutti_session::{PHASES, PhaseCx, Session, SessionEvent};
 use tutti_units::LineRange;
 use tutti_units::Normalized;
 use tutti_units::ParamId;
@@ -131,15 +129,6 @@ fn wait_for_values(drive: &mut Drive, s: &mut Session, node: impl Into<NodeKey> 
 
 type Parts = Declarations<&'static str, Graph>;
 
-/// The probe, loaded and in no node.
-fn open_probe(s: &Session) -> LoadedPlugin {
-    s.open_plugin(
-        tutti_fixtures::main_thread(),
-        Spec::new(PluginRef::file(clap_probe())),
-    )
-    .expect("the reference CLAP plugin loads")
-}
-
 /// The node of the one plugin the session hosts.
 fn node_of(s: &Session) -> NodeKey {
     let mut plugins = s.plugins();
@@ -202,33 +191,36 @@ fn declared_probe(s: &mut Session, drive: &mut Drive) -> (LoadedPlugin, NodeKey)
     (loaded, node)
 }
 
-/// The node of the lane on the plugin's event input, waiting for it while the
-/// declarations apply. The lane is the sources on event input 0, which holds
-/// while a route is the node's only event feeder.
-fn lane_of(drive: &mut Drive, s: &mut Session, node: NodeKey) -> NodeKey {
-    let mut lane = None;
+/// Updates until the last patch's modulation applies: a lane on the plugin's
+/// event input waits for the parameter mirror (its end reads
+/// [`ModProblem::Unresolved`] or [`ModProblem::Unfed`] meanwhile), and
+/// [`Session::modulation_problems`] is empty once every lane is built. It reads
+/// after each update, never before the first, so a stale empty list cannot end it.
+fn wait_for_the_lane_on_the_plugin_gain(drive: &mut Drive, s: &mut Session) {
     tutti_fixtures::wait_until(
-        "a lane on the plugin's event input",
+        "the plugin gain's lane to be built",
         tutti_fixtures::HANG_GUARD,
         || {
+            drive.update(s);
+            let problems = s.modulation_problems();
             assert!(
-                s.modulation_problems()
+                problems
                     .iter()
                     .all(|p| matches!(p, ModProblem::Unresolved { .. } | ModProblem::Unfed { .. })),
-                "the declarations apply"
+                "the declarations apply: {problems:?}"
             );
-            lane = s
-                .graph_ref()
-                .sources(EventInputPort::new(node, 0))
-                .ok()
-                .and_then(|sources| sources.first().map(|source| source.node()));
-            if lane.is_none() {
-                drive.update(s);
-            }
-            lane.is_some()
+            problems.is_empty()
         },
     );
-    lane.expect("the wait ended on a lane")
+}
+
+/// The probe declared with a macro of -0.25 on its gain, once the lane is built.
+fn laned_probe(s: &mut Session, drive: &mut Drive) -> NodeKey {
+    let (loaded, node) = declared_probe(s, drive);
+    s.patch(parts(&loaded, Some(Route::macro_(1.0, -0.25))))
+        .unwrap();
+    wait_for_the_lane_on_the_plugin_gain(drive, s);
+    node
 }
 
 /// The declared plugin `fx`'s own gain, normalized over its declared range: read from the state the
@@ -268,11 +260,11 @@ fn a_modulation_lane_on_the_plugin_survives_its_replacement() {
     tutti_fixtures::set_env("TUTTI_CLAP_PROBE_APPLY_GAIN", "1");
     let mut s = session();
     let mut drive = Drive::new();
-    let (loaded, node) = declared_probe(&mut s, &mut drive);
+    let (loaded, _) = declared_probe(&mut s, &mut drive);
 
     s.patch(parts(&loaded, Some(Route::macro_(1.0, -0.25))))
         .unwrap();
-    lane_of(&mut drive, &mut s, node);
+    wait_for_the_lane_on_the_plugin_gain(&mut drive, &mut s);
     // The default is 60/72 of the range; the lane moves it down a quarter.
     let lowered = Normalized::clamped(60.0 / 72.0 - 0.25);
     let near = |v: Option<Normalized>| v.is_some_and(|v| (v.get() - lowered.get()).abs() < 1e-3);
@@ -297,13 +289,7 @@ fn a_modulation_lane_on_the_plugin_survives_its_replacement() {
     // reuse the old lane's key, so the proof is what it does: the new plugin
     // loaded at its default, and the gain is lowered again only by a lane
     // that reaches it.)
-    let rebuilt = lane_of(&mut drive, &mut s, node);
-    assert!(s.graph_ref().contains(rebuilt), "the lane is in the graph");
-    assert_eq!(
-        s.graph_ref().sources(EventInputPort::new(node, 0)).unwrap(),
-        vec![EventOutputPort::new(rebuilt, 0)],
-        "and feeds the replacement's event input"
-    );
+    wait_for_the_lane_on_the_plugin_gain(&mut drive, &mut s);
     let deadline = Instant::now() + Duration::from_secs(10);
     while !near(gain_value(&s)) {
         assert!(
@@ -316,73 +302,62 @@ fn a_modulation_lane_on_the_plugin_survives_its_replacement() {
 }
 
 /// **A crossfaded plugin keeps its gain's lane, and the lane follows the
-/// plugin out.** A lane on the probe's gain feeds its event input. The
-/// incoming plugin's parameter mirror is read by a job (a job on the
-/// session's spawner, landed by a later update), and until it
-/// lands a lane on the plugin would wait; then the lane feeds whichever plugin
-/// the node holds now, the incoming one (a crossfade keeps the key and its
-/// edges). When the node goes, the lane's target no longer resolves and the
-/// lane leaves the graph with it.
+/// plugin out.** A lane on the probe's gain (a macro of -0.25) feeds its event
+/// input. The incoming plugin's parameter mirror is read by a job (a job on the
+/// session's spawner, landed by a later update), and until it lands a lane on
+/// the plugin would wait; then the lane lowers the incoming plugin's gain from
+/// its default, the plugin the node holds now (a crossfade keeps the key and
+/// its edges). When the node goes, the lane's target no longer resolves.
 #[test]
 fn a_crossfaded_plugin_keeps_its_lane_and_a_removed_one_drops_it() {
     let mut s = session();
     let mut drive = Drive::new();
-    let (loaded, node) = declared_probe(&mut s, &mut drive);
-    s.patch(parts(&loaded, Some(Route::macro_(0.0, 1.0))))
-        .unwrap();
-    let outgoing_lane = lane_of(&mut drive, &mut s, node);
-    assert_eq!(
-        s.graph_ref().sources(EventInputPort::new(node, 0)).unwrap(),
-        vec![EventOutputPort::new(outgoing_lane, 0)],
-        "precondition: the lane feeds the outgoing plugin"
-    );
+    let node = laned_probe(&mut s, &mut drive);
+    let lowered = 60.0 / 72.0 - 0.25;
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !near(gain_value(&s), lowered) {
+        assert!(
+            Instant::now() < deadline,
+            "precondition: the lane lowers the outgoing plugin: {:?}",
+            gain_value(&s)
+        );
+        drive.frame(&mut s);
+    }
 
-    let incoming = PluginClient::new(
-        tutti_plugin_ipc::IpcConfig::new(),
-        tutti_fixtures::executor(),
-        &tutti_fixtures::detached_work(),
-        &Loadable::uncatalogued(PluginRef::file(clap_probe())),
-        RATE,
-    )
-    .expect("load a second instance of the reference plugin");
-    let landed = s
-        .graph()
-        .replace_plugin(node, Replacement::new(Box::new(incoming)))
-        .expect("the replace is accepted");
-    assert_eq!(landed.erase(), node);
-    // Rebuilt by the replace: not ready until the job is run and landed.
+    let incoming = open_probe(&s);
+    let main = tutti_fixtures::main_thread();
+    s.swap_plugin(s.plugin_key(&"fx").unwrap(), incoming, main)
+        .expect("the swap is accepted");
+    // Rebuilt by the swap: not ready until the job is run and landed.
     assert!(
         !s.plugin_view(node).is_ok_and(|p| p.params().is_ready()),
         "the incoming plugin's mirror starts unread"
     );
     wait_for_values(&mut drive, &mut s, node);
-
-    let lane = lane_of(&mut drive, &mut s, node);
-    drive.update(&mut s);
-    assert_eq!(
-        s.graph_ref().sources(EventInputPort::new(node, 0)).unwrap(),
-        vec![EventOutputPort::new(lane, 0)],
-        "the gain's lane feeds the incoming plugin"
-    );
-    assert!(s.graph_ref().contains(lane), "while its plugin is");
+    wait_for_the_lane_on_the_plugin_gain(&mut drive, &mut s);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !near(gain_value(&s), lowered) {
+        assert!(
+            Instant::now() < deadline,
+            "the gain's lane never reached the incoming plugin: {:?}",
+            gain_value(&s)
+        );
+        drive.frame(&mut s);
+    }
 
     // The route stays declared and the node is removed by hand. Its edges fade
     // out first, so the node leaves the editor once blocks have rendered.
     s.remove(node).unwrap();
-    for _ in 0..4 {
-        drive.frame(&mut s);
-    }
-    assert!(
-        !s.graph_ref().contains(lane),
-        "the lane leaves with its plugin"
-    );
-    assert!(
-        matches!(
-            s.modulation_problems().as_slice(),
-            [ModProblem::Unresolved { end: End::Plugin("fx", id), .. }] if *id == ParamId::new(GAIN)
-        ),
-        "the route reads unresolved: {:?}",
-        s.modulation_problems()
+    tutti_fixtures::wait_until(
+        "the route to read unresolved",
+        tutti_fixtures::HANG_GUARD,
+        || {
+            drive.frame(&mut s);
+            matches!(
+                s.modulation_problems().as_slice(),
+                [ModProblem::Unresolved { end: End::Plugin("fx", id), .. }] if *id == ParamId::new(GAIN)
+            )
+        },
     );
 }
 
@@ -407,6 +382,18 @@ fn near(v: Option<Normalized>, want: f64) -> bool {
     v.is_some_and(|v| (v.get() - want).abs() < TOLERANCE)
 }
 
+/// Frames until the plugin's own gain is within [`TOLERANCE`] of `want`.
+fn wait_for_gain(drive: &mut Drive, s: &mut Session, want: f64) {
+    tutti_fixtures::wait_until(
+        "the plugin to hear the gain",
+        tutti_fixtures::HANG_GUARD,
+        || {
+            drive.frame(s);
+            near(gain_value(s), want)
+        },
+    );
+}
+
 /// **A set under a lane writes the lane's knob.** The gain's lane is a macro
 /// of -0.25 over the knob, which starts at the plugin's 60/72. A set of 0.5
 /// is the lane's knob at once, the read-back is that knob (the control, not
@@ -415,10 +402,7 @@ fn near(v: Option<Normalized>, want: f64) -> bool {
 fn a_set_under_a_lane_writes_the_knob() {
     let mut s = session();
     let mut drive = Drive::new();
-    let (loaded, node) = declared_probe(&mut s, &mut drive);
-    s.patch(parts(&loaded, Some(Route::macro_(1.0, -0.25))))
-        .unwrap();
-    lane_of(&mut drive, &mut s, node);
+    let node = laned_probe(&mut s, &mut drive);
     // The lane drives the plugin before the set.
     let deadline = Instant::now() + Duration::from_secs(10);
     while !near(gain_value(&s), 60.0 / 72.0 - 0.25) {
@@ -456,21 +440,10 @@ fn a_set_under_a_lane_writes_the_knob() {
 fn a_set_right_after_the_lane_is_added_writes_the_knob() {
     let mut s = session();
     let mut drive = Drive::new();
-    let (loaded, node) = declared_probe(&mut s, &mut drive);
-    s.patch(parts(&loaded, Some(Route::macro_(1.0, -0.25))))
-        .unwrap();
-    lane_of(&mut drive, &mut s, node);
+    let node = laned_probe(&mut s, &mut drive);
 
     set_gain(&s, node, 0.5);
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while !near(gain_value(&s), 0.25) {
-        assert!(
-            Instant::now() < deadline,
-            "the plugin hears {:?}, not the knob plus the route",
-            gain_value(&s)
-        );
-        drive.frame(&mut s);
-    }
+    wait_for_gain(&mut drive, &mut s, 0.25);
 }
 
 /// **Narrowing the target's declared range changes what the plugin hears, at
@@ -485,7 +458,7 @@ fn narrowing_a_plugin_targets_range_changes_what_lands_by_the_new_span() {
     let (loaded, node) = declared_probe(&mut s, &mut drive);
     s.patch(parts(&loaded, Some(Route::macro_(1.0, 0.5))))
         .unwrap();
-    lane_of(&mut drive, &mut s, node);
+    wait_for_the_lane_on_the_plugin_gain(&mut drive, &mut s);
     set_gain(&s, node, 0.4);
     let deadline = Instant::now() + Duration::from_secs(10);
     while !near(gain_value(&s), 0.9) {
@@ -524,21 +497,11 @@ fn a_set_after_the_lane_is_removed_goes_to_the_plugin() {
     let (loaded, node) = declared_probe(&mut s, &mut drive);
     s.patch(parts(&loaded, Some(Route::macro_(1.0, -0.25))))
         .unwrap();
-    lane_of(&mut drive, &mut s, node);
+    wait_for_the_lane_on_the_plugin_gain(&mut drive, &mut s);
     drive.update(&mut s);
     s.patch(parts(&loaded, None)).unwrap();
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while !s
-        .graph_ref()
-        .sources(EventInputPort::new(node, 0))
-        .unwrap()
-        .is_empty()
-    {
-        assert!(Instant::now() < deadline, "the lane never left");
-        drive.update(&mut s);
-    }
-
-    // The update that dropped the lane also dropped the parameter's knob.
+    // The update that drops the lane also drops the parameter's knob.
+    drive.update(&mut s);
     set_gain(&s, node, 0.5);
     let deadline = Instant::now() + Duration::from_secs(10);
     while !near(gain_value(&s), 0.5) {
@@ -563,16 +526,9 @@ fn a_read_landing_under_a_lane_keeps_the_knob_in_the_mirror() {
     tutti_fixtures::set_env("TUTTI_CLAP_PROBE_PRESET_LOAD", "1");
     let mut s = session();
     let mut drive = Drive::new();
-    let (loaded, node) = declared_probe(&mut s, &mut drive);
-    s.patch(parts(&loaded, Some(Route::macro_(1.0, -0.25))))
-        .unwrap();
-    lane_of(&mut drive, &mut s, node);
+    let node = laned_probe(&mut s, &mut drive);
     set_gain(&s, node, 0.5);
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while !near(gain_value(&s), 0.25) {
-        assert!(Instant::now() < deadline, "the lane never played the knob");
-        drive.frame(&mut s);
-    }
+    wait_for_gain(&mut drive, &mut s, 0.25);
 
     // The preset sets only the first parameter (Cutoff), so the read it
     // causes has landed once the mirror's Cutoff moved.
@@ -642,7 +598,7 @@ fn an_export_is_the_live_render_on_a_clap_gain() {
         ..Route::macro_(0.0, 0.1)
     };
     s.patch(parts(&loaded, Some(swing))).unwrap();
-    lane_of(&mut drive, &mut s, node);
+    wait_for_the_lane_on_the_plugin_gain(&mut drive, &mut s);
     // Under a lane the mirror keeps the knob, which started at the plugin's own
     // value (0 dB: 60/72).
     let knob = s
