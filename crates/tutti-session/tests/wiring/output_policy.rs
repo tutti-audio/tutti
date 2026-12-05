@@ -51,7 +51,8 @@ fn monitoring_changes_what_is_heard_and_never_the_main_output() {
     feed(&mut s, &[1.0, 2.0, 3.0, 4.0, 5.0, 6.0]);
     let mut tap = s
         .open_main_output_tap(Samples::new(4_096))
-        .expect("the sources exist");
+        .expect("the sources exist")
+        .into_reader();
     assert_eq!(last_frame(&mut s, 6, 128), [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]);
 
     let policy = OutputPolicy {
@@ -69,8 +70,9 @@ fn monitoring_changes_what_is_heard_and_never_the_main_output() {
     // The main output is as fed, every frame the tap holds.
     let mut frame = [0.0f32; 6];
     let mut seen = 0;
+    let layout = tap.layout();
     while tap
-        .pop_into(InterleavedMut::new(&mut frame, tap.layout()).unwrap())
+        .pop_into(InterleavedMut::new(&mut frame, layout).unwrap())
         .unwrap()
         .get()
         == 1

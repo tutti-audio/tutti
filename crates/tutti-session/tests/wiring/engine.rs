@@ -406,7 +406,8 @@ fn an_offline_render_feeds_an_output_tap() {
     let _ = s.update();
     let mut tap = s
         .open_main_output_tap(Samples::new(1_024))
-        .expect("the sources exist");
+        .expect("the sources exist")
+        .into_reader();
     assert_eq!(tap.width(), 2);
     let _ = s.update();
     let mut block = vec![0.0f32; 64 * 2];
@@ -414,8 +415,9 @@ fn an_offline_render_feeds_an_output_tap() {
 
     assert_eq!(tap.available(), Samples::new(64));
     let mut got = vec![f32::NAN; 64 * 2];
+    let layout = tap.layout();
     assert_eq!(
-        tap.pop_into(InterleavedMut::new(&mut got, tap.layout()).unwrap())
+        tap.pop_into(InterleavedMut::new(&mut got, layout).unwrap())
             .unwrap(),
         Samples::new(64)
     );
@@ -441,7 +443,8 @@ fn an_output_tap_follows_a_rewired_output() {
     s.patch(patch("a")).unwrap();
     let mut tap = s
         .open_main_output_tap(Samples::new(1_024))
-        .expect("the sources exist");
+        .expect("the sources exist")
+        .into_reader();
     let _ = s.update();
     let mut block = vec![0.0f32; 64 * 2];
     s.render(&mut InterleavedMut::new(&mut block, ChannelLayout::STEREO).unwrap());
@@ -450,8 +453,9 @@ fn an_output_tap_follows_a_rewired_output() {
     s.render(&mut InterleavedMut::new(&mut block, ChannelLayout::STEREO).unwrap());
 
     let mut got = vec![f32::NAN; 128 * 2];
+    let layout = tap.layout();
     assert_eq!(
-        tap.pop_into(InterleavedMut::new(&mut got, tap.layout()).unwrap())
+        tap.pop_into(InterleavedMut::new(&mut got, layout).unwrap())
             .unwrap(),
         Samples::new(128)
     );
@@ -467,7 +471,8 @@ fn a_dropped_reader_leaves_the_plan_at_the_reclaim_phase() {
     let mut s = offline_48k();
     let tap = s
         .open_main_output_tap(Samples::new(64))
-        .expect("the sources exist");
+        .expect("the sources exist")
+        .into_reader();
     assert_eq!(committed(&s.update()), 1, "the tap's plan");
     drop(tap);
     assert_eq!(
@@ -526,7 +531,8 @@ fn a_tap_steps_at_a_transport_stop_where_the_output_fades() {
     s.patch(to_main(ForkByClone(Gated))).unwrap();
     let mut tap = s
         .open_main_output_tap(Samples::new(16_384))
-        .expect("the sources exist");
+        .expect("the sources exist")
+        .into_reader();
     let _ = s.update();
     let motion = s.transport_handle();
     motion.play().expect("room");
@@ -543,8 +549,9 @@ fn a_tap_steps_at_a_transport_stop_where_the_output_fades() {
         heard.extend(block.iter().step_by(2));
     }
     let mut got = vec![0.0f32; 6_400 * 2];
+    let layout = tap.layout();
     let n = tap
-        .pop_into(InterleavedMut::new(&mut got, tap.layout()).unwrap())
+        .pop_into(InterleavedMut::new(&mut got, layout).unwrap())
         .unwrap()
         .get();
     tapped.extend(got[..n * 2].iter().step_by(2));
@@ -583,7 +590,8 @@ fn the_heard_tap_carries_the_fade_at_a_stop() {
     s.patch(to_main(ForkByClone(Gated))).unwrap();
     let mut plan = s
         .open_main_output_tap(Samples::new(16_384))
-        .expect("the sources exist");
+        .expect("the sources exist")
+        .into_reader();
     let mut heard = s.open_heard_tap(Samples::new(16_384));
     let _ = s.update();
     let motion = s.transport_handle();
@@ -614,7 +622,8 @@ fn the_heard_tap_carries_the_fade_at_a_stop() {
         "the tap is what the engine rendered"
     );
     let mut unfaded = vec![0.0f32; 6_400 * 2];
-    plan.pop_into(InterleavedMut::new(&mut unfaded, plan.layout()).unwrap())
+    let layout = plan.layout();
+    plan.pop_into(InterleavedMut::new(&mut unfaded, layout).unwrap())
         .unwrap();
     let step = |x: &[f32]| {
         x.iter()

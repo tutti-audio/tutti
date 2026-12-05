@@ -26,7 +26,7 @@ use crate::model::spec::{EventEdge, EventInputPort, EventOutputPort, ValidGraph}
 use crate::node::param::ParamIn;
 use crate::node::shape::Shape;
 use crate::node::{InPlaceMask, MAX_PORTS, Prepare};
-use crate::{Edge, EdgeId, FeedbackFrom, InputPort, NodeKey, OutputPort, PortSource};
+use crate::{Edge, EdgeId, FeedbackFrom, InputPort, LaneSources, NodeKey, OutputPort, PortSource};
 use tutti_units::{Latency, Samples};
 
 /// The ops, in emission order, with the values they write and read.
@@ -863,7 +863,7 @@ impl<'a> Emitter<'a> {
                             .unwrap_or(ARef::Zero)
                     })
                     .collect(),
-                crate::TapSpec::Ports { sources, align } => {
+                crate::TapSpec::Ports(LaneSources { sources, align }) => {
                     self.lanes(sources, *align, |lane, from| AudioDelayKey::Tap {
                         tap,
                         lane,
@@ -945,7 +945,7 @@ impl<'a> Emitter<'a> {
         for (&meter, spec) in &graph.topology().meters {
             let srcs: Vec<ARef> = match spec {
                 crate::MeterSpec::Outputs => output_refs[..timing.main_output_width].to_vec(),
-                crate::MeterSpec::Ports { sources, align } => {
+                crate::MeterSpec::Ports(LaneSources { sources, align }) => {
                     self.lanes(sources, *align, |lane, from| AudioDelayKey::Meter {
                         meter,
                         lane,

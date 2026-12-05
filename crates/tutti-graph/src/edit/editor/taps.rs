@@ -9,10 +9,11 @@ use super::{CloseError, CommitError, Editor, MAX_CHANNELS, MissingSource};
 use crate::PortSource;
 use crate::edges::event_tap::EventTapReader;
 use crate::edges::meter::MeterReader;
-use crate::edges::tap::{TapOptions, TapReader};
+use crate::edges::tap::{PlanTap, TapOptions, TapReader};
 use crate::model::spec::{EventInputPort, EventOutputPort};
 use crate::{
-    EventTapId, EventTapOptions, EventTapPort, EventTapSpec, MeterId, MeterSpec, TapId, TapSpec,
+    EventTapId, EventTapOptions, EventTapPort, EventTapSpec, LaneSources, MeterId, MeterSpec,
+    TapId, TapSpec,
 };
 
 impl<F: Float> Editor<F> {
@@ -67,19 +68,16 @@ impl<F: Float> Editor<F> {
         id: TapId,
         sources: Vec<Option<PortSource>>,
         options: TapOptions,
-    ) -> Result<TapReader<F>, MissingSource> {
+    ) -> Result<PlanTap<F>, MissingSource> {
         let (capacity, align) = options.into_parts();
         self.check_sources(sources.iter().flatten().copied())?;
-        self.end_replaced_tap(id);
-        let bell = self.new_bell();
-        let (reader, writer) = TapReader::named(id, sources.len(), capacity, bell);
-        self.taps
-            .open(id, writer, reader.end_latch(), reader.watch());
+        let lanes = LaneSources { sources, align };
+        let tap = self.install_tap(id, lanes.lanes(), capacity);
         self.spec_mut()
             .topology
             .taps
-            .insert(id, TapSpec::Ports { sources, align });
-        Ok(reader)
+            .insert(id, TapSpec::Ports(lanes));
+        Ok(tap)
     }
 
     /// Declares a tap on the graph's main outputs, `width` lanes, and
@@ -102,7 +100,7 @@ impl<F: Float> Editor<F> {
         id: TapId,
         width: usize,
         capacity: Samples,
-    ) -> Result<TapReader<F>, MissingSource> {
+    ) -> Result<PlanTap<F>, MissingSource> {
         let named: Vec<PortSource> = self
             .spec
             .topology
@@ -129,24 +127,31 @@ impl<F: Float> Editor<F> {
         id: TapId,
         width: usize,
         capacity: Samples,
-    ) -> Result<TapReader<F>, CloseError> {
+    ) -> Result<PlanTap<F>, CloseError> {
         match self.spec.topology.taps.get(&id) {
             Some(TapSpec::Outputs { .. }) => Ok(self.replace_heard_tap(id, width, capacity)),
             _ => Err(CloseError::Tap(id)),
         }
     }
 
-    fn replace_heard_tap(&mut self, id: TapId, width: usize, capacity: Samples) -> TapReader<F> {
-        self.end_replaced_tap(id);
-        let bell = self.new_bell();
-        let (reader, writer) = TapReader::named(id, width, capacity, bell);
-        self.taps
-            .open(id, writer, reader.end_latch(), reader.watch());
+    fn replace_heard_tap(&mut self, id: TapId, width: usize, capacity: Samples) -> PlanTap<F> {
+        let tap = self.install_tap(id, width, capacity);
         self.spec_mut()
             .topology
             .taps
             .insert(id, TapSpec::Outputs { width });
-        reader
+        tap
+    }
+
+    /// Ends the reader `id` names, if any, and opens a writer and reader of
+    /// `width` lanes under `id` in the taps table; the caller records the spec.
+    fn install_tap(&mut self, id: TapId, width: usize, capacity: Samples) -> PlanTap<F> {
+        self.end_replaced_tap(id);
+        let bell = self.new_bell();
+        let (reader, writer) = TapReader::build(width, capacity, bell);
+        self.taps
+            .open(id, writer, reader.end_latch(), reader.watch());
+        PlanTap::new(id, reader)
     }
 
     /// Ends the reader of `id` when `id` is closed or opened again: the commit that
@@ -397,12 +402,12 @@ impl<F: Float> Editor<F> {
         id: MeterId,
         spec: MeterSpec,
     ) -> Result<MeterReader, MissingSource> {
-        if let MeterSpec::Ports { sources, .. } = &spec {
-            self.check_sources(sources.iter().flatten().copied())?;
+        if let MeterSpec::Ports(lanes) = &spec {
+            self.check_sources(lanes.sources.iter().flatten().copied())?;
         }
         let (lanes, width) = match &spec {
             MeterSpec::Outputs => (MAX_CHANNELS, 0),
-            MeterSpec::Ports { sources, .. } => (sources.len(), sources.len()),
+            MeterSpec::Ports(lanes) => (lanes.lanes(), lanes.lanes()),
         };
         let (reader, writer) = MeterReader::pair(id, lanes, width);
         self.meters.open(id, writer, lanes, reader.watch());
@@ -439,9 +444,7 @@ impl<F: Float> Editor<F> {
                         capacity,
                     });
                 }
-                Some(capacity)
-                    if matches!(spec, MeterSpec::Ports { .. }) && sources != capacity =>
-                {
+                Some(capacity) if matches!(spec, MeterSpec::Ports(..)) && sources != capacity => {
                     return Err(CommitError::MeterWidth {
                         meter,
                         sources,

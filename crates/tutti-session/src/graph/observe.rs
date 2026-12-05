@@ -7,8 +7,8 @@
 //! the next commit compiles them.
 
 use tutti_graph::{
-    CloseError, EventTapId, EventTapOptions, EventTapPort, EventTapReader, MeterId, MeterReader,
-    MeterSpec, MissingSource, TapAlign, TapId, TapOptions, TapReader,
+    CloseError, EventTapId, EventTapOptions, EventTapPort, EventTapReader, LaneSources, MeterId,
+    MeterReader, MeterSpec, MissingSource, PlanTap, TapAlign, TapId, TapOptions,
 };
 use tutti_units::Samples;
 
@@ -42,7 +42,7 @@ pub enum MainOutputReader {
 #[non_exhaustive]
 pub enum Reopened<F: Float = f32> {
     /// A tap on the main output, as wide as the main output.
-    Tap(TapReader<F>),
+    Tap(PlanTap<F>),
     /// The main output meter, measuring the main output as wide as it is. It is on.
     Meter(MeterReader),
 }
@@ -62,7 +62,7 @@ pub(super) struct Held<F: Float> {
 }
 
 /// The taps of a [`Graph`]: copies of its audio and of one event port, read
-/// through a [`TapReader`] or an [`EventTapReader`]. Made by [`Graph::taps`].
+/// through a [`PlanTap`] or an [`EventTapReader`]. Made by [`Graph::taps`].
 ///
 /// The heard tap (what the output sounds like, after the engine's declick
 /// fader) is not here: it is a writer in the engine's output buffer, which
@@ -94,9 +94,9 @@ impl<F: Float> Taps<'_, F> {
     /// compiled by the next commit and fed by every block that renders after
     /// it (a device and [`Session::render`](crate::Session::render) alike).
     /// `options` give each lane's ring capacity in frames (what the reader does
-    /// not drain in time is counted, [`TapReader::take_lost`]) and the alignment.
+    /// not drain in time is counted, [`TapReader::take_lost`](tutti_graph::TapReader::take_lost)) and the alignment.
     /// The tap rings a bell after each block it writes and when it ends, so a
-    /// reader that awaits its frames ([`TapReader::notified`]) wakes on the audio
+    /// reader that awaits its frames ([`TapReader::notified`](tutti_graph::TapReader::notified)) wakes on the audio
     /// thread's ring.
     ///
     /// [`TapAlign::ToOutput`] delays each lane by the compensation an output
@@ -142,49 +142,16 @@ impl<F: Float> Taps<'_, F> {
         &mut self,
         sources: &[OutputPort],
         options: TapOptions,
-    ) -> Result<TapReader<F>, MissingSource> {
+    ) -> Result<PlanTap<F>, MissingSource> {
         let sources = self.graph.raw_sources(sources)?;
         let id = TapId::mint(&self.graph.ids);
         let reader = self.graph.editor.open_tap(id, sources, options)?;
         Ok(reader)
     }
 
-    /// Opens a tap on `sources` ([`open_ports`](Self::open_ports)) and an [`Analyzer`] over
-    /// it: the meter `analysis` builds, bound to the graph's rate and the tap's
-    /// width, fed what the tap holds each time the app drains it
-    /// ([`Analyzer::pending`]). The analysis is bound the way
-    /// [`Session::analyze`](crate::Session::analyze) binds it to a wave
-    /// ([`AudioContext`], [`AudioInput`]).
-    ///
-    /// `options` are the tap's: its capacity and its alignment. An app that
-    /// awaits frames awaits [`Analyzer::notified`]. A rate change after the open
-    /// is not followed.
-    ///
-    /// # Errors
-    ///
-    /// [`AnalyzerError::Measure`] when the analysis cannot be bound to the
-    /// graph's rate and the tap's width, [`AnalyzerError::Bind`] when the
-    /// tap's width has no view of the kind the meter takes, and
-    /// [`AnalyzerError::End`] for a source that is not in the graph
-    /// now. Nothing is opened on an error.
-    #[cfg(feature = "analyze")]
-    pub fn open_analyzer<A>(
-        &mut self,
-        sources: &[OutputPort],
-        analysis: A,
-        options: TapOptions,
-    ) -> Result<Analyzer<A, F>, AnalyzerError<std::convert::Infallible>>
-    where
-        A: tutti_measure::Measure<F>,
-        A::Context: AudioContext,
-        for<'a> <A::Meter as tutti_measure::StreamMeter>::Input<'a>: AudioInput<'a, F>,
-    {
-        self.analyzer_over::<A, std::convert::Infallible>(sources, analysis, options)
-    }
-
-    /// The analyzer over a tap on `sources`, whose open errors name keys of
-    /// type `K`: the graph's own door has none, the session's door has its
-    /// own.
+    /// An [`Analyzer`] over a tap on `sources` ([`open_ports`](Self::open_ports)):
+    /// the meter `analysis` builds, bound to the graph's rate and the tap's
+    /// width. Its open errors name keys of type `K`, the session door's.
     #[cfg(feature = "analyze")]
     pub(crate) fn analyzer_over<A, K>(
         &mut self,
@@ -200,7 +167,7 @@ impl<F: Float> Taps<'_, F> {
         let rate = self.graph.editor.prepare().sample_rate();
         let width = u16::try_from(sources.len()).unwrap_or(u16::MAX);
         Analyzer::open(rate, width, &analysis, || {
-            Ok(self.open_ports(sources, options)?)
+            Ok(self.open_ports(sources, options)?.into_reader())
         })
     }
 
@@ -239,7 +206,7 @@ impl<F: Float> Taps<'_, F> {
     ///
     /// [`MissingSource`] for the first output source that is not in the graph
     /// now.
-    pub fn open_main_output(&mut self, capacity: Samples) -> Result<TapReader<F>, MissingSource> {
+    pub fn open_main_output(&mut self, capacity: Samples) -> Result<PlanTap<F>, MissingSource> {
         let id = TapId::mint(&self.graph.ids);
         let width = self.graph.outputs();
         let reader = self.graph.editor.open_heard_tap(id, width, capacity)?;
@@ -363,7 +330,7 @@ impl<F: Float> Meters<'_, F> {
         align: TapAlign,
     ) -> Result<MeterReader, MissingSource> {
         let sources = self.graph.raw_sources(sources)?;
-        self.declare_meter(MeterSpec::Ports { sources, align })
+        self.declare_meter(MeterSpec::Ports(LaneSources { sources, align }))
     }
 
     fn declare_meter(&mut self, spec: MeterSpec) -> Result<MeterReader, MissingSource> {

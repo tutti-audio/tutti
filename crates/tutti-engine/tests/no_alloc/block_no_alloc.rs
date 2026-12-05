@@ -31,7 +31,7 @@ use tutti_buffers::MaxBlock;
 use tutti_engine::{AudioCallbackState, Engine, MAX_FRAMES, OutputBlock, process_audio};
 use tutti_graph::EdgeId;
 use tutti_graph::{Edge, InputPort, OutputPort, PortSource};
-use tutti_graph::{Editor, MeterReader, Prepare, TapReader};
+use tutti_graph::{Editor, MeterReader, PlanTap, Prepare};
 use tutti_graph::{MeterId, MeterSpec, NodeKey, TapId, TapOptions};
 use tutti_nodes::testing::Osc;
 use tutti_nodes::{SvfFilterConfig, SvfFilterNode, SvfType};
@@ -51,14 +51,7 @@ fn rolling_state() -> (Transport, AudioCallbackState) {
 /// [`rolling_state`], with a graph tap on both outputs when `tap` (the reader
 /// is returned, and must be held), and the main output meter declared on the
 /// outputs (off until enabled).
-fn rolling_state_with(
-    tap: bool,
-) -> (
-    Transport,
-    AudioCallbackState,
-    MeterReader,
-    Option<TapReader>,
-) {
+fn rolling_state_with(tap: bool) -> (Transport, AudioCallbackState, MeterReader, Option<PlanTap>) {
     let transport = Transport::new(SampleRate::of(SAMPLE_RATE));
 
     let (mut ed, exec) = Editor::new(Prepare::new(
@@ -194,7 +187,10 @@ fn a_metered_and_tapped_callback_is_allocation_free() {
         }
     });
     assert!(meter.read()[0].peak.get() > 0.0, "the meter read nothing");
-    assert!(tap.available().get() > 0, "the tap read nothing");
+    assert!(
+        tap.into_reader().available().get() > 0,
+        "the tap read nothing"
+    );
 }
 
 /// A delayed render (the timer's per-block call, with the zero latency it

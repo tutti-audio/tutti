@@ -84,8 +84,6 @@ tutti-export  ctor-result  crates/tutti-export/src/graph.rs::RenderGraph::assemb
 tutti-export  ctor-result  crates/tutti-export/src/job.rs::Job::new
 
 # tutti-graph
-tutti-graph  setter  crates/tutti-graph/src/edit/builder.rs::GraphBuilder::set_output
-tutti-graph  setter  crates/tutti-graph/src/edit/builder.rs::GraphBuilder::set_source
 tutti-graph  setter  crates/tutti-graph/src/edit/builder.rs::GraphBuilder::set_sources
 tutti-graph  setter  crates/tutti-graph/src/edit/builder.rs::Renderer::set_block
 tutti-graph  setter  crates/tutti-graph/src/edit/builder.rs::Renderer::set_transport
