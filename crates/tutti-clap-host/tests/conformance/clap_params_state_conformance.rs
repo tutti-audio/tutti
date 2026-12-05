@@ -829,6 +829,189 @@ fn a_flush_output_past_its_room_is_counted_as_dropped_reports() {
     assert_eq!(inst.loaded().dropped_reported_edits(), flushed.lost());
 }
 
+/// One silent stereo block through the Processor's `render`, which reports the
+/// plugin's output events to the edit lane and the block's faults to `out`.
+fn render_block(inst: &mut Active<f32>, out: &mut tutti_plugin_types::ProcessOutput) {
+    const FRAMES: usize = 64;
+    let (in_l, in_r) = ([0.0f32; FRAMES], [0.0f32; FRAMES]);
+    let (mut out_l, mut out_r) = ([0.0f32; FRAMES], [0.0f32; FRAMES]);
+    let ins: &[&[f32]] = &[&in_l[..], &in_r[..]];
+    let outs: &mut [&mut [f32]] = &mut [&mut out_l[..], &mut out_r[..]];
+    let buffer = tutti_buffers::InputOutput::from_slices(
+        tutti_plugin_types::Samples::new(FRAMES),
+        ins,
+        outs,
+    )
+    .expect("equal channels");
+    out.clear();
+    tutti_plugin_types::Processor::process(
+        inst.processor(),
+        &mut tutti_plugin_types::PluginIo {
+            buffer,
+            ctx: &tutti_plugin_types::ProcessContext::new(),
+            out,
+        },
+    )
+    .expect("process");
+}
+
+/// A `params.flush` through the Processor, which reports what the plugin
+/// output to the edit lane as a block does. (The probe emits its queued output
+/// events in a flush, not in `process`.)
+fn flush_block(inst: &mut Active<f32>) {
+    let flushed = tutti_plugin_types::Processor::flush_parameters(
+        inst.processor(),
+        &tutti_plugin_types::ParameterChanges::default(),
+    )
+    .expect("flush");
+    assert_eq!(flushed, tutti_plugin_types::Flushed::Applied);
+}
+
+/// What the Controller took from the lane.
+fn reported(inst: &mut Active<f32>) -> Vec<tutti_plugin_types::ParamEdit> {
+    let mut edits = Vec::new();
+    EditPasses::take_reported_edits(inst.controller_mut(), main_thread(), &mut edits);
+    edits
+}
+
+/// A flood of changes past the lane's room is counted in `params.edits-lost`,
+/// exactly, and the latest value is still delivered, after the queued ones.
+///
+/// Spec: tutti.params.edit#3
+#[test]
+fn a_flood_of_changes_is_counted_and_the_latest_value_is_delivered() {
+    // The change room `REPORT_CAPACITY`, and what the probe queues a block.
+    const ROOM: usize = 2048;
+    const PER_BLOCK: usize = 512;
+    const BLOCKS: usize = 5;
+    let probe = Probe::acquire();
+    let p = param(0);
+    let mut inst = probe.activate();
+    let plain = |i: usize| p.min + (p.max - p.min) * i as f64 / (PER_BLOCK * BLOCKS) as f64;
+    for i in 0..PER_BLOCK * BLOCKS {
+        if i % PER_BLOCK == 0 && i > 0 {
+            flush_block(&mut inst);
+        }
+        probe.queue_output(OUT_PARAM_VALUE, p.id, plain(i));
+    }
+    flush_block(&mut inst);
+    assert_eq!(
+        inst.output_events_refused() + inst.output_param_points_dropped(),
+        0,
+        "every change reached the lane"
+    );
+    assert_eq!(
+        EditPasses::dropped_reported_edits(inst.controller()),
+        (PER_BLOCK * BLOCKS - ROOM) as u64
+    );
+    let edits = reported(&mut inst);
+    assert_eq!(edits.len(), ROOM + 1, "the queued changes, then the latest");
+    let last = edits.last().and_then(|e| e.value()).expect("a change");
+    let newest = (plain(PER_BLOCK * BLOCKS - 1) - p.min) / (p.max - p.min);
+    assert!((last.get() - newest).abs() < 1e-9, "{last:?} vs {newest}");
+}
+
+/// A gesture's ends reach the Controller in order beside the changes of a
+/// flood: the lane keeps room for them.
+///
+/// Spec: tutti.params.edit#1
+#[test]
+fn a_gesture_end_survives_a_flood_of_changes() {
+    let probe = Probe::acquire();
+    let p = param(0);
+    let mut inst = probe.activate();
+    probe.queue_output(OUT_GESTURE_BEGIN, p.id, 0.0);
+    for block in 0..6 {
+        // The probe holds 512 queued outputs: the last block's end is one.
+        for _ in 0..512 - usize::from(block == 5) {
+            probe.queue_output(OUT_PARAM_VALUE, p.id, p.default);
+        }
+        if block == 5 {
+            probe.queue_output(OUT_GESTURE_END, p.id, 0.0);
+        }
+        flush_block(&mut inst);
+    }
+    assert!(
+        EditPasses::dropped_reported_edits(inst.controller()) > 0,
+        "the lane was full"
+    );
+    let edits = reported(&mut inst);
+    assert_eq!(
+        edits.first(),
+        Some(&tutti_plugin_types::ParamEdit::Begin(ParamId::new(p.id)))
+    );
+    assert!(
+        edits.contains(&tutti_plugin_types::ParamEdit::End(ParamId::new(p.id))),
+        "the end arrived"
+    );
+}
+
+/// A flood of gesture begins past the lane's reserve, behind a ring full of
+/// changes: the gesture's end is still delivered, last, by the repair, and no
+/// change is lost.
+///
+/// Spec: tutti.params.edit#1
+#[test]
+fn a_flood_of_gesture_begins_delivers_the_end_last() {
+    // The change room `REPORT_CAPACITY` and what the probe queues a block.
+    const ROOM: usize = 2048;
+    const PER_BLOCK: usize = 512;
+    let probe = Probe::acquire();
+    let p = param(0);
+    let mut inst = probe.activate();
+    for _ in 0..ROOM / PER_BLOCK {
+        for _ in 0..PER_BLOCK {
+            probe.queue_output(OUT_PARAM_VALUE, p.id, p.default);
+        }
+        flush_block(&mut inst);
+    }
+    // The reserve is `2 * parameters + 16`: eight begins more are refused.
+    for _ in 0..2 * probe_params().len() + 16 + 8 {
+        probe.queue_output(OUT_GESTURE_BEGIN, p.id, 0.0);
+    }
+    probe.queue_output(OUT_GESTURE_END, p.id, 0.0);
+    flush_block(&mut inst);
+    assert_eq!(
+        EditPasses::dropped_reported_edits(inst.controller()),
+        0,
+        "no change was refused"
+    );
+    let edits = reported(&mut inst);
+    assert_eq!(
+        edits.last(),
+        Some(&tutti_plugin_types::ParamEdit::End(ParamId::new(p.id))),
+        "the end the ring refused arrives last"
+    );
+}
+
+/// An edit of a parameter the activation never declared, a change, a begin and
+/// an end alike, is refused by the lane, not delivered or counted as lost, and
+/// reaches the next block's faults once: a flush has no output to carry them.
+///
+/// Spec: tutti.params.edit#1
+#[test]
+fn an_undeclared_parameter_is_refused_and_reported_as_a_fault() {
+    let probe = Probe::acquire();
+    let mut inst = probe.activate();
+    let mut out = tutti_plugin_types::ProcessOutput::default();
+    let ghost = 777;
+    assert!(probe_params().iter().all(|p| p.id != ghost));
+    probe.queue_output(OUT_GESTURE_BEGIN, ghost, 0.0);
+    probe.queue_output(OUT_PARAM_VALUE, ghost, 0.5);
+    probe.queue_output(OUT_GESTURE_END, ghost, 0.0);
+    flush_block(&mut inst);
+    render_block(&mut inst, &mut out);
+    assert_eq!(
+        out.faults().iter().collect::<Vec<_>>(),
+        [(tutti_plugin_types::PluginFault::UndeclaredParam, 3)],
+        "the flush's three, carried to the next block"
+    );
+    assert!(reported(&mut inst).is_empty());
+    assert_eq!(EditPasses::dropped_reported_edits(inst.controller()), 0);
+    render_block(&mut inst, &mut out);
+    assert_eq!(out.faults().iter().count(), 0, "reported once");
+}
+
 // ---------------------------------------------------------------------------
 // `clap_host_params` callbacks
 // ---------------------------------------------------------------------------

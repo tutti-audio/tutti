@@ -480,3 +480,26 @@ fn panic_guards_add_no_allocation() {
         assert_eq!(fuse.run(|| 1), tutti_rt::Fused::Blown);
     });
 }
+
+/// A `reserve_ring()` neither allocates nor frees on the sending side, sending
+/// levels and edges past a full ring and past the key table, nor on the
+/// draining side, which delivers repairs and parked levels.
+#[test]
+fn reserve_ring_steady_state_is_allocation_free() {
+    use tutti_rt::{Mark, reserve_ring};
+
+    let (mut writer, mut reader) = reserve_ring::<u32, u64>(4, 2);
+    let mut delivered = 0usize;
+    assert_no_alloc::assert_no_alloc(|| {
+        for block in 0..200u64 {
+            for step in 0..64u64 {
+                let key = (step % 5) as usize;
+                let _ = writer.send(key, 0, Mark::Level(block));
+                let _ = writer.send(key, 1, Mark::Open);
+                let _ = writer.send(key, 2, Mark::Close);
+            }
+            reader.drain(|_| delivered += 1);
+        }
+    });
+    assert!(delivered > 0);
+}

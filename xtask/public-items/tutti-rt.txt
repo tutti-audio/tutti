@@ -11,6 +11,8 @@ enum fault_latch::Drained
 enum handoff::Handback
 enum panic_guard::Fused
 enum render_gate::GateState
+enum reserve_ring::Delivery
+enum reserve_ring::Mark
 enum ring::Overflow
 enum ring::PushError
 enum seq_cell::Attempt
@@ -211,6 +213,10 @@ fn request_flags::AtomicRequestFlags::raise
 fn request_flags::AtomicRequestFlags::take
 fn request_flags::RequestFlags::contains
 fn request_flags::RequestFlags::is_empty
+fn reserve_ring::ReserveReader::drain
+fn reserve_ring::ReserveReader::lost
+fn reserve_ring::ReserveWriter::send
+fn reserve_ring::reserve_ring
 fn ring::plain::RingReader::drain
 fn ring::plain::RingReader::is_disconnected
 fn ring::plain::RingReader::is_empty
@@ -361,6 +367,9 @@ struct render_gate::RenderGate
 struct render_gate::Transition
 struct request_flags::AtomicRequestFlags
 struct request_flags::RequestFlags
+struct reserve_ring::ReserveReader
+struct reserve_ring::ReserveWriter
+struct reserve_ring::UnknownKey
 struct ring::Returned
 struct ring::plain::Drain
 struct ring::plain::Iter

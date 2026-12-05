@@ -7,8 +7,6 @@
 //! express: the FFI ordering. A plugin that refuses `activate` comes back whole
 //! in [`Refused`].
 
-use std::sync::atomic::AtomicU64;
-
 use super::ClapLoaded;
 use super::config::{AudioScratch, INPUT_NOTE_EXPRESSIONS, RangeTable};
 use super::controller::ClapController;
@@ -18,7 +16,6 @@ use crate::error::{ClapError, LoadStage, Result};
 use crate::events::{InputRooms, OutputRooms};
 use crate::types::{ParameterChanges, ParameterQueue, PluginInfo};
 use std::path::PathBuf;
-use std::sync::Arc;
 use tutti_buffers::FloatWidth;
 use tutti_buffers::MaxBlock;
 use tutti_clap_ffi::ActivateError;
@@ -40,9 +37,9 @@ const OUTPUT_EVENT_CAPACITY: usize = 256;
 /// output fills (one per distinct param_id it emits in a block). The
 /// reservation is the plugin's parameter count when that is larger.
 const PARAM_QUEUE_CAPACITY: usize = 16;
-/// How many of the plugin's own parameter edits (its output events) the ring
+/// How many of the plugin's own parameter changes (its output events) the lane
 /// to the Controller holds between two drains: a preset that touches every
-/// parameter, with a gesture's two ends around each, in one burst.
+/// parameter in one burst. A gesture's ends have a reserve beside it.
 pub(crate) const REPORT_CAPACITY: usize = 2048;
 
 /// A `ClapError` as the shared vocabulary's error.
@@ -214,13 +211,12 @@ impl ClapLoaded {
         // One slot per declared parameter: the list changes only across a
         // reactivation, so the table cannot go stale while this activation lasts.
         let (sink, drain) = tutti_plugin_types::edit_slots(declared);
-        let (reports, reported) = tutti_plugin_types::reports(REPORT_CAPACITY);
+        let (reports, reported) = tutti_plugin_types::edit_lane(sink.ids(), REPORT_CAPACITY);
         // Past every refusal: a refused activation keeps the reader.
         let lines = self
             .lines
             .take()
             .expect("a plugin that is not active holds its log reader");
-        let reports_dropped = Arc::new(AtomicU64::new(0));
         let processor = ClapProcessor::new(ProcessorParts {
             audio_side,
             pool: pools.reader(),
@@ -231,11 +227,9 @@ impl ClapLoaded {
             ranges: ranges.reader(),
             drain,
             reports,
-            reports_dropped: Arc::clone(&reports_dropped),
             lines,
         });
-        let controller =
-            ClapController::new(self, sink, ranges, pools, (reported, reports_dropped));
+        let controller = ClapController::new(self, sink, ranges, pools, reported);
         Ok(Activation {
             processor,
             controller,
