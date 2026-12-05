@@ -144,8 +144,8 @@ pub use tutti_session::Error;
 pub use tutti_curve::DECLICK;
 pub use tutti_graph::{
     EventCapacity, EventInletNode, EventInletWriter, EventTapId, EventTapOptions, EventTapReader,
-    Fade, FadeLaw, InletNode, InletRing, Level, MeterReader, NodeMode, ReaderGone, Stamp, TapAlign,
-    TapEvent, TapId, TapOptions, TapReader, TapWriter,
+    Fade, FadeLaw, InletNode, InletRing, Level, MeterReader, NodeMode, PlanTap, ReaderGone, Stamp,
+    TapAlign, TapEvent, TapId, TapOptions, TapReader, TapWriter,
 };
 pub use tutti_rt::PushError;
 // The engine's health: a `Gauge<Load>` and a `Counter<BlockCounts>`.

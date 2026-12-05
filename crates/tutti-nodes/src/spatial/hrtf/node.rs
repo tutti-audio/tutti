@@ -6,7 +6,7 @@
 use std::sync::Arc;
 use tutti_buffers::{ChannelTopology, MonoMut, StereoPlanes};
 use tutti_dsp::{FftFloat, HRTF_LATENCY, HRTF_STEP, HrirSphere, HrtfBinaural};
-use tutti_graph::{Cx, Io, Node, Prepare, Shape, Shared, Status};
+use tutti_graph::{Cx, Io, Node, Params, Prepare, Shape, Shared, Status};
 use tutti_units::Latency;
 use tutti_units::UnitParam;
 use tutti_units::{Azimuth, Direction, Elevation, Mix, SampleRate, Samples, Tail};
@@ -14,23 +14,30 @@ use tutti_units::{Azimuth, Direction, Elevation, Mix, SampleRate, Samples, Tail}
 use crate::last_good::LastGood;
 use crate::spatial::target::AngleSmoother;
 
-// The params an [`HrtfBinauralNode`] lets the graph modulate, in port order, and the
-// [`HrtfBinauralConfig`] it is made from: the parsed HRIR sphere, and the bearing, height and
-// blend at the start.
-//
-// The sphere is parsed once ([`HrirSphere::from_bytes`], which checks every index, length
-// and value, so nothing malformed reaches the audio thread) and shared: clones and forks
-// read the one sphere. The node resamples it to the graph's rate in
-// [`prepare`](Node::prepare), held to at most
-// [`MAX_PREPARED_RATE`](tutti_dsp::MAX_PREPARED_RATE), and renders silence until then.
-tutti_graph::declare_params!([F: FftFloat] HrtfBinauralNode<F>, HrtfBinauralConfig, HrtfBinauralCells {
-    required { sphere: Shared<HrirSphere> }
-    params {
-        Azimuth => azimuth: Azimuth { whole } = Azimuth::FRONT,
-        Elevation => elevation: Elevation { whole } = Elevation::LEVEL,
-        Wet => blend: Mix = Mix::WET,
-    }
-});
+/// What an [`HrtfBinauralNode`] is made from: the parsed HRIR sphere, and the bearing, height
+/// and blend at the start.
+///
+/// The sphere is parsed once ([`HrirSphere::from_bytes`], which checks every index, length
+/// and value, so nothing malformed reaches the audio thread) and shared: clones and forks
+/// read the one sphere. The node resamples it to the graph's rate in
+/// [`prepare`](Node::prepare), held to at most
+/// [`MAX_PREPARED_RATE`](tutti_dsp::MAX_PREPARED_RATE), and renders silence until then.
+#[derive(Clone, Debug, Params)]
+#[params(node = HrtfBinauralNode<F>, cells = HrtfBinauralCells, node_generics(F: FftFloat))]
+pub struct HrtfBinauralConfig {
+    /// The dataset the node renders against.
+    #[required]
+    sphere: Shared<HrirSphere>,
+    /// The bearing at the start.
+    #[param(Azimuth, default = Azimuth::FRONT, whole)]
+    azimuth: Azimuth,
+    /// The height at the start.
+    #[param(Elevation, default = Elevation::LEVEL, whole)]
+    elevation: Elevation,
+    /// The blend of the filtered signal against the dry mono at the start.
+    #[param(Wet, default = Mix::WET)]
+    blend: Mix,
+}
 
 /// A binaural panner for headphones: FFT convolution against a measured HRIR
 /// sphere, stereo in, stereo out.

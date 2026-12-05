@@ -3445,7 +3445,7 @@ mod tests {
         let (handle, unit, plugin) = fake_plugin(&work, state, &[]);
         let node =
             session
-                .graph()
+                .graph
                 .add(tutti_graph::ForkByClone(tutti_nodes::testing::Const::mono(
                     0.0,
                 )));
@@ -3756,7 +3756,7 @@ mod tests {
         );
         let _ = rig.events_at(0);
         assert_eq!(
-            rig.session.graph_ref().node_latency(rig.node).unwrap(),
+            rig.session.graph.node_latency(rig.node).unwrap(),
             tutti_graph::MAX_NODE_LATENCY.to_samples_ceil(SampleRate::SR_48K)
         );
     }
@@ -3789,7 +3789,7 @@ mod tests {
         let cut = tutti_graph::Fade::new(tutti_units::Samples::new(0));
         assert!(
             rig.session
-                .graph()
+                .graph
                 .replace(rig.node, crate::Replacement::new(replacement).fade(cut))
                 .is_ok()
         );
@@ -3812,7 +3812,7 @@ mod tests {
             assert!(!died, "a native node is reported dead");
         }
         assert!(
-            rig.session.graph_ref().contains(rig.node),
+            rig.session.graph.contains(rig.node),
             "the native replacement stays in the graph"
         );
     }

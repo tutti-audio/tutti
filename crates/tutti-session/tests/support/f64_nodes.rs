@@ -6,7 +6,7 @@
 use std::marker::PhantomData;
 use tutti_buffers::ChannelLayout;
 use tutti_buffers::Float;
-use tutti_graph::{Cx, ForkByClone, Io, Node, Prepare, Shape, Status};
+use tutti_graph::{Cx, ForkByClone, Io, Node, Params, Prepare, Shape, Status};
 use tutti_session::{Clock, Key, MainOutput, Mention, NodeDecl, Session, WireStart};
 use tutti_units::{Amplitude, UnitParam};
 
@@ -36,9 +36,12 @@ pub struct Gain<F: Float> {
     float: PhantomData<fn() -> F>,
 }
 
-tutti_graph::declare_params!([F: Float] Gain<F>, GainConfig, GainCells {
-    params { Volume => volume: Amplitude = Amplitude::UNITY }
-});
+#[derive(Clone, Debug, Params)]
+#[params(node = Gain<F>, cells = GainCells, node_generics(F: Float))]
+pub struct GainConfig {
+    #[param(Volume, default = Amplitude::UNITY)]
+    volume: Amplitude,
+}
 
 impl<F: Float> From<GainConfig> for Gain<F> {
     fn from(config: GainConfig) -> Self {

@@ -103,14 +103,16 @@ fn the_output_tap_hears_the_sum() {
     s.patch(patch(&["a", "b"])).unwrap();
     let mut tap = s
         .open_main_output_tap(Samples::new(1_024))
-        .expect("the sources exist");
+        .expect("the sources exist")
+        .into_reader();
     assert!(left(&mut s).0.iter().all(|&x| x == A + B));
     s.patch(patch(&["a", "b", "c"])).unwrap();
     assert!(left(&mut s).0.iter().all(|&x| x == A + B + C));
 
     let mut got = vec![f32::NAN; 128 * 2];
+    let layout = tap.layout();
     assert_eq!(
-        tap.pop_into(InterleavedMut::new(&mut got, tap.layout()).unwrap())
+        tap.pop_into(InterleavedMut::new(&mut got, layout).unwrap())
             .unwrap(),
         Samples::new(128)
     );

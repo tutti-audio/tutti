@@ -192,6 +192,7 @@ mod control_role;
 mod deadline;
 mod descriptor;
 mod driver;
+mod edit_lane;
 mod edit_slots;
 mod editor;
 mod error;
@@ -239,7 +240,6 @@ mod process;
 mod process_wake;
 mod rate_refusal;
 mod render_mode;
-mod reports;
 mod requests;
 mod server_error;
 mod state_frame;
@@ -290,8 +290,9 @@ pub use channels::{ChannelTable, MAX_BLOCK_CHANNELS, PluginTooWide, sanitize, si
 pub use classification::{ClapFeature, PluginRole, Vst2Category, Vst3PlugType, Vst3SubCategories};
 pub use descriptor::{AuComponentType, Described, EditorPresence, PluginClass, PluginDescriptor};
 pub use driver::{Hand, Lifecycle, Seat, Successor};
+pub use edit_lane::{EditDrain, EditSink, edit_lane};
 pub use edit_slots::{
-    EditReader, EditWriter, UnknownParam, edit_slots, epoch_before, overlay_writes,
+    EditReader, EditWriter, ParamIds, UnknownParam, edit_slots, epoch_before, overlay_writes,
 };
 pub use editor::{
     AspectRatio, ContentScale, EditorCapabilities, EditorError, EditorMirrorError, EditorOpened,
@@ -313,7 +314,6 @@ pub use plugin_state::PluginState;
 pub use points::{PointBuf, PointPool};
 pub use process_wake::ProcessWake;
 pub use rate_refusal::{RateRefusal, RateRefusalCause};
-pub use reports::{ReportDrain, ReportSink, reports};
 pub use requests::taken;
 pub use server_error::ServerError;
 pub use state_frame::{

@@ -78,6 +78,7 @@ fn unison::UnisonConfig::voice_count
 fn unison::UnisonVoices::get
 fn unison::UnisonVoices::new
 fn unison::UnisonVoices::of
+struct instrument::InstrumentConfig
 struct instrument::NoteInstrument
 struct instrument::additive::AdditiveVoice
 struct instrument::additive::AdditiveVoiceConfig

@@ -466,7 +466,7 @@ between or after. The order is therefore declared once, in the session, and
 the adapter's schedule test reads it from there rather than restating it.
 
 **A headless host declares too, without the ECS layer**.
-The declaration is the session graph's spec: `Graph::set_source` writes one
+The declaration is the session graph's spec: `Graph::set_sources` writes one
 port of its `Topology` value, a port never written keeps its value, and
 `Session::update()` compiles it iff the graph was edited, so a frame's edits
 coalesce into one commit. The ECS layer exists so a *component* can be

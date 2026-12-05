@@ -38,7 +38,7 @@ fn session_with_editor() -> (Session, NodeKey, FakePlugin) {
     fake.with_editor(true);
     let mut s = session();
     let handle = load_fake(&s, &loaded);
-    let node = s.graph().add(ForkByClone(Const::mono(0.0)));
+    let node = s.graph.add(ForkByClone(Const::mono(0.0)));
     host(
         &mut s,
         node,
@@ -243,7 +243,7 @@ fn a_removed_plugin_is_dropped_by_the_main_threads_update_not_by_another() {
 fn a_removed_served_plugin_drops_at_once() {
     let served = Served::new();
     let mut s = session();
-    let node = s.graph().add(ForkByClone(Const::mono(0.0)));
+    let node = s.graph.add(ForkByClone(Const::mono(0.0)));
     host_served(
         &mut s,
         node,

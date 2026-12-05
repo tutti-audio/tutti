@@ -239,7 +239,7 @@ mod net_rule {
 /// `Editor::insert` and the wiring calls — gives equal specs, equal plans and a
 /// bit-identical render. It covers every kind of wiring the builder writes:
 /// a main input, a node-to-node edge, a feedback edge, a main output
-/// fed by `set_output` and one by `connect_output`, and an event edge.
+/// fed by `connect_output`, and an event edge.
 #[test]
 fn builder_builds_what_a_hand_written_spec_builds() {
     let pre = prepare(64);
@@ -256,7 +256,7 @@ fn builder_builds_what_a_hand_written_spec_builds() {
     g.connect_input(0, mix, 0)
         .feedback(lp, 0, mix, 1, fb_delay)
         .connect(mix, 0, lp, 0)
-        .set_output(0, Some(PortSource::Node(OutputPort::new(lp, 0))))
+        .connect_output(lp, 0, 0)
         .connect_output(fold, 0, 1)
         .connect_events(emit, 0, fold, 0);
     assert_eq!(
@@ -569,6 +569,26 @@ fn renderer_drives_blocks_and_interleaves() {
     assert_eq!(r.executor().frame(), Frame::new(280));
 }
 
+/// A refused source leaves the port as it was: the builder's spec after a
+/// panicking `set_sources` equals the spec without the call.
+#[test]
+fn set_sources_refusing_a_source_leaves_the_builder_unchanged() {
+    let wired = || {
+        let mut g = GraphBuilder::new(ChannelLayout::MONO, ChannelLayout::STEREO);
+        let a = g.add(node(1, 1));
+        g.set_sources(a, 0, &[PortSource::MainInput(0)]);
+        (g, a)
+    };
+    let (untouched, _) = wired();
+    let expected = wiring(untouched);
+    let (mut g, a) = wired();
+    let refused = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        g.set_sources(a, 0, &[PortSource::MainInput(0), PortSource::MainInput(9)]);
+    }));
+    assert!(refused.is_err(), "main input 9 does not exist");
+    assert_eq!(wiring(g), expected);
+}
+
 /// Silence is the empty set: every writer normalises, so two topologies built
 /// the old ways (a port wired and cleared, an absent key) compare and hash
 /// equal.
@@ -592,15 +612,12 @@ fn every_writer_normalises_silence_to_the_empty_set() {
     let (g, a) = fresh();
     assert_eq!(wiring(g).topology.outputs, vec![vec![], vec![]]);
     let (mut g, _) = fresh();
-    g.set_source(a, 0, Some(PortSource::MainInput(0)));
+    g.set_sources(a, 0, &[PortSource::MainInput(0)]);
     assert_eq!(wiring(g).topology.edges.len(), 1);
     let (mut g, _) = fresh();
-    g.set_source(a, 0, Some(PortSource::MainInput(0)));
+    g.set_sources(a, 0, &[PortSource::MainInput(0)]);
     g.disconnect(a, 0);
     assert!(wiring(g).topology.edges.is_empty(), "cleared port: no key");
-    let (mut g, _) = fresh();
-    g.set_output(1, None);
-    assert_eq!(wiring(g).topology.outputs[1], Vec::<PortSource>::new());
 
     // `Topology`'s writers.
     let mut t = tutti_graph::Topology::default();
@@ -627,12 +644,11 @@ fn every_writer_normalises_silence_to_the_empty_set() {
 }
 
 /// `connect`, `connect_input`, `connect_output` and `feedback` **add** a source
-/// to a port's set (the graph sums it) and `set_source`, `set_sources` and
-/// `set_output` replace it; `disconnect_from` removes one. Figures: a `Width`
+/// to a port's set (the graph sums it) and `set_sources` replaces it. Figures: a `Width`
 /// node's output `c` is `c + 1` plus its inputs, so `one` is 1, `two`'s port 1
 /// is 2, and `sink` reads `1 + (sum of what feeds it)`.
 #[test]
-fn connect_adds_and_set_source_replaces() {
+fn connect_adds_and_set_sources_replaces() {
     // A fresh graph per check: `one` (key 0), `two` (1), `sink` (2).
     let scene = || {
         let mut g = GraphBuilder::new(ChannelLayout::EMPTY, ChannelLayout::MONO);
@@ -688,40 +704,20 @@ fn connect_adds_and_set_source_replaces() {
 
     let replaced = |g: &mut GraphBuilder| {
         wire_both(g);
-        g.set_source(sink, 0, Some(from_one));
+        g.set_sources(sink, 0, &[from_one]);
     };
     assert_eq!(
         held(&replaced),
         vec![Edge::Direct(from_one)],
-        "set_source replaces"
+        "set_sources replaces"
     );
     let set_both = |g: &mut GraphBuilder| {
         replaced(g);
         g.set_sources(sink, 0, &[from_two, from_one]);
     };
     assert_eq!(held(&set_both), both(), "set_sources: exactly these");
-    let removed = |g: &mut GraphBuilder| {
-        set_both(g);
-        g.disconnect_from(sink, 0, from_two);
-    };
-    assert_eq!(
-        held(&removed),
-        vec![Edge::Direct(from_one)],
-        "the others stay"
-    );
-    assert_eq!(
-        held(&|g| {
-            removed(g);
-            g.disconnect_from(sink, 0, from_two);
-        })
-        .len(),
-        1,
-        "removing what is not there is a no-op"
-    );
-
     let (mut g, ..) = scene();
-    removed(&mut g);
-    g.disconnect_from(sink, 0, from_two);
+    replaced(&mut g);
     // Output channels sum too: `sink` (2) and `one` (1) into channel 0.
     g.connect_output(sink, 0, 0).connect_output(one, 0, 0);
     let mut r = g.renderer(prepare(64)).expect("builds");

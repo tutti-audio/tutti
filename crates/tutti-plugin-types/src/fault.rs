@@ -12,7 +12,7 @@ use tutti_graph::RtLevel;
 use serde::{Deserialize, Serialize};
 
 /// The most distinct faults one block reports: one for each [`PluginFault`].
-pub const MAX_FAULTS: usize = 2;
+pub const MAX_FAULTS: usize = 3;
 
 /// One way a plugin's audio path refused or lost something that no count of
 /// the block holds. The level and the text are facts of the variant, so the
@@ -28,6 +28,8 @@ pub enum PluginFault {
     OutputListBusy,
     /// An offline fork's server did not publish a block in time.
     OfflineGaveUp,
+    /// The plugin reported an edit of a parameter its activation did not declare.
+    UndeclaredParam,
 }
 
 impl PluginFault {
@@ -45,6 +47,7 @@ impl PluginFault {
             Self::OfflineGaveUp => {
                 "offline fork: block not published in time, silence from here on"
             }
+            Self::UndeclaredParam => "edit of an undeclared parameter refused",
         }
     }
 }
@@ -135,12 +138,14 @@ mod tests {
         assert!(faults.iter().next().is_none());
         faults.push(PluginFault::OutputListBusy, 2);
         faults.push(PluginFault::OfflineGaveUp, 1);
+        faults.push(PluginFault::UndeclaredParam, 4);
         faults.push(PluginFault::OutputListBusy, 3);
         assert_eq!(
             faults.iter().collect::<Vec<_>>(),
             [
                 (PluginFault::OutputListBusy, 5),
-                (PluginFault::OfflineGaveUp, 1)
+                (PluginFault::OfflineGaveUp, 1),
+                (PluginFault::UndeclaredParam, 4)
             ]
         );
         faults.clear();

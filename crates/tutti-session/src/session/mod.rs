@@ -93,7 +93,7 @@ impl<T: Ord + Clone + Debug + Send + Sync + 'static> AppKey for T {}
 /// use tutti_buffers::ChannelLayout;
 /// use tutti_buffers::InterleavedMut;
 /// use tutti_graph::ForkByClone;
-/// use tutti_session::{OutputPort, MainOutput, Session};
+/// use tutti_session::{MainOutput, Mention, NodeDecl, Session, WireStart};
 /// use tutti_nodes::testing::Const;
 ///
 /// // One main output: the mono device takes it as it is, unfolded.
@@ -101,8 +101,12 @@ impl<T: Ord + Clone + Debug + Send + Sync + 'static> AppKey for T {}
 ///     .outputs_floor(ChannelLayout::MONO)
 ///     .outputs(ChannelLayout::MONO).max_block(MaxBlock::of(Samples::new(64))).build()
 ///     .unwrap();
-/// let dc = session.graph().add(ForkByClone(Const::mono(0.5)));
-/// session.graph().set_sources(MainOutput::channel(0), [OutputPort::new(dc, 0)]).unwrap().unfaded();
+/// session
+///     .patch((
+///         NodeDecl::new("dc", ForkByClone(Const::mono(0.5))),
+///         Mention::new("dc").connect(MainOutput).unfaded(),
+///     ))
+///     .unwrap();
 /// session.update();
 ///
 /// let mut block = [0.0f32; 64];

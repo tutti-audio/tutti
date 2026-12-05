@@ -99,7 +99,7 @@ fn hosted() -> (Session, NodeKey, Counters, FakePlugin) {
         .build()
         .expect("an offline session builds");
     let (handle, fake) = handle(&s);
-    let node = s.graph().add(ForkByClone(Const::mono(0.0)));
+    let node = s.graph.add(ForkByClone(Const::mono(0.0)));
     host(&mut s, node, handle, plugin());
     s.commit();
     let node = node.erase();

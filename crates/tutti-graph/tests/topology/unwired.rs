@@ -484,7 +484,8 @@ fn a_tap_lane_on_a_lost_port_reads_silence() {
             ],
             TapOptions::new(Samples::new(256)).align(TapAlign::Raw),
         )
-        .expect("the sources exist");
+        .expect("the sources exist")
+        .into_reader();
     ed.commit().expect("commits");
     exec.apply_pending();
     ed.collect();
@@ -492,7 +493,7 @@ fn a_tap_lane_on_a_lost_port_reads_silence() {
     assert!(placed.unwired.is_empty(), "a tap is no edge");
     assert!(matches!(
         ed.spec().topology.taps[&TapId::of(1)],
-        TapSpec::Ports { .. }
+        TapSpec::Ports(..)
     ));
     ed.commit().expect("a tap on a lost port does not refuse");
     exec.apply_pending();
@@ -500,8 +501,9 @@ fn a_tap_lane_on_a_lost_port_reads_silence() {
     let mut out0 = vec![0.0f32; 64];
     exec.process(64, &TransportPosition::default(), &[], &mut [&mut out0[..]]);
     let mut buf = vec![f32::NAN; 2 * 64];
+    let layout = tap.layout();
     assert_eq!(
-        tap.pop_into(InterleavedMut::new(&mut buf, tap.layout()).unwrap())
+        tap.pop_into(InterleavedMut::new(&mut buf, layout).unwrap())
             .unwrap()
             .get(),
         64

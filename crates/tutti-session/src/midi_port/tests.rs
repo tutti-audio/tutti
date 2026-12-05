@@ -319,9 +319,7 @@ fn a_host_removed_input_node_does_not_keep_its_retiring_entry() {
     let opened = ready(s.open_midi_input(keys).expect("begins"));
     let port = s.apply(opened).expect("opens");
     let _ = s.update();
-    s.graph()
-        .remove(port.claim.node)
-        .expect("the node is there");
+    s.graph.remove(port.claim.node).expect("the node is there");
     drop(port);
     let _ = s.update();
     let _ = s.update();
@@ -339,7 +337,7 @@ fn a_host_removed_output_node_ends_its_retiring_entry() {
     drop(out);
     let _ = s.update();
     assert_eq!(fake.connected_outputs().len(), 2, "it is retiring");
-    s.graph().remove(node).expect("the node is there");
+    s.graph.remove(node).expect("the node is there");
     let _ = s.update();
     let _ = s.update();
     assert_eq!(fake.connected_outputs().len(), 1, "the device closed");

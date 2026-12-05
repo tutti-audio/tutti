@@ -65,7 +65,7 @@ fn hosted_declaring(
 ) -> (Session, Key<AnyPlugin>, FakePlugin, Direct<dyn Node>) {
     let mut s = session();
     let (handle, fake, unit) = handle_declaring(&s, parameters);
-    let node = s.graph().add(ForkByClone(Const::mono(0.0)));
+    let node = s.graph.add(ForkByClone(Const::mono(0.0)));
     let key = host(&mut s, node, handle, plugin());
     s.commit();
     (s, key, fake, unit)
@@ -190,7 +190,7 @@ fn a_note_of_a_removed_node_or_a_replaced_plugin_lands_nowhere() {
             .run_main_work(Some(tutti_fixtures::main_thread()))),
         Ok(())
     );
-    s.graph().remove(node).unwrap();
+    s.graph.remove(node).unwrap();
     land(&mut s);
     assert!(!s.graph.plugins.contains_key(&node.erase()));
 }
@@ -212,7 +212,7 @@ fn a_call_in_process_is_due_at_the_state_timeout_after_it_was_asked() {
 
     let mut s = session();
     let served = Served::new();
-    let node = s.graph().add(ForkByClone(Const::mono(0.0)));
+    let node = s.graph.add(ForkByClone(Const::mono(0.0)));
     let key = host_served(&mut s, node, served.handle.clone(), plugin());
     let hosted = s.graph.plugins.get(&key.erase()).unwrap();
     assert!(
@@ -291,7 +291,7 @@ fn a_dropped_restore_still_sends_its_pending_writes() {
 fn a_replayed_write_the_plugin_did_not_answer_for_is_owed_and_sent_again() {
     let mut s = session();
     let served = Served::new();
-    let node = s.graph().add(ForkByClone(Const::mono(0.0)));
+    let node = s.graph.add(ForkByClone(Const::mono(0.0)));
     let key = host_served(&mut s, node, served.handle.clone(), plugin());
     let id = tutti_units::ParamId::new(tutti_plugin::testing::PARAMS[0]);
     let value = tutti_units::Normalized::of(0.5);
@@ -332,7 +332,7 @@ fn a_restore_in_flight_when_the_node_is_removed_is_released_in_either_order() {
         let (release, held) = std::sync::mpsc::channel();
         let served = Served::over(tutti_plugin::testing::rig_control_held(held));
         let mut s = session();
-        let node = s.graph().add(ForkByClone(Const::mono(0.0)));
+        let node = s.graph.add(ForkByClone(Const::mono(0.0)));
         let key = host_served(&mut s, node, served.handle.clone(), plugin());
         s.commit();
         let asked = restore(&s, key, saved_of(plugin(), vec![1])).unwrap();

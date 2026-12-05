@@ -4,11 +4,10 @@
 use std::cell::Cell;
 use std::marker::PhantomData;
 use std::sync::Arc;
-use std::sync::atomic::AtomicU64;
 use tutti_plugin_types::MainThreadMarker;
 
 use tutti_plugin_types::{
-    Activation, Controller, Driven, EditWriter, Loaded, PluginError, Prepare, Refused, ReportDrain,
+    Activation, Controller, Driven, EditDrain, EditWriter, Loaded, PluginError, Prepare, Refused,
     RestartRules, Stuck, Widths, Wraps, Writes,
 };
 use tutti_rt::Publisher;
@@ -50,9 +49,7 @@ pub struct ClapController {
     pools: Publisher<PoolCell>,
     /// The plugin's own parameter edits, which the Processor queued from its
     /// output events ([`take_reported_edits`](tutti_plugin_types::EditPasses::take_reported_edits)).
-    pub(crate) reported: ReportDrain,
-    /// What the ring refused, counted by the Processor.
-    pub(crate) reports_dropped: Arc<AtomicU64>,
+    pub(crate) reported: EditDrain,
     /// Adopts the ranges' and the pool's cells where the Controller is built;
     /// [`reclaim`](Self::reclaim) is its tick. Last, so it drops after the
     /// plugin.
@@ -74,7 +71,7 @@ impl ClapController {
         edits: EditWriter,
         ranges: Publisher<RangeTable>,
         pools: Publisher<PoolCell>,
-        (reported, reports_dropped): (ReportDrain, Arc<AtomicU64>),
+        reported: EditDrain,
     ) -> Self {
         let mut collector = tutti_rt::Collector::new();
         tutti_rt::Adopt::adopt(&ranges, &mut collector);
@@ -85,7 +82,6 @@ impl ClapController {
             ranges,
             pools,
             reported,
-            reports_dropped,
             collector,
             _not_sync: PhantomData,
         }

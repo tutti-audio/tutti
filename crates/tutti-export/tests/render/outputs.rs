@@ -83,7 +83,8 @@ impl Rig {
         let reader = self
             .editor
             .open_tap(TapId::of(id), sources, TapOptions::new(Samples::new(2048)))
-            .expect("the node exists");
+            .expect("the node exists")
+            .into_reader();
         self.editor.commit().expect("commits");
         self.executor.apply_pending();
         self.editor.collect();

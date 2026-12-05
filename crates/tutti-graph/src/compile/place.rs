@@ -146,11 +146,11 @@ fn consumed_outputs(topology: &crate::Topology) -> BTreeSet<OutputPort> {
         Edge::Direct(PortSource::MainInput(_)) => None,
     });
     let tap_lanes = topology.taps.values().flat_map(|t| match t {
-        crate::TapSpec::Ports { sources, .. } => sources.as_slice(),
+        crate::TapSpec::Ports(lanes) => lanes.sources.as_slice(),
         crate::TapSpec::Outputs { .. } => &[],
     });
     let meter_lanes = topology.meters.values().flat_map(|m| match m {
-        crate::MeterSpec::Ports { sources, .. } => sources.as_slice(),
+        crate::MeterSpec::Ports(lanes) => lanes.sources.as_slice(),
         crate::MeterSpec::Outputs => &[],
     });
     let lanes = tap_lanes

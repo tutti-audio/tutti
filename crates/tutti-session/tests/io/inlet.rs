@@ -38,7 +38,8 @@ fn pushed_frames_reach_the_outputs_in_order() {
     let mut producer = s.inlet_writer(&"in").expect("declared as an inlet");
     let mut tap = s
         .open_main_output_tap(Samples::new(1_024))
-        .expect("the sources exist");
+        .expect("the sources exist")
+        .into_reader();
     let _ = s.update();
 
     producer
@@ -50,8 +51,9 @@ fn pushed_frames_reach_the_outputs_in_order() {
     s.render(&mut InterleavedMut::new(&mut block, ChannelLayout::STEREO).unwrap());
 
     let mut got = vec![f32::NAN; 8 * 2];
+    let layout = tap.layout();
     assert_eq!(
-        tap.pop_into(InterleavedMut::new(&mut got, tap.layout()).unwrap())
+        tap.pop_into(InterleavedMut::new(&mut got, layout).unwrap())
             .unwrap(),
         Samples::new(8)
     );
@@ -74,7 +76,8 @@ fn a_writer_takes_a_block_in_another_sample_format() {
     let mut producer = s.inlet_writer(&"in").expect("declared as an inlet");
     let mut tap = s
         .open_main_output_tap(Samples::new(64))
-        .expect("the sources exist");
+        .expect("the sources exist")
+        .into_reader();
     let _ = s.update();
     producer
         .push_interleaved(Interleaved::new(&[16384i16, -16384], producer.layout()).unwrap())
@@ -82,7 +85,8 @@ fn a_writer_takes_a_block_in_another_sample_format() {
     let mut block = vec![0.0f32; 2];
     s.render(&mut InterleavedMut::new(&mut block, ChannelLayout::STEREO).unwrap());
     let mut got = vec![f32::NAN; 2];
-    tap.pop_into(InterleavedMut::new(&mut got, tap.layout()).unwrap())
+    let layout = tap.layout();
+    tap.pop_into(InterleavedMut::new(&mut got, layout).unwrap())
         .unwrap();
     assert_eq!(got, [0.5, -0.5]);
 }
