@@ -522,26 +522,43 @@ fn a_rescan_replaces_the_declarations_and_the_values_with_them() {
 }
 
 /// **The text and the plain value come from the plugin**: the fake's line
-/// is the oracle for the plain value, and the text follows a write.
+/// is the oracle for the plain value, the text follows a write, and a plugin with
+/// no map for a parameter answers `Unsupported`.
 #[test]
 fn text_and_plain_values_go_through_the_plugin() {
-    use super::block_on_main;
-    let (mut s, key, _, _) = session_keyed();
+    let (mut s, key, fake, _) = session_keyed();
+    fake.without_plain_map(MODE);
     let _ = update(&mut s);
     fn param(s: &Session, key: Key<AnyPlugin>, id: ParamId) -> crate::PluginParam<'_> {
         s.plugin_view(key).unwrap().params().get(id).unwrap()
     }
     assert_eq!(
-        block_on_main(&s, param(&s, key, LEVEL).plain()),
+        tutti_fixtures::block_on_between(param(&s, key, LEVEL).plain(), || s
+            .plugins
+            .run_main_work(Some(tutti_fixtures::main_thread()))),
         Ok(-60.0 + 72.0 * 0.25)
     );
 
     s.set(key.param(LEVEL).to(Normalized::of(0.5))).unwrap();
     assert_eq!(param(&s, key, LEVEL).normalized(), Normalized::of(0.5));
-    assert_eq!(block_on_main(&s, param(&s, key, LEVEL).plain()), Ok(-24.0));
     assert_eq!(
-        block_on_main(&s, param(&s, key, LEVEL).text()),
+        tutti_fixtures::block_on_between(param(&s, key, LEVEL).plain(), || s
+            .plugins
+            .run_main_work(Some(tutti_fixtures::main_thread()))),
+        Ok(-24.0)
+    );
+    assert_eq!(
+        tutti_fixtures::block_on_between(param(&s, key, LEVEL).text(), || s
+            .plugins
+            .run_main_work(Some(tutti_fixtures::main_thread()))),
         Ok("0.50 units".to_owned())
+    );
+    assert_eq!(
+        tutti_fixtures::block_on_between(param(&s, key, MODE).plain(), || s
+            .plugins
+            .run_main_work(Some(tutti_fixtures::main_thread()))),
+        Err(crate::PeerError::Unsupported),
+        "`mode` declares no plain range"
     );
 }
 
@@ -827,6 +844,42 @@ fn a_replace_by_another_plugin_has_no_target_until_its_read_lands() {
     assert!(other.sets().is_empty());
     let _ = update(&mut s);
     s.set(key.param(CUTOFF).to(Normalized::of(0.3))).unwrap();
+}
+
+/// **A write to a parameter a rescan dropped is refused by name**: the plugin
+/// lists one parameter fewer and announces it; a write of the dropped one before
+/// the session reads the list again is told once as undeclared, reaches the
+/// plugin as nothing and is no loss. That the parameter is then no target is
+/// `a_write_to_a_parameter_the_plugin_cannot_take_is_refused_by_name_and_then_no_target`'s:
+/// a served plugin's announcement reaches the host's table, not the session's
+/// list.
+#[test]
+fn a_write_to_a_parameter_a_rescan_dropped_is_refused_by_name() {
+    let (mut s, key, served) = served_session();
+    let _ = update(&mut s);
+    let refused = |s: &Session| s.plugin_view(key).unwrap().losses().refused;
+
+    served.drop_parameter(SERVED);
+    s.set(key.param(SERVED).to(Normalized::of(0.8))).unwrap();
+    assert_eq!(
+        changes(update(&mut s))
+            .iter()
+            .filter(|c| matches!(c, PluginChange::ParamUndeclared { id } if *id == SERVED))
+            .count(),
+        1,
+        "the refusal is told once, by name"
+    );
+    assert!(
+        !changes(update(&mut s))
+            .iter()
+            .any(|c| matches!(c, PluginChange::ParamUndeclared { .. })),
+        "and not again"
+    );
+    assert_eq!(refused(&s), 0, "a refusal by name is not a loss");
+    assert!(
+        written(&served).iter().all(|(id, _)| *id != SERVED),
+        "the plugin was sent nothing of it"
+    );
 }
 
 /// **A write to a parameter the plugin cannot take is refused by name, and the
@@ -1126,7 +1179,12 @@ fn a_restored_state_moves_the_mirror_at_the_next_update() {
     // The restored plugin holds the state's value: the fake derives none
     // from the bytes it is given.
     fake.set_value(CUTOFF, Normalized::of(0.75));
-    assert_eq!(super::block_on_main(&s, restoring(&s, key, 75)), Ok(()));
+    assert_eq!(
+        tutti_fixtures::block_on_between(restoring(&s, key, 75), || s
+            .plugins
+            .run_main_work(Some(tutti_fixtures::main_thread()))),
+        Ok(())
+    );
     assert_eq!(
         cutoff(&s, key.erase()).normalized(),
         Normalized::of(0.5),

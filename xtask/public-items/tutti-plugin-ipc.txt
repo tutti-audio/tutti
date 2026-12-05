@@ -121,13 +121,13 @@ fn ipc::control::IpcController::presets
 fn ipc::control::IpcController::rate_refusal
 fn ipc::control::IpcController::refused_edits
 fn ipc::control::IpcController::refused_off_thread_calls
-fn ipc::control::IpcController::rescale_editor
-fn ipc::control::IpcController::resize_editor
 fn ipc::control::IpcController::save_state
-fn ipc::control::IpcController::send_parameter
-fn ipc::control::IpcController::tell_automation_mode
-fn ipc::control::IpcController::tell_render_mode
-fn ipc::control::IpcController::tell_track_info
+fn ipc::control::IpcController::set_automation_mode
+fn ipc::control::IpcController::set_editor_scale
+fn ipc::control::IpcController::set_editor_size
+fn ipc::control::IpcController::set_parameter_value
+fn ipc::control::IpcController::set_render_mode
+fn ipc::control::IpcController::set_track_info
 fn ipc::control::IpcController::terminate
 fn offline_wait::OfflineWait::armed
 fn offline_wait::OfflineWait::budget
@@ -164,6 +164,7 @@ fn server_watch::ServerWatch::is_dead
 fn server_watch::ServerWatch::new
 fn server_watch::ServerWatch::wait_dead
 fn transport::control::send_reply
+fn transport::control::take_object
 fn transport::shm::slab::AudioSlab::create
 fn transport::shm::slab::AudioSlab::has_input
 fn transport::shm::slab::AudioSlab::has_output

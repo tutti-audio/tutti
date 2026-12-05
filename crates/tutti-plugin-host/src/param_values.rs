@@ -626,6 +626,23 @@ mod tests {
         assert!(futures_lite::future::block_on(again.into_future()).is_err());
     }
 
+    /// **A value the plugin does not give reads as the declared default**: a
+    /// parameter it lists and holds no value of reads its declared default
+    /// (0.25), not 0 and not another parameter's value.
+    #[test]
+    fn a_value_the_plugin_does_not_give_reads_as_the_declared_default() {
+        let (listed, held) = (ParamId::new(4), ParamId::new(5));
+        let (plugin, _) = handle_over(
+            &tutti_fixtures::pumped_work(),
+            &[(listed, None), (held, Some(0.5))],
+            0.25,
+        );
+        let (mut mirror, read) = PluginParamValues::start(&plugin);
+        mirror.land(futures_lite::future::block_on(read.into_future()).expect("lists"));
+        assert_eq!(mirror.get(listed), Some(Some(n(0.25))));
+        assert_eq!(mirror.get(held), Some(Some(n(0.5))));
+    }
+
     /// **A parameter listed twice keeps its first entry.**
     #[test]
     fn a_parameter_listed_twice_keeps_its_first_entry() {

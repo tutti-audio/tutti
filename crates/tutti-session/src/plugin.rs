@@ -636,12 +636,6 @@ pub enum PluginChange {
     /// The plugin re-declared its controller table, or was rebuilt in place:
     /// [`Plugin::assignments`] reads the new one.
     MidiMapChanged,
-    /// Reading the plugin's parameters panicked, once: the read is not made
-    /// again, and the parameters stay unread
-    /// ([`PluginParams::is_ready`](crate::PluginParams::is_ready) is `false`)
-    /// until the plugin's own rescan ([`ParamsRescanned`](Self::ParamsRescanned))
-    /// starts a read afresh.
-    ParamsUnread,
     /// The plugin's declared latency moved, and the graph took it: the next
     /// commit compensates it.
     LatencyChanged {
@@ -676,13 +670,6 @@ pub enum PluginChange {
     /// write is given up: sending it again would repeat the refusal. Reported
     /// once per write.
     ParamUndeclared {
-        /// The parameter, by the id the write named.
-        id: ParamId,
-    },
-    /// A parameter write the plugin refused because it declares the parameter
-    /// read-only. The write is given up: sending it again would repeat the
-    /// refusal. Reported once per write.
-    ParamReadOnly {
         /// The parameter, by the id the write named.
         id: ParamId,
     },
@@ -1977,16 +1964,6 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
                 } => {
                     self.land_params(node, &token, values);
                 }
-                Arrival::ParamsLost { node, token } => {
-                    // The read panicked: it is not made again (a plugin that panics at
-                    // every question would be read for ever). The mirror stays unread,
-                    // and the plugin's own rescan starts a read afresh.
-                    if let Some(hosted) = self.graph.plugins.get_mut(&node)
-                        && Arc::ptr_eq(&token, &hosted.mirror_token)
-                    {
-                        out.push(event(node, PluginChange::ParamsUnread));
-                    }
-                }
                 Arrival::Snapshot {
                     node,
                     token,
@@ -2807,19 +2784,7 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
                     .writes
                     .resend(&hosted.handle)
                     .into_iter()
-                    .map(|refusal| {
-                        event(
-                            node,
-                            match refusal {
-                                crate::value::WriteRefusal::Undeclared(id) => {
-                                    PluginChange::ParamUndeclared { id }
-                                }
-                                crate::value::WriteRefusal::ReadOnly(id) => {
-                                    PluginChange::ParamReadOnly { id }
-                                }
-                            },
-                        )
-                    }),
+                    .map(|id| event(node, PluginChange::ParamUndeclared { id })),
             );
             match hosted.liveness.observe(cause.is_none(), now) {
                 LivenessVerdict::Healthy => hosted.status = PluginLiveness::Healthy,
@@ -2952,9 +2917,11 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
                             }
                         })
                         .await;
-                        match values {
-                            Some(values) => post.params(node, token, values),
-                            None => post.params_lost(node, token),
+                        // A read whose poll panicked is counted and not made again: the
+                        // mirror stays unread until the plugin's own rescan starts a
+                        // read afresh.
+                        if let Some(values) = values {
+                            post.params(node, token, values);
                         }
                     });
                 if !started {
@@ -4088,31 +4055,28 @@ mod tests {
     }
 
     /// **A read whose parameter list is unavailable does not make the mirror
-    /// ready, and is started again.** The plugin is lost, so it lists nothing:
-    /// the read's end lands as not landed (the mirror stays not ready), and the
-    /// next phase starts the read for the same plugin once more.
+    /// ready, and is started again.** The served plugin answers no request for
+    /// its list: the read's end lands as not landed (the mirror stays not
+    /// ready), the next phase starts the read for the same plugin once more, and
+    /// once the list answers the re-run read lands the values.
     #[test]
     fn a_read_whose_parameter_list_is_unavailable_is_submitted_again() {
-        let param = ParamId::new(3);
+        let param = ParamId::new(tutti_plugin::testing::PARAMS[0]);
         let mut rig = rig(None);
         let work = tutti_fixtures::pumped_work();
         let (outgoing, _) = fake_handle(&work, None, vec![(param, 0.25)]);
         let hosted = rig.session.graph.plugins.get_mut(&rig.node).unwrap();
         hosted.mirror = read_mirror(&outgoing);
 
-        // The incoming plugin lists its parameters once its main thread
-        // runs a question; until then (a lost plugin lists nothing) the read
-        // comes back unavailable.
-        let (incoming, unit, plugin) = fake_plugin(&work, None, &[(param, 0.75)]);
-        let mut unit = unit;
-        super::fake_hosting::lose(&incoming, &plugin, &mut unit);
-        hosted.adopt(incoming, node_controls(), Placement::InProcess);
+        let served = super::fake_hosting::Served::new();
+        served.drop_link();
+        hosted.adopt(served.handle.clone(), node_controls(), Placement::Served);
 
         let _ = rig.events_at(0);
         rig.settle();
         let _ = rig.land();
         assert_eq!(
-            rig.session.graph.plugins[&rig.node].param_value(ParamId::new(3)),
+            rig.session.graph.plugins[&rig.node].param_value(param),
             None,
             "the mirror is not ready"
         );
@@ -4121,13 +4085,18 @@ mod tests {
             "the read is kept to run again"
         );
 
+        served.restore_link();
         let _ = rig.events_at(10);
         rig.settle();
         let _ = rig.land();
         assert!(
-            rig.session.graph.plugins[&rig.node].param_read.is_some(),
-            "a plugin that stays lost is asked again at each phase"
+            rig.session.graph.plugins[&rig.node]
+                .param_value(param)
+                .is_some_and(|value| value.is_some()),
+            "the re-run read filled the mirror"
         );
+        let _ = rig.events_at(20);
+        assert_eq!(rig.mirror_holders(), 1, "and it is done");
     }
 
     /// **A reload task that ends without a result is a failed attempt, named by

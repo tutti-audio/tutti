@@ -11,7 +11,7 @@ use tutti_plugin_types::fake::{Call, FakePlugin};
 use tutti_plugin_types::{PluginRef, PluginTail, StateUse};
 use tutti_units::{SampleRate, Samples};
 
-use super::{Served, block_on_main, host, host_served, load_fake_node};
+use super::{Served, host, host_served, load_fake_node};
 
 use crate::plugin::PluginSignal;
 use crate::{AnyPlugin, Key, OtherPeer, PeerState, Saved, Session};
@@ -113,7 +113,12 @@ fn a_restored_state_reaches_the_plugin_and_lands_one_read() {
 
     for _ in 0..2 {
         let restoring = restore(&s, node, state.clone()).unwrap();
-        assert_eq!(block_on_main(&s, restoring), Ok(()));
+        assert_eq!(
+            tutti_fixtures::block_on_between(restoring, || s
+                .plugins
+                .run_main_work(Some(tutti_fixtures::main_thread()))),
+            Ok(())
+        );
     }
     assert!(fake.calls().contains(&Call::LoadState(5)));
     assert_eq!(
@@ -125,7 +130,10 @@ fn a_restored_state_reaches_the_plugin_and_lands_one_read() {
     assert_eq!(refreshes(&s, node), 1, "two notes, one read");
 
     let hosted = s.graph.plugins.get(&node.erase()).unwrap();
-    let saved = block_on_main(&s, s.saving(hosted, StateUse::Project)).unwrap();
+    let saved = tutti_fixtures::block_on_between(s.saving(hosted, StateUse::Project), || {
+        s.plugins.run_main_work(Some(tutti_fixtures::main_thread()))
+    })
+    .unwrap();
     assert_eq!(saved.state().bytes(), state.state().bytes());
 }
 
@@ -161,7 +169,12 @@ fn replace(s: &mut Session, node: Key<AnyPlugin>) -> FakePlugin {
 fn a_note_of_a_removed_node_or_a_replaced_plugin_lands_nowhere() {
     let (mut s, node, _fake) = hosted();
     let restoring = restore(&s, node, saved_of(plugin(), vec![1])).unwrap();
-    assert_eq!(block_on_main(&s, restoring), Ok(()));
+    assert_eq!(
+        tutti_fixtures::block_on_between(restoring, || s
+            .plugins
+            .run_main_work(Some(tutti_fixtures::main_thread()))),
+        Ok(())
+    );
     let _new = replace(&mut s, node);
     land(&mut s);
     assert_eq!(
@@ -171,7 +184,12 @@ fn a_note_of_a_removed_node_or_a_replaced_plugin_lands_nowhere() {
     );
 
     let restoring = restore(&s, node, saved_of(plugin(), vec![2])).unwrap();
-    assert_eq!(block_on_main(&s, restoring), Ok(()));
+    assert_eq!(
+        tutti_fixtures::block_on_between(restoring, || s
+            .plugins
+            .run_main_work(Some(tutti_fixtures::main_thread()))),
+        Ok(())
+    );
     s.graph().remove(node).unwrap();
     land(&mut s);
     assert!(!s.graph.plugins.contains_key(&node.erase()));
@@ -218,7 +236,12 @@ fn a_replayed_write_the_plugin_refuses_as_undeclared_is_told_once() {
         PeerState::of_plugin(plugin(), vec![1]),
         vec![(id, tutti_units::Normalized::of(0.5))],
     );
-    assert_eq!(block_on_main(&s, restore(&s, key, saved).unwrap()), Ok(()));
+    assert_eq!(
+        tutti_fixtures::block_on_between(restore(&s, key, saved).unwrap(), || s
+            .plugins
+            .run_main_work(Some(tutti_fixtures::main_thread()))),
+        Ok(())
+    );
     let mut told = 0;
     for _ in 0..3 {
         told += super::update_raw(&mut s, None)
@@ -257,4 +280,75 @@ fn a_dropped_restore_still_sends_its_pending_writes() {
         })
         .collect();
     assert_eq!(took, [(id, value)], "the pending write, exactly");
+}
+
+/// **A replayed write the plugin did not answer for is owed, and sent again at
+/// the next phase.** The restore's state holds a write of a parameter the
+/// server lists; its table of the plugin's parameters is being read again when
+/// the write is replayed, so the write is unanswered. Once the server answers it
+/// is sent, and nothing is counted as refused.
+#[test]
+fn a_replayed_write_the_plugin_did_not_answer_for_is_owed_and_sent_again() {
+    let mut s = session();
+    let served = Served::new();
+    let node = s.graph().add(ForkByClone(Const::mono(0.0)));
+    let key = host_served(&mut s, node, served.handle.clone(), plugin());
+    let id = tutti_units::ParamId::new(tutti_plugin::testing::PARAMS[0]);
+    let value = tutti_units::Normalized::of(0.5);
+    let sent = || {
+        let saved = tutti_fixtures::block_on(served.handle.save_state(StateUse::Project))
+            .expect("the served plugin answers")
+            .expect("the served plugin saves");
+        saved
+            .pending
+            .into_iter()
+            .filter(|(got, _)| *got == id)
+            .collect::<Vec<_>>()
+    };
+    let saved = Saved::with_pending(PeerState::of_plugin(plugin(), vec![1]), vec![(id, value)]);
+    assert_eq!(
+        tutti_fixtures::block_on_between(restore(&s, key, saved).unwrap(), || s
+            .plugins
+            .run_main_work(Some(tutti_fixtures::main_thread()))),
+        Ok(())
+    );
+    served.drop_link();
+    let _ = super::update_raw(&mut s, None);
+    assert!(sent().is_empty(), "no answer yet");
+    served.restore_link();
+    let _ = super::update_raw(&mut s, None);
+    assert_eq!(sent(), [(id, value)]);
+    assert_eq!(s.plugin_view(key).unwrap().losses().refused, 0);
+}
+
+/// **A restore in flight when its node is removed answers `Released`, never
+/// `Disconnected`, whichever of the two teardowns comes first**: the removal
+/// (the record's gate ends before its plugin drops) or the plugin's link ending
+/// with the restore held. The served plugin answers no state load until
+/// released, so the restore stays in flight.
+#[test]
+fn a_restore_in_flight_when_the_node_is_removed_is_released_in_either_order() {
+    for link_ends_first in [false, true] {
+        let (release, held) = std::sync::mpsc::channel();
+        let served = Served::over(tutti_plugin::testing::rig_control_held(held));
+        let mut s = session();
+        let node = s.graph().add(ForkByClone(Const::mono(0.0)));
+        let key = host_served(&mut s, node, served.handle.clone(), plugin());
+        s.commit();
+        let asked = restore(&s, key, saved_of(plugin(), vec![1])).unwrap();
+        if link_ends_first {
+            drop(release);
+            drop(served);
+            s.remove(key.erase()).unwrap();
+        } else {
+            s.remove(key.erase()).unwrap();
+            drop(release);
+            drop(served);
+        }
+        assert_eq!(
+            tutti_fixtures::block_on(asked),
+            Err(crate::PeerError::Released),
+            "the link ended first: {link_ends_first}"
+        );
+    }
 }

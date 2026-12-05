@@ -222,9 +222,10 @@ fn mirrored(site: OwnBypass, mirror: &PluginParamValues) -> Option<bool> {
 #[cfg(test)]
 pub(crate) mod tests {
     use tutti_graph::NodeMode;
-    use tutti_plugin::testing::{Knobs, Threads, rig as mock_rig, served, served_handle};
+    use tutti_plugin::testing::{
+        ForkNode, Knobs, Rig, fork_node, rig as mock_rig, writes_received,
+    };
     use tutti_plugin_host::{PluginHandle, PluginParamValues};
-    use tutti_plugin_ipc::Ipc;
     use tutti_plugin_types::{OwnBypass, ParamFlags, ParamWriteError, ParameterInfo, bypass_value};
     use tutti_units::{Normalized, ParamId};
 
@@ -236,12 +237,13 @@ pub(crate) mod tests {
     const PROBE: ParamId = ParamId::new(9);
 
     /// A plugin served by the mock `plugin-server` that lists a bypass
-    /// parameter, with the knobs of its server. The server's threads live as
+    /// parameter, with the knobs of its server and the node that renders the
+    /// blocks which carry the host's writes to it. The server's threads live as
     /// long as this does.
     pub(crate) struct Plug {
         pub(crate) knobs: Knobs,
-        _ipc: Ipc,
-        _threads: Threads,
+        seen: tutti_plugin::testing::Record,
+        fork: tutti_rt::Mutex<ForkNode>,
     }
 
     fn bypass_info() -> ParameterInfo {
@@ -298,6 +300,15 @@ pub(crate) mod tests {
             });
         }
 
+        /// The writes of the bypass the plugin was sent, once a block has carried
+        /// the host's writes to it: a write the host refused by name at the call
+        /// never reaches it.
+        fn received(&self) -> usize {
+            let mut fork = self.fork.lock();
+            fork.unit.block();
+            writes_received(&[&fork.record, &self.seen], ID)
+        }
+
         /// The plugin stops listing its bypass: the write of it is refused by
         /// name from now on.
         pub(crate) fn refuse(&self, handle: &PluginHandle) {
@@ -337,23 +348,35 @@ pub(crate) mod tests {
         let mut mock = mock_rig();
         mock.loaded.own_bypass = Some(OwnBypass::Parameter(ID));
         *mock.knobs.listed.lock() = vec![bypass_info(), probe_info()];
-        let knobs = mock.knobs.clone();
-        let (ipc, _record, threads) = served(mock);
-        let handle = served_handle(&ipc);
-        let plug = Plug {
-            knobs,
-            _ipc: ipc,
-            _threads: threads,
-        };
+        let (handle, plug, mirror) = serve(mock);
         plug.hold(false);
+        if refusing {
+            plug.refuse(&handle);
+        }
+        (handle, plug, mirror)
+    }
+
+    /// `mock` served, its node ready to render, and the mirror of its
+    /// parameters read.
+    fn serve(mock: Rig) -> (PluginHandle, Plug, PluginParamValues) {
+        let knobs = mock.knobs.clone();
+        let seen = mock.seen.clone();
+        let fork = fork_node(
+            mock,
+            tutti_fixtures::tempo(),
+            tutti_graph::RenderMode::Offline,
+        );
+        let handle = fork.handle.clone();
         let (mut mirror, read) = PluginParamValues::start(&handle);
         mirror.land(
             futures_lite::future::block_on(std::future::IntoFuture::into_future(read))
                 .expect("the mock answers"),
         );
-        if refusing {
-            plug.refuse(&handle);
-        }
+        let plug = Plug {
+            knobs,
+            seen,
+            fork: tutti_rt::Mutex::new(fork),
+        };
         (handle, plug, mirror)
     }
 
@@ -423,6 +446,7 @@ pub(crate) mod tests {
         }
         assert_eq!(sync.standing, refused, "no retry");
         assert_eq!(sync.unapplied(), 1, "one episode");
+        assert_eq!(plug.received(), 0, "the plugin was sent nothing");
 
         sync.reconcile(&handle, &mirror, NodeMode::Active);
         assert_eq!(
@@ -437,6 +461,9 @@ pub(crate) mod tests {
             Standing::Open,
             "a mode asked for again, and taken"
         );
+        until("the plugin is sent the write it takes", || {
+            plug.received() == 1
+        });
         assert_eq!(super::held(&handle, &mirror), Some(true));
     }
 
@@ -445,34 +472,17 @@ pub(crate) mod tests {
     /// refusal is not known to be harmless.
     #[test]
     fn a_refusal_of_an_unreadable_bypass_counts_one_episode() {
-        let (handle, _plug, mirror) = {
-            let mut mock = mock_rig();
-            mock.loaded.own_bypass = Some(OwnBypass::Parameter(ID));
-            *mock.knobs.listed.lock() = vec![probe_info()];
-            let knobs = mock.knobs.clone();
-            let (ipc, _record, threads) = served(mock);
-            let handle = served_handle(&ipc);
-            let (mut mirror, read) = PluginParamValues::start(&handle);
-            mirror.land(
-                futures_lite::future::block_on(std::future::IntoFuture::into_future(read))
-                    .expect("the mock answers"),
-            );
-            (
-                handle,
-                Plug {
-                    knobs,
-                    _ipc: ipc,
-                    _threads: threads,
-                },
-                mirror,
-            )
-        };
+        let mut mock = mock_rig();
+        mock.loaded.own_bypass = Some(OwnBypass::Parameter(ID));
+        *mock.knobs.listed.lock() = vec![probe_info()];
+        let (handle, plug, mirror) = serve(mock);
         let mut sync = BypassSync::default();
         sync.assert_mode(&handle, &mirror, NodeMode::Active);
         for _ in 0..10 {
             sync.reconcile(&handle, &mirror, NodeMode::Active);
         }
         assert_eq!(sync.unapplied(), 1, "it cannot be read, so it is counted");
+        assert_eq!(plug.received(), 0, "the plugin was sent nothing");
     }
 
     /// **Lifting a refusal that `reconcile` itself met compares on that tick.**
@@ -488,6 +498,7 @@ pub(crate) mod tests {
             sync.reconcile(&handle, &mirror, NodeMode::Bypassed);
         }
         assert_eq!(sync.standing, Standing::Lost);
+        let sent = plug.received();
         // The plugin stops listing its bypass while the link is down, and the
         // link returns: the next send is refused by name.
         *plug.knobs.listed.lock() = vec![probe_info()];
@@ -516,6 +527,7 @@ pub(crate) mod tests {
             },
             "attempted on the tick that lifted the refusal"
         );
+        assert_eq!(plug.received(), sent, "no refused write reached the plugin");
     }
 
     /// **Muted lets the plugin process: after Bypassed, it writes processing.**
@@ -545,13 +557,14 @@ pub(crate) mod tests {
     /// enters holding processing and refuses to be written processing.
     #[test]
     fn a_refusal_at_the_held_value_counts_no_episode() {
-        let (handle, _plug, mirror) = refusing_rig();
+        let (handle, plug, mirror) = refusing_rig();
         let mut sync = BypassSync::default();
         sync.assert_mode(&handle, &mirror, NodeMode::Active);
         for _ in 0..10 {
             sync.reconcile(&handle, &mirror, NodeMode::Active);
         }
         assert_eq!(sync.unapplied(), 0, "it holds what the node wants");
+        assert_eq!(plug.received(), 0, "the plugin was sent nothing");
     }
 
     /// **A refusal counts once per refused mode.** Bypassed is refused; the
@@ -560,7 +573,7 @@ pub(crate) mod tests {
     /// refused and counts a third time.
     #[test]
     fn a_refusal_of_a_later_mode_counts_again() {
-        let (handle, _plug, mirror) = refusing_rig();
+        let (handle, plug, mirror) = refusing_rig();
         let mut sync = BypassSync::default();
         sync.assert_mode(&handle, &mirror, NodeMode::Bypassed);
         assert_eq!(sync.unapplied(), 1);
@@ -575,6 +588,7 @@ pub(crate) mod tests {
             sync.reconcile(&handle, &mirror, NodeMode::Bypassed);
         }
         assert_eq!(sync.unapplied(), 3, "and the third");
+        assert_eq!(plug.received(), 0, "each was refused before the plugin");
     }
 
     /// **A bypass the plugin reports moved is written back, from the mirror.** A

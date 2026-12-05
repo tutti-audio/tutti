@@ -1403,7 +1403,7 @@ fn a_realtime_reprepare_with_the_processor_away_stops_the_wait() {
 /// **Telling the plugin it renders offline never arms the wait.** The render
 /// mode is the plugin's own setting (an app sets it through the handle); the
 /// wait is the node's, armed only by an offline prepare. A fork whose graph is
-/// prepared for realtime, told `Offline` through the handle's `tell_render_mode` and
+/// prepared for realtime, told `Offline` through the handle's `set_render_mode` and
 /// through `Control`, still renders inside the audio thread's scope without
 /// waiting and never gives up, while the server hears the mode.
 #[test]
@@ -1412,7 +1412,7 @@ fn telling_a_fork_offline_does_not_make_its_realtime_graph_wait() {
     let (mut ipc, server) = mock();
     let (wait, _switch) = ipc.watch();
     let (mut processor, mut controller) = activate(ipc, 32);
-    assert!(controller.tell_render_mode(RenderMode::Offline));
+    assert!(controller.set_render_mode(RenderMode::Offline));
     assert_eq!(
         Driven::set_render_mode(&mut controller, main_thread(), RenderMode::Offline),
         tutti_plugin_types::ModeTold::Asked
@@ -1448,7 +1448,7 @@ fn a_plugin_without_a_render_mode_is_not_asked_for_one() {
         tutti_plugin_types::Features::empty(),
     );
     let (_processor, controller) = activate(ipc, 32);
-    assert!(!controller.tell_render_mode(RenderMode::Offline));
+    assert!(!controller.set_render_mode(RenderMode::Offline));
     // A round trip after it: the control lane has sent all it was given.
     assert!(
         crate::client::audio::waited_state(

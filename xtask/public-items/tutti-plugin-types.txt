@@ -322,6 +322,7 @@ fn fake::FakePlugin::with_host_gestures
 fn fake::FakePlugin::with_own_bypass
 fn fake::FakePlugin::with_presets
 fn fake::FakePlugin::with_state
+fn fake::FakePlugin::without_plain_map
 fn fake::at_frame
 fn fake::unit_value
 fn fault::Faults::iter

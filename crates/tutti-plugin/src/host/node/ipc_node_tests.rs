@@ -692,7 +692,7 @@ fn a_served_forks_wait_is_its_nodes_prepare_and_nothing_else() {
     };
     assert!(!fork.wait.armed(), "a realtime prepare does not arm it");
 
-    assert!(fork.calls.tell_render_mode(RenderMode::Offline));
+    assert!(fork.calls.set_render_mode(RenderMode::Offline));
     assert!(
         !fork.wait.armed(),
         "telling the plugin offline is not the wait"

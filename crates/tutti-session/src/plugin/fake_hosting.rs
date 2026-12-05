@@ -221,6 +221,21 @@ impl Served {
         });
     }
 
+    /// The plugin drops parameter `id` in a rescan: the server lists the rest and
+    /// announces the change, and a write of `id` is refused by name once the
+    /// host's table of the plugin's parameters is read again.
+    pub(super) fn drop_parameter(&self, id: tutti_units::ParamId) {
+        self.knobs.listed.lock().retain(|info| info.id() != id);
+        self.knobs.announce_titles();
+        until("the host's table no longer holds the parameter", || {
+            matches!(
+                self.handle
+                    .send_parameter(id, tutti_units::Normalized::of(0.5)),
+                Err(tutti_plugin_types::ParamWriteError::Undeclared(_))
+            )
+        });
+    }
+
     /// The link delivers again: the server answers for the list.
     pub(super) fn restore_link(&self) {
         self.knobs
@@ -231,28 +246,5 @@ impl Served {
                 .send_parameter(Self::probe(), tutti_units::Normalized::of(0.5))
                 .is_ok()
         });
-    }
-}
-
-/// Awaits `future` as the session's owner does: the main thread's tick, which
-/// runs the session's main-thread work, runs between polls. The guard only
-/// bounds a hang.
-pub(super) fn block_on_main<K: crate::AppKey, C: Clock<Float = f32>, F: std::future::IntoFuture>(
-    s: &Session<K, C>,
-    future: F,
-) -> F::Output {
-    let mut future = std::pin::pin!(future.into_future());
-    let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
-    let guard = tutti_platform::Instant::now() + std::time::Duration::from_secs(60);
-    loop {
-        if let std::task::Poll::Ready(out) = future.as_mut().poll(&mut cx) {
-            return out;
-        }
-        s.plugins.run_main_work(Some(tutti_fixtures::main_thread()));
-        assert!(
-            tutti_platform::Instant::now() < guard,
-            "the future never resolved"
-        );
-        std::thread::yield_now();
     }
 }

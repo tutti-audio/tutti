@@ -936,6 +936,42 @@ pub(in crate::gates) const ALLOW: &[Allow] = &[
         "a command on a running chain: a normalize's gain is measured from audio that is only written once the chain is open",
     ),
     ty(
+        "crates/tutti-plugin-ipc/src/ipc/control.rs",
+        "IpcController::set_automation_mode",
+        SETTER,
+        "a command sent to a plugin, not a configured value",
+    ),
+    ty(
+        "crates/tutti-plugin-ipc/src/ipc/control.rs",
+        "IpcController::set_editor_scale",
+        SETTER,
+        "a command sent to a plugin, not a configured value",
+    ),
+    ty(
+        "crates/tutti-plugin-ipc/src/ipc/control.rs",
+        "IpcController::set_editor_size",
+        SETTER,
+        "a command sent to a plugin, not a configured value",
+    ),
+    ty(
+        "crates/tutti-plugin-ipc/src/ipc/control.rs",
+        "IpcController::set_parameter_value",
+        SETTER,
+        "a command sent to a plugin, not a configured value",
+    ),
+    ty(
+        "crates/tutti-plugin-ipc/src/ipc/control.rs",
+        "IpcController::set_render_mode",
+        SETTER,
+        "a command sent to a plugin, not a configured value",
+    ),
+    ty(
+        "crates/tutti-plugin-ipc/src/ipc/control.rs",
+        "IpcController::set_track_info",
+        SETTER,
+        "a command sent to a plugin, not a configured value",
+    ),
+    ty(
         "crates/tutti-midi-runtime/src/live/input_node.rs",
         "MidiInputControls::set_mpe_profile",
         SETTER,

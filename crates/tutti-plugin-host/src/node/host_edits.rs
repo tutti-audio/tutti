@@ -101,7 +101,7 @@ struct PostState {
 /// The control side: any thread posts, one at a time. It is not for the audio
 /// thread: it takes a lock.
 #[derive(Clone)]
-pub(super) struct EditPost(Arc<Shared>);
+pub(crate) struct EditPost(Arc<Shared>);
 
 impl std::fmt::Debug for EditPost {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

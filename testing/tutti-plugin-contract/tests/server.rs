@@ -419,7 +419,7 @@ fn clap_gesture_from_a_flush_crosses_the_process_boundary_in_order() {
         spec::NOTICE_GESTURE_ON_LOAD,
     );
     a.controller()
-        .send_parameter(Param::Level.id(), Normalized::of(0.5))
+        .set_parameter_value(Param::Level.id(), Normalized::of(0.5))
         .expect("a declared parameter");
     // The read, asked as an answer, sends the write ahead of itself, as a flush.
     drop(a.controller().parameter_value(Param::Level.id()));
@@ -454,7 +454,7 @@ fn clap_requires_process_write_is_stated_pending_until_a_block_across_the_proces
         state
     };
     a.controller()
-        .send_parameter(Param::Aux.id(), Normalized::of(spec::WRITE))
+        .set_parameter_value(Param::Aux.id(), Normalized::of(spec::WRITE))
         .expect("a declared, writable parameter");
     let state = check(&a, 0);
     let c = a.controller();
@@ -462,7 +462,7 @@ fn clap_requires_process_write_is_stated_pending_until_a_block_across_the_proces
         .expect("answered")
         .expect("loads");
     for &(id, value) in &state.pending {
-        c.send_parameter(id, value).expect("replays");
+        c.set_parameter_value(id, value).expect("replays");
     }
     check(&a, 0);
     a.silent(BLOCK);
@@ -523,7 +523,7 @@ fn a_served_value_keeps_its_f64_width<F: Format>(path: PathBuf) {
         F::NAME
     );
     a.controller()
-        .send_parameter(Param::Level.id(), Normalized::of(SENT))
+        .set_parameter_value(Param::Level.id(), Normalized::of(SENT))
         .expect("a declared, writable parameter");
     // A control-side write reaches the plugin at the head of a block after the
     // server's main thread has read it, not in step with a particular block:
@@ -556,10 +556,10 @@ fn a_read_only_write_on_the_realtime_route_is_not_applied<F: Format>(path: PathB
 
     let (mut a, _) = served::<F>(path);
     a.controller()
-        .send_parameter(Param::Meter.id(), Normalized::of(spec::WRITE))
+        .set_parameter_value(Param::Meter.id(), Normalized::of(spec::WRITE))
         .expect("a declared parameter");
     a.controller()
-        .send_parameter(Param::Level.id(), Normalized::of(spec::WRITE))
+        .set_parameter_value(Param::Level.id(), Normalized::of(spec::WRITE))
         .expect("a declared parameter");
     // The writes ride the next block, or a read's flush on the audio
     // connection: blocks run until the writable one has landed.

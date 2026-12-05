@@ -22,9 +22,9 @@ use tutti_graph::Offset;
 use tutti_graph::contract::Direct;
 use tutti_plugin_host::{PluginHandle, client_over};
 use tutti_plugin_ipc::{
-    AudioReply, AudioRequest, AudioSlab, ControlFrame, ControlReply, ControlRequest, Framed, Ipc,
-    IpcParts, IpcThread, News, PluginBridge, ProcessAudioData, ProcessGuard, RING_SLOTS, Request,
-    SlabLayout, SlabWriter,
+    AttachedRequest, AudioReply, AudioRequest, AudioSlab, ControlFrame, ControlReply,
+    ControlRequest, Framed, Ipc, IpcParts, IpcThread, News, PluginBridge, ProcessAudioData,
+    ProcessGuard, RING_SLOTS, Request, SlabLayout, SlabWriter,
 };
 use tutti_plugin_types::{
     ChannelLayout, EditorPresence, Features, MaxBlock, ParameterChanges, ParameterInfo, PluginBus,
@@ -319,10 +319,21 @@ fn serve_control(
     while let Some(Request { id, body }) = read_frame::<Request>(stream) {
         // A reply is whole on the stream beside the news a test sends.
         let _frame = out.write.lock();
+        // The object a state frame announces is taken before anything is
+        // held, so the frames after it stay in step.
+        if let ControlRequest::Attached(
+            AttachedRequest::LoadState { blob, .. } | AttachedRequest::StageState { blob, .. },
+        ) = &body
+        {
+            tutti_plugin_ipc::take_object(stream, blob.clone())
+                .expect("the object follows its state");
+        }
         if let Some(hold) = &hold
             && matches!(
                 body,
-                ControlRequest::GetCurrentPreset | ControlRequest::SaveState { .. }
+                ControlRequest::GetCurrentPreset
+                    | ControlRequest::SaveState { .. }
+                    | ControlRequest::Attached(AttachedRequest::LoadState { .. })
             )
         {
             // Unanswered until the test sends a release, which answers it from
@@ -385,6 +396,9 @@ fn serve_control(
                     break;
                 }
                 None
+            }
+            ControlRequest::Attached(AttachedRequest::LoadState { .. }) => {
+                Some(ControlReply::StateLoaded { error: None })
             }
             ControlRequest::LoadPreset { id: preset } => {
                 seen.lock()
@@ -467,6 +481,38 @@ pub fn flushes(record: &Record) -> usize {
         .iter()
         .filter(|said| matches!(said, Said::Audio(AudioRequest::ApplyParameters { .. })))
         .count()
+}
+
+/// How many writes of `id` the mock server was sent, in a block or a flush:
+/// what the plugin saw of the host's writes of it, so a write the host
+/// refused at the call is not counted. Reads both the rig's `record` and its
+/// `seen`.
+pub fn writes_received(records: &[&Record], id: ParamId) -> usize {
+    records
+        .iter()
+        .flat_map(|record| record.lock().iter().map(writes_in).collect::<Vec<_>>())
+        .map(|queues| {
+            queues
+                .iter()
+                .filter(|(param, _)| *param == id)
+                .map(|&(_, n)| n)
+                .sum::<usize>()
+        })
+        .sum()
+}
+
+/// The writes one request carries, by parameter.
+fn writes_in(said: &Said) -> Vec<(ParamId, usize)> {
+    let changes = match said {
+        Said::Audio(AudioRequest::ApplyParameters { param_changes, .. }) => param_changes,
+        Said::Audio(AudioRequest::ProcessAudio(data)) => &data.param_changes,
+        _ => return Vec::new(),
+    };
+    changes
+        .queues
+        .iter()
+        .map(|queue| (queue.param_id, queue.points.len()))
+        .collect()
 }
 
 /// The parameters the mock plugin lists.
@@ -644,6 +690,8 @@ pub struct ForkNode {
     pub wait: Arc<tutti_plugin_ipc::OfflineWait>,
     /// The surface the app tells the plugin its render mode through.
     pub calls: tutti_plugin_ipc::IpcController,
+    /// The handle over the same served plugin ([`served_handle`]).
+    pub handle: PluginHandle,
 }
 
 /// [`ForkNode`] over `rig`, its transport read from `tempo`.
@@ -654,6 +702,7 @@ pub fn fork_node(rig: Rig, tempo: TempoReader, mode: tutti_graph::RenderMode) ->
     let descriptor = ipc.descriptor().clone();
     let wiring = ipc.loaded().clone();
     let calls = ipc.controller();
+    let handle = served_handle(&ipc);
     let activation = ipc
         .activate_anywhere(prepare)
         .unwrap_or_else(|_| panic!("the served plugin activates"));
@@ -678,6 +727,7 @@ pub fn fork_node(rig: Rig, tempo: TempoReader, mode: tutti_graph::RenderMode) ->
         threads,
         wait,
         calls,
+        handle,
     }
 }
 

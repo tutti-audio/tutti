@@ -35,7 +35,7 @@ use tutti_plugin_types::{IpcResult, StateError};
 /// [`Instance::pump`]: each field is a re-read the core did after the
 /// plugin's own request.
 #[derive(Debug, Clone, Default)]
-pub(super) struct Changes {
+pub(crate) struct Changes {
     /// The new latency, when it moved.
     pub(super) latency: Option<Samples>,
     /// The new tail, when it moved.
@@ -207,7 +207,7 @@ impl Silenced {
 /// nothing else is published through it, so a node dropped while the control
 /// side holds the instance reads it directly.
 #[derive(Debug, Default)]
-pub(super) struct Lost(OnceLock<PluginFailure>);
+pub(crate) struct Lost(OnceLock<PluginFailure>);
 
 impl Lost {
     /// Whether the plugin is lost.
@@ -244,7 +244,7 @@ impl Figures {
 }
 
 /// A plugin of hosting `L` and where it is in its life.
-pub(super) struct Instance<L: Loaded> {
+pub(crate) struct Instance<L: Loaded> {
     lifecycle: Lifecycle<L>,
     state: State,
     /// The Processor's way to the node's realtime end.
@@ -344,7 +344,7 @@ impl<L: InProcess> Instance<L> {
 
     /// The plugin's `Control` surface (parameters, state, presets), wherever
     /// it is in its life. `None` once it is lost.
-    pub(super) fn control(&mut self) -> Option<&mut dyn tutti_plugin_types::Control> {
+    pub(crate) fn control(&mut self) -> Option<&mut dyn tutti_plugin_types::Control> {
         self.lifecycle.control()
     }
 
@@ -422,7 +422,7 @@ impl<L: Loaded> Instance<L> {
     /// The [`widths`](Self::widths) of an adopted instance are the width it
     /// runs at, not the plugin's capability: an out-of-process plugin's capability is
     /// the server's `Loaded::widths`, which this side is not told.
-    pub(super) fn adopt(
+    pub(crate) fn adopt(
         activation: Activation<L>,
         prepare: Prepare,
         wiring: &tutti_plugin_types::PluginWiring,
@@ -726,7 +726,7 @@ impl<L: Loaded> Instance<L> {
 
     /// The latch set when the lifecycle poisons, shared with the nodes over
     /// this instance and the handle's health.
-    pub(super) fn lost_latch(&self) -> Arc<Lost> {
+    pub(crate) fn lost_latch(&self) -> Arc<Lost> {
         Arc::clone(&self.lost)
     }
 

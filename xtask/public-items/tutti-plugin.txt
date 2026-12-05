@@ -72,6 +72,7 @@ fn testing::rig_control_stalling
 fn testing::rig_gated
 fn testing::served
 fn testing::served_handle
+fn testing::writes_received
 mod catalog
 mod testing
 struct host::node::Bound

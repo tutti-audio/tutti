@@ -4,6 +4,7 @@
 //! capability the backend lacks reads as `None` rather than erroring at the call.
 //! Audio never travels through here; this is the off-RT half.
 
+use crate::ModeAnnouncer;
 use crate::node::ControlBackend;
 use crate::{
     InvalidateSink, ParameterChangeSink, PluginSignal, RefreshSink, Subscription, TransportSink,
@@ -122,15 +123,6 @@ pub(crate) enum Hosting {
 pub(crate) struct Served {
     calls: IpcController,
     live: Arc<dyn ModeAnnouncer>,
-}
-
-/// The plugin's lifecycle, which a handle over a plugin in a plugin server
-/// announces a render mode through ([`PluginHandle::out_of_process`]).
-pub trait ModeAnnouncer: Send + Sync {
-    /// Records that the plugin is to run in `mode` and tells it with `tell`
-    /// (the lifecycle's `LiveView::announce_render_mode` does); `false` once the
-    /// plugin is gone or lost, or when `tell` queues nothing.
-    fn announce(&self, mode: RenderMode, tell: &dyn Fn(RenderMode) -> bool) -> bool;
 }
 
 impl std::fmt::Debug for Hosting {
@@ -380,7 +372,7 @@ impl PluginHandle {
             Hosting::InProcess(plugin) => plugin.set_render_mode(mode),
             Hosting::OutOfProcess(served) => served
                 .live
-                .announce(mode, &|mode| served.calls.tell_render_mode(mode)),
+                .announce(mode, &|mode| served.calls.set_render_mode(mode)),
         }
     }
 
@@ -419,7 +411,7 @@ impl PluginHandle {
     pub fn send_parameter(&self, id: ParamId, value: Normalized) -> Result<(), ParamWriteError> {
         match &self.hosting {
             Hosting::InProcess(plugin) => plugin.set_parameter_value(id, value),
-            Hosting::OutOfProcess(served) => served.calls.send_parameter(id, value),
+            Hosting::OutOfProcess(served) => served.calls.set_parameter_value(id, value),
         }
     }
 
@@ -901,7 +893,7 @@ impl PluginHandle {
     ) -> Result<(), EditorError> {
         match &self.hosting {
             Hosting::InProcess(plugin) => plugin.set_editor_scale(main, scale),
-            Hosting::OutOfProcess(served) => served.calls.rescale_editor(main, scale),
+            Hosting::OutOfProcess(served) => served.calls.set_editor_scale(main, scale),
         }
     }
 
@@ -988,7 +980,7 @@ impl PluginHandle {
     ) -> Result<Size, EditorError> {
         match &self.hosting {
             Hosting::InProcess(plugin) => plugin.set_editor_size(main, requested),
-            Hosting::OutOfProcess(served) => served.calls.resize_editor(main, requested),
+            Hosting::OutOfProcess(served) => served.calls.set_editor_size(main, requested),
         }
     }
 
@@ -1082,7 +1074,7 @@ impl PluginHandle {
     pub fn set_automation_mode(&self, mode: AutomationMode) -> Result<(), AutomationModeError> {
         match &self.hosting {
             Hosting::InProcess(plugin) => plugin.set_automation_mode(mode),
-            Hosting::OutOfProcess(served) => served.calls.tell_automation_mode(mode),
+            Hosting::OutOfProcess(served) => served.calls.set_automation_mode(mode),
         }
     }
 
@@ -1102,7 +1094,7 @@ impl PluginHandle {
     ) -> Result<(), PushError> {
         match &self.hosting {
             Hosting::InProcess(plugin) => plugin.set_track_info(main, info),
-            Hosting::OutOfProcess(served) => served.calls.tell_track_info(main, info),
+            Hosting::OutOfProcess(served) => served.calls.set_track_info(main, info),
         }
     }
 
@@ -1164,6 +1156,9 @@ impl PluginHandle {
         ])
     }
 }
+
+#[cfg(test)]
+mod off_main_tests;
 
 #[cfg(test)]
 mod tests {

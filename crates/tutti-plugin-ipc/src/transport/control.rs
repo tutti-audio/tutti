@@ -314,6 +314,21 @@ pub fn send_reply(
     Ok(())
 }
 
+/// Takes the object that follows a state frame on `stream`, for the mock
+/// servers of the tests that serve over this transport: the object is received
+/// and closed unread, so the frame after it stays in step.
+///
+/// # Errors
+///
+/// No object follows, or what follows is not one.
+#[cfg(any(test, feature = "testing"))]
+pub fn take_object(
+    stream: &ControlStream,
+    blob: tutti_plugin_ipc_ffi::BlobWire,
+) -> Result<(), tutti_plugin_ipc_ffi::SlabError> {
+    Blob::receive(super::sys::connection(stream), blob).map(drop)
+}
+
 /// Wait longer each time a peeked stream comes back empty, never past `remaining`.
 ///
 /// **The first polls yield instead of sleeping, and that is not an optimisation.**

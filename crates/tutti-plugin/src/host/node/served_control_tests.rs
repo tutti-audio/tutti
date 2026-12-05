@@ -69,13 +69,13 @@ fn the_served_calls_are_answered_by_the_real_plugin() {
         .expect("the probe saves");
     assert!(!state.bytes.is_empty());
 
-    assert!(any.tell_render_mode(RenderMode::Offline));
+    assert!(any.set_render_mode(RenderMode::Offline));
     assert_eq!(
         Driven::set_render_mode(&mut control, main, RenderMode::Realtime),
         tutti_plugin_types::ModeTold::Asked
     );
     assert!(
-        any.tell_automation_mode(tutti_plugin_types::AutomationMode::Off)
+        any.set_automation_mode(tutti_plugin_types::AutomationMode::Off)
             .is_ok(),
         "the advisory is delivered"
     );
@@ -200,7 +200,7 @@ fn a_served_bypass_write_is_lost_when_the_link_is_dead() {
     let any = ipc.controller();
     let bypass = || {
         tutti_plugin_types::BypassWrite::of_write(
-            any.send_parameter(GAIN, tutti_plugin_types::bypass_value(true)),
+            any.set_parameter_value(GAIN, tutti_plugin_types::bypass_value(true)),
         )
     };
     assert_eq!(
@@ -285,7 +285,7 @@ fn a_served_read_and_save_after_a_write_state_it_pending() {
     assert_eq!(own.pending, None, "nothing was written");
 
     let wanted = Normalized::of(if own.plugin.get() > 0.3 { 0.125 } else { 0.875 });
-    assert_eq!(any.send_parameter(GAIN, wanted), Ok(()));
+    assert_eq!(any.set_parameter_value(GAIN, wanted), Ok(()));
     let read = futures_lite::future::block_on(any.parameter_value(GAIN))
         .and_then(Result::ok)
         .expect("the probe answers a value");
@@ -294,7 +294,7 @@ fn a_served_read_and_save_after_a_write_state_it_pending() {
     // The read asked the audio lane to flush its write, which the answer may
     // have applied: a later write is pending when the save is asked.
     let later = Normalized::of(0.5);
-    assert_eq!(any.send_parameter(GAIN, later), Ok(()));
+    assert_eq!(any.set_parameter_value(GAIN, later), Ok(()));
     let state = futures_lite::future::block_on(any.save_state(StateUse::Project))
         .expect("answered")
         .expect("the probe saves");

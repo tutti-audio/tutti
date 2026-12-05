@@ -149,7 +149,11 @@ impl IpcController {
     /// [`Unanswered`](ParamWriteError::Unanswered) while the table is read again.
     ///
     /// [`AudioBridge::write_parameter`]: crate::AudioBridge
-    pub fn send_parameter(&self, id: ParamId, value: Normalized) -> Result<(), ParamWriteError> {
+    pub fn set_parameter_value(
+        &self,
+        id: ParamId,
+        value: Normalized,
+    ) -> Result<(), ParamWriteError> {
         self.link.bridge.set_parameter_value(id, value)
     }
 
@@ -227,7 +231,7 @@ impl IpcController {
     /// server answers later. The handle announces a mode through the plugin's
     /// lifecycle, which records the want and calls this as its tell, so the server's
     /// answer settles it.
-    pub fn tell_render_mode(&self, mode: RenderMode) -> bool {
+    pub fn set_render_mode(&self, mode: RenderMode) -> bool {
         self.link.set_render_mode(mode)
     }
 }
@@ -293,7 +297,7 @@ impl IpcController {
     ///
     /// [`AutomationModeError::PluginDead`] once the plugin is lost, and the
     /// bridge's refusal of the command otherwise.
-    pub fn tell_automation_mode(&self, mode: AutomationMode) -> Result<(), AutomationModeError> {
+    pub fn set_automation_mode(&self, mode: AutomationMode) -> Result<(), AutomationModeError> {
         if self.link.bridge.audio().is_crashed() {
             return Err(AutomationModeError::PluginDead);
         }
@@ -312,7 +316,7 @@ impl IpcController {
     ///
     /// [`PushError::Full`] when the queue is full, [`PushError::Disconnected`]
     /// when the plugin is gone.
-    pub fn tell_track_info(
+    pub fn set_track_info(
         &self,
         _main: MainThreadMarker,
         info: &TrackInfo,
@@ -389,7 +393,7 @@ impl IpcController {
     ///
     /// [`EditorError::ScaleUnsupported`] for a format that takes the scale only at
     /// open, and otherwise as [`open_editor`](Self::open_editor).
-    pub fn rescale_editor(
+    pub fn set_editor_scale(
         &self,
         main: MainThreadMarker,
         scale: ContentScale,
@@ -437,7 +441,7 @@ impl IpcController {
     /// # Errors
     ///
     /// As [`open_editor`](Self::open_editor), and an editor that cannot be resized.
-    pub fn resize_editor(
+    pub fn set_editor_size(
         &self,
         main: MainThreadMarker,
         requested: EditorSize,
@@ -519,7 +523,7 @@ impl IpcController {
     /// Host parameter writes the plugin did not take, over its life: a write
     /// refused when it was applied (a read-only or withdrawn parameter). A write
     /// to a plugin that was already lost is refused at
-    /// [`send_parameter`](Self::send_parameter) and not counted.
+    /// [`set_parameter_value`](Self::set_parameter_value) and not counted.
     pub fn refused_edits(&self) -> tutti_units::Losses {
         // Two counts of one kind, each in the place that sees it: the server
         // counts the edits its plugin refused when applied

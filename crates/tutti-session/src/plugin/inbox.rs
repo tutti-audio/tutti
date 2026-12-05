@@ -50,8 +50,6 @@ pub(crate) enum Arrival {
         token: Arc<()>,
         values: ParamValues,
     },
-    /// A parameter read ended without a result: its task panicked. The record reads again.
-    ParamsLost { node: NodeKey, token: Arc<()> },
     /// A state restore or a preset load the plugin took: the session reads the
     /// plugin's parameters again, and loads `mirror` (the restored state of a
     /// plugin in a server) into its editor-only instance.
@@ -115,11 +113,6 @@ impl Post {
             token,
             values,
         });
-    }
-
-    /// A parameter read's end when its task panicked.
-    pub(crate) fn params_lost(&self, node: NodeKey, token: Arc<()>) {
-        let _ = self.0.send(Arrival::ParamsLost { node, token });
     }
 
     /// A state snapshot's end.

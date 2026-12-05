@@ -51,6 +51,30 @@ pub fn block_on_within<F: IntoFuture>(
     }
 }
 
+/// As [`block_on`] for a future the caller's own work answers: `between` runs after
+/// each poll that leaves it pending (the main thread's tick, which runs the work
+/// that answers it), then the thread yields.
+///
+/// # Panics
+///
+/// After a minute without an output: a guard against a hang, never a speed claim.
+pub fn block_on_between<F: IntoFuture>(
+    future: F,
+    mut between: impl FnMut(),
+) -> <F::IntoFuture as Future>::Output {
+    let mut cx = Context::from_waker(Waker::noop());
+    let mut future = pin!(future.into_future());
+    let end = Instant::now() + Duration::from_secs(60);
+    loop {
+        if let Poll::Ready(output) = future.as_mut().poll(&mut cx) {
+            return output;
+        }
+        between();
+        assert!(Instant::now() < end, "the future never resolved");
+        thread::yield_now();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -69,6 +93,23 @@ mod tests {
             block_on_within(std::future::ready(3), Duration::ZERO),
             Some(3)
         );
+    }
+
+    /// A future the work run between polls answers resolves with its output.
+    #[test]
+    fn a_future_the_work_between_polls_answers_resolves() {
+        let polls = std::cell::Cell::new(0);
+        let future = std::future::poll_fn(|_| {
+            polls.set(polls.get() + 1);
+            if polls.get() > 2 {
+                Poll::Ready(polls.get())
+            } else {
+                Poll::Pending
+            }
+        });
+        let mut between = 0;
+        assert_eq!(block_on_between(future, || between += 1), 3);
+        assert_eq!(between, 2, "the work ran after each pending poll");
     }
 
     /// A future another thread wakes resolves with its output.

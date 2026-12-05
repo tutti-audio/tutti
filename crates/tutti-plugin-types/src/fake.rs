@@ -326,6 +326,8 @@ struct Shared {
     midi_map: Mutex<FakeMidiMap>,
     /// The failure a save answers with ([`FakePlugin::refuse_saves`]).
     save_refusal: Mutex<Option<crate::StateError>>,
+    /// The parameters the plugin has no plain map of.
+    unmapped: Mutex<Vec<ParamId>>,
     /// Whether the fake is an Audio Unit that takes the host's gestures, and
     /// the gestures it was applied (`FakePlugin::with_host_gestures`).
     host_gestures: AtomicBool,
@@ -464,6 +466,7 @@ impl FakePlugin {
                 applied: MidiMapApplied::Host,
             }),
             save_refusal: Mutex::new(None),
+            unmapped: Mutex::new(Vec::new()),
             host_gestures: AtomicBool::new(false),
             host_edits: Arc::default(),
             gestures: Mutex::new(Vec::new()),
@@ -752,6 +755,13 @@ impl FakePlugin {
     /// Makes every save fail with `error`: the plugin declines to give its state.
     pub fn refuse_saves(&self, error: crate::StateError) {
         *self.0.save_refusal.lock() = Some(error);
+    }
+
+    /// Makes the plugin answer no plain value, and no normalized value of a plain
+    /// one, for `id`: it has no map between the two, as a format whose plugin
+    /// does not define one answers.
+    pub fn without_plain_map(&self, id: ParamId) {
+        self.0.unmapped.lock().push(id);
     }
 
     /// Makes the fake claim `bypass` as its own ([`PluginWiring::own_bypass`]):
@@ -1110,6 +1120,9 @@ impl Control for FakeLoaded {
         id: ParamId,
         value: Normalized,
     ) -> Option<f64> {
+        if self.shared.unmapped.lock().contains(&id) {
+            return None;
+        }
         Some(match self.shared.bounds(id) {
             Some((min, max)) => min + (max - min) * value.get(),
             None => value.get(),
@@ -1122,6 +1135,9 @@ impl Control for FakeLoaded {
         id: ParamId,
         plain: f64,
     ) -> Option<Normalized> {
+        if self.shared.unmapped.lock().contains(&id) {
+            return None;
+        }
         match self.shared.bounds(id) {
             Some((min, max)) => Normalized::new((plain - min) / (max - min)),
             None => Normalized::new(plain),

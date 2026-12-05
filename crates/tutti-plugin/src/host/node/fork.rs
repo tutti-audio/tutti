@@ -457,7 +457,7 @@ impl Capture {
         // its own plugin with its own counts, and a refusal here is the
         // `ParamWriteError` the live plugin's write already answered its app.
         for &(id, value) in &pending {
-            let _ = fork.served.send_parameter(id, value);
+            let _ = fork.served.set_parameter_value(id, value);
         }
         // The fork's node translates the live one's app entries.
         fork.controls.midi_translation().write_app(&self.midi_map);
@@ -468,7 +468,7 @@ impl Capture {
             let served = fork.served.clone();
             let _ = fork
                 .live
-                .announce_render_mode(RenderMode::Offline, |mode| served.tell_render_mode(mode));
+                .announce_render_mode(RenderMode::Offline, |mode| served.set_render_mode(mode));
             // Not pinned end to end here: the out-of-process reference
             // plugin is CLAP, which has no system-time field. The in-process
             // VST2 fork drops its clock the same way, and
