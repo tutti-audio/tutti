@@ -13,13 +13,19 @@
 //! start offset, duration in frames) and a step or a lone point is an immediate
 //! event.
 //!
+//! The points are staged once per block, at their block frames. A block cut into
+//! pieces renders once per piece: [`Stage::arm`] names the piece's window before
+//! each render, and the notify schedules the events that reach into it, each at
+//! its offset counted from the window's start (a ramp that began before the
+//! window starts at a negative offset, as the unit's ramp event allows).
+//!
 //! Both halves run on one thread, one after the other, inside a render; the
 //! [`AudioThreadCell`] is the checked form of that, not a lock.
 
 use std::sync::Arc;
 
 use tutti_au_ffi::{ParamEvent, RenderNotification, RenderPhase, RenderUnit, ScheduleAddress};
-use tutti_plugin_types::ParameterQueue;
+use tutti_plugin_types::{ParameterQueue, Samples, Window};
 use tutti_rt::AudioThreadCell;
 
 use crate::ranges::ParamBounds;
@@ -43,6 +49,12 @@ pub(crate) struct Stage {
     /// The value each staged parameter ends the block on, in plain units, for
     /// the listener notification after the render. Not cleared by the notify.
     ends: Vec<(u32, f32)>,
+    /// The window the next render covers, set by [`arm`](Self::arm) and taken by
+    /// the notify: a render the processor did not arm schedules nothing.
+    window: Option<Window>,
+    /// One run's events as the armed window sees them, rebased to its start.
+    /// Reserved for the longest run the stage holds.
+    scheduled: Vec<ParamEvent>,
 }
 
 /// The stage both halves of a render share.
@@ -56,6 +68,8 @@ impl Stage {
             events: Vec::with_capacity(EVENT_ROOM),
             runs: Vec::with_capacity(RUN_ROOM),
             ends: Vec::with_capacity(RUN_ROOM),
+            window: None,
+            scheduled: Vec::with_capacity(EVENT_ROOM),
         }))
     }
 
@@ -64,6 +78,13 @@ impl Stage {
         self.events.clear();
         self.runs.clear();
         self.ends.clear();
+        self.window = None;
+    }
+
+    /// Names the frames of the block the next render covers: its notify
+    /// schedules the staged events that reach into them.
+    pub(crate) fn arm(&mut self, window: Window) {
+        self.window = Some(window);
     }
 
     /// Stages `queue` for parameter `id`, in plain units: a ramped event for
@@ -111,22 +132,75 @@ impl Stage {
         &self.ends
     }
 
-    /// Hands each staged parameter's events to `sink` and forgets them, so a
-    /// render the processor did not stage for schedules nothing.
+    /// Hands each staged parameter's events that reach into the armed window
+    /// to `sink`, rebased to the window's start, and disarms: a render the
+    /// processor did not arm schedules nothing. A parameter with no event in
+    /// the window is not handed over.
     fn drain(&mut self, mut sink: impl FnMut(u32, &[ParamEvent])) {
+        let Some(window) = self.window.take() else {
+            return;
+        };
         let mut start = 0;
         for &(id, end) in &self.runs {
-            sink(id, &self.events[start..end]);
+            self.scheduled.clear();
+            self.scheduled.extend(
+                self.events[start..end]
+                    .iter()
+                    .filter_map(|&event| within(event, window)),
+            );
             start = end;
+            if !self.scheduled.is_empty() {
+                sink(id, &self.scheduled);
+            }
         }
-        self.events.clear();
-        self.runs.clear();
     }
 
-    /// Whether any event is staged and not yet handed over.
+    /// How many events the next render would be offered: none until a window
+    /// is armed, and none once the notify has taken it.
     #[cfg(test)]
     pub(crate) fn pending(&self) -> usize {
-        self.events.len()
+        self.window.map_or(0, |_| self.events.len())
+    }
+}
+
+/// A block frame as the signed count a rebased offset is made from.
+fn frame(frames: Samples) -> i64 {
+    i64::try_from(frames.get()).unwrap_or(i64::MAX)
+}
+
+/// `event` as `window` sees it, its offset counted from the window's start, or
+/// `None` when it does not reach into the window: an immediate event is in it
+/// at its frame, a ramp from its first frame to its last.
+fn within(event: ParamEvent, window: Window) -> Option<ParamEvent> {
+    let from = frame(window.start);
+    let to = frame(window.start + window.len);
+    match event {
+        ParamEvent::Immediate {
+            buffer_offset,
+            value,
+        } => {
+            let at = i64::from(buffer_offset);
+            (from..to).contains(&at).then(|| ParamEvent::Immediate {
+                buffer_offset: u32::try_from(at - from).unwrap_or(0),
+                value,
+            })
+        }
+        ParamEvent::Ramped {
+            start_buffer_offset,
+            duration_frames,
+            start_value,
+            end_value,
+        } => {
+            let first = i64::from(start_buffer_offset);
+            let last = first + i64::from(duration_frames);
+            (first < to && last > from).then(|| ParamEvent::Ramped {
+                // Negative when the ramp began in an earlier window.
+                start_buffer_offset: i32::try_from(first - from).unwrap_or(i32::MIN),
+                duration_frames,
+                start_value,
+                end_value,
+            })
+        }
     }
 }
 
@@ -162,10 +236,24 @@ mod tests {
         queue
     }
 
-    fn drained(stage: &mut Stage) -> Vec<(u32, Vec<ParamEvent>)> {
+    fn window(start: usize, len: usize) -> Window {
+        Window {
+            start: Samples::new(start),
+            len: Samples::new(len),
+        }
+    }
+
+    /// What a render over `window` is offered.
+    fn drained_in(stage: &mut Stage, window: Window) -> Vec<(u32, Vec<ParamEvent>)> {
+        stage.arm(window);
         let mut runs = Vec::new();
         stage.drain(|id, events| runs.push((id, events.to_vec())));
         runs
+    }
+
+    /// What a render over the whole of a 1 024 frame block is offered.
+    fn drained(stage: &mut Stage) -> Vec<(u32, Vec<ParamEvent>)> {
+        drained_in(stage, window(0, 1_024))
     }
 
     /// A segment between two points at different offsets is one ramped event
@@ -214,6 +302,70 @@ mod tests {
         );
         assert_eq!(stage.ends(), [(7, 25.0), (9, 25.0)]);
         assert!(drained(&mut stage).is_empty(), "a render schedules once");
+    }
+
+    /// A render the processor did not arm schedules nothing, and a window sees
+    /// only the events that reach into it, counted from its start: a ramp that
+    /// began in an earlier window continues at a negative offset with its whole
+    /// length and its own start value, and an immediate event is in the one
+    /// window that holds its frame.
+    #[test]
+    fn a_window_sees_the_events_that_reach_into_it_from_its_start() {
+        let stage = Stage::shared();
+        let mut stage = stage.borrow_mut();
+        let bounds = ParamBounds {
+            min: 0.0,
+            max: 100.0,
+        };
+        assert!(stage.stage(&queue(7, &[(3, 0.5), (25, 0.75), (30, 0.25)]), bounds));
+        assert!(stage.stage(&queue(9, &[(20, 0.25)]), bounds));
+
+        let mut none = Vec::new();
+        stage.drain(|id, events| none.push((id, events.to_vec())));
+        assert!(none.is_empty(), "no window armed, nothing scheduled");
+
+        assert_eq!(
+            drained_in(&mut stage, window(0, 16)),
+            [(
+                7,
+                vec![ParamEvent::Ramped {
+                    start_buffer_offset: 3,
+                    duration_frames: 22,
+                    start_value: 50.0,
+                    end_value: 75.0
+                }]
+            )]
+        );
+        assert_eq!(
+            drained_in(&mut stage, window(16, 16)),
+            [
+                (
+                    7,
+                    vec![
+                        ParamEvent::Ramped {
+                            start_buffer_offset: -13,
+                            duration_frames: 22,
+                            start_value: 50.0,
+                            end_value: 75.0
+                        },
+                        ParamEvent::Ramped {
+                            start_buffer_offset: 9,
+                            duration_frames: 5,
+                            start_value: 75.0,
+                            end_value: 25.0
+                        },
+                    ]
+                ),
+                (
+                    9,
+                    vec![ParamEvent::Immediate {
+                        buffer_offset: 4,
+                        value: 25.0
+                    }]
+                ),
+            ]
+        );
+        assert!(drained_in(&mut stage, window(32, 16)).is_empty());
     }
 
     /// Two points at one offset are a step: the later value lands there as an
