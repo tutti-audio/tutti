@@ -214,7 +214,9 @@ impl ParameterChangesImpl {
     /// queue's room with `out`'s pool spent, the queue keeps the parameter's
     /// latest value, counted in [`ParameterChanges::points_overflowed`].
     ///
-    /// `false`, counted in [`busy`](Self::busy), while a plugin thread is
+    /// `false`, counted in [`busy`](Self::busy) (which also counts the refused
+    /// [`try_begin`](Self::try_begin)s, so a caller reports a refused read from
+    /// this answer, not from `busy`'s change), while a plugin thread is
     /// inside the list or one of its queues: the read yields nothing, and `out`
     /// keeps what it held before the call ([`ParameterChanges::append_all_or_none`]),
     /// the points of the calls before this one.

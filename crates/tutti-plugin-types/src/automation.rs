@@ -301,9 +301,7 @@ pub struct ParameterChanges {
     #[cfg_attr(feature = "serde", serde(skip))]
     overflowed: u64,
     /// Each queue's point count before an
-    /// [`append_all_or_none`](Self::append_all_or_none), one slot per queue
-    /// of a [`reserved`](Self::reserved) set, filled at construction and
-    /// never resized.
+    /// [`append_all_or_none`](Self::append_all_or_none), one slot per queue.
     #[cfg_attr(feature = "serde", serde(skip))]
     marks: Vec<usize>,
 }
@@ -509,26 +507,23 @@ impl ParameterChanges {
     /// [`clear`](Self::clear)). A point that replaced a full queue's latest
     /// value ([`push_point`](Self::push_point)) is not given back: that loss
     /// is counted in [`points_overflowed`](Self::points_overflowed) as it
-    /// happened. Allocation-free; linear in the queues.
+    /// happened. Allocation-free for a [`reserved`](Self::reserved) set;
+    /// linear in the queues.
     pub fn append_all_or_none<R>(
         &mut self,
         append: impl FnOnce(&mut Self) -> Option<R>,
     ) -> Option<R> {
         let before = self.queues.len();
+        self.marks.resize(before, 0);
         for (mark, queue) in self.marks.iter_mut().zip(&self.queues) {
             *mark = queue.points.len();
         }
         let appended = append(self);
         if appended.is_none() {
             for (i, queue) in self.queues.iter_mut().enumerate() {
-                let mark = if i < before {
-                    self.marks.get(i)
-                } else {
-                    Some(&0)
-                };
-                if let Some(&mark) = mark {
-                    queue.points.truncate(mark);
-                }
+                queue
+                    .points
+                    .truncate(self.marks.get(i).copied().unwrap_or(0));
             }
         }
         appended
@@ -705,6 +700,42 @@ mod serde_tests {
 
         let offsets: Vec<u32> = got.points.iter().map(|p| p.sample_offset.get()).collect();
         assert_eq!(offsets, (0..9).map(|i| i * 8).collect::<Vec<_>>());
+    }
+
+    /// **A refused append leaves nothing of itself in a set that was not
+    /// reserved** (`new`, `Default`, deserialized): the earlier point stays,
+    /// the refused call's point and the queue it added are cut.
+    #[test]
+    fn a_refused_append_rolls_back_a_set_that_was_not_reserved() {
+        let id = ParamId::new(7);
+        let queue = |n: usize| {
+            let mut q = ParameterQueue::with_capacity(id, 4);
+            for i in 0..n {
+                q.add_point(at_frame(i), unit_value(0.5));
+            }
+            q
+        };
+        let mut seeded = ParameterChanges::new();
+        seeded.add_queue(queue(1));
+        let sets = [
+            ParameterChanges::new(),
+            ParameterChanges::default(),
+            postcard::from_bytes(&postcard::to_allocvec(&seeded).expect("serialize"))
+                .expect("deserialize"),
+        ];
+        for mut set in sets {
+            if set.is_empty() {
+                set.add_queue(queue(1));
+            }
+            let refused = set.append_all_or_none(|set| {
+                set.queues[0].add_point(at_frame(9), unit_value(0.5));
+                set.add_queue(queue(2));
+                None::<()>
+            });
+            assert_eq!(refused, None);
+            assert_eq!(set.queues[0].len(), 1, "the earlier point stays");
+            assert_eq!(set.queues[1].len(), 0, "the opened queue is cut to 0");
+        }
     }
 
     /// A parameter id above `i32::MAX` survives the wire and still finds its

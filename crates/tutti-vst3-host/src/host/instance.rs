@@ -266,7 +266,6 @@ impl<T: Vst3Sample> Staged<T> {
                 emitted_lost: 0,
                 emitted_busy: 0,
                 busy_told: 0,
-                params_busy_told: 0,
                 emitted_param_changes,
             },
             midi_learn: loaded.midi_learn.producer(),
