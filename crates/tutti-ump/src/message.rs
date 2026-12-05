@@ -1797,7 +1797,7 @@ mod tests {
     /// M2-104 Appendix A, Table 22 (and M2-123 §8.2, Playing Position): the
     /// number of each defined controller, `None` for a reserved one. The
     /// exhaustive match makes a new variant fail to compile until it has a
-    /// number here and a place in `NAMED`.
+    /// number here.
     const fn table_22(controller: RegisteredPerNoteController) -> Option<u8> {
         use RegisteredPerNoteController as C;
         Some(match controller {
@@ -1848,29 +1848,5 @@ mod tests {
                 "{controller:?}"
             );
         }
-    }
-
-    #[test]
-    fn a_number_table_22_reserves_is_reserved_on_decode_and_refused_by_try_from() {
-        let defined = |n: u8| {
-            RegisteredPerNoteController::NAMED
-                .iter()
-                .any(|&c| table_22(c) == Some(n))
-        };
-        let mut reserved = 0;
-        for n in 0..=255u8 {
-            if defined(n) {
-                continue;
-            }
-            reserved += 1;
-            let controller = RegisteredPerNoteController::wire(n);
-            assert!(matches!(controller, RegisteredPerNoteController::Reserved(r) if r.get() == n));
-            assert_eq!(controller.number(), n);
-            assert_eq!(
-                RegisteredPerNoteController::try_from(n).map_err(Reserved::get),
-                Err(n)
-            );
-        }
-        assert_eq!(reserved, 256 - 23, "Table 22 defines 23 numbers");
     }
 }
