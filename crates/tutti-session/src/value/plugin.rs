@@ -403,10 +403,10 @@ pub(crate) struct PluginEntry {
 ///   it after the session's own check) is **refused**: re-sending would repeat
 ///   the refusal, so it is told once, as
 ///   [`ParamUndeclared`](crate::PluginChange::ParamUndeclared).
-/// - `Lost` (the plugin is gone) is counted, as it always was. A write the
-///   plugin refuses as read-only is counted with it: the session refuses a
-///   read-only parameter before it writes ([`PluginParamRefusal::ReadOnly`]),
-///   and no hosting's handle answers it.
+/// - `Lost` (the plugin is gone) is counted, as it always was.
+/// - `ReadOnly` is given up and not counted: a refusal is no loss. The session
+///   refuses a read-only parameter before it writes
+///   ([`PluginParamRefusal::ReadOnly`]), and no hosting's handle answers it.
 ///
 /// What is owed or told belongs to the plugin instance it was written for:
 /// [`end_epoch`](Self::end_epoch) forgets it when the plugin is replaced. The
@@ -479,7 +479,10 @@ impl Owed {
                 self.values.remove(&id);
                 self.refused.push(id);
             }
-            Err(ParamWriteError::Lost(_) | ParamWriteError::ReadOnly(_)) => {
+            Err(ParamWriteError::ReadOnly(_)) => {
+                self.values.remove(&id);
+            }
+            Err(ParamWriteError::Lost(_)) => {
                 self.values.remove(&id);
                 lost.fetch_add(1, Ordering::Relaxed);
             }

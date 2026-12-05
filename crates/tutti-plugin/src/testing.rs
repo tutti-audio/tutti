@@ -317,8 +317,6 @@ fn serve_control(
 ) {
     let stream = &out.stream;
     while let Some(Request { id, body }) = read_frame::<Request>(stream) {
-        // A reply is whole on the stream beside the news a test sends.
-        let _frame = out.write.lock();
         // The object a state frame announces is taken before anything is
         // held, so the frames after it stay in step.
         if let ControlRequest::Attached(
@@ -347,6 +345,8 @@ fn serve_control(
                 seen.lock().push(Said::Control(ControlRequest::SaveState {
                     state_use: tutti_plugin_types::StateUse::Duplicate,
                 }));
+                // A reply is whole on the stream beside the news a test sends.
+                let _frame = out.write.lock();
                 if tutti_plugin_ipc::send_reply(
                     stream,
                     tutti_plugin_ipc::SavedState {
@@ -383,6 +383,7 @@ fn serve_control(
                 id: Some(PresetId::Number(PRESET)),
             }),
             ControlRequest::SaveState { .. } => {
+                let _frame = out.write.lock();
                 if tutti_plugin_ipc::send_reply(
                     stream,
                     tutti_plugin_ipc::SavedState {
@@ -423,10 +424,11 @@ fn serve_control(
             }
             _ => None,
         };
-        if let Some(reply) = reply
-            && !send(stream, &ControlFrame::Reply { id, reply })
-        {
-            break;
+        if let Some(reply) = reply {
+            let _frame = out.write.lock();
+            if !send(stream, &ControlFrame::Reply { id, reply }) {
+                break;
+            }
         }
     }
 }

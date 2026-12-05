@@ -3018,6 +3018,7 @@ mod tests {
 
     use super::*;
     use crate::RecoveryPolicy;
+    use tutti_fixtures::HANG_GUARD;
     use tutti_graph::contract::Direct;
     use tutti_platform::Executor;
     use tutti_plugin_types::fake::{Call as FakeCall, FakeLoaded, FakePlugin};
@@ -3305,24 +3306,21 @@ mod tests {
 
         // The reads list their parameters first and read each value after: the
         // second plugin's main thread runs until its values are in.
-        let guard = tutti_platform::Instant::now() + HANG_GUARD;
-        while rig.session.graph.plugins[&rig.node].param_value(param) != Some(Some(0.75)) {
-            assert!(
-                tutti_platform::Instant::now() < guard,
-                "the new read never landed"
-            );
+        tutti_fixtures::wait_until("the new read landed", HANG_GUARD, || {
+            if rig.session.graph.plugins[&rig.node].param_value(param) == Some(Some(0.75)) {
+                return true;
+            }
             second_main.run(main);
             let _ = rig.land();
-            std::thread::yield_now();
-        }
-        while rig.session.plugin_tasks() > 0 {
-            assert!(
-                tutti_platform::Instant::now() < guard,
-                "the old read never ended"
-            );
+            false
+        });
+        tutti_fixtures::wait_until("the old read ended", HANG_GUARD, || {
+            if rig.session.plugin_tasks() == 0 {
+                return true;
+            }
             first_main.run(main);
-            std::thread::yield_now();
-        }
+            false
+        });
         let _ = rig.land();
         assert_eq!(
             rig.session.graph.plugins[&rig.node].param_value(param),
@@ -3345,10 +3343,6 @@ mod tests {
     fn node_controls() -> NodeControls {
         (*PluginControls::new(Samples::new(0), PluginTail::default(), SampleRate::SR_48K).0).clone()
     }
-
-    /// The longest a test waits for an event it started: a guard against a hang, never a
-    /// measure of speed.
-    const HANG_GUARD: Duration = Duration::from_secs(60);
 
     struct Rig {
         session: crate::Session,
@@ -3498,22 +3492,14 @@ mod tests {
         /// Lets the held round trips of the plugin return: its main thread runs.
         fn release(&self) {
             let main = self.held.as_ref().expect("a held rig");
-            let guard = tutti_platform::Instant::now() + HANG_GUARD;
             let mut ran = 0;
             // The task asks from its own thread: the first pass that finds its
             // question runs it, and the work that piece of work defers.
-            loop {
+            tutti_fixtures::wait_until("the plugin to be asked", HANG_GUARD, || {
                 let passed = main.run(tutti_fixtures::main_thread());
                 ran += passed;
-                if (ran > 0 && passed == 0) || self.session.plugin_tasks() == 0 {
-                    break;
-                }
-                assert!(
-                    tutti_platform::Instant::now() < guard,
-                    "the plugin was never asked"
-                );
-                std::thread::yield_now();
-            }
+                (ran > 0 && passed == 0) || self.session.plugin_tasks() == 0
+            });
         }
 
         /// The work handle the plugin's questions are answered through: the

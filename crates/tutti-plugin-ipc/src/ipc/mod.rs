@@ -24,7 +24,7 @@
 //! methods take a [`MainThreadMarker`] because the
 //! trait is the in-process one, and here the token is ignored, never required;
 //! [`IpcController`]'s own methods take one only where the in-process arm of the
-//! handle does, and a caller with no token reaches the same bridge through
+//! handle does (the preset, editor and state-mirror methods), and the controller ignores it; a caller with no token reaches the same bridge through
 //! [`Ipc::bridge`] / [`IpcController::bridge`]. Nothing in this module hops to
 //! the main thread. A rate, a block ceiling and a quantum are taken without a
 //! restart through [`Processor::RETUNE`](tutti_plugin_types::Processor::RETUNE), which is what lets a graph node

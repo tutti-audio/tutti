@@ -24,18 +24,6 @@ use tutti_units::Normalized;
 use tutti_units::ParamId;
 use tutti_units::SampleRate;
 
-/// Waits until `seen` holds, polling: a hang guard of a minute, not a speed claim.
-fn eventually(what: &str, mut seen: impl FnMut() -> bool) {
-    let guard = tutti_platform::Instant::now() + std::time::Duration::from_secs(60);
-    while !seen() {
-        assert!(
-            tutti_platform::Instant::now() < guard,
-            "never happened: {what}"
-        );
-        std::thread::yield_now();
-    }
-}
-
 /// Create a `PluginHandle` backed by a responsive mock server. The
 /// `respond` callback is invoked for each inbound `ControlRequest`; returning
 /// `Some(..)` sends that answer back, `None` silently drops.
@@ -143,9 +131,11 @@ fn trailing_unsolicited_events_dont_poison_next_reply() {
 
     // The bridge thread fires the listener after the dispatch that drained the
     // unsolicited queue: wait for both events.
-    eventually("the listener saw both events", || {
-        latency_seen.load(Ordering::Acquire) == 256 && param_seen.lock().is_some()
-    });
+    tutti_fixtures::wait_until(
+        "the listener saw both events",
+        tutti_fixtures::HANG_GUARD,
+        || latency_seen.load(Ordering::Acquire) == 256 && param_seen.lock().is_some(),
+    );
     assert_eq!(latency_seen.load(Ordering::Acquire), 256);
     assert_eq!(*param_seen.lock(), Some((7, Normalized::of(0.42))));
 }
@@ -201,9 +191,11 @@ fn a_tail_change_reaches_the_listener() {
         Some(Normalized::of(0.5))
     );
 
-    eventually("the listener saw the tail change", || {
-        tail_seen.lock().is_some()
-    });
+    tutti_fixtures::wait_until(
+        "the listener saw the tail change",
+        tutti_fixtures::HANG_GUARD,
+        || tail_seen.lock().is_some(),
+    );
     assert_eq!(
         *tail_seen.lock(),
         Some(PluginTail::Unbounded),
