@@ -23,7 +23,7 @@ mod param_reads;
 mod loading;
 
 // The reference plugin declared under one key.
-#[cfg(all(feature = "clap", feature = "plugin"))]
+#[cfg(all(feature = "clap", feature = "export"))]
 #[path = "../support/probe.rs"]
 mod probe;
 
