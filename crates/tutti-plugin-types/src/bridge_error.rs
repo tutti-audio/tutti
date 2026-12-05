@@ -3,7 +3,7 @@
 //!
 //! `IpcError` names the subprocess, the shared memory and the wire, none of
 //! which a format loader knows about; the lean [`PluginError`] the loaders'
-//! capability traits return converts to and from it with `From`.
+//! plugin-instance calls return converts to and from it with `From`.
 
 use std::borrow::Cow;
 use std::path::PathBuf;

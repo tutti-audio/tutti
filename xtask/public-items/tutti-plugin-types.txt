@@ -770,8 +770,6 @@ struct process::ProcessContext
 struct process::ProcessOutput
 struct process_wake::ProcessWake
 struct rate_refusal::RateRefusal
-struct reports::ReportDrain
-struct reports::ReportSink
 struct state_frame::BareFrame
 struct state_frame::FrameReader
 struct state_frame::StateFrame

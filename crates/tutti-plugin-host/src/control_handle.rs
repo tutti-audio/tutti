@@ -1,8 +1,11 @@
 //! [`PluginHandle`] — the control-side face of a loaded plugin.
 //!
-//! Assembled from whichever capability traits its backend implements, so a
-//! capability the backend lacks reads as `None` rather than erroring at the call.
-//! Audio never travels through here; this is the off-RT half.
+//! One handle over the plugin's one `Hosting`: an in-process plugin is an
+//! `Arc<ControlBackend>` whose calls run on the main thread, an out-of-process
+//! plugin is a `Served` holding an [`IpcController`] whose calls are requests on
+//! the bridge. Each method is a two-arm `match` on the hosting, so both arms say
+//! one act with one name; a call one hosting cannot honour is a method of the
+//! other arm alone. Audio never travels through here; this is the off-RT half.
 
 use crate::ModeAnnouncer;
 use crate::node::ControlBackend;

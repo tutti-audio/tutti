@@ -285,8 +285,8 @@ impl IpcController {
     }
 }
 
-/// Each call goes to the bridge, which answers from any thread: the token is
-/// the trait's, not a hop.
+/// Each call goes to the bridge, which answers from any thread: a method that
+/// takes a main-thread token takes it as the in-process arm does, and ignores it.
 impl IpcController {
     /// Delivered to both the audio subprocess and the in-process GUI
     /// (the knob-glow lives in the GUI). `Ok` says the command was

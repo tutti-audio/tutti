@@ -2901,28 +2901,13 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
                 let token = Arc::clone(&hosted.mirror_token);
                 let post = self.plugins.inbox.post();
                 let timeouts = hosted.timeouts();
-                let panics = hosted.panicked_round_trips.writer();
                 // The read is awaited on the executor: the plugin's replies wake it, and
                 // no thread waits for them (each query is bounded by its own deadline).
                 let started = self
                     .plugins
                     .spawn_future(Loop::ParamRead, &timeouts, async move {
-                        let mut reading = Box::pin(read.into_future());
-                        let values = std::future::poll_fn(|cx| {
-                            match contained("parameter read", node, &panics, || {
-                                reading.as_mut().poll(cx)
-                            }) {
-                                Some(polled) => polled.map(Some),
-                                None => Poll::Ready(None),
-                            }
-                        })
-                        .await;
-                        // A read whose poll panicked is counted and not made again: the
-                        // mirror stays unread until the plugin's own rescan starts a
-                        // read afresh.
-                        if let Some(values) = values {
-                            post.params(node, token, values);
-                        }
+                        let values = read.into_future().await;
+                        post.params(node, token, values);
                     });
                 if !started {
                     // The read went with the refused task: ask the plugin for a fresh one.
@@ -3443,12 +3428,11 @@ mod tests {
             (None, session.plugins.work.clone())
         };
         let (handle, unit, plugin) = fake_plugin(&work, state, &[]);
-        let node =
-            session
-                .graph
-                .add(tutti_graph::ForkByClone(tutti_nodes::testing::Const::mono(
-                    0.0,
-                )));
+        let node = session
+            .graph
+            .add(tutti_graph::ForkByClone(tutti_nodes::testing::Const::mono(
+                0.0,
+            )));
         super::fake_hosting::host(
             &mut session,
             node,

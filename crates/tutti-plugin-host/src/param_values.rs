@@ -609,7 +609,8 @@ mod tests {
     /// **A list the plugin cannot give is not "lists none".** The read comes back,
     /// to be awaited again, and the mirror it was started for is still not ready:
     /// landing an empty snapshot would make it ready with nothing in it for good.
-    /// The plugin is lost, so it lists nothing.
+    /// The plugin is lost, so it lists nothing, and the read resolves rather than
+    /// waits for an answer that never comes.
     #[test]
     fn an_unavailable_list_gives_the_read_back_not_an_empty_snapshot() {
         let (plugin, fake) = handle(&[(ParamId::new(1), Some(0.5))]);
@@ -619,11 +620,15 @@ mod tests {
         assert!(plugin.is_crashed());
         let (mirror, read) = PluginParamValues::start(&plugin);
 
-        let again = futures_lite::future::block_on(read.into_future())
-            .expect_err("the list is unavailable: the read is given back");
+        // The read resolves and never hangs: the answer of a lost plugin is not awaited.
+        let resolve = |read: ParamRead| {
+            tutti_fixtures::block_on_within(read, tutti_fixtures::HANG_GUARD)
+                .expect("an unavailable list resolves the read, never hangs")
+        };
+        let again = resolve(read).expect_err("the list is unavailable: the read is given back");
         assert!(!mirror.is_ready(), "nothing landed");
         // Given back whole: awaiting it asks the plugin again.
-        assert!(futures_lite::future::block_on(again.into_future()).is_err());
+        assert!(resolve(*again).is_err());
     }
 
     /// **A value the plugin does not give reads as the declared default**: a

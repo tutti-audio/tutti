@@ -64,7 +64,7 @@ pub fn block_on_between<F: IntoFuture>(
 ) -> <F::IntoFuture as Future>::Output {
     let mut cx = Context::from_waker(Waker::noop());
     let mut future = pin!(future.into_future());
-    let end = Instant::now() + Duration::from_secs(60);
+    let end = Instant::now() + crate::HANG_GUARD;
     loop {
         if let Poll::Ready(output) = future.as_mut().poll(&mut cx) {
             return output;

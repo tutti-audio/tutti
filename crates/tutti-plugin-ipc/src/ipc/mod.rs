@@ -22,8 +22,9 @@
 //! The served control is **thread-agnostic**: the bridge answers a parameter
 //! read, a state save or a render-mode write from any thread. [`Control`](tutti_plugin_types::Control)'s
 //! methods take a [`MainThreadMarker`] because the
-//! trait is the in-process one, and here the token is ignored, never required:
-//! a caller with no token reaches the same bridge through
+//! trait is the in-process one, and here the token is ignored, never required;
+//! [`IpcController`]'s own methods take one only where the in-process arm of the
+//! handle does, and a caller with no token reaches the same bridge through
 //! [`Ipc::bridge`] / [`IpcController::bridge`]. Nothing in this module hops to
 //! the main thread. A rate, a block ceiling and a quantum are taken without a
 //! restart through [`Processor::RETUNE`](tutti_plugin_types::Processor::RETUNE), which is what lets a graph node

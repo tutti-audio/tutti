@@ -254,18 +254,6 @@ pub(crate) mod tests {
         ParameterInfo::new(PROBE, "probe")
     }
 
-    /// Polls until `seen`: a hang guard of a minute, not a speed claim.
-    fn until(what: &str, mut seen: impl FnMut() -> bool) {
-        let guard = tutti_platform::Instant::now() + std::time::Duration::from_secs(60);
-        while !seen() {
-            assert!(
-                tutti_platform::Instant::now() < guard,
-                "never happened: {what}"
-            );
-            std::thread::yield_now();
-        }
-    }
-
     impl Plug {
         /// The plugin's own bypass moved behind the host's back: what a read of
         /// it answers from now on.
@@ -282,12 +270,16 @@ pub(crate) mod tests {
                 .answering_list
                 .store(false, std::sync::atomic::Ordering::SeqCst);
             self.knobs.announce_titles();
-            until("the host's table of the parameters is read again", || {
-                matches!(
-                    handle.send_parameter(PROBE, Normalized::of(0.5)),
-                    Err(ParamWriteError::Unanswered(_))
-                )
-            });
+            tutti_fixtures::wait_until(
+                "the host's table of the parameters is read again",
+                tutti_fixtures::HANG_GUARD,
+                || {
+                    matches!(
+                        handle.send_parameter(PROBE, Normalized::of(0.5)),
+                        Err(ParamWriteError::Unanswered(_))
+                    )
+                },
+            );
         }
 
         /// The link delivers again: the server answers for the list.
@@ -295,9 +287,11 @@ pub(crate) mod tests {
             self.knobs
                 .answering_list
                 .store(true, std::sync::atomic::Ordering::SeqCst);
-            until("the host has its table of the parameters again", || {
-                handle.send_parameter(PROBE, Normalized::of(0.5)).is_ok()
-            });
+            tutti_fixtures::wait_until(
+                "the host has its table of the parameters again",
+                tutti_fixtures::HANG_GUARD,
+                || handle.send_parameter(PROBE, Normalized::of(0.5)).is_ok(),
+            );
         }
 
         /// The writes of the bypass the plugin was sent, once a block has carried
@@ -314,21 +308,27 @@ pub(crate) mod tests {
         pub(crate) fn refuse(&self, handle: &PluginHandle) {
             *self.knobs.listed.lock() = vec![probe_info()];
             self.knobs.announce_titles();
-            until("the host's table no longer holds the bypass", || {
-                matches!(
-                    handle.send_parameter(ID, Normalized::of(0.5)),
-                    Err(ParamWriteError::Undeclared(_))
-                )
-            });
+            tutti_fixtures::wait_until(
+                "the host's table no longer holds the bypass",
+                tutti_fixtures::HANG_GUARD,
+                || {
+                    matches!(
+                        handle.send_parameter(ID, Normalized::of(0.5)),
+                        Err(ParamWriteError::Undeclared(_))
+                    )
+                },
+            );
         }
 
         /// The plugin lists its bypass again: a write of it is taken.
         pub(crate) fn accept(&self, handle: &PluginHandle) {
             *self.knobs.listed.lock() = vec![bypass_info(), probe_info()];
             self.knobs.announce_titles();
-            until("the host's table holds the bypass again", || {
-                handle.send_parameter(ID, Normalized::of(0.5)).is_ok()
-            });
+            tutti_fixtures::wait_until(
+                "the host's table holds the bypass again",
+                tutti_fixtures::HANG_GUARD,
+                || handle.send_parameter(ID, Normalized::of(0.5)).is_ok(),
+            );
         }
     }
 
@@ -461,9 +461,11 @@ pub(crate) mod tests {
             Standing::Open,
             "a mode asked for again, and taken"
         );
-        until("the plugin is sent the write it takes", || {
-            plug.received() == 1
-        });
+        tutti_fixtures::wait_until(
+            "the plugin is sent the write it takes",
+            tutti_fixtures::HANG_GUARD,
+            || plug.received() == 1,
+        );
         assert_eq!(super::held(&handle, &mirror), Some(true));
     }
 

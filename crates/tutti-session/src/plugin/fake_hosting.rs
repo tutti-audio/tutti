@@ -97,18 +97,16 @@ pub(super) fn update_raw<K: crate::AppKey, C: Clock<Float = f32>>(
 /// running the session's main-thread work meanwhile: the ends the tasks sent are
 /// in the inbox for the next update. The guard only bounds a hang.
 pub(super) fn await_tasks<K: crate::AppKey, C: Clock<Float = f32>>(session: &Session<K, C>) {
-    let guard = tutti_platform::Instant::now() + std::time::Duration::from_secs(60);
-    while session.plugin_tasks() > 0 {
-        session
-            .plugins
-            .run_main_work(Some(tutti_fixtures::main_thread()));
-        assert!(
-            tutti_platform::Instant::now() < guard,
-            "{} plugin task(s) never ended",
-            session.plugin_tasks()
-        );
-        std::thread::yield_now();
-    }
+    tutti_fixtures::wait_until(
+        "the plugin tasks to end",
+        tutti_fixtures::HANG_GUARD,
+        || {
+            session
+                .plugins
+                .run_main_work(Some(tutti_fixtures::main_thread()));
+            session.plugin_tasks() == 0
+        },
+    );
 }
 
 /// The handle over `loaded`, a fake plugin loaded in process through
@@ -168,18 +166,6 @@ pub(super) struct Served {
     _threads: tutti_plugin::testing::Threads,
 }
 
-/// Polls until `seen`: a hang guard of a minute, not a speed claim.
-fn until(what: &str, mut seen: impl FnMut() -> bool) {
-    let guard = tutti_platform::Instant::now() + std::time::Duration::from_secs(60);
-    while !seen() {
-        assert!(
-            tutti_platform::Instant::now() < guard,
-            "never happened: {what}"
-        );
-        std::thread::yield_now();
-    }
-}
-
 impl Served {
     /// A served plugin that answers like the mock's default rig.
     pub(super) fn new() -> Self {
@@ -212,13 +198,17 @@ impl Served {
             .answering_list
             .store(false, std::sync::atomic::Ordering::SeqCst);
         self.knobs.announce_titles();
-        until("the host's table of the parameters is read again", || {
-            matches!(
-                self.handle
-                    .send_parameter(Self::probe(), tutti_units::Normalized::of(0.5)),
-                Err(tutti_plugin_types::ParamWriteError::Unanswered(_))
-            )
-        });
+        tutti_fixtures::wait_until(
+            "the host's table of the parameters is read again",
+            tutti_fixtures::HANG_GUARD,
+            || {
+                matches!(
+                    self.handle
+                        .send_parameter(Self::probe(), tutti_units::Normalized::of(0.5)),
+                    Err(tutti_plugin_types::ParamWriteError::Unanswered(_))
+                )
+            },
+        );
     }
 
     /// The plugin drops parameter `id` in a rescan: the server lists the rest and
@@ -227,13 +217,17 @@ impl Served {
     pub(super) fn drop_parameter(&self, id: tutti_units::ParamId) {
         self.knobs.listed.lock().retain(|info| info.id() != id);
         self.knobs.announce_titles();
-        until("the host's table no longer holds the parameter", || {
-            matches!(
-                self.handle
-                    .send_parameter(id, tutti_units::Normalized::of(0.5)),
-                Err(tutti_plugin_types::ParamWriteError::Undeclared(_))
-            )
-        });
+        tutti_fixtures::wait_until(
+            "the host's table no longer holds the parameter",
+            tutti_fixtures::HANG_GUARD,
+            || {
+                matches!(
+                    self.handle
+                        .send_parameter(id, tutti_units::Normalized::of(0.5)),
+                    Err(tutti_plugin_types::ParamWriteError::Undeclared(_))
+                )
+            },
+        );
     }
 
     /// The link delivers again: the server answers for the list.
@@ -241,10 +235,14 @@ impl Served {
         self.knobs
             .answering_list
             .store(true, std::sync::atomic::Ordering::SeqCst);
-        until("the host has its table of the parameters again", || {
-            self.handle
-                .send_parameter(Self::probe(), tutti_units::Normalized::of(0.5))
-                .is_ok()
-        });
+        tutti_fixtures::wait_until(
+            "the host has its table of the parameters again",
+            tutti_fixtures::HANG_GUARD,
+            || {
+                self.handle
+                    .send_parameter(Self::probe(), tutti_units::Normalized::of(0.5))
+                    .is_ok()
+            },
+        );
     }
 }
