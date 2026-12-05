@@ -85,7 +85,7 @@ pub(crate) type TransportStateProc2 = unsafe extern "C" fn(
 
 /// The host's transport, readable from the render thread without a lock.
 ///
-/// Written once per block by the thread that renders (or from the control side
+/// Written once per render by the thread that renders (or from the control side
 /// between blocks) via [`set_transport`](Self::set_transport) and
 /// read by the AU through the C procs. See the module docs for why this is a
 /// set of atomics rather than a `Publisher` cell.
@@ -179,7 +179,7 @@ impl TransportState {
         }
     }
 
-    /// Publishes a new transport snapshot. Called once per block by the thread
+    /// Publishes a new transport snapshot. Called once per render by the thread
     /// that renders the unit, or between blocks from the control side: atomic
     /// stores only, so it never allocates, locks or waits. One writer at a time.
     ///
