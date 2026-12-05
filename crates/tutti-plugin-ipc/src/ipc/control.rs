@@ -2,9 +2,10 @@
 //! active ([`IpcController`]): what the lifecycle drives of either, and the
 //! calls a handle makes of the active one.
 //!
-//! None of the handle's calls reads its [`MainThreadMarker`] token: the bridge
-//! answers from any thread, and the token is the in-process hosting's proof, not
-//! a hop. A caller with no token uses the bridge directly ([`Ipc::bridge`]).
+//! No call needs its [`MainThreadMarker`] token to reach the bridge, which
+//! answers from any thread: `presets`, `current_preset`, `editor_key`,
+//! `set_track_info`, `arm_plugin_midi_learn` and the [`Driven`] and [`EditPasses`]
+//! impls ignore it, and the rest pass it on without a hop. A caller with no token uses the bridge directly ([`Ipc::bridge`]).
 
 use dpi::Size;
 use tutti_platform::Instant;
@@ -286,7 +287,9 @@ impl IpcController {
 }
 
 /// Each call goes to the bridge, which answers from any thread: a method that
-/// takes a main-thread token takes it as the in-process arm does, and ignores it.
+/// takes a main-thread token takes it as the in-process arm does; `presets`,
+/// `current_preset`, `editor_key`, `set_track_info` and `arm_plugin_midi_learn`
+/// ignore it and the rest pass it to the bridge, which does not hop.
 impl IpcController {
     /// Delivered to both the audio subprocess and the in-process GUI
     /// (the knob-glow lives in the GUI). `Ok` says the command was
