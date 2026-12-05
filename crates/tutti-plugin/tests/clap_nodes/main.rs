@@ -13,6 +13,9 @@ mod param_probe;
 #[cfg(feature = "clap")]
 #[path = "../support/param_reads.rs"]
 mod param_reads;
+#[cfg(feature = "clap")]
+#[path = "../support/said_at.rs"]
+mod said_at;
 
 // `RtAllocCheck` aborts inside an `RtScope` (a render prepared `Realtime`) or
 // an `assert_no_alloc` closure and does nothing elsewhere, so the other tests

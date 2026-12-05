@@ -2,6 +2,6 @@
 
 tutti_plugin_contract::contract!(
     tutti_plugin_contract::Vst3Cpp,
-    gaps = 1,
+    gaps = 4,
     hostings = [InProcess, OutOfProcess]
 );

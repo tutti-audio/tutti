@@ -60,8 +60,9 @@ pub struct ProcessContext<'a> {
     /// chunk's so far: see [`Processor::chunk`](crate::Processor::chunk)), in time order, each at its
     /// frame ([`TransportChange`]); `transport` is the one at the first frame.
     /// Empty when there are none, or for a plugin told no transport. Only a
-    /// format with an inter-block transport event reads it (CLAP); VST3,
-    /// VST2 and AU have none and read `transport` alone.
+    /// format with an inter-block transport event (CLAP) or one that
+    /// cuts the block at each change ([`Pieces`](crate::Pieces), VST2) reads
+    /// it; VST3 and AU read `transport` alone.
     pub transport_changes: &'a [TransportChange],
     /// Sent only when the plugin advertised [`Features::SEQUENCER_CONTEXT`](crate::Features).
     pub expressive: Option<ExpressiveContext<'a>>,

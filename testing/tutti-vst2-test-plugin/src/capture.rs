@@ -60,6 +60,34 @@ pub struct CapturedKey {
 /// silently truncated into a passing assertion.
 pub const MAX_CAPTURED_EVENTS: usize = 64;
 
+/// What `audioMasterGetTime` answered inside one render call, with the call's frame
+/// count: a block the host cuts into pieces is several of these, one per call.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct CapturedCall {
+    /// `samples` argument of the render call.
+    pub frames: i32,
+    /// `VstTimeInfo::flags`, or 0 when the host answered nothing.
+    pub flags: i32,
+    /// `VstTimeInfo::samplesToNextClock`.
+    pub samples_to_next_clock: i32,
+    /// Padding to keep the struct's C layout obvious across the seam.
+    pub _pad: i32,
+    /// `VstTimeInfo::ppqPos`.
+    pub ppq_pos: f64,
+    /// `VstTimeInfo::tempo`.
+    pub tempo: f64,
+    /// `VstTimeInfo::samplePos`.
+    pub sample_pos: f64,
+    /// `VstTimeInfo::nanoSeconds`.
+    pub nanoseconds: f64,
+}
+
+/// Cap on the render calls stored since the capture was reset. `calls_recorded`
+/// counts every call, so an overflow is visible to [`ProcessCapture::calls`], which
+/// refuses to answer past the cap.
+pub const MAX_CAPTURED_CALLS: usize = 256;
+
 /// Which entry point the host used to render. Against a plugin *without*
 /// `effFlagsCanReplacing`, falling back to the deprecated accumulating
 /// `process` is correct; calling `processReplacing` regardless writes through
@@ -176,6 +204,11 @@ pub struct ProcessCapture {
     /// order the host presented them.
     pub events: [CapturedEvent; MAX_CAPTURED_EVENTS],
 
+    /// Render calls since the reset, even past [`MAX_CAPTURED_CALLS`].
+    pub calls_recorded: u32,
+    /// The first [`MAX_CAPTURED_CALLS`] render calls, in order.
+    pub call_log: [CapturedCall; MAX_CAPTURED_CALLS],
+
     /// Count of `effSetSpeakerArrangement` dispatches.
     pub arrangement_sets: u32,
     /// The input arrangement of the last `effSetSpeakerArrangement`: what the host
@@ -195,6 +228,20 @@ pub struct ProcessCapture {
 }
 
 impl ProcessCapture {
+    /// The render calls since the reset, in order.
+    ///
+    /// # Panics
+    /// When more than [`MAX_CAPTURED_CALLS`] calls were made: a truncated log must
+    /// fail the reading test, never pass it.
+    pub fn calls(&self) -> &[CapturedCall] {
+        let n = self.calls_recorded as usize;
+        assert!(
+            n <= MAX_CAPTURED_CALLS,
+            "{n} render calls overflow the {MAX_CAPTURED_CALLS} the probe records"
+        );
+        &self.call_log[..n]
+    }
+
     /// The all-zero starting state. A `const fn` rather than `Default`
     /// because the static below needs it in const context.
     pub const fn empty() -> Self {
@@ -237,6 +284,17 @@ impl ProcessCapture {
                 midi_data: [0; 3],
                 _pad: 0,
             }; MAX_CAPTURED_EVENTS],
+            calls_recorded: 0,
+            call_log: [CapturedCall {
+                frames: 0,
+                flags: 0,
+                samples_to_next_clock: 0,
+                _pad: 0,
+                ppq_pos: 0.0,
+                tempo: 0.0,
+                sample_pos: 0.0,
+                nanoseconds: 0.0,
+            }; MAX_CAPTURED_CALLS],
             arrangement_sets: 0,
             arrangement_input: CapturedArrangement {
                 kind: 0,

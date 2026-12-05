@@ -62,6 +62,7 @@ fn state::Vst2Loaded::read_state
 fn types::Vst2ProcessContext::midi
 fn types::Vst2ProcessContext::new
 fn types::Vst2ProcessContext::transport
+fn types::Vst2ProcessContext::transport_changes
 struct controller::Vst2Controller
 struct loaded::Vst2Loaded
 struct param_properties::FloatSteps

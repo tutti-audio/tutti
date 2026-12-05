@@ -1,7 +1,7 @@
 //! **The live in-process VST2 node is told the transport its input was
 //! rendered at**, read back out of the reference probe
 //! (`tutti-vst2-test-plugin`), which records what `audioMasterGetTime`
-//! answered on its last `process` call.
+//! answered on each `process` call.
 //!
 //! The node reads `Cx::transport_at` at its block's first frame, as the
 //! out-of-process plugin node and the VST2 fork do: behind a latent path
@@ -14,6 +14,7 @@
 
 #![cfg(feature = "vst2")]
 
+use crate::said_at::said_at;
 use std::sync::MutexGuard;
 use tutti_buffers::MaxBlock;
 use tutti_fixtures::main_thread;
@@ -32,8 +33,8 @@ use tutti_plugin_host::PluginHandle;
 use tutti_plugin_host::{PluginNode, load_client};
 use tutti_timeline::ProjectMeter;
 use tutti_units::Latency;
-use tutti_units::{Beat, Bpm, Frame, SampleRate, Samples};
-use tutti_vst2_test_plugin::ProcessCapture;
+use tutti_units::{Beat, Bpm, SampleRate, Samples};
+use tutti_vst2_test_plugin::{CapturedCall, ProcessCapture};
 
 const SAMPLE_RATE: f64 = 48_000.0;
 const BLOCK: usize = 64;
@@ -198,27 +199,38 @@ fn scene(b: usize) -> (TransportPosition, TransportChanges) {
     (t, changes)
 }
 
-/// What the plugin was told on one block.
+/// What the plugin was told on one render call.
 #[derive(Debug)]
 struct Told {
+    /// The call's first frame inside the block.
+    start: usize,
+    /// The call's frame count.
+    frames: usize,
     ppq: f64,
     tempo: f64,
     playing: bool,
     recording: bool,
     cycling: bool,
-    numerator: i32,
+    flags: i32,
+    sample_pos: f64,
+    samples_to_next_clock: i32,
+    nanoseconds: f64,
 }
 
 impl Told {
-    fn of(cap: &ProcessCapture) -> Self {
-        assert!(cap.time_info_present, "the plugin was answered");
+    fn of(call: &CapturedCall, start: usize) -> Self {
         Self {
-            ppq: cap.time_ppq_pos,
-            tempo: cap.time_tempo,
-            playing: cap.time_flags & PLAYING != 0,
-            recording: cap.time_flags & RECORDING != 0,
-            cycling: cap.time_flags & CYCLE_ACTIVE != 0,
-            numerator: cap.time_sig_numerator,
+            start,
+            frames: call.frames as usize,
+            ppq: call.ppq_pos,
+            tempo: call.tempo,
+            playing: call.flags & PLAYING != 0,
+            recording: call.flags & RECORDING != 0,
+            cycling: call.flags & CYCLE_ACTIVE != 0,
+            flags: call.flags,
+            sample_pos: call.sample_pos,
+            samples_to_next_clock: call.samples_to_next_clock,
+            nanoseconds: call.nanoseconds,
         }
     }
 
@@ -233,10 +245,12 @@ impl Told {
 }
 
 /// Render `blocks` scenes through `r`, one block each; return each block's
-/// `Env` and what the plugin was told on it.
-fn render_scenes(r: &mut Renderer, blocks: usize) -> Vec<(Env, Told)> {
+/// `Env` and what the plugin was told on each call of it, in order. The calls
+/// of a block cover its frames once.
+fn render_scenes(r: &mut Renderer, blocks: usize) -> Vec<(Env, Vec<Told>)> {
     let mut out = vec![vec![0.0f32; BLOCK]; 2];
     let mut seen = Vec::with_capacity(blocks);
+    let mut recorded = read_capture().calls().len();
     for b in 0..blocks {
         let (transport, changes) = scene(b);
         let env = Env {
@@ -250,29 +264,45 @@ fn render_scenes(r: &mut Renderer, blocks: usize) -> Vec<(Env, Told)> {
         let mut outs: Vec<&mut [f32]> = out.iter_mut().map(|c| &mut c[..]).collect();
         r.executor_mut()
             .process_with_changes(BLOCK, &transport, &changes, &[], &mut outs);
-        seen.push((env, Told::of(&read_capture())));
+        let cap = read_capture();
+        assert!(cap.time_info_present, "the plugin was answered");
+        let mut start = 0;
+        let told: Vec<Told> = cap.calls()[recorded..]
+            .iter()
+            .map(|call| {
+                let told = Told::of(call, start);
+                start += told.frames;
+                told
+            })
+            .collect();
+        assert_eq!(start, BLOCK, "block {b}: the calls cover the block once");
+        recorded = cap.calls().len();
+        seen.push((env, told));
     }
     seen
 }
 
-/// What the blocks in `seen` said for timeline frame `f`: `Env::transport_at`
-/// in the block that held it, or, for a frame before the first block, the
-/// first block's transport, unmoved (`TransportHistory`'s rule).
-fn said_at(seen: &[(Env, Told)], f: Option<u64>) -> TransportPosition {
-    let Some(f) = f else {
-        return seen[0].0.transport;
-    };
-    let (env, _) = seen
+/// The calls of block `b` whose transport differs from `said(frame)`, the
+/// graph's own transport at the timeline frame each call heard.
+fn mistold(seen: &[(Env, Vec<Told>)], b: usize, behind: usize) -> Vec<(&Told, TransportPosition)> {
+    seen[b]
+        .1
         .iter()
-        .find(|(e, _)| e.offset_of(Frame::new(f)).is_some())
-        .expect("a block held the frame");
-    env.transport_at(env.offset_of(Frame::new(f)).expect("inside"))
+        .map(|told| {
+            let heard = (b * BLOCK + told.start)
+                .checked_sub(behind)
+                .map(|f| f as u64);
+            (told, said_at(seen, heard))
+        })
+        .filter(|(told, want)| !told.is(want))
+        .collect()
 }
 
-/// **Behind a latent path**, each block the plugin is told the transport 40
-/// frames before its first frame: the previous block's, 24 frames into it,
+/// **Behind a latent path**, each call of a block is told the transport 40
+/// frames before its first frame: the graph's own transport at that frame,
 /// across a seek at the boundary, a tempo change, a loop that wrapped before
-/// that frame, a record toggle and a stop — not the block's own.
+/// that frame, a record toggle and a stop — not the block's own. A change
+/// inside the block cuts it, and each piece is told its own.
 #[test]
 fn a_live_node_behind_a_latent_path_is_told_its_inputs_transport() {
     let _lock = lock_probe();
@@ -284,28 +314,37 @@ fn a_live_node_behind_a_latent_path_is_told_its_inputs_transport() {
     let seen = render_scenes(&mut r, BLOCKS);
 
     let mut differs = 0;
-    for (b, (env, told)) in seen.iter().enumerate() {
-        let heard = (b * BLOCK).checked_sub(ARRIVAL).map(|f| f as u64);
-        let want = said_at(&seen, heard);
-        assert!(told.is(&want), "block {b}: told {told:?}, heard {want:?}");
-        if !told.is(&env.transport) {
+    for (b, (env, calls)) in seen.iter().enumerate() {
+        let wrong = mistold(&seen, b, ARRIVAL);
+        assert!(wrong.is_empty(), "block {b}: told {wrong:?}");
+        if !calls[0].is(&env.transport) {
             differs += 1;
         }
     }
     // The previous block's transport is not this one's: the test can tell.
     assert!(differs >= BLOCKS - 1, "{differs} blocks could tell");
-    // The loop scene's wrap and the seek after it are inside the window:
-    // block 4 hears block 3's loop wrapped (8 frames past its start), and
-    // block 2 hears block 1's seek.
+    // The loop scene's wrap is inside the window: block 4 hears block 3's
+    // loop wrapped (8 frames past its start).
     let wrapped = said_at(&seen, Some(4 * BLOCK as u64 - ARRIVAL as u64));
     assert!(wrapped.looping.is_some());
     assert!((wrapped.beat().get() - (7.0 + 8.0 / 24_000.0)).abs() < 1e-12);
-    assert!(seen[2].1.ppq > 64.0, "block 2 hears block 1's seek");
+    // The seek at block 1's first frame reaches the plugin's input 40 frames
+    // in, inside block 1, and is no change of block 1's `Env`: block 1 is told
+    // the pre-seek beat, and block 2's first call, which hears the seek, is
+    // told a beat past it.
+    for told in &seen[1].1 {
+        assert!(told.ppq < 64.0, "block 1 is told {}", told.ppq);
+    }
+    assert!(
+        seen[2].1[0].ppq > 64.0,
+        "block 2's first call hears the seek, told {}",
+        seen[2].1[0].ppq
+    );
     drop(handle);
 }
 
-/// **With no latency** the plugin is told the block's own first frame, as
-/// before.
+/// **With no latency** each call of a block is told the graph's own transport
+/// at the call's first frame: the block's head, then each change's.
 #[test]
 fn a_live_node_with_no_latency_is_told_the_blocks_own_time() {
     let _lock = lock_probe();
@@ -314,12 +353,9 @@ fn a_live_node_with_no_latency_is_told_the_blocks_own_time() {
     let (mut r, _) = rig(client, 0);
 
     let seen = render_scenes(&mut r, 12);
-    for (b, (env, told)) in seen.iter().enumerate() {
-        assert!(
-            told.is(&env.transport),
-            "block {b}: told {told:?}, the block says {:?}",
-            env.transport
-        );
+    for b in 0..seen.len() {
+        let wrong = mistold(&seen, b, 0);
+        assert!(wrong.is_empty(), "block {b}: told {wrong:?}");
     }
     drop(handle);
 }
@@ -344,18 +380,22 @@ fn the_live_node_tells_the_plugin_its_meter() {
     client.controls().set_meter(seven_eight());
     assert!(client.controls().has_meter());
     let (mut r, meter) = rig(client, ARRIVAL);
-    let seen = render_scenes(&mut r, 2);
-    assert_eq!(seen[1].1.numerator, 7);
+    render_scenes(&mut r, 2);
     let cap = read_capture();
+    assert_eq!(cap.time_sig_numerator, 7);
     assert_eq!(cap.time_sig_denominator, 8);
 
     meter.clear_meter();
-    let seen = render_scenes(&mut r, 1);
-    assert_eq!(seen[0].1.numerator, 4, "no meter is 4/4");
+    render_scenes(&mut r, 1);
+    assert_eq!(read_capture().time_sig_numerator, 4, "no meter is 4/4");
 
     meter.set_meter(seven_eight());
-    let seen = render_scenes(&mut r, 1);
-    assert_eq!(seen[0].1.numerator, 7, "installed after insertion");
+    render_scenes(&mut r, 1);
+    assert_eq!(
+        read_capture().time_sig_numerator,
+        7,
+        "installed after insertion"
+    );
     drop(handle);
 }
 
@@ -379,8 +419,8 @@ fn plugin_set_meter_reaches_an_in_process_vst2() {
     let handle = plugin.handle().clone();
     plugin.node_controls().set_meter(seven_eight());
     let (mut r, _) = rig(plugin.bind(scene_tempo()), 0);
-    let seen = render_scenes(&mut r, 1);
-    assert_eq!(seen[0].1.numerator, 7);
+    render_scenes(&mut r, 1);
+    assert_eq!(read_capture().time_sig_numerator, 7);
     drop(handle);
 }
 
@@ -400,43 +440,49 @@ fn a_live_node_is_told_project_time_the_midi_clock_and_the_host_clock() {
     let (client, handle) = load();
     let (mut r, _) = rig(client, 0);
 
-    let mut out = vec![vec![0.0f32; BLOCK]; 2];
+    let seen = render_scenes(&mut r, 12);
     let mut last_ns = f64::NEG_INFINITY;
-    for b in 0..12 {
-        let (transport, changes) = scene(b);
-        let mut outs: Vec<&mut [f32]> = out.iter_mut().map(|c| &mut c[..]).collect();
-        r.executor_mut()
-            .process_with_changes(BLOCK, &transport, &changes, &[], &mut outs);
-        let cap = read_capture();
-        let (beat, tempo) = (transport.beat().get(), transport.tempo.get());
+    for (b, (_, calls)) in seen.iter().enumerate() {
+        for told in calls {
+            let heard = said_at(&seen, Some((b * BLOCK + told.start) as u64));
+            let (beat, tempo) = (told.ppq, told.tempo);
+            assert!(told.is(&heard), "block {b}: told {told:?}, said {heard:?}");
 
-        let frames_per_quarter = 60.0 / tempo * SAMPLE_RATE;
-        let want_pos = (beat * frames_per_quarter).round();
-        assert!(
-            (cap.time_sample_pos - want_pos).abs() <= 1.0,
-            "block {b}: samplePos {} for beat {beat} at {tempo} BPM, want {want_pos}",
-            cap.time_sample_pos
-        );
+            let frames_per_quarter = 60.0 / tempo * SAMPLE_RATE;
+            let want_pos = (beat * frames_per_quarter).round();
+            assert!(
+                (told.sample_pos - want_pos).abs() <= 1.0,
+                "block {b}: samplePos {} for beat {beat} at {tempo} BPM, want {want_pos}",
+                told.sample_pos
+            );
 
-        let clocks = beat * 24.0;
-        let want_clock = ((clocks.round() - clocks) / 24.0 * frames_per_quarter).round();
-        assert_ne!(cap.time_flags & CLOCK_VALID, 0, "block {b}: clock flagged");
-        assert!(
-            (f64::from(cap.time_samples_to_next_clock) - want_clock).abs() <= 1.0,
-            "block {b}: samplesToNextClock {}, want {want_clock}",
-            cap.time_samples_to_next_clock
-        );
+            let clocks = beat * 24.0;
+            let want_clock = ((clocks.round() - clocks) / 24.0 * frames_per_quarter).round();
+            assert_ne!(told.flags & CLOCK_VALID, 0, "block {b}: clock flagged");
+            assert!(
+                (f64::from(told.samples_to_next_clock) - want_clock).abs() <= 1.0,
+                "block {b}: samplesToNextClock {}, want {want_clock}",
+                told.samples_to_next_clock
+            );
 
-        assert_ne!(
-            cap.time_flags & NANOS_VALID,
-            0,
-            "block {b}: host clock flagged"
-        );
+            assert_ne!(told.flags & NANOS_VALID, 0, "block {b}: host clock flagged");
+        }
+        // The host clock is read once per block; each later call is told it
+        // advanced by the frames before it, and a block's clock never runs
+        // back from the block before.
+        for pair in calls.windows(2) {
+            let step = pair[1].nanoseconds - pair[0].nanoseconds;
+            let want = pair[0].frames as f64 / SAMPLE_RATE * 1e9;
+            assert!(
+                (step - want).abs() < 1.0,
+                "block {b}: stepped {step} ns, want {want}"
+            );
+        }
         assert!(
-            cap.time_nanoseconds >= last_ns,
+            calls[0].nanoseconds >= last_ns,
             "block {b}: the clock ran back"
         );
-        last_ns = cap.time_nanoseconds;
+        last_ns = calls[0].nanoseconds;
     }
     drop(handle);
 }

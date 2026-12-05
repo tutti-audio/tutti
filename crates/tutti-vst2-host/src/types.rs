@@ -2,7 +2,7 @@
 
 use tutti_graph::UmpAt;
 use tutti_plugin_types::SampleRate;
-use tutti_plugin_types::{PluginVersion, TransportInfo, Vst2Category};
+use tutti_plugin_types::{PluginVersion, TransportChange, TransportInfo, Vst2Category};
 
 /// What the plugin declared at load time; see [`Vst2Loaded::metadata`](crate::Vst2Loaded::metadata).
 ///
@@ -62,6 +62,12 @@ pub struct Vst2ProcessContext<'a> {
     /// report a stopped transport at the origin ([`TransportInfo::new`]), which is what a
     /// plugin syncing to host tempo will see.
     pub transport: Option<&'a TransportInfo>,
+    /// The transport changes inside the block, in time order, each at its
+    /// frame; [`transport`](Self::transport) is the one at the first frame. The
+    /// block is rendered as one call per stretch between them
+    /// ([`Pieces`](tutti_plugin_types::Pieces)), each told its own transport.
+    /// Empty when there are none, and with no `transport`.
+    pub transport_changes: &'a [TransportChange],
     /// The sample rate, reported to the plugin in its `VstTimeInfo` when
     /// [`transport`](Self::transport) is set. It does not reconfigure the
     /// plugin: the rate it runs at is the activation's
@@ -77,13 +83,14 @@ impl Default for Vst2ProcessContext<'_> {
 
 impl<'a> Vst2ProcessContext<'a> {
     /// Creates a context with no MIDI and no transport, carrying only
-    /// `sample_rate` in Hz. Layer the rest on with [`Self::midi`] and
-    /// [`Self::transport`].
+    /// `sample_rate` in Hz. Layer the rest on with [`Self::midi`],
+    /// [`Self::transport`] and [`Self::transport_changes`].
     #[must_use]
     pub fn new(sample_rate: SampleRate) -> Self {
         Self {
             midi: &[],
             transport: None,
+            transport_changes: &[],
             sample_rate,
         }
     }
@@ -92,6 +99,13 @@ impl<'a> Vst2ProcessContext<'a> {
     #[must_use]
     pub fn midi(mut self, midi: &'a [UmpAt]) -> Self {
         self.midi = midi;
+        self
+    }
+
+    /// Attaches the transport changes inside this block, replacing any already set.
+    #[must_use]
+    pub fn transport_changes(mut self, changes: &'a [TransportChange]) -> Self {
+        self.transport_changes = changes;
         self
     }
 
