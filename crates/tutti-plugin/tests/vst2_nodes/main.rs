@@ -10,5 +10,8 @@ mod param_list;
 #[cfg(feature = "vst2")]
 #[path = "../support/param_reads.rs"]
 mod param_reads;
+#[cfg(feature = "vst2")]
+#[path = "../support/said_at.rs"]
+mod said_at;
 mod vst2_in_process;
 mod vst2_in_process_transport;

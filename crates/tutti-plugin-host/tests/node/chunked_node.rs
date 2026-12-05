@@ -650,22 +650,78 @@ fn a_transport_change_is_the_chunks_on_the_chunks_frame() {
     );
 }
 
-/// **A Processor with no chunk is handed the whole block, as before**: one
-/// call a block, no transport changes.
+/// 120 BPM, then twelve tempo steps 4.5 frames in and every 4 after (at 120),
+/// stepping from 100 down by one.
+fn twelve_steps() -> TempoReader {
+    let mut points = vec![TempoPoint {
+        beat: Beat::new(0.0),
+        tempo: Bpm::of(120.0),
+        transition: Transition::Step,
+    }];
+    for i in 0..12u32 {
+        points.push(TempoPoint {
+            beat: Beat::new(4.0 + (4.5 + 4.0 * f64::from(i)) * BEATS_PER_FRAME),
+            tempo: Bpm::of(100.0 - f64::from(i)),
+            transition: Transition::Step,
+        });
+    }
+    TempoReader::fixed(Arc::new(TempoMap::new(points).expect("a map")))
+}
+
+/// **A Processor with no chunk is handed the whole block, with the transport
+/// changes inside it at their block frames** (`transport.deliver#1`): a tempo
+/// step at beat `4 + 79.5` frames' worth falls first at or after frame 80, so
+/// block 0 (frames 0..100) is one call whose transport is 120 and whose one
+/// change is 90 BPM at frame 80; block 1 stands at 90 and has none.
 #[test]
-fn a_processor_without_a_chunk_is_handed_whole_blocks() {
+fn a_processor_without_a_chunk_is_handed_whole_blocks_and_their_changes() {
     let rig = Rig::new(None, Features::TRANSPORT);
-    let (mut unit, _) = node(&rig, 100, tempo(Some(4.0 + 79.5 * BEATS_PER_FRAME)));
+    let step = 4.0 + 79.5 * BEATS_PER_FRAME;
+    let (mut unit, controls) = node(&rig, 100, tempo(Some(step)));
     run_block(&mut unit, 0, 100);
-    run_block(&mut unit, 100, 100);
+    let beat = step + 20.5 * BEATS_PER_FRAME * 0.75;
+    run_block_at(&mut unit, 100, 100, Bpm::of(90.0), Beat::new(beat));
     assert_eq!(rig.frames(), [100, 100]);
-    assert!(
-        rig.seen
-            .lock()
-            .unwrap()
-            .iter()
-            .all(|s| s.changes.is_empty())
+    let seen = rig.seen.lock().unwrap();
+    let blocks: Vec<_> = seen.iter().map(|s| (s.changes.to_vec(), s.tempo)).collect();
+    assert_eq!(blocks, [(vec![(80, 90.0)], 120.0), (vec![], 90.0)]);
+    assert_eq!(controls.dropped_transport_changes(), 0);
+}
+
+/// **A whole block's transport changes past the inline bound are dropped and
+/// counted, and the next block's first frame tells their effect**
+/// (`transport.deliver#2`, `transport.counter#1`): twelve tempo steps inside
+/// one block, the first at frame 5 and the rest about four frames apart; eight kept
+/// (`MAX_TRANSPORT_CHANGES`), four counted. The block after starts past the
+/// twelfth step, whose tempo (89) its own transport carries.
+#[test]
+fn a_whole_blocks_changes_past_the_bound_are_counted_and_arrive_with_the_next_block() {
+    let rig = Rig::new(None, Features::TRANSPORT);
+    let map = twelve_steps();
+    let (mut unit, controls) = node(&rig, 64, map);
+    run_block(&mut unit, 0, 64);
+    assert_eq!(controls.dropped_transport_changes(), 4);
+    run_block_at(
+        &mut unit,
+        64,
+        64,
+        Bpm::of(89.0),
+        Beat::new(4.0 + 64.0 * BEATS_PER_FRAME),
     );
+    let seen = rig.seen.lock().unwrap();
+    let kept = &seen[0].changes;
+    let tempos: Vec<_> = kept.iter().map(|&(_, tempo)| tempo).collect();
+    assert_eq!(
+        tempos,
+        (0..8).map(|i| 100.0 - f64::from(i)).collect::<Vec<_>>(),
+        "the bound, in order"
+    );
+    // The first step is 4.5 frames in at 120 BPM: frame 5.
+    assert_eq!(kept[0].0, 5);
+    assert!(kept.windows(2).all(|w| w[0].0 < w[1].0));
+    assert_eq!(controls.dropped_transport_changes(), 4, "counted once");
+    assert!(seen[1].changes.is_empty());
+    assert_eq!(seen[1].tempo, 89.0, "the dropped steps' effect");
 }
 
 /// **`reset` reaches the Processor and starts the chunk count over**: the
@@ -1365,19 +1421,7 @@ fn the_midi_in_flight_at_a_reset_is_lost_and_counted() {
 #[test]
 fn transport_changes_past_the_bound_are_dropped_and_counted() {
     let rig = Rig::new(Some(64), Features::TRANSPORT);
-    let mut points = vec![TempoPoint {
-        beat: Beat::new(0.0),
-        tempo: Bpm::of(120.0),
-        transition: Transition::Step,
-    }];
-    for i in 0..12u32 {
-        points.push(TempoPoint {
-            beat: Beat::new(4.0 + (4.5 + 4.0 * f64::from(i)) * BEATS_PER_FRAME),
-            tempo: Bpm::of(100.0 - f64::from(i)),
-            transition: Transition::Step,
-        });
-    }
-    let map = TempoReader::fixed(Arc::new(TempoMap::new(points).expect("a map")));
+    let map = twelve_steps();
     let (mut unit, controls) = node(&rig, 100, map);
     run_block(&mut unit, 0, 64);
     assert_eq!(controls.dropped_transport_changes(), 4);

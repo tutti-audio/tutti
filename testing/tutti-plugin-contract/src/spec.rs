@@ -460,6 +460,56 @@ const AUTOMATION_VST3: [(AutomationMode, u32); 4] = [
     (AutomationMode::ReadWriting, 3),
 ];
 
+/// How a format is told a transport change inside a block.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ChangeDelivery {
+    /// An event at the change's frame, inside the block's one call (CLAP's
+    /// `CLAP_EVENT_TRANSPORT`).
+    Event,
+    /// One call per piece of the block, each told its own transport
+    /// (`transport.hosting#1`): the formats that read one transport per call.
+    PerPiece,
+}
+
+/// The frame of the contract's block a transport change falls on.
+pub const CHANGE_AT: usize = 32;
+
+/// A block's transport and the one change inside it (`transport.deliver#1`):
+/// the `(tempo, beat)` the block starts on and the change's, both rolling,
+/// and the cycle each is inside, if any. The beats are exact in every format's
+/// encoding.
+#[derive(Clone, Copy, Debug)]
+pub struct Scene {
+    /// The block's transport at its first frame.
+    pub head: (f64, f64),
+    /// The transport from [`CHANGE_AT`] on.
+    pub change: (f64, f64),
+    /// The cycle's `(start, end)` in quarter notes in both, or none.
+    pub cycle: Option<(f64, f64)>,
+}
+
+/// A tempo change: 120 BPM at beat 4, then 140 BPM at beat 10.
+pub const TEMPO_CHANGE: Scene = Scene {
+    head: (120.0, 4.0),
+    change: (140.0, 10.0),
+    cycle: None,
+};
+
+/// A seek: 120 BPM at beat 4, then beat 64 at the same tempo.
+pub const SEEK: Scene = Scene {
+    head: (120.0, 4.0),
+    change: (120.0, 64.0),
+    cycle: None,
+};
+
+/// A loop wrap: 120 BPM at beat 7.5 of the cycle over beats 4 to 8, then beat
+/// 4 at the same tempo, still cycling.
+pub const LOOP_WRAP: Scene = Scene {
+    head: (120.0, 7.5),
+    change: (120.0, 4.0),
+    cycle: Some((4.0, 8.0)),
+};
+
 /// What a format's control surface answers for the shared plugin, the same in
 /// a loaded plugin and an active one. One row per format ([`Surface`]).
 #[derive(Clone, Debug)]
@@ -501,6 +551,8 @@ pub struct Surface {
     pub automation: &'static [(tutti_plugin_types::AutomationMode, u32)],
     /// What the format's conversion answers for [`Param::Tone`].
     pub tone: Tone,
+    /// How the format is told a transport change inside a block.
+    pub change_delivery: ChangeDelivery,
     /// Whether the shell reads the state's tail byte (fourth byte of the mode
     /// word): every shell of ours.
     pub selects_tail: bool,
@@ -653,6 +705,7 @@ const DECLARED_TABLES: MidiTables = MidiTables::Declared {
 /// CLAP: no editor in the plugin, no `clap.render` (so no render mode), a
 /// callback request.
 pub const CLAP: Surface = Surface {
+    change_delivery: ChangeDelivery::Event,
     automation: &AUTOMATION_CLAP,
     selects_editor: false,
     has_editor: false,
@@ -685,6 +738,7 @@ pub const CLAP: Surface = Surface {
 
 /// VST2: no editor in the plugin, a live render mode, an automate report.
 pub const VST2: Surface = Surface {
+    change_delivery: ChangeDelivery::PerPiece,
     automation: &AUTOMATION_VST2,
     selects_editor: false,
     has_editor: false,
@@ -718,6 +772,7 @@ pub const VST2: Surface = Surface {
 /// VST3 from the Rust plugin: an editor once selected, the mode read at activation, an edit of `aux` to 0.75 on each state
 /// load.
 pub const VST3: Surface = Surface {
+    change_delivery: ChangeDelivery::PerPiece,
     automation: &AUTOMATION_VST3,
     selects_editor: true,
     has_editor: true,
@@ -751,6 +806,7 @@ pub const VST3: Surface = Surface {
 /// VST3 from the C++ plugin: no editor, an edit of `aux` to 0.75 on each state
 /// load.
 pub const VST3_CPP: Surface = Surface {
+    change_delivery: ChangeDelivery::PerPiece,
     automation: &AUTOMATION_VST3,
     selects_editor: false,
     has_editor: false,
@@ -787,6 +843,7 @@ pub const VST3_CPP: Surface = Surface {
 /// byte read, and the host's own linear map over the declared range for `tone`
 /// (an AU has no normalized value). The infinite marker is `+inf` seconds.
 pub const AU: Surface = Surface {
+    change_delivery: ChangeDelivery::PerPiece,
     automation: &[],
     selects_editor: false,
     has_editor: false,

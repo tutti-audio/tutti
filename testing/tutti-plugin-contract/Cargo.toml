@@ -13,6 +13,7 @@ publish = false
 [dependencies]
 tutti-plugin-types = { path = "../../crates/tutti-plugin-types" }
 tutti-units = { path = "../../crates/tutti-units" }
+tutti-music = { version = "0.0.1", path = "../../crates/tutti-music" }
 tutti-buffers = { path = "../../crates/tutti-buffers" }
 tutti-fixtures = { path = "../tutti-fixtures", features = ["plugin", "vst3-cpp", "au"] }
 tutti-midi-protocol = { path = "../../crates/tutti-midi-protocol" }

@@ -3206,6 +3206,7 @@ dependencies = [
  "tutti-fixtures",
  "tutti-graph",
  "tutti-midi-protocol",
+ "tutti-music",
  "tutti-platform",
  "tutti-plugin",
  "tutti-plugin-db",

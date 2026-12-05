@@ -38,7 +38,7 @@ use tutti_units::{Latency, Samples, Tail};
 use super::client::{
     InProcessClient, Inputs, PluginNode, Rendered, render_with, take_edits, void_stale_edits,
 };
-use crate::{Call, NodeControls, Snapshot, param_input, transport_info};
+use crate::{NodeControls, param_input};
 use tutti_plugin_types::{BlockStatus, ProcessOutput, Processing};
 use tutti_plugin_types::{
     ChannelTable, ChordChanges, ChordValue, ExpressiveContext, Features, InProcess, Loaded,
@@ -289,34 +289,18 @@ where
                     this.changes.clear();
                 }
                 if features.contains(Features::TRANSPORT) {
-                    let (meter, steady, project, block_ns) = block.parts();
-                    if phase == 0 {
-                        let mut s = Snapshot::at(cx, start, steady.at(at), project, block_ns);
-                        let settled = s.settle(&mut view);
-                        this.walk.begin(&s, settled);
-                        this.chunk_info = transport_info(&s, meter);
-                    }
-                    let call = Call {
+                    let over = this.walk.piece(
                         cx,
-                        frames: size,
-                        steady,
-                        block_ns,
-                        meter,
-                    };
-                    let over = this.walk.scan(
-                        &call,
+                        &mut block,
                         &mut view,
-                        project,
                         &mut this.chunk_info,
                         &mut this.changes,
+                        size,
                         at,
                         n,
                         phase,
+                        chunk,
                     );
-                    if completes {
-                        this.walk
-                            .finish(&mut view, chunk, &mut this.chunk_info, &mut this.changes);
-                    }
                     this.params.count_transport_dropped(over);
                 } else if phase == 0 {
                     this.chunk_info = TransportInfo::new(cx.env.sample_rate);
@@ -500,7 +484,15 @@ where
         io.count_lost(midi_dropped);
         // Built before the plugin is entered: the Processor publishes it to the
         // cell `audioMasterGetTime` reads, then calls `process`.
-        let transport = this.transport.block(cx, size, features, &mut view);
+        let (transport, over) = this.transport.block(
+            cx,
+            size,
+            features,
+            &mut view,
+            &mut this.walk,
+            &mut this.changes,
+        );
+        this.params.count_transport_dropped(over);
         // The graph's buffers go to the plugin as they are: the Processor
         // reads them through the channel tables below. Scoped so the tables
         // release `io` before the event output is taken.
@@ -527,7 +519,7 @@ where
                 &mut this.out,
                 Inputs {
                     transport: &transport,
-                    changes: &[],
+                    changes: this.changes.as_slice(),
                     expressive: expressive(features, &this.chords, &this.scales),
                 },
                 &ins,

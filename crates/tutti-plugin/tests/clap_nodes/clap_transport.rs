@@ -19,13 +19,14 @@
 #![cfg(feature = "clap")]
 
 use crate::clap_probe;
+use crate::said_at::said_at;
 use clap_probe::{ProbeEnv, Rig, load_probe, render};
 use tutti_buffers::MaxBlock;
 use tutti_fixtures::machine_lock;
 
 use tutti_graph::{Env, Offset, RenderMode, TransportChanges, TransportPosition};
 use tutti_music::LoopRange;
-use tutti_units::{Beat, Bpm, Frame, Latency, SampleRate, Samples};
+use tutti_units::{Beat, Bpm, Latency, SampleRate, Samples};
 
 const SAMPLE_RATE: f64 = 48_000.0;
 /// The pipeline's chunk: what the node ships per submission.
@@ -270,20 +271,6 @@ fn the_transport_an_offline_fork_sees_is_env_at_every_chunk() {
         "the loop wraps before the second chunk"
     );
     drop(probe.handle);
-}
-
-/// What the blocks in `seen` said for timeline frame `f`: `Env::transport_at`
-/// in the block that held it, or, for a frame before the first block, the
-/// first block's transport, unmoved (`TransportHistory`'s rule).
-fn said_at(seen: &[(Env, Vec<f32>)], f: Option<u64>) -> TransportPosition {
-    let Some(f) = f else {
-        return seen[0].0.transport;
-    };
-    let (env, _) = seen
-        .iter()
-        .find(|(e, _)| e.offset_of(Frame::new(f)).is_some())
-        .expect("a block held the frame");
-    env.transport_at(env.offset_of(Frame::new(f)).expect("inside"))
 }
 
 /// **Behind a latent path**: the plugin's input arrives 40 frames late (a
