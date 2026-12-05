@@ -846,6 +846,10 @@ impl AuProcessor {
         ctx: &ProcessContext<'_>,
         out: &mut ProcessOutput,
     ) -> PluginResult<()> {
+        // The whole block is checked once, before anything is published, sent or
+        // armed: a block cut into stretches that each fit is still refused.
+        self.check_block(u32::try_from(buffer.frames().get()).unwrap_or(u32::MAX))
+            .map_err(|e| PluginError::Block(block_reason(&e)))?;
         // Automation arrives normalized `0..=1`, but the AU takes NATIVE PLAIN
         // UNITS. Writing the normalized value straight through set Apple
         // AUDelay's Lowpass Cutoff (declared `[10, 22050]` Hz) to 1 Hz at full
