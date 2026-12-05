@@ -41,16 +41,18 @@ fn opening_a_tap_yields_a_reader_that_sees_the_rendered_frames() {
     s.render(&mut InterleavedMut::one_frame(&mut out).unwrap());
     let mut reader = s
         .open_main_output_tap(Samples::new(64))
-        .expect("the sources exist");
+        .expect("the sources exist")
+        .into_reader();
     let _ = s.update();
     for _ in 0..3 {
         s.render(&mut InterleavedMut::one_frame(&mut out).unwrap());
     }
 
     let mut got = [f32::NAN; 8];
+    let layout = reader.layout();
     assert_eq!(
         reader
-            .pop_into(InterleavedMut::new(&mut got, reader.layout()).unwrap())
+            .pop_into(InterleavedMut::new(&mut got, layout).unwrap())
             .unwrap(),
         Samples::new(3),
         "three frames rendered since the open"
@@ -63,13 +65,14 @@ fn opening_a_tap_yields_a_reader_that_sees_the_rendered_frames() {
 #[test]
 fn closing_the_tap_stops_the_copy() {
     let mut s = session();
-    let mut reader = s
+    let tap = s
         .open_main_output_tap(Samples::new(64))
         .expect("the sources exist");
+    let id = tap.id();
+    let mut reader = tap.into_reader();
     let _ = s.update();
     let mut out = [0.0f32];
     s.render(&mut InterleavedMut::one_frame(&mut out).unwrap());
-    let id = reader.id().expect("the session named it");
     s.close_tap(id).unwrap();
     assert_eq!(
         s.close_tap(id),
@@ -81,9 +84,10 @@ fn closing_the_tap_stops_the_copy() {
     s.render(&mut InterleavedMut::one_frame(&mut out).unwrap());
 
     let mut got = [f32::NAN; 8];
+    let layout = reader.layout();
     assert_eq!(
         reader
-            .pop_into(InterleavedMut::new(&mut got, reader.layout()).unwrap())
+            .pop_into(InterleavedMut::new(&mut got, layout).unwrap())
             .unwrap(),
         Samples::new(1),
         "only the frame rendered while open"
@@ -100,7 +104,8 @@ fn a_session_without_a_tap_renders_untouched() {
     assert_eq!(out[0], 0.25);
     let reader = s
         .open_main_output_tap(Samples::new(64))
-        .expect("the sources exist");
+        .expect("the sources exist")
+        .into_reader();
     assert_eq!(
         reader.available(),
         Samples::new(0),
@@ -116,7 +121,8 @@ fn a_session_taps_notified_resolves_once_a_block_renders() {
     let mut s = session();
     let mut reader = s
         .open_main_output_tap(Samples::new(64))
-        .expect("the sources exist");
+        .expect("the sources exist")
+        .into_reader();
     let _ = s.update();
     let mut cx = Context::from_waker(Waker::noop());
     let mut poll = |reader: &mut tutti_graph::TapReader| {

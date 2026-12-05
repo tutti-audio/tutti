@@ -4,7 +4,7 @@
 use tutti_engine::{BlockCounts, Load};
 use tutti_graph::{
     CloseError, EventTapId, EventTapOptions, EventTapReader, MeterId, MeterReader, MissingSource,
-    NodeKey, TapAlign, TapId, TapOptions, TapReader,
+    NodeKey, PlanTap, TapAlign, TapId, TapOptions, TapReader,
 };
 use tutti_rt::{Counter, Gauge};
 use tutti_units::Samples;
@@ -127,12 +127,12 @@ impl<K: AppKey, C: Clock> Session<K, C> {
         &mut self,
         sources: &[OutputEnd<K, ChannelWire>],
         options: TapOptions,
-    ) -> Result<TapReader<C::Float>, TapEndError<K>> {
+    ) -> Result<PlanTap<C::Float>, TapEndError<K>> {
         let ports = self.output_ports(sources)?;
         Ok(self.graph.taps().open_ports(&ports, options)?)
     }
 
-    /// Closes the tap `id` ([`TapReader::id`]) now, as
+    /// Closes the tap `id` ([`PlanTap::id`]) now, as
     /// [`Taps::close`](crate::Taps::close) does.
     ///
     /// # Errors
@@ -155,7 +155,7 @@ impl<K: AppKey, C: Clock> Session<K, C> {
     pub fn open_main_output_tap(
         &mut self,
         capacity: Samples,
-    ) -> Result<TapReader<C::Float>, MissingSource> {
+    ) -> Result<PlanTap<C::Float>, MissingSource> {
         self.graph.taps().open_main_output(capacity)
     }
 
@@ -217,15 +217,25 @@ impl<K: AppKey, C: Clock> Session<K, C> {
         self.graph.meters().close(id)
     }
 
-    /// Opens a tap on `sources` and an [`Analyzer`](crate::Analyzer) over it:
-    /// [`Taps::open_analyzer`](crate::Taps::open_analyzer) with ends in place
-    /// of ports.
+    /// Opens a tap on `sources` ([`open_tap`](Self::open_tap)) and an
+    /// [`Analyzer`](crate::Analyzer) over it: the meter `analysis` builds, bound
+    /// to the graph's rate and the tap's width, fed what the tap holds each
+    /// time the app drains it ([`Analyzer::pending`](crate::Analyzer::pending)).
+    /// The analysis is bound the way [`Session::analyze`](crate::Session::analyze)
+    /// binds it to a wave ([`AudioContext`](crate::AudioContext),
+    /// [`AudioInput`](crate::AudioInput)). `options` are the tap's: its capacity
+    /// and its alignment. An app that awaits frames awaits
+    /// [`Analyzer::notified`](crate::Analyzer::notified). A rate change after
+    /// the open is not followed.
     ///
     /// # Errors
     ///
     /// [`AnalyzerError::End`](crate::AnalyzerError::End) as
-    /// [`open_tap`](Self::open_tap), [`Measure`](crate::AnalyzerError::Measure)
-    /// and [`Bind`](crate::AnalyzerError::Bind) as the graph's.
+    /// [`open_tap`](Self::open_tap),
+    /// [`Measure`](crate::AnalyzerError::Measure) when the analysis cannot be
+    /// bound to the graph's rate and the tap's width, and
+    /// [`Bind`](crate::AnalyzerError::Bind) when the tap's width has no view of
+    /// the kind the meter takes. Nothing is opened on an error.
     #[cfg(feature = "analyze")]
     pub fn open_analyzer<A>(
         &mut self,

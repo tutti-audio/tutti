@@ -70,7 +70,8 @@ fn tap_with_ring(frames: &[(f32, f32)], ring: usize) -> TapReader {
             vec![Some(port(0)), Some(port(1))],
             TapOptions::new(Samples::new(ring)),
         )
-        .expect("the sources exist");
+        .expect("the sources exist")
+        .into_reader();
     ed.commit().expect("compiles");
     exec.apply_pending();
     ed.collect();
@@ -172,13 +173,14 @@ fn the_layout_follows_the_taps_width() {
         MaxBlock::of(Samples::new(BLOCK)),
     ));
     for width in [1usize, 2, 6] {
-        let reader = ed
+        let reader: tutti_graph::TapReader = ed
             .open_tap(
                 TapId::of(width as u64),
                 vec![None; width],
                 TapOptions::new(Samples::new(8)).align(TapAlign::Raw),
             )
-            .expect("the sources exist");
+            .expect("the sources exist")
+            .into_reader();
         assert_eq!(
             Source::layout(&reader),
             ChannelLayout::try_from(width).expect("a test width is small")

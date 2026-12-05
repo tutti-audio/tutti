@@ -416,8 +416,6 @@ pub(crate) fn tap_op<F: Float, A: AudioSlots<F>>(
 /// It must not be dropped on the audio thread (debug builds panic there).
 pub struct TapReader<F: Float = f32> {
     _control: ControlDrop<Self>,
-    /// The tap's id in a topology; `None` for a reader outside any.
-    id: Option<TapId>,
     lanes: Vec<RingReader<F>>,
     lost: Counter<Samples>,
     /// What `lost` read at the last [`take_lost`](Self::take_lost).
@@ -436,21 +434,20 @@ pub struct TapReader<F: Float = f32> {
 impl<F: Float> std::fmt::Debug for TapReader<F> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("TapReader")
-            .field("id", &self.id)
             .field("width", &self.lanes.len())
             .finish_non_exhaustive()
     }
 }
 
 impl<F: Float> TapReader<F> {
-    /// A reader outside any topology and the writer that fills it: `width`
-    /// lanes, each holding `capacity` frames (at least one). A plan's tap gets
-    /// its reader from the editor, which names it; a writer that is not an op
-    /// of a plan (the engine's, after the fader; an inlet's producer) takes
-    /// one here, and its reader has no [`id`](Self::id).
+    /// A reader and the writer that fills it: `width` lanes, each holding
+    /// `capacity` frames (at least one). The writer is not an op of a plan: the
+    /// engine's heard tap and an inlet's producer take one here. A plan's tap
+    /// comes from [`Editor::open_tap`](crate::Editor::open_tap) as a
+    /// [`PlanTap`].
     #[must_use]
     pub fn pair(width: usize, capacity: Samples) -> (Self, TapWriter<F>) {
-        Self::build(None, width, capacity, None)
+        Self::build(width, capacity, None)
     }
 
     /// As [`pair`](Self::pair), with the writer ringing `bell` and the reader
@@ -465,21 +462,10 @@ impl<F: Float> TapReader<F> {
         capacity: Samples,
         bell: (Bell, Listener),
     ) -> (Self, TapWriter<F>) {
-        Self::build(None, width, capacity, Some(bell))
+        Self::build(width, capacity, Some(bell))
     }
 
-    /// The reader of the tap `id` names, and its writer.
-    pub(crate) fn named(
-        id: TapId,
-        width: usize,
-        capacity: Samples,
-        bell: Option<(Bell, Listener)>,
-    ) -> (Self, TapWriter<F>) {
-        Self::build(Some(id), width, capacity, bell)
-    }
-
-    fn build(
-        id: Option<TapId>,
+    pub(crate) fn build(
         width: usize,
         capacity: Samples,
         bell: Option<(Bell, Listener)>,
@@ -497,7 +483,6 @@ impl<F: Float> TapReader<F> {
             .unzip();
         let reader = Self {
             _control: ControlDrop::new(),
-            id,
             lanes: cons,
             lost: lost_reader,
             lost_seen: Cell::new(Samples::ZERO),
@@ -566,13 +551,6 @@ impl<F: Float> TapReader<F> {
     #[must_use]
     pub fn writer_gone(&self) -> bool {
         self.cursor.runs.is_disconnected()
-    }
-
-    /// The tap's id, the one [`Editor::close_tap`](crate::Editor::close_tap)
-    /// takes; `None` for a reader [`pair`](Self::pair) made outside any topology.
-    #[must_use]
-    pub fn id(&self) -> Option<TapId> {
-        self.id
     }
 
     /// How many lanes (channels) this tap carries.
@@ -693,6 +671,39 @@ impl<F: Float> TapReader<F> {
     }
 }
 
+/// The reader of a tap in a plan, with the id the plan names it by.
+///
+/// The editor returns one from [`Editor::open_tap`](crate::Editor::open_tap)
+/// and its heard-tap doors; a [`TapReader::pair`] reader has no id. The id is
+/// the [`TapId`] key of [`Topology::taps`](crate::Topology::taps), not a
+/// compile-table id. [`into_reader`](Self::into_reader) is the one door to
+/// the reader.
+#[derive(Debug)]
+pub struct PlanTap<F: Float = f32> {
+    id: TapId,
+    reader: TapReader<F>,
+}
+
+impl<F: Float> PlanTap<F> {
+    pub(crate) fn new(id: TapId, reader: TapReader<F>) -> Self {
+        Self { id, reader }
+    }
+
+    /// The tap's id, the one [`Editor::close_tap`](crate::Editor::close_tap)
+    /// takes.
+    #[must_use]
+    pub fn id(&self) -> TapId {
+        self.id
+    }
+
+    /// The reader, with the id dropped: what a consumer that names no id
+    /// drains or hands on as a `Source`.
+    #[must_use]
+    pub fn into_reader(self) -> TapReader<F> {
+        self.reader
+    }
+}
+
 /// A tap's reader is a [`Source`], so a recording pump (`tutti-session`'s
 /// `PumpLoop`) takes it as it is: record what the graph is producing.
 ///
@@ -796,9 +807,8 @@ mod tests {
         let executor = tutti_platform::Executor::new();
 
         let bells = tutti_rt::Bells::new(&executor).expect("the bells' tick task");
-        let bell = bells.bell();
         let (mut reader, mut writer) =
-            TapReader::<f32>::named(TapId::of(2), 1, Samples::new(8), Some(bell));
+            TapReader::<f32>::pair_notified(1, Samples::new(8), bells.bell());
         writer
             .push_interleaved(Interleaved::new(&[1.0, 2.0], writer.layout()).unwrap())
             .expect("the reader is held");
@@ -839,8 +849,7 @@ mod tests {
 
         let bells = tutti_rt::Bells::new(&executor).expect("the bells' tick task");
         let bell = bells.bell();
-        let (mut reader, mut writer) =
-            TapReader::<f32>::named(TapId::of(1), 1, Samples::new(4), Some(bell));
+        let (mut reader, mut writer) = TapReader::<f32>::pair_notified(1, Samples::new(4), bell);
         let mut cx = Context::from_waker(Waker::noop());
         assert_eq!(
             pin!(reader.notified().expect("a tap opened with a bell")).poll(&mut cx),

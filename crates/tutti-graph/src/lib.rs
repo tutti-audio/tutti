@@ -736,7 +736,7 @@ pub use edges::meter::{Level, MeterReader, MeterWriter};
 pub use edges::rtlog::{
     LogFilter, MAX_FIELDS, RtLevel, RtLogReaders, RtRecord, RtTarget, RtValue, TEXT_CAPACITY,
 };
-pub use edges::tap::{ReaderGone, TapOptions, TapReader, TapWriter};
+pub use edges::tap::{PlanTap, ReaderGone, TapOptions, TapReader, TapWriter};
 pub use exec::history::TransportHistory;
 pub use exec::loss::EventLoss;
 pub use exec::par::Pool;
@@ -746,8 +746,8 @@ pub use model::bus_edge::{BusError, BusFeed, BusFold, BusOutputPort, BusSide, Lo
 pub use model::gain::{EdgeFade, EdgeGain, EdgeGainError};
 pub use model::graph::{
     Edge, EdgeId, EventTapId, EventTapPort, EventTapSpec, FeedbackFrom, InputPort, Invalid,
-    MeterId, MeterSpec, NodeKey, NodeSpec, OutputPort, PortSource, TapAlign, TapId, TapSpec,
-    Topology, Valid,
+    LaneSources, MeterId, MeterSpec, NodeKey, NodeSpec, OutputPort, PortSource, TapAlign, TapId,
+    TapSpec, Topology, Valid,
 };
 pub use model::mode::{MixError, ModeError, NodeMix, NodeMode};
 pub use model::pass::{Pass, PassError};

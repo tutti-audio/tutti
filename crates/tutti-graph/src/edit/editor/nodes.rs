@@ -553,17 +553,11 @@ impl<F: Float> Editor<F> {
             // a tap left naming it would read the new node.
             let mut over = Vec::new();
             for (&id, spec) in &mut t.taps {
-                if let TapSpec::Ports { sources, .. } = spec {
-                    let mut rewrote = false;
-                    for s in sources.iter_mut() {
-                        if matches!(s, Some(PortSource::Node(p)) if p.node == key) {
-                            *s = None;
-                            rewrote = true;
-                        }
-                    }
-                    if rewrote && sources.iter().all(Option::is_none) {
-                        over.push(id);
-                    }
+                if let TapSpec::Ports(lanes) = spec
+                    && lanes.silence_node(key)
+                    && lanes.is_silent()
+                {
+                    over.push(id);
                 }
             }
             // A tap with nothing left to copy leaves the plan, as a closed one
@@ -594,12 +588,8 @@ impl<F: Float> Editor<F> {
             // A key is the author's and can be inserted again after a removal, so
             // a meter left naming it would read the new node.
             for spec in t.meters.values_mut() {
-                if let MeterSpec::Ports { sources, .. } = spec {
-                    for s in sources {
-                        if matches!(s, Some(PortSource::Node(p)) if p.node == key) {
-                            *s = None;
-                        }
-                    }
+                if let MeterSpec::Ports(lanes) = spec {
+                    lanes.silence_node(key);
                 }
             }
         }

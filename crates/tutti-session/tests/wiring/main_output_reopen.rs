@@ -39,7 +39,7 @@ fn reopened(events: Vec<SessionEvent>) -> Vec<(MainOutputReader, ChannelTopology
 }
 
 /// The tap `s` holds under `id`.
-fn claim_tap(s: &mut Session, id: MainOutputReader) -> tutti_graph::TapReader {
+pub(super) fn claim_tap(s: &mut Session, id: MainOutputReader) -> tutti_graph::PlanTap {
     match s.take_reopened(id).expect("held") {
         Reopened::Tap(tap) => tap,
         other => panic!("a tap, not {other:?}"),
@@ -48,7 +48,7 @@ fn claim_tap(s: &mut Session, id: MainOutputReader) -> tutti_graph::TapReader {
 
 /// Everything `tap` reads until it starves or ends, interleaved, and whether
 /// it ended.
-fn drain(tap: &mut tutti_graph::TapReader) -> (Vec<f32>, bool) {
+pub(super) fn drain(tap: &mut tutti_graph::TapReader) -> (Vec<f32>, bool) {
     let width = tap.width();
     let mut all = Vec::new();
     loop {
@@ -70,9 +70,11 @@ fn drain(tap: &mut tutti_graph::TapReader) -> (Vec<f32>, bool) {
 #[test]
 fn a_main_output_width_change_reopens_the_main_output_tap_and_closes_the_old_reader() {
     let mut s = fed_session(BLOCK);
-    let mut old = s
+    let old_tap = s
         .open_main_output_tap(Samples::new(4096))
         .expect("the outputs exist");
+    let old_id = old_tap.id();
+    let mut old = old_tap.into_reader();
     assert_eq!(old.width(), 2);
     for _ in 0..3 {
         assert!(reopened(block(&mut s)).is_empty());
@@ -85,10 +87,15 @@ fn a_main_output_width_change_reopens_the_main_output_tap_and_closes_the_old_rea
     assert_eq!(events.len(), 1, "one reopen for the one tap");
     let (id, topology) = events.remove(0);
     assert_eq!(topology, mono(), "carries the new topology");
-    assert_eq!(Some(id), old.id().map(MainOutputReader::Tap));
-    let mut new = claim_tap(&mut s, id);
+    assert_eq!(id, MainOutputReader::Tap(old_id));
+    let new_tap = claim_tap(&mut s, id);
+    assert_eq!(
+        new_tap.id(),
+        old_id,
+        "the new reader takes the old one's id"
+    );
+    let mut new = new_tap.into_reader();
     assert_eq!(new.width(), 1);
-    assert_eq!(new.id(), old.id(), "the new reader takes the old one's id");
 
     let mut out = vec![0.0f32; BLOCK * 2];
     for _ in 0..2 {
@@ -139,7 +146,8 @@ fn a_declaration_that_keeps_the_width_leaves_the_tap_alone() {
     let mut s = fed_session(BLOCK);
     let mut tap = s
         .open_main_output_tap(Samples::new(4096))
-        .expect("the outputs exist");
+        .expect("the outputs exist")
+        .into_reader();
     let _ = block(&mut s);
     s.declare_main_output_topology(tutti_buffers::Bed::Stereo.topology())
         .expect("a stereo main output")
@@ -205,7 +213,10 @@ fn a_meter_nobody_took_is_replaced_without_an_event() {
 #[test]
 fn only_the_last_of_two_changes_before_an_update_is_reported() {
     let mut s = fed_session(BLOCK);
-    let mut old = s.open_main_output_tap(Samples::new(4096)).expect("opens");
+    let mut old = s
+        .open_main_output_tap(Samples::new(4096))
+        .expect("opens")
+        .into_reader();
     let _ = block(&mut s);
     s.declare_main_output_topology(mono())
         .expect("mono")
@@ -217,7 +228,7 @@ fn only_the_last_of_two_changes_before_an_update_is_reported() {
     .unfaded();
     let mut events = reopened(s.update());
     assert_eq!(events.len(), 1);
-    let new = claim_tap(&mut s, events.remove(0).0);
+    let new = claim_tap(&mut s, events.remove(0).0).into_reader();
     assert_eq!(new.width(), 4);
     let _ = block(&mut s);
     let _ = s.update();
@@ -244,7 +255,7 @@ fn a_second_reopen_before_the_claim_replaces_the_held_reader() {
     let second = reopened(block(&mut s));
     assert_eq!(second.len(), 1, "announced again");
     assert_eq!(first[0].0, second[0].0, "under the one id");
-    assert_eq!(claim_tap(&mut s, second[0].0).width(), 4);
+    assert_eq!(claim_tap(&mut s, second[0].0).into_reader().width(), 4);
     assert_eq!(
         s.take_reopened(second[0].0).unwrap_err(),
         NotReopened(second[0].0),
@@ -266,7 +277,7 @@ fn an_unclaimed_reader_survives_ignored_updates_and_is_claimed_later() {
     for _ in 0..3 {
         assert!(reopened(block(&mut s)).is_empty(), "announced once");
     }
-    let mut late = claim_tap(&mut s, events[0].0);
+    let mut late = claim_tap(&mut s, events[0].0).into_reader();
     assert_eq!(late.width(), 1);
     let (frames, _) = drain(&mut late);
     assert_eq!(frames.len(), 4 * BLOCK, "every block since the commit");
@@ -296,8 +307,8 @@ fn a_tap_that_has_the_main_outputs_width_is_not_reopened_by_a_declaration() {
     events.retain(|(id, _)| matches!(id, MainOutputReader::Tap(_)));
     assert_eq!(events.len(), 1);
     assert_eq!(events[0].1, four);
-    assert_eq!(Some(events[0].0), old.id().map(MainOutputReader::Tap));
-    assert_eq!(claim_tap(&mut s, events[0].0).width(), 4);
+    assert_eq!(events[0].0, MainOutputReader::Tap(old.id()));
+    assert_eq!(claim_tap(&mut s, events[0].0).into_reader().width(), 4);
 
     s.declare_main_output_topology(four)
         .expect("quad")
@@ -315,8 +326,9 @@ fn a_tap_that_has_the_main_outputs_width_is_not_reopened_by_a_declaration() {
 #[test]
 fn closing_a_tap_drops_the_reader_held_for_it() {
     let mut s = fed_session(BLOCK);
-    let mut old = s.open_main_output_tap(Samples::new(4096)).expect("opens");
-    let id = old.id().expect("named");
+    let old = s.open_main_output_tap(Samples::new(4096)).expect("opens");
+    let id = old.id();
+    let mut old = old.into_reader();
     let _ = block(&mut s);
     s.declare_main_output_topology(mono())
         .expect("mono")

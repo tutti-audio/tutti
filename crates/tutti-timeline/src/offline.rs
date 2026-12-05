@@ -774,8 +774,7 @@ mod tests {
         use tutti_buffers::{Planes, PlanesMut};
         use tutti_graph::{GraphBuilder, Prepare};
 
-        let mut g = GraphBuilder::new(ChannelLayout::EMPTY, ChannelLayout::MONO);
-        g.set_output(0, None);
+        let g = GraphBuilder::new(ChannelLayout::EMPTY, ChannelLayout::MONO);
         let (_editor, mut exec) = g
             .build(Prepare::new(
                 SampleRate::SR_48K,

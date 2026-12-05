@@ -945,7 +945,8 @@ where
         let reader = self
             .graph
             .taps()
-            .open_ports(&ports, TapOptions::new(capacity).align(TapAlign::Raw))?;
+            .open_ports(&ports, TapOptions::new(capacity).align(TapAlign::Raw))?
+            .into_reader();
 
         // The transport records from the punch-in to the punch-out, or to the
         // take's end. A start the transport refuses fails the arm; a

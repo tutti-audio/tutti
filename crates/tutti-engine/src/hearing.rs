@@ -12,8 +12,9 @@
 //!
 //! # The hand-over
 //!
-//! The writer reaches the audio thread over a bounded `tutti_rt::ring` of boxed
-//! writers (the editor-to-executor pattern). The audio thread pops installs
+//! The writer reaches the audio thread over a bounded `tutti_rt::ring` of
+//! `Handover`s, a boxed writer or the end of writing (the editor-to-executor
+//! pattern). The audio thread pops hand-overs
 //! at the start of each call, and the writer it replaces goes back over a
 //! second queue to be freed on the control side: the audio thread never
 //! drops one (`TapWriter` panics in debug if it is dropped inside
@@ -50,19 +51,25 @@ use tutti_units::Samples;
 /// Installs that can be queued for the audio thread at once.
 const INSTALLS: usize = 2;
 
-/// An install: a writer, or `None` to close.
-type Install<F> = Option<Box<TapWriter<F>>>;
+/// What the control side hands the audio thread: a writer to write through, or
+/// the end of writing.
+enum Handover<F: Float> {
+    /// The writer the audio thread writes through from now on.
+    Install(Box<TapWriter<F>>),
+    /// Stop writing: the writer it has goes back to be closed.
+    Remove,
+}
 
 /// The control side of the engine's after-the-fader tap. The session owns it
 /// ([`Engine::take_heard_taps`](crate::Engine::take_heard_taps)).
 pub struct HeardTaps<F: Float = f32> {
-    install: RingWriter<Install<F>>,
+    install: RingWriter<Handover<F>>,
     retired: RingReader<Box<TapWriter<F>>>,
     /// The open tap's reader, to see when it was dropped.
     reader: Option<Weak<()>>,
     /// The install not yet in the queue: the latest open or close, waiting for
     /// room.
-    pending: Option<Install<F>>,
+    pending: Option<Handover<F>>,
     /// Where each tap opened takes its bell ([`HeardTaps::notify_with`]).
     bells: Option<tutti_rt::BellsHandle>,
 }
@@ -79,14 +86,14 @@ impl<F: Float> std::fmt::Debug for HeardTaps<F> {
 /// control side (`tutti_rt::ring`'s contract): an install still queued is
 /// freed there.
 pub(crate) struct Hearing<F: Float> {
-    install: RingReader<Install<F>>,
+    install: RingReader<Handover<F>>,
     retire: RingWriter<Box<TapWriter<F>>>,
     writer: Option<Box<TapWriter<F>>>,
 }
 
 /// A linked pair, built with the engine.
 pub(crate) fn link<F: Float>() -> (HeardTaps<F>, Hearing<F>) {
-    let (install_tx, install_rx) = ring::<Install<F>>(INSTALLS, Overflow::Refuse);
+    let (install_tx, install_rx) = ring::<Handover<F>>(INSTALLS, Overflow::Refuse);
     // A retired writer waits here for the control side; this holds every
     // install that can be in flight and the live one.
     let (retire_tx, retire_rx) = ring::<Box<TapWriter<F>>>(INSTALLS + 2, Overflow::Refuse);
@@ -114,11 +121,11 @@ impl<F: Float> HeardTaps<F> {
         }
     }
 
-    /// Makes `install` the pending one. A pending writer it replaces was never
-    /// pushed, so it was never written: it is closed here, and its reader ends
-    /// at once.
-    fn replace_pending(&mut self, install: Install<F>) {
-        if let Some(Some(old)) = self.pending.replace(install) {
+    /// Makes `handover` the pending one. A pending writer it replaces was
+    /// never pushed, so it was never written: it is closed here, and its
+    /// reader ends at once.
+    fn replace_pending(&mut self, handover: Handover<F>) {
+        if let Some(Handover::Install(old)) = self.pending.replace(handover) {
             old.close();
         }
     }
@@ -127,16 +134,16 @@ impl<F: Float> HeardTaps<F> {
     /// stays pending.
     fn push_pending(&mut self) {
         self.free();
-        let Some(install) = self.pending.take() else {
+        let Some(handover) = self.pending.take() else {
             return;
         };
-        if let Err(refused) = self.install.push(install) {
+        if let Err(refused) = self.install.push(handover) {
             match (refused.error, refused.value) {
-                (PushError::Full, install) => self.pending = Some(install),
+                (PushError::Full, handover) => self.pending = Some(handover),
                 // The engine is gone and never takes the writer: it is closed,
                 // so its reader ends.
-                (PushError::Disconnected, Some(writer)) => writer.close(),
-                (PushError::Disconnected, None) => {}
+                (PushError::Disconnected, Handover::Install(writer)) => writer.close(),
+                (PushError::Disconnected, Handover::Remove) => {}
             }
         }
     }
@@ -170,7 +177,7 @@ impl<F: Float> HeardTaps<F> {
             None => TapReader::pair(width, capacity),
         };
         self.reader = Some(reader.watch());
-        self.replace_pending(Some(Box::new(writer)));
+        self.replace_pending(Handover::Install(Box::new(writer)));
         self.push_pending();
         reader
     }
@@ -181,7 +188,7 @@ impl<F: Float> HeardTaps<F> {
     /// replaces the pending install. With no tap open it does nothing.
     pub fn close(&mut self) {
         if self.reader.take().is_some() {
-            self.replace_pending(None);
+            self.replace_pending(Handover::Remove);
         }
         self.push_pending();
     }
@@ -193,7 +200,7 @@ impl<F: Float> HeardTaps<F> {
     pub fn reclaim(&mut self) {
         if self.reader.as_ref().is_some_and(|r| r.strong_count() == 0) {
             self.reader = None;
-            self.replace_pending(None);
+            self.replace_pending(Handover::Remove);
         }
         self.push_pending();
     }
@@ -205,9 +212,13 @@ impl<F: Float> Hearing<F> {
     #[inline]
     pub(crate) fn swap(&mut self) {
         while self.retire.vacant() > 0
-            && let Some(install) = self.install.pop()
+            && let Some(handover) = self.install.pop()
         {
-            if let Some(old) = std::mem::replace(&mut self.writer, install)
+            let next = match handover {
+                Handover::Install(writer) => Some(writer),
+                Handover::Remove => None,
+            };
+            if let Some(old) = std::mem::replace(&mut self.writer, next)
                 && let Err(old) = self.retire.push(old)
             {
                 // Full cannot happen (the vacancy was checked above). The
@@ -258,7 +269,9 @@ mod tests {
             assert!(h.retire.push(writer(9)).is_ok());
         }
         let full = h.retire.len();
-        taps.install.push(Some(writer(3))).expect("room");
+        taps.install
+            .push(Handover::Install(writer(3)))
+            .expect("room");
         {
             let _rt = tutti_rt::RtScope::enter();
             h.swap();
