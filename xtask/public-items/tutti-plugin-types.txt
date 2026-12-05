@@ -300,7 +300,6 @@ fn fake::FakePlugin::fail_blocks
 fn fake::FakePlugin::fail_rebuild
 fn fake::FakePlugin::gestures
 fn fake::FakePlugin::hold_events
-fn fake::FakePlugin::ignore_writes
 fn fake::FakePlugin::lose_plugin_on_refusal
 fn fake::FakePlugin::new
 fn fake::FakePlugin::only_32_bit
@@ -332,7 +331,6 @@ fn fake::FakePlugin::with_editor
 fn fake::FakePlugin::with_editor_mirror_failure
 fn fake::FakePlugin::with_editor_scale
 fn fake::FakePlugin::with_host_gestures
-fn fake::FakePlugin::with_own_bypass
 fn fake::FakePlugin::with_presets
 fn fake::FakePlugin::with_state
 fn fake::FakePlugin::without_plain_map

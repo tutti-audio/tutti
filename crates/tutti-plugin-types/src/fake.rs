@@ -304,9 +304,6 @@ struct Shared {
     /// The value the plugin holds of each parameter it was given or took a
     /// write of ([`FakePlugin::set_value`]).
     values: ValueTable,
-    /// The plugin takes no write of a parameter value
-    /// ([`FakePlugin::ignore_writes`]).
-    ignores_writes: AtomicBool,
     /// The presets the fake lists and what a preset load answers
     /// ([`FakePlugin::with_presets`], [`FakePlugin::answer_preset_load`]).
     presets: Mutex<Vec<crate::PluginPreset>>,
@@ -333,8 +330,6 @@ struct Shared {
     host_gestures: AtomicBool,
     host_edits: Arc<crate::HostEdits>,
     gestures: Mutex<Vec<ParamEdit>>,
-    /// The bypass the fake claims as its own (`FakePlugin::with_own_bypass`).
-    own_bypass: Mutex<Option<crate::OwnBypass>>,
     /// The threads the fake's loads were dropped on (`FakePlugin::dropped_on`).
     dropped_on: Mutex<Vec<std::thread::ThreadId>>,
 }
@@ -379,7 +374,7 @@ impl Shared {
             tail: self.tail(),
             assignments,
             assignments_applied,
-            own_bypass: *self.own_bypass.lock(),
+            own_bypass: None,
             features: if self.editor.load(Ordering::Relaxed) {
                 crate::Features::EDITOR
             } else {
@@ -455,7 +450,6 @@ impl FakePlugin {
             declared: Mutex::new(Vec::new()),
             values: ValueTable::new(),
             reported: Mutex::new(Vec::new()),
-            ignores_writes: AtomicBool::new(false),
             presets: Mutex::new(Vec::new()),
             preset_answer: Mutex::new(Err(crate::PresetError::Unsupported)),
             mirror_failure: Mutex::new(None),
@@ -470,7 +464,6 @@ impl FakePlugin {
             host_gestures: AtomicBool::new(false),
             host_edits: Arc::default(),
             gestures: Mutex::new(Vec::new()),
-            own_bypass: Mutex::new(None),
             dropped_on: Mutex::new(Vec::new()),
         });
         let origin = open_as(&shared);
@@ -739,13 +732,6 @@ impl FakePlugin {
         self.0.reported.lock().push(edit);
     }
 
-    /// Makes the plugin take no write of a parameter value: the host's write
-    /// is drained at the head of a block and never applied. The default takes
-    /// them.
-    pub fn ignore_writes(&self, ignore: bool) {
-        self.0.ignores_writes.store(ignore, Ordering::Relaxed);
-    }
-
     /// Makes the plugin save `state` from now on: what a save answers, and what
     /// a restore left it holding.
     pub fn with_state(&self, state: Vec<u8>) {
@@ -762,12 +748,6 @@ impl FakePlugin {
     /// does not define one answers.
     pub fn without_plain_map(&self, id: ParamId) {
         self.0.unmapped.lock().push(id);
-    }
-
-    /// Makes the fake claim `bypass` as its own ([`PluginWiring::own_bypass`]):
-    /// a parameter flagged as the bypass, or a property. None by default.
-    pub fn with_own_bypass(&self, bypass: crate::OwnBypass) {
-        *self.0.own_bypass.lock() = Some(bypass);
     }
 
     /// Makes the fake take the host's gestures over a parameter, as an Audio
@@ -1484,9 +1464,7 @@ impl Processor for FakeProcessor {
         let shared = &self.shared;
         self.drain.drain(|id, value| {
             log.push(Call::Edit(id, value));
-            if !shared.ignores_writes.load(Ordering::Relaxed) {
-                shared.set_value(id, value);
-            }
+            shared.set_value(id, value);
         });
         let drained = self.drain.swept();
         self.drain.publish_applied(drained);
@@ -1500,9 +1478,7 @@ impl Processor for FakeProcessor {
             for queue in &changes.queues {
                 if let Some(point) = queue.points.last() {
                     log.push(Call::BlockParam(queue.param_id, point.value));
-                    if !self.shared.ignores_writes.load(Ordering::Relaxed) {
-                        self.shared.set_value(queue.param_id, point.value);
-                    }
+                    self.shared.set_value(queue.param_id, point.value);
                 }
             }
         }
@@ -1553,9 +1529,7 @@ impl Processor for FakeProcessor {
         let shared = &self.shared;
         self.drain.drain(|id, value| {
             log.push(Call::Edit(id, value));
-            if !shared.ignores_writes.load(Ordering::Relaxed) {
-                shared.set_value(id, value);
-            }
+            shared.set_value(id, value);
         });
         let drained = self.drain.swept();
         self.drain.publish_applied(drained);
