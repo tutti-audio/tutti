@@ -163,8 +163,8 @@ fn server_watch::ServerWatch::declare
 fn server_watch::ServerWatch::is_dead
 fn server_watch::ServerWatch::new
 fn server_watch::ServerWatch::wait_dead
+fn transport::control::read_request
 fn transport::control::send_reply
-fn transport::control::take_object
 fn transport::shm::slab::AudioSlab::create
 fn transport::shm::slab::AudioSlab::has_input
 fn transport::shm::slab::AudioSlab::has_output

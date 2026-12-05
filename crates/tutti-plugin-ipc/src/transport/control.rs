@@ -314,19 +314,18 @@ pub fn send_reply(
     Ok(())
 }
 
-/// Takes the object that follows a state frame on `stream`, for the mock
-/// servers of the tests that serve over this transport: the object is received
-/// and closed unread, so the frame after it stays in step.
-///
-/// # Errors
-///
-/// No object follows, or what follows is not one.
+/// Reads one request off `stream`, and takes and closes unread the object a
+/// state request announces, for the mock servers of the tests that serve over
+/// this transport: the frame after it stays in step. `None` at end of stream,
+/// or when what follows the request is not its object.
 #[cfg(any(test, feature = "testing"))]
-pub fn take_object(
-    stream: &ControlStream,
-    blob: tutti_plugin_ipc_ffi::BlobWire,
-) -> Result<(), tutti_plugin_ipc_ffi::SlabError> {
-    Blob::receive(super::sys::connection(stream), blob).map(drop)
+pub fn read_request(stream: &ControlStream) -> Option<crate::Request> {
+    use crate::protocol::frame::Framed;
+    let request: crate::Request = crate::protocol::frame::read_frame(&mut &*stream).ok()?;
+    if let Some(blob) = request.blob() {
+        Blob::receive(super::sys::connection(stream), blob.clone()).ok()?;
+    }
+    Some(request)
 }
 
 /// Wait longer each time a peeked stream comes back empty, never past `remaining`.

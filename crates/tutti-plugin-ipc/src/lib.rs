@@ -117,6 +117,6 @@ pub use subprocess::{LoadRequest, Restore};
 pub use transport::broker_pair;
 pub use transport::control::ControlStream;
 #[cfg(any(test, feature = "testing"))]
-pub use transport::control::{send_reply, take_object};
+pub use transport::control::{read_request, send_reply};
 pub use transport::shm::{AudioSlab, BlobWire, RING_SLOTS, SlabHandle, SlabWire, SlabWriter};
 pub use tutti_plugin_ipc_ffi::LaneWire;

@@ -316,16 +316,9 @@ fn serve_control(
     hold: Option<std::sync::mpsc::Receiver<()>>,
 ) {
     let stream = &out.stream;
-    while let Some(Request { id, body }) = read_frame::<Request>(stream) {
-        // The object a state frame announces is taken before anything is
-        // held, so the frames after it stay in step.
-        if let ControlRequest::Attached(
-            AttachedRequest::LoadState { blob, .. } | AttachedRequest::StageState { blob, .. },
-        ) = &body
-        {
-            tutti_plugin_ipc::take_object(stream, blob.clone())
-                .expect("the object follows its state");
-        }
+    // The object a state request announces is taken with it, before anything
+    // is held, so the frames after it stay in step.
+    while let Some(Request { id, body }) = tutti_plugin_ipc::read_request(stream) {
         if let Some(hold) = &hold
             && matches!(
                 body,
