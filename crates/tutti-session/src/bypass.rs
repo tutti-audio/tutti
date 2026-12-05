@@ -297,7 +297,7 @@ pub(crate) mod tests {
         /// The writes of the bypass the plugin was sent, once a block has carried
         /// the host's writes to it: a write the host refused by name at the call
         /// never reaches it.
-        fn received(&self) -> usize {
+        pub(crate) fn received(&self) -> usize {
             let mut fork = self.fork.lock();
             fork.unit.block();
             writes_received(&[&fork.record, &self.seen], ID)
@@ -424,6 +424,66 @@ pub(crate) mod tests {
         assert_eq!(sync.standing, Standing::Open, "the retry arrived");
         assert_eq!(super::held(&handle, &mirror), Some(true));
         assert_eq!(sync.unapplied(), 1);
+    }
+
+    /// **A write the plugin ignores is retried with a growing wait and counted
+    /// once; the count starts again after it takes.** The served plugin takes
+    /// no write and reports its bypass unchanged after each tick: ticks 0, 2 and
+    /// 5 write (1, 2, then 4 ticks of wait), the count stays 1; then the plugin
+    /// takes the write, which confirms, and a bypass it reports moved off
+    /// afterwards is a second episode.
+    ///
+    /// An in-process plugin cannot show the schedule from a unit test: its
+    /// bypass is read only on the process's main thread, which a test thread is
+    /// not, so the read answers nothing and `reconcile` returns before it
+    /// writes.
+    #[test]
+    fn an_ignored_write_is_retried_with_backoff_and_counted_once() {
+        let (handle, plug, mirror) = rig();
+        let mut sync = BypassSync::default();
+        let mut written_at = Vec::new();
+        for tick in 0..8 {
+            sync.reconcile(&handle, &mirror, NodeMode::Bypassed);
+            // A write that was sent leaves the node's mode in the mirror.
+            if super::held(&handle, &mirror) == Some(true) {
+                written_at.push(tick);
+            }
+            // A block carries the write to the plugin, which takes none and
+            // reports its bypass off.
+            plug.received();
+            mirror.report(ID, bypass_value(false));
+        }
+        assert_eq!(written_at, [0, 2, 5]);
+        tutti_fixtures::wait_until(
+            "the plugin is sent each of the three writes",
+            tutti_fixtures::HANG_GUARD,
+            || plug.received() == 3,
+        );
+        assert_eq!(sync.unapplied(), 1, "one episode");
+
+        plug.hold(true);
+        mirror.report(ID, bypass_value(true));
+        for _ in 0..40 {
+            sync.reconcile(&handle, &mirror, NodeMode::Bypassed);
+        }
+        assert_eq!(
+            super::held(&handle, &mirror),
+            Some(true),
+            "the plugin took the write"
+        );
+        assert_eq!(sync.unapplied(), 1, "still the one episode");
+
+        plug.hold(false);
+        mirror.report(ID, bypass_value(false));
+        for _ in 0..40 {
+            sync.reconcile(&handle, &mirror, NodeMode::Bypassed);
+        }
+        assert_eq!(
+            super::held(&handle, &mirror),
+            Some(true),
+            "moved off, written again"
+        );
+        assert_eq!(sync.unapplied(), 2, "a second episode");
     }
 
     /// **A write the plugin refuses by name is not retried, however many ticks

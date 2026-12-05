@@ -4350,12 +4350,14 @@ mod tests {
         assert_eq!(hosted.bypass.unapplied(), 1, "the incoming plugin's own");
     }
 
-    /// **A plugin that enters refusing its bypass is counted once.** The outgoing
-    /// plugin's refusal is latched; the incoming one, which refuses too, starts
-    /// unlatched: the node's mode is written to it, refused again, and its
-    /// refusal is its own episode.
+    /// **A plugin that enters refusing its bypass is counted once, and written
+    /// once when it takes the write.** The outgoing plugin's refusal is latched;
+    /// the incoming one, which refuses too, starts unlatched: the node's mode is
+    /// attempted, refused by name before it reaches the plugin, and the refusal
+    /// is its own episode. Once the plugin lists its bypass again the mode is
+    /// written to it once.
     #[test]
-    fn a_replacement_that_refuses_is_counted_once() {
+    fn a_replacement_that_refuses_is_counted_once_and_written_once_it_takes() {
         use crate::bypass::tests::refusing_rig;
         use tutti_graph::NodeMode;
         let (outgoing, _plug_a, mirror_a) = refusing_rig();
@@ -4369,7 +4371,7 @@ mod tests {
             .assert_mode(&outgoing, &mirror_a, NodeMode::Bypassed);
         assert_eq!(hosted.bypass.unapplied(), 1, "the outgoing plugin's");
 
-        let (incoming, _plug_b, mirror_b) = refusing_rig();
+        let (incoming, plug_b, mirror_b) = refusing_rig();
         let _ = hosted.adopt(incoming.clone(), node_controls(), Placement::InProcess);
         assert_eq!(hosted.bypass.unapplied(), 0, "nothing carries over");
         hosted
@@ -4381,5 +4383,22 @@ mod tests {
                 .reconcile(&incoming, &mirror_b, NodeMode::Bypassed);
         }
         assert_eq!(hosted.bypass.unapplied(), 1, "counted once");
+        assert_eq!(plug_b.received(), 0, "refused before the plugin");
+
+        plug_b.accept(&incoming);
+        hosted
+            .bypass
+            .assert_mode(&incoming, &mirror_b, NodeMode::Bypassed);
+        for _ in 0..40 {
+            hosted
+                .bypass
+                .reconcile(&incoming, &mirror_b, NodeMode::Bypassed);
+        }
+        tutti_fixtures::wait_until(
+            "the plugin is sent the write it takes, once",
+            tutti_fixtures::HANG_GUARD,
+            || plug_b.received() == 1,
+        );
+        assert_eq!(hosted.bypass.unapplied(), 1, "still the one episode");
     }
 }

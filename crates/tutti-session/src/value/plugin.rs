@@ -403,7 +403,7 @@ pub(crate) struct PluginEntry {
 ///   it after the session's own check) is **refused**: re-sending would repeat
 ///   the refusal, so it is told once, as
 ///   [`ParamUndeclared`](crate::PluginChange::ParamUndeclared).
-/// - `Lost` (the plugin is gone) is counted, as it always was.
+/// - `Lost` (the plugin is gone) is counted.
 /// - `ReadOnly` is given up and not counted: a refusal is no loss. The session
 ///   refuses a read-only parameter before it writes
 ///   ([`PluginParamRefusal::ReadOnly`]), and no hosting's handle answers it.

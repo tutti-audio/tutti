@@ -595,6 +595,29 @@ fn a_question_in_flight_when_the_node_is_removed_is_released_in_either_order() {
     }
 }
 
+/// **A served read dropped mid-way leaves no trace: a later read gets its own
+/// answers.** The question for the list is in flight (the server answers none),
+/// the read is dropped, and once the server answers a second read of the same
+/// plugin resolves to the list and the values it asks for itself.
+#[test]
+fn a_dropped_served_read_leaves_no_trace_and_a_later_read_gets_its_own_answers() {
+    use std::future::IntoFuture;
+    let served = super::Served::new();
+    served.drop_link();
+    let mut first = Box::pin(tutti_plugin_host::ParamRead::of(&served.handle).into_future());
+    assert!(
+        futures_lite::future::block_on(futures_lite::future::poll_once(&mut first)).is_none(),
+        "the list is in flight"
+    );
+    drop(first);
+
+    served.restore_link();
+    let (mut mirror, second) = tutti_plugin_host::PluginParamValues::start(&served.handle);
+    mirror
+        .land(tutti_fixtures::block_on(second).expect("the second read ends with its own answers"));
+    assert!(mirror.is_ready(), "the second read's values landed");
+}
+
 /// **A plugin's key names a parameter as the target the view gives**:
 /// `key.param(id)` is `PluginParam::target`, so a write by either lands on the
 /// same parameter.

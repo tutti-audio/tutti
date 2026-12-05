@@ -711,9 +711,11 @@ mod tests {
     }
 
     /// **A read dropped mid-way leaves no trace: a later read gets its own
-    /// answers.** The dropped read's question runs when the main thread ticks
-    /// and its answer has no one to tell, and a second read of the same plugin
-    /// resolves to its own.
+    /// answers.** An in-process question is a main-thread job that runs when
+    /// the main thread ticks, whether or not its read is still held, and its
+    /// answer has no one to tell; a second read of the same plugin resolves to
+    /// its own. A served read's question is dropped by the same rule, asserted
+    /// through the mock server in `tutti-session`.
     #[test]
     fn a_dropped_read_leaves_no_trace_and_a_later_read_gets_its_own_answers() {
         let id = ParamId::new(3);
