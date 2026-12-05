@@ -11,7 +11,7 @@ use tutti_buffers::ChannelLayout;
 use tutti_buffers::{ByWidth, Float, InputOutput, Planes, PlanesMut};
 use tutti_plugin_types::{
     ChannelTable, EditReader, ParamAccess, ParamEdit, ParamWriteError, Piece, Pieces, PluginError,
-    PluginIo, PluginResult, Processor, ReportSink, RtMidiEvents, TransportChange,
+    PluginIo, PluginResult, Processor, ReportSink, RtMidiEvents, TransportChange, Window,
 };
 use tutti_rt::{Generation, TallyWriter, tally};
 use tutti_units::Normalized;
@@ -24,7 +24,7 @@ use crate::types::{
     Vst3Sample, to_process_context,
 };
 use tutti_vst3_ffi::{
-    AudioSide, BusBuffers, Busy, EventList, FlushIo, ParameterChangesImpl, ProcessIo, Window,
+    AudioSide, BusBuffers, Busy, EventList, FlushIo, ParameterChangesImpl, ProcessIo,
 };
 
 use super::midi_learn::MidiLearnProducer;
@@ -509,7 +509,10 @@ impl<T: Vst3Sample> Vst3Processor<T> {
         let frames = buffer.frames();
         // The pieces tile the block, so what the block's window does not hold
         // no piece does: counted once, here, not once per piece.
-        let block = Window::new(Samples::ZERO, frames);
+        let block = Window {
+            start: Samples::ZERO,
+            len: frames,
+        };
         if !events.is_empty() {
             self.audio.input.stager.count_unheld(events, block);
         }
@@ -561,7 +564,7 @@ impl<T: Vst3Sample> Vst3Processor<T> {
         handed: &mut bool,
     ) -> std::result::Result<(), tutti_vst3_ffi::Vst3Error> {
         use tutti_vst3_ffi::Vst3Error;
-        let window = Window::new(piece.start, piece.len);
+        let window = piece.window;
         // Stage every input event source into the input list: the MIDI the
         // node's controller map did not take, and the rest.
         let list = &self.audio.input.events;
@@ -596,7 +599,7 @@ impl<T: Vst3Sample> Vst3Processor<T> {
                 })?;
             }
             // The Controller's writes ride the block's first piece.
-            if piece.start.is_zero() {
+            if window.start.is_zero() {
                 for &(id, value) in self.pending.iter() {
                     staging.prepend(id, value)?;
                 }
@@ -631,7 +634,7 @@ impl<T: Vst3Sample> Vst3Processor<T> {
             if channels == 0 {
                 Samples::ZERO..Samples::ZERO
             } else {
-                piece.start..piece.start + piece.len
+                window.start..window.start + window.len
             }
         };
         let input = input.slice(frames(input.channels()));
@@ -653,7 +656,7 @@ impl<T: Vst3Sample> Vst3Processor<T> {
         self.pending.clear();
         let result = self.audio_side.process(ProcessIo {
             mode: self.audio.config.block_mode,
-            num_samples: piece.len.get(),
+            num_samples: window.len.get(),
             inputs,
             outputs,
             input_events: &self.audio.input.events,
@@ -666,7 +669,7 @@ impl<T: Vst3Sample> Vst3Processor<T> {
         *handed = true;
         result?;
 
-        self.audio.output.drain_emitted(piece.start);
+        self.audio.output.drain_emitted(window.start);
         Ok(())
     }
 
@@ -1426,7 +1429,10 @@ mod tests {
             changes.add_change(id, at_frame(frame), unit_value(0.5));
         }
         let list = out.param_changes.clone();
-        let window = |start, len| Window::new(Samples::new(start), Samples::new(len));
+        let window = |start, len| Window {
+            start: Samples::new(start),
+            len: Samples::new(len),
+        };
         let mut staging = list.try_begin().expect("free");
         staging.refill(&changes, window(0, 8)).unwrap();
         drop(staging);

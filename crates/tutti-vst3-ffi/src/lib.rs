@@ -95,7 +95,6 @@ mod plugin;
 mod sdk;
 mod types;
 mod view;
-mod window;
 
 pub use audio::{AudioSide, FlushIo, ProcessIo};
 pub use bus_buffers::{BoundBuses, BusBuffers};
@@ -126,7 +125,6 @@ pub use view::EditorError;
 pub use view::{
     detach_view, platform_type_refused, send_key_down, send_key_up, send_wheel, set_view_focus,
 };
-pub use window::Window;
 // The VST3 ABI types the host calls take.
 pub use vst3;
 

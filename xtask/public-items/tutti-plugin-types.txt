@@ -485,6 +485,8 @@ fn parameters::ParameterInfo::with_unit
 fn parameters::PluginParamRange::bounds
 fn parameters::PluginParamRange::default_value
 fn pieces::Pieces::new
+fn pieces::Window::offset
+fn pieces::Window::sample_offset
 fn pipeline::ChunkCounters::attach
 fn pipeline::ChunkCounters::attach_commands_refused
 fn pipeline::ChunkCounters::attach_detached
@@ -737,6 +739,7 @@ struct parameters::ParamFlags
 struct parameters::ParameterInfo
 struct pieces::Piece
 struct pieces::Pieces
+struct pieces::Window
 struct pipeline::BridgeLosses
 struct pipeline::ChunkCounters
 struct pipeline::ChunkOutcomes

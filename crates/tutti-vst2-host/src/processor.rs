@@ -311,8 +311,8 @@ impl Vst2Processor {
         // maximum the plugin was told: a plugin sizes its internal buffers to
         // the announced maximum, so a longer call overruns them.
         for piece in Pieces::new(frames, head, ctx.transport_changes) {
-            let end = piece.start.get() + piece.len.get();
-            let mut start = piece.start.get();
+            let end = piece.window.start.get() + piece.window.len.get();
+            let mut start = piece.window.start.get();
             // The frames of the sub-piece before this one, `None` at the
             // piece's first: its transport is the piece's own.
             let mut before = None;

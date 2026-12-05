@@ -256,9 +256,6 @@ fn view::send_key_down
 fn view::send_key_up
 fn view::send_wheel
 fn view::set_view_focus
-fn window::Window::new
-fn window::Window::offset
-fn window::Window::sample_offset
 struct audio::AudioSide
 struct audio::FlushIo
 struct audio::ProcessIo
@@ -301,5 +298,4 @@ struct types::info::Vst3ParameterInfo
 struct types::info::Vst3ProgramListInfo
 struct types::info::Vst3UnitInfo
 struct types::transport::ProcessContextRequirements
-struct window::Window
 type conformance::Observer

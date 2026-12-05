@@ -120,8 +120,8 @@ pub(super) fn expr_ints_of<'a>(
 mod seq_scratch_tests {
     use super::*;
     use tutti_plugin_types::ChordValue;
+    use tutti_plugin_types::Window;
     use tutti_rt::tally;
-    use tutti_vst3_ffi::Window;
 
     fn chord(offset: i32, text: &str) -> ChordValue {
         ChordValue {

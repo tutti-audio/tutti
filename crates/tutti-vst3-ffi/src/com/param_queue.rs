@@ -28,8 +28,8 @@ use vst3::Steinberg::{
 };
 use vst3::{Class, ComWrapper};
 
-use crate::Window;
 use tutti_graph::Offset;
+use tutti_plugin_types::Window;
 #[cfg(test)]
 use tutti_plugin_types::fake::{at_frame, unit_value};
 use tutti_plugin_types::{ParameterPoint, ParameterQueue};

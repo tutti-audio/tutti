@@ -729,7 +729,10 @@ fn a_refill_takes_the_points_of_its_window_and_a_drain_appends_after_the_one_bef
     }
     changes.add_change(ParamId::new(8u32), at_frame(3), unit_value(0.25));
     let list = unpooled(2, 4);
-    let window = Window::new(Samples::new(32), Samples::new(16));
+    let window = Window {
+        start: Samples::new(32),
+        len: Samples::new(16),
+    };
     list.begin().refill(&changes, window).unwrap();
     assert_eq!(
         list.len(),
@@ -747,7 +750,13 @@ fn a_refill_takes_the_points_of_its_window_and_a_drain_appends_after_the_one_bef
     assert_eq!(frames, [0, 15]);
 
     list.begin()
-        .refill(&changes, Window::new(Samples::ZERO, Samples::new(32)))
+        .refill(
+            &changes,
+            Window {
+                start: Samples::ZERO,
+                len: Samples::new(32),
+            },
+        )
         .unwrap();
     assert!(list.fill_changes(&mut out, Samples::new(32)));
     let frames: Vec<u32> = out.queues[0]
@@ -776,7 +785,10 @@ fn a_refused_read_leaves_the_points_of_the_calls_before_it() {
     changes.add_change(ParamId::new(8u32), at_frame(41), unit_value(0.25));
     let list = unpooled(2, 4);
     let mut out = ParameterChanges::reserved(2, 8);
-    let early = Window::new(Samples::ZERO, Samples::new(32));
+    let early = Window {
+        start: Samples::ZERO,
+        len: Samples::new(32),
+    };
     list.begin().refill(&changes, early).unwrap();
     assert!(list.fill_changes(&mut out, Samples::ZERO));
     let frames = |out: &ParameterChanges, id: u32| -> Vec<u32> {
@@ -786,7 +798,10 @@ fn a_refused_read_leaves_the_points_of_the_calls_before_it() {
     };
     assert_eq!(frames(&out, 7), [0, 5]);
 
-    let late = Window::new(Samples::new(32), Samples::new(32));
+    let late = Window {
+        start: Samples::new(32),
+        len: Samples::new(32),
+    };
     list.begin().refill(&changes, late).unwrap();
     {
         let _plugin_in_getpoint = list.hold_queue_as_plugin(1);
@@ -814,11 +829,17 @@ fn a_point_past_the_block_is_counted_dropped_by_the_block() {
     }
     changes.add_change(ParamId::new(8u32), at_frame(64), unit_value(0.25));
     let list = unpooled(2, 8);
-    let block = Window::new(Samples::ZERO, Samples::new(64));
+    let block = Window {
+        start: Samples::ZERO,
+        len: Samples::new(64),
+    };
     list.count_unheld(&changes, block);
     assert_eq!(list.points_dropped(), 3);
     for window in [(0, 32), (32, 32)] {
-        let window = Window::new(Samples::new(window.0), Samples::new(window.1));
+        let window = Window {
+            start: Samples::new(window.0),
+            len: Samples::new(window.1),
+        };
         list.begin().refill(&changes, window).unwrap();
     }
     assert_eq!(list.points_dropped(), 3, "no piece counts it again");

@@ -3,7 +3,7 @@ use tutti_fixtures::midi;
 use tutti_graph::Offset;
 use tutti_graph::UmpAt;
 use tutti_midi_protocol::channel_voice;
-use tutti_vst3_ffi::Window;
+use tutti_plugin_types::Window;
 
 use tutti_plugin_types::{NoteExpressionType, NoteExpressionValue};
 use tutti_ump::RegisteredPerNoteController;

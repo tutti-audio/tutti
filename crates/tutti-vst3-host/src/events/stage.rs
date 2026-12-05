@@ -3,12 +3,13 @@
 
 use super::OutputStream;
 use tutti_graph::UmpAt;
+use tutti_plugin_types::Window;
 use tutti_plugin_types::{
     NoteExpressionIntValue, NoteExpressionValue, RtMidiEvents, group_of_port, push_sysex,
 };
 use tutti_ump::{GroupSpan, SysexStep};
 use tutti_units::Samples;
-use tutti_vst3_ffi::{EventList, NOTE_EXPRESSION_ROOM, Staging, Window};
+use tutti_vst3_ffi::{EventList, NOTE_EXPRESSION_ROOM, Staging};
 
 use super::{
     Event, EventExt, MidiEncoder, Payload, ToEvent, Utf16Chord, Utf16Scale, Utf16Text,
@@ -137,7 +138,7 @@ impl Stager {
     /// past the plugin's event input buses ([`MidiEncoder::groups_dropped`]),
     /// for a plugin with no event input bus at all every event offered of any
     /// kind, and the events of a block at a frame the block does not have
-    /// ([`count_unheld`](Self::count_unheld)).
+    /// (a frame outside the block, counted once per block).
     #[must_use]
     pub fn groups_dropped(&self) -> u64 {
         self.unrouted + self.encoder.as_ref().map_or(0, MidiEncoder::groups_dropped)
@@ -163,7 +164,7 @@ impl Stager {
     /// Counts the events of `src` that `block` holds none of (a frame past its
     /// end, or before its start) as dropped, once per block however many calls
     /// it takes: the block's pieces are windows of it, so no call is handed
-    /// them ([`groups_dropped`](Self::groups_dropped)).
+    /// them (see [`groups_dropped`](Self::groups_dropped)).
     pub(crate) fn count_unheld(&mut self, src: &InputEvents<'_>, block: Window) {
         self.unrouted += (src.len() - src.count_in(block)) as u64;
     }
@@ -175,7 +176,7 @@ impl Stager {
     /// pieces stages each event once, in its own piece, and the MIDI state
     /// ([`MidiEncoder`]'s notes and selections, a SysEx open across a cut)
     /// carries from one piece to the next. An event outside every window is never
-    /// staged; [`count_unheld`](Self::count_unheld) counts it.
+    /// staged; the block's one count of it is made before its pieces are staged.
     ///
     /// MIDI is transcoded ([`MidiEncoder`]) and a multi-packet SysEx stages as
     /// one message at its `END` packet's frame. A dimension VST3 cannot encode

@@ -9,13 +9,13 @@
 use tutti_fixtures::midi;
 use tutti_graph::{Offset, UmpAt};
 use tutti_midi_protocol::PitchBendSensitivity;
+use tutti_plugin_types::Window;
 use tutti_ump::{
     Address, Attribute, ControlValue, Message, MidiChannel, MidiGroup, NoteId, NoteNumber,
     NoteVelocity, PerNoteManagement, Pitch, Rpn, Ump, Voice2,
 };
 use tutti_ump::{Bank, RegisteredPerNoteController, System, U7};
 use tutti_units::Samples;
-use tutti_vst3_ffi::Window;
 use tutti_vst3_ffi::{EventKind, EventList};
 use tutti_vst3_host::{InputEvents, Stager};
 use vst3::Steinberg::Vst::{Event, IEventListTrait};

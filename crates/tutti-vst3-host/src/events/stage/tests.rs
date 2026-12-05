@@ -5,11 +5,11 @@ use tutti_ump::{Message, MidiChannel, MidiGroup, SysexStatus, U7};
 use crate::events::event_text;
 use tutti_fixtures::midi;
 use tutti_graph::Offset;
+use tutti_plugin_types::Window;
 use tutti_ump::Rpn;
 use tutti_ump::{ControlValue, Ump};
 use tutti_units::Samples;
 use tutti_vst3_ffi::EVENT_CAPACITY;
-use tutti_vst3_ffi::Window;
 
 fn registered(rpn: Rpn, value: ControlValue) -> Ump {
     midi::registered(MidiChannel::FIRST, rpn, value.get())
@@ -714,7 +714,10 @@ fn a_plugin_with_no_event_bus_takes_no_events_and_counts_them() {
 }
 
 fn piece(start: usize, len: usize) -> Window {
-    Window::new(Samples::new(start), Samples::new(len))
+    Window {
+        start: Samples::new(start),
+        len: Samples::new(len),
+    }
 }
 
 /// **A window holds its first frame and not its end**: an event is staged by the
