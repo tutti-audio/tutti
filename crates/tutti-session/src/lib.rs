@@ -18,15 +18,18 @@
 //! use tutti_buffers::InterleavedMut;
 //! use tutti_graph::ForkByClone;
 //! use tutti_nodes::testing::Osc;
-//! use tutti_session::{MainOutput, Session};
+//! use tutti_session::{MainOutput, Mention, NodeDecl, Session, WireStart};
 //!
 //! let mut s = Session::builder()
 //!     .outputs_floor(ChannelLayout::MONO)
 //!     .outputs(ChannelLayout::MONO).max_block(MaxBlock::of(Samples::new(512))).build()
 //!     .unwrap();
-//! let osc = s.graph().add(ForkByClone(Osc::sine(Hz::new(1_000.0))));
-//! s.graph().connect(osc, MainOutput).unwrap();
-//! s.update(); // commits: the graph was edited
+//! s.patch((
+//!     NodeDecl::new("osc", ForkByClone(Osc::sine(Hz::new(1_000.0)))),
+//!     Mention::new("osc").connect(MainOutput),
+//! ))
+//! .unwrap();
+//! s.update(); // commits the patch
 //!
 //! let mut block = vec![0.0f32; 512];
 //! s.render(&mut InterleavedMut::new(&mut block, ChannelLayout::MONO).unwrap());

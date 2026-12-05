@@ -52,7 +52,7 @@ fn hosting_as(mut backend: Inert, served: bool) -> (Session, NodeKey, FakePlugin
         .block_dates(crate::BlockDates::Frames)
         .build()
         .expect("an offline session builds");
-    let node = s.graph().add(ForkByClone(Const::mono(0.0)));
+    let node = s.graph.add(ForkByClone(Const::mono(0.0)));
     let plugin = tutti_plugin_types::PluginRef::file("fake.clap");
     if served {
         host_served(&mut s, node, handle, plugin);

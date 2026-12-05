@@ -979,7 +979,7 @@ mod tests {
             .block_dates(crate::BlockDates::Frames)
             .build()
             .expect("builds");
-        let lp = s.graph().add(SvfFilterNode::from(
+        let lp = s.graph.add(SvfFilterNode::from(
             SvfFilterConfig::new(ChannelLayout::MONO, SvfType::LowPass)
                 .freq(Hz::new(1_000.0))
                 .q(Q::new(0.75)),
@@ -1000,12 +1000,10 @@ mod tests {
         s.set(lp.cutoff().to(Hz::new(2.0))).unwrap();
         s.set((lp.cutoff().to(Hz::new(2.0)), lp.q().to(Q::new(0.75))))
             .unwrap();
-        let gone = s
-            .graph()
-            .add(SvfFilterNode::<f32>::from(SvfFilterConfig::new(
-                ChannelLayout::MONO,
-                SvfType::LowPass,
-            )));
+        let gone = s.graph.add(SvfFilterNode::<f32>::from(SvfFilterConfig::new(
+            ChannelLayout::MONO,
+            SvfType::LowPass,
+        )));
         s.remove(gone).unwrap();
         s.set((lp.cutoff().to(Hz::new(3.0)), gone.cutoff().to(Hz::new(3.0))))
             .unwrap_err();

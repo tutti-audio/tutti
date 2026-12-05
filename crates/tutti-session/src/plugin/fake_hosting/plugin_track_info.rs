@@ -30,7 +30,7 @@ fn hosting() -> (Session, NodeKey, FakePlugin) {
         .block_dates(crate::BlockDates::Frames)
         .build()
         .expect("an offline session builds");
-    let node = s.graph().add(ForkByClone(Const::mono(0.0)));
+    let node = s.graph.add(ForkByClone(Const::mono(0.0)));
     host(
         &mut s,
         node,
@@ -106,7 +106,7 @@ fn a_removed_plugin_has_no_track_info_target() {
     let (mut s, node, _fake) = hosting();
     let target = s.plugin_view(node).unwrap().track_info();
     s.set(target.to(drums())).unwrap();
-    s.graph().remove(node).expect("the node is removed");
+    s.graph.remove(node).expect("the node is removed");
     assert!(s.get(target).is_err(), "the target went with its plugin");
 }
 

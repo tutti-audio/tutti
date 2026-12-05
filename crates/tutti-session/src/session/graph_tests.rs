@@ -141,8 +141,8 @@ fn the_update_frees_what_each_nodes_adopted_cells_retired() {
         let _ = s.update();
     };
     let (published, first) = Published::new();
-    let node = s.graph().add(published);
-    s.graph()
+    let node = s.graph.add(published);
+    s.graph
         .set_sources(MainOutput::channel(0), [OutputPort::new(node, 0)])
         .unwrap()
         .unfaded();
@@ -159,7 +159,7 @@ fn the_update_frees_what_each_nodes_adopted_cells_retired() {
     assert_eq!(first.cell.retired_len(), 0, "the update freed it");
 
     let (incoming, second) = Published::new();
-    s.graph()
+    s.graph
         .replace(
             node,
             Replacement::new(incoming).fade(Fade::new(Samples::new(0))),
@@ -193,7 +193,7 @@ fn the_update_frees_what_each_nodes_adopted_cells_retired() {
     );
 
     let (published, third) = Published::new();
-    let other = s.graph().add(published);
+    let other = s.graph.add(published);
     let _ = s.update();
     s.remove(other).unwrap();
     assert_eq!(
@@ -226,8 +226,8 @@ fn a_removed_nodes_controls_live_until_its_fade_out_ends() {
         .build()
         .expect("builds");
     let (published, controls) = Published::new();
-    let node = s.graph().add(published);
-    s.graph()
+    let node = s.graph.add(published);
+    s.graph
         .set_sources(MainOutput::channel(0), [OutputPort::new(node, 0)])
         .unwrap()
         .unfaded();
@@ -307,17 +307,17 @@ fn a_latent_branch_is_compensated_on_the_other_to_the_sample() {
         .max_block(MaxBlock::of(Samples::new(256)))
         .build()
         .expect("builds");
-    let osc = s.graph().add(ForkByClone(Osc::sine(Hz::new(440.0))));
-    let late = s.graph().add(ForkByClone(Late::<N>::new()));
-    s.graph()
+    let osc = s.graph.add(ForkByClone(Osc::sine(Hz::new(440.0))));
+    let late = s.graph.add(ForkByClone(Late::<N>::new()));
+    s.graph
         .set_sources(InputPort::new(late, 0), [OutputPort::new(osc, 0)])
         .unwrap()
         .unfaded();
-    s.graph()
+    s.graph
         .set_sources(MainOutput::channel(0), [OutputPort::new(osc, 0)])
         .unwrap()
         .unfaded();
-    s.graph()
+    s.graph
         .set_sources(MainOutput::channel(1), [OutputPort::new(late, 0)])
         .unwrap()
         .unfaded();
@@ -407,9 +407,9 @@ fn a_cell_outlives_the_unit_that_reads_it_and_the_collector_frees_it() {
         freed: Arc::clone(&freed),
         freed_by_reader: Arc::clone(&freed_by_reader),
     };
-    let key = s.graph().add(node);
-    s.graph().adopt(&cell);
-    s.graph()
+    let key = s.graph.add(node);
+    s.graph.adopt(&cell);
+    s.graph
         .set_sources(MainOutput::channel(0), [OutputPort::new(key, 0)])
         .unwrap()
         .unfaded();

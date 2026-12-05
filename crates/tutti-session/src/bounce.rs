@@ -2452,9 +2452,9 @@ mod tests {
             .build()
             .unwrap();
         let dc = session
-            .graph()
+            .graph
             .add(ForkByClone(tutti_nodes::testing::Const::mono(0.0)));
-        session.graph().connect(dc, MainOutput).unwrap();
+        session.graph.connect(dc, MainOutput).unwrap();
         session
     }
 
@@ -2479,10 +2479,10 @@ mod tests {
     fn a_bounce_renders_an_edit_no_update_has_committed() {
         let mut session = session();
         let half = session
-            .graph()
+            .graph
             .add(ForkByClone(tutti_nodes::testing::Const::mono(0.5)));
-        session.graph().connect(half, MainOutput).unwrap();
-        assert!(session.graph().has_uncommitted_edits(), "no update has run");
+        session.graph.connect(half, MainOutput).unwrap();
+        assert!(session.graph.has_uncommitted_edits(), "no update has run");
         let out = planes(bounced(&mut session, short()));
         assert!(out[0].iter().all(|&s| s == 0.5), "the edit is heard");
     }
@@ -2744,9 +2744,9 @@ mod tests {
         const LATENCY: usize = 240;
         let mut session = session();
         let dc = session
-            .graph()
+            .graph
             .add(ForkByClone(tutti_nodes::testing::Const::mono(0.25)));
-        let lim = session.graph().add(tutti_nodes::LimiterNode::<f32>::from(
+        let lim = session.graph.add(tutti_nodes::LimiterNode::<f32>::from(
             tutti_nodes::LimiterConfig::new(tutti_buffers::ChannelTopology::MONO).controls(
                 tutti_nodes::LimiterControls {
                     threshold: Db::new(-6.0),
@@ -2756,14 +2756,11 @@ mod tests {
             ),
         ));
         session
-            .graph()
+            .graph
             .set_sources(InputPort::new(lim, 0), [crate::OutputPort::new(dc, 0)])
             .unwrap();
-        session.graph().connect(lim, MainOutput).unwrap();
-        assert_eq!(
-            session.graph_ref().node_latency(lim),
-            Ok(Samples::new(LATENCY))
-        );
+        session.graph.connect(lim, MainOutput).unwrap();
+        assert_eq!(session.graph.node_latency(lim), Ok(Samples::new(LATENCY)));
 
         let request = || {
             Bounce::new()
