@@ -496,6 +496,7 @@ fn parameters::ParameterInfo::with_steps
 fn parameters::ParameterInfo::with_unit
 fn parameters::PluginParamRange::bounds
 fn parameters::PluginParamRange::default_value
+fn pieces::Pieces::new
 fn pipeline::ChunkCounters::attach
 fn pipeline::ChunkCounters::attach_commands_refused
 fn pipeline::ChunkCounters::attach_detached
@@ -745,6 +746,8 @@ struct param_calls::PluginValue
 struct param_mapping::LinearRange
 struct parameters::ParamFlags
 struct parameters::ParameterInfo
+struct pieces::Piece
+struct pieces::Pieces
 struct pipeline::BridgeLosses
 struct pipeline::ChunkCounters
 struct pipeline::ChunkOutcomes

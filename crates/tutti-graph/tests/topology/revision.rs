@@ -14,7 +14,7 @@ use tutti_graph::NodeKey;
 use tutti_graph::{
     Cx, Editor, Fade, FadeLaw, Io, Node, ParamIn, Prepare, Shape, Status, Unforkable,
 };
-use tutti_graph::{Edge, EdgeId, OutputPort, PortSink, PortSource};
+use tutti_graph::{EdgeId, OutputPort, PortSource};
 use tutti_units::{Latency, SampleRate, Samples, UnitParam};
 
 struct Out;
@@ -61,12 +61,9 @@ fn every_edit_moves_the_revision_and_nothing_else_does() {
         declare_outputs(ed, ChannelLayout::from_count(1));
     });
     moves(&mut ed, "connect_edge", |ed| {
-        let from = Edge::Direct(PortSource::Node(OutputPort::new(one, 0)));
-        ed.connect_edge(EdgeId {
-            sink: PortSink::Output(0),
-            from,
-        })
-        .expect("wires");
+        let from = PortSource::Node(OutputPort::new(one, 0));
+        ed.connect_edge(EdgeId::into_output(0, from))
+            .expect("wires");
     });
     moves(&mut ed, "a commit that sends", |ed| {
         ed.commit().expect("commits");

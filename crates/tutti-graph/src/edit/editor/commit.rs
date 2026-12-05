@@ -5,7 +5,7 @@ use std::sync::Arc;
 use tutti_buffers::Float;
 
 use super::main_output::Fading;
-use super::{BusLanes, CommitError, Committed, Editor, starting};
+use super::{BusLanes, CommitError, Committed, Editor, NotEditable, starting};
 use crate::compile::plan::{Delta, Plan, Rewired};
 use crate::compile::{CompileError, Shapes, compile};
 use crate::exec::Commit;
@@ -14,19 +14,23 @@ use crate::model::gain::{EdgeFade, EdgeGain};
 use crate::model::spec::{GraphSpec, ValidGraph};
 use crate::node::Node;
 use crate::node::param::{ParamPorts, ParamState};
-use crate::{Edge, EdgeId, PortSink, PortSource};
+use crate::{EdgeId, PortSource};
 use crate::{Fade, MainOutputBank, NodeKey};
 use tutti_units::Gain;
 
 impl<F: Float> Editor<F> {
-    /// `Err(Poisoned)` once a re-prepare has failed with its units out.
-    pub(super) fn check_poisoned(&self) -> Result<(), CommitError> {
-        match self.poison_cause() {
-            Some(cause) => Err(CommitError::Poisoned {
+    /// `Err(Poisoned)` once a re-prepare has failed with its units out, and
+    /// `Err(Repreparing)` between its two halves: what every edit asks first.
+    pub(super) fn check_editable(&self) -> Result<(), NotEditable> {
+        if let Some(cause) = self.poison_cause() {
+            return Err(NotEditable::Poisoned {
                 cause: cause.to_owned(),
-            }),
-            None => Ok(()),
+            });
         }
+        if self.is_repreparing() {
+            return Err(NotEditable::Repreparing);
+        }
+        Ok(())
     }
 
     /// Drains the boxes the executor sent back and frees what they retired,
@@ -92,10 +96,7 @@ impl<F: Float> Editor<F> {
     /// the editor open to a send, and room on the queue.
     pub(super) fn ready(&mut self) -> Result<(), CommitError> {
         self.collect();
-        self.check_poisoned()?;
-        if self.is_repreparing() {
-            return Err(CommitError::Repreparing);
-        }
+        self.check_editable()?;
         self.link.check_room()
     }
 
@@ -145,7 +146,7 @@ impl<F: Float> Editor<F> {
     /// [`CommitError::Invalid`] (the spec is malformed),
     /// [`CommitError::Compile`], [`CommitError::MissingUnit`] (a node with no
     /// unit to place), [`CommitError::Backpressure`],
-    /// [`CommitError::Repreparing`], [`CommitError::Poisoned`] or a
+    /// [`CommitError::NotEditable`] or a
     /// [`Limits`](crate::Limits) refusal ([`CommitError::TooManyOutputs`]).
     #[must_use = "the nodes this commit rewired"]
     #[allow(
@@ -350,23 +351,16 @@ impl<F: Float> Editor<F> {
                 .get(&p.node)
                 .is_some_and(|shape| usize::from(p.port) < usize::from(shape.audio_out().count())),
             PortSource::MainInput(ch) => ch < now.spec.topology.inputs.count(),
-            PortSource::Zero => false,
         };
         let mut kept = false;
         for (c, sources) in before.spec.topology.outputs.iter().enumerate() {
             let mut bank_sources = Vec::new();
             for &source in sources.iter().filter(|&&s| alive(s)) {
-                let was_id = EdgeId {
-                    sink: PortSink::Output(c as u16),
-                    from: Edge::Direct(source),
-                };
+                let was_id = EdgeId::into_output(c as u16, source);
                 if fades.get(&was_id) == Some(&EdgeFade::Out) {
                     continue;
                 }
-                let id = EdgeId {
-                    sink: PortSink::Output((base + c) as u16),
-                    from: Edge::Direct(source),
-                };
+                let id = EdgeId::into_output((base + c) as u16, source);
                 let weight = before
                     .lanes
                     .get(&was_id)
@@ -384,11 +378,9 @@ impl<F: Float> Editor<F> {
         }
         if !kept {
             now.spec.topology.outputs.truncate(base);
-            now.lanes
-                .retain(|id, _| !matches!(id.sink, PortSink::Output(c) if usize::from(c) >= base));
-            now.spec
-                .gains
-                .retain(|id, _| !matches!(id.sink, PortSink::Output(c) if usize::from(c) >= base));
+            let past_base = |id: &EdgeId| matches!(id, EdgeId::Output { channel, .. } if usize::from(*channel) >= base);
+            now.lanes.retain(|id, _| !past_base(id));
+            now.spec.gains.retain(|id, _| !past_base(id));
         }
         let bank_width = if kept { old_width } else { 0 };
         let valid = now
@@ -425,8 +417,8 @@ impl<F: Float> Editor<F> {
     ///
     /// # Errors
     ///
-    /// Nothing is sent on [`CommitError::Poisoned`],
-    /// [`CommitError::Repreparing`], [`CommitError::Backpressure`],
+    /// Nothing is sent on [`CommitError::NotEditable`],
+    /// [`CommitError::Backpressure`],
     /// [`CommitError::TooManyOutputs`], [`CommitError::StaleDelta`] when the
     /// delta was compiled against another plan than [`base`](Self::base), or
     /// [`CommitError::Fade`] when the delta's crossfades fail

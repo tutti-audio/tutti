@@ -1,5 +1,4 @@
-//! The session's node mixes (doc 013, "Bypass and mute are graph state", M4's
-//! session half): `Graph::set_mix` and `Graph::mix` over the executor's blend
+//! The session's node mixes: `Graph::set_mix` and `Graph::mix` over the executor's blend
 //! of a node's output with its aligned input (`tutti-graph/tests/mixing/mix.rs` pins
 //! the formula, the ramp, the ends and the composition with modes; this suite
 //! pins what the session adds: the call reaches the running unit, is a
@@ -107,9 +106,8 @@ fn a_removed_node_and_a_bad_mix_are_refused() {
 }
 
 /// **A swap the commit refuses leaves the last plan sounding, and setting the
-/// node's mix or mode back lets the next commit through** (doc 013, "As built
-/// (B3)", reversed by #570). A node at a mix of one half, or bypassed, redeclared
-/// as one with no pass: the commit is refused (`CommitError::Unplaced`), so the
+/// node's mix or mode back lets the next commit through**. A node at a mix
+/// of one half, or bypassed, redeclared as one with no pass: the commit is refused (`CommitError::Unplaced`), so the
 /// old node's figure goes on (`A/2 * 0.5 + A * 0.5`, or `A`), and once the host sets the mix to WET or the mode to Active the next
 /// update commits and the new node is heard alone (`A / 4`).
 #[test]

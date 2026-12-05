@@ -608,91 +608,137 @@ pub enum Attribute {
     Reserved(ReservedAttribute),
 }
 
-macro_rules! registered_per_note_controllers {
-    ($( $(#[$meta:meta])* $name:ident = $number:literal, )*) => {
-        /// A Registered Per-Note Controller number (M2-104 Appendix A, Table 22, and
-        /// M2-123 §8.2's Playing Position). A number the table leaves reserved is read
-        /// as [`Reserved`](Self::Reserved), which only the decoder builds, so its
-        /// message re-encodes exactly and no sender names one. [`TryFrom<u8>`] names a
-        /// number the table defines and refuses a reserved one.
-        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-        #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-        pub enum RegisteredPerNoteController {
-            $( $(#[$meta])* $name, )*
-            /// A number the table reserves.
-            Reserved(Reserved),
-        }
-
-        impl RegisteredPerNoteController {
-            /// The controller number on the wire.
-            #[must_use]
-            pub const fn number(self) -> u8 {
-                match self {
-                    $( Self::$name => $number, )*
-                    Self::Reserved(r) => r.get(),
-                }
-            }
-
-            /// The controller of a wire number: a number the table defines is named,
-            /// any other is [`Reserved`](Self::Reserved).
-            pub(crate) const fn wire(number: u8) -> Self {
-                match number {
-                    $( $number => Self::$name, )*
-                    n => Self::Reserved(Reserved::wire(n)),
-                }
-            }
-        }
-    };
-}
-
-registered_per_note_controllers! {
+/// A Registered Per-Note Controller number (M2-104 Appendix A, Table 22, and
+/// M2-123 §8.2's Playing Position). A number the table leaves reserved is read
+/// as [`Reserved`](Self::Reserved), which only the decoder builds, so its
+/// message re-encodes exactly and no sender names one. [`TryFrom<u8>`] names a
+/// number the table defines and refuses a reserved one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub enum RegisteredPerNoteController {
     /// 1: Modulation.
-    Modulation = 1,
+    Modulation,
     /// 2: Breath.
-    Breath = 2,
+    Breath,
     /// 3: Pitch 7.25 (§7.4.15.2); the value is a [`Pitch`] in Q7.25.
-    Pitch = 3,
+    Pitch,
     /// 7: Volume.
-    Volume = 7,
+    Volume,
     /// 8: Balance.
-    Balance = 8,
+    Balance,
     /// 10: Pan.
-    Pan = 10,
+    Pan,
     /// 11: Expression.
-    Expression = 11,
+    Expression,
     /// 12: Playing Position (M2-123 §8.2); the value is a
     /// [`PlayingPosition`](crate::PlayingPosition).
-    PlayingPosition = 12,
+    PlayingPosition,
     /// 70: Sound Controller 1, Sound Variation.
-    SoundVariation = 70,
+    SoundVariation,
     /// 71: Sound Controller 2, Timbre / Harmonic Intensity.
-    Timbre = 71,
+    Timbre,
     /// 72: Sound Controller 3, Release Time.
-    ReleaseTime = 72,
+    ReleaseTime,
     /// 73: Sound Controller 4, Attack Time.
-    AttackTime = 73,
+    AttackTime,
     /// 74: Sound Controller 5, Brightness.
-    Brightness = 74,
+    Brightness,
     /// 75: Sound Controller 6, Decay Time.
-    DecayTime = 75,
+    DecayTime,
     /// 76: Sound Controller 7, Vibrato Rate.
-    VibratoRate = 76,
+    VibratoRate,
     /// 77: Sound Controller 8, Vibrato Depth.
-    VibratoDepth = 77,
+    VibratoDepth,
     /// 78: Sound Controller 9, Vibrato Delay.
-    VibratoDelay = 78,
+    VibratoDelay,
     /// 79: Sound Controller 10, undefined.
-    SoundController10 = 79,
+    SoundController10,
     /// 91: Effects 1 Depth, Reverb Send Level.
-    ReverbSend = 91,
+    ReverbSend,
     /// 92: Effects 2 Depth (formerly Tremolo Depth).
-    Effects2Depth = 92,
+    Effects2Depth,
     /// 93: Effects 3 Depth, Chorus Send Level.
-    ChorusSend = 93,
+    ChorusSend,
     /// 94: Effects 4 Depth (formerly Celeste Depth).
-    Effects4Depth = 94,
+    Effects4Depth,
     /// 95: Effects 5 Depth (formerly Phaser Depth).
-    Effects5Depth = 95,
+    Effects5Depth,
+    /// A number the table reserves.
+    Reserved(Reserved),
+}
+
+impl RegisteredPerNoteController {
+    /// Every controller Appendix A defines: the variants [`wire`](Self::wire)
+    /// matches a number against.
+    const NAMED: [Self; 23] = [
+        Self::Modulation,
+        Self::Breath,
+        Self::Pitch,
+        Self::Volume,
+        Self::Balance,
+        Self::Pan,
+        Self::Expression,
+        Self::PlayingPosition,
+        Self::SoundVariation,
+        Self::Timbre,
+        Self::ReleaseTime,
+        Self::AttackTime,
+        Self::Brightness,
+        Self::DecayTime,
+        Self::VibratoRate,
+        Self::VibratoDepth,
+        Self::VibratoDelay,
+        Self::SoundController10,
+        Self::ReverbSend,
+        Self::Effects2Depth,
+        Self::ChorusSend,
+        Self::Effects4Depth,
+        Self::Effects5Depth,
+    ];
+
+    /// The controller number on the wire.
+    #[must_use]
+    pub const fn number(self) -> u8 {
+        match self {
+            Self::Modulation => 1,
+            Self::Breath => 2,
+            Self::Pitch => 3,
+            Self::Volume => 7,
+            Self::Balance => 8,
+            Self::Pan => 10,
+            Self::Expression => 11,
+            Self::PlayingPosition => 12,
+            Self::SoundVariation => 70,
+            Self::Timbre => 71,
+            Self::ReleaseTime => 72,
+            Self::AttackTime => 73,
+            Self::Brightness => 74,
+            Self::DecayTime => 75,
+            Self::VibratoRate => 76,
+            Self::VibratoDepth => 77,
+            Self::VibratoDelay => 78,
+            Self::SoundController10 => 79,
+            Self::ReverbSend => 91,
+            Self::Effects2Depth => 92,
+            Self::ChorusSend => 93,
+            Self::Effects4Depth => 94,
+            Self::Effects5Depth => 95,
+            Self::Reserved(r) => r.get(),
+        }
+    }
+
+    /// The controller of a wire number: a number the table defines is named,
+    /// any other is [`Reserved`](Self::Reserved).
+    pub(crate) const fn wire(number: u8) -> Self {
+        let mut i = 0;
+        while i < Self::NAMED.len() {
+            if Self::NAMED[i].number() == number {
+                return Self::NAMED[i];
+            }
+            i += 1;
+        }
+        Self::Reserved(Reserved::wire(number))
+    }
 }
 
 impl TryFrom<u8> for RegisteredPerNoteController {
@@ -1742,4 +1788,65 @@ pub enum Stream {
     StartOfClip,
     /// End of Clip.
     EndOfClip,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// M2-104 Appendix A, Table 22 (and M2-123 §8.2, Playing Position): the
+    /// number of each defined controller, `None` for a reserved one. The
+    /// exhaustive match makes a new variant fail to compile until it has a
+    /// number here.
+    const fn table_22(controller: RegisteredPerNoteController) -> Option<u8> {
+        use RegisteredPerNoteController as C;
+        Some(match controller {
+            C::Modulation => 1,
+            C::Breath => 2,
+            C::Pitch => 3,
+            C::Volume => 7,
+            C::Balance => 8,
+            C::Pan => 10,
+            C::Expression => 11,
+            C::PlayingPosition => 12,
+            C::SoundVariation => 70,
+            C::Timbre => 71,
+            C::ReleaseTime => 72,
+            C::AttackTime => 73,
+            C::Brightness => 74,
+            C::DecayTime => 75,
+            C::VibratoRate => 76,
+            C::VibratoDepth => 77,
+            C::VibratoDelay => 78,
+            C::SoundController10 => 79,
+            C::ReverbSend => 91,
+            C::Effects2Depth => 92,
+            C::ChorusSend => 93,
+            C::Effects4Depth => 94,
+            C::Effects5Depth => 95,
+            C::Reserved(_) => return None,
+        })
+    }
+
+    // `number` and `wire` stay usable in a constant.
+    const _: () = {
+        assert!(RegisteredPerNoteController::Pan.number() == 10);
+        assert!(matches!(
+            RegisteredPerNoteController::wire(12),
+            RegisteredPerNoteController::PlayingPosition
+        ));
+    };
+
+    #[test]
+    fn every_named_controller_has_its_table_22_number_and_reads_back() {
+        for controller in RegisteredPerNoteController::NAMED {
+            let number = table_22(controller).expect("a named controller is defined");
+            assert_eq!(controller.number(), number, "{controller:?}");
+            assert_eq!(
+                RegisteredPerNoteController::wire(number),
+                controller,
+                "{controller:?}"
+            );
+        }
+    }
 }

@@ -1,11 +1,12 @@
-//! The config the cells form of `declare_params!` writes: generic over the
-//! graph float, plain `options` with a default, and the derives an author
-//! passes through.
+//! The config `#[derive(Params)]` writes: generic over the graph float, plain
+//! `options` with a default, and the derives an author puts beside it.
 
 use std::sync::Arc;
 
 use tutti_buffers::{ChannelLayout, Float};
-use tutti_graph::{Cx, HasParam, Io, Node, ParamNode, Prepare, Shape, Status, declare_params};
+use tutti_graph::{
+    Cx, HasParam, Io, Node, ParamNode, Params, Prepare, Shape, Status, declare_params,
+};
 use tutti_rt::Param;
 use tutti_units::{Hz, Mix, UnitParam};
 
@@ -17,12 +18,14 @@ pub struct Table<F: Float> {
     cells: TableCells<F>,
 }
 
-declare_params!([F: Float] Table<F>, TableConfig<F: Float>, TableCells<F: Float> {
-    required { table: Arc<[F]> }
-    params {
-        Cutoff => cutoff: Hz = Hz::new(1_000.0),
-    }
-});
+#[derive(Clone, Debug, Params)]
+#[params(node = Table<F>, cells = TableCells)]
+pub struct TableConfig<F: Float> {
+    #[required]
+    table: Arc<[F]>,
+    #[param(Cutoff, default = Hz::new(1_000.0))]
+    cutoff: Hz,
+}
 
 impl<F: Float> From<TableConfig<F>> for Table<F> {
     fn from(config: TableConfig<F>) -> Self {
@@ -68,15 +71,16 @@ pub struct Seeded {
     cells: SeededCells,
 }
 
-declare_params!([] Seeded, SeededConfig, SeededCells {
-    params {
-        Wet => wet: Mix = Mix::DRY,
-    }
-    options {
-        seed: u64 = 0,
-        voices: u8 = 32,
-    }
-});
+#[derive(Clone, Debug, Params)]
+#[params(node = Seeded, cells = SeededCells)]
+pub struct SeededConfig {
+    #[param(Wet, default = Mix::DRY)]
+    wet: Mix,
+    #[option(default = 0)]
+    seed: u64,
+    #[option(default = 32)]
+    voices: u8,
+}
 
 impl From<SeededConfig> for Seeded {
     fn from(config: SeededConfig) -> Self {
@@ -127,13 +131,16 @@ pub struct Plain {
     cells: PlainCells,
 }
 
-declare_params!([] Plain, #[derive(Copy, PartialEq)] PlainConfig, PlainCells {
-    params {
-        Cutoff => cutoff: Hz = Hz::new(1_000.0),
-        Wet => wet: Option<Mix> = None,
-    }
-    options { seed: u64 = 0 }
-});
+#[derive(Clone, Copy, Debug, PartialEq, Params)]
+#[params(node = Plain, cells = PlainCells)]
+pub struct PlainConfig {
+    #[param(Cutoff, default = Hz::new(1_000.0))]
+    cutoff: Hz,
+    #[param(Wet)]
+    wet: Option<Mix>,
+    #[option(default = 0)]
+    seed: u64,
+}
 
 /// A derive written on the config reaches the struct: `Copy` copies it and
 /// `PartialEq` tells two configs apart by every entry.

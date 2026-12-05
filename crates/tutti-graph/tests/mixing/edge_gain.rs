@@ -20,9 +20,8 @@ use common::{Harness, Kind, TestNode, bits, input_signal, prepare};
 use tutti_buffers::ChannelLayout;
 use tutti_graph::{
     Cx, Edge, EdgeGain, EdgeGainError, EdgeId, Editor, Executor, ForkByClone, ForkTarget,
-    GraphInvalid, GraphSpec, InputPort, Io, Node, NodeKey, Op, OutputPort, Plan, PortSink,
-    PortSource, Prepare, RangeView, Renderer, Shape, Status, Topology, Unforkable, ValidGraph,
-    compile,
+    GraphInvalid, GraphSpec, InputPort, Io, Node, NodeKey, Op, OutputPort, Plan, PortSource,
+    Prepare, RangeView, Renderer, Shape, Status, Topology, Unforkable, ValidGraph, compile,
 };
 use tutti_units::Gain;
 
@@ -59,10 +58,7 @@ fn port_edge(sink: u64, from: u64) -> EdgeId {
 
 /// Edge `node → output 0`.
 fn output_edge(from: u64) -> EdgeId {
-    EdgeId {
-        sink: PortSink::Output(0),
-        from: direct(from),
-    }
+    EdgeId::into_output(0, out(from))
 }
 
 fn nodes(kinds: &[Kind]) -> (Topology, BTreeMap<NodeKey, Kind>) {
@@ -98,7 +94,7 @@ impl Fan {
             for k in 1..=n {
                 t.connect(at(n + 1, 0), direct(k));
             }
-            t.set_outputs(vec![out(n + 1)]);
+            t.set_outputs(vec![Some(out(n + 1))]);
         } else {
             t.outputs = vec![(1..=n).map(out).collect()];
         }
@@ -672,10 +668,7 @@ fn a_gain_set_before_a_recompile_keeps_its_base() {
 #[test]
 fn set_edge_gain_refuses_what_a_commit_would() {
     let mut rig = Rig::new(0.5);
-    let missing = EdgeId {
-        sink: PortSink::Output(0),
-        from: direct(9),
-    };
+    let missing = EdgeId::into_output(0, out(9));
     assert_eq!(
         rig.ed.set_edge_gain(missing, amp(1.0)),
         Err(EdgeGainError::NoSuchEdge { id: missing })

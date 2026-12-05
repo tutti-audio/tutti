@@ -147,6 +147,7 @@ enum message::Message
 enum message::Midi1Port
 enum message::PerNoteManagement
 enum message::Protocol
+enum message::RegisteredPerNoteController
 enum message::Stream
 enum message::SysexStatus
 enum message::System
@@ -312,6 +313,7 @@ fn message::PerNoteManagement::detaches
 fn message::PerNoteManagement::from_flags
 fn message::PerNoteManagement::resets
 fn message::PerNoteManagement::voice
+fn message::RegisteredPerNoteController::number
 fn message::SoftwareRevision::get
 fn message::Sysex7Packet::bytes
 fn message::Sysex7Packet::data

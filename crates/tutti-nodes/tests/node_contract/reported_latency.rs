@@ -309,7 +309,7 @@ fn a_delay_insert_adds_no_compensation_to_the_other_paths() {
 /// A summing bus does not hide the latency of what feeds it.
 ///
 /// The graph's fan-in is the engine's sum: output channel 0 holds two sources,
-/// the limiter and the dry input. Were the sum to hide its sources' latency, a
+/// the limiter and a dry pass-through of the input. Were the sum to hide its sources' latency, a
 /// lookahead limiter summed with a dry path would read as a zero-latency
 /// graph, and an export would pre-roll by nothing. The compiler's PDC aligns
 /// each source of the sum: the graph reports the limiter's lookahead, and the
@@ -318,7 +318,6 @@ fn a_delay_insert_adds_no_compensation_to_the_other_paths() {
 #[test]
 fn a_limiter_summed_with_a_dry_path_reports_the_limiter_latency() {
     use tutti_buffers::ChannelLayout;
-    use tutti_graph::PortSource;
     use tutti_graph::{GraphBuilder, Prepare};
     use tutti_nodes::{LimiterConfig, LimiterControls, LimiterNode};
     use tutti_units::Latency;
@@ -334,7 +333,9 @@ fn a_limiter_summed_with_a_dry_path_reports_the_limiter_latency() {
     ));
     g.connect_input(0, lim, 0);
     g.connect_output(lim, 0, 0);
-    g.add_output(0, PortSource::MainInput(0));
+    let dry = g.add(Through::mono());
+    g.connect_input(0, dry, 0);
+    g.connect_output(dry, 0, 0);
     let mut r = g
         .renderer(Prepare::new(SR, MaxBlock::of(Samples::new(BLOCK))))
         .expect("builds");

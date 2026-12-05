@@ -128,7 +128,7 @@ fn a_voice_at_unity_renders_its_wave() {
 fn a_gain_set_through_the_controls_reaches_the_running_voice() {
     let (mut s, _, voice) = solo_voice();
     assert!(all_at(&block(&mut s), 1.0), "unity before the edit");
-    assert!(voice.params().set(UnitParam::Volume, 0.25));
+    assert_eq!(voice.params().set(UnitParam::Volume, 0.25), Ok(()));
     let after = block(&mut s);
     assert!(
         all_at(&after, 0.25),
@@ -152,12 +152,12 @@ fn a_gain_set_through_the_controls_reaches_the_running_voice() {
 fn a_non_finite_gain_write_leaves_the_voice_at_its_gain() {
     for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
         let (mut s, _, voice) = solo_voice();
-        assert!(voice.params().set(UnitParam::Volume, 0.25));
+        assert_eq!(voice.params().set(UnitParam::Volume, 0.25), Ok(()));
         assert!(all_at(&block(&mut s), 0.25));
-        voice.params().set(UnitParam::Volume, f64::from(bad));
+        tutti_nodes::testing::write_cell(voice.params(), UnitParam::Volume, f64::from(bad));
         let held = block(&mut s);
         assert!(all_at(&held, 0.25), "gain = {bad}: got {:?}", &held[..4]);
-        voice.params().set(UnitParam::Volume, 0.5);
+        assert_eq!(voice.params().set(UnitParam::Volume, 0.5), Ok(()));
         assert!(all_at(&block(&mut s), 0.5), "gain = {bad} then 0.5");
     }
 }
@@ -175,7 +175,7 @@ fn a_non_finite_gain_write_leaves_the_voice_at_its_gain() {
 #[test]
 fn a_fork_starts_from_the_gain_last_set_and_shares_nothing() {
     let (s, _, voice) = solo_voice();
-    voice.params().set(UnitParam::Volume, 0.25);
+    assert_eq!(voice.params().set(UnitParam::Volume, 0.25), Ok(()));
     let (fork_editor, fork_exec) = s
         .editor()
         .fork(
@@ -183,7 +183,7 @@ fn a_fork_starts_from_the_gain_last_set_and_shares_nothing() {
             Prepare::new(RATE, MaxBlock::of(Samples::new(BLOCK))),
         )
         .expect("a memory voice forks");
-    voice.params().set(UnitParam::Volume, 0.75);
+    assert_eq!(voice.params().set(UnitParam::Volume, 0.75), Ok(()));
     let mut fork = tutti_graph::Renderer::new(fork_editor, fork_exec);
     fork.set_transport_fn(rolling);
     let out = fork.render(BLOCK).swap_remove(0);
@@ -202,7 +202,10 @@ fn a_fork_starts_from_the_gain_last_set_and_shares_nothing() {
 #[test]
 fn an_unowned_param_is_ignored() {
     let (mut s, _, voice) = solo_voice();
-    assert!(!voice.params().set(UnitParam::Pan, 0.0));
+    assert_eq!(
+        voice.params().set(UnitParam::Pan, 0.0),
+        Err(tutti_graph::SetError::NoSuchParam(UnitParam::Pan.into()))
+    );
     assert!(
         all_at(&block(&mut s), 1.0),
         "a Pan write must leave a voice's gain alone"
@@ -218,7 +221,7 @@ fn an_unowned_param_is_ignored() {
 #[test]
 fn a_lane_drives_the_voice_gain_around_its_cell() {
     let (mut s, key, voice) = solo_voice();
-    voice.params().set(UnitParam::Volume, 0.25);
+    assert_eq!(voice.params().set(UnitParam::Volume, 0.25), Ok(()));
     let knob = voice.params().cell(UnitParam::Volume).expect("the gain");
     let at = ParamIn {
         node: key,
@@ -237,7 +240,7 @@ fn a_lane_drives_the_voice_gain_around_its_cell() {
         0.25,
         "the lane never writes the knob"
     );
-    voice.params().set(UnitParam::Volume, 0.5);
+    assert_eq!(voice.params().set(UnitParam::Volume, 0.5), Ok(()));
     let out = block(&mut s);
     assert!(
         all_at(&out, 1.0),
@@ -299,7 +302,7 @@ fn a_lane_drives_a_memory_sources_gain_around_its_cell() {
         Prepare::new(RATE, MaxBlock::of(Samples::new(BLOCK))),
     );
     s.set_transport_fn(rolling);
-    assert!(controls.set(UnitParam::Volume, 0.25));
+    assert_eq!(controls.set(UnitParam::Volume, 0.25), Ok(()));
     let knob = controls.cell(UnitParam::Volume).expect("the gain");
     let at = ParamIn {
         node: key,

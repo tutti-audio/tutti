@@ -281,7 +281,6 @@ fn graph::observe::Meters::close
 fn graph::observe::Meters::open
 fn graph::observe::Taps::close
 fn graph::observe::Taps::close_event
-fn graph::observe::Taps::open_analyzer
 fn graph::observe::Taps::open_event
 fn graph::observe::Taps::open_main_output
 fn graph::observe::Taps::open_ports
@@ -925,6 +924,7 @@ struct midi_ci::ProfilePeer
 struct midi_ci::ReportPeer
 struct midi_ci::ResourcePeer
 struct midi_ci::WholeProfile
+struct midi_ci::reply::PeerReply
 struct midi_ci::state::RestorePeerState
 struct midi_ci::state::SavePeerState
 struct midi_ci::subscription::Subscription

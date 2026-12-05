@@ -144,8 +144,8 @@ pub use tutti_session::Error;
 pub use tutti_curve::DECLICK;
 pub use tutti_graph::{
     EventCapacity, EventInletNode, EventInletWriter, EventTapId, EventTapOptions, EventTapReader,
-    Fade, FadeLaw, InletNode, InletRing, Level, MeterReader, NodeMode, ReaderGone, Stamp, TapAlign,
-    TapEvent, TapId, TapOptions, TapReader, TapWriter,
+    Fade, FadeLaw, InletNode, InletRing, Level, MeterReader, NodeMode, PlanTap, ReaderGone, Stamp,
+    TapAlign, TapEvent, TapId, TapOptions, TapReader, TapWriter,
 };
 pub use tutti_rt::PushError;
 // The engine's health: a `Gauge<Load>` and a `Counter<BlockCounts>`.
@@ -407,8 +407,8 @@ pub mod dsp {
         PartialCount, PartialCountError, Partials, Passband, PassbandError, PassbandRipple,
         PassbandRippleError, PeakDetection, PhaseVocoder, PhaseVocoderControls, QUADRATURE_ERROR,
         ReferenceDistance, ReferenceDistanceError, ReflectionOrder, ResampleError, Rotation, Route,
-        ShoeboxConfig, ShoeboxError, ShoeboxRoom, SimdLanes, Sos, SosError, SpeakerGeometryError,
-        SpeakerLayout, SpringLength, SpringLengthError, StopbandAttenuation,
+        SectionDesign, ShoeboxConfig, ShoeboxError, ShoeboxRoom, SimdLanes, Sos, SosError,
+        SpeakerGeometryError, SpeakerLayout, SpringLength, SpringLengthError, StopbandAttenuation,
         StopbandAttenuationError, StreamCounts, System, TableSize, TableSizeError, Tap, TapSet,
         Tilt, TransientDetector, TransientThreshold, TransientThresholdError, TransientTime,
         TransientTimeError, TransientTimes, TransientTimesError, TubeDrive, TubeDriveError,
@@ -499,8 +499,8 @@ pub mod graph {
         Initials, Inputs, IntoNode, Io, Node, NodeConfig, OutBus, OutEvents, Outputs, ParamFork,
         ParamNode, ParamSet, ParamSetBuilder, ParamValue, Params, Prepare, Published,
         PublishedCell, PublishedInitial, PublishedKind, RtLevel, RtRecord, RtTarget, RtValue,
-        SampleRates, Scalar, SettingCell, Shape, Shared, Status, Unforkable, declare_params,
-        param_parts,
+        SampleRates, Scalar, SetError, SettingCell, Shape, Shared, Status, Unforkable,
+        declare_params, param_parts,
     };
     pub use tutti_graph::{
         BusInput, BusOutput, Channel, Chase, CompileError, ConstantMask, Continuity, CycleEdge,
@@ -508,8 +508,8 @@ pub mod graph {
         ForkBuild, ForkCause, ForkFaultKind, ForkHealth, ForkSource, Forked, GraphInvalid, Harmony,
         HarmonyKind, InPlaceMask, NodeParts, Offset, ParamEvent, ParamInput, ParamKind, ParamPorts,
         ParamPortsError, ParamRamp, ParamRangeCell, ParamRangeReader, ParamSegment, Pass,
-        PlayClock, PortSink, PortSource, RenderMode, Resolution, SilenceMask, SortedEvents,
-        SubBlocks, TransportChange, TransportChangeRejected, TransportChanges, TransportHistory,
+        PlayClock, PortSource, RenderMode, Resolution, SilenceMask, SortedEvents, SubBlocks,
+        TransportChange, TransportChangeRejected, TransportChanges, TransportHistory,
         TransportPosition, UmpAt, VerifyError, Wake, WiredMask,
     };
     pub use tutti_graph::{EdgeGain, FeedbackFrom, Invalid, NodeMix, RangeView};
@@ -548,7 +548,8 @@ pub mod session {
     };
     pub use tutti_graph::{
         BusError, BusOutputPort, CloseError, CommitError, EdgeGainError, Inserted, MissingSource,
-        MixError, ModeError, ParamRangeError, PassError, Rewired, Unwired, Wired,
+        MixError, ModeError, NotEditable, ParamRangeError, PassError, ReplaceError, Rewired,
+        Unwired, Wired,
     };
     pub use tutti_graph::{
         BusFeed, BusFold, BusSide, EdgeFade, EdgeId, EventCapacityError, ForkError, InletCounts,
@@ -870,7 +871,8 @@ pub mod plugin {
         NotAnEditorSize, RateRefusal, RateRefusalCause, ServerError, TerminationReason,
     };
     pub use tutti_plugin_types::{
-        FrameTooLarge, ResultError, SlabAccessError, SlabError, SlabLayoutError,
+        FrameTooLarge, ResultError, SampleWidthMismatch, SlabAccessError, SlabError,
+        SlabLayoutError,
     };
     // What a `ProbeFailure` holds.
     pub use tutti_plugin_types::{MeasureFailure, ProbeDeath, ProbeError, ProbeExit, ProbeRefusal};
@@ -901,7 +903,7 @@ pub mod plugin {
 /// `DeviceInfo`), the ports a session opens for them
 /// (`MidiInput`, `MidiOutput`) and what an open one said of itself (`Learned`, `SavedDevice`, `Match`), and the Profiles
 /// its MIDI-CI peers support and how to switch one (`PeerProfiles`,
-/// `ListedProfile`, `SwitchProfile`, `ProfilesChange`). The translation layer
+/// `ListedProfile`, `SwitchRefusal`, `ProfilesChange`). The translation layer
 /// (`Midi2Translator`, `Midi1Translator`), the runtime's clock sync and the MIDI-CI codec
 /// belong to `tutti-midi-protocol`, `tutti-midi-runtime` and `tutti-midi-device`.
 /// Feature `midi`.
@@ -1045,8 +1047,8 @@ pub mod midi {
     #[cfg(all(feature = "session", feature = "midi-hardware"))]
     pub use tutti_session::{
         ChannelProfile, ListedPeer, ListedProfile, MidiInputInfo, MidiOutputInfo, MidiPolicy,
-        MidiPolicyError, MidiPortError, NoHardware, PortCause, ProfilePeer, ReportPeer,
-        RequestReport, RestorePeerState, SavePeerState, SwitchProfile, SwitchRefusal, WholeProfile,
+        MidiPolicyError, MidiPortError, NoHardware, PeerReply, PortCause, ProfilePeer, ReportPeer,
+        RestorePeerState, SavePeerState, SwitchRefusal, WholeProfile,
     };
     #[cfg(any(feature = "midi-hardware", feature = "midi-network"))]
     pub use tutti_ump::{EndpointName, InstanceIdError, Name, NameError, ProductInstanceId};
@@ -1179,8 +1181,7 @@ pub mod midi {
         pub use tutti_midi_hardware::{PropertyAsk, PropertyCall, PropertyChange, PropertyPeer};
         #[cfg(all(feature = "session", feature = "midi-hardware"))]
         pub use tutti_session::{
-            GetProperty, ListedResource, PeFailure, ResourcePeer, SetProperty, Subscribe,
-            Subscription, SubscriptionCause,
+            ListedResource, PeFailure, ResourcePeer, Subscription, SubscriptionCause,
         };
     }
 }

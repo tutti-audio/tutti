@@ -12,7 +12,7 @@
 
 use std::sync::Arc;
 use tutti_graph::UmpAt;
-use tutti_plugin_types::{MidiEventVec, TransportInfo};
+use tutti_plugin_types::{MidiEventVec, Pieces, TransportInfo};
 use tutti_rt::{Counter, Tally};
 
 use vst::RenderHandle;
@@ -269,9 +269,12 @@ impl Vst2Processor {
     /// rendered as several calls of at most that length, in order: a plugin
     /// sizes its buffers to the announced maximum. MIDI events keep their frames
     /// across the pieces (each is delivered in the piece it falls in, with its
-    /// offset rebased), the plugin's MIDI out keeps its frames the same way, and
-    /// each piece's transport snapshot is the block's advanced by the frames
-    /// before it.
+    /// offset rebased), and the plugin's MIDI out keeps its frames the same way.
+    ///
+    /// The block is also cut at each of `ctx`'s transport changes
+    /// ([`Pieces`]): the call that starts at a change publishes that change's
+    /// transport, and a call cut only by the maximum publishes the one before
+    /// it advanced by that call's frames.
     ///
     /// The returned events live in a buffer owned by the Processor and are
     /// replaced on the next call; copy out what you need to keep.
@@ -292,58 +295,61 @@ impl Vst2Processor {
         let host = Arc::clone(&self.host);
         let _in_process = host.enter_process();
 
+        let frames = io.frames();
         let (input, mut output) = io.split();
-        // A block longer than the maximum the plugin was told is rendered in
-        // pieces no longer than it: a plugin sizes its internal buffers to the
-        // announced maximum, so a longer call overruns them.
-        let mut start = 0;
-        while start < num_samples {
-            let len = (num_samples - start).min(self.block_size.max(1));
-            let refused = self.refusals.total();
-            let staged = self.begin_piece(ctx, start, len, num_samples);
-            self.scratch
-                .render_piece(&mut self.render, input, &mut output, start, len);
-            if self.refusals.total() != refused {
-                // The plugin never heard the events staged for the piece. Those staging
-                // dropped are already in the staging counters.
-                self.refused_midi += staged as u64;
+        // A plugin told no transport reads a stopped one at the origin, so it
+        // never reads a rolling transport the host stopped reporting.
+        let stopped;
+        let head = match ctx.transport {
+            Some(t) => t,
+            None => {
+                stopped = TransportInfo::new(ctx.sample_rate);
+                &stopped
             }
-            self.midi.drain_from(start);
-            start += len;
+        };
+        // The block is cut at each transport change, and each piece again at the
+        // maximum the plugin was told: a plugin sizes its internal buffers to
+        // the announced maximum, so a longer call overruns them.
+        for piece in Pieces::new(frames, head, ctx.transport_changes) {
+            let end = piece.start.get() + piece.len.get();
+            let mut start = piece.start.get();
+            // The frames of the sub-piece before this one, `None` at the
+            // piece's first: its transport is the piece's own.
+            let mut before = None;
+            while start < end {
+                let len = (end - start).min(self.block_size.max(1));
+                let refused = self.refusals.total();
+                match before {
+                    None => self.update_transport(piece.transport, ctx.sample_rate),
+                    Some(frames) => self.advance_transport(frames, ctx.sample_rate),
+                }
+                let staged = self.dispatch_midi(ctx.midi, start, len, num_samples);
+                self.scratch
+                    .render_piece(&mut self.render, input, &mut output, start, len);
+                if self.refusals.total() != refused {
+                    // The plugin never heard the events staged for the piece. Those staging
+                    // dropped are already in the staging counters.
+                    self.refused_midi += staged as u64;
+                }
+                self.midi.drain_from(start);
+                before = Some(len);
+                start += len;
+            }
         }
         &self.midi.out
     }
 
-    /// Sets up one piece of a block, `len` frames from `start` of `total`:
-    /// the transport snapshot the plugin reads, then the MIDI events that fall
-    /// in the piece. The piece's first call publishes `ctx`'s transport; each
-    /// later piece advances that snapshot by the frames before it. Returns how many MIDI
-    /// events were staged for the plugin.
-    fn begin_piece(
-        &mut self,
-        ctx: &Vst2ProcessContext,
-        start: usize,
-        len: usize,
-        total: usize,
-    ) -> usize {
-        if start == 0 {
-            self.update_transport(ctx);
-        } else {
-            // Every earlier piece was a full `block_size`.
-            self.advance_transport(self.block_size.max(1), ctx.sample_rate);
-        }
-        self.dispatch_midi(ctx.midi, start, len, total)
-    }
-
-    /// Refreshes the snapshot the plugin reads back via `audioMasterGetTime`.
+    /// Publishes `transport` as the snapshot the plugin reads back via
+    /// `audioMasterGetTime`.
     ///
     /// The previously stored snapshot (the writer's own copy) is handed to the
     /// builder:
     /// `kVstTransportChanged` is an *edge*, so the only way to know whether the
     /// transport state moved is to compare against what this plugin was last
-    /// told. A block with no transport (`ctx.transport` of `None`) publishes a stopped
-    /// transport at the origin ([`TransportInfo::new`]), so a plugin never reads a
-    /// rolling transport that the host stopped reporting.
+    /// told. `process_planes` calls it for a block's first piece and for each
+    /// piece a transport change starts; a block given no transport reaches it with
+    /// the stopped transport at the origin ([`TransportInfo::new`]) that
+    /// `process_planes` stands in, so this function only publishes what it is given.
     ///
     /// Runs on the audio thread, so it must not allocate — hence
     /// [`TransportWriter`], which overwrites
@@ -355,19 +361,11 @@ impl Vst2Processor {
     /// reader cannot make progress against a write in flight on its own thread.
     /// `&mut self` makes the write the only one, and it returns before the
     /// plugin is called.
-    fn update_transport(&mut self, ctx: &Vst2ProcessContext) {
-        let stopped;
-        let transport = match ctx.transport {
-            Some(t) => t,
-            None => {
-                stopped = TransportInfo::new(ctx.sample_rate);
-                &stopped
-            }
-        };
+    fn update_transport(&mut self, transport: &TransportInfo, sample_rate: SampleRate) {
         let previous = self.time_info.last();
         let next = build_vst2_time_info(
             transport,
-            ctx.sample_rate,
+            sample_rate,
             previous.as_ref(),
             self.host.automation(),
         );
@@ -446,11 +444,10 @@ impl Vst2Processor {
     ) -> PluginResult<()> {
         let transport = ctx.transport;
         let sample_rate = self.sample_rate;
-        let host_ctx = Vst2ProcessContext {
-            midi: ctx.midi_events,
-            transport,
-            sample_rate,
-        };
+        let mut host_ctx = Vst2ProcessContext::new(sample_rate)
+            .midi(ctx.midi_events)
+            .transport_changes(ctx.transport_changes);
+        host_ctx.transport = transport;
         // The width is matched once per block against the activation's.
         match (self.scratch.format(), buffer.by_width()) {
             (FloatWidth::F32, ByWidth::F32(_)) | (FloatWidth::F64, ByWidth::F64(_)) => {}

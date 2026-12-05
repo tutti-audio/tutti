@@ -33,8 +33,14 @@ fn crossover() {
         node(&[Hz::new(200.0), Hz::new(3_000.0)]),
         move |c, _| {
             hz = if hz > 2_000.0 { 200.0 } else { hz + 3.0 };
-            assert!(c.set(UnitAddr::new(UnitParam::Cutoff, 0), f64::from(hz)));
-            assert!(c.set(UnitAddr::new(UnitParam::Cutoff, 1), f64::from(3_000.0 + hz)));
+            assert_eq!(
+                c.set(UnitAddr::new(UnitParam::Cutoff, 0), f64::from(hz)),
+                Ok(())
+            );
+            assert_eq!(
+                c.set(UnitAddr::new(UnitParam::Cutoff, 1), f64::from(3_000.0 + hz)),
+                Ok(())
+            );
         },
     );
 }
@@ -48,9 +54,12 @@ fn multiband() {
         ));
         let set = node.param_set();
         for b in 0..bands {
-            assert!(set.set(UnitAddr::new(UnitParam::Threshold, b), -24.0));
-            assert!(set.set(UnitAddr::new(UnitParam::Ratio, b), 4.0));
-            assert!(set.set(UnitAddr::new(UnitParam::GainDb, b), 3.0));
+            assert_eq!(
+                set.set(UnitAddr::new(UnitParam::Threshold, b), -24.0),
+                Ok(())
+            );
+            assert_eq!(set.set(UnitAddr::new(UnitParam::Ratio, b), 4.0), Ok(()));
+            assert_eq!(set.set(UnitAddr::new(UnitParam::GainDb, b), 3.0), Ok(()));
         }
         gate.run(&format!("multiband {bands} bands"), node, |_, _| {});
     }
@@ -65,10 +74,13 @@ fn multiband() {
         let set = controls.params();
         hz = if hz > 400.0 { 120.0 } else { hz + 1.0 };
         for (c, scale) in [1.0, 4.0, 40.0].into_iter().enumerate() {
-            assert!(set.set(
-                UnitAddr::new(UnitParam::Cutoff, c as u8),
-                f64::from(hz * scale)
-            ));
+            assert_eq!(
+                set.set(
+                    UnitAddr::new(UnitParam::Cutoff, c as u8),
+                    f64::from(hz * scale)
+                ),
+                Ok(())
+            );
         }
         for b in 0..4u8 {
             let k = i + usize::from(b);
@@ -81,10 +93,16 @@ fn multiband() {
                 (k % 5) as f32,
             ];
             for (kind, v) in BAND_PARAMS.into_iter().zip(values) {
-                assert!(set.set(UnitAddr::new(kind, b), f64::from(v)));
+                assert_eq!(set.set(UnitAddr::new(kind, b), f64::from(v)), Ok(()));
             }
-            assert!(set.set(UnitAddr::new(UnitParam::Bypass, b), f64::from(k % 7 == 0)));
-            assert!(set.set(UnitAddr::new(UnitParam::Solo, b), f64::from(k % 13 == 0)));
+            assert_eq!(
+                set.set(UnitAddr::new(UnitParam::Bypass, b), f64::from(k % 7 == 0)),
+                Ok(())
+            );
+            assert_eq!(
+                set.set(UnitAddr::new(UnitParam::Solo, b), f64::from(k % 13 == 0)),
+                Ok(())
+            );
         }
     });
 }

@@ -141,7 +141,7 @@ impl Rig {
         for (&k, kind) in &kinds {
             t.nodes.insert(k, spec_of(kind));
         }
-        t.set_outputs(vec![out(2)]);
+        t.set_outputs(vec![Some(out(2))]);
         let mut spec = GraphSpec::new(t);
         spec.connect_param(mix_of(2), lane_out(1));
         Self {
@@ -550,7 +550,7 @@ fn the_mix_port_is_refused_as_a_param_is() {
         .nodes
         .insert(key(2), spec_of(&loop_rig.kinds[&key(2)]));
     loop_rig.spec.topology.edges.clear();
-    loop_rig.spec.topology.set_outputs(vec![out(2)]);
+    loop_rig.spec.topology.set_outputs(vec![Some(out(2))]);
     loop_rig.spec.connect_param(mix_of(1), lane_out(2));
     let err = compile(
         &loop_rig.graph(),

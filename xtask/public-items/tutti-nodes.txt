@@ -283,6 +283,7 @@ fn testing::Through::new
 fn testing::aim
 fn testing::vbap_mix::bass_send
 fn testing::vbap_mix::vbap_mix
+fn testing::write_cell
 fn tremolo::TremoloConfig::depth
 fn tremolo::TremoloConfig::new
 fn tremolo::TremoloConfig::rate
@@ -405,6 +406,7 @@ struct fm::FmSet
 struct frequency_shifter::FrequencyShifterConfig
 struct frequency_shifter::FrequencyShifterKernel
 struct frequency_shifter::FrequencyShifterSet
+struct granular::GranularConfig
 struct granular::GranularNode
 struct granular::GranularSource
 struct hysteresis::HysteresisConfig
@@ -431,7 +433,9 @@ struct modulation::mod_delay::ModDelaySet
 struct modulation::phaser::PhaserConfig
 struct modulation::phaser::PhaserKernel
 struct modulation::phaser::PhaserSet
+struct noise::NoiseConfig
 struct noise::NoiseNode
+struct oscillator::OscillatorConfig
 struct oscillator::OscillatorNode
 struct params::Control
 struct params::NoControls
@@ -470,11 +474,14 @@ struct spatial::ambisonic::AmbisonicEncoderKernel
 struct spatial::ambisonic::AmbisonicRotatorConfig
 struct spatial::ambisonic::AmbisonicRotatorKernel
 struct spatial::ambisonic::DirectionSet
+struct spatial::hrtf::node::HrtfBinauralConfig
 struct spatial::hrtf::node::HrtfBinauralNode
+struct spatial::vbap::node::VbapPannerConfig
 struct spatial::vbap::node::VbapPannerNode
 struct stereo_width::StereoWidthConfig
 struct stereo_width::StereoWidthKernel
 struct stereo_width::StereoWidthSet
+struct strip::BusStripConfig
 struct strip::BusStripNode
 struct testing::Const
 struct testing::Osc
@@ -490,6 +497,7 @@ struct tube_stage::TubeStageSet
 struct waveguide_string::WaveguideStringConfig
 struct waveguide_string::WaveguideStringKernel
 struct waveguide_string::WaveguideStringSet
+struct wavetable::WavetableConfig
 struct wavetable::WavetableNode
 trait automation::control_lane::LaneKind
 trait automation::control_lane::sealed::Sealed

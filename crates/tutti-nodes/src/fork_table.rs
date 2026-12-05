@@ -228,9 +228,10 @@ fn a_fork_starts_from_the_values_set_and_shares_no_cell() {
                 ChannelTopology::default_for(ChannelLayout::MONO).expect("mono is a bus"),
                 GraphicBands::Octave,
             ));
-            assert!(
+            assert_eq!(
                 node.param_set()
-                    .set(UnitAddr::new(UnitParam::GainDb, 2), 6.0)
+                    .set(UnitAddr::new(UnitParam::GainDb, 2), 6.0),
+                Ok(())
             );
             assert_param_fork(node)
         }),

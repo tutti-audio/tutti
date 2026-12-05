@@ -26,7 +26,7 @@ use crate::model::spec::{EventEdge, EventInputPort, EventOutputPort, ValidGraph}
 use crate::node::param::ParamIn;
 use crate::node::shape::Shape;
 use crate::node::{InPlaceMask, MAX_PORTS, Prepare};
-use crate::{Edge, EdgeId, FeedbackFrom, InputPort, NodeKey, OutputPort, PortSink, PortSource};
+use crate::{Edge, EdgeId, FeedbackFrom, InputPort, LaneSources, NodeKey, OutputPort, PortSource};
 use tutti_units::{Latency, Samples};
 
 /// The ops, in emission order, with the values they write and read.
@@ -423,13 +423,12 @@ impl<'a> Emitter<'a> {
         self.timing.departure[self.units.unit(key)]
     }
 
-    /// The value `source` reads and when it departs; `None` for silence and
-    /// for a port that does not exist.
+    /// The value `source` reads and when it departs; `None` for a port that
+    /// does not exist.
     fn source(&self, source: PortSource) -> Option<(AudioValueId, Latency)> {
         match source {
             PortSource::Node(p) => Some((self.audio_out(p)?, self.departure(p.node))),
             PortSource::MainInput(ch) => Some((self.main_input(ch)?, Latency::ZERO)),
-            PortSource::Zero => None,
         }
     }
 
@@ -586,10 +585,6 @@ impl<'a> Emitter<'a> {
                 let mut refs: Vec<Addend> = Vec::with_capacity(sources.len());
                 for edge in sources {
                     let r = match edge {
-                        // Silence adds nothing, bit for bit (the sum starts at
-                        // `+0.0`); `validate` refuses it in a set, so this is a
-                        // raw write's.
-                        Edge::Direct(PortSource::Zero) => continue,
                         // A main input arrives at zero: it is a merge-point
                         // source like any other (see the module docs of
                         // `compile`, step 4).
@@ -602,10 +597,7 @@ impl<'a> Emitter<'a> {
                         )),
                     };
                     // An edge with a gain entry is a weighted lane.
-                    let id = EdgeId {
-                        sink: PortSink::Port(at),
-                        from: edge,
-                    };
+                    let id = EdgeId::into_port(at, edge);
                     let gain = graph.gains().get(&id);
                     // Its driving lane, aligned to this node's arrival like a
                     // param's source (a silent addend has none: nothing is
@@ -722,7 +714,7 @@ impl<'a> Emitter<'a> {
     /// reads the source as it leaves its node.
     fn lanes(
         &mut self,
-        sources: &[PortSource],
+        sources: &[Option<PortSource>],
         align: crate::TapAlign,
         key: impl Fn(usize, PortSource) -> AudioDelayKey,
     ) -> Vec<ARef> {
@@ -730,13 +722,15 @@ impl<'a> Emitter<'a> {
         sources
             .iter()
             .enumerate()
-            .map(|(lane, &source)| match self.source(source) {
-                Some((v, dep)) if align == crate::TapAlign::ToOutput => {
-                    self.align_audio(v, dep.gap_to(total), key(lane, source))
-                }
-                Some((v, _)) => ARef::Val(v),
-                None => ARef::Zero,
-            })
+            .map(
+                |(lane, &source)| match source.and_then(|s| Some((s, self.source(s)?))) {
+                    Some((source, (v, dep))) if align == crate::TapAlign::ToOutput => {
+                        self.align_audio(v, dep.gap_to(total), key(lane, source))
+                    }
+                    Some((_, (v, _))) => ARef::Val(v),
+                    None => ARef::Zero,
+                },
+            )
             .collect()
     }
 
@@ -763,17 +757,10 @@ impl<'a> Emitter<'a> {
         let mut output_refs: Vec<ARef> = Vec::with_capacity(topology.outputs.len());
         for (channel, sources) in topology.outputs.iter().enumerate() {
             let channel = channel as u16;
-            let mut sources: Vec<PortSource> = sources
-                .iter()
-                .copied()
-                .filter(|s| *s != PortSource::Zero)
-                .collect();
+            let mut sources: Vec<PortSource> = sources.clone();
             sources.sort();
             let lane_of = |source: PortSource| {
-                let id = EdgeId {
-                    sink: PortSink::Output(channel),
-                    from: Edge::Direct(source),
-                };
+                let id = EdgeId::into_output(channel, source);
                 graph.gains().contains_key(&id).then_some(id)
             };
             if sources.len() > 1 || sources.iter().any(|&s| lane_of(s).is_some()) {
@@ -819,35 +806,29 @@ impl<'a> Emitter<'a> {
                 );
                 continue;
             }
-            let source = sources.first().copied().unwrap_or(PortSource::Zero);
-            let mut src = match source {
-                PortSource::Zero => ARef::Zero,
-                from => ARef::Val(
-                    self.source(from)
-                        .expect("a validated output reads a port of its source")
-                        .0,
-                ),
-            };
-            let dep = self.source(source).map_or(Latency::ZERO, |(_, dep)| dep);
-            let d = dep.gap_to(timing.output_time(channel));
-            // Delaying silence is silence: a zero channel reports its
+            // Delaying silence is silence: an empty channel reports its
             // compensation (as `latency::plan` does) but gets no ring.
-            let key = AudioDelayKey::Output {
-                channel,
-                from: source,
-            };
-            let mut delay = None;
-            if !d.is_zero() {
-                match src {
-                    ARef::Zero => {}
-                    ARef::Val(v) if main_output_meter => {
-                        src = self.align_audio(v, d, key);
-                    }
-                    _ => {
-                        delay = Some(self.program.audio_delays.push(AudioDelay { key, len: d }));
+            let (src, delay) = match sources.first().copied() {
+                None => (ARef::Zero, None),
+                Some(source) => {
+                    let (v, dep) = self
+                        .source(source)
+                        .expect("a validated output reads a port of its source");
+                    let d = dep.gap_to(timing.output_time(channel));
+                    let key = AudioDelayKey::Output {
+                        channel,
+                        from: source,
+                    };
+                    if d.is_zero() {
+                        (ARef::Val(v), None)
+                    } else if main_output_meter {
+                        (self.align_audio(v, d, key), None)
+                    } else {
+                        let delay = self.program.audio_delays.push(AudioDelay { key, len: d });
+                        (ARef::Val(v), Some(delay))
                     }
                 }
-            }
+            };
             output_refs.push(src);
             self.push_reading(
                 Op::Output {
@@ -882,7 +863,7 @@ impl<'a> Emitter<'a> {
                             .unwrap_or(ARef::Zero)
                     })
                     .collect(),
-                crate::TapSpec::Ports { sources, align } => {
+                crate::TapSpec::Ports(LaneSources { sources, align }) => {
                     self.lanes(sources, *align, |lane, from| AudioDelayKey::Tap {
                         tap,
                         lane,
@@ -964,7 +945,7 @@ impl<'a> Emitter<'a> {
         for (&meter, spec) in &graph.topology().meters {
             let srcs: Vec<ARef> = match spec {
                 crate::MeterSpec::Outputs => output_refs[..timing.main_output_width].to_vec(),
-                crate::MeterSpec::Ports { sources, align } => {
+                crate::MeterSpec::Ports(LaneSources { sources, align }) => {
                     self.lanes(sources, *align, |lane, from| AudioDelayKey::Meter {
                         meter,
                         lane,

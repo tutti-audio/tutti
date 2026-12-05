@@ -38,49 +38,50 @@ const fn tag(ordinal: crate::sdk::SdkEnum) -> u16 {
     ordinal as u16
 }
 
-macro_rules! event_kinds {
-    ($($(#[$m:meta])* $name:ident = $sdk:ident),* $(,)?) => {
-        /// The `type` tag of an SDK event.
-        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-        #[repr(u16)]
-        pub enum EventKind {
-            $($(#[$m])* $name = tag(EventTypes_::$sdk)),*
-        }
-
-        impl TryFrom<u16> for EventKind {
-            type Error = UnknownEventKind;
-
-            fn try_from(tag: u16) -> Result<Self, UnknownEventKind> {
-                match tag {
-                    $(t if t == Self::$name as u16 => Ok(Self::$name),)*
-                    other => Err(UnknownEventKind(other)),
-                }
-            }
-        }
-    };
+/// The `type` tag of an SDK event.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[repr(u16)]
+pub enum EventKind {
+    /// A note started.
+    NoteOn = tag(EventTypes_::kNoteOnEvent),
+    /// A note ended.
+    NoteOff = tag(EventTypes_::kNoteOffEvent),
+    /// Raw bytes (`DataEvent`): CC, pitch bend, program change or SysEx.
+    Data = tag(EventTypes_::kDataEvent),
+    /// Per-note aftertouch.
+    PolyPressure = tag(EventTypes_::kPolyPressureEvent),
+    /// A continuous per-note expression value.
+    NoteExpressionValue = tag(EventTypes_::kNoteExpressionValueEvent),
+    /// A per-note text annotation.
+    NoteExpressionText = tag(EventTypes_::kNoteExpressionTextEvent),
+    /// A chord context change.
+    Chord = tag(EventTypes_::kChordEvent),
+    /// A scale context change.
+    Scale = tag(EventTypes_::kScaleEvent),
+    /// A stepped per-note expression carrying an integer.
+    NoteExpressionIntValue = tag(EventTypes_::kNoteExpressionIntValueEvent),
+    /// A legacy MIDI CC the plugin sends to the host.
+    LegacyMidiCcOut = tag(EventTypes_::kLegacyMIDICCOutEvent),
 }
 
-event_kinds! {
-    /// A note started.
-    NoteOn = kNoteOnEvent,
-    /// A note ended.
-    NoteOff = kNoteOffEvent,
-    /// Raw bytes (`DataEvent`): CC, pitch bend, program change or SysEx.
-    Data = kDataEvent,
-    /// Per-note aftertouch.
-    PolyPressure = kPolyPressureEvent,
-    /// A continuous per-note expression value.
-    NoteExpressionValue = kNoteExpressionValueEvent,
-    /// A per-note text annotation.
-    NoteExpressionText = kNoteExpressionTextEvent,
-    /// A chord context change.
-    Chord = kChordEvent,
-    /// A scale context change.
-    Scale = kScaleEvent,
-    /// A stepped per-note expression carrying an integer.
-    NoteExpressionIntValue = kNoteExpressionIntValueEvent,
-    /// A legacy MIDI CC the plugin sends to the host.
-    LegacyMidiCcOut = kLegacyMIDICCOutEvent,
+impl TryFrom<u16> for EventKind {
+    type Error = UnknownEventKind;
+
+    fn try_from(tag: u16) -> Result<Self, UnknownEventKind> {
+        match tag {
+            t if t == Self::NoteOn as u16 => Ok(Self::NoteOn),
+            t if t == Self::NoteOff as u16 => Ok(Self::NoteOff),
+            t if t == Self::Data as u16 => Ok(Self::Data),
+            t if t == Self::PolyPressure as u16 => Ok(Self::PolyPressure),
+            t if t == Self::NoteExpressionValue as u16 => Ok(Self::NoteExpressionValue),
+            t if t == Self::NoteExpressionText as u16 => Ok(Self::NoteExpressionText),
+            t if t == Self::Chord as u16 => Ok(Self::Chord),
+            t if t == Self::Scale as u16 => Ok(Self::Scale),
+            t if t == Self::NoteExpressionIntValue as u16 => Ok(Self::NoteExpressionIntValue),
+            t if t == Self::LegacyMidiCcOut as u16 => Ok(Self::LegacyMidiCcOut),
+            other => Err(UnknownEventKind(other)),
+        }
+    }
 }
 
 /// An `Event::type` tag the SDK does not define.

@@ -8,7 +8,7 @@ use tutti_buffers::Float;
 use tutti_units::{Latency, Tail};
 
 use super::outlets::Closed;
-use super::{CommitError, Editor, Inserted, Unwired, write};
+use super::{Editor, Inserted, LatencyError, ReplaceError, TailError, Unwired, write};
 use crate::model::bus_edge::{BusOutputPort, NodeBus};
 use crate::model::fade::Fade;
 use crate::model::gain::EdgeFade;
@@ -17,9 +17,12 @@ use crate::node::fork::ForkSource;
 use crate::node::shape::Shape;
 use crate::node::wake::Wake;
 use crate::node::{IntoNode, Node, NodeParts};
-use crate::{Edge, EdgeId, FeedbackFrom, NodeSpec, PortSink, PortSource};
+use crate::{Edge, EdgeId, FeedbackFrom, NodeSpec, PortSource};
 use crate::{MAX_NODE_LATENCY, MAX_NODE_TAIL};
 use crate::{MeterSpec, NodeKey, TapSpec};
+
+/// The key a figure edit named, with no node at it.
+struct Missing(NodeKey);
 
 impl<F: Float> Editor<F> {
     /// Adds `node` at `key`, or replaces the unit there (a new generation).
@@ -85,7 +88,7 @@ impl<F: Float> Editor<F> {
 
     /// Whether a unit of shape `incoming` could fade in at `key`: whether it
     /// fits the running unit's, the question [`replace`](Self::replace)
-    /// answers with [`CommitError::FadeShape`]. `Some(false)` for a node with
+    /// answers with [`ReplaceError::FadeShape`]. `Some(false)` for a node with
     /// no running unit yet, and `None` for a `key` not in the spec.
     #[must_use]
     pub fn fade_fits(&self, key: NodeKey, incoming: &Shape) -> Option<bool> {
@@ -156,7 +159,7 @@ impl<F: Float> Editor<F> {
     /// change). Then the new unit lands as a swap on the next commit, as
     /// [`insert`](Self::insert) at an existing key does, keeping the key's
     /// kind. A fade asked for over a shape that does not fit (more than its
-    /// tail differs) is refused with [`CommitError::FadeShape`]: the caller
+    /// tail differs) is refused with [`ReplaceError::FadeShape`]: the caller
     /// who accepts a cut says so with a zero fade.
     ///
     /// Either way the placement unwires what the new shape lacks, as
@@ -166,10 +169,10 @@ impl<F: Float> Editor<F> {
     ///
     /// # Errors
     ///
-    /// [`CommitError::NoSuchNode`] for a `key` not in the spec,
-    /// [`CommitError::Poisoned`] or [`CommitError::Repreparing`] (check
+    /// [`ReplaceError::NoSuchNode`] for a `key` not in the spec,
+    /// [`ReplaceError::NotEditable`] (check
     /// [`is_repreparing`](Self::is_repreparing) first to keep the node: a
-    /// refusal consumes it), and [`CommitError::FadeShape`] for a non-zero
+    /// refusal consumes it), and [`ReplaceError::FadeShape`] for a non-zero
     /// `fade` over a running unit whose shape `node`'s does not fit; nothing
     /// changes and `node` is dropped. Not an error: a non-zero `fade` at a key
     /// that is not running yet places the node with no fade.
@@ -178,13 +181,10 @@ impl<F: Float> Editor<F> {
         key: NodeKey,
         node: N,
         fade: Fade,
-    ) -> Result<Inserted<N::Controls>, CommitError> {
-        self.check_poisoned()?;
-        if self.is_repreparing() {
-            return Err(CommitError::Repreparing);
-        }
+    ) -> Result<Inserted<N::Controls>, ReplaceError> {
+        self.check_editable()?;
         if !self.spec.topology.nodes.contains_key(&key) {
-            return Err(CommitError::NoSuchNode { node: key });
+            return Err(ReplaceError::NoSuchNode { node: key });
         }
         // The unit that runs at the key names itself, not the one it replaced.
         let kind = N::kind();
@@ -210,7 +210,7 @@ impl<F: Float> Editor<F> {
             && !fits
             && !fade.is_cut()
         {
-            return Err(CommitError::FadeShape {
+            return Err(ReplaceError::FadeShape {
                 node: key,
                 running: Box::new(running),
                 incoming: Box::new(shape),
@@ -283,27 +283,25 @@ impl<F: Float> Editor<F> {
     /// and a [`replace`](Self::replace) not yet committed lands as a plain
     /// swap.
     ///
-    /// Refused with [`CommitError::NoSuchNode`] for a key with no node,
-    /// [`CommitError::LatencyTooLong`] past what PDC compensates
-    /// (`crate::MAX_NODE_LATENCY` at the editor's prepared rate; a probed
-    /// latency is clamped there, a figure set by hand is refused), and
-    /// [`CommitError::Repreparing`] between a re-prepare's two commits (its
-    /// second half re-probes every unit and would overwrite this).
+    /// The session's plugin refresh is this call's door: a plugin's figure
+    /// reaches the host only through its declared latency, and the running
+    /// unit holds no handle the editor could read it from.
     ///
     /// # Errors
     ///
-    /// [`CommitError::NoSuchNode`], [`CommitError::LatencyTooLong`],
-    /// [`CommitError::Repreparing`] (above) or [`CommitError::Poisoned`];
-    /// nothing changes.
-    pub fn set_latency(&mut self, key: NodeKey, latency: Latency) -> Result<(), CommitError> {
+    /// [`LatencyError::NoSuchNode`] for a key with no node,
+    /// [`LatencyError::TooLong`] past what PDC compensates
+    /// (`crate::MAX_NODE_LATENCY` at the editor's prepared rate; a probed
+    /// latency is clamped there, a figure set by hand is refused), and
+    /// [`LatencyError::NotEditable`] when poisoned or between a re-prepare's
+    /// two commits (its second half re-probes every unit and would overwrite
+    /// this); nothing changes.
+    pub fn set_latency(&mut self, key: NodeKey, latency: Latency) -> Result<(), LatencyError> {
         self.collect();
-        self.check_poisoned()?;
-        if self.is_repreparing() {
-            return Err(CommitError::Repreparing);
-        }
+        self.check_editable()?;
         let limit = Latency::new(MAX_NODE_LATENCY.to_samples_ceil(self.prepare.sample_rate()));
         if latency > limit {
-            return Err(CommitError::LatencyTooLong {
+            return Err(LatencyError::TooLong {
                 node: key,
                 latency,
                 limit,
@@ -312,7 +310,8 @@ impl<F: Float> Editor<F> {
         self.edit_figures(key, |node, shape| {
             node.latency = latency.samples();
             shape.latency = latency;
-        })?;
+        })
+        .map_err(|Missing(node)| LatencyError::NoSuchNode { node })?;
         // A hard edit for a crossfade: its two units must share the latency
         // the plan compensates, so a fade running or waiting here is cut by
         // the next commit, and a replace not yet committed lands as a swap.
@@ -347,27 +346,26 @@ impl<F: Float> Editor<F> {
     /// runs on and the new ceiling is the node's from the next commit.
     ///
     /// Takes the shape's own [`Tail`], so [`Tail::Unbounded`] and
-    /// [`Tail::Unknown`] can be declared.
+    /// [`Tail::Unknown`] can be declared. The session's plugin refresh is this
+    /// call's door: [`report_tail`](crate::Io::report_tail) only narrows below
+    /// the ceiling, so a plugin whose tail grows needs the ceiling raised here.
     ///
     /// # Errors
     ///
-    /// [`CommitError::NoSuchNode`] for a key with no node,
-    /// [`CommitError::TailTooLong`] for a finite tail past
+    /// [`TailError::NoSuchNode`] for a key with no node,
+    /// [`TailError::TooLong`] for a finite tail past
     /// [`MAX_NODE_TAIL`] at the editor's prepared rate (a figure set by
-    /// hand is refused), [`CommitError::Repreparing`] between a re-prepare's
-    /// two commits (its second half re-reads every unit's shape and would
-    /// overwrite this) or [`CommitError::Poisoned`]; nothing changes.
-    pub fn set_tail(&mut self, key: NodeKey, tail: Tail) -> Result<(), CommitError> {
+    /// hand is refused), and [`TailError::NotEditable`] when poisoned or
+    /// between a re-prepare's two commits (its second half re-reads every
+    /// unit's shape and would overwrite this); nothing changes.
+    pub fn set_tail(&mut self, key: NodeKey, tail: Tail) -> Result<(), TailError> {
         self.collect();
-        self.check_poisoned()?;
-        if self.is_repreparing() {
-            return Err(CommitError::Repreparing);
-        }
+        self.check_editable()?;
         let limit = MAX_NODE_TAIL.to_samples_ceil(self.prepare.sample_rate());
         if let Tail::Finite(frames) = tail
             && frames > limit
         {
-            return Err(CommitError::TailTooLong {
+            return Err(TailError::TooLong {
                 node: key,
                 tail: frames,
                 limit,
@@ -377,17 +375,18 @@ impl<F: Float> Editor<F> {
             node.tail = tail;
             shape.tail = tail;
         })
+        .map_err(|Missing(node)| TailError::NoSuchNode { node })
     }
 
-    /// Writes a figure `key`'s node and shape both hold: `NoSuchNode` for a
+    /// Writes a figure `key`'s node and shape both hold: [`Missing`] for a
     /// key either lacks, and nothing changes.
     fn edit_figures(
         &mut self,
         key: NodeKey,
         write_to: impl FnOnce(&mut NodeSpec, &mut Shape),
-    ) -> Result<(), CommitError> {
+    ) -> Result<(), Missing> {
         if !self.spec.topology.nodes.contains_key(&key) || !self.shapes.contains_key(&key) {
-            return Err(CommitError::NoSuchNode { node: key });
+            return Err(Missing(key));
         }
         self.touch();
         let spec = write(&mut self.spec, &mut self.structure);
@@ -420,10 +419,7 @@ impl<F: Float> Editor<F> {
         for (&at, list) in &t.edges {
             for &e in list {
                 if matches!(e, Edge::Direct(PortSource::Node(p)) if p.node == key) {
-                    let id = EdgeId {
-                        sink: PortSink::Port(at),
-                        from: e,
-                    };
+                    let id = EdgeId::into_port(at, e);
                     if at.node != key && self.edge_is_live(id) {
                         edges.insert(id);
                     }
@@ -433,10 +429,7 @@ impl<F: Float> Editor<F> {
         for (c, list) in t.outputs.iter().enumerate() {
             for &s in list {
                 if matches!(s, PortSource::Node(p) if p.node == key) {
-                    let id = EdgeId {
-                        sink: PortSink::Output(c as u16),
-                        from: Edge::Direct(s),
-                    };
+                    let id = EdgeId::into_output(c as u16, s);
                     if self.edge_is_live(id) {
                         edges.insert(id);
                     }
@@ -543,11 +536,7 @@ impl<F: Float> Editor<F> {
                     | Edge::Feedback(FeedbackFrom { from: p, .. }) => Some(p.node),
                     Edge::Direct(_) => None,
                 };
-                from != Some(key)
-                    || kept_edges.contains(&EdgeId {
-                        sink: PortSink::Port(*at),
-                        from: *e,
-                    })
+                from != Some(key) || kept_edges.contains(&EdgeId::into_port(*at, *e))
             });
             // A port left with no edge is an unfed port: no key.
             !edges.is_empty()
@@ -556,10 +545,7 @@ impl<F: Float> Editor<F> {
             // A channel that lost its only source is empty: silence.
             sources.retain(|s| {
                 !matches!(s, PortSource::Node(p) if p.node == key)
-                    || kept_edges.contains(&EdgeId {
-                        sink: PortSink::Output(c as u16),
-                        from: Edge::Direct(*s),
-                    })
+                    || kept_edges.contains(&EdgeId::into_output(c as u16, *s))
             });
         }
         if !leaving {
@@ -567,17 +553,11 @@ impl<F: Float> Editor<F> {
             // a tap left naming it would read the new node.
             let mut over = Vec::new();
             for (&id, spec) in &mut t.taps {
-                if let TapSpec::Ports { sources, .. } = spec {
-                    let mut rewrote = false;
-                    for s in sources.iter_mut() {
-                        if matches!(s, PortSource::Node(p) if p.node == key) {
-                            *s = PortSource::Zero;
-                            rewrote = true;
-                        }
-                    }
-                    if rewrote && sources.iter().all(|s| matches!(s, PortSource::Zero)) {
-                        over.push(id);
-                    }
+                if let TapSpec::Ports(lanes) = spec
+                    && lanes.silence_node(key)
+                    && lanes.is_silent()
+                {
+                    over.push(id);
                 }
             }
             // A tap with nothing left to copy leaves the plan, as a closed one
@@ -608,12 +588,8 @@ impl<F: Float> Editor<F> {
             // A key is the author's and can be inserted again after a removal, so
             // a meter left naming it would read the new node.
             for spec in t.meters.values_mut() {
-                if let MeterSpec::Ports { sources, .. } = spec {
-                    for s in sources {
-                        if matches!(s, PortSource::Node(p) if p.node == key) {
-                            *s = PortSource::Zero;
-                        }
-                    }
+                if let MeterSpec::Ports(lanes) = spec {
+                    lanes.silence_node(key);
                 }
             }
         }

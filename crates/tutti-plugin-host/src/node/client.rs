@@ -349,7 +349,7 @@ fn buses_of(plugin: &[PluginBus]) -> Buses {
 /// One path for the live node and its fork: the transport the block's input
 /// was rendered at ([`Cx::transport_at`] at its first frame, the node's
 /// compiled arrival latency earlier), mapped the way the out-of-process
-/// plugin node maps it (`from_cx`), with the project
+/// plugin node maps it (`TransportSource`), with the project
 /// meter for the signature and bar. For an offline fork the `Cx` is the
 /// render's. The snapshot is built in `process` before the plugin is
 /// entered: the Processor publishes it where the plugin reads it (VST2:
@@ -426,31 +426,46 @@ impl TransportFeed {
         self.source.advance(frames);
     }
 
-    /// The snapshot for a block of `frames`, then count them. A plugin that
-    /// did not declare [`Features::TRANSPORT`] is handed a stopped snapshot at
-    /// the block's rate; an empty block, which has no frame to read the
-    /// transport at, repeats the last one (a stopped one before any). Audio thread: one wait-free
-    /// borrow (the node's meter cell), no allocation and no free.
+    /// The snapshot for a block of `frames`, then count them, and the
+    /// changes inside the block: the block is a chunk of its own length, read
+    /// at its first frame and walked as the chunked path walks one
+    /// ([`TransportWalk`]). Returns the snapshot and how many changes did not
+    /// fit in `changes` (the caller counts them). A plugin that did not declare
+    /// [`Features::TRANSPORT`] is handed a stopped snapshot at the block's rate
+    /// and no changes; an empty block, which has no frame to read the transport
+    /// at, repeats the last snapshot (a stopped one before any) and has none.
+    /// Audio thread: one wait-free borrow (the node's meter cell), no
+    /// allocation and no free.
     pub(super) fn block(
         &mut self,
         cx: &Cx<'_>,
         frames: usize,
         features: Features,
         tempo: &mut TempoView<'_>,
-    ) -> TransportInfo {
+        walk: &mut TransportWalk,
+        changes: &mut TransportChanges,
+    ) -> (TransportInfo, u64) {
+        changes.clear();
+        walk.clear();
         if !features.contains(Features::TRANSPORT) {
             self.source.advance(frames);
-            return TransportInfo::new(cx.env.sample_rate);
+            return (TransportInfo::new(cx.env.sample_rate), 0);
         }
-        let Some(at) = Offset::new(Samples::new(0), Samples::new(frames)) else {
-            return self
+        if frames == 0 {
+            let last = self
                 .last
                 .unwrap_or_else(|| TransportInfo::new(cx.env.sample_rate));
-        };
-        let info = self.source.block(features).at(cx, at, frames, tempo);
+            return (last, 0);
+        }
+        let mut block = self.source.block(features);
+        let mut info = TransportInfo::new(cx.env.sample_rate);
+        let over = walk.piece(
+            cx, &mut block, tempo, &mut info, changes, frames, 0, frames, 0, frames,
+        );
+        drop(block);
         self.source.advance(frames);
         self.last = Some(info);
-        info
+        (info, over)
     }
 }
 
@@ -1092,15 +1107,19 @@ mod transport_tests {
     /// from its `Cx`: the only thing that gives `audioMasterGetTime`
     /// something to read. With no meter installed it is 4/4.
     #[test]
-    fn the_block_context_carries_the_transport_from_cx() {
+    fn the_block_context_carries_the_blocks_transport_and_the_4_4_default_meter() {
         let e = env();
         let mut feed = feed();
-        let snapshot = feed.block(
-            &cx(&e),
-            64,
-            loader_features(),
-            &mut map().view(e.sample_rate),
-        );
+        let snapshot = feed
+            .block(
+                &cx(&e),
+                64,
+                loader_features(),
+                &mut map().view(e.sample_rate),
+                &mut TransportWalk::default(),
+                &mut tutti_plugin_types::TransportChanges::default(),
+            )
+            .0;
         let params = ParameterChanges::default();
         let ctx = block_context(&[], &params, &snapshot);
         let delivered = ctx.transport.expect("a transport snapshot");
@@ -1120,12 +1139,16 @@ mod transport_tests {
     fn a_plugin_not_declaring_transport_is_handed_the_default() {
         let e = env();
         let mut feed = feed();
-        let got = feed.block(
-            &cx(&e),
-            64,
-            Features::empty(),
-            &mut map().view(e.sample_rate),
-        );
+        let got = feed
+            .block(
+                &cx(&e),
+                64,
+                Features::empty(),
+                &mut map().view(e.sample_rate),
+                &mut TransportWalk::default(),
+                &mut tutti_plugin_types::TransportChanges::default(),
+            )
+            .0;
         let default = TransportInfo::new(e.sample_rate);
         assert_eq!(got.timing.tempo.get(), default.timing.tempo.get());
         assert_eq!(got.state.playing, default.state.playing);
@@ -1141,12 +1164,16 @@ mod transport_tests {
         let held = feed();
         let mut running = held.clone();
         held.meter.set_meter(seven_eight_meter());
-        let got = running.block(
-            &cx(&e),
-            64,
-            loader_features(),
-            &mut map().view(e.sample_rate),
-        );
+        let got = running
+            .block(
+                &cx(&e),
+                64,
+                loader_features(),
+                &mut map().view(e.sample_rate),
+                &mut TransportWalk::default(),
+                &mut tutti_plugin_types::TransportChanges::default(),
+            )
+            .0;
         assert_eq!(got.timing.signature, seven_eight());
     }
 
@@ -1157,20 +1184,28 @@ mod transport_tests {
         let e = env();
         let mut live = feed();
         live.meter.set_meter(seven_eight_meter());
-        let _ = live.block(
-            &cx(&e),
-            64,
-            loader_features(),
-            &mut map().view(e.sample_rate),
-        );
+        let _ = live
+            .block(
+                &cx(&e),
+                64,
+                loader_features(),
+                &mut map().view(e.sample_rate),
+                &mut TransportWalk::default(),
+                &mut tutti_plugin_types::TransportChanges::default(),
+            )
+            .0;
         let mut fork = live.forked(false);
         live.meter.clear_meter();
-        let got = fork.block(
-            &cx(&e),
-            64,
-            loader_features(),
-            &mut map().view(e.sample_rate),
-        );
+        let got = fork
+            .block(
+                &cx(&e),
+                64,
+                loader_features(),
+                &mut map().view(e.sample_rate),
+                &mut TransportWalk::default(),
+                &mut tutti_plugin_types::TransportChanges::default(),
+            )
+            .0;
         assert_eq!(got.timing.signature, seven_eight());
         assert_eq!(got.position.continuous_samples, 0);
     }
@@ -1181,18 +1216,26 @@ mod transport_tests {
     fn the_counter_counts_the_frames_rendered() {
         let e = env();
         let mut feed = feed();
-        let _ = feed.block(
-            &cx(&e),
-            64,
-            loader_features(),
-            &mut map().view(e.sample_rate),
-        );
-        let second = feed.block(
-            &cx(&e),
-            64,
-            loader_features(),
-            &mut map().view(e.sample_rate),
-        );
+        let _ = feed
+            .block(
+                &cx(&e),
+                64,
+                loader_features(),
+                &mut map().view(e.sample_rate),
+                &mut TransportWalk::default(),
+                &mut tutti_plugin_types::TransportChanges::default(),
+            )
+            .0;
+        let second = feed
+            .block(
+                &cx(&e),
+                64,
+                loader_features(),
+                &mut map().view(e.sample_rate),
+                &mut TransportWalk::default(),
+                &mut tutti_plugin_types::TransportChanges::default(),
+            )
+            .0;
         assert_eq!(second.position.continuous_samples, 64);
     }
 
@@ -1202,18 +1245,26 @@ mod transport_tests {
     fn an_empty_block_repeats_the_last_snapshot() {
         let e = env();
         let mut feed = feed();
-        let _ = feed.block(
-            &cx(&e),
-            64,
-            loader_features(),
-            &mut map().view(e.sample_rate),
-        );
-        let empty = feed.block(
-            &cx(&e),
-            0,
-            loader_features(),
-            &mut map().view(e.sample_rate),
-        );
+        let _ = feed
+            .block(
+                &cx(&e),
+                64,
+                loader_features(),
+                &mut map().view(e.sample_rate),
+                &mut TransportWalk::default(),
+                &mut tutti_plugin_types::TransportChanges::default(),
+            )
+            .0;
+        let empty = feed
+            .block(
+                &cx(&e),
+                0,
+                loader_features(),
+                &mut map().view(e.sample_rate),
+                &mut TransportWalk::default(),
+                &mut tutti_plugin_types::TransportChanges::default(),
+            )
+            .0;
         assert_eq!(empty.timing.tempo.get(), 132.0);
         assert!(empty.state.playing);
         assert_eq!(empty.position.continuous_samples, 0);
@@ -1232,7 +1283,10 @@ mod transport_tests {
                 64,
                 loader_features(),
                 &mut map().view(e.sample_rate),
+                &mut TransportWalk::default(),
+                &mut tutti_plugin_types::TransportChanges::default()
             )
+            .0
             .system_time_ns
             .is_some()
         );
@@ -1244,7 +1298,10 @@ mod transport_tests {
                     64,
                     loader_features(),
                     &mut map().view(e.sample_rate),
+                    &mut TransportWalk::default(),
+                    &mut tutti_plugin_types::TransportChanges::default()
                 )
+                .0
                 .system_time_ns
                 .is_some()
         );
@@ -1256,7 +1313,10 @@ mod transport_tests {
                     64,
                     loader_features(),
                     &mut map().view(e.sample_rate),
+                    &mut TransportWalk::default(),
+                    &mut tutti_plugin_types::TransportChanges::default()
                 )
+                .0
                 .system_time_ns,
             None
         );
@@ -1269,7 +1329,14 @@ mod transport_tests {
         let e = env();
         let mut live = feed();
         let map = TempoMap::constant(Bpm::of(100.0)).expect("a tempo");
-        let got = live.block(&cx(&e), 64, loader_features(), &mut map.view(e.sample_rate));
+        let (got, _) = live.block(
+            &cx(&e),
+            64,
+            loader_features(),
+            &mut map.view(e.sample_rate),
+            &mut TransportWalk::default(),
+            &mut tutti_plugin_types::TransportChanges::default(),
+        );
         assert_eq!(got.timing.tempo.get(), 100.0);
     }
 }

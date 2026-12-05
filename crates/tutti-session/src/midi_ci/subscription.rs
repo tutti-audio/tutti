@@ -8,18 +8,10 @@ use tutti_midi_ci::{PeData, PeResource, SubscribeId};
 use tutti_midi_hardware::{PeerId, PropertyAsk, PropertyCall, PropertyPeer};
 use tutti_rt::Mutex;
 
-use super::reply::peer_future;
-use super::{PeFailure, PortLink, ResourcePeer, listed, listed_peer};
+use super::{PortLink, ResourcePeer, listed, listed_peer};
 use crate::midi_port::InputRequest;
 use crate::peer::sealed::Sealed;
 use crate::{PeerEvent, PeerResourceId, Presence, Resource, ResourceFact, SessionEvent};
-
-peer_future!(
-    /// A Subscription to a peer's Resource in flight: it resolves to the lease
-    /// once the peer accepts. The first Property Data follows it into
-    /// [`ResourcePeer::property`](crate::ResourcePeer::property).
-    Subscribe => Subscription, PeFailure, "a Subscription is answered only when it is awaited"
-);
 
 /// Why a [`Subscription`] is not live.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

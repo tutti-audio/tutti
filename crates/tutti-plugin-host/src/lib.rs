@@ -3,18 +3,19 @@
 //!
 //! What a loaded plugin's host side needs whatever process the plugin runs in,
 //! and whatever its format: the main-thread control surface
-//! ([`PluginHandle`], over the calls of a plugin's hosting
-//! ([`InProcessCalls`](tutti_plugin_types::InProcessCalls) or
-//! [`OutOfProcessCalls`](tutti_plugin_types::OutOfProcessCalls))), the
+//! ([`PluginHandle`], over a plugin's hosting: an in-process plugin's
+//! [`InProcessCalls`](tutti_plugin_types::InProcessCalls) or a served plugin's
+//! [`IpcController`](tutti_plugin_ipc::IpcController)), the
 //! node's controls and meter, the transport it tells the plugin and the
 //! parameter changes it delivers, the host policy written once over a handle
 //! ([`Liveness`], [`PluginParamValues`], [`needs_notify`]), and the
 //! in-process node ([`PluginNode`], [`load_client`]) over any
 //! [`InProcess`](tutti_plugin_types::InProcess) format.
 //!
-//! It names no format host, no wire and no server: the process edge is
-//! `tutti-plugin-ipc`'s, and `tutti-plugin` puts an out-of-process plugin behind these
-//! types. Nothing here is a dependency of either.
+//! It names no format host, no server and not `tutti-plugin`. It names the
+//! wire's client (`tutti-plugin-ipc`'s `IpcController`) as the out-of-process
+//! arm of [`PluginHandle`], and `tutti-plugin` puts an out-of-process plugin
+//! behind these types.
 
 #![forbid(unsafe_code)]
 #![cfg_attr(
@@ -69,8 +70,7 @@ pub use param_values::{ParamRead, ParamReporter, ParamSnapshot, PluginParamValue
 pub use render_mode::needs_notify;
 pub(crate) use segment_points::SegmentPoints;
 pub use time_signature::PluginTimeSignature;
+pub(crate) use transport_source::BlockTransport;
 pub(crate) use transport_source::TransportSource;
-pub(crate) use transport_source::{BlockTransport, Snapshot, transport_info};
-pub(crate) use transport_walk::Call;
 pub(crate) use transport_walk::TransportWalk;
 pub use wakeups::service_now;

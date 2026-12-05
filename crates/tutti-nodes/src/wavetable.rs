@@ -8,7 +8,7 @@ use crate::last_good::LastGood;
 use std::sync::Arc;
 use tutti_buffers::{ChannelLayout, Float};
 use tutti_dsp::{Wavetable, WavetableOscillator, WavetableStep};
-use tutti_graph::{Cx, Io, Node, Prepare, Shape, Shared, Status};
+use tutti_graph::{Cx, Io, Node, Params, Prepare, Shape, Shared, Status};
 use tutti_rt::Param;
 use tutti_units::{Amplitude, Hz, Normalized, SampleRate, Tail, UnitParam};
 
@@ -73,17 +73,26 @@ pub struct WavetableNode<F: Float> {
     good_position: LastGood<f64>,
 }
 
-// The params a [`WavetableNode`] lets the graph modulate, in port order, and the
-// [`WavetableConfig`] it is made from: its width, its table and its starting params.
-tutti_graph::declare_params!([F: Float] WavetableNode<F>, WavetableConfig<F: Float>,
-    WavetableCells<F: Float> {
-    required { width: ChannelLayout, table: Shared<Wavetable<F>> }
-    params {
-        Frequency => frequency: Hz = Hz::new(440.0),
-        Volume => level: Amplitude = Amplitude::UNITY,
-        Position => position: Normalized = Normalized::of(0.0),
-    }
-});
+/// What a [`WavetableNode`] is made from: its width, its table and its starting params.
+#[derive(Clone, Debug, Params)]
+#[params(node = WavetableNode<F>, cells = WavetableCells)]
+pub struct WavetableConfig<F: Float> {
+    /// The channels the node outputs.
+    #[required]
+    width: ChannelLayout,
+    /// The table it reads.
+    #[required]
+    table: Shared<Wavetable<F>>,
+    /// The frequency at the start.
+    #[param(Frequency, default = Hz::new(440.0))]
+    frequency: Hz,
+    /// The level at the start.
+    #[param(Volume, default = Amplitude::UNITY)]
+    level: Amplitude,
+    /// The position in the table at the start.
+    #[param(Position, default = Normalized::of(0.0))]
+    position: Normalized,
+}
 
 impl<F: Float> From<WavetableConfig<F>> for WavetableNode<F> {
     fn from(config: WavetableConfig<F>) -> Self {

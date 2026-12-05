@@ -1109,7 +1109,7 @@ mod tests {
         let set = ParamNode::<f32>::param_set(&*d.node);
         let before = run(&mut d, 0, 300, rolling);
         assert_at(&before, 0, locked, "synced at 7 Hz");
-        assert!(set.set(UnitParam::Rate, 9.0));
+        assert_eq!(set.set(UnitParam::Rate, 9.0), Ok(()));
         let after = run(&mut d, 300, 300, rolling);
         assert_at(&after, 300, locked, "synced at 9 Hz");
         d.node.cells.sync().store(LfoSync::Free);

@@ -71,8 +71,8 @@ fn channel_of_speaker(bed: Bed) -> Vec<usize> {
 fn gains(bed: Bed, azimuth: f64, elevation: f64, spread: f32) -> Vec<f32> {
     let mut node = prepared(vbap::<f32>(bed), RATE, 16);
     let params = node.param_set();
-    params.set(UnitParam::StereoWidth, 0.0);
-    params.set(UnitParam::Spread, f64::from(spread));
+    assert_eq!(params.set(UnitParam::StereoWidth, 0.0), Ok(()));
+    assert_eq!(params.set(UnitParam::Spread, f64::from(spread)), Ok(()));
     aim(&params, Azimuth::new(azimuth), Elevation::new(elevation));
     let ones = [1.0f32; 16];
     let out = drive(&mut node, RATE, Planes::new(&[&ones, &ones]).unwrap(), &[]);

@@ -5,7 +5,7 @@
 //! block's [`Env`](tutti_graph::Env), whose
 //! transport is the engine's own playhead at the block's first frame, with
 //! every start, stop, seek, tempo or loop edit inside the block in
-//! [`Env::changes`](tutti_graph::Env::changes). [`from_cx`] reads it at a frame with
+//! [`Env::changes`](tutti_graph::Env::changes). [`Snapshot::at`] reads it at a frame with
 //! [`Cx::transport_at`]: the transport the node's **input** was rendered at,
 //! its compiled arrival latency earlier, reaching before the block through
 //! the executor's transport history. Behind a latent path the plugin is told
@@ -15,8 +15,7 @@
 //! is told is what the engine played — live, and offline, where the forked
 //! node's `Env` is the render's.
 //!
-//! The mapping onto the plugin ABIs' snapshot is [`transport_info`]. The
-//! in-process VST2 node, live and forked, reads [`from_cx`] too, so every
+//! The mapping onto the plugin ABIs' snapshot is [`transport_info`]; every
 //! hosted plugin is told its transport by this one path.
 //!
 //! Three clocks ride beside the transport, each the node's own: the
@@ -49,7 +48,7 @@ pub(crate) struct Snapshot {
     pub(crate) recording: bool,
     pub(crate) tempo: Bpm,
     /// How the tempo moves across the chunk this snapshot opens, in BPM per
-    /// sample ([`follow`](Snapshot::follow)): `0.0` until a map says
+    /// sample ([`slope`]): `0.0` until a map says
     /// otherwise. A raw `f64`: no unit covers a tempo's slope.
     pub(crate) tempo_inc: f64,
     /// The playhead, in quarter notes.
@@ -415,21 +414,6 @@ impl Snapshot {
         beat
     }
 
-    /// [`settle`](Self::settle), and the slope over a stretch of `chunk`
-    /// frames from there ([`slope`]). What a reader that sends one transport
-    /// per chunk (the in-process VST2 node) is told; the plugin node walks the
-    /// chunk's stretches itself (`transport_walk`).
-    pub(crate) fn follow(&mut self, view: &mut TempoView<'_>, chunk: usize) {
-        let beat = self.settle(view);
-        self.tempo_inc = slope(
-            view,
-            beat,
-            self.playing,
-            self.looping.map(|l| l.end()),
-            chunk,
-        );
-    }
-
     /// The transport the node's input at frame `offset` was rendered at
     /// ([`Cx::transport_at`]: the node's arrival latency earlier, through
     /// changes, loop wraps and earlier blocks), with `continuous` as the
@@ -460,32 +444,6 @@ impl Snapshot {
             sample_rate: cx.env.sample_rate,
         }
     }
-}
-
-/// What a block reads of the project besides its transport: the meter (the
-/// signature and bar) and the tempo map (the tempo and its slope), each lent
-/// once for the block, the tempo map as a view at the block's rate. Built per
-/// block from the node's two readers; nothing here allocates.
-pub(crate) struct ProjectMaps<'a, 'm> {
-    pub(crate) meter: &'a MeterMap,
-    pub(crate) tempo: &'a mut TempoView<'m>,
-}
-
-/// [`Snapshot::at`] for a chunk of `chunk` frames, as the plugin ABIs carry
-/// it: the tempo and slope from `maps`' tempo map ([`Snapshot::follow`]) and
-/// the signature and bar from its meter at the playhead.
-pub(crate) fn from_cx(
-    cx: &Cx<'_>,
-    offset: Offset,
-    chunk: usize,
-    continuous: i64,
-    project: &mut ProjectTime,
-    block_ns: Option<i64>,
-    maps: &mut ProjectMaps<'_, '_>,
-) -> TransportInfo {
-    let mut s = Snapshot::at(cx, offset, continuous, project, block_ns);
-    s.follow(maps.tempo, chunk);
-    transport_info(&s, maps.meter)
 }
 
 /// Map `s` onto the snapshot the plugin ABIs read, with `meter`'s signature
@@ -620,27 +578,6 @@ impl BlockTransport<'_> {
         let meter = self.meter.as_deref().unwrap_or(self.default_meter);
         (meter, self.steady, self.project, self.block_ns)
     }
-
-    /// The transport at `offset` for a chunk of `chunk` frames, as the plugin
-    /// ABIs carry it ([`from_cx`]): the tempo and slope from `tempo`.
-    pub(crate) fn at(
-        &mut self,
-        cx: &Cx<'_>,
-        offset: Offset,
-        chunk: usize,
-        tempo: &mut TempoView<'_>,
-    ) -> TransportInfo {
-        let (meter, steady, project, block_ns) = self.parts();
-        from_cx(
-            cx,
-            offset,
-            chunk,
-            steady.at(offset.index()),
-            project,
-            block_ns,
-            &mut ProjectMaps { meter, tempo },
-        )
-    }
 }
 
 #[cfg(test)]
@@ -668,54 +605,83 @@ mod tests {
         }
     }
 
-    /// `from_cx` for a chunk of one frame over `map`.
-    fn info_in(
-        map: &TempoMap,
-        cx: &Cx<'_>,
-        offset: Offset,
-        continuous: i64,
-        project: &mut ProjectTime,
-        block_ns: Option<i64>,
-        meter: &MeterMap,
-    ) -> TransportInfo {
-        from_cx(
-            cx,
-            offset,
-            1,
-            continuous,
-            project,
-            block_ns,
-            &mut ProjectMaps {
-                meter,
-                tempo: &mut map.view(SR),
-            },
-        )
+    /// The node's own transport path over a project: what a plugin is told
+    /// for a chunk, through [`TransportWalk::piece`] over a [`TransportSource`]
+    /// whose steady counter and project time persist between reads.
+    struct Chunks {
+        source: TransportSource,
+        map: TempoMap,
+        /// Frames the source has counted.
+        rendered: u64,
+        _signature: crate::PluginTimeSignature,
+    }
+
+    impl Chunks {
+        /// A project of `map`, with `meter` as its meter (4/4 when `None`).
+        fn new(map: TempoMap, meter: Option<MeterMap>) -> Self {
+            let signature = crate::PluginTimeSignature::default();
+            if let Some(meter) = meter {
+                signature.set_meter(tutti_timeline::ProjectMeter::new(meter));
+            }
+            let mut source = TransportSource::new(signature.reader());
+            source.go_offline();
+            Self {
+                source,
+                map,
+                rendered: 0,
+                _signature: signature,
+            }
+        }
+
+        /// A constant 120 BPM project, the tempo these tests' transports carry,
+        /// so what the plugin is told is the transport's own.
+        fn at_120() -> Self {
+            Self::new(constant(120.0), None)
+        }
+
+        /// The node has rendered `frames` frames of its own, whatever `Env`'s
+        /// frame says.
+        fn render_to(&mut self, frames: u64) {
+            self.source
+                .advance(usize::try_from(frames - self.rendered).expect("frames go on"));
+            self.rendered = frames;
+        }
+
+        /// A second project that stands where this one does: the same steady
+        /// counter and project time, read on from here.
+        fn fork(&self) -> Self {
+            let mut fork = Self::new(self.map.clone(), None);
+            fork.source.steady = self.source.steady;
+            fork.source.project = self.source.project;
+            fork.rendered = self.rendered;
+            fork
+        }
+
+        /// What the plugin is told for a chunk of `n` frames from frame `from`
+        /// of `cx`'s block.
+        fn told(&mut self, cx: &Cx<'_>, from: usize, n: usize) -> TransportInfo {
+            let mut block = self.source.block(Features::TRANSPORT);
+            let mut info = TransportInfo::new(cx.env.sample_rate);
+            let mut changes = tutti_plugin_types::TransportChanges::default();
+            crate::TransportWalk::default().piece(
+                cx,
+                &mut block,
+                &mut self.map.view(cx.env.sample_rate),
+                &mut info,
+                &mut changes,
+                cx.env.block_len.get(),
+                from,
+                n,
+                0,
+                n,
+            );
+            info
+        }
     }
 
     /// A constant tempo map.
     fn constant(bpm: f64) -> TempoMap {
         TempoMap::constant(Bpm::of(bpm)).expect("a tempo")
-    }
-
-    /// `from_cx` over a constant 120 BPM map, the tempo these tests' transports
-    /// carry, so what the plugin is told is the transport's own.
-    fn info_at(
-        cx: &Cx<'_>,
-        offset: Offset,
-        continuous: i64,
-        project: &mut ProjectTime,
-        block_ns: Option<i64>,
-        meter: &MeterMap,
-    ) -> TransportInfo {
-        info_in(
-            &constant(120.0),
-            cx,
-            offset,
-            continuous,
-            project,
-            block_ns,
-            meter,
-        )
     }
 
     fn at(i: usize, len: usize) -> Offset {
@@ -743,16 +709,9 @@ mod tests {
         let t =
             TransportPosition::new(true, Bpm::of(120.0), Beat::new(2.0), None).with_recording(true);
         let e = env(1_000, 64, t, TransportChanges::NONE);
-        let meter = MeterMap::default();
 
-        let first = info_at(
-            &cx(&e),
-            at(0, 64),
-            0,
-            &mut ProjectTime::default(),
-            None,
-            &meter,
-        );
+        let mut chunks = Chunks::at_120();
+        let first = chunks.told(&cx(&e), 0, 1);
         assert!(first.state.playing);
         assert!(first.state.recording);
         assert_eq!(first.timing.tempo.get(), 120.0);
@@ -762,16 +721,8 @@ mod tests {
         // 24 frames at 120 BPM / 48 kHz: 24 / 24 000 of a beat.
         // The node has rendered 7 000 frames of its own, whatever `Env`'s
         // frame says (1 000 here: as after a re-prepare restarted the graph).
-        let mut steady = SteadyTime::default();
-        steady.advance(7_000);
-        let later = info_at(
-            &cx(&e),
-            at(24, 64),
-            steady.at(24),
-            &mut ProjectTime::default(),
-            None,
-            &meter,
-        );
+        chunks.render_to(7_000);
+        let later = chunks.told(&cx(&e), 24, 1);
         assert_eq!(
             later.position.beat.get(),
             e.transport_at(at(24, 64)).beat().get()
@@ -805,7 +756,6 @@ mod tests {
             )
             .expect("a change inside the block");
         let e = env(0, 64, t, changes);
-        let meter = MeterMap::default();
         // The project's map is 120 BPM until beat 16, then 90: what the
         // transport's own tempo change (the seek lands on beat 16) agrees with.
         let map = TempoMap::new([
@@ -822,16 +772,9 @@ mod tests {
         ])
         .expect("a map");
 
+        let mut chunks = Chunks::new(map, None);
         for i in 0..64 {
-            let got = info_in(
-                &map,
-                &cx(&e),
-                at(i, 64),
-                0,
-                &mut ProjectTime::default(),
-                None,
-                &meter,
-            );
+            let got = chunks.told(&cx(&e), i, 1);
             let want = e.transport_at(at(i, 64));
             assert_eq!(got.position.beat.get(), want.beat().get(), "frame {i}");
             assert_eq!(got.timing.tempo.get(), want.tempo.get(), "frame {i}");
@@ -842,31 +785,9 @@ mod tests {
             );
         }
         // The wrap: 32 frames into a 32-frame loop is back at its start.
-        assert_eq!(
-            info_in(
-                &map,
-                &cx(&e),
-                at(32, 64),
-                0,
-                &mut ProjectTime::default(),
-                None,
-                &meter
-            )
-            .position
-            .beat
-            .get(),
-            4.0
-        );
+        assert_eq!(chunks.told(&cx(&e), 32, 1).position.beat.get(), 4.0);
         // The seek, and its tempo.
-        let seeked = info_in(
-            &map,
-            &cx(&e),
-            at(40, 64),
-            0,
-            &mut ProjectTime::default(),
-            None,
-            &meter,
-        );
+        let seeked = chunks.told(&cx(&e), 40, 1);
         assert_eq!(seeked.position.beat.get(), 16.0);
         assert_eq!(seeked.timing.tempo.get(), 90.0);
         assert!(seeked.loop_region.is_none());
@@ -877,7 +798,6 @@ mod tests {
     /// the seek this block starts with — not the block's own playhead.
     #[test]
     fn behind_a_latent_path_the_snapshot_is_the_inputs_transport() {
-        let meter = MeterMap::default();
         let mut history = TransportHistory::new();
         let first = env(
             0,
@@ -902,14 +822,7 @@ mod tests {
             tempo: None,
         };
         // Offset 50 of the second block hears frame 14 of the first.
-        let got = info_at(
-            &cx,
-            at(50, 64),
-            0,
-            &mut ProjectTime::default(),
-            None,
-            &meter,
-        );
+        let got = Chunks::at_120().told(&cx, 50, 1);
         assert_eq!(
             got.position.beat.get(),
             first.transport_at(at(14, 64)).beat().get()
@@ -930,14 +843,7 @@ mod tests {
             TransportPosition::new(true, Bpm::of(120.0), Beat::new(3.5), None),
             TransportChanges::NONE,
         );
-        let out = info_at(
-            &cx(&e),
-            at(0, 64),
-            0,
-            &mut ProjectTime::default(),
-            None,
-            &meter,
-        );
+        let out = Chunks::new(constant(120.0), Some(meter)).told(&cx(&e), 0, 1);
 
         assert_eq!(out.timing.signature, seven_eight);
         assert_eq!(out.bar.number, BarNumber::new(2));
@@ -959,19 +865,8 @@ mod tests {
     /// beat, over `map`: the transport's own tempo is 120 in every test
     /// below, so any other figure came from the map.
     fn told(map: &TempoMap, t: TransportPosition, chunk: usize) -> TransportInfo {
-        let e = env(0, 64, t, TransportChanges::NONE);
-        from_cx(
-            &cx(&e),
-            at(0, 64),
-            chunk,
-            0,
-            &mut ProjectTime::default(),
-            None,
-            &mut ProjectMaps {
-                meter: &MeterMap::default(),
-                tempo: &mut map.view(SR),
-            },
-        )
+        let e = env(0, chunk, t, TransportChanges::NONE);
+        Chunks::new(map.clone(), None).told(&cx(&e), 0, chunk)
     }
 
     fn rolling(beat: f64) -> TransportPosition {
@@ -1245,18 +1140,14 @@ mod tests {
 
     /// Project time read at each of `offsets` of each block, in order, the
     /// steady counter at the frame: `(frame, samples)`.
-    fn read(
-        project: &mut ProjectTime,
-        blocks: &[Env],
-        offsets: &[usize],
-    ) -> Vec<(i64, Option<i64>)> {
-        let meter = MeterMap::default();
+    fn read(chunks: &mut Chunks, blocks: &[Env], offsets: &[usize]) -> Vec<(i64, Option<i64>)> {
         let mut got = Vec::new();
         for e in blocks {
             let len = e.block_len.get();
+            chunks.render_to(e.frame.get());
             for &i in offsets.iter().filter(|&&i| i < len) {
                 let frame = e.frame.get() as i64 + i as i64;
-                let info = info_at(&cx(e), at(i, len), frame, project, None, &meter);
+                let info = chunks.told(&cx(e), i, 1);
                 got.push((frame, info.position.samples));
             }
         }
@@ -1265,7 +1156,7 @@ mod tests {
 
     /// Project time read at each block's first frame.
     fn read_firsts(blocks: &[Env]) -> Vec<Option<i64>> {
-        read(&mut ProjectTime::default(), blocks, &[0])
+        read(&mut Chunks::at_120(), blocks, &[0])
             .into_iter()
             .map(|(_, s)| s)
             .collect()
@@ -1293,19 +1184,18 @@ mod tests {
     /// jump back to 2 380 197.
     #[test]
     fn project_time_rolls_through_a_tempo_change() {
-        let meter = MeterMap::default();
         let (first, mut h) = after_a_tempo_change();
         let second = h.block(64, &[]);
-        let mut project = ProjectTime::default();
-        let mut steady = SteadyTime::default();
+        let mut chunks = Chunks::at_120();
         for e in [first, second] {
+            chunks.render_to(e.frame.get());
             for i in 0..64 {
-                let got = info_at(&cx(&e), at(i, 64), steady.at(i), &mut project, None, &meter);
-                let want = 2_400_000 + steady.at(i);
-                assert_eq!(got.position.samples, Some(want), "frame {}", steady.at(i));
+                let got = chunks.told(&cx(&e), i, 1);
+                let frame = e.frame.get() as i64 + i as i64;
+                let want = 2_400_000 + frame;
+                assert_eq!(got.position.samples, Some(want), "frame {frame}");
                 assert_eq!(got.position.seconds.get(), want as f64 / 48_000.0);
             }
-            steady.advance(64);
         }
     }
 
@@ -1327,7 +1217,7 @@ mod tests {
                 (40, Cmd::Seek(16.0)),
             ],
         );
-        let mut project = ProjectTime::default();
+        let mut project = Chunks::at_120();
         let all: Vec<usize> = (0..64).collect();
         let samples: Vec<_> = read(&mut project, &[first], &all)
             .into_iter()
@@ -1349,7 +1239,7 @@ mod tests {
         assert_eq!(read(&mut project, &[stopped], &[0]), [(64, Some(96_000))]);
         // Started where it stood (beat 3, now at 60 BPM): it continues the
         // held 96 000, not the beat's 144 000 at the new tempo.
-        let (mut there, mut held) = (h.clone(), project);
+        let (mut there, mut held) = (h.clone(), project.fork());
         let resumed = there.block(64, &[(0, Cmd::Tempo(60.0)), (0, Cmd::Play)]);
         assert_eq!(read(&mut held, &[resumed], &[0]), [(128, Some(96_000))]);
         // Started at beat 5 at 60 BPM instead (somewhere other than where it
@@ -1381,7 +1271,7 @@ mod tests {
             // where it stood 8 frames in.
             h.block(64, &[(4, Cmd::Tempo(90.0)), (8, Cmd::Play)]),
         ];
-        let got = read(&mut ProjectTime::default(), &blocks, &[0, 16, 32, 48]);
+        let got = read(&mut Chunks::at_120(), &blocks, &[0, 16, 32, 48]);
         let seat = 50.0 * 60.0 / 121.0 * 48_000.0; // 1 190 082.64
         let want: Vec<(i64, Option<i64>)> = [
             // Playing through the tempo change: rolls.
@@ -1721,7 +1611,6 @@ mod tests {
     /// 48 kHz are 1 ms.
     #[test]
     fn the_host_clock_is_the_blocks_reading_at_the_chunks_frame() {
-        let meter = MeterMap::default();
         let e = env(
             0,
             64,
@@ -1729,33 +1618,13 @@ mod tests {
             TransportChanges::NONE,
         );
         let block_ns = Some(5_000_000_000);
-        let first = info_at(
-            &cx(&e),
-            at(0, 64),
-            0,
-            &mut ProjectTime::default(),
-            block_ns,
-            &meter,
-        );
-        assert_eq!(first.system_time_ns, Some(5_000_000_000));
-        let later = info_at(
-            &cx(&e),
-            at(48, 64),
-            0,
-            &mut ProjectTime::default(),
-            block_ns,
-            &meter,
-        );
-        assert_eq!(later.system_time_ns, Some(5_001_000_000));
-        let offline = info_at(
-            &cx(&e),
-            at(48, 64),
-            0,
-            &mut ProjectTime::default(),
-            None,
-            &meter,
-        );
-        assert_eq!(offline.system_time_ns, None);
+        let ns_at = |i: usize, block_ns: Option<i64>| {
+            Snapshot::at(&cx(&e), at(i, 64), 0, &mut ProjectTime::default(), block_ns)
+                .system_time_ns
+        };
+        assert_eq!(ns_at(0, block_ns), Some(5_000_000_000));
+        assert_eq!(ns_at(48, block_ns), Some(5_001_000_000));
+        assert_eq!(ns_at(48, None), None);
 
         // The OS's monotonic clock: `Instant` reads the same clock on
         // every platform (`CLOCK_MONOTONIC`, `CLOCK_UPTIME_RAW`, QPC), so

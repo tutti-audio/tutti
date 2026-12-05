@@ -17,6 +17,10 @@ use crate::{SvfFilterConfig, SvfFilterNode, SvfType, VbapPannerConfig, VbapPanne
 /// # Errors
 ///
 /// [`SpeakerGeometryError`] for a bed with no speakers to pan between ([`Bed::Mono`]).
+///
+/// # Panics
+///
+/// If a bearing is not finite.
 pub fn vbap_mix(
     g: &mut GraphBuilder,
     bed: Bed,
@@ -26,7 +30,7 @@ pub fn vbap_mix(
     for &(source, azimuth) in sources {
         let panner = VbapPannerNode::from(config.clone());
         let (pan, params) = g.add_with_controls(panner);
-        params.set(UnitParam::Azimuth, azimuth.get());
+        assert_eq!(params.set(UnitParam::Azimuth, azimuth.get()), Ok(()));
         g.connect(source, 0, pan, 0).connect(source, 1, pan, 1);
         for c in 0..bed.width().count() as usize {
             g.connect_output(pan, c, c);

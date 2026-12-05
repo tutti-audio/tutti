@@ -45,15 +45,17 @@ fn a_tap_on_an_end_reads_its_nodes_output() {
     let mut s = session();
     let mut tap = s
         .open_tap(&[Mention::new("src").output(0)], raw(64))
-        .expect("declared");
+        .expect("declared")
+        .into_reader();
     let _ = s.update();
     let mut out = [0.0f32];
     for _ in 0..3 {
         s.render(&mut InterleavedMut::one_frame(&mut out).unwrap());
     }
     let mut got = [f32::NAN; 8];
+    let layout = tap.layout();
     assert_eq!(
-        tap.pop_into(InterleavedMut::new(&mut got, tap.layout()).unwrap())
+        tap.pop_into(InterleavedMut::new(&mut got, layout).unwrap())
             .unwrap(),
         Samples::new(3)
     );

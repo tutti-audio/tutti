@@ -57,11 +57,17 @@ fn compressor_fed_threshold_and_moving_cells_are_allocation_free() {
     }
     for b in 0..256 {
         let k = (b % 40) as f32;
-        assert!(set.set(UnitParam::Ratio, f64::from(2.0 + 0.2 * k)));
-        assert!(set.set(UnitParam::Attack, f64::from(0.0005 + 0.0002 * k)));
-        assert!(set.set(UnitParam::Release, f64::from(0.01 + 0.005 * k)));
-        assert!(set.set(UnitParam::Knee, f64::from(0.3 * k)));
-        assert!(set.set(UnitParam::GainDb, f64::from(k - 20.0)));
+        assert_eq!(set.set(UnitParam::Ratio, f64::from(2.0 + 0.2 * k)), Ok(()));
+        assert_eq!(
+            set.set(UnitParam::Attack, f64::from(0.0005 + 0.0002 * k)),
+            Ok(())
+        );
+        assert_eq!(
+            set.set(UnitParam::Release, f64::from(0.01 + 0.005 * k)),
+            Ok(())
+        );
+        assert_eq!(set.set(UnitParam::Knee, f64::from(0.3 * k)), Ok(()));
+        assert_eq!(set.set(UnitParam::GainDb, f64::from(k - 20.0)), Ok(()));
         node.block();
     }
 }
@@ -178,10 +184,11 @@ fn brickwall_limiter_moving_cell_and_hostile_signal_are_allocation_free() {
     node.block();
     for b in 0..256 {
         let db = -20.0 + (b % 40) as f32 * 0.5;
-        assert!(set.set(
+        tutti_nodes::testing::write_cell(
+            &set,
             UnitParam::Ceiling,
-            if b % 7 == 0 { f64::NAN } else { f64::from(db) }
-        ));
+            if b % 7 == 0 { f64::NAN } else { f64::from(db) },
+        );
         node.block();
     }
 }
@@ -363,7 +370,10 @@ pub(crate) fn sweep<N: tutti_graph::Node + tutti_graph::ParamNode>(
                             1 => true,
                             _ => b % 2 == 1,
                         };
-                        set.set(addr, if high { f64::from(hi) } else { f64::from(lo) });
+                        // The corner is written into the row's cell: `ParamSet::set`
+                        // refuses a non-finite value, a cell can still hold one.
+                        let value = if high { f64::from(hi) } else { f64::from(lo) };
+                        tutti_nodes::testing::write_cell(&set, addr, value);
                     }
                     if b == blocks * 90 / 100 || b == blocks * 99 / 100 {
                         assert_no_alloc::assert_no_alloc(|| d.node.reset());
@@ -681,7 +691,7 @@ fn the_brickwall_corners_are_allocation_free_finite_and_under_the_ceiling() {
 
 /// A multiband's band cells and crossovers at their two ends: each of four bands' threshold,
 /// knee, ratio, times, makeup and both toggles, then three crossovers at the ends in
-/// `cutoffs`. A node of fewer bands answers to the first of them.
+/// `cutoffs`. A node of fewer bands has the first of them.
 const fn multiband_cells(cutoffs: [(f32, f32); 3]) -> [(tutti_units::UnitAddr, f32, f32); 35] {
     use tutti_units::UnitAddr;
     use tutti_units::UnitParam::{
@@ -777,6 +787,30 @@ fn the_multiband_corners_are_allocation_free_and_finite() {
     for bands in 2..=4 {
         for width in [1u16, 2, 6] {
             for corners in [&MOVING, &HOSTILE, &CLAMPED, &HUGE_KNEE] {
+                // Only the rows the node has: band `b` below `bands`, crossover `c`
+                // below `bands - 1`.
+                let cells: Vec<_> = corners
+                    .cells
+                    .iter()
+                    .copied()
+                    .filter(|(a, ..)| {
+                        let have = if a.param == tutti_units::UnitParam::Cutoff {
+                            bands - 1
+                        } else {
+                            bands
+                        };
+                        a.index < have
+                    })
+                    .collect();
+                // `Corners` holds `&'static` rows (the shared tables are statics), so the
+                // filtered rows are leaked for the test process's life.
+                let corners = Corners {
+                    cells: Vec::leak(cells),
+                    signals: corners.signals,
+                    signal_values: corners.signal_values,
+                    bound: corners.bound,
+                    frames: corners.frames,
+                };
                 sweep(
                     || {
                         MultibandCompressorNode::<f32>::from(MultibandCompressorConfig::new(
@@ -784,7 +818,7 @@ fn the_multiband_corners_are_allocation_free_and_finite() {
                             MultibandBands::new(bands).unwrap(),
                         ))
                     },
-                    corners,
+                    &corners,
                     1.5,
                     None,
                 );

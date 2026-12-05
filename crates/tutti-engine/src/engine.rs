@@ -3108,10 +3108,9 @@ mod tests {
     fn feed(ed: &mut Editor, width: usize, channel: usize) {
         use tutti_graph::{NodeKey, OutputPort, PortSource};
         let dc = PortSource::Node(OutputPort::new(NodeKey(1), 0));
-        ed.wire_declared_outputs(
-            (0..width).map(|c| if c == channel { dc } else { PortSource::Zero }),
-        )
-        .unwrap();
+        tutti_graph::testing::declare_outputs(ed, ChannelLayout::clamped(width));
+        ed.wire_outputs((0..width).map(|c| (c == channel).then_some(dc)))
+            .unwrap();
     }
 
     /// The smootherstep `s(x) = x³ (6x² − 15x + 10)` the equal-amplitude
@@ -3750,7 +3749,7 @@ mod tests {
             )
             .unwrap();
         ed.declare_main_output(ed.spec().main_output, id).unwrap();
-        ed.wire_declared_outputs([count, PortSource::Zero]).unwrap();
+        ed.wire_outputs([Some(count), None]).unwrap();
         ed.commit().expect("commits");
         assert_eq!(
             ed.base().map(|p| p.total_latency().samples()),

@@ -344,9 +344,12 @@ mod tests {
                 .drive(Drive::new(1.0)),
         );
         let set = n.param_set();
-        assert!(set.set(UnitParam::Drive, 5.0));
+        assert_eq!(set.set(UnitParam::Drive, 5.0), Ok(()));
         assert_eq!(set.get(UnitParam::Drive), Some(5.0));
-        assert!(!set.set(UnitParam::Cutoff, 1000.0));
+        assert_eq!(
+            set.set(UnitParam::Cutoff, 1000.0),
+            Err(tutti_graph::SetError::NoSuchParam(UnitParam::Cutoff.into()))
+        );
     }
 
     /// A drive fed a step shapes every channel of a wide node from the step's own frame:
@@ -382,7 +385,7 @@ mod tests {
             )
         };
         let change = |n: &DistortionNode<f32>| {
-            assert!(n.param_set().set(UnitParam::Drive, 3.0));
+            assert_eq!(n.param_set().set(UnitParam::Drive, 3.0), Ok(()));
         };
         let before = vec![0.2f32; 64];
         let after = vec![0.2f32; 600];
@@ -404,7 +407,7 @@ mod tests {
         let mut n = hard_clip(1, 2.0);
         let x = vec![0.25f32; 64];
         for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
-            assert!(n.param_set().set(UnitParam::Drive, f64::from(bad)));
+            crate::testing::write_cell(&n.param_set(), UnitParam::Drive, f64::from(bad));
             let out = drive_block(&mut n, &[&x]);
             assert!(out[0].iter().all(|&y| y == 0.5), "written {bad}");
             let fed = vec![bad; 64];
@@ -425,7 +428,7 @@ mod tests {
         let x = vec![0.2f32; 64];
         drive_block(&mut n, &[&x]);
         Node::reset(&mut n);
-        assert!(n.param_set().set(UnitParam::Drive, 3.0));
+        assert_eq!(n.param_set().set(UnitParam::Drive, 3.0), Ok(()));
         let out = drive_block(&mut n, &[&x]);
         assert_eq!(out[0][0], 0.2 * 3.0);
         assert!(out[0].iter().all(|&y| y == 0.2 * 3.0));
@@ -438,7 +441,7 @@ mod tests {
         let mut n = hard_clip(1, 1.0);
         let x = vec![0.2f32; 64];
         drive_block(&mut n, &[&x]);
-        assert!(n.param_set().set(UnitParam::Drive, 3.0));
+        assert_eq!(n.param_set().set(UnitParam::Drive, 3.0), Ok(()));
         let mid = drive_block(&mut n, &[&x[..10]]);
         assert!(mid[0][9] < 0.2 * 3.0, "still ramping");
         Node::reset(&mut n);

@@ -34,9 +34,9 @@
 //! and `tests.rs` files; `check-no-std` refuses `alloc` but not
 //! `core::sync::atomic`).
 //!
-//! A rule the layers already state is not stated twice: `tutti-units`,
-//! `tutti-plugin-ipc-ffi` and every other layer-0 crate depend on no workspace
-//! crate because nothing sits below layer 0.
+//! A rule the layers already state is not stated twice: the layer-0 crates
+//! (`tutti-platform`, `tutti-derive`) depend on no workspace crate because
+//! nothing sits below layer 0.
 
 use super::lex::{blank, ident_at, is_test_file, line_of, skipped, test_ranges};
 use super::toml::{Kind, Toml, strings};
@@ -50,7 +50,7 @@ const DATA_DIRS: &[&str] = &["testing/conformance"];
 /// Lowest first. A normal or build dependency must land in a strictly lower layer.
 pub(super) const LAYERS: &[&[&str]] = &[
     &["tutti-platform", "tutti-derive"],
-    &["tutti-units", "tutti-plugin-ipc-ffi"],
+    &["tutti-units"],
     &["tutti-music", "tutti-buffers"],
     &["tutti-ump", "tutti-tempo"],
     &[
@@ -65,6 +65,7 @@ pub(super) const LAYERS: &[&[&str]] = &[
     &["tutti-rt", "tutti-midi-device"],
     &[
         "tutti-midi-network",
+        "tutti-plugin-ipc-ffi",
         "tutti-graph",
         "tutti-dsp",
         "tutti-modulation",
@@ -235,6 +236,7 @@ const ONLY: &[(&str, &[&str])] = &[
         "tutti-plugin-host",
         &[
             "tutti-plugin-types",
+            "tutti-plugin-ipc",
             "tutti-buffers",
             "tutti-graph",
             "tutti-timeline",
@@ -319,8 +321,17 @@ const ONLY: &[(&str, &[&str])] = &[
             "tutti-curve",
             "tutti-tempo",
             "tutti-platform",
+            "tutti-derive",
         ],
     ),
+];
+
+/// The format hosts: each serves one plugin format and names no hosting.
+const FORMAT_HOSTS: &[&str] = &[
+    "tutti-clap-host",
+    "tutti-vst3-host",
+    "tutti-vst2-host",
+    "tutti-au-host",
 ];
 
 const CODEC_LIBS: &[&str] = &["symphonia", "flacenc", "aifc"];
@@ -792,14 +803,10 @@ pub(super) fn check(tree: &dyn Tree) -> Report {
     // The process edge knows the wire's vocabulary and no plugin format, and no
     // format host knows it: a format is served through it, never built on it.
     if by_name.contains_key("tutti-plugin-ipc") {
-        for p in &pkgs {
-            if p.name.starts_with("tutti-")
-                && p.name.ends_with("-host")
-                && deps_of(&p.name, &all).contains("tutti-plugin-ipc")
-            {
+        for host in FORMAT_HOSTS.iter().filter(|h| by_name.contains_key(*h)) {
+            if deps_of(host, &all).contains("tutti-plugin-ipc") {
                 bad.push(format!(
-                    "{} depends on tutti-plugin-ipc; a format host knows no hosting",
-                    p.name
+                    "{host} depends on tutti-plugin-ipc; a format host knows no hosting"
                 ));
             }
         }
@@ -1542,15 +1549,35 @@ mod tests {
                 .any(|l| { l.contains("tutti-graph depends on tutti-session; only tutti does") })
         );
         let _ = r;
+        for host in FORMAT_HOSTS {
+            let mut v = base();
+            v.retain(|m| m.1 != *host);
+            v.push(("crates/tutti-plugin-ipc", "tutti-plugin-ipc", ""));
+            v.push((
+                "crates/format-host",
+                host,
+                "[dev-dependencies]\ntutti-plugin-ipc = { path = \"x\" }\n",
+            ));
+            assert!(
+                run(&v).findings.iter().any(|l| l.contains(&format!(
+                    "{host} depends on tutti-plugin-ipc; a format host knows no hosting"
+                ))),
+                "{host}"
+            );
+        }
         let mut v = base();
         v.push(("crates/tutti-plugin-ipc", "tutti-plugin-ipc", ""));
         v.push((
-            "crates/tutti-clap-host",
-            "tutti-clap-host",
-            "[dev-dependencies]\ntutti-plugin-ipc = { path = \"x\" }\n",
+            "crates/tutti-plugin-host",
+            "tutti-plugin-host",
+            "[dependencies]\ntutti-plugin-ipc = { path = \"x\" }\n",
         ));
-        assert!(run(&v).findings.iter().any(|l| l.contains(
-            "tutti-clap-host depends on tutti-plugin-ipc; a format host knows no hosting"
-        )));
+        assert!(
+            !run(&v)
+                .findings
+                .iter()
+                .any(|l| l.contains("a format host knows no hosting")),
+            "the hosting handle is no format host"
+        );
     }
 }

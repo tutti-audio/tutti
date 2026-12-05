@@ -227,8 +227,8 @@
 //!         editor.spec().main_output_id.next(),
 //!     )
 //!     .expect("a new id declares anything");
-//! editor.wire_outputs([out(0), out(1)]).expect("the ports exist");
-//! let mut tap = editor.open_tap(TapId::of(1), vec![out(0), out(1)], TapOptions::new(Samples::new(256))).expect("the ports exist");
+//! editor.wire_outputs([Some(out(0)), Some(out(1))]).expect("the ports exist");
+//! let mut tap = editor.open_tap(TapId::of(1), vec![Some(out(0)), Some(out(1))], TapOptions::new(Samples::new(256))).expect("the ports exist").into_reader();
 //! editor.commit().expect("compiles");
 //! executor.apply_pending();
 //! editor.collect();

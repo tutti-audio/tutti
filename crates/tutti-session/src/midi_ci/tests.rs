@@ -2,7 +2,7 @@
 
 use tutti_midi_ci::{
     BodyLimit, NakStatus, PaginationFault, PeOutcome, PeReply, PeRequestId, PeResponse, PeSignal,
-    PeStatus, PeTerminator, PeUnreadable, ResourceFailure,
+    PeStatus, PeTerminator, PeUnreadable, ProfileState, ResourceFailure, StatusMessage,
 };
 
 use std::sync::Arc;
@@ -17,8 +17,9 @@ use tutti_midi_hardware::{PeerId, PropertyCall};
 use tutti_ump::MidiGroup;
 
 use super::{
-    PeFailure, PeerError, PeerReply, Pending, PortLink, PropertySlot, Shut, Slot, SwitchProfile,
+    PeFailure, PeerError, PeerReply, Pending, PortLink, PropertySlot, Shut, Slot, SwitchRefusal,
 };
+use crate::Subscription;
 use crate::peer::ResourceIds;
 
 fn failed(status: PeStatus) -> ResourceFailure {
@@ -279,9 +280,9 @@ fn a_request_on_a_gone_port_ends_by_why_it_is_gone() {
 /// The futures an app awaits can move to another thread and outlive the call.
 const _: fn() = || {
     fn is_send<T: Send + 'static>() {}
-    is_send::<SwitchProfile>();
-    is_send::<crate::RequestReport>();
-    is_send::<crate::GetProperty>();
-    is_send::<crate::SetProperty>();
-    is_send::<crate::Subscribe>();
+    is_send::<PeerReply<ProfileState, SwitchRefusal>>();
+    is_send::<PeerReply<(), StatusMessage<NakStatus>>>();
+    is_send::<PeerReply<PeData>>();
+    is_send::<PeerReply<PeStatus>>();
+    is_send::<PeerReply<Subscription>>();
 };

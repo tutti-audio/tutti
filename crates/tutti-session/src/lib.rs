@@ -1,5 +1,5 @@
 #![doc = include_str!("../README.md")]
-//! The tutti engine's API layer (design 015): the cross-crate composition.
+//! The tutti engine's API layer: the cross-crate composition.
 //!
 //! A [`Session`] is a [`Graph`] (a `tutti-graph` editor, the nodes inserted
 //! through it, their event feeds), its transport, and the engine side it
@@ -259,9 +259,9 @@ pub use loaded::LoadError;
 pub use midi::{Midi, MidiRouteRule, Stamping};
 #[cfg(feature = "midi-hardware")]
 pub use midi_ci::{
-    ChannelProfile, GetProperty, ListedPeer, ListedProfile, ListedResource, PeFailure, ProfilePeer,
-    ReportPeer, RequestReport, ResourcePeer, RestorePeerState, SavePeerState, SetProperty,
-    Subscribe, Subscription, SubscriptionCause, SwitchProfile, SwitchRefusal, WholeProfile,
+    ChannelProfile, ListedPeer, ListedProfile, ListedResource, PeFailure, PeerReply, ProfilePeer,
+    ReportPeer, ResourcePeer, RestorePeerState, SavePeerState, Subscription, SubscriptionCause,
+    SwitchRefusal, WholeProfile,
 };
 #[cfg(feature = "midi")]
 pub use midi_follow::{

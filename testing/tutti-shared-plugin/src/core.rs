@@ -131,7 +131,7 @@
 //!
 //! # Notice
 //!
-//! The third byte of the mode word (`mode | editor << 8 | notice << 16`) is the
+//! The low nibble of the third byte of the mode word (`mode | editor << 8 | notice << 16`) is the
 //! notice behaviour: `NOTICE_NONE`, or `NOTICE_ON_LOAD`, which makes every
 //! shell but the AU tell the host something on every state load, so a host's
 //! read of what a plugin asked for has a witness in either state: CLAP a
@@ -153,11 +153,23 @@
 //! or `params.flush` after the load, since CLAP has no other way for a plugin
 //! to say it. The plugin's own `aux` does not move: the report is the witness.
 //!
+//! # Controller tables
+//!
+//! The high nibble of the third byte (`notice | table << 4`, bits 20 to 23 of the
+//! mode word) selects which of the two controller tables, [`MIDI_TABLES`], the
+//! VST3 shells and the AU declare: 0 (the default) is CC 74 driving `level`, 1 is
+//! CC 71 driving `aux`. A state load that changes the selection tells the host
+//! the table changed ([`Core::take_table_change`]): VST3 `restartComponent` with
+//! `kMidiCCAssignmentChanged` through the host's component handler, the AU its
+//! listeners of `kAudioUnitProperty_AllParameterMIDIMappings`. No other state load
+//! does; CLAP and VST2 declare no table and keep the number only.
+//!
 //! # VST3 controllers and flushes
 //!
 //! Only the VST3 shells do these, and both cores must (one spec):
 //!
-//! - **`IMidiMapping`**, event bus 0, channel 0: controller 74 drives `level`;
+//! - **`IMidiMapping`**, event bus 0, channel 0: the selected controller table
+//!   (above; by default controller 74 drives `level`);
 //!   every other (bus, channel, controller) is unmapped (`kResultFalse`). The
 //!   mapped controller reaches the plugin as a parameter point, the unmapped
 //!   ones are not heard (VST3 has no event for them).
@@ -375,6 +387,9 @@ pub const NOTICE_GESTURE_ON_LOAD: u32 = 2;
 pub const GESTURE_VALUES: [f64; 2] = [0.375, 0.625];
 /// Number of notice behaviours.
 pub const NOTICES: u32 = 3;
+/// The controller tables a state selects between (core, "Controller tables"), each
+/// the one `(controller, parameter)` the plugin maps on event bus 0, channel 0.
+pub const MIDI_TABLES: [(u8, u32); 2] = [(74, LEVEL), (71, AUX)];
 /// Latency of the Delay mode, in frames.
 pub const LATENCY: u32 = 137;
 /// Reported tail, in frames, by default ([`TAIL_DEFAULT`]).
@@ -644,6 +659,8 @@ pub struct Core {
     editor: AtomicU32,
     lines: AtomicU32,
     notice: AtomicU32,
+    table: AtomicU32,
+    table_changed: AtomicU32,
     tail: AtomicU32,
     rings: AtomicU32,
     gesture_due: AtomicU32,
@@ -783,6 +800,8 @@ impl Core {
             editor: z(),
             lines: z(),
             notice: z(),
+            table: z(),
+            table_changed: z(),
             tail: z(),
             rings: z(),
             gesture_due: z(),
@@ -834,6 +853,18 @@ impl Core {
     /// The notice behaviour a state load selected (`NOTICE_*`).
     pub fn notice(&self) -> u32 {
         self.notice.load(Relaxed)
+    }
+
+    /// The controller table the state selected: its one `(controller, parameter)`
+    /// (`MIDI_TABLES`).
+    pub fn midi_table(&self) -> (u8, u32) {
+        MIDI_TABLES[self.table.load(Relaxed) as usize]
+    }
+
+    /// Whether a state load changed the selected controller table since the last
+    /// call; takes the change, so one change is one notice to the host.
+    pub fn take_table_change(&self) -> bool {
+        self.table_changed.swap(0, Relaxed) != 0
     }
 
     /// Whether a state load selected [`NOTICE_GESTURE_ON_LOAD`] and its gesture
@@ -1310,6 +1341,7 @@ impl Core {
             | self.editor.load(Relaxed) << 8
             | self.lines.load(Relaxed) << 12
             | self.notice.load(Relaxed) << 16
+            | self.table.load(Relaxed) << 20
             | (self.tail.load(Relaxed) | self.rings.load(Relaxed) << 4) << 24;
         b.extend_from_slice(&word.to_le_bytes());
         b.extend_from_slice(&self.level.load(Relaxed).to_le_bytes());
@@ -1372,11 +1404,12 @@ impl Core {
         if word(0) != MAGIC {
             return Err(BadState);
         }
-        let (mode, editor, lines, notice, tail, rings, fault) = (
+        let (mode, editor, lines, notice, table, tail, rings, fault) = (
             word(4) & 0xF,
             (word(4) >> 8) & 0xF,
             (word(4) >> 12) & 0xF,
-            (word(4) >> 16) & 0xFF,
+            (word(4) >> 16) & 0xF,
+            (word(4) >> 20) & 0xF,
             (word(4) >> 24) & 0xF,
             word(4) >> 28,
             (word(4) >> 4) & 0xF,
@@ -1385,6 +1418,7 @@ impl Core {
         if mode >= MODES
             || editor >= EDITORS
             || notice >= NOTICES
+            || table as usize >= MIDI_TABLES.len()
             || tail >= TAILS
             || rings >= RINGS
             || fault >= FAULTS
@@ -1397,6 +1431,9 @@ impl Core {
         self.editor.store(editor, Relaxed);
         self.lines.store(lines, Relaxed);
         self.notice.store(notice, Relaxed);
+        if self.table.swap(table, Relaxed) != table {
+            self.table_changed.store(1, Relaxed);
+        }
         self.tail.store(tail, Relaxed);
         self.rings.store(rings, Relaxed);
         self.fault.store(fault, Relaxed);
@@ -1509,6 +1546,27 @@ mod tests {
             &(2 | EDITOR_TIDY << 8 | NOTICE_ON_LOAD << 16).to_le_bytes()
         );
         blob[4..8].copy_from_slice(&(NOTICES << 16).to_le_bytes());
+        assert!(core.load(&blob).is_err());
+    }
+
+    #[test]
+    fn the_table_nibble_round_trips_beside_the_notice_and_a_change_is_taken_once() {
+        let core = Core::new();
+        let mut blob = core.save();
+        assert_eq!(core.midi_table(), MIDI_TABLES[0]);
+        blob[4..8].copy_from_slice(&(2 | NOTICE_ON_LOAD << 16 | 1 << 20).to_le_bytes());
+        core.load(&blob).unwrap();
+        assert_eq!(core.midi_table(), MIDI_TABLES[1]);
+        assert_eq!(core.notice(), NOTICE_ON_LOAD);
+        assert_eq!(
+            &core.save()[4..8],
+            &(2 | NOTICE_ON_LOAD << 16 | 1 << 20).to_le_bytes()
+        );
+        assert!(core.take_table_change());
+        assert!(!core.take_table_change());
+        core.load(&blob).unwrap();
+        assert!(!core.take_table_change(), "the same selection is no change");
+        blob[4..8].copy_from_slice(&(MIDI_TABLES.len() as u32 * 0x10_0000).to_le_bytes());
         assert!(core.load(&blob).is_err());
     }
 

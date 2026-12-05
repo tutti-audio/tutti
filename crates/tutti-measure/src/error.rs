@@ -509,43 +509,161 @@ impl From<tutti_dsp::ChannelWeightError> for MeterError {
 
 /// What a one-shot call gets of a meter's refusal: the variant the family names,
 /// or `Meter` for one it has no name for.
-macro_rules! from_meter_error {
-    ($family:ident { $($pattern:pat => $value:expr),* $(,)? }) => {
-        impl From<MeterError> for $family {
-            fn from(error: MeterError) -> Self {
-                match error {
-                    $($pattern => $value,)*
-                    other => Self::Meter(Box::new(other)),
-                }
-            }
+impl From<MeterError> for NoteError {
+    fn from(error: MeterError) -> Self {
+        match error {
+            MeterError::Note(e) => e,
+            MeterError::Pitch(e) => Self::Pitch(e),
+            MeterError::Framing(e) => Self::Framing(e),
+            MeterError::Nyquist(e) => Self::Pitch(PitchError::Nyquist(e)),
+            MeterError::TooManyFrames(e) => Self::TooManyFrames(e),
+            MeterError::NonFiniteInput => Self::NonFiniteInput,
+            other => Self::Meter(Box::new(other)),
         }
-    };
+    }
 }
 
-from_meter_error!(NoteError {
-    MeterError::Note(e) => e,
-    MeterError::Pitch(e) => Self::Pitch(e),
-    MeterError::Framing(e) => Self::Framing(e),
-    MeterError::Nyquist(e) => Self::Pitch(PitchError::Nyquist(e)),
-    MeterError::TooManyFrames(e) => Self::TooManyFrames(e),
-    MeterError::NonFiniteInput => Self::NonFiniteInput,
-});
+/// As [`NoteError`]: the named variants, else `Meter`.
+impl From<MeterError> for PitchError {
+    fn from(error: MeterError) -> Self {
+        match error {
+            MeterError::Pitch(e) => e,
+            MeterError::Nyquist(e) => Self::Nyquist(e),
+            MeterError::TooManyFrames(e) => Self::TooManyFrames(e),
+            MeterError::NonFiniteInput => Self::NonFiniteInput,
+            other => Self::Meter(Box::new(other)),
+        }
+    }
+}
 
-from_meter_error!(PitchError {
-    MeterError::Pitch(e) => e,
-    MeterError::Nyquist(e) => Self::Nyquist(e),
-    MeterError::TooManyFrames(e) => Self::TooManyFrames(e),
-    MeterError::NonFiniteInput => Self::NonFiniteInput,
-});
+/// As [`NoteError`]: the named variants, else `Meter`.
+impl From<MeterError> for TempoEstimateError {
+    fn from(error: MeterError) -> Self {
+        match error {
+            MeterError::Framing(e) => Self::Framing(e),
+            MeterError::TooManyFrames(e) => Self::TooManyFrames(e),
+            MeterError::NonFiniteInput => Self::NonFiniteInput,
+            other => Self::Meter(Box::new(other)),
+        }
+    }
+}
 
-from_meter_error!(TempoEstimateError {
-    MeterError::Framing(e) => Self::Framing(e),
-    MeterError::TooManyFrames(e) => Self::TooManyFrames(e),
-    MeterError::NonFiniteInput => Self::NonFiniteInput,
-});
+/// As [`NoteError`]: the named variants, else `Meter`.
+impl From<MeterError> for AlignError {
+    fn from(error: MeterError) -> Self {
+        match error {
+            MeterError::Nyquist(e) => Self::Nyquist(e),
+            MeterError::TooManyFrames(e) => Self::TooManyFrames(e),
+            MeterError::NonFiniteInput => Self::NonFiniteInput,
+            other => Self::Meter(Box::new(other)),
+        }
+    }
+}
 
-from_meter_error!(AlignError {
-    MeterError::Nyquist(e) => Self::Nyquist(e),
-    MeterError::TooManyFrames(e) => Self::TooManyFrames(e),
-    MeterError::NonFiniteInput => Self::NonFiniteInput,
-});
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn nyquist() -> AboveNyquist {
+        AboveNyquist {
+            freq: Hz::new(30_000.0),
+            nyquist: Hz::new(22_050.0),
+        }
+    }
+
+    fn frames() -> TooManyFrames {
+        TooManyFrames {
+            frames: FrameCount(2),
+            max: FrameCount(1),
+        }
+    }
+
+    /// A family names exactly the refusals its calls return, and every other
+    /// meter refusal arrives boxed in `Meter`.
+    #[test]
+    fn a_meter_refusal_is_named_by_the_family_that_returns_it_and_boxed_by_the_rest() {
+        let pitch = PitchError::NonFiniteInput;
+        let framing = FramingError::ZeroWindow;
+        let boxed = |e: MeterError| Box::new(e);
+
+        assert_eq!(
+            NoteError::from(MeterError::Note(NoteError::NoSignal)),
+            NoteError::NoSignal
+        );
+        assert_eq!(
+            NoteError::from(MeterError::Pitch(pitch.clone())),
+            NoteError::Pitch(pitch.clone())
+        );
+        assert_eq!(
+            NoteError::from(MeterError::Framing(framing.clone())),
+            NoteError::Framing(framing.clone())
+        );
+        assert_eq!(
+            NoteError::from(MeterError::Nyquist(nyquist())),
+            NoteError::Pitch(PitchError::Nyquist(nyquist()))
+        );
+        assert_eq!(
+            NoteError::from(MeterError::TooManyFrames(frames())),
+            NoteError::TooManyFrames(frames())
+        );
+        assert_eq!(
+            NoteError::from(MeterError::NonFiniteInput),
+            NoteError::NonFiniteInput
+        );
+        assert_eq!(
+            NoteError::from(MeterError::ZeroBlock),
+            NoteError::Meter(boxed(MeterError::ZeroBlock))
+        );
+
+        assert_eq!(PitchError::from(MeterError::Pitch(pitch.clone())), pitch);
+        assert_eq!(
+            PitchError::from(MeterError::Nyquist(nyquist())),
+            PitchError::Nyquist(nyquist())
+        );
+        assert_eq!(
+            PitchError::from(MeterError::TooManyFrames(frames())),
+            PitchError::TooManyFrames(frames())
+        );
+        assert_eq!(
+            PitchError::from(MeterError::NonFiniteInput),
+            PitchError::NonFiniteInput
+        );
+        let m = MeterError::Framing(framing.clone());
+        assert_eq!(PitchError::from(m.clone()), PitchError::Meter(boxed(m)));
+        let m = MeterError::Note(NoteError::NoSignal);
+        assert_eq!(PitchError::from(m.clone()), PitchError::Meter(boxed(m)));
+
+        assert_eq!(
+            TempoEstimateError::from(MeterError::Framing(framing.clone())),
+            TempoEstimateError::Framing(framing.clone())
+        );
+        assert_eq!(
+            TempoEstimateError::from(MeterError::TooManyFrames(frames())),
+            TempoEstimateError::TooManyFrames(frames())
+        );
+        assert_eq!(
+            TempoEstimateError::from(MeterError::NonFiniteInput),
+            TempoEstimateError::NonFiniteInput
+        );
+        let m = MeterError::Nyquist(nyquist());
+        assert_eq!(
+            TempoEstimateError::from(m.clone()),
+            TempoEstimateError::Meter(boxed(m))
+        );
+
+        assert_eq!(
+            AlignError::from(MeterError::Nyquist(nyquist())),
+            AlignError::Nyquist(nyquist())
+        );
+        assert_eq!(
+            AlignError::from(MeterError::TooManyFrames(frames())),
+            AlignError::TooManyFrames(frames())
+        );
+        assert_eq!(
+            AlignError::from(MeterError::NonFiniteInput),
+            AlignError::NonFiniteInput
+        );
+        let m = MeterError::Framing(framing);
+        assert_eq!(AlignError::from(m.clone()), AlignError::Meter(boxed(m)));
+    }
+}

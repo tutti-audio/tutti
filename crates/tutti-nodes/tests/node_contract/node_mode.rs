@@ -63,7 +63,7 @@ fn a_muted_strip_is_silence_and_un_muted_is_its_fader() {
     let (mut s, key, controls) = solo(BusStripNode::from(BusStripConfig::new(
         ChannelTopology::STEREO,
     )));
-    assert!(controls.set(UnitParam::Volume, 0.75));
+    assert_eq!(controls.set(UnitParam::Volume, 0.75), Ok(()));
     // No denormal: the node multiplies under flush-to-zero, this test does not.
     let mut x = input();
     x[declick_frames(RATE).get() + 11] = 0.5;

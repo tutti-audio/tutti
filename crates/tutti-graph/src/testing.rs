@@ -95,7 +95,8 @@ pub fn declare_spec_outputs(spec: &mut crate::GraphSpec) {
 pub trait WireDeclared {
     /// Declares the main output as wide as there are `sources`
     /// ([`declare_outputs`]) and wires channel `c` to the `c`th of them, as
-    /// [`Editor::wire_outputs`] does.
+    /// [`Editor::wire_outputs`] does. A silent channel is one declared and
+    /// left unwired ([`declare_outputs`]).
     ///
     /// # Errors
     ///
@@ -113,7 +114,7 @@ impl<F: Float> WireDeclared for Editor<F> {
     ) -> Result<(), crate::WireError> {
         let sources: Vec<_> = sources.into_iter().collect();
         declare_outputs(self, ChannelLayout::clamped(sources.len()));
-        self.wire_outputs(sources)
+        self.wire_outputs(sources.into_iter().map(Some))
     }
 }
 

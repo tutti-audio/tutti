@@ -25,7 +25,7 @@ fn run(
     let mut out = Vec::new();
     for i in 0..blocks {
         if let Some(distance) = set(i) {
-            controls.set(UnitParam::Distance, distance.get());
+            assert_eq!(controls.set(UnitParam::Distance, distance.get()), Ok(()));
         }
         {
             let mut input = rig.inputs_mut();

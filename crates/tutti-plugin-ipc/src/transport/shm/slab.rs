@@ -3,7 +3,7 @@
 //!
 //! Layout is **mono-planar** — one contiguous region per channel, addressed by
 //! index — not interleaved, because the plugin ABIs it feeds are deinterleaved
-//! and the memcpy must stay a straight per-channel copy with no transpose. It is
+//! and the copy must stay a straight per-channel one with no transpose. It is
 //! a transport, not an edge (`tutti_buffers`' `Source`/`Sink`).
 //!
 //! # Why shared memory
@@ -15,7 +15,8 @@
 //!
 //! Instead both processes `mmap` the *same* RAM-backed file (`/dev/shm`
 //! on Linux, a temp file elsewhere), so the kernel maps the same physical pages
-//! into both and transfer is a plain `memcpy`.
+//! into both and transfer is a copy of samples through relaxed atomic words of the
+//! sample's width.
 //!
 //! # Synchronization lives here, not above
 //!
@@ -35,7 +36,14 @@
 //!
 //! `read_*_into` still returns a copy count, but that count means only "how many
 //! samples I copied" — **it is not evidence that anyone wrote them**. The
-//! sequence number is. See `header.rs` for the Release/Acquire argument.
+//! sequence number is. See `header.rs` for the fences' argument.
+//!
+//! The soundness condition is the same cell at the same size on both sides: the
+//! peer touches the header (sequences and setup word at fixed atomic sizes) and the
+//! two rings (one atomic word per sample, each accessed whole and at the layout's
+//! width), and those regions are disjoint. Each ring is checked once against the
+//! mapping when the slab is made, and a copy addresses it by channel, so it is
+//! never a byte range.
 //!
 //! Samples stay raw `f32`/`f64`, not unit newtypes: this is a C-ABI / IPC
 //! boundary where the layout must be exactly the primitive's.
@@ -62,20 +70,22 @@
 //! both name the block asked for, with an acquire fence before the second. If
 //! either does not, the peer had not published that block or was rewriting the
 //! slot (a busy slot names no block) during the copy, and the
-//! read fills the destination with silence and returns 0. So a non-zero count
+//! read fills the destination with silence and returns 0; a refused read (a
+//! channel or a width the slab does not have) leaves silence too. So a non-zero count
 //! means "these are block `seq`'s samples", and torn audio cannot leak out.
 //!
 
 use crate::SlabLayout;
 use std::sync::Arc;
-use tutti_buffers::Float;
 use tutti_buffers::FloatWidth;
 use tutti_plugin_types::MAX_BLOCK_CHANNELS;
 use tutti_plugin_types::{BusChannels, ChannelLayout};
 use tutti_plugin_types::{IpcError, IpcResult, SlabAccessError, SlabLayoutError};
+use tutti_rt::{RingFloat, load_samples, store_samples};
 
 use tutti_plugin_ipc_ffi::{
-    Direction, MappingWriter, RING_SLOTS, SLAB_HEADER_BYTES, SharedMapping, SlabHandle, slot_for,
+    Direction, MappingWriter, RING_SLOTS, SLAB_HEADER_BYTES, SampleRegion, SampleWriter,
+    SharedMapping, SlabHandle, slot_for,
 };
 
 /// Shared mmap region: a `SlabHeader`, then a ring per direction.
@@ -86,6 +96,11 @@ use tutti_plugin_ipc_ffi::{
 pub struct AudioSlab {
     mapping: Arc<SharedMapping>,
     layout: SlabLayout,
+    /// The input ring's samples, checked against the mapping once, when the slab
+    /// is made.
+    input: SampleRegion,
+    /// The output ring's samples, checked the same way.
+    output: SampleRegion,
 }
 
 impl AudioSlab {
@@ -110,12 +125,9 @@ impl AudioSlab {
         let bytes = check_layout(&layout)?;
         // Sequenced before it returns: the peer gets the handle only after
         // this, and the header's magic is released last.
-        let (writer, handle) = MappingWriter::create(bytes).map_err(IpcError::from)?;
-        let slab = Self {
-            mapping: Arc::clone(writer.mapping()),
-            layout,
-        };
-        Ok((SlabWriter::new(slab, writer, Direction::Input), handle))
+        let (writer, handle) =
+            MappingWriter::create(bytes, layout.format).map_err(IpcError::from)?;
+        Ok((attach(writer, layout, Direction::Input), handle))
     }
 
     /// Opens an existing slab as a view, the server's end, validating its
@@ -135,12 +147,8 @@ impl AudioSlab {
         let bytes = check_layout(&layout)?;
         // Checks the length before the header, and the header before this
         // side trusts a byte.
-        let writer = MappingWriter::open(handle, bytes).map_err(IpcError::from)?;
-        let slab = Self {
-            mapping: Arc::clone(writer.mapping()),
-            layout,
-        };
-        Ok(SlabWriter::new(slab, writer, Direction::Output))
+        let writer = MappingWriter::open(handle, bytes, layout.format).map_err(IpcError::from)?;
+        Ok(attach(writer, layout, Direction::Output))
     }
 
     // ---- Accessors ----
@@ -160,7 +168,7 @@ impl AudioSlab {
 
     // ---- Per-block reads: the hot path ----
     //
-    // Each is a bounds check plus a `memcpy` out of the mapped region, between
+    // Each is a bounds check plus a relaxed atomic copy out of the mapped region, between
     // two sequence loads: no syscall, no allocation, safe on the audio thread.
     // Writing is `SlabWriter`'s.
 
@@ -174,7 +182,7 @@ impl AudioSlab {
     /// # Errors
     ///
     /// Returns an error if `channel` is out of range.
-    pub fn read_input_into<T: Float>(
+    pub fn read_input_into<T: RingFloat>(
         &self,
         seq: u64,
         channel: usize,
@@ -193,7 +201,7 @@ impl AudioSlab {
     /// # Errors
     ///
     /// Returns an error if `channel` is out of range.
-    pub fn read_output_into<T: Float>(
+    pub fn read_output_into<T: RingFloat>(
         &self,
         seq: u64,
         channel: usize,
@@ -237,18 +245,20 @@ impl AudioSlab {
 
     // ---- Internal helpers ----
 
-    /// Only [`SlabWriter`] calls this, with the mapping's one writer.
-    fn write_region<T: Float>(
+    /// Only [`SlabWriter`] calls this, with the direction's one writer. Every
+    /// refusal comes before the slot is marked busy, so a refused write leaves the
+    /// slot and `open` as they were.
+    fn write_region<T: RingFloat>(
         &self,
-        writer: &mut MappingWriter,
+        writer: &mut SampleWriter,
         open: &mut Option<u64>,
         direction: Direction,
         seq: u64,
         channel: usize,
         data: &[T],
     ) -> Result<(), SlabAccessError> {
-        self.check_width::<T>()?;
-        let offset = self.offset_of(direction, seq, channel)?;
+        let cells = writer.cells::<T>()?;
+        let at = self.index_of(direction, seq, channel)?;
         if data.len() > self.layout.samples_per_channel {
             return Err(SlabAccessError::Length);
         }
@@ -256,7 +266,7 @@ impl AudioSlab {
             self.mapping.header().begin(direction, slot_for(seq));
             *open = Some(seq);
         }
-        writer.write(offset, bytemuck::cast_slice(data));
+        store_samples(&cells[at..][..data.len()], data);
         Ok(())
     }
 
@@ -264,53 +274,58 @@ impl AudioSlab {
     /// the sequence that names `seq` and a `recheck`
     /// that still does. The writer marks a slot busy before it rewrites it, so
     /// a copy overtaken by a later block, whether the peer finished it or is
-    /// still mid-write, fails the recheck.
-    fn read_region<T: Float>(
+    /// still mid-write, fails the recheck. Every path that does not deliver the
+    /// block, a refusal included, leaves silence in `output`.
+    fn read_region<T: RingFloat>(
         &self,
         direction: Direction,
         seq: u64,
         channel: usize,
         output: &mut [T],
     ) -> Result<usize, SlabAccessError> {
-        self.check_width::<T>()?;
-        let offset = self.offset_of(direction, seq, channel)?;
+        let copied = self.copy_held(direction, seq, channel, output);
+        if !matches!(copied, Ok(Some(_))) {
+            output.fill(T::SILENCE);
+        }
+        copied.map(|copied| copied.unwrap_or(0))
+    }
+
+    /// The samples copied when the slot held `seq` through the copy, else `None`.
+    fn copy_held<T: RingFloat>(
+        &self,
+        direction: Direction,
+        seq: u64,
+        channel: usize,
+        output: &mut [T],
+    ) -> Result<Option<usize>, SlabAccessError> {
+        let cells = self.ring(direction).cells::<T>()?;
+        let at = self.index_of(direction, seq, channel)?;
         let copy_samples = self.layout.samples_per_channel.min(output.len());
         let slot = slot_for(seq);
         let header = self.mapping.header();
-        let held = seq != 0 && header.sequence(direction, slot) == seq;
-        if held {
-            self.mapping.read(
-                offset,
-                bytemuck::cast_slice_mut(&mut output[..copy_samples]),
-            );
+        if seq == 0 || header.sequence(direction, slot) != seq {
+            return Ok(None);
         }
-        if !held || !header.recheck(direction, slot, seq) {
-            output.fill(T::SILENCE);
-            return Ok(0);
-        }
-        Ok(copy_samples)
+        load_samples(&cells[at..][..copy_samples], &mut output[..copy_samples]);
+        Ok(header.recheck(direction, slot, seq).then_some(copy_samples))
     }
 
-    /// The sample type a caller names must be the width the slab was laid out
-    /// at: the layout's stride is in that width's bytes, so a wider type would
-    /// write past its channel and a narrower one would read the wrong samples.
-    fn check_width<T: Float>(&self) -> Result<(), SlabAccessError> {
-        if T::WIDTH != self.layout.format {
-            return Err(SlabAccessError::SampleWidth);
+    fn ring(&self, direction: Direction) -> &SampleRegion {
+        match direction {
+            Direction::Input => &self.input,
+            Direction::Output => &self.output,
         }
-        Ok(())
     }
 
-    /// Byte offset of one channel of one slot of one direction's ring.
+    /// The index of one channel of one slot in its direction's ring, in samples.
     ///
     /// Slot-major within each region, so a whole block's write stays
     /// sequential — one slot's channels are contiguous rather than strided
     /// across the ring.
     ///
-    /// Cannot overflow: the layout's whole size was computed with checked
-    /// arithmetic when the slab was mapped (`byte_size`), and this offset is
-    /// below it.
-    fn offset_of(
+    /// Inside the ring's region, whose length is the ring's sample count, so the
+    /// copy that follows (at most `samples_per_channel` samples) is in range.
+    fn index_of(
         &self,
         direction: Direction,
         seq: u64,
@@ -323,13 +338,45 @@ impl AudioSlab {
         if channel >= channels {
             return Err(SlabAccessError::Channel);
         }
-        let base = match direction {
-            Direction::Input => SLAB_HEADER_BYTES,
-            Direction::Output => SLAB_HEADER_BYTES + self.layout.input_region_bytes(),
-        };
-        let stride = self.layout.channel_bytes();
-        Ok(base + (slot_for(seq) * channels + channel) * stride)
+        Ok((slot_for(seq) * channels + channel) * self.layout.samples_per_channel)
     }
+}
+
+/// Cuts both rings of `layout` as sample regions of the mapping, and makes the
+/// `direction`'s one writer over its own.
+///
+/// The input ring starts right after the header and the output ring at
+/// [`SlabLayout::input_region_bytes`]; each is `slots x channels x samples` long.
+fn attach(writer: MappingWriter, layout: SlabLayout, direction: Direction) -> SlabWriter {
+    let mapping = Arc::clone(writer.mapping());
+    // `check_layout` sized the mapping to the header and both rings, in the
+    // layout's width (the mapping's), and the output ring starts at the input
+    // ring rounded up to `RING_ALIGN`, a multiple of both widths: each ring is on the
+    // sample grid and inside the data region, so no cut is refused.
+    let cut = "the layout's rings lie inside the mapping `check_layout` sized, on its sample grid";
+    let ring = |direction: Direction| {
+        let (start, channels) = match direction {
+            Direction::Input => (SLAB_HEADER_BYTES, layout.input_channels()),
+            Direction::Output => (
+                SLAB_HEADER_BYTES + layout.input_region_bytes(),
+                layout.output_channels(),
+            ),
+        };
+        (
+            start,
+            layout.slots as usize * channels * layout.samples_per_channel,
+        )
+    };
+    let (input, output) = (ring(Direction::Input), ring(Direction::Output));
+    let (start, len) = ring(direction);
+    let slab = AudioSlab {
+        input: mapping.region(input.0, input.1).expect(cut),
+        output: mapping.region(output.0, output.1).expect(cut),
+        mapping,
+        layout,
+    };
+    let writer = writer.write_region(start, len).expect(cut);
+    SlabWriter::new(slab, writer, direction)
 }
 
 /// The one writer of a slab's direction in this process: the inputs for the
@@ -359,7 +406,7 @@ impl AudioSlab {
 #[derive(Debug)]
 pub struct SlabWriter {
     slab: Arc<AudioSlab>,
-    writer: MappingWriter,
+    writer: SampleWriter,
     direction: Direction,
     /// The block whose slot this writer has marked busy and not yet
     /// published; `None` between blocks.
@@ -367,7 +414,7 @@ pub struct SlabWriter {
 }
 
 impl SlabWriter {
-    fn new(slab: AudioSlab, writer: MappingWriter, direction: Direction) -> Self {
+    fn new(slab: AudioSlab, writer: SampleWriter, direction: Direction) -> Self {
         Self {
             slab: Arc::new(slab),
             writer,
@@ -392,7 +439,7 @@ impl SlabWriter {
     ///
     /// Returns an error if `channel` is out of range, `data` is longer than the
     /// channel's capacity, or `T` is not the slab's sample width.
-    pub fn write<T: Float>(
+    pub fn write<T: RingFloat>(
         &mut self,
         seq: u64,
         channel: usize,
@@ -501,7 +548,8 @@ fn check_layout(layout: &SlabLayout) -> Result<usize, SlabLayoutError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tutti_buffers::FloatWidth;
+    use tutti_buffers::{FloatWidth, Sample};
+    use tutti_plugin_ipc_ffi::SampleWidthMismatch;
     use tutti_plugin_types::ChannelLayout;
 
     /// A real two-bus-per-direction layout. Deliberately *asymmetric* (3 in, 2
@@ -548,11 +596,12 @@ mod tests {
             let (host, _handle) = AudioSlab::create(l.clone()).unwrap();
             let last_slot = (RING_SLOTS - 1) as u64;
             let last_channel = l.output_channels() - 1;
-            let end = host
+            let end_sample = host
                 .slab()
-                .offset_of(Direction::Output, last_slot, last_channel)
+                .index_of(Direction::Output, last_slot, last_channel)
                 .unwrap()
-                + l.channel_bytes();
+                + l.samples_per_channel;
+            let end = SLAB_HEADER_BYTES + l.input_region_bytes() + end_sample * width.bytes();
             assert_eq!(
                 Some(end),
                 l.checked_byte_size_with_header(SLAB_HEADER_BYTES),
@@ -610,19 +659,54 @@ mod tests {
         }
     }
 
-    /// A caller's sample type must be the slab's width: a mismatch is an error
-    /// both ways and touches nothing.
+    /// A refused read leaves silence in the caller's buffer, never what it held:
+    /// a channel the slab does not have and a sample type of the wrong width.
     #[test]
-    fn a_sample_type_of_the_wrong_width_is_refused() {
-        let (mut host, _server) = pair(layout(32, FloatWidth::F32));
-        assert!(host.write(1, 0, &[0.5f64; 32]).is_err());
-        assert!(host.read_input_into(1, 0, &mut [0.0f64; 32]).is_err());
-        assert!(host.write(1, 0, &[0.5f32; 32]).is_ok());
+    fn a_refused_read_leaves_silence() {
+        let (host, _server) = pair(stereo_layout(8, FloatWidth::F32));
+        let mut out = [9.0f32; 8];
+        assert_eq!(
+            host.read_output_into(1, 2, &mut out),
+            Err(SlabAccessError::Channel)
+        );
+        assert_eq!(out, [f32::SILENCE; 8]);
+        let mut wide = [9.0f64; 8];
+        assert_eq!(
+            host.read_output_into(1, 0, &mut wide),
+            Err(SlabAccessError::SampleWidth(SampleWidthMismatch {
+                mapping: FloatWidth::F32,
+                sample: FloatWidth::F64,
+            }))
+        );
+        assert_eq!(wide, [f64::SILENCE; 8]);
+    }
 
-        let (_host, mut wide) = pair(layout(32, FloatWidth::F64));
-        assert!(wide.write(1, 0, &[0.5f32; 32]).is_err());
-        assert!(wide.read_output_into(1, 0, &mut [0.0f32; 32]).is_err());
-        assert!(wide.write(1, 0, &[0.5f64; 32]).is_ok());
+    /// A refused write is no first write of its block: it leaves the previous
+    /// block readable and the writer with no block open.
+    #[test]
+    fn a_refused_write_leaves_the_slot_not_busy_and_not_open() {
+        let (host, mut server) = pair(stereo_layout(8, FloatWidth::F32));
+        server.write(1, 0, &[1.0f32; 8]).unwrap();
+        server.write(1, 1, &[1.0f32; 8]).unwrap();
+        server.publish(1);
+        assert_eq!(slot_for(3), slot_for(1));
+        assert_eq!(
+            server.write(3, 2, &[3.0f32; 8]),
+            Err(SlabAccessError::Channel)
+        );
+        assert_eq!(
+            server.write(3, 0, &[3.0f32; 9]),
+            Err(SlabAccessError::Length)
+        );
+        assert_eq!(
+            server.write(3, 0, &[3.0f64; 8]),
+            Err(SlabAccessError::SampleWidth(SampleWidthMismatch {
+                mapping: FloatWidth::F32,
+                sample: FloatWidth::F64,
+            }))
+        );
+        assert!(server.open.is_none(), "no block was opened");
+        assert!(host.has_output(1), "block 1's slot was never marked busy");
     }
 
     #[test]
@@ -1000,12 +1084,23 @@ mod tests {
             }
         }
 
-        // The data region at its absolute offsets; the header's bytes (and the
-        // magic at offset 0) are `tutti-plugin-ipc-ffi`'s to check. The read ends
-        // at the layout's last byte, so a mapping shorter than the layout panics.
+        // The whole data region as one sample region of the mapping, as a run of
+        // `f32` indexed by absolute byte offset; the header's bytes are
+        // `tutti-plugin-ipc-ffi`'s to check. The region ends at the layout's last
+        // byte, so a mapping shorter than the layout is refused. No peer thread
+        // runs in this test, so the copy meets no concurrent store.
         let mapping = &host.slab().mapping;
-        let mut bytes = vec![0u8; check_layout(&l).unwrap()];
-        mapping.read(SLAB_HEADER_BYTES, &mut bytes[SLAB_HEADER_BYTES..]);
+        let region_bytes = check_layout(&l).unwrap() - SLAB_HEADER_BYTES;
+        let samples = region_bytes / size_of::<f32>();
+        let mut region = vec![0.0f32; samples];
+        load_samples(
+            mapping
+                .region(SLAB_HEADER_BYTES, samples)
+                .unwrap()
+                .cells::<f32>()
+                .unwrap(),
+            &mut region,
+        );
 
         // 1. Audio starts after the header, and the two rings are disjoint.
         let stride = SAMPLES * size_of::<f32>();
@@ -1023,9 +1118,8 @@ mod tests {
 
         // 2. Every channel of every slot, addressed from the layout rather than
         //    from the code under test.
-        let read_at = |offset: usize| -> f32 {
-            f32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap())
-        };
+        let read_at =
+            |offset: usize| -> f32 { region[(offset - SLAB_HEADER_BYTES) / size_of::<f32>()] };
         for slot in 0..RING_SLOTS {
             for ch in 0..in_channels {
                 let at = input_base + (slot * in_channels + ch) * stride;

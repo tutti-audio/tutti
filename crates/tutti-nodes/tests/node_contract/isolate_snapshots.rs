@@ -82,22 +82,22 @@ fn compressor() {
         )
     })
     .control("threshold", |c| {
-        assert!(c.param_set().set(UnitParam::Threshold, -30.0));
+        assert_eq!(c.param_set().set(UnitParam::Threshold, -30.0), Ok(()));
     })
     .control("ratio", |c| {
-        assert!(c.param_set().set(UnitParam::Ratio, 10.0));
+        assert_eq!(c.param_set().set(UnitParam::Ratio, 10.0), Ok(()));
     })
     .control("attack", |c| {
-        assert!(c.param_set().set(UnitParam::Attack, 0.02));
+        assert_eq!(c.param_set().set(UnitParam::Attack, 0.02), Ok(()));
     })
     .control("release", |c| {
-        assert!(c.param_set().set(UnitParam::Release, 0.2));
+        assert_eq!(c.param_set().set(UnitParam::Release, 0.2), Ok(()));
     })
     .control("makeup", |c| {
-        assert!(c.param_set().set(UnitParam::GainDb, 6.0));
+        assert_eq!(c.param_set().set(UnitParam::GainDb, 6.0), Ok(()));
     })
     .control("knee", |c| {
-        assert!(c.param_set().set(UnitParam::Knee, 9.0));
+        assert_eq!(c.param_set().set(UnitParam::Knee, 9.0), Ok(()));
     })
     .check();
 }
@@ -118,19 +118,19 @@ fn gate() {
         )
     })
     .control("threshold", |g| {
-        assert!(g.param_set().set(UnitParam::Threshold, -35.0));
+        assert_eq!(g.param_set().set(UnitParam::Threshold, -35.0), Ok(()));
     })
     .control("attack", |g| {
-        assert!(g.param_set().set(UnitParam::Attack, 0.01));
+        assert_eq!(g.param_set().set(UnitParam::Attack, 0.01), Ok(()));
     })
     .control("hold", |g| {
-        assert!(g.param_set().set(UnitParam::Hold, 0.05));
+        assert_eq!(g.param_set().set(UnitParam::Hold, 0.05), Ok(()));
     })
     .control("release", |g| {
-        assert!(g.param_set().set(UnitParam::Release, 0.1));
+        assert_eq!(g.param_set().set(UnitParam::Release, 0.1), Ok(()));
     })
     .control("range", |g| {
-        assert!(g.param_set().set(UnitParam::Range, -10.0));
+        assert_eq!(g.param_set().set(UnitParam::Range, -10.0), Ok(()));
     })
     .check();
 }
@@ -146,13 +146,13 @@ fn limiter() {
         ))
     })
     .control("threshold", |l| {
-        assert!(l.param_set().set(UnitParam::Threshold, -12.0));
+        assert_eq!(l.param_set().set(UnitParam::Threshold, -12.0), Ok(()));
     })
     .control("ceiling", |l| {
-        assert!(l.param_set().set(UnitParam::Ceiling, -9.0));
+        assert_eq!(l.param_set().set(UnitParam::Ceiling, -9.0), Ok(()));
     })
     .control("release", |l| {
-        assert!(l.param_set().set(UnitParam::Release, 0.3));
+        assert_eq!(l.param_set().set(UnitParam::Release, 0.3), Ok(()));
     })
     .check();
 }
@@ -165,7 +165,7 @@ fn brickwall_limiter() {
         ))
     })
     .control("ceiling", |l| {
-        assert!(l.param_set().set(UnitParam::Ceiling, -9.0));
+        assert_eq!(l.param_set().set(UnitParam::Ceiling, -9.0), Ok(()));
     })
     .check();
 }
@@ -184,13 +184,13 @@ fn delay_line() {
         }))
     })
     .control("delay time", |d| {
-        assert!(d.param_set().set(UnitParam::DelayTime, 0.08));
+        assert_eq!(d.param_set().set(UnitParam::DelayTime, 0.08), Ok(()));
     })
     .control("feedback", |d| {
-        assert!(d.param_set().set(UnitParam::Feedback, 0.1));
+        assert_eq!(d.param_set().set(UnitParam::Feedback, 0.1), Ok(()));
     })
     .control("cross feedback", |d| {
-        assert!(d.param_set().set(UnitParam::CrossFeedback, 0.0));
+        assert_eq!(d.param_set().set(UnitParam::CrossFeedback, 0.0), Ok(()));
     })
     .check();
 }
@@ -200,10 +200,10 @@ fn diode_clipper() {
         DiodeClipperNode::<f32>::from(DiodeClipperConfig::new(ChannelLayout::STEREO))
     })
     .control("cutoff", |d| {
-        assert!(d.param_set().set(UnitParam::Cutoff, 900.0))
+        assert_eq!(d.param_set().set(UnitParam::Cutoff, 900.0), Ok(()))
     })
     .control("drive", |d| {
-        assert!(d.param_set().set(UnitParam::GainDb, 30.0))
+        assert_eq!(d.param_set().set(UnitParam::GainDb, 30.0), Ok(()))
     })
     .check();
 }
@@ -213,7 +213,7 @@ fn hysteresis() {
         HysteresisNode::<f32>::from(HysteresisConfig::new(ChannelLayout::STEREO))
     })
     .control("drive", |d| {
-        assert!(d.param_set().set(UnitParam::GainDb, 6.0))
+        assert_eq!(d.param_set().set(UnitParam::GainDb, 6.0), Ok(()))
     })
     .check();
 }
@@ -226,7 +226,7 @@ fn distortion() {
         )
     })
     .control("drive", |d| {
-        assert!(d.param_set().set(UnitParam::Drive, 8.0))
+        assert_eq!(d.param_set().set(UnitParam::Drive, 8.0), Ok(()))
     })
     .check();
 }
@@ -236,10 +236,10 @@ fn bit_crusher() {
         BitCrusherNode::<f32>::from(BitCrusherConfig::new(ChannelLayout::STEREO))
     })
     .control("bits", |b| {
-        assert!(b.param_set().set(UnitParam::BitDepth, 3.0))
+        assert_eq!(b.param_set().set(UnitParam::BitDepth, 3.0), Ok(()))
     })
     .control("hold", |b| {
-        assert!(b.param_set().set(UnitParam::HoldFactor, 5.0))
+        assert_eq!(b.param_set().set(UnitParam::HoldFactor, 5.0), Ok(()))
     })
     .check();
 }
@@ -249,7 +249,7 @@ fn stereo_width() {
         StereoWidthNode::<f32>::from(StereoWidthConfig::new().width(StereoWidth::new(1.5)))
     })
     .control("width", |w| {
-        assert!(w.param_set().set(UnitParam::StereoWidth, 0.25))
+        assert_eq!(w.param_set().set(UnitParam::StereoWidth, 0.25), Ok(()))
     })
     .check();
 }
@@ -259,10 +259,10 @@ fn tremolo() {
         TremoloNode::from(TremoloConfig::new(ChannelLayout::STEREO))
     })
     .control("rate", |t| {
-        assert!(t.param_set().set(UnitParam::Rate, 40.0))
+        assert_eq!(t.param_set().set(UnitParam::Rate, 40.0), Ok(()))
     })
     .control("depth", |t| {
-        assert!(t.param_set().set(UnitParam::Depth, 1.0))
+        assert_eq!(t.param_set().set(UnitParam::Depth, 1.0), Ok(()))
     })
     .check();
 }
@@ -272,7 +272,7 @@ fn dc_blocker() {
         DcBlockerNode::<f32>::from(DcBlockerConfig::new(ChannelLayout::STEREO))
     })
     .control("corner", |d| {
-        assert!(d.param_set().set(UnitParam::Cutoff, 80.0))
+        assert_eq!(d.param_set().set(UnitParam::Cutoff, 80.0), Ok(()))
     })
     .check();
 }
@@ -287,7 +287,7 @@ fn bell_filter() {
         ))
     })
     .control("gain", |d| {
-        assert!(d.param_set().set(UnitParam::GainDb, -9.0))
+        assert_eq!(d.param_set().set(UnitParam::GainDb, -9.0), Ok(()))
     })
     .check();
 }
@@ -301,7 +301,7 @@ fn tilt_filter() {
         ))
     })
     .control("gain", |d| {
-        assert!(d.param_set().set(UnitParam::GainDb, -9.0))
+        assert_eq!(d.param_set().set(UnitParam::GainDb, -9.0), Ok(()))
     })
     .check();
 }
@@ -312,14 +312,18 @@ fn graphic_eq() {
             ChannelTopology::STEREO,
             GraphicBands::Octave,
         ));
-        assert!(
+        assert_eq!(
             node.param_set()
-                .set(UnitAddr::new(UnitParam::GainDb, 4), 6.0)
+                .set(UnitAddr::new(UnitParam::GainDb, 4), 6.0),
+            Ok(())
         );
         node
     })
     .control("band gain", |d| {
-        assert!(d.param_set().set(UnitAddr::new(UnitParam::GainDb, 4), -9.0))
+        assert_eq!(
+            d.param_set().set(UnitAddr::new(UnitParam::GainDb, 4), -9.0),
+            Ok(())
+        )
     })
     .check();
 }
@@ -332,10 +336,10 @@ fn dynamic_eq() {
         )
     })
     .control("threshold", |d| {
-        assert!(d.param_set().set(UnitParam::Threshold, -40.0))
+        assert_eq!(d.param_set().set(UnitParam::Threshold, -40.0), Ok(()))
     })
     .control("centre", |d| {
-        assert!(d.param_set().set(UnitParam::Cutoff, 3_000.0))
+        assert_eq!(d.param_set().set(UnitParam::Cutoff, 3_000.0), Ok(()))
     })
     .check();
 }
@@ -349,7 +353,7 @@ fn cut_filter() {
         ))
     })
     .control("cutoff", |d| {
-        assert!(d.param_set().set(UnitParam::Cutoff, 400.0))
+        assert_eq!(d.param_set().set(UnitParam::Cutoff, 400.0), Ok(()))
     })
     .check();
 }
@@ -362,11 +366,13 @@ fn envelope_filter() {
         )
     })
     .control("base", |d| {
-        assert!(d.param_set().set(UnitParam::Cutoff, 900.0))
+        assert_eq!(d.param_set().set(UnitParam::Cutoff, 900.0), Ok(()))
     })
-    .control("q", |d| assert!(d.param_set().set(UnitParam::Q, 3.0)))
+    .control("q", |d| {
+        assert_eq!(d.param_set().set(UnitParam::Q, 3.0), Ok(()))
+    })
     .control("depth", |d| {
-        assert!(d.param_set().set(UnitParam::Semitones, 12.0))
+        assert_eq!(d.param_set().set(UnitParam::Semitones, 12.0), Ok(()))
     })
     .check();
 }
@@ -380,10 +386,16 @@ fn transient_shaper() {
         )
     })
     .control("attack", |d| {
-        assert!(d.param_set().set(UnitAddr::new(UnitParam::GainDb, 0), 12.0))
+        assert_eq!(
+            d.param_set().set(UnitAddr::new(UnitParam::GainDb, 0), 12.0),
+            Ok(())
+        )
     })
     .control("sustain", |d| {
-        assert!(d.param_set().set(UnitAddr::new(UnitParam::GainDb, 1), 9.0))
+        assert_eq!(
+            d.param_set().set(UnitAddr::new(UnitParam::GainDb, 1), 9.0),
+            Ok(())
+        )
     })
     .check();
 }
@@ -408,19 +420,23 @@ fn leveller_cutting() {
     IsolateRow::new("LevellerNode<f32> (stereo, cutting)", || leveller_at(-20.0))
         .frames(65_536)
         .control("target", |d| {
-            assert!(
+            assert_eq!(
                 d.param_set()
-                    .set(UnitAddr::new(UnitParam::Threshold, 0), -30.0)
+                    .set(UnitAddr::new(UnitParam::Threshold, 0), -30.0),
+                Ok(())
             )
         })
         .control("max cut", |d| {
-            assert!(d.param_set().set(UnitAddr::new(UnitParam::Range, 1), 3.0))
+            assert_eq!(
+                d.param_set().set(UnitAddr::new(UnitParam::Range, 1), 3.0),
+                Ok(())
+            )
         })
         .control("attack", |d| {
-            assert!(d.param_set().set(UnitParam::Attack, 0.01))
+            assert_eq!(d.param_set().set(UnitParam::Attack, 0.01), Ok(()))
         })
         .control("release", |d| {
-            assert!(d.param_set().set(UnitParam::Release, 0.01))
+            assert_eq!(d.param_set().set(UnitParam::Release, 0.01), Ok(()))
         })
         .check();
 }
@@ -431,12 +447,16 @@ fn leveller_boosting() {
     IsolateRow::new("LevellerNode<f32> (stereo, boosting)", || leveller_at(0.0))
         .frames(65_536)
         .control("max boost", |d| {
-            assert!(d.param_set().set(UnitAddr::new(UnitParam::Range, 0), 3.0))
+            assert_eq!(
+                d.param_set().set(UnitAddr::new(UnitParam::Range, 0), 3.0),
+                Ok(())
+            )
         })
         .control("gate", |d| {
-            assert!(
+            assert_eq!(
                 d.param_set()
-                    .set(UnitAddr::new(UnitParam::Threshold, 1), 0.0)
+                    .set(UnitAddr::new(UnitParam::Threshold, 1), 0.0),
+                Ok(())
             )
         })
         .check();
@@ -447,10 +467,10 @@ fn auto_pan() {
         AutoPanNode::from(AutoPanConfig::new().depth(Bipolar::of(0.2)))
     })
     .control("rate", |p| {
-        assert!(p.param_set().set(UnitParam::Rate, 40.0))
+        assert_eq!(p.param_set().set(UnitParam::Rate, 40.0), Ok(()))
     })
     .control("depth", |p| {
-        assert!(p.param_set().set(UnitParam::Depth, 1.0))
+        assert_eq!(p.param_set().set(UnitParam::Depth, 1.0), Ok(()))
     })
     .check();
 }
@@ -463,10 +483,10 @@ fn ambisonic_encoder() {
         ))
     })
     .control("azimuth", |p| {
-        assert!(p.param_set().set(UnitParam::Azimuth, 70.0))
+        assert_eq!(p.param_set().set(UnitParam::Azimuth, 70.0), Ok(()))
     })
     .control("elevation", |p| {
-        assert!(p.param_set().set(UnitParam::Elevation, 40.0))
+        assert_eq!(p.param_set().set(UnitParam::Elevation, 40.0), Ok(()))
     })
     .check();
 }
@@ -479,10 +499,10 @@ fn ambisonic_rotator() {
         ))
     })
     .control("azimuth", |p| {
-        assert!(p.param_set().set(UnitParam::Azimuth, 70.0))
+        assert_eq!(p.param_set().set(UnitParam::Azimuth, 70.0), Ok(()))
     })
     .control("elevation", |p| {
-        assert!(p.param_set().set(UnitParam::Elevation, 40.0))
+        assert_eq!(p.param_set().set(UnitParam::Elevation, 40.0), Ok(()))
     })
     .check();
 }
@@ -497,7 +517,7 @@ fn comb_filter() {
             ))
         })
         .control("coefficient", |r| {
-            assert!(r.param_set().set(UnitParam::Feedback, 0.8))
+            assert_eq!(r.param_set().set(UnitParam::Feedback, 0.8), Ok(()))
         })
         .check();
     }
@@ -508,10 +528,10 @@ fn karplus_strong() {
         KarplusStrongNode::from(KarplusStrongConfig::new(ChannelLayout::STEREO))
     })
     .control("frequency", |r| {
-        assert!(r.param_set().set(UnitParam::Frequency, 330.0))
+        assert_eq!(r.param_set().set(UnitParam::Frequency, 330.0), Ok(()))
     })
     .control("decay", |r| {
-        assert!(r.param_set().set(UnitParam::Decay, 0.3))
+        assert_eq!(r.param_set().set(UnitParam::Decay, 0.3), Ok(()))
     })
     .check();
 }
@@ -521,10 +541,10 @@ fn waveguide_string() {
         WaveguideStringNode::from(WaveguideStringConfig::new(ChannelLayout::STEREO))
     })
     .control("frequency", |r| {
-        assert!(r.param_set().set(UnitParam::Frequency, 330.0))
+        assert_eq!(r.param_set().set(UnitParam::Frequency, 330.0), Ok(()))
     })
     .control("decay", |r| {
-        assert!(r.param_set().set(UnitParam::Decay, 0.3))
+        assert_eq!(r.param_set().set(UnitParam::Decay, 0.3), Ok(()))
     })
     .check();
 }
@@ -542,10 +562,10 @@ fn modal_bank() {
         ))
     })
     .control("frequency", |r| {
-        assert!(r.param_set().set(UnitParam::Frequency, 660.0))
+        assert_eq!(r.param_set().set(UnitParam::Frequency, 660.0), Ok(()))
     })
     .control("decay", |r| {
-        assert!(r.param_set().set(UnitParam::Decay, 0.1))
+        assert_eq!(r.param_set().set(UnitParam::Decay, 0.1), Ok(()))
     })
     .check();
 }
@@ -557,7 +577,7 @@ fn frequency_shifter() {
         )
     })
     .control("shift", |r| {
-        assert!(r.param_set().set(UnitParam::Frequency, -90.0))
+        assert_eq!(r.param_set().set(UnitParam::Frequency, -90.0), Ok(()))
     })
     .check();
 }
@@ -569,7 +589,7 @@ fn pitch_shifter() {
         )
     })
     .control("pitch", |r| {
-        assert!(r.param_set().set(UnitParam::Pitch, -900.0))
+        assert_eq!(r.param_set().set(UnitParam::Pitch, -900.0), Ok(()))
     })
     .check();
 }
@@ -583,7 +603,7 @@ fn distance() {
         )
     })
     .control("distance", |r| {
-        assert!(r.param_set().set(UnitParam::Distance, 30.0))
+        assert_eq!(r.param_set().set(UnitParam::Distance, 30.0), Ok(()))
     })
     .check();
 }
@@ -602,13 +622,16 @@ fn fm() {
         FmNode::<f32>::from(FmConfig::new(patch).frequency(Hz::new(300.0)))
     })
     .control("frequency", |r| {
-        assert!(r.param_set().set(UnitParam::Frequency, 900.0))
+        assert_eq!(r.param_set().set(UnitParam::Frequency, 900.0), Ok(()))
     })
     .control("level", |r| {
-        assert!(r.param_set().set(UnitParam::Volume, 0.5))
+        assert_eq!(r.param_set().set(UnitParam::Volume, 0.5), Ok(()))
     })
     .control("feedback", |r| {
-        assert!(r.param_set().set(UnitAddr::new(UnitParam::Index, 1), 1.5))
+        assert_eq!(
+            r.param_set().set(UnitAddr::new(UnitParam::Index, 1), 1.5),
+            Ok(())
+        )
     })
     .check();
 }
@@ -625,10 +648,10 @@ fn additive() {
         AdditiveNode::<f32>::from(AdditiveConfig::new(partials.clone()).frequency(Hz::new(300.0)))
     })
     .control("frequency", |r| {
-        assert!(r.param_set().set(UnitParam::Frequency, 900.0))
+        assert_eq!(r.param_set().set(UnitParam::Frequency, 900.0), Ok(()))
     })
     .control("level", |r| {
-        assert!(r.param_set().set(UnitParam::Volume, 0.5))
+        assert_eq!(r.param_set().set(UnitParam::Volume, 0.5), Ok(()))
     })
     .check();
 }
@@ -649,7 +672,7 @@ fn granular() {
         )
     })
     .control("density", |r| {
-        assert!(r.param_set().set(UnitParam::Rate, 300.0))
+        assert_eq!(r.param_set().set(UnitParam::Rate, 300.0), Ok(()))
     })
     .check();
 }
@@ -663,10 +686,10 @@ fn shimmer() {
         )
     })
     .control("pitch", |r| {
-        assert!(r.param_set().set(UnitParam::Pitch, 700.0))
+        assert_eq!(r.param_set().set(UnitParam::Pitch, 700.0), Ok(()))
     })
     .control("send", |r| {
-        assert!(r.param_set().set(UnitParam::Feedback, 0.2))
+        assert_eq!(r.param_set().set(UnitParam::Feedback, 0.2), Ok(()))
     })
     .check();
 }
@@ -676,7 +699,7 @@ fn ring_mod() {
         RingModNode::from(RingModConfig::new(ChannelLayout::STEREO))
     })
     .control("frequency", |r| {
-        assert!(r.param_set().set(UnitParam::Frequency, 900.0))
+        assert_eq!(r.param_set().set(UnitParam::Frequency, 900.0), Ok(()))
     })
     .check();
 }
@@ -693,13 +716,22 @@ fn wavetable() {
         )
     })
     .control("frequency", |w| {
-        assert!(ParamNode::<f32>::param_set(w).set(UnitParam::Frequency, 700.0))
+        assert_eq!(
+            ParamNode::<f32>::param_set(w).set(UnitParam::Frequency, 700.0),
+            Ok(())
+        )
     })
     .control("level", |w| {
-        assert!(ParamNode::<f32>::param_set(w).set(UnitParam::Volume, 0.2))
+        assert_eq!(
+            ParamNode::<f32>::param_set(w).set(UnitParam::Volume, 0.2),
+            Ok(())
+        )
     })
     .control("position", |w| {
-        assert!(ParamNode::<f32>::param_set(w).set(UnitParam::Position, 1.0))
+        assert_eq!(
+            ParamNode::<f32>::param_set(w).set(UnitParam::Position, 1.0),
+            Ok(())
+        )
     })
     .check();
 }
@@ -713,10 +745,16 @@ fn lfo() {
         )
     })
     .control("rate", |l| {
-        assert!(ParamNode::<f32>::param_set(l).set(UnitParam::Rate, 5.0))
+        assert_eq!(
+            ParamNode::<f32>::param_set(l).set(UnitParam::Rate, 5.0),
+            Ok(())
+        )
     })
     .control("depth", |l| {
-        assert!(ParamNode::<f32>::param_set(l).set(UnitParam::Depth, 0.3))
+        assert_eq!(
+            ParamNode::<f32>::param_set(l).set(UnitParam::Depth, 0.3),
+            Ok(())
+        )
     })
     .check();
 }
@@ -725,12 +763,14 @@ fn chorus() {
     IsolateRow::new("ModDelayNode (stereo chorus)", || {
         ModDelayNode::<f32>::from(ModDelayConfig::chorus(ChannelTopology::STEREO))
     })
-    .control("rate", |c| assert!(c.param_set().set(UnitParam::Rate, 3.0)))
+    .control("rate", |c| {
+        assert_eq!(c.param_set().set(UnitParam::Rate, 3.0), Ok(()))
+    })
     .control("depth", |c| {
-        assert!(c.param_set().set(UnitParam::Depth, 0.001))
+        assert_eq!(c.param_set().set(UnitParam::Depth, 0.001), Ok(()))
     })
     .control("feedback", |c| {
-        assert!(c.param_set().set(UnitParam::Feedback, 0.6));
+        assert_eq!(c.param_set().set(UnitParam::Feedback, 0.6), Ok(()));
     })
     .check();
 }
@@ -746,12 +786,14 @@ fn phaser() {
                 }),
         )
     })
-    .control("rate", |p| assert!(p.param_set().set(UnitParam::Rate, 3.0)))
+    .control("rate", |p| {
+        assert_eq!(p.param_set().set(UnitParam::Rate, 3.0), Ok(()))
+    })
     .control("depth", |p| {
-        assert!(p.param_set().set(UnitParam::Depth, 0.2))
+        assert_eq!(p.param_set().set(UnitParam::Depth, 0.2), Ok(()))
     })
     .control("feedback", |p| {
-        assert!(p.param_set().set(UnitParam::Feedback, 0.7));
+        assert_eq!(p.param_set().set(UnitParam::Feedback, 0.7), Ok(()));
     })
     .check();
 }
@@ -761,22 +803,22 @@ fn plate_reverb() {
         PlateReverbNode::<f32>::from(PlateReverbConfig::new().decay(Seconds::new(1.0)))
     })
     .control("decay", |p| {
-        assert!(p.param_set().set(UnitParam::Decay, 6.0))
+        assert_eq!(p.param_set().set(UnitParam::Decay, 6.0), Ok(()))
     })
     .control("damping", |p| {
-        assert!(p.param_set().set(UnitParam::Damping, 0.8))
+        assert_eq!(p.param_set().set(UnitParam::Damping, 0.8), Ok(()))
     })
     .control("predelay", |p| {
-        assert!(p.param_set().set(UnitParam::DelayTime, 0.01))
+        assert_eq!(p.param_set().set(UnitParam::DelayTime, 0.01), Ok(()))
     })
     .control("bandwidth", |p| {
-        assert!(p.param_set().set(UnitParam::Cutoff, 500.0))
+        assert_eq!(p.param_set().set(UnitParam::Cutoff, 500.0), Ok(()))
     })
     .control("modulation", |p| {
-        assert!(p.param_set().set(UnitParam::Depth, 1.0))
+        assert_eq!(p.param_set().set(UnitParam::Depth, 1.0), Ok(()))
     })
     .control("diffusion", |p| {
-        assert!(p.param_set().set(UnitParam::Diffusion, 0.2))
+        assert_eq!(p.param_set().set(UnitParam::Diffusion, 0.2), Ok(()))
     })
     .check();
 }
@@ -788,13 +830,13 @@ fn spring_reverb() {
         )
     })
     .control("decay", |p| {
-        assert!(p.param_set().set(UnitParam::Decay, 4.0))
+        assert_eq!(p.param_set().set(UnitParam::Decay, 4.0), Ok(()))
     })
     .control("tone", |p| {
-        assert!(p.param_set().set(UnitParam::Cutoff, 500.0))
+        assert_eq!(p.param_set().set(UnitParam::Cutoff, 500.0), Ok(()))
     })
     .control("dispersion", |p| {
-        assert!(p.param_set().set(UnitParam::Diffusion, 0.2))
+        assert_eq!(p.param_set().set(UnitParam::Diffusion, 0.2), Ok(()))
     })
     .check();
 }
@@ -808,13 +850,13 @@ fn ladder() {
         )
     })
     .control("cutoff", |l| {
-        assert!(l.param_set().set(UnitParam::Cutoff, 3_000.0));
+        assert_eq!(l.param_set().set(UnitParam::Cutoff, 3_000.0), Ok(()));
     })
     .control("resonance", |l| {
-        assert!(l.param_set().set(UnitParam::Q, 0.8));
+        assert_eq!(l.param_set().set(UnitParam::Q, 0.8), Ok(()));
     })
     .control("drive", |l| {
-        assert!(l.param_set().set(UnitParam::Drive, 4.0));
+        assert_eq!(l.param_set().set(UnitParam::Drive, 4.0), Ok(()));
     })
     .check();
 }
@@ -847,7 +889,10 @@ fn bus_strip() {
     })
     .control("volume", |s| s.volume().store(Amplitude::new(0.5)))
     .control("balance", |s| {
-        assert!(ParamNode::<f32>::param_set(s).set(UnitParam::Balance, -0.7))
+        assert_eq!(
+            ParamNode::<f32>::param_set(s).set(UnitParam::Balance, -0.7),
+            Ok(())
+        )
     })
     .check();
 }
@@ -912,7 +957,7 @@ fn tube_stage() {
         TubeStageNode::<f32>::from(TubeStageConfig::new(ChannelLayout::STEREO))
     })
     .control("drive", |d| {
-        assert!(d.param_set().set(UnitParam::GainDb, 24.0))
+        assert_eq!(d.param_set().set(UnitParam::GainDb, 24.0), Ok(()))
     })
     .check();
 }

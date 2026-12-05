@@ -1,5 +1,5 @@
-//! A node declared in the cells form of `declare_params!` is added bare, and
-//! the macro writes its cells, its config and its traits.
+//! A node declared with `#[derive(Params)]` is added bare, and the derive
+//! writes its cells, its config's constructor and its traits.
 //!
 //! The node below states its params in an order no sorted guess would give
 //! (`Q` before `Cutoff`, a counted kind last), so a port is not the position a
@@ -15,12 +15,11 @@ use common::prepare;
 use tutti_buffers::ChannelLayout;
 use tutti_graph::contract::assert_param_fork;
 use tutti_graph::{
-    Cx, Editor, EventOutputPort, Executor, ForkTarget, Io, Node, NodeKey, OutputPort, ParamEvent,
-    ParamIn, ParamInput, ParamNode, ParamSegment, ParamSet, Params, PortSource, Prepare, Shape,
-    Status, declare_params,
+    Cx, Editor, EventOutputPort, Executor, ForkTarget, Io, Node, NodeKey, OutputPort, ParamIn,
+    ParamInput, ParamNode, ParamSet, Params, PortSource, Prepare, Shape, Status, declare_params,
 };
 use tutti_rt::Param;
-use tutti_units::{Db, Hz, Q, Samples, UnitAddr, UnitParam};
+use tutti_units::{Db, Hz, Q, UnitAddr, UnitParam};
 
 /// Four outputs: the reads of `Cutoff`, `Q`, band 1 and band 0.
 #[derive(Clone)]
@@ -29,14 +28,18 @@ pub struct Bank {
     cells: BankCells,
 }
 
-declare_params!([] Bank, BankConfig, BankCells {
-    required { layout: ChannelLayout }
-    params {
-        Q => q: Q = Q::new(0.5),
-        Cutoff => cutoff: Hz = Hz::new(1_000.0),
-        Threshold => bands[2]: Db = Db::new(-10.0),
-    }
-});
+#[derive(Clone, Debug, tutti_graph::Params)]
+#[params(node = Bank, cells = BankCells)]
+pub struct BankConfig {
+    #[required]
+    layout: ChannelLayout,
+    #[param(Q, default = Q::new(0.5))]
+    q: Q,
+    #[param(Cutoff, default = Hz::new(1_000.0))]
+    cutoff: Hz,
+    #[param(Threshold, default = Db::new(-10.0))]
+    bands: [Db; 2],
+}
 
 impl From<BankConfig> for Bank {
     fn from(config: BankConfig) -> Self {
@@ -122,37 +125,7 @@ impl ParamNode for Old {
     }
 }
 
-/// At the first frame of every block, steps each address in `to`.
-#[derive(Clone)]
-struct Steps {
-    to: Vec<(UnitAddr, f64)>,
-}
-
-impl Steps {
-    const SHAPE: Shape = Shape::EMPTY
-        .events(0, 1)
-        .param_events()
-        .event_capacity(tutti_graph::testing::cap_of(8));
-    const OUT: tutti_graph::OutEvents = Self::SHAPE.event_output(0).expect("declared");
-}
-
-impl Node for Steps {
-    fn shape(&self) -> Shape {
-        Self::SHAPE
-    }
-    fn prepare(&mut self, _: &Prepare) {}
-    fn process(&mut self, _: &Cx<'_>, mut io: Io<'_>) -> Status {
-        let at = io.offset(0).expect("a block has a frame");
-        for &(addr, v) in &self.to {
-            let seg = ParamSegment::unit(addr, v, v, Samples::new(0));
-            let _ = io
-                .event_out(Self::OUT)
-                .push_param(ParamEvent::segment(at, seg));
-        }
-        Status::Silent
-    }
-    fn reset(&mut self) {}
-}
+use crate::steps::Steps;
 
 const NODE: NodeKey = NodeKey(1);
 const SRC: NodeKey = NodeKey(2);
@@ -248,14 +221,17 @@ fn set_and_get_address_each_index_independently() {
     let node = bank();
     let set = node.param_set();
     assert_eq!(set.get(UnitAddr::new(UnitParam::Threshold, 1)), Some(-20.0));
-    assert!(set.set(UnitAddr::new(UnitParam::Threshold, 1), -33.0));
+    assert_eq!(
+        set.set(UnitAddr::new(UnitParam::Threshold, 1), -33.0),
+        Ok(())
+    );
     assert_eq!(set.get(UnitAddr::new(UnitParam::Threshold, 0)), Some(-10.0));
     assert_eq!(
         node.cells.bands[1].load(),
         Db::new(-33.0),
         "the node's own cell"
     );
-    assert!(set.set(UnitParam::Threshold, -6.0));
+    assert_eq!(set.set(UnitParam::Threshold, -6.0), Ok(()));
     assert_eq!(node.cells.bands[0].load(), Db::new(-6.0));
     assert_eq!(set.params().count(), 4);
 }
@@ -316,9 +292,9 @@ fn a_fork_starts_from_each_indexs_value() {
     ed.commit().expect("commits");
     exec.apply_pending();
     let band1 = UnitAddr::new(UnitParam::Threshold, 1);
-    assert!(controls.set(band1, -33.0));
+    assert_eq!(controls.set(band1, -33.0), Ok(()));
     let (mut fork_ed, mut fork_exec) = ed.fork(ForkTarget::MainOutput, prepare(64)).expect("forks");
-    assert!(controls.set(band1, -1.0), "a write after the fork");
+    assert_eq!(controls.set(band1, -1.0), Ok(()), "a write after the fork");
     let [_, _, f1, f0] = <[_; 4]>::try_from(render_block(&mut fork_exec, 4)).unwrap();
     assert!(f1.iter().all(|&x| x == -33.0), "band 1 as it was set");
     assert!(f0.iter().all(|&x| x == -10.0), "band 0 as it was");

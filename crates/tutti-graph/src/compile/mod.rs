@@ -68,7 +68,7 @@ pub(crate) mod verify;
 use std::collections::BTreeMap;
 
 use crate::NodeKey;
-use crate::{BusOutputPort, InputPort, NodeBus, PortSink};
+use crate::{BusOutputPort, EdgeId, InputPort, NodeBus};
 use tutti_buffers::ChannelLayout;
 use tutti_units::{Latency, Samples, Tail};
 
@@ -234,10 +234,10 @@ pub enum CompileError {
         from: EventOutputPort,
     },
     /// An edge gain's source names an event output its node does not have.
-    #[error("gain of an edge into {sink:?}: source {from:?} is not an output of its node")]
+    #[error("gain of edge {edge:?}: source {from:?} is not an output of its node")]
     GainSourceOutOfRange {
-        /// The sink of the edge whose gain it drives.
-        sink: PortSink,
+        /// The edge whose gain it drives.
+        edge: EdgeId,
         /// The source.
         from: EventOutputPort,
     },

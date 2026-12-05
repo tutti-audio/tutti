@@ -3,7 +3,7 @@
 //! sibling synths pack into fewer tasks than undeclared ones, and the render on a pool is bit
 //! for bit the one-participant one.
 
-use tutti_graph::testing::WireDeclared;
+use tutti_graph::testing::declare_outputs;
 
 use std::num::NonZeroUsize;
 use std::sync::Arc;
@@ -101,7 +101,7 @@ fn graph(workers: usize, declared: bool) -> Executor {
     }
     let sources = LIGHT + HEAVY;
     // Two silent main outputs, which the fan-in below fills.
-    ed.wire_declared_outputs([PortSource::Zero; 2]).unwrap();
+    declare_outputs(&mut ed, tutti_buffers::ChannelLayout::clamped(2));
     for k in 0..sources {
         let (clip, key) = (NodeKey(100 + k), NodeKey(k + 1));
         ed.insert(

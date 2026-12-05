@@ -36,8 +36,8 @@ pub use plugin::au_bundle;
 pub use plugin::{bundle_of, clap as clap_path, library, vst3_cpp_module, vst3_module};
 pub use transcript::{
     CLOSED_ON_CREATOR, Kind, Logged, Shell, ThroughController, Told, Transcript, close_record_path,
-    find_blob, patch_level, patch_lines, patch_mode, replace_blob, select, set_level, set_mode,
-    state_with_fault, state_with_rings, transcript,
+    find_blob, patch_level, patch_lines, patch_mode, replace_blob, select, select_table, set_level,
+    set_mode, state_with_fault, state_with_rings, transcript,
 };
 pub use tutti_fixtures::RtAllocCheck;
 pub use tutti_plugin_types::{InProcess, OutOfProcess};
@@ -72,6 +72,7 @@ macro_rules! contract {
             the_bypass_parameter_is_not_a_listed_control,
             a_control_carries_what_the_plugin_declares_of_it,
             the_plugins_declared_tables_are_listed,
+            a_changed_controller_table_reaches_the_app_unasked,
             the_plugins_own_midi_learn_is_armed_or_refused,
             parameter_conversion_is_the_formats_own,
             parameter_round_trip,
@@ -88,6 +89,9 @@ macro_rules! contract {
             transport_reaches_the_plugin,
             the_automation_mode_reaches_the_plugin,
             transport_change_is_told_at_its_frame,
+            a_seek_inside_a_block_is_told_at_its_frame,
+            a_loop_wrap_inside_a_block_is_told_at_its_frame,
+            events_after_a_transport_change_keep_their_frames,
             state_round_trip,
             loaded_write_reaches_the_audio,
             loaded_write_survives_a_save,

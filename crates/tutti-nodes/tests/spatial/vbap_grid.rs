@@ -63,11 +63,11 @@ fn bits(channels: &[Vec<f32>]) -> Vec<Vec<u32>> {
 fn moving(bed: Bed) -> VbapPannerNode<f32> {
     let mut node = prepared(vbap::<f32>(bed), RATE, 2_048);
     let params = node.param_set();
-    params.set(UnitParam::Spread, 0.2);
+    assert_eq!(params.set(UnitParam::Spread, 0.2), Ok(()));
     let seat = noise(GRID, 1);
     render(&mut node, &seat, &[GRID]);
     aim(&params, Azimuth::new(-120.0), Elevation::new(20.0));
-    params.set(UnitParam::StereoWidth, 0.8);
+    assert_eq!(params.set(UnitParam::StereoWidth, 0.8), Ok(()));
     node
 }
 
@@ -79,9 +79,12 @@ fn any_block_split_renders_the_same_bits() {
     for bed in [Bed::Stereo, Bed::Surround51, Bed::Surround714] {
         for width in [0.8f32, 0.0] {
             let mut reference = moving(bed);
-            reference
-                .param_set()
-                .set(UnitParam::StereoWidth, f64::from(width));
+            assert_eq!(
+                reference
+                    .param_set()
+                    .set(UnitParam::StereoWidth, f64::from(width)),
+                Ok(())
+            );
             let want = bits(&render(&mut reference, &input, &[2_000]));
             for splits in [
                 &[1usize][..],
@@ -91,8 +94,11 @@ fn any_block_split_renders_the_same_bits() {
                 &[3, 29, 1, 64, 16, 15, 17],
             ] {
                 let mut node = moving(bed);
-                node.param_set()
-                    .set(UnitParam::StereoWidth, f64::from(width));
+                assert_eq!(
+                    node.param_set()
+                        .set(UnitParam::StereoWidth, f64::from(width)),
+                    Ok(())
+                );
                 assert_eq!(
                     bits(&render(&mut node, &input, splits)),
                     want,
@@ -118,9 +124,9 @@ fn a_reset_node_renders_what_a_fresh_one_does() {
 
     let mut fresh = prepared(vbap::<f32>(tutti_buffers::Bed::Surround51), RATE, 64);
     let params = fresh.param_set();
-    params.set(UnitParam::Spread, 0.2);
+    assert_eq!(params.set(UnitParam::Spread, 0.2), Ok(()));
     aim(&params, Azimuth::new(-120.0), Elevation::new(20.0));
-    params.set(UnitParam::StereoWidth, 0.8);
+    assert_eq!(params.set(UnitParam::StereoWidth, 0.8), Ok(()));
     let want = bits(&render(&mut fresh, &input, &[64]));
     assert_eq!(bits(&render(&mut used, &input, &[64])), want);
     assert_eq!(bits(&render(&mut cut, &input, &[64])), want);
@@ -133,7 +139,7 @@ fn a_width_crossing_the_fold_threshold_crossfades_in_even_steps() {
     let mut node = prepared(vbap::<f32>(tutti_buffers::Bed::Stereo), RATE, 64);
     let params = node.param_set();
     aim(&params, Azimuth::new(-15.0), Elevation::LEVEL);
-    params.set(UnitParam::StereoWidth, 1.0);
+    assert_eq!(params.set(UnitParam::StereoWidth, 1.0), Ok(()));
     // The left input alone: the two-source branch and the fold weigh it
     // differently.
     let input = [vec![1.0f32; 2 * GRID], vec![0.0f32; 2 * GRID]];
@@ -142,7 +148,7 @@ fn a_width_crossing_the_fold_threshold_crossfades_in_even_steps() {
         &[input[0][..GRID].to_vec(), input[1][..GRID].to_vec()],
         &[GRID],
     );
-    params.set(UnitParam::StereoWidth, 0.0);
+    assert_eq!(params.set(UnitParam::StereoWidth, 0.0), Ok(()));
     let second = render(
         &mut node,
         &[input[0][..GRID].to_vec(), input[1][..GRID].to_vec()],

@@ -401,7 +401,7 @@ mod tests {
             tick(&mut node, &[0.5, 0.0], &mut out);
         }
         assert_eq!(out[0], 0.5);
-        assert!(node.param_set().set(UnitParam::Range, 6.0));
+        assert_eq!(node.param_set().set(UnitParam::Range, 6.0), Ok(()));
         for _ in 0..100 {
             tick(&mut node, &[0.5, 0.0], &mut out);
         }
@@ -445,7 +445,7 @@ mod tests {
         let mut out = [0.0f32];
         let key = 10f32.powf(-32.0 / 20.0);
         for (ratio, want_db) in [(f64::INFINITY, -60.0f32), (2.0, -12.0), (4.0, -36.0)] {
-            assert!(node.param_set().set(UnitParam::Ratio, ratio));
+            crate::testing::write_cell(&node.param_set(), UnitParam::Ratio, ratio);
             for _ in 0..2000 {
                 tick(&mut node, &[0.5, key], &mut out);
             }
@@ -694,12 +694,12 @@ mod tests {
             tick(&mut node, &[1.0, 0.05], &mut out); // -26 dB
         }
         assert!(out[0] < 0.01, "closed");
-        assert!(node.param_set().set(UnitParam::Threshold, -30.0));
+        assert_eq!(node.param_set().set(UnitParam::Threshold, -30.0), Ok(()));
         for _ in 0..40 {
             tick(&mut node, &[1.0, 0.05], &mut out);
         }
         assert_eq!(out[0], 1.0, "open");
-        assert!(node.param_set().set(UnitParam::Threshold, -20.0));
+        assert_eq!(node.param_set().set(UnitParam::Threshold, -20.0), Ok(()));
         for _ in 0..40 {
             tick(&mut node, &[1.0, 0.05], &mut out);
         }
@@ -756,7 +756,7 @@ mod tests {
     #[test]
     fn a_nan_write_keeps_the_last_threshold() {
         let mut node = prepared_at(gate(-20.0, 0.0, 0.0, 0.0), RATE_44K);
-        assert!(node.param_set().set(UnitParam::Threshold, f64::NAN));
+        crate::testing::write_cell(&node.param_set(), UnitParam::Threshold, f64::NAN);
         let mut out = [0.0f32];
         for _ in 0..40 {
             tick(&mut node, &[1.0, 0.5], &mut out);

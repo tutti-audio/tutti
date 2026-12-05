@@ -98,7 +98,7 @@ use tutti_rt::SplitMix64;
 /// The span of the project a bounce renders, in the unit the caller thinks in.
 ///
 /// Beats go to frames through the project's tempo map at the render's rate
-/// (doc 020, section 6: the first frame at or after each beat, so a step or a
+/// (the first frame at or after each beat, so a step or a
 /// ramp is followed); the span's length is the difference of the two frames.
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[non_exhaustive]
@@ -2020,12 +2020,17 @@ fn open_stem_taps<F: Float>(
             let sources = stem
                 .ports
                 .iter()
-                .map(|&port| tutti_graph::PortSource::Node(OutputPort::new(stem.node, port)))
+                .map(|&port| {
+                    Some(tutti_graph::PortSource::Node(OutputPort::new(
+                        stem.node, port,
+                    )))
+                })
                 .collect();
             let id = TapId::of(next);
             next += 1;
             editor
                 .open_tap(id, sources, TapOptions::new(capacity))
+                .map(tutti_graph::PlanTap::into_reader)
                 .map_err(|missing| match missing {
                     MissingSource::Port { node, port, .. } => {
                         BounceConfigError::StemChannelMissing {
@@ -2141,7 +2146,7 @@ fn chosen(
 /// in frames at `rate`.
 ///
 /// Beats go through the map's `frame_at_or_after`, as the walker places
-/// them (doc 020, section 6), so a step or a ramp inside the span is the
+/// them, so a step or a ramp inside the span is the
 /// length it has in playback.
 fn span(
     range: Range,
@@ -2204,6 +2209,10 @@ where
     /// and the clock out fork silent: the render is driven from its clock, which
     /// has no events waiting. A `VoicePool` forks
     /// with the voices of its table.
+    ///
+    /// **The bounce renders the base tempo and meter**, the maps the app set, so
+    /// the live steps of a follow mode ([`Midi::follow_tempo`](crate::Midi::follow_tempo))
+    /// are not in it.
     ///
     /// **No `update` is needed first.** The fork is the graph's spec as it
     /// stands at this call, so an insert, a wire or a mode set since the last

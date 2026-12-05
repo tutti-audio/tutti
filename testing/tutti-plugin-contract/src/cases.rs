@@ -11,7 +11,7 @@ use tutti_plugin_types::{
     Activation, BusRole, BypassWrite, Control, Driven, EditPasses, Loaded, OwnBypass, ParamFlags,
     ParamWriteError, ParameterChanges, PluginBus, PluginIo, PluginLearnError, PluginPreset,
     PluginTail, PluginWiring, PresetId, ProcessContext, ProcessOutput, Processor, Reopen, Samples,
-    TransportChange, TransportInfo, Wraps, Writes,
+    TransportInfo, Wraps, Writes,
 };
 use tutti_plugin_types::{ParamEdit, ParamMapping, PlainMap, Request};
 use tutti_ump::{CCNumber, MidiChannel, MidiGroup, NoteVelocity};
@@ -28,8 +28,17 @@ use tutti_fixtures::midi;
 use tutti_ump::U7;
 
 mod requires_process;
+mod table_change;
+mod transport_change;
 pub use requires_process::{
     a_requires_process_write_is_stated_pending_until_a_block, assert_requires_process_write,
+};
+pub use table_change::{
+    a_changed_controller_table_reaches_the_app_unasked, table_changes_reach_the_app,
+};
+pub use transport_change::{
+    a_loop_wrap_inside_a_block_is_told_at_its_frame, a_seek_inside_a_block_is_told_at_its_frame,
+    events_after_a_transport_change_keep_their_frames, transport_change_is_told_at_its_frame,
 };
 
 fn read<C: Control + ?Sized>(c: &C, param: Param) -> Option<f64> {
@@ -694,7 +703,12 @@ pub fn the_plugins_declared_tables_are_listed<F: Format>() {
 /// Panics when a table differs.
 pub fn assert_tables<F: Format>(wiring: &PluginWiring, when: &str) {
     let spec = F::SURFACE;
-    assert_eq!(wiring.assignments, spec.assignments, "{}: {when}", F::NAME);
+    assert_eq!(
+        wiring.assignments,
+        spec.midi_tables.first(),
+        "{}: {when}",
+        F::NAME
+    );
     let keys: Vec<_> = wiring
         .note_names
         .iter()
@@ -1384,43 +1398,6 @@ pub fn the_automation_mode_reaches_the_plugin<F: Format>() {
         );
         told_before = t.automation_sent;
     }
-}
-
-/// A transport change inside a block is told at its frame, after the block's
-/// own: CLAP has an event for it (`CLAP_EVENT_TRANSPORT`); VST3 and VST2 have
-/// none, and are gaps.
-///
-/// # Panics
-///
-/// Panics when an assertion of the case fails.
-///
-/// Spec: clap.event.transport
-pub fn transport_change_is_told_at_its_frame<F: Format>() {
-    let mut a = active_in::<F>(Mode::Tag);
-    let head = transport(true, 120.0, 4.0);
-    let changes = [TransportChange {
-        offset: 32,
-        transport: transport(true, 140.0, 10.0),
-    }];
-    let ctx = ProcessContext::new()
-        .transport(&head)
-        .transport_changes(&changes);
-    a.render(&silence(BLOCK), BLOCK, &ctx);
-    let t = transcript::<F, _>(a.controller_mut().plugin_mut());
-    let told: Vec<_> = t
-        .transports
-        .iter()
-        .map(|x| (x.call, x.offset, x.playing, x.tempo, x.beat))
-        .collect();
-    assert!(
-        told.iter().any(|&(_, offset, ..)| offset == 32),
-        "no transport at frame 32: {told:?}"
-    );
-    assert_eq!(
-        told,
-        [(0, 0, true, 120.0, 4.0), (0, 32, true, 140.0, 10.0)],
-        "the block's transport, then the change at its frame"
-    );
 }
 
 /// What a plugin's control surface answers, read through `&mut dyn Control`.

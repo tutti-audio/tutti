@@ -225,6 +225,7 @@ mod param_edit;
 mod param_mapping;
 mod param_unit;
 mod parameters;
+mod pieces;
 mod pipeline;
 mod plugin_ref;
 mod points;
@@ -358,8 +359,9 @@ pub use midi::{
 pub use midi_intake::MidiIntake;
 pub use timeouts::{Timeouts, ZeroTimeout};
 pub use tutti_graph::{BusRole, Offset, RtLevel, RtRecord, RtTarget, TEXT_CAPACITY};
-// In the public `IpcError::Slab`, so a host matches it without depending on ipc-ffi.
-pub use tutti_plugin_ipc_ffi::SlabError;
+// In the public `IpcError::Slab` and `SlabAccessError::SampleWidth`, so a host matches them
+// without depending on ipc-ffi.
+pub use tutti_plugin_ipc_ffi::{SampleWidthMismatch, SlabError};
 pub use wakeups::Wakeups;
 pub use wire_error::{FrameTooLarge, ResultError, SlabAccessError, SlabLayoutError};
 // `NoteExpressionVec` is the alias the change list is built from, so a caller
@@ -385,6 +387,7 @@ pub use parameters::{
     ParamAccess, ParamFlags, ParamRole, ParamSteps, ParamWriteError, ParameterInfo,
     PluginParamRange,
 };
+pub use pieces::{Piece, Pieces};
 pub use pipeline::{
     BridgeLosses, ChunkCounters, ChunkOutcomes, MAX_CHUNK, PipelineCounts, ServerLosses,
 };

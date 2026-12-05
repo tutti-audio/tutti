@@ -14,10 +14,7 @@ use tutti_plugin_types::{Features, TransportChanges as WireChanges, TransportInf
 use tutti_tempo::{TempoMap, TempoPoint, Transition};
 use tutti_units::{Beat, Bpm, Frame, Latency, SampleRate, Samples};
 
-use crate::{
-    Call, DeliveryCounters, ParamDelivery, PluginTimeSignature, Snapshot, TransportSource,
-    TransportWalk, transport_info,
-};
+use crate::{DeliveryCounters, ParamDelivery, PluginTimeSignature, TransportSource, TransportWalk};
 
 const RATE: f64 = 48_000.0;
 
@@ -106,38 +103,24 @@ impl Rig {
             };
             {
                 let mut block = self.source.block(Features::TRANSPORT);
-                let (meter, steady, project, block_ns) = block.parts();
                 if at == 0 {
                     self.changes.clear();
-                    let offset = Offset::of(Samples::new(0), Samples::new(frames));
-                    let mut s = Snapshot::at(&cx, offset, steady.at(0), project, block_ns);
-                    let mut view = self.tempo.view(env.sample_rate);
-                    let settled = s.settle(&mut view);
-                    self.walk.begin(&s, settled);
-                    self.info = transport_info(&s, meter);
                 }
-                let call = Call {
-                    cx: &cx,
-                    frames,
-                    steady,
-                    block_ns,
-                    meter,
-                };
                 let mut view = self.tempo.view(env.sample_rate);
-                let over = self.walk.scan(
-                    &call,
+                let over = self.walk.piece(
+                    &cx,
+                    &mut block,
                     &mut view,
-                    project,
                     &mut self.info,
                     &mut self.changes,
+                    frames,
                     0,
                     frames,
                     at,
+                    chunk,
                 );
                 at += frames;
                 if at == chunk {
-                    self.walk
-                        .finish(&mut view, chunk, &mut self.info, &mut self.changes);
                     told = Some(Told {
                         transport: self.info,
                         changes: self.changes.clone(),

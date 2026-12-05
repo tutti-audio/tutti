@@ -4,7 +4,7 @@
 //! tests, where the callback fed a stereo-folded meter; the fold tests became
 //! per-channel ones (the meter does not fold).
 
-use tutti_graph::testing::WireDeclared;
+use tutti_graph::testing::{WireDeclared, declare_outputs, feed_output};
 
 use tutti_buffers::ChannelLayout;
 use tutti_buffers::InterleavedMut;
@@ -52,14 +52,14 @@ fn engine(
         MaxBlock::of(Samples::new(512)),
     ));
     ed.insert(NodeKey(1), "dc", tutti_graph::Unforkable(Dc(level)));
-    ed.wire_declared_outputs((0..outputs).map(|c| {
-        if channel.is_none_or(|only| only == c) {
-            PortSource::Node(OutputPort::new(NodeKey(1), 0))
-        } else {
-            PortSource::Zero
-        }
-    }))
-    .unwrap();
+    declare_outputs(&mut ed, ChannelLayout::clamped(outputs));
+    for c in (0..outputs).filter(|&c| channel.is_none_or(|only| only == c)) {
+        feed_output(
+            &mut ed,
+            c as u16,
+            [PortSource::Node(OutputPort::new(NodeKey(1), 0))],
+        );
+    }
     let meter = ed
         .open_meter(MeterId::of(1), MeterSpec::Outputs)
         .expect("the sources exist");
@@ -264,14 +264,12 @@ fn a_block_longer_than_the_capacity_is_measured_whole() {
         "step",
         tutti_graph::Unforkable(Step { loud: 100, at: 0 }),
     );
-    ed.wire_declared_outputs((0..6).map(|c| {
-        if c == 2 {
-            PortSource::Node(OutputPort::new(NodeKey(1), 0))
-        } else {
-            PortSource::Zero
-        }
-    }))
-    .unwrap();
+    declare_outputs(&mut ed, ChannelLayout::clamped(6));
+    feed_output(
+        &mut ed,
+        2,
+        [PortSource::Node(OutputPort::new(NodeKey(1), 0))],
+    );
     let mut meter = ed
         .open_meter(MeterId::of(1), MeterSpec::Outputs)
         .expect("the sources exist");

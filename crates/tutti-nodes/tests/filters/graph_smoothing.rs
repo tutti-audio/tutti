@@ -45,7 +45,7 @@ fn a_ladder_cutoff_written_between_blocks_follows_the_graphs_ramp() {
     for _ in 0..WARM {
         low = level();
     }
-    assert!(controls.set(UnitParam::Cutoff, 1_400.0));
+    assert_eq!(controls.set(UnitParam::Cutoff, 1_400.0), Ok(()));
     let blocks: Vec<f64> = (0..8).map(|_| level()).collect();
 
     // The spec: `1 / ((1 + s/wc)^4 + k)`, `k = 4 res`, under the bilinear map prewarped at

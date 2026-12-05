@@ -34,7 +34,7 @@ pub(crate) fn extra(i: usize) -> ParamId {
 }
 
 /// A host's value for plugin parameter `id`: a foreign control lane whose
-/// knob is at `value`, in the plugin's normalisation (doc 014 §5). It sends
+/// knob is at `value`, in the plugin's normalisation. It sends
 /// its knob on its first block and whenever the knob moves
 /// (`ForeignLaneControls::store`), and again on `LaneControls::resync`.
 /// Returned with its controls.

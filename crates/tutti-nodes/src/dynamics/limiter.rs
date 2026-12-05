@@ -498,7 +498,7 @@ mod tests {
         let old = sample_gain(Db::new(-0.3));
         assert!(out[0] > 0.9 * old, "limited at the old ceiling: {}", out[0]);
 
-        assert!(lim.param_set().set(UnitParam::Ceiling, -20.0));
+        assert_eq!(lim.param_set().set(UnitParam::Ceiling, -20.0), Ok(()));
         let new = sample_gain(Db::new(-20.0));
         // What is fed from now on, after the solve, leaves a lookahead later.
         for i in 0..16 + latency + 64 {
@@ -799,8 +799,8 @@ mod tests {
             RATE_44K,
         );
         let set = lim.param_set();
-        assert!(set.set(UnitParam::Ceiling, f64::NAN));
-        assert!(set.set(UnitParam::Threshold, f64::NAN));
+        crate::testing::write_cell(&set, UnitParam::Ceiling, f64::NAN);
+        crate::testing::write_cell(&set, UnitParam::Threshold, f64::NAN);
         let limit = sample_gain(Db::new(-6.0));
         let mut out = [0.0f32; 2];
         // 5 ms is 220 frames: 6 000 is 27 time constants, the envelope has settled.

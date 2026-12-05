@@ -19,11 +19,20 @@ use tutti_buffers::ChannelLayout;
 use tutti_graph::NodeKey;
 use tutti_graph::{
     CommitError, CompileError, Cx, CycleEdge, Editor, EventEdge, EventInputPort, EventKind,
-    EventOutputPort, Executor, Io, Node, Prepare, Shape, Status, TransportPosition, Unforkable,
+    EventOutputPort, Executor, Fade, Io, LatencyError, Node, NotEditable, Prepare, ReplaceError,
+    Shape, Status, TailError, TransportPosition, Unforkable,
 };
 use tutti_graph::{Edge, FeedbackFrom, InputPort, OutputPort, PortSource};
 use tutti_ump::Ump;
 use tutti_units::{Latency, SampleRate, Samples, Tail};
+
+/// A unit for a refused `replace` to drop.
+fn editable_gain() -> TestNode {
+    TestNode::new(Kind::Gain {
+        gain: 1.0,
+        width: 1,
+    })
+}
 
 fn prep(rate: f64, max: usize) -> Prepare {
     Prepare::new(SampleRate::of(rate), MaxBlock::of(Samples::new(max)))
@@ -350,7 +359,23 @@ fn every_unit_is_re_prepared_and_its_new_latency_compiled() {
 
     let p = prep(96_000.0, 64);
     ed.reprepare(p).expect("reprepares");
-    assert_eq!(ed.commit(), Err(CommitError::Repreparing));
+    assert_eq!(
+        ed.commit(),
+        Err(CommitError::NotEditable(NotEditable::Repreparing))
+    );
+    assert_eq!(
+        ed.set_latency(LAG, Latency::new(Samples::new(4))),
+        Err(LatencyError::NotEditable(NotEditable::Repreparing))
+    );
+    assert_eq!(
+        ed.set_tail(LAG, Tail::None),
+        Err(TailError::NotEditable(NotEditable::Repreparing))
+    );
+    assert_eq!(
+        ed.replace(LAG, Unforkable(editable_gain()), Fade::new(Samples::ZERO))
+            .map(|placed| placed.controls),
+        Err(ReplaceError::NotEditable(NotEditable::Repreparing))
+    );
     exec.apply_pending();
     ed.collect();
     exec.apply_pending();
@@ -479,14 +504,35 @@ fn assert_poisoned(mut ed: Editor, mut exec: Executor, cause: &str) {
     ed.collect(); // the second half fails here — and must not unwind
     assert!(ed.poison_cause().is_some_and(|c| c.contains(cause)));
     assert!(!ed.is_repreparing(), "poisoned is not waiting");
+    let poisoned = |e: NotEditable| match e {
+        NotEditable::Poisoned { cause: c } => assert!(c.contains(cause), "{c}"),
+        other @ NotEditable::Repreparing => panic!("{other:?}"),
+    };
     match ed.commit() {
-        Err(CommitError::Poisoned { cause: c }) => assert!(c.contains(cause), "{c}"),
+        Err(CommitError::NotEditable(e)) => poisoned(e),
         other => panic!("{other:?}"),
     }
     assert!(matches!(
         ed.reprepare(prep(48_000.0, 64)),
-        Err(CommitError::Poisoned { .. })
+        Err(CommitError::NotEditable(NotEditable::Poisoned { .. }))
     ));
+    let before = ed.spec().clone();
+    match ed.set_latency(LAG, Latency::new(Samples::new(4))) {
+        Err(LatencyError::NotEditable(e)) => poisoned(e),
+        other => panic!("{other:?}"),
+    }
+    match ed.set_tail(LAG, Tail::None) {
+        Err(TailError::NotEditable(e)) => poisoned(e),
+        other => panic!("{other:?}"),
+    }
+    match ed
+        .replace(LAG, Unforkable(editable_gain()), Fade::new(Samples::ZERO))
+        .map(|placed| placed.controls)
+    {
+        Err(ReplaceError::NotEditable(e)) => poisoned(e),
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(*ed.spec(), before, "a refusal changes nothing");
     assert_eq!(
         ed.schedule(
             tutti_units::At::NextBlock,

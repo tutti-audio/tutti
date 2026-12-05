@@ -65,8 +65,12 @@ fn at(node: u64, port: u16) -> InputPort {
     InputPort::new(NodeKey(node), port)
 }
 
+fn source(node: u64, port: u16) -> PortSource {
+    PortSource::Node(OutputPort::new(NodeKey(node), port))
+}
+
 fn from(node: u64, port: u16) -> Edge {
-    Edge::Direct(PortSource::Node(OutputPort::new(NodeKey(node), port)))
+    Edge::Direct(source(node, port))
 }
 
 fn process_is_allocation_free_in_steady_state_on(workers: usize) {
@@ -1573,7 +1577,7 @@ on_workers! {
 /// lane runs the param port's step, with its clamp and its values, per block.
 fn weighted_fan_in_is_allocation_free_on(workers: usize, driven: bool) {
     use common::Burst;
-    use tutti_graph::{EdgeId, PortSink};
+    use tutti_graph::EdgeId;
     use tutti_units::Gain;
     for n in [64u64, 100] {
         for at_port in [false, true] {
@@ -1598,13 +1602,12 @@ fn weighted_fan_in_is_allocation_free_on(workers: usize, driven: bool) {
                 }
             }
             let sink = NodeKey(n + 1);
-            let edge_of = |k: u64| EdgeId {
-                sink: if at_port {
-                    PortSink::Port(at(sink.0, 0))
+            let edge_of = |k: u64| {
+                if at_port {
+                    EdgeId::into_port(at(sink.0, 0), from(k, 0))
                 } else {
-                    PortSink::Output(0)
-                },
-                from: from(k, 0),
+                    EdgeId::into_output(0, source(k, 0))
+                }
             };
             if at_port {
                 ed.insert(
@@ -2072,7 +2075,7 @@ on_workers! {
 /// the ring (a push of a plain value), then a block rendered after the editor
 /// settled them (outside the gate: settling edits the spec) and recommitted.
 fn fading_edges_are_allocation_free_on(workers: usize) {
-    use tutti_graph::{EdgeFade, EdgeId, PortSink};
+    use tutti_graph::{EdgeFade, EdgeId};
     let (mut ed, mut exec) = Editor::new(prepare(64));
     common::pooled_fresh(&mut exec, workers);
     for k in 1..=8u64 {
@@ -2085,10 +2088,7 @@ fn fading_edges_are_allocation_free_on(workers: usize) {
             })),
         );
     }
-    let edge = |k: u64| EdgeId {
-        sink: PortSink::Output(0),
-        from: from(k, 0),
-    };
+    let edge = |k: u64| EdgeId::into_output(0, source(k, 0));
     declare_outputs(&mut ed, ChannelLayout::from_count(1));
     feed_output(
         &mut ed,
@@ -2465,7 +2465,7 @@ fn event_pdc(ed: &mut Editor, base: u64) {
 fn applying_a_commit_allocates_nothing_on(workers: usize) {
     use tutti_buffers::MaxBlock;
     use tutti_graph::{
-        EdgeId, EventCapacity, EventTapId, MeterId, MeterSpec, PortKind, PortSink, TapAlign, TapId,
+        EdgeId, EventCapacity, EventTapId, MeterId, MeterSpec, PortKind, TapAlign, TapId,
         TapOptions,
     };
     use tutti_units::{Gain, SampleRate};
@@ -2478,8 +2478,13 @@ fn applying_a_commit_allocates_nothing_on(workers: usize) {
     ed.wire_declared_outputs(vec![out_of(first)]).unwrap();
     let cap = Samples::new(1 << 16);
     let mut tap = ed
-        .open_tap(TapId::of(1), vec![out_of(first)], TapOptions::new(cap))
-        .expect("the source exists");
+        .open_tap(
+            TapId::of(1),
+            vec![Some(out_of(first))],
+            TapOptions::new(cap),
+        )
+        .expect("the source exists")
+        .into_reader();
     let meter = ed
         .open_meter(MeterId::of(1), MeterSpec::Outputs)
         .expect("opens");
@@ -2569,8 +2574,13 @@ fn applying_a_commit_allocates_nothing_on(workers: usize) {
     ed.set_latency(lag, Latency::new(Samples::new(400)))
         .expect("fits");
     let reopened = ed
-        .open_tap(TapId::of(1), vec![out_of(first)], TapOptions::new(cap))
-        .expect("the source exists");
+        .open_tap(
+            TapId::of(1),
+            vec![Some(out_of(first))],
+            TapOptions::new(cap),
+        )
+        .expect("the source exists")
+        .into_reader();
     drop(std::mem::replace(&mut tap, reopened));
     ed.commit().expect("commits");
     applied(&mut exec);
@@ -2661,10 +2671,7 @@ fn applying_a_commit_allocates_nothing_on(workers: usize) {
     ed.collect();
 
     // Weighted lanes on the output edges, then one a source drives.
-    let edge = |node: NodeKey| EdgeId {
-        sink: PortSink::Output(0),
-        from: from(node.0, 0),
-    };
+    let edge = |node: NodeKey| EdgeId::into_output(0, source(node.0, 0));
     ed.set_edge_gain(edge(first), Gain::new(0.5))
         .expect("the edge exists");
     ed.commit().expect("commits");
@@ -3168,7 +3175,8 @@ fn an_output_tap_opened_again_at_another_width_swaps_without_allocating() {
         .unwrap();
     let mut wide = ed
         .open_heard_tap(TapId::of(1), 3, Samples::new(1024))
-        .expect("the outputs exist");
+        .expect("the outputs exist")
+        .into_reader();
     ed.commit().expect("commits");
     exec.apply_pending();
     ed.collect();
@@ -3189,7 +3197,8 @@ fn an_output_tap_opened_again_at_another_width_swaps_without_allocating() {
     ed.wire_declared_outputs(vec![port(0)]).unwrap();
     let mut narrow = ed
         .open_heard_tap(TapId::of(1), 1, Samples::new(1024))
-        .expect("the outputs exist");
+        .expect("the outputs exist")
+        .into_reader();
     ed.commit().expect("commits");
     exec.apply_pending();
     run(&mut exec, 4);
@@ -3205,16 +3214,18 @@ fn an_output_tap_opened_again_at_another_width_swaps_without_allocating() {
         "what was written before the commit"
     );
     let mut frames = vec![0.0f32; 4 * 64 * 3];
+    let layout = wide.layout();
     assert_eq!(
-        wide.pop_into(InterleavedMut::new(&mut frames, wide.layout()).unwrap())
+        wide.pop_into(InterleavedMut::new(&mut frames, layout).unwrap())
             .unwrap()
             .get(),
         4 * 64
     );
     assert!(frames.iter().all(|&x| x == 0.25));
     let mut empty = vec![0.0f32; 3];
+    let layout = wide.layout();
     assert!(matches!(
-        wide.pull(InterleavedMut::new(&mut empty, wide.layout()).unwrap()),
+        wide.pull(InterleavedMut::new(&mut empty, layout).unwrap()),
         Pull::Ended
     ));
     assert_eq!(
@@ -3223,9 +3234,10 @@ fn an_output_tap_opened_again_at_another_width_swaps_without_allocating() {
         "the new tap is fed from the commit's block"
     );
     let mut one = vec![0.0f32; 4 * 64];
+    let layout = narrow.layout();
     assert_eq!(
         narrow
-            .pop_into(InterleavedMut::new(&mut one, narrow.layout()).unwrap())
+            .pop_into(InterleavedMut::new(&mut one, layout).unwrap())
             .unwrap()
             .get(),
         4 * 64

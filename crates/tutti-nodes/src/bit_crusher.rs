@@ -188,8 +188,8 @@ mod tests {
     #[test]
     fn the_controls_are_settable_by_their_kinds() {
         let mut n = node(1, 8.0, 1.0);
-        assert!(n.param_set().set(UnitParam::BitDepth, 4.0));
-        assert!(n.param_set().set(UnitParam::HoldFactor, 2.0));
+        assert_eq!(n.param_set().set(UnitParam::BitDepth, 4.0), Ok(()));
+        assert_eq!(n.param_set().set(UnitParam::HoldFactor, 2.0), Ok(()));
         let out = drive_block(&mut n, &[&[0.3, 0.9, 0.5, 0.1]]);
         assert_eq!(out[0], [0.25, 0.25, 0.5, 0.5]);
     }
