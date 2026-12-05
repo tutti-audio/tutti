@@ -1,4 +1,4 @@
-//! What a block does while a plugin thread holds the input event list.
+//! What a block does while a plugin thread holds a list, and with input at frames it does not have.
 //!
 //! The host never waits on the plugin: `begin` and `clear` try the borrow, and so
 //! does the staging of the parameter lists and their queues. A
@@ -12,7 +12,12 @@ use tutti_buffers::{InputOutput, Planes, PlanesMut};
 use tutti_units::ParamId;
 
 use active::{Active, ActiveExt};
+use tutti_fixtures::main_thread;
 use tutti_plugin_types::fake::{at_frame, unit_value};
+use tutti_plugin_types::{
+    Control, NoteExpressionType, NoteExpressionValue, ParameterChanges, TransportChange,
+};
+use tutti_shared_plugin::transcript::{Kind, Transcript, find_blob};
 use tutti_vst3_host::{InputEvents, TransportInfo};
 
 /// The shared plugin, active at 16 frames per block.
@@ -212,4 +217,81 @@ fn a_refused_set_processing_fails_the_block() {
         out.iter().flatten().all(|&s| s == 0.0),
         "and the block is silent"
     );
+}
+
+// A block with input at frames it does not have.
+
+/// Frames of the shared plugin's block, and where the transport changes in it.
+const BLOCK: usize = 16;
+const CUT: usize = 8;
+
+/// Renders one block of `BLOCK` frames cut in two at `CUT`.
+fn render_cut_block(plugin: &mut Active, events: &InputEvents<'_>, params: &ParameterChanges) {
+    let head = TransportInfo::new(tutti_plugin_types::SampleRate::SR_48K);
+    let cut = [TransportChange {
+        offset: CUT as u32,
+        transport: head.tempo(tutti_units::Bpm::of(140.0)),
+    }];
+    let mut out = [[9.0f32; BLOCK]; 2];
+    let [l, r] = &mut out;
+    let outs: &mut [&mut [f32]] = &mut [&mut l[..], &mut r[..]];
+    let mut buffer = InputOutput::new(
+        tutti_plugin_types::Samples::new(BLOCK),
+        Planes::default(),
+        PlanesMut::new(outs).expect("equal channels"),
+    )
+    .expect("equal lengths");
+    plugin
+        .processor()
+        .process(&mut buffer, events, Some(params), &head, &cut)
+        .expect("the block renders");
+}
+
+/// **A parameter point past the block is counted once and the plugin never
+/// hears it** (notes.deliver#4): the block has points at frames 3 and 12 and
+/// two past its end, and is cut at frame 8. The plugin hears the first two, the
+/// second at frame 4 of its piece; the other two are counted dropped, once each
+/// by the block and not again by either piece.
+/// Spec: tutti.notes.deliver#4
+#[test]
+fn a_parameter_point_past_the_block_is_counted_once_and_never_told() {
+    let mut plugin = shared_plugin();
+    let id = ParamId::new(0u32);
+    let mut params = ParameterChanges::reserved(1, 8);
+    for frame in [3, 12, 16, 40] {
+        params.add_change(id, at_frame(frame), unit_value(0.5));
+    }
+    render_cut_block(&mut plugin, &InputEvents::default(), &params);
+
+    assert_eq!(plugin.param_points_dropped(), 2);
+    let state = plugin
+        .loaded_mut()
+        .save_state(main_thread(), tutti_plugin_types::StateUse::Project)
+        .expect("the plugin saves");
+    let transcript = Transcript::parse(&find_blob(&state)).complete();
+    let told: Vec<u32> = transcript.of(Kind::Param).map(|e| e.offset).collect();
+    assert_eq!(told, [3, 12 - CUT as u32]);
+}
+
+/// **A note expression at a negative frame, and one past the block, are counted
+/// once each and never handed to a piece** (notes.deliver#4): the host counts
+/// them with the events it cannot route, and the one inside the block is not
+/// counted.
+/// Spec: tutti.notes.deliver#4
+#[test]
+fn a_note_expression_outside_the_block_is_counted_once_each() {
+    let mut plugin = shared_plugin();
+    let expression = |sample_offset| NoteExpressionValue {
+        sample_offset,
+        note_id: -1,
+        expression_type: NoteExpressionType::Volume,
+        value: 0.25,
+    };
+    let expressions = [expression(-1), expression(5), expression(BLOCK as i32)];
+    let events = InputEvents {
+        note_expressions: &expressions,
+        ..Default::default()
+    };
+    render_cut_block(&mut plugin, &events, &ParameterChanges::default());
+    assert_eq!(plugin.processor().groups_dropped(), 2);
 }

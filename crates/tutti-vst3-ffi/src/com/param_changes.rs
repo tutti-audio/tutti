@@ -215,32 +215,50 @@ impl ParameterChangesImpl {
     /// latest value, counted in [`ParameterChanges::points_overflowed`].
     ///
     /// `false`, counted in [`busy`](Self::busy), while a plugin thread is
-    /// inside the list or one of its queues: `out` then holds what was read
-    /// before, which the caller discards.
-    #[must_use = "a refused read leaves `out` partial"]
+    /// inside the list or one of its queues: the read yields nothing, and `out`
+    /// keeps what it held before the call ([`ParameterChanges::append_or_undo`]),
+    /// the points of the calls before this one.
+    #[must_use = "a refused read yields nothing"]
     pub fn fill_changes(&self, out: &mut ParameterChanges, start: Samples) -> bool {
         let start = u32::try_from(start.get()).unwrap_or(u32::MAX);
-        let Some(inner) = self.inner.try_borrow() else {
-            self.count_busy();
-            return false;
-        };
-        for queue in self.queues.iter().take(inner.live) {
-            let Some(state) = queue.try_stage() else {
+        let read = out.append_or_undo(|out| {
+            let Some(inner) = self.inner.try_borrow() else {
                 self.count_busy();
-                return false;
+                return None;
             };
-            // The plugin answered with a bare `ParamID`, and VST3 ids are opaque: tag it.
-            let param_id = state.param_id();
-            state.for_each_point(|point| {
-                // The block is not known here, as in `addPoint`: any frame is in range.
-                let at = Offset::clamped(
-                    point.sample_offset.get().saturating_add(start),
-                    Samples::new(i32::MAX as usize),
-                );
-                out.add_change(param_id, at, point.value);
-            });
-        }
-        true
+            for queue in self.queues.iter().take(inner.live) {
+                let Some(state) = queue.try_stage() else {
+                    self.count_busy();
+                    return None;
+                };
+                // The plugin answered with a bare `ParamID`, and VST3 ids are opaque: tag it.
+                let param_id = state.param_id();
+                state.for_each_point(|point| {
+                    // The block is not known here, as in `addPoint`: any frame is in range.
+                    let at = Offset::clamped(
+                        point.sample_offset.get().saturating_add(start),
+                        Samples::new(i32::MAX as usize),
+                    );
+                    out.add_change(param_id, at, point.value);
+                });
+            }
+            Some(())
+        });
+        read.is_some()
+    }
+
+    /// Counts the points of `changes` that `block` holds none of (a frame past
+    /// its end) as dropped ([`points_dropped`](Self::points_dropped)): the
+    /// block's pieces are windows of it, so no call is handed such a point.
+    /// Once per block, however many calls it takes.
+    pub fn count_unheld(&self, changes: &ParameterChanges, block: Window) {
+        let unheld = changes
+            .queues
+            .iter()
+            .flat_map(|q| q.points.iter())
+            .filter(|p| block.offset(p.sample_offset).is_none())
+            .count();
+        self.count_dropped(unheld as u64);
     }
 
     #[cfg(test)]
@@ -282,7 +300,8 @@ impl ParamStaging<'_> {
     /// `window` holds, each at its frame counted from the window's start.
     ///
     /// A point outside the window is another call's, so it is neither staged nor
-    /// counted, and a queue with no point in the window is not staged. A ramp
+    /// counted here ([`count_unheld`](ParameterChangesImpl::count_unheld) counts
+    /// the ones no call has), and a queue with no point in the window is not staged. A ramp
     /// that crosses the window's edge is two runs of points, one per window: the
     /// plugin holds the last value of the first until the second begins, as it
     /// holds a queue's last value past its end.

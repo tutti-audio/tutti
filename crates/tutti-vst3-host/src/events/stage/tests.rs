@@ -834,3 +834,65 @@ fn a_drain_appends_after_the_pieces_before_it_at_the_frame_of_the_block() {
     let frames: Vec<u32> = out.iter().map(|e| e.offset).collect();
     assert_eq!(frames, [5, 35]);
 }
+
+/// What each of the block's two pieces ([0, 32) and [32, 64)) stages of `src`,
+/// after the block's own count of what no piece holds.
+fn staged_by_the_pieces_of_a_64_frame_block(
+    stager: &mut Stager,
+    src: &InputEvents<'_>,
+) -> [Vec<(i32, (&'static str, i32))>; 2] {
+    stager.count_unheld(src, piece(0, 64));
+    let list = EventList::input(tutti_fixtures::panic_tally());
+    [piece(0, 32), piece(32, 32)].map(|window| {
+        assert!(stager.stage(&list, src, window));
+        staged(&list)
+    })
+}
+
+/// **An event at a frame the block does not have is counted, never staged**
+/// (notes.deliver#4): a MIDI event at frame `numSamples` is in no piece, so it
+/// is not clamped to the last frame or handed to the last piece; the block
+/// counts it once, and the events inside are staged once each.
+#[test]
+fn a_midi_event_past_the_block_is_counted_once_and_staged_by_no_piece() {
+    let notes = [
+        (at(5), midi::note_on(MidiChannel::FIRST, 60, 0x8000)),
+        (at(40), midi::note_on(MidiChannel::FIRST, 61, 0x8000)),
+        (at(64), midi::note_on(MidiChannel::FIRST, 62, 0x8000)),
+    ];
+    let mut stager = Stager::default();
+    let pieces = staged_by_the_pieces_of_a_64_frame_block(&mut stager, &midi_only(&notes));
+    assert_eq!(pieces[0], [(5, ("on", 60))]);
+    assert_eq!(pieces[1], [(8, ("on", 61))]);
+    assert_eq!(stager.groups_dropped(), 1);
+}
+
+/// **A note expression at a negative frame is counted, never staged**, and an
+/// expression past the block likewise: no piece holds a negative frame.
+#[test]
+fn a_negative_or_late_note_expression_is_counted_once_and_staged_by_no_piece() {
+    let src = InputEvents {
+        note_expressions: &[expr(-1, 1), expr(10, 2), expr(64, 3)],
+        ..Default::default()
+    };
+    let mut stager = Stager::default();
+    let pieces = staged_by_the_pieces_of_a_64_frame_block(&mut stager, &src);
+    assert_eq!(pieces[0], [(10, ("expr", 2))]);
+    assert!(pieces[1].is_empty());
+    assert_eq!(stager.groups_dropped(), 2);
+}
+
+/// **A plugin with no event bus counts each event once**: the pieces count what
+/// they hold as unrouted and the block what none holds, so an event is never
+/// counted by both.
+#[test]
+fn a_busless_stager_counts_an_event_once_whatever_the_cut() {
+    let src = InputEvents {
+        note_expressions: &[expr(-1, 1), expr(10, 2), expr(40, 3), expr(64, 4)],
+        ..Default::default()
+    };
+    let mut stager = Stager::without_buses();
+    let pieces = staged_by_the_pieces_of_a_64_frame_block(&mut stager, &src);
+    assert!(pieces.iter().all(Vec::is_empty));
+    assert_eq!(stager.groups_dropped(), 4);
+}

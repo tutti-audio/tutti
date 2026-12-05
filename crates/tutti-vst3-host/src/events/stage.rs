@@ -48,6 +48,16 @@ impl InputEvents<'_> {
             && self.expr_ints.is_empty()
     }
 
+    /// How many events there are, of every stream.
+    fn len(&self) -> usize {
+        self.midi.len()
+            + self.note_expressions.len()
+            + self.expr_ints.len()
+            + self.chords.len()
+            + self.scales.len()
+            + self.expr_texts.len()
+    }
+
     /// How many events, of every stream, `window` holds.
     fn count_in(&self, window: Window) -> usize {
         let held = |at: i32| usize::from(window.sample_offset(at).is_some());
@@ -123,10 +133,11 @@ impl Stager {
         }
     }
 
-    /// Events dropped because the plugin has no event input bus for them
-    /// ([`MidiEncoder::groups_dropped`]): MIDI messages of a Group past its
-    /// buses, and, for a plugin with no event input bus at all, every event
-    /// offered of any kind.
+    /// Events dropped because no call is handed them: MIDI messages of a Group
+    /// past the plugin's event input buses ([`MidiEncoder::groups_dropped`]),
+    /// for a plugin with no event input bus at all every event offered of any
+    /// kind, and the events of a block at a frame the block does not have
+    /// ([`count_unheld`](Self::count_unheld)).
     #[must_use]
     pub fn groups_dropped(&self) -> u64 {
         self.unrouted + self.encoder.as_ref().map_or(0, MidiEncoder::groups_dropped)
@@ -149,6 +160,14 @@ impl Stager {
         }
     }
 
+    /// Counts the events of `src` that `block` holds none of (a frame past its
+    /// end, or before its start) as dropped, once per block however many calls
+    /// it takes: the block's pieces are windows of it, so no call is handed
+    /// them ([`groups_dropped`](Self::groups_dropped)).
+    pub(crate) fn count_unheld(&mut self, src: &InputEvents<'_>, block: Window) {
+        self.unrouted += (src.len() - src.count_in(block)) as u64;
+    }
+
     /// Stages the events of `src` that `window` holds into `list`, replacing the
     /// previous call's, each at its frame counted from the window's start.
     ///
@@ -156,7 +175,7 @@ impl Stager {
     /// pieces stages each event once, in its own piece, and the MIDI state
     /// ([`MidiEncoder`]'s notes and selections, a SysEx open across a cut)
     /// carries from one piece to the next. An event outside every window is never
-    /// staged and not counted.
+    /// staged; [`count_unheld`](Self::count_unheld) counts it.
     ///
     /// MIDI is transcoded ([`MidiEncoder`]) and a multi-packet SysEx stages as
     /// one message at its `END` packet's frame. A dimension VST3 cannot encode
