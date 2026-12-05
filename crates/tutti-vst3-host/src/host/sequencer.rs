@@ -121,6 +121,7 @@ mod seq_scratch_tests {
     use super::*;
     use tutti_plugin_types::ChordValue;
     use tutti_rt::tally;
+    use tutti_vst3_ffi::Window;
 
     fn chord(offset: i32, text: &str) -> ChordValue {
         ChordValue {
@@ -271,7 +272,7 @@ mod seq_scratch_tests {
             ..Default::default()
         };
         let list = EventList::input(tutti_fixtures::panic_tally());
-        assert!(Stager::default().stage(&list, &events));
+        assert!(Stager::default().stage(&list, &events, Window::default()));
         list.with_events(|staged| match staged.events {
             [e] => match e.payload {
                 Payload::ExpressionInt(x) => {

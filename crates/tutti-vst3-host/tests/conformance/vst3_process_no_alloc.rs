@@ -87,6 +87,37 @@ fn drive_silent(inst: &mut Active, iters: usize, transport: &TransportInfo) {
     }
 }
 
+/// Runs the plugin `iters` times over 64 frames, the block cut at `cuts`, with
+/// `midi` and `automation`; the stack is the only buffer.
+fn drive_cut(
+    inst: &mut Active,
+    iters: usize,
+    midi: &[UmpAt],
+    automation: &ParameterChanges,
+    transport: &TransportInfo,
+    cuts: &[tutti_plugin_types::TransportChange],
+) {
+    let mut out_l = [0.0f32; 64];
+    let mut out_r = [0.0f32; 64];
+    for _ in 0..iters {
+        let outs: &mut [&mut [f32]] = &mut [&mut out_l[..], &mut out_r[..]];
+        let mut buffer = InputOutput::new(
+            Samples::new(64),
+            Planes::default(),
+            PlanesMut::new(outs).expect("equal channels"),
+        )
+        .expect("equal lengths");
+        let events = InputEvents {
+            midi,
+            ..Default::default()
+        };
+        let result =
+            inst.processor()
+                .process(&mut buffer, &events, Some(automation), transport, cuts);
+        assert!(result.is_ok());
+    }
+}
+
 /// Two parameters, several points each, deliberately **not** in ascending
 /// sample-offset order.
 ///
@@ -121,25 +152,9 @@ fn process_with_automation_does_not_allocate() {
     // does per block, not about assembling the automation.
     let changes = unsorted_automation();
 
-    let mut out_l = [0.0f32; 64];
-    let mut out_r = [0.0f32; 64];
     let midi: [UmpAt; 0] = [];
-
-    let mut drive = |inst: &mut Active, iters: usize| {
-        for _ in 0..iters {
-            let outs: &mut [&mut [f32]] = &mut [&mut out_l[..], &mut out_r[..]];
-            let mut buffer = InputOutput::new(
-                Samples::new(64),
-                Planes::default(),
-                PlanesMut::new(outs).expect("equal channels"),
-            )
-            .expect("equal lengths");
-            let events = InputEvents {
-                midi: &midi,
-                ..Default::default()
-            };
-            let _ = inst.process(&mut buffer, &events, Some(&changes), &transport);
-        }
+    let drive = |inst: &mut Active, iters: usize| {
+        drive_cut(inst, iters, &midi, &changes, &transport, &[]);
     };
 
     // Warm: the first block grows the host's pooled queue storage to the
@@ -301,4 +316,35 @@ fn process_with_hundreds_of_events_does_not_allocate() {
     // 512 per-note expressions offered a block, 256 held (their own
     // budget, a MIDI block's worth), so 256 dropped in each of four.
     assert_eq!(inst.events_dropped(), 4 * 256, "past the budget, counted");
+}
+
+/// **A block cut at the most transport changes a block carries does not
+/// allocate**: nine pieces, each with its own staging, binding and drain, with
+/// automation and MIDI crossing the cuts.
+#[test]
+fn a_block_cut_at_the_most_changes_does_not_allocate() {
+    use tutti_plugin_types::TransportChange;
+
+    let mut inst = load();
+    let head = TransportInfo::new(tutti_plugin_types::SampleRate::SR_48K)
+        .tempo(tutti_units::Bpm::of(120.0))
+        .playing(true);
+    let cuts: Vec<TransportChange> = (1..=tutti_graph::MAX_TRANSPORT_CHANGES)
+        .map(|k| TransportChange {
+            offset: 7 * k as u32,
+            transport: head.tempo(tutti_units::Bpm::of(100.0 + k as f64)),
+        })
+        .collect();
+    assert_eq!(cuts.len(), 8);
+    let automation = unsorted_automation();
+    let notes = [
+        (at(3), midi::note_on(MidiChannel::FIRST, 60, 0x8000)),
+        (at(30), midi::note_on(MidiChannel::FIRST, 64, 0x8000)),
+        (at(60), midi::note_off(MidiChannel::FIRST, 60, 0)),
+    ];
+    let drive = |inst: &mut Active, iters: usize| {
+        drive_cut(inst, iters, &notes, &automation, &head, &cuts);
+    };
+    drive(&mut inst, 32);
+    assert_no_alloc::assert_no_alloc(|| drive(&mut inst, 256));
 }

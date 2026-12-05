@@ -19,7 +19,7 @@ fn a_prepended_point_without_room_is_counted_not_grown_into() {
     changes.add_change(ParamId::new(7u32), at_frame(0), unit_value(0.1));
     changes.add_change(ParamId::new(7u32), at_frame(4), unit_value(0.2));
     let mut staging = list.begin();
-    staging.refill(&changes).unwrap();
+    staging.refill(&changes, Window::default()).unwrap();
 
     staging
         .prepend(ParamId::new(7), Normalized::of(0.9))
@@ -36,7 +36,7 @@ fn a_prepended_point_without_room_is_counted_not_grown_into() {
     drop(staging);
 
     let mut out = ParameterChanges::reserved(4, 4);
-    assert!(list.fill_changes(&mut out));
+    assert!(list.fill_changes(&mut out, Samples::ZERO));
     let points = |id: u32| -> Vec<(i32, f64)> {
         out.queues
             .iter()
@@ -90,11 +90,11 @@ fn a_refill_leaves_out_the_parameter_it_refuses() {
     let list = unpooled(3, 2);
     let changes = changes_with(3, 2);
     list.begin()
-        .refill_where(&changes, |id| id != ParamId::new(1))
+        .refill_where(&changes, Window::default(), |id| id != ParamId::new(1))
         .unwrap();
     assert_eq!(list.points_dropped(), 2, "the refused queue's points");
     let mut out = ParameterChanges::reserved(4, 4);
-    assert!(list.fill_changes(&mut out));
+    assert!(list.fill_changes(&mut out, Samples::ZERO));
     let ids: Vec<u32> = out.queues.iter().map(|q| q.param_id.get()).collect();
     assert_eq!(ids, [0, 2], "parameter 1 never reaches the list");
 }
@@ -104,7 +104,9 @@ fn a_refill_leaves_out_the_parameter_it_refuses() {
 fn concurrent_reads_of_the_list_both_succeed() {
     use std::sync::Barrier;
     let list = unpooled(2, 4);
-    list.begin().refill(&changes_with(2, 1)).unwrap();
+    list.begin()
+        .refill(&changes_with(2, 1), Window::default())
+        .unwrap();
     let (taken, done) = (Barrier::new(2), Barrier::new(2));
     std::thread::scope(|scope| {
         scope.spawn(|| {
@@ -132,7 +134,9 @@ fn concurrent_reads_of_the_list_both_succeed() {
 #[test]
 fn a_read_during_a_write_fails_at_the_com_level() {
     let list = unpooled(2, 4);
-    list.begin().refill(&changes_with(1, 1)).unwrap();
+    list.begin()
+        .refill(&changes_with(1, 1), Window::default())
+        .unwrap();
     let ptr = list.to_com_ptr::<IParameterChanges>().unwrap();
     {
         let _adding = list.inner.borrow_mut();
@@ -178,11 +182,11 @@ fn refill_from_changes_steady_state_is_allocation_free() {
     let changes = changes_with(8, 4);
 
     // Grow the pool once (off the hot path).
-    wrapper.begin().refill(&changes).unwrap();
+    wrapper.begin().refill(&changes, Window::default()).unwrap();
 
     assert_no_alloc::assert_no_alloc(|| {
         for _ in 0..1_000 {
-            wrapper.begin().refill(&changes).unwrap();
+            wrapper.begin().refill(&changes, Window::default()).unwrap();
         }
     });
     assert_eq!(wrapper.len(), 8);
@@ -208,7 +212,7 @@ fn a_varying_queue_count_never_touches_the_allocator() {
                 if changes.is_empty() {
                     drop(wrapper.begin());
                 } else {
-                    wrapper.begin().refill(changes).unwrap();
+                    wrapper.begin().refill(changes, Window::default()).unwrap();
                 }
                 // SAFETY: the test calls a COM method on a live object it owns, with arguments
                 // valid for the call.
@@ -232,7 +236,7 @@ fn a_presized_list_takes_its_first_dense_block_without_allocating() {
     let wrapper = unpooled(50, 140);
     let block = changes_with(50, 140);
     assert_no_alloc::assert_no_alloc(|| {
-        wrapper.begin().refill(&block).unwrap();
+        wrapper.begin().refill(&block, Window::default()).unwrap();
     });
     assert_eq!(wrapper.len(), 50);
     assert!(wrapper.queues.iter().all(|q| q.stage().len() == 140));
@@ -268,7 +272,7 @@ fn add_parameter_data_reuses_pooled_queues() {
     });
     // Reserved: `fill_changes` fills within the set's room.
     let mut out = ParameterChanges::reserved(4, 1);
-    assert!(changes.fill_changes(&mut out));
+    assert!(changes.fill_changes(&mut out, Samples::ZERO));
     assert_eq!(out.queues.len(), 1);
     assert_eq!(out.queues[0].points.len(), 1);
     assert_eq!(changes.pooled(), 4);
@@ -368,11 +372,12 @@ fn emitted_changes_drain_into_the_reserved_set_without_allocating() {
         }
     };
     emit(0..pooled, None);
-    assert!(list.fill_changes(&mut out));
+    assert!(list.fill_changes(&mut out, Samples::ZERO));
     let storage = out.point_storage();
     assert_no_alloc::assert_no_alloc(|| {
         emit(pooled..2 * pooled, Some(2 * pooled));
-        assert!(list.fill_changes(&mut out));
+        out.clear();
+        assert!(list.fill_changes(&mut out, Samples::ZERO));
     });
     assert_eq!(out.point_storage(), storage);
     assert_eq!(out.points_overflowed(), 1);
@@ -496,7 +501,7 @@ fn a_chunk_with_carried_values_refills_whole() {
             },
         ));
     }
-    assert_no_alloc::assert_no_alloc(|| list.begin().refill(&chunk).unwrap());
+    assert_no_alloc::assert_no_alloc(|| list.begin().refill(&chunk, Window::default()).unwrap());
     assert_eq!(list.points_dropped(), 0);
     let view = plugin_view(&list);
     for (q, (id, points)) in chunk.queues.iter().zip(&view) {
@@ -532,16 +537,16 @@ fn a_chunk_at_the_pool_budget_refills_per_parameter_without_allocating() {
     let chunk = pooled_chunk(PARAMS, room, 0);
     let other = pooled_chunk(PARAMS, room, ParameterChanges::POOLED_QUEUES as u32);
     let empty = ParameterChanges::new();
-    list.begin().refill(&chunk).unwrap();
+    list.begin().refill(&chunk, Window::default()).unwrap();
     assert_no_alloc::assert_no_alloc(|| {
         for _ in 0..3 {
-            list.begin().refill(&other).unwrap();
-            list.begin().refill(&chunk).unwrap();
+            list.begin().refill(&other, Window::default()).unwrap();
+            list.begin().refill(&chunk, Window::default()).unwrap();
             drop(list.begin());
-            list.begin().refill(&empty).unwrap();
-            list.begin().refill(&other).unwrap();
-            list.begin().refill(&empty).unwrap();
-            list.begin().refill(&chunk).unwrap();
+            list.begin().refill(&empty, Window::default()).unwrap();
+            list.begin().refill(&other, Window::default()).unwrap();
+            list.begin().refill(&empty, Window::default()).unwrap();
+            list.begin().refill(&chunk, Window::default()).unwrap();
         }
     });
     assert_eq!(list.points_dropped(), 0);
@@ -573,7 +578,7 @@ fn a_chunk_at_the_pool_budget_refills_per_parameter_without_allocating() {
     assert!(grown.add_point(at_frame(200), unit_value(0.25)));
     assert!(grown.add_point(at_frame(300), unit_value(0.875)));
     *last = grown;
-    assert_no_alloc::assert_no_alloc(|| list.begin().refill(&over).unwrap());
+    assert_no_alloc::assert_no_alloc(|| list.begin().refill(&over, Window::default()).unwrap());
     assert_eq!(list.points_dropped(), 1);
     let (_, last) = plugin_view(&list).pop().expect("a queue");
     assert_eq!(last.len(), ParameterChanges::FLOOR_POINTS + 1);
@@ -591,7 +596,7 @@ fn a_refill_past_the_lists_queues_drops_them_counted() {
     let changes = changes_with(6, 3);
     assert_no_alloc::assert_no_alloc(|| {
         for _ in 0..3 {
-            list.begin().refill(&changes).unwrap();
+            list.begin().refill(&changes, Window::default()).unwrap();
         }
     });
     assert_eq!(list.len(), 4);
@@ -642,13 +647,18 @@ fn add_parameter_data_past_the_lists_queues_is_null_counted() {
 #[test]
 fn staging_while_a_plugin_holds_a_queue_or_the_list_is_refused_and_counted() {
     let list = unpooled(2, 4);
-    list.begin().refill(&changes_with(2, 1)).unwrap();
+    list.begin()
+        .refill(&changes_with(2, 1), Window::default())
+        .unwrap();
     assert_eq!(list.busy(), 0);
 
     {
         let _plugin_in_getpoint = list.hold_queue_as_plugin(0);
         let mut staging = list.begin();
-        assert_eq!(staging.refill(&changes_with(2, 1)), Err(Busy));
+        assert_eq!(
+            staging.refill(&changes_with(2, 1), Window::default()),
+            Err(Busy)
+        );
         assert_eq!(list.busy(), 1, "the refill is counted");
         assert_eq!(
             staging.prepend(ParamId::new(99), Normalized::of(0.5)),
@@ -657,17 +667,25 @@ fn staging_while_a_plugin_holds_a_queue_or_the_list_is_refused_and_counted() {
         assert_eq!(list.busy(), 2, "so is the prepend");
     }
     // The plugin's output: a live queue the host reads while a plugin thread holds it.
-    list.begin().refill(&changes_with(2, 1)).unwrap();
+    list.begin()
+        .refill(&changes_with(2, 1), Window::default())
+        .unwrap();
     {
         let _plugin_in_getpoint = list.hold_queue_as_plugin(0);
         let mut out = ParameterChanges::reserved(2, 4);
-        assert!(!list.fill_changes(&mut out), "the read is refused");
+        assert!(
+            !list.fill_changes(&mut out, Samples::ZERO),
+            "the read is refused"
+        );
         assert!(out.queues.is_empty(), "and leaves nothing half read");
     }
     assert_eq!(list.busy(), 3, "the refused read is counted");
     // Released: the next block stages whole.
     let mut staging = list.begin();
-    assert_eq!(staging.refill(&changes_with(2, 1)), Ok(()));
+    assert_eq!(
+        staging.refill(&changes_with(2, 1), Window::default()),
+        Ok(())
+    );
     drop(staging);
     assert_eq!(list.busy(), 3, "and counts nothing");
 
@@ -685,7 +703,7 @@ fn a_held_queue_keeps_its_lent_block_until_released() {
     let list = input_list(PARAMS as usize, room);
     let storage = list.point_storage();
     let chunk = pooled_chunk(PARAMS, room, 0);
-    list.begin().refill(&chunk).unwrap();
+    list.begin().refill(&chunk, Window::default()).unwrap();
     {
         let _held = list.hold_queue_as_plugin(0);
         assert!(list.try_begin().is_none());
@@ -693,6 +711,53 @@ fn a_held_queue_keeps_its_lent_block_until_released() {
     }
     drop(list.begin());
     assert_eq!(list.point_storage(), storage, "no block was lost");
-    list.begin().refill(&chunk).unwrap();
+    list.begin().refill(&chunk, Window::default()).unwrap();
     assert_eq!(list.points_dropped(), 0, "the block lends again");
+}
+
+/// **A refill takes the points of its window, counted from the window's start,
+/// and each point of a block lands in exactly one window.** Parameter 7 has a
+/// point at each of frames 0, 31, 32 and 47; parameter 8 has one at frame 3. The
+/// window 32..48 holds the points at 32 and 47 and no queue for parameter 8, and
+/// nothing is counted dropped for the points other windows hold. What the plugin
+/// writes back is appended `start` frames later, after the earlier call's.
+#[test]
+fn a_refill_takes_the_points_of_its_window_and_a_drain_appends_after_the_one_before() {
+    let mut changes = ParameterChanges::reserved(2, 4);
+    for frame in [0, 31, 32, 47] {
+        changes.add_change(ParamId::new(7u32), at_frame(frame), unit_value(0.5));
+    }
+    changes.add_change(ParamId::new(8u32), at_frame(3), unit_value(0.25));
+    let list = unpooled(2, 4);
+    let window = Window::new(Samples::new(32), Samples::new(16));
+    list.begin().refill(&changes, window).unwrap();
+    assert_eq!(
+        list.len(),
+        1,
+        "no queue for the parameter with no point here"
+    );
+    assert_eq!(list.points_dropped(), 0);
+    let mut out = ParameterChanges::reserved(2, 8);
+    assert!(list.fill_changes(&mut out, Samples::ZERO));
+    let frames: Vec<u32> = out.queues[0]
+        .points
+        .iter()
+        .map(|p| p.sample_offset.get())
+        .collect();
+    assert_eq!(frames, [0, 15]);
+
+    list.begin()
+        .refill(&changes, Window::new(Samples::ZERO, Samples::new(32)))
+        .unwrap();
+    assert!(list.fill_changes(&mut out, Samples::new(32)));
+    let frames: Vec<u32> = out.queues[0]
+        .points
+        .iter()
+        .map(|p| p.sample_offset.get())
+        .collect();
+    assert_eq!(
+        frames,
+        [0, 15, 32, 63],
+        "the second call's, after the first's, a block on"
+    );
 }

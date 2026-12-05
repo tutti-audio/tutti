@@ -3,6 +3,7 @@ use tutti_fixtures::midi;
 use tutti_graph::Offset;
 use tutti_graph::UmpAt;
 use tutti_midi_protocol::channel_voice;
+use tutti_vst3_ffi::Window;
 
 use tutti_plugin_types::{NoteExpressionType, NoteExpressionValue};
 use tutti_ump::RegisteredPerNoteController;
@@ -1551,10 +1552,11 @@ mod message {
                     midi: &events,
                     ..Default::default()
                 },
+                Window::default(),
             ));
             let mut stream = OutputStream::new();
             let mut out = tutti_plugin_types::RtMidiEvents::new();
-            drain_midi(&list, &mut stream, &mut out);
+            drain_midi(&list, &mut stream, &mut out, Samples::ZERO);
             (out.len(), stream.lost_total(), stream.sysex_dropped())
         };
         let (emitted, lost, sysex) = drain(6 * 64);
@@ -1573,11 +1575,11 @@ mod message {
         let mut out = tutti_plugin_types::RtMidiEvents::new();
         {
             let _plugin_writing = list.begin();
-            drain_midi(&list, &mut stream, &mut out);
+            drain_midi(&list, &mut stream, &mut out, Samples::ZERO);
         }
         assert!(out.is_empty());
         assert_eq!((stream.lists_busy(), stream.lost_total()), (1, 1));
-        drain_midi(&list, &mut stream, &mut out);
+        drain_midi(&list, &mut stream, &mut out, Samples::ZERO);
         assert_eq!(stream.lost_total(), 1, "a free list costs nothing");
     }
 
@@ -1605,6 +1607,7 @@ mod message {
                 midi: &events,
                 ..Default::default()
             },
+            Window::default(),
         ));
         let seen: Vec<(i16, f32, i32)> = list.with_events(|staged| {
             staged
@@ -1776,7 +1779,7 @@ fn a_plugins_parameter_run_assembles_across_blocks() {
         }
         staging.finish();
         let mut out = tutti_plugin_types::RtMidiEvents::new();
-        drain_midi(&list, translator, &mut out);
+        drain_midi(&list, translator, &mut out, Samples::ZERO);
         out.iter().map(|m| m.ump.decode()).collect::<Vec<_>>()
     };
     let mut translator = OutputStream::new();
@@ -1910,7 +1913,7 @@ fn a_run_and_a_note_through_a_full_list_are_still_read() {
         }
         staging.finish();
         let mut out = tutti_plugin_types::RtMidiEvents::new();
-        drain_midi(&list, stream, &mut out);
+        drain_midi(&list, stream, &mut out, Samples::ZERO);
         (
             out.iter().map(|m| m.ump.decode()).collect::<Vec<_>>(),
             out.is_overflowed(),

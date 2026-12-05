@@ -15,6 +15,7 @@ use tutti_ump::{
 };
 use tutti_ump::{Bank, RegisteredPerNoteController, System, U7};
 use tutti_units::Samples;
+use tutti_vst3_ffi::Window;
 use tutti_vst3_ffi::{EventKind, EventList};
 use tutti_vst3_host::{InputEvents, Stager};
 use vst3::Steinberg::Vst::{Event, IEventListTrait};
@@ -74,7 +75,8 @@ fn block(stager: &mut Stager, packets: &[Ump]) -> Vec<Seen> {
         &InputEvents {
             midi: &events,
             ..Default::default()
-        }
+        },
+        Window::default()
     ));
     let mut seen = Vec::new();
     // SAFETY: `getEvent` is called on a live list the test owns, with a valid out-parameter.

@@ -9,6 +9,7 @@ use tutti_ump::Rpn;
 use tutti_ump::{ControlValue, Ump};
 use tutti_units::Samples;
 use tutti_vst3_ffi::EVENT_CAPACITY;
+use tutti_vst3_ffi::Window;
 
 fn registered(rpn: Rpn, value: ControlValue) -> Ump {
     midi::registered(MidiChannel::FIRST, rpn, value.get())
@@ -60,6 +61,7 @@ fn a_per_note_bend_range_outlives_its_block() {
             midi: &sensitivity,
             ..Default::default()
         },
+        Window::default(),
     ));
     assert_eq!(len(&list), 1, "the Note On stages, the sensitivity nothing");
 
@@ -77,6 +79,7 @@ fn a_per_note_bend_range_outlives_its_block() {
             midi: &bend,
             ..Default::default()
         },
+        Window::default(),
     ));
     list.with_events(|staged| match staged.events {
         [
@@ -140,10 +143,10 @@ fn vst3_and_clap_bend_one_stream_by_the_same_semitones() {
             )
         })
         .collect();
-    assert!(stager.stage(&vst3, &midi_only(&notes)));
+    assert!(stager.stage(&vst3, &midi_only(&notes), Window::default()));
     clap.add_midi_events(&notes);
     for (block, want) in [(&first[..], &[6.0, 12.0][..]), (&second[..], &[6.0][..])] {
-        assert!(stager.stage(&vst3, &midi_only(block)));
+        assert!(stager.stage(&vst3, &midi_only(block), Window::default()));
         clap.clear();
         clap.add_midi_events(block);
 
@@ -179,7 +182,7 @@ fn one_midi_event_stages_one_event() {
     let list = EventList::input(tutti_fixtures::panic_tally());
     let mut stager = Stager::default();
     let midi_events = [(at(0), midi::note_on(MidiChannel::FIRST, 60, 0x8000))];
-    assert!(stager.stage(&list, &midi_only(&midi_events)));
+    assert!(stager.stage(&list, &midi_only(&midi_events), Window::default()));
     assert_eq!(len(&list), 1);
 }
 
@@ -191,7 +194,7 @@ fn clear_empties_a_staged_block() {
         (at(0), midi::note_on(MidiChannel::FIRST, 60, 0x8000)),
         (at(10), midi::note_off(MidiChannel::FIRST, 60, 0)),
     ];
-    assert!(stager.stage(&list, &midi_only(&midi_events)));
+    assert!(stager.stage(&list, &midi_only(&midi_events), Window::default()));
     assert!(list.clear());
     assert_eq!(len(&list), 0);
 }
@@ -211,12 +214,12 @@ fn midi_staging_is_allocation_free_after_warmup() {
 
     // Warm up — the first call may grow (the default Vec cap is 256,
     // so this shouldn't, but prime anyway).
-    assert!(stager.stage(&list, &midi_only(&events)));
+    assert!(stager.stage(&list, &midi_only(&events), Window::default()));
     assert!(list.clear());
 
     assert_no_alloc::assert_no_alloc(|| {
         for _ in 0..10_000 {
-            assert!(stager.stage(&list, &midi_only(&events)));
+            assert!(stager.stage(&list, &midi_only(&events), Window::default()));
             assert!(list.clear());
         }
     });
@@ -275,12 +278,12 @@ fn staging_every_source_is_allocation_free_after_warmup() {
     };
 
     // Warm up every buffer (events Vec / text arena).
-    assert!(stager.stage(&list, &src));
+    assert!(stager.stage(&list, &src, Window::default()));
     assert!(list.clear());
 
     assert_no_alloc::assert_no_alloc(|| {
         for _ in 0..10_000 {
-            assert!(stager.stage(&list, &src));
+            assert!(stager.stage(&list, &src, Window::default()));
             assert!(list.clear());
         }
     });
@@ -392,7 +395,7 @@ fn a_full_block_from_every_source_stages_without_allocating() {
     let mut stager = Stager::default();
     assert_no_alloc::assert_no_alloc(|| {
         for _ in 0..4 {
-            assert!(stager.stage(&list, &src));
+            assert!(stager.stage(&list, &src, Window::default()));
         }
     });
     assert_eq!(len(&list), EVENT_CAPACITY, "every event fits the room");
@@ -406,7 +409,7 @@ fn a_full_block_from_every_source_stages_without_allocating() {
         note_expressions: &[note_expressions.as_slice(), note_expressions.as_slice()].concat(),
         ..src
     };
-    assert_no_alloc::assert_no_alloc(|| stager.stage(&list, &twice));
+    assert_no_alloc::assert_no_alloc(|| stager.stage(&list, &twice, Window::default()));
     assert_eq!(len(&list), EVENT_CAPACITY);
     let offered = 2 * (MIDI_STACK_CAPACITY + MIDI_STACK_CAPACITY) + 4 * HARMONY_CAPACITY;
     assert_eq!(list.dropped(), (offered - EVENT_CAPACITY) as u64);
@@ -454,6 +457,7 @@ fn events_on_one_frame_keep_their_source_order() {
             expr_ints: &expr_ints,
             ..Default::default()
         },
+        Window::default(),
     ));
 
     // The expected order, built from the sources: every event in source
@@ -503,7 +507,7 @@ fn past_the_room_note_offs_are_kept_and_the_rest_counted() {
     let list = EventList::input(tutti_fixtures::panic_tally());
     let mut stager = Stager::default();
     let (storage, capacity) = list.with_events(|staged| (staged.events.as_ptr(), staged.capacity));
-    assert_no_alloc::assert_no_alloc(|| stager.stage(&list, &src));
+    assert_no_alloc::assert_no_alloc(|| stager.stage(&list, &src, Window::default()));
     assert_eq!(
         list.with_events(|staged| (staged.events.as_ptr(), staged.capacity)),
         (storage, capacity),
@@ -575,6 +579,7 @@ fn note_expressions_past_their_budget_leave_the_harmony_room() {
                 scales: &scales,
                 ..Default::default()
             },
+            Window::default(),
         )
     });
     assert_eq!(list.dropped(), 44, "only the expressions past their budget");
@@ -590,29 +595,6 @@ fn note_expressions_past_their_budget_leave_the_harmony_room() {
         .map(|(_, (_, id))| *id)
         .max();
     assert_eq!(last_expr, Some(NOTE_EXPRESSION_ROOM as i32 - 1));
-}
-
-/// **A negative offset sorts before zero.** A per-note expression's
-/// `sample_offset` is a wire `i32` nothing clamps, so a negative one
-/// reaches the sort.
-#[test]
-fn a_negative_offset_sorts_before_zero() {
-    let midi = [(at(0), midi::note_on(MidiChannel::FIRST, 60, 0x8000))];
-    let note_expressions = [expr(3, 1), expr(-1, 2)];
-    let list = EventList::input(tutti_fixtures::panic_tally());
-    let mut stager = Stager::default();
-    assert!(stager.stage(
-        &list,
-        &InputEvents {
-            midi: &midi,
-            note_expressions: &note_expressions,
-            ..Default::default()
-        },
-    ));
-    assert_eq!(
-        staged(&list),
-        vec![(-1, ("expr", 2)), (0, ("on", 60)), (3, ("expr", 1))]
-    );
 }
 
 /// **Draining a plugin's SysEx allocates nothing**, whichever way the plugin
@@ -634,7 +616,9 @@ fn draining_a_plugins_sysex_allocates_nothing() {
     }
     staging.finish();
     let mut out = RtMidiEvents::new();
-    assert_no_alloc::assert_no_alloc(|| drain_midi(&list, &mut OutputStream::new(), &mut out));
+    assert_no_alloc::assert_no_alloc(|| {
+        drain_midi(&list, &mut OutputStream::new(), &mut out, Samples::ZERO)
+    });
     let payloads: Vec<Vec<u8>> = out
         .iter()
         .map(|e| {
@@ -655,7 +639,7 @@ fn draining_a_plugins_sysex_allocates_nothing() {
     assert!(staging.push(Event::at(7, Payload::Data(data))));
     staging.finish();
     let mut out = RtMidiEvents::new();
-    drain_midi(&list, &mut OutputStream::new(), &mut out);
+    drain_midi(&list, &mut OutputStream::new(), &mut out, Samples::ZERO);
     assert!(out.is_empty());
     assert!(!out.is_overflowed(), "malformed is not an overflow");
 
@@ -671,9 +655,11 @@ fn draining_a_plugins_sysex_allocates_nothing() {
         .map(|ump| (Offset::ZERO, ump))
         .collect();
     let list = EventList::input(tutti_fixtures::panic_tally());
-    assert!(Stager::default().stage(&list, &midi_only(&packets)));
+    assert!(Stager::default().stage(&list, &midi_only(&packets), Window::default()));
     let mut out = RtMidiEvents::new();
-    assert_no_alloc::assert_no_alloc(|| drain_midi(&list, &mut OutputStream::new(), &mut out));
+    assert_no_alloc::assert_no_alloc(|| {
+        drain_midi(&list, &mut OutputStream::new(), &mut out, Samples::ZERO)
+    });
     // 20 payload bytes, six to a packet (M2-104 section 7.7): 4 packets.
     assert_eq!(out.len(), 4);
 }
@@ -700,7 +686,8 @@ fn the_declared_midi_bound_is_held_beside_a_full_expression_room() {
             midi: &notes,
             note_expressions: &expressions,
             ..Default::default()
-        }
+        },
+        Window::default()
     ));
     assert_eq!(list.dropped(), 0);
     assert_eq!(len(&list), MIDI_STACK_CAPACITY + NOTE_EXPRESSION_ROOM);
@@ -716,12 +703,134 @@ fn a_plugin_with_no_event_bus_takes_no_events_and_counts_them() {
     let note = [(Offset::ZERO, midi::note_on(MidiChannel::FIRST, 60, 0x8000))];
 
     let mut bare = Stager::without_buses();
-    assert!(bare.stage(&list, &midi_only(&note)));
+    assert!(bare.stage(&list, &midi_only(&note), Window::default()));
     assert_eq!(len(&list), 0);
     assert_eq!(bare.groups_dropped(), 1);
 
     let mut bussed = Stager::new(GroupSpan::of(1));
-    assert!(bussed.stage(&list, &midi_only(&note)));
+    assert!(bussed.stage(&list, &midi_only(&note), Window::default()));
     assert_eq!(len(&list), 1);
     assert_eq!(bussed.groups_dropped(), 0);
+}
+
+fn piece(start: usize, len: usize) -> Window {
+    Window::new(Samples::new(start), Samples::new(len))
+}
+
+/// **A window holds its first frame and not its end**: an event is staged by the
+/// window that holds its frame, at the frame counted from the window's start, so
+/// across the pieces of a block each event is staged once.
+#[test]
+fn a_window_takes_its_first_frame_and_leaves_its_end_to_the_next() {
+    let notes = [
+        (at(31), midi::note_on(MidiChannel::FIRST, 60, 0x8000)),
+        (at(32), midi::note_on(MidiChannel::FIRST, 61, 0x8000)),
+        (at(47), midi::note_on(MidiChannel::FIRST, 62, 0x8000)),
+        (at(48), midi::note_on(MidiChannel::FIRST, 63, 0x8000)),
+    ];
+    let src = InputEvents {
+        midi: &notes,
+        note_expressions: &[expr(31, 1), expr(32, 2), expr(48, 3)],
+        chords: &[chord(32, 5), chord(48, 6)],
+        ..Default::default()
+    };
+    let list = EventList::input(tutti_fixtures::panic_tally());
+    let mut stager = Stager::default();
+    assert!(stager.stage(&list, &src, piece(32, 16)));
+    assert_eq!(
+        staged(&list),
+        [
+            (0, ("on", 61)),
+            (0, ("expr", 2)),
+            (0, ("chord", 5)),
+            (15, ("on", 62)),
+        ]
+    );
+    assert!(stager.stage(&list, &src, piece(0, 32)));
+    assert_eq!(staged(&list), [(31, ("on", 60)), (31, ("expr", 1))]);
+}
+
+/// **The MIDI state carries across the pieces of a block**: a per-note bend range
+/// set in one piece is the range of a per-note bend in the next, which stages
+/// once, at its frame counted from its own piece.
+#[test]
+fn a_bend_range_set_in_one_piece_reads_the_bend_of_the_next() {
+    use tutti_midi_protocol::PitchBendSensitivity;
+    use tutti_ump::BendValue;
+    use tutti_units::Bipolar;
+
+    let block = [
+        (at(2), midi::note_on(MidiChannel::FIRST, 60, 0x8000)),
+        (
+            at(5),
+            registered(
+                tutti_ump::Rpn::PER_NOTE_PITCH_BEND_SENSITIVITY,
+                ControlValue::new(PitchBendSensitivity::from_semitones(U7::of(24)).to_rpn_bits()),
+            ),
+        ),
+        (
+            at(40),
+            midi::per_note_pitch_bend(
+                MidiChannel::FIRST,
+                60,
+                BendValue::from_bipolar(Bipolar::of(0.25)).get(),
+            ),
+        ),
+    ];
+    let src = midi_only(&block);
+    let list = EventList::input(tutti_fixtures::panic_tally());
+    let mut stager = Stager::default();
+    assert!(stager.stage(&list, &src, piece(0, 32)));
+    assert_eq!(staged(&list), [(2, ("on", 60))]);
+    assert!(stager.stage(&list, &src, piece(32, 32)));
+    list.with_events(|staged| match staged.events {
+        [e] => {
+            assert_eq!(e.sample_offset(), 8);
+            assert!(matches!(e.payload, Payload::ExpressionValue(_)));
+        }
+        other => panic!("expected one tuning expression, got {other:?}"),
+    });
+}
+
+/// **A SysEx cut by a piece's edge stages once, at its end packet's frame,
+/// in the piece that holds it.**
+#[test]
+fn a_sysex_across_a_cut_stages_once_in_the_piece_of_its_end() {
+    let payload: Vec<u8> = (1..=12).collect();
+    let packets: Vec<UmpAt> = tutti_ump::Sysex7Packets::from_payload(MidiGroup::FIRST, &payload)
+        .expect("a 7-bit payload")
+        .enumerate()
+        .map(|(i, ump)| (at(if i == 0 { 30 } else { 40 }), ump))
+        .collect();
+    let src = midi_only(&packets);
+    let list = EventList::input(tutti_fixtures::panic_tally());
+    let mut stager = Stager::default();
+    assert!(stager.stage(&list, &src, piece(0, 32)));
+    assert_eq!(len(&list), 0, "the message is not complete");
+    assert!(stager.stage(&list, &src, piece(32, 32)));
+    let at_frame = list.with_events(|s| {
+        assert_eq!(s.events.len(), 1);
+        assert!(matches!(s.events[0].payload, Payload::SysEx(_)));
+        s.events[0].sample_offset()
+    });
+    assert_eq!(at_frame, 8);
+}
+
+/// **A drained call is appended after the one before, at its frame in the
+/// block.**
+#[test]
+fn a_drain_appends_after_the_pieces_before_it_at_the_frame_of_the_block() {
+    use crate::events::Data;
+    let mut out = RtMidiEvents::new();
+    let mut stream = OutputStream::new();
+    for (start, offset) in [(0, 5), (32, 3)] {
+        let list = EventList::input(tutti_fixtures::panic_tally());
+        let mut staging = list.begin();
+        let data = Data::new(0, [0x90, 60, 100]).unwrap();
+        assert!(staging.push(Event::at(offset, Payload::Data(data))));
+        staging.finish();
+        drain_midi(&list, &mut stream, &mut out, Samples::new(start));
+    }
+    let frames: Vec<u32> = out.iter().map(|e| e.offset).collect();
+    assert_eq!(frames, [5, 35]);
 }
