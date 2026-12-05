@@ -191,3 +191,17 @@ fn a_plugin_with_programs_answers_both_preset_bits() {
     assert_eq!(report.get(Features::PRESET_LIST), Some(true));
     assert_eq!(report.get(Features::PRESET_LOAD), Some(true));
 }
+
+/// Two loads of one plugin are two instances, and a clone of a handle is the
+/// instance it was cloned from.
+///
+/// Spec: tutti.fund.identity#2
+#[test]
+fn two_loads_are_two_instances_and_a_clone_keeps_its_instance() {
+    let _guard = PROBE_LOCK.lock();
+    let first = load_handle(&[]);
+    let second = load_handle(&[]);
+
+    assert_ne!(first.instance(), second.instance());
+    assert_eq!(first.clone().instance(), first.instance());
+}
