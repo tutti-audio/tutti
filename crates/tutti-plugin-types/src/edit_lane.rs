@@ -31,8 +31,9 @@ use tutti_units::{Losses, Normalized};
 
 use crate::{ParamEdit, ParamIds, UnknownParam};
 
-/// The sign bit of a [`Normalized`]'s bits, which is never set: it marks a
-/// change not to be recorded.
+/// The sign bit of a [`Normalized`]'s bits once `-0.0` is folded to `+0.0`
+/// (`to_word` adds `0.0`), so it is never set by the value: it marks a change
+/// not to be recorded.
 const UNRECORDED: u64 = 1 << 63;
 
 /// A change's value and its recording flag: the newest level of a parameter,
@@ -45,7 +46,7 @@ struct Level {
 
 impl AtomicWord for Level {
     fn to_word(self) -> u64 {
-        let bits = self.value.get().to_bits();
+        let bits = (self.value.get() + 0.0).to_bits();
         if self.record { bits } else { bits | UNRECORDED }
     }
 
@@ -178,6 +179,19 @@ mod tests {
         let mut got = Vec::new();
         drain.drain(|e| got.push(e));
         got
+    }
+
+    /// A recorded `-0.0` keeps its recording flag through the word: the sign
+    /// bit belongs to the flag alone.
+    #[test]
+    fn recorded_negative_zero_stays_recorded() {
+        let level = Level {
+            value: Normalized::new(-0.0).unwrap(),
+            record: true,
+        };
+        let back = Level::from_word(level.to_word()).unwrap();
+        assert!(back.record);
+        assert_eq!(back.value.get(), 0.0);
     }
 
     /// An edit survives the lane in order: each gesture end, a change with its
