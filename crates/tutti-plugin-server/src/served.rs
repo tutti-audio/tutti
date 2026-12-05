@@ -5,8 +5,7 @@
 //! it loads through [`OutOfProcess::load_served`], activates through
 //! [`Loaded::activate`](tutti_plugin_types::Loaded::activate) into the realtime [`Processor`](tutti_plugin_types::Processor) and the main-thread
 //! [`Controller`](tutti_plugin_types::Controller), and runs both through
-//! [`Lifecycle`], so a format is a type argument and a row of the
-//! `served!` table, not a loader.
+//! [`Lifecycle`], so a format is a type argument and a row of [`load()`], not a loader.
 //!
 //! What the formats still differ in, that only this process does, is
 //! [`ServerSide`]'s.
@@ -30,13 +29,13 @@ use tutti_plugin_types::{
 };
 use tutti_units::{Blocks, Calls};
 
-mod any;
 #[cfg(served_au)]
 mod au;
 mod format;
+mod load;
 
-pub(crate) use any::AnyServer;
 pub(crate) use format::ServerSide;
+pub(crate) use load::load;
 
 #[cfg(test)]
 mod tests;
@@ -74,9 +73,17 @@ pub(crate) trait Render {
 ///
 /// The plugin's own calls are the plugin traits', reached through
 /// [`control_mut`](Self::control_mut) and [`writes_mut`](Self::writes_mut).
-/// Object-safe, implemented by [`Server<L>`] alone; the `served!` table's enum
-/// lends it as a trait object.
+/// Object-safe, implemented by [`Server<L>`] alone, which the session holds as a trait
+/// object.
 pub(crate) trait ServerPlugin {
+    /// Leaves the plugin as a panic in a call into it does
+    /// (`Lifecycle::guarded` replaces it with `Poisoned`).
+    #[cfg(test)]
+    fn poison(&mut self);
+    /// Calls the host's `restartComponent(flags)` as a VST3 plugin would; a
+    /// session test raises a restart the probe never raises on its own.
+    #[cfg(all(test, feature = "vst3"))]
+    fn restart_component(&self, flags: i32);
     /// The file and plugin the load opened: the id is the plugin's, whatever
     /// the load chose.
     fn origin(&self) -> &PluginRef;
@@ -612,6 +619,16 @@ struct Failure {
 }
 
 impl<L: ServerSide> ServerPlugin for Server<L> {
+    #[cfg(test)]
+    fn poison(&mut self) {
+        self.lifecycle = Lifecycle::Poisoned;
+    }
+
+    #[cfg(all(test, feature = "vst3"))]
+    fn restart_component(&self, flags: i32) {
+        L::restart_component(&self.lifecycle, flags);
+    }
+
     fn origin(&self) -> &PluginRef {
         &self.origin
     }

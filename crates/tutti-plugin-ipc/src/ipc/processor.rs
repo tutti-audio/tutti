@@ -448,9 +448,9 @@ mod tests {
     /// nothing either).
     #[test]
     fn a_pieces_harmony_joins_the_chunk_shifted_and_allocation_free() {
-        use tutti_plugin_types::{ChordChanges, ExpressiveContext, ScaleChanges};
-        let mut chords = ChordChanges::new();
-        let mut scales = ScaleChanges::new();
+        use tutti_plugin_types::{Changes, ExpressiveContext};
+        let mut chords = Changes::<ChordValue>::new();
+        let mut scales = Changes::<ScaleValue>::new();
         for i in 0..=tutti_plugin_types::HARMONY_CAPACITY as i32 {
             let _ = chords.add_change(ChordValue {
                 sample_offset: i,

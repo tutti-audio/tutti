@@ -12,11 +12,11 @@
 //!
 //! It is one generic shell, `Server<L: OutOfProcess>`, over what each served
 //! format's host crate implements (`Loaded`, `Processor`, `Controller`, `Control`):
-//! a format is a row of the `served!` table, which calls `F::load_served`, so a row
+//! a format is a row of the loader's `match`, which calls `F::load_served`, so a row
 //! for a format that cannot be served from another process does not compile. VST2
 //! is not one: its `AEffect` fuses editor and audio, so it runs in the host's
 //! process; a VST2 file is refused by the client and, if one
-//! arrives, by the table.
+//! arrives, by the loader.
 //!
 //! Most users never call this library. They build the binary and let
 //! `tutti-plugin` find it:

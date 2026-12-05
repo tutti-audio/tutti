@@ -11,8 +11,9 @@ use arrayvec::ArrayVec;
 use tutti_graph::{Offset, RtRecord, UmpAt};
 
 use crate::{
-    ChordChanges, Faults, MidiEventVec, NoteExpressionChanges, NoteExpressionTextChanges,
-    ParameterChanges, PluginFault, ScaleChanges, TransportChange, TransportInfo, WireMidi,
+    Changes, ChordValue, Faults, MidiEventVec, NoteExpressionChanges, NoteExpressionIntValue,
+    NoteExpressionTextValue, ParameterChanges, PluginFault, ScaleValue, TransportChange,
+    TransportInfo, WireMidi,
 };
 use tutti_units::{Normalized, ParamId};
 
@@ -27,15 +28,15 @@ use tutti_units::{Normalized, ParamId};
 pub struct ExpressiveContext<'a> {
     /// Chord events in effect this block. `None` when the host sends no chord
     /// track — not "no chord".
-    pub chords: Option<&'a ChordChanges>,
+    pub chords: Option<&'a Changes<ChordValue>>,
     /// Scale/key events in effect this block. `None` when the host sends no
     /// key lane.
-    pub scales: Option<&'a ScaleChanges>,
+    pub scales: Option<&'a Changes<ScaleValue>>,
     /// Per-note text annotations for this block.
-    pub expr_texts: Option<&'a NoteExpressionTextChanges>,
+    pub expr_texts: Option<&'a Changes<NoteExpressionTextValue>>,
     /// Per-note stepped expression for this block, for the dimensions a `0..=1`
     /// scale cannot carry.
-    pub expr_ints: Option<&'a crate::NoteExpressionIntChanges>,
+    pub expr_ints: Option<&'a Changes<NoteExpressionIntValue>>,
 }
 
 /// Per-block inputs to [`Processor::process`](crate::Processor::process)

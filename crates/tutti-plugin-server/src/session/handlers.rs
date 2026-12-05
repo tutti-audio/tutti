@@ -6,7 +6,7 @@
 use super::{Session, editor_wire_error, load_failure};
 use crate::audio_pipeline::Clock;
 use crate::render::ToRender;
-use crate::served::{AnyServer, lost};
+use crate::served::{load, lost};
 use tutti_plugin_ipc::{
     ArmPluginMidiLearn, AudioSlab, CloseEditor, CurrentPreset, EditorOpened, EditorSized,
     GetCurrentPreset, GetParameter, GetParameterList, GetParameterNormalized, GetParameterPlain,
@@ -62,7 +62,7 @@ impl Handle<LoadPlugin> for Session {
             }
         }
         let mut restoring = || cx.interim(Working::Restoring);
-        let (mut plugin, state_error, seat) = match AnyServer::load(
+        let (mut plugin, state_error, seat) = match load(
             main,
             &self.work_handle,
             &PluginRef::of(path, plugin),
@@ -77,12 +77,12 @@ impl Handle<LoadPlugin> for Session {
             Ok(loaded) => loaded,
             Err(e) => return Err(load_failure(&e)),
         };
-        let Some(id) = plugin.plugin().origin().id().cloned() else {
+        let Some(id) = plugin.origin().id().cloned() else {
             return Err(ServerError::NoPluginId);
         };
-        let descriptor = plugin.plugin().descriptor().clone();
-        let loaded = plugin.plugin().loaded().clone();
-        let negotiated = plugin.plugin().negotiated(preferred_format);
+        let descriptor = plugin.descriptor().clone();
+        let loaded = plugin.loaded().clone();
+        let negotiated = plugin.negotiated(preferred_format);
         self.clock = Clock { format: negotiated };
         self.max_block = block_size;
         // The plugin's own parameter output is held in fixed storage
@@ -92,7 +92,6 @@ impl Handle<LoadPlugin> for Session {
         self.render.set_format(negotiated);
         self.render.reserve_params(
             plugin
-                .plugin_mut()
                 .control_mut()
                 .map_or(0, |control| control.parameter_count(main)),
             ParameterQueue::chunk_room(block_size),
@@ -136,7 +135,7 @@ impl Handle<SaveState> for Session {
         cx: &mut Handling<'_>,
         SaveState { state_use }: SaveState,
     ) -> Result<SavedState, StateError> {
-        let Some(plugin) = self.plugin.as_mut().map(AnyServer::plugin_mut) else {
+        let Some(plugin) = self.plugin.as_deref_mut() else {
             return Ok(SavedState {
                 bytes: Vec::new(),
                 pending: Vec::new(),
@@ -185,7 +184,7 @@ impl Handle<HostEdit> for Session {
         if let Some(list) = self
             .plugin
             .as_mut()
-            .and_then(|plugin| plugin.plugin_mut().control_mut()?.host_edits().cloned())
+            .and_then(|plugin| plugin.control_mut()?.host_edits().cloned())
         {
             list.post(edit);
         }
@@ -361,7 +360,7 @@ impl Handle<SetSampleRate> for Session {
         // the host is told, because a rolled-back plugin would
         // otherwise render at its old rate against the host's blocks.
         let refusal = match self.plugin.as_mut() {
-            Some(plugin) => match plugin.plugin_mut().set_sample_rate(cx.main, rate) {
+            Some(plugin) => match plugin.set_sample_rate(cx.main, rate) {
                 Ok(()) => None,
                 Err(e) => {
                     tracing::warn!(requested = %rate, "sample rate not applied: {e}");
@@ -384,7 +383,7 @@ impl Handle<SetRenderMode> for Session {
         // A server with no plugin has nothing to tell the mode to, as a
         // plugin not yet prepared has not: it did not take it.
         let outcome = match self.plugin.as_mut() {
-            Some(plugin) => plugin.plugin_mut().set_render_mode(cx.main, mode),
+            Some(plugin) => plugin.set_render_mode(cx.main, mode),
             None => ModeOutcome::Refused,
         };
         if outcome == ModeOutcome::Refused {
@@ -484,7 +483,7 @@ impl HandleAttached<LoadState> for Session {
         self.forget_informs();
         let error = match self.plugin.as_mut() {
             None => Some(StateError::NoPlugin),
-            Some(plugin) => match plugin.plugin_mut().writes_mut() {
+            Some(plugin) => match plugin.writes_mut() {
                 Some(writes) => writes.load_state(main, &state, state_use).err(),
                 None => Some(lost()),
             }

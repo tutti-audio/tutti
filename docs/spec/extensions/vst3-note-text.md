@@ -84,7 +84,7 @@ This extension raises no notice.
 ## 6. Differences from the code today
 
 - Wired below the graph: the format crate builds both events, the format host and the IPC
-  carry `NoteExpressionTextChanges` and `NoteExpressionIntValue`, capacity 4 a block (shared
+  carry `Changes<NoteExpressionTextValue>` and `NoteExpressionIntValue`, capacity 4 a block (shared
   with chords and scales).
 - No source above the format host: the node fills the context with chords and scales only,
   so no text or integer is ever sent. No `no-note`, `text-cut` or `unlisted` counter.
