@@ -59,63 +59,58 @@ pub(crate) fn load(
     }
     // A format is served when its feature is on (AU also behind macOS:
     // `served_au`, `build.rs`).
-    match format {
+    let loader: Option<Loader> = match format {
         #[cfg(feature = "clap")]
-        PluginFormat::Clap => load_as::<tutti_clap_host::ClapLoaded>(
-            main,
-            work,
-            plugin,
-            sample_rate,
-            block_size,
-            requested,
-            state,
-            before_restore,
-            ties,
-        ),
+        PluginFormat::Clap => Some(load_as::<tutti_clap_host::ClapLoaded>),
         #[cfg(feature = "vst3")]
-        PluginFormat::Vst3 => load_as::<tutti_vst3_host::Vst3Loaded>(
-            main,
-            work,
-            plugin,
-            sample_rate,
-            block_size,
-            requested,
-            state,
-            before_restore,
-            ties,
-        ),
+        PluginFormat::Vst3 => Some(load_as::<tutti_vst3_host::Vst3Loaded>),
         #[cfg(served_au)]
-        PluginFormat::AudioUnit => load_as::<tutti_au_host::AuLoaded>(
-            main,
-            work,
-            plugin,
-            sample_rate,
-            block_size,
-            requested,
-            state,
-            before_restore,
-            ties,
-        ),
-        _ => {
-            let served: &[&str] = &[
-                #[cfg(feature = "clap")]
-                PluginFormat::Clap.extension_id(),
-                #[cfg(feature = "vst3")]
-                PluginFormat::Vst3.extension_id(),
-                #[cfg(served_au)]
-                PluginFormat::AudioUnit.extension_id(),
-            ];
-            Err(PluginError::Load {
-                stage: LoadStage::Opening,
-                reason: format!(
-                    "unsupported plugin format {}; served: {}",
-                    format.extension_id(),
-                    served.join(", ")
-                ),
-            })
-        }
-    }
+        PluginFormat::AudioUnit => Some(load_as::<tutti_au_host::AuLoaded>),
+        _ => None,
+    };
+    let Some(loader) = loader else {
+        let served: &[&str] = &[
+            #[cfg(feature = "clap")]
+            PluginFormat::Clap.extension_id(),
+            #[cfg(feature = "vst3")]
+            PluginFormat::Vst3.extension_id(),
+            #[cfg(served_au)]
+            PluginFormat::AudioUnit.extension_id(),
+        ];
+        return Err(PluginError::Load {
+            stage: LoadStage::Opening,
+            reason: format!(
+                "unsupported plugin format {}; served: {}",
+                format.extension_id(),
+                served.join(", ")
+            ),
+        });
+    };
+    loader(
+        main,
+        work,
+        plugin,
+        sample_rate,
+        block_size,
+        requested,
+        state,
+        before_restore,
+        ties,
+    )
 }
+
+/// [`load_as`] at one format: what a row of [`load()`]'s match selects.
+type Loader = for<'a> fn(
+    MainThreadMarker,
+    &MainWorkHandle,
+    &PluginRef,
+    tutti_plugin_types::SampleRate,
+    usize,
+    FloatWidth,
+    Option<(&'a [u8], StateUse)>,
+    &mut dyn FnMut(),
+    Ties,
+) -> PluginResult<Loaded>;
 
 /// What a load hands the session: the plugin with its format erased, what the
 /// state restore refused, and the render thread's seat for the Processor.

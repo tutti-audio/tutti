@@ -14,6 +14,12 @@ use tutti_plugin_types::{
 /// What the server does to a loaded plugin of format `Self`, beyond what the
 /// format's [`OutOfProcess::load_served`] and its `Control` give.
 pub(crate) trait ServerSide: OutOfProcess + InProcess + 'static {
+    /// Raises a component restart as the plugin would: only VST3 has one.
+    #[cfg(test)]
+    fn restart_component(_lifecycle: &Lifecycle<Self>, _flags: i32) {
+        panic!("only a VST3 plugin restarts its component");
+    }
+
     /// Called once on a plugin just loaded, before it is activated: what this
     /// process lends it (CLAP's `clap.thread-pool`).
     fn adopt(&mut self) {}
@@ -151,6 +157,11 @@ pub(in crate::served) mod clap {
 
 #[cfg(feature = "vst3")]
 impl ServerSide for tutti_vst3_host::Vst3Loaded {
+    #[cfg(test)]
+    fn restart_component(lifecycle: &Lifecycle<Self>, flags: i32) {
+        tutti_vst3_host::host::conformance::plugin_restart_component(vst3_loaded(lifecycle), flags);
+    }
+
     /// The edits the plugin made go to the host; the progress and unit news it
     /// queues are dropped unread, so the host's bounded queue holds no backlog.
     fn take_edits(
@@ -170,5 +181,17 @@ impl ServerSide for tutti_vst3_host::Vst3Loaded {
             }
             Lifecycle::Poisoned => {}
         }
+    }
+}
+
+/// The VST3 plugin, whichever half holds it.
+#[cfg(all(test, feature = "vst3"))]
+pub(in crate::served) fn vst3_loaded(
+    lifecycle: &Lifecycle<tutti_vst3_host::Vst3Loaded>,
+) -> &tutti_vst3_host::Vst3Loaded {
+    match lifecycle {
+        Lifecycle::Loaded(plugin) | Lifecycle::Refused { plugin, .. } => plugin,
+        Lifecycle::Active { controller, .. } => controller.loaded(),
+        Lifecycle::Poisoned => panic!("the plugin is lost"),
     }
 }

@@ -154,15 +154,14 @@ fn a_load_opens_the_file_as_the_format_it_names() {
         "the premise: the library does not carry the format's extension"
     );
     let plugin = load_any(path, PluginFormat::Clap).expect("a CLAP plugin under another name");
-    let plugin: &dyn std::any::Any = &*plugin;
-    assert!(plugin.is::<Server<tutti_clap_host::ClapLoaded>>());
+    assert_eq!(plugin.descriptor().class.format_name(), "clap");
 }
 
 /// A plugin reads as lost once a call into it panicked, and not before: what
 /// the server loop ends on.
 fn assert_poison_reads_as_lost(mut plugin: Box<dyn ServerPlugin>) {
     assert!(!plugin.is_lost());
-    poison(&mut *plugin);
+    plugin.poison();
     assert!(plugin.is_lost());
 }
 

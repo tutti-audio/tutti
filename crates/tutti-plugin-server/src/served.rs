@@ -75,7 +75,15 @@ pub(crate) trait Render {
 /// [`control_mut`](Self::control_mut) and [`writes_mut`](Self::writes_mut).
 /// Object-safe, implemented by [`Server<L>`] alone, which the session holds as a trait
 /// object.
-pub(crate) trait ServerPlugin: std::any::Any {
+pub(crate) trait ServerPlugin {
+    /// Leaves the plugin as a panic in a call into it does
+    /// (`Lifecycle::guarded` replaces it with `Poisoned`).
+    #[cfg(test)]
+    fn poison(&mut self);
+    /// Calls the host's `restartComponent(flags)` as a VST3 plugin would; a
+    /// session test raises a restart the probe never raises on its own.
+    #[cfg(test)]
+    fn restart_component(&self, flags: i32);
     /// The file and plugin the load opened: the id is the plugin's, whatever
     /// the load chose.
     fn origin(&self) -> &PluginRef;
@@ -610,36 +618,17 @@ struct Failure {
     recovery: Recovery,
 }
 
-/// Leaves the plugin as a panic in a call into it does.
-#[cfg(test)]
-pub(crate) fn poison(plugin: &mut dyn ServerPlugin) {
-    fn poison_as<L: ServerSide>(plugin: &mut dyn std::any::Any) -> bool {
-        plugin
-            .downcast_mut::<Server<L>>()
-            .map(Server::poison)
-            .is_some()
-    }
-    let plugin: &mut dyn std::any::Any = plugin;
-    let poisoned = false;
-    #[cfg(feature = "clap")]
-    let poisoned = poisoned || poison_as::<tutti_clap_host::ClapLoaded>(&mut *plugin);
-    #[cfg(feature = "vst3")]
-    let poisoned = poisoned || poison_as::<tutti_vst3_host::Vst3Loaded>(&mut *plugin);
-    #[cfg(served_au)]
-    let poisoned = poisoned || poison_as::<tutti_au_host::AuLoaded>(&mut *plugin);
-    assert!(poisoned, "the plugin is of a served format");
-}
-
-#[cfg(test)]
-impl<L: ServerSide> Server<L> {
-    /// Leaves the plugin as a panic in a call into it does
-    /// (`Lifecycle::guarded` replaces it with `Poisoned`).
+impl<L: ServerSide> ServerPlugin for Server<L> {
+    #[cfg(test)]
     fn poison(&mut self) {
         self.lifecycle = Lifecycle::Poisoned;
     }
-}
 
-impl<L: ServerSide> ServerPlugin for Server<L> {
+    #[cfg(test)]
+    fn restart_component(&self, flags: i32) {
+        L::restart_component(&self.lifecycle, flags);
+    }
+
     fn origin(&self) -> &PluginRef {
         &self.origin
     }

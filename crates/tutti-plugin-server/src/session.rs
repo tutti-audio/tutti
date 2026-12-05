@@ -159,7 +159,10 @@ impl Session {
     /// Leaves the loaded plugin as a panic in a call into it does.
     #[cfg(test)]
     pub(crate) fn lose_plugin(&mut self) {
-        crate::served::poison(self.plugin.as_deref_mut().expect("a plugin is loaded"));
+        self.plugin
+            .as_deref_mut()
+            .expect("a plugin is loaded")
+            .poison();
     }
 
     /// Whether the loaded plugin is lost (a call into it panicked).
@@ -2245,11 +2248,10 @@ mod tests {
     /// The loaded VST3 probe tells the host its component restarted, with `flags`.
     #[cfg(feature = "vst3")]
     fn restart_vst3_component(s: &Session, flags: i32) {
-        let plugin: &dyn std::any::Any = s.plugin.as_deref().expect("a plugin is loaded");
-        plugin
-            .downcast_ref::<crate::served::Server<tutti_vst3_host::Vst3Loaded>>()
-            .expect("the probe is a VST3")
-            .plugin_restart_component(flags);
+        s.plugin
+            .as_deref()
+            .expect("a plugin is loaded")
+            .restart_component(flags);
     }
 
     /// The probe bundle `served::load` picks the format from, as a session
