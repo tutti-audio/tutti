@@ -17,12 +17,11 @@ use dpi::Size;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tutti_plugin_ipc::IpcController;
-use tutti_plugin_types::InstanceId;
 use tutti_plugin_types::{
     Answer, AutomationMode, AutomationModeError, EditOutcome, EditorCapabilities, EditorError,
-    EditorSize, Features, OwnBypass, ParamAskError, ParamEdit, ParamRole, ParamWriteError,
-    ParameterInfo, PluginFailure, PluginState, PluginValue, RenderMode, StateError,
-    TerminationReason, WindowHandle, bypass_value,
+    EditorSize, Features, InstanceId, OwnBypass, ParamAskError, ParamEdit, ParamRole,
+    ParamWriteError, ParameterInfo, PluginFailure, PluginState, PluginValue, RenderMode,
+    StateError, TerminationReason, WindowHandle, bypass_value,
 };
 use tutti_plugin_types::{BypassWrite, PipelineCounts};
 use tutti_plugin_types::{ContentScale, KeyEvent, KeyUse};
