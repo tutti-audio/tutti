@@ -207,6 +207,10 @@ tutti-fixtures = { path = "../../testing/tutti-fixtures", features = ["plugin"] 
 # `FakePlugin` and its `FakeLoaded` control: a hosted plugin whose editor a test
 # scripts (`src/plugin/fake_hosting/main_view.rs`).
 tutti-plugin-types = { path = "../tutti-plugin-types", features = ["testing"] }
+# The mock `plugin-server` (`tutti_plugin::testing`): a served plugin the
+# session tests drive without a subprocess, for what only a served plugin does
+# (an unanswered write, a closed stream, a held round trip).
+tutti-plugin = { path = "../tutti-plugin", features = ["testing"] }
 # The shared test plugin the instrument contract hosts in `Notes` mode, and
 # the font its SoundFont subject plays.
 tutti-shared-plugin = { path = "../../testing/tutti-shared-plugin" }

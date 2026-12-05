@@ -713,7 +713,7 @@ impl AudioBridge {
     /// Queue an automation-state push, saying **why** if it did not go.
     ///
     /// The one member of this family whose answer a caller reads and turns into
-    /// a user-visible message (`MainThreadCalls::set_automation_mode`). The two causes
+    /// a user-visible message (`IpcController::set_automation_mode`). The two causes
     /// want opposite responses: a gone plugin will answer the same forever, a
     /// full queue may take the very next call.
     pub(crate) fn set_automation_state_rt(

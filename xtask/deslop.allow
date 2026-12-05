@@ -91,7 +91,7 @@ tangle tutti_midi_protocol::universal::machine_control::read::name,tutti_midi_pr
 tangle tutti_platform::executor::Executor,tutti_platform::executor::Threads,tutti_platform::executor::WeakExecutor,tutti_platform::executor::os::Threads
 tangle tutti_plugin::host::node::PluginClient,tutti_plugin::host::node::fork::Capture,tutti_plugin::host::node::fork::ServedFork,tutti_plugin::host::node::fork::forked
 tangle tutti_plugin_db::catalog::Catalog,tutti_plugin_db::loadable::BindError,tutti_plugin_db::loadable::Loadable,tutti_plugin_db::loadable::Resolved
-tangle tutti_plugin_host::node::client::InProcessClient,tutti_plugin_host::node::client::PluginNode,tutti_plugin_host::node::fork::Fork,tutti_plugin_host::node::loader::LoadClientError,tutti_plugin_host::node::loader::Wired,tutti_plugin_host::node::loader::assemble,tutti_plugin_host::node::loader::load_client_restoring,tutti_plugin_host::node::loader::wire,tutti_plugin_host::node::rebind::Rebinder
+tangle tutti_plugin_host::node::client::InProcessClient,tutti_plugin_host::node::client::PluginNode,tutti_plugin_host::node::fork::Fork,tutti_plugin_host::node::rebind::Rebinder,tutti_plugin_host::node::wire::Wired,tutti_plugin_host::node::wire::Wiring,tutti_plugin_host::node::wire::load_wired,tutti_plugin_host::node::wire::wire
 tangle tutti_plugin_ipc::client::audio::dispatch::apply_rate_reply,tutti_plugin_ipc::client::audio::messages::Unsolicited
 tangle tutti_plugin_ipc::ipc::Ipc,tutti_plugin_ipc::ipc::IpcController,tutti_plugin_ipc::ipc::IpcParts,tutti_plugin_ipc::ipc::LaunchSpec,tutti_plugin_ipc::ipc::Launched,tutti_plugin_ipc::ipc::Link,tutti_plugin_ipc::ipc::processor::IpcProcessor
 tangle tutti_plugin_types::bridge_error::IpcError,tutti_plugin_types::error::PluginError,tutti_plugin_types::error::StateError,tutti_plugin_types::failure::PluginFailure
@@ -437,6 +437,7 @@ shallow-module tutti_graph::node
 shallow-module tutti_midi_file::file::to_clip
 shallow-module tutti_midi_hardware::devices
 shallow-module tutti_music
+shallow-module tutti_plugin_ipc::ipc
 shallow-module tutti_plugin_ipc::protocol
 shallow-module tutti_plugin_ipc_ffi
 shallow-module tutti_plugin_server::session

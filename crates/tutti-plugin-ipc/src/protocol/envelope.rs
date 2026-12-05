@@ -615,7 +615,7 @@ messages! {
             outcome: ModeOutcome,
         };
         /// One step of a host gesture toward the plugin
-        /// ([`ParameterCalls::edit`](tutti_plugin_types::ParameterCalls::edit)): the server
+        /// ([`IpcController::edit`](crate::IpcController::edit)): the server
         /// posts it to the plugin's list, which its main loop drains in order.
         /// Fire-and-forget; a format with no host gesture drops it.
         HostEdit {

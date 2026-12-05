@@ -336,7 +336,7 @@ impl Driven for AuLoaded {
                 }
             }
             // A host gesture's value is not checked when it is posted
-            // (`ParameterCalls::edit` queues it whatever its id), so this is the
+            // (the handle's `edit` queues it whatever its id), so this is the
             // first place a write the unit refuses is known: counted.
             ParamEdit::Change { id, value, .. } => {
                 if Writes::set_parameter(self, main, id, value).is_err() {

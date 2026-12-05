@@ -22,8 +22,14 @@
 //! The served control is **thread-agnostic**: the bridge answers a parameter
 //! read, a state save or a render-mode write from any thread. [`Control`](tutti_plugin_types::Control)'s
 //! methods take a [`MainThreadMarker`] because the
-//! trait is the in-process one, and here the token is ignored, never required:
-//! a caller with no token reaches the same bridge through
+//! trait is the in-process one, and here the token is ignored, never required;
+//! [`IpcController`]'s own methods take one only where the in-process arm of the
+//! handle does. `presets`, `current_preset`, `editor_key`, `set_track_info` and
+//! `arm_plugin_midi_learn` ignore it. The editor methods (`open_editor`,
+//! `open_floating_editor`, `set_editor_scale`, `close_editor`, `editor_idle`,
+//! `editor_wakeups`, `editor_wake`, `set_editor_size`, `editor_capabilities`,
+//! `poll_editor_resize_request`) and `mirror_state` (served only) pass it to the
+//! bridge, which does not hop. A caller with no token reaches the same bridge through
 //! [`Ipc::bridge`] / [`IpcController::bridge`]. Nothing in this module hops to
 //! the main thread. A rate, a block ceiling and a quantum are taken without a
 //! restart through [`Processor::RETUNE`](tutti_plugin_types::Processor::RETUNE), which is what lets a graph node
@@ -712,7 +718,7 @@ impl Ipc {
 
     /// Another view of this plugin's control side, for a handle: it shares the
     /// link, so it answers from the same bridge and ends the same server
-    /// ([`Health::terminate`](tutti_plugin_types::Health::terminate)).
+    /// ([`IpcController::terminate`]).
     pub fn controller(&self) -> IpcController {
         IpcController {
             link: Arc::clone(&self.link),

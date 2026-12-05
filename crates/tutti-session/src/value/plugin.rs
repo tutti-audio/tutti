@@ -392,17 +392,6 @@ pub(crate) struct PluginEntry {
     ledger: Arc<WriteLedger>,
 }
 
-/// A refusal by name of a write that passed the session's own check: the plugin
-/// no longer declares the parameter, or declares it read-only now. Told once, as
-/// the [`PluginChange`](crate::PluginChange) of the same name.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum WriteRefusal {
-    /// The plugin does not declare the parameter (a rescan dropped it).
-    Undeclared(ParamId),
-    /// The plugin declares the parameter read-only.
-    ReadOnly(ParamId),
-}
-
 /// The host writes to one plugin that its handle did not take, by cause. A
 /// level is state, so what the carrier lost is owed again and what the target
 /// refused is given up with a notice:
@@ -410,9 +399,14 @@ pub(crate) enum WriteRefusal {
 /// - `Unanswered` (a served plugin's parameter list changed and the new one is
 ///   not read yet) is **owed**: the newest value of each parameter is sent again at the next
 ///   `Phase::Plugins`, until the plugin takes it. A newer write replaces it.
-/// - `Undeclared` and `ReadOnly` are **refused**: re-sending would repeat the
-///   refusal, so each is told once ([`WriteRefusal`]).
-/// - `Lost` (the plugin is gone) is counted, as it always was.
+/// - `Undeclared` (the plugin no longer declares the parameter: a rescan dropped
+///   it after the session's own check) is **refused**: re-sending would repeat
+///   the refusal, so it is told once, as
+///   [`ParamUndeclared`](crate::PluginChange::ParamUndeclared).
+/// - `Lost` (the plugin is gone) is counted.
+/// - `ReadOnly` is given up and not counted: a refusal is no loss. The session
+///   refuses a read-only parameter before it writes
+///   ([`PluginParamRefusal::ReadOnly`]), and no hosting's handle answers it.
 ///
 /// What is owed or told belongs to the plugin instance it was written for:
 /// [`end_epoch`](Self::end_epoch) forgets it when the plugin is replaced. The
@@ -427,8 +421,8 @@ pub(crate) struct WriteLedger {
 struct Owed {
     /// The newest value of each parameter the plugin has not taken.
     values: BTreeMap<ParamId, Normalized>,
-    /// Refusals not told yet.
-    refused: Vec<WriteRefusal>,
+    /// The parameters whose write was refused by name, not told yet.
+    refused: Vec<ParamId>,
 }
 
 impl WriteLedger {
@@ -456,7 +450,7 @@ impl WriteLedger {
     /// Sends again each value the plugin did not take for want of an answer
     /// (a parameter list), and returns the refusals not told yet. The main
     /// thread's `Phase::Plugins`.
-    pub(crate) fn resend(&self, handle: &PluginHandle) -> Vec<WriteRefusal> {
+    pub(crate) fn resend(&self, handle: &PluginHandle) -> Vec<ParamId> {
         let mut owed = self.state.lock();
         for (id, value) in std::mem::take(&mut owed.values) {
             owed.settle(handle, &self.lost, id, value);
@@ -483,11 +477,10 @@ impl Owed {
             }
             Err(ParamWriteError::Undeclared(_)) => {
                 self.values.remove(&id);
-                self.refused.push(WriteRefusal::Undeclared(id));
+                self.refused.push(id);
             }
             Err(ParamWriteError::ReadOnly(_)) => {
                 self.values.remove(&id);
-                self.refused.push(WriteRefusal::ReadOnly(id));
             }
             Err(ParamWriteError::Lost(_)) => {
                 self.values.remove(&id);

@@ -384,7 +384,7 @@ pub trait Control: Driven + EditPasses + Writes + EditorWindow {
     /// refused when the gesture is applied, a write the controller refused
     /// while the plugin was inactive, a carried write the activation refused),
     /// as a cumulative count over the plugin's life, across activations. The
-    /// control side reads it ([`Health::refused_edits`](crate::Health::refused_edits)).
+    /// control side reads it (the handle's `refused_edits`).
     /// A write refused at the call is not counted (its caller was told); a
     /// gesture's value refused later is, because nothing told its caller. A
     /// write the Processor refuses in a block is that block's

@@ -19,12 +19,25 @@ use tutti_ump::MidiChannel;
 use tutti_units::ParamId;
 use tutti_units::{Beat, Bpm, Frame, Samples};
 
-use super::mock_server::{
+use crate::testing::{
     BEATS_PER_FRAME_120, CHUNK, PARAMS, Record, ReplyGate, SR, STEP_BEAT, STEP_FRAME, Said, at,
-    beat_at, fork_node, new_node, rig, rig_gated, tempo,
+    beat_at, fork_node, new_node, rig, rig_gated,
 };
 
 use tutti_ump::{Message, NoteNumber, NoteVelocity, U7, Voice2};
+
+/// A map at 120 BPM that steps to 90 at `beat`.
+pub(super) fn tempo(beat: f64) -> tutti_timeline::TempoReader {
+    use tutti_tempo::{TempoMap, TempoPoint, Transition};
+    let point = |beat: f64, bpm: f64| TempoPoint {
+        beat: Beat::new(beat),
+        tempo: Bpm::of(bpm),
+        transition: Transition::Step,
+    };
+    tutti_timeline::TempoReader::fixed(std::sync::Arc::new(
+        TempoMap::new(vec![point(0.0, 120.0), point(beat, 90.0)]).expect("a map"),
+    ))
+}
 
 /// What the server was sent, in order.
 enum Sent {
@@ -679,10 +692,7 @@ fn a_served_forks_wait_is_its_nodes_prepare_and_nothing_else() {
     };
     assert!(!fork.wait.armed(), "a realtime prepare does not arm it");
 
-    assert!(tutti_plugin_types::OutOfProcessCalls::tell_render_mode(
-        &fork.calls,
-        RenderMode::Offline
-    ));
+    assert!(fork.calls.set_render_mode(RenderMode::Offline));
     assert!(
         !fork.wait.armed(),
         "telling the plugin offline is not the wait"

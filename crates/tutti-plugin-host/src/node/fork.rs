@@ -113,7 +113,7 @@ use tutti_rt::Mutex;
 
 use super::client::{PluginNode, TransportFeed};
 use super::instance::Instance;
-use super::loader::load_client_restoring;
+use super::wire::{Wiring, load_wired};
 use crate::{DeliveryCounters, ForkState, MidiTranslation};
 use tutti_plugin_types::PluginForkError;
 use tutti_plugin_types::StateError;
@@ -234,22 +234,34 @@ where
         };
         // From the stored origin, not `Reopen::reopen`: an active `Lifecycle`
         // holds a Controller, not the `&L` that `reopen` needs.
-        let (mut fork, handle, restored) = load_client_restoring::<L, F>(
+        let load = |source| PluginForkError::Load {
+            path: self.origin.path().to_path_buf(),
+            source,
+        };
+        let (mut fork, restored) = match load_wired::<L, F>(
             main,
             &self.work,
             &self.origin,
             self.sample_rate,
             Some(&mut restore),
+            None,
         )
-        .map_err(|source| PluginForkError::Load {
-            path: self.origin.path().to_path_buf(),
+        .map_err(load)?
+        {
+            Wiring::Asked { wired, restored } => (wired.client, restored),
             // The live plugin took this width, so the same plugin refusing it
             // is a load that failed.
-            source: source.into_bridge(),
-        })?;
+            Wiring::Narrower {
+                requested, widths, ..
+            } => {
+                return Err(load(tutti_plugin_types::IpcError::WidthRefused {
+                    requested,
+                    widths,
+                }));
+            }
+        };
         // The fork is driven through its node alone: no editor, no parameter
         // surface. Its instance stays alive in the node.
-        drop(handle);
         if let Some(Err(refused)) = restored {
             return Err(PluginForkError::LoadState(refused));
         }

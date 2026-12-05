@@ -7,29 +7,19 @@ use tutti_plugin_types::{MainThreadMarker, MainWorkHandle};
 
 use tutti_rt::Mutex;
 
-use super::client::{Declared, InProcessClient, Reload};
-use super::control_backend::{ControlBackend, Reporting};
-use super::instance::Instance;
-use super::width_error::WidthError;
 use crate::MidiTranslation;
 use crate::PluginHandle;
+use crate::node::{
+    ControlBackend, Declared, InProcessClient, Instance, Reporting, WidthError, Wired, Wiring,
+    load_wired,
+};
 use crate::{ParameterChangeSink, PluginControls};
 use tutti_plugin_types::{
-    Activation, Features, InProcess, Loaded, PluginDescriptor, PluginRef, PluginTooWide,
-    PluginWiring, Prepare,
+    Activation, InProcess, Loaded, PluginDescriptor, PluginRef, PluginTooWide, PluginWiring,
+    Prepare,
 };
-use tutti_plugin_types::{IpcError, IpcResult, StateError};
+use tutti_plugin_types::{IpcError, StateError};
 use tutti_units::ParamId;
-
-/// The maximum block size the plugin is told (`Prepare::max_block`). A graph
-/// block longer than this (the engine renders up to 8192, more with
-/// `Engine::with_capacity`) is split by the Processor into calls of at most
-/// this length, so the plugin is never entered with more frames than it was
-/// told. Splitting rather than re-announcing the graph's maximum: the
-/// announcement is a reconfiguration that belongs on the main thread and
-/// reaches a live node only through the editor pump, so it cannot be relied
-/// on to have happened before the first block.
-const MAX_BLOCK_SIZE: usize = 4096;
 
 /// Why [`load_client`] returned no client. `Debug` is written by hand so that
 /// the format `L` need not be `Debug`.
@@ -133,66 +123,58 @@ where
     L::Processor: 'static,
     F: Float,
 {
-    let sample_rate = sample_rate.into();
-    let (inner, rt, restored) = Instance::<L>::load(
+    // A pump the node's rebinder runs reports through the handle's listeners too.
+    let reporting = Reporting {
+        invalidate: crate::InvalidateSink::new(),
+        transport: crate::TransportSink::new(),
+        settings_only: false,
+    };
+    match load_wired::<L, F>(
         main,
         work,
         plugin,
-        sample_rate,
-        MAX_BLOCK_SIZE,
-        F::WIDTH,
+        sample_rate.into(),
         restore,
-    )?;
-    let (settled, widths) = (inner.width(), inner.widths());
-    let origin = inner.origin().cloned().map(|origin| Reload {
-        origin,
-        work: work.clone(),
-    });
-    if settled == F::WIDTH {
-        let (client, handle) = assemble::<L, F>(main, work, inner, rt, origin, sample_rate)?;
-        return Ok((client, handle, restored));
+        Some(reporting.clone()),
+    )? {
+        Wiring::Asked { wired, restored } => {
+            let (client, handle) = assemble(*wired, work, reporting);
+            Ok((client, handle, restored))
+        }
+        // `negotiate` only lowers a request to 32-bit: the plugin runs at `f32`.
+        Wiring::Narrower {
+            wired,
+            requested,
+            widths,
+        } => Err(LoadClientError::Width(Box::new(WidthError::new(
+            assemble(*wired, work, reporting),
+            requested,
+            widths,
+        )))),
     }
-    // `negotiate` only lowers a request to 32-bit: the plugin runs at `f32`.
-    let plugin = assemble::<L, f32>(main, work, inner, rt, origin, sample_rate)?;
-    Err(LoadClientError::Width(Box::new(WidthError::new(
-        plugin,
-        F::WIDTH,
-        widths,
-    ))))
 }
 
 /// The client and handle over a plugin activated at `F`'s width.
 fn assemble<L, F>(
-    main: MainThreadMarker,
+    wired: Wired<L, F>,
     work: &MainWorkHandle,
-    inner: Instance<L>,
-    rt: tutti_rt::Rt<L::Processor>,
-    origin: Option<Reload>,
-    sample_rate: tutti_units::SampleRate,
-) -> IpcResult<(InProcessClient<L, F>, PluginHandle)>
+    reporting: Reporting,
+) -> (InProcessClient<L, F>, PluginHandle)
 where
     L: InProcess + 'static,
     L::Processor: 'static,
     F: Float,
 {
     let Wired {
-        mut client,
+        client,
         inner,
         post,
         descriptor,
         loaded,
-    } = wire(main, inner, rt, origin, sample_rate, 0)?;
+    } = wired;
     let param_sink = ParameterChangeSink::new();
-    let invalidate_sink = crate::InvalidateSink::new();
-    let transport_sink = crate::TransportSink::new();
-
-    let reporting = Reporting {
-        invalidate: invalidate_sink.clone(),
-        transport: transport_sink.clone(),
-        settings_only: false,
-    };
-    // A pump the node's rebinder runs reports through the handle's listeners too.
-    client.reporting = Some(reporting.clone());
+    let (invalidate_sink, transport_sink) =
+        (reporting.invalidate.clone(), reporting.transport.clone());
     let (lost, refused, host_edits) = {
         let mut instance = inner.lock();
         let refused = instance
@@ -204,7 +186,7 @@ where
         (instance.lost_latch(), refused, host_edits)
     };
     let backend = Arc::new(ControlBackend {
-        inner: Arc::clone(&inner),
+        inner: Arc::<Mutex<Instance<L>>>::clone(&inner),
         param_sink: param_sink.clone(),
         edits: post,
         reporting,
@@ -222,97 +204,7 @@ where
         .invalidate_sink(invalidate_sink)
         .transport_sink(transport_sink);
 
-    Ok((client, handle))
-}
-
-/// What [`wire`] builds around an activated plugin.
-struct Wired<L: Loaded, F: Float> {
-    client: InProcessClient<L, F>,
-    /// The control side the client and a handle both reach.
-    inner: Arc<Mutex<Instance<L>>>,
-    /// Where the backend posts the host's parameter writes the client drains.
-    post: super::host_edits::EditPost,
-    descriptor: PluginDescriptor,
-    /// The wiring as the plugin reports it, with the presets it can list.
-    loaded: PluginWiring,
-}
-
-/// The client over an activated plugin: its declared widths, latency, tail and
-/// parameter addresses read now, and the cells the node and a handle share.
-/// `spares` is how many parameter addresses beyond the plugin's list the
-/// node's delivery may learn.
-fn wire<L, F>(
-    main: MainThreadMarker,
-    mut inner: Instance<L>,
-    rt: tutti_rt::Rt<L::Processor>,
-    origin: Option<Reload>,
-    sample_rate: tutti_units::SampleRate,
-    spares: usize,
-) -> IpcResult<Wired<L, F>>
-where
-    L: InProcess + 'static,
-    L::Processor: 'static,
-    F: Float,
-{
-    let Some(control) = inner.control() else {
-        return Err(IpcError::LostInActivation);
-    };
-    let descriptor = control.info().clone();
-    // What the format's wiring declares, asked of the plugin now: its widths,
-    // latency, tail and the capabilities the node gates its per-block sends
-    // on. The snapshot of the transport is the host's to give, not the
-    // plugin's to request, and the node honours the claim by reading it from
-    // the block's `Cx` into each `ProcessContext`.
-    let mut loaded = control.wiring(main);
-    let parameters = control.parameters(main);
-    // A plugin with presets can be listed and sent one. A format whose
-    // wiring already says so keeps it; one with none says nothing either
-    // way, so a plugin with none is not marked as declining them.
-    if !control.presets(main).is_empty() {
-        loaded.features.insert(Features::PRESET_LIST);
-        loaded.features.insert(Features::PRESET_LOAD);
-    }
-    // A plugin wider than a block serves is refused here, so no node is built
-    // over it.
-    let declared = Declared::of(&loaded)?;
-    let inner = Arc::new(Mutex::new(inner));
-    // Built here rather than inside the node so the node's producer end and the
-    // backend's drain end are the same cell: the audio thread parks a rate in
-    // it, `editor_idle` dispatches from it.
-    //
-    // A pending rate change, and the re-reads of latency, tail and pin counts
-    // (`Instance::pump`, raised as `PluginInvalidation` through the handle's
-    // `on_invalidate`), run on the main thread's tick: `PluginHandle::editor_idle`
-    // or the node's `Rebinder::tick`, which the session calls at each update.
-    // `loaded.features`, not a local copy, so the node gates its per-block
-    // transport send on the exact value the handle reports. One value, read
-    // twice, cannot drift into a declared-but-undelivered capability.
-    let ids: Vec<ParamId> = parameters.iter().map(|p| p.id()).collect();
-    let (post, port) = super::host_edits::host_edits(ids.iter().copied());
-    let mut client = InProcessClient::new(
-        Arc::clone(&inner),
-        rt,
-        descriptor.clone(),
-        origin,
-        declared,
-        loaded.features,
-        sample_rate,
-        None,
-        ids.iter().copied(),
-        spares,
-        None,
-        None,
-        None,
-    );
-    client.edits = Some(port);
-    client.count_refused();
-    Ok(Wired {
-        client,
-        inner,
-        post,
-        descriptor,
-        loaded,
-    })
+    (client, handle)
 }
 
 /// Why [`client_over`] built no client.

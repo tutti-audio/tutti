@@ -104,7 +104,7 @@ pub struct InProcessClient<L: Loaded, F: Float = f32> {
     /// delivers through the same. An out-of-process plugin's delivers its
     /// settings' answers only ([`report_settings_to`](Self::report_settings_to)):
     /// its own listener reports the rest.
-    pub(super) reporting: Option<Reporting>,
+    pub(crate) reporting: Option<Reporting>,
     /// The host's parameter writes (`host_edits`), drained at the head of each
     /// block a Processor renders. `None` for a plugin whose writes do not come
     /// through this node (an out-of-process one's go to its bridge).
@@ -254,10 +254,10 @@ impl<L: Loaded, F: Float> std::fmt::Debug for InProcessClient<L, F> {
 
 /// What the plugin declared when the node was built.
 #[derive(Clone, Copy, Debug)]
-pub(super) struct Declared {
+pub(crate) struct Declared {
     /// The plugin's channels as the node's ports: its buses as the node's
     /// buses, in bus order, and the channels past them as ports.
-    pub(super) ports: Shape,
+    pub(crate) ports: Shape,
 }
 
 impl Declared {
@@ -275,7 +275,7 @@ impl Declared {
     ///
     /// [`PluginTooWide`] when the plugin has more channels in a direction than
     /// a block serves.
-    pub(super) fn of(loaded: &PluginWiring) -> Result<Self, PluginTooWide> {
+    pub(crate) fn of(loaded: &PluginWiring) -> Result<Self, PluginTooWide> {
         let mut declared = Self::from_layout(&Layout::from(loaded))?;
         // A plugin with a bypass of its own keeps running in
         // `NodeMode::Bypassed`: the host writes that bypass
@@ -507,7 +507,7 @@ impl<L: Loaded, F: Float> std::ops::DerefMut for PluginNode<L, F> {
 /// What a fork loads a plugin again from: where it came from, and the collector
 /// of its owner, which the new instance hands its close to.
 #[derive(Clone)]
-pub(super) struct Reload {
+pub(crate) struct Reload {
     pub(super) origin: PluginRef,
     pub(super) work: MainWorkHandle,
 }
@@ -515,7 +515,7 @@ pub(super) struct Reload {
 impl<L: Loaded, F: Float> InProcessClient<L, F> {
     /// A client over `inner`, which it locks once for the plugin's lost flag:
     /// a caller must not hold that lock.
-    pub(super) fn new(
+    pub(crate) fn new(
         inner: Arc<Mutex<Instance<L>>>,
         rt: Rt<L::Processor>,
         descriptor: PluginDescriptor,
@@ -633,7 +633,7 @@ impl<L: Loaded, F: Float> InProcessClient<L, F> {
     /// Makes this node's controls the ones that count the rates and render
     /// modes the plugin refused: the node the plugin starts with, as
     /// [`Pending::commit`](crate::Pending::commit) does for a successor.
-    pub(super) fn count_refused(&self) {
+    pub(crate) fn count_refused(&self) {
         self.inner
             .lock()
             .count_refused_into(&self.params.counters());
@@ -755,7 +755,20 @@ impl<L: Loaded> LiveView<L> {
     }
 }
 
-impl<L: Loaded + 'static> crate::ModeAnnouncer for LiveView<L> {
+/// The plugin's lifecycle, which a handle over a plugin in a plugin server
+/// announces a render mode through ([`PluginHandle::out_of_process`](crate::PluginHandle::out_of_process)).
+pub trait ModeAnnouncer: Send + Sync {
+    /// Records that the plugin is to run in `mode` and tells it with `tell`
+    /// (the lifecycle's `LiveView::announce_render_mode` does); `false` once the
+    /// plugin is gone or lost, or when `tell` queues nothing.
+    fn announce(
+        &self,
+        mode: tutti_plugin_types::RenderMode,
+        tell: &dyn Fn(tutti_plugin_types::RenderMode) -> bool,
+    ) -> bool;
+}
+
+impl<L: Loaded + 'static> ModeAnnouncer for LiveView<L> {
     fn announce(
         &self,
         mode: tutti_plugin_types::RenderMode,

@@ -1169,6 +1169,8 @@ const CHECK_FEATURES: &[&str] = &[
     r#"cargo clippy --locked -p tutti-session --no-default-features --features vst3 --all-targets -- -D warnings"#,
     r#"cargo clippy --locked -p tutti-session --no-default-features --features plugin --all-targets -- -D warnings"#,
     r#"cargo clippy --locked -p tutti-session --no-default-features --features midi --all-targets -- -D warnings"#,
+    // The mock plugin-server alone: its dependencies are optional and only it uses them.
+    r#"cargo clippy --locked -p tutti-plugin --no-default-features --features testing --lib -- -D warnings"#,
 ];
 
 const TEST_FEATURES: &[&str] = &[

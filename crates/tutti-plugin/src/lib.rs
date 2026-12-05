@@ -371,6 +371,9 @@
 mod format;
 mod host;
 
+#[cfg(feature = "testing")]
+pub mod testing;
+
 /// Loading what the catalog found.
 ///
 /// Discovery, the catalog and its records live in `tutti-plugin-db`: it scans

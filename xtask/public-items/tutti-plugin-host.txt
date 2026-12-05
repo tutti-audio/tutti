@@ -7,8 +7,8 @@ const liveness::Liveness::DEFAULT_WINDOW
 enum control_handle::PluginStatus
 enum listeners::PluginSignal
 enum liveness::LivenessVerdict
-enum node::loader::ClientOverError
-enum node::loader::LoadClientError
+enum loader::ClientOverError
+enum loader::LoadClientError
 enum node::rebind::RebindError
 enum node::rebind::Settlement
 fn control_handle::PluginHandle::announce_render_mode
@@ -24,7 +24,6 @@ fn control_handle::PluginHandle::editor_capabilities
 fn control_handle::PluginHandle::editor_idle
 fn control_handle::PluginHandle::editor_key
 fn control_handle::PluginHandle::has_editor
-fn control_handle::PluginHandle::in_process
 fn control_handle::PluginHandle::input_buses
 fn control_handle::PluginHandle::instance
 fn control_handle::PluginHandle::invalidate_sink
@@ -123,6 +122,11 @@ fn liveness::Liveness::observe
 fn liveness::Liveness::verdict
 fn liveness::Liveness::window
 fn liveness::Liveness::with_window
+fn loader::ClientOverError::into_bridge
+fn loader::LoadClientError::into_bridge
+fn loader::client_over
+fn loader::load_client
+fn loader::load_client_restoring
 fn midi_map::MidiTranslation::app
 fn midi_map::MidiTranslation::new
 fn midi_map::MidiTranslation::untranslatable
@@ -141,11 +145,6 @@ fn node::client::declared_shape
 fn node::fork::PluginNode::fork_instance
 fn node::graph::InProcessClient::controls
 fn node::graph::InProcessClient::origin
-fn node::loader::ClientOverError::into_bridge
-fn node::loader::LoadClientError::into_bridge
-fn node::loader::client_over
-fn node::loader::load_client
-fn node::loader::load_client_restoring
 fn node::rebind::InProcessClient::rebinder
 fn node::rebind::Pending::commit
 fn node::rebind::PluginNode::rebinder
@@ -221,7 +220,7 @@ struct param_values::ParamSnapshot
 struct param_values::PluginParamValues
 struct param_values::ReadingParams
 struct time_signature::PluginTimeSignature
-trait control_handle::ModeAnnouncer
+trait node::client::ModeAnnouncer
 type listeners::InvalidateSink
 type listeners::ParameterChangeSink
 type listeners::RefreshSink

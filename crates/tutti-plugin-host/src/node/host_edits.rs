@@ -1,7 +1,7 @@
 //! The host's parameter writes to an in-process plugin: [`host_edits`].
 //!
 //! The session and automation write through the plugin's handle
-//! ([`ParameterCalls::set_parameter_value`](tutti_plugin_types::ParameterCalls::set_parameter_value)),
+//! ([`PluginHandle::send_parameter`](crate::PluginHandle::send_parameter)),
 //! from any thread, with no instance lock: the backend's [`EditPost`] stores a
 //! write in the slot of its parameter. A format's own slots
 //! ([`edit_slots`](tutti_plugin_types::edit_slots())) carry the writes made
@@ -101,7 +101,7 @@ struct PostState {
 /// The control side: any thread posts, one at a time. It is not for the audio
 /// thread: it takes a lock.
 #[derive(Clone)]
-pub(super) struct EditPost(Arc<Shared>);
+pub(crate) struct EditPost(Arc<Shared>);
 
 impl std::fmt::Debug for EditPost {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

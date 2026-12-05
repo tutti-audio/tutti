@@ -776,31 +776,32 @@ mod owed_tests {
     use tutti_units::SampleRate;
 
     use crate::InProcessClient;
-    use crate::PluginHandle;
     use tutti_units::ParamId;
 
-    /// The reference VST2 plugin through the generic loader.
+    /// The reference VST2 plugin through the generic loader, with a reader of
+    /// its parameters' plugin-side values through the handle.
     fn load_client(
         main: MainThreadMarker,
         path: &std::path::Path,
         rate: SampleRate,
-    ) -> tutti_plugin_types::IpcResult<(InProcessClient<Vst2Loaded>, PluginHandle)> {
-        crate::load_client::<Vst2Loaded, f32>(
+    ) -> tutti_plugin_types::IpcResult<(InProcessClient<Vst2Loaded>, impl Fn(i32) -> Option<f64>)>
+    {
+        let (client, handle) = crate::load_client::<Vst2Loaded, f32>(
             main,
             &tutti_fixtures::pumped_work(),
             &tutti_plugin_types::PluginRef::file(path),
             rate,
         )
-        .map_err(|e| e.into_bridge())
+        .map_err(|e| e.into_bridge())?;
+        let read = move |i: i32| {
+            futures_lite::future::block_on(handle.parameter_value(ParamId::new(i as u32)))
+                .and_then(Result::ok)
+                .map(|v| v.plugin.get())
+        };
+        Ok((client, read))
     }
 
     const BLOCK: usize = 64;
-
-    fn read(handle: &PluginHandle, i: i32) -> Option<f64> {
-        futures_lite::future::block_on(handle.parameter_value(ParamId::new(i as u32)))
-            .and_then(Result::ok)
-            .map(|v| v.plugin.get())
-    }
 
     /// A graph prepare at `rate`.
     fn at(rate: SampleRate) -> tutti_graph::Prepare {
@@ -938,7 +939,7 @@ mod owed_tests {
     /// the plugin on it.
     #[test]
     fn an_unlent_block_owes_its_values_to_the_next() {
-        let (client, handle) = load_client(
+        let (client, read) = load_client(
             main_thread(),
             tutti_fixtures::vst2_probe(),
             SampleRate::SR_48K,
@@ -961,7 +962,7 @@ mod owed_tests {
             .shape()
             .event_input(0)
             .expect("the node declares an event input");
-        assert_eq!(read(&handle, 1), Some(1.0 / 16.0), "the probe's default");
+        assert_eq!(read(1), Some(1.0 / 16.0), "the probe's default");
         // The realtime end takes the Processor it was lent.
         unit.block();
 
@@ -983,13 +984,13 @@ mod owed_tests {
             tutti_units::Blocks::new(1),
             "the block had no Processor"
         );
-        assert_eq!(read(&handle, 1), Some(1.0 / 16.0), "not yet delivered");
+        assert_eq!(read(1), Some(1.0 / 16.0), "not yet delivered");
         let stats = controls.param_delivery();
         assert_eq!(stats.chunks_deferred, 1);
         assert_eq!(stats.points_sent, 0);
 
         unit.block();
-        assert_eq!(read(&handle, 1), Some(0.75), "owed to the next block");
+        assert_eq!(read(1), Some(0.75), "owed to the next block");
         let stats = controls.param_delivery();
         assert_eq!(stats.points_sent, 1);
         assert_eq!(stats.chunks_deferred, 1);

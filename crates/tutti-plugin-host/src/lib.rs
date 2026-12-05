@@ -4,7 +4,7 @@
 //! What a loaded plugin's host side needs whatever process the plugin runs in,
 //! and whatever its format: the main-thread control surface
 //! ([`PluginHandle`], over a plugin's hosting: an in-process plugin's
-//! [`InProcessCalls`](tutti_plugin_types::InProcessCalls) or a served plugin's
+//! control side or a served plugin's
 //! [`IpcController`](tutti_plugin_ipc::IpcController)), the
 //! node's controls and meter, the transport it tells the plugin and the
 //! parameter changes it delivers, the host policy written once over a handle
@@ -32,6 +32,7 @@ mod fork_state;
 mod in_process_erased;
 mod listeners;
 mod liveness;
+mod loader;
 mod midi_map;
 mod node;
 mod node_losses;
@@ -47,7 +48,7 @@ mod wakeups;
 #[cfg(test)]
 mod walk_tests;
 
-pub use control_handle::{InstanceId, ModeAnnouncer, PluginHandle, PluginStatus};
+pub use control_handle::{InstanceId, PluginHandle, PluginStatus};
 pub use controls::{ForkedSources, NodeControls, PluginControls, PluginReports};
 pub use fork_state::ForkState;
 pub use in_process_erased::{
@@ -58,11 +59,13 @@ pub use listeners::{
     TransportSink,
 };
 pub use liveness::{Liveness, LivenessVerdict};
+pub use loader::{
+    ClientOverError, LoadClientError, client_over, load_client, load_client_restoring,
+};
 pub use midi_map::MidiTranslation;
 pub use node::{
-    ClientOverError, InProcessClient, LiveView, LoadClientError, Pending, PluginNode, RebindError,
-    Rebinder, Settlement, WidthError, client_over, declared_shape, load_client,
-    load_client_restoring,
+    InProcessClient, LiveView, ModeAnnouncer, Pending, PluginNode, RebindError, Rebinder,
+    Settlement, WidthError, declared_shape,
 };
 pub use node_losses::BlockLosses;
 pub use param_delivery::{DeliveryCounters, ParamDelivery, ParamDeliveryStats};

@@ -9,126 +9,20 @@ mod param_reads;
 use param_reads::ParamReads as _;
 #[path = "../../../tests/support/param_list.rs"]
 mod param_list;
-use super::mock_server::{PARAMS, flushed_writes, flushes, no_editor, read_frame, rig, served};
+use crate::testing::{
+    PARAMS, Say, editor_wiring, flushed_writes, flushes, handle_with_scripted_server, rig, served,
+    served_handle,
+};
 use param_list::ParamList as _;
 use std::sync::Arc;
-use tutti_buffers::FloatWidth;
 use tutti_fixtures::main_thread;
 use tutti_plugin_host::PluginHandle;
-use tutti_plugin_ipc::{
-    AudioRequest, AudioSlab, ControlFrame, ControlReply, ControlRequest, IpcEvent, IpcThread, News,
-    PluginBridge, Request, SlabLayout, broker_pair,
-};
-use tutti_plugin_types::{
-    ChannelLayout, Features, ParameterInfo, PluginBus, PluginDescriptor, PluginTail, PluginWiring,
-    Samples,
-};
-use tutti_plugin_types::{EditorPresence, PluginClass};
+use tutti_plugin_ipc::{ControlReply, ControlRequest, IpcEvent, IpcThread, News};
+use tutti_plugin_types::{ParameterInfo, PluginTail, PluginWiring, Samples};
 use tutti_rt::Mutex;
 use tutti_units::Normalized;
 use tutti_units::ParamId;
 use tutti_units::SampleRate;
-
-/// A handle over `bridge` as a served plugin's control serves it, with a guard
-/// that owns no subprocess.
-fn handle_over(
-    bridge: Arc<PluginBridge>,
-    slab: tutti_plugin_ipc::SlabWriter,
-    replies: tutti_plugin_ipc::Replies,
-    descriptor: PluginDescriptor,
-    loaded: PluginWiring,
-) -> PluginHandle {
-    let guard = Arc::new(tutti_plugin_ipc::ProcessGuard::for_test());
-    let ipc = tutti_plugin_ipc::Ipc::new(tutti_plugin_ipc::IpcParts {
-        bridge,
-        guard,
-        descriptor: descriptor.clone(),
-        loaded: loaded.clone(),
-        format: FloatWidth::F32,
-        ceiling: 512,
-        slab,
-        replies,
-        rate: SampleRate::SR_48K,
-        parameters: Vec::new(),
-        presets: Vec::new(),
-        timeout: std::time::Duration::from_secs(5),
-        origin: None,
-    });
-    PluginHandle::out_of_process(
-        ipc.controller(),
-        Arc::new(NoLifecycle),
-        descriptor,
-        loaded,
-        Default::default(),
-    )
-}
-
-/// The lifecycle of a plugin these tests do not announce a render mode to.
-struct NoLifecycle;
-
-impl tutti_plugin_host::ModeAnnouncer for NoLifecycle {
-    fn announce(
-        &self,
-        _mode: tutti_plugin_types::RenderMode,
-        _tell: &dyn Fn(tutti_plugin_types::RenderMode) -> bool,
-    ) -> bool {
-        false
-    }
-}
-
-/// Waits until `seen` holds, polling: a hang guard of a minute, not a speed claim.
-fn eventually(what: &str, mut seen: impl FnMut() -> bool) {
-    let guard = tutti_platform::Instant::now() + std::time::Duration::from_secs(60);
-    while !seen() {
-        assert!(
-            tutti_platform::Instant::now() < guard,
-            "never happened: {what}"
-        );
-        std::thread::yield_now();
-    }
-}
-
-/// What a scripted server says for a request: its answer, or news.
-enum Say {
-    Reply(ControlReply),
-    News(News),
-    /// A state: its `StateReady` frame and the object that follows it.
-    State(Vec<u8>),
-}
-
-impl From<ControlReply> for Say {
-    fn from(reply: ControlReply) -> Self {
-        Self::Reply(reply)
-    }
-}
-
-impl From<News> for Say {
-    fn from(news: News) -> Self {
-        Self::News(news)
-    }
-}
-
-/// Serves the server's end of the control connection on its own thread with
-/// `lane`. The audio connection is read and not answered. The returned handle is
-/// the audio lane's, which ends with the host.
-fn serve_lanes(
-    audio: interprocess::local_socket::Stream,
-    control: interprocess::local_socket::Stream,
-    lane: impl Fn(&interprocess::local_socket::Stream) + Send + Sync + 'static,
-) -> std::thread::JoinHandle<()> {
-    std::thread::Builder::new()
-        .name("mock-plugin-server-control".to_string())
-        .spawn(move || lane(&control))
-        .unwrap();
-    std::thread::Builder::new()
-        .name("mock-plugin-server".to_string())
-        .spawn(
-            move || {
-                while read_frame::<AudioRequest>(&audio).is_some() {}
-            },
-        )
-        .unwrap()
-}
 
 /// Create a `PluginHandle` backed by a responsive mock server. The
 /// `respond` callback is invoked for each inbound `ControlRequest`; returning
@@ -137,19 +31,6 @@ fn handle_with_mock_server(
     respond: impl Fn(ControlRequest) -> Option<ControlReply> + Send + 'static,
 ) -> (PluginHandle, IpcThread, std::thread::JoinHandle<()>) {
     handle_with_mock_server_over(editor_wiring(), respond)
-}
-
-/// The wiring the mock plugin loads with: stereo, an editor, no bypass of its own.
-fn editor_wiring() -> PluginWiring {
-    PluginWiring {
-        inputs: vec![PluginBus::main(ChannelLayout::STEREO)],
-        outputs: vec![PluginBus::main(ChannelLayout::STEREO)],
-        latency_samples: Samples::ZERO,
-        tail: PluginTail::Unknown,
-        features: Features::EDITOR,
-        probed: Features::EDITOR,
-        ..PluginWiring::default()
-    }
 }
 
 /// [`handle_with_mock_server`] for a plugin loaded as `loaded`.
@@ -162,81 +43,6 @@ fn handle_with_mock_server_over(
             respond(request).map(Say::from).into_iter().collect()
         });
     (handle, bridge_thread, server_thread)
-}
-
-/// Variant that (1) returns the `PluginBridge` so tests can install a
-/// listener, and (2) lets `respond` emit zero-or-more messages per
-/// request — which is what allows scripting trailing unsolicited events.
-fn handle_with_scripted_server(
-    loaded: PluginWiring,
-    respond: impl Fn(ControlRequest) -> Vec<Say> + Send + 'static,
-) -> (
-    PluginHandle,
-    Arc<PluginBridge>,
-    IpcThread,
-    std::thread::JoinHandle<()>,
-) {
-    let ((audio_stream, audio), (control_stream, control)) = (broker_pair(), broker_pair());
-
-    // The test writes no audio: the slab is kept for the served plugin it builds.
-    let (slab, _handle) = AudioSlab::create(SlabLayout {
-        slots: tutti_plugin_ipc::RING_SLOTS as u32,
-        samples_per_channel: 512,
-        format: FloatWidth::F32,
-        inputs: vec![ChannelLayout::STEREO],
-        outputs: vec![ChannelLayout::STEREO],
-    })
-    .unwrap();
-    let (bridge, bridge_thread, replies) = PluginBridge::new(
-        tutti_fixtures::executor(),
-        audio_stream,
-        control_stream,
-        tutti_plugin_types::PluginRef::file("test.vst3"),
-        tutti_plugin_types::PluginFormat::Vst3,
-        false,
-        Some(tutti_plugin_ipc::EditorLoader::new(
-            no_editor,
-            tutti_fixtures::detached_work(),
-        )),
-        SampleRate::SR_48K,
-        Arc::new(tutti_plugin_ipc::ServerWatch::new()),
-        tutti_plugin_types::Timeouts::default(),
-    )
-    .unwrap();
-
-    let respond = Mutex::new(respond);
-    let server_thread = serve_lanes(audio, control, move |stream| {
-        while let Some(msg) = read_frame::<Request>(stream) {
-            let replies = (respond.lock())(msg.body);
-            for said in replies {
-                let (frame, object) = match said {
-                    Say::Reply(reply) => (ControlFrame::Reply { id: msg.id, reply }, None),
-                    Say::News(news) => (ControlFrame::News(news), None),
-                    Say::State(bytes) => tutti_plugin_ipc::SavedState {
-                        bytes,
-                        pending: Vec::new(),
-                    }
-                    .into_reply(msg.id),
-                };
-                if tutti_plugin_ipc::send_reply(stream, (frame, object)).is_err() {
-                    return;
-                }
-            }
-        }
-    });
-
-    let descriptor = PluginDescriptor {
-        name: "Test Plugin".into(),
-        vendor: String::new(),
-        version: tutti_plugin_types::PluginVersion::Absent,
-        class: PluginClass::Unknown,
-        editor: EditorPresence::Present,
-        measured: None,
-        widths: None,
-    };
-    let plugin_handle = handle_over(Arc::clone(&bridge), slab, replies, descriptor, loaded);
-
-    (plugin_handle, bridge, bridge_thread, server_thread)
 }
 
 #[test]
@@ -325,9 +131,11 @@ fn trailing_unsolicited_events_dont_poison_next_reply() {
 
     // The bridge thread fires the listener after the dispatch that drained the
     // unsolicited queue: wait for both events.
-    eventually("the listener saw both events", || {
-        latency_seen.load(Ordering::Acquire) == 256 && param_seen.lock().is_some()
-    });
+    tutti_fixtures::wait_until(
+        "the listener saw both events",
+        tutti_fixtures::HANG_GUARD,
+        || latency_seen.load(Ordering::Acquire) == 256 && param_seen.lock().is_some(),
+    );
     assert_eq!(latency_seen.load(Ordering::Acquire), 256);
     assert_eq!(*param_seen.lock(), Some((7, Normalized::of(0.42))));
 }
@@ -383,9 +191,11 @@ fn a_tail_change_reaches_the_listener() {
         Some(Normalized::of(0.5))
     );
 
-    eventually("the listener saw the tail change", || {
-        tail_seen.lock().is_some()
-    });
+    tutti_fixtures::wait_until(
+        "the listener saw the tail change",
+        tutti_fixtures::HANG_GUARD,
+        || tail_seen.lock().is_some(),
+    );
     assert_eq!(
         *tail_seen.lock(),
         Some(PluginTail::Unbounded),
@@ -591,13 +401,7 @@ fn an_out_of_process_parameter_bypass_sends_the_write_to_the_plugin() {
     let record = Arc::clone(&rig.seen);
     let (ipc, _record, _threads) = served(rig);
     let mut controller = ipc.controller();
-    let handle = PluginHandle::out_of_process(
-        ipc.controller(),
-        Arc::new(NoLifecycle),
-        ipc.descriptor().clone(),
-        ipc.loaded().clone(),
-        Default::default(),
-    );
+    let handle = served_handle(&ipc);
     // The activated lane is what sends a flush.
     let prepare = tutti_plugin_types::Prepare::new(
         SampleRate::SR_48K,

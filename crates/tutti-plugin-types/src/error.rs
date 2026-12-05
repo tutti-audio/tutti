@@ -12,7 +12,7 @@ use crate::editor::EditorError;
 use crate::load_stage::LoadStage;
 use crate::server_error::ServerError;
 
-/// Failure produced by a plugin-instance capability trait method.
+/// Failure produced by a plugin-instance call.
 ///
 /// Deliberately narrow: only the failure modes a format loader can hit. The
 /// `tutti-plugin` host crate widens this into its `IpcError` (which adds
@@ -68,7 +68,7 @@ impl From<crate::PluginTooWide> for PluginError {
     }
 }
 
-/// Result alias for the plugin-instance capability trait methods.
+/// Result alias for the plugin-instance calls.
 pub type Result<T> = core::result::Result<T, PluginError>;
 
 /// Why a preset call did not do what it was asked.

@@ -112,7 +112,7 @@ impl IntoFuture for ParamRead {
 /// that lists none gives `Ok` of an empty snapshot.
 ///
 /// **What feeds it.** The plugin's hosting answers each question into a oneshot
-/// ([`ParameterCalls::parameter_descriptors`](tutti_plugin_types::ParameterCalls::parameter_descriptors) and its siblings): a served plugin's
+/// (the handle's parameter calls): a served plugin's
 /// bridge control lane thread fills it with the server's reply, or with `None`
 /// at the query deadline; an in-process plugin's main thread fills it when it
 /// runs the work the question queued (at once, when the future is polled on the
@@ -438,184 +438,56 @@ mod tests {
         Normalized::clamped(v)
     }
 
-    use crate::ParameterChangeSink;
-    use tutti_plugin_types::fake::NoRoute;
-    use tutti_plugin_types::{Health, InProcessCalls, MainThreadCalls, ParameterCalls};
-    use tutti_plugin_types::{ParameterInfo, PluginClass, PluginDescriptor};
+    use tutti_fixtures::main_thread;
+    use tutti_plugin_types::fake::{FakeLoaded, FakePlugin};
+    use tutti_plugin_types::{InProcess, MainWork, MainWorkHandle, ParameterInfo, Request};
     use tutti_units::Normalized;
     use tutti_units::ParamId;
 
-    /// A backend listing `params` (address, value); a value of `None` is a
-    /// parameter it lists but does not answer.
-    struct FakeParams {
-        params: Vec<(ParamId, Option<f32>)>,
-        mode: Mode,
-        /// The normalized default every listed parameter declares.
+    /// A plugin of the fake format loaded through `work`, listing `params`
+    /// (address, value) with `default` as each one's normalized default; a
+    /// value of `None` is a parameter it lists but holds no value of. The
+    /// calls through the handle are answered when `work`'s collector runs.
+    fn handle_over(
+        work: &MainWorkHandle,
+        params: &[(ParamId, Option<f32>)],
         default: f64,
-        /// The main-thread calls: none.
-        route: Arc<dyn MainThreadCalls>,
-    }
-
-    /// How the fake answers: at once, not at all, or when the test says.
-    enum Mode {
-        /// Every answer is filled before the question returns.
-        Ready,
-        /// The list is unavailable (`None`).
-        Unlisted,
-        /// A value question's sender is dropped unanswered: the main thread the
-        /// answer waited on is gone.
-        ValuesCanceled,
-        /// The list question's sender is dropped unanswered.
-        ListCanceled,
-        /// Each answer waits in the queue for the test to fill it.
-        Held(Parked),
-    }
-
-    /// The answers a held fake owes, oldest first.
-    type Parked = Arc<Mutex<Vec<Box<dyn Owed>>>>;
-
-    /// A question asked and not answered: the sender and what it will carry.
-    trait Owed: Send {
-        fn canceled(&self) -> bool;
-        fn fill(self: Box<Self>);
-    }
-
-    impl<T: Send> Owed for (tutti_plugin_types::AnswerSender<T>, T) {
-        fn canceled(&self) -> bool {
-            self.0.is_canceled()
-        }
-        fn fill(self: Box<Self>) {
-            // A canceled receiver has no one to tell.
-            drop(self.0.send(self.1));
-        }
-    }
-
-    impl FakeParams {
-        fn deliver<T: Send + 'static>(&self, value: T, canceled: bool) -> Answer<T> {
-            if canceled {
-                return Answer::channel().1;
-            }
-            match &self.mode {
-                Mode::Held(parked) => {
-                    let (tx, rx) = Answer::channel();
-                    parked.lock().push(Box::new((tx, value)));
-                    rx
-                }
-                _ => tutti_plugin_types::Answer::ready(value),
-            }
-        }
-    }
-
-    impl FakeParams {
-        /// What the plugin lists, with no delivery in between.
-        fn listed(&self) -> Result<Vec<ParameterInfo>, tutti_plugin_types::ParamAskError> {
-            if matches!(self.mode, Mode::Unlisted) {
-                return Err(tutti_plugin_types::ParamAskError::Lost);
-            }
-            Ok(self
-                .params
+    ) -> (PluginHandle, FakePlugin) {
+        let (plugin, loaded) = FakePlugin::new();
+        plugin.declare_infos(
+            params
                 .iter()
-                .map(|&(id, _)| ParameterInfo::new(id, "p").with_normalized_default(self.default))
-                .collect())
-        }
-    }
-
-    impl ParameterCalls for FakeParams {
-        tutti_plugin_types::no_parameter_rows!(edit, plain, text, from_text);
-
-        fn parameter_descriptors(
-            &self,
-        ) -> Answer<Result<Vec<ParameterInfo>, tutti_plugin_types::ParamAskError>> {
-            self.deliver(self.listed(), matches!(self.mode, Mode::ListCanceled))
-        }
-        fn parameter_value(
-            &self,
-            id: ParamId,
-        ) -> Answer<Result<tutti_plugin_types::PluginValue, tutti_plugin_types::ParamAskError>>
-        {
-            let value = self
-                .params
-                .iter()
-                .find(|(a, _)| *a == id)
-                .and_then(|(_, v)| *v)
-                .map(|v| tutti_plugin_types::PluginValue::new(Normalized::clamped(f64::from(v))))
-                .ok_or(tutti_plugin_types::ParamAskError::Unsupported);
-            self.deliver(value, matches!(self.mode, Mode::ValuesCanceled))
-        }
-        fn parameter_normalized(
-            &self,
-            _id: ParamId,
-            _plain: f64,
-        ) -> Answer<Result<Normalized, tutti_plugin_types::ParamAskError>> {
-            Answer::ready(Err(tutti_plugin_types::ParamAskError::Unsupported))
-        }
-        fn set_parameter_value(
-            &self,
-            _id: ParamId,
-            _value: Normalized,
-        ) -> Result<(), tutti_plugin_types::ParamWriteError> {
-            Ok(())
-        }
-    }
-
-    impl InProcessCalls for FakeParams {
-        tutti_plugin_types::no_parameter_rows!(bypassed, property_bypass, render_mode);
-    }
-
-    impl tutti_plugin_types::StateCalls for FakeParams {
-        tutti_plugin_types::no_state_rows!(save, load, preset);
-    }
-
-    impl MainThreadCalls for FakeParams {
-        tutti_plugin_types::main_calls_via!(self.route);
-    }
-
-    impl Health for FakeParams {
-        tutti_plugin_types::healthy_rows!();
-    }
-
-    /// A handle over [`FakeParams`], and the sink its reports go through
-    /// (firing it is the plugin reporting a value).
-    fn handle(params: Vec<(ParamId, Option<f32>)>) -> (PluginHandle, ParameterChangeSink) {
-        handle_with(params, Mode::Ready)
-    }
-
-    fn handle_with(
-        params: Vec<(ParamId, Option<f32>)>,
-        mode: Mode,
-    ) -> (PluginHandle, ParameterChangeSink) {
-        handle_declaring(params, mode, 0.0)
-    }
-
-    /// [`handle_with`], whose parameters declare the normalized `default`.
-    fn handle_declaring(
-        params: Vec<(ParamId, Option<f32>)>,
-        mode: Mode,
-        default: f64,
-    ) -> (PluginHandle, ParameterChangeSink) {
-        let sink = ParameterChangeSink::default();
-        let fake = Arc::new(FakeParams {
-            params,
-            mode,
-            default,
-            route: Arc::new(NoRoute),
-        });
-        let handle = PluginHandle::in_process(
-            fake,
-            PluginDescriptor::new("", PluginClass::Unknown),
-            Default::default(),
-            sink.clone(),
+                .map(|&(id, _)| ParameterInfo::new(id, "p").with_normalized_default(default))
+                .collect(),
         );
-        (handle, sink)
+        for &(id, value) in params {
+            if let Some(value) = value {
+                plugin.set_value(id, Normalized::clamped(f64::from(value)));
+            }
+        }
+        let (_client, handle) = crate::load_client::<FakeLoaded, f32>(
+            main_thread(),
+            work,
+            InProcess::origin(&loaded),
+            tutti_units::SampleRate::SR_48K,
+        )
+        .unwrap_or_else(|e| panic!("in-process load of the fake: {e:?}"));
+        (handle, plugin)
+    }
+
+    /// [`handle_over`] a collector a thread of this process runs for the rest
+    /// of its life, so a call from the test's thread is answered.
+    fn handle(params: &[(ParamId, Option<f32>)]) -> (PluginHandle, FakePlugin) {
+        handle_over(&tutti_fixtures::pumped_work(), params, 0.0)
     }
 
     /// Awaiting a `ParamRead` returns each listed parameter's descriptor and value by
     /// its id, and `land` makes the mirror ready with them.
     ///
-    /// The fake lists two parameters and one it does not answer: the first two
-    /// come back with their values, and the third reads as its declared default
-    /// (`0.0`, the normalized default the fake's descriptor declares), so every
-    /// declared parameter has a value.
+    /// The fake lists two parameters and one it holds no value of: the first
+    /// two come back with their values, and the third reads as its declared
+    /// default (`0.0`, the normalized default the fake's descriptor declares),
+    /// so every declared parameter has a value.
     #[test]
     fn a_read_returns_the_descriptors_values_and_landing_it_makes_the_mirror_ready() {
         use tutti_units::ParamId;
@@ -623,11 +495,7 @@ mod tests {
         let index = ParamId::new(3);
         let silent = ParamId::new(9);
         let unlisted = ParamId::new(11);
-        let (plugin, _) = handle(vec![
-            (opaque, Some(0.25)),
-            (index, Some(0.75)),
-            (silent, None),
-        ]);
+        let (plugin, _) = handle(&[(opaque, Some(0.25)), (index, Some(0.75)), (silent, None)]);
 
         let (mut mirror, read) = PluginParamValues::start(&plugin);
         assert!(!mirror.is_ready(), "the mirror waits for its read");
@@ -669,10 +537,11 @@ mod tests {
     fn a_reported_edit_waits_for_the_read_then_reaches_the_mirror() {
         use tutti_plugin_types::ParamEdit;
         use tutti_units::ParamId;
-        let (plugin, sink) = handle(vec![(ParamId::new(1), Some(0.1))]);
+        let (plugin, fake) = handle(&[(ParamId::new(1), Some(0.1))]);
         let (mut mirror, read) = PluginParamValues::start(&plugin);
 
-        sink.fire(ParamEdit::change(ParamId::new(1), n(0.9)));
+        fake.report_edit(ParamEdit::change(ParamId::new(1), n(0.9)));
+        plugin.editor_idle(main_thread());
         let mut seen = Vec::new();
         mirror.drain_edits(|id, v| seen.push((id, v)));
         assert!(seen.is_empty(), "an edit before the read lands waits");
@@ -708,7 +577,7 @@ mod tests {
     fn a_host_set_reads_back_and_a_landed_read_replaces_everything() {
         use tutti_units::ParamId;
         let id = ParamId::new(5);
-        let (plugin, _) = handle(vec![(id, Some(0.2))]);
+        let (plugin, _) = handle(&[(id, Some(0.2))]);
         let (mut mirror, read) = PluginParamValues::start(&plugin);
         mirror.land(
             futures_lite::future::block_on(std::future::IntoFuture::into_future(read))
@@ -722,7 +591,7 @@ mod tests {
         mirror.drain_edits(|_, _| {});
         assert_eq!(mirror.get(id), Some(Some(n(0.6))), "kept after the drain");
 
-        let (other, _) = handle(vec![(ParamId::new(8), Some(0.5))]);
+        let (other, _) = handle(&[(ParamId::new(8), Some(0.5))]);
         let (_, read) = PluginParamValues::start(&other);
         mirror.land(
             futures_lite::future::block_on(std::future::IntoFuture::into_future(read))
@@ -740,49 +609,55 @@ mod tests {
     /// **A list the plugin cannot give is not "lists none".** The read comes back,
     /// to be awaited again, and the mirror it was started for is still not ready:
     /// landing an empty snapshot would make it ready with nothing in it for good.
+    /// The plugin is lost, so it lists nothing, and the read resolves rather than
+    /// waits for an answer that never comes.
     #[test]
     fn an_unavailable_list_gives_the_read_back_not_an_empty_snapshot() {
-        let (plugin, _) = handle_with(vec![(ParamId::new(1), Some(0.5))], Mode::Unlisted);
+        let (plugin, fake) = handle(&[(ParamId::new(1), Some(0.5))]);
+        fake.panic_in_latency(true);
+        assert!(Request::LatencyChanged.raise(fake.request_flags()));
+        plugin.editor_idle(main_thread());
+        assert!(plugin.is_crashed());
         let (mirror, read) = PluginParamValues::start(&plugin);
 
-        let again = futures_lite::future::block_on(read.into_future())
-            .expect_err("the list is unavailable: the read is given back");
+        // The read resolves and never hangs: the answer of a lost plugin is not awaited.
+        let resolve = |read: ParamRead| {
+            tutti_fixtures::block_on_within(read, tutti_fixtures::HANG_GUARD)
+                .expect("an unavailable list resolves the read, never hangs")
+        };
+        let again = resolve(read).expect_err("the list is unavailable: the read is given back");
         assert!(!mirror.is_ready(), "nothing landed");
         // Given back whole: awaiting it asks the plugin again.
-        assert!(futures_lite::future::block_on(again.into_future()).is_err());
+        assert!(resolve(*again).is_err());
     }
 
-    /// **A main thread that ended before it answered is an unavailable list,
-    /// and an unavailable value.** The dropped sender resolves the read; it never
-    /// hangs. The list comes back for a retry, a value reads as its declared
-    /// default.
+    /// **A value the plugin does not give reads as the declared default**: a
+    /// parameter it lists and holds no value of reads its declared default
+    /// (0.25), not 0 and not another parameter's value.
     #[test]
-    fn a_sender_dropped_unanswered_resolves_the_read_and_never_hangs() {
-        let id = ParamId::new(4);
-        let (plugin, _) = handle_with(vec![(id, Some(0.8))], Mode::ListCanceled);
-        let read = ParamRead::of(&plugin);
-        assert!(
-            futures_lite::future::block_on(read.into_future()).is_err(),
-            "a canceled list is an unavailable one"
+    fn a_value_the_plugin_does_not_give_reads_as_the_declared_default() {
+        let (listed, held) = (ParamId::new(4), ParamId::new(5));
+        let (plugin, _) = handle_over(
+            &tutti_fixtures::pumped_work(),
+            &[(listed, None), (held, Some(0.5))],
+            0.25,
         );
-
-        let (plugin, _) = handle_declaring(vec![(id, Some(0.8))], Mode::ValuesCanceled, 0.25);
         let (mut mirror, read) = PluginParamValues::start(&plugin);
-        mirror.land(
-            futures_lite::future::block_on(read.into_future()).expect("the list was answered"),
-        );
-        assert_eq!(
-            mirror.get(id),
-            Some(Some(n(0.25))),
-            "a canceled value reads as the declared default (0.25), not the plugin's 0.8 or 0"
-        );
+        mirror.land(futures_lite::future::block_on(read.into_future()).expect("lists"));
+        assert_eq!(mirror.get(listed), Some(Some(n(0.25))));
+        assert_eq!(mirror.get(held), Some(Some(n(0.5))));
     }
 
     /// **A parameter listed twice keeps its first entry.**
     #[test]
     fn a_parameter_listed_twice_keeps_its_first_entry() {
         let id = ParamId::new(2);
-        let (plugin, _) = handle(vec![(id, Some(0.25)), (id, Some(0.75))]);
+        let (plugin, fake) = handle(&[]);
+        fake.declare_infos(vec![
+            ParameterInfo::new(id, "p").with_normalized_default(0.0),
+            ParameterInfo::new(id, "p").with_normalized_default(0.0),
+        ]);
+        fake.set_value(id, n(0.25));
         let (mut mirror, read) = PluginParamValues::start(&plugin);
         mirror.land(futures_lite::future::block_on(read.into_future()).expect("lists"));
         assert_eq!(mirror.descriptors().len(), 1);
@@ -790,22 +665,23 @@ mod tests {
     }
 
     /// **An awaited read holds no thread while the plugin is slow to answer.** The
-    /// fake holds every answer. A single-threaded executor driven here polls the read
-    /// to its first question and goes on: a task spawned after it runs to its end
-    /// while the read is still unanswered, and each answer the test fills wakes
-    /// the read one step on, to the snapshot. A read that blocked the thread would
-    /// never let `run_until_stalled` return. No clock: the order is the proof.
+    /// main thread has not ticked, so every answer is owed. A single-threaded
+    /// executor driven here polls the read to its first question and goes on: a
+    /// task spawned after it runs to its end while the read is still unanswered,
+    /// and each tick of the main thread wakes the read one step on, to the
+    /// snapshot. A read that blocked the thread would never let
+    /// `run_until_stalled` return. No clock: the order is the proof.
     #[test]
     fn an_awaited_read_leaves_the_executor_thread_free_while_the_plugin_is_slow() {
         use std::sync::atomic::{AtomicBool, Ordering};
         let id = ParamId::new(6);
-        let parked = Parked::default();
-        let (plugin, _) = handle_with(vec![(id, Some(0.5))], Mode::Held(Arc::clone(&parked)));
+        let (collector, work) = MainWork::new();
+        let (plugin, _) = handle_over(&work, &[(id, Some(0.5))], 0.0);
         let executor = tutti_platform::Executor::new();
         let read = executor.spawn(ParamRead::of(&plugin).into_future());
 
         executor.run_until_stalled();
-        assert_eq!(parked.lock().len(), 1, "asked for the list, waiting");
+        assert!(!read.is_finished(), "asked for the list, waiting");
 
         let free = Arc::new(AtomicBool::new(false));
         let other = Arc::clone(&free);
@@ -819,16 +695,11 @@ mod tests {
         );
         assert!(!read.is_finished(), "the read is still waiting");
 
-        parked.lock().remove(0).fill();
+        assert_eq!(collector.run(main_thread()), 1, "the list was asked");
         executor.run_until_stalled();
-        assert_eq!(
-            parked.lock().len(),
-            1,
-            "the list woke it: the value is asked"
-        );
-        assert!(!read.is_finished());
+        assert!(!read.is_finished(), "the list woke it: the value is asked");
 
-        parked.lock().remove(0).fill();
+        assert_eq!(collector.run(main_thread()), 1, "the value was asked");
         executor.run_until_stalled();
         assert!(read.is_finished(), "the value woke it: the read ended");
         let mut read = read;
@@ -839,41 +710,31 @@ mod tests {
         assert_eq!(snapshot.values, [n(0.5)]);
     }
 
-    /// **A read dropped mid-way cancels its question, and no later read sees the late
-    /// reply.** The question in flight is a canceled sender (nothing holds it open), the
-    /// plugin's late answer to it is discarded, and a second read of the same plugin
-    /// resolves to its own answers.
+    /// **A read dropped mid-way leaves no trace: a later read gets its own
+    /// answers.** An in-process question is a main-thread job that runs when
+    /// the main thread ticks, whether or not its read is still held, and its
+    /// answer has no one to tell; a second read of the same plugin resolves to
+    /// its own. A served read's question is dropped by the same rule, asserted
+    /// through the mock server in `tutti-session`.
     #[test]
-    fn a_dropped_read_cancels_its_question_and_a_later_read_gets_its_own_answers() {
+    fn a_dropped_read_leaves_no_trace_and_a_later_read_gets_its_own_answers() {
         let id = ParamId::new(3);
-        let parked = Parked::default();
-        let (plugin, _) = handle_with(vec![(id, Some(0.25))], Mode::Held(Arc::clone(&parked)));
+        let (collector, work) = MainWork::new();
+        let (plugin, _) = handle_over(&work, &[(id, Some(0.25))], 0.0);
 
         let mut first = ParamRead::of(&plugin).into_future();
         assert!(poll_once(&mut first).is_pending());
-        assert_eq!(parked.lock().len(), 1);
         drop(first);
-        assert!(
-            parked.lock()[0].canceled(),
-            "dropping the read cancels the question in flight"
-        );
 
         let mut second = ParamRead::of(&plugin).into_future();
         assert!(poll_once(&mut second).is_pending());
-        // The plugin answers the first read's question late: discarded quietly.
-        let late = parked.lock().remove(0);
-        late.fill();
-        assert!(
-            poll_once(&mut second).is_pending(),
-            "not the second read's answer"
-        );
-        // Its own answers.
-        parked.lock().remove(0).fill();
+        // The first read's list is answered late, to no one; the second's is its own.
+        assert_eq!(collector.run(main_thread()), 2);
         assert!(
             poll_once(&mut second).is_pending(),
             "the value is asked next"
         );
-        parked.lock().remove(0).fill();
+        assert_eq!(collector.run(main_thread()), 1);
         let Poll::Ready(Ok(snapshot)) = poll_once(&mut second) else {
             panic!("the second read ends with its own answers")
         };
@@ -884,8 +745,11 @@ mod tests {
     #[test]
     #[should_panic(expected = "polled after it resolved")]
     fn a_read_polled_after_it_resolved_panics() {
-        let (plugin, _) = handle(vec![]);
+        let (collector, work) = MainWork::new();
+        let (plugin, _) = handle_over(&work, &[], 0.0);
         let mut read = ParamRead::of(&plugin).into_future();
+        assert!(poll_once(&mut read).is_pending());
+        assert_eq!(collector.run(main_thread()), 1);
         assert!(matches!(poll_once(&mut read), Poll::Ready(Ok(_))));
         let _ = poll_once(&mut read);
     }

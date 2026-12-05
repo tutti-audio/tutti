@@ -29,7 +29,9 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 use super::{AUDIO_REPLY_FRAME_BYTES, AUDIO_REQUEST_FRAME_BYTES, CONTROL_FRAME_BYTES};
-use super::{AudioReply, AudioRequest, ControlFrame, ControlReply, Request};
+use super::{
+    AttachedRequest, AudioReply, AudioRequest, ControlFrame, ControlReply, ControlRequest, Request,
+};
 use crate::BlobWire;
 
 /// A wire type with the longest frame its lane carries it in.
@@ -56,6 +58,15 @@ impl Framed for AudioReply {
 }
 impl Framed for Request {
     const CAP: usize = CONTROL_FRAME_BYTES;
+
+    fn blob(&self) -> Option<&BlobWire> {
+        match &self.body {
+            ControlRequest::Attached(
+                AttachedRequest::LoadState { blob, .. } | AttachedRequest::StageState { blob, .. },
+            ) => Some(blob),
+            _ => None,
+        }
+    }
 }
 impl Framed for ControlFrame {
     const CAP: usize = CONTROL_FRAME_BYTES;

@@ -50,8 +50,6 @@ pub(crate) enum Arrival {
         token: Arc<()>,
         values: ParamValues,
     },
-    /// A parameter read ended without a result: its task panicked. The record reads again.
-    ParamsLost { node: NodeKey, token: Arc<()> },
     /// A state restore or a preset load the plugin took: the session reads the
     /// plugin's parameters again, and loads `mirror` (the restored state of a
     /// plugin in a server) into its editor-only instance.
@@ -115,11 +113,6 @@ impl Post {
             token,
             values,
         });
-    }
-
-    /// A parameter read's end when its task panicked.
-    pub(crate) fn params_lost(&self, node: NodeKey, token: Arc<()>) {
-        let _ = self.0.send(Arrival::ParamsLost { node, token });
     }
 
     /// A state snapshot's end.
@@ -219,27 +212,6 @@ impl Drop for ReloadPost {
     fn drop(&mut self) {
         if !self.sent {
             let _ = self.tx.send(self.ended(RecoveryFailure::ReloadDropped));
-        }
-    }
-}
-
-/// Runs a loop's round trip, warning and counting into `panics` when it panics:
-/// the token it held drops with it, which frees the plugin for its next ask.
-pub(crate) fn contained<R>(
-    what: &str,
-    node: NodeKey,
-    panics: &tutti_rt::TallyWriter<tutti_units::Calls>,
-    work: impl FnOnce() -> R,
-) -> Option<R> {
-    match catch_unwind(AssertUnwindSafe(work)) {
-        Ok(done) => Some(done),
-        Err(payload) => {
-            tracing::warn!(
-                "plugin {node:?}: its {what} panicked: {}",
-                tutti_platform::panic_message(payload.as_ref())
-            );
-            panics.add(tutti_units::Calls::new(1));
-            None
         }
     }
 }
