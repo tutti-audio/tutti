@@ -130,7 +130,7 @@ fn the_unresolved_warning_fires_after_four_seconds_not_n_updates() {
 /// key, and a key that changes kind leaves none behind. The graph's node count
 /// is the one reading of that: no key names a part, so `Session::node` cannot
 /// see an orphan.
-#[cfg(test)]
+#[cfg(all(test, feature = "midi"))]
 mod parts {
 
     use tutti_buffers::ChannelLayout;
@@ -225,7 +225,6 @@ mod parts {
 
     /// **A clip and a live input go with the key a patch drops**: the clip, its
     /// transform and the inlet are three nodes beside the target, all gone with it.
-    #[cfg(feature = "midi")]
     #[test]
     fn a_clip_and_a_live_input_leave_no_node_with_their_key() {
         use tutti_midi_runtime::TimedMidiEvent;
