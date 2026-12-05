@@ -9,6 +9,7 @@ use tutti_buffers::{InputOutput, Planes, PlanesMut};
 use tutti_fixtures::midi;
 use tutti_graph::Offset;
 use tutti_graph::UmpAt;
+use tutti_plugin_types::Window;
 use tutti_plugin_types::{MIDI_STACK_CAPACITY, RT_MIDI_CAPACITY, RtMidiEvents, WireMidi};
 use tutti_ump::{Bank, MidiChannel, MidiGroup, Sysex7Packets, SysexStep, U7, Ump};
 use tutti_units::Samples;
@@ -83,7 +84,12 @@ fn a_sysex_from_the_plugin_reaches_the_host_whole() {
         // for the call.
         assert_eq!(unsafe { ptr.addEvent(&mut e) }, kResultOk, "{len} bytes");
         let mut pool = RtMidiEvents::new();
-        drain_midi(&list, &mut tutti_vst3_host::OutputStream::new(), &mut pool);
+        drain_midi(
+            &list,
+            &mut tutti_vst3_host::OutputStream::new(),
+            &mut pool,
+            Samples::ZERO,
+        );
         assert!(!pool.is_overflowed());
         assert!(pool.iter().all(|m| m.offset == 11));
         assert_eq!(reassembled(pool.as_slice()), vec![message], "{len} bytes");
@@ -112,7 +118,12 @@ fn a_sysex_past_the_output_room_is_dropped_whole_and_counted() {
     // the call.
     assert_eq!(unsafe { ptr.addEvent(&mut e) }, kResultOk);
     let mut pool = RtMidiEvents::new();
-    drain_midi(&list, &mut tutti_vst3_host::OutputStream::new(), &mut pool);
+    drain_midi(
+        &list,
+        &mut tutti_vst3_host::OutputStream::new(),
+        &mut pool,
+        Samples::ZERO,
+    );
     assert_eq!(reassembled(pool.as_slice()), vec![short.to_vec()]);
 }
 
@@ -132,7 +143,12 @@ fn a_sysex_is_detected_by_its_data_type() {
         // for the call.
         assert_eq!(unsafe { ptr.addEvent(&mut e) }, kResultOk, "{len} bytes");
         let mut pool = RtMidiEvents::new();
-        drain_midi(&list, &mut tutti_vst3_host::OutputStream::new(), &mut pool);
+        drain_midi(
+            &list,
+            &mut tutti_vst3_host::OutputStream::new(),
+            &mut pool,
+            Samples::ZERO,
+        );
         assert_eq!(reassembled(pool.as_slice()), vec![framed(&payload)]);
     }
 
@@ -149,7 +165,12 @@ fn a_sysex_is_detected_by_its_data_type() {
     assert_eq!(unsafe { ptr.addEvent(&mut e) }, kResultOk);
     assert_eq!(count(&list), 1);
     let mut pool = RtMidiEvents::new();
-    drain_midi(&list, &mut tutti_vst3_host::OutputStream::new(), &mut pool);
+    drain_midi(
+        &list,
+        &mut tutti_vst3_host::OutputStream::new(),
+        &mut pool,
+        Samples::ZERO,
+    );
     assert!(reassembled(pool.as_slice()).is_empty());
 
     // A raw note-on carried as data (status byte first) is still a
@@ -162,7 +183,12 @@ fn a_sysex_is_detected_by_its_data_type() {
     // the call.
     assert_eq!(unsafe { ptr.addEvent(&mut e) }, kResultOk);
     let mut pool = RtMidiEvents::new();
-    drain_midi(&list, &mut tutti_vst3_host::OutputStream::new(), &mut pool);
+    drain_midi(
+        &list,
+        &mut tutti_vst3_host::OutputStream::new(),
+        &mut pool,
+        Samples::ZERO,
+    );
     assert_eq!(pool.len(), 1);
     assert!(!matches!(
         pool.as_slice()[0].ump.decode(),
@@ -190,7 +216,7 @@ fn a_sysex_past_the_midi_pool_is_counted_lost() {
     assert_eq!(list.dropped(), 0);
     let mut pool = RtMidiEvents::new();
     let mut stream = tutti_vst3_host::OutputStream::new();
-    drain_midi(&list, &mut stream, &mut pool);
+    drain_midi(&list, &mut stream, &mut pool, Samples::ZERO);
     assert!(pool.is_overflowed());
     assert_eq!((stream.sysex_dropped(), stream.lost_total()), (1, 1));
     assert_eq!(reassembled(pool.as_slice()), vec![framed(&first)]);
@@ -216,7 +242,12 @@ fn the_plugin_sysex_path_is_allocation_free() {
             // valid for the call.
             refused |= unsafe { ptr.addEvent(&mut e) } == kResultFalse;
         }
-        drain_midi(&list, &mut tutti_vst3_host::OutputStream::new(), &mut pool);
+        drain_midi(
+            &list,
+            &mut tutti_vst3_host::OutputStream::new(),
+            &mut pool,
+            Samples::ZERO,
+        );
     });
     assert!(refused, "the arena refused one inside the gate");
     assert!(!pool.is_empty());
@@ -260,7 +291,7 @@ fn a_full_text_arena_refuses_rather_than_moving_its_pointers() {
     let list = EventList::input(tutti_fixtures::panic_tally());
     let mut stager = Stager::default();
     assert_no_alloc::assert_no_alloc(|| {
-        assert!(stager.stage(&list, &sources));
+        assert!(stager.stage(&list, &sources, Window::default()));
     });
     assert_eq!(list.text_dropped(), over);
 
@@ -291,7 +322,7 @@ fn a_full_text_arena_refuses_rather_than_moving_its_pointers() {
     }
 
     assert_no_alloc::assert_no_alloc(|| {
-        assert!(stager.stage(&list, &sources));
+        assert!(stager.stage(&list, &sources, Window::default()));
     });
     assert_eq!(list.text_dropped(), 2 * over);
 }
@@ -338,7 +369,7 @@ fn a_banked_program_change_is_not_staged_and_is_counted() {
     );
     let list = EventList::input(tutti_fixtures::panic_tally());
     let mut stager = Stager::default();
-    assert_no_alloc::assert_no_alloc(|| stager.stage(&list, &midi_only(&[pc])));
+    assert_no_alloc::assert_no_alloc(|| stager.stage(&list, &midi_only(&[pc]), Window::default()));
     assert_eq!(count(&list), 0, "no event carries a program change");
     assert_eq!(stager.unsendable_dropped(), 1);
 }
@@ -388,6 +419,7 @@ fn a_multi_packet_sysex_reaches_the_plugin_whole() {
                 midi: &midi,
                 ..Default::default()
             },
+            Window::default(),
         )
     });
     assert_eq!(sysex_read_by_plugin(&list), vec![(9, framed(&body))]);
@@ -405,11 +437,11 @@ fn a_sysex_spanning_blocks_completes_in_the_block_of_its_end() {
     let list = EventList::input(tutti_fixtures::panic_tally());
     let mut stager = Stager::default();
     let (first, second) = midi.split_at(MIDI_STACK_CAPACITY);
-    assert!(stager.stage(&list, &midi_only(first)));
+    assert!(stager.stage(&list, &midi_only(first), Window::default()));
     assert!(sysex_read_by_plugin(&list).is_empty());
     // An empty block between them clears the list, keeping the run.
     assert!(list.clear());
-    assert!(stager.stage(&list, &midi_only(second)));
+    assert!(stager.stage(&list, &midi_only(second), Window::default()));
     assert_eq!(sysex_read_by_plugin(&list), vec![(0, framed(&body))]);
     assert_eq!(list.sysex_dropped(), 0);
 }
@@ -423,12 +455,16 @@ fn a_sysex_past_capacity_is_dropped_whole_and_counted() {
     let list = EventList::input(tutti_fixtures::panic_tally());
     let mut stager = Stager::default();
     for block in sysex_packets(&long, 0).chunks(MIDI_STACK_CAPACITY) {
-        assert!(stager.stage(&list, &midi_only(block)));
+        assert!(stager.stage(&list, &midi_only(block), Window::default()));
         assert!(sysex_read_by_plugin(&list).is_empty());
     }
     assert_eq!(list.sysex_dropped(), 1);
     let next = midi::sysex_payload(20);
-    assert!(stager.stage(&list, &midi_only(&sysex_packets(&next, 2))));
+    assert!(stager.stage(
+        &list,
+        &midi_only(&sysex_packets(&next, 2)),
+        Window::default()
+    ));
     assert_eq!(sysex_read_by_plugin(&list), vec![(2, framed(&next))]);
     assert_eq!(list.sysex_dropped(), 1);
 }
@@ -444,7 +480,7 @@ fn a_start_without_its_end_before_the_next_start_is_dropped() {
     midi.extend(sysex_packets(&b, 4));
     let list = EventList::input(tutti_fixtures::panic_tally());
     let mut stager = Stager::default();
-    assert!(stager.stage(&list, &midi_only(&midi)));
+    assert!(stager.stage(&list, &midi_only(&midi), Window::default()));
     assert_eq!(sysex_read_by_plugin(&list), vec![(4, framed(&b))]);
     assert_eq!(list.sysex_dropped(), 1);
 }

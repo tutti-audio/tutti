@@ -19,7 +19,10 @@ use tutti_plugin_contract::{
     Active, BLOCK, Format, Kind, RATE, Render, ThroughController, Vst3, Vst3Cpp, prepare, select,
     set_mode, transcript,
 };
-use tutti_plugin_types::{Control, EditPasses, ProcessContext, Processor, Samples, Wraps, Writes};
+use tutti_plugin_types::{
+    Control, EditPasses, ParameterChanges, ProcessContext, Processor, Samples, TransportChange,
+    TransportInfo, Wraps, Writes,
+};
 use tutti_ump::{CCNumber, ControlValue, MidiChannel, NoteVelocity, U7};
 use tutti_units::Normalized;
 use tutti_vst3_host::Vst3Loaded;
@@ -174,6 +177,80 @@ fn a_parameter_written_while_not_processing_is_flushed<F: Format<L = Vst3Loaded>
     assert!(!a.processor().flush_parameters().unwrap());
 }
 
+/// A block cut in two pieces by a transport change at `spec::CHANGE_AT`.
+fn cut_block() -> (TransportInfo, [TransportChange; 1]) {
+    let head = TransportInfo::new(tutti_plugin_types::SampleRate::of(RATE));
+    let change = TransportChange {
+        offset: tutti_plugin_contract::spec::CHANGE_AT as u32,
+        transport: head.tempo(tutti_units::Bpm::of(140.0)),
+    };
+    (head, [change])
+}
+
+/// The offset `frame` of a block of `BLOCK` frames, even past its end: the
+/// host's producers may hand one, and the host counts it.
+fn offset_at(frame: usize) -> Offset {
+    Offset::new(Samples::new(frame), Samples::new(usize::MAX)).expect("an offset")
+}
+
+/// **An event at a frame the block does not have is counted, not told**
+/// (tutti.notes.deliver#4): a note on at frame `BLOCK` is in no piece of the
+/// cut block, so it is neither clamped to the last frame nor passed through to
+/// the last piece. The note inside the block is told once, at its frame from its
+/// piece's start; the host reports the other as one refused input event.
+/// Spec: tutti.notes.deliver#4
+fn an_event_past_the_block_is_counted_and_never_told<F: Format<L = Vst3Loaded>>() {
+    let mut a = active::<F>();
+    let note = |frame, key| {
+        (
+            offset_at(frame),
+            midi::note_on(
+                MidiChannel::FIRST,
+                key,
+                NoteVelocity::from(U7::of(100)).get(),
+            ),
+        )
+    };
+    let events = [note(40, 60), note(BLOCK, 61)];
+    let (head, changes) = cut_block();
+    let ctx = ProcessContext::new()
+        .transport(&head)
+        .transport_changes(&changes)
+        .midi(&events);
+    let (_, out) = a.render_out(&[vec![0.0f32; BLOCK], vec![0.0; BLOCK]], BLOCK, &ctx);
+    assert_eq!(out.input_refused(), 1);
+    let t = transcript::<F, _>(a.controller_mut().plugin_mut());
+    let told: Vec<_> = t.of(Kind::NoteOn).map(|e| (e.id, e.offset)).collect();
+    let in_second_piece = 40 - tutti_plugin_contract::spec::CHANGE_AT as u32;
+    assert_eq!(
+        told,
+        [(60, in_second_piece)],
+        "the late note was never told"
+    );
+}
+
+/// **A parameter point at a frame the block does not have is never told**
+/// (tutti.notes.deliver#4): a point at frame `BLOCK` of the cut block reaches
+/// neither piece, so the plugin hears the point inside the block and not it.
+/// Spec: tutti.notes.deliver#4
+fn a_point_past_the_block_is_never_told<F: Format<L = Vst3Loaded>>() {
+    let mut a = active::<F>();
+    let mut points = ParameterChanges::reserved(1, 4);
+    let id = Param::Aux.id();
+    assert!(points.add_change(id, offset_at(36), Normalized::clamped(0.25)));
+    assert!(points.add_change(id, offset_at(BLOCK), Normalized::clamped(0.75)));
+    let (head, changes) = cut_block();
+    let ctx = ProcessContext::new()
+        .transport(&head)
+        .transport_changes(&changes)
+        .params(&points);
+    a.render(&[vec![0.0f32; BLOCK], vec![0.0; BLOCK]], BLOCK, &ctx);
+    let t = transcript::<F, _>(a.controller_mut().plugin_mut());
+    let told: Vec<_> = t.of(Kind::Param).map(|e| (e.offset, e.value)).collect();
+    let in_second_piece = 36 - tutti_plugin_contract::spec::CHANGE_AT as u32;
+    assert_eq!(told, [(in_second_piece, 0.25)]);
+}
+
 macro_rules! vst3_cases {
     ($($case:ident),*) => {
         mod rust { use super::*; $( #[test] fn $case() { super::$case::<Vst3>() } )* }
@@ -186,5 +263,7 @@ vst3_cases!(
     the_input_parameter_list_is_never_null,
     output_parameter_changes_reach_the_controller,
     an_editors_edit_reaches_the_processor,
-    a_parameter_written_while_not_processing_is_flushed
+    a_parameter_written_while_not_processing_is_flushed,
+    an_event_past_the_block_is_counted_and_never_told,
+    a_point_past_the_block_is_never_told
 );

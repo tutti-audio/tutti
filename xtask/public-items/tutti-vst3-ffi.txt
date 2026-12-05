@@ -79,6 +79,7 @@ fn com::param_changes::ParamStaging::prepend
 fn com::param_changes::ParamStaging::refill
 fn com::param_changes::ParamStaging::refill_where
 fn com::param_changes::ParameterChangesImpl::busy
+fn com::param_changes::ParameterChangesImpl::count_unheld
 fn com::param_changes::ParameterChangesImpl::fill_changes
 fn com::param_changes::ParameterChangesImpl::hold_queue_as_plugin
 fn com::param_changes::ParameterChangesImpl::points_dropped

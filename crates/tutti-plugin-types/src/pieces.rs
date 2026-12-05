@@ -1,23 +1,69 @@
 //! A block cut at its transport changes: [`Pieces`].
 //!
-//! A format with no inter-block transport event (VST2) reads one transport per
+//! A format with no inter-block transport event (VST2, VST3) reads one transport per
 //! process call, so a block with a change inside it is rendered as several
 //! calls, one per stretch the transport holds over. [`Pieces`] is that cut,
 //! shared by every such format, so the frame a change lands on is cut in one
 //! place.
 
+use tutti_graph::Offset;
 use tutti_units::Samples;
 
 use crate::{TransportChange, TransportInfo};
 
-/// One stretch of a block over which the transport is one reading: frames
-/// `start..start + len` of the block, told [`transport`](Self::transport).
+/// Frames `start..start + len` of a block: what one `process` call carries when
+/// a transport change cuts the block into pieces.
+///
+/// An event or a parameter point belongs to the window that holds its frame, and
+/// is staged at its frame counted from the window's start, so the plugin sees
+/// each frame once and a window's first frame as 0. The default window holds
+/// every frame, so a block that is not cut is one window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Window {
+    /// The block frame the window starts at.
+    pub start: Samples,
+    /// The window's frames.
+    pub len: Samples,
+}
+
+impl Default for Window {
+    /// The window of every frame: a block that is not cut.
+    fn default() -> Self {
+        Self {
+            start: Samples::ZERO,
+            len: Samples::new(usize::MAX),
+        }
+    }
+}
+
+impl Window {
+    /// `at`, counted from the window's start, or `None` outside the window.
+    #[must_use]
+    pub fn offset(self, at: Offset) -> Option<Offset> {
+        let rest = at.index().checked_sub(self.start.get())?;
+        Offset::new(Samples::new(rest), self.len)
+    }
+
+    /// [`offset`](Self::offset) for the `i32` frame of an SDK `sampleOffset`; a
+    /// negative frame is outside every window.
+    #[must_use]
+    pub fn sample_offset(self, at: i32) -> Option<i32> {
+        let at = Offset::new(
+            Samples::new(usize::try_from(at).ok()?),
+            Samples::new(usize::MAX),
+        )?;
+        let rest = self.offset(at)?;
+        Some(i32::try_from(rest.get()).unwrap_or(i32::MAX))
+    }
+}
+
+/// One stretch of a block over which the transport is one reading: the
+/// [`window`](Self::window) of frames it covers, told
+/// [`transport`](Self::transport).
 #[derive(Debug, Clone, Copy)]
 pub struct Piece<'a> {
-    /// The block frame the piece starts at.
-    pub start: Samples,
     /// The piece's frames: at least one.
-    pub len: Samples,
+    pub window: Window,
     /// The transport at the piece's first frame: the block's own for the
     /// first piece, the change's for each later one.
     pub transport: &'a TransportInfo,
@@ -51,7 +97,7 @@ pub struct Piece<'a> {
 ///     transport: head.tempo(Bpm::of(140.0)),
 /// };
 /// let lens: Vec<_> = Pieces::new(Samples::new(64), &head, &[change])
-///     .map(|piece| (piece.start.get(), piece.len.get()))
+///     .map(|piece| (piece.window.start.get(), piece.window.len.get()))
 ///     .collect();
 /// assert_eq!(lens, [(0, 32), (32, 32)]);
 /// ```
@@ -99,8 +145,10 @@ impl<'a> Iterator for Pieces<'a> {
         }
         self.start = end;
         Some(Piece {
-            start: Samples::new(start),
-            len: Samples::new(end - start),
+            window: Window {
+                start: Samples::new(start),
+                len: Samples::new(end - start),
+            },
             transport,
         })
     }
@@ -129,7 +177,13 @@ mod tests {
     fn cut(frames: usize, changes: &[TransportChange]) -> Vec<(usize, usize, f64)> {
         let head = head();
         Pieces::new(Samples::new(frames), &head, changes)
-            .map(|p| (p.start.get(), p.len.get(), p.transport.timing.tempo.get()))
+            .map(|p| {
+                (
+                    p.window.start.get(),
+                    p.window.len.get(),
+                    p.transport.timing.tempo.get(),
+                )
+            })
             .collect()
     }
 
@@ -191,5 +245,29 @@ mod tests {
             cut(16, &[change(5), change(5), change(3), change(9)]),
             [(0, 5, base()), (5, 4, 105.0), (9, 7, 109.0)]
         );
+    }
+
+    fn window() -> Window {
+        Window {
+            start: Samples::new(32),
+            len: Samples::new(16),
+        }
+    }
+
+    #[test]
+    fn a_frame_is_in_the_window_from_its_first_frame_up_to_its_end_excluded() {
+        let at = |frame| Offset::of(Samples::new(frame), Samples::new(64));
+        assert_eq!(window().offset(at(31)), None);
+        assert_eq!(window().offset(at(32)), Some(at(0)));
+        assert_eq!(window().offset(at(47)), Some(at(15)));
+        assert_eq!(window().offset(at(48)), None);
+    }
+
+    #[test]
+    fn an_sdk_offset_is_counted_from_the_start_and_a_negative_one_is_outside() {
+        assert_eq!(window().sample_offset(40), Some(8));
+        assert_eq!(window().sample_offset(48), None);
+        assert_eq!(window().sample_offset(-1), None);
+        assert_eq!(Window::default().sample_offset(i32::MAX), Some(i32::MAX));
     }
 }

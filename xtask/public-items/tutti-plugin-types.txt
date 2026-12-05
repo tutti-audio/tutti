@@ -141,6 +141,7 @@ fn answer::AnswerSender::is_canceled
 fn answer::AnswerSender::send
 fn automation::ParameterChanges::add_change
 fn automation::ParameterChanges::add_queue
+fn automation::ParameterChanges::append_all_or_none
 fn automation::ParameterChanges::capacity
 fn automation::ParameterChanges::clear
 fn automation::ParameterChanges::is_empty
@@ -509,6 +510,8 @@ fn parameters::ParameterInfo::with_unit
 fn parameters::PluginParamRange::bounds
 fn parameters::PluginParamRange::default_value
 fn pieces::Pieces::new
+fn pieces::Window::offset
+fn pieces::Window::sample_offset
 fn pipeline::ChunkCounters::attach
 fn pipeline::ChunkCounters::attach_commands_refused
 fn pipeline::ChunkCounters::attach_detached
@@ -754,6 +757,7 @@ struct parameters::ParamFlags
 struct parameters::ParameterInfo
 struct pieces::Piece
 struct pieces::Pieces
+struct pieces::Window
 struct pipeline::BridgeLosses
 struct pipeline::ChunkCounters
 struct pipeline::ChunkOutcomes

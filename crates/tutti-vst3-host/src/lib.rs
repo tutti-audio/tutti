@@ -107,7 +107,7 @@
 //! let transport = TransportInfo::new(tutti_plugin_types::SampleRate::SR_48K).tempo(tutti_units::Bpm::of(120.0)).playing(true);
 //!
 //! let out = processor
-//!     .process(&mut buffer, &events, None, &transport)
+//!     .process(&mut buffer, &events, None, &transport, &[])
 //!     .map_err(|failed| tutti_vst3_host::Vst3Error::NotSupported(failed.to_string()))?;
 //! println!("plugin emitted {} MIDI events", out.midi_events.len());
 //!

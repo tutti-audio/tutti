@@ -26,30 +26,34 @@ impl Format for Clap {
     }
 }
 
-/// The host tells the format one transport per call and does not yet cut the
-/// block at a change inside it, so the change is never told.
-const NO_TRANSPORT_EVENT: (&str, Gap) = (
-    "transport_change_is_told_at_its_frame",
-    Gap {
-        why: "the format carries one transport per call (VST3's ProcessContext, \
-              AU's host callbacks), has no event for a change inside a block, and the host \
-              does not yet cut the block there",
-        fails_with: "no transport at frame 32",
-    },
-);
+/// The cases of AU, which the host does not yet cut a block for: its host callbacks
+/// answer one transport per call.
+#[cfg(target_os = "macos")]
+mod no_transport_pieces {
+    use super::Gap;
 
-/// [`NO_TRANSPORT_EVENT`]'s gap for another case that tells a transport change.
-const fn no_transport_event_in(case: &'static str) -> (&'static str, Gap) {
-    (case, NO_TRANSPORT_EVENT.1)
+    const NO_TRANSPORT_EVENT: (&str, Gap) = (
+        "transport_change_is_told_at_its_frame",
+        Gap {
+            why: "the format carries one transport per call (AU's host callbacks), has no \
+                  event for a change inside a block, and the host does not yet cut the block \
+                  there",
+            fails_with: "no transport at frame 32",
+        },
+    );
+
+    /// [`NO_TRANSPORT_EVENT`]'s gap for another case that tells a transport change.
+    const fn no_transport_event_in(case: &'static str) -> (&'static str, Gap) {
+        (case, NO_TRANSPORT_EVENT.1)
+    }
+
+    pub(super) const GAPS: [(&str, Gap); 4] = [
+        NO_TRANSPORT_EVENT,
+        no_transport_event_in("a_seek_inside_a_block_is_told_at_its_frame"),
+        no_transport_event_in("a_loop_wrap_inside_a_block_is_told_at_its_frame"),
+        no_transport_event_in("events_after_a_transport_change_keep_their_frames"),
+    ];
 }
-
-/// The cases of a format the host does not yet cut a block for.
-const NO_TRANSPORT_PIECES: [(&str, Gap); 4] = [
-    NO_TRANSPORT_EVENT,
-    no_transport_event_in("a_seek_inside_a_block_is_told_at_its_frame"),
-    no_transport_event_in("a_loop_wrap_inside_a_block_is_told_at_its_frame"),
-    no_transport_event_in("events_after_a_transport_change_keep_their_frames"),
-];
 
 /// VST2's bypass is `effSetBypass`, which nothing reads back, so the host cannot
 /// confirm a write and a VST2 plugin claims no bypass of its own: the node keeps
@@ -119,7 +123,7 @@ impl Format for Vst3 {
     const SURFACE: spec::Surface = spec::VST3;
     type L = tutti_vst3_host::Vst3Loaded;
     const PARAM_TIMING: ParamTiming = ParamTiming::SampleAccurate;
-    const GAPS: &'static [(&'static str, Gap)] = &NO_TRANSPORT_PIECES;
+    const GAPS: &'static [(&'static str, Gap)] = &[];
 
     fn load_with(work: &tutti_plugin_types::MainWorkHandle) -> Self::L {
         vst3(work, plugin::vst3_module())
@@ -138,7 +142,7 @@ impl Format for Vst3Cpp {
     const SURFACE: spec::Surface = spec::VST3_CPP;
     type L = tutti_vst3_host::Vst3Loaded;
     const PARAM_TIMING: ParamTiming = ParamTiming::SampleAccurate;
-    const GAPS: &'static [(&'static str, Gap)] = &NO_TRANSPORT_PIECES;
+    const GAPS: &'static [(&'static str, Gap)] = &[];
 
     fn load_with(work: &tutti_plugin_types::MainWorkHandle) -> Self::L {
         vst3(work, plugin::vst3_cpp_module())
@@ -168,10 +172,10 @@ impl Format for Au {
     /// An AU holds a parameter as an `f32`.
     const PARAM_VALUE_TOLERANCE: f64 = f32::EPSILON as f64;
     const GAPS: &'static [(&'static str, Gap)] = &[
-        NO_TRANSPORT_PIECES[0],
-        NO_TRANSPORT_PIECES[1],
-        NO_TRANSPORT_PIECES[2],
-        NO_TRANSPORT_PIECES[3],
+        no_transport_pieces::GAPS[0],
+        no_transport_pieces::GAPS[1],
+        no_transport_pieces::GAPS[2],
+        no_transport_pieces::GAPS[3],
         (
             "a_gesture_is_reported_in_order",
             Gap {

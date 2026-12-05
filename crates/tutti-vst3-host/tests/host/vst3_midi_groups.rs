@@ -9,6 +9,7 @@
 use tutti_fixtures::midi;
 use tutti_graph::{Offset, UmpAt};
 use tutti_midi_protocol::PitchBendSensitivity;
+use tutti_plugin_types::Window;
 use tutti_ump::{
     Address, Attribute, ControlValue, Message, MidiChannel, MidiGroup, NoteId, NoteNumber,
     NoteVelocity, PerNoteManagement, Pitch, Rpn, Ump, Voice2,
@@ -74,7 +75,8 @@ fn block(stager: &mut Stager, packets: &[Ump]) -> Vec<Seen> {
         &InputEvents {
             midi: &events,
             ..Default::default()
-        }
+        },
+        Window::default()
     ));
     let mut seen = Vec::new();
     // SAFETY: `getEvent` is called on a live list the test owns, with a valid out-parameter.
