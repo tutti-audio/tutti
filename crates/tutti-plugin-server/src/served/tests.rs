@@ -85,9 +85,9 @@ impl<L: ServerSide> Server<L> {
 
 use tutti_fixtures::main_thread;
 
-/// Loads `path` through the table as `format`, with everything else defaulted.
-fn load_any(path: &Path, format: PluginFormat) -> PluginResult<AnyServer> {
-    AnyServer::load(
+/// Loads `path` through [`load()`] as `format`, with everything else defaulted.
+fn load_any(path: &Path, format: PluginFormat) -> PluginResult<Box<dyn ServerPlugin>> {
+    load(
         main_thread(),
         &tutti_fixtures::detached_work(),
         &PluginRef::file(path),
@@ -102,7 +102,7 @@ fn load_any(path: &Path, format: PluginFormat) -> PluginResult<AnyServer> {
     .map(|(plugin, _, _)| plugin)
 }
 
-fn assert_refused(result: PluginResult<AnyServer>, at: LoadStage, reason: &str) {
+fn assert_refused(result: PluginResult<Box<dyn ServerPlugin>>, at: LoadStage, reason: &str) {
     match result {
         Err(PluginError::Load { stage, reason: r }) => {
             assert_eq!(stage, at, "{r}");
@@ -154,15 +154,16 @@ fn a_load_opens_the_file_as_the_format_it_names() {
         "the premise: the library does not carry the format's extension"
     );
     let plugin = load_any(path, PluginFormat::Clap).expect("a CLAP plugin under another name");
-    assert!(matches!(plugin, AnyServer::Clap(_)));
+    let plugin: &dyn std::any::Any = &*plugin;
+    assert!(plugin.is::<Server<tutti_clap_host::ClapLoaded>>());
 }
 
 /// A plugin reads as lost once a call into it panicked, and not before: what
 /// the server loop ends on.
-fn assert_poison_reads_as_lost(mut plugin: AnyServer) {
-    assert!(!plugin.plugin().is_lost());
-    plugin.poison();
-    assert!(plugin.plugin().is_lost());
+fn assert_poison_reads_as_lost(mut plugin: Box<dyn ServerPlugin>) {
+    assert!(!plugin.is_lost());
+    poison(&mut *plugin);
+    assert!(plugin.is_lost());
 }
 
 /// **A poisoned CLAP plugin reads as lost, and a fresh one does not.**

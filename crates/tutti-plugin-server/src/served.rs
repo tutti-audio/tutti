@@ -5,8 +5,7 @@
 //! it loads through [`OutOfProcess::load_served`], activates through
 //! [`Loaded::activate`](tutti_plugin_types::Loaded::activate) into the realtime [`Processor`](tutti_plugin_types::Processor) and the main-thread
 //! [`Controller`](tutti_plugin_types::Controller), and runs both through
-//! [`Lifecycle`], so a format is a type argument and a row of the
-//! `served!` table, not a loader.
+//! [`Lifecycle`], so a format is a type argument and a row of [`load()`], not a loader.
 //!
 //! What the formats still differ in, that only this process does, is
 //! [`ServerSide`]'s.
@@ -30,13 +29,13 @@ use tutti_plugin_types::{
 };
 use tutti_units::{Blocks, Calls};
 
-mod any;
 #[cfg(served_au)]
 mod au;
 mod format;
+mod load;
 
-pub(crate) use any::AnyServer;
 pub(crate) use format::ServerSide;
+pub(crate) use load::load;
 
 #[cfg(test)]
 mod tests;
@@ -74,9 +73,9 @@ pub(crate) trait Render {
 ///
 /// The plugin's own calls are the plugin traits', reached through
 /// [`control_mut`](Self::control_mut) and [`writes_mut`](Self::writes_mut).
-/// Object-safe, implemented by [`Server<L>`] alone; the `served!` table's enum
-/// lends it as a trait object.
-pub(crate) trait ServerPlugin {
+/// Object-safe, implemented by [`Server<L>`] alone, which the session holds as a trait
+/// object.
+pub(crate) trait ServerPlugin: std::any::Any {
     /// The file and plugin the load opened: the id is the plugin's, whatever
     /// the load chose.
     fn origin(&self) -> &PluginRef;
@@ -609,6 +608,35 @@ impl<L: ServerSide> Server<L> {
 struct Failure {
     reason: Arc<PluginError>,
     recovery: Recovery,
+}
+
+/// Leaves the plugin as a panic in a call into it does.
+#[cfg(test)]
+pub(crate) fn poison(plugin: &mut dyn ServerPlugin) {
+    fn poison_as<L: ServerSide>(plugin: &mut dyn std::any::Any) -> bool {
+        plugin
+            .downcast_mut::<Server<L>>()
+            .map(Server::poison)
+            .is_some()
+    }
+    let plugin: &mut dyn std::any::Any = plugin;
+    let poisoned = false;
+    #[cfg(feature = "clap")]
+    let poisoned = poisoned || poison_as::<tutti_clap_host::ClapLoaded>(&mut *plugin);
+    #[cfg(feature = "vst3")]
+    let poisoned = poisoned || poison_as::<tutti_vst3_host::Vst3Loaded>(&mut *plugin);
+    #[cfg(served_au)]
+    let poisoned = poisoned || poison_as::<tutti_au_host::AuLoaded>(&mut *plugin);
+    assert!(poisoned, "the plugin is of a served format");
+}
+
+#[cfg(test)]
+impl<L: ServerSide> Server<L> {
+    /// Leaves the plugin as a panic in a call into it does
+    /// (`Lifecycle::guarded` replaces it with `Poisoned`).
+    fn poison(&mut self) {
+        self.lifecycle = Lifecycle::Poisoned;
+    }
 }
 
 impl<L: ServerSide> ServerPlugin for Server<L> {

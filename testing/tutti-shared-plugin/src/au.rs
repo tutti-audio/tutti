@@ -1731,111 +1731,101 @@ unsafe extern "C" fn process_multiple(
 
 // ------------------------------------------------------------ the component
 
-macro_rules! erase {
-    ($f:expr, $t:ty) => {
-        // SAFETY: `Lookup` returns one function-pointer type for every selector;
-        // the caller re-types it by the selector's contract.
-        Some(unsafe { std::mem::transmute::<$t, unsafe extern "C" fn() -> sys::OSStatus>($f) })
-    };
+/// Re-types a function pointer as `Lookup`'s one return type.
+///
+/// # Safety
+///
+/// `F` is a function-pointer type, and the caller of the returned pointer is
+/// the selector's contract, which names its real signature again.
+unsafe fn erase<F: Copy>(f: F) -> Method {
+    const { assert!(size_of::<F>() == size_of::<unsafe extern "C" fn() -> sys::OSStatus>()) };
+    // SAFETY: both are function pointers of one size (asserted above); the
+    // caller re-types the pointer by the selector's contract.
+    Some(unsafe { std::mem::transmute_copy::<F, unsafe extern "C" fn() -> sys::OSStatus>(&f) })
 }
 
 unsafe extern "C" fn lookup(selector: i16) -> Method {
     type P = *mut c_void;
-    match selector {
-        SEL_INITIALIZE => erase!(initialize, unsafe extern "C" fn(P) -> sys::OSStatus),
-        SEL_UNINITIALIZE => erase!(uninitialize, unsafe extern "C" fn(P) -> sys::OSStatus),
-        SEL_RESET => erase!(reset, unsafe extern "C" fn(P, u32, u32) -> sys::OSStatus),
-        SEL_GET_PROPERTY_INFO => erase!(
-            get_property_info,
-            unsafe extern "C" fn(P, u32, u32, u32, *mut u32, *mut u8) -> sys::OSStatus
-        ),
-        SEL_GET_PROPERTY => erase!(
-            get_property,
-            unsafe extern "C" fn(P, u32, u32, u32, P, *mut u32) -> sys::OSStatus
-        ),
-        SEL_SET_PROPERTY => erase!(
-            set_property,
-            unsafe extern "C" fn(P, u32, u32, u32, *const c_void, u32) -> sys::OSStatus
-        ),
-        SEL_GET_PARAMETER => erase!(
-            get_parameter,
-            unsafe extern "C" fn(P, u32, u32, u32, *mut f32) -> sys::OSStatus
-        ),
-        SEL_SET_PARAMETER => erase!(
-            set_parameter,
-            unsafe extern "C" fn(P, u32, u32, u32, f32, u32) -> sys::OSStatus
-        ),
-        SEL_ADD_PROP_LISTENER => erase!(
-            add_listener,
-            unsafe extern "C" fn(P, u32, P, P) -> sys::OSStatus
-        ),
-        SEL_REMOVE_PROP_LISTENER => erase!(
-            remove_listener,
-            unsafe extern "C" fn(P, u32, P) -> sys::OSStatus
-        ),
-        SEL_REMOVE_PROP_LISTENER_UD => erase!(
-            remove_listener_ud,
-            unsafe extern "C" fn(P, u32, P, P) -> sys::OSStatus
-        ),
-        SEL_ADD_RENDER_NOTIFY => erase!(
-            add_render_notify,
-            unsafe extern "C" fn(P, P, P) -> sys::OSStatus
-        ),
-        SEL_REMOVE_RENDER_NOTIFY => erase!(
-            remove_render_notify,
-            unsafe extern "C" fn(P, P, P) -> sys::OSStatus
-        ),
-        SEL_SCHEDULE_PARAMETERS => erase!(
-            schedule_parameters,
-            unsafe extern "C" fn(P, *const sys::AudioUnitParameterEvent, u32) -> sys::OSStatus
-        ),
-        SEL_RENDER => erase!(
-            render,
-            unsafe extern "C" fn(
-                P,
-                *mut u32,
-                *const sys::AudioTimeStamp,
-                u32,
-                u32,
-                *mut sys::AudioBufferList,
-            ) -> sys::OSStatus
-        ),
-        SEL_PROCESS => erase!(
-            process,
-            unsafe extern "C" fn(
-                P,
-                *mut u32,
-                *const sys::AudioTimeStamp,
-                u32,
-                *mut sys::AudioBufferList,
-            ) -> sys::OSStatus
-        ),
-        SEL_PROCESS_MULTIPLE => erase!(
-            process_multiple,
-            unsafe extern "C" fn(
-                P,
-                *mut u32,
-                *const sys::AudioTimeStamp,
-                u32,
-                u32,
-                *const *const sys::AudioBufferList,
-                u32,
-                *const *mut sys::AudioBufferList,
-            ) -> sys::OSStatus
-        ),
-        SEL_MIDI_EVENT => erase!(
-            midi_event,
-            unsafe extern "C" fn(P, u32, u32, u32, u32) -> sys::OSStatus
-        ),
-        SEL_SYSEX => erase!(
-            sysex,
-            unsafe extern "C" fn(P, *const u8, u32) -> sys::OSStatus
-        ),
-        SEL_MIDI_EVENT_LIST => erase!(
-            midi_event_list,
-            unsafe extern "C" fn(P, u32, *const sys::MIDIEventList) -> sys::OSStatus
-        ),
-        _ => None,
+    // SAFETY: each arm names the exact signature of the function it passes,
+    // which is the selector's contract.
+    unsafe {
+        match selector {
+            SEL_INITIALIZE => erase::<unsafe extern "C" fn(P) -> sys::OSStatus>(initialize),
+            SEL_UNINITIALIZE => erase::<unsafe extern "C" fn(P) -> sys::OSStatus>(uninitialize),
+            SEL_RESET => erase::<unsafe extern "C" fn(P, u32, u32) -> sys::OSStatus>(reset),
+            SEL_GET_PROPERTY_INFO => erase::<
+                unsafe extern "C" fn(P, u32, u32, u32, *mut u32, *mut u8) -> sys::OSStatus,
+            >(get_property_info),
+            SEL_GET_PROPERTY => erase::<
+                unsafe extern "C" fn(P, u32, u32, u32, P, *mut u32) -> sys::OSStatus,
+            >(get_property),
+            SEL_SET_PROPERTY => erase::<
+                unsafe extern "C" fn(P, u32, u32, u32, *const c_void, u32) -> sys::OSStatus,
+            >(set_property),
+            SEL_GET_PARAMETER => erase::<
+                unsafe extern "C" fn(P, u32, u32, u32, *mut f32) -> sys::OSStatus,
+            >(get_parameter),
+            SEL_SET_PARAMETER => erase::<
+                unsafe extern "C" fn(P, u32, u32, u32, f32, u32) -> sys::OSStatus,
+            >(set_parameter),
+            SEL_ADD_PROP_LISTENER => {
+                erase::<unsafe extern "C" fn(P, u32, P, P) -> sys::OSStatus>(add_listener)
+            }
+            SEL_REMOVE_PROP_LISTENER => {
+                erase::<unsafe extern "C" fn(P, u32, P) -> sys::OSStatus>(remove_listener)
+            }
+            SEL_REMOVE_PROP_LISTENER_UD => {
+                erase::<unsafe extern "C" fn(P, u32, P, P) -> sys::OSStatus>(remove_listener_ud)
+            }
+            SEL_ADD_RENDER_NOTIFY => {
+                erase::<unsafe extern "C" fn(P, P, P) -> sys::OSStatus>(add_render_notify)
+            }
+            SEL_REMOVE_RENDER_NOTIFY => {
+                erase::<unsafe extern "C" fn(P, P, P) -> sys::OSStatus>(remove_render_notify)
+            }
+            SEL_SCHEDULE_PARAMETERS => erase::<
+                unsafe extern "C" fn(P, *const sys::AudioUnitParameterEvent, u32) -> sys::OSStatus,
+            >(schedule_parameters),
+            SEL_RENDER => erase::<
+                unsafe extern "C" fn(
+                    P,
+                    *mut u32,
+                    *const sys::AudioTimeStamp,
+                    u32,
+                    u32,
+                    *mut sys::AudioBufferList,
+                ) -> sys::OSStatus,
+            >(render),
+            SEL_PROCESS => erase::<
+                unsafe extern "C" fn(
+                    P,
+                    *mut u32,
+                    *const sys::AudioTimeStamp,
+                    u32,
+                    *mut sys::AudioBufferList,
+                ) -> sys::OSStatus,
+            >(process),
+            SEL_PROCESS_MULTIPLE => erase::<
+                unsafe extern "C" fn(
+                    P,
+                    *mut u32,
+                    *const sys::AudioTimeStamp,
+                    u32,
+                    u32,
+                    *const *const sys::AudioBufferList,
+                    u32,
+                    *const *mut sys::AudioBufferList,
+                ) -> sys::OSStatus,
+            >(process_multiple),
+            SEL_MIDI_EVENT => {
+                erase::<unsafe extern "C" fn(P, u32, u32, u32, u32) -> sys::OSStatus>(midi_event)
+            }
+            SEL_SYSEX => erase::<unsafe extern "C" fn(P, *const u8, u32) -> sys::OSStatus>(sysex),
+            SEL_MIDI_EVENT_LIST => erase::<
+                unsafe extern "C" fn(P, u32, *const sys::MIDIEventList) -> sys::OSStatus,
+            >(midi_event_list),
+            _ => None,
+        }
     }
 }
 

@@ -6,8 +6,8 @@
 
 use crate::events::{EventText, Utf16Chord, Utf16Scale, Utf16Text, event_text};
 use tutti_plugin_types::{
-    ChordChanges, ExpressiveContext, HARMONY_CAPACITY, NoteExpressionIntValue,
-    NoteExpressionTextChanges, ScaleChanges,
+    Changes, ChordValue, ExpressiveContext, HARMONY_CAPACITY, NoteExpressionIntValue,
+    NoteExpressionTextValue, ScaleValue,
 };
 use tutti_rt::{RtVec, TallyWriter};
 
@@ -44,7 +44,7 @@ fn append<T>(out: &mut RtVec<T, HARMONY_CAPACITY>, item: T) {
 
 /// Refills `out` from `chords`; an absent stream leaves it empty.
 pub(super) fn fill_chords(
-    chords: Option<&ChordChanges>,
+    chords: Option<&Changes<ChordValue>>,
     out: &mut RtVec<Utf16Chord, HARMONY_CAPACITY>,
     truncated: &TallyWriter<u64>,
 ) {
@@ -65,7 +65,7 @@ pub(super) fn fill_chords(
 
 /// Refills `out` from `scales`; an absent stream leaves it empty.
 pub(super) fn fill_scales(
-    scales: Option<&ScaleChanges>,
+    scales: Option<&Changes<ScaleValue>>,
     out: &mut RtVec<Utf16Scale, HARMONY_CAPACITY>,
     truncated: &TallyWriter<u64>,
 ) {
@@ -85,7 +85,7 @@ pub(super) fn fill_scales(
 
 /// Refills `out` from `texts`; an absent stream leaves it empty.
 pub(super) fn fill_expr_texts(
-    texts: Option<&NoteExpressionTextChanges>,
+    texts: Option<&Changes<NoteExpressionTextValue>>,
     out: &mut RtVec<Utf16Text, HARMONY_CAPACITY>,
     truncated: &TallyWriter<u64>,
 ) {
@@ -133,8 +133,8 @@ mod seq_scratch_tests {
         }
     }
 
-    fn changes(items: &[ChordValue]) -> ChordChanges {
-        let mut c = ChordChanges::new();
+    fn changes(items: &[ChordValue]) -> Changes<ChordValue> {
+        let mut c = Changes::<ChordValue>::new();
         for i in items {
             assert!(c.add_change(i.clone()), "the fixture fits the cap");
         }
@@ -149,7 +149,7 @@ mod seq_scratch_tests {
     /// allocates nothing: the storage is inline, so there is no growth to
     /// wait for.
     ///
-    /// The source `ChordChanges` is built outside the gate: constructing one
+    /// The source `Changes<ChordValue>` is built outside the gate: constructing one
     /// allocates its `String`s, which is the caller's cost.
     #[test]
     fn a_first_event_on_cold_buffers_does_not_allocate() {
@@ -253,10 +253,10 @@ mod seq_scratch_tests {
     #[test]
     fn int_expressions_reach_the_event_list() {
         use crate::events::{InputEvents, Payload, Stager};
-        use tutti_plugin_types::NoteExpressionIntChanges;
+        use tutti_plugin_types::Changes;
         use tutti_vst3_ffi::EventList;
 
-        let mut ints = NoteExpressionIntChanges::new();
+        let mut ints = Changes::<NoteExpressionIntValue>::new();
         assert!(ints.add_change(NoteExpressionIntValue {
             sample_offset: 4,
             note_id: 7,

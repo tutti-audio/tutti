@@ -19,11 +19,11 @@ use tutti_plugin_ipc::{BlockWrites, ProcessAudioData, Refusals, SlabLayout, Slab
 #[cfg(test)]
 use tutti_plugin_types::fake::{at_frame, unit_value};
 use tutti_plugin_types::{
-    BlockStatus, ChannelTable, ChordChanges, ExpressiveContext, Features, MAX_BLOCK_CHANNELS,
-    MIDI_STACK_CAPACITY, MidiEventVec, NoteExpressionChanges, NoteExpressionIntChanges,
-    NoteExpressionTextChanges, ParameterChanges, PluginError, PluginIo, PluginResult,
-    ProcessContext, ProcessOutput, Samples, ScaleChanges, TransportChange, TransportInfo, WireMidi,
-    sanitize, silence,
+    BlockStatus, Changes, ChannelTable, ChordValue, ExpressiveContext, Features,
+    MAX_BLOCK_CHANNELS, MIDI_STACK_CAPACITY, MidiEventVec, NoteExpressionChanges,
+    NoteExpressionIntValue, NoteExpressionTextValue, ParameterChanges, PluginError, PluginIo,
+    PluginResult, ProcessContext, ProcessOutput, Samples, ScaleValue, TransportChange,
+    TransportInfo, WireMidi, sanitize, silence,
 };
 use tutti_rt::TallyWriter;
 use tutti_ump::Ump;
@@ -147,13 +147,13 @@ pub(crate) struct ProcessExtras<'a> {
     /// `Features::NOTE_EXPRESSION`.
     pub note_expression: &'a NoteExpressionChanges,
     /// Chord context for this block. Gated on `Features::SEQUENCER_CONTEXT`.
-    pub chords: &'a ChordChanges,
+    pub chords: &'a Changes<ChordValue>,
     /// Scale context for this block. Gated on `Features::SEQUENCER_CONTEXT`.
-    pub scales: &'a ScaleChanges,
+    pub scales: &'a Changes<ScaleValue>,
     /// Text-valued note expression. Gated on `Features::SEQUENCER_CONTEXT`.
-    pub expr_texts: &'a NoteExpressionTextChanges,
+    pub expr_texts: &'a Changes<NoteExpressionTextValue>,
     /// Integer-valued note expression. Gated on `Features::SEQUENCER_CONTEXT`.
-    pub expr_ints: &'a NoteExpressionIntChanges,
+    pub expr_ints: &'a Changes<NoteExpressionIntValue>,
     /// Tempo, time signature, playhead and loop region. Gated on
     /// `Features::TRANSPORT`.
     pub transport: &'a TransportInfo,

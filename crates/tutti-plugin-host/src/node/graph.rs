@@ -41,8 +41,8 @@ use super::client::{
 use crate::{NodeControls, param_input};
 use tutti_plugin_types::{BlockStatus, ProcessOutput, Processing};
 use tutti_plugin_types::{
-    ChannelTable, ChordChanges, ChordValue, ExpressiveContext, Features, InProcess, Loaded,
-    Processor, ScaleChanges, ScaleValue, TransportInfo, WireMidi, silence,
+    Changes, ChannelTable, ChordValue, ExpressiveContext, Features, InProcess, Loaded, Processor,
+    ScaleValue, TransportInfo, WireMidi, silence,
 };
 
 /// A side's handles: one per bus and one for the ports past them.
@@ -661,8 +661,8 @@ fn slept_status<F: Float>(io: &Io<'_, F>, slept: bool) -> Status {
 /// The sequencer context a block carries, for a plugin that declared it.
 fn expressive<'a>(
     features: Features,
-    chords: &'a ChordChanges,
-    scales: &'a ScaleChanges,
+    chords: &'a Changes<ChordValue>,
+    scales: &'a Changes<ScaleValue>,
 ) -> Option<ExpressiveContext<'a>> {
     features
         .contains(Features::SEQUENCER_CONTEXT)
@@ -679,8 +679,8 @@ fn expressive<'a>(
 /// returns how many were (one or none), for the node to count.
 /// No display text: the degrees are what a plugin acts on.
 fn push_harmony(
-    chords: &mut ChordChanges,
-    scales: &mut ScaleChanges,
+    chords: &mut Changes<ChordValue>,
+    scales: &mut Changes<ScaleValue>,
     features: Features,
     h: Harmony,
     frame: usize,
@@ -1143,7 +1143,10 @@ mod harmony_tests {
     /// (no allocation).
     #[test]
     fn harmony_becomes_chord_and_scale_changes_for_a_plugin_that_takes_it() {
-        let (mut chords, mut scales) = (ChordChanges::default(), ScaleChanges::default());
+        let (mut chords, mut scales) = (
+            Changes::<ChordValue>::default(),
+            Changes::<ScaleValue>::default(),
+        );
         let takes = Features::SEQUENCER_CONTEXT;
         let chord = Harmony::chord(65, 69, 0b1001_0001);
         push_harmony(&mut chords, &mut scales, takes, chord, 12);
@@ -1160,7 +1163,10 @@ mod harmony_tests {
             (30, 69, 0b0101_1010_1101)
         );
 
-        let (mut none_chords, mut none_scales) = (ChordChanges::default(), ScaleChanges::default());
+        let (mut none_chords, mut none_scales) = (
+            Changes::<ChordValue>::default(),
+            Changes::<ScaleValue>::default(),
+        );
         let chord = Harmony::chord(60, 60, 1);
         push_harmony(
             &mut none_chords,

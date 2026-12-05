@@ -47,8 +47,8 @@ use tutti_plugin_types::{
     PresetError, StateError, StateUse, edit_slots,
 };
 use tutti_plugin_types::{
-    ChordChanges, MidiEventVec, NoteExpressionChanges, NoteExpressionIntChanges,
-    NoteExpressionTextChanges, ParameterChanges, ParameterInfo, PresetId, ScaleChanges,
+    Changes, ChordValue, MidiEventVec, NoteExpressionChanges, NoteExpressionIntValue,
+    NoteExpressionTextValue, ParameterChanges, ParameterInfo, PresetId, ScaleValue,
     TransportChanges, TransportInfo,
 };
 use tutti_plugin_types::{RateRefusal, RateRefusalCause};
@@ -61,13 +61,13 @@ use tutti_units::SampleRate;
 #[derive(Debug, Default, Clone)]
 pub(crate) struct HarmonyInputs {
     /// Chord changes in the block.
-    pub chords: ChordChanges,
+    pub chords: Changes<ChordValue>,
     /// Scale changes in the block.
-    pub scales: ScaleChanges,
+    pub scales: Changes<ScaleValue>,
     /// Text note expressions in the block.
-    pub expr_texts: NoteExpressionTextChanges,
+    pub expr_texts: Changes<NoteExpressionTextValue>,
     /// Integer note expressions in the block.
-    pub expr_ints: NoteExpressionIntChanges,
+    pub expr_ints: Changes<NoteExpressionIntValue>,
 }
 
 /// What `AudioBridge::submit` did with a block.
