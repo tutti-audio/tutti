@@ -25,7 +25,7 @@ use core::fmt::Debug;
 use core::marker::PhantomData;
 
 use tutti_buffers::{ChannelTopology, Float};
-use tutti_graph::{Chase, Cx, EventKind, InEvents, Io, Node, Prepare, Shape, Status};
+use tutti_graph::{Chase, Cx, EventKind, InEvents, Io, Node, Params, Prepare, Shape, Status};
 use tutti_midi_protocol::{SysexDeviceId, UniversalReader, channel_voice};
 use tutti_ump::{MidiChannel, MidiGroup, NoteNumber, NoteVelocity, Ump};
 use tutti_units::{Amplitude, Real, SampleRate, Samples, Semitones, Tail, UnitParam};
@@ -74,12 +74,25 @@ impl Patch for OneVoice {
     }
 }
 
-tutti_graph::declare_params!([V: InstrumentVoice] NoteInstrument<V>,
-    InstrumentConfig<V: InstrumentVoice>, InstrumentCells<V: InstrumentVoice> {
-    required { voice: V::Config, rules: VoiceConfig }
-    params { Volume => gain: Amplitude { whole } = Amplitude::UNITY }
-    options { group: MidiGroup = MidiGroup::FIRST, device: SysexDeviceId = SysexDeviceId::DEFAULT }
-});
+/// What a [`NoteInstrument`] is built from: the voice's config and the [`VoiceConfig`] that
+/// sets its polyphony and steal rule, with the master volume, the MIDI Group it listens on and
+/// the Device ID its Universal System Exclusive answers to.
+///
+/// The volume is a param the node smooths itself, so the graph does not smooth its base.
+#[derive(Clone, Debug, Params)]
+#[params(node = NoteInstrument<V>, cells = InstrumentCells)]
+pub struct InstrumentConfig<V: InstrumentVoice> {
+    #[required]
+    voice: V::Config,
+    #[required]
+    rules: VoiceConfig,
+    #[param(Volume, default = Amplitude::UNITY, whole)]
+    gain: Amplitude,
+    #[option(default = MidiGroup::FIRST)]
+    group: MidiGroup,
+    #[option(default = SysexDeviceId::DEFAULT)]
+    device: SysexDeviceId,
+}
 
 /// A polyphonic instrument of `V`'s voices, played by MIDI.
 ///
