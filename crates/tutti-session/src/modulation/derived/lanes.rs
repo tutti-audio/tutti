@@ -138,11 +138,15 @@ fn a_lane_leaves_with_its_removed_target_node() {
     s.remove(filter.erase()).unwrap();
     // The node's edges fade out first: it leaves once blocks have rendered.
     let mut buf = vec![0.0f32; 4_096];
-    for _ in 0..4 {
-        s.render(&mut InterleavedMut::new(&mut buf, ChannelLayout::STEREO).unwrap());
-        let _ = s.update();
-    }
-    assert!(s.mods.state.derived.lanes.is_empty(), "the lane left");
+    tutti_fixtures::wait_until(
+        "the lane to leave with its node",
+        tutti_fixtures::HANG_GUARD,
+        || {
+            s.render(&mut InterleavedMut::new(&mut buf, ChannelLayout::STEREO).unwrap());
+            let _ = s.update();
+            s.mods.state.derived.lanes.is_empty()
+        },
+    );
     assert!(
         !s.modulation_problems().is_empty(),
         "the route reads unresolved"

@@ -79,11 +79,12 @@ mod clap {
     /// input beside its stereo main: `main_input` is bus 0 and the aux input is
     /// bus 1 through `input(1)`,
     /// the same handle `key.bus_input(1)` names; the output buses likewise; a
-    /// source's bus connects into it and the graph says what feeds it; a bus
-    /// the plugin lacks is not a handle and the graph refuses it as a bus the
-    /// node does not declare.
+    /// source's bus connects into it and the commit is accepted; a bus the
+    /// plugin lacks is not a handle and the patch refuses it as a bus the node
+    /// does not declare. (The edge itself is pinned in-crate by
+    /// `wiring_tests`.)
     #[test]
-    fn an_aux_input_wires_through_the_buses_handle() {
+    fn the_buses_handle_names_the_bus_a_wire_reached() {
         let (mut s, loaded) = open(Some("1"));
         let kick_into = |bus: u8| {
             (
@@ -116,8 +117,7 @@ mod clap {
             "the aux wire commits: {events:?}"
         );
         let key = s.plugin_key(&"plugin").expect("declared");
-        let node = key;
-        let buses = s.plugin_view(node).unwrap().buses();
+        let buses = s.plugin_view(key).unwrap().buses();
         assert_eq!(buses.main_input(), Some(key.bus_input(0)));
         assert_eq!(buses.input(1), Some(key.bus_input(1)));
         assert_eq!(buses.output(0), Some(key.bus_output(0)));
@@ -125,8 +125,6 @@ mod clap {
         assert_eq!((buses.input_count(), buses.output_count()), (2, 2));
         assert_eq!(buses.output(2), None);
         assert_eq!(buses.input(2), None);
-
-        assert!(buses.input(1).is_some(), "the probe has an aux input");
     }
 
     /// A plugin with one bus per side has no second input, and its main bus is 0.

@@ -20,9 +20,10 @@ pub(crate) fn open_probe<C: tutti_session::Clock<Float = f32>>(
     .expect("the reference CLAP plugin loads")
 }
 
-/// Loads the probe into `s` (blocking) and declares it under [`PROBE`] in one
-/// patch with `beside` (a patch declares every key it keeps): the probe's node
-/// and its load, to declare it again. Its events name that key.
+/// Loads the probe through [`open_probe`] and declares it under [`PROBE`] in
+/// one patch together with `beside` (a patch declares every key it keeps).
+/// Returns the probe's key and its `LoadedPlugin`, which can be declared again.
+/// The patch is not committed: the caller updates the session.
 pub(crate) fn declare_probe<C: tutti_session::Clock<Float = f32>>(
     s: &mut Session<&'static str, C>,
     beside: impl tutti_session::IntoPatch<&'static str, tutti_session::Graph>,

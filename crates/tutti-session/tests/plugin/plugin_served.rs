@@ -831,6 +831,9 @@ fn a_graph_that_refuses_the_swap_is_named_and_the_node_keeps_its_plugin() {
     let (_, node, kept) = in_a_node_kept(&mut s, &catalog, &first_id());
     s.patch((
         PluginDecl::new("node", kept),
+        // `NodeDecl` takes a config (`ForkByClone` or `Params`), never an
+        // `Unforkable` node; the grenade's state is fieldless, so a fork of it
+        // is harmless to this test.
         NodeDecl::new("grenade", ForkByClone(Grenade)),
     ))
     .expect("the grenade is declared beside the plugin");
