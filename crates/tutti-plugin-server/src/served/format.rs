@@ -15,7 +15,7 @@ use tutti_plugin_types::{
 /// format's [`OutOfProcess::load_served`] and its `Control` give.
 pub(crate) trait ServerSide: OutOfProcess + InProcess + 'static {
     /// Raises a component restart as the plugin would: only VST3 has one.
-    #[cfg(test)]
+    #[cfg(all(test, feature = "vst3"))]
     fn restart_component(_lifecycle: &Lifecycle<Self>, _flags: i32) {
         panic!("only a VST3 plugin restarts its component");
     }
@@ -157,7 +157,7 @@ pub(in crate::served) mod clap {
 
 #[cfg(feature = "vst3")]
 impl ServerSide for tutti_vst3_host::Vst3Loaded {
-    #[cfg(test)]
+    #[cfg(all(test, feature = "vst3"))]
     fn restart_component(lifecycle: &Lifecycle<Self>, flags: i32) {
         tutti_vst3_host::host::conformance::plugin_restart_component(vst3_loaded(lifecycle), flags);
     }

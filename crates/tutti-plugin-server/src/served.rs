@@ -82,7 +82,7 @@ pub(crate) trait ServerPlugin {
     fn poison(&mut self);
     /// Calls the host's `restartComponent(flags)` as a VST3 plugin would; a
     /// session test raises a restart the probe never raises on its own.
-    #[cfg(test)]
+    #[cfg(all(test, feature = "vst3"))]
     fn restart_component(&self, flags: i32);
     /// The file and plugin the load opened: the id is the plugin's, whatever
     /// the load chose.
@@ -624,7 +624,7 @@ impl<L: ServerSide> ServerPlugin for Server<L> {
         self.lifecycle = Lifecycle::Poisoned;
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, feature = "vst3"))]
     fn restart_component(&self, flags: i32) {
         L::restart_component(&self.lifecycle, flags);
     }
