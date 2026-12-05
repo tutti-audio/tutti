@@ -85,7 +85,7 @@ impl Node for Hears {
     fn reset(&mut self) {}
 }
 
-/// An instrument node that wraps `Hears` and builds into `Seen`.
+/// `Hears` as an instrument node: what `HeardConfig` builds.
 struct Heard(ForkByClone<Hears>);
 impl IntoNode for Heard {
     type Controls = ();
