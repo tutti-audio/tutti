@@ -36,18 +36,16 @@ impl<K: AppKey, C: Clock> Session<K, C> {
     ///
     /// ```
     /// use tutti_buffers::ChannelLayout;
-    /// use tutti_nodes::{SvfFilterConfig, SvfFilterNode, SvfType};
-    /// use tutti_session::Session;
+    /// use tutti_nodes::{SvfFilterConfig, SvfType};
+    /// use tutti_session::{NodeDecl, Session};
     /// use tutti_units::{Hz, Q};
     ///
     /// let mut session = Session::builder().build().unwrap();
-    /// let filter = session
-    ///     .graph()
-    ///     .add(SvfFilterNode::<f32>::from(
-    ///         SvfFilterConfig::new(ChannelLayout::MONO, SvfType::LowPass)
-    ///             .freq(Hz::new(500.0))
-    ///             .q(Q::new(0.7)),
-    ///     ));
+    /// let config = SvfFilterConfig::new(ChannelLayout::MONO, SvfType::LowPass)
+    ///     .freq(Hz::new(500.0))
+    ///     .q(Q::new(0.7));
+    /// session.patch(NodeDecl::new("filter", config)).unwrap();
+    /// let filter = session.key::<SvfFilterConfig>(&"filter").unwrap();
     /// session.set(filter.cutoff().to(Hz::new(800.0))).unwrap();
     /// session.set(filter.cutoff().modify(|hz| *hz * 2.0)).unwrap();
     /// assert_eq!(session.get(filter.cutoff()).unwrap(), Hz::new(1_600.0));
@@ -90,18 +88,16 @@ impl<K: AppKey, C: Clock> Session<K, C> {
     ///
     /// ```
     /// use tutti_buffers::ChannelLayout;
-    /// use tutti_nodes::{SvfFilterConfig, SvfFilterNode, SvfType};
-    /// use tutti_session::Session;
+    /// use tutti_nodes::{SvfFilterConfig, SvfType};
+    /// use tutti_session::{NodeDecl, Session};
     /// use tutti_units::{Hz, Q};
     ///
     /// let mut session = Session::builder().build().unwrap();
-    /// let filter = session
-    ///     .graph()
-    ///     .add(SvfFilterNode::<f32>::from(
-    ///         SvfFilterConfig::new(ChannelLayout::MONO, SvfType::LowPass)
-    ///             .freq(Hz::new(500.0))
-    ///             .q(Q::new(0.7)),
-    ///     ));
+    /// let config = SvfFilterConfig::new(ChannelLayout::MONO, SvfType::LowPass)
+    ///     .freq(Hz::new(500.0))
+    ///     .q(Q::new(0.7));
+    /// session.patch(NodeDecl::new("filter", config)).unwrap();
+    /// let filter = session.key::<SvfFilterConfig>(&"filter").unwrap();
     /// let mut watcher = session.watch(filter.cutoff()).unwrap();
     /// assert!(watcher.changes().unwrap().is_none());
     /// session.set(filter.cutoff().to(Hz::new(800.0))).unwrap();
@@ -131,18 +127,16 @@ impl<K: AppKey, C: Clock> Session<K, C> {
     ///
     /// ```
     /// use tutti_buffers::ChannelLayout;
-    /// use tutti_nodes::{SvfFilterConfig, SvfFilterNode, SvfType};
-    /// use tutti_session::Session;
+    /// use tutti_nodes::{SvfFilterConfig, SvfType};
+    /// use tutti_session::{NodeDecl, Session};
     /// use tutti_units::{Hz, Q};
     ///
     /// let mut session = Session::builder().build().unwrap();
-    /// let filter = session
-    ///     .graph()
-    ///     .add(SvfFilterNode::<f32>::from(
-    ///         SvfFilterConfig::new(ChannelLayout::MONO, SvfType::LowPass)
-    ///             .freq(Hz::new(500.0))
-    ///             .q(Q::new(0.7)),
-    ///     ));
+    /// let config = SvfFilterConfig::new(ChannelLayout::MONO, SvfType::LowPass)
+    ///     .freq(Hz::new(500.0))
+    ///     .q(Q::new(0.7));
+    /// session.patch(NodeDecl::new("filter", config)).unwrap();
+    /// let filter = session.key::<SvfFilterConfig>(&"filter").unwrap();
     /// let mut watcher = session.watch(filter.cutoff()).unwrap();
     /// let mut drag = session.gesture(filter.cutoff()).unwrap();
     /// drag.set(Hz::new(800.0)).unwrap();
@@ -171,16 +165,14 @@ impl<K: AppKey, C: Clock> Session<K, C> {
     ///
     /// ```
     /// use tutti_buffers::ChannelLayout;
-    /// use tutti_nodes::{SvfFilterConfig, SvfFilterNode, SvfType};
-    /// use tutti_session::Session;
+    /// use tutti_nodes::{SvfFilterConfig, SvfType};
+    /// use tutti_session::{NodeDecl, Session};
     /// use tutti_units::Hz;
     ///
     /// let mut session = Session::builder().build().unwrap();
-    /// let filter = session
-    ///     .graph()
-    ///     .add(SvfFilterNode::<f32>::from(
-    ///         SvfFilterConfig::new(ChannelLayout::MONO, SvfType::LowPass),
-    ///     ));
+    /// let config = SvfFilterConfig::new(ChannelLayout::MONO, SvfType::LowPass);
+    /// session.patch(NodeDecl::new("filter", config)).unwrap();
+    /// let filter = session.key::<SvfFilterConfig>(&"filter").unwrap();
     /// let mut log = session.edit_log().unwrap();
     /// session.set(filter.cutoff().to(Hz::new(800.0))).unwrap();
     /// let mark = log.drain().next().unwrap();
@@ -205,18 +197,16 @@ impl<K: AppKey, C: Clock> Session<K, C> {
     ///
     /// ```
     /// use tutti_buffers::ChannelLayout;
-    /// use tutti_nodes::{SvfFilterConfig, SvfFilterNode, SvfType};
-    /// use tutti_session::Session;
+    /// use tutti_nodes::{SvfFilterConfig, SvfType};
+    /// use tutti_session::{NodeDecl, Session};
     /// use tutti_units::{Hz, Q};
     ///
     /// let mut session = Session::builder().build().unwrap();
-    /// let filter = session
-    ///     .graph()
-    ///     .add(SvfFilterNode::<f32>::from(
-    ///         SvfFilterConfig::new(ChannelLayout::MONO, SvfType::LowPass)
-    ///             .freq(Hz::new(500.0))
-    ///             .q(Q::new(0.7)),
-    ///     ));
+    /// let config = SvfFilterConfig::new(ChannelLayout::MONO, SvfType::LowPass)
+    ///     .freq(Hz::new(500.0))
+    ///     .q(Q::new(0.7));
+    /// session.patch(NodeDecl::new("filter", config)).unwrap();
+    /// let filter = session.key::<SvfFilterConfig>(&"filter").unwrap();
     /// let saved = session.saved_values().unwrap();
     /// session.set(filter.cutoff().to(Hz::new(800.0))).unwrap();
     /// session.set(&saved).unwrap();

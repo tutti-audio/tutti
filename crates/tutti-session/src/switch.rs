@@ -549,7 +549,7 @@ mod tests {
             .system_clock()
             .build()
             .expect("builds");
-        s.graph().add(tutti_graph::Unforkable(Grenade));
+        s.graph.add(tutti_graph::Unforkable(Grenade));
         let _ = s.update();
         let (driver, stream) = ManualStreamDriver::new();
         let err = s

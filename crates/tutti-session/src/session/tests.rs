@@ -63,7 +63,7 @@ fn an_update_frees_what_a_block_held_across_a_replacement() {
 fn an_update_with_no_edit_publishes_no_compensation_table() {
     let mut s = detached();
     let _ = s.update();
-    assert!(!s.graph_ref().has_uncommitted_edits());
+    assert!(!s.graph.has_uncommitted_edits());
     let sentinel = [Samples::new(99)];
     s.compensation().set(&sentinel);
 
