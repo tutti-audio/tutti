@@ -137,6 +137,10 @@ fn load_as<L: ServerSide>(
 where
     <L as tutti_plugin_types::Loaded>::Processor: 'static,
 {
+    // `Server::load` returns the `Server<L>` by value and every debug frame
+    // between there and the `Box` below holds a copy. The Processors box their
+    // buffers; a format that inlines a large one fails the build.
+    const { assert!(size_of::<Server<L>>() <= 8192) };
     let (hand, rt) = Hand::threaded();
     let (plugin, state_error) = Server::<L>::load(
         main,

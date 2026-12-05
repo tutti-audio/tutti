@@ -253,7 +253,6 @@ mod seq_scratch_tests {
     #[test]
     fn int_expressions_reach_the_event_list() {
         use crate::events::{InputEvents, Payload, Stager};
-        use tutti_plugin_types::Changes;
         use tutti_vst3_ffi::EventList;
 
         let mut ints = Changes::<NoteExpressionIntValue>::new();

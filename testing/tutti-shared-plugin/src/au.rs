@@ -1735,8 +1735,8 @@ unsafe extern "C" fn process_multiple(
 ///
 /// # Safety
 ///
-/// `F` is a function-pointer type, and the caller of the returned pointer is
-/// the selector's contract, which names its real signature again.
+/// `F` is an `unsafe extern "C"` function-pointer type. Whoever calls the
+/// returned pointer first re-types it as `F`, the signature its selector names.
 unsafe fn erase<F: Copy>(f: F) -> Method {
     const { assert!(size_of::<F>() == size_of::<unsafe extern "C" fn() -> sys::OSStatus>()) };
     // SAFETY: both are function pointers of one size (asserted above); the
