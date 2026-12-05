@@ -1,9 +1,9 @@
-//! A node declared in the cells form of `declare_params!` enters the session
-//! through its `NodeParts`: its params are addressed from the parts, a write
-//! through its key reaches the cell the node reads, and a fork starts from the
-//! values set. The node implements nothing for the session: a patch declares it
-//! by its config. A `published` value of such a node is written through its key and lands
-//! at the update.
+//! A node declared with `#[derive(Params)]` enters the session through its
+//! `NodeParts`: its params are addressed from the parts, a write through its
+//! key reaches the cell the node reads, and a fork starts from the values set.
+//! The node implements nothing for the session: a patch declares it by its
+//! config. A `published` value, which a node declares with `declare_params!`,
+//! is written through its key and lands at the update.
 
 #[cfg(feature = "export")]
 use crate::bounced::first_frames;
@@ -12,7 +12,7 @@ use tutti_buffers::{ChannelLayout, InterleavedMut};
 use tutti_fixtures::WavePlanes;
 #[cfg(feature = "export")]
 use tutti_fixtures::block_on;
-use tutti_graph::{Cx, Io, Node, Prepare, Shape, Status, declare_params};
+use tutti_graph::{Cx, Io, Node, Params, Prepare, Shape, Status, declare_params};
 use tutti_midi_runtime::{ClipEvents, ClipEventsKind, TimedMidiEvent};
 use tutti_session::{Graph, IntoPatch, MainOutput, Mention, NodeDecl, Session, WireStart as _};
 use tutti_ump::MidiChannel;
@@ -24,11 +24,12 @@ pub struct Level {
     cells: LevelCells,
 }
 
-declare_params!([] Level, LevelConfig, LevelCells {
-    params {
-        Volume => level: Amplitude = Amplitude::new(0.25),
-    }
-});
+#[derive(Clone, Debug, Params)]
+#[params(node = Level, cells = LevelCells)]
+pub struct LevelConfig {
+    #[param(Volume, default = Amplitude::new(0.25))]
+    level: Amplitude,
+}
 
 impl From<LevelConfig> for Level {
     fn from(config: LevelConfig) -> Self {

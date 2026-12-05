@@ -4,7 +4,7 @@
 //! wire that names the key leaves from its strip.
 
 use tutti_buffers::{ChannelLayout, ChannelTopology, InterleavedMut};
-use tutti_graph::{Cx, InstrumentNode, Io, Node, Prepare, Shape, Stamp, Status, declare_params};
+use tutti_graph::{Cx, InstrumentNode, Io, Node, Params, Prepare, Shape, Stamp, Status};
 use tutti_midi_runtime::MidiKeys;
 use tutti_rt::PushError;
 use tutti_session::{
@@ -25,9 +25,12 @@ pub struct Hold {
     cells: HoldCells,
 }
 
-declare_params!([] Hold, HoldConfig, HoldCells {
-    options { level: u32 = 1 }
-});
+#[derive(Clone, Debug, Params)]
+#[params(node = Hold, cells = HoldCells)]
+pub struct HoldConfig {
+    #[option(default = 1)]
+    level: u32,
+}
 
 impl From<HoldConfig> for Hold {
     fn from(config: HoldConfig) -> Self {

@@ -81,9 +81,12 @@ pub struct Mine {
     cells: MineCells,
 }
 
-tutti_graph::declare_params!([] Mine, MineConfig, MineCells {
-    params { Cutoff => cutoff: Hz = Hz::new(100.0) }
-});
+#[derive(Clone, Debug, tutti_graph::Params)]
+#[params(node = Mine, cells = MineCells)]
+pub struct MineConfig {
+    #[param(Cutoff, default = Hz::new(100.0))]
+    cutoff: Hz,
+}
 
 impl From<MineConfig> for Mine {
     fn from(config: MineConfig) -> Self {

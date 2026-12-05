@@ -5,7 +5,7 @@
 #![allow(dead_code)]
 
 use tutti_buffers::ChannelLayout;
-use tutti_graph::{Cx, Event, Io, Node, OutEvents, Prepare, Shape, Status, declare_params};
+use tutti_graph::{Cx, Event, Io, Node, OutEvents, Params, Prepare, Shape, Status};
 use tutti_modulation::{Law, Lfo};
 use tutti_session::{
     Declarations, Graph, MainOutput, Mention, ModulatorDecl, NodeDecl, RangeDecl, Session,
@@ -113,10 +113,14 @@ pub struct Level {
     cells: LevelCells,
 }
 
-declare_params!([] Level, LevelConfig, LevelCells {
-    params { Cutoff => cutoff: Hz = Hz::new(0.5) }
-    options { tag: u64 = 0 }
-});
+#[derive(Clone, Debug, Params)]
+#[params(node = Level, cells = LevelCells)]
+pub struct LevelConfig {
+    #[param(Cutoff, default = Hz::new(0.5))]
+    cutoff: Hz,
+    #[option(default = 0)]
+    tag: u64,
+}
 
 impl From<LevelConfig> for Level {
     fn from(config: LevelConfig) -> Self {
@@ -156,9 +160,16 @@ pub struct Burst {
     cells: BurstCells,
 }
 
-declare_params!([] Burst, BurstConfig, BurstCells {
-    options { from: u64 = 4_800, to: u64 = 7_200, level: u64 = 8 }
-});
+#[derive(Clone, Debug, Params)]
+#[params(node = Burst, cells = BurstCells)]
+pub struct BurstConfig {
+    #[option(default = 4_800)]
+    from: u64,
+    #[option(default = 7_200)]
+    to: u64,
+    #[option(default = 8)]
+    level: u64,
+}
 
 impl From<BurstConfig> for Burst {
     fn from(config: BurstConfig) -> Self {
@@ -200,9 +211,12 @@ pub struct Hum {
     cells: HumCells,
 }
 
-declare_params!([] Hum, HumConfig, HumCells {
-    params { Cutoff => cutoff: Hz = Hz::new(1_000.0) }
-});
+#[derive(Clone, Debug, Params)]
+#[params(node = Hum, cells = HumCells)]
+pub struct HumConfig {
+    #[param(Cutoff, default = Hz::new(1_000.0))]
+    cutoff: Hz,
+}
 
 impl From<HumConfig> for Hum {
     fn from(config: HumConfig) -> Self {
@@ -235,10 +249,14 @@ pub struct Halve {
     cells: HalveCells,
 }
 
-declare_params!([] Halve, HalveConfig, HalveCells {
-    required { layout: ChannelLayout }
-    options { tag: u64 = 0 }
-});
+#[derive(Clone, Debug, Params)]
+#[params(node = Halve, cells = HalveCells)]
+pub struct HalveConfig {
+    #[required]
+    layout: ChannelLayout,
+    #[option(default = 0)]
+    tag: u64,
+}
 
 impl From<HalveConfig> for Halve {
     fn from(config: HalveConfig) -> Self {
@@ -273,7 +291,9 @@ pub struct Late {
 
 pub const LATE: usize = 100;
 
-declare_params!([] Late, LateConfig, LateCells {});
+#[derive(Clone, Debug, Params)]
+#[params(node = Late, cells = LateCells)]
+pub struct LateConfig {}
 
 impl From<LateConfig> for Late {
     fn from(config: LateConfig) -> Self {
@@ -304,9 +324,12 @@ pub struct Held {
     cells: HeldCells,
 }
 
-declare_params!([] Held, HeldConfig, HeldCells {
-    options { on: u64 = 10 }
-});
+#[derive(Clone, Debug, Params)]
+#[params(node = Held, cells = HeldCells)]
+pub struct HeldConfig {
+    #[option(default = 10)]
+    on: u64,
+}
 
 impl From<HeldConfig> for Held {
     fn from(config: HeldConfig) -> Self {
@@ -353,7 +376,9 @@ pub struct Spread {
     cells: SpreadCells,
 }
 
-declare_params!([] Spread, SpreadConfig, SpreadCells {});
+#[derive(Clone, Debug, Params)]
+#[params(node = Spread, cells = SpreadCells)]
+pub struct SpreadConfig {}
 
 impl From<SpreadConfig> for Spread {
     fn from(config: SpreadConfig) -> Self {
