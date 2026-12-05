@@ -435,8 +435,8 @@ impl TransportInfo {
     /// `frames`. While playing, the beat and the seconds move too, by the
     /// snapshot's tempo and rate, and the bar start and number move to the last
     /// bar line the beat has passed. A stopped snapshot holds its musical
-    /// position, as does one whose tempo has no finite frames per beat. The cycle
-    /// does not move.
+    /// position; a playing one whose tempo has no finite frames per beat holds its
+    /// beat and bar, and its seconds still move. The cycle does not move.
     ///
     /// No frames is the snapshot itself, whatever its bar start. The motion is
     /// linear, so `advanced(a).advanced(b)` is `advanced(a + b)` (the
@@ -761,12 +761,14 @@ mod tests {
         assert_eq!(t.position.continuous_samples, 100);
     }
 
-    /// **A tempo too slow to have a finite frames-per-beat holds the beat.**
+    /// **A tempo too slow to have a finite frames-per-beat holds the beat, and the
+    /// seconds still move**: 12 000 frames at 48 kHz are a quarter second.
     #[test]
     fn advanced_holds_the_beat_at_a_tempo_with_no_frames_per_beat() {
         let slow = Bpm::of(f64::from_bits(1));
         let t = rolling().tempo(slow).advanced(Samples::new(12_000));
         assert_eq!(t.position.beat, Beat::new(3.5));
+        assert_eq!(t.position.seconds, Seconds::new(2.0));
         assert_eq!(t.position.samples, Some(96_000));
     }
 

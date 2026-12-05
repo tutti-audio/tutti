@@ -1371,7 +1371,7 @@ mod tests {
     }
 
     /// **Each stretch of a cut block is told the transport advanced to its first
-    /// frame, and the playhead is not located by the cut**: a SysEx completing at
+    /// frame**: a SysEx completing at
     /// frame 16 of a 64 frame block at 120 BPM and 48 kHz (24 000 frames a beat)
     /// leaves the second stretch published at beat 4 plus 16 frames, not the
     /// block's, and the unit was sent the message as that stretch began.

@@ -1,6 +1,6 @@
 //! A block cut at its transport changes: [`Pieces`].
 //!
-//! A format with no inter-block transport event (VST2, VST3) reads one transport per
+//! A format with no inter-block transport event (VST2, VST3, AU) reads one transport per
 //! process call, so a block with a change inside it is rendered as several
 //! calls, one per stretch the transport holds over. [`Pieces`] is that cut,
 //! shared by every such format, so the frame a change lands on is cut in one
