@@ -216,12 +216,12 @@ impl ParameterChangesImpl {
     ///
     /// `false`, counted in [`busy`](Self::busy), while a plugin thread is
     /// inside the list or one of its queues: the read yields nothing, and `out`
-    /// keeps what it held before the call ([`ParameterChanges::append_or_undo`]),
+    /// keeps what it held before the call ([`ParameterChanges::append_all_or_none`]),
     /// the points of the calls before this one.
     #[must_use = "a refused read yields nothing"]
     pub fn fill_changes(&self, out: &mut ParameterChanges, start: Samples) -> bool {
         let start = u32::try_from(start.get()).unwrap_or(u32::MAX);
-        let read = out.append_or_undo(|out| {
+        let read = out.append_all_or_none(|out| {
             let Some(inner) = self.inner.try_borrow() else {
                 self.count_busy();
                 return None;

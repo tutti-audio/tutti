@@ -81,9 +81,6 @@ pub struct ParameterQueue {
     /// deserialize — see the `Deserialize` impl below for why that isn't
     /// derived.
     pub points: PointBuf,
-    /// The point count [`ParameterChanges::append_or_undo`] cuts back to.
-    #[cfg_attr(feature = "serde", serde(skip))]
-    mark: usize,
 }
 
 impl ParameterQueue {
@@ -130,7 +127,6 @@ impl ParameterQueue {
         Self {
             param_id,
             points: PointBuf::with_capacity(points),
-            mark: 0,
         }
     }
 
@@ -142,7 +138,6 @@ impl ParameterQueue {
         Self {
             param_id,
             points: PointBuf::from_points(points),
-            mark: 0,
         }
     }
 
@@ -225,7 +220,6 @@ impl<'de> serde::Deserialize<'de> for ParameterQueue {
         let mut queue = ParameterQueue {
             param_id: raw.param_id,
             points: raw.points,
-            mark: 0,
         };
         queue.normalize();
         Ok(queue)
@@ -306,6 +300,12 @@ pub struct ParameterChanges {
     /// See [`points_overflowed`](Self::points_overflowed).
     #[cfg_attr(feature = "serde", serde(skip))]
     overflowed: u64,
+    /// Each queue's point count before an
+    /// [`append_all_or_none`](Self::append_all_or_none), one slot per queue
+    /// of a [`reserved`](Self::reserved) set, filled at construction and
+    /// never resized.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    marks: Vec<usize>,
 }
 
 impl ParameterChanges {
@@ -409,6 +409,7 @@ impl ParameterChanges {
             carry_slot: 0,
             room,
             overflowed: 0,
+            marks: vec![0; queues],
         }
     }
 
@@ -497,7 +498,6 @@ impl ParameterChanges {
             .pop()
             .unwrap_or_else(|| ParameterQueue::with_capacity(param_id, 0));
         queue.param_id = param_id;
-        queue.mark = 0;
         self.queues.push(queue);
         true
     }
@@ -510,14 +510,25 @@ impl ParameterChanges {
     /// value ([`push_point`](Self::push_point)) is not given back: that loss
     /// is counted in [`points_overflowed`](Self::points_overflowed) as it
     /// happened. Allocation-free; linear in the queues.
-    pub fn append_or_undo<R>(&mut self, append: impl FnOnce(&mut Self) -> Option<R>) -> Option<R> {
-        for queue in &mut self.queues {
-            queue.mark = queue.points.len();
+    pub fn append_all_or_none<R>(
+        &mut self,
+        append: impl FnOnce(&mut Self) -> Option<R>,
+    ) -> Option<R> {
+        let before = self.queues.len();
+        for (mark, queue) in self.marks.iter_mut().zip(&self.queues) {
+            *mark = queue.points.len();
         }
         let appended = append(self);
         if appended.is_none() {
-            for queue in &mut self.queues {
-                queue.points.truncate(queue.mark);
+            for (i, queue) in self.queues.iter_mut().enumerate() {
+                let mark = if i < before {
+                    self.marks.get(i)
+                } else {
+                    Some(&0)
+                };
+                if let Some(&mark) = mark {
+                    queue.points.truncate(mark);
+                }
             }
         }
         appended
@@ -860,7 +871,7 @@ mod reserved_tests {
         let mut changes = ParameterChanges::reserved(2, 8);
         let (a, b) = (ParamId::new(1), ParamId::new(2));
         changes.add_change(a, at_frame(1), unit_value(0.5));
-        let undone = changes.append_or_undo(|set| {
+        let undone = changes.append_all_or_none(|set| {
             set.add_change(a, at_frame(2), unit_value(0.5));
             set.add_change(b, at_frame(3), unit_value(0.5));
             None::<()>
@@ -868,7 +879,7 @@ mod reserved_tests {
         assert_eq!(undone, None);
         assert_eq!(changes.queue(a).map(ParameterQueue::len), Some(1));
         assert_eq!(changes.queue(b).map(ParameterQueue::len), Some(0));
-        let kept = changes.append_or_undo(|set| {
+        let kept = changes.append_all_or_none(|set| {
             set.add_change(a, at_frame(2), unit_value(0.5));
             set.add_change(b, at_frame(3), unit_value(0.5));
             Some(())

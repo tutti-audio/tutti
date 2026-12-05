@@ -79,9 +79,8 @@ fn a_block_is_skipped_while_the_plugin_holds_the_input_list() {
 }
 
 /// **A block skipped for a parameter queue a plugin thread still holds
-/// fails, silent and counted, never a panic.** A plugin whose worker is still
-/// reading a queue (`getPoint`) when the host stages the next block used to
-/// panic the audio thread in the host's `borrow_mut`.
+/// fails, silent and counted, never a panic**: the plugin's worker is still
+/// inside the queue (`getPoint`) when the host stages the next block.
 #[test]
 fn a_block_is_skipped_while_the_plugin_holds_a_parameter_queue() {
     let mut plugin = shared_plugin();
@@ -138,7 +137,6 @@ fn a_block_is_skipped_while_the_plugin_holds_a_parameter_queue() {
 /// piece, whose queue the plugin holds; the first piece stages and renders.
 #[test]
 fn a_busy_queue_in_a_later_piece_fails_the_whole_block() {
-    use tutti_plugin_types::TransportChange;
     use tutti_vst3_ffi::Vst3Error;
 
     let mut plugin = shared_plugin();
@@ -180,9 +178,8 @@ fn a_busy_queue_in_a_later_piece_fails_the_whole_block() {
 }
 
 /// **A plugin that refuses `setProcessing(1)` fails the block that needs it.**
-/// Processing resumes lazily after a stop, and the refusal used to be dropped
-/// (`let _ =`), so the plugin rendered while the host believed it was
-/// processing.
+/// Processing resumes lazily after a stop; the refusal is the block's error, so
+/// the plugin never renders while the host believes it is not processing.
 /// Spec: vst3.IAudioProcessor.setProcessing
 #[test]
 fn a_refused_set_processing_fails_the_block() {

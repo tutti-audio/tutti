@@ -103,6 +103,8 @@ pub(super) struct OutputStaging {
     /// block just drained, and the stream's count already told.
     pub(super) emitted_busy: usize,
     pub(super) busy_told: u64,
+    /// The parameter list's own busy count already told.
+    pub(super) params_busy_told: u64,
     pub(super) emitted_param_changes: ParameterChanges,
 }
 
@@ -112,6 +114,7 @@ pub(super) struct OutputStaging {
 pub(super) struct Told {
     lost: u64,
     busy: u64,
+    params_busy: u64,
 }
 
 impl OutputStaging {
@@ -120,6 +123,7 @@ impl OutputStaging {
         Told {
             lost: self.lost_told,
             busy: self.busy_told,
+            params_busy: self.params_busy_told,
         }
     }
 
@@ -130,6 +134,7 @@ impl OutputStaging {
         self.clear_emitted();
         self.lost_told = told.lost;
         self.busy_told = told.busy;
+        self.params_busy_told = told.params_busy;
     }
 
     /// Resets the emitted-event return pools so a borrow into them reads empty.
@@ -174,13 +179,13 @@ impl OutputStaging {
         let busy = self.emitted_stream.lists_busy();
         let mut held = busy.saturating_sub(self.busy_told);
         self.busy_told = busy;
-        // A refusal is counted in `lists_busy`; a refused read yields nothing.
-        if !self
+        // A refused read yields nothing and is counted in the list's `busy`.
+        let _ = self
             .param_changes
-            .fill_changes(&mut self.emitted_param_changes, start)
-        {
-            held += 1;
-        }
+            .fill_changes(&mut self.emitted_param_changes, start);
+        let params_busy = self.param_changes.busy();
+        held += params_busy.saturating_sub(self.params_busy_told);
+        self.params_busy_told = params_busy;
         self.emitted_busy = self
             .emitted_busy
             .saturating_add(usize::try_from(held).unwrap_or(usize::MAX));
@@ -1379,6 +1384,7 @@ mod tests {
             emitted_lost: 0,
             emitted_busy: 0,
             busy_told: 0,
+            params_busy_told: 0,
             emitted_param_changes: ParameterChanges::reserved(1, MIN_POINT_ROOM),
         }
     }
@@ -1402,15 +1408,26 @@ mod tests {
         assert!(stager.stage(&out.events, &src, Window::default()));
     }
 
+    /// Stages one point into the output parameter list, so its queue 0 is live.
+    fn plugin_writes_a_point(out: &OutputStaging) {
+        let changes = changes_of([7]);
+        out.param_changes
+            .try_begin()
+            .expect("the list is free")
+            .refill(&changes, Window::default())
+            .expect("the queue is free");
+    }
+
     /// **A failed block's losses are reported by the next block** (a loss is
     /// counted where it happens and named, and what a failed block cleared was
-    /// never told): piece 0 reads a list a plugin thread held (busy, one event
-    /// lost) and one past the pool's room (one lost); the block then fails, and
-    /// the next block, which reads a free empty list, reports both losses and the
-    /// busy list. Without the restore the next block reports nothing.
+    /// never told): piece 0 reads an event list a plugin thread held (busy) and
+    /// piece 1 one past the pool's room (one lost) and a parameter queue a plugin
+    /// thread held (busy); the block then fails, and the next block, which reads
+    /// free lists, reports the lost events and both busy reads, each once.
     #[test]
     fn a_failed_blocks_losses_and_busy_lists_are_reported_by_the_next_block() {
         let mut out = output_staging();
+        plugin_writes_a_point(&out);
         let told = out.told();
         let list = out.events.clone();
         {
@@ -1418,8 +1435,12 @@ mod tests {
             out.drain_emitted(Samples::ZERO);
         }
         plugin_emits(&out, 65);
-        out.drain_emitted(Samples::new(8));
-        assert_eq!((out.emitted_lost, out.emitted_busy), (2, 1));
+        {
+            let params = out.param_changes.clone();
+            let _plugin_reading = params.hold_queue_as_plugin(0);
+            out.drain_emitted(Samples::new(8));
+        }
+        assert_eq!((out.emitted_lost, out.emitted_busy), (2, 2));
 
         out.discard_emitted(told);
         assert!(out.emitted_midi.is_empty());
@@ -1430,12 +1451,42 @@ mod tests {
         out.drain_emitted(Samples::ZERO);
         assert_eq!(
             (out.emitted_lost, out.emitted_busy),
-            (2, 1),
+            (2, 2),
             "the next block reports what the failed one counted"
         );
         out.clear_emitted();
         out.drain_emitted(Samples::ZERO);
         assert_eq!((out.emitted_lost, out.emitted_busy), (0, 0), "once");
+    }
+
+    /// **A refused output parameter list in an earlier piece of a failed block is
+    /// reported by the next block**: piece 0 meets a queue a plugin thread holds
+    /// and yields nothing; the block fails; the next block reads the list and
+    /// reports the refusal once, with the point the refused read left.
+    #[test]
+    fn a_refused_output_parameter_read_of_a_failed_block_is_reported_by_the_next() {
+        let mut out = output_staging();
+        plugin_writes_a_point(&out);
+        let told = out.told();
+        {
+            let params = out.param_changes.clone();
+            let _plugin_reading = params.hold_queue_as_plugin(0);
+            out.drain_emitted(Samples::ZERO);
+        }
+        assert_eq!(out.emitted_busy, 1);
+        assert!(
+            out.emitted_param_changes.is_empty(),
+            "a refused read yields nothing"
+        );
+
+        out.discard_emitted(told);
+        out.clear_emitted();
+        out.drain_emitted(Samples::ZERO);
+        assert_eq!(out.emitted_busy, 1, "the next block reports the refusal");
+        assert!(!out.emitted_param_changes.is_empty());
+        out.clear_emitted();
+        out.drain_emitted(Samples::ZERO);
+        assert_eq!(out.emitted_busy, 0, "once");
     }
 
     /// **A refused read of the output parameter list is busy and yields none of

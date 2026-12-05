@@ -141,7 +141,7 @@ fn answer::AnswerSender::is_canceled
 fn answer::AnswerSender::send
 fn automation::ParameterChanges::add_change
 fn automation::ParameterChanges::add_queue
-fn automation::ParameterChanges::append_or_undo
+fn automation::ParameterChanges::append_all_or_none
 fn automation::ParameterChanges::capacity
 fn automation::ParameterChanges::clear
 fn automation::ParameterChanges::is_empty

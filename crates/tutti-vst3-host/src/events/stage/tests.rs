@@ -899,3 +899,22 @@ fn a_busless_stager_counts_an_event_once_whatever_the_cut() {
     assert!(pieces.iter().all(Vec::is_empty));
     assert_eq!(stager.groups_dropped(), 4);
 }
+
+/// **A plugin with no event bus counts what no piece holds once per block,
+/// whether or not the pieces after a failing one run**: piece 0's list is held
+/// by a plugin thread, so it stages nothing and the block fails before piece 1;
+/// the two events at frames the block does not have are counted by the block,
+/// once, and the event piece 1 would have held is not counted.
+#[test]
+fn a_busless_stager_counts_the_unheld_once_when_a_piece_fails() {
+    let src = InputEvents {
+        note_expressions: &[expr(-1, 1), expr(10, 2), expr(40, 3), expr(64, 4)],
+        ..Default::default()
+    };
+    let mut stager = Stager::without_buses();
+    stager.count_unheld(&src, piece(0, 64));
+    let list = EventList::input(tutti_fixtures::panic_tally());
+    let _plugin_reading = list.hold_as_plugin();
+    assert!(!stager.stage(&list, &src, piece(0, 32)));
+    assert_eq!(stager.groups_dropped(), 2);
+}
