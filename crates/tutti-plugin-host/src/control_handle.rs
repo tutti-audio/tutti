@@ -363,9 +363,8 @@ impl PluginHandle {
     /// Tells the plugin whether it renders offline and returns whether it
     /// accepted the mode: `false` is a refusal or an unavailable plugin, not an
     /// error, and the render is unchanged. A plugin in this process is told on
-    /// its main thread, at once there and at the owner's next tick otherwise
-    ///; one in a plugin server is told
-    /// through its lifecycle. See
+    /// its main thread, at once there and at the owner's next tick otherwise;
+    /// one in a plugin server is told through its lifecycle. See
     /// [`Features::RENDER_MODE`].
     pub fn announce_render_mode(&self, mode: RenderMode) -> bool {
         match &self.hosting {
@@ -376,9 +375,8 @@ impl PluginHandle {
         }
     }
 
-    /// The static parameter catalog (id, name, range, flags)
-    ///: the raw door, which a host
-    /// reads through [`PluginParamValues`](crate::PluginParamValues).
+    /// The static parameter catalog (id, name, range, flags): the raw door,
+    /// which a host reads through [`PluginParamValues`](crate::PluginParamValues).
     pub(crate) fn parameter_descriptors(
         &self,
     ) -> Answer<Result<Vec<ParameterInfo>, ParamAskError>> {
@@ -727,9 +725,8 @@ impl PluginHandle {
 
     // ---- State and presets (main thread) ----------------------------------
 
-    /// Restores a blob produced by [`save_state`](Self::save_state)
-    ///: a question answered when the plugin
-    /// replies, as `save_state` is.
+    /// Restores a blob produced by [`save_state`](Self::save_state): a
+    /// question answered when the plugin replies, as `save_state` is.
     ///
     /// The load makes the host's parameter writes before it stale and holds
     /// the ones made during it, so none straddles it.
