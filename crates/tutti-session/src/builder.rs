@@ -56,7 +56,7 @@ use tutti_engine::BlockDates;
 ///     .render_workers(Workers::SERIAL)
 ///     .build()
 ///     .unwrap();
-/// assert_eq!(session.graph_ref().outputs(), 6);
+/// assert_eq!(session.main_output_topology().width(), ChannelLayout::from_count(6));
 /// ```
 pub struct SessionBuilder<C: Clock = Offline> {
     opts: Options,
@@ -1097,10 +1097,10 @@ mod tests {
     #[test]
     fn the_bare_builder_is_48k_stereo_at_the_live_block() {
         let session = Session::builder().build().expect("builds");
-        let prepared = session.graph_ref().prepared();
+        let prepared = session.graph.prepared();
         assert_eq!(prepared.sample_rate(), SampleRate::SR_48K);
         assert_eq!(prepared.max_block(), LIVE_MAX_BLOCK);
-        assert_eq!(session.graph_ref().outputs(), 2);
+        assert_eq!(session.graph.outputs(), 2);
         assert_eq!(session.sample_rate(), SampleRate::SR_48K);
         assert_eq!(session.output.taps.1, ChannelLayout::STEREO);
     }
@@ -1117,10 +1117,10 @@ mod tests {
             .max_block(block)
             .build()
             .expect("builds");
-        let prepared = session.graph_ref().prepared();
+        let prepared = session.graph.prepared();
         assert_eq!(prepared.sample_rate(), SampleRate::SR_44K1);
         assert_eq!(prepared.max_block(), block);
-        assert_eq!(session.graph_ref().outputs(), 4);
+        assert_eq!(session.graph.outputs(), 4);
         assert_eq!(session.output.taps.1, quad);
     }
 }
