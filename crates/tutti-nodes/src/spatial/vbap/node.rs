@@ -1,6 +1,6 @@
 use tutti_buffers::{Bed, ChannelLayout, Float, Fold, Mono, MonoMut};
 use tutti_dsp::{BedLayout, COEFF_INTERVAL, Lerp, Ramp, VbapGains, VbapKernel};
-use tutti_graph::{Cx, Io, Node, Prepare, Shape, Status};
+use tutti_graph::{Cx, Io, Node, Params, Prepare, Shape, Status};
 use tutti_units::UnitParam;
 use tutti_units::{Azimuth, Elevation, SampleRate, Seconds, Spread, StereoWidth, Tail};
 
@@ -21,18 +21,27 @@ const GRID: usize = COEFF_INTERVAL;
 /// value.
 const RAMP: Seconds = Seconds::new(0.05);
 
-// The params a [`VbapPannerNode`] lets the graph modulate, in port order, and the
-// [`VbapPannerConfig`] it is made from: the bed it pans over, and the bearing, height,
-// spread and width at the start.
-tutti_graph::declare_params!([F: Float] VbapPannerNode<F>, #[derive(PartialEq)] VbapPannerConfig, VbapPannerCells {
-    required { output: BedLayout }
-    params {
-        Azimuth => azimuth: Azimuth { whole } = Azimuth::FRONT,
-        Elevation => elevation: Elevation { whole } = Elevation::LEVEL,
-        Spread => spread: Spread { whole } = Spread::POINT,
-        StereoWidth => width: StereoWidth = StereoWidth::NATURAL,
-    }
-});
+/// What a [`VbapPannerNode`] is made from: the bed it pans over, and the bearing, height,
+/// spread and width at the start.
+#[derive(Clone, Debug, PartialEq, Params)]
+#[params(node = VbapPannerNode<F>, cells = VbapPannerCells, node_generics(F: Float))]
+pub struct VbapPannerConfig {
+    /// The loudspeaker bed the node pans over.
+    #[required]
+    output: BedLayout,
+    /// The bearing at the start.
+    #[param(Azimuth, default = Azimuth::FRONT, whole)]
+    azimuth: Azimuth,
+    /// The height at the start.
+    #[param(Elevation, default = Elevation::LEVEL, whole)]
+    elevation: Elevation,
+    /// The spread at the start.
+    #[param(Spread, default = Spread::POINT, whole)]
+    spread: Spread,
+    /// The stereo width at the start.
+    #[param(StereoWidth, default = StereoWidth::NATURAL)]
+    width: StereoWidth,
+}
 
 /// The last finite value each control cell held.
 #[derive(Clone, Copy, Debug)]

@@ -107,7 +107,7 @@
 //!   height, spread and width, or the blend), ramped. A mix of several panned sources
 //!   is plain fan-in: wire each panner's outputs to the same graph ports.
 //! - **Param ports** — each modulatable node declares its params once, with its
-//!   cells (`tutti_graph::declare_params!`), as param ports, filled per
+//!   config (`#[derive(tutti_graph::Params)]`), as param ports, filled per
 //!   frame from one event source each (read through `Io::param`).
 //! - **Modulation** — the `automation` module's `ControlLaneNode`, which
 //!   evaluates a `tutti_modulation::ControlProgram` into a param port,
@@ -274,8 +274,8 @@
 //! - Mixing: [`BusStripNode`]. Summing is the graph's (a port or an output
 //!   channel sums its sources), not a node's, and so is folding between
 //!   channel layouts (a bus edge between declared buses).
-//! - Param ports: the params each node declares once, with its cells
-//!   (`tutti_graph::declare_params!`), which a control lane drives
+//! - Param ports: the params each node declares once, in its config
+//!   (`#[derive(tutti_graph::Params)]`), which a control lane drives
 //!   ([`ControlLaneNode`](automation::ControlLaneNode)).
 //! - Modules: [`automation`] (lanes and recording).
 //!
