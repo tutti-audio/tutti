@@ -334,12 +334,6 @@ fn stage_ump(
     list.clear();
 }
 
-/// `at` counted from the block frame `from`, in the `u32` frames the AU's MIDI
-/// calls take.
-fn rebased(at: Offset, from: usize) -> u32 {
-    u32::try_from(at.index().saturating_sub(from)).unwrap_or(u32::MAX)
-}
-
 /// Words of the event list reserved at activation: a few hundred packets, and a
 /// block with more is sent as several lists.
 const EVENT_LIST_WORDS: usize = 1024;
@@ -553,7 +547,7 @@ impl AuProcessor {
         self.assemble_sysex(events);
         self.send_sysex_through(usize::MAX);
         let mut rest = events;
-        self.send_due(&mut rest, 0, usize::MAX);
+        self.send_due(&mut rest, Window::default());
     }
 
     /// The protocol the unit asked for, read at activation: `Some(Midi2)` takes
@@ -627,22 +621,26 @@ impl AuProcessor {
     /// Delivers what is due in the stretch `from..to` of the block to the unit:
     /// the SysEx messages that completed at or before `from` and are not yet
     /// sent, then the events of `events` before frame `to`, each at its frame
-    /// counted from `from`. `events` is left holding the rest.
-    fn send_due(&mut self, events: &mut &[UmpAt], from: usize, to: usize) {
+    /// counted from the window's start. `events` is left holding the rest.
+    fn send_due(&mut self, events: &mut &[UmpAt], window: Window) {
+        let from = window.start.get();
+        let to = from.saturating_add(window.len.get());
         self.send_sysex_through(from);
         let due = events.iter().take_while(|(at, _)| at.index() < to).count();
         let (now, later) = events.split_at(due);
         *events = later;
         match self.midi.wire {
-            Some(Wire::Midi2) => self.send_ump(now, from),
-            _ => self.send_legacy(now, from),
+            Some(Wire::Midi2) => self.send_ump(now, window),
+            _ => self.send_legacy(now, window),
         }
     }
 
-    fn send_ump(&mut self, events: &[UmpAt], from: usize) {
+    fn send_ump(&mut self, events: &[UmpAt], window: Window) {
         let unit = &self.unit;
         let refused = &mut self.midi.calls_refused;
-        let packets = events.iter().map(|&(at, ev)| (rebased(at, from), ev));
+        let packets = events
+            .iter()
+            .filter_map(|&(at, ev)| Some((window.offset(at)?.get(), ev)));
         stage_ump(&mut self.midi.list, packets, |list| {
             // The unit's status has nowhere to go on the audio thread: the call
             // is counted, and its block reports it as a refused input.
@@ -653,13 +651,16 @@ impl AuProcessor {
     }
 
     /// Sends the channel voice messages of `events` as MIDI 1.0 calls, each at
-    /// its frame counted from `from`.
-    fn send_legacy(&mut self, events: &[UmpAt], from: usize) {
+    /// its frame counted from the window's start.
+    fn send_legacy(&mut self, events: &[UmpAt], window: Window) {
         use tutti_midi_protocol::midi1;
         use tutti_ump::Message;
 
         let unit = &self.unit;
         for &(at, ev) in events {
+            let Some(frame) = window.offset(at) else {
+                continue;
+            };
             if let Ok(message @ (Message::Midi1(address, _) | Message::Midi2(address, _))) =
                 ev.decode()
             {
@@ -671,7 +672,7 @@ impl AuProcessor {
                 for bytes in midi1(message) {
                     sent = true;
                     let [status, d1, d2] = bytes.padded();
-                    if unit.midi_event(status, d1, d2, rebased(at, from)).is_err() {
+                    if unit.midi_event(status, d1, d2, frame.get()).is_err() {
                         self.midi.calls_refused += 1;
                     }
                 }
@@ -860,11 +861,11 @@ impl AuProcessor {
                 let at = transport.advanced(Samples::new(next - start));
                 self.publish_transport(&at, cut - next);
             }
-            self.send_due(events, next, cut);
             let part = Window {
                 start: Samples::new(next),
                 len: Samples::new(cut - next),
             };
+            self.send_due(events, part);
             self.stage.borrow_mut().arm(part);
             self.render_window(io, part)?;
             next = cut;
@@ -1265,6 +1266,14 @@ mod tests {
         );
     }
 
+    /// The window of `len` frames from block frame `start`.
+    fn piece(start: usize, len: usize) -> Window {
+        Window {
+            start: Samples::new(start),
+            len: Samples::new(len),
+        }
+    }
+
     /// **A legacy block is cut where a SysEx message completes, and the message
     /// goes out at the cut**: `MusicDeviceSysEx` has no frame argument
     /// (`notes.au#3`), so the stretch before frame 16 is rendered first, the
@@ -1281,9 +1290,9 @@ mod tests {
         assert_eq!(processor.next_cut(0, 8), 8, "a piece ending first ends it");
 
         let mut rest: &[UmpAt] = &events;
-        processor.send_due(&mut rest, 0, 16);
+        processor.send_due(&mut rest, piece(0, 16));
         assert_eq!(processor.midi.calls_refused, 0, "not sent before its frame");
-        processor.send_due(&mut rest, 16, 64);
+        processor.send_due(&mut rest, piece(16, 48));
         assert_eq!(
             processor.midi.calls_refused, 1,
             "the unit was called as its stretch began"
