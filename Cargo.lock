@@ -3159,7 +3159,6 @@ dependencies = [
  "interprocess",
  "libc",
  "libloading 0.9.1",
- "postcard",
  "serde",
  "tempfile",
  "thiserror 2.0.21",

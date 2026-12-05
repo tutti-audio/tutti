@@ -190,13 +190,8 @@ pub fn no_editor(
 
 /// A frame off the socket, whole, with its decoding. `None` at EOF.
 pub(crate) fn read_frame<T: Framed>(stream: &interprocess::local_socket::Stream) -> Option<T> {
-    use std::io::Read;
     let mut stream = stream;
-    let mut len = [0u8; 4];
-    stream.read_exact(&mut len).ok()?;
-    let mut bytes = vec![0u8; u32::from_be_bytes(len) as usize];
-    stream.read_exact(&mut bytes).ok()?;
-    postcard::from_bytes(&bytes).ok()
+    tutti_plugin_ipc::read_frame(&mut stream).ok()
 }
 
 fn send<T: Framed>(stream: &interprocess::local_socket::Stream, message: &T) -> bool {
