@@ -27,10 +27,18 @@ pub struct Voice {
     cells: VoiceCells,
 }
 
-tutti_graph::declare_params!([] Voice, VoiceConfig, VoiceCells {
-    params { Cutoff => cutoff: Hz = Hz::new(1_000.0), Q => q: Q = Q::new(0.7) }
-    options { seed: u64 = 0, events: u16 = 0 }
-});
+#[derive(Clone, Debug, tutti_graph::Params)]
+#[params(node = Voice, cells = VoiceCells)]
+pub struct VoiceConfig {
+    #[param(Cutoff, default = Hz::new(1_000.0))]
+    cutoff: Hz,
+    #[param(Q, default = Q::new(0.7))]
+    q: Q,
+    #[option(default = 0)]
+    seed: u64,
+    #[option(default = 0)]
+    events: u16,
+}
 
 impl From<VoiceConfig> for Voice {
     fn from(config: VoiceConfig) -> Self {

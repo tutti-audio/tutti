@@ -87,10 +87,18 @@ pub struct Pot {
     _token: Option<Arc<()>>,
 }
 
-tutti_graph::declare_params!([] Pot, PotConfig, PotCells {
-    params { Drive => drive: Drive = Drive::new(BUILT_WITH) }
-    options { generation: u32 = 0, events: u16 = 0, token: Option<Arc<()>> = None }
-});
+#[derive(Clone, Debug, tutti_graph::Params)]
+#[params(node = Pot, cells = PotCells)]
+pub struct PotConfig {
+    #[param(Drive, default = Drive::new(BUILT_WITH))]
+    drive: Drive,
+    #[option(default = 0)]
+    generation: u32,
+    #[option(default = 0)]
+    events: u16,
+    #[option(default = None)]
+    token: Option<Arc<()>>,
+}
 
 impl From<PotConfig> for Pot {
     fn from(config: PotConfig) -> Self {
