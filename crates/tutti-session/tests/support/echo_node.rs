@@ -4,7 +4,7 @@
 #![allow(dead_code, reason = "each area binary uses the nodes it needs")]
 
 use tutti_buffers::ChannelLayout;
-use tutti_graph::{Cx, Io, Node, Prepare, Shape, Status, declare_params};
+use tutti_graph::{Cx, Io, Node, Params, Prepare, Shape, Status};
 use tutti_units::Hz;
 
 /// A pass-through that adds a unit impulse to its first frame: what a loop
@@ -16,10 +16,14 @@ pub struct Echo {
     cells: EchoCells,
 }
 
-declare_params!([] Echo, EchoConfig, EchoCells {
-    required { layout: ChannelLayout }
-    params { Cutoff => cutoff: Hz = Hz::new(1_000.0) }
-});
+#[derive(Clone, Debug, Params)]
+#[params(node = Echo, cells = EchoCells)]
+pub struct EchoConfig {
+    #[required]
+    layout: ChannelLayout,
+    #[param(Cutoff, default = Hz::new(1_000.0))]
+    cutoff: Hz,
+}
 
 impl From<EchoConfig> for Echo {
     fn from(config: EchoConfig) -> Self {
@@ -58,10 +62,14 @@ pub struct Relay {
     cells: RelayCells,
 }
 
-declare_params!([] Relay, RelayConfig, RelayCells {
-    required { layout: ChannelLayout }
-    params { Cutoff => cutoff: Hz = Hz::new(1_000.0) }
-});
+#[derive(Clone, Debug, Params)]
+#[params(node = Relay, cells = RelayCells)]
+pub struct RelayConfig {
+    #[required]
+    layout: ChannelLayout,
+    #[param(Cutoff, default = Hz::new(1_000.0))]
+    cutoff: Hz,
+}
 
 impl From<RelayConfig> for Relay {
     fn from(config: RelayConfig) -> Self {

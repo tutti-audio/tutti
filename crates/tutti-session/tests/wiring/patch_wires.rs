@@ -6,7 +6,7 @@
 
 use crate::committed::committed;
 use tutti_buffers::{ChannelLayout, InterleavedMut, MaxBlock};
-use tutti_graph::{Cx, Io, Node, Prepare, Shape, Status, declare_params};
+use tutti_graph::{Cx, Io, Node, Params, Prepare, Shape, Status};
 use tutti_session::{
     ConnectError, Declarations, Graph, MainOutput, Mention, NodeDecl, Owner, PatchError, Session,
     WireEnds, WireStart,
@@ -26,11 +26,16 @@ pub struct Src {
     cells: SrcCells,
 }
 
-declare_params!([] Src, SrcConfig, SrcCells {
-    required { layout: ChannelLayout }
-    params { Cutoff => cutoff: Hz = Hz::new(1_000.0) }
-    options { level: u64 = 4 }
-});
+#[derive(Clone, Debug, Params)]
+#[params(node = Src, cells = SrcCells)]
+pub struct SrcConfig {
+    #[required]
+    layout: ChannelLayout,
+    #[param(Cutoff, default = Hz::new(1_000.0))]
+    cutoff: Hz,
+    #[option(default = 4)]
+    level: u64,
+}
 
 impl From<SrcConfig> for Src {
     fn from(config: SrcConfig) -> Self {
@@ -68,10 +73,14 @@ pub struct Pass {
     cells: PassCells,
 }
 
-declare_params!([] Pass, PassConfig, PassCells {
-    required { layout: ChannelLayout }
-    params { Cutoff => cutoff: Hz = Hz::new(1_000.0) }
-});
+#[derive(Clone, Debug, Params)]
+#[params(node = Pass, cells = PassCells)]
+pub struct PassConfig {
+    #[required]
+    layout: ChannelLayout,
+    #[param(Cutoff, default = Hz::new(1_000.0))]
+    cutoff: Hz,
+}
 
 impl From<PassConfig> for Pass {
     fn from(config: PassConfig) -> Self {

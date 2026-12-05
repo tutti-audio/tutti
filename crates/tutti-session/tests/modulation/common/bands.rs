@@ -6,7 +6,7 @@
 //! without it). It is declared as [`BandsConfig`].
 
 use tutti_buffers::ChannelLayout;
-use tutti_graph::{Cx, Io, Node, ParamInput, Prepare, Shape, Status, declare_params};
+use tutti_graph::{Cx, Io, Node, ParamInput, Params, Prepare, Shape, Status};
 use tutti_units::{Db, UnitParam};
 
 /// Two thresholds, as above.
@@ -15,9 +15,12 @@ pub struct Bands {
     cells: BandsCells,
 }
 
-declare_params!([] Bands, BandsConfig, BandsCells {
-    params { Threshold => bands[2]: Db = Db::new(0.0) }
-});
+#[derive(Clone, Debug, Params)]
+#[params(node = Bands, cells = BandsCells)]
+pub struct BandsConfig {
+    #[param(Threshold, default = Db::new(0.0))]
+    bands: [Db; 2],
+}
 
 impl From<BandsConfig> for Bands {
     fn from(config: BandsConfig) -> Self {
