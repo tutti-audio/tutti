@@ -15,4 +15,4 @@ workspace = true
 # `=0.65.0`: its output is on `windows-core` 0.62, the runtime `tutti-platform`'s `windows`
 # already links. A newer generator brings a second WinRT runtime.
 [dependencies]
-windows-bindgen = "=0.65.0"
+windows-bindgen = "=0.100.0"
