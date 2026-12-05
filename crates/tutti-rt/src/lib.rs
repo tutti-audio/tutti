@@ -61,6 +61,9 @@
 //!   value, its full-ring policy ([`Overflow`]) chosen at construction and its
 //!   losses counted by the ring; values can be borrowed in place and a run of
 //!   them moves with one publish.
+//! - [`reserve_ring()`] — an ordered single-producer single-consumer lane of
+//!   commands over a [`ring()`]: a level may be refused (counted, its key's newest
+//!   still delivered) and an edge of a bracket never is.
 //! - [`PosRing`] — frames a writer thread places ahead of the audio thread,
 //!   indexed by position (a disk stream's ring).
 //! - [`AtomicRequestFlags`] — up to 32 kinds of request ([`RequestFlag`]) raised from
@@ -213,6 +216,7 @@ mod reclaim;
 mod render_count;
 mod render_gate;
 mod request_flags;
+mod reserve_ring;
 mod ring;
 mod sample_copy;
 mod scope;
@@ -259,6 +263,7 @@ pub use reclaim::Reclaim;
 pub use render_count::{RenderCount, RenderGuard};
 pub use render_gate::{GateGuard, GateState, RenderGate, Transition};
 pub use request_flags::{AtomicRequestFlags, RequestFlag, RequestFlagOutOfRange, RequestFlags};
+pub use reserve_ring::{Delivery, Mark, ReserveReader, ReserveWriter, UnknownKey, reserve_ring};
 pub use ring::{Drain, Iter, Overflow, PushError, Returned, RingReader, RingWriter, ring};
 pub use sample_copy::{RingFloat, RingSample, load_samples, store_samples};
 pub use scope::{ControlDrop, RtScope, RtScopeGuard};

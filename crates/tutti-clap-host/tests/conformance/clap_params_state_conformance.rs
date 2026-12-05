@@ -946,6 +946,44 @@ fn a_gesture_end_survives_a_flood_of_changes() {
     );
 }
 
+/// A flood of gesture begins past the lane's reserve, behind a ring full of
+/// changes: the gesture's end is still delivered, last, by the repair, and no
+/// change is lost.
+///
+/// Spec: tutti.params.edit#1
+#[test]
+fn a_flood_of_gesture_begins_delivers_the_end_last() {
+    // The change room `REPORT_CAPACITY` and what the probe queues a block.
+    const ROOM: usize = 2048;
+    const PER_BLOCK: usize = 512;
+    let probe = Probe::acquire();
+    let p = param(0);
+    let mut inst = probe.activate();
+    for _ in 0..ROOM / PER_BLOCK {
+        for _ in 0..PER_BLOCK {
+            probe.queue_output(OUT_PARAM_VALUE, p.id, p.default);
+        }
+        flush_block(&mut inst);
+    }
+    // The reserve is `2 * parameters + 16`: eight begins more are refused.
+    for _ in 0..2 * probe_params().len() + 16 + 8 {
+        probe.queue_output(OUT_GESTURE_BEGIN, p.id, 0.0);
+    }
+    probe.queue_output(OUT_GESTURE_END, p.id, 0.0);
+    flush_block(&mut inst);
+    assert_eq!(
+        EditPasses::dropped_reported_edits(inst.controller()),
+        0,
+        "no change was refused"
+    );
+    let edits = reported(&mut inst);
+    assert_eq!(
+        edits.last(),
+        Some(&tutti_plugin_types::ParamEdit::End(ParamId::new(p.id))),
+        "the end the ring refused arrives last"
+    );
+}
+
 /// An edit of a parameter the activation never declared, a change, a begin and
 /// an end alike, is refused by the lane, not delivered or counted as lost, and
 /// reaches the next block's faults once: a flush has no output to carry them.
