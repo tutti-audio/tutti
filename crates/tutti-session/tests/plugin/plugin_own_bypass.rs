@@ -85,7 +85,7 @@ fn setting_bypassed_writes_the_plugins_own_bypass_and_active_clears_it() {
 }
 
 /// **A plugin swapped in under a `Bypassed` node is bypassed.** The node was
-/// set `Bypassed` before the crossfade; the incoming plugin is told as it
+/// set `Bypassed` before the swap; the incoming plugin is told as it
 /// enters, with no further change of mode (a reload after a crash takes the same
 /// path), and the mode the plugin plays under is the node's.
 #[test]
@@ -107,7 +107,7 @@ fn a_plugin_replacing_another_under_a_bypassed_node_is_bypassed_as_it_enters() {
         )
         .expect("a second instance loads");
     s.swap_plugin(key, incoming, tutti_fixtures::main_thread())
-        .expect("the crossfade is accepted");
+        .expect("the swap is accepted");
     // The record now holds the incoming plugin's handle, which is what is read.
     let incoming_pid = s
         .plugin_view(node)

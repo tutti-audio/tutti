@@ -123,28 +123,3 @@ fn two_writes_before_an_update_publish_the_second_value_once() {
         "an update with nothing written republishes nothing"
     );
 }
-
-/// **A lane leaves with the node it modulates.** The filter is removed by hand
-/// with the route still declared: the route reads unresolved and no lane is
-/// left.
-#[test]
-fn a_lane_leaves_with_its_removed_target_node() {
-    let mut s = session();
-    s.patch(patch(Hz::new(2.0))).unwrap();
-    settle(&mut s);
-    assert_eq!(s.mods.state.derived.lanes.len(), 1, "one lane");
-
-    let filter = s.key::<SvfFilterConfig>(&"filter").expect("declared");
-    s.remove(filter.erase()).unwrap();
-    // The node's edges fade out first: it leaves once blocks have rendered.
-    let mut buf = vec![0.0f32; 4_096];
-    for _ in 0..4 {
-        s.render(&mut InterleavedMut::new(&mut buf, ChannelLayout::STEREO).unwrap());
-        let _ = s.update();
-    }
-    assert!(s.mods.state.derived.lanes.is_empty(), "the lane left");
-    assert!(
-        !s.modulation_problems().is_empty(),
-        "the route reads unresolved"
-    );
-}

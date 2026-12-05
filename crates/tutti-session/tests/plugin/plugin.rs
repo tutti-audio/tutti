@@ -1385,7 +1385,7 @@ fn a_replacement_with_other_ports_is_refused_and_the_graph_stays_editable() {
             && !out
                 .iter()
                 .any(|e| matches!(e, SessionEvent::CommitRefused(_))),
-        "the commit was refused: the topology is invalid: {out:?}"
+        "the commit lands and is not refused: {out:?}"
     );
     assert!(s.node(&"extra").is_ok());
 
@@ -1431,7 +1431,7 @@ fn a_replacement_with_other_ports_is_refused_and_the_graph_stays_editable() {
         !events
             .iter()
             .any(|e| matches!(e, SessionEvent::CommitRefused(_))),
-        "an edit is left uncommitted: {events:?}"
+        "no commit is refused: {events:?}"
     );
 }
 
