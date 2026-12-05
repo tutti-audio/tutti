@@ -104,8 +104,13 @@ fn a_load_gives_a_node_whose_handle_observes_it_and_renders() {
     assert!(matches!(plugin.presence(), Presence::Live));
     assert!(!plugin.changed(), "the file is as it was loaded");
 
-    s.patch(PluginDecl::new("plugin", opened))
-        .expect("the plugin enters");
+    s.patch((
+        PluginDecl::new("plugin", opened),
+        Mention::new("plugin")
+            .output(0)
+            .connect(MainOutput::input(0)),
+    ))
+    .expect("the plugin enters");
     let node = s.plugin_key(&"plugin").unwrap();
     assert!(
         s.plugin_view(node)
@@ -115,9 +120,6 @@ fn a_load_gives_a_node_whose_handle_observes_it_and_renders() {
             .is_some(),
         "an out-of-process plugin has its server"
     );
-    s.graph()
-        .connect(node.output(0), MainOutput::channel(0))
-        .unwrap();
     render_until(&mut s, "the plugin's tag", |left| {
         left.iter().all(|&x| x == 1.0)
     });

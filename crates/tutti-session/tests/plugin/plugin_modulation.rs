@@ -21,7 +21,7 @@ use tutti_session::{
     Declarations, End, Graph, LoadedPlugin, Mention, ModProblem, ModulatorDecl, PluginDecl,
     RangeDecl, WireStart,
 };
-use tutti_session::{PluginChange, PluginEvent, Replacement};
+use tutti_session::{PluginChange, PluginEvent};
 
 use std::time::Duration;
 
@@ -31,10 +31,8 @@ use support::clap_probe;
 use tutti_buffers::ChannelLayout;
 use tutti_graph::NodeKey;
 use tutti_modulation::{Lfo, Macro, TimeSource};
-use tutti_plugin::PluginClient;
-use tutti_plugin_db::Loadable;
 use tutti_plugin_types::PluginRef;
-use tutti_session::{EventInputPort, EventOutputPort, PHASES, PhaseCx, Session, SessionEvent};
+use tutti_session::{PHASES, PhaseCx, Session, SessionEvent};
 use tutti_units::LineRange;
 use tutti_units::Normalized;
 use tutti_units::ParamId;
@@ -202,33 +200,25 @@ fn declared_probe(s: &mut Session, drive: &mut Drive) -> (LoadedPlugin, NodeKey)
     (loaded, node)
 }
 
-/// The node of the lane on the plugin's event input, waiting for it while the
-/// declarations apply. The lane is the sources on event input 0, which holds
-/// while a route is the node's only event feeder.
-fn lane_of(drive: &mut Drive, s: &mut Session, node: NodeKey) -> NodeKey {
-    let mut lane = None;
+/// Updates until the declarations apply: a lane on the plugin's event input
+/// waits for the parameter mirror, and no problem is left once it is built.
+fn lane_of(drive: &mut Drive, s: &mut Session, node: NodeKey) {
     tutti_fixtures::wait_until(
-        "a lane on the plugin's event input",
+        "the plugin's lane to apply",
         tutti_fixtures::HANG_GUARD,
         || {
+            assert!(s.plugin_view(node).is_ok(), "the plugin is hosted");
+            let problems = s.modulation_problems();
             assert!(
-                s.modulation_problems()
+                problems
                     .iter()
                     .all(|p| matches!(p, ModProblem::Unresolved { .. } | ModProblem::Unfed { .. })),
-                "the declarations apply"
+                "the declarations apply: {problems:?}"
             );
-            lane = s
-                .graph_ref()
-                .sources(EventInputPort::new(node, 0))
-                .ok()
-                .and_then(|sources| sources.first().map(|source| source.node()));
-            if lane.is_none() {
-                drive.update(s);
-            }
-            lane.is_some()
+            drive.update(s);
+            problems.is_empty()
         },
     );
-    lane.expect("the wait ended on a lane")
 }
 
 /// The declared plugin `fx`'s own gain, normalized over its declared range: read from the state the
@@ -297,13 +287,7 @@ fn a_modulation_lane_on_the_plugin_survives_its_replacement() {
     // reuse the old lane's key, so the proof is what it does: the new plugin
     // loaded at its default, and the gain is lowered again only by a lane
     // that reaches it.)
-    let rebuilt = lane_of(&mut drive, &mut s, node);
-    assert!(s.graph_ref().contains(rebuilt), "the lane is in the graph");
-    assert_eq!(
-        s.graph_ref().sources(EventInputPort::new(node, 0)).unwrap(),
-        vec![EventOutputPort::new(rebuilt, 0)],
-        "and feeds the replacement's event input"
-    );
+    lane_of(&mut drive, &mut s, node);
     let deadline = Instant::now() + Duration::from_secs(10);
     while !near(gain_value(&s)) {
         assert!(
@@ -316,55 +300,51 @@ fn a_modulation_lane_on_the_plugin_survives_its_replacement() {
 }
 
 /// **A crossfaded plugin keeps its gain's lane, and the lane follows the
-/// plugin out.** A lane on the probe's gain feeds its event input. The
-/// incoming plugin's parameter mirror is read by a job (a job on the
-/// session's spawner, landed by a later update), and until it
-/// lands a lane on the plugin would wait; then the lane feeds whichever plugin
-/// the node holds now, the incoming one (a crossfade keeps the key and its
-/// edges). When the node goes, the lane's target no longer resolves and the
-/// lane leaves the graph with it.
+/// plugin out.** A lane on the probe's gain (a macro of -0.25) feeds its event
+/// input. The incoming plugin's parameter mirror is read by a job (a job on the
+/// session's spawner, landed by a later update), and until it lands a lane on
+/// the plugin would wait; then the lane lowers the incoming plugin's gain from
+/// its default, the plugin the node holds now (a crossfade keeps the key and
+/// its edges). When the node goes, the lane's target no longer resolves.
 #[test]
 fn a_crossfaded_plugin_keeps_its_lane_and_a_removed_one_drops_it() {
     let mut s = session();
     let mut drive = Drive::new();
     let (loaded, node) = declared_probe(&mut s, &mut drive);
-    s.patch(parts(&loaded, Some(Route::macro_(0.0, 1.0))))
+    s.patch(parts(&loaded, Some(Route::macro_(1.0, -0.25))))
         .unwrap();
-    let outgoing_lane = lane_of(&mut drive, &mut s, node);
-    assert_eq!(
-        s.graph_ref().sources(EventInputPort::new(node, 0)).unwrap(),
-        vec![EventOutputPort::new(outgoing_lane, 0)],
-        "precondition: the lane feeds the outgoing plugin"
-    );
+    lane_of(&mut drive, &mut s, node);
+    let lowered = 60.0 / 72.0 - 0.25;
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !near(gain_value(&s), lowered) {
+        assert!(
+            Instant::now() < deadline,
+            "precondition: the lane lowers the outgoing plugin: {:?}",
+            gain_value(&s)
+        );
+        drive.frame(&mut s);
+    }
 
-    let incoming = PluginClient::new(
-        tutti_plugin_ipc::IpcConfig::new(),
-        tutti_fixtures::executor(),
-        &tutti_fixtures::detached_work(),
-        &Loadable::uncatalogued(PluginRef::file(clap_probe())),
-        RATE,
-    )
-    .expect("load a second instance of the reference plugin");
-    let landed = s
-        .graph()
-        .replace_plugin(node, Replacement::new(Box::new(incoming)))
-        .expect("the replace is accepted");
-    assert_eq!(landed.erase(), node);
-    // Rebuilt by the replace: not ready until the job is run and landed.
+    let incoming = open_probe(&s);
+    let main = tutti_fixtures::main_thread();
+    s.swap_plugin(s.plugin_key(&"fx").unwrap(), incoming, main)
+        .expect("the swap is accepted");
+    // Rebuilt by the swap: not ready until the job is run and landed.
     assert!(
         !s.plugin_view(node).is_ok_and(|p| p.params().is_ready()),
         "the incoming plugin's mirror starts unread"
     );
     wait_for_values(&mut drive, &mut s, node);
-
-    let lane = lane_of(&mut drive, &mut s, node);
-    drive.update(&mut s);
-    assert_eq!(
-        s.graph_ref().sources(EventInputPort::new(node, 0)).unwrap(),
-        vec![EventOutputPort::new(lane, 0)],
-        "the gain's lane feeds the incoming plugin"
-    );
-    assert!(s.graph_ref().contains(lane), "while its plugin is");
+    lane_of(&mut drive, &mut s, node);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !near(gain_value(&s), lowered) {
+        assert!(
+            Instant::now() < deadline,
+            "the gain's lane never reached the incoming plugin: {:?}",
+            gain_value(&s)
+        );
+        drive.frame(&mut s);
+    }
 
     // The route stays declared and the node is removed by hand. Its edges fade
     // out first, so the node leaves the editor once blocks have rendered.
@@ -372,10 +352,6 @@ fn a_crossfaded_plugin_keeps_its_lane_and_a_removed_one_drops_it() {
     for _ in 0..4 {
         drive.frame(&mut s);
     }
-    assert!(
-        !s.graph_ref().contains(lane),
-        "the lane leaves with its plugin"
-    );
     assert!(
         matches!(
             s.modulation_problems().as_slice(),
@@ -527,18 +503,8 @@ fn a_set_after_the_lane_is_removed_goes_to_the_plugin() {
     lane_of(&mut drive, &mut s, node);
     drive.update(&mut s);
     s.patch(parts(&loaded, None)).unwrap();
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while !s
-        .graph_ref()
-        .sources(EventInputPort::new(node, 0))
-        .unwrap()
-        .is_empty()
-    {
-        assert!(Instant::now() < deadline, "the lane never left");
-        drive.update(&mut s);
-    }
-
-    // The update that dropped the lane also dropped the parameter's knob.
+    // The update that drops the lane also drops the parameter's knob.
+    drive.update(&mut s);
     set_gain(&s, node, 0.5);
     let deadline = Instant::now() + Duration::from_secs(10);
     while !near(gain_value(&s), 0.5) {

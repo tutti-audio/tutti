@@ -30,10 +30,11 @@ fn a_reload_that_fails_to_load_carries_the_bridge_error_as_its_source() {
             Spec::new(PluginRef::file(&copy)),
         )
         .expect("the copy loads");
-    s.patch(tutti_session::PluginDecl::new("copy", loaded))
-        .expect("declares");
-    let node = s.plugin_key(&"copy").expect("declared");
-    s.graph().connect(node, MainOutput).unwrap();
+    s.patch((
+        PluginDecl::new("copy", loaded),
+        Mention::new("copy").connect(MainOutput),
+    ))
+    .expect("declares");
     let _ = s.update();
     std::fs::remove_file(&copy).expect("the copy is removed once it runs");
 

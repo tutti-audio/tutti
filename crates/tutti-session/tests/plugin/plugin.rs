@@ -18,10 +18,11 @@ use crate::loading::{Block as _, OpenFrom as _, OpenPlugin as _, Spec};
 use crate::support;
 use tutti_fixtures::block_on;
 use tutti_plugin_db::Hosting;
-use tutti_session::InputPort;
+use tutti_session::Graph;
 use tutti_session::MainOutput;
 use tutti_session::ToMemory;
 use tutti_session::{AnyPlugin, Key, PluginChange, PluginEvent};
+use tutti_session::{IntoPatch, LoadedPlugin, Mention, NodeDecl, PluginDecl, WireStart as _};
 
 use std::sync::atomic::Ordering;
 
@@ -82,18 +83,35 @@ fn session_built(
 /// The key the probe is declared under.
 const PROBE: &str = "probe";
 
-/// Loads the probe into `s` (blocking) and declares it under [`PROBE`],
-/// unwired: its events name that key.
-fn add_probe(s: &mut Session) -> Key<AnyPlugin> {
+/// Loads the probe into `s` (blocking) and declares it under [`PROBE`] in one
+/// patch with `beside` (a patch declares every key it keeps): the probe's node
+/// and its load, to declare it again. Its events name that key.
+fn declare_probe(
+    s: &mut Session,
+    beside: impl IntoPatch<&'static str, Graph>,
+) -> (Key<AnyPlugin>, LoadedPlugin) {
     let loaded = s
         .open_plugin(
             tutti_fixtures::main_thread(),
             Spec::new(PluginRef::file(clap_probe())),
         )
         .expect("the reference CLAP plugin loads");
-    s.patch(tutti_session::PluginDecl::new(PROBE, loaded))
+    s.patch((PluginDecl::new(PROBE, loaded.clone()), beside))
         .expect("declares");
-    s.plugin_key(&PROBE).expect("declared")
+    (s.plugin_key(&PROBE).expect("declared"), loaded)
+}
+
+/// The probe's wire to the main output.
+fn probe_on_main() -> impl IntoPatch<&'static str, Graph> {
+    Mention::new(PROBE).connect(MainOutput)
+}
+
+/// A constant silence declared under `"dc"` and wired to the main output.
+fn dc_on_main() -> impl IntoPatch<&'static str, Graph> {
+    (
+        NodeDecl::new("dc", ForkByClone(tutti_nodes::testing::Const::mono(0.0))),
+        Mention::new("dc").connect(MainOutput),
+    )
 }
 
 /// The probe's own latency (without the pipeline's chunk), as its node's
@@ -171,14 +189,19 @@ fn request() -> Bounce<NodeKey, ToMemory> {
 /// The probe on the outputs, its render mode announced (Realtime) by an
 /// update: returns its node and its realtime latency.
 fn wired_probe(s: &mut Session) -> (Key<AnyPlugin>, Samples) {
-    let node = add_probe(s);
-    s.graph().connect(node, MainOutput).unwrap();
+    let (node, base, _) = wired_probe_kept(s);
+    (node, base)
+}
+
+/// [`wired_probe`], with the probe's load.
+fn wired_probe_kept(s: &mut Session) -> (Key<AnyPlugin>, Samples, LoadedPlugin) {
+    let (node, loaded) = declare_probe(s, probe_on_main());
     let _ = s.update();
     // Told Realtime by that update (it was never told): the latency it
     // reports realtime.
     let base = latency(s, node);
     assert_eq!(s.render_mode(), RenderMode::Realtime);
-    (node, base)
+    (node, base, loaded)
 }
 
 /// **An export announces Offline before its first block, and Realtime after
@@ -258,15 +281,12 @@ fn a_dropped_export_job_restores_realtime_on_the_next_update() {
 #[test]
 fn a_plugin_added_mid_export_is_told_offline() {
     let mut s = session(&[]);
-    let dc = s
-        .graph()
-        .add(ForkByClone(tutti_nodes::testing::Const::mono(0.0)));
-    s.graph().connect(dc, MainOutput).unwrap();
+    s.patch(dc_on_main()).expect("declares");
     let _ = s.update();
     let job = s.bounce(request()).expect("starts");
     assert_eq!(s.render_mode(), RenderMode::Offline);
 
-    let late = add_probe(&mut s);
+    let (late, _) = declare_probe(&mut s, dc_on_main());
     let base = latency(&s, late);
     stays_latency(&s, late, base, "not told before its first update");
     let _ = s.update();
@@ -339,7 +359,7 @@ fn a_plugin_dead_for_the_window_stays_silent_at_its_node_and_is_reported_once() 
             "{:?}",
             s.plugin_view(node).unwrap().health()
         );
-        assert!(s.graph_ref().contains(node), "a failing plugin stays");
+        assert!(s.node(&PROBE).is_ok(), "a failing plugin stays");
     }
     let died = plugins_at(&mut s, 60);
     assert_eq!(died.len(), 1, "one report: {died:?}");
@@ -353,7 +373,7 @@ fn a_plugin_dead_for_the_window_stays_silent_at_its_node_and_is_reported_once() 
         died[0].1
     );
     assert!(
-        s.graph_ref().contains(node),
+        s.node(&PROBE).is_ok(),
         "the dead plugin's node stays at its key, silent"
     );
     assert!(s.plugin_view(node).is_ok(), "and its record");
@@ -388,6 +408,13 @@ impl Drop for DropWitness {
     }
 }
 
+/// A witness is one declared node: two compare equal whatever log they hold.
+impl PartialEq for DropWitness {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
 impl tutti_graph::Node for DropWitness {
     fn shape(&self) -> tutti_graph::Shape {
         tutti_graph::Shape::source_unassigned(ChannelLayout::STEREO)
@@ -408,21 +435,19 @@ impl tutti_graph::Node for DropWitness {
 fn export_leftovers_drop_on_the_main_thread() {
     let mut s = session(&[]);
     let drops: tutti_fixtures::Record<std::thread::ThreadId> = tutti_fixtures::Record::default();
-    let witness = s.graph().add(ForkByClone(DropWitness(drops.clone())));
-    let probe = add_probe(&mut s);
-    s.graph()
-        .set_sources(
-            InputPort::new(probe, 0),
-            [tutti_session::OutputPort::new(witness, 0)],
-        )
-        .unwrap();
-    s.graph()
-        .set_sources(
-            InputPort::new(probe, 1),
-            [tutti_session::OutputPort::new(witness, 1)],
-        )
-        .unwrap();
-    s.graph().connect(probe, MainOutput).unwrap();
+    let _ = declare_probe(
+        &mut s,
+        (
+            NodeDecl::new("witness", ForkByClone(DropWitness(drops.clone()))),
+            Mention::new("witness")
+                .output(0)
+                .connect(Mention::new(PROBE).input(0)),
+            Mention::new("witness")
+                .output(1)
+                .connect(Mention::new(PROBE).input(1)),
+            probe_on_main(),
+        ),
+    );
     let _ = s.update();
     drops.lock().unwrap().clear();
 
@@ -601,7 +626,7 @@ fn a_crashed_plugin_comes_back_at_its_node_with_its_last_state() {
     );
     let (node, _) = wired_probe(&mut s);
     // The graph's figure for the node: the probe's own and the pipeline's.
-    let base = s.graph_ref().node_latency(node).unwrap();
+    let base = s.node(&PROBE).unwrap().latency();
     let id = gain_param(&s, node);
 
     // A value worth restoring, and a snapshot of it.
@@ -693,7 +718,7 @@ fn a_crashed_plugin_comes_back_at_its_node_with_its_last_state() {
         base + Samples::new(EXTRA),
         "the replacement's latency"
     );
-    assert!(s.graph_ref().contains(node));
+    assert!(s.node(&PROBE).is_ok());
     assert!(matches!(
         s.plugin_view(node).unwrap().health(),
         PluginHealth::Running
@@ -819,7 +844,7 @@ fn a_plugin_that_crashes_every_time_is_given_up_on() {
         "a replacement that aborts on its first block ended its process and closed its stream: {:?}",
         why.last
     );
-    assert!(s.graph_ref().contains(node), "the node stays at its key");
+    assert!(s.node(&PROBE).is_ok(), "the node stays at its key");
     assert!(s.plugin_view(node).is_ok(), "and its record");
 }
 
@@ -852,10 +877,9 @@ fn a_gave_up_node_is_revived_by_a_load_composed_from_its_state() {
         .open_from(main, &catalog, &id, Hosting::OutOfProcess, None)
         .expect("the reference plugin loads");
     let handle = loaded.instance();
-    s.patch(tutti_session::PluginDecl::new(PROBE, loaded))
+    s.patch((PluginDecl::new(PROBE, loaded), probe_on_main()))
         .expect("declares");
     let node = s.plugin_key(&PROBE).expect("declared");
-    s.graph().connect(node, MainOutput).unwrap();
     let _ = s.update();
     let gain = gain_param(&s, node.erase());
     let target = s
@@ -1182,7 +1206,7 @@ fn a_plugin_that_stops_answering_is_declared_hung_with_recovery_off() {
         ],
         |b| b.plugin_hang(quick_hang_policy()).no_plugin_recovery(),
     );
-    let (node, _) = wired_probe(&mut s);
+    wired_probe(&mut s);
 
     let mut drive = Drive::new();
     drive.until(&mut s, "died", |e| {
@@ -1221,7 +1245,7 @@ fn a_plugin_that_stops_answering_is_declared_hung_with_recovery_off() {
         "{cause:?}"
     );
     assert!(
-        s.graph_ref().contains(node),
+        s.node(&PROBE).is_ok(),
         "the hung plugin's node stays at its key"
     );
 }
@@ -1307,7 +1331,7 @@ fn a_replacement_with_other_ports_is_refused_and_the_graph_stays_editable() {
             )
         },
     );
-    let (node, _) = wired_probe(&mut s);
+    let (node, _, loaded) = wired_probe_kept(&mut s);
     snapshot_now(&mut s, node);
     let kept = s
         .plugin_view(node)
@@ -1341,20 +1365,29 @@ fn a_replacement_with_other_ports_is_refused_and_the_graph_stays_editable() {
         drive.events
     );
     // An edit made now commits.
-    let extra = s
-        .graph()
-        .add(ForkByClone(DropWitness(tutti_fixtures::Record::default())));
-    assert!(s.graph_ref().has_uncommitted_edits());
+    s.patch((
+        PluginDecl::new(PROBE, loaded),
+        probe_on_main(),
+        NodeDecl::new(
+            "extra",
+            ForkByClone(DropWitness(tutti_fixtures::Record::default())),
+        ),
+    ))
+    .expect("declares");
     // The commit alone, on the drive's clock: `update()` would run
     // `Phase::Plugins` on the real one, where a server launch (hundreds of ms on
     // macOS) outlasts the 1 ms reload backoff and hands out a reload task this test
     // would discard.
-    s.run_phase(Phase::Commit, PhaseCx::at(drive.now), &mut Vec::new());
+    let mut out = Vec::new();
+    s.run_phase(Phase::Commit, PhaseCx::at(drive.now), &mut out);
     assert!(
-        !s.graph_ref().has_uncommitted_edits(),
-        "the commit was refused: the topology is invalid"
+        out.iter().any(|e| matches!(e, SessionEvent::Committed))
+            && !out
+                .iter()
+                .any(|e| matches!(e, SessionEvent::CommitRefused(_))),
+        "the commit was refused: the topology is invalid: {out:?}"
     );
-    assert!(s.graph_ref().contains(extra));
+    assert!(s.node(&"extra").is_ok());
 
     drive.until(&mut s, "given up", |e| {
         matches!(
@@ -1392,9 +1425,14 @@ fn a_replacement_with_other_ports_is_refused_and_the_graph_stays_editable() {
         Some(kept.as_slice()),
         "the user's last state goes out with the event"
     );
-    assert!(s.graph_ref().contains(node), "the node stays at its key");
-    let _ = s.update();
-    assert!(!s.graph_ref().has_uncommitted_edits());
+    assert!(s.node(&PROBE).is_ok(), "the node stays at its key");
+    let events = s.update();
+    assert!(
+        !events
+            .iter()
+            .any(|e| matches!(e, SessionEvent::CommitRefused(_))),
+        "an edit is left uncommitted: {events:?}"
+    );
 }
 
 /// Captures a snapshot of `node` at once, as a host's worker would (the
@@ -1656,6 +1694,13 @@ struct CancelOnSecondBlock {
     handle: Arc<std::sync::OnceLock<tutti_session::BounceHandle>>,
 }
 
+/// Two of them are the one declared node while they share the counters.
+impl PartialEq for CancelOnSecondBlock {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.blocks, &other.blocks) && Arc::ptr_eq(&self.handle, &other.handle)
+    }
+}
+
 impl tutti_graph::Node for CancelOnSecondBlock {
     fn shape(&self) -> tutti_graph::Shape {
         tutti_graph::Shape::through_unassigned(ChannelLayout::STEREO)
@@ -1692,26 +1737,27 @@ impl tutti_graph::Node for CancelOnSecondBlock {
 fn a_cancelled_export_frees_the_token_and_the_forked_server() {
     use std::sync::atomic::AtomicUsize;
     let mut s = session(&[]);
-    let probe = add_probe(&mut s);
     let blocks = Arc::new(AtomicUsize::new(0));
     let handle = Arc::new(std::sync::OnceLock::new());
-    let cancel = s.graph().add(ForkByClone(CancelOnSecondBlock {
-        blocks: Arc::clone(&blocks),
-        handle: Arc::clone(&handle),
-    }));
-    s.graph()
-        .set_sources(
-            InputPort::new(cancel, 0),
-            [tutti_session::OutputPort::new(probe, 0)],
-        )
-        .unwrap();
-    s.graph()
-        .set_sources(
-            InputPort::new(cancel, 1),
-            [tutti_session::OutputPort::new(probe, 1)],
-        )
-        .unwrap();
-    s.graph().connect(cancel, MainOutput).unwrap();
+    let _ = declare_probe(
+        &mut s,
+        (
+            NodeDecl::new(
+                "cancel",
+                ForkByClone(CancelOnSecondBlock {
+                    blocks: Arc::clone(&blocks),
+                    handle: Arc::clone(&handle),
+                }),
+            ),
+            Mention::new(PROBE)
+                .output(0)
+                .connect(Mention::new("cancel").input(0)),
+            Mention::new(PROBE)
+                .output(1)
+                .connect(Mention::new("cancel").input(1)),
+            Mention::new("cancel").connect(MainOutput),
+        ),
+    );
     let _ = s.update();
     let live = servers();
 

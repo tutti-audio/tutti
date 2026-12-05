@@ -16,7 +16,7 @@
 //! every test here fails, naming that command. They must fail rather than
 //! skip.
 
-use crate::loading::{LoadPlugin, Spec};
+use crate::loading::{OpenPlugin, Spec};
 use crate::support;
 
 use tutti_buffers::MaxBlock;
@@ -26,7 +26,9 @@ use tutti_buffers::ChannelLayout;
 use tutti_buffers::InterleavedMut;
 use tutti_graph::{Cx, ForkByClone, Io, Node, NodeKey, Prepare, Shape, Status};
 use tutti_plugin_types::PluginRef;
-use tutti_session::{InputPort, MainOutput, ModeTarget, NodeMode, OutputPort, Session};
+use tutti_session::{
+    MainOutput, Mention, ModeTarget, NodeDecl, NodeMode, PluginDecl, Session, WireStart,
+};
 use tutti_units::{SampleRate, Samples};
 
 const RATE: SampleRate = SampleRate::SR_48K;
@@ -44,7 +46,7 @@ fn set_server() {
 }
 
 /// `1.0` at absolute frame [`FIRE`], `+0.0` everywhere else.
-#[derive(Clone, Default)]
+#[derive(Clone, Default, PartialEq)]
 struct Click {
     at: usize,
 }
@@ -83,20 +85,26 @@ fn rig(mode: NodeMode) -> Rig {
         .max_block(MaxBlock::of(Samples::new(BLOCK)))
         .build()
         .expect("an offline session builds");
-    let plugin = s
-        .load_plugin_blocking(
+    let loaded = s
+        .open_plugin(
             tutti_fixtures::main_thread(),
             Spec::new(PluginRef::file(clap_probe())),
         )
         .expect("the reference CLAP plugin loads");
-    let g = s.graph();
-    let click = g.add(ForkByClone(Click::default()));
-    g.set_sources(InputPort::new(plugin, 0), [OutputPort::new(click, 0)])
-        .unwrap()
-        .unfaded();
-    g.set_sources(MainOutput::channel(0), [OutputPort::new(plugin, 0)])
-        .unwrap()
-        .unfaded();
+    s.patch((
+        NodeDecl::new("click", ForkByClone(Click::default())),
+        PluginDecl::new("plugin", loaded),
+        Mention::new("click")
+            .output(0)
+            .connect(Mention::new("plugin").input(0))
+            .unfaded(),
+        Mention::new("plugin")
+            .output(0)
+            .connect(MainOutput::input(0))
+            .unfaded(),
+    ))
+    .expect("patches");
+    let plugin = s.plugin_key(&"plugin").expect("declared");
     s.set(ModeTarget::of(plugin).to(mode))
         .expect("the plugin node is there");
     let _ = s.update();
@@ -154,7 +162,7 @@ impl Rig {
 #[test]
 fn a_bypassed_plugin_passes_a_click_its_declared_latency_late() {
     let mut r = rig(NodeMode::Bypassed);
-    let latency = r.s.graph_ref().node_latency(r.plugin).unwrap().get();
+    let latency = r.s.node(&"plugin").unwrap().latency().get();
     assert!(
         latency >= BLOCK,
         "a served plugin's node declares at least its pipeline chunk, got {latency}"
@@ -180,7 +188,7 @@ fn a_bypassed_plugin_passes_a_click_its_declared_latency_late() {
 #[test]
 fn a_plugin_without_its_own_bypass_is_left_to_the_executor() {
     let mut r = rig(NodeMode::Bypassed);
-    let latency = r.s.graph_ref().node_latency(r.plugin).unwrap().get();
+    let latency = r.s.node(&"plugin").unwrap().latency().get();
     let mut out = Vec::new();
     for _ in 0..(FIRE + latency) / BLOCK + 2 {
         out.extend(r.render(1));
