@@ -31,8 +31,9 @@
 //! beat (a slow poll, a big block) moves no beat: the clock re-seats at its
 //! current beat on a new map (`tempo_for_block`), so the beat stays continuous
 //! and the new tempo applies from the block that reads the map. The step is
-//! then behind the playhead in the map, and a bounce made from it renders the
-//! tempo from the step's beat as the map says.
+//! then behind the playhead in the map the transport plays, and a bounce, like
+//! a load, reads the base maps and not the live steps
+//! ([`Session::bounce`](crate::Session::bounce)).
 //!
 //! **A session that leads while it follows sends the tempo it plays.** The sync
 //! node (`SyncOut`) reads the same published map the transport renders, the base
