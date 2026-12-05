@@ -20,7 +20,7 @@ pub(crate) mod wire;
 /// self-describing, a struct is positional and an enum is a varint over declaration
 /// order. Any change to a serialized type's shape, an appended field and an
 /// appended variant included, moves this.
-pub const PROTOCOL_VERSION: u32 = 85;
+pub const PROTOCOL_VERSION: u32 = 86;
 
 /// Largest frame body the control connection carries, either way, in bytes.
 ///
@@ -327,6 +327,7 @@ mod tests {
         out.count_input_refused(70_000);
         out.count_params_refused(3);
         out.fault(tutti_plugin_types::PluginFault::OutputListBusy, 2);
+        out.fault(tutti_plugin_types::PluginFault::UndeclaredParam, 1);
         let wire = crate::Refusals::of(&out);
         assert_eq!(
             wire,
@@ -933,7 +934,7 @@ mod tests {
     #[test]
     fn audio_processed_midi_out_has_pinned_bytes() {
         #[rustfmt::skip]
-        const BYTES: [u8; 44] = [
+        const BYTES: [u8; 46] = [
             0, // variant
             42, // latency_us
             7, // seq
@@ -944,7 +945,7 @@ mod tests {
             1, // refused
             1, // writes: handed
             2, 0xAC, 0x02, // refusals: inputs 2, params 300
-            2, 0, 5, 1, 0x82, 0x01, // faults: two, (output list busy, 5), (offline gave up, 130)
+            3, 0, 5, 1, 0x82, 0x01, 2, 7, // faults: three, (output list busy, 5), (offline gave up, 130), (undeclared param, 7)
             2, 2, 2, b'h', b'i', 5, 0, // lines: two, (warn, "hi"), (trace, "")
         ];
         let midi_out: MidiEventVec = [
@@ -973,6 +974,7 @@ mod tests {
                     let mut faults = tutti_plugin_types::Faults::default();
                     faults.push(tutti_plugin_types::PluginFault::OutputListBusy, 5);
                     faults.push(tutti_plugin_types::PluginFault::OfflineGaveUp, 130);
+                    faults.push(tutti_plugin_types::PluginFault::UndeclaredParam, 7);
                     faults
                 },
             },

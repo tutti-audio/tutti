@@ -8,7 +8,7 @@ use crate::last_good::LastGood;
 use tutti_buffers::ChannelLayout;
 use tutti_buffers::Float;
 use tutti_dsp::{OscillatorStep, OscillatorWave};
-use tutti_graph::{Cx, Io, Node, Prepare, Shape, Status};
+use tutti_graph::{Cx, Io, Node, Params, Prepare, Shape, Status};
 use tutti_rt::Param;
 use tutti_units::{Amplitude, Hz, SampleRate, Tail, UnitParam};
 
@@ -62,15 +62,20 @@ pub struct OscillatorNode {
     good_level: LastGood<f64>,
 }
 
-// The params an [`OscillatorNode`] lets the graph modulate, in port order, and the
-// [`OscillatorConfig`] it is made from: its wave, and its frequency and level at the start.
-tutti_graph::declare_params!([] OscillatorNode, #[derive(Copy, PartialEq)] OscillatorConfig, OscillatorCells {
-    required { wave: OscillatorWave }
-    params {
-        Frequency => frequency: Hz = Hz::new(440.0),
-        Volume => level: Amplitude = Amplitude::UNITY,
-    }
-});
+/// What an [`OscillatorNode`] is made from: its wave, and its frequency and level at the start.
+#[derive(Clone, Copy, Debug, PartialEq, Params)]
+#[params(node = OscillatorNode, cells = OscillatorCells)]
+pub struct OscillatorConfig {
+    /// The shape of the wave.
+    #[required]
+    wave: OscillatorWave,
+    /// The frequency at the start.
+    #[param(Frequency, default = Hz::new(440.0))]
+    frequency: Hz,
+    /// The level at the start.
+    #[param(Volume, default = Amplitude::UNITY)]
+    level: Amplitude,
+}
 
 impl From<OscillatorConfig> for OscillatorNode {
     fn from(config: OscillatorConfig) -> Self {

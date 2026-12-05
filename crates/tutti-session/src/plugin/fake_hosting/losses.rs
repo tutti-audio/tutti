@@ -108,7 +108,7 @@ fn hosted() -> (Session, NodeKey, Counters, FakePlugin) {
         .block_dates(crate::BlockDates::Frames)
         .build()
         .expect("an offline session builds");
-    let node = s.graph().add(ForkByClone(Const::mono(0.0)));
+    let node = s.graph.add(ForkByClone(Const::mono(0.0)));
     host(&mut s, node, handle, plugin());
     s.commit();
     let node = node.erase();

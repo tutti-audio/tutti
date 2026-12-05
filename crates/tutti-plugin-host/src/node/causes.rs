@@ -209,7 +209,7 @@ mod tests {
     /// One block whose pieces fail with more distinct texts than the block
     /// has room for, and what it logs.
     fn overflowing_block(causes: &mut Causes) -> Vec<&'static str> {
-        const TEXTS: [&str; ROOM + 2] = ["a", "b", "c", "d", "e", "f", "g", "h", "i"];
+        const TEXTS: [&str; ROOM + 2] = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"];
         causes.begin();
         for why in TEXTS {
             causes.take(&ProcessOutput::default(), Some(why), Offset::ZERO);

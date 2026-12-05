@@ -7,7 +7,7 @@ use crate::last_good::LastGood;
 use tutti_buffers::Float;
 use tutti_buffers::{ChannelLayout, MonoMut};
 use tutti_dsp::{Noise, NoiseColour};
-use tutti_graph::{Cx, Io, Node, Prepare, Shape, Status};
+use tutti_graph::{Cx, Io, Node, Params, Prepare, Shape, Status};
 use tutti_rt::Param;
 use tutti_units::{Amplitude, Tail, UnitParam};
 
@@ -52,13 +52,20 @@ pub struct NoiseNode<F: Float> {
     good_level: LastGood<f64>,
 }
 
-// The params a [`NoiseNode`] lets the graph modulate: its level; and the
-// [`NoiseConfig`] it is made from: its colour, its seed and its level.
-tutti_graph::declare_params!([F: Float] NoiseNode<F>, #[derive(Copy, PartialEq)] NoiseConfig, NoiseCells {
-    required { colour: NoiseColour }
-    params { Volume => level: Amplitude = Amplitude::UNITY }
-    options { seed: u64 = 0 }
-});
+/// What a [`NoiseNode`] is made from: its colour, its level and its seed.
+#[derive(Clone, Copy, Debug, PartialEq, Params)]
+#[params(node = NoiseNode<F>, cells = NoiseCells, node_generics(F: Float))]
+pub struct NoiseConfig {
+    /// The spectrum of the noise.
+    #[required]
+    colour: NoiseColour,
+    /// The level at the start.
+    #[param(Volume, default = Amplitude::UNITY)]
+    level: Amplitude,
+    /// The seed of the generator.
+    #[option(default = 0)]
+    seed: u64,
+}
 
 impl<F: Float> From<NoiseConfig> for NoiseNode<F> {
     fn from(config: NoiseConfig) -> Self {

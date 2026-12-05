@@ -98,7 +98,7 @@ fn session_with(cause: Option<PluginFailure>) -> (Session, NodeKey) {
         .block_dates(crate::BlockDates::Frames)
         .build()
         .expect("an offline session builds");
-    let node = s.graph().add(ForkByClone(Const::mono(0.0)));
+    let node = s.graph.add(ForkByClone(Const::mono(0.0)));
     host(
         &mut s,
         node,
@@ -158,18 +158,15 @@ fn a_non_plugin_node_never_marks_the_graph_edited() {
         .block_dates(crate::BlockDates::Frames)
         .build()
         .expect("an offline session builds");
-    s.graph().add(ForkByClone(Const::mono(0.0)));
+    s.graph.add(ForkByClone(Const::mono(0.0)));
     s.commit();
-    assert!(
-        !s.graph_ref().has_uncommitted_edits(),
-        "precondition: committed"
-    );
+    assert!(!s.graph.has_uncommitted_edits(), "precondition: committed");
     let t0 = Instant::now();
     for ms in [0, 10, 20] {
         deaths_at(&mut s, t0, ms);
     }
     assert!(
-        !s.graph_ref().has_uncommitted_edits(),
+        !s.graph.has_uncommitted_edits(),
         "a dc node is not a plugin and has no latency to compensate"
     );
 }
@@ -250,7 +247,7 @@ fn a_crash_is_not_declared_until_the_debounce_elapses() {
             "at {frames} observation(s) the plugin is failing, not dead"
         );
         assert!(
-            s.graph_ref().contains(node),
+            s.graph.contains(node),
             "a failing plugin must stay wired: unwiring it early silences a live plugin"
         );
     }
@@ -262,10 +259,7 @@ fn declaring_death_removes_the_node_and_the_record() {
     let (mut s, node) = session_with(Some(PluginFailure::StreamClosed));
     let died = observe(&mut s, Liveness::DEATHS as usize);
     assert_eq!(died.len(), 1, "{died:?}");
-    assert!(
-        !s.graph_ref().contains(node),
-        "a dead plugin's node is removed"
-    );
+    assert!(!s.graph.contains(node), "a dead plugin's node is removed");
     assert_eq!(s.plugins().count(), 0, "and the session no longer hosts it");
 }
 
@@ -281,7 +275,7 @@ fn a_live_plugin_is_never_declared_dead() {
         s.plugin_view(node).expect("hosted").health(),
         PluginHealth::Running
     ));
-    assert!(s.graph_ref().contains(node), "a healthy plugin stays wired");
+    assert!(s.graph.contains(node), "a healthy plugin stays wired");
 }
 
 /// An offline session with a fake plugin hosted at a dc node, and the
@@ -314,7 +308,7 @@ fn session_reporting() -> (
         .block_dates(crate::BlockDates::Frames)
         .build()
         .expect("an offline session builds");
-    let node = s.graph().add(ForkByClone(Const::mono(0.0)));
+    let node = s.graph.add(ForkByClone(Const::mono(0.0)));
     host(
         &mut s,
         node,
@@ -476,7 +470,7 @@ fn a_graph_that_refuses_the_silent_stand_in_is_reported_and_the_node_is_not_sile
     use crate::plugin::Silence;
 
     let (mut s, _hosted) = session_with(None);
-    let gone = s.graph().add(ForkByClone(Const::mono(0.0))).erase();
+    let gone = s.graph.add(ForkByClone(Const::mono(0.0))).erase();
     s.remove(gone).expect("a plain node is removed");
     host(
         &mut s,

@@ -45,21 +45,26 @@
 use crate::last_good::LastGood;
 use tutti_buffers::{ChannelTopology, Float, MAX_CHANNELS};
 use tutti_dsp::balance_gains_in;
-use tutti_graph::{Cx, Inputs, Io, Node, Outputs, Prepare, Shape, Status};
+use tutti_graph::{Cx, Inputs, Io, Node, Outputs, Params, Prepare, Shape, Status};
 use tutti_rt::Param;
 use tutti_units::UnitParam;
 use tutti_units::{Amplitude, Balance, Tail};
 
-// The params a [`BusStripNode`] lets the graph modulate, in port order, and the
-// [`BusStripConfig`] it is made from: the bus, and the volume at the start. The balance is
-// present only on a bus with a left/right pair, which `From` decides.
-tutti_graph::declare_params!([] BusStripNode, #[derive(Copy, PartialEq)] BusStripConfig, BusStripCells {
-    required { input: ChannelTopology }
-    params {
-        Volume => volume: Amplitude { whole } = Amplitude::UNITY,
-        Balance => balance: Option<Balance> = None,
-    }
-});
+/// What a [`BusStripNode`] is made from: the bus, and the volume at the start. The balance is
+/// present only on a bus with a left/right pair, which `From` decides.
+#[derive(Clone, Copy, Debug, PartialEq, Params)]
+#[params(node = BusStripNode, cells = BusStripCells)]
+pub struct BusStripConfig {
+    /// The bus the strip mixes.
+    #[required]
+    input: ChannelTopology,
+    /// The volume at the start.
+    #[param(Volume, default = Amplitude::UNITY, whole)]
+    volume: Amplitude,
+    /// The balance at the start, if the bus has a left/right pair.
+    #[param(Balance)]
+    balance: Option<Balance>,
+}
 
 /// A mixer strip: volume and balance over `channels` audio ports.
 ///

@@ -60,7 +60,7 @@ fn hosting_reporting() -> (
         .block_dates(crate::BlockDates::Frames)
         .build()
         .expect("an offline session builds");
-    let node = s.graph().add(ForkByClone(Const::mono(0.0)));
+    let node = s.graph.add(ForkByClone(Const::mono(0.0)));
     host(
         &mut s,
         node,
@@ -260,7 +260,7 @@ fn effective_replaces_a_declared_entry_per_channel_and_source() {
 fn a_removed_plugin_has_no_midi_map_target() {
     let (mut s, node, _fake) = hosting();
     let target = s.plugin_view(node).unwrap().midi_map();
-    s.graph().remove(node).expect("the node is removed");
+    s.graph.remove(node).expect("the node is removed");
     assert!(s.get(target).is_err());
     assert!(s.set(target.to(MidiMap::default())).is_err());
 }

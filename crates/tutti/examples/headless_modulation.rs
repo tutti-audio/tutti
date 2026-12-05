@@ -18,10 +18,10 @@
 
 #![allow(
     unreachable_pub,
-    reason = "a node declared with the cells form is the `Node` of its pub config, so it is pub"
+    reason = "a node declared with `#[derive(Params)]` is the `Node` of its pub config, so it is pub"
 )]
 
-use tutti::graph::{Cx, Io, Node, Prepare, Shape, Status, declare_params};
+use tutti::graph::{Cx, Io, Node, Params, Prepare, Shape, Status};
 use tutti::modulation::Lfo;
 use tutti::nodes::{OscillatorConfig, OscillatorWave, SvfFilterConfig, SvfType};
 use tutti::types::Ballistics;
@@ -50,7 +50,10 @@ pub struct Kick {
     cells: KickCells,
 }
 
-declare_params!([] Kick, KickConfig, KickCells {});
+/// What a [`Kick`] is made from: nothing.
+#[derive(Clone, Debug, Params)]
+#[params(node = Kick, cells = KickCells)]
+pub struct KickConfig {}
 
 impl From<KickConfig> for Kick {
     fn from(config: KickConfig) -> Self {

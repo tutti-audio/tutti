@@ -143,11 +143,11 @@ fn a_value_a_write_refuses_is_not_seeded() {
     let mut s = session();
     let outgoing = Tone::new(1_000.0, 0.7);
     let cutoff = outgoing.cutoff.clone();
-    let tone = s.graph().add(Params(outgoing));
+    let tone = s.graph.add(Params(outgoing));
     cutoff.store(Hz::new(f64::NAN));
 
     let tone = s
-        .graph()
+        .graph
         .replace(tone, Replacement::new(Params(Tone::new(1_000.0, 0.7))))
         .unwrap_or_else(|_| panic!("the replace is accepted"));
 
@@ -160,11 +160,11 @@ fn a_value_a_write_refuses_is_not_seeded() {
 #[test]
 fn an_address_in_another_unit_is_not_seeded() {
     let mut s = session();
-    let tone = s.graph().add(Params(Tone::new(1_000.0, 0.7)));
+    let tone = s.graph.add(Params(Tone::new(1_000.0, 0.7)));
     s.set(tone.cutoff().to(Hz::new(800.0))).unwrap();
 
     let delay = s
-        .graph()
+        .graph
         .replace(
             tone,
             Replacement::new(Params(Delay {
@@ -183,12 +183,12 @@ fn an_address_in_another_unit_is_not_seeded() {
 #[test]
 fn an_address_the_incoming_node_lacks_is_no_such_target() {
     let mut s = session();
-    let tone = s.graph().add(Params(Tone::new(1_000.0, 0.7)));
+    let tone = s.graph.add(Params(Tone::new(1_000.0, 0.7)));
     s.set((tone.cutoff().to(Hz::new(800.0)), tone.q().to(Q::new(2.0))))
         .unwrap();
 
     let tone = s
-        .graph()
+        .graph
         .replace(
             tone,
             Replacement::new(Params(Tone::new(1_000.0, 0.7).without_q())),
@@ -237,7 +237,7 @@ fn settled(s: &mut Session) -> f32 {
 fn gain_target(s: &Session) -> crate::GainTarget {
     let src = s.key::<ForkByClone<Const>>(&"src").unwrap();
     let relay = s.key::<RelayConfig>(&"relay").unwrap();
-    s.graph_ref()
+    s.graph
         .gain_target(OutputPort::new(src, 0), InputPort::new(relay, 0))
         .unwrap()
 }
@@ -302,19 +302,19 @@ fn stereo(rate: SampleRate) -> Session {
 /// ch0 through a limiter, ch1 dry: ch1's source must pre-roll to match.
 /// Returns the limiter's node latency.
 fn skewed(s: &mut Session) -> (tutti_graph::NodeKey, Samples) {
-    let a = s.graph().add(ForkByClone(Const::mono(1.0)));
-    let eff = s.graph().add(limiter());
-    let b = s.graph().add(ForkByClone(Const::mono(1.0)));
-    s.graph()
+    let a = s.graph.add(ForkByClone(Const::mono(1.0)));
+    let eff = s.graph.add(limiter());
+    let b = s.graph.add(ForkByClone(Const::mono(1.0)));
+    s.graph
         .set_sources(InputPort::new(eff, 0), [OutputPort::new(a, 0)])
         .unwrap();
-    s.graph()
+    s.graph
         .set_sources(MainOutput::channel(0), [OutputPort::new(eff, 0)])
         .unwrap();
-    s.graph()
+    s.graph
         .set_sources(MainOutput::channel(1), [OutputPort::new(b, 0)])
         .unwrap();
-    let lat = s.graph_ref().node_latency(eff).unwrap();
+    let lat = s.graph.node_latency(eff).unwrap();
     // Every test built on this graph compares against `lat`; if the limiter
     // ever reported no latency they would all agree on zero and pass while
     // testing nothing.
@@ -334,11 +334,11 @@ fn the_published_figures_are_the_plans_and_nothing_is_spliced_in() {
     let mut s = stereo(SampleRate::SR_44K1);
     let (_, lat) = skewed(&mut s);
     let authored = [
-        s.graph_ref().sources(MainOutput::channel(0)).unwrap(),
-        s.graph_ref().sources(MainOutput::channel(1)).unwrap(),
+        s.graph.sources(MainOutput::channel(0)).unwrap(),
+        s.graph.sources(MainOutput::channel(1)).unwrap(),
     ];
     let _ = s.update();
-    assert!(!s.graph_ref().has_uncommitted_edits(), "committed");
+    assert!(!s.graph.has_uncommitted_edits(), "committed");
 
     assert_eq!(s.latency(), lat, "total latency is the limiter's lookahead");
     assert_eq!(
@@ -353,8 +353,8 @@ fn the_published_figures_are_the_plans_and_nothing_is_spliced_in() {
     );
     assert_eq!(
         [
-            s.graph_ref().sources(MainOutput::channel(0)).unwrap(),
-            s.graph_ref().sources(MainOutput::channel(1)).unwrap()
+            s.graph.sources(MainOutput::channel(0)).unwrap(),
+            s.graph.sources(MainOutput::channel(1)).unwrap()
         ],
         authored,
         "nothing is spliced into the wiring"
@@ -369,18 +369,18 @@ fn the_published_figures_are_the_plans_and_nothing_is_spliced_in() {
 #[test]
 fn a_re_prepare_republishes_the_figures_once_it_resumes() {
     let mut s = stereo(SampleRate::SR_44K1);
-    let a = s.graph().add(ForkByClone(Const::mono(1.0)));
-    let eff = s.graph().add(limiter());
-    s.graph()
+    let a = s.graph.add(ForkByClone(Const::mono(1.0)));
+    let eff = s.graph.add(limiter());
+    s.graph
         .set_sources(InputPort::new(eff, 0), [OutputPort::new(a, 0)])
         .unwrap();
-    s.graph()
+    s.graph
         .set_sources(MainOutput::channel(0), [OutputPort::new(eff, 0)])
         .unwrap();
-    s.graph()
+    s.graph
         .set_sources(MainOutput::channel(1), [OutputPort::new(a, 0)])
         .unwrap();
-    let at_44k = s.graph_ref().node_latency(eff).unwrap();
+    let at_44k = s.graph.node_latency(eff).unwrap();
     let _ = s.update();
     assert_eq!(s.latency(), at_44k);
     let mut out = [0.0f32; 2];
@@ -391,7 +391,7 @@ fn a_re_prepare_republishes_the_figures_once_it_resumes() {
         s.render(&mut InterleavedMut::one_frame(&mut out).unwrap());
         let _ = s.update();
     }
-    let at_48k = s.graph_ref().node_latency(eff).unwrap();
+    let at_48k = s.graph.node_latency(eff).unwrap();
     assert_ne!(at_48k, at_44k, "the lookahead moved in samples");
     assert_eq!(s.latency(), at_48k);
     assert_eq!(
@@ -409,18 +409,18 @@ fn a_re_prepare_republishes_the_figures_once_it_resumes() {
 #[test]
 fn the_published_latency_shrinks_when_the_latency_bearing_node_leaves() {
     let mut s = stereo(SampleRate::SR_48K);
-    let dry = s.graph().add(ForkByClone(Const::mono(1.0)));
-    let src = s.graph().add(ForkByClone(Const::mono(1.0)));
-    let lim = s.graph().add(limiter());
-    s.graph()
+    let dry = s.graph.add(ForkByClone(Const::mono(1.0)));
+    let src = s.graph.add(ForkByClone(Const::mono(1.0)));
+    let lim = s.graph.add(limiter());
+    s.graph
         .set_sources(InputPort::new(lim, 0), [OutputPort::new(src, 0)])
         .unwrap()
         .unfaded();
-    s.graph()
+    s.graph
         .set_sources(MainOutput::channel(0), [OutputPort::new(lim, 0)])
         .unwrap()
         .unfaded();
-    s.graph()
+    s.graph
         .set_sources(MainOutput::channel(1), [OutputPort::new(dry, 0)])
         .unwrap()
         .unfaded();
@@ -504,7 +504,7 @@ fn a_loss_at_a_declared_port_names_the_key_and_one_at_a_keyless_node_is_counted_
     let mut s = session();
     s.patch(NodeDecl::new("loud", ForkByClone(Loud)))
         .expect("patches");
-    let _stray = s.graph().add(ForkByClone(Loud));
+    let _stray = s.graph.add(ForkByClone(Loud));
     let _ = s.update();
     let mut out = [0.0f32];
     s.render(&mut InterleavedMut::one_frame(&mut out).unwrap());
@@ -620,8 +620,8 @@ fn an_update_frees_the_value_of_an_unaddressed_entry_a_block_held() {
     let node = Silent::from(SilentConfig::new());
     let mut block = node.cells.clone();
     let publisher = block.level().publisher().clone();
-    let silent = s.graph().add(node);
-    s.graph()
+    let silent = s.graph.add(node);
+    s.graph
         .set_sources(MainOutput::channel(0), [silent.output(0)])
         .unwrap()
         .unfaded();

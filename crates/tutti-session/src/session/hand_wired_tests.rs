@@ -34,21 +34,21 @@ fn engine_at(rate: f64) -> (LiveSession, ManualStream, NodeKey, NodeKey) {
         .device(tutti_cpal::DeviceSelector::Default)
         .build_device_on(spec_at(rate), driver)
         .expect("builds with no device");
-    let osc = s.graph().add(ForkByClone(Osc::sine(Hz::new(1_000.0))));
-    let lim = s.graph().add(LimiterNode::<f32>::from(
+    let osc = s.graph.add(ForkByClone(Osc::sine(Hz::new(1_000.0))));
+    let lim = s.graph.add(LimiterNode::<f32>::from(
         LimiterConfig::new(ChannelTopology::MONO).controls(LimiterControls {
             threshold: Db::new(0.0),
             ceiling: Db::new(0.0),
             ..LimiterControls::DEFAULT
         }),
     ));
-    s.graph()
+    s.graph
         .set_sources(InputPort::new(lim, 0), [OutputPort::new(osc, 0)])
         .unwrap();
-    s.graph()
+    s.graph
         .set_sources(MainOutput::channel(0), [OutputPort::new(osc, 0)])
         .unwrap();
-    s.graph()
+    s.graph
         .set_sources(MainOutput::channel(1), [OutputPort::new(lim, 0)])
         .unwrap();
     let _ = s.update();
@@ -103,7 +103,7 @@ fn a_restart_at_a_new_rate_re_rates_the_graph_and_everything_on_it() {
         (s.playhead().beat().get() - 1.98).abs() < 1e-9,
         "one second, less the last block the playhead has not reached"
     );
-    let old_latency = s.graph_ref().node_latency(lim).unwrap();
+    let old_latency = s.graph.node_latency(lim).unwrap();
     assert_eq!(s.latency(), old_latency, "the 44.1 kHz figure is published");
 
     let (driver, new) = ManualStreamDriver::new();
@@ -113,7 +113,7 @@ fn a_restart_at_a_new_rate_re_rates_the_graph_and_everything_on_it() {
     assert_eq!(s.sample_rate(), SampleRate::of(NEW), "the transport's rate");
     // Before the first block: the re-prepare finished inside the hook, and
     // the figures a disk source pre-rolls by are the new rate's.
-    let new_latency = s.graph_ref().node_latency(lim).unwrap();
+    let new_latency = s.graph.node_latency(lim).unwrap();
     assert_ne!(new_latency, old_latency, "the lookahead moved in samples");
     assert_eq!(
         s.latency(),
@@ -164,7 +164,7 @@ fn a_restart_at_a_new_rate_re_rates_the_graph_and_everything_on_it() {
         period(&after[4_800..])
     );
 
-    let new_latency = s.graph_ref().node_latency(lim).unwrap();
+    let new_latency = s.graph.node_latency(lim).unwrap();
     assert_ne!(new_latency, old_latency, "the lookahead moved in samples");
     assert_eq!(s.latency(), new_latency);
     assert_eq!(
@@ -183,11 +183,11 @@ fn a_restart_at_a_new_rate_re_rates_the_graph_and_everything_on_it() {
 #[test]
 fn a_restart_after_a_failed_hook_recovers_on_the_old_device() {
     let (mut s, old, osc, lim) = engine();
-    let loop_back = s.graph().add(ForkByClone(Through::mono()));
-    s.graph()
+    let loop_back = s.graph.add(ForkByClone(Through::mono()));
+    s.graph
         .set_sources(InputPort::new(loop_back, 0), [OutputPort::new(lim, 0)])
         .unwrap();
-    s.graph()
+    s.graph
         .set_sources(InputPort::new(lim, 0), [OutputPort::new(loop_back, 0)])
         .unwrap();
     let (driver, new) = ManualStreamDriver::new();
@@ -198,7 +198,7 @@ fn a_restart_after_a_failed_hook_recovers_on_the_old_device() {
     assert_eq!(s.device().spec().sample_rate, SampleRate::of(OLD));
 
     // The declared wiring writes the limiter's input back.
-    s.graph()
+    s.graph
         .set_sources(InputPort::new(lim, 0), [OutputPort::new(osc, 0)])
         .unwrap();
     s.remove(loop_back).unwrap();
@@ -224,11 +224,11 @@ fn a_restart_the_hook_refuses_leaves_the_device_placement_as_it_was() {
     let (mut s, _old, _osc, lim) = engine();
     let before = s.output_device().expect("an engine renders it");
     assert_eq!(before.placement, Placement::Default);
-    let loop_back = s.graph().add(ForkByClone(Through::mono()));
-    s.graph()
+    let loop_back = s.graph.add(ForkByClone(Through::mono()));
+    s.graph
         .set_sources(InputPort::new(loop_back, 0), [OutputPort::new(lim, 0)])
         .unwrap();
-    s.graph()
+    s.graph
         .set_sources(InputPort::new(lim, 0), [OutputPort::new(loop_back, 0)])
         .unwrap();
     let (driver, _new) = ManualStreamDriver::new();
@@ -241,7 +241,7 @@ fn a_restart_the_hook_refuses_leaves_the_device_placement_as_it_was() {
     .expect_err("the graph no longer compiles");
     assert_eq!(s.output_device(), Some(before), "still the stereo device");
     assert_eq!(
-        s.graph_ref().outputs(),
+        s.graph.outputs(),
         2,
         "and the main output was not widened for the refused device"
     );
@@ -262,7 +262,7 @@ fn a_rerate_keeps_the_published_compensation_in_step_with_the_plan() {
     let _ = s.update();
 
     let in_step = |s: &LiveSession, what: &str| -> Samples {
-        let lim = s.graph_ref().node_latency(lim).unwrap();
+        let lim = s.graph.node_latency(lim).unwrap();
         assert_eq!(s.latency(), lim, "{what}: the plan compensates the limiter");
         assert_eq!(
             s.compensation().to_vec().first().copied(),
@@ -323,23 +323,23 @@ fn a_graph_that_no_longer_compiles_fails_the_switch_and_the_timer_runs_again() {
     let mut s = system();
     s.play().expect("room");
     let osc = s
-        .graph()
+        .graph
         .add(ForkByClone(tutti_nodes::testing::Const::mono(0.1)));
-    let lim = s.graph().add(ForkByClone(Through::mono()));
-    s.graph()
+    let lim = s.graph.add(ForkByClone(Through::mono()));
+    s.graph
         .set_sources(InputPort::new(lim, 0), [OutputPort::new(osc, 0)])
         .unwrap();
-    s.graph()
+    s.graph
         .set_sources(MainOutput::channel(0), [OutputPort::new(lim, 0)])
         .unwrap();
     let _ = s.update();
     let before = wait_past(&mut s, 0);
     // An edit not yet committed feeds the node from a node it feeds.
-    let loop_back = s.graph().add(ForkByClone(Through::mono()));
-    s.graph()
+    let loop_back = s.graph.add(ForkByClone(Through::mono()));
+    s.graph
         .set_sources(InputPort::new(loop_back, 0), [OutputPort::new(lim, 0)])
         .unwrap();
-    s.graph()
+    s.graph
         .set_sources(InputPort::new(lim, 0), [OutputPort::new(loop_back, 0)])
         .unwrap();
     let (driver, stream) = ManualStreamDriver::new();

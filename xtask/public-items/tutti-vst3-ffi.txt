@@ -27,6 +27,7 @@ enum plugin::BusDirection
 enum plugin::MediaType
 enum types::audio::ProcessMode
 enum types::audio::SampleWidth
+enum types::events::EventKind
 enum types::events::Payload
 enum types::info::BusType
 enum types::info::KeyswitchKind

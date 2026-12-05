@@ -5,7 +5,7 @@
 //! key left out is removed.
 
 use tutti_buffers::ChannelLayout;
-use tutti_graph::{Cx, Fade, Io, Node, Prepare, Shape, Status, declare_params};
+use tutti_graph::{Cx, Fade, Io, Node, Params, Prepare, Shape, Status, declare_params};
 use tutti_rt::AtomicWord;
 use tutti_session::{
     ChangedBy, Declarations, Graph, KeyError, NodeDecl, PatchError, ReplaceRefused, Session,
@@ -65,9 +65,12 @@ pub struct Hum {
     cells: HumCells,
 }
 
-declare_params!([] Hum, HumConfig, HumCells {
-    params { Cutoff => cutoff: Hz = Hz::new(1_000.0) }
-});
+#[derive(Clone, Debug, Params)]
+#[params(node = Hum, cells = HumCells)]
+pub struct HumConfig {
+    #[param(Cutoff, default = Hz::new(1_000.0))]
+    cutoff: Hz,
+}
 
 impl From<HumConfig> for Hum {
     fn from(config: HumConfig) -> Self {
