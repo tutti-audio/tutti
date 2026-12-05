@@ -34,8 +34,8 @@ runs:
         echo "list=$pkgs" >> "$GITHUB_OUTPUT"
         # One directory per list and state: a job that runs this action twice
         # must not save the second call's .debs under the first call's key.
-        echo "dir=$HOME/apt-debs-$hash" >> "$GITHUB_OUTPUT"
-        echo "key=apt-debs-$RUNNER_OS-${ImageOS:-na}-${ImageVersion:-na}-$hash" >> "$GITHUB_OUTPUT"
+        echo "dir=$HOME/apt-debs2-$hash" >> "$GITHUB_OUTPUT"
+        echo "key=apt-debs2-$RUNNER_OS-${ImageOS:-na}-${ImageVersion:-na}-$hash" >> "$GITHUB_OUTPUT"
     # Saves on any ref (it is a few MB and must survive); not the Rust caches'
     # main-only rule.
     - name: Restore the .deb cache
@@ -100,8 +100,11 @@ runs:
         DIR: ${{ steps.pkgs.outputs.dir }}
         PKGS: ${{ steps.pkgs.outputs.list }}
       run: |
-        # Local files only: no apt index, no network.
-        sudo dpkg -i "$DIR"/*.deb
+        # One apt transaction over the cached .debs, so apt orders the upgrade of
+        # installed packages they replace (libasound2-data Breaks an older
+        # libasound2t64). Local files only: apt is given no sources, so it reads
+        # no index and fetches nothing.
+        sudo apt-get install -y --no-install-recommends -o Dir::Etc::sourcelist=/dev/null -o Dir::Etc::sourceparts=/dev/null "$DIR"/*.deb
         # The list must be installed now, whatever the cache held: a cache saved
         # without one of them fails here, naming it, not later at a link.
         missing=$(for p in $PKGS; do dpkg -s "$p" >/dev/null 2>&1 || echo "$p"; done)
