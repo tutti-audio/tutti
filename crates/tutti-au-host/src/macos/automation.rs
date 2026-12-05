@@ -301,7 +301,9 @@ mod tests {
             ]
         );
         assert_eq!(stage.ends(), [(7, 25.0), (9, 25.0)]);
-        assert!(drained(&mut stage).is_empty(), "a render schedules once");
+        let mut again = Vec::new();
+        stage.drain(|id, events| again.push((id, events.to_vec())));
+        assert!(again.is_empty(), "a render schedules once");
     }
 
     /// A render the processor did not arm schedules nothing, and a window sees

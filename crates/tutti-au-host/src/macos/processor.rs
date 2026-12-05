@@ -541,6 +541,7 @@ impl AuProcessor {
     /// channel voice events.
     pub fn send_midi(&mut self, events: &[UmpAt]) {
         self.assemble_sysex(events);
+        self.send_sysex_through(usize::MAX);
         let mut rest = events;
         self.send_due(&mut rest, 0, usize::MAX);
     }
