@@ -67,7 +67,7 @@ fn the_unresolved_warning_fires_after_four_seconds_not_n_updates() {
     assert_eq!(s.modulation_problems(), vec![], "the declarations apply");
 
     let sum = s.key::<ForkByClone<Through>>(&"sum").expect("declared");
-    s.graph()
+    s.graph
         .replace(
             sum,
             Replacement::new(ForkByClone(Through::new(ChannelLayout::MONO)))

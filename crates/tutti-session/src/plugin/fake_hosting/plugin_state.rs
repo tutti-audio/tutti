@@ -50,7 +50,7 @@ fn plugin() -> PluginRef {
 fn hosted() -> (Session, Key<AnyPlugin>, FakePlugin) {
     let mut s = session();
     let (handle, fake) = handle();
-    let node = s.graph().add(ForkByClone(Const::mono(0.0)));
+    let node = s.graph.add(ForkByClone(Const::mono(0.0)));
     let key = host(&mut s, node, handle, plugin());
     s.commit();
     (s, key, fake)
@@ -157,7 +157,7 @@ fn a_note_of_a_removed_node_or_a_replaced_plugin_lands_nowhere() {
 
     let restoring = restore(&s, node, saved_of(plugin(), vec![2])).unwrap();
     assert_eq!(block_on(restoring), Ok(()));
-    s.graph().remove(node).unwrap();
+    s.graph.remove(node).unwrap();
     land(&mut s);
     assert!(!s.graph.plugins.contains_key(&node.erase()));
 }
@@ -178,7 +178,7 @@ fn a_call_in_process_is_due_at_the_state_timeout_after_it_was_asked() {
     assert!(before + state <= due && due <= after + state, "{due:?}");
 
     let mut s = session();
-    let node = s.graph().add(ForkByClone(Const::mono(0.0)));
+    let node = s.graph.add(ForkByClone(Const::mono(0.0)));
     let key = host_served(&mut s, node, handle().0, plugin());
     let hosted = s.graph.plugins.get(&key.erase()).unwrap();
     assert!(
@@ -203,7 +203,7 @@ fn hosted_answering() -> (Session, Key<AnyPlugin>, Inert) {
         plugin: None,
         route: Default::default(),
     };
-    let node = s.graph().add(ForkByClone(Const::mono(0.0)));
+    let node = s.graph.add(ForkByClone(Const::mono(0.0)));
     let key = host(&mut s, node, handle_over(backend), plugin());
     s.commit();
     (s, key, cells)

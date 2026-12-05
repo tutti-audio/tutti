@@ -263,8 +263,8 @@ impl InputPort {
 /// The graph's main output: the channels the device or the render reads.
 ///
 /// A value of its own rather than a method of [`Graph`], so naming a channel
-/// borrows nothing: `s.graph().connect(osc.output(0), MainOutput::channel(0))`
-/// is one borrow of the session. As an [`Inlet`] it is the sink of a node's
+/// borrows nothing: connecting `osc.output(0)` to `MainOutput::channel(0)` is
+/// one borrow of the session. As an [`Inlet`] it is the sink of a node's
 /// main bus ([`Graph::connect`] channel by channel onto the outputs) and of a
 /// bus edge (folded to the topology the main output was declared with).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
