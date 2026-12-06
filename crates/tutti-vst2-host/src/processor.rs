@@ -21,13 +21,13 @@ use tutti_buffers::FloatWidth;
 use tutti_buffers::{ByWidth, Float, InputOutput};
 use tutti_plugin_types::{
     ParameterChanges, PluginError, PluginIo, PluginResult, ProcessContext, ProcessOutput,
-    Processor, SampleRate,
+    Processor, SampleRate, Samples,
 };
 use tutti_units::Normalized;
 
 use crate::host::HostState;
 use crate::loaded::{AudioSide, LossesTold};
-use crate::time_info::{advance_time_info, build_vst2_time_info};
+use crate::time_info::build_vst2_time_info;
 use crate::transport_cell::TransportWriter;
 use crate::types::Vst2ProcessContext;
 use vst::MidiIo;
@@ -273,8 +273,9 @@ impl Vst2Processor {
     ///
     /// The block is also cut at each of `ctx`'s transport changes
     /// ([`Pieces`]): the call that starts at a change publishes that change's
-    /// transport, and a call cut only by the maximum publishes the one before
-    /// it advanced by that call's frames.
+    /// transport, and a call cut only by the maximum publishes the piece's
+    /// transport advanced to that call's first frame
+    /// ([`TransportInfo::advanced`]).
     ///
     /// The returned events live in a buffer owned by the Processor and are
     /// replaced on the next call; copy out what you need to keep.
@@ -313,16 +314,15 @@ impl Vst2Processor {
         for piece in Pieces::new(frames, head, ctx.transport_changes) {
             let end = piece.window.start.get() + piece.window.len.get();
             let mut start = piece.window.start.get();
-            // The frames of the sub-piece before this one, `None` at the
-            // piece's first: its transport is the piece's own.
-            let mut before = None;
             while start < end {
                 let len = (end - start).min(self.block_size.max(1));
                 let refused = self.refusals.total();
-                match before {
-                    None => self.update_transport(piece.transport, ctx.sample_rate),
-                    Some(frames) => self.advance_transport(frames, ctx.sample_rate),
-                }
+                // The piece's transport as of this sub-piece's first frame (the
+                // first sub-piece's offset is zero, which is the snapshot itself);
+                // `kVstTransportChanged` does not repeat, the transport bits
+                // being those the plugin was last told.
+                let offset = Samples::new(start - piece.window.start.get());
+                self.update_transport(&piece.transport.advanced(offset), ctx.sample_rate);
                 let staged = self.dispatch_midi(ctx.midi, start, len, num_samples);
                 self.scratch
                     .render_piece(&mut self.render, input, &mut output, start, len);
@@ -332,7 +332,6 @@ impl Vst2Processor {
                     self.refused_midi += staged as u64;
                 }
                 self.midi.drain_from(start);
-                before = Some(len);
                 start += len;
             }
         }
@@ -346,8 +345,9 @@ impl Vst2Processor {
     /// builder:
     /// `kVstTransportChanged` is an *edge*, so the only way to know whether the
     /// transport state moved is to compare against what this plugin was last
-    /// told. `process_planes` calls it for a block's first piece and for each
-    /// piece a transport change starts; a block given no transport reaches it with
+    /// told. `process_planes` calls it once per sub-piece (a piece cut at the
+    /// maximum block size), with the piece's snapshot advanced to the sub-piece's
+    /// first frame; a block given no transport reaches it with
     /// the stopped transport at the origin ([`TransportInfo::new`]) that
     /// `process_planes` stands in, so this function only publishes what it is given.
     ///
@@ -370,15 +370,6 @@ impl Vst2Processor {
             self.host.automation(),
         );
         self.time_info.write(next);
-    }
-
-    /// Advances the published snapshot for the next piece of a split block
-    /// ([`advance_time_info`]).
-    fn advance_transport(&mut self, frames: usize, sample_rate: SampleRate) {
-        if let Some(t) = self.time_info.last() {
-            self.time_info
-                .write(advance_time_info(t, frames, sample_rate));
-        }
     }
 
     fn dispatch_midi(&mut self, midi: &[UmpAt], start: usize, len: usize, total: usize) -> usize {
