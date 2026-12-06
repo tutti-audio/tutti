@@ -33,6 +33,7 @@ use crate::graph::{ReplaceRefused, Split};
 use crate::patch::{
     Built, Declarations, Declared, Fading, IntoPatch, KeyError, PatchFloat, Sealed,
 };
+use crate::single_use::SingleUse;
 use crate::value::Redeclared;
 use crate::{
     AppKey, Clock, DeviceEvent, Error, Graph, Key, Result, Session, SessionEvent, SessionFloat,
@@ -441,7 +442,7 @@ impl<K: crate::AppKey, F: crate::SessionFloat> Session<K, crate::DeviceClock<F>>
 /// capture, and a patch that declares the key again with it keeps the node. The
 /// first patch that adds it takes the ring into a node; a patch that would
 /// take it a second time is refused
-/// ([`PatchError::SpentCapture`](crate::PatchError::SpentCapture)). A capture
+/// ([`PatchError::Spent`](crate::PatchError::Spent)). A capture
 /// is opened at the graph's rate, and a restart reopens only the declared
 /// ones: one no patch declared before a restart onto another rate is refused
 /// ([`PatchError::CaptureRate`](crate::PatchError::CaptureRate)) and opened
@@ -468,19 +469,20 @@ impl<F: PatchFloat> std::fmt::Debug for Capture<F> {
 }
 
 impl<F: PatchFloat> Capture<F> {
-    /// Whether a node took the ring already.
-    pub(crate) fn is_spent(&self) -> bool {
-        self.shared.slot.lock().split.is_none()
-    }
-
     /// The rate its ring is filled at, which a restart onto another rate
     /// leaves behind until the capture is declared and reopened.
     pub(crate) fn rate(&self) -> SampleRate {
         self.shared.rate
     }
+}
 
-    /// Whether `other` is this capture.
-    pub(crate) fn is(&self, other: &Self) -> bool {
+impl<F: PatchFloat> SingleUse for Capture<F> {
+    /// Whether a node took the ring already.
+    fn is_spent(&self) -> bool {
+        self.shared.slot.lock().split.is_none()
+    }
+
+    fn is(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.shared, &other.shared)
     }
 }

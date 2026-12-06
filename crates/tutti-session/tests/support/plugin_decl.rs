@@ -18,7 +18,7 @@ use tutti_plugin_types::{PluginId, PluginRef};
 use tutti_session::{
     Declarations, End, Graph, KeyError, LoadedPlugin, MainOutput, Mention, ModulatorDecl, NodeDecl,
     PatchError, Peer as _, PluginDecl, PluginPatchError, Presence, Resource as _, Section, Session,
-    WireStart as _,
+    SwapPluginError, WireStart as _,
 };
 use tutti_units::{Bipolar, Normalized, ParamId, Samples};
 
@@ -41,6 +41,7 @@ macro_rules! cases {
             declaring_another_plugin_swaps_the_node,
             one_plugin_under_two_keys_is_refused_and_not_taken,
             a_removed_plugin_is_spent,
+            a_swap_to_a_plugin_a_node_took_hands_it_back,
             a_parameter_the_plugin_does_not_list_is_refused,
             a_read_only_parameter_is_refused,
             a_patch_refused_elsewhere_leaves_the_plugin_for_the_next,
@@ -225,10 +226,10 @@ pub(crate) fn one_plugin_under_two_keys_is_refused_and_not_taken(hosting: Hostin
 
     assert_eq!(
         refused,
-        PatchError::Plugin(PluginPatchError::DeclaredTwice {
+        PatchError::DeclaredTwice {
             first: "a",
             second: "b"
-        })
+        }
     );
     assert_eq!(rig.hosted(), 0);
     assert!(matches!(loaded.instance().presence(), Presence::Live));
@@ -253,12 +254,33 @@ pub(crate) fn a_removed_plugin_is_spent(hosting: Hosting) {
         .patch(PluginDecl::new("fx", loaded))
         .unwrap_err();
 
-    assert_eq!(
-        refused,
-        PatchError::Plugin(PluginPatchError::Spent { key: "fx" })
-    );
-    assert!(refused.to_string().contains("load the plugin again"));
+    assert_eq!(refused, PatchError::Spent("fx"));
+    assert!(refused.to_string().contains("load it again"));
     assert_eq!(rig.hosted(), 0);
+}
+
+/// **A swap to a plugin another node took is refused and hands the plugin back**:
+/// the error carries the same plugin, and the node keeps its own.
+pub(crate) fn a_swap_to_a_plugin_a_node_took_hands_it_back(hosting: Hosting) {
+    let mut rig = Rig::new(hosting);
+    let (own, taken) = (rig.load(), rig.load());
+    rig.session
+        .patch((
+            PluginDecl::new("fx", own.clone()),
+            PluginDecl::new("other", taken.clone()),
+        ))
+        .unwrap();
+    let node = rig.session.plugin_key(&"fx").unwrap();
+
+    let refused = rig
+        .session
+        .swap_plugin(node, taken.clone(), tutti_fixtures::main_thread());
+
+    let Err(SwapPluginError::Spent(back)) = refused else {
+        panic!("a taken plugin is refused as spent: {refused:?}");
+    };
+    assert_eq!(back.instance().id(), taken.instance().id());
+    assert!(matches!(own.instance().presence(), Presence::Live));
 }
 
 /// **A declared parameter the plugin does not list is refused at the patch**,
