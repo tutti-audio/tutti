@@ -21,30 +21,16 @@ use crate::patch::{
     Body, Declaration, Declarations, HoldsPlugin, IntoPatch, ModDecls, PluginHeld,
     Sealed as PatchSealed,
 };
+use crate::single_use::SingleUse;
 use crate::{AnyAssign, AnyPlugin, AppKey, Clock, Graph, Key, KeyError, Session};
 
-/// Why a [`PluginDecl`](crate::PluginDecl) refuses a patch. Nothing is changed,
-/// and the plugin is not taken: it is declared again by a patch that is clean.
+/// Why a [`PluginDecl`](crate::PluginDecl) refuses a patch, besides the
+/// [`PatchError::Spent`] and [`PatchError::DeclaredTwice`] every single-use handle
+/// shares. Nothing is changed, and the plugin is not taken: it is declared again
+/// by a patch that is clean.
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
 #[non_exhaustive]
 pub enum PluginPatchError<K> {
-    /// One loaded plugin is declared under two keys in one patch.
-    #[error("one plugin is declared under both {first:?} and {second:?}")]
-    DeclaredTwice {
-        /// The key declared first.
-        first: K,
-        /// The key declared again with the same plugin.
-        second: K,
-    },
-    /// A node took the plugin already, or its node was removed: a plugin is in
-    /// one node for as long as it is open.
-    #[error(
-        "the plugin declared under {key:?} is spent, or its node is gone; load the plugin again"
-    )]
-    Spent {
-        /// The key the plugin is declared under.
-        key: K,
-    },
     /// The plugin is lost: its server died before it had a node.
     #[error("the plugin declared under {key:?} is lost")]
     Lost {
@@ -219,8 +205,7 @@ impl<K: AppKey, C: Clock> Session<K, C> {
     }
 
     /// Refuses what the declared plugins cannot be made of, with nothing taken:
-    /// one plugin under two keys, a plugin a node took or whose node is gone, a
-    /// plugin that is lost or another session's, and a declared parameter the
+    /// a plugin that is lost or another session's, and a declared parameter the
     /// plugin does not list or lists read-only. A parameter list that has not
     /// been read is not checked here: the commit counts what it cannot write.
     pub(super) fn check_plugins(
@@ -228,19 +213,11 @@ impl<K: AppKey, C: Clock> Session<K, C> {
         nodes: &[(K, Declaration<Graph<C::Float>>, Kind)],
         mods: &ModDecls<K>,
     ) -> Result<(), PatchError<K>> {
-        let mut seen: Vec<(&PluginHeld, &K)> = Vec::new();
         for (key, declaration, kind) in nodes {
             let Body::Plugin(held) = &declaration.body else {
                 continue;
             };
             let held = held.held();
-            if let Some((_, first)) = seen.iter().find(|(known, _)| known.is_plugin_of(held)) {
-                return Err(PatchError::Plugin(PluginPatchError::DeclaredTwice {
-                    first: (*first).clone(),
-                    second: key.clone(),
-                }));
-            }
-            seen.push((held, key));
             let listed = match kind {
                 // The node stays: its record's list is the plugin's now.
                 Kind::Values => self.declared.nodes.get(key).and_then(|stored| {
@@ -251,10 +228,6 @@ impl<K: AppKey, C: Clock> Session<K, C> {
                         .then(|| hosted.mirror.descriptors().to_vec())
                 }),
                 Kind::Add | Kind::Readd | Kind::Swap => {
-                    let spent = || PatchError::Plugin(PluginPatchError::Spent { key: key.clone() });
-                    if held.loaded.is_spent() {
-                        return Err(spent());
-                    }
                     if held.loaded.is_of_another(Cut::of(self)) {
                         return Err(PatchError::Plugin(PluginPatchError::Stale {
                             key: key.clone(),

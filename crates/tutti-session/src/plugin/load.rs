@@ -44,6 +44,7 @@ use crate::apply::Cut;
 use crate::graph::{OnShape, SwapRefused};
 use crate::loaded::{Stamp, caught};
 use crate::peer::sealed;
+use crate::single_use::SingleUse;
 use crate::{GiveUp, Key, LoadError, NoSuchNode, Peer, Presence};
 use crate::{OtherPeer, PeerResourceId, ReplaceRefused, Resource, Saved, SavedPeer, Session};
 
@@ -446,7 +447,7 @@ impl Peer for PluginInstance {
 /// A plugin is in one node, and its identity is its [`PluginInstance`]: a clone
 /// is the same plugin, and the node it enters is the first one to take it. Taking
 /// it spends it: a clone declared after that is refused by name
-/// ([`PluginPatchError::Spent`](crate::PluginPatchError::Spent)),
+/// ([`PatchError::Spent`](crate::PatchError::Spent)),
 /// and a plugin whose node was removed is loaded again.
 ///
 /// It is `Send`: a session on any thread takes it, whichever thread opened it.
@@ -533,22 +534,12 @@ impl LoadedPlugin {
         Some((*install, self.instance()))
     }
 
-    /// Whether a node took the plugin.
-    pub(crate) fn is_spent(&self) -> bool {
-        self.owners.instance.shared.install.lock().is_none()
-    }
-
     /// The plugin's parameters as the load read them, when that read landed and
     /// no node has taken the plugin yet.
     pub(crate) fn listed(&self) -> Option<Vec<tutti_plugin_types::ParameterInfo>> {
         let slot = self.owners.instance.shared.install.lock();
         let values = &slot.as_ref()?.mirror.as_ref()?.values;
         values.is_ready().then(|| values.descriptors().to_vec())
-    }
-
-    /// Whether `other` is this plugin: the same instance.
-    pub(crate) fn is(&self, other: &Self) -> bool {
-        self.owners.instance.id() == other.owners.instance.id()
     }
 
     /// The instance's standing.
@@ -591,6 +582,17 @@ impl LoadedPlugin {
     /// Whether another session loaded it.
     pub(crate) fn is_of_another(&self, cut: Cut) -> bool {
         self.cut != cut
+    }
+}
+
+impl SingleUse for LoadedPlugin {
+    /// Whether a node took the plugin.
+    fn is_spent(&self) -> bool {
+        self.owners.instance.shared.install.lock().is_none()
+    }
+
+    fn is(&self, other: &Self) -> bool {
+        self.owners.instance.id() == other.owners.instance.id()
     }
 }
 

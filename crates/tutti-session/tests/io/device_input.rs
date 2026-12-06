@@ -488,7 +488,13 @@ fn a_capture_declared_under_two_keys_is_refused_and_changes_nothing() {
         InputDecl::new("a", capture.clone()),
         InputDecl::new("b", capture),
     ));
-    assert_eq!(refused.map(drop), Err(PatchError::SpentCapture("b")));
+    assert_eq!(
+        refused.map(drop),
+        Err(PatchError::DeclaredTwice {
+            first: "a",
+            second: "b"
+        })
+    );
     assert!(matches!(
         session.input(&"a"),
         Err(KeyError::Undeclared("a"))
@@ -540,7 +546,7 @@ fn a_capture_whose_key_was_removed_cannot_be_declared_again() {
         .patch(Vec::<InputDecl<&'static str>>::new())
         .expect("a patch without the input removes it");
     let again = session.patch(InputDecl::new("in", capture));
-    assert_eq!(again.map(drop), Err(PatchError::SpentCapture("in")));
+    assert_eq!(again.map(drop), Err(PatchError::Spent("in")));
     let fresh = session.open_input(InputConfig::default()).expect("opens");
     session
         .patch(InputDecl::new("in", fresh))

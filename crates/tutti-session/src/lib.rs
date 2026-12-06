@@ -171,6 +171,8 @@ mod sampler;
 mod session;
 #[cfg(all(feature = "analyze", feature = "sampler"))]
 mod signal_windows;
+#[cfg(any(feature = "capture", feature = "plugin"))]
+mod single_use;
 #[cfg(feature = "device")]
 mod switch;
 #[cfg(feature = "capture")]
