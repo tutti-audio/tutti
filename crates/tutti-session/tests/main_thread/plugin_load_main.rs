@@ -224,7 +224,7 @@ fn a_node_keeps_an_in_process_plugin_open_after_its_handle_drops() {
 }
 
 /// **A session on another thread adds an in-process plugin**: binding the
-/// plugin to a graph node is not main-thread work, so `add_plugin` takes no
+/// plugin to a graph node is not main-thread work, so a `PluginDecl` patch takes no
 /// main marker.
 fn a_session_on_another_thread_adds_an_in_process_plugin() {
     probe().thread_reset();
