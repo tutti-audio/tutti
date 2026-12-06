@@ -5,7 +5,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use super::listener::Listener;
+use super::listener::{Listener, channel_voice};
 
 use tutti_fixtures::main_thread;
 use tutti_fixtures::midi::{device_identity, note_on};
@@ -99,7 +99,7 @@ fn what_a_virtual_endpoint_sends_reaches_a_session_input_in_order() {
     for ump in &sent {
         endpoint.send(*ump).expect("sends");
     }
-    assert_eq!(graph.hear(sent.len(), PATIENCE), sent);
+    assert_eq!(channel_voice(&graph.hear(sent.len(), PATIENCE)), sent);
 }
 
 /// What a session output sends to a virtual endpoint arrives at the
@@ -132,9 +132,7 @@ fn what_a_session_output_sends_reaches_a_virtual_endpoint_in_order() {
         assert_eq!(out.queue(&[(Offset::ZERO, *ump)]).packets(), 1);
     }
     // The service may deliver messages of its own to the endpoint: only the notes sent count.
-    let heard = graph.hear(sent.len(), PATIENCE);
-    let heard: Vec<Ump> = heard.into_iter().filter(|ump| sent.contains(ump)).collect();
-    assert_eq!(heard, sent);
+    assert_eq!(channel_voice(&graph.hear(sent.len(), PATIENCE)), sent);
     assert!(endpoint.is_alive());
 }
 

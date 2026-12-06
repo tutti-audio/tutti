@@ -126,17 +126,24 @@ impl Listener {
         }
     }
 
-    /// Plays until `count` events have arrived or `patience` has passed, then
-    /// for [`SETTLE`] more, so that an event beyond `count` is heard too, and
-    /// returns what arrived. The wait is for the events, not a span guessed to
-    /// be long enough for a loaded machine.
+    /// Plays until `count` channel-voice messages have arrived or `patience`
+    /// has passed, then for [`SETTLE`] more, so that one beyond `count` is heard
+    /// too, and returns everything that arrived. Stream and Utility messages an
+    /// endpoint emits of its own do not count toward `count`. The wait is for the
+    /// notes, not a span guessed to be long enough for a loaded machine.
     pub(crate) fn hear(&mut self, count: usize, patience: Duration) -> Vec<Ump> {
         let end = Instant::now() + patience;
-        while self.rig.seen.lock().unwrap().len() < count && Instant::now() < end {
+        while self.channel_voice_seen() < count && Instant::now() < end {
             self.play();
             Self::pace();
         }
         self.listen(SETTLE)
+    }
+
+    fn channel_voice_seen(&self) -> usize {
+        let seen = self.rig.seen.lock().unwrap();
+        let heard: Vec<Ump> = seen.iter().map(|&(_, _, ump)| ump).collect();
+        channel_voice(&heard).len()
     }
 
     /// Plays until `probe`, which the caller sends into the wire, is heard, then
