@@ -149,9 +149,10 @@ pub fn derive_opaque_debug(input: TokenStream) -> TokenStream {
 /// Writes a range-checked type's `new`, const `of`, `get`, `TryFrom<Raw>`, `From<Self> for Raw`
 /// and refused-raw error, and `tutti_units::Quantity` over an `f64` raw.
 ///
-/// It is written on a tuple struct `Name(Raw)` with one private field and no generics, which
-/// derives `Clone, Copy, Debug, PartialEq` itself (and `Eq`, `Hash`, `PartialOrd` and serde
-/// where it wants them). `#[ranged(error = Err, what = "..", valid = |raw| expr)]` names the
+/// It is written on a tuple struct `Name(Raw)` with one private field and no generics. The
+/// type's own traits are the user's derives beside it: `Clone, Copy, Debug, PartialEq` are
+/// required by the code written (and `Eq`, `Hash`, `PartialOrd` and serde where it wants
+/// them); the derive adds them to the error struct only. `#[ranged(error = Err, what = "..", valid = |raw| expr)]` names the
 /// error struct `Err(pub Raw)` (`Eq` exactly when the raw is a primitive integer), the
 /// range's words (`"within 1..=8"`: the error reads "`9` is not within 1..=8") and the
 /// predicate, a `const` expression over the raw named by the closure's parameter, which a
