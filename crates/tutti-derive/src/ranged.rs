@@ -198,6 +198,13 @@ pub(crate) fn expand(input: TokenStream2) -> syn::Result<TokenStream2> {
             let Some((_, bits)) = integer else {
                 return Err(refusal(raw, ty, "`bits` needs an integer raw"));
             };
+            if name.as_deref().is_some_and(|n| n.starts_with('i')) {
+                return Err(refusal(
+                    raw,
+                    ty,
+                    "`bits` needs an unsigned raw: a signed one has no low-bits range",
+                ));
+            }
             let w: u32 = width.base10_parse()?;
             if w == 0 || w >= *bits {
                 return Err(refusal(

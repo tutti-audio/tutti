@@ -150,15 +150,15 @@ pub fn derive_opaque_debug(input: TokenStream) -> TokenStream {
 /// and refused-raw error, and `tutti_units::Quantity` over an `f64` raw.
 ///
 /// It is written on a tuple struct `Name(Raw)` with one private field and no generics. The
-/// type's own traits are the user's derives beside it: `Clone, Copy, Debug, PartialEq` are
-/// required by the code written (and `Eq`, `Hash`, `PartialOrd` and serde where it wants
-/// them); the derive adds them to the error struct only. `#[ranged(error = Err, what = "..", valid = |raw| expr)]` names the
+/// type derives `Clone`, `Copy`, `Debug` and `PartialEq` beside `Ranged` (the code written
+/// needs them), and `Eq`, `Hash`, `PartialOrd` and serde where it wants them; the derive
+/// adds its traits to the error struct only. `#[ranged(error = Err, what = "..", valid = |raw| expr)]` names the
 /// error struct `Err(pub Raw)` (`Eq` exactly when the raw is a primitive integer), the
 /// range's words (`"within 1..=8"`: the error reads "`9` is not within 1..=8") and the
 /// predicate, a `const` expression over the raw named by the closure's parameter, which a
 /// NaN or an infinity must fail. `#[ranged(error = Err, bits = W)]` is the range
-/// `0..=(1 << W) - 1` of an integer raw: it adds `pub const MAX` and `pub const fn masked`,
-/// and a `W` as wide as the integer does not compile. `no_quantity` omits the `Quantity`
+/// `0..=(1 << W) - 1` of an unsigned integer raw: it adds `pub const MAX` and `pub const fn masked`,
+/// and a signed raw or a `W` as wide as the integer does not compile. `no_quantity` omits the `Quantity`
 /// impl of an `f64` raw that is already one (a `Unit`) or is none.
 ///
 /// The code it writes names `::core`, `::thiserror` and the units crate (spelled once, in

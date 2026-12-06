@@ -12,7 +12,7 @@
 //! **The root is the API.** Every name is exported there, so `tutti_units::Bpm`
 //! and `tutti_units::Samples` resolve directly; the modules are private.
 //! [`Ranged`] is the derive any crate writes a range-checked type of its own with;
-//! [`ranged!`] is the macro it replaces, going once every crate has moved.
+//! [`ranged!`] is the macro the crates not yet on the derive write their types with.
 //!
 //! ## What this crate does not own
 //!
@@ -95,17 +95,17 @@
 // The macro stays crate-private rather than `#[macro_export]`ed: a name as
 // generic as `unit!` would sit permanently at the root of a published crate,
 // un-renameable and un-feature-gateable.
-// The derive writes `::tutti_units::Quantity`; this crate's own types derive it too.
-extern crate self as tutti_units;
-
 #[macro_use]
 mod units;
 
-// `ranged!` is `#[macro_export]`ed, used as `tutti_units::ranged!`; it goes once every crate
-// writes its range-checked types with `#[derive(Ranged)]`.
+// The derive writes `::tutti_units::Quantity`; this crate's own types derive it too.
+extern crate self as tutti_units;
+
 mod maths;
 mod normalized;
 mod param_range;
+// `ranged!` is `#[macro_export]`ed, used as `tutti_units::ranged!`: the macro the crates not
+// yet on `#[derive(Ranged)]` write their range-checked types with.
 mod ranged;
 mod real;
 
@@ -138,6 +138,9 @@ pub use text::{Text, TextError};
 /// `cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize), serde(try_from =
 /// "Raw", into = "Raw"))` itself, so a document cannot hold a refused raw. Test every type
 /// with `tutti_fixtures::check_range_contract`.
+///
+/// The type derives `Clone`, `Copy`, `Debug` and `PartialEq` beside `Ranged` (the code
+/// written needs them), as the examples show.
 ///
 /// `#[ranged(error = Err, what = "..", valid = |raw| expr)]` names the error struct, the
 /// range's words and the predicate, a `const` expression over the raw that a NaN or an
@@ -174,7 +177,7 @@ pub use text::{Text, TextError};
 /// eq::<NotAFloor>();
 /// ```
 ///
-/// `bits = W` in place of `what` and `valid` is the range `0..=(1 << W) - 1` of an integer
+/// `bits = W` in place of `what` and `valid` is the range `0..=(1 << W) - 1` of an unsigned integer
 /// raw. It adds `pub const MAX` and `pub const fn masked(raw)`, which keeps the low `W` bits
 /// of a raw the wire has just framed, and its error derives `Eq`.
 ///
@@ -192,7 +195,7 @@ pub use text::{Text, TextError};
 /// assert_eq!(Five::try_from(32), Err(FiveOutOfRange(32)));
 /// ```
 ///
-/// A width as wide as the integer does not compile:
+/// The raw is unsigned and a width as wide as the integer does not compile:
 ///
 /// ```compile_fail
 /// use tutti_units::Ranged;
@@ -201,6 +204,17 @@ pub use text::{Text, TextError};
 /// #[derive(Clone, Copy, Debug, PartialEq, Ranged)]
 /// #[ranged(error = FooOutOfRange, bits = 8)]
 /// pub struct Foo(u8);
+/// ```
+///
+/// A signed raw has no low-bits range and does not compile:
+///
+/// ```compile_fail
+/// use tutti_units::Ranged;
+///
+/// /// A signed field.
+/// #[derive(Clone, Copy, Debug, PartialEq, Ranged)]
+/// #[ranged(error = SignedOutOfRange, bits = 5)]
+/// pub struct Signed(i8);
 /// ```
 ///
 /// A type that is already a [`Quantity`] through [`Unit`] adds `no_quantity` to its

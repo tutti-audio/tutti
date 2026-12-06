@@ -671,7 +671,7 @@ impl BeatDuration {
 /// ```
 #[repr(transparent)]
 #[derive(PartialOrd, Clone, Copy, Debug, PartialEq, Ranged)]
-#[ranged(error = FramesPerBeatOutOfRange, what = "finite and above zero", valid = |raw| raw > 0.0 && raw <= f64::MAX, no_quantity)]
+#[ranged(error = FramesPerBeatOutOfRange, what = "finite and above zero", valid = |raw| raw > 0.0 && raw <= f64::MAX)]
 pub struct FramesPerBeat(f64);
 // NOT `Additive` or `Scalable`: a rate between two measures composes only by
 // converting through them, which `frames_in` and `beats_over` name.

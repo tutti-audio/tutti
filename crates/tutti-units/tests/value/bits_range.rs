@@ -1,4 +1,4 @@
-//! A `ranged!` type declared `bits $width` keeps the range-checked contract
+//! A `#[derive(Ranged)]` type declared `bits = W` keeps the range-checked contract
 //! over `0..=(1 << width) - 1`, and adds `MAX` and `masked`.
 
 use tutti_fixtures::{RangeContract, check_range_contract};

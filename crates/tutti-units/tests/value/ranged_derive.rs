@@ -64,3 +64,13 @@ fn try_from_carries_the_refused_raw() {
 fn an_f64_raw_is_a_quantity_reading_its_raw() {
     assert_eq!(Closed::of(1.5).value(), 1.5);
 }
+
+/// A non-`Unit` `f64` raw gets its `Quantity` from the derive, and a `no_quantity` type is a
+/// `Unit`, so it already has the blanket one and the two cannot overlap.
+#[test]
+fn quantity_is_written_for_a_non_unit_and_a_no_quantity_type_is_a_unit() {
+    fn quantity<Q: Quantity>(_: Q) {}
+    fn unit<U: tutti_units::Unit>(_: U) {}
+    quantity(tutti_units::FramesPerBeat::new(24_000.0).expect("in range"));
+    unit(tutti_units::Normalized::new(0.5).expect("in range"));
+}

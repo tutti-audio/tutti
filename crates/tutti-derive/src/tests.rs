@@ -457,6 +457,13 @@ fn a_ranged_derive_refuses_what_it_cannot_write_naming_the_type() {
         ),
         (
             quote!(
+                #[ranged(error = E, bits = 3)]
+                struct T(i16);
+            ),
+            "unsigned raw",
+        ),
+        (
+            quote!(
                 #[ranged(error = E, bits = 3, bits = 4)]
                 struct T(u8);
             ),
