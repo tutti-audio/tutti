@@ -1,9 +1,8 @@
 //! A loopback through the platform's target endpoints (`target`).
 //!
 //! Sends UMP out through the target's output and reads it back through its input,
-//! checking the message survives the round trip. Every
-//! channel-voice message heard is compared with what was sent, so a duplicated or foreign note
-//! fails.
+//! checking the message survives the round trip. The target is a loopback the whole
+//! machine shares, so the tests assert on the events of their own [`Marker`] only.
 //!
 //! **Linux** loops over the kernel's `Midi Through` port, not VirMIDI: a virmidi port does
 //! not echo (writing to it feeds the raw-MIDI device, not that port's own subscribers).
@@ -17,7 +16,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use tutti_platform::Instant;
 
-use super::listener::{Listener, channel_voice};
+use super::listener::Listener;
 use super::target::{input, output};
 
 use tutti_fixtures::midi::{note_off, note_on};
@@ -97,24 +96,20 @@ impl Marker {
         }
     }
 
-    /// The channel-voice messages of `events` as (channel, is_on, note), in order; a
-    /// channel-voice message that is no note is `None`, so it fails a comparison.
-    fn mine(events: &[Ump]) -> Vec<Option<(MidiChannel, bool, u8)>> {
-        channel_voice(events)
+    /// The notes of `events` that this process sent, as (is_on, note).
+    fn mine(&self, events: &[Ump]) -> Vec<(bool, u8)> {
+        events
             .iter()
-            .map(|ev| match ev.note_key_event()? {
-                NoteKeyEvent::On(k) => Some((k.address().channel, true, k.note().get())),
-                NoteKeyEvent::Off(k) => Some((k.address().channel, false, k.note().get())),
+            .filter_map(|ev| match ev.note_key_event()? {
+                NoteKeyEvent::On(k) => Some((true, k)),
+                NoteKeyEvent::Off(k) => Some((false, k)),
                 NoteKeyEvent::Sustain { .. } => None,
             })
-            .collect()
-    }
-
-    /// What this process expects to hear for `notes` of (is_on, note).
-    fn expect(&self, notes: &[(bool, u8)]) -> Vec<Option<(MidiChannel, bool, u8)>> {
-        notes
-            .iter()
-            .map(|&(on, n)| Some((self.channel, on, n)))
+            .filter(|(_, k)| {
+                let note = k.note().get();
+                k.address().channel == self.channel && (self.base..self.base + 10).contains(&note)
+            })
+            .map(|(on, k)| (on, k.note().get()))
             .collect()
     }
 }
@@ -126,25 +121,27 @@ const PATIENCE: Duration = Duration::from_secs(30);
 const QUIET: Duration = Duration::from_millis(100);
 
 impl Marker {
-    /// Plays until as many channel-voice messages arrived as `expected`, failing
-    /// after [`PATIENCE`], then drains [`QUIET`] more so a duplicate is heard
-    /// too, and asserts the channel-voice messages heard are exactly `expected`.
-    fn hear(&self, graph: &mut Listener, expected: &[(bool, u8)], what: &str) {
+    /// Plays until `expected` is what `mine` holds of the arrivals, failing
+    /// with what was heard after [`PATIENCE`], then drains [`QUIET`] more so a
+    /// duplicate is heard too. Returns everything heard.
+    fn hear(&self, graph: &mut Listener, expected: &[(bool, u8)]) -> Vec<Ump> {
         let end = Instant::now() + PATIENCE;
         let mut heard = Vec::new();
-        while channel_voice(&heard).len() < expected.len() {
+        while self.mine(&heard).len() < expected.len() {
             assert!(
                 Instant::now() < end,
                 "{expected:?} never came back; heard {:?}",
-                Self::mine(&heard)
+                self.mine(&heard)
             );
             heard.extend(graph.listen(Duration::from_millis(5)));
         }
         heard.extend(graph.listen(QUIET));
-        assert_eq!(Self::mine(&heard), self.expect(expected), "{what}");
+        heard
     }
 }
 
+/// The loopback is machine-wide, so a test running in parallel in another process puts its
+/// notes into the stream too: the test asserts on the events of its own [`Marker`] only.
 #[test]
 fn the_loopback_returns_a_note_on_a_note_off_and_a_burst_of_ten_note_ons() {
     let mut lb = open();
@@ -153,14 +150,16 @@ fn the_loopback_returns_a_note_on_a_note_off_and_a_burst_of_ten_note_ons() {
 
     let on = note_on(m.channel, base, 0x8000);
     assert_eq!(lb.sink.queue(&[(Offset::ZERO, on)]).packets(), 1);
-    m.hear(&mut lb.graph, &[(true, base)], "the note on came back once");
+    let heard = m.hear(&mut lb.graph, &[(true, base)]);
+    assert_eq!(m.mine(&heard), [(true, base)], "the note on came back once");
 
     let off = note_off(m.channel, base, 0x4000);
     assert_eq!(lb.sink.queue(&[(Offset::ZERO, off)]).packets(), 1);
-    m.hear(
-        &mut lb.graph,
-        &[(false, base)],
-        "the note off came back once",
+    let heard = m.hear(&mut lb.graph, &[(false, base)]);
+    assert_eq!(
+        m.mine(&heard),
+        [(false, base)],
+        "the note off came back once"
     );
 
     for n in base..base + 10 {
@@ -169,10 +168,11 @@ fn the_loopback_returns_a_note_on_a_note_off_and_a_burst_of_ten_note_ons() {
             .queue(&[(Offset::ZERO, note_on(m.channel, n, 0xA000))]);
     }
     let burst: Vec<(bool, u8)> = (base..base + 10).map(|n| (true, n)).collect();
-    m.hear(
-        &mut lb.graph,
-        &burst,
-        "all ten of the burst came back, in order",
+    let heard = m.hear(&mut lb.graph, &burst);
+    assert_eq!(
+        m.mine(&heard),
+        burst,
+        "all ten of the burst came back, in order"
     );
 }
 
@@ -217,5 +217,10 @@ fn an_input_reopened_at_once_hears_a_note() {
     let m = Marker::of_this_process();
     let on = note_on(m.channel, m.base, 0x8000);
     assert_eq!(sink.queue(&[(Offset::ZERO, on)]).packets(), 1);
-    m.hear(&mut graph, &[(true, m.base)], "the reopened port hears it");
+    let heard = m.hear(&mut graph, &[(true, m.base)]);
+    assert_eq!(
+        m.mine(&heard),
+        [(true, m.base)],
+        "the reopened port hears it"
+    );
 }
