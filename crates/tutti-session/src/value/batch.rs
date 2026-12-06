@@ -1,5 +1,5 @@
 //! What the verbs take: [`IntoAssign`] for `set` and [`IntoRead`] for `get`,
-//! implemented for one item, tuples of up to 12 (nested too), arrays, `Vec`s
+//! implemented for one item, tuples of up to 16 (nested too), arrays, `Vec`s
 //! and `Option`s, and the [`Batch`] a `set` runs an argument through.
 //!
 //! A write has two phases. Phase 1 stages every item: it resolves its target,
@@ -217,14 +217,14 @@ pub(super) use seal::read::Sealed as Readable;
 pub(super) use seal::stage::Sealed as Stageable;
 
 /// What [`Session::set`](crate::Session::set) takes: an
-/// [`Assign`], a [`Modify`] or an [`AnyAssign`], or tuples of up to 12 of them (nested
+/// [`Assign`], a [`Modify`] or an [`AnyAssign`], or tuples of up to 16 of them (nested
 /// too), arrays, `Vec`s of one item type, and `Option`s (`None` writes nothing
 /// but keeps its position). Sealed.
 pub trait IntoAssign<K>: Stageable {}
 
 /// What [`Session::get`](crate::Session::get) takes: a target (its base), its
 /// [`effective`](crate::ParamTarget::effective) value, or
-/// tuples of up to 12 of them (nested too), arrays, `Vec`s and `Option`s. It
+/// tuples of up to 16 of them (nested too), arrays, `Vec`s and `Option`s. It
 /// answers in the argument's shape. Sealed.
 pub trait IntoRead: Readable {}
 
@@ -384,7 +384,7 @@ impl Readable for () {
     }
 }
 
-macro_rules! tuples {
+macro_rules! batch_tuples {
     ($(($($name:ident $at:tt),+))+) => {$(
         impl<$($name: Stageable),+> Stageable for ($($name,)+) {
             fn stage(self, batch: &mut Batch<'_>) -> Result<(), Failure> {
@@ -404,17 +404,4 @@ macro_rules! tuples {
     )+};
 }
 
-tuples! {
-    (A 0)
-    (A 0, B 1)
-    (A 0, B 1, C 2)
-    (A 0, B 1, C 2, D 3)
-    (A 0, B 1, C 2, D 3, E 4)
-    (A 0, B 1, C 2, D 3, E 4, F 5)
-    (A 0, B 1, C 2, D 3, E 4, F 5, G 6)
-    (A 0, B 1, C 2, D 3, E 4, F 5, G 6, H 7)
-    (A 0, B 1, C 2, D 3, E 4, F 5, G 6, H 7, I 8)
-    (A 0, B 1, C 2, D 3, E 4, F 5, G 6, H 7, I 8, J 9)
-    (A 0, B 1, C 2, D 3, E 4, F 5, G 6, H 7, I 8, J 9, K10 10)
-    (A 0, B 1, C 2, D 3, E 4, F 5, G 6, H 7, I 8, J 9, K10 10, L 11)
-}
+for_tuples!(batch_tuples);

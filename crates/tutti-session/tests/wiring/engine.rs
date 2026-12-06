@@ -25,7 +25,7 @@ use tutti_graph::TapAlign;
 use tutti_nodes::testing::Const;
 use tutti_session::{
     CloseError, Graph, IntoPatch, KeyError, MainOutput, Mention, MissingSource, NodeDecl, Session,
-    TapEndError, WireStart as _,
+    TapEndError, WireStart as _, Wires,
 };
 use tutti_timeline::MotionCommand;
 use tutti_units::{Beat, SampleRate, Samples};

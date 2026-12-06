@@ -6,7 +6,7 @@ use tutti_buffers::ChannelLayout;
 use tutti_buffers::SampleFormat;
 use tutti_engine::{ManualStreamDriver, OutputSpec};
 use tutti_graph::ForkByClone;
-use tutti_session::{MainOutput, Mention, NodeDecl, Session, WireStart};
+use tutti_session::{MainOutput, Mention, NodeDecl, Session, WireStart, Wires};
 use tutti_units::{Amplitude, SampleRate, Samples};
 
 #[path = "../support/f64_nodes.rs"]

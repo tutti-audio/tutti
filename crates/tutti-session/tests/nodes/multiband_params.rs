@@ -22,7 +22,7 @@ use tutti_nodes::testing::Osc;
 use tutti_nodes::{MultibandBands, MultibandCompressorConfig, MultibandCompressorNode};
 use tutti_session::{
     Declarations, Graph, Key, MainOutput, Mention, ModulatorDecl, NodeDecl, RangeDecl, Session,
-    ValueErrorKind, WireStart,
+    ValueErrorKind, WireStart, Wires,
 };
 use tutti_units::LineRange;
 use tutti_units::{Amplitude, SampleRate};

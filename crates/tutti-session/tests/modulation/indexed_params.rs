@@ -7,7 +7,7 @@ use crate::offline::offline_48k;
 
 use tutti_buffers::ChannelLayout;
 use tutti_buffers::InterleavedMut;
-use tutti_session::{MainOutput, Mention, NodeDecl, Session, ValueErrorKind, WireStart};
+use tutti_session::{MainOutput, Mention, NodeDecl, Session, ValueErrorKind, WireStart, Wires};
 use tutti_units::Db;
 
 use crate::common::bands::BandsConfig;

@@ -7,7 +7,7 @@ use tutti_buffers::Interleaved;
 use tutti_buffers::InterleavedMut;
 use tutti_graph::ReaderGone;
 use tutti_session::{
-    InletDecl, InletLeaseError, KeyError, MainOutput, Mention, Session, WireStart,
+    InletDecl, InletLeaseError, KeyError, MainOutput, Mention, Session, WireStart, Wires,
 };
 use tutti_units::{SampleRate, Samples};
 

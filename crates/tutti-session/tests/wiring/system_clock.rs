@@ -8,7 +8,7 @@ use tutti_buffers::{ChannelLayout, MaxBlock};
 use tutti_engine::StreamFaultKind;
 use tutti_graph::{Cx, ForkByClone, Io, Node, Prepare, Shape, Status};
 use tutti_session::{
-    MainOutput, Mention, NodeDecl, Session, SessionEvent, SystemSession, WireStart as _,
+    MainOutput, Mention, NodeDecl, Session, SessionEvent, SystemSession, WireStart as _, Wires,
 };
 use tutti_units::{SampleRate, Samples};
 

@@ -17,8 +17,8 @@ use crate::offline::offline_48k;
 use tutti_buffers::ChannelLayout;
 use tutti_modulation::Macro;
 use tutti_session::{
-    End, GainEnd, GainTarget, MainOutput, Mention, ModTargetError, ModulatorDecl, NodeDecl,
-    RangeDecl, Session, WireStart,
+    End, FeedbackWires, GainEnd, GainTarget, MainOutput, Mention, ModTargetError, ModulatorDecl,
+    NodeDecl, RangeDecl, Session, WireStart, Wires,
 };
 use tutti_units::LineRange;
 use tutti_units::{Bipolar, Gain, Hz, Samples};

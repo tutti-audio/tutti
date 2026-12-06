@@ -15,7 +15,7 @@ use tutti_buffers::MAX_CHANNELS;
 use tutti_graph::{Cx, Fade, ForkByClone, Io, Node, Prepare, Shape, Status};
 use tutti_nodes::testing::{Const, Osc};
 use tutti_session::{
-    MainOutput, Mention, NodeDecl, ReplaceRefused, Session, SessionEvent, WireStart as _,
+    MainOutput, Mention, NodeDecl, ReplaceRefused, Session, SessionEvent, WireStart as _, Wires,
     main_output_width,
 };
 use tutti_units::{Drive, Hz, Real, SampleRate, Samples};

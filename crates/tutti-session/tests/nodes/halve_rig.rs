@@ -7,7 +7,9 @@ use tutti_buffers::ChannelLayout;
 use tutti_buffers::InterleavedMut;
 use tutti_graph::{Cx, ForkByClone, Io, Node, Prepare, Shape, Status};
 use tutti_nodes::testing::Const;
-use tutti_session::{Declarations, Graph, Key, MainOutput, Mention, NodeDecl, Session, WireStart};
+use tutti_session::{
+    Declarations, Graph, Key, MainOutput, Mention, NodeDecl, Session, WireStart, Wires,
+};
 
 pub(crate) const A: f32 = 0.25;
 const BLOCK: usize = 64;
