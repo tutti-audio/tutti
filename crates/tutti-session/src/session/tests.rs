@@ -1,4 +1,3 @@
-use crate::Wires;
 use std::sync::Arc;
 
 use tutti_buffers::ChannelLayout;
@@ -321,7 +320,7 @@ fn a_live_audio_inlet_refuses_the_bounce_by_its_key() {
 
     use crate::{
         Bounce, BounceError, BounceLatency, BounceTail, ExportClock, InletDecl, MainOutput,
-        Mention, NodeDecl, Range, Stem, ToMemory, WireStart,
+        Mention, NodeDecl, Range, Stem, ToMemory, WireStart, Wires,
     };
 
     let mut s = Session::builder()
