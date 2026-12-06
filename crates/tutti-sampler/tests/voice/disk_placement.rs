@@ -154,9 +154,8 @@ fn settled_block(voice: DiskVoice<f32>) -> Vec<Vec<f32>> {
     let clock = MockTransport::rolling(Beat::new(0.0), Bpm::of(120.0));
     let mut last = Vec::new();
     for _ in 0..8 {
-        let env = clock.env(BLOCK, SampleRate::of(SR));
+        let env = clock.next_block(BLOCK, SampleRate::of(SR));
         last = tutti_fixtures::render_block(&mut voice, &env);
-        clock.advance(BLOCK as i64, SampleRate::of(SR));
     }
     last
 }
@@ -467,7 +466,7 @@ fn a_file_wider_than_a_frame_folds_into_it() {
 fn render(node: &mut dyn tutti_graph_node::Node, clock: &MockTransport, n: usize) -> Vec<Vec<f32>> {
     let mut out: Vec<Vec<f32>> = Vec::new();
     for _ in 0..n {
-        let env = clock.env(BLOCK, SampleRate::of(SR));
+        let env = clock.next_block(BLOCK, SampleRate::of(SR));
         let b = tutti_node_contract::drive_input_in(
             node,
             &offline_prepare(),
@@ -483,7 +482,6 @@ fn render(node: &mut dyn tutti_graph_node::Node, clock: &MockTransport, n: usize
         for (o, c) in out.iter_mut().zip(b) {
             o.extend(c);
         }
-        clock.advance(BLOCK as i64, SampleRate::of(SR));
     }
     out
 }
@@ -655,8 +653,7 @@ fn a_loop_edit_and_wrap_on_a_placed_stream_allocate_nothing() {
             if b == EDIT_BLOCK {
                 rig.stream.looping_cell().publish(loop_1500_3000());
             }
-            direct.block_in(&clock.env(BLOCK, SampleRate::of(SR)));
-            clock.advance(BLOCK as i64, SampleRate::of(SR));
+            direct.block_in(&clock.next_block(BLOCK, SampleRate::of(SR)));
             let _ = rig.streamer.step();
             if b >= 4 {
                 assert_near_at(
@@ -704,11 +701,9 @@ fn a_wide_file_at_its_own_width_is_allocation_free() {
             let voice = voice_of(reader);
             let mut direct = tutti_node_contract::Direct::new(voice, SampleRate::of(SR), BLOCK);
             let clock = MockTransport::rolling(Beat::new(0.0), Bpm::of(120.0));
-            direct.block_in(&clock.env(BLOCK, SampleRate::of(SR)));
-            clock.advance(BLOCK as i64, SampleRate::of(SR));
+            direct.block_in(&clock.next_block(BLOCK, SampleRate::of(SR)));
             for _ in 0..80 {
-                direct.block_in(&clock.env(BLOCK, SampleRate::of(SR)));
-                clock.advance(BLOCK as i64, SampleRate::of(SR));
+                direct.block_in(&clock.next_block(BLOCK, SampleRate::of(SR)));
             }
             for (c, &file) in order.iter().enumerate() {
                 assert!(

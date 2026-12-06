@@ -57,8 +57,7 @@ fn render<F: SamplerFloat, N: Node<F>>(node: N, blocks: usize) -> Vec<Vec<F>> {
     let transport = MockTransport::rolling(Beat::new(0.0), Bpm::of(120.0));
     let mut out: Vec<Vec<F>> = Vec::new();
     for _ in 0..blocks {
-        direct.block_in(&transport.env(BLOCK, RATE));
-        transport.advance(BLOCK as i64, RATE);
+        direct.block_in(&transport.next_block(BLOCK, RATE));
         let planes = direct.output();
         if out.is_empty() {
             out = vec![Vec::new(); planes.channels()];

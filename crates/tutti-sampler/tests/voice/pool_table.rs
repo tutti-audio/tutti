@@ -23,16 +23,6 @@ use tutti_units::{Amplitude, Beat, Bpm, Cents, SampleRate, StretchFactor};
 const SR: f64 = 44_100.0;
 const BLOCK: usize = 64;
 
-/// One block of `frames` of `node` (no inputs) under `t` at `rate`, planar; the transport is
-/// not moved.
-fn block(
-    node: &mut dyn tutti_graph_node::Node,
-    t: &MockTransport,
-    rate: SampleRate,
-    frames: usize,
-) -> Vec<Vec<f32>> {
-    tutti_fixtures::render_block(node, &t.env(frames, rate))
-}
 const RAMP: usize = 4096;
 
 /// The frames at the start of a placed read that the gate's edge shapes.
@@ -97,8 +87,11 @@ impl Rig {
 
     /// One block, channel 0; the transport moves on.
     fn block(&mut self) -> Vec<f32> {
-        let out = block(&mut self.pool, &self.transport, SampleRate::of(SR), BLOCK).remove(0);
-        self.transport.advance(BLOCK as i64, SampleRate::of(SR));
+        let out = tutti_fixtures::render_block(
+            &mut self.pool,
+            &self.transport.next_block(BLOCK, SampleRate::of(SR)),
+        )
+        .remove(0);
         self.at += BLOCK;
         out
     }
@@ -384,7 +377,7 @@ fn a_fork_reflects_the_table_at_fork_time() {
     ));
     let transport = MockTransport::rolling(Beat::new(0.0), Bpm::of(120.0));
     // The live pool drains its first voices.
-    let _ = block(&mut *node, &transport, SampleRate::of(SR), BLOCK);
+    let _ = tutti_fixtures::render_block(&mut *node, &transport.env(BLOCK, SampleRate::of(SR)));
     controls.replace(&table(&[(1, &wave, 0.5), (2, &wave, 0.5)]));
     let mut forked = fork
         .fork(RenderMode::Realtime)
@@ -395,8 +388,11 @@ fn a_fork_reflects_the_table_at_fork_time() {
         SampleRate::of(SR),
         tutti_buffers::MaxBlock::of(tutti_units::Samples::new(BLOCK)),
     ));
-    let forked = block(&mut *forked, &transport, SampleRate::of(SR), BLOCK).remove(0);
-    let live = block(&mut *node, &transport, SampleRate::of(SR), BLOCK).remove(0);
+    let forked =
+        tutti_fixtures::render_block(&mut *forked, &transport.env(BLOCK, SampleRate::of(SR)))
+            .remove(0);
+    let live = tutti_fixtures::render_block(&mut *node, &transport.env(BLOCK, SampleRate::of(SR)))
+        .remove(0);
     assert_ramp(
         &forked,
         0,
@@ -467,7 +463,8 @@ fn a_streamed_row_declared_over_the_same_stream_waits_for_the_holder_to_be_recla
     // the new slot waits for the reader the first one holds until it is dropped.
     rig.write(stereo().row(SlotId(2), streamed.clone()).unwrap().table());
     assert_eq!(rig.controls.hold(SlotId(2)), Some(StreamHold::Waiting));
-    let waiting = block(&mut rig.pool, &rig.transport, SampleRate::of(SR), BLOCK);
+    let waiting =
+        tutti_fixtures::render_block(&mut rig.pool, &rig.transport.env(BLOCK, SampleRate::of(SR)));
     assert!(
         waiting.iter().flatten().all(|&x| x == 0.0),
         "the old slot is retired and the new one waits: exactly zero"
@@ -484,8 +481,11 @@ fn a_streamed_row_declared_over_the_same_stream_waits_for_the_holder_to_be_recla
     let mut level = Vec::new();
     for _ in 0..8 {
         let _ = streamer.step();
-        level = block(&mut rig.pool, &rig.transport, SampleRate::of(SR), BLOCK).remove(0);
-        rig.transport.advance(BLOCK as i64, SampleRate::of(SR));
+        level = tutti_fixtures::render_block(
+            &mut rig.pool,
+            &rig.transport.next_block(BLOCK, SampleRate::of(SR)),
+        )
+        .remove(0);
     }
     assert_eq!(rig.controls.hold(SlotId(2)), Some(StreamHold::Holding));
     assert!(
@@ -535,8 +535,13 @@ fn a_streamed_row_with_a_stretch_renders_at_that_stretch() {
         let mut out = Vec::new();
         while out.len() < 3 * BURST {
             let _ = streamer.step();
-            out.extend(block(&mut pool, &transport, SampleRate::of(SR), BLOCK).remove(0));
-            transport.advance(BLOCK as i64, SampleRate::of(SR));
+            out.extend(
+                tutti_fixtures::render_block(
+                    &mut pool,
+                    &transport.next_block(BLOCK, SampleRate::of(SR)),
+                )
+                .remove(0),
+            );
         }
         out
     };
@@ -650,9 +655,8 @@ fn a_row_that_returns_to_its_structure_before_a_block_ends_up_holding() {
     let transport = MockTransport::rolling(Beat::new(0.0), Bpm::of(120.0));
     let play = |pool: &mut VoicePool<f32>, streamer: &mut DiskStreamer<Manual<f32>, f32>| {
         let _ = streamer.step();
-        let out = block(pool, &transport, SampleRate::of(SR), BLOCK).remove(0);
-        transport.advance(BLOCK as i64, SampleRate::of(SR));
-        out
+        tutti_fixtures::render_block(pool, &transport.next_block(BLOCK, SampleRate::of(SR)))
+            .remove(0)
     };
     play(&mut pool, &mut streamer);
     assert_eq!(controls.hold(SlotId(1)), Some(StreamHold::Holding));

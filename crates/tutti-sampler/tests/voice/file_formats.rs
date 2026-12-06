@@ -68,12 +68,11 @@ fn streamed(path: &Path) -> Vec<Vec<f32>> {
     let clock = MockTransport::rolling(Beat::new(0.0), Bpm::of(120.0));
     let mut out = vec![Vec::new(), Vec::new()];
     for _ in 0..BLOCKS {
-        let env = clock.env(BLOCK, rate);
+        let env = clock.next_block(BLOCK, rate);
         let block = tutti_fixtures::render_block(&mut voice, &env);
         for (o, b) in out.iter_mut().zip(block) {
             o.extend(b);
         }
-        clock.advance(BLOCK as i64, rate);
     }
     out
 }

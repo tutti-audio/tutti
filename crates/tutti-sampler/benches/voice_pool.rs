@@ -572,13 +572,12 @@ fn bench_sources(c: &mut Criterion) {
         .collect();
     let t = MockTransport::rolling(Beat::new(0.0), Bpm::of(120.0));
     let mut block = || {
-        let env = t.env(BLOCK, SampleRate::of(SR));
+        let env = t.next_block(BLOCK, SampleRate::of(SR));
         let mut peak = 0.0f32;
         for d in &mut nodes {
             d.block_in(&env);
             peak = peak.max(d.output().plane(0).samples()[BLOCK - 1].abs());
         }
-        t.advance(BLOCK as i64, SampleRate::of(SR));
         if t.beat().get() >= WRAP_BEATS {
             t.seek(Beat::new(0.0));
         }

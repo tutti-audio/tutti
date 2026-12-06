@@ -155,10 +155,9 @@ impl Live {
     fn block(&mut self) -> Vec<f32> {
         let left = tutti_fixtures::render_block(
             &mut self.voice,
-            &self.clock.env(BLOCK, SampleRate::of(SR)),
+            &self.clock.next_block(BLOCK, SampleRate::of(SR)),
         )
         .swap_remove(0);
-        self.clock.advance(BLOCK as i64, SampleRate::of(SR));
         let _ = self.streamer.step();
         left
     }
@@ -231,13 +230,11 @@ impl Memory {
     }
 
     fn block(&mut self) -> Vec<f32> {
-        let left = tutti_fixtures::render_block(
+        tutti_fixtures::render_block(
             &mut self.source,
-            &self.clock.env(BLOCK, SampleRate::of(SR)),
+            &self.clock.next_block(BLOCK, SampleRate::of(SR)),
         )
-        .swap_remove(0);
-        self.clock.advance(BLOCK as i64, SampleRate::of(SR));
-        left
+        .swap_remove(0)
     }
 
     fn block_seeking(&mut self, at: usize, beat: f64) -> Vec<f32> {
@@ -710,7 +707,7 @@ fn a_fork_after_a_loop_edit_renders_the_edited_loop() {
             tutti_node_contract::drive_input_in(
                 &mut fork,
                 &offline,
-                &clock.env(BLOCK, offline.sample_rate()),
+                &clock.next_block(BLOCK, offline.sample_rate()),
                 Planes::default(),
                 &[],
                 &[],
@@ -718,7 +715,6 @@ fn a_fork_after_a_loop_edit_renders_the_edited_loop() {
             .audio
             .swap_remove(0),
         );
-        clock.advance(BLOCK as i64, SampleRate::of(SR));
     }
     let want = Memory::new(ramp_wave(SampleRate::of(SR), LEN), b, 1.0, 0.0).render(81 + 150);
     assert_same_outside("the fork against the edited loop", &forked, &want, &[]);
@@ -859,11 +855,10 @@ fn a_starved_reader_ramps_out_and_back_in() {
         got.extend(
             tutti_fixtures::render_block(
                 &mut live.voice,
-                &live.clock.env(BLOCK, SampleRate::of(SR)),
+                &live.clock.next_block(BLOCK, SampleRate::of(SR)),
             )
             .swap_remove(0),
         );
-        live.clock.advance(BLOCK as i64, SampleRate::of(SR));
     }
     assert!(
         live.underruns() > 0,
@@ -993,10 +988,9 @@ fn a_loop_set_through_a_pool_reaches_the_streamer_and_the_voice_loops() {
     let mut left = Vec::new();
     for _ in 0..200 {
         left.extend(
-            tutti_fixtures::render_block(&mut pool, &clock.env(BLOCK, SampleRate::of(SR)))
+            tutti_fixtures::render_block(&mut pool, &clock.next_block(BLOCK, SampleRate::of(SR)))
                 .swap_remove(0),
         );
-        clock.advance(BLOCK as i64, SampleRate::of(SR));
         let _ = streamer.step();
     }
     // The frame of the file each output sample is (`value` inverted).

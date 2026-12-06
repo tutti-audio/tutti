@@ -7,8 +7,8 @@
 //! for another thread, [`for_each_row`], a table test's row runner, and
 //! [`unique_name`], a name for what the OS shares; [`macos_major`], the macOS
 //! release a test runs on; [`fixed_blocks`] and [`cycle_blocks`], a total cut into
-//! the blocks a test renders under, and, with the `graph` feature, `render_blocks`, a
-//! node rendered under them; [`sf2`], a SoundFont built in memory; and, with
+//! the blocks a test renders under, and, with the `graph` feature, `render_block`
+//! and `render_blocks`, a node rendered under one block and under several; [`sf2`], a SoundFont built in memory; and, with
 //! the `vbap-mix` feature, `vbap_mix` and `bass_send`, a VBAP mix wired into a graph.
 //!
 //! A test finds a repo file through [`repo_root`] and [`asset`], never through
