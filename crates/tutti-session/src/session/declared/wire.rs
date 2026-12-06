@@ -1,6 +1,6 @@
 //! A declared wire resolved onto the graph's own wire kinds: the keys of a
-//! patch's ends become nodes, and the ports they name become the ports
-//! `Graph::connect` takes.
+//! patch's ends become nodes, and the ports they name become the graph's
+//! own ports.
 
 use std::collections::{BTreeMap, BTreeSet};
 use tutti_graph::{

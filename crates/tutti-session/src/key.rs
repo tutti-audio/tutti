@@ -1,7 +1,6 @@
-//! Typed keys, ports and the one wiring vocabulary of the session's
-//! [`Graph`].
+//! Typed keys, ports and the wiring vocabulary of the session's graph.
 //!
-//! - [`Key<N>`] is a node's identity with its type: `Graph::add` returns one, and every call that takes a node takes
+//! - [`Key<N>`] is a node's identity with its type: a patch's declaration yields one, and every call that takes a node takes
 //!   `impl Into<NodeKey>`, so a [`Key`] and an erased [`NodeKey`] both work.
 //! - [`OutputPort`] and [`InputPort`] name one channel: a node's output or input
 //!   port (`key.output(0)`, `key.input(1)`) or a main output channel
@@ -9,7 +8,7 @@
 //! - [`EventOutputPort`] and [`EventInputPort`] name one event port
 //!   (`key.event_output(0)`, `key.event_input(1)`); **event input 0 is the
 //!   node's main event input**, where the chase (`Node::chase`) delivers.
-//! - `Graph::connect` takes an [`Outlet`] and an [`Inlet`] of the same kind
+//! - A wire joins an [`Outlet`] and an [`Inlet`] of the same kind
 //!   of wire: one channel, a node's whole main bus, a bus edge, or an event
 //!   edge (never faded: a note-off is a message, not a level).
 
@@ -56,7 +55,7 @@ pub(crate) use sealed::ChannelStart;
 use sealed::Sealed;
 pub(crate) use sealed::wire::Sealed as WireJoin;
 
-/// A node's key, with the node's type: the handle `Graph::add` returns.
+/// A node's key, with the node's type: the handle a declared node yields.
 ///
 /// It is a [`NodeKey`] and nothing more at run time (`Copy`, `Eq`, `Hash`),
 /// so a key can be kept, compared and sent anywhere a node is taken
@@ -265,7 +264,7 @@ impl InputPort {
 /// A value of its own rather than a method of [`Graph`], so naming a channel
 /// borrows nothing: connecting `osc.output(0)` to `MainOutput::channel(0)` is
 /// one borrow of the session. As an [`Inlet`] it is the sink of a node's
-/// main bus (`Graph::connect` channel by channel onto the outputs) and of a
+/// main bus (connected channel by channel onto the outputs) and of a
 /// bus edge (folded to the topology the main output was declared with).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct MainOutput;
@@ -280,7 +279,7 @@ impl MainOutput {
 }
 
 /// One event edge, named: what feeds which event input. What
-/// `Graph::connect` adds between an [`EventOutputPort`] and an
+/// a connection adds between an [`EventOutputPort`] and an
 /// [`EventInputPort`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct EventEdge {
@@ -309,7 +308,7 @@ impl EventEdge {
 }
 
 /// One audio edge, named: what feeds which channel. What
-/// `Graph::connect` adds and a modulation route onto its gain drives: the
+/// a connection adds and a modulation route onto its gain drives: the
 /// **gain** of an edge is a weight of the sum its sink holds. The edge must
 /// exist; a target whose edge is not in the graph yet
 /// is unresolved until it is.
@@ -353,7 +352,7 @@ impl ChannelEdge {
     }
 }
 
-/// The kinds of wire `Graph::connect` makes. Sealed: a source and a sink
+/// The kinds of wire a connection makes. Sealed: a source and a sink
 /// connect when they are the same kind.
 pub trait Wire: sealed::wire::Sealed {
     #[doc(hidden)]
@@ -658,8 +657,7 @@ impl Inlet<EventWire> for EventInputPort {
     }
 }
 
-/// A port with a set of sources: what `Graph::sources`,
-/// `Graph::set_sources` takes, so one
+/// A port with a set of sources: what a wire's source set is read and written as, so one
 /// vocabulary covers an audio [`InputPort`] (its sources sum) and an
 /// [`EventInputPort`] (its sources merge). Sealed.
 pub trait Fanin: Sealed + Copy {
@@ -789,7 +787,7 @@ impl<F: Float> MainOutputDeclaration<'_, F> {
     }
 }
 
-/// What a `Graph::disconnect` did: whether the edge was connected, and the
+/// What a disconnection did: whether the edge was connected, and the
 /// step that makes the cut land at the next block boundary instead of fading
 /// out.
 ///
@@ -862,7 +860,7 @@ impl<'g, F: Float> Removal<'g, F> {
     }
 }
 
-/// What a `Graph::set_sources` did, and the step that makes it land at the
+/// What a source-set change did, and the step that makes it land at the
 /// next block boundary instead of fading.
 ///
 /// Dropping it keeps the change as the call left it: what was added fading
@@ -906,8 +904,8 @@ impl<'g, P: Fanin, F: Float> SetSources<'g, P, F> {
     }
 }
 
-/// The edges a `Graph::connect` just made, borrowing the graph so a gain
-/// can be set on them: `g.connect(a.output(0), b.input(0))?.gain(half)?`.
+/// The edges a connection just made, borrowing the graph so a gain
+/// can be set on them.
 ///
 /// Dropping it keeps the edges as they are. Get the [`ChannelEdge`]s with
 /// [`edges`](Self::edges) to keep a handle (a modulation target, a later

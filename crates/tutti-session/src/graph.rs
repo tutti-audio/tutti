@@ -99,7 +99,7 @@ use crate::{
 pub const LIVE_MAX_BLOCK: MaxBlock = MaxBlock::of(Samples::new(1024));
 
 /// A node to swap in at a key, and the fade it swaps in over:
-/// `Graph::replace`'s argument.
+/// A node swap's argument.
 ///
 /// The fade is [`DECLICK`](tutti_graph::DECLICK) along the default
 /// [`FadeLaw`](tutti_graph::FadeLaw), at the graph's rate when the swap is made, unless
@@ -129,7 +129,7 @@ impl<N> Replacement<N> {
     }
 }
 
-/// Why `Graph::replace` took nothing. The incoming node was dropped.
+/// Why a node swap took nothing. The incoming node was dropped.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum ReplaceRefused {

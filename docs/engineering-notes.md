@@ -440,8 +440,8 @@ kept a tracked map to know what to disconnect.
 `Spawn → Params → Despawn → Compensate → Commit` — one file per duty (`schedule`,
 `spawn`, `despawn`, `commit`, `wire`, `param`, plus `io`, `metering`, `tap`,
 `transport`, `plugin`, `resources`). `AudioGraphRes` is the graph handle, a
-`tutti_session::Session` behind it (`graph()` is the session's `Graph`, to
-edit, and `graph_ref()` a guard over it, to read; there is no way to the
+`tutti_session::Session` behind it (it hands out the session's graph to
+edit and a guard over it to read; there is no way to the
 `Editor` inside and no `Deref` to the session, so the mutate/commit boundary
 stays visible), and `AudioConfig` the sample-rate / channel config. Every edit
 through it sets the session graph's edit flag, which is
@@ -466,7 +466,7 @@ between or after. The order is therefore declared once, in the session, and
 the adapter's schedule test reads it from there rather than restating it.
 
 **A headless host declares too, without the ECS layer**.
-The declaration is the session graph's spec: `Graph::set_sources` writes one
+The declaration is the session graph's spec: A wire declaration writes one
 port of its `Topology` value, a port never written keeps its value, and
 `Session::update()` compiles it iff the graph was edited, so a frame's edits
 coalesce into one commit. The ECS layer exists so a *component* can be

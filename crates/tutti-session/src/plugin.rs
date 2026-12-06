@@ -23,7 +23,7 @@
 //! ([`params`](Plugin::params)). A replacement by another plugin (`Session::swap_plugin`) carries the record over to the incoming plugin, with
 //! nothing of the outgoing plugin's state (its last good state, an in-flight
 //! snapshot task, its mirror); replacing it with a native node
-//! (`Graph::replace`, `crossfade`) or removing the node drops it.
+//! (a swap, `crossfade`) or removing the node drops it.
 //!
 //! # The main thread
 //!
@@ -1826,7 +1826,7 @@ impl<'a> Plugin<'a> {
     }
 
     /// The plugin's buses as the graph's bus handles, to wire with
-    /// `Graph::connect`.
+    /// a connection.
     pub fn buses(&self) -> PluginBuses<'a> {
         PluginBuses::new(self.node, self.hosted)
     }
@@ -3735,7 +3735,7 @@ mod tests {
     }
 
     /// **A hosted plugin replaced by a native node is no longer hosted**
-    /// (`Graph::replace`): its record goes, so a later death of the outgoing
+    /// (a swap): its record goes, so a later death of the outgoing
     /// plugin removes nothing (the node is the native one's now) and reports
     /// nothing, and the record's handle no longer keeps the outgoing plugin
     /// alive.

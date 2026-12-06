@@ -1,6 +1,6 @@
 //! Wires in a patch: what a node's output is connected to, by keys and ports.
 //!
-//! A wire is the kind of wire its two ends are, as in `Graph::connect`: a
+//! A wire is the kind of wire its two ends are, as in the graph's wires: a
 //! [`Mention`] or a `&`[`NodeDecl`] is a node's main bus
 //! ([`MainBusWire`]), `output(i)` and `input(i)` are one channel
 //! ([`ChannelWire`]), `bus_output(b)` and `bus_input(b)` a bus

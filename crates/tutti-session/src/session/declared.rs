@@ -1,6 +1,6 @@
 //! What [`Session::patch`] does with the declarations of [`crate::patch`]:
 //! the session keeps the last patch's declarations by app key, and a patch is
-//! diffed against them, never against the graph. A node `Graph::add` made is
+//! diffed against them, never against the graph. A node added outside a patch is
 //! not in them: a patch neither keeps nor removes it.
 
 use std::any::{Any, TypeId};
@@ -363,7 +363,7 @@ pub enum PatchError<K> {
     Wire {
         /// The wire.
         ends: WireEnds<K>,
-        /// What `Graph::connect` would refuse with.
+        /// What the connection would refuse with.
         cause: ConnectError,
     },
     /// A [`PluginDecl`](crate::PluginDecl) the session cannot make a node of.
@@ -789,9 +789,8 @@ impl<K: AppKey, C: Clock> Session<K, C> {
     /// go with the node, and [`take_keys`](Self::take_keys) lends the keys that
     /// fill the queue.
     ///
-    /// A node or an edge that `Graph::add` or
-    /// `Graph::connect` made is not declared: a patch
-    /// never removes or changes it. Declaring a wire that `connect` already made
+    /// A node or an edge made outside a patch is not declared: a patch
+    /// never removes or changes it. Declaring a wire that already exists
     /// adopts that edge: it is kept once, and a later patch that drops the wire
     /// disconnects it. A wire declared and removed by hand is made again.
     ///

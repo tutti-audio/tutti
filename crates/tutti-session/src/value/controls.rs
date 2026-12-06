@@ -343,7 +343,7 @@ pub enum GainTargetError {
     #[error("no gain lane on {0:?}")]
     NoLane(ChannelEdge),
     /// The edge is a lane a bus edge lowers to
-    /// (`Graph::connect` between buses): its weight is
+    /// (a connection between buses): its weight is
     /// the fold's, and a bus edge carries no gain of its own.
     #[error("the edge is a lane of a bus edge: {0:?}")]
     BusLane(ChannelEdge),

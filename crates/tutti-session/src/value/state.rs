@@ -32,7 +32,7 @@ use crate::AppKey;
 /// What one node's params are written through, and what they were declared at.
 #[derive(Debug)]
 struct NodeParams {
-    /// The node type the params were addressed as (`Graph::add::<N>`): the
+    /// The node type the params were addressed as (the declared node type): the
     /// type a typed key names.
     owner: TypeId,
     set: ParamSet,

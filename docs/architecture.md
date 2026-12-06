@@ -128,7 +128,7 @@ or manual driver otherwise) calls one `OutputBlock::render` per callback. In cod
   map, the meter, the loop, a clip's events, a modulation route's polarity and curve)
   are published together in `Phase::Modulation`, which then applies the patch's
   modulation declarations and publishes a `ControlProgram`.
-- **Connect a wire.** `Graph::connect` edits the session's graph value. `Phase::Commit`
+- **Connect a wire.** A wire declaration in `Session::patch` edits the session's graph value. `Phase::Commit`
   compiles it (see "The compile pipeline"), and the `Editor` sends a commit box over a
   ring to the graph `Executor`, which installs it at the next block's `settle` with a
   declick fade. The box returns holding the old plan and units, and `Phase::Collect`

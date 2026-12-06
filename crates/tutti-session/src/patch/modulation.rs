@@ -73,7 +73,7 @@ pub enum ModProblem<K> {
     /// A route from a source whose input is downstream of the route's own end:
     /// its edge would close a cycle. The patch refuses the cycles its own
     /// declarations make ([`PatchError::ModulationCycle`](crate::PatchError)); this
-    /// one closes later, through an edge made by hand (`Graph::connect`) after
+    /// one closes later, through an edge made by hand after
     /// the patch.
     #[error("the route from {source:?} into {end:?} closes a cycle")]
     Cycle {

@@ -203,7 +203,7 @@ impl<'a> Diagnostics<'a> {
 
 /// A plugin's buses as the graph's bus handles, lent by
 /// [`Plugin::buses`](crate::Plugin::buses): what to wire with
-/// `Graph::connect` ([`BusOutputPort`] into [`BusInputPort`]).
+/// a bus connection ([`BusOutputPort`] into [`BusInputPort`]).
 ///
 /// `connect(kick.bus_output(0), comp.buses().input(1).unwrap())` feeds a plugin's
 /// second input bus: no loader marks a sidechain (CLAP and AU have no marker and
