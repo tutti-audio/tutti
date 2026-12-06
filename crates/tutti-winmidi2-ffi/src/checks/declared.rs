@@ -6,7 +6,7 @@
 //! enumerations as M2-104 §7.1.8 does (direction, MIDI 1.0 port, UI hint), so the mapping
 //! is a refusal of the reserved reads and the spec's numbers, and runs on every target.
 
-use tutti_ump::{BlockDirection, EndpointInfoNotification, FunctionBlockInfo, Midi1Port, UiHint};
+use tutti_ump::{BlockDirection, EndpointInfoNotification, FunctionBlockInfo, Midi1Port};
 
 /// One Function Block an endpoint declares: its fields and its name.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -142,26 +142,15 @@ fn platform_block(block: &Block) -> Result<PlatformBlock, Refusal> {
         .value()
         .ok_or(reserved(DeclaredField::BlockNumber))?
         .get();
-    // The service's enumerations number M2-104 §7.1.8's fields: direction `0b01` input, `0b10`
-    // output, `0b11` bidirectional; the MIDI 1.0 port field and the UI hint as the spec has them.
-    let direction = match info.direction {
-        BlockDirection::Input => 1,
-        BlockDirection::Output => 2,
-        BlockDirection::Bidirectional => 3,
-        BlockDirection::Reserved(_) => return Err(reserved(DeclaredField::Direction)),
-    };
-    let midi1 = match info.midi1 {
-        Midi1Port::No => 0,
-        Midi1Port::Unrestricted => 1,
-        Midi1Port::Restricted => 2,
-        Midi1Port::Reserved(_) => return Err(reserved(DeclaredField::Midi1)),
-    };
-    let ui_hint = match info.ui_hint {
-        UiHint::Unknown => 0,
-        UiHint::Receiver => 1,
-        UiHint::Sender => 2,
-        UiHint::Both => 3,
-    };
+    if matches!(info.direction, BlockDirection::Reserved(_)) {
+        return Err(reserved(DeclaredField::Direction));
+    }
+    if matches!(info.midi1, Midi1Port::Reserved(_)) {
+        return Err(reserved(DeclaredField::Midi1));
+    }
+    let direction = i32::from(u8::from(info.direction));
+    let midi1 = i32::from(u8::from(info.midi1));
+    let ui_hint = i32::from(u8::from(info.ui_hint));
     let ci_version = match info.midi_ci_version {
         None => 0,
         Some(version) => version

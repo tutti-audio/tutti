@@ -1,18 +1,12 @@
 use super::*;
 use tutti_ump::{
-    BlockDirection, FunctionBlockCount, FunctionBlocks, Midi1Port, Protocol, UmpVersion,
+    BlockDirection, FunctionBlockCount, FunctionBlocks, Midi1Port, Protocol, UiHint, UmpVersion,
 };
 
-/// `MidiFunctionBlockDirection` as the service numbers it: M2-104's direction field, `0b01`
-/// input, `0b10` output, `0b11` bidirectional.
-const DIRECTION_INPUT: i32 = 1;
-const DIRECTION_OUTPUT: i32 = 2;
-const DIRECTION_BIDIRECTIONAL: i32 = 3;
-/// `MidiFunctionBlockRepresentsMidi10Connection`: the MIDI 1.0 port field.
-const MIDI1_UNRESTRICTED: i32 = 1;
-const MIDI1_RESTRICTED: i32 = 2;
-/// `MidiFunctionBlockUIHint`: the UI hint field's sender.
-const UI_HINT_SENDER: i32 = 2;
+/// A spec field's number as the service's enumeration carries it.
+fn number(field: impl Into<u8>) -> i32 {
+    i32::from(field.into())
+}
 
 fn info() -> PlatformInfo {
     PlatformInfo {
@@ -32,8 +26,8 @@ fn block() -> PlatformBlock {
         number: 0,
         name: String::new(),
         active: true,
-        direction: DIRECTION_BIDIRECTIONAL,
-        ui_hint: UI_HINT_SENDER,
+        direction: number(BlockDirection::Bidirectional),
+        ui_hint: number(UiHint::Sender),
         midi1: 0,
         first_group: 0,
         groups: 1,
@@ -118,8 +112,8 @@ fn a_blocks_numbers_read_as_the_specs_values() {
         number: 9,
         name: "Keys".into(),
         active: false,
-        direction: DIRECTION_OUTPUT,
-        midi1: MIDI1_RESTRICTED,
+        direction: number(BlockDirection::Output),
+        midi1: number(Midi1Port::Restricted),
         first_group: 5,
         groups: 1,
         ci_version: 2,
@@ -135,8 +129,8 @@ fn a_blocks_numbers_read_as_the_specs_values() {
     assert_eq!(read.info.first_group.value().map(|g| g.get()), Some(5));
     assert_eq!(read.info.max_sysex8_streams.get(), 7);
     let nameless = function_block(&PlatformBlock {
-        direction: DIRECTION_INPUT,
-        midi1: MIDI1_UNRESTRICTED,
+        direction: number(BlockDirection::Input),
+        midi1: number(Midi1Port::Unrestricted),
         ..block()
     });
     assert_eq!(nameless.name, None);

@@ -1,7 +1,7 @@
 use super::*;
 use tutti_ump::{
-    FunctionBlockCount, FunctionBlocks, Message, OsFunctionBlock, Stream, Sysex8StreamCount, Ump,
-    UmpVersion, read_function_block,
+    FunctionBlockCount, FunctionBlocks, Message, OsFunctionBlock, Stream, Sysex8StreamCount,
+    UiHint, Ump, UmpVersion, read_function_block,
 };
 
 /// A block as an operating system would hold it; the fields a test varies are overridden.

@@ -3,10 +3,9 @@
 
 use crate::field::{ChordType, FirstGroup, FunctionBlockId, GroupSpan, U7};
 use crate::message::{
-    Accidental, Address, Alteration, AlterationKind, Attribute, BlockDirection, BlockSelect,
-    ChordName, ChordPitch, Data128, Flex, FlexAddress, FlexTextKind, Form, FunctionBlocks,
-    KeySignature, Letter, Message, Midi1Port, Protocol, Stream, StreamConfig, Sysex7Packet,
-    SysexStatus, System, UiHint, Utility, Voice1, Voice2,
+    Accidental, Address, Alteration, AlterationKind, Attribute, BlockSelect, ChordName, ChordPitch,
+    Data128, Flex, FlexAddress, FlexTextKind, Form, FunctionBlocks, KeySignature, Letter, Message,
+    Protocol, Stream, StreamConfig, Sysex7Packet, SysexStatus, System, Utility, Voice1, Voice2,
 };
 use crate::{MidiGroup, Ump};
 
@@ -501,24 +500,9 @@ fn stream(s: Stream) -> [u32; 4] {
             ]
         }
         Stream::FunctionBlockInfo(i) => {
-            let direction = match i.direction {
-                BlockDirection::Input => 0b01,
-                BlockDirection::Output => 0b10,
-                BlockDirection::Bidirectional => 0b11,
-                BlockDirection::Reserved(r) => u32::from(r.get()) & 0x3,
-            };
-            let ui_hint = match i.ui_hint {
-                UiHint::Unknown => 0,
-                UiHint::Receiver => 1,
-                UiHint::Sender => 2,
-                UiHint::Both => 3,
-            };
-            let midi1 = match i.midi1 {
-                Midi1Port::No => 0,
-                Midi1Port::Unrestricted => 1,
-                Midi1Port::Restricted => 2,
-                Midi1Port::Reserved(r) => u32::from(r.get()) & 0x3,
-            };
+            let direction = u32::from(u8::from(i.direction)) & 0x3;
+            let ui_hint = u32::from(u8::from(i.ui_hint));
+            let midi1 = u32::from(u8::from(i.midi1)) & 0x3;
             [
                 stream_head(done, 0x11)
                     | (u32::from(i.active) << 15)

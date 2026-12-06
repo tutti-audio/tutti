@@ -1,4 +1,5 @@
 use super::*;
+use tutti_ump::UiHint;
 use tutti_ump::{CiVersion, Field, OsFunctionBlock, Sysex8StreamCount, read_function_block};
 
 /// A block as an operating system would hold it; the fields a test varies are

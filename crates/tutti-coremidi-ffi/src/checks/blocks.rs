@@ -7,24 +7,7 @@
 //! ([`BlockRefusal`]), never registered without it. The numbers other apps read are
 //! the ones CoreMIDI gave, which `UmpEndpoint::blocks` reads back.
 
-use tutti_ump::{BlockDirection, CiVersion, Field, FunctionBlockInfo, Midi1Port, UiHint};
-
-/// `MIDIUMPFunctionBlockDirection` of `MIDIMessages.h`: the spec's direction field
-/// (M2-104 §7.1.8) `0b01` input, `0b10` output, `0b11` bidirectional.
-pub(crate) const DIRECTION_INPUT: i32 = 1;
-pub(crate) const DIRECTION_OUTPUT: i32 = 2;
-pub(crate) const DIRECTION_BIDIRECTIONAL: i32 = 3;
-
-/// `MIDIUMPFunctionBlockMIDI1Info`: the spec's MIDI 1.0 port field.
-pub(crate) const MIDI1_NOT_A_PORT: i32 = 0;
-pub(crate) const MIDI1_UNRESTRICTED: i32 = 1;
-pub(crate) const MIDI1_RESTRICTED: i32 = 2;
-
-/// `MIDIUMPFunctionBlockUIHint`: the spec's UI hint field.
-pub(crate) const UI_HINT_UNKNOWN: i32 = 0;
-pub(crate) const UI_HINT_RECEIVER: i32 = 1;
-pub(crate) const UI_HINT_SENDER: i32 = 2;
-pub(crate) const UI_HINT_BOTH: i32 = 3;
+use tutti_ump::{BlockDirection, CiVersion, Field, FunctionBlockInfo, Midi1Port};
 
 /// The largest value of a `MIDIUInteger7`, the type of the groups spanned and of
 /// the SysEx 8 streams.
@@ -156,24 +139,15 @@ fn platform_block(
             streams: info.max_sysex8_streams.get(),
         });
     }
-    let direction = match info.direction {
-        BlockDirection::Input => DIRECTION_INPUT,
-        BlockDirection::Output => DIRECTION_OUTPUT,
-        BlockDirection::Bidirectional => DIRECTION_BIDIRECTIONAL,
-        _ => return Err(BlockRefusal::Reserved(BlockField::Direction)),
-    };
-    let midi1 = match info.midi1 {
-        Midi1Port::No => MIDI1_NOT_A_PORT,
-        Midi1Port::Unrestricted => MIDI1_UNRESTRICTED,
-        Midi1Port::Restricted => MIDI1_RESTRICTED,
-        _ => return Err(BlockRefusal::Reserved(BlockField::Midi1)),
-    };
-    let ui_hint = match info.ui_hint {
-        UiHint::Unknown => UI_HINT_UNKNOWN,
-        UiHint::Receiver => UI_HINT_RECEIVER,
-        UiHint::Sender => UI_HINT_SENDER,
-        UiHint::Both => UI_HINT_BOTH,
-    };
+    if matches!(info.direction, BlockDirection::Reserved(_)) {
+        return Err(BlockRefusal::Reserved(BlockField::Direction));
+    }
+    if matches!(info.midi1, Midi1Port::Reserved(_)) {
+        return Err(BlockRefusal::Reserved(BlockField::Midi1));
+    }
+    let direction = i32::from(u8::from(info.direction));
+    let midi1 = i32::from(u8::from(info.midi1));
+    let ui_hint = i32::from(u8::from(info.ui_hint));
     let first_group = info
         .first_group
         .value()
