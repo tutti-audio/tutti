@@ -64,14 +64,10 @@ fn each_declared_id_loads_the_unit_with_that_triple() {
 /// Spec: au.prop.HostCallbacks
 #[test]
 fn a_loaded_unit_has_been_offered_the_host_callbacks() {
-    use tutti_plugin_types::{Driven, Features};
+    use tutti_plugin_types::Driven;
     let loaded = load_id(&id("au.aufx.dely.appl")).expect("the delay loads");
     assert!(loaded.transport().is_some());
-    assert!(
-        Driven::wiring(&loaded, main_thread())
-            .features
-            .contains(Features::TRANSPORT)
-    );
+    assert!(Driven::wiring(&loaded, main_thread()).gates.transport);
 }
 
 /// No choice loads the bundle's first Audio Unit, and the `afil` entry that

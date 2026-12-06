@@ -4,7 +4,7 @@ use super::*;
 use std::path::Path;
 use tutti_buffers::{Float, FloatWidth};
 use tutti_plugin_types::{
-    PluginFormat, PluginIo, PluginRef, PresetError, PresetId, ProcessContext, Processor,
+    HostGates, PluginFormat, PluginIo, PluginRef, PresetError, PresetId, ProcessContext, Processor,
 };
 use tutti_units::{Normalized, ParamId};
 
@@ -45,8 +45,8 @@ impl<L: ServerSide> Server<L> {
 /// this value's, as a test that calls the plugin needs it (production renders
 /// through [`crate::render::End`], which holds the Processor on its thread).
 impl<L: ServerSide> Render for Server<L> {
-    fn features(&self) -> Features {
-        self.wiring.features
+    fn gates(&self) -> HostGates {
+        self.wiring.gates
     }
 
     fn render_f32(&mut self, io: &mut PluginIo<'_, f32>) -> PluginResult<()> {

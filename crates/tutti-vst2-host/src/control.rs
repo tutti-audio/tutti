@@ -7,11 +7,11 @@ use tutti_plugin_types::MainThreadMarker;
 use tutti_plugin_types::features::probed;
 use tutti_plugin_types::{
     AutomationMode, BypassWrite, ContentScale, Control, Driven, EditPasses, EditorPresence,
-    EditorWindow, Features, KeyEvent, KeyUse, ModeAnswer, ModeTold, ModifierConvention, NoteName,
-    ParamAccess, ParamEdit, ParamWriteError, ParameterInfo, PluginBus, PluginBuses, PluginClass,
-    PluginDescriptor, PluginError, PluginPreset, PluginResult, PluginTail, PluginWiring,
-    PresetError, PresetId, RenderMode, RenderModeSupport, Request, Samples, StateUse, Widths,
-    WindowHandle, Writes, write_bypass_parameter,
+    EditorWindow, Features, HostGates, KeyEvent, KeyUse, ModeAnswer, ModeTold, ModifierConvention,
+    NoteName, ParamAccess, ParamEdit, ParamWriteError, ParameterInfo, PluginBus, PluginBuses,
+    PluginClass, PluginDescriptor, PluginError, PluginPreset, PluginResult, PluginTail,
+    PluginWiring, PresetError, PresetId, RenderMode, RenderModeSupport, Request, Samples, StateUse,
+    Widths, WindowHandle, Writes, write_bypass_parameter,
 };
 use tutti_ump::NoteNumber;
 use tutti_units::Normalized;
@@ -99,11 +99,8 @@ impl Vst2Loaded {
         // input flag — the host drains only what the plugin emits.
         features.set(Features::MIDI_OUT, info.emits_midi);
         features.set(Features::EDITOR, info.has_editor);
-        // VST2 always gets a transport snapshot (`audioMasterGetTime`). No
-        // sample-accurate automation, note-expression or sequencer context.
         // The plugin's own `sizeWindow` is answered; the host cannot resize
         // the fused AEffect editor.
-        features.insert(Features::TRANSPORT);
         // The host answers the process level, so every plugin takes the mode.
         features.insert(Features::RENDER_MODE);
         // The host answers `audioMasterGetAutomationState` for every plugin.
@@ -133,6 +130,12 @@ impl Driven for Vst2Loaded {
             // declines the opcode.
             tail: self.tail(main),
             features: self.features(),
+            // VST2 always gets a transport snapshot (`audioMasterGetTime`). No
+            // note-expression or sequencer context.
+            gates: HostGates {
+                transport: true,
+                ..HostGates::default()
+            },
             probed: probed::VST2,
             // VST2 has no opcode that reads the bypass back, so the host cannot
             // confirm a write of `effSetBypass`: the executor's bypass serves it.

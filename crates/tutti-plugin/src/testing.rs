@@ -26,8 +26,8 @@ use tutti_plugin_ipc::{
     ProcessGuard, RING_SLOTS, Request, SlabLayout, SlabWriter,
 };
 use tutti_plugin_types::{
-    ChannelLayout, EditorPresence, Features, MaxBlock, ParameterChanges, ParameterInfo, PluginBus,
-    PluginClass, PluginDescriptor, PluginTail, PluginWiring, Prepare, PresetId,
+    ChannelLayout, EditorPresence, Features, HostGates, MaxBlock, ParameterChanges, ParameterInfo,
+    PluginBus, PluginClass, PluginDescriptor, PluginTail, PluginWiring, Prepare, PresetId,
 };
 use tutti_timeline::TempoReader;
 use tutti_units::ParamId;
@@ -607,11 +607,12 @@ fn build(
             outputs: vec![PluginBus::main(ChannelLayout::STEREO)],
             latency_samples: Samples::ZERO,
             tail: PluginTail::Unknown,
-            features: Features::TRANSPORT
-                | Features::RENDER_MODE
-                | Features::MIDI_OUT
-                | Features::PARAM_AUTOMATION
-                | Features::SEQUENCER_CONTEXT,
+            features: Features::RENDER_MODE | Features::MIDI_OUT,
+            gates: HostGates {
+                transport: true,
+                note_expression: false,
+                sequencer_context: true,
+            },
             ..PluginWiring::default()
         },
         threads: Threads {

@@ -6,8 +6,8 @@ use std::sync::Arc;
 use tutti_plugin_types::features::probed;
 use tutti_plugin_types::{
     AutomationMode, BypassWrite, ContentScale, Control, Driven, EditPasses, EditorOpened,
-    EditorPresence, EditorWindow, Features, KeyEvent, KeyUse, ModifierConvention, OwnBypass,
-    ParamAccess, ParamEdit, ParamMapping, ParamWriteError, ParameterInfo, PluginClass,
+    EditorPresence, EditorWindow, Features, HostGates, KeyEvent, KeyUse, ModifierConvention,
+    OwnBypass, ParamAccess, ParamEdit, ParamMapping, ParamWriteError, ParameterInfo, PluginClass,
     PluginDescriptor, PluginError, PluginPreset, PluginResult, PluginTail, PluginWiring,
     PresetError, PresetId, RenderModeSupport, Request, RescanScope, Samples, StateUse,
     Vst3SubCategories, Widths, WindowHandle, Writes, bypass_parameter, write_bypass_parameter,
@@ -89,6 +89,17 @@ impl Vst3Loaded {
         }
     }
 
+    /// The feeds sent each block: transport and sequencer context as the
+    /// plugin's context requirements ask, note expression when any dimension
+    /// is on the main event bus, channel 0.
+    fn gates(&self, main: MainThreadMarker) -> HostGates {
+        HostGates {
+            transport: self.wants_transport(),
+            note_expression: self.note_expression_count(main, 0, 0) > 0,
+            sequencer_context: self.wants_sequencer_context(),
+        }
+    }
+
     /// The capabilities this plugin has, as the shared vocabulary names them.
     fn features(&self, main: MainThreadMarker) -> Features {
         let has_editor = self.has_editor(main);
@@ -103,16 +114,6 @@ impl Vst3Loaded {
             Features::EDITOR_RESIZE,
             has_editor && self.editor_capabilities(main).resize.resizable,
         );
-        // VST3 always carries sample-accurate parameter automation
-        // (IParameterChanges).
-        features.insert(Features::PARAM_AUTOMATION);
-        features.set(Features::TRANSPORT, self.wants_transport());
-        // Note expression: any dimension on the main event bus, channel 0.
-        features.set(
-            Features::NOTE_EXPRESSION,
-            self.note_expression_count(main, 0, 0) > 0,
-        );
-        features.set(Features::SEQUENCER_CONTEXT, self.wants_sequencer_context());
         // Both preset bits come from the same question, whether the plugin
         // publishes program lists, because for VST3 they are one capability: a
         // program is *selected* by writing the parameter that owns the list.
@@ -317,6 +318,7 @@ impl Driven for Vst3Loaded {
             latency_samples,
             tail: self.tail_figure(main),
             features: self.features(main),
+            gates: self.gates(main),
             probed: probed::VST3,
             own_bypass: bypass_parameter(&self.parameter_list(main)).map(OwnBypass::Parameter),
             assignments: self.assignments.clone(),

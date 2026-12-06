@@ -20,10 +20,9 @@ use tutti_units::{Normalized, ParamId};
 /// Sequencer-context inputs for one block: chords, scales, per-note text and
 /// integer per-note expression.
 ///
-/// The host sends this bundle as [`ProcessContext::expressive`] only when the
-/// plugin advertised
-/// [`Features::SEQUENCER_CONTEXT`](crate::Features::SEQUENCER_CONTEXT). Only the
-/// VST3 loader reads it.
+/// The host sends this bundle as [`ProcessContext::expressive`] only when
+/// [`HostGates::sequencer_context`](crate::HostGates::sequencer_context) is on.
+/// Only the VST3 loader reads it.
 #[derive(Default, Debug)]
 pub struct ExpressiveContext<'a> {
     /// Chord events in effect this block. `None` when the host sends no chord
@@ -42,20 +41,20 @@ pub struct ExpressiveContext<'a> {
 /// Per-block inputs to [`Processor::process`](crate::Processor::process)
 /// beyond the audio buffer.
 ///
-/// Each best-effort field is `Some` only when the plugin advertised the
-/// matching bit in [`Features::CONSUMES`](crate::Features) — the host gates the
-/// send on the flag, never on the plugin's format.
+/// Each gated field is `Some` only when the matching [`HostGates`](crate::HostGates)
+/// field is on — the host gates the send on the flag, never on the plugin's
+/// format.
 #[derive(Default, Debug)]
 pub struct ProcessContext<'a> {
     /// MIDI for this block, in ascending time order. An empty slice rather than
     /// an `Option` — every format takes MIDI, so there is no "did not send"
     /// state to distinguish from "sent nothing".
     pub midi_events: &'a [UmpAt],
-    /// Sent only when the plugin advertised [`Features::PARAM_AUTOMATION`](crate::Features).
+    /// Always sent when there are changes: automation has no gate.
     pub param_changes: Option<&'a ParameterChanges>,
-    /// Sent only when the plugin advertised [`Features::NOTE_EXPRESSION`](crate::Features).
+    /// Sent only when [`HostGates::note_expression`](crate::HostGates::note_expression) is on.
     pub note_expression: Option<&'a NoteExpressionChanges>,
-    /// Sent only when the plugin advertised [`Features::TRANSPORT`](crate::Features).
+    /// Sent only when [`HostGates::transport`](crate::HostGates::transport) is on.
     pub transport: Option<&'a TransportInfo>,
     /// The transport changes inside the block (for a chunked Processor, the
     /// chunk's so far: see [`Processor::chunk`](crate::Processor::chunk)), in time order, each at its
@@ -65,7 +64,7 @@ pub struct ProcessContext<'a> {
     /// cuts the block at each change ([`Pieces`](crate::Pieces), VST2 and VST3) reads
     /// it; AU reads `transport` alone.
     pub transport_changes: &'a [TransportChange],
-    /// Sent only when the plugin advertised [`Features::SEQUENCER_CONTEXT`](crate::Features).
+    /// Sent only when [`HostGates::sequencer_context`](crate::HostGates::sequencer_context) is on.
     pub expressive: Option<ExpressiveContext<'a>>,
 }
 
@@ -83,24 +82,23 @@ impl<'a> ProcessContext<'a> {
         self
     }
 
-    /// Attaches parameter automation (builder). Call only when the plugin
-    /// advertised [`Features::PARAM_AUTOMATION`](crate::Features).
+    /// Attaches parameter automation (builder).
     #[must_use]
     pub fn params(mut self, changes: &'a ParameterChanges) -> Self {
         self.param_changes = Some(changes);
         self
     }
 
-    /// Attaches note expression (builder). Call only when the plugin advertised
-    /// [`Features::NOTE_EXPRESSION`](crate::Features).
+    /// Attaches note expression (builder). Call only when
+    /// [`HostGates::note_expression`](crate::HostGates::note_expression) is on.
     #[must_use]
     pub fn note_expression(mut self, changes: &'a NoteExpressionChanges) -> Self {
         self.note_expression = Some(changes);
         self
     }
 
-    /// Attaches transport state (builder). Call only when the plugin advertised
-    /// [`Features::TRANSPORT`](crate::Features).
+    /// Attaches transport state (builder). Call only when
+    /// [`HostGates::transport`](crate::HostGates::transport) is on.
     #[must_use]
     pub fn transport(mut self, info: &'a TransportInfo) -> Self {
         self.transport = Some(info);
@@ -108,15 +106,15 @@ impl<'a> ProcessContext<'a> {
     }
 
     /// Attaches the transport changes inside the block (builder). Call only
-    /// when the plugin advertised [`Features::TRANSPORT`](crate::Features).
+    /// when [`HostGates::transport`](crate::HostGates::transport) is on.
     #[must_use]
     pub fn transport_changes(mut self, changes: &'a [TransportChange]) -> Self {
         self.transport_changes = changes;
         self
     }
 
-    /// Attaches sequencer context (builder). Call only when the plugin
-    /// advertised [`Features::SEQUENCER_CONTEXT`](crate::Features).
+    /// Attaches sequencer context (builder). Call only when
+    /// [`HostGates::sequencer_context`](crate::HostGates::sequencer_context) is on.
     #[must_use]
     pub fn expressive(mut self, ctx: ExpressiveContext<'a>) -> Self {
         self.expressive = Some(ctx);

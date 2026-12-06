@@ -307,7 +307,7 @@ fn test_au_parameter_list_via_trait() {
 
 /// The loader's metadata is the unit's: an effect's buses are the unit's own
 /// and its editor is measured, its transport callbacks are offered (the
-/// `TRANSPORT` bit), and it receives no MIDI.
+/// transport gate), and it receives no MIDI.
 #[test]
 fn a_loaded_unit_reports_its_wiring_and_capabilities() {
     let au = delay();
@@ -315,7 +315,7 @@ fn a_loaded_unit_reports_its_wiring_and_capabilities() {
     assert_eq!(loaded.inputs.len(), 1, "AUDelay has one input bus");
     assert_eq!(loaded.outputs.len(), 1, "and one output bus");
     assert!(
-        loaded.features.contains(Features::TRANSPORT),
+        loaded.gates.transport,
         "the loader must offer transport to every unit that accepts it"
     );
     assert!(
@@ -438,7 +438,7 @@ fn the_loader_installs_host_callbacks_and_feeds_each_blocks_transport() {
 
 /// A unit whose host callbacks were never installed (a unit that refused the
 /// property is in the same state: the host keeps no transport for it) has no
-/// `TRANSPORT` bit and is not published to: the Processor holds no state to
+/// transport gate and is not published to: the Processor holds no state to
 /// write into, so a block with a transport renders and publishes nothing.
 ///
 /// The refusal itself is `tutti-au-host`'s
@@ -460,11 +460,8 @@ fn a_unit_without_the_callbacks_is_not_published_to() {
     assert!(loaded.transport().is_none(), "nothing installed it");
     let control: &dyn Control = &loaded;
     assert!(
-        !control
-            .wiring(main_thread())
-            .features
-            .contains(Features::TRANSPORT),
-        "no callbacks, no TRANSPORT bit"
+        !control.wiring(main_thread()).gates.transport,
+        "no callbacks, no transport gate"
     );
 
     let ties = crate::ties::ties().expect("bells").0;

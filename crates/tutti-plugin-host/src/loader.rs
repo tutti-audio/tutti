@@ -279,6 +279,7 @@ where
         None,
         declared,
         wiring.features,
+        wiring.gates,
         prepare.rate(),
         None,
         parameters,

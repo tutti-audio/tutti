@@ -180,12 +180,13 @@
 //!   flag: **f64 audio**, **MIDI in/out**, **editor**, **editor resize**, **floating
 //!   editor**. (Bus widths and latency are the numeric half — plain fields on
 //!   `PluginWiring`, not flags.)
-//! - **Best-effort** — sent per block only to plugins that advertise the flag, gated
-//!   on `Features::CONSUMES` and never on format: **transport**, **parameter
-//!   automation**, **note expression**, **sequencer context**.
 //! - **Reaction** — an edge-triggered host→plugin call the flag gates, *not* a
-//!   per-block feed, so these stay out of `Features::CONSUMES`: **automation
-//!   state**, **preset list**, **preset load**, **render mode**.
+//!   per-block feed: **automation state**, **preset list**, **preset load**,
+//!   **render mode**.
+//!
+//! The host's per-block sends are no capability: each is a `HostGates` field its
+//! loader sets, never read off the format: `transport`, `note_expression`,
+//! `sequencer_context`. Parameter automation has no gate and is always sent.
 //!
 //! ### Per-format capability table
 //!
@@ -205,10 +206,6 @@
 //! | `MIDI_OUT` | Negotiated | ◐ | ◐ | ○ | ◐ |
 //! | `EDITOR` | Negotiated | ● | ● | ● | ● |
 //! | `EDITOR_RESIZE` | Negotiated | ◐ | ◐ | ○ | ○ |
-//! | `TRANSPORT` | Best-effort | ◐ | ● | ◐ | ● |
-//! | `PARAM_AUTOMATION` | Best-effort | ● | ● | ○ | ○ |
-//! | `NOTE_EXPRESSION` | Best-effort | ◐ | ◐ | ✕ | ✕ |
-//! | `SEQUENCER_CONTEXT` | Best-effort | ◐ | ✕ | ✕ | ✕ |
 //! | `PRESET_LIST` | Reaction | ◐ | ○ | ◐ | ◐ |
 //! | `PRESET_LOAD` | Reaction | ◐ | ◐ | ◐ | ◐ |
 //! | `AUTOMATION_STATE` | Reaction | ◐ | ◐ | ✕ | ● |
@@ -218,16 +215,16 @@
 //! Notes: `AUTOMATION_STATE` is probed where the plugin may lack the channel (VST3
 //! `IAutomationState`, CLAP `param-indication`); the AU specification has no
 //! host-to-plugin automation state, and VST2's is the host's answer to
-//! `audioMasterGetAutomationState`. The AU loader reports `MIDI_IN`, `EDITOR`, `TRANSPORT`, `RENDER_MODE`
+//! `audioMasterGetAutomationState`. The AU loader reports `MIDI_IN`, `EDITOR`, `RENDER_MODE`
 //! and the two preset bits; its f64 path is unimplemented (`○`), not spec-impossible,
-//! and it never reports `MIDI_OUT`. AU's `TRANSPORT` is `◐` because it reports whether the unit
+//! and it never reports `MIDI_OUT`. AU's transport gate is on when the unit
 //! accepted `kAudioUnitProperty_HostCallbacks`; the loader feeds it every block. AU's `MIDI_IN` is `◐` off the component type (`aumu` /
 //! `aumf` / `aumi` receive MIDI, `aufx` does not), which is the same predicate the
 //! process path gates its per-block MIDI on. `MIDI_OUT` is not its mirror: the loader
 //! installs a MIDI-output callback on a unit that declares MIDI output streams, and the
 //! host reads that MIDI back, but it asks the unit nothing about it, so the bit stays
 //! unset (`○`). VST2's `F64_AUDIO` is advisory (the `vst` crate is f32 internally).
-//! `SEQUENCER_CONTEXT` (chord/scale/per-note text) is a VST3-only concept by spec.
+//! The sequencer-context gate (chord/scale/per-note text) is on for VST3 only, by spec.
 //!
 //! The preset bits are two because the formats split there. A VST3 plugin answers
 //! both from its program lists: loading one writes the parameter flagged
@@ -236,8 +233,7 @@
 //! lives in the factory-level preset-discovery extension this host does not bind.
 //! AU backs both from `kAudioUnitProperty_FactoryPresets`, and VST2 from one
 //! number, `AEffect::numPrograms`. Like `AUTOMATION_STATE` and `RENDER_MODE`, the
-//! preset bits are edge-triggered host→plugin actions, so none of them joins
-//! `Features::CONSUMES`.
+//! preset bits are edge-triggered host→plugin actions.
 //!
 //! [`PluginHandle::presets`](tutti_plugin_host::PluginHandle::presets) (and `load_preset`) is the cross-format
 //! surface, over an opaque [`PresetId`] that carries each format's own identifier

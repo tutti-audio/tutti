@@ -21,11 +21,11 @@ use tutti_platform::{Deadline, Instant};
 use tutti_buffers::FloatWidth;
 use tutti_plugin_ipc::{ModeOutcome, News};
 use tutti_plugin_types::{
-    Control, Event, Features, Hand, HostOp, Layout, Lifecycle, LoadStage, MainThreadMarker,
-    MainWorkHandle, MaxBlock, Notice, OutOfProcess, ParamEdit, PluginClass, PluginDescriptor,
-    PluginError, PluginIo, PluginRef, PluginResult, PluginWiring, Prepare, ProcessWake,
-    RateRefusal, RateRefusalCause, Recovery, RenderMode, RenderModeSupport, Request, SampleRate,
-    Samples, Seat, ServerLosses, Stage, State, StateError, StateUse, Widths, Writes,
+    Control, Event, Features, Hand, HostGates, HostOp, Layout, Lifecycle, LoadStage,
+    MainThreadMarker, MainWorkHandle, MaxBlock, Notice, OutOfProcess, ParamEdit, PluginClass,
+    PluginDescriptor, PluginError, PluginIo, PluginRef, PluginResult, PluginWiring, Prepare,
+    ProcessWake, RateRefusal, RateRefusalCause, Recovery, RenderMode, RenderModeSupport, Request,
+    SampleRate, Samples, Seat, ServerLosses, Stage, State, StateError, StateUse, Widths, Writes,
 };
 use tutti_units::{Blocks, Calls};
 
@@ -50,8 +50,8 @@ mod tests;
 /// silence. `io.out` is the caller's and reused: it is cleared before it is
 /// filled.
 pub(crate) trait Render {
-    /// What the plugin can consume, as it reports now.
-    fn features(&self) -> Features;
+    /// The feeds sent the plugin each block, as it reports now.
+    fn gates(&self) -> HostGates;
 
     /// Renders one 32-bit block.
     ///

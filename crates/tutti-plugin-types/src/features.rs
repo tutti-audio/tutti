@@ -1,12 +1,10 @@
-//! What the engine wants from a plugin, as one capability flag set.
+//! What a plugin can do, as one capability flag set, and what the host sends it.
 //!
-//! Modeled on wgpu's `Features`: a single `bitflags` set, read in both
-//! directions. The host checks the negotiated flags to adapt (does this plugin
-//! take MIDI? does it have an editor?); the engine checks the [`Features::CONSUMES`]
-//! mask to gate per-block side-band sends (transport, automation, note
-//! expression, sequencer context). One bit means both "the plugin can consume
-//! this" and "so send it" — there is no plugin that can consume a thing yet
-//! should not be sent it, so capability and want collapse to one bit.
+//! Modeled on wgpu's `Features`: a single `bitflags` set the host reads to
+//! adapt (does this plugin take MIDI? does it have an editor?). The host's own
+//! per-block send choices (transport, note expression, sequencer context) are
+//! not capabilities: they are [`HostGates`], carried beside `Features` in
+//! [`PluginWiring`](crate::PluginWiring).
 //!
 //! Numeric wiring (bus widths, latency samples) is not here: it lives on
 //! [`PluginWiring`](crate::PluginWiring) as plain fields, with
@@ -51,26 +49,14 @@ bitflags! {
         /// Editor supports host-driven resize.
         const EDITOR_RESIZE = 1 << 4;
 
-        // --- Consumes (best-effort — the per-block send-gate set) ---
-        /// Plugin wants transport / tempo / playhead each block.
-        const TRANSPORT = 1 << 5;
-        /// Plugin wants sample-accurate parameter automation curves
-        /// (vs. only coarse `set_parameter`).
-        const PARAM_AUTOMATION = 1 << 6;
-        /// Plugin wants MPE / per-note expression events.
-        const NOTE_EXPRESSION = 1 << 7;
-        /// Plugin wants the sequencer-context bundle (chords / scales /
-        /// per-note text+int). Audience of one format (VST3), by spec.
-        const SEQUENCER_CONTEXT = 1 << 8;
-
         // --- Reactions (host → plugin advisories — NOT per-block feeds) ---
         /// Plugin reacts to host automation-state changes (VST3
         /// `IAutomationState`, CLAP `param-indication`, VST2
         /// `audioMasterGetAutomationState`): the host tells it when it is
         /// reading / writing automation so the editor can show UI feedback (a
         /// glowing knob ring).
-        /// A *reaction* gate, deliberately NOT part of [`Features::CONSUMES`] —
-        /// it gates an edge-triggered host→plugin call, not a per-block send.
+        /// A *reaction* gate: it gates an edge-triggered host→plugin call, not
+        /// a per-block send.
         const AUTOMATION_STATE = 1 << 9;
 
         // --- Presets (host → plugin advisories — NOT per-block feeds) ---
@@ -90,16 +76,15 @@ bitflags! {
         /// Independent of [`Features::PRESET_LIST`]: CLAP loads a preset from a
         /// filesystem path without being able to list what is available. Like
         /// [`Features::AUTOMATION_STATE`], both preset bits are edge-triggered
-        /// host→plugin actions and so stay out of [`Features::CONSUMES`].
+        /// host→plugin actions.
         const PRESET_LOAD = 1 << 11;
 
         // --- Render mode (host → plugin advisory — NOT a per-block feed) ---
         /// Plugin can be told whether it is rendering under realtime pressure
         /// (see [`RenderMode`](crate::RenderMode)).
         ///
-        /// A *reaction* gate like [`Features::AUTOMATION_STATE`], so it stays
-        /// out of [`Features::CONSUMES`]: the mode is set once while the plugin
-        /// is deactivated, not sent per block.
+        /// A *reaction* gate like [`Features::AUTOMATION_STATE`]: the mode is
+        /// set once while the plugin is deactivated, not sent per block.
         ///
         /// The flag reports whether the *plugin* answered, not whether the
         /// format has the concept — all four do. It is clear for a CLAP plugin
@@ -133,29 +118,35 @@ bitflags! {
     }
 }
 
-impl Features {
-    /// The best-effort set the engine gates per-block sends on.
-    ///
-    /// The send path reads `features.intersection(Features::CONSUMES)`, never a
-    /// format name.
-    pub const CONSUMES: Features = Features::TRANSPORT
-        .union(Features::PARAM_AUTOMATION)
-        .union(Features::NOTE_EXPRESSION)
-        .union(Features::SEQUENCER_CONTEXT);
+/// Which per-block feeds the host sends a plugin.
+///
+/// The host's own send gate, not a capability: a plugin that could take a feed
+/// is still sent only what its loader turned on (spec fund.capability#17,
+/// transport.model#6). Each field is read by the block's send path, never a
+/// format name. The default sends nothing; a loader turns on a feed the format
+/// takes and the plugin asked for. Sequencer context has one audience, VST3.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub struct HostGates {
+    /// Send transport, tempo and playhead each block.
+    pub transport: bool,
+    /// Send MPE and per-note expression events.
+    pub note_expression: bool,
+    /// Send the sequencer-context bundle: chords, scales and per-note text and
+    /// integer expression.
+    pub sequencer_context: bool,
 }
 
 /// Which capabilities a loader actually probed, paired with [`Features`].
 ///
 /// A clear bit in `Features` answers three different questions the same way:
 /// the plugin said no, the loader never asked, or the format has no way to ask.
-/// The send-gate does not care — an unsent block is an unsent block — but a UI
-/// badge and a "why is this greyed out?" answer do, and so does anyone auditing
-/// what a loader covers.
+/// A UI badge and a "why is this greyed out?" answer care which, and so does
+/// anyone auditing what a loader covers.
 ///
 /// This is the [`ParamFlags`](crate::ParamFlags) `known`-mask shape one level
 /// up. It is deliberately NOT folded into `Features` as a second bit per
-/// capability: the gate path reads `Features` on every block and must stay a
-/// single mask-and-compare.
+/// capability.
 ///
 /// The distinction between "the host has not implemented it" and "the format
 /// cannot" is the `○` / `✕` split in the per-format capability table in the
@@ -199,8 +190,8 @@ impl FeatureReport {
     /// Returns whether the capability is set, treating an unprobed capability as
     /// absent.
     ///
-    /// Distinct from [`get`](Self::get) by intent — this is for the hot path,
-    /// which has no way to act on "unknown" and must pick a side. `features` is
+    /// Distinct from [`get`](Self::get) by intent — this is for a caller that
+    /// has no way to act on "unknown" and must pick a side. `features` is
     /// already masked by `probed` in the constructor, so this is the stored
     /// value rather than a second decision.
     pub fn enabled(&self, f: Features) -> bool {
@@ -252,13 +243,10 @@ pub mod probed {
     /// and it said no" for a query that does not exist.
     pub const VST3: Features = Features::all().difference(Features::EDITOR_FLOATING);
 
-    /// CLAP probes everything except `SEQUENCER_CONTEXT` and `PRESET_LIST`.
+    /// CLAP probes everything except `PRESET_LIST`.
     ///
     /// `AUTOMATION_STATE` is whether the plugin implements
     /// `clap.param-indication`.
-    ///
-    /// The spec has no chord or scale events, so there is no sequencer context
-    /// to ask about.
     ///
     /// `PRESET_LIST` is unprobed rather than declined: CLAP enumerates presets
     /// through the preset-*discovery* extension, which is a factory-level query
@@ -272,15 +260,11 @@ pub mod probed {
     /// `EDITOR_FLOATING` is probed here and nowhere else: CLAP is the only
     /// format whose plugins choose, so it is the only one where a clear bit
     /// carries information rather than the absence of a question.
-    pub const CLAP: Features = Features::all()
-        .difference(Features::SEQUENCER_CONTEXT)
-        .difference(Features::PRESET_LIST);
+    pub const CLAP: Features = Features::all().difference(Features::PRESET_LIST);
 
-    /// VST2 answers nine, in or out of process.
+    /// VST2 answers eight, in or out of process.
     ///
-    /// It has no query for editor
-    /// resize, note expression, or sequencer context, and neither loader probes
-    /// `effCanDo` for sample-accurate automation.
+    /// It has no query for editor resize.
     ///
     /// Both preset bits are answered from one number, `AEffect::numPrograms`:
     /// VST2 has no separate "can you load" query, and a plugin declaring
@@ -298,22 +282,15 @@ pub mod probed {
         .union(Features::MIDI_IN)
         .union(Features::MIDI_OUT)
         .union(Features::EDITOR)
-        .union(Features::TRANSPORT)
         .union(Features::RENDER_MODE)
         .union(Features::AUTOMATION_STATE)
         .union(Features::PRESET_LIST)
         .union(Features::PRESET_LOAD);
 
-    /// AU answers six: MIDI input, the editor, both preset bits, the render
-    /// mode and transport.
+    /// AU answers five: MIDI input, the editor, both preset bits and the render
+    /// mode.
     ///
     /// The rest are unimplemented in this host, not declined by the units.
-    ///
-    /// `TRANSPORT` is the host-callbacks property
-    /// (`kAudioUnitProperty_HostCallbacks`): the loader installs it on every
-    /// unit and feeds it each block, and the bit reports whether the unit
-    /// accepted it. A unit takes it whether or not it ever pulls the transport,
-    /// so a set bit means "offered", not "used".
     ///
     /// `MIDI_IN` is answered from the component type — an AU is an instrument,
     /// music effect or MIDI processor, or it is not — which is the same
@@ -334,7 +311,6 @@ pub mod probed {
     /// bit reports whether *this* unit accepted the mode.
     pub const AU: Features = Features::MIDI_IN
         .union(Features::EDITOR)
-        .union(Features::TRANSPORT)
         .union(Features::PRESET_LIST)
         .union(Features::PRESET_LOAD)
         .union(Features::RENDER_MODE);
@@ -373,32 +349,26 @@ mod tests {
         assert!(!r.features.contains(Features::MIDI_IN));
     }
 
-    /// The send-gate keeps its single mask-and-compare, and an unprobed
-    /// capability is never sent.
+    /// A default wiring sends no feed: every gate is off until a loader turns
+    /// it on (fund.capability#17, transport.model#6).
     #[test]
-    fn the_send_gate_treats_unprobed_as_off() {
-        let au = FeatureReport::new(Features::EDITOR, Features::EDITOR);
-        assert!(!au.enabled(Features::TRANSPORT));
-        assert!(au.features.intersection(Features::CONSUMES).is_empty());
-
-        let vst2 = FeatureReport::new(
-            Features::TRANSPORT | Features::NOTE_EXPRESSION,
-            Features::TRANSPORT,
+    fn a_default_wiring_sends_nothing() {
+        assert_eq!(
+            HostGates::default(),
+            HostGates {
+                transport: false,
+                note_expression: false,
+                sequencer_context: false,
+            }
         );
-        assert!(vst2.enabled(Features::TRANSPORT));
-        assert_eq!(vst2.get(Features::NOTE_EXPRESSION), Some(false));
+        assert_eq!(crate::PluginWiring::default().gates, HostGates::default());
     }
 
     /// A default report claims nothing rather than claiming absence.
     #[test]
     fn a_defaulted_report_claims_nothing() {
         let r = FeatureReport::default();
-        for f in [
-            Features::F64_AUDIO,
-            Features::MIDI_IN,
-            Features::EDITOR,
-            Features::TRANSPORT,
-        ] {
+        for f in [Features::F64_AUDIO, Features::MIDI_IN, Features::EDITOR] {
             assert_eq!(r.get(f), None);
             assert!(!r.enabled(f));
         }
@@ -426,16 +396,15 @@ mod tests {
             probed::AU,
             Features::MIDI_IN
                 | Features::EDITOR
-                | Features::TRANSPORT
                 | Features::PRESET_LIST
                 | Features::PRESET_LOAD
                 | Features::RENDER_MODE
         );
-        assert_eq!(probed::VST2.bits().count_ones(), 9);
+        assert_eq!(probed::VST2.bits().count_ones(), 8);
+        assert_eq!(probed::AU.bits().count_ones(), 5);
         assert!(probed::VST3.contains(Features::AUTOMATION_STATE));
         assert!(probed::CLAP.contains(Features::AUTOMATION_STATE));
         assert!(!probed::AU.contains(Features::AUTOMATION_STATE));
-        assert!(!probed::CLAP.contains(Features::SEQUENCER_CONTEXT));
     }
 
     /// The AU loader probes MIDI input, the editor, transport and the two preset
@@ -443,11 +412,7 @@ mod tests {
     /// This is the gap the mask exists to expose.
     #[test]
     fn the_au_loader_leaves_the_unimplemented_capabilities_unasked() {
-        for f in [
-            Features::MIDI_OUT,
-            Features::F64_AUDIO,
-            Features::PARAM_AUTOMATION,
-        ] {
+        for f in [Features::MIDI_OUT, Features::F64_AUDIO] {
             assert!(
                 !probed::AU.contains(f),
                 "{f:?} is not probed by the AU loader, so it must not be claimed"
@@ -518,15 +483,6 @@ mod tests {
         let report = FeatureReport::new(probed::VST3, Features::EDITOR);
         assert_eq!(report.get(Features::PRESET_LIST), Some(false));
         assert_eq!(report.get(Features::PRESET_LOAD), Some(false));
-    }
-
-    /// Neither preset bit joins the per-block send-gate. Both are edge-triggered
-    /// host→plugin actions, like `AUTOMATION_STATE`; adding either to `CONSUMES`
-    /// would put a UI action on the audio path.
-    #[test]
-    fn preset_capabilities_are_not_per_block_sends() {
-        assert!(!Features::CONSUMES.contains(Features::PRESET_LIST));
-        assert!(!Features::CONSUMES.contains(Features::PRESET_LOAD));
     }
 
     /// VST2 asks both, from the one number that answers both.

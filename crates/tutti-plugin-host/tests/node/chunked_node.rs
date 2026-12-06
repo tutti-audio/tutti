@@ -27,8 +27,8 @@ use tutti_node_contract::Direct;
 use tutti_plugin_host::{InProcessClient, NodeControls, PluginNode, load_client};
 use tutti_plugin_types::{
     Activation, BusRole, BypassWrite, ChannelLayout, ChannelTopology, ContentScale, Control,
-    Controller, Driven, EditPasses, EditorError, EditorWindow, Features, InProcess, Loaded,
-    MainThreadMarker, MainWorkHandle, ModeAnswer, ParameterInfo, PluginBus, PluginClass,
+    Controller, Driven, EditPasses, EditorError, EditorWindow, Features, HostGates, InProcess,
+    Loaded, MainThreadMarker, MainWorkHandle, ModeAnswer, ParameterInfo, PluginBus, PluginClass,
     PluginDescriptor, PluginError, PluginIo, PluginRef, PluginResult, PluginTail, PluginWiring,
     Prepare, ProcessContext, ProcessOutput, Processor, Refused, RenderModeSupport, RestartRules,
     Samples, Speaker, Stuck, Widths, WindowHandle, Wraps, Writes, write_bypass_parameter,
@@ -72,9 +72,18 @@ struct Seen {
     chords: Option<ArrayVec<i32, SEEN_MAX>>,
 }
 
+/// The gates of a plugin sent the transport and nothing else.
+fn transport() -> HostGates {
+    HostGates {
+        transport: true,
+        ..HostGates::default()
+    }
+}
+
 /// The plugin's script and its record, shared with the test.
 struct Rig {
     chunk: Option<NonZeroUsize>,
+    gates: HostGates,
     features: Features,
     record: bool,
     seen: tutti_fixtures::Shared<Vec<Seen>>,
@@ -102,9 +111,14 @@ struct Rig {
 }
 
 impl Rig {
-    fn new(chunk: Option<usize>, features: Features) -> Arc<Self> {
+    fn new(chunk: Option<usize>, gates: HostGates) -> Arc<Self> {
+        Self::with_features(chunk, gates, Features::empty())
+    }
+
+    fn with_features(chunk: Option<usize>, gates: HostGates, features: Features) -> Arc<Self> {
         Arc::new(Self {
             chunk: chunk.and_then(NonZeroUsize::new),
+            gates,
             features,
             record: true,
             seen: tutti_fixtures::Shared::new(Vec::with_capacity(4096)),
@@ -158,6 +172,7 @@ impl Driven for Rec {
             inputs: vec![PluginBus::main(ChannelLayout::STEREO).placed(stereo)],
             outputs: vec![PluginBus::main(ChannelLayout::STEREO).placed(stereo)],
             features: self.rig.features,
+            gates: self.rig.gates,
             ..PluginWiring::default()
         };
         if self.rig.key_bus.load(Ordering::Relaxed) {
@@ -585,7 +600,7 @@ fn note_on(frame: usize, len: usize) -> Event {
 /// chunk-level, like the parameters).
 #[test]
 fn a_block_is_cut_at_the_chunk_edges_and_each_piece_reads_its_chunks_transport() {
-    let rig = Rig::new(Some(64), Features::TRANSPORT);
+    let rig = Rig::new(Some(64), transport());
     let (mut unit, _) = node(&rig, 100, tempo(None));
     let mut heard = Vec::new();
     for k in 0..4 {
@@ -623,7 +638,7 @@ fn a_block_is_cut_at_the_chunk_edges_and_each_piece_reads_its_chunks_transport()
 /// no change and the tempo they stand at.
 #[test]
 fn a_transport_change_is_the_chunks_on_the_chunks_frame() {
-    let rig = Rig::new(Some(64), Features::TRANSPORT);
+    let rig = Rig::new(Some(64), transport());
     // Frame 80 is 80 / 24000 beats in; half a frame past it, so frame 80 is
     // the first at or after the point.
     let (mut unit, _) = node(&rig, 100, tempo(Some(4.0 + 79.5 * BEATS_PER_FRAME)));
@@ -675,7 +690,7 @@ fn twelve_steps() -> TempoReader {
 /// change is 90 BPM at frame 80; block 1 stands at 90 and has none.
 #[test]
 fn a_processor_without_a_chunk_is_handed_whole_blocks_and_their_changes() {
-    let rig = Rig::new(None, Features::TRANSPORT);
+    let rig = Rig::new(None, transport());
     let step = 4.0 + 79.5 * BEATS_PER_FRAME;
     let (mut unit, controls) = node(&rig, 100, tempo(Some(step)));
     run_block(&mut unit, 0, 100);
@@ -696,7 +711,7 @@ fn a_processor_without_a_chunk_is_handed_whole_blocks_and_their_changes() {
 /// twelfth step, whose tempo (89) its own transport carries.
 #[test]
 fn a_whole_blocks_changes_past_the_bound_are_counted_and_arrive_with_the_next_block() {
-    let rig = Rig::new(None, Features::TRANSPORT);
+    let rig = Rig::new(None, transport());
     let map = twelve_steps();
     let (mut unit, controls) = node(&rig, 64, map);
     run_block(&mut unit, 0, 64);
@@ -728,7 +743,7 @@ fn a_whole_blocks_changes_past_the_bound_are_counted_and_arrive_with_the_next_bl
 /// block after it is cut from its first frame again.
 #[test]
 fn reset_reaches_the_processor_and_restarts_the_chunks() {
-    let rig = Rig::new(Some(64), Features::TRANSPORT);
+    let rig = Rig::new(Some(64), transport());
     let (mut unit, _) = node(&rig, 100, tempo(None));
     run_block(&mut unit, 0, 100);
     assert_eq!(rig.frames(), [64, 36]);
@@ -749,7 +764,7 @@ fn reset_reaches_the_processor_and_restarts_the_chunks() {
 /// sent). The next chunk to complete reports nothing: the owed value is sent.
 #[test]
 fn the_loss_a_chunked_processor_reports_is_counted() {
-    let rig = Rig::new(Some(64), Features::TRANSPORT);
+    let rig = Rig::new(Some(64), transport());
     let (mut unit, controls) = node(&rig, 100, tempo(None));
     let unit_in = unit
         .node
@@ -798,7 +813,7 @@ fn a_sysex_cut_by_a_reported_loss_stays_cut() {
     assert_eq!(dump.len(), 5);
     let packet = |i: usize, frame: usize| Event::midi(at(frame, 64), dump[i]);
     for open in [true, false] {
-        let rig = Rig::new(Some(64), Features::TRANSPORT);
+        let rig = Rig::new(Some(64), transport());
         let (mut unit, controls) = node(&rig, 64, tempo(None));
         let unit_in = unit
             .node
@@ -840,12 +855,11 @@ fn a_sysex_cut_by_a_reported_loss_stays_cut() {
 fn midi_and_harmony_arrive_on_the_frames_of_their_piece() {
     let chord = Event::harmony(at(70, 100), Harmony::chord(0, 0, 0b1001_0001));
     for (declared, want) in [(true, Some(vec![6])), (false, None)] {
-        let features = if declared {
-            Features::TRANSPORT | Features::SEQUENCER_CONTEXT
-        } else {
-            Features::TRANSPORT
+        let gates = HostGates {
+            sequencer_context: declared,
+            ..transport()
         };
-        let rig = Rig::new(Some(64), features);
+        let rig = Rig::new(Some(64), gates);
         let (mut unit, _) = node(&rig, 100, tempo(None));
         let unit_in = unit
             .node
@@ -878,7 +892,7 @@ fn midi_and_harmony_arrive_on_the_frames_of_their_piece() {
 /// `midi_out_dropped`, and the 256 that fit leave on the event output.
 #[test]
 fn chunked_midi_out_past_the_blocks_room_is_counted() {
-    let rig = Rig::new(Some(64), Features::TRANSPORT | Features::MIDI_OUT);
+    let rig = Rig::with_features(Some(64), transport(), Features::MIDI_OUT);
     rig.emit.store(200, Ordering::Relaxed);
     let (mut unit, controls) = node(&rig, 128, tempo(None));
     let unit_out = unit
@@ -902,7 +916,13 @@ fn chords_past_the_capacity_of_a_piece_are_counted() {
         .map(|i| Event::harmony(at(i, 64), Harmony::chord(0, 0, 0b1001_0001)))
         .collect();
     for chunk in [None, Some(64)] {
-        let rig = Rig::new(chunk, Features::TRANSPORT | Features::SEQUENCER_CONTEXT);
+        let rig = Rig::new(
+            chunk,
+            HostGates {
+                sequencer_context: true,
+                ..transport()
+            },
+        );
         let (mut unit, controls) = node(&rig, 64, tempo(None));
         let unit_in = unit
             .node
@@ -925,7 +945,7 @@ fn chords_past_the_capacity_of_a_piece_are_counted() {
 /// where an app reads it, and its MIDI is counted lost with the rest.
 #[test]
 fn a_failed_block_is_counted_in_the_nodes_controls() {
-    let rig = Rig::new(None, Features::TRANSPORT);
+    let rig = Rig::new(None, transport());
     let (mut unit, controls) = node(&rig, 64, tempo(None));
     let unit_in = unit
         .node
@@ -954,7 +974,7 @@ fn a_failed_block_is_counted_in_the_nodes_controls() {
 #[test]
 fn a_failed_blocks_cause_reaches_the_plugin_log() {
     for (chunk, failed) in [(None, 1), (Some(64), 2)] {
-        let rig = Rig::new(chunk, Features::TRANSPORT);
+        let rig = Rig::new(chunk, transport());
         let (unit, controls) = node(&rig, 128, tempo(None));
         let mut unit = unit.log(LogFilter::new(None, Some(RtLevel::Warn)));
         rig.fail.store(true, Ordering::Relaxed);
@@ -986,7 +1006,7 @@ fn a_failed_blocks_cause_reaches_the_plugin_log() {
 /// path.
 #[test]
 fn a_node_built_over_an_activated_plugin_has_no_origin_to_fork_from() {
-    let rig = Rig::new(None, Features::TRANSPORT);
+    let rig = Rig::new(None, transport());
     ROUTE.with(|r| *r.borrow_mut() = Some(rig.clone()));
     let main = main_thread();
     let loaded = Rec::load_in_process(
@@ -1027,7 +1047,7 @@ fn a_node_built_over_an_activated_plugin_has_no_origin_to_fork_from() {
 #[test]
 fn a_block_with_a_non_finite_sample_is_counted_in_the_nodes_controls() {
     for (chunk, want) in [(None, 1), (Some(64), 2)] {
-        let rig = Rig::new(chunk, Features::TRANSPORT);
+        let rig = Rig::new(chunk, transport());
         rig.poison.store(true, Ordering::Relaxed);
         let (mut unit, controls) = node(&rig, 128, tempo(None));
         run_block(&mut unit, 0, 128);
@@ -1055,7 +1075,7 @@ fn a_plugin_without_an_automation_channel_is_refused_with_unsupported() {
 
     let (collector, work) = MainWork::new();
     let _pump = tutti_fixtures::pump(collector);
-    let rig = Rig::new(None, Features::TRANSPORT);
+    let rig = Rig::new(None, transport());
     ROUTE.with(|r| *r.borrow_mut() = Some(rig));
     let (_client, handle): (InProcessClient<Rec>, _) = load_client::<Rec, f32>(
         main_thread(),
@@ -1083,7 +1103,7 @@ fn a_panicked_in_process_plugin_reads_dead_with_a_panicked_cause() {
     use tutti_plugin_host::{PluginSignal, PluginStatus};
     use tutti_plugin_types::{PluginFailure, PluginInvalidation};
 
-    let rig = Rig::new(None, Features::TRANSPORT);
+    let rig = Rig::new(None, transport());
     ROUTE.with(|r| *r.borrow_mut() = Some(rig.clone()));
     let (_client, handle): (InProcessClient<Rec>, _) = load_client::<Rec, f32>(
         main_thread(),
@@ -1136,7 +1156,7 @@ fn a_panicked_in_process_plugin_reads_dead_with_a_panicked_cause() {
 /// that goes nowhere.
 #[test]
 fn a_write_to_a_lost_in_process_plugin_fails_at_the_call() {
-    let rig = Rig::new(None, Features::TRANSPORT);
+    let rig = Rig::new(None, transport());
     ROUTE.with(|r| *r.borrow_mut() = Some(rig.clone()));
     let (_client, handle): (InProcessClient<Rec>, _) = load_client::<Rec, f32>(
         main_thread(),
@@ -1165,9 +1185,13 @@ fn a_write_to_a_lost_in_process_plugin_fails_at_the_call() {
 /// own to the total, nothing is reset by the rebuild and nothing counted twice.
 #[test]
 fn a_rebuilt_nodes_overflow_is_counted_once_in_the_shared_controls() {
-    let rig = Rig::new(
+    let rig = Rig::with_features(
         Some(64),
-        Features::TRANSPORT | Features::MIDI_OUT | Features::SEQUENCER_CONTEXT,
+        HostGates {
+            sequencer_context: true,
+            ..transport()
+        },
+        Features::MIDI_OUT,
     );
     rig.emit.store(200, Ordering::Relaxed);
     ROUTE.with(|r| *r.borrow_mut() = Some(rig.clone()));
@@ -1242,7 +1266,7 @@ fn a_rebuilt_nodes_overflow_is_counted_once_in_the_shared_controls() {
 /// `Direct`'s `RtScope`.
 #[test]
 fn the_chunked_audio_path_does_not_allocate() {
-    let mut rig = Rig::new(Some(64), Features::TRANSPORT);
+    let mut rig = Rig::new(Some(64), transport());
     Arc::get_mut(&mut rig).expect("unshared").record = false;
     let (mut unit, _) = node(&rig, 100, tempo(Some(4.0 + 79.5 * BEATS_PER_FRAME)));
     let unit_in = unit
@@ -1281,7 +1305,7 @@ fn a_chunked_processors_lost_midi_reaches_the_graphs_event_losses() {
     use tutti_graph::Editor;
     use tutti_graph_node::{NodeKey, Prepare};
 
-    let rig = Rig::new(Some(64), Features::TRANSPORT);
+    let rig = Rig::new(Some(64), transport());
     rig.lose.store(3, Ordering::Relaxed);
     ROUTE.with(|r| *r.borrow_mut() = Some(rig.clone()));
     let (client, _handle): (InProcessClient<Rec>, _) = load_client::<Rec, f32>(
@@ -1322,7 +1346,7 @@ fn a_stop_and_a_seek_on_a_block_boundary_are_changes_at_their_chunk_frame() {
         (false, 4.0 + 100.0 * BEATS_PER_FRAME, (36, false)),
         (true, 10.0, (36, true)),
     ] {
-        let rig = Rig::new(Some(64), Features::TRANSPORT);
+        let rig = Rig::new(Some(64), transport());
         let (mut unit, _) = node(&rig, 100, tempo(None));
         run_block(&mut unit, 0, 100);
         run_block_with(
@@ -1356,7 +1380,7 @@ fn a_stop_and_a_seek_on_a_block_boundary_are_changes_at_their_chunk_frame() {
 /// (final in the piece that completes it) carries that figure.
 #[test]
 fn a_tempo_ramp_across_a_block_boundary_gives_the_chunks_slope() {
-    let rig = Rig::new(Some(64), Features::TRANSPORT);
+    let rig = Rig::new(Some(64), transport());
     let ramp = TempoReader::fixed(Arc::new(
         TempoMap::new(vec![
             TempoPoint {
@@ -1401,7 +1425,7 @@ fn a_tempo_ramp_across_a_block_boundary_gives_the_chunks_slope() {
 /// (`Io::count_lost`, what an export fails on).
 #[test]
 fn the_midi_in_flight_at_a_reset_is_lost_and_counted() {
-    let rig = Rig::new(Some(64), Features::TRANSPORT);
+    let rig = Rig::new(Some(64), transport());
     let (mut unit, controls) = node(&rig, 100, tempo(None));
     let unit_in = unit
         .node
@@ -1430,7 +1454,7 @@ fn the_midi_in_flight_at_a_reset_is_lost_and_counted() {
 /// chunk, eight kept (`MAX_TRANSPORT_CHANGES`), four counted.
 #[test]
 fn transport_changes_past_the_bound_are_dropped_and_counted() {
-    let rig = Rig::new(Some(64), Features::TRANSPORT);
+    let rig = Rig::new(Some(64), transport());
     let map = twelve_steps();
     let (mut unit, controls) = node(&rig, 100, map);
     run_block(&mut unit, 0, 64);
@@ -1445,7 +1469,7 @@ fn transport_changes_past_the_bound_are_dropped_and_counted() {
 #[test]
 fn the_shape_declares_the_plugins_buses_with_their_placement() {
     let shape = |key_bus: bool| {
-        let rig = Rig::new(None, Features::empty());
+        let rig = Rig::new(None, HostGates::default());
         rig.key_bus.store(key_bus, Ordering::Relaxed);
         ROUTE.with(|r| *r.borrow_mut() = Some(rig));
         let (client, _handle): (InProcessClient<Rec>, _) = load_client::<Rec, f32>(
@@ -1506,7 +1530,7 @@ fn the_shape_declares_the_plugins_buses_with_their_placement() {
 #[test]
 fn a_refusal_is_logged_when_it_starts_and_again_after_a_gap() {
     for (chunk, per_block) in [(None, 2), (Some(64), 4)] {
-        let rig = Rig::new(chunk, Features::TRANSPORT);
+        let rig = Rig::new(chunk, transport());
         let (unit, controls) = node(&rig, 128, tempo(None));
         let mut unit = unit.log(LogFilter::new(None, Some(RtLevel::Warn)));
         rig.refuse.store(true, Ordering::Relaxed);
@@ -1552,7 +1576,7 @@ fn a_refusal_is_logged_when_it_starts_and_again_after_a_gap() {
 /// three, the block of two pieces counts six and logs one record.
 #[test]
 fn harmony_a_chunk_had_no_room_for_is_counted_and_logged() {
-    let rig = Rig::new(Some(64), Features::TRANSPORT);
+    let rig = Rig::new(Some(64), transport());
     rig.harmony_lost.store(3, Ordering::Relaxed);
     let (unit, controls) = node(&rig, 128, tempo(None));
     let mut unit = unit.log(LogFilter::new(None, Some(RtLevel::Warn)));
@@ -1575,7 +1599,7 @@ const LINE: &str = "the rig's line";
 #[test]
 fn a_line_is_logged_at_the_start_of_its_piece() {
     for (chunk, offsets) in [(None, vec![0u64]), (Some(64), vec![0, 64])] {
-        let rig = Rig::new(chunk, Features::TRANSPORT);
+        let rig = Rig::new(chunk, transport());
         rig.lines.store(1, Ordering::Relaxed);
         let (unit, _controls) = node(&rig, 128, tempo(None));
         let mut unit = unit.log(LogFilter::new(None, Some(RtLevel::Debug)));
@@ -1601,7 +1625,7 @@ fn a_line_is_logged_at_the_start_of_its_piece() {
 /// slots, so four are logged and two are counted lost.
 #[test]
 fn lines_past_the_slots_are_counted_lost() {
-    let rig = Rig::new(Some(64), Features::TRANSPORT);
+    let rig = Rig::new(Some(64), transport());
     rig.lines.store(3, Ordering::Relaxed);
     let (unit, _controls) = node(&rig, 128, tempo(None));
     let mut unit = unit.log(LogFilter::new(None, Some(RtLevel::Debug)));
@@ -1618,7 +1642,7 @@ fn lines_past_the_slots_are_counted_lost() {
 #[test]
 fn lines_the_node_had_no_room_for_are_counted_unless_the_filter_drops_them() {
     for (filter, logged, lost) in [(RtLevel::Debug, 4, 20), (RtLevel::Warn, 0, 0)] {
-        let rig = Rig::new(Some(16), Features::TRANSPORT);
+        let rig = Rig::new(Some(16), transport());
         rig.lines.store(3, Ordering::Relaxed);
         let (unit, _controls) = node(&rig, 128, tempo(None));
         let mut unit = unit.log(LogFilter::new(None, Some(filter)));

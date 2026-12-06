@@ -23,7 +23,9 @@ use std::sync::Arc;
 use tutti_buffers::Float;
 use tutti_derive::OpaqueDebug;
 
-use tutti_plugin_types::{Features, Loaded, MainThreadMarker, PluginDescriptor, Successor};
+use tutti_plugin_types::{
+    Features, HostGates, Loaded, MainThreadMarker, PluginDescriptor, Successor,
+};
 use tutti_rt::Mutex;
 use tutti_timeline::TempoReader;
 use tutti_units::ParamId;
@@ -66,6 +68,7 @@ pub struct Rebinder<L: Loaded, F: Float = f32> {
     descriptor: PluginDescriptor,
     reload: Option<Reload>,
     features: Features,
+    gates: HostGates,
     sample_rate: tutti_units::SampleRate,
     /// Where a tick delivers what its pump finds: the handle's listeners.
     /// `None` for an out-of-process plugin, whose own listener reports it.
@@ -98,6 +101,7 @@ impl<L: Loaded, F: Float> Clone for Rebinder<L, F> {
             descriptor: self.descriptor.clone(),
             reload: self.reload.clone(),
             features: self.features,
+            gates: self.gates,
             sample_rate: self.sample_rate,
             reporting: self.reporting.clone(),
             edits: self.edits.clone(),
@@ -174,6 +178,7 @@ where
             self.reload.clone(),
             declared,
             self.features,
+            self.gates,
             self.sample_rate,
             Some(Arc::clone(&counters)),
             self.parameters.iter().copied(),
@@ -320,6 +325,7 @@ impl<L: Loaded, F: Float> InProcessClient<L, F> {
             descriptor: self.descriptor.clone(),
             reload: self.reload.clone(),
             features: self.features,
+            gates: self.gates,
             sample_rate: self.sample_rate,
             reporting: self.reporting.clone(),
             edits: self.edits.clone(),
