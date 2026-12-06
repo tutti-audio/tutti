@@ -62,7 +62,17 @@ impl Session {
     where
         F: FnMut(Result<(Option<Instant>, Ump), Error>) + Send + 'static,
     {
-        Connection::open(&self.session, self.clock, endpoint_id, on_message)
+        Connection::open_receiving(&self.session, self.clock, endpoint_id, on_message)
+    }
+
+    /// Opens a connection to the endpoint with device id `endpoint_id` that only sends: no
+    /// handler is registered, so nothing reads what the endpoint sends.
+    ///
+    /// # Errors
+    ///
+    /// As [`connect`](Self::connect), less the handler's registration.
+    pub fn connect_send_only(&self, endpoint_id: &str) -> Result<Connection, Error> {
+        Connection::open_send_only(&self.session, self.clock, endpoint_id)
     }
 
     /// Closes the session and its connections.

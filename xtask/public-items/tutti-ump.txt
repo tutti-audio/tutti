@@ -323,6 +323,7 @@ fn message::Sysex7Packet::status
 fn message::Sysex8Packet::bytes
 fn message::Sysex8Packet::status
 fn message::Sysex8Packet::stream_id
+fn message::UiHint::masked
 fn message::UmpVersion::new
 fn message::Voice1::control_change
 fn message::Voice1::note_off

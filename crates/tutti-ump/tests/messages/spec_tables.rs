@@ -209,6 +209,35 @@ fn function_block_fields() {
     assert!(matches!(three.midi1, Midi1Port::Reserved(r) if r.get() == 3));
 }
 
+// §7.1.8, Figure 22: the User Interface Hint is the two bits 5-4 of the first word, so
+// `UiHint::masked` reads bits 0-1 of what it is given and no others, and the decoder agrees
+// whatever the bits around the field hold.
+#[test]
+fn the_ui_hint_is_the_two_low_bits_masked_reads() {
+    for bits in 0..4u32 {
+        let hint = UiHint::masked(bits);
+        for above in [0, 0x4, 0xFFFF_FFFC] {
+            assert_eq!(UiHint::masked(bits | above), hint);
+        }
+        // The first word with the hint in bits 5-4 and the neighbours (6-7, 3-2) set.
+        let Ok(Message::Stream(Stream::FunctionBlockInfo(info))) =
+            Ump([0xF011_00CC | bits << 4, 0x0001_0000, 0, 0]).decode()
+        else {
+            panic!()
+        };
+        assert_eq!(info.ui_hint, hint);
+    }
+    assert_eq!(
+        [0, 1, 2, 3].map(UiHint::masked),
+        [
+            UiHint::Unknown,
+            UiHint::Receiver,
+            UiHint::Sender,
+            UiHint::Both
+        ]
+    );
+}
+
 // §7.1.6, Figures 18 and 19: the protocol is the byte in bits 15-8, 0x01 for
 // MIDI 1.0 and 0x02 for MIDI 2.0.
 #[test]
