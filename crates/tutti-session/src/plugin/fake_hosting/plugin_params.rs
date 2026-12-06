@@ -1183,7 +1183,11 @@ fn a_gesture_on_an_undeclared_parameter_is_refused_at_open() {
 }
 
 /// The restore of the one-byte state `byte` into the plugin at `key`.
-fn restoring(s: &Session, key: Key<AnyPlugin>, byte: u8) -> crate::RestoreState {
+fn restoring(
+    s: &Session,
+    key: Key<AnyPlugin>,
+    byte: u8,
+) -> crate::PluginCall<(), tutti_plugin_types::StateError> {
     let hosted = s.graph.plugins.get(&key.erase()).unwrap();
     let saved = crate::Saved::new(crate::PeerState::of_plugin(
         tutti_plugin_types::PluginRef::file("fake.clap"),

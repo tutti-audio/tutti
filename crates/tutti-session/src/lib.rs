@@ -311,9 +311,9 @@ pub use peer::{Peer, PeerError, PeerEvent, PeerResourceId, Presence, Resource, R
 pub use peer_state::{OtherPeer, PeerState, SavedPeer};
 #[cfg(feature = "plugin")]
 pub use plugin::{
-    AnyPlugin, LoadInProcess, LoadOutOfProcess, LoadPlugin, LoadPreset, LoadedPlugin,
-    LoadingPlugin, Plugin, PluginCause, PluginChange, PluginEvent, PluginHealth, PluginInfo,
-    PluginInstance, PluginPorts, PortsRefusal, PresetStartError, RestoreState, SaveState, Saved,
+    AnyPlugin, IntoPeerError, LoadInProcess, LoadOutOfProcess, LoadPlugin, LoadedPlugin,
+    LoadingPlugin, Plugin, PluginCall, PluginCause, PluginChange, PluginEvent, PluginHealth,
+    PluginInfo, PluginInstance, PluginPorts, PortsRefusal, PresetStartError, SaveState, Saved,
     StateRestore, StateStartError, StateView, SwapPluginError,
 };
 
@@ -338,7 +338,7 @@ pub use patch::{PluginDecl, PluginParamEnd};
 #[cfg(feature = "plugin")]
 pub use plugin_diagnostics::{Diagnostics, PluginBuses};
 #[cfg(feature = "plugin")]
-pub use plugin_params::{ParamAnswer, PluginParam, PluginParams};
+pub use plugin_params::{PluginParam, PluginParams};
 #[cfg(feature = "plugin")]
 pub use plugin_presets::{ListedPreset, PluginPresets};
 pub use policy::{OutputPolicy, OutputPolicyError, Policy};

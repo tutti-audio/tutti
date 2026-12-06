@@ -33,8 +33,7 @@
 //! is posted to the session's [`MainWork`](tutti_plugin_types::MainWork) and
 //! answered by the main thread's next tick, the first one included
 //! ([`Session::update`], called on the process's main thread, drains it). A
-//! future of such a question ([`SaveState`], [`RestoreState`], [`LoadPreset`],
-//! [`ParamAnswer`](crate::ParamAnswer)) resolves to
+//! future of such a question ([`SaveState`], [`PluginCall`]) resolves to
 //! [`PeerError::TimedOut`](crate::PeerError::TimedOut) when its deadline passes
 //! first, and no thread waits for it. A host that does not call `update` on
 //! the main thread has the calls that wait on it answer "unavailable" at the
@@ -163,7 +162,7 @@ use tutti_units::Normalized;
 use tutti_units::ParamId;
 use tutti_units::{SampleRate, Samples};
 
-mod awaiting;
+mod call;
 #[cfg(test)]
 mod fake_hosting;
 mod inbox;
@@ -177,15 +176,16 @@ mod preset;
 mod state;
 pub(crate) use lost::Lost;
 
-pub(crate) use awaiting::{Awaiting, Race};
+pub(crate) use call::Race;
+pub use call::{IntoPeerError, PluginCall};
 use load::NodeLink;
 pub use load::{
     LoadInProcess, LoadOutOfProcess, LoadPlugin, LoadedPlugin, LoadingPlugin, PluginInstance,
     SwapPluginError,
 };
 pub use opened::{PluginCause, PluginInfo, PluginPorts};
-pub use preset::{LoadPreset, PresetStartError};
-pub use state::{RestoreState, SaveState, Saved, StateStartError};
+pub use preset::PresetStartError;
+pub use state::{SaveState, Saved, StateStartError};
 
 use crate::plugin_diagnostics::Figures;
 use crate::session::parts::Loop;
@@ -2932,7 +2932,7 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
                         // Bounded as every call is: a plugin that never answers ends the
                         // snapshot at its deadline, freeing the token.
                         let state =
-                            Awaiting::new(asking, race)
+                            PluginCall::new(asking, race)
                                 .await
                                 .map_err(|error| match error {
                                     crate::PeerError::Refused(error) => error,
