@@ -10,21 +10,37 @@
 //! of the input and not of scheduling.
 
 use tutti_fixtures::machine_lock;
+use tutti_graph::contract::Direct;
 use tutti_graph::{
-    Env, Event, Harmony, Node, Offset, ParamEvent, ParamRamp, PlayClock, TransportChanges,
-    TransportPosition,
+    Env, Event, Harmony, Node, Offset, ParamEvent, ParamRamp, PlayClock, RenderMode,
+    TransportChanges, TransportPosition,
 };
-use tutti_plugin_ipc::{AudioRequest, ControlRequest, ProcessAudioData};
+use tutti_plugin_host::PluginNode;
+use tutti_plugin_ipc::{AudioRequest, ControlRequest, Ipc, ProcessAudioData};
 use tutti_ump::MidiChannel;
 use tutti_units::ParamId;
 use tutti_units::{Beat, Bpm, Frame, Samples};
 
 use crate::testing::{
-    BEATS_PER_FRAME_120, CHUNK, PARAMS, Record, ReplyGate, SR, STEP_BEAT, STEP_FRAME, Said, at,
-    beat_at, fork_node, new_node, rig, rig_gated,
+    BEATS_PER_FRAME_120, CHUNK, PARAMS, Record, ReplyGate, Rig, SR, STEP_BEAT, STEP_FRAME, Said,
+    Threads, at, beat_at, fork_node, rig, rig_gated,
 };
 
 use tutti_ump::{Message, NoteNumber, NoteVelocity, U7, Voice2};
+
+/// The node of a served fork prepared offline, driven by hand, with what the
+/// server was sent and the threads that serve it.
+fn new_node(
+    rig: Rig,
+    tempo: tutti_timeline::TempoReader,
+) -> (Direct<PluginNode<Ipc>>, Record, Threads) {
+    let fork = fork_node(rig, tempo, RenderMode::Offline);
+    (
+        Direct::with_prepare(fork.node, &fork.prepare),
+        fork.record,
+        fork.threads,
+    )
+}
 
 /// A map at 120 BPM that steps to 90 at `beat`.
 pub(super) fn tempo(beat: f64) -> tutti_timeline::TempoReader {
@@ -684,9 +700,10 @@ fn a_tempo_ramp_across_a_block_boundary_reaches_the_server_as_its_slope() {
 /// realtime prepare disarms it again.
 #[test]
 fn a_served_forks_wait_is_its_nodes_prepare_and_nothing_else() {
-    use tutti_graph::{Prepare, RenderMode};
+    use tutti_graph::Prepare;
     let _machine = machine_lock();
-    let mut fork = fork_node(rig(), tempo(STEP_BEAT), RenderMode::Realtime);
+    let fork = fork_node(rig(), tempo(STEP_BEAT), RenderMode::Realtime);
+    let mut unit = Direct::with_prepare(fork.node, &fork.prepare);
     let prepare = |mode| {
         Prepare::new(SR, tutti_buffers::MaxBlock::of(Samples::new(CHUNK))).with_render_mode(mode)
     };
@@ -697,11 +714,11 @@ fn a_served_forks_wait_is_its_nodes_prepare_and_nothing_else() {
         !fork.wait.armed(),
         "telling the plugin offline is not the wait"
     );
-    fork.unit.node.prepare(&prepare(RenderMode::Realtime));
+    unit.node.prepare(&prepare(RenderMode::Realtime));
     assert!(!fork.wait.armed(), "nor does a realtime re-prepare arm it");
 
-    fork.unit.node.prepare(&prepare(RenderMode::Offline));
+    unit.node.prepare(&prepare(RenderMode::Offline));
     assert!(fork.wait.armed(), "an offline prepare arms it");
-    fork.unit.node.prepare(&prepare(RenderMode::Realtime));
+    unit.node.prepare(&prepare(RenderMode::Realtime));
     assert!(!fork.wait.armed(), "and a realtime one disarms it");
 }

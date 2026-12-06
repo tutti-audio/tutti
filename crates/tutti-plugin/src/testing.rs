@@ -19,7 +19,6 @@ use tutti_rt::Mutex;
 
 use tutti_buffers::FloatWidth;
 use tutti_graph::Offset;
-use tutti_graph::contract::Direct;
 use tutti_plugin_host::{PluginHandle, client_over};
 use tutti_plugin_ipc::{
     AttachedRequest, AudioReply, AudioRequest, AudioSlab, ControlFrame, ControlReply,
@@ -656,22 +655,14 @@ fn answer(slab: &mut SlabWriter, scratch: &mut [f32], data: ProcessAudioData) ->
     }
 }
 
-/// What the new node reads: the generic node over [`Ipc`], a fork prepared
-/// offline.
-pub fn new_node(
-    rig: Rig,
-    tempo: TempoReader,
-) -> (Direct<tutti_plugin_host::PluginNode<Ipc>>, Record, Threads) {
-    let fork = fork_node(rig, tempo, tutti_graph::RenderMode::Offline);
-    (fork.unit, fork.record, fork.threads)
-}
-
 /// A served fork node, as `ServedFork` builds one: watched, handed its wait's
 /// switch, and prepared in the graph mode `mode`.
 #[derive(Debug)]
 pub struct ForkNode {
-    /// The node, rendered by hand.
-    pub unit: Direct<tutti_plugin_host::PluginNode<Ipc>>,
+    /// The node; the caller drives it.
+    pub node: tutti_plugin_host::PluginNode<Ipc>,
+    /// The graph prepare the node renders under, in the mode the fork was built for.
+    pub prepare: tutti_graph::Prepare,
     /// What the server was sent.
     pub record: Record,
     /// The threads that serve it.
@@ -712,7 +703,8 @@ pub fn fork_node(rig: Rig, tempo: TempoReader, mode: tutti_graph::RenderMode) ->
     let graph = tutti_graph::Prepare::new(SR, MaxBlock::new(Samples::new(CHUNK)).expect("a block"))
         .with_render_mode(mode);
     ForkNode {
-        unit: Direct::with_prepare(client.bind(tempo), &graph),
+        node: client.bind(tempo),
+        prepare: graph,
         record,
         threads,
         wait,
