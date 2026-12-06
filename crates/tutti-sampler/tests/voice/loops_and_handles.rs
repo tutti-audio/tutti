@@ -9,7 +9,7 @@
 
 use std::path::Path;
 use std::sync::Arc;
-use tutti_buffers::{ChannelLayout, Interleaved, Planes};
+use tutti_buffers::{ChannelLayout, Interleaved};
 use tutti_fixtures::render_blocks;
 use tutti_graph::contract;
 
@@ -354,11 +354,7 @@ fn play_pool(pool: &mut VoicePool<f32>, streamer: &mut DiskStreamer<Manual<f32>,
     let t = rolling();
     let mut out = Vec::new();
     while out.len() < FRAMES {
-        out.extend(
-            contract::drive_input(pool, &t.env(BLOCK, RATE), Planes::default(), &[], &[])
-                .audio
-                .swap_remove(0),
-        );
+        out.extend(tutti_fixtures::render_block(pool, &t.env(BLOCK, RATE)).swap_remove(0));
         t.advance(BLOCK as i64, RATE);
         let _ = streamer.step_until_idle(1_000);
     }
@@ -392,11 +388,7 @@ fn a_nodes_controls_set_speed_and_stop_and_resume_a_free_running_voice() {
             4 => steering.play(),
             _ => {}
         }
-        heard.extend(
-            contract::drive_input(&mut node, &t.env(BLOCK, RATE), Planes::default(), &[], &[])
-                .audio
-                .swap_remove(0),
-        );
+        heard.extend(tutti_fixtures::render_block(&mut node, &t.env(BLOCK, RATE)).swap_remove(0));
         t.advance(BLOCK as i64, RATE);
     }
     assert!(steering.is_playing());
@@ -457,9 +449,7 @@ fn play_restarts_a_free_running_voice_after_a_reset() {
     let mut node = contract::prepared(node, RATE, BLOCK);
     let t = rolling();
     let block = |node: &mut VoiceNode<f32>| {
-        let out = contract::drive_input(node, &t.env(BLOCK, RATE), Planes::default(), &[], &[])
-            .audio
-            .swap_remove(0);
+        let out = tutti_fixtures::render_block(node, &t.env(BLOCK, RATE)).swap_remove(0);
         t.advance(BLOCK as i64, RATE);
         out
     };

@@ -8,7 +8,6 @@
 //! the signal itself, never one render compared with the other.
 
 use std::path::Path;
-use tutti_buffers::Planes;
 use tutti_graph::contract;
 use tutti_sampler::testing::{MockTransport, wait_for_open};
 use tutti_sampler::{DiskStreamer, DiskVoice, StreamStart, VoiceWindow};
@@ -71,7 +70,7 @@ fn streamed(path: &Path) -> Vec<Vec<f32>> {
     let mut out = vec![Vec::new(), Vec::new()];
     for _ in 0..BLOCKS {
         let env = clock.env(BLOCK, rate);
-        let block = contract::drive_input(&mut voice, &env, Planes::default(), &[], &[]).audio;
+        let block = tutti_fixtures::render_block(&mut voice, &env);
         for (o, b) in out.iter_mut().zip(block) {
             o.extend(b);
         }

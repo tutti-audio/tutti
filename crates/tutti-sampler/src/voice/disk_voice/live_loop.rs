@@ -154,14 +154,10 @@ impl Live {
     /// One block of the voice, channel 0; then the clock moves and the
     /// streamer runs a cycle, as the thread would before the next callback.
     fn block(&mut self) -> Vec<f32> {
-        let left = contract::drive_input(
+        let left = tutti_fixtures::render_block(
             &mut self.voice,
             &self.clock.env(BLOCK, SampleRate::of(SR)),
-            Planes::default(),
-            &[],
-            &[],
         )
-        .audio
         .swap_remove(0);
         self.clock.advance(BLOCK as i64, SampleRate::of(SR));
         let _ = self.streamer.step();
@@ -209,9 +205,7 @@ fn seeking(node: &mut dyn Node, clock: &MockTransport, at: usize, beat: f64) -> 
         )
         .expect("one change");
     env.changes = changes;
-    let left = tutti_graph::contract::drive_input(node, &env, Planes::default(), &[], &[])
-        .audio
-        .swap_remove(0);
+    let left = tutti_fixtures::render_block(node, &env).swap_remove(0);
     clock.set_beat(Beat::new(beat));
     clock.advance((BLOCK - at) as i64, SampleRate::of(SR));
     left
@@ -238,14 +232,10 @@ impl Memory {
     }
 
     fn block(&mut self) -> Vec<f32> {
-        let left = contract::drive_input(
+        let left = tutti_fixtures::render_block(
             &mut self.source,
             &self.clock.env(BLOCK, SampleRate::of(SR)),
-            Planes::default(),
-            &[],
-            &[],
         )
-        .audio
         .swap_remove(0);
         self.clock.advance(BLOCK as i64, SampleRate::of(SR));
         left
@@ -868,14 +858,10 @@ fn a_starved_reader_ramps_out_and_back_in() {
     live.clock.set_beat(Beat::new(beats(1_450_000.0)));
     for _ in 0..50 {
         got.extend(
-            contract::drive_input(
+            tutti_fixtures::render_block(
                 &mut live.voice,
                 &live.clock.env(BLOCK, SampleRate::of(SR)),
-                Planes::default(),
-                &[],
-                &[],
             )
-            .audio
             .swap_remove(0),
         );
         live.clock.advance(BLOCK as i64, SampleRate::of(SR));
@@ -1007,15 +993,8 @@ fn a_loop_set_through_a_pool_reaches_the_streamer_and_the_voice_loops() {
     let mut left = Vec::new();
     for _ in 0..200 {
         left.extend(
-            contract::drive_input(
-                &mut pool,
-                &clock.env(BLOCK, SampleRate::of(SR)),
-                Planes::default(),
-                &[],
-                &[],
-            )
-            .audio
-            .swap_remove(0),
+            tutti_fixtures::render_block(&mut pool, &clock.env(BLOCK, SampleRate::of(SR)))
+                .swap_remove(0),
         );
         clock.advance(BLOCK as i64, SampleRate::of(SR));
         let _ = streamer.step();

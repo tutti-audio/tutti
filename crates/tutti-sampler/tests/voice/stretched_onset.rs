@@ -13,7 +13,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use tutti_buffers::{ChannelLayout, Interleaved, Planes, Wave};
+use tutti_buffers::{ChannelLayout, Interleaved, Wave};
 use tutti_graph::{Published, contract};
 use tutti_sampler::testing::{MockTransport, controlled_pool, placed_config, wait_for_open};
 use tutti_sampler::{
@@ -80,14 +80,7 @@ fn render(pool: &mut impl tutti_graph::Node, mut between: impl FnMut()) -> Vec<f
     let transport = MockTransport::rolling(Beat::new(0.0), Bpm::of(120.0));
     let mut out = Vec::new();
     while out.len() < FRAMES {
-        let block = contract::drive_input(
-            pool,
-            &transport.env(BLOCK, SampleRate::of(SR)),
-            Planes::default(),
-            &[],
-            &[],
-        )
-        .audio;
+        let block = tutti_fixtures::render_block(pool, &transport.env(BLOCK, SampleRate::of(SR)));
         out.extend_from_slice(&block[0]);
         transport.advance(BLOCK as i64, SampleRate::of(SR));
         between();
@@ -206,14 +199,8 @@ fn a_voice_that_leaves_its_window_and_re_enters_sounds_from_the_re_entry_frame()
             let moved = unity(voice.clone().window(VoiceWindow::from(Beat::new(1.0))));
             controls.replace(table(moved).table());
         }
-        let block = contract::drive_input(
-            &mut pool,
-            &transport.env(BLOCK, SampleRate::of(SR)),
-            Planes::default(),
-            &[],
-            &[],
-        )
-        .audio;
+        let block =
+            tutti_fixtures::render_block(&mut pool, &transport.env(BLOCK, SampleRate::of(SR)));
         out.extend_from_slice(&block[0]);
         transport.advance(BLOCK as i64, SampleRate::of(SR));
     }
@@ -278,14 +265,8 @@ fn a_disk_voice_whose_ring_has_not_caught_up_plays_on_time_and_counts_an_underru
     let transport = MockTransport::rolling(Beat::new(0.0), Bpm::of(120.0));
     let mut out = Vec::new();
     while out.len() < DUE + 12_000 {
-        let block = contract::drive_input(
-            &mut node,
-            &transport.env(BLOCK, SampleRate::of(SR)),
-            Planes::default(),
-            &[],
-            &[],
-        )
-        .audio;
+        let block =
+            tutti_fixtures::render_block(&mut node, &transport.env(BLOCK, SampleRate::of(SR)));
         out.extend_from_slice(&block[0]);
         transport.advance(BLOCK as i64, SampleRate::of(SR));
         if out.len() >= DUE {

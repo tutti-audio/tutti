@@ -5,9 +5,7 @@ use crate::{PlaceError, VoiceWindow};
 use std::sync::Arc;
 use tutti_buffers::MaxBlock;
 use tutti_buffers::Mono;
-use tutti_buffers::Planes;
 use tutti_fixtures::render_blocks;
-use tutti_graph::contract;
 use tutti_units::Bpm;
 use tutti_units::UnitParam;
 use tutti_units::{Samples, Seconds};
@@ -41,14 +39,7 @@ const SR: f64 = 44_100.0;
 /// is not moved. Every output channel, planar.
 fn planes(unit: &mut MemorySource<f32>, t: Option<&MockTransport>, n: usize) -> Vec<Vec<f32>> {
     let stopped = MockTransport::stopped(Beat::new(0.0), Bpm::of(120.0));
-    contract::drive_input(
-        unit,
-        &t.unwrap_or(&stopped).env(n, SampleRate::of(SR)),
-        Planes::default(),
-        &[],
-        &[],
-    )
-    .audio
+    tutti_fixtures::render_block(unit, &t.unwrap_or(&stopped).env(n, SampleRate::of(SR)))
 }
 
 /// [`planes`]' first two channels, as `(left, right)` frames (a mono
@@ -501,7 +492,7 @@ fn a_stop_inside_a_block_silences_the_read_on_its_frame() {
         )
         .unwrap();
     env.changes = changes;
-    let out = tutti_graph::contract::drive_input(&mut u, &env, Planes::default(), &[], &[]).audio;
+    let out = tutti_fixtures::render_block(&mut u, &env);
     assert!(
         out[0][..40].iter().all(|&s| s > 0.0),
         "plays up to the stop"

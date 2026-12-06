@@ -8,7 +8,6 @@
 //! heard that; this pins the primed voice in the suite.
 
 use tutti_buffers::Interleaved;
-use tutti_buffers::Planes;
 use tutti_sampler::VoiceWindow;
 
 use std::f32::consts::TAU;
@@ -52,14 +51,8 @@ fn render(frames: usize, seek_at: usize) -> Vec<f32> {
         if out.len() == seek_at {
             transport.seek(Beat::new(5.0));
         }
-        let block = contract::drive_input(
-            &mut pool,
-            &transport.env(BLOCK, SampleRate::of(SR)),
-            Planes::default(),
-            &[],
-            &[],
-        )
-        .audio;
+        let block =
+            tutti_fixtures::render_block(&mut pool, &transport.env(BLOCK, SampleRate::of(SR)));
         out.extend_from_slice(&block[0]);
         transport.advance(BLOCK as i64, SampleRate::of(SR));
     }

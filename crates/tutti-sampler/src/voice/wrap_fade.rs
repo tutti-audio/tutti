@@ -10,7 +10,6 @@
 use crate::VoiceWindow;
 use crate::testing::{controlled_pool, free_source, placed_config, voice_node};
 use tutti_buffers::Interleaved;
-use tutti_buffers::Planes;
 use tutti_graph::Published;
 
 use std::sync::Arc;
@@ -197,15 +196,11 @@ impl Rig {
     /// One block under `env`.
     fn drive(&mut self, env: &Env) -> Vec<Vec<f32>> {
         match &mut self.host {
-            Hosted::Pool(pool, _) => {
-                contract::drive_input(&mut **pool, env, Planes::default(), &[], &[]).audio
-            }
-            Hosted::Node(node) => {
-                contract::drive_input(&mut **node, env, Planes::default(), &[], &[]).audio
-            }
+            Hosted::Pool(pool, _) => tutti_fixtures::render_block(&mut **pool, env),
+            Hosted::Node(node) => tutti_fixtures::render_block(&mut **node, env),
             Hosted::Voice(node) => {
                 let node = node.as_mut().expect("placed");
-                contract::drive_input(&mut **node, env, Planes::default(), &[], &[]).audio
+                tutti_fixtures::render_block(&mut **node, env)
             }
         }
     }

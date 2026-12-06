@@ -128,7 +128,7 @@ pub use plugin::{
 pub use range_contract::{RangeContract, check_range_contract, check_range_serde};
 pub use record::{BlockLog, Record};
 #[cfg(feature = "graph")]
-pub use render_blocks::render_blocks;
+pub use render_blocks::{render_block, render_blocks};
 pub use round_trip::check_round_trip;
 pub use rows::for_each_row;
 pub use rt_alloc_check::RtAllocCheck;

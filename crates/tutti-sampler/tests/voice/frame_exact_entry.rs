@@ -194,9 +194,7 @@ fn manual(start: Beat) -> Run {
             changes: TransportChanges::NONE,
             play: tutti_graph::PlayClock::ZERO,
         };
-        left.extend_from_slice(
-            &contract::drive_input(&mut node, &env, Planes::default(), &[], &[]).audio[0],
-        );
+        left.extend_from_slice(&tutti_fixtures::render_block(&mut node, &env)[0]);
         contract::drive_input(&mut probe, &env, Planes::default(), &[], &[]);
         host.advance(Samples::new(HAND), None);
     }

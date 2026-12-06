@@ -20,7 +20,6 @@
 //! discontinuity is audible; it uses two constants so the seam is a step.
 
 use tutti_buffers::Interleaved;
-use tutti_buffers::Planes;
 use tutti_sampler::testing::{loop_frames, placed_config};
 
 use std::sync::Arc;
@@ -108,7 +107,7 @@ impl Clock {
             changes: TransportChanges::NONE,
             play: tutti_graph::PlayClock::ZERO,
         };
-        contract::drive_input(node, &env, Planes::default(), &[], &[]).audio
+        tutti_fixtures::render_block(node, &env)
     }
 }
 

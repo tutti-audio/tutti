@@ -10,7 +10,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use tutti_buffers::{ChannelLayout, Interleaved, Mono, Planes, Wave};
+use tutti_buffers::{ChannelLayout, Interleaved, Mono, Wave};
 use tutti_graph::contract;
 use tutti_graph::{IntoNode, NodeParts, Prepare, Published, RenderMode};
 use tutti_rt::Reclaim;
@@ -32,7 +32,7 @@ fn block(
     rate: SampleRate,
     frames: usize,
 ) -> Vec<Vec<f32>> {
-    contract::drive_input(node, &t.env(frames, rate), Planes::default(), &[], &[]).audio
+    tutti_fixtures::render_block(node, &t.env(frames, rate))
 }
 const RAMP: usize = 4096;
 

@@ -23,7 +23,6 @@ use std::sync::Arc;
 use std::sync::mpsc::sync_channel;
 use tutti_buffers::ChannelLayout;
 use tutti_buffers::MaxBlock;
-use tutti_buffers::Planes;
 use tutti_buffers::Wave;
 use tutti_fixtures::render_blocks;
 use tutti_graph::contract;
@@ -43,14 +42,7 @@ const SR: f64 = 44_100.0;
 /// One one-frame block of `node` under `t` at `rate`, into `out` (as many
 /// channels as it holds); the transport is not moved.
 fn tick(node: &mut dyn Node, t: &MockTransport, rate: f64, out: &mut [f32]) {
-    let got = contract::drive_input(
-        node,
-        &t.env(1, SampleRate::of(rate)),
-        Planes::default(),
-        &[],
-        &[],
-    )
-    .audio;
+    let got = tutti_fixtures::render_block(node, &t.env(1, SampleRate::of(rate)));
     for (o, c) in out.iter_mut().zip(got) {
         *o = c[0];
     }
@@ -59,14 +51,7 @@ fn tick(node: &mut dyn Node, t: &MockTransport, rate: f64, out: &mut [f32]) {
 /// One block of `n` frames of `node` under `t` at `rate`, planar; the
 /// transport is not moved.
 fn run(node: &mut dyn Node, t: &MockTransport, rate: f64, n: usize) -> Vec<Vec<f32>> {
-    contract::drive_input(
-        node,
-        &t.env(n, SampleRate::of(rate)),
-        Planes::default(),
-        &[],
-        &[],
-    )
-    .audio
+    tutti_fixtures::render_block(node, &t.env(n, SampleRate::of(rate)))
 }
 
 /// `node` as the graph takes it: the unit it renders, and the source a

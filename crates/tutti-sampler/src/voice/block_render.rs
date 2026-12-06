@@ -290,7 +290,7 @@ fn drive(node: &mut dyn Node, offline: Option<&Prepare>, env: &Env) -> Vec<Vec<f
         Some(prepare) => {
             contract::drive_input_in(node, prepare, env, Planes::default(), &[], &[]).audio
         }
-        None => contract::drive_input(node, env, Planes::default(), &[], &[]).audio,
+        None => tutti_fixtures::render_block(node, env),
     }
 }
 
