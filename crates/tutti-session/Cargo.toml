@@ -266,3 +266,9 @@ required-features = ["synth", "sampler", "midi"]
 [[bench]]
 name = "mod_update"
 harness = false
+
+# What a patch that changes a big session costs the control thread per frame,
+# patch and update apart: a percentile harness (`benches/big_session.rs`).
+[[bench]]
+name = "big_session"
+harness = false
