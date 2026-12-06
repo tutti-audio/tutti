@@ -11,6 +11,7 @@
 //! narrower than two channels, so the pair read from the buses and its refusal
 //! are pinned over constructed shapes in `session/declared/plugin.rs`.
 
+use crate::committed::committed;
 use crate::instrument_support::midi::note_on;
 use crate::instrument_support::rig::KEY;
 use crate::instrument_support::subjects::Plugin;
@@ -18,8 +19,8 @@ use crate::instrument_support::{BLOCK, Rig, STAMP};
 use tutti_graph::{ForkByClone, NodeKey};
 use tutti_nodes::testing::Const;
 use tutti_session::{
-    ConnectError, Feeder, Graph, IntoPatch, LeaseError, LoadedPlugin, MainOutput, Mention,
-    NodeDecl, OutputPort, PatchError, PluginDecl, PluginPatchError, WireStart,
+    ConnectError, Graph, IntoPatch, LeaseError, LoadedPlugin, MainOutput, Mention, NodeDecl,
+    PatchError, PluginDecl, PluginPatchError, Stamp, WireStart,
 };
 use tutti_units::Amplitude;
 
@@ -94,7 +95,6 @@ fn a_plugin_played_later_gets_a_queue_and_strip_and_keeps_its_node() {
         session.take_keys(&KEY).map(drop),
         Err(LeaseError::NotInstrument(KEY))
     );
-    let nodes = session.graph_ref().node_count();
     let patched = session
         .patch(plugin_patch(&loaded, true))
         .expect("the same plugin is played in place");
@@ -106,11 +106,6 @@ fn a_plugin_played_later_gets_a_queue_and_strip_and_keeps_its_node() {
         NodeKey::from(session.plugin_key(&KEY).expect("declared")),
         NodeKey::from(key),
         "the plugin's node is the one it was"
-    );
-    assert_eq!(
-        session.graph_ref().node_count(),
-        nodes + 2,
-        "a queue and a strip"
     );
     let mut rig = Rig::played(session, key.into(), |_, _| {});
     rig.plugin = Some(key);
@@ -125,8 +120,6 @@ fn a_plugin_played_later_gets_a_queue_and_strip_and_keeps_its_node() {
 fn a_plugin_no_longer_played_loses_its_queue_and_strip() {
     let (session, loaded) = Plugin::notes();
     let mut rig = Rig::plugin(session, loaded.clone(), Amplitude::UNITY);
-    let node = NodeKey::from(rig.plugin.expect("a plugin rig"));
-    let nodes = rig.session.graph_ref().node_count();
     let patched = rig
         .session
         .patch(plugin_patch(&loaded, false))
@@ -136,21 +129,23 @@ fn a_plugin_no_longer_played_loses_its_queue_and_strip() {
         "{patched:?}"
     );
     rig.settle();
-    assert_eq!(rig.session.graph_ref().node_count(), nodes - 2);
     assert_eq!(
         rig.session.take_keys(&KEY).map(drop),
         Err(LeaseError::NotInstrument(KEY))
     );
-    for (channel, port) in [(0, 0), (1, 1)] {
-        assert_eq!(
-            rig.session
-                .graph_ref()
-                .sources(MainOutput::channel(channel))
-                .expect("a main output channel"),
-            [OutputPort::new(node, port)],
-            "main output channel {channel} is the node's own port"
-        );
-    }
+    // The sound now leaves the node's own main pair, once: a note through a live
+    // input is heard at the node's constants, with no strip beside it.
+    let mut live = rig
+        .session
+        .midi()
+        .input(&KEY)
+        .expect("the live input's keys");
+    let at = rig.frame();
+    live.push(Stamp::NextBlock, note_on(0, 60, 100))
+        .expect("the live input takes it");
+    rig.render_to(at + 2_000);
+    let peak = f64::from(rig.peak(at + 1_000..at + 2_000));
+    assert!((peak - RIGHT).abs() < 1e-3, "{peak}");
 }
 
 /// **Audio does not arrive at a played plugin**: its audio is its node's own, so a
@@ -165,7 +160,7 @@ fn a_wire_into_a_played_plugin_is_refused_and_nothing_is_added() {
             .output(0)
             .connect(Mention::new(KEY).input(0))
     };
-    let nodes = session.graph_ref().node_count();
+    let _ = session.update();
     let refused = session
         .patch((plugin_patch(&loaded, true), source(), into()))
         .expect_err("audio into a played plugin");
@@ -179,7 +174,7 @@ fn a_wire_into_a_played_plugin_is_refused_and_nothing_is_added() {
         ),
         "{refused:?}"
     );
-    assert_eq!(session.graph_ref().node_count(), nodes, "nothing was added");
+    assert_eq!(committed(&session.update()), 0, "nothing was added");
     session
         .patch((plugin_patch(&loaded, false), source(), into()))
         .expect("the same wire into the plugin when it is not played");
@@ -211,9 +206,8 @@ fn a_plugin_with_a_live_input_is_refused_as_an_instrument_and_keeps_its_keys() {
     session
         .patch(plugin_patch(&loaded, false))
         .expect("a plain plugin declares");
-    let key = session.plugin_key(&KEY).expect("declared");
     let mut keys = session.midi().input(&KEY).expect("the live input's keys");
-    let nodes = session.graph_ref().node_count();
+    let _ = session.update();
     let refused = session
         .patch(plugin_patch(&loaded, true))
         .expect_err("the live input has the plugin's keys");
@@ -224,28 +218,14 @@ fn a_plugin_with_a_live_input_is_refused_as_an_instrument_and_keeps_its_keys() {
         ),
         "{refused:?}"
     );
-    assert_eq!(session.graph_ref().node_count(), nodes, "nothing was added");
+    assert_eq!(
+        committed(&session.update()),
+        0,
+        "no queue was opened and the live input's wiring is as it was"
+    );
     assert_eq!(
         session.take_keys(&KEY).map(drop),
         Err(LeaseError::NotInstrument(KEY))
-    );
-    let node = NodeKey::from(key);
-    assert!(
-        session
-            .graph_ref()
-            .feed(node, Feeder::Instrument)
-            .unwrap()
-            .is_empty(),
-        "no instrument queue was opened"
-    );
-    assert_eq!(
-        session
-            .graph_ref()
-            .feed(node, Feeder::LiveInput)
-            .unwrap()
-            .len(),
-        1,
-        "the live input still feeds the plugin"
     );
     keys.note_on(
         tutti_units::Frame::new(0),

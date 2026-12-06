@@ -3,6 +3,7 @@
 //! reference probe declares itself an effect; the shared plugin's descriptor lists
 //! both.)
 
+use crate::committed::committed;
 use crate::instrument_support::subjects::Plugin;
 use tutti_plugin_types::PluginRole;
 use tutti_session::{LeaseError, PatchError, PluginDecl, PluginPatchError};
@@ -10,7 +11,7 @@ use tutti_session::{LeaseError, PatchError, PluginDecl, PluginPatchError};
 #[test]
 fn an_effect_plugin_played_as_an_instrument_is_refused_and_nothing_is_added() {
     let (mut session, loaded) = Plugin::effect();
-    let nodes = session.graph_ref().node_count();
+    let _ = session.update();
     let refused = session
         .patch(PluginDecl::new("fx", loaded).instrument())
         .expect_err("an effect is not played as an instrument");
@@ -25,8 +26,8 @@ fn an_effect_plugin_played_as_an_instrument_is_refused_and_nothing_is_added() {
         "{refused:?}"
     );
     assert_eq!(
-        session.graph_ref().node_count(),
-        nodes,
+        committed(&session.update()),
+        0,
         "no node, queue or strip was added"
     );
     assert_eq!(

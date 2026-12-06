@@ -1052,3 +1052,7 @@ impl<K: crate::AppKey, F: crate::patch::PatchFloat> crate::Midi<'_, K, F> {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "midi_network/tests.rs"]
+mod tests;

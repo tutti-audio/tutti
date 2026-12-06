@@ -3,6 +3,7 @@
 //! that changes the key's kind or drops it takes all three parts away, and a
 //! wire that names the key leaves from its strip.
 
+use crate::committed::committed;
 use tutti_buffers::{ChannelLayout, ChannelTopology, InterleavedMut};
 use tutti_graph::{Cx, InstrumentNode, Io, Node, Params, Prepare, Shape, Stamp, Status};
 use tutti_midi_runtime::MidiKeys;
@@ -188,34 +189,30 @@ fn a_swap_keeps_the_lease_and_the_keys_play_the_new_node() {
 }
 
 /// **A patch without the key takes the node, the queue and the strip away**:
-/// the graph holds what it did before, the key is undeclared, and a push
-/// through the keys the app held has nowhere to go.
+/// the key is undeclared, and a push through the keys the app held has nowhere
+/// to go (that no part is left in the graph is `session::misc_tests::parts`').
 #[test]
 fn a_removed_instrument_takes_its_parts_and_disconnects_its_keys() {
     let mut s = session();
-    let before = s.graph_ref().node_count();
     s.patch(instrument(1.0, hold())).unwrap();
     let mut keys = s.take_keys(&"i").unwrap();
-    assert_eq!(s.graph_ref().node_count(), before + 3);
     play(&mut keys).unwrap();
 
     let patched = s.patch(Vec::<NodeDecl<&str, HoldConfig>>::new()).unwrap();
     render(&mut s, 8);
 
     assert_eq!(patched.removed, ["i"]);
-    assert_eq!(s.graph_ref().node_count(), before);
     assert_eq!(s.key::<HoldConfig>(&"i"), Err(KeyError::Undeclared("i")));
     assert_eq!(s.take_keys(&"i").err(), Some(LeaseError::Undeclared("i")));
     assert_eq!(play(&mut keys), Err(PushError::Disconnected));
 }
 
 /// **A key that changes between a node and an instrument is re-added each
-/// way**, and no part is left behind: three nodes as an instrument, one as a
-/// node.
+/// way**: the keys are lent only while it is an instrument (that no part is left
+/// behind is `session::misc_tests::parts`').
 #[test]
-fn a_key_changing_kind_is_readded_and_leaves_no_orphan_parts() {
+fn a_key_changing_kind_is_readded_each_way() {
     let mut s = session();
-    let before = s.graph_ref().node_count();
     s.patch(NodeDecl::new("i", hold())).unwrap();
     assert_eq!(
         s.take_keys(&"i").err(),
@@ -225,13 +222,11 @@ fn a_key_changing_kind_is_readded_and_leaves_no_orphan_parts() {
     let patched = s.patch(InstrumentDecl::new("i", hold())).unwrap();
     render(&mut s, 8);
     assert_eq!(patched.readded, ["i"]);
-    assert_eq!(s.graph_ref().node_count(), before + 3);
     assert!(s.take_keys(&"i").is_ok());
 
     let patched = s.patch(NodeDecl::new("i", hold())).unwrap();
     render(&mut s, 8);
     assert_eq!(patched.readded, ["i"]);
-    assert_eq!(s.graph_ref().node_count(), before + 1);
     assert_eq!(
         s.take_keys(&"i").err(),
         Some(LeaseError::NotInstrument("i"))
@@ -243,7 +238,7 @@ fn a_key_changing_kind_is_readded_and_leaves_no_orphan_parts() {
 #[test]
 fn a_wire_into_an_instruments_audio_is_refused_at_the_check() {
     let mut s = session();
-    let before = s.graph_ref().node_count();
+    let _ = s.update();
     let src = NodeDecl::new("src", hold());
     let wire = (&src).connect(Mention::new("i"));
 
@@ -256,5 +251,5 @@ fn a_wire_into_an_instruments_audio_is_refused_at_the_check() {
         }) => {}
         other => panic!("{other:?}"),
     }
-    assert_eq!(s.graph_ref().node_count(), before, "nothing was added");
+    assert_eq!(committed(&s.update()), 0, "nothing was added");
 }

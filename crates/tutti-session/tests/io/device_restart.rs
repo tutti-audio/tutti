@@ -149,14 +149,14 @@ fn a_restart_to_a_block_past_a_feedback_delay_is_refused_and_keeps_playing() {
 fn a_restart_onto_a_wider_device_leaves_the_main_output_as_declared() {
     let (mut s, _old) = engine();
     let _ = s.update();
-    assert_eq!(s.graph_ref().outputs(), 2);
+    assert_eq!(s.main_output_topology().width(), ChannelLayout::STEREO);
 
     let (driver, surround) = ManualStreamDriver::new();
     s.restart_on(spec_with(NEW, 6), driver, None, None)
         .expect("restarts");
     assert_eq!(
-        s.graph_ref().outputs(),
-        2,
+        s.main_output_topology().width(),
+        ChannelLayout::STEREO,
         "the restart leaves the main output as it was"
     );
     assert_eq!(s.device().spec().channels, ChannelLayout::from(6u16));
@@ -187,7 +187,7 @@ fn a_restart_onto_a_wider_device_leaves_the_main_output_as_declared() {
     let (driver, stereo) = ManualStreamDriver::new();
     s.restart_on(spec_at(NEW), driver, None, None)
         .expect("restarts");
-    assert_eq!(s.graph_ref().outputs(), 6);
+    assert_eq!(s.main_output_topology().width(), ChannelLayout::from(6u16));
     assert_eq!(s.device().spec().channels, ChannelLayout::STEREO);
     let out = play(|| s.update(), &stereo, 480, 20);
     assert!(

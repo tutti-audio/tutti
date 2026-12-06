@@ -4,12 +4,15 @@
 //! (`tutti-vst2-host`'s `IntegerRange`), so `Hz::new(31.75)` is position `0.25`
 //! (the figures are the range's, written here, not read from the host).
 
-use crate::loading::{LoadPlugin, Spec};
+use crate::loading::{OpenPlugin as _, Spec};
 use tutti_buffers::ChannelLayout;
 use tutti_graph::NodeKey;
 use tutti_plugin_types::ParamUnit;
 use tutti_plugin_types::PluginRef;
-use tutti_session::{MainOutput, Session, SetRefusal, UnitError, ValueError, ValueErrorKind};
+use tutti_session::{
+    MainOutput, Mention, PluginDecl, Session, SetRefusal, UnitError, ValueError, ValueErrorKind,
+    WireStart as _,
+};
 use tutti_units::Normalized;
 use tutti_units::ParamId;
 use tutti_units::{Db, Hz, SampleRate};
@@ -43,15 +46,20 @@ fn session_with_probe() -> (Session, NodeKey, libloading::Library) {
         .block_dates(tutti_session::BlockDates::Frames)
         .build()
         .expect("an offline session builds");
-    let node = s
-        .load_plugin_blocking(
+    let loaded = s
+        .open_plugin(
             tutti_fixtures::main_thread(),
             Spec::new(PluginRef::file(probe)),
         )
         .expect("the in-process VST2 loads");
-    s.graph().connect(node, MainOutput).unwrap();
+    s.patch((
+        PluginDecl::new("fx", loaded),
+        Mention::new("fx").connect(MainOutput).unfaded(),
+    ))
+    .expect("declares");
+    let node = s.plugins().next().expect("a plugin is hosted").node();
     let _ = s.update();
-    (s, node.erase(), image)
+    (s, node, image)
 }
 
 /// **A unit target round-trips plain values through VST2's own map**, and

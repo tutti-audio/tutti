@@ -2,23 +2,24 @@
 //! one MPE mode, a take recorded with `s.midi().record`, its placement, and a
 //! saved route rule.
 
+use crate::committed::committed;
 #[cfg(feature = "midi-hardware")]
 use crate::common::OpenPorts as _;
 use crate::common::{Seen, blocks, offline, tap, tap_decls, taps};
 use tutti_buffers::ChannelLayout;
 use tutti_fixtures::midi;
 use tutti_graph::{
-    Cx, EventCapacity, ForkByClone, HostValues, Initials, InstrumentNode, IntoNode, Io, Node,
-    NodeConfig, NodeParts, Prepare, Shape, Status,
+    Cx, EventCapacity, EventKind, ForkByClone, HostValues, Initials, InstrumentNode, IntoNode, Io,
+    Node, NodeConfig, NodeParts, Prepare, Shape, Status,
 };
 use tutti_midi_runtime::TimedMidiEvent;
 use tutti_session::{
-    EventInletDecl, Feeder, InstrumentDecl, MainOutput, Mention, MidiError, NodeDecl, Session,
+    EventInletDecl, InstrumentDecl, MainOutput, Mention, MidiError, NodeDecl, Session, Stamp,
     WireStart,
 };
 #[cfg(feature = "serde")]
 use tutti_ump::MidiGroup;
-use tutti_ump::{MidiChannel, NoteNumber, NoteVelocity, Voice2};
+use tutti_ump::{MidiChannel, NoteNumber, NoteVelocity, Ump, Voice2};
 use tutti_units::{Beat, Frame, SampleRate, Samples};
 
 /// Plays as an instrument (five outputs and an event input).
@@ -54,6 +55,55 @@ impl NodeConfig<f32> for ProbeConfig {
     }
     fn same_structure(&self, _: &Self) -> bool {
         true
+    }
+    fn initials(&self) -> Initials {
+        Initials::default()
+    }
+}
+
+/// A stereo instrument that logs the MIDI at its event input.
+#[derive(Clone)]
+struct Hears(Seen);
+impl Node for Hears {
+    fn shape(&self) -> Shape {
+        Shape::source_unassigned(ChannelLayout::STEREO).events(1, 0)
+    }
+    fn prepare(&mut self, _: &Prepare) {}
+    fn process(&mut self, cx: &Cx<'_>, io: Io<'_>) -> Status {
+        let port = Shape::EMPTY
+            .events(1, 0)
+            .event_input(0)
+            .expect("one event input");
+        let mut seen = self.0.lock().unwrap();
+        for e in io.events(port) {
+            if let EventKind::Midi(ump) = e.kind {
+                seen.push((cx.env.frame.get() + u64::from(e.offset.get()), ump));
+            }
+        }
+        Status::Silent
+    }
+    fn reset(&mut self) {}
+}
+
+/// `Hears` as an instrument node: what `HeardConfig` builds.
+struct Heard(ForkByClone<Hears>);
+impl IntoNode for Heard {
+    type Controls = ();
+    fn into_parts(self) -> NodeParts<()> {
+        self.0.into_parts()
+    }
+}
+impl InstrumentNode<f32> for Heard {}
+
+#[derive(Clone)]
+struct HeardConfig(Seen);
+impl NodeConfig<f32> for HeardConfig {
+    type Node = Heard;
+    fn build(&self, _: &HostValues) -> Heard {
+        Heard(ForkByClone(Hears(self.0.clone())))
+    }
+    fn same_structure(&self, other: &Self) -> bool {
+        self.0.ptr_eq(&other.0)
     }
     fn initials(&self) -> Initials {
         Initials::default()
@@ -153,29 +203,30 @@ fn an_instrument_has_its_queues_keys_and_no_second_live_input() {
     let mut s = offline();
     s.patch(InstrumentDecl::new("synth", ProbeConfig))
         .expect("an instrument");
-    let key = s.key::<ProbeConfig>(&"synth").expect("declared").erase();
+    let _ = s.update();
     assert!(matches!(
         s.midi().input(&"synth"),
         Err(MidiError::InstrumentKeys("synth"))
     ));
-    assert!(
-        s.graph_ref()
-            .feed(key, tutti_session::Feeder::LiveInput)
-            .unwrap()
-            .is_empty(),
-        "no second inlet was opened"
+    assert_eq!(
+        committed(&s.update()),
+        0,
+        "no second inlet was opened: the plan is as it was"
     );
 }
 
 /// **A source of the patch's own wires into the instrument's event input**
-/// (`InstrumentDecl::event_input`), beside the queue its keys fill.
+/// (`InstrumentDecl::event_input`), beside the queue its keys fill: the node
+/// hears the queue's note and the inlet's, each once.
 #[test]
 fn an_instruments_event_input_takes_a_wire_of_the_patchs_own() {
     let mut s = offline();
-    let synth = InstrumentDecl::new("synth", ProbeConfig);
+    let seen = Seen::default();
+    let synth = InstrumentDecl::new("synth", HeardConfig(seen.clone()));
     let wire = Mention::new("inlet")
         .event_output(0)
-        .connect(synth.event_input(0));
+        .connect(synth.event_input(0))
+        .unfaded();
     let patched = s
         .patch((
             synth,
@@ -184,15 +235,26 @@ fn an_instruments_event_input_takes_a_wire_of_the_patchs_own() {
         ))
         .expect("the instrument's main event input takes a second source");
     assert!(patched.dormant.is_empty(), "{:?}", patched.dormant);
-    let node = s.key::<ProbeConfig>(&"synth").expect("declared");
-    let held = s.graph_ref().sources(node.event_input(0)).unwrap();
-    let queue = s.graph_ref().feed(node, Feeder::Instrument).unwrap();
-    assert_eq!(queue.len(), 1, "one queue: {queue:?}");
-    assert_eq!(held.len(), 2, "the queue and the patch's inlet: {held:?}");
-    assert!(
-        held.contains(&queue[0]),
-        "the queue stays a source: {held:?}"
-    );
+    let c = MidiChannel::of(1);
+    let mut keys = s.take_keys(&"synth").expect("the instrument's keys");
+    let mut inlet = s.event_inlet_writer(&"inlet").expect("declared");
+    let _ = s.update();
+    keys.note_on(
+        Stamp::NextBlock,
+        c,
+        NoteNumber::of(60),
+        NoteVelocity::new(0x8000),
+    )
+    .expect("the queue takes it");
+    inlet
+        .push(Stamp::NextBlock, midi::note_on(c, 64, 0x8000))
+        .expect("the inlet takes it");
+    blocks(&mut s, 1);
+    let mut heard: Vec<Ump> = seen.lock().unwrap().iter().map(|&(_, e)| e).collect();
+    heard.sort_by_key(|e| e.0);
+    let mut want = [midi::note_on(c, 60, 0x8000), midi::note_on(c, 64, 0x8000)];
+    want.sort_by_key(|e| e.0);
+    assert_eq!(heard, want, "the queue and the inlet both reach the node");
 }
 
 /// **A target with no live input is refused, never given one.**

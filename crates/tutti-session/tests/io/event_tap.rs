@@ -12,11 +12,11 @@ use tutti_buffers::ChannelLayout;
 use tutti_buffers::InterleavedMut;
 use tutti_graph::{
     Cx, Event, EventCapacity, EventTapOptions, ForkByClone, Io, MissingSource, Node, Prepare,
-    Shape, Status, TapAlign, TapEvent, Unforkable,
+    Shape, Status, TapAlign, TapEvent,
 };
 use tutti_session::{
-    CloseError, Committed, EventInputPort, EventOutputPort, EventWire, KeyError, Mention, NodeDecl,
-    OutputEnd, Session, TapEndError,
+    CloseError, Committed, EventWire, KeyError, Mention, NodeDecl, OutputEnd, Session, TapEndError,
+    WireStart as _,
 };
 use tutti_ump::Ump;
 use tutti_units::{Frame, SampleRate};
@@ -49,19 +49,6 @@ impl Node for Every4 {
         Status::Silent
     }
     fn reset(&mut self) {}
-}
-
-fn raw_session() -> (Session, EventOutputPort) {
-    let mut s = Session::builder()
-        .outputs_floor(ChannelLayout::MONO)
-        .outputs(ChannelLayout::MONO)
-        .sample_rate(SampleRate::SR_48K)
-        .block_dates(tutti_session::BlockDates::Frames)
-        .build()
-        .expect("builds");
-    let key = s.graph().add(Unforkable(Every4));
-    let _ = s.update();
-    (s, key.event_output(0))
 }
 
 /// Blocks and updates until the graph has resumed from a re-prepare: its second
@@ -187,14 +174,9 @@ impl Node for Hears {
 /// name 48 kHz, those after it 44.1 kHz, and the tap does not end.
 #[test]
 fn a_tap_keeps_receiving_across_a_re_rate_with_each_event_naming_its_rate() {
-    let (mut s, source) = raw_session();
+    let mut s = session();
     let mut tap = s
-        .graph()
-        .taps()
-        .open_event(
-            source,
-            EventTapOptions::new(EventCapacity::of(64)).align(TapAlign::Raw),
-        )
+        .open_event_tap(source(), raw_events())
         .expect("the port exists");
     let _ = s.update();
     frames(5, &mut s);
@@ -216,32 +198,30 @@ fn a_tap_keeps_receiving_across_a_re_rate_with_each_event_naming_its_rate() {
 /// survives a re-rate. A port past the node's inputs is refused as an input.
 #[test]
 fn a_tap_of_an_event_input_hears_what_the_node_hears() {
-    let (mut s, source) = raw_session();
-    let hears = s.graph().add(Unforkable(Hears));
-    s.graph()
-        .connect(source, hears.event_input(0))
-        .expect("both ports exist");
+    let mut s = session();
+    s.patch((
+        NodeDecl::new("ev", ForkByClone(Every4)),
+        NodeDecl::new("hears", ForkByClone(Hears)),
+        source()
+            .connect(Mention::new("hears").event_input(0))
+            .unfaded(),
+    ))
+    .expect("both ports exist");
+    let hears = s
+        .key::<ForkByClone<Hears>>(&"hears")
+        .expect("declared")
+        .erase();
     assert_eq!(
-        s.graph()
-            .taps()
-            .open_event(
-                EventInputPort::new(hears.erase(), 1),
-                EventTapOptions::new(EventCapacity::of(8)).align(TapAlign::Raw)
-            )
+        s.open_event_tap(Mention::new("hears").event_input(1), raw_events())
             .err(),
-        Some(MissingSource::EventInputPort {
-            node: hears.erase(),
+        Some(TapEndError::Missing(MissingSource::EventInputPort {
+            node: hears,
             port: 1,
             width: 1
-        })
+        }))
     );
     let mut tap = s
-        .graph()
-        .taps()
-        .open_event(
-            hears.event_input(0),
-            EventTapOptions::new(EventCapacity::of(64)).align(TapAlign::Raw),
-        )
+        .open_event_tap(Mention::new("hears").event_input(0), raw_events())
         .expect("the input exists");
     let _ = s.update();
     frames(16, &mut s);

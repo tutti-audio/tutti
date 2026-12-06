@@ -108,6 +108,6 @@ mod system_clock;
 mod ports_no_alloc;
 
 // What an `update`'s events say it sent.
-#[cfg(feature = "midi-hardware")]
+#[cfg(feature = "midi")]
 #[path = "../support/committed.rs"]
 mod committed;
