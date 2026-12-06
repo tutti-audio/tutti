@@ -64,7 +64,6 @@ fn testing::flushed_writes
 fn testing::flushes
 fn testing::fork_node
 fn testing::handle_with_scripted_server
-fn testing::new_node
 fn testing::no_editor
 fn testing::rig
 fn testing::rig_control_held
