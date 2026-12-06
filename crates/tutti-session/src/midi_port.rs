@@ -1431,9 +1431,9 @@ impl Ports {
                 let key = graph.add(inlet).erase();
                 // The input node has the one event input, and the inlet was just
                 // added. A host that removed the input node itself leaves it nothing to feed.
-                let _ = graph.set_sources(
+                let _ = graph.set_event_sources_of(
                     EventInputPort::new(port.node, 0),
-                    [EventOutputPort::new(key, 0)],
+                    &[EventOutputPort::new(key, 0)],
                 );
                 port.link = InputLink::Open { inlet: key };
                 port.writer.arrive();

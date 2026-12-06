@@ -16,9 +16,10 @@ use tutti_units::{Amplitude, SampleRate};
 use super::Kept;
 use super::wire::Resolved;
 use crate::Graph;
+use crate::graph::Feeder;
 use crate::patch::PatchFloat;
 use crate::patch::{Built, Declaration, Fading, Place};
-use crate::{AnyAssign, AppKey, Clock, Feeder, Key, OutputPort, ReplaceRefused, Session};
+use crate::{AnyAssign, AppKey, Clock, Key, OutputPort, ReplaceRefused, Session};
 
 /// Who plays an instrument: its keys wait in the session until taken, and a
 /// writer that was dropped is replaced by a new queue on the next take.

@@ -24,7 +24,7 @@ use crate::{Analyzer, AnalyzerError, AudioContext, AudioInput};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 #[non_exhaustive]
 pub enum MainOutputReader {
-    /// A tap on the main output ([`Taps::open_main_output`]).
+    /// A tap on the main output ([`Session::open_main_output_tap`](crate::Session::open_main_output_tap)).
     Tap(TapId),
     /// The main output meter.
     Meter(MeterId),
@@ -62,7 +62,7 @@ pub(super) struct Held<F: Float> {
 }
 
 /// The taps of a [`Graph`]: copies of its audio and of one event port, read
-/// through a [`PlanTap`] or an [`EventTapReader`]. Made by [`Graph::taps`].
+/// through a [`PlanTap`] or an [`EventTapReader`].
 ///
 /// The heard tap (what the output sounds like, after the engine's declick
 /// fader) is not here: it is a writer in the engine's output buffer, which
@@ -70,21 +70,21 @@ pub(super) struct Held<F: Float> {
 /// [`Session::open_heard_tap`](crate::Session::open_heard_tap).
 ///
 /// A node declared under an app key is tapped on its ends with
-/// [`Session::open_tap`](crate::Session::open_tap); this door is for a node
-/// the graph added with no key.
+/// [`Session::open_tap`](crate::Session::open_tap); the session's own parts
+/// tap through the graph.
 #[derive(Debug)]
-pub struct Taps<'g, F: Float = f32> {
+pub(crate) struct Taps<'g, F: Float = f32> {
     pub(super) graph: &'g mut Graph<F>,
 }
 
 /// The level meters of a [`Graph`]: per-channel peak and energy readers on its
-/// outputs or on any node's ports. Made by [`Graph::meters`].
+/// outputs or on any node's ports.
 ///
 /// A node declared under an app key is metered on its ends with
-/// [`Session::open_meter`](crate::Session::open_meter); this door is for a
-/// node the graph added with no key.
+/// [`Session::open_meter`](crate::Session::open_meter); the session's own
+/// parts meter through the graph.
 #[derive(Debug)]
-pub struct Meters<'g, F: Float = f32> {
+pub(crate) struct Meters<'g, F: Float = f32> {
     pub(super) graph: &'g mut Graph<F>,
 }
 
@@ -138,7 +138,7 @@ impl<F: Float> Taps<'_, F> {
     /// # Errors
     ///
     /// [`MissingSource`] for the first source that is not in the graph now.
-    pub fn open_ports(
+    pub(crate) fn open_ports(
         &mut self,
         sources: &[OutputPort],
         options: TapOptions,
@@ -176,8 +176,7 @@ impl<F: Float> Taps<'_, F> {
     /// sources feed is heard whole, each source delayed to the output time and
     /// added ([`TapSpec::Outputs`](tutti_graph::TapSpec::Outputs)). It follows
     /// the outputs when they are re-wired
-    /// ([`set_sources`](Graph::set_sources),
-    /// [`connect`](Graph::connect)); its width is the
+    /// (`connect`); its width is the
     /// output count when it was opened.
     ///
     /// **A declared main output reopens the tap when the widths differ.** A declaration
@@ -206,7 +205,10 @@ impl<F: Float> Taps<'_, F> {
     ///
     /// [`MissingSource`] for the first output source that is not in the graph
     /// now.
-    pub fn open_main_output(&mut self, capacity: Samples) -> Result<PlanTap<F>, MissingSource> {
+    pub(crate) fn open_main_output(
+        &mut self,
+        capacity: Samples,
+    ) -> Result<PlanTap<F>, MissingSource> {
         let id = TapId::mint(&self.graph.ids);
         let width = self.graph.outputs();
         let reader = self.graph.editor.open_heard_tap(id, width, capacity)?;
@@ -223,7 +225,7 @@ impl<F: Float> Taps<'_, F> {
     ///
     /// [`CloseError::Tap`] when no tap `id` is open (closed already, or never
     /// opened); nothing changes.
-    pub fn close(&mut self, id: TapId) -> Result<(), CloseError> {
+    pub(crate) fn close(&mut self, id: TapId) -> Result<(), CloseError> {
         self.graph.editor.close_tap(id)?;
         self.graph.output_taps.remove(&id);
         self.graph.reopened.remove(&MainOutputReader::Tap(id));
@@ -270,7 +272,7 @@ impl<F: Float> Taps<'_, F> {
     /// # Errors
     ///
     /// [`MissingSource`] for a port that is not in the graph now.
-    pub fn open_event(
+    pub(crate) fn open_event(
         &mut self,
         source: impl Into<EventTapPort>,
         options: EventTapOptions,
@@ -289,7 +291,7 @@ impl<F: Float> Taps<'_, F> {
     ///
     /// [`CloseError::EventTap`] when no event tap `id` is open; nothing
     /// changes.
-    pub fn close_event(&mut self, id: EventTapId) -> Result<(), CloseError> {
+    pub(crate) fn close_event(&mut self, id: EventTapId) -> Result<(), CloseError> {
         self.graph.editor.close_event_tap(id)
     }
 }
@@ -324,7 +326,7 @@ impl<F: Float> Meters<'_, F> {
     /// # Errors
     ///
     /// [`MissingSource`] for the first source that is not in the graph now.
-    pub fn open(
+    pub(crate) fn open(
         &mut self,
         sources: &[OutputPort],
         align: TapAlign,
@@ -347,7 +349,7 @@ impl<F: Float> Meters<'_, F> {
     /// # Errors
     ///
     /// [`CloseError::Meter`] when no meter `id` is open; nothing changes.
-    pub fn close(&mut self, id: MeterId) -> Result<(), CloseError> {
+    pub(crate) fn close(&mut self, id: MeterId) -> Result<(), CloseError> {
         self.graph.editor.close_meter(id)?;
         self.graph.reopened.remove(&MainOutputReader::Meter(id));
         Ok(())
@@ -458,7 +460,10 @@ impl<F: Float> Graph<F> {
     /// # Errors
     ///
     /// [`NotReopened`] when none is held under `id`.
-    pub fn take_reopened(&mut self, id: MainOutputReader) -> Result<Reopened<F>, NotReopened> {
+    pub(crate) fn take_reopened(
+        &mut self,
+        id: MainOutputReader,
+    ) -> Result<Reopened<F>, NotReopened> {
         self.reopened
             .remove(&id)
             .map(|held| held.reader)

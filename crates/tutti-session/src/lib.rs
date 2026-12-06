@@ -1,9 +1,9 @@
 #![doc = include_str!("../README.md")]
 //! The tutti engine's API layer: the cross-crate composition.
 //!
-//! A [`Session`] is a [`Graph`] (a `tutti-graph` editor, the nodes inserted
-//! through it, their event feeds), its transport, and the engine side it
-//! renders on, built by a [`SessionBuilder`]. Its type parameter is its
+//! A [`Session`] is a graph (a `tutti-graph` editor, the nodes declared
+//! into it by [`Session::patch`], their event feeds), its transport, and the
+//! engine side it renders on, built by a [`SessionBuilder`]. Its type parameter is its
 //! [`Clock`], what runs its blocks: [`Offline`] (the host pulls blocks with
 //! [`Session::render`]), `DeviceClock` (`device`: a sound card's callback; the
 //! `!Send` `Device` stays on the thread that opened it) or [`SystemClock`] (an
@@ -51,9 +51,8 @@
 //! Between the two there are queues and no mutable state. A commit travels
 //! to the audio thread over the editor's queue, retired values travel back
 //! over its return queue, and a take's pump on the session's executor reports over a
-//! channel that [`Phase::Collect`] drains. A call on the [`Graph`] only stages
-//! an edit, in the graph value the control thread holds
-//! ([`Graph::has_uncommitted_edits`] says whether one waits); nothing reaches the audio
+//! channel that [`Phase::Collect`] drains. A [`Session::patch`] only stages
+//! an edit, in the graph value the control thread holds; nothing reaches the audio
 //! thread until an update's commit sends it.
 //!
 //! Like `tutti-graph`, every module is private: everything is
@@ -235,15 +234,13 @@ pub use error::{
 #[cfg(feature = "soundfont")]
 pub use general_midi::GeneralMidi;
 pub use graph::{
-    Committed, Feeder, Graph, LIVE_MAX_BLOCK, MainOutputReader, Meters, NotReopened, Reopened,
-    ReplaceRefused, Replacement, Taps,
+    Committed, Graph, LIVE_MAX_BLOCK, MainOutputReader, NotReopened, Reopened, ReplaceRefused,
 };
 #[cfg(feature = "capture")]
 pub use input::{Capture, Input, InputConfig, InputDecl, InputOpener, OpenedInput};
 pub use key::{
-    BusInputPort, BusWire, ChannelEdge, ChannelWire, Connection, Disconnection, EventEdge,
-    EventWire, Fanin, Inlet, InputPort, Key, MainBusWire, MainOutput, MainOutputDeclaration,
-    MainSink, Outlet, OutputPort, Removal, SetSources, Weighted, Wire,
+    BusInputPort, BusWire, ChannelEdge, ChannelWire, EventEdge, EventWire, InputPort, Key,
+    MainBusWire, MainOutput, MainOutputDeclaration, MainSink, OutputPort, Removal, Weighted, Wire,
 };
 #[cfg(any(feature = "capture", feature = "midi"))]
 pub use latency::{Start, TakeLatency, Trim};

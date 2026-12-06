@@ -47,8 +47,8 @@ impl HeldReader {
         (&self.held, Losses::lost(self.tap.take_lost()))
     }
 
-    /// The id of the tap the reader folds, to close it before the reader is
-    /// dropped (`Graph::taps().close_event(reader.id())`).
+    /// The id of the tap the reader folds; the tap closes when the reader is
+    /// dropped.
     #[must_use]
     pub fn id(&self) -> EventTapId {
         self.tap.id()

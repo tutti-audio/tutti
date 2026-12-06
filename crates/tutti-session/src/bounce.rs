@@ -2757,7 +2757,7 @@ mod tests {
         ));
         session
             .graph
-            .set_sources(InputPort::new(lim, 0), [crate::OutputPort::new(dc, 0)])
+            .connect(crate::OutputPort::new(dc, 0), InputPort::new(lim, 0))
             .unwrap();
         session.graph.connect(lim, MainOutput).unwrap();
         assert_eq!(session.graph.node_latency(lim), Ok(Samples::new(LATENCY)));

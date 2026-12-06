@@ -373,17 +373,6 @@ impl<K: AppKey, C: Clock> Session<K, C> {
         self.plugins.deferred_drops()
     }
 
-    /// The graph, to edit. An edit marks it edited; the next
-    /// [`update`](Self::update) commits every edit since the last at once.
-    pub fn graph(&mut self) -> &mut Graph<C::Float> {
-        &mut self.graph
-    }
-
-    /// The graph, to read.
-    pub fn graph_ref(&self) -> &Graph<C::Float> {
-        &self.graph
-    }
-
     /// The [`Reclaim`](Phase::Reclaim) phase: every cell the session
     /// publishes to, freed of what no block holds. Returns how many retired
     /// values are still held (by a block in progress).

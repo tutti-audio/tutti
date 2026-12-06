@@ -15,17 +15,15 @@
 //!
 //! # The record
 //!
-//! Each plugin the graph holds (`Graph::add_plugin`,
-//! [`PluginDecl`](crate::PluginDecl)) has a record,
+//! Each plugin the graph holds ([`PluginDecl`](crate::PluginDecl)) has a record,
 //! keyed by its [`NodeKey`] and lent as a [`Plugin`] ([`Session::plugin_view`]): the [`PluginRef`] it is, its handle, its
 //! controls (an out-of-process plugin's latency and meter cells), its
 //! liveness, whether it was told the render mode, its last good state
 //! ([`state`](Plugin::state)), and its parameter mirror
-//! ([`params`](Plugin::params)). A replacement by another plugin (`Graph::replace_plugin`,
-//! `Session::swap_plugin`) carries the record over to the incoming plugin, with
+//! ([`params`](Plugin::params)). A replacement by another plugin (`Session::swap_plugin`) carries the record over to the incoming plugin, with
 //! nothing of the outgoing plugin's state (its last good state, an in-flight
 //! snapshot task, its mirror); replacing it with a native node
-//! (`Graph::replace`, `crossfade`) or removing the node drops it.
+//! (a swap, `crossfade`) or removing the node drops it.
 //!
 //! # The main thread
 //!
@@ -73,18 +71,16 @@
 //!
 //! - **Health.** `tutti_plugin_host::Liveness` observes the handle's status at
 //!   `PhaseCx::now`: dead after at least `Liveness::DEATHS` consecutive
-//!   unhealthy observations spanning at least the window. A dead loaded
-//!   plugin's node stays at its key, silent in its place, and its handle reads
-//!   lost; a node of a plugin the host inserted itself (`Graph::add_plugin`)
-//!   is removed ([`Session::remove`]). Either is reported once,
-//!   [`PluginChange::Died`].
+//!   unhealthy observations spanning at least the window. A dead plugin's
+//!   node stays at its key, silent in its place, and its handle reads lost.
+//!   It is reported once, [`PluginChange::Died`].
 //! - **Reports.** What the plugin reported since the last update (its own edit
 //!   of a parameter, a rescan, a new tail, a bus change) is queued where it
 //!   was heard and becomes [`PluginEvent`]s here, in the order the plugin made
 //!   them.
 //! - **Latency.** The figure its node declares now
 //!   (`PluginControls::declared_latency`) is handed to the graph when it
-//!   moved (`Graph::refresh_node_latency`):
+//!   moved:
 //!   [`PluginChange::LatencyChanged`].
 //! - **Parameters.** The values the plugin reported (or the host set) go into
 //!   its mirror, and (`modulation`) into the knob of the lane on that
@@ -121,14 +117,13 @@
 //!   Its end lands through the plugin inbox in a later `Session::update`, on whatever thread runs it
 //!   (no main-thread proof: an out-of-process replacement opens off the main thread,
 //!   and one that came back unopened for the main thread is a failed attempt),
-//!   swaps the loaded plugin in at the same node (`Graph::replace_plugin`)
+//!   swaps the loaded plugin in at the same node
 //!   and keeps the record: the last good state, its age, the failure
 //!   history. A task the executor drops is [`RecoveryFailure::ReloadDropped`],
 //!   one that panics [`RecoveryFailure::ReloadPanicked`]: a failed attempt.
 //! - **Reported.** [`PluginChange::Recovered`] says whether the state
 //!   came back and how old it was; a spent budget is
-//!   [`PluginChange::GaveUp`], and the node is silenced (a loaded plugin's) or
-//!   removed (a host-inserted one).
+//!   [`PluginChange::GaveUp`], and the node stays at its key, silent.
 //!
 //! An in-process plugin (VST2) is not recovered: a crash in it takes the
 //! process, and a hang in it blocks the audio thread itself, which nothing
@@ -520,9 +515,8 @@ pub(crate) enum PluginLiveness {
         /// Why it needs a replacement.
         cause: ReloadCause,
     },
-    /// Written off (recovery off, or its budget spent): a loaded plugin's node
-    /// stays at its key, silent; a host-inserted plugin's node is being
-    /// removed.
+    /// Written off (recovery off, or its budget spent): the node stays at its
+    /// key, silent.
     Dead {
         /// The engine's latched reason.
         cause: PluginFailure,
@@ -533,11 +527,8 @@ pub(crate) enum PluginLiveness {
 /// one reading of what the engine latched, the session's debounce and its
 /// recovery.
 ///
-/// The verdicts that remove a host-inserted plugin's node (written off with
-/// recovery off, or recovery's budget spent) are not here: the node and its
-/// view are gone in the update that reaches them, and the events say so
-/// ([`PluginChange::Died`], [`PluginChange::GaveUp`]). A loaded plugin's node
-/// stays at its key, silent, and reads [`Died`](Self::Died) for good.
+/// A plugin written off (with recovery off, or recovery's budget spent) stays
+/// at its key, silent, and reads [`Died`](Self::Died) for good.
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub enum PluginHealth {
@@ -549,9 +540,8 @@ pub enum PluginHealth {
     Stalled,
     /// The engine reports it dead, and the session has not yet written it off
     /// (it waits out a debounce first). It then becomes
-    /// [`Reloading`](Self::Reloading), or, with recovery off, a loaded
-    /// plugin's node stays at its key, silent, and a host-inserted one's is
-    /// removed.
+    /// [`Reloading`](Self::Reloading), or, with recovery off, the node stays
+    /// at its key, silent.
     Died {
         /// The engine's latched reason.
         cause: PluginFailure,
@@ -698,9 +688,8 @@ pub enum PluginChange {
         why: PortsRefusal,
     },
     /// A hosted plugin was declared dead
-    /// (`tutti_plugin_host::Liveness`) with recovery off: a loaded plugin's
-    /// node stays at its key, silent, and a host-inserted plugin's node was
-    /// removed. Reported once. With recovery on the death is
+    /// (`tutti_plugin_host::Liveness`) with recovery off: the node stays at
+    /// its key, silent. Reported once. With recovery on the death is
     /// [`Reloading`](Self::Reloading), and the node's end
     /// [`GaveUp`](Self::GaveUp).
     Died {
@@ -732,8 +721,8 @@ pub enum PluginChange {
         /// Attempts it took.
         attempts: u32,
     },
-    /// Recovery stopped: the failures spent the budget. A loaded plugin's node
-    /// stays at its key, silent; a host-inserted plugin's node is removed.
+    /// Recovery stopped: the failures spent the budget. The node stays at its
+    /// key, silent.
     GaveUp {
         /// Why.
         why: GiveUp,
@@ -1020,8 +1009,8 @@ pub(crate) struct HostedPlugin {
     /// Whether the node of a plugin that is gone renders silence in the plugin's
     /// place ([`lost`]).
     pub(crate) silence: Silence,
-    /// The handle this plugin was loaded as, `None` for a plugin the host inserted
-    /// itself. Dropped when the record retires.
+    /// The handle this plugin was loaded as, linked once the load path has put
+    /// the node over the plugin. Dropped when the record retires.
     pub(crate) link: Option<NodeLink>,
     /// What re-inserts this plugin's node when it changes its ports. `None` for
     /// a plugin that reported no ports.
@@ -1642,7 +1631,7 @@ impl HostedPlugin {
     }
 
     /// The IPC timeouts the plugin was loaded with, which bound its loops' round trips; the
-    /// defaults for a plugin with no origin (one the host inserted in process).
+    /// defaults for a plugin with no origin (an in-process one).
     pub(crate) fn timeouts(&self) -> tutti_plugin_types::Timeouts {
         self.reloadable
             .as_ref()
@@ -1664,8 +1653,7 @@ impl HostedPlugin {
     }
 }
 
-/// The type of a hosted plugin's [`Key`]: what
-/// [`Graph::add_plugin`](crate::Graph::add_plugin) returns, so a plugin's
+/// The type of a hosted plugin's [`Key`], so a plugin's
 /// ports and parameters are methods of its key as a native node's are.
 ///
 /// A marker only: no value of it exists. It names the kind of node, any
@@ -1829,7 +1817,7 @@ impl<'a> Plugin<'a> {
     }
 
     /// The plugin's buses as the graph's bus handles, to wire with
-    /// `Graph::connect`.
+    /// a connection.
     pub fn buses(&self) -> PluginBuses<'a> {
         PluginBuses::new(self.node, self.hosted)
     }
@@ -2196,7 +2184,7 @@ impl<K: crate::AppKey, C: crate::Clock<Float = f32>> Session<K, C> {
 
     /// Lands a finished reload, at the time of the last `Phase::Plugins`: the
     /// replacement takes the dead plugin's node, with its wiring
-    /// (`Graph::replace_plugin`), its snapshot and failure history. What
+    /// its snapshot and failure history. What
     /// happened is pushed to `out` as the events `Phase::Plugins` would have
     /// reported.
     ///
@@ -3738,7 +3726,7 @@ mod tests {
     }
 
     /// **A hosted plugin replaced by a native node is no longer hosted**
-    /// (`Graph::replace`): its record goes, so a later death of the outgoing
+    /// (a swap): its record goes, so a later death of the outgoing
     /// plugin removes nothing (the node is the native one's now) and reports
     /// nothing, and the record's handle no longer keeps the outgoing plugin
     /// alive.
@@ -3750,7 +3738,12 @@ mod tests {
         assert!(
             rig.session
                 .graph
-                .replace(rig.node, crate::Replacement::new(replacement).fade(cut))
+                .replace_split(
+                    rig.node,
+                    crate::graph::Split::of(replacement),
+                    Some(cut),
+                    &crate::value::Redeclared::default(),
+                )
                 .is_ok()
         );
         assert!(

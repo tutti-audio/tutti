@@ -5,7 +5,7 @@
 //! target holds the value in a cell of its own: a write checks the value
 //! against what the node or edge can take, stores it (a read answers it at
 //! once) and queues it, and the session hands the queue to the editor
-//! ([`Graph::apply_controls`](crate::Graph)) when the update commits. The
+//! (the graph applies them) when the update commits. The
 //! running node reads it from the block after, with no commit and no edit.
 
 use std::sync::Arc;
@@ -333,17 +333,17 @@ impl GainTarget {
     }
 }
 
-/// Why [`Graph::gain_target`](crate::Graph::gain_target) named no gain.
+/// Why a node named no gain to target.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum GainTargetError {
     /// The edge is not in the graph, or has no gain lane: a lane comes from
-    /// the wire's declaration ([`Connection::gain`](crate::Connection::gain))
+    /// the wire's declaration (`initial_gain`)
     /// and is never added by a write.
     #[error("no gain lane on {0:?}")]
     NoLane(ChannelEdge),
     /// The edge is a lane a bus edge lowers to
-    /// ([`Graph::connect`](crate::Graph::connect) between buses): its weight is
+    /// (a connection between buses): its weight is
     /// the fold's, and a bus edge carries no gain of its own.
     #[error("the edge is a lane of a bus edge: {0:?}")]
     BusLane(ChannelEdge),

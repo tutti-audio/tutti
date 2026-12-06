@@ -1,4 +1,4 @@
-//! [`Handled`]: the sampler nodes whose controls [`Graph::handle`](crate::Graph::handle) reaches.
+//! [`Handled`]: the sampler nodes whose controls `Session::handle` reaches.
 
 #[cfg(feature = "sampler")]
 use tutti_buffers::Float;
@@ -6,12 +6,12 @@ use tutti_buffers::Float;
 use tutti_graph::IntoNode;
 
 /// The sampler nodes whose controls are a handle with commands:
-/// [`Graph::handle`](crate::Graph::handle) reaches it by key. Sealed to the
+/// `Session::handle` reaches it by key. Sealed to the
 /// two nodes (`VoiceNode` and `DiskVoice`) whose commands are not yet targets.
 /// A `VoicePool` is not one: its table is a target, and its readings are
-/// [`Graph::stream_hold`](crate::Graph::stream_hold),
-/// [`Graph::pool_drops`](crate::Graph::pool_drops) and
-/// [`Graph::pool_spares`](crate::Graph::pool_spares), which hand out no controls (they
+/// `Session::stream_hold`,
+/// `Session::pool_drops` and
+/// `Session::pool_spares`, which hand out no controls (they
 /// would be a second writer of the table).
 #[cfg(feature = "sampler")]
 pub trait Handled<F: Float = f32>:

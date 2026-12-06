@@ -78,7 +78,7 @@ use crate::{PeerError, PluginParamRefusal, PluginParamTarget, PluginUnit, UnitEr
 
 /// The lane knobs of a plugin's driven parameters: where a set of one goes,
 /// whether the host made it or the plugin reported it. The modulation apply
-/// replaces it (`Graph::refresh_driven`) after every lane it built or dropped,
+/// replaces it after every lane it built or dropped,
 /// so within one update a parameter without a lane, or whose lane was removed,
 /// is absent and a set of it goes to the plugin.
 #[derive(Clone, Debug, Default)]
@@ -141,10 +141,8 @@ impl<'a> PluginParams<'a> {
         }
     }
 
-    /// Whether the plugin's parameters have been read. A plugin loaded through
-    /// the session is read at load; one the host inserted itself
-    /// ([`Graph::add_plugin`](crate::Graph::add_plugin)) is read by the
-    /// plugin host and answered in [`Session::update`](crate::Session::update).
+    /// Whether the plugin's parameters have been read: a read lands through
+    /// [`Session::update`](crate::Session::update).
     #[must_use]
     pub fn is_ready(&self) -> bool {
         self.hosted.mirror.is_ready()

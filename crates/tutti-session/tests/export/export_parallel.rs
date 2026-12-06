@@ -8,8 +8,8 @@
 //! (the export's own pool), the planes must be the same bits.
 //!
 //! The no-allocation gate of the parallel path is not applied here, on
-//! purpose: the export builds its pool inside the session (`Graph::render_pool`
-//! from `render_workers`), so a test cannot hand it a gated one, and
+//! purpose: the export builds its pool inside the session (its pool from
+//! `render_workers`), so a test cannot hand it a gated one, and
 //! `GraphSource::fill` allocates its slice lists every block by design (the
 //! executor's own walk inside `render_graph` is what stays allocation-free).
 //! The gate that runs every participant inside `assert_no_alloc`, helpers

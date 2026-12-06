@@ -185,10 +185,7 @@ impl<'a> Diagnostics<'a> {
     }
 
     /// Whether the node follows the project's meter (the time signature and bar
-    /// it tells the plugin). True for every plugin the session added; false for
-    /// one a host inserted itself
-    /// ([`Graph::add_plugin`](crate::Graph::add_plugin)), whose node the
-    /// session did not give a meter.
+    /// it tells the plugin). True for every plugin the session hosts.
     pub fn follows_project_meter(&self) -> bool {
         self.hosted.node.has_meter()
     }
@@ -204,7 +201,7 @@ impl<'a> Diagnostics<'a> {
 
 /// A plugin's buses as the graph's bus handles, lent by
 /// [`Plugin::buses`](crate::Plugin::buses): what to wire with
-/// `Graph::connect` ([`BusOutputPort`] into [`BusInputPort`]).
+/// a bus connection ([`BusOutputPort`] into [`BusInputPort`]).
 ///
 /// `connect(kick.bus_output(0), comp.buses().input(1).unwrap())` feeds a plugin's
 /// second input bus: no loader marks a sidechain (CLAP and AU have no marker and

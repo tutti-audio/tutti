@@ -195,7 +195,7 @@ fn the_node_declares_each_band_and_crossover() {
 }
 
 /// A write at index 1 reaches the band meter of band 1 through the
-/// `Graph::gain_reduction`: a tone over the threshold is reduced by a
+/// `Session::gain_reduction`: a tone over the threshold is reduced by a
 /// band-1 threshold written low and not by one written high, band 0 never.
 ///
 /// The right tone (0.4, -8 dB) is over a -30 dB threshold at 2:1 (the reduction

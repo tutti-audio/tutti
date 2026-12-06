@@ -96,7 +96,7 @@ until it is un-parked. `vendor/` is third-party and never restyled.
     maximum). Where width is a choice it is the first argument, a
     `ChannelLayout` or a `ChannelTopology`, never a default or a preset by name. A
     sample rate or a transport is bound where the description is inserted
-    (`Graph::add` prepares the node at the graph's rate and binds the tempo
+    (adding a node prepares the node at the graph's rate and binds the tempo
     map). The terminal call that takes a spec (`bounce`) checks settings that
     depend on each other and answers with a named error.
   - *Nodes:* a `*Node` has no public constructor. The app builds its `*Config`;

@@ -35,7 +35,7 @@ impl<U> ParamTarget<U> {
     /// `addr` on `node` of the type `owner`, whose value is in `U`. Only a
     /// [`Key`](crate::Key)'s param methods make one, so the unit is always the
     /// one the node type declares; the target is `NoSuchTarget` once the node
-    /// is another type (`Graph::replace`).
+    /// is another type (a node swap).
     #[must_use]
     pub(crate) fn new(node: impl Into<NodeKey>, addr: UnitAddr, owner: TypeId) -> Self {
         Self {

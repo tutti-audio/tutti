@@ -14,7 +14,7 @@ use crate::{MainOutputReader, ReplaceRefused, WireEnds};
 /// parts push the same events subject to a graph key (`SessionEvent<NodeKey>`)
 /// and the session maps each to `K` once, where it hands the events over. A
 /// node no key names (the session's click, sync-out, MIDI clip, transform and
-/// port nodes, a node added to the graph by hand) is never the subject of such
+/// port nodes) is never the subject of such
 /// a variant: a drop of events on one is counted in
 /// [`EventsDroppedElsewhere`](Self::EventsDroppedElsewhere), and a replacement
 /// of one is not reported.
@@ -64,8 +64,7 @@ pub enum SessionEvent<K = &'static str> {
     /// nothing: the record waits for the update whose commit lands.
     ///
     /// Only a wire a patch declared is listed, never a per-channel edge: the
-    /// edges of the session's own parts and of nodes added to the graph by hand
-    /// are not. A wire a patch loses to a narrower node in the patch itself is
+    /// edges of the session's own parts are not. A wire a patch loses to a narrower node in the patch itself is
     /// in [`Patched::dormant`](crate::Patched::dormant), not here. A modulation
     /// route onto a dropped edge, or a param or edge-gain lane the node's lost
     /// event outputs drove, is not listed: the route stays declared and reads
@@ -87,7 +86,7 @@ pub enum SessionEvent<K = &'static str> {
     /// bus; the block that applies the commit reads the same answer through
     /// [`Io::wired_inputs`](tutti_graph::Io::wired_inputs). A node with only
     /// a main bus is never reported; it reads its per-block masks. A node no
-    /// key names (the session's own, one added by hand) is not reported.
+    /// key names (the session's own) is not reported.
     Rewired {
         /// The key of the node.
         key: K,
@@ -127,7 +126,7 @@ pub enum SessionEvent<K = &'static str> {
         recovered: u64,
     },
     /// Events the graph lost at ports no declared key names: those of a node
-    /// the session made for itself or the host added by hand, a merge's, and
+    /// the session made for itself, a merge's, and
     /// those a block that lost at more than 64 places or a full report ring
     /// left out. The count since the last update, in one event.
     EventsDroppedElsewhere(u64),
@@ -199,7 +198,7 @@ pub enum SessionEvent<K = &'static str> {
     Peer(crate::PeerEvent),
     /// A reader of the main output was opened again, because the main output's width is no
     /// longer the one the reader has: a tap from
-    /// [`Taps::open_main_output`](crate::Taps::open_main_output), or the main output meter
+    /// [`Session::open_main_output_tap`](crate::Session::open_main_output_tap), or the main output meter
     /// once a host took it ([`crate::Session::take_main_output_meter`]). `id` names the new
     /// reader, which the session holds until
     /// [`crate::Session::take_reopened`] claims it (an event left unread loses

@@ -27,10 +27,10 @@ impl MidiSync {
     }
 }
 
-#[cfg(any(feature = "midi-hardware", feature = "midi-network"))]
 /// The start of an input node's event output for `group`, and `channel` or, with
 /// none, the Group's messages that have no channel. A Group the node does not
 /// hear is a port it does not have: the patch refuses the wire.
+#[cfg(any(feature = "midi-hardware", feature = "midi-network"))]
 pub(crate) fn heard<K>(
     end: SessionEnd,
     group: MidiGroup,

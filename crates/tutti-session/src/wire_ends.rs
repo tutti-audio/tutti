@@ -1,12 +1,11 @@
 //! Wires in a patch: what a node's output is connected to, by keys and ports.
 //!
-//! A wire is the kind of wire its two ends are, as in [`Graph::connect`](crate::Graph::connect): a
+//! A wire is the kind of wire its two ends are, as in the graph's wires: a
 //! [`Mention`] or a `&`[`NodeDecl`] is a node's main bus
 //! ([`MainBusWire`]), `output(i)` and `input(i)` are one channel
 //! ([`ChannelWire`]), `bus_output(b)` and `bus_input(b)` a bus
 //! ([`BusWire`]), `event_output(i)` and `event_input(i)` an event port
-//! ([`EventWire`]). [`MainOutput`] ends the wires it does as an
-//! [`Inlet`](crate::Inlet), and `MainOutput::input(i)` ends a channel wire at one
+//! ([`EventWire`]). [`MainOutput`] ends the wires it does, and `MainOutput::input(i)` ends a channel wire at one
 //! of its channels.
 //!
 //! `a.connect(b)` is one wire. Toward a node it is a [`Chain`], which goes on
@@ -368,7 +367,7 @@ impl<K, W: Wire> sealed::end::Sealed<K, W> for InputEnd<K, W> {
     }
 }
 
-/// What ends the wires the main output is an [`Inlet`](crate::Inlet) of (a
+/// What ends the wires the main output ends (a
 /// main bus and a bus edge). A trait of its own so that the main output names
 /// nothing of the wire ends, only the blanket impls below do.
 trait MainEnd {}

@@ -27,9 +27,8 @@ pub enum Phase {
     Collect,
     /// Hosted plugins' health, latency, parameter edits and state
     /// snapshots (feature `plugin`): what the plugin tasks sent lands first; a dead
-    /// loaded plugin's node stays at its
-    /// key, silent, and a host-inserted plugin's is removed
-    /// (`PluginChange::Died`), a moved latency handed to the graph
+    /// plugin's node stays at its
+    /// key, silent (`PluginChange::Died`), a moved latency handed to the graph
     /// (`PluginChange::LatencyChanged`), a due snapshot, a parameter
     /// read and a reload started on the session's executor (their results land in
     /// the next `Phase::Plugins`).
@@ -72,8 +71,8 @@ pub enum Phase {
     /// also runs each node's upkeep beyond freeing (a pool sends the voices a
     /// full ring held back) and closes the
     /// graph's taps whose readers were dropped
-    /// ([`Taps::open_ports`](crate::Taps::open_ports),
-    /// [`Taps::open_event`](crate::Taps::open_event)), closes the heard tap
+    /// (those [`Session::open_tap`](crate::Session::open_tap) and
+    /// [`Session::open_event_tap`](crate::Session::open_event_tap) open), closes the heard tap
     /// whose reader was dropped, pushes the heard tap's pending install
     /// ([`Session::open_heard_tap`](crate::Session::open_heard_tap)), and emits what the
     /// graph's nodes logged on the audio thread as `tracing` events.

@@ -1,4 +1,4 @@
-//! A hosted plugin's mode is the graph's: `Graph::set_mode` on a plugin node,
+//! A hosted plugin's mode is the graph's: a `ModeTarget` set on a plugin node,
 //! over the reference CLAP plugin in a real `plugin-server`.
 //!
 //! A plugin that lists no bypass of its own is bypassed by the graph: its

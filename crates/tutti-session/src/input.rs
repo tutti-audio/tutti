@@ -28,7 +28,7 @@ use tutti_platform::Executor;
 use tutti_rt::Mutex;
 use tutti_units::{SampleRate, Samples, Seconds};
 
-use crate::graph::{ReplaceRefused, Replacement, Split};
+use crate::graph::{ReplaceRefused, Split};
 use crate::patch::{
     Built, Declarations, Declared, Fading, IntoPatch, KeyError, PatchFloat, Sealed,
 };
@@ -425,7 +425,7 @@ impl<K: crate::AppKey, F: crate::SessionFloat> Session<K, crate::DeviceClock<F>>
         self.graph
             // The old ring is silent by now (its stream was dropped first), so
             // the fade only smooths the step.
-            .replace(input.node, Replacement::new(node))?;
+            .replace(input.node, node)?;
         input.keep = Some(opened.keep);
         input.lead = opened.lead;
         Ok(())

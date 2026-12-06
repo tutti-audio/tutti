@@ -4,7 +4,7 @@
 //! What the graph sends to an output port arrives at this node's event input,
 //! from any number of sources (they sum: events merge in offset order). The
 //! node copies them to its event output, which the session's output port taps
-//! (`Graph::taps().open_event`) and drains to the device. It keeps no state
+//! and drains to the device. It keeps no state
 //! between blocks, so its fork is a copy of it and sends nothing: a fork has no
 //! tap, and an offline render drives no external gear. A fork is a side copy in
 //! an executor of its own, never a replacement of the live node, so it

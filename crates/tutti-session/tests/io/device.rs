@@ -30,7 +30,7 @@ fn spec_at(rate: f64) -> OutputSpec {
 }
 
 /// **The session publishes the meter and the taps its callback feeds**, not
-/// disconnected ones: a host opens a tap with `Graph::open_heard_tap` and
+/// disconnected ones: a host opens a tap with `Session::open_heard_tap` and
 /// sees the frames the callback renders, and reads the level they carry from
 /// `Session::take_main_output_meter`.
 #[test]

@@ -5,7 +5,7 @@
 //! its node declares. When they differ it asks the plugin's
 //! [`PluginRebinder`](tutti_plugin::catalog::PluginRebinder) to **prepare** a
 //! node over the same plugin, which changes nothing in the plugin, and stages it
-//! at the same key (`Graph::replace_rebound`). A swap that is refused leaves the
+//! at the same key (a rebound swap). A swap that is refused leaves the
 //! plugin as it was and is reported ([`PluginChange::PortsRefused`]), once: the
 //! ports count as handled.
 //!
