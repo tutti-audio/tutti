@@ -387,8 +387,9 @@ pub struct OpenedInput<F: Float = f32> {
     /// frame sits in it before the graph can pop it, by construction (a ring
     /// the producer prefills). A ring that is not prefilled has none: `0` is
     /// that statement, not a missing figure; the capture's own delay is
-    /// [`Device::latency`](crate::Device::latency)'s `input`. A take states it
-    /// as [`TakeLatency::lead`](crate::TakeLatency::lead).
+    /// [`Device::latency`](crate::Device::latency)'s `input`. A take's
+    /// [`TakeLatency::lead`](crate::TakeLatency::lead) is this plus the delay the
+    /// input's node adds ahead of it.
     pub lead: Samples,
 }
 

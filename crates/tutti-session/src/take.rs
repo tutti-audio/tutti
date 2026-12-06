@@ -857,6 +857,10 @@ where
     /// writes each block, so the pump runs only when there are frames. It runs on a
     /// thread of its own, whether or not the app calls [`update`](Self::update).
     ///
+    /// A take on an input whose last reopen failed
+    /// ([`DeviceEvent::InputReopenFailed`](crate::DeviceEvent::InputReopenFailed))
+    /// records silence.
+    ///
     /// The tap compiles in the next [`update`](Self::update). The pump drops
     /// what comes before the punch-in; [`Take::rolling`] turns once its first frame
     /// has arrived, and the take's future ([`Take::finish`], or the take awaited) answers

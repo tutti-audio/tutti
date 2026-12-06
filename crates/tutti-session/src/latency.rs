@@ -56,7 +56,9 @@ pub struct TakeLatency {
     /// The playback's delay: how long after a block was rendered it was
     /// heard. `None`: the output has not reported one.
     pub output: Option<Samples>,
-    /// The inlet's fixed lead (`OpenedInput::lead`).
+    /// The input's lead: `OpenedInput::lead` plus the delay the input's node adds
+    /// ahead of it (none for a plain inlet; the target fill and the resampler's
+    /// latency for a following one).
     pub lead: Samples,
     /// The input's manual trim (`InputConfig::offset`).
     pub offset: Trim,

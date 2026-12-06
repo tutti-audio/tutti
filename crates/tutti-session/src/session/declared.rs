@@ -916,14 +916,19 @@ impl<K: AppKey, C: Clock> Session<K, C> {
                 return Err(PatchError::CaptureRate(key.clone()));
             }
             let max_block = self.graph.prepared().max_block();
-            let short =
+            let refused =
                 captures().find_map(|(key, capture)| match capture.check_depth(max_block) {
-                    Err(crate::InletError::RingTooShort { need, have }) => Some((key, need, have)),
-                    _ => None,
+                    Ok(()) => None,
+                    Err(crate::InletError::RingTooShort { need, have }) => {
+                        let key = key.clone();
+                        Some(PatchError::CaptureRing { key, need, have })
+                    }
+                    Err(crate::InletError::RateMismatch { .. }) => {
+                        Some(PatchError::CaptureRate(key.clone()))
+                    }
                 });
-            if let Some((key, need, have)) = short {
-                let key = key.clone();
-                return Err(PatchError::CaptureRing { key, need, have });
+            if let Some(error) = refused {
+                return Err(error);
             }
         }
         #[cfg(feature = "plugin")]

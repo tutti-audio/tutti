@@ -9,7 +9,7 @@ use tutti_buffers::{ChannelLayout, Interleaved, MaxBlock};
 use tutti_cpal::MicConfig;
 use tutti_dsp::LoopBandwidth;
 use tutti_engine::{ManualStream, ManualStreamDriver, OutputSpec};
-use tutti_graph::{InletNode, InletRing, TapWriter};
+use tutti_graph::{InletNode, InletRing, ReaderGone, TapWriter};
 use tutti_nodes::{InletFollowConfig, InletFollowNode};
 use tutti_rt::Mutex;
 use tutti_session::{
@@ -246,8 +246,16 @@ fn a_restart_raising_the_block_past_the_ring_reports_it_and_leaves_the_input_sil
     };
     assert!((4300..=4303).contains(&read), "a block reads {read} frames");
     // The refused ring is gone: nothing a producer pushes reaches the graph.
-    let writers = capture.lock().writers.len();
-    push(&capture, writers - 1, 100);
+    let loud = vec![0.5f32; 100 * 2];
+    let pushed = {
+        let mut capture = capture.lock();
+        let refused = capture
+            .writers
+            .last_mut()
+            .expect("a refused ring was opened");
+        refused.push_interleaved(Interleaved::new(&loud, ChannelLayout::STEREO).unwrap())
+    };
+    assert!(matches!(pushed, Err(ReaderGone)), "{pushed:?}");
     let out = block(&mut session, &stream);
     assert!(out.iter().all(|&sample| sample == 0.0));
 }
