@@ -52,16 +52,10 @@ pub fn read_function_block(block: OsFunctionBlock) -> FunctionBlockInfo {
     // A value wider than its field cannot be put in the word: it is the field's
     // reserved value the wire could carry.
     let narrow = |raw: u8, width: u8, reserved: u8| if raw > width { reserved } else { raw };
-    let ui_hint = match block.ui_hint {
-        UiHint::Unknown => 0,
-        UiHint::Receiver => 1,
-        UiHint::Sender => 2,
-        UiHint::Both => 3,
-    };
     let w0 = 0xF011_0000
         | (u32::from(block.active) << 15)
         | (u32::from(narrow(block.id, 0x7f, 0x7f)) << 8)
-        | (ui_hint << 4)
+        | (u32::from(u8::from(block.ui_hint)) << 4)
         | (u32::from(narrow(block.midi1, 3, 3)) << 2)
         | u32::from(narrow(block.direction, 3, 0));
     let w1 = (u32::from(block.first_group) << 24)

@@ -14,7 +14,7 @@ use tutti_ump::{
     Sysex8StreamCount, UiHint, Ump,
 };
 
-use super::common::listener::Listener;
+use super::common::listener::{Listener, channel_voice};
 
 /// A bound that only guards a hang.
 const PATIENCE: Duration = Duration::from_secs(30);
@@ -157,7 +157,8 @@ pub(crate) fn a_block_declaring_a_midi_ci_version_is_refused_by_name() {
 ///
 /// The inlet holds more than the burst plus the few messages CoreMIDI sends the
 /// endpoint itself (MIDI-CI and stream messages, mostly at creation), so nothing
-/// can overflow it; those messages are skipped by matching only the notes sent.
+/// can overflow it; those are not channel voice and are dropped, so the channel-voice messages
+/// heard are exactly the notes sent.
 pub(crate) fn what_is_written_to_an_endpoints_destination_reaches_its_producer() {
     const BURST: u16 = 100;
     let name = &unique_name("tutti-vend-input");
@@ -205,24 +206,13 @@ pub(crate) fn what_is_written_to_an_endpoints_destination_reaches_its_producer()
     // short burst names what came instead.
     let start = tutti_platform::Instant::now();
     let mut heard = Vec::new();
-    let mut others = Vec::new();
-    while heard.len() < sent.len() && start.elapsed() < PATIENCE {
-        for ump in graph.listen(Duration::from_millis(20)) {
-            if sent.contains(&ump) {
-                heard.push(ump);
-            } else {
-                others.push(ump);
-            }
-        }
+    while channel_voice(&heard).len() < sent.len() && start.elapsed() < PATIENCE {
+        heard.extend(graph.listen(Duration::from_millis(20)));
     }
     assert_eq!(
-        heard,
+        channel_voice(&heard),
         sent,
-        "every note of the burst arrived once, in order; {} of {} arrived, and {} other messages: {:?}",
-        heard.len(),
-        sent.len(),
-        others.len(),
-        &others[..others.len().min(12)]
+        "every note of the burst arrived once, in order, and nothing else channel-voice"
     );
     assert!(endpoint.is_alive());
 }

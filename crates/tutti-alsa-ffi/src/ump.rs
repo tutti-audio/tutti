@@ -235,12 +235,10 @@ impl BlockFields {
             active: info.active,
             flags,
             direction: match info.direction {
-                BlockDirection::Input => 1,
-                BlockDirection::Output => 2,
-                BlockDirection::Bidirectional => 3,
                 BlockDirection::Reserved(_) => {
                     return Err(Error::Reserved { what: "direction" });
                 }
+                direction => u32::from(u8::from(direction)),
             },
             first_group: defined(info.first_group, "first Group", FirstGroup::get)?,
             num_groups: defined(info.groups_spanned, "Group span", GroupSpan::get)?,
@@ -249,12 +247,7 @@ impl BlockFields {
                 Some(version) => defined(version, "MIDI-CI version", CiVersion::get)?,
             },
             sysex8_streams: u32::from(info.max_sysex8_streams.get()),
-            ui_hint: match info.ui_hint {
-                UiHint::Unknown => 0,
-                UiHint::Receiver => 1,
-                UiHint::Sender => 2,
-                UiHint::Both => 3,
-            },
+            ui_hint: u32::from(u8::from(info.ui_hint)),
         })
     }
 }

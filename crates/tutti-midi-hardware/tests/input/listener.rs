@@ -15,7 +15,7 @@ use tutti_graph::{
     EventEdge, EventInletNode, EventInputPort, EventOutputPort, HostValues, NodeConfig, NodeKey,
 };
 use tutti_midi_runtime::{InputInlets, MidiInputConfig};
-use tutti_ump::Ump;
+use tutti_ump::{MessageType, Ump};
 use tutti_units::{Frame, SampleRate};
 
 /// How long [`Listener::hear`] plays on after the events it waited for.
@@ -25,6 +25,23 @@ const RATE: f64 = 44_100.0;
 const BLOCK: usize = 64;
 const SINK: NodeKey = EventRig::SINK;
 const INPUT: NodeKey = NodeKey(2);
+
+/// The channel-voice messages of `heard`, in order. What an endpoint's own
+/// protocol emits (UMP Stream and Utility messages, MIDI-CI System Exclusive) is
+/// not channel voice and is dropped; every channel-voice message is kept, so a
+/// duplicated or foreign note stays in what a test compares.
+pub(crate) fn channel_voice(heard: &[Ump]) -> Vec<Ump> {
+    heard
+        .iter()
+        .copied()
+        .filter(|ump| {
+            matches!(
+                ump.message_type(),
+                MessageType::Midi1ChannelVoice | MessageType::Midi2ChannelVoice
+            )
+        })
+        .collect()
+}
 
 pub(crate) struct Listener {
     rig: EventRig,
