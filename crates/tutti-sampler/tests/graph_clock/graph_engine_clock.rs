@@ -15,7 +15,7 @@
 //! pieces from the block's start, so a device block that is a multiple of 64
 //! frames is the same pieces, and must render the same bits.
 
-use tutti_graph::testing::WireDeclared;
+use tutti_graph::{Editor, Fade, OutputPort, PortSource, testing::WireDeclared};
 use tutti_sampler::testing::placed_config;
 
 use tutti_buffers::Interleaved;
@@ -28,9 +28,7 @@ use tutti_buffers::ChannelLayout;
 use tutti_buffers::InterleavedMut;
 use tutti_buffers::Wave;
 use tutti_engine::Engine;
-use tutti_graph::NodeKey;
-use tutti_graph::{Editor, Fade, FadeLaw, Prepare};
-use tutti_graph::{OutputPort, PortSource};
+use tutti_graph_node::{FadeLaw, NodeKey, Prepare};
 use tutti_music::LoopRange;
 use tutti_sampler::{SlotId, VoiceNodeConfig, VoicePool, VoicePoolConfig};
 use tutti_timeline::{AfterLocate, FadeOut, LoopEdit, MotionCommand, Timeline, Transport};

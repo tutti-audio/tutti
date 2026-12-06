@@ -22,7 +22,7 @@ use tutti_export::{
     Outputs, RenderGraph, Result, Setup, TailPolicy, Written, render,
 };
 use tutti_graph::{Editor, ForkTarget};
-use tutti_timeline::RenderClock;
+use tutti_graph_node::RenderClock;
 use tutti_units::{SampleRate, Samples, Seconds};
 
 /// The render stage: what to produce, and for how long.

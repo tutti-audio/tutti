@@ -1,4 +1,4 @@
-use tutti_graph::Offset;
+use tutti_graph_node::Offset;
 use tutti_midi_runtime::SendAt;
 use tutti_ump::{Message, MidiGroup, Sysex7Packet, SysexStatus, Ump};
 

@@ -81,7 +81,6 @@ fn project_meter::TimeSignatureSlot::is_following
 fn project_meter::TimeSignatureSlot::reader
 fn project_meter::TimeSignatureSlot::unfollow
 fn project_meter::TimeSignatureSlotReader::lend
-fn render_graph
 fn settings::TransportSettings::current_tempo
 fn settings::TransportSettings::is_paused
 fn settings::TransportSettings::meter_map
@@ -121,7 +120,6 @@ struct timed::Scheduled
 struct timed::TakeId
 struct timeline::OfflineTransport
 struct walk::UpcomingTempo
-trait RenderClock
 trait timeline::OfflineClock
 trait timeline::Timeline
 type project_meter::TimeSignatureCell

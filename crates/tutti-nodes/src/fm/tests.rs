@@ -1,7 +1,7 @@
 use super::*;
 use crate::test_support::{RATE, render_f64};
 use tutti_dsp::{Algorithm, Operator, OperatorCount, OperatorFrequency, OperatorSpec, Route};
-use tutti_graph::contract::BlockRig;
+use tutti_node_contract::BlockRig;
 use tutti_units::{FrequencyRatio, UnitAddr, UnitParam};
 
 /// Whole periods of every multiple of 10 Hz at 48 kHz.

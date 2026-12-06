@@ -8,8 +8,8 @@ use tutti_dsp::{
     Algorithm, FmPatch, OperatorCount, OperatorFrequency, OperatorSpec, Partial, Partials,
 };
 use tutti_fixtures::for_each_row;
-use tutti_graph::ParamNode;
-use tutti_graph::contract::assert_param_fork;
+use tutti_graph_node::ParamNode;
+use tutti_node_contract::assert_param_fork;
 use tutti_units::{FrequencyRatio, Gain, Metres, Seconds, UnitAddr, UnitParam};
 
 /// The nodes whose fork has nothing beyond the shared property to pin.

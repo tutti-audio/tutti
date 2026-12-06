@@ -3,12 +3,14 @@
 
 use tutti_buffers::{ChannelLayout, ChannelSet, MaxBlock};
 use tutti_buffers::{Float, Planes, PlanesMut};
-use tutti_graph::contract::{BlockRig, Direct, drive};
-use tutti_graph::testing::{agree_across_workers, bits, pooled};
 use tutti_graph::{
-    Cx, ForkByClone, ForkTarget, GraphBuilder, Io, Node, ParamNode, ParamSet, Params, Prepare,
-    Renderer, Shape, Status,
+    ForkTarget, GraphBuilder, Renderer,
+    testing::{agree_across_workers, bits, pooled},
 };
+use tutti_graph_node::{
+    Cx, ForkByClone, Io, Node, ParamNode, ParamSet, Params, Prepare, Shape, Status,
+};
+use tutti_node_contract::{BlockRig, Direct, drive};
 use tutti_rt::Param;
 use tutti_units::{Amplitude, SampleRate, Samples, UnitParam};
 
@@ -174,7 +176,7 @@ impl<F: Float> ParamNode<F> for Gain {
     fn param_set(&self) -> ParamSet {
         ParamSet::builder()
             .param(
-                tutti_graph::DeclaredUnit::of::<tutti_units::Amplitude>(),
+                tutti_graph_node::DeclaredUnit::of::<tutti_units::Amplitude>(),
                 UnitParam::Volume,
                 self.0.as_atomic(),
             )

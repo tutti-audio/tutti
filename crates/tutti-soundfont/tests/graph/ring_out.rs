@@ -15,7 +15,7 @@ use crate::support;
 use support::font::{Inst, Preset, font};
 use support::rig::{Rig, timgm6mb};
 use tutti_fixtures::sf2::generator;
-use tutti_graph::Node;
+use tutti_graph_node::Node;
 use tutti_soundfont::SoundFontConfig;
 use tutti_ump::CCNumber;
 use tutti_units::Tail;

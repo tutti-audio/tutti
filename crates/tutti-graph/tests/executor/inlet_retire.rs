@@ -3,14 +3,15 @@
 //! side (the executor hands the old unit back; `Editor::collect` drops it), as
 //! a tap's lanes are.
 
-use tutti_graph::testing::{WireDeclared, declare_outputs};
+use tutti_graph::{
+    Editor, Fade, InletNode, InletRing, OutputPort, PortSource, TapReader,
+    testing::{WireDeclared, declare_outputs},
+};
 
 use tutti_buffers::ChannelLayout;
 use tutti_buffers::Interleaved;
 use tutti_buffers::MaxBlock;
-use tutti_graph::NodeKey;
-use tutti_graph::{Editor, Fade, InletNode, InletRing, Prepare, TapReader, TransportPosition};
-use tutti_graph::{OutputPort, PortSource};
+use tutti_graph_node::{NodeKey, Prepare, TransportPosition};
 use tutti_units::{Beat, Bpm, SampleRate, Samples};
 
 const KEY: NodeKey = NodeKey(7);
@@ -75,26 +76,26 @@ fn replacing_and_removing_an_inlet_drops_it_on_the_control_side() {
 /// A node that drops its tap reader inside `process`.
 struct DropsInBlock(Option<TapReader>);
 
-impl tutti_graph::Node for DropsInBlock {
-    fn shape(&self) -> tutti_graph::Shape {
-        tutti_graph::Shape::source_unassigned(ChannelLayout::STEREO)
+impl tutti_graph_node::Node for DropsInBlock {
+    fn shape(&self) -> tutti_graph_node::Shape {
+        tutti_graph_node::Shape::source_unassigned(ChannelLayout::STEREO)
     }
     fn process(
         &mut self,
-        _cx: &tutti_graph::Cx<'_>,
-        _io: tutti_graph::Io<'_>,
-    ) -> tutti_graph::Status {
+        _cx: &tutti_graph_node::Cx<'_>,
+        _io: tutti_graph_node::Io<'_>,
+    ) -> tutti_graph_node::Status {
         self.0.take();
-        tutti_graph::Status::Modified
+        tutti_graph_node::Status::Modified
     }
     fn prepare(&mut self, _: &Prepare) {}
     fn reset(&mut self) {}
 }
 
-impl tutti_graph::IntoNode for DropsInBlock {
+impl tutti_graph_node::IntoNode for DropsInBlock {
     type Controls = ();
-    fn into_parts(self) -> tutti_graph::NodeParts<()> {
-        tutti_graph::NodeParts::new(Box::new(self), (), None, None)
+    fn into_parts(self) -> tutti_graph_node::NodeParts<()> {
+        tutti_graph_node::NodeParts::new(Box::new(self), (), None, None)
     }
 }
 

@@ -26,11 +26,8 @@ use tutti_fixtures::Noise;
 
 use atomic_float::AtomicF64;
 use tutti_curve::Law;
-use tutti_graph::NodeKey;
-use tutti_graph::{
-    Editor, EventOutputPort, GraphBuilder, IntoNode, NodeMix, NodeParts, ParamIn, ParamNode,
-    Prepare, Renderer, declick_frames,
-};
+use tutti_graph::{Editor, EventOutputPort, GraphBuilder, NodeMix, ParamIn, Renderer};
+use tutti_graph_node::{IntoNode, NodeKey, NodeParts, ParamNode, Prepare, declick_frames};
 use tutti_modulation::{
     Amount, ControlProgram, ControlProgramBuilder, Layer, LayerClock, LayerId, Polarity, Waveform,
 };
@@ -1076,7 +1073,7 @@ fn an_authored_write_moves_the_base_under_modulation() {
     let node = DistortionNode::<f32>::from(
         DistortionConfig::new(1u16, Waveshape::new(ShapeKind::Tanh)).drive(Drive::new(1.0)),
     );
-    let cell: Arc<AtomicF64> = tutti_graph::ParamNode::param_set(&node)
+    let cell: Arc<AtomicF64> = tutti_graph_node::ParamNode::param_set(&node)
         .cell(UnitParam::Drive)
         .expect("a distortion has a drive")
         .into();

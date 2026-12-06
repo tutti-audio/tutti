@@ -4,7 +4,7 @@
 
 use crate::SessionEvent;
 use tutti_buffers::Float;
-use tutti_graph::NodeKey;
+use tutti_graph_node::NodeKey;
 use tutti_midi_runtime::MidiInputPorts;
 
 use crate::graph::Graph;
@@ -103,7 +103,7 @@ impl Networks {
     pub(crate) fn poll<F: Float>(
         &mut self,
         _: &mut Graph<F>,
-        _: &tutti_graph::HostValues,
+        _: &tutti_graph_node::HostValues,
         _: MidiInputPorts,
         _: &mut Vec<SessionEvent<NodeKey>>,
     ) -> bool {

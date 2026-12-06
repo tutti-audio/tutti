@@ -10,7 +10,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use tutti_buffers::ChannelLayout;
-use tutti_graph::{EdgeId, EventInputPort, EventOutputPort, NodeKey, NodeMix, ParamIn, PassError};
+use tutti_graph::{EdgeId, EventInputPort, EventOutputPort, NodeMix, ParamIn, PassError};
+use tutti_graph_node::NodeKey;
 use tutti_modulation::{
     Compiled, ControlProgram, Declarations, ProgramCompileError, SignalKey, SignalSource, TargetKey,
 };

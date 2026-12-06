@@ -17,10 +17,10 @@
 
 #![cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 
-use tutti_graph::testing::WireDeclared;
-
-use tutti_graph::EdgeId;
-use tutti_graph::testing as common;
+use tutti_graph::{
+    Edge, EdgeId, Editor, InputPort, OutputPort, PortSource, testing as common,
+    testing::WireDeclared,
+};
 
 use std::hint::black_box;
 use std::time::Duration;
@@ -29,11 +29,9 @@ use tutti_platform::Instant;
 
 use common::{WORKERS, pooled};
 use tutti_buffers::ChannelLayout;
-use tutti_graph::NodeKey;
-use tutti_graph::{
-    Cx, Editor, Io, Node, Prepare, Shape, Status, TransportChanges, TransportPosition, Unforkable,
+use tutti_graph_node::{
+    Cx, Io, Node, NodeKey, Prepare, Shape, Status, TransportChanges, TransportPosition, Unforkable,
 };
-use tutti_graph::{Edge, InputPort, OutputPort, PortSource};
 use tutti_units::{SampleRate, Samples};
 
 const MAX_BLOCK: usize = 64;

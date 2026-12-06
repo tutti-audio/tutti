@@ -9,7 +9,7 @@ use tutti_plugin_types::{IpcError, PluginFailure};
 
 /// How a forked plugin instance failed while rendering.
 ///
-/// This is the cause behind a `tutti_graph::ForkFault` for a plugin node. After
+/// This is the cause behind a `tutti_graph_node::ForkFault` for a plugin node. After
 /// a crash or a timeout the fork renders silence; after a latency change it
 /// renders misaligned.
 #[derive(Error, Debug)]

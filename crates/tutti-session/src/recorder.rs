@@ -150,13 +150,14 @@ pub enum PumpPass {
 /// ```
 /// use tutti_buffers::FloatWidth;
 /// use tutti_codec::{EncoderOptions, EncoderSink, Format, Pcm, Spec};
-/// use tutti_graph::{Cx, Editor, Io, Node, Prepare, Shape, Status, TransportPosition, Unforkable};
+/// use tutti_graph_node::{Cx, Io, Node, Prepare, Shape, Status, TransportPosition, Unforkable};
+/// use tutti_graph::Editor;
 /// use tutti_session::{PumpLoop, PumpPass};
 /// use tutti_graph::{OutputPort, PortSource};
 /// use tutti_units::{Beat, Bpm, SampleRate, Samples};
 /// use tutti_buffers::{ChannelLayout, ChannelSet, MaxBlock};
 /// use tutti_buffers::Sink;
-/// use tutti_graph::NodeKey;
+/// use tutti_graph_node::NodeKey;
 /// use tutti_graph::{TapId, TapOptions};
 ///
 /// /// A stereo source: 0.25 on the left, -0.25 on the right.

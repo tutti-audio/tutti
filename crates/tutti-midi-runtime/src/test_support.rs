@@ -1,6 +1,6 @@
 //! What the unit tests share.
 
-use tutti_graph::{Offset, UmpAt};
+use tutti_graph_node::{Offset, UmpAt};
 use tutti_ump::Ump;
 use tutti_units::Samples;
 

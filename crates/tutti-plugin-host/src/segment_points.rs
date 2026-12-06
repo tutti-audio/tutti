@@ -51,7 +51,7 @@
 //!
 //! A re-prepare or a reset drops every segment in flight.
 
-use tutti_graph::ParamSegment;
+use tutti_graph_node::ParamSegment;
 use tutti_rt::CappedVec;
 use tutti_units::Samples;
 
@@ -235,8 +235,7 @@ mod tests {
     use super::*;
     use crate::DeliveryCounters;
     use std::sync::Arc;
-    use tutti_graph::Exponent;
-    use tutti_graph::Law;
+    use tutti_graph_node::{Exponent, Law};
     use tutti_plugin_types::ParameterChanges;
     use tutti_units::ParamId;
 

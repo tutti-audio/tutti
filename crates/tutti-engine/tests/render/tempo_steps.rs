@@ -8,7 +8,7 @@
 //! (block-size independence; live equals offline), and those are also held to
 //! the arithmetic.
 
-use tutti_graph::testing::WireDeclared;
+use tutti_graph::{Editor, Executor, OutputPort, PortSource, render_graph, testing::WireDeclared};
 
 use std::sync::Arc;
 use tutti_buffers::MaxBlock;
@@ -18,14 +18,12 @@ use tutti_rt::CappedVec;
 use tutti_buffers::ChannelLayout;
 use tutti_buffers::InterleavedMut;
 use tutti_engine::Engine;
-use tutti_graph::NodeKey;
-use tutti_graph::{Cx, Editor, Executor, Io, Node, Prepare, Shape, Status, Unforkable};
-use tutti_graph::{OutputPort, PortSource};
+use tutti_graph_node::{Cx, Io, Node, NodeKey, Prepare, Shape, Status, Unforkable};
 use tutti_music::{LoopRange, first_frame_at_or_after};
 use tutti_tempo::{TempoMap, TempoPoint, Transition};
 use tutti_timeline::{
     AfterLocate, FadeOut, LoopEdit, MotionCommand, OfflineTimeline, OfflineTimelineConfig,
-    Transport, render_graph,
+    Transport,
 };
 use tutti_units::{At, Beat, Bpm, SampleRate, Samples, Tail};
 
@@ -220,7 +218,7 @@ fn a_block_crossing_more_than_8_changes_is_split_and_exact() {
     );
     assert_eq!(
         split.blocks.iter().map(|b| b.1).max(),
-        Some(tutti_graph::MAX_TRANSPORT_CHANGES),
+        Some(tutti_graph_node::MAX_TRANSPORT_CHANGES),
         "and the cut blocks are full"
     );
     let ones = live(&map, 0.0, &[1], total);

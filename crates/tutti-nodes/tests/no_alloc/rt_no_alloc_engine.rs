@@ -16,14 +16,11 @@
 //! one gates them *inside the engine*, where the executor drives them through
 //! its own buffers and the transport advances on the same `process` call.
 
-use tutti_graph::testing::WireDeclared;
+use tutti_graph::{Edge, EdgeId, Editor, InputPort, OutputPort, PortSource, testing::WireDeclared};
 
 use tutti_buffers::{ChannelLayout, ChannelTopology, InterleavedMut, MaxBlock};
 use tutti_engine::Engine;
-use tutti_graph::EdgeId;
-use tutti_graph::NodeKey;
-use tutti_graph::{Edge, InputPort, OutputPort, PortSource};
-use tutti_graph::{Editor, Prepare};
+use tutti_graph_node::{NodeKey, Prepare};
 use tutti_nodes::testing::Osc;
 use tutti_nodes::{
     BusStripConfig, BusStripNode, EqBandConfig, EqBandNode, LimiterConfig, LimiterControls,

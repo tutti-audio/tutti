@@ -8,7 +8,7 @@
 //! node's. The clock is shared by [`KernelNode`](crate::KernelNode) and
 //! [`ConvolverNode`](crate::ConvolverNode).
 
-use tutti_graph::MAX_NODE_TAIL;
+use tutti_graph_node::MAX_NODE_TAIL;
 use tutti_units::{SampleRate, Samples, Tail};
 
 /// A tail of this many frames never ends.

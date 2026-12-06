@@ -8,7 +8,7 @@ use crate::last_good::LastGood;
 use tutti_buffers::ChannelLayout;
 use tutti_buffers::Float;
 use tutti_dsp::{OscillatorStep, OscillatorWave};
-use tutti_graph::{Cx, Io, Node, Params, Prepare, Shape, Status};
+use tutti_graph_node::{Cx, Io, Node, Params, Prepare, Shape, Status};
 use tutti_rt::Param;
 use tutti_units::{Amplitude, Hz, SampleRate, Tail, UnitParam};
 
@@ -24,7 +24,7 @@ use tutti_units::{Amplitude, Hz, SampleRate, Tail, UnitParam};
 /// wave), both read per frame: a driven control signal's every frame is heard, and a
 /// non-finite driven value holds the last finite one. Made from an
 /// [`OscillatorConfig`] (`OscillatorNode::from`); inserted, its controls
-/// are a [`ParamSet`](tutti_graph::ParamSet); a fork starts from the values last set through it, at
+/// are a [`ParamSet`](tutti_graph_node::ParamSet); a fork starts from the values last set through it, at
 /// phase 0.
 ///
 /// The node renders silence until the graph prepares it at the device rate
@@ -35,7 +35,8 @@ use tutti_units::{Amplitude, Hz, SampleRate, Tail, UnitParam};
 ///
 /// ```
 /// # use tutti_buffers::Planes;
-/// use tutti_graph::{GraphBuilder, Prepare};
+/// use tutti_graph_node::Prepare;
+/// use tutti_graph::GraphBuilder;
 /// use tutti_nodes::{OscillatorConfig, OscillatorNode, OscillatorWave};
 /// use tutti_units::{Amplitude, Hz, SampleRate, Samples};
 /// use tutti_buffers::{ChannelLayout, MaxBlock};
@@ -108,7 +109,7 @@ impl<F: Float> Node<F> for OscillatorNode {
     /// `sin` a frame, `Light`.
     fn shape(&self) -> Shape {
         Shape::source_unassigned(ChannelLayout::MONO)
-            .cost(tutti_graph::Cost::Light)
+            .cost(tutti_graph_node::Cost::Light)
             .tail(Tail::None)
             .param_ports(self.declared_ports())
     }
@@ -174,7 +175,7 @@ mod tests {
     use crate::test_support::{RATE, mean};
     use tutti_buffers::Planes;
     use tutti_fixtures::signal::amplitude_at;
-    use tutti_graph::contract::{Direct, drive};
+    use tutti_node_contract::{Direct, drive};
 
     fn render(node: OscillatorNode, frames: usize) -> Vec<f32> {
         let mut d = Direct::new(node, RATE, frames);

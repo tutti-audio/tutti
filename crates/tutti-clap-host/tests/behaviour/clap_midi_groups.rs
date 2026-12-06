@@ -11,7 +11,7 @@ use tutti_clap_host::{
     ClapEvent, EventList, InputEventList, InputRooms, NoteSend, TooManyNotePorts,
 };
 use tutti_fixtures::midi;
-use tutti_graph::Offset;
+use tutti_graph_node::Offset;
 use tutti_midi_protocol::PitchBendSensitivity;
 use tutti_ump::{
     Address, Attribute, MidiChannel, MidiGroup, NoteNumber, NoteVelocity, PerNoteManagement, Pitch,

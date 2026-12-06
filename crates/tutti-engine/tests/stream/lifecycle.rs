@@ -15,7 +15,7 @@ use tutti_engine::{
     AudioCallbackState, BackendErrorKind, ManualStreamDriver, OutputSpec, OutputStream, StartError,
     StreamFaultKind, StreamHost,
 };
-use tutti_graph::{Cx, ForkByClone, Io, Node, NodeKey, Prepare, Shape, Status};
+use tutti_graph_node::{Cx, ForkByClone, Io, Node, NodeKey, Prepare, Shape, Status};
 use tutti_platform::Instant;
 use tutti_timeline::Transport;
 use tutti_units::SampleRate;

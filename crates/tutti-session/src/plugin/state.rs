@@ -22,7 +22,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::task::{Context, Poll};
 
-use tutti_graph::NodeKey;
+use tutti_graph_node::NodeKey;
 use tutti_plugin_types::{Answer, PluginRef, PluginState, StateError, StateUse};
 use tutti_units::{Normalized, ParamId};
 

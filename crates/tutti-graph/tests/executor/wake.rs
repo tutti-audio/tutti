@@ -1,9 +1,9 @@
 //! A node that parked itself on `Status::Idle` is called again on the next
 //! block after its `Wake` is raised from any thread, and not before.
 
-use tutti_graph::testing::WireDeclared;
-
-use tutti_graph::testing as common;
+use tutti_graph::{
+    Editor, Executor, ForkTarget, OutputPort, PortSource, testing as common, testing::WireDeclared,
+};
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -11,9 +11,8 @@ use tutti_rt::Mutex;
 
 use common::{Burst, WORKERS, bits, prepare};
 use tutti_buffers::ChannelLayout;
-use tutti_graph::{
-    Cx, Editor, Executor, ForkByClone, ForkTarget, Io, Node, NodeKey, OutputPort, PortSource,
-    Prepare, Shape, Status, Unforkable, Wake,
+use tutti_graph_node::{
+    Cx, ForkByClone, Io, Node, NodeKey, Prepare, Shape, Status, Unforkable, Wake,
 };
 
 /// Every `Wake` a placement of a [`Napper`] was given, with that placement's

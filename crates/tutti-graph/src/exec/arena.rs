@@ -314,7 +314,7 @@ mod tests {
     fn slot(s: u32) -> AudioSlotId {
         id_at(s as usize)
     }
-    use crate::node::MAX_PORTS;
+    use tutti_graph_node::MAX_PORTS;
 
     /// Every slot starts on a 64-byte boundary, whatever `max_block` is.
     #[test]

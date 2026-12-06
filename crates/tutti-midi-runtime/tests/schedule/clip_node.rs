@@ -11,10 +11,10 @@ use crate::common::{at, beat_of, off, on, rolling};
 use tutti_fixtures::midi;
 use tutti_fixtures::midi::key_of;
 use tutti_fixtures::{EventRig, Seen, heard};
-use tutti_graph::{
-    Editor, Executor, IntoNode, Offset, TransportChanges, TransportPosition, Unforkable,
+use tutti_graph::{Editor, Executor};
+use tutti_graph_node::{
+    HostValues, IntoNode, NodeKey, Offset, TransportChanges, TransportPosition, Unforkable,
 };
-use tutti_graph::{HostValues, NodeKey};
 use tutti_midi_runtime::{
     ClipEvents, ClipEventsKind, MidiClipConfig, MidiClipControls, MidiClipNode, TimedMidiEvent,
 };
@@ -214,7 +214,7 @@ fn two_publishes_between_blocks_release_each_held_note_once() {
 /// at its frame, on the `Env` it is rendered with.
 #[test]
 fn a_fork_plays_the_clip_as_it_was_at_the_fork() {
-    use tutti_graph::{NodeParts, RenderMode};
+    use tutti_graph_node::{NodeParts, RenderMode};
     let NodeParts { controls, fork, .. } = MidiClipNode::from(
         MidiClipConfig::default().events(ClipEvents::from_iter([at(300, on(60))])),
     )
@@ -300,7 +300,7 @@ fn refused_note_offs_are_retried_until_none_is_held() {
         .map(|&(f, _)| f)
         .collect();
     assert_eq!(offs.len(), 400, "every started note is ended");
-    let room = tutti_graph::note_off_room(256);
+    let room = tutti_graph_node::note_off_room(256);
     assert_eq!(room, 296);
     assert_eq!(offs.iter().filter(|&&f| f == 512).count(), room);
     assert_eq!(offs.iter().filter(|&&f| f == 768).count(), 400 - room);
@@ -1614,7 +1614,7 @@ fn a_start_releases_before_the_header_and_the_chase() {
 /// that plays its events.
 #[test]
 fn a_clip_config_has_no_structure_and_builds_a_node_playing_its_events() {
-    use tutti_graph::{IntoNode, NodeConfig};
+    use tutti_graph_node::{IntoNode, NodeConfig};
     let one = MidiClipConfig::default().events(ClipEvents::from_iter([at(10, on(60))]));
     let other =
         MidiClipConfig::default().events(ClipEvents::from_iter([at(20, on(62)), at(30, off(62))]));

@@ -6,7 +6,7 @@
 //! without it). It is declared as [`BandsConfig`].
 
 use tutti_buffers::ChannelLayout;
-use tutti_graph::{Cx, Io, Node, ParamInput, Params, Prepare, Shape, Status};
+use tutti_graph_node::{Cx, Io, Node, ParamInput, Params, Prepare, Shape, Status};
 use tutti_units::{Db, UnitParam};
 
 /// Two thresholds, as above.

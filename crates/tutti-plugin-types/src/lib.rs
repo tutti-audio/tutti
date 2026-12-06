@@ -352,7 +352,7 @@ pub use midi::{
 };
 pub use midi_intake::MidiIntake;
 pub use timeouts::{Timeouts, ZeroTimeout};
-pub use tutti_graph::{BusRole, Offset, RtLevel, RtRecord, RtTarget, TEXT_CAPACITY};
+pub use tutti_graph_node::{BusRole, Offset, RtLevel, RtRecord, RtTarget, TEXT_CAPACITY};
 // In the public `IpcError::Slab` and `SlabAccessError::SampleWidth`, so a host matches them
 // without depending on ipc-ffi.
 pub use tutti_plugin_ipc_ffi::{SampleWidthMismatch, SlabError};
@@ -405,4 +405,4 @@ pub use wait_switch::{WaitArmed, WaitSwitch};
 pub use widths::Widths;
 pub use written_values::WrittenValues;
 // The session's render mode, which a plugin's `Prepare` carries and `Driven::set_render_mode` takes.
-pub use tutti_graph::RenderMode;
+pub use tutti_graph_node::RenderMode;

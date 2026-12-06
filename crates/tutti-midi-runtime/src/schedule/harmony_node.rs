@@ -27,7 +27,7 @@ use std::sync::Arc;
 use tutti_buffers::Float;
 use tutti_rt::Mutex;
 
-use tutti_graph::{
+use tutti_graph_node::{
     Cx, Event, EventDensity, EventWriter, ForkCause, ForkSource, Forked, Harmony, HarmonyKind,
     HasPublished, HostValues, Initials, IntoNode, Io, MIN_EVENT_PORT_CAPACITY, Node, NodeConfig,
     NodeParts, Offset, OutEvents, Prepare, Published, PublishedKind, RenderMode, Shape, Status,
@@ -112,7 +112,7 @@ impl HarmonyChanges {
     /// own lane.
     ///
     /// ```
-    /// use tutti_graph::{Harmony, HarmonyKind};
+    /// use tutti_graph_node::{Harmony, HarmonyKind};
     /// use tutti_midi_runtime::{HarmonyChanges, HarmonyChangesError, TimedHarmony};
     /// use tutti_units::Beat;
     ///
@@ -185,8 +185,9 @@ impl HarmonyChanges {
 /// ```
 /// use tutti_buffers::MaxBlock;
 /// use tutti_units::{Beat, SampleRate, Samples};
-/// use tutti_graph::NodeKey;
-/// use tutti_graph::{Editor, Harmony, Prepare};
+/// use tutti_graph_node::NodeKey;
+/// use tutti_graph_node::{Harmony, Prepare};
+/// use tutti_graph::Editor;
 /// use tutti_midi_runtime::{HarmonyChanges, HarmonyConfig, HarmonyNode, TimedHarmony};
 ///
 /// let (mut editor, _exec) = Editor::new(Prepare::new(SampleRate::SR_48K, MaxBlock::of(Samples::new(512))));
@@ -233,7 +234,7 @@ impl HarmonyNode {
             .event_capacity(capacity)
             // Event-only: the clip node's walk over its changes, nothing per
             // frame.
-            .cost(tutti_graph::Cost::Light)
+            .cost(tutti_graph_node::Cost::Light)
     }
     const OUT: OutEvents = Self::declared(MIN_EVENT_PORT_CAPACITY)
         .event_output(0)

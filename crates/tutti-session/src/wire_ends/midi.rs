@@ -4,7 +4,7 @@
 //! handle, so a declared wire does not keep a port open.
 
 #[cfg(any(feature = "midi-hardware", feature = "midi-network"))]
-use tutti_graph::NodeKey;
+use tutti_graph_node::NodeKey;
 #[cfg(any(feature = "midi-hardware", feature = "midi-network"))]
 use tutti_midi_runtime::MidiInputPorts;
 #[cfg(any(feature = "midi-hardware", feature = "midi-network"))]

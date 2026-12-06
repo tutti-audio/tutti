@@ -343,10 +343,10 @@ mod tests {
 
     use tutti_buffers::MaxBlock;
     use tutti_fixtures::main_thread;
-    use tutti_graph::contract::{self, Driven, drive_input_params};
-    use tutti_graph::{
+    use tutti_graph_node::{
         Env, Node, Offset, ParamEvent, ParamRamp, PlayClock, TransportChanges, TransportPosition,
     };
+    use tutti_node_contract::{Driven, drive_input_params};
     use tutti_plugin_types::Driven as _;
     use tutti_plugin_types::fake::{Call, FakeLoaded, FakePlugin};
     use tutti_plugin_types::{Control, Layout, Loaded, PluginInvalidation, Prepare, Request};
@@ -430,7 +430,7 @@ mod tests {
         .expect("the fake is narrow");
         let inner = Arc::clone(&client.inner);
         let rebinder = client.rebinder(tempo());
-        let node = contract::prepared(client.bind(tempo()), SR, BLOCK);
+        let node = tutti_node_contract::prepared(client.bind(tempo()), SR, BLOCK);
         (fake, rebinder, node, inner)
     }
 
@@ -439,7 +439,7 @@ mod tests {
     fn edited_node() -> (
         FakePlugin,
         super::super::host_edits::EditPost,
-        tutti_graph::contract::Direct<PluginNode<FakeLoaded>>,
+        tutti_node_contract::Direct<PluginNode<FakeLoaded>>,
         Arc<Mutex<Instance<FakeLoaded>>>,
     ) {
         let (fake, loaded) = FakePlugin::new();
@@ -464,7 +464,7 @@ mod tests {
         let (post, port) = super::super::host_edits::host_edits([ParamId::new(1)]);
         client.edits = Some(port);
         let inner = Arc::clone(&client.inner);
-        let unit = tutti_graph::contract::Direct::new(client.bind(tempo()), SR, BLOCK);
+        let unit = tutti_node_contract::Direct::new(client.bind(tempo()), SR, BLOCK);
         (fake, post, unit, inner)
     }
 
@@ -549,9 +549,9 @@ mod tests {
         let (_fake, _rebinder, node, _inner) = rig();
         let bound = |node: &PluginNode<FakeLoaded>| node.shape().event_input_capacity;
         assert_eq!(bound(&node).map(|n| n.get()), Some(256));
-        let node = contract::prepared(node, SR, 2048);
+        let node = tutti_node_contract::prepared(node, SR, 2048);
         assert_eq!(bound(&node).map(|n| n.get()), Some(256));
-        let node = contract::prepared(node, SR, 1 << 20);
+        let node = tutti_node_contract::prepared(node, SR, 1 << 20);
         assert_eq!(bound(&node).map(|n| n.get()), Some(256));
     }
 
@@ -564,12 +564,12 @@ mod tests {
         let (fake, _rebinder, node, _inner) = rig();
         fake.hold_events(100);
         let bound = |node: &PluginNode<FakeLoaded>| node.shape().event_input_capacity;
-        let node = contract::prepared(node, SR, 2048);
+        let node = tutti_node_contract::prepared(node, SR, 2048);
         assert_eq!(bound(&node).map(|n| n.get()), Some(100));
-        let node = contract::prepared(node, SR, 64);
+        let node = tutti_node_contract::prepared(node, SR, 64);
         assert_eq!(bound(&node).map(|n| n.get()), Some(100));
         fake.hold_events(4096);
-        let node = contract::prepared(node, SR, 2048);
+        let node = tutti_node_contract::prepared(node, SR, 2048);
         assert_eq!(bound(&node).map(|n| n.get()), Some(256));
     }
 
@@ -580,7 +580,7 @@ mod tests {
     fn a_node_without_its_processor_declares_the_last_room_it_saw() {
         let (fake, _rebinder, node, _inner) = rig();
         fake.hold_events(100);
-        let node = contract::prepared(node, SR, 2048);
+        let node = tutti_node_contract::prepared(node, SR, 2048);
         let (mut successor, _pending) = node
             .client
             .rebinder(tempo())
@@ -590,7 +590,7 @@ mod tests {
             successor.client.rt_unlent(),
             "the successor holds no Processor yet"
         );
-        let successor = contract::prepared(successor, SR, 2048);
+        let successor = tutti_node_contract::prepared(successor, SR, 2048);
         assert_eq!(
             successor.shape().event_input_capacity.map(|n| n.get()),
             Some(100)

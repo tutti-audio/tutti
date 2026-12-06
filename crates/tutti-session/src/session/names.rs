@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use tutti_graph::NodeKey;
+use tutti_graph_node::NodeKey;
 
 /// The key of each node the patch made, and of the nodes beside it that belong
 /// to its key (an instrument's queue and strip).

@@ -26,7 +26,7 @@
 
 use std::path::Path;
 use std::sync::MutexGuard;
-use tutti_graph::UmpAt;
+use tutti_graph_node::UmpAt;
 use tutti_plugin_types::{Driven, RenderMode};
 use tutti_rt::Mutex;
 
@@ -40,7 +40,7 @@ use tutti_clap_test_plugin::{
     PREFERRED_DIALECT_DEFAULT, PortLayoutMode, REPORTED_LATENCY_SAMPLES, probe_tag,
 };
 use tutti_fixtures::midi;
-use tutti_graph::Offset;
+use tutti_graph_node::Offset;
 use tutti_ump::{MidiChannel, MidiGroup, Sysex7Packets, Ump};
 use tutti_units::Samples;
 

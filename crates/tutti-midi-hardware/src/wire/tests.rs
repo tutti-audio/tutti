@@ -4,8 +4,7 @@
 
 use super::*;
 use tutti_fixtures::midi;
-use tutti_graph::Offset;
-use tutti_graph::UmpAt;
+use tutti_graph_node::{Offset, UmpAt};
 use tutti_midi_runtime::SendAt;
 use tutti_ump::Bank;
 use tutti_ump::ControlValue;

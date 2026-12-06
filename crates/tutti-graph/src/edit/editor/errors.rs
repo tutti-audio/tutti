@@ -6,7 +6,8 @@ use tutti_units::{Latency, Samples};
 use crate::compile::{CompileError, VerifyError};
 use crate::exec::QUEUE_CAPACITY;
 use crate::model::spec::GraphInvalid;
-use crate::{EventTapId, MeterId, NodeKey, TapId};
+use crate::{EventTapId, MeterId, TapId};
+use tutti_graph_node::NodeKey;
 
 /// Why [`Editor::commit`](crate::Editor::commit) failed.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -148,7 +149,7 @@ pub enum NotEditable {
     #[error("a re-prepare is waiting for its units")]
     Repreparing,
     /// A re-prepare failed after the units had left the executor: a node
-    /// panicked in [`Node::prepare`](crate::Node::prepare), or the re-prepared shapes no longer
+    /// panicked in [`Node::prepare`](tutti_graph_node::Node::prepare), or the re-prepared shapes no longer
     /// compile (a unit's event resolution coarsened under a marked edge,
     /// say). The units are gone and the executor is suspended: it renders
     /// silence, forever, and never panics. Every later call on this editor
@@ -179,9 +180,9 @@ pub enum ReplaceError {
         /// The node.
         node: NodeKey,
         /// The running unit's shape.
-        running: Box<crate::Shape>,
+        running: Box<tutti_graph_node::Shape>,
         /// The incoming unit's shape.
-        incoming: Box<crate::Shape>,
+        incoming: Box<tutti_graph_node::Shape>,
     },
     /// The editor is not open to an edit.
     #[error(transparent)]
@@ -200,7 +201,7 @@ pub enum LatencyError {
         node: NodeKey,
     },
     /// A latency past what PDC compensates
-    /// (`crate::MAX_NODE_LATENCY` at the editor's rate), refused rather than
+    /// (`tutti_graph_node::MAX_NODE_LATENCY` at the editor's rate), refused rather than
     /// silently clamped.
     #[error("node {}: latency {} frames; PDC compensates at most {}", .node.0, .latency.samples().get(), .limit.samples().get())]
     TooLong {
@@ -227,7 +228,7 @@ pub enum TailError {
         node: NodeKey,
     },
     /// A finite tail past what the graph's tail figures bound
-    /// (`crate::MAX_NODE_TAIL` at the editor's rate), refused rather than
+    /// (`tutti_graph_node::MAX_NODE_TAIL` at the editor's rate), refused rather than
     /// silently clamped.
     #[error("node {}: tail {} frames; a finite tail is at most {}", .node.0, .tail.get(), .limit.get())]
     TooLong {
@@ -298,7 +299,7 @@ pub enum MissingSource {
         width: usize,
     },
     /// The node declares no such modulatable param
-    /// ([`Shape::params`](crate::Shape::params)).
+    /// ([`Shape::params`](tutti_graph_node::Shape::params)).
     #[error("node {} does not declare {param:?} modulatable", .node.0)]
     Param {
         /// The node.

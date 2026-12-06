@@ -22,7 +22,7 @@ dpi.workspace = true
 tutti-plugin-types = { version = "0.0.1", path = "../tutti-plugin-types" }
 # The wire's client (`IpcController`), the handle's out-of-process arm. No format host, no server, no `tutti-plugin`.
 tutti-plugin-ipc = { version = "0.0.1", path = "../tutti-plugin-ipc" }
-tutti-graph = { version = "0.0.1", path = "../tutti-graph" }
+tutti-graph-node = { version = "0.0.1", path = "../tutti-graph-node" }
 # `#[derive(OpaqueDebug)]`.
 tutti-derive = { version = "0.0.1", path = "../tutti-derive" }
 tutti-timeline = { version = "0.0.1", path = "../tutti-timeline" }
@@ -57,7 +57,8 @@ tutti-plugin-types = { path = "../tutti-plugin-types", features = ["testing"] }
 tutti-vst2-host = { path = "../tutti-vst2-host" }
 # `contract::{drive_input, Direct}`: the in-process node driven by hand, as a
 # graph drives it, in its tests, allocation gate and bench.
-tutti-graph = { path = "../tutti-graph", features = ["contract", "testing"] }
+tutti-graph = { path = "../tutti-graph", features = ["testing"] }
+tutti-node-contract = { path = "../../testing/tutti-node-contract" }
 # `ControlLaneNode::by_id` and its `ControlProgram`: the control lane that
 # drives the in-process plugin's parameters through its event input.
 tutti-nodes = { path = "../tutti-nodes", default-features = false, features = ["testing"] }

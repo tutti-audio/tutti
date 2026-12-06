@@ -10,13 +10,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use tutti_buffers::ChannelLayout;
-use tutti_graph::Node;
-use tutti_graph::testing as common;
-use tutti_graph::testing::Kind;
 use tutti_graph::{
     Edge, EdgeId, EventEdge, EventInputPort, EventOutputPort, FeedbackFrom, GraphSpec, InputPort,
-    NodeKey, NodeSpec, OutputPort, PortSource, Topology,
+    NodeSpec, OutputPort, PortSource, Topology, testing as common, testing::Kind,
 };
+use tutti_graph_node::{Node, NodeKey};
 use tutti_rt::SplitMix64;
 use tutti_units::{Gain, Samples};
 
@@ -132,7 +130,7 @@ pub(crate) fn burst_kind(rng: &mut Rng) -> Kind {
     }
 }
 
-pub(crate) fn shape(kind: &Kind) -> tutti_graph::Shape {
+pub(crate) fn shape(kind: &Kind) -> tutti_graph_node::Shape {
     common::TestNode::new(kind.clone()).shape()
 }
 
@@ -446,13 +444,13 @@ pub(crate) fn schedule(which: usize, seed: u64, frames: usize) -> Vec<usize> {
 /// Declared costs for `desc`'s nodes, a pure function of the seed: about
 /// two in three declare `Cost::Light`, a few `Cost::Moderate`, the rest
 /// nothing (`Cost::Heavy`) — so cheap siblings pack beside heavy tasks that keep the plan parallel.
-pub(crate) fn random_costs(desc: &Desc, seed: u64) -> BTreeMap<NodeKey, tutti_graph::Cost> {
+pub(crate) fn random_costs(desc: &Desc, seed: u64) -> BTreeMap<NodeKey, tutti_graph_node::Cost> {
     let mut rng = Rng::new(seed ^ 0xC057);
     desc.kinds
         .keys()
         .filter_map(|&k| match rng.below(6) {
-            0..=3 => Some((k, tutti_graph::Cost::Light)),
-            4 => Some((k, tutti_graph::Cost::Moderate)),
+            0..=3 => Some((k, tutti_graph_node::Cost::Light)),
+            4 => Some((k, tutti_graph_node::Cost::Moderate)),
             _ => None,
         })
         .collect()

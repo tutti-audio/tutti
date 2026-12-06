@@ -87,7 +87,7 @@
 //! **It does not split blocks at a loop wrap.** The whole-block promise is
 //! what keeps an out-of-process plugin's declared latency constant, so a
 //! transport that loops inside a block is reported through
-//! [`TransportPosition::looping`](crate::TransportPosition) and a node that cares computes
+//! [`TransportPosition::looping`](tutti_graph_node::TransportPosition) and a node that cares computes
 //! the wrap position itself.
 //!
 //! # The silence skip
@@ -96,7 +96,7 @@
 //! audio inputs are flagged silent, its event inputs are empty, and:
 //!
 //! - **for a node with event inputs**, its previous call returned
-//!   [`Status::Idle`](crate::Status::Idle): "silent, and nothing pending — park me until input".
+//!   [`Status::Idle`](tutti_graph_node::Status::Idle): "silent, and nothing pending — park me until input".
 //!   Only the node knows whether it is idle. A synth in a delayed attack, or
 //!   a sampler playing leading silence under a held note, has quiet inputs
 //!   and a silent output and is still busy; it returns `Silent`, and is
@@ -105,7 +105,7 @@
 //!   output flagged silent (it returned `Silent`, `Idle`, or masks covering
 //!   every channel), and its declared latency **plus** its declared tail have
 //!   elapsed since its inputs went quiet. A tail excludes latency
-//!   ([`Shape::tail`](crate::Shape::tail)), so a lookahead still holding its
+//!   ([`Shape::tail`](tutti_graph_node::Shape::tail)), so a lookahead still holding its
 //!   last frames is called until they are out, even while its output reads
 //!   silent. A node never called yet is not quiet. Two shapes are never
 //!   parked this way: a node with **no audio inputs** (a source — silent
@@ -113,7 +113,7 @@
 //!   sink, which runs only for its side effects — a meter, a tap — and whose
 //!   skip would save no work downstream).
 //!
-//! A node that makes no silence claim ([`Status::Modified`](crate::Status::Modified)) is never
+//! A node that makes no silence claim ([`Status::Modified`](tutti_graph_node::Status::Modified)) is never
 //! parked: that is how a node fed out of band (a synth steered through its
 //! own queue, a mic monitor) stays callable.
 //!
@@ -143,7 +143,7 @@
 //! timestamped commands (see the `command` module, `src/exec/command.rs`). At the
 //! start of each block, after applying commits and before the first op, the
 //! executor pulls them into a preallocated pending list and resolves each
-//! against the block's [`Env`](crate::Env) — so a beat is resolved against the transport
+//! against the block's [`Env`](tutti_graph_node::Env) — so a beat is resolved against the transport
 //! of the block it falls in. What lands this block is merged into its sink's
 //! event input as one more source after the port's own events, into the
 //! input's view (see [`Op::Node`](crate::Op::Node)), which holds them since it
@@ -165,8 +165,8 @@
 //!
 //! A node replaced by a commit (a crossfade, a replace, an insert at an
 //! existing key) may write the state its successor starts from
-//! ([`Node::chase`](crate::Node::chase), declared with
-//! [`Shape::chase`](crate::Shape::chase)). Applying the commit calls
+//! ([`Node::chase`](tutti_graph_node::Node::chase), declared with
+//! [`Shape::chase`](tutti_graph_node::Shape::chase)). Applying the commit calls
 //! it once, before any task of the next block runs, into a buffer sized when
 //! the plan was built, and the events are **flushed events** to the
 //! successor's first event input: offset 0 of its first block, ahead of
@@ -188,7 +188,7 @@
 //!
 //! # Held keys
 //!
-//! A unit whose event outputs carry notes ([`Shape::note_events`](crate::Shape::note_events)) has the keys
+//! A unit whose event outputs carry notes ([`Shape::note_events`](tutti_graph_node::Shape::note_events)) has the keys
 //! each port holds tracked after its op (`src/exec/held.rs`). When a commit removes
 //! an event edge, or its source is replaced or removed, the sink that survives
 //! is sent the pedal-ups, centred bends and note-offs of what the source held,
@@ -205,21 +205,18 @@ use tutti_rt::{CappedVec, CounterWriter, GaugeWriter, RingReader, RingWriter};
 use tutti_units::PlayReading;
 use tutti_units::{Blocks, Frame, Samples, Tail};
 
-use crate::NodeKey;
 use crate::compile::plan::{Plan, UnitIdx};
 use crate::compile::tail::{GraphTail, Owed, TailGraph, graph_tail_of};
 use crate::edges::rtlog::Logs;
-use crate::event::types::Event;
 use crate::exec::command::CommandRx;
 use crate::exec::held::Keys;
-use crate::exec::history::TransportHistory;
 use crate::exec::loss::{Dropped, EventLoss};
 use crate::exec::par::{Par, Pool};
+use crate::exec::play::PlayState;
 use crate::exec::slots::{AudioSlots, EventSlots, SlotFlags};
-use crate::node::Prepare;
-use crate::node::play::PlayState;
 use crate::{EdgeFade, EdgeId};
 use std::collections::HashMap;
+use tutti_graph_node::{Event, NodeKey, Prepare, TransportHistory};
 
 /// Puts `item` into `to`, which has room for it by construction (the editor
 /// sized `to` with the commit that is applying). A refusal is a miscount on
@@ -245,18 +242,19 @@ pub(crate) fn place_all<T>(to: &mut CappedVec<T>, from: &mut CappedVec<T>) {
 pub(crate) mod arena;
 pub(crate) mod command;
 mod commit;
+pub(crate) mod declick;
 pub(crate) mod held;
-pub(crate) mod history;
-pub(crate) mod lane;
 pub(crate) mod loss;
+mod merge;
 mod mode_op;
 mod node_op;
 mod ops;
 pub(crate) mod par;
 pub(crate) mod param_state;
+pub(crate) mod play;
 pub(crate) mod pool;
-pub(crate) mod published;
 mod render;
+pub(crate) mod render_graph;
 pub(crate) mod rings;
 pub(crate) mod slots;
 mod stage;
@@ -275,13 +273,13 @@ use state::State;
 pub(crate) use state::{Inject, Unit};
 
 /// Events per block an event output port holds when its node declares no
-/// [`Shape::event_capacity`](crate::Shape::event_capacity), unless
+/// [`Shape::event_capacity`](tutti_graph_node::Shape::event_capacity), unless
 /// configured otherwise ([`Editor::with_event_capacity`](crate::Editor::with_event_capacity)).
 ///
 /// A hard cap, preallocated so the audio thread never grows a buffer. Past
 /// it the port refuses the newest event, a note-off excepted until
-/// [`note_off_room`](crate::note_off_room)
-/// ([`EventRejected::Full`](crate::EventRejected::Full), returned to the
+/// [`note_off_room`](tutti_graph_node::note_off_room)
+/// ([`EventRejected::Full`](tutti_graph_node::EventRejected::Full), returned to the
 /// node), and the executor counts it in
 /// [`dropped_event_count`](Executor::dropped_event_count); an engine forwards that
 /// count to its load meter. A node that can emit more per block declares
@@ -326,10 +324,10 @@ pub(crate) const EDGE_FADE_CAPACITY: usize = 1024;
 /// pool), hands every node the
 /// **whole block** and its sorted events — it never splits a block at an
 /// event, a loop wrap or a transport change — and skips a node whose inputs
-/// are silent when its last [`Status`](crate::Status) (and, for a node without event
+/// are silent when its last [`Status`](tutti_graph_node::Status) (and, for a node without event
 /// inputs, its declared tail) says it has nothing more to produce.
 ///
-/// `F` is the sample format of the audio it renders: it runs [`Node<F>`](crate::Node)s,
+/// `F` is the sample format of the audio it renders: it runs [`Node<F>`](tutti_graph_node::Node)s,
 /// holds its buffers as `F` and sums in `F`. The one an
 /// [`Editor`](crate::Editor) is built with is `f32`.
 pub struct Executor<F: Float = f32> {
@@ -697,7 +695,7 @@ impl<F: Float> Executor<F> {
     /// The graph's tail over what its units owe now: [`graph_tail`]'s fold
     /// (a cascade adds, a merge takes the largest) with each unit's two
     /// figures. A node owes what is left of its last
-    /// [`report_tail`](crate::Io::report_tail) (else its declared ceiling) when
+    /// [`report_tail`](tutti_graph_node::Io::report_tail) (else its declared ceiling) when
     /// nothing upstream still owes, and nothing when the executor skips it as
     /// at rest; after an upstream that still owes it owes its declared
     /// ceiling, since a report is about the input already heard. A node the
@@ -731,7 +729,7 @@ impl<F: Float> Executor<F> {
         self.plan.as_ref()
     }
 
-    /// The graph's clock, which [`Env::frame`](crate::Env::frame) reads: samples at the current
+    /// The graph's clock, which [`Env::frame`](tutti_graph_node::Env::frame) reads: samples at the current
     /// rate since start. It tracks device time — blocks rendered as silence
     /// while a re-prepare has the units checked out count — and a rate change
     /// rescales it (and every pending frame-timed command) to the same
@@ -799,22 +797,21 @@ mod tests {
     use tutti_units::{At, SampleRate, Samples};
 
     use super::*;
-    use crate::event::types::EventKind;
-    use crate::node::io::Io;
-    use crate::node::time::{Env, TransportChanges, TransportPosition};
-    use crate::node::{Cx, Node, Status};
+    use tutti_graph_node::{
+        Cx, Env, EventKind, Io, Node, Status, TransportChanges, TransportPosition,
+    };
     use tutti_ump::Ump;
 
     /// Counts the events it receives.
     struct Count(Arc<AtomicUsize>);
 
     impl Count {
-        const SHAPE: crate::node::shape::Shape = crate::node::shape::Shape::EMPTY.events(1, 0);
-        const IN: crate::InEvents = Self::SHAPE.event_input(0).expect("declared");
+        const SHAPE: tutti_graph_node::Shape = tutti_graph_node::Shape::EMPTY.events(1, 0);
+        const IN: tutti_graph_node::InEvents = Self::SHAPE.event_input(0).expect("declared");
     }
 
     impl Node for Count {
-        fn shape(&self) -> crate::node::shape::Shape {
+        fn shape(&self) -> tutti_graph_node::Shape {
             Self::SHAPE
         }
         fn prepare(&mut self, _: &Prepare) {}
@@ -838,12 +835,20 @@ mod tests {
         let prepare = Prepare::new(SampleRate::SR_48K, MaxBlock::of(Samples::new(64)));
         let (mut ed, mut exec) = crate::Editor::new(prepare);
         let seen = Arc::new(AtomicUsize::new(0));
-        ed.insert(NodeKey(1), "a", crate::Unforkable(Count(Arc::clone(&seen))));
+        ed.insert(
+            NodeKey(1),
+            "a",
+            tutti_graph_node::Unforkable(Count(Arc::clone(&seen))),
+        );
         ed.commit().expect("commits");
         exec.apply_pending();
         ed.collect();
 
-        ed.insert(NodeKey(2), "b", crate::Unforkable(Count(Arc::clone(&seen))));
+        ed.insert(
+            NodeKey(2),
+            "b",
+            tutti_graph_node::Unforkable(Count(Arc::clone(&seen))),
+        );
         ed.commit().expect("queued, not applied");
         let to = crate::EventInputPort::new(NodeKey(2), 0);
         ed.schedule(At::NextBlock, to, EventKind::Midi(Ump([1, 0, 0, 0])))
@@ -857,7 +862,7 @@ mod tests {
             block_len: Samples::new(64),
             transport: TransportPosition::default(),
             changes: TransportChanges::NONE,
-            play: crate::PlayClock::ZERO,
+            play: tutti_graph_node::PlayClock::ZERO,
         };
         let mut has_due = Table::filled(plan.units.len(), false);
         exec.inbox
@@ -895,16 +900,28 @@ mod tests {
             built
         };
         for k in 1..=4 {
-            ed.insert(NodeKey(k), "a", crate::Unforkable(Count(Arc::clone(&seen))));
+            ed.insert(
+                NodeKey(k),
+                "a",
+                tutti_graph_node::Unforkable(Count(Arc::clone(&seen))),
+            );
         }
         assert!(
             staged_store(&mut ed, &mut exec),
             "the first units outgrow nothing"
         );
-        ed.insert(NodeKey(5), "a", crate::Unforkable(Count(Arc::clone(&seen))));
+        ed.insert(
+            NodeKey(5),
+            "a",
+            tutti_graph_node::Unforkable(Count(Arc::clone(&seen))),
+        );
         assert!(staged_store(&mut ed, &mut exec), "five outgrow four");
         for k in 6..=8 {
-            ed.insert(NodeKey(k), "a", crate::Unforkable(Count(Arc::clone(&seen))));
+            ed.insert(
+                NodeKey(k),
+                "a",
+                tutti_graph_node::Unforkable(Count(Arc::clone(&seen))),
+            );
         }
         assert!(
             !staged_store(&mut ed, &mut exec),
@@ -915,8 +932,8 @@ mod tests {
     struct Hold<F: Float>(F);
 
     impl<F: Float> Node<F> for Hold<F> {
-        fn shape(&self) -> crate::node::shape::Shape {
-            crate::node::shape::Shape::source_unassigned(ChannelLayout::MONO)
+        fn shape(&self) -> tutti_graph_node::Shape {
+            tutti_graph_node::Shape::source_unassigned(ChannelLayout::MONO)
         }
         fn prepare(&mut self, _: &Prepare) {}
         fn process(&mut self, _: &Cx<'_>, mut io: Io<'_, F>) -> Status {
@@ -930,8 +947,8 @@ mod tests {
     struct Scale<F: Float>(F);
 
     impl<F: Float> Node<F> for Scale<F> {
-        fn shape(&self) -> crate::node::shape::Shape {
-            crate::node::shape::Shape::through_unassigned(ChannelLayout::MONO)
+        fn shape(&self) -> tutti_graph_node::Shape {
+            tutti_graph_node::Shape::through_unassigned(ChannelLayout::MONO)
         }
         fn prepare(&mut self, _: &Prepare) {}
         fn process(&mut self, _: &Cx<'_>, mut io: Io<'_, F>) -> Status {
@@ -998,7 +1015,7 @@ mod tests {
                 let shape = &plan.unit(key).expect("placed").shape;
                 ModeState::new(cell, shape, 64)
             },
-            |_| crate::Wake::default(),
+            |_| tutti_graph_node::Wake::default(),
             Opened::default(),
         );
         stager.stage(

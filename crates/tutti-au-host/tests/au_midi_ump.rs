@@ -17,7 +17,7 @@ use tutti_rt::Mutex;
 
 use tutti_au_ffi::{EventList, Pushed, Wire};
 use tutti_au_host::AuMidiMapping;
-use tutti_graph::Offset;
+use tutti_graph_node::Offset;
 use tutti_ump::{CCNumber, ControlValue, MidiChannel, MidiGroup};
 
 mod support;
@@ -51,7 +51,7 @@ fn render(au: &mut Au) {
     au.process(&[], &mut refs, BLOCK).expect("render");
 }
 
-fn cc(group: u8, value: u32) -> tutti_graph::UmpAt {
+fn cc(group: u8, value: u32) -> tutti_graph_node::UmpAt {
     (
         Offset::ZERO,
         midi::cc(

@@ -6,7 +6,7 @@ use tutti_dsp::{
     Antialiasing, BlockMismatch, COEFF_INTERVAL, Lerp, OversamplingFactor, ShapeKind, Waveshape,
     WaveshaperBank, WaveshaperControls,
 };
-use tutti_graph::{Cost, Shape};
+use tutti_graph_node::{Cost, Shape};
 use tutti_units::{Drive, SampleRate, Samples, Tail};
 
 use crate::kernel::{ControlSignals, Kernel, KernelNode, unassigned_bus};
@@ -24,7 +24,7 @@ use crate::oversampled::Oversampled;
 ///
 /// The drive is input gain into the curve, floored at 0 ([`ShapeKind::apply`] says what the
 /// two staircases make of it). It is a live [`Params`](crate::Params) cell shared across
-/// clones, set through the node's [`ParamSet`](tutti_graph::ParamSet) or the graph's
+/// clones, set through the node's [`ParamSet`](tutti_graph_node::ParamSet) or the graph's
 /// `set_param` (`UnitParam::Drive`); a value that is not finite reads as the last one that
 /// was.
 ///
@@ -61,8 +61,8 @@ use crate::oversampled::Oversampled;
 ///
 /// # In a graph
 ///
-/// A graph node ([`IntoNode`](tutti_graph::IntoNode)): inserted, a fork of it starts from the
-/// value last set through its [`ParamSet`](tutti_graph::ParamSet). The graph prepares it at
+/// A graph node ([`IntoNode`](tutti_graph_node::IntoNode)): inserted, a fork of it starts from the
+/// value last set through its [`ParamSet`](tutti_graph_node::ParamSet). The graph prepares it at
 /// the device rate before its first block.
 ///
 /// `F` is the float of the graph it runs in, and of the drive's ramp, the curve, the
@@ -285,8 +285,8 @@ mod tests {
     use tutti_buffers::Planes;
     use tutti_dsp::SecondOrderShape;
     use tutti_fixtures::signal::amplitude_at;
-    use tutti_graph::contract::drive;
-    use tutti_graph::{Node, ParamNode};
+    use tutti_graph_node::{Node, ParamNode};
+    use tutti_node_contract::drive;
     use tutti_units::Hz;
     use tutti_units::UnitParam;
 
@@ -348,7 +348,9 @@ mod tests {
         assert_eq!(set.get(UnitParam::Drive), Some(5.0));
         assert_eq!(
             set.set(UnitParam::Cutoff, 1000.0),
-            Err(tutti_graph::SetError::NoSuchParam(UnitParam::Cutoff.into()))
+            Err(tutti_graph_node::SetError::NoSuchParam(
+                UnitParam::Cutoff.into()
+            ))
         );
     }
 

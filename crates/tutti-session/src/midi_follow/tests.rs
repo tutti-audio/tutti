@@ -255,7 +255,7 @@ fn a_reversed_source_is_reported_and_stopped() {
 
 /// A graph at 48 kHz with one node that has an event output, and a tap of
 /// that output's port.
-fn tapped() -> (crate::Graph, tutti_graph::NodeKey, FollowTap) {
+fn tapped() -> (crate::Graph, tutti_graph_node::NodeKey, FollowTap) {
     let mut graph = crate::Graph::new(
         tutti_buffers::ChannelTopology::STEREO,
         RATE,
@@ -264,7 +264,7 @@ fn tapped() -> (crate::Graph, tutti_graph::NodeKey, FollowTap) {
         #[cfg(feature = "plugin")]
         tutti_timeline::TempoReader::fixed(map(120.0)),
     );
-    let node = tutti_graph::NodeKey::from(graph.add(tutti_midi_runtime::MidiClipNode::from(
+    let node = tutti_graph_node::NodeKey::from(graph.add(tutti_midi_runtime::MidiClipNode::from(
         tutti_midi_runtime::MidiClipConfig::default(),
     )));
     let reader = graph

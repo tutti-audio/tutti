@@ -153,7 +153,7 @@ impl Prepare {
     }
 
     /// The device's callback size, when one is known. A [`MaxBlock`], as
-    /// `tutti_graph::Prepare::quantum` is: the longest callback is the same
+    /// `tutti_graph_node::Prepare::quantum` is: the longest callback is the same
     /// quantity as the longest block.
     #[must_use]
     pub const fn quantum(&self) -> Option<MaxBlock> {

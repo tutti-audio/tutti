@@ -3,7 +3,7 @@
 #![cfg(feature = "clap")]
 
 use tutti_buffers::ChannelLayout;
-use tutti_graph::{Cx, Io, Node, Prepare, Shape, Status};
+use tutti_graph_node::{Cx, Io, Node, Prepare, Shape, Status};
 use tutti_units::Tail;
 
 /// Input frame `t`: distinct, never zero, exact in `f32`.

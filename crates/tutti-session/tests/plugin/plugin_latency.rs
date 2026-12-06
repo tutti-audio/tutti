@@ -129,7 +129,7 @@ fn a_plugins_tail_ceiling_is_the_plugins_claim() {
 
 /// A short offline bounce into memory: the render mode a plugin is told
 /// Offline for as long as it is in flight.
-fn request() -> Bounce<tutti_graph::NodeKey, ToMemory> {
+fn request() -> Bounce<tutti_graph_node::NodeKey, ToMemory> {
     Bounce::new()
         .main_output(
             ToMemory::new().channels(tutti_buffers::ChannelSet::default_for(
@@ -394,7 +394,7 @@ fn a_clock_switch_re_declares_a_plugins_latency_and_keeps_its_handle() {
 
 fn diagnostics_of(
     s: &Session,
-    node: impl Into<tutti_graph::NodeKey>,
+    node: impl Into<tutti_graph_node::NodeKey>,
 ) -> tutti_session::Diagnostics<'_> {
     s.plugin_view(node).expect("hosted").diagnostics()
 }

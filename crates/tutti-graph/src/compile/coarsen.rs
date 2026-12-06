@@ -36,7 +36,7 @@ use crate::compile::ids::{Id, OpId, PlanUnitId, Table, TableSlice, TaskId};
 use crate::compile::plan::{Csr, Op, Span};
 use crate::compile::program::{ByValue, Program};
 use crate::compile::shapes::Units;
-use crate::node::shape::Shape;
+use tutti_graph_node::Shape;
 
 /// An estimate of work per block, affine in the block length:
 /// `fixed + per_frame × frames`, in the cost model's units (about a

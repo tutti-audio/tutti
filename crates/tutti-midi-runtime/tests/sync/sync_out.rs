@@ -8,13 +8,14 @@
 //! (PLAY `02`, STOP `01`, LOCATE target `44 06 01 hr mn sc fr sf`).
 //! At 120 BPM and 48 kHz a beat is 24 000 frames and a second is two beats.
 
-use tutti_graph::contract::Direct;
-use tutti_graph::{
-    Editor, EventKind, Executor, HostValues, NodeKey, Offset, TransportChanges, TransportPosition,
+use tutti_graph::{Editor, Executor};
+use tutti_graph_node::{
+    EventKind, HostValues, NodeKey, Offset, TransportChanges, TransportPosition,
 };
 use tutti_midi_protocol::{MtcRate, Recipient};
 use tutti_midi_runtime::{SyncMessages, SyncOut, SyncOutConfig, SyncOutControls};
 use tutti_music::{MeterChange, MeterMap, TimeSignature};
+use tutti_node_contract::Direct;
 use tutti_ump::{FlexTempo, Message, MidiGroup, SysexStatus, System, U14, Ump};
 use tutti_units::{Beat, Bpm, SampleRate, Samples};
 
@@ -538,7 +539,7 @@ fn set_metronome_is_a_complete_group_packet_and_off_by_default() {
 
 /// One block of 64 frames under `transport` through `node`; what it sent.
 fn drive(d: &mut Direct<SyncOut>, transport: TransportPosition) -> Vec<Ump> {
-    let out = tutti_graph::Node::<f32>::shape(&*d.node)
+    let out = tutti_graph_node::Node::<f32>::shape(&*d.node)
         .event_output(0)
         .expect("an event output");
     d.set_transport(transport);
@@ -579,7 +580,7 @@ fn reset_forgets_what_was_seen_and_keeps_what_is_sent() {
     assert!(!drive(&mut d, rolling(Beat::new(1.0))).is_empty());
     let run_on = drive(&mut d, rolling(beat(1.0, 64)));
     assert!(!continues(&run_on), "a run-on is no play edge");
-    assert_no_alloc::assert_no_alloc(|| tutti_graph::Node::<f32>::reset(&mut *d.node));
+    assert_no_alloc::assert_no_alloc(|| tutti_graph_node::Node::<f32>::reset(&mut *d.node));
     let after = drive(&mut d, rolling(Beat::new(1.0 + 2.0 * step)));
     assert!(continues(&after), "a reset clock sees a play edge mid-song");
     assert!(!after.is_empty(), "the messages set are still set");
@@ -600,7 +601,7 @@ fn reset_forgets_what_was_seen_and_keeps_what_is_sent() {
         64,
     );
     assert!(drive(&mut reset, stopped(Beat::new(0.0))).is_empty());
-    assert_no_alloc::assert_no_alloc(|| tutti_graph::Node::<f32>::reset(&mut *reset.node));
+    assert_no_alloc::assert_no_alloc(|| tutti_graph_node::Node::<f32>::reset(&mut *reset.node));
     assert!(
         drive(&mut reset, rolling(Beat::new(0.0))).is_empty(),
         "the look after a reset is a first"
@@ -858,7 +859,7 @@ fn a_song_position_past_the_field_is_not_sent_and_is_counted_refused() {
 /// is listed, and the built node starts with the messages given.
 #[test]
 fn a_sync_config_is_structured_by_its_group_and_messages() {
-    use tutti_graph::{Initials, IntoNode, NodeConfig};
+    use tutti_graph_node::{Initials, IntoNode, NodeConfig};
     let base = SyncOutConfig::new(G);
     assert!(!NodeConfig::<f32>::same_structure(
         &base,

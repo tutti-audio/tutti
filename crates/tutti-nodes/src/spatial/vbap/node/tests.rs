@@ -1,7 +1,7 @@
 use super::*;
 use tutti_buffers::{MaxBlock, Planes};
-use tutti_graph::ParamNode;
-use tutti_graph::contract::{drive, prepared};
+use tutti_graph_node::ParamNode;
+use tutti_node_contract::{drive, prepared};
 use tutti_units::{Gain, UnitParam};
 
 use tutti_dsp::SpeakerLayout;
@@ -216,7 +216,7 @@ fn reset_on_a_clone_does_not_move_the_original() {
 /// position-only test.
 ///
 /// Why sharing is the required behaviour rather than an implementation
-/// detail: a clone is the fork source's template (`tutti_graph::param_parts`),
+/// detail: a clone is the fork source's template (`tutti_graph_node::param_parts`),
 /// taken at insert, so a snapshotting clone would freeze every later export at
 /// whatever spread or width happened to be set at insert and silently
 /// ignore every later move. (The fork itself detaches; see

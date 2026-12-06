@@ -22,7 +22,7 @@ thiserror = { workspace = true, features = ["std"] }
 # `Node`, `ForkSource`: the synth as a graph node, and its own way into a
 # fork of the graph (an export), as `tutti-plugin`'s `PluginClient` has
 # one.
-tutti-graph = { version = "0.0.1", path = "../tutti-graph" }
+tutti-graph-node = { version = "0.0.1", path = "../tutti-graph-node" }
 
 # The SVF and ladder coefficient functions. The voice bank runs those two
 # filters' topologies across SIMD lanes and derives its coefficients from the
@@ -49,7 +49,8 @@ tutti-voicing = { version = "0.0.1", path = "../tutti-voicing" }
 # lane nodes of the integration tests.
 tutti-nodes = { path = "../tutti-nodes", default-features = false, features = ["testing"] }
 # The graph contract's test harness.
-tutti-graph = { path = "../tutti-graph", features = ["contract", "testing"] }
+tutti-graph = { path = "../tutti-graph", features = ["testing"] }
+tutti-node-contract = { path = "../../testing/tutti-node-contract" }
 criterion.workspace = true
 # `check_range_contract`'s serde shape, for `UnisonVoices` and `GlideTime`
 # (whose raw is `Seconds`).

@@ -21,7 +21,6 @@ use std::path::Path;
 use std::sync::Arc;
 
 use tutti_buffers::Wave;
-use tutti_graph::contract;
 use tutti_sampler::testing::{MockTransport, placed_config};
 use tutti_sampler::{SlotId, VoiceNodeConfig, VoicePool, VoicePoolConfig};
 use tutti_units::{Beat, Bpm, Cents, SampleRate, StretchFactor};
@@ -63,7 +62,8 @@ fn render(stretch: f64, cents: f64, seek_at: Option<usize>) -> Vec<f32> {
         .row(SlotId(1), row)
         .expect("a row in the table");
     // The pool's table holds the voice, and the first block takes it in.
-    let mut pool = contract::prepared(VoicePool::from(config), SampleRate::of(SR), BLOCK);
+    let mut pool =
+        tutti_node_contract::prepared(VoicePool::from(config), SampleRate::of(SR), BLOCK);
 
     // Block-driven, as a host drives a node: each block's `Env` carries the
     // playhead where it stands, and it advances once per block.
@@ -87,7 +87,7 @@ fn render(stretch: f64, cents: f64, seek_at: Option<usize>) -> Vec<f32> {
                 transport.seek(Beat::new(5.0));
             }
         }
-        let block = contract::drive_input(
+        let block = tutti_node_contract::drive_input(
             &mut pool,
             &transport.env(BLOCK, SampleRate::of(SR)),
             Planes::default(),

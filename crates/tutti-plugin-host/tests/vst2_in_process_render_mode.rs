@@ -35,7 +35,7 @@ use tutti_fixtures::main_thread;
 use tutti_rt::Mutex;
 use tutti_vst2_host::Vst2Loaded;
 
-use tutti_graph::RenderMode;
+use tutti_graph_node::RenderMode;
 use tutti_plugin_host::PluginHandle;
 use tutti_plugin_host::{PluginNode, load_client};
 use tutti_units::SampleRate;
@@ -133,7 +133,7 @@ fn load() -> Loaded {
 
 /// Render one block through the node, prepared as a graph prepares it
 /// (`Node::prepare`, which sizes its scratch and parks its rate), then
-/// `Node::process` by hand (`tutti_graph::contract::drive_input`).
+/// `Node::process` by hand (`tutti_node_contract::drive_input`).
 fn drive_block(unit: &mut PluginNode<Vst2Loaded>) {
     drive_blocks(unit, BLOCK, BLOCK);
 }
@@ -156,7 +156,7 @@ fn drive_blocks_in(
     frames: usize,
     mode: RenderMode,
 ) {
-    use tutti_graph::{Env, Node, Prepare, TransportChanges, TransportPosition};
+    use tutti_graph_node::{Env, Node, Prepare, TransportChanges, TransportPosition};
     let rate = SampleRate::of(hz);
     Node::prepare(
         unit,
@@ -176,9 +176,9 @@ fn drive_blocks_in(
         block_len: tutti_units::Samples::new(frames),
         transport: TransportPosition::default(),
         changes: TransportChanges::NONE,
-        play: tutti_graph::PlayClock::ZERO,
+        play: tutti_graph_node::PlayClock::ZERO,
     };
-    let _ = tutti_graph::contract::drive_input(unit, &env, Planes::new(&inputs).unwrap(), &[], &[]);
+    let _ = tutti_node_contract::drive_input(unit, &env, Planes::new(&inputs).unwrap(), &[], &[]);
 }
 
 /// The handle carries a render-mode route at all.

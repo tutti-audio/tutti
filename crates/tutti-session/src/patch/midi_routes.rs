@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use tutti_graph::NodeKey;
+use tutti_graph_node::NodeKey;
 
 use super::{
     Declarations, IntoPatch, Owner, PatchFloat, PatchTarget, Sealed, SessionEnd, WireEnds,

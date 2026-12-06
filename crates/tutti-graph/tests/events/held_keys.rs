@@ -5,20 +5,18 @@
 //! Each scenario runs on the one-participant executor and on the parallel one, and the
 //! two must log the same events.
 
-use tutti_graph::testing::WireDeclared;
-
-use tutti_graph::EdgeId;
-use tutti_graph::testing as common;
+use tutti_graph::{
+    EdgeId, Editor, EventEdge, EventInputPort, EventOutputPort, Executor, Fade, ForkTarget,
+    testing as common, testing::WireDeclared,
+};
 
 use std::sync::Arc;
 
 use tutti_buffers::ChannelLayout;
 use tutti_fixtures::midi;
-use tutti_graph::NodeKey;
-use tutti_graph::{
-    Cx, Editor, Event, EventEdge, EventInputPort, EventKind, EventOutputPort, Executor, Fade,
-    ForkByClone, ForkTarget, Io, Node, Offset, Prepare, RenderMode, Shape, Status,
-    TransportPosition, Unforkable,
+use tutti_graph_node::{
+    Cx, Event, EventKind, ForkByClone, Io, Node, NodeKey, Offset, Prepare, RenderMode, Shape,
+    Status, TransportPosition, Unforkable,
 };
 use tutti_ump::{
     Address, CCNumber, ControlValue, Message, MidiChannel, MidiGroup, NoteNumber, NoteVelocity, U7,
@@ -39,7 +37,7 @@ struct Src {
 
 impl Src {
     const SHAPE: Shape = Shape::EMPTY.events(0, 1);
-    const OUT: tutti_graph::OutEvents = Self::SHAPE.event_output(0).expect("declared");
+    const OUT: tutti_graph_node::OutEvents = Self::SHAPE.event_output(0).expect("declared");
 }
 
 impl Node for Src {
@@ -87,7 +85,7 @@ impl Node for Lag {
 
 impl Sink {
     const BASE: Shape = Shape::sink_unassigned(ChannelLayout::EMPTY).events(1, 0);
-    const IN: tutti_graph::InEvents = Self::BASE.event_input(0).expect("declared");
+    const IN: tutti_graph_node::InEvents = Self::BASE.event_input(0).expect("declared");
 }
 
 impl Node for Sink {
@@ -1731,7 +1729,7 @@ fn a_source_without_note_events_closes_nothing() {
     struct Clock;
     impl Clock {
         const SHAPE: Shape = Shape::EMPTY.events(0, 1).no_note_events();
-        const OUT: tutti_graph::OutEvents = Self::SHAPE.event_output(0).expect("declared");
+        const OUT: tutti_graph_node::OutEvents = Self::SHAPE.event_output(0).expect("declared");
     }
 
     impl Node for Clock {
@@ -1777,7 +1775,7 @@ fn a_note_from_a_source_that_declared_none_is_caught() {
     struct Liar;
     impl Liar {
         const SHAPE: Shape = Shape::EMPTY.events(0, 1).no_note_events();
-        const OUT: tutti_graph::OutEvents = Self::SHAPE.event_output(0).expect("declared");
+        const OUT: tutti_graph_node::OutEvents = Self::SHAPE.event_output(0).expect("declared");
     }
 
     impl Node for Liar {
@@ -1820,7 +1818,7 @@ impl Clone for Once {
 }
 impl Once {
     const SHAPE: Shape = Shape::EMPTY.events(0, 1);
-    const OUT: tutti_graph::OutEvents = Self::SHAPE.event_output(0).expect("declared");
+    const OUT: tutti_graph_node::OutEvents = Self::SHAPE.event_output(0).expect("declared");
 }
 
 impl Node for Once {
@@ -1842,7 +1840,7 @@ impl Node for Once {
 struct Hear(Log, u64);
 impl Hear {
     const SHAPE: Shape = Shape::source_unassigned(ChannelLayout::MONO).events(1, 0);
-    const IN: tutti_graph::InEvents = Self::SHAPE.event_input(0).expect("declared");
+    const IN: tutti_graph_node::InEvents = Self::SHAPE.event_input(0).expect("declared");
 }
 
 impl Node for Hear {
@@ -2134,7 +2132,7 @@ mod no_alloc {
     struct Count(Arc<AtomicU64>);
     impl Count {
         const SHAPE: Shape = Shape::EMPTY.events(1, 0);
-        const IN: tutti_graph::InEvents = Self::SHAPE.event_input(0).expect("declared");
+        const IN: tutti_graph_node::InEvents = Self::SHAPE.event_input(0).expect("declared");
     }
 
     impl Node for Count {

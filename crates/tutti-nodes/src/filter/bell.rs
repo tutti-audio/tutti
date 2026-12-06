@@ -97,7 +97,7 @@ mod tests {
     use core::f64::consts::PI;
     use tutti_buffers::MaxBlock;
     use tutti_dsp::MatchedBell;
-    use tutti_graph::ParamNode;
+    use tutti_graph_node::ParamNode;
     use tutti_units::UnitParam;
     use tutti_units::{Samples, Tail};
 

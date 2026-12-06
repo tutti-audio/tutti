@@ -8,7 +8,7 @@
 
 use crate::SessionEvent;
 use std::sync::Arc;
-use tutti_graph::NodeKey;
+use tutti_graph_node::NodeKey;
 use tutti_platform::Instant;
 
 use tutti_buffers::Float;

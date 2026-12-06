@@ -22,13 +22,13 @@ use tutti_rt::Mutex;
 use tutti_vst2_host::Vst2Loaded;
 
 use tutti_buffers::ChannelLayout;
-use tutti_graph::contract::Latent;
-use tutti_graph::{
-    Env, GraphBuilder, IntoNode, Offset, Prepare, Renderer, TransportChanges, TransportPosition,
-    Unforkable,
+use tutti_graph::{GraphBuilder, Renderer};
+use tutti_graph_node::{
+    Env, IntoNode, Offset, Prepare, TransportChanges, TransportPosition, Unforkable,
 };
 use tutti_music::LoopRange;
 use tutti_music::{BeatsPerBar, MeterChange, MeterMap, NoteValue, TimeSignature};
+use tutti_node_contract::Latent;
 use tutti_plugin_host::PluginHandle;
 use tutti_plugin_host::{PluginNode, load_client};
 use tutti_timeline::ProjectMeter;
@@ -259,7 +259,7 @@ fn render_scenes(r: &mut Renderer, blocks: usize) -> Vec<(Env, Vec<Told>)> {
             block_len: Samples::new(BLOCK),
             transport,
             changes,
-            play: tutti_graph::PlayClock::ZERO,
+            play: tutti_graph_node::PlayClock::ZERO,
         };
         let mut outs: Vec<&mut [f32]> = out.iter_mut().map(|c| &mut c[..]).collect();
         r.executor_mut()

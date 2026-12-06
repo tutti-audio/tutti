@@ -11,12 +11,17 @@
 //! on random graphs as well; this file is the direct comparison, on one graph
 //! that has everything at once.
 
-use tutti_graph::testing::WireDeclared;
+use tutti_graph::{
+    Edge, EdgeId, Editor, EventEdge, EventInputPort, EventOutputPort, Executor, FeedbackFrom,
+    ForkTarget, InputPort, OutputPort, ParamIn, PortSource, testing as common,
+    testing::WireDeclared, testing::feed_input,
+};
 
-use tutti_graph::EdgeId;
-use tutti_graph::testing as common;
-use tutti_graph::testing::feed_input;
-use tutti_graph::{Curvature, Exponent};
+use tutti_graph_node::{
+    Curvature, Cx, EventKind, Exponent, ForkCause, ForkSource, Forked, IntoNode, Io, Law, Node,
+    NodeKey, NodeParts, ParamRamp, ParamSegment, Prepare, RenderMode, Shape, Status,
+    TransportPosition, Unforkable,
+};
 
 use std::sync::Arc;
 use tutti_buffers::MaxBlock;
@@ -24,13 +29,6 @@ use tutti_buffers::MaxBlock;
 use common::{Kind, TestNode, WORKERS, bits};
 use tutti_buffers::ChannelLayout;
 use tutti_fixtures::{cycle_blocks, fixed_blocks};
-use tutti_graph::NodeKey;
-use tutti_graph::{
-    Cx, Editor, EventEdge, EventInputPort, EventKind, EventOutputPort, Executor, ForkCause,
-    ForkSource, ForkTarget, Forked, IntoNode, Io, Law, Node, NodeParts, ParamIn, ParamRamp,
-    ParamSegment, Prepare, RenderMode, Shape, Status, TransportPosition, Unforkable,
-};
-use tutti_graph::{Edge, FeedbackFrom, InputPort, OutputPort, PortSource};
 use tutti_ump::Ump;
 use tutti_units::ParamRange;
 use tutti_units::{At, Beat, Bpm, Frame, Latency, SampleRate, Samples, UnitParam};
@@ -119,7 +117,7 @@ impl RampEvery {
         .events(0, 1)
         .param_events()
         .event_capacity(tutti_graph::testing::cap_of(16));
-    const OUT: tutti_graph::OutEvents = Self::BASE.event_output(0).expect("declared");
+    const OUT: tutti_graph_node::OutEvents = Self::BASE.event_output(0).expect("declared");
 }
 
 impl Node for RampEvery {
@@ -135,7 +133,7 @@ impl Node for RampEvery {
                 let o = io.offset(i).expect("inside");
                 let event = match (f / 37) % 3 {
                     // A linear ramp, from wherever the source is.
-                    0 => tutti_graph::ParamEvent::ramp(o, self.ramp((f % 5) as f64)),
+                    0 => tutti_graph_node::ParamEvent::ramp(o, self.ramp((f % 5) as f64)),
                     // A curve segment spanning the next event: interrupted.
                     k => {
                         let shape = [
@@ -156,7 +154,7 @@ impl Node for RampEvery {
                         } else {
                             seg
                         };
-                        tutti_graph::ParamEvent::segment(o, seg)
+                        tutti_graph_node::ParamEvent::segment(o, seg)
                     }
                 };
                 let _ = io.event_out(Self::OUT).push_param(event);
@@ -243,11 +241,15 @@ fn build(ed: &mut Editor) {
             events_out: 1,
         }),
     );
-    ed.insert(NodeKey(30), "psink", tutti_graph::ForkByClone(ParamSink));
+    ed.insert(
+        NodeKey(30),
+        "psink",
+        tutti_graph_node::ForkByClone(ParamSink),
+    );
     ed.insert(
         NodeKey(31),
         "ramps",
-        tutti_graph::ForkByClone(RampEvery {
+        tutti_graph_node::ForkByClone(RampEvery {
             param: UnitParam::Cutoff,
             latency: 0,
         }),
@@ -255,7 +257,7 @@ fn build(ed: &mut Editor) {
     ed.insert(
         NodeKey(32),
         "ramps",
-        tutti_graph::ForkByClone(RampEvery {
+        tutti_graph_node::ForkByClone(RampEvery {
             param: UnitParam::Q,
             latency: 17,
         }),
@@ -588,12 +590,12 @@ fn a_panic_on_a_worker_reaches_the_caller() {
     ed.resize_inputs(ChannelLayout::MONO);
     // One node panics; the other five are fine, so every participant but
     // the one that caught the panic would keep waiting for its task.
-    ed.insert(NodeKey(1), "boom", tutti_graph::Unforkable(Boom));
+    ed.insert(NodeKey(1), "boom", tutti_graph_node::Unforkable(Boom));
     for k in 2..=6 {
         ed.insert(
             NodeKey(k),
             "gain",
-            tutti_graph::Unforkable(TestNode::new(Kind::Gain {
+            tutti_graph_node::Unforkable(TestNode::new(Kind::Gain {
                 gain: 0.5,
                 width: 1,
             })),
@@ -643,7 +645,8 @@ fn the_executor_waits_by_its_pools_budget() {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
     use std::time::Duration;
-    use tutti_graph::{BlockWaits, Pool};
+    use tutti_graph::Pool;
+    use tutti_graph_node::BlockWaits;
     use tutti_platform::Instant;
 
     /// The order the events happened in: each event takes the next number.
@@ -722,13 +725,13 @@ fn the_executor_waits_by_its_pools_budget() {
     ed.insert(
         NodeKey(1),
         "slow",
-        tutti_graph::Unforkable(Slow(Arc::clone(&times))),
+        tutti_graph_node::Unforkable(Slow(Arc::clone(&times))),
     );
     for k in 2..=3 {
         ed.insert(
             NodeKey(k),
             "gain",
-            tutti_graph::Unforkable(TestNode::new(Kind::Gain {
+            tutti_graph_node::Unforkable(TestNode::new(Kind::Gain {
                 gain: 0.5,
                 width: 1,
             })),

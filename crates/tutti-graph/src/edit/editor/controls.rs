@@ -9,13 +9,12 @@ use tutti_units::{Gain, LineRange, Mix, ParamRange};
 
 use super::{CommitError, Editor, write};
 use crate::EdgeId;
-use crate::NodeKey;
 use crate::model::bus_edge::{BusOutputPort, NodeBus};
 use crate::model::gain::{EdgeFade, EdgeGain, EdgeGainError, GainCell};
 use crate::model::mode::{MixError, ModeCell, ModeError, NodeMix, NodeMode};
-use crate::model::param_cells::{EffectiveCell, ParamIn, ParamRangeError};
+use crate::model::param_cells::{EffectiveCell, ParamIn, ParamRangeError, range_view};
 use crate::model::pass::Pass;
-use crate::node::param::{ParamRangeCell, RangeView};
+use tutti_graph_node::{NodeKey, ParamRangeCell};
 
 impl<F: Float> Editor<F> {
     /// Sets param port `at`'s range — what its driven value is clamped
@@ -59,7 +58,7 @@ impl<F: Float> Editor<F> {
         at: ParamIn,
         range: ParamRange,
     ) -> Result<(), ParamRangeError> {
-        let Some(view) = RangeView::resolve(range, at.param.param) else {
+        let Some(view) = range_view(range, at.param.param) else {
             return Err(ParamRangeError::InvalidRange { at });
         };
         if !self.spec.topology.nodes.contains_key(&at.node) {
@@ -443,7 +442,7 @@ impl<F: Float> Editor<F> {
     }
 
     /// Whether `key`'s shape declares its own bypass
-    /// ([`Shape::own_bypass`](crate::Shape::own_bypass)).
+    /// ([`Shape::own_bypass`](tutti_graph_node::Shape::own_bypass)).
     #[must_use]
     pub fn bypasses_itself(&self, key: NodeKey) -> bool {
         self.shapes.get(&key).is_some_and(|shape| shape.own_bypass)
@@ -477,7 +476,7 @@ impl<F: Float> Editor<F> {
     /// compiled or sent, so the plan is the same `Arc` and a host may call
     /// this for every click.
     ///
-    /// A change of mode is a crossfade of [`DECLICK`](crate::DECLICK),
+    /// A change of mode is a crossfade of [`DECLICK`](tutti_graph_node::DECLICK),
     /// counted from the first frame of the block it lands on; see
     /// [`NodeMode`] and `src/model/mode.rs` for what each mode does. A fork starts
     /// every unit steady in the mode the editor holds, with no fade.

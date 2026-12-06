@@ -4,7 +4,8 @@
 
 use tutti_buffers::{Bed, ChannelLayout, Speaker};
 use tutti_dsp::{BedLayout, SpeakerGeometryError};
-use tutti_graph::{GraphBuilder, NodeKey};
+use tutti_graph::GraphBuilder;
+use tutti_graph_node::NodeKey;
 use tutti_units::{Azimuth, Hz, Q, UnitParam};
 
 use tutti_nodes::{SvfFilterConfig, SvfFilterNode, SvfType, VbapPannerConfig, VbapPannerNode};

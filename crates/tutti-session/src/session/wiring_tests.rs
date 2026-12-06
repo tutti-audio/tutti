@@ -12,7 +12,7 @@
 use std::num::NonZeroU32;
 
 use tutti_buffers::{ChannelLayout, ChannelTopology, InterleavedMut};
-use tutti_graph::{
+use tutti_graph_node::{
     Cx, DeclaredUnit, Event, ForkByClone, Io, Node, Offset, OutEvents, ParamNode, ParamSet, Params,
     Prepare, Shape, Status, declare_params,
 };
@@ -299,7 +299,7 @@ fn stereo(rate: SampleRate) -> Session {
 
 /// ch0 through a limiter, ch1 dry: ch1's source must pre-roll to match.
 /// Returns the limiter's node latency.
-fn skewed(s: &mut Session) -> (tutti_graph::NodeKey, Samples) {
+fn skewed(s: &mut Session) -> (tutti_graph_node::NodeKey, Samples) {
     let a = s.graph.add(ForkByClone(Const::mono(1.0)));
     let eff = s.graph.add(limiter());
     let b = s.graph.add(ForkByClone(Const::mono(1.0)));
@@ -549,7 +549,7 @@ fn a_node_no_patch_declared_survives_a_patch() {
 /// A kind no session addresses.
 pub enum Unaddressed {}
 
-impl tutti_graph::PublishedKind for Unaddressed {
+impl tutti_graph_node::PublishedKind for Unaddressed {
     type Value = u8;
 }
 

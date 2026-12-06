@@ -169,7 +169,7 @@
 //! use std::sync::Arc;
 //! use tutti_midi_runtime::InputInlets;
 //! use tutti_midi_hardware::{HardwareMidiInputs, MidiHardwareConfig, MidiSession};
-//! use tutti_graph::Offset;
+//! use tutti_graph_node::Offset;
 //! use tutti_fixtures::midi;
 //! use tutti_ump::{MidiChannel, NoteVelocity};
 //!

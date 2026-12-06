@@ -1,6 +1,6 @@
 //! The VST2-specific value types of the host, [`PluginInfo`] and [`Vst2ProcessContext`].
 
-use tutti_graph::UmpAt;
+use tutti_graph_node::UmpAt;
 use tutti_plugin_types::SampleRate;
 use tutti_plugin_types::{PluginVersion, TransportChange, TransportInfo, Vst2Category};
 

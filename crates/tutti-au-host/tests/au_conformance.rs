@@ -636,7 +636,7 @@ fn channel_counts_are_stable_across_initialize() {
 #[test]
 fn note_on_produces_audio_from_an_instrument() {
     let _g = AU_LOCK.lock();
-    use tutti_graph::Offset;
+    use tutti_graph_node::Offset;
 
     for unit in INSTRUMENTS {
         let mut au = unit.open(RATE, BLOCK);
@@ -670,7 +670,7 @@ fn note_on_produces_audio_from_an_instrument() {
 #[test]
 fn note_off_silences_the_voice() {
     let _g = AU_LOCK.lock();
-    use tutti_graph::Offset;
+    use tutti_graph_node::Offset;
 
     let mut au = DLS_SYNTH.open(RATE, BLOCK);
     let input: Vec<Vec<f32>> = Vec::new();
@@ -736,7 +736,7 @@ fn note_off_silences_the_voice() {
 #[test]
 fn midi_to_an_effect_is_harmless() {
     let _g = AU_LOCK.lock();
-    use tutti_graph::Offset;
+    use tutti_graph_node::Offset;
 
     let mut au = DELAY.open(RATE, BLOCK);
     au.send_midi(&[
@@ -760,7 +760,7 @@ fn midi_to_an_effect_is_harmless() {
 #[test]
 fn unrepresentable_midi_is_dropped_not_mangled() {
     let _g = AU_LOCK.lock();
-    use tutti_graph::Offset;
+    use tutti_graph_node::Offset;
 
     let mut au = SAMPLER.open(RATE, BLOCK);
     let input: Vec<Vec<f32>> = Vec::new();

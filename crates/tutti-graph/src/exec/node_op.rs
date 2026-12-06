@@ -11,24 +11,18 @@ use tutti_units::{Samples, Tail};
 use super::state::{Inject, Unit};
 use crate::compile::ids::{Generation, PlanUnitId};
 use crate::compile::plan::{Direct, Form, NodePorts, NodeTables, Plan, PlanUnit, PortSlots};
-use crate::edges::rtlog::{LogSink, LogSlots};
-use crate::event::merge::{merge_into, merge_params, merge_walk};
-use crate::event::sorted::SortedEvents;
-use crate::event::types::Event;
-use crate::event::writer::EventWriter;
-use crate::event::writer::PortCount;
+use crate::edges::rtlog::LogSink;
 use crate::exec::arena::Role;
 use crate::exec::command::Deliveries;
 use crate::exec::held::Held;
-use crate::exec::history::TransportHistory;
-use crate::exec::lane::fade_gains;
 use crate::exec::loss::Dropped;
+use crate::exec::merge::{merge_into, merge_params, merge_walk};
 use crate::exec::slots::{AudioSlots, EventSlot, EventSlots, SlotFlags};
-use crate::node::io::Io;
-use crate::node::param::ParamInput;
-use crate::node::param_event::ParamEvent;
-use crate::node::time::Env;
-use crate::node::{ConstantMask, Cx, InPlaceMask, MAX_PORTS, Node, SilenceMask, Status};
+use tutti_graph_node::{
+    ConstantMask, Cx, Env, Event, EventWriter, InPlaceMask, Io, LogSlots, MAX_PORTS, Node, Offset,
+    ParamEvent, ParamInput, PortCount, SilenceMask, SortedEvents, Status, TransportHistory,
+    fade_gains,
+};
 use tutti_music::MeterMap;
 use tutti_tempo::TempoMap;
 
@@ -220,8 +214,8 @@ pub(super) fn fading_node_op<
             &evin[..ein.len()],
             &mut evout[..eout.len()],
         )
-        .with_main(h.ports.main)
-        .with_wired(h.pu.wired)
+        .main_ports(h.ports.main)
+        .wiring(h.pu.wired)
         .params(params);
         let cx = Cx {
             env: h.env,
@@ -385,7 +379,7 @@ pub(crate) struct OpState<'s, A: ?Sized, Fl: ?Sized, E: ?Sized> {
     pub(crate) has_due: &'s mut bool,
     pub(crate) due: Deliveries<'s>,
     pub(crate) dropped: &'s mut Dropped,
-    /// The slots a node's [`Io::log`](crate::Io::log) fills, and where they
+    /// The slots a node's [`Io::log`](tutti_graph_node::Io::log) fills, and where they
     /// are flushed after its call: this participant's own.
     pub(crate) log: &'s LogSlots,
     pub(crate) sink: &'s mut LogSink,
@@ -620,11 +614,11 @@ pub(super) fn node_op_with<
         params,
     };
     let status = call_node(&call, &mut *u.node, st);
-    log.flush(h.plan.units[unit].key, h.env.frame, &mut *st.sink);
+    st.sink.flush(log, h.plan.units[unit].key, h.env.frame);
     // This call's report, or the ceiling when it made none.
     u.reported = reported
         .get()
-        .and_then(|r| crate::node::narrow_tail(h.pu.shape.tail, r));
+        .and_then(|r| tutti_graph_node::narrow_tail(h.pu.shape.tail, r));
 
     u.last_idle = status == Status::Idle;
     finish(
@@ -765,7 +759,7 @@ fn assemble<const N: usize, E: EventSlots + ?Sized>(
     if flow.injected {
         for inj in inject.iter_mut().filter(|i| i.live && i.unit == unit) {
             for e in inj.events.iter_mut() {
-                e.offset = e.offset.clamp_to(frames);
+                e.offset = Offset::clamped(e.offset.get(), Samples::new(frames));
             }
             inj.drain_owed();
         }
@@ -889,11 +883,11 @@ impl<'p, F: Float> Call<'p, '_, F> {
             &[],
             &mut [],
         )
-        .with_main(self.ports.main)
-        .with_wired(self.pu.wired)
+        .main_ports(self.ports.main)
+        .wiring(self.pu.wired)
         .params(self.params)
         .tail(self.reported)
-        .with_log(self.log);
+        .log_into(self.log);
         node.process(&self.cx(), io)
     }
 
@@ -964,8 +958,12 @@ impl<'p, F: Float> Call<'p, '_, F> {
         events.borrow_sorted(
             &nodes.event_borrows[np.event_borrows.range()],
             |port, v| {
-                evin[port as usize] =
-                    SortedEvents::trusted(&v.events, frames).trusted_params(&v.params, frames);
+                let sorted = SortedEvents::with_both(&v.events, &v.params, frames);
+                debug_assert!(
+                    sorted.is_ok(),
+                    "the executor's lists are sorted and in block"
+                );
+                evin[port as usize] = sorted.unwrap_or(SortedEvents::EMPTY);
             },
             |port, v| evout_bufs[port as usize] = Some(v),
         );
@@ -995,18 +993,18 @@ impl<'p, F: Float> Call<'p, '_, F> {
             &evin[..e_in],
             &mut evout[..e_out],
         )
-        .with_main(np.main)
-        .with_wired(self.pu.wired)
+        .main_ports(np.main)
+        .wiring(self.pu.wired)
         .params(self.params)
-        .with_lost(&unplaced)
+        .lost_into(&unplaced)
         .tail(self.reported)
-        .with_log(self.log);
+        .log_into(self.log);
         let status = node.process(&self.cx(), io);
         if unplaced.get() != 0 {
             dropped.at_node(self.unit, unplaced.get());
         }
         for (port, d) in drops.iter().take(e_out).enumerate() {
-            let (refused, recovered) = (d.refused.get(), d.recovered.get());
+            let (refused, recovered) = (d.refused(), d.recovered());
             if refused != 0 || recovered != 0 {
                 dropped.at_port(self.unit, port as u16, refused, recovered);
             }

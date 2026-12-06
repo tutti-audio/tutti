@@ -10,7 +10,7 @@ use tutti_buffers::InterleavedMut;
 use tutti_buffers::{ChannelLayout, ChannelTopology};
 #[cfg(feature = "export")]
 use tutti_fixtures::WavePlanes;
-use tutti_graph::{Cx, Io, Node, Prepare, Shape, Status};
+use tutti_graph_node::{Cx, Io, Node, Prepare, Shape, Status};
 use tutti_nodes::{CompressorConfig, CompressorControls, KeySource, SvfFilterConfig};
 use tutti_session::{MainOutput, Mention, NodeDecl, Session, WireStart as _, Wires};
 use tutti_units::{Db, Hz, Q, SampleRate, Seconds, UnitAddr, UnitParam};
@@ -81,7 +81,7 @@ pub struct Mine {
     cells: MineCells,
 }
 
-#[derive(Clone, Debug, tutti_graph::Params)]
+#[derive(Clone, Debug, tutti_graph_node::Params)]
 #[params(node = Mine, cells = MineCells)]
 pub struct MineConfig {
     #[param(Cutoff, default = Hz::new(100.0))]

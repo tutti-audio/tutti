@@ -13,13 +13,13 @@
 //! before and after run under different transports. The executor never
 //! splits a block: the engine advances its own clock piece by
 //! piece, records each cut as a
-//! [`TransportChange`](tutti_graph::TransportChange) in the block's `Env`,
+//! [`TransportChange`](tutti_graph_node::TransportChange) in the block's `Env`,
 //! and renders the whole block once. A node reads the transport at a frame
 //! with `Env::transport_at`, and the graph's own `At::Beat` commands resolve
 //! against the piece that reaches their beat.
 //!
 //! A block holds at most
-//! [`MAX_TRANSPORT_CHANGES`](tutti_graph::MAX_TRANSPORT_CHANGES) cuts. A command due past
+//! [`MAX_TRANSPORT_CHANGES`](tutti_graph_node::MAX_TRANSPORT_CHANGES) cuts. A command due past
 //! that lands at the start of the next block and is counted late, like any
 //! command already past due ([`MotionFsm::late_command_count`]). (`At::NextBlock`
 //! commands, late ones and crossed beats all land at the block's first frame
@@ -38,10 +38,10 @@
 //! the block lands at the next one, and only an applied command changes them
 //! at a cut.
 //!
-//! **Beats** are resolved with the graph's rule (`tutti_graph::Env::due`):
+//! **Beats** are resolved with the graph's rule (`tutti_graph_node::Env::due`):
 //! the first frame at or after the beat that playback reaches, the piece's
 //! own transport deciding. A beat continuous playback already crossed is late;
-//! one a seek or loop jumped over waits (`tutti_graph::BeatCrossings`).
+//! one a seek or loop jumped over waits (`tutti_graph_node::BeatCrossings`).
 //!
 //! **The declick is audio only, and its fade-out ends on the command's
 //! frame.** A declick stop or seek moves the transport on its command's
@@ -50,13 +50,13 @@
 //! every frame:
 //!
 //! - **A timed command** (`At::Frame`, `At::Beat`) is seen ahead: the walk
-//!   looks one fade ([`DECLICK`](tutti_graph::DECLICK)) past each block for the next declicked
+//!   looks one fade ([`DECLICK`](tutti_graph_node::DECLICK)) past each block for the next declicked
 //!   command playback reaches, and the gain falls on the *old*
 //!   position's audio to reach zero exactly on its frame. Seen with less
 //!   than a fade to go (sent late, or reached sooner after a tempo change),
 //!   it falls over whatever frames are left: steeper, still continuous.
 //! - **On the frame** the transport jumps or stops, sample-accurately, and
-//!   the gain rises from zero over one fade ([`DECLICK`](tutti_graph::DECLICK)): the new position's audio after
+//!   the gain rises from zero over one fade ([`DECLICK`](tutti_graph_node::DECLICK)): the new position's audio after
 //!   a seek, and after a stop whatever still sounds while stopped (live
 //!   input, a reverb tail; transport-gated sources are already silent), so
 //!   the output never comes back with a step.
@@ -106,9 +106,9 @@
 //! (`CommitError::TooManyOutputs`, `CommitError::BlockTooLong`), so the
 //! callback never meets a graph it cannot render.
 
-use tutti_graph::{
-    BeatCrossings, CommitError, Due, Editor, Env, Executor, FadeLaw, Limits, MainOutputId, Offset,
-    TransportChanges, declick_frames, fade_gains, fade_in,
+use tutti_graph::{CommitError, Editor, Executor, Limits, MainOutputId};
+use tutti_graph_node::{
+    BeatCrossings, Due, Env, FadeLaw, Offset, TransportChanges, declick_frames, fade_gains, fade_in,
 };
 
 use crate::block_clock::{BlockClock, BlockClockReader, BlockDates, DateKeeper, Pose};
@@ -158,7 +158,7 @@ pub enum GraphEngineError {
 }
 
 /// The transport as a graph block sees it.
-type GraphTransport = tutti_graph::TransportPosition;
+type GraphTransport = tutti_graph_node::TransportPosition;
 
 /// The audio engine: ticks the graph + transport and renders one
 /// output buffer per block from the audio callback.
@@ -750,9 +750,9 @@ impl<F: Float> Engine<F> {
             // The tempo steps inside the block, if the map has any; a block
             // that would need more than it holds ends before the first that
             // does not fit, and the loop carries on from there.
-            let ahead = g
-                .transport
-                .tempo_ahead(len, &t, tutti_graph::MAX_TRANSPORT_CHANGES, &map);
+            let ahead =
+                g.transport
+                    .tempo_ahead(len, &t, tutti_graph_node::MAX_TRANSPORT_CHANGES, &map);
             let len = ahead.limit.unwrap_or(len);
             budget.add(Samples::new(len), rate);
             // Kept current, so a later `process` tells a late beat from one
@@ -763,7 +763,7 @@ impl<F: Float> Engine<F> {
                 block_len: Samples::new(len),
                 transport: t,
                 changes: ahead.changes,
-                play: tutti_graph::PlayClock::ZERO,
+                play: tutti_graph_node::PlayClock::ZERO,
             });
             g.transport.advance(len, &t, &map);
             // Lent after `settle` installed the plan this segment renders:
@@ -995,7 +995,7 @@ impl<F: Float> Engine<F> {
                 block_len: Samples::new(frames - cursor),
                 transport: t,
                 changes: ahead.changes,
-                play: tutti_graph::PlayClock::ZERO,
+                play: tutti_graph_node::PlayClock::ZERO,
             };
             // The next declicked command ahead, within one fade of the end of
             // this block: the fade-out that ends on its frame may start here.
@@ -1068,7 +1068,7 @@ impl<F: Float> Engine<F> {
             block_len: Samples::new(frames - cursor),
             transport: t,
             changes: TransportChanges::NONE,
-            play: tutti_graph::PlayClock::ZERO,
+            play: tutti_graph_node::PlayClock::ZERO,
         });
         *crossings = base;
         transport.advance(frames - cursor, &t, map);
@@ -1138,7 +1138,7 @@ struct Walk {
     frames: usize,
 }
 
-/// Frames a declick fades over at `rate`: [`DECLICK`](tutti_graph::DECLICK), at least one.
+/// Frames a declick fades over at `rate`: [`DECLICK`](tutti_graph_node::DECLICK), at least one.
 fn fade_frames(rate: SampleRate) -> usize {
     declick_frames(rate).get()
 }
@@ -1235,7 +1235,7 @@ impl GainPlan {
 ///
 /// A fade is one move of the gain from where it is to zero or to one, along
 /// [`FadeLaw::EqualAmplitude`]: a fade-out is `from * out` over the frames up
-/// to its target, a fade-in `from * out + in` over one [`DECLICK`](tutti_graph::DECLICK). The gain
+/// to its target, a fade-in `from * out + in` over one [`DECLICK`](tutti_graph_node::DECLICK). The gain
 /// is continuous by construction: a fade starts from wherever the gain is, so
 /// the one step is a declicked command with no lead time (`At::NextBlock`, a
 /// late command, an untimed `send`): the old audio ends on the jump frame
@@ -1414,7 +1414,7 @@ struct GraphPieces {
 impl GraphPieces {
     /// How many more cuts fit in this block.
     fn free(&self) -> usize {
-        tutti_graph::MAX_TRANSPORT_CHANGES - self.changes.len()
+        tutti_graph_node::MAX_TRANSPORT_CHANGES - self.changes.len()
     }
 
     /// Whether another cut fits in this block.
@@ -1679,8 +1679,8 @@ mod tests {
     use tutti_buffers::MaxBlock;
     use tutti_buffers::Placement;
     use tutti_buffers::{ChannelSet, ChannelTopology};
-    use tutti_graph::Prepare;
     use tutti_graph::testing::WireDeclared;
+    use tutti_graph_node::Prepare;
     use tutti_timeline::Timeline;
     use tutti_timeline::{MotionCommand, Transport};
     use tutti_units::Amplitude;
@@ -2015,21 +2015,23 @@ mod tests {
     /// `width` outputs, channel `c` holding `10 * width + c + 1`.
     struct Ramp(u16);
 
-    impl tutti_graph::Node for Ramp {
-        fn shape(&self) -> tutti_graph::Shape {
-            tutti_graph::Shape::source_unassigned(tutti_buffers::ChannelLayout::from_count(self.0))
-                .tail(tutti_units::Tail::Unbounded)
+    impl tutti_graph_node::Node for Ramp {
+        fn shape(&self) -> tutti_graph_node::Shape {
+            tutti_graph_node::Shape::source_unassigned(tutti_buffers::ChannelLayout::from_count(
+                self.0,
+            ))
+            .tail(tutti_units::Tail::Unbounded)
         }
         fn prepare(&mut self, _: &Prepare) {}
         fn process(
             &mut self,
-            _: &tutti_graph::Cx<'_>,
-            mut io: tutti_graph::Io<'_>,
-        ) -> tutti_graph::Status {
+            _: &tutti_graph_node::Cx<'_>,
+            mut io: tutti_graph_node::Io<'_>,
+        ) -> tutti_graph_node::Status {
             for c in 0..usize::from(self.0) {
                 io.output(c).fill((10 * usize::from(self.0) + c + 1) as f32);
             }
-            tutti_graph::Status::Modified
+            tutti_graph_node::Status::Modified
         }
         fn reset(&mut self) {}
     }
@@ -2037,9 +2039,13 @@ mod tests {
     /// Wire the main outputs to a `Ramp` of `width` at key 1, replacing any, and
     /// commit.
     fn rewire(ed: &mut Editor, width: u16) {
-        use tutti_graph::NodeKey;
         use tutti_graph::{OutputPort, PortSource};
-        ed.insert(NodeKey(1), "ramp", tutti_graph::Unforkable(Ramp(width)));
+        use tutti_graph_node::NodeKey;
+        ed.insert(
+            NodeKey(1),
+            "ramp",
+            tutti_graph_node::Unforkable(Ramp(width)),
+        );
         ed.wire_declared_outputs(
             (0..width).map(|port| PortSource::Node(OutputPort::new(NodeKey(1), port))),
         )
@@ -3034,19 +3040,19 @@ mod tests {
     /// One channel of constant 1.0.
     struct Dc;
 
-    impl tutti_graph::Node for Dc {
-        fn shape(&self) -> tutti_graph::Shape {
-            tutti_graph::Shape::source_unassigned(ChannelLayout::MONO)
+    impl tutti_graph_node::Node for Dc {
+        fn shape(&self) -> tutti_graph_node::Shape {
+            tutti_graph_node::Shape::source_unassigned(ChannelLayout::MONO)
                 .tail(tutti_units::Tail::Unbounded)
         }
         fn prepare(&mut self, _: &Prepare) {}
         fn process(
             &mut self,
-            _: &tutti_graph::Cx<'_>,
-            mut io: tutti_graph::Io<'_>,
-        ) -> tutti_graph::Status {
+            _: &tutti_graph_node::Cx<'_>,
+            mut io: tutti_graph_node::Io<'_>,
+        ) -> tutti_graph_node::Status {
             io.output(0).fill(1.0);
-            tutti_graph::Status::Modified
+            tutti_graph_node::Status::Modified
         }
         fn reset(&mut self) {}
     }
@@ -3055,23 +3061,23 @@ mod tests {
     /// block's transport.
     struct TempoProbe;
 
-    impl tutti_graph::Node for TempoProbe {
-        fn shape(&self) -> tutti_graph::Shape {
-            tutti_graph::Shape::source_unassigned(ChannelLayout::STEREO)
+    impl tutti_graph_node::Node for TempoProbe {
+        fn shape(&self) -> tutti_graph_node::Shape {
+            tutti_graph_node::Shape::source_unassigned(ChannelLayout::STEREO)
                 .tail(tutti_units::Tail::Unbounded)
         }
         fn prepare(&mut self, _: &Prepare) {}
         fn process(
             &mut self,
-            cx: &tutti_graph::Cx<'_>,
-            mut io: tutti_graph::Io<'_>,
-        ) -> tutti_graph::Status {
+            cx: &tutti_graph_node::Cx<'_>,
+            mut io: tutti_graph_node::Io<'_>,
+        ) -> tutti_graph_node::Status {
             let lent = cx.tempo.map_or(-1.0, |m| {
                 m.tempo_at(tutti_units::Beat::new(0.0)).get() as f32
             });
             io.output(0).fill(lent);
             io.output(1).fill(cx.env.transport.tempo.get() as f32);
-            tutti_graph::Status::Modified
+            tutti_graph_node::Status::Modified
         }
         fn reset(&mut self) {}
     }
@@ -3082,13 +3088,18 @@ mod tests {
     /// `Env::transport`, and the next block reads 90 through both.
     #[test]
     fn a_tempo_published_mid_block_reaches_the_next_block_through_both_the_map_and_the_transport() {
-        use tutti_graph::{NodeKey, OutputPort, PortSource};
+        use tutti_graph::{OutputPort, PortSource};
+        use tutti_graph_node::NodeKey;
         let transport = Transport::new(SampleRate::SR_48K);
         let (mut ed, exec) = Editor::new(Prepare::new(
             SampleRate::SR_48K,
             MaxBlock::of(Samples::new(8)),
         ));
-        ed.insert(NodeKey(1), "probe", tutti_graph::Unforkable(TempoProbe));
+        ed.insert(
+            NodeKey(1),
+            "probe",
+            tutti_graph_node::Unforkable(TempoProbe),
+        );
         ed.wire_declared_outputs((0..2).map(|c| PortSource::Node(OutputPort::new(NodeKey(1), c))))
             .unwrap();
         ed.commit().expect("commits");
@@ -3106,7 +3117,8 @@ mod tests {
     /// Feeds the constant at key 1 to channel `channel` of a `width`-wide
     /// main output, the others silent, in the editor's spec.
     fn feed(ed: &mut Editor, width: usize, channel: usize) {
-        use tutti_graph::{NodeKey, OutputPort, PortSource};
+        use tutti_graph::{OutputPort, PortSource};
+        use tutti_graph_node::NodeKey;
         let dc = PortSource::Node(OutputPort::new(NodeKey(1), 0));
         tutti_graph::testing::declare_outputs(ed, ChannelLayout::clamped(width));
         ed.wire_outputs((0..width).map(|c| (c == channel).then_some(dc)))
@@ -3129,7 +3141,11 @@ mod tests {
             SampleRate::SR_48K,
             MaxBlock::of(Samples::new(8)),
         ));
-        ed.insert(tutti_graph::NodeKey(1), "dc", tutti_graph::Unforkable(Dc));
+        ed.insert(
+            tutti_graph_node::NodeKey(1),
+            "dc",
+            tutti_graph_node::Unforkable(Dc),
+        );
         feed(&mut ed, 2, 0);
         ed.commit().expect("commits");
         let engine =
@@ -3584,8 +3600,10 @@ mod tests {
             1,
         );
         let mut heard: Vec<f32> = block_with(&engine, 2, || {});
-        let dc =
-            tutti_graph::PortSource::Node(tutti_graph::OutputPort::new(tutti_graph::NodeKey(1), 0));
+        let dc = tutti_graph::PortSource::Node(tutti_graph::OutputPort::new(
+            tutti_graph_node::NodeKey(1),
+            0,
+        ));
         ed.wire_declared_outputs([dc, dc]).unwrap();
         ed.commit().expect("commits");
         heard.extend((0..3).flat_map(|_| block_with(&engine, 2, || {})));
@@ -3608,22 +3626,22 @@ mod tests {
     /// Counts 1, 2, 3 ... one per frame, on one channel.
     struct Count(f32);
 
-    impl tutti_graph::Node for Count {
-        fn shape(&self) -> tutti_graph::Shape {
-            tutti_graph::Shape::source_unassigned(ChannelLayout::MONO)
+    impl tutti_graph_node::Node for Count {
+        fn shape(&self) -> tutti_graph_node::Shape {
+            tutti_graph_node::Shape::source_unassigned(ChannelLayout::MONO)
                 .tail(tutti_units::Tail::Unbounded)
         }
         fn prepare(&mut self, _: &Prepare) {}
         fn process(
             &mut self,
-            _: &tutti_graph::Cx<'_>,
-            mut io: tutti_graph::Io<'_>,
-        ) -> tutti_graph::Status {
+            _: &tutti_graph_node::Cx<'_>,
+            mut io: tutti_graph_node::Io<'_>,
+        ) -> tutti_graph_node::Status {
             for x in io.output(0) {
                 self.0 += 1.0;
                 *x = self.0;
             }
-            tutti_graph::Status::Modified
+            tutti_graph_node::Status::Modified
         }
         fn reset(&mut self) {}
     }
@@ -3632,20 +3650,20 @@ mod tests {
     /// other output by 16.
     struct Late;
 
-    impl tutti_graph::Node for Late {
-        fn shape(&self) -> tutti_graph::Shape {
-            tutti_graph::Shape::source_unassigned(ChannelLayout::MONO)
+    impl tutti_graph_node::Node for Late {
+        fn shape(&self) -> tutti_graph_node::Shape {
+            tutti_graph_node::Shape::source_unassigned(ChannelLayout::MONO)
                 .latency(tutti_units::Latency::new(Samples::new(16)))
                 .tail(tutti_units::Tail::Unbounded)
         }
         fn prepare(&mut self, _: &Prepare) {}
         fn process(
             &mut self,
-            _: &tutti_graph::Cx<'_>,
-            mut io: tutti_graph::Io<'_>,
-        ) -> tutti_graph::Status {
+            _: &tutti_graph_node::Cx<'_>,
+            mut io: tutti_graph_node::Io<'_>,
+        ) -> tutti_graph_node::Status {
             io.output(0).fill(0.0);
-            tutti_graph::Status::Modified
+            tutti_graph_node::Status::Modified
         }
         fn reset(&mut self) {}
     }
@@ -3658,13 +3676,18 @@ mod tests {
     /// starts from the same history, so it has no gap either.
     #[test]
     fn a_compensated_old_main_output_crossfades_out_with_its_history() {
-        use tutti_graph::{NodeKey, OutputPort, PortSource};
+        use tutti_graph::{OutputPort, PortSource};
+        use tutti_graph_node::NodeKey;
         let (mut ed, exec) = Editor::new(Prepare::new(
             SampleRate::SR_48K,
             MaxBlock::of(Samples::new(8)),
         ));
-        ed.insert(NodeKey(1), "count", tutti_graph::Unforkable(Count(0.0)));
-        ed.insert(NodeKey(2), "late", tutti_graph::Unforkable(Late));
+        ed.insert(
+            NodeKey(1),
+            "count",
+            tutti_graph_node::Unforkable(Count(0.0)),
+        );
+        ed.insert(NodeKey(2), "late", tutti_graph_node::Unforkable(Late));
         let count = PortSource::Node(OutputPort::new(NodeKey(1), 0));
         let late = PortSource::Node(OutputPort::new(NodeKey(2), 0));
         ed.wire_declared_outputs([count, late]).unwrap();
@@ -3718,13 +3741,18 @@ mod tests {
     /// the new main output's (none), not the old main output's 16.
     #[test]
     fn a_latent_source_the_new_main_output_lacks_does_not_move_the_new_main_output() {
-        use tutti_graph::{NodeKey, OutputPort, PortSource};
+        use tutti_graph::{OutputPort, PortSource};
+        use tutti_graph_node::NodeKey;
         let (mut ed, exec) = Editor::new(Prepare::new(
             SampleRate::SR_48K,
             MaxBlock::of(Samples::new(8)),
         ));
-        ed.insert(NodeKey(1), "count", tutti_graph::Unforkable(Count(0.0)));
-        ed.insert(NodeKey(2), "late", tutti_graph::Unforkable(Late));
+        ed.insert(
+            NodeKey(1),
+            "count",
+            tutti_graph_node::Unforkable(Count(0.0)),
+        );
+        ed.insert(NodeKey(2), "late", tutti_graph_node::Unforkable(Late));
         let count = PortSource::Node(OutputPort::new(NodeKey(1), 0));
         let late = PortSource::Node(OutputPort::new(NodeKey(2), 0));
         ed.wire_declared_outputs([count, late]).unwrap();

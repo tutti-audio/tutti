@@ -5,7 +5,7 @@
 //! ## What this is
 //!
 //! Use this crate to load third-party plugins and run them inside a
-//! [`tutti_graph`] graph. Every VST3, CLAP and AU plugin runs in its own
+//! `tutti_graph` graph. Every VST3, CLAP and AU plugin runs in its own
 //! `plugin-server` subprocess, bridged over shared memory for audio and a local
 //! socket for control, so a plugin that crashes takes down only its subprocess:
 //! the host keeps running and reports the error. VST2 plugins run in the host
@@ -23,14 +23,15 @@
 //! ```rust,no_run
 //! use tutti_buffers::MaxBlock;
 //! use tutti_units::SampleRate;
-//! use tutti_graph::{Editor, Prepare};
+//! use tutti_graph_node::Prepare;
+//! use tutti_graph::Editor;
 //! use tutti_plugin::catalog::Plugin;
 //! use tutti_plugin_db::{Catalog, CatalogConfig};
 //! use tutti_plugin_types::PluginId;
 //! use tutti_plugin_db::PluginDb;
 //! use tutti_plugin_ipc::AudioConfig;
 //! use tutti_units::Samples;
-//! use tutti_graph::NodeKey;
+//! use tutti_graph_node::NodeKey;
 //! use tutti_timeline::TempoReader;
 //! use tutti_units::Bpm;
 //!
@@ -353,7 +354,7 @@
 //!   the format hosts. An out-of-process plugin arrives already loaded and activated inside
 //!   the subprocess, which names the out-of-process three (`tutti-vst2-host` runs in this
 //!   process).
-//! - [`tutti_graph`] — the audio graph a plugin node is inserted into.
+//! - `tutti_graph` — the audio graph a plugin node is inserted into.
 //!
 //! [`Features`]: tutti_plugin_types::Features
 //! [`PresetId`]: tutti_plugin_types::PresetId

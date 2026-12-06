@@ -3,18 +3,20 @@
 //! into fewer tasks than undeclared ones, and the render on a pool is bit
 //! for bit the one-participant one.
 
-use tutti_graph::testing::WireDeclared;
+use tutti_graph::{
+    Edge, EdgeId, Editor, Executor, InputPort, OutputPort, PortSource, WorkerPool,
+    testing::WireDeclared,
+};
 
 use std::sync::Arc;
 use tutti_buffers::MaxBlock;
 use tutti_fixtures::signal::plane_bits as bits;
-use tutti_graph::EdgeId;
 
 use tutti_buffers::ChannelLayout;
-use tutti_graph::NodeKey;
-use tutti_graph::{Cost, Cx, Editor, Executor, Io, Node, Prepare, Shape, Status, WorkerPool};
-use tutti_graph::{Edge, InputPort, OutputPort, PortSource};
-use tutti_graph::{TransportPosition as BlockTransport, Unforkable};
+use tutti_graph_node::{
+    Cost, Cx, Io, Node, NodeKey, Prepare, Shape, Status, TransportPosition as BlockTransport,
+    Unforkable,
+};
 use tutti_nodes::{ClickNode, ClickNodeConfig, ClickSettings, MetronomeMode};
 use tutti_units::{Beat, Bpm, SampleRate, Samples};
 

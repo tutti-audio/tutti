@@ -8,29 +8,29 @@
 
 #![cfg(feature = "clap")]
 
-use tutti_graph::testing::WireDeclared;
+use tutti_graph::{
+    Editor, EventEdge, EventInputPort, EventOutputPort, ForkTarget, OutputPort, PortSource,
+    testing::WireDeclared,
+};
 
 use crate::clap_probe;
 use clap_probe::{ProbeEnv, load_probe, render};
 use tutti_buffers::MaxBlock;
 use tutti_buffers::{Planes, PlanesMut};
 use tutti_fixtures::machine_lock;
-use tutti_graph::Exponent;
+use tutti_graph_node::{
+    Exponent, Law, NodeKey, ParamKind, ParamRamp, ParamSegment, Prepare, RenderMode,
+};
 use tutti_units::{Hz, ParamId};
 
 use std::sync::Arc;
 
-use tutti_graph::NodeKey;
-use tutti_graph::{
-    Editor, EventEdge, EventInputPort, EventOutputPort, ForkTarget, Law, ParamKind, ParamRamp,
-    ParamSegment, Prepare, RenderMode,
-};
-use tutti_graph::{OutputPort, PortSource};
+use tutti_graph::render_graph;
 use tutti_modulation::ControlProgram;
 use tutti_nodes::automation::{
     Breakpoint, ControlLaneNode, Curve, ForeignLane, ForeignLaneConfig, Trajectory,
 };
-use tutti_timeline::{OfflineTimeline, OfflineTimelineConfig, render_graph};
+use tutti_timeline::{OfflineTimeline, OfflineTimelineConfig};
 use tutti_units::LineRange;
 use tutti_units::{At, Beat, Frame, SampleRate, Samples};
 

@@ -13,7 +13,7 @@ use std::marker::PhantomData;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
-use tutti_graph::{DeclaredUnit, NodeKey};
+use tutti_graph_node::{DeclaredUnit, NodeKey};
 use tutti_rt::ParamCell;
 use tutti_units::UnitAddr;
 
@@ -342,7 +342,7 @@ pub(crate) fn declared_setting(
 )]
 pub(crate) fn published_slot(
     node: NodeKey,
-    initial: &tutti_graph::PublishedInitial,
+    initial: &tutti_graph_node::PublishedInitial,
 ) -> Option<SlotId> {
     published_kinds!(K, id => {
         initial.value::<K>()?;
@@ -358,13 +358,13 @@ pub(crate) fn published_slot(
 )]
 pub(crate) fn declared_published(
     node: NodeKey,
-    initial: &tutti_graph::PublishedInitial,
+    initial: &tutti_graph_node::PublishedInitial,
 ) -> Option<AnyAssign> {
     published_kinds!(K, id => {
         let value = initial.value::<K>()?;
         Some(
             Assign {
-                target: SlotValue::<<K as tutti_graph::PublishedKind>::Value> {
+                target: SlotValue::<<K as tutti_graph_node::PublishedKind>::Value> {
                     id: id(node),
                     value: PhantomData,
                 },

@@ -19,7 +19,7 @@ use tutti_dsp::{
     ReferenceDistance, ShapeKind, ShimmerControls, ShimmerLayout, SpringLength, SpringStages,
     Stages, Tap, TapSet, Tilt, TubeDrive, VelvetDensity, Waveshape, Wavetable,
 };
-use tutti_graph::{HostValues, IntoNode, NodeConfig, ParamSet};
+use tutti_graph_node::{HostValues, IntoNode, NodeConfig, ParamSet};
 use tutti_nodes::{
     AdditiveConfig, AmbisonicDecoderConfig, AmbisonicEncoderConfig, AmbisonicRotatorConfig,
     AutoPanConfig, BellFilterConfig, BitCrusherConfig, BrickwallLimiterConfig, ClickNodeConfig,

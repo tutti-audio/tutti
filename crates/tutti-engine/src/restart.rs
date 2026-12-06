@@ -86,7 +86,7 @@ impl<F: Float> StreamHost<F> {
     }
 
     /// Says the graph is prepared as `prepared` says: the stream's rate and
-    /// callback size ([`quantum`](tutti_graph::Prepare::quantum)) take it. For a caller whose restart
+    /// callback size ([`quantum`](tutti_graph_node::Prepare::quantum)) take it. For a caller whose restart
     /// hook failed part way and left the graph where it is, so that what the
     /// host reports is what the graph is prepared at. It takes the graph's own
     /// values whole, so it cannot be told anything else.
@@ -96,7 +96,7 @@ impl<F: Float> StreamHost<F> {
     /// [`MAX_FRAMES`](crate::MAX_FRAMES); nothing changes.
     pub fn sync_to_graph(
         &mut self,
-        prepared: &tutti_graph::Prepare,
+        prepared: &tutti_graph_node::Prepare,
     ) -> Result<(), QuantumOutOfRange> {
         let quantum = prepared
             .quantum()

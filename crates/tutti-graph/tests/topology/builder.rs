@@ -3,21 +3,20 @@
 //! rules are written out independently below ([`net_rule`]) and each render
 //! is pinned to the figure they give in closed form.
 
-use tutti_graph::testing::WireDeclared;
+use tutti_graph::{
+    Edge, EdgeId, Editor, EventEdge, EventInputPort, EventOutputPort, FeedbackFrom, GraphBuilder,
+    GraphSpec, InputPort, OutputPort, PortSource, Renderer, testing as common,
+    testing::WireDeclared,
+};
 
 use tutti_buffers::{Planes, PlanesMut};
 use tutti_fixtures::signal::bits;
-use tutti_graph::EdgeId;
-use tutti_graph::testing as common;
 
 use common::{Kind, TestNode, prepare};
 use tutti_buffers::ChannelLayout;
-use tutti_graph::NodeKey;
-use tutti_graph::{
-    Cx, Editor, EventEdge, EventInputPort, EventOutputPort, ForkByClone, GraphBuilder, Io, Node,
-    Prepare, Renderer, Shape, Status, TransportPosition, Unforkable,
+use tutti_graph_node::{
+    Cx, ForkByClone, Io, Node, NodeKey, Prepare, Shape, Status, TransportPosition, Unforkable,
 };
-use tutti_graph::{Edge, FeedbackFrom, GraphSpec, InputPort, OutputPort, PortSource};
 use tutti_units::{Beat, Frame, Samples};
 
 fn signal(n: usize) -> Vec<f32> {
@@ -39,8 +38,8 @@ struct Width {
 impl Node for Width {
     fn shape(&self) -> Shape {
         Shape::buses(
-            tutti_graph::Buses::unassigned(ch(self.ins)),
-            tutti_graph::Buses::unassigned(ch(self.outs)),
+            tutti_graph_node::Buses::unassigned(ch(self.ins)),
+            tutti_graph_node::Buses::unassigned(ch(self.outs)),
         )
     }
     fn prepare(&mut self, _: &Prepare) {}
@@ -479,10 +478,10 @@ fn chain_extends_the_series_as_net_does() {
 #[test]
 fn chain_and_add_take_nodes() {
     struct Tagged;
-    impl tutti_graph::IntoNode for Tagged {
+    impl tutti_graph_node::IntoNode for Tagged {
         type Controls = u32;
-        fn into_parts(self) -> tutti_graph::NodeParts<u32> {
-            tutti_graph::NodeParts::new(
+        fn into_parts(self) -> tutti_graph_node::NodeParts<u32> {
+            tutti_graph_node::NodeParts::new(
                 Box::new(TestNode::new(Kind::Gain {
                     gain: 2.0,
                     width: 1,

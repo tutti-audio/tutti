@@ -3,7 +3,7 @@
 //! An impulse at frame `F` must leave at exactly
 //! `F + arrival + latency`, where `latency` is what the node *declares* — on
 //! every path the harness has (direct, behind PDC, across a recompile,
-//! across ragged blocks). See `tutti_graph::contract` for the paths.
+//! across ragged blocks). See `tutti_node_contract` for the paths.
 //!
 //! Each row is a class of latency defect:
 //!
@@ -25,8 +25,7 @@
 
 use tutti_buffers::ChannelTopology;
 use tutti_buffers::Mono;
-use tutti_graph::contract::{Detect, Excite, Row};
-use tutti_graph::contract_tests;
+use tutti_node_contract::{Detect, Excite, Row, contract_tests};
 use tutti_nodes::{
     CrossoverConfig, CrossoverControls, CrossoverNode, DelayConfig, DelayControls, DelayLayout,
     DelayNode, LimiterConfig, LimiterControls, LimiterNode, MaxDelay, MultibandBands,
@@ -84,7 +83,7 @@ fn stereo_limiter_row() -> Row {
 /// A delay of zero seconds: the wet path is the response, on the excitation's
 /// own frame. (A 500 ms echo's response is at 24 000, not at its declared
 /// latency of 0, and the dry half it once blended in is the graph's mix, pinned
-/// in `node_mix.rs`.) A `tutti_graph::Node`, so the row runs it as itself.
+/// in `node_mix.rs`.) A `tutti_graph_node::Node`, so the row runs it as itself.
 fn delay_line_row() -> Row {
     Row::new(
         "DelayNode (zero delay)",
@@ -155,7 +154,7 @@ mod convolution {
 
     /// A unit-impulse IR, so the wet path is a pure delay of the block: the
     /// response is the impulse, `256` frames late. The FFT leaves noise far under
-    /// the threshold. A `tutti_graph::Node`, so the row runs it as itself. (The
+    /// the threshold. A `tutti_graph_node::Node`, so the row runs it as itself. (The
     /// dry half the node once blended in is the graph's mix, pinned in
     /// `node_mix.rs`.)
     fn convolver_row() -> Row {

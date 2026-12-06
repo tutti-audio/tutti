@@ -20,7 +20,7 @@
 //! `max_block`.
 //!
 //! Driven by hand, unprepared. A node driven straight through
-//! `Node::process` without a `prepare` (`contract::drive_input`, which
+//! `Node::process` without a `prepare` (`tutti_node_contract::drive_input`, which
 //! the sampler's unit tests use throughout) is still served: it is built with
 //! [`UNPREPARED_FRAMES`] of scratch, and a block longer than its scratch
 //! renders in pieces that long, on a `#[cold]` path the prepared render
@@ -29,7 +29,7 @@
 use crate::voice::stretched::PRIME_SCRATCH;
 use tutti_buffers::Float;
 use tutti_buffers::MAX_CHANNELS;
-use tutti_graph::Outputs;
+use tutti_graph_node::Outputs;
 use tutti_units::{Amplitude, SamplePosition};
 
 /// Frames of scratch a node holds before any `prepare` (its constructor's
@@ -411,7 +411,7 @@ mod tests {
     fn every_voice_node_sizes_its_scratch_from_max_block() {
         use crate::MemorySource;
         use crate::{VoicePool, VoicePoolConfig};
-        use tutti_graph::{Node, Prepare};
+        use tutti_graph_node::{Node, Prepare};
         use tutti_units::{Beat, SampleRate, Samples};
 
         let mut wave = tutti_buffers::Wave::new(2, SampleRate::SR_48K);

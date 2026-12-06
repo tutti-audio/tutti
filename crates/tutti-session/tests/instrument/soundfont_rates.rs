@@ -24,7 +24,7 @@ fn a_session_refuses_a_rate_the_soundfont_unit_does_not_run_at() {
     s.patch(NodeDecl::new("font", config)).expect("patches");
     let key = s.key::<SoundFontConfig>(&"font").expect("declared");
     let supported =
-        tutti_graph::SampleRates::of(SampleRate::of(16_000.0), SampleRate::of(192_000.0));
+        tutti_graph_node::SampleRates::of(SampleRate::of(16_000.0), SampleRate::of(192_000.0));
 
     for rate in [SampleRate::of(8_000.0), SampleRate::of(384_000.0)] {
         assert_eq!(

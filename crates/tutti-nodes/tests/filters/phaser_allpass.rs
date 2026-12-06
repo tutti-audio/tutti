@@ -12,7 +12,7 @@
 use tutti_buffers::ChannelTopology;
 use tutti_buffers::Planes;
 use tutti_fixtures::signal::sine;
-use tutti_graph::contract::{drive, prepared};
+use tutti_node_contract::{drive, prepared};
 use tutti_nodes::{PhaserConfig, PhaserControls, PhaserNode, Stages, Stagger, SweepRange};
 use tutti_units::{Amplitude, Bipolar, Feedback, Hz, SampleRate, Samples};
 

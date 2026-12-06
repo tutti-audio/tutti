@@ -28,7 +28,7 @@
 //! # Widths are read when a node is added
 //!
 //! `pipe`, `pipe_input`, `pipe_output` and `chain` fan out over a node's port
-//! counts, which the builder reads from [`Node::shape`](crate::Node::shape) at
+//! counts, which the builder reads from [`Node::shape`](tutti_graph_node::Node::shape) at
 //! [`add`](GraphBuilder::add), before the node is prepared. A node whose
 //! port count depends on its [`Prepare`] would need wiring by
 //! [`connect`](GraphBuilder::connect) instead (none does today).
@@ -45,9 +45,9 @@
 //! block) is found by [`build`](GraphBuilder::build) and returned as the
 //! editor's own [`CommitError`].
 
-use crate::NodeKey;
 use crate::{Edge, FeedbackFrom, InputPort, NodeSpec, OutputPort, PortSource};
 use tutti_buffers::{ChannelLayout, ChannelSet};
+use tutti_graph_node::{IntoNode, NodeKey, NodeParts, Prepare, Shape, TransportPosition};
 use tutti_units::{Frame, Mix, Samples};
 
 use crate::edit::editor::{CommitError, Editor};
@@ -56,9 +56,6 @@ use crate::model::mode::NodeMix;
 use crate::model::param_cells::ParamIn;
 use crate::model::spec::{EventEdge, EventInputPort, EventOutputPort, GraphSpec};
 use crate::model::values::GraphValues;
-use crate::node::shape::Shape;
-use crate::node::time::TransportPosition;
-use crate::node::{IntoNode, NodeParts, Prepare};
 use tutti_buffers::{Float, Planes, PlanesMut};
 
 /// One unit waiting for [`GraphBuilder::build`], with its fork source, so a
@@ -83,7 +80,7 @@ struct Pending<F: Float> {
 ///
 /// Nodes get [`NodeKey`]s in the order they are added, from 0. The fan-out
 /// calls (`pipe`, `pipe_input`, `pipe_output`, `chain`) read a node's widths
-/// from [`Node::shape`](crate::Node::shape) when it is added, before it is
+/// from [`Node::shape`](tutti_graph_node::Node::shape) when it is added, before it is
 /// prepared; latency and tail are rewritten from the prepared shape when the
 /// editor is built.
 ///
@@ -105,10 +102,11 @@ struct Pending<F: Float> {
 ///
 /// ```
 /// use tutti_buffers::MaxBlock;
-/// use tutti_graph::{ForkByClone, GraphBuilder, Prepare};
+/// use tutti_graph_node::{ForkByClone, Prepare};
+/// use tutti_graph::GraphBuilder;
 /// use tutti_units::{SampleRate, Samples};
 /// use tutti_buffers::ChannelLayout;
-/// # use tutti_graph::{Cx, Io, Node, Shape, Status};
+/// # use tutti_graph_node::{Cx, Io, Node, Shape, Status};
 /// # #[derive(Clone)]
 /// # struct Dc(f32);
 /// # impl Node for Dc {
@@ -141,10 +139,11 @@ struct Pending<F: Float> {
 /// ```
 /// # use tutti_buffers::Planes;
 /// use tutti_buffers::MaxBlock;
-/// use tutti_graph::{ForkByClone, GraphBuilder, Prepare};
+/// use tutti_graph_node::{ForkByClone, Prepare};
+/// use tutti_graph::GraphBuilder;
 /// use tutti_units::{SampleRate, Samples};
 /// use tutti_buffers::ChannelLayout;
-/// # use tutti_graph::{Cx, Io, Node, Shape, Status};
+/// # use tutti_graph_node::{Cx, Io, Node, Shape, Status};
 /// # #[derive(Clone)]
 /// # struct Gain(f32);
 /// # impl Node for Gain {
@@ -699,10 +698,11 @@ type TransportFn = Box<dyn FnMut(Frame) -> TransportPosition + Send>;
 /// ```
 /// # use tutti_buffers::Planes;
 /// use tutti_buffers::MaxBlock;
-/// use tutti_graph::{ForkByClone, GraphBuilder, Prepare, TransportPosition};
+/// use tutti_graph_node::{ForkByClone, Prepare, TransportPosition};
+/// use tutti_graph::GraphBuilder;
 /// use tutti_units::{Beat, Bpm, SampleRate, Samples};
 /// use tutti_buffers::ChannelLayout;
-/// # use tutti_graph::{Cx, Io, Node, Shape, Status};
+/// # use tutti_graph_node::{Cx, Io, Node, Shape, Status};
 /// # #[derive(Clone)]
 /// # struct Gain(f32);
 /// # impl Node for Gain {
@@ -776,15 +776,16 @@ impl<F: Float> Renderer<F> {
     /// inputs and its audio outputs feed the main outputs, channel for channel. Returns the
     /// renderer, the node's key and its controls. For tests, benches and examples that drive a
     /// single node the way a graph runs it, prepared, in blocks, through an executor, rather
-    /// than by calling [`Node::process`](crate::Node::process) by hand.
+    /// than by calling [`Node::process`](tutti_graph_node::Node::process) by hand.
     ///
     /// Allocates, as the rest of the renderer does. Not for an audio callback.
     ///
     /// ```
     /// # use tutti_buffers::Planes;
     /// use tutti_buffers::MaxBlock;
-    /// use tutti_graph::{ForkByClone, Prepare, Renderer};
-    /// # use tutti_graph::{Cx, Io, Node, Shape, Status};
+    /// use tutti_graph_node::{ForkByClone, Prepare};
+    /// use tutti_graph::Renderer;
+    /// # use tutti_graph_node::{Cx, Io, Node, Shape, Status};
     /// # use tutti_units::{SampleRate, Samples};
     /// # use tutti_buffers::ChannelLayout;
     /// # #[derive(Clone)]

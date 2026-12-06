@@ -5,7 +5,7 @@
 #![allow(dead_code)]
 
 use tutti_buffers::ChannelLayout;
-use tutti_graph::{Cx, Event, Io, Node, OutEvents, Params, Prepare, Shape, Status};
+use tutti_graph_node::{Cx, Event, Io, Node, OutEvents, Params, Prepare, Shape, Status};
 use tutti_modulation::{Law, Lfo};
 use tutti_session::{
     Declarations, Graph, MainOutput, Mention, ModulatorDecl, NodeDecl, RangeDecl, Session,
@@ -391,8 +391,8 @@ impl From<SpreadConfig> for Spread {
 impl Node for Spread {
     fn shape(&self) -> Shape {
         Shape::buses(
-            tutti_graph::Buses::unassigned(ChannelLayout::MONO),
-            tutti_graph::Buses::unassigned(ChannelLayout::STEREO),
+            tutti_graph_node::Buses::unassigned(ChannelLayout::MONO),
+            tutti_graph_node::Buses::unassigned(ChannelLayout::STEREO),
         )
     }
     fn prepare(&mut self, _: &Prepare) {}

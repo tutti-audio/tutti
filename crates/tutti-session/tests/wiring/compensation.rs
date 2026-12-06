@@ -5,7 +5,7 @@
 //! node shrinks them) are pinned in `session::wiring_tests`.
 
 use tutti_buffers::ChannelLayout;
-use tutti_graph::ForkByClone;
+use tutti_graph_node::ForkByClone;
 use tutti_nodes::testing::Const;
 use tutti_session::{MainOutput, Mention, NodeDecl, Session, WireStart as _};
 use tutti_units::{SampleRate, Samples};

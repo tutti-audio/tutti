@@ -12,7 +12,7 @@
 //! next block of the same run, and whether the run was stopped, which is how
 //! it tells a start from a seek or a loop wrap.
 
-use tutti_graph::{Due, Env, Offset};
+use tutti_graph_node::{Due, Env, Offset};
 use tutti_music::{FRAME_TOLERANCE, first_frame_at_or_after};
 use tutti_units::{At, Beat, FramesPerBeat, Samples};
 

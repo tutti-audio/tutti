@@ -17,7 +17,9 @@ use std::sync::atomic::Ordering::{Acquire, Relaxed};
 
 use atomic_float::AtomicF64;
 use tutti_buffers::Float;
-use tutti_graph::{DeclaredUnit, ErasedSetting, Initials, Io, MAX_PARAM_PORTS, ParamSetBuilder};
+use tutti_graph_node::{
+    DeclaredUnit, ErasedSetting, Initials, Io, MAX_PARAM_PORTS, ParamSetBuilder,
+};
 use tutti_units::UnitAddr;
 
 use crate::kernel::MAX_SIGNALS;
@@ -71,7 +73,7 @@ pub(crate) fn values_over<S: ControlSet>(
     Some(own.assemble(&raw))
 }
 
-/// Writes the [`NodeConfig`](tutti_graph::NodeConfig) of a kernel node's config, and
+/// Writes the [`NodeConfig`](tutti_graph_node::NodeConfig) of a kernel node's config, and
 /// the config's `kernel_set`, the one place its [`ControlSet`] is made (the node's
 /// `From` calls it too).
 ///
@@ -87,14 +89,14 @@ pub(crate) fn values_over<S: ControlSet>(
 /// starts at are `expr` (also its `kernel_controls`) and `same_structure` is equality.
 macro_rules! kernel_config {
     (@has $config:ty, $set:ty) => {
-        impl<const P: u16> tutti_graph::HasParam<P> for $config
+        impl<const P: u16> tutti_graph_node::HasParam<P> for $config
         where
             $set: $crate::params::HasControl<P>,
         {
             type Unit = <$set as $crate::params::HasControl<P>>::Unit;
         }
 
-        impl<const P: u16> tutti_graph::HasParams<P> for $config where
+        impl<const P: u16> tutti_graph_node::HasParams<P> for $config where
             $set: $crate::params::HasControls<P>
         {
         }
@@ -113,12 +115,12 @@ macro_rules! kernel_config {
 
         kernel_config!(@has $config, $set);
 
-        impl<F> tutti_graph::NodeConfig<F> for $config
+        impl<F> tutti_graph_node::NodeConfig<F> for $config
         $(where $($bounds)+)?
         {
             type Node = $node;
 
-            fn build(&self, _: &tutti_graph::HostValues) -> $node {
+            fn build(&self, _: &tutti_graph_node::HostValues) -> $node {
                 <$node>::from(self.clone())
             }
 
@@ -133,7 +135,7 @@ macro_rules! kernel_config {
                 }
             }
 
-            fn initials(&self) -> tutti_graph::Initials {
+            fn initials(&self) -> tutti_graph_node::Initials {
                 $crate::params::kernel_initials(&self.kernel_set(), &self.$field)
             }
         }
@@ -156,12 +158,12 @@ macro_rules! kernel_config {
 
         kernel_config!(@has $config, $set);
 
-        impl<F> tutti_graph::NodeConfig<F> for $config
+        impl<F> tutti_graph_node::NodeConfig<F> for $config
         $(where $($bounds)+)?
         {
             type Node = $node;
 
-            fn build(&self, _: &tutti_graph::HostValues) -> $node {
+            fn build(&self, _: &tutti_graph_node::HostValues) -> $node {
                 <$node>::from(self.clone())
             }
 
@@ -169,7 +171,7 @@ macro_rules! kernel_config {
                 self == other
             }
 
-            fn initials(&self) -> tutti_graph::Initials {
+            fn initials(&self) -> tutti_graph_node::Initials {
                 $crate::params::kernel_initials(&self.kernel_set(), &self.kernel_controls())
             }
         }
@@ -216,7 +218,7 @@ pub trait ControlSet: Clone + core::fmt::Debug + Send + 'static {
     /// The cells of the settings the set holds, each under its kind: what a session's key
     /// sets and reads. Allocates; called on the control side when the node's parts are built.
     /// None by default; a set that holds one also implements
-    /// [`HasSetting`](tutti_graph::HasSetting) for its kind.
+    /// [`HasSetting`](tutti_graph_node::HasSetting) for its kind.
     fn settings(&self) -> Vec<ErasedSetting> {
         Vec::new()
     }
@@ -253,11 +255,11 @@ impl ControlSet for NoControls {
 #[derive(Clone, Copy, Debug, PartialEq, Hash, Eq)]
 pub enum ControlRead {
     /// The graph ramps a moved cell on its port
-    /// ([`ParamInput::Smoothing`](tutti_graph::ParamInput::Smoothing)), and the reader
+    /// ([`ParamInput::Smoothing`](tutti_graph_node::ParamInput::Smoothing)), and the reader
     /// takes the port's value at the solve frame whenever the port delivers frames.
     Ramp,
     /// As [`Ramp`](Self::Ramp), but the graph lands a moved cell whole
-    /// ([`ParamPorts::whole`](tutti_graph::ParamPorts::whole)): a control whose ramp is the
+    /// ([`ParamPorts::whole`](tutti_graph_node::ParamPorts::whole)): a control whose ramp is the
     /// kernel's own (a detector's, a makeup's) is not ramped twice.
     Whole,
     /// Read **per frame** by the kernel, from its port, into a
@@ -290,7 +292,7 @@ pub struct Control {
 
 /// What a control does to the kernel's ring-out ([`Control::ring`]): whether
 /// [`tail_of`](crate::Kernel::tail_of) reads it and, if so, where it is longest. A control
-/// counts as driven for every block its port delivers [driven frames](tutti_graph::ParamInput::is_driven): through a connect or disconnect
+/// counts as driven for every block its port delivers [driven frames](tutti_graph_node::ParamInput::is_driven): through a connect or disconnect
 /// declick, and from its source's first event on; a source that has not spoken leaves the port
 /// on its base. A driven port may take any value later, so the node reports the most the
 /// kernel rings over the driven controls' whole range, the others as their cells set them
@@ -392,10 +394,10 @@ impl Control {
 /// [`UnitAddr`] at index 0), in the unit `Unit`: what
 /// `control_set!` writes from the kernel's own `Controls` fields, and what
 /// the typed key of a [`KernelNode`](crate::KernelNode) reads
-/// ([`HasParam`](tutti_graph::HasParam)).
+/// ([`HasParam`](tutti_graph_node::HasParam)).
 pub trait HasControl<const P: u16> {
     /// The unit the control's value is in.
-    type Unit: tutti_graph::ParamValue;
+    type Unit: tutti_graph_node::ParamValue;
 }
 
 /// That a [`ControlSet`] has several controls of the kind `P`, numbered from 0.
@@ -456,9 +458,9 @@ macro_rules! control_set {
                 &ALL[..control_set!(@live ALL, $($live)+)]
             }
 
-            fn units(&self) -> &'static [tutti_graph::DeclaredUnit] {
-                const ALL: &[tutti_graph::DeclaredUnit] =
-                    &[$(tutti_graph::DeclaredUnit::of::<$unit>()),+];
+            fn units(&self) -> &'static [tutti_graph_node::DeclaredUnit] {
+                const ALL: &[tutti_graph_node::DeclaredUnit] =
+                    &[$(tutti_graph_node::DeclaredUnit::of::<$unit>()),+];
                 &ALL[..self.addrs().len()]
             }
 
@@ -475,7 +477,7 @@ macro_rules! control_set {
 
             fn flatten(&self, c: &$controls, out: &mut [f64]) {
                 let all = [$(
-                    <$unit as tutti_graph::ParamValue>::to_cell(
+                    <$unit as tutti_graph_node::ParamValue>::to_cell(
                         control_set!(@read c . $f $(. $g)* $([$pi])? $(via $ranged)?)
                     )
                 ),+];
@@ -504,9 +506,9 @@ macro_rules! control_set {
     };
     (@read $c:ident . $f:ident $(. $g:ident)* $([$pi:literal])?) => { $c.$f $(. $g)* $([$pi])? };
     (@write $unit:ty, $x:ident, via $ranged:ty) => {
-        <$ranged>::held(<$unit as tutti_graph::ParamValue>::from_cell($x))
+        <$ranged>::held(<$unit as tutti_graph_node::ParamValue>::from_cell($x))
     };
-    (@write $unit:ty, $x:ident) => { <$unit as tutti_graph::ParamValue>::from_cell($x) };
+    (@write $unit:ty, $x:ident) => { <$unit as tutti_graph_node::ParamValue>::from_cell($x) };
     (@addr $kind:ident) => { tutti_units::UnitAddr::first(tutti_units::UnitParam::$kind) };
     (@addr $kind:ident [$ix:tt]) => {
         tutti_units::UnitAddr::new(tutti_units::UnitParam::$kind, $ix)
@@ -631,7 +633,7 @@ impl<S: ControlSet> Params<S> {
             })
     }
 
-    /// The ports the graph does not smooth, as a [`ParamPorts::whole`](tutti_graph::ParamPorts::whole) mask:
+    /// The ports the graph does not smooth, as a [`ParamPorts::whole`](tutti_graph_node::ParamPorts::whole) mask:
     /// bit `k` for a control that lands [whole](ControlRead::Whole) or is
     /// [fast](ControlRead::Fast).
     pub(crate) fn whole_mask(&self) -> u32 {
@@ -642,7 +644,7 @@ impl<S: ControlSet> Params<S> {
             .fold(0, |mask, (k, _)| mask | 1 << k)
     }
 
-    /// The base of the `k`th address ([`Node::param_base`](tutti_graph::Node::param_base)): its cell's value.
+    /// The base of the `k`th address ([`Node::param_base`](tutti_graph_node::Node::param_base)): its cell's value.
     pub(crate) fn base(&self, k: usize) -> Option<f64> {
         self.cells.get(k).map(|c| c.load(Acquire))
     }
@@ -675,7 +677,7 @@ impl<S: ControlSet> Params<S> {
     }
 
     /// The first corner at or after block offset `from` among the ports that drive a
-    /// slow control ([`ParamInput::corners`](tutti_graph::ParamInput::corners): where
+    /// slow control ([`ParamInput::corners`](tutti_graph_node::ParamInput::corners): where
     /// the trajectory a port delivers changes piece), if any. A fast control is read
     /// every frame and needs none.
     pub(crate) fn corner_from<G: Float>(&self, io: &Io<'_, G>, from: usize) -> Option<usize> {

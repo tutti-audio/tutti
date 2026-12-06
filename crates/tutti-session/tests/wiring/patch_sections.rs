@@ -62,7 +62,7 @@ fn nothing() -> Vec<NodeDecl<&'static str, SrcConfig>> {
     Vec::new()
 }
 
-fn node(s: &Session, key: &'static str) -> tutti_graph::NodeKey {
+fn node(s: &Session, key: &'static str) -> tutti_graph_node::NodeKey {
     s.key::<SrcConfig>(&key).unwrap().erase()
 }
 

@@ -24,7 +24,6 @@ use tutti_buffers::MaxBlock;
 
 use tutti_buffers::FoldError;
 use tutti_buffers::{ChannelLayout, ChannelTopology};
-use tutti_graph::contract;
 use tutti_sampler::testing::{MockTransport, wait_for_open};
 use tutti_sampler::{
     AdoptError, DiskStreamer, DiskStreamerConfig, DiskVoice, GUARD_FRAMES, Loop, Manual, OpenError,
@@ -151,7 +150,7 @@ fn voice_of(reader: StreamReader<f32>) -> DiskVoice<f32> {
 /// The last block of a few rendered from `voice`, planar: the ring is full and
 /// the start-up is over.
 fn settled_block(voice: DiskVoice<f32>) -> Vec<Vec<f32>> {
-    let mut voice = contract::prepared(voice, SampleRate::of(SR), BLOCK);
+    let mut voice = tutti_node_contract::prepared(voice, SampleRate::of(SR), BLOCK);
     let clock = MockTransport::rolling(Beat::new(0.0), Bpm::of(120.0));
     let mut last = Vec::new();
     for _ in 0..8 {
@@ -277,7 +276,7 @@ fn a_stereo_file_is_unchanged() {
 /// live voice does.
 #[test]
 fn a_fork_places_the_file_as_the_live_voice_does() {
-    use tutti_graph::{IntoNode, Prepare, RenderMode};
+    use tutti_graph_node::{IntoNode, Prepare, RenderMode};
     use tutti_units::Samples;
     let (_dir, _streamer, reader) = stream(8, WAV_7_1);
     let voice = voice_of(reader);
@@ -290,12 +289,19 @@ fn a_fork_places_the_file_as_the_live_voice_does() {
         .expect("forks");
     let mut node = forked.node;
     let prepare = Prepare::new(SampleRate::of(SR), MaxBlock::of(Samples::new(BLOCK)))
-        .with_render_mode(tutti_graph::RenderMode::Offline);
+        .with_render_mode(tutti_graph_node::RenderMode::Offline);
     node.prepare(&prepare);
     let clock = MockTransport::rolling(Beat::new(0.0), Bpm::of(120.0));
     let env = clock.env(BLOCK, SampleRate::of(SR));
-    let out =
-        contract::drive_input_in(&mut *node, &prepare, &env, Planes::default(), &[], &[]).audio;
+    let out = tutti_node_contract::drive_input_in(
+        &mut *node,
+        &prepare,
+        &env,
+        Planes::default(),
+        &[],
+        &[],
+    )
+    .audio;
     // Engine order: FL FR FC LFE SL SR BL BR from the file's FL FR FC LFE BL BR SL SR.
     let want: Vec<f32> = [0, 1, 2, 3, 6, 7, 4, 5].map(value).to_vec();
     assert_channels(&out, &want, "the fork of a 7.1 in WAV order");
@@ -458,13 +464,19 @@ fn a_file_wider_than_a_frame_folds_into_it() {
 }
 
 /// `n` blocks of `node` from a transport rolling from beat 0, planar.
-fn render(node: &mut dyn tutti_graph::Node, clock: &MockTransport, n: usize) -> Vec<Vec<f32>> {
+fn render(node: &mut dyn tutti_graph_node::Node, clock: &MockTransport, n: usize) -> Vec<Vec<f32>> {
     let mut out: Vec<Vec<f32>> = Vec::new();
     for _ in 0..n {
         let env = clock.env(BLOCK, SampleRate::of(SR));
-        let b =
-            contract::drive_input_in(node, &offline_prepare(), &env, Planes::default(), &[], &[])
-                .audio;
+        let b = tutti_node_contract::drive_input_in(
+            node,
+            &offline_prepare(),
+            &env,
+            Planes::default(),
+            &[],
+            &[],
+        )
+        .audio;
         if out.is_empty() {
             out = vec![Vec::new(); b.len()];
         }
@@ -477,8 +489,8 @@ fn render(node: &mut dyn tutti_graph::Node, clock: &MockTransport, n: usize) -> 
 }
 
 /// Fork `voice` as an export does, not yet prepared.
-fn fork_unprepared(voice: &DiskVoice<f32>) -> Box<dyn tutti_graph::Node> {
-    use tutti_graph::{IntoNode, RenderMode};
+fn fork_unprepared(voice: &DiskVoice<f32>) -> Box<dyn tutti_graph_node::Node> {
+    use tutti_graph_node::{IntoNode, RenderMode};
     voice
         .clone()
         .into_parts()
@@ -491,16 +503,16 @@ fn fork_unprepared(voice: &DiskVoice<f32>) -> Box<dyn tutti_graph::Node> {
 
 /// What an export prepares a fork under: offline, so the fork reads its file
 /// itself and `process` may allocate.
-fn offline_prepare() -> tutti_graph::Prepare {
-    tutti_graph::Prepare::new(
+fn offline_prepare() -> tutti_graph_node::Prepare {
+    tutti_graph_node::Prepare::new(
         SampleRate::of(SR),
         tutti_buffers::MaxBlock::of(tutti_units::Samples::new(BLOCK)),
     )
-    .with_render_mode(tutti_graph::RenderMode::Offline)
+    .with_render_mode(tutti_graph_node::RenderMode::Offline)
 }
 
 /// [`fork_unprepared`], prepared.
-fn fork(voice: &DiskVoice<f32>) -> Box<dyn tutti_graph::Node> {
+fn fork(voice: &DiskVoice<f32>) -> Box<dyn tutti_graph_node::Node> {
     let mut node = fork_unprepared(voice);
     node.prepare(&offline_prepare());
     node
@@ -508,7 +520,7 @@ fn fork(voice: &DiskVoice<f32>) -> Box<dyn tutti_graph::Node> {
 
 /// Channel `c` of `direct`'s last block, all channels, as owned lanes
 /// (allocating: call it outside a guard).
-fn lanes<N: tutti_graph::Node>(direct: &contract::Direct<N>) -> Vec<Vec<f32>> {
+fn lanes<N: tutti_graph_node::Node>(direct: &tutti_node_contract::Direct<N>) -> Vec<Vec<f32>> {
     (0..8)
         .map(|c| direct.output().plane(c).samples().to_vec())
         .collect()
@@ -634,7 +646,7 @@ fn a_loop_edit_and_wrap_on_a_placed_stream_allocate_nothing() {
     for f in fixtures() {
         let (_dir, mut rig, reader) = stream_fixture(&f);
         let voice = voice_of(reader);
-        let mut direct = contract::Direct::new(voice, SampleRate::of(SR), BLOCK);
+        let mut direct = tutti_node_contract::Direct::new(voice, SampleRate::of(SR), BLOCK);
         let clock = MockTransport::rolling(Beat::new(0.0), Bpm::of(120.0));
         for b in 0..90 {
             if b == 2 {
@@ -690,7 +702,7 @@ fn a_wide_file_at_its_own_width_is_allocation_free() {
                 assert!(rig.streamer.step_until_idle(1_000) < 1_000);
             }
             let voice = voice_of(reader);
-            let mut direct = contract::Direct::new(voice, SampleRate::of(SR), BLOCK);
+            let mut direct = tutti_node_contract::Direct::new(voice, SampleRate::of(SR), BLOCK);
             let clock = MockTransport::rolling(Beat::new(0.0), Bpm::of(120.0));
             direct.block_in(&clock.env(BLOCK, SampleRate::of(SR)));
             clock.advance(BLOCK as i64, SampleRate::of(SR));

@@ -715,18 +715,18 @@ impl std::fmt::Debug for BoundPlugin {
     }
 }
 
-impl tutti_graph::IntoNode for BoundPlugin {
+impl tutti_graph_node::IntoNode for BoundPlugin {
     type Controls = Option<tutti_plugin_host::PluginControls>;
 
-    fn into_node(self) -> (Box<dyn tutti_graph::Node>, Self::Controls) {
-        let tutti_graph::NodeParts { node, controls, .. } = self.into_parts();
+    fn into_node(self) -> (Box<dyn tutti_graph_node::Node>, Self::Controls) {
+        let tutti_graph_node::NodeParts { node, controls, .. } = self.into_parts();
         (node, controls)
     }
 
-    fn into_parts(self) -> tutti_graph::NodeParts<Self::Controls> {
+    fn into_parts(self) -> tutti_graph_node::NodeParts<Self::Controls> {
         match self.bound {
             BoundPlaced::Served(c) => {
-                let tutti_graph::NodeParts {
+                let tutti_graph_node::NodeParts {
                     node,
                     controls,
                     fork,
@@ -736,8 +736,8 @@ impl tutti_graph::IntoNode for BoundPlugin {
                     published,
                     adopted,
                     settings,
-                } = tutti_graph::IntoNode::into_parts(*c);
-                tutti_graph::NodeParts {
+                } = tutti_graph_node::IntoNode::into_parts(*c);
+                tutti_graph_node::NodeParts {
                     node,
                     controls: Some(controls),
                     fork,
@@ -752,12 +752,12 @@ impl tutti_graph::IntoNode for BoundPlugin {
             // The controls are the client's, shared with this node's cells: the
             // session keeps the ones it has.
             BoundPlaced::ServedNode(node, fork) => {
-                tutti_graph::NodeParts::new(node, None, Some(fork), None)
+                tutti_graph_node::NodeParts::new(node, None, Some(fork), None)
             }
             // An in-process node has no `PluginControls` (its meter is reached
             // through `Plugin::node_controls`, taken before binding).
             BoundPlaced::InProcess(node) => {
-                let tutti_graph::NodeParts {
+                let tutti_graph_node::NodeParts {
                     node,
                     fork,
                     params,
@@ -768,7 +768,7 @@ impl tutti_graph::IntoNode for BoundPlugin {
                     settings,
                     controls: _,
                 } = node.into_parts();
-                tutti_graph::NodeParts {
+                tutti_graph_node::NodeParts {
                     node,
                     controls: None,
                     fork,

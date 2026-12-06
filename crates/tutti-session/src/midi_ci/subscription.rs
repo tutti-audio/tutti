@@ -2,7 +2,7 @@
 //! the record the session keeps current under it.
 
 use std::sync::{Arc, Weak};
-use tutti_graph::NodeKey;
+use tutti_graph_node::NodeKey;
 
 use tutti_midi_ci::{PeData, PeResource, SubscribeId};
 use tutti_midi_hardware::{PeerId, PropertyAsk, PropertyCall, PropertyPeer};

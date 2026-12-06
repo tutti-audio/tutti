@@ -12,9 +12,9 @@ use super::{Executor, Suspension, place, place_all};
 use crate::compile::carry::Carry;
 use crate::compile::ids::{Generation, PlanUnitId, TableSlice};
 use crate::compile::plan::{EventDelayKey, Placement, Plan, UnitIdx};
-use crate::event::types::Event;
 use crate::exec::rings::EventFifo;
 use crate::model::gain::SumLane;
+use tutti_graph_node::Event;
 
 impl<F: Float> Executor<F> {
     /// Applies every queued commit, in the order the editor sent them, and
@@ -31,7 +31,7 @@ impl<F: Float> Executor<F> {
     ///
     /// # Panics
     ///
-    /// If a plan was compiled for a different [`Prepare`](crate::Prepare) than this
+    /// If a plan was compiled for a different [`Prepare`](tutti_graph_node::Prepare) than this
     /// executor's (only possible through
     /// [`Editor::package`](crate::Editor::package)).
     pub fn apply_pending(&mut self) {
@@ -171,8 +171,10 @@ impl<F: Float> Executor<F> {
             let node = self.store.get(old.idx.0 as usize).and_then(Option::as_ref);
             if let (Some(capacity), Some(u)) = (inst.chase, node) {
                 let from = departed.chase_events.len();
-                let mut out =
-                    crate::node::Chase::new(&mut departed.chase_events, capacity.get() as usize);
+                let mut out = tutti_graph_node::Chase::new(
+                    &mut departed.chase_events,
+                    capacity.get() as usize,
+                );
                 u.node.chase(&mut out);
                 let refused = out.refused();
                 if running {
@@ -679,7 +681,7 @@ impl<F: Float> Executor<F> {
                 .iter()
                 .map(|e| e.offset)
                 .max()
-                .unwrap_or(crate::node::time::Offset::ZERO);
+                .unwrap_or(tutti_graph_node::Offset::ZERO);
             for e in closes {
                 e.offset = end;
             }

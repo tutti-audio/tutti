@@ -38,6 +38,7 @@ tutti-dsp = { version = "0.0.1", path = "../tutti-dsp", default-features = false
 
 # The node contract every node here implements.
 tutti-graph = { version = "0.0.1", path = "../tutti-graph" }
+tutti-graph-node = { version = "0.0.1", path = "../tutti-graph-node" }
 
 # Trajectory primitives consumed by `AutomationLaneNode` + `Recorder`, re-exported via
 # `tutti_nodes::automation`.
@@ -58,7 +59,8 @@ approx = "0.5"
 assert_no_alloc = { version = "1", default-features = false }
 criterion.workspace = true
 wide = { version = "1.6", default-features = false }
-tutti-graph = { path = "../tutti-graph", features = ["contract", "testing"] }
+tutti-graph = { path = "../tutti-graph", features = ["testing"] }
+tutti-node-contract = { path = "../../testing/tutti-node-contract" }
 tutti-engine = { path = "../tutti-engine" }
 tutti-timeline = { path = "../tutti-timeline" }
 # `Instant`, the one clock type.

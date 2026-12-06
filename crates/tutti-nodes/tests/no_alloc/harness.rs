@@ -3,8 +3,8 @@
 
 use std::cell::Cell;
 use tutti_buffers::{ChannelLayout, ChannelTopology, Planes, PlanesMut};
-use tutti_graph::contract::{BlockRig, Direct};
-use tutti_graph::{IntoNode, Node};
+use tutti_graph_node::{IntoNode, Node};
+use tutti_node_contract::{BlockRig, Direct};
 use tutti_units::SampleRate;
 
 thread_local! {

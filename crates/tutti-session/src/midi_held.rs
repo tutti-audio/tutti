@@ -37,7 +37,7 @@ impl HeldReader {
     /// **After a loss the set may be wrong**: a lost Note Off leaves its key
     /// down, a lost Note On leaves it up. A non-note-off is refused once the
     /// tap's capacity is held and a Note Off is kept up to
-    /// [`note_off_room`](tutti_graph::note_off_room) of it, so a burst that
+    /// [`note_off_room`](tutti_graph_node::note_off_room) of it, so a burst that
     /// overflows loses starts before it loses ends. The count is
     /// [`Losses::lost`]; a reading with none is exact.
     pub fn update(&mut self) -> (&Held, Losses) {

@@ -14,7 +14,7 @@ use std::num::NonZeroUsize;
 use support::{BLOCK, Hand};
 use tutti_fixtures::midi;
 use tutti_fixtures::signal::peak;
-use tutti_graph::Node;
+use tutti_graph_node::Node;
 use tutti_midi_protocol::PitchBendSensitivity;
 use tutti_polysynth::{Adsr, OscillatorType, PolySynth, SynthConfig, VoiceMode};
 use tutti_ump::{CCNumber, ControlValue, MidiChannel, NoteVelocity, RegisteredData, Rpn, Ump};

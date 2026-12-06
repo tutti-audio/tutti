@@ -12,8 +12,8 @@
 use std::sync::Arc;
 
 use tutti_fixtures::midi;
-use tutti_graph::EventKind;
-use tutti_graph::contract::{Detect, Excite, Row};
+use tutti_graph_node::EventKind;
+use tutti_node_contract::{Detect, Excite, Row};
 use tutti_sf2::SoundFont;
 use tutti_soundfont::{SoundFontConfig, SoundFontUnit};
 use tutti_ump::MidiChannel;
@@ -62,4 +62,4 @@ fn soundfont_row() -> Row {
     .onset_release_is_silent(Samples::new(DELAY_STAGE))
 }
 
-tutti_graph::contract_tests!(event soundfont => soundfont_row());
+tutti_node_contract::contract_tests!(event soundfont => soundfont_row());

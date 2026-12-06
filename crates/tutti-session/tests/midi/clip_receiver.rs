@@ -6,7 +6,7 @@ use crate::common::{
     Seen, Tap, blocks, headed_clip, offline, play, program, tap, tap_key, taps, tick, volume,
 };
 use std::sync::Arc;
-use tutti_graph::{ForkByClone, NodeKey};
+use tutti_graph_node::{ForkByClone, NodeKey};
 use tutti_midi_runtime::{MidiClipConfig, MidiClipNode};
 use tutti_music::MeterMap;
 use tutti_session::{

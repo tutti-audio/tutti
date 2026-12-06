@@ -1,13 +1,13 @@
 //! The device edge's conversion, run through the driver's own render functions:
 //! every device format is the rule in `Sample`.
 
-use tutti_graph::testing::WireDeclared;
+use tutti_graph::{Editor, OutputPort, PortSource, testing::WireDeclared};
 
 use super::*;
 use std::sync::Arc;
 use tutti_buffers::{ChannelLayout, MaxBlock};
 use tutti_engine::{AudioCallbackState, Engine, MAX_FRAMES};
-use tutti_graph::{Editor, NodeKey, OutputPort, PortSource, Prepare};
+use tutti_graph_node::{NodeKey, Prepare};
 use tutti_nodes::testing::Const;
 use tutti_timeline::Transport;
 use tutti_units::Samples;

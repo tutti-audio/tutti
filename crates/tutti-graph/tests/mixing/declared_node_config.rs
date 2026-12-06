@@ -7,7 +7,7 @@
 use std::sync::{Arc, OnceLock};
 
 use tutti_buffers::ChannelLayout;
-use tutti_graph::{
+use tutti_graph_node::{
     Cx, HostValues, IntoNode, Io, Node, NodeConfig, Prepare, Shape, Shared, Status, declare_params,
 };
 use tutti_rt::{AtomicWord, Publisher};

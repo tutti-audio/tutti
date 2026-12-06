@@ -6,14 +6,13 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
-use tutti_graph::UmpAt;
+use tutti_graph_node::{Offset, UmpAt};
 use tutti_ump::ControlValue;
 
 use crate::support;
 
 use support::Hand;
 use tutti_fixtures::midi;
-use tutti_graph::Offset;
 
 use tutti_sf2::{Bank, SoundFont};
 use tutti_soundfont::{SoundFontConfig, SoundFontUnit};
@@ -355,9 +354,9 @@ fn a_same_rate_reprepare_mid_stream_does_not_disturb_rendering() {
     ));
     let mut got = render_process_blocks(&mut interrupted, BLOCK, BLOCKS / 2, &[note()]);
     // A re-prepare at the unit's own rate, between blocks.
-    tutti_graph::Node::prepare(
+    tutti_graph_node::Node::prepare(
         &mut *interrupted,
-        &tutti_graph::Prepare::new(
+        &tutti_graph_node::Prepare::new(
             tutti_units::SampleRate::SR_44K1,
             tutti_buffers::MaxBlock::of(tutti_units::Samples::new(128)),
         ),
@@ -562,7 +561,7 @@ fn test_reset_silences_all_notes() {
     assert!(rms_playing > 0.001);
 
     // Reset
-    tutti_graph::Node::reset(&mut *unit);
+    tutti_graph_node::Node::reset(&mut *unit);
 
     // Wait for any release to complete
     let _ = render_samples(&mut unit, 20000);

@@ -5,7 +5,8 @@
 use std::time::Duration;
 
 use tutti_buffers::ChannelLayout;
-use tutti_graph::{Fade, ForkByClone};
+use tutti_graph::Fade;
+use tutti_graph_node::ForkByClone;
 use tutti_modulation::Macro;
 use tutti_nodes::testing::{Const, Through};
 use tutti_platform::Instant;
@@ -137,7 +138,7 @@ fn the_unresolved_warning_fires_after_four_seconds_not_n_updates() {
 mod parts {
 
     use tutti_buffers::ChannelLayout;
-    use tutti_graph::{
+    use tutti_graph_node::{
         Cx, ForkByClone, HostValues, Initials, InstrumentNode, IntoNode, Io, Node, NodeConfig,
         NodeParts, Prepare, Shape, Status,
     };

@@ -4,15 +4,13 @@
 use super::node_op::Flags;
 use crate::compile::ids::{AudioSlotId, EventSlotId};
 use crate::compile::plan::{EMPTY_SLOT, GainPortOp, InputBound, ZERO_SLOT};
-use crate::event::merge::{merge_params, merge_walk};
-use crate::event::types::Event;
 use crate::exec::arena::Role;
+use crate::exec::merge::{merge_params, merge_walk};
 use crate::exec::rings::{AudioRing, EventFifo};
 use crate::exec::slots::{AudioSlots, EventSlot, EventSlots, SlotFlags, borrow_events, event_pair};
 use crate::model::gain::{self, SumLane, Weight};
-use crate::node::MAX_PORTS;
-use crate::node::param_event::ParamEvent;
 use tutti_buffers::Float;
+use tutti_graph_node::{Event, MAX_PORTS, ParamEvent};
 use tutti_units::Samples;
 
 /// [`Op::MainInput`](crate::Op::MainInput).
@@ -73,7 +71,7 @@ pub(crate) fn delay_op<F: Float, A: AudioSlots<F>, Fl: SlotFlags + ?Sized>(
 /// then not borrowed for reading: it is weighted in place (`dst = +0.0 + w *
 /// dst`, which turns a `-0.0` into `+0.0`, as `+0.0 + w * a_0` does) and the
 /// rest are added into it. `declick` is the plan's declick length
-/// ([`Prepare::declick`](crate::Prepare)), which every lane's fade runs over.
+/// ([`Prepare::declick`](tutti_graph_node::Prepare)), which every lane's fade runs over.
 #[inline]
 pub(crate) fn sum_op<F: Float, A: AudioSlots<F>, Fl: SlotFlags + ?Sized, E: EventSlots + ?Sized>(
     arena: &mut A,

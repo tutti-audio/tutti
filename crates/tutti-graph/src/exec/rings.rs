@@ -26,11 +26,9 @@ use tutti_buffers::Float;
 use tutti_rt::CappedVec;
 use tutti_units::{Frame, Samples};
 
-use crate::event::types::Event;
 use crate::exec::held::Held;
 use crate::exec::slots::EventSlot;
-use crate::node::param_event::ParamEvent;
-use crate::node::time::Offset;
+use tutti_graph_node::{Event, Offset, ParamEvent};
 
 /// An audio delay line of fixed length.
 pub(crate) struct AudioRing<F: Float> {
@@ -155,7 +153,7 @@ impl<F: Float> AudioRing<F> {
 /// per port per `max_block` frames (the same `cap` every event slot holds per
 /// block). A delay of `len` frames then holds at most
 /// `cap × (⌈len / max_block⌉ + 2)` events; that is the `limit`, and `cap` is
-/// the port's [`note_off_room`](crate::note_off_room), so the limit holds the
+/// the port's [`note_off_room`](tutti_graph_node::note_off_room), so the limit holds the
 /// note-offs a port takes past its declared capacity. Past the limit an
 /// incoming non-note-off is dropped (and counted); an incoming note-off evicts
 /// the oldest non-note-off instead, and is dropped only when the whole FIFO is
@@ -304,7 +302,11 @@ impl<T: Queued> Lane<T> {
             }
             self.q.pop_front();
             // Inside this block by the loop condition, or overdue: offset 0.
-            out.push(e.at(Offset::raw(due.since(start).map_or(0, |d| d.get() as u32))));
+            let at = due
+                .since(start)
+                .and_then(|d| Offset::new(d, Samples::new(frames)))
+                .unwrap_or(Offset::ZERO);
+            out.push(e.at(at));
         }
     }
 
@@ -512,10 +514,11 @@ impl EventFifo {
                 continue;
             }
             out.push(Event {
-                offset: Offset::raw(
+                offset: Offset::clamped(
                     (t + self.delay)
                         .since(first)
                         .map_or(0, |d| d.get().min(u32::MAX as usize) as u32),
+                    Samples::new(u32::MAX as usize),
                 ),
                 ..e
             });
@@ -567,8 +570,13 @@ impl EventFifo {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::node::param_event::ParamRamp;
+    use tutti_graph_node::ParamRamp;
     use tutti_ump::{Message, MidiChannel, NoteNumber, U7, Ump, Voice1};
+
+    /// The offset `n` frames into a block no test fills.
+    fn at(n: u32) -> Offset {
+        Offset::clamped(n, Samples::new(u32::MAX as usize))
+    }
 
     /// [`EventFifo::push`] of a list of events.
     fn push_events(f: &mut EventFifo, events: &[Event]) -> u32 {
@@ -612,7 +620,7 @@ mod tests {
 
     fn param(offset: u32, target: f64) -> ParamEvent {
         ParamEvent::ramp(
-            Offset::raw(offset),
+            at(offset),
             ParamRamp::by_id(tutti_units::ParamId::new(1), target, Samples::new(0)),
         )
     }
@@ -679,7 +687,7 @@ mod tests {
         let mut out = CappedVec::with_capacity(8);
         run(
             &mut f,
-            &[Event::midi(Offset::raw(2), Ump([7, 0, 0, 0]))],
+            &[Event::midi(at(2), Ump([7, 0, 0, 0]))],
             &mut out,
             8,
         );
@@ -711,7 +719,7 @@ mod tests {
         let tags: Vec<u32> = out
             .iter()
             .map(|e| match e.kind {
-                crate::event::types::EventKind::Midi(Ump(w)) => (w[0] >> 8) & 0x7f,
+                tutti_graph_node::EventKind::Midi(Ump(w)) => (w[0] >> 8) & 0x7f,
                 _ => unreachable!("notes only"),
             })
             .collect();
@@ -783,7 +791,7 @@ mod tests {
             U7::of(100),
         );
         Event::midi(
-            Offset::raw(offset),
+            at(offset),
             if off {
                 Ump::from(Message::midi1(channel, Voice1::note_off(note, velocity)))
             } else {
@@ -855,7 +863,7 @@ mod tests {
         let tags: Vec<u32> = got
             .iter()
             .map(|e| match e.kind {
-                crate::event::types::EventKind::Midi(Ump(w)) => w[0],
+                tutti_graph_node::EventKind::Midi(Ump(w)) => w[0],
                 _ => unreachable!(),
             })
             .collect();

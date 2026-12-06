@@ -42,7 +42,7 @@ use std::fmt::Debug;
 use std::sync::Arc;
 
 use tutti_engine::{OutputSpec, StreamFaults};
-use tutti_graph::NodeKey;
+use tutti_graph_node::NodeKey;
 use tutti_modulation::TargetKey;
 use tutti_units::Amplitude;
 
@@ -92,7 +92,7 @@ impl<T: Ord + Clone + Debug + Send + Sync + 'static> AppKey for T {}
 /// use tutti_units::{SampleRate, Samples};
 /// use tutti_buffers::ChannelLayout;
 /// use tutti_buffers::InterleavedMut;
-/// use tutti_graph::ForkByClone;
+/// use tutti_graph_node::ForkByClone;
 /// use tutti_session::{MainOutput, Mention, NodeDecl, Session, WireStart, Wires};
 /// use tutti_nodes::testing::Const;
 ///

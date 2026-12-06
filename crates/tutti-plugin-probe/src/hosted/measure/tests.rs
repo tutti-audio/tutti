@@ -5,7 +5,7 @@
 
 use super::*;
 use tutti_buffers::{ByWidth, Float};
-use tutti_graph::MAX_NODE_TAIL;
+use tutti_graph_node::MAX_NODE_TAIL;
 use tutti_platform::Instant;
 use tutti_plugin_types::{PluginResult, Processing};
 

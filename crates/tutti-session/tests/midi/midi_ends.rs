@@ -7,7 +7,8 @@ use std::sync::Arc;
 
 use crate::committed::committed;
 use crate::common::{Mail, Relay, Seen, Src, Wire, blocks, offline, play, tap_decls};
-use tutti_graph::{EventCapacity, EventTapOptions, ForkByClone, TapAlign};
+use tutti_graph::{EventCapacity, EventTapOptions, TapAlign};
+use tutti_graph_node::ForkByClone;
 use tutti_session::{
     Declarations, Graph, Mention, MidiSink, MidiSync, NodeDecl, PatchError, Session, SessionEnd,
     WireStart,

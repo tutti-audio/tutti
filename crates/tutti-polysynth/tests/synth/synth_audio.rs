@@ -440,7 +440,7 @@ fn a_non_finite_master_volume_write_leaves_the_synth_at_its_volume() {
         // A host writes the cell through the synth's `ParamSet`, which stores
         // what it is given.
         tutti_nodes::testing::write_cell(
-            &tutti_graph::ParamNode::param_set(&*synth),
+            &tutti_graph_node::ParamNode::param_set(&*synth),
             tutti_units::UnitParam::Volume,
             bad,
         );
@@ -455,7 +455,8 @@ fn a_non_finite_master_volume_write_leaves_the_synth_at_its_volume() {
             "volume = {bad} moved the level by {ratio}"
         );
         assert_eq!(
-            tutti_graph::ParamNode::param_set(&*synth).set(tutti_units::UnitParam::Volume, 0.25),
+            tutti_graph_node::ParamNode::param_set(&*synth)
+                .set(tutti_units::UnitParam::Volume, 0.25),
             Ok(())
         );
         let after = render(&mut synth, 40);

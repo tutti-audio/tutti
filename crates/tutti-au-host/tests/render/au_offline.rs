@@ -68,7 +68,7 @@ use coreaudio_sys::kAudioUnitErr_InvalidProperty;
 use tutti_au_host::AuError;
 use tutti_au_host::offline::{self, PushScratch, RENDER_QUALITY_MAX};
 use tutti_fixtures::midi;
-use tutti_graph::Offset;
+use tutti_graph_node::Offset;
 use tutti_plugin_types::ChannelLayout;
 use tutti_ump::MidiChannel;
 

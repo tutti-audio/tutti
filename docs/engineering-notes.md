@@ -340,7 +340,7 @@ the engine fixes a channel count in a type any more.
   compares a returned count against a loop range or a file position, both in
   frames, so leaking samples makes a 6-channel looped clip wrap at a sixth of its
   length and present as "the loop points are wrong".
-- **`tutti_graph::Node::process`** — anything that is a node in the graph:
+- **`tutti_graph_node::Node::process`** — anything that is a node in the graph:
   planar `f32` through `Io`, any block length up to `Prepare::max_block`.
 
 **The const-generic width was a mistake, and its removal is settled — do not
@@ -375,7 +375,7 @@ the question `Source::pull` exists to ask. The type's docs, in
 `streamer/io/wave_io.rs`, say it in a paragraph.
 
 **A sampler *voice* is a graph node and not an edge — the split above decides it,
-not the width.** `MemorySource` implements `tutti_graph::Node` (no
+not the width.** `MemorySource` implements `tutti_graph_node::Node` (no
 inputs, `channels` outputs) and will not grow a `Source` impl. Three
 reasons, none about channel count: `pull` has no clock to seat on, and
 the placed path needs one because a transport advances once per *block* — it

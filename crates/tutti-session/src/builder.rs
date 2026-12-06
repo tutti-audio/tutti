@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use tutti_buffers::MAX_CHANNELS;
 use tutti_buffers::{ChannelLayout, ChannelTopology, MaxBlock};
-use tutti_graph::NodeKey;
+use tutti_graph_node::NodeKey;
 use tutti_nodes::{ClickNode, ClickNodeConfig, ClickSettings};
 use tutti_timeline::Transport;
 use tutti_units::SampleRate;

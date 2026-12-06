@@ -22,9 +22,10 @@ use tutti_codec::IntPcm;
 use tutti_codec::Resample;
 use tutti_codec::{FlacLevel, Format, IntDepth, Pcm};
 use tutti_export::{Control, Normalize, Progress, RenderGraph, Setup, Stage, TailPolicy};
-use tutti_graph::{Cx, ForkByClone, GraphBuilder, Io, Node, Prepare, Shape, Status};
+use tutti_graph::GraphBuilder;
+use tutti_graph_node::{Cx, ForkByClone, Io, Node, Prepare, RenderClock, Shape, Status};
 use tutti_nodes::testing::{Const, Osc};
-use tutti_timeline::{FrozenClock, RenderClock};
+use tutti_timeline::FrozenClock;
 use tutti_units::{Amplitude, Drive, Hz, SampleRate};
 use tutti_units::{Db, Samples, Seconds, Tail};
 
@@ -159,8 +160,8 @@ fn the_clock_advances_by_exactly_the_frames_rendered() {
         fn graph_block(
             &self,
         ) -> (
-            tutti_graph::TransportPosition,
-            tutti_graph::TransportChanges,
+            tutti_graph_node::TransportPosition,
+            tutti_graph_node::TransportChanges,
         ) {
             Default::default()
         }
@@ -425,7 +426,7 @@ fn resolving_a_reported_graph_keeps_its_own_figure() {
 #[test]
 fn a_stateless_node_reports_no_tail_rather_than_an_unknown_one() {
     use tutti_buffers::ChannelLayout;
-    use tutti_graph::Node;
+    use tutti_graph_node::Node;
     use tutti_nodes::{DistortionConfig, ShapeKind, Waveshape};
 
     let dist = tutti_nodes::DistortionNode::<f32>::from(
@@ -433,7 +434,7 @@ fn a_stateless_node_reports_no_tail_rather_than_an_unknown_one() {
             .drive(Drive::new(1.0)),
     );
     // A kernel node's tail is unknown until it has a rate.
-    let dist = tutti_graph::contract::prepared(dist, RATE, 64);
+    let dist = tutti_node_contract::prepared(dist, RATE, 64);
     assert_eq!(dist.shape().tail, tutti_units::Tail::None);
 }
 
@@ -1450,7 +1451,7 @@ fn narrowing_chain(level: f32, nodes: &[(Tail, Option<Tail>)]) -> RenderGraph {
 /// `source` through `nodes` in series, to the output.
 fn through(
     mut g: GraphBuilder,
-    source: tutti_graph::NodeKey,
+    source: tutti_graph_node::NodeKey,
     nodes: &[(Tail, Option<Tail>)],
 ) -> RenderGraph {
     let mut at = source;

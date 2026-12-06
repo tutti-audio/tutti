@@ -5,15 +5,16 @@
 //! All figures are counted by hand from the nodes below, never from another
 //! render.
 
-use tutti_graph::testing as common;
+use tutti_graph::{
+    Editor, EventEdge, EventInputPort, EventLoss, EventOutputPort, Executor, testing as common,
+};
 
 use tutti_buffers::MaxBlock;
 
 use tutti_fixtures::{Shared, midi};
-use tutti_graph::NodeKey;
-use tutti_graph::{
-    Cx, Editor, Event, EventEdge, EventInputPort, EventKind, EventLoss, EventOutputPort, Executor,
-    Io, Node, Prepare, Shape, Status, TransportPosition, note_off_room,
+use tutti_graph_node::{
+    Cx, Event, EventKind, Io, Node, NodeKey, Prepare, Shape, Status, TransportPosition,
+    note_off_room,
 };
 use tutti_ump::{MidiChannel, U7, Ump};
 use tutti_units::{SampleRate, Samples};
@@ -110,7 +111,7 @@ fn rig(
     ed.insert(
         NodeKey(100),
         "counter",
-        tutti_graph::Unforkable(Counter {
+        tutti_graph_node::Unforkable(Counter {
             ports,
             seen: seen.clone(),
         }),
@@ -121,7 +122,7 @@ fn rig(
         ed.insert(
             key,
             "writer",
-            tutti_graph::Unforkable(Writer {
+            tutti_graph_node::Unforkable(Writer {
                 cap,
                 scripts: scripts.clone(),
             }),
@@ -251,7 +252,7 @@ struct Recorder {
 
 impl Recorder {
     const BASE: Shape = Shape::EMPTY.events(1, 0);
-    const IN: tutti_graph::InEvents = Self::BASE.event_input(0).expect("declared");
+    const IN: tutti_graph_node::InEvents = Self::BASE.event_input(0).expect("declared");
 }
 
 impl Node for Recorder {
@@ -290,7 +291,7 @@ impl Bounded {
         ed.insert(
             NodeKey(100),
             "recorder",
-            tutti_graph::Unforkable(Recorder {
+            tutti_graph_node::Unforkable(Recorder {
                 bound,
                 blocks: blocks.clone(),
             }),
@@ -315,7 +316,7 @@ impl Bounded {
         self.ed.insert(
             key,
             "writer",
-            tutti_graph::Unforkable(Writer {
+            tutti_graph_node::Unforkable(Writer {
                 cap: 64,
                 scripts: vec![Script { ons, offs: 0 }],
             }),
@@ -484,7 +485,7 @@ struct Once {
 
 impl Once {
     const SHAPE: Shape = Shape::EMPTY.events(0, 1);
-    const OUT: tutti_graph::OutEvents = Self::SHAPE.event_output(0).expect("declared");
+    const OUT: tutti_graph_node::OutEvents = Self::SHAPE.event_output(0).expect("declared");
 }
 
 impl Node for Once {
@@ -522,7 +523,7 @@ fn a_declared_input_bound_covers_flushed_events_and_scheduled_commands() {
         ed.insert(
             NodeKey(100),
             "recorder",
-            tutti_graph::Unforkable(Recorder {
+            tutti_graph_node::Unforkable(Recorder {
                 bound: Some(4),
                 blocks: blocks.clone(),
             }),
@@ -531,7 +532,7 @@ fn a_declared_input_bound_covers_flushed_events_and_scheduled_commands() {
         ed.insert(
             NodeKey(1),
             "writer",
-            tutti_graph::Unforkable(Latent {
+            tutti_graph_node::Unforkable(Latent {
                 inner: Writer {
                     cap: 64,
                     scripts: vec![Script { ons: 4, offs: 0 }],
@@ -542,7 +543,7 @@ fn a_declared_input_bound_covers_flushed_events_and_scheduled_commands() {
         ed.insert(
             NodeKey(2),
             "once",
-            tutti_graph::Unforkable(Once { written: false }),
+            tutti_graph_node::Unforkable(Once { written: false }),
         );
         for node in [1, 2] {
             ed.connect_events(
@@ -602,7 +603,7 @@ fn a_lone_writer_within_the_bound_gets_no_merge() {
         ed.insert(
             NodeKey(100),
             "recorder",
-            tutti_graph::Unforkable(Recorder {
+            tutti_graph_node::Unforkable(Recorder {
                 bound: Some(bound),
                 blocks: tutti_fixtures::BlockLog::shared(),
             }),
@@ -610,7 +611,7 @@ fn a_lone_writer_within_the_bound_gets_no_merge() {
         ed.insert(
             NodeKey(1),
             "writer",
-            tutti_graph::Unforkable(Writer {
+            tutti_graph_node::Unforkable(Writer {
                 cap,
                 scripts: vec![Script { ons: 1, offs: 0 }],
             }),
@@ -646,7 +647,7 @@ fn replace_to_a_node_with_another_bound_commits_and_holds_it() {
         rig.ed
             .replace(
                 NodeKey(100),
-                tutti_graph::Unforkable(Recorder {
+                tutti_graph_node::Unforkable(Recorder {
                     bound: Some(3),
                     blocks: rig.blocks.clone(),
                 }),
@@ -668,7 +669,7 @@ struct Holder {
 
 impl Holder {
     const BASE: Shape = Shape::EMPTY.events(1, 1);
-    const IN: tutti_graph::InEvents = Self::BASE.event_input(0).expect("declared");
+    const IN: tutti_graph_node::InEvents = Self::BASE.event_input(0).expect("declared");
 }
 
 impl Node for Holder {
@@ -696,7 +697,7 @@ impl Keys {
     const SHAPE: Shape = Shape::EMPTY
         .events(0, 1)
         .event_capacity(tutti_graph::testing::cap_of(16));
-    const OUT: tutti_graph::OutEvents = Self::SHAPE.event_output(0).expect("declared");
+    const OUT: tutti_graph_node::OutEvents = Self::SHAPE.event_output(0).expect("declared");
 }
 
 impl Node for Keys {
@@ -732,7 +733,7 @@ fn a_bypassed_node_is_sent_at_most_its_bound_of_closes_a_block() {
         ed.insert(
             NodeKey(100),
             "holder",
-            tutti_graph::Unforkable(Holder {
+            tutti_graph_node::Unforkable(Holder {
                 bound: 4,
                 blocks: blocks.clone(),
             }),
@@ -740,7 +741,7 @@ fn a_bypassed_node_is_sent_at_most_its_bound_of_closes_a_block() {
         ed.insert(
             NodeKey(1),
             "keys",
-            tutti_graph::Unforkable(Keys {
+            tutti_graph_node::Unforkable(Keys {
                 per_block: vec![4, 4, 2],
                 block: 0,
                 next: 40,
@@ -791,7 +792,7 @@ impl EarlyOnsLateOffs {
     const SHAPE: Shape = Shape::EMPTY
         .events(0, 1)
         .event_capacity(tutti_graph::testing::cap_of(16));
-    const OUT: tutti_graph::OutEvents = Self::SHAPE.event_output(0).expect("declared");
+    const OUT: tutti_graph_node::OutEvents = Self::SHAPE.event_output(0).expect("declared");
 }
 
 impl Node for EarlyOnsLateOffs {
@@ -831,7 +832,7 @@ impl Trace {
     const SHAPE: Shape = Shape::EMPTY
         .events(1, 0)
         .event_input_capacity(tutti_graph::testing::cap_of(4));
-    const IN: tutti_graph::InEvents = Self::SHAPE.event_input(0).expect("declared");
+    const IN: tutti_graph_node::InEvents = Self::SHAPE.event_input(0).expect("declared");
 }
 
 impl Node for Trace {
@@ -869,14 +870,14 @@ fn a_cut_keeps_late_note_offs_and_delivers_in_frame_order() {
         ed.insert(
             NodeKey(100),
             "trace",
-            tutti_graph::Unforkable(Trace {
+            tutti_graph_node::Unforkable(Trace {
                 blocks: blocks.clone(),
             }),
         );
         ed.insert(
             NodeKey(1),
             "writer",
-            tutti_graph::Unforkable(EarlyOnsLateOffs),
+            tutti_graph_node::Unforkable(EarlyOnsLateOffs),
         );
         ed.connect_events(
             input,

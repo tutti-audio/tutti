@@ -8,15 +8,16 @@
 //!   and a value past the bound is clamped;
 //! - an arc on a line param is refused.
 
-use tutti_graph::testing::WireDeclared;
+use tutti_graph::{
+    Editor, EventOutputPort, Executor, OutputPort, ParamIn, ParamRangeError, PortSource,
+    testing as common, testing::WireDeclared,
+};
 
 use tutti_buffers::{ChannelLayout, MaxBlock};
-use tutti_graph::testing as common;
-use tutti_graph::{
-    Cx, Editor, EventOutputPort, Executor, FadeLaw, Io, Law, Node, NodeKey, ParamEvent, ParamIn,
-    ParamInput, ParamRangeError, ParamSegment, Prepare, Shape, Status, Unforkable,
+use tutti_graph_node::{
+    Cx, FadeLaw, Io, Law, Node, NodeKey, ParamEvent, ParamInput, ParamSegment, Prepare, Shape,
+    Status, Unforkable,
 };
-use tutti_graph::{OutputPort, PortSource};
 use tutti_units::{ArcDegrees, ArcRange, Azimuth, ParamRange, SampleRate, Samples, UnitParam};
 
 const RATE: SampleRate = SampleRate::SR_48K;
@@ -31,8 +32,8 @@ struct Probe(f32);
 impl Node for Probe {
     fn shape(&self) -> Shape {
         Shape::buses(
-            tutti_graph::Buses::unassigned(ChannelLayout::MONO),
-            tutti_graph::Buses::unassigned(ChannelLayout::MONO),
+            tutti_graph_node::Buses::unassigned(ChannelLayout::MONO),
+            tutti_graph_node::Buses::unassigned(ChannelLayout::MONO),
         )
         .ports(ChannelLayout::MONO, ChannelLayout::from_count(2))
         .params(&[UnitParam::Azimuth, UnitParam::Elevation])
@@ -67,7 +68,7 @@ impl Sender {
         .events(0, 1)
         .param_events()
         .event_capacity(tutti_graph::testing::cap_of(16));
-    const OUT: tutti_graph::OutEvents = Self::SHAPE.event_output(0).expect("declared");
+    const OUT: tutti_graph_node::OutEvents = Self::SHAPE.event_output(0).expect("declared");
 }
 
 impl Node for Sender {
@@ -354,7 +355,7 @@ fn declick(base: f32, target: f32, workers: usize) -> Vec<f32> {
 /// which runs in parallel, is the one-participant one bit for bit.
 #[test]
 fn a_bearings_declick_crosses_the_seam_and_the_pool_agrees_bit_for_bit() {
-    let d = tutti_graph::declick_frames(RATE).get();
+    let d = tutti_graph_node::declick_frames(RATE).get();
     for (base, target) in [(170.0f32, -170.0f32), (-170.0, 170.0)] {
         let serial = declick(base, target, 1);
         let pooled = declick(base, target, 4);

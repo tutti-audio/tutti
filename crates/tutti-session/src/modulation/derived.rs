@@ -36,10 +36,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use tutti_buffers::ChannelLayout;
 use tutti_buffers::Float;
 use tutti_graph::{
-    Edge, EdgeGain, EdgeId, Editor, EventEdge, EventInputPort, EventKind, EventOutputPort,
-    ForkByClone, GraphSpec, InputPort, NodeKey, NodeSpec, OutputPort, ParamIn, PortSource, Scalar,
-    ScheduleError,
+    Edge, EdgeGain, EdgeId, Editor, EventEdge, EventInputPort, EventOutputPort, GraphSpec,
+    InputPort, NodeSpec, OutputPort, ParamIn, PortSource, ScheduleError,
 };
+use tutti_graph_node::{EventKind, ForkByClone, NodeKey, Scalar};
 use tutti_modulation::{
     Compiled, ControlProgram, Declarations, RouteSource, SignalKey, SignalKind, SourceId,
     TargetKey, compile,

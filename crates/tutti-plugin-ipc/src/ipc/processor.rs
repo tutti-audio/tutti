@@ -396,7 +396,7 @@ mod tests {
     #[test]
     fn a_full_chunk_keeps_a_later_note_off_and_counts_one_loss() {
         use tutti_fixtures::midi;
-        use tutti_graph::{Offset, UmpAt};
+        use tutti_graph_node::{Offset, UmpAt};
         use tutti_ump::MidiChannel;
 
         let at = Offset::of(Samples::new(0), Samples::new(64));

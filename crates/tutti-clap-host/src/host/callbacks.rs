@@ -14,7 +14,7 @@ use std::sync::atomic::Ordering;
 use tutti_clap_ffi::{
     AudioPortsRescanFlags, HostCallbacks, LogSeverity, ParamsRescanFlags, TransportRefusal,
 };
-use tutti_graph::{RtLevel, RtRecord, RtTarget};
+use tutti_graph_node::{RtLevel, RtRecord, RtTarget};
 use tutti_plugin_ipc_ffi::FdId;
 use tutti_plugin_types::{Request, RescanScope, TrackInfo, TransportRequest};
 

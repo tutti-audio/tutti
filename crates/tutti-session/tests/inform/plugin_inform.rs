@@ -11,7 +11,7 @@
 
 use crate::loading::{OpenFrom as _, Perform as _, catalog_of};
 use tutti_buffers::{ChannelLayout, InterleavedMut, MaxBlock};
-use tutti_graph::NodeKey;
+use tutti_graph_node::NodeKey;
 use tutti_modulation::Macro;
 use tutti_plugin_db::{Catalog, Hosting};
 use tutti_plugin_types::{PluginId, PluginRef};

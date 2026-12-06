@@ -83,7 +83,7 @@ pub(super) const EDGES: &[(&str, &str)] = &[
         "the `Sample` and `Float` impls",
     ),
     (
-        "crates/tutti-graph/src/exec/lane.rs",
+        "crates/tutti-graph-node/src/lane.rs",
         "the lane renderer: a control ramp or segment rendered into an `F` lane",
     ),
     (

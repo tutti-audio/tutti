@@ -10,7 +10,10 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 use tutti_buffers::MaxBlock;
-use tutti_graph::EdgeId;
+use tutti_graph::{
+    Edge, EdgeId, Editor, EventInputPort, EventOutputPort, Executor, ForkTarget, InputPort,
+    OutputPort, PortSource, testing::WireDeclared,
+};
 use tutti_rt::Mutex;
 
 use self::common::{FRAMES_PER_BEAT, at, beat_of, connect, off, on, rolling};
@@ -20,16 +23,13 @@ use crate::{ClipEvents, MidiClipConfig, MidiClipControls, MidiClipNode, TimedMid
 use tutti_buffers::ChannelLayout;
 use tutti_buffers::Float;
 use tutti_fixtures::midi;
-use tutti_graph::NodeKey;
-use tutti_graph::contract::Direct;
-use tutti_graph::testing::WireDeclared;
-use tutti_graph::{
-    Cx, Editor, Event, EventInputPort, EventKind, EventOutputPort, Executor, ForkCause, ForkSource,
-    ForkTarget, Forked, InEvents, IntoNode, Io, Node, NodeParts, Offset, OutEvents, Prepare,
-    RenderMode, Shape, Status, TransportPosition, Unforkable,
+use tutti_graph_node::{
+    Cx, Event, EventKind, ForkCause, ForkSource, Forked, InEvents, IntoNode, Io, Node, NodeKey,
+    NodeParts, Offset, OutEvents, Prepare, RenderMode, Shape, Status, TransportPosition,
+    Unforkable,
 };
-use tutti_graph::{Edge, InputPort, OutputPort, PortSource};
 use tutti_music::LoopRange;
+use tutti_node_contract::Direct;
 use tutti_rt::SplitMix64;
 use tutti_ump::{CCNumber, MidiChannel, MidiGroup, NoteId, NoteNumber, Ump};
 use tutti_units::{Beat, Bpm, Latency, SampleRate, Samples};
@@ -37,9 +37,8 @@ use tutti_units::{Beat, Bpm, Latency, SampleRate, Samples};
 /// The clip clock at 120 BPM and 48 kHz and the helpers that build on it.
 mod common {
     use tutti_fixtures::midi;
-    use tutti_graph::{
-        Editor, EventEdge, EventInputPort, EventOutputPort, NodeKey, TransportPosition,
-    };
+    use tutti_graph::{Editor, EventEdge, EventInputPort, EventOutputPort};
+    use tutti_graph_node::{NodeKey, TransportPosition};
     use tutti_ump::{MidiChannel, Ump};
     use tutti_units::{Beat, Bpm};
 
@@ -127,8 +126,8 @@ impl Sink {
             }
         }
         Shape::buses(
-            tutti_graph::Buses::unassigned(layout(audio_in)),
-            tutti_graph::Buses::unassigned(layout(audio_out)),
+            tutti_graph_node::Buses::unassigned(layout(audio_in)),
+            tutti_graph_node::Buses::unassigned(layout(audio_out)),
         )
         .events(1, 0)
     }
@@ -809,14 +808,14 @@ fn a_reset_node_forgets_the_notes_it_held() {
                 .events(ClipEvents::from_iter([at(10, on(60)), at(5_000, off(60))])),
         );
         let mut d = Direct::new(clip, SampleRate::SR_48K, 256);
-        let out = tutti_graph::Node::<f32>::shape(&*d.node)
+        let out = tutti_graph_node::Node::<f32>::shape(&*d.node)
             .event_output(0)
             .expect("an event output");
         d.set_transport(rolling(0));
         d.block();
         assert_eq!(d.event_output(out).len(), 1, "the note started");
         if reset {
-            tutti_graph::Node::<f32>::reset(&mut *d.node);
+            tutti_graph_node::Node::<f32>::reset(&mut *d.node);
         }
         d.set_transport(stopped(256));
         d.block();

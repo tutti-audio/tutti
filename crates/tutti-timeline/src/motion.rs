@@ -207,7 +207,7 @@ impl MotionFsm {
     /// docs. A frame
     /// already past, a beat continuous playback already crossed, or a
     /// command past a block's cut bound
-    /// ([`MAX_TRANSPORT_CHANGES`](tutti_graph::MAX_TRANSPORT_CHANGES)) lands
+    /// ([`MAX_TRANSPORT_CHANGES`](tutti_graph_node::MAX_TRANSPORT_CHANGES)) lands
     /// at the start of the next block and is counted
     /// ([`late_command_count`](Self::late_command_count)); an `At::NextBlock` needs no
     /// cut and is never late. A beat a seek or loop jumped over waits until

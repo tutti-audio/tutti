@@ -23,7 +23,7 @@
 //! (a map is an immutable value, and a tempo that moved by an ulp moved on
 //! purpose).
 
-use tutti_graph::{Offset, TransportChanges, TransportPosition};
+use tutti_graph_node::{Offset, TransportChanges, TransportPosition};
 use tutti_music::{FRAME_TOLERANCE, FrameClock, LoopRange};
 use tutti_tempo::{CellGrid, TempoMap, TempoView};
 use tutti_units::{Beat, Frame, Samples, Seconds};

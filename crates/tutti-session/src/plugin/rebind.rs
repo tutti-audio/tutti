@@ -25,7 +25,7 @@
 //!
 //! A [`Bypassed`](crate::NodeMode::Bypassed) node is parked and not rendered,
 //! but the executor still calls its
-//! [`poll_parked`](tutti_graph::Node::poll_parked) each block, which answers the
+//! [`poll_parked`](tutti_graph_node::Node::poll_parked) each block, which answers the
 //! recall, so a port change, a restart or a rate change completes while the
 //! bypass lasts. A plugin with a bypass of its own keeps running and is not
 //! affected.
@@ -53,7 +53,7 @@ use tutti_plugin_types::MainThreadMarker;
 use super::{PluginChange, PluginEvent, RebindState, Silence, Staged};
 use crate::graph::SwapRefused;
 use crate::{Clock, ReplaceRefused, Session, SessionEvent};
-use tutti_graph::NodeKey;
+use tutti_graph_node::NodeKey;
 
 /// Why a plugin's ports were not re-inserted ([`PluginChange::PortsRefused`]).
 #[derive(Debug, Clone, PartialEq, Eq, Error)]

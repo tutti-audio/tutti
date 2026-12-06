@@ -28,7 +28,7 @@ use vst3::Steinberg::Vst::{IParamValueQueue, IParameterChanges, IParameterChange
 use vst3::{Class, ComWrapper};
 
 use super::param_queue::ParamValueQueueImpl;
-use tutti_graph::Offset;
+use tutti_graph_node::Offset;
 use tutti_plugin_types::PointPool;
 use tutti_plugin_types::Window;
 use tutti_plugin_types::{ParameterChanges, ParameterPoint, ParameterQueue};

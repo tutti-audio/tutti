@@ -55,10 +55,11 @@
 //! use tutti_units::{Beat, Bpm, SampleRate, Samples, Tail};
 //! use tutti_buffers::ChannelLayout;
 //! use tutti_buffers::InterleavedMut;
-//! use tutti_graph::NodeKey;
+//! use tutti_graph_node::NodeKey;
 //! use tutti_engine::Engine;
 //! use tutti_timeline::{MotionCommand, Timeline, Transport};
-//! use tutti_graph::{Cx, Editor, ForkByClone, Io, Node, Prepare, Shape, Status};
+//! use tutti_graph_node::{Cx, ForkByClone, Io, Node, Prepare, Shape, Status};
+//! use tutti_graph::Editor;
 //!
 //! // A node reads the transport from each block's `Env`. This one puts the beat
 //! // on two ports (whole beats, then the fraction). Tone generators and filters

@@ -500,18 +500,18 @@ impl PartialEq for Renderer {
     }
 }
 
-impl tutti_graph::Node for Renderer {
-    fn shape(&self) -> tutti_graph::Shape {
-        tutti_graph::Shape::source_unassigned(ChannelLayout::MONO)
+impl tutti_graph_node::Node for Renderer {
+    fn shape(&self) -> tutti_graph_node::Shape {
+        tutti_graph_node::Shape::source_unassigned(ChannelLayout::MONO)
     }
 
-    fn prepare(&mut self, _: &tutti_graph::Prepare) {}
+    fn prepare(&mut self, _: &tutti_graph_node::Prepare) {}
 
     fn process(
         &mut self,
-        _: &tutti_graph::Cx<'_>,
-        mut io: tutti_graph::Io<'_>,
-    ) -> tutti_graph::Status {
+        _: &tutti_graph_node::Cx<'_>,
+        mut io: tutti_graph_node::Io<'_>,
+    ) -> tutti_graph_node::Status {
         assert!(
             !self.inside.swap(true, std::sync::atomic::Ordering::SeqCst),
             "two threads in process at once"
@@ -523,7 +523,7 @@ impl tutti_graph::Node for Renderer {
         io.output(0).fill(0.0);
         self.inside
             .store(false, std::sync::atomic::Ordering::SeqCst);
-        tutti_graph::Status::Modified
+        tutti_graph_node::Status::Modified
     }
 
     fn reset(&mut self) {}

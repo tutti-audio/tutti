@@ -7,7 +7,7 @@ use tutti_dsp::{
     BlockMismatch, COEFF_INTERVAL, ChannelWeightError, ChannelWeights, KWeighting, LevellerBank,
     LevellerControls, SimdLanes, SosCoefficients, channel_weights,
 };
-use tutti_graph::{Cost, Shape};
+use tutti_graph_node::{Cost, Shape};
 use tutti_units::{Db, SampleRate, Seconds, Tail};
 
 use crate::kernel::{ControlSignals, Kernel, KernelNode};

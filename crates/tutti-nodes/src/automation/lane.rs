@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use tutti_buffers::ChannelLayout;
 use tutti_buffers::Float;
-use tutti_graph::{
+use tutti_graph_node::{
     Cx, ForkCause, ForkSource, Forked, IntoNode, Io, Node, NodeParts, Prepare, RenderMode, Shape,
     Status, control_in,
 };
@@ -17,7 +17,7 @@ use super::Curve;
 ///
 /// A generator: no inputs, one output, the curve's value at the transport
 /// beat of every frame, read from the block's `Env`
-/// ([`tutti_graph::Env::for_each_beat`]). The lane holds no transport and
+/// ([`tutti_graph_node::Env::for_each_beat`]). The lane holds no transport and
 /// needs no edge: it is a pure function of the beat its block hands it, which
 /// makes it per-sample accurate and lets an offline render drive it from its
 /// own transport without any special casing. The beat is already
@@ -39,7 +39,7 @@ use super::Curve;
 /// (`UnitLaneConfig` over
 /// [`ControlProgram::from_curve`](tutti_modulation::ControlProgram::from_curve)),
 /// which sends the curve as curve-segment events
-/// ([`ParamSegment`](tutti_graph::ParamSegment)).
+/// ([`ParamSegment`](tutti_graph_node::ParamSegment)).
 ///
 /// # In a graph
 ///
@@ -61,7 +61,8 @@ use super::Curve;
 /// ```
 /// use tutti_buffers::MaxBlock;
 /// use tutti_units::{Amplitude, Beat, Bpm, SampleRate, Samples};
-/// use tutti_graph::{Prepare, Renderer, TransportPosition};
+/// use tutti_graph_node::{Prepare, TransportPosition};
+/// use tutti_graph::Renderer;
 /// use tutti_nodes::automation::{AutomationLaneConfig, AutomationLaneNode, Breakpoint, Trajectory};
 ///
 /// let mut trajectory: Trajectory<Amplitude> = Trajectory::new();
@@ -151,7 +152,7 @@ impl<F: Float> Node<F> for AutomationLaneNode {
     /// One audio output.
     fn shape(&self) -> Shape {
         Shape::source_unassigned(ChannelLayout::MONO)
-            .cost(tutti_graph::Cost::Moderate)
+            .cost(tutti_graph_node::Cost::Moderate)
             .tail(Tail::None)
     }
 
@@ -219,7 +220,8 @@ mod tests {
     use std::sync::atomic::Ordering;
     use tutti_buffers::MaxBlock;
     use tutti_curve::{Breakpoint, Trajectory};
-    use tutti_graph::{Renderer, TransportPosition};
+    use tutti_graph::Renderer;
+    use tutti_graph_node::TransportPosition;
     use tutti_units::{Bpm, Hz, SampleRate, Samples};
 
     fn ramp_trajectory() -> Trajectory<Hz> {
@@ -298,11 +300,11 @@ mod tests {
     }
 
     /// A lane holding 0.5 from beat 0 to beat 8, in a rig of 64 frames.
-    fn flat_lane() -> tutti_graph::contract::Direct<AutomationLaneNode> {
+    fn flat_lane() -> tutti_node_contract::Direct<AutomationLaneNode> {
         let mut flat: Trajectory<Hz> = Trajectory::new();
         flat.add_breakpoint(Breakpoint::new(Beat::new(0.0), Hz::new(0.5)));
         flat.add_breakpoint(Breakpoint::new(Beat::new(8.0), Hz::new(0.5)));
-        tutti_graph::contract::Direct::new(
+        tutti_node_contract::Direct::new(
             AutomationLaneNode::from(AutomationLaneConfig::new(flat)),
             SampleRate::SR_48K,
             64,

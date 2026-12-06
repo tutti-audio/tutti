@@ -930,7 +930,7 @@ fn events_are_delivered_by_their_times_and_a_past_time_at_once() {
 fn send(output: &super::output::AlsaOutput, word: u32, at: tutti_midi_runtime::SendAt) {
     use tutti_midi_runtime::MidiOut;
     let packet = [tutti_midi_runtime::Outgoing::new(
-        tutti_graph::Offset::ZERO,
+        tutti_graph_node::Offset::ZERO,
         at,
         tutti_ump::Ump([word, 0, 0, 0]),
     )];
@@ -943,7 +943,7 @@ fn send(output: &super::output::AlsaOutput, word: u32, at: tutti_midi_runtime::S
 /// What an output sends: `ump`, at once.
 fn now(ump: tutti_ump::Ump) -> tutti_midi_runtime::Outgoing {
     tutti_midi_runtime::Outgoing::new(
-        tutti_graph::Offset::ZERO,
+        tutti_graph_node::Offset::ZERO,
         tutti_midi_runtime::SendAt::Now,
         ump,
     )
@@ -993,7 +993,7 @@ fn an_output_with_a_full_pool_takes_what_fits_and_does_not_wait() {
 /// A packet held by the queue for a minute.
 fn held(ump: tutti_ump::Ump) -> tutti_midi_runtime::Outgoing {
     tutti_midi_runtime::Outgoing::new(
-        tutti_graph::Offset::ZERO,
+        tutti_graph_node::Offset::ZERO,
         tutti_midi_runtime::SendAt::At(Instant::now() + Duration::from_secs(60)),
         ump,
     )

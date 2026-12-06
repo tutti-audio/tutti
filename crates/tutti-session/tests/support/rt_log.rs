@@ -9,7 +9,7 @@ use tracing::{Event, Level, Subscriber};
 use tracing_subscriber::Layer;
 use tracing_subscriber::layer::{Context, SubscriberExt};
 use tutti_buffers::ChannelLayout;
-use tutti_graph::{Cx, Io, Node, Prepare, RtLevel, RtValue, Shape, Status};
+use tutti_graph_node::{Cx, Io, Node, Prepare, RtLevel, RtValue, Shape, Status};
 use tutti_units::Tail;
 
 pub(super) static SITE: &str = "non-finite sample";

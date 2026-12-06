@@ -39,7 +39,8 @@ use tutti_export::{GRAPH_MAX_BLOCK, Normalize, RenderError, RenderGraph, Setup, 
 use tutti_fixtures::WavePlanes;
 use tutti_fixtures::signal::amplitude_at;
 use tutti_fixtures::vbap_mix;
-use tutti_graph::{Cx, GraphBuilder, Io, Node, Prepare, Shape, Status, Unforkable};
+use tutti_graph::GraphBuilder;
+use tutti_graph_node::{Cx, Io, Node, Prepare, Shape, Status, Unforkable};
 use tutti_nodes::LimiterConfig;
 use tutti_nodes::testing::{Const, Osc};
 use tutti_tempo::TempoMap;
@@ -833,7 +834,7 @@ fn a_forked_clip_reader_renders_the_tone_at_the_graph_block() {
         .expect("builds");
     exec.apply_pending();
     let elsewhere =
-        tutti_graph::TransportPosition::new(true, Bpm::of(120.0), Beat::new(0.25), None);
+        tutti_graph_node::TransportPosition::new(true, Bpm::of(120.0), Beat::new(0.25), None);
     let mut sink = vec![0.0f32; 256];
     for _ in 0..8 {
         exec.process(256, &elsewhere, &[], &mut [&mut sink[..]]);

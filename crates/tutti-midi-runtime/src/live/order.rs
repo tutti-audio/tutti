@@ -1,7 +1,6 @@
 //! Putting a block's MIDI in the order an event port takes it.
 
-use tutti_graph::Offset;
-use tutti_graph::UmpAt;
+use tutti_graph_node::{Offset, UmpAt};
 use tutti_ump::Ump;
 use tutti_units::Samples;
 

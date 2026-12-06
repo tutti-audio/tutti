@@ -27,8 +27,8 @@ use tutti_dsp::{
 };
 use tutti_dsp::{Inline, Stagger, Tap, TapSet};
 use tutti_fixtures::signal::{assert_close, wide_signal};
-use tutti_graph::IntoNode;
-use tutti_graph::contract::Direct;
+use tutti_graph_node::IntoNode;
+use tutti_node_contract::Direct;
 use tutti_units::{
     Bipolar, BitDepth, CompressionRatio, Db, Drive, Feedback, Hz, Mix, Q, Resonance, SampleRate,
     Seconds, Semitones,
@@ -84,7 +84,7 @@ fn the_limiter_under_its_threshold_returns_a_wide_signal_a_lookahead_late() {
         },
     ));
     let mut d = Direct::<_, f64>::with_format(node, RATE, x.len());
-    let latency = tutti_graph::Node::<f64>::shape(&*d.node)
+    let latency = tutti_graph_node::Node::<f64>::shape(&*d.node)
         .latency
         .samples()
         .get();

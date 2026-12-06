@@ -102,8 +102,8 @@ fn a_scheduled_packet_arrives_after_the_one_sent_now() {
     let note = |n| midi::note_on(MidiChannel::FIRST, n, 0xFFFF);
     let due = Instant::now() + Duration::from_secs(2);
     let sent = out.queue_timed(&[
-        Outgoing::new(tutti_graph::Offset::ZERO, SendAt::At(due), note(60)),
-        Outgoing::new(tutti_graph::Offset::ZERO, SendAt::Now, note(61)),
+        Outgoing::new(tutti_graph_node::Offset::ZERO, SendAt::At(due), note(60)),
+        Outgoing::new(tutti_graph_node::Offset::ZERO, SendAt::Now, note(61)),
     ]);
     assert_eq!(sent.packets(), 2);
 

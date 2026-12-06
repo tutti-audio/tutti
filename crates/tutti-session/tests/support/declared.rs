@@ -4,7 +4,7 @@
 #![allow(dead_code, reason = "each area binary uses the helpers it needs")]
 
 use tutti_buffers::ChannelLayout;
-use tutti_graph::{ForkByClone, Node, NodeKey};
+use tutti_graph_node::{ForkByClone, Node, NodeKey};
 use tutti_nodes::testing::Through;
 use tutti_session::{
     Clock, Graph, IntoPatch, MainOutput, Mention, NodeDecl, Session, WireStart, Wires,

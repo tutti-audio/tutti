@@ -24,9 +24,8 @@
 //! The clock and stamper are pure (no interior transport, no I/O).
 
 use std::time::Duration;
-use tutti_graph::UmpAt;
+use tutti_graph_node::{Offset, UmpAt};
 
-use tutti_graph::Offset;
 use tutti_ump::{JrTicks, Message, Ump, Utility};
 use tutti_units::{Frame, SampleRate, Samples, Seconds};
 

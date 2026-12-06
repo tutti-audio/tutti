@@ -24,8 +24,7 @@ use support::clap_probe;
 
 use tutti_buffers::ChannelLayout;
 use tutti_fixtures::{ScopedEnv, midi};
-use tutti_graph::NodeKey;
-use tutti_graph::{Cx, ForkByClone, Io, Node, Prepare, Shape, Status};
+use tutti_graph_node::{Cx, ForkByClone, Io, Node, NodeKey, Prepare, Shape, Status};
 use tutti_midi_runtime::TimedMidiEvent;
 use tutti_nodes::testing::Const;
 use tutti_plugin_db::Hosting;
@@ -354,7 +353,7 @@ fn a_plugin_fork_that_crashes_mid_export_is_a_named_failure() {
     match bounced(&mut session, buffers(2.0)) {
         Err(BounceError::Export(tutti_export::RenderError::ForkFailed { key, kind, .. })) => {
             assert_eq!(key, probe);
-            assert_eq!(kind, tutti_graph::ForkFaultKind::Crashed);
+            assert_eq!(kind, tutti_graph_node::ForkFaultKind::Crashed);
         }
         other => panic!("expected a keyed fork failure, got {other:?}"),
     }

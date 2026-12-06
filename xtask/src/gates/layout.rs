@@ -66,13 +66,14 @@ pub(super) const LAYERS: &[&[&str]] = &[
     &[
         "tutti-midi-network",
         "tutti-plugin-ipc-ffi",
-        "tutti-graph",
+        "tutti-graph-node",
         "tutti-dsp",
         "tutti-modulation",
         "tutti-voicing",
         "tutti-sf2",
     ],
     &[
+        "tutti-graph",
         "tutti-timeline",
         "tutti-plugin-types",
         "tutti-measure",
@@ -182,7 +183,7 @@ const ONLY: &[(&str, &[&str])] = &[
             "tutti-units",
             "tutti-buffers",
             "tutti-rt",
-            "tutti-graph",
+            "tutti-graph-node",
             "tutti-tempo",
         ],
     ),
@@ -194,7 +195,7 @@ const ONLY: &[(&str, &[&str])] = &[
         "tutti-plugin",
         &[
             "tutti-buffers",
-            "tutti-graph",
+            "tutti-graph-node",
             "tutti-platform",
             "tutti-plugin-db",
             "tutti-plugin-host",
@@ -239,7 +240,7 @@ const ONLY: &[(&str, &[&str])] = &[
             "tutti-derive",
             "tutti-plugin-ipc",
             "tutti-buffers",
-            "tutti-graph",
+            "tutti-graph-node",
             "tutti-timeline",
             "tutti-tempo",
             "tutti-music",
@@ -265,6 +266,7 @@ const ONLY: &[(&str, &[&str])] = &[
             "tutti-rt",
             "tutti-ump",
             "tutti-graph",
+            "tutti-graph-node",
             "tutti-clap-host",
             "tutti-vst3-host",
             "tutti-au-host",
@@ -281,7 +283,7 @@ const ONLY: &[(&str, &[&str])] = &[
             "tutti-buffers",
             "tutti-plugin-types",
             "tutti-plugin-ipc-ffi",
-            "tutti-graph",
+            "tutti-graph-node",
             "tutti-ump",
             "tutti-units",
             "tutti-clap-host",
@@ -312,8 +314,22 @@ const ONLY: &[(&str, &[&str])] = &[
         &["tutti-music", "tutti-units", "tutti-buffers", "tutti-dsp"],
     ),
     (
+        "tutti-graph-node",
+        &[
+            "tutti-music",
+            "tutti-units",
+            "tutti-buffers",
+            "tutti-rt",
+            "tutti-ump",
+            "tutti-curve",
+            "tutti-tempo",
+            "tutti-derive",
+        ],
+    ),
+    (
         "tutti-graph",
         &[
+            "tutti-graph-node",
             "tutti-music",
             "tutti-units",
             "tutti-buffers",
@@ -1037,7 +1053,7 @@ mod tests {
     fn a_layered_workspace_passes() {
         let r = run(&base());
         assert!(r.passed(), "{:?}", r.findings);
-        assert_eq!(r.out[0], "check-layout: ok (8 members, 53 ranked)");
+        assert_eq!(r.out[0], "check-layout: ok (8 members, 54 ranked)");
     }
 
     #[test]
@@ -1048,7 +1064,7 @@ mod tests {
             "[dependencies]\ntutti-graph = { path = \"../tutti-graph\" }\n",
         ));
         assert!(r.findings.iter().any(|l| {
-            l.contains("tutti-units -> tutti-graph (normal) points up or sideways (layer 1 -> 6)")
+            l.contains("tutti-units -> tutti-graph (normal) points up or sideways (layer 1 -> 7)")
         }));
         // A dev-dependency may point anywhere.
         let r = with((

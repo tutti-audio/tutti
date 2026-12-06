@@ -22,7 +22,7 @@
 //!
 //! ```no_run
 //! # use tutti_session::Session;
-//! # use tutti_graph::NodeKey;
+//! # use tutti_graph_node::NodeKey;
 //! # use tutti_plugin_types::{ContentScale, MainThreadMarker};
 //! # fn open(session: &mut Session, node: NodeKey, window: &impl raw_window_handle::HasWindowHandle) {
 //! let main = MainThreadMarker::new().expect("the app's main thread makes the token");
@@ -53,7 +53,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use dpi::Size;
 use raw_window_handle::HasWindowHandle;
-use tutti_graph::NodeKey;
+use tutti_graph_node::NodeKey;
 use tutti_plugin_host::PluginHandle;
 use tutti_plugin_types::{
     ContentScale, EditorError, EditorMirrorError, EditorSize, Features, KeyEvent, KeyUse,

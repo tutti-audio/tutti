@@ -7,7 +7,7 @@ use tutti_dsp::{
     BlockMismatch, COEFF_INTERVAL, DynamicEqBank, DynamicEqControls, DynamicMode, KeySource, Lerp,
     SimdLanes,
 };
-use tutti_graph::Shape;
+use tutti_graph_node::Shape;
 use tutti_units::{CompressionRatio, Db, Hz, Q, SampleRate, Seconds, Tail};
 
 use super::keyed_shape;

@@ -13,8 +13,8 @@ use criterion::{BatchSize, Criterion, criterion_group, criterion_main};
 
 use tutti_buffers::MaxBlock;
 use tutti_fixtures::midi;
-use tutti_graph::NodeKey;
-use tutti_graph::{Editor, Executor, Prepare, TransportPosition};
+use tutti_graph::{Editor, Executor};
+use tutti_graph_node::{NodeKey, Prepare, TransportPosition};
 use tutti_midi_runtime::{ClipEvents, MidiClipConfig, MidiClipNode, TimedMidiEvent};
 use tutti_ump::{MidiChannel, Ump};
 use tutti_units::{Beat, Bpm, SampleRate, Samples};

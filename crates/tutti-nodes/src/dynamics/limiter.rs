@@ -10,7 +10,7 @@ use tutti_dsp::{
     BlockMismatch, COEFF_INTERVAL, LimiterBank, LimiterControls, LimiterSignals, Lookahead,
     PeakDetection,
 };
-use tutti_graph::{Cost, Shape};
+use tutti_graph_node::{Cost, Shape};
 use tutti_units::{Db, SampleRate, Samples, Seconds, Tail};
 
 use crate::kernel::{ControlSignals, Kernel, KernelNode};
@@ -56,7 +56,7 @@ use crate::kernel::{ControlSignals, Kernel, KernelNode};
 /// # Controls
 ///
 /// Threshold, ceiling and release are live [`Params`](crate::Params) shared across clones,
-/// set through the node's [`ParamSet`](tutti_graph::ParamSet) or the graph's `set_param`
+/// set through the node's [`ParamSet`](tutti_graph_node::ParamSet) or the graph's `set_param`
 /// (a release under 1 ms reads as 1 ms, and a NaN threshold or ceiling is ignored).
 ///
 /// **The threshold and the ceiling are read per frame** when the graph drives them: a control signal
@@ -69,8 +69,8 @@ use crate::kernel::{ControlSignals, Kernel, KernelNode};
 ///
 /// # In a graph
 ///
-/// A graph node ([`IntoNode`](tutti_graph::IntoNode)): inserted, a fork of it starts from
-/// the values last set through its [`ParamSet`](tutti_graph::ParamSet). The graph prepares
+/// A graph node ([`IntoNode`](tutti_graph_node::IntoNode)): inserted, a fork of it starts from
+/// the values last set through its [`ParamSet`](tutti_graph_node::ParamSet). The graph prepares
 /// it at the device rate before its first block, which sizes the delay.
 ///
 /// `F` is the float of the graph it runs in, and of the delay, the envelope and the peak
@@ -112,7 +112,7 @@ impl LimiterConfig {
     /// [`detection`](Self::detection) raises it to the detector's floor. Longer catches peaks more transparently and
     /// delays more; [`Lookahead::DEFAULT`], 5 ms, is a typical compromise. It is fixed here,
     /// because it sizes the delay: the frame count is derived from these seconds at the rate
-    /// [`Node::prepare`](tutti_graph::Node::prepare) hands it, and again at every other rate.
+    /// [`Node::prepare`](tutti_graph_node::Node::prepare) hands it, and again at every other rate.
     #[must_use]
     pub fn lookahead(self, lookahead: Lookahead) -> Self {
         Self { lookahead, ..self }
@@ -272,8 +272,8 @@ mod tests {
     use crate::test_support::{RATE_44K, prepared_at, sample_gain, tick, tick_fed};
     use tutti_buffers::Planes;
     use tutti_buffers::{ChannelLayout, MaxBlock};
-    use tutti_graph::contract::{assert_param_fork, drive};
-    use tutti_graph::{Node, ParamNode, Prepare};
+    use tutti_graph_node::{Node, ParamNode, Prepare};
+    use tutti_node_contract::{assert_param_fork, drive};
     use tutti_units::{Amplitude, Latency, Samples, Tail, UnitParam};
 
     // The nodes under test are `f32` (the session's audio format), so their tolerances are

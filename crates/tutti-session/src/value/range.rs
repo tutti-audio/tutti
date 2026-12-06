@@ -3,7 +3,7 @@
 use std::marker::PhantomData;
 use std::sync::Arc;
 
-use tutti_graph::Scalar;
+use tutti_graph_node::Scalar;
 
 use super::error::SetRefusal;
 use super::program::Declared;

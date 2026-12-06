@@ -7,20 +7,21 @@
 //! the driver's steps give at each frame, written out in the test. The
 //! parallel executor is compared against the one-participant one, bit for bit.
 
-use tutti_graph::testing::WireDeclared;
+use tutti_graph::{
+    CompileError, Edge, EdgeId, Editor, EventOutputPort, GraphInvalid, GraphSpec, InputPort,
+    OutputPort, PortSource, Topology, ValidGraph, compile, testing as common,
+    testing::WireDeclared, testing::wire_like,
+};
 
 use common::spec_of;
-use tutti_graph::testing as common;
-use tutti_graph::testing::wire_like;
 
 use std::collections::BTreeMap;
 
 use common::{Harness, Kind, SpecBehaviour, TestNode, driver_value, input_signal, prepare};
 use tutti_buffers::MaxBlock;
-use tutti_graph::{
-    CompileError, Edge, EdgeId, Editor, EventOutputPort, ForkCause, ForkSource, Forked,
-    GraphInvalid, GraphSpec, InputPort, IntoNode, Node, NodeKey, NodeParts, OutputPort, PortSource,
-    Prepare, RangeView, RenderMode, Topology, Unforkable, ValidGraph, compile,
+use tutti_graph_node::{
+    ForkCause, ForkSource, Forked, IntoNode, Node, NodeKey, NodeParts, Prepare, RangeView,
+    RenderMode, Unforkable,
 };
 use tutti_units::{Gain, LineRange, SampleRate, Samples, Tail};
 
@@ -361,7 +362,7 @@ fn a_fading_lane_survives_a_re_prepare_to_a_rate_of_the_same_declick() {
     let rate = SampleRate::of(48_050.0);
     let d = common::declick();
     assert_eq!(
-        tutti_graph::declick_frames(rate),
+        tutti_graph_node::declick_frames(rate),
         Samples::new(d),
         "the two rates declick alike"
     );
@@ -686,7 +687,7 @@ fn a_fork_carries_the_driven_lane() {
     let mut o = vec![0.0f32; BLOCK];
     fexec.process(
         BLOCK,
-        &tutti_graph::TransportPosition::default(),
+        &tutti_graph_node::TransportPosition::default(),
         &[],
         &mut [o.as_mut_slice()],
     );

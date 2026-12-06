@@ -2,20 +2,20 @@
 //! clip-to-output lanes pack into fewer tasks than undeclared ones, and on a
 //! pool every event leaves on the frame the one-participant walk sends it on.
 
-use tutti_graph::testing::WireDeclared;
+use tutti_graph::{
+    Editor, EventCapacity, EventInletNode, Executor, OutputPort, PortSource, WorkerPool,
+    testing::WireDeclared,
+};
 
 use std::sync::Arc;
 use tutti_buffers::MaxBlock;
 
 use crate::common;
 use tutti_buffers::ChannelLayout;
-use tutti_graph::NodeKey;
-use tutti_graph::WorkerPool;
-use tutti_graph::{
-    Cost, Cx, Editor, EventCapacity, EventInletNode, EventKind, Executor, ForkByClone, InEvents,
-    Io, Node, Prepare, Shape, Status, TransportPosition, Unforkable,
+use tutti_graph_node::{
+    Cost, Cx, EventKind, ForkByClone, InEvents, Io, Node, NodeKey, Prepare, Shape, Status,
+    TransportPosition, Unforkable,
 };
-use tutti_graph::{OutputPort, PortSource};
 use tutti_midi_runtime::{
     ClipEvents, HarmonyConfig, HarmonyNode, MidiClipConfig, MidiClipNode, MidiInputConfig, SyncOut,
     SyncOutConfig, TimedMidiEvent,
@@ -177,24 +177,28 @@ fn sent(outs: &mut [common::Sink], seen: &[Seen]) -> Vec<Vec<(u64, [u32; 4])>> {
 /// Every MIDI node is `Light`.
 #[test]
 fn every_midi_node_is_light() {
-    assert_eq!(tutti_graph::Node::<f32>::shape(&clip(0)).cost, Cost::Light);
     assert_eq!(
-        tutti_graph::Node::<f32>::shape(&HarmonyNode::from(HarmonyConfig::default())).cost,
+        tutti_graph_node::Node::<f32>::shape(&clip(0)).cost,
         Cost::Light
     );
     assert_eq!(
-        tutti_graph::Node::<f32>::shape(&SyncOut::from(SyncOutConfig::new(
+        tutti_graph_node::Node::<f32>::shape(&HarmonyNode::from(HarmonyConfig::default())).cost,
+        Cost::Light
+    );
+    assert_eq!(
+        tutti_graph_node::Node::<f32>::shape(&SyncOut::from(SyncOutConfig::new(
             tutti_ump::MidiGroup::FIRST
         )))
         .cost,
         Cost::Light
     );
     assert_eq!(
-        tutti_graph::Node::<f32>::shape(&EventInletNode::pair(EventCapacity::of(8)).0).cost,
+        tutti_graph_node::Node::<f32>::shape(&EventInletNode::pair(EventCapacity::of(8)).0).cost,
         Cost::Light
     );
     assert_eq!(
-        tutti_graph::Node::<f32>::shape(&common::input_node(MidiInputConfig::new(), None)).cost,
+        tutti_graph_node::Node::<f32>::shape(&common::input_node(MidiInputConfig::new(), None))
+            .cost,
         Cost::Light
     );
 }

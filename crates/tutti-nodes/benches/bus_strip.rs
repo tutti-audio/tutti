@@ -1,7 +1,7 @@
 //! **What does one `BusStripNode` block cost, steady, ramping and fed?**
 //!
 //! Each case drives one strip through `process` with whole 128-frame blocks
-//! (`tutti_graph::contract::Direct`), over broadband noise:
+//! (`tutti_node_contract::Direct`), over broadband noise:
 //!
 //! - `steady`: the controls hold, so the block applies one gain per channel.
 //! - `ramp`: the volume alternates between two values every block, so every
@@ -22,8 +22,8 @@ use std::hint::black_box;
 
 use criterion::{BenchmarkId, Criterion, Throughput, criterion_group, criterion_main};
 use tutti_buffers::{ChannelLayout, ChannelTopology, Float};
-use tutti_graph::contract::Direct;
-use tutti_graph::{Cx, Io, Node, ParamNode, Prepare, Shape, Status};
+use tutti_graph_node::{Cx, Io, Node, ParamNode, Prepare, Shape, Status};
+use tutti_node_contract::Direct;
 use tutti_nodes::{BusStripConfig, BusStripNode};
 use tutti_rt::SplitMix64;
 use tutti_units::{Amplitude, SampleRate};

@@ -10,8 +10,7 @@ use tutti_platform::Instant;
 use tutti_session::MainOutput;
 
 use tutti_buffers::ChannelLayout;
-use tutti_graph::NodeKey;
-use tutti_graph::{Cx, ForkByClone, Io, Node, Prepare, Shape, Status};
+use tutti_graph_node::{Cx, ForkByClone, Io, Node, NodeKey, Prepare, Shape, Status};
 use tutti_plugin_types::PluginRef;
 use tutti_session::{
     Declarations, Graph, LoadedPlugin, Mention, ModProblem, ModulatorDecl, NodeDecl, PHASES,

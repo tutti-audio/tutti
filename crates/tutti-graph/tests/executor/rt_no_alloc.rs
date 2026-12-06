@@ -17,12 +17,17 @@
 //! stated rather than implied: a node that allocates is the node's bug,
 //! which this test catches only for the nodes it runs.
 
-use tutti_graph::testing::{WireDeclared, declare_outputs};
+use tutti_graph::{
+    Edge, EdgeId, Editor, EventEdge, EventInputPort, EventOutputPort, EventTapOptions, Fade,
+    FeedbackFrom, InputPort, OutputPort, PortSource, Scheduled, testing as common,
+    testing::{WireDeclared, declare_outputs},
+    testing::{feed_input, feed_output},
+};
 
-use tutti_graph::EdgeId;
-use tutti_graph::testing as common;
-use tutti_graph::testing::{feed_input, feed_output};
-use tutti_graph::{Curvature, EventTapOptions, Exponent};
+use tutti_graph_node::{
+    Buses, Curvature, Cx, EventKind, Exponent, FadeLaw, Io, Law, Node, NodeKey, ParamKind,
+    ParamRamp, ParamSegment, Prepare, Shape, Status, TransportPosition, Unforkable,
+};
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -31,13 +36,6 @@ use common::{Kind, TestNode, prepare};
 
 use tutti_buffers::ChannelLayout;
 use tutti_fixtures::midi;
-use tutti_graph::NodeKey;
-use tutti_graph::{
-    Buses, Cx, Editor, EventEdge, EventInputPort, EventKind, EventOutputPort, Fade, FadeLaw, Io,
-    Law, Node, ParamKind, ParamRamp, ParamSegment, Prepare, Scheduled, Shape, Status,
-    TransportPosition, Unforkable,
-};
-use tutti_graph::{Edge, FeedbackFrom, InputPort, OutputPort, PortSource};
 use tutti_ump::{CCNumber, Message, MidiChannel, NoteNumber, U7, U14, Ump, Voice1};
 use tutti_units::{At, Beat, Frame, Latency, Samples, Tail};
 
@@ -431,7 +429,7 @@ impl HeldChaser {
     const SHAPE: Shape = Shape::buses(Buses::NONE, Buses::unassigned(ChannelLayout::MONO))
         .events(1, 0)
         .chase(4);
-    const IN: tutti_graph::InEvents = Self::SHAPE.event_input(0).expect("declared");
+    const IN: tutti_graph_node::InEvents = Self::SHAPE.event_input(0).expect("declared");
 }
 
 impl Node for HeldChaser {
@@ -446,7 +444,7 @@ impl Node for HeldChaser {
         Status::Modified
     }
     fn reset(&mut self) {}
-    fn chase(&self, out: &mut tutti_graph::Chase<'_>) {
+    fn chase(&self, out: &mut tutti_graph_node::Chase<'_>) {
         for i in 0..3 {
             out.push(midi::m1_note_on(MidiChannel::FIRST, 60 + i, U7::of(100)));
         }
@@ -602,7 +600,7 @@ struct Spray {
 
 impl Spray {
     const BASE: Shape = Shape::EMPTY.events(0, 1);
-    const OUT: tutti_graph::OutEvents = Self::BASE.event_output(0).expect("declared");
+    const OUT: tutti_graph_node::OutEvents = Self::BASE.event_output(0).expect("declared");
 }
 
 impl Node for Spray {
@@ -614,7 +612,7 @@ impl Node for Spray {
         for at in cx.env.offsets() {
             if cx.env.frame_at(at).get().is_multiple_of(256) {
                 for i in 0..self.burst {
-                    let e = tutti_graph::Event::midi(
+                    let e = tutti_graph_node::Event::midi(
                         at,
                         Message::midi1(
                             MidiChannel::FIRST,
@@ -815,7 +813,7 @@ impl RampEvery {
         .events(0, 1)
         .param_events()
         .event_capacity(tutti_graph::testing::cap_of(16));
-    const OUT: tutti_graph::OutEvents = Self::SHAPE.event_output(0).expect("declared");
+    const OUT: tutti_graph_node::OutEvents = Self::SHAPE.event_output(0).expect("declared");
 }
 
 impl Node for RampEvery {
@@ -831,7 +829,7 @@ impl Node for RampEvery {
                 let o = io.offset(i).expect("inside");
                 let event = match (f / 37) % 3 {
                     // A linear ramp, from wherever the source is.
-                    0 => tutti_graph::ParamEvent::ramp(
+                    0 => tutti_graph_node::ParamEvent::ramp(
                         o,
                         ParamRamp::new(
                             tutti_units::ParamKey::<tutti_units::Hz>::CUTOFF,
@@ -859,7 +857,7 @@ impl Node for RampEvery {
                         } else {
                             seg
                         };
-                        tutti_graph::ParamEvent::segment(o, seg)
+                        tutti_graph_node::ParamEvent::segment(o, seg)
                     }
                 };
                 let _ = io.event_out(Self::OUT).push_param(event);
@@ -1207,7 +1205,7 @@ impl SeamEvery {
         .events(0, 1)
         .param_events()
         .event_capacity(tutti_graph::testing::cap_of(16));
-    const OUT: tutti_graph::OutEvents = Self::SHAPE.event_output(0).expect("declared");
+    const OUT: tutti_graph_node::OutEvents = Self::SHAPE.event_output(0).expect("declared");
 }
 
 impl Node for SeamEvery {
@@ -1233,7 +1231,7 @@ impl Node for SeamEvery {
                         .law(shape);
                 let _ = io
                     .event_out(Self::OUT)
-                    .push_param(tutti_graph::ParamEvent::segment(o, seg));
+                    .push_param(tutti_graph_node::ParamEvent::segment(o, seg));
             }
         }
         Status::Silent
@@ -1385,15 +1383,15 @@ fn removing_a_node_with_a_moved_range_frees_nothing_on_the_audio_thread() {
     assert_eq!(gone, [NodeKey(1), NodeKey(4)], "both units came back");
 }
 
-/// `contract::Direct`, the by-hand driver an instrument's allocation gate
+/// `tutti_node_contract::Direct`, the by-hand driver an instrument's allocation gate
 /// runs its node through, allocates nothing per block while it plays a full
 /// block of events into a node's event input, and while it collects a
 /// node's event output (both lists are reserved at `new`), under a rolling
 /// transport.
 #[test]
 fn direct_driving_events_does_not_allocate() {
-    use tutti_graph::contract::{Direct, Emitter, ImpulseSource};
-    use tutti_graph::{Event, Offset};
+    use tutti_graph_node::{Event, Offset};
+    use tutti_node_contract::{Direct, Emitter, ImpulseSource};
     use tutti_units::{Bpm, SampleRate};
 
     let rate = SampleRate::SR_48K;
@@ -1748,7 +1746,9 @@ impl Node for Wire {
                         .event_outputs()
                         .next()
                         .expect("an event output");
-                    let _ = io.event_out(out).push(tutti_graph::Event::midi(at, on));
+                    let _ = io
+                        .event_out(out)
+                        .push(tutti_graph_node::Event::midi(at, on));
                 }
             }
         }
@@ -1889,7 +1889,7 @@ on_workers! {
 /// calls are counted: one per block, bypassed or not.
 fn own_bypass_toggling_is_allocation_free_on(workers: usize) {
     use tutti_graph::NodeMode;
-    use tutti_graph::Unforkable;
+    use tutti_graph_node::Unforkable;
     let (mut ed, mut exec) = Editor::new(prepare(256));
     common::pooled_fresh(&mut exec, workers);
     let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
@@ -2154,7 +2154,7 @@ impl Chaser {
     const SHAPE: Shape = Shape::buses(Buses::NONE, Buses::unassigned(ChannelLayout::MONO))
         .events(1, 0)
         .chase(STATE as u32);
-    const IN: tutti_graph::InEvents = Self::SHAPE.event_input(0).expect("declared");
+    const IN: tutti_graph_node::InEvents = Self::SHAPE.event_input(0).expect("declared");
 }
 
 impl Node for Chaser {
@@ -2169,7 +2169,7 @@ impl Node for Chaser {
         Status::Modified
     }
     fn reset(&mut self) {}
-    fn chase(&self, out: &mut tutti_graph::Chase<'_>) {
+    fn chase(&self, out: &mut tutti_graph_node::Chase<'_>) {
         for i in 0..STATE {
             let controller = tutti_ump::CCNumber::of(i);
             assert!(out.push(midi::m1_cc(MidiChannel::FIRST, controller, U7::of(1))));
@@ -2373,7 +2373,7 @@ impl Node for OffCount {
 
 impl Holder {
     const BASE: Shape = Shape::EMPTY.events(0, 1);
-    const OUT: tutti_graph::OutEvents = Self::BASE.event_output(0).expect("declared");
+    const OUT: tutti_graph_node::OutEvents = Self::BASE.event_output(0).expect("declared");
 }
 
 impl Node for Holder {
@@ -2386,9 +2386,10 @@ impl Node for Holder {
         for k in self.sent..next {
             let channel = MidiChannel::of((k / 128) as u8);
             let on = midi::m1_note_on(channel, (k % 128) as u8, U7::of(100));
-            let _ = io
-                .event_out(Self::OUT)
-                .push(tutti_graph::Event::midi(tutti_graph::Offset::ZERO, on));
+            let _ = io.event_out(Self::OUT).push(tutti_graph_node::Event::midi(
+                tutti_graph_node::Offset::ZERO,
+                on,
+            ));
         }
         self.sent = next;
         Status::Silent
@@ -2465,9 +2466,9 @@ fn event_pdc(ed: &mut Editor, base: u64) {
 fn applying_a_commit_allocates_nothing_on(workers: usize) {
     use tutti_buffers::MaxBlock;
     use tutti_graph::{
-        EdgeId, EventCapacity, EventTapId, MeterId, MeterSpec, PortKind, TapAlign, TapId,
-        TapOptions,
+        EdgeId, EventCapacity, EventTapId, MeterId, MeterSpec, TapAlign, TapId, TapOptions,
     };
+    use tutti_graph_node::PortKind;
     use tutti_units::{Gain, SampleRate};
 
     let (mut ed, mut exec) = Editor::new(prepare(64));
@@ -2859,7 +2860,7 @@ fn applying_a_commit_allocates_nothing_on(workers: usize) {
     // A re-prepare: suspend and resume, at the same rate and at another.
     for next in [
         prepare(64),
-        tutti_graph::Prepare::new(SampleRate::SR_44K1, MaxBlock::of(Samples::new(64))),
+        tutti_graph_node::Prepare::new(SampleRate::SR_44K1, MaxBlock::of(Samples::new(64))),
     ] {
         ed.reprepare(next).expect("accepted");
         applied(&mut exec);
@@ -2889,7 +2890,7 @@ struct Latch {
 
 impl Latch {
     const SHAPE: Shape = Shape::EMPTY.events(0, 1);
-    const OUT: tutti_graph::OutEvents = Self::SHAPE.event_output(0).expect("declared");
+    const OUT: tutti_graph_node::OutEvents = Self::SHAPE.event_output(0).expect("declared");
 }
 
 impl Node for Latch {
@@ -2910,9 +2911,10 @@ impl Node for Latch {
                 Message::midi1(ch, Voice1::PitchBend(U14::of(0))).into(),
             ];
             for ump in held {
-                let _ = io
-                    .event_out(Self::OUT)
-                    .push(tutti_graph::Event::midi(tutti_graph::Offset::ZERO, ump));
+                let _ = io.event_out(Self::OUT).push(tutti_graph_node::Event::midi(
+                    tutti_graph_node::Offset::ZERO,
+                    ump,
+                ));
             }
         }
         Status::Silent
@@ -2930,7 +2932,7 @@ struct Closed {
 
 impl Closed {
     const SHAPE: Shape = Shape::EMPTY.events(1, 0);
-    const IN: tutti_graph::InEvents = Self::SHAPE.event_input(0).expect("declared");
+    const IN: tutti_graph_node::InEvents = Self::SHAPE.event_input(0).expect("declared");
 }
 
 impl Node for Closed {

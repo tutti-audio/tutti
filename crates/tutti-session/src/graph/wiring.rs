@@ -4,11 +4,12 @@
 use std::collections::BTreeSet;
 use tutti_buffers::Float;
 use tutti_graph::{
-    BusError, BusOutputPort, Buses, EdgeFade, EdgeId, EventEdge, EventInputPort, EventOutputPort,
-    GraphSpec, NodeKey, Shape, Shapes,
+    BusError, BusOutputPort, EdgeFade, EdgeId, EventEdge, EventInputPort, EventOutputPort,
+    GraphSpec, Shapes,
 };
 #[cfg(feature = "device")]
 use tutti_graph::{CycleEdge, Edge};
+use tutti_graph_node::{Buses, NodeKey, Shape};
 
 use tutti_units::Samples;
 

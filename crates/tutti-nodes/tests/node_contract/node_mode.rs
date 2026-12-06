@@ -10,7 +10,8 @@
 
 use tutti_buffers::{ChannelTopology, MaxBlock, Planes};
 use tutti_fixtures::signal::bits;
-use tutti_graph::{IntoNode, NodeKey, NodeMode, Prepare, Renderer, declick_frames};
+use tutti_graph::{NodeMode, Renderer};
+use tutti_graph_node::{IntoNode, NodeKey, Prepare, declick_frames};
 use tutti_nodes::{BusStripConfig, BusStripNode, EqBandConfig, EqBandNode, SvfType};
 use tutti_units::{Amplitude, Db, Hz, Q, SampleRate, Samples, UnitParam};
 

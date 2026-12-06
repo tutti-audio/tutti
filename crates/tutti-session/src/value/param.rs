@@ -5,7 +5,7 @@ use std::fmt;
 use std::marker::PhantomData;
 use std::sync::atomic::Ordering;
 
-use tutti_graph::{NodeKey, ParamValue};
+use tutti_graph_node::{NodeKey, ParamValue};
 use tutti_rt::ParamCell;
 use tutti_units::{ParamAddr, UnitAddr};
 

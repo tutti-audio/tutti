@@ -17,7 +17,8 @@ use std::fmt::Write as _;
 
 use tracing::Level;
 use tracing::level_filters::LevelFilter;
-use tutti_graph::{LogFilter, NodeKey, RtLevel, RtLogReaders, RtRecord, RtTarget, RtValue};
+use tutti_graph::RtLogReaders;
+use tutti_graph_node::{LogFilter, NodeKey, RtLevel, RtRecord, RtTarget, RtValue};
 
 /// The most verbose level a `tracing` subscriber would emit on `$target`.
 macro_rules! most_verbose {

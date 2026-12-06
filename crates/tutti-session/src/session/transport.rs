@@ -23,7 +23,7 @@ impl<K: AppKey, F: SessionFloat> Session<K, Offline<F>> {
     /// # Errors
     ///
     /// [`SetRateError::RateUnsupported`] naming a node that does not run at
-    /// `rate` ([`Shape::with_rates`](tutti_graph::Shape::with_rates)), or
+    /// `rate` ([`Shape::with_rates`](tutti_graph_node::Shape::with_rates)), or
     /// [`SetRateError::Commit`] when the graph would not re-prepare; the
     /// session keeps its rate.
     pub fn set_sample_rate(&mut self, rate: SampleRate) -> Result<(), SetRateError> {

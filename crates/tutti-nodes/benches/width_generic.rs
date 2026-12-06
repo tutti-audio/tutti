@@ -20,8 +20,8 @@ use std::hint::black_box;
 
 use criterion::{BenchmarkId, Criterion, Throughput, criterion_group, criterion_main};
 use tutti_buffers::{ChannelLayout, ChannelTopology};
-use tutti_graph::Node;
-use tutti_graph::contract::Direct;
+use tutti_graph_node::Node;
+use tutti_node_contract::Direct;
 use tutti_nodes::{
     DelayConfig, DelayControls, DelayLayout, DelayNode, LadderFilterConfig, LadderFilterNode,
     LadderType, MaxDelay, ModDelayConfig, ModDelayNode, PhaserConfig, PhaserNode, Stages, Stagger,
@@ -52,7 +52,7 @@ fn sweep(lo: f32, hi: f32) -> [f32; BLOCK] {
 }
 
 /// [`run`] for a graph node, called by hand through
-/// `tutti_graph::contract::Direct`; `fed` feeds its first param port.
+/// `tutti_node_contract::Direct`; `fed` feeds its first param port.
 fn run_node(c: &mut Criterion, group: &str, width: usize, node: impl Node, fed: Option<&[f32]>) {
     let mut g = c.benchmark_group(group);
     g.throughput(Throughput::Elements((BLOCK * width) as u64));

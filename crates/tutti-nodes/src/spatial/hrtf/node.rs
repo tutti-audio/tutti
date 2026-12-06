@@ -6,7 +6,7 @@
 use std::sync::Arc;
 use tutti_buffers::{ChannelTopology, MonoMut, StereoPlanes};
 use tutti_dsp::{FftFloat, HRTF_LATENCY, HRTF_STEP, HrirSphere, HrtfBinaural};
-use tutti_graph::{Cx, Io, Node, Params, Prepare, Shape, Shared, Status};
+use tutti_graph_node::{Cx, Io, Node, Params, Prepare, Shape, Shared, Status};
 use tutti_units::Latency;
 use tutti_units::UnitParam;
 use tutti_units::{Azimuth, Direction, Elevation, Mix, SampleRate, Samples, Tail};
@@ -46,8 +46,8 @@ pub struct HrtfBinauralConfig {
 /// folded to mono, placed at the commanded bearing and height, and blended
 /// against the (equally delayed) dry mono by the blend ([`UnitParam::Wet`]:
 /// 1.0, the default, is full HRTF, 0.0 the dry mono).
-/// It is a graph node (`tutti_graph::Node` and [`ParamNode`](tutti_graph::ParamNode)); inserting it
-/// hands back its [`ParamSet`](tutti_graph::ParamSet) ([`UnitParam::Azimuth`],
+/// It is a graph node (`tutti_graph_node::Node` and [`ParamNode`](tutti_graph_node::ParamNode)); inserting it
+/// hands back its [`ParamSet`](tutti_graph_node::ParamSet) ([`UnitParam::Azimuth`],
 /// [`Elevation`](tutti_units::UnitParam::Elevation) and [`Wet`](tutti_units::UnitParam::Wet)), which
 /// move the source lock-free while it renders, and a graph's control lanes
 /// may drive all three.
@@ -174,7 +174,7 @@ impl<F: FftFloat> Node<F> for HrtfBinauralNode<F> {
             // block carries twice the mean, past the Heavy boundary for a
             // moving source with 512-tap HRIRs, and the schedule must price
             // the worst block, not the mean. Longer HRIRs cost more.
-            .cost(tutti_graph::Cost::Heavy)
+            .cost(tutti_graph_node::Cost::Heavy)
     }
 
     /// Resamples the sphere to the graph's rate (allocates; control thread).

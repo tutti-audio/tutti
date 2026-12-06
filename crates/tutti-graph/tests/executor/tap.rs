@@ -3,21 +3,21 @@
 //! the parallel executor, and allocation-free on every participant. A closed
 //! tap compiles to no op, and a render is the same with a tap open or closed.
 
-use tutti_graph::testing::WireDeclared;
+use tutti_graph::{
+    CloseError, Edge, EdgeId, Editor, Executor, ForkTarget, InputPort, LaneSources, MeterId,
+    MeterSpec, MissingSource, Op, OutputPort, PortSource, TapAlign, TapId, TapOptions, TapReader,
+    testing as common, testing::WireDeclared,
+};
 
 use tutti_buffers::{Interleaved, PlanesMut};
-use tutti_graph::EdgeId;
-use tutti_graph::testing as common;
 
 use common::{Kind, TestNode, prepare};
 use tutti_buffers::ChannelLayout;
 use tutti_buffers::{InterleavedMut, Pull, Source as _};
-use tutti_graph::{CloseError, Edge, InputPort, LaneSources, OutputPort, PortSource};
-use tutti_graph::{
-    Editor, Executor, ForkCause, ForkSource, ForkTarget, Forked, IntoNode, MissingSource, Node,
-    NodeParts, Op, RenderMode, TapReader, TransportPosition,
+use tutti_graph_node::{
+    ForkCause, ForkSource, Forked, IntoNode, Node, NodeKey, NodeParts, RenderMode,
+    TransportPosition,
 };
-use tutti_graph::{MeterId, MeterSpec, NodeKey, TapAlign, TapId, TapOptions};
 use tutti_units::{Beat, Bpm, Frame, Samples};
 
 /// A `Kind` whose fork is a fresh node of the same kind.

@@ -104,7 +104,7 @@ pub trait HostCallbacks: Send + Sync + 'static {
     /// one `clap.thread-check` answers `[audio-thread]` for): `process`,
     /// `reset`, `stop`, `params.flush`, or the main thread's own flush.
     /// `message` is the line's valid UTF-8, uncut up to
-    /// [`TEXT_CAPACITY`](tutti_graph::TEXT_CAPACITY) bytes and a character's
+    /// [`TEXT_CAPACITY`](tutti_graph_node::TEXT_CAPACITY) bytes and a character's
     /// room beyond it; the callee cuts it. Wait-free: nothing here allocates,
     /// locks or waits.
     fn log_on_audio_thread(&self, severity: LogSeverity, message: &str) {
@@ -1205,8 +1205,8 @@ mod tests {
         let (severity, text) = &carried[1];
         assert_eq!(*severity, LogSeverity::Error);
         assert!(
-            text.len() >= tutti_graph::TEXT_CAPACITY
-                && text.len() <= tutti_graph::TEXT_CAPACITY + 3
+            text.len() >= tutti_graph_node::TEXT_CAPACITY
+                && text.len() <= tutti_graph_node::TEXT_CAPACITY + 3
         );
         assert!(text.chars().all(|c| c == 'é'), "no character is split");
         let emitted = lines.emitted.lock();

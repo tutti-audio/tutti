@@ -9,7 +9,7 @@ use tutti_dsp::{
     BlockMismatch, COEFF_INTERVAL, CompressorBank, CompressorControls, CompressorSignals,
     KeyFilter, KeySource, Lerp, SimdLanes,
 };
-use tutti_graph::{ErasedSetting, HasSetting, Shape};
+use tutti_graph_node::{ErasedSetting, HasSetting, Shape};
 use tutti_rt::AtomicCell;
 use tutti_units::{CompressionRatio, Db, Hz, KeyFilterSetting, Q, SampleRate, Seconds, Tail};
 
@@ -59,7 +59,7 @@ use crate::kernel::{ControlSignals, Kernel, KernelNode};
 ///
 /// Threshold, knee, ratio, attack, release and makeup (as [`UnitParam::GainDb`](tutti_units::UnitParam::GainDb)) are live
 /// [`Params`](crate::Params) shared across clones, set through the node's
-/// [`ParamSet`](tutti_graph::ParamSet) or the graph's `set_param` (a knee under 0 reads as
+/// [`ParamSet`](tutti_graph_node::ParamSet) or the graph's `set_param` (a knee under 0 reads as
 /// 0, a ratio under 1 as 1 and a time under 0 as 0: a compressor does not expand).
 ///
 /// **The threshold is read per frame** when the graph drives it: a control signal on its port is the
@@ -73,8 +73,8 @@ use crate::kernel::{ControlSignals, Kernel, KernelNode};
 ///
 /// # In a graph
 ///
-/// A graph node ([`IntoNode`](tutti_graph::IntoNode)): inserted, a fork of it starts from
-/// the values last set through its [`ParamSet`](tutti_graph::ParamSet). The graph prepares
+/// A graph node ([`IntoNode`](tutti_graph_node::IntoNode)): inserted, a fork of it starts from
+/// the values last set through its [`ParamSet`](tutti_graph_node::ParamSet). The graph prepares
 /// it at the device rate before its first block.
 ///
 /// `F` is the float of the graph it runs in, and of the detector, the gain and the key filter.
@@ -119,7 +119,7 @@ impl CompressorConfig {
     /// transients, long releases sound smoother) and the makeup gain (applied after the
     /// reduction, unconditionally) and the key filter with its cutoff and Q, as [`CompressorControls`] says. The envelope's one-pole
     /// coefficients are derived from the times at the rate
-    /// [`Node::prepare`](tutti_graph::Node::prepare) hands it.
+    /// [`Node::prepare`](tutti_graph_node::Node::prepare) hands it.
     #[must_use]
     pub fn controls(self, controls: CompressorControls) -> Self {
         Self { controls, ..self }
@@ -284,8 +284,8 @@ impl CompressorSet {
 mod tests {
     use super::*;
     use crate::test_support::{RATE_44K, prepared_at, tick, tick_fed};
-    use tutti_graph::contract::drive;
-    use tutti_graph::{Node, ParamNode};
+    use tutti_graph_node::{Node, ParamNode};
+    use tutti_node_contract::drive;
     use tutti_units::UnitParam;
 
     // The nodes under test are `f32` (the session's audio format), so their tolerances are
@@ -729,7 +729,7 @@ mod tests {
     #[test]
     fn a_makeup_write_ramps_over_five_milliseconds() {
         let rate = SampleRate::SR_48K;
-        let mut node = tutti_graph::contract::prepared(comp(0.0, 1.0, 0.0, 0.0), rate, 64);
+        let mut node = tutti_node_contract::prepared(comp(0.0, 1.0, 0.0, 0.0), rate, 64);
         let (audio, key) = (vec![0.5f32; 64], vec![0.0f32; 64]);
         for _ in 0..4 {
             drive(&mut node, rate, Planes::new(&[&audio, &key]).unwrap(), &[]);

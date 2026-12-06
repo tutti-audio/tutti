@@ -52,7 +52,7 @@ fn session_with_plugin() -> (Session, tutti_session::Key<tutti_session::AnyPlugi
 const BYPASS: ParamId = ParamId::new(5);
 
 /// The bypass the plugin holds now.
-fn told(s: &Session, node: tutti_graph::NodeKey) -> Option<f64> {
+fn told(s: &Session, node: tutti_graph_node::NodeKey) -> Option<f64> {
     s.plugin_view(node)
         .expect("hosted")
         .handle()
@@ -62,7 +62,7 @@ fn told(s: &Session, node: tutti_graph::NodeKey) -> Option<f64> {
 
 /// Renders blocks until the plugin's last bypass point is `want`, for at most
 /// [`HANG_GUARD`](tutti_fixtures::HANG_GUARD).
-fn until_told(s: &mut Session, node: tutti_graph::NodeKey, want: f64, what: &str) {
+fn until_told(s: &mut Session, node: tutti_graph_node::NodeKey, want: f64, what: &str) {
     let mut block = vec![0.0f32; BLOCK * 2];
     tutti_fixtures::wait_until(what, tutti_fixtures::HANG_GUARD, || {
         s.render(&mut InterleavedMut::new(&mut block, ChannelLayout::STEREO).unwrap());

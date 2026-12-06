@@ -39,7 +39,7 @@ use tutti_buffers::ChannelLayout;
 use tutti_cpal::Resolved;
 use tutti_cpal::{AudioEngine, DeviceHost, DeviceSelector, OutputConfig, TuttiDriver};
 use tutti_engine::{OutputQuantum, OutputSpec, StreamDriver, TimerDriver};
-use tutti_graph::NodeKey;
+use tutti_graph_node::NodeKey;
 use tutti_units::SampleRate;
 
 use crate::clock::SystemEngine;
@@ -478,22 +478,22 @@ mod tests {
     /// how a re-prepare poisons an editor.
     struct Grenade;
 
-    impl tutti_graph::Node for Grenade {
-        fn shape(&self) -> tutti_graph::Shape {
-            tutti_graph::Shape::source_unassigned(ChannelLayout::MONO)
+    impl tutti_graph_node::Node for Grenade {
+        fn shape(&self) -> tutti_graph_node::Shape {
+            tutti_graph_node::Shape::source_unassigned(ChannelLayout::MONO)
         }
 
-        fn prepare(&mut self, prepare: &tutti_graph::Prepare) {
+        fn prepare(&mut self, prepare: &tutti_graph_node::Prepare) {
             assert!(prepare.sample_rate().get() < 90_000.0, "no such rate");
         }
 
         fn process(
             &mut self,
-            _: &tutti_graph::Cx<'_>,
-            mut io: tutti_graph::Io<'_>,
-        ) -> tutti_graph::Status {
+            _: &tutti_graph_node::Cx<'_>,
+            mut io: tutti_graph_node::Io<'_>,
+        ) -> tutti_graph_node::Status {
             io.output(0).fill(0.0);
-            tutti_graph::Status::Modified
+            tutti_graph_node::Status::Modified
         }
 
         fn reset(&mut self) {}
@@ -549,7 +549,7 @@ mod tests {
             .system_clock()
             .build()
             .expect("builds");
-        s.graph.add(tutti_graph::Unforkable(Grenade));
+        s.graph.add(tutti_graph_node::Unforkable(Grenade));
         let _ = s.update();
         let (driver, stream) = ManualStreamDriver::new();
         let err = s

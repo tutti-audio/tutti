@@ -3,16 +3,18 @@
 //! and 200 lanes of every layer kind with republishes, knob writes and range edits between
 //! blocks. The LFO, the delays and the modulation effects are rows of the table.
 
-use tutti_graph::testing::{WireDeclared, declare_outputs};
+use tutti_graph::{
+    EdgeId,
+    testing::{WireDeclared, declare_outputs},
+};
 
 use crate::harness::bus;
 use tutti_buffers::MaxBlock;
 use tutti_buffers::{ChannelLayout, ChannelTopology};
 use tutti_fixtures::{cycle_blocks, midi};
-use tutti_graph::EdgeId;
-use tutti_graph::contract::Direct;
-use tutti_graph::{Node, ParamNode, ParamSet, TransportPosition};
+use tutti_graph_node::{Node, ParamNode, ParamSet, TransportPosition};
 use tutti_music::{NoteDuration, NoteValue};
+use tutti_node_contract::Direct;
 use tutti_nodes::{
     ChannelTimes, DelayConfig, DelayControls, DelayLayout, DelayNode, FeedbackRouting,
     InterpolationMode, MaxDelay, NoteTimes, PhaserConfig, PhaserNode, Stages, Stagger, SweepRange,
@@ -29,22 +31,22 @@ use tutti_units::{
 #[derive(Clone)]
 struct ParamProbe;
 
-impl tutti_graph::Node for ParamProbe {
-    fn shape(&self) -> tutti_graph::Shape {
-        tutti_graph::Shape::source_unassigned(ChannelLayout::MONO)
+impl tutti_graph_node::Node for ParamProbe {
+    fn shape(&self) -> tutti_graph_node::Shape {
+        tutti_graph_node::Shape::source_unassigned(ChannelLayout::MONO)
             .params(&[tutti_units::UnitParam::Cutoff])
     }
-    fn prepare(&mut self, _: &tutti_graph::Prepare) {}
+    fn prepare(&mut self, _: &tutti_graph_node::Prepare) {}
     fn process(
         &mut self,
-        _: &tutti_graph::Cx<'_>,
-        mut io: tutti_graph::Io<'_>,
-    ) -> tutti_graph::Status {
+        _: &tutti_graph_node::Cx<'_>,
+        mut io: tutti_graph_node::Io<'_>,
+    ) -> tutti_graph_node::Status {
         for i in 0..io.frames() {
             let v = io.param(0).narrowed().map_or(0.0, |f| f[i]);
             io.output(0)[i] = v;
         }
-        tutti_graph::Status::Modified
+        tutti_graph_node::Status::Modified
     }
     fn reset(&mut self) {}
     fn param_base(&self, port: usize) -> Option<f64> {
@@ -66,9 +68,8 @@ impl tutti_nodes::automation::Curve for SineCurve {
 /// (the linear fallback), and a curve with no pieces.
 fn lane_graph(max: usize) -> (tutti_graph::Editor, tutti_graph::Executor) {
     use std::sync::Arc;
-    use tutti_graph::NodeKey;
-    use tutti_graph::{EventOutputPort, ParamIn, Prepare, Unforkable};
-    use tutti_graph::{OutputPort, PortSource};
+    use tutti_graph::{EventOutputPort, OutputPort, ParamIn, PortSource};
+    use tutti_graph_node::{NodeKey, Prepare, Unforkable};
     use tutti_modulation::ControlProgram;
     use tutti_nodes::automation::Exponent;
     use tutti_nodes::automation::{
@@ -144,7 +145,8 @@ fn lane_block(
 ) {
     let looping =
         tutti_music::LoopRange::new(tutti_units::Beat::new(0.1), tutti_units::Beat::new(0.5));
-    let t = tutti_graph::TransportPosition::counted(true, clock.tempo(), clock.origin(), looping);
+    let t =
+        tutti_graph_node::TransportPosition::counted(true, clock.tempo(), clock.origin(), looping);
     let [a, b, c, d] = bufs;
     exec.process(
         n,
@@ -251,23 +253,23 @@ const PROBE8: [tutti_units::UnitParam; 8] = {
 /// value to its own output, allocation-free.
 struct Probe8;
 
-impl tutti_graph::Node for Probe8 {
-    fn shape(&self) -> tutti_graph::Shape {
-        tutti_graph::Shape::source_unassigned(ChannelLayout::from_count(8)).params(&PROBE8)
+impl tutti_graph_node::Node for Probe8 {
+    fn shape(&self) -> tutti_graph_node::Shape {
+        tutti_graph_node::Shape::source_unassigned(ChannelLayout::from_count(8)).params(&PROBE8)
     }
-    fn prepare(&mut self, _: &tutti_graph::Prepare) {}
+    fn prepare(&mut self, _: &tutti_graph_node::Prepare) {}
     fn process(
         &mut self,
-        _: &tutti_graph::Cx<'_>,
-        mut io: tutti_graph::Io<'_>,
-    ) -> tutti_graph::Status {
+        _: &tutti_graph_node::Cx<'_>,
+        mut io: tutti_graph_node::Io<'_>,
+    ) -> tutti_graph_node::Status {
         for p in 0..PROBE8.len() {
             for i in 0..io.frames() {
                 let v = io.param(p).narrowed().map_or(0.0, |f| f[i]);
                 io.output(p)[i] = v;
             }
         }
-        tutti_graph::Status::Modified
+        tutti_graph_node::Status::Modified
     }
     fn reset(&mut self) {}
     fn param_base(&self, port: usize) -> Option<f64> {
@@ -360,7 +362,7 @@ fn lane_program(k: usize, generation: u32) -> tutti_modulation::ControlProgram {
 /// range cell, with a knob of its own.
 fn lane_for(
     k: usize,
-    range: tutti_graph::ParamRangeCell,
+    range: tutti_graph_node::ParamRangeCell,
 ) -> (
     tutti_nodes::automation::ControlLaneNode<tutti_nodes::automation::PortLane>,
     tutti_rt::ParamCell,
@@ -398,9 +400,8 @@ fn lanes_200(
     tutti_graph::Executor,
     Vec<(tutti_nodes::automation::LaneControls, tutti_rt::ParamCell)>,
 ) {
-    use tutti_graph::NodeKey;
-    use tutti_graph::{EventOutputPort, ParamIn, Prepare, Unforkable};
-    use tutti_graph::{OutputPort, PortSource};
+    use tutti_graph::{EventOutputPort, OutputPort, ParamIn, PortSource};
+    use tutti_graph_node::{NodeKey, Prepare, Unforkable};
     use tutti_units::Samples;
     let (mut ed, exec) = tutti_graph::Editor::new(Prepare::new(
         SampleRate::SR_48K,
@@ -450,8 +451,8 @@ fn lane_moves(
     controls: &[(tutti_nodes::automation::LaneControls, tutti_rt::ParamCell)],
     block: usize,
 ) {
-    use tutti_graph::NodeKey;
     use tutti_graph::ParamIn;
+    use tutti_graph_node::NodeKey;
     if block % 10 == 9 {
         for (k, (c, _)) in controls.iter().enumerate() {
             c.publish(lane_program(k, block as u32));
@@ -478,8 +479,8 @@ fn lane_moves(
 
 /// The 120 BPM transport the 200-lane rigs roll, looping 0.5 to 1.7 beats
 /// (wraps inside blocks).
-fn lanes_transport(clock: &tutti_music::FrameClock) -> tutti_graph::TransportPosition {
-    tutti_graph::TransportPosition::counted(
+fn lanes_transport(clock: &tutti_music::FrameClock) -> tutti_graph_node::TransportPosition {
+    tutti_graph_node::TransportPosition::counted(
         true,
         clock.tempo(),
         clock.origin(),
@@ -605,16 +606,16 @@ struct Bursts {
     width: u64,
 }
 
-impl tutti_graph::Node for Bursts {
-    fn shape(&self) -> tutti_graph::Shape {
-        tutti_graph::Shape::source_unassigned(ChannelLayout::STEREO)
+impl tutti_graph_node::Node for Bursts {
+    fn shape(&self) -> tutti_graph_node::Shape {
+        tutti_graph_node::Shape::source_unassigned(ChannelLayout::STEREO)
     }
-    fn prepare(&mut self, _: &tutti_graph::Prepare) {}
+    fn prepare(&mut self, _: &tutti_graph_node::Prepare) {}
     fn process(
         &mut self,
-        cx: &tutti_graph::Cx<'_>,
-        mut io: tutti_graph::Io<'_>,
-    ) -> tutti_graph::Status {
+        cx: &tutti_graph_node::Cx<'_>,
+        mut io: tutti_graph_node::Io<'_>,
+    ) -> tutti_graph_node::Status {
         let base = cx.env.frame.get();
         for i in 0..io.frames() {
             let v = if (base + i as u64) % self.period < self.width {
@@ -625,7 +626,7 @@ impl tutti_graph::Node for Bursts {
             io.output(0)[i] = v;
             io.output(1)[i] = v * 0.5;
         }
-        tutti_graph::Status::Modified
+        tutti_graph_node::Status::Modified
     }
     fn reset(&mut self) {}
 }
@@ -639,20 +640,20 @@ struct Notes {
 }
 
 impl Notes {
-    const SHAPE: tutti_graph::Shape = tutti_graph::Shape::EMPTY.events(0, 1);
-    const OUT: tutti_graph::OutEvents = Self::SHAPE.event_output(0).expect("declared");
+    const SHAPE: tutti_graph_node::Shape = tutti_graph_node::Shape::EMPTY.events(0, 1);
+    const OUT: tutti_graph_node::OutEvents = Self::SHAPE.event_output(0).expect("declared");
 }
 
-impl tutti_graph::Node for Notes {
-    fn shape(&self) -> tutti_graph::Shape {
+impl tutti_graph_node::Node for Notes {
+    fn shape(&self) -> tutti_graph_node::Shape {
         Self::SHAPE
     }
-    fn prepare(&mut self, _: &tutti_graph::Prepare) {}
+    fn prepare(&mut self, _: &tutti_graph_node::Prepare) {}
     fn process(
         &mut self,
-        cx: &tutti_graph::Cx<'_>,
-        mut io: tutti_graph::Io<'_>,
-    ) -> tutti_graph::Status {
+        cx: &tutti_graph_node::Cx<'_>,
+        mut io: tutti_graph_node::Io<'_>,
+    ) -> tutti_graph_node::Status {
         let (base, n) = (cx.env.frame.get(), cx.env.block_len);
         let q = self.period / 4;
         for i in 0..n.get() {
@@ -664,12 +665,12 @@ impl tutti_graph::Node for Notes {
                 x if x == 3 * q => midi::m1_note_off(c, 62, U7::of(0)),
                 _ => continue,
             };
-            let at = tutti_graph::Offset::of(tutti_units::Samples::new(i), n);
+            let at = tutti_graph_node::Offset::of(tutti_units::Samples::new(i), n);
             let _ = io
                 .event_out(Self::OUT)
-                .push(tutti_graph::Event::midi(at, ump));
+                .push(tutti_graph_node::Event::midi(at, ump));
         }
-        tutti_graph::Status::Modified
+        tutti_graph_node::Status::Modified
     }
     fn reset(&mut self) {}
 }
@@ -683,9 +684,11 @@ const CHAINS: usize = 12;
 fn signal_graph(max: usize) -> (tutti_graph::Editor, tutti_graph::Executor) {
     use atomic_float::AtomicF64;
     use std::sync::Arc;
-    use tutti_graph::NodeKey;
-    use tutti_graph::{Edge, InputPort, OutputPort, PortSource};
-    use tutti_graph::{EventEdge, EventInputPort, EventOutputPort, ForkByClone, ParamIn, Prepare};
+    use tutti_graph::{
+        Edge, EventEdge, EventInputPort, EventOutputPort, InputPort, OutputPort, ParamIn,
+        PortSource,
+    };
+    use tutti_graph_node::{ForkByClone, NodeKey, Prepare};
     use tutti_modulation::{
         Adsr, Amount, ControlProgramBuilder, InputLayer, Law, LayerId, Polarity, SourceId,
     };
@@ -814,7 +817,7 @@ fn signal_block(
     n: usize,
     refs: &mut [&mut [f32]],
 ) {
-    use tutti_graph::{Offset, TransportChanges, TransportPosition};
+    use tutti_graph_node::{Offset, TransportChanges, TransportPosition};
     let rolling =
         |c: &tutti_music::FrameClock| TransportPosition::counted(true, c.tempo(), c.origin(), None);
     let stopped = TransportPosition::new(false, clock.tempo(), tutti_units::Beat::new(0.0), None);
@@ -965,10 +968,8 @@ fn signal_sources_are_allocation_free_serial_and_on_a_pool() {
 /// path.)
 #[test]
 fn a_republished_program_is_allocation_free_on_the_audio_thread() {
-    use tutti_graph::NodeKey;
-    use tutti_graph::TransportPosition;
-    use tutti_graph::{Edge, InputPort, OutputPort, PortSource};
-    use tutti_graph::{Editor, EventOutputPort, ForkByClone, ParamIn, Prepare};
+    use tutti_graph::{Edge, Editor, EventOutputPort, InputPort, OutputPort, ParamIn, PortSource};
+    use tutti_graph_node::{ForkByClone, NodeKey, Prepare, TransportPosition};
     use tutti_modulation::{
         Declarations, Law, LayerClock, Polarity, RouteDecl, RouteKey, RouteSource, TargetDecl,
         TargetKey, TimeKey, TimeSource, Waveform, compile,

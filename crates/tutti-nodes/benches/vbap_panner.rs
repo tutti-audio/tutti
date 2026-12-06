@@ -13,15 +13,15 @@
 //! pair at the default width, the branch that solves two virtual sources.
 //!
 //! The panner is a graph node, called by hand through
-//! `tutti_graph::contract::Direct` (no graph around it, no allocation per
+//! `tutti_node_contract::Direct` (no graph around it, no allocation per
 //! block).
 
 use std::hint::black_box;
 
 use criterion::{BenchmarkId, Criterion, Throughput, criterion_group, criterion_main};
 use tutti_buffers::{Bed, Float, PlanesMut};
-use tutti_graph::ParamNode;
-use tutti_graph::contract::Direct;
+use tutti_graph_node::ParamNode;
+use tutti_node_contract::Direct;
 use tutti_nodes::testing::aim;
 use tutti_rt::SplitMix64;
 use tutti_units::{ArcDegrees, Azimuth, Elevation, SampleRate};

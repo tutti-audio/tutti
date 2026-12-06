@@ -835,7 +835,7 @@ fn test_vst3_process_f32_with_note() {
 
     let num_samples = 512;
     let note_on = [(
-        tutti_graph::Offset::ZERO,
+        tutti_graph_node::Offset::ZERO,
         midi::note_on(
             MidiChannel::of(1),
             60,

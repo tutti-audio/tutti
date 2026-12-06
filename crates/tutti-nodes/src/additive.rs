@@ -5,7 +5,7 @@
 use tutti_buffers::Float;
 use tutti_buffers::{ChannelLayout, InputOutput, MaxBlock};
 use tutti_dsp::{AdditiveBank, AdditiveControls, BlockMismatch, COEFF_INTERVAL, Partials};
-use tutti_graph::{Cost, Shape};
+use tutti_graph_node::{Cost, Shape};
 use tutti_units::{Amplitude, Hz, SampleRate, Tail};
 
 use crate::kernel::{ControlSignals, Kernel, KernelConfig, KernelNode};

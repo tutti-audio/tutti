@@ -16,7 +16,7 @@
 //! use tutti_units::{Hz, SampleRate, Samples};
 //! use tutti_buffers::ChannelLayout;
 //! use tutti_buffers::InterleavedMut;
-//! use tutti_graph::ForkByClone;
+//! use tutti_graph_node::ForkByClone;
 //! use tutti_nodes::testing::Osc;
 //! use tutti_session::{MainOutput, Mention, NodeDecl, Session, WireStart};
 //!
@@ -376,12 +376,10 @@ pub use tutti_export::{
     BufferKey, Done, DoneError, EventLossPolicy, FileKey, Normalize, Outcome, Progress, Stage,
     Written,
 };
-pub use tutti_graph::{
-    BusError, BusOutputPort, Buses, HasParam, HasParams, MissingSource, ParamValue, Scalar,
-};
-pub use tutti_graph::{
-    CloseError, CommitError, EventCapacity, NodeMode, PassError, Stamp, Wired, WiredMask,
-};
+pub use tutti_graph::{BusError, BusOutputPort, MissingSource};
+pub use tutti_graph::{CloseError, CommitError, EventCapacity, NodeMode, PassError, Stamp};
+pub use tutti_graph_node::{Buses, HasParam, HasParams, ParamValue, Scalar};
+pub use tutti_graph_node::{Wired, WiredMask};
 #[cfg(feature = "capture")]
 pub use tutti_timeline::TakeId;
 #[cfg(feature = "midi")]

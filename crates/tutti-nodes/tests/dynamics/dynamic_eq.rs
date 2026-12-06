@@ -9,8 +9,8 @@ use tutti_units::{Amplitude, Samples};
 use tutti_buffers::ChannelLayout;
 use tutti_buffers::Planes;
 use tutti_dsp::DynamicMode;
-use tutti_graph::Node;
-use tutti_graph::contract::{drive, prepared};
+use tutti_graph_node::Node;
+use tutti_node_contract::{drive, prepared};
 use tutti_nodes::{DynamicEqConfig, DynamicEqNode, KeySource};
 use tutti_units::{CompressionRatio, Db, Hz, Q, SampleRate, Seconds};
 

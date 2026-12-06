@@ -39,7 +39,7 @@
 //! [`WindowHandle`] and [`Samples`] are
 //! [`tutti-plugin-types`](../tutti-plugin-types)' — re-exported here so a caller
 //! can stay format-agnostic, not defined here. MIDI into a plugin is a block's
-//! `(Offset, Ump)` list (`tutti_graph::Offset`, `tutti_ump::Ump`); MIDI out of one
+//! `(Offset, Ump)` list (`tutti_graph_node::Offset`, `tutti_ump::Ump`); MIDI out of one
 //! is [`WireMidi`] (a raw, unchecked `deltaFrames`), re-exported here.
 //!
 //! **Subprocess isolation.** VST2 fuses the editor and the audio processor into a

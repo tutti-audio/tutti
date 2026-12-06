@@ -8,15 +8,14 @@
 use tutti_buffers::MaxBlock;
 
 use crate::common;
-use tutti_graph::{Stamp, UmpAt};
+use tutti_graph::{
+    Editor, EventCapacity, EventEdge, EventInletNode, EventInputPort, EventOutputPort, Executor,
+    ForkTarget, Stamp,
+};
+use tutti_graph_node::{NodeKey, Offset, Prepare, TransportChanges, TransportPosition, UmpAt};
 
 use std::sync::Arc;
 use tutti_fixtures::midi;
-use tutti_graph::NodeKey;
-use tutti_graph::{
-    Editor, EventCapacity, EventEdge, EventInletNode, EventInputPort, EventOutputPort, Executor,
-    ForkTarget, Offset, Prepare, TransportChanges, TransportPosition,
-};
 use tutti_midi_protocol::{
     MpeMode, MtcRate, PitchBendSensitivity, ProfileZone, ProfileZones, Recipient, channel_voice,
 };
@@ -55,7 +54,7 @@ fn sync(messages: SyncMessages) -> SyncOut {
 
 /// A source at key 1 whose `ports` event outputs each feed the sink's input
 /// of the same number, blocks of at most `max`.
-fn rig<N: tutti_graph::IntoNode>(
+fn rig<N: tutti_graph_node::IntoNode>(
     source: N,
     ports: u16,
     max: usize,
@@ -64,7 +63,7 @@ fn rig<N: tutti_graph::IntoNode>(
 }
 
 /// [`rig`], and `extra` adds what feeds the source before the commit.
-fn rig_with<N: tutti_graph::IntoNode>(
+fn rig_with<N: tutti_graph_node::IntoNode>(
     source: N,
     ports: u16,
     max: usize,
@@ -405,8 +404,11 @@ fn a_release_that_does_not_fit_is_owed_and_is_handled_when_it_has_gone() {
 /// cannot pass are counted as lost.
 #[test]
 fn the_midi_out_node_counts_the_events_it_cannot_pass() {
-    let (_ed, mut exec, (), seen) =
-        rig_with(tutti_graph::ForkByClone(MidiOutNode::new()), 1, 512, |ed| {
+    let (_ed, mut exec, (), seen) = rig_with(
+        tutti_graph_node::ForkByClone(MidiOutNode::new()),
+        1,
+        512,
+        |ed| {
             for source in 0..2u64 {
                 let (inlet, mut writer) = EventInletNode::pair(EventCapacity::of(4096));
                 for i in 0..600u64 {
@@ -422,7 +424,8 @@ fn the_midi_out_node_counts_the_events_it_cannot_pass() {
                 )
                 .unwrap();
             }
-        });
+        },
+    );
     block(&mut exec, 512);
     let passed = seen.lock().unwrap().len() as u64;
     let lost = exec.dropped_event_count();
@@ -443,7 +446,7 @@ fn a_following_midi_out_node_handles_a_generation_two_blocks_after_reading_it() 
     let (mut writer, generation) = DeviceGeneration::new();
     writer.arrive();
     let (_ed, mut exec, (), _seen) = rig_with(
-        tutti_graph::ForkByClone(MidiOutNode::new().following(&generation)),
+        tutti_graph_node::ForkByClone(MidiOutNode::new().following(&generation)),
         1,
         512,
         |_| {},
@@ -470,18 +473,18 @@ fn a_following_midi_out_node_handles_a_generation_two_blocks_after_reading_it() 
 /// `node` declaring a heavy cost, so the plan spreads its lanes over a pool.
 struct Heavy<N>(N);
 
-impl<N: tutti_graph::Node> tutti_graph::Node for Heavy<N> {
-    fn shape(&self) -> tutti_graph::Shape {
-        self.0.shape().cost(tutti_graph::Cost::Heavy)
+impl<N: tutti_graph_node::Node> tutti_graph_node::Node for Heavy<N> {
+    fn shape(&self) -> tutti_graph_node::Shape {
+        self.0.shape().cost(tutti_graph_node::Cost::Heavy)
     }
-    fn prepare(&mut self, prepare: &tutti_graph::Prepare) {
+    fn prepare(&mut self, prepare: &tutti_graph_node::Prepare) {
         self.0.prepare(prepare);
     }
     fn process(
         &mut self,
-        cx: &tutti_graph::Cx<'_>,
-        io: tutti_graph::Io<'_>,
-    ) -> tutti_graph::Status {
+        cx: &tutti_graph_node::Cx<'_>,
+        io: tutti_graph_node::Io<'_>,
+    ) -> tutti_graph_node::Status {
         self.0.process(cx, io)
     }
     fn reset(&mut self) {
@@ -523,7 +526,7 @@ fn retiring_lanes(
         rig.editor.insert(
             NodeKey(100 + u64::from(lane)),
             "out",
-            tutti_graph::Unforkable(Heavy(MidiOutNode::new().following(&generation))),
+            tutti_graph_node::Unforkable(Heavy(MidiOutNode::new().following(&generation))),
         );
         rig.editor
             .connect_events(
@@ -1719,7 +1722,7 @@ fn transform(
 }
 
 /// [`transform`] over any node that stands where the transform does.
-fn transform_over<N: tutti_graph::IntoNode>(
+fn transform_over<N: tutti_graph_node::IntoNode>(
     node: N,
     script: Script,
 ) -> (Editor, Executor, N::Controls, Seen) {
@@ -1843,32 +1846,33 @@ fn a_mode_published_to_the_transforms_cell_is_adopted_once() {
 /// a second event with no reset between goes alone.
 #[test]
 fn a_reset_transform_sends_the_zones_ranges_again() {
-    use tutti_graph::{Event, Offset, contract::Direct};
+    use tutti_graph_node::{Event, Offset};
+    use tutti_node_contract::Direct;
     let pedal = Event::midi(
         Offset::ZERO,
         midi::cc(MidiChannel::FIRST, CCNumber::SUSTAIN, 0),
     );
-    let (node, _controls) = tutti_graph::IntoNode::<f32>::into_node(common::mpe_transform(Some(
-        &Publisher::new(midi::lower_zone(3)),
-    )));
+    let (node, _controls) = tutti_graph_node::IntoNode::<f32>::into_node(common::mpe_transform(
+        Some(&Publisher::new(midi::lower_zone(3))),
+    ));
     let mut d = Direct::boxed(node, SampleRate::SR_48K, 256);
-    let shape = tutti_graph::Node::<f32>::shape(&*d.node);
+    let shape = tutti_graph_node::Node::<f32>::shape(&*d.node);
     let input = shape.event_input(0).expect("an event input");
     let output = shape.event_output(0).expect("an event output");
-    let ranges = |d: &mut Direct<dyn tutti_graph::Node<f32>>| {
+    let ranges = |d: &mut Direct<dyn tutti_graph_node::Node<f32>>| {
         d.events(input, &[pedal]);
         let _ = d.block();
         d.event_output(output)
             .iter()
             .filter(|e| {
-                matches!(e.kind, tutti_graph::EventKind::Midi(u)
+                matches!(e.kind, tutti_graph_node::EventKind::Midi(u)
                     if matches!(u.decode(), Ok(Message::Midi2(_, Voice2::Registered { .. }))))
             })
             .count()
     };
     assert_eq!(ranges(&mut d), 7, "the first event");
     assert_eq!(ranges(&mut d), 0, "told once");
-    tutti_graph::Node::<f32>::reset(&mut *d.node);
+    tutti_graph_node::Node::<f32>::reset(&mut *d.node);
     assert_eq!(ranges(&mut d), 7, "after the reset");
 }
 
@@ -1897,7 +1901,7 @@ fn a_transform_over_a_host_with_no_mode_is_disabled() {
 /// adopts the zone.
 #[test]
 fn a_fork_keeps_the_mode_it_was_forked_in() {
-    use tutti_graph::{NodeParts, RenderMode, Unforkable};
+    use tutti_graph_node::{NodeParts, RenderMode, Unforkable};
     let member = MidiChannel::of(1);
     let bend = at(0, midi::pitch_bend(member, 0xC000_0000));
     let note = at(
@@ -1907,7 +1911,7 @@ fn a_fork_keeps_the_mode_it_was_forked_in() {
     let script = || Script::new(vec![vec![note, bend], vec![bend]]);
     let cell = Publisher::new(MpeMode::Disabled);
     let NodeParts { fork, .. } =
-        tutti_graph::IntoNode::<f32>::into_parts(common::mpe_transform(Some(&cell)));
+        tutti_graph_node::IntoNode::<f32>::into_parts(common::mpe_transform(Some(&cell)));
     let forked = fork
         .expect("a transform forks")
         .fork(RenderMode::Realtime)

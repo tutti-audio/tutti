@@ -7,12 +7,14 @@ use tutti_buffers::Float;
 use tutti_rt::RtScope;
 use tutti_units::{Normalized, ParamAddr, Samples, UnitAddr, UnitParam};
 
-use crate::exec::lane::{Progress, arc_in, control_in, declick_gains, ramp_in, wrap_in};
+use crate::exec::declick::{Progress, declick_gains};
 use crate::model::param_cells::{EffectiveCell, ParamRanges};
 use crate::model::spec::EventOutputPort;
-use crate::node::param::{MAX_PARAM_PORTS, ParamInput, ParamRangeReader, RangeView};
-use crate::node::param_event::{ParamEvent, ParamKind, Timing, arrival, segment_progress};
 use tutti_curve::{Law, Piece};
+use tutti_graph_node::{
+    MAX_PARAM_PORTS, ParamEvent, ParamInput, ParamKind, ParamRangeReader, RangeView, SegmentTiming,
+    arc_in, control_in, ramp_in, wrap_in,
+};
 
 /// A block's corners as the port writes them: at most one per frame, so a
 /// buffer the block's length never overflows.
@@ -46,15 +48,15 @@ impl<'a> Corners<'a> {
 }
 
 /// A curve segment's timing, as a source's running state keeps it (see
-/// [`ParamSegment`](crate::ParamSegment)).
+/// [`ParamSegment`](tutti_graph_node::ParamSegment)).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Curve {
     /// Its place along itself at its event's frame, and its length.
-    pub(crate) timing: Timing,
+    pub(crate) timing: SegmentTiming,
 }
 
 /// One event source's ramp: its value, and the move it is on — a
-/// [`ParamRamp`](crate::ParamRamp) along its shape from the value it had, or
+/// [`ParamRamp`](tutti_graph_node::ParamRamp) along its shape from the value it had, or
 /// a curve segment between its own endpoints. The move is the unit's `f64`
 /// quantity throughout; a value crosses to the lane's float once, where it is
 /// written (`lane::cross`).
@@ -95,7 +97,7 @@ impl Ramp {
         {
             return false;
         }
-        let arrive = arrival(curve.timing);
+        let arrive = curve.timing.arrival();
         if self.active {
             self.arrive.checked_sub(self.done) == Some(arrive)
         } else {
@@ -130,7 +132,7 @@ impl Ramp {
         self.active = true;
         self.curve = Some(curve);
         self.started = true;
-        self.arrive = arrival(curve.timing);
+        self.arrive = curve.timing.arrival();
     }
 
     /// The move's value at progress `t`: along the short arc for a circular
@@ -152,7 +154,7 @@ impl Ramp {
             if let Some(c) = self.curve {
                 // `segment_value`'s arithmetic, stepped: arrived, it holds
                 // the target as a finished ramp does.
-                match segment_progress(c.timing, self.done) {
+                match c.timing.progress(self.done) {
                     Some(t) => {
                         self.value = self.at(t);
                     }
@@ -318,7 +320,7 @@ impl PortState {
 
 /// A port's base as the graph smooths it: the value on the last frame
 /// delivered, and the linear ramp from there to the base's value now, run over
-/// [`Prepare::declick`](crate::Prepare) frames across blocks, so its length
+/// [`Prepare::declick`](tutti_graph_node::Prepare) frames across blocks, so its length
 /// does not depend on the block size. A base that moves mid-ramp starts a new
 /// ramp from the last frame delivered.
 #[derive(Clone, Copy, Debug)]
@@ -753,7 +755,7 @@ impl<F: Float> ParamState<F> {
     /// moved ramps linearly from the last frame delivered to its value over
     /// `declick` frames ([`Smooth`]), delivered as [`ParamInput::Smoothing`]
     /// while it runs. The port lands whole, with no ramp, when `whole` (the
-    /// node's [`ParamPorts::whole`](crate::ParamPorts::whole)), on the unit's first block, and
+    /// node's [`ParamPorts::whole`](tutti_graph_node::ParamPorts::whole)), on the unit's first block, and
     /// while it leaves a source: the source's declick alone carries that.
     /// With a source, the ramp is what the port reads before the source's
     /// first event.
@@ -826,7 +828,7 @@ impl<F: Float> ParamState<F> {
     /// no source (`line.idle`: the value it reads undriven now). A circular
     /// param's frames jump by 360 across the seam (see the module docs): a
     /// consumer smooths on the arc, not on the frames. A change of source
-    /// fades over `declick` frames ([`Prepare::declick`](crate::Prepare)).
+    /// fades over `declick` frames ([`Prepare::declick`](tutti_graph_node::Prepare)).
     /// The value is held to the port's live range as it stands at this
     /// block's start ([`ParamRanges`]): clamped, or for a circular param
     /// wrapped (and held to its arc).

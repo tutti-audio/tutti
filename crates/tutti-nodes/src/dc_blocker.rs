@@ -3,7 +3,7 @@
 use tutti_buffers::Float;
 use tutti_buffers::{ChannelLayout, InputOutput, MaxBlock};
 use tutti_dsp::{BlockMismatch, COEFF_INTERVAL, DcBlocker, DcBlockerControls, Lerp, MIN_DC_CORNER};
-use tutti_graph::{Cost, Shape};
+use tutti_graph_node::{Cost, Shape};
 use tutti_units::{Hz, SampleRate, Tail};
 
 use crate::kernel::{ControlSignals, Kernel, KernelNode, unassigned_bus};
@@ -163,7 +163,7 @@ impl<F: Float + Lerp> Kernel for DcBlockerKernel<F> {
 mod tests {
     use super::*;
     use crate::test_support::{RATE, drive_block, prepared};
-    use tutti_graph::ParamNode;
+    use tutti_graph_node::ParamNode;
     use tutti_units::UnitParam;
 
     // The node tests run `F = f32`, the session's audio format: their tolerances are `f32`'s.

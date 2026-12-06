@@ -73,10 +73,11 @@ use tutti_export::{
     FileTarget, GRAPH_MAX_BLOCK, Gain, Job, JobError, Normalize, Outcome, Output, Outputs,
     Progress, SinkTarget, TailPolicy, Written,
 };
-use tutti_graph::{CommitError, Editor, MissingSource, NodeKey, OutputPort, TapId, TapOptions};
+use tutti_graph::{CommitError, Editor, MissingSource, OutputPort, TapId, TapOptions};
+use tutti_graph_node::{NodeKey, RenderClock};
 use tutti_rt::Mutex;
 use tutti_tempo::TempoMap;
-use tutti_timeline::{OfflineTimeline, OfflineTimelineConfig, OfflineTransport, RenderClock};
+use tutti_timeline::{OfflineTimeline, OfflineTimelineConfig, OfflineTransport};
 use tutti_units::{Beat, Frame, SampleRate, Samples, Seconds};
 
 use crate::apply::{Cut, Sealed as ApplySealed};
@@ -170,7 +171,7 @@ pub enum BounceTail {
     /// what they declare (`GraphTail::resolve`'s rule against `cap`: a graph
     /// that never decays declares `cap`; otherwise what its nodes declared, at
     /// most `cap`). A node that narrows its tail as its settings change
-    /// ([`Io::report_tail`](tutti_graph::Io::report_tail)) spends what is left
+    /// ([`Io::report_tail`](tutti_graph_node::Io::report_tail)) spends what is left
     /// of its report when nothing upstream still owes, and its declared
     /// ceiling after an upstream that does; one that never reports spends what
     /// it declares, and one at rest spends nothing. The graph is asked at the
@@ -335,7 +336,7 @@ pub(crate) type OutputOf<D, F> = <D as render_output::Sealed<F>>::Output;
 /// # use tutti_codec::{Encoding, Format, IntDepth, IntPcm, Pcm, ToFile};
 /// # use tutti_buffers::ChannelLayout;
 /// let wav = Format::Wav(Pcm::Int(IntPcm::new(IntDepth::Int24)));
-/// let _ = Bounce::<tutti_graph::NodeKey>::new().main_output(
+/// let _ = Bounce::<tutti_graph_node::NodeKey>::new().main_output(
 ///     ToFile::new("out/mix.wav", Encoding::new(wav).width(ChannelLayout::STEREO)).replace(),
 /// );
 /// ```
@@ -605,7 +606,7 @@ where
 /// ```no_run
 /// # use tutti_session::{Bounce, Range, Session};
 /// # use tutti_codec::{Encoding, Format, IntDepth, IntPcm, Pcm, ToFile};
-/// # use tutti_graph::NodeKey;
+/// # use tutti_graph_node::NodeKey;
 /// # use tutti_units::Beat;
 /// # async fn go(session: &mut Session, drums: NodeKey) -> Result<(), tutti_session::BounceError> {
 /// let rendering = session.bounce(
@@ -682,7 +683,7 @@ impl<N, F: FftFloat> Bounce<N, NoMainOutput, F> {
     /// # use tutti_session::{Bounce, ToMemory};
     /// # use tutti_export::Normalize;
     /// # use tutti_units::Db;
-    /// let _ = Bounce::<tutti_graph::NodeKey>::new()
+    /// let _ = Bounce::<tutti_graph_node::NodeKey>::new()
     ///     .main_output(ToMemory::new())
     ///     .normalize(Normalize::Peak { target: Db::new(-1.0) });
     /// ```
@@ -913,7 +914,7 @@ impl<N: std::fmt::Debug, D: std::fmt::Debug, F: FftFloat> std::fmt::Debug for Bo
 ///
 /// ```compile_fail,E0599
 /// # use tutti_session::{Stem, StemGain};
-/// # use tutti_graph::NodeKey;
+/// # use tutti_graph_node::NodeKey;
 /// # fn go(node: NodeKey) {
 /// let _ = Stem::new(node).gain(StemGain::Shared);
 /// # }
@@ -1138,7 +1139,7 @@ impl<D: Destination<F>, F: FftFloat> Bounced<D, F> {
     ///
     /// ```no_run
     /// # use tutti_session::{Bounce, Session, Stem, StemKey, ToMemory};
-    /// # use tutti_graph::NodeKey;
+    /// # use tutti_graph_node::NodeKey;
     /// # async fn go(session: &mut Session, drums: NodeKey) -> Result<(), Box<dyn std::error::Error>> {
     /// let rendered = session
     ///     .bounce(
@@ -2431,7 +2432,7 @@ mod tests {
     use crate::{InputPort, MainOutput, Phase, PhaseCx};
     use tutti_export::Stage;
     use tutti_fixtures::{WavePlanes, block_on};
-    use tutti_graph::ForkByClone;
+    use tutti_graph_node::ForkByClone;
     use tutti_tempo::{TempoPoint, Transition};
     use tutti_units::{Bpm, SampleRate};
 

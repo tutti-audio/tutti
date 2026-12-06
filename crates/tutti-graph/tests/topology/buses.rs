@@ -4,16 +4,16 @@
 //! cover the ports, and that declaring them changes nothing the compiler
 //! produces.
 
-use tutti_graph::testing as common;
+use tutti_graph::{
+    Edge, GraphSpec, InputPort, NodeSpec, OutputPort, PortSource, Topology, compile,
+    testing as common,
+};
 
 use std::collections::BTreeMap;
 
 use common::{Kind, prepare};
 use tutti_buffers::{ChannelLayout, ChannelTopology, Speaker};
-use tutti_graph::{
-    Bus, BusRole, Buses, Edge, GraphSpec, InputPort, MAX_BUSES, NodeKey, NodeSpec, OutputPort,
-    PortSource, Shape, Topology, compile,
-};
+use tutti_graph_node::{Bus, BusRole, Buses, MAX_BUSES, NodeKey, Shape};
 
 fn width(n: u16) -> ChannelLayout {
     ChannelLayout::from(n)

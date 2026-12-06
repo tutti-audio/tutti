@@ -19,8 +19,8 @@ use std::path::Path;
 use tutti_polysynth::UnisonVoices;
 
 use tutti_fixtures::midi;
-use tutti_graph::contract::Direct;
-use tutti_graph::{Event, Offset};
+use tutti_graph_node::{Event, Offset};
+use tutti_node_contract::Direct;
 
 use tutti_polysynth::{
     Adsr, FilterType, OscillatorType, PolySynth, SvfMode, SynthConfig, UnisonConfig,
@@ -55,7 +55,7 @@ fn render(cfg: SynthConfig, notes: &[u8]) -> (Vec<f32>, Vec<f32>) {
         .map(|&n| midi::note_on(MidiChannel::FIRST, n, NoteVelocity::from(U7::of(100)).get()))
         .map(|e: Ump| Event::midi(at, e))
         .collect();
-    let input = tutti_graph::Node::shape(&*synth.node)
+    let input = tutti_graph_node::Node::shape(&*synth.node)
         .event_input(0)
         .expect("an event input");
     synth.events(input, &events);

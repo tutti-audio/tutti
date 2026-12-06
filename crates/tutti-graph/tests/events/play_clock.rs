@@ -8,19 +8,17 @@
 //! The counts are checked frame for frame; epochs are checked against the
 //! restarts they must mark.
 
-use tutti_graph::testing::WireDeclared;
-
-use tutti_graph::EdgeId;
-use tutti_graph::testing as common;
+use tutti_graph::{
+    Edge, EdgeId, Editor, Executor, ForkTarget, InputPort, OutputPort, PortSource,
+    testing as common, testing::WireDeclared,
+};
 
 use common::prepare;
 use tutti_buffers::ChannelLayout;
-use tutti_graph::NodeKey;
-use tutti_graph::{
-    Cx, Editor, Executor, ForkByClone, ForkTarget, Io, Node, Offset, PlayReading, Prepare, Shape,
-    Status, TransportChanges, TransportPosition, Unforkable,
+use tutti_graph_node::{
+    Cx, ForkByClone, Io, Node, NodeKey, Offset, PlayReading, Prepare, Shape, Status,
+    TransportChanges, TransportPosition, Unforkable,
 };
-use tutti_graph::{Edge, InputPort, OutputPort, PortSource};
 use tutti_units::{Beat, Bpm, Frame, Latency, Samples};
 
 const MAX: usize = 64;
@@ -53,8 +51,8 @@ struct Probe;
 impl Node for Probe {
     fn shape(&self) -> Shape {
         Shape::buses(
-            tutti_graph::Buses::unassigned(ChannelLayout::MONO),
-            tutti_graph::Buses::unassigned(ChannelLayout::STEREO),
+            tutti_graph_node::Buses::unassigned(ChannelLayout::MONO),
+            tutti_graph_node::Buses::unassigned(ChannelLayout::STEREO),
         )
     }
     fn prepare(&mut self, _: &Prepare) {}

@@ -18,7 +18,7 @@ tutti-buffers = { path = "../../crates/tutti-buffers" }
 tutti-fixtures = { path = "../tutti-fixtures", features = ["plugin", "vst3-cpp", "au"] }
 tutti-midi-protocol = { path = "../../crates/tutti-midi-protocol" }
 tutti-ump = { path = "../../crates/tutti-ump", default-features = false }
-tutti-graph = { path = "../../crates/tutti-graph" }
+tutti-graph-node = { path = "../../crates/tutti-graph-node" }
 tutti-clap-host = { path = "../../crates/tutti-clap-host" }
 tutti-vst2-host = { path = "../../crates/tutti-vst2-host" }
 tutti-vst3-host = { path = "../../crates/tutti-vst3-host" }
@@ -48,8 +48,10 @@ name = "automation_state"
 required-features = ["server"]
 
 [dev-dependencies]
-# `tests/server.rs` drives an in-process node by hand (`contract::Direct`).
-tutti-graph = { path = "../../crates/tutti-graph", features = ["contract"] }
+# `tests/server.rs` drives an in-process node by hand (`tutti_node_contract::Direct`).
+tutti-node-contract = { path = "../tutti-node-contract" }
+# `tests/server.rs`'s `node_midi_map` builds a graph around the plugin node.
+tutti-graph = { path = "../../crates/tutti-graph" }
 # Test reads block on a `ParamRead` (a test may block).
 futures-lite.workspace = true
 # `tests/server.rs` collects the bridge's parameter edits under a `tutti_rt::Mutex`.

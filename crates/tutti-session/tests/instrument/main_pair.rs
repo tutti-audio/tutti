@@ -3,7 +3,7 @@
 
 use crate::instrument_support::Rig;
 use tutti_buffers::ChannelLayout;
-use tutti_graph::{
+use tutti_graph_node::{
     Cx, ForkByClone, HostValues, Initials, InstrumentNode, IntoNode, Io, Node, NodeConfig,
     NodeParts, Prepare, Shape, Status,
 };

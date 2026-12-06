@@ -6,10 +6,10 @@ use tutti_buffers::MaxBlock;
 use tutti_ump::Ump;
 
 use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
-use tutti_graph::NodeKey;
-use tutti_graph::{
-    Cx, Editor, Event, EventEdge, EventInputPort, EventOutputPort, Executor, InEvents, Io, Node,
-    Offset, OutEvents, Prepare, Shape, Status, TransportPosition, Unforkable,
+use tutti_graph::{Editor, EventEdge, EventInputPort, EventOutputPort, Executor};
+use tutti_graph_node::{
+    Cx, Event, InEvents, Io, Node, NodeKey, Offset, OutEvents, Prepare, Shape, Status,
+    TransportPosition, Unforkable,
 };
 use tutti_units::{SampleRate, Samples};
 

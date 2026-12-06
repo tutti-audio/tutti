@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use tutti_buffers::{ChannelLayout, Float};
-use tutti_graph::{
+use tutti_graph_node::{
     Cx, HasParam, Io, Node, ParamNode, Params, Prepare, Shape, Status, declare_params,
 };
 use tutti_rt::Param;

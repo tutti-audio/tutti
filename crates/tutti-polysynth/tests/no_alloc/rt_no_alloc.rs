@@ -8,7 +8,7 @@
 //!
 //! A block takes its event input's MIDI, iterates active voices, and mixes
 //! into the output. Driven by hand through `support::Hand` (the graph's own
-//! by-hand driver, `tutti_graph::contract::Direct`, underneath). A regression that collects the
+//! by-hand driver, `tutti_node_contract::Direct`, underneath). A regression that collects the
 //! block's events at runtime, or that frees the finished-indices buffer on the audio
 //! thread, would land here.
 //!
@@ -441,10 +441,8 @@ fn a_first_block_on_a_cold_thread_is_allocation_free() {
 /// inside the gate: publishing is the control thread's.
 #[test]
 fn a_clip_into_a_synth_is_allocation_free() {
-    use tutti_graph::NodeKey;
-    use tutti_graph::{
-        Editor, EventEdge, EventInputPort, EventOutputPort, Prepare, TransportPosition,
-    };
+    use tutti_graph::{Editor, EventEdge, EventInputPort, EventOutputPort};
+    use tutti_graph_node::{NodeKey, Prepare, TransportPosition};
     use tutti_midi_runtime::{ClipEvents, MidiClipConfig, MidiClipNode, TimedMidiEvent};
     use tutti_units::{Beat, Bpm, Samples};
 

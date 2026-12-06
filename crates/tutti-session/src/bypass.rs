@@ -222,7 +222,7 @@ fn mirrored(site: OwnBypass, mirror: &PluginParamValues) -> Option<bool> {
 #[cfg(test)]
 pub(crate) mod tests {
     use tutti_graph::NodeMode;
-    use tutti_graph::contract::Direct;
+    use tutti_node_contract::Direct;
     use tutti_plugin::testing::{Knobs, Rig, Threads, fork_node, rig as mock_rig, writes_received};
     use tutti_plugin_host::{PluginHandle, PluginNode, PluginParamValues};
     use tutti_plugin_ipc::Ipc;
@@ -365,7 +365,7 @@ pub(crate) mod tests {
         let fork = fork_node(
             mock,
             tutti_fixtures::tempo(),
-            tutti_graph::RenderMode::Offline,
+            tutti_graph_node::RenderMode::Offline,
         );
         let handle = fork.handle.clone();
         let (mut mirror, read) = PluginParamValues::start(&handle);

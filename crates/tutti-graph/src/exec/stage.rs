@@ -33,12 +33,10 @@ use super::node_op::Flags;
 use super::par::Par;
 use super::state::{Gone, Inject, State, Unit};
 use crate::EventTapPort;
-use crate::NodeKey;
 use crate::compile::plan::{EventDelayKey, Op, ParamPortOp, Plan, PlanUnit, UnitIdx};
 use crate::edges::event_tap::EventTapWriter;
 use crate::edges::meter::MeterWriter;
 use crate::edges::tap::TapWriter;
-use crate::event::types::Event;
 use crate::exec::arena::Arena;
 use crate::exec::command::COMMAND_CAPACITY;
 use crate::exec::held::{Held, Keys};
@@ -47,6 +45,7 @@ use crate::exec::rings::{AudioRing, EventFifo};
 use crate::exec::slots::EventSlot;
 use crate::model::gain::SumLane;
 use crate::model::spec::EventInputPort;
+use tutti_graph_node::{Event, NodeKey};
 
 /// An input port of one of the new plan's units.
 #[derive(Clone, Copy)]
@@ -1088,7 +1087,7 @@ fn mix_driven(plan: &Plan) -> impl Iterator<Item = &PlanUnit> {
 }
 
 /// Per event slot, whether it can hold param events: a slot a param-writing
-/// node's output is placed in ([`Shape::param_events`](crate::Shape::param_events)),
+/// node's output is placed in ([`Shape::param_events`](tutti_graph_node::Shape::param_events)),
 /// a feedback slot of one, or a delay's or a merge's output with such a slot
 /// among its inputs. Only these slots reserve room for them. A slot the
 /// colouring shares among values takes the union over the plan.

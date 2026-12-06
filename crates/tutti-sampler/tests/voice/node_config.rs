@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use tutti_buffers::{ChannelLayout, Interleaved, Wave};
-use tutti_graph::{HostValues, Initials, IntoNode, NodeConfig, PublishedKind};
+use tutti_graph_node::{HostValues, Initials, IntoNode, NodeConfig, PublishedKind};
 use tutti_sampler::testing::{free_config, loop_frames, placed_config, wait_for_open};
 use tutti_sampler::{
     DirectionKind, DiskStreamer, DiskVoice, Free, LoopingKind, Manual, MemorySourceConfig, Placed,

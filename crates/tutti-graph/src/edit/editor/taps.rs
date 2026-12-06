@@ -241,7 +241,7 @@ impl<F: Float> Editor<F> {
     /// the tap's op and hands the executor its producer; until then the
     /// reader sees nothing. `capacity` is a count of events: a
     /// non-note-off is refused once that many are held, a note-off is kept up
-    /// to [`note_off_room`](crate::note_off_room) of it, and each refusal is
+    /// to [`note_off_room`](tutti_graph_node::note_off_room) of it, and each refusal is
     /// counted ([`EventTapReader::take_lost`]).
     ///
     /// A tap of an output copies what the port wrote. A tap of an input copies

@@ -9,8 +9,8 @@ use tutti_buffers::MaxBlock;
 use tutti_buffers::Planes;
 
 use tutti_buffers::{ChannelLayout, ChannelTopology};
-use tutti_graph::contract::drive;
-use tutti_graph::{Node, Prepare};
+use tutti_graph_node::{Node, Prepare};
+use tutti_node_contract::drive;
 use tutti_nodes::*;
 use tutti_units::{Db, Feedback, Hz, Q, SampleRate, Samples, Seconds};
 

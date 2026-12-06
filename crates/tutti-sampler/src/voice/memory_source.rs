@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tutti_buffers::ChannelLayout;
 use tutti_buffers::{AnyWave, Float, ReadsAs, Wave, WrongFormat};
-use tutti_graph::{
+use tutti_graph_node::{
     Cx, FadeLaw, HostValues, Initials, IntoNode, Io, Node, NodeConfig, NodeParts, ParamNode,
     ParamSet, Prepare, Shape, Status, param_parts,
 };
@@ -127,7 +127,7 @@ impl<F: Float, S: ReadsAs<F>> ResidentWave<F> for Wave<S> {
 /// lasts.
 ///
 /// Pure geometry — no clock. A window is a value a voice owns; the
-/// clock is the block's (`tutti_graph::Env`), read where the window is
+/// clock is the block's (`tutti_graph_node::Env`), read where the window is
 /// gated. So this is `Copy`, and a fork of a voice reads its render's `Env`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct VoiceWindow {
@@ -1279,7 +1279,7 @@ impl<F: Float> MemorySource<F> {
     #[inline]
     pub fn window_position(
         &self,
-        transport: &tutti_graph::TransportPosition,
+        transport: &tutti_graph_node::TransportPosition,
     ) -> Option<SamplePosition> {
         let window = self.placement?;
         super::interp::window_position(
@@ -1688,7 +1688,7 @@ impl<F: Float> Node<F> for MemorySource<F> {
             .tail(self.ring_out(StretchFactor::UNITY))
             // A cubic Hermite read per frame and channel, behind the
             // placement gate.
-            .cost(tutti_graph::Cost::Moderate)
+            .cost(tutti_graph_node::Cost::Moderate)
             // Its gain, as a voice's: block-rate, read on the block's last
             // frame.
             .param_ports(self.declared_ports())
@@ -1763,7 +1763,7 @@ impl<F: Float> Node<F> for MemorySource<F> {
 }
 
 // Its gain, as `UnitParam::Volume`.
-tutti_graph::declare_params!([F: Float] MemorySource<F>, n {
+tutti_graph_node::declare_params!([F: Float] MemorySource<F>, n {
     Volume => Amplitude = &n.gain,
 } config [F: Float] MemorySourceConfig<F>);
 

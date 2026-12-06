@@ -3,7 +3,7 @@
 use tutti_buffers::Float;
 use tutti_buffers::{ChannelTopology, InputOutput, MaxBlock};
 use tutti_dsp::{BlockMismatch, COEFF_INTERVAL, Lerp, WidthBank, WidthControls};
-use tutti_graph::{Cost, Shape};
+use tutti_graph_node::{Cost, Shape};
 use tutti_units::{SampleRate, StereoWidth, Tail};
 
 use crate::kernel::{ControlSignals, Kernel, KernelNode};
@@ -13,7 +13,7 @@ use crate::kernel::{ControlSignals, Kernel, KernelNode};
 ///
 /// Width 0 is the mono sum (`L = R = M`), 1 the pair as it is and 2 doubles the side. The
 /// width is a live [`StereoWidth`] cell, read from `0` up with no upper bound (the unit
-/// holds `0..`), set through the node's [`ParamSet`](tutti_graph::ParamSet)
+/// holds `0..`), set through the node's [`ParamSet`](tutti_graph_node::ParamSet)
 /// (`UnitParam::StereoWidth`) or the graph's `set_param`. A cell that moves is sampled at
 /// the stream grid (16 frames, [`Kernel::GRID`]) and ramps over
 /// [`GAIN_RAMP`](tutti_dsp::GAIN_RAMP), 5 ms, so a write is no step and renders the same
@@ -140,7 +140,7 @@ impl<F: Float + Lerp> Kernel for StereoWidthKernel<F> {
 mod tests {
     use super::*;
     use crate::test_support::{assert_block_free, drive_block, prepared};
-    use tutti_graph::ParamNode;
+    use tutti_graph_node::ParamNode;
     use tutti_units::UnitParam;
 
     // The node tests run `F = f32`, the session's audio format.

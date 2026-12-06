@@ -12,16 +12,15 @@
 //! every block, which keeps the 50 ms de-zipper ramp, and so the crossfade
 //! between filters, permanently in flight.
 //!
-//! The node is called by hand through `tutti_graph::contract::Direct` (no
+//! The node is called by hand through `tutti_node_contract::Direct` (no
 //! graph around it, no allocation per block).
 
 use std::hint::black_box;
 
 use criterion::{BenchmarkId, Criterion, Throughput, criterion_group, criterion_main};
 use tutti_buffers::Float;
-use tutti_graph::Node;
-use tutti_graph::ParamNode;
-use tutti_graph::contract::Direct;
+use tutti_graph_node::{Node, ParamNode};
+use tutti_node_contract::Direct;
 use tutti_nodes::testing::aim;
 use tutti_rt::SplitMix64;
 use tutti_units::{ArcDegrees, Azimuth, Elevation, SampleRate};

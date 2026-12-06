@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, mpsc};
 use std::time::Duration;
 use tutti_fixtures::{midi, unique_name};
-use tutti_graph::Offset;
+use tutti_graph_node::Offset;
 use tutti_ump::{DiscoveryFilter, Message, MidiChannel, Stream, Ump, UmpVersion};
 
 /// **A callback that panics ends the endpoint and is never called again**: the panic

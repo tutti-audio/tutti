@@ -5,7 +5,8 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use tutti_buffers::Float;
-use tutti_graph::{NodeKey, PassError};
+use tutti_graph::PassError;
+use tutti_graph_node::NodeKey;
 use tutti_modulation::{Declarations, ProgramCompileError, RouteKey, SignalKey, TargetKey};
 use tutti_platform::Instant;
 

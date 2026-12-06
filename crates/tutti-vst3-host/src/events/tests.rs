@@ -1,7 +1,6 @@
 use super::*;
 use tutti_fixtures::midi;
-use tutti_graph::Offset;
-use tutti_graph::UmpAt;
+use tutti_graph_node::{Offset, UmpAt};
 use tutti_midi_protocol::channel_voice;
 use tutti_plugin_types::Window;
 

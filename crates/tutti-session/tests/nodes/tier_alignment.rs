@@ -25,7 +25,7 @@ use tutti_sampler::testing::placed_config;
 
 use tutti_buffers::InterleavedMut;
 use tutti_buffers::{ChannelLayout, ChannelTopology};
-use tutti_graph::ForkByClone;
+use tutti_graph_node::ForkByClone;
 use tutti_nodes::testing::Const;
 use tutti_nodes::{LimiterConfig, LimiterControls};
 use tutti_sampler::{StreamPhase, StreamStart, Streamed, VoiceNodeConfig, VoiceWindow};

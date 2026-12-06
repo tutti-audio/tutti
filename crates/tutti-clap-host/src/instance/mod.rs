@@ -97,7 +97,7 @@ pub struct ClapLoaded {
     /// threads. It belongs to the instance: a Processor holds it while the
     /// plugin is active, and it is back here once the plugin is deactivated.
     /// `None` only while an activation holds it.
-    pub(crate) lines: Option<tutti_rt::RingReader<tutti_graph::RtRecord>>,
+    pub(crate) lines: Option<tutti_rt::RingReader<tutti_graph_node::RtRecord>>,
 }
 
 impl std::fmt::Debug for ClapLoaded {

@@ -5,7 +5,8 @@
 
 use crate::committed::committed;
 use tutti_buffers::{ChannelLayout, ChannelTopology, InterleavedMut};
-use tutti_graph::{Cx, InstrumentNode, Io, Node, Params, Prepare, Shape, Stamp, Status};
+use tutti_graph::Stamp;
+use tutti_graph_node::{Cx, InstrumentNode, Io, Node, Params, Prepare, Shape, Status};
 use tutti_midi_runtime::MidiKeys;
 use tutti_rt::PushError;
 use tutti_session::{

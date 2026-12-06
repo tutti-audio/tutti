@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use tutti_buffers::Float;
-use tutti_graph::NodeKey;
+use tutti_graph_node::NodeKey;
 
 use super::{Graph, Retried};
 use crate::SessionEvent;

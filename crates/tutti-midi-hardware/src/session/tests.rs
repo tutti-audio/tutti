@@ -8,7 +8,7 @@ use crate::endpoints::{DeviceOut, InputConnection, NoWatch, Watch};
 use crate::test_support::FakeBackend;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use tutti_fixtures::midi;
-use tutti_graph::{Offset, UmpAt};
+use tutti_graph_node::{Offset, UmpAt};
 use tutti_midi_device::EndpointId;
 use tutti_rt::Mutex;
 

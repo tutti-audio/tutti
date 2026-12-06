@@ -10,7 +10,7 @@ use tutti_buffers::{ChannelTopology, InputOutput, MaxBlock};
 use tutti_dsp::{
     BlockMismatch, BrickwallBank, BrickwallControls, BrickwallSignals, COEFF_INTERVAL,
 };
-use tutti_graph::{Cost, Shape};
+use tutti_graph_node::{Cost, Shape};
 use tutti_units::{Db, SampleRate, Tail};
 
 use crate::kernel::{ControlSignals, Kernel, KernelNode};
@@ -30,8 +30,8 @@ use crate::kernel::{ControlSignals, Kernel, KernelNode};
 /// reads its cell once per block, and a render with a control signal that holds the cell's value
 /// is the render with no control signal.
 ///
-/// A graph node ([`IntoNode`](tutti_graph::IntoNode)): inserted, its controls are a
-/// [`ParamSet`](tutti_graph::ParamSet) over the ceiling.
+/// A graph node ([`IntoNode`](tutti_graph_node::IntoNode)): inserted, its controls are a
+/// [`ParamSet`](tutti_graph_node::ParamSet) over the ceiling.
 ///
 /// # A NaN ceiling is ignored
 ///
@@ -175,8 +175,8 @@ mod tests {
     };
     use tutti_buffers::ChannelLayout;
     use tutti_buffers::Planes;
-    use tutti_graph::contract::assert_param_fork;
-    use tutti_graph::{Node, ParamNode};
+    use tutti_graph_node::{Node, ParamNode};
+    use tutti_node_contract::assert_param_fork;
     use tutti_units::UnitParam;
 
     // The nodes under test are `f32` (the session's audio format), so their tolerances are
@@ -312,7 +312,7 @@ mod tests {
     #[test]
     fn brickwall_clips_each_frame_at_its_own_ceiling() {
         use crate::test_support::RATE;
-        use tutti_graph::contract::drive;
+        use tutti_node_contract::drive;
         const N: usize = 64;
         let fed: Vec<f32> = (0..N).map(|i| -(i as f32) / 4.0).collect();
         let ins: Vec<Vec<f32>> = (0..3)

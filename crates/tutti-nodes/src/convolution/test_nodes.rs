@@ -4,7 +4,7 @@ use tutti_buffers::{ChannelLayout, ChannelTopology, Mono, Sample};
 use tutti_dsp::{FftFloat, Lerp, MatrixResponses};
 use tutti_units::Samples;
 
-use tutti_graph::Shared;
+use tutti_graph_node::Shared;
 
 use super::{
     ConvolverConfig, ConvolverError, ConvolverNode, ImpulseResponses, IrLayout, MatrixLayout,

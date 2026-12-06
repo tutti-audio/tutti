@@ -3,14 +3,15 @@
 //! node, port or channel that does not exist fails at the call, the graph
 //! as it was.
 
-use tutti_graph::testing::{WireDeclared, declare_outputs, feed_output};
+use tutti_graph::{
+    Edge, EdgeGainError, EdgeId, Editor, EventEdge, EventInputPort, EventOutputPort, Executor,
+    InputPort, MissingSource, OutputPort, ParamIn, PortSource, WireError,
+    testing::{WireDeclared, declare_outputs, feed_output},
+};
 
 use tutti_buffers::{ChannelLayout, ChannelSet, MaxBlock};
-use tutti_graph::PortSource;
-use tutti_graph::{
-    Cx, Edge, EdgeGainError, EdgeId, Editor, EventEdge, EventInputPort, EventOutputPort, Executor,
-    InputPort, Io, MissingSource, Node, NodeKey, OutputPort, ParamIn, Prepare, Resolution, Shape,
-    Status, TransportPosition, Unforkable, WireError,
+use tutti_graph_node::{
+    Cx, Io, Node, NodeKey, Prepare, Resolution, Shape, Status, TransportPosition, Unforkable,
 };
 use tutti_units::{Beat, Bpm, SampleRate, Samples, UnitParam};
 

@@ -151,7 +151,7 @@ fn a_params_derive_declares_each_field_in_order_with_its_unit() {
     assert!(out.contains("LiveWriter < Wave >"), "{out}");
     assert!(
         out.contains(
-            "HasParam < { :: tutti_graph :: __private :: UnitParam :: Mode as u16 } > for Voice"
+            "HasParam < { :: tutti_graph_node :: __private :: UnitParam :: Mode as u16 } > for Voice"
         ),
         "{out}"
     );

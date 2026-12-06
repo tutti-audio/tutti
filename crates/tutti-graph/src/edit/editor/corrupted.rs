@@ -16,23 +16,27 @@ use tutti_units::{SampleRate, Samples};
 use super::{CommitError, Editor, MainOutputGate};
 use crate::testing::{Kind, TestNode};
 use crate::{
-    EdgeGain, EdgeId, Fade, ForkByClone, ForkError, ForkTarget, LaneSources, MainOutputBank,
-    MainOutputId, MeterId, MeterSpec, NodeKey, OutputPort, PortSource, Prepare, QUEUE_CAPACITY,
-    Unforkable, compile,
+    EdgeGain, EdgeId, Fade, ForkError, ForkTarget, LaneSources, MainOutputBank, MainOutputId,
+    MeterId, MeterSpec, OutputPort, PortSource, QUEUE_CAPACITY, compile,
 };
+use tutti_graph_node::{ForkByClone, NodeKey, Prepare, Unforkable};
 
 /// A mono source of 0.5 a fork can clone.
 #[derive(Clone)]
 struct Dc;
 
-impl crate::Node for Dc {
-    fn shape(&self) -> crate::Shape {
-        crate::Shape::source_unassigned(tutti_buffers::ChannelLayout::MONO)
+impl tutti_graph_node::Node for Dc {
+    fn shape(&self) -> tutti_graph_node::Shape {
+        tutti_graph_node::Shape::source_unassigned(tutti_buffers::ChannelLayout::MONO)
     }
     fn prepare(&mut self, _: &Prepare) {}
-    fn process(&mut self, _: &crate::Cx<'_>, mut io: crate::Io<'_>) -> crate::Status {
+    fn process(
+        &mut self,
+        _: &tutti_graph_node::Cx<'_>,
+        mut io: tutti_graph_node::Io<'_>,
+    ) -> tutti_graph_node::Status {
         io.output(0).fill(0.5);
-        crate::Status::Modified
+        tutti_graph_node::Status::Modified
     }
     fn reset(&mut self) {}
 }
@@ -124,7 +128,7 @@ fn an_entry_without_a_cell_commits_as_a_unity_lane() {
     ed.commit().expect("commits");
     exec.apply_pending();
     let mut block = vec![0.0f32; 64];
-    let transport = crate::TransportPosition::default();
+    let transport = tutti_graph_node::TransportPosition::default();
     exec.process(64, &transport, &[], &mut [&mut block[..]]);
     exec.process(64, &transport, &[], &mut [&mut block[..]]);
     assert!(block.iter().all(|&x| x == 0.5), "the lane weighs unity");

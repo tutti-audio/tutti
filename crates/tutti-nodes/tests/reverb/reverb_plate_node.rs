@@ -5,10 +5,10 @@
 
 use tutti_buffers::Planes;
 use tutti_dsp::{DecayTime, Network, PlateControls, System};
-use tutti_graph::contract::{Driven, assert_declared_tail, drive, drive_input, prepared};
-use tutti_graph::{
+use tutti_graph_node::{
     Env, MAX_NODE_TAIL, Node, ParamNode, PlayClock, Status, TransportChanges, TransportPosition,
 };
+use tutti_node_contract::{Driven, assert_declared_tail, drive, drive_input, prepared};
 use tutti_nodes::{PlateReverbConfig, PlateReverbNode};
 use tutti_units::{
     Bipolar, Db, Frame, Latency, Mix, SampleRate, Samples, Seconds, Tail, UnitParam,

@@ -8,9 +8,9 @@ use crate::model::mode::NodeMix;
 use crate::model::param_cells::ParamIn;
 use crate::model::spec::{EventEdge, EventInputPort, EventOutputPort};
 use crate::model::values::GraphValues;
-use crate::node::shape::Shape;
-use crate::{Edge, EdgeId, FeedbackFrom, NodeKey, PortSource};
+use crate::{Edge, EdgeId, FeedbackFrom, PortSource};
 use tutti_buffers::Float;
+use tutti_graph_node::{NodeKey, Shape};
 
 /// A unit placed at a key, and what the placement left unwired.
 ///

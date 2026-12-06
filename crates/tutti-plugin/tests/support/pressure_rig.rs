@@ -46,7 +46,9 @@ pub(crate) struct GraphUnit {
 }
 
 impl GraphUnit {
-    pub(crate) fn new<N: tutti_graph::IntoNode<Controls = tutti_plugin_host::PluginControls>>(
+    pub(crate) fn new<
+        N: tutti_graph_node::IntoNode<Controls = tutti_plugin_host::PluginControls>,
+    >(
         node: N,
         inputs: usize,
         outputs: usize,
@@ -61,7 +63,7 @@ impl GraphUnit {
         let (key, controls) = g.add_with_controls(node);
         g.pipe_input(key).pipe_output(key);
         let renderer = g
-            .renderer(tutti_graph::Prepare::new(
+            .renderer(tutti_graph_node::Prepare::new(
                 tutti_units::SampleRate::of(SAMPLE_RATE),
                 tutti_buffers::MaxBlock::of(tutti_units::Samples::new(BLOCK)),
             ))
@@ -117,7 +119,7 @@ impl GraphUnit {
         for (slot, c) in outs.iter_mut().zip(self.outs.iter_mut()) {
             *slot = &mut c[..size];
         }
-        let transport = tutti_graph::TransportPosition::default();
+        let transport = tutti_graph_node::TransportPosition::default();
         self.renderer.executor_mut().process(
             size,
             &transport,

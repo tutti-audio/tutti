@@ -17,7 +17,7 @@ use tutti_au_ffi::{
     TransportState, Unit, Wire,
 };
 use tutti_buffers::{Float, InputOutput};
-use tutti_graph::UmpAt;
+use tutti_graph_node::UmpAt;
 use tutti_plugin_types::{
     MIDI_STACK_CAPACITY, ParamWriteError, Pieces, PlayheadWatch, PluginError, PluginIo,
     PluginResult, ProcessContext, ProcessOutput, Processor, Samples, TransportInfo, Window,
@@ -1507,7 +1507,7 @@ mod tests {
 #[cfg(test)]
 mod ump_staging {
     use super::*;
-    use tutti_graph::Offset;
+    use tutti_graph_node::Offset;
     use tutti_plugin_types::Samples;
     use tutti_ump::{Message, MidiChannel, MidiGroup, Ump};
 

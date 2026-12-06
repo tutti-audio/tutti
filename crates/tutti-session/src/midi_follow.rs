@@ -544,7 +544,7 @@ impl FollowCx<'_> {
         &self,
         follower: FollowKind,
         cause: UnfollowCause,
-        out: &mut Vec<crate::SessionEvent<tutti_graph::NodeKey>>,
+        out: &mut Vec<crate::SessionEvent<tutti_graph_node::NodeKey>>,
     ) {
         out.push(ended(self.bases, self.settings, &self.meter, follower, cause).into());
     }
@@ -554,7 +554,7 @@ impl FollowCx<'_> {
     pub(crate) fn apply(
         &self,
         heard: &[Followed],
-        out: &mut Vec<crate::SessionEvent<tutti_graph::NodeKey>>,
+        out: &mut Vec<crate::SessionEvent<tutti_graph_node::NodeKey>>,
     ) {
         if heard.is_empty() {
             return;
@@ -570,7 +570,7 @@ impl FollowCx<'_> {
         &self,
         tempos: &[(Bpm, Frame)],
         stand: &Stand,
-        out: &mut Vec<crate::SessionEvent<tutti_graph::NodeKey>>,
+        out: &mut Vec<crate::SessionEvent<tutti_graph_node::NodeKey>>,
     ) {
         for &(tempo, frame) in tempos {
             let beat = stand.beat_at(&self.settings.tempo_map(), frame);
@@ -585,7 +585,7 @@ impl FollowCx<'_> {
         &self,
         heard: &[Followed],
         beat: Beat,
-        out: &mut Vec<crate::SessionEvent<tutti_graph::NodeKey>>,
+        out: &mut Vec<crate::SessionEvent<tutti_graph_node::NodeKey>>,
     ) {
         let (tempo_before, meter_before) = (self.settings.tempo_map(), self.meter.current());
         let (mut tempo, mut meter) = (Arc::clone(&tempo_before), Arc::clone(&meter_before));
@@ -668,18 +668,18 @@ impl ClockAction {
 /// latency, a constant delay from the message; correctness is the floor in
 /// [`placed_frame`], a declick past the next block, which a late poll falls
 /// back to.
-pub(crate) const CLOCK_LEAD: Seconds = Seconds::new(4.0 * tutti_graph::DECLICK.get());
+pub(crate) const CLOCK_LEAD: Seconds = Seconds::new(4.0 * tutti_graph_node::DECLICK.get());
 
 /// The frame a command for a message that arrived at `at` takes effect on:
 /// [`CLOCK_LEAD`] after the arrival, but never sooner than one
-/// [`DECLICK`](tutti_graph::DECLICK) after `next`, the first frame of the next
+/// [`DECLICK`](tutti_graph_node::DECLICK) after `next`, the first frame of the next
 /// block. The engine looks one declick past each block for the next command
 /// (tutti-engine, "A timed command ... is seen ahead"), so a command that far on
 /// is always seen with its whole fade ahead, and a poll that is late lands it at
 /// `next` plus the declick and not on `next`, where it would be late.
 pub(crate) fn placed_frame(at: Seconds, rate: tutti_units::SampleRate, next: Frame) -> Frame {
     Frame::nearest((at + CLOCK_LEAD).get() * rate.get())
-        .max(next + tutti_graph::declick_frames(rate))
+        .max(next + tutti_graph_node::declick_frames(rate))
 }
 
 /// Where the transport stands at a poll, read from the playhead: what a frame
@@ -857,8 +857,8 @@ fn lay<S: Source>(
     kind: ClockKind,
     rolling: bool,
     poll: &Poll<'_>,
-    out: &mut Vec<crate::SessionEvent<tutti_graph::NodeKey>>,
-    mut other: impl FnMut(S::Event, &mut Vec<crate::SessionEvent<tutti_graph::NodeKey>>),
+    out: &mut Vec<crate::SessionEvent<tutti_graph_node::NodeKey>>,
+    mut other: impl FnMut(S::Event, &mut Vec<crate::SessionEvent<tutti_graph_node::NodeKey>>),
 ) -> Vec<Placed> {
     let Poll {
         stand, tempo, map, ..
@@ -877,7 +877,7 @@ fn lay<S: Source>(
     };
     let mut actions: Vec<Placed> = Vec::new();
     // A bare Play lands where the command before it did.
-    let mut last = At::Frame(next + tutti_graph::declick_frames(rate));
+    let mut last = At::Frame(next + tutti_graph_node::declick_frames(rate));
     let mut events = events.into_iter().map(S::clock).peekable();
     while let Some(event) = events.next() {
         let event = match event {
@@ -982,7 +982,7 @@ impl ClockFollow {
     pub(crate) fn heard(
         &mut self,
         cx: &FollowCx<'_>,
-        out: &mut Vec<crate::SessionEvent<tutti_graph::NodeKey>>,
+        out: &mut Vec<crate::SessionEvent<tutti_graph_node::NodeKey>>,
     ) -> Vec<Placed> {
         let Some(arrived) = self.hearing.heard(cx) else {
             return Vec::new();
@@ -1059,8 +1059,8 @@ fn drive<S: Source>(
     arrived: &[(Ump, Seconds)],
     was_rolling: bool,
     poll: &Poll<'_>,
-    out: &mut Vec<crate::SessionEvent<tutti_graph::NodeKey>>,
-    other: impl FnMut(S::Event, &mut Vec<crate::SessionEvent<tutti_graph::NodeKey>>),
+    out: &mut Vec<crate::SessionEvent<tutti_graph_node::NodeKey>>,
+    other: impl FnMut(S::Event, &mut Vec<crate::SessionEvent<tutti_graph_node::NodeKey>>),
 ) -> (Vec<Placed>, bool) {
     let Poll {
         stand, map, now, ..
@@ -1117,7 +1117,7 @@ impl MachineFollow {
     pub(crate) fn heard(
         &mut self,
         cx: &FollowCx<'_>,
-        out: &mut Vec<crate::SessionEvent<tutti_graph::NodeKey>>,
+        out: &mut Vec<crate::SessionEvent<tutti_graph_node::NodeKey>>,
     ) -> Vec<ClockAction> {
         let Some(heard) = self.hearing.heard(cx) else {
             return Vec::new();

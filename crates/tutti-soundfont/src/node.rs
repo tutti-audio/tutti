@@ -8,7 +8,7 @@
 
 use tutti_buffers::{ChannelLayout, Float};
 use tutti_dsp::SimdLanes;
-use tutti_graph::{
+use tutti_graph_node::{
     Chase, ConstantMask, Cx, InEvents, IntoNode, Io, Node, NodeParts, Prepare, Resolution, Shape,
     SilenceMask, Status,
 };
@@ -37,7 +37,7 @@ impl<F: Float + SimdLanes> Node<F> for SoundFontUnit<F> {
             // per frame and channel with one note held, 140 with eight,
             // against `SvfFilterNode`'s 7.2.
             // The default, stated.
-            .cost(tutti_graph::Cost::Heavy)
+            .cost(tutti_graph_node::Cost::Heavy)
             // The longest a voice rings after its key is up: an export that
             // ends at the last note-off extends by this, and keeps the
             // release. The effects after the unit declare their own.
@@ -136,7 +136,7 @@ impl<F: Float + SimdLanes> IntoNode<F> for SoundFontUnit<F> {
 
 /// A SoundFont unit is an instrument: MIDI on event input 0, its dry pair on
 /// outputs 0 and 1. The other three outputs are the effect sends.
-impl<F: Float + SimdLanes> tutti_graph::InstrumentNode<F> for SoundFontUnit<F> {
+impl<F: Float + SimdLanes> tutti_graph_node::InstrumentNode<F> for SoundFontUnit<F> {
     fn main_outputs(&self) -> [u16; 2] {
         [Plane::DryLeft as u16, Plane::DryRight as u16]
     }

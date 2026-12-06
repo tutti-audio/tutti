@@ -10,7 +10,7 @@
 use crate::loading::{OpenFrom as _, catalog_of};
 use crate::param_reads::ParamReads as _;
 use tutti_buffers::{ChannelLayout, InterleavedMut, MaxBlock};
-use tutti_graph::NodeKey;
+use tutti_graph_node::NodeKey;
 use tutti_modulation::{Macro, Polarity};
 use tutti_nodes::DcBlockerConfig;
 use tutti_plugin_db::{Catalog, Hosting};

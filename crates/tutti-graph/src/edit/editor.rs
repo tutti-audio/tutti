@@ -53,7 +53,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use crate::SampleRates;
+use tutti_graph_node::{ForkHealth, ForkSource, NodeKey, Prepare, SampleRates};
 use tutti_units::{At, SampleRate};
 
 use crate::EdgeId;
@@ -68,9 +68,7 @@ use crate::model::bus_edge::{BusError, BusFold, BusOutputPort, Lowering, NodeBus
 use crate::model::gain::EdgeFade;
 use crate::model::spec::{EventInputPort, GraphSpec, ValidGraph};
 use crate::model::values::GraphValues;
-use crate::node::Prepare;
-use crate::node::fork::{ForkHealth, ForkSource};
-use crate::{EventTapId, MeterId, NodeKey, TapId};
+use crate::{EventTapId, MeterId, TapId};
 use tutti_buffers::Float;
 
 mod cells;
@@ -185,11 +183,12 @@ impl Limits {
 ///
 /// ```
 /// use tutti_buffers::MaxBlock;
-/// use tutti_graph::{Cx, Editor, ForkByClone, Io, Node, Prepare, Shape, Status, TransportPosition};
+/// use tutti_graph_node::{Cx, ForkByClone, Io, Node, Prepare, Shape, Status, TransportPosition};
+/// use tutti_graph::Editor;
 /// use tutti_graph::{OutputPort, PortSource};
 /// use tutti_units::{Beat, Bpm, SampleRate, Samples};
 /// use tutti_buffers::ChannelLayout;
-/// use tutti_graph::NodeKey;
+/// use tutti_graph_node::NodeKey;
 ///
 /// #[derive(Clone)]
 /// struct Half;
@@ -349,7 +348,7 @@ impl<F: Float> Editor<F> {
 
     /// As [`with_format`](Self::with_format), with `cap` events per block as
     /// the default capacity of an event output port whose node declares none
-    /// ([`Shape::event_capacity`](crate::Shape::event_capacity)) — its
+    /// ([`Shape::event_capacity`](tutti_graph_node::Shape::event_capacity)) — its
     /// writer's limit, and the rate the delay FIFOs fed by it are sized
     /// from. A declared capacity overrides it for that node's ports. The only
     /// way to build an [`Executor`].
@@ -453,7 +452,7 @@ impl<F: Float> Editor<F> {
     /// block's first frame, before a play start there. One wait-free load;
     /// before the first block it is the executor's starting reading (play
     /// 0). What the modulation compiler dates a rate edit's anchor from.
-    pub fn play_reading(&self) -> crate::PlayReading {
+    pub fn play_reading(&self) -> tutti_graph_node::PlayReading {
         self.link.play_reading()
     }
 
@@ -548,7 +547,7 @@ impl<F: Float> Editor<F> {
     }
 
     /// The first of `nodes`, in the order given, whose declared
-    /// [`rates`](crate::Shape::rates) leave out `rate`, with those rates:
+    /// [`rates`](tutti_graph_node::Shape::rates) leave out `rate`, with those rates:
     /// the one check a re-rate and a fork make.
     pub fn first_unsupported_rate(
         &self,
@@ -701,9 +700,9 @@ impl<F: Float> Editor<F> {
         self.event_capacity
     }
     /// Delivers `payload` into event input `to` at time `at` on its exact
-    /// frame: an [`EventKind`](crate::EventKind) (a note, a chord) into the port's events, or a
-    /// [`ParamKind`](crate::ParamKind) (a ramp, segment, offset or release) into its param
-    /// events ([`SortedEvents::params`](crate::SortedEvents::params)), both
+    /// frame: an [`EventKind`](tutti_graph_node::EventKind) (a note, a chord) into the port's events, or a
+    /// [`ParamKind`](tutti_graph_node::ParamKind) (a ramp, segment, offset or release) into its param
+    /// events ([`SortedEvents::params`](tutti_graph_node::SortedEvents::params)), both
     /// through [`Scheduled`]. Control thread; the command crosses to the
     /// executor over a preallocated ring of plain values, so nothing is freed
     /// on the audio thread. The rules:
@@ -717,7 +716,7 @@ impl<F: Float> Editor<F> {
     ///   ([`Executor::late_command_count`](crate::Executor::late_command_count)) —
     ///   never dropped. Beats follow a different rule; see below.
     /// - A param event goes only to a node that declares
-    ///   [`Shape::param_events`](crate::Shape::param_events); any other is
+    ///   [`Shape::param_events`](tutti_graph_node::Shape::param_events); any other is
     ///   refused ([`ScheduleError::NoParamEvents`]). It is merged into the
     ///   port's param events by the order rules of the events: after the
     ///   port's own at a tie, by timeline position, then by scheduling

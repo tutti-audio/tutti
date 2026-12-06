@@ -118,7 +118,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use crate::node_losses::{Count, LossCounts};
-use tutti_graph::Offset;
+use tutti_graph_node::Offset;
 #[cfg(test)]
 use tutti_plugin_types::fake::at_frame;
 use tutti_plugin_types::{MAX_CHUNK, ParameterChanges, ParameterQueue, epoch_before};

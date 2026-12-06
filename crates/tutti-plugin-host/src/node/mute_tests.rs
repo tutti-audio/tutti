@@ -7,9 +7,9 @@ use tutti_units::ParamId;
 use tutti_buffers::ChannelLayout;
 use tutti_fixtures::{main_thread, midi};
 use tutti_graph::{
-    EventCapacity, EventInletNode, EventInletWriter, Fade, GraphBuilder, NodeKey, QUEUE_CAPACITY,
-    Renderer, Unforkable,
+    EventCapacity, EventInletNode, EventInletWriter, Fade, GraphBuilder, QUEUE_CAPACITY, Renderer,
 };
+use tutti_graph_node::{NodeKey, Unforkable};
 use tutti_plugin_types::fake::{Call, FakeLoaded, FakePlugin};
 use tutti_plugin_types::{Control, Driven, Loaded, MaxBlock, PluginInvalidation, Prepare};
 use tutti_rt::Mutex;
@@ -83,7 +83,7 @@ impl Rig {
         graph.connect_events(from, 0, key, 0);
         graph.pipe_output(key);
         let renderer = graph
-            .renderer(tutti_graph::Prepare::new(
+            .renderer(tutti_graph_node::Prepare::new(
                 A,
                 tutti_buffers::MaxBlock::of(Samples::new(BLOCK)),
             ))

@@ -56,11 +56,10 @@
 
 mod support;
 
-use tutti_graph::UmpAt;
+use tutti_graph_node::{Offset, UmpAt};
 use tutti_rt::Mutex;
 
 use support::corpus::{AuRef, SAMPLER};
-use tutti_graph::Offset;
 use tutti_ump::{Message, SysexStatus, Ump};
 
 // The status nibbles of a SysEx7 packet (M2-104 Table 18), written out so the

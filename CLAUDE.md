@@ -146,8 +146,8 @@ std only. A rule the compiler already enforces is not a gate.
 
 ### The graph
 
-- Every node is a `tutti_graph::Node` (`shape`, `prepare`, `process`, `reset`). A node with
-  params also implements `ParamNode`, declares them with `tutti_graph::declare_params!`
+- Every node is a `tutti_graph_node::Node` (`shape`, `prepare`, `process`, `reset`). A node with
+  params also implements `ParamNode`, declares them with `tutti_graph_node::declare_params!`
   next to its `Param<U>` fields, is inserted as `Params(node)` (never `ForkByClone`), and
   reads a driven param through the declaration (`declared_param`), never by port index. A
   plain node is `ForkByClone` or `Unforkable`. The crate docs' "Writing a node" is the
@@ -556,9 +556,9 @@ adapter is [tutti-audio/bevy-tutti](https://github.com/tutti-audio/bevy-tutti).
 4. `tutti-alsa-ffi`, `tutti-coremidi-ffi`, `tutti-winmm-ffi`, `tutti-winmidi2-ffi`,
    `tutti-midi-protocol`, `tutti-midi-ci`, `tutti-curve`
 5. `tutti-rt`, `tutti-midi-device`
-6. `tutti-midi-network`, `tutti-plugin-ipc-ffi`, `tutti-graph`, `tutti-dsp`, `tutti-modulation`,
-   `tutti-voicing`, `tutti-sf2`
-7. `tutti-timeline`, `tutti-plugin-types`, `tutti-measure`, `tutti-codec`
+6. `tutti-midi-network`, `tutti-plugin-ipc-ffi`, `tutti-graph-node`, `tutti-dsp`,
+   `tutti-modulation`, `tutti-voicing`, `tutti-sf2`
+7. `tutti-graph`, `tutti-timeline`, `tutti-plugin-types`, `tutti-measure`, `tutti-codec`
 8. `tutti-engine`, `tutti-nodes`, `tutti-midi-runtime`, `tutti-midi-file`, `tutti-clap-ffi`,
    `tutti-vst3-ffi`, `tutti-au-ffi`, `tutti-vst2-ffi`, `tutti-plugin-db`, `tutti-plugin-ipc`
 9. `tutti-cpal`, `tutti-au-host`, `tutti-export`, `tutti-sampler`, `tutti-polysynth`,

@@ -16,7 +16,7 @@ use tutti_codec::IntDepth;
 use tutti_codec::IntPcm;
 use tutti_codec::{Format, Pcm};
 use tutti_export::{GRAPH_MAX_BLOCK, Normalize, Stage};
-use tutti_graph::{Cx, Io, Node, NodeKey, Prepare, Shape, Status};
+use tutti_graph_node::{Cx, Io, Node, NodeKey, Prepare, Shape, Status};
 use tutti_session::{Bounce, BounceError, BounceHandle, BounceTail, ExportClock, Range, Session};
 use tutti_units::{Db, Frame, SampleRate, Samples};
 
@@ -58,7 +58,7 @@ impl Node for CancelAt {
 
 struct Rig {
     session: Session,
-    node: tutti_graph::NodeKey,
+    node: tutti_graph_node::NodeKey,
     blocks: Arc<AtomicUsize>,
     handle: Arc<OnceLock<BounceHandle>>,
 }

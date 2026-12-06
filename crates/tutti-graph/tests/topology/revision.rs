@@ -6,15 +6,13 @@
 //! so a call that changes the graph without moving it would leave the
 //! apply behind (a lane on a removed node, a range cell never fetched).
 
-use tutti_graph::testing::declare_outputs;
+use tutti_graph::{
+    EdgeId, Editor, Fade, OutputPort, ParamIn, PortSource, testing::declare_outputs,
+};
 
 use tutti_buffers::ChannelLayout;
 use tutti_buffers::MaxBlock;
-use tutti_graph::NodeKey;
-use tutti_graph::{
-    Cx, Editor, Fade, FadeLaw, Io, Node, ParamIn, Prepare, Shape, Status, Unforkable,
-};
-use tutti_graph::{EdgeId, OutputPort, PortSource};
+use tutti_graph_node::{Cx, FadeLaw, Io, Node, NodeKey, Prepare, Shape, Status, Unforkable};
 use tutti_units::{Latency, SampleRate, Samples, UnitParam};
 
 struct Out;

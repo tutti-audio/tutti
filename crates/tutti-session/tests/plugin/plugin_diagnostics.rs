@@ -35,7 +35,8 @@ fn render_block(s: &mut Session) {
 mod clap {
     use super::*;
     use crate::support::clap_probe;
-    use tutti_graph::{BusError, ForkByClone};
+    use tutti_graph::BusError;
+    use tutti_graph_node::ForkByClone;
     use tutti_nodes::testing::Const;
     use tutti_session::{AnyPlugin, Key, LoadedPlugin, NodeDecl};
     use tutti_session::{ConnectError, PatchError, SessionEvent};

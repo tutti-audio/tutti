@@ -17,7 +17,7 @@ use std::sync::Arc;
 
 use crate::SamplerFloat;
 use tutti_buffers::{ChannelLayout, MAX_CHANNELS};
-use tutti_graph::{
+use tutti_graph_node::{
     Cx, ForkCause, ForkFaultKind, ForkHealth, ForkSource, Forked, IntoNode, Io, Node, NodeParts,
     Prepare, RenderMode, Shape, Status, declick_frames,
 };
@@ -1013,7 +1013,7 @@ impl<F: SamplerFloat> Node<F> for DiskVoice<F> {
             .tail(Tail::None)
             // A stream's read, placed on the transport as a memory
             // voice is: `Moderate` for the same reason.
-            .cost(tutti_graph::Cost::Moderate)
+            .cost(tutti_graph_node::Cost::Moderate)
     }
 
     /// The render rate, and the block's position scratch sized from

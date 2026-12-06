@@ -13,7 +13,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use tutti_graph::{EventOutputPort, NodeKey};
+use tutti_graph::EventOutputPort;
+use tutti_graph_node::NodeKey;
 use tutti_ump::{MidiChannel, MidiGroup};
 
 use super::input_node::MidiInputPorts;
@@ -51,7 +52,7 @@ pub struct RouteRule<'a, T> {
 /// in the result takes at least one port.
 ///
 /// ```
-/// use tutti_graph::NodeKey;
+/// use tutti_graph_node::NodeKey;
 /// use tutti_midi_runtime::{compile_routes, MidiInputPorts, RouteRule};
 /// use tutti_ump::{MidiChannel, MidiGroup};
 ///

@@ -54,7 +54,7 @@
 //!   jump while playing and a loop wrap. The quarter-frame cycle restarts at
 //!   piece 0 after it.
 
-use tutti_graph::{Offset, TransportPosition, UmpAt};
+use tutti_graph_node::{Offset, TransportPosition, UmpAt};
 use tutti_music::{
     ClockPass, ClockPassEnd, Meter, MeterMap, TimeSignature, first_frame_at_or_after,
 };

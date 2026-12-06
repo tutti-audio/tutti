@@ -127,7 +127,7 @@ impl Variant {
     }
 }
 
-use tutti_graph::{Cost, Cx, Event, ForkByClone, Io, Node, Offset, Prepare, Shape, Status};
+use tutti_graph_node::{Cost, Cx, Event, ForkByClone, Io, Node, Offset, Prepare, Shape, Status};
 use tutti_platform::Instant;
 use tutti_polysynth::{Adsr, FilterType, LadderSaturation, OscillatorType, SynthConfig};
 use tutti_rt::SplitMix64;
@@ -159,7 +159,7 @@ struct Hold {
 
 impl Hold {
     const SHAPE: Shape = Shape::EMPTY.events(0, 1).cost(Cost::Light);
-    const OUT: tutti_graph::OutEvents = Self::SHAPE
+    const OUT: tutti_graph_node::OutEvents = Self::SHAPE
         .event_output(0)
         .expect("one event output is declared");
 }

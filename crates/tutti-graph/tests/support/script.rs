@@ -15,7 +15,7 @@ pub(crate) struct Script {
 impl Script {
     /// The transport for the next block of `n` frames at 48 kHz, then
     /// advance past it.
-    pub(crate) fn block(&mut self, n: usize, rng: &mut Rng) -> tutti_graph::TransportPosition {
+    pub(crate) fn block(&mut self, n: usize, rng: &mut Rng) -> tutti_graph_node::TransportPosition {
         // A tempo change is ramped linearly across this block, as a host
         // automating tempo reports it: the block says its starting tempo,
         // and the position advances by the average.
@@ -35,7 +35,7 @@ impl Script {
             }
             _ => {}
         }
-        let t = tutti_graph::TransportPosition::new(
+        let t = tutti_graph_node::TransportPosition::new(
             self.playing,
             tutti_units::Bpm::of(self.tempo),
             tutti_units::Beat::new(self.beat),

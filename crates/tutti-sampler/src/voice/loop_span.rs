@@ -59,7 +59,7 @@
 use std::cmp::Ordering;
 use std::ops::Range;
 use tutti_buffers::Float;
-use tutti_graph::FadeLaw;
+use tutti_graph_node::FadeLaw;
 use tutti_units::{SamplePosition, Samples};
 
 /// A loop over whole file frames `[start, end)`, with a crossfade into it: the

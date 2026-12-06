@@ -5,9 +5,8 @@ use std::sync::Arc;
 use tutti_buffers::ChannelLayout;
 use tutti_buffers::InterleavedMut;
 use tutti_fixtures::midi;
-use tutti_graph::UmpAt;
-use tutti_graph::{
-    Cx, Event, EventKind, ForkByClone, Io, Node, NodeKey, Offset, Prepare, Shape, Status,
+use tutti_graph_node::{
+    Cx, Event, EventKind, ForkByClone, Io, Node, NodeKey, Offset, Prepare, Shape, Status, UmpAt,
 };
 use tutti_midi_runtime::{ClipEvents, MidiOut, Outgoing, Taken, TimedMidiEvent};
 use tutti_rt::Mutex;
@@ -47,7 +46,7 @@ impl PartialEq for Tap {
 
 impl Tap {
     const SHAPE: Shape = Shape::EMPTY.events(1, 0);
-    const IN: tutti_graph::InEvents = Self::SHAPE
+    const IN: tutti_graph_node::InEvents = Self::SHAPE
         .event_input(0)
         .expect("one event input is declared");
 }
@@ -85,7 +84,7 @@ impl PartialEq for Src {
 
 impl Src {
     const SHAPE: Shape = Shape::EMPTY.events(0, 1);
-    const OUT: tutti_graph::OutEvents = Self::SHAPE
+    const OUT: tutti_graph_node::OutEvents = Self::SHAPE
         .event_output(0)
         .expect("one event output is declared");
 }
@@ -236,10 +235,10 @@ pub(crate) struct Relay;
 
 impl Relay {
     const SHAPE: Shape = Shape::EMPTY.events(1, 1);
-    const IN: tutti_graph::InEvents = Self::SHAPE
+    const IN: tutti_graph_node::InEvents = Self::SHAPE
         .event_input(0)
         .expect("one event input is declared");
-    const OUT: tutti_graph::OutEvents = Self::SHAPE
+    const OUT: tutti_graph_node::OutEvents = Self::SHAPE
         .event_output(0)
         .expect("one event output is declared");
 }

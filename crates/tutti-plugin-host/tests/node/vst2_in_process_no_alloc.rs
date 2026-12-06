@@ -17,9 +17,8 @@ use tutti_rt::Mutex;
 use tutti_vst2_host::Vst2Loaded;
 
 use tutti_fixtures::midi;
-use tutti_graph::Node as _;
-use tutti_graph::contract::Direct;
-use tutti_graph::{Event, Offset, ParamEvent};
+use tutti_graph_node::{Event, Node as _, Offset, ParamEvent};
+use tutti_node_contract::Direct;
 
 use tutti_ump::{MidiChannel, NoteVelocity, U7, Ump};
 use tutti_units::{ParamId, SampleRate, Samples};
@@ -158,7 +157,7 @@ fn process_with_midi_does_not_allocate() {
 /// was dropped or merged for want of room.
 #[test]
 fn two_hundred_moving_parameters_do_not_allocate() {
-    use tutti_graph::ParamRamp;
+    use tutti_graph_node::ParamRamp;
 
     const PARAMS: u32 = 200;
     let _lock = PLUGIN_LOAD_LOCK.lock();

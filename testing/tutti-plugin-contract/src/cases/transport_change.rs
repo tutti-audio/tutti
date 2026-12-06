@@ -4,7 +4,7 @@
 use super::{active_in, changes, note, silence, transport};
 use crate::spec::{self, Mode, Param};
 use crate::{Active, BLOCK, Format, Kind, ParamTiming, Render, transcript};
-use tutti_graph::UmpAt;
+use tutti_graph_node::UmpAt;
 use tutti_plugin_types::{ParameterChanges, ProcessContext, TransportChange, TransportInfo, Wraps};
 
 /// What the plugin was told of one transport: its call, offset, rolling and

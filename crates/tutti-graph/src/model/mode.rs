@@ -9,7 +9,7 @@
 //! [`Bypassed`](NodeMode::Bypassed) (its audio outputs are its inputs, delayed
 //! by its declared latency, and its `process` is not called). The mode is **the
 //! executor's** for every node but one that declares
-//! [`Shape::own_bypass`](crate::Shape::own_bypass) (a plugin with a
+//! [`Shape::own_bypass`](tutti_graph_node::Shape::own_bypass) (a plugin with a
 //! native bypass parameter): the executor neither blends nor parks such a node
 //! in `Bypassed`, but calls it as in `Active`, with no crossfade and no reset.
 //! What the node does in `Bypassed` is the node's: it reads the mode from
@@ -27,8 +27,8 @@
 //! declared latency `L`: the **bypass line**, or the input itself when `L` is
 //! zero). A mode is a pair of steady weights: Active `(1, 0)`, Bypassed
 //! `(0, 1)`, Muted `(0, 0)`. A change of mode moves the weights there over
-//! [`DECLICK`](crate::DECLICK) (in frames at the graph's rate) along
-//! [`FadeLaw::EqualAmplitude`](crate::FadeLaw), from the weights
+//! [`DECLICK`](tutti_graph_node::DECLICK) (in frames at the graph's rate) along
+//! [`FadeLaw::EqualAmplitude`](tutti_graph_node::FadeLaw), from the weights
 //! the unit has now (a flip mid-fade never jumps):
 //!
 //! ```text
@@ -36,7 +36,7 @@
 //! ```
 //!
 //! which for a toggle from a steady mode is exactly `(g_out, g_in)` of
-//! [`FadeLaw::gains`](crate::FadeLaw::gains), the one function
+//! [`FadeLaw::gains`](tutti_graph_node::FadeLaw::gains), the one function
 //! the executor takes the toggle's weights from. A term whose weight is zero at both
 //! ends of the fade is left out of the sum (`0 * NaN` is `NaN`), and a steady
 //! mode copies (Bypassed), leaves (Active) or zero-fills (Muted), never
@@ -87,16 +87,16 @@
 //! value at frame `i`, clamped to the port's range, itself narrowed to
 //! `0..=1`) and the next block ramps from the last of them; otherwise the base
 //! ramp above applies (a source that goes declicks to the base over
-//! [`DECLICK`](crate::DECLICK), as a driven edge gain does). The
+//! [`DECLICK`](tutti_graph_node::DECLICK), as a driven edge gain does). The
 //! mode still wins, and the lane runs while the node is parked. The cell is the
 //! lane's knob ([`Editor::mix_cell`](crate::Editor::mix_cell)), so
 //! [`Editor::set_mix`](crate::Editor::set_mix) and a route are one writer.
 //!
 //! # Un-bypass
 //!
-//! A bypassed unit is not processed (only its [`Node::poll_parked`](crate::Node::poll_parked) runs, once
+//! A bypassed unit is not processed (only its [`Node::poll_parked`](tutti_graph_node::Node::poll_parked) runs, once
 //! per block), so its state is stale. The toggle that
-//! leaves Bypassed calls [`Node::reset`](crate::Node::reset) before the first
+//! leaves Bypassed calls [`Node::reset`](tutti_graph_node::Node::reset) before the first
 //! call, keeps the aligned input audible for `L` frames (the node's output is
 //! its warm-up, discarded), and then fades from the input to the output.
 //! (Toggling to Muted resets too and skips the warm-up: nothing of the node
@@ -109,19 +109,18 @@ use atomic_float::AtomicF64;
 use tutti_rt::{AtomicCell, AtomicWord, CappedVec, Collector, ParamCell};
 use tutti_units::{Mix, Samples, UnitAddr, UnitParam};
 
-use crate::NodeKey;
 use crate::exec::arena::Arena;
+use crate::exec::declick::{Progress, declick_gains};
 use crate::exec::held::Held;
-use crate::exec::lane::{Progress, declick_gains, ramp_in};
 use crate::exec::param_state::ParamState;
 use crate::exec::rings::AudioRing;
 use crate::model::param_cells::ParamRanges;
 use crate::model::pass::Pass;
 use crate::model::spec::EventOutputPort;
-use crate::node::param::{ParamPorts, ParamRangeCell, RangeView};
-use crate::node::param_event::ParamEvent;
-use crate::node::shape::Shape;
 use tutti_buffers::Float;
+use tutti_graph_node::{
+    NodeKey, ParamEvent, ParamPorts, ParamRangeCell, RangeView, Shape, ramp_in,
+};
 
 /// What the graph does with a node: a state the graph holds for any node, a
 /// plugin included. See the module docs of `src/model/mode.rs` for what each mode
@@ -198,7 +197,7 @@ impl NodeMix {
     /// [`GraphSpec::params`](crate::GraphSpec::connect_param): a node's mix
     /// is addressed by its node, never by a kind and an index it declares
     /// (index 255 of [`UnitParam::Wet`] is reserved:
-    /// [`ParamPortsError::Reserved`](crate::ParamPortsError::Reserved)), so
+    /// [`ParamPortsError::Reserved`](tutti_graph_node::ParamPortsError::Reserved)), so
     /// the events that drive it name this one fixed address. A control lane
     /// for a mix is built with `UnitLaneConfig::new(NodeMix::ADDR, ..)`.
     pub const ADDR: UnitAddr = UnitAddr::new(UnitParam::Wet, u8::MAX);
@@ -353,7 +352,7 @@ impl<F: Float> Weights<F> {
 
     /// These weights moved `g` of the way to `to`. At `g` one of the two ends
     /// of a toggle from a steady mode this is exactly `1 - g` and `g` (the
-    /// `gains` of [`FadeLaw`](crate::FadeLaw)): `1 + (0 - 1) * g` and `0 + (1 - 0) * g`.
+    /// `gains` of [`FadeLaw`](tutti_graph_node::FadeLaw)): `1 + (0 - 1) * g` and `0 + (1 - 0) * g`.
     fn toward(self, to: Self, g: F) -> Self {
         Self {
             node: self.node + (to.node - self.node) * g,
@@ -363,7 +362,7 @@ impl<F: Float> Weights<F> {
 }
 
 /// A fade in progress: from the weights the unit had when it began, to its
-/// mode's, over [`DECLICK`](crate::DECLICK).
+/// mode's, over [`DECLICK`](tutti_graph_node::DECLICK).
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Ramp<F: Float> {
     from: Weights<F>,
@@ -390,7 +389,7 @@ pub(crate) struct RampRun<F: Float> {
     /// The fade's progress as the block starts it: its `done` is the fade's
     /// frame the block's first ramp frame is.
     progress: Progress,
-    /// The fade's length ([`Prepare::declick`](crate::Prepare)).
+    /// The fade's length ([`Prepare::declick`](tutti_graph_node::Prepare)).
     declick: Samples,
     /// The ramp frames this block runs.
     len: usize,
@@ -1110,7 +1109,7 @@ mod tests {
     use tutti_buffers::ChannelLayout;
     use tutti_units::{Latency, Samples};
 
-    /// [`DECLICK`](crate::DECLICK) at 48 kHz.
+    /// [`DECLICK`](tutti_graph_node::DECLICK) at 48 kHz.
     const DECLICK_FRAMES: Samples = Samples::new(240);
 
     fn shape(latency: usize) -> Shape {

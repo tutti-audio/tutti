@@ -1,10 +1,11 @@
 //! `Editor::replace`: swapping a running node's unit with a crossfade. The
 //! rules are in `src/fade.rs`; each test here pins one.
 
-use tutti_graph::testing::{WireDeclared, declare_outputs};
-
-use tutti_graph::EdgeId;
-use tutti_graph::testing as common;
+use tutti_graph::{
+    CommitError, Edge, EdgeId, Editor, EventInputPort, Executor, Fade, InputPort, OutputPort,
+    PortSource, ReplaceError, compile, testing as common,
+    testing::{WireDeclared, declare_outputs},
+};
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -14,12 +15,10 @@ use common::{Kind, TestNode, prepare};
 
 use tutti_buffers::ChannelLayout;
 use tutti_fixtures::midi;
-use tutti_graph::NodeKey;
-use tutti_graph::{
-    CommitError, Cx, Editor, EventInputPort, EventKind, Executor, Fade, FadeLaw, Io, Node, Prepare,
-    ReplaceError, Shape, Status, TransportPosition, Unforkable, compile,
+use tutti_graph_node::{
+    Cx, EventKind, FadeLaw, Io, Node, NodeKey, Prepare, Shape, Status, TransportPosition,
+    Unforkable,
 };
-use tutti_graph::{Edge, InputPort, OutputPort, PortSource};
 use tutti_rt::RtScope;
 use tutti_ump::{MidiChannel, U7};
 use tutti_units::{At, Samples};
@@ -462,7 +461,7 @@ struct EventCount(Arc<AtomicUsize>);
 
 impl EventCount {
     const SHAPE: Shape = Shape::source_unassigned(ChannelLayout::MONO).events(1, 0);
-    const IN: tutti_graph::InEvents = Self::SHAPE.event_input(0).expect("declared");
+    const IN: tutti_graph_node::InEvents = Self::SHAPE.event_input(0).expect("declared");
 }
 
 impl Node for EventCount {
@@ -734,7 +733,7 @@ fn a_remove_after_a_declicked_remove_cuts_the_leaving_node() {
 /// node that is not there.
 #[test]
 fn fade_fits_agrees_with_replace() {
-    use tutti_graph::Node;
+    use tutti_graph_node::Node;
     let fade = Fade::new(Samples::new(100));
     let (mut ed, mut exec) = gain_graph(1.0);
     dc(&mut exec, 20);

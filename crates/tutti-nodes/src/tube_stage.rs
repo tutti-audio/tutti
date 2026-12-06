@@ -6,7 +6,7 @@ use tutti_dsp::{
     BlockMismatch, COEFF_INTERVAL, Lerp, OversamplingFactor, TubeDrive, TubeStage,
     TubeStageControls,
 };
-use tutti_graph::{Cost, Shape};
+use tutti_graph_node::{Cost, Shape};
 use tutti_units::{Db, SampleRate, Samples, Tail};
 
 use crate::kernel::{ControlSignals, Kernel, KernelNode, unassigned_bus};
@@ -196,7 +196,7 @@ impl<F: Float + Lerp> Kernel for TubeStageKernel<F> {
 mod tests {
     use super::*;
     use crate::test_support::{drive_step_amplitudes, impulse_peak, prepared};
-    use tutti_graph::{Node, ParamNode};
+    use tutti_graph_node::{Node, ParamNode};
     use tutti_units::UnitParam;
 
     fn node(drive: f64) -> TubeStageNode<f32> {
@@ -244,7 +244,9 @@ mod tests {
         assert!(b > a && b < 10.0 * a, "{a} -> {b}");
         assert_eq!(
             n.param_set().set(UnitParam::Cutoff, 2.0),
-            Err(tutti_graph::SetError::NoSuchParam(UnitParam::Cutoff.into()))
+            Err(tutti_graph_node::SetError::NoSuchParam(
+                UnitParam::Cutoff.into()
+            ))
         );
     }
 }

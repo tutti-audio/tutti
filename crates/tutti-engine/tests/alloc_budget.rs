@@ -31,20 +31,18 @@
 //! refactor. A failure here means "this got an order of magnitude worse", and
 //! the message says so.
 
-use tutti_graph::testing::WireDeclared;
+use tutti_graph::{EdgeId, testing::WireDeclared};
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use tutti_buffers::MaxBlock;
-use tutti_graph::EdgeId;
 
 mod support;
 
 use support::{Gain, Sine};
-use tutti_graph::NodeKey;
-use tutti_graph::{Edge, InputPort, OutputPort, PortSource};
-use tutti_graph::{Editor, Executor, ForkByClone, Prepare};
+use tutti_graph::{Edge, Editor, Executor, InputPort, OutputPort, PortSource};
+use tutti_graph_node::{ForkByClone, NodeKey, Prepare};
 use tutti_units::Hz;
 use tutti_units::{SampleRate, Samples};
 

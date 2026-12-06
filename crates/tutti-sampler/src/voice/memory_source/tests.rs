@@ -476,7 +476,7 @@ fn a_stopped_clock_silences_a_placed_read() {
 /// the clip plays frames 0..40 and not one more.
 #[test]
 fn a_stop_inside_a_block_silences_the_read_on_its_frame() {
-    use tutti_graph::{Offset, TransportChanges};
+    use tutti_graph_node::{Offset, TransportChanges};
     let wave = ramp_wave(16_384, 44_100.0);
     let transport = MockTransport::rolling(Beat::new(0.25), Bpm::of(120.0));
     let mut u = placed_unit(&wave, 1.0);
@@ -486,7 +486,7 @@ fn a_stop_inside_a_block_silences_the_read_on_its_frame() {
     changes
         .push(
             Offset::of(Samples::new(40), Samples::new(64)),
-            tutti_graph::TransportPosition::new(false, Bpm::of(120.0), stop_beat, None),
+            tutti_graph_node::TransportPosition::new(false, Bpm::of(120.0), stop_beat, None),
         )
         .unwrap();
     env.changes = changes;
@@ -1266,7 +1266,7 @@ fn a_gain_change_reaches_the_rendering_node() {
 /// this node's one cell.
 #[test]
 fn the_fork_shares_no_gain() {
-    tutti_graph::contract::assert_param_fork(free_source(ramp_wave(48_000, 48_000.0)));
+    tutti_node_contract::assert_param_fork(free_source(ramp_wave(48_000, 48_000.0)));
 }
 
 /// Its gain is a port, its base the cell
@@ -1291,7 +1291,7 @@ fn the_shape_declares_its_gain() {
 fn a_placed_fork_reads_the_renders_transport() {
     let wave = ramp_wave(44_100, 44_100.0);
     let live = placed_source(wave, VoiceWindow::from(Beat::new(1.0)));
-    let mut fork = tutti_graph::ParamFork::new(&live).fork_node();
+    let mut fork = tutti_graph_node::ParamFork::new(&live).fork_node();
     // Beat 1 is where the window opens; half a beat later (11 025
     // frames at 120 BPM) the ramp reads 11 026.
     let transport = MockTransport::rolling(Beat::new(1.5), Bpm::of(120.0));

@@ -22,7 +22,7 @@ use tutti_session::MainOutput;
 use tutti_session::ToMemory;
 
 use tutti_buffers::ChannelLayout;
-use tutti_graph::{NodeConfig, NodeKey};
+use tutti_graph_node::{NodeConfig, NodeKey};
 use tutti_sampler::testing::{placed_config, wait_for_open};
 use tutti_sampler::{
     DiskStreamer, DiskVoice, Manual, MemorySourceConfig, Placed, StreamHandle, StreamReader,
@@ -503,7 +503,7 @@ fn a_disk_voice_whose_file_cannot_be_read_fails_the_export_by_name() {
     match bounced(&mut session, on(0.2, &timeline(120.0))) {
         Err(BounceError::Export(tutti_export::RenderError::ForkFailed { key, kind, cause })) => {
             assert_eq!(key, clip);
-            assert_eq!(kind, tutti_graph::ForkFaultKind::Failed);
+            assert_eq!(kind, tutti_graph_node::ForkFaultKind::Failed);
             assert!(
                 cause.to_string().contains("vanished.wav"),
                 "names the file: {cause}"

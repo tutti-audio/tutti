@@ -3,7 +3,7 @@
 use tutti_buffers::Float;
 use tutti_buffers::{ChannelLayout, InputOutput, MaxBlock};
 use tutti_dsp::{BlockMismatch, COEFF_INTERVAL, ModalBank, ModalControls, Modes};
-use tutti_graph::{Cost, Shape};
+use tutti_graph_node::{Cost, Shape};
 use tutti_units::{Hz, SampleRate, Seconds, Tail};
 
 use crate::kernel::{ControlSignals, Kernel, KernelNode, unassigned_bus};
@@ -163,8 +163,8 @@ mod tests {
     use super::*;
     use crate::test_support::reported_tail;
     use tutti_dsp::Mode;
-    use tutti_graph::ParamNode;
-    use tutti_graph::contract::{assert_declared_tail, prepared};
+    use tutti_graph_node::ParamNode;
+    use tutti_node_contract::{assert_declared_tail, prepared};
     use tutti_units::{Gain, UnitParam};
 
     const RATE: SampleRate = SampleRate::SR_48K;

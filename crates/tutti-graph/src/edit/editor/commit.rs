@@ -13,10 +13,9 @@ use crate::exec::param_state::ParamState;
 use crate::exec::{Opened, StageIn};
 use crate::model::gain::{EdgeFade, EdgeGain};
 use crate::model::spec::{GraphSpec, ValidGraph};
-use crate::node::Node;
-use crate::node::param::ParamPorts;
 use crate::{EdgeId, PortSource};
-use crate::{Fade, MainOutputBank, NodeKey};
+use crate::{Fade, MainOutputBank};
+use tutti_graph_node::{Node, NodeKey, ParamPorts};
 use tutti_units::Gain;
 
 impl<F: Float> Editor<F> {
@@ -137,7 +136,7 @@ impl<F: Float> Editor<F> {
     ///
     /// Returns the nodes whose audio wiring the commit changed (see
     /// [`Rewired`]): empty when nothing was sent. The plan the executor has
-    /// answers [`Io::wired_inputs`](crate::Io::wired_inputs) from the block
+    /// answers [`Io::wired_inputs`](tutti_graph_node::Io::wired_inputs) from the block
     /// that applies this commit; a node that reacts on the control side (a
     /// plugin's bus activation) acts on this list.
     ///

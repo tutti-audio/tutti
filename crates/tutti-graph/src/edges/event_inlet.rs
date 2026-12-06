@@ -10,7 +10,7 @@
 //!
 //! The node does scheduling and no MIDI. Each event is pushed for a time, a
 //! [`Stamp`], and the node holds it until the block that contains it, then
-//! emits it on its offset in that block ([`Env::due`](crate::Env::due)):
+//! emits it on its offset in that block ([`Env::due`](tutti_graph_node::Env::due)):
 //! [`Stamp::NextBlock`] is the next block's first frame, a [`Stamp::Frame`] is
 //! a frame of the graph's clock and a [`Stamp::Moment`] is a frame with the
 //! rate it was counted at. There is no beat. The node could resolve one
@@ -98,15 +98,10 @@ use tutti_ump::Ump;
 use tutti_units::{At, Frame, Losses, Moment, SampleRate};
 
 use super::alive::Alive;
-use crate::RenderMode;
-use crate::event::types::Event;
-use crate::node::bus::OutEvents;
-use crate::node::cost::Cost;
-use crate::node::fork::{ForkCause, ForkSource, Forked};
-use crate::node::io::Io;
-use crate::node::shape::Shape;
-use crate::node::time::{Due, Env};
-use crate::node::{Cx, IntoNode, Node, NodeParts, Prepare, Status};
+use tutti_graph_node::{
+    Cost, Cx, Due, Env, Event, ForkCause, ForkSource, Forked, IntoNode, Io, Node, NodeParts,
+    OutEvents, Prepare, RenderMode, Shape, Status,
+};
 
 /// When a pushed event is due, as the producer names it.
 ///

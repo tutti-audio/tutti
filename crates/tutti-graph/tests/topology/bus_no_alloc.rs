@@ -7,16 +7,15 @@
 //! The renders are not compared: the figures are `bus_edges.rs`'s and
 //! `mode.rs`'s. This pins the cost.
 
-use tutti_graph::testing::WireDeclared;
-
-use tutti_graph::EdgeId;
-use tutti_graph::testing as common;
+use tutti_graph::{
+    BusOutputPort, Edge, EdgeId, Editor, Executor, InputPort, NodeBus, NodeMode, OutputPort,
+    PortSource, testing as common, testing::WireDeclared,
+};
 
 use common::{Kind, TestNode, prepare};
 use tutti_buffers::{ChannelLayout, ChannelTopology};
-use tutti_graph::{
-    Bus, BusOutputPort, BusRole, Buses, Cx, Edge, Editor, Executor, InputPort, Io, Node, NodeBus,
-    NodeKey, NodeMode, OutputPort, PortSource, Prepare, Shape, Status, TransportPosition,
+use tutti_graph_node::{
+    Bus, BusRole, Buses, Cx, Io, Node, NodeKey, Prepare, Shape, Status, TransportPosition,
     Unforkable,
 };
 use tutti_units::{Latency, Mix, Samples};

@@ -28,7 +28,7 @@
 
 use crate::compile::ids::{EventDelayId, EventFeedbackId, PlanUnitId};
 
-use crate::NodeKey;
+use tutti_graph_node::NodeKey;
 use tutti_rt::{CappedVec, CounterWriter, RingWriter};
 
 use crate::compile::plan::Plan;

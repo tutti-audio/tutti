@@ -6,7 +6,8 @@ use tutti_buffers::ChannelLayout;
 use tutti_buffers::MaxBlock;
 use tutti_buffers::SampleFormat;
 use tutti_engine::{Engine, ManualStreamDriver};
-use tutti_graph::{Editor, Prepare};
+use tutti_graph::Editor;
+use tutti_graph_node::Prepare;
 use tutti_timeline::Transport;
 use tutti_units::{SampleRate, Samples};
 

@@ -35,9 +35,9 @@ use tutti_buffers::MaxBlock;
 use tutti_buffers::Planes;
 
 use tutti_buffers::ChannelLayout;
-use tutti_graph::NodeKey;
-use tutti_graph::contract::Latent;
-use tutti_graph::{GraphBuilder, Prepare, Renderer, Unforkable};
+use tutti_graph::{GraphBuilder, Renderer};
+use tutti_graph_node::{NodeKey, Prepare, Unforkable};
+use tutti_node_contract::Latent;
 use tutti_plugin::{Bound, PluginClient};
 use tutti_plugin_host::{PluginControls, PluginHandle};
 use tutti_plugin_ipc::IpcConfig;
@@ -64,14 +64,14 @@ impl Rig {
         )
     }
 
-    /// An offline fork `client` in a graph prepared [`tutti_graph::RenderMode::Offline`]
+    /// An offline fork `client` in a graph prepared [`tutti_graph_node::RenderMode::Offline`]
     /// for `rate` and blocks of `block` frames: the mode that makes a fork wait
     /// for each chunk.
     pub(crate) fn offline(client: PluginClient<Bound>, rate: f64, block: usize) -> Self {
         Self::prepared(
             client,
             Prepare::new(SampleRate::of(rate), MaxBlock::of(Samples::new(block)))
-                .with_render_mode(tutti_graph::RenderMode::Offline),
+                .with_render_mode(tutti_graph_node::RenderMode::Offline),
         )
     }
 

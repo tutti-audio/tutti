@@ -14,7 +14,10 @@
 //!   its frame (or, when already past, at the start of the next block),
 //!   through the same recompiles.
 
-use tutti_graph::testing as common;
+use tutti_graph::{
+    Edge, Editor, EventEdge, EventInputPort, EventOutputPort, Executor, FeedbackFrom, GraphSpec,
+    InputPort, NodeSpec, OutputPort, PortSource, Shapes, Topology, compile, testing as common,
+};
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -23,12 +26,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use common::prepare;
 use proptest::prelude::*;
 use tutti_buffers::ChannelLayout;
-use tutti_graph::{
-    Cx, Editor, Event, EventEdge, EventInputPort, EventKind, EventOutputPort, Executor, GraphSpec,
-    Io, Node, Prepare, Shape, Shapes, Status, TransportPosition, compile,
+use tutti_graph_node::{
+    Cx, Event, EventKind, Io, Node, NodeKey, Prepare, Shape, Status, TransportPosition,
 };
-use tutti_graph::{Edge, FeedbackFrom, InputPort, NodeSpec, OutputPort, PortSource};
-use tutti_graph::{NodeKey, Topology};
 use tutti_ump::Ump;
 use tutti_units::{At, Frame, Latency, Samples, Tail};
 
@@ -47,7 +47,7 @@ struct Emitter {
 
 impl Emitter {
     const SHAPE: Shape = Shape::EMPTY.events(0, 1);
-    const OUT: tutti_graph::OutEvents = Self::SHAPE.event_output(0).expect("declared");
+    const OUT: tutti_graph_node::OutEvents = Self::SHAPE.event_output(0).expect("declared");
 }
 
 impl Node for Emitter {
@@ -536,7 +536,7 @@ struct Clock;
 
 impl Clock {
     const SHAPE: Shape = Shape::source_unassigned(ChannelLayout::MONO).events(0, 1);
-    const OUT: tutti_graph::OutEvents = Self::SHAPE.event_output(0).expect("declared");
+    const OUT: tutti_graph_node::OutEvents = Self::SHAPE.event_output(0).expect("declared");
 }
 
 impl Node for Clock {
@@ -568,7 +568,7 @@ impl Tap {
     const SHAPE: Shape = Shape::through_unassigned(ChannelLayout::MONO)
         .events(1, 0)
         .tail(Tail::Unknown);
-    const IN: tutti_graph::InEvents = Self::SHAPE.event_input(0).expect("declared");
+    const IN: tutti_graph_node::InEvents = Self::SHAPE.event_input(0).expect("declared");
 }
 
 impl Node for Tap {

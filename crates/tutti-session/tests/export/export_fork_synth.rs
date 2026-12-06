@@ -15,10 +15,9 @@ use tutti_session::ToMemory;
 
 use tutti_buffers::ChannelLayout;
 use tutti_fixtures::midi;
-use tutti_graph::contract::Direct;
-use tutti_graph::{Event, Node, Offset};
-use tutti_graph::{ForkByClone, NodeConfig, NodeKey};
+use tutti_graph_node::{Event, ForkByClone, Node, NodeConfig, NodeKey, Offset};
 use tutti_midi_runtime::TimedMidiEvent;
+use tutti_node_contract::Direct;
 use tutti_nodes::testing::Through;
 use tutti_polysynth::{Adsr, OscillatorType, PolySynth, SynthConfig};
 use tutti_session::{
@@ -161,7 +160,7 @@ fn request(rate: f64) -> Bounce<NodeKey, ToMemory> {
 }
 
 /// `unit` prepared at `rate` and fed a note-on at frame 0 on its event
-/// input, rendered in 64-frame blocks by hand (`contract::Direct`): what
+/// input, rendered in 64-frame blocks by hand (`tutti_node_contract::Direct`): what
 /// the note sounds like from its first frame, at `rate`.
 fn reference<N: Node>(unit: N, rate: f64) -> Vec<f32> {
     let mut unit = Direct::new(unit, SampleRate::of(rate), 64);

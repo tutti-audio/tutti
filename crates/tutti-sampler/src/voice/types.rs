@@ -11,7 +11,7 @@ use super::fault::FirstError;
 use super::loop_span::Loop;
 use super::memory_source::{MemorySource, VoiceWindow};
 use crate::SamplerFloat;
-use tutti_graph::{ForkCause, Node, RenderMode};
+use tutti_graph_node::{ForkCause, Node, RenderMode};
 use tutti_units::{Amplitude, Cents, PlaybackRate, SampleRate, StretchFactor, Tail};
 
 /// Whether anything can still steer a voice node: the live node, which a
@@ -285,7 +285,7 @@ impl<F: SamplerFloat> Voice<F> {
         })
     }
 
-    /// The ring-out of a node that plays this voice ([`Shape::tail`](tutti_graph::Shape::tail)).
+    /// The ring-out of a node that plays this voice ([`Shape::tail`](tutti_graph_node::Shape::tail)).
     ///
     /// A placed voice, either tier, is the programme: it plays its window of
     /// the transport, so it has none. A free-running memory voice sounds to

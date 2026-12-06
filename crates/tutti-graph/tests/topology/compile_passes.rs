@@ -4,18 +4,18 @@
 //! Thirteen fixed shapes (`shapes()`) cover the latency cases.
 //! `tutti_graph` is the pure pass the plan's delays must equal.
 
-use tutti_graph::testing as common;
+use tutti_graph::{
+    AudioDelayKey, BusOutputPort, CompileError, CycleEdge, Edge, EventEdge, EventInputPort,
+    EventOutputPort, FeedbackFrom, GraphInvalid, GraphSpec, InputPort, Invalid, NodeBus, NodeSpec,
+    Op, OutputPort, ParamIn, PortSource, Shapes, Topology, compile, delays, latency_plan,
+    testing as common,
+};
 
 use std::collections::BTreeMap;
 
 use common::{Harness, Kind, SpecBehaviour, input_signal};
 use tutti_buffers::ChannelLayout;
-use tutti_graph::{
-    AudioDelayKey, BusOutputPort, CompileError, CycleEdge, EventEdge, EventInputPort,
-    EventOutputPort, GraphInvalid, GraphSpec, Op, PortKind, Shape, Shapes, Unforkable, compile,
-};
-use tutti_graph::{Edge, FeedbackFrom, InputPort, Invalid, NodeSpec, OutputPort, PortSource};
-use tutti_graph::{NodeBus, NodeKey, ParamIn, Topology, delays, latency_plan};
+use tutti_graph_node::{NodeKey, PortKind, Shape, Unforkable};
 use tutti_units::{Latency, SampleRate, Samples, Tail, UnitParam};
 
 /// The `MaxBlock` every plan in this file is compiled for.
@@ -218,8 +218,8 @@ fn shapes_of_spec(t: &Topology) -> Shapes {
             (
                 k,
                 Shape::buses(
-                    tutti_graph::Buses::unassigned(s.inputs),
-                    tutti_graph::Buses::unassigned(s.outputs),
+                    tutti_graph_node::Buses::unassigned(s.inputs),
+                    tutti_graph_node::Buses::unassigned(s.outputs),
                 )
                 .latency(Latency::new(s.latency))
                 .tail(s.tail),
@@ -730,8 +730,8 @@ fn shape_disagreements_are_errors() {
     shapes.insert(
         A,
         Shape::buses(
-            tutti_graph::Buses::unassigned(ChannelLayout::STEREO),
-            tutti_graph::Buses::unassigned(ChannelLayout::MONO),
+            tutti_graph_node::Buses::unassigned(ChannelLayout::STEREO),
+            tutti_graph_node::Buses::unassigned(ChannelLayout::MONO),
         ),
     );
     assert!(matches!(
@@ -1145,8 +1145,8 @@ fn a_shape_disagreeing_on_latency_or_tail_is_refused() {
 /// An automation source `A` feeding sink `B`'s event input, with `B`
 /// declaring `sink` resolution; the edge marked `required` when given.
 fn automation_into(
-    sink: tutti_graph::Resolution,
-    required: Option<tutti_graph::Resolution>,
+    sink: tutti_graph_node::Resolution,
+    required: Option<tutti_graph_node::Resolution>,
 ) -> Result<(), CompileError> {
     let mut g = two_node_spec();
     let (lane, target) = (EventOutputPort::new(A, 0), EventInputPort::new(B, 0));
@@ -1169,7 +1169,7 @@ fn automation_into(
 /// compiles.
 #[test]
 fn a_sample_accurate_edge_into_a_block_node_is_refused() {
-    use tutti_graph::Resolution::{Block, Frames, Sample};
+    use tutti_graph_node::Resolution::{Block, Frames, Sample};
     assert_eq!(
         automation_into(Block, Some(Sample)),
         Err(CompileError::ResolutionTooCoarse {
@@ -1193,7 +1193,7 @@ fn a_sample_accurate_edge_into_a_block_node_is_refused() {
 fn a_resolution_mark_without_its_edge_is_invalid() {
     let mut g = two_node_spec();
     let (from, at) = (EventOutputPort::new(A, 0), EventInputPort::new(B, 0));
-    g.require_resolution(at, from, tutti_graph::Resolution::Sample);
+    g.require_resolution(at, from, tutti_graph_node::Resolution::Sample);
     assert_eq!(
         g.validate().err(),
         Some(vec![GraphInvalid::RequirementWithoutEdge { at, from }])
@@ -1234,7 +1234,7 @@ fn an_output_list_as_wide_as_the_declared_main_output_is_valid_and_another_is_no
 /// A node promises sample accuracy unless it declares otherwise.
 #[test]
 fn nodes_default_to_sample_resolution() {
-    use tutti_graph::Resolution;
+    use tutti_graph_node::Resolution;
     let s = Shape::through_unassigned(ChannelLayout::MONO);
     assert_eq!(s.event_resolution, Resolution::Sample);
 }
@@ -1259,7 +1259,7 @@ fn removing_a_node_removes_its_resolution_marks() {
     );
     let (from, at) = (EventOutputPort::new(A, 0), EventInputPort::new(B, 0));
     ed.connect_events(at, EventEdge::Direct(from)).unwrap();
-    ed.require_resolution(at, from, tutti_graph::Resolution::Sample)
+    ed.require_resolution(at, from, tutti_graph_node::Resolution::Sample)
         .unwrap();
     ed.commit().expect("the consumer honours samples");
     ed.remove(A);
@@ -1288,7 +1288,7 @@ fn disconnecting_an_edge_drops_its_resolution_mark() {
     );
     let (from, at) = (EventOutputPort::new(A, 0), EventInputPort::new(B, 0));
     ed.connect_events(at, EventEdge::Direct(from)).unwrap();
-    ed.require_resolution(at, from, tutti_graph::Resolution::Sample)
+    ed.require_resolution(at, from, tutti_graph_node::Resolution::Sample)
         .unwrap();
     ed.commit().expect("commits");
     assert!(ed.disconnect_events(at, tutti_graph::EventEdge::Direct(from)));
@@ -1302,7 +1302,7 @@ fn disconnecting_an_edge_drops_its_resolution_mark() {
     // `clear_resolution`: the edge stays, the requirement goes.
     let mut g = two_node_spec();
     g.connect_events(at, EventEdge::Direct(from));
-    g.require_resolution(at, from, tutti_graph::Resolution::Sample);
+    g.require_resolution(at, from, tutti_graph_node::Resolution::Sample);
     g.clear_resolution(at, from);
     let mono = || Shape::through_unassigned(ChannelLayout::MONO);
     let shapes: Shapes = [
@@ -1311,7 +1311,7 @@ fn disconnecting_an_edge_drops_its_resolution_mark() {
             B,
             mono()
                 .events(1, 0)
-                .event_resolution(tutti_graph::Resolution::Block),
+                .event_resolution(tutti_graph_node::Resolution::Block),
         ),
     ]
     .into();

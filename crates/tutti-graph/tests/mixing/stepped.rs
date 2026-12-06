@@ -3,7 +3,7 @@
 //! the typed end of its cell.
 
 use tutti_buffers::ChannelLayout;
-use tutti_graph::{
+use tutti_graph_node::{
     Cx, DeclaredUnit, Io, LiveWriter, Node, NodeConfig, ParamNode, ParamSet, ParamValue, Params,
     Prepare, SetError, Shape, Status, Stepped,
 };

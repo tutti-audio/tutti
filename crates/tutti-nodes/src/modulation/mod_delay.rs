@@ -12,7 +12,7 @@ use tutti_dsp::{
     BlockMismatch, COEFF_INTERVAL, DELAY_SLEW, GAIN_RAMP, Lerp, ModDelayBank, ModDelayControls,
     ModDelayLayout, ModulationRate, Ramp, Steps, Sweep,
 };
-use tutti_graph::{Cost, Shape};
+use tutti_graph_node::{Cost, Shape};
 use tutti_units::{Cents, Feedback, Hz, SampleRate, SampleSpan, Seconds, Tail};
 
 #[cfg(doc)]
@@ -59,10 +59,10 @@ use crate::kernel::{ControlSignals, Kernel, KernelNode};
 ///
 /// # In a graph
 ///
-/// A graph node ([`IntoNode`](tutti_graph::IntoNode)), `N` in and `N` out, with zero latency:
+/// A graph node ([`IntoNode`](tutti_graph_node::IntoNode)), `N` in and `N` out, with zero latency:
 /// the modulated delay is the effect's sound, not processing latency, and PDC would otherwise
 /// delay every other path by the base delay. Inserted, its controls are a
-/// [`ParamSet`](tutti_graph::ParamSet) over those three; a fork starts from the values last
+/// [`ParamSet`](tutti_graph_node::ParamSet) over those three; a fork starts from the values last
 /// set through it, with the LFO back at the start. The graph prepares it at the device rate,
 /// which sizes the lines, before its first block, and a re-prepare restarts the sweep.
 ///
@@ -154,7 +154,7 @@ kernel_config!(ModDelayConfig => ModDelayNode<F> where [F: Float + Lerp],
     set(_): ModDelaySet = ModDelaySet);
 
 impl<F: Float + Lerp> From<ModDelayConfig> for ModDelayNode<F> {
-    /// The lines are sized at the rate [`Node::prepare`](tutti_graph::Node::prepare) hands it,
+    /// The lines are sized at the rate [`Node::prepare`](tutti_graph_node::Node::prepare) hands it,
     /// which is what makes the longest delay hold at whatever rate the graph runs at.
     /// Allocates.
     fn from(config: ModDelayConfig) -> Self {
@@ -360,8 +360,8 @@ mod tests {
     use crate::test_support::{assert_modulated_shape, drive_kernel, render_driven_in_blocks};
     use tutti_buffers::{ChannelLayout, MaxBlock};
     use tutti_dsp::{MaxDelay, Stagger};
-    use tutti_graph::contract::{assert_declared_tail, assert_param_fork, drive, prepared};
-    use tutti_graph::{Node, ParamNode};
+    use tutti_graph_node::{Node, ParamNode};
+    use tutti_node_contract::{assert_declared_tail, assert_param_fork, drive, prepared};
     use tutti_units::{Latency, Real, Samples, UnitParam};
     use tutti_units::{Phase, PhaseIncrement, RunningPhase};
 

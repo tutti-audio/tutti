@@ -3,7 +3,7 @@
 #[cfg(test)]
 use crate::fake::{at_frame, unit_value};
 use crate::{PointBuf, PointPool};
-use tutti_graph::Offset;
+use tutti_graph_node::Offset;
 use tutti_units::Normalized;
 use tutti_units::ParamId;
 

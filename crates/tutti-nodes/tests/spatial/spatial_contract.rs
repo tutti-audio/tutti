@@ -2,7 +2,7 @@
 //! renderer, a graph node, on the audio-impulse path: an impulse at
 //! frame `F` leaves at exactly `F + arrival + STEP` on every path
 //! (direct, behind PDC, across a recompile, across ragged blocks — see
-//! `tutti_graph::contract`).
+//! `tutti_node_contract`).
 //!
 //! A node that declared no latency while every sample left a frame late would
 //! leave PDC blind to the delay, and binaural tracks would arrive late against
@@ -12,9 +12,8 @@
 //! impulse falls.
 
 use tutti_fixtures::hrir::synthetic_hrir_sphere;
-use tutti_graph::ParamNode;
-use tutti_graph::contract::{Detect, Excite, Row, SAMPLE_RATE};
-use tutti_graph::contract_tests;
+use tutti_graph_node::ParamNode;
+use tutti_node_contract::{Detect, Excite, Row, SAMPLE_RATE, contract_tests};
 use tutti_nodes::HrtfBinauralNode;
 use tutti_nodes::testing::aim;
 use tutti_units::Azimuth;

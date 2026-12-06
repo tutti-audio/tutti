@@ -148,10 +148,10 @@ impl Silence {
     }
 }
 
-/// Where a node binds its [`Wake`](tutti_graph::Wake): the instance raises it
+/// Where a node binds its [`Wake`](tutti_graph_node::Wake): the instance raises it
 /// to call the node that holds the Processor when a recall waits, or the plugin
 /// asked to be processed again ([`ProcessRequest`]).
-pub(super) type WakeSlot = Mutex<Option<tutti_graph::Wake>>;
+pub(super) type WakeSlot = Mutex<Option<tutti_graph_node::Wake>>;
 
 /// The plugin's request to be processed again (CLAP's `request_process`), kept
 /// on the instance for the plugin's life: the closure the plugin's host holds

@@ -27,7 +27,7 @@ use tutti_buffers::{ChannelLayout, ChannelSet, ChannelTopology};
 use tutti_buffers::{Float, Fold, Planes, PlanesMut};
 
 use tutti_graph::RtLogReaders;
-use tutti_timeline::RenderClock;
+use tutti_graph_node::RenderClock;
 use tutti_units::Samples;
 
 /// What a target's channels are, for the fold from the graph's outputs or a
@@ -75,7 +75,7 @@ impl FileChannels {
 /// One block per [`render_block`](Self::render_block), the clock advanced by
 /// exactly the frames produced. The executor reads the transport from each
 /// block's `Env`, so this hands it one — through
-/// [`render_graph`](tutti_timeline::render_graph), which reads the clock's
+/// [`render_graph`](tutti_graph::render_graph), which reads the clock's
 /// snapshot before the block and advances it after (`OfflineTimeline` cuts a
 /// block at its tempo steps through `graph_piece`).
 pub(crate) struct GraphSource<'a, F: Float> {
@@ -271,7 +271,7 @@ impl<F: Float> GraphSource<'_, F> {
         // it (every node reads the snapshot from its `Env`), so an advance
         // before the block would start the render one frame past its own
         // start beat.
-        tutti_timeline::render_graph(
+        tutti_graph::render_graph(
             self.clock,
             self.executor,
             if inputs.is_empty() {

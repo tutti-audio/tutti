@@ -6,17 +6,17 @@
 //! rendered samples show which port each read took. `Switched` and `Lonely`
 //! have no params and render a setting and a required value.
 
-use tutti_graph::testing::WireDeclared;
-
-use tutti_graph::testing as common;
+use tutti_graph::{
+    Editor, EventOutputPort, Executor, OutputPort, ParamIn, PortSource, testing as common,
+    testing::WireDeclared,
+};
 
 use common::prepare;
 use tutti_buffers::ChannelLayout;
-use tutti_graph::contract::assert_param_fork;
-use tutti_graph::{
-    Cx, Editor, EventOutputPort, Executor, HasParam, Io, Node, OutputPort, ParamIn, ParamInput,
-    ParamNode, PortSource, Prepare, Shape, Status, declare_params,
+use tutti_graph_node::{
+    Cx, HasParam, Io, Node, ParamInput, ParamNode, Prepare, Shape, Status, declare_params,
 };
+use tutti_node_contract::assert_param_fork;
 use tutti_rt::AtomicWord;
 use tutti_units::{Amplitude, Db, Hz, Mix, Q, UnitAddr, UnitParam};
 
@@ -26,7 +26,7 @@ pub struct Sparse {
     cells: SparseCells,
 }
 
-#[derive(Clone, Debug, tutti_graph::Params)]
+#[derive(Clone, Debug, tutti_graph_node::Params)]
 #[params(node = Sparse, cells = SparseCells)]
 pub struct SparseConfig {
     #[param(Volume)]
@@ -81,8 +81,8 @@ impl Node for Sparse {
 
 use crate::steps::Steps;
 
-const NODE: tutti_graph::NodeKey = tutti_graph::NodeKey(1);
-const SRC: tutti_graph::NodeKey = tutti_graph::NodeKey(2);
+const NODE: tutti_graph_node::NodeKey = tutti_graph_node::NodeKey(1);
+const SRC: tutti_graph_node::NodeKey = tutti_graph_node::NodeKey(2);
 
 /// `Sparse` bare, a source stepping `to` at it, and its three outputs.
 fn render(sparse: Sparse, to: &[(UnitAddr, f64)]) -> [Vec<f32>; 3] {
@@ -91,7 +91,7 @@ fn render(sparse: Sparse, to: &[(UnitAddr, f64)]) -> [Vec<f32>; 3] {
     ed.insert(
         SRC,
         "steps",
-        tutti_graph::ForkByClone(Steps { to: to.to_vec() }),
+        tutti_graph_node::ForkByClone(Steps { to: to.to_vec() }),
     );
     ed.wire_declared_outputs(
         (0..3)
@@ -256,7 +256,7 @@ struct Rig {
 }
 
 impl Rig {
-    fn new(node: impl tutti_graph::IntoNode) -> Self {
+    fn new(node: impl tutti_graph_node::IntoNode) -> Self {
         let (mut ed, mut exec): (Editor, Executor) = Editor::new(prepare(64));
         ed.insert(NODE, "node", node);
         ed.wire_declared_outputs([PortSource::Node(OutputPort::new(NODE, 0))])
@@ -406,7 +406,7 @@ pub struct Lonely {
     cells: LonelyCells,
 }
 
-#[derive(Clone, Debug, tutti_graph::Params)]
+#[derive(Clone, Debug, tutti_graph_node::Params)]
 #[params(node = Lonely, cells = LonelyCells)]
 pub struct LonelyConfig {
     #[required]

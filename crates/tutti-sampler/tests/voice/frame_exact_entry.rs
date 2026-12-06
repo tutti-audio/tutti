@@ -27,7 +27,7 @@
 //! nor of a 64-frame piece of one, which voices rendered before their
 //! scratch was sized from `Prepare::max_block`.
 
-use tutti_graph::testing::WireDeclared;
+use tutti_graph::{Editor, OutputPort, PortSource, render_graph, testing::WireDeclared};
 use tutti_sampler::testing::placed_config;
 
 use tutti_buffers::Interleaved;
@@ -41,15 +41,11 @@ use tutti_buffers::ChannelLayout;
 use tutti_buffers::InterleavedMut;
 use tutti_buffers::Wave;
 use tutti_engine::Engine;
-use tutti_graph::NodeKey;
-use tutti_graph::{Cx, Editor, Env, Io, Node, Prepare, Shape, Status, TransportChanges, contract};
-use tutti_graph::{OutputPort, PortSource};
+use tutti_graph_node::{Cx, Env, Io, Node, NodeKey, Prepare, Shape, Status, TransportChanges};
 use tutti_music::FrameClock;
 use tutti_sampler::{SlotId, VoiceNodeConfig, VoicePool, VoicePoolConfig};
 use tutti_tempo::TempoMap;
-use tutti_timeline::{
-    MotionCommand, OfflineTimeline, OfflineTimelineConfig, Transport, render_graph,
-};
+use tutti_timeline::{MotionCommand, OfflineTimeline, OfflineTimelineConfig, Transport};
 use tutti_units::{Beat, Bpm, Frame, SampleRate, Samples};
 
 const SR: f64 = 48_000.0;
@@ -135,7 +131,11 @@ fn graph_with(
         MaxBlock::of(Samples::new(1024)),
     ));
     ed.insert(NodeKey(1), "voice", pool);
-    ed.insert(NodeKey(2), "probe", tutti_graph::Unforkable(Probe(probe)));
+    ed.insert(
+        NodeKey(2),
+        "probe",
+        tutti_graph_node::Unforkable(Probe(probe)),
+    );
     ed.wire_declared_outputs(
         (0..2).map(|port| PortSource::Node(OutputPort::new(NodeKey(1), port))),
     )
@@ -181,7 +181,7 @@ fn offline_graph(start: Beat) -> Run {
 /// The pool driven by hand in [`HAND`]-frame blocks, its `Env` from a host frame
 /// clock (counted, as an engine's).
 fn manual(start: Beat) -> Run {
-    let mut node = contract::prepared(pool(start), SampleRate::of(SR), HAND);
+    let mut node = tutti_node_contract::prepared(pool(start), SampleRate::of(SR), HAND);
     let mut probe = Probe(tutti_fixtures::Shared::default());
     let mut host = FrameClock::new(Beat::new(0.0), TEMPO, SampleRate::of(SR));
     let mut left = Vec::with_capacity(FRAMES);
@@ -190,12 +190,17 @@ fn manual(start: Beat) -> Run {
             frame: Frame::new(left.len() as u64),
             sample_rate: SampleRate::of(SR),
             block_len: Samples::new(HAND),
-            transport: tutti_graph::TransportPosition::counted(true, TEMPO, host.origin(), None),
+            transport: tutti_graph_node::TransportPosition::counted(
+                true,
+                TEMPO,
+                host.origin(),
+                None,
+            ),
             changes: TransportChanges::NONE,
-            play: tutti_graph::PlayClock::ZERO,
+            play: tutti_graph_node::PlayClock::ZERO,
         };
         left.extend_from_slice(&tutti_fixtures::render_block(&mut node, &env)[0]);
-        contract::drive_input(&mut probe, &env, Planes::default(), &[], &[]);
+        tutti_node_contract::drive_input(&mut probe, &env, Planes::default(), &[], &[]);
         host.advance(Samples::new(HAND), None);
     }
     let read = *probe.0.lock().expect("probe");

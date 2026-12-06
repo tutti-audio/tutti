@@ -4,7 +4,7 @@
 //! The routing is composed into the one fold per `(MainOutputId, device)` pair the
 //! callback applies ([`Routing::fold`]); the output gains are the stage after
 //! it ([`OutputLevels`]), whose changes ramp over
-//! the declick length ([`declick_frames`](tutti_graph::declick_frames)) instead of swapping folds.
+//! the declick length ([`declick_frames`](tutti_graph_node::declick_frames)) instead of swapping folds.
 
 use tutti_buffers::{ChannelLayout, ChannelSet, ChannelTopology, MAX_CHANNELS};
 use tutti_buffers::{Float, Fold, FoldError, FoldLevels};

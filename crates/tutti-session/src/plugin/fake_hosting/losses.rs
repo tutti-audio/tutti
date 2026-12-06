@@ -5,7 +5,7 @@
 //! control's dropped edits.
 
 use tutti_buffers::ChannelLayout;
-use tutti_graph::{ForkByClone, NodeKey, Offset};
+use tutti_graph_node::{ForkByClone, NodeKey, Offset};
 use tutti_nodes::testing::Const;
 use tutti_plugin_host::{ParamDelivery, PluginControls, PluginHandle};
 use tutti_plugin_types::PluginTail;
@@ -182,9 +182,8 @@ fn the_bridges_and_servers_counts_land_in_the_plugins_losses() {
 /// the 3 past the cap read as `refused` in `losses()`, and nothing else is lost.
 #[test]
 fn chords_the_node_had_no_room_for_land_in_the_plugins_losses() {
-    use tutti_graph::Node as _;
-    use tutti_graph::contract::Direct;
-    use tutti_graph::{Event, Harmony, Offset};
+    use tutti_graph_node::{Event, Harmony, Node as _, Offset};
+    use tutti_node_contract::Direct;
     use tutti_plugin_types::{Features, HARMONY_CAPACITY};
 
     let (s, node, counters, _fake) = hosted();
@@ -246,7 +245,7 @@ fn client_sharing(
 /// `blocks` blocks a node over the fake plugin did not render, counted in
 /// `controls`: a node built for new ports and not yet given the Processor.
 fn leave_unlent(controls: &PluginControls, blocks: usize) {
-    use tutti_graph::contract::Direct;
+    use tutti_node_contract::Direct;
 
     let client = client_sharing(controls, tutti_plugin_types::Features::empty());
     let rebinder = client.rebinder(tutti_fixtures::tempo());

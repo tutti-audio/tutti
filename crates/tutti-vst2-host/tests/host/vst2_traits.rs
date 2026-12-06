@@ -13,7 +13,7 @@ use tutti_rt::Mutex;
 use assert_no_alloc::assert_no_alloc;
 use tutti_buffers::FloatWidth;
 use tutti_fixtures::midi;
-use tutti_graph::Offset;
+use tutti_graph_node::Offset;
 use tutti_plugin_types::Driven as _;
 use tutti_plugin_types::fake::{at_frame, unit_value};
 use tutti_plugin_types::{

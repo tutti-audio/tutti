@@ -1,6 +1,6 @@
 //! The event inlet: MIDI a thread of your own pushes, each event on its frame.
 //!
-//! Driven two ways: by hand through `contract::Direct` (the node's own
+//! Driven two ways: by hand through `tutti_node_contract::Direct` (the node's own
 //! `process` on blocks of chosen length and frame, which is what pins offsets,
 //! the late rule, the counts and the rate), and through an `Editor` and an
 //! `Executor` (the silent fork, and the one-participant-against-pooled render with the
@@ -9,23 +9,22 @@
 //! Every figure is analytic (a frame, an offset, a capacity), none read from
 //! another render.
 
-use tutti_graph::testing::WireDeclared;
-
-use tutti_graph::EdgeId;
-use tutti_graph::testing as common;
+use tutti_graph::{
+    Edge, EdgeId, Editor, EventCapacity, EventEdge, EventInletNode, EventInletWriter,
+    EventInputPort, EventOutputPort, EventTapId, EventTapOptions, EventTapReader, Executor,
+    ForkTarget, InputPort, OutputPort, PortSource, Stamp, TapAlign, TapEvent, testing as common,
+    testing::WireDeclared,
+};
 
 use common::{Kind, TestNode};
 
 use tutti_buffers::MaxBlock;
 use tutti_fixtures::{cycle_blocks, midi};
-use tutti_graph::contract::Direct;
-use tutti_graph::{
-    Edge, Editor, Env, EventCapacity, EventEdge, EventInletNode, EventInletWriter, EventInputPort,
-    EventKind, EventOutputPort, EventTapId, EventTapOptions, EventTapReader, Executor, ForkCause,
-    ForkSource, ForkTarget, Forked, InputPort, IntoNode, Node, NodeKey, NodeParts, OutputPort,
-    PlayClock, PortSource, Prepare, RenderMode, Stamp, TapAlign, TapEvent, TransportChanges,
-    TransportPosition,
+use tutti_graph_node::{
+    Env, EventKind, ForkCause, ForkSource, Forked, IntoNode, Node, NodeKey, NodeParts, PlayClock,
+    Prepare, RenderMode, TransportChanges, TransportPosition,
 };
+use tutti_node_contract::Direct;
 use tutti_rt::PushError;
 use tutti_ump::{CCNumber, MidiChannel, U7, Ump};
 use tutti_units::{Frame, Losses, Moment, SampleRate, Samples};

@@ -7,7 +7,7 @@
 //! here and not in the host's `src/`.
 
 use tutti_fixtures::midi;
-use tutti_graph::{Offset, UmpAt};
+use tutti_graph_node::{Offset, UmpAt};
 use tutti_midi_protocol::PitchBendSensitivity;
 use tutti_plugin_types::Window;
 use tutti_ump::{

@@ -16,8 +16,8 @@ use tutti_buffers::InterleavedMut;
 use tutti_fixtures::WavePlanes;
 use tutti_fixtures::midi;
 use tutti_fixtures::midi::key_of;
-use tutti_graph::{Cx, EventTapOptions, ForkByClone, Io, Node, Prepare, Shape, Status};
-use tutti_graph::{EventCapacity, EventTapReader, TapAlign, TapEvent};
+use tutti_graph::{EventCapacity, EventTapOptions, EventTapReader, TapAlign, TapEvent};
+use tutti_graph_node::{Cx, ForkByClone, Io, Node, Prepare, Shape, Status};
 use tutti_rt::PushError;
 use tutti_session::{
     EventInletDecl, InletLeaseError, KeyError, MainOutput, Mention, NodeDecl, Session, Stamp,
@@ -137,7 +137,7 @@ fn a_second_lease_disconnects_the_first_writer() {
     for _ in 0..4 {
         let _ = s.update();
         frames(
-            2 * tutti_graph::declick_frames(SampleRate::SR_48K).get() as usize,
+            2 * tutti_graph_node::declick_frames(SampleRate::SR_48K).get() as usize,
             &mut s,
         );
         gone = first.push(Stamp::NextBlock, note(1)) == Err(PushError::Disconnected);
@@ -174,7 +174,7 @@ struct Hear;
 
 impl Hear {
     const SHAPE: Shape = Shape::source_unassigned(ChannelLayout::MONO).events(1, 0);
-    const IN: tutti_graph::InEvents = Self::SHAPE
+    const IN: tutti_graph_node::InEvents = Self::SHAPE
         .event_input(0)
         .expect("one event input is declared");
 }
@@ -245,7 +245,7 @@ fn an_event_edge_is_cut_with_one_commit_and_not_faded() {
     assert!(patched.rebuilt.is_empty(), "the nodes are kept");
     let _ = s.update();
     // Past the span an audio edge would fade over.
-    for _ in 0..(2 * tutti_graph::declick_frames(SampleRate::SR_48K).get()) {
+    for _ in 0..(2 * tutti_graph_node::declick_frames(SampleRate::SR_48K).get()) {
         s.render(&mut InterleavedMut::one_frame(&mut out).unwrap());
     }
     assert_eq!(

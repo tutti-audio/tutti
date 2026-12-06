@@ -12,12 +12,10 @@ use super::state::{Inject, State, Unit};
 use super::{Clock, Executor, Inbox, Suspension};
 use crate::compile::ids::{PlanUnitId, TableSlice};
 use crate::compile::plan::Plan;
-use crate::exec::history::TransportHistory;
 use crate::exec::loss::Dropped;
 use crate::exec::par::{Block, BlockInputs};
 use crate::exec::slots::SlotFlags;
-use crate::node::play::PlayClock;
-use crate::node::time::{Env, TransportChanges, TransportPosition};
+use tutti_graph_node::{Env, PlayClock, TransportChanges, TransportHistory, TransportPosition};
 use tutti_music::MeterMap;
 use tutti_tempo::TempoMap;
 
@@ -86,7 +84,7 @@ impl<F: Float> Executor<F> {
     /// with none queued it never allocates. A caller that sizes the block from
     /// the executor's plan or prepare applies once itself and renders with
     /// [`render_applied`](Self::render_applied). A render prepared
-    /// [`Realtime`](crate::RenderMode::Realtime) marks the thread with
+    /// [`Realtime`](tutti_graph_node::RenderMode::Realtime) marks the thread with
     /// [`RtScope::enter`](tutti_rt::RtScope::enter) for the duration.
     ///
     /// # Panics
@@ -133,9 +131,9 @@ impl<F: Float> Executor<F> {
     /// the executor holds now, and a commit sent later waits for the next
     /// block.
     ///
-    /// A render prepared [`Realtime`](crate::RenderMode::Realtime) runs inside
+    /// A render prepared [`Realtime`](tutti_graph_node::RenderMode::Realtime) runs inside
     /// [`RtScope`](tutti_rt::RtScope): it never allocates, frees or waits. One
-    /// prepared [`Offline`](crate::RenderMode::Offline) runs outside it and
+    /// prepared [`Offline`](tutti_graph_node::RenderMode::Offline) runs outside it and
     /// may block and allocate, on the calling thread and on a pool's
     /// participants alike.
     ///
@@ -153,9 +151,9 @@ impl<F: Float> Executor<F> {
     /// node.
     ///
     /// `meter` is the project's meter for this block, lent by the host once
-    /// for the block and handed to every node through [`Cx::meter`](crate::Cx#structfield.meter) (on a pool or
+    /// for the block and handed to every node through [`Cx::meter`](tutti_graph_node::Cx#structfield.meter) (on a pool or
     /// not); `None` where the host has none. `tempo` is the project's
-    /// tempo map, lent the same way and handed through [`Cx::tempo`](crate::Cx#structfield.tempo).
+    /// tempo map, lent the same way and handed through [`Cx::tempo`](tutti_graph_node::Cx#structfield.tempo).
     ///
     /// # Panics
     ///

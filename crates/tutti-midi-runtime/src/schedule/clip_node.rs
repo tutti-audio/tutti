@@ -1,12 +1,12 @@
 //! [`MidiClipNode`]: a MIDI clip as a graph node, playing its events
 //! out of an event port.
 //!
-//! The node reads the transport from its block's [`Env`](tutti_graph::Env), not from a shared
+//! The node reads the transport from its block's [`Env`](tutti_graph_node::Env), not from a shared
 //! timeline: every block it asks, segment by segment, which of its events
 //! playback reaches inside the segment, and writes each on its frame. It keeps
 //! **no play cursor**. Which events fall in a block is a function of the
 //! block's transport and the clip, answered by a binary search over the
-//! sorted events and the engine's one beat→frame rule ([`Env::due`](tutti_graph::Env::due)), so a
+//! sorted events and the engine's one beat→frame rule ([`Env::due`](tutti_graph_node::Env::due)), so a
 //! seek, a loop wrap or a tempo change inside a block needs no bookkeeping,
 //! and an offline fork plays the clip on its render's `Env`.
 //!
@@ -90,7 +90,7 @@ use std::sync::Arc;
 use tutti_buffers::Float;
 use tutti_rt::Mutex;
 
-use tutti_graph::{
+use tutti_graph_node::{
     Cx, EventDensity, ForkCause, ForkSource, Forked, HasPublished, HostValues, Initials, IntoNode,
     Io, MIN_EVENT_PORT_CAPACITY, Node, NodeConfig, NodeParts, Offset, OutEvents, Prepare,
     Published, PublishedKind, RenderMode, Shape, Status,
@@ -134,7 +134,7 @@ const LEDGER_CAPACITY: usize = 2048;
 /// A block that reaches more has the rest refused, and the graph counts them
 /// (`Editor::take_event_losses`); a note-off the port refuses stays owed and
 /// goes out in a following block, and the note-offs have room past the
-/// capacity ([`note_off_room`](tutti_graph::note_off_room)).
+/// capacity ([`note_off_room`](tutti_graph_node::note_off_room)).
 pub const CLIP_EVENT_DENSITY: EventDensity = EventDensity::per_frame(1);
 
 /// A clip as it is published: its events sorted by beat with each note-off
@@ -693,8 +693,9 @@ impl MidiClipControls {
 /// ```
 /// use tutti_buffers::MaxBlock;
 /// use tutti_units::{Beat, SampleRate, Samples};
-/// use tutti_graph::NodeKey;
-/// use tutti_graph::{Editor, Prepare};
+/// use tutti_graph_node::NodeKey;
+/// use tutti_graph_node::Prepare;
+/// use tutti_graph::Editor;
 /// use tutti_midi_runtime::{ClipEvents, MidiClipConfig, MidiClipNode, TimedMidiEvent};
 /// use tutti_fixtures::midi;
 /// use tutti_ump::{MidiChannel, NoteVelocity};
@@ -749,7 +750,7 @@ impl MidiClipNode {
             // Event-only: a walk over the block's events, nothing per frame
             // (measured about 0.3 µs a block at any length; a gain's 256
             // frames, 0.2).
-            .cost(tutti_graph::Cost::Light)
+            .cost(tutti_graph_node::Cost::Light)
     }
     const OUT: OutEvents = Self::declared(MIN_EVENT_PORT_CAPACITY)
         .event_output(0)

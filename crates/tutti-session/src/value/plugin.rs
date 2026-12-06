@@ -8,7 +8,7 @@ use std::marker::PhantomData;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
-use tutti_graph::NodeKey;
+use tutti_graph_node::NodeKey;
 use tutti_plugin_host::{MidiTranslation, ParamReporter, PluginHandle, PluginParamValues};
 use tutti_plugin_types::{
     AutomationMode, MainThreadMarker, MidiAssignment, ParamAccess, ParamEdit, ParamMapping,

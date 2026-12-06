@@ -32,7 +32,7 @@ tutti-derive = { version = "0.0.1", path = "../tutti-derive" }
 bitflags = "2"
 tutti-plugin-types = { version = "0.0.1", path = "../tutti-plugin-types" }
 # `Offset`: where a parameter point sits in its block.
-tutti-graph = { version = "0.0.1", path = "../tutti-graph" }
+tutti-graph-node = { version = "0.0.1", path = "../tutti-graph-node" }
 tutti-units = { version = "0.0.1", path = "../tutti-units" }
 tutti-music = { version = "0.0.1", path = "../tutti-music" }
 tutti-buffers = { version = "0.0.1", path = "../tutti-buffers" }

@@ -16,7 +16,7 @@ use crate::instrument_support::midi::note_on;
 use crate::instrument_support::rig::KEY;
 use crate::instrument_support::subjects::Plugin;
 use crate::instrument_support::{BLOCK, Rig, STAMP};
-use tutti_graph::{ForkByClone, NodeKey};
+use tutti_graph_node::{ForkByClone, NodeKey};
 use tutti_nodes::testing::Const;
 use tutti_session::{
     ConnectError, Graph, IntoPatch, LeaseError, LoadedPlugin, MainOutput, Mention, NodeDecl,

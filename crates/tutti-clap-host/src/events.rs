@@ -32,7 +32,7 @@ use clap_sys::events::{
 use std::num::NonZeroU32;
 use std::ptr;
 use tutti_clap_ffi::{EventRef, EventSink, PluginEvent};
-use tutti_graph::{Offset, UmpAt};
+use tutti_graph_node::{Offset, UmpAt};
 use tutti_plugin_types::{
     LinearRange, ParamEdit, ParamMapping, PlainMap, RtMidiEvents, StableOrder, WireMidi,
     expression_of_per_note_controller, group_of_port, note_id_to_channel_note, per_note_message,
@@ -2399,7 +2399,7 @@ mod tests {
     use tutti_fixtures::midi as fx;
     use tutti_ump::RegisteredPerNoteController;
 
-    use tutti_graph::Offset;
+    use tutti_graph_node::Offset;
     use tutti_plugin_types::{MIDI_STACK_CAPACITY, RT_MIDI_CAPACITY};
     use tutti_ump::{CCNumber, ControlValue, NoteVelocity, Sysex8StreamIds, System};
     use tutti_units::Samples;

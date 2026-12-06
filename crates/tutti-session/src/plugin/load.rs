@@ -28,7 +28,7 @@ use std::sync::atomic::Ordering;
 use std::task::{Context as TaskContext, Poll};
 
 use futures_channel::oneshot;
-use tutti_graph::NodeKey;
+use tutti_graph_node::NodeKey;
 use tutti_platform::Asset;
 use tutti_plugin::catalog::ResolvedHosting;
 use tutti_plugin_db::{Catalog, Hosting, Loadable};
@@ -559,7 +559,7 @@ impl LoadedPlugin {
     /// The shape a node over the plugin declares, from the wiring the plugin
     /// reported: what a wire is checked against before the node is bound. `None`
     /// once a node took the plugin, whose shape is then the graph's.
-    pub(crate) fn shape(&self) -> Option<tutti_graph::Shape> {
+    pub(crate) fn shape(&self) -> Option<tutti_graph_node::Shape> {
         let handle = self.standing().handle.lock();
         // A plugin wider than a block serves was refused at the load.
         tutti_plugin_host::declared_shape(handle.as_ref()?.loaded()).ok()

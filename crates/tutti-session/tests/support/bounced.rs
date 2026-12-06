@@ -4,7 +4,7 @@
 
 use tutti_dsp::FftFloat;
 use tutti_fixtures::block_on;
-use tutti_graph::NodeKey;
+use tutti_graph_node::NodeKey;
 use tutti_session::{AppKey, Bounce, BounceError, Bounced, Clock, Destination, Session};
 
 /// `bounce` rendered on the session's executor and applied to `session`.

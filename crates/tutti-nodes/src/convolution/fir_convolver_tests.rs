@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use tutti_buffers::{ChannelLayout, ChannelTopology};
 use tutti_dsp::{Fir, LinearPhaseDesign, MatchedBell, Sos, Tilt};
-use tutti_graph::Node;
+use tutti_graph_node::Node;
 use tutti_units::{Db, Hz, Q, SampleRate, Samples, Tail};
 
 use super::{ConvolverError, ConvolverNode, FirConvolverConfig};

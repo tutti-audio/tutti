@@ -3,7 +3,7 @@
 #[cfg(feature = "sampler")]
 use tutti_buffers::Float;
 #[cfg(feature = "sampler")]
-use tutti_graph::IntoNode;
+use tutti_graph_node::IntoNode;
 
 /// The sampler nodes whose controls are a handle with commands:
 /// `Session::handle` reaches it by key. Sealed to the

@@ -10,10 +10,8 @@
 use crate::committed::committed;
 use tutti_buffers::ChannelLayout;
 use tutti_buffers::InterleavedMut;
-use tutti_graph::{
-    Cx, Event, EventCapacity, EventTapOptions, ForkByClone, Io, MissingSource, Node, Prepare,
-    Shape, Status, TapAlign, TapEvent,
-};
+use tutti_graph::{EventCapacity, EventTapOptions, MissingSource, TapAlign, TapEvent};
+use tutti_graph_node::{Cx, Event, ForkByClone, Io, Node, Prepare, Shape, Status};
 use tutti_session::{
     CloseError, Committed, EventWire, KeyError, Mention, NodeDecl, OutputEnd, Session, TapEndError,
     WireStart as _, Wires,
@@ -27,7 +25,7 @@ struct Every4;
 
 impl Every4 {
     const SHAPE: Shape = Shape::EMPTY.events(0, 1);
-    const OUT: tutti_graph::OutEvents = Self::SHAPE
+    const OUT: tutti_graph_node::OutEvents = Self::SHAPE
         .event_output(0)
         .expect("one event output is declared");
 }

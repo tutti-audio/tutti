@@ -24,7 +24,7 @@ use clap_probe::{ProbeEnv, Rig, load_probe, render};
 use tutti_buffers::MaxBlock;
 use tutti_fixtures::machine_lock;
 
-use tutti_graph::{Env, Offset, RenderMode, TransportChanges, TransportPosition};
+use tutti_graph_node::{Env, Offset, RenderMode, TransportChanges, TransportPosition};
 use tutti_music::LoopRange;
 use tutti_units::{Beat, Bpm, Latency, SampleRate, Samples};
 
@@ -157,7 +157,7 @@ fn render_scenes(
             block_len: Samples::new(block),
             transport,
             changes,
-            play: tutti_graph::PlayClock::ZERO,
+            play: tutti_graph_node::PlayClock::ZERO,
         };
         let mut outs: Vec<&mut [f32]> = out.iter_mut().map(|c| &mut c[..]).collect();
         r.executor_mut()
@@ -224,7 +224,7 @@ fn the_transport_an_offline_fork_sees_is_env_at_every_chunk() {
         .expect("the probe forks");
     const BLOCK: usize = 2 * CHUNK;
     // A 64-frame device quantum in 128-frame blocks: two chunks a block.
-    let prepare = tutti_graph::Prepare::new(
+    let prepare = tutti_graph_node::Prepare::new(
         SampleRate::of(SAMPLE_RATE),
         MaxBlock::of(Samples::new(BLOCK)),
     )
@@ -292,7 +292,7 @@ fn a_plugin_behind_a_latent_path_sees_the_transport_its_input_was_rendered_at() 
         .expect("the probe forks");
     const BLOCK: usize = 2 * CHUNK;
     const ARRIVAL: usize = 40;
-    let prepare = tutti_graph::Prepare::new(
+    let prepare = tutti_graph_node::Prepare::new(
         SampleRate::of(SAMPLE_RATE),
         MaxBlock::of(Samples::new(BLOCK)),
     )
@@ -360,7 +360,7 @@ fn the_plugin_is_told_the_maps_tempo_and_slope() {
         .client
         .fork_instance(ramp_tempo())
         .expect("the probe forks");
-    let prepare = tutti_graph::Prepare::new(
+    let prepare = tutti_graph_node::Prepare::new(
         SampleRate::of(SAMPLE_RATE),
         MaxBlock::of(Samples::new(CHUNK)),
     )
@@ -447,7 +447,7 @@ fn a_ramps_end_inside_a_chunk_is_a_transport_event_at_its_frame() {
         .client
         .fork_instance(two_ramps())
         .expect("the probe forks");
-    let prepare = tutti_graph::Prepare::new(
+    let prepare = tutti_graph_node::Prepare::new(
         SampleRate::of(SAMPLE_RATE),
         MaxBlock::of(Samples::new(CHUNK)),
     )

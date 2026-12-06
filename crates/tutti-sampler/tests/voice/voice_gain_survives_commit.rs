@@ -36,8 +36,8 @@ use std::sync::atomic::Ordering;
 
 use tutti_buffers::ChannelLayout;
 use tutti_buffers::Wave;
-use tutti_graph::NodeKey;
-use tutti_graph::{EventOutputPort, ForkTarget, ParamIn, Prepare, Renderer, TransportPosition};
+use tutti_graph::{EventOutputPort, ForkTarget, ParamIn, Renderer};
+use tutti_graph_node::{NodeKey, Prepare, TransportPosition};
 use tutti_modulation::{Amount, ControlProgramBuilder, Law, Layer, LayerClock, LayerId, Polarity};
 use tutti_nodes::automation::{ControlLaneNode, UnitLaneConfig};
 use tutti_sampler::{MemorySource, MemorySourceConfig, Playback, VoiceNodeControls};
@@ -200,7 +200,9 @@ fn an_unowned_param_is_ignored() {
     let (mut s, _, voice) = solo_voice();
     assert_eq!(
         voice.params().set(UnitParam::Pan, 0.0),
-        Err(tutti_graph::SetError::NoSuchParam(UnitParam::Pan.into()))
+        Err(tutti_graph_node::SetError::NoSuchParam(
+            UnitParam::Pan.into()
+        ))
     );
     assert!(
         all_at(&block(&mut s), 1.0),
@@ -322,7 +324,7 @@ fn a_lane_drives_a_memory_sources_gain_around_its_cell() {
 /// starts its connect crossfade from.
 #[test]
 fn a_voices_gain_port_reads_its_cell_as_its_base() {
-    use tutti_graph::Node;
+    use tutti_graph_node::Node;
 
     let source = source_config(
         flat_wave(64),

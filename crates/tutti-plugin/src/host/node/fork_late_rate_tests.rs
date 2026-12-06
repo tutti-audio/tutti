@@ -14,7 +14,8 @@ use tutti_buffers::MaxBlock;
 use tutti_buffers::Planes;
 
 use tutti_buffers::ChannelLayout;
-use tutti_graph::{GraphBuilder, Prepare, RenderMode, Renderer};
+use tutti_graph::{GraphBuilder, Renderer};
+use tutti_graph_node::{Prepare, RenderMode};
 use tutti_units::{SampleRate, Samples};
 
 use crate::PluginClient;

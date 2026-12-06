@@ -5,7 +5,7 @@ use tutti_dsp::{
     BlockMismatch, ColaGeometry, FftFloat, HopSize, PhaseVocoder, PhaseVocoderControls,
     StftGeometry, WindowLength,
 };
-use tutti_graph::{Cost, Shape};
+use tutti_graph_node::{Cost, Shape};
 use tutti_units::{Cents, SampleRate, Samples, Tail};
 
 use crate::kernel::{ControlSignals, Kernel, KernelNode, unassigned_bus};

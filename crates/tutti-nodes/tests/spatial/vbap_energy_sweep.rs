@@ -9,9 +9,8 @@
 // These tests pin the `f32` instantiation, the session's audio format, so their tolerances are `f32`'s.
 
 use tutti_buffers::Planes;
-use tutti_graph::Node;
-use tutti_graph::ParamNode;
-use tutti_graph::contract::drive;
+use tutti_graph_node::{Node, ParamNode};
+use tutti_node_contract::drive;
 use tutti_nodes::VbapPannerNode;
 use tutti_nodes::testing::aim;
 use tutti_units::{Azimuth, Elevation, SampleRate, UnitParam};

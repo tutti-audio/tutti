@@ -1,6 +1,5 @@
 use super::*;
-use crate::node::param_event::{ParamEvent, ParamRamp};
-use crate::node::time::Offset;
+use tutti_graph_node::{Offset, ParamEvent, ParamRamp};
 use tutti_units::{Hz, ParamKey};
 
 /// A ramp event starts on its frame and lands on its target on its last
@@ -47,7 +46,7 @@ fn a_ramp_lands_on_its_last_frame() {
 /// would alone, under a base that moves every frame.
 #[test]
 fn a_ramp_after_a_first_segment_on_its_frame_starts_from_the_base() {
-    use crate::node::param_event::ParamSegment;
+    use tutti_graph_node::ParamSegment;
     let at = Offset::of(Samples::new(4), Samples::new(8));
     let seg = ParamSegment::new(
         ParamKey::<Hz>::CUTOFF,
@@ -122,7 +121,7 @@ fn a_linear_ramp_renders_the_line_in_f64() {
 /// corner; a ramp's frame and the frame it lands on are corners.
 #[test]
 fn corners_are_where_the_trajectory_changes_piece() {
-    use crate::node::param_event::ParamSegment;
+    use tutti_graph_node::ParamSegment;
     let key = ParamKey::<Hz>::CUTOFF;
     let at = |i: usize| Offset::of(Samples::new(i), Samples::new(64));
     let seg = |from: f64, to: f64, len: usize| {
@@ -185,7 +184,7 @@ fn corners_are_where_the_trajectory_changes_piece() {
 /// piece, and a segment on a later frame still moves it.
 #[test]
 fn an_offset_and_a_release_leave_the_base_alone_and_a_segment_still_moves_it() {
-    use crate::node::param_event::ParamSegment;
+    use tutti_graph_node::ParamSegment;
     use tutti_units::ParamId;
     let key = ParamKey::<Hz>::CUTOFF;
     let id = ParamId::new(u32::from(key.addr().to_u16()));

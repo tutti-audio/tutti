@@ -14,8 +14,8 @@ use tutti_units::{Amplitude, Samples};
 
 use tutti_buffers::ChannelTopology;
 use tutti_dsp::{CompressorControls, GateControls, KeyFilter};
-use tutti_graph::contract::{drive, prepared};
-use tutti_graph::{ErasedSetting, Node, ParamNode};
+use tutti_graph_node::{ErasedSetting, Node, ParamNode};
+use tutti_node_contract::{drive, prepared};
 use tutti_nodes::{CompressorConfig, CompressorNode, GateConfig, GateNode, KeySource};
 use tutti_units::{CompressionRatio, Db, Hz, Q, SampleRate, SettingKind, UnitParam};
 

@@ -16,7 +16,8 @@
 
 use std::sync::Arc;
 
-use tutti_graph::{EventTapReader, NodeKey};
+use tutti_graph::EventTapReader;
+use tutti_graph_node::NodeKey;
 use tutti_midi_runtime::{DeviceGeneration, MidiOut};
 use tutti_units::Losses;
 

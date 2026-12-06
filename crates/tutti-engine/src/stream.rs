@@ -76,7 +76,7 @@ pub struct OutputSpec {
     /// [`OutputStream::start_with`] has opened a stream it is what the driver
     /// reports the stream opened at ([`OpenedOutput::quantum`]), which can
     /// differ from the request or be `None`; a stop returns the request. A
-    /// graph is prepared with it (`tutti_graph::Prepare::with_quantum`), so a
+    /// graph is prepared with it (`tutti_graph_node::Prepare::with_quantum`), so a
     /// node that keeps work in step with the device (a hosted out-of-process
     /// plugin, which ships one callback's worth to its server per callback)
     /// can.

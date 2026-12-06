@@ -2,8 +2,8 @@ use super::*;
 use crate::testing::aim;
 use tutti_buffers::{ChannelLayout, MaxBlock, Planes};
 use tutti_dsp::HRTF_STEP;
-use tutti_graph::ParamNode;
-use tutti_graph::contract::{drive, prepared};
+use tutti_graph_node::ParamNode;
+use tutti_node_contract::{drive, prepared};
 use tutti_units::UnitParam;
 
 const RATE: SampleRate = SampleRate::SR_44K1;

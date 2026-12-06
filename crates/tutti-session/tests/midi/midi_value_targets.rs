@@ -9,8 +9,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use crate::common::{MF, Seen, Tap, blocks, note, offline, play};
 use tutti_buffers::ChannelLayout;
 use tutti_buffers::InterleavedMut;
-use tutti_graph::{Cx, EventKind, Harmony, Io, Node, Prepare, Shape};
-use tutti_graph::{ForkByClone, Status};
+use tutti_graph_node::{Cx, EventKind, ForkByClone, Harmony, Io, Node, Prepare, Shape, Status};
 use tutti_midi_runtime::{
     ClipEvents, HarmonyChanges, HarmonyConfig, HarmonyNode, MidiClipConfig, MidiClipNode,
     TimedHarmony, TimedMidiEvent,
@@ -182,7 +181,7 @@ impl PartialEq for HarmonyTap {
 
 impl HarmonyTap {
     const SHAPE: Shape = Shape::EMPTY.events(1, 0);
-    const IN: tutti_graph::InEvents = Self::SHAPE
+    const IN: tutti_graph_node::InEvents = Self::SHAPE
         .event_input(0)
         .expect("one event input is declared");
 }
@@ -312,7 +311,7 @@ impl PartialEq for Count {
 
 impl Count {
     const SHAPE: Shape = Shape::EMPTY.events(1, 0);
-    const IN: tutti_graph::InEvents = Self::SHAPE
+    const IN: tutti_graph_node::InEvents = Self::SHAPE
         .event_input(0)
         .expect("one event input is declared");
 }

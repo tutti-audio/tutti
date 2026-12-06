@@ -7,7 +7,7 @@ use crate::committed::committed;
 use crate::offline::offline;
 use tutti_buffers::{ChannelLayout, ChannelTopology};
 use tutti_buffers::{FoldError, InterleavedMut};
-use tutti_graph::ForkByClone;
+use tutti_graph_node::ForkByClone;
 use tutti_nodes::PolarityConfig;
 use tutti_nodes::testing::{Const, Through};
 use tutti_session::{

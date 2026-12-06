@@ -6,17 +6,15 @@
 //! Every test renders a harmony node into a sink that logs each harmony
 //! event with its absolute frame. 120 BPM at 48 kHz: a beat is 24 000 frames.
 
-use tutti_graph::testing::WireDeclared;
+use tutti_graph::{Editor, Executor, ForkTarget, OutputPort, PortSource, testing::WireDeclared};
 
 use tutti_buffers::MaxBlock;
 
 use crate::common::{beat_of, connect, rolling};
-use tutti_graph::{
-    Cx, Editor, EventKind, Executor, ForkTarget, Harmony, HarmonyKind, InEvents, Io, Node, Prepare,
-    Shape, Status, TransportPosition,
+use tutti_graph_node::{
+    Cx, EventKind, Harmony, HarmonyKind, HostValues, InEvents, Io, Node, NodeKey, Prepare, Shape,
+    Status, TransportPosition,
 };
-use tutti_graph::{HostValues, NodeKey};
-use tutti_graph::{OutputPort, PortSource};
 use tutti_midi_runtime::{
     HarmonyChanges, HarmonyChangesError, HarmonyChangesKind, HarmonyConfig, HarmonyControls,
     HarmonyNode, TimedHarmony,
@@ -77,7 +75,7 @@ fn rig(node: HarmonyNode, max: usize) -> (Editor, Executor, HarmonyControls, See
     ed.insert(
         NodeKey(2),
         "sink",
-        tutti_graph::ForkByClone(Sink(seen.clone())),
+        tutti_graph_node::ForkByClone(Sink(seen.clone())),
     );
     connect(&mut ed, 1, 2);
     ed.wire_declared_outputs(vec![PortSource::Node(OutputPort::new(NodeKey(2), 0))])
@@ -376,7 +374,7 @@ fn a_chord_and_a_scale_at_one_beat_are_both_kept_in_beat_order() {
 /// builds a node that sends its lanes.
 #[test]
 fn a_harmony_config_has_no_structure_and_builds_a_node_sending_its_lanes() {
-    use tutti_graph::{IntoNode, NodeConfig};
+    use tutti_graph_node::{IntoNode, NodeConfig};
     let one = HarmonyConfig::default().changes(changes([at(0, C)]));
     let other = HarmonyConfig::default().changes(changes([at(24_000, G), at(0, C_MAJOR)]));
     assert!(NodeConfig::<f32>::same_structure(&one, &other));

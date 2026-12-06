@@ -21,7 +21,7 @@ use tutti_units::{Amplitude, Hz, Normalized, Resonance, Seconds, Spread};
 type PolySynth = super::PolySynth<f32>;
 
 /// A synth driven by hand the way a graph drives it
-/// (`tutti_graph::contract::drive_input`): what these tests queue with
+/// (`tutti_node_contract::drive_input`): what these tests queue with
 /// [`queue_midi`] is the next block's event input. It derefs to the synth.
 ///
 /// - [`tick`](Hand::tick) is a one-frame block: every queued event lands
@@ -85,22 +85,22 @@ impl Hand {
         let block = tutti_units::Samples::new(frames);
         let (inside, past): (Vec<(usize, Ump)>, Vec<(usize, Ump)>) =
             queued.into_iter().partition(|e| e.0 < frames);
-        let events: Vec<tutti_graph::Event> = inside
+        let events: Vec<tutti_graph_node::Event> = inside
             .iter()
             .map(|&(index, ump)| {
-                let at = tutti_graph::Offset::of(tutti_units::Samples::new(index), block);
-                tutti_graph::Event::midi(at, ump)
+                let at = tutti_graph_node::Offset::of(tutti_units::Samples::new(index), block);
+                tutti_graph_node::Event::midi(at, ump)
             })
             .collect();
-        let env = tutti_graph::Env {
+        let env = tutti_graph_node::Env {
             frame: tutti_units::Frame::new(0),
             sample_rate: self.synth.sample_rate,
             block_len: block,
-            transport: tutti_graph::TransportPosition::default(),
-            changes: tutti_graph::TransportChanges::NONE,
-            play: tutti_graph::PlayClock::ZERO,
+            transport: tutti_graph_node::TransportPosition::default(),
+            changes: tutti_graph_node::TransportChanges::NONE,
+            play: tutti_graph_node::PlayClock::ZERO,
         };
-        let out = tutti_graph::contract::drive_input(
+        let out = tutti_node_contract::drive_input(
             &mut self.synth,
             &env,
             Planes::default(),
@@ -330,8 +330,8 @@ fn set(
     synth: &PolySynth,
     p: tutti_units::UnitParam,
     value: f32,
-) -> Result<(), tutti_graph::SetError> {
-    tutti_graph::ParamNode::param_set(synth).set(p, f64::from(value))
+) -> Result<(), tutti_graph_node::SetError> {
+    tutti_graph_node::ParamNode::param_set(synth).set(p, f64::from(value))
 }
 
 #[test]
@@ -373,7 +373,9 @@ fn detune_is_addressable_with_unison_absent_without() {
     let no_unison = synth(SynthConfig::new());
     assert_eq!(
         set(&no_unison, UnitParam::Detune, 0.0),
-        Err(tutti_graph::SetError::NoSuchParam(UnitParam::Detune.into()))
+        Err(tutti_graph_node::SetError::NoSuchParam(
+            UnitParam::Detune.into()
+        ))
     );
 }
 
@@ -1072,7 +1074,7 @@ fn reset_silences_every_voice_of_the_synth() {
     assert_eq!(synth.active_voice_count(), 4);
 
     // Reset
-    tutti_graph::Node::reset(&mut synth.synth);
+    tutti_graph_node::Node::reset(&mut synth.synth);
     assert_eq!(
         synth.active_voice_count(),
         0,
@@ -2208,7 +2210,7 @@ fn the_unison_ceiling_sizes_the_voices_and_the_bank() {
 /// chord, as its clip would.
 #[test]
 fn a_fork_renders_the_volume_and_unison_it_was_taken_with() {
-    use tutti_graph::ParamFork;
+    use tutti_graph_node::ParamFork;
     let live = || {
         let synth = synth(
             SynthConfig::new()
@@ -3610,8 +3612,8 @@ fn a_moog_filters_saturation_reaches_the_voice_bank() {
 
 mod fork {
     use super::*;
-    use tutti_graph::contract::{Direct, assert_param_fork};
-    use tutti_graph::{Event, Offset, ParamFork};
+    use tutti_graph_node::{Event, Offset, ParamFork};
+    use tutti_node_contract::{Direct, assert_param_fork};
     use tutti_units::{SampleRate, UnitParam};
     const RATE: SampleRate = SampleRate::SR_48K;
 
@@ -3637,7 +3639,7 @@ mod fork {
     fn peak(synth: PolySynth, frames: usize) -> f32 {
         let mut hand = Direct::new(synth, RATE, 64);
         let on = Offset::of(tutti_units::Samples::new(0), tutti_units::Samples::new(64));
-        let input = tutti_graph::Node::shape(&*hand.node)
+        let input = tutti_graph_node::Node::shape(&*hand.node)
             .event_input(0)
             .expect("an event input");
         hand.events(input, &[Event::midi(on, note_on())]);
@@ -3660,7 +3662,9 @@ mod fork {
     #[test]
     fn the_synth_forks_as_a_param_node() {
         let synth = saw();
-        let params: Vec<_> = tutti_graph::ParamNode::param_set(&synth).params().collect();
+        let params: Vec<_> = tutti_graph_node::ParamNode::param_set(&synth)
+            .params()
+            .collect();
         assert_eq!(
             params,
             [

@@ -4,7 +4,7 @@ use std::marker::PhantomData;
 use std::sync::Arc;
 
 use tutti_buffers::ChannelLayout;
-use tutti_graph::{
+use tutti_graph_node::{
     ForkCause, HasParam, HasParams, HostValues, Initials, NodeConfig, RenderMode, Shared,
 };
 use tutti_rt::{AtomicCell, Mutex};

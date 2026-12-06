@@ -9,8 +9,8 @@ use core::f64::consts::PI;
 use tutti_buffers::ChannelLayout;
 use tutti_buffers::Planes;
 use tutti_dsp::SvfType;
-use tutti_graph::ParamNode;
-use tutti_graph::contract::{drive, prepared};
+use tutti_graph_node::ParamNode;
+use tutti_node_contract::{drive, prepared};
 use tutti_nodes::{EnvelopeFilterConfig, EnvelopeFilterNode};
 use tutti_units::{Hz, Q, SampleRate, Seconds, Semitones, UnitParam};
 

@@ -3,8 +3,8 @@
 //! node, in either direction (`assert_param_fork`).
 
 use tutti_fixtures::hrir::synthetic_hrir_sphere;
-use tutti_graph::contract::{SAMPLE_RATE, assert_param_fork};
-use tutti_graph::{Node, ParamNode};
+use tutti_graph_node::{Node, ParamNode};
+use tutti_node_contract::{SAMPLE_RATE, assert_param_fork};
 use tutti_nodes::HrtfBinauralNode;
 
 fn hrtf() -> HrtfBinauralNode<f32> {

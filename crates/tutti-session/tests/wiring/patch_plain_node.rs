@@ -2,7 +2,7 @@
 //! while the declaration is equal and rebuilt when it is not.
 
 use tutti_buffers::ChannelLayout;
-use tutti_graph::{Cx, ForkByClone, Io, Node, Prepare, Shape, Status};
+use tutti_graph_node::{Cx, ForkByClone, Io, Node, Prepare, Shape, Status};
 use tutti_nodes::testing::Const;
 use tutti_session::{NodeDecl, PatchError, Session};
 use tutti_units::SampleRate;

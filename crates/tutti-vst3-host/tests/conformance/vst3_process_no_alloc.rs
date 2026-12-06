@@ -26,10 +26,9 @@
 
 use std::path::Path;
 use tutti_buffers::{InputOutput, Planes, PlanesMut};
-use tutti_graph::UmpAt;
+use tutti_graph_node::{Offset, UmpAt};
 use tutti_units::ParamId;
 
-use tutti_graph::Offset;
 use tutti_plugin_types::fake::{at_frame, unit_value};
 use tutti_ump::MidiChannel;
 use tutti_units::Samples;
@@ -329,7 +328,7 @@ fn a_block_cut_at_the_most_changes_does_not_allocate() {
     let head = TransportInfo::new(tutti_plugin_types::SampleRate::SR_48K)
         .tempo(tutti_units::Bpm::of(120.0))
         .playing(true);
-    let cuts: Vec<TransportChange> = (1..=tutti_graph::MAX_TRANSPORT_CHANGES)
+    let cuts: Vec<TransportChange> = (1..=tutti_graph_node::MAX_TRANSPORT_CHANGES)
         .map(|k| TransportChange {
             offset: 7 * k as u32,
             transport: head.tempo(tutti_units::Bpm::of(100.0 + k as f64)),

@@ -16,10 +16,9 @@ use tutti_rt::{CappedVec, RwView};
 
 use crate::compile::ids::{AudioSlotId, EventSlotId};
 use crate::compile::plan::{Direct, DirectRole, ZERO_SLOT};
-use crate::event::types::Event;
 use crate::exec::arena::{Arena, Line, Role, borrow_sorted};
 use crate::exec::node_op::Flags;
-use crate::node::param_event::ParamEvent;
+use tutti_graph_node::{Event, ParamEvent};
 
 /// The per-slot silence/constant flags an op reads and writes: a plain
 /// byte slice for a block alone, and the shared atomics

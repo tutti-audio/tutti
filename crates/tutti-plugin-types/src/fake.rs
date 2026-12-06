@@ -32,7 +32,7 @@ use crate::{
     Wraps, Writes, edit_slots, write_bypass_parameter,
 };
 use tutti_buffers::{Float, FloatWidth};
-use tutti_graph::Offset;
+use tutti_graph_node::Offset;
 use tutti_units::Normalized;
 use tutti_units::ParamId;
 

@@ -1,17 +1,17 @@
 //! A tap's reader is a `Source` (`impl Source for TapReader`), so a pump
 //! or a recorder takes it as it is.
 
-use tutti_graph::testing::WireDeclared;
+use tutti_graph::{
+    Editor, Executor, OutputPort, PortSource, TapAlign, TapId, TapOptions, TapReader,
+    testing::WireDeclared,
+};
 
 use tutti_buffers::ChannelLayout;
 use tutti_buffers::MaxBlock;
 use tutti_buffers::{InterleavedMut, Pull, Source};
-use tutti_graph::{
-    Cx, Editor, Executor, Io, Node, Prepare, Shape, Status, TapReader, TransportPosition,
-    Unforkable,
+use tutti_graph_node::{
+    Cx, Io, Node, NodeKey, Prepare, Shape, Status, TransportPosition, Unforkable,
 };
-use tutti_graph::{NodeKey, TapAlign, TapId, TapOptions};
-use tutti_graph::{OutputPort, PortSource};
 use tutti_units::{Beat, Bpm, SampleRate, Samples};
 
 /// A stereo source that plays `frames` in order, then silence: the graph the

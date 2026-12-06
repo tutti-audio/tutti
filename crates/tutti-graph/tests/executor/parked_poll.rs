@@ -3,19 +3,16 @@
 //! that is not parked, and `process` is not called meanwhile. A real recall
 //! (a `tutti_rt` handoff) is answered under `RtScope`.
 
-use tutti_graph::testing::WireDeclared;
-
-use tutti_graph::testing as common;
+use tutti_graph::{
+    Editor, Executor, NodeMode, OutputPort, PortSource, testing as common, testing::WireDeclared,
+};
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use common::prepare;
 use tutti_buffers::ChannelLayout;
-use tutti_graph::{
-    Cx, Editor, Executor, Io, Node, NodeKey, NodeMode, OutputPort, PortSource, Prepare, Shape,
-    Status, Unforkable,
-};
+use tutti_graph_node::{Cx, Io, Node, NodeKey, Prepare, Shape, Status, Unforkable};
 use tutti_rt::{Handoff, Rt, handoff};
 
 const NODE: NodeKey = NodeKey(1);
