@@ -40,9 +40,11 @@ pub enum AutomationMode {
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum AutomationModeError {
-    /// This plugin carries no automation-state channel (a VST3 controller
+    /// This plugin carries no automation-state channel
+    /// ([`Features::AUTOMATION_STATE`](crate::Features) clear: a VST3 controller
     /// without `IAutomationState`, a CLAP plugin without `param-indication`, an
-    /// Audio Unit, which has none). Permanent: do not retry.
+    /// Audio Unit, which has none). A plugin with the channel never answers it,
+    /// whether or not it has a parameter to tell. Permanent: do not retry.
     #[error("this {format} plugin takes no automation-state advisory")]
     Unsupported {
         /// The plugin's format.

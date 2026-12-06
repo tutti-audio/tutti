@@ -402,9 +402,8 @@ impl Control for Vst2Loaded {
     /// now on, and the time info of each block carries it in its automation flags. VST2
     /// has no push to the plugin, so there is nothing to refuse. The store is atomic: the
     /// plugin may ask from its audio thread while the control thread sets it.
-    fn set_automation_state(&mut self, _main: MainThreadMarker, mode: AutomationMode) -> bool {
+    fn set_automation_state(&mut self, _main: MainThreadMarker, mode: AutomationMode) {
         self.host.set_automation(mode);
-        true
     }
 
     /// VST2 has no host-side main-thread refusal: none is counted.

@@ -688,11 +688,11 @@ impl Control for Vst3Loaded {
         })
     }
 
-    fn set_automation_state(&mut self, main: MainThreadMarker, mode: AutomationMode) -> bool {
+    fn set_automation_state(&mut self, main: MainThreadMarker, mode: AutomationMode) {
         // Encoded onto the `IAutomationState` bitmask here, at the VST3 edge,
-        // by the crate's own SDK-backed conversion; `false` if the plugin does
-        // not implement the interface.
-        self.apply_automation_state(main, mode)
+        // by the crate's own SDK-backed conversion; a plugin without the
+        // interface is not told.
+        self.apply_automation_state(main, mode);
     }
 
     /// Arms the plugin's `IMidiLearn`. While armed, the realtime path captures

@@ -53,16 +53,15 @@ pub enum ClapSwitch {
     TimerPeriod,
     /// Whether `clap.render.set` refuses the offline mode (0 or 1).
     RefuseOffline,
+    /// Whether every parameter is reported without
+    /// `CLAP_PARAM_IS_AUTOMATABLE` (0 or 1), read at each `params.get_info`.
+    NoAutomatable,
 }
 
 impl ClapSwitch {
-    /// The export's name, NUL-terminated. Every one is, in this crate,
-    /// `#[no_mangle] pub unsafe extern "C" fn(u32)`
-    /// (`lib.rs`: `set_render_mode`, `set_port_layout`, `set_ports_64bit`,
-    /// `request_ports_rescan`, `set_latency_changed_in_activate`,
-    /// `set_latency_at_activation`, `set_tail_extension`,
-    /// `set_render_extension`; `rt_probe.rs`:
-    /// `set_status_mode`).
+    /// The export's name, NUL-terminated. Every one is, in this crate, a
+    /// `#[unsafe(no_mangle)] pub unsafe extern "C" fn(u32)`: the match below
+    /// names each.
     fn symbol(self) -> &'static [u8] {
         match self {
             Self::RenderMode => b"tutti_test_plugin_set_render_mode\0",
@@ -81,6 +80,7 @@ impl ClapSwitch {
             Self::TimerStall => b"tutti_test_plugin_set_timer_stall_ms\0",
             Self::TimerPeriod => b"tutti_test_plugin_set_timer_period_ms\0",
             Self::RefuseOffline => b"tutti_test_plugin_set_refuse_offline\0",
+            Self::NoAutomatable => b"tutti_test_plugin_set_no_automatable\0",
         }
     }
 }
@@ -381,6 +381,28 @@ impl ClapProbe {
         };
         assert!(ok, "the plugin recorded a process() call");
         cap
+    }
+
+    /// How many `param-indication.set_automation` calls the plugin has
+    /// received, cumulative: a test reads it before and after.
+    ///
+    /// # Panics
+    ///
+    /// If the plugin does not copy its capture out.
+    pub fn indication_calls(&self) -> u32 {
+        let mut cap = crate::ParamStateCapture::default();
+        // SAFETY: `tutti_test_plugin_param_capture` is `#[no_mangle] pub unsafe
+        // extern "C" fn(out: *mut ParamStateCapture) -> bool` in
+        // `params_state.rs`, and `cap` is a valid, exclusive `ParamStateCapture`
+        // (`#[repr(C)]`).
+        let ok = unsafe {
+            get::<unsafe extern "C" fn(*mut crate::ParamStateCapture) -> bool>(
+                &self.artifact,
+                b"tutti_test_plugin_param_capture\0",
+            )(&mut cap)
+        };
+        assert!(ok, "the plugin copies out its parameter capture");
+        cap.indication_calls
     }
 
     /// Selects the `clap.gui` shape the plugin presents, in every image. Call

@@ -1361,11 +1361,15 @@ pub fn the_automation_mode_reaches_the_plugin<F: Format>() {
     use tutti_plugin_types::AutomationMode;
     if F::SURFACE.automation.is_empty() {
         let mut a = active_in::<F>(Mode::Tag);
-        assert!(
-            !a.controller_mut()
-                .plugin_mut()
-                .set_automation_state(main_thread(), AutomationMode::Writing),
-            "the host claims to have told a format with no automation state"
+        let before = transcript::<F, _>(a.controller_mut().plugin_mut()).automation_sent;
+        a.controller_mut()
+            .plugin_mut()
+            .set_automation_state(main_thread(), AutomationMode::Writing);
+        a.silent(BLOCK);
+        assert_eq!(
+            transcript::<F, _>(a.controller_mut().plugin_mut()).automation_sent,
+            before,
+            "the host told a format with no automation state"
         );
         return;
     }
@@ -1378,12 +1382,9 @@ pub fn the_automation_mode_reaches_the_plugin<F: Format>() {
         AutomationMode::ReadWriting,
         AutomationMode::Off,
     ] {
-        assert!(
-            a.controller_mut()
-                .plugin_mut()
-                .set_automation_state(main_thread(), mode),
-            "the plugin was not told {mode:?}"
-        );
+        a.controller_mut()
+            .plugin_mut()
+            .set_automation_state(main_thread(), mode);
         a.silent(BLOCK);
         let t = transcript::<F, _>(a.controller_mut().plugin_mut());
         let (_, raw) = F::SURFACE

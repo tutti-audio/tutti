@@ -1054,7 +1054,9 @@ impl PluginHandle {
     /// update UI feedback. `Ok` says the announcement was accepted, from any
     /// thread and at once: an in-process plugin is told on its main thread (by
     /// one job at the owner's next tick off it, with the newest mode asked), a
-    /// served one through its command queue.
+    /// served one through its command queue. A plugin with the channel accepts
+    /// the mode even when it has no parameter to tell it to (CLAP names the
+    /// level per parameter); none is refused after the call.
     ///
     /// # Errors
     ///

@@ -368,6 +368,12 @@ impl ProbeEnv {
         self
     }
 
+    /// Report no parameter as automatable.
+    pub(crate) fn no_automatable(mut self) -> Self {
+        self.set("TUTTI_CLAP_PROBE_NO_AUTOMATABLE", "1".to_string());
+        self
+    }
+
     /// Apply `kParamGain`-equivalent gain to the rendered output.
     pub(crate) fn gain_enabled(mut self, on: bool) -> Self {
         self.set("TUTTI_CLAP_PROBE_APPLY_GAIN", u8::from(on).to_string());

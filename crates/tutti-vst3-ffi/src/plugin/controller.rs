@@ -487,20 +487,12 @@ impl Parts {
         self.ext.automation_state.is_some()
     }
 
-    /// `IAutomationState::setAutomationState`; `false` without the interface.
-    pub fn set_automation_state(
-        &self,
-        main: MainThreadMarker,
-        state: crate::AutomationStates,
-    ) -> bool {
+    /// `IAutomationState::setAutomationState`; nothing without the interface.
+    pub fn set_automation_state(&self, main: MainThreadMarker, state: crate::AutomationStates) {
         let _scope = self.scoped(main);
-        match &self.ext.automation_state {
-            Some(a) => {
-                // SAFETY: a plain call on a live interface.
-                unsafe { a.setAutomationState(state.bits()) };
-                true
-            }
-            None => false,
+        if let Some(a) = &self.ext.automation_state {
+            // SAFETY: a plain call on a live interface.
+            unsafe { a.setAutomationState(state.bits()) };
         }
     }
 
