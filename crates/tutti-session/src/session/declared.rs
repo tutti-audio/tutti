@@ -322,6 +322,19 @@ pub enum PatchError<K> {
     #[cfg(feature = "capture")]
     #[error("{0:?} declares a capture filled at another rate than the graph's")]
     CaptureRate(K),
+    /// The key declares a [`Capture`](crate::Capture) whose ring is too shallow for
+    /// its node at the graph's block: a restart raised the block after the capture
+    /// was opened. It is opened again with a deeper ring.
+    #[cfg(feature = "capture")]
+    #[error("{key:?} declares a capture whose ring holds {have} frames but its node needs {need}")]
+    CaptureRing {
+        /// The key declaring the capture.
+        key: K,
+        /// The frames the node needs, at the graph's rate.
+        need: Samples,
+        /// The frames the ring holds.
+        have: Samples,
+    },
     /// A wire or a MIDI route names a key that no part of the patch declares.
     #[error("{0:?} is mentioned by a wire or a route but not declared in the patch")]
     Undeclared(K),
@@ -901,6 +914,16 @@ impl<K: AppKey, C: Clock> Session<K, C> {
             let graph = self.graph.prepared().sample_rate();
             if let Some((key, _)) = captures().find(|(_, capture)| capture.rate() != graph) {
                 return Err(PatchError::CaptureRate(key.clone()));
+            }
+            let max_block = self.graph.prepared().max_block();
+            let short =
+                captures().find_map(|(key, capture)| match capture.check_depth(max_block) {
+                    Err(crate::InletError::RingTooShort { need, have }) => Some((key, need, have)),
+                    _ => None,
+                });
+            if let Some((key, need, have)) = short {
+                let key = key.clone();
+                return Err(PatchError::CaptureRing { key, need, have });
             }
         }
         #[cfg(feature = "plugin")]

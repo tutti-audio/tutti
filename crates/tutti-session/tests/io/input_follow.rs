@@ -14,8 +14,8 @@ use tutti_nodes::{InletFollowConfig, InletFollowNode};
 use tutti_rt::Mutex;
 use tutti_session::{
     DeviceEvent, Error, InletError, InputConfig, InputDecl, InputFollowConfig, InputOpener,
-    KeyError, LIVE_MAX_BLOCK, LiveSession, MainOutput, Mention, OpenedInput, Phase, PhaseCx,
-    Session, SessionEvent, WireStart, Wires,
+    KeyError, LIVE_MAX_BLOCK, LiveSession, MainOutput, Mention, OpenedInput, PatchError, Phase,
+    PhaseCx, Session, SessionEvent, WireStart, Wires,
 };
 use tutti_units::{Losses, SampleRate, Samples, Seconds};
 
@@ -85,9 +85,11 @@ fn live(capacity: Samples) -> (LiveSession, ManualStream, Arc<Mutex<Capture>>) {
 /// The frames a following input holds at `target` and a ring needs for it at the graph's
 /// largest block: the figure the refusal names.
 fn need() -> Samples {
-    let (ring, _writer) =
-        InletRing::<f32>::pair(ChannelLayout::STEREO, Samples::new(1), SampleRate::SR_48K);
-    InletFollowConfig::new(ring, Samples::new(TARGET_FRAMES)).ring_need(LIVE_MAX_BLOCK)
+    InletFollowConfig::<f32>::ring_need(
+        ChannelLayout::STEREO,
+        Samples::new(TARGET_FRAMES),
+        LIVE_MAX_BLOCK,
+    )
 }
 
 fn follow() -> InputFollowConfig {
@@ -248,6 +250,28 @@ fn a_restart_raising_the_block_past_the_ring_reports_it_and_leaves_the_input_sil
     push(&capture, writers - 1, 100);
     let out = block(&mut session, &stream);
     assert!(out.iter().all(|&sample| sample == 0.0));
+}
+
+/// **A following capture opened before a restart that raises the block past its ring is
+/// refused when declared, naming its key and both figures**: the ring was deep enough
+/// when it opened, and a patch never puts a node over one that is not.
+#[test]
+fn a_capture_opened_before_a_restart_raising_the_block_is_refused_when_declared() {
+    let (mut session, ..) = live(need());
+    let capture = session.open_input(follow()).expect("opens");
+    let (driver, _stream) = ManualStreamDriver::new();
+    let raised = MaxBlock::of(Samples::new(4096));
+    session
+        .restart_on(spec_at(48_000.0), driver, Some(raised), None)
+        .expect("restarts");
+    let refused = session.patch(InputDecl::new("in", capture)).map(drop);
+    assert!(
+        matches!(
+            refused,
+            Err(PatchError::CaptureRing { key: "in", have, need: n }) if have == need() && n > have
+        ),
+        "{refused:?}"
+    );
 }
 
 /// **Asking for the other node than the one declared is refused by name.**

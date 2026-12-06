@@ -27,7 +27,7 @@ use std::any::{Any, TypeId};
 use std::marker::PhantomData;
 use std::sync::Arc;
 
-use tutti_buffers::{Float, SampleFormat};
+use tutti_buffers::{ChannelLayout, Float, MaxBlock, SampleFormat};
 use tutti_cpal::{AudioHost, DeviceSelector, MONITOR_RING, MicConfig, MicIn};
 use tutti_dsp::{LoopBandwidth, VariableResampler};
 use tutti_engine::StreamLatency;
@@ -198,6 +198,17 @@ pub trait InputKind<F: PatchFloat>: std::fmt::Debug + Send + Sync + 'static {
     /// The capture device and ring this input opens.
     fn config(&self) -> &InputConfig;
 
+    /// The frames a ring of `layout` at `rate` must hold for the node, at a graph
+    /// prepared for blocks of `max_block`: none for a node that reads a frame per
+    /// frame.
+    fn ring_need(
+        &self,
+        layout: ChannelLayout,
+        rate: SampleRate,
+        max_block: MaxBlock,
+        sealed: Sealed,
+    ) -> Samples;
+
     /// The node over `ring`, and the input's lead: the ring's `lead` and the delay the
     /// node adds ahead of it, in frames at the graph's rate.
     ///
@@ -221,6 +232,10 @@ impl<F: PatchFloat> InputKind<F> for InputConfig {
         self
     }
 
+    fn ring_need(&self, _: ChannelLayout, _: SampleRate, _: MaxBlock, _: Sealed) -> Samples {
+        Samples::ZERO
+    }
+
     fn node(
         &self,
         ring: InletRing<F>,
@@ -240,6 +255,16 @@ impl<F: PatchFloat> InputKind<F> for InputFollowConfig {
         &self.input
     }
 
+    fn ring_need(
+        &self,
+        layout: ChannelLayout,
+        rate: SampleRate,
+        max_block: MaxBlock,
+        _: Sealed,
+    ) -> Samples {
+        InletFollowConfig::<F>::ring_need(layout, self.target.to_samples(rate), max_block)
+    }
+
     fn node(
         &self,
         ring: InletRing<F>,
@@ -248,21 +273,42 @@ impl<F: PatchFloat> InputKind<F> for InputFollowConfig {
         _: Sealed,
     ) -> std::result::Result<(InletFollowNode<F>, Samples), InletError> {
         graph.check_inlet_rate(&ring)?;
-        let have = ring.capacity();
+        let max_block = graph.prepared().max_block();
+        check_depth::<F>(self, ring.layout(), ring.rate(), ring.capacity(), max_block)?;
         let target = self.target.to_samples(ring.rate());
         let follow = InletFollowConfig::new(ring, target).bandwidth(self.bandwidth);
-        let need = follow.ring_need(graph.prepared().max_block());
-        if have < need {
-            return Err(InletError::RingTooShort { need, have });
-        }
         let delay = target + VariableResampler::<F>::LATENCY;
         Ok((InletFollowNode::from(follow), lead + delay))
     }
 }
 
+/// `Ok` when a ring of `have` frames holds what `kind`'s node needs at `max_block`.
+fn check_depth<F: PatchFloat>(
+    kind: &impl InputKind<F>,
+    layout: ChannelLayout,
+    rate: SampleRate,
+    have: Samples,
+    max_block: MaxBlock,
+) -> std::result::Result<(), InletError> {
+    let need = kind.ring_need(layout, rate, max_block, Sealed(()));
+    if have < need {
+        return Err(InletError::RingTooShort { need, have });
+    }
+    Ok(())
+}
+
 /// An [`InputKind`] with its node type erased: what a restart reopens an input from.
 trait Reopen<F: PatchFloat>: Send + Sync {
     fn config(&self) -> &InputConfig;
+
+    /// Whether a ring of `layout` and `have` frames holds what the node needs.
+    fn check_depth(
+        &self,
+        layout: ChannelLayout,
+        rate: SampleRate,
+        have: Samples,
+        max_block: MaxBlock,
+    ) -> std::result::Result<(), InletError>;
 
     /// A node over `ring` swapped into `node`, and the input's lead.
     fn reopen(
@@ -277,6 +323,16 @@ trait Reopen<F: PatchFloat>: Send + Sync {
 impl<F: PatchFloat, K: InputKind<F>> Reopen<F> for K {
     fn config(&self) -> &InputConfig {
         InputKind::config(self)
+    }
+
+    fn check_depth(
+        &self,
+        layout: ChannelLayout,
+        rate: SampleRate,
+        have: Samples,
+        max_block: MaxBlock,
+    ) -> std::result::Result<(), InletError> {
+        check_depth(self, layout, rate, have, max_block)
     }
 
     fn reopen(
@@ -548,6 +604,7 @@ impl<K: crate::AppKey, F: crate::SessionFloat> Session<K, crate::DeviceClock<F>>
             .inputs
             .opener
             .open(&self.inputs.mic(config.config()), rate)?;
+        let (layout, have) = (opened.ring.layout(), opened.ring.capacity());
         let (node, lead) = config.node(opened.ring, opened.lead, &self.graph, Sealed(()))?;
         let split = Split::of(node);
         let shape = split.shape();
@@ -556,6 +613,8 @@ impl<K: crate::AppKey, F: crate::SessionFloat> Session<K, crate::DeviceClock<F>>
                 shared: Arc::new(Shared {
                     kind: Arc::new(config),
                     rate,
+                    layout,
+                    have,
                     shape,
                     slot: Mutex::new(Slot {
                         split: Some(Box::new(split)),
@@ -664,6 +723,19 @@ impl<F: PatchFloat> Handle<F> {
     pub(crate) fn rate(&self) -> SampleRate {
         self.shared.rate
     }
+
+    /// Whether the ring holds what its node needs when the graph renders blocks of
+    /// `max_block`: a restart can raise the block after the ring was checked.
+    pub(crate) fn check_depth(&self, max_block: MaxBlock) -> std::result::Result<(), InletError> {
+        let Shared {
+            kind,
+            rate,
+            layout,
+            have,
+            ..
+        } = &*self.shared;
+        kind.check_depth(*layout, *rate, *have, max_block)
+    }
 }
 
 impl<F: PatchFloat> SingleUse for Handle<F> {
@@ -682,6 +754,9 @@ struct Shared<F: PatchFloat> {
     kind: Arc<dyn Reopen<F>>,
     /// The rate the ring is filled at: the graph's when it was opened.
     rate: SampleRate,
+    /// The channels and the frames the ring holds.
+    layout: ChannelLayout,
+    have: Samples,
     /// The shape of the node over the ring, known before it is placed.
     shape: Shape,
     slot: Mutex<Slot<F>>,

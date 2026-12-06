@@ -1,6 +1,6 @@
 //! [`InletFollowNode`]: an inlet that follows its producer's clock.
 
-use tutti_buffers::{Float, MaxBlock, Wave};
+use tutti_buffers::{ChannelLayout, Float, MaxBlock, Wave};
 use tutti_dsp::{FillController, LoopBandwidth, VariableRate, VariableResampler};
 use tutti_graph::{InletRing, TapReader};
 use tutti_graph_node::{Cx, IntoNode, Io, Node, NodeParts, Prepare, SampleRates, Shape, Status};
@@ -84,14 +84,14 @@ impl<F: Float> InletFollowConfig<F> {
         Self { bandwidth, ..self }
     }
 
-    /// The frames the ring must hold for a node prepared for blocks of `max_block`: the
-    /// fill it holds, the input a block reads at the fastest ratio
+    /// The frames a ring of `layout` must hold for a node holding `target` frames and
+    /// prepared for blocks of `max_block`: the fill it holds, the input a block reads at the fastest ratio
     /// ([`VariableRate::MAX`]) and the resampler's [`LATENCY`](VariableResampler::LATENCY).
     /// A ring shallower than this cannot hold the fill beside a block's read.
     #[must_use]
-    pub fn ring_need(&self, max_block: MaxBlock) -> Samples {
-        let resampler = VariableResampler::<F>::new(self.ring.layout());
-        self.target + block_input(&resampler, max_block) + VariableResampler::<F>::LATENCY
+    pub fn ring_need(layout: ChannelLayout, target: Samples, max_block: MaxBlock) -> Samples {
+        let resampler = VariableResampler::<F>::new(layout);
+        target + block_input(&resampler, max_block) + VariableResampler::<F>::LATENCY
     }
 }
 

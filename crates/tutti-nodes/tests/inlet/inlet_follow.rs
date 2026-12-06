@@ -152,8 +152,12 @@ fn the_reported_latency_is_the_resamplers() {
 #[test]
 fn the_ring_a_follow_node_needs_is_the_fill_the_fastest_block_and_the_latency() {
     let (ring, _producer) = InletRing::<f32>::pair(ChannelLayout::MONO, Samples::new(64), RATE);
-    let config = InletFollowConfig::new(ring, Samples::new(100));
-    let need = config.ring_need(MaxBlock::of(Samples::new(BLOCK))).get();
+    let need = InletFollowConfig::<f32>::ring_need(
+        ring.layout(),
+        Samples::new(100),
+        MaxBlock::of(Samples::new(BLOCK)),
+    )
+    .get();
     let block = need - 100 - VariableResampler::<f32>::LATENCY.get();
     assert!((67..=69).contains(&block), "a block reads {block} frames");
 }
