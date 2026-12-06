@@ -12,7 +12,7 @@ use tutti_buffers::{ChannelLayout, MaxBlock};
 use tutti_engine::{ManualStream, ManualStreamDriver};
 use tutti_graph::ForkByClone;
 use tutti_nodes::testing::Osc;
-use tutti_session::{Error, LiveSession, MainOutput, Session};
+use tutti_session::{Error, FeedbackWires, LiveSession, MainOutput, Session, Wires};
 use tutti_units::{Hz, SampleRate, Samples};
 
 #[path = "../support/device_rig.rs"]

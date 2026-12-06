@@ -16,9 +16,9 @@ use super::BusLanes;
 use crate::compile::plan::Plan;
 use crate::model::gain::{EdgeFade, EdgeGain, GainCell};
 use crate::model::mode::NodeMix;
+use crate::model::param_cells::ParamIn;
 use crate::model::spec::GraphSpec;
 use crate::model::values::GraphValues;
-use crate::node::param::ParamIn;
 use crate::{EdgeId, NodeKey};
 
 /// Each weighted lane's gain cell, shared with the running executor's lane

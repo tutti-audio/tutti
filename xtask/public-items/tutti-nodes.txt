@@ -281,8 +281,6 @@ fn testing::Split::new
 fn testing::Through::mono
 fn testing::Through::new
 fn testing::aim
-fn testing::vbap_mix::bass_send
-fn testing::vbap_mix::vbap_mix
 fn testing::write_cell
 fn tremolo::TremoloConfig::depth
 fn tremolo::TremoloConfig::new

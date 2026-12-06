@@ -48,7 +48,6 @@
 use std::path::Path;
 use std::sync::Arc;
 use tutti_buffers::Interleaved;
-use tutti_buffers::Planes;
 use tutti_fixtures::signal::rms;
 
 use tutti_buffers::ChannelLayout;
@@ -257,7 +256,7 @@ fn render(unit: &mut dyn Node, clock: &Clock, blocks: usize) -> Vec<(f32, f32)> 
 /// One block of `unit` under `clock`, appended to `out` as frames; the clock
 /// then advances.
 fn push_block(unit: &mut dyn Node, clock: &Clock, out: &mut Vec<(f32, f32)>) {
-    let b = contract::drive_input(unit, &clock.env(), Planes::default(), &[], &[]).audio;
+    let b = tutti_fixtures::render_block(unit, &clock.env());
     out.extend(b[0].iter().copied().zip(b[1].iter().copied()));
     clock.advance(BLOCK);
 }

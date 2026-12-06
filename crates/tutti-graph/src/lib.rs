@@ -690,6 +690,7 @@ pub use edit::editor::{
     CloseError, CommitError, Editor, Inserted, LatencyError, Limits, MainOutputGate, MissingSource,
     NotEditable, ReplaceError, TailError, Unwired, WireError,
 };
+pub use edit::fork::{ForkError, ForkRemains, ForkTarget, PendingFork};
 pub use event::sorted::{EventOrderError, SortedEvents, SubBlocks};
 pub use event::types::{Event, EventKind, Harmony, HarmonyKind, UmpAt};
 pub use event::writer::{
@@ -707,8 +708,8 @@ pub use node::controls::{
 pub use node::cost::Cost;
 pub use node::declare::{HasParam, HasParams, ParamValue, Scalar, Stepped};
 pub use node::fork::{
-    ForkBuild, ForkByClone, ForkCause, ForkError, ForkFault, ForkFaultKind, ForkHealth,
-    ForkRemains, ForkSource, ForkTarget, Forked, PendingFork, Unforkable,
+    ForkBuild, ForkByClone, ForkCause, ForkFault, ForkFaultKind, ForkHealth, ForkSource, Forked,
+    Unforkable,
 };
 pub use node::live::LiveWriter;
 pub use node::setting::{ErasedSetting, HasSetting, SettingCell};
@@ -750,6 +751,7 @@ pub use model::graph::{
     TapSpec, Topology, Valid,
 };
 pub use model::mode::{MixError, ModeError, NodeMix, NodeMode};
+pub use model::param_cells::{EffectiveCell, ParamIn, ParamRangeError};
 pub use model::pass::{Pass, PassError};
 pub use model::spec::{
     EventEdge, EventInputPort, EventOutputPort, GraphInvalid, GraphSpec, ValidGraph,
@@ -758,8 +760,8 @@ pub use node::bus::{Bus, BusRole, Buses, InBus, InEvents, MAX_BUSES, OutBus, Out
 pub use node::instrument::InstrumentNode;
 pub use node::io::{BusInput, BusOutput, Channel, Inputs, Io, Outputs, PortKind};
 pub use node::param::{
-    EffectiveCell, MAX_PARAM_PORTS, ParamIn, ParamInput, ParamPorts, ParamPortsError,
-    ParamRangeCell, ParamRangeError, ParamRangeReader, RangeView,
+    MAX_PARAM_PORTS, ParamInput, ParamPorts, ParamPortsError, ParamRangeCell, ParamRangeReader,
+    RangeView,
 };
 pub use node::param_event::{ParamEvent, ParamKind, ParamRamp, ParamSegment};
 pub use node::play::PlayClock;

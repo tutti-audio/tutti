@@ -106,7 +106,7 @@ pub(crate) use channels::{BATCH_OUTCOMES, BatchOutcome};
 use channels::{Channels, SaveHold};
 use lifecycle::Lifecycle;
 use messages::{
-    Asked, AudioCommand, AudioResponse, Call, ControlCommand, Deadline, Lost, Outcome, Received,
+    Allowance, Asked, AudioCommand, AudioResponse, Call, ControlCommand, Lost, Outcome, Received,
     Setting,
 };
 pub use payload_pool::{PARAM_BUFFERS, PayloadPool};
@@ -619,7 +619,7 @@ impl AudioBridge {
     fn send_parameter_list(&self) {
         let bridge = self.clone();
         drop(
-            self.call_answer(GetParameterList, Deadline::Query, None, move |listed| {
+            self.call_answer(GetParameterList, Allowance::Query, None, move |listed| {
                 bridge.parameters_listed(listed.ok().map(|list| list.parameters));
                 None::<()>
             }),
@@ -783,7 +783,7 @@ impl AudioBridge {
         rate: SampleRate,
     ) -> std::result::Result<(), tutti_plugin_types::RateRefusal> {
         self.channels.set_sample_rate(rate);
-        let cause = match self.call(SetSampleRate { rate }, Deadline::Rate) {
+        let cause = match self.call(SetSampleRate { rate }, Allowance::Rate) {
             Ok(set) => set.refusal,
             Err(Lost::NoAnswer { after }) => Some(RateRefusalCause::NoAnswer { after }),
             Err(lost) => Some(RateRefusalCause::Deactivated {
@@ -967,7 +967,7 @@ impl AudioBridge {
 
     /// Asks the server `msg` and waits for what `finish` makes of the lane's
     /// outcome, on the lane's thread. A request made while another owes a reply
-    /// **waits for it** up to `deadline`'s wait (the caller's own timeout), in
+    /// **waits for it** up to `allowance`'s wait (the caller's own timeout), in
     /// place of queueing a second request behind it on the lane or failing at
     /// once: [`Lost::Busy`] (counted) when the slot is still held then, or the
     /// queue is full. The slot is the request's until the lane's thread answers
@@ -975,21 +975,21 @@ impl AudioBridge {
     fn call_with<R: Send + 'static>(
         &self,
         command: impl FnOnce(Call) -> ControlCommand,
-        deadline: Deadline,
+        allowance: Allowance,
         finish: impl FnOnce(Outcome) -> std::result::Result<R, Lost> + Send + 'static,
     ) -> std::result::Result<R, Lost> {
         if self.lifecycle.is_crashed() {
             return Err(Lost::Crashed);
         }
         let timeouts = self.lifecycle.timeouts();
-        let wait = deadline.wait(timeouts);
+        let wait = allowance.wait(timeouts);
         let Some((waiting, reply)) = self.channels.owing().ask(wait) else {
             self.channels.note_command_refused();
             return Err(Lost::Busy);
         };
         let call = Call {
             flush: None,
-            deadline,
+            allowance,
             done: Box::new(move |outcome| reply.send(finish(outcome))),
         };
         // A refused push drops the command and its reply with it: the slot is free.
@@ -1002,7 +1002,7 @@ impl AudioBridge {
             Ok(answer) => answer,
             Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => Err(Lost::Crashed),
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => Err(Lost::NoAnswer {
-                after: deadline.window(timeouts).0,
+                after: allowance.window(timeouts).0,
             }),
         }
     }
@@ -1013,19 +1013,19 @@ impl AudioBridge {
     fn call<M: Alone + 'static>(
         &self,
         msg: M,
-        deadline: Deadline,
+        allowance: Allowance,
     ) -> std::result::Result<M::Reply, Lost>
     where
         M::Reply: Send + 'static,
     {
-        self.call_with(|call| ControlCommand::ask(msg, call), deadline, typed::<M>)
+        self.call_with(|call| ControlCommand::ask(msg, call), allowance, typed::<M>)
     }
 
     /// [`call`](Self::call) for a request that announces an object, sent with it.
     fn call_announcing<M: Announces + Answered + 'static>(
         &self,
         announced: Announced<M>,
-        deadline: Deadline,
+        allowance: Allowance,
     ) -> std::result::Result<M::Reply, Lost>
     where
         M::Object: Into<Detached>,
@@ -1033,7 +1033,7 @@ impl AudioBridge {
     {
         self.call_with(
             |call| ControlCommand::ask_announcing(announced, call),
-            deadline,
+            allowance,
             typed::<M>,
         )
     }
@@ -1048,7 +1048,7 @@ impl AudioBridge {
     fn answer_with<T: Send + 'static>(
         &self,
         command: impl FnOnce(Call) -> ControlCommand,
-        deadline: Deadline,
+        allowance: Allowance,
         flush: Option<Ask<bool>>,
         finish: impl FnOnce(Outcome) -> Option<T> + Send + 'static,
     ) -> Answer<T> {
@@ -1059,21 +1059,21 @@ impl AudioBridge {
             }
             return answer;
         }
-        let (call, answer) = Self::answered_call(deadline, flush, finish);
+        let (call, answer) = Self::answered_call(allowance, flush, finish);
         self.queue(command(call));
         answer
     }
 
     /// The [`Call`] whose `finish` fills the [`Answer`] returned beside it.
     fn answered_call<T: Send + 'static>(
-        deadline: Deadline,
+        allowance: Allowance,
         flush: Option<Ask<bool>>,
         finish: impl FnOnce(Outcome) -> Option<T> + Send + 'static,
     ) -> (Call, Answer<T>) {
         let (answer, reply) = ask::awaited();
         let call = Call {
             flush,
-            deadline,
+            allowance,
             // `None` drops the reply unanswered, which cancels the answer.
             done: Box::new(move |outcome| {
                 if let Some(value) = finish(outcome) {
@@ -1088,13 +1088,13 @@ impl AudioBridge {
     fn call_answer<M: Alone + 'static, T: Send + 'static>(
         &self,
         msg: M,
-        deadline: Deadline,
+        allowance: Allowance,
         flush: Option<Ask<bool>>,
         finish: impl FnOnce(std::result::Result<M::Reply, Lost>) -> Option<T> + Send + 'static,
     ) -> Answer<T> {
         self.answer_with(
             |call| ControlCommand::ask(msg, call),
-            deadline,
+            allowance,
             flush,
             move |outcome| finish(typed::<M>(outcome)),
         )
@@ -1124,7 +1124,7 @@ impl AudioBridge {
     ) -> std::result::Result<Option<Size>, EditorError> {
         // The server may take as long as a plugin takes to build its window; the
         // lane answers with its own refusal at `Timeouts::editor`.
-        self.call(OpenEditor { parent, scale }, Deadline::Editor)
+        self.call(OpenEditor { parent, scale }, Allowance::Editor)
             .map_err(|lost| editor_lost(lost, self.lifecycle.is_crashed()))?
             .result
     }
@@ -1145,7 +1145,7 @@ impl AudioBridge {
         &self,
         size: Size,
     ) -> std::result::Result<Size, EditorError> {
-        self.call(SetEditorSize { size }, Deadline::Editor)
+        self.call(SetEditorSize { size }, Allowance::Editor)
             .map_err(|lost| editor_lost(lost, self.lifecycle.is_crashed()))?
             .result
     }
@@ -1196,7 +1196,7 @@ impl AudioBridge {
         let (pending, hold, flush) = self.save_settled(state_use);
         self.answer_with(
             |call| ControlCommand::ask_state(SaveState { state_use }, call),
-            Deadline::State,
+            Allowance::State,
             flush,
             state_read(pending, hold),
         )
@@ -1216,11 +1216,11 @@ impl AudioBridge {
             };
         }
         let (pending, hold, flush) = self.save_settled(StateUse::Duplicate);
-        let (preset_call, preset) = Self::answered_call(Deadline::Query, None, |outcome| {
+        let (preset_call, preset) = Self::answered_call(Allowance::Query, None, |outcome| {
             current_preset_read(typed::<GetCurrentPreset>(outcome))
         });
         let (state_call, state) =
-            Self::answered_call(Deadline::State, flush, state_read(pending, hold));
+            Self::answered_call(Allowance::State, flush, state_read(pending, hold));
         let asked = Asked::alone(GetCurrentPreset, preset_call).then(Asked::returning_state(
             SaveState {
                 state_use: StateUse::Duplicate,
@@ -1269,7 +1269,7 @@ impl AudioBridge {
         match self.state_message(data, state_use) {
             Ok(announced) => self.answer_with(
                 |call| ControlCommand::ask_announcing(announced, call),
-                Deadline::State,
+                Allowance::State,
                 None,
                 |outcome| Some(state_loaded(typed::<LoadState>(outcome))),
             ),
@@ -1284,7 +1284,7 @@ impl AudioBridge {
     /// must leave its selection where it was.
     pub fn load_preset(&self, id: PresetId) -> Answer<std::result::Result<(), PresetError>> {
         self.reset_host_edits();
-        self.call_answer(LoadPreset { id }, Deadline::Query, None, |a| {
+        self.call_answer(LoadPreset { id }, Allowance::Query, None, |a| {
             Some(preset_loaded(a))
         })
     }
@@ -1364,7 +1364,7 @@ impl AudioBridge {
     where
         M::Reply: Send + 'static,
     {
-        self.call_answer(msg, Deadline::Query, flush, move |reply| {
+        self.call_answer(msg, Allowance::Query, flush, move |reply| {
             Some(match reply {
                 Ok(reply) => read(reply).ok_or(ParamAskError::Unsupported),
                 Err(Lost::Crashed | Lost::Wrong) => Err(ParamAskError::Lost),
@@ -1432,7 +1432,7 @@ impl AudioBridge {
     pub(crate) fn setup_shared_memory(&self, slab: SlabHandle, layout: SlabLayout) -> bool {
         self.call_announcing(
             Announced::<SetupSharedMemory>::new(slab, layout),
-            Deadline::Query,
+            Allowance::Query,
         )
         .is_ok()
     }
@@ -1471,7 +1471,12 @@ impl AudioBridge {
     /// filled and bounded as [`load_preset`](Self::load_preset) is, at
     /// [`Timeouts::param`]. A lane that ends unanswered cancels the answer.
     pub fn current_preset(&self) -> Answer<std::result::Result<Option<PresetId>, PresetError>> {
-        self.call_answer(GetCurrentPreset, Deadline::Query, None, current_preset_read)
+        self.call_answer(
+            GetCurrentPreset,
+            Allowance::Query,
+            None,
+            current_preset_read,
+        )
     }
 
     /// Arms or disarms the server plugin's own MIDI learn; the plugin's refusal,
@@ -1482,7 +1487,7 @@ impl AudioBridge {
         armed: bool,
     ) -> std::result::Result<(), tutti_plugin_types::PluginLearnError> {
         let msg = ArmPluginMidiLearn { armed };
-        self.call(msg, Deadline::Query)
+        self.call(msg, Allowance::Query)
             .map_err(|_| tutti_plugin_types::PluginLearnError::Lost)?
             .result
     }

@@ -13,8 +13,9 @@ use crate::NodeKey;
 use crate::model::bus_edge::{BusOutputPort, NodeBus};
 use crate::model::gain::{EdgeFade, EdgeGain, EdgeGainError, GainCell};
 use crate::model::mode::{MixError, ModeCell, ModeError, NodeMix, NodeMode};
+use crate::model::param_cells::{EffectiveCell, ParamIn, ParamRangeError};
 use crate::model::pass::Pass;
-use crate::node::param::{EffectiveCell, ParamIn, ParamRangeCell, ParamRangeError, RangeView};
+use crate::node::param::{ParamRangeCell, RangeView};
 
 impl<F: Float> Editor<F> {
     /// Sets param port `at`'s range — what its driven value is clamped

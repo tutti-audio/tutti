@@ -6,7 +6,7 @@ use tutti_platform::Instant;
 use super::super::header::{PeCacheTime, PePage};
 use super::data::PeData;
 use super::request::ResourceTarget;
-use crate::deadline::Deadline;
+use tutti_platform::Deadline;
 
 /// What a reply gave: its Property Data and the `totalCount` of its header.
 #[derive(Debug)]
@@ -72,7 +72,7 @@ impl GetCache {
 
     /// Drops what has expired at `now`.
     pub(super) fn prune(&mut self, now: Instant) {
-        self.held.retain(|h| !h.life.expired(now));
+        self.held.retain(|h| !h.life.passed(now));
     }
 
     /// The data of the request, while its `cacheTime` has not elapsed at `now`.
@@ -84,7 +84,7 @@ impl GetCache {
     ) -> Option<&Cached> {
         self.held
             .iter()
-            .find(|h| h.is(target, page) && !h.life.expired(now))
+            .find(|h| h.is(target, page) && !h.life.passed(now))
             .map(|h| &h.cached)
     }
 
@@ -108,14 +108,14 @@ impl GetCache {
                 // retain below has not yet dropped it: the reply may not outlive it.
                 self.held
                     .iter()
-                    .filter(|h| h.target == *target && !h.life.expired(now))
-                    .fold(own, |life, h| life.min(h.life))
+                    .filter(|h| h.target == *target && !h.life.passed(now))
+                    .fold(own, |life, h| life.sooner(h.life))
             } else {
                 own
             }
         });
         self.held.retain_mut(|h| {
-            if h.life.expired(now) || h.is(target, page) {
+            if h.life.passed(now) || h.is(target, page) {
                 return false;
             }
             if let Some(life) = life

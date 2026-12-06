@@ -17,7 +17,7 @@ use tutti_plugin_db::{Catalog, Hosting};
 use tutti_plugin_types::{PluginId, PluginRef};
 use tutti_session::{
     Declarations, Graph, MainOutput, Mention, ModulatorDecl, PluginDecl, RangeDecl, Session,
-    WireStart,
+    WireStart, Wires,
 };
 use tutti_shared_plugin::transcript::{Kind, Transcript, find_blob};
 use tutti_units::LineRange;

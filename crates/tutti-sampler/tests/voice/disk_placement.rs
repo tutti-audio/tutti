@@ -156,7 +156,7 @@ fn settled_block(voice: DiskVoice<f32>) -> Vec<Vec<f32>> {
     let mut last = Vec::new();
     for _ in 0..8 {
         let env = clock.env(BLOCK, SampleRate::of(SR));
-        last = contract::drive_input(&mut voice, &env, Planes::default(), &[], &[]).audio;
+        last = tutti_fixtures::render_block(&mut voice, &env);
         clock.advance(BLOCK as i64, SampleRate::of(SR));
     }
     last

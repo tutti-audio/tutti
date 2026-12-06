@@ -19,8 +19,7 @@
 
 use std::collections::VecDeque;
 use std::time::Duration;
-use tutti_platform::Instant;
-use tutti_plugin_types::Deadline;
+use tutti_platform::{Deadline, Instant};
 
 /// How many requests a lane may have given up on and not heard the end of: past
 /// it the server is not answering, and the lane is its fault to end.
@@ -127,7 +126,8 @@ impl<K: Copy + Eq, T: Copy> Conversation<K, T> {
         {
             Some(entry) => {
                 let restarted = Deadline::after(now, entry.window).sooner(entry.ceiling);
-                if remaining(restarted, now) > remaining(entry.deadline, now) {
+                // A sign of life only ever moves the deadline later.
+                if entry.deadline.sooner(restarted) != restarted {
                     entry.deadline = restarted;
                 }
                 true
@@ -222,12 +222,6 @@ impl<K: Copy + Eq, T: Copy> Conversation<K, T> {
         }
         Ok(())
     }
-}
-
-/// The time `deadline` has left at `now`, `Duration::MAX` for one that never
-/// passes: an ordering of deadlines.
-fn remaining(deadline: Deadline, now: Instant) -> Duration {
-    deadline.left(now).unwrap_or(Duration::MAX)
 }
 
 #[cfg(test)]

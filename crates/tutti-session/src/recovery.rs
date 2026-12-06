@@ -388,6 +388,9 @@ impl Recovery {
 mod tests {
     //! Table and sequence tests over `now` as a value: no sleeps, no threads.
 
+    use std::borrow::Borrow;
+    use std::fmt;
+
     use super::*;
 
     const S: Duration = Duration::from_secs(1);
@@ -411,15 +414,22 @@ mod tests {
         }
     }
 
-    macro_rules! assert_action {
-        ($left:expr, $right:expr $(,)?) => {{
-            let (left, right) = (&$left, &$right);
-            assert!(action_eq(left, right), "{left:?} != {right:?}");
-        }};
-        ($left:expr, $right:expr, $($msg:tt)+) => {{
-            let (left, right) = (&$left, &$right);
-            assert!(action_eq(left, right), "{left:?} != {right:?}: {}", format!($($msg)+));
-        }};
+    /// Asserts two actions are the same decision, failing at the caller.
+    #[track_caller]
+    fn assert_action(left: impl Borrow<RecoveryAction>, right: impl Borrow<RecoveryAction>) {
+        let (left, right) = (left.borrow(), right.borrow());
+        assert!(action_eq(left, right), "{left:?} != {right:?}");
+    }
+
+    /// [`assert_action`] with a message saying which case failed.
+    #[track_caller]
+    fn assert_action_in(
+        left: impl Borrow<RecoveryAction>,
+        right: impl Borrow<RecoveryAction>,
+        case: fmt::Arguments<'_>,
+    ) {
+        let (left, right) = (left.borrow(), right.borrow());
+        assert!(action_eq(left, right), "{left:?} != {right:?}: {case}");
     }
 
     fn policy() -> RecoveryPolicy {
@@ -467,12 +477,12 @@ mod tests {
     fn a_death_reloads_and_a_load_returns_to_running() {
         let t0 = Instant::now();
         let mut r = Recovery::new(policy());
-        assert_action!(r.step(died(), t0), reload(250, 1));
+        assert_action(r.step(died(), t0), reload(250, 1));
         assert!(r.is_reloading());
-        assert_action!(r.step(RecoveryEvent::Loaded, t0 + S), RecoveryAction::Wait);
+        assert_action(r.step(RecoveryEvent::Loaded, t0 + S), RecoveryAction::Wait);
         assert!(!r.is_reloading());
         // Dying again later is the second failure in the window.
-        assert_action!(r.step(died(), t0 + 2 * S), reload(500, 2));
+        assert_action(r.step(died(), t0 + 2 * S), reload(500, 2));
     }
 
     /// The wait doubles with each failure in the window, up to the cap.
@@ -499,9 +509,9 @@ mod tests {
     fn a_plugin_that_fails_every_load_is_given_up_on() {
         let t0 = Instant::now();
         let mut r = Recovery::new(policy());
-        assert_action!(r.step(died(), t0), reload(250, 1));
-        assert_action!(r.step(failed(1), t0 + S), reload(500, 2));
-        assert_action!(r.step(failed(2), t0 + 2 * S), reload(1000, 3));
+        assert_action(r.step(died(), t0), reload(250, 1));
+        assert_action(r.step(failed(1), t0 + S), reload(500, 2));
+        assert_action(r.step(failed(2), t0 + 2 * S), reload(1000, 3));
         let RecoveryAction::GiveUp(why) = r.step(failed(3), t0 + 3 * S) else {
             panic!("the fourth failure in the window gives up");
         };
@@ -513,10 +523,10 @@ mod tests {
             why.last
         );
         assert!(r.has_given_up());
-        assert_action!(r.step(died(), t0 + 4 * S), RecoveryAction::Wait);
-        assert_action!(
+        assert_action(r.step(died(), t0 + 4 * S), RecoveryAction::Wait);
+        assert_action(
             r.step(RecoveryEvent::Loaded, t0 + 5 * S),
-            RecoveryAction::Wait
+            RecoveryAction::Wait,
         );
     }
 
@@ -528,8 +538,12 @@ mod tests {
         let mut r = Recovery::new(policy());
         for i in 0..20u32 {
             let now = t0 + 61 * S * i;
-            assert_action!(r.step(died(), now), reload(250, 1), "death {i}");
-            assert_action!(r.step(RecoveryEvent::Loaded, now + S), RecoveryAction::Wait);
+            assert_action_in(
+                r.step(died(), now),
+                reload(250, 1),
+                format_args!("death {i}"),
+            );
+            assert_action(r.step(RecoveryEvent::Loaded, now + S), RecoveryAction::Wait);
         }
     }
 
@@ -541,13 +555,13 @@ mod tests {
         r.step(died(), t0);
         let started = r.reload_started().expect("reloading");
         assert_eq!(started, t0 + Duration::from_millis(250));
-        assert_action!(
+        assert_action(
             r.step(RecoveryEvent::Tick, started + 29 * S),
-            RecoveryAction::Wait
+            RecoveryAction::Wait,
         );
-        assert_action!(
+        assert_action(
             r.step(RecoveryEvent::Tick, started + 30 * S),
-            reload(500, 2)
+            reload(500, 2),
         );
     }
 
@@ -562,13 +576,13 @@ mod tests {
         let queued_until = t0 + 20 * S;
         r.start_clock(queued_until);
         assert_eq!(r.reload_started(), Some(queued_until));
-        assert_action!(
+        assert_action(
             r.step(RecoveryEvent::Tick, queued_until + 29 * S),
-            RecoveryAction::Wait
+            RecoveryAction::Wait,
         );
-        assert_action!(
+        assert_action(
             r.step(RecoveryEvent::Tick, queued_until + 30 * S),
-            reload(500, 2)
+            reload(500, 2),
         );
         // Nothing is waited for once running, so the clock has nothing to restart.
         let mut idle = Recovery::new(policy());
@@ -626,7 +640,7 @@ mod tests {
                     RecoveryAction::Wait => {}
                 }
                 if was_over {
-                    assert_action!(action, RecoveryAction::Wait);
+                    assert_action(action, RecoveryAction::Wait);
                     assert!(r.has_given_up());
                 }
             }

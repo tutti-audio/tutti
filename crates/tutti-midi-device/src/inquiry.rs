@@ -95,7 +95,7 @@ impl IdentityInquiry {
     #[must_use]
     pub fn deadline(&self) -> Option<Instant> {
         match self.step {
-            Step::Asking(retry) => Some(retry.deadline()),
+            Step::Asking(retry) => retry.deadline(),
             Step::Done => None,
         }
     }

@@ -222,10 +222,10 @@ fn mirrored(site: OwnBypass, mirror: &PluginParamValues) -> Option<bool> {
 #[cfg(test)]
 pub(crate) mod tests {
     use tutti_graph::NodeMode;
-    use tutti_plugin::testing::{
-        ForkNode, Knobs, Rig, fork_node, rig as mock_rig, writes_received,
-    };
-    use tutti_plugin_host::{PluginHandle, PluginParamValues};
+    use tutti_graph::contract::Direct;
+    use tutti_plugin::testing::{Knobs, Rig, Threads, fork_node, rig as mock_rig, writes_received};
+    use tutti_plugin_host::{PluginHandle, PluginNode, PluginParamValues};
+    use tutti_plugin_ipc::Ipc;
     use tutti_plugin_types::{OwnBypass, ParamFlags, ParamWriteError, ParameterInfo, bypass_value};
     use tutti_units::{Normalized, ParamId};
 
@@ -243,7 +243,9 @@ pub(crate) mod tests {
     pub(crate) struct Plug {
         pub(crate) knobs: Knobs,
         seen: tutti_plugin::testing::Record,
-        fork: tutti_rt::Mutex<ForkNode>,
+        unit: tutti_rt::Mutex<Direct<PluginNode<Ipc>>>,
+        record: tutti_plugin::testing::Record,
+        _threads: Threads,
     }
 
     fn bypass_info() -> ParameterInfo {
@@ -298,9 +300,8 @@ pub(crate) mod tests {
         /// the host's writes to it: a write the host refused by name at the call
         /// never reaches it.
         pub(crate) fn received(&self) -> usize {
-            let mut fork = self.fork.lock();
-            fork.unit.block();
-            writes_received(&[&fork.record, &self.seen], ID)
+            self.unit.lock().block();
+            writes_received(&[&self.record, &self.seen], ID)
         }
 
         /// The plugin stops listing its bypass: the write of it is refused by
@@ -375,7 +376,9 @@ pub(crate) mod tests {
         let plug = Plug {
             knobs,
             seen,
-            fork: tutti_rt::Mutex::new(fork),
+            unit: tutti_rt::Mutex::new(Direct::with_prepare(fork.node, &fork.prepare)),
+            record: fork.record,
+            _threads: fork.threads,
         };
         (handle, plug, mirror)
     }

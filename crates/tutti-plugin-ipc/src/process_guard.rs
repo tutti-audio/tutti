@@ -18,10 +18,11 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering, fence};
 use std::time::Duration;
 use tutti_platform::{
-    Executor, Instant, Task, Unjoined, WeakExecutor, join_within, monotonic_ns, sleep_until_ns,
+    Deadline, Executor, Instant, Task, Unjoined, WeakExecutor, join_within, monotonic_ns,
+    sleep_until_ns,
 };
 use tutti_plugin_ipc_ffi::{ExitWait, Reaped};
-use tutti_plugin_types::{Deadline, IpcError, PluginFailure};
+use tutti_plugin_types::{IpcError, PluginFailure};
 use tutti_rt::Mutex;
 
 /// How long the exit task waits on the OS between looks at its stop flag.

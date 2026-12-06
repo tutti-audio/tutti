@@ -12,7 +12,7 @@ use tutti_nodes::MetronomeMode;
 use tutti_timeline::MotionCommand;
 use tutti_units::{Amplitude, Beat, SampleRate};
 
-use crate::{Click, MainOutput, Session, WireStart as _};
+use crate::{Click, MainOutput, Session, WireStart as _, Wires};
 
 /// An offline session at 48 kHz.
 fn offline_48k() -> Session {

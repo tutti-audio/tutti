@@ -14,7 +14,7 @@ use tutti_measure::{
 use tutti_nodes::testing::{Const, Osc, Through};
 use tutti_session::{
     Analyzer, AnalyzerError, ChannelWire, Declarations, Graph, KeyError, Mention, MeterBindError,
-    NodeDecl, OutputEnd, Session, TapEndError, WireStart,
+    NodeDecl, OutputEnd, Session, TapEndError, WireStart, Wires,
 };
 use tutti_units::{Amplitude, Hz, SampleRate, Samples};
 

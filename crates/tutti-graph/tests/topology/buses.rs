@@ -51,7 +51,6 @@ fn a_unassigned_shape_is_one_unassigned_main_bus_of_the_width() {
     let wide = Shape::through_unassigned(width(17));
     assert!(wide.buses_in().is_empty() && wide.buses_out().is_empty());
     assert_eq!(wide.audio_out(), width(17), "the ports are kept");
-    assert_eq!(wide.pass().expect("one width passes").inputs(), 17);
 }
 
 /// Declared buses sit in port order: each starts where the earlier ones

@@ -11,7 +11,7 @@ use tutti_graph::ForkByClone;
 use tutti_nodes::testing::{Const, Through};
 use tutti_session::{
     ConnectError, MainOutput, Mention, NodeDecl, Owner, PatchError, Session, WireEnds,
-    WireStart as _,
+    WireStart as _, Wires,
 };
 
 /// The first frame of a committed 64-frame block, per channel.

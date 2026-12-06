@@ -10,11 +10,13 @@
 use std::path::Path;
 use std::sync::Arc;
 use tutti_buffers::{ChannelLayout, Interleaved};
+use tutti_fixtures::render_blocks;
+use tutti_graph::contract;
 
 use tutti_buffers::Wave;
 use tutti_sampler::testing::{
     MockTransport, controlled, controlled_pool, free_config, loop_frames, placed_config,
-    placed_source, play, source_config, voice_node, wait_for_open,
+    placed_source, source_config, voice_node, wait_for_open,
 };
 use tutti_sampler::{
     DiskStreamer, DiskStreamerConfig, DiskVoice, Loop, LoopError, Manual, MemorySourceConfig,
@@ -289,7 +291,8 @@ fn render_with(node: &mut VoiceNode<f32>, frames: usize) -> Vec<f32> {
         RATE,
         tutti_buffers::MaxBlock::of(Samples::new(BLOCK)),
     ));
-    play(node, &rolling(), RATE, frames, BLOCK).swap_remove(0)
+    let t = rolling();
+    render_blocks(node, frames, BLOCK, |n| t.next_block(n, RATE)).swap_remove(0)
 }
 
 /// **A disk voice in a pool's row keeps its loop and direction.** The row's
@@ -317,7 +320,7 @@ fn a_disk_voice_added_to_a_pool_keeps_its_loop_and_direction() {
             .expect("a free key");
         let (pool, controls) = controlled_pool(VoicePool::from(config));
         let _ = streamer.step_until_idle(1_000);
-        let mut pool = tutti_sampler::testing::prepared(pool, RATE, BLOCK);
+        let mut pool = contract::prepared(pool, RATE, BLOCK);
         let got = play_pool(&mut pool, &mut streamer);
         match direction {
             // Reverse mirrors the file and ignores the loop. A live stream turns
@@ -346,7 +349,7 @@ fn play_pool(pool: &mut VoicePool<f32>, streamer: &mut DiskStreamer<Manual<f32>,
     let t = rolling();
     let mut out = Vec::new();
     while out.len() < FRAMES {
-        out.extend(tutti_sampler::testing::block(pool, &t, RATE, BLOCK).swap_remove(0));
+        out.extend(tutti_fixtures::render_block(pool, &t.env(BLOCK, RATE)).swap_remove(0));
         t.advance(BLOCK as i64, RATE);
         let _ = streamer.step_until_idle(1_000);
     }
@@ -370,7 +373,7 @@ fn a_nodes_controls_set_speed_and_stop_and_resume_a_free_running_voice() {
 
     let source = source_config(ramp(), ChannelLayout::MONO, None);
     let (mut node, handle) = controlled(voice_node(source, Playback::default()));
-    node = tutti_sampler::testing::prepared(node, RATE, BLOCK);
+    node = contract::prepared(node, RATE, BLOCK);
     let t = rolling();
     let steering = handle.steering().expect("a free-running voice");
     let mut heard = Vec::new();
@@ -380,7 +383,7 @@ fn a_nodes_controls_set_speed_and_stop_and_resume_a_free_running_voice() {
             4 => steering.play(),
             _ => {}
         }
-        heard.extend(tutti_sampler::testing::block(&mut node, &t, RATE, BLOCK).swap_remove(0));
+        heard.extend(tutti_fixtures::render_block(&mut node, &t.env(BLOCK, RATE)).swap_remove(0));
         t.advance(BLOCK as i64, RATE);
     }
     assert!(steering.is_playing());
@@ -438,10 +441,10 @@ fn a_looped_free_running_voice_wraps_at_the_loops_end() {
 fn play_restarts_a_free_running_voice_after_a_reset() {
     use tutti_graph::Node;
     let (node, handle) = controlled(free_node(Playback::default()));
-    let mut node = tutti_sampler::testing::prepared(node, RATE, BLOCK);
+    let mut node = contract::prepared(node, RATE, BLOCK);
     let t = rolling();
     let block = |node: &mut VoiceNode<f32>| {
-        let out = tutti_sampler::testing::block(node, &t, RATE, BLOCK).swap_remove(0);
+        let out = tutti_fixtures::render_block(node, &t.env(BLOCK, RATE)).swap_remove(0);
         t.advance(BLOCK as i64, RATE);
         out
     };

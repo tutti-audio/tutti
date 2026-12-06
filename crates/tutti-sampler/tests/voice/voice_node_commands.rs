@@ -41,7 +41,7 @@ use tutti_buffers::Wave;
 use tutti_graph::NodeKey;
 use tutti_graph::{Editor, Executor, ForkTarget, Prepare, TransportPosition, Unforkable};
 use tutti_graph::{OutputPort, PortSource};
-use tutti_sampler::testing::{MockTransport, block, source_config, voice_node};
+use tutti_sampler::testing::{MockTransport, source_config, voice_node};
 use tutti_sampler::{MemorySourceConfig, Playback, VoiceNode, VoiceWindow};
 use tutti_units::{Beat, BeatDuration, Bpm, SampleRate, Samples};
 
@@ -73,7 +73,7 @@ fn node_at(start: f64) -> VoiceNode<f32> {
 /// (not moved) — what renders is the only vantage point.
 fn peak(node: &mut dyn tutti_graph::Node, beat: f64) -> f32 {
     let t = MockTransport::rolling(Beat::new(beat), Bpm::of(120.0));
-    block(node, &t, RATE, 64)[0]
+    tutti_fixtures::render_block(node, &t.env(64, RATE))[0]
         .iter()
         .fold(0.0f32, |a, s| a.max(s.abs()))
 }

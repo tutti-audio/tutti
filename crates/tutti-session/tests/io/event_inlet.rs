@@ -21,7 +21,7 @@ use tutti_graph::{EventCapacity, EventTapReader, TapAlign, TapEvent};
 use tutti_rt::PushError;
 use tutti_session::{
     EventInletDecl, InletLeaseError, KeyError, MainOutput, Mention, NodeDecl, Session, Stamp,
-    WireStart,
+    WireStart, Wires,
 };
 use tutti_ump::{MidiChannel, U7, Ump};
 use tutti_units::Losses;

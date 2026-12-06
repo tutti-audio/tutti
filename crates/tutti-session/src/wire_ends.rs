@@ -48,6 +48,18 @@ pub(crate) mod sealed {
         }
     }
 
+    /// What a wire list hands its options.
+    pub(crate) mod wires {
+        use tutti_units::Samples;
+
+        pub trait Sealed<K> {
+            /// Sets the last wire's `unfaded`.
+            fn set_unfaded(&mut self);
+            /// Sets the last wire's feedback delay.
+            fn set_delay(&mut self, delay: Samples);
+        }
+    }
+
     /// What an end hands `connect`.
     pub(crate) mod end {
         use super::super::{Chain, InputEnd};
@@ -470,6 +482,42 @@ pub struct ToNode;
 #[derive(Clone, Copy, Debug)]
 pub struct ToOutput;
 
+/// The last wire of a wire list.
+fn last<K>(wires: &mut [WireDecl<K>]) -> &mut WireDecl<K> {
+    wires
+        .last_mut()
+        .expect("a chain's last wire is its first wire once connected")
+}
+
+/// A wire list, which an option applies the last wire of: [`Chain`] and
+/// [`Connected`]. A trait of its own for the reason [`MainEnd`] is one.
+trait WireList<K> {
+    /// The last wire.
+    fn last_wire(&mut self) -> &mut WireDecl<K>;
+}
+
+impl<K> WireList<K> for Chain<K> {
+    fn last_wire(&mut self) -> &mut WireDecl<K> {
+        last(&mut self.wires)
+    }
+}
+
+impl<K, W: Wire, E> WireList<K> for Connected<K, W, E> {
+    fn last_wire(&mut self) -> &mut WireDecl<K> {
+        last(&mut self.wires)
+    }
+}
+
+impl<K, L: WireList<K>> sealed::wires::Sealed<K> for L {
+    fn set_unfaded(&mut self) {
+        self.last_wire().unfaded = true;
+    }
+
+    fn set_delay(&mut self, delay: Samples) {
+        self.last_wire().delay = Some(delay);
+    }
+}
+
 impl<K> Chain<K> {
     /// The start of a chain: no wire yet, which `connect` makes the first.
     fn empty() -> Self {
@@ -485,50 +533,61 @@ impl<K> Chain<K> {
     }
 }
 
-/// The options of a wire's last wire, shared by [`Chain`] and [`Connected`].
-macro_rules! last_wire_options {
-    ([$($g:tt)*] $ty:ty) => {
-        impl<$($g)*> $ty {
-            /// Makes the last wire connect, and later disconnect, with no
-            /// fade: at the next block boundary. An event wire is never
-            /// faded, so it changes nothing there.
-            pub fn unfaded(mut self) -> Self {
-                self.last().unfaded = true;
-                self
-            }
-
-            fn last(&mut self) -> &mut WireDecl<K> {
-                self.wires.last_mut().expect("a wire has its first wire")
-            }
-        }
-    };
+/// The last wire of a wire list, which an option applies to: [`Chain`] and
+/// [`Connected`]. Sealed.
+pub trait Wires<K>: sealed::wires::Sealed<K> + Sized {
+    /// Makes the last wire connect, and later disconnect, with no
+    /// fade: at the next block boundary. An event wire is never
+    /// faded, so it changes nothing there.
+    fn unfaded(mut self) -> Self {
+        self.set_unfaded();
+        self
+    }
 }
 
-last_wire_options!([K] Chain<K>);
-last_wire_options!([K, W: Wire, E] Connected<K, W, E>);
+impl<K> Wires<K> for Chain<K> {}
+impl<K, W: Wire, E> Wires<K> for Connected<K, W, E> {}
 
-/// `feedback`, on the wires that can close a cycle: a main bus into a node, a
-/// channel or an event port into a port of a node. A bus wire has no delayed
-/// edge and a wire into the main output is never a cycle, so neither has it.
-macro_rules! feedback_option {
-    ([$($g:tt)*] $ty:ty) => {
-        impl<$($g)*> $ty {
-            /// Makes the last wire a feedback wire: its sink reads the
-            /// source `delay` frames late, which lets the wire close a cycle.
-            /// `delay` is part of the wire's identity: a patch that changes
-            /// it makes the wire again. A delay shorter than the graph's
-            /// largest block is [`PatchError::FeedbackTooShort`](crate::PatchError::FeedbackTooShort).
-            pub fn feedback(mut self, delay: Samples) -> Self {
-                self.last().delay = Some(delay);
-                self
-            }
-        }
-    };
+/// The wires that can close a cycle: a main bus into a node, a channel or an
+/// event port into a port of a node. A bus wire has no delayed edge and a
+/// wire into the main output is never a cycle, so neither has it. Sealed.
+///
+/// ```
+/// # use tutti_session::{ChannelWire, Connected, FeedbackWires, ToNode};
+/// # fn feedback<K, W: FeedbackWires<K>>() {}
+/// feedback::<&str, Connected<&str, ChannelWire, ToNode>>();
+/// ```
+///
+/// A wire into the main output has none:
+///
+/// ```compile_fail
+/// # use tutti_session::{ChannelWire, Connected, FeedbackWires, ToOutput};
+/// # fn feedback<K, W: FeedbackWires<K>>() {}
+/// feedback::<&str, Connected<&str, ChannelWire, ToOutput>>();
+/// ```
+///
+/// Nor has a bus wire:
+///
+/// ```compile_fail
+/// # use tutti_session::{BusWire, Connected, FeedbackWires, ToNode};
+/// # fn feedback<K, W: FeedbackWires<K>>() {}
+/// feedback::<&str, Connected<&str, BusWire, ToNode>>();
+/// ```
+pub trait FeedbackWires<K>: Wires<K> {
+    /// Makes the last wire a feedback wire: its sink reads the
+    /// source `delay` frames late, which lets the wire close a cycle.
+    /// `delay` is part of the wire's identity: a patch that changes
+    /// it makes the wire again. A delay shorter than the graph's
+    /// largest block is [`PatchError::FeedbackTooShort`](crate::PatchError::FeedbackTooShort).
+    fn feedback(mut self, delay: Samples) -> Self {
+        self.set_delay(delay);
+        self
+    }
 }
 
-feedback_option!([K] Chain<K>);
-feedback_option!([K] Connected<K, ChannelWire, ToNode>);
-feedback_option!([K] Connected<K, EventWire, ToNode>);
+impl<K> FeedbackWires<K> for Chain<K> {}
+impl<K> FeedbackWires<K> for Connected<K, ChannelWire, ToNode> {}
+impl<K> FeedbackWires<K> for Connected<K, EventWire, ToNode> {}
 
 impl<K> Chain<K> {
     /// Gives the last wire a gain lane at `gain`: an initial, as a config's
@@ -536,7 +595,7 @@ impl<K> Chain<K> {
     /// wire's [`GainTarget`](crate::GainTarget) ([`Session::gain`](crate::Session::gain))
     /// wins until then.
     pub fn initial_gain(mut self, gain: Gain) -> Self {
-        self.last().initial = Some(gain);
+        self.last_wire().initial = Some(gain);
         self
     }
 }
@@ -563,7 +622,7 @@ impl<K, W: Weighted, E> Connected<K, W, E> {
     /// wire's [`GainTarget`](crate::GainTarget) ([`Session::gain`](crate::Session::gain))
     /// wins until then.
     pub fn initial_gain(mut self, gain: Gain) -> Self {
-        self.last().initial = Some(gain);
+        self.last_wire().initial = Some(gain);
         self
     }
 }
@@ -579,3 +638,6 @@ impl<K, W: Wire, E, G: PatchTarget> IntoPatch<K, G> for Connected<K, W, E> {
         patch.wires.extend(self.wires);
     }
 }
+
+#[cfg(test)]
+mod tests;

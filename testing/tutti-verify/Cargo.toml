@@ -18,7 +18,8 @@ workspace = true
 tutti-codec = { path = "../../crates/tutti-codec", features = ["decode-wav", "encode-wav", "encode-flac", "encode-aiff"] }
 tutti-dsp = { path = "../../crates/tutti-dsp" }
 tutti-export = { path = "../../crates/tutti-export" }
-tutti-graph = { path = "../../crates/tutti-graph" }
+# `contract::Direct` and `drive_input`, which the render binaries drive nodes with.
+tutti-graph = { path = "../../crates/tutti-graph", features = ["contract"] }
 tutti-measure = { path = "../../crates/tutti-measure" }
 tutti-midi-protocol = { path = "../../crates/tutti-midi-protocol" }
 tutti-nodes = { path = "../../crates/tutti-nodes", default-features = false, features = ["testing"] }

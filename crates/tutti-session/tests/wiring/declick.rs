@@ -14,7 +14,7 @@ use tutti_buffers::InterleavedMut;
 use tutti_graph::{ForkByClone, declick_frames};
 use tutti_nodes::testing::Const;
 use tutti_session::{
-    Declarations, Graph, KeyError, MainOutput, Mention, NodeDecl, Session, WireStart as _,
+    Declarations, Graph, KeyError, MainOutput, Mention, NodeDecl, Session, WireStart as _, Wires,
 };
 use tutti_units::SampleRate;
 

@@ -64,9 +64,9 @@ use crate::compile::program::{BySlot, Program};
 use crate::compile::timing::Timing;
 use crate::exec::arena::Role;
 use crate::model::fade::Fade;
+use crate::model::param_cells::ParamIn;
 use crate::model::spec::{EventInputPort, EventOutputPort, ValidGraph};
 use crate::node::io::PortKind;
-use crate::node::param::ParamIn;
 use crate::node::shape::Shape;
 use crate::node::{InPlaceMask, Prepare, Wired};
 

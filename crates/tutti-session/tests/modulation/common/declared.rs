@@ -9,7 +9,7 @@ use tutti_graph::{Cx, Event, Io, Node, OutEvents, Params, Prepare, Shape, Status
 use tutti_modulation::{Law, Lfo};
 use tutti_session::{
     Declarations, Graph, MainOutput, Mention, ModulatorDecl, NodeDecl, RangeDecl, Session,
-    WireStart,
+    WireStart, Wires,
 };
 use tutti_ump::{Message, MidiChannel, NoteNumber, U7, Voice1};
 use tutti_units::LineRange;

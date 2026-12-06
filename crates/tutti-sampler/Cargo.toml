@@ -25,11 +25,9 @@ serde = ["dep:serde"]
 # Drive the streamer's cycle by hand instead of by its thread.
 #
 # Exposes `DiskStreamer::manual` + `step`, which run the *same*
-# `StreamerCycle::step` the streamer thread runs. Also exposes `testing`: a transport a
-# test moves between blocks, and the
-# block driver that hands a node its `Env` (which needs `tutti-graph`'s
-# `contract` harness).
-testing = ["tutti-graph/contract"]
+# `StreamerCycle::step` the streamer thread runs. Also exposes `testing`: the
+# builders the tests make nodes with, and a transport a test moves between blocks.
+testing = []
 
 [dependencies]
 # The file edge: `Wave` (the resident buffer a voice plays), and with a
@@ -73,8 +71,9 @@ atomic_float = "1.1"
 [dev-dependencies]
 # The graph-clock tests drive a transport over the sampler's voices.
 tutti-timeline = { path = "../tutti-timeline" }
-# Finds the repo's `assets/` for the tests.
-tutti-fixtures = { path = "../../testing/tutti-fixtures" }
+# Finds the repo's `assets/` for the tests, and renders a node block by block
+# (`render_blocks`, from `graph`).
+tutti-fixtures = { path = "../../testing/tutti-fixtures", features = ["graph"] }
 criterion.workspace = true
 # The crate's own `testing` surface, for the integration tests.
 #

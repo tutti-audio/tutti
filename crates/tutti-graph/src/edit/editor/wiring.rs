@@ -6,8 +6,8 @@ use tutti_buffers::{ChannelLayout, ChannelSet, Float};
 use super::{Editor, MissingSource, WireError};
 use crate::Shape;
 use crate::model::mode::NodeMix;
+use crate::model::param_cells::ParamIn;
 use crate::model::spec::{EventEdge, EventInputPort, EventOutputPort};
-use crate::node::param::ParamIn;
 use crate::{Edge, EdgeId, InputPort, MainOutputId, PortSource, Resolution, Topology};
 
 impl<F: Float> Editor<F> {

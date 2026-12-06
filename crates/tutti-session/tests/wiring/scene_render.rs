@@ -32,7 +32,7 @@ use tutti_nodes::{
     SvfFilterConfig, SvfFilterNode, SvfType, Waveshape,
 };
 use tutti_session::{
-    Declarations, Graph, Key, MainOutput, Mention, NodeDecl, Session, WireStart as _,
+    Declarations, Graph, Key, MainOutput, Mention, NodeDecl, Session, WireStart as _, Wires,
 };
 use tutti_units::{Db, Drive, Hz, Q, SampleRate, Samples};
 
