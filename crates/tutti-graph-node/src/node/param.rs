@@ -259,7 +259,7 @@ pub enum ParamPortsError {
     /// An address (kind and index) listed twice.
     #[error("{0:?} is declared modulatable twice")]
     Duplicate(UnitAddr),
-    /// [`ParamPorts::MIX_ADDR`]: the graph's own, which a node's mix is driven at.
+    /// [`ParamPorts::MIX_ADDR`]: the address a node's mix is driven at, which no node declares.
     #[error("{0:?} is reserved for a node's mix")]
     Reserved(UnitAddr),
 }

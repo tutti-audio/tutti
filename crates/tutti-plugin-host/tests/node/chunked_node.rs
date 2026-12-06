@@ -38,7 +38,7 @@ use tutti_timeline::TempoReader;
 use tutti_ump::{Message, MidiChannel, MidiGroup, NoteNumber, NoteVelocity, U7, Voice2};
 use tutti_units::Normalized;
 use tutti_units::ParamId;
-use tutti_units::{Beat, Bpm, Frame, SampleRate};
+use tutti_units::{Beat, Bpm, Frame, Losses, SampleRate};
 
 const SR: SampleRate = SampleRate::SR_48K;
 /// Quarter notes per frame at 120 BPM and 48 kHz.
@@ -1410,18 +1410,18 @@ fn the_midi_in_flight_at_a_reset_is_lost_and_counted() {
         .expect("the node declares an event input");
     unit.events(unit_in, &[note_on(70, 100)]);
     run_block(&mut unit, 0, 100);
-    assert_eq!(unit.lost(), 0);
+    assert_eq!(unit.lost(), Losses::NONE);
     assert_eq!(controls.dropped_midi_in(), 0, "held, not lost");
     unit.node.reset();
     assert_eq!(controls.dropped_midi_in(), 1, "dropped with the chunk");
     run_block(&mut unit, 100, 100);
     assert_eq!(
         unit.lost(),
-        1,
+        Losses::lost(1),
         "reported to the executor with the next block"
     );
     run_block(&mut unit, 200, 100);
-    assert_eq!(unit.lost(), 1, "once");
+    assert_eq!(unit.lost(), Losses::lost(1), "once");
 }
 
 /// **A chunk's transport changes past the inline bound are dropped and

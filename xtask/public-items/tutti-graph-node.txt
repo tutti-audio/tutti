@@ -54,6 +54,8 @@ fn event::sorted::SortedEvents::len
 fn event::sorted::SortedEvents::new
 fn event::sorted::SortedEvents::params
 fn event::sorted::SortedEvents::sort
+fn event::sorted::SortedEvents::trusted
+fn event::sorted::SortedEvents::trusted_params
 fn event::sorted::SortedEvents::with_both
 fn event::types::Event::harmony
 fn event::types::Event::is_note_off
@@ -390,6 +392,7 @@ fn node::time::Offset::index
 fn node::time::Offset::last
 fn node::time::Offset::new
 fn node::time::Offset::of
+fn node::time::Offset::raw
 fn node::time::TransportChanges::as_slice
 fn node::time::TransportChanges::is_empty
 fn node::time::TransportChanges::is_full

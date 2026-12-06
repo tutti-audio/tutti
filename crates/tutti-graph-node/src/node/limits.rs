@@ -4,8 +4,8 @@ use tutti_units::Seconds;
 
 /// The upper bound on any single node's reported latency: ten seconds.
 ///
-/// A duration, so the bound follows the graph's rate: `tutti_graph::delays` and
-/// `tutti_graph::latency_plan` take the rate and convert it with
+/// A duration, so the bound follows the graph's rate: `tutti-graph`'s `delays` and
+/// `latency_plan` take the rate and convert it with
 /// [`Seconds::to_samples_ceil`](tutti_units::Seconds::to_samples_ceil)
 /// (480 000 frames at 48 kHz, 960 000 at 96 kHz), and
 /// `Editor::set_latency` converts it at the

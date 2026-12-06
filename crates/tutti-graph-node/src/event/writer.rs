@@ -5,6 +5,7 @@ use std::cell::Cell;
 use std::num::NonZeroU32;
 
 use tutti_rt::CappedVec;
+use tutti_units::Losses;
 
 use crate::event::types::Event;
 use crate::node::param_event::ParamEvent;
@@ -119,20 +120,20 @@ impl EventDensity {
 /// refused events a node later wrote (`EventWriter::recovered`).
 #[derive(Debug, Default)]
 pub struct PortCount {
-    refused: Cell<u32>,
-    recovered: Cell<u32>,
+    refused: Cell<Losses>,
+    recovered: Cell<Losses>,
 }
 
 impl PortCount {
     /// Events refused or skipped.
     #[must_use]
-    pub fn refused(&self) -> u32 {
+    pub fn refused(&self) -> Losses {
         self.refused.get()
     }
 
     /// Refused events a node later wrote.
     #[must_use]
-    pub fn recovered(&self) -> u32 {
+    pub fn recovered(&self) -> Losses {
         self.recovered.get()
     }
 }
@@ -227,7 +228,7 @@ impl<'a> EventWriter<'a> {
 
     fn count_lost(&self) {
         if let Some(d) = self.dropped {
-            d.refused.set(d.refused() + 1);
+            d.refused.set(d.refused() + Losses::refused(1));
         }
     }
 
@@ -306,7 +307,7 @@ impl<'a> EventWriter<'a> {
     /// count (`Executor::lost_event_count`) takes it back.
     pub fn recovered(&self) {
         if let Some(d) = self.dropped {
-            d.recovered.set(d.recovered() + 1);
+            d.recovered.set(d.recovered() + Losses::refused(1));
         }
     }
 

@@ -11,7 +11,7 @@ use tutti_graph_node::{
     TransportHistory, TransportPosition,
 };
 use tutti_rt::CappedVec;
-use tutti_units::{Frame, Latency, SampleRate, Samples};
+use tutti_units::{Frame, Latency, Losses, SampleRate, Samples};
 
 use crate::drive::{HAND_EVENT_CAPACITY, param_room};
 
@@ -226,7 +226,7 @@ pub struct Direct<N: ?Sized, F: Float = f32> {
     params_in: Vec<Vec<ParamEvent>>,
     params_out: Vec<CappedVec<ParamEvent>>,
     /// What the node reported with `Io::count_lost`, over every block.
-    lost: u64,
+    lost: Losses,
     /// The records the node logged, when [`log`](Direct::log) is set.
     capture: Option<LogCapture>,
     logged: Vec<RtRecord>,
@@ -367,7 +367,7 @@ impl<N: Node<F> + ?Sized, F: Float> Direct<N, F> {
             transport: TransportPosition::default(),
             inputs: vec![vec![F::ZERO; frames]; ins],
             outputs: vec![vec![F::ZERO; frames]; outs],
-            lost: 0,
+            lost: Losses::NONE,
             capture: None,
             logged: Vec::new(),
         }
@@ -404,7 +404,7 @@ impl<N: Node<F> + ?Sized, F: Float> Direct<N, F> {
     /// The events the node reported lost (`Io::count_lost`) over every block
     /// since this driver was built: what an executor adds to its lost-event
     /// count. Cumulative: reading it does not drain or reset it.
-    pub fn lost(&self) -> u64 {
+    pub fn lost(&self) -> Losses {
         self.lost
     }
 
@@ -565,7 +565,7 @@ impl<N: Node<F> + ?Sized, F: Float> Direct<N, F> {
                 SortedEvents::with_both(list, params, len).expect("sorted events inside the block");
         }
         let dropped = tutti_graph_node::PortCount::default();
-        let lost = core::cell::Cell::new(0u32);
+        let lost = core::cell::Cell::new(Losses::NONE);
         let n_ev_out = self.events_out.len();
         let mut bufs = self.events_out.iter_mut().zip(&mut self.params_out);
         let mut writers: [EventWriter<'_>; tutti_graph_node::MAX_PORTS] =
@@ -609,7 +609,7 @@ impl<N: Node<F> + ?Sized, F: Float> Direct<N, F> {
         if let Some(capture) = &mut self.capture {
             capture.end_block(NodeKey(0), env.frame, &mut self.logged);
         }
-        self.lost += u64::from(lost.get());
+        self.lost += lost.get();
         for list in &mut self.events_in {
             list.clear();
         }

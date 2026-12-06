@@ -14,7 +14,7 @@
 //! [`MaxBlock`] the node was prepared with. A node therefore never clamps.
 
 use tutti_buffers::{BufferError, Float, PlanesMut};
-use tutti_units::{Samples, Tail};
+use tutti_units::{Losses, Samples, Tail};
 
 use crate::event::sorted::{SortedEvents, SubBlocks};
 use crate::event::writer::EventWriter;
@@ -86,7 +86,7 @@ pub struct Io<'a, F: Float = f32> {
     params: &'a [ParamInput<'a, F>],
     /// Where [`count_lost`](Self::count_lost) adds; `None` where nothing
     /// counts (a hand-built `Io`).
-    lost: Option<&'a std::cell::Cell<u32>>,
+    lost: Option<&'a std::cell::Cell<Losses>>,
     /// Where [`report_tail`](Self::report_tail) stores; `None` where nothing
     /// reads it (a hand-built `Io`).
     tail: Option<&'a std::cell::Cell<Option<Tail>>>,
@@ -455,7 +455,7 @@ impl<'a, F: Float> Io<'a, F> {
 
     /// These buffers, counting [`count_lost`](Self::count_lost) into `lost`.
     #[inline]
-    pub fn lost_into(mut self, lost: &'a std::cell::Cell<u32>) -> Self {
+    pub fn lost_into(mut self, lost: &'a std::cell::Cell<Losses>) -> Self {
         self.lost = Some(lost);
         self
     }
@@ -468,7 +468,7 @@ impl<'a, F: Float> Io<'a, F> {
     #[inline]
     pub fn count_lost(&self, n: u64) {
         if let Some(c) = self.lost {
-            c.set(c.get().saturating_add(u32::try_from(n).unwrap_or(u32::MAX)));
+            c.set(c.get() + Losses::lost(n));
         }
     }
 

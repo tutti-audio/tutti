@@ -6,7 +6,7 @@ use std::cell::Cell;
 use tutti_buffers::Float;
 
 use tutti_buffers::MaxBlock;
-use tutti_units::{Samples, Tail};
+use tutti_units::{Losses, Samples, Tail};
 
 use super::state::{Inject, Unit};
 use crate::compile::ids::{Generation, PlanUnitId};
@@ -828,7 +828,7 @@ fn assemble<const N: usize, E: EventSlots + ?Sized>(
         }
     }
     if lost > 0 {
-        dropped.at_node(unit, lost);
+        dropped.at_node(unit, Losses::lost(u64::from(lost)));
     }
     for (view, held) in views.iter().flatten().zip(held_in.iter_mut()) {
         held.observe(&view.events);
@@ -958,12 +958,8 @@ impl<'p, F: Float> Call<'p, '_, F> {
         events.borrow_sorted(
             &nodes.event_borrows[np.event_borrows.range()],
             |port, v| {
-                let sorted = SortedEvents::with_both(&v.events, &v.params, frames);
-                debug_assert!(
-                    sorted.is_ok(),
-                    "the executor's lists are sorted and in block"
-                );
-                evin[port as usize] = sorted.unwrap_or(SortedEvents::EMPTY);
+                evin[port as usize] =
+                    SortedEvents::trusted(&v.events, frames).trusted_params(&v.params, frames);
             },
             |port, v| evout_bufs[port as usize] = Some(v),
         );
@@ -981,7 +977,7 @@ impl<'p, F: Float> Call<'p, '_, F> {
             let EventSlot { events, params } = slot;
             *w = EventWriter::new(events, params, self.cap, frames as u32, d);
         }
-        let unplaced = Cell::new(0u32);
+        let unplaced = Cell::new(Losses::NONE);
         let io = Io::new(
             self.max,
             frames,
@@ -1000,12 +996,12 @@ impl<'p, F: Float> Call<'p, '_, F> {
         .tail(self.reported)
         .log_into(self.log);
         let status = node.process(&self.cx(), io);
-        if unplaced.get() != 0 {
+        if unplaced.get() != Losses::NONE {
             dropped.at_node(self.unit, unplaced.get());
         }
         for (port, d) in drops.iter().take(e_out).enumerate() {
             let (refused, recovered) = (d.refused(), d.recovered());
-            if refused != 0 || recovered != 0 {
+            if refused != Losses::NONE || recovered != Losses::NONE {
                 dropped.at_port(self.unit, port as u16, refused, recovered);
             }
         }

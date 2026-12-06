@@ -4,7 +4,7 @@ use tutti_buffers::Float;
 
 use tutti_platform::with_no_denormals;
 use tutti_rt::RingWriter;
-use tutti_units::Samples;
+use tutti_units::{Losses, Samples};
 
 use super::commit::{Crossfade, retire_fade};
 use super::node_op::Flags;
@@ -57,7 +57,7 @@ pub(super) fn end_fades<F: Float>(
                 inj.events.rotate_right(room);
                 let lost = next.chase.len() - room;
                 if lost > 0 {
-                    dropped.at_node(unit, u32::try_from(lost).unwrap_or(u32::MAX));
+                    dropped.at_node(unit, Losses::lost(u64::try_from(lost).unwrap_or(u64::MAX)));
                 }
                 inj.live = true;
                 has_inject[unit] = true;

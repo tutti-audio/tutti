@@ -3,7 +3,7 @@
 
 use tutti_buffers::Float;
 use tutti_rt::CappedVec;
-use tutti_units::Samples;
+use tutti_units::{Losses, Samples};
 
 use super::commit::{Commit, Incoming, Install, Relined, cut_fades, retire_fade, send_back};
 use super::stage::{Origin, Route, Sink, Staged, sort_by_offset};
@@ -532,11 +532,13 @@ impl<F: Float> Executor<F> {
             match flush_target(plan, inject, has_inject, Sink { unit: to, port: 0 }) {
                 Some(shell) => {
                     let lost = fill(&mut shell.events, events);
-                    self.dropped.at_node(to, refused.saturating_add(lost));
+                    self.dropped
+                        .at_node(to, Losses::lost(u64::from(refused.saturating_add(lost))));
                 }
                 None => {
                     let lost = u32::try_from(events.len()).unwrap_or(u32::MAX);
-                    self.dropped.at_node(to, lost.saturating_add(refused));
+                    self.dropped
+                        .at_node(to, Losses::lost(u64::from(lost.saturating_add(refused))));
                 }
             }
         }
@@ -553,7 +555,7 @@ impl<F: Float> Executor<F> {
                         for table in inj.owed.drain(..) {
                             lost = lost.saturating_add(shell.owe(table, &mut st.spare_tables));
                         }
-                        self.dropped.at_node(u, lost);
+                        self.dropped.at_node(u, Losses::lost(u64::from(lost)));
                     }
                 }
                 Origin::Delay(from) => {
@@ -566,7 +568,7 @@ impl<F: Float> Executor<F> {
                         if let Some(table) = f.take_owed() {
                             lost = lost.saturating_add(shell.owe(table, &mut st.spare_tables));
                         }
-                        self.dropped.at_node(u, lost);
+                        self.dropped.at_node(u, Losses::lost(u64::from(lost)));
                     }
                 }
                 Origin::Feedback(from) => {
@@ -575,7 +577,7 @@ impl<F: Float> Executor<F> {
                     {
                         let lost = f.flush_into(&mut shell.events);
                         self.dropped
-                            .at_node(u, u32::try_from(lost).unwrap_or(u32::MAX));
+                            .at_node(u, Losses::lost(u64::try_from(lost).unwrap_or(u64::MAX)));
                     }
                 }
             }
@@ -649,7 +651,8 @@ impl<F: Float> Executor<F> {
                         debug_assert!(false, "a FIFO that owes closes has a table");
                         let mut lost = 0u32;
                         owing.for_each(|h| h.close_each(|_| lost = lost.saturating_add(1)));
-                        self.dropped.at_node(closer.to.unit, lost);
+                        self.dropped
+                            .at_node(closer.to.unit, Losses::lost(u64::from(lost)));
                     }
                 }
                 // The edge ended: the table takes what the source holds
@@ -668,7 +671,8 @@ impl<F: Float> Executor<F> {
                         closer.route = Route::Sink(table);
                     } else {
                         let lost = shell.owe(table, &mut st.spare_tables);
-                        self.dropped.at_node(closer.to.unit, lost);
+                        self.dropped
+                            .at_node(closer.to.unit, Losses::lost(u64::from(lost)));
                     }
                 }
                 Route::Placed => {}
@@ -696,7 +700,7 @@ impl<F: Float> Executor<F> {
         // with the plan. What its buffer refused is counted now, and what a
         // successor with no event input cannot take is dropped, counted.
         for (u, refused) in departed.held_refused.drain(..) {
-            self.dropped.at_node(u, refused);
+            self.dropped.at_node(u, Losses::lost(u64::from(refused)));
         }
         for &u in &st.queued {
             let unit = &plan.units[u];
@@ -711,7 +715,7 @@ impl<F: Float> Executor<F> {
                 && !queued.chase.is_empty()
             {
                 let lost = u32::try_from(queued.chase.len()).unwrap_or(u32::MAX);
-                self.dropped.at_node(u, lost);
+                self.dropped.at_node(u, Losses::lost(u64::from(lost)));
                 queued.chase.clear();
             }
         }

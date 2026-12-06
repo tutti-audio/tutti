@@ -508,8 +508,11 @@ impl Offset {
     /// An offset not (yet) checked against a block: the relative spacing of
     /// flushed events, before they are clamped into the block that delivers
     /// them ([`clamped`](Self::clamped)), and positions the crate's own
-    /// executors computed inside a block they know the length of.
-    pub(crate) const fn raw(v: u32) -> Offset {
+    /// executors computed inside a block they know the length of. Admits
+    /// every `u32`, which no block length does ([`new`](Self::new) refuses an
+    /// offset at the block's end).
+    #[must_use]
+    pub const fn raw(v: u32) -> Offset {
         Offset(v)
     }
 }

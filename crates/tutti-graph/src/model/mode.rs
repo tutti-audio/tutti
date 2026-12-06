@@ -107,7 +107,7 @@ use std::sync::atomic::Ordering;
 
 use atomic_float::AtomicF64;
 use tutti_rt::{AtomicCell, AtomicWord, CappedVec, Collector, ParamCell};
-use tutti_units::{Mix, Samples, UnitAddr, UnitParam};
+use tutti_units::{Mix, Samples, UnitAddr};
 
 use crate::exec::arena::Arena;
 use crate::exec::declick::{Progress, declick_gains};
@@ -196,11 +196,11 @@ impl NodeMix {
     /// [`ParamIn`](crate::ParamIn) key of the mix in
     /// [`GraphSpec::params`](crate::GraphSpec::connect_param): a node's mix
     /// is addressed by its node, never by a kind and an index it declares
-    /// (index 255 of [`UnitParam::Wet`] is reserved:
+    /// (index 255 of [`UnitParam::Wet`](tutti_units::UnitParam::Wet) is reserved:
     /// [`ParamPortsError::Reserved`](tutti_graph_node::ParamPortsError::Reserved)), so
     /// the events that drive it name this one fixed address. A control lane
     /// for a mix is built with `UnitLaneConfig::new(NodeMix::ADDR, ..)`.
-    pub const ADDR: UnitAddr = UnitAddr::new(UnitParam::Wet, u8::MAX);
+    pub const ADDR: UnitAddr = ParamPorts::MIX_ADDR;
 
     /// The range a mix's port gets without an entry: the whole blend.
     pub const DEFAULT_RANGE: RangeView = RangeView::Line { lo: 0.0, hi: 1.0 };

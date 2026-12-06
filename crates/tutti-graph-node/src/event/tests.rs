@@ -1,7 +1,7 @@
 use tutti_buffers::MaxBlock;
 use tutti_rt::CappedVec;
 use tutti_ump::{Message, MidiChannel, NoteNumber, U7, Ump, Voice1};
-use tutti_units::Samples;
+use tutti_units::{Losses, Samples};
 
 use crate::event::sorted::{EventOrderError, SortedEvents};
 use crate::event::types::{Event, EventKind};
@@ -60,7 +60,7 @@ fn writer_rejects_out_of_order_out_of_block_and_overflow() {
     assert_eq!(w.push(ev(5, 0)), Ok(()));
     assert_eq!(w.push(ev(6, 0)), Err(EventRejected::Full));
     assert_eq!(w.len(), 2);
-    assert_eq!(dropped.refused(), 3);
+    assert_eq!(dropped.refused(), Losses::refused(3));
 }
 
 /// The splitter under test, written the obvious way: every distinct
@@ -199,7 +199,10 @@ fn a_writer_at_capacity_takes_note_offs_to_its_room() {
     assert_eq!(w.push(off(12)), Err(EventRejected::Full));
     w.count_skipped();
     w.recovered();
-    assert_eq!((dropped.refused(), dropped.recovered()), (3, 1));
+    assert_eq!(
+        (dropped.refused(), dropped.recovered()),
+        (Losses::refused(3), Losses::refused(1))
+    );
     assert_eq!(w.len(), 10);
 }
 

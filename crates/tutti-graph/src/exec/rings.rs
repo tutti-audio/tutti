@@ -514,11 +514,10 @@ impl EventFifo {
                 continue;
             }
             out.push(Event {
-                offset: Offset::clamped(
+                offset: Offset::raw(
                     (t + self.delay)
                         .since(first)
                         .map_or(0, |d| d.get().min(u32::MAX as usize) as u32),
-                    Samples::new(u32::MAX as usize),
                 ),
                 ..e
             });
@@ -678,6 +677,37 @@ mod tests {
         assert_eq!(lost, 3 - room);
         assert_eq!(new.events.q.capacity(), room);
         assert!(new.pending().all(|e| e.is_note_off()));
+    }
+
+    /// A flush keeps the spacing of events up to the largest a `u32` holds:
+    /// an event `u32::MAX` frames after the first keeps that offset, one past
+    /// it is held at it.
+    #[test]
+    fn a_flush_admits_the_largest_spacing_an_offset_holds() {
+        let mut f = EventFifo::sized(Samples::new(0), 8, 8);
+        let e = |frame: u64| (Frame::new(frame), note(0, false, 1));
+        let far = u64::from(u32::MAX);
+        f.events.q.extend([e(0), e(far), e(far + 1)]);
+        let mut out = CappedVec::with_capacity(3);
+        assert_eq!(f.flush_into(&mut out), 0);
+        let offsets: Vec<u32> = out.iter().map(|e| e.offset.get()).collect();
+        assert_eq!(offsets, [0, u32::MAX, u32::MAX]);
+    }
+
+    /// An event is due in a block when its frame is inside it: the block's
+    /// last frame is delivered there, the frame after it waits.
+    #[test]
+    fn an_event_due_at_the_last_frame_is_delivered_and_one_at_the_end_waits() {
+        let mut f = EventFifo::sized(Samples::new(0), 8, 8);
+        f.events.q.extend([
+            (Frame::new(7), note(0, false, 1)),
+            (Frame::new(8), note(0, false, 2)),
+        ]);
+        let mut out = CappedVec::with_capacity(8);
+        pop_due_events(&mut f, &mut out, 8);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].offset.get(), 7);
+        assert_eq!(f.queued(), 1);
     }
 
     /// An event is delivered `len` frames later, in whichever block that is.

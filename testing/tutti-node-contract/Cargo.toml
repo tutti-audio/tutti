@@ -1,6 +1,6 @@
 [package]
 name = "tutti-node-contract"
-version = "0.1.0"
+version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 description = "The node contract: drives a node by hand and through every path the graph can put it on"
