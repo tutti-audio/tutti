@@ -10,7 +10,7 @@
 
 use tutti_graph::{Editor, Executor};
 use tutti_graph_node::{
-    EventKind, HostValues, NodeKey, Offset, TransportChanges, TransportPosition,
+    EventKind, HostValues, NodeKey, Offset, ProjectValues, TransportChanges, TransportPosition,
 };
 use tutti_midi_protocol::{MtcRate, Recipient};
 use tutti_midi_runtime::{SyncMessages, SyncOut, SyncOutConfig, SyncOutControls};
@@ -44,7 +44,7 @@ struct Rig {
     exec: Executor,
     seen: Seen,
     controls: std::sync::Arc<SyncOutControls>,
-    /// The meter the host lends each block (`Cx::meter`): 4/4 unless a test
+    /// The meter the host lends each block (`Cx::project`): 4/4 unless a test
     /// sets it, `None` for a host that lends none.
     meter: Option<MeterMap>,
     /// The first frame of the next block.
@@ -92,8 +92,17 @@ impl Rig {
         }
         self.seen.lock().unwrap().clear();
         self.exec.apply_pending();
-        self.exec
-            .render_applied(len, &start, &cuts, &[], &mut [], self.meter.as_ref(), None);
+        self.exec.render_applied(
+            len,
+            &start,
+            &cuts,
+            &[],
+            &mut [],
+            ProjectValues {
+                meter: self.meter.as_ref(),
+                tempo: None,
+            },
+        );
         self.frame += len as u64;
         heard(&self.seen)
     }
@@ -743,7 +752,7 @@ fn a_locate_or_a_wrap_with_mtc_and_no_clock_sends_no_song_position_and_no_stop()
 }
 
 /// **A host that lends no meter gets no Flex Data**: Flex on, a start with
-/// no `Cx::meter` sends neither Set Tempo nor Set Time Signature (with one
+/// no `Cx::project` sends neither Set Tempo nor Set Time Signature (with one
 /// lent, `flex_states_the_tempo_and_the_nodes_meter_once` sends both).
 #[test]
 fn a_host_that_lends_no_meter_gets_no_flex_data() {
@@ -795,8 +804,10 @@ fn a_fork_keeps_the_messages_and_states_the_meter_its_block_lends() {
         &TransportChanges::NONE,
         &[],
         &mut [&mut out[..]],
-        Some(&in_meter(3, 4)),
-        None,
+        ProjectValues {
+            meter: Some(&in_meter(3, 4)),
+            tempo: None,
+        },
     );
     let signatures: Vec<_> = heard(&rig.seen)
         .into_iter()

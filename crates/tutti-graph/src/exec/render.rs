@@ -15,9 +15,9 @@ use crate::compile::plan::Plan;
 use crate::exec::loss::Dropped;
 use crate::exec::par::{Block, BlockInputs};
 use crate::exec::slots::SlotFlags;
-use tutti_graph_node::{Env, PlayClock, TransportChanges, TransportHistory, TransportPosition};
-use tutti_music::MeterMap;
-use tutti_tempo::TempoMap;
+use tutti_graph_node::{
+    Env, PlayClock, ProjectValues, TransportChanges, TransportHistory, TransportPosition,
+};
 
 /// After a block in which a crossfade reached its end: retire each ended
 /// fade's outgoing unit into the commit that started it, and start the fade
@@ -122,7 +122,14 @@ impl<F: Float> Executor<F> {
     ) {
         with_no_denormals(|| {
             self.apply_pending();
-            self.render_applied(frames, transport, changes, inputs, outputs, None, None);
+            self.render_applied(
+                frames,
+                transport,
+                changes,
+                inputs,
+                outputs,
+                ProjectValues::NONE,
+            );
         });
     }
 
@@ -150,10 +157,10 @@ impl<F: Float> Executor<F> {
     /// in release the block renders silence into what was given, running no
     /// node.
     ///
-    /// `meter` is the project's meter for this block, lent by the host once
-    /// for the block and handed to every node through [`Cx::meter`](tutti_graph_node::Cx#structfield.meter) (on a pool or
-    /// not); `None` where the host has none. `tempo` is the project's
-    /// tempo map, lent the same way and handed through [`Cx::tempo`](tutti_graph_node::Cx#structfield.tempo).
+    /// `project` is the project's meter and tempo map for this block, lent by
+    /// the host once for the block and handed to every node through
+    /// [`Cx::project`](tutti_graph_node::Cx#structfield.project) (on a pool or
+    /// not); [`ProjectValues::NONE`] where the host has none.
     ///
     /// # Panics
     ///
@@ -165,8 +172,7 @@ impl<F: Float> Executor<F> {
         changes: &TransportChanges,
         inputs: &[&[F]],
         outputs: &mut [&mut [F]],
-        meter: Option<&MeterMap>,
-        tempo: Option<&TempoMap>,
+        project: ProjectValues<'_>,
     ) {
         let _rt = self.prepare.enter_rt_scope();
         // `move` captures `self` as one pointer; the precise capture of every
@@ -354,8 +360,7 @@ impl<F: Float> Executor<F> {
                         plan,
                         env: &env,
                         history,
-                        meter,
-                        tempo,
+                        project,
                         frames,
                         max,
                         cap,

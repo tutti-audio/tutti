@@ -61,16 +61,34 @@ pub trait RenderClock: Send + Sync {
         (transport, changes, frames)
     }
 
-    /// The meter the graph's nodes read through `Cx::meter` while it renders
-    /// under this clock. `None` (the default) is no meter: 4/4 from beat 0.
-    fn meter(&self) -> Option<&MeterMap> {
-        None
+    /// The project values the graph's nodes read through `Cx::project` while
+    /// it renders under this clock. [`ProjectValues::NONE`] (the default) lends
+    /// neither.
+    fn project(&self) -> ProjectValues<'_> {
+        ProjectValues::NONE
     }
+}
 
-    /// The tempo map the graph's nodes read through `Cx::tempo` while it
-    /// renders under this clock. `None` (the default) is no map: a node takes
-    /// the tempo of the block's transport as it stands.
-    fn tempo(&self) -> Option<&TempoMap> {
-        None
-    }
+/// The project's values for one block, lent once per block by the host that
+/// renders it and read at any beat the block visits, so a loop wrap and any
+/// number of changes inside the block are exact. `Cx::project` carries it.
+#[derive(Clone, Copy, Debug)]
+pub struct ProjectValues<'a> {
+    /// The project's meter, or `None` where the host has none (a hand-built
+    /// `Cx`): a node counting bars then counts 4/4 from beat 0.
+    pub meter: Option<&'a MeterMap>,
+    /// The project's tempo map, or `None` where the host has none (a
+    /// hand-built `Cx`): a node placing something by beat then takes the tempo
+    /// of the block's transport (`Env::transport`) as it stands. How long a
+    /// placed voice has played through a tempo step or ramp is the map's
+    /// seconds.
+    pub tempo: Option<&'a TempoMap>,
+}
+
+impl ProjectValues<'_> {
+    /// Neither a meter nor a tempo map.
+    pub const NONE: Self = Self {
+        meter: None,
+        tempo: None,
+    };
 }

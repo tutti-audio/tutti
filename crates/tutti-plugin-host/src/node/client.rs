@@ -1034,7 +1034,9 @@ pub(super) fn render_with<P: Processor, S: Float>(
 #[cfg(test)]
 mod transport_tests {
     use super::*;
-    use tutti_graph_node::{Env, TransportChanges, TransportHistory, TransportPosition};
+    use tutti_graph_node::{
+        Env, ProjectValues, TransportChanges, TransportHistory, TransportPosition,
+    };
     use tutti_music::TimeSignature;
     use tutti_music::{BeatsPerBar, MeterChange, MeterMap, NoteValue};
     use tutti_tempo::TempoMap;
@@ -1072,8 +1074,7 @@ mod transport_tests {
             env: e,
             arrival: Latency::ZERO,
             history: TransportHistory::none(),
-            meter: None,
-            tempo: None,
+            project: ProjectValues::NONE,
         }
     }
 

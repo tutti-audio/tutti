@@ -122,7 +122,7 @@ pub struct OfflineTimeline {
     /// no `end > start` guard of its own.
     loop_range: Option<LoopRange>,
     /// The meter a render under this timeline lends its nodes
-    /// ([`RenderClock::meter`](tutti_graph_node::RenderClock::meter)), or `None` for a
+    /// ([`RenderClock::project`](tutti_graph_node::RenderClock::project)), or `None` for a
     /// render with no meter (a node then counts 4/4 bars).
     meter: Option<Arc<MeterMap>>,
 }
@@ -167,7 +167,7 @@ impl OfflineTimeline {
     }
 
     /// This timeline lending `meter` to the graph it renders
-    /// ([`RenderClock::meter`](tutti_graph_node::RenderClock::meter)), so a metronome in
+    /// ([`RenderClock::project`](tutti_graph_node::RenderClock::project)), so a metronome in
     /// the render counts the project's bars. It keeps the map it is given: a
     /// later edit to the project's meter does not reach it.
     #[must_use]
@@ -387,13 +387,13 @@ impl tutti_graph_node::RenderClock for OfflineTimeline {
         self.block(frames)
     }
 
-    fn meter(&self) -> Option<&MeterMap> {
-        self.meter.as_deref()
-    }
-
-    /// The map the timeline was given: its render's nodes place by it.
-    fn tempo(&self) -> Option<&TempoMap> {
-        Some(&self.tempo_map)
+    /// The meter the timeline was given and the map it holds: its render's
+    /// nodes read and place by them.
+    fn project(&self) -> tutti_graph_node::ProjectValues<'_> {
+        tutti_graph_node::ProjectValues {
+            meter: self.meter.as_deref(),
+            tempo: Some(&self.tempo_map),
+        }
     }
 }
 

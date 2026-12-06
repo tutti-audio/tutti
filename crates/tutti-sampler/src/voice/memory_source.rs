@@ -1719,7 +1719,7 @@ impl<F: Float> Node<F> for MemorySource<F> {
             .declared_param::<{ UnitParam::Volume as u16 }, _>(&io)
             .last_frame()
             .map(|v| Amplitude::new(v.max(0.0)));
-        let clock = self.clock.observe_with(cx.env, cx.tempo);
+        let clock = self.clock.observe_with(cx.env, cx.project.tempo);
         let frames = io.frames();
         let (_, mut outs) = io.split();
         let width = outs.len();

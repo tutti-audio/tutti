@@ -280,7 +280,7 @@ fn a_constant_map_keeps_the_clip_where_it_was() {
 }
 
 /// **A block lent no map places a clip by the transport's tempo.** An executor
-/// driven by hand (no host to lend a map, so `Cx::tempo` is `None`) over a
+/// driven by hand (no host to lend a map, so `Cx::project`'s tempo is `None`) over a
 /// transport at 120 BPM puts a pool's clip from beat 1 at source frame
 /// `f - 24 000`, from frame 24 000 (`60 / 120` s a beat at 48 kHz): the tempo of
 /// the block's transport is the only tempo the voice has.

@@ -472,7 +472,7 @@ impl<F: SamplerFloat> Node<F> for VoicePool<F> {
     fn process(&mut self, cx: &Cx<'_>, mut io: Io<'_, F>) -> Status {
         self.admit();
         self.loops.publish(cx.env.transport.looping);
-        let clock = self.clock.observe_with(cx.env, cx.tempo);
+        let clock = self.clock.observe_with(cx.env, cx.project.tempo);
         let frames = io.frames();
         let (_, mut outs) = io.split();
         let (mut refs, n) = silenced_slices(&mut outs, self.channels.count() as usize);

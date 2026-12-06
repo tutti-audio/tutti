@@ -197,8 +197,8 @@ impl TransportAudio {
 
     /// A reader of the map the block runs on, for the caller that lends it
     /// once per block and hands the one loan to every call below and to the
-    /// graph's render (`Executor::render_applied`'s `tempo`), so the block's
-    /// position, its cuts and the nodes' `Cx::tempo` all come from one map.
+    /// graph's render (`Executor::render_applied`'s `project`), so the block's
+    /// position, its cuts and the nodes' `Cx::project` tempo all come from one map.
     /// Registers a reader: control thread, once.
     #[must_use]
     pub fn tempo_reader(&self) -> TempoReader {

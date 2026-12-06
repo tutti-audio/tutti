@@ -44,11 +44,10 @@ use std::sync::Arc;
 
 use tutti_buffers::MaxBlock;
 
-use tutti_music::MeterMap;
-use tutti_tempo::TempoMap;
 use tutti_units::{Latency, SampleRate, Samples, Tail};
 
 use crate::history::TransportHistory;
+use crate::node::clock::ProjectValues;
 use crate::node::controls::ParamSet;
 use crate::node::fork::ForkSource;
 use crate::node::io::Io;
@@ -462,19 +461,8 @@ pub struct Cx<'a> {
     /// block's first frame. [`TransportHistory::none`] where nothing is
     /// kept.
     pub history: &'a TransportHistory,
-    /// The project's meter for this block, lent once per block by the host
-    /// that renders it, or `None` where the host has none (a hand-built
-    /// `Cx`): a node counting bars then counts 4/4 from beat 0. One map per
-    /// block, read at any beat the block visits, so a loop wrap and any
-    /// number of meter changes inside the block are exact.
-    pub meter: Option<&'a MeterMap>,
-    /// The project's tempo map for this block, lent once per block by the
-    /// host that renders it, or `None` where the host has none (a hand-built
-    /// `Cx`): a node placing something by beat then takes the tempo of the
-    /// block's transport ([`Env::transport`]) as it stands. One map per
-    /// block, read at any beat the block visits, so how long a placed voice
-    /// has played through a tempo step or ramp is the map's seconds.
-    pub tempo: Option<&'a TempoMap>,
+    /// The project's meter and tempo map for this block.
+    pub project: ProjectValues<'a>,
 }
 
 impl Cx<'_> {

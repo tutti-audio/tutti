@@ -7,8 +7,8 @@ use tutti_buffers::{ChannelLayout, ChannelSet};
 use tutti_graph::{Editor, Executor, OutputPort};
 use tutti_graph_node::{
     Cx, Env, Event, EventWriter, InEvents, IntoNode, Io, LogFilter, LogSlots, Node, NodeKey,
-    OutEvents, ParamEvent, ParamInput, Prepare, RtRecord, SortedEvents, Status, TransportChanges,
-    TransportHistory, TransportPosition,
+    OutEvents, ParamEvent, ParamInput, Prepare, ProjectValues, RtRecord, SortedEvents, Status,
+    TransportChanges, TransportHistory, TransportPosition,
 };
 use tutti_rt::CappedVec;
 use tutti_units::{Frame, Latency, Losses, SampleRate, Samples};
@@ -580,8 +580,7 @@ impl<N: Node<F> + ?Sized, F: Float> Direct<N, F> {
             env,
             arrival: Latency::ZERO,
             history: TransportHistory::none(),
-            meter: None,
-            tempo: None,
+            project: ProjectValues::NONE,
         };
         let max = self.prepare.max_block();
         let io = Io::new(

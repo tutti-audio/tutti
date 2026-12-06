@@ -20,7 +20,7 @@
 //!   leave it where rolling would have, and then no Locate goes at all.
 //! - Flex Data tempo, meter and metronome are the clock's too
 //!   ([`SyncMessages::flex`], [`SyncMessages::metronome`]): the meter is the
-//!   one the host lends the block (`Cx::meter`); a host that lends none gets
+//!   one the host lends the block (`Cx::project`); a host that lends none gets
 //!   no Flex Data.
 //! - **One rate**: MTC and an MMC LOCATE state time codes at
 //!   [`SyncMessages::rate`], so the two cannot disagree.
@@ -284,7 +284,7 @@ impl<F: Float> Node<F> for SyncOut {
             let pending = &mut self.pending;
             self.clock.tick(
                 messages,
-                cx.meter,
+                cx.project.meter,
                 &seg.transport,
                 seg.block_len,
                 &mut |(at, ump): UmpAt| {
