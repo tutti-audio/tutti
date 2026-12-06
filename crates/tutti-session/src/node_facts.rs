@@ -115,6 +115,24 @@ impl<K: AppKey, C: Clock> Session<K, C> {
             .ok_or_else(|| KeyError::Gone(key.clone()))
     }
 
+    /// The readings of the following input declared under `key`: the ratio its
+    /// node reads the ring at, the fill it holds and the frames it padded.
+    ///
+    /// # Errors
+    ///
+    /// [`KeyError`], as [`input`](Self::input) answers: `OtherKind` for an input
+    /// that does not follow its producer.
+    #[cfg(feature = "capture")]
+    pub fn input_follow(&self, key: &K) -> Result<tutti_nodes::InletFollowControls, KeyError<K>> {
+        let node = self
+            .input::<tutti_nodes::InletFollowNode<C::Float>>(key)?
+            .node();
+        self.graph
+            .controls(&node)
+            .cloned()
+            .ok_or_else(|| KeyError::Gone(key.clone()))
+    }
+
     /// Band `band`'s largest gain reduction in the last block, the meter of
     /// the multiband compressor declared under `key`:
     /// [`Db::UNITY`](tutti_units::Db::UNITY) for no reduction. `None` when

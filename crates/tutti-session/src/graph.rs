@@ -44,6 +44,8 @@ use tutti_buffers::MaxBlock;
 use tutti_graph::Compensation;
 #[cfg(feature = "device")]
 use tutti_graph::CompileError;
+#[cfg(feature = "capture")]
+use tutti_graph::InletRing;
 use tutti_graph::{
     BusOutputPort, CommitError, Edge as RawEdge, EdgeFade, EdgeGain, EdgeGainError, EdgeId, Editor,
     EventEdge, EventInputPort, EventOutputPort, Executor, Fade, FeedbackFrom, InputPort as RawIn,
@@ -51,8 +53,6 @@ use tutti_graph::{
 };
 #[cfg(feature = "midi")]
 use tutti_graph::{EventCapacity, EventInletNode, EventInletWriter};
-#[cfg(feature = "capture")]
-use tutti_graph::{InletNode, InletRing};
 #[cfg(feature = "plugin")]
 use tutti_graph::{LatencyError, TailError};
 use tutti_graph::{MeterId, MeterSpec, MissingSource, NotEditable, TapId};
@@ -1018,15 +1018,15 @@ impl<N: IntoNode<F>, F: Float> Split<N, F> {
 }
 
 impl<F: Float> Graph<F> {
-    /// The node for `ring`, once its rate is the graph's: an input's node and
-    /// what its reopening swaps in. An inlet **does not resample**, and its clock is not
-    /// the graph's: the producer must run at the graph's rate, checked here, once.
+    /// Whether `ring`'s rate is the graph's, for an input's node and what its
+    /// reopening swaps in. An inlet **does not resample**, and its clock is not
+    /// the graph's: the producer must run at the graph's rate, checked once.
     ///
     /// # Errors
     ///
     /// [`InletError::RateMismatch`] when the ring's rate is not the graph's.
     #[cfg(feature = "capture")]
-    pub(crate) fn inlet_node(&self, ring: InletRing<F>) -> Result<InletNode<F>, InletError> {
+    pub(crate) fn check_inlet_rate(&self, ring: &InletRing<F>) -> Result<(), InletError> {
         let graph = self.editor.prepare().sample_rate();
         if ring.rate() != graph {
             return Err(InletError::RateMismatch {
@@ -1034,7 +1034,7 @@ impl<F: Float> Graph<F> {
                 graph,
             });
         }
-        Ok(InletNode::new(ring))
+        Ok(())
     }
 }
 

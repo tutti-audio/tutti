@@ -241,7 +241,9 @@ pub use graph::{
     Committed, Graph, LIVE_MAX_BLOCK, MainOutputReader, NotReopened, Reopened, ReplaceRefused,
 };
 #[cfg(feature = "capture")]
-pub use input::{Capture, Input, InputConfig, InputDecl, InputOpener, OpenedInput};
+pub use input::{
+    Capture, Input, InputConfig, InputDecl, InputFollowConfig, InputKind, InputOpener, OpenedInput,
+};
 pub use key::{
     BusInputPort, BusWire, ChannelEdge, ChannelWire, EventEdge, EventWire, InputPort, Key,
     MainBusWire, MainOutput, MainOutputDeclaration, MainSink, OutputPort, Removal, Weighted, Wire,

@@ -417,6 +417,8 @@ pub(crate) fn tap_op<F: Float, A: AudioSlots<F>>(
 pub struct TapReader<F: Float = f32> {
     _control: ControlDrop<Self>,
     lanes: Vec<RingReader<F>>,
+    /// The frames each lane holds at most.
+    capacity: Samples,
     lost: Counter<Samples>,
     /// What `lost` read at the last [`take_lost`](Self::take_lost).
     lost_seen: Cell<Samples>,
@@ -476,14 +478,16 @@ impl<F: Float> TapReader<F> {
         };
         let (lost, lost_reader) = counter::<Samples>();
         let end = Arc::new(TapEnd::new(bell.clone()));
-        let (run_prod, run_cons) = ring::<Run>(capacity.get().clamp(1, MAX_RUNS), Overflow::Refuse);
+        let capacity = Samples::new(capacity.get().max(1));
+        let (run_prod, run_cons) = ring::<Run>(capacity.get().min(MAX_RUNS), Overflow::Refuse);
         let (cons, prods): (Vec<_>, Vec<_>) = (0..width)
-            .map(|_| ring::<F>(capacity.get().max(1), Overflow::Refuse))
+            .map(|_| ring::<F>(capacity.get(), Overflow::Refuse))
             .map(|(prod, cons)| (cons, prod))
             .unzip();
         let reader = Self {
             _control: ControlDrop::new(),
             lanes: cons,
+            capacity,
             lost: lost_reader,
             lost_seen: Cell::new(Samples::ZERO),
             cursor: RunCursor::new(run_cons),
@@ -563,6 +567,11 @@ impl<F: Float> TapReader<F> {
     #[must_use]
     pub fn layout(&self) -> ChannelLayout {
         ChannelLayout::from_count(self.lanes.len().try_into().unwrap_or(u16::MAX))
+    }
+
+    /// The frames each lane holds at most: what the ring was built with, at least one.
+    pub(crate) fn capacity(&self) -> Samples {
+        self.capacity
     }
 
     /// Frames readable now: the fewest across lanes. The writer fills every

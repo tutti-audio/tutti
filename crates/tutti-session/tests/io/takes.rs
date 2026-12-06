@@ -19,14 +19,15 @@ use tutti_codec::{Encoding, Format, IntDepth, IntPcm, Pcm, Resample, ToFile};
 use tutti_cpal::MicConfig;
 use tutti_engine::{ManualStream, ManualStreamDriver, OutputSpec};
 use tutti_fixtures::WavePlanes;
-use tutti_graph::{InletRing, TapWriter};
+use tutti_graph::{InletNode, InletRing, TapWriter};
 use tutti_nodes::MetronomeMode;
 use tutti_session::{
-    Armed, Click, Destination, Graph, InletDecl, Input, InputConfig, InputDecl, InputOpener,
-    IntoPatch, LiveSession, MainOutput, Mention, OpenedInput, PluginDecl, Punch, Record, Recorded,
-    Rolling, Session, Start, Take, TakeEnd, TakeError, ToMemory, ToSink, Trim, WireStart, Wires,
+    Armed, Click, Destination, Graph, InletDecl, Input, InputConfig, InputDecl, InputFollowConfig,
+    InputKind, InputOpener, IntoPatch, LiveSession, MainOutput, Mention, OpenedInput, PluginDecl,
+    Punch, Record, Recorded, Rolling, Session, Start, Take, TakeEnd, TakeError, ToMemory, ToSink,
+    Trim, WireStart, Wires,
 };
-use tutti_units::{Amplitude, At, Beat, Frame, SampleRate, Samples};
+use tutti_units::{Amplitude, At, Beat, Frame, SampleRate, Samples, Seconds};
 
 const RATE: f64 = 48_000.0;
 const BLOCK: usize = 256;
@@ -74,11 +75,11 @@ impl InputOpener<f64> for Opener {
     }
 }
 
-struct Rig {
+struct Rig<N = InletNode> {
     session: LiveSession,
     stream: ManualStream,
     capture: Arc<Mutex<Capture>>,
-    input: Input,
+    input: Input<f32, N>,
     /// Frames pushed so far: the next sample's index, and, in lockstep, the
     /// graph frame it is played at.
     pushed: usize,
@@ -88,18 +89,18 @@ struct Rig {
     signal: Option<fn(usize) -> f32>,
 }
 
-fn rig(config: InputConfig, lead: Samples) -> Rig {
+fn rig<Cfg: InputKind<f32>>(config: Cfg, lead: Samples) -> Rig<Cfg::Node> {
     rig_with(config, lead, |_| None::<InletDecl<&'static str>>)
 }
 
 /// [`rig`] with `extra`, the parts of the one patch that declares the input
 /// beside it: a patch declares a capture once, so what else the session holds
 /// is declared with it.
-fn rig_with<P: IntoPatch<&'static str, Graph>>(
-    config: InputConfig,
+fn rig_with<Cfg: InputKind<f32>, P: IntoPatch<&'static str, Graph>>(
+    config: Cfg,
     lead: Samples,
     extra: impl FnOnce(&mut LiveSession) -> P,
-) -> Rig {
+) -> Rig<Cfg::Node> {
     let capture = Arc::new(Mutex::new(Capture {
         writer: None,
         lead,
@@ -134,7 +135,7 @@ fn rig_with<P: IntoPatch<&'static str, Graph>>(
     }
 }
 
-impl Rig {
+impl<N: 'static> Rig<N> {
     /// Pushes `frames` frames of the ramp (the sample at index `i` is `i`,
     /// the right channel its negative), renders them as one block and
     /// updates. Returns the block the session rendered.
@@ -230,7 +231,7 @@ fn read(path: &std::path::Path) -> Vec<[f32; 2]> {
 
 /// Rolls the transport and renders a couple of blocks, so the playhead is
 /// rolling.
-fn roll(rig: &mut Rig) {
+fn roll<N: 'static>(rig: &mut Rig<N>) {
     rig.session.play().expect("queued");
     rig.step(64);
     rig.step(64);
@@ -478,6 +479,30 @@ fn placement_is_the_formula_with_each_term_stated() {
     assert!(latency.is_complete());
     assert_eq!(done.placement().first_frame(), Frame::new(10_000));
     assert_eq!(done.start(), Start::At(Frame::new(10_000 - 727 - 3)));
+}
+
+/// **A following input's lead is the ring's, the target and the resampler's latency.**
+/// An opener lead of 7 frames, a target of 10 ms (480 frames at 48 kHz) and the
+/// resampler's 32 frames put the take's start at F - 519 with no stream reporting.
+#[test]
+fn a_following_inputs_take_is_placed_by_its_nodes_extra_lead() {
+    let dir = tempfile::tempdir().unwrap();
+    let follow = InputFollowConfig::new(InputConfig::default(), Seconds::new(0.01));
+    let mut rig = rig(follow, Samples::new(7));
+    rig.step(256);
+    let take = rig
+        .session
+        .record(
+            Record::new(&rig.input, to_wav(wav(&dir, "f.wav"))).punch(
+                Punch::new(Frame::new(10_000))
+                    .until(Frame::new(10_100))
+                    .unwrap(),
+            ),
+        )
+        .expect("armed");
+    let done = rig.resolve(take).expect("recorded");
+    assert_eq!(done.latency().lead, Samples::new(7 + 480 + 32));
+    assert_eq!(done.start(), Start::At(Frame::new(10_000 - 519)));
 }
 
 /// **A latency the device has not reported is unknown in the take, not zero.**

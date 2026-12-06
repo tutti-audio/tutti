@@ -3,7 +3,7 @@
 //!
 //! A producer's clock is a count of frames pushed per block, so no test reads a clock.
 
-use tutti_buffers::{ChannelLayout, Interleaved, Wave};
+use tutti_buffers::{ChannelLayout, Interleaved, MaxBlock, Wave};
 use tutti_dsp::{LoopBandwidth, VariableRate, VariableResampler};
 use tutti_graph::{InletRing, TapWriter};
 use tutti_graph_node::{IntoNode, Node};
@@ -144,6 +144,18 @@ fn the_reported_latency_is_the_resamplers() {
     let (ring, _producer) = InletRing::<f32>::pair(ChannelLayout::MONO, Samples::new(64), RATE);
     let node = InletFollowNode::from(InletFollowConfig::new(ring, Samples::new(0)));
     assert_eq!(node.shape().latency.samples(), Samples::new(32));
+}
+
+/// The fastest ratio reads 1.05 input frames per output frame: a block of 64 reads 67.2,
+/// so 67 to 69 frames with the head's position, and the fill and the resampler's latency
+/// come on top.
+#[test]
+fn the_ring_a_follow_node_needs_is_the_fill_the_fastest_block_and_the_latency() {
+    let (ring, _producer) = InletRing::<f32>::pair(ChannelLayout::MONO, Samples::new(64), RATE);
+    let config = InletFollowConfig::new(ring, Samples::new(100));
+    let need = config.ring_need(MaxBlock::of(Samples::new(BLOCK))).get();
+    let block = need - 100 - VariableResampler::<f32>::LATENCY.get();
+    assert!((67..=69).contains(&block), "a block reads {block} frames");
 }
 
 #[test]

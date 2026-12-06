@@ -830,7 +830,7 @@ impl<K, G: PatchTarget, P: IntoPatch<K, G>> Extend<P> for Declarations<K, G> {
 /// Seals [`IntoPatch`]: only this crate makes one, so only it adds parts.
 #[doc(hidden)]
 #[derive(Clone, Copy, Debug)]
-pub struct Sealed(());
+pub struct Sealed(pub(crate) ());
 
 /// A value that can be part of a patch: a [`NodeDecl`], a [`Section`], a tuple
 /// of up to 16 parts, an array, `Vec` or `Option` of parts, or a

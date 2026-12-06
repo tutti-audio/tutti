@@ -401,11 +401,12 @@ impl<K: crate::AppKey, F: crate::SessionFloat> Session<K, DeviceClock<F>> {
             return Err(ClockError::new(self, after_stop(switch, undone)));
         }
         #[cfg(feature = "capture")]
-        events.extend(self.inputs.close_all().into_iter().map(|input| {
-            SessionEvent::Device(crate::DeviceEvent::InputClosed {
-                input: input.node().erase(),
-            })
-        }));
+        events.extend(
+            self.inputs
+                .close_all()
+                .into_iter()
+                .map(|input| SessionEvent::Device(crate::DeviceEvent::InputClosed { input })),
+        );
         let audio_host = self.running.audio_host;
         let (mut system, mut handle) = self.with_clock::<SystemClock<F>>(SystemEngine {
             host: None,

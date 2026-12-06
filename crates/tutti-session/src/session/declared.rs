@@ -14,9 +14,9 @@ use tutti_graph_node::InstrumentNode;
 use tutti_graph_node::{HostValues, Initials, IntoNode, NodeConfig, NodeKey, Shape};
 use tutti_units::{Gain, SampleRate, Samples};
 
-#[cfg(feature = "capture")]
-use crate::Capture;
 use crate::graph::Split;
+#[cfg(feature = "capture")]
+use crate::input::Handle;
 #[cfg(feature = "plugin")]
 use crate::patch::HoldsPlugin;
 use crate::patch::{
@@ -299,14 +299,14 @@ pub enum PatchError<K> {
         /// The widest side's count.
         count: usize,
     },
-    /// The key declares a [`Capture`] or a [`LoadedPlugin`](crate::LoadedPlugin)
+    /// The key declares a [`Capture`](crate::Capture) or a [`LoadedPlugin`](crate::LoadedPlugin)
     /// that is spent: a node took it, or its node was removed. A capture is
     /// opened again ([`Session::open_input`](crate::Session::open_input)), a
     /// plugin loaded again. Nothing is taken.
     #[cfg(any(feature = "capture", feature = "plugin"))]
     #[error("{0:?} declares a capture or a plugin that is spent; open or load it again")]
     Spent(K),
-    /// One [`Capture`] or [`LoadedPlugin`](crate::LoadedPlugin) is declared under
+    /// One [`Capture`](crate::Capture) or [`LoadedPlugin`](crate::LoadedPlugin) is declared under
     /// two keys in one patch: a node takes it once. Nothing is taken.
     #[cfg(any(feature = "capture", feature = "plugin"))]
     #[error("one capture or plugin is declared under both {first:?} and {second:?}")]
@@ -316,7 +316,7 @@ pub enum PatchError<K> {
         /// The key declared again with the same handle.
         second: K,
     },
-    /// The key declares a [`Capture`] opened at another rate than the graph's:
+    /// The key declares a [`Capture`](crate::Capture) opened at another rate than the graph's:
     /// a restart changed the rate before any patch declared it. It is opened
     /// again ([`Session::open_input`](crate::Session::open_input)).
     #[cfg(feature = "capture")]
@@ -893,7 +893,7 @@ impl<K: AppKey, C: Clock> Session<K, C> {
             let captures = || {
                 taken().filter_map(|(key, declaration, _)| {
                     let config = declaration.body.node()?;
-                    let capture = config.as_any().downcast_ref::<Capture<C::Float>>()?;
+                    let capture = config.as_any().downcast_ref::<Handle<C::Float>>()?;
                     Some((key, capture))
                 })
             };
@@ -1418,7 +1418,7 @@ impl<K: AppKey, C: Clock> Session<K, C> {
     /// as `node`.
     fn hold(&mut self, declared: &dyn Declared<Graph<C::Float>>, node: NodeKey) {
         #[cfg(feature = "capture")]
-        if let Some(capture) = declared.as_any().downcast_ref::<Capture<C::Float>>() {
+        if let Some(capture) = declared.as_any().downcast_ref::<Handle<C::Float>>() {
             self.inputs.hold(node, capture);
         }
         #[cfg(not(feature = "capture"))]
