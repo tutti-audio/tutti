@@ -2,13 +2,13 @@
 //!
 //! [`process_audio`] is the *inner* seam: the engine render, callable without a
 //! driver. Everything around it in an output callback lives here: the
-//! [`MAX_FRAMES`] ceiling, the zero-fill and the write to the driver's buffer.
+//! [`MAX_FRAMES`] ceiling and the write to the driver's buffer.
 //! Keeping it outside the closure a backend runs is what lets a test run it
 //! without a sound card.
 //!
 //! [`OutputBlock`] is the *outer* seam, the output side's `PumpLoop`
 //! (`tutti-session`'s recorder keeps one pass's work apart from the thread that
-//! runs it the same way): buffers, layout and stride, with
+//! runs it the same way): buffers and layout, with
 //! [`StreamDriver`](crate::StreamDriver) as who calls it and on what thread, and
 //! [`RunningStream`](crate::RunningStream) the handle whose drop is the stop.
 //!
@@ -118,9 +118,6 @@ pub struct OutputBlock<F: Float = f32> {
     /// [`MAX_CHANNELS`](tutti_buffers::MAX_CHANNELS) is refused when its config is
     /// read, never truncated.
     layout: ChannelLayout,
-    /// The interleave stride for both the mix buffer and the device buffer,
-    /// derived ONCE here — never inside the per-frame loops.
-    channels: usize,
     buffer: Vec<F>,
     /// The frames the last render produced ([`callback_frames`](Self::callback_frames)).
     last_rendered_frames: Option<Samples>,
@@ -140,7 +137,6 @@ impl<F: Float> std::fmt::Debug for OutputBlock<F> {
         f.debug_struct("OutputBlock")
             .field("state", &self.state)
             .field("layout", &self.layout)
-            .field("channels", &self.channels)
             .field("last_rendered_frames", &self.last_rendered_frames)
             .finish_non_exhaustive()
     }
@@ -166,11 +162,9 @@ impl<F: Float> OutputBlock<F> {
             .engine
             .support_output(layout)
             .expect("a device has at least one channel");
-        let channels = layout.count() as usize;
         Self {
             state,
             layout,
-            channels,
             buffer: vec![F::ZERO; layout.interleaved_len(Samples::new(MAX_FRAMES))],
             last_rendered_frames: None,
             frames: Arc::new(CallbackFrames::new()),
@@ -207,11 +201,6 @@ impl<F: Float> OutputBlock<F> {
     /// The device width this block was sized for.
     pub fn layout(&self) -> ChannelLayout {
         self.layout
-    }
-
-    /// The interleave stride — `layout().count()`, hoisted.
-    pub fn channels(&self) -> usize {
-        self.channels
     }
 
     /// Frames the last render actually produced: the callback's, at most
@@ -313,9 +302,6 @@ impl<F: Float> OutputBlock<F> {
         }
 
         let mix = &mut self.buffer[..self.layout.interleaved_len(frames)];
-        // Zero before rendering: the previous callback's contents are not
-        // meaningful input for the graph.
-        mix.fill(F::ZERO);
         // `frames` frames of the device's layout: whole frames
         // of a width the device opened with, so the view is always built.
         let Ok(mut mix) = InterleavedMut::new(mix, self.layout) else {

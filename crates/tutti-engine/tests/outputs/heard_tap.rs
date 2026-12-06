@@ -59,14 +59,10 @@ fn rig(width: u16) -> (Engine, HeardTaps) {
     (engine, taps)
 }
 
-fn render(engine: &Engine, frames: usize, width: u16, segment: bool) -> Vec<f32> {
-    let mut out = vec![0.0f32; frames * usize::from(width)];
+fn render(engine: &Engine, frames: usize, width: u16) -> Vec<f32> {
+    let mut out = vec![-9.0f32; frames * usize::from(width)];
     let mut block = InterleavedMut::new(&mut out, ChannelLayout::from_count(width)).unwrap();
-    if segment {
-        engine.process_segment(&mut block);
-    } else {
-        engine.process(&mut block);
-    }
+    engine.process(&mut block);
     out
 }
 
@@ -96,27 +92,23 @@ fn drain(tap: &mut TapReader, into: &mut Vec<f32>) {
 
 /// The tap is the engine's output buffer, every channel, whole frames, bit for bit:
 /// a 6-wide device is not folded, and a block longer than the graph's 512-frame
-/// blocks (written chunk by chunk) arrives complete and in order. The pure
-/// render (`process_segment`) writes too, on purpose: it is a render a host
-/// pulls and the tap is "what the engine rendered".
+/// blocks (written chunk by chunk) arrives complete and in order.
 #[test]
 fn the_tap_is_the_device_output_on_every_channel() {
-    for segment in [false, true] {
-        let (engine, mut taps) = rig(6);
-        let mut tap = taps.open(ChannelLayout::from_count(6), Samples::new(8192));
-        let mut heard = Vec::new();
-        let mut tapped = Vec::new();
-        for frames in [64, 1500, 1, 700] {
-            heard.extend(render(&engine, frames, 6, segment));
-            drain(&mut tap, &mut tapped);
-        }
-        assert_eq!(tap.take_lost(), Samples::new(0));
-        assert_eq!(heard.len(), 2265 * 6);
-        let bits = |x: &[f32]| x.iter().map(|s| s.to_bits()).collect::<Vec<_>>();
-        assert_eq!(bits(&tapped), bits(&heard), "segment: {segment}");
-        // And the figure itself: frame t, channel c.
-        assert_eq!(tapped[(2000 * 6) + 3], (2001 * 4) as f32);
+    let (engine, mut taps) = rig(6);
+    let mut tap = taps.open(ChannelLayout::from_count(6), Samples::new(8192));
+    let mut heard = Vec::new();
+    let mut tapped = Vec::new();
+    for frames in [64, 1500, 1, 700] {
+        heard.extend(render(&engine, frames, 6));
+        drain(&mut tap, &mut tapped);
     }
+    assert_eq!(tap.take_lost(), Samples::new(0));
+    assert_eq!(heard.len(), 2265 * 6);
+    let bits = |x: &[f32]| x.iter().map(|s| s.to_bits()).collect::<Vec<_>>();
+    assert_eq!(bits(&tapped), bits(&heard));
+    // And the figure itself: frame t, channel c.
+    assert_eq!(tapped[(2000 * 6) + 3], (2001 * 4) as f32);
 }
 
 /// The first frame is the first of the first call that begins after the
@@ -125,14 +117,14 @@ fn the_tap_is_the_device_output_on_every_channel() {
 #[test]
 fn a_tap_flows_from_the_next_call_and_stops_at_a_close() {
     let (engine, mut taps) = rig(2);
-    render(&engine, 64, 2, false);
+    render(&engine, 64, 2);
     let mut tap = taps.open(ChannelLayout::STEREO, Samples::new(1024));
     assert_eq!(
         tap.available(),
         Samples::new(0),
         "nothing before a call renders"
     );
-    let second = render(&engine, 64, 2, false);
+    let second = render(&engine, 64, 2);
     assert_eq!(
         tap.available(),
         Samples::new(64),
@@ -143,7 +135,7 @@ fn a_tap_flows_from_the_next_call_and_stops_at_a_close() {
         .unwrap();
     assert_eq!(got, second);
     taps.close();
-    render(&engine, 64, 2, false);
+    render(&engine, 64, 2);
     assert_eq!(
         tap.available(),
         Samples::new(0),
@@ -160,14 +152,14 @@ fn a_tap_flows_from_the_next_call_and_stops_at_a_close() {
         "a closed reader ends once drained"
     );
     taps.close();
-    render(&engine, 64, 2, false);
+    render(&engine, 64, 2);
 
     let tap = taps.open(ChannelLayout::STEREO, Samples::new(1024));
     drop(tap);
     taps.reclaim();
-    render(&engine, 64, 2, false);
+    render(&engine, 64, 2);
     let third = taps.open(ChannelLayout::STEREO, Samples::new(1024));
-    render(&engine, 64, 2, false);
+    render(&engine, 64, 2);
     assert_eq!(third.available(), Samples::new(64), "open after a drop");
 }
 
@@ -178,9 +170,9 @@ fn a_tap_flows_from_the_next_call_and_stops_at_a_close() {
 fn a_second_open_ends_the_first_reader_after_its_drain() {
     let (engine, mut taps) = rig(2);
     let mut first = taps.open(ChannelLayout::STEREO, Samples::new(1024));
-    render(&engine, 64, 2, false);
+    render(&engine, 64, 2);
     let second = taps.open(ChannelLayout::STEREO, Samples::new(1024));
-    render(&engine, 32, 2, false);
+    render(&engine, 32, 2);
     taps.reclaim(); // frees the retired first writer on this thread
     assert_eq!(
         first.available(),
@@ -215,7 +207,7 @@ fn closing_with_none_open_is_a_no_op() {
     taps.close();
     taps.close();
     let tap = taps.open(ChannelLayout::STEREO, Samples::new(1024));
-    render(&engine, 64, 2, false);
+    render(&engine, 64, 2);
     assert_eq!(tap.available(), Samples::new(64));
 }
 
@@ -258,10 +250,10 @@ fn an_open_while_behind_is_pending_and_the_latest_wins() {
         "the replaced pending writer was closed here, unwritten"
     );
     assert_eq!(d.available(), Samples::new(0), "nothing before the push");
-    render(&engine, 64, 2, false); // takes a and b
+    render(&engine, 64, 2); // takes a and b
     assert_eq!(d.available(), Samples::new(0), "not yet pushed");
     taps.reclaim(); // pushes d
-    render(&engine, 64, 2, false);
+    render(&engine, 64, 2);
     assert_eq!(
         d.available(),
         Samples::new(64),
@@ -291,9 +283,9 @@ fn an_open_a_close_and_an_open_while_behind_push_only_the_last() {
         ),
         "the replaced pending writer was closed here, unwritten"
     );
-    render(&engine, 64, 2, false); // takes a and b
+    render(&engine, 64, 2); // takes a and b
     taps.reclaim(); // pushes the last open, not the close
-    render(&engine, 64, 2, false);
+    render(&engine, 64, 2);
     assert_eq!(last.available(), Samples::new(64), "the close was replaced");
 }
 
@@ -303,7 +295,7 @@ fn an_open_a_close_and_an_open_while_behind_push_only_the_last() {
 fn drops_are_counted_and_a_wrong_width_is_lost_whole() {
     let (engine, mut taps) = rig(2);
     let mut tap = taps.open(ChannelLayout::STEREO, Samples::new(100));
-    render(&engine, 300, 2, false);
+    render(&engine, 300, 2);
     assert_eq!(tap.available(), Samples::new(100));
     assert_eq!(tap.take_lost(), Samples::new(200));
     assert_eq!(tap.take_lost(), Samples::new(0), "reading clears");
@@ -315,7 +307,7 @@ fn drops_are_counted_and_a_wrong_width_is_lost_whole() {
     // The device now hands a 6-wide block to a 2-wide tap.
     let (wide, mut wide_taps) = rig(6);
     let narrow = wide_taps.open(ChannelLayout::STEREO, Samples::new(1024));
-    render(&wide, 50, 6, false);
+    render(&wide, 50, 6);
     assert_eq!(narrow.available(), Samples::new(0));
     assert_eq!(narrow.take_lost(), Samples::new(50));
 }
@@ -354,7 +346,7 @@ fn channels_do_not_tear_under_a_concurrent_drain() {
         });
         let finished = Raise(&done);
         for _ in 0..CALLS {
-            render(&engine, FRAMES, 6, false);
+            render(&engine, FRAMES, 6);
         }
         drop(finished);
         reader.join().expect("the reader finished")
@@ -391,7 +383,7 @@ fn opening_and_closing_while_rendering_never_frees_on_the_audio_thread() {
         });
         let finished = Raise(&stop);
         for _ in 0..3000 {
-            render(&engine, 16, 2, false);
+            render(&engine, 16, 2);
         }
         drop(finished);
         assert!(control.join().expect("control finished") > 0);

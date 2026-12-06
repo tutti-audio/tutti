@@ -1,5 +1,5 @@
-//! The output block, tested without a sound card: the `MAX_FRAMES` ceiling, the
-//! zero-fill and the stream's width.
+//! The output block, tested without a sound card: the `MAX_FRAMES` ceiling and the
+//! stream's width.
 //!
 //! The sample-format conversion is the driver's (`tutti-cpal` tests its
 //! matrix); the main output meter's tests (the centre of a wide device, the analytic
@@ -74,7 +74,7 @@ fn the_block_renders_at_the_width_it_was_built_for() {
             rolling_state(width).1,
             ChannelLayout::try_from(width).expect("a test width is small"),
         );
-        assert_eq!(block.channels(), width);
+        assert_eq!(usize::from(block.layout().count()), width);
         let mut out = vec![0.0f32; 32 * width];
         block.render(&mut out);
         assert_eq!(block.callback_frames(), Some(Samples::new(32)));

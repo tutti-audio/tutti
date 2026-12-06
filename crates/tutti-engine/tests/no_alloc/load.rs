@@ -1,5 +1,5 @@
-//! The engine's load and block counts, end to end: `Engine::process` and
-//! `process_segment` time the whole call against the block's budget.
+//! The engine's load and block counts, end to end: `Engine::process` times
+//! the whole call against the block's budget.
 //!
 //! The figures come from a node that spins for a known duration, so the
 //! load has a floor no scheduler can lower: a spin of `k` budgets is a load
@@ -82,7 +82,7 @@ fn a_block_past_its_deadline_reads_its_load_and_counts_once() {
 
 /// A call of 8 192 frames over a 4 096-frame `MaxBlock` is two graph blocks,
 /// each spinning 1.5 budgets of 4 096 frames, so the call's load is at least
-/// 1.5 whichever entry point renders it, and each call counts one block over
+/// 1.5, and each call counts one block over
 /// budget. The floor is the one thing no scheduler can lower; the budget's
 /// size is pinned analytically by `load/tests.rs`.
 #[test]
@@ -92,17 +92,17 @@ fn a_call_of_two_graph_blocks_reads_at_least_its_spin_and_counts_each_call_once(
     let mut out = vec![0.0f32; 8192];
     engine.process(&mut InterleavedMut::new(&mut out, ChannelLayout::MONO).unwrap());
     let seeded = load.get().get();
-    assert!(seeded >= 1.5, "process: {seeded}");
+    assert!(seeded >= 1.5, "first: {seeded}");
     assert_eq!(blocks.get().over_budget, 1);
-    engine.process_segment(&mut InterleavedMut::new(&mut out, ChannelLayout::MONO).unwrap());
+    engine.process(&mut InterleavedMut::new(&mut out, ChannelLayout::MONO).unwrap());
     let smoothed = load.get().get();
-    assert!(smoothed >= 1.5, "segment: {smoothed}");
+    assert!(smoothed >= 1.5, "second: {smoothed}");
     let r = blocks.get();
     assert_eq!((r.blocks, r.over_budget), (2, 2));
 }
 
-/// Recording the load is allocation-free: the gate runs `process` and
-/// `process_segment` (each recording a block) and the reads.
+/// Recording the load is allocation-free: the gate runs `process`
+/// (recording a block) and the reads.
 #[test]
 fn recording_the_load_is_allocation_free() {
     let (engine, _t, mut ed) = engine(Duration::ZERO, 64);
@@ -114,10 +114,9 @@ fn recording_the_load_is_allocation_free() {
     let before = blocks.get().blocks;
     for _ in 0..16 {
         engine.process(&mut InterleavedMut::new(&mut out, ChannelLayout::MONO).unwrap());
-        engine.process_segment(&mut InterleavedMut::new(&mut out, ChannelLayout::MONO).unwrap());
         let _ = (load.get(), blocks.get());
     }
-    assert_eq!(blocks.get().blocks - before, 32);
+    assert_eq!(blocks.get().blocks - before, 16);
 }
 
 /// A mono source that also writes `per_block` events to its one event
@@ -158,7 +157,7 @@ impl tutti_graph_node::Node for Burst {
 
 /// Events a node writes past its port's capacity reach the block counts: a
 /// node writing 100 more than the default capacity each block adds 100
-/// dropped per device block, from `process` and `process_segment` both.
+/// dropped per device block.
 #[test]
 fn events_past_a_ports_capacity_reach_the_block_counts() {
     let transport = Transport::new(SampleRate::of(RATE));
@@ -178,6 +177,6 @@ fn events_past_a_ports_capacity_reach_the_block_counts() {
     assert_eq!(blocks.get().dropped_events, 100);
     engine.process(&mut InterleavedMut::new(&mut out, ChannelLayout::MONO).unwrap());
     assert_eq!(blocks.get().dropped_events, 200);
-    engine.process_segment(&mut InterleavedMut::new(&mut out, ChannelLayout::MONO).unwrap());
+    engine.process(&mut InterleavedMut::new(&mut out, ChannelLayout::MONO).unwrap());
     assert_eq!(blocks.get().dropped_events, 300);
 }

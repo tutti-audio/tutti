@@ -185,9 +185,6 @@ type GraphTransport = tutti_graph_node::TransportPosition;
 /// [`process`](Self::process) is the per-block entry point the callback calls:
 /// it drains pending motion, applies timestamped transport commands on their
 /// frames (see the module docs), renders, then applies any declick fade.
-/// [`process_segment`](Self::process_segment) is public separately because it
-/// is the pure render — useful to drive directly in a test or an offline pass,
-/// where transport motion and declicking are not in play.
 pub struct Engine<F: Float = f32> {
     graph: AudioThreadCell<GraphRender<F>>,
     /// Cached from the transport so the fade path avoids a double deref.
@@ -624,8 +621,7 @@ impl<F: Float> Engine<F> {
         self.capacity
     }
 
-    /// The engine's [`Load`]: every [`process`](Self::process) and
-    /// [`process_segment`](Self::process_segment) call's wall time against its
+    /// The engine's [`Load`]: every [`process`](Self::process) call's wall time against its
     /// block's real-time budget, smoothed. Any number of clones read the one
     /// cell, from any thread, and nothing resets on read.
     ///
@@ -649,8 +645,7 @@ impl<F: Float> Engine<F> {
         self.readings.1.clone()
     }
 
-    /// A reader of the block clock: each [`process`](Self::process) and
-    /// [`process_segment`](Self::process_segment) call publishes the OS time
+    /// A reader of the block clock: each [`process`](Self::process) call publishes the OS time
     /// it began and the graph frame it began at, and a thread that holds an OS
     /// time (a hardware MIDI input) reads the latest to place it on a frame
     /// (`tutti-midi-runtime`'s `ClockMap`). `None` from the reader until the
@@ -660,32 +655,37 @@ impl<F: Float> Engine<F> {
     }
 
     /// The control side of the tap after the fader ("what I'm hearing"): the
-    /// device-width output of every [`process`](Self::process) and
-    /// [`process_segment`](Self::process_segment) call, read through a
+    /// device-width output of every [`process`](Self::process) call, read through a
     /// [`TapReader`](tutti_graph::TapReader). The one owner takes it: `None`
     /// once taken. See [`HeardTaps`](crate::HeardTaps).
     pub fn take_heard_taps(&mut self) -> Option<crate::HeardTaps<F>> {
         self.heard_taps.get_mut().take()
     }
 
-    /// Renders the whole of `output` with no transport motion and no declick.
+    /// Renders one block into `output`, an interleaved device buffer, and
+    /// writes every sample of it: the caller need not clear it first.
     ///
-    /// `output` is an interleaved device buffer that carries its own width,
-    /// which the engine has folds for (up to 16 channels, or a width added with
-    /// [`support_output`](Self::support_output)). This is the pure render.
+    /// How many frames is `output`'s own business — it is `output.len()`,
+    /// which cannot disagree with the slice the way a separate `frames`
+    /// argument could. `output` carries its own width, which the engine has
+    /// folds for (up to 16 channels, or a width added with
+    /// [`support_output`](Self::support_output)); a buffer of any other width
+    /// is rendered silent. Untimed motion ([`MotionFsm::send`]) applies at the
+    /// block's first frame; scheduled commands ([`MotionFsm::schedule`]) on
+    /// their own frames (module docs), and a declick fade follows the render.
+    /// Called once per block from the audio callback. RT-safe: no
+    /// allocation, no locks, no I/O.
     ///
-    /// One executor block per device block (up to its prepared maximum),
-    /// under the
-    /// transport as it stands. The graph's main output has no inputs. The main output is
-    /// rendered at its **own** output width (at most [`MAX_CHANNELS`],
-    /// which the editor's limits enforce) into scratch, then each frame is
-    /// folded to the *output's* width — the device / target width — by
-    /// [`Fold::to_channels`](tutti_buffers::Fold::to_channels), built in
-    /// [`support_output`](Self::support_output): a surround main output plays folded to a
-    /// stereo device by the ITU/Dolby matrix, or straight through to a
-    /// matching-width one; a mono main output feeds the centre of a surround device
-    /// (its front pair, if it has no centre) and is not copied to every channel;
-    /// a main output wider than a surround device is placed by position.
+    /// The graph's main output is rendered at its **own** output width (at
+    /// most [`MAX_CHANNELS`], which the editor's limits enforce) into scratch,
+    /// then each frame is folded to the *output's* width — the device / target
+    /// width — by [`Fold::to_channels`](tutti_buffers::Fold::to_channels),
+    /// built in [`support_output`](Self::support_output): a surround main
+    /// output plays folded to a stereo device by the ITU/Dolby matrix, or
+    /// straight through to a matching-width one; a mono main output feeds the
+    /// centre of a surround device (its front pair, if it has no centre) and
+    /// is not copied to every channel; a main output wider than a surround
+    /// device is placed by position.
     ///
     /// # Two widths are live here; only one is the buffer's
     ///
@@ -696,113 +696,6 @@ impl<F: Float> Engine<F> {
     /// welded to the buffer it strides, which is what makes a third
     /// confusion — a width disagreeing with its slice — unrepresentable
     /// rather than merely unlikely.
-    #[inline]
-    pub fn process_segment(&self, output: &mut InterleavedMut<'_, F>) {
-        // A monotonic clock read, two per call, no lock and no allocation:
-        // normally a vDSO read on Linux (a real syscall if the clocksource
-        // is not vDSO-capable, e.g. some VMs), the commpage on macOS, QPC
-        // on Windows.
-        let start = Instant::now();
-        let out_ch = output.channels();
-        let output_layout = output.layout();
-        let frames = output.frames().get();
-        let output = output.samples_mut();
-        // A free in a block is a debug panic: the hand-over of the heard tap
-        // sends what it replaces back to the control side.
-        let _rt = RtScope::enter();
-        self.hearing.borrow_mut().swap();
-        // Refused: a buffer of a width the engine has no folds for
-        // (`support_output`), a caller's bug that must not index past the
-        // fold. The loan lasts this statement; each segment lends again after
-        // its `settle`, below.
-        let mut reader = self.folds.borrow_mut();
-        let mut stages = self.stage.borrow_mut();
-        let mut tempos = self.tempo.borrow_mut();
-        let declared = reader.lend().has_device(out_ch);
-        // Refused only while the control side holds the graph
-        // (`apply_pending` racing a callback): this block is silent.
-        let graph = self.graph.try_borrow_mut();
-        let (true, Some(mut graph)) = (declared, graph) else {
-            output.fill(F::ZERO);
-            self.heard(output, output_layout, 0, frames);
-            if let Some(mut load) = self.load.try_borrow_mut() {
-                load.silenced();
-            }
-            return;
-        };
-        let g = &mut *graph;
-        let mut done = 0;
-        let mut unplaced = false;
-        let mut budget = Budget::new();
-        while done < frames {
-            let (bound, rate) = g.settle();
-            let began = (done == 0).then(|| g.dates.date(None));
-            let len = (frames - done).min(bound);
-            // The segment's one loan of the tempo map, read before it is lent
-            // (a publish in the gap is the next segment's), and handed to
-            // everything the segment does with the map.
-            let generation = g.transport.tempo_generation();
-            let map = tempos.lend();
-            let t = g.transport.begin_block(generation, &map);
-            if let Some(os_ns) = began {
-                g.publish_call(os_ns, rate, frames, &t, &map);
-            }
-            // The tempo steps inside the block, if the map has any; a block
-            // that would need more than it holds ends before the first that
-            // does not fit, and the loop carries on from there.
-            let ahead =
-                g.transport
-                    .tempo_ahead(len, &t, tutti_graph_node::MAX_TRANSPORT_CHANGES, &map);
-            let len = ahead.limit.unwrap_or(len);
-            budget.add(Samples::new(len), rate);
-            // Kept current, so a later `process` tells a late beat from one
-            // jumped over across this block too.
-            g.crossings.observe(&Env {
-                frame: g.exec.frame(),
-                sample_rate: rate,
-                block_len: Samples::new(len),
-                transport: t,
-                changes: ahead.changes,
-                play: tutti_graph_node::PlayClock::ZERO,
-            });
-            g.transport.advance(len, &t, &map);
-            // Lent after `settle` installed the plan this segment renders:
-            // the main output's folds were published before the commit that
-            // carries its id, so a snapshot taken now holds them. The loan
-            // ends with the segment.
-            let (folds, stage) = (reader.lend(), stages.lend());
-            let lent = Lent {
-                folds: &folds,
-                stage: &stage,
-                tempo: &map,
-            };
-            unplaced |= !g.render(output, lent, out_ch, done, len, &t, &ahead.changes);
-            self.heard(output, output_layout, done, len);
-            g.dates.advance(len, rate);
-            done += len;
-        }
-        let mut load = self.load.borrow_mut();
-        if unplaced {
-            load.silenced();
-        }
-        load.dropped_events(g.take_dropped_events());
-        load.record(
-            Seconds::new(start.elapsed().as_secs_f64()),
-            budget.seconds(),
-        );
-    }
-
-    /// Renders one block into `output`, an interleaved device buffer.
-    ///
-    /// How many frames is `output`'s own business — it is `output.len()`,
-    /// which cannot disagree with the slice the way a separate `frames`
-    /// argument could. The graph's main output is folded to `output`'s width (the device
-    /// / target width, see [`support_output`](Self::support_output)) — see
-    /// [`process_segment`](Self::process_segment). Untimed motion
-    /// ([`MotionFsm::send`]) applies at the block's first frame; scheduled
-    /// commands ([`MotionFsm::schedule`]) on their own frames (module docs).
-    /// Called once per block from the audio callback. RT-safe: no
-    /// allocation, no locks, no I/O.
     #[inline]
     pub fn process(&self, output: &mut InterleavedMut<'_, F>) {
         self.process_stamped(output, None);
@@ -850,7 +743,10 @@ impl<F: Float> Engine<F> {
 
     #[inline]
     fn process_stamped(&self, output: &mut InterleavedMut<'_, F>, stamp: Option<i64>) {
-        // Timed for the load meter (`load`): see `process_segment`.
+        // A monotonic clock read, two per call, no lock and no allocation:
+        // normally a vDSO read on Linux (a real syscall if the clocksource
+        // is not vDSO-capable, e.g. some VMs), the commpage on macOS, QPC
+        // on Windows. Timed for the load meter (`load`).
         let start = Instant::now();
         let out_ch = output.channels();
         let output_layout = output.layout();
@@ -918,8 +814,10 @@ impl<F: Float> Engine<F> {
             // its changes; the rest is the next iteration's block.
             let len = walk.frames;
             budget.add(Samples::new(len), rate);
-            // Lent after `settle` installed the plan this segment renders
-            // (see `process_segment`).
+            // Lent after `settle` installed the plan this segment renders:
+            // the main output's folds were published before the commit that
+            // carries its id, so a snapshot taken now holds them. The loan
+            // ends with the segment.
             let (folds, stage) = (reader.lend(), stages.lend());
             let lent = Lent {
                 folds: &folds,
@@ -1101,7 +999,7 @@ impl<F: Float> Engine<F> {
     ///
     /// # Panics
     ///
-    /// If an audio callback is inside [`process`] or [`process_segment`] on
+    /// If an audio callback is inside [`process`] on
     /// this engine at the same moment: this borrows the executor and the
     /// transport schedule the audio thread otherwise owns, and their
     /// [`AudioThreadCell`]s refuse a second borrow in every build. The panic
@@ -1111,7 +1009,6 @@ impl<F: Float> Engine<F> {
     /// `Stopped` arranges.
     ///
     /// [`process`]: Self::process
-    /// [`process_segment`]: Self::process_segment
     pub fn apply_pending(&self) -> bool {
         let graph = &mut *self.graph.borrow_mut();
         graph.settle();
@@ -1733,16 +1630,11 @@ mod tests {
         let engine = Engine::new(&transport, &mut ed, exec).expect("empty graph");
         let _ = transport.motion().send(MotionCommand::Play);
         let mut buf = vec![1.0f32; 64 * 2];
-        let mut seg = vec![1.0f32; 64 * 2];
         {
             let _control = engine.graph.borrow_mut();
             engine.process(&mut InterleavedMut::new(&mut buf, ChannelLayout::STEREO).unwrap());
-            engine.process_segment(
-                &mut InterleavedMut::new(&mut seg, ChannelLayout::STEREO).unwrap(),
-            );
         }
         assert!(buf.iter().all(|&x| x == 0.0), "a refused block is silent");
-        assert!(seg.iter().all(|&x| x == 0.0), "a refused segment is silent");
         assert!(!transport.is_rolling(), "the queued Play waits");
         engine.process(&mut InterleavedMut::new(&mut buf, ChannelLayout::STEREO).unwrap());
         assert!(transport.is_rolling(), "the next block applies it");
@@ -1766,13 +1658,11 @@ mod tests {
             .expect("a fresh engine holds it")
             .open(ChannelLayout::STEREO, Samples::new(256));
         let mut buf = vec![1.0f32; 64 * 2];
-        let mut seg = vec![1.0f32; 32 * 2];
+        let mut second = vec![1.0f32; 32 * 2];
         {
             let _control = engine.graph.borrow_mut();
             engine.process(&mut InterleavedMut::new(&mut buf, ChannelLayout::STEREO).unwrap());
-            engine.process_segment(
-                &mut InterleavedMut::new(&mut seg, ChannelLayout::STEREO).unwrap(),
-            );
+            engine.process(&mut InterleavedMut::new(&mut second, ChannelLayout::STEREO).unwrap());
         }
         let mut got = vec![f32::NAN; 96 * 2];
         assert_eq!(
@@ -1986,8 +1876,24 @@ mod tests {
         assert_eq!(walk.gain.items[0], (0, Gain::Aim(Some(Frame::new(700)))));
     }
 
+    /// `process` writes every sample of `output`: a graph with no main output
+    /// renders silence over a buffer the caller left full of stale audio.
+    #[test]
+    fn a_graph_without_a_main_output_overwrites_the_buffer_with_silence() {
+        use tutti_buffers::ChannelLayout;
+        let transport = Transport::new(SampleRate::SR_48K);
+        let (mut ed, exec) = Editor::new(Prepare::new(
+            SampleRate::SR_48K,
+            MaxBlock::of(Samples::new(512)),
+        ));
+        let engine = Engine::new(&transport, &mut ed, exec).expect("empty graph");
+        let mut buf = vec![9.0f32; 64 * 2];
+        engine.process(&mut InterleavedMut::new(&mut buf, ChannelLayout::STEREO).unwrap());
+        assert!(buf.iter().all(|&x| x == 0.0), "{buf:?}");
+    }
+
     /// A block refused the graph is a dropout the counter counts, not times:
-    /// `silenced` counts both entry points and `blocks` neither.
+    /// `silenced` counts it and `blocks` does not.
     #[test]
     fn a_block_refused_the_graph_counts_as_silenced() {
         use tutti_buffers::ChannelLayout;
@@ -2001,9 +1907,7 @@ mod tests {
         {
             let _control = engine.graph.borrow_mut();
             engine.process(&mut InterleavedMut::new(&mut buf, ChannelLayout::STEREO).unwrap());
-            engine.process_segment(
-                &mut InterleavedMut::new(&mut buf, ChannelLayout::STEREO).unwrap(),
-            );
+            engine.process(&mut InterleavedMut::new(&mut buf, ChannelLayout::STEREO).unwrap());
         }
         let r = engine.blocks().get();
         assert_eq!((r.silenced, r.blocks), (2, 0));
@@ -2092,7 +1996,7 @@ mod tests {
             .iter()
     }
 
-    /// One graph block as `process_segment` runs it, with `between` run after
+    /// One graph block as `process` renders it, with `between` run after
     /// the walk and before `render`: the control thread's commit or publish
     /// landing in the gap.
     fn block_with(engine: &Engine, out_ch: usize, between: impl FnOnce()) -> Vec<f32> {
@@ -2105,7 +2009,7 @@ mod tests {
         let (bound, _) = g.settle();
         assert!(bound >= want);
         let len = want;
-        // Lent right after `settle`, as `process_segment` does: a publish in
+        // Lent right after `settle`, as `process` does: a publish in
         // the gap is not in this snapshot, and its plan is not installed.
         let mut reader = engine.folds.borrow_mut();
         let folds = reader.lend();
@@ -2244,7 +2148,7 @@ mod tests {
         let wide = ChannelLayout::from(20u16);
         engine.support_output(wide).expect("a width");
         let mut out = vec![-9.0f32; 20 * 8];
-        engine.process_segment(&mut InterleavedMut::new(&mut out, wide).unwrap());
+        engine.process(&mut InterleavedMut::new(&mut out, wide).unwrap());
         // Ramp(2) writes 21, 22: the front pair, the rest zero-filled.
         for frame in frames_of(&out, 20) {
             assert_eq!(&frame[..2], &[21.0, 22.0]);
@@ -2256,9 +2160,7 @@ mod tests {
         );
         // Not added: silent, and counted, in every build.
         let mut out = vec![-9.0f32; 40 * 8];
-        engine.process_segment(
-            &mut InterleavedMut::new(&mut out, ChannelLayout::from(40u16)).unwrap(),
-        );
+        engine.process(&mut InterleavedMut::new(&mut out, ChannelLayout::from(40u16)).unwrap());
         assert!(out.iter().all(|&s| s == 0.0));
         assert_eq!(engine.blocks().get().silenced, 1);
     }
@@ -2278,12 +2180,12 @@ mod tests {
         let engine = Engine::new(&transport, &mut ed, exec).expect("empty graph");
         let three = ChannelLayout::from(3u16);
         let mut out = vec![-9.0f32; 3 * 8];
-        engine.process_segment(&mut InterleavedMut::new(&mut out, three).unwrap());
+        engine.process(&mut InterleavedMut::new(&mut out, three).unwrap());
         assert!(out.iter().all(|&s| s == 0.0), "{out:?}");
         assert_eq!(engine.blocks().get().silenced, 1);
         let seven = ChannelLayout::from(7u16);
         let mut out = vec![-9.0f32; 7 * 8];
-        engine.process_segment(&mut InterleavedMut::new(&mut out, seven).unwrap());
+        engine.process(&mut InterleavedMut::new(&mut out, seven).unwrap());
         // Ramp(5) writes 51..=55; the rest of the 7-wide device is silent.
         assert_eq!(&out[..7], &[51.0, 52.0, 53.0, 54.0, 55.0, 0.0, 0.0]);
         assert_eq!(engine.blocks().get().silenced, 1);
@@ -2295,15 +2197,15 @@ mod tests {
     fn first_frame(engine: &Engine, device: usize) -> Vec<f32> {
         let layout = ChannelLayout::try_from(device).expect("a test width is small");
         let mut out = vec![-9.0f32; device * 8];
-        engine.process_segment(&mut InterleavedMut::new(&mut out, layout).unwrap());
+        engine.process(&mut InterleavedMut::new(&mut out, layout).unwrap());
         out[..device].to_vec()
     }
 
     /// [`first_frame`] after a routing change's crossfade has run out.
     fn first_frame_after_fade(engine: &Engine, device: usize) -> Vec<f32> {
         let layout = ChannelLayout::try_from(device).expect("a test width is small");
-        let mut out = vec![0.0f32; device * (declick_frames(SampleRate::SR_48K).get() + 8)];
-        engine.process_segment(&mut InterleavedMut::new(&mut out, layout).unwrap());
+        let mut out = vec![-9.0f32; device * (declick_frames(SampleRate::SR_48K).get() + 8)];
+        engine.process(&mut InterleavedMut::new(&mut out, layout).unwrap());
         first_frame(engine, device)
     }
 
@@ -2520,10 +2422,10 @@ mod tests {
             let audio = scope.spawn(|| {
                 // Many graph segments per call: a commit sent mid-call is installed by a
                 // later segment's `settle`.
-                let mut out = vec![0.0f32; 6 * 64 * 256];
+                let mut out = vec![-9.0f32; 6 * 64 * 256];
                 let mut blocks = 0u32;
                 while !done.load(Ordering::Acquire) || blocks < 64 {
-                    engine.process_segment(&mut InterleavedMut::new(&mut out, six).unwrap());
+                    engine.process(&mut InterleavedMut::new(&mut out, six).unwrap());
                     blocks += 1;
                 }
                 engine.blocks().get().silenced
@@ -2887,8 +2789,8 @@ mod tests {
         );
         let n = declick_frames(SampleRate::SR_48K).get();
         let frames = n + 64;
-        let mut out = vec![0.0f32; frames * 2];
-        engine.process_segment(&mut InterleavedMut::new(&mut out, ChannelLayout::STEREO).unwrap());
+        let mut out = vec![-9.0f32; frames * 2];
+        engine.process(&mut InterleavedMut::new(&mut out, ChannelLayout::STEREO).unwrap());
         for k in 0..frames {
             // The ramp renders in `f32` as `from + (to - from) * (k + 1) / n`: one
             // rounding each for the ratio, the product and the sum, plus the ends'
@@ -2918,8 +2820,8 @@ mod tests {
             )
             .unwrap();
         control.set_levels(&levels.with_dim(Some(Amplitude::new(0.5))).unwrap());
-        let mut out = vec![0.0f32; frames * 2];
-        engine.process_segment(&mut InterleavedMut::new(&mut out, ChannelLayout::STEREO).unwrap());
+        let mut out = vec![-9.0f32; frames * 2];
+        engine.process(&mut InterleavedMut::new(&mut out, ChannelLayout::STEREO).unwrap());
         assert_eq!(out[2 * (frames - 1)], 0.0);
         assert_eq!(out[2 * (frames - 1) + 1], 22.0 * 0.5);
         assert!(out[0] > 0.0 && out[0] < 21.0 * 0.5, "mid-ramp: {}", out[0]);
@@ -3198,9 +3100,7 @@ mod tests {
     /// Four-output frames of `frames` frames.
     fn render_four(engine: &Engine, frames: usize) -> Vec<f32> {
         let mut out = vec![-9.0f32; frames * 4];
-        engine.process_segment(
-            &mut InterleavedMut::new(&mut out, ChannelLayout::from(4u16)).unwrap(),
-        );
+        engine.process(&mut InterleavedMut::new(&mut out, ChannelLayout::from(4u16)).unwrap());
         out
     }
 
@@ -3443,8 +3343,8 @@ mod tests {
             .state_device(crate::OutputPlacement::stated(ChannelSet::from(swapped)))
             .unwrap();
         let n = declick_frames(SampleRate::SR_48K).get();
-        let mut out = vec![0.0f32; (n + 8) * 2];
-        engine.process_segment(&mut InterleavedMut::new(&mut out, ChannelLayout::STEREO).unwrap());
+        let mut out = vec![-9.0f32; (n + 8) * 2];
+        engine.process(&mut InterleavedMut::new(&mut out, ChannelLayout::STEREO).unwrap());
         for (k, frame) in frames_of(&out, 2).enumerate() {
             let (go, gn) = if k < n {
                 FadeLaw::EqualAmplitude.gains(Samples::new(k), Samples::new(n))

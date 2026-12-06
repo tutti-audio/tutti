@@ -195,27 +195,6 @@ fn bench_to_stereo(c: &mut Criterion) {
     group.finish();
 }
 
-/// `process` (motion drain + render + declick) against `process_segment`
-/// (render only). The delta is what the transport costs per block.
-fn bench_transport_overhead(c: &mut Criterion) {
-    let mut group = c.benchmark_group("transport");
-    const FRAMES: usize = 256;
-    let engine = chain_engine(2);
-    let mut buf = vec![0.0f32; FRAMES * 2];
-    group.throughput(Throughput::Elements(FRAMES as u64));
-    group.bench_function("process", |b| {
-        b.iter(|| render(&engine, black_box(&mut buf), ChannelLayout::STEREO));
-    });
-    group.bench_function("process_segment", |b| {
-        b.iter(|| {
-            engine.process_segment(
-                &mut InterleavedMut::new(black_box(&mut buf), ChannelLayout::STEREO).unwrap(),
-            )
-        });
-    });
-    group.finish();
-}
-
 // ---- this crate's nodes against a reference pair ------------------------------
 //
 // `backend/<runtime>/<depth>/<frames>`: the `nodes` shape — a source into
@@ -404,7 +383,6 @@ criterion_group!(
     bench_depth,
     bench_width,
     bench_to_stereo,
-    bench_transport_overhead,
     bench_backend
 );
 criterion_main!(benches);

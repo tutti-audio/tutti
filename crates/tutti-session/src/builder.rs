@@ -1060,7 +1060,7 @@ impl<C: Clock> SessionBuilder<C> {
 /// **These are two independent numbers, and neither may narrow the other.**
 ///
 /// `project` is the project's width. A 5.1 project on a stereo laptop must
-/// still render six channels: `Engine::process_segment` folds them into the
+/// still render six channels: `Engine::process` folds them into the
 /// device buffer through the shared ITU matrices every block. Clamping the
 /// main output down to the device would make that fold a no-op that hides real
 /// channel loss.

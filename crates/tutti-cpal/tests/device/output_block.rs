@@ -6,7 +6,7 @@
 //! (`OutputBlock::render_delayed`), the one rule the codecs share. An
 //! offset-binary device is the same rule on the signed format of its width with
 //! the sign bit flipped, tested beside the driver (`driver_seam`'s
-//! `format_tests`). The clamp, the zero-fill and the width are the block's,
+//! `format_tests`). The clamp and the width are the block's,
 //! tested in `tutti-engine`.
 //!
 //! Expected values are stated from each format's own arithmetic, never by
