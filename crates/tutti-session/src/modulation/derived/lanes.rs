@@ -13,7 +13,7 @@ use tutti_units::{Bipolar, Hz};
 
 use crate::{
     Declarations, Graph, MainOutput, Mention, ModulatorDecl, NodeDecl, RangeDecl, Session,
-    WireStart,
+    WireStart, Wires,
 };
 
 /// A filter's cutoff on `0..=1000` Hz under a sine of `rate` at depth 0.5,

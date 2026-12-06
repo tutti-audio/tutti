@@ -10,7 +10,7 @@ use tutti_midi_runtime::MidiKeys;
 use tutti_rt::PushError;
 use tutti_session::{
     ConnectError, InstrumentDecl, KeyError, LeaseError, MainOutput, Mention, NodeDecl, Owner,
-    PatchError, Session, WireEnds, WireStart,
+    PatchError, Session, WireEnds, WireStart, Wires,
 };
 use tutti_ump::{MidiChannel, NoteNumber, NoteVelocity};
 use tutti_units::Amplitude;

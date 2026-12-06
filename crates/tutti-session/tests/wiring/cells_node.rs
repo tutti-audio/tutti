@@ -14,7 +14,9 @@ use tutti_fixtures::WavePlanes;
 use tutti_fixtures::block_on;
 use tutti_graph::{Cx, Io, Node, Params, Prepare, Shape, Status, declare_params};
 use tutti_midi_runtime::{ClipEvents, ClipEventsKind, TimedMidiEvent};
-use tutti_session::{Graph, IntoPatch, MainOutput, Mention, NodeDecl, Session, WireStart as _};
+use tutti_session::{
+    Graph, IntoPatch, MainOutput, Mention, NodeDecl, Session, WireStart as _, Wires,
+};
 use tutti_ump::MidiChannel;
 use tutti_units::{Amplitude, Beat, SampleRate};
 

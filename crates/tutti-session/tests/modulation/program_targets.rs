@@ -18,6 +18,7 @@ use tutti_modulation::{Law, Lfo, Polarity};
 use tutti_nodes::automation::{Breakpoint, Trajectory};
 use tutti_session::{
     AutomateDecl, MainOutput, Mention, ModulatorDecl, NodeDecl, RangeDecl, Session, WireStart,
+    Wires,
 };
 use tutti_units::LineRange;
 use tutti_units::{Beat, BeatsPerCycle, Bipolar, Hz, PhaseIncrement};

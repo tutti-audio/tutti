@@ -9,7 +9,7 @@ use tutti_graph::ForkByClone;
 use tutti_modulation::Macro;
 use tutti_session::{
     Declarations, Graph, MainOutput, Mention, ModulatorDecl, NodeDecl, RangeDecl, Session,
-    WireStart,
+    WireStart, Wires,
 };
 use tutti_units::LineRange;
 use tutti_units::{Amplitude, Bipolar, SampleRate};

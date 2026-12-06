@@ -68,6 +68,8 @@
     )
 )]
 
+#[macro_use]
+mod tuples;
 #[cfg(feature = "analyze")]
 mod analyze;
 mod apply;
@@ -190,8 +192,8 @@ mod wire_ends;
 #[cfg(feature = "midi")]
 pub use wire_ends::MidiSync;
 pub use wire_ends::{
-    Chain, Click, Connected, InputEnd, MainChannel, Mention, OutputEnd, ToNode, ToOutput, WireEnd,
-    WireStart,
+    Chain, Click, Connected, FeedbackWires, InputEnd, MainChannel, Mention, OutputEnd, ToNode,
+    ToOutput, WireEnd, WireStart, Wires,
 };
 mod value;
 #[cfg(feature = "device")]

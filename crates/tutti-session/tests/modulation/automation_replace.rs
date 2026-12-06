@@ -8,7 +8,7 @@ use crate::offline::offline_48k;
 use std::sync::Arc;
 
 use tutti_nodes::automation::{Breakpoint, Trajectory};
-use tutti_session::{AutomateDecl, MainOutput, Mention, NodeDecl, RangeDecl, WireStart};
+use tutti_session::{AutomateDecl, MainOutput, Mention, NodeDecl, RangeDecl, WireStart, Wires};
 use tutti_units::LineRange;
 use tutti_units::{Beat, Hz};
 

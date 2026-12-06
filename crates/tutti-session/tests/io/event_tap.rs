@@ -16,7 +16,7 @@ use tutti_graph::{
 };
 use tutti_session::{
     CloseError, Committed, EventWire, KeyError, Mention, NodeDecl, OutputEnd, Session, TapEndError,
-    WireStart as _,
+    WireStart as _, Wires,
 };
 use tutti_ump::Ump;
 use tutti_units::{Frame, SampleRate};

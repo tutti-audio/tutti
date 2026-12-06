@@ -15,7 +15,7 @@ use tutti_graph::{
 use tutti_midi_runtime::TimedMidiEvent;
 use tutti_session::{
     EventInletDecl, InstrumentDecl, MainOutput, Mention, MidiError, NodeDecl, Session, Stamp,
-    WireStart,
+    WireStart, Wires,
 };
 #[cfg(feature = "serde")]
 use tutti_ump::MidiGroup;

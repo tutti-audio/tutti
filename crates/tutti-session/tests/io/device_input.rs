@@ -16,6 +16,7 @@ use tutti_graph::{InletRing, TapAlign, TapOptions, TapWriter};
 use tutti_session::{
     DeviceEvent, Error, Input, InputConfig, InputDecl, InputOpener, KeyError, LiveSession,
     MainOutput, Mention, OpenedInput, PatchError, Phase, PhaseCx, Session, SessionEvent, WireStart,
+    Wires,
 };
 use tutti_units::{SampleRate, Samples};
 

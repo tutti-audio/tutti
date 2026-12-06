@@ -23,7 +23,7 @@ use tutti_session::{
     Committed, LoadedPlugin, MainOutput, Mention, NodeDecl, OtherPeer, Peer, PeerError, PeerState,
     PluginCause, PluginDecl, PluginHealth, PluginInstance, Presence, RecoveryPolicy,
     ReplaceRefused, Resource, SaveState, Session, SessionEvent, SetRateError, StateStartError,
-    SwapPluginError, WireStart as _,
+    SwapPluginError, WireStart as _, Wires,
 };
 use tutti_units::Normalized;
 use tutti_units::ParamId;

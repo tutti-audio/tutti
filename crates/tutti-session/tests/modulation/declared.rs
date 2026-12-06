@@ -24,7 +24,7 @@ use tutti_modulation::{Exponent, Law, Lfo, Macro, Polarity};
 use tutti_nodes::automation::{Breakpoint, RecordMode, Trajectory};
 use tutti_session::{
     AutomateDecl, AutomationTake, End, KeyError, MainOutput, Mention, ModTargetError,
-    ModulatorDecl, NodeDecl, PatchError, RangeDecl, Session, ValueErrorKind, WireStart,
+    ModulatorDecl, NodeDecl, PatchError, RangeDecl, Session, ValueErrorKind, WireStart, Wires,
 };
 use tutti_units::LineRange;
 use tutti_units::{

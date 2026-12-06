@@ -8,8 +8,8 @@ use crate::committed::committed;
 use tutti_buffers::{ChannelLayout, InterleavedMut, MaxBlock};
 use tutti_graph::{Cx, Io, Node, Params, Prepare, Shape, Status};
 use tutti_session::{
-    ConnectError, Declarations, Graph, MainOutput, Mention, NodeDecl, Owner, PatchError, Session,
-    WireEnds, WireStart,
+    ConnectError, Declarations, FeedbackWires, Graph, MainOutput, Mention, NodeDecl, Owner,
+    PatchError, Session, WireEnds, WireStart, Wires,
 };
 use tutti_units::{Gain, Hz, Samples};
 

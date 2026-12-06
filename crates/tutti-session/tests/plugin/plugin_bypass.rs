@@ -27,7 +27,7 @@ use tutti_buffers::InterleavedMut;
 use tutti_graph::{Cx, ForkByClone, Io, Node, NodeKey, Prepare, Shape, Status};
 use tutti_plugin_types::PluginRef;
 use tutti_session::{
-    MainOutput, Mention, ModeTarget, NodeDecl, NodeMode, PluginDecl, Session, WireStart,
+    MainOutput, Mention, ModeTarget, NodeDecl, NodeMode, PluginDecl, Session, WireStart, Wires,
 };
 use tutti_units::{SampleRate, Samples};
 

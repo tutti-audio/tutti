@@ -8,7 +8,7 @@ use tutti_graph::{
     Bus, BusRole, Buses, Cx, ForkByClone, Io, Node, Prepare, Shape, Status, Wired, WiredMask,
 };
 use tutti_nodes::testing::Const;
-use tutti_session::{MainOutput, Mention, NodeDecl, Session, SessionEvent, WireStart};
+use tutti_session::{MainOutput, Mention, NodeDecl, Session, SessionEvent, WireStart, Wires};
 
 /// A stereo main bus and a mono aux bus on each side: ports 0 and 1 are the
 /// main bus, port 2 the aux.

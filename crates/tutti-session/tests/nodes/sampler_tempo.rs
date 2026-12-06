@@ -8,7 +8,7 @@ use tutti_buffers::Interleaved;
 
 use tutti_buffers::ChannelLayout;
 use tutti_buffers::InterleavedMut;
-use tutti_session::{MainOutput, Mention, NodeDecl, Session, WireStart};
+use tutti_session::{MainOutput, Mention, NodeDecl, Session, WireStart, Wires};
 use tutti_units::SampleRate;
 
 const RATE: f64 = 48_000.0;

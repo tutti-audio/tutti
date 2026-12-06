@@ -57,6 +57,7 @@ mod rewired;
 mod saved;
 mod scene_render;
 mod session_targets;
+mod sixteen_tuple;
 mod sources;
 mod staged_values;
 mod system_clock;

@@ -15,7 +15,7 @@ use tutti_plugin_db::Catalog;
 use tutti_plugin_types::{PluginId, PluginRef};
 use tutti_session::{
     Declarations, Graph, LoadError, MainOutput, Mention, PatchError, Peer, PluginCause, PluginDecl,
-    PluginPatchError, Presence, Session, SwapPluginError, WireStart as _,
+    PluginPatchError, Presence, Session, SwapPluginError, WireStart as _, Wires,
 };
 use tutti_units::Samples;
 

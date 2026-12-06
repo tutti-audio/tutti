@@ -15,7 +15,7 @@ use tutti_graph::{Cx, ForkByClone, Io, Node, Prepare, Shape, Status};
 use tutti_plugin_types::PluginRef;
 use tutti_session::{
     Declarations, Graph, LoadedPlugin, Mention, ModProblem, ModulatorDecl, NodeDecl, PHASES,
-    PhaseCx, PluginDecl, RangeDecl, Session, SessionEvent, WireStart,
+    PhaseCx, PluginDecl, RangeDecl, Session, SessionEvent, WireStart, Wires,
 };
 use tutti_units::LineRange;
 use tutti_units::Normalized;

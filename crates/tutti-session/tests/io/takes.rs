@@ -24,7 +24,7 @@ use tutti_nodes::MetronomeMode;
 use tutti_session::{
     Armed, Click, Destination, Graph, InletDecl, Input, InputConfig, InputDecl, InputOpener,
     IntoPatch, LiveSession, MainOutput, Mention, OpenedInput, PluginDecl, Punch, Record, Recorded,
-    Rolling, Session, Start, Take, TakeEnd, TakeError, ToMemory, ToSink, Trim, WireStart,
+    Rolling, Session, Start, Take, TakeEnd, TakeError, ToMemory, ToSink, Trim, WireStart, Wires,
 };
 use tutti_units::{Amplitude, At, Beat, Frame, SampleRate, Samples};
 

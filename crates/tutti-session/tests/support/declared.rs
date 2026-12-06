@@ -6,7 +6,9 @@
 use tutti_buffers::ChannelLayout;
 use tutti_graph::{ForkByClone, Node, NodeKey};
 use tutti_nodes::testing::Through;
-use tutti_session::{Clock, Graph, IntoPatch, MainOutput, Mention, NodeDecl, Session, WireStart};
+use tutti_session::{
+    Clock, Graph, IntoPatch, MainOutput, Mention, NodeDecl, Session, WireStart, Wires,
+};
 
 /// `node` declared under `key` and wired to the main output over the declick:
 /// the node's key.

@@ -835,6 +835,20 @@ pub struct Sealed(());
 /// A value that can be part of a patch: a [`NodeDecl`], a [`Section`], a tuple
 /// of up to 16 parts, an array, `Vec` or `Option` of parts, or a
 /// [`Declarations`]. Sealed.
+///
+/// ```
+/// # use tutti_session::{Declarations, Graph, IntoPatch};
+/// # type D = Declarations<&'static str, Graph>;
+/// # fn part<P: IntoPatch<&'static str, Graph>>() {}
+/// part::<(D,D,D,D,D,D,D,D,D,D,D,D,D,D,D,D,)>();
+/// ```
+///
+/// ```compile_fail
+/// # use tutti_session::{Declarations, Graph, IntoPatch};
+/// # type D = Declarations<&'static str, Graph>;
+/// # fn part<P: IntoPatch<&'static str, Graph>>() {}
+/// part::<(D,D,D,D,D,D,D,D,D,D,D,D,D,D,D,D,D,)>();
+/// ```
 #[diagnostic::on_unimplemented(
     message = "`{Self}` is not part of a patch",
     label = "not a declaration or a container of declarations",
@@ -902,56 +916,40 @@ where
     }
 }
 
-/// The container impls: each adds its parts in order.
-macro_rules! container {
-    ($([$($g:tt)*] $ty:ty;)+) => {$(
-        #[diagnostic::do_not_recommend]
-        impl<K, G: PatchTarget, $($g)*> IntoPatch<K, G> for $ty {
-            fn add_to(self, patch: &mut Declarations<K, G>, _: Sealed) {
-                patch.extend(self);
-            }
-        }
-    )+};
+#[diagnostic::do_not_recommend]
+impl<K, G: PatchTarget, P: IntoPatch<K, G>, const N: usize> IntoPatch<K, G> for [P; N] {
+    fn add_to(self, patch: &mut Declarations<K, G>, _: Sealed) {
+        patch.extend(self);
+    }
+}
+
+#[diagnostic::do_not_recommend]
+impl<K, G: PatchTarget, P: IntoPatch<K, G>> IntoPatch<K, G> for Vec<P> {
+    fn add_to(self, patch: &mut Declarations<K, G>, _: Sealed) {
+        patch.extend(self);
+    }
+}
+
+#[diagnostic::do_not_recommend]
+impl<K, G: PatchTarget, P: IntoPatch<K, G>> IntoPatch<K, G> for Option<P> {
+    fn add_to(self, patch: &mut Declarations<K, G>, _: Sealed) {
+        patch.extend(self);
+    }
 }
 
 /// A tuple of parts, each added in order.
-macro_rules! tuple {
-    ($(($($p:ident),+))+) => {$(
+macro_rules! patch_tuples {
+    ($(($($name:ident $at:tt),+))+) => {$(
         #[diagnostic::do_not_recommend]
-        #[allow(non_snake_case, reason = "each element is bound by its type's name")]
-        impl<K, G: PatchTarget, $($p: IntoPatch<K, G>),+> IntoPatch<K, G> for ($($p,)+) {
+        impl<K, G: PatchTarget, $($name: IntoPatch<K, G>),+> IntoPatch<K, G> for ($($name,)+) {
             fn add_to(self, patch: &mut Declarations<K, G>, sealed: Sealed) {
-                let ($($p,)+) = self;
-                $($p.add_to(patch, sealed);)+
+                $(self.$at.add_to(patch, sealed);)+
             }
         }
     )+};
 }
 
-container! {
-    [P: IntoPatch<K, G>, const N: usize] [P; N];
-    [P: IntoPatch<K, G>] Vec<P>;
-    [P: IntoPatch<K, G>] Option<P>;
-}
-
-tuple! {
-    (P1)
-    (P1, P2)
-    (P1, P2, P3)
-    (P1, P2, P3, P4)
-    (P1, P2, P3, P4, P5)
-    (P1, P2, P3, P4, P5, P6)
-    (P1, P2, P3, P4, P5, P6, P7)
-    (P1, P2, P3, P4, P5, P6, P7, P8)
-    (P1, P2, P3, P4, P5, P6, P7, P8, P9)
-    (P1, P2, P3, P4, P5, P6, P7, P8, P9, P10)
-    (P1, P2, P3, P4, P5, P6, P7, P8, P9, P10, P11)
-    (P1, P2, P3, P4, P5, P6, P7, P8, P9, P10, P11, P12)
-    (P1, P2, P3, P4, P5, P6, P7, P8, P9, P10, P11, P12, P13)
-    (P1, P2, P3, P4, P5, P6, P7, P8, P9, P10, P11, P12, P13, P14)
-    (P1, P2, P3, P4, P5, P6, P7, P8, P9, P10, P11, P12, P13, P14, P15)
-    (P1, P2, P3, P4, P5, P6, P7, P8, P9, P10, P11, P12, P13, P14, P15, P16)
-}
+for_tuples!(patch_tuples);
 
 /// Why [`Session::key`](crate::Session::key) or
 /// [`Session::plugin_key`](crate::Session::plugin_key) found no node.
