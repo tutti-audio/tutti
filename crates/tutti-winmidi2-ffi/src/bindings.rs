@@ -639,6 +639,89 @@ pub mod Windows {
                     -> windows_core::HRESULT,
             }
             windows_core::imp::define_interface!(
+                IMidiGroup,
+                IMidiGroup_Vtbl,
+                0x8087b303_0519_c0de_31d1_dd0010002000
+            );
+            impl windows_core::RuntimeType for IMidiGroup {
+                const SIGNATURE: windows_core::imp::ConstBuffer =
+                    windows_core::imp::ConstBuffer::for_interface::<Self>();
+            }
+            #[repr(C)]
+            #[doc(hidden)]
+            pub struct IMidiGroup_Vtbl {
+                pub base__: windows_core::IInspectable_Vtbl,
+                pub Index: unsafe extern "system" fn(
+                    *mut core::ffi::c_void,
+                    *mut u8,
+                ) -> windows_core::HRESULT,
+                pub SetIndex:
+                    unsafe extern "system" fn(*mut core::ffi::c_void, u8) -> windows_core::HRESULT,
+                pub DisplayValue: unsafe extern "system" fn(
+                    *mut core::ffi::c_void,
+                    *mut u8,
+                )
+                    -> windows_core::HRESULT,
+            }
+            windows_core::imp::define_interface!(
+                IMidiGroupFactory,
+                IMidiGroupFactory_Vtbl,
+                0x8087b303_0519_c0de_31d1_ff0010002000
+            );
+            impl windows_core::RuntimeType for IMidiGroupFactory {
+                const SIGNATURE: windows_core::imp::ConstBuffer =
+                    windows_core::imp::ConstBuffer::for_interface::<Self>();
+            }
+            #[repr(C)]
+            #[doc(hidden)]
+            pub struct IMidiGroupFactory_Vtbl {
+                pub base__: windows_core::IInspectable_Vtbl,
+                pub CreateInstance: unsafe extern "system" fn(
+                    *mut core::ffi::c_void,
+                    u8,
+                    *mut *mut core::ffi::c_void,
+                )
+                    -> windows_core::HRESULT,
+            }
+            windows_core::imp::define_interface!(
+                IMidiGroupStatics,
+                IMidiGroupStatics_Vtbl,
+                0x8087b303_0519_c0de_31d1_ee0010002000
+            );
+            impl windows_core::RuntimeType for IMidiGroupStatics {
+                const SIGNATURE: windows_core::imp::ConstBuffer =
+                    windows_core::imp::ConstBuffer::for_interface::<Self>();
+            }
+            #[repr(C)]
+            #[doc(hidden)]
+            pub struct IMidiGroupStatics_Vtbl {
+                pub base__: windows_core::IInspectable_Vtbl,
+                pub ShortLabel: unsafe extern "system" fn(
+                    *mut core::ffi::c_void,
+                    *mut *mut core::ffi::c_void,
+                ) -> windows_core::HRESULT,
+                pub ShortLabelPlural: unsafe extern "system" fn(
+                    *mut core::ffi::c_void,
+                    *mut *mut core::ffi::c_void,
+                )
+                    -> windows_core::HRESULT,
+                pub LongLabel: unsafe extern "system" fn(
+                    *mut core::ffi::c_void,
+                    *mut *mut core::ffi::c_void,
+                ) -> windows_core::HRESULT,
+                pub LongLabelPlural: unsafe extern "system" fn(
+                    *mut core::ffi::c_void,
+                    *mut *mut core::ffi::c_void,
+                )
+                    -> windows_core::HRESULT,
+                pub IsValidIndex: unsafe extern "system" fn(
+                    *mut core::ffi::c_void,
+                    u8,
+                    *mut bool,
+                )
+                    -> windows_core::HRESULT,
+            }
+            windows_core::imp::define_interface!(
                 IMidiMessageReceivedEventArgs,
                 IMidiMessageReceivedEventArgs_Vtbl,
                 0x8087b303_0519_c0de_31d1_dd0010008000
@@ -1124,6 +1207,92 @@ pub mod Windows {
             unsafe impl Sync for MidiEndpointConnection {}
             #[repr(transparent)]
             #[derive(Clone, Debug, Eq, PartialEq)]
+            pub struct MidiGroup(windows_core::IUnknown);
+            windows_core::imp::interface_hierarchy!(
+                MidiGroup,
+                windows_core::IUnknown,
+                windows_core::IInspectable
+            );
+            windows_core::imp::required_hierarchy!(
+                MidiGroup,
+                super::super::Foundation::IStringable
+            );
+            impl MidiGroup {
+                pub fn new() -> windows_core::Result<Self> {
+                    Self::IActivationFactory(|f| f.ActivateInstance::<Self>())
+                }
+                fn IActivationFactory<
+                    R,
+                    F: FnOnce(&windows_core::imp::IGenericFactory) -> windows_core::Result<R>,
+                >(
+                    callback: F,
+                ) -> windows_core::Result<R> {
+                    static SHARED: windows_core::imp::FactoryCache<
+                        MidiGroup,
+                        windows_core::imp::IGenericFactory,
+                    > = windows_core::imp::FactoryCache::new();
+                    SHARED.call(callback)
+                }
+                pub fn CreateInstance(index: u8) -> windows_core::Result<MidiGroup> {
+                    Self::IMidiGroupFactory(|this| unsafe {
+                        let mut result__ = core::mem::zeroed();
+                        (windows_core::Interface::vtable(this).CreateInstance)(
+                            windows_core::Interface::as_raw(this),
+                            index,
+                            &mut result__,
+                        )
+                        .and_then(|| windows_core::Type::from_abi(result__))
+                    })
+                }
+                pub fn ToString(&self) -> windows_core::Result<windows_core::HSTRING> {
+                    let this = &windows_core::Interface::cast::<
+                        super::super::Foundation::IStringable,
+                    >(self)?;
+                    unsafe {
+                        let mut result__ = core::mem::zeroed();
+                        (windows_core::Interface::vtable(this).ToString)(
+                            windows_core::Interface::as_raw(this),
+                            &mut result__,
+                        )
+                        .map(|| core::mem::transmute(result__))
+                    }
+                }
+                fn IMidiGroupFactory<
+                    R,
+                    F: FnOnce(&IMidiGroupFactory) -> windows_core::Result<R>,
+                >(
+                    callback: F,
+                ) -> windows_core::Result<R> {
+                    static SHARED: windows_core::imp::FactoryCache<MidiGroup, IMidiGroupFactory> =
+                        windows_core::imp::FactoryCache::new();
+                    SHARED.call(callback)
+                }
+                fn IMidiGroupStatics<
+                    R,
+                    F: FnOnce(&IMidiGroupStatics) -> windows_core::Result<R>,
+                >(
+                    callback: F,
+                ) -> windows_core::Result<R> {
+                    static SHARED: windows_core::imp::FactoryCache<MidiGroup, IMidiGroupStatics> =
+                        windows_core::imp::FactoryCache::new();
+                    SHARED.call(callback)
+                }
+            }
+            impl windows_core::RuntimeType for MidiGroup {
+                const SIGNATURE: windows_core::imp::ConstBuffer =
+                    windows_core::imp::ConstBuffer::for_class::<Self, IMidiGroup>();
+            }
+            unsafe impl windows_core::Interface for MidiGroup {
+                type Vtable = <IMidiGroup as windows_core::Interface>::Vtable;
+                const IID: windows_core::GUID = <IMidiGroup as windows_core::Interface>::IID;
+            }
+            impl windows_core::RuntimeName for MidiGroup {
+                const NAME: &'static str = "Windows.Devices.Midi2.MidiGroup";
+            }
+            unsafe impl Send for MidiGroup {}
+            unsafe impl Sync for MidiGroup {}
+            #[repr(transparent)]
+            #[derive(Clone, Debug, Eq, PartialEq)]
             pub struct MidiMessageReceivedEventArgs(windows_core::IUnknown);
             windows_core::imp::interface_hierarchy!(
                 MidiMessageReceivedEventArgs,
@@ -1314,6 +1483,225 @@ pub mod Windows {
             }
             pub mod Enumeration {
                 windows_core::imp::define_interface!(
+                    IMidiDeclaredEndpointInfo,
+                    IMidiDeclaredEndpointInfo_Vtbl,
+                    0x8087b303_0519_c0de_31d1_dd0040012000
+                );
+                impl windows_core::RuntimeType for IMidiDeclaredEndpointInfo {
+                    const SIGNATURE: windows_core::imp::ConstBuffer =
+                        windows_core::imp::ConstBuffer::for_interface::<Self>();
+                }
+                #[repr(C)]
+                #[doc(hidden)]
+                pub struct IMidiDeclaredEndpointInfo_Vtbl {
+                    pub base__: windows_core::IInspectable_Vtbl,
+                    pub IsReadOnly: unsafe extern "system" fn(
+                        *mut core::ffi::c_void,
+                        *mut bool,
+                    )
+                        -> windows_core::HRESULT,
+                    pub Name: unsafe extern "system" fn(
+                        *mut core::ffi::c_void,
+                        *mut *mut core::ffi::c_void,
+                    )
+                        -> windows_core::HRESULT,
+                    pub SetName: unsafe extern "system" fn(
+                        *mut core::ffi::c_void,
+                        *mut core::ffi::c_void,
+                    )
+                        -> windows_core::HRESULT,
+                    pub ProductInstanceId: unsafe extern "system" fn(
+                        *mut core::ffi::c_void,
+                        *mut *mut core::ffi::c_void,
+                    )
+                        -> windows_core::HRESULT,
+                    pub SetProductInstanceId: unsafe extern "system" fn(
+                        *mut core::ffi::c_void,
+                        *mut core::ffi::c_void,
+                    )
+                        -> windows_core::HRESULT,
+                    pub SupportsMidi10Protocol: unsafe extern "system" fn(
+                        *mut core::ffi::c_void,
+                        *mut bool,
+                    )
+                        -> windows_core::HRESULT,
+                    pub SetSupportsMidi10Protocol:
+                        unsafe extern "system" fn(
+                            *mut core::ffi::c_void,
+                            bool,
+                        ) -> windows_core::HRESULT,
+                    pub SupportsMidi20Protocol: unsafe extern "system" fn(
+                        *mut core::ffi::c_void,
+                        *mut bool,
+                    )
+                        -> windows_core::HRESULT,
+                    pub SetSupportsMidi20Protocol:
+                        unsafe extern "system" fn(
+                            *mut core::ffi::c_void,
+                            bool,
+                        ) -> windows_core::HRESULT,
+                    pub SupportsReceivingJitterReductionTimestamps:
+                        unsafe extern "system" fn(
+                            *mut core::ffi::c_void,
+                            *mut bool,
+                        ) -> windows_core::HRESULT,
+                    pub SetSupportsReceivingJitterReductionTimestamps:
+                        unsafe extern "system" fn(
+                            *mut core::ffi::c_void,
+                            bool,
+                        ) -> windows_core::HRESULT,
+                    pub SupportsSendingJitterReductionTimestamps:
+                        unsafe extern "system" fn(
+                            *mut core::ffi::c_void,
+                            *mut bool,
+                        ) -> windows_core::HRESULT,
+                    pub SetSupportsSendingJitterReductionTimestamps:
+                        unsafe extern "system" fn(
+                            *mut core::ffi::c_void,
+                            bool,
+                        ) -> windows_core::HRESULT,
+                    pub HasStaticFunctionBlocks: unsafe extern "system" fn(
+                        *mut core::ffi::c_void,
+                        *mut bool,
+                    )
+                        -> windows_core::HRESULT,
+                    pub SetHasStaticFunctionBlocks:
+                        unsafe extern "system" fn(
+                            *mut core::ffi::c_void,
+                            bool,
+                        ) -> windows_core::HRESULT,
+                    pub DeclaredFunctionBlockCount:
+                        unsafe extern "system" fn(
+                            *mut core::ffi::c_void,
+                            *mut u8,
+                        ) -> windows_core::HRESULT,
+                    pub SetDeclaredFunctionBlockCount:
+                        unsafe extern "system" fn(
+                            *mut core::ffi::c_void,
+                            u8,
+                        ) -> windows_core::HRESULT,
+                    pub SpecificationVersionMajor:
+                        unsafe extern "system" fn(
+                            *mut core::ffi::c_void,
+                            *mut u8,
+                        ) -> windows_core::HRESULT,
+                    pub SetSpecificationVersionMajor:
+                        unsafe extern "system" fn(
+                            *mut core::ffi::c_void,
+                            u8,
+                        ) -> windows_core::HRESULT,
+                    pub SpecificationVersionMinor:
+                        unsafe extern "system" fn(
+                            *mut core::ffi::c_void,
+                            *mut u8,
+                        ) -> windows_core::HRESULT,
+                    pub SetSpecificationVersionMinor:
+                        unsafe extern "system" fn(
+                            *mut core::ffi::c_void,
+                            u8,
+                        ) -> windows_core::HRESULT,
+                }
+                windows_core::imp::define_interface!(
+                    IMidiDeclaredEndpointInfoFactory,
+                    IMidiDeclaredEndpointInfoFactory_Vtbl,
+                    0x8087b303_0519_c0de_31d1_ff0040012000
+                );
+                impl windows_core::RuntimeType for IMidiDeclaredEndpointInfoFactory {
+                    const SIGNATURE: windows_core::imp::ConstBuffer =
+                        windows_core::imp::ConstBuffer::for_interface::<Self>();
+                }
+                #[repr(C)]
+                #[doc(hidden)]
+                pub struct IMidiDeclaredEndpointInfoFactory_Vtbl {
+                    pub base__: windows_core::IInspectable_Vtbl,
+                    pub CreateInstance: unsafe extern "system" fn(
+                        *mut core::ffi::c_void,
+                        *mut core::ffi::c_void,
+                        *mut core::ffi::c_void,
+                        bool,
+                        bool,
+                        bool,
+                        bool,
+                        bool,
+                        u8,
+                        u8,
+                        u8,
+                        *mut *mut core::ffi::c_void,
+                    )
+                        -> windows_core::HRESULT,
+                }
+                windows_core::imp::define_interface!(
+                    IMidiDeclaredStreamConfiguration,
+                    IMidiDeclaredStreamConfiguration_Vtbl,
+                    0x8087b303_0519_c0de_31d1_dd0040013000
+                );
+                impl windows_core::RuntimeType for IMidiDeclaredStreamConfiguration {
+                    const SIGNATURE: windows_core::imp::ConstBuffer =
+                        windows_core::imp::ConstBuffer::for_interface::<Self>();
+                }
+                #[repr(C)]
+                #[doc(hidden)]
+                pub struct IMidiDeclaredStreamConfiguration_Vtbl {
+                    pub base__: windows_core::IInspectable_Vtbl,
+                    pub IsReadOnly: unsafe extern "system" fn(
+                        *mut core::ffi::c_void,
+                        *mut bool,
+                    )
+                        -> windows_core::HRESULT,
+                    pub Protocol: unsafe extern "system" fn(
+                        *mut core::ffi::c_void,
+                        *mut MidiProtocol,
+                    )
+                        -> windows_core::HRESULT,
+                    pub SetProtocol: unsafe extern "system" fn(
+                        *mut core::ffi::c_void,
+                        MidiProtocol,
+                    )
+                        -> windows_core::HRESULT,
+                    pub ReceiveJitterReductionTimestamps:
+                        unsafe extern "system" fn(
+                            *mut core::ffi::c_void,
+                            *mut bool,
+                        ) -> windows_core::HRESULT,
+                    pub SetReceiveJitterReductionTimestamps:
+                        unsafe extern "system" fn(
+                            *mut core::ffi::c_void,
+                            bool,
+                        ) -> windows_core::HRESULT,
+                    pub SendJitterReductionTimestamps:
+                        unsafe extern "system" fn(
+                            *mut core::ffi::c_void,
+                            *mut bool,
+                        ) -> windows_core::HRESULT,
+                    pub SetSendJitterReductionTimestamps:
+                        unsafe extern "system" fn(
+                            *mut core::ffi::c_void,
+                            bool,
+                        ) -> windows_core::HRESULT,
+                }
+                windows_core::imp::define_interface!(
+                    IMidiDeclaredStreamConfigurationFactory,
+                    IMidiDeclaredStreamConfigurationFactory_Vtbl,
+                    0x8087b303_0519_c0de_31d1_ff0040013000
+                );
+                impl windows_core::RuntimeType for IMidiDeclaredStreamConfigurationFactory {
+                    const SIGNATURE: windows_core::imp::ConstBuffer =
+                        windows_core::imp::ConstBuffer::for_interface::<Self>();
+                }
+                #[repr(C)]
+                #[doc(hidden)]
+                pub struct IMidiDeclaredStreamConfigurationFactory_Vtbl {
+                    pub base__: windows_core::IInspectable_Vtbl,
+                    pub CreateInstance: unsafe extern "system" fn(
+                        *mut core::ffi::c_void,
+                        MidiProtocol,
+                        bool,
+                        bool,
+                        *mut *mut core::ffi::c_void,
+                    )
+                        -> windows_core::HRESULT,
+                }
+                windows_core::imp::define_interface!(
                     IMidiEndpointDeviceInformation,
                     IMidiEndpointDeviceInformation_Vtbl,
                     0x8087b303_0519_c0de_31d1_dd004000a000
@@ -1347,13 +1735,25 @@ pub mod Windows {
                     )
                         -> windows_core::HRESULT,
                     EndpointPurpose: usize,
-                    GetDeclaredEndpointInfo: usize,
+                    pub GetDeclaredEndpointInfo: unsafe extern "system" fn(
+                        *mut core::ffi::c_void,
+                        *mut *mut core::ffi::c_void,
+                    )
+                        -> windows_core::HRESULT,
                     DeclaredEndpointInfoLastUpdateTime: usize,
                     GetDeclaredDeviceIdentity: usize,
                     DeclaredDeviceIdentityLastUpdateTime: usize,
-                    GetDeclaredStreamConfiguration: usize,
+                    pub GetDeclaredStreamConfiguration:
+                        unsafe extern "system" fn(
+                            *mut core::ffi::c_void,
+                            *mut *mut core::ffi::c_void,
+                        ) -> windows_core::HRESULT,
                     DeclaredStreamConfigurationLastUpdateTime: usize,
-                    GetDeclaredFunctionBlocks: usize,
+                    pub GetDeclaredFunctionBlocks:
+                        unsafe extern "system" fn(
+                            *mut core::ffi::c_void,
+                            *mut *mut core::ffi::c_void,
+                        ) -> windows_core::HRESULT,
                     DeclaredFunctionBlocksLastUpdateTime: usize,
                     GetGroupTerminalBlocks: usize,
                     GetUserSuppliedInfo: usize,
@@ -1686,6 +2086,322 @@ pub mod Windows {
                     )
                         -> windows_core::HRESULT,
                 }
+                windows_core::imp::define_interface!(
+                    IMidiFunctionBlock,
+                    IMidiFunctionBlock_Vtbl,
+                    0x8087b303_0519_c0de_31d1_dd004000f000
+                );
+                impl windows_core::RuntimeType for IMidiFunctionBlock {
+                    const SIGNATURE: windows_core::imp::ConstBuffer =
+                        windows_core::imp::ConstBuffer::for_interface::<Self>();
+                }
+                #[repr(C)]
+                #[doc(hidden)]
+                pub struct IMidiFunctionBlock_Vtbl {
+                    pub base__: windows_core::IInspectable_Vtbl,
+                    pub IsReadOnly: unsafe extern "system" fn(
+                        *mut core::ffi::c_void,
+                        *mut bool,
+                    )
+                        -> windows_core::HRESULT,
+                    pub Number: unsafe extern "system" fn(
+                        *mut core::ffi::c_void,
+                        *mut u8,
+                    )
+                        -> windows_core::HRESULT,
+                    pub SetNumber: unsafe extern "system" fn(
+                        *mut core::ffi::c_void,
+                        u8,
+                    )
+                        -> windows_core::HRESULT,
+                    pub Name: unsafe extern "system" fn(
+                        *mut core::ffi::c_void,
+                        *mut *mut core::ffi::c_void,
+                    )
+                        -> windows_core::HRESULT,
+                    pub SetName: unsafe extern "system" fn(
+                        *mut core::ffi::c_void,
+                        *mut core::ffi::c_void,
+                    )
+                        -> windows_core::HRESULT,
+                    pub IsActive: unsafe extern "system" fn(
+                        *mut core::ffi::c_void,
+                        *mut bool,
+                    )
+                        -> windows_core::HRESULT,
+                    pub SetIsActive: unsafe extern "system" fn(
+                        *mut core::ffi::c_void,
+                        bool,
+                    )
+                        -> windows_core::HRESULT,
+                    pub Direction: unsafe extern "system" fn(
+                        *mut core::ffi::c_void,
+                        *mut MidiFunctionBlockDirection,
+                    )
+                        -> windows_core::HRESULT,
+                    pub SetDirection: unsafe extern "system" fn(
+                        *mut core::ffi::c_void,
+                        MidiFunctionBlockDirection,
+                    )
+                        -> windows_core::HRESULT,
+                    pub UIHint: unsafe extern "system" fn(
+                        *mut core::ffi::c_void,
+                        *mut MidiFunctionBlockUIHint,
+                    )
+                        -> windows_core::HRESULT,
+                    pub SetUIHint: unsafe extern "system" fn(
+                        *mut core::ffi::c_void,
+                        MidiFunctionBlockUIHint,
+                    )
+                        -> windows_core::HRESULT,
+                    pub RepresentsMidi10Connection:
+                        unsafe extern "system" fn(
+                            *mut core::ffi::c_void,
+                            *mut MidiFunctionBlockRepresentsMidi10Connection,
+                        ) -> windows_core::HRESULT,
+                    pub SetRepresentsMidi10Connection:
+                        unsafe extern "system" fn(
+                            *mut core::ffi::c_void,
+                            MidiFunctionBlockRepresentsMidi10Connection,
+                        ) -> windows_core::HRESULT,
+                    pub FirstGroup: unsafe extern "system" fn(
+                        *mut core::ffi::c_void,
+                        *mut *mut core::ffi::c_void,
+                    )
+                        -> windows_core::HRESULT,
+                    pub SetFirstGroup: unsafe extern "system" fn(
+                        *mut core::ffi::c_void,
+                        *mut core::ffi::c_void,
+                    )
+                        -> windows_core::HRESULT,
+                    pub GroupCount: unsafe extern "system" fn(
+                        *mut core::ffi::c_void,
+                        *mut u8,
+                    )
+                        -> windows_core::HRESULT,
+                    pub SetGroupCount: unsafe extern "system" fn(
+                        *mut core::ffi::c_void,
+                        u8,
+                    )
+                        -> windows_core::HRESULT,
+                    pub IncludesGroup: unsafe extern "system" fn(
+                        *mut core::ffi::c_void,
+                        *mut core::ffi::c_void,
+                        *mut bool,
+                    )
+                        -> windows_core::HRESULT,
+                    pub MidiCIMessageVersionFormat:
+                        unsafe extern "system" fn(
+                            *mut core::ffi::c_void,
+                            *mut u8,
+                        ) -> windows_core::HRESULT,
+                    pub SetMidiCIMessageVersionFormat:
+                        unsafe extern "system" fn(
+                            *mut core::ffi::c_void,
+                            u8,
+                        ) -> windows_core::HRESULT,
+                    pub MaxSystemExclusive8Streams:
+                        unsafe extern "system" fn(
+                            *mut core::ffi::c_void,
+                            *mut u8,
+                        ) -> windows_core::HRESULT,
+                    pub SetMaxSystemExclusive8Streams:
+                        unsafe extern "system" fn(
+                            *mut core::ffi::c_void,
+                            u8,
+                        ) -> windows_core::HRESULT,
+                }
+                windows_core::imp::define_interface!(
+                    IMidiFunctionBlockStatics,
+                    IMidiFunctionBlockStatics_Vtbl,
+                    0x8087b303_0519_c0de_31d1_ee004000f000
+                );
+                impl windows_core::RuntimeType for IMidiFunctionBlockStatics {
+                    const SIGNATURE: windows_core::imp::ConstBuffer =
+                        windows_core::imp::ConstBuffer::for_interface::<Self>();
+                }
+                #[repr(C)]
+                #[doc(hidden)]
+                pub struct IMidiFunctionBlockStatics_Vtbl {
+                    pub base__: windows_core::IInspectable_Vtbl,
+                    pub ShortLabel: unsafe extern "system" fn(
+                        *mut core::ffi::c_void,
+                        *mut *mut core::ffi::c_void,
+                    )
+                        -> windows_core::HRESULT,
+                    pub ShortLabelPlural: unsafe extern "system" fn(
+                        *mut core::ffi::c_void,
+                        *mut *mut core::ffi::c_void,
+                    )
+                        -> windows_core::HRESULT,
+                    pub LongLabel: unsafe extern "system" fn(
+                        *mut core::ffi::c_void,
+                        *mut *mut core::ffi::c_void,
+                    )
+                        -> windows_core::HRESULT,
+                    pub LongLabelPlural: unsafe extern "system" fn(
+                        *mut core::ffi::c_void,
+                        *mut *mut core::ffi::c_void,
+                    )
+                        -> windows_core::HRESULT,
+                }
+                #[repr(transparent)]
+                #[derive(Clone, Debug, Eq, PartialEq)]
+                pub struct MidiDeclaredEndpointInfo(windows_core::IUnknown);
+                windows_core::imp::interface_hierarchy!(
+                    MidiDeclaredEndpointInfo,
+                    windows_core::IUnknown,
+                    windows_core::IInspectable
+                );
+                impl MidiDeclaredEndpointInfo {
+                    pub fn new() -> windows_core::Result<Self> {
+                        Self::IActivationFactory(|f| f.ActivateInstance::<Self>())
+                    }
+                    fn IActivationFactory<
+                        R,
+                        F: FnOnce(&windows_core::imp::IGenericFactory) -> windows_core::Result<R>,
+                    >(
+                        callback: F,
+                    ) -> windows_core::Result<R> {
+                        static SHARED: windows_core::imp::FactoryCache<
+                            MidiDeclaredEndpointInfo,
+                            windows_core::imp::IGenericFactory,
+                        > = windows_core::imp::FactoryCache::new();
+                        SHARED.call(callback)
+                    }
+                    pub fn CreateInstance(
+                        name: &windows_core::HSTRING,
+                        productinstanceid: &windows_core::HSTRING,
+                        supportsmidi10protocol: bool,
+                        supportsmidi20protocol: bool,
+                        supportsreceivingjitterreductiontimestamps: bool,
+                        supportssendingjitterreductiontimestamps: bool,
+                        hasstaticfunctionblocks: bool,
+                        declaredfunctionblockcount: u8,
+                        specificationversionmajor: u8,
+                        specificationversionminor: u8,
+                    ) -> windows_core::Result<MidiDeclaredEndpointInfo> {
+                        Self::IMidiDeclaredEndpointInfoFactory(|this| unsafe {
+                            let mut result__ = core::mem::zeroed();
+                            (windows_core::Interface::vtable(this).CreateInstance)(
+                                windows_core::Interface::as_raw(this),
+                                core::mem::transmute_copy(name),
+                                core::mem::transmute_copy(productinstanceid),
+                                supportsmidi10protocol,
+                                supportsmidi20protocol,
+                                supportsreceivingjitterreductiontimestamps,
+                                supportssendingjitterreductiontimestamps,
+                                hasstaticfunctionblocks,
+                                declaredfunctionblockcount,
+                                specificationversionmajor,
+                                specificationversionminor,
+                                &mut result__,
+                            )
+                            .and_then(|| windows_core::Type::from_abi(result__))
+                        })
+                    }
+                    fn IMidiDeclaredEndpointInfoFactory<
+                        R,
+                        F: FnOnce(&IMidiDeclaredEndpointInfoFactory) -> windows_core::Result<R>,
+                    >(
+                        callback: F,
+                    ) -> windows_core::Result<R> {
+                        static SHARED: windows_core::imp::FactoryCache<
+                            MidiDeclaredEndpointInfo,
+                            IMidiDeclaredEndpointInfoFactory,
+                        > = windows_core::imp::FactoryCache::new();
+                        SHARED.call(callback)
+                    }
+                }
+                impl windows_core::RuntimeType for MidiDeclaredEndpointInfo {
+                    const SIGNATURE: windows_core::imp::ConstBuffer =
+                        windows_core::imp::ConstBuffer::for_class::<Self, IMidiDeclaredEndpointInfo>(
+                        );
+                }
+                unsafe impl windows_core::Interface for MidiDeclaredEndpointInfo {
+                    type Vtable = <IMidiDeclaredEndpointInfo as windows_core::Interface>::Vtable;
+                    const IID: windows_core::GUID =
+                        <IMidiDeclaredEndpointInfo as windows_core::Interface>::IID;
+                }
+                impl windows_core::RuntimeName for MidiDeclaredEndpointInfo {
+                    const NAME: &'static str =
+                        "Windows.Devices.Midi2.Enumeration.MidiDeclaredEndpointInfo";
+                }
+                unsafe impl Send for MidiDeclaredEndpointInfo {}
+                unsafe impl Sync for MidiDeclaredEndpointInfo {}
+                #[repr(transparent)]
+                #[derive(Clone, Debug, Eq, PartialEq)]
+                pub struct MidiDeclaredStreamConfiguration(windows_core::IUnknown);
+                windows_core::imp::interface_hierarchy!(
+                    MidiDeclaredStreamConfiguration,
+                    windows_core::IUnknown,
+                    windows_core::IInspectable
+                );
+                impl MidiDeclaredStreamConfiguration {
+                    pub fn new() -> windows_core::Result<Self> {
+                        Self::IActivationFactory(|f| f.ActivateInstance::<Self>())
+                    }
+                    fn IActivationFactory<
+                        R,
+                        F: FnOnce(&windows_core::imp::IGenericFactory) -> windows_core::Result<R>,
+                    >(
+                        callback: F,
+                    ) -> windows_core::Result<R> {
+                        static SHARED: windows_core::imp::FactoryCache<
+                            MidiDeclaredStreamConfiguration,
+                            windows_core::imp::IGenericFactory,
+                        > = windows_core::imp::FactoryCache::new();
+                        SHARED.call(callback)
+                    }
+                    pub fn CreateInstance(
+                        protocol: MidiProtocol,
+                        receivejitterreductiontimestamps: bool,
+                        sendjitterreductiontimestamps: bool,
+                    ) -> windows_core::Result<MidiDeclaredStreamConfiguration> {
+                        Self::IMidiDeclaredStreamConfigurationFactory(|this| unsafe {
+                            let mut result__ = core::mem::zeroed();
+                            (windows_core::Interface::vtable(this).CreateInstance)(
+                                windows_core::Interface::as_raw(this),
+                                protocol,
+                                receivejitterreductiontimestamps,
+                                sendjitterreductiontimestamps,
+                                &mut result__,
+                            )
+                            .and_then(|| windows_core::Type::from_abi(result__))
+                        })
+                    }
+                    fn IMidiDeclaredStreamConfigurationFactory<
+                        R,
+                        F: FnOnce(&IMidiDeclaredStreamConfigurationFactory) -> windows_core::Result<R>,
+                    >(
+                        callback: F,
+                    ) -> windows_core::Result<R> {
+                        static SHARED: windows_core::imp::FactoryCache<
+                            MidiDeclaredStreamConfiguration,
+                            IMidiDeclaredStreamConfigurationFactory,
+                        > = windows_core::imp::FactoryCache::new();
+                        SHARED.call(callback)
+                    }
+                }
+                impl windows_core::RuntimeType for MidiDeclaredStreamConfiguration {
+                    const SIGNATURE: windows_core::imp::ConstBuffer =
+                        windows_core::imp::ConstBuffer::for_class::<
+                            Self,
+                            IMidiDeclaredStreamConfiguration,
+                        >();
+                }
+                unsafe impl windows_core::Interface for MidiDeclaredStreamConfiguration {
+                    type Vtable =
+                        <IMidiDeclaredStreamConfiguration as windows_core::Interface>::Vtable;
+                    const IID: windows_core::GUID =
+                        <IMidiDeclaredStreamConfiguration as windows_core::Interface>::IID;
+                }
+                impl windows_core::RuntimeName for MidiDeclaredStreamConfiguration {
+                    const NAME: &'static str =
+                        "Windows.Devices.Midi2.Enumeration.MidiDeclaredStreamConfiguration";
+                }
+                unsafe impl Send for MidiDeclaredStreamConfiguration {}
+                unsafe impl Sync for MidiDeclaredStreamConfiguration {}
                 #[repr(transparent)]
                 #[derive(Clone, Debug, Eq, PartialEq)]
                 pub struct MidiEndpointDeviceInformation(windows_core::IUnknown);
@@ -2081,6 +2797,140 @@ pub mod Windows {
                 }
                 unsafe impl Send for MidiEndpointDeviceWatcher {}
                 unsafe impl Sync for MidiEndpointDeviceWatcher {}
+                #[repr(transparent)]
+                #[derive(Clone, Debug, Eq, PartialEq)]
+                pub struct MidiFunctionBlock(windows_core::IUnknown);
+                windows_core::imp::interface_hierarchy!(
+                    MidiFunctionBlock,
+                    windows_core::IUnknown,
+                    windows_core::IInspectable
+                );
+                windows_core::imp::required_hierarchy!(
+                    MidiFunctionBlock,
+                    super::super::super::Foundation::IStringable
+                );
+                impl MidiFunctionBlock {
+                    pub fn new() -> windows_core::Result<Self> {
+                        Self::IActivationFactory(|f| f.ActivateInstance::<Self>())
+                    }
+                    fn IActivationFactory<
+                        R,
+                        F: FnOnce(&windows_core::imp::IGenericFactory) -> windows_core::Result<R>,
+                    >(
+                        callback: F,
+                    ) -> windows_core::Result<R> {
+                        static SHARED: windows_core::imp::FactoryCache<
+                            MidiFunctionBlock,
+                            windows_core::imp::IGenericFactory,
+                        > = windows_core::imp::FactoryCache::new();
+                        SHARED.call(callback)
+                    }
+                    pub fn ToString(&self) -> windows_core::Result<windows_core::HSTRING> {
+                        let this = &windows_core::Interface::cast::<
+                            super::super::super::Foundation::IStringable,
+                        >(self)?;
+                        unsafe {
+                            let mut result__ = core::mem::zeroed();
+                            (windows_core::Interface::vtable(this).ToString)(
+                                windows_core::Interface::as_raw(this),
+                                &mut result__,
+                            )
+                            .map(|| core::mem::transmute(result__))
+                        }
+                    }
+                    fn IMidiFunctionBlockStatics<
+                        R,
+                        F: FnOnce(&IMidiFunctionBlockStatics) -> windows_core::Result<R>,
+                    >(
+                        callback: F,
+                    ) -> windows_core::Result<R> {
+                        static SHARED: windows_core::imp::FactoryCache<
+                            MidiFunctionBlock,
+                            IMidiFunctionBlockStatics,
+                        > = windows_core::imp::FactoryCache::new();
+                        SHARED.call(callback)
+                    }
+                }
+                impl windows_core::RuntimeType for MidiFunctionBlock {
+                    const SIGNATURE: windows_core::imp::ConstBuffer =
+                        windows_core::imp::ConstBuffer::for_class::<Self, IMidiFunctionBlock>();
+                }
+                unsafe impl windows_core::Interface for MidiFunctionBlock {
+                    type Vtable = <IMidiFunctionBlock as windows_core::Interface>::Vtable;
+                    const IID: windows_core::GUID =
+                        <IMidiFunctionBlock as windows_core::Interface>::IID;
+                }
+                impl windows_core::RuntimeName for MidiFunctionBlock {
+                    const NAME: &'static str =
+                        "Windows.Devices.Midi2.Enumeration.MidiFunctionBlock";
+                }
+                unsafe impl Send for MidiFunctionBlock {}
+                unsafe impl Sync for MidiFunctionBlock {}
+                #[repr(transparent)]
+                #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+                pub struct MidiFunctionBlockDirection(pub i32);
+                impl MidiFunctionBlockDirection {
+                    pub const Undefined: Self = Self(0i32);
+                    pub const BlockInput: Self = Self(1i32);
+                    pub const BlockOutput: Self = Self(2i32);
+                    pub const Bidirectional: Self = Self(3i32);
+                }
+                impl windows_core::TypeKind for MidiFunctionBlockDirection {
+                    type TypeKind = windows_core::CopyType;
+                }
+                impl windows_core::RuntimeType for MidiFunctionBlockDirection {
+                    const SIGNATURE :windows_core::imp::ConstBuffer = windows_core::imp::ConstBuffer::from_slice ( b"enum(Windows.Devices.Midi2.Enumeration.MidiFunctionBlockDirection;i4)" ) ;
+                }
+                #[repr(transparent)]
+                #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+                pub struct MidiFunctionBlockRepresentsMidi10Connection(pub i32);
+                impl MidiFunctionBlockRepresentsMidi10Connection {
+                    pub const Not10: Self = Self(0i32);
+                    pub const YesBandwidthUnrestricted: Self = Self(1i32);
+                    pub const YesBandwidthRestricted: Self = Self(2i32);
+                    pub const Reserved: Self = Self(3i32);
+                }
+                impl windows_core::TypeKind for MidiFunctionBlockRepresentsMidi10Connection {
+                    type TypeKind = windows_core::CopyType;
+                }
+                impl windows_core::RuntimeType for MidiFunctionBlockRepresentsMidi10Connection {
+                    const SIGNATURE :windows_core::imp::ConstBuffer = windows_core::imp::ConstBuffer::from_slice ( b"enum(Windows.Devices.Midi2.Enumeration.MidiFunctionBlockRepresentsMidi10Connection;i4)" ) ;
+                }
+                #[repr(transparent)]
+                #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+                pub struct MidiFunctionBlockUIHint(pub i32);
+                impl MidiFunctionBlockUIHint {
+                    pub const Unknown: Self = Self(0i32);
+                    pub const Receiver: Self = Self(1i32);
+                    pub const Sender: Self = Self(2i32);
+                    pub const Bidirectional: Self = Self(3i32);
+                }
+                impl windows_core::TypeKind for MidiFunctionBlockUIHint {
+                    type TypeKind = windows_core::CopyType;
+                }
+                impl windows_core::RuntimeType for MidiFunctionBlockUIHint {
+                    const SIGNATURE: windows_core::imp::ConstBuffer =
+                        windows_core::imp::ConstBuffer::from_slice(
+                            b"enum(Windows.Devices.Midi2.Enumeration.MidiFunctionBlockUIHint;i4)",
+                        );
+                }
+                #[repr(transparent)]
+                #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+                pub struct MidiProtocol(pub i32);
+                impl MidiProtocol {
+                    pub const Default: Self = Self(0i32);
+                    pub const Midi1: Self = Self(1i32);
+                    pub const Midi2: Self = Self(2i32);
+                }
+                impl windows_core::TypeKind for MidiProtocol {
+                    type TypeKind = windows_core::CopyType;
+                }
+                impl windows_core::RuntimeType for MidiProtocol {
+                    const SIGNATURE: windows_core::imp::ConstBuffer =
+                        windows_core::imp::ConstBuffer::from_slice(
+                            b"enum(Windows.Devices.Midi2.Enumeration.MidiProtocol;i4)",
+                        );
+                }
             }
         }
     }
