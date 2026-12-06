@@ -3,7 +3,8 @@
 //! A proc-macro crate holds only what a `macro_rules!` cannot say: a generator written
 //! over a user's enum or struct. It depends on no tutti crate; the code it writes names
 //! `::tutti_rt` (`AtomicWord`) or the graph crate (`Params`, `Stepped`: spelled once, in
-//! `graph_crate`), which the deriving crate depends on.
+//! `graph_crate`), which the deriving crate depends on. `OpaqueDebug` writes `::core` paths
+//! only.
 #![forbid(unsafe_code)]
 
 use proc_macro::TokenStream;
@@ -133,12 +134,25 @@ pub fn derive_params(input: TokenStream) -> TokenStream {
         .into()
 }
 
+/// Implements `Debug` for a struct or enum as its name and `{ .. }`, showing no field.
+///
+/// The impl keeps the type's own generics, lifetimes, `?Sized` bounds and where clause and
+/// adds no bound, so the type need not hold `Debug` values. A union is a compile error that
+/// names the type.
+#[proc_macro_derive(OpaqueDebug)]
+pub fn derive_opaque_debug(input: TokenStream) -> TokenStream {
+    opaque_debug::expand(input.into())
+        .unwrap_or_else(syn::Error::into_compile_error)
+        .into()
+}
+
 /// The graph crate's path as derived code names it: the one place a derive spells the crate
 /// that owns `Params`' and `Stepped`'s traits and support items.
 fn graph_crate() -> TokenStream2 {
     quote!(::tutti_graph)
 }
 
+mod opaque_debug;
 mod params;
 mod stepped;
 

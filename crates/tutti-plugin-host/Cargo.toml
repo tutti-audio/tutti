@@ -23,6 +23,8 @@ tutti-plugin-types = { version = "0.0.1", path = "../tutti-plugin-types" }
 # The wire's client (`IpcController`), the handle's out-of-process arm. No format host, no server, no `tutti-plugin`.
 tutti-plugin-ipc = { version = "0.0.1", path = "../tutti-plugin-ipc" }
 tutti-graph = { version = "0.0.1", path = "../tutti-graph" }
+# `#[derive(OpaqueDebug)]`.
+tutti-derive = { version = "0.0.1", path = "../tutti-derive" }
 tutti-timeline = { version = "0.0.1", path = "../tutti-timeline" }
 tutti-tempo = { version = "0.0.1", path = "../tutti-tempo" }
 tutti-units = { version = "0.0.1", path = "../tutti-units" }

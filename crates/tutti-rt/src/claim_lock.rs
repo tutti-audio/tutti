@@ -38,6 +38,7 @@
 use std::fmt;
 use std::marker::PhantomData;
 use std::ops::{Deref, DerefMut};
+use tutti_derive::OpaqueDebug;
 
 use crate::RtScope;
 use crate::backoff::Backoff;
@@ -96,17 +97,12 @@ impl<T> fmt::Debug for Claim<T> {
 /// sync(&guard);
 /// ```
 #[must_use = "the claim is held only while the guard is held"]
+#[derive(OpaqueDebug)]
 pub struct ClaimGuard<'a, T = ()> {
     claim: &'a Claim<T>,
     /// Whether the thread was panicking when the guard was taken.
     panicking_at_take: bool,
     _held: PhantomData<&'a mut T>,
-}
-
-impl<T> fmt::Debug for ClaimGuard<'_, T> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("ClaimGuard").finish_non_exhaustive()
-    }
 }
 
 impl<T> Claim<T> {

@@ -39,6 +39,7 @@
 use std::cell::Cell;
 use std::marker::PhantomData;
 use std::ops::{Deref, DerefMut};
+use tutti_derive::OpaqueDebug;
 
 use crate::claim::ClaimWord;
 
@@ -234,15 +235,10 @@ impl<'a, T> SplitMut<'a, T> {
 
 /// One element of a [`SplitMut`], claimed exclusively.
 #[must_use = "the claim is released when it drops"]
+#[derive(OpaqueDebug)]
 pub struct Claimed<'s, T> {
     elem: &'s mut T,
     word: &'s ClaimWord,
-}
-
-impl<T> std::fmt::Debug for Claimed<'_, T> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Claimed").finish_non_exhaustive()
-    }
 }
 
 impl<T> Deref for Claimed<'_, T> {

@@ -36,6 +36,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
+use tutti_derive::OpaqueDebug;
 use tutti_platform::Instant;
 use tutti_plugin_ipc_ffi::{FdId, Interest, Ready};
 use tutti_plugin_types::{MainThreadMarker, Wakeups};
@@ -139,12 +140,10 @@ unsafe impl Send for State {}
 /// crate-private and `unsafe`; the type itself is `Send + Sync` only so the
 /// owning objects can be, and `dispatch` must be called on the UI thread
 /// that registers (it takes a `MainThreadMarker`, which only that thread holds).
-#[derive(Default)]
+#[derive(Default, OpaqueDebug)]
 pub(crate) struct RunLoop {
     state: Mutex<State>,
 }
-
-opaque_debug!(RunLoop);
 
 impl State {
     /// Whether the caller is the thread of the last call that held a

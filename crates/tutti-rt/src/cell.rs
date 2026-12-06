@@ -11,6 +11,7 @@
 
 use core::cell::UnsafeCell;
 use core::ops::{Deref, DerefMut};
+use tutti_derive::OpaqueDebug;
 
 use crate::claim::ClaimWord;
 
@@ -59,6 +60,10 @@ use crate::claim::ClaimWord;
 /// a borrow never waits, so it cannot block the audio thread behind a UI
 /// thread holding the lock, and a stray conflicting access is refused at once
 /// instead of racing.
+///
+/// `Debug` does not print the value, since reading it needs a borrow, and adds no `T: Debug`
+/// bound.
+#[derive(OpaqueDebug)]
 pub struct AudioThreadCell<T> {
     inner: UnsafeCell<T>,
     /// Exclusive while a mutable borrow is live, else counting the live
@@ -243,18 +248,6 @@ impl<T> Drop for BorrowRef<'_, T> {
     #[inline]
     fn drop(&mut self) {
         self.cell.state.release_shared();
-    }
-}
-
-impl<T> core::fmt::Debug for AudioThreadCell<T> {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        // Deliberately does NOT print the value. Reading it needs a borrow,
-        // so a `Debug` impl that dereferenced would either take one behind the
-        // caller's back or trip the check it is meant to police. The
-        // `T: Debug` bound is likewise omitted: requiring it would make a cell
-        // over a non-Debug payload un-printable for no gain, since the payload
-        // is not printed either way.
-        f.debug_struct("AudioThreadCell").finish_non_exhaustive()
     }
 }
 

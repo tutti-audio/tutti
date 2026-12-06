@@ -19,6 +19,7 @@
 //! [`Subscription`]; there is no slot to replace and nothing to clear.
 
 use std::sync::Arc;
+use tutti_derive::OpaqueDebug;
 use tutti_rt::Mutex;
 
 use tutti_plugin_types::ParamEdit;
@@ -30,6 +31,7 @@ use tutti_plugin_types::{PluginInvalidation, PluginRefresh, TransportRequest};
 /// feeds it with [`fire`](Self::fire), and every subscriber hears each
 /// notification until its [`Subscription`] drops. (Not called `Sink`:
 /// `tutti_buffers::Sink` is the engine's audio edge.)
+#[derive(OpaqueDebug)]
 pub struct Listener<A> {
     inner: Arc<Mutex<Subscribers<A>>>,
 }
@@ -46,6 +48,7 @@ struct Subscribers<A> {
 /// A callback's registration with a [`Listener`]: it hears notifications until
 /// this drops.
 #[must_use = "a dropped subscription unsubscribes"]
+#[derive(OpaqueDebug)]
 pub struct Subscription {
     // Type-erased: removes the callback from the listener it came from.
     unsubscribe: Option<Box<dyn FnOnce() + Send + Sync>>,
@@ -66,12 +69,6 @@ impl Drop for Subscription {
         if let Some(f) = self.unsubscribe.take() {
             f();
         }
-    }
-}
-
-impl std::fmt::Debug for Subscription {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Subscription").finish_non_exhaustive()
     }
 }
 
@@ -123,12 +120,6 @@ impl<A> Default for Listener<A> {
                 list: Arc::from([]),
             })),
         }
-    }
-}
-
-impl<A> std::fmt::Debug for Listener<A> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Listener").finish_non_exhaustive()
     }
 }
 

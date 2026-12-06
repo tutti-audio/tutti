@@ -51,6 +51,7 @@
 //! does not fit is counted by the node's [`ParamDelivery`].
 
 use std::sync::Arc;
+use tutti_derive::OpaqueDebug;
 
 use tutti_midi_protocol::channel_voice;
 use tutti_plugin_types::{
@@ -221,7 +222,7 @@ struct Shared {
 /// The control side of a plugin node's controller map: what the plugin
 /// declares and what the app entered, compiled into one table and published to
 /// the node's translator. Cheap to clone; every clone is the same map.
-#[derive(Clone)]
+#[derive(Clone, OpaqueDebug)]
 pub struct MidiTranslation {
     shared: Arc<Shared>,
 }
@@ -233,12 +234,6 @@ impl tutti_rt::Adopt for MidiTranslation {
     /// publish frees the table it retires on the publishing thread.
     fn adopt(&self, collector: &mut tutti_rt::Collector) {
         self.shared.cell.adopt(collector);
-    }
-}
-
-impl std::fmt::Debug for MidiTranslation {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("MidiTranslation").finish_non_exhaustive()
     }
 }
 

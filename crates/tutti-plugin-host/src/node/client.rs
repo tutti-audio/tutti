@@ -26,6 +26,7 @@ use crate::param_delivery::chunk_offset;
 use std::marker::PhantomData;
 use std::sync::Arc;
 use tutti_buffers::Float;
+use tutti_derive::OpaqueDebug;
 use tutti_graph::UmpAt;
 use tutti_plugin_types::{
     Loaded, MainThreadMarker, MainWorkHandle, PluginDescriptor, PluginError, PluginRef,
@@ -480,15 +481,10 @@ impl TransportFeed {
 ///
 /// The default `F = f32` is the common width and converts nothing; it is
 /// staging until every caller names its graph's float.
+#[derive(OpaqueDebug)]
 pub struct PluginNode<L: Loaded, F: Float = f32> {
     pub(super) client: InProcessClient<L, F>,
     pub(super) tempo: TempoReader,
-}
-
-impl<L: Loaded, F: Float> std::fmt::Debug for PluginNode<L, F> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("PluginNode").finish_non_exhaustive()
-    }
 }
 
 impl<L: Loaded, F: Float> std::ops::Deref for PluginNode<L, F> {
@@ -699,17 +695,12 @@ impl<L: Loaded, F: Float> InProcessClient<L, F> {
 /// A view of a plugin's lifecycle that holds no strong reference
 /// ([`InProcessClient::live_view`]): once every node and handle on the plugin is
 /// gone, it reads nothing.
+#[derive(OpaqueDebug)]
 pub struct LiveView<L: Loaded>(std::sync::Weak<Mutex<Instance<L>>>);
 
 impl<L: Loaded> Clone for LiveView<L> {
     fn clone(&self) -> Self {
         Self(std::sync::Weak::clone(&self.0))
-    }
-}
-
-impl<L: Loaded> std::fmt::Debug for LiveView<L> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("LiveView").finish_non_exhaustive()
     }
 }
 

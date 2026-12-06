@@ -9,6 +9,7 @@ use std::cell::Cell;
 use std::marker::PhantomData;
 use std::mem::ManuallyDrop;
 use std::sync::Arc;
+use tutti_derive::OpaqueDebug;
 
 use dpi::Size;
 use vst3::Steinberg::Vst::ChannelContext::{IInfoListener, IInfoListenerTrait};
@@ -52,9 +53,8 @@ use crate::types::{
 use crate::view::{Editor, EditorError};
 
 /// A component created by the factory and not yet made a [`Plugin`].
+#[derive(OpaqueDebug)]
 pub(crate) struct Component(ComPtr<IComponent>);
-
-opaque_debug!(Component);
 
 impl Component {
     pub(crate) fn new(ptr: ComPtr<IComponent>) -> Self {
@@ -67,6 +67,7 @@ impl Component {
 /// `Send` so it can live in the host's instance beside the [`Plugin`] it came
 /// from, but not `Sync`: the SDK marks `onLiveMIDIControllerInput`
 /// `[UI-thread]`, so one thread at a time calls it.
+#[derive(OpaqueDebug)]
 pub struct MidiLearn {
     learn: ComPtr<IMidiLearn>,
     shared: Arc<Shared>,
@@ -74,8 +75,6 @@ pub struct MidiLearn {
     // can unload.
     _module: Arc<Module>,
 }
-
-opaque_debug!(MidiLearn);
 
 // SAFETY: the interface pointer is to an object of the same instance as the
 // `Plugin` it came from, moves with it and is used by one thread at a time. It

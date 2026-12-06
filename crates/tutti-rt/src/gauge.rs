@@ -43,6 +43,7 @@
 //! The model in `tests/gauge_loom.rs` runs this code.
 
 use std::marker::PhantomData;
+use tutti_derive::OpaqueDebug;
 
 mod tally;
 pub use tally::{Tally, TallyWriter, tally};
@@ -456,6 +457,7 @@ impl<U: Reading> Gauge<U> {
 
 /// The writing end of a [`Gauge`]. Not `Clone`: one writer.
 #[must_use]
+#[derive(OpaqueDebug)]
 pub struct GaugeWriter<U: Reading> {
     _control: ControlDrop<Self>,
     cell: Arc<Shared>,
@@ -631,6 +633,7 @@ impl<U: Count> Counter<U> {
 
 /// The writing end of a [`Counter`]. Not `Clone`: one writer.
 #[must_use]
+#[derive(OpaqueDebug)]
 pub struct CounterWriter<U: Count> {
     _control: ControlDrop<Self>,
     cell: Arc<Shared>,
@@ -686,23 +689,11 @@ impl<U: Reading> std::fmt::Debug for Gauge<U> {
     }
 }
 
-impl<U: Reading> std::fmt::Debug for GaugeWriter<U> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("GaugeWriter").finish_non_exhaustive()
-    }
-}
-
 impl<U: Count> std::fmt::Debug for Counter<U> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Counter")
             .field("closed", &self.is_closed())
             .finish_non_exhaustive()
-    }
-}
-
-impl<U: Count> std::fmt::Debug for CounterWriter<U> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("CounterWriter").finish_non_exhaustive()
     }
 }
 

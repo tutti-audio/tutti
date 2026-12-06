@@ -51,6 +51,7 @@
 //! The `loom` model in `tests/seq_slots_loom.rs` runs this code.
 
 use std::sync::Arc;
+use tutti_derive::OpaqueDebug;
 
 use crate::sync::{AtomicU32, Ordering, fence};
 use bytemuck::{Pod, Zeroable};
@@ -180,7 +181,7 @@ impl<T: Pod> SeqSlotsWriter<T> {
 }
 
 /// Reads the epoch of a slot array from any thread ([`SeqSlotsReader::epoch_watch`]).
-#[derive(Clone)]
+#[derive(Clone, OpaqueDebug)]
 pub struct EpochWatch(Arc<AtomicU32>);
 
 impl EpochWatch {
@@ -188,12 +189,6 @@ impl EpochWatch {
     #[must_use]
     pub fn get(&self) -> u32 {
         self.0.load(Ordering::Acquire)
-    }
-}
-
-impl std::fmt::Debug for EpochWatch {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("EpochWatch").finish_non_exhaustive()
     }
 }
 

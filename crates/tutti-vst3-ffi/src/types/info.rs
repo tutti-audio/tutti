@@ -1,6 +1,7 @@
 //! Newtype wrappers over the vst3 crate's `BusInfo`, `ParameterInfo`, and
 //! `NoteExpressionTypeInfo`.
 
+use tutti_derive::OpaqueDebug;
 use vst3::Steinberg::Vst::IAutomationState_::AutomationStates_;
 use vst3::Steinberg::Vst::KeyswitchTypeIDs_;
 use vst3::Steinberg::Vst::NoteExpressionTypeInfo_::NoteExpressionTypeFlags_;
@@ -12,12 +13,10 @@ use tutti_plugin_types::{AutomationMode, read_utf16_str};
 /// Host-facing bus descriptor. Thin wrapper around `vst3::Steinberg::Vst::BusInfo`
 /// whose field layout is retained verbatim for FFI, but whose only public
 /// accessor for the UTF-16 name is [`BusInfo::name_string`].
-#[derive(Clone)]
+#[derive(Clone, OpaqueDebug)]
 pub struct BusInfo {
     pub(crate) inner: vst3::Steinberg::Vst::BusInfo,
 }
-
-opaque_debug!(BusInfo);
 
 impl Default for BusInfo {
     fn default() -> Self {

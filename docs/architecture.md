@@ -411,12 +411,3 @@ re-read; `ChannelSet` is a set of channels, not a flag.
 | Plugin contract | the contract's cases | `testing/tutti-plugin-contract` |
 | Test plugin | the shared plugin | `testing/tutti-shared-plugin` |
 | Web session | the web suite | `testing/tutti-web-test` |
-
-### Concepts with more than one owner (being merged)
-
-Reuse one of these; do not add another.
-
-| Concept | Types | Crates |
-| --- | --- | --- |
-| Opaque `Debug` | `opaque_debug!` | `tutti-plugin-host`, `tutti-session` |
-| Opaque `Debug` | `opaque_debug!` | `tutti-vst3-ffi` |
