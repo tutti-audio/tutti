@@ -63,9 +63,8 @@ impl<N: Node> Rig<N> {
     }
 
     fn block(&mut self) {
-        let env = self.t.env(self.frames, RATE);
+        let env = self.t.next_block(self.frames, RATE);
         self.direct.block_in(&env);
-        self.t.advance(self.frames as i64, RATE);
     }
 
     fn node(&mut self) -> &mut N {
