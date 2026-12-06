@@ -2,9 +2,9 @@
 //!
 //! A proc-macro crate holds only what a `macro_rules!` cannot say: a generator written
 //! over a user's enum or struct. It depends on no tutti crate; the code it writes names
-//! `::tutti_rt` (`AtomicWord`) or the graph crate (`Params`, `Stepped`: spelled once, in
-//! `graph_crate`), which the deriving crate depends on. `OpaqueDebug` writes `::core` paths
-//! only.
+//! `::tutti_rt` (`AtomicWord`), the graph crate (`Params`, `Stepped`: spelled once, in
+//! `graph_crate`) or the units crate (`Ranged`: `units_crate`), which the deriving crate
+//! depends on. `OpaqueDebug` writes `::core` paths only.
 #![forbid(unsafe_code)]
 
 use proc_macro::TokenStream;
@@ -146,14 +146,48 @@ pub fn derive_opaque_debug(input: TokenStream) -> TokenStream {
         .into()
 }
 
+/// Writes a range-checked type's `new`, const `of`, `get`, `TryFrom<Raw>`, `From<Self> for Raw`
+/// and refused-raw error, and `tutti_units::Quantity` over an `f64` raw.
+///
+/// It is written on a tuple struct `Name(Raw)` with one private field and no generics. The
+/// type derives `Clone`, `Copy`, `Debug` and `PartialEq` beside `Ranged` (`get` takes `self`
+/// by value, which needs `Copy`), and `Eq`, `Hash`, `PartialOrd` and serde where it wants them; the derive
+/// adds its traits to the error struct only. `#[ranged(error = Err, what = "..", valid = |raw| expr)]` names the
+/// error struct `Err(pub Raw)` (`Eq` exactly when the raw is a primitive integer), the
+/// range's words (`"within 1..=8"`: the error reads "`9` is not within 1..=8") and the
+/// predicate, a `const` expression over the raw named by the closure's parameter, which a
+/// NaN or an infinity must fail. `#[ranged(error = Err, bits = W)]` is the range
+/// `0..=(1 << W) - 1` of an unsigned integer raw: it adds `pub const MAX` and `pub const fn masked`,
+/// and a signed raw or a `W` as wide as the integer does not compile. `no_quantity` omits the `Quantity`
+/// impl of an `f64` raw that is already one (a `Unit`) or is none.
+///
+/// The code it writes names `::core`, `::thiserror` and the units crate (spelled once, in
+/// `units_crate`), which the deriving crate depends on. An enum, a union, a named-field,
+/// unit or multi-field struct, a generic type, a public field, a missing or repeated
+/// attribute and a `bits` that is not narrower than its integer are compile errors that
+/// name the type and the reason.
+#[proc_macro_derive(Ranged, attributes(ranged))]
+pub fn derive_ranged(input: TokenStream) -> TokenStream {
+    ranged::expand(input.into())
+        .unwrap_or_else(syn::Error::into_compile_error)
+        .into()
+}
+
 /// The graph crate's path as derived code names it: the one place a derive spells the crate
 /// that owns `Params`' and `Stepped`'s traits and support items.
 fn graph_crate() -> TokenStream2 {
     quote!(::tutti_graph)
 }
 
+/// The units crate's path as derived code names it: the one place a derive spells the crate
+/// that owns `Quantity`.
+fn units_crate() -> TokenStream2 {
+    quote!(::tutti_units)
+}
+
 mod opaque_debug;
 mod params;
+mod ranged;
 mod stepped;
 
 #[cfg(test)]

@@ -36,7 +36,8 @@
 //!
 //! A rule the layers already state is not stated twice: the layer-0 crates
 //! (`tutti-platform`, `tutti-derive`) depend on no workspace crate because
-//! nothing sits below layer 0.
+//! nothing sits below layer 0. `tutti-units` depends on `tutti-derive` alone, for its
+//! derive: a layer 1 to layer 0 edge.
 
 use super::lex::{blank, ident_at, is_test_file, line_of, skipped, test_ranges};
 use super::toml::{Kind, Toml, strings};

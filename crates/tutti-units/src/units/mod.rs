@@ -57,6 +57,8 @@
 //! *sets*. The ranges coincide and the meanings do not, so they are distinct types — swapping a reading for a
 //! control is otherwise silent. [`Q`] and [`Resonance`] split on the same line.
 
+use crate::Ranged;
+
 #[macro_use]
 mod macros;
 
@@ -119,7 +121,7 @@ pub trait Unit: Copy + Clone + core::fmt::Debug + PartialEq {
 
 /// A checked value read as an `f64`: what crosses into data with
 /// [`Real::from_unit`](crate::Real::from_unit). Every `Unit<Raw = f64>` is one,
-/// and so is a `ranged!` type over `f64`. Counts and positions (integer raws)
+/// and so is a `Ranged` type over `f64`. Counts and positions (integer raws)
 /// are not.
 pub trait Quantity: Copy {
     /// The value as an `f64`.
