@@ -543,8 +543,9 @@ in_both_hostings! {
 
         // The app asks for a mode the plugin refuses: told, and the node is
         // no more rendering than it was.
-        // Whether it took the mode is what the report says.
-        let _ = probe.announce(RenderMode::Offline);
+        // The ask is accepted at once, off the main thread, in either hosting;
+        // whether the plugin took the mode is what the report says.
+        assert!(probe.announce(RenderMode::Offline), "the ask is accepted");
         let refused = probe.wait_for("refused mode", 1, is_mode_refused);
         assert!(
             matches!(refused[0], PluginInvalidation::RenderModeNotApplied { mode: RenderMode::Offline }),

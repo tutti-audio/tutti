@@ -356,9 +356,6 @@ Blocks silenced by a restart are counted in `life.restart-silent-blocks`
 - A latency past the limit is clamped without a notice.
 - Waking a skipped instance does not reset it; skipped blocks are not counted.
 - An AU is not reset at a seek; the app has no reset operation.
-- The render-mode tell waits in process, off `main`: it runs on the main thread's next tick and
-  answers `false` when that does not come within the deadline. Out of process it is queued as a
-  setting and waits for nothing.
 - The app-facing latency notice is the graph's, not the plugin's; the two figures are
   not read apart.
 - Presentation latency (`timing.presentation`): VST3's call (`set_audio_presentation_latency`

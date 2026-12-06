@@ -48,12 +48,9 @@ pub enum AutomationModeError {
         /// The plugin's format.
         format: String,
     },
-    /// The advisory did not go: the command queue is full, or an in-process
-    /// plugin's main thread did not run the call. Transient: the next change
-    /// lands.
-    #[error(
-        "the automation-state advisory was dropped: the queue is full or the main thread did not run it"
-    )]
+    /// The advisory did not go: the command queue is full. Transient: the next
+    /// change lands.
+    #[error("the automation-state advisory was dropped: the queue is full")]
     Dropped,
     /// The plugin is gone. Permanent.
     #[error("the plugin is gone")]

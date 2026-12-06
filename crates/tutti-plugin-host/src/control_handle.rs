@@ -186,13 +186,17 @@ fn status_of(
 /// **Blocking round-trips.** [`presets`](Self::presets),
 /// [`current_preset`](Self::current_preset),
 /// [`wiring`](Self::wiring),
-/// [`arm_plugin_midi_learn`](Self::arm_plugin_midi_learn) and
-/// [`announce_render_mode`](Self::announce_render_mode) wait for the reply. An
+/// [`arm_plugin_midi_learn`](Self::arm_plugin_midi_learn) wait for the reply. An
 /// out-of-process plugin's answer is bounded by five seconds, a wedged plugin
 /// spending the whole timeout before it answers "unavailable". An in-process plugin answers at once on
 /// the main thread; off it the call waits up to two seconds for the main
 /// thread's next tick, and answers "unavailable" at once when no tick has ever
 /// run.
+///
+/// [`announce_render_mode`](Self::announce_render_mode) and
+/// [`set_automation_mode`](Self::set_automation_mode) never wait: they answer
+/// whether the ask was accepted, from any thread, and the plugin's own answer
+/// is read from the handle's notices.
 ///
 /// The last group is why this type is `Send + Sync + Clone`: clone the handle
 /// into whatever the host already uses for off-thread work and call it there.
@@ -346,15 +350,25 @@ impl PluginHandle {
         }
     }
 
-    /// Tells the plugin whether it renders offline and returns whether it
-    /// accepted the mode: `false` is a refusal or an unavailable plugin, not an
-    /// error, and the render is unchanged. A plugin in this process is told on
-    /// its main thread, at once there and at the owner's next tick otherwise;
-    /// one in a plugin server is told through its lifecycle. See
-    /// [`Features::RENDER_MODE`].
+    /// Tells the plugin whether it renders offline and returns whether the ask
+    /// was accepted: `false` is a lost plugin, one that takes no render mode
+    /// ([`Features::RENDER_MODE`] clear) or, out of process, a full queue, not
+    /// an error, and the render is unchanged. It never waits. A
+    /// plugin in this process is told on its main thread, at once there and by
+    /// one job at the owner's next tick otherwise (the newest mode asked);
+    /// one in a plugin server is told through its lifecycle. A plugin that
+    /// declines the mode raises
+    /// [`PluginInvalidation::RenderModeNotApplied`].
+    /// See [`Features::RENDER_MODE`].
     pub fn announce_render_mode(&self, mode: RenderMode) -> bool {
         match &self.hosting {
-            Hosting::InProcess(plugin) => plugin.set_render_mode(mode),
+            Hosting::InProcess(plugin) => {
+                // The mode is wanted either way (a plugin with no live mode
+                // runs in it at its next activation); the answer is whether
+                // the plugin takes one, as a served plugin's is.
+                let queued = plugin.set_render_mode(mode);
+                queued && self.loaded.features.contains(Features::RENDER_MODE)
+            }
             Hosting::OutOfProcess(served) => served
                 .live
                 .announce(mode, &|mode| served.calls.set_render_mode(mode)),
@@ -1045,18 +1059,32 @@ impl PluginHandle {
     }
 
     /// Announces the host's [`AutomationMode`] to the plugin so its editor can
-    /// update UI feedback.
+    /// update UI feedback. `Ok` says the announcement was accepted, from any
+    /// thread and at once: an in-process plugin is told on its main thread (by
+    /// one job at the owner's next tick off it, with the newest mode asked), a
+    /// served one through its command queue.
     ///
     /// # Errors
     ///
-    /// [`AutomationModeError::Unsupported`] when the plugin carries no
-    /// automation-state channel, [`PluginDead`](AutomationModeError::PluginDead)
-    /// when it is lost, and [`Dropped`](AutomationModeError::Dropped) when the
-    /// push was dropped (the command queue was full, or an in-process plugin's
-    /// main thread did not run the call).
+    /// [`AutomationModeError::PluginDead`] when the plugin is lost,
+    /// [`Unsupported`](AutomationModeError::Unsupported) when it carries no
+    /// automation-state channel ([`Features::AUTOMATION_STATE`] clear), and
+    /// [`Dropped`](AutomationModeError::Dropped) when an out-of-process
+    /// plugin's command queue was full.
     pub fn set_automation_mode(&self, mode: AutomationMode) -> Result<(), AutomationModeError> {
+        if self.is_crashed() {
+            return Err(AutomationModeError::PluginDead);
+        }
+        if !self.loaded.features.contains(Features::AUTOMATION_STATE) {
+            return Err(AutomationModeError::Unsupported {
+                format: self.descriptor.class.format_name().to_owned(),
+            });
+        }
         match &self.hosting {
-            Hosting::InProcess(plugin) => plugin.set_automation_mode(mode),
+            Hosting::InProcess(plugin) => {
+                plugin.set_automation_mode(mode);
+                Ok(())
+            }
             Hosting::OutOfProcess(served) => served.calls.set_automation_mode(mode),
         }
     }

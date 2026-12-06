@@ -1120,6 +1120,15 @@ fn a_panicked_in_process_plugin_reads_dead_with_a_panicked_cause() {
     );
     handle.editor_idle(main_thread());
     assert_eq!(crashes.load(Ordering::Relaxed), 1, "heard once");
+    assert_eq!(
+        handle.set_automation_mode(tutti_plugin_types::AutomationMode::Off),
+        Err(tutti_plugin_types::AutomationModeError::PluginDead),
+        "the advisory to a lost plugin is refused at the call"
+    );
+    assert!(
+        !handle.announce_render_mode(tutti_plugin_types::RenderMode::Offline),
+        "and so is the render mode"
+    );
 }
 
 /// **A write to a lost in-process plugin fails at the call**, and is not counted
