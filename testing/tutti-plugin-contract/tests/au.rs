@@ -5,7 +5,7 @@
 
 tutti_plugin_contract::contract!(
     tutti_plugin_contract::Au,
-    gaps = 8,
+    gaps = 4,
     hostings = [InProcess, OutOfProcess]
 );
 
