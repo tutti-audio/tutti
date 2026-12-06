@@ -35,44 +35,47 @@ pub struct Connection {
 }
 
 impl Connection {
-    /// Creates the connection, registers the handler if there is one, then opens it: the
-    /// service sends nothing before the open. Without a handler nothing reads what the
-    /// endpoint sends.
-    pub(super) fn open<F>(
+    /// Creates the connection, registers `on_message` as its handler, then opens it: the
+    /// service sends nothing before the open.
+    pub(super) fn open_receiving<F>(
         session: &MidiSession,
         clock: Clock,
         endpoint_id: &str,
-        on_message: Option<F>,
+        on_message: F,
     ) -> Result<Self, Error>
     where
         F: FnMut(Result<(Option<Instant>, Ump), Error>) + Send + 'static,
     {
-        let endpoint_id = HSTRING::from(endpoint_id);
-        let connection = call!(
-            "CreateEndpointConnection",
-            *session,
-            CreateEndpointConnection(abi(&endpoint_id)) -> Option<MidiEndpointConnection>
-        )?
-        .ok_or(Error::Refused {
-            call: "CreateEndpointConnection",
-        })?;
-        // The id is read once, so that closing never has a call to fail. A failure here leaves
-        // the connection the session made registered with it until the session closes: with no
-        // id there is nothing to disconnect it by.
-        let source: IMidiEndpointConnectionSource = windows_core::Interface::cast(&connection)
-            .map_err(super::error::call("QueryInterface"))?;
-        let id = call!("ConnectionId", source, ConnectionId() -> windows_core::GUID)?;
-        let token = match on_message {
-            Some(on_message) => match register(&connection, clock, on_message) {
-                Ok(token) => Some(token),
-                Err(e) => {
-                    // The registration's error is the one to report.
-                    disconnect(session, id);
-                    return Err(e);
-                }
-            },
-            None => None,
-        };
+        let (connection, id) = create(session, endpoint_id)?;
+        match register(&connection, clock, on_message) {
+            Ok(token) => Self::open(session, clock, connection, id, Some(token)),
+            Err(e) => {
+                // The registration's error is the one to report.
+                disconnect(session, id);
+                Err(e)
+            }
+        }
+    }
+
+    /// Creates the connection and opens it with no handler: nothing reads what the endpoint
+    /// sends.
+    pub(super) fn open_send_only(
+        session: &MidiSession,
+        clock: Clock,
+        endpoint_id: &str,
+    ) -> Result<Self, Error> {
+        let (connection, id) = create(session, endpoint_id)?;
+        Self::open(session, clock, connection, id, None)
+    }
+
+    /// Opens `connection`, whose handler is registered under `token` if it has one.
+    fn open(
+        session: &MidiSession,
+        clock: Clock,
+        connection: MidiEndpointConnection,
+        id: windows_core::GUID,
+        token: Option<i64>,
+    ) -> Result<Self, Error> {
         // From here a drop closes it, so a failed open undoes the registration.
         let this = Self {
             session: session.clone(),
@@ -149,6 +152,29 @@ impl Connection {
         }
         disconnect(&self.session, self.id);
     }
+}
+
+/// Has the session create the connection to `endpoint_id`, and reads its id.
+fn create(
+    session: &MidiSession,
+    endpoint_id: &str,
+) -> Result<(MidiEndpointConnection, windows_core::GUID), Error> {
+    let endpoint_id = HSTRING::from(endpoint_id);
+    let connection = call!(
+        "CreateEndpointConnection",
+        *session,
+        CreateEndpointConnection(abi(&endpoint_id)) -> Option<MidiEndpointConnection>
+    )?
+    .ok_or(Error::Refused {
+        call: "CreateEndpointConnection",
+    })?;
+    // The id is read once, so that closing never has a call to fail. A failure here leaves
+    // the connection the session made registered with it until the session closes: with no
+    // id there is nothing to disconnect it by.
+    let source: IMidiEndpointConnectionSource =
+        windows_core::Interface::cast(&connection).map_err(super::error::call("QueryInterface"))?;
+    let id = call!("ConnectionId", source, ConnectionId() -> windows_core::GUID)?;
+    Ok((connection, id))
 }
 
 /// Registers `on_message` as the connection's message handler, and returns its token.

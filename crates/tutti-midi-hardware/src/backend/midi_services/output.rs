@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::os;
-use crate::backend::by_message::{Refused, by_message};
+use crate::backend::by_message::{Refused, Sent, by_message};
 use crate::endpoints::DeviceOut;
 use crate::error::Result;
 use tutti_midi_runtime::{MidiOut, Outgoing, SendAt, Taken};
@@ -61,30 +61,41 @@ impl MidiOut for MidiServicesOutput {
     /// ahead is refused for good: its message is taken and its packets that did not go are
     /// counted as lost.
     fn queue_timed(&self, events: &[Outgoing]) -> Taken {
-        let mut too_far = Losses::NONE;
-        let sent = by_message(events, "Windows MIDI Services", |message| {
-            for (sent, event) in message.packets().iter().enumerate() {
-                match self.send(event.send, &event.ump) {
-                    Ok(()) => {}
-                    Err(Error::TooFarAhead) => {
-                        too_far += Losses::lost((message.len() - sent) as u64);
-                        return Ok(());
-                    }
-                    Err(error) => {
-                        if error == Error::Closed {
-                            self.alive.store(false, Ordering::Release);
-                        }
-                        return Err(Refused { error, sent });
-                    }
-                }
+        let sent = deliver(events, |at, ump| {
+            let result = self.send(at, ump);
+            if result == Err(Error::Closed) {
+                self.alive.store(false, Ordering::Release);
             }
-            Ok(())
+            result
         });
-        let mut lost = sent.losses;
-        lost += too_far;
-        self.lost.lock().add(lost);
+        self.lost.lock().add(sent.losses);
         sent.taken
     }
+}
+
+/// Sends `events` through `send`, one message at a time ([`by_message`]), and what of them
+/// went: a message whose time is too far ahead ([`Error::TooFarAhead`]) is taken, and its
+/// packets that did not go are lost.
+pub(super) fn deliver(
+    events: &[Outgoing],
+    mut send: impl FnMut(SendAt, &Ump) -> core::result::Result<(), Error>,
+) -> Sent {
+    let mut too_far = Losses::NONE;
+    let mut sent = by_message(events, "Windows MIDI Services", |message| {
+        for (sent, event) in message.packets().iter().enumerate() {
+            match send(event.send, &event.ump) {
+                Ok(()) => {}
+                Err(Error::TooFarAhead) => {
+                    too_far += Losses::lost((message.len() - sent) as u64);
+                    return Ok(());
+                }
+                Err(error) => return Err(Refused { error, sent }),
+            }
+        }
+        Ok(())
+    });
+    sent.losses += too_far;
+    sent
 }
 
 impl DeviceOut for MidiServicesOutput {

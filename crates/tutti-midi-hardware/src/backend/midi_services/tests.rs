@@ -1,8 +1,16 @@
 use super::watch::change_of;
 use super::*;
+use crate::backend::by_message::Sent;
 use crate::capability::legacy;
+use output::deliver;
+use tutti_graph::Offset;
 use tutti_midi_device::{OsChange, PortDirection};
-use tutti_ump::{EndpointInfoNotification, FunctionBlockCount, FunctionBlocks, UmpVersion};
+use tutti_midi_runtime::{Outgoing, SendAt, Taken};
+use tutti_ump::{
+    EndpointInfoNotification, FunctionBlockCount, FunctionBlocks, Message, MidiGroup, Protocol,
+    Sysex7Packet, SysexStatus, Ump, UmpVersion,
+};
+use tutti_units::Losses;
 use tutti_winmidi2_ffi::Change;
 
 fn declared(midi1: bool, midi2: bool, protocol: Option<Protocol>) -> Declared {
@@ -155,4 +163,49 @@ fn an_endpoint_with_no_declaration_is_described_as_midi1() {
     assert_eq!(described.endpoint.active().protocol, Protocol::Midi1);
     assert!(described.endpoint.capabilities().midi1 && !described.endpoint.capabilities().midi2);
     assert_eq!(described.blocks_left_out, 0);
+}
+
+/// **A packet the service refuses for being too far ahead takes its message and loses the
+/// packets that did not go**: the message is taken (offering it again would be refused
+/// again), the messages after it still go, and its unsent packets are the losses.
+#[test]
+fn a_message_too_far_ahead_is_taken_and_its_unsent_packets_are_lost() {
+    use SysexStatus::{Complete, Continue, End, Start};
+    let packet = |status| {
+        Outgoing::new(
+            Offset::ZERO,
+            SendAt::Now,
+            Ump::from(Message::Sysex7(
+                MidiGroup::FIRST,
+                Sysex7Packet::new(status, &[1]).unwrap(),
+            )),
+        )
+    };
+    // A complete packet, a message of three, then a complete packet.
+    let events = [
+        packet(Complete),
+        packet(Start),
+        packet(Continue),
+        packet(End),
+        packet(Complete),
+    ];
+    let mut calls = 0;
+    // The service refuses the message's second packet, the third call.
+    let sent = deliver(&events, |_, _| {
+        calls += 1;
+        if calls == 3 {
+            Err(Error::TooFarAhead)
+        } else {
+            Ok(())
+        }
+    });
+    assert_eq!(
+        sent,
+        Sent {
+            taken: Taken::within(&events, 5),
+            losses: Losses::lost(2),
+        }
+    );
+    // The two packets of the message that went, and the one after it.
+    assert_eq!(calls, 4);
 }

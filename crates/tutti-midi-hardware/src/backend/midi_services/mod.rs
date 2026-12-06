@@ -41,7 +41,7 @@ mod watch;
 use std::sync::Arc;
 
 use crate::InputProducerHandle;
-use crate::capability::{Described, OsEndpoint, from_os};
+use crate::capability::{Described, OsEndpoint, from_os, legacy};
 use crate::devices::ChangeSink;
 use crate::devices::reporter::os_devices;
 use crate::endpoints::{DeviceOut, InputConnection, MidiEndpoints, Watch};
@@ -49,7 +49,7 @@ use crate::error::{MidiHardwareError, NotFound, Result};
 use crate::start::Started;
 use tutti_midi_device::{EndpointId, OsDevice, OsEndpointIdentity};
 use tutti_rt::Mutex;
-use tutti_ump::{Protocol, read_protocol};
+use tutti_ump::read_protocol;
 use tutti_winmidi2_ffi::{Declared, Endpoint, Error, Session, endpoints, ensure_service_available};
 
 /// The name of the engine's session with the service.
@@ -81,7 +81,10 @@ fn endpoint_id(id: &str) -> EndpointId {
 /// a legacy MIDI 1.0 endpoint.
 fn described(declared: Option<&Declared>) -> Described {
     let Some(declared) = declared else {
-        return from_os(Protocol::Midi1, None, std::iter::empty());
+        return Described {
+            endpoint: legacy(),
+            blocks_left_out: 0,
+        };
     };
     from_os(
         // None agreed is a reserved protocol: MIDI 1.0 in use, and no support claimed by it.
