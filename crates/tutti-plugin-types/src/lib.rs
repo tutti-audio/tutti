@@ -189,7 +189,6 @@ mod classification;
 #[cfg(feature = "contract")]
 pub mod contract;
 mod control_role;
-mod deadline;
 mod descriptor;
 mod driver;
 mod edit_lane;
@@ -327,7 +326,6 @@ pub use transport_request::TransportRequest;
 pub use version::{EmptyVersionText, PluginVersion, VersionText};
 // Exported as `PluginResult` only: the bare name `Result` shadows std's under a
 // glob import.
-pub use deadline::Deadline;
 pub use error::{PluginError, PluginLearnError, PresetError, Result as PluginResult, StateError};
 pub use features::{FeatureReport, Features};
 pub use harmony::{

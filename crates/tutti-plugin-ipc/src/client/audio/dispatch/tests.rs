@@ -414,12 +414,12 @@ fn a_late_control_reply_is_dropped_and_the_next_answer_is_its_own() {
 
 /// **A state request opened with the state's window lives on the server's
 /// beats, a window after the last one, and never past its ceiling.** The
-/// window and the ceiling are the ones `Deadline::State` hands the lane;
+/// window and the ceiling are the ones `Allowance::State` hands the lane;
 /// the beats come every two seconds short of the window, so five of them
 /// carry the request past three windows.
 #[test]
 fn a_state_request_lives_on_beats_past_its_window_and_stops_at_the_ceiling() {
-    let (window, ceiling) = super::super::messages::Deadline::State.window(&Timeouts::default());
+    let (window, ceiling) = super::super::messages::Allowance::State.window(&Timeouts::default());
     let start = Instant::now();
     let at = |secs: u64| start + Duration::from_secs(secs);
     let mut state = control_state();

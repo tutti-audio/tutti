@@ -186,7 +186,7 @@ impl EndpointDiscovery {
             Step::Blocks {
                 infos: Some(at), ..
             } => Some(at + NAME_GRACE),
-            _ => Some(self.retry.deadline()),
+            _ => self.retry.deadline(),
         }
     }
 

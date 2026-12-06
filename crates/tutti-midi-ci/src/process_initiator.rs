@@ -51,7 +51,7 @@ use super::Initiator;
 use super::handshake::Handshake;
 use super::link::Link;
 use super::{PEER_REPLY_TIMEOUT, TimeoutWait};
-use crate::deadline::Deadline;
+use tutti_platform::Deadline;
 
 use super::{
     CiDeviceId, CiHeader, CiMessage, DataControl, Decoded, Muid, ProcessFeatures, ReportScope,
@@ -283,12 +283,12 @@ impl Initiator for ProcessInitiator {
     type Action = ProcessAction;
 
     fn deadline(&self) -> Option<Instant> {
-        Deadline::earliest(
-            self.capabilities
-                .wait()
-                .into_iter()
-                .chain(self.report.map(|report| report.wait)),
-        )
+        self.capabilities
+            .wait()
+            .into_iter()
+            .chain(self.report.map(|report| report.wait))
+            .fold(Deadline::never(), Deadline::sooner)
+            .instant()
     }
 
     fn on_message(&mut self, decoded: &Decoded, now: Instant) -> Vec<ProcessAction> {
@@ -344,7 +344,7 @@ impl Initiator for ProcessInitiator {
         if self.capabilities.expire(now) {
             actions.push(ProcessAction::CapabilitiesTimedOut);
         }
-        if self.report.is_some_and(|report| report.wait.expired(now)) {
+        if self.report.is_some_and(|report| report.wait.passed(now)) {
             self.report = None;
             actions.push(ProcessAction::ReportTimedOut);
         }

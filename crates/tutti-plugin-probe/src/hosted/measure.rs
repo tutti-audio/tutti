@@ -31,14 +31,14 @@
 use std::path::Path;
 use std::time::Duration;
 use tutti_buffers::InputOutput;
-use tutti_platform::Instant;
+use tutti_platform::{Deadline, Instant};
 
 use tutti_graph::{MAX_NODE_TAIL, Offset, UmpAt};
 use tutti_plugin_types::{
-    Activation, Controller, Deadline, InProcess, LatencyVerdict, MainThreadMarker, MaxBlock,
-    MeasureFailure, Measured, NotChecked, PROBE_FLOOR, PluginError, PluginId, PluginIo, PluginRef,
-    PluginTail, Prepare, ProbeConfig, ProcessContext, ProcessOutput, Processor, StateHash,
-    TailVerdict, Verdict,
+    Activation, Controller, InProcess, LatencyVerdict, MainThreadMarker, MaxBlock, MeasureFailure,
+    Measured, NotChecked, PROBE_FLOOR, PluginError, PluginId, PluginIo, PluginRef, PluginTail,
+    Prepare, ProbeConfig, ProcessContext, ProcessOutput, Processor, StateHash, TailVerdict,
+    Verdict,
 };
 use tutti_ump::{
     Address, Attribute, Message, MidiChannel, MidiGroup, NoteNumber, NoteVelocity, Ump, Voice2,

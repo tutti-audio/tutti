@@ -6,28 +6,7 @@ use std::thread::{Builder, JoinHandle};
 use std::time::Duration;
 
 use super::{StopState, lock_recover};
-use crate::Instant;
-
-/// The end of a [`StopToken::wait`](super::StopToken::wait): a function of the `now` it is
-/// asked at.
-#[derive(Debug, Clone, Copy)]
-pub(super) struct Deadline(Option<Instant>);
-
-impl Deadline {
-    /// The deadline `timeout` after `now`; a timeout that overflows the clock
-    /// never ends.
-    pub(super) fn after(now: Instant, timeout: Duration) -> Self {
-        Self(now.checked_add(timeout))
-    }
-
-    /// The time left at `now`, or `None` once the deadline is reached.
-    pub(super) fn left(self, now: Instant) -> Option<Duration> {
-        match self.0 {
-            Some(end) => end.checked_duration_since(now).filter(|d| !d.is_zero()),
-            None => Some(Duration::MAX),
-        }
-    }
-}
+use crate::{Deadline, Instant};
 
 /// Starts a thread named `name` running `body`.
 #[expect(
@@ -51,9 +30,11 @@ pub(super) fn wait(state: &StopState, timeout: Duration) -> bool {
         if state.stopped.load(std::sync::atomic::Ordering::Acquire) {
             return true;
         }
-        let Some(left) = deadline.left(Instant::now()) else {
+        let now = Instant::now();
+        if deadline.passed(now) {
             return false;
-        };
+        }
+        let left = deadline.left(now).unwrap_or(Duration::MAX);
         gate = state
             .wake
             .wait_timeout(gate, left)
