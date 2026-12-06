@@ -8,7 +8,8 @@
 //! and inferred tempo) is [`MidiClockDecoder`](crate::MidiClockDecoder). A device sends one or the
 //! other, and which you decode is decided by the source, not by preference.
 
-use tutti_midi_protocol::{MtcTimeCode, QuarterFrame, QuarterFramePiece, SmpteTimecode};
+use tutti_midi_protocol::{MtcTimeCode, QuarterFrame, QuarterFramePiece};
+use tutti_music::SmpteTimecode;
 use tutti_ump::{Message, System, Ump};
 
 /// Frames the eight pieces of a cycle take to send, and so how old the

@@ -38,7 +38,8 @@
 //!
 //! The MPE zone types (`MpeMode`, `Mpe11Zone`, ...) are
 //! `tutti-midi-protocol`'s; a `MidiInputNode` reads the host's `MpeMode`.
-//! So are the `SmpteFrameRate` and the `SmpteTimecode` the decoders assemble.
+//! The `tutti_music::SmpteFrameRate` and `tutti_music::SmpteTimecode` the decoders assemble are
+//! `tutti-music`'s.
 //!
 //! ## What it does not own
 //!

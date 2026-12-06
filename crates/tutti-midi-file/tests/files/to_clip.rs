@@ -17,7 +17,7 @@ use tutti_midi_file::{
     OtherMetaKind, SmfDivision, SmfEvent, SmfPart, SmpteFractionalFrames, SmpteOffset,
     StandardMidiFile, TextKind, Tick, Track,
 };
-use tutti_midi_protocol::{SmpteFrameRate, SmpteTimecode};
+use tutti_music::{SmpteFrameRate, SmpteTimecode};
 use tutti_ump::{
     BarAccents, Flex, FlexAddress, FlexTempo, FlexTextError, FlexTextKind, FlexTimeSignature, Form,
     KeySignature, Letter, ManufacturerId, Message, Metronome, MidiChannel, MidiGroup, SharpsFlats,

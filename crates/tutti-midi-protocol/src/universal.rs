@@ -44,9 +44,10 @@ mod machine_control;
 mod read;
 mod write;
 
-use crate::smpte::{MtcRate, SmpteTimecode, TimecodeHours, TimecodeMinutes, TimecodeSeconds};
+use crate::smpte::MtcRate;
 use crate::tuning::TuningMessage;
 use alloc::boxed::Box;
+use tutti_music::{SmpteTimecode, TimecodeHours, TimecodeMinutes, TimecodeSeconds};
 
 pub use machine_control::*;
 pub use write::{UNIVERSAL_MAX_PAYLOAD, UniversalPayload};
@@ -239,13 +240,11 @@ impl MtcTimeCode {
     }
 
     /// The position of `timecode`, or `None` when its rate has no MTC code
-    /// (29.97 non-drop).
+    /// (MTC carries 24, 25, 29.97 drop and 30 fps only).
     #[must_use]
-    pub const fn from_timecode(timecode: SmpteTimecode) -> Option<Self> {
-        match timecode.frame_rate().mtc_rate() {
-            Some(rate) => Some(Self { rate, timecode }),
-            None => None,
-        }
+    pub fn from_timecode(timecode: SmpteTimecode) -> Option<Self> {
+        let rate = MtcRate::try_from(timecode.frame_rate()).ok()?;
+        Some(Self { rate, timecode })
     }
 
     /// The position of the frame nearest `seconds` at `rate`, the hours

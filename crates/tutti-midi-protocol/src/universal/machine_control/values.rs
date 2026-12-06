@@ -4,9 +4,10 @@
 use tutti_ump::{U4, U7, first_non_seven_bit};
 
 use super::MmcBytes;
+use tutti_music::SmpteTimecode;
 use tutti_units::{Seconds, TimecodeFrames};
 
-use crate::smpte::{MtcRate, SmpteTimecode};
+use crate::smpte::MtcRate;
 use crate::universal::MtcTimeCode;
 
 /// Declares a fieldless enum with a wire byte for each variant.

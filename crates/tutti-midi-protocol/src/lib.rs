@@ -114,7 +114,7 @@
 //! (`None` for a field the type cannot hold, never clamped), and
 //! [`flex_time_signature_wire`] writes it back;
 //! [`song_position`](fn@song_position) converts a beat to a Song Position
-//! Pointer and [`SmpteTimecode::from_seconds`] a time to a timecode (each
+//! Pointer and [`SmpteTimecode::from_seconds`](tutti_music::SmpteTimecode::from_seconds) a time to a timecode (each
 //! `None` outside its field, never clamped); [`MtcTimeCode::nibbles`] gives
 //! a timecode's Quarter Frame pieces; [`Mpe11Zone`], [`ProfileZone`] and [`MpeMode`] are the
 //! MPE zone layout (RP-053, and the MIDI-CI MPE Profile's, M2-120), checked
@@ -171,12 +171,7 @@ pub use mpe::{
 pub use mpe::{InvalidMpeLayout, InvalidProfileZone};
 pub use per_note_management::{PerNoteManager, PerNotePolicy};
 pub use sensitivity::PitchBendSensitivity;
-#[cfg(feature = "serde")]
-pub use smpte::InvalidSmpteTimecode;
-pub use smpte::{
-    MtcRate, NotTimecodeHours, NotTimecodeMinutes, NotTimecodeSeconds, SmpteFrameRate,
-    SmpteTimecode, TimecodeHours, TimecodeMinutes, TimecodeSeconds,
-};
+pub use smpte::{MtcRate, NoMtcRate};
 pub use song_position::song_position;
 pub use tuning::{
     ChannelMask, InvalidKeyChanges, InvalidKeyTable, KeyChange, KeyChanges, KeyTable,

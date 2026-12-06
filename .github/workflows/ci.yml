@@ -413,7 +413,7 @@ jobs:
       - name: Test
         run: >-
           cargo nextest run --locked --all-features
-          -p tutti-cpal -p tutti-session -p tutti -p tutti-codec -p tutti-ump -p tutti-midi-protocol
+          -p tutti-cpal -p tutti-session -p tutti -p tutti-codec -p tutti-ump -p tutti-music -p tutti-midi-protocol
           -p tutti-midi-ci -p tutti-midi-device -p tutti-tempo -p tutti-measure -p tutti-buffers -p tutti-plugin-types
           -p tutti-plugin-db -p tutti-plugin-contract
 

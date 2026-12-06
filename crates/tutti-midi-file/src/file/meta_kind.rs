@@ -2,9 +2,8 @@
 //! 24-bit tempo, the SMPTE Offset, the type byte of an untyped meta event, and a
 //! meta event the reader could not type.
 
-use tutti_midi_protocol::{
-    MtcRate, SmpteTimecode, TimecodeHours, TimecodeMinutes, TimecodeSeconds,
-};
+use tutti_midi_protocol::{MtcRate, MtcTimeCode};
+use tutti_music::{SmpteTimecode, TimecodeHours, TimecodeMinutes, TimecodeSeconds};
 
 tutti_units::ranged! {
     /// Microseconds per quarter note as a Set Tempo holds it: 24 bits,
@@ -42,25 +41,23 @@ tutti_units::ranged! {
 /// of MTC's four, and [`new`](Self::new) refuses a timecode at any other.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct SmpteOffset {
-    time: SmpteTimecode,
+    time: MtcTimeCode,
     fractional: SmpteFractionalFrames,
 }
 
 impl SmpteOffset {
     /// The offset of `time` and `fractional` 100ths of a frame, or `None` when
-    /// `time` is counted at 29.97 non-drop, which MTC has no code for.
+    /// `time` is counted at a rate MTC has no code for.
     #[must_use]
-    pub const fn new(time: SmpteTimecode, fractional: SmpteFractionalFrames) -> Option<Self> {
-        match time.frame_rate().mtc_rate() {
-            Some(_) => Some(Self { time, fractional }),
-            None => None,
-        }
+    pub fn new(time: SmpteTimecode, fractional: SmpteFractionalFrames) -> Option<Self> {
+        let time = MtcTimeCode::from_timecode(time)?;
+        Some(Self { time, fractional })
     }
 
     /// The hours, minutes, seconds and frames, at the rate the hour byte names.
     #[must_use]
     pub const fn time(self) -> SmpteTimecode {
-        self.time
+        self.time.timecode()
     }
 
     /// The fractional frames, in 100ths of a frame.
@@ -77,31 +74,26 @@ impl SmpteOffset {
             return None;
         }
         let (rate, hours) = MtcRate::from_hours_byte(hours);
-        let time = SmpteTimecode::new(
+        let time = MtcTimeCode::new(
+            rate,
             TimecodeHours::new(hours)?,
             TimecodeMinutes::new(minutes)?,
             TimecodeSeconds::new(seconds)?,
             frames,
-            rate.frame_rate(),
         )?;
-        Self::new(time, SmpteFractionalFrames::new(fraction)?)
+        Some(Self {
+            time,
+            fractional: SmpteFractionalFrames::new(fraction)?,
+        })
     }
 
     /// The five data bytes: the hour byte carries the rate's MTC code.
     pub(crate) fn to_wire(self) -> [u8; 5] {
-        // A rate MTC has no code for (29.97 non-drop) writes as code 0, the
-        // 24 fps code; the offset's rate is only what its hours byte names.
-        let hours = self.time.hours().get();
-        let hours_byte = self
-            .time
-            .frame_rate()
-            .mtc_rate()
-            .map_or(hours, |rate| rate.hours_byte(hours));
         [
-            hours_byte,
-            self.time.minutes().get(),
-            self.time.seconds().get(),
-            self.time.frames(),
+            self.time.hours_byte(),
+            self.time().minutes().get(),
+            self.time().seconds().get(),
+            self.time().frames(),
             self.fractional.get(),
         ]
     }

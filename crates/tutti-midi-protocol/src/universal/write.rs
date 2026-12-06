@@ -321,8 +321,9 @@ impl Addressed {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::UniversalRead;
     use crate::{MmcCommands, MtcFullMessage, MtcRate, Recipient, SysexDeviceId, read};
-    use crate::{TimecodeHours, TimecodeMinutes, TimecodeSeconds, UniversalRead};
+    use tutti_music::{TimecodeHours, TimecodeMinutes, TimecodeSeconds};
     use tutti_ump::{ManufacturerId, SoftwareRevision, SysexMessage};
 
     /// A distinct index for each variant: the match is exhaustive here, so a

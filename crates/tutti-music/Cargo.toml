@@ -16,8 +16,9 @@ workspace = true
 [features]
 default = []
 # Enables `Serialize`/`Deserialize` on the values a document or a wire carries:
-# `Note` and the meter vocabulary (`TimeSignature`, `MeterChange`, `MeterMap`),
-# with the unit newtypes they are built from. Not `LoopRange` or `Adsr`.
+# `Note`, the meter vocabulary (`TimeSignature`, `MeterChange`, `MeterMap`) and the
+# timecode types (`SmpteFrameRate`, `SmpteTimecode`), with the unit newtypes they are
+# built from. Not `LoopRange` or `Adsr`.
 serde = ["dep:serde", "tutti-units/serde"]
 
 [dependencies]

@@ -3,10 +3,10 @@
 
 use tutti_midi_protocol::{
     Addressed, Addressee, GeneralMidiMode, Heard, MtcFullMessage, MtcRate, MtcTimeCode,
-    NotSysexDeviceId, QuarterFrame, Recipient, SmpteFrameRate, SmpteTimecode, SysexDeviceId,
-    TimecodeHours, TimecodeMinutes, TimecodeSeconds, Universal, UniversalRead, UniversalReader,
-    read,
+    NotSysexDeviceId, QuarterFrame, Recipient, SysexDeviceId, Universal, UniversalRead,
+    UniversalReader, read,
 };
+use tutti_music::{SmpteFrameRate, SmpteTimecode, TimecodeHours, TimecodeMinutes, TimecodeSeconds};
 use tutti_ump::Voice1;
 use tutti_ump::{
     Address, DeviceIdentity, ManufacturerId, Message, MidiChannel, MidiGroup, NoteNumber,
@@ -246,7 +246,7 @@ fn an_mtc_time_code_reads_as_a_smpte_position_at_its_one_rate() {
 }
 
 /// M1 p.53: a frame number is below the rate's frame count (24, 25, 30), and
-/// MTC has no code for 29.97 non-drop.
+/// MTC has no code for a rate outside 24, 25, 29.97 drop and 30 fps.
 #[test]
 fn a_frame_at_or_past_the_rate_count_and_a_non_mtc_rate_are_refused() {
     for rate in MtcRate::ALL {

@@ -3,9 +3,9 @@
 
 use tutti_midi_protocol::{
     ChannelMask, KeyChange, KeyChanges, KeyTable, MtcRate, MtcTimeCode, OctaveOffsets,
-    PerNotePolicy, SmpteFrameRate, SmpteTimecode, TimecodeHours, TimecodeMinutes, TimecodeSeconds,
-    Timing, TuningFrequency, TuningName,
+    PerNotePolicy, Timing, TuningFrequency, TuningName,
 };
+use tutti_music::{TimecodeHours, TimecodeMinutes, TimecodeSeconds};
 use tutti_ump::{NoteNumber, PerNoteManagement, U7, U14};
 
 fn round_trip<T>(value: &T) -> T
@@ -15,29 +15,11 @@ where
     serde_json::from_str(&serde_json::to_string(value).unwrap()).unwrap()
 }
 
-/// **A timecode reads back through the label ranges of its rate**: 29.97 and 30
-/// frames label 0..=29, 24 labels 0..=23, and hours stop at 23.
+/// **An MTC time code reads back through the label ranges of its rate**: a
+/// frame label below the rate's count reads back as written, one at the count is
+/// refused.
 #[test]
-fn a_timecode_reads_back_only_when_its_labels_are_in_range_for_its_rate() {
-    for rate in SmpteFrameRate::ALL {
-        let at = SmpteTimecode::new(
-            TimecodeHours::of(23),
-            TimecodeMinutes::of(59),
-            TimecodeSeconds::of(58),
-            23,
-            rate,
-        )
-        .unwrap();
-        assert_eq!(round_trip(&at), at);
-    }
-    let mut json = serde_json::to_value(SmpteTimecode::origin(SmpteFrameRate::Fps24)).unwrap();
-    json["frames"] = 24.into();
-    let refused = serde_json::from_value::<SmpteTimecode>(json).unwrap_err();
-    assert!(refused.to_string().contains("out of range"), "{refused}");
-    let mut json = serde_json::to_value(SmpteTimecode::origin(SmpteFrameRate::Fps30)).unwrap();
-    json["hours"] = 24.into();
-    assert!(serde_json::from_value::<SmpteTimecode>(json).is_err());
-
+fn an_mtc_time_code_reads_back_only_when_its_labels_are_in_range_for_its_rate() {
     for rate in MtcRate::ALL {
         let at = MtcTimeCode::new(
             rate,

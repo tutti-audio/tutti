@@ -6,8 +6,9 @@ use tutti_node_contract::Direct;
 
 use tutti_midi_protocol::{
     GeneralMidiMode, MmcCommands, MmcPosition, MmcSubframes, MmcTimeLabel, MtcRate, MtcTimeCode,
-    Recipient, SysexDeviceId, TimecodeHours, TimecodeMinutes, TimecodeSeconds, Universal,
+    Recipient, SysexDeviceId, Universal,
 };
+use tutti_music::{TimecodeHours, TimecodeMinutes, TimecodeSeconds};
 use tutti_ump::{Message, MidiGroup, NoteVelocity, SysexStatus, U7, U14, Ump};
 use tutti_units::{Frame, SampleRate};
 
