@@ -247,7 +247,7 @@ impl WatchSlot {
 /// The one internal feed of changes: every landing, to every live watcher.
 /// Behind the value lock: a call lands under it, and the feed's own lock is
 /// taken after it, never before.
-#[derive(Default)]
+#[derive(Default, OpaqueDebug)]
 pub(crate) struct Feed {
     inner: Mutex<FeedInner>,
 }
@@ -262,12 +262,6 @@ struct FeedInner {
     /// The saved values before the first write of each open gesture that was
     /// captured while a log listened.
     open: BTreeMap<GestureId, Captured>,
-}
-
-impl fmt::Debug for Feed {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Feed").finish_non_exhaustive()
-    }
 }
 
 impl Feed {
@@ -866,6 +860,7 @@ for_tuples!(target_tuples);
 /// fn clone<T: Clone>() {}
 /// clone::<tutti_session::Watcher<&'static str, tutti_session::TempoTarget>>();
 /// ```
+#[derive(OpaqueDebug)]
 pub struct Watcher<K: AppKey, W: IntoWatched> {
     state: Weak<ValueState<K>>,
     slot: Arc<WatchSlot>,
@@ -906,12 +901,6 @@ impl<K: AppKey, W: IntoWatched> Drop for Watcher<K, W> {
         if let Some(state) = self.state.upgrade() {
             state.feed().unsubscribe(&self.slot);
         }
-    }
-}
-
-impl<K: AppKey, W: IntoWatched> fmt::Debug for Watcher<K, W> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Watcher").finish_non_exhaustive()
     }
 }
 

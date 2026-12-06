@@ -457,7 +457,7 @@ impl Bells {
 
 /// The tick task's body, stepped by a loom model.
 #[cfg(loom)]
-#[cfg_attr(loom, derive(OpaqueDebug))]
+#[derive(OpaqueDebug)]
 pub struct Ticker {
     shared: Arc<Shared>,
     parker: Parker,

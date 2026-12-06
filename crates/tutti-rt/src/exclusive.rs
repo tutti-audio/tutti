@@ -37,9 +37,8 @@ use tutti_derive::OpaqueDebug;
 /// fn needs_sync<T: Sync>(_: &T) {}
 /// needs_sync(&Exclusive::new(Rc::new(0)));
 /// ```
-#[derive(Default)]
+#[derive(Default, OpaqueDebug)]
 #[repr(transparent)]
-#[derive(OpaqueDebug)]
 pub struct Exclusive<T: ?Sized> {
     inner: T,
 }
