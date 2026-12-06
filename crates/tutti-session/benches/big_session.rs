@@ -13,7 +13,8 @@
 //! in `arc-lend`, its own repository, and is not worked around here.
 //!
 //! The figure is a mean and a p99 per frame, printed, with the patch and the
-//! update apart. Run it with `cargo bench -p tutti-session --bench big_session`.
+//! update apart. At `FRAMES` = 100 the p99 is the slowest frame of the row, so
+//! one preempted frame sets it. Run it with `cargo bench -p tutti-session --bench big_session`.
 //!
 //! # Measured
 //!
@@ -35,8 +36,8 @@
 //! | 1024 | churn k = 1 | 5592 (5775) | 263 (4123) |
 //! | 1024 | churn k = 64 | 117926 (132580) | 1387 (6288) |
 //!
-//! Re-declaring an unchanged patch already costs about 5 to 9 us a node, so a
-//! patch is linear in the session. A node entering adds, over `same`, about
+//! Re-declaring an unchanged patch already costs about 2 to 9 us a node, rising
+//! with `n`, so a patch is at least linear in the session. A node entering adds, over `same`, about
 //! 32 us at n = 64, 130 us at 256, 1060 us at 1024 and 8400 us at 4096 (k =
 //! 8): the per-node cost grows faster than `n`, which is the shape of a scan
 //! of the cells held. At n = 1024 it also grows with `k` (600 us at k = 1,
@@ -94,7 +95,8 @@ fn patch(window: &[&'static str]) -> Declarations<&'static str, Graph> {
     d
 }
 
-/// The mean and p99 of `times`, in microseconds.
+/// The mean and p99 of `times`, in microseconds. The p99 is the sample at
+/// index `len * 99 / 100`: the slowest one for 100 samples.
 fn figure(mut times: Vec<Duration>) -> String {
     times.sort();
     let mean = times.iter().sum::<Duration>() / times.len() as u32;
