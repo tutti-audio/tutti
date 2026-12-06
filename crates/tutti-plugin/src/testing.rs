@@ -655,8 +655,8 @@ fn answer(slab: &mut SlabWriter, scratch: &mut [f32], data: ProcessAudioData) ->
     }
 }
 
-/// A served fork node, as `ServedFork` builds one: watched, handed its wait's
-/// switch, and prepared in the graph mode `mode`.
+/// A served fork node, as `ServedFork` builds one: watched and handed its wait's
+/// switch. It is not prepared: the caller prepares it with `prepare` and drives it.
 #[derive(Debug)]
 pub struct ForkNode {
     /// The node; the caller drives it.

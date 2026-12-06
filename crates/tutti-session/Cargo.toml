@@ -208,9 +208,9 @@ tutti-fixtures = { path = "../../testing/tutti-fixtures", features = ["plugin"] 
 # scripts (`src/plugin/fake_hosting/main_view.rs`).
 tutti-plugin-types = { path = "../tutti-plugin-types", features = ["testing"] }
 # `contract::Direct`, which drives a node by hand: the session's plugin tests
-# (`src/plugin.rs`, `src/plugin/fake_hosting.rs`, `src/plugin_health.rs`,
-# `src/plugin_params.rs`, `src/plugin_state.rs`, `src/bypass.rs`) and
-# `tests/export/export_fork_synth.rs`.
+# (`src/plugin.rs`, `src/bypass.rs`, `src/plugin/fake_hosting.rs` and the
+# `losses`, `plugin_health`, `plugin_params` and `plugin_state` files under
+# `src/plugin/fake_hosting/`) and `tests/export/export_fork_synth.rs`.
 tutti-graph = { path = "../tutti-graph", features = ["contract"] }
 # The mock `plugin-server` (`tutti_plugin::testing`): a served plugin the
 # session tests drive without a subprocess, for what only a served plugin does
