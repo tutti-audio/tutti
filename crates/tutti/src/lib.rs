@@ -170,7 +170,7 @@ pub use tutti_units::{
 #[cfg(feature = "device")]
 pub use tutti_cpal::{AudioHost, DeviceId};
 
-// The sampler nodes `Graph::handle` reaches by key.
+// The sampler nodes `Session::handle` reaches by key.
 #[cfg(feature = "sampler")]
 pub use tutti_session::Handled;
 
@@ -675,7 +675,7 @@ pub mod sampler {
         SamplerFloat, StreamFailure, StreamFile, StreamHandle, StreamHold, StreamId, StreamPhase,
         StreamReader, StreamStart, StreamStatus, VoiceNodeControls,
     };
-    // The pool a `Graph` reading is keyed by, and what it reads.
+    // The pool a `Session` reading (`Session::pool_drops`, `Session::stream_hold`) is keyed by, and what it reads.
     pub use tutti_sampler::{DirectionKind, LoopingKind, SpeedKind, WindowKind};
     pub use tutti_sampler::{
         DiskVoice, DiskVoiceControls, Free, MemorySource, MemorySourceConfig, Placed, PoolDrops,
