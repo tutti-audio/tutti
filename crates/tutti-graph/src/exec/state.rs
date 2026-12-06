@@ -4,7 +4,7 @@
 use tutti_buffers::Float;
 use tutti_graph_node::{Event, Shape};
 use tutti_rt::CappedVec;
-use tutti_units::{Samples, Tail};
+use tutti_units::{Losses, Samples, Tail};
 
 use super::commit::{Crossfade, NodeBox};
 use super::node_op::Flags;
@@ -154,12 +154,12 @@ pub(super) struct Gone {
     /// What each replaced node wrote for its successor (`Node::chase`):
     /// the successor's row, its span of `chase_events` and what its buffer
     /// refused.
-    pub(super) chased: CappedVec<(PlanUnitId, std::ops::Range<usize>, u32)>,
+    pub(super) chased: CappedVec<(PlanUnitId, std::ops::Range<usize>, Losses)>,
     /// The executor's chase buffer, lent for the commit.
     pub(super) chase_events: CappedVec<Event>,
     /// What a chase held for a successor behind a running fade refused,
     /// counted once the new plan is in place.
-    pub(super) held_refused: CappedVec<(PlanUnitId, u32)>,
+    pub(super) held_refused: CappedVec<(PlanUnitId, Losses)>,
 }
 
 impl Gone {

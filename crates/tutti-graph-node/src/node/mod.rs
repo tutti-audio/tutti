@@ -81,7 +81,7 @@ pub const MAX_PORTS: usize = 64;
 pub struct Chase<'a> {
     buf: &'a mut tutti_rt::CappedVec<crate::Event>,
     limit: usize,
-    refused: u32,
+    refused: tutti_units::Losses,
 }
 
 impl<'a> Chase<'a> {
@@ -91,7 +91,7 @@ impl<'a> Chase<'a> {
         Self {
             buf,
             limit,
-            refused: 0,
+            refused: tutti_units::Losses::NONE,
         }
     }
 
@@ -99,7 +99,7 @@ impl<'a> Chase<'a> {
     /// counted, when the declared capacity is used up.
     pub fn push(&mut self, ump: tutti_ump::Ump) -> bool {
         if self.buf.len() >= self.limit {
-            self.refused += 1;
+            self.refused += tutti_units::Losses::lost(1);
             return false;
         }
         self.buf.push(crate::Event::midi(Offset::ZERO, ump));
@@ -107,7 +107,7 @@ impl<'a> Chase<'a> {
     }
 
     /// How many messages were refused.
-    pub fn refused(&self) -> u32 {
+    pub fn refused(&self) -> tutti_units::Losses {
         self.refused
     }
 }

@@ -188,11 +188,8 @@ impl<F: Float> Executor<F> {
                         // what does not fit is refused like the rest.
                         let wrote = &departed.chase_events[from..];
                         let kept = fade.chase.extend(wrote.iter().copied());
-                        let unfit = u32::try_from(wrote.len() - kept).unwrap_or(u32::MAX);
-                        place(
-                            &mut departed.held_refused,
-                            (inst.unit, refused.saturating_add(unfit)),
-                        );
+                        let unfit = Losses::lost((wrote.len() - kept) as u64);
+                        place(&mut departed.held_refused, (inst.unit, refused + unfit));
                     }
                     departed.chase_events.drain(from..);
                 } else {
@@ -533,12 +530,11 @@ impl<F: Float> Executor<F> {
                 Some(shell) => {
                     let lost = fill(&mut shell.events, events);
                     self.dropped
-                        .at_node(to, Losses::lost(u64::from(refused.saturating_add(lost))));
+                        .at_node(to, refused + Losses::lost(u64::from(lost)));
                 }
                 None => {
-                    let lost = u32::try_from(events.len()).unwrap_or(u32::MAX);
                     self.dropped
-                        .at_node(to, Losses::lost(u64::from(lost.saturating_add(refused))));
+                        .at_node(to, refused + Losses::lost(events.len() as u64));
                 }
             }
         }
@@ -700,7 +696,7 @@ impl<F: Float> Executor<F> {
         // with the plan. What its buffer refused is counted now, and what a
         // successor with no event input cannot take is dropped, counted.
         for (u, refused) in departed.held_refused.drain(..) {
-            self.dropped.at_node(u, Losses::lost(u64::from(refused)));
+            self.dropped.at_node(u, refused);
         }
         for &u in &st.queued {
             let unit = &plan.units[u];
