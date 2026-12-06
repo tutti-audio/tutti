@@ -44,6 +44,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::task::Poll;
+use tutti_derive::OpaqueDebug;
 
 #[cfg(test)]
 use tutti_plugin_types::fake::at_frame;
@@ -143,14 +144,8 @@ struct PostState {
 
 /// The control side: any thread posts, one at a time. It is not for the audio
 /// thread: it takes a lock.
-#[derive(Clone)]
+#[derive(Clone, OpaqueDebug)]
 pub(crate) struct EditPost(Arc<Shared>);
-
-impl std::fmt::Debug for EditPost {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("EditPost").finish_non_exhaustive()
-    }
-}
 
 impl EditPost {
     /// Stores `value` in the slot of `id`.
@@ -289,7 +284,7 @@ impl Drop for Restoring {
 }
 
 /// The audio side: the node's claim on the reader. Wait-free, and holds no lock.
-#[derive(Clone)]
+#[derive(Clone, OpaqueDebug)]
 pub(super) struct EditPort(Arc<Shared>);
 
 impl EditPort {
@@ -350,12 +345,6 @@ impl EditPort {
     /// The control side's end of the same slots.
     pub(super) fn post(&self) -> EditPost {
         EditPost(Arc::clone(&self.0))
-    }
-}
-
-impl std::fmt::Debug for EditPort {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("EditPort").finish_non_exhaustive()
     }
 }
 

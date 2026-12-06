@@ -23,6 +23,7 @@
 //! therefore driven from the library-scoped loop, via
 //! the host's editor loop iteration.
 
+use tutti_derive::OpaqueDebug;
 use tutti_rt::Mutex;
 use tutti_rt::PanicTally;
 use vst3::Steinberg::{IPlugView, ViewRect, kInvalidArgument, kResultOk, tresult};
@@ -38,6 +39,7 @@ use super::run_loop::{Owner, PlugFrameInterfaces, RunLoop};
 
 /// The host's `IPlugFrame` (and, on Linux, `IRunLoop`): what the plugin's view is
 /// given, and where its `resizeView` requests land until the host takes them.
+#[derive(OpaqueDebug)]
 pub(crate) struct HostPlugFrame {
     /// The latest `resizeView` request not yet taken.
     resize_request: Mutex<Option<Size>>,
@@ -103,8 +105,6 @@ impl vst3::Steinberg::IPlugFrameTrait for HostPlugFrame {
 }
 
 super::run_loop::delegate_run_loop!(HostPlugFrame);
-
-opaque_debug!(HostPlugFrame);
 
 #[cfg(test)]
 mod tests {

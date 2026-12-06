@@ -14,6 +14,7 @@
 //! and a message may span blocks; one past [`SYSEX_MESSAGE_CAPACITY`] is
 //! dropped whole and counted ([`EventList::sysex_dropped`]).
 
+use tutti_derive::OpaqueDebug;
 use tutti_rt::PanicTally;
 use vst3::Steinberg::{
     Vst::{IEventList, IEventListTrait},
@@ -215,6 +216,7 @@ impl Inner {
 }
 
 /// The host's `IEventList`.
+#[derive(OpaqueDebug)]
 pub struct EventList {
     inner: AudioThreadCell<Inner>,
     /// Calls the audio thread skipped because a plugin thread held the list
@@ -448,6 +450,7 @@ impl Drop for Synced<'_> {
 /// A block being staged into an input [`EventList`]; the list is borrowed
 /// until [`finish`](Self::finish) or drop.
 #[must_use = "the block stays unsorted until `finish`"]
+#[derive(OpaqueDebug)]
 pub struct Staging<'a>(Synced<'a>);
 
 impl Staging<'_> {
@@ -484,8 +487,6 @@ impl Staging<'_> {
         self.0.sort();
     }
 }
-
-opaque_debug!(Staging<'_>, "Staging");
 
 /// Every entry point takes its borrow with `try_`: a plugin whose worker
 /// threads read the list during `process` share the borrow, and one that
@@ -598,8 +599,6 @@ pub(crate) fn event_list_ptr(list: &ComWrapper<EventList>) -> *mut IEventList {
         .map(|r| r.as_ptr())
         .unwrap_or(std::ptr::null_mut())
 }
-
-opaque_debug!(EventList);
 
 #[cfg(test)]
 mod tests;

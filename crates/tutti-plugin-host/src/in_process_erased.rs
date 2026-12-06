@@ -9,6 +9,7 @@ use crate::{
     InProcessClient, NodeControls, PluginNode, PluginTimeSignature, RebindError, Rebinder,
     Settlement,
 };
+use tutti_derive::OpaqueDebug;
 use tutti_graph::{IntoNode, NodeParts};
 use tutti_plugin_types::{InProcess, Layout, MainThreadMarker};
 use tutti_timeline::TempoReader;
@@ -35,6 +36,7 @@ where
 }
 
 /// An in-process plugin's loaded client, whatever its format.
+#[derive(OpaqueDebug)]
 pub struct AnyInProcessClient(Box<dyn ClientOps>);
 
 impl AnyInProcessClient {
@@ -85,6 +87,7 @@ where
 
 /// A bound in-process plugin: the graph node of [`AnyInProcessClient::bind`], or
 /// one a rebinder built.
+#[derive(OpaqueDebug)]
 pub struct InProcessNode(Box<dyn NodeOps>);
 
 impl InProcessNode {
@@ -99,6 +102,7 @@ impl InProcessNode {
 /// The move of a plugin's Processor to a node a rebinder built: see
 /// [`Pending::commit`](crate::Pending::commit). Dropping it changes nothing.
 #[must_use = "a node renders nothing until its move is committed"]
+#[derive(OpaqueDebug)]
 pub struct Commit(Box<dyn FnOnce(MainThreadMarker) + Send>);
 
 impl Commit {
@@ -115,14 +119,9 @@ impl Commit {
     }
 }
 
-impl std::fmt::Debug for Commit {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Commit").finish_non_exhaustive()
-    }
-}
-
 /// What [`InProcessRebinder::prepare`] built: the node, its controls and the
 /// commit.
+#[derive(OpaqueDebug)]
 pub struct InProcessRebuilt {
     /// The node over the plugin's new ports.
     pub node: InProcessNode,
@@ -163,6 +162,7 @@ where
 }
 
 /// An in-process plugin's [`Rebinder`], whatever its format.
+#[derive(OpaqueDebug)]
 pub struct InProcessRebinder(Box<dyn RebinderOps>);
 
 impl InProcessRebinder {
@@ -187,20 +187,3 @@ impl InProcessRebinder {
         self.0.prepare()
     }
 }
-
-macro_rules! opaque_debug {
-    ($($name:ident),+) => {$(
-        impl std::fmt::Debug for $name {
-            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-                f.debug_struct(stringify!($name)).finish_non_exhaustive()
-            }
-        }
-    )+};
-}
-
-opaque_debug!(
-    AnyInProcessClient,
-    InProcessNode,
-    InProcessRebinder,
-    InProcessRebuilt
-);

@@ -236,6 +236,7 @@ const ONLY: &[(&str, &[&str])] = &[
         "tutti-plugin-host",
         &[
             "tutti-plugin-types",
+            "tutti-derive",
             "tutti-plugin-ipc",
             "tutti-buffers",
             "tutti-graph",

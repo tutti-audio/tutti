@@ -87,10 +87,11 @@
     reason = "the set's locks are loom's under loom, so the models see them; the tick and the control side take them, a ring never does"
 )]
 
-#[cfg(not(loom))]
 use std::io;
 use std::sync::PoisonError;
 use std::task::{Context, Poll, Waker};
+#[cfg(not(loom))]
+use tutti_derive::OpaqueDebug;
 
 use crate::sync::{Arc, AtomicBool, Mutex, MutexGuard, Ordering, fence};
 
@@ -264,7 +265,7 @@ impl Bells {
 ///
 /// It does not keep the set running: once the [`Bells`] is dropped, a bell it
 /// makes is never woken, and a future waiting on its listener stays pending.
-#[derive(Clone)]
+#[derive(Clone, OpaqueDebug)]
 pub struct BellsHandle {
     shared: Arc<Shared>,
 }
@@ -297,12 +298,6 @@ impl BellsHandle {
     }
 }
 
-impl std::fmt::Debug for BellsHandle {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("BellsHandle").finish_non_exhaustive()
-    }
-}
-
 impl Drop for Bells {
     fn drop(&mut self) {
         self.shared.shut.store(true, Ordering::Release);
@@ -328,6 +323,7 @@ impl std::fmt::Debug for Bells {
 /// is on the control side, never on the audio thread (a debug build panics
 /// otherwise).
 #[must_use]
+#[derive(OpaqueDebug)]
 pub struct Bell {
     _control: ControlDrop<Bell>,
     state: Arc<State>,
@@ -361,15 +357,10 @@ impl Clone for Bell {
     }
 }
 
-impl std::fmt::Debug for Bell {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Bell").finish_non_exhaustive()
-    }
-}
-
 /// The wait side of a bell, held by the control-side future. Made by
 /// [`Bells::bell`]; not `Clone`, so one future waits on a bell.
 #[must_use]
+#[derive(OpaqueDebug)]
 pub struct Listener {
     state: Arc<State>,
 }
@@ -437,12 +428,6 @@ impl Listener {
     }
 }
 
-impl std::fmt::Debug for Listener {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Listener").finish_non_exhaustive()
-    }
-}
-
 /// The loom model's way in: a set with no tick task, and the tick's body one
 /// step at a time.
 #[cfg(loom)]
@@ -472,6 +457,7 @@ impl Bells {
 
 /// The tick task's body, stepped by a loom model.
 #[cfg(loom)]
+#[cfg_attr(loom, derive(OpaqueDebug))]
 pub struct Ticker {
     shared: Arc<Shared>,
     parker: Parker,
@@ -483,13 +469,6 @@ impl Ticker {
     /// shut, then one pass. `false` once shut.
     pub fn tick_once(&mut self) -> bool {
         self.shared.tick_once(&mut self.parker)
-    }
-}
-
-#[cfg(loom)]
-impl std::fmt::Debug for Ticker {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Ticker").finish_non_exhaustive()
     }
 }
 

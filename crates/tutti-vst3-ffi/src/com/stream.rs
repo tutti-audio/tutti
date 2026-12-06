@@ -3,6 +3,7 @@
 use crate::guard::Out;
 use std::ffi::c_void;
 use std::io::{Cursor, Read, Seek, SeekFrom, Write};
+use tutti_derive::OpaqueDebug;
 use tutti_plugin_types::MAX_STATE_BYTES;
 use tutti_rt::PanicTally;
 
@@ -26,6 +27,7 @@ const MAX_STREAM_BYTES: u64 = MAX_STATE_BYTES as u64;
 /// [`ComWrapper`] is the owned reference (it holds the object's initial +1
 /// refcount) and can be converted to a raw `FUnknown`-compatible pointer
 /// via `ComWrapper::as_com_ref`.
+#[derive(OpaqueDebug)]
 pub(crate) struct BStream {
     cursor: Mutex<Cursor<Vec<u8>>>,
     /// Contains a panic in a method the plugin calls.
@@ -169,8 +171,6 @@ impl IBStreamTrait for BStream {
         })
     }
 }
-
-opaque_debug!(BStream);
 
 #[cfg(test)]
 mod tests {

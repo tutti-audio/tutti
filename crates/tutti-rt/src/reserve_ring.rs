@@ -54,6 +54,7 @@
 //! code.
 
 use std::sync::Arc;
+use tutti_derive::OpaqueDebug;
 
 use tutti_units::Losses;
 
@@ -194,18 +195,13 @@ pub fn reserve_ring<T: Copy + Send, L: AtomicWord>(
 }
 
 /// The sending end of a [`reserve_ring()`]: one thread, never cloned.
+#[derive(OpaqueDebug)]
 pub struct ReserveWriter<T, L> {
     shared: Arc<Shared>,
     writer: RingWriter<Entry<T>>,
     reserve: usize,
     lost: CounterWriter<Losses>,
     _level: std::marker::PhantomData<fn(L)>,
-}
-
-impl<T, L> std::fmt::Debug for ReserveWriter<T, L> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("ReserveWriter").finish_non_exhaustive()
-    }
 }
 
 impl<T: Copy + Send, L: AtomicWord> ReserveWriter<T, L> {
@@ -269,6 +265,7 @@ impl<T: Copy + Send, L: AtomicWord> ReserveWriter<T, L> {
 }
 
 /// The draining end of a [`reserve_ring()`]: one thread, never cloned.
+#[derive(OpaqueDebug)]
 pub struct ReserveReader<T, L> {
     shared: Arc<Shared>,
     reader: RingReader<Entry<T>>,
@@ -279,12 +276,6 @@ pub struct ReserveReader<T, L> {
     due_repairs: Box<[bool]>,
     due_parked: Box<[bool]>,
     _level: std::marker::PhantomData<fn() -> L>,
-}
-
-impl<T, L> std::fmt::Debug for ReserveReader<T, L> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("ReserveReader").finish_non_exhaustive()
-    }
 }
 
 impl<T: Copy + Send, L: AtomicWord> ReserveReader<T, L> {

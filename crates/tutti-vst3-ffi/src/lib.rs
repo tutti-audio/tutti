@@ -79,9 +79,6 @@
     )
 )]
 
-#[macro_use]
-mod macros;
-
 mod audio;
 mod bus_buffers;
 mod com;

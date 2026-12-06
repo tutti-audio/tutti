@@ -59,6 +59,7 @@
 //! The model in `tests/handoff_loom.rs` runs this code.
 
 use std::mem::MaybeUninit;
+use tutti_derive::OpaqueDebug;
 
 use crate::ControlDrop;
 
@@ -251,6 +252,7 @@ impl<T> Handback<T> {
 
 /// The control end of a [`handoff`]: lends the value, recalls it and takes it
 /// back.
+#[derive(OpaqueDebug)]
 pub struct Handoff<T> {
     shared: Arc<Shared<T>>,
 }
@@ -431,12 +433,6 @@ impl<T> Drop for Rt<T> {
         }
         // `Release`: publishes the orphan to the control end's `Acquire` load.
         self.shared.state.fetch_or(marks, Ordering::Release);
-    }
-}
-
-impl<T> std::fmt::Debug for Handoff<T> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Handoff").finish_non_exhaustive()
     }
 }
 
