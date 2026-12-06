@@ -26,7 +26,7 @@ use std::sync::Arc;
 
 use tutti_au_ffi::{ParamEvent, RenderNotification, RenderPhase, RenderUnit, ScheduleAddress};
 use tutti_plugin_types::{ParameterQueue, Samples, Window};
-use tutti_rt::AudioThreadCell;
+use tutti_rt::{AudioThreadCell, CappedVec};
 
 use crate::ranges::ParamBounds;
 #[cfg(test)]
@@ -42,34 +42,34 @@ const RUN_ROOM: usize = 256;
 /// One block's staged automation.
 pub(crate) struct Stage {
     /// Every staged event, queue after queue.
-    events: Vec<ParamEvent>,
+    events: CappedVec<ParamEvent>,
     /// `(parameter, end)`: the parameter whose events are `events[start..end]`,
     /// where `start` is the previous run's end.
-    runs: Vec<(u32, usize)>,
+    runs: CappedVec<(u32, usize)>,
     /// The value each staged parameter ends the block on, in plain units, for
     /// the listener notification after the render. Not cleared by the notify.
-    ends: Vec<(u32, f32)>,
+    ends: CappedVec<(u32, f32)>,
     /// The window the next render covers, set by [`arm`](Self::arm) and taken by
     /// the notify: a render the processor did not arm schedules nothing.
     window: Option<Window>,
     /// One run's events as the armed window sees them, rebased to its start.
-    /// Reserved for the longest run the stage holds.
-    scheduled: Vec<ParamEvent>,
+    /// Capped at the room for the longest run the stage holds.
+    scheduled: CappedVec<ParamEvent>,
 }
 
 /// The stage both halves of a render share.
 pub(crate) type SharedStage = Arc<AudioThreadCell<Stage>>;
 
 impl Stage {
-    /// A stage with its whole room reserved. Allocates: build it off the audio
-    /// thread.
+    /// A stage with its whole room reserved, each collection capped at it.
+    /// Allocates: build it off the audio thread.
     pub(crate) fn shared() -> SharedStage {
         Arc::new(AudioThreadCell::new(Self {
-            events: Vec::with_capacity(EVENT_ROOM),
-            runs: Vec::with_capacity(RUN_ROOM),
-            ends: Vec::with_capacity(RUN_ROOM),
+            events: CappedVec::with_capacity(EVENT_ROOM),
+            runs: CappedVec::with_capacity(RUN_ROOM),
+            ends: CappedVec::with_capacity(RUN_ROOM),
             window: None,
-            scheduled: Vec::with_capacity(EVENT_ROOM),
+            scheduled: CappedVec::with_capacity(EVENT_ROOM),
         }))
     }
 
@@ -87,6 +87,12 @@ impl Stage {
         self.window = Some(window);
     }
 
+    /// Forgets the armed window, for a render that failed before its notify
+    /// took it.
+    pub(crate) fn disarm(&mut self) {
+        self.window = None;
+    }
+
     /// Stages `queue` for parameter `id`, in plain units: a ramped event for
     /// each segment between two points at different offsets, and an immediate
     /// event for a lone point and for the value a step lands on. `false` when
@@ -97,7 +103,7 @@ impl Stage {
         if points == 0 {
             return true;
         }
-        if self.runs.len() == RUN_ROOM || self.events.len() + points > EVENT_ROOM {
+        if self.runs.is_full() || self.events.remaining() < points {
             return false;
         }
         let points = &queue.points[..];
@@ -368,6 +374,23 @@ mod tests {
             ]
         );
         assert!(drained_in(&mut stage, window(32, 16)).is_empty());
+    }
+
+    /// A render that fails before its notify runs leaves a window armed: after
+    /// [`Stage::disarm`] the stage offers nothing to the next render.
+    #[test]
+    fn a_disarmed_stage_schedules_nothing() {
+        let stage = Stage::shared();
+        let mut stage = stage.borrow_mut();
+        let bounds = ParamBounds { min: 0.0, max: 1.0 };
+        assert!(stage.stage(&queue(1, &[(4, 0.5)]), bounds));
+        stage.arm(window(0, 16));
+        assert_eq!(stage.pending(), 1);
+        stage.disarm();
+        assert_eq!(stage.pending(), 0);
+        let mut offered = Vec::new();
+        stage.drain(|id, events| offered.push((id, events.to_vec())));
+        assert!(offered.is_empty());
     }
 
     /// Two points at one offset are a step: the later value lands there as an

@@ -17,7 +17,7 @@ use tutti_au_ffi::{
     TransportState, Unit, Wire,
 };
 use tutti_buffers::{Float, InputOutput};
-use tutti_graph::{Offset, UmpAt};
+use tutti_graph::UmpAt;
 use tutti_plugin_types::{
     MIDI_STACK_CAPACITY, ParamWriteError, Pieces, PlayheadWatch, PluginError, PluginIo,
     PluginResult, ProcessContext, ProcessOutput, Processor, Samples, TransportInfo, Window,
@@ -282,19 +282,33 @@ struct MidiDelivery {
     /// SysEx messages completed with `sysex_done` already full: dropped whole,
     /// never sent.
     sysex_refused: u64,
-    /// Messages of a block at or past its last frame, which no stretch holds:
-    /// never sent, counted once per block.
-    past_end: u64,
+    /// Messages the unit would have been sent that no render of their block
+    /// reached (at or past its last frame, or after a failed render): never
+    /// sent, counted once.
+    unsent: u64,
     groups_dropped: u64,
     unsendable_dropped: u64,
     /// Calls the unit answered with a status (`MusicDeviceMIDIEvent`,
     /// `MusicDeviceMIDIEventList`, `MusicDeviceSysEx`): one per call, since
     /// activation.
     calls_refused: u64,
-    /// What `groups_dropped`, `unsendable_dropped`, `calls_refused`, `past_end` and the
+    /// What `groups_dropped`, `unsendable_dropped`, `calls_refused`, `unsent` and the
     /// SysEx drops had added up to as of the last block: a block reports what
     /// it added.
     told: u64,
+}
+
+/// Whether a packet has a Group and a musical meaning: System, channel voice,
+/// SysEx7 and Data 128. Utility, Flex and Stream are not sent.
+fn is_music(ev: &Ump) -> bool {
+    matches!(
+        ev.message_type(),
+        MessageType::System
+            | MessageType::Midi1ChannelVoice
+            | MessageType::Sysex7
+            | MessageType::Midi2ChannelVoice
+            | MessageType::Data128
+    )
 }
 
 /// Stages `events` (each a frame offset and its packet) into `list` and hands it
@@ -308,16 +322,7 @@ fn stage_ump(
 ) {
     list.clear();
     for (offset, ev) in events {
-        // Types with a Group and a musical meaning: System, channel voice,
-        // SysEx7 and Data 128. Utility, Flex and Stream are not sent.
-        if !matches!(
-            ev.message_type(),
-            MessageType::System
-                | MessageType::Midi1ChannelVoice
-                | MessageType::Sysex7
-                | MessageType::Midi2ChannelVoice
-                | MessageType::Data128
-        ) {
+        if !is_music(&ev) {
             continue;
         }
         let wire = Wire::of_message_type(ev.message_type());
@@ -351,7 +356,7 @@ impl MidiDelivery {
             sysex_done: RtVec::boxed(),
             sysex_sent: 0,
             sysex_refused: 0,
-            past_end: 0,
+            unsent: 0,
             groups_dropped: 0,
             unsendable_dropped: 0,
             calls_refused: 0,
@@ -583,28 +588,29 @@ impl AuProcessor {
         }
     }
 
-    /// Counts the messages of a block of `frames` frames that no stretch holds,
-    /// once per block: the events at or past its end that would be sent (every
-    /// one for a unit that takes UMP, the channel voice messages on the legacy
-    /// path) and the SysEx messages that complete there. They are never sent.
-    fn count_past_end(&mut self, events: &[UmpAt], frames: usize) {
+    /// Counts, once, the messages of `events` whose frame is in `span`, and the
+    /// SysEx messages not yet sent that complete there, which the unit would
+    /// have been sent and no render will reach: every music packet for a unit
+    /// that takes UMP, the channel voice messages on the legacy path.
+    fn count_unsent(&mut self, events: &[UmpAt], span: std::ops::Range<usize>) {
         use tutti_ump::Message;
 
-        let umped = self.midi.wire == Some(Wire::Midi2);
-        let sysex = self
-            .midi
-            .sysex_done
-            .as_slice()
+        let sent_kind = |ev: &Ump| {
+            if self.midi.wire == Some(Wire::Midi2) {
+                is_music(ev)
+            } else {
+                matches!(ev.decode(), Ok(Message::Midi1(..) | Message::Midi2(..)))
+            }
+        };
+        let sysex = self.midi.sysex_done.as_slice()[self.midi.sysex_sent..]
             .iter()
-            .filter(|&&(frame, _)| frame >= frames)
+            .filter(|&&(frame, _)| span.contains(&frame))
             .count();
-        let sent_kind =
-            |ev: &Ump| umped || matches!(ev.decode(), Ok(Message::Midi1(..) | Message::Midi2(..)));
         let channel = events
             .iter()
-            .filter(|(at, ev)| at.index() >= frames && sent_kind(ev))
+            .filter(|(at, ev)| span.contains(&at.index()) && sent_kind(ev))
             .count();
-        self.midi.past_end += (sysex + channel) as u64;
+        self.midi.unsent += (sysex + channel) as u64;
     }
 
     /// The end of the stretch that starts at frame `from` and may run to `end`:
@@ -853,12 +859,11 @@ impl AuProcessor {
         let start = window.start.get();
         let end = start + window.len.get();
         let mut next = start;
-        while next < end {
+        // A window with no frames is still rendered once.
+        loop {
             let cut = self.next_cut(next, end);
             if let Some(transport) = transport {
-                // The first stretch's offset is zero, which is the piece's
-                // snapshot itself.
-                let at = transport.advanced(Samples::new(next - start));
+                let at = stretch_transport(transport, start, next);
                 self.publish_transport(&at, cut - next);
             }
             let part = Window {
@@ -869,8 +874,10 @@ impl AuProcessor {
             self.stage.borrow_mut().arm(part);
             self.render_window(io, part)?;
             next = cut;
+            if next >= end {
+                return Ok(());
+            }
         }
-        Ok(())
     }
 
     /// One block, with the buffers, the context and the output taken apart.
@@ -887,8 +894,15 @@ impl AuProcessor {
     ) -> PluginResult<()> {
         // The whole block is checked once, before anything is published, sent or
         // armed: a block cut into stretches that each fit is still refused.
-        self.check_block(u32::try_from(buffer.frames().get()).unwrap_or(u32::MAX))
-            .map_err(|e| PluginError::Block(block_reason(&e)))?;
+        if let Err(e) = self.check_block(u32::try_from(buffer.frames().get()).unwrap_or(u32::MAX)) {
+            // Nothing is staged or sent: every queue and message the block
+            // carried is counted refused.
+            out.count_params_refused(ctx.param_changes.map_or(0, |changes| changes.queues.len()));
+            if self.receives_midi {
+                out.count_input_refused(ctx.midi_events.len());
+            }
+            return Err(PluginError::Block(block_reason(&e)));
+        }
         // Automation arrives normalized `0..=1`, but the AU takes NATIVE PLAIN
         // UNITS. Writing the normalized value straight through set Apple
         // AUDelay's Lowpass Cutoff (declared `[10, 22050]` Hz) to 1 Hz at full
@@ -951,10 +965,11 @@ impl AuProcessor {
             &[]
         };
         self.assemble_sysex(midi);
-        self.count_past_end(midi, buffer.frames().get());
+        let frames = buffer.frames().get();
+        self.count_unsent(midi, frames..usize::MAX);
         let mut events = midi;
         let rendered = match ctx.transport {
-            Some(head) => {
+            Some(head) if frames > 0 => {
                 let mut rendered = Ok(());
                 for piece in Pieces::new(buffer.frames(), head, ctx.transport_changes) {
                     rendered = self.render_piece(
@@ -969,22 +984,31 @@ impl AuProcessor {
                 }
                 rendered
             }
-            None => {
-                self.withdraw_transport();
+            // No transport withdraws the last one; an empty block is rendered once.
+            transport => {
+                if transport.is_none() {
+                    self.withdraw_transport();
+                }
                 let window = Window {
                     start: Samples::ZERO,
                     len: buffer.frames(),
                 };
-                self.render_piece(&mut *buffer, window, None, &mut events)
+                self.render_piece(&mut *buffer, window, transport, &mut events)
             }
         };
+        if rendered.is_err() {
+            // The stretches after the failed one are never rendered: what they
+            // would have been sent is counted, and no window stays armed.
+            self.count_unsent(events, 0..frames);
+            self.stage.borrow_mut().disarm();
+        }
         // What the host dropped or the unit refused of the input since the last
         // block (a Group the legacy path cannot send, a message MIDI 1.0 has no
         // form for, a SysEx dropped whole, a call answered with a status).
         let lost = self.midi.groups_dropped
             + self.midi.unsendable_dropped
             + self.midi.calls_refused
-            + self.midi.past_end
+            + self.midi.unsent
             + self.sysex_dropped();
         out.count_input_refused(
             usize::try_from(lost.saturating_sub(self.midi.told)).unwrap_or(usize::MAX),
@@ -1027,6 +1051,13 @@ impl AuProcessor {
         }
         rendered.map_err(|e| PluginError::Block(block_reason(&e)))
     }
+}
+
+/// The transport a stretch starting at block frame `stretch` is told, within a
+/// piece that starts at `piece` and holds `transport` there: the piece's own for
+/// its first stretch, advanced to the stretch's first frame for a later one.
+fn stretch_transport(transport: &TransportInfo, piece: usize, stretch: usize) -> TransportInfo {
+    transport.advanced(Samples::new(stretch - piece))
 }
 
 /// Why a block failed, as a constant: the audio thread builds this for every
@@ -1230,19 +1261,8 @@ mod tests {
         ctx: &ProcessContext<'_>,
         frames: usize,
     ) -> ProcessOutput {
-        let input = [vec![0.0f32; frames], vec![0.0f32; frames]];
-        let mut output = [vec![0.0f32; frames], vec![0.0f32; frames]];
-        let [left, right] = &mut output;
-        let inputs = [input[0].as_slice(), input[1].as_slice()];
-        let mut outputs = [left.as_mut_slice(), right.as_mut_slice()];
-        let mut buffer = InputOutput::new(
-            Samples::new(frames),
-            Planes::new(&inputs).expect("two planes"),
-            PlanesMut::new(&mut outputs).expect("two planes"),
-        )
-        .expect("equal lengths");
-        let mut out = ProcessOutput::default();
-        processor.render(&mut buffer, ctx, &mut out).unwrap();
+        let (rendered, out) = try_render_silence(processor, ctx, frames);
+        rendered.unwrap();
         out
     }
 
@@ -1370,30 +1390,117 @@ mod tests {
         assert_eq!(out.input_refused(), 0, "counted in its own block only");
     }
 
-    /// **Each stretch of a cut block is told the transport advanced to its first
-    /// frame**: a SysEx completing at
-    /// frame 16 of a 64 frame block at 120 BPM and 48 kHz (24 000 frames a beat)
-    /// leaves the second stretch published at beat 4 plus 16 frames, not the
-    /// block's, and the unit was sent the message as that stretch began.
+    /// **A cut block's first stretch is told the piece's own transport and each
+    /// later one the transport advanced to its first frame**: a SysEx completing
+    /// at frame 16 of a piece that starts at frame 32, at 120 BPM and 48 kHz
+    /// (24 000 frames a beat), leaves the first stretch at beat 4 and the stretch
+    /// from frame 48 at beat 4 plus 16 frames.
     #[test]
-    fn the_stretch_after_a_cut_is_told_its_advanced_transport() {
+    fn a_later_stretch_is_told_the_piece_transport_advanced_to_its_frame() {
         use tutti_units::{Beat, Bpm};
-        let (mut processor, _controller) = delay();
-        assert_unit_refuses_sysex(&processor);
-        processor.receives_midi = true;
-        let events = [sysex_at(16)];
-        let transport = TransportInfo::new(SampleRate::SR_48K)
+        let piece = TransportInfo::new(SampleRate::SR_48K)
             .tempo(Bpm::of(120.0))
             .playing(true)
             .beat(Beat::new(4.0));
-        let ctx = ProcessContext::new().midi(&events).transport(&transport);
 
-        let out = render_silence(&mut processor, &ctx, 64);
+        assert_eq!(
+            stretch_transport(&piece, 32, 32).position.beat,
+            Beat::new(4.0)
+        );
+        let later = stretch_transport(&piece, 32, 48).position.beat;
+        assert!((later.get() - (4.0 + 16.0 / 24_000.0)).abs() < 1e-12);
+    }
 
-        let state = processor.transport.as_ref().expect("host callbacks");
-        let expected = 4.0 + 16.0 / 24_000.0;
-        assert!((state.beat().get() - expected).abs() < 1e-9);
-        assert_eq!(out.input_refused(), 1, "the unit was sent the message once");
+    /// Renders `frames` frames of silence through `processor` as a stereo block
+    /// and returns the block's result and what it reported.
+    fn try_render_silence(
+        processor: &mut AuProcessor,
+        ctx: &ProcessContext<'_>,
+        frames: usize,
+    ) -> (PluginResult<()>, ProcessOutput) {
+        let input = [vec![0.0f32; frames], vec![0.0f32; frames]];
+        let mut output = [vec![0.0f32; frames], vec![0.0f32; frames]];
+        let [left, right] = &mut output;
+        let inputs = [input[0].as_slice(), input[1].as_slice()];
+        let mut outputs = [left.as_mut_slice(), right.as_mut_slice()];
+        let mut buffer = InputOutput::new(
+            Samples::new(frames),
+            Planes::new(&inputs).expect("two planes"),
+            PlanesMut::new(&mut outputs).expect("two planes"),
+        )
+        .expect("equal lengths");
+        let mut out = ProcessOutput::default();
+        let rendered = processor.render(&mut buffer, ctx, &mut out);
+        (rendered, out)
+    }
+
+    /// **A block longer than the block size is refused whole and counts what it
+    /// carried**: 1 024 frames against a 512 frame activation, with two parameter
+    /// queues and three MIDI events, is an error, two refused parameter writes
+    /// and three refused inputs, and nothing is staged or sent.
+    #[test]
+    fn an_oversize_block_counts_the_queues_and_events_it_did_not_stage() {
+        let (mut processor, _controller) = delay();
+        processor.receives_midi = true;
+        let mut changes = ParameterChanges::reserved(2, 4);
+        assert!(changes.add_change(ParamId::new(0), at_frame(3), unit_value(0.5)));
+        assert!(changes.add_change(ParamId::new(1), at_frame(5), unit_value(0.5)));
+        let events = [note_at(0), note_at(10), sysex_at(20)];
+        let ctx = ProcessContext::new().params(&changes).midi(&events);
+
+        let (rendered, out) = try_render_silence(&mut processor, &ctx, 1_024);
+
+        assert!(rendered.is_err());
+        assert_eq!(out.params_refused(), 2);
+        assert_eq!(out.input_refused(), 3);
+        assert!(processor.stage.borrow().ends().is_empty());
+        assert_eq!(processor.midi.calls_refused, 0, "nothing was sent");
+    }
+
+    /// **A render that fails counts what the later stretches were never sent and
+    /// disarms the stage**: with the unit uninitialized the first stretch of a
+    /// block cut at a SysEx completing at frame 16 fails, so that message and
+    /// the note at frame 40 are refused inputs, none was sent, and the window the
+    /// failed render was armed with does not stay armed.
+    #[test]
+    fn a_failed_render_counts_the_unsent_events_and_disarms_the_stage() {
+        let (mut processor, _controller) = delay();
+        processor.receives_midi = true;
+        let mut changes = ParameterChanges::reserved(1, 2);
+        assert!(changes.add_change(ParamId::new(0), at_frame(3), unit_value(0.5)));
+        let events = [sysex_at(16), note_at(40)];
+        let ctx = ProcessContext::new().params(&changes).midi(&events);
+        processor
+            .unit
+            .uninitialize()
+            .expect("AUDelay uninitializes");
+
+        let (rendered, out) = try_render_silence(&mut processor, &ctx, 64);
+
+        assert!(rendered.is_err());
+        assert_eq!(out.input_refused(), 2);
+        assert_eq!(processor.midi.calls_refused, 0, "none was sent");
+        assert_eq!(
+            processor.stage.borrow().pending(),
+            0,
+            "no window stays armed"
+        );
+    }
+
+    /// **Past the block's end only what the unit would have been sent is
+    /// counted**: for a unit that takes UMP a Utility and a UMP Stream packet
+    /// at or past the end are not music and are not counted, the note beside
+    /// them is.
+    #[test]
+    fn events_the_unit_would_not_be_sent_are_not_counted_past_the_end() {
+        let (mut processor, _controller) = delay();
+        processor.midi.wire = Some(Wire::Midi2);
+        let jr_clock = (at_frame(64), tutti_ump::Ump([0x0010_0000, 0, 0, 0]));
+        let stream = (at_frame(70), tutti_ump::Ump([0xF000_0000, 0, 0, 0]));
+
+        processor.count_unsent(&[jr_clock, stream, note_at(80)], 64..usize::MAX);
+
+        assert_eq!(processor.midi.unsent, 1);
     }
 }
 

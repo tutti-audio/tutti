@@ -175,9 +175,11 @@ pub fn events_after_a_transport_change_keep_their_frames<F: Format>() {
     assert_eq!(notes, [ON as u32 - rebase], "the note on's offset");
     let sent: Vec<(u32, f64)> = t.of(Kind::Param).map(|e| (e.offset, e.value)).collect();
     match F::PARAM_TIMING {
-        ParamTiming::SampleAccurate => assert_eq!(sent, [(POINT as u32 - rebase, 0.75)]),
+        // A lone point is a point at its offset, a ramp's lone point included.
+        ParamTiming::SampleAccurate | ParamTiming::Ramped => {
+            assert_eq!(sent, [(POINT as u32 - rebase, 0.75)]);
+        }
         // One value per parameter, at the block's head.
         ParamTiming::BlockHead => assert_eq!(sent, [(0, 0.75)]),
-        ParamTiming::Ramped => assert!(sent.is_empty(), "a single point arrives as a ramp"),
     }
 }
