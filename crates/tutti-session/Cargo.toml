@@ -37,6 +37,8 @@ tutti-engine = { version = "0.0.1", path = "../tutti-engine" }
 tutti-platform = { version = "0.0.1", path = "../tutti-platform" }
 # `Publisher` for the tests that publish.
 tutti-rt = { version = "0.0.1", path = "../tutti-rt" }
+# `#[derive(OpaqueDebug)]`.
+tutti-derive = { version = "0.0.1", path = "../tutti-derive" }
 tutti-nodes = { version = "0.0.1", path = "../tutti-nodes", default-features = false }
 thiserror = { workspace = true, features = ["std"] }
 # `oneshot`: the reply of a file load, an out-of-process plugin load, and a MIDI-CI peer request;

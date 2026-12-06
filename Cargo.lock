@@ -3508,6 +3508,7 @@ dependencies = [
  "tutti-clap-test-plugin",
  "tutti-codec",
  "tutti-cpal",
+ "tutti-derive",
  "tutti-dsp",
  "tutti-engine",
  "tutti-export",

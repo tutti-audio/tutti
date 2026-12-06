@@ -10,6 +10,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::{Arc, Weak};
 
+use tutti_derive::OpaqueDebug;
 use tutti_rt::Mutex;
 
 use super::batch::{Batch, Failure, Stageable};
@@ -145,6 +146,7 @@ where
 pub(super) type Erased = Arc<dyn Any + Send + Sync>;
 
 /// One target's base moved: before and after, erased.
+#[derive(OpaqueDebug)]
 pub struct StoredChange {
     id: TargetId,
     base: Erased,
@@ -178,6 +180,7 @@ impl StoredChange {
 }
 
 /// What a batch changed: the targets whose base moved.
+#[derive(OpaqueDebug)]
 pub(crate) struct Stored {
     landings: Vec<StoredChange>,
     by: ChangedBy,
@@ -211,6 +214,7 @@ pub(super) enum Grouping {
 
 /// What a watcher keeps of a target since it last read: the newest value, and
 /// the base the first change since then started from.
+#[derive(OpaqueDebug)]
 pub struct Record {
     by: ChangedBy,
     value: Erased,
@@ -226,17 +230,6 @@ struct Gestured {
 }
 
 type Drained = BTreeMap<TargetId, Record>;
-
-macro_rules! opaque_debug {
-    ($($name:ident),+) => {$(
-        impl fmt::Debug for $name {
-            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                f.debug_struct(stringify!($name)).finish_non_exhaustive()
-            }
-        }
-    )+};
-}
-opaque_debug!(StoredChange, Stored, Record);
 
 /// A watcher's side of the feed: what it watches, and the changes the feed has
 /// recorded for it since it last read.

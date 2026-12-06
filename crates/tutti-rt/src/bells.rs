@@ -87,10 +87,10 @@
     reason = "the set's locks are loom's under loom, so the models see them; the tick and the control side take them, a ring never does"
 )]
 
+#[cfg(not(loom))]
 use std::io;
 use std::sync::PoisonError;
 use std::task::{Context, Poll, Waker};
-#[cfg(not(loom))]
 use tutti_derive::OpaqueDebug;
 
 use crate::sync::{Arc, AtomicBool, Mutex, MutexGuard, Ordering, fence};
