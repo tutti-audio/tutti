@@ -4,7 +4,7 @@
 use std::time::Duration;
 
 use super::{AckStatus, StatusMessage};
-use crate::deadline::Deadline;
+use tutti_platform::Deadline;
 
 /// How long an Initiator waits on a peer's answer where the specification gives
 /// no limit: 3 seconds. A Profile Inquiry, Set Profile On or Off, or Details

@@ -16,42 +16,16 @@
 //! - **The main loop's bell** ([`Ties::bell`]) is the plugin's: it ends the
 //!   loop's wait when a plugin calls the host from a thread of its own.
 //!
-//! A wait that must end is bounded by a [`Patience`], a deadline that is a
-//! function of the `now` it is asked at.
+//! A wait that must end is bounded by a [`Deadline`].
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
-use tutti_platform::Instant;
+use tutti_platform::{Deadline, Instant};
 
 use tutti_rt::{Mutex, Parker, Tally, TallyWriter, Unparker, parker, tally};
 
 use crate::main_loop::Bell;
-
-/// How long a wait is given: a deadline, as a value of the clock it is asked
-/// at. It reads no clock, so its arithmetic is tested with made-up instants.
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct Patience {
-    until: Option<Instant>,
-}
-
-impl Patience {
-    /// A deadline `limit` after `now`; a limit that overflows the clock never
-    /// ends.
-    pub(crate) fn new(now: Instant, limit: Duration) -> Self {
-        Self {
-            until: now.checked_add(limit),
-        }
-    }
-
-    /// What is left at `now`, or `None` once the deadline is reached.
-    pub(crate) fn left(self, now: Instant) -> Option<Duration> {
-        match self.until {
-            Some(until) => until.checked_duration_since(now).filter(|d| !d.is_zero()),
-            None => Some(Duration::MAX),
-        }
-    }
-}
 
 /// The main thread's end of the render thread's progress: see the module docs.
 #[derive(Clone)]
@@ -82,13 +56,15 @@ impl Settle {
         self.progress.load(Ordering::Acquire)
     }
 
-    /// Waits until the count is past `seen`, or `patience` is out. It may
+    /// Waits until the count is past `seen`, or `deadline` has passed. It may
     /// return with the count unmoved (a spurious wake): the caller looks again
-    /// and asks `patience`.
-    pub(crate) fn wait_past(&self, seen: u64, patience: Patience) {
-        let Some(left) = patience.left(Instant::now()) else {
+    /// and asks `deadline`.
+    pub(crate) fn wait_past(&self, seen: u64, deadline: Deadline) {
+        let now = Instant::now();
+        if deadline.passed(now) {
             return;
-        };
+        }
+        let left = deadline.left(now).unwrap_or(Duration::MAX);
         self.parker
             .lock()
             .park_timeout(|| self.progress.load(Ordering::Acquire) != seen, left);
@@ -185,36 +161,6 @@ pub(crate) fn ties() -> std::io::Result<(Ties, RenderTies)> {
 mod tests {
     use super::*;
 
-    const LIMIT: Duration = Duration::from_millis(40);
-
-    /// **A patience is out exactly at its deadline**, whatever the clock read
-    /// in between.
-    #[test]
-    fn a_patience_is_out_at_its_deadline_and_not_before() {
-        let t0 = Instant::now();
-        let patience = Patience::new(t0, LIMIT);
-        assert_eq!(patience.left(t0), Some(LIMIT));
-        assert_eq!(
-            patience.left(t0 + LIMIT / 4),
-            Some(LIMIT - LIMIT / 4),
-            "the time left shrinks with the clock"
-        );
-        assert!(
-            patience
-                .left(t0 + LIMIT - Duration::from_nanos(1))
-                .is_some()
-        );
-        assert_eq!(patience.left(t0 + LIMIT), None);
-        assert_eq!(patience.left(t0 + LIMIT * 9), None, "late is still out");
-    }
-
-    /// A limit of zero is out at once: the wait that only looks.
-    #[test]
-    fn a_zero_patience_is_out_at_once() {
-        let t0 = Instant::now();
-        assert_eq!(Patience::new(t0, Duration::ZERO).left(t0), None);
-    }
-
     /// **A bump from another thread ends a wait on the count**, and a bump
     /// before the wait ends it at once: the wait's limit outlasts the test
     /// harness's, so a wait that never wakes fails.
@@ -227,7 +173,7 @@ mod tests {
             move || {
                 settle.wait_past(
                     seen,
-                    Patience::new(Instant::now(), Duration::from_secs(600)),
+                    Deadline::after(Instant::now(), Duration::from_secs(600)),
                 );
                 settle.seen()
             }
@@ -240,7 +186,7 @@ mod tests {
         render.notify.bump();
         ties.settle.wait_past(
             seen,
-            Patience::new(Instant::now(), Duration::from_secs(600)),
+            Deadline::after(Instant::now(), Duration::from_secs(600)),
         );
         assert!(ties.settle.seen() > seen);
     }

@@ -352,6 +352,7 @@ touched.
   reached only through `&mut` in a `Sync` owner is a `tutti_rt::Exclusive`, not a lock.
 - The one pseudo-random generator is `tutti_rt::SplitMix64`.
 - A panic's text is `tutti_platform::panic_message`, never a local downcast.
+- A timing rule (when a wait ends) is `tutti_platform::Deadline`: it takes the `now` and reads no clock.
 - A file tutti writes goes through `tutti_platform::Staged` (a temporary beside the
   target, committed by rename) to a `WriteTarget`; never `File::create` on the target.
 - A plugin call that can be lost answers its own typed `Lost`, never a default value or

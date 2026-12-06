@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use tutti_platform::Instant;
 
-use crate::deadline::Deadline;
+use tutti_platform::Deadline;
 
 /// The opening inquiry of an Initiator with one peer (Profile Inquiry, Process
 /// Inquiry Capabilities, Property Exchange Capabilities): not answered, waiting
@@ -86,7 +86,7 @@ impl<K, A> Handshake<K, A> {
 
     /// The wait ends without an answer when `now` is at its deadline; whether it did.
     pub(super) fn expire(&mut self, now: Instant) -> bool {
-        if matches!(self, Self::Asking { wait, .. } if wait.expired(now)) {
+        if matches!(self, Self::Asking { wait, .. } if wait.passed(now)) {
             *self = Self::Unanswered;
             true
         } else {

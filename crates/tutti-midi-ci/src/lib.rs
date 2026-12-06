@@ -43,7 +43,6 @@ use tutti_ump::{
 mod action;
 mod articulation;
 mod curve;
-mod deadline;
 mod default_cc;
 mod device;
 mod discovery;
@@ -76,7 +75,6 @@ pub use articulation::{
     CustomSounds, NotVariationCount, Sound, SoundSet, SubclassCounts, VariationCount,
 };
 pub use curve::{send_level, volume_gain};
-pub use deadline::Deadline;
 pub use default_cc::{CcFunction, CcPart, CcReset, CcValue, DefaultCcLevel, SuggestedCc};
 pub use device::{CiDevice, CiPeer, DISCOVERY_WINDOW};
 pub use discovery::{

@@ -73,7 +73,7 @@ use super::Initiator;
 use super::TimeoutWait;
 use super::handshake::Handshake;
 use super::link::Link;
-use crate::deadline::Deadline;
+use tutti_platform::Deadline;
 
 use tutti_ump::{MpeChannels, MpeOverlap, MpeZoneSet, MpeZoneSpan, U14, U28};
 
@@ -771,12 +771,12 @@ impl Initiator for ProfileInitiator {
     type Action = ProfileAction;
 
     fn deadline(&self) -> Option<Instant> {
-        Deadline::earliest(
-            self.inquiry
-                .wait()
-                .into_iter()
-                .chain(self.pending.iter().map(|pending| pending.wait)),
-        )
+        self.inquiry
+            .wait()
+            .into_iter()
+            .chain(self.pending.iter().map(|pending| pending.wait))
+            .fold(Deadline::never(), Deadline::sooner)
+            .instant()
     }
 
     fn on_message(&mut self, decoded: &Decoded, _now: Instant) -> Vec<ProfileAction> {
@@ -882,7 +882,7 @@ impl Initiator for ProfileInitiator {
         }
         let (expired, waiting): (Vec<_>, Vec<_>) = std::mem::take(&mut self.pending)
             .into_iter()
-            .partition(|pending| pending.wait.expired(now));
+            .partition(|pending| pending.wait.passed(now));
         self.pending = waiting;
         actions.extend(expired.into_iter().map(|pending| ProfileAction::Resolved {
             request: pending.request,

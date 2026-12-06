@@ -49,6 +49,8 @@
 //!   [`Staged`] opens the temporary beside a path that a write target writes
 //!   through, a [`StagedFile`] that syncs, closes and renames on `commit`, keeping the file in a [`StagedCommitError`] if that fails. The path implementations fail at `open` on
 //!   the web.
+//! - [`Deadline`] — when a wait's time is up, a rule over [`Instant`]s its caller
+//!   takes: it reads no clock.
 //! - [`with_no_denormals`] — runs a closure with subnormals flushed to zero and
 //!   restores the mode after, unwinding included.
 //!
@@ -92,6 +94,7 @@
 
 mod asset;
 mod clock;
+mod deadline;
 mod denormals;
 // A loom build leaves the executor out (see the manifest).
 #[cfg(not(loom))]
@@ -107,6 +110,7 @@ pub use asset::{
     WriteTarget,
 };
 pub use clock::{instant_of_monotonic_ns, monotonic_ns, monotonic_ns_of};
+pub use deadline::Deadline;
 pub use denormals::with_no_denormals;
 #[cfg(not(loom))]
 pub use executor::*;

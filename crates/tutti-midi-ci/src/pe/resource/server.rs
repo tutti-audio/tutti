@@ -3,7 +3,7 @@
 
 use std::borrow::Cow;
 
-use tutti_platform::Instant;
+use tutti_platform::{Deadline, Instant};
 
 use super::super::body::{BodyLimit, decode_body, encode_body};
 use super::super::capabilities::{PeCapabilities, PeCiMessage, SimultaneousRequests};
@@ -31,7 +31,6 @@ use super::request::{
 };
 use super::state::{Arrival, PeState, RefusedAt, StateDevice, StateId, StateVerdict};
 use super::store::{ResourceStore, StoreError};
-use crate::deadline;
 use crate::{CiHeader, CiMessage, Decoded, Destination, MaxSysexSize, Muid, TimeoutWait};
 
 /// The most resends of a chunk, whether for a NAK or for the lack of an ACK,
@@ -179,7 +178,7 @@ struct Outgoing {
     peer: Muid,
     id: PeRequestId,
     sub: SubscribeId,
-    wait: deadline::Deadline,
+    wait: Deadline,
 }
 
 /// What waits for a free Request ID of a peer: one item per Subscription, which
@@ -211,7 +210,7 @@ struct Stream {
     /// How many chunks have been sent: the last is the one waiting for its ACK.
     sent: usize,
     resends: u8,
-    wait: deadline::Deadline,
+    wait: Deadline,
 }
 
 /// An inquiry held while its Resource is busy.
@@ -477,7 +476,7 @@ impl ResourceResponder {
             .iter()
             .map(|o| o.wait)
             .chain(self.streams.iter().map(|s| s.wait))
-            .map(deadline::Deadline::deadline)
+            .filter_map(Deadline::instant)
             .chain(self.deferred.iter().map(|d| d.renew))
             .chain(self.reassembler.next_deadline())
             .min()
@@ -494,7 +493,7 @@ impl ResourceResponder {
         }
         let (live, expired): (Vec<_>, Vec<_>) = std::mem::take(&mut self.outgoing)
             .into_iter()
-            .partition(|o| !o.wait.expired(now));
+            .partition(|o| !o.wait.passed(now));
         self.outgoing = live;
         for o in expired {
             self.release(o.peer, o.id);
@@ -524,7 +523,7 @@ impl ResourceResponder {
     fn streams_timed_out(&mut self, now: Instant, out: &mut Vec<ResponderAction>) {
         let mut at = 0;
         while at < self.streams.len() {
-            if !self.streams[at].wait.expired(now) {
+            if !self.streams[at].wait.passed(now) {
                 at += 1;
                 continue;
             }
@@ -904,7 +903,7 @@ impl ResourceResponder {
                 chunks,
                 sent: 1,
                 resends: 0,
-                wait: deadline::Deadline::after(now, PE_TIMEOUT),
+                wait: Deadline::after(now, PE_TIMEOUT),
             });
             self.send_chunks(peer, kind, vec![first], out);
         } else {
@@ -1484,7 +1483,7 @@ impl ResourceResponder {
             peer,
             id,
             sub: sub.clone(),
-            wait: deadline::Deadline::after(now, PE_TIMEOUT),
+            wait: Deadline::after(now, PE_TIMEOUT),
         });
         self.send_chunks(peer, PeMessageKind::SUBSCRIPTION_INQUIRY, chunks, out);
     }

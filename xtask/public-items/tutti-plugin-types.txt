@@ -210,11 +210,6 @@ fn contract::check
 fn contract::positions
 fn control_role::effective_midi_map
 fn control_role::unshadowed_declared
-fn deadline::Deadline::after
-fn deadline::Deadline::left
-fn deadline::Deadline::never
-fn deadline::Deadline::passed
-fn deadline::Deadline::sooner
 fn descriptor::AuComponentType::code
 fn descriptor::AuComponentType::from_code
 fn descriptor::AuComponentType::role
@@ -694,7 +689,6 @@ struct channels::ChannelTable
 struct channels::PluginTooWide
 struct classification::Vst3SubCategories
 struct control_role::MidiAssignment
-struct deadline::Deadline
 struct descriptor::Described
 struct descriptor::PluginDescriptor
 struct driver::Hand

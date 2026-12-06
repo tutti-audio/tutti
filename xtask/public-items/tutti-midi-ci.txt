@@ -256,10 +256,6 @@ fn articulation::SubclassCounts::new
 fn articulation::SubclassCounts::set
 fn curve::send_level
 fn curve::volume_gain
-fn deadline::Deadline::after
-fn deadline::Deadline::deadline
-fn deadline::Deadline::expired
-fn deadline::Deadline::restart
 fn default_cc::DefaultCcLevel::enabled_on
 fn default_cc::DefaultCcLevel::profile
 fn default_cc::SuggestedCc::all
@@ -735,7 +731,6 @@ struct articulation::CustomSounds
 struct articulation::Sound
 struct articulation::SoundSet
 struct articulation::SubclassCounts
-struct deadline::Deadline
 struct default_cc::SuggestedCc
 struct device::CiDevice
 struct device::CiPeer
