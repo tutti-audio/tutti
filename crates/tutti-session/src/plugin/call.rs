@@ -1,7 +1,8 @@
 //! A question asked of a hosted plugin as a future: [`PluginCall`], the one
-//! future of every restore, preset and parameter question (and the part of
-//! [`SaveState`](crate::SaveState)): the hosting's [`Answer`], raced against the
-//! end of the plugin's node and, for a plugin in this process, a limit.
+//! future of every restore, preset and parameter question: the hosting's
+//! [`Answer`], raced against the end of the plugin's node and, for a plugin in
+//! this process, a limit. [`SaveState`](crate::SaveState) wraps one and adds the
+//! plugin's reference to its answer.
 
 use std::convert::Infallible;
 use std::future::Future;
@@ -16,8 +17,8 @@ use super::{Gate, HostedPlugin};
 use crate::PeerError;
 
 pub(crate) mod sealed {
-    /// Names the plugin errors that are a [`PluginCall`](super::PluginCall)'s: the
-    /// types of this workspace.
+    /// Implemented only for the plugin error types of `tutti-plugin-types` that a
+    /// [`PluginCall`](super::PluginCall) resolves from.
     pub trait Sealed {}
 }
 
