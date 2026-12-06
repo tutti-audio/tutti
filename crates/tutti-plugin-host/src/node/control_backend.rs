@@ -19,7 +19,7 @@
 //! into an [`Answer`] at the owner's next tick
 //! ([`MainWork`](tutti_plugin_types::MainWork); `Session::update` runs it
 //! every tick), and an advisory (the render mode, the automation mode) is
-//! queued as one job per ask ([`LatestAsk`]) and answers that it was accepted.
+//! queued as one job for a burst of asks ([`LatestAsk`]) and answers that it was accepted.
 
 use std::sync::Arc;
 use std::task::Poll;
@@ -356,20 +356,47 @@ pub(super) fn queue_inform(
     post: super::host_edits::EditPost,
     tell: Arc<dyn Fn(MainThreadMarker, &[(ParamId, Normalized)]) -> bool + Send + Sync>,
 ) {
+    queue_job(
+        work,
+        Arc::new(move |main, requeue| {
+            let told = post.take_inform();
+            if told.is_empty() {
+                return false;
+            }
+            if !tell(main, &told) {
+                post.give_back(told);
+            }
+            // Written since the take, or not told: another job is owed.
+            requeue && post.claim_job()
+        }),
+    );
+}
+
+/// One main-thread step of a job that owes more work: `requeue` says whether
+/// another job may follow this one, and the answer is whether one is owed (the
+/// step has claimed it).
+type JobStep = Arc<dyn Fn(MainThreadMarker, bool) -> bool + Send + Sync>;
+
+std::thread_local! {
+    /// This thread is inside [`MainWorkHandle::defer`] of [`queue_job`].
+    static DEFERRING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Queues `step` on the main thread, and again each time it answers that it is
+/// owed. A collector that is gone runs the job inside `defer` at once and can
+/// run no later one: that run is given `requeue == false`, so a step that stays
+/// busy ends instead of recursing, and its debt waits for the next ask.
+fn queue_job(work: MainWorkHandle, step: JobStep) {
     let again = work.clone();
+    let owed = Arc::clone(&step);
+    let was = DEFERRING.replace(true);
     work.defer(move |main| {
-        let told = post.take_inform();
-        if told.is_empty() {
-            return;
-        }
-        if !tell(main, &told) {
-            post.give_back(told);
-        }
-        // Written since the take, or not told: another job is owed.
-        if post.claim_job() {
-            queue_inform(again, post, tell);
+        let inline = DEFERRING.get();
+        if step(main, !inline) {
+            queue_job(again, owed);
         }
     });
+    DEFERRING.set(was);
 }
 
 impl ControlBackend {
@@ -1205,50 +1232,28 @@ impl<T: Copy + Send + 'static> LatestAsk<T> {
                 return;
             }
         }
-        AskJob {
-            ask: Arc::clone(this),
-            work: work.clone(),
-            tell,
-        }
-        .queue();
+        let ask = Arc::clone(this);
+        queue_job(
+            work.clone(),
+            Arc::new(move |main, requeue| {
+                let value = ask.state.lock().value.take();
+                let owed = value.filter(|&value| !tell(main, value));
+                let mut state = ask.state.lock();
+                if let Some(value) = owed {
+                    // A value asked since the take is newer and stays.
+                    state.value.get_or_insert(value);
+                }
+                let again = requeue && state.value.is_some();
+                state.queued = again;
+                again
+            }),
+        );
     }
 
     /// A value told on the main thread at once replaces any value still waiting
     /// for a job: the job must not tell the older one after it.
     fn supersede(&self) {
         self.state.lock().value = None;
-    }
-}
-
-/// The queued job of a [`LatestAsk`]: tells the newest value, then ends or
-/// queues itself again when the instance was busy or another value was asked
-/// meanwhile.
-struct AskJob<T: Copy + Send + 'static> {
-    ask: Arc<LatestAsk<T>>,
-    work: MainWorkHandle,
-    tell: Tell<T>,
-}
-
-impl<T: Copy + Send + 'static> AskJob<T> {
-    fn queue(self) {
-        let work = self.work.clone();
-        work.defer(move |main| self.run(main));
-    }
-
-    fn run(self, main: MainThreadMarker) {
-        let value = self.ask.state.lock().value.take();
-        let owed = value.filter(|&value| !(self.tell)(main, value));
-        let mut state = self.ask.state.lock();
-        if let Some(value) = owed {
-            // A value asked since the take is newer and stays.
-            state.value.get_or_insert(value);
-        }
-        if state.value.is_some() {
-            drop(state);
-            self.queue();
-        } else {
-            state.queued = false;
-        }
     }
 }
 
