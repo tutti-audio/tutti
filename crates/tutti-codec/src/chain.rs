@@ -19,8 +19,7 @@ use tutti_units::{Amplitude, Db, SampleRate, Samples};
 pub(crate) struct Stages<F: FftFloat> {
     dst: ChannelLayout,
     fold: Option<Fold<F>>,
-    /// The block converted to `F`, and then folded, interleaved.
-    converted: Vec<F>,
+    /// The block folded to the destination width in `F`, interleaved.
     folded: Vec<F>,
     converter: Option<Converter<F>>,
     staging: Vec<F>,
@@ -90,7 +89,6 @@ impl<F: FftFloat> Stages<F> {
         Ok(Self {
             dst: layout,
             fold: fold_between(source, &dst)?,
-            converted: Vec::new(),
             folded: Vec::new(),
             converter,
             staging: Vec::new(),
@@ -112,22 +110,12 @@ impl<F: FftFloat> Stages<F> {
             return self.resample(block, to);
         };
         let mut folded = std::mem::take(&mut self.folded);
-        self.converted.clear();
-        self.converted.resize(block.samples().len(), F::SILENCE);
-        let result = convert(
-            block,
-            InterleavedMut::new(&mut self.converted, block.layout())?,
-        )
-        .and_then(|()| {
-            folded.clear();
-            folded.resize(self.dst.interleaved_len(block.frames()), F::SILENCE);
-            fold.fold(
-                Interleaved::new(&self.converted, block.layout())?,
-                InterleavedMut::new(&mut folded, self.dst)?,
-            )
-        })
-        .map_err(EncodeError::from)
-        .and_then(|()| self.resample(Interleaved::new(&folded, self.dst)?, to));
+        folded.clear();
+        folded.resize(self.dst.interleaved_len(block.frames()), F::SILENCE);
+        let result = InterleavedMut::new(&mut folded, self.dst)
+            .and_then(|dst| fold.fold(block, dst))
+            .map_err(EncodeError::from)
+            .and_then(|()| self.resample(Interleaved::new(&folded, self.dst)?, to));
         self.folded = folded;
         result
     }

@@ -17,16 +17,7 @@ use std::time::Duration;
 
 use tutti_platform::Instant;
 
-#[cfg(feature = "capture")]
-use tutti_buffers::{Float, Sample};
 use tutti_engine::{BackendErrorKind, StreamFaults};
-
-/// What a native ([`Sample`]) device sample reads as in the graph's float.
-#[cfg(feature = "capture")]
-#[inline]
-pub(crate) fn from_native<S: Sample, F: Float>(sample: S) -> F {
-    sample.convert_to::<F>()
-}
 
 /// How a stream's faults read cpal's `err`: `DeviceNotAvailable` is the device
 /// gone; `DeviceChanged` and `RealtimeDenied` say the stream keeps playing;

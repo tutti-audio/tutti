@@ -503,6 +503,43 @@ fn a_destination_refuses_an_existing_path_unless_it_replaces() {
     assert!(std::fs::read(&path).unwrap().starts_with(b"RIFF"));
 }
 
+/// A streamed `i16` 5.1 block folded to a stereo float file converts the channels it reads by
+/// the rule in `Sample` (`16384` is 0.5, `-32768` is -1): `L + C*f32::MINUS_3_DB`, and
+/// `R + C*f32::MINUS_3_DB`.
+#[test]
+fn an_i16_surround_block_folds_to_a_stereo_file_by_the_conversion_rule() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("i16.wav");
+    let mut chain = Chain::<f32>::new(
+        &ToFile::new(
+            &path,
+            Encoding::new(float_wav()).channels(ChannelSet::default_for(ChannelLayout::STEREO)),
+        ),
+        &ChannelSet::default_for(ChannelLayout::from(6u8)),
+        SampleRate::SR_48K,
+        Some(Samples::new(1)),
+    )
+    .unwrap();
+    // L R C LFE Ls Rs
+    let frame = [16384i16, -32768, 16384, 0, 0, 0];
+    chain
+        .block(Interleaved::new(&frame, ChannelLayout::from(6u8)).unwrap())
+        .unwrap();
+    chain.finalize().unwrap().commit().unwrap();
+    let bytes = std::fs::read(&path).unwrap();
+    let got: Vec<f32> = bytes[HEADER..]
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|b| f32::from_le_bytes(*b))
+        .collect();
+    let want = [0.5 + 0.5 * f32::MINUS_3_DB, -1.0 + 0.5 * f32::MINUS_3_DB];
+    assert!(
+        got.len() == 2 && got.iter().zip(want).all(|(g, w)| (g - w).abs() < 1e-6),
+        "{got:?} vs {want:?}"
+    );
+}
+
 // ---- the file a chain refuses to begin, and the mask it writes -----------------------------
 
 /// A plan that cannot fit a WAV file is refused before any of it is written and before the

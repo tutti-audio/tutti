@@ -2,7 +2,7 @@
 
 use crate::convert::same_frames;
 use crate::{AmbisonicNormalization, ChannelLayout, ChannelSet, ChannelTopology, Speaker};
-use crate::{BufferError, Float, Interleaved, InterleavedMut, MonoMut, Planes, PlanesMut};
+use crate::{BufferError, Float, Interleaved, InterleavedMut, MonoMut, Planes, PlanesMut, Sample};
 use alloc::boxed::Box;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -980,16 +980,25 @@ impl<F: Float> Fold<F> {
     /// A `src` shorter than the source width panics at the index it reads.
     #[inline]
     pub fn frame(&self, src: &[F], dst: &mut [F]) {
+        self.frame_from(src, dst);
+    }
+
+    /// [`frame`](Self::frame) over a source of any [`Sample`]: each source
+    /// channel a row reads is converted by [`Sample::convert_to`] as it is
+    /// read, so a channel no row reads is never converted.
+    #[inline]
+    fn frame_from<S: Sample>(&self, src: &[S], dst: &mut [F]) {
         debug_assert_eq!(src.len(), usize::from(self.src), "source width");
         debug_assert_eq!(dst.len(), self.rows.len(), "destination width");
         // The one hot kernel: a flat zip, no per-channel arithmetic on indices.
         self.rows
             .iter()
             .zip(dst)
-            .for_each(|(row, o)| *o = row.at(&|c| src[c]));
+            .for_each(|(row, o)| *o = row.at(&|c| src[c].convert_to::<F>()));
     }
 
-    /// Folds every frame of `src` into `dst`.
+    /// Folds every frame of `src`, a block of any [`Sample`] format, into
+    /// `dst` in the graph float `F`, converting only the channels a row reads.
     ///
     /// Every sample of `dst` is written. Allocation-free.
     ///
@@ -1001,15 +1010,15 @@ impl<F: Float> Fold<F> {
     /// is the fold's width, `dst` the view's), and
     /// [`BufferError::LengthMismatch`] if the frame counts differ. Nothing is
     /// written then.
-    pub fn fold(
+    pub fn fold<S: Sample>(
         &self,
-        src: Interleaved<'_, F>,
+        src: Interleaved<'_, S>,
         mut dst: InterleavedMut<'_, F>,
     ) -> Result<(), BufferError> {
         self.check_widths(src.layout(), dst.layout())?;
         same_frames(src.frames(), dst.frames())?;
         for (s, d) in src.iter().zip(dst.iter_mut()) {
-            self.frame(s, d);
+            self.frame_from(s, d);
         }
         Ok(())
     }
