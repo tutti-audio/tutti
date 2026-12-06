@@ -36,7 +36,6 @@
 
 use bytemuck::TransparentWrapper;
 use std::fmt;
-use std::hash::{Hash, Hasher};
 use std::marker::PhantomData;
 use std::ops::{Deref, DerefMut, Index, IndexMut};
 
@@ -44,6 +43,8 @@ use std::ops::{Deref, DerefMut, Index, IndexMut};
 ///
 /// `K` only names the kind: it is never built, and `Id<K>` is `Copy`, `Eq`,
 /// `Ord`, `Hash` and `Send` for every `K`.
+#[derive(tutti_derive::Kinded)]
+#[kinded(ord)]
 pub struct Id<K>(u32, PhantomData<fn(K)>);
 
 impl<K> Id<K> {
@@ -69,46 +70,6 @@ impl<K> Id<K> {
     #[must_use]
     pub const fn index(self) -> usize {
         self.0 as usize
-    }
-}
-
-impl<K> Clone for Id<K> {
-    fn clone(&self) -> Self {
-        *self
-    }
-}
-
-impl<K> Copy for Id<K> {}
-
-impl<K> PartialEq for Id<K> {
-    fn eq(&self, other: &Self) -> bool {
-        self.0 == other.0
-    }
-}
-
-impl<K> Eq for Id<K> {}
-
-impl<K> PartialOrd for Id<K> {
-    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
-        Some(self.cmp(other))
-    }
-}
-
-impl<K> Ord for Id<K> {
-    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-        self.0.cmp(&other.0)
-    }
-}
-
-impl<K> Hash for Id<K> {
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        self.0.hash(state);
-    }
-}
-
-impl<K> fmt::Debug for Id<K> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_tuple("Id").field(&self.0).finish()
     }
 }
 

@@ -5,6 +5,7 @@
 const ranged::impl::MAX
 fn derive_atomic_word
 fn derive_id
+fn derive_kinded
 fn derive_opaque_debug
 fn derive_params
 fn derive_ranged

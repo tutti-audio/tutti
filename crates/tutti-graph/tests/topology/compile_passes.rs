@@ -875,7 +875,11 @@ fn in_place_aliasing_happens_exactly_when_legal() {
     )
     .unwrap()
     .0;
-    assert_eq!(plan.in_place(B).bits(), 0, "read on two ports: not aliased");
+    assert_eq!(
+        plan.in_place(B).channels().count(),
+        0,
+        "read on two ports: not aliased"
+    );
 
     // Not opted in: never aliased.
     let (g, mut shapes) = in_place_spec(false);
@@ -888,7 +892,7 @@ fn in_place_aliasing_happens_exactly_when_legal() {
     )
     .unwrap()
     .0;
-    assert_eq!(plan.in_place(B).bits(), 0);
+    assert_eq!(plan.in_place(B).channels().count(), 0);
 
     // Another reader that may run concurrently: not aliased.
     let (mut g, shapes) = in_place_spec(false);
@@ -906,7 +910,11 @@ fn in_place_aliasing_happens_exactly_when_legal() {
     )
     .unwrap()
     .0;
-    assert_eq!(plan.in_place(B).bits(), 0, "C still reads A's slot");
+    assert_eq!(
+        plan.in_place(B).channels().count(),
+        0,
+        "C still reads A's slot"
+    );
 }
 
 // ---------------------------------------------------------------------------

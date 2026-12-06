@@ -250,7 +250,10 @@ fn masked_status_reaches_the_next_nodes_mask() {
         }
         fn prepare(&mut self, _: &Prepare) {}
         fn process(&mut self, _: &Cx<'_>, mut io: Io<'_>) -> Status {
-            self.0.store(io.silent().bits() as usize, Ordering::Relaxed);
+            self.0.store(
+                io.silent().channels().fold(0, |bits, c| bits | 1 << c),
+                Ordering::Relaxed,
+            );
             io.output(0).fill(0.0);
             Status::Modified
         }
@@ -1022,7 +1025,7 @@ impl Node for OutOfBand {
         }
         if self.claims_silence {
             Status::Masked {
-                silent: Mask::from_bits(silent),
+                silent: (0..64).filter(|c| silent >> c & 1 == 1).collect(),
                 constant: tutti_graph_node::Mask::NONE,
             }
         } else {

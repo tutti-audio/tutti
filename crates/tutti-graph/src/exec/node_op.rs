@@ -327,13 +327,17 @@ pub(super) fn in_masks<Fl: SlotFlags + ?Sized>(
     ain: &[Id<AudioSlotTag>],
     flags: &Fl,
 ) -> (Mask<SilenceTag>, Mask<ConstantTag>) {
-    let (mut silent, mut constant) = (0u64, 0u64);
-    for (c, &s) in (0..64u32).zip(ain) {
+    let (mut silent, mut constant) = (Mask::NONE, Mask::NONE);
+    for (c, &s) in (0..64).zip(ain) {
         let f = flags.get(s);
-        silent |= u64::from(f.is_silent()) << c;
-        constant |= u64::from(f.is_constant()) << c;
+        if f.is_silent() {
+            silent = silent.with(c);
+        }
+        if f.is_constant() {
+            constant = constant.with(c);
+        }
     }
-    (Mask::from_bits(silent), Mask::from_bits(constant))
+    (silent, constant)
 }
 
 /// A node op's constants: its unit and the block's.

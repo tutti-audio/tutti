@@ -86,16 +86,16 @@ impl Node for Probe {
         );
         self.seen
             .main_in
-            .store(io.wired_inputs().bits(), Ordering::Relaxed);
+            .store(bits(io.wired_inputs()), Ordering::Relaxed);
         self.seen
             .main_out
-            .store(io.wired_outputs().bits(), Ordering::Relaxed);
+            .store(bits(io.wired_outputs()), Ordering::Relaxed);
         self.seen
             .aux_in
-            .store(io.wired_bus_in(aux_in).bits(), Ordering::Relaxed);
+            .store(bits(io.wired_bus_in(aux_in)), Ordering::Relaxed);
         self.seen
             .aux_out
-            .store(io.wired_bus_out(aux_out).bits(), Ordering::Relaxed);
+            .store(bits(io.wired_bus_out(aux_out)), Ordering::Relaxed);
         Status::Silent
     }
     fn reset(&mut self) {}
@@ -105,10 +105,15 @@ fn out(node: NodeKey, port: u16) -> OutputPort {
     OutputPort::new(node, port)
 }
 
+/// The mask's channels as bits: bit `c` is channel `c`.
+fn bits<K>(mask: Mask<K>) -> u64 {
+    mask.channels().fold(0, |bits, c| bits | 1 << c)
+}
+
 fn wired(inputs: u64, outputs: u64) -> Wired {
     Wired {
-        inputs: Mask::from_bits(inputs),
-        outputs: Mask::from_bits(outputs),
+        inputs: (0..64).filter(|c| inputs >> c & 1 == 1).collect(),
+        outputs: (0..64).filter(|c| outputs >> c & 1 == 1).collect(),
     }
 }
 
@@ -366,10 +371,10 @@ fn a_shape_with_64_ports_reads_bit_63() {
         fn process(&mut self, _: &Cx<'_>, io: Io<'_>) -> Status {
             self.0
                 .main_in
-                .store(io.wired_inputs().bits(), Ordering::Relaxed);
+                .store(bits(io.wired_inputs()), Ordering::Relaxed);
             self.0
                 .main_out
-                .store(io.wired_outputs().bits(), Ordering::Relaxed);
+                .store(bits(io.wired_outputs()), Ordering::Relaxed);
             Status::Silent
         }
         fn reset(&mut self) {}

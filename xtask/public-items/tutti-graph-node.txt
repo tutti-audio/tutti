@@ -105,9 +105,8 @@ fn node::Chase::refused
 fn node::Cx::play_at
 fn node::Cx::transport_at
 fn node::Mask::all
-fn node::Mask::bits
+fn node::Mask::channels
 fn node::Mask::covers
-fn node::Mask::from_bits
 fn node::Mask::get
 fn node::Mask::with
 fn node::NodeParts::new

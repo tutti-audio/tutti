@@ -39,8 +39,6 @@ pub(crate) mod shape;
 pub(crate) mod time;
 pub(crate) mod wake;
 
-use std::fmt;
-use std::hash::{Hash, Hasher};
 use std::marker::PhantomData;
 use std::sync::Arc;
 
@@ -290,6 +288,7 @@ impl<F: Float> Scratch<F> {
 /// A 64-channel bitset of kind `K`: bit `c` is channel `c`. Channels past 63
 /// are never set. `K` only names what the set means ([`SilenceTag`] and its
 /// kin); `Mask<K>` is `Copy`, `Eq`, `Hash` and `Default` for every `K`.
+#[derive(tutti_derive::Kinded)]
 pub struct Mask<K>(u64, PhantomData<fn(K)>);
 
 impl<K> Mask<K> {
@@ -298,14 +297,19 @@ impl<K> Mask<K> {
 
     /// The mask whose bit `c` is bit `c` of `bits`.
     #[must_use]
-    pub const fn from_bits(bits: u64) -> Self {
+    pub(crate) const fn from_bits(bits: u64) -> Self {
         Self(bits, PhantomData)
     }
 
     /// The bits: bit `c` is channel `c`.
     #[must_use]
-    pub const fn bits(self) -> u64 {
+    pub(crate) const fn bits(self) -> u64 {
         self.0
+    }
+
+    /// The channels set, in order.
+    pub fn channels(self) -> impl Iterator<Item = usize> {
+        (0..64).filter(move |&c| self.get(c))
     }
 
     /// Whether channel `c` is set.
@@ -343,37 +347,16 @@ impl<K> Mask<K> {
     }
 }
 
-impl<K> Clone for Mask<K> {
-    fn clone(&self) -> Self {
-        *self
-    }
-}
-
-impl<K> Copy for Mask<K> {}
-
 impl<K> Default for Mask<K> {
     fn default() -> Self {
         Self::NONE
     }
 }
 
-impl<K> PartialEq for Mask<K> {
-    fn eq(&self, other: &Self) -> bool {
-        self.0 == other.0
-    }
-}
-
-impl<K> Eq for Mask<K> {}
-
-impl<K> Hash for Mask<K> {
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        self.0.hash(state);
-    }
-}
-
-impl<K> fmt::Debug for Mask<K> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_tuple("Mask").field(&self.0).finish()
+impl<K> FromIterator<usize> for Mask<K> {
+    /// The mask of the channels listed; one past 63 is never set.
+    fn from_iter<It: IntoIterator<Item = usize>>(channels: It) -> Self {
+        channels.into_iter().fold(Self::NONE, Self::with)
     }
 }
 
