@@ -22,6 +22,7 @@
 
 use super::Lost;
 use crate::guard::Out;
+use tutti_derive::OpaqueDebug;
 use tutti_rt::PanicTally;
 use vst3::Steinberg::Vst::{IParamValueQueue, IParameterChanges, IParameterChangesTrait};
 use vst3::{Class, ComWrapper};
@@ -46,6 +47,7 @@ use tutti_rt::{AudioThreadCell, BorrowGuard};
 /// wrote); both take `try_` borrows and count a refusal in
 /// [`busy`](Self::busy), so a plugin thread still inside the list or one of
 /// its queues costs the host a skipped block, never a wait or a panic.
+#[derive(OpaqueDebug)]
 pub struct ParameterChangesImpl {
     /// `live` and the point pool: what a plugin thread's `addParameterData` and
     /// the host's staging both change.
@@ -292,6 +294,7 @@ impl ParameterChangesImpl {
 /// until drop. Every queue a method touches is taken with `try_` for that
 /// call, and a refusal is [`Busy`], counted.
 #[must_use = "the list is borrowed until dropped"]
+#[derive(OpaqueDebug)]
 pub struct ParamStaging<'a> {
     list: &'a ParameterChangesImpl,
     inner: BorrowGuard<'a, Inner>,
@@ -439,8 +442,6 @@ impl ParamStaging<'_> {
     }
 }
 
-opaque_debug!(ParamStaging<'_>, "ParamStaging");
-
 /// Every entry point takes its borrow with `try_`: a plugin whose worker
 /// threads read the list during `process` share the borrow, and one that
 /// reads it while another of its threads adds to it gets the method's failure
@@ -537,8 +538,6 @@ pub(crate) fn param_changes_ptr(
         .map(|r| r.as_ptr())
         .unwrap_or(std::ptr::null_mut())
 }
-
-opaque_debug!(ParameterChangesImpl);
 
 #[cfg(test)]
 mod tests;

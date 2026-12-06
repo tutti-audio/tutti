@@ -21,6 +21,7 @@
 use std::marker::PhantomData;
 use std::sync::Arc;
 use tutti_buffers::Float;
+use tutti_derive::OpaqueDebug;
 
 use tutti_plugin_types::{Features, Loaded, MainThreadMarker, PluginDescriptor, Successor};
 use tutti_rt::Mutex;
@@ -243,6 +244,7 @@ where
 /// Dropping it without [`commit`](Self::commit) changes nothing: the node it
 /// came with stays empty and silent.
 #[must_use = "a node renders nothing until its move is committed"]
+#[derive(OpaqueDebug)]
 pub struct Pending<L: Loaded> {
     inner: Arc<Mutex<Instance<L>>>,
     successor: Successor<L::Processor>,
@@ -252,12 +254,6 @@ pub struct Pending<L: Loaded> {
     delivery: Arc<Mutex<Arc<DeliveryCounters>>>,
     /// The node's own, which `delivery` holds once it is committed.
     counters: Arc<DeliveryCounters>,
-}
-
-impl<L: Loaded> std::fmt::Debug for Pending<L> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Pending").finish_non_exhaustive()
-    }
 }
 
 impl<L: Loaded> Pending<L> {

@@ -35,6 +35,7 @@ use std::future::{Future, IntoFuture};
 use std::pin::Pin;
 use std::sync::Arc;
 use std::task::{Context, Poll};
+use tutti_derive::OpaqueDebug;
 use tutti_rt::Mutex;
 
 use crate::{PluginHandle, PluginSignal, Subscription};
@@ -138,15 +139,10 @@ impl IntoFuture for ParamRead {
 ///
 /// When polled after it resolved.
 #[must_use = "a read does nothing unless it is awaited"]
+#[derive(OpaqueDebug)]
 pub struct ReadingParams {
     handle: PluginHandle,
     stage: Stage,
-}
-
-impl std::fmt::Debug for ReadingParams {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("ReadingParams").finish_non_exhaustive()
-    }
 }
 
 enum Stage {

@@ -1,7 +1,7 @@
 use quote::quote;
 
 use super::expand;
-use crate::{params, stepped};
+use crate::{opaque_debug, params, stepped};
 
 fn refusal(input: proc_macro2::TokenStream) -> String {
     expand(input).expect_err("the input is refused").to_string()
@@ -267,4 +267,48 @@ fn a_counted_param_asserts_its_length_fits_the_address_index() {
     .expect("expands")
     .to_string();
     assert!(out.contains("const { assert ! (300 <= 256"), "{out}");
+}
+
+/// The opaque impl keeps the type's generics, lifetime, `?Sized` bound and where clause as
+/// declared and adds no `Debug` bound.
+#[test]
+fn an_opaque_debug_impl_keeps_the_declared_generics_and_adds_no_bound() {
+    let out = opaque_debug::expand(quote! {
+        struct Held<'a, T: ?Sized, U> where U: Copy { a: &'a T, b: U }
+    })
+    .expect("expands")
+    .to_string();
+    assert!(
+        out.contains(
+            "impl < 'a , T : ? Sized , U > :: core :: fmt :: Debug for Held < 'a , T , U > where U : Copy"
+        ),
+        "{out}"
+    );
+    assert!(
+        !out.contains("Debug ,") && !out.contains(": :: core :: fmt :: Debug"),
+        "{out}"
+    );
+    assert!(out.contains("debug_struct (\"Held\")"), "{out}");
+}
+
+/// An enum expands to the impl that names it.
+#[test]
+fn an_opaque_debug_enum_expands_naming_the_type() {
+    let out = opaque_debug::expand(quote! { enum Kind { A(u8), B } })
+        .expect("expands")
+        .to_string();
+    assert!(out.contains("Debug for Kind"), "{out}");
+    assert!(out.contains("debug_struct (\"Kind\")"), "{out}");
+}
+
+/// A union has no opaque form.
+#[test]
+fn an_opaque_debug_union_is_refused_naming_the_type() {
+    let msg = opaque_debug::expand(quote! { union Bits { a: u8, b: i8 } })
+        .expect_err("refused")
+        .to_string();
+    assert!(
+        msg.contains("`Bits`") && msg.contains("OpaqueDebug"),
+        "{msg}"
+    );
 }

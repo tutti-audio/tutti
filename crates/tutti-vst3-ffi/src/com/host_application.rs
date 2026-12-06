@@ -12,6 +12,7 @@
 
 use crate::guard::Out;
 use std::ffi::c_void;
+use tutti_derive::OpaqueDebug;
 use tutti_plugin_types::write_utf16_str;
 use tutti_rt::PanicTally;
 
@@ -36,6 +37,7 @@ use super::run_loop::{HostApplicationInterfaces, Owner, RUN_LOOP_IIDS, RunLoop};
 
 /// The host's `IHostApplication`, `IPlugInterfaceSupport` and (on Linux)
 /// `IRunLoop`: what a plugin is handed at `setHostContext` and `initialize`.
+#[derive(OpaqueDebug)]
 pub(crate) struct HostApplication {
     name: [u16; 128],
     /// Shared with every `HostPlugFrame` this library creates, so handlers
@@ -210,8 +212,6 @@ impl IPlugInterfaceSupportTrait for HostApplication {
         })
     }
 }
-
-opaque_debug!(HostApplication);
 
 #[cfg(test)]
 mod tests {

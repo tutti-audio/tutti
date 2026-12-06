@@ -10,6 +10,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::{Arc, Weak};
 
+use tutti_derive::OpaqueDebug;
 use tutti_rt::Mutex;
 
 use super::batch::{Batch, Failure, Stageable};
@@ -145,6 +146,7 @@ where
 pub(super) type Erased = Arc<dyn Any + Send + Sync>;
 
 /// One target's base moved: before and after, erased.
+#[derive(OpaqueDebug)]
 pub struct StoredChange {
     id: TargetId,
     base: Erased,
@@ -178,6 +180,7 @@ impl StoredChange {
 }
 
 /// What a batch changed: the targets whose base moved.
+#[derive(OpaqueDebug)]
 pub(crate) struct Stored {
     landings: Vec<StoredChange>,
     by: ChangedBy,
@@ -211,6 +214,7 @@ pub(super) enum Grouping {
 
 /// What a watcher keeps of a target since it last read: the newest value, and
 /// the base the first change since then started from.
+#[derive(OpaqueDebug)]
 pub struct Record {
     by: ChangedBy,
     value: Erased,
@@ -226,17 +230,6 @@ struct Gestured {
 }
 
 type Drained = BTreeMap<TargetId, Record>;
-
-macro_rules! opaque_debug {
-    ($($name:ident),+) => {$(
-        impl fmt::Debug for $name {
-            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                f.debug_struct(stringify!($name)).finish_non_exhaustive()
-            }
-        }
-    )+};
-}
-opaque_debug!(StoredChange, Stored, Record);
 
 /// A watcher's side of the feed: what it watches, and the changes the feed has
 /// recorded for it since it last read.
@@ -254,7 +247,7 @@ impl WatchSlot {
 /// The one internal feed of changes: every landing, to every live watcher.
 /// Behind the value lock: a call lands under it, and the feed's own lock is
 /// taken after it, never before.
-#[derive(Default)]
+#[derive(Default, OpaqueDebug)]
 pub(crate) struct Feed {
     inner: Mutex<FeedInner>,
 }
@@ -269,12 +262,6 @@ struct FeedInner {
     /// The saved values before the first write of each open gesture that was
     /// captured while a log listened.
     open: BTreeMap<GestureId, Captured>,
-}
-
-impl fmt::Debug for Feed {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Feed").finish_non_exhaustive()
-    }
 }
 
 impl Feed {
@@ -873,6 +860,7 @@ for_tuples!(target_tuples);
 /// fn clone<T: Clone>() {}
 /// clone::<tutti_session::Watcher<&'static str, tutti_session::TempoTarget>>();
 /// ```
+#[derive(OpaqueDebug)]
 pub struct Watcher<K: AppKey, W: IntoWatched> {
     state: Weak<ValueState<K>>,
     slot: Arc<WatchSlot>,
@@ -913,12 +901,6 @@ impl<K: AppKey, W: IntoWatched> Drop for Watcher<K, W> {
         if let Some(state) = self.state.upgrade() {
             state.feed().unsubscribe(&self.slot);
         }
-    }
-}
-
-impl<K: AppKey, W: IntoWatched> fmt::Debug for Watcher<K, W> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Watcher").finish_non_exhaustive()
     }
 }
 

@@ -5,6 +5,8 @@
 //! be `Sync` without a lock: a shared `&Exclusive<T>` gives no access to the `T`, so
 //! sharing it shares nothing.
 
+use tutti_derive::OpaqueDebug;
+
 /// A `T` reachable only through `&mut Exclusive<T>` or by value, so `Exclusive<T>` is
 /// `Sync` for any `T: Send`.
 ///
@@ -35,7 +37,7 @@
 /// fn needs_sync<T: Sync>(_: &T) {}
 /// needs_sync(&Exclusive::new(Rc::new(0)));
 /// ```
-#[derive(Default)]
+#[derive(Default, OpaqueDebug)]
 #[repr(transparent)]
 pub struct Exclusive<T: ?Sized> {
     inner: T,
@@ -77,20 +79,24 @@ impl<T> From<T> for Exclusive<T> {
     }
 }
 
-impl<T: ?Sized> core::fmt::Debug for Exclusive<T> {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        // The value is not reachable through `&self`.
-        f.debug_struct("Exclusive").finish_non_exhaustive()
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::Exclusive;
 
+    /// A type that does not hold `Debug` values still prints as its name and `{ .. }`.
+    #[derive(tutti_derive::OpaqueDebug)]
+    struct Held<'a, T: ?Sized>(&'a T);
+
+    struct NotDebug;
+
     #[test]
-    fn debug_shows_no_value() {
-        let e = Exclusive::new(42u8);
+    fn the_opaque_form_needs_no_debug_payload_and_shows_none() {
+        let e = Exclusive::new(NotDebug);
         assert_eq!(format!("{e:?}"), "Exclusive { .. }");
+        assert_eq!(format!("{e:#?}"), "Exclusive { .. }");
+        let held = Held(&NotDebug);
+        assert_eq!(format!("{held:?}"), "Held { .. }");
+        let unsized_held: Held<'_, [u8]> = Held(&[1, 2, 3][..]);
+        assert_eq!(format!("{unsized_held:#?}"), "Held { .. }");
     }
 }

@@ -7,6 +7,7 @@
 //! callers that pump one, are the same code on every platform.
 
 use std::sync::Arc;
+use tutti_derive::OpaqueDebug;
 use tutti_platform::Instant;
 use tutti_plugin_ipc_ffi::Ready;
 use tutti_plugin_types::{MainThreadMarker, Wakeups};
@@ -41,10 +42,8 @@ impl Owner {
 }
 
 /// The host's run loop: it holds nothing.
-#[derive(Default)]
+#[derive(Default, OpaqueDebug)]
 pub(crate) struct RunLoop;
-
-opaque_debug!(RunLoop);
 
 /// The guard of [`RunLoop::scope_owned`]: it scopes nothing.
 pub(crate) struct OwnedScope;

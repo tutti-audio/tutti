@@ -27,6 +27,8 @@ thiserror = { workspace = true, features = ["std"] }
 tracing.workspace = true
 crossbeam-queue = "0.3"
 arrayvec = "0.7"
+# `#[derive(OpaqueDebug)]`.
+tutti-derive = { version = "0.0.1", path = "../tutti-derive" }
 bitflags = "2"
 tutti-plugin-types = { version = "0.0.1", path = "../tutti-plugin-types" }
 # `Offset`: where a parameter point sits in its block.

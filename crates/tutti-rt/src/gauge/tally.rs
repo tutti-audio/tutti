@@ -31,6 +31,7 @@
 //! Once every writer's thread has joined, `get` is exact.
 
 use std::marker::PhantomData;
+use tutti_derive::OpaqueDebug;
 
 use super::{Count, Words};
 use crate::sync::{Arc, AtomicU64, Ordering};
@@ -52,6 +53,7 @@ struct Cells {
 /// b.add(3);
 /// assert_eq!(lost.get(), 5);
 /// ```
+#[derive(OpaqueDebug)]
 pub struct Tally<U: Count> {
     cells: Arc<Cells>,
     _count: PhantomData<fn() -> U>,
@@ -60,6 +62,7 @@ pub struct Tally<U: Count> {
 /// A writing end of a [`Tally`]: `Clone`, one per owner, shared by reference
 /// among the threads that add through it.
 #[must_use]
+#[derive(OpaqueDebug)]
 pub struct TallyWriter<U: Count> {
     cells: Arc<Cells>,
     _count: PhantomData<fn(U)>,
@@ -153,16 +156,4 @@ fn read<U: Count>(cells: &Cells) -> U {
         *word = cell.load(Ordering::Relaxed);
     }
     U::from_words(words)
-}
-
-impl<U: Count> std::fmt::Debug for Tally<U> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Tally").finish_non_exhaustive()
-    }
-}
-
-impl<U: Count> std::fmt::Debug for TallyWriter<U> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("TallyWriter").finish_non_exhaustive()
-    }
 }
