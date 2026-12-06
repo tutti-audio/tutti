@@ -2275,11 +2275,12 @@ mod tests {
         );
     }
 
-    /// A session holding the VST3 probe, loaded as `Server::load` does and
-    /// installed as `Handle<LoadPlugin>` installs it, whose
-    /// plugin has told the host its component restarted, with `flags`, as a
-    /// plugin raises one: the probe raises only
-    /// `kMidiCCAssignmentChanged`, and only on a state load.
+    /// A session whose plugin is the VST3 probe, after the probe called the
+    /// host's `restartComponent(flags)`.
+    ///
+    /// The restart is raised on the concrete server before
+    /// [`Session::install_plugin`] seats it, the install a load takes: the
+    /// probe itself raises only `kIoChanged`, on a parameter write.
     #[cfg(feature = "vst3")]
     fn restarted_vst3_probe(flags: i32) -> Rig {
         let mut s = Rig::new();

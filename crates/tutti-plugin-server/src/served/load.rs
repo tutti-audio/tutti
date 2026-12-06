@@ -11,10 +11,10 @@
 
 use tutti_buffers::FloatWidth;
 #[cfg(served)]
-use tutti_plugin_types::{Hand, SampleRate};
+use tutti_plugin_types::Hand;
 use tutti_plugin_types::{
     LoadStage, MainThreadMarker, MainWorkHandle, PluginError, PluginFormat, PluginRef,
-    PluginResult, StateUse,
+    PluginResult, SampleRate, StateUse,
 };
 
 use super::ServerPlugin;
@@ -44,7 +44,7 @@ pub(crate) fn load(
     work: &MainWorkHandle,
     plugin: &PluginRef,
     format: PluginFormat,
-    sample_rate: tutti_plugin_types::SampleRate,
+    sample_rate: SampleRate,
     block_size: usize,
     requested: FloatWidth,
     state: Option<(&[u8], StateUse)>,
@@ -104,7 +104,7 @@ type Loader = for<'a> fn(
     MainThreadMarker,
     &MainWorkHandle,
     &PluginRef,
-    tutti_plugin_types::SampleRate,
+    SampleRate,
     usize,
     FloatWidth,
     Option<(&'a [u8], StateUse)>,

@@ -73,8 +73,7 @@ pub(crate) trait Render {
 ///
 /// The plugin's own calls are the plugin traits', reached through
 /// [`control_mut`](Self::control_mut) and [`writes_mut`](Self::writes_mut).
-/// Object-safe, implemented by [`Server<L>`] alone, which the session holds as a trait
-/// object.
+/// Object-safe: the session holds a [`Server<L>`] as a trait object.
 pub(crate) trait ServerPlugin {
     /// The file and plugin the load opened: the id is the plugin's, whatever
     /// the load chose.
