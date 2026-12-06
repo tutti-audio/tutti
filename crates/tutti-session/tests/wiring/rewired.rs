@@ -5,7 +5,7 @@
 
 use tutti_buffers::{ChannelLayout, ChannelTopology};
 use tutti_graph_node::{
-    Bus, BusRole, Buses, Cx, ForkByClone, Io, Node, Prepare, Shape, Status, Wired, WiredMask,
+    Bus, BusRole, Buses, Cx, ForkByClone, Io, Node, Prepare, Shape, Status, Wired,
 };
 use tutti_nodes::testing::Const;
 use tutti_session::{MainOutput, Mention, NodeDecl, Session, SessionEvent, WireStart, Wires};
@@ -36,8 +36,8 @@ impl Node for Bused {
 
 fn wired(inputs: u64, outputs: u64) -> Wired {
     Wired {
-        inputs: WiredMask(inputs),
-        outputs: WiredMask(outputs),
+        inputs: (0..64).filter(|c| inputs >> c & 1 == 1).collect(),
+        outputs: (0..64).filter(|c| outputs >> c & 1 == 1).collect(),
     }
 }
 

@@ -401,7 +401,7 @@ fn an_event_inputs_view_is_its_own_slot_written_by_the_node_op() {
     assert_ne!(views[0], views[1], "each input its own view");
     assert_eq!(
         src[1],
-        tutti_graph::EventSlotId::EMPTY,
+        tutti_graph::Id::<tutti_graph::EventSlotTag>::EMPTY,
         "an unwired input reads the empty slot"
     );
     plan.verify().expect("sound");
@@ -875,7 +875,11 @@ fn in_place_aliasing_happens_exactly_when_legal() {
     )
     .unwrap()
     .0;
-    assert_eq!(plan.in_place(B).0, 0, "read on two ports: not aliased");
+    assert_eq!(
+        plan.in_place(B).channels().count(),
+        0,
+        "read on two ports: not aliased"
+    );
 
     // Not opted in: never aliased.
     let (g, mut shapes) = in_place_spec(false);
@@ -888,7 +892,7 @@ fn in_place_aliasing_happens_exactly_when_legal() {
     )
     .unwrap()
     .0;
-    assert_eq!(plan.in_place(B).0, 0);
+    assert_eq!(plan.in_place(B).channels().count(), 0);
 
     // Another reader that may run concurrently: not aliased.
     let (mut g, shapes) = in_place_spec(false);
@@ -906,7 +910,11 @@ fn in_place_aliasing_happens_exactly_when_legal() {
     )
     .unwrap()
     .0;
-    assert_eq!(plan.in_place(B).0, 0, "C still reads A's slot");
+    assert_eq!(
+        plan.in_place(B).channels().count(),
+        0,
+        "C still reads A's slot"
+    );
 }
 
 // ---------------------------------------------------------------------------

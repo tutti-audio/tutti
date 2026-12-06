@@ -4,7 +4,7 @@ use tutti_buffers::MaxBlock;
 use tutti_buffers::Planes;
 use tutti_graph::{InletNode, InletRing, TapWriter};
 use tutti_graph_node::{
-    ConstantMask, Env, EventWriter, InPlaceMask, PlayClock, SilenceMask, SortedEvents,
+    ConstantTag, Env, EventWriter, InPlaceTag, Mask, PlayClock, SilenceTag, SortedEvents,
     TransportChanges, TransportPosition,
 };
 use tutti_graph_node::{Cost, Cx, Io, Node, Prepare};
@@ -238,9 +238,9 @@ fn process_over(node: &mut InletNode, planes: usize, frames: usize, fill: f32) -
         frames,
         &[],
         &mut refs,
-        SilenceMask::NONE,
-        ConstantMask::NONE,
-        InPlaceMask::NONE,
+        Mask::<SilenceTag>::NONE,
+        Mask::<ConstantTag>::NONE,
+        Mask::<InPlaceTag>::NONE,
         &events_in,
         &mut writers,
     );

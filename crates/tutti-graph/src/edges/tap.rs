@@ -43,7 +43,7 @@ use tutti_rt::{Overflow, RingReader, RingWriter, ring};
 use tutti_units::{Frame, Samples};
 
 use super::alive::Alive;
-use crate::compile::ids::AudioSlotId;
+use crate::compile::ids::{AudioSlotTag, Id};
 use crate::exec::slots::AudioSlots;
 use tutti_buffers::{Float, Sample};
 
@@ -382,7 +382,7 @@ impl<F: Float> TapWriter<F> {
 pub(crate) fn tap_op<F: Float, A: AudioSlots<F>>(
     tap: &mut TapWriter<F>,
     arena: &A,
-    srcs: &[AudioSlotId],
+    srcs: &[Id<AudioSlotTag>],
     start: Frame,
     frames: usize,
 ) {
@@ -910,13 +910,13 @@ mod tests {
         // Not representable in `f32`: a narrowing would be visible.
         let block: Vec<f64> = (0..FRAMES).map(|i| 0.1 * (i + 1) as f64).collect();
         arena
-            .slot_mut(AudioSlotId::ZERO, FRAMES)
+            .slot_mut(Id::<AudioSlotTag>::ZERO, FRAMES)
             .copy_from_slice(&block);
         let (mut reader, mut writer) = TapReader::<f64>::pair(1, Samples::new(1024));
         tap_op::<f64, _>(
             &mut writer,
             &arena,
-            &[AudioSlotId::ZERO],
+            &[Id::<AudioSlotTag>::ZERO],
             Frame::ZERO,
             FRAMES,
         );

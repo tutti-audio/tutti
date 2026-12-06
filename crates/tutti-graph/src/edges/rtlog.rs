@@ -342,7 +342,9 @@ impl std::fmt::Debug for Logs {
 mod tests {
     use super::*;
     use tutti_buffers::MaxBlock;
-    use tutti_graph_node::{ConstantMask, InPlaceMask, Io, Offset, RtLevel, RtValue, SilenceMask};
+    use tutti_graph_node::{
+        ConstantTag, InPlaceTag, Io, Mask, Offset, RtLevel, RtValue, SilenceTag,
+    };
     use tutti_units::Samples;
 
     const ALL: LogFilter = LogFilter::new(Some(RtLevel::Trace), Some(RtLevel::Trace));
@@ -359,9 +361,9 @@ mod tests {
                 1,
                 &[],
                 &mut [],
-                SilenceMask::NONE,
-                ConstantMask::NONE,
-                InPlaceMask::NONE,
+                Mask::<SilenceTag>::NONE,
+                Mask::<ConstantTag>::NONE,
+                Mask::<InPlaceTag>::NONE,
                 &[],
                 &mut [],
             )

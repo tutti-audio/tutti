@@ -57,8 +57,8 @@ use crate::compile::VerifyError;
 use crate::compile::carry::Carry;
 use crate::compile::coarsen::Tasks;
 use crate::compile::ids::{
-    AudioDelayId, AudioFeedbackId, AudioSlotId, EventDelayId, EventFeedbackId, EventSlotId, Id,
-    OpId, PlanEventTapId, PlanMeterId, PlanTapId, PlanUnitId, Table, TableSlice, TaskId,
+    AudioDelayTag, AudioFeedbackTag, AudioSlotTag, EventDelayTag, EventFeedbackTag, EventSlotTag,
+    Id, OpTag, PlanEventTapTag, PlanMeterTag, PlanTapTag, PlanUnitTag, Table, TableSlice, TaskTag,
 };
 use crate::compile::program::{BySlot, Program};
 use crate::compile::timing::Timing;
@@ -66,12 +66,12 @@ use crate::exec::arena::Role;
 use crate::model::fade::Fade;
 use crate::model::param_cells::ParamIn;
 use crate::model::spec::{EventInputPort, EventOutputPort, ValidGraph};
-use tutti_graph_node::{InPlaceMask, PortKind, Prepare, Shape, Wired};
+use tutti_graph_node::{InPlaceTag, Mask, PortKind, Prepare, Shape, Wired};
 
 /// The audio slot every unconnected input reads.
-pub(crate) const ZERO_SLOT: AudioSlotId = AudioSlotId::ZERO;
+pub(crate) const ZERO_SLOT: Id<AudioSlotTag> = Id::<AudioSlotTag>::ZERO;
 /// The event slot every unconnected event input reads.
-pub(crate) const EMPTY_SLOT: EventSlotId = EventSlotId::EMPTY;
+pub(crate) const EMPTY_SLOT: Id<EventSlotTag> = Id::<EventSlotTag>::EMPTY;
 
 /// A dense index into the runtime's unit store.
 ///
@@ -358,7 +358,7 @@ pub struct InputBound {
     /// The most events the merged input keeps ([`Shape::event_input_capacity`]).
     pub capacity: NonZeroU32,
     /// The plan unit whose input it is: what is cut is charged to it.
-    pub unit: PlanUnitId,
+    pub unit: Id<PlanUnitTag>,
 }
 
 /// How many events one event slot holds per block, in the two currencies a
@@ -557,8 +557,8 @@ impl PlanUnit {
 /// Slot fields name a slot of the arena of the op's kind, tables name a row by
 /// its typed id, and `Span`s are runs of [`Plan::audio_list`],
 /// [`Plan::event_list`] or another list of the plan. An op names its audio and
-/// event operands by `A` and `E`: a plan's are [`AudioSlotId`] and
-/// [`EventSlotId`] (what this documents); the compiler's `emit` names values
+/// event operands by `A` and `E`: a plan's are `Id<AudioSlotTag>` and
+/// `Id<EventSlotTag>` (what this documents); the compiler's `emit` names values
 /// until `colour` gives them slots.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Op<A, E> {
@@ -573,7 +573,7 @@ pub enum Op<A, E> {
     /// form.
     Delay {
         /// Index into [`Plan::audio_delays`].
-        delay: AudioDelayId,
+        delay: Id<AudioDelayTag>,
         /// Audio slot read.
         src: A,
         /// Audio slot written.
@@ -623,7 +623,7 @@ pub enum Op<A, E> {
     /// Delay one event stream.
     EventDelay {
         /// Index into [`Plan::event_delays`].
-        delay: EventDelayId,
+        delay: Id<EventDelayTag>,
         /// Event slot read.
         src: E,
         /// Event slot written.
@@ -645,7 +645,7 @@ pub enum Op<A, E> {
     /// Run a unit.
     Node {
         /// Index into [`Plan::units`].
-        unit: PlanUnitId,
+        unit: Id<PlanUnitTag>,
         /// Audio slot per input channel (into [`Plan::audio_list`]).
         audio_in: Span<A>,
         /// Audio slot per output channel.
@@ -663,7 +663,7 @@ pub enum Op<A, E> {
         /// Event slot per output port.
         event_out: Span<E>,
         /// Channels whose output slot *is* their input slot.
-        in_place: InPlaceMask,
+        in_place: Mask<InPlaceTag>,
         /// The node's driven params, in port order (into
         /// [`Plan::param_ports`]); a declared param not listed reads its
         /// base. Their sources are read by this op, before the node runs.
@@ -676,12 +676,12 @@ pub enum Op<A, E> {
         /// Audio slot read.
         src: A,
         /// Index into [`Plan::audio_delays`], when the channel is delayed.
-        delay: Option<AudioDelayId>,
+        delay: Option<Id<AudioDelayTag>>,
     },
     /// Push a block of every lane of a tap into its rings, together.
     Tap {
         /// Index into `Plan::taps`.
-        tap: PlanTapId,
+        tap: Id<PlanTapTag>,
         /// Audio slot per lane (into [`Plan::audio_list`]).
         srcs: Span<A>,
     },
@@ -690,28 +690,28 @@ pub enum Op<A, E> {
     /// node is handed at an input (or that view delayed).
     EventTap {
         /// Index into `Plan::event_taps`.
-        tap: PlanEventTapId,
+        tap: Id<PlanEventTapTag>,
         /// Event slot read.
         src: E,
     },
     /// Fold a block of every lane of a meter into its cells.
     Meter {
         /// Index into `Plan::meters`.
-        meter: PlanMeterId,
+        meter: Id<PlanMeterTag>,
         /// Audio slot per lane (into [`Plan::audio_list`]).
         srcs: Span<A>,
     },
     /// Push an audio port's block into its feedback ring.
     Capture {
         /// Index into [`Plan::audio_feedback`].
-        feedback: AudioFeedbackId,
+        feedback: Id<AudioFeedbackTag>,
         /// Audio slot read.
         src: A,
     },
     /// Queue an event port's events into its feedback delay.
     EventCapture {
         /// Index into [`Plan::event_feedback`].
-        feedback: EventFeedbackId,
+        feedback: Id<EventFeedbackTag>,
         /// Event slot read.
         src: E,
     },
@@ -876,21 +876,21 @@ pub(crate) enum Form {
     /// No audio input, one audio output, no event ports.
     Source {
         /// Audio slot written.
-        out: AudioSlotId,
+        out: Id<AudioSlotTag>,
     },
     /// One audio input and one output in different slots, no event ports.
     /// The verifier proves the slots differ: an op that reads and writes one
     /// slot must declare it in place.
     Split {
         /// Audio slot read.
-        input: AudioSlotId,
+        input: Id<AudioSlotTag>,
         /// Audio slot written.
-        out: AudioSlotId,
+        out: Id<AudioSlotTag>,
     },
     /// One audio channel aliased in place, no event ports.
     InPlace {
         /// The slot that holds the input and receives the output.
-        slot: AudioSlotId,
+        slot: Id<AudioSlotTag>,
     },
     /// One of the fixed small shapes in [`Direct::SHAPES`], no event ports.
     Direct(Direct),
@@ -915,7 +915,7 @@ pub(crate) struct Direct {
     /// How many of `slots` are used.
     pub(crate) count: u8,
     /// The distinct slots, ascending; unused entries are the null slot.
-    pub(crate) slots: [AudioSlotId; 4],
+    pub(crate) slots: [Id<AudioSlotTag>; 4],
     /// Per slot: the output channel it is, or a slot only read.
     pub(crate) role: [DirectRole; 4],
     /// Per input channel: the index into `slots` it reads, or `None` when
@@ -939,11 +939,15 @@ impl Direct {
     pub(crate) const SHAPES: [(usize, usize); 4] = [(0, 2), (1, 2), (2, 1), (2, 2)];
 
     /// The direct borrow for these ports, if the shape has one.
-    fn lower(ain: &[AudioSlotId], aout: &[AudioSlotId], in_place: InPlaceMask) -> Option<Self> {
+    fn lower(
+        ain: &[Id<AudioSlotTag>],
+        aout: &[Id<AudioSlotTag>],
+        in_place: Mask<InPlaceTag>,
+    ) -> Option<Self> {
         if !Self::SHAPES.contains(&(ain.len(), aout.len())) {
             return None;
         }
-        let mut entries: Vec<(AudioSlotId, DirectRole)> = aout
+        let mut entries: Vec<(Id<AudioSlotTag>, DirectRole)> = aout
             .iter()
             .enumerate()
             .map(|(c, &s)| (s, DirectRole::Out(c as u8)))
@@ -990,7 +994,7 @@ impl Direct {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct NodePorts {
     /// Channels aliased in place.
-    pub(crate) in_place: InPlaceMask,
+    pub(crate) in_place: Mask<InPlaceTag>,
     /// The ports its [`Io`](tutti_graph_node::Io)'s main views cover
     /// ([`Shape::main_ports`](tutti_graph_node::Shape)): cached because the shape walks
     /// its buses to find them.
@@ -1010,48 +1014,48 @@ pub(crate) struct NodePorts {
     pub(crate) eout: u16,
     /// The audio borrow requests, sorted (into [`NodeTables::audio_borrows`]):
     /// every input not aliased in place, and every output.
-    pub(crate) borrows: Span<(AudioSlotId, Role)>,
+    pub(crate) borrows: Span<(Id<AudioSlotTag>, Role)>,
     /// The event borrow requests, sorted (into [`NodeTables::event_borrows`]):
     /// every input's view and every output.
-    pub(crate) event_borrows: Span<(EventSlotId, Role)>,
+    pub(crate) event_borrows: Span<(Id<EventSlotTag>, Role)>,
     /// The requests of the step that fills the views, sorted (into
     /// [`NodeTables::event_assemble`]): each input's source read as
     /// `Role::Read(port)`, each view written as `Role::Write(port)`.
-    pub(crate) event_assemble: Span<(EventSlotId, Role)>,
+    pub(crate) event_assemble: Span<(Id<EventSlotTag>, Role)>,
     /// How the call borrows its buffers.
     pub(crate) form: Form,
     /// The node's driven params (into [`Plan::param_ports`]).
-    pub(crate) params: Span<ParamPortOp<EventSlotId>>,
+    pub(crate) params: Span<ParamPortOp<Id<EventSlotTag>>>,
 }
 
 /// The flat lists the [`NodePorts`] rows index.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct NodeTables {
     /// Audio port slots, per row: inputs, then outputs.
-    pub(crate) audio_slots: Vec<AudioSlotId>,
+    pub(crate) audio_slots: Vec<Id<AudioSlotTag>>,
     /// Event port slots, per row: inputs, then outputs.
-    pub(crate) event_slots: Vec<EventSlotId>,
+    pub(crate) event_slots: Vec<Id<EventSlotTag>>,
     /// Audio borrow requests, each row's run sorted: the order
     /// `arena::borrow_sorted` walks without sorting.
-    pub(crate) audio_borrows: Vec<(AudioSlotId, Role)>,
+    pub(crate) audio_borrows: Vec<(Id<AudioSlotTag>, Role)>,
     /// Event borrow requests, each row's run sorted.
-    pub(crate) event_borrows: Vec<(EventSlotId, Role)>,
+    pub(crate) event_borrows: Vec<(Id<EventSlotTag>, Role)>,
     /// The requests that fill each row's views, each run sorted.
-    pub(crate) event_assemble: Vec<(EventSlotId, Role)>,
+    pub(crate) event_assemble: Vec<(Id<EventSlotTag>, Role)>,
 }
 
 /// The slots of one node op's ports.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct PortSlots<'t> {
-    pub(crate) ain: &'t [AudioSlotId],
-    pub(crate) aout: &'t [AudioSlotId],
-    pub(crate) ein: &'t [EventSlotId],
-    pub(crate) eout: &'t [EventSlotId],
+    pub(crate) ain: &'t [Id<AudioSlotTag>],
+    pub(crate) aout: &'t [Id<AudioSlotTag>],
+    pub(crate) ein: &'t [Id<EventSlotTag>],
+    pub(crate) eout: &'t [Id<EventSlotTag>],
 }
 
 impl<'t> PortSlots<'t> {
     /// A node with audio ports only.
-    pub(crate) const fn audio(ain: &'t [AudioSlotId], aout: &'t [AudioSlotId]) -> Self {
+    pub(crate) const fn audio(ain: &'t [Id<AudioSlotTag>], aout: &'t [Id<AudioSlotTag>]) -> Self {
         Self {
             ain,
             aout,
@@ -1089,8 +1093,8 @@ impl NodeTables {
     /// the [`NodePorts`] column, one row per unit, and the lists it indexes.
     pub(crate) fn lower(
         program: &Program<BySlot>,
-        units: &TableSlice<PlanUnitId, PlanUnit>,
-    ) -> (Table<PlanUnitId, NodePorts>, Self) {
+        units: &TableSlice<PlanUnitTag, PlanUnit>,
+    ) -> (Table<PlanUnitTag, NodePorts>, Self) {
         let (audio_list, event_list) = (&program.audio_list, &program.event_list);
         let mut tables = Self::default();
         let ports = units
@@ -1224,7 +1228,7 @@ impl<T> Csr<T> {
 
 impl<T: Copy> Csr<T> {
     /// The rows of a table of typed lists, in the table's order.
-    pub(crate) fn from_table<R: Id>(rows: &TableSlice<R, Vec<T>>) -> Self {
+    pub(crate) fn from_table<R>(rows: &TableSlice<R, Vec<T>>) -> Self {
         let mut offsets = Vec::with_capacity(rows.len() + 1);
         let mut targets = Vec::new();
         offsets.push(0);
@@ -1236,22 +1240,22 @@ impl<T: Copy> Csr<T> {
     }
 
     /// Row `r`.
-    pub(crate) fn of<R: Id>(&self, r: R) -> &[T] {
+    pub(crate) fn of<R>(&self, r: Id<R>) -> &[T] {
         self.row(r.index())
     }
 
     /// Every row as a typed list, in row order.
-    pub(crate) fn to_table<R: Id>(&self) -> Table<R, Vec<T>> {
+    pub(crate) fn to_table<R>(&self) -> Table<R, Vec<T>> {
         (0..self.rows()).map(|i| self.row(i).to_vec()).collect()
     }
 }
 
-impl Csr<OpId> {
+impl Csr<Id<OpTag>> {
     /// The rows the other way round: row `a` of the result lists the rows
     /// that name `a`, ascending.
     pub(crate) fn inverse(&self) -> Self {
-        let mut rows: Table<OpId, Vec<OpId>> = (0..self.rows()).map(|_| Vec::new()).collect();
-        for (b, row) in self.to_table::<OpId>().iter_enumerated() {
+        let mut rows: Table<OpTag, Vec<Id<OpTag>>> = (0..self.rows()).map(|_| Vec::new()).collect();
+        for (b, row) in self.to_table::<OpTag>().iter_enumerated() {
             for &a in row {
                 rows[a].push(b);
             }
@@ -1268,9 +1272,9 @@ pub struct Value<S> {
     /// The slot it lives in.
     pub slot: S,
     /// The op that writes it.
-    pub writer: OpId,
+    pub writer: Id<OpTag>,
     /// The ops that read it (into [`Plan::value_readers`]).
-    pub readers: Span<OpId>,
+    pub readers: Span<Id<OpTag>>,
 }
 
 /// The compiled, immutable form of a graph, produced by
@@ -1306,11 +1310,11 @@ pub struct Plan {
     /// sizes that FIFO from, so the two agree; verify re-derives the size
     /// from this list and refuses a plan where they do not.
     pub(crate) event_edges: Vec<(EventOutputPort, EventInputPort)>,
-    pub(crate) tasks: Table<TaskId, Span<OpId>>,
-    pub(crate) task_ops: Vec<OpId>,
-    pub(crate) task_succ: Csr<TaskId>,
-    pub(crate) task_activation: Table<TaskId, u32>,
-    pub(crate) units: Table<PlanUnitId, PlanUnit>,
+    pub(crate) tasks: Table<TaskTag, Span<Id<OpTag>>>,
+    pub(crate) task_ops: Vec<Id<OpTag>>,
+    pub(crate) task_succ: Csr<Id<TaskTag>>,
+    pub(crate) task_activation: Table<TaskTag, u32>,
+    pub(crate) units: Table<PlanUnitTag, PlanUnit>,
     /// Which plan this is: a [`Delta`] is compiled against one.
     pub(crate) id: Identity,
     pub(crate) main_inputs: u16,
@@ -1333,7 +1337,7 @@ pub struct Plan {
     /// What each unit's node call reads that only lowering knows, by unit.
     /// Derived from the program and the units; `verify` checks it against
     /// them.
-    pub(crate) ports: Table<PlanUnitId, NodePorts>,
+    pub(crate) ports: Table<PlanUnitTag, NodePorts>,
     /// The lists [`ports`](Self::ports) indexes.
     pub(crate) nodes: NodeTables,
 }
@@ -1352,7 +1356,7 @@ impl Plan {
         prepare: &Prepare,
         program: Program<BySlot>,
         tasks: Tasks,
-        units: Table<PlanUnitId, PlanUnit>,
+        units: Table<PlanUnitTag, PlanUnit>,
         graph: &ValidGraph,
         timing: Timing,
     ) -> Self {
@@ -1414,45 +1418,45 @@ impl Plan {
     }
 
     /// The audio slots of `span` in [`audio_list`](Self::audio_list).
-    pub(crate) fn audio_slots(&self, span: Span<AudioSlotId>) -> &[AudioSlotId] {
+    pub(crate) fn audio_slots(&self, span: Span<Id<AudioSlotTag>>) -> &[Id<AudioSlotTag>] {
         &self.program.audio_list[span.range()]
     }
 
     /// The event slots of `span` in [`event_list`](Self::event_list).
-    pub(crate) fn event_slots(&self, span: Span<EventSlotId>) -> &[EventSlotId] {
+    pub(crate) fn event_slots(&self, span: Span<Id<EventSlotTag>>) -> &[Id<EventSlotTag>] {
         &self.program.event_list[span.range()]
     }
 
     /// The ops, in serial order.
-    pub fn ops(&self) -> &[Op<AudioSlotId, EventSlotId>] {
+    pub fn ops(&self) -> &[Op<Id<AudioSlotTag>, Id<EventSlotTag>>] {
         self.program.ops.as_slice()
     }
 
     /// The flattened audio slot lists [`Op`] spans index.
-    pub fn audio_list(&self) -> &[AudioSlotId] {
+    pub fn audio_list(&self) -> &[Id<AudioSlotTag>] {
         &self.program.audio_list
     }
 
     /// The flattened event slot lists [`Op`] spans index.
-    pub fn event_list(&self) -> &[EventSlotId] {
+    pub fn event_list(&self) -> &[Id<EventSlotTag>] {
         &self.program.event_list
     }
 
     /// The ops each op waits for: the dependency DAG, each edge from an
     /// earlier op to a later one.
-    pub fn op_dependencies(&self) -> &Csr<OpId> {
+    pub fn op_dependencies(&self) -> &Csr<Id<OpTag>> {
         &self.program.deps
     }
 
     /// Tasks after coarsening (chains fused, cheap siblings packed): each is
     /// a run of op indices (into [`task_ops`](Self::task_ops)), ascending,
     /// that execute back to back on one thread.
-    pub fn tasks(&self) -> &[Span<OpId>] {
+    pub fn tasks(&self) -> &[Span<Id<OpTag>>] {
         self.tasks.as_slice()
     }
 
     /// Op indices, grouped by task.
-    pub fn task_ops(&self) -> &[OpId] {
+    pub fn task_ops(&self) -> &[Id<OpTag>] {
         &self.task_ops
     }
 
@@ -1560,12 +1564,12 @@ impl Plan {
     }
 
     /// The audio feedback slots.
-    pub fn audio_feedback(&self) -> &[FeedbackSpec<AudioFeedbackKey, AudioSlotId>] {
+    pub fn audio_feedback(&self) -> &[FeedbackSpec<AudioFeedbackKey, Id<AudioSlotTag>>] {
         self.program.audio_feedback.as_slice()
     }
 
     /// The event feedback slots.
-    pub fn event_feedback(&self) -> &[FeedbackSpec<EventFeedbackKey, EventSlotId>] {
+    pub fn event_feedback(&self) -> &[FeedbackSpec<EventFeedbackKey, Id<EventSlotTag>>] {
         self.program.event_feedback.as_slice()
     }
 
@@ -1634,29 +1638,29 @@ impl Plan {
 
     /// Every audio value: the buffers the plan moves, each with its slot,
     /// writer and readers.
-    pub fn audio_values(&self) -> &[Value<AudioSlotId>] {
+    pub fn audio_values(&self) -> &[Value<Id<AudioSlotTag>>] {
         self.program.audio_values.as_slice()
     }
 
     /// Every event value.
-    pub fn event_values(&self) -> &[Value<EventSlotId>] {
+    pub fn event_values(&self) -> &[Value<Id<EventSlotTag>>] {
         self.program.event_values.as_slice()
     }
 
     /// The flattened reader lists [`Value::readers`] spans index.
-    pub fn value_readers(&self) -> &[OpId] {
+    pub fn value_readers(&self) -> &[Id<OpTag>] {
         &self.program.value_readers
     }
 
     /// Every modulated param port, grouped by node op (the `params` span of
     /// [`Op::Node`] indexes this).
-    pub fn param_ports(&self) -> &[ParamPortOp<EventSlotId>] {
+    pub fn param_ports(&self) -> &[ParamPortOp<Id<EventSlotTag>>] {
         &self.program.param_ports
     }
 
     /// The flattened driven lanes of every [`Op::WeightedSum`]: its `gains`
     /// span indexes this.
-    pub fn gain_ports(&self) -> &[GainPortOp<EventSlotId>] {
+    pub fn gain_ports(&self) -> &[GainPortOp<Id<EventSlotTag>>] {
         &self.program.gain_ports
     }
 
@@ -1666,7 +1670,7 @@ impl Plan {
     }
 
     /// Where the unit compiled for `key` sits in [`units`](Self::units).
-    pub(crate) fn unit_id(&self, key: NodeKey) -> Option<PlanUnitId> {
+    pub(crate) fn unit_id(&self, key: NodeKey) -> Option<Id<PlanUnitTag>> {
         self.units.search_by_key(&key, |u| u.key)
     }
 
@@ -1680,9 +1684,9 @@ impl Plan {
     }
 
     /// Which channels of `key` were aliased in place.
-    pub fn in_place(&self, key: NodeKey) -> InPlaceMask {
+    pub fn in_place(&self, key: NodeKey) -> Mask<InPlaceTag> {
         self.unit_id(key)
-            .map_or(InPlaceMask::NONE, |unit| self.ports[unit].in_place)
+            .map_or(Mask::<InPlaceTag>::NONE, |unit| self.ports[unit].in_place)
     }
 }
 
@@ -1849,14 +1853,14 @@ mod tests {
     fn a_direct_lowering_borrows_exactly_the_ports_buffers_in_ascending_slot_order() {
         const OUT: [[u32; 2]; 4] = [[10, 20], [20, 10], [30, 5], [7, 8]];
         const IN: [[u32; 2]; 4] = [[50, 60], [60, 50], [50, 50], [4, 40]];
-        let slot = |s: u32| crate::compile::ids::id_at::<AudioSlotId>(s as usize);
+        let slot = |s: u32| crate::compile::ids::id_at::<AudioSlotTag>(s as usize);
         let mut lowered = 0;
         for (ins, outs) in Direct::SHAPES {
             for out in OUT.map(|o| o.map(slot)) {
                 for input in IN.map(|i| i.map(slot)) {
                     for mask in 0..1u8 << ins {
                         let mut ain = input[..ins].to_vec();
-                        let mut in_place = InPlaceMask::NONE;
+                        let mut in_place = Mask::<InPlaceTag>::NONE;
                         for c in (0..ins).filter(|&c| mask >> c & 1 == 1) {
                             // An in-place channel reads the slot it writes.
                             if c >= outs {
@@ -1878,7 +1882,7 @@ mod tests {
                             assert_eq!(mine.len(), 1, "{d:?}");
                             assert_eq!(slots[mine[0]], s, "{d:?}");
                         }
-                        let mut reads: Vec<AudioSlotId> = ain
+                        let mut reads: Vec<Id<AudioSlotTag>> = ain
                             .iter()
                             .enumerate()
                             .filter(|&(c, _)| !in_place.get(c))
@@ -1886,7 +1890,7 @@ mod tests {
                             .collect();
                         reads.sort_unstable();
                         reads.dedup();
-                        let read_slots: Vec<AudioSlotId> = (0..count)
+                        let read_slots: Vec<Id<AudioSlotTag>> = (0..count)
                             .filter(|&i| role[i] == DirectRole::Read)
                             .map(|i| slots[i])
                             .collect();
@@ -1905,7 +1909,11 @@ mod tests {
         }
         assert!(lowered > 100, "the enumeration ran: {lowered}");
         assert_eq!(
-            Direct::lower(&[1, 2, 3].map(slot), &[4, 5].map(slot), InPlaceMask::NONE),
+            Direct::lower(
+                &[1, 2, 3].map(slot),
+                &[4, 5].map(slot),
+                Mask::<InPlaceTag>::NONE
+            ),
             None
         );
     }
@@ -2050,7 +2058,7 @@ mod tests {
                 v.sort_unstable();
                 v
             }
-            fn reads<S: Copy>(slots: &[S], skip: InPlaceMask) -> Vec<(S, Role)> {
+            fn reads<S: Copy>(slots: &[S], skip: Mask<InPlaceTag>) -> Vec<(S, Role)> {
                 slots
                     .iter()
                     .enumerate()
@@ -2072,12 +2080,12 @@ mod tests {
             );
             assert_eq!(
                 plan.nodes.event_borrows[rec.event_borrows.range()],
-                sorted([reads(ein, InPlaceMask::NONE), writes(eout)].concat()),
+                sorted([reads(ein, Mask::<InPlaceTag>::NONE), writes(eout)].concat()),
                 "{at}"
             );
             assert_eq!(
                 plan.nodes.event_assemble[rec.event_assemble.range()],
-                sorted([reads(esrc, InPlaceMask::NONE), writes(ein)].concat()),
+                sorted([reads(esrc, Mask::<InPlaceTag>::NONE), writes(ein)].concat()),
                 "{at}"
             );
 

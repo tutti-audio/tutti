@@ -224,8 +224,8 @@ pub use model::fade::Fade;
 // The audio graph as a value, and the two passes over it. `plan` is the
 // latency pass and is exported as `latency_plan`.
 pub use compile::ids::{
-    AudioDelayId, AudioFeedbackId, AudioSlotId, EventDelayId, EventFeedbackId, EventSlotId, OpId,
-    PlanEventTapId, PlanMeterId, PlanTapId, PlanUnitId, TaskId,
+    AudioDelayTag, AudioFeedbackTag, AudioSlotTag, EventDelayTag, EventFeedbackTag, EventSlotTag,
+    Id, OpTag, PlanEventTapTag, PlanMeterTag, PlanTapTag, PlanUnitTag, TaskTag,
 };
 pub use compile::latency::{
     ChannelFeed, Compensation, Delays, Feed, LatencyGraph, PortFeed, delays, plan as latency_plan,

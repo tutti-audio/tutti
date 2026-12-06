@@ -50,7 +50,7 @@ use tutti_rt::{ControlDrop, LevelReader, LevelSpan, LevelWriter, level_cell};
 use tutti_units::{Amplitude, Samples};
 
 use super::alive::Alive;
-use crate::compile::ids::AudioSlotId;
+use crate::compile::ids::{AudioSlotTag, Id};
 use crate::exec::slots::{AudioSlots, SlotFlags};
 use tutti_buffers::Float;
 
@@ -161,7 +161,7 @@ pub(crate) fn meter_op<F: Float, A: AudioSlots<F> + ?Sized, Fl: SlotFlags + ?Siz
     meter: &mut MeterWriter,
     arena: &A,
     flags: &Fl,
-    srcs: &[AudioSlotId],
+    srcs: &[Id<AudioSlotTag>],
     frames: usize,
 ) {
     if !meter.shared.enabled.load(Ordering::Relaxed) {

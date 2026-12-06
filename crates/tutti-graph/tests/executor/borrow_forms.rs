@@ -338,7 +338,7 @@ fn every_borrow_form_is_reached_and_renders_alike_on_any_participant_count() {
             let events = event_in.len() + event_out.len() > 0;
             let wide = audio_in.len().max(audio_out.len());
             let ewide = event_in.len().max(event_out.len());
-            if events && in_place.0 != 0 {
+            if events && in_place.channels().next().is_some() {
                 forms.insert("general, in place");
             }
             forms.insert(match (audio_in.len(), audio_out.len(), events) {
@@ -351,9 +351,9 @@ fn every_borrow_form_is_reached_and_renders_alike_on_any_participant_count() {
                 (0, 2, false) => "direct 0-2",
                 (1, 2, false) => "direct 1-2",
                 (2, 1, false) => "direct 2-1",
-                (2, 2, false) => match in_place.0 {
-                    0 => "direct 2-2 split",
-                    0b11 => "direct 2-2 in place",
+                (2, 2, false) => match in_place.channels().collect::<Vec<_>>()[..] {
+                    [] => "direct 2-2 split",
+                    [0, 1] => "direct 2-2 in place",
                     _ => "direct 2-2 half in place",
                 },
                 _ if wide <= 4 => "audio up to 4",
@@ -396,17 +396,23 @@ fn every_borrow_form_is_reached_and_renders_alike_on_any_participant_count() {
                     event_in,
                     in_place,
                     ..
-                } if plan.units()[unit.index()].key == k => {
-                    Some((audio_in.len(), event_in.len(), in_place.0))
-                }
+                } if plan.units()[unit.index()].key == k => Some((
+                    audio_in.len(),
+                    event_in.len(),
+                    in_place.channels().collect::<Vec<_>>(),
+                )),
                 _ => None,
             })
             .expect("placed")
     };
     assert_eq!(node(mixwide).0, 20);
     assert_eq!(node(manyev).1, 6);
-    assert_eq!(node(mix6).2, 0b11_1111, "six in-place channels");
-    assert_eq!(node(mix2).2, 0b11, "two in-place channels");
+    assert_eq!(
+        node(mix6).2,
+        (0..6).collect::<Vec<_>>(),
+        "six in-place channels"
+    );
+    assert_eq!(node(mix2).2, [0, 1], "two in-place channels");
 
     // The outputs the event-free narrow chains write, in the order of
     // `set_outputs` above, are the closed forms of their nodes over the main

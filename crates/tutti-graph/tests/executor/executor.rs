@@ -17,8 +17,8 @@ use common::{Kind, TestNode, prepare};
 use tutti_buffers::ChannelLayout;
 use tutti_fixtures::midi;
 use tutti_graph_node::{
-    Cx, IntoNode, Io, Node, NodeKey, NodeParts, Prepare, Shape, SilenceMask, Status,
-    TransportPosition, Unforkable,
+    Cx, IntoNode, Io, Mask, Node, NodeKey, NodeParts, Prepare, Shape, Status, TransportPosition,
+    Unforkable,
 };
 use tutti_rt::Param;
 use tutti_ump::{Message, Voice1};
@@ -233,8 +233,8 @@ fn masked_status_reaches_the_next_nodes_mask() {
             io.output(0).fill(0.0);
             io.output(1).fill(0.5);
             Status::Masked {
-                silent: SilenceMask::NONE.with(0),
-                constant: tutti_graph_node::ConstantMask::NONE,
+                silent: Mask::NONE.with(0),
+                constant: tutti_graph_node::Mask::NONE,
             }
         }
         fn reset(&mut self) {}
@@ -250,7 +250,10 @@ fn masked_status_reaches_the_next_nodes_mask() {
         }
         fn prepare(&mut self, _: &Prepare) {}
         fn process(&mut self, _: &Cx<'_>, mut io: Io<'_>) -> Status {
-            self.0.store(io.silent().0 as usize, Ordering::Relaxed);
+            self.0.store(
+                io.silent().channels().fold(0, |bits, c| bits | 1 << c),
+                Ordering::Relaxed,
+            );
             io.output(0).fill(0.0);
             Status::Modified
         }
@@ -1022,8 +1025,8 @@ impl Node for OutOfBand {
         }
         if self.claims_silence {
             Status::Masked {
-                silent: SilenceMask(silent),
-                constant: tutti_graph_node::ConstantMask::NONE,
+                silent: (0..64).filter(|c| silent >> c & 1 == 1).collect(),
+                constant: tutti_graph_node::Mask::NONE,
             }
         } else {
             Status::Modified

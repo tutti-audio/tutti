@@ -39,6 +39,7 @@ pub(crate) mod shape;
 pub(crate) mod time;
 pub(crate) mod wake;
 
+use std::marker::PhantomData;
 use std::sync::Arc;
 
 use tutti_buffers::MaxBlock;
@@ -284,76 +285,103 @@ impl<F: Float> Scratch<F> {
     }
 }
 
-/// A 64-channel bitset: bit `c` is channel `c`. Channels past 63 are never set.
-macro_rules! mask {
-    ($(#[$m:meta])* $name:ident) => {
-        $(#[$m])*
-        #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-        pub struct $name(pub u64);
+/// A 64-channel bitset of kind `K`: bit `c` is channel `c`. Channels past 63
+/// are never set. `K` only names what the set means ([`SilenceTag`] and its
+/// kin); `Mask<K>` is `Copy`, `Eq`, `Hash` and `Default` for every `K`.
+#[derive(tutti_derive::Kinded)]
+pub struct Mask<K>(u64, PhantomData<fn(K)>);
 
-        impl $name {
-            /// No channel set.
-            pub const NONE: Self = Self(0);
+impl<K> Mask<K> {
+    /// No channel set.
+    pub const NONE: Self = Self(0, PhantomData);
 
-            /// Whether channel `c` is set.
-            #[inline]
-            pub const fn get(self, c: usize) -> bool {
-                c < 64 && (self.0 >> c) & 1 == 1
-            }
+    /// The mask whose bit `c` is bit `c` of `bits`.
+    #[must_use]
+    pub(crate) const fn from_bits(bits: u64) -> Self {
+        Self(bits, PhantomData)
+    }
 
-            /// This mask with channel `c` set. A no-op past 63.
-            #[inline]
-            #[must_use]
-            pub const fn with(self, c: usize) -> Self {
-                if c < 64 {
-                    Self(self.0 | (1 << c))
-                } else {
-                    self
-                }
-            }
+    /// The bits: bit `c` is channel `c`.
+    #[must_use]
+    pub(crate) const fn bits(self) -> u64 {
+        self.0
+    }
 
-            /// Every channel below `n` set.
-            #[inline]
-            pub const fn all(n: usize) -> Self {
-                if n >= 64 {
-                    Self(u64::MAX)
-                } else {
-                    Self((1u64 << n) - 1)
-                }
-            }
+    /// The channels set, in order.
+    pub fn channels(self) -> impl Iterator<Item = usize> {
+        (0..64).filter(move |&c| self.get(c))
+    }
 
-            /// Whether every channel below `n` is set.
-            #[inline]
-            pub const fn covers(self, n: usize) -> bool {
-                let want = Self::all(n).0;
-                self.0 & want == want
-            }
+    /// Whether channel `c` is set.
+    #[inline]
+    pub const fn get(self, c: usize) -> bool {
+        c < 64 && (self.0 >> c) & 1 == 1
+    }
+
+    /// This mask with channel `c` set. A no-op past 63.
+    #[inline]
+    #[must_use]
+    pub const fn with(self, c: usize) -> Self {
+        if c < 64 {
+            Self::from_bits(self.0 | (1 << c))
+        } else {
+            self
         }
-    };
+    }
+
+    /// Every channel below `n` set.
+    #[inline]
+    pub const fn all(n: usize) -> Self {
+        if n >= 64 {
+            Self::from_bits(u64::MAX)
+        } else {
+            Self::from_bits((1u64 << n) - 1)
+        }
+    }
+
+    /// Whether every channel below `n` is set.
+    #[inline]
+    pub const fn covers(self, n: usize) -> bool {
+        let want = Self::all(n).0;
+        self.0 & want == want
+    }
 }
 
-mask!(
-    /// Channels known to be **exact** silence (every sample `0.0`) for the
-    /// whole block. Unset means unknown, not "not silent".
-    SilenceMask
-);
-mask!(
-    /// Channels known to hold one value for the whole block. Unset means
-    /// unknown.
-    ConstantMask
-);
-mask!(
-    /// Channels the executor aliased in place: output `c` already holds input
-    /// `c`. Only ever set for a node whose [`Shape::in_place`] is `true`.
-    InPlaceMask
-);
-mask!(
-    /// Audio ports with something on the other end: an input port with at
-    /// least one source, an output port with at least one consumer (an edge,
-    /// a feedback edge, a main output, a tap or a meter). Exact, never a
-    /// hint: an unset input reads silence because nothing feeds it.
-    WiredMask
-);
+impl<K> Default for Mask<K> {
+    fn default() -> Self {
+        Self::NONE
+    }
+}
+
+impl<K> FromIterator<usize> for Mask<K> {
+    /// The mask of the channels listed; one past 63 is never set.
+    fn from_iter<It: IntoIterator<Item = usize>>(channels: It) -> Self {
+        channels.into_iter().fold(Self::NONE, Self::with)
+    }
+}
+
+/// The kind of a [`Mask`] of channels known to be **exact** silence (every
+/// sample `0.0`) for the whole block. Unset means unknown, not "not silent".
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum SilenceTag {}
+
+/// The kind of a [`Mask`] of channels known to hold one value for the whole
+/// block. Unset means unknown.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ConstantTag {}
+
+/// The kind of a [`Mask`] of channels the executor aliased in place: output
+/// `c` already holds input `c`. Only ever set for a node whose
+/// [`Shape::in_place`] is `true`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum InPlaceTag {}
+
+/// The kind of a [`Mask`] of audio ports with something on the other end: an
+/// input port with at least one source, an output port with at least one
+/// consumer (an edge, a feedback edge, a main output, a tap or a meter).
+/// Exact, never a hint: an unset input reads silence because nothing feeds it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum WiredTag {}
 
 /// Which of a node's audio ports are wired, from the compiled plan: the
 /// plan's answer for the node, fixed between commits.
@@ -364,9 +392,9 @@ mask!(
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Wired {
     /// Input ports with a source.
-    pub inputs: WiredMask,
+    pub inputs: Mask<WiredTag>,
     /// Output ports with a consumer.
-    pub outputs: WiredMask,
+    pub outputs: Mask<WiredTag>,
 }
 
 impl Wired {
@@ -375,8 +403,8 @@ impl Wired {
     #[must_use]
     pub const fn all(inputs: usize, outputs: usize) -> Self {
         Self {
-            inputs: WiredMask::all(inputs),
-            outputs: WiredMask::all(outputs),
+            inputs: Mask::<WiredTag>::all(inputs),
+            outputs: Mask::<WiredTag>::all(outputs),
         }
     }
 }
@@ -394,9 +422,9 @@ pub enum Status {
     /// A claim the node must be able to back — the executor trusts it.
     Masked {
         /// Channels that are exact silence.
-        silent: SilenceMask,
+        silent: Mask<SilenceTag>,
         /// Channels that hold one value throughout.
-        constant: ConstantMask,
+        constant: Mask<ConstantTag>,
     },
     /// The node wrote nothing; this block's output is silence. The executor
     /// zeroes. Says nothing about the *next* block: a synth in a delayed
@@ -895,14 +923,20 @@ mod tests {
     /// `all` and `covers` agree at the edges, including the 64-channel cap.
     #[test]
     fn masks_cover_their_width() {
-        assert_eq!(SilenceMask::all(0), SilenceMask(0));
-        assert_eq!(SilenceMask::all(3), SilenceMask(0b111));
-        assert_eq!(SilenceMask::all(64), SilenceMask(u64::MAX));
-        assert!(SilenceMask(0b111).covers(3));
-        assert!(!SilenceMask(0b101).covers(3));
-        assert!(SilenceMask::NONE.covers(0));
-        assert!(!SilenceMask::NONE.with(70).get(70));
-        assert!(SilenceMask::NONE.with(5).get(5));
+        assert_eq!(Mask::<SilenceTag>::all(0), Mask::<SilenceTag>::from_bits(0));
+        assert_eq!(
+            Mask::<SilenceTag>::all(3),
+            Mask::<SilenceTag>::from_bits(0b111)
+        );
+        assert_eq!(
+            Mask::<SilenceTag>::all(64),
+            Mask::<SilenceTag>::from_bits(u64::MAX)
+        );
+        assert!(Mask::<SilenceTag>::from_bits(0b111).covers(3));
+        assert!(!Mask::<SilenceTag>::from_bits(0b101).covers(3));
+        assert!(Mask::<SilenceTag>::NONE.covers(0));
+        assert!(!Mask::<SilenceTag>::NONE.with(70).get(70));
+        assert!(Mask::<SilenceTag>::NONE.with(5).get(5));
     }
 
     /// A prepare carries the host's device quantum only when told, and a

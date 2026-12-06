@@ -51,7 +51,7 @@ use tutti_units::Moment;
 
 use super::alive::Alive;
 use super::tap::TapEnd;
-use crate::compile::ids::EventSlotId;
+use crate::compile::ids::{EventSlotTag, Id};
 use crate::exec::slots::EventSlots;
 use crate::{EventCapacity, EventTapId, TapAlign};
 use tutti_graph_node::{Env, EventKind, note_off_room};
@@ -151,7 +151,7 @@ impl EventTapWriter {
 pub(crate) fn event_tap_op<E: EventSlots + ?Sized>(
     tap: &mut EventTapWriter,
     events: &E,
-    src: EventSlotId,
+    src: Id<EventSlotTag>,
     env: &Env,
 ) {
     if tap.ring.is_disconnected() {

@@ -1,7 +1,7 @@
 //! Compiler pass 4: when each unit's inputs arrive and its outputs depart, and
 //! the output time every main output channel is aligned to.
 
-use crate::compile::ids::{PlanUnitId, Table};
+use crate::compile::ids::{PlanUnitTag, Table};
 use crate::compile::plan::Plan;
 use crate::compile::shapes::Units;
 use crate::model::spec::ValidGraph;
@@ -16,9 +16,9 @@ use tutti_units::{Latency, Samples};
 /// source of a merge point is delayed by its own gap to the arrival.
 pub(super) struct Timing {
     /// When each unit's inputs are all present.
-    pub(super) arrival: Table<PlanUnitId, Latency>,
+    pub(super) arrival: Table<PlanUnitTag, Latency>,
     /// When each unit's outputs leave it.
-    pub(super) departure: Table<PlanUnitId, Latency>,
+    pub(super) departure: Table<PlanUnitTag, Latency>,
     /// The graph's total latency: the output time of the main output.
     pub(super) total: Latency,
     /// The output time of an old main output's channels (see
@@ -64,12 +64,12 @@ pub(super) fn solve(
     // its delays itself (event and param edges included) from the solve's
     // arrivals.
     let solved = crate::delays(graph, prepare.sample_rate());
-    let arrival: Table<PlanUnitId, Latency> = units
+    let arrival: Table<PlanUnitTag, Latency> = units
         .keys
         .iter()
         .map(|&k| Latency::new(solved.arrival(k)))
         .collect();
-    let departure: Table<PlanUnitId, Latency> = units
+    let departure: Table<PlanUnitTag, Latency> = units
         .keys
         .iter()
         .map(|&k| Latency::new(solved.departure(k)))

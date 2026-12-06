@@ -10,7 +10,7 @@ use super::stage::{Origin, Route, Sink, Staged, sort_by_offset};
 use super::state::{Gone, Inject, State, Unit};
 use super::{Executor, Suspension, place, place_all};
 use crate::compile::carry::Carry;
-use crate::compile::ids::{Generation, PlanUnitId, TableSlice};
+use crate::compile::ids::{Generation, PlanUnitTag, TableSlice};
 use crate::compile::plan::{EventDelayKey, Placement, Plan, UnitIdx};
 use crate::exec::rings::EventFifo;
 use crate::model::gain::SumLane;
@@ -724,7 +724,7 @@ impl<F: Float> Executor<F> {
 fn flush_target<'a>(
     plan: &Plan,
     inject: &'a mut [Inject],
-    has_inject: &mut TableSlice<PlanUnitId, bool>,
+    has_inject: &mut TableSlice<PlanUnitTag, bool>,
     at: Sink,
 ) -> Option<&'a mut Inject> {
     if at.port >= plan.units[at.unit].shape.event_in {

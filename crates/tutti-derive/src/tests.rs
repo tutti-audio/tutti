@@ -1,7 +1,7 @@
 use quote::quote;
 
 use super::expand;
-use crate::{id, opaque_debug, params, ranged, stepped};
+use crate::{id, kinded, opaque_debug, params, ranged, stepped};
 
 fn refusal(input: proc_macro2::TokenStream) -> String {
     expand(input).expect_err("the input is refused").to_string()
@@ -569,5 +569,41 @@ fn an_id_derive_refuses_what_it_cannot_write_naming_the_type() {
             msg.contains(reason) && msg.contains("`T`"),
             "{reason}: {msg}"
         );
+    }
+}
+
+/// The kinded impls bound only the type, not its kind, and `ord` adds the ordering.
+#[test]
+fn a_kinded_type_expands_without_a_kind_bound_and_orders_on_request() {
+    let plain = kinded::expand(quote! { struct Slot<K>(u32, PhantomData<fn(K)>); })
+        .expect("expands")
+        .to_string();
+    assert!(
+        plain.contains("impl < K > :: core :: cmp :: PartialEq for Slot < K >"),
+        "{plain}"
+    );
+    assert!(!plain.contains("Ord for"), "{plain}");
+    let ordered = kinded::expand(quote! {
+        #[kinded(ord)]
+        struct Slot<K>(u32, PhantomData<fn(K)>);
+    })
+    .expect("expands")
+    .to_string();
+    assert!(
+        ordered.contains(":: core :: cmp :: Ord for Slot < K >"),
+        "{ordered}"
+    );
+}
+
+/// A type with no kind parameter or no phantom field is refused.
+#[test]
+fn a_kinded_type_without_a_kind_or_phantom_is_refused_naming_the_type() {
+    for input in [
+        quote! { struct Slot(u32, PhantomData<u8>); },
+        quote! { struct Slot<K>(u32, u8); },
+        quote! { enum Slot<K> { A } },
+    ] {
+        let msg = kinded::expand(input).expect_err("refused").to_string();
+        assert!(msg.contains("`Slot`") && msg.contains("Kinded"), "{msg}");
     }
 }

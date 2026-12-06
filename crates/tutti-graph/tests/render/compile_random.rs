@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use proptest::prelude::*;
 use tutti_graph::{
-    Edge, EventEdge, EventInputPort, EventOutputPort, InputPort, OutputPort, PortSource,
+    Edge, EventEdge, EventInputPort, EventOutputPort, Id, InputPort, OutputPort, PortSource,
     testing as common,
 };
 use tutti_graph_node::NodeKey;
@@ -122,12 +122,12 @@ proptest! {
 /// overwrite by the first's last reader. Anything else could be run
 /// concurrently by a parallel executor and would clobber a live buffer.
 fn brute_force_interference(plan: &tutti_graph::Plan) {
-    use tutti_graph::{OpId, Value};
+    use tutti_graph::{OpTag, Value};
     let n = plan.ops().len();
     // before[b] = every op that happens before b: its dependencies, and
     // theirs. Ops are in topological order, so one forward pass is enough.
     let deps = plan.op_dependencies();
-    let mut before: Vec<BTreeSet<OpId>> = Vec::with_capacity(n);
+    let mut before: Vec<BTreeSet<Id<OpTag>>> = Vec::with_capacity(n);
     for b in 0..n {
         let mut set = BTreeSet::new();
         for &a in deps.row(b) {
@@ -136,12 +136,12 @@ fn brute_force_interference(plan: &tutti_graph::Plan) {
         }
         before.push(set);
     }
-    let before = |a: OpId, b: OpId| before[b.index()].contains(&a);
+    let before = |a: Id<OpTag>, b: Id<OpTag>| before[b.index()].contains(&a);
     fn check<S: Copy + PartialEq + std::fmt::Debug>(
         kind: &str,
         values: &[Value<S>],
-        readers: impl Fn(&Value<S>) -> Vec<OpId>,
-        before: impl Fn(OpId, OpId) -> bool,
+        readers: impl Fn(&Value<S>) -> Vec<Id<OpTag>>,
+        before: impl Fn(Id<OpTag>, Id<OpTag>) -> bool,
     ) {
         for (i, u) in values.iter().enumerate() {
             for v in &values[i + 1..] {
@@ -170,7 +170,7 @@ fn brute_force_interference(plan: &tutti_graph::Plan) {
             }
         }
     }
-    let readers = |r: tutti_graph::Span<OpId>| plan.value_readers()[r.range()].to_vec();
+    let readers = |r: tutti_graph::Span<Id<OpTag>>| plan.value_readers()[r.range()].to_vec();
     check("Audio", plan.audio_values(), |v| readers(v.readers), before);
     check("Event", plan.event_values(), |v| readers(v.readers), before);
 }

@@ -7,6 +7,7 @@ const event::writer::MAX_EVENT_PORT_CAPACITY
 const event::writer::MIN_EVENT_PORT_CAPACITY
 const history::TransportHistory::JUMPS
 const node::MAX_PORTS
+const node::Mask::NONE
 const node::bus::Buses::NONE
 const node::bus::MAX_BUSES
 const node::limits::MAX_NODE_LATENCY
@@ -28,8 +29,12 @@ enum event::sorted::EventOrderError
 enum event::types::EventKind
 enum event::types::HarmonyKind
 enum event::writer::EventRejected
+enum node::ConstantTag
+enum node::InPlaceTag
 enum node::Resolution
+enum node::SilenceTag
 enum node::Status
+enum node::WiredTag
 enum node::bus::BusRole
 enum node::controls::SetError
 enum node::cost::Cost
@@ -99,6 +104,11 @@ fn node::Chase::push
 fn node::Chase::refused
 fn node::Cx::play_at
 fn node::Cx::transport_at
+fn node::Mask::all
+fn node::Mask::channels
+fn node::Mask::covers
+fn node::Mask::get
+fn node::Mask::with
 fn node::NodeParts::new
 fn node::NodeParts::params
 fn node::NodeParts::published
@@ -445,6 +455,7 @@ struct event::writer::PortCount
 struct history::TransportHistory
 struct node::Chase
 struct node::Cx
+struct node::Mask
 struct node::NodeParts
 struct node::Prepare
 struct node::Scratch

@@ -5,8 +5,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::compile::ids::{
-    AudioDelayId, AudioFeedbackId, EventDelayId, EventFeedbackId, Id, PlanEventTapId, PlanMeterId,
-    PlanTapId, Table, TableSlice,
+    AudioDelayTag, AudioFeedbackTag, EventDelayTag, EventFeedbackTag, Id, PlanEventTapTag,
+    PlanMeterTag, PlanTapTag, Table, TableSlice,
 };
 use crate::compile::plan::{AudioDelay, AudioDelayKey, EventDelayKey, Plan, PlanId};
 use crate::compile::program::{BySlot, Program};
@@ -34,44 +34,44 @@ pub(crate) struct Carry {
     /// over the plan it was compiled against.
     pub(crate) prev: Option<PlanId>,
     /// Each PDC ring's predecessor of the same key.
-    pub(crate) audio_rings: Table<AudioDelayId, Option<AudioDelayId>>,
+    pub(crate) audio_rings: Table<AudioDelayTag, Option<Id<AudioDelayTag>>>,
     /// Each event delay's predecessor of the same key.
-    pub(crate) event_rings: Table<EventDelayId, Option<EventDelayId>>,
+    pub(crate) event_rings: Table<EventDelayTag, Option<Id<EventDelayTag>>>,
     /// Each audio feedback ring's predecessor of the same key.
-    pub(crate) audio_fb: Table<AudioFeedbackId, Option<AudioFeedbackId>>,
+    pub(crate) audio_fb: Table<AudioFeedbackTag, Option<Id<AudioFeedbackTag>>>,
     /// Each event feedback FIFO's predecessor of the same key.
-    pub(crate) event_fb: Table<EventFeedbackId, Option<EventFeedbackId>>,
+    pub(crate) event_fb: Table<EventFeedbackTag, Option<Id<EventFeedbackTag>>>,
     /// Each tap's predecessor of the same id.
-    pub(crate) taps: Table<PlanTapId, Option<PlanTapId>>,
+    pub(crate) taps: Table<PlanTapTag, Option<Id<PlanTapTag>>>,
     /// Each event tap's predecessor of the same id.
-    pub(crate) event_taps: Table<PlanEventTapId, Option<PlanEventTapId>>,
+    pub(crate) event_taps: Table<PlanEventTapTag, Option<Id<PlanEventTapTag>>>,
     /// Each meter's predecessor of the same id.
-    pub(crate) meters: Table<PlanMeterId, Option<PlanMeterId>>,
+    pub(crate) meters: Table<PlanMeterTag, Option<Id<PlanMeterTag>>>,
     /// Each sum lane's predecessor on the same edge, by index: a plain addend
     /// has none.
     pub(crate) lanes: Vec<Option<usize>>,
     /// `(new, old)`: a ring with no predecessor of its key that starts from a
     /// copy of the old ring, which stays (a main output change's channels).
-    pub(crate) copy: Vec<(AudioDelayId, AudioDelayId)>,
+    pub(crate) copy: Vec<(Id<AudioDelayTag>, Id<AudioDelayTag>)>,
     /// The old event delays with no successor, in key order.
-    pub(crate) vanished_delays: Vec<Vanished<EventDelayId>>,
+    pub(crate) vanished_delays: Vec<Vanished<Id<EventDelayTag>>>,
     /// The old event feedback with no successor, in key order.
-    pub(crate) vanished_feedback: Vec<Vanished<EventFeedbackId>>,
+    pub(crate) vanished_feedback: Vec<Vanished<Id<EventFeedbackTag>>>,
 }
 
 /// The ids of the rows of `table` by their keys.
-fn keyed<I: Id, T, K: Ord>(table: &TableSlice<I, T>, key: impl Fn(&T) -> K) -> BTreeMap<K, I> {
+fn keyed<I, T, K: Ord>(table: &TableSlice<I, T>, key: impl Fn(&T) -> K) -> BTreeMap<K, Id<I>> {
     table.iter_enumerated().map(|(i, t)| (key(t), i)).collect()
 }
 
 /// For each row of `new`, the row of `old` with its key; none when `carries`
 /// is false.
-fn matched<I: Id, T, K: Ord>(
+fn matched<I, T, K: Ord>(
     new: &TableSlice<I, T>,
-    old: &BTreeMap<K, I>,
+    old: &BTreeMap<K, Id<I>>,
     carries: bool,
     key: impl Fn(&T) -> K,
-) -> Table<I, Option<I>> {
+) -> Table<I, Option<Id<I>>> {
     new.iter()
         .map(|t| old.get(&key(t)).copied().filter(|_| carries))
         .collect()
@@ -79,12 +79,12 @@ fn matched<I: Id, T, K: Ord>(
 
 /// The rows of `old`, in key order, that no row of `new` continues: all of
 /// them when `carries` is false.
-fn unmatched<'a, I: Id, T, K: Ord>(
+fn unmatched<'a, I, T, K: Ord>(
     new: &TableSlice<I, T>,
-    old: &'a BTreeMap<K, I>,
+    old: &'a BTreeMap<K, Id<I>>,
     carries: bool,
     key: impl Fn(&T) -> K,
-) -> impl Iterator<Item = (&'a K, I)> {
+) -> impl Iterator<Item = (&'a K, Id<I>)> {
     let kept: BTreeSet<K> = new.iter().map(key).collect();
     old.iter()
         .filter(move |(k, _)| !(carries && kept.contains(*k)))
@@ -174,14 +174,14 @@ impl Carry {
 /// of rings, not of their order in the plan: what a source on a new channel
 /// starts from, with none of its history zero-filled.
 fn ring_by_source(
-    delays: &TableSlice<AudioDelayId, AudioDelay>,
-) -> BTreeMap<PortSource, AudioDelayId> {
-    let mut by_source: BTreeMap<PortSource, AudioDelayId> = BTreeMap::new();
+    delays: &TableSlice<AudioDelayTag, AudioDelay>,
+) -> BTreeMap<PortSource, Id<AudioDelayTag>> {
+    let mut by_source: BTreeMap<PortSource, Id<AudioDelayTag>> = BTreeMap::new();
     for (i, d) in delays.iter_enumerated() {
         let AudioDelayKey::Output { from, .. } = d.key else {
             continue;
         };
-        let better = |j: &AudioDelayId| {
+        let better = |j: &Id<AudioDelayTag>| {
             let best = &delays[*j];
             (d.len, std::cmp::Reverse(d.key)) > (best.len, std::cmp::Reverse(best.key))
         };
@@ -200,9 +200,9 @@ fn ring_by_source(
 fn copy_origin(
     bank: Option<MainOutputBank>,
     key: &AudioDelayKey,
-    old: &BTreeMap<AudioDelayKey, AudioDelayId>,
-    by_source: &BTreeMap<PortSource, AudioDelayId>,
-) -> Option<AudioDelayId> {
+    old: &BTreeMap<AudioDelayKey, Id<AudioDelayTag>>,
+    by_source: &BTreeMap<PortSource, Id<AudioDelayTag>>,
+) -> Option<Id<AudioDelayTag>> {
     let AudioDelayKey::Output { channel, from } = *key else {
         return None;
     };
@@ -268,7 +268,7 @@ mod tests {
         let mut order: Vec<usize> = (0..delays.len()).collect();
         for _ in 0..delays.len() {
             order.rotate_left(1);
-            let shuffled: Table<AudioDelayId, AudioDelay> =
+            let shuffled: Table<AudioDelayTag, AudioDelay> =
                 order.iter().map(|&i| delays[i]).collect();
             let by = ring_by_source(&shuffled);
             assert_eq!(

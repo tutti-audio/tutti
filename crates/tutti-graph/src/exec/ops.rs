@@ -2,7 +2,7 @@
 //! outputs and captures.
 
 use super::node_op::Flags;
-use crate::compile::ids::{AudioSlotId, EventSlotId};
+use crate::compile::ids::{AudioSlotTag, EventSlotTag, Id};
 use crate::compile::plan::{EMPTY_SLOT, GainPortOp, InputBound, ZERO_SLOT};
 use crate::exec::arena::Role;
 use crate::exec::merge::{merge_params, merge_walk};
@@ -20,7 +20,7 @@ pub(crate) fn main_input<F: Float, A: AudioSlots<F>, Fl: SlotFlags + ?Sized>(
     flags: &mut Fl,
     inputs: &[&[F]],
     channel: u16,
-    dst: AudioSlotId,
+    dst: Id<AudioSlotTag>,
     frames: usize,
 ) {
     arena
@@ -35,8 +35,8 @@ pub(crate) fn delay_op<F: Float, A: AudioSlots<F>, Fl: SlotFlags + ?Sized>(
     ring: &mut AudioRing<F>,
     arena: &mut A,
     flags: &mut Fl,
-    src: AudioSlotId,
-    dst: AudioSlotId,
+    src: Id<AudioSlotTag>,
+    dst: Id<AudioSlotTag>,
     frames: usize,
 ) {
     let src_silent = flags.get(src).is_silent();
@@ -77,10 +77,10 @@ pub(crate) fn sum_op<F: Float, A: AudioSlots<F>, Fl: SlotFlags + ?Sized, E: Even
     arena: &mut A,
     flags: &mut Fl,
     events: &E,
-    list: &[AudioSlotId],
+    list: &[Id<AudioSlotTag>],
     lanes: &mut [SumLane<F>],
-    gains: &[GainPortOp<EventSlotId>],
-    dst: AudioSlotId,
+    gains: &[GainPortOp<Id<EventSlotTag>>],
+    dst: Id<AudioSlotTag>,
     frames: usize,
     declick: Samples,
 ) {
@@ -146,8 +146,8 @@ pub(crate) fn sum_op<F: Float, A: AudioSlots<F>, Fl: SlotFlags + ?Sized, E: Even
 pub(crate) fn event_delay_op<E: EventSlots + ?Sized>(
     fifo: &mut EventFifo,
     events: &mut E,
-    src: EventSlotId,
-    dst: EventSlotId,
+    src: Id<EventSlotTag>,
+    dst: Id<EventSlotTag>,
     frames: usize,
 ) -> u64 {
     let (input, output) = event_pair(events, src, dst);
@@ -161,8 +161,8 @@ pub(crate) fn event_delay_op<E: EventSlots + ?Sized>(
 /// (`event_slot_capacity`) otherwise. The count is the caller's to charge
 /// (`Dropped::charge_merge`).
 pub(crate) fn event_merge_op<E: EventSlots + ?Sized>(
-    list: &[EventSlotId],
-    dst: EventSlotId,
+    list: &[Id<EventSlotTag>],
+    dst: Id<EventSlotTag>,
     bound: Option<InputBound>,
     events: &mut E,
 ) -> u64 {
@@ -205,7 +205,7 @@ pub(crate) fn output_op<F: Float, A: AudioSlots<F>, Fl: SlotFlags + ?Sized>(
     out: &mut [F],
     arena: &A,
     flags: &Fl,
-    src: AudioSlotId,
+    src: Id<AudioSlotTag>,
 ) {
     let s = arena.slot(src, out.len());
     match ring {
@@ -222,7 +222,7 @@ pub(crate) fn capture_op<F: Float, A: AudioSlots<F>, Fl: SlotFlags + ?Sized>(
     ring: &mut AudioRing<F>,
     arena: &A,
     flags: &Fl,
-    src: AudioSlotId,
+    src: Id<AudioSlotTag>,
     frames: usize,
 ) {
     ring.push(arena.slot(src, frames), flags.get(src).is_silent());

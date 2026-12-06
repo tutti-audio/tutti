@@ -589,9 +589,9 @@ impl<N: Node<F> + ?Sized, F: Float> Direct<N, F> {
             len,
             &ins[..n_in],
             &mut out_refs[..n_out],
-            tutti_graph_node::SilenceMask::NONE,
-            tutti_graph_node::ConstantMask::NONE,
-            tutti_graph_node::InPlaceMask::NONE,
+            tutti_graph_node::Mask::NONE,
+            tutti_graph_node::Mask::NONE,
+            tutti_graph_node::Mask::NONE,
             &sorted[..self.events_in.len()],
             &mut writers[..n_ev_out],
         )

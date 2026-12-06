@@ -92,7 +92,7 @@
 //! future frame holds its credit until it lands, so the limit is on
 //! *outstanding* commands, not on commands per block.
 
-use crate::compile::ids::{PlanUnitId, TableSlice};
+use crate::compile::ids::{Id, PlanUnitTag, TableSlice};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -251,7 +251,7 @@ pub(crate) struct CommandTx {
 /// the [`EventKind`] or [`ParamKind`] it delivers.
 #[derive(Clone, Copy, Debug)]
 struct DueItem<T> {
-    unit: PlanUnitId,
+    unit: Id<PlanUnitTag>,
     port: u16,
     seq: u64,
     /// `Command::pos`, as bits (non-negative, so they sort like the value).
@@ -262,7 +262,7 @@ struct DueItem<T> {
 
 impl<T> DueItem<T> {
     /// `cmd` landing on plan unit `unit` at `offset`.
-    fn of(cmd: &Command, unit: PlanUnitId, offset: Offset, kind: T) -> Self {
+    fn of(cmd: &Command, unit: Id<PlanUnitTag>, offset: Offset, kind: T) -> Self {
         Self {
             unit,
             port: cmd.to.port,
@@ -277,7 +277,7 @@ impl<T> DueItem<T> {
     /// then timeline position, then scheduling order. Unique (`seq` is), so
     /// the unstable sort is deterministic, and it sorts in place, where the
     /// stable one would allocate.
-    fn order(&self) -> (PlanUnitId, u16, Offset, u64, u64) {
+    fn order(&self) -> (Id<PlanUnitTag>, u16, Offset, u64, u64) {
         (self.unit, self.port, self.offset, self.pos, self.seq)
     }
 }
@@ -523,7 +523,7 @@ impl CommandRx {
         env: &Env,
         plan: &Plan,
         applied: u64,
-        has_due: &mut TableSlice<PlanUnitId, bool>,
+        has_due: &mut TableSlice<PlanUnitTag, bool>,
     ) {
         self.pull();
         self.crossings.observe(env);
@@ -679,7 +679,7 @@ impl<K, V> Copy for DueView<'_, K, V> {}
 impl<'a, K, V> DueView<'a, K, V> {
     /// This block's deliveries to port `port` of plan unit `unit`, sorted by
     /// offset.
-    pub(crate) fn port(&self, unit: PlanUnitId, port: u16) -> &'a [V] {
+    pub(crate) fn port(&self, unit: Id<PlanUnitTag>, port: u16) -> &'a [V] {
         let start = self
             .due
             .partition_point(|d| (d.unit, d.port) < (unit, port));

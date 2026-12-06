@@ -1,7 +1,7 @@
 //! Running a node op: its params, its mode and any crossfade, and the call
 //! into the node.
 
-use crate::compile::ids::AudioSlotId;
+use crate::compile::ids::AudioSlotTag;
 use std::cell::Cell;
 use tutti_buffers::Float;
 
@@ -9,7 +9,7 @@ use tutti_buffers::MaxBlock;
 use tutti_units::{Losses, Recoveries, Samples, Tail};
 
 use super::state::{Inject, Unit};
-use crate::compile::ids::{Generation, PlanUnitId};
+use crate::compile::ids::{Generation, Id, PlanUnitTag};
 use crate::compile::plan::{Direct, Form, NodePorts, NodeTables, Plan, PlanUnit, PortSlots};
 use crate::edges::rtlog::LogSink;
 use crate::exec::arena::Role;
@@ -19,8 +19,8 @@ use crate::exec::loss::Dropped;
 use crate::exec::merge::{merge_into, merge_params, merge_walk};
 use crate::exec::slots::{AudioSlots, EventSlot, EventSlots, SlotFlags};
 use tutti_graph_node::{
-    ConstantMask, Cx, Env, Event, EventWriter, InPlaceMask, Io, LogSlots, MAX_PORTS, Node, Offset,
-    ParamEvent, ParamInput, PortCount, SilenceMask, SortedEvents, Status, TransportHistory,
+    ConstantTag, Cx, Env, Event, EventWriter, InPlaceTag, Io, LogSlots, MAX_PORTS, Mask, Node,
+    Offset, ParamEvent, ParamInput, PortCount, SilenceTag, SortedEvents, Status, TransportHistory,
     fade_gains,
 };
 use tutti_music::MeterMap;
@@ -210,7 +210,7 @@ pub(super) fn fading_node_op<
             &mut outs[..aout.len()],
             silent,
             constant,
-            InPlaceMask::NONE,
+            Mask::<InPlaceTag>::NONE,
             &evin[..ein.len()],
             &mut evout[..eout.len()],
         )
@@ -324,22 +324,26 @@ impl Flags {
 /// wide, and `compile` refuses a wider node anyway).
 #[inline]
 pub(super) fn in_masks<Fl: SlotFlags + ?Sized>(
-    ain: &[AudioSlotId],
+    ain: &[Id<AudioSlotTag>],
     flags: &Fl,
-) -> (SilenceMask, ConstantMask) {
-    let (mut silent, mut constant) = (0u64, 0u64);
-    for (c, &s) in (0..64u32).zip(ain) {
+) -> (Mask<SilenceTag>, Mask<ConstantTag>) {
+    let (mut silent, mut constant) = (Mask::NONE, Mask::NONE);
+    for (c, &s) in (0..64).zip(ain) {
         let f = flags.get(s);
-        silent |= u64::from(f.is_silent()) << c;
-        constant |= u64::from(f.is_constant()) << c;
+        if f.is_silent() {
+            silent = silent.with(c);
+        }
+        if f.is_constant() {
+            constant = constant.with(c);
+        }
     }
-    (SilenceMask(silent), ConstantMask(constant))
+    (silent, constant)
 }
 
 /// A node op's constants: its unit and the block's.
 pub(crate) struct Head<'p, 'e> {
     /// The unit's place in [`Plan::units`].
-    pub(crate) unit: PlanUnitId,
+    pub(crate) unit: Id<PlanUnitTag>,
     /// The unit: where it lives in the store, its shape and arrival.
     pub(crate) pu: &'p PlanUnit,
     /// What lowering knows of its call.
@@ -671,8 +675,8 @@ pub(super) fn direct_op<
     nodes: &NodeTables,
 ) {
     let PortSlots { ain, aout, .. } = h.ports.slots(nodes);
-    let ain: &[AudioSlotId; I] = ain.try_into().expect("a direct row's input count");
-    let aout: &[AudioSlotId; O] = aout.try_into().expect("a direct row's output count");
+    let ain: &[Id<AudioSlotTag>; I] = ain.try_into().expect("a direct row's input count");
+    let aout: &[Id<AudioSlotTag>; O] = aout.try_into().expect("a direct row's output count");
     let frames = h.frames;
     node_op(u, h, st, PortSlots::audio(ain, aout), |call, node, st| {
         let (ins, mut outs) = st.arena.direct::<I, O>(frames, d);
@@ -844,11 +848,11 @@ pub(super) struct Call<'p, 'e, F: Float> {
     tempo: Option<&'e TempoMap>,
     max: MaxBlock,
     frames: usize,
-    unit: PlanUnitId,
+    unit: Id<PlanUnitTag>,
     pu: &'p PlanUnit,
     ports: &'p NodePorts,
-    silent: SilenceMask,
-    constant: ConstantMask,
+    silent: Mask<SilenceTag>,
+    constant: Mask<ConstantTag>,
     /// Events each of the node's event output writers accepts: its declared
     /// `Shape::event_capacity`, or the executor's default.
     cap: usize,
@@ -911,7 +915,7 @@ impl<'p, F: Float> Call<'p, '_, F> {
         &self,
         node: &mut dyn Node<F>,
         arena: &mut A,
-        borrows: &[(AudioSlotId, Role)],
+        borrows: &[(Id<AudioSlotTag>, Role)],
     ) -> Status {
         let (n_in, n_out) = (self.ports.ain as usize, self.ports.aout as usize);
         debug_assert!(n_in <= N && n_out <= N);
@@ -1014,9 +1018,9 @@ impl<'p, F: Float> Call<'p, '_, F> {
 pub(super) fn finish<F: Float, A: AudioSlots<F>, Fl: SlotFlags + ?Sized>(
     status: Status,
     frames: usize,
-    ain: &[AudioSlotId],
-    aout: &[AudioSlotId],
-    in_place: InPlaceMask,
+    ain: &[Id<AudioSlotTag>],
+    aout: &[Id<AudioSlotTag>],
+    in_place: Mask<InPlaceTag>,
     arena: &mut A,
     flags: &mut Fl,
 ) {

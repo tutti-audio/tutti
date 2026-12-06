@@ -1,7 +1,7 @@
 //! Compiler passes 2 and 3 over the units: the direct dependencies with the
 //! cycles refused, then the one serial order.
 
-use crate::compile::ids::PlanUnitId;
+use crate::compile::ids::{Id, PlanUnitTag};
 use crate::compile::order;
 use crate::compile::shapes::Units;
 use crate::compile::{CompileError, CycleEdge};
@@ -145,7 +145,7 @@ pub(super) fn acyclic(graph: &ValidGraph, units: &Units) -> Result<Dependencies,
 ///
 /// Takes the acyclic [`Dependencies`] and the `units` they are over; returns
 /// every unit exactly once, each after all of its predecessors.
-pub(super) fn order(dependencies: &Dependencies, units: &Units) -> Vec<PlanUnitId> {
+pub(super) fn order(dependencies: &Dependencies, units: &Units) -> Vec<Id<PlanUnitTag>> {
     let sorted = order::kahn(&dependencies.preds);
     debug_assert!(sorted.cyclic.is_empty(), "the SCC pass left a cycle");
     sorted

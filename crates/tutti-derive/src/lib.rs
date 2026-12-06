@@ -187,8 +187,8 @@ pub fn derive_ranged(input: TokenStream) -> TokenStream {
 /// a map the caller fills). `get` has the struct's visibility. No serde and no `TryFrom` are
 /// written: a stored id writes its own `Deserialize` through `new`.
 ///
-/// This is a minted public id, a different thing from the graph's `Id<Tag>` that its `ids!`
-/// makes.
+/// This is a minted public id, a different thing from `tutti_graph::Id<Tag>`, a position in
+/// one of a plan's tables.
 ///
 /// Its doctests are the tutti-rt `id` module's: a proc-macro crate cannot depend on its output.
 ///
@@ -198,6 +198,24 @@ pub fn derive_ranged(input: TokenStream) -> TokenStream {
 #[proc_macro_derive(Id, attributes(id))]
 pub fn derive_id(input: TokenStream) -> TokenStream {
     id::expand(input.into())
+        .unwrap_or_else(syn::Error::into_compile_error)
+        .into()
+}
+
+/// Writes the impls of a value tagged with a kind: `Clone`, `Copy`, `PartialEq`, `Eq`, `Hash`
+/// and `Debug`, and `PartialOrd` and `Ord` under `#[kinded(ord)]`.
+///
+/// It is written on a tuple struct `Name<K>(Raw, PhantomData<fn(K)>)` with one type parameter.
+/// `K` only names the kind and is never built, so the impls carry no bound on it (a derive
+/// would bound `K` by each trait). They compare, hash and order by the raw field, which must
+/// itself be `Copy`, `Eq`, `Hash` and `Ord` as the impls need; `Debug` writes `Name(raw)`.
+///
+/// An enum, a union, a named-field struct, a type without exactly one type parameter and a
+/// struct whose second field is no `PhantomData` are compile errors that name the type and
+/// the reason. The code it writes names `::core`.
+#[proc_macro_derive(Kinded, attributes(kinded))]
+pub fn derive_kinded(input: TokenStream) -> TokenStream {
+    kinded::expand(input.into())
         .unwrap_or_else(syn::Error::into_compile_error)
         .into()
 }
@@ -215,6 +233,7 @@ fn units_crate() -> TokenStream2 {
 }
 
 mod id;
+mod kinded;
 mod opaque_debug;
 mod params;
 mod ranged;

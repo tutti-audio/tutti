@@ -9,8 +9,8 @@
 use tutti_buffers::{ChannelLayout, Float};
 use tutti_dsp::SimdLanes;
 use tutti_graph_node::{
-    Chase, ConstantMask, Cx, InEvents, IntoNode, Io, Node, NodeParts, Prepare, Resolution, Shape,
-    SilenceMask, Status,
+    Chase, ConstantTag, Cx, InEvents, IntoNode, Io, Mask, Node, NodeParts, Prepare, Resolution,
+    Shape, SilenceTag, Status,
 };
 
 use crate::SoundFontUnit;
@@ -87,19 +87,19 @@ impl<F: Float + SimdLanes> Node<F> for SoundFontUnit<F> {
             return Status::Idle;
         }
         let (_, mut outputs) = io.split();
-        let mut silent = SilenceMask::NONE;
+        let mut silent = Mask::<SilenceTag>::NONE;
         for (c, (out, plane)) in outputs.iter_mut().zip(&self.planes).enumerate() {
             out[..size].copy_from_slice(&plane[..size]);
             if !heard.has(Plane::ALL[c]) {
                 silent = silent.with(c);
             }
         }
-        if silent == SilenceMask::NONE {
+        if silent == Mask::<SilenceTag>::NONE {
             Status::Modified
         } else {
             Status::Masked {
                 silent,
-                constant: ConstantMask::NONE,
+                constant: Mask::<ConstantTag>::NONE,
             }
         }
     }

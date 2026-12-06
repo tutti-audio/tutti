@@ -11,8 +11,8 @@ use std::num::NonZeroU32;
 
 use crate::NodeMix;
 use crate::compile::ids::{
-    AudioFeedbackId, AudioValueId, EventFeedbackId, EventValueId, Id, OpId, PlanUnitId, Table,
-    TableSlice,
+    AudioFeedbackTag, AudioValueTag, EventFeedbackTag, EventValueTag, Id, OpTag, PlanUnitTag,
+    Table, TableSlice,
 };
 use crate::compile::plan::{
     AudioDelay, AudioDelayKey, AudioFeedbackKey, Csr, EventDelay, EventDelayKey, EventFeedbackKey,
@@ -25,7 +25,7 @@ use crate::compile::timing::Timing;
 use crate::model::param_cells::ParamIn;
 use crate::model::spec::{EventEdge, EventInputPort, EventOutputPort, ValidGraph};
 use crate::{Edge, EdgeId, FeedbackFrom, InputPort, LaneSources, OutputPort, PortSource};
-use tutti_graph_node::{InPlaceMask, MAX_PORTS, NodeKey, Prepare, Shape};
+use tutti_graph_node::{InPlaceTag, MAX_PORTS, Mask, NodeKey, Prepare, Shape};
 use tutti_units::{Latency, Samples};
 
 /// The ops, in emission order, with the values they write and read.
@@ -34,8 +34,8 @@ type Ops = Op<ARef, ERef>;
 /// A value under construction: its writer, once the op is pushed, and the ops
 /// that read it.
 struct Written {
-    writer: Option<OpId>,
-    readers: Vec<OpId>,
+    writer: Option<Id<OpTag>>,
+    readers: Vec<Id<OpTag>>,
 }
 
 /// The audio feedback key of `f`: the edge, and the generation of its source.
@@ -63,7 +63,7 @@ fn event_feedback_key(
 }
 
 /// The id of the feedback keyed `key` among the sorted feedback `list`.
-fn feedback_in<F: Id, K: Ord + Copy>(key: K, list: &TableSlice<F, K>) -> F {
+fn feedback_in<F, K: Ord + Copy>(key: K, list: &TableSlice<F, K>) -> Id<F> {
     list.search_by_key(&key, |k| *k)
         .expect("feedback keys are collected before they are read")
 }
@@ -80,7 +80,7 @@ fn feedback_in<F: Id, K: Ord + Copy>(key: K, list: &TableSlice<F, K>) -> F {
 pub(super) fn emit(
     graph: &ValidGraph,
     units: &Units,
-    order: &[PlanUnitId],
+    order: &[Id<PlanUnitTag>],
     timing: &Timing,
     prepare: &Prepare,
 ) -> Program<ByValue> {
@@ -112,7 +112,7 @@ struct Addend {
 #[derive(Clone, Copy)]
 struct GainDrive {
     from: EventOutputPort,
-    value: EventValueId,
+    value: Id<EventValueTag>,
 }
 
 /// The emission in progress: the read-only graph, the program so far, and
@@ -125,15 +125,15 @@ struct Emitter<'a> {
     /// The largest block, which sizes the FIFO of every event delay.
     block: usize,
     program: Program<ByValue>,
-    audio: Table<AudioValueId, Written>,
-    event: Table<EventValueId, Written>,
+    audio: Table<AudioValueTag, Written>,
+    event: Table<EventValueTag, Written>,
     /// The ops each op waits for.
-    deps: Table<OpId, BTreeSet<OpId>>,
+    deps: Table<OpTag, BTreeSet<Id<OpTag>>>,
     /// The main input channels read, ascending, each with the value it is
     /// copied into.
-    main_inputs: Vec<(u16, AudioValueId)>,
+    main_inputs: Vec<(u16, Id<AudioValueTag>)>,
     /// The node op of each unit already emitted.
-    node_ops: Table<PlanUnitId, Option<OpId>>,
+    node_ops: Table<PlanUnitTag, Option<Id<OpTag>>>,
 }
 
 impl<'a> Emitter<'a> {
@@ -141,7 +141,7 @@ impl<'a> Emitter<'a> {
     /// value once, in channel order.
     fn new(graph: &'a ValidGraph, units: &'a Units, timing: &'a Timing, prepare: &Prepare) -> Self {
         let topology = graph.topology();
-        let audio_feedback: Table<AudioFeedbackId, AudioFeedbackKey> = topology
+        let audio_feedback: Table<AudioFeedbackTag, AudioFeedbackKey> = topology
             .edges
             .values()
             .flatten()
@@ -152,7 +152,7 @@ impl<'a> Emitter<'a> {
             .collect::<BTreeSet<_>>()
             .into_iter()
             .collect();
-        let event_feedback: Table<EventFeedbackId, EventFeedbackKey> = graph
+        let event_feedback: Table<EventFeedbackTag, EventFeedbackKey> = graph
             .events()
             .iter()
             .flat_map(|(&at, sources)| {
@@ -235,7 +235,7 @@ impl<'a> Emitter<'a> {
             .iter()
             .map(|key| self.feedback_capacity(key))
             .collect();
-        let mut value_readers: Vec<OpId> = Vec::new();
+        let mut value_readers: Vec<Id<OpTag>> = Vec::new();
         let mut values = |written: Vec<Written>| -> Vec<Value<()>> {
             written
                 .into_iter()
@@ -253,8 +253,8 @@ impl<'a> Emitter<'a> {
             &self
                 .deps
                 .into_iter()
-                .map(|row| row.into_iter().collect::<Vec<OpId>>())
-                .collect::<Table<OpId, Vec<OpId>>>(),
+                .map(|row| row.into_iter().collect::<Vec<Id<OpTag>>>())
+                .collect::<Table<OpTag, Vec<Id<OpTag>>>>(),
         );
         self.program.sizing.feedback = feedback;
         self.program.node_op = self
@@ -286,14 +286,14 @@ impl<'a> Emitter<'a> {
 
     // ---- values and ops ------------------------------------------------------
 
-    fn new_audio(&mut self) -> AudioValueId {
+    fn new_audio(&mut self) -> Id<AudioValueTag> {
         self.audio.push(Written {
             writer: None,
             readers: Vec::new(),
         })
     }
 
-    fn new_event(&mut self, capacity: EventSlotCapacity) -> EventValueId {
+    fn new_event(&mut self, capacity: EventSlotCapacity) -> Id<EventValueTag> {
         self.program.sizing.values.push(capacity);
         self.event.push(Written {
             writer: None,
@@ -302,7 +302,7 @@ impl<'a> Emitter<'a> {
     }
 
     /// Appends `op`, which becomes the writer of the values it writes.
-    fn push(&mut self, op: Ops) -> OpId {
+    fn push(&mut self, op: Ops) -> Id<OpTag> {
         let id = self.program.ops.push(op);
         self.deps.push(BTreeSet::new());
         let (audio, event): (Vec<ARef>, Vec<ERef>) = match op {
@@ -334,7 +334,7 @@ impl<'a> Emitter<'a> {
         id
     }
 
-    fn read_audio(&mut self, v: AudioValueId, op: OpId) {
+    fn read_audio(&mut self, v: Id<AudioValueTag>, op: Id<OpTag>) {
         let w = self.audio[v]
             .writer
             .expect("a value is written before it is read");
@@ -342,7 +342,7 @@ impl<'a> Emitter<'a> {
         self.deps[op].insert(w);
     }
 
-    fn read_event(&mut self, v: EventValueId, op: OpId) {
+    fn read_event(&mut self, v: Id<EventValueTag>, op: Id<OpTag>) {
         let w = self.event[v]
             .writer
             .expect("a value is written before it is read");
@@ -350,20 +350,20 @@ impl<'a> Emitter<'a> {
         self.deps[op].insert(w);
     }
 
-    fn read_aref(&mut self, r: ARef, op: OpId) {
+    fn read_aref(&mut self, r: ARef, op: Id<OpTag>) {
         if let ARef::Val(v) = r {
             self.read_audio(v, op);
         }
     }
 
-    fn read_eref(&mut self, r: ERef, op: OpId) {
+    fn read_eref(&mut self, r: ERef, op: Id<OpTag>) {
         if let ERef::Val(v) = r {
             self.read_event(v, op);
         }
     }
 
     /// Pushes `op` and records that it reads each of `srcs`.
-    fn push_reading(&mut self, op: Ops, srcs: &[ARef]) -> OpId {
+    fn push_reading(&mut self, op: Ops, srcs: &[ARef]) -> Id<OpTag> {
         let id = self.push(op);
         for &src in srcs {
             self.read_aref(src, id);
@@ -380,7 +380,7 @@ impl<'a> Emitter<'a> {
     }
 
     /// The value an audio output port writes, if the node and port exist.
-    fn audio_out(&self, port: OutputPort) -> Option<AudioValueId> {
+    fn audio_out(&self, port: OutputPort) -> Option<Id<AudioValueTag>> {
         let Op::Node { audio_out, .. } = self.node_op(port.node)? else {
             unreachable!("a unit's op is its node")
         };
@@ -390,7 +390,7 @@ impl<'a> Emitter<'a> {
     }
 
     /// The value an event output port writes, if the node and port exist.
-    fn event_out(&self, port: EventOutputPort) -> Option<EventValueId> {
+    fn event_out(&self, port: EventOutputPort) -> Option<Id<EventValueTag>> {
         let Op::Node { event_out, .. } = self.node_op(port.node)? else {
             unreachable!("a unit's op is its node")
         };
@@ -410,7 +410,7 @@ impl<'a> Emitter<'a> {
     }
 
     /// The value a main input channel is copied into, if it is read.
-    fn main_input(&self, channel: u16) -> Option<AudioValueId> {
+    fn main_input(&self, channel: u16) -> Option<Id<AudioValueTag>> {
         self.main_inputs
             .binary_search_by_key(&channel, |&(ch, _)| ch)
             .ok()
@@ -424,7 +424,7 @@ impl<'a> Emitter<'a> {
 
     /// The value `source` reads and when it departs; `None` for a port that
     /// does not exist.
-    fn source(&self, source: PortSource) -> Option<(AudioValueId, Latency)> {
+    fn source(&self, source: PortSource) -> Option<(Id<AudioValueTag>, Latency)> {
         match source {
             PortSource::Node(p) => Some((self.audio_out(p)?, self.departure(p.node))),
             PortSource::MainInput(ch) => Some((self.main_input(ch)?, Latency::ZERO)),
@@ -432,7 +432,7 @@ impl<'a> Emitter<'a> {
     }
 
     /// The value of an event output, a port a checked graph names.
-    fn event_source(&self, from: EventOutputPort) -> EventValueId {
+    fn event_source(&self, from: EventOutputPort) -> Id<EventValueTag> {
         self.event_out(from)
             .expect("a source is emitted before its readers")
     }
@@ -453,7 +453,7 @@ impl<'a> Emitter<'a> {
         from: EventOutputPort,
         to: Latency,
         key: EventDelayKey,
-    ) -> EventValueId {
+    ) -> Id<EventValueTag> {
         let v = self.event_source(from);
         let by = self.departure(from.node).gap_to(to);
         self.align_event(v, by, key)
@@ -461,7 +461,7 @@ impl<'a> Emitter<'a> {
 
     /// `v` through its PDC delay of `by` frames, keyed `key`: the value itself
     /// when `by` is zero (no op), else the output of a `Delay` ring.
-    fn align_audio(&mut self, v: AudioValueId, by: Samples, key: AudioDelayKey) -> ARef {
+    fn align_audio(&mut self, v: Id<AudioValueTag>, by: Samples, key: AudioDelayKey) -> ARef {
         if by.is_zero() {
             return ARef::Val(v);
         }
@@ -480,7 +480,12 @@ impl<'a> Emitter<'a> {
     /// not zero (the value itself otherwise). The delayed value holds all its
     /// FIFO can: what can fall due in one block, from every port that writes
     /// the stream (an input's, its scheduled commands too).
-    fn align_event(&mut self, v: EventValueId, by: Samples, key: EventDelayKey) -> EventValueId {
+    fn align_event(
+        &mut self,
+        v: Id<EventValueTag>,
+        by: Samples,
+        key: EventDelayKey,
+    ) -> Id<EventValueTag> {
         if by.is_zero() {
             return v;
         }
@@ -520,13 +525,13 @@ impl<'a> Emitter<'a> {
 
     /// The node `n`: its inputs (sums, merges, the delays they need), its
     /// driven params, then the op itself.
-    fn node(&mut self, n: PlanUnitId) {
+    fn node(&mut self, n: Id<PlanUnitTag>) {
         let key = self.units.keys[n];
         let shape = self.units.shapes[n];
         let ain = self.audio_inputs(n, key, &shape);
         let src = self.event_inputs(n, key, &shape);
         let params = self.params(n, key, &shape);
-        let reads: Vec<EventValueId> = params.iter().filter_map(|p| p.slot.value()).collect();
+        let reads: Vec<Id<EventValueTag>> = params.iter().filter_map(|p| p.slot.value()).collect();
         // The views and outputs are written by this op, so they are made
         // after every value its sources and params needed ahead of it.
         let ein: Vec<ERef> = src
@@ -551,7 +556,7 @@ impl<'a> Emitter<'a> {
             event_src: Span::extend(&mut self.program.event_list, src.iter().copied()),
             event_in: Span::extend(&mut self.program.event_list, ein),
             event_out: Span::extend(&mut self.program.event_list, eout),
-            in_place: InPlaceMask::NONE,
+            in_place: Mask::<InPlaceTag>::NONE,
             params: Span::extend(&mut self.program.param_ports, params),
         };
         let op = self.push(node);
@@ -572,7 +577,7 @@ impl<'a> Emitter<'a> {
     /// order the spec listed them in), so two specs that list the same sources
     /// differently render alike. One source is the value itself, none is
     /// silence.
-    fn audio_inputs(&mut self, n: PlanUnitId, key: NodeKey, shape: &Shape) -> Vec<ARef> {
+    fn audio_inputs(&mut self, n: Id<PlanUnitTag>, key: NodeKey, shape: &Shape) -> Vec<ARef> {
         let graph = self.graph;
         let arrival = self.timing.arrival[n];
         (0..shape.audio_in().count())
@@ -630,7 +635,7 @@ impl<'a> Emitter<'a> {
     /// merge alike, so a host that rebuilds its spec from an unordered store
     /// (the ECS) cannot reorder a chord by accident. Sources are distinct
     /// (`GraphSpec::validate`), so the order is total.
-    fn event_inputs(&mut self, n: PlanUnitId, key: NodeKey, shape: &Shape) -> Vec<ERef> {
+    fn event_inputs(&mut self, n: Id<PlanUnitTag>, key: NodeKey, shape: &Shape) -> Vec<ERef> {
         let (graph, units) = (self.graph, self.units);
         let arrival = self.timing.arrival[n];
         (0..shape.event_in)
@@ -679,7 +684,12 @@ impl<'a> Emitter<'a> {
     /// Driven params, in port order, then the node's mix (its port is past
     /// every declared index): each source through its PDC delay when it needs
     /// one, exactly as an input is (see the `param` module docs).
-    fn params(&mut self, n: PlanUnitId, key: NodeKey, shape: &Shape) -> Vec<ParamPortOp<ERef>> {
+    fn params(
+        &mut self,
+        n: Id<PlanUnitTag>,
+        key: NodeKey,
+        shape: &Shape,
+    ) -> Vec<ParamPortOp<ERef>> {
         let graph = self.graph;
         let arrival = self.timing.arrival[n];
         let declared = shape
@@ -970,7 +980,7 @@ impl<'a> Emitter<'a> {
     /// readers: with a delay of a whole `MaxBlock`, nothing it queues is due
     /// this block.
     fn captures(&mut self) {
-        let audio: Vec<(AudioFeedbackId, OutputPort)> = self
+        let audio: Vec<(Id<AudioFeedbackTag>, OutputPort)> = self
             .program
             .audio_feedback
             .iter_enumerated()
@@ -986,7 +996,7 @@ impl<'a> Emitter<'a> {
             });
             self.read_audio(src, op);
         }
-        let events: Vec<(EventFeedbackId, EventOutputPort)> = self
+        let events: Vec<(Id<EventFeedbackTag>, EventOutputPort)> = self
             .program
             .event_feedback
             .iter_enumerated()

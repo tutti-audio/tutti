@@ -26,7 +26,7 @@
 //! [`Editor::take_event_losses`]: crate::Editor::take_event_losses
 //! [`Editor::take_unreported_event_losses`]: crate::Editor::take_unreported_event_losses
 
-use crate::compile::ids::{EventDelayId, EventFeedbackId, PlanUnitId};
+use crate::compile::ids::{EventDelayTag, EventFeedbackTag, Id, PlanUnitTag};
 
 use tutti_graph_node::NodeKey;
 use tutti_rt::{CappedVec, CounterWriter, RingWriter};
@@ -68,7 +68,7 @@ pub struct EventLoss {
 #[derive(Clone, Copy, Debug)]
 enum Owner {
     /// A unit of the running plan, by index.
-    Unit(PlanUnitId),
+    Unit(Id<PlanUnitTag>),
     Key(NodeKey),
 }
 
@@ -145,14 +145,14 @@ impl Dropped {
     /// `count` events charged to the plan's unit `unit`, no port: events the
     /// node took in and did not deliver (`Io::count_lost`), or events cut from
     /// its declared input bound before it ran.
-    pub(crate) fn at_node(&mut self, unit: PlanUnitId, lost: Losses) {
+    pub(crate) fn at_node(&mut self, unit: Id<PlanUnitTag>, lost: Losses) {
         self.note(Owner::Unit(unit), None, lost, Recoveries::ZERO);
     }
 
     /// `count` events lost at output port `port` of the plan's unit `unit`.
     pub(crate) fn at_port(
         &mut self,
-        unit: PlanUnitId,
+        unit: Id<PlanUnitTag>,
         port: u16,
         refused: Losses,
         recovered: Recoveries,
@@ -172,7 +172,7 @@ impl Dropped {
 
     /// `count` events lost in the FIFO of the plan's delay `delay`, charged
     /// to the output port that feeds it.
-    pub(crate) fn charge_delay(&mut self, plan: &Plan, delay: EventDelayId, count: u64) {
+    pub(crate) fn charge_delay(&mut self, plan: &Plan, delay: Id<EventDelayTag>, count: u64) {
         match plan.program.event_delays[delay].key.origin() {
             crate::EventTapPort::Out(from) => self.charge_source(from, count),
             // A tap of an input merges several sources, so its loss is nobody's.
@@ -182,7 +182,12 @@ impl Dropped {
 
     /// As [`charge_delay`](Self::charge_delay), for the plan's event feedback
     /// `feedback`.
-    pub(crate) fn charge_feedback(&mut self, plan: &Plan, feedback: EventFeedbackId, count: u64) {
+    pub(crate) fn charge_feedback(
+        &mut self,
+        plan: &Plan,
+        feedback: Id<EventFeedbackTag>,
+        count: u64,
+    ) {
         self.charge_source(plan.program.event_feedback[feedback].key.from, count);
     }
 
@@ -267,7 +272,7 @@ mod tests {
         Losses::refused(n)
     }
 
-    fn unit(u: u32) -> PlanUnitId {
+    fn unit(u: u32) -> Id<PlanUnitTag> {
         id_at(u as usize)
     }
 

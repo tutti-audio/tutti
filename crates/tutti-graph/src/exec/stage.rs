@@ -22,7 +22,7 @@
 //! control thread.
 
 use crate::compile::carry::Carry;
-use crate::compile::ids::{EventDelayId, EventFeedbackId, EventSlotId, Id, PlanUnitId, Table};
+use crate::compile::ids::{EventDelayTag, EventFeedbackTag, EventSlotTag, Id, PlanUnitTag, Table};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use tutti_buffers::Float;
@@ -50,7 +50,7 @@ use tutti_graph_node::{Event, NodeKey};
 /// An input port of one of the new plan's units.
 #[derive(Clone, Copy)]
 pub(super) struct Sink {
-    pub(super) unit: PlanUnitId,
+    pub(super) unit: Id<PlanUnitTag>,
     pub(super) port: u16,
 }
 
@@ -60,9 +60,9 @@ pub(super) enum Origin {
     /// The old state's injection buffer, by position.
     Injection(usize),
     /// An old event delay's FIFO that has no successor.
-    Delay(EventDelayId),
+    Delay(Id<EventDelayTag>),
     /// An old event feedback FIFO that has no successor.
-    Feedback(EventFeedbackId),
+    Feedback(Id<EventFeedbackTag>),
 }
 
 /// What disappears and flushes into a sink that survives.
@@ -92,7 +92,7 @@ pub(super) enum Route {
     /// The edge goes on through this delay of the plan: its FIFO was built
     /// with a table for owed closes, poured into the queue block by block,
     /// behind what is in flight.
-    Delay(EventDelayId),
+    Delay(Id<EventDelayTag>),
     /// The edge ended: the table the source's held and owed keys merge into,
     /// drained into the sink's injection buffer as far as it takes now and
     /// block by block after.
@@ -110,14 +110,14 @@ pub(super) struct Staged<F: Float = f32> {
     /// its contents instead.
     pub(super) state: Option<State<F>>,
     /// The rate each event delay's FIFO is retuned to when it is kept.
-    pub(super) delay_rates: Table<EventDelayId, usize>,
+    pub(super) delay_rates: Table<EventDelayTag, usize>,
     /// The same for event feedback.
-    pub(super) feedback_rates: Table<EventFeedbackId, usize>,
+    pub(super) feedback_rates: Table<EventFeedbackTag, usize>,
     /// Old event edges whose held keys may need closing at the sink.
     pub(super) closers: Vec<Closer>,
     /// Units (plan indices) that may hold a crossfade queued behind a
     /// running one.
-    pub(super) queued: Vec<PlanUnitId>,
+    pub(super) queued: Vec<Id<PlanUnitTag>>,
     /// What flushes into the new plan's sinks after what the replaced nodes
     /// wrote for their successors: undelivered injections, then the vanished
     /// event delays and feedback, in key order.
@@ -234,9 +234,9 @@ pub(crate) struct Stager {
     /// Blocks the executor has rendered (`Executor::render_applied`).
     rendered: Gauge<Rendered>,
     /// Each event delay's FIFO the executor holds, by the last plan's id.
-    fifos: Table<EventDelayId, FifoMemo>,
+    fifos: Table<EventDelayTag, FifoMemo>,
     /// The same for event feedback.
-    feedback: Table<EventFeedbackId, FifoMemo>,
+    feedback: Table<EventFeedbackTag, FifoMemo>,
     /// The injection buffers of the last commit. Kept by key, not by unit
     /// index: a buffer is folded into the rooms until `observe` sees its commit
     /// acked, so it can outlive a commit that gives its `UnitIdx` to another key.
@@ -344,7 +344,7 @@ struct Delays<F: Float> {
     /// Rings whose old ring is copied into the shell and goes back.
     audio_moved: usize,
     event_fifos: Vec<Option<EventFifo>>,
-    events: FifoPlan<EventDelayId>,
+    events: FifoPlan<EventDelayTag>,
 }
 
 /// What [`Stager::feedback`] builds: the shells of the feedback rings and
@@ -352,7 +352,7 @@ struct Delays<F: Float> {
 struct Feedback<F: Float> {
     audio: Vec<Option<AudioRing<F>>>,
     event: Vec<Option<EventFifo>>,
-    fifo: FifoPlan<EventFeedbackId>,
+    fifo: FifoPlan<EventFeedbackTag>,
 }
 
 /// The FIFO plan of the event delays or the event feedback: `I` is the id of
@@ -368,7 +368,7 @@ struct FifoPlan<I> {
     memo: Table<I, FifoMemo>,
 }
 
-impl<I: Id> FifoPlan<I> {
+impl<I> FifoPlan<I> {
     fn new() -> Self {
         Self {
             extra: Vec::new(),
@@ -469,7 +469,7 @@ impl Stager {
         let sizes = Sizes::of(&cx, &delays.events, &feedback.fifo);
         let (inject, shells) = self.shells(&cx, &flush, sizes.widest);
         let views = view_rooms(&plan, &inject, sizes.widest);
-        let slot_capacity = |i: EventSlotId| {
+        let slot_capacity = |i: Id<EventSlotTag>| {
             (plan.program.sizing.events[i].events(cx.cap) + sizes.extra[i]).max(views[i].0)
                 + views[i].1
         };
@@ -640,7 +640,7 @@ impl Stager {
     /// What the executor's FIFO `o` of the last plan is, as of the last commit.
     /// A carried FIFO was in that plan, whose table the memo is; one with no
     /// entry counts as nothing.
-    fn fifo_memo(&self, o: EventDelayId) -> FifoMemo {
+    fn fifo_memo(&self, o: Id<EventDelayTag>) -> FifoMemo {
         self.fifos.get(o).copied().unwrap_or_default()
     }
 
@@ -697,7 +697,7 @@ impl Stager {
     /// buffer for everything that can flow into it, and each flush its sink.
     fn flush<F: Float>(&self, c: &Commit<F>, cx: &Cx<'_>, closers: Vec<Closer>) -> Flush {
         let plan = cx.plan;
-        let mut rooms: BTreeMap<(PlanUnitId, u16), Room> = BTreeMap::new();
+        let mut rooms: BTreeMap<(Id<PlanUnitTag>, u16), Room> = BTreeMap::new();
         let mut deliveries = Vec::new();
         // What replaced nodes wrote for their successors.
         for i in &c.install {
@@ -898,16 +898,16 @@ impl Stager {
 
 /// The sinks a commit can flush to, and what each is flushed from.
 struct Flush {
-    rooms: BTreeMap<(PlanUnitId, u16), Room>,
+    rooms: BTreeMap<(Id<PlanUnitTag>, u16), Room>,
     closers: Vec<Closer>,
-    queued: Vec<PlanUnitId>,
+    queued: Vec<Id<PlanUnitTag>>,
     deliveries: Vec<Delivery>,
 }
 
 /// The sizes a plan's slots and buffers are built to.
 struct Sizes {
     /// Per event slot, what a FIFO carried past its new bound can add.
-    extra: Table<EventSlotId, usize>,
+    extra: Table<EventSlotTag, usize>,
     /// The widest event slot.
     widest: usize,
 }
@@ -915,8 +915,8 @@ struct Sizes {
 impl Sizes {
     fn of(
         cx: &Cx<'_>,
-        rings: &FifoPlan<EventDelayId>,
-        feedback: &FifoPlan<EventFeedbackId>,
+        rings: &FifoPlan<EventDelayTag>,
+        feedback: &FifoPlan<EventFeedbackTag>,
     ) -> Self {
         let plan = cx.plan;
         let extra = widen(cx, &rings.extra, &feedback.extra);
@@ -937,7 +937,11 @@ impl Sizes {
 /// it a block at a time, as many as the widest slot holds), and `room` more:
 /// the commands a block brings and the events flushed to the port. Slots
 /// that are no node's view get `(0, 0)`.
-fn view_rooms(plan: &Plan, inject: &[Inject], widest: usize) -> Table<EventSlotId, (usize, usize)> {
+fn view_rooms(
+    plan: &Plan,
+    inject: &[Inject],
+    widest: usize,
+) -> Table<EventSlotTag, (usize, usize)> {
     let mut rooms = Table::filled(plan.program.sizing.events.len(), (0, 0));
     for op in &plan.program.ops {
         let Op::Node { unit, .. } = *op else {
@@ -1072,7 +1076,7 @@ fn drives<F: Float>(
 }
 
 /// Whether the last driven param of `unit` is the mix.
-fn drives_mix(plan: &Plan, unit: PlanUnitId) -> bool {
+fn drives_mix(plan: &Plan, unit: Id<PlanUnitTag>) -> bool {
     plan.program.param_ports[plan.ports[unit].params.range()]
         .last()
         .is_some_and(ParamPortOp::is_mix)
@@ -1091,7 +1095,7 @@ fn mix_driven(plan: &Plan) -> impl Iterator<Item = &PlanUnit> {
 /// a feedback slot of one, or a delay's or a merge's output with such a slot
 /// among its inputs. Only these slots reserve room for them. A slot the
 /// colouring shares among values takes the union over the plan.
-fn param_slots(plan: &Plan) -> Table<EventSlotId, bool> {
+fn param_slots(plan: &Plan) -> Table<EventSlotTag, bool> {
     let mut has = Table::filled(plan.program.sizing.events.len(), false);
     for spec in plan.program.event_feedback.iter() {
         has[spec.slot] |= plan.event_port_params(spec.key.from);
@@ -1134,7 +1138,7 @@ fn param_slots(plan: &Plan) -> Table<EventSlotId, bool> {
 /// A FIFO carried across a commit that lowered its bound can hold more than
 /// the bound its output slot was priced at: each slot is widened by the most
 /// that can be, and so is every merge downstream of it.
-fn widen(cx: &Cx<'_>, ring_extra: &[usize], efb_extra: &[usize]) -> Table<EventSlotId, usize> {
+fn widen(cx: &Cx<'_>, ring_extra: &[usize], efb_extra: &[usize]) -> Table<EventSlotTag, usize> {
     let plan = cx.plan;
     let mut extra = Table::filled(plan.program.sizing.events.len(), 0usize);
     debug_assert_eq!(plan.program.event_feedback.len(), efb_extra.len());
