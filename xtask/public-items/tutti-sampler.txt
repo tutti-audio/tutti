@@ -67,6 +67,7 @@ fn testing::MockTransport::advance
 fn testing::MockTransport::beat
 fn testing::MockTransport::env
 fn testing::MockTransport::is_rolling
+fn testing::MockTransport::next_block
 fn testing::MockTransport::rolling
 fn testing::MockTransport::seek
 fn testing::MockTransport::set_beat
@@ -75,8 +76,6 @@ fn testing::MockTransport::set_rolling
 fn testing::MockTransport::stopped
 fn testing::MockTransport::tempo
 fn testing::MockTransport::transport
-fn testing::block
-fn testing::block_in
 fn testing::controlled
 fn testing::controlled_pool
 fn testing::free_config
@@ -84,8 +83,6 @@ fn testing::free_source
 fn testing::loop_frames
 fn testing::placed_config
 fn testing::placed_source
-fn testing::play
-fn testing::prepared
 fn testing::source_config
 fn testing::spare_count
 fn testing::voice_node

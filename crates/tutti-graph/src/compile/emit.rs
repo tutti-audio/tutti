@@ -22,8 +22,8 @@ use crate::compile::plan::{
 use crate::compile::program::{ARef, ByValue, Capacities, ERef, Program};
 use crate::compile::shapes::Units;
 use crate::compile::timing::Timing;
+use crate::model::param_cells::ParamIn;
 use crate::model::spec::{EventEdge, EventInputPort, EventOutputPort, ValidGraph};
-use crate::node::param::ParamIn;
 use crate::node::shape::Shape;
 use crate::node::{InPlaceMask, MAX_PORTS, Prepare};
 use crate::{Edge, EdgeId, FeedbackFrom, InputPort, LaneSources, NodeKey, OutputPort, PortSource};

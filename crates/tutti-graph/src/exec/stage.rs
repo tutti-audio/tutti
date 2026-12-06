@@ -42,11 +42,11 @@ use crate::event::types::Event;
 use crate::exec::arena::Arena;
 use crate::exec::command::COMMAND_CAPACITY;
 use crate::exec::held::{Held, Keys};
+use crate::exec::param_state::ParamState;
 use crate::exec::rings::{AudioRing, EventFifo};
 use crate::exec::slots::EventSlot;
 use crate::model::gain::SumLane;
 use crate::model::spec::EventInputPort;
-use crate::node::param::ParamState;
 
 /// An input port of one of the new plan's units.
 #[derive(Clone, Copy)]

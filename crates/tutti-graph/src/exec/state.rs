@@ -19,11 +19,11 @@ use crate::event::types::Event;
 use crate::exec::arena::Arena;
 use crate::exec::held::{Keys, Tables};
 use crate::exec::par::Par;
+use crate::exec::param_state::ParamState;
 use crate::exec::rings::{AudioRing, EventFifo};
 use crate::exec::slots::EventSlot;
 use crate::model::gain::SumLane;
 use crate::model::mode::ModeState;
-use crate::node::param::ParamState;
 
 pub(crate) struct Unit<F: Float = f32> {
     pub(super) generation: Generation,

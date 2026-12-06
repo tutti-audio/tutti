@@ -1,11 +1,13 @@
 use super::*;
 use crate::VoiceWindow;
 use crate::streamer::{RegionBuffer, StreamId};
-use crate::testing::{MockTransport, block_in, play};
+use crate::testing::MockTransport;
 use std::path::PathBuf;
 use tutti_buffers::MaxBlock;
+use tutti_buffers::Planes;
+use tutti_fixtures::render_blocks;
 use tutti_graph::RenderMode;
-use tutti_graph::contract::Direct;
+use tutti_graph::contract::{self, Direct};
 use tutti_units::{Beat, BeatDuration, Bpm, Samples};
 
 /// The rate the tests' blocks run at.
@@ -24,7 +26,7 @@ fn rolling_voice(samples: &[(f32, f32)]) -> (DiskVoice<f32>, Arc<MockTransport>)
 
 /// `n` frames of `voice` as one block, then the transport moved past them.
 fn run_block(voice: &mut DiskVoice<f32>, t: &MockTransport, n: usize) -> Vec<Vec<f32>> {
-    play(voice, t, SampleRate::of(SR), n, n)
+    render_blocks(voice, n, n, |n| t.next_block(n, SampleRate::of(SR)))
 }
 
 /// One block of `n` frames of `voice` under `t`, at `rate`, as its render
@@ -36,7 +38,15 @@ fn under(voice: &mut DiskVoice<f32>, t: &MockTransport, rate: f64, n: usize) -> 
     };
     let prepare =
         Prepare::new(SampleRate::of(rate), MaxBlock::of(Samples::new(n))).with_render_mode(mode);
-    block_in(voice, &prepare, t, n)
+    contract::drive_input_in(
+        voice,
+        &prepare,
+        &t.env(n, prepare.sample_rate()),
+        Planes::default(),
+        &[],
+        &[],
+    )
+    .audio
 }
 
 /// Tests still author stereo pairs for readability; flatten them at the one

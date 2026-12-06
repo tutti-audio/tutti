@@ -4,8 +4,9 @@
 
 use tutti_buffers::{Bed, ChannelLayout, MaxBlock};
 use tutti_dsp::BedLayout;
+use tutti_fixtures::vbap_mix;
 use tutti_graph::{GraphBuilder, Prepare};
-use tutti_nodes::testing::{Const, vbap_mix};
+use tutti_nodes::testing::Const;
 use tutti_nodes::{VbapPannerConfig, VbapPannerNode};
 use tutti_units::{Azimuth, SampleRate, Samples};
 

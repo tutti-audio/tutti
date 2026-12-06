@@ -61,10 +61,10 @@ use tutti_rt::{AtomicCell, AtomicWord, CappedVec, Collector, ParamCell};
 use tutti_units::{Gain, LineRange, Samples, UnitAddr, UnitParam};
 
 use crate::exec::lane::{Progress, declick_between, fade_in, ramp_in};
+use crate::exec::param_state::ParamState;
+use crate::model::param_cells::{EffectiveCell, ParamRanges};
 use crate::model::spec::EventOutputPort;
-use crate::node::param::{
-    EffectiveCell, ParamPorts, ParamRangeCell, ParamRanges, ParamState, RangeView,
-};
+use crate::node::param::{ParamPorts, ParamRangeCell, RangeView};
 use crate::node::param_event::ParamEvent;
 
 /// A fade an edge's lane runs over [`DECLICK`](crate::DECLICK), counted from the

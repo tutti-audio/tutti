@@ -253,6 +253,7 @@ mod mode_op;
 mod node_op;
 mod ops;
 pub(crate) mod par;
+pub(crate) mod param_state;
 pub(crate) mod pool;
 pub(crate) mod published;
 mod render;
@@ -947,10 +948,10 @@ mod tests {
     #[test]
     fn an_f64_executor_sums_and_scales_in_f64() {
         use crate::edit::editor::link::link;
+        use crate::exec::param_state::ParamState;
         use crate::model::graph::{Edge, InputPort, NodeSpec, OutputPort, PortSource, Topology};
         use crate::model::mode::{ModeCell, ModeState, NodeMode};
         use crate::model::spec::GraphSpec;
-        use crate::node::param::ParamState;
         use std::collections::BTreeMap;
         use tutti_units::Mix;
 

@@ -7,7 +7,7 @@ use tutti_dsp::{BedLayout, SpeakerGeometryError};
 use tutti_graph::{GraphBuilder, NodeKey};
 use tutti_units::{Azimuth, Hz, Q, UnitParam};
 
-use crate::{SvfFilterConfig, SvfFilterNode, SvfType, VbapPannerConfig, VbapPannerNode};
+use tutti_nodes::{SvfFilterConfig, SvfFilterNode, SvfType, VbapPannerConfig, VbapPannerNode};
 
 /// Wire a panner over `bed` per `(source, bearing)` into `g`'s outputs: the
 /// source's ports 0 and 1 feed the panner (at ear level), and each

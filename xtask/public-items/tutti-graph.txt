@@ -74,6 +74,8 @@ enum edit::editor::errors::NotEditable
 enum edit::editor::errors::ReplaceError
 enum edit::editor::errors::TailError
 enum edit::editor::errors::WireError
+enum edit::fork::ForkError
+enum edit::fork::ForkTarget
 enum event::sorted::EventOrderError
 enum event::types::EventKind
 enum event::types::HarmonyKind
@@ -98,6 +100,7 @@ enum model::mode::MixError
 enum model::mode::ModeError
 enum model::mode::NodeMix
 enum model::mode::NodeMode
+enum model::param_cells::ParamRangeError
 enum model::pass::PassError
 enum model::spec::EventEdge
 enum model::spec::GraphInvalid
@@ -106,14 +109,11 @@ enum node::Status
 enum node::bus::BusRole
 enum node::controls::SetError
 enum node::cost::Cost
-enum node::fork::ForkError
 enum node::fork::ForkFaultKind
-enum node::fork::ForkTarget
 enum node::io::Channel
 enum node::io::PortKind
 enum node::param::ParamInput
 enum node::param::ParamPortsError
-enum node::param::ParamRangeError
 enum node::param::RangeView
 enum node::param_event::ParamKind
 enum node::render_mode::RenderMode
@@ -451,6 +451,13 @@ fn edit::editor::wiring::Editor::disconnect_param
 fn edit::editor::wiring::Editor::require_resolution
 fn edit::editor::wiring::Editor::resize_inputs
 fn edit::editor::wiring::Editor::wire_outputs
+fn edit::fork::Editor::fork
+fn edit::fork::Editor::fork_gather
+fn edit::fork::Editor::fork_health
+fn edit::fork::Editor::reaches_outputs
+fn edit::fork::ForkRemains::is_empty
+fn edit::fork::PendingFork::build
+fn edit::fork::PendingFork::deferred
 fn event::sorted::SortedEvents::as_slice
 fn event::sorted::SortedEvents::is_empty
 fn event::sorted::SortedEvents::iter
@@ -573,6 +580,8 @@ fn model::graph::Topology::topo_order
 fn model::graph::Topology::unconnected
 fn model::graph::Topology::validate
 fn model::graph::Valid::get
+fn model::param_cells::EffectiveCell::current
+fn model::param_cells::EffectiveCell::same_cell
 fn model::pass::Pass::contributions
 fn model::pass::Pass::inputs
 fn model::pass::Pass::outputs
@@ -683,10 +692,6 @@ fn node::declare::input
 fn node::declare::ports
 fn node::declare::row
 fn node::declare::set
-fn node::fork::Editor::fork
-fn node::fork::Editor::fork_gather
-fn node::fork::Editor::fork_health
-fn node::fork::Editor::reaches_outputs
 fn node::fork::ForkBuild::deferred
 fn node::fork::ForkBuild::pinned
 fn node::fork::ForkBuild::ready
@@ -694,11 +699,8 @@ fn node::fork::ForkCause::downcast_ref
 fn node::fork::ForkCause::from_arc
 fn node::fork::ForkCause::get
 fn node::fork::ForkCause::new
-fn node::fork::ForkRemains::is_empty
 fn node::fork::Forked::health
 fn node::fork::Forked::new
-fn node::fork::PendingFork::build
-fn node::fork::PendingFork::deferred
 fn node::io::BusInput::channels
 fn node::io::BusInput::get
 fn node::io::BusInput::is_empty
@@ -754,8 +756,6 @@ fn node::live::LiveWriter::detached
 fn node::live::LiveWriter::get
 fn node::live::LiveWriter::new
 fn node::live::LiveWriter::set
-fn node::param::EffectiveCell::current
-fn node::param::EffectiveCell::same_cell
 fn node::param::ParamInput::corners
 fn node::param::ParamInput::frames
 fn node::param::ParamInput::is_driven
@@ -848,7 +848,6 @@ fn node::shape::Shape::own_bypass
 fn node::shape::Shape::param_events
 fn node::shape::Shape::param_ports
 fn node::shape::Shape::params
-fn node::shape::Shape::pass
 fn node::shape::Shape::ports
 fn node::shape::Shape::rates
 fn node::shape::Shape::sink
@@ -1040,6 +1039,8 @@ struct edit::editor::Editor
 struct edit::editor::Limits
 struct edit::editor::unwired::Inserted
 struct edit::editor::unwired::Unwired
+struct edit::fork::ForkRemains
+struct edit::fork::PendingFork
 struct event::sorted::SortedEvents
 struct event::sorted::SubBlocks
 struct event::types::Event
@@ -1072,6 +1073,8 @@ struct model::graph::OutputPort
 struct model::graph::TapId
 struct model::graph::Topology
 struct model::graph::Valid
+struct model::param_cells::EffectiveCell
+struct model::param_cells::ParamIn
 struct model::pass::Pass
 struct model::spec::EventInputPort
 struct model::spec::EventOutputPort
@@ -1103,9 +1106,7 @@ struct node::fork::ForkBuild
 struct node::fork::ForkByClone
 struct node::fork::ForkCause
 struct node::fork::ForkFault
-struct node::fork::ForkRemains
 struct node::fork::Forked
-struct node::fork::PendingFork
 struct node::fork::Unforkable
 struct node::io::BusInput
 struct node::io::BusOutput
@@ -1113,8 +1114,6 @@ struct node::io::Inputs
 struct node::io::Io
 struct node::io::Outputs
 struct node::live::LiveWriter
-struct node::param::EffectiveCell
-struct node::param::ParamIn
 struct node::param::ParamPorts
 struct node::param::ParamRangeCell
 struct node::param::ParamRangeReader

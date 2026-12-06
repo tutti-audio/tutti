@@ -109,14 +109,8 @@ fn render_row(
     let mut out = vec![Vec::new(); usize::from(wave.layout().count())];
     for index in 0..frames / BLOCK {
         each(index, &controls, &transport);
-        let block = contract::drive_input(
-            &mut pool,
-            &transport.env(BLOCK, SampleRate::of(SR)),
-            Planes::default(),
-            &[],
-            &[],
-        )
-        .audio;
+        let block =
+            tutti_fixtures::render_block(&mut pool, &transport.env(BLOCK, SampleRate::of(SR)));
         for (channel, plane) in out.iter_mut().zip(&block) {
             channel.extend_from_slice(plane);
         }
@@ -415,14 +409,8 @@ fn an_onset_lands_at_its_timeline_frame_through_a_node() {
     let transport = MockTransport::rolling(Beat::new(0.0), Bpm::of(120.0));
     let mut out = Vec::new();
     for _ in 0..16_000 / BLOCK {
-        let block = contract::drive_input(
-            &mut node,
-            &transport.env(BLOCK, SampleRate::of(SR)),
-            Planes::default(),
-            &[],
-            &[],
-        )
-        .audio;
+        let block =
+            tutti_fixtures::render_block(&mut node, &transport.env(BLOCK, SampleRate::of(SR)));
         out.extend_from_slice(&block[0]);
         transport.advance(BLOCK as i64, SampleRate::of(SR));
     }
@@ -717,7 +705,7 @@ fn render_looped(
             changes: TransportChanges::NONE,
             play: PlayClock::ZERO,
         };
-        let block = contract::drive_input(&mut pool, &env, Planes::default(), &[], &[]).audio;
+        let block = tutti_fixtures::render_block(&mut pool, &env);
         // The control tick after the block that carried the loop sends the spare, ahead
         // of the block that wraps under it.
         if spares {

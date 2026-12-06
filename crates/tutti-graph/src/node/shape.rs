@@ -214,7 +214,7 @@ impl Shape {
     pub const EMPTY: Self = Self::buses(Buses::NONE, Buses::NONE);
 
     /// A shape of these buses: its audio widths are theirs, and its dry path
-    /// ([`pass`](Self::pass)) is the fold between the two
+    /// (its [`Pass`](crate::Pass)) is the fold between the two
     /// [`Main`](crate::BusRole::Main) buses. No event ports, no latency, no tail,
     /// no in-place support, and [`Resolution::Sample`]: a new node is written to
     /// honour its event offsets, and says otherwise explicitly.
@@ -457,20 +457,6 @@ impl Shape {
             inputs: side(&self.buses_in, self.audio_in),
             outputs: side(&self.buses_out, self.audio_out),
         }
-    }
-
-    /// The dry path: where each input channel goes when the node does not run
-    /// (a bypass, and the dry side of a mix), or why it has none. Built from
-    /// the main buses, so it is known as soon as the shape is: a node's own
-    /// test asserts it, and the graph refuses a bypass or a mix of a node
-    /// without one. Control side: a fold allocates.
-    ///
-    /// # Errors
-    ///
-    /// [`PassError`](crate::PassError) when the main buses differ in width and
-    /// one names no speaker, or name speakers that do not fold.
-    pub fn pass(&self) -> Result<crate::Pass, crate::PassError> {
-        crate::Pass::of(self)
     }
 
     /// This shape with `event_in` / `event_out` event ports.

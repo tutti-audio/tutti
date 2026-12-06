@@ -7,6 +7,7 @@ pub(crate) mod fade;
 pub(crate) mod gain;
 pub(crate) mod graph;
 pub(crate) mod mode;
+pub(crate) mod param_cells;
 pub(crate) mod pass;
 pub(crate) mod spec;
 pub(crate) mod values;

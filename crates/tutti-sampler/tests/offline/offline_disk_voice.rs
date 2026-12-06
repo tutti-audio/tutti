@@ -807,7 +807,7 @@ fn a_fork_matches_the_memory_tier_bit_for_bit() {
         for block in 0..(24_000 + 2 * LEN) / BLOCK {
             let env = clock.env(BLOCK);
             let a = drive_offline(&mut *copy.node, &env);
-            let b = contract::drive_input(&mut *memory, &env, Planes::default(), &[], &[]).audio;
+            let b = tutti_fixtures::render_block(&mut *memory, &env);
             for c in 0..2 {
                 for i in 0..BLOCK {
                     let (x, y) = (a[c][i], b[c][i]);

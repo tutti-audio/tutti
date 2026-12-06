@@ -24,8 +24,8 @@ use crate::{NodeKey, Topology};
 use tutti_buffers::{ChannelLayout, ChannelSet};
 use tutti_units::Samples;
 
+use crate::model::param_cells::ParamIn;
 use crate::node::Resolution;
-use crate::node::param::ParamIn;
 
 /// An event **input** port of a node.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]

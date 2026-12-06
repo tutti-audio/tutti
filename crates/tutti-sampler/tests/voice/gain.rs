@@ -14,7 +14,6 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use tutti_buffers::Interleaved;
-use tutti_buffers::Planes;
 
 use tutti_buffers::ChannelLayout;
 use tutti_buffers::Wave;
@@ -77,7 +76,7 @@ impl Clock {
             changes: TransportChanges::NONE,
             play: tutti_graph::PlayClock::ZERO,
         };
-        contract::drive_input(node, &env, Planes::default(), &[], &[]).audio
+        tutti_fixtures::render_block(node, &env)
     }
 }
 

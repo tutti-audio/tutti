@@ -7,9 +7,7 @@
 //! [`slot`](super::slot), [`command`](super::command), [`pool`](super::pool),
 //! [`node`](super::node).
 
-use crate::testing::{
-    controlled_pool, loop_frames, placed_config, prepared, source_config, voice_node,
-};
+use crate::testing::{controlled_pool, loop_frames, placed_config, source_config, voice_node};
 use tutti_buffers::Mono;
 
 use super::command::{GainError, VoicePoolControls};
@@ -26,6 +24,8 @@ use std::sync::mpsc::sync_channel;
 use tutti_buffers::ChannelLayout;
 use tutti_buffers::MaxBlock;
 use tutti_buffers::Wave;
+use tutti_fixtures::render_blocks;
+use tutti_graph::contract;
 use tutti_graph::{IntoNode, Node, NodeParts, Prepare, Published};
 use tutti_rt::Reclaim;
 use tutti_units::SampleRate;
@@ -42,7 +42,7 @@ const SR: f64 = 44_100.0;
 /// One one-frame block of `node` under `t` at `rate`, into `out` (as many
 /// channels as it holds); the transport is not moved.
 fn tick(node: &mut dyn Node, t: &MockTransport, rate: f64, out: &mut [f32]) {
-    let got = crate::testing::block(node, t, SampleRate::of(rate), 1);
+    let got = tutti_fixtures::render_block(node, &t.env(1, SampleRate::of(rate)));
     for (o, c) in out.iter_mut().zip(got) {
         *o = c[0];
     }
@@ -51,7 +51,7 @@ fn tick(node: &mut dyn Node, t: &MockTransport, rate: f64, out: &mut [f32]) {
 /// One block of `n` frames of `node` under `t` at `rate`, planar; the
 /// transport is not moved.
 fn run(node: &mut dyn Node, t: &MockTransport, rate: f64, n: usize) -> Vec<Vec<f32>> {
-    crate::testing::block(node, t, SampleRate::of(rate), n)
+    tutti_fixtures::render_block(node, &t.env(n, SampleRate::of(rate)))
 }
 
 /// `node` as the graph takes it: the unit it renders, and the source a
@@ -563,7 +563,7 @@ fn a_stretched_placed_voice_holds_its_pitch_across_blocks() {
         let wave = Arc::new(Wave::from_mono(SampleRate::of(SR), Mono::new(&data)));
 
         let row = placed_at(wave, 0.0).stretch(StretchFactor::new(factor));
-        let mut pool = prepared(
+        let mut pool = contract::prepared(
             pool_over(2, vec![(1, row.into())]),
             SampleRate::of(SR),
             BLOCK,
@@ -611,8 +611,10 @@ fn a_voice_node_reads_a_wave_at_another_rate_at_any_block_length() {
                 MaxBlock::of(Samples::new(64)),
             ));
             let len = if via_tick { 1 } else { 64 };
-            let out = crate::testing::play(&mut node, &transport, SampleRate::SR_48K, 512, len)
-                .swap_remove(0);
+            let out = render_blocks(&mut node, 512, len, |n| {
+                transport.next_block(n, SampleRate::SR_48K)
+            })
+            .swap_remove(0);
             for (n, &got) in out.iter().enumerate().skip(4) {
                 let at = n as f32 / 2.0;
                 let want = match direction {
@@ -1425,7 +1427,7 @@ fn a_voice_out_of_its_window_adds_nothing_at_any_finite_gain() {
     let t = MockTransport::rolling(Beat::new(0.0), Bpm::of(120.0));
     for silent_gain in [3.0f64, 1.0e30] {
         let rows = vec![(0, voice(0.0, 0.5)), (1, voice(1_000.0, silent_gain))];
-        let mut pool = prepared(pool_over(2, rows), SampleRate::of(SR), BLOCK);
+        let mut pool = contract::prepared(pool_over(2, rows), SampleRate::of(SR), BLOCK);
         let out = run(&mut pool, &t, SR, BLOCK);
         for (c, sign) in [(0, 1.0f32), (1, -1.0)] {
             for (i, &got) in out[c].iter().enumerate() {

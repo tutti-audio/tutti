@@ -42,7 +42,6 @@
 //! no allocation.
 
 use tutti_buffers::Interleaved;
-use tutti_buffers::Planes;
 use tutti_sampler::VoiceWindow;
 
 use tutti_sampler::testing::{free_source, loop_frames, placed_config, placed_source, voice_node};
@@ -145,9 +144,7 @@ fn render_by_hand<N: Node>(
             break;
         }
         let len = len.min(FRAMES - frame);
-        let audio =
-            contract::drive_input(&mut node, &env_at(frame, len), Planes::default(), &[], &[])
-                .audio;
+        let audio = tutti_fixtures::render_block(&mut node, &env_at(frame, len));
         for (c, o) in out.iter_mut().enumerate() {
             o.extend_from_slice(&audio[c]);
         }

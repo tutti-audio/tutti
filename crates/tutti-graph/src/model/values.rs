@@ -10,7 +10,8 @@
 use std::collections::BTreeMap;
 
 use crate::model::mode::{NodeMix, NodeMode};
-use crate::node::param::{ParamIn, RangeView};
+use crate::model::param_cells::ParamIn;
+use crate::node::param::RangeView;
 use crate::{EdgeFade, EdgeGain, EdgeId, NodeKey};
 use tutti_units::{Gain, LineRange, Mix};
 

@@ -2,9 +2,9 @@
 //!
 //! The compiler estimates every op's work per block from what the node
 //! declared ([`Shape::cost`](crate::Shape::cost)) and its channel count, as
-//! an affine function of the block length ([`Work`]). It uses them for
+//! an affine function of the block length (`Work`, in `compile/coarsen.rs`). It uses them for
 //! **coarsening** (`compile/coarsen.rs`): sibling tasks (one predecessor
-//! set) cheaper than [`GRAIN`] are packed together until a task is worth
+//! set) cheaper than `GRAIN` are packed together until a task is worth
 //! dispatching, where that does not lengthen the costliest path through the
 //! task DAG.
 //!
@@ -44,11 +44,6 @@
 //! the same at any participant count, so a wrong estimate never changes a
 //! sample.
 
-use crate::compile::ids::{PlanUnitId, TableSlice};
-use crate::compile::plan::Op;
-use crate::node::shape::Shape;
-use tutti_units::Samples;
-
 /// What a node declares about its processing cost, per sample and channel:
 /// an order of magnitude the compiler's cost model works from (see
 /// [`Shape::cost`](crate::Shape::cost)).
@@ -77,7 +72,7 @@ pub enum Cost {
 
 impl Cost {
     /// `(fixed, per sample per channel)` work, in the model's units.
-    const fn weights(self) -> (u64, u64) {
+    pub(crate) const fn weights(self) -> (u64, u64) {
         match self {
             // A gain's multiply plus its loop; the call itself.
             Cost::Light => (100, 1),
@@ -88,129 +83,5 @@ impl Cost {
             // never packed into one task.
             Cost::Heavy => (20_000, 256),
         }
-    }
-}
-
-/// An estimate of work per block, affine in the block length:
-/// `fixed + per_frame × frames`, in the cost model's units (about a
-/// nanosecond of one core; see the module docs of `cost.rs`).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub(crate) struct Work {
-    /// Work per block whatever its length.
-    pub(crate) fixed: u64,
-    /// Work per frame.
-    pub(crate) per_frame: u64,
-}
-
-impl Work {
-    /// No work.
-    pub(crate) const ZERO: Self = Self {
-        fixed: 0,
-        per_frame: 0,
-    };
-
-    /// The estimate for a block of `frames`.
-    #[must_use]
-    pub(crate) const fn at(self, frames: Samples) -> u64 {
-        self.fixed
-            .saturating_add(self.per_frame.saturating_mul(frames.get() as u64))
-    }
-
-    /// The sum of two estimates.
-    #[must_use]
-    pub(crate) const fn plus(self, other: Self) -> Self {
-        Self {
-            fixed: self.fixed.saturating_add(other.fixed),
-            per_frame: self.per_frame.saturating_add(other.per_frame),
-        }
-    }
-}
-
-/// Charged to every task on top of its ops: taking it off the ready list,
-/// its activation counters, its claims, and the cache lines its inputs
-/// cross between cores on.
-pub(crate) const TASK_DISPATCH: u64 = 400;
-
-/// A task estimated below this at the plan's maximum block is packed with
-/// its independent siblings (`compile/coarsen.rs`): five dispatches' worth.
-pub(crate) const GRAIN: u64 = 5 * TASK_DISPATCH;
-
-/// A copy of one channel (a main input, an output, a PDC delay, a
-/// feedback capture).
-const COPY: Work = Work {
-    fixed: 50,
-    per_frame: 1,
-};
-
-/// A level meter's op over `lanes` channels: per lane the scan reads every
-/// frame (an absolute value, a maximum and a square-and-add, about twice a
-/// copy's per-frame work) and folds the block into its cell (a fence and a few
-/// stores, about a copy's fixed cost).
-const fn meter_work(lanes: u64) -> Work {
-    Work {
-        fixed: COPY.fixed * lanes,
-        per_frame: 2 * COPY.per_frame * lanes,
-    }
-}
-
-/// A sum of `addends`, `weighted` of them lanes with a gain: a copy's fixed
-/// cost, and one unit per addend per frame, two for a weighted one (a
-/// multiply and an add). An estimate; `graph_render` measures it.
-const fn sum_work(addends: u64, weighted: u64) -> Work {
-    Work {
-        fixed: COPY.fixed,
-        per_frame: COPY.per_frame * (addends + weighted),
-    }
-}
-
-/// An event op (a merge, an event delay, an event capture, an event tap).
-const EVENTS: Work = Work {
-    fixed: 100,
-    per_frame: 0,
-};
-
-/// The estimated work of `op`, whose node ops run units of `shapes` (by
-/// plan unit index).
-pub(crate) fn op_work<A, E>(
-    op: &Op<A, E>,
-    shapes: &TableSlice<PlanUnitId, Shape>,
-    sum_lanes: &[Option<crate::EdgeId>],
-) -> Work {
-    match *op {
-        Op::MainInput { .. }
-        | Op::Delay { .. }
-        | Op::Output { .. }
-        | Op::Capture { .. }
-        | Op::Tap { .. } => COPY,
-        Op::Meter { srcs, .. } => meter_work(srcs.len() as u64),
-        Op::Sum { srcs, .. } => sum_work(srcs.len() as u64, 0),
-        // A driven lane also runs the param step per frame (one more unit
-        // each for its values and its clamp), over the weight of a plain one.
-        Op::WeightedSum {
-            srcs, lanes, gains, ..
-        } => sum_work(
-            srcs.len() as u64,
-            sum_lanes[lanes.range()].iter().flatten().count() as u64 + gains.len() as u64,
-        ),
-        Op::EventDelay { .. }
-        | Op::EventMerge { .. }
-        | Op::EventCapture { .. }
-        | Op::EventTap { .. } => EVENTS,
-        Op::Node { unit, .. } => node_work(&shapes[unit]),
-    }
-}
-
-/// A node's estimated work: its declared class, per channel of its wider
-/// side (at least one: an event-only node still runs per frame).
-pub(crate) fn node_work(shape: &Shape) -> Work {
-    let (fixed, per) = shape.cost.weights();
-    let channels = shape
-        .audio_in()
-        .count()
-        .max(shape.audio_out().count())
-        .max(1) as u64;
-    Work {
-        fixed,
-        per_frame: per * channels,
     }
 }

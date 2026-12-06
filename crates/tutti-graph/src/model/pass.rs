@@ -47,7 +47,8 @@ pub enum PassError {
 use crate::node::shape::Shape;
 
 /// The dry path of a node: where each input channel goes when the node does
-/// not run (a bypass, the dry side of a mix). [`Shape::pass`] builds it.
+/// not run (a bypass, the dry side of a mix). The graph builds it from a
+/// shape's main buses.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Pass<F: Float = f32> {
     /// Input channels the aligned path carries (one ring each).
@@ -82,7 +83,7 @@ impl<F: Float> Pass<F> {
         }
     }
 
-    /// The mapping of `shape`, or why it has none ([`Shape::pass`]). Control
+    /// The mapping of `shape`, or why it has none ([`PassError`]). Control
     /// side: allocates.
     pub(crate) fn of(shape: &Shape) -> Result<Self, PassError> {
         let (Some((_, src)), Some((_, dst))) =
@@ -223,5 +224,20 @@ impl<F: Float> Pass<F> {
             // Not folded: silent, never the block's previous contents.
             out.fill(F::ZERO);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tutti_buffers::ChannelLayout;
+
+    /// A shape whose ports name no placement and agree in width passes
+    /// channel for channel.
+    #[test]
+    fn one_unassigned_width_passes_every_channel() {
+        let wide = Shape::through_unassigned(ChannelLayout::from(17u16));
+        let pass = Pass::<f32>::of(&wide).expect("one width passes");
+        assert_eq!((pass.inputs(), pass.outputs()), (17, 17));
     }
 }
