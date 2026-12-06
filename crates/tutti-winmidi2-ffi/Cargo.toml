@@ -16,7 +16,7 @@ workspace = true
 [target.'cfg(windows)'.dependencies]
 thiserror = { workspace = true, features = ["std"] }
 windows-collections = "0.3"
-windows-core = "0.62"
+windows-core = "0.100"
 tutti-ump = { version = "0.0.1", path = "../tutti-ump", default-features = false }
 tutti-platform = { version = "0.0.1", path = "../tutti-platform" }
 
