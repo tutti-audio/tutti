@@ -14,11 +14,10 @@ use tutti_cpal::{DeviceDirection, DeviceId, DeviceSelector, Snapshot, SnapshotSo
 use tutti_engine::{BackendErrorKind, ManualStreamDriver, OutputQuantum, OutputSpec};
 use tutti_graph::{
     Cx, EventCapacity, EventTapOptions, ForkByClone, Io, Node, Prepare, Shape, Status, TapAlign,
-    Unforkable,
 };
 use tutti_session::{
-    Backoff, DeviceEvent, DevicePolicy, DeviceRestart, DeviceWatch, LiveSession, NodeDecl, Phase,
-    PhaseCx, RestartOutcome, Session, SessionEvent, Workers,
+    Backoff, DeviceEvent, DevicePolicy, DeviceRestart, DeviceWatch, LiveSession, Mention, NodeDecl,
+    Phase, PhaseCx, RestartOutcome, Session, SessionEvent, Workers,
 };
 use tutti_units::{SampleRate, Samples};
 
@@ -733,6 +732,7 @@ fn the_heard_tap_reopens_at_the_width_of_the_device_after_a_restart() {
 }
 
 /// A note-on at the start of every block.
+#[derive(Clone, PartialEq)]
 struct BlockStart;
 
 impl BlockStart {
@@ -767,12 +767,11 @@ fn an_event_tap_keeps_receiving_across_a_restart_at_another_rate() {
         .device(tutti_cpal::DeviceSelector::Default)
         .build_device_on(spec_at(48_000.0), driver)
         .expect("builds with no device");
-    let key = s.graph().add(Unforkable(BlockStart));
+    s.patch(NodeDecl::new("start", ForkByClone(BlockStart)))
+        .expect("patches");
     let mut tap = s
-        .graph()
-        .taps()
-        .open_event(
-            key.event_output(0),
+        .open_event_tap(
+            Mention::new("start").event_output(0),
             EventTapOptions::new(EventCapacity::of(64)).align(TapAlign::Raw),
         )
         .expect("the port exists");
@@ -885,13 +884,17 @@ fn a_restart_onto_a_device_that_cannot_place_the_declared_main_output_is_refused
         .device(tutti_cpal::DeviceSelector::Default)
         .build_device_on(wide(48_000.0), driver)
         .expect("four buses place on six channels");
-    assert_eq!(session.graph_ref().outputs(), 4);
+    assert_eq!(session.main_output_topology().width(), ChannelLayout::QUAD);
 
     let (driver, _new) = ManualStreamDriver::new();
     session
         .restart_on(wide(44_100.0), driver, None, None)
         .expect("another six-wide device takes it");
-    assert_eq!(session.graph_ref().outputs(), 4, "the device is no floor");
+    assert_eq!(
+        session.main_output_topology().width(),
+        ChannelLayout::QUAD,
+        "the device is no floor"
+    );
 
     let (driver, _stereo) = ManualStreamDriver::new();
     let refused = session.restart_on(spec_at(48_000.0), driver, None, None);
@@ -990,7 +993,10 @@ fn a_refused_declaration_is_retried_on_a_restart() {
         session.main_output_topology_status(),
         MainOutputTopologyStatus::Refused(_)
     ));
-    assert_eq!(session.graph_ref().outputs(), 2);
+    assert_eq!(
+        session.main_output_topology().width(),
+        ChannelLayout::STEREO
+    );
 
     let wide = OutputSpec::new(
         SampleRate::SR_48K,
@@ -1004,7 +1010,7 @@ fn a_refused_declaration_is_retried_on_a_restart() {
         MainOutputTopologyStatus::Applied
     );
     assert_eq!(session.main_output_topology(), &buses);
-    assert_eq!(session.graph_ref().outputs(), 4);
+    assert_eq!(session.main_output_topology().width(), ChannelLayout::QUAD);
 }
 
 /// A declaration that waited for a main output crossfade and is refused when it
@@ -1074,7 +1080,7 @@ fn a_waiting_declaration_the_device_no_longer_places_is_refused_and_retried_on_a
         &buses,
         "the restart asked again"
     );
-    assert_eq!(session.graph_ref().outputs(), 4);
+    assert_eq!(session.main_output_topology().width(), ChannelLayout::QUAD);
 }
 
 /// A source whose render always panics.

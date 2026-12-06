@@ -6,10 +6,11 @@ use tutti_buffers::{ChannelLayout, InterleavedMut};
 use tutti_platform::Instant;
 use tutti_sampler::{
     DiskVoice, StreamHandle, StreamPhase, StreamReader, StreamStart, VoiceDrive, VoiceNode,
-    VoiceNodeConfig, VoiceWindow,
+    VoiceNodeConfig, VoiceNodeControls, VoiceWindow,
 };
 use tutti_session::{
-    ConnectError, Key, MainOutput, Mention, NodeDecl, PatchError, Session, WireStart,
+    ConnectError, Declarations, Graph, Key, MainOutput, Mention, NodeDecl, PatchError, Session,
+    WireStart,
 };
 use tutti_units::{Amplitude, Beat, Cents, StretchFactor};
 
@@ -33,14 +34,34 @@ pub(crate) fn streamed_config<F: tutti_sampler::SamplerFloat>(
     .expect("a finite gain and a width the sampler runs")
 }
 
-/// `config` declared in `s` as a node of its own, and the node's key.
+/// `config` declared in `s` as `"voice"`, each `(output, channel)` of `wires` a
+/// wire from the voice's output to that main output channel, with no fade when
+/// `unfaded`, and the node's key.
 pub(crate) fn declared<D: VoiceDrive>(
     s: &mut Session,
     config: VoiceNodeConfig<f32, D>,
+    wires: &[(usize, usize)],
+    unfaded: bool,
 ) -> Key<VoiceNode<f32>> {
-    s.patch(NodeDecl::new("voice", config)).expect("declares");
+    let mut d = Declarations::<&'static str, Graph>::default();
+    d.extend([NodeDecl::new("voice", config)]);
+    for &(output, channel) in wires {
+        let wire = Mention::new("voice")
+            .output(output)
+            .connect(MainOutput::input(channel));
+        d.extend([if unfaded { wire.unfaded() } else { wire }]);
+    }
+    s.patch(d).expect("declares");
     s.key::<VoiceNodeConfig<f32, D>>(&"voice")
         .expect("declared")
+}
+
+/// The controls of the voice [`declared`] made, cloned: the cells and verbs a
+/// test reads beside the key's targets.
+pub(crate) fn controls<D: VoiceDrive>(s: &Session) -> VoiceNodeControls<f32> {
+    s.handle::<VoiceNodeConfig<f32, D>>(&"voice")
+        .expect("declared and in the graph")
+        .clone()
 }
 
 /// The streamed voice's config over a file of constant `LEVEL`, with its stream

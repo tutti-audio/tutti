@@ -13,7 +13,7 @@ use tutti_plugin_types::{
 
 /// What the server does to a loaded plugin of format `Self`, beyond what the
 /// format's [`OutOfProcess::load_served`] and its `Control` give.
-pub(crate) trait ServerSide: OutOfProcess + InProcess {
+pub(crate) trait ServerSide: OutOfProcess + InProcess + 'static {
     /// Called once on a plugin just loaded, before it is activated: what this
     /// process lends it (CLAP's `clap.thread-pool`).
     fn adopt(&mut self) {}

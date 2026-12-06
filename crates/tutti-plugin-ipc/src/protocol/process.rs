@@ -7,8 +7,8 @@ use tutti_plugin_types::fake::{at_frame, unit_value};
 use tutti_plugin_types::{MidiEventVec, SampleRate};
 
 use tutti_plugin_types::{
-    ChordChanges, NoteExpressionChanges, NoteExpressionIntChanges, NoteExpressionTextChanges,
-    ParameterChanges, ScaleChanges, TransportChanges, TransportInfo,
+    Changes, ChordValue, NoteExpressionChanges, NoteExpressionIntValue, NoteExpressionTextValue,
+    ParameterChanges, ScaleValue, TransportChanges, TransportInfo,
 };
 
 /// One process block's inputs, except the audio itself.
@@ -38,13 +38,13 @@ pub struct ProcessAudioData {
     /// Per-note expression (pitch, pressure, brightness) for the block.
     pub note_expression: NoteExpressionChanges,
     /// VST3 sequencer-context chords. VST3-only; other formats ignore it.
-    pub chords: ChordChanges,
+    pub chords: Changes<ChordValue>,
     /// VST3 sequencer-context scales. VST3-only; other formats ignore it.
-    pub scales: ScaleChanges,
+    pub scales: Changes<ScaleValue>,
     /// VST3 per-note text expression. VST3-only; other formats ignore it.
-    pub expr_texts: NoteExpressionTextChanges,
+    pub expr_texts: Changes<NoteExpressionTextValue>,
     /// VST3 per-note integer expression. VST3-only; other formats ignore it.
-    pub expr_ints: NoteExpressionIntChanges,
+    pub expr_ints: Changes<NoteExpressionIntValue>,
     /// Tempo, time signature and play state at the block's first frame.
     pub transport: TransportInfo,
     /// The transport changes inside the block, in time order, each at its
@@ -64,10 +64,10 @@ impl ProcessAudioData {
             midi_events: MidiEventVec::new(),
             param_changes: ParameterChanges::new(),
             note_expression: NoteExpressionChanges::new(),
-            chords: ChordChanges::new(),
-            scales: ScaleChanges::new(),
-            expr_texts: NoteExpressionTextChanges::new(),
-            expr_ints: NoteExpressionIntChanges::new(),
+            chords: Changes::new(),
+            scales: Changes::new(),
+            expr_texts: Changes::new(),
+            expr_ints: Changes::new(),
             transport: TransportInfo::new(sample_rate),
             transport_changes: TransportChanges::new(),
         }
@@ -112,10 +112,10 @@ mod tests {
             expression_type: NoteExpressionType::Custom(0x1234),
             value: 0.125,
         });
-        let mut chords = ChordChanges::new();
-        let mut scales = ScaleChanges::new();
-        let mut expr_texts = NoteExpressionTextChanges::new();
-        let mut expr_ints = NoteExpressionIntChanges::new();
+        let mut chords = Changes::<ChordValue>::new();
+        let mut scales = Changes::<ScaleValue>::new();
+        let mut expr_texts = Changes::<NoteExpressionTextValue>::new();
+        let mut expr_ints = Changes::<NoteExpressionIntValue>::new();
         let kept = [
             chords.add_change(ChordValue {
                 sample_offset: 0,

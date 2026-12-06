@@ -15,6 +15,8 @@ mod main_pair;
 mod plugin;
 mod polysynth;
 // Loading a plugin file, as a test does where an app runs the load.
+#[path = "../support/committed.rs"]
+mod committed;
 #[path = "../support/loading.rs"]
 mod loading;
 mod refusal;

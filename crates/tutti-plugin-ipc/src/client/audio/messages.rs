@@ -10,8 +10,8 @@ use tutti_plugin_types::{
     BlockStatus, PluginFailure, ResyncKind, ServerError, ServerLosses, StateError,
 };
 use tutti_plugin_types::{
-    ChordChanges, MidiEventVec, NoteExpressionChanges, NoteExpressionIntChanges,
-    NoteExpressionTextChanges, ParamEdit, ParameterChanges, PluginTail, Samples, ScaleChanges,
+    Changes, ChordValue, MidiEventVec, NoteExpressionChanges, NoteExpressionIntValue,
+    NoteExpressionTextValue, ParamEdit, ParameterChanges, PluginTail, Samples, ScaleValue,
     TransportChanges, TransportInfo,
 };
 use tutti_plugin_types::{MidiAssignment, MidiMapApplied, RateRefusalCause, Told};
@@ -30,10 +30,10 @@ pub(super) struct ProcessPayload {
     pub param_changes: ParameterChanges,
     pub note_expression: NoteExpressionChanges,
     /// VST3 sequencer-context inputs. Empty until a host produces them.
-    pub chords: ChordChanges,
-    pub scales: ScaleChanges,
-    pub expr_texts: NoteExpressionTextChanges,
-    pub expr_ints: NoteExpressionIntChanges,
+    pub chords: Changes<ChordValue>,
+    pub scales: Changes<ScaleValue>,
+    pub expr_texts: Changes<NoteExpressionTextValue>,
+    pub expr_ints: Changes<NoteExpressionIntValue>,
     pub transport: TransportInfo,
     /// The transport changes inside the block (never at frame 0).
     pub transport_changes: TransportChanges,
@@ -47,10 +47,10 @@ impl ProcessPayload {
             midi_events: MidiEventVec::new(),
             param_changes: ParameterChanges::new(),
             note_expression: NoteExpressionChanges::new(),
-            chords: ChordChanges::new(),
-            scales: ScaleChanges::new(),
-            expr_texts: NoteExpressionTextChanges::new(),
-            expr_ints: NoteExpressionIntChanges::new(),
+            chords: Changes::new(),
+            scales: Changes::new(),
+            expr_texts: Changes::new(),
+            expr_ints: Changes::new(),
             transport: TransportInfo::new(sample_rate),
             transport_changes: TransportChanges::new(),
         }

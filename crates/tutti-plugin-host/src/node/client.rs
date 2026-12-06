@@ -50,8 +50,8 @@ use crate::{BlockTransport, TransportSource, TransportWalk};
 use crate::{ParamDelivery, PluginControls, PluginTimeSignature, SegmentPoints};
 use tutti_plugin_types::MidiIntake;
 use tutti_plugin_types::{
-    ChordChanges, ExpressiveContext, Features, MIDI_STACK_CAPACITY, MidiEventVec, ParameterChanges,
-    PluginTooWide, ScaleChanges, TransportChange, TransportChanges, TransportInfo,
+    Changes, ChordValue, ExpressiveContext, Features, MIDI_STACK_CAPACITY, MidiEventVec,
+    ParameterChanges, PluginTooWide, ScaleValue, TransportChange, TransportChanges, TransportInfo,
 };
 use tutti_units::ParamId;
 
@@ -212,8 +212,8 @@ pub struct InProcessClient<L: Loaded, F: Float = f32> {
     pub(super) owed_lost: u64,
     /// The chords and scales in the piece being rendered, for a plugin that
     /// takes sequencer context.
-    pub(super) chords: ChordChanges,
-    pub(super) scales: ScaleChanges,
+    pub(super) chords: Changes<ChordValue>,
+    pub(super) scales: Changes<ScaleValue>,
     /// The MIDI-out of the pieces rendered so far in this block, on the
     /// block's frames.
     pub(super) out_events: MidiEventVec,
@@ -623,8 +623,8 @@ impl<L: Loaded, F: Float> InProcessClient<L, F> {
             chunk_midi: 0,
             owed_lost: 0,
             idled: false,
-            chords: ChordChanges::default(),
-            scales: ScaleChanges::default(),
+            chords: Changes::default(),
+            scales: Changes::default(),
             out_events: MidiEventVec::new(),
             width: PhantomData,
         }

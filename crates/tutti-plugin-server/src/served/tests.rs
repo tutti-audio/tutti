@@ -85,9 +85,9 @@ impl<L: ServerSide> Server<L> {
 
 use tutti_fixtures::main_thread;
 
-/// Loads `path` through the table as `format`, with everything else defaulted.
-fn load_any(path: &Path, format: PluginFormat) -> PluginResult<AnyServer> {
-    AnyServer::load(
+/// Loads `path` through [`load()`] as `format`, with everything else defaulted.
+fn load_any(path: &Path, format: PluginFormat) -> PluginResult<Box<dyn ServerPlugin>> {
+    load(
         main_thread(),
         &tutti_fixtures::detached_work(),
         &PluginRef::file(path),
@@ -102,7 +102,7 @@ fn load_any(path: &Path, format: PluginFormat) -> PluginResult<AnyServer> {
     .map(|(plugin, _, _)| plugin)
 }
 
-fn assert_refused(result: PluginResult<AnyServer>, at: LoadStage, reason: &str) {
+fn assert_refused(result: PluginResult<Box<dyn ServerPlugin>>, at: LoadStage, reason: &str) {
     match result {
         Err(PluginError::Load { stage, reason: r }) => {
             assert_eq!(stage, at, "{r}");
@@ -154,15 +154,15 @@ fn a_load_opens_the_file_as_the_format_it_names() {
         "the premise: the library does not carry the format's extension"
     );
     let plugin = load_any(path, PluginFormat::Clap).expect("a CLAP plugin under another name");
-    assert!(matches!(plugin, AnyServer::Clap(_)));
+    assert_eq!(plugin.descriptor().class.format_name(), "clap");
 }
 
 /// A plugin reads as lost once a call into it panicked, and not before: what
 /// the server loop ends on.
-fn assert_poison_reads_as_lost(mut plugin: AnyServer) {
-    assert!(!plugin.plugin().is_lost());
-    plugin.poison();
-    assert!(plugin.plugin().is_lost());
+fn assert_poison_reads_as_lost<L: ServerSide>(mut server: Server<L>) {
+    assert!(!server.is_lost());
+    server.lifecycle = tutti_plugin_types::Lifecycle::Poisoned; // the panic path itself is pinned by `a_panic_inside_guarded_poisons_the_lifecycle` in tutti-plugin-types
+    assert!(server.is_lost());
 }
 
 /// **A poisoned CLAP plugin reads as lost, and a fresh one does not.**
@@ -171,7 +171,15 @@ fn assert_poison_reads_as_lost(mut plugin: AnyServer) {
 fn a_poisoned_clap_plugin_reads_as_lost_and_a_fresh_one_does_not() {
     let _lock = crate::test_utils::PLUGIN_LOAD_LOCK.lock();
     let path = Path::new(crate::test_utils::clap_probe_path());
-    assert_poison_reads_as_lost(load_any(path, PluginFormat::Clap).expect("load"));
+    let server = Server::<tutti_clap_host::ClapLoaded>::load_first(
+        main_thread(),
+        path,
+        44_100.0,
+        512,
+        FloatWidth::F32,
+    )
+    .expect("load");
+    assert_poison_reads_as_lost(server);
 }
 
 /// **A poisoned VST3 plugin reads as lost, and a fresh one does not.**
@@ -180,5 +188,13 @@ fn a_poisoned_clap_plugin_reads_as_lost_and_a_fresh_one_does_not() {
 fn a_poisoned_vst3_plugin_reads_as_lost_and_a_fresh_one_does_not() {
     let _lock = crate::test_utils::PLUGIN_LOAD_LOCK.lock();
     let path = Path::new(crate::test_utils::vst3_probe_path());
-    assert_poison_reads_as_lost(load_any(path, PluginFormat::Vst3).expect("load"));
+    let server = Server::<tutti_vst3_host::Vst3Loaded>::load_first(
+        main_thread(),
+        path,
+        44_100.0,
+        512,
+        FloatWidth::F32,
+    )
+    .expect("load");
+    assert_poison_reads_as_lost(server);
 }

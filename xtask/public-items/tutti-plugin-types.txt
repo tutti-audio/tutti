@@ -354,6 +354,9 @@ fn format::PluginFormat::module_kind
 fn format::PluginId::format
 fn format::Uid::get
 fn format::Uid::new
+fn harmony::Changes::add_change
+fn harmony::Changes::is_empty
+fn harmony::Changes::new
 fn host::Rebuilt::whole
 fn host::process_block
 fn host::write_bypass_parameter
@@ -720,6 +723,7 @@ struct features::Features
 struct format::FourCc
 struct format::Uid
 struct format::UnknownExtension
+struct harmony::Changes
 struct harmony::ChordValue
 struct harmony::NoteExpressionIntValue
 struct harmony::NoteExpressionTextValue

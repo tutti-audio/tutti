@@ -124,3 +124,132 @@ fn the_unresolved_warning_fires_after_four_seconds_not_n_updates() {
         assert_eq!(warnings(update_at(&mut s, at)), vec![], "and once only");
     }
 }
+
+/// The parts a declaration makes without an app key (an instrument's queue and
+/// strip, a clip's transform, a live input's inlet) leave the graph with their
+/// key, and a key that changes kind leaves none behind. The graph's node count
+/// is the one reading of that: no key names a part, so `Session::node` cannot
+/// see an orphan.
+#[cfg(all(test, feature = "midi"))]
+mod parts {
+
+    use tutti_buffers::ChannelLayout;
+    use tutti_graph::{
+        Cx, ForkByClone, HostValues, Initials, InstrumentNode, IntoNode, Io, Node, NodeConfig,
+        NodeParts, Prepare, Shape, Status,
+    };
+
+    use crate::{Declarations, Graph, InstrumentDecl, NodeDecl, Session};
+
+    /// A stereo source with one event input, played as an instrument.
+    #[derive(Clone, PartialEq)]
+    struct Voice;
+
+    impl Node for Voice {
+        fn shape(&self) -> Shape {
+            Shape::source_unassigned(ChannelLayout::STEREO).events(1, 0)
+        }
+        fn prepare(&mut self, _: &Prepare) {}
+        fn process(&mut self, _: &Cx<'_>, _: Io<'_>) -> Status {
+            Status::Silent
+        }
+        fn reset(&mut self) {}
+    }
+
+    struct Synth(ForkByClone<Voice>);
+
+    impl IntoNode for Synth {
+        type Controls = ();
+        fn into_parts(self) -> NodeParts<()> {
+            self.0.into_parts()
+        }
+    }
+
+    impl InstrumentNode<f32> for Synth {}
+
+    /// What makes a [`Synth`]: nothing to compare.
+    #[derive(Clone)]
+    struct SynthConfig;
+
+    impl NodeConfig<f32> for SynthConfig {
+        type Node = Synth;
+        fn build(&self, _: &HostValues) -> Synth {
+            Synth(ForkByClone(Voice))
+        }
+        fn same_structure(&self, _: &Self) -> bool {
+            true
+        }
+        fn initials(&self) -> Initials {
+            Initials::default()
+        }
+    }
+
+    fn session() -> Session {
+        Session::builder().build().expect("builds")
+    }
+
+    fn nodes(s: &Session) -> usize {
+        s.graph.node_count()
+    }
+
+    /// **A patch without an instrument takes the node, the queue and the strip
+    /// away**: three nodes are declared by one key, and the graph holds what it did
+    /// before once the key is dropped.
+    #[test]
+    fn a_removed_instrument_leaves_no_part() {
+        let mut s = session();
+        let before = nodes(&s);
+        s.patch(InstrumentDecl::new("i", SynthConfig)).unwrap();
+        assert_eq!(nodes(&s), before + 3, "the node, its queue and its strip");
+
+        let patched = s.patch(Declarations::<&str, Graph>::default()).unwrap();
+        assert_eq!(patched.removed, ["i"]);
+        assert_eq!(nodes(&s), before);
+    }
+
+    /// **A key that changes between a node and an instrument is re-added each way**
+    /// and no part is left behind: three nodes as an instrument, one as a node.
+    #[test]
+    fn a_key_changing_kind_leaves_no_orphan_parts() {
+        let mut s = session();
+        let before = nodes(&s);
+        s.patch(NodeDecl::new("i", SynthConfig)).unwrap();
+        assert_eq!(nodes(&s), before + 1);
+
+        s.patch(InstrumentDecl::new("i", SynthConfig)).unwrap();
+        assert_eq!(nodes(&s), before + 3);
+
+        s.patch(NodeDecl::new("i", SynthConfig)).unwrap();
+        assert_eq!(nodes(&s), before + 1);
+    }
+
+    /// **A clip and a live input go with the key a patch drops**: the clip, its
+    /// transform and the inlet are three nodes beside the target, all gone with it.
+    #[test]
+    fn a_clip_and_a_live_input_leave_no_node_with_their_key() {
+        use tutti_midi_runtime::TimedMidiEvent;
+        use tutti_units::Beat;
+
+        let mut s = session();
+        s.patch(NodeDecl::new("target", ForkByClone(Voice)))
+            .unwrap();
+        let declared = nodes(&s);
+        let on = tutti_fixtures::midi::note_on(tutti_ump::MidiChannel::FIRST, 60, 0x8000);
+        s.midi()
+            .play_clip(
+                &"target",
+                Beat::new(0.0),
+                [TimedMidiEvent::new(Beat::new(0.0), on).unwrap()],
+            )
+            .unwrap();
+        let _live = s.midi().input(&"target").unwrap();
+        assert_eq!(
+            nodes(&s),
+            declared + 3,
+            "the clip, its transform and the inlet"
+        );
+
+        s.patch(NodeDecl::new("other", ForkByClone(Voice))).unwrap();
+        assert_eq!(nodes(&s), declared, "all three left with the key");
+    }
+}

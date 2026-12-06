@@ -6,8 +6,8 @@
 // It lives under `tests/support/` because cargo compiles every top-level file
 // in `tests/` as its own target.
 //
-// Each test below is wrapped in `gui_test!`, which the runner defines to emit a
-// plain function for `main` to call.
+// Each test below is a plain function for `main` to call: the compiler strips
+// `#[test]` out of a `harness = false` binary, so none carries it.
 
 use tutti_rt::Mutex;
 
@@ -116,7 +116,6 @@ unsafe fn send(view: *mut std::os::raw::c_void, sel: &std::ffi::CStr) -> usize {
     unsafe { objc_msgSend(view, sel_registerName(sel.as_ptr())) }
 }
 
-gui_test! {
 /// `has_editor()` must agree with whether `open()` actually succeeds.
 ///
 /// The two answer the same question by different means: `has_editor` reads
@@ -182,9 +181,7 @@ fn has_editor_agrees_with_opening_one() {
         disagreements.join("\n  ")
     );
 }
-}
 
-gui_test! {
 /// The documented open → size → close contract, on every view-advertising unit.
 ///
 /// Three promises in `AuEditor`'s docs, each with a distinct failure:
@@ -247,9 +244,7 @@ fn open_size_close_is_idempotent_and_reports_zero_after() {
         );
     }
 }
-}
 
-gui_test! {
 /// `is_open()` must be true exactly while the editor holds its view.
 ///
 /// A host that sees `false` while the editor is open has nothing to parent and
@@ -287,9 +282,7 @@ fn is_open_only_until_closed() {
         );
     }
 }
-}
 
-gui_test! {
 /// Repeated open/close cycles must neither crash nor drift.
 ///
 /// Each `open` retains the factory's view and each `close` releases it. An
@@ -398,9 +391,7 @@ fn repeated_open_close_cycles_stay_balanced() {
         }
     }
 }
-}
 
-gui_test! {
 /// An AU with no Cocoa view must be refused with an error, not a crash or a
 /// null view handed back as success.
 ///
@@ -445,9 +436,7 @@ fn an_au_without_a_cocoa_view_is_refused_cleanly() {
         );
     }
 }
-}
 
-gui_test! {
 /// An editor dropped off the main thread does not touch AppKit: its close is
 /// handed to the main thread's collector, counted once in
 /// `MainWork::deferred_drops`, runs when the collector does (the view gives up
@@ -512,9 +501,7 @@ fn dropping_off_the_main_thread_defers_and_counts_the_close() {
     assert!(again.is_open());
     again.close(on_main());
 }
-}
 
-gui_test! {
 /// Dropping an open editor without calling `close()` must be safe.
 ///
 /// `Drop` routes through `close`, which is the single teardown path. A host
@@ -558,9 +545,7 @@ fn dropping_without_closing_is_safe() {
         );
     }
 }
-}
 
-gui_test! {
 /// Two editors open on the same AU at once must both be valid and independent.
 ///
 /// A host can legitimately have this: a plugin window and a detached "always on
@@ -600,5 +585,4 @@ fn two_editors_on_one_unit_are_independent() {
         "closing the first editor changed the second's reported geometry"
     );
     second.close(on_main());
-}
 }
