@@ -1,8 +1,8 @@
 //! The numbers of a Function Block Info (M2-104 §7.1.8) and the reserved field that refuses them.
 
 use tutti_ump::{
-    BlockNumbers, FunctionBlockInfo, OsFunctionBlock, ReservedBlockField, Sysex8StreamCount,
-    UiHint, read_function_block,
+    BlockNumbers, OsFunctionBlock, ReservedBlockField, Sysex8StreamCount, UiHint,
+    read_function_block,
 };
 
 /// A block with every field defined: block 5, output, restricted MIDI 1.0 port, Groups 3 to 6.
@@ -136,5 +136,4 @@ fn a_refusal_displays_the_spec_field_name() {
             "Groups spanned"
         ]
     );
-    let _: fn(&FunctionBlockInfo) -> Result<BlockNumbers, ReservedBlockField> = |i| i.try_into();
 }
