@@ -168,6 +168,10 @@ impl<U> From<ReplaceRefused> for SwapRefused<U> {
 /// Who feeds a sink's event input 0 through `Graph::set_feed`. Each feeder
 /// owns its own entry, so feeders never overwrite each other.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[cfg_attr(
+    not(feature = "midi"),
+    expect(dead_code, reason = "only the midi feeds construct a feeder")
+)]
 pub(crate) enum Feeder {
     /// A clip the session's sequencer plays.
     Sequencer,
