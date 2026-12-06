@@ -15,9 +15,10 @@ use tutti_platform::Instant;
 use tutti_ump::{EndpointName, MidiChannel, MidiGroup, ProductInstanceId};
 use tutti_units::Samples;
 
+use crate::graph::Split;
+use crate::value::Redeclared;
 use crate::{
-    Mention, NodeDecl, OpenHost, Owner, Replacement, Session, SessionEnd, SessionEvent, WireEnds,
-    WireStart,
+    Mention, NodeDecl, OpenHost, Owner, Session, SessionEnd, SessionEvent, WireEnds, WireStart,
 };
 
 /// A hang guard, never reached by a wait that ends.
@@ -127,9 +128,11 @@ fn a_kept_wire_from_an_away_peer_is_reported_when_its_sink_loses_the_input() {
         .expect("declared")
         .erase();
     s.graph
-        .replace(
+        .replace_split(
             sink,
-            Replacement::new(ForkByClone(EventInputs::<1>)).fade(Fade::new(Samples::ZERO)),
+            Split::of(ForkByClone(EventInputs::<1>)),
+            Some(Fade::new(Samples::ZERO)),
+            &Redeclared::default(),
         )
         .expect("replaces");
     let mut events = Vec::new();

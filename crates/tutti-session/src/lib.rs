@@ -235,7 +235,7 @@ pub use error::{
 pub use general_midi::GeneralMidi;
 pub use graph::{
     Committed, Feeder, Graph, LIVE_MAX_BLOCK, MainOutputReader, Meters, NotReopened, Reopened,
-    ReplaceRefused, Replacement, Taps,
+    ReplaceRefused, Taps,
 };
 #[cfg(feature = "capture")]
 pub use input::{Capture, Input, InputConfig, InputDecl, InputOpener, OpenedInput};

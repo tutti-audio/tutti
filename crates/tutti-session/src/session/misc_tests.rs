@@ -11,9 +11,11 @@ use tutti_nodes::testing::{Const, Through};
 use tutti_platform::Instant;
 use tutti_units::{Bipolar, Gain, LineRange, SampleRate, Samples};
 
+use crate::graph::Split;
+use crate::value::Redeclared;
 use crate::{
     ChannelEnds, End, MainOutput, Mention, ModProblem, ModulatorDecl, NodeDecl, Owner, PHASES,
-    PhaseCx, RangeDecl, Replacement, Session, SessionEvent, WireStart,
+    PhaseCx, RangeDecl, Session, SessionEvent, WireStart,
 };
 
 /// Every phase at `now`: one update, at a time the test picks.
@@ -68,10 +70,11 @@ fn the_unresolved_warning_fires_after_four_seconds_not_n_updates() {
 
     let sum = s.key::<ForkByClone<Through>>(&"sum").expect("declared");
     s.graph
-        .replace(
-            sum,
-            Replacement::new(ForkByClone(Through::new(ChannelLayout::MONO)))
-                .fade(Fade::new(Samples::new(0))),
+        .replace_split(
+            sum.into(),
+            Split::of(ForkByClone(Through::new(ChannelLayout::MONO))),
+            Some(Fade::new(Samples::new(0))),
+            &Redeclared::default(),
         )
         .expect("the node is there");
     let end = End::Gain(ChannelEnds {

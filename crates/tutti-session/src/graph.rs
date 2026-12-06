@@ -7,10 +7,10 @@
 //! | `Graph` | the editor |
 //! |---|---|
 //! | `add` | `Editor::insert` of the node's own [`IntoNode`] at a [`NodeKey`] minted by `NodeKey::fresh`, its controls, params and upkeep kept, its cells adopted |
-//! | `set_sources`, `add_source`, `remove_source`, the `output` forms | written through the editor's `connect_edge` and `disconnect_edge` (a port holds a set of sources, which the graph sums) |
-//! | `replace` | `Editor::replace` with the [`Replacement`]'s [`Fade`]: a plain swap when there is nothing to fade from or the fade is zero, a refusal for a fade over another shape; parked while the graph re-prepares |
-//! | `node_latency`, `node_tail`, `node_inputs`, `node_outputs` | the editor's [`Shapes`](tutti_graph::Shapes) |
-//! | `set_feed`, `move_feeds` | the union of every feeder's sources, written as a sink's event edges beside the host's own |
+//! | `set_sources` | written through the editor's `connect_edge` and `disconnect_edge` (a port holds a set of sources, which the graph sums) |
+//! | `replace` | `Editor::replace` with the declick [`Fade`]: a plain swap when there is nothing to fade from or the fade is zero, a refusal for a fade over another shape; parked while the graph re-prepares |
+//! | `node_latency`, `node_tail`, `node_outputs` | the editor's [`Shapes`](tutti_graph::Shapes) |
+//! | `set_feed` (`midi`) | the union of every feeder's sources, written as a sink's event edges beside the host's own |
 //! | `refresh_node_latency` | `Editor::set_latency` |
 //! | `add_plugin_with_rebinder`, `replace_plugin_with_rebinder` | the bound `PluginClient` itself, a node with its own fork source |
 //!
@@ -98,37 +98,6 @@ use crate::{
 /// by default.
 pub const LIVE_MAX_BLOCK: MaxBlock = MaxBlock::of(Samples::new(1024));
 
-/// A node to swap in at a key, and the fade it swaps in over:
-/// A node swap's argument.
-///
-/// The fade is [`DECLICK`](tutti_graph::DECLICK) along the default
-/// [`FadeLaw`](tutti_graph::FadeLaw), at the graph's rate when the swap is made, unless
-/// [`fade`](Self::fade) sets one.
-#[derive(Clone, Debug)]
-pub struct Replacement<N> {
-    incoming: N,
-    fade: Option<Fade>,
-}
-
-impl<N> Replacement<N> {
-    /// `incoming` over the graph's declick fade.
-    #[must_use]
-    pub fn new(incoming: N) -> Self {
-        Self {
-            incoming,
-            fade: None,
-        }
-    }
-
-    /// Swaps over `fade` instead of the declick: its length in frames and its
-    /// law. A zero length is a plain swap at the next block.
-    #[must_use]
-    pub fn fade(mut self, fade: Fade) -> Self {
-        self.fade = Some(fade);
-        self
-    }
-}
-
 /// Why a node swap took nothing. The incoming node was dropped.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
@@ -145,10 +114,9 @@ pub enum ReplaceRefused {
     #[error("the graph is re-preparing; swap again after an update")]
     Busy,
     /// The incoming node's shape differs from the running node's, and the
-    /// [`Replacement`] asked for a fade: a crossfade needs the same ports,
+    /// swap asked for a fade: a crossfade needs the same ports,
     /// buses and latency. Nothing changed and the incoming node was dropped.
-    /// A caller who accepts the cut passes a zero-length [`Fade`]
-    /// ([`Replacement::fade`]).
+    /// A caller who accepts the cut passes a zero-length [`Fade`].
     #[error(
         "{node:?} cannot fade to a node of another shape; replace it with a zero-length fade to cut"
     )]
@@ -392,18 +360,10 @@ struct Placed<F: Float> {
     device: ChannelLayout,
 }
 
-/// The editable audio graph. See the module docs.
-///
-/// Every method runs on the control side, never on the audio thread; they
-/// may allocate. Edits mark the graph edited, and the session's next
-/// [`update`](crate::Session::update) commits them, all at once.
-///
-/// # Why opaque
-///
-/// Every method is named in graph terms (add a node, connect two ports,
-/// replace a node under a fade) and takes a node as `impl Into<NodeKey>` and
-/// ports as [`OutputPort`] and [`InputPort`], never a runtime type. There is no access to the
-/// `Editor`: the edit/commit boundary stays visible.
+/// The patch target: the type an app names in `Declarations<K, Graph>`. It
+/// has no public methods; an app edits only through `Session::patch`,
+/// declarations, the editor and `Session::swap_plugin`. See the module docs
+/// for what its crate-private methods do to the editor.
 pub struct Graph<F: Float = f32> {
     editor: Editor<F>,
     /// The executor, while this side still holds it: from `Editor::new` until
@@ -1133,7 +1093,7 @@ impl<F: Float> Graph<F> {
         capacity: EventCapacity,
     ) -> Result<EventInletWriter, ReplaceRefused> {
         let (node, writer) = EventInletNode::pair(capacity);
-        self.replace(inlet, Replacement::new(node))?;
+        self.replace(inlet, node)?;
         Ok(writer)
     }
 
@@ -1470,19 +1430,20 @@ impl<F: Float> Graph<F> {
         self.editor.reclaim() + self.collector.get_mut().tick().total()
     }
 
-    /// Swaps the node behind `node` for the replacement's under its fade, and
+    #[cfg(any(test, feature = "capture", feature = "midi"))]
+    /// Swaps the node behind `node` for `incoming` under the declick fade, and
     /// hands back the incoming node's key. The incoming node goes in as
     /// `add` puts one in: its params are addressed and its
     /// upkeep kept, its cells adopted, and the outgoing node's go with it.
     ///
-    /// The fade is the [`Replacement`]'s: the declick unless it set one. A
+    /// The fade is [`DECLICK`](tutti_graph::DECLICK) along the default
+    /// [`FadeLaw`](tutti_graph::FadeLaw), at the graph's rate. A
     /// crossfade needs the incoming node to have the running node's shape
     /// (its ports, buses and latency): over another shape the call is refused
     /// with [`ReplaceRefused::ShapeChanged`] and nothing changes. **The
-    /// default declick is not zero, so a [`Replacement::new`] across a shape
-    /// change is refused**: a caller who accepts the cut passes
-    /// [`Replacement::fade`] with a zero-length [`Fade`], and the node lands
-    /// as a plain swap on the next commit. Nothing to fade from (the node
+    /// declick is not zero, so a replace across a shape change is refused**:
+    /// `replace_split` with a zero-length [`Fade`] lands the node as a plain
+    /// swap on the next commit. Nothing to fade from (the node
     /// was added since the last commit) is a plain swap too.
     ///
     /// It always lands. While the graph re-prepares (a sample-rate or
@@ -1530,16 +1491,15 @@ impl<F: Float> Graph<F> {
     pub(crate) fn replace<N>(
         &mut self,
         node: impl Into<NodeKey>,
-        replacement: Replacement<N>,
+        incoming: N,
     ) -> Result<Key<N>, ReplaceRefused>
     where
         N: IntoNode<F, Controls: Send + 'static> + Send + 'static,
     {
-        let Replacement { incoming, fade } = replacement;
         self.replace_split(
             node.into(),
             Split::of(incoming),
-            fade,
+            None,
             &Redeclared::default(),
         )
     }
@@ -1990,6 +1950,7 @@ impl<F: Float> Graph<F> {
         self.values.reinstate(node, stash.params);
     }
 
+    #[cfg(feature = "midi")]
     /// How many event inputs `node` declares.
     ///
     /// # Errors
@@ -2200,6 +2161,7 @@ impl<F: Float> Graph<F> {
 
     // --- Event feeds ---
 
+    #[cfg(feature = "midi")]
     /// Sets what `feeder` feeds `sink`'s event input 0, replacing what it fed
     /// before (empty: nothing). The sink's input reads the union of every
     /// feeder's sources that are in the graph, written when it changes; a
@@ -2243,6 +2205,7 @@ impl<F: Float> Graph<F> {
         Ok(())
     }
 
+    #[cfg(feature = "midi")]
     /// What `feeder` feeds `sink`: empty when nothing.
     ///
     /// # Errors
@@ -2288,6 +2251,7 @@ impl<F: Float> Graph<F> {
         all
     }
 
+    #[cfg(feature = "midi")]
     /// Write `sink`'s feeds into its event input 0: the union of every
     /// feeder's sources still in the graph, beside the edges the host wired
     /// there itself (every edge the feeds did not put there), which stay.
@@ -2437,7 +2401,7 @@ impl<F: Float> Graph<F> {
 
     /// How many nodes the graph holds.
     #[must_use]
-    #[cfg(test)]
+    #[cfg(all(test, feature = "midi"))]
     pub(crate) fn node_count(&self) -> usize {
         self.nodes.len()
     }

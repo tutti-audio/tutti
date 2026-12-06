@@ -13,7 +13,9 @@ use tutti_graph::{
 use tutti_nodes::testing::Osc;
 use tutti_units::{Hz, Latency, SampleRate, Samples};
 
-use crate::{InputPort, MainOutput, OutputPort, Replacement, Session};
+use crate::graph::Split;
+use crate::value::Redeclared;
+use crate::{InputPort, MainOutput, OutputPort, Session};
 
 const RATE: SampleRate = SampleRate::SR_48K;
 
@@ -160,9 +162,11 @@ fn the_update_frees_what_each_nodes_adopted_cells_retired() {
 
     let (incoming, second) = Published::new();
     s.graph
-        .replace(
-            node,
-            Replacement::new(incoming).fade(Fade::new(Samples::new(0))),
+        .replace_split(
+            node.into(),
+            Split::of(incoming),
+            Some(Fade::new(Samples::new(0))),
+            &Redeclared::default(),
         )
         .expect("the node is in the graph");
     assert_eq!(

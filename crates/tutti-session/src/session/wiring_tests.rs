@@ -25,7 +25,7 @@ use tutti_units::{Db, Gain, Hz, Q, SampleRate, Samples, Seconds, UnitParam};
 
 use crate::{
     ChangedBy, Click, Declarations, Graph, InputPort, MainOutput, Mention, NodeDecl, OutputPort,
-    Replacement, Session, SessionEvent, ValueErrorKind, WireStart as _,
+    Session, SessionEvent, ValueErrorKind, WireStart as _,
 };
 
 #[path = "../../tests/support/echo_node.rs"]
@@ -149,7 +149,7 @@ fn a_value_a_write_refuses_is_not_seeded() {
 
     let tone = s
         .graph
-        .replace(tone, Replacement::new(Params(Tone::new(1_000.0, 0.7))))
+        .replace(tone, Params(Tone::new(1_000.0, 0.7)))
         .unwrap_or_else(|_| panic!("the replace is accepted"));
 
     assert_eq!(s.get(tone.cutoff()).unwrap(), Hz::new(1_000.0));
@@ -168,9 +168,9 @@ fn an_address_in_another_unit_is_not_seeded() {
         .graph
         .replace(
             tone,
-            Replacement::new(Params(Delay {
+            Params(Delay {
                 cutoff: Param::new(Seconds::new(0.25)),
-            })),
+            }),
         )
         .unwrap_or_else(|_| panic!("the replace is accepted"));
 
@@ -190,10 +190,7 @@ fn an_address_the_incoming_node_lacks_is_no_such_target() {
 
     let tone = s
         .graph
-        .replace(
-            tone,
-            Replacement::new(Params(Tone::new(1_000.0, 0.7).without_q())),
-        )
+        .replace(tone, Params(Tone::new(1_000.0, 0.7).without_q()))
         .unwrap_or_else(|_| panic!("the replace is accepted"));
 
     assert_eq!(s.get(tone.cutoff()).unwrap(), Hz::new(800.0));

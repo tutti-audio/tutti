@@ -242,8 +242,6 @@ fn editor::Editor::resize
 fn editor::Session::editor
 fn error::NoSuchNode::node
 fn general_midi::GeneralMidi::new
-fn graph::Replacement::fade
-fn graph::Replacement::new
 fn graph::observe::Meters::close
 fn graph::observe::Meters::open
 fn graph::observe::Taps::close
@@ -848,7 +846,6 @@ struct editor::Editor
 struct error::NoSuchNode
 struct general_midi::GeneralMidi
 struct graph::Graph
-struct graph::Replacement
 struct graph::observe::Meters
 struct graph::observe::NotReopened
 struct graph::observe::Taps

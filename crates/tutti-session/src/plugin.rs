@@ -3747,7 +3747,12 @@ mod tests {
         assert!(
             rig.session
                 .graph
-                .replace(rig.node, crate::Replacement::new(replacement).fade(cut))
+                .replace_split(
+                    rig.node,
+                    crate::graph::Split::of(replacement),
+                    Some(cut),
+                    &crate::value::Redeclared::default(),
+                )
                 .is_ok()
         );
         assert!(
