@@ -5,7 +5,7 @@ use tutti_nodes::{SvfFilterConfig, SvfFilterNode, SvfType};
 use tutti_session::{Key, NodeDecl, Session};
 use tutti_units::{Hz, Q};
 
-const NAMES: [&str; 4] = ["f0", "f1", "f2", "f3"];
+const NAMES: [&str; 8] = ["f0", "f1", "f2", "f3", "f4", "f5", "f6", "f7"];
 
 /// A low-pass filter at `cutoff` and a Q of 0.75.
 pub(crate) fn low_pass(cutoff: f64) -> SvfFilterConfig {

@@ -1083,6 +1083,7 @@ trait value::target::sealed::Store
 trait value::watcher::IntoTargets
 trait value::watcher::IntoWatched
 trait value::watcher::Watchable
+trait value::watcher::seal::Scan
 trait value::watcher::seal::Sealed
 trait value::watcher::seal::Visit
 trait value::watcher::seal_watched::Sealed

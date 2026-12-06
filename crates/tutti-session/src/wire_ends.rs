@@ -484,26 +484,37 @@ pub struct ToOutput;
 
 /// The last wire of a wire list.
 fn last<K>(wires: &mut [WireDecl<K>]) -> &mut WireDecl<K> {
-    wires.last_mut().expect("a wire has its first wire")
+    wires
+        .last_mut()
+        .expect("a chain's last wire is its first wire once connected")
 }
 
-impl<K> sealed::wires::Sealed<K> for Chain<K> {
+/// A wire list, which an option applies the last wire of: [`Chain`] and
+/// [`Connected`]. A trait of its own for the reason [`MainEnd`] is one.
+trait WireList<K> {
+    /// The last wire.
+    fn last_wire(&mut self) -> &mut WireDecl<K>;
+}
+
+impl<K> WireList<K> for Chain<K> {
+    fn last_wire(&mut self) -> &mut WireDecl<K> {
+        last(&mut self.wires)
+    }
+}
+
+impl<K, W: Wire, E> WireList<K> for Connected<K, W, E> {
+    fn last_wire(&mut self) -> &mut WireDecl<K> {
+        last(&mut self.wires)
+    }
+}
+
+impl<K, L: WireList<K>> sealed::wires::Sealed<K> for L {
     fn set_unfaded(&mut self) {
-        last(&mut self.wires).unfaded = true;
+        self.last_wire().unfaded = true;
     }
 
     fn set_delay(&mut self, delay: Samples) {
-        last(&mut self.wires).delay = Some(delay);
-    }
-}
-
-impl<K, W: Wire, E> sealed::wires::Sealed<K> for Connected<K, W, E> {
-    fn set_unfaded(&mut self) {
-        last(&mut self.wires).unfaded = true;
-    }
-
-    fn set_delay(&mut self, delay: Samples) {
-        last(&mut self.wires).delay = Some(delay);
+        self.last_wire().delay = Some(delay);
     }
 }
 
@@ -584,7 +595,7 @@ impl<K> Chain<K> {
     /// wire's [`GainTarget`](crate::GainTarget) ([`Session::gain`](crate::Session::gain))
     /// wins until then.
     pub fn initial_gain(mut self, gain: Gain) -> Self {
-        last(&mut self.wires).initial = Some(gain);
+        self.last_wire().initial = Some(gain);
         self
     }
 }
@@ -611,7 +622,7 @@ impl<K, W: Weighted, E> Connected<K, W, E> {
     /// wire's [`GainTarget`](crate::GainTarget) ([`Session::gain`](crate::Session::gain))
     /// wins until then.
     pub fn initial_gain(mut self, gain: Gain) -> Self {
-        last(&mut self.wires).initial = Some(gain);
+        self.last_wire().initial = Some(gain);
         self
     }
 }
@@ -627,3 +638,6 @@ impl<K, W: Wire, E, G: PatchTarget> IntoPatch<K, G> for Connected<K, W, E> {
         patch.wires.extend(self.wires);
     }
 }
+
+#[cfg(test)]
+mod tests;
